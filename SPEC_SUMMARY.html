@@ -1,0 +1,272 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LBA Spec Summary</title>
+<style>
+  :root {
+    --bg: #fafaf8; --surface: #ffffff; --text: #1d1d1b; --muted: #5f5f5a;
+    --border: #e2e1dc; --accent: #2f5fd0; --accent-soft: #e8eefb;
+    --warn: #a4561a; --warn-soft: #fbeedd; --ok: #2d7a4b; --ok-soft: #e4f3ea;
+    --code-bg: #f1f0ec;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #151514; --surface: #1e1e1c; --text: #ecebe6; --muted: #a3a29b;
+      --border: #333330; --accent: #8fb0ff; --accent-soft: #1f2a44;
+      --warn: #e8a468; --warn-soft: #3a2a1a; --ok: #7fd1a0; --ok-soft: #1b3326;
+      --code-bg: #2a2a27;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 16px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+  .wrap { max-width: 960px; margin: 0 auto; padding: 32px 16px 64px; }
+  header h1 { margin: 0 0 4px; font-size: 2rem; }
+  header p { margin: 0; color: var(--muted); }
+  .badges { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+  .badge {
+    font-size: .8rem; padding: 3px 10px; border-radius: 999px;
+    background: var(--accent-soft); color: var(--accent); border: 1px solid var(--border);
+  }
+  nav { margin: 24px 0 8px; display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: .9rem; }
+  nav a { color: var(--accent); text-decoration: none; }
+  nav a:hover { text-decoration: underline; }
+  section { margin-top: 40px; }
+  h2 { font-size: 1.35rem; margin: 0 0 12px; padding-bottom: 6px; border-bottom: 1px solid var(--border); }
+  h3 { font-size: 1rem; margin: 0 0 6px; }
+  .grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }
+  .card ul, .card ol { margin: 6px 0 0; padding-left: 20px; }
+  .card li { margin: 3px 0; }
+  .card.ok { border-left: 4px solid var(--ok); }
+  .card.no { border-left: 4px solid var(--warn); }
+  code { font: .88em ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--code-bg); padding: 1px 5px; border-radius: 4px; }
+  table { width: 100%; border-collapse: collapse; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; font-size: .93rem; }
+  th, td { text-align: left; padding: 8px 12px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { background: var(--code-bg); font-weight: 600; }
+  tr:last-child td { border-bottom: 0; }
+  .scroll { overflow-x: auto; }
+  /* architecture stack */
+  .stack { display: flex; flex-direction: column; align-items: stretch; gap: 0; }
+  .layer { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 10px 14px; }
+  .layer b { display: block; }
+  .layer span { color: var(--muted); font-size: .9rem; }
+  .link { text-align: center; font-size: .82rem; color: var(--accent); padding: 5px 0; }
+  .link::before { content: "↓ "; }
+  .note { background: var(--warn-soft); border: 1px solid var(--border); border-left: 4px solid var(--warn); border-radius: 10px; padding: 10px 14px; margin-top: 12px; }
+  .tl { list-style: none; padding: 0; margin: 0; display: grid; gap: 10px; }
+  .tl li { display: grid; grid-template-columns: 56px 1fr; gap: 12px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 10px 14px; }
+  .tl .m { font-weight: 700; color: var(--accent); }
+  .tl .last { opacity: .75; }
+  footer { margin-top: 48px; color: var(--muted); font-size: .85rem; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <h1>Local Browser Agent (LBA)</h1>
+  <p>Summary of <code>BROWSER_AGENT_SPEC.md</code> · draft 0.1 · 2026-10-27</p>
+  <div class="badges">
+    <span class="badge">macOS arm64 only</span>
+    <span class="badge">Google Chrome only</span>
+    <span class="badge">Go + TypeScript</span>
+    <span class="badge">MCP over stdio</span>
+    <span class="badge">Local first, no cloud</span>
+  </div>
+  <nav>
+    <a href="#purpose">Purpose</a><a href="#arch">Architecture</a><a href="#tools">Tools</a>
+    <a href="#safety">Safety</a><a href="#rules">Design rules</a><a href="#protocol">Protocol</a>
+    <a href="#milestones">Milestones</a><a href="#open">Open items</a>
+  </nav>
+</header>
+
+<section id="purpose">
+  <h2>Purpose and scope</h2>
+  <p>LBA lets a model drive the real, signed-in Chrome of the user on the same computer. It exposes the browser as MCP tools. Any MCP client can use it, for example Hermes or Claude Code. LBA is the hands, not the brain.</p>
+  <div class="grid">
+    <div class="card ok">
+      <h3>Goals</h3>
+      <ol>
+        <li>Control the open browser through an extension. No restart, no debug flag.</li>
+        <li>Work well with small local models (Qwen-class, 64 GB Mac).</li>
+        <li>Show the user which browser is under control, at all times.</li>
+        <li>Fail loudly. Never reach a browser the user did not choose.</li>
+        <li>Keep all data on the computer.</li>
+        <li>Complete any task a person can do in the browser. <code>hand_over</code> covers steps that need the person.</li>
+      </ol>
+    </div>
+    <div class="card no">
+      <h3>Non-goals</h3>
+      <ol>
+        <li>A hosted or headless cloud browser.</li>
+        <li>Apps outside the browser.</li>
+        <li>Use by others before milestone M5.</li>
+        <li>A model or an agent loop.</li>
+        <li>Code tied to a named client or model.</li>
+      </ol>
+    </div>
+  </div>
+</section>
+
+<section id="arch">
+  <h2>Architecture</h2>
+  <div class="stack">
+    <div class="layer"><b>MCP client</b><span>Hermes, Claude Code, or another agent</span></div>
+    <div class="link">MCP, JSON-RPC over stdio</div>
+    <div class="layer"><b>Daemon — <code>lba mcp</code></b><span>One per user. Owns state, permissions, and the audit log.</span></div>
+    <div class="link">Envelope, one JSON per line, over a Unix socket (user only)</div>
+    <div class="layer"><b>Native host — <code>lba host</code></b><span>Tiny relay with no logic. Started by the browser.</span></div>
+    <div class="link">Native messaging: 32-bit length, then JSON</div>
+    <div class="layer"><b>Extension service worker</b><span>TypeScript, Manifest V3. Enforces site permissions.</span></div>
+    <div class="link"><code>chrome.debugger</code> (CDP), <code>tabs</code>, <code>tabGroups</code>, <code>sidePanel</code></div>
+    <div class="layer"><b>Agent tab group</b><span>The only tabs the agent can see or touch</span></div>
+  </div>
+  <div class="grid" style="margin-top:12px">
+    <div class="card"><h3>Components</h3><ul>
+      <li>Extension: TypeScript, needs <code>debugger</code> and <code>nativeMessaging</code>.</li>
+      <li>Daemon and host: Go, one static executable, starts in under 100 ms.</li>
+      <li>Audit log: JSON Lines, append-only, one line per call.</li>
+    </ul></div>
+    <div class="card"><h3>Why Go (not Bun)</h3><ul>
+      <li>Small binary and fast start.</li>
+      <li>No <code>.env</code> or <code>bunfig.toml</code> load risk in an unknown folder.</li>
+      <li>Cost: keep one shared JSON schema for Go and TypeScript.</li>
+      <li>MCP library: official <code>modelcontextprotocol/go-sdk</code>. Fallback: <code>mark3labs/mcp-go</code>.</li>
+    </ul></div>
+  </div>
+</section>
+
+<section id="tools">
+  <h2>Tool surface</h2>
+  <p>The list stays small because each schema costs context on a local model. The P0 tool list must stay under 3,000 tokens.</p>
+  <div class="scroll"><table>
+    <tr><th>Tool</th><th>Purpose</th></tr>
+    <tr><td><code>browser_status</code></td><td>Browser name, OS, host, profile, extension version, group state</td></tr>
+    <tr><td><code>browser_launch</code></td><td>Start Chrome with the user's profile and no automation flag. Wait for the extension.</td></tr>
+    <tr><td><code>tab_open</code> <code>tab_close</code> <code>tab_list</code></td><td>Manage tabs in the agent group only</td></tr>
+    <tr><td><code>navigate</code></td><td>Go to a URL, back, or forward</td></tr>
+    <tr><td><code>read_page</code></td><td>Accessibility tree as compact text, with refs (<code>e1</code>, <code>e2</code>, …)</td></tr>
+    <tr><td><code>page_text</code></td><td>Main text of the page, with a size cap and cursor</td></tr>
+    <tr><td><code>find</code></td><td>Find elements by a text query and return refs</td></tr>
+    <tr><td><code>act</code></td><td>Click, double_click, right_click, hover, type, key, scroll, select, drag, dialog</td></tr>
+    <tr><td><code>wait_for</code></td><td>Wait for text, an element, an idle page, or the user (20 seconds at most)</td></tr>
+    <tr><td><code>hand_over</code></td><td>Give a tab to the user for one step, such as a CAPTCHA</td></tr>
+    <tr><td><code>screenshot</code></td><td>Image. Off by default for text-only models.</td></tr>
+  </table></div>
+  <p><b>P1:</b> <code>form_fill</code>, <code>console_read</code>, <code>network_read</code>, <code>file_upload</code>, <code>eval_js</code> (off by default), <code>record_gif</code>, <code>tab_add</code>, <code>downloads_list</code>, <code>clipboard</code>.</p>
+  <div class="grid">
+    <div class="card"><h3>Refs and generations</h3>
+      <p>The extension reads <code>Accessibility.getFullAXTree</code> and numbers interactive nodes. A <code>generation</code> number goes up after each page change. An old ref returns <code>stale_ref</code>.</p></div>
+    <div class="card"><h3>How a click works</h3><ol>
+      <li>Check site permission.</li>
+      <li>Scroll the node into view.</li>
+      <li>Read the box and find the center.</li>
+      <li>Hit test. If covered, return <code>covered</code>.</li>
+      <li>Send real mouse events through CDP.</li>
+    </ol></div>
+  </div>
+</section>
+
+<section id="safety">
+  <h2>Safety and permissions</h2>
+  <div class="grid">
+    <div class="card"><h3>Per-site permission</h3><p>Allow once, for this session, always, or decline. The extension enforces it. The model cannot change it.</p></div>
+    <div class="card"><h3>Protected actions</h3><p>Downloads, sensitive-data entry, purchases, account creation, and permission grants always ask the user.</p></div>
+    <div class="card"><h3>Block lists</h3><p>Three sources: built-in, user, and organization. Each refusal names its source.</p></div>
+    <div class="card"><h3>Untrusted content</h3><p>Page text is data, not an instruction. The tool result marks it.</p></div>
+    <div class="card"><h3>Hand over to the user</h3><p>When a CAPTCHA appears, the badge shows <code>!</code> and the side panel shows an alert. The user solves it and clicks Done. LBA has no CAPTCHA solver.</p></div>
+    <div class="card"><h3>Secrets from a file</h3><p>Passwords come from <code>~/.config/lba/accounts.md</code> (hellollm format, mode 0600) through <code>type_secret</code>. The model never sees the value. The site must match.</p></div>
+    <div class="card"><h3>Prompt injection layers</h3><p>Site permissions, action confirmation, content marked <code>untrusted</code>, hidden content skipped, a pattern detector with a side-panel alert, risky categories set to ask, and secrets tied to their site. These reduce the risk. They do not remove it.</p></div>
+    <div class="card"><h3>Visible control, outside the page</h3><p>A tab-group label, a toolbar badge, and a side panel with a Stop button show the agent state. The Chrome debugger bar stays visible. The extension adds nothing to a web page. The user can close the side panel. Stop also works from the toolbar icon menu and a shortcut.</p></div>
+    <div class="card"><h3>No page footprint</h3><p>CDP only. No content script, no DOM change, no <code>web_accessible_resources</code>. Test T17 checks this.</p></div>
+    <div class="card"><h3>Audit log</h3><p>Time, tool, URL, arguments, result code. Typed text on password fields is masked.</p></div>
+    <div class="card"><h3>Kill switch</h3><p>One toolbar click stops all calls and detaches the debugger.</p></div>
+  </div>
+  <p>Trust: the extension and daemon pair with a random secret in a user-only file. With more than one paired browser, the daemon asks the client to choose.</p>
+</section>
+
+<section id="rules">
+  <h2>Design rules from the research</h2>
+  <div class="scroll"><table>
+    <tr><th>Rule</th><th>Meaning</th><th>Reason</th></tr>
+    <tr><td>R1</td><td>No silent routing to a browser.</td><td>A cloud bridge matched a session to a browser on another computer.</td></tr>
+    <tr><td>R2</td><td>Show browser identity in every result.</td><td>The user saw nothing before.</td></tr>
+    <tr><td>R3</td><td>Sockets in a per-user directory (0700), socket mode 0600.</td><td>The old socket sat in <code>/tmp</code> with a PID name.</td></tr>
+    <tr><td>R4</td><td>Keep the native host small and without logic.</td><td>The host is only a relay.</td></tr>
+    <tr><td>R5</td><td>Small schemas, text-first reads, strict arguments, loop breaker.</td><td>Local models loop, fake tool calls, and hit context limits.</td></tr>
+    <tr><td>R6</td><td>Every refusal names its rule and owner.</td><td>A vague refusal gave no help.</td></tr>
+    <tr><td>R7</td><td>Report tab-group loss as an event on the next call.</td><td>A tab vanished with no event.</td></tr>
+    <tr><td>R8</td><td>Leave no mark in the page. Show agent state in the browser interface only.</td><td>A banner inside the page is page content that a site can read.</td></tr>
+    <tr><td>R9</td><td><code>browser_launch</code> starts Chrome with only <code>--profile-directory</code>. No automation or debugging flag.</td><td>Automation flags make a browser look different from a normal one.</td></tr>
+  </table></div>
+  <p><b>Loop breaker:</b> after 3 identical failed calls, the daemon returns <code>repeated_failure</code> and refuses a fourth.</p>
+</section>
+
+<section id="protocol">
+  <h2>Wire protocol</h2>
+  <p>One envelope format passes through all inner layers.</p>
+<pre style="background:var(--code-bg);padding:12px 14px;border-radius:10px;overflow-x:auto;font-size:.85rem"><code style="background:none;padding:0">{"v":1,"id":"&lt;uuid&gt;","type":"request","tool":"act","args":{}}
+{"v":1,"id":"&lt;uuid&gt;","type":"response","ok":true,"result":{}}
+{"v":1,"id":"&lt;uuid&gt;","type":"response","ok":false,
+ "error":{"code":"stale_ref","message":"...","fix":"...","source":"builtin"}}
+{"v":1,"type":"event","name":"group_lost"}
+{"v":1,"type":"event","name":"captcha_detected","tab_id":12}
+{"v":1,"type":"event","name":"user_done","tab_id":12}</code></pre>
+  <div class="grid">
+    <div class="card"><h3>Chrome limits</h3><ul>
+      <li>Host to Chrome: 1 MB per message. Keep requests under 256 KB.</li>
+      <li>Chrome to host: 64 MiB per message.</li>
+      <li>Keep-alive: <code>ping</code> every 20 s. Two misses give <code>extension_asleep</code>.</li>
+      <li>First message each way: <code>hello</code> with <code>protocol_version</code>.</li>
+    </ul></div>
+    <div class="card"><h3>Error codes</h3>
+      <p style="font-size:.88rem"><code>no_browser</code> <code>launch_failed</code> <code>extension_missing</code> <code>ambiguous_browser</code> <code>group_lost</code> <code>stale_ref</code> <code>covered</code> <code>site_not_allowed</code> <code>site_blocked</code> <code>user_has_control</code> <code>not_attachable</code> <code>dialog_open</code> <code>use_type_secret</code> <code>secret_not_found</code> <code>secret_site_mismatch</code> <code>secrets_unsafe</code> <code>debugger_detached</code> <code>policy_restricted</code> <code>timeout</code> <code>bad_args</code> <code>repeated_failure</code> <code>protocol_mismatch</code> <code>extension_asleep</code></p>
+      <p>Each error has <code>message</code>, <code>fix</code>, and <code>source</code>.</p></div>
+  </div>
+</section>
+
+<section id="milestones">
+  <h2>Milestones and tests</h2>
+  <p>Before M1: done. Go 1.27.3 is installed. The MCP SDK v1.8.0 has a pre-call hook (<code>Server.AddReceivingMiddleware</code>).</p>
+  <ul class="tl">
+    <li><span class="m">M1</span><span><b>Skeleton.</b> Extension, host, daemon, status, <code>browser_launch</code>, tab tools, <code>navigate</code>, <code>page_text</code>. Record what the debugger bar says. Settle the launch checks. Tests T1–T3, T19.</span></li>
+    <li><span class="m">M2</span><span><b>Core.</b> <code>read_page</code>, <code>find</code>, <code>act</code>, <code>screenshot</code>, permissions, audit log, kill switch, side panel, <code>wait_for</code>, <code>hand_over</code>, CAPTCHA alert, frames, <code>drag</code>, <code>dialog</code>, secrets file with <code>type_secret</code>, prompt injection layers. Tests T4–T7, T10, T17, T18, T20, T21, T24.</span></li>
+    <li><span class="m">M3</span><span><b>Conformance.</b> Run T8, T9, and the T23 task suite on at least 2 clients and 2 models. Report per client and per model.</span></li>
+    <li><span class="m">M4</span><span><b>Feature-complete prototype.</b> All P1 tools, with <code>tab_add</code>, <code>downloads_list</code>, and <code>clipboard</code>. Tests T11–T16, T22.</span></li>
+    <li><span class="m">M5</span><span><b>Packaging for others.</b> One-step install, fixed extension ID, signed and notarized binary, store review, threat model, privacy and docs.</span></li>
+    <li class="last"><span class="m">M6</span><span><b>Relay and account link.</b> Lowest priority. Build nothing before M1–M5 pass.</span></li>
+  </ul>
+</section>
+
+<section id="open">
+  <h2>Open items</h2>
+  <div class="grid">
+    <div class="card"><h3>To test in M1</h3><ul>
+      <li>What the Chrome debugger bar says on attach.</li>
+      <li>Screenshot size path across the 1 MB and 64 MiB limits.</li>
+      <li>Run-time test of the SDK pre-call hook for the loop breaker.</li>
+      <li>Whether an open native port keeps the worker awake.</li>
+      <li>Launch: single Chrome instance with <code>--profile-directory</code>, and extension connect at browser start.</li>
+      <li>Which CDP domains each tool needs to enable (section 18.1).</li>
+      <li>Whether a page can detect that <code>Page</code> stays on.</li>
+      <li>CAPTCHA check: false matches and misses on real sites.</li>
+      <li>Same-registered-domain rule for secrets (public suffix list).</li>
+    </ul></div>
+    <div class="card"><h3>To decide for M5</h3><ul>
+      <li>Which license.</li>
+      <li>Chrome Web Store, "load unpacked", or both.</li>
+      <li>Who pays for the Apple developer account.</li>
+    </ul></div>
+  </div>
+  <div class="note">Several M5 items and some Go claims come from general knowledge, not from research. The spec marks them "unverified". Check each one before work starts.</div>
+</section>
+
+<footer>Generated from <code>BROWSER_AGENT_SPEC.md</code>. The spec is the source of truth.</footer>
+</div>
+</body>
+</html>

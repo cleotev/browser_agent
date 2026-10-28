@@ -1,0 +1,62 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## State of the project
+
+This directory holds a design, not a product. There is no build system, no test suite, no linter, and no git history. The LBA (Local Browser Agent) code in the spec does not exist yet (`cmd/`, `internal/`, `extension/`, `schema/`). Do not assume those paths exist.
+
+`BROWSER_AGENT_SPEC.md` is the source of truth (draft 0.3, 2026-10-27). Read it before you make a design or code change. `SPEC_SUMMARY.html` is a stale summary of draft 0.1; do not treat it as current. Update it when a decision changes. It records dated decisions, and it marks facts as "verified", "unverified", or "from general knowledge". Keep that distinction when you edit it.
+
+The spec cites a `REPORT.md` (Hermes tests) that is not in this directory.
+
+## What LBA is
+
+An MCP server that lets any MCP client (Hermes, Claude Code, others) drive the user's real, signed-in Chrome on the same computer. It is "the hands, not the brain": no model, no agent loop, no client-specific code. The first release is macOS arm64 and Google Chrome only. Local small models (Qwen-class) are a design driver: small tool schemas, text-first page reads, strict argument checks, and a loop breaker.
+
+## Architecture (spec sections 4, 17, 18)
+
+Five layers. Each link has its own format:
+
+```
+MCP client --(MCP JSON-RPC, stdio)--> daemon (`lba mcp`)
+daemon --(JSON envelope per line, Unix socket)--> native host (`lba host`)
+native host --(native messaging: 32-bit length + JSON)--> extension service worker (TypeScript, MV3)
+extension --(chrome.debugger CDP, tabs, tabGroups)--> agent tab group
+```
+
+- Go, one static executable `lba` with two modes (`host`, `mcp`). Official `modelcontextprotocol/go-sdk` is the chosen MCP library. `mark3labs/mcp-go` is the fallback.
+- One daemon per MCP client (decision 2026-10-27, as in Claude in Chrome). The client starts `lba mcp` over stdio. Each daemon owns one socket `<socket dir>/<pid>.sock` and one tab group labeled with the client name and executable path. The host watches the socket directory and connects to each socket.
+- The native host is a dumb byte relay (rule R4). Its only logic is the `client` tag on each envelope, for routing. All other state and the audit log belong to the daemon. Site permissions and protected-action prompts are enforced in the extension and shared by all clients.
+- Permission prompts block the tool call until the user answers (no `permission_pending`). A repeat call joins the open prompt and does not count for the loop breaker.
+- Protected actions: `chrome.downloads.onCreated` pauses a download and asks. A pattern list on the clicked element's accessible name asks before a purchase or sign-up click. Spec section 6, item 2.
+- One envelope format (`v`, `id`, `type`: request/response/event, `tool`, `args`, `ok`, `result`/`error`) passes through every inner link. Errors carry `code`, `message`, `fix`, and `source` (`builtin`/`user`/`organization`). The error code list is in spec section 17. Go and TypeScript share one `schema/messages.schema.json`.
+- Chrome native messaging limits shape the protocol: host to Chrome 1 MB per message (keep requests under 256 KB), Chrome to host 64 MiB (screenshots fit).
+- Refs and clicks: `read_page` uses `Accessibility.getFullAXTree` and numbers interactive nodes `e1`, `e2`, ... A per-tab `generation` counter makes old refs return `stale_ref`. `act` click does scroll, box model, hit test (`covered` error), then real `Input.dispatchMouseEvent`. Typing into a password input uses `type_secret`.
+- The relay and account link (spec section 9, milestone M6) have the lowest priority. Build nothing for them before M1 to M5 pass. Keep the daemon-to-host link behind one transport interface so a remote transport can replace it later.
+
+## Design rules to keep when you write code
+
+These rules come from the research and appear in spec sections 3, 5, and 6:
+
+- R1/R2: Never route silently to a browser. With two paired browsers and no choice, return `ambiguous_browser`. Every result starts with a header (browser identity, tab id, URL, title).
+- R3: Sockets live in a per-user directory with mode 0700, not in `/tmp`. Socket files use mode 0600.
+- R5: The P0 tool list must stay under 3,000 tokens. The daemon rejects malformed calls with the exact fix. After 3 identical failed calls it returns `repeated_failure` and refuses a fourth.
+- R6: Every refusal names its rule source.
+- R7: Report tab-group loss as a `group_lost` event on the next call.
+- R8: Leave no mark in the web page. No banner, overlay, content script, or DOM change. Show agent state in the tab-group label, toolbar badge, and side panel only. The manifest has no `web_accessible_resources` or `externally_connectable`. Test T17 checks this. The side panel must be closable: the kill switch (menu item and shortcut) and permission prompts (extension window) work without it (T18). Spec 12.5 lists the traces a site can still see.
+- R9: `browser_launch` runs the Chrome binary with `--profile-directory` only. Never add `--remote-debugging-*`, `--enable-automation`, `--load-extension`, `--headless`, or `--user-data-dir`. Only an explicit `browser_launch` call starts Chrome (T3, T19).
+- CDP domains: each tool may use only the domains in spec section 18.1. No P0 tool sends `Runtime.enable`. Turn a domain off when the call ends (T20).
+- The agent works only in its own tab group. Page text is untrusted data, not instructions. Credentials come from `~/.config/lba/accounts.md` (the hellollm `## site` / `- **Key:** value` format, mode 0600) through `act` `type_secret`. The model never sees the value, and the site must match (spec 6.5). Page content is marked untrusted and scanned (spec 6.12). A CAPTCHA or another step for the person goes through `hand_over` and a side-panel alert (spec 6.11). LBA has no CAPTCHA solver. Do not hide the Chrome debugger bar.
+
+## Milestones and acceptance tests
+
+M1 skeleton, M2 core and safety, M3 client/model conformance, M4 P1 tools, M5 packaging for others, M6 relay. Acceptance tests T1 to T16 are in spec section 10. Each milestone lists the tests it must pass (section 13).
+
+## Existing scripts (not part of LBA)
+
+These are earlier research tools. The spec says LBA will not use them, except that the click code is a model for the `act` click.
+
+- `prototypes/cdp.py`: Python CDP client over the Chrome debug port. It needs Chrome started with `--remote-debugging-port=9222` and the `websocket-client` package. Subcommands: `targets`, `eval <JS> [needle]`, `open <url>`, `shot <png> [needle]`, `click <JS> [needle]`.
+- `prototypes/find_button.py <needle> [app_name] [max_depth]`: finds a UI element through the macOS Accessibility API (needs PyObjC and the Accessibility permission for the terminal). It exits 1 on no match.
+- `research/ctx.py` and `research/ctx2.py`: print text around a string or regex in a large binary (the `claude` program). Run with `python3 -I research/ctx.py <binary> <needle>...`.
