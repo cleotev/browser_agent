@@ -308,7 +308,7 @@ Checked on 2026-10-27 (second pass, Chrome docs and Chromium source):
 Still open:
 1. Does Chrome show a bar when the debugger attaches? The debugger API page does not say so. The `canceled_by_user` detach reason suggests a bar with a Cancel button. Test this in M1 (see 12.1).
 2. Test the screenshot size path: a screenshot goes from Chrome to the host, so the 64 MiB limit applies. A large reply from the host to Chrome must stay under 1 MB.
-3. Closed on 2026-10-27: the Go MCP library is mature enough. See 12.4. The hook for the loop breaker exists (`AddReceivingMiddleware`). One M1 check remains: a run-time test of it.
+3. Closed on 2026-10-27: the Go MCP library is mature enough. See 12.4. The hook for the loop breaker exists (`AddReceivingMiddleware`). Run-time test passed on 2026-11-03 (see 12.4).
 4. Closed on 2026-10-27 from the Chromium source: the process singleton hands the command line to the running Chrome (section 7, item 6.1). One run-time check remains in M1: the running case, for an open profile and for a closed profile. Record the exit code of the second process.
 5. Launch, connect at start. Check that the extension service worker starts at browser start (`runtime.onStartup`) and opens the native messaging port with no tab event. If it does not, `browser_launch` must open a first tab or window to wake the worker. Record which one works.
 6. Closed on 2026-10-27: the credential source is a file in the hellollm format, and the model never sees the value (section 6, item 5). The rule for "same registered domain" uses `golang.org/x/net/publicsuffix` `EffectiveTLDPlusOne` (verified 2026-10-27). Test it with sites such as `example.co.uk`.
@@ -368,7 +368,12 @@ Costs and cautions:
 4. The repository has 97 open issues. Read the open issues for stdio before M1.
 5. The license is a mix of Apache-2.0 and MIT during a transition. Both allow use. Record this in the notice file.
 6. Fallback: `mark3labs/mcp-go` is the more popular library. Switch to it if the official SDK fails the M1 check for the loop breaker hook.
-Verified 2026-10-27 in the v1.8.0 source: the official SDK has a hook that runs before each tool call. `Server.AddReceivingMiddleware` (`mcp/server.go`) takes `Middleware` functions of type `func(MethodHandler) MethodHandler`. A `MethodHandler` is `func(ctx, method string, req Request) (Result, error)` (`mcp/shared.go`). The middleware sees `method == "tools/call"` before the tool handler runs. It can return an error or a result without a call to `next`, so it can enforce the loop breaker. Not tested at run time. Confirm it in the M1 spike.
+Verified 2026-10-27 in the v1.8.0 source: the official SDK has a hook that runs before each tool call. `Server.AddReceivingMiddleware` (`mcp/server.go`) takes `Middleware` functions of type `func(MethodHandler) MethodHandler`. A `MethodHandler` is `func(ctx, method string, req Request) (Result, error)` (`mcp/shared.go`). The middleware sees `method == "tools/call"` before the tool handler runs. It can return an error or a result without a call to `next`, so it can enforce the loop breaker. Run-time test passed on 2026-11-03, with Go 1.27.3 and SDK v1.8.0, on the in-memory transport (not stdio):
+1. A server with one tool and one receiving middleware. The middleware saw each `tools/call` before the tool handler ran.
+2. A tool that always fails was called 5 times with the same arguments. The first 3 calls reached the handler and returned an error result. The 4th and 5th calls got the result `stop: repeated failure` from the middleware, and the handler did not run.
+3. A call with other arguments went through at once.
+4. `mcp.HasParams` is on the main branch of the SDK, not in v1.8.0 (the function is not in the v1.8.0 source). Check `r.Params == nil` after the type check `req.(*mcp.CallToolRequest)` instead. Read the SDK source at the tag you build against, not at the main branch.
+5. The test used one global failure count with no lock. LBA needs a count for each client and each tab, with a lock, and it must reset the count after a success or a changed page. The test code is not in this repository.
 
 ### 12.5 Traces a site can still see (each row states its source; none is tested in LBA yet)
 Rule R8 removes the marks that LBA itself puts in a page. These traces remain. The aim is to add no avoidable difference between LBA and a person. LBA has no built-in CAPTCHA solver. A CAPTCHA goes to the user (section 6, item 11).
@@ -385,6 +390,20 @@ Rule R8 removes the marks that LBA itself puts in a page. These traces remain. T
 | Focus and visibility | A tab in the background has `visibilityState: hidden`, no focus, no `requestAnimationFrame`, and slow timers (MDN, Chrome blog, verified 2026-10-27). `Emulation.setFocusEmulationEnabled` "simulates a focused and active page" and keeps it un-hidden (CDP docs, Chromium `emulation_handler.cc`). It is marked experimental. | Use it around calls on a background agent tab. Its exact effect on `visibilityState` is not in the docs. Test in M1. |
 | Pace and pattern | Request speed, even call timing, no idle time. The site sees this on the server. | Open question. LBA could set a minimum delay for each site. |
 | Extensions | A page can probe the extensions that expose resources. | Closed by R8 (no `web_accessible_resources`). |
+
+### 12.6 Open decisions before M1 (from the stand-in run, added 2026-11-03)
+
+Source: `../playwrite/PROXY_TEST.md` section 12.5 and `../playwrite/proxy/RESULTS.md`. The items that the run settled are in sections 5, 6.1.2, 6.2, 17, and 18 as dated decisions. These nine are still open. Decide each one in M1 or at the start of M2, and move it to its section with a date.
+
+1. **The renamed button.** A page renamed "Buy now" to "Continue" after load, and no rule fired (stand-in PT15, E10). Decide a signal: the name at page load against the name at click time, the form action, or none. If none, the financial category mode (6.12.6) is the second layer, and the M5 documents say so.
+2. **Password field detection.** The accessibility tree did not mark the password field (E17), and the typed value came back in clear in the snapshot. Decide the DOM check (`type=password` from `DOM.getAttributes` or `DOM.describeNode`) for `use_type_secret`, the audit mask, and the read-back mask (T7).
+3. **The result of `act`.** A model that cannot read a linked file took a snapshot after most actions: 23 calls against 15 for the same tasks. Decide what `act` returns inline: `page_changed` and `generation` only, or a short tree.
+4. **`bad_args` before the backend.** A wrong-type ref reached Playwright and got a CSS parse error with no fix. The daemon must return `bad_args` with a fix that names the ref format, before any backend call.
+5. **The navigate path after a declined click.** After a declined or failed click, a model navigated to the link's `href`. Only the block list and the URL rule see a navigation. Decide whether a declined click's target URL is remembered for the next `navigate`.
+6. **The download event.** The stand-in has no download data: a click on `<a download>` wrote the file at once with no event in the result. M2 must test `chrome.downloads.onCreated` first, with the `<a download>` form of `download.html`.
+7. **Chrome dialogs.** The "Save password?" dialog appeared after a type into a password field, and Chrome refused a `data:` URL at the top frame. Decide whether the extension suppresses or reports them.
+8. **The rule file must not be readable by the model's other tools.** With the Hermes file toolset on, the model read the rule file and quoted its lists. Decide where the policy lives and with which mode, and state that the design does not depend on the lists being secret.
+9. **The repeat join with a real client.** Settled on the stand-in on 2026-10-29 (E12, changed procedure): a probe gave one prompt with the repeat joined, and Hermes with a 60-second timeout gave one prompt and no retry. Open for LBA: the join window length, and whether a declined call counts for the loop breaker (the stand-in counted it).
 
 ## 13. Milestones
 Before M1: done on 2026-10-27. Go 1.27.3 is installed. The MCP SDK v1.8.0 has a hook that runs before each tool call (see 12.4).
@@ -628,9 +647,11 @@ browser_agent/
   docs/
   prototypes/                earlier work: cdp.py, find_button.py
   research/                  scripts used to read the Claude Code program
+  screenshots/               four images from earlier browser tests (not tracked by git)
 ```
 
 ## 20. Earlier work in this project
 1. `prototypes/cdp.py`: a small Python client for the Chrome debug port. It lists tabs, runs JavaScript, opens a tab, takes a screenshot, and sends a real click. It needs Chrome to start with `--remote-debugging-port=9222`. LBA uses an extension instead, so no restart flag is needed. The click code is a useful model for step 5 of section 18.
 2. `prototypes/find_button.py`: finds a button in an app by its accessibility tree through the macOS Accessibility API. It works outside the browser. It needs the Accessibility permission for Terminal. LBA does not use it. It is the computer-use path.
 3. `research/ctx.py` and `research/ctx2.py`: scripts that read text around a string in the `claude` program. Run them with `python3 -I`.
+4. `screenshots/`: four images from earlier tests, moved here on 2026-11-03: `122621-chrome-reddit.png`, `123239-before-click.png`, `cdp-captcha.png`, and `cdp-reddit-challenge.png`. They total 54 MB. The names suggest a Reddit page, a click test, and a bot-challenge page. These notes come from the file names only. Nobody has opened the images for this spec. They may show a signed-in page, so check them before you share or commit them. LBA stops at a challenge page and does not bypass it (section 2, non-goal 2, and section 6, item 11).
