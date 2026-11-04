@@ -4,9 +4,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## State of the project
 
-This directory holds a design, not a product. There is no build system, no test suite, and no linter. The git history is short (two commits as of 2026-11-03). The LBA (Local Browser Agent) code in the spec does not exist yet (`cmd/`, `internal/`, `extension/`, `schema/`). Do not assume those paths exist.
+This directory holds a design, not a product. There is no build system, no test suite, and no linter. The work for M1 is on the branch `m1` (GitHub project P9). The LBA (Local Browser Agent) code in the spec does not exist yet (`cmd/`, `internal/`, `extension/`, `schema/`). Do not assume those paths exist.
 
-`BROWSER_AGENT_SPEC.md` is the source of truth (draft 0.3, 2026-10-27). Read it before you make a design or code change. `SPEC_SUMMARY.html` is a stale summary of draft 0.1; do not treat it as current. Update it when a decision changes. It records dated decisions, and it marks facts as "verified", "unverified", or "from general knowledge". Keep that distinction when you edit it.
+`BROWSER_AGENT_SPEC.md` is the source of truth (draft 0.3, 2026-10-27, with the M1 contract of 2026-11-04 in section 17.1). Read it before you make a design or code change. `SPEC_SUMMARY.html` is a stale summary of draft 0.1; do not treat it as current. Update it when a decision changes. It records dated decisions, and it marks facts as "verified", "unverified", or "from general knowledge". Keep that distinction when you edit it.
 
 The spec cites a `REPORT.md` (Hermes tests) that is not in this directory.
 
@@ -29,7 +29,7 @@ extension --(chrome.debugger CDP, tabs, tabGroups)--> agent tab group
 
 - Go, one static executable `lba` with two modes (`host`, `mcp`). Official `modelcontextprotocol/go-sdk` is the chosen MCP library. `mark3labs/mcp-go` is the fallback.
 - One daemon per MCP client (decision 2026-10-27, as in Claude in Chrome). The client starts `lba mcp` over stdio. Each daemon owns one socket `<socket dir>/<pid>.sock` and one tab group labeled with the client name and executable path. The host watches the socket directory and connects to each socket.
-- The native host is a dumb byte relay (rule R4). Its only logic is the `client` tag on each envelope, for routing. All other state and the audit log belong to the daemon. Site permissions and protected-action prompts are enforced in the extension and shared by all clients.
+- The native host is a thin relay (rule R4). Its only logic is the `client` tag and the socket duties of spec 17.1. All other state and the audit log belong to the daemon. Site permissions and protected-action prompts are enforced in the extension and shared by all clients.
 - Permission prompts block the tool call until the user answers (no `permission_pending`). A repeat call joins the open prompt and does not count for the loop breaker.
 - Protected actions: `chrome.downloads.onCreated` pauses a download and asks. A pattern list on the clicked element's accessible name asks before a purchase or sign-up click. Spec section 6, item 2.
 - One envelope format (`v`, `id`, `type`: request/response/event, `tool`, `args`, `ok`, `result`/`error`) passes through every inner link. Errors carry `code`, `message`, `fix`, and `source` (`builtin`/`user`/`organization`). The error code list is in spec section 17. Go and TypeScript share one `schema/messages.schema.json`.

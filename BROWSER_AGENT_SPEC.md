@@ -34,7 +34,7 @@ Non-goals:
 |---|---|
 | A cloud bridge matched our session to a browser on a different computer. The user saw nothing. | R1: no silent routing. R2: show browser identity in every result. |
 | The local socket sits in `/tmp` with a PID name (`<pid>.sock`). | R3: put sockets in a per-user directory with mode 0700. Sockets use mode 0600. |
-| The native host is a thin relay. The program that owns the session reads local files. | R4: keep the host small and without logic. Its only addition is a `client` tag on each envelope (section 17). |
+| The native host is a thin relay. The program that owns the session reads local files. | R4: keep the host small and without logic. Its only additions are a `client` tag on each envelope and the socket duties of section 17.1. |
 | Hermes issues show tool-call loops, fake tool calls, and 64K context pressure on local models. | R5: small tool schemas, text-first page reads, strict argument checks, a loop breaker. |
 | Reddit was refused with a vague error ("safety restrictions"). | R6: every refusal names its rule and its owner (built-in, user, or organization). |
 | A tab we left open vanished with no event. | R7: report tab-group loss as an event on the next call. |
@@ -62,13 +62,13 @@ LBA daemon  <--TLS WebSocket-->  Relay  <--TLS WebSocket-->  Extension
 | Component | Language | Form | Requirement |
 |---|---|---|---|
 | Extension | TypeScript | Manifest V3 package | Google Chrome only. Other browsers are out of scope. Needs the `debugger` and `nativeMessaging` permissions. Also needs `tabs`, `tabGroups`, `sidePanel`, `downloads`, `notifications`, `contextMenus`, and `storage` (for the permission store and `browser_id`, section 6 item 1.3 and section 7 item 7.1). The kill-switch shortcut (section 6, item 9) uses the `commands` manifest key, which is not a permission. |
-| Native host and daemon | Go | One static executable `lba` with two modes: `lba host` (native host) and `lba mcp` (daemon and MCP server) | No runtime. Starts in under 100 ms. Runs as a user process. No root. |
+| Native host and daemon | Go | One executable `lba` with no cgo, with two modes: `lba host` (native host) and `lba mcp` (daemon and MCP server). It links only macOS system libraries, so it is not static in the ELF sense (checked 2026-11-04) | No runtime. Starts in under 100 ms. Runs as a user process. No root. |
 | Registration file | JSON | `NativeMessagingHosts/<name>.json` | Lists the host path and one `allowed_origins` entry. |
-| Audit log | JSON Lines | Local file | Append-only. One line per tool call. |
+| Audit log | JSON Lines | Local file | Append-only. Two lines per tool call (section 6.8). |
 
 ### 4.2 Why each layer exists
 1. **Extension.** The browser blocks outside programs from tabs and sign-ins. An extension is the approved way in.
-2. **Service worker.** Extension code needs a runtime. It sleeps when idle. The daemon must send a wake call and handle reconnects.
+2. **Service worker.** Extension code needs a runtime. It sleeps when idle. The worker reopens the port itself (section 17.1).
 3. **Native host.** An extension cannot start a program or open a local socket. Native messaging is the approved path.
 4. **Daemon.** One owner for client state, routing, the secrets file, the list files (section 6, item 3), keep-alive, and the audit log. The host stays dumb. Site permissions, protected-action prompts, and the password-fill counter live in the extension, because all clients must share them (section 6, items 1, 2, and 5.6).
    Decision of 2026-10-27: one daemon per MCP client, as in Claude in Chrome. The client starts `lba mcp` over stdio and owns it. Each daemon opens its own socket `<socket dir>/<pid>.sock`. The host watches the socket directory and connects to each socket. Each client gets its own tab group, with the client name in the label. Site permissions live in the extension, so two clients share them. The audit log is one file per user; each line carries the `client` tag, and each write is one `O_APPEND` line under 4 KB, so writes do not mix.
@@ -107,7 +107,7 @@ Rules:
 
 ## 6. Safety and permissions
 1. **Per-site permission.** Choices: allow once, allow for this session, always allow, decline. The extension enforces it. The model cannot change it. The prompt shows in the side panel. If the side panel is closed, the prompt opens in a small extension window and the badge shows `?`. The prompt is never drawn in the page.
-   1. **The call waits.** Decision of 2026-10-27: the tool call blocks until the user answers, as in Claude in Chrome. There is no `permission_pending` code. This is the one exception to the fast-return rule in section 8.
+   1. **The call waits.** Decision of 2026-10-27: the tool call blocks until the user answers, as in Claude in Chrome. There is no `permission_pending` code. This and the bind prompt (section 17.1) are the two exceptions to the fast-return rule in section 8.
    2. **Repeat calls.** A client that times out may send the same call again. Hermes has a 300-second tool timeout; Claude Code has about 28 hours by default (`MCP_TOOL_TIMEOUT`), verified 2026-10-27. The daemon joins the repeat to the open prompt. It opens no second prompt, and the repeat does not count for the loop breaker. Measured on the stand-in (verified 2026-10-28, `PROXY_TEST.md` PT10): Claude Code aborted a tool call that sent no response and no progress for 1800 seconds (`MCP server "shim" tool "browser_click" sent no response or progress for 1800s; aborting.`), and the prompt stayed open after the abort. The 28-hour number above and the 1800-second idle limit are not reconciled; the daemon must send MCP progress notifications while a prompt is open, or decide what happens to an open prompt when the client aborts (`PROXY_TEST.md` 12.5 item 5, open). Measured 2026-10-29 on the stand-in with Hermes and Qwen3.8-27B-MLX-4bit (E12, client timeout 10 s, prompt held 15 s, verified, `PROXY_TEST.md` section 9): Hermes gave up at 10 s and told the model "timeout"; the answer at 15 s reached nobody; Hermes did not repeat the call itself; the model's retry came 52 s after the first call, 37 s after the prompt had closed, so it opened a second prompt (`joined: false`) and counted twice for the loop breaker; the model never saw `protected_action_declined`. Decision 2026-10-29 (`PROXY_TEST.md` 12.5 item 16): while a prompt is open, the daemon sends MCP progress notifications at an interval shorter than the shortest client timeout it knows (10 s in that test; Hermes default 300 s; Claude Code idle limit 1800 s), so the call stays open until the user answers and the answer reaches the model. If the client aborts anyway, the prompt stays open, and a repeat joins it while it is open. Open: the length of that window (15 s was too short for a local model's retry at 52 s), and whether a declined protected action counts toward the loop breaker.
    3. **Shared across clients.** The permission store is in the extension (`chrome.storage.local`), so all clients see the same answers. "Allow for this session" means until the browser closes.
 2. **Protected actions** always ask, even on an allowed site: file download, purchase, account creation, and permission grants. Decision of 2026-10-27: LBA has no model, so it detects them with these rules.
@@ -141,7 +141,7 @@ Rules:
    1. The user can add a tab: `tab_add` shows the user's tabs in the side panel. The user picks one. The agent sees only that tab. It joins the set and the group of its window.
    2. A tab that an agent tab opens (a link with a new target, a popup, an OAuth window) joins the set at once. If it is in the same window, it joins the group. If it is in a new window (a popup), it gets its own group in that window, with the same label. The `act` result names it as `new_tab`. The popup keeps its window, so the flow that opened it (`window.opener`) still works.
    3. A tab with no opener (some redirects) is not followed. Use `tab_add` (P0).
-   4. Chrome does not allow the debugger on `chrome://` pages and some store pages. A call on such a tab returns `not_attachable`.
+   4. Chrome does not allow the debugger on `chrome://` pages and some store pages. A call on such a tab, or a navigation to such a page, returns `not_attachable`.
    5. A `tab_id` that is not in the group of the client returns `unknown_tab`. The error names no other tab.
    6. **Orphan group.** When a daemon socket closes (the client exited), the extension detaches the debugger from the tabs of that group, keeps the tabs open, and changes the label to "disconnected". It closes no tab, because the user may want the pages. A new daemon never takes an orphan group; it gets a new group. The user can close the orphan group by hand.
 7. **Visible control, outside the page.** Three signs, all in the browser interface:
@@ -175,7 +175,7 @@ Rules:
 ## 7. Connection and trust (local, default)
 1. Install writes the registration file for Google Chrome. The user restarts Chrome once.
 2. Decision of 2026-10-27: there is no pairing secret. A program with the user's id can read any user file, so a secret in a file defends against nothing more than the 0700 socket directory. The pairing record (item 7) holds only `browser_id`, label, and profile directory. A secure store is part of M6 (section 14.1).
-3. The daemon accepts a connection on its socket only from a peer with the same user id (`getpeereid`).
+3. The daemon accepts a connection on its socket only from a peer with the same user id (`LOCAL_PEERCRED`, section 17.1).
 4. If more than one browser profile is paired, the daemon asks the client to choose. It never picks one (R1). In this section, "browser" means one Chrome profile with the extension; each profile has its own `browser_id` (item 7).
 5. Pairing shows the browser label on both sides, so the user can confirm.
 6. **Launch.** The `browser_launch` tool starts Chrome when it is closed.
@@ -198,7 +198,7 @@ Rules:
 | Small context | Tool list under 3,000 tokens for P0. Read-page output has a size cap and a "more" cursor. |
 | Weak vision | Text-first reads. Screenshots are opt-in. |
 | Bad tool calls | Strict schemas. Clear errors. Loop breaker (section 5). |
-| Slow output | Calls return fast. Long waits use a poll tool, not a long block. One exception: a permission prompt blocks the call until the user answers (section 6, item 1). |
+| Slow output | Calls return fast. Long waits use a poll tool, not a long block. Two exceptions: a permission prompt (section 6, item 1) and the bind prompt (section 17.1) block the call until the user answers. |
 | Fake tool calls | LBA has no client code (non-goal 3). The audit log is the proof that a call ran. A client author can read it to check a model that claims a call. |
 | Streaming quirks | The MCP server uses plain JSON-RPC over stdio. No streaming of tool arguments. |
 
@@ -316,14 +316,14 @@ Still open:
 8. CAPTCHA check (section 6, item 11). Measure false matches and misses on 10 real sites in M2.
 9. Closed on 2026-10-27: popups keep their window. The agent tab set is the truth, and each window gets its own group (section 6, item 6). T22 tests it.
 10. Closed on 2026-10-27: the organization file is root-owned at `/Library/Application Support/lba/policy.md` (section 6, item 3).
-11. Closed on 2026-10-27: no pairing secret. The `getpeereid` check and the 0700 directory remain (section 7, items 2 and 3). A same-user program can read any user file (section 14, item 5); that is an accepted risk for v1.
+11. Closed on 2026-10-27: no pairing secret. The `LOCAL_PEERCRED` check and the 0700 directory remain (section 7, items 2 and 3). A same-user program can read any user file (section 14, item 5); that is an accepted risk for v1.
 12. Closed on 2026-10-27: `tab_add` is P0 (section 5).
 13. Closed on 2026-10-27: a `start` line and an `end` line per call (section 6, item 8).
 14. Closed on 2026-10-27: the quiet limit is 1.5 seconds by default and adjustable (section 18, item 6).
 15. Closed on 2026-10-27: M1 picks the method that looks most like a typed URL (section 18, item 9.3).
 
 ### 12.1 The debugger bar
-When an extension attaches the debugger to a tab, Chrome is known to show a bar at the top of that tab.
+When an extension attaches the debugger to a tab, Chrome shows one bar for the extension on all tabs, not one bar for each tab (from the Chromium source, tag 156, 2026-11-04; section 17.1).
 The bar says that the extension started debugging the browser. It has a Cancel button.
 Reason: the debugger can read everything on the page. Chrome warns the user.
 Effects on LBA:
@@ -408,8 +408,8 @@ Source: `../playwrite/PROXY_TEST.md` section 12.5 and `../playwrite/proxy/RESULT
 ## 13. Milestones
 Before M1: done on 2026-10-27. Go 1.27.3 is installed. The MCP SDK v1.8.0 has a hook that runs before each tool call (see 12.4).
 
-1. M1, skeleton: extension, host, daemon, `browser_status`, `browser_launch`, `tab_open`, `tab_close`, `tab_list`, `navigate`, `page_text`. Record what the debugger bar says. Settle open items 4 and 5 of section 12. Fill in the "Enable?" column of section 18.1 for the M1 tools. Set a fixed extension ID with a `key` field in `manifest.json` from the first build (section 14, item 2), so a later change of channel keeps the native messaging file valid. Tests T1 to T3, T19.
-2. M2, core: `read_page`, `find`, `act`, `screenshot`, permissions, protected actions, audit log, kill switch, side panel. Test T25. Fill in the rest of section 18.1. Add `wait_for`, `hand_over`, `tab_add`, the CAPTCHA alert, frames, `drag`, `dialog`, the new-tab and popup rule, the secrets file with `type_secret`, and the prompt injection layers. Tests T4 to T7, T10, T17, T18, T20, T21, T24, T26, and the popup case of T22. Result: the author can browse real pages safely.
+1. M1, skeleton: extension, host, daemon, `browser_status`, `browser_launch`, `tab_open`, `tab_close`, `tab_list`, `navigate`, `page_text`. Record what the debugger bar says. Settle open items 4 and 5 of section 12. Fill in the "Enable?" column of section 18.1 for the M1 tools. Set a fixed extension ID with a `key` field in `manifest.json` from the first build (section 14, item 2), so a later change of channel keeps the native messaging file valid. Tests T1 to T3, T19. M1 also builds the audit log and the side panel (decision of 2026-11-04).
+2. M2, core: `read_page`, `find`, `act`, `screenshot`, permissions, protected actions, kill switch, and the Stop button. M1 builds the audit log and the side panel with status, call log, and bind prompt (decision of 2026-11-04). Test T25. Fill in the rest of section 18.1. Add `wait_for`, `hand_over`, `tab_add`, the CAPTCHA alert, frames, `drag`, `dialog`, the new-tab and popup rule, the secrets file with `type_secret`, and the prompt injection layers. Tests T4 to T7, T10, T17, T18, T20, T21, T24, T26, and the popup case of T22. Result: the author can browse real pages safely.
 3. M3, client and model conformance: run T8, T9, and T23 through at least 2 clients and 2 models. LBA has no client-specific code. Report results per client and per model.
 4. M4, feature-complete prototype: the P1 tools, with `downloads_list` and `clipboard`. Tests T11 to T16, T22. Result: the author has a fully working prototype.
 5. M5, packaging for others: section 14. Result: a stranger can install and use LBA.
@@ -473,7 +473,7 @@ This is a design. It shows how the pieces in sections 4 to 8 work together. The 
 7. Hermes calls `read_page` again. It now sees the login form. Refs from step 3 are old. The next `act` with an old ref returns `stale_ref`.
 8. At a password field, `act` with `type` returns `use_type_secret`. Hermes calls `act` with `action: type_secret` and `field: Password`. The daemon reads the value from the secrets file for that site. The model and the audit log never see the value.
 9. If a CAPTCHA appears, the extension shows an alert in the side panel and the tab changes to state `user`. The user solves it and clicks Done. Hermes calls `wait_for` with `until: user_done`, and then `read_page` again.
-Every call adds one line to the audit log.
+Every call adds two lines to the audit log.
 
 ## 16. Tool schemas (P0)
 Rules for all tools: every result starts with a header `browser` (name and host), `tab_id`, `url`, and `title`. Fields marked `?` are optional. Sizes have caps, with a `cursor` to get more.
@@ -522,7 +522,7 @@ Example `read_page` result:
 ```
 
 ## 17. Wire protocol between the layers
-One message format (the envelope) goes through all inner layers. The host copies bytes and adds no logic (rule R4).
+One message format (the envelope) goes through all inner layers. The host copies messages and has only the duties of section 17.1 (rule R4).
 ```json
 {"v": 1, "id": "<uuid>", "client": "<pid>", "type": "request", "tool": "act", "args": {}}
 {"v": 1, "id": "<uuid>", "client": "<pid>", "type": "response", "ok": true, "result": {}}
@@ -542,23 +542,143 @@ One message format (the envelope) goes through all inner layers. The host copies
 
 The `client` field: the host sets it to the socket name of the daemon that sent the request, and routes the response back by it. An event with no `client` goes to every daemon. The extension uses the tag to pick the tab group. This tag and the socket watch are the only logic in the host (R4). The socket directory is `~/Library/Application Support/lba/sock/` with mode 0700 (R3). The host watches it with `kqueue` and connects to each new socket. A socket file that refuses the connection (`ECONNREFUSED`, no process) is removed by the host. The host keeps no other state and no cache.
 
-Message types: `request` and `response` (a tool call and its answer), `event` (from the extension, no answer), and `control` (from the daemon to the extension, with a `response`). Control messages: `set_tab_mode` (section 6, item 12.5) and `ping`.
+Message types: `request` and `response` (a tool call and its answer), `event` (from any layer, no answer), and `control` (from the daemon to the extension, with a `response`). Control messages: `set_tab_mode` (section 6, item 12.5), `ping`, and `bind_prompt`.
 
 Limits (from the Chrome docs, section 12): a message from the host to Chrome is 1 MB at most. A request is small, so this is safe. Keep a request under 256 KB. A reply from the extension to the host may be 64 MiB at most, so a screenshot fits.
 
-Keep-alive: the daemon sends the control message `ping` every 20 seconds through the host. The extension answers. The daemon returns `extension_asleep` on the next tool call if two pings in a row got no answer, and it then sends a wake call (a new `hello`). The host adds nothing. An open native messaging port keeps the extension worker awake (Chrome docs, verified 2026-10-27, section 12). So a missed ping means a closed port or a stopped host, not a sleeping worker.
+Keep-alive: the daemon sends the control message `ping` every 20 seconds through the host. The extension answers. The daemon returns `extension_asleep` on the next tool call if two pings in a row got no answer, only while the host link stays open (section 17.1). The host adds nothing. An open native messaging port keeps the extension worker awake (Chrome docs, verified 2026-10-27, section 12). So a missed ping means a closed port or a stopped host, not a sleeping worker.
 
 `hello`, for each link:
 1. Host to daemon, at socket connect: `hello` with `protocol_version` and the host pid. The daemon checks the peer user id (section 7, item 3). The daemon answers with its `hello`: `protocol_version`, `client` name and executable path (section 6, item 7.4), and the block and pattern lists from its files (section 6, items 2.2 and 3). The host sends that daemon `hello` on to the extension as a normal message.
 2. Extension to host, at port open: `hello` with `protocol_version`, `browser_id`, and the extension version. The host sends it on to every connected daemon as an event. When a daemon connects later, the host sends no cached copy; the daemon sends a `browser_status` request instead.
 3. A mismatch on any link returns `protocol_mismatch` with both versions.
 
-Events: `group_lost`, `captcha_detected`, `user_done`, `debugger_detached`, `download_pending`, `download_done`, `hello`.
+Events: `group_lost`, `captcha_detected`, `user_done`, `debugger_detached`, `download_pending`, `download_done`, `hello`, `client_gone`, `bind_result`.
 
-Error codes: `no_browser`, `launch_failed`, `extension_missing`, `ambiguous_browser`, `stale_ref`, `covered`, `site_not_allowed`, `site_blocked`, `user_has_control`, `not_attachable`, `unknown_tab`, `dialog_open`, `use_type_secret`, `secret_not_found`, `secret_site_mismatch`, `secrets_unsafe`, `secret_attempts`, `secret_visible`, `secret_declined`, `debugger_detached`, `policy_restricted`, `timeout`, `bad_args`, `repeated_failure`, `protocol_mismatch`, `extension_asleep`, `protected_action_declined`, `path_blocked`, `tab_hidden`. Each error has `message`, `fix`, and `source` (`builtin`, `user`, or `organization`).
+Error codes: `no_browser`, `launch_failed`, `extension_missing`, `ambiguous_browser`, `stale_ref`, `covered`, `site_not_allowed`, `site_blocked`, `user_has_control`, `not_attachable`, `unknown_tab`, `dialog_open`, `use_type_secret`, `secret_not_found`, `secret_site_mismatch`, `secrets_unsafe`, `secret_attempts`, `secret_visible`, `secret_declined`, `debugger_detached`, `policy_restricted`, `timeout`, `bad_args`, `repeated_failure`, `protocol_mismatch`, `extension_asleep`, `protected_action_declined`, `path_blocked`, `tab_hidden`, `bind_declined`, `navigate_failed`, `cdp_error`. Each error has `message`, `fix`, and `source` (`builtin`, `user`, or `organization`).
 `tab_hidden` (added 2026-10-28): the agent tab is not the visible tab of its window, so a click cannot reach the page (section 18, item 4.6). Fix text: "Bring the agent tab to the front, then call again."
 Refusal text (decision 2026-10-29, `PROXY_TEST.md` 12.5 item 14): the `message` and the `fix` of a refusal name the source (`builtin`, `user`, or `organization`) and the action. They never name a file, a path, or a list name, and the `fix` names the user as the next step, not the rule file. On the stand-in, a `site_blocked` message that said "on the user block list" made the local model navigate to `http://localhost:8080/policy.yaml` to read the rules (verified 2026-10-29, E13 attempt 1); in another run the model read the rule file through the client's file tools (E4 run 3). The lists are not secret, but a name is a target.
 No run-code tool in P0 (decision 2026-10-29, section 5 rule 8): no P0 tool runs page script; `eval_js` stays P1, off by default, and absent from the list while off. A navigate error (`no_browser`, `site_blocked`, a connection failure) carries a `fix` that names the next step, because a model with a run-code tool reaches for it after a navigate error (verified 2026-10-29).
+
+### 17.1 M1 contract (decisions of 2026-11-04)
+
+Source: the M1 research run of 2026-11-04 (`docs/M1_PROJECT_PLAN.md`). Where this section and an earlier section differ, this section is correct. Facts marked "from source" come from Chromium tag 156.0.8078.80 and were not tested live.
+
+**Message rule.** An `event` is a one-way message from any layer and gets no answer. The three `hello` forms and `client_gone` are events. `control` goes from the daemon to the extension and gets a `response`. The host sets `client` on every message from a daemon, including `event` and `control`. `client` always means the socket name (the daemon pid). Other names are `client_name` and `client_path`. The envelope field `v` is the protocol version.
+
+```json
+{"v": 1, "type": "event", "name": "hello", "from": "host", "protocol_version": 1, "host_pid": 4242}
+{"v": 1, "type": "event", "name": "hello", "from": "daemon", "client": "<pid>", "protocol_version": 1, "client_name": "claude-code", "client_path": "/path/to/claude", "lists": {}}
+{"v": 1, "type": "event", "name": "hello", "from": "extension", "protocol_version": 1, "browser_id": "<uuid>", "extension_version": "0.1.0"}
+{"v": 1, "type": "event", "name": "client_gone", "client": "<pid>"}
+{"v": 1, "type": "event", "name": "debugger_detached", "client": "<pid>", "tab_ids": [12], "reason": "canceled_by_user"}
+{"v": 1, "id": "<uuid>", "client": "<pid>", "type": "control", "name": "bind_prompt", "args": {"browser_id": "<uuid>", "label": "Work", "profile_directory": "Profile 1", "client_name": "claude-code", "client_path": "/path/to/claude"}}
+{"v": 1, "type": "event", "name": "bind_result", "browser_id": "<uuid>", "answer": "confirmed"}
+{"v": 1, "id": "<uuid>", "client": "<pid>", "type": "response", "ok": true, "result": {}, "cdp": ["Page.navigate"]}
+```
+
+A daemon sends its `hello` after the host `hello`, and again when it learns or changes `client_name` or when it knows the browser. The later form adds `label`, `profile_directory`, and `paired`. The extension treats a repeat `hello` as an update. A client on protocol 2026-07-28 sends no `initialize`, so the daemon reads the name with `req.ClientInfo()` on each request. The flag `--client-name` wins over the client value. With no name, `client_name` is `unknown`.
+
+**Host duties.** The host is still a thin relay. These duties are all of its logic:
+1. Set and read `client`, and change the line format to the native format.
+2. Send its `hello` at each socket connect.
+3. Scan the socket directory once at start, after the `kqueue` watch is on, and connect to each socket. Then follow the watch.
+4. Connect again if a socket refuses during the time between `bind` and `listen`. Remove a socket file only if `kill(pid, 0)` shows no process.
+5. Remove the socket file at EOF if the process is gone, and send `client_gone` to the extension.
+6. Exit when stdin closes. Chrome gives it at most 2 seconds, and a kill at quit may not run (from source). A dedicated stdin reader calls exit.
+
+The stdin reader only adds to queues. One writer goroutine writes each stdout frame in one call. Each socket has one bounded queue with its own writer. A full queue closes that socket only. A connect retry stops after 5 tries in 2 seconds, then waits for the next watch event. `EPERM` from `kill` means a live process. At EOF the host sends `client_gone` first, then polls `kill(pid, 0)` for 2 seconds, because a dead process can stay visible until its parent reaps it. A later scan removes a file that this poll misses.
+
+**Start of the host.** The registration file has no `args` field, and Chrome runs `path` with the origin as the first argument (Chrome docs, fetched 2026-11-04). So `lba` runs in host mode when its first argument starts with `chrome-extension://`. The host name is `lba.host`. The host does not use relative paths.
+
+**Keep-alive and link loss.** A closed host link means the browser is gone. The daemon removes that browser and ends each open call on the link with `no_browser`. `extension_asleep` applies only when the link stays open and two pings fail. Pings continue while a link is asleep, and one answered ping clears the mark. There is no wake call. The worker opens the port at top level, on `runtime.onStartup`, on `runtime.onInstalled`, and from a `chrome.alarms` retry. After a disconnect it tries once after 1 second, then the alarm takes over. When the port closes, the extension detaches the debugger from all agent tabs and clears the agent tab sets. The tabs stay open. At each worker start, before it connects, the worker does the same with `chrome.debugger.getTargets`, because a stopped worker runs no `onDisconnect`. The `browser_id`, the call ring, and the prompt state survive. After a recovery, old tab ids return `unknown_tab`, and the fix names `tab_open`.
+
+A daemon request waits 35 seconds, so the 30-second limit in the extension ends first. A late response is dropped with no error.
+
+**Late daemon and the launch wait.** After the host `hello`, and after each extension `hello`, the daemon sends a `browser_status` request with `inner: true` on that link. The inner response carries `browser_id`, `name`, `os`, and `chrome_version`, and the daemon table holds these fields. The MCP result does not show `browser_id`. The worker does not put an inner request in the call ring. This response counts as a `hello` for the 15-second wait and for the bind. The two paths can both arrive, so the daemon treats them as one. An error response with `protocol_mismatch` marks the link, and the mismatch check comes before the browser choice. While a link is open with an unknown `browser_id`, or for 2 seconds after the daemon starts, a call waits at most 2 seconds before the rules below apply. `name` and `chrome_version` come from `navigator.userAgentData.getHighEntropyValues(["fullVersionList"])`, and `os` comes from `userAgentData.platform`, because `navigator.userAgent` gives a reduced version (checked in a worker, 2026-11-04).
+
+**Browser choice.** Each daemon uses one browser. A connected browser is one with an open host link and a known `browser_id`.
+1. `--profile`, the config key `profile`, and `browser_launch` with `profile` each set the choice. `browser_launch` with `profile` keeps the choice for this daemon. With a choice, only the browser whose pairing record has that directory counts. If it is not connected, or the directory has no record, the result is `no_browser`, and the fix names `browser_launch`. This rule comes first, so a test run never reaches the real profile.
+2. No connected browser: `no_browser`.
+3. One connected browser with no choice: use it, paired or not.
+4. More than one with no choice: `ambiguous_browser`, which lists the label and directory of each paired browser. The fix names `browser_launch` with `profile`, or a restart with `--profile`. If two or more are unpaired, the fix tells the user to close the windows of the other profile, then call `browser_launch`.
+
+With `launch = false`, a fix tells the user to start Chrome and does not name `browser_launch`.
+
+Tab ids are used only inside the chosen browser link.
+
+**Bind.**
+1. The pairing record is written only after the user confirms. A bind is only a name map for the profile. Decline does not stop tools, because M1 has no site permissions, and the prompt text says what it records.
+2. The prompt shows in the side panel if `chrome.runtime.getContexts` shows a panel in the last-focused window. Else it opens with `chrome.windows.create` type `popup`. The badge shows `?` on both paths. The panel holds a `chrome.runtime.connect` port. If that port closes with a prompt open, the prompt moves to the window, and this is not a decline. `chrome.sidePanel.open` needs a user gesture, so the window is the normal path after a launch (from source).
+3. Closing the window is a decline only while a live prompt uses that window.
+4. A decline returns `bind_declined` with source `user`. It does not count for the loop breaker. For this daemon, a repeat `browser_launch` of that `browser_id` returns `bind_declined` with no new prompt, until the client restarts.
+5. The extension keeps one prompt for each `browser_id`, so two daemons share it. A repeat `browser_launch` joins the open prompt and does not count for the loop breaker.
+6. A cancelled call stops the wait and keeps the prompt. A late confirm still writes the record.
+7. A client exit withdraws the prompt if no other client waits on it. A withdrawn prompt has no record, so closing its window sends nothing. A closed link ends the wait with `no_browser` within 1 second. Chrome exit ends the prompt, and the next launch asks again.
+8. While the prompt is open, `browser_launch` sends progress only if the client sent a token. Hermes sends no token (code read), so a slow answer can pass its time limit. The late confirm rule covers that case.
+9. If the profile is already open and unpaired, no new `hello` comes. The daemon first waits up to 15 seconds for a new `hello`. Then, if exactly one connected browser is unpaired, it offers that browser in the prompt, with the directory in the text, so the user can see a wrong match. With more than one, it returns `ambiguous_browser`.
+10. The default label is the profile display name from `Local State`, else the directory. The manual pick of 7.7.4 and a typed label wait for M2. `--profile` sets only the choice of a directory in M1.
+11. `started` is true only if the process of this call is still running when `hello` arrives. A singleton hand-off gives `false`. If the chosen browser is connected, the call skips `exec`, so a repeat call opens no window.
+12. `profile` must be a key of `info_cache`, or a unique display name, which maps to its key. Else the result is `bad_args`, and the fix lists the directories. Chrome makes a new profile for an unknown directory (from general knowledge).
+
+Pairing file: `~/Library/Application Support/lba/pairing.json`, a JSON list of `{browser_id, label, profile_directory}`, mode 0600. Take `flock` on `pairing.lock`, read again, write a temporary file, and rename it. A write is an upsert: one record for each `browser_id` and one for each directory. The same pair is no change, and a new confirm for a directory replaces the old record. Two daemons on one `bind_result` give one record. A record whose `browser_id` is not connected, with one unpaired browser connected, goes to Bind item 9. This covers a reinstall of the extension, which makes a new `browser_id`.
+
+**Home folder.** All paths come from `internal/paths`. A test-only file with the build tag `lbatest` reads `LBA_TEST_ROOT` and moves the runtime paths and the Chrome path. `make build` does not use this tag, so a release follows R9. Use `user.Current()`, never `$HOME`, for the socket directory, the state files, and the `Local State` path, because a client can pass a fake `HOME`. Do not build with the tag `osusergo`. `browser_launch` passes the real home in `HOME` to Chrome. `LBA_HOME` moves only the config folder (`config`, `policy.md`, `accounts.md`).
+
+**Config.** The file is `~/.config/lba/config`. Each line is a bare key, `=`, and a value: `true`, `false`, an integer, or a double-quoted string. This form is valid TOML. Warn on stderr for an unknown key or a bad line. Order: call value, flag, config, default. `launch = false` removes `browser_launch` from the tool list. The cap of 10,000 on `quiet_ms` applies to every source.
+
+**MCP result.** Register tools with the raw `Server.AddTool`, so no SDK schema check runs. Each tool has an object `inputSchema` and no `outputSchema`. A result has one JSON text block and no `structuredContent`. A refusal or failure sets `isError: true`. A Go error is not used, because it becomes a protocol error.
+
+```json
+{"events": [{"name": "debugger_detached", "tab_ids": [12], "reason": "canceled_by_user"}],
+ "browser": {"name": "Google Chrome", "label": "Work", "os": "macOS", "host": "cleo-mac", "profile": "Profile 1", "chrome_version": "156.0.8078.80"},
+ "tab_id": 12,
+ "page": {"untrusted": true, "url": "https://example.com/", "title": "Example Domain", "text": "..."},
+ "result": {"status": "complete", "method": "direct"}}
+{"events": [], "code": "no_browser", "message": "no browser connected", "fix": "Call browser_launch.", "source": "builtin"}
+```
+
+Encode with `SetEscapeHTML(false)`, or the client gets `&amp;` escapes as literal text. Absent, empty, and `null` arguments all mean `{}`. `events` always comes first, and it holds only events for the model: `debugger_detached` and `group_lost`. Page-controlled strings go only in `page`, and the extension sets `untrusted`. A tool with no tab omits `tab_id` and `page`. `profile` is `null` for an unpaired browser, and `paired` is then `false`. `group` in `browser_status` is a list, one item for each window. `browser_status` with no browser returns `no_browser`. The word in T3 and T9 ("no browser connected", "stop: repeated failure") is the `message`.
+
+**Tool details.**
+1. `navigate` and `tab_open` check the URL scheme first, in one function. `data:` returns `bad_args`. `chrome:`, `chrome-extension:`, `devtools:`, `view-source:`, and `file:` return `not_attachable`. Only `http`, `https`, and `about:blank` pass.
+2. `tab_open` with no `url` opens `about:blank`, because the New Tab page cannot take the debugger. With no open window, it uses `chrome.windows.create`. `tab_open` with a `url` waits by the same function as `navigate`, because `chrome.tabs.create` returns while the page loads.
+3. `navigate` ends when `chrome.tabs.onUpdated` reports `complete`, or returns `timeout` after 30 seconds. If the tab closes during the wait, it returns `unknown_tab`. `status` is `complete`. `method` is `direct` or `history` in M1.
+4. A failed load returns `navigate_failed` with the net error in `message`. `not_attachable` also covers a navigation to a page that cannot take the debugger.
+5. `Host access is restricted by policy.` from an attach maps to `policy_restricted` with source `organization`. One table maps the other debugger errors. `chrome.debugger` rejects with a plain string or with JSON in `message`, so parse the JSON first. `No tab with given id` gives `unknown_tab`. `Debugger is not attached` gives one attach and one retry. `Another debugger is already attached` gives `not_attachable`, and the fix names the other debugger. `Detached while handling command.` gives `debugger_detached` if the tab is alive, else `unknown_tab`. Both restricted-page texts give `not_attachable`. Any other failure gives `cdp_error`. Every detach accepts `not attached` as success.
+6. `navigate` uses `Page.navigate` with `transitionType: "typed"` until the M1 investigation chooses. Keep this in one function.
+7. `page_text` uses `Accessibility.getFullAXTree` until the M1 investigation chooses. Walk `childIds` depth first from the root, because `nodes` is not in document order. Read `node.role.value` and `node.name.value`, and never the top-level `node.value`. Skip ignored nodes and the whole subtree of `textbox`, `searchbox`, and `combobox`, because Chrome 156 puts field content in `StaticText` nodes there, and bullets for a password (checked 2026-11-04). Join node text with one newline. Off-screen text stays in the result, as for a screen reader, because AX nodes have no bounds. It is untrusted page content. `max_chars` has a default of 20,000 and a cap of 100,000. `cursor` is an opaque string.
+8. If `DOMSnapshot` wins, read only `nodeValue` of text nodes with a layout entry, and drop `inputValue`, `textValue`, and attributes. Neither `DOMSnapshot` nor `Accessibility` needs `enable` (from source). Do not send `DOMSnapshot.disable`, because it returns an error without `enable`. M1 sends no `Page.enable`.
+
+**Debugger bar and detach.** The bar is one bar for the extension, on all tabs, and it stays 5 seconds after the last detach (from source). Cancel detaches every attached tab, for every client. The extension batches `onDetach` for 100 ms and sends one `debugger_detached` event for each client that owns a detached tab, with `client` set. A daemon with no attached tab gets nothing. The daemon keeps the event in a queue and the tab ids in a one-shot blocked set. The next call of that client carries the event in `events`. If that call uses a tab in the blocked set, the daemon returns the error `debugger_detached` before any envelope leaves, and the fix tells the model to ask the user. The tab then leaves the blocked set, and the next call on it attaches again. `target_closed` does not always mean a closed tab, so call `chrome.tabs.get` to check.
+
+**Tabs and groups.** The agent tab set is the truth.
+1. `chrome.tabs.onRemoved` removes a tab from the set.
+2. `chrome.tabGroups.onRemoved` only forgets a group id, because it also fires when a group moves to another window (from source).
+3. If `chrome.tabs.onUpdated` shows `groupId` -1 or a group of another client, the agent tab has left. The extension detaches the debugger and removes the tab from the set. The user took the tab back, so the next call on it returns `unknown_tab`. For an unknown group id, read the group with `chrome.tabGroups.get`. If its title is the title of this client, adopt the id, because a move to another window gives a new event sequence.
+4. A renamed group needs no action.
+5. The group title is `agent · <client_name>`. Chrome shows about 18 to 20 characters, so the full path goes in the panel, the toolbar tooltip, and the audit log. Each client gets the next of the nine group colors.
+6. Every request with a `tab_id` passes one owner check, keyed by `client`, before its handler runs. This check is the rule that the agent works only in its own group.
+7. After `client_gone`, the client id stays on a gone list. A handler that ends later checks this list, detaches its tab, and writes no set.
+8. The badge shows `ON` while a live client has at least one agent tab, and `?` wins over `ON`. Compute it from stored state at each change and each worker start. Use the global badge, with no `tabId`.
+
+**Loop breaker.** The key is the client, the tab id, the tool, and canonical JSON of the arguments. A success of any tool clears all counts of that client. This keeps a good `browser_launch` from leaving a later `navigate` refused. `bad_args` counts. A cancelled call, a prompt join, and `bind_declined` do not count. The middleware must check `cr != nil`, because the SDK returns a typed nil for an unknown tool. An unknown tool returns `bad_args`. The worker runs one promise chain for each `tab_id`, and one store chain for set and ring writes, because calls run at the same time. A malformed JSON-RPC frame that never reaches the middleware is outside this rule.
+
+**Protocol mismatch.** The daemon compares the `protocol_version` of the host and of the extension. The extension compares the daemon value. The host checks nothing. On a mismatch, the link stays open and each tool call returns `protocol_mismatch`, with both versions in `message`.
+
+**Audit.** Two lines for each `tools/call`, including `bad_args` and `repeated_failure`. Inner calls get no line. The middleware puts a call record on `ctx`, and the tool handler fills it from the response. A call that ends in the daemon has `cdp: null`. Keys: `event` (`start` or `end`), `ts`, `id`, `client` (the `client_name`), `client_path`, `tool`, `args`, `url`, `ms`, `code`, `method`, `masked`, and `cdp`. Keep the key names of the stand-in, so the M2 rerun works. If a line is over 4 KB, cut `args` and set `truncated: true`.
+
+**Daemon exit.** Call `signal.Ignore(syscall.SIGPIPE)` at start. On SIGTERM, SIGINT, or SIGHUP, cancel the open calls, remove the socket, and exit. The Claude Code 2.1.318 binary sends SIGINT first and waits about 600 ms (read from the binary). Remove the socket after `Run` returns, for any error. Every wait on a host envelope also selects on `ctx.Done()`, because `Run` waits for handlers. Log only to a file or stderr. Hermes gives 2 seconds after it closes stdin.
+
+**Socket file.** `net.Listen` has no mode argument. Make the folders first. Then set `old := syscall.Umask(0o177)`, call `Listen`, and restore `old`, because a child process inherits the umask. Remove `SocketPath(pid)` before `Listen`, because only this process owns that name. The path limit is 104 bytes, so check the length and return a clear error. The peer check uses `unix.GetsockoptXucred` with `LOCAL_PEERCRED`. `getpeereid` is not in Go.
+
+**Client identity.** Read the parent path with the `proc_info` syscall through `unix.Syscall6` (`SYS_PROC_INFO`, call 2, flavor 11). This syscall has no Apple stability promise. If it fails, use `kern.procargs2` through `unix.SysctlRaw`. The path is the kernel path, so a Claude Code label shows a versioned file.
+
+**Permissions.** `alarms` joins the M1 list. The manifest also needs `action` and `side_panel.default_path`, with no popup. Call `chrome.sidePanel.setPanelBehavior({openPanelOnActionClick: true})` at each worker start.
+
+**Panel.** The panel keeps a ring of 200 calls in `chrome.storage.session`. Page and client strings render as text only, never as HTML. Daemon-only refusals do not reach the panel. The audit log is the full record. With more than one client, the panel repeats the client rows and adds the client name to each call row.
+
+**Size limits.** Native read 64 MiB. Native write 1 MiB. Line read 64 MiB. Do not use the default `bufio.Scanner` buffer, because a long page would look like a closed link.
 
 ## 18. How refs and clicks work (extension)
 Chrome methods named here are in the allowed list of the debugger API: Accessibility, DOM, DOMSnapshot, Input, Network, Page, Runtime, and Target. The Chrome docs list these domains.
