@@ -408,7 +408,7 @@ Source: `../playwrite/PROXY_TEST.md` section 12.5 and `../playwrite/proxy/RESULT
 ## 13. Milestones
 Before M1: done on 2026-10-27. Go 1.27.3 is installed. The MCP SDK v1.8.0 has a hook that runs before each tool call (see 12.4).
 
-1. M1, skeleton: extension, host, daemon, `browser_status`, `browser_launch`, `tab_open`, `tab_close`, `tab_list`, `navigate`, `page_text`. Record what the debugger bar says. Settle open items 4 and 5 of section 12. Fill in the "Enable?" column of section 18.1 for the M1 tools. Tests T1 to T3, T19.
+1. M1, skeleton: extension, host, daemon, `browser_status`, `browser_launch`, `tab_open`, `tab_close`, `tab_list`, `navigate`, `page_text`. Record what the debugger bar says. Settle open items 4 and 5 of section 12. Fill in the "Enable?" column of section 18.1 for the M1 tools. Set a fixed extension ID with a `key` field in `manifest.json` from the first build (section 14, item 2), so a later change of channel keeps the native messaging file valid. Tests T1 to T3, T19.
 2. M2, core: `read_page`, `find`, `act`, `screenshot`, permissions, protected actions, audit log, kill switch, side panel. Test T25. Fill in the rest of section 18.1. Add `wait_for`, `hand_over`, `tab_add`, the CAPTCHA alert, frames, `drag`, `dialog`, the new-tab and popup rule, the secrets file with `type_secret`, and the prompt injection layers. Tests T4 to T7, T10, T17, T18, T20, T21, T24, T26, and the popup case of T22. Result: the author can browse real pages safely.
 3. M3, client and model conformance: run T8, T9, and T23 through at least 2 clients and 2 models. LBA has no client-specific code. Report results per client and per model.
 4. M4, feature-complete prototype: the P1 tools, with `downloads_list` and `clipboard`. Tests T11 to T16, T22. Result: the author has a fully working prototype.
@@ -428,7 +428,7 @@ Items marked "unverified" come from general knowledge, not from research in this
 8. **Version check.** The extension and the host exchange a protocol version. A mismatch returns a clear error that names both versions.
 9. **Support list.** Minimum Chrome version 125 (flat debugger sessions, section 18 item 7), minimum macOS version, and Go version for builds.
 10. **Uninstall.** One command removes the registration file and the socket folder. It asks before it removes the audit log.
-11. **License and notices.** Choose a license. Add the notice file for the MCP SDK (Apache-2.0 and MIT parts).
+11. **License and notices.** Decision of 2026-11-03: Apache-2.0. `LICENSE` and `NOTICE` are in the repository root. When LBA first includes the MCP SDK in a build, copy its notices (Apache-2.0 and MIT parts) into `NOTICE`. Add the same check for each later dependency.
 
 ### 14.1 Secure secret store (milestone M6)
 Decision of 2026-10-27: in M6, replace or protect the plain `accounts.md` file (section 6, item 5). Until M6, the file with mode 0600 is the store, and the limit in item 5 above is accepted. The rules of section 6, item 5, do not change: the model never sees a value, a value goes only to a field on its site, and the read-back rule (item 5.8) stays.
@@ -457,9 +457,9 @@ Evaluation plan for M6:
 5. Add test T27: read a secret from the chosen store, with the prompt accepted and then declined. The declined read returns `secret_declined`. The log shows no value.
 
 Open questions for M5:
-1. Which license?
-2. Which channel: Chrome Web Store, "load unpacked", or both?
-3. Who pays for the Apple developer account, or do users build from source?
+1. Closed on 2026-11-03: Apache-2.0 (item 11 above).
+2. Decision of 2026-11-03: M1 to M4 use "load unpacked" and a build from source. Decide the channel for others (Chrome Web Store, Homebrew tap, or both) when M5 starts. A change of channel is safe if the extension ID stays fixed (item 2 above, and M1 in section 13). To keep the same ID in the Web Store, copy the public key from the store dashboard into the manifest (unverified, from general knowledge).
+3. Decision of 2026-11-03: no signed and notarized download until real users ask for one. The Apple developer account is not needed before that. The Web Store review (item 4 above) does not start before M5 starts.
 
 ## 15. Walkthrough: open a site, find "Log in", click it
 This is a design. It shows how the pieces in sections 4 to 8 work together. The tool details are in sections 16 to 18.

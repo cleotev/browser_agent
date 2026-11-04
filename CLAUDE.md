@@ -4,11 +4,13 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## State of the project
 
-This directory holds a design, not a product. There is no build system, no test suite, no linter, and no git history. The LBA (Local Browser Agent) code in the spec does not exist yet (`cmd/`, `internal/`, `extension/`, `schema/`). Do not assume those paths exist.
+This directory holds a design, not a product. There is no build system, no test suite, and no linter. The git history is short (two commits as of 2026-11-03). The LBA (Local Browser Agent) code in the spec does not exist yet (`cmd/`, `internal/`, `extension/`, `schema/`). Do not assume those paths exist.
 
 `BROWSER_AGENT_SPEC.md` is the source of truth (draft 0.3, 2026-10-27). Read it before you make a design or code change. `SPEC_SUMMARY.html` is a stale summary of draft 0.1; do not treat it as current. Update it when a decision changes. It records dated decisions, and it marks facts as "verified", "unverified", or "from general knowledge". Keep that distinction when you edit it.
 
 The spec cites a `REPORT.md` (Hermes tests) that is not in this directory.
+
+The license is Apache-2.0 (decision of 2026-11-03). `LICENSE` and `NOTICE` are in the repository root. Add a notice to `NOTICE` for each third-party dependency when you add it. Until M5, the extension is installed with "load unpacked" and the program is built from source. Set a fixed extension ID with a `key` field in `manifest.json` from the first build.
 
 ## What LBA is
 
@@ -60,3 +62,5 @@ These are earlier research tools. The spec says LBA will not use them, except th
 - `prototypes/cdp.py`: Python CDP client over the Chrome debug port. It needs Chrome started with `--remote-debugging-port=9222` and the `websocket-client` package. Subcommands: `targets`, `eval <JS> [needle]`, `open <url>`, `shot <png> [needle]`, `click <JS> [needle]`.
 - `prototypes/find_button.py <needle> [app_name] [max_depth]`: finds a UI element through the macOS Accessibility API (needs PyObjC and the Accessibility permission for the terminal). It exits 1 on no match.
 - `research/ctx.py` and `research/ctx2.py`: print text around a string or regex in a large binary (the `claude` program). Run with `python3 -I research/ctx.py <binary> <needle>...`.
+- `research/go_middleware_spike.go`: a spike (2026-11-03) of a receiving middleware on the official Go MCP SDK v1.8.0. It shows the loop breaker: the fourth identical failed `tools/call` gets `stop: repeated failure` and the handler does not run. It has the build tag `ignore`, so a future `go build ./...` skips it. `mcp.HasParams` is not in v1.8.0; check `r.Params == nil`. The run steps are in the file header.
+- `screenshots/`: four images from earlier browser tests (54 MB). Git ignores this folder. They may show signed-in pages, so check them before you share them.

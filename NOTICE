@@ -1,0 +1,10 @@
+Local Browser Agent (LBA)
+Copyright 2026 The Local Browser Agent authors
+
+This product is licensed under the Apache License, Version 2.0. See the file LICENSE.
+
+Third-party software
+None is included yet. When you add a dependency, list it here with its license.
+Planned: github.com/modelcontextprotocol/go-sdk. That project licenses new code under
+Apache-2.0 and keeps some older contributions under the MIT License. Copy its notices here
+when LBA first includes it in a build.
