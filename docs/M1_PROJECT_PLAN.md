@@ -1,14 +1,12 @@
 # M1 project plan: LBA skeleton
 
-Status: draft, not on GitHub. Date: 2026-11-04. Stage: Phase 6, registry frozen and amended (section 3.5). Research done on 2026-11-04. Phase 2 decisions are in spec section 17.1.
+Status: filed on GitHub and approved. Date: 2026-11-04. Stage: complete, registry frozen and amended (section 3.5). Research done on 2026-11-04. Phase 2 decisions are in spec section 17.1.
 
-PLAN_STAGE: 6
+PLAN_STAGE: done
 
 Source: `BROWSER_AGENT_SPEC.md` draft 0.3 (M1 scope only). An earlier task plan was discarded on 2026-11-04. This file now holds its open questions, risks, and checks (section 6).
 
-Board: [P9: LBA M1 skeleton (#9)](https://github.com/users/cleotev/projects/9). The board is empty. Slug: `P9-lba-m1`.
-
-No issue, epic, or comment goes to GitHub until the user says so.
+Board: [P9: LBA M1 skeleton (#9)](https://github.com/users/cleotev/projects/9). Slug: `P9-lba-m1`. Epic: [#25](https://github.com/cleotev/browser_agent/issues/25). Issues: #1 to #24. The epic is the canonical copy of the registry and the gate table.
 
 ## 1. Umbrella sentence
 
