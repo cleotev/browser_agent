@@ -6,7 +6,7 @@ PLAN_STAGE: done
 
 Source: `BROWSER_AGENT_SPEC.md` draft 0.3 (M1 scope only). An earlier task plan was discarded on 2026-11-04. This file now holds its open questions, risks, and checks (section 6).
 
-Board: [P9: LBA M1 skeleton (#9)](https://github.com/users/cleotev/projects/9). Slug: `P9-lba-m1`. Epic: [#25](https://github.com/cleotev/browser_agent/issues/25). Issues: #1 to #24. The epic is the canonical copy of the registry and the gate table.
+Board: [P9: LBA M1 skeleton (#9)](https://github.com/users/cleotev/projects/9). Slug: `P9-lba-m1`. Epic: [#25](https://github.com/cleotev/browser_agent/issues/25). Issues: #1 to #24, and #26. The epic is the canonical copy of the registry and the gate table.
 
 ## 1. Umbrella sentence
 
@@ -25,6 +25,7 @@ Build the M1 skeleton of LBA (extension, `lba host`, `lba mcp`, seven tools), so
 | 2026-11-04 | Late daemon | After `hello` on a host link, the daemon sends a `browser_status` request. The inner response carries `browser_id`. The MCP result does not show it. | Spec 17 names this request, but spec 16 has no `browser_id` in the output. |
 | 2026-11-04 | Branch | All M1 work goes on the branch `m1`. Start `/project-orc` with the base-branch override `browser_agent=m1`, so `project/9` is cut from `m1` and the rollup targets `m1`. `main` does not change until the user says so. | This answers the first open question of the discarded plan. |
 | 2026-11-04 | M1 stop | With no Stop control, the user quits the client or quits Chrome. Quit detaches the debugger through `client_gone`. Closing the group ends only those tabs, and a running model can open new ones. So to stop, quit the client or quit Chrome. | The kill switch stays in M2 (UC-D5). |
+| 2026-11-04 | Gate runs | A gate subagent runs G1, G2, and G3 on a scratch Chrome. A person acts only when macOS needs one. `approval` changes to `auto`, and each row becomes kind `T` or `E`. Merges to `m1` and `main` stay with the person. | The person said: "use a subagent for as much as possible- only needing a person when physically necessary." A spike showed that no step needs a person's hands (spec 17.1). |
 
 These decisions are in the spec since 2026-11-04. Spec section 17.1 is the M1 contract. It also holds the Phase 2 decisions from the research: the host name `lba.host`, host mode detection, the browser choice rule, the bind rules, `bind_declined`, `navigate_failed`, the MCP result form, the page block, the loop breaker reset, the audit keys, and the tab and group rules.
 
@@ -35,13 +36,11 @@ The person gave the word on 2026-11-04: use the recommendations, post to GitHub,
 Tags:
 - `in`: in M1 scope.
 - `smoke: yes`: safe in the real signed-in profile with test pages.
-- `smoke: no`: use a test profile only.
+- `smoke: no`: not safe in the real profile, because it quits Chrome or starts it. The gate runs it on the scratch Chrome.
 
 LBA has no dev and prod lanes, so "prod" here means the real Chrome profile of the user.
 
-A test profile is a second profile in the same Chrome user data directory, because R9 forbids `--user-data-dir`. It shares one Chrome process with the real profile. The extension must be loaded in that profile. Set it with `--profile`.
-
-CAUTION: A use case that quits Chrome (UC4, UC5, UC13) closes all profiles. Save your work first.
+The gate runs every row on a scratch Chrome, with its own home folder, beside the real Chrome (spec 17.1, "Gate runs"). A quit stops only the scratch pid, so the real profiles stay open. The scratch home has its own profiles, so R9 stays true.
 
 ### 3.1 From the spec tests
 
@@ -121,19 +120,21 @@ M1 is done when T1, T2, T3, and T19 pass and each `in` use case has a recorded p
 | Spec test | UC1 (T2), UC2 (T1), UC4 (T3), UC5 (T19) |
 | MCP probe run in G1 | UC3, UC6, UC9, UC16, UC19, UC21, UC22 |
 | Scripted test only, because no Chrome is involved | UC10 |
-| MCP probe run and a person action | UC13, UC14, UC15, UC17, UC18, UC20 |
-| A person looks | UC7, UC8 |
+| MCP probe run with `uidrive` in G1 or G3 | UC7, UC13, UC14, UC15, UC17, UC18, UC20 |
+| Window images, judged by a second subagent | UC2 (T1), UC8 |
 | Record check | UC11, UC12 |
 
 UC18 and UC19 each need one recorded run in M1. T4 and T25 stay in M2.
 
-Gate steps. Each one runs after all M1 pull requests merge to `project/9`. None uses a model or plan usage.
+Gate steps. Each one runs after all M1 pull requests merge to `project/9`. A gate subagent runs them, one at a time, on a scratch Chrome. The commands use no model. The subagent uses normal agent usage. The times are estimates.
 
 | Step | Who | Time | Command |
 |---|---|---|---|
-| G1 | The person, with Chrome 156 and a test profile | 60 minutes | `make acceptance-chrome` |
-| G2 | The person, at the worker DevTools console | 60 minutes | `make investigate` |
-| G3 | The person, with a test profile | 40 minutes | `make acceptance-lifecycle` |
+| G1 | Gate subagent, with a second subagent for the images | 15 minutes | `make acceptance-chrome` |
+| G2 | Gate subagent | 15 minutes | `make investigate` |
+| G3 | Gate subagent | 10 minutes | `make acceptance-lifecycle` |
+
+A person acts in one case only: `make gate-preflight` reports a missing macOS grant or a locked screen. Both grants exist for this terminal on 2026-11-04. Merges to `m1` and `main` stay with the person. These are decisions, and no gate step depends on them.
 
 The test bed has three parts:
 1. A test server with static pages. It logs `Sec-Fetch-User`, `Sec-Fetch-Site`, and `Referer` for each request.
@@ -147,7 +148,7 @@ GitHub issues and their `## Blocked by` sections hold the order. The epic is #25
 1. Contract.
 2. Go base.
 3. Paths and pairing store, extension base, test bed.
-4. Registration, host, config.
+4. Registration, host, config, gate harness.
 5. Daemon core, native port.
 6. MCP surface, CDP layer.
 7. Audit log, tab set and badge.
@@ -162,7 +163,7 @@ Investigations no longer block code. `navigate` and `page_text` use the defaults
 
 ### 6.1 Investigations
 
-Run the commands by hand from the DevTools console of the extension service worker. Record each result in the named spec section with the date, the Chrome version, and the mark "verified".
+The gate subagent runs these items on the scratch Chrome (G2). Console items run through CDP in the setup run. The orchestrator records each result in the named spec section with the date, the Chrome version, and the mark "verified".
 
 | Item | Method | Records in |
 |---|---|---|
@@ -197,7 +198,7 @@ Run the commands by hand from the DevTools console of the extension service work
 | Q2 | Which config file and format? | `~/.config/lba/config`, in the line form of spec 17.1. |
 | Q3 | Accept a local extension ID now and a possible store ID at M5? | Accept. |
 | Q4 | How to read the parent path with no cgo? | `proc_info` by syscall, with `kern.procargs2` as the fallback. The research changed the first recommendation, because `kern.procargs2` can be rewritten by the process. The syscall number has no Apple stability promise. |
-| Q5 | Is the acceptance run the MCP probe plus a person? | Yes. |
+| Q5 | Is the acceptance run the MCP probe plus a person? | First answer: yes. Replaced on 2026-11-04: a gate subagent runs it, with the MCP probe and `uidrive`. |
 
 ### 6.4 Risks
 
@@ -237,6 +238,10 @@ Design notes:
 ### 6.6 Second-pass review (2026-11-04)
 
 The review ran all eleven checks. 104 findings survived refutation, with many duplicates. Fixes are in spec 17.1 and in the issues. The Decline rule was a choice for the person, and the plan used the first option: a bind is only a name map. Off-screen text stays in `page_text`, as for a screen reader. Seven small gaps are in the Out of scope list of the epic.
+
+### 6.7 Gate correction (2026-11-04)
+
+The person asked why the gates ran by hand. The first answer had no test behind it, so a spike tested each limit. The real Chrome stayed open, and the spike did not touch it. Spec 17.1 has the results. The correction added #26 and changed #3, #6, #19, #20, #21, #22, #23, and the epic. Checks 6, 7, and 11 ran again by script and by reading, with no new workflow.
 
 ## 7. Next steps
 

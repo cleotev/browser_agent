@@ -625,6 +625,22 @@ Pairing file: `~/Library/Application Support/lba/pairing.json`, a JSON list of `
 
 **Home folder.** All paths come from `internal/paths`. A test-only file with the build tag `lbatest` reads `LBA_TEST_ROOT` and moves the runtime paths and the Chrome path. `make build` does not use this tag, so a release follows R9. Use `user.Current()`, never `$HOME`, for the socket directory, the state files, and the `Local State` path, because a client can pass a fake `HOME`. Do not build with the tag `osusergo`. `browser_launch` passes the real home in `HOME` to Chrome. `LBA_HOME` moves only the config folder (`config`, `policy.md`, `accounts.md`).
 
+**Gate runs (decision of 2026-11-04).** A gate subagent runs the M1 gate steps. A person acts only when macOS needs one, for the Accessibility and Screen Recording grants. All runs use a scratch Chrome beside the user's real Chrome, so a run does not quit or read the real Chrome.
+
+1. **Scratch Chrome.** With tag `lbatest`, `LBA_TEST_CHROME_HOME` names a scratch home. `ChromePath` stays real. `LocalStatePath` and the registration folder move under the scratch home. `browser_launch` adds `CFFIXED_USER_HOME=<scratch home>` to the Chrome environment. `ps` shows only `--profile-directory`, so R9 stays true.
+2. **Setup run.** Test code only, never `lba`: `--user-data-dir=<scratch data folder>`, `--remote-debugging-pipe`, and `--enable-unsafe-extension-debugging`. It calls `chrome.developerPrivate.loadUnpacked` on `chrome://extensions` and answers the file dialog by script. Do not use the CDP command `Extensions.loadUnpacked`, because that load lasts for one session.
+3. **Control of Chrome's own window.** `test/gate/uidrive` reads and presses controls by pid through the Accessibility API. It takes window screenshots by window ID, never the full screen.
+4. **Guards.** Stop Chrome by pid only. Never send a quit to "Google Chrome" by name, and never use `killall` or `pkill`. If the scratch `SingletonLock` does not appear, stop that pid and end the run. Check the front pid before each key. On any exit, stop the scratch pids.
+5. **Limit.** The gate proves a `lbatest` build. `CFFIXED_USER_HOME` is a CoreFoundation variable with no stability promise from Chrome, and the guard in item 4 ends the run if it stops working.
+
+Verified on 2026-11-04 with Chrome 156.0.8078.80, with `research/scratch_chrome_spike.py` and `research/ax_press.swift`, while the real Chrome stayed open:
+- The proof run stayed alive, with its own singleton, and `ps` showed only `--profile-directory=Default`.
+- The extension from the setup run started on `onStartup` with no flag, and Chrome started its native host from the scratch `NativeMessagingHosts`.
+- A press of Cancel by pid removed the debugger bar, and the worker got `canceled_by_user`.
+- A setup run reads the worker console through CDP.
+- No keychain prompt appeared.
+Not tested: the side panel and the toolbar button through `uidrive`. `Extensions.loadUnpacked` was tested, and the extension did not run after a restart.
+
 **Config.** The file is `~/.config/lba/config`. Each line is a bare key, `=`, and a value: `true`, `false`, an integer, or a double-quoted string. This form is valid TOML. Warn on stderr for an unknown key or a bad line. Order: call value, flag, config, default. `launch = false` removes `browser_launch` from the tool list. The cap of 10,000 on `quiet_ms` applies to every source.
 
 **MCP result.** Register tools with the raw `Server.AddTool`, so no SDK schema check runs. Each tool has an object `inputSchema` and no `outputSchema`. A result has one JSON text block and no `structuredContent`. A refusal or failure sets `isError: true`. A Go error is not used, because it becomes a protocol error.
