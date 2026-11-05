@@ -15,6 +15,7 @@ endif
 
 test:
 	go test ./...
+	go test -tags lbatest ./internal/...
 ifneq ($(EXT_PRESENT),)
 	$(EXT_DEPS) && npm test
 else
