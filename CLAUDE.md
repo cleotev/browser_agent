@@ -22,7 +22,7 @@ make test    # Go tests, Go tests with the tag lbatest, extension tests
 make vet     # go vet, with and without the tag lbatest
 ```
 
-`make test` starts no Chrome. The gate targets are not part of it:
+`make test` starts no Chrome. The gate runs are not part of it. One tagged test runs `make gate-tools` into a temporary folder when `swiftc` is on the PATH, which can take some minutes. The gate targets:
 
 ```sh
 make gate-tools            # builds uidrive and scratch in test/gate/bin; needs swiftc
@@ -55,7 +55,7 @@ extension --(chrome.debugger CDP, tabs, tabGroups)--> agent tab group
 - The native host is a thin relay (rule R4). Its only logic is the `client` tag and the socket duties of spec 17.1. All other state and the audit log belong to the daemon. Site permissions and protected-action prompts are enforced in the extension and shared by all clients.
 - Permission prompts block the tool call until the user answers (no `permission_pending`). A repeat call joins the open prompt and does not count for the loop breaker.
 - Protected actions: `chrome.downloads.onCreated` pauses a download and asks. A pattern list on the clicked element's accessible name asks before a purchase or sign-up click. Spec section 6, item 2.
-- One envelope format (`v`, `id`, `type`: request/response/event, `tool`, `args`, `ok`, `result`/`error`) passes through every inner link. Errors carry `code`, `message`, `fix`, and `source` (`builtin`/`user`/`organization`). The error code list is in spec section 17. Go and TypeScript share one `schema/messages.schema.json`.
+- One envelope format (`v`, `id`, `type`: request/response/control/event, `tool`, `args`, `ok`, `result`/`error`) passes through every inner link. Errors carry `code`, `message`, `fix`, and `source` (`builtin`/`user`/`organization`). The error code list is in spec section 17. Go and TypeScript share one `schema/messages.schema.json`.
 - Chrome native messaging limits shape the protocol: host to Chrome 1 MB per message (keep requests under 256 KB), Chrome to host 64 MiB (screenshots fit).
 - Refs and clicks: `read_page` uses `Accessibility.getFullAXTree` and numbers interactive nodes `e1`, `e2`, ... A per-tab `generation` counter makes old refs return `stale_ref`. `act` click does scroll, box model, hit test (`covered` error), then real `Input.dispatchMouseEvent`. Typing into a password input uses `type_secret`.
 - The relay and account link (spec section 9, milestone M6) have the lowest priority. Build nothing for them before M1 to M5 pass. Keep the daemon-to-host link behind one transport interface so a remote transport can replace it later.

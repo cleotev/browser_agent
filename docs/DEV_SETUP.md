@@ -1,6 +1,6 @@
 # Developer setup
 
-These steps set up a development copy of the LBA extension in Chrome. The first release is macOS arm64 and Google Chrome only. They also register the program and add the MCP client entry. Do the sections in order.
+These steps set up a development copy of the LBA extension in Chrome. The first release is macOS arm64 and Google Chrome only. They also register the program and add the MCP client entry. Do the sections in order, through "MCP client entry". The last section is only for a move or a removal.
 
 ## Extension ID
 
@@ -98,7 +98,7 @@ It prints `registered <program> in <file>`. The file is `~/Library/Application S
 
 Quit Chrome (Command-Q), then open it again. The extension connects to the native host at browser start, so a restart makes it use the new registration.
 
-These two steps change your real Chrome, so a person does them. A test or an agent must not run `./lba register` or restart this Chrome. A gate run uses a scratch Chrome (`test/gate/README.md`).
+These two steps change your real Chrome, so a person does them. A test or an agent must not run `./lba register` or `./lba unregister`, or restart this Chrome. A gate run uses a scratch Chrome (`test/gate/README.md`).
 
 ## Test profile
 
@@ -122,16 +122,16 @@ claude mcp add --scope user lba -- "$PWD/lba" mcp
 
 The command form comes from `claude mcp add --help` (verified 2026-11-05). No run of this entry with `lba` is recorded yet.
 
-To check the entry, start a new client session, open Chrome in one profile that has the extension, and ask the client to call `browser_status`. The result has a `browser` key (`name`, `label`, `os`, `host`, `profile`, `chrome_version`) and a `result` key (`paired`, `protocol_version`, `extension_version`, `group`, `permissions`), and `label` and `profile` are `null` for an unpaired browser.
+To check the entry, start a new client session, open Chrome in one profile that has the extension, and ask the client to call `browser_status`. The result has a `browser` key (`name`, `label`, `os`, `host`, `profile`, `chrome_version`) and a `result` key (`paired`, `protocol_version`, `extension_version`, `group`, `permissions`), and `label` and `profile` are `null` for an unpaired browser. An unpaired browser still runs the tools. `paired` stays `false` until you confirm the prompt that `browser_launch` opens (spec section 17.1, Bind).
 
-- `no_browser`: no connected browser. Check that Chrome is open, and that you did "Register the program" and "Restart Chrome".
+- `no_browser`: no connected browser. Check that Chrome is open in a profile that has the extension, and that you did "Register the program" and "Restart Chrome".
 - `ambiguous_browser`: two connected browsers and no choice. Follow the `fix` text. With two unpaired browsers, it says to close the windows of the other profile.
 
 M1 has seven tools: `browser_status`, `browser_launch`, `tab_open`, `tab_close`, `tab_list`, `navigate`, and `page_text`.
 
 ### Hermes
 
-This entry is verified on the stand-in (2026-10-27 and 2026-10-28) and unverified on `lba`. No Hermes run with real `lba` has happened, so `--client-name hermes` through Hermes is unverified too.
+The config keys and the `-t` rule are verified on the stand-in (`PROXY_TEST.md` section 9: Hermes docs 2026-10-27, runs 2026-10-28). They are unverified on `lba`. No Hermes run with real `lba` has happened, so `--client-name hermes` through Hermes is unverified too. The `args` list form below is inferred from the key names, and it is unverified.
 
 Stdio servers go under `mcp_servers` in `$HERMES_HOME/config.yaml`. The default is `~/.hermes/config.yaml`.
 
@@ -143,7 +143,7 @@ mcp_servers:
 ```
 
 - `command` must be a full path, because only the `env` block of the entry reaches the server process.
-- `lba mcp` needs no `env` block, because it gets the home folder from the user record and not from `HOME` (code read, 2026-11-05). If you use `LBA_HOME`, put it in that block.
+- `lba mcp` needs no `env` block, because it gets the home folder from the user record and not from `HOME` (code read, 2026-11-05). If you use `LBA_HOME`, put it in that block. `browser_launch` gives Chrome the same short environment plus `HOME` (code read, 2026-11-05). Whether Chrome runs well with it is unverified.
 - Use the bare key in the `-t` list, for example `-t file,memory,lba`. On the stand-in, `mcp-shim` was rejected and the bare key worked. The full `hermes` command line around `-t` is not recorded.
 - Leave the built-in `browser` toolset out of the `-t` list. It owns `browser_navigate`, `browser_click`, `browser_snapshot`, and `browser_type`, and Hermes drops an MCP tool whose name a built-in toolset owns. Whether a built-in name matches `browser_status` or `browser_launch` is unverified (spec section 11).
 - If no server shows, run `hermes mcp test lba` first. The Hermes venv needs the `mcp` Python SDK.
@@ -155,7 +155,7 @@ The extension ID stays the same after a move, because it comes from the `key` fi
 
 1. Run `./lba register` again from the new place.
 2. Do "Load unpacked" again in each profile. Chrome keeps the old folder path (from general knowledge).
-3. Change the path in the MCP client entry.
+3. Change the path in the MCP client entry. For Claude Code, run `claude mcp remove --scope user lba`, then the `claude mcp add` command of "MCP client entry" from the new place.
 4. Restart Chrome.
 
 To remove the registration:
@@ -165,3 +165,5 @@ To remove the registration:
 ```
 
 It prints `removed <file>`, or `not registered: <file>` if there is no file.
+
+This removes only the registration. A client with an entry still starts `lba mcp`, so also remove the client entry (`claude mcp remove --scope user lba` for Claude Code). Then remove the extension in `chrome://extensions` in each profile.
