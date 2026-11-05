@@ -1,6 +1,7 @@
 // The toolbar badge and its tooltip. Both come from stored state only, so a worker
 // start and a change take one path (spec 17.1, Tabs and groups, item 8).
 
+import { coalesced } from "./repaint.js";
 import type { BadgeInputs } from "./store.js";
 import { BADGE_KEYS, UNKNOWN_CLIENT, readBadgeInputs } from "./store.js";
 
@@ -32,23 +33,7 @@ async function paint(): Promise<void> {
   ]);
 }
 
-// A whole paint takes one turn on this chain, so a stale paint only runs before a
-// newer one, and the last paint reads the final state. A paint that has not started
-// reads that state too, so a burst of writes, as when a window closes, queues one.
-let painted: Promise<void> = Promise.resolve();
-let queued = false;
-
-export function refreshBadge(): Promise<void> {
-  if (queued) return painted;
-  queued = true;
-  painted = painted
-    .then(() => {
-      queued = false;
-      return paint();
-    })
-    .catch(console.error);
-  return painted;
-}
+export const refreshBadge = coalesced(paint);
 
 export function handleStorageChange(changes: Record<string, unknown>): void {
   if (BADGE_KEYS.some((key) => key in changes)) void refreshBadge();

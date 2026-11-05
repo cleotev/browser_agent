@@ -70,12 +70,13 @@ test("each row of the table reaches its consumer", async (t) => {
         seen.push(["tool", call.tool]);
         return { result: {} };
       });
-      dispatch.registerControl("bind_prompt", (call: any) => void seen.push(["control", call.name]));
       dispatch.registerControl("set_tab_mode", (call: any) => void seen.push(["control", call.name]));
       dispatch.onClientGone((client: string) => void seen.push(["client_gone", client]));
       dispatch.onClientUpdate((update: any) => void seen.push(["client_update", update.client]));
     },
   });
+  // Replaces the real one.
+  env.mods.dispatch.registerControl("bind_prompt", (call: any) => void seen.push(["control", call.name]));
   const rows = [
     { fixture: "request_act.json", consumer: [["tool", "act"]] },
     { fixture: "event_hello_daemon.json", consumer: [["client_update", "<pid>"]] },
@@ -136,9 +137,9 @@ test("HOP request reaches the handler with id, client, tool, args, inner", async
 
 test("HOP bind_prompt args reach the handler, and the answer is generic", async (t) => {
   const calls: unknown[] = [];
-  const env = await bootWorker(t, {
-    before: ({ dispatch }) => dispatch.registerControl("bind_prompt", (call: unknown) => void calls.push(call)),
-  });
+  const env = await bootWorker(t);
+  // Replaces the real one.
+  env.mods.dispatch.registerControl("bind_prompt", (call: unknown) => void calls.push(call));
   const frame = { ...readFixture("control_bind_prompt.json"), id: "bind-1", client: "777" };
   env.port.deliver(frame);
   await flush();
@@ -407,16 +408,14 @@ test("unknown control returns cdp_error", async (t) => {
   });
 });
 
-for (const name of ["bind_prompt", "set_tab_mode"]) {
-  test(`${name} with no handler returns cdp_error`, async (t) => {
-    const env = await bootWorker(t);
-    env.port.deliver({ ...readFixture(`control_${name}.json`), id: "r" });
-    await flush();
-    const { code, message } = responseTo(env.port, "r").error;
-    assert.equal(code, "cdp_error");
-    assert.equal(message, `no handler for control "${name}"`);
-  });
-}
+test("set_tab_mode with no handler returns cdp_error", async (t) => {
+  const env = await bootWorker(t);
+  env.port.deliver({ ...readFixture("control_set_tab_mode.json"), id: "r" });
+  await flush();
+  const { code, message } = responseTo(env.port, "r").error;
+  assert.equal(code, "cdp_error");
+  assert.equal(message, 'no handler for control "set_tab_mode"');
+});
 
 test("garbage frames are ignored", async (t) => {
   const seen: unknown[] = [];
@@ -671,9 +670,8 @@ test("the limit returns timeout at 30 seconds, for a call with no tab_id", async
 });
 
 test("a control that hangs gets timeout at 30 seconds", async (t) => {
-  const env = await bootWorker(t, {
-    before: ({ dispatch }) => dispatch.registerControl("bind_prompt", never),
-  });
+  const env = await bootWorker(t);
+  env.mods.dispatch.registerControl("bind_prompt", never); // Replaces the real one.
   env.port.deliver({ ...readFixture("control_bind_prompt.json"), id: "r" });
   await tick(env, LIMIT - 1);
   assert.deepEqual(responses(env.port), []);
@@ -687,12 +685,10 @@ test("a control that hangs gets timeout at 30 seconds", async (t) => {
 });
 
 test("a control handler that throws returns its error", async (t) => {
-  const env = await bootWorker(t, {
-    before: ({ dispatch }) => {
-      dispatch.registerControl("bind_prompt", () => {
-        throw new Error("no window");
-      });
-    },
+  const env = await bootWorker(t);
+  // Replaces the real one.
+  env.mods.dispatch.registerControl("bind_prompt", () => {
+    throw new Error("no window");
   });
   env.port.deliver({ ...readFixture("control_bind_prompt.json"), id: "r" });
   await flush();

@@ -233,7 +233,7 @@ test("two groups in one window give one item", async (t) => {
 test("a failed session read gives group [] and still answers", async (t) => {
   const env = await bootGroup(t);
   await openBlank(env, "open");
-  env.chrome.storage.session.failGets = 1;
+  env.chrome.storage.session.failGets = 2; // The call ring reads first.
 
   assert.deepEqual(await groupOf(env, "status"), []);
 });

@@ -424,6 +424,64 @@ test("readBadgeInputs reads all four keys in one get", async (t) => {
   assert.deepEqual(inputs.prompts, { "a-browser": { id: "p" } });
 });
 
+test("call_ring and prompt_window are outside BADGE_KEYS", async (t) => {
+  const { mods } = await bootWorker(t);
+  const { BADGE_KEYS, STORAGE_KEYS } = mods.store;
+  assert.equal(BADGE_KEYS.includes(STORAGE_KEYS.callRing), false);
+  assert.equal(BADGE_KEYS.includes(STORAGE_KEYS.promptWindow), false);
+});
+
+test("updateRing reads both keys in one get", async (t) => {
+  const env = await bootWorker(t);
+  const { session } = env.chrome.storage;
+  env.port.deliver(daemonHello());
+  await flush();
+  await env.mods.store.updateSession("call_ring", () => [{ id: "a" }]);
+  const reads = session.reads;
+
+  const seen: unknown[] = [];
+  await env.mods.store.updateRing((ring: unknown[], clients: Record<string, any>) => {
+    seen.push(ring, clients[CLIENT].client_name);
+    return ring;
+  });
+
+  assert.equal(session.reads, reads + 1);
+  assert.deepEqual(seen, [[{ id: "a" }], "claude-code"]);
+});
+
+test("updateRing with no change writes nothing", async (t) => {
+  const { chrome, mods } = await bootWorker(t);
+  const writes = chrome.storage.session.writes;
+  await mods.store.updateRing((ring: unknown[]) => ring);
+  assert.equal(chrome.storage.session.writes, writes);
+  assert.equal("call_ring" in chrome.storage.session.data, false);
+});
+
+test("updateRing writes a new ring", async (t) => {
+  const { chrome, mods } = await bootWorker(t);
+  await mods.store.updateRing((ring: unknown[]) => [...ring, { id: "a" }]);
+  assert.deepEqual(chrome.storage.session.data.call_ring, [{ id: "a" }]);
+});
+
+test("the prompt window id is set, read, and cleared", async (t) => {
+  const { chrome, mods } = await bootWorker(t);
+  const { store } = mods;
+  assert.equal(await store.getPromptWindow(), null);
+  await store.setPromptWindow(9);
+  assert.equal(await store.getPromptWindow(), 9);
+  await store.setPromptWindow(null);
+  assert.equal(await store.getPromptWindow(), null);
+  assert.equal("prompt_window" in chrome.storage.session.data, false);
+});
+
+test("updatePrompts starts from empty and getPrompts reads the result", async (t) => {
+  const { mods } = await bootWorker(t);
+  const { store } = mods;
+  assert.deepEqual(await store.getPrompts(), {});
+  await store.updatePrompts((prompts: object) => ({ ...prompts, a: { surface: "window" } }));
+  assert.deepEqual(await store.getPrompts(), { a: { surface: "window" } });
+});
+
 test("group writes share the chain and lose nothing", async (t) => {
   const { mods } = await bootWorker(t);
   const { store } = mods;

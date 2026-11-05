@@ -6,16 +6,21 @@ import { test } from "node:test";
 import {
   bootWorker,
   CLIENT,
+  connectPanel,
+  EXTENSION_ORIGIN,
   fakeChrome,
   flush,
   groupedTabOpen,
   NO_GROUP,
+  NO_RECEIVER,
   request,
   responseTo,
   restart,
+  tick,
   EXTENSION_NAME,
   FIRST_WINDOW,
 } from "./fake_chrome.ts";
+import { allTags, FakeDocument, find, findAll, textsOf } from "./fake_dom.ts";
 import { chromeFailure, TAB_STRIP_TEXT } from "./support.ts";
 
 const WINDOW_A = FIRST_WINDOW;
@@ -221,7 +226,7 @@ test("remove of an absent key fires nothing", async () => {
   assert.deepEqual(fired, []);
 });
 
-test("restart leaves only the new worker's listener on the four new lists", async (t) => {
+test("restart leaves only the new worker's listener on the seven new lists", async (t) => {
   const env = await bootWorker(t);
   const { chrome } = env;
   const events = [
@@ -229,10 +234,229 @@ test("restart leaves only the new worker's listener on the four new lists", asyn
     chrome.tabs.onUpdated,
     chrome.tabGroups.onRemoved,
     chrome.storage.session.onChanged,
+    chrome.windows.onRemoved,
+    chrome.runtime.onConnect,
+    chrome.runtime.onMessage,
   ];
   for (const event of events) event.addListener(() => {});
   await restart(env);
-  assert.deepEqual(events.map((event) => event.listeners.length), [1, 1, 1, 1]);
+  assert.deepEqual(events.map((event) => event.listeners.length), [1, 1, 1, 1, 1, 1, 1]);
+});
+
+const PANEL_FILTER = { contextTypes: ["SIDE_PANEL"] };
+
+function removals(chrome: ReturnType<typeof fakeChrome>) {
+  const fired: number[] = [];
+  chrome.windows.onRemoved.addListener((id: number) => fired.push(id));
+  return fired;
+}
+
+test("windows.remove fires onRemoved", async () => {
+  const chrome = fakeChrome();
+  const fired = removals(chrome);
+  const { id } = await chrome.windows.create({ type: "popup" });
+  await chrome.windows.remove(id);
+  assert.deepEqual(fired, [id]);
+  await assert.rejects(chrome.windows.get(id), new RegExp(`No window with id: ${id}\\.`));
+});
+
+test("windows.remove of an unknown window rejects and fires nothing", async () => {
+  const chrome = fakeChrome();
+  const fired = removals(chrome);
+  await assert.rejects(chrome.windows.remove(9), /No window with id: 9\./);
+  assert.deepEqual(fired, []);
+});
+
+test("closeWindow fires onRemoved and takes the window's panel", async () => {
+  const chrome = fakeChrome();
+  const fired = removals(chrome);
+  const closed: string[] = [];
+  chrome.windows.addNormal(WINDOW_B);
+  chrome.runtime.onConnect.addListener((port: any) => {
+    port.onDisconnect.addListener(() => closed.push(port.name));
+  });
+  await connectPanel(chrome, WINDOW_B);
+
+  chrome.closeWindow(WINDOW_B);
+
+  assert.deepEqual(fired, [WINDOW_B]);
+  assert.deepEqual(closed, [`lba-panel:${WINDOW_B}`]);
+  assert.deepEqual(await chrome.runtime.getContexts(PANEL_FILTER), []);
+});
+
+test("a new window takes the focus, and closing it gives the focus back", async () => {
+  const { windows, closeWindow } = fakeChrome();
+  const { id } = await windows.create({ type: "popup", width: 420, height: 320 });
+  assert.equal((await windows.getLastFocused()).id, id);
+  closeWindow(id);
+  assert.equal((await windows.getLastFocused()).id, WINDOW_A);
+});
+
+test("windows.update logs, focuses, and rejects an unknown window", async () => {
+  const { windows } = fakeChrome();
+  windows.addNormal(WINDOW_B);
+  await windows.update(WINDOW_B, { focused: true });
+  assert.equal((await windows.getLastFocused()).id, WINDOW_B);
+  await assert.rejects(windows.update(9, { focused: true }), /No window with id: 9\./);
+  assert.equal(windows.updates.length, 2);
+});
+
+test("failNext takes one windows call", async () => {
+  const { windows } = fakeChrome();
+  windows.failNext("create", "no window for you");
+  await assert.rejects(windows.create({ type: "popup" }), /no window for you/);
+  assert.equal(windows.list.length, 1);
+  assert.equal(windows.createCalls.length, 1);
+  await windows.create({ type: "popup" });
+  assert.equal(windows.list.length, 2);
+});
+
+test("getCurrent gives the page's window", async () => {
+  const { windows } = fakeChrome();
+  windows.addNormal(WINDOW_B);
+  windows.current = WINDOW_B;
+  assert.equal((await windows.getCurrent()).id, WINDOW_B);
+});
+
+test("getContexts gives windowId -1 and checks its filter", async () => {
+  const chrome = fakeChrome();
+  chrome.panels.add(WINDOW_A);
+  assert.deepEqual(await chrome.runtime.getContexts(PANEL_FILTER), [
+    { contextType: "SIDE_PANEL", windowId: -1, tabId: -1 },
+  ]);
+  await assert.rejects(chrome.runtime.getContexts({}));
+  chrome.runtime.failNext("getContexts", "refused");
+  await assert.rejects(chrome.runtime.getContexts(PANEL_FILTER), /refused/);
+  assert.equal((await chrome.runtime.getContexts(PANEL_FILTER)).length, 1);
+});
+
+test("runtime.connect fires onConnect a turn later", async () => {
+  const chrome = fakeChrome();
+  const seen: any[] = [];
+  chrome.runtime.onConnect.addListener((port: any) => seen.push(port));
+  chrome.runtime.connect({ name: "lba-panel:1" });
+  assert.deepEqual(seen, []);
+  await flush();
+  assert.equal(seen[0].name, "lba-panel:1");
+});
+
+test("runtime.connect with no listener closes the page end with lastError", async () => {
+  const chrome = fakeChrome();
+  const page = chrome.runtime.connect({ name: "lba-panel:1" });
+  const errors: unknown[] = [];
+  page.onDisconnect.addListener(() => errors.push(chrome.runtime.lastError?.message));
+  await flush();
+  assert.deepEqual(errors, [NO_RECEIVER]);
+  assert.equal(chrome.runtime.lastError, undefined);
+});
+
+test("closePanel tells the worker end only and removes the context", async () => {
+  const chrome = fakeChrome();
+  const heard: string[] = [];
+  chrome.runtime.onConnect.addListener((port: any) => {
+    port.onDisconnect.addListener(() => heard.push("worker"));
+  });
+  const page = await connectPanel(chrome);
+  page.onDisconnect.addListener(() => heard.push("page"));
+
+  chrome.closePanel(WINDOW_A);
+
+  assert.deepEqual(heard, ["worker"]);
+  assert.deepEqual(await chrome.runtime.getContexts(PANEL_FILTER), []);
+});
+
+test("port.disconnect tells only the far end, once", async () => {
+  const chrome = fakeChrome();
+  const heard: string[] = [];
+  chrome.runtime.onConnect.addListener((port: any) => {
+    port.onDisconnect.addListener(() => heard.push("worker"));
+  });
+  const page = await connectPanel(chrome);
+  page.onDisconnect.addListener(() => heard.push("page"));
+  page.disconnect();
+  page.disconnect();
+  assert.deepEqual(heard, ["worker"]);
+});
+
+test("sendMessage clones, takes a turn, and gives the listener the message", async () => {
+  const chrome = fakeChrome();
+  const seen: unknown[] = [];
+  chrome.runtime.onMessage.addListener((message: unknown) => seen.push(message));
+  const message = { type: "prompt_answer" };
+  const sent = chrome.runtime.sendMessage(message);
+  assert.deepEqual(seen, []);
+  await sent;
+  assert.deepEqual(seen, [message]);
+  assert.notEqual(seen[0], message);
+});
+
+test("sendMessage with no listener rejects", async () => {
+  await assert.rejects(fakeChrome().runtime.sendMessage({}), new Error(NO_RECEIVER));
+});
+
+test("getURL gives the extension url", () => {
+  assert.equal(fakeChrome().runtime.getURL("prompt.html"), `${EXTENSION_ORIGIN}/prompt.html`);
+});
+
+test("restart closes page ports and keeps page listeners", async (t) => {
+  const env = await bootWorker(t);
+  const { chrome } = env;
+  const kept = () => {};
+  chrome.storage.session.onChanged.addListener(kept);
+  chrome.storage.session.onChanged.keep.add(kept);
+  const heard: string[] = [];
+  chrome.runtime.onConnect.addListener((port: any) => {
+    port.onDisconnect.addListener(() => heard.push("worker"));
+  });
+  const page = await connectPanel(chrome);
+  page.onDisconnect.addListener(() => heard.push("page"));
+
+  await restart(env);
+
+  assert.deepEqual(heard, ["page"]);
+  assert.equal(page.closed, true);
+  assert.equal(page.peer.closed, true);
+  assert.equal(chrome.pagePorts.length, 0);
+  assert.equal(chrome.panels.has(FIRST_WINDOW), true, "the panel stays open");
+  assert.equal(chrome.storage.session.onChanged.listeners.includes(kept), true);
+  assert.equal(chrome.storage.session.onChanged.listeners.length, 2);
+});
+
+test("a page's timer set in onDisconnect survives a restart", async (t) => {
+  const env = await bootWorker(t);
+  const { chrome } = env;
+  const page = await connectPanel(chrome);
+  let fired = 0;
+  page.onDisconnect.addListener(() => setTimeout(() => fired++, 1_000));
+  await restart(env);
+  await tick(env, 1_000);
+  assert.equal(fired, 1);
+});
+
+test("the fake DOM keeps markup as text and refuses innerHTML", () => {
+  const doc = new FakeDocument();
+  const button = doc.createElement("button");
+  button.textContent = "<img src=x>";
+  const row = doc.createElement("div");
+  row.append("a", button);
+  doc.body.replaceChildren(row);
+
+  assert.equal(doc.body.textContent, "a<img src=x>");
+  assert.deepEqual(textsOf(doc.body), ["a", "<img src=x>"]);
+  assert.deepEqual(allTags(doc.body), ["body", "div", "button"]);
+  assert.equal(find(doc.body, "button", "<img src=x>"), button);
+  assert.deepEqual(findAll(doc.body, "button"), [button]);
+  assert.throws(() => (button.innerHTML = "x"), /not allowed/);
+  assert.throws(() => (button.outerHTML = "x"), /not allowed/);
+});
+
+test("click runs each listener", () => {
+  const button = new FakeDocument().createElement("button");
+  let clicks = 0;
+  button.addEventListener("click", () => clicks++);
+  button.addEventListener("click", () => clicks++);
+  button.click();
+  assert.equal(clicks, 2);
 });
 
 test("groupedTabOpen gives the tab on true and unknown_tab on false", async (t) => {

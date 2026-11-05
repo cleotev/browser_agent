@@ -615,8 +615,8 @@ Tab ids are used only inside the chosen browser link.
 
 **Bind.**
 1. The pairing record is written only after the user confirms. A bind is only a name map for the profile. Decline does not stop tools, because M1 has no site permissions, and the prompt text says what it records.
-2. The prompt shows in the side panel if `chrome.runtime.getContexts` shows a panel in the last-focused window. Else it opens with `chrome.windows.create` type `popup`. The badge shows `?` on both paths. The panel holds a `chrome.runtime.connect` port. If that port closes with a prompt open, the prompt moves to the window, and this is not a decline. `chrome.sidePanel.open` needs a user gesture, so the window is the normal path after a launch (from source).
-3. Closing the window is a decline only while a live prompt uses that window.
+2. The prompt shows in the side panel if `chrome.runtime.getContexts` shows a panel in the last-focused window. Else it opens with `chrome.windows.create` type `popup`. The badge shows `?` on both paths. The panel holds a `chrome.runtime.connect` port. If that port closes with a prompt open, the prompt moves to the window, and this is not a decline. `chrome.sidePanel.open` needs a user gesture, so the window is the normal path after a launch (from source). A side-panel context has `windowId` -1 (from source, runtime_apitest `GetSidePanelContext`), so `getContexts` shows only that a panel exists. The panel page reads its window with `chrome.windows.getCurrent` (from source) and names it in the port name. The worker uses the panel if a context exists and a live port names the last-focused window. A closed port moves every panel record with no live port. At a worker start with no panel context, the prompt moves to the window at once. Else a panel has 2 seconds to reconnect (decision of 2026-11-05, PR for #15).
+3. Closing the window is a decline only while a live prompt uses that window. The prompt record is in `prompts[browser_id]`, and `prompt_window` holds the one window, so a withdrawn window can be reused. The page derives its state from storage. All router steps share one chain. With no host port, a Confirm or Decline button keeps the record so the user can answer again. A closed window removes it and sends nothing. A window prompt whose window is gone at a worker start opens again after the same 2 seconds, because the `onRemoved` of a close can be what woke the worker, and that close removes the prompt (decision of 2026-11-05, PR for #15).
 4. A decline returns `bind_declined` with source `user`. It does not count for the loop breaker. For this daemon, a repeat `browser_launch` of that `browser_id` returns `bind_declined` with no new prompt, until the client restarts.
 5. The extension keeps one prompt for each `browser_id`, so two daemons share it. A repeat `browser_launch` joins the open prompt and does not count for the loop breaker.
 6. A cancelled call stops the wait and keeps the prompt. A late confirm still writes the record.
@@ -700,7 +700,7 @@ Encode with `SetEscapeHTML(false)`, or the client gets `&amp;` escapes as litera
 
 **Permissions.** `alarms` joins the M1 list. The manifest also needs `action` and `side_panel.default_path`, with no popup. Call `chrome.sidePanel.setPanelBehavior({openPanelOnActionClick: true})` at each worker start.
 
-**Panel.** The panel keeps a ring of 200 calls in `chrome.storage.session`. Page and client strings render as text only, never as HTML. Daemon-only refusals do not reach the panel. The audit log is the full record. With more than one client, the panel repeats the client rows and adds the client name to each call row.
+**Panel.** The panel keeps a ring of 200 calls in `chrome.storage.session`. Page and client strings render as text only, never as HTML. Daemon-only refusals do not reach the panel. The audit log is the full record. With more than one client, the panel repeats the client rows and adds the client name to each call row. A ring entry keeps the client name of the call, the host only, and no args. A link loss or worker start marks running calls `lost`, and a late end changes nothing. The host state shows only with no live client (decision of 2026-11-05, PR for #15).
 
 **Size limits.** Native read 64 MiB. Native write 1 MiB. Line read 64 MiB. Do not use the default `bufio.Scanner` buffer, because a long page would look like a closed link. A request over 256 KB, measured with `client` set, returns `bad_args` before any write, and so does a control over the native write limit (decision of 2026-11-05, PR for #9).
 
@@ -790,7 +790,10 @@ browser_agent/
   extension/                 TypeScript, Manifest V3
     manifest.json
     src/worker.ts  native.ts  cdp.ts  refs.ts  perm.ts  group.ts
-    panel.html  src/panel.ts   side panel: status, call log, Stop
+    src/prompt_router.ts  ring.ts  repaint.ts
+    panel.html  src/panel.ts  src/panel_view.ts   side panel: status, call log, Stop
+    prompt.html  src/prompt.ts  src/prompt_view.ts   prompt window
+    lba.css                    stylesheet of both pages
   test/                      acceptance tests T1 to T25, test pages
   docs/
   prototypes/                earlier work: cdp.py, find_button.py

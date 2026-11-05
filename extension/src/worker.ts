@@ -3,7 +3,13 @@
 
 import { handleStorageChange, refreshBadge } from "./badge.js";
 import { detachAll, handleDetach, stampCall } from "./cdp.js";
-import { onCall, onClientGone, onClientUpdate, registerTool } from "./dispatch.js";
+import {
+  onCall,
+  onClientGone,
+  onClientUpdate,
+  registerControl,
+  registerTool,
+} from "./dispatch.js";
 import { dropClient, handleTabUpdated, retitleGroups } from "./group.js";
 import {
   ALARM_PERIOD_MINUTES,
@@ -13,6 +19,15 @@ import {
   onTeardown,
   startLink,
 } from "./native.js";
+import {
+  handleBindPrompt,
+  handlePanelConnect,
+  handlePromptMessage,
+  handleWindowRemoved,
+  recheckPrompts,
+  withdrawClient,
+} from "./prompt_router.js";
+import { markCallsLost, recordCall } from "./ring.js";
 import { forgetGroup, removeTab } from "./store.js";
 import { browserStatus } from "./tools/status.js";
 import { tabClose, tabList, tabOpen } from "./tools/tabs.js";
@@ -21,6 +36,7 @@ registerTool("browser_status", browserStatus);
 registerTool("tab_open", tabOpen);
 registerTool("tab_close", tabClose);
 registerTool("tab_list", tabList);
+registerControl("bind_prompt", handleBindPrompt);
 
 const wake = (): void => {
   connect().catch(console.error);
@@ -37,8 +53,11 @@ chrome.alarms
 chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(console.error);
 
 onCall(stampCall);
+onCall(recordCall);
 onTeardown(detachAll);
+onTeardown(markCallsLost);
 onClientGone(dropClient);
+onClientGone(withdrawClient);
 onClientUpdate(retitleGroups);
 chrome.debugger.onDetach.addListener(handleDetach);
 chrome.tabs.onRemoved.addListener((tabId) => {
@@ -48,8 +67,14 @@ chrome.tabs.onUpdated.addListener(handleTabUpdated);
 chrome.tabGroups.onRemoved.addListener((group) => {
   forgetGroup(group.id).catch(console.error);
 });
+chrome.windows.onRemoved.addListener((windowId) => {
+  handleWindowRemoved(windowId).catch(console.error);
+});
+chrome.runtime.onConnect.addListener(handlePanelConnect);
+chrome.runtime.onMessage.addListener(handlePromptMessage);
 chrome.storage.session.onChanged.addListener(handleStorageChange);
 
 // After the link start, because a teardown that changes nothing fires no onChanged,
 // and a stale badge can outlive a worker.
 startLink().catch(console.error).then(refreshBadge);
+recheckPrompts().catch(console.error);

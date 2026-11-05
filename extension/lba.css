@@ -1,0 +1,79 @@
+:root {
+  color-scheme: light dark;
+}
+
+body {
+  margin: 0;
+  padding: 12px;
+  background: Canvas;
+  color: CanvasText;
+  font: 13px/1.4 system-ui, sans-serif;
+  overflow-wrap: anywhere;
+}
+
+h1 {
+  margin: 0 0 8px;
+  font-size: 16px;
+}
+
+p,
+dl {
+  margin: 0 0 8px;
+}
+
+dt {
+  font-weight: 600;
+}
+
+dd {
+  margin: 0;
+}
+
+dl > div {
+  display: grid;
+  grid-template-columns: 56px 1fr;
+  gap: 8px;
+}
+
+.block {
+  margin-bottom: 12px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid CanvasText;
+}
+
+.path {
+  font-family: ui-monospace, monospace;
+}
+
+.buttons {
+  display: flex;
+  gap: 8px;
+}
+
+button {
+  padding: 4px 12px;
+  background: ButtonFace;
+  color: CanvasText;
+  border: 1px solid CanvasText;
+  font: inherit;
+}
+
+.log:empty {
+  display: none;
+}
+
+.log {
+  max-height: 50vh;
+  margin-bottom: 8px;
+  overflow-y: auto;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+td {
+  padding: 2px 8px 2px 0;
+  vertical-align: top;
+}

@@ -1,7 +1,7 @@
 // Worker state in chrome.storage. The worker's memory is only a cache, because
 // Chrome can stop the worker at any time. Only the worker writes here.
 
-import type { EventHelloDaemon } from "./proto.js";
+import type { ControlBindPrompt, EventBindResult, EventHelloDaemon } from "./proto.js";
 
 export const STORAGE_KEYS = {
   browserId: "browser_id",
@@ -12,16 +12,32 @@ export const STORAGE_KEYS = {
   groups: "groups",
   clientColors: "client_colors",
   prompts: "prompts",
+  promptWindow: "prompt_window",
+  callRing: "call_ring",
 } as const;
 
 // What the badge reads, and so the keys whose change repaints it. The other keys
-// change often and cannot change the badge. #15's call ring is one.
+// change often and cannot change the badge. The call ring is one.
 export const BADGE_KEYS = [
   STORAGE_KEYS.tabSets,
   STORAGE_KEYS.gone,
   STORAGE_KEYS.clients,
   STORAGE_KEYS.prompts,
 ] as const;
+
+// What the side panel reads, and so the keys whose change repaints it.
+export const PANEL_KEYS = [
+  STORAGE_KEYS.clients,
+  STORAGE_KEYS.tabSets,
+  STORAGE_KEYS.gone,
+  STORAGE_KEYS.hostError,
+  STORAGE_KEYS.prompts,
+  STORAGE_KEYS.callRing,
+] as const;
+
+// The panel names its window in the port name, because a side-panel context has
+// windowId -1 (from source, not tested live).
+export const PANEL_PORT_PREFIX = "lba-panel:";
 
 // The name of a client with no record, as after a tab_open before the first hello.
 export const UNKNOWN_CLIENT = "unknown";
@@ -58,9 +74,40 @@ interface TabPlace {
   groupId: number;
 }
 
-type Clients = Record<string, ClientRecord>;
+type BindArgs = ControlBindPrompt["args"];
+
+export interface PromptWaiter extends Pick<BindArgs, "client_name" | "client_path"> {
+  client: string;
+}
+
+// One open bind prompt. The first waiter is the client that the prompt names.
+export interface PromptRecord extends Pick<BindArgs, "label" | "profile_directory"> {
+  waiters: PromptWaiter[];
+  surface: "panel" | "window";
+  panel_window_id?: number;
+}
+
+export interface PromptAnswerMessage {
+  type: "prompt_answer";
+  browser_id: string;
+  answer: EventBindResult["answer"];
+}
+
+export interface CallEntry {
+  id: string;
+  client: string;
+  client_name: string;
+  tool: string;
+  site: string;
+  started_at: number;
+  ended_at: number | null;
+  status: "running" | "ok" | "error" | "lost";
+  code: string | null;
+}
+
+export type Clients = Record<string, ClientRecord>;
 type TabSets = Record<string, number[]>;
-type Prompts = Record<string, unknown>; // The record shape belongs to the writer.
+export type Prompts = Record<string, PromptRecord>; // By browser id.
 
 export interface BadgeInputs {
   sets: TabSets;
@@ -70,12 +117,16 @@ export interface BadgeInputs {
 }
 
 interface SessionItems {
+  [STORAGE_KEYS.hostError]: HostError;
   [STORAGE_KEYS.tabSets]: TabSets;
   [STORAGE_KEYS.gone]: string[];
   [STORAGE_KEYS.clients]: Clients;
   [STORAGE_KEYS.groups]: Groups;
   [STORAGE_KEYS.prompts]: Prompts;
+  [STORAGE_KEYS.callRing]: CallEntry[];
 }
+
+export type PanelInputs = Partial<Pick<SessionItems, (typeof PANEL_KEYS)[number]>>;
 
 // chrome.storage has no transaction, so every access takes a turn on one chain.
 // Reads do too, so that a read sees the writes that came before it.
@@ -119,6 +170,22 @@ export function updateSession<T>(key: string, change: (current: T | undefined) =
     const next = change(await readSession<T>(key));
     await chrome.storage.session.set({ [key]: next });
     return next;
+  });
+}
+
+// The clients go with the ring in one read, because a call's start and end can
+// come in one turn. The worker writes only a changed ring, so a change that returns
+// its input costs no onChanged.
+export function updateRing(
+  change: (ring: CallEntry[], clients: Clients) => CallEntry[],
+): Promise<void> {
+  return enqueue(async () => {
+    const { call_ring: ring = [], clients = {} } = await readItems(
+      STORAGE_KEYS.callRing,
+      STORAGE_KEYS.clients,
+    );
+    const next = change(ring, clients);
+    if (next !== ring) await chrome.storage.session.set({ [STORAGE_KEYS.callRing]: next });
   });
 }
 
@@ -281,6 +348,27 @@ export function readBadgeInputs(): Promise<BadgeInputs> {
     } = await readItems(...BADGE_KEYS);
     return { sets, gone, clients, prompts };
   });
+}
+
+export function getPrompts(): Promise<Prompts> {
+  return enqueue(async () => (await readSession<Prompts>(STORAGE_KEYS.prompts)) ?? {});
+}
+
+export function updatePrompts(change: (prompts: Prompts) => Prompts): Promise<Prompts> {
+  return updateSession<Prompts>(STORAGE_KEYS.prompts, (prompts = {}) => change(prompts));
+}
+
+export function getPromptWindow(): Promise<number | null> {
+  return enqueue(async () => (await readSession<number>(STORAGE_KEYS.promptWindow)) ?? null);
+}
+
+export function setPromptWindow(windowId: number | null): Promise<void> {
+  const key = STORAGE_KEYS.promptWindow;
+  return enqueue(() =>
+    windowId === null
+      ? chrome.storage.session.remove(key)
+      : chrome.storage.session.set({ [key]: windowId }),
+  );
 }
 
 export async function markGone(client: string): Promise<void> {
