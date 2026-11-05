@@ -98,6 +98,9 @@ m1_prereqs() {
     [ -x "$M1_BIN/$tool" ] || m1_fail "no tool $M1_BIN/$tool"
     printf 'PREREQ tool %s: %s\n' "$tool" "$M1_BIN/$tool"
   done
+  # A build with no tag ignores the scratch variables, so its browser_launch and its
+  # register would reach the real Chrome. Only a tagged build holds this name.
+  grep -aq LBA_TEST_CHROME_HOME "$M1_BIN/lba" || m1_fail "$M1_BIN/lba has no tag lbatest"
   [ -x /usr/bin/jq ] || m1_fail "no /usr/bin/jq"
   [ -f "$M1_ROOT/extension/dist/worker.js" ] || m1_fail "no extension/dist/worker.js: run make build"
   printf 'PREREQ extension: %s\n' "$M1_ROOT/extension/dist/worker.js"
@@ -148,7 +151,7 @@ cc2_start() {
 cc2_adopt() {
   local out end=$((SECONDS + 15))
   until out=$(m1_scratch adopt --owner $$ 2> /dev/null); do
-    [ "$SECONDS" -lt "$end" ] || m1_fail "no scratch Chrome to adopt after 15 s"
+    [ "$SECONDS" -lt "$end" ] || m1_fail "no scratch Chrome to adopt after 15 s, see $CC2_OUT"
     sleep 1
   done
   cc2_take_pid "$out"
@@ -170,7 +173,7 @@ cc2_wait_button() {
     cc2_ui list --role AXButton --name "$1" > /dev/null 2>&1 || rc=$?
     [ "$rc" != 0 ] || return 0
     [ "$rc" = 4 ] || m1_fail "uidrive list $1 exited with $rc"
-    [ "$SECONDS" -lt "$end" ] || m1_fail "no $1 button after 40 s"
+    [ "$SECONDS" -lt "$end" ] || m1_fail "no $1 button after 40 s, see $CC2_OUT"
     sleep 1
   done
 }
@@ -188,7 +191,7 @@ cc2_press() {
       5) break ;;
       *) m1_fail "uidrive press $name exited with $rc" ;;
     esac
-    [ "$SECONDS" -lt "$end" ] || m1_fail "no $name button after 40 s"
+    [ "$SECONDS" -lt "$end" ] || m1_fail "no $name button after 40 s, see $CC2_OUT"
     sleep 1
   done
   list=$LBA_GATE_OUT/press-$name-$SECONDS.list
@@ -278,7 +281,7 @@ cc2_no_record() {
 cc2_records() {
   local file=$LBA_TEST_ROOT/state/pairing.json mode
   [ -f "$file" ] || m1_fail "no pairing file"
-  mode=$(stat -f %Lp "$file")
+  mode=$(/usr/bin/stat -f %Lp "$file") # GNU stat can come first in PATH.
   [ "$mode" = 600 ] || m1_fail "pairing mode $mode, want 600"
   /usr/bin/jq -e --argjson n "$1" 'length == $n' "$file" > /dev/null || m1_fail "want $1 records: $(cat "$file")"
 }
@@ -313,8 +316,7 @@ cc2_prepare() {
   : "${LBA_TEST_CHROME_HOME:?}" "${LBA_TEST_ROOT:?}" "${LBA_GATE_OUT:?}"
   a=$LBA_GATE_OUT/ext-a
   rm -rf -- "$a" "$LBA_GATE_OUT/ext-b"
-  cp -R "$M1_ROOT/extension" "$a"
-  rm -rf -- "$a/node_modules"
+  rsync -a --exclude=/node_modules "$M1_ROOT/extension/" "$a/" || m1_fail "no copy of the extension in $a"
   CC2_EXT_ID=$(m1_scratch setup --ext "$a") || m1_fail "scratch setup failed for Default"
   [ -n "$CC2_EXT_ID" ] || m1_fail "scratch setup gave no extension ID"
   second=$(m1_scratch setup --ext "$a" --profile "Profile 1") || m1_fail "scratch setup failed for Profile 1"
@@ -360,10 +362,10 @@ cc2_uc7() {
   cc2_want "$block" '.code == "bind_declined" and .source == "user"' "Decline"
   cc2_no_record
   cc2_probe_end
-  cc2_probe uc7-confirm "$CC2_LAUNCH" --profile Default
+  cc2_settled uc7-confirm "$CC2_LAUNCH" --profile Default
   cc2_press Confirm
-  block=$(cc2_block 1)
-  cc2_want "$block" '.result.paired == true' "Confirm"
+  block=$(cc2_block 2)
+  cc2_want "$block" '.result.paired == true and .result.started == false' "Confirm"
   cc2_records 1
   block=$(cat "$LBA_TEST_ROOT/state/pairing.json")
   cc2_want "$block" '.[0].profile_directory == "Default"' "record"

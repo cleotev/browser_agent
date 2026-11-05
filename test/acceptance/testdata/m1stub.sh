@@ -59,7 +59,11 @@ case ${0##*/} in
             ;;
         esac
         ;;
-      list) echo '[0] role=AXButton depth=9' ;;
+      list)
+        # The prompt opens late, so the first look in a real run finds no button.
+        case $* in *Decline*) [ "$(next decline-list)" != 1 ] || exit 4 ;; esac
+        echo '[0] role=AXButton depth=9'
+        ;;
       shot) : > "$3" ;;
     esac
     ;;

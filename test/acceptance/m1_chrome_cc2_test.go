@@ -101,7 +101,7 @@ func cc2Canned() map[string][]string {
 			cc2Reply(4, `{"tab_id":12}`), cc2Reply(5, `{"tab_id":12,"page":{"text":"webdriver: false\nvisibilityState: visible"}}`),
 		},
 		"uc7-decline":  {cc2Reply(1, declined)},
-		"uc7-confirm":  {cc2Reply(1, cc2Launch("Default", false))},
+		"uc7-confirm":  {cc2Reply(2, cc2Launch("Default", false))},
 		"uc6-open":     {cc2Reply(2, cc2Launch("Default", false))},
 		"uc6-closed":   {cc2Reply(2, cc2Launch("Profile 1", false))},
 		"uc18-decline": {cc2Reply(2, declined)},
@@ -245,8 +245,22 @@ func TestM1ChromeStubRunCC2(t *testing.T) {
 		t.Errorf("presses %q, want %q", presses, want)
 	}
 	at := slices.IndexFunc(r.log, func(line string) bool { return strings.HasPrefix(line, "uidrive press") })
+	if at < 0 || at+2 >= len(r.log) {
+		t.Fatalf("no press with two calls after it: %q", r.log)
+	}
 	if !strings.HasPrefix(r.log[at+1], "uidrive list") || !strings.Contains(r.log[at+2], "--index 0") {
 		t.Errorf("after exit 5: %q", r.log[at:at+3])
+	}
+
+	// By the stub, the first list of Decline has no match, as in each real run.
+	looks := 0
+	for _, line := range r.log {
+		if strings.HasPrefix(line, "uidrive list") && strings.Contains(line, "--name Decline") {
+			looks++
+		}
+	}
+	if looks != 2 {
+		t.Errorf("%d looks for Decline, want a miss and a hit", looks)
 	}
 	saved, err := filepath.Glob(filepath.Join(out, "press-Confirm-*.list"))
 	if err != nil || len(saved) != 1 {
@@ -307,6 +321,9 @@ func TestM1ChromeStubFailures(t *testing.T) {
 			if r.code != 1 || !strings.Contains(r.out, "FAIL "+tt.id+": ") || !strings.Contains(r.out, tt.reason) {
 				t.Errorf("exit %d, want 1, FAIL %s, and %q:\n%s", r.code, tt.id, tt.reason, r.out)
 			}
+			if len(r.log) == 0 {
+				t.Fatalf("no tool ran:\n%s", r.out)
+			}
 			if last := r.log[len(r.log)-1]; last != "scratch stop @"+filepath.Join(dir, "gate", "home") {
 				t.Errorf("last call %q, want a stop of the first home", last)
 			}
@@ -326,6 +343,15 @@ func TestM1ChromeStubFailures(t *testing.T) {
 		}
 		r := cc2RunScript(t, cc2Copy(t, cc2Same), dir, "", dir)
 		if r.code != 1 || !strings.Contains(r.out, "FAIL prereq: no tool") || r.log != nil {
+			t.Errorf("exit %d, log %q\n%s", r.code, r.log, r.out)
+		}
+	})
+	t.Run("lba with no tag", func(t *testing.T) {
+		t.Parallel()
+		dir := cc2Stubs(t, nil)
+		cc2Write(t, filepath.Join(dir, "lba"), "#!/bin/sh\necho ran >> \"$M1STUB_DIR/log\"\n")
+		r := cc2RunScript(t, cc2Copy(t, cc2Same), dir, "", dir)
+		if r.code != 1 || !strings.Contains(r.out, "FAIL prereq: ") || !strings.Contains(r.out, "no tag lbatest") || r.log != nil {
 			t.Errorf("exit %d, log %q\n%s", r.code, r.log, r.out)
 		}
 	})
