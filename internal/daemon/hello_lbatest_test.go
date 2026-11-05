@@ -91,3 +91,17 @@ func TestSendHelloAfterNewPairing(t *testing.T) {
 	h.SendHello()
 	wantPairing(t, f.nextHello(t, "the paired form"), `"Work"`, `"Profile 1"`, true)
 }
+
+// TestNewLinkGetsHello has a host that closed the link and came back with the same
+// pid. Its hello takes this client off the gone list of the extension, so the same
+// content must still go out on the new link.
+func TestNewLinkGetsHello(t *testing.T) {
+	h := startDaemon(t, daemonOpts{})
+	first := h.dial(t)
+	first.hello(t, proto.ProtocolVersion)
+	first.nextHello(t, "the hello on the first link")
+	first.close()
+	second := h.dial(t)
+	second.hello(t, proto.ProtocolVersion)
+	second.nextHello(t, "the hello on the second link")
+}

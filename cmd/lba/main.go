@@ -1,5 +1,6 @@
 // Command lba is the Local Browser Agent program. It has the modes host, mcp,
-// register, and unregister.
+// register, and unregister. Chrome starts the host with no mode word: the first
+// argument is the origin of the extension, and that also selects host mode.
 package main
 
 import (
@@ -9,11 +10,13 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/cleotev/browser_agent/internal/config"
 	"github.com/cleotev/browser_agent/internal/daemon"
 	"github.com/cleotev/browser_agent/internal/host"
+	"github.com/cleotev/browser_agent/internal/install"
 	"github.com/cleotev/browser_agent/internal/paths"
 )
 
@@ -26,18 +29,29 @@ const lastLogWait = time.Second
 
 func main() { os.Exit(run(os.Args[1:], os.Stderr)) }
 
-// run returns the exit code for args: 2 on a usage error, 1 for a mode that is
-// not implemented, and the code of runHost or runMCP for those modes.
+// run returns the exit code for args: 2 on a usage error, and the code of the
+// mode for any other args. A first argument with the origin prefix selects host
+// mode, and host mode ignores the arguments after it. The register and unregister
+// modes take no other argument.
 func run(args []string, stderr io.Writer) int {
 	if len(args) > 0 {
-		switch args[0] {
+		mode := args[0]
+		if strings.HasPrefix(mode, install.OriginPrefix) {
+			mode = "host"
+		}
+		switch mode {
 		case "host":
 			return runHost(stderr)
 		case "mcp":
 			return runMCP(args[1:], stderr)
-		case "register", "unregister":
-			fmt.Fprintf(stderr, "lba %s: not implemented\n", args[0])
-			return 1
+		case "register":
+			if len(args) == 1 {
+				return runRegister(stderr)
+			}
+		case "unregister":
+			if len(args) == 1 {
+				return runUnregister(stderr)
+			}
 		}
 	}
 	fmt.Fprint(stderr, usage)
@@ -110,4 +124,44 @@ func logLast(stderr io.Writer, format string, args ...any) {
 	case <-logged:
 	case <-time.After(lastLogWait):
 	}
+}
+
+// runRegister writes the registration file, with this program as the path that
+// Chrome runs. The path keeps any symbolic link and any "..". It returns 0, or 1
+// with one line on stderr.
+func runRegister(stderr io.Writer) int {
+	dir, err := paths.RegistrationDir()
+	var exe string
+	if err == nil {
+		exe, err = os.Executable()
+	}
+	if err == nil {
+		err = install.Register(dir, exe)
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "lba register: %v\n", err)
+		return 1
+	}
+	fmt.Printf("registered %s in %s\n", exe, install.File(dir))
+	return 0
+}
+
+// runUnregister removes the registration file. A missing file is not an error. It
+// returns 0, or 1 with one line on stderr.
+func runUnregister(stderr io.Writer) int {
+	dir, err := paths.RegistrationDir()
+	var removed bool
+	if err == nil {
+		removed, err = install.Unregister(dir)
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "lba unregister: %v\n", err)
+		return 1
+	}
+	if removed {
+		fmt.Printf("removed %s\n", install.File(dir))
+	} else {
+		fmt.Printf("not registered: %s\n", install.File(dir))
+	}
+	return 0
 }
