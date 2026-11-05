@@ -3,28 +3,150 @@ package daemon
 import (
 	"context"
 	"fmt"
+	"slices"
+	"strings"
+	"time"
 
 	"github.com/cleotev/browser_agent/internal/pairing"
 	"github.com/cleotev/browser_agent/internal/proto"
 )
 
-// pick is a placeholder that Group D of issue 9 replaces. It uses the one
-// connected browser, else refuses with no_browser, and it does not wait.
-func (d *Daemon) pick(context.Context) (*link, *proto.Error) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if connected := d.connectedLocked(); len(connected) == 1 {
-		return connected[0], nil
-	}
-	gone := d.noBrowserLocked()
-	return nil, &gone
+// lookup finds a pairing record by directory or by browser_id.
+type lookup func(string) (pairing.Record, bool)
+
+// candidate is one connected browser as a call sees it.
+type candidate struct {
+	l      *link
+	id     string
+	asleep bool
 }
 
-// byBrowserID returns the pairing record of id. Any read error counts as not
-// found, with one warning for each run, because the file must not block a browser
-// that needs no pairing. The refusal text never names the file.
+// view is the table at one moment. It holds copies, so decide runs with no lock.
+type view struct {
+	choice    string
+	mismatch  *proto.Error // Of the oldest link that has one.
+	connected []candidate  // The newest link of each browser, oldest first.
+	asleep    bool         // An open link is asleep, with or without a browser_id.
+}
+
+// view returns the table as it is now.
+func (d *Daemon) view() view {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	v := view{choice: d.choice}
+	for _, l := range d.links {
+		if v.mismatch == nil {
+			v.mismatch = l.mismatch
+		}
+		v.asleep = v.asleep || l.asleep
+	}
+	for _, l := range d.connectedLocked() {
+		v.connected = append(v.connected, candidate{l: l, id: l.browserID, asleep: l.asleep})
+	}
+	return v
+}
+
+// pick returns the link for a call, or its refusal. It first lets the table settle.
+// A ctx or d.ctx that ends during the wait gives the refusal of a cancelled call.
+func (d *Daemon) pick(ctx context.Context) (*link, *proto.Error) {
+	d.settle(ctx)
+	if ctx.Err() != nil || d.ctx.Err() != nil {
+		return nil, new(callCancelled())
+	}
+	return decide(d.view(), d.byDirectory, d.byBrowserID, refusals{launch: d.cfg.Settings.Launch})
+}
+
+// settle waits while a link is pending or the start window is open, for at most
+// d.t.pendingWait from this call. The limit is fixed here, so a pending link that
+// closes cannot extend it. The start window holds a call even with a browser
+// connected, because a second browser can still appear and no pick may be silent.
+func (d *Daemon) settle(ctx context.Context) {
+	end := time.Now().Add(d.t.pendingWait)
+	for {
+		d.mu.Lock()
+		ch := d.changed
+		pending := slices.ContainsFunc(d.links, (*link).pendingLocked)
+		d.mu.Unlock()
+
+		wait := time.Until(end)
+		startLeft := d.t.startWait - time.Since(d.started)
+		if wait <= 0 || (!pending && startLeft <= 0) {
+			return
+		}
+		if startLeft > 0 {
+			wait = min(wait, startLeft)
+		}
+		timer := time.NewTimer(wait)
+		select {
+		case <-ch:
+		case <-timer.C:
+		case <-ctx.Done():
+		case <-d.ctx.Done():
+		}
+		timer.Stop()
+		if ctx.Err() != nil || d.ctx.Err() != nil {
+			return
+		}
+	}
+}
+
+// decide applies the rules of spec 17.1 to v. The order is: a mismatch on any
+// link, the choice, the count of connected browsers, then the asleep mark. It
+// returns the link to use, or the refusal.
+func decide(v view, byDir, byID lookup, text refusals) (*link, *proto.Error) {
+	if v.mismatch != nil {
+		return nil, v.mismatch
+	}
+	var chosen candidate
+	switch {
+	case v.choice != "":
+		i := -1
+		if r, ok := byDir(v.choice); ok {
+			i = slices.IndexFunc(v.connected, func(c candidate) bool { return c.id == r.BrowserID })
+		}
+		if i < 0 {
+			return nil, new(text.noBrowser(v.choice))
+		}
+		chosen = v.connected[i]
+	case len(v.connected) == 0:
+		if v.asleep {
+			return nil, new(asleep())
+		}
+		return nil, new(text.noBrowser(""))
+	case len(v.connected) > 1:
+		var paired []pairing.Record
+		unpaired := 0
+		for _, c := range v.connected {
+			if r, ok := byID(c.id); ok {
+				paired = append(paired, r)
+			} else {
+				unpaired++
+			}
+		}
+		return nil, new(text.ambiguous(paired, unpaired))
+	default:
+		chosen = v.connected[0]
+	}
+	if chosen.asleep {
+		return nil, new(asleep())
+	}
+	return chosen.l, nil
+}
+
+// byBrowserID returns the pairing record of id.
 func (d *Daemon) byBrowserID(id string) (pairing.Record, bool) {
-	r, ok, err := d.store.ByBrowserID(id)
+	return d.pairingResult(d.store.ByBrowserID(id))
+}
+
+// byDirectory returns the pairing record of a profile directory.
+func (d *Daemon) byDirectory(dir string) (pairing.Record, bool) {
+	return d.pairingResult(d.store.ByDirectory(dir))
+}
+
+// pairingResult counts any read error as not found, with one warning for each
+// run, because the file must not block a browser that needs no pairing. The
+// refusal text never names the file.
+func (d *Daemon) pairingResult(r pairing.Record, ok bool, err error) (pairing.Record, bool) {
 	if err != nil {
 		d.pairingWarn.Do(func() { d.logf("pairing file: %v", err) })
 		return pairing.Record{}, false
@@ -53,6 +175,39 @@ func (r refusals) noBrowser(dir string) proto.Error {
 		fix = fmt.Sprintf("Ask the user to start Chrome with the profile %q.", dir)
 	}
 	return proto.MustError(proto.CodeNoBrowser, "no browser connected", fix, proto.SourceBuiltin)
+}
+
+// ambiguous returns ambiguous_browser for the paired browsers and a count of the
+// unpaired ones. Two unpaired browsers have no name to choose by, so the first
+// step is to close one.
+func (r refusals) ambiguous(paired []pairing.Record, unpaired int) proto.Error {
+	var names []string
+	for _, p := range paired {
+		names = append(names, fmt.Sprintf("%q in profile %q", p.Label, p.ProfileDirectory))
+	}
+	if unpaired > 0 {
+		names = append(names, fmt.Sprintf("%d unpaired", unpaired))
+	}
+	message := "more than one browser connected: " + strings.Join(names, ", ")
+
+	var fix string
+	switch {
+	case unpaired >= 2 && r.launch:
+		fix = "Close the windows of the other profile, then call browser_launch."
+	case unpaired >= 2:
+		fix = "Ask the user to close the windows of the other profile, and to start Chrome in the profile to use if it is not open."
+	case r.launch:
+		fix = "Call browser_launch with profile, or restart with --profile."
+	default:
+		fix = "Ask the user to restart with --profile."
+	}
+	return proto.MustError(proto.CodeAmbiguousBrowser, message, fix, proto.SourceBuiltin)
+}
+
+// asleep returns the refusal of a link that stays open and answers no ping.
+func asleep() proto.Error {
+	return proto.MustError(proto.CodeExtensionAsleep, "the extension did not answer two pings",
+		"Ask the user to check Chrome, then call the tool again.", proto.SourceBuiltin)
 }
 
 // tooLarge returns the refusal of a request over the size limit.
