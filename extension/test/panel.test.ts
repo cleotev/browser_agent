@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { join } from "node:path";
 import { type TestContext, test } from "node:test";
 import {
   bootPage,
@@ -11,9 +12,14 @@ import {
   flush,
   openEntry,
   openPanel,
+  readFixture,
   request,
+  responseTo,
+  restart,
+  tick,
 } from "./fake_chrome.ts";
 import { allTags, type FakeDocument, find, findAll, textsOf } from "./fake_dom.ts";
+import { FIXTURES_DIR, readJson } from "./support.ts";
 
 const OTHER_CLIENT = "777";
 const OTHER_WINDOW = 2;
@@ -377,8 +383,51 @@ test("a disconnect with no worker reads the error and tries again", async (t) =>
   assert.equal(chrome.pagePorts.length, 2);
 });
 
+test("the panel reconnects 1 second after a disconnect", async (t) => {
+  const env = await bootWorker(t);
+  const doc = await openPanel(env);
+  env.port.deliver(readFixture("control_bind_prompt.json"));
+  await flush();
+  assert.equal(env.chrome.windows.created.length, 0);
+  assert.ok(find(doc.body, "button", "Confirm"));
+
+  await restart(env);
+  assert.deepEqual(env.chrome.pagePorts, []);
+  await tick(env, 999);
+  assert.deepEqual(env.chrome.pagePorts, []);
+  await tick(env, 1);
+  assert.equal(env.chrome.pagePorts.length, 1);
+
+  await tick(env, 2_000);
+  assert.equal(env.chrome.windows.created.length, 0, "the prompt stays on the panel");
+  assert.ok(find(doc.body, "button", "Confirm"));
+});
+
 test("the panel entry boots on document", async (t) => {
   const env = bootPage(t, fakeChrome());
   const { doc } = await openEntry(t, env, "panel");
   assert.deepEqual(textsOf(doc.body), NO_CLIENT);
+});
+
+test("T1 a navigate call shows in the panel as running, then ok", async (t) => {
+  const gate = Promise.withResolvers<{ result: object }>();
+  const env = await bootWorker(t, {
+    before: ({ dispatch }) => dispatch.registerTool("navigate", () => gate.promise),
+  });
+  env.port.deliver(daemonHello({ client_name: "hermes" }));
+  await flush();
+  const doc = await openPanel(env);
+  const fixture = readJson(join(FIXTURES_DIR, "valid", "results", "navigate.json"));
+  const site = "127.0.0.1:8765";
+  const cells = () => rows(doc).map(([, ...rest]) => rest);
+
+  env.port.deliver(request("r", "navigate", { url: fixture.page.url }));
+  await flush();
+  assert.deepEqual(cells(), [["hermes", "navigate", site, "running"]]);
+  assert.match(rows(doc)[0][0], /^\d\d:\d\d:\d\d$/);
+
+  gate.resolve({ result: fixture });
+  await flush();
+  assert.equal(responseTo(env.port, "r").ok, true);
+  assert.deepEqual(cells(), [["hermes", "navigate", site, "ok"]]);
 });
