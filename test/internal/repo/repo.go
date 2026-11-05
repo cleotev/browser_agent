@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"strings"
 )
 
 // Root walks up from the working directory to the first directory with a go.mod
@@ -34,9 +35,10 @@ func Root() (string, error) {
 // Build compiles pkg ("./test/fakeserver") from the root into dir with
 // CGO_ENABLED=0 and returns the absolute binary path. The binary takes the last
 // element of pkg as its name. pkg must be a main package: for any other package,
-// go build writes an archive and reports success. A failed build returns the go
-// output in the error.
-func Build(dir, pkg string) (string, error) {
+// go build writes an archive and reports success. tags are build tags, such as
+// "lbatest". With no tags the go command gets no -tags flag. A failed build
+// returns the go output in the error.
+func Build(dir, pkg string, tags ...string) (string, error) {
 	root, err := Root()
 	if err != nil {
 		return "", err
@@ -48,7 +50,11 @@ func Build(dir, pkg string) (string, error) {
 	}
 	bin := filepath.Join(dir, path.Base(pkg))
 
-	cmd := exec.Command("go", "build", "-o", bin, pkg)
+	args := []string{"build"}
+	if len(tags) > 0 {
+		args = append(args, "-tags", strings.Join(tags, ","))
+	}
+	cmd := exec.Command("go", append(args, "-o", bin, pkg)...)
 	cmd.Dir = root
 	cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
 	if out, err := cmd.CombinedOutput(); err != nil {

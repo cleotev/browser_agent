@@ -148,3 +148,83 @@ func TestBuildMakesBinary(t *testing.T) {
 		t.Errorf("build settings have no CGO_ENABLED=0:\n%s", out)
 	}
 }
+
+// writeTagModule makes a module with one program that prints which tag file it
+// was built from, and moves into it. GOFLAGS is cleared, so a -tags value from
+// the caller cannot change the result.
+func writeTagModule(t *testing.T) {
+	t.Helper()
+	t.Setenv("GOFLAGS", "")
+	dir := t.TempDir()
+	writeGoMod(t, dir)
+	prog := filepath.Join(dir, "prog")
+	if err := os.Mkdir(prog, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, src := range map[string]string{
+		"tagged.go": "//go:build lbatest\n\npackage main\n\nfunc main() { println(\"tagged\") }\n",
+		"plain.go":  "//go:build !lbatest\n\npackage main\n\nfunc main() { println(\"plain\") }\n",
+	} {
+		if err := os.WriteFile(filepath.Join(prog, name), []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Chdir(dir)
+}
+
+func runBuilt(t *testing.T, bin string) string {
+	t.Helper()
+	out, err := exec.Command(bin).CombinedOutput() // println writes to stderr.
+	if err != nil {
+		t.Fatalf("%s: %v\n%s", bin, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func TestBuildWithTag(t *testing.T) {
+	writeTagModule(t)
+	bin, err := Build(t.TempDir(), "./prog", "lbatest")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := runBuilt(t, bin); got != "tagged" {
+		t.Errorf("program printed %q, want tagged", got)
+	}
+}
+
+func TestBuildManyTags(t *testing.T) {
+	writeTagModule(t)
+	bin, err := Build(t.TempDir(), "./prog", "other", "lbatest")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := runBuilt(t, bin); got != "tagged" {
+		t.Errorf("program printed %q, want tagged", got)
+	}
+}
+
+func TestBuildNoTagUnchanged(t *testing.T) {
+	writeTagModule(t)
+	bin, err := Build(t.TempDir(), "./prog")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := runBuilt(t, bin); got != "plain" {
+		t.Errorf("program printed %q, want plain", got)
+	}
+}
+
+// A package with only tagged files fails with no tag and builds with the tag.
+func TestBuildTaggedOnlyPackage(t *testing.T) {
+	writeTagModule(t)
+	if err := os.Remove(filepath.Join("prog", "plain.go")); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if got, err := Build(dir, "./prog"); err == nil {
+		t.Fatalf("Build with no tag = %q, want an error", got)
+	}
+	if _, err := Build(dir, "./prog", "lbatest"); err != nil {
+		t.Fatal(err)
+	}
+}
