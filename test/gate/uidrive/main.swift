@@ -1,0 +1,630 @@
+// uidrive: read and drive the window of one named process, for the gate harness
+// (spec 17.1, issue #26). It grew from research/ax_press.swift.
+// Build: swiftc -O -o uidrive test/gate/uidrive/main.swift
+//
+// Every action names a pid. Nothing acts on an app name or on "the front app".
+// Keys and clicks reach the system through postGuarded only, and the guard runs
+// before each key or click. press and activate go to the pid through the
+// Accessibility API, so they need no guard. Usage is parsed in full before any
+// of this runs.
+import ApplicationServices
+import Foundation
+
+enum Exit {
+    static let error: Int32 = 1
+    static let usage: Int32 = 2
+    static let focusGuard: Int32 = 3
+    static let noMatch: Int32 = 4
+    static let manyMatches: Int32 = 5
+}
+
+let usageText = """
+    usage: uidrive <command>
+      check                          print accessibility=, screen_recording=, screen_locked=
+      front                          print the front pid
+      guard <pid>                    exit 3 unless pid is the front pid
+      list <pid> [select]            print each match
+      read <pid> <select>            print the attributes of one match
+      press <pid> <select>           perform an action on one match
+      windows <pid>                  print id, bounds and scale, front window first
+      shot <pid> <png> [id]          capture one window of the pid to png
+      activate <pid>                 bring the pid to the front
+      key <pid> <spec>               send one key, such as cmd+shift+g or return
+      type <pid> <text>              send text, one guarded key at a time
+      click <pid> <x> <y> [--right]  click at window points of the pid's front window
+
+    select:
+      --role <AXRole>     exact role
+      --name <prefix>     case-insensitive prefix of AXTitle, AXDescription, AXValue, AXHelp
+      --menu              search the menu bar, not the windows
+      --index <n>         take match n, counted from 0 in the order list prints
+      --action <AXName>   press only, default AXPress
+    read and press need --role or --name.
+
+    exit: 0 ok, 1 error, 2 usage, 3 focus guard, 4 no match, 5 more than one match
+
+    """
+
+// These limits come from research/ax_press.swift.
+let maxWalkDepth = 40
+let maxWalkNodes = 60000
+// Web content in Chrome needs time to build its tree after AXManualAccessibility.
+let manualAccessibilityWait: TimeInterval = 1.5
+let listClip = 200
+let shotLimit: TimeInterval = 15
+let clickLimit: TimeInterval = 15
+let toolKillWait: TimeInterval = 1
+let keyGap: useconds_t = 20_000
+
+// The one switch for key delivery. postToPid keeps a key out of another app even
+// if focus moves after the guard, so it is the default. One report says that it
+// delivered nothing. If the live run shows that it does not reach the file panel,
+// set this to true: keys then go through .cghidEventTap, behind the same guard.
+let keysUseGlobalTap = false
+
+func die(_ code: Int32, _ message: String) -> Never {
+    fputs("uidrive: \(message)\n", stderr)
+    exit(code)
+}
+
+func usage(_ problem: String) -> Never {
+    fputs("uidrive: \(problem)\n\(usageText)", stderr)
+    exit(Exit.usage)
+}
+
+// MARK: - Arguments
+
+struct Selector {
+    var role: String?
+    var name: String?
+    var menu = false
+    var index: Int?
+    var action: String?
+}
+
+struct KeyStroke {
+    let code: CGKeyCode
+    let flags: CGEventFlags
+}
+
+enum Command {
+    case check
+    case front
+    case guardFront(pid_t)
+    case list(pid_t, Selector)
+    case read(pid_t, Selector)
+    case press(pid_t, Selector)
+    case windows(pid_t)
+    case shot(pid_t, String, CGWindowID?)
+    case activate(pid_t)
+    case key(pid_t, KeyStroke)
+    case type(pid_t, [Unicode.Scalar])
+    case click(pid_t, Double, Double, right: Bool)
+}
+
+// US ANSI virtual key codes, the same values as Carbon's kVK_ names.
+let keyCodes: [String: CGKeyCode] = [
+    "a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7, "c": 8, "v": 9,
+    "b": 11, "q": 12, "w": 13, "e": 14, "r": 15, "y": 16, "t": 17,
+    "1": 18, "2": 19, "3": 20, "4": 21, "6": 22, "5": 23, "=": 24, "9": 25, "7": 26,
+    "-": 27, "8": 28, "0": 29, "]": 30, "o": 31, "u": 32, "[": 33, "i": 34, "p": 35,
+    "l": 37, "j": 38, "'": 39, "k": 40, ";": 41, "\\": 42, ",": 43, "/": 44,
+    "n": 45, "m": 46, ".": 47, "`": 50,
+    "return": 36, "enter": 36, "tab": 48, "space": 49, "delete": 51, "backspace": 51,
+    "escape": 53, "esc": 53, "forwarddelete": 117,
+    "home": 115, "end": 119, "pageup": 116, "pagedown": 121,
+    "left": 123, "right": 124, "down": 125, "up": 126,
+    "f1": 122, "f2": 120, "f3": 99, "f4": 118, "f5": 96, "f6": 97,
+    "f7": 98, "f8": 100, "f9": 101, "f10": 109, "f11": 103, "f12": 111,
+]
+
+let modifierFlags: [String: CGEventFlags] = [
+    "cmd": .maskCommand, "command": .maskCommand,
+    "shift": .maskShift,
+    "opt": .maskAlternate, "option": .maskAlternate, "alt": .maskAlternate,
+    "ctrl": .maskControl, "control": .maskControl,
+]
+
+func parsePid(_ text: String) -> pid_t {
+    guard let pid = pid_t(text), pid > 0 else { usage("bad pid: \(text)") }
+    return pid
+}
+
+func parseKey(_ spec: String) -> KeyStroke {
+    let parts = spec.lowercased().components(separatedBy: "+")
+    guard let code = keyCodes[parts[parts.count - 1]] else { usage("bad key: \(spec)") }
+    var flags: CGEventFlags = []
+    for part in parts.dropLast() {
+        guard let flag = modifierFlags[part] else { usage("bad key: \(spec)") }
+        flags.insert(flag)
+    }
+    return KeyStroke(code: code, flags: flags)
+}
+
+// A newline would press Return and could submit a form, so it must be a `key`.
+func parseText(_ text: String) -> [Unicode.Scalar] {
+    let scalars = Array(text.unicodeScalars)
+    if scalars.isEmpty { usage("type needs text") }
+    if scalars.contains(where: { $0.value < 0x20 || $0.value == 0x7f }) {
+        usage("type refuses control characters, use key for those")
+    }
+    return scalars
+}
+
+func parsePoint(_ text: String) -> Double {
+    guard let value = Double(text), value.isFinite, value >= 0 else {
+        usage("bad window point: \(text)")
+    }
+    return value
+}
+
+func parseSelector(_ args: ArraySlice<String>) -> Selector {
+    var selector = Selector()
+    var rest = args
+    func value(_ flag: String) -> String {
+        guard let next = rest.popFirst(), !next.isEmpty else { usage("\(flag) needs a value") }
+        return next
+    }
+    while let flag = rest.popFirst() {
+        switch flag {
+        case "--role": selector.role = value(flag)
+        case "--name": selector.name = value(flag).lowercased()
+        case "--menu": selector.menu = true
+        case "--action": selector.action = value(flag)
+        case "--index":
+            let text = value(flag)
+            guard let index = Int(text), index >= 0 else { usage("bad index: \(text)") }
+            selector.index = index
+        default: usage("unknown flag: \(flag)")
+        }
+    }
+    return selector
+}
+
+func parse(_ args: [String]) -> Command {
+    guard let verb = args.first else { usage("no command") }
+    let rest = Array(args.dropFirst())
+    func count(_ allowed: ClosedRange<Int>) {
+        if !allowed.contains(rest.count) { usage("wrong arguments for \(verb)") }
+    }
+    func selector() -> (pid_t, Selector) {
+        guard let first = rest.first else { usage("\(verb) needs a pid") }
+        let selector = parseSelector(rest.dropFirst())
+        if verb != "press" && selector.action != nil { usage("--action is for press only") }
+        if verb != "list" && selector.role == nil && selector.name == nil {
+            usage("\(verb) needs --role or --name")
+        }
+        return (parsePid(first), selector)
+    }
+
+    switch verb {
+    case "check":
+        count(0...0)
+        return .check
+    case "front":
+        count(0...0)
+        return .front
+    case "guard":
+        count(1...1)
+        return .guardFront(parsePid(rest[0]))
+    case "list":
+        let (pid, selector) = selector()
+        return .list(pid, selector)
+    case "read":
+        let (pid, selector) = selector()
+        return .read(pid, selector)
+    case "press":
+        let (pid, selector) = selector()
+        return .press(pid, selector)
+    case "windows":
+        count(1...1)
+        return .windows(parsePid(rest[0]))
+    case "shot":
+        count(2...3)
+        let png = rest[1]
+        // screencapture would read a leading dash as a flag.
+        if png.isEmpty || png.hasPrefix("-") { usage("bad png path: \(png)") }
+        var id: CGWindowID?
+        if rest.count == 3 {
+            guard let parsed = CGWindowID(rest[2]), parsed > 0 else {
+                usage("bad window id: \(rest[2])")
+            }
+            id = parsed
+        }
+        return .shot(parsePid(rest[0]), png, id)
+    case "activate":
+        count(1...1)
+        return .activate(parsePid(rest[0]))
+    case "key":
+        count(2...2)
+        return .key(parsePid(rest[0]), parseKey(rest[1]))
+    case "type":
+        count(2...2)
+        return .type(parsePid(rest[0]), parseText(rest[1]))
+    case "click":
+        count(3...4)
+        if rest.count == 4 && rest[3] != "--right" { usage("unknown flag: \(rest[3])") }
+        return .click(
+            parsePid(rest[0]), parsePoint(rest[1]), parsePoint(rest[2]), right: rest.count == 4)
+    default:
+        usage("unknown command: \(verb)")
+    }
+}
+
+// MARK: - Focus guard
+
+// The AX query is live. NSWorkspace.frontmostApplication can go stale in a process
+// with no run loop, which would defeat a check before each key (ISSUE_26.md, 0.6).
+func frontPid() -> pid_t? {
+    var focused: AnyObject?
+    let system = AXUIElementCreateSystemWide()
+    guard AXUIElementCopyAttributeValue(
+        system, kAXFocusedApplicationAttribute as CFString, &focused) == .success,
+        let focused, CFGetTypeID(focused) == AXUIElementGetTypeID()
+    else { return nil }
+    var pid: pid_t = 0
+    guard AXUIElementGetPid(focused as! AXUIElement, &pid) == .success, pid > 0 else { return nil }
+    return pid
+}
+
+func requireFront(_ pid: pid_t) {
+    guard let front = frontPid() else { die(Exit.focusGuard, "focus guard: front unknown") }
+    if front != pid { die(Exit.focusGuard, "focus guard: front pid is \(front), not \(pid)") }
+}
+
+enum Input {
+    case key(down: CGEvent, up: CGEvent)
+    case click(tool: String, x: Double, y: Double, right: Bool)
+}
+
+// The only path to the system's input. The code that posts is nested here, so no
+// other code can reach it, and the guard is the first statement. Call this once
+// for each key or click. The up event of a key stays with its down event, because
+// a lone down would leave the key held.
+func postGuarded(_ pid: pid_t, _ input: Input) {
+    func deliver(_ event: CGEvent) {
+        if keysUseGlobalTap {
+            event.post(tap: .cghidEventTap)
+        } else {
+            event.postToPid(pid)
+        }
+    }
+    func deliverClick(_ tool: String, _ point: CGPoint, right: Bool) {
+        let status = runTool(
+            tool, ["\(right ? "rc" : "c"):\(clickCoordinate(point.x)),\(clickCoordinate(point.y))"],
+            limit: clickLimit)
+        if status != 0 { die(Exit.error, "cliclick exited \(status)") }
+    }
+
+    requireFront(pid)
+    switch input {
+    case .key(let down, let up):
+        deliver(down)
+        deliver(up)
+    case .click(let tool, let x, let y, let right):
+        deliverClick(tool, clickTarget(pid, x, y), right: right)
+    }
+}
+
+func keyEvents(code: CGKeyCode, flags: CGEventFlags, text: [UInt16] = []) -> Input {
+    // A private source keeps out modifiers that the person holds down.
+    guard let source = CGEventSource(stateID: .privateState),
+        let down = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: true),
+        let up = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: false)
+    else { die(Exit.error, "cannot make a key event") }
+    for event in [down, up] {
+        event.flags = flags
+        if !text.isEmpty {
+            event.keyboardSetUnicodeString(stringLength: text.count, unicodeString: text)
+        }
+    }
+    return .key(down: down, up: up)
+}
+
+// MARK: - Windows
+
+struct WindowInfo {
+    let id: CGWindowID
+    let owner: pid_t
+    let layer: Int
+    let bounds: CGRect
+    let onScreen: Bool
+}
+
+func windowList(_ options: CGWindowListOption) -> [WindowInfo]? {
+    guard let rows = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]]
+    else { return nil }
+    return rows.compactMap { row in
+        guard let id = row[kCGWindowNumber as String] as? CGWindowID,
+            let owner = row[kCGWindowOwnerPID as String] as? pid_t,
+            let layer = row[kCGWindowLayer as String] as? Int,
+            let boundsRow = row[kCGWindowBounds as String] as? NSDictionary,
+            let bounds = CGRect(dictionaryRepresentation: boundsRow)
+        else { return nil }
+        return WindowInfo(
+            id: id, owner: owner, layer: layer, bounds: bounds,
+            onScreen: row[kCGWindowIsOnscreen as String] as? Bool ?? false)
+    }
+}
+
+// On-screen windows come first, front to back. Only that list has a stated order.
+func windowsOf(_ pid: pid_t) -> [WindowInfo] {
+    guard let onScreen = windowList(.optionOnScreenOnly), let all = windowList(.optionAll) else {
+        die(Exit.error, "no window list")
+    }
+    let shown = Set(onScreen.map(\.id))
+    return (onScreen + all.filter { !shown.contains($0.id) }).filter { $0.owner == pid }
+}
+
+func displayScale(_ bounds: CGRect) -> Double {
+    var display = CGMainDisplayID()
+    var found: UInt32 = 0
+    var hit = CGDirectDisplayID(0)
+    let center = CGPoint(x: bounds.midX, y: bounds.midY)
+    if CGGetDisplaysWithPoint(center, 1, &hit, &found) == .success, found > 0 { display = hit }
+    guard let mode = CGDisplayCopyDisplayMode(display), mode.width > 0 else { return 1 }
+    return Double(mode.pixelWidth) / Double(mode.width)
+}
+
+// Window points are relative to the pid's front window. The top-window check looks
+// at layer 0 only. Menus and pop-ups of the pid sit above it, and so do the Dock
+// and other full-screen system windows that would refuse every click.
+func clickTarget(_ pid: pid_t, _ x: Double, _ y: Double) -> CGPoint {
+    guard let all = windowList(.optionOnScreenOnly) else {
+        die(Exit.focusGuard, "focus guard: no window list")
+    }
+    let stack = all.filter { $0.layer == 0 }
+    guard let window = stack.first(where: { $0.owner == pid }) else {
+        die(Exit.error, "pid \(pid) has no on-screen window")
+    }
+    if x >= window.bounds.width || y >= window.bounds.height {
+        die(Exit.error, "\(x),\(y) is outside window \(window.id)")
+    }
+    let point = CGPoint(
+        x: (window.bounds.minX + x).rounded(.down), y: (window.bounds.minY + y).rounded(.down))
+    guard let top = stack.first(where: { $0.bounds.contains(point) }) else {
+        die(Exit.focusGuard, "focus guard: no window at \(point.x),\(point.y)")
+    }
+    if top.owner != pid {
+        die(Exit.focusGuard, "focus guard: top window at \(point.x),\(point.y) is pid \(top.owner)")
+    }
+    return point
+}
+
+// cliclick reads a bare negative number as relative to the mouse, so an absolute
+// one on a display left of the main display needs "=".
+func clickCoordinate(_ value: CGFloat) -> String {
+    let whole = Int(value)
+    return whole < 0 ? "=\(whole)" : "\(whole)"
+}
+
+func findCliclick() -> String {
+    let path = ProcessInfo.processInfo.environment["PATH"] ?? ""
+    let folders = path.split(separator: ":").map(String.init) + ["/opt/homebrew/bin", "/usr/local/bin"]
+    for folder in folders {
+        let tool = folder + "/cliclick"
+        if FileManager.default.isExecutableFile(atPath: tool) { return tool }
+    }
+    die(Exit.error, "cliclick not found in PATH, /opt/homebrew/bin or /usr/local/bin")
+}
+
+func runTool(_ path: String, _ args: [String], limit: TimeInterval) -> Int32 {
+    let tool = Process()
+    tool.executableURL = URL(fileURLWithPath: path)
+    tool.arguments = args
+    let done = DispatchSemaphore(value: 0)
+    tool.terminationHandler = { _ in done.signal() }
+    do {
+        try tool.run()
+    } catch {
+        die(Exit.error, "cannot run \(path): \(error)")
+    }
+    if done.wait(timeout: .now() + limit) == .timedOut {
+        tool.terminate()
+        if done.wait(timeout: .now() + toolKillWait) == .timedOut {
+            kill(tool.processIdentifier, SIGKILL)
+        }
+        die(Exit.error, "\(path) took more than \(Int(limit)) s")
+    }
+    return tool.terminationStatus
+}
+
+// MARK: - Accessibility tree
+
+let matchedAttributes = ["AXTitle", "AXDescription", "AXValue", "AXHelp"]
+
+struct Match {
+    let element: AXUIElement
+    let role: String
+    let depth: Int
+    let texts: [(name: String, text: String)]
+}
+
+func attr(_ element: AXUIElement, _ name: String) -> AnyObject? {
+    var value: AnyObject?
+    AXUIElementCopyAttributeValue(element, name as CFString, &value)
+    return value
+}
+
+// AXValue of a checkbox or a slider is a number.
+func attrText(_ element: AXUIElement, _ name: String) -> String? {
+    switch attr(element, name) {
+    case let text as String: return text
+    case let number as NSNumber: return number.stringValue
+    default: return nil
+    }
+}
+
+func oneLine(_ text: String) -> String {
+    text.replacingOccurrences(of: "\\", with: "\\\\")
+        .replacingOccurrences(of: "\n", with: "\\n")
+        .replacingOccurrences(of: "\r", with: "\\r")
+}
+
+// A failed role read means that AX cannot reach the pid. That is an error, not "no
+// match": the pid is gone, has no UI, or this process has no Accessibility grant.
+func axApp(_ pid: pid_t) -> AXUIElement {
+    let app = AXUIElementCreateApplication(pid)
+    var role: AnyObject?
+    let status = AXUIElementCopyAttributeValue(app, kAXRoleAttribute as CFString, &role)
+    if status != .success { die(Exit.error, "no AX application for pid \(pid): AXError \(status.rawValue)") }
+    return app
+}
+
+// The windows search skips the menu bar, which is a child of the application, so a
+// name that is also a menu item does not count as a second match.
+func search(_ pid: pid_t, _ selector: Selector) -> [Match] {
+    let app = axApp(pid)
+    AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+    Thread.sleep(forTimeInterval: manualAccessibilityWait)
+
+    var root = app
+    if selector.menu {
+        guard let bar = attr(app, kAXMenuBarAttribute) else {
+            die(Exit.error, "pid \(pid) has no AXMenuBar")
+        }
+        root = bar as! AXUIElement
+    }
+
+    var matches = [Match]()
+    var nodes = 0
+    // The tree can hold a cycle. A window of a test app on this macOS read as the
+    // application itself, so the application was its own child.
+    var seen = Set<AXUIElement>()
+    func walk(_ element: AXUIElement, _ depth: Int) {
+        if !seen.insert(element).inserted { return }
+        nodes += 1
+        if depth > maxWalkDepth || nodes > maxWalkNodes { return }
+        let role = attrText(element, "AXRole") ?? ""
+        if role == "AXMenuBar" && !selector.menu { return }
+        if selector.role == nil || selector.role == role {
+            let texts = matchedAttributes.compactMap { name in
+                attrText(element, name).flatMap { $0.isEmpty ? nil : (name: name, text: $0) }
+            }
+            let named = selector.name.map { needle in
+                texts.contains { $0.text.lowercased().hasPrefix(needle) }
+            }
+            if named ?? true {
+                matches.append(Match(element: element, role: role, depth: depth, texts: texts))
+            }
+        }
+        for child in attr(element, "AXChildren") as? [AXUIElement] ?? [] { walk(child, depth + 1) }
+    }
+    walk(root, 0)
+    if nodes > maxWalkNodes { fputs("uidrive: walk stopped at \(maxWalkNodes) nodes\n", stderr) }
+    if matches.isEmpty { die(Exit.noMatch, "no match in \(nodes) nodes") }
+    return matches
+}
+
+func describe(_ match: Match, clip: Int?) -> String {
+    let texts = match.texts.map { item -> String in
+        let text = clip.map { String(item.text.prefix($0)) } ?? item.text
+        return "\(item.name)=\"\(oneLine(text))\""
+    }
+    return (["role=\(match.role)", "depth=\(match.depth)"] + texts).joined(separator: " ")
+}
+
+func pick(_ matches: [Match], _ selector: Selector) -> Match {
+    if let index = selector.index {
+        if index >= matches.count { die(Exit.noMatch, "index \(index) of \(matches.count) matches") }
+        return matches[index]
+    }
+    if matches.count > 1 {
+        for (index, match) in matches.enumerated() {
+            fputs("[\(index)] \(describe(match, clip: listClip))\n", stderr)
+        }
+        die(Exit.manyMatches, "\(matches.count) matches, use --index")
+    }
+    return matches[0]
+}
+
+// MARK: - Commands
+
+func printCheck() {
+    let session = CGSessionCopyCurrentDictionary() as? [String: Any]
+    let locked =
+        session == nil || session?["CGSSessionScreenIsLocked"] as? Bool == true
+        || session?["kCGSSessionOnConsoleKey"] as? Bool == false
+    // Both calls only read the state. The forms that ask the person must not be
+    // used here: a prompt would stop a run with nobody at the computer.
+    print("accessibility=\(AXIsProcessTrusted())")
+    print("screen_recording=\(CGPreflightScreenCaptureAccess())")
+    print("screen_locked=\(locked)")
+}
+
+func takeShot(_ pid: pid_t, _ png: String, _ id: CGWindowID?) {
+    let owned = windowsOf(pid)
+    let target: CGWindowID
+    if let id {
+        if !owned.contains(where: { $0.id == id }) {
+            die(Exit.error, "window \(id) is not a window of pid \(pid)")
+        }
+        target = id
+    } else {
+        guard let window = owned.first(where: { $0.layer == 0 && $0.onScreen }) else {
+            die(Exit.error, "pid \(pid) has no on-screen window")
+        }
+        target = window.id
+    }
+    // An old file must not pass the size check below after a failed capture.
+    try? FileManager.default.removeItem(atPath: png)
+    let status = runTool("/usr/sbin/screencapture", ["-l\(target)", "-o", "-x", png], limit: shotLimit)
+    if status != 0 { die(Exit.error, "screencapture exited \(status)") }
+    let size = (try? FileManager.default.attributesOfItem(atPath: png)[.size] as? Int) ?? 0
+    if size == 0 { die(Exit.error, "screencapture wrote nothing to \(png)") }
+    print(png)
+}
+
+func run(_ command: Command) {
+    switch command {
+    case .check:
+        printCheck()
+    case .front:
+        guard let front = frontPid() else { die(Exit.focusGuard, "front unknown") }
+        print(front)
+    case .guardFront(let pid):
+        requireFront(pid)
+    case .list(let pid, let selector):
+        let matches = search(pid, selector)
+        if let index = selector.index {
+            print("[\(index)] \(describe(pick(matches, selector), clip: listClip))")
+        } else {
+            for (index, match) in matches.enumerated() {
+                print("[\(index)] \(describe(match, clip: listClip))")
+            }
+        }
+    case .read(let pid, let selector):
+        print(describe(pick(search(pid, selector), selector), clip: nil))
+    case .press(let pid, let selector):
+        let match = pick(search(pid, selector), selector)
+        let action = selector.action ?? "AXPress"
+        let status = AXUIElementPerformAction(match.element, action as CFString)
+        if status != .success { die(Exit.error, "\(action) failed: AXError \(status.rawValue)") }
+        print("\(action) \(describe(match, clip: listClip))")
+    case .windows(let pid):
+        for window in windowsOf(pid) {
+            let b = window.bounds
+            print(
+                "id=\(window.id) x=\(b.minX) y=\(b.minY) w=\(b.width) h=\(b.height)"
+                    + " scale=\(displayScale(b)) layer=\(window.layer) onscreen=\(window.onScreen)")
+        }
+    case .shot(let pid, let png, let id):
+        takeShot(pid, png, id)
+    case .activate(let pid):
+        let status = AXUIElementSetAttributeValue(
+            axApp(pid), kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+        if status != .success { die(Exit.error, "AXFrontmost failed: AXError \(status.rawValue)") }
+    case .key(let pid, let key):
+        postGuarded(pid, keyEvents(code: key.code, flags: key.flags))
+    case .type(let pid, let scalars):
+        for scalar in scalars {
+            let text = Array(String(scalar).utf16)
+            postGuarded(pid, keyEvents(code: 0, flags: [], text: text))
+            usleep(keyGap)
+        }
+    case .click(let pid, let x, let y, let right):
+        postGuarded(pid, .click(tool: findCliclick(), x: x, y: y, right: right))
+    }
+}
+
+run(parse(Array(CommandLine.arguments.dropFirst())))
