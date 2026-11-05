@@ -1,0 +1,28 @@
+{
+  "nodes": [
+    {"nodeId": "1", "ignored": false, "role": {"type": "role", "value": "RootWebArea"}, "name": {"type": "computedString", "value": "LBA fields"}, "frameId": "LBA-FRAME", "childIds": ["2"]},
+    {"nodeId": "2", "ignored": true, "role": {"type": "role", "value": "none"}, "parentId": "1", "childIds": ["3", "5", "7", "11", "14", "17", "20", "22", "24"]},
+    {"nodeId": "3", "ignored": false, "role": {"type": "role", "value": "heading"}, "name": {"type": "computedString", "value": "LBA-KEEP-HEADING"}, "parentId": "2", "childIds": ["4"]},
+    {"nodeId": "5", "ignored": false, "role": {"type": "role", "value": "paragraph"}, "name": {"type": "computedString", "value": ""}, "parentId": "2", "childIds": ["6"]},
+    {"nodeId": "7", "ignored": false, "role": {"type": "role", "value": "textbox"}, "name": {"type": "computedString", "value": "Text"}, "value": {"type": "string", "value": "LBA-DROP-TEXT-INPUT"}, "parentId": "2", "childIds": ["8"]},
+    {"nodeId": "11", "ignored": false, "role": {"type": "role", "value": "paragraph"}, "name": {"type": "computedString", "value": ""}, "parentId": "2", "childIds": ["12"]},
+    {"nodeId": "14", "ignored": false, "role": {"type": "role", "value": "textbox"}, "name": {"type": "computedString", "value": "Notes"}, "value": {"type": "string", "value": "LBA-DROP-TEXTAREA"}, "parentId": "2", "childIds": ["15"]},
+    {"nodeId": "17", "ignored": false, "role": {"type": "role", "value": "textbox"}, "name": {"type": "computedString", "value": "Password"}, "value": {"type": "string", "value": "••••••••"}, "parentId": "2", "childIds": ["18"]},
+    {"nodeId": "20", "ignored": false, "role": {"type": "role", "value": "searchbox"}, "name": {"type": "computedString", "value": "Search"}, "value": {"type": "string", "value": "LBA-DROP-SEARCH"}, "parentId": "2", "childIds": ["21"]},
+    {"nodeId": "22", "ignored": false, "role": {"type": "role", "value": "combobox"}, "name": {"type": "computedString", "value": "Combo"}, "value": {"type": "string", "value": "LBA-DROP-COMBO"}, "parentId": "2", "childIds": ["23"]},
+    {"nodeId": "24", "ignored": false, "role": {"type": "role", "value": "StaticText"}, "name": {"type": "computedString", "value": "LBA-KEEP-LAST"}, "parentId": "2", "childIds": []},
+    {"nodeId": "4", "ignored": false, "role": {"type": "role", "value": "StaticText"}, "name": {"type": "computedString", "value": "LBA-KEEP-HEADING"}, "parentId": "3", "childIds": []},
+    {"nodeId": "6", "ignored": false, "role": {"type": "role", "value": "StaticText"}, "name": {"type": "computedString", "value": "LBA-KEEP-FIRST"}, "parentId": "5", "childIds": []},
+    {"nodeId": "8", "ignored": false, "role": {"type": "role", "value": "generic"}, "name": {"type": "computedString", "value": ""}, "parentId": "7", "childIds": ["9"]},
+    {"nodeId": "12", "ignored": false, "role": {"type": "role", "value": "StaticText"}, "name": {"type": "computedString", "value": "LBA-KEEP-SECOND"}, "parentId": "11", "childIds": ["13"]},
+    {"nodeId": "15", "ignored": false, "role": {"type": "role", "value": "generic"}, "name": {"type": "computedString", "value": ""}, "parentId": "14", "childIds": ["16"]},
+    {"nodeId": "18", "ignored": false, "role": {"type": "role", "value": "generic"}, "name": {"type": "computedString", "value": ""}, "parentId": "17", "childIds": ["19"]},
+    {"nodeId": "21", "ignored": false, "role": {"type": "role", "value": "StaticText"}, "name": {"type": "computedString", "value": "LBA-DROP-SEARCH"}, "parentId": "20", "childIds": []},
+    {"nodeId": "23", "ignored": false, "role": {"type": "role", "value": "StaticText"}, "name": {"type": "computedString", "value": "LBA-DROP-COMBO"}, "parentId": "22", "childIds": []},
+    {"nodeId": "9", "ignored": false, "role": {"type": "role", "value": "StaticText"}, "name": {"type": "computedString", "value": "LBA-DROP-TEXT-INPUT"}, "parentId": "8", "childIds": ["10"]},
+    {"nodeId": "13", "ignored": false, "role": {"type": "role", "value": "InlineTextBox"}, "name": {"type": "computedString", "value": "LBA-KEEP-SECOND"}, "parentId": "12", "childIds": []},
+    {"nodeId": "16", "ignored": false, "role": {"type": "role", "value": "StaticText"}, "name": {"type": "computedString", "value": "LBA-DROP-TEXTAREA"}, "parentId": "15", "childIds": []},
+    {"nodeId": "19", "ignored": false, "role": {"type": "role", "value": "StaticText"}, "name": {"type": "computedString", "value": "••••••••"}, "parentId": "18", "childIds": []},
+    {"nodeId": "10", "ignored": false, "role": {"type": "role", "value": "InlineTextBox"}, "name": {"type": "computedString", "value": "LBA-DROP-TEXT-INPUT"}, "parentId": "9", "childIds": []}
+  ]
+}

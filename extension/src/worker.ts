@@ -30,6 +30,7 @@ import {
 import { markCallsLost, recordCall } from "./ring.js";
 import { forgetGroup, removeTab } from "./store.js";
 import { navigate } from "./tools/navigate.js";
+import { pageText } from "./tools/pageText.js";
 import { browserStatus } from "./tools/status.js";
 import { tabClose, tabList, tabOpen } from "./tools/tabs.js";
 
@@ -38,6 +39,7 @@ registerTool("tab_open", tabOpen);
 registerTool("tab_close", tabClose);
 registerTool("tab_list", tabList);
 registerTool("navigate", navigate);
+registerTool("page_text", pageText);
 registerControl("bind_prompt", handleBindPrompt);
 
 const wake = (): void => {
