@@ -12,6 +12,8 @@ import {
 } from "./fake_chrome.ts";
 
 const FIELDS = { client_name: "codex", client_path: "/bin/codex" };
+const GROUP = 7;
+const PLACE = { windowId: 1, groupId: GROUP };
 
 test("two concurrent tab_open store writes keep both tabs", async (t) => {
   const ran: number[] = [];
@@ -246,12 +248,194 @@ test("ownerOf finds the owner", async (t) => {
   assert.equal(await mods.store.ownerOf(33), null);
 });
 
-test("dropTabSet changes only that client", async (t) => {
-  const { mods } = await bootWorker(t);
-  await mods.store.addTab("1", 11);
+test("takeTabSet returns the set and changes only that client", async (t) => {
+  const { chrome, mods } = await bootWorker(t);
+  const { store } = mods;
+  await store.addTab("1", 11, PLACE);
+  await store.addTab("1", 12, PLACE);
+  await store.addTab("2", 22, { windowId: 1, groupId: 8 });
+  const writes = chrome.storage.session.writes;
+
+  assert.deepEqual(await store.takeTabSet("1"), [11, 12]);
+
+  assert.equal(chrome.storage.session.writes, writes + 1);
+  assert.deepEqual(await store.getTabSets(), { 2: [22] });
+  assert.deepEqual(await store.getGroups(), { 2: { 1: 8 } });
+});
+
+test("takeTabSet of an empty client writes nothing", async (t) => {
+  const { chrome, mods } = await bootWorker(t);
   await mods.store.addTab("2", 22);
-  await mods.store.dropTabSet("1");
-  assert.deepEqual(await mods.store.getTabSets(), { 2: [22] });
+  const writes = chrome.storage.session.writes;
+  assert.deepEqual(await mods.store.takeTabSet("1"), []);
+  assert.equal(chrome.storage.session.writes, writes);
+});
+
+test("takeTabSet with only a group entry drops it and returns no tabs", async (t) => {
+  const { chrome, mods } = await bootWorker(t);
+  await mods.store.updateSession("groups", () => ({ 1: { 1: GROUP } }));
+  assert.deepEqual(await mods.store.takeTabSet("1"), []);
+  assert.deepEqual(chrome.storage.session.data.groups, {});
+});
+
+test("addTab with a place writes the set and the group in one write", async (t) => {
+  const { chrome, mods } = await bootWorker(t);
+  const writes = chrome.storage.session.writes;
+  assert.equal(await mods.store.addTab(CLIENT, 12, PLACE), true);
+  assert.equal(chrome.storage.session.writes, writes + 1);
+  assert.deepEqual(chrome.storage.session.data.tab_sets, { [CLIENT]: [12] });
+  assert.deepEqual(chrome.storage.session.data.groups, { [CLIENT]: { 1: GROUP } });
+});
+
+test("addTab with a place for a gone client writes nothing", async (t) => {
+  const { chrome, mods } = await bootWorker(t);
+  await mods.store.markGone(CLIENT);
+  const writes = chrome.storage.session.writes;
+  assert.equal(await mods.store.addTab(CLIENT, 12, PLACE), false);
+  assert.equal(chrome.storage.session.writes, writes);
+  assert.equal(chrome.storage.session.data.groups, undefined);
+});
+
+test("addTab with a place for a tab in the set still writes the place", async (t) => {
+  const { chrome, mods } = await bootWorker(t);
+  await mods.store.addTab(CLIENT, 12);
+  await mods.store.addTab(CLIENT, 12, PLACE);
+  assert.deepEqual(chrome.storage.session.data.tab_sets, { [CLIENT]: [12] });
+  assert.deepEqual(chrome.storage.session.data.groups, { [CLIENT]: { 1: GROUP } });
+});
+
+test("addTab with a second window keeps the first", async (t) => {
+  const { mods } = await bootWorker(t);
+  await mods.store.addTab(CLIENT, 12, PLACE);
+  await mods.store.addTab(CLIENT, 13, { windowId: 2, groupId: 8 });
+  assert.deepEqual(await mods.store.getGroups(), { [CLIENT]: { 1: GROUP, 2: 8 } });
+});
+
+test("addTab with no place and a tab in the set writes nothing", async (t) => {
+  const { chrome, mods } = await bootWorker(t);
+  await mods.store.addTab(CLIENT, 12);
+  const writes = chrome.storage.session.writes;
+  await mods.store.addTab(CLIENT, 12);
+  assert.equal(chrome.storage.session.writes, writes);
+});
+
+test("forgetGroup removes the id under every client", async (t) => {
+  const { chrome, mods } = await bootWorker(t);
+  const { store } = mods;
+  await store.updateSession("groups", () => ({ 1: { 1: GROUP, 2: 8 }, 2: { 3: GROUP } }));
+  await store.forgetGroup(GROUP);
+  assert.deepEqual(chrome.storage.session.data.groups, { 1: { 2: 8 } });
+});
+
+test("forgetGroup of an unknown id writes nothing", async (t) => {
+  const { chrome, mods } = await bootWorker(t);
+  await mods.store.addTab(CLIENT, 12, PLACE);
+  const writes = chrome.storage.session.writes;
+  await mods.store.forgetGroup(GROUP + 1);
+  assert.equal(chrome.storage.session.writes, writes);
+});
+
+test("adoptGroup moves an id to the new window", async (t) => {
+  const { mods } = await bootWorker(t);
+  await mods.store.addTab(CLIENT, 12, PLACE);
+  await mods.store.addTab(CLIENT, 13, { windowId: 3, groupId: 8 });
+  await mods.store.adoptGroup(CLIENT, 2, GROUP);
+  assert.deepEqual(await mods.store.getGroups(), { [CLIENT]: { 2: GROUP, 3: 8 } });
+});
+
+test("adoptGroup with no entry for the client adds one", async (t) => {
+  const { mods } = await bootWorker(t);
+  await mods.store.adoptGroup(CLIENT, 2, GROUP);
+  assert.deepEqual(await mods.store.getGroups(), { [CLIENT]: { 2: GROUP } });
+});
+
+test("adoptGroup for a gone client writes nothing", async (t) => {
+  const { chrome, mods } = await bootWorker(t);
+  await mods.store.markGone(CLIENT);
+  const writes = chrome.storage.session.writes;
+  await mods.store.adoptGroup(CLIENT, 2, GROUP);
+  assert.equal(chrome.storage.session.writes, writes);
+  assert.deepEqual(await mods.store.getGroups(), {});
+});
+
+test("clearTabSets removes groups and keeps client_colors", async (t) => {
+  const { chrome, mods } = await bootWorker(t);
+  const { store } = mods;
+  await store.addTab(CLIENT, 12, PLACE);
+  await store.colorIndex(CLIENT);
+  await store.clearTabSets();
+  const { data } = chrome.storage.session;
+  assert.equal("tab_sets" in data, false);
+  assert.equal("groups" in data, false);
+  assert.deepEqual(data.client_colors, [CLIENT]);
+});
+
+test("colorIndex follows arrival and not the number order of pids", async (t) => {
+  const { mods } = await bootWorker(t);
+  const { store } = mods;
+  assert.equal(await store.colorIndex("900"), 0);
+  assert.equal(await store.colorIndex("100"), 1);
+  assert.equal(await store.colorIndex("900"), 0);
+  assert.equal(await store.colorIndex("500"), 2);
+});
+
+test("colorIndex for a known client writes nothing", async (t) => {
+  const { chrome, mods } = await bootWorker(t);
+  await mods.store.colorIndex(CLIENT);
+  const writes = chrome.storage.session.writes;
+  await mods.store.colorIndex(CLIENT);
+  assert.equal(chrome.storage.session.writes, writes);
+});
+
+test("two concurrent colorIndex calls get two indexes", async (t) => {
+  const { mods } = await bootWorker(t);
+  const { store } = mods;
+  assert.deepEqual(await Promise.all([store.colorIndex("1"), store.colorIndex("2")]), [0, 1]);
+});
+
+test("readBadgeInputs gives empty defaults", async (t) => {
+  const { mods } = await bootWorker(t);
+  assert.deepEqual(await mods.store.readBadgeInputs(), {
+    sets: {},
+    gone: [],
+    clients: {},
+    prompts: {},
+  });
+});
+
+test("readBadgeInputs reads all four keys in one get", async (t) => {
+  const env = await bootWorker(t);
+  const { store } = env.mods;
+  const { session } = env.chrome.storage;
+  env.port.deliver(daemonHello());
+  await flush();
+  await store.addTab(CLIENT, 12);
+  await store.markGone("777");
+  await store.updateSession("prompts", () => ({ "a-browser": { id: "p" } }));
+  await flush(); // The badge reads after each of these writes.
+  const reads = session.reads;
+
+  const inputs = await store.readBadgeInputs();
+
+  assert.equal(session.reads, reads + 1);
+  assert.deepEqual(inputs.sets, { [CLIENT]: [12] });
+  assert.deepEqual(inputs.gone, ["777"]);
+  assert.equal(inputs.clients[CLIENT].client_name, "claude-code");
+  assert.deepEqual(inputs.prompts, { "a-browser": { id: "p" } });
+});
+
+test("group writes share the chain and lose nothing", async (t) => {
+  const { mods } = await bootWorker(t);
+  const { store } = mods;
+  await Promise.all([
+    store.addTab("1", 11, { windowId: 1, groupId: 7 }),
+    store.adoptGroup("2", 1, 8),
+    store.addTab("3", 33, { windowId: 2, groupId: 9 }),
+    store.forgetGroup(7),
+    store.addTab("1", 12, { windowId: 2, groupId: 10 }),
+  ]);
+  assert.deepEqual(await store.getGroups(), { 1: { 2: 10 }, 2: { 1: 8 }, 3: { 2: 9 } });
+  assert.deepEqual(await store.getTabSets(), { 1: [11, 12], 3: [33] });
 });
 
 test("updateSession shares the chain with set writes", async (t) => {

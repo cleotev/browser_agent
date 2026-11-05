@@ -82,7 +82,7 @@ const observers: CallObserver[] = [];
 
 // A hello version belongs to a link, and the daemon sends hello on every link.
 const helloVersions = new Map<string, number>();
-const tabChains = new Map<number, Promise<void>>();
+const tabChains = new Map<number, Promise<unknown>>();
 
 export function registerTool(name: string, handler: ToolHandler): void {
   tools.set(name, handler);
@@ -214,7 +214,7 @@ function versionOf(value: unknown): number {
   return typeof value === "number" ? value : 0;
 }
 
-export function runHook<A>(hook: (arg: A) => void | Promise<void>, arg: A): void {
+function runHook<A>(hook: (arg: A) => void | Promise<void>, arg: A): void {
   try {
     Promise.resolve(hook(arg)).catch(console.error);
   } catch (thrown) {
@@ -233,12 +233,20 @@ function daemonVersion(frame: Record<string, unknown>, client: string): number {
   return v === PROTOCOL_VERSION ? (helloVersions.get(client) ?? v) : v;
 }
 
-function enterTab(tabId: number, step: () => Promise<void>): void {
-  const next = (tabChains.get(tabId) ?? Promise.resolve()).then(step);
-  tabChains.set(tabId, next);
-  void next.then(() => {
-    if (tabChains.get(tabId) === next) tabChains.delete(tabId);
+// One promise chain for each key. A failed step rejects for its caller and does
+// not stop the steps after it.
+export function onChain<K, T>(
+  chains: Map<K, Promise<unknown>>,
+  key: K,
+  step: () => Promise<T>,
+): Promise<T> {
+  const run = (chains.get(key) ?? Promise.resolve()).then(step);
+  const done = run.catch(() => undefined);
+  chains.set(key, done);
+  void done.then(() => {
+    if (chains.get(key) === done) chains.delete(key);
   });
+  return run;
 }
 
 async function runTool(call: ToolCall, tabId: number | null, flight: Flight): Promise<void> {
@@ -296,7 +304,9 @@ function handleRequest(frame: Record<string, unknown>, send: Send): void {
     void runTool(call, null, flight);
   } else if (isInteger(tabId)) {
     // The race lets the chain move on from a hung handler.
-    enterTab(tabId, () => Promise.race([runTool(call, tabId, flight), flight.limit]));
+    void onChain(tabChains, tabId, () =>
+      Promise.race([runTool(call, tabId, flight), flight.limit]),
+    );
   } else {
     flight.finish({ error: unknownTabError(tabId) }); // It cannot key a chain.
   }

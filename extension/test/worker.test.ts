@@ -12,6 +12,7 @@ import {
   hellos,
   restart,
   tick,
+  EXTENSION_NAME,
 } from "./fake_chrome.ts";
 import { EXT_DIR } from "./support.ts";
 
@@ -57,7 +58,8 @@ test("a restart keeps browser_id, gone, and clients, and clears sets", async (t)
   env.port.deliver(daemonHello());
   env.port.deliver(clientGone("777"));
   await flush();
-  await env.mods.store.addTab(CLIENT, 12);
+  await env.mods.store.addTab(CLIENT, 12, { windowId: 1, groupId: 7 });
+  await env.mods.store.colorIndex(CLIENT);
   const { browser_id } = env.chrome.storage.local.data;
   const { clients, gone } = env.chrome.storage.session.data;
   assert.ok(clients);
@@ -68,10 +70,46 @@ test("a restart keeps browser_id, gone, and clients, and clears sets", async (t)
   assert.deepEqual(env.chrome.storage.session.data.clients, clients);
   assert.deepEqual(env.chrome.storage.session.data.gone, [...gone, CLIENT]);
   assert.equal("tab_sets" in env.chrome.storage.session.data, false);
+  assert.equal("groups" in env.chrome.storage.session.data, false);
+  assert.deepEqual(env.chrome.storage.session.data.client_colors, [CLIENT]);
 
   env.port.deliver(daemonHello());
   await flush();
   assert.deepEqual(env.chrome.storage.session.data.gone, gone);
+});
+
+test("at worker start the sets and groups are clear, no debugger stays, and the badge is empty", async (t) => {
+  const chrome = fakeChrome({
+    storage: {
+      session: {
+        tab_sets: { [CLIENT]: [12] },
+        groups: { [CLIENT]: { 1: 7 } },
+        client_colors: [CLIENT],
+      },
+    },
+  });
+  chrome.debugger.attached.add(12);
+  chrome.action.text = "ON";
+  chrome.action.title = "hermes: /bin/hermes";
+
+  await bootWorker(t, { chrome });
+
+  const { data } = chrome.storage.session;
+  assert.equal("tab_sets" in data, false);
+  assert.equal("groups" in data, false);
+  assert.deepEqual(data.client_colors, [CLIENT]);
+  assert.equal(chrome.debugger.attached.size, 0);
+  assert.equal(chrome.tabs.closed.size, 0);
+  assert.equal(chrome.action.text, "");
+  assert.equal(chrome.action.title, EXTENSION_NAME);
+});
+
+test("a start that changes no storage still paints over a stale badge", async (t) => {
+  const chrome = fakeChrome({ storage: { session: { gone: [] } } });
+  chrome.action.text = "ON";
+  await bootWorker(t, { chrome });
+  assert.equal(chrome.storage.session.writes, 1, "a set with no change");
+  assert.equal(chrome.action.text, "");
 });
 
 test("a retry timer of a stopped worker does not run after a restart", async (t) => {
@@ -101,6 +139,10 @@ test("all listeners exist before any await", async (t) => {
     onStartup: 1,
     onAlarm: 1,
     onDetach: 1,
+    tabsOnRemoved: 1,
+    tabsOnUpdated: 1,
+    groupOnRemoved: 1,
+    storageOnChanged: 1,
   });
 });
 

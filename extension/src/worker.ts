@@ -1,8 +1,10 @@
 // The service worker entry and the one composition point. Chrome starts the
 // worker only for listeners registered in the first turn, so nothing here awaits.
 
+import { handleStorageChange, refreshBadge } from "./badge.js";
 import { detachAll, handleDetach, stampCall } from "./cdp.js";
-import { onCall, registerTool } from "./dispatch.js";
+import { onCall, onClientGone, onClientUpdate, registerTool } from "./dispatch.js";
+import { dropClient, handleTabUpdated, retitleGroups } from "./group.js";
 import {
   ALARM_PERIOD_MINUTES,
   RETRY_ALARM,
@@ -11,6 +13,7 @@ import {
   onTeardown,
   startLink,
 } from "./native.js";
+import { forgetGroup, removeTab } from "./store.js";
 import { browserStatus } from "./tools/status.js";
 
 registerTool("browser_status", browserStatus);
@@ -31,6 +34,18 @@ chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(consol
 
 onCall(stampCall);
 onTeardown(detachAll);
+onClientGone(dropClient);
+onClientUpdate(retitleGroups);
 chrome.debugger.onDetach.addListener(handleDetach);
+chrome.tabs.onRemoved.addListener((tabId) => {
+  removeTab(tabId).catch(console.error);
+});
+chrome.tabs.onUpdated.addListener(handleTabUpdated);
+chrome.tabGroups.onRemoved.addListener((group) => {
+  forgetGroup(group.id).catch(console.error);
+});
+chrome.storage.session.onChanged.addListener(handleStorageChange);
 
-startLink().catch(console.error);
+// After the link start, because a teardown that changes nothing fires no onChanged,
+// and a stale badge can outlive a worker.
+startLink().catch(console.error).then(refreshBadge);

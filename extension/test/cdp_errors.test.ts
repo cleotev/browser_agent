@@ -1,7 +1,16 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { chromeText, detachAccepted, detachedError, mapFailure } from "../dist/cdp_errors.js";
-import { chromeFailure, DETACHED_TEXT, notAttachedText } from "./support.ts";
+import {
+  chromeText,
+  detachAccepted,
+  detachedError,
+  mapFailure,
+  tabFailure,
+  tabGone,
+  tabStripBusy,
+  tabStripError,
+} from "../dist/cdp_errors.js";
+import { chromeFailure, DETACHED_TEXT, notAttachedText, TAB_STRIP_TEXT } from "./support.ts";
 
 const TAB = 5;
 const RETRY_FIX = "Call the tool again. If it fails again, tell the user.";
@@ -167,9 +176,62 @@ test("detachedError names the tab and tells the model to ask the user", () => {
   });
 });
 
+test("tabGone matches Chrome's text in both forms and no other", () => {
+  for (const [, make] of FORMS) {
+    assert.equal(tabGone(make(`No tab with id: ${TAB}.`)), true);
+    assert.equal(tabGone(make("No group with id: 9.")), false);
+  }
+});
+
+test("tabStripBusy matches Chrome's text in both forms", () => {
+  for (const [, make] of FORMS) assert.equal(tabStripBusy(make(TAB_STRIP_TEXT)), true);
+});
+
+test("tabStripBusy does not match other text", () => {
+  const texts = ["", `No group with id: 7.`, "Grouping is not supported by tabs in this window."];
+  for (const text of texts) {
+    for (const [, make] of FORMS) assert.equal(tabStripBusy(make(text)), false, text);
+  }
+});
+
+test("tabStripError asks the user to finish the drag", () => {
+  assert.deepEqual(tabStripError(), {
+    code: "cdp_error",
+    message: "Chrome refused the tab group change, because the tab strip cannot change now.",
+    fix: "Ask the user to finish dragging a tab, then call again.",
+    source: "builtin",
+  });
+});
+
+const TAB_FAILURES: [string, unknown][] = [
+  [`No tab with id: ${TAB}.`, UNKNOWN_TAB],
+  ["No group with id: 7.", refused("tabs.group")],
+  ["Grouping is not supported by tabs in this window.", refused("tabs.group")],
+  ["", refused("tabs.group")],
+];
+
+for (const [text, want] of TAB_FAILURES) {
+  for (const [form, make] of FORMS) {
+    test(`tabFailure of "${text}" as ${form} maps to ${(want as { code: string }).code}`, () => {
+      assert.deepEqual(tabFailure(make(text), TAB, "tabs.group"), want);
+    });
+  }
+}
+
+test("tabFailure holds the label and no Chrome text", () => {
+  const failure = tabFailure(new Error("hunter2"), TAB, "tabs.group");
+  assert.doesNotMatch(JSON.stringify(failure), /hunter2/);
+});
+
+test("tabFailure gives the drag error for a busy tab strip", () => {
+  const thrown = chromeFailure(TAB_STRIP_TEXT);
+  assert.deepEqual(tabFailure(thrown, TAB, "tabs.group"), tabStripError());
+});
+
 test("no message or fix names a file, a path, or a list", () => {
   const errors = [
     detachedError(TAB),
+    tabStripError(),
     ...ROWS.map(([text]) => mapFailure(new Error(text), TAB, "attach")).filter(
       (failure) => typeof failure !== "string",
     ),
