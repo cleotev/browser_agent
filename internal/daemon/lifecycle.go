@@ -1,0 +1,263 @@
+package daemon
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"os/signal"
+	"strconv"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/cleotev/browser_agent/internal/config"
+	"github.com/cleotev/browser_agent/internal/pairing"
+	"github.com/cleotev/browser_agent/internal/paths"
+	"github.com/cleotev/browser_agent/internal/transport"
+)
+
+const (
+	logBacklog    = 64
+	acceptBackoff = 50 * time.Millisecond // After an accept error that is not the end.
+)
+
+// Config is what the daemon needs from the mode that starts it.
+type Config struct {
+	Settings config.Settings
+	Identity *Identity
+	Stderr   io.Writer // Only the log writer uses it, so a full pipe holds nothing else.
+}
+
+// timings holds every wait of the daemon, so a test can shorten one.
+type timings struct {
+	startWait   time.Duration // After start, a call waits this long for hosts to appear.
+	pendingWait time.Duration // The cap on the wait of one call for a pending link.
+	ping        time.Duration
+	request     time.Duration // Over the 30-second limit of the extension.
+	serveWait   time.Duration // The cap on each wait during exit.
+}
+
+// defaultTimings returns the values of spec 17.1.
+func defaultTimings() timings {
+	return timings{
+		startWait:   2 * time.Second,
+		pendingWait: 2 * time.Second,
+		ping:        20 * time.Second,
+		request:     35 * time.Second,
+		serveWait:   500 * time.Millisecond,
+	}
+}
+
+// Daemon is one lba mcp process: one socket, the host links on it, and the table
+// of browsers. Its methods are safe for concurrent use.
+//
+// Lock rules. mu guards the fields below it and the table fields of each link.
+// Under mu there is no I/O, no pairing read, and no send except to a channel with
+// a free slot, so no reader of the table can wait on the network or a disk.
+type Daemon struct {
+	cfg     Config
+	t       timings
+	client  string // The socket name, which is this pid.
+	started time.Time
+	ctx     context.Context // Ends at exit. Every wait on a host selects on it.
+	cancel  context.CancelFunc
+	wg      sync.WaitGroup // The goroutines that exit waits for. Join with spawn.
+	lis     transport.Listener
+	store   *pairing.Store
+	events  eventQueue
+
+	logs     chan string
+	logsDone chan struct{}
+
+	mu      sync.Mutex
+	links   []*link // Open links, oldest first.
+	seq     uint64  // The seq of the newest link.
+	closing bool    // No new link or goroutine after this is set.
+}
+
+// Run starts the daemon, calls serve, and returns when serve returns or a signal
+// or ctx ends the daemon. The socket file is gone when Run returns, for any error.
+// A panic in serve skips this, and the host then removes the file of the dead
+// process. It returns nil when ctx or a signal ended the daemon or serve returned
+// context.Canceled, else the error of serve. Before serve starts, it returns the
+// errors of the socket and of pairing.Open.
+func Run(ctx context.Context, cfg Config, serve func(context.Context, *Daemon) error) error {
+	signal.Ignore(syscall.SIGPIPE)
+	ctx, stop := signal.NotifyContext(ctx, syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP)
+	defer stop()
+	return run(ctx, cfg, defaultTimings(), serve)
+}
+
+// run is Run with the timings supplied and no signal setup.
+func run(ctx context.Context, cfg Config, t timings, serve func(context.Context, *Daemon) error) error {
+	d := newDaemon(ctx, cfg, t)
+	go d.writeLogs()
+	defer d.stopLogs()
+	d.ensureConfigDir()
+	lis, err := listenUnix(d.logf)
+	if err != nil {
+		return err
+	}
+	store, err := pairing.Open()
+	if err != nil {
+		lis.Close()
+		return err
+	}
+	d.lis, d.store = lis, store
+
+	cleanup := sync.OnceFunc(d.cleanup)
+	stop := context.AfterFunc(ctx, cleanup)
+	defer stop()
+	defer cleanup()
+
+	d.wg.Go(d.acceptLoop)
+	result := make(chan error, 1)
+	go func() { result <- serve(d.ctx, d) }()
+
+	select {
+	case err = <-result:
+	case <-ctx.Done():
+		// A serve that ignores ctx stays behind, and the process exit ends it.
+		select {
+		case err = <-result:
+		case <-time.After(t.serveWait):
+		}
+	}
+	cleanup()
+	d.waitLoops()
+	if ctx.Err() != nil || errors.Is(err, context.Canceled) {
+		return nil
+	}
+	return err
+}
+
+// newDaemon returns a Daemon with its context under ctx.
+func newDaemon(ctx context.Context, cfg Config, t timings) *Daemon {
+	dctx, cancel := context.WithCancel(ctx)
+	return &Daemon{
+		cfg:      cfg,
+		t:        t,
+		client:   strconv.Itoa(os.Getpid()),
+		started:  time.Now(),
+		ctx:      dctx,
+		cancel:   cancel,
+		logs:     make(chan string, logBacklog),
+		logsDone: make(chan struct{}),
+	}
+}
+
+// ensureConfigDir makes the config folder. A failure is only a warning, because a
+// user folder with another mode must not block the link to the browser.
+func (d *Daemon) ensureConfigDir() {
+	dir, err := paths.ConfigDir()
+	if err == nil {
+		err = paths.EnsureDir(dir)
+	}
+	if err != nil {
+		d.logf("config folder: %v", err)
+	}
+}
+
+// acceptLoop adds a link for each host until the listener ends.
+func (d *Daemon) acceptLoop() {
+	for {
+		conn, err := d.lis.Accept(d.ctx)
+		switch {
+		case err == nil:
+			d.addLink(conn)
+		case d.ctx.Err() != nil, errors.Is(err, net.ErrClosed):
+			return
+		default:
+			d.logf("accept: %v", err)
+			select {
+			case <-time.After(acceptBackoff):
+			case <-d.ctx.Done():
+				return
+			}
+		}
+	}
+}
+
+// cleanup ends everything in order: no new work, the open calls, the socket file,
+// then the links, which ends each read loop. It does not wait for those loops.
+func (d *Daemon) cleanup() {
+	d.mu.Lock()
+	d.closing = true
+	links := append([]*link(nil), d.links...)
+	d.mu.Unlock()
+	d.cancel()
+	if err := d.lis.Close(); err != nil {
+		d.logf("close socket: %v", err)
+	}
+	for _, l := range links {
+		l.conn.Close()
+	}
+}
+
+// spawn runs f on a goroutine that exit waits for. It reports false and runs
+// nothing once exit has started, because a wg.Go must not race wg.Wait.
+func (d *Daemon) spawn(f func()) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.closing {
+		return false
+	}
+	d.wg.Go(f)
+	return true
+}
+
+// waitLoops waits for the goroutines of wg, for at most serveWait.
+func (d *Daemon) waitLoops() {
+	done := make(chan struct{})
+	go func() {
+		d.wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(d.t.serveWait):
+		d.logf("exit: goroutines still running after %v", d.t.serveWait)
+	}
+}
+
+// logf adds one line for stderr. It never blocks, so no log line can hold a call
+// or a read loop. A line that does not fit is dropped.
+func (d *Daemon) logf(format string, args ...any) {
+	select {
+	case d.logs <- fmt.Sprintf("lba mcp: "+format+"\n", args...):
+	default:
+	}
+}
+
+// writeLogs writes log lines until d.ctx ends, then writes what is left. A full
+// stderr pipe stops only this goroutine.
+func (d *Daemon) writeLogs() {
+	defer close(d.logsDone)
+	for {
+		select {
+		case line := <-d.logs:
+			io.WriteString(d.cfg.Stderr, line)
+		case <-d.ctx.Done():
+			for {
+				select {
+				case line := <-d.logs:
+					io.WriteString(d.cfg.Stderr, line)
+				default:
+					return
+				}
+			}
+		}
+	}
+}
+
+// stopLogs ends d.ctx and gives the log writer at most serveWait to finish.
+func (d *Daemon) stopLogs() {
+	d.cancel()
+	select {
+	case <-d.logsDone:
+	case <-time.After(d.t.serveWait):
+	}
+}

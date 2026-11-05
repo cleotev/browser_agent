@@ -1,0 +1,494 @@
+//go:build darwin && lbatest
+
+package daemon
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/url"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path"
+	"path/filepath"
+	"strings"
+	"sync"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/google/jsonschema-go/jsonschema"
+
+	"github.com/cleotev/browser_agent/internal/config"
+	"github.com/cleotev/browser_agent/internal/paths"
+	"github.com/cleotev/browser_agent/internal/proto"
+)
+
+const (
+	roleEnv = "LBA_DAEMON_TEST_ROLE" // "daemon" runs daemonRole.
+
+	deadline = 10 * time.Second // The limit of every wait in a test.
+	pollGap  = 5 * time.Millisecond
+
+	readyLine = "ready" // daemonRole prints it on stdout when serve starts.
+)
+
+// TestMain runs a role in a child process, because a signal test needs its own
+// process. Other tests run here.
+func TestMain(m *testing.M) {
+	if os.Getenv(roleEnv) != "" {
+		os.Exit(daemonRole())
+	}
+	os.Exit(m.Run())
+}
+
+// daemonRole is Run with the real signals and timings, and a serve that reads
+// stdin to EOF, as the MCP server does.
+func daemonRole() int {
+	cfg := Config{Identity: testIdentity(""), Stderr: os.Stderr}
+	err := Run(context.Background(), cfg, func(ctx context.Context, _ *Daemon) error {
+		if !signal.Ignored(syscall.SIGPIPE) {
+			return errors.New("SIGPIPE is not ignored")
+		}
+		fmt.Println(readyLine)
+		return serveStdin(ctx, os.Stdin)
+	})
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "daemon role:", err)
+		return 1
+	}
+	return 0
+}
+
+// serveStdin returns nil at EOF on r, or ctx.Err().
+func serveStdin(ctx context.Context, r io.Reader) error {
+	eof := make(chan struct{})
+	go func() {
+		io.Copy(io.Discard, r)
+		close(eof)
+	}()
+	select {
+	case <-eof:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// testRoot makes a short root and points every path at it. t.Setenv keeps a test
+// that calls it from being parallel.
+func testRoot(t *testing.T) string {
+	t.Helper()
+	root, err := os.MkdirTemp("", "lba")
+	if err != nil {
+		t.Fatalf("root: %v", err)
+	}
+	t.Cleanup(func() { os.RemoveAll(root) })
+	t.Setenv("LBA_TEST_ROOT", root)
+	return root
+}
+
+// socketPath returns the socket of this test process.
+func socketPath(t *testing.T) string {
+	t.Helper()
+	p, err := paths.SocketPath(os.Getpid())
+	if err != nil {
+		t.Fatalf("socket path: %v", err)
+	}
+	return p
+}
+
+// fileGone reports whether path does not exist.
+func fileGone(t *testing.T, path string) bool {
+	t.Helper()
+	_, err := os.Lstat(path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("lstat: %v", err)
+	}
+	return err != nil
+}
+
+// wantMode fails unless path has these permission bits.
+func wantMode(t *testing.T, path string, want os.FileMode) {
+	t.Helper()
+	fi, err := os.Lstat(path)
+	if err != nil {
+		t.Fatalf("lstat: %v", err)
+	}
+	if got := fi.Mode().Perm(); got != want {
+		t.Errorf("%s has mode %04o, want %04o", filepath.Base(path), got, want)
+	}
+}
+
+// waitUntil polls cond up to the deadline. A test that has a signal uses it
+// instead, and this is for state with none.
+func waitUntil(t *testing.T, want string, cond func() bool) {
+	t.Helper()
+	limit := time.Now().Add(deadline)
+	for !cond() {
+		if time.Now().After(limit) {
+			t.Fatalf("want %s: not within %v", want, deadline)
+		}
+		time.Sleep(pollGap)
+	}
+}
+
+// syncBuffer is a stderr that a test can read while the daemon writes.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// daemonOpts changes what startDaemon runs.
+type daemonOpts struct {
+	settings config.Settings
+	tune     func(*timings)    // Changes the test timings.
+	before   func(root string) // Runs after the root is made and before the daemon starts.
+}
+
+// testTimings has no start window and a ping that never comes, so a test drives
+// each state by hand.
+func testTimings() timings {
+	return timings{
+		startWait:   0,
+		pendingWait: 500 * time.Millisecond,
+		ping:        time.Hour,
+		request:     5 * time.Second,
+		serveWait:   500 * time.Millisecond,
+	}
+}
+
+// testDaemon is a daemon that runs in this process.
+type testDaemon struct {
+	*Daemon
+	root   string
+	stderr *syncBuffer
+	stop   func() // Closes stdin and waits for run. Safe to call more than once.
+}
+
+// startDaemon runs run on a goroutine, with a stdin pipe that stays open until
+// stop or cleanup (SDK issue 1061). It returns when serve has started, and
+// cleanup waits for run, so no test leaks into the next.
+func startDaemon(t *testing.T, opts daemonOpts) *testDaemon {
+	t.Helper()
+	root := testRoot(t)
+	if opts.before != nil {
+		opts.before(root)
+	}
+	stdinR, stdinW, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("pipe: %v", err)
+	}
+	tm := testTimings()
+	if opts.tune != nil {
+		opts.tune(&tm)
+	}
+	h := &testDaemon{root: root, stderr: &syncBuffer{}}
+	cfg := Config{Settings: opts.settings, Identity: testIdentity(""), Stderr: h.stderr}
+
+	ready := make(chan *Daemon, 1)
+	ended := make(chan error, 1)
+	go func() {
+		ended <- run(context.Background(), cfg, tm, func(ctx context.Context, d *Daemon) error {
+			ready <- d
+			return serveStdin(ctx, stdinR)
+		})
+	}()
+	h.stop = sync.OnceFunc(func() {
+		stdinW.Close()
+		select {
+		case err := <-ended:
+			if err != nil {
+				t.Errorf("run: %v", err)
+			}
+		case <-time.After(deadline):
+			t.Errorf("run did not return within %v", deadline)
+		}
+		stdinR.Close()
+	})
+	t.Cleanup(h.stop)
+	select {
+	case h.Daemon = <-ready:
+	case err := <-ended:
+		t.Fatalf("run ended at start: %v", err)
+	case <-time.After(deadline):
+		t.Fatalf("serve did not start within %v", deadline)
+	}
+	return h
+}
+
+// openLinks returns a copy of the table.
+func (d *Daemon) openLinks() []*link {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return append([]*link(nil), d.links...)
+}
+
+// fakeHost is the host side of one socket.
+type fakeHost struct {
+	c     net.Conn
+	l     *link // The daemon side.
+	lines *inbox
+}
+
+// dial connects a fake host and waits until the daemon has its link. A test dials
+// one host at a time, so the newest link is this host.
+func (h *testDaemon) dial(t *testing.T) *fakeHost {
+	t.Helper()
+	before := h.seen()
+	c, err := net.Dial("unix", socketPath(t))
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	t.Cleanup(func() { c.Close() })
+	waitUntil(t, "a new link", func() bool { return h.seen() > before })
+	f := &fakeHost{c: c, l: h.openLinks()[len(h.openLinks())-1], lines: newInbox()}
+	go f.read()
+	return f
+}
+
+// seen returns the seq of the newest link.
+func (d *Daemon) seen() uint64 {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.seq
+}
+
+// read moves socket lines to the inbox until the socket ends.
+func (f *fakeHost) read() {
+	lines := proto.NewLineReader(f.c)
+	for {
+		line, err := lines.ReadLine()
+		if errors.Is(err, proto.ErrEmptyMessage) {
+			continue
+		}
+		if err != nil {
+			f.lines.shut(err)
+			return
+		}
+		f.lines.put(line)
+	}
+}
+
+// send writes e to the daemon.
+func (f *fakeHost) send(t *testing.T, e proto.Envelope) {
+	t.Helper()
+	raw, err := proto.Encode(e)
+	if err != nil {
+		t.Fatalf("encode: %v", err)
+	}
+	if err := proto.WriteLine(f.c, raw); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+}
+
+// hello sends the host hello with this protocol version.
+func (f *fakeHost) hello(t *testing.T, version int) {
+	t.Helper()
+	pid := os.Getpid()
+	f.send(t, proto.Envelope{V: version, Type: proto.TypeEvent, Name: proto.EventHello,
+		From: proto.FromHost, ProtocolVersion: version, HostPID: &pid})
+}
+
+// extHello sends the extension hello of browser id with this protocol version.
+func (f *fakeHost) extHello(t *testing.T, id string, version int) {
+	t.Helper()
+	ver := "0.1.0"
+	f.send(t, proto.Envelope{V: version, Type: proto.TypeEvent, Name: proto.EventHello,
+		From: proto.FromExtension, ProtocolVersion: version, BrowserID: id, ExtensionVersion: &ver})
+}
+
+// respond sends e as the answer to id.
+func (f *fakeHost) respond(t *testing.T, id string, e proto.Envelope) {
+	t.Helper()
+	e.ID = id
+	f.send(t, e)
+}
+
+// next returns the next line from the daemon, checked against the schema.
+func (f *fakeHost) next(t *testing.T, want string) proto.Envelope {
+	t.Helper()
+	raw := f.lines.next(t, want)
+	checkOutbound(t, raw)
+	e, err := proto.Decode(raw)
+	if err != nil {
+		t.Fatalf("want %s: decode: %v", want, err)
+	}
+	return e
+}
+
+// close ends the socket from the host side.
+func (f *fakeHost) close() { f.c.Close() }
+
+// inbox is an unbounded queue from a reader goroutine to the test goroutine.
+type inbox struct {
+	mu    sync.Mutex
+	items [][]byte
+	ended bool
+	err   error
+	wake  chan struct{}
+}
+
+func newInbox() *inbox { return &inbox{wake: make(chan struct{}, 1)} }
+
+func (b *inbox) signal() {
+	select {
+	case b.wake <- struct{}{}:
+	default:
+	}
+}
+
+func (b *inbox) put(v []byte) {
+	b.mu.Lock()
+	b.items = append(b.items, v)
+	b.mu.Unlock()
+	b.signal()
+}
+
+// shut marks the end of the stream.
+func (b *inbox) shut(err error) {
+	b.mu.Lock()
+	b.ended, b.err = true, err
+	b.mu.Unlock()
+	b.signal()
+}
+
+// poll returns the next item if one is there, and whether the stream has ended.
+func (b *inbox) poll() (v []byte, ok, ended bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if len(b.items) == 0 {
+		return nil, false, b.ended
+	}
+	v, b.items = b.items[0], b.items[1:]
+	return v, true, b.ended
+}
+
+// next returns the next item, or fails the test at the deadline or the end of
+// the stream.
+func (b *inbox) next(t *testing.T, want string) []byte {
+	t.Helper()
+	timer := time.NewTimer(deadline)
+	defer timer.Stop()
+	for {
+		v, ok, ended := b.poll()
+		switch {
+		case ok:
+			return v
+		case ended:
+			t.Fatalf("want %s: the stream ended (%v)", want, b.err)
+		}
+		select {
+		case <-b.wake:
+		case <-timer.C:
+			t.Fatalf("want %s: nothing within %v", want, deadline)
+		}
+	}
+}
+
+// waitEnd returns when the stream has ended with no more items, and fails if an
+// item comes first.
+func (b *inbox) waitEnd(t *testing.T) {
+	t.Helper()
+	timer := time.NewTimer(deadline)
+	defer timer.Stop()
+	for {
+		v, ok, ended := b.poll()
+		switch {
+		case ok:
+			t.Fatalf("want the end of the stream, got %q", v)
+		case ended:
+			return
+		}
+		select {
+		case <-b.wake:
+		case <-timer.C:
+			t.Fatalf("the stream did not end within %v", deadline)
+		}
+	}
+}
+
+// messageSchema is the root of messages.schema.json, resolved once.
+var messageSchema = sync.OnceValues(func() (*jsonschema.Resolved, error) {
+	dir := filepath.Join("..", "..", "schema")
+	load := func(u *url.URL) (*jsonschema.Schema, error) {
+		data, err := os.ReadFile(filepath.Join(dir, path.Base(u.Path)))
+		if err != nil {
+			return nil, err
+		}
+		var s jsonschema.Schema
+		return &s, json.Unmarshal(data, &s)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "messages.schema.json"))
+	if err != nil {
+		return nil, err
+	}
+	var s jsonschema.Schema
+	if err := json.Unmarshal(data, &s); err != nil {
+		return nil, err
+	}
+	return s.Resolve(&jsonschema.ResolveOptions{Loader: load})
+})
+
+// checkOutbound fails the test unless raw is a valid message.
+func checkOutbound(t *testing.T, raw []byte) {
+	t.Helper()
+	rs, err := messageSchema()
+	if err != nil {
+		t.Fatalf("schema: %v", err)
+	}
+	var v any
+	if err := json.Unmarshal(raw, &v); err != nil {
+		t.Fatalf("outbound line: %v", err)
+	}
+	if err := rs.Validate(v); err != nil {
+		t.Errorf("outbound line fails the schema: %s", clip(raw))
+	}
+}
+
+// clip returns raw, short enough for a test log.
+func clip(raw []byte) string {
+	if len(raw) > 200 {
+		return string(raw[:200]) + "..."
+	}
+	return string(raw)
+}
+
+// roleCmd returns a daemonRole child. GORACE, because the race runtime otherwise
+// sleeps 1 s at exit.
+func roleCmd(t *testing.T) *exec.Cmd {
+	t.Helper()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatalf("executable: %v", err)
+	}
+	cmd := exec.Command(exe)
+	cmd.Env = append(os.Environ(), roleEnv+"=daemon", "GORACE=atexit_sleep_ms=0")
+	return cmd
+}
+
+// childReport fails the test on a data race in a child, which does not reach this
+// process.
+func childReport(t *testing.T, stderr string) {
+	t.Helper()
+	if strings.Contains(stderr, "DATA RACE") {
+		t.Errorf("child reported a data race:\n%s", stderr)
+	}
+}
