@@ -3,7 +3,7 @@ export CGO_ENABLED := 0
 EXT_PRESENT := $(wildcard extension/package.json)
 EXT_STAMP := extension/node_modules/.stamp
 
-.PHONY: build test vet gate-tools gate-preflight
+.PHONY: build test vet gate-tools gate-preflight acceptance-chrome
 
 # Each target installs through a sub-make and runs tsc, so two targets under -j
 # would empty node_modules and write dist/ under each other.
@@ -42,6 +42,13 @@ gate-tools:
 
 gate-preflight: gate-tools
 	"$(GATE_BIN)/scratch" preflight
+
+# G1. It starts a scratch Chrome, so it is not part of test. Run gate-preflight first.
+# The lba of a gate needs the tag: a build with no tag reaches the real Chrome.
+acceptance-chrome: build gate-tools
+	go build -tags lbatest -o "$(GATE_BIN)/lba" ./cmd/lba
+	go build -o "$(GATE_BIN)/" ./test/probe ./test/server
+	M1_BIN="$(GATE_BIN)" test/acceptance/m1_chrome.sh
 
 # npm ci empties node_modules first, so a cut-off install leaves no stamp. This
 # rule stays below build, because the first target is what a bare make runs. All

@@ -893,6 +893,41 @@ func TestMakeGatePreflightRunsTools(t *testing.T) {
 	})
 }
 
+// The bed holds only the Makefile and the stubs, and make runs in it. So the relative
+// path of the recipe finds the stub script, and swiftc is a stub: nothing here builds
+// a real tool or starts a browser.
+func TestMakeAcceptanceChrome(t *testing.T) {
+	const script = "test/acceptance/m1_chrome.sh"
+	label := "m1_chrome M1_BIN=$M1_BIN"
+	calls := func(bin string) []string {
+		return slices.Concat([]string{goBuildCall}, gateToolCalls(bin), []string{
+			"go CGO_ENABLED=0 build -tags lbatest -o " + bin + "/lba ./cmd/lba",
+			"go CGO_ENABLED=0 build -o " + bin + "/ ./test/probe ./test/server",
+		})
+	}
+	t.Run("the tagged lba comes before the script", func(t *testing.T) {
+		b := newMakeBed(t, bedOptions{})
+		writeStub(t, b.path(script), label, stubFail{}, "")
+		if out, err := b.make(t, "acceptance-chrome", "GATE_BIN="+b.bin); err != nil {
+			t.Fatalf("make: %v\n%s", err, out)
+		}
+		b.wantCalls(t, append(calls(b.bin), "m1_chrome M1_BIN="+b.bin)...)
+	})
+	t.Run("a failed script fails make", func(t *testing.T) {
+		b := newMakeBed(t, bedOptions{})
+		writeStub(t, b.path(script), label, stubFail{"", 3}, "")
+		b.wantFails(t, "acceptance-chrome", 3, "GATE_BIN="+b.bin)
+		b.wantCalls(t, append(calls(b.bin), "m1_chrome M1_BIN="+b.bin)...)
+	})
+	t.Run("a failed lba build stops before the script", func(t *testing.T) {
+		b := newMakeBed(t, bedOptions{})
+		writeStub(t, b.path(script), label, stubFail{}, "")
+		writeStub(t, filepath.Join(b.bin, "go"), `go CGO_ENABLED=$CGO_ENABLED`, stubFail{"build -tags lbatest -o " + b.bin + "/lba", 9}, "")
+		b.wantFails(t, "acceptance-chrome", 9, "GATE_BIN="+b.bin)
+		b.wantCalls(t, calls(b.bin)[:4]...)
+	})
+}
+
 func TestMakeGateToolsSwiftFailureStops(t *testing.T) {
 	for _, target := range []string{"gate-tools", "gate-preflight"} {
 		t.Run(target, func(t *testing.T) {
