@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 )
 
 const singletonLock = "SingletonLock"
@@ -31,4 +32,12 @@ func ReadLock(data string) (pid int, ok bool) {
 		return 0, false
 	}
 	return int(n), true
+}
+
+// wroteLock reports whether a process with this start time, in microseconds, can
+// have written the lock. A stale lock outlives Chrome, and a process that reuses
+// the pid started after the lock was written.
+func wroteLock(data string, started int64) bool {
+	info, err := os.Lstat(filepath.Join(data, singletonLock))
+	return err == nil && !time.UnixMicro(started).After(info.ModTime())
 }

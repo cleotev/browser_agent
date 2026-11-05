@@ -10,13 +10,14 @@ import (
 
 const watchPoll = 500 * time.Millisecond
 
-// Watch stops the records of owner once owner is gone. It takes the start time of
-// owner first, so a dead owner, or a pid that a new process reuses, fires it. It
-// also ends when no record of owner remains or the home is gone. It runs apart from
-// the verb that started it, because that verb has usually exited.
+// Watch stops the records of owner once owner is gone. It uses the owner start time
+// in each record, so a dead owner, or a pid that a new process reuses, fires it even
+// if that came before this watcher started. It ends when no record of owner remains
+// or the home is gone. It runs apart from the verb that started it, because that
+// verb has usually exited.
 func (h *Harness) Watch(owner int) error {
-	ownerStarted, alive := h.Procs.Info(owner)
 	own := func(r Record) bool { return r.Owner == owner }
+	gone := func(r Record) bool { return own(r) && h.ownerDead(r) }
 	for {
 		list, err := ReadRecords(h.L)
 		if err != nil {
@@ -26,13 +27,9 @@ func (h *Harness) Watch(owner int) error {
 		if !hasRecord(list, own) {
 			return nil
 		}
-		if alive {
-			started, live := h.Procs.Info(owner)
-			alive = live && started == ownerStarted
-		}
-		if !alive {
+		if hasRecord(list, gone) {
 			h.watchLog("owner %d is gone, stopping its records", owner)
-			if _, err := h.stopRecords(own); err != nil {
+			if _, err := h.stopRecords(gone); err != nil {
 				h.watchLog("stop: %v", err)
 			}
 		}

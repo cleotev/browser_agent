@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -264,6 +265,94 @@ func TestChromeHoldsNoStdio(t *testing.T) {
 		t.Fatalf("output %q: %v", out, err)
 	}
 	waitDeadPid(t, pid, 5*time.Second)
+}
+
+// A stale lock names a pid that a later process reuses. That process did not write
+// the lock, so it gets no record and so no signal.
+func TestLockOfReusedPidIsNotLive(t *testing.T) {
+	b := newFakeBed(t)
+	setLock(t, b.L, 100)
+	b.procs.add(100, time.Now().Add(time.Hour).UnixMicro())
+	if pid, err := b.LockPID(); err == nil {
+		t.Errorf("LockPID = %d", pid)
+	}
+	if pid, err := b.Adopt(os.Getpid()); err == nil {
+		t.Errorf("Adopt = %d", pid)
+	}
+	if list := b.records(t); len(list) != 0 {
+		t.Errorf("records = %+v", list)
+	}
+	if err := b.Stop(false); err != nil {
+		t.Fatal(err)
+	}
+	if len(b.procs.signals) != 0 {
+		t.Errorf("signals = %+v", b.procs.signals)
+	}
+}
+
+func TestLaunchRefusesFolderWithoutMarker(t *testing.T) {
+	for _, name := range []string{"home", "root"} {
+		t.Run(name, func(t *testing.T) {
+			b := newRealBed(t, "ok")
+			marker := b.L.homeMarker()
+			if name == "root" {
+				marker = b.L.rootMarker()
+			}
+			if err := os.Remove(marker); err != nil {
+				t.Fatal(err)
+			}
+			_, err := b.Start(DefaultProfile, os.Getpid())
+			if !errors.Is(err, ErrNoChromeEnv) {
+				t.Fatalf("err = %v", err)
+			}
+			if list := readChromeLog(t, b.log); len(list) != 0 {
+				t.Errorf("a Chrome ran: %+v", list)
+			}
+		})
+	}
+}
+
+func TestProfileMustBeOneFolderName(t *testing.T) {
+	for _, profile := range []string{"..", ".", "../..", "a/b", "/Users/x/Default", "../../../x"} {
+		b := newRealBed(t, "ok")
+		if _, err := b.Start(profile, os.Getpid()); err == nil {
+			t.Errorf("Start with profile %q passed", profile)
+		}
+		if _, err := b.openPipe(KindDebug, profile, os.Getpid()); err == nil {
+			t.Errorf("openPipe with profile %q passed", profile)
+		}
+		if list := readChromeLog(t, b.log); len(list) != 0 {
+			t.Errorf("a Chrome ran: %+v", list)
+		}
+	}
+	for _, profile := range []string{"", "Default", "Profile 1", "a..b"} {
+		if err := checkProfile(profile); err != nil {
+			t.Errorf("profile %q: %v", profile, err)
+		}
+	}
+}
+
+// A pending leftover could take the lock from the new Chrome, so start waits.
+func TestStartWaitsForPendingLeftover(t *testing.T) {
+	b := newFakeBed(t)
+	b.procs.add(100, 1)
+	r := Record{PID: 100, Started: 1, Owner: 2147483646, Kind: KindStart, Spawned: b.clock.now}
+	if err := addRecord(b.L, r); err != nil {
+		t.Fatal(err)
+	}
+	b.procs.onSignal = func(pid int, sig syscall.Signal) { b.procs.table[pid].dead = true }
+	b.clock.onTick = func(time.Time) {
+		if b.clock.sleeps == 2 {
+			setLock(t, b.L, 100)
+		}
+	}
+	// noChrome ends the start at the spawn, after the leftover rule.
+	if _, err := b.Start(DefaultProfile, os.Getpid()); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("err = %v", err)
+	}
+	if len(b.procs.signals) != 1 || b.procs.signals[0].pid != 100 {
+		t.Errorf("signals = %+v", b.procs.signals)
+	}
 }
 
 func TestAdoptKeepsKnownRecord(t *testing.T) {

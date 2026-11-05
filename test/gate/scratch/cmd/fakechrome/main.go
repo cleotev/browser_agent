@@ -4,7 +4,8 @@
 // argv must stay what the harness sent, so the environment sets its behaviour:
 //
 //	FAKECHROME_MODE    ok, nolock, exit-early, stale-lock, ignore-term, hang-cdp,
-//	                   load-error, no-worker, or native. The default is ok.
+//	                   load-error, no-worker, navigating, or native. The default
+//	                   is ok. In navigating, the first page evaluate fails.
 //	FAKECHROME_LOG     A file for one JSON line for each event.
 //	FAKECHROME_TTL     A Go duration. It exits after this, so a failed test leaves
 //	                   nothing behind. The default is 60s.
@@ -167,6 +168,7 @@ func serve(mode string, closed chan<- struct{}) {
 	}
 	event, _ := json.Marshal(map[string]any{"method": "Target.targetCreated", "params": map[string]any{}})
 	out.Write(append(event, 0))
+	navigating := mode == "navigating"
 	for {
 		raw, err := in.ReadBytes(0)
 		if err != nil {
@@ -196,6 +198,13 @@ func serve(mode string, closed chan<- struct{}) {
 		case "Target.getTargets":
 			reply(msg.ID, map[string]any{"targetInfos": targets(mode)})
 		case "Runtime.evaluate":
+			if navigating {
+				navigating = false
+				data, _ := json.Marshal(map[string]any{"id": msg.ID,
+					"error": map[string]any{"code": -32000, "message": "Inspected target navigated or closed"}})
+				out.Write(append(data, 0))
+				continue
+			}
 			reply(msg.ID, evaluate(mode, msg.Params.Expression))
 		case "Browser.close":
 			reply(msg.ID, map[string]any{})

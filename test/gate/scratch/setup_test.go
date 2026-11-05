@@ -170,6 +170,15 @@ func TestSetupFocusGuardStopsChild(t *testing.T) {
 	}
 }
 
+// A call that lands during the navigation to chrome://extensions fails, and the
+// next poll goes on.
+func TestSetupRetriesEvaluateDuringNavigation(t *testing.T) {
+	b, _, o := setupBed(t, "navigating")
+	if _, err := b.Setup(o); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestSetupLoadErrorFails(t *testing.T) {
 	b, _, o := setupBed(t, "load-error")
 	failedSetup(t, b, o, "bad manifest")

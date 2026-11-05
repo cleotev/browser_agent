@@ -72,6 +72,9 @@ func pipeArgs(data, profile string) []string {
 
 // openPipe starts a flagged Chrome. Chrome reads fd 3 and writes fd 4.
 func (h *Harness) openPipe(kind, profile string, owner int) (*pipeRun, error) {
+	if err := checkProfile(profile); err != nil {
+		return nil, err
+	}
 	toChrome, ours, err := os.Pipe()
 	if err != nil {
 		return nil, fmt.Errorf("scratch: pipe: %w", err)
@@ -300,7 +303,11 @@ func (p *pipeRun) loadUnpacked(ext string) error {
 	}
 	err = h.poll(t.Ready, "no chrome.developerPrivate on the extensions page", func() (bool, error) {
 		kind, err := p.evalValue(session, "typeof chrome.developerPrivate")
-		return kind == "object", err
+		if errors.Is(err, ErrCDPClosed) {
+			return false, err
+		}
+		// A call can land during the navigation and fail. Only the limit ends that.
+		return err == nil && kind == "object", nil
 	})
 	if err != nil {
 		return err

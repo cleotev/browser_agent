@@ -137,6 +137,9 @@ func (c *child) hasExited() bool {
 // live lock, spawn, record, start the watcher, and wait for the lock of the child.
 // Any failure after the spawn stops the child by pid and drops its record.
 func (h *Harness) launch(kind string, args []string, extra []*os.File, owner int) (*child, Record, error) {
+	if err := h.checkPrepared(); err != nil {
+		return nil, Record{}, err
+	}
 	if err := h.refuseLive(); err != nil {
 		return nil, Record{}, err
 	}
@@ -171,11 +174,33 @@ func (h *Harness) abandon(c *child, r Record) {
 	}
 }
 
+// checkPrepared refuses folders that prepare did not make. A marker comes only from
+// prepare, which refuses the real home and any folder with content, so no Chrome
+// runs on a folder that this harness does not own.
+func (h *Harness) checkPrepared() error {
+	for _, marker := range []string{h.L.homeMarker(), h.L.rootMarker()} {
+		if !isMarked(marker) {
+			return fmt.Errorf("%w: no marker %s", ErrNoChromeEnv, marker)
+		}
+	}
+	return nil
+}
+
+// checkProfile refuses a profile that is not one folder name. Chrome joins it to
+// the data folder, so a path could leave the scratch home.
+func checkProfile(profile string) error {
+	if strings.Contains(profile, "/") || profile == "." || profile == ".." {
+		return fmt.Errorf("scratch: profile %q is not a folder name", profile)
+	}
+	return nil
+}
+
 // refuseLive runs the leftover rule for records whose owner is dead, and then
 // refuses a lock that a live process holds. Chrome would hand off to that process,
-// and start would then have nothing to report.
+// and start would then have nothing to report. It waits for a pending leftover,
+// which could otherwise take the lock from the Chrome of this run.
 func (h *Harness) refuseLive() error {
-	if _, err := h.stopRecords(h.ownerDead); err != nil {
+	if err := h.stopSettled(h.ownerDead); err != nil {
 		return err
 	}
 	if pid, ok := ReadLock(h.L.Data()); ok {
@@ -249,6 +274,9 @@ func (h *Harness) waitGone(done <-chan struct{}) bool {
 // Start runs the proof Chrome: argv is exactly --profile-directory=<profile>, as
 // in R9. It returns the pid once the lock names it.
 func (h *Harness) Start(profile string, owner int) (int, error) {
+	if err := checkProfile(profile); err != nil {
+		return 0, err
+	}
 	c, _, err := h.launch(KindStart, []string{"--profile-directory=" + profile}, nil, owner)
 	if err != nil {
 		return 0, err
@@ -269,28 +297,32 @@ func (h *Harness) spawnWatcher(owner int) error {
 	return cmd.Process.Release()
 }
 
-// LockPID returns the pid in the lock if that process is alive.
+// LockPID returns the pid in the lock if that process is alive and can have written
+// the lock.
 func (h *Harness) LockPID() (int, error) {
-	pid, ok := ReadLock(h.L.Data())
-	if ok {
-		if _, alive := h.Procs.Info(pid); alive {
-			return pid, nil
+	pid, _, err := h.lockHolder()
+	return pid, err
+}
+
+// lockHolder returns the pid in the lock and its start time. A stale lock can name
+// a pid that an unrelated process now has, and that process must never get a record
+// or a signal.
+func (h *Harness) lockHolder() (pid int, started int64, err error) {
+	if pid, ok := ReadLock(h.L.Data()); ok {
+		if started, alive := h.Procs.Info(pid); alive && wroteLock(h.L.Data(), started) {
+			return pid, started, nil
 		}
 	}
-	return 0, fmt.Errorf("scratch: no live scratch lock in %s", h.L.Data())
+	return 0, 0, fmt.Errorf("scratch: no live scratch lock in %s", h.L.Data())
 }
 
 // Adopt records the Chrome that holds the lock and starts a watcher for it. This
-// covers a Chrome that browser_launch started. A pid that the scratch lock names
-// is scratch by construction. A pid that is already recorded stays as it is.
+// covers a Chrome that browser_launch started. A process that wrote the scratch
+// lock is scratch by construction. A pid that is already recorded stays as it is.
 func (h *Harness) Adopt(owner int) (int, error) {
-	pid, err := h.LockPID()
+	pid, started, err := h.lockHolder()
 	if err != nil {
 		return 0, err
-	}
-	started, alive := h.Procs.Info(pid)
-	if !alive {
-		return 0, fmt.Errorf("scratch: pid %d exited", pid)
 	}
 	ownerStarted, _ := h.Procs.Info(owner)
 	r := Record{PID: pid, Started: started, Owner: owner, OwnerStarted: ownerStarted,

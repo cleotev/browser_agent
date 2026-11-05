@@ -39,7 +39,7 @@ pid=$("$BIN/scratch" start --owner $$)
 
 **A script passes `--owner $$` to `start` and `adopt`.** The default owner is the parent process. In `pid=$(scratch start)` the parent is a subshell that ends at once, so the watcher would stop Chrome within a second. `setup` and `debug` stay in the foreground and own themselves, so they need no `--owner`.
 
-Only one Chrome holds a scratch folder. `start`, `setup`, and `debug` refuse a live lock, so run `stop` between them.
+Only one Chrome holds a scratch folder. `start`, `setup`, and `debug` refuse a live lock, so run `stop` between them. They also refuse a home or root with no marker, before any Chrome runs, so `prepare` must make both folders.
 
 ## `scratch`
 
@@ -54,11 +54,11 @@ Only one Chrome holds a scratch folder. `start`, `setup`, and `debug` refuse a l
 |---|---|---|
 | `prepare` | `--home`, `--root`, `--out` | Makes a clean run and prints the `export` lines. |
 | `setup` | `--ext` (required), `--profile`, `--owner`, `--uidrive`, `--chrome` | Loads an unpacked extension with a flagged Chrome, and answers the file dialog by script. It writes `gate/ext.json`, ends Chrome, and prints the extension ID. The manifest needs a `key`. |
-| `start` | `--profile`, `--owner`, `--chrome` | Starts Chrome with `--profile-directory=<profile>` as its only flag. The default profile is `Default`. It prints the pid once the lock names it. |
+| `start` | `--profile`, `--owner`, `--chrome` | Starts Chrome with `--profile-directory=<profile>` as its only flag. The default profile is `Default`, and a profile must be one folder name. It prints the pid once the lock names it. |
 | `stop` | `--pass` | Stops all recorded pids. See [Teardown](#teardown). |
 | `debug` | `--ext-id`, `--timeout`, `--profile`, `--owner`, `--chrome`, then `<snippet.js>...` | Starts a flagged Chrome, and evaluates each file in the extension worker. It prints one JSON line for each file, `{"file":...,"value":...,"exception":...}`, and ends Chrome. It exits 1 if a snippet threw. The ID comes from `gate/ext.json` by default. `--timeout` is the limit of one step, 30 s by default. |
-| `pid` | none | Prints the pid that holds the scratch lock. It exits 1 if no live process does. |
-| `adopt` | `--owner` | Records the pid that holds the lock, and starts a watcher. Use it for a Chrome that `browser_launch` started. It prints the pid and exits 1 with no live lock. A recorded pid stays as it is. |
+| `pid` | none | Prints the pid that holds the scratch lock. It exits 1 if no live process does. A process that started after the lock was written does not hold it, because it only reuses the pid of a dead Chrome. |
+| `adopt` | `--owner` | Records the pid that holds the lock, by the rule of `pid`, and starts a watcher. Use it for a Chrome that `browser_launch` started. It prints the pid and exits 1 with no live lock. A recorded pid stays as it is. |
 | `preflight` | `--stubext`, `--uidrive`, `--chrome` | See [Preflight](#preflight). |
 | `watch` | `--home`, `--owner` | Internal. `start`, `setup`, `debug`, and `adopt` run it. |
 
@@ -106,7 +106,7 @@ These come from spec 17.1, "Gate runs", item 4.
 - If the scratch `SingletonLock` does not appear, `start` stops that pid and exits 1. The usual cause is that `CFFIXED_USER_HOME` stopped working and Chrome handed off.
 - A key goes to the window only after a check of the front pid. An unknown front pid counts as a failure.
 - On any exit, the watcher stops the scratch pids.
-- `prepare` and each verb refuse the real home.
+- `prepare` and each verb refuse the real home, also under another spelling of its path.
 
 ## Teardown
 
@@ -118,7 +118,7 @@ These come from spec 17.1, "Gate runs", item 4.
 
 **Watcher.** `start`, `setup`, `debug`, and `adopt` each start one detached `scratch watch` for their owner. It checks every 500 ms. When the owner is gone, it stops that owner's records and keeps the home. So a script needs no trap: exit, crash, SIGTERM, and SIGKILL all end the same way. A watcher ends when its owner has no record left, or when the home is gone. It logs to `gate/watch.log`.
 
-**Next-run rule.** `prepare` stops every recorded pid that it finds. `start`, `setup`, and `debug` stop the records of a dead owner, and then refuse a live lock.
+**Next-run rule.** `prepare` stops every recorded pid that it finds. `start`, `setup`, and `debug` stop the records of a dead owner, wait for one that is still pending, and then refuse a live lock.
 
 **A killed watcher.** If only the watcher dies, `stop` still works. If the owner dies too, the Chrome runs on until the next run. The next-run rule then stops it.
 
@@ -186,11 +186,11 @@ Every action names a pid. Nothing acts on an app name or on "the front app". Usa
 | `read <pid> <select>` | Prints all attributes of one match. |
 | `press <pid> <select>` | Performs an action on one match through the Accessibility API. It needs no guard. |
 | `windows <pid>` | Prints `id`, `x`, `y`, `w`, `h`, `scale`, `layer`, and `onscreen` for each window, front window first. |
-| `shot <pid> <png> [id]` | Captures one window of the pid. It never captures the full screen. |
+| `shot <pid> <png> [id]` | Captures one window of the pid. It never captures the full screen. It refuses a path that is a folder. |
 | `activate <pid>` | Brings the pid to the front through the Accessibility API. It needs no guard. |
 | `key <pid> <spec>` | Sends one key, such as `cmd+shift+g` or `return`. |
 | `type <pid> <text>` | Sends text, with a guard before each character. It refuses control characters. |
-| `click <pid> <x> <y> [--right]` | Clicks through `cliclick`. It refuses if another pid has the top window at that point. |
+| `click <pid> <x> <y> [--right]` | Clicks through `cliclick`. It refuses if a window of another pid is on top at that point, in any layer. A system window that covers the whole display does not count. |
 
 | Select flag | Meaning |
 |---|---|

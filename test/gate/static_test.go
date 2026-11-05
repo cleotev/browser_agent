@@ -27,6 +27,9 @@ const (
 	quitWord      = "qu" + "it"
 	chromeWord    = "google" + " chrome"
 	tellWord      = "tell" + " app" // Also the short form of AppleScript.
+	bundleWord    = "com.google" + ".chrome"
+	listWord      = "pg" + "rep"
+	signalWord    = "ki" + "ll"
 )
 
 // seamString is in every tagged lba, because the paths package reads it. A release
@@ -42,7 +45,7 @@ var harnessStrings = []string{
 // bannedLine reports why a line can stop a program by name, or returns "".
 func bannedLine(line string) string {
 	line = strings.ToLower(line)
-	hasChrome := strings.Contains(line, chromeWord)
+	hasChrome := strings.Contains(line, chromeWord) || strings.Contains(line, bundleWord)
 	switch {
 	case strings.Contains(line, byNameWord):
 		return byNameWord
@@ -52,6 +55,8 @@ func bannedLine(line string) string {
 		return quitWord + " with the Chrome name"
 	case hasChrome && strings.Contains(line, tellWord):
 		return "a script aimed at the Chrome name"
+	case strings.Contains(line, listWord) && strings.Contains(line, signalWord):
+		return "a signal to the pids of a name"
 	}
 	return ""
 }
@@ -117,6 +122,9 @@ func TestBannedLine(t *testing.T) {
 		{`  tell application ` + chrome, true},
 		{`TELL APPLICATION ` + strings.ToLower(chrome), true},
 		{`tell app ` + chrome, true},
+		{"osascript -e '" + quitWord + " app id \"com.google" + ".Chrome\"'", true},
+		{signalWord + " -TERM $(" + listWord + " -x " + chrome + ")", true},
+		{listWord + " -x x | xargs " + signalWord, true},
 
 		{"", false},
 		{"kill -TERM 123", false},

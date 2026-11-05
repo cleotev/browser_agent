@@ -59,6 +59,25 @@ func TestGuardPidOneExitsThree(t *testing.T) {
 	}
 }
 
+// A path that names a folder must never reach the code that clears the old file.
+func TestShotRefusesFolder(t *testing.T) {
+	t.Parallel()
+	bin := buildUidrive(t)
+	dir := t.TempDir()
+	keep := filepath.Join(dir, "keep")
+	if err := os.WriteFile(keep, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, png := range []string{dir, dir + "/"} {
+		if got := exitCode(t, bin, "shot", "1", png); got != exitUsage {
+			t.Errorf("shot %q: exit %d, want %d", png, got, exitUsage)
+		}
+	}
+	if _, err := os.Stat(keep); err != nil {
+		t.Errorf("the folder lost its file: %v", err)
+	}
+}
+
 func TestUsageExitsTwo(t *testing.T) {
 	t.Parallel()
 	bin := buildUidrive(t)

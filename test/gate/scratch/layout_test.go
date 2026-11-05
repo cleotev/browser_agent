@@ -100,6 +100,25 @@ func TestRefuseLinkToRealHome(t *testing.T) {
 	}
 }
 
+// A compare of two strings passes both spellings, and each one is the real home.
+func TestRefuseOtherSpellingOfRealHome(t *testing.T) {
+	real, err := paths.Home()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, home := range []string{strings.ToUpper(real), "/System/Volumes/Data" + real} {
+		info, err := os.Stat(home)
+		want, werr := os.Stat(real)
+		if err != nil || werr != nil || !os.SameFile(info, want) {
+			t.Logf("%s is not the real home on this computer", home)
+			continue
+		}
+		if err := CheckHome(home); err == nil {
+			t.Errorf("CheckHome(%q) passed", home)
+		}
+	}
+}
+
 func TestRefuseRelativeHome(t *testing.T) {
 	if err := CheckHome("scratch/home"); err == nil {
 		t.Error("CheckHome passed a relative path")
@@ -116,10 +135,18 @@ func TestInside(t *testing.T) {
 		{filepath.Join(dir, "a", "b"), true},
 		{dir + "-sibling", false},
 		{filepath.Dir(dir), false},
+		{filepath.Join(strings.ToUpper(dir), "a"), sameFolder(t, strings.ToUpper(dir), dir)},
 	}
 	for _, c := range cases {
 		if got := inside(c.path, dir); got != c.want {
 			t.Errorf("inside(%q) = %v, want %v", c.path, got, c.want)
 		}
 	}
+}
+
+func sameFolder(t *testing.T, a, b string) bool {
+	t.Helper()
+	ai, aerr := os.Stat(a)
+	bi, berr := os.Stat(b)
+	return aerr == nil && berr == nil && os.SameFile(ai, bi)
 }

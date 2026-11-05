@@ -57,6 +57,19 @@ func TestWatchPidReuseOfOwnerFires(t *testing.T) {
 	}
 }
 
+// The owner pid can be reused before the watcher starts. The record has the start
+// time of the real owner.
+func TestWatchOwnerReusedBeforeLaunch(t *testing.T) {
+	b, _ := watchBed(t)
+	b.procs.table[ownerPid].started = 51
+	if err := b.Watch(ownerPid); err != nil {
+		t.Fatal(err)
+	}
+	if len(b.procs.signals) != 1 {
+		t.Fatalf("signals = %+v", b.procs.signals)
+	}
+}
+
 // zombieOwner is a process table where the owner comes from the real table.
 type zombieOwner struct {
 	*fakeProcs

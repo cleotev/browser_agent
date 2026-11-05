@@ -224,6 +224,10 @@ func parse(_ args: [String]) -> Command {
         let png = rest[1]
         // screencapture would read a leading dash as a flag.
         if png.isEmpty || png.hasPrefix("-") { usage("bad png path: \(png)") }
+        var isFolder: ObjCBool = false
+        if FileManager.default.fileExists(atPath: png, isDirectory: &isFolder), isFolder.boolValue {
+            usage("png path is a folder: \(png)")
+        }
         var id: CGWindowID?
         if rest.count == 3 {
             guard let parsed = CGWindowID(rest[2]), parsed > 0 else {
@@ -254,7 +258,7 @@ func parse(_ args: [String]) -> Command {
 // MARK: - Focus guard
 
 // The AX query is live. NSWorkspace.frontmostApplication can go stale in a process
-// with no run loop, which would defeat a check before each key (ISSUE_26.md, 0.6).
+// with no run loop, which would defeat a check before each key.
 func frontPid() -> pid_t? {
     var focused: AnyObject?
     let system = AXUIElementCreateSystemWide()
@@ -356,19 +360,30 @@ func windowsOf(_ pid: pid_t) -> [WindowInfo] {
     return (onScreen + all.filter { !shown.contains($0.id) }).filter { $0.owner == pid }
 }
 
-func displayScale(_ bounds: CGRect) -> Double {
-    var display = CGMainDisplayID()
+func displayAt(_ point: CGPoint) -> CGDirectDisplayID? {
     var found: UInt32 = 0
     var hit = CGDirectDisplayID(0)
-    let center = CGPoint(x: bounds.midX, y: bounds.midY)
-    if CGGetDisplaysWithPoint(center, 1, &hit, &found) == .success, found > 0 { display = hit }
+    guard CGGetDisplaysWithPoint(point, 1, &hit, &found) == .success, found > 0 else { return nil }
+    return hit
+}
+
+func displayScale(_ bounds: CGRect) -> Double {
+    let display = displayAt(CGPoint(x: bounds.midX, y: bounds.midY)) ?? CGMainDisplayID()
     guard let mode = CGDisplayCopyDisplayMode(display), mode.width > 0 else { return 1 }
     return Double(mode.pixelWidth) / Double(mode.width)
 }
 
-// Window points are relative to the pid's front window. The top-window check looks
-// at layer 0 only. Menus and pop-ups of the pid sit above it, and so do the Dock
-// and other full-screen system windows that would refuse every click.
+// A system window that covers the whole display sits above every app and takes no
+// click, so it must not count as a window over the target.
+func coversDisplay(_ bounds: CGRect, at point: CGPoint) -> Bool {
+    guard let display = displayAt(point) else { return false }
+    return bounds.contains(CGDisplayBounds(display))
+}
+
+// Window points are relative to the pid's front window. The point must show the pid
+// in layer 0, and no window of another pid may sit above it. Menus and pop-ups of
+// the pid sit above layer 0, and so do the full-screen system windows that would
+// refuse every click, so neither counts.
 func clickTarget(_ pid: pid_t, _ x: Double, _ y: Double) -> CGPoint {
     guard let all = windowList(.optionOnScreenOnly) else {
         die(Exit.focusGuard, "focus guard: no window list")
@@ -387,6 +402,15 @@ func clickTarget(_ pid: pid_t, _ x: Double, _ y: Double) -> CGPoint {
     }
     if top.owner != pid {
         die(Exit.focusGuard, "focus guard: top window at \(point.x),\(point.y) is pid \(top.owner)")
+    }
+    let above = all.first {
+        $0.layer > 0 && $0.owner != pid && $0.bounds.contains(point)
+            && !coversDisplay($0.bounds, at: point)
+    }
+    if let above {
+        die(
+            Exit.focusGuard,
+            "focus guard: pid \(above.owner) has layer \(above.layer) over \(point.x),\(point.y)")
     }
     return point
 }
@@ -566,8 +590,9 @@ func takeShot(_ pid: pid_t, _ png: String, _ id: CGWindowID?) {
         }
         target = window.id
     }
-    // An old file must not pass the size check below after a failed capture.
-    try? FileManager.default.removeItem(atPath: png)
+    // An old file must not pass the size check below after a failed capture. unlink
+    // never removes a folder, and FileManager.removeItem removes it with its content.
+    unlink(png)
     let status = runTool("/usr/sbin/screencapture", ["-l\(target)", "-o", "-x", png], limit: shotLimit)
     if status != 0 { die(Exit.error, "screencapture exited \(status)") }
     let size = (try? FileManager.default.attributesOfItem(atPath: png)[.size] as? Int) ?? 0

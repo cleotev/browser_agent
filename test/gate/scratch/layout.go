@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/cleotev/browser_agent/internal/paths"
 )
@@ -90,10 +89,22 @@ func CheckHome(home string) error {
 	if err != nil {
 		return fmt.Errorf("scratch: cannot check home: %w", err)
 	}
-	if canonical(home) == canonical(real) {
+	if samePath(home, real) {
 		return fmt.Errorf("scratch: refusing the real home %s", home)
 	}
 	return nil
+}
+
+// samePath reports whether a and b name one folder. os.SameFile sees what a compare
+// of two strings cannot: on macOS, /USERS/x and /System/Volumes/Data/Users/x are
+// also /Users/x. A path that does not exist falls back to the compare.
+func samePath(a, b string) bool {
+	ai, aerr := os.Stat(a)
+	bi, berr := os.Stat(b)
+	if aerr == nil && berr == nil {
+		return os.SameFile(ai, bi)
+	}
+	return canonical(a) == canonical(b)
 }
 
 // canonical resolves the symbolic links in the part of path that exists. /var is
@@ -116,8 +127,14 @@ func canonical(path string) string {
 
 // inside reports whether path is dir or lies below it.
 func inside(path, dir string) bool {
-	path, dir = canonical(path), canonical(dir)
-	return path == dir || strings.HasPrefix(path, strings.TrimSuffix(dir, "/")+"/")
+	for p := canonical(path); ; p = filepath.Dir(p) {
+		if samePath(p, dir) {
+			return true
+		}
+		if p == filepath.Dir(p) {
+			return false
+		}
+	}
 }
 
 // isMarked reports whether file is a regular file.
