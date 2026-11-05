@@ -214,18 +214,33 @@ func TestStartStopsDeadOwnerLeftover(t *testing.T) {
 	}
 }
 
+// seenProcs is the real process table, and it keeps the pids that the harness asks
+// about.
+type seenProcs struct {
+	RealProcs
+	seen []int
+}
+
+func (p *seenProcs) Info(pid int) (int64, bool) {
+	p.seen = append(p.seen, pid)
+	return p.RealProcs.Info(pid)
+}
+
+// The stop comes at once, so the child can die before it writes its log line. The
+// pid must come from the harness.
 func TestStartWatcherSpawnFailureStopsChild(t *testing.T) {
 	b := newRealBed(t, "ok")
 	b.Self = noChrome
+	procs := &seenProcs{}
+	b.Procs = procs
 	if pid, err := b.Start(DefaultProfile, os.Getpid()); err == nil {
 		t.Fatalf("Start = %d, want an error", pid)
 	}
-	pids := startedPids(readChromeLog(t, b.log))
-	if len(pids) != 1 {
-		t.Fatalf("pids = %v", pids)
+	if len(procs.seen) == 0 || procs.seen[0] == os.Getpid() {
+		t.Fatalf("pids asked about = %v, want the child first", procs.seen)
 	}
-	if _, alive := b.Procs.Info(pids[0]); alive {
-		t.Errorf("pid %d is alive", pids[0])
+	if _, alive := (RealProcs{}).Info(procs.seen[0]); alive {
+		t.Errorf("pid %d is alive", procs.seen[0])
 	}
 	if list, err := ReadRecords(b.L); err != nil || len(list) != 0 {
 		t.Errorf("records = %+v, %v", list, err)
