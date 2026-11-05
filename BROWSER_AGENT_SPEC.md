@@ -641,7 +641,7 @@ Verified on 2026-11-04 with Chrome 156.0.8078.80, with `research/scratch_chrome_
 - No keychain prompt appeared.
 Not tested: the side panel and the toolbar button through `uidrive`. `Extensions.loadUnpacked` was tested, and the extension did not run after a restart.
 
-**Config.** The file is `~/.config/lba/config`. Each line is a bare key, `=`, and a value: `true`, `false`, an integer, or a double-quoted string. This form is valid TOML. Warn on stderr for an unknown key or a bad line. Order: call value, flag, config, default. `launch = false` removes `browser_launch` from the tool list. The cap of 10,000 on `quiet_ms` applies to every source.
+**Config.** The file is `~/.config/lba/config`. Each line is a bare key, `=`, and a value: `true`, `false`, an integer, or a double-quoted string. This form is valid TOML. Warn on stderr for an unknown key or a bad line. Order: call value, flag, config, default. `launch` defaults to true, and `launch = false` removes `browser_launch` from the tool list. The cap of 10,000 on `quiet_ms` applies to every source. Blank lines and `#` comments are allowed. A line with a warning sets nothing, a repeated key keeps its first value, and a missing file is silent (decision of 2026-11-05, PR for #8).
 
 **MCP result.** Register tools with the raw `Server.AddTool`, so no SDK schema check runs. Each tool has an object `inputSchema` and no `outputSchema`. A result has one JSON text block and no `structuredContent`. A refusal or failure sets `isError: true`. A Go error is not used, because it becomes a protocol error.
 
@@ -690,7 +690,7 @@ Encode with `SetEscapeHTML(false)`, or the client gets `&amp;` escapes as litera
 
 **Socket file.** `net.Listen` has no mode argument. Make the folders first. Then set `old := syscall.Umask(0o177)`, call `Listen`, and restore `old`, because a child process inherits the umask. Remove `SocketPath(pid)` before `Listen`, because only this process owns that name. The path limit is 104 bytes, so check the length and return a clear error. The peer check uses `unix.GetsockoptXucred` with `LOCAL_PEERCRED`. `getpeereid` is not in Go.
 
-**Client identity.** Read the parent path with the `proc_info` syscall through `unix.Syscall6` (`SYS_PROC_INFO`, call 2, flavor 11). This syscall has no Apple stability promise. If it fails, use `kern.procargs2` through `unix.SysctlRaw`. The path is the kernel path, so a Claude Code label shows a versioned file.
+**Client identity.** Read the parent path with the `proc_info` syscall through `unix.Syscall6` (`SYS_PROC_INFO`, call 2, flavor 11). This syscall has no Apple stability promise. If it fails, use `kern.procargs2` through `unix.SysctlRaw`. The `proc_info` path is the kernel path, so a Claude Code label shows a versioned file. The `kern.procargs2` path is the string given to `exec`, so it can be a symlink or a relative path, and the read works only for a process of the same user (tested 2026-11-05, `TestFallbackRunsWhenFirstCallFails`).
 
 **Permissions.** `alarms` joins the M1 list. The manifest also needs `action` and `side_panel.default_path`, with no popup. Call `chrome.sidePanel.setPanelBehavior({openPanelOnActionClick: true})` at each worker start.
 

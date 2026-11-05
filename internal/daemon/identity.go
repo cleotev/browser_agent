@@ -18,9 +18,9 @@ import (
 // unknownName is the client name with no flag and no name from the client.
 const unknownName = "unknown"
 
-// The proc_info arguments from sys/proc_info.h. The first two are
-// PROC_INFO_CALL_PIDINFO and PROC_PIDPATHINFO. The size is
-// PROC_PIDPATHINFO_MAXSIZE.
+// The proc_info arguments. Call 2 is the pid-info call, which no public header
+// defines. Flavor 11 is PROC_PIDPATHINFO and the size is
+// PROC_PIDPATHINFO_MAXSIZE, both from sys/proc_info.h.
 const (
 	procCallPIDInfo = 2
 	procPIDPathInfo = 11
