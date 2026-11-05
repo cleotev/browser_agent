@@ -150,7 +150,6 @@ The self-test prints `PASS` lines for `setup run`, `lock pid`, `ps`, `host log`,
 - CGEvent keys reach the file dialog, and `postToPid` is enough.
 - The front pid stays the Chrome pid while the file panel is open.
 - `CFFIXED_USER_HOME` works together with `--user-data-dir` in a setup run.
-- The plist key of the Chrome version.
 
 ## The one case for a person
 
