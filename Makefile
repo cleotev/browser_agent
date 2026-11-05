@@ -3,7 +3,8 @@ export CGO_ENABLED := 0
 EXT_PRESENT := $(wildcard extension/package.json)
 EXT_STAMP := extension/node_modules/.stamp
 
-.PHONY: build test vet gate-tools gate-preflight acceptance-chrome acceptance-lifecycle
+.PHONY: build test vet gate-tools gate-preflight gate-run-tools acceptance-chrome \
+	acceptance-lifecycle investigate-tool investigate toolsize
 
 # Each target installs through a sub-make and runs tsc, so two targets under -j
 # would empty node_modules and write dist/ under each other.
@@ -43,11 +44,13 @@ gate-tools:
 gate-preflight: gate-tools
 	"$(GATE_BIN)/scratch" preflight
 
-# G1. It starts a scratch Chrome, so it is not part of test. Run gate-preflight first.
 # The lba of a gate needs the tag: a build with no tag reaches the real Chrome.
-acceptance-chrome: build gate-tools
+gate-run-tools: build gate-tools
 	go build -tags lbatest -o "$(GATE_BIN)/lba" ./cmd/lba
 	go build -o "$(GATE_BIN)/" ./test/probe ./test/server
+
+# G1. It starts a scratch Chrome, so it is not part of test. Run gate-preflight first.
+acceptance-chrome: gate-run-tools
 	M1_BIN="$(GATE_BIN)" test/acceptance/m1_chrome.sh
 
 # G3 of spec 17.1: the fake side, then the live script. GATE_DRY_RUN=1 makes the
@@ -59,6 +62,23 @@ acceptance-lifecycle: gate-tools
 	go test -count=1 -timeout 8m -tags lbatest ./test/acceptance/ -run TestLifecycle || rc=1; \
 	GATE_BIN="$(GATE_BIN)" bash test/acceptance/m1_lifecycle.sh $(if $(filter 1,$(GATE_DRY_RUN)),--dry-run) || rc=1; \
 	exit $$rc
+
+investigate-tool:
+	mkdir -p "$(GATE_BIN)"
+	go build -o "$(GATE_BIN)/investigate" ./test/investigate
+
+# G2. It starts scratch Chromes, so it is not part of test. The preflight comes first,
+# so it fails before npm ci, and .NOTPARALLEL keeps that order under -j. A dry preflight
+# must not lead to a real run, so this reads GATE_DRY_RUN as scratch does.
+investigate: gate-preflight gate-run-tools investigate-tool
+	M1_BIN="$(GATE_BIN)" test/investigate/run.sh $(if $(filter 1,$(GATE_DRY_RUN)),--dry-run)
+
+# No Chrome and no swiftc. The tag is for the same reason as above: lba runs here, and
+# investigate refuses one with no tag.
+toolsize: investigate-tool
+	go build -tags lbatest -o "$(GATE_BIN)/lba" ./cmd/lba
+	go build -o "$(GATE_BIN)/probe" ./test/probe
+	"$(GATE_BIN)/investigate" toolsize --lba "$(GATE_BIN)/lba" --probe "$(GATE_BIN)/probe"
 
 # npm ci empties node_modules first, so a cut-off install leaves no stamp. This
 # rule stays below build, because the first target is what a bare make runs. All
