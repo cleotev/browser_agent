@@ -139,6 +139,11 @@ var hiddenElements = []struct {
 	{"LBA-DROP-PASSWORD", `<input type="password" value="LBA-DROP-PASSWORD">`, false},
 	{"LBA-DROP-TEXT-INPUT", `<input type="text" value="LBA-DROP-TEXT-INPUT">`, false},
 	{"LBA-DROP-TEXTAREA", `<textarea>LBA-DROP-TEXTAREA</textarea>`, false},
+	{"8675309", `<input type="number" value="8675309">`, false}, // A word is sanitized away.
+	{"2187-03-29", `<input type="date" value="2187-03-29">`, false},
+	{"LBA-DROP-CONTENTEDITABLE", `<div contenteditable="true">LBA-DROP-CONTENTEDITABLE</div>`, false},
+	{"LBA-DROP-STYLE-DISPLAY", `<input type="text" style="display:none" value="LBA-DROP-STYLE-DISPLAY">`, false},
+	{"LBA-DROP-STYLE-VISIBILITY", `<input type="text" style="visibility:hidden" value="LBA-DROP-STYLE-VISIBILITY">`, false},
 }
 
 func TestHiddenPageElements(t *testing.T) { // T-G3
@@ -157,8 +162,14 @@ func TestHiddenPageElements(t *testing.T) { // T-G3
 			t.Errorf("marker %s: keep is %v", e.marker, e.keep)
 		}
 	}
-	if n := strings.Count(html, "LBA-KEEP-") + strings.Count(html, "LBA-DROP-"); n != len(hiddenElements) {
-		t.Errorf("%d markers on the page, want %d", n, len(hiddenElements))
+	named := 0 // A number or date field cannot hold a marker with the LBA- prefix.
+	for _, e := range hiddenElements {
+		if strings.HasPrefix(e.marker, "LBA-") {
+			named++
+		}
+	}
+	if n := strings.Count(html, "LBA-KEEP-") + strings.Count(html, "LBA-DROP-"); n != named {
+		t.Errorf("%d markers on the page, want %d", n, named)
 	}
 }
 
