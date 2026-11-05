@@ -45,6 +45,13 @@ func init() {
 	}
 }
 
+// guardCount returns the number of processes that the guard let start.
+func guardCount() int {
+	guardMu.Lock()
+	defer guardMu.Unlock()
+	return len(guardProcs)
+}
+
 // underTestRoot reports whether path is below the current LBA_TEST_ROOT.
 func underTestRoot(path string) bool {
 	root := os.Getenv("LBA_TEST_ROOT")

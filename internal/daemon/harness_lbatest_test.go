@@ -24,6 +24,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/cleotev/browser_agent/internal/config"
+	"github.com/cleotev/browser_agent/internal/pairing"
 	"github.com/cleotev/browser_agent/internal/paths"
 	"github.com/cleotev/browser_agent/internal/proto"
 )
@@ -198,6 +199,7 @@ type daemonOpts struct {
 
 	serve func(context.Context, *Daemon) error // Replaces the stdin wait. stop then only waits for it.
 	outer mcp.Middleware                       // startMCPServer puts it around the server's middleware.
+	store *pairing.Store                       // Replaces the store of the root, so two daemons can share one.
 }
 
 // testTimings has no start window and a ping that never comes, so a test drives
@@ -221,6 +223,7 @@ type testDaemon struct {
 	root   string
 	stderr *syncBuffer
 	stop   func() // Closes stdin and waits for run. Safe to call more than once.
+	procs  int    // The processes that the guard held before this daemon.
 }
 
 // startDaemon runs run on a goroutine, with a stdin pipe that stays open until
@@ -240,13 +243,18 @@ func startDaemon(t *testing.T, opts daemonOpts) *testDaemon {
 	if opts.tune != nil {
 		opts.tune(&tm)
 	}
-	h := &testDaemon{root: root, stderr: &syncBuffer{}}
+	h := &testDaemon{root: root, stderr: &syncBuffer{}, procs: guardCount()}
 	cfg := Config{Settings: opts.settings, Identity: testIdentity(""), Stderr: h.stderr}
 
 	ready := make(chan *Daemon, 1)
 	ended := make(chan error, 1)
 	go func() {
 		ended <- run(context.Background(), cfg, tm, func(ctx context.Context, d *Daemon) error {
+			if opts.store != nil {
+				d.mu.Lock()
+				d.store = opts.store
+				d.mu.Unlock()
+			}
 			ready <- d
 			if opts.serve != nil {
 				return opts.serve(ctx, d)
@@ -297,9 +305,15 @@ func startMCPServer(t *testing.T, opts daemonOpts) (*testDaemon, mcp.Transport) 
 // of startDaemon, so it runs first and stop finds the server ended.
 func connectClient(t *testing.T, transport mcp.Transport, name string) *mcp.ClientSession {
 	t.Helper()
+	return connectClientWith(t, transport, name, nil)
+}
+
+// connectClientWith is connectClient with these client options.
+func connectClientWith(t *testing.T, transport mcp.Transport, name string, opts *mcp.ClientOptions) *mcp.ClientSession {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), deadline)
 	defer cancel()
-	client := mcp.NewClient(&mcp.Implementation{Name: name, Version: "0"}, nil)
+	client := mcp.NewClient(&mcp.Implementation{Name: name, Version: "0"}, opts)
 	cs, err := client.Connect(ctx, transport, nil)
 	if err != nil {
 		t.Fatalf("connect: %v", err)
