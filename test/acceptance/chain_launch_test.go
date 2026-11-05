@@ -121,6 +121,12 @@ func launchChainScript(t *testing.T, root, id, answer string) string {
 		event := fmt.Sprintf(`{"name":%q,"browser_id":"$browser_id","answer":%q}`, proto.EventBindResult, answer)
 		script.Controls = map[string][]fakeext.Reply{proto.ControlBindPrompt: {{Events: []json.RawMessage{json.RawMessage(event)}}}}
 	}
+	return launchChainSaveScript(t, root, id, script)
+}
+
+// launchChainSaveScript writes script under root, and returns its path.
+func launchChainSaveScript(t *testing.T, root, id string, script fakeext.Script) string {
+	t.Helper()
 	data, err := json.Marshal(script)
 	if err != nil {
 		t.Fatal(err)
@@ -143,7 +149,14 @@ func (c launchChainTools) launchChainTail(script string) fakechrome.Tail {
 func (c launchChainTools) launchChainBrowser(t *testing.T, root, id, answer string) string {
 	t.Helper()
 	record := filepath.Join(filepath.Dir(launchChainChrome(root)), id+".jsonl")
-	cmd := exec.Command(c.fakeext, "--script", launchChainScript(t, root, id, answer), "--results", c.results,
+	c.launchChainServe(t, root, launchChainScript(t, root, id, answer), record)
+	return record
+}
+
+// launchChainServe starts the fake extension on a real host. Its cleanup ends both.
+func (c launchChainTools) launchChainServe(t *testing.T, root, script, record string) {
+	t.Helper()
+	cmd := exec.Command(c.fakeext, "--script", script, "--results", c.results,
 		"--record", record, "--", c.lba, fakeext.DefaultOrigin)
 	cmd.Env = launchChainEnv(root)
 	var stderr bytes.Buffer
@@ -159,7 +172,6 @@ func (c launchChainTools) launchChainBrowser(t *testing.T, root, id, answer stri
 			t.Errorf("fakeext end: %v, stderr %q", err, stderr.String())
 		}
 	})
-	return record
 }
 
 // launchChainFrames returns the frames of a record file. A missing file has none.
