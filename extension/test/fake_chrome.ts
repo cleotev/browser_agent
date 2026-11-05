@@ -19,6 +19,15 @@ const DIST_URL = `${pathToFileURL(join(EXT_DIR, "dist")).href}/`;
 const MANIFEST = readJson(join(EXT_DIR, "manifest.json"));
 const TIMER_APIS = { apis: ["setTimeout"] } as const;
 
+// The methods that no P0 tool may send (spec 18.1). bootWorker fails on one.
+export const FORBIDDEN_METHODS = ["Runtime.enable", "Page.enable", "DOMSnapshot.disable"];
+
+export const DETACHED_TEXT = "Detached while handling command.";
+
+export function notAttachedText(tabId: number) {
+  return `Debugger is not attached to the tab with id: ${tabId}.`;
+}
+
 registerHooks({
   resolve(specifier, context, nextResolve) {
     const resolved = nextResolve(specifier, context);
@@ -152,6 +161,115 @@ class FakeArea {
   }
 }
 
+type DebuggerOp = "attach" | "detach" | "sendCommand" | "getTargets";
+
+// chrome.debugger rejects with a plain string or with the protocol error as JSON.
+function chromeFailure(text: string, form: "plain" | "json") {
+  return new Error(form === "json" ? JSON.stringify({ code: -32000, message: text }) : text);
+}
+
+// Every call takes one real turn of the loop, as a call into Chrome does. The
+// sessions are on the fake chrome, so they outlive a restart of the worker.
+function fakeDebugger() {
+  const failures: Record<DebuggerOp, Error[]> = {
+    attach: [],
+    detach: [],
+    sendCommand: [],
+    getTargets: [],
+  };
+  const inFlight: { tabId: number; resolve: () => void; reject: (e: Error) => void }[] = [];
+
+  const enter = async (op: DebuggerOp) => {
+    await flush(1);
+    const failure = failures[op].shift();
+    if (failure !== undefined) throw failure;
+  };
+
+  const debug = {
+    attached: new Set<number>(),
+    log: [] as { op: DebuggerOp; tabId?: number; version?: string; method?: string; params?: any }[],
+    forbidden: [] as string[],
+    results: new Map<string, unknown>(),
+    extraTargets: [] as { attached: boolean; tabId?: number }[],
+    attachGate: null as Promise<void> | null,
+    holdCommands: false,
+    ownDetachFires: false, // Chromium's source says false. Tests run true as well.
+    onDetach: new FakeEvent(),
+
+    failNext(op: DebuggerOp, text: string, form: "plain" | "json" = "plain") {
+      failures[op].push(chromeFailure(text, form));
+    },
+
+    logged(op: DebuggerOp) {
+      return debug.log.filter((entry) => entry.op === op);
+    },
+
+    async attach({ tabId }: { tabId: number }, version: string) {
+      debug.log.push({ op: "attach", tabId, version });
+      await debug.attachGate;
+      await enter("attach");
+      if (debug.attached.has(tabId)) {
+        throw new Error(`Another debugger is already attached to the tab with id: ${tabId}.`);
+      }
+      debug.attached.add(tabId);
+    },
+
+    async detach({ tabId }: { tabId: number }) {
+      debug.log.push({ op: "detach", tabId });
+      await enter("detach");
+      if (!debug.attached.delete(tabId)) throw new Error(notAttachedText(tabId));
+      if (debug.ownDetachFires) debug.onDetach.fire({ tabId }, "target_closed");
+    },
+
+    async sendCommand({ tabId }: { tabId: number }, method: string, params?: object) {
+      debug.log.push({ op: "sendCommand", tabId, method, params });
+      if (FORBIDDEN_METHODS.includes(method)) debug.forbidden.push(method);
+      if (debug.holdCommands) {
+        await new Promise<void>((resolve, reject) => inFlight.push({ tabId, resolve, reject }));
+      }
+      await enter("sendCommand");
+      if (!debug.attached.has(tabId)) throw new Error(notAttachedText(tabId));
+      return structuredClone(debug.results.get(method));
+    },
+
+    async getTargets() {
+      debug.log.push({ op: "getTargets" });
+      await enter("getTargets");
+      const own = [...debug.attached].map((tabId) => ({ attached: true, tabId }));
+      return [...own, ...debug.extraTargets];
+    },
+
+    releaseCommands() {
+      debug.holdCommands = false;
+      for (const { resolve } of inFlight.splice(0)) resolve();
+    },
+
+    rejectInFlight(tabId: number, text = DETACHED_TEXT) {
+      for (let i = inFlight.length - 1; i >= 0; i--) {
+        if (inFlight[i].tabId !== tabId) continue;
+        inFlight.splice(i, 1)[0].reject(new Error(text));
+      }
+    },
+
+    // A detach that Chrome starts: the pending commands reject, then the event fires.
+    lose(tabId: number, reason: string, text = DETACHED_TEXT) {
+      debug.rejectInFlight(tabId, text);
+      debug.attached.delete(tabId);
+      debug.onDetach.fire({ tabId }, reason);
+    },
+
+    cancel() {
+      for (const tabId of [...debug.attached]) debug.lose(tabId, "canceled_by_user");
+    },
+
+    // The tab may live on, so a test that wants it gone adds it to tabs.closed.
+    closeTarget(tabId: number) {
+      debug.lose(tabId, "target_closed");
+    },
+  };
+  return debug;
+}
+
 type FakeChromeOptions = {
   storage?: { local?: Record<string, unknown>; session?: Record<string, unknown> };
   hostMissing?: string; // connectNative gives a port that then closes with this text.
@@ -168,6 +286,7 @@ export function fakeChrome(options: FakeChromeOptions = {}) {
       onInstalled: chrome.runtime.onInstalled.listeners.length,
       onStartup: chrome.runtime.onStartup.listeners.length,
       onAlarm: chrome.alarms.onAlarm.listeners.length,
+      onDetach: chrome.debugger.onDetach.listeners.length,
     };
   };
 
@@ -203,6 +322,19 @@ export function fakeChrome(options: FakeChromeOptions = {}) {
         return Promise.resolve();
       },
     },
+    debugger: fakeDebugger(),
+    tabs: {
+      closed: new Set<number>(),
+      async get(tabId: number) {
+        await flush(1);
+        if (chrome.tabs.closed.has(tabId)) throw new Error(`No tab with id: ${tabId}.`);
+        return { id: tabId };
+      },
+      async remove(tabId: number) {
+        await flush(1);
+        chrome.tabs.closed.add(tabId);
+      },
+    },
     sidePanel: {
       behaviors: [] as unknown[],
       setPanelBehavior(behavior: unknown) {
@@ -215,7 +347,7 @@ export function fakeChrome(options: FakeChromeOptions = {}) {
   return chrome;
 }
 
-export type Modules = { dispatch: any; native: any; store: any };
+export type Modules = { cdp: any; dispatch: any; native: any; store: any };
 
 export type Env = {
   t: TestContext;
@@ -241,15 +373,16 @@ let generation = 0;
 async function startGeneration(env: Env, { before, settle = true }: BootOptions = {}) {
   const gen = ++generation;
   const load = (name: string) => import(`${DIST_URL}${name}.js?gen=${gen}`);
-  const [dispatch, native, store] = await Promise.all(["dispatch", "native", "store"].map(load));
-  env.mods = { dispatch, native, store };
+  const names = ["cdp", "dispatch", "native", "store"];
+  const [cdp, dispatch, native, store] = await Promise.all(names.map(load));
+  env.mods = { cdp, dispatch, native, store };
   await before?.(env.mods);
   await load("worker");
   if (settle) await flush();
 }
 
 // bootWorker starts a fresh worker with mock setTimeout. After the test it fails
-// on any posted frame that broke the schema.
+// on any posted frame that broke the schema and on any forbidden CDP method.
 export async function bootWorker(t: TestContext, options: BootOptions = {}): Promise<Env> {
   const chrome = options.chrome ?? fakeChrome();
   (globalThis as any).chrome = chrome;
@@ -258,6 +391,7 @@ export async function bootWorker(t: TestContext, options: BootOptions = {}): Pro
   t.after(async () => {
     await flush();
     assert.deepEqual(chrome.badFrames, []);
+    assert.deepEqual(chrome.debugger.forbidden, []);
   });
   const env = {
     t,
@@ -282,6 +416,7 @@ export async function restart(env: Env) {
     env.chrome.runtime.onInstalled,
     env.chrome.runtime.onStartup,
     env.chrome.alarms.onAlarm,
+    env.chrome.debugger.onDetach,
   ]) {
     event.listeners = [];
   }
