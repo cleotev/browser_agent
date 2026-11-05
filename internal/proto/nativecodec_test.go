@@ -10,7 +10,6 @@ import (
 	"strings"
 	"syscall"
 	"testing"
-	"testing/iotest"
 )
 
 func TestNativeRoundTrip(t *testing.T) {
@@ -124,12 +123,7 @@ func TestReadNativeZeroLengthKeepsSync(t *testing.T) {
 func TestReadNativePartialReads(t *testing.T) {
 	first, second := []byte(`{"v":1}`), []byte(`{"v":2,"type":"event"}`)
 	frames := AppendNative(AppendNative(nil, first), second)
-	wrappers := map[string]func(io.Reader) io.Reader{
-		"one byte":      iotest.OneByteReader,
-		"half":          iotest.HalfReader,
-		"data with EOF": iotest.DataErrReader,
-	}
-	for name, wrap := range wrappers {
+	for name, wrap := range partialReaders {
 		t.Run(name, func(t *testing.T) {
 			r := wrap(bytes.NewReader(frames))
 			for _, want := range [][]byte{first, second} {
@@ -201,9 +195,7 @@ func TestWriteNativeOverLimit(t *testing.T) {
 	if err := WriteNative(&w, body); !errors.Is(err, ErrWriteTooLarge) {
 		t.Fatalf("got %v, want ErrWriteTooLarge", err)
 	}
-	if len(w.calls) != 0 {
-		t.Fatalf("got %d Write calls, want 0", len(w.calls))
-	}
+	w.wantCalls(t, 0)
 }
 
 func TestWriteNativeExactLimit(t *testing.T) {
@@ -222,9 +214,7 @@ func TestWriteNativeRequestOverLimit(t *testing.T) {
 	if err := WriteNative(&w, body); !errors.Is(err, ErrRequestTooLarge) {
 		t.Fatalf("got %v, want ErrRequestTooLarge", err)
 	}
-	if len(w.calls) != 0 {
-		t.Fatalf("got %d Write calls, want 0", len(w.calls))
-	}
+	w.wantCalls(t, 0)
 }
 
 func TestWriteNativeRequestExactLimit(t *testing.T) {
@@ -232,9 +222,7 @@ func TestWriteNativeRequestExactLimit(t *testing.T) {
 	if err := WriteNative(&w, jsonMessage(t, TypeRequest, MaxRequest)); err != nil {
 		t.Fatalf("WriteNative: %v", err)
 	}
-	if len(w.calls) != 1 {
-		t.Fatalf("got %d Write calls, want 1", len(w.calls))
-	}
+	w.wantCalls(t, 1)
 }
 
 func TestWriteNativeResponseOverRequestLimit(t *testing.T) {
@@ -242,9 +230,7 @@ func TestWriteNativeResponseOverRequestLimit(t *testing.T) {
 	if err := WriteNative(&w, jsonMessage(t, TypeResponse, 300<<10)); err != nil {
 		t.Fatalf("WriteNative: %v", err)
 	}
-	if len(w.calls) != 1 {
-		t.Fatalf("got %d Write calls, want 1", len(w.calls))
-	}
+	w.wantCalls(t, 1)
 }
 
 func TestWriteNativeBadJSONInBand(t *testing.T) {
@@ -252,9 +238,7 @@ func TestWriteNativeBadJSONInBand(t *testing.T) {
 	if err := WriteNative(&w, bytes.Repeat([]byte{'x'}, MaxRequest+1)); err == nil {
 		t.Fatal("got no error")
 	}
-	if len(w.calls) != 0 {
-		t.Fatalf("got %d Write calls, want 0", len(w.calls))
-	}
+	w.wantCalls(t, 0)
 }
 
 func TestWriteNativeEmpty(t *testing.T) {
@@ -264,9 +248,7 @@ func TestWriteNativeEmpty(t *testing.T) {
 			if err := WriteNative(&w, body); !errors.Is(err, ErrEmptyMessage) {
 				t.Fatalf("got %v, want ErrEmptyMessage", err)
 			}
-			if len(w.calls) != 0 {
-				t.Fatalf("got %d Write calls, want 0", len(w.calls))
-			}
+			w.wantCalls(t, 0)
 		})
 	}
 }
@@ -277,9 +259,7 @@ func TestWriteNativeSingleWrite(t *testing.T) {
 	if err := WriteNative(&w, body); err != nil {
 		t.Fatalf("WriteNative: %v", err)
 	}
-	if len(w.calls) != 1 {
-		t.Fatalf("got %d Write calls, want 1", len(w.calls))
-	}
+	w.wantCalls(t, 1)
 	if want := AppendNative(nil, body); !bytes.Equal(w.calls[0], want) {
 		t.Fatalf("wrote %x, want %x", w.calls[0], want)
 	}

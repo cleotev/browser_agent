@@ -15,8 +15,9 @@ const MaxLineRead = 64 << 20
 // lineBufferSize is the only buffer a LineReader keeps between reads.
 const lineBufferSize = 64 << 10
 
-// ErrLineTooLong means a line is over MaxLineRead. The rest of the stream is not
-// a message, so the caller closes that connection.
+// ErrLineTooLong means a line is over MaxLineRead. From ReadLine, the rest of the
+// stream is not a message, so the caller closes that connection. WriteLine
+// returns it with nothing written.
 var ErrLineTooLong = errors.New("proto: line over limit")
 
 // LineReader reads newline-terminated messages. It is not safe for concurrent
@@ -40,29 +41,29 @@ func (lr *LineReader) ReadLine() ([]byte, error) {
 	if lr.err != nil {
 		return nil, lr.err
 	}
-	var line []byte
+	var full [][]byte // Copies of the fragments before frag.
+	total := 0
 	for {
 		frag, err := lr.br.ReadSlice('\n')
-		n := len(line) + len(frag)
 		if err == nil {
-			n-- // The newline does not count.
+			frag = frag[:len(frag)-1] // The newline does not count.
 		}
-		if n > lr.max {
+		if total+len(frag) > lr.max {
 			lr.err = ErrLineTooLong
 			return nil, lr.err
 		}
-		line = append(line, frag...)
 		switch err {
 		case nil:
-			line = line[:len(line)-1]
-			if len(line) == 0 {
+			if total+len(frag) == 0 {
 				return nil, ErrEmptyMessage
 			}
-			return line, nil
+			return bytes.Join(append(full, frag), nil), nil
 		case bufio.ErrBufferFull:
-			// The line continues in the next fragment.
+			// frag is good only until the next read.
+			full = append(full, bytes.Clone(frag))
+			total += len(frag)
 		case io.EOF:
-			if len(line) == 0 {
+			if total+len(frag) == 0 {
 				return nil, io.EOF
 			}
 			return nil, io.ErrUnexpectedEOF
@@ -84,16 +85,18 @@ func WriteLine(w io.Writer, raw []byte) error {
 	case len(raw) > MaxLineRead:
 		return ErrLineTooLong
 	}
-	var buf bytes.Buffer
-	buf.Grow(len(raw) + 1)
+	var frame []byte
 	if bytes.IndexByte(raw, '\n') >= 0 {
+		var buf bytes.Buffer
+		buf.Grow(len(raw) + 1)
 		if err := json.Compact(&buf, raw); err != nil {
 			return fmt.Errorf("proto: compact line: %w", err)
 		}
+		buf.WriteByte('\n')
+		frame = buf.Bytes()
 	} else {
-		buf.Write(raw)
+		frame = bytes.Join([][]byte{raw, {'\n'}}, nil)
 	}
-	buf.WriteByte('\n')
-	_, err := w.Write(buf.Bytes())
+	_, err := w.Write(frame)
 	return err
 }

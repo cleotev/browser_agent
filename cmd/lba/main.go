@@ -18,16 +18,13 @@ func main() { os.Exit(run(os.Args[1:], os.Stderr)) }
 // run returns the exit code for args: 2 on a usage error, 1 for a mode that is
 // not implemented.
 func run(args []string, stderr io.Writer) int {
-	if len(args) == 0 {
-		fmt.Fprint(stderr, usage)
-		return 2
+	if len(args) > 0 {
+		switch args[0] {
+		case "host", "mcp", "register", "unregister":
+			fmt.Fprintf(stderr, "lba %s: not implemented\n", args[0])
+			return 1
+		}
 	}
-	switch args[0] {
-	case "host", "mcp", "register", "unregister":
-		fmt.Fprintf(stderr, "lba %s: not implemented\n", args[0])
-		return 1
-	default:
-		fmt.Fprint(stderr, usage)
-		return 2
-	}
+	fmt.Fprint(stderr, usage)
+	return 2
 }

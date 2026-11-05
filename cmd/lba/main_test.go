@@ -6,25 +6,21 @@ import (
 	"testing"
 )
 
-func TestRunNoArgs(t *testing.T) {
+// wantUsage checks that args exit with 2 and print the usage.
+func wantUsage(t *testing.T, args []string) {
+	t.Helper()
 	var stderr bytes.Buffer
-	if got := run(nil, &stderr); got != 2 {
-		t.Errorf("run(nil) = %d, want 2", got)
+	if got := run(args, &stderr); got != 2 {
+		t.Errorf("run(%q) = %d, want 2", args, got)
 	}
 	if !strings.Contains(stderr.String(), "usage:") {
 		t.Errorf("stderr = %q, want usage", stderr.String())
 	}
 }
 
-func TestRunUnknownMode(t *testing.T) {
-	var stderr bytes.Buffer
-	if got := run([]string{"nope"}, &stderr); got != 2 {
-		t.Errorf("run(nope) = %d, want 2", got)
-	}
-	if !strings.Contains(stderr.String(), "usage:") {
-		t.Errorf("stderr = %q, want usage", stderr.String())
-	}
-}
+func TestRunNoArgs(t *testing.T) { wantUsage(t, nil) }
+
+func TestRunUnknownMode(t *testing.T) { wantUsage(t, []string{"nope"}) }
 
 func TestRunStubs(t *testing.T) {
 	for _, mode := range []string{"host", "mcp", "register", "unregister"} {

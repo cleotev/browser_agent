@@ -8,7 +8,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
+	"strings"
 )
 
 // ProtocolVersion is the current value of v and protocol_version.
@@ -255,7 +257,7 @@ func NewRequest(id, tool string, args any) (Envelope, error) {
 	if id == "" || tool == "" {
 		return Envelope{}, errors.New("proto: request needs an id and a tool")
 	}
-	raw, err := objectOrEmpty("args", args)
+	raw, err := object("args", args, json.RawMessage("{}"))
 	if err != nil {
 		return Envelope{}, err
 	}
@@ -269,7 +271,7 @@ func NewResponseOK(id string, result any) (Envelope, error) {
 	if id == "" {
 		return Envelope{}, errors.New("proto: response needs an id")
 	}
-	raw, err := objectOrEmpty("result", result)
+	raw, err := object("result", result, json.RawMessage("{}"))
 	if err != nil {
 		return Envelope{}, err
 	}
@@ -288,12 +290,9 @@ func NewControl(id, name string, args any) (Envelope, error) {
 	if id == "" || name == "" {
 		return Envelope{}, errors.New("proto: control needs an id and a name")
 	}
-	var raw json.RawMessage
-	if args != nil {
-		var err error
-		if raw, err = object("args", args); err != nil {
-			return Envelope{}, err
-		}
+	raw, err := object("args", args, nil)
+	if err != nil {
+		return Envelope{}, err
 	}
 	return Envelope{V: ProtocolVersion, ID: id, Type: TypeControl, Name: name, Args: raw}, nil
 }
@@ -329,11 +328,11 @@ func PeekRoute(raw []byte) (Route, error) {
 	return r, nil
 }
 
-// SetClient returns raw with client set as its only client key. Fields this
+// SetClient returns raw with client set as its only client key. Case variants
+// such as Client are removed, because a Go reader matches them too. Fields this
 // build does not know stay, and keys come out sorted. Duplicate keys collapse,
-// so the value of the host always wins. Sorting puts a case variant such as
-// Client first, so the client key is the last match for a Go reader. It returns
-// ErrBadEnvelope if raw is null.
+// so the value of the host always wins. It returns ErrBadEnvelope if raw is
+// null.
 func SetClient(raw []byte, client string) ([]byte, error) {
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &fields); err != nil {
@@ -346,6 +345,9 @@ func SetClient(raw []byte, client string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	maps.DeleteFunc(fields, func(k string, _ json.RawMessage) bool {
+		return strings.EqualFold(k, "client")
+	})
 	fields["client"] = value
 	return encodeJSON(fields)
 }
@@ -367,8 +369,11 @@ func encodeJSON(v any) ([]byte, error) {
 }
 
 // object returns the JSON of v and fails unless it is an object. field names v
-// in the error.
-func object(field string, v any) (json.RawMessage, error) {
+// in the error. An untyped nil v returns ifNil.
+func object(field string, v any, ifNil json.RawMessage) (json.RawMessage, error) {
+	if v == nil {
+		return ifNil, nil
+	}
 	raw, err := encodeJSON(v)
 	if err != nil {
 		return nil, fmt.Errorf("proto: %s: %w", field, err)
@@ -377,12 +382,4 @@ func object(field string, v any) (json.RawMessage, error) {
 		return nil, fmt.Errorf("proto: %s is not a JSON object", field)
 	}
 	return raw, nil
-}
-
-// objectOrEmpty is object with nil mapped to {}.
-func objectOrEmpty(field string, v any) (json.RawMessage, error) {
-	if v == nil {
-		return json.RawMessage("{}"), nil
-	}
-	return object(field, v)
 }

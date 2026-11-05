@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -56,26 +57,31 @@ func runInRoot(t *testing.T, name string, args ...string) string {
 }
 
 func TestGoModPins(t *testing.T) {
-	lines := strings.Split(readRepoFile(t, "go.mod"), "\n")
-	for _, want := range []string{"module github.com/cleotev/browser_agent", "go 1.27"} {
-		if !slices.Contains(lines, want) {
-			t.Errorf("go.mod has no line %q", want)
-		}
+	needTool(t, "go")
+	var mod struct {
+		Module  struct{ Path string }
+		Go      string
+		Require []struct{ Path, Version string }
 	}
-	// A require can stand alone or in a block, and can carry "// indirect".
-	pinned := map[string]bool{}
-	for _, line := range lines {
-		fields := strings.Fields(strings.TrimPrefix(strings.TrimSpace(line), "require "))
-		if len(fields) >= 2 {
-			pinned[fields[0]+" "+fields[1]] = true
-		}
+	if err := json.Unmarshal([]byte(runInRoot(t, "go", "mod", "edit", "-json")), &mod); err != nil {
+		t.Fatal(err)
 	}
-	for _, want := range []string{
-		"github.com/modelcontextprotocol/go-sdk v1.8.0",
-		"golang.org/x/sys v0.41.0",
+	if want := "github.com/cleotev/browser_agent"; mod.Module.Path != want {
+		t.Errorf("module = %q, want %q", mod.Module.Path, want)
+	}
+	if want := "1.27"; mod.Go != want {
+		t.Errorf("go = %q, want %q", mod.Go, want)
+	}
+	pinned := map[string]string{}
+	for _, r := range mod.Require {
+		pinned[r.Path] = r.Version
+	}
+	for path, want := range map[string]string{
+		"github.com/modelcontextprotocol/go-sdk": "v1.8.0",
+		"golang.org/x/sys":                       "v0.41.0",
 	} {
-		if !pinned[want] {
-			t.Errorf("go.mod does not pin %s", want)
+		if pinned[path] != want {
+			t.Errorf("go.mod pins %s at %q, want %s", path, pinned[path], want)
 		}
 	}
 }
@@ -248,31 +254,25 @@ fi
 `)
 	// A tsc from PATH is the wrong compiler, so it stays in the log as a bad call.
 	writeStub(t, filepath.Join(b.bin, "tsc"), `tsc from PATH:`, stubFail{}, "")
-	writeStub(t, filepath.Join(b.bin, "local-tsc"), `local tsc in ${PWD##*/}:`, opts.tscFail, "")
+	const localTsc = `local tsc in ${PWD##*/}:`
+	writeStub(t, filepath.Join(b.bin, "local-tsc"), localTsc, opts.tscFail, "")
 
 	if opts.extension {
 		ext := filepath.Join(b.dir, "extension")
-		if err := os.Mkdir(ext, 0o755); err != nil {
-			t.Fatal(err)
-		}
 		writeFile(t, filepath.Join(ext, "package.json"), "{}\n", 0o644)
 		if opts.nodeModules {
-			bin := filepath.Join(ext, "node_modules", ".bin")
-			if err := os.MkdirAll(bin, 0o755); err != nil {
-				t.Fatal(err)
-			}
-			script, err := os.ReadFile(filepath.Join(b.bin, "local-tsc"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			writeFile(t, filepath.Join(bin, "tsc"), string(script), 0o755)
+			writeStub(t, filepath.Join(ext, "node_modules", ".bin", "tsc"), localTsc, opts.tscFail, "")
 		}
 	}
 	return b
 }
 
+// writeFile writes body to path and makes the parent directory.
 func writeFile(t *testing.T, path, body string, mode os.FileMode) {
 	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(path, []byte(body), mode); err != nil {
 		t.Fatal(err)
 	}
@@ -312,30 +312,29 @@ func (b *makeBed) make(t *testing.T, target string) (string, error) {
 	return string(out), err
 }
 
-// calls returns the stub calls so far, in order.
-func (b *makeBed) calls(t *testing.T) []string {
-	t.Helper()
-	body, err := os.ReadFile(b.log)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	return strings.Split(strings.TrimSpace(string(body)), "\n")
-}
-
+// wantCalls checks the stub calls so far, in order.
 func (b *makeBed) wantCalls(t *testing.T, want ...string) {
 	t.Helper()
-	if got := b.calls(t); !slices.Equal(got, want) {
+	var got []string
+	body, err := os.ReadFile(b.log)
+	switch {
+	case err == nil:
+		got = strings.Split(strings.TrimSpace(string(body)), "\n")
+	case !errors.Is(err, os.ErrNotExist):
+		t.Fatal(err)
+	}
+	if !slices.Equal(got, want) {
 		t.Errorf("calls:\n got %q\nwant %q", got, want)
 	}
 }
 
-// wantMakeFailed checks a non-zero exit that came from a recipe ending with
-// code, so a Makefile syntax error cannot pass as the expected failure.
-func wantMakeFailed(t *testing.T, out string, err error, code int) {
+// wantMakeFails runs target in a new bed and returns the make output. The exit
+// must be non-zero and come from a recipe ending with code, so a Makefile syntax
+// error cannot pass as the expected failure. The stubs must have seen calls.
+func wantMakeFails(t *testing.T, opts bedOptions, target string, code int, calls ...string) string {
 	t.Helper()
+	b := newMakeBed(t, opts)
+	out, err := b.make(t, target)
 	var exit *exec.ExitError
 	if !errors.As(err, &exit) {
 		t.Fatalf("make: got %v, want a non-zero exit\n%s", err, out)
@@ -343,6 +342,8 @@ func wantMakeFailed(t *testing.T, out string, err error, code int) {
 	if want := fmt.Sprintf("Error %d", code); !strings.Contains(out, want) {
 		t.Errorf("make output has no %q:\n%s", want, out)
 	}
+	b.wantCalls(t, calls...)
+	return out
 }
 
 func TestMakeSkipsWithoutExtension(t *testing.T) {
@@ -394,48 +395,35 @@ func TestMakeRunsExtensionSteps(t *testing.T) {
 
 func TestMakeTestFailsOnNpmFailure(t *testing.T) {
 	t.Run("npm test fails", func(t *testing.T) {
-		b := newMakeBed(t, bedOptions{extension: true, nodeModules: true, npmFail: stubFail{"test", 3}})
-		out, err := b.make(t, "test")
-		wantMakeFailed(t, out, err, 3)
-		b.wantCalls(t, goTestCall, npmTestCall)
+		opts := bedOptions{extension: true, nodeModules: true, npmFail: stubFail{"test", 3}}
+		wantMakeFails(t, opts, "test", 3, goTestCall, npmTestCall)
 	})
 	t.Run("npm ci fails", func(t *testing.T) {
-		b := newMakeBed(t, bedOptions{extension: true, npmFail: stubFail{"ci", 3}})
-		out, err := b.make(t, "test")
-		wantMakeFailed(t, out, err, 3)
-		b.wantCalls(t, goTestCall, npmCiCall)
+		opts := bedOptions{extension: true, npmFail: stubFail{"ci", 3}}
+		wantMakeFails(t, opts, "test", 3, goTestCall, npmCiCall)
 	})
 }
 
 func TestMakeTestFailsOnGoFailure(t *testing.T) {
 	t.Run("no extension", func(t *testing.T) {
-		b := newMakeBed(t, bedOptions{goFail: stubFail{"test", 1}})
-		out, err := b.make(t, "test")
-		wantMakeFailed(t, out, err, 1)
-		b.wantCalls(t, goTestCall)
+		out := wantMakeFails(t, bedOptions{goFail: stubFail{"test", 1}}, "test", 1, goTestCall)
 		if strings.Contains(out, skipNpm) {
 			t.Errorf("make went on after go failed:\n%s", out)
 		}
 	})
 	t.Run("with extension", func(t *testing.T) {
-		b := newMakeBed(t, bedOptions{extension: true, nodeModules: true, goFail: stubFail{"test", 1}})
-		out, err := b.make(t, "test")
-		wantMakeFailed(t, out, err, 1)
-		b.wantCalls(t, goTestCall)
+		opts := bedOptions{extension: true, nodeModules: true, goFail: stubFail{"test", 1}}
+		wantMakeFails(t, opts, "test", 1, goTestCall)
 	})
 }
 
 func TestMakeBuildFailsOnTscFailure(t *testing.T) {
 	t.Run("tsc fails", func(t *testing.T) {
-		b := newMakeBed(t, bedOptions{extension: true, nodeModules: true, tscFail: stubFail{"-p", 5}})
-		out, err := b.make(t, "build")
-		wantMakeFailed(t, out, err, 5)
-		b.wantCalls(t, goBuildCall, tscCall)
+		opts := bedOptions{extension: true, nodeModules: true, tscFail: stubFail{"-p", 5}}
+		wantMakeFails(t, opts, "build", 5, goBuildCall, tscCall)
 	})
 	t.Run("npm ci fails", func(t *testing.T) {
-		b := newMakeBed(t, bedOptions{extension: true, npmFail: stubFail{"ci", 4}})
-		out, err := b.make(t, "build")
-		wantMakeFailed(t, out, err, 4)
-		b.wantCalls(t, goBuildCall, npmCiCall)
+		opts := bedOptions{extension: true, npmFail: stubFail{"ci", 4}}
+		wantMakeFails(t, opts, "build", 4, goBuildCall, npmCiCall)
 	})
 }

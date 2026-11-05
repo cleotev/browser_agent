@@ -135,11 +135,7 @@ func resolveSchema(t *testing.T, file, def string) *jsonschema.Resolved {
 // that it cannot count as the expected failure of an invalid fixture.
 func validateRaw(t *testing.T, rs *jsonschema.Resolved, raw []byte) error {
 	t.Helper()
-	var v any
-	if err := json.Unmarshal(raw, &v); err != nil {
-		t.Fatalf("not JSON: %v", err)
-	}
-	return rs.Validate(v)
+	return rs.Validate(decodeAny(t, raw))
 }
 
 func readFixture(t *testing.T, rel string) []byte {
@@ -159,9 +155,16 @@ func TestFixtures(t *testing.T) {
 	if len(cases) == 0 {
 		t.Fatal("no fixtures found")
 	}
+	resolved := map[[2]string]*jsonschema.Resolved{}
 	for _, c := range cases {
 		t.Run(c.Rel, func(t *testing.T) {
-			err := validateRaw(t, resolveSchema(t, c.Schema, c.Def), readFixture(t, c.Rel))
+			key := [2]string{c.Schema, c.Def}
+			rs := resolved[key]
+			if rs == nil {
+				rs = resolveSchema(t, c.Schema, c.Def)
+				resolved[key] = rs
+			}
+			err := validateRaw(t, rs, readFixture(t, c.Rel))
 			if c.Valid && err != nil {
 				t.Errorf("want pass: %v", err)
 			}
@@ -174,18 +177,8 @@ func TestFixtures(t *testing.T) {
 }
 
 func TestFixtureBucketsNotEmpty(t *testing.T) {
-	cases, errs := walkFixtures(fixturesDir)
-	if len(errs) > 0 {
-		t.Fatal(errs)
-	}
-	counts := map[string]int{}
-	for _, c := range cases {
-		counts[c.Bucket]++
-	}
-	for _, bucket := range fixtureBuckets {
-		if counts[bucket] == 0 {
-			t.Errorf("bucket %s has no fixtures", bucket)
-		}
+	for _, b := range fixtureBuckets {
+		t.Run(b, func(t *testing.T) { fixturesIn(t, b) })
 	}
 }
 
@@ -404,10 +397,7 @@ func TestEnvelopeFieldsMatchSchema(t *testing.T) {
 }
 
 func TestProtocolVersionMatchesFixture(t *testing.T) {
-	e, err := Decode(readFixture(t, "valid/event_hello_host.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	e := mustDecode(t, readFixture(t, "valid/event_hello_host.json"))
 	if e.V != ProtocolVersion || e.ProtocolVersion != ProtocolVersion {
 		t.Errorf("v = %d, protocol_version = %d, want %d", e.V, e.ProtocolVersion, ProtocolVersion)
 	}

@@ -7,8 +7,8 @@ import (
 	"io"
 )
 
-// Size limits of the native messaging link, in bytes of body. The 4-byte header
-// does not count.
+// Size limits in bytes of body. The 4-byte header of a native frame does not
+// count.
 const (
 	MaxNativeRead  = 64 << 20  // Largest frame from Chrome to the host.
 	MaxNativeWrite = 1 << 20   // Largest frame from the host to Chrome.
@@ -64,11 +64,12 @@ func WriteNative(w io.Writer, body []byte) error {
 }
 
 // CheckWriteSize reports whether body may go out, without writing it. It returns
-// ErrEmptyMessage, ErrWriteTooLarge, or ErrRequestTooLarge. A body over
-// MaxRequest must parse, so that a request cannot pass unread. Smaller bodies are
-// not parsed. The host checks a message after it adds client, so a daemon sets
-// Envelope.Client to its socket name before it checks. Else a request just under
-// MaxRequest passes the daemon, and the host closes that socket.
+// ErrEmptyMessage, ErrWriteTooLarge, ErrRequestTooLarge, ErrBadEnvelope, or a
+// JSON error from PeekRoute. A body over MaxRequest must parse, so that a request
+// cannot pass unread. Smaller bodies are not parsed. The host checks a message
+// after it adds client, so a daemon sets Envelope.Client to its socket name
+// before it checks. Else a request just under MaxRequest passes the daemon, and
+// the host closes that socket.
 func CheckWriteSize(body []byte) error {
 	switch {
 	case len(body) == 0:

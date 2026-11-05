@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -19,10 +20,8 @@ func fixturesIn(t *testing.T, buckets ...string) []fixtureCase {
 	}
 	var cases []fixtureCase
 	for _, c := range all {
-		for _, bucket := range buckets {
-			if c.Bucket == bucket {
-				cases = append(cases, c)
-			}
+		if slices.Contains(buckets, c.Bucket) {
+			cases = append(cases, c)
 		}
 	}
 	if len(cases) == 0 {
@@ -85,6 +84,39 @@ func decodeStrict(t *testing.T, raw []byte) Envelope {
 		t.Fatalf("decode %s: %v", raw, err)
 	}
 	return e
+}
+
+func mustSetClient(t *testing.T, raw []byte, client string) []byte {
+	t.Helper()
+	got, err := SetClient(raw, client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+// rejectCase is one bad input. A nil want means any error, as the encoding/json
+// errors are unwrapped.
+type rejectCase struct {
+	name string
+	raw  string
+	want error
+}
+
+// wantRejects runs call on each case and checks the error.
+func wantRejects(t *testing.T, tests []rejectCase, call func(raw []byte) error) {
+	t.Helper()
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := call([]byte(tt.raw))
+			if err == nil {
+				t.Fatal("got no error")
+			}
+			if tt.want != nil && !errors.Is(err, tt.want) {
+				t.Errorf("err = %v, want %v", err, tt.want)
+			}
+		})
+	}
 }
 
 func TestEnvelopeRoundTripValidFixtures(t *testing.T) {
@@ -169,28 +201,16 @@ func TestRawFixturesRoundTrip(t *testing.T) {
 }
 
 func TestDecodeRejects(t *testing.T) {
-	tests := []struct {
-		name string
-		raw  string
-		want error // Nil means any error, as the encoding/json errors are unwrapped.
-	}{
+	wantRejects(t, []rejectCase{
 		{"null", `null`, ErrBadEnvelope},
 		{"empty object", `{}`, ErrBadEnvelope},
 		{"array", `[]`, nil},
 		{"bad JSON", `{"v":`, nil},
 		{"wrong field type", `{"v":"1","type":"event"}`, nil},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			_, err := Decode([]byte(tt.raw))
-			if err == nil {
-				t.Fatal("got no error")
-			}
-			if tt.want != nil && !errors.Is(err, tt.want) {
-				t.Errorf("err = %v, want %v", err, tt.want)
-			}
-		})
-	}
+	}, func(raw []byte) error {
+		_, err := Decode(raw)
+		return err
+	})
 }
 
 func TestDecodeKeepsUnknownCode(t *testing.T) {
@@ -405,28 +425,16 @@ func TestPeekRoute(t *testing.T) {
 		t.Errorf("untagged message: got %+v, want %+v", got, want)
 	}
 
-	bad := []struct {
-		name string
-		raw  string
-		want error // Nil means any error.
-	}{
+	wantRejects(t, []rejectCase{
 		{"null", `null`, ErrBadEnvelope},
 		{"empty object", `{}`, ErrBadEnvelope},
 		{"array", `[]`, nil},
 		{"bad JSON", `{"type":`, nil},
 		{"wrong field type", `{"type":1}`, nil},
-	}
-	for _, tt := range bad {
-		t.Run(tt.name, func(t *testing.T) {
-			_, err := PeekRoute([]byte(tt.raw))
-			if err == nil {
-				t.Fatal("got no error")
-			}
-			if tt.want != nil && !errors.Is(err, tt.want) {
-				t.Errorf("err = %v, want %v", err, tt.want)
-			}
-		})
-	}
+	}, func(raw []byte) error {
+		_, err := PeekRoute(raw)
+		return err
+	})
 }
 
 func TestSetClientPreservesEveryField(t *testing.T) {
@@ -434,10 +442,7 @@ func TestSetClientPreservesEveryField(t *testing.T) {
 	for _, c := range fixturesIn(t, "valid") {
 		t.Run(c.Rel, func(t *testing.T) {
 			raw := readFixture(t, c.Rel)
-			got, err := SetClient(raw, host)
-			if err != nil {
-				t.Fatal(err)
-			}
+			got := mustSetClient(t, raw, host)
 			want := decodeObject(t, raw)
 			want["client"] = host
 			if !reflect.DeepEqual(decodeAny(t, got), any(want)) {
@@ -448,10 +453,7 @@ func TestSetClientPreservesEveryField(t *testing.T) {
 }
 
 func TestSetClientReplacesDaemonValue(t *testing.T) {
-	got, err := SetClient([]byte(`{"v":1,"client":"daemon","type":"event","name":"group_lost"}`), "host")
-	if err != nil {
-		t.Fatal(err)
-	}
+	got := mustSetClient(t, []byte(`{"v":1,"client":"daemon","type":"event","name":"group_lost"}`), "host")
 	route, err := PeekRoute(got)
 	if err != nil {
 		t.Fatal(err)
@@ -462,10 +464,7 @@ func TestSetClientReplacesDaemonValue(t *testing.T) {
 }
 
 func TestSetClientDuplicateKey(t *testing.T) {
-	got, err := SetClient([]byte(`{"client":"a","client":"b","v":1}`), "host")
-	if err != nil {
-		t.Fatal(err)
-	}
+	got := mustSetClient(t, []byte(`{"client":"a","client":"b","v":1}`), "host")
 	if n := bytes.Count(got, []byte(`"client"`)); n != 1 {
 		t.Errorf("%s has %d client keys, want 1", got, n)
 	}
@@ -476,16 +475,22 @@ func TestSetClientCaseVariantKey(t *testing.T) {
 	for _, key := range []string{"Client", "CLIENT", "cLiEnT"} {
 		t.Run(key, func(t *testing.T) {
 			raw := fmt.Sprintf(`{"v":1,%q:"spoof","type":"event","name":"group_lost"}`, key)
-			got, err := SetClient([]byte(raw), "host")
-			if err != nil {
-				t.Fatal(err)
-			}
+			got := mustSetClient(t, []byte(raw), "host")
 			route, err := PeekRoute(got)
 			if err != nil {
 				t.Fatal(err)
 			}
 			if route.Client != "host" {
 				t.Errorf("client = %q in %s, want host", route.Client, got)
+			}
+			var keys []string
+			for k := range decodeObject(t, got) {
+				if strings.EqualFold(k, "client") {
+					keys = append(keys, k)
+				}
+			}
+			if !slices.Equal(keys, []string{"client"}) {
+				t.Errorf("client keys %q in %s, want only client", keys, got)
 			}
 		})
 	}
@@ -499,10 +504,7 @@ func TestClientFieldMatchesSetClientSize(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tagged, err := SetClient(mustEncode(t, e), pid)
-	if err != nil {
-		t.Fatal(err)
-	}
+	tagged := mustSetClient(t, mustEncode(t, e), pid)
 	e.Client = pid
 	if got, want := len(mustEncode(t, e)), len(tagged); got != want {
 		t.Errorf("encoded size %d, tagged size %d", got, want)
@@ -510,36 +512,21 @@ func TestClientFieldMatchesSetClientSize(t *testing.T) {
 }
 
 func TestSetClientRejectsNonObject(t *testing.T) {
-	tests := []struct {
-		name string
-		raw  string
-		want error // Nil means any error.
-	}{
+	wantRejects(t, []rejectCase{
 		{"null", `null`, ErrBadEnvelope},
 		{"array", `[]`, nil},
 		{"number", `1`, nil},
 		{"bad JSON", `{"v":`, nil},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			_, err := SetClient([]byte(tt.raw), "host")
-			if err == nil {
-				t.Fatal("got no error")
-			}
-			if tt.want != nil && !errors.Is(err, tt.want) {
-				t.Errorf("err = %v, want %v", err, tt.want)
-			}
-		})
-	}
+	}, func(raw []byte) error {
+		_, err := SetClient(raw, "host")
+		return err
+	})
 }
 
 func TestSetClientKeepsValues(t *testing.T) {
 	const text = "<a&b>\u2028"
 	raw := []byte(`{"v":1,"type":"response","result":{"text":"` + text + `","big":12345678901234567890}}`)
-	got, err := SetClient(raw, "host")
-	if err != nil {
-		t.Fatal(err)
-	}
+	got := mustSetClient(t, raw, "host")
 	for _, want := range []string{"<a&b>", "12345678901234567890"} {
 		if !bytes.Contains(got, []byte(want)) {
 			t.Errorf("no %s in %s", want, got)

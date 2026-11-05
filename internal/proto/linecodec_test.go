@@ -34,6 +34,21 @@ func (w *recordingWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+// wantCalls fails the test unless w saw n Write calls.
+func (w *recordingWriter) wantCalls(t *testing.T, n int) {
+	t.Helper()
+	if len(w.calls) != n {
+		t.Fatalf("got %d Write calls, want %d", len(w.calls), n)
+	}
+}
+
+// partialReaders wrap a reader so that it gives short reads.
+var partialReaders = map[string]func(io.Reader) io.Reader{
+	"one byte":      iotest.OneByteReader,
+	"half":          iotest.HalfReader,
+	"data with EOF": iotest.DataErrReader,
+}
+
 // readerFunc turns a function into an io.Reader.
 type readerFunc func([]byte) (int, error)
 
@@ -43,17 +58,13 @@ func (f readerFunc) Read(p []byte) (int, error) { return f(p) }
 // bytes.
 func jsonMessage(t *testing.T, typ string, size int) []byte {
 	t.Helper()
-	const head, tail = `{"v":1,"id":"m1","type":"`, `","pad":"`
-	frame := len(head) + len(typ) + len(tail) + len(`"}`)
+	head := `{"v":1,"id":"m1","type":"` + typ + `","pad":"`
+	const tail = `"}`
+	frame := len(head) + len(tail)
 	if size < frame {
 		t.Fatalf("size %d is under the frame of %d", size, frame)
 	}
-	msg := make([]byte, 0, size)
-	msg = append(msg, head...)
-	msg = append(msg, typ...)
-	msg = append(msg, tail...)
-	msg = append(msg, bytes.Repeat([]byte{'x'}, size-frame)...)
-	return append(msg, `"}`...)
+	return []byte(head + strings.Repeat("x", size-frame) + tail)
 }
 
 func TestLineRoundTrip2MiB(t *testing.T) {
@@ -138,11 +149,15 @@ func TestLineLimitEdges(t *testing.T) {
 	}
 }
 
-// serveLines is a daemon-side loop: it echoes each line and closes conn on the
+// serveLimit is the line limit of serveLines. It is small because
+// TestLineOverLimit proves the real size, and serveLines proves isolation.
+const serveLimit = 64
+
+// serveLines is a host-side loop: it echoes each line and closes conn on the
 // first error, as the host does for one socket.
 func serveLines(conn net.Conn, result chan<- error) {
 	defer conn.Close()
-	lr := NewLineReader(conn)
+	lr := &LineReader{br: bufio.NewReaderSize(conn, lineBufferSize), max: serveLimit}
 	for {
 		line, err := lr.ReadLine()
 		if err == nil {
@@ -156,12 +171,13 @@ func serveLines(conn net.Conn, result chan<- error) {
 }
 
 func TestLineOverLimitClosesOnlyThatConnection(t *testing.T) {
-	deadline := time.Now().Add(time.Minute)
+	deadline := time.Now().Add(10 * time.Second)
 	badClient, badServer := net.Pipe()
 	goodClient, goodServer := net.Pipe()
 	defer badClient.Close()
 	defer goodClient.Close()
-	for _, c := range []net.Conn{badClient, goodClient} {
+	// The server ends need it too: if the limit fails, the echo has no reader.
+	for _, c := range []net.Conn{badClient, badServer, goodClient, goodServer} {
 		if err := c.SetDeadline(deadline); err != nil {
 			t.Fatalf("SetDeadline: %v", err)
 		}
@@ -186,10 +202,9 @@ func TestLineOverLimitClosesOnlyThatConnection(t *testing.T) {
 
 	roundTrip("before")
 
-	// The server stops reading at the limit, so this copy can end with
-	// io.ErrClosedPipe. What matters is what the server does.
-	go io.Copy(badClient, io.LimitReader(repeatReader{'a'}, MaxLineRead+1<<16))
-
+	if err := WriteLine(badClient, bytes.Repeat([]byte{'a'}, serveLimit+1)); err != nil {
+		t.Fatalf("write overlong line: %v", err)
+	}
 	if err := <-badResult; !errors.Is(err, ErrLineTooLong) {
 		t.Fatalf("bad connection ended with %v, want ErrLineTooLong", err)
 	}
@@ -211,12 +226,7 @@ func TestLineOverLimitClosesOnlyThatConnection(t *testing.T) {
 
 func TestLinePartialReads(t *testing.T) {
 	const input = `{"v":1}` + "\n" + `{"v":2,"type":"event"}` + "\n"
-	wrappers := map[string]func(io.Reader) io.Reader{
-		"one byte":      iotest.OneByteReader,
-		"half":          iotest.HalfReader,
-		"data with EOF": iotest.DataErrReader,
-	}
-	for name, wrap := range wrappers {
+	for name, wrap := range partialReaders {
 		t.Run(name, func(t *testing.T) {
 			lr := NewLineReader(wrap(strings.NewReader(input)))
 			for _, want := range strings.Split(strings.TrimSuffix(input, "\n"), "\n") {
@@ -397,16 +407,28 @@ func TestLineReadError(t *testing.T) {
 }
 
 func TestLineReaderOwnsBuffer(t *testing.T) {
-	lr := NewLineReader(strings.NewReader("first\nsecond\n"))
-	first, err := lr.ReadLine()
-	if err != nil {
-		t.Fatalf("first ReadLine: %v", err)
+	// With one byte per read, bufio refills for the second line and writes it
+	// over the first. In one big read the first line would stay intact.
+	const bufferSize = 16
+	tests := map[string]string{
+		"one fragment":   "first",
+		"many fragments": "abcdefghijklmnopqrstuvwxyz0123456789",
 	}
-	if _, err := lr.ReadLine(); err != nil {
-		t.Fatalf("second ReadLine: %v", err)
-	}
-	if string(first) != "first" {
-		t.Fatalf("first line changed to %q", first)
+	for name, want := range tests {
+		t.Run(name, func(t *testing.T) {
+			input := iotest.OneByteReader(strings.NewReader(want + "\nsecond line\n"))
+			lr := &LineReader{br: bufio.NewReaderSize(input, bufferSize), max: MaxLineRead}
+			first, err := lr.ReadLine()
+			if err != nil {
+				t.Fatalf("first ReadLine: %v", err)
+			}
+			if _, err := lr.ReadLine(); err != nil {
+				t.Fatalf("second ReadLine: %v", err)
+			}
+			if string(first) != want {
+				t.Fatalf("first line is %q, want %q", first, want)
+			}
+		})
 	}
 }
 
@@ -416,9 +438,7 @@ func TestWriteLineSingleWrite(t *testing.T) {
 	if err := WriteLine(&w, msg); err != nil {
 		t.Fatalf("WriteLine: %v", err)
 	}
-	if len(w.calls) != 1 {
-		t.Fatalf("got %d Write calls, want 1", len(w.calls))
-	}
+	w.wantCalls(t, 1)
 	if want := `{"v":1}` + "\n"; string(w.calls[0]) != want {
 		t.Fatalf("wrote %q, want %q", w.calls[0], want)
 	}
@@ -436,9 +456,7 @@ func TestWriteLineCompactsEmbeddedNewline(t *testing.T) {
 	if err := WriteLine(&w, raw); err != nil {
 		t.Fatalf("WriteLine: %v", err)
 	}
-	if len(w.calls) != 1 {
-		t.Fatalf("got %d Write calls, want 1", len(w.calls))
-	}
+	w.wantCalls(t, 1)
 	out := w.calls[0]
 	if n := bytes.Count(out, []byte("\n")); n != 1 || !bytes.HasSuffix(out, []byte("\n")) {
 		t.Fatalf("output has %d newlines, want only the last byte: %q", n, out)
@@ -474,9 +492,7 @@ func TestWriteLineRejectsBadCompact(t *testing.T) {
 			if err := WriteLine(&w, []byte(input)); err == nil {
 				t.Fatal("got no error")
 			}
-			if len(w.calls) != 0 {
-				t.Fatalf("got %d Write calls, want 0", len(w.calls))
-			}
+			w.wantCalls(t, 0)
 		})
 	}
 }
@@ -488,9 +504,7 @@ func TestWriteLineRejectsEmpty(t *testing.T) {
 			if err := WriteLine(&w, raw); !errors.Is(err, ErrEmptyMessage) {
 				t.Fatalf("got %v, want ErrEmptyMessage", err)
 			}
-			if len(w.calls) != 0 {
-				t.Fatalf("got %d Write calls, want 0", len(w.calls))
-			}
+			w.wantCalls(t, 0)
 		})
 	}
 }
@@ -500,7 +514,5 @@ func TestWriteLineOverLimit(t *testing.T) {
 	if err := WriteLine(&w, make([]byte, MaxLineRead+1)); !errors.Is(err, ErrLineTooLong) {
 		t.Fatalf("got %v, want ErrLineTooLong", err)
 	}
-	if len(w.calls) != 0 {
-		t.Fatalf("got %d Write calls, want 0", len(w.calls))
-	}
+	w.wantCalls(t, 0)
 }
