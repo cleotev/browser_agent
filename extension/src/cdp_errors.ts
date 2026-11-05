@@ -79,20 +79,25 @@ export function chromeText(thrown: unknown): string {
   return raw;
 }
 
-// `label` is "attach" or the CDP method. The message is fixed, because Chrome's
-// own text cannot be shown to hold no page content (spec 17.1, MCP result).
-export function mapFailure(thrown: unknown, tabId: number, label: string): Failure {
-  const text = chromeText(thrown);
-  for (const [needle, failure] of ROWS) {
-    if (!text.includes(needle)) continue;
-    return typeof failure === "function" ? failure(tabId) : failure;
-  }
+// The message is fixed, because Chrome's own text cannot be shown to hold no page
+// content (spec 17.1, MCP result).
+function refused(label: string): ProtocolError {
   return {
     code: "cdp_error",
     message: `Chrome refused ${label}.`,
     fix: RETRY_FIX,
     source: "builtin",
   };
+}
+
+// `label` is "attach" or the CDP method.
+export function mapFailure(thrown: unknown, tabId: number, label: string): Failure {
+  const text = chromeText(thrown);
+  for (const [needle, failure] of ROWS) {
+    if (!text.includes(needle)) continue;
+    return typeof failure === "function" ? failure(tabId) : failure;
+  }
+  return refused(label);
 }
 
 // Chrome says "Debugger is not attached to the tab with id: 5." when a session
@@ -108,4 +113,28 @@ export function detachedError(tabId: number): ProtocolError {
     fix: "Ask the user whether to go on, then call again.",
     source: "builtin",
   };
+}
+
+// A drag in any window of the profile blocks group changes (from source, not
+// tested live). The text is in the Chrome 156 binary (verified 2026-11-05 by a
+// string search).
+export function tabStripBusy(thrown: unknown): boolean {
+  return chromeText(thrown).includes("Tabs cannot be edited right now");
+}
+
+// cdp_error is the catch-all. user_has_control belongs to tab state `user`, and
+// timeout means that a limit passed.
+export function tabStripError(): ProtocolError {
+  return {
+    code: "cdp_error",
+    message: "Chrome refused the tab group change, because the tab strip cannot change now.",
+    fix: "Ask the user to finish dragging a tab, then call again.",
+    source: "builtin",
+  };
+}
+
+// For chrome.tabs and chrome.tabGroups, whose texts differ from the table's.
+export function tabFailure(thrown: unknown, tabId: number, label: string): ProtocolError {
+  if (chromeText(thrown).includes("No tab with id")) return unknownTabError(tabId);
+  return refused(label);
 }
