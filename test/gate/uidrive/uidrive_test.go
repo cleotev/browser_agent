@@ -3,8 +3,9 @@
 // Package uidrive tests the Swift tool in main.swift by its exit codes.
 //
 // These tests run on a live desktop with the user's real Chrome open. They must
-// never run key, type, click, press or activate, not even to test a usage error,
-// because a bug in the parser could turn that run into a real key or click.
+// never run key, type, click, drag, press or activate, not even to test a usage
+// error, because a bug in the parser could turn that run into a real key or click.
+// A usage test of such a verb goes through usage-check, which has no path to input.
 package uidrive
 
 import (
@@ -14,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -133,6 +135,41 @@ func TestUsageExitsTwo(t *testing.T) {
 		{"shot", "1"},
 		{"shot", "1", "-x.png"},
 		{"shot", "1", "out.png", "0"},
+	} {
+		if got := exitCode(t, bin, args...); got != exitUsage {
+			t.Errorf("%q: exit %d, want %d", args, got, exitUsage)
+		}
+	}
+}
+
+func TestDragUsageExitsTwo(t *testing.T) {
+	t.Parallel()
+	bin := buildUidrive(t)
+	drag := []string{"usage-check", "drag", "1", "10", "10", "20", "20"}
+	if got := exitCode(t, bin, drag...); got != 0 {
+		t.Errorf("%q: exit %d, want 0", drag, got)
+	}
+	withFlags := func(flags ...string) []string { return slices.Concat(drag, flags) }
+	for _, args := range [][]string{
+		{"usage-check", "drag"},
+		{"usage-check", "drag", "1"},
+		{"usage-check", "drag", "1", "10"},
+		{"usage-check", "drag", "1", "10", "10"},
+		{"usage-check", "drag", "1", "10", "10", "20"},
+		{"usage-check", "drag", "1", "x", "10", "20", "20"},
+		{"usage-check", "drag", "1", "10", "10", "20", "x"},
+		{"usage-check", "drag", "1", "-1", "10", "20", "20"},
+		{"usage-check", "drag", "1", "10", "10", "20", "-1"},
+		{"usage-check", "drag", "1", "nan", "10", "20", "20"},
+		withFlags("--hold"),
+		withFlags("--hold", "x"),
+		withFlags("--hold", ""),
+		withFlags("--hold", "1.5"),
+		withFlags("--hold", "-5"),
+		withFlags("--hold", "30001"),
+		withFlags("--hold", "5", "extra"),
+		withFlags("--nosuch"),
+		withFlags("--nosuch", "5"),
 	} {
 		if got := exitCode(t, bin, args...); got != exitUsage {
 			t.Errorf("%q: exit %d, want %d", args, got, exitUsage)

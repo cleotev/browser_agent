@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"slices"
@@ -142,6 +143,20 @@ func TestServeHostPassesOrigin(t *testing.T) {
 	e.CloseLink()
 	if err := waitDone(t, done); err != nil {
 		t.Error(err)
+	}
+}
+
+// The host exits 7 on the environment of this process, and 0 on that of the config.
+func TestServeHostUsesConfigEnv(t *testing.T) {
+	e, err := New(Config{Stderr: io.Discard, Env: []string{hostEnv + "=" + hostOnEOFExit0}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := startHost(t, e, hostOnEOFExit7)
+	waitHostStarted(t, e, 1)
+	e.CloseLink()
+	if err := waitDone(t, done); err != nil {
+		t.Errorf("err = %v, want the host of the config", err)
 	}
 }
 

@@ -22,6 +22,7 @@ The issue numbers are the planned users, from the plan of #5.
 | `test/gate/scratch/cmd/fakechrome` | Fake Chrome for the tests of `scratch`. | The tests of `test/gate/scratch` |
 | `test/gate/uidrive` | The `uidrive` program in Swift. It reads and drives the window of one pid. | `scratch`, #20, #21, #22, #23, gate scripts |
 | `test/gate/stubext` | Stub extension of the `preflight` self-test. | `scratch preflight` |
+| `test/acceptance/m1_lifecycle.sh` | The gate script of G3. Its `--dry-run` lists the steps. `make acceptance-lifecycle` runs it. | #23, gate G3 |
 
 `test/gate/README.md` has the gate harness.
 
@@ -301,7 +302,7 @@ ext, err := fakeext.New(fakeext.Config{Script: script})
 | Name | Use |
 |---|---|
 | `New(Config)` | Loads every fixture. It fails if one is missing or is not a JSON object. |
-| `Config` | `Script` (nil means defaults), `ResultsDir` (empty means the repository fixtures), `Record` (JSON lines), `Stderr` (nil means `os.Stderr`, and it must allow concurrent writes). |
+| `Config` | `Script` (nil means defaults), `ResultsDir` (empty means the repository fixtures), `Record` (JSON lines), `Stderr` (nil means `os.Stderr`, and it must allow concurrent writes), `Env` (the host environment of `ServeHost`, nil means that of this process). |
 | `ParseScript(data)`, `LoadScript(path)` | Read a script. |
 | `Serve(ctx, r, w)` | Runs one link on any pair of pipes. |
 | `ServeHost(ctx, path, args...)` | Starts the host as Chrome does and serves its stdin and stdout. No args means `DefaultOrigin`. |
@@ -478,6 +479,19 @@ runs := fakechrome.WaitRuns(t, filepath.Dir(path), 1, 5*time.Second)
 - `WaitRuns` polls `Runs` until the folder holds at least `n` logs, and fails the test at the limit. It returns all logs it read, so a test that needs exactly `n` checks the length.
 - The cleanup stops each logged process by pid, never by name or pattern. Make the temporary folder before `Write`, so that the cleanup runs before the folder goes.
 - The cleanup stops a process only if its `ps` line has the script path. A tail that `exec`s another program must keep `"$0"` in the argv of that program, or the process stays.
+
+## `test/acceptance/m1_lifecycle.sh`
+
+```sh
+make acceptance-lifecycle                  # Go test, then a live run on a scratch Chrome
+GATE_DRY_RUN=1 make acceptance-lifecycle   # Go test, then the step list, and no Chrome
+```
+
+The target builds the gate tools, then runs `TestLifecycle`, then the script. It always runs both, and it exits non-zero if either failed. So a red row in the Go test does not stop the live script. `TestLifecycle` takes about 90 seconds. The rows run in parallel, because the 15-second and 60-second waits of `lba` are real.
+
+`TestLifecycle/script` checks the script with nothing live. It reads the syntax and the rules of the file, runs the dry run with no tool on `PATH`, runs `--parse` on real probe output, runs `--pick` on fixed rows, and reads the recipe with `make -n`.
+
+`test/gate/README.md` has the output lines of the script and the routes that no live run has proved.
 
 ## Run the tests
 
