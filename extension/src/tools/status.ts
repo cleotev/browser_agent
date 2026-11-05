@@ -3,7 +3,7 @@
 
 import type { ToolHandler } from "../dispatch.js";
 import { ensureBrowserId, getGroups, getTabs } from "../store.js";
-import { liveTabs } from "./tabs.js";
+import { liveTabs } from "../tab_read.js";
 
 export interface BrandVersion {
   brand: string;
@@ -55,7 +55,7 @@ async function windowGroups(client: string): Promise<GroupItem[]> {
   const items = new Map<number, GroupItem>();
   for (const { id, tab } of await liveTabs(tabIds)) {
     const groupId = known[tab.windowId] ?? tab.groupId;
-    if (groupId < 0) continue;
+    if (groupId === chrome.tabGroups.TAB_GROUP_ID_NONE) continue;
     const item = items.get(tab.windowId);
     if (item === undefined) items.set(tab.windowId, { id: groupId, tab_ids: [id] });
     else item.tab_ids.push(id);

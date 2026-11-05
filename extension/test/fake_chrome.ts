@@ -816,3 +816,18 @@ export function responseTo(port: FakePort, id: string) {
 export function hellos(port: FakePort) {
   return port.posted.filter((frame) => frame.type === "event" && frame.name === "hello");
 }
+
+export async function sayHello(env: Env, client_name: string, client = CLIENT) {
+  env.port.deliver(daemonHello({ client, client_name }));
+  await flush();
+}
+
+export async function openBlank(env: Env, id: string, client = CLIENT): Promise<number> {
+  env.port.deliver(request(id, "tab_open", {}, { client }));
+  await flush();
+  return responseTo(env.port, id).result.tab_id;
+}
+
+export function listenerCounts({ chrome }: Env) {
+  return [chrome.tabs.onUpdated.listeners.length, chrome.tabs.onRemoved.listeners.length];
+}

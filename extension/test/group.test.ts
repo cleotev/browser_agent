@@ -18,6 +18,7 @@ import {
   okTool,
   request,
   responseTo,
+  sayHello,
   tick,
   FIRST_WINDOW,
   errorsLogged,
@@ -66,11 +67,6 @@ async function bootGroups(t: TestContext, { hello = true } = {}) {
   });
   if (hello) await sayHello(env, NAME);
   return env;
-}
-
-async function sayHello(env: Env, client_name: string, client = CLIENT) {
-  env.port.deliver(daemonHello({ client, client_name }));
-  await flush();
 }
 
 async function open(env: Env, id: string, client = CLIENT, tool = "tab_open") {

@@ -1,5 +1,5 @@
-// The fake holds the Chromium facts that the group tests stand on, so these tests
-// pin its event orders and its storage events.
+// The fake holds the Chromium facts that the group and tab tests stand on, so these
+// tests pin its event orders, its storage events, and its tab and window calls.
 
 import assert from "node:assert/strict";
 import { test } from "node:test";

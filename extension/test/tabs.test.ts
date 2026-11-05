@@ -3,20 +3,24 @@
 
 import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
+import { tabStripError } from "../dist/cdp_errors.js";
+import { CALL_LIMIT_MS, RETRY_FIX, unknownTabError } from "../dist/dispatch.js";
 import {
   bootWorker,
   CLIENT,
   clientGone,
-  daemonHello,
   type Env,
   errorsLogged,
   FIRST_WINDOW,
   flush,
   holdFirst,
+  listenerCounts,
   NO_GROUP,
+  openBlank,
   request,
   responses,
   responseTo,
+  sayHello,
   tick,
   validateResult,
 } from "./fake_chrome.ts";
@@ -31,27 +35,9 @@ const FINAL_URL = "http://127.0.0.1:8765/landed.html";
 const TITLE = "LBA slow";
 const NEVER_TAB = 5555;
 const STRIP_RETRY_MS = 500;
-const CALL_LIMIT_MS = 30_000;
-const RETRY_FIX = "Call the tool again. If it fails again, tell the user.";
 
 function refused(what: string) {
   return { code: "cdp_error", message: `Chrome refused ${what}.`, fix: RETRY_FIX, source: "builtin" };
-}
-
-const DRAG_ERROR = {
-  code: "cdp_error",
-  message: "Chrome refused the tab change, because the tab strip cannot change now.",
-  fix: "Ask the user to finish dragging a tab, then call again.",
-  source: "builtin",
-};
-
-function unknownTab(tabId: number) {
-  return {
-    code: "unknown_tab",
-    message: `tab ${tabId} is not in this client's agent tab set`,
-    fix: "Call tab_open to get a new tab.",
-    source: "builtin",
-  };
 }
 
 // bootTabs starts a worker with the real tools and a recording `navigate`, the tool
@@ -70,11 +56,6 @@ async function bootTabs(t: TestContext) {
   return { env, chrome: env.chrome, navigated };
 }
 
-async function sayHello(env: Env, client_name: string, client = CLIENT) {
-  env.port.deliver(daemonHello({ client, client_name }));
-  await flush();
-}
-
 function send(env: Env, id: string, tool: string, args: object = {}, client = CLIENT) {
   env.port.deliver(request(id, tool, args, { client }));
 }
@@ -83,10 +64,6 @@ async function call(env: Env, id: string, tool: string, args: object = {}, clien
   send(env, id, tool, args, client);
   await flush();
   return responseTo(env.port, id);
-}
-
-async function openBlank(env: Env, id: string, client = CLIENT): Promise<number> {
-  return (await call(env, id, "tab_open", {}, client)).result.tab_id;
 }
 
 function answered(env: Env, id: string) {
@@ -103,10 +80,6 @@ async function startSlow(env: Env, id: string) {
   await flush();
   assert.equal(answered(env, id), false);
   return newestTab(env);
-}
-
-function listenerCounts({ chrome }: Env) {
-  return [chrome.tabs.onUpdated.listeners.length, chrome.tabs.onRemoved.listeners.length];
 }
 
 function tabSets(env: Env) {
@@ -143,7 +116,7 @@ test("HOP tab_open with only client: tab_id lands in that set and passes the own
   assert.deepEqual(navigated, [tabId]);
 
   const refusal = await call(env, "nav-other", "navigate", { tab_id: tabId });
-  assert.deepEqual(refusal.error, unknownTab(tabId));
+  assert.deepEqual(refusal.error, unknownTabError(tabId));
   assert.deepEqual(navigated, [tabId]);
 });
 
@@ -240,7 +213,7 @@ test("tab_close during the wait gives tab_open unknown_tab", async (t) => {
   const closed = await call(env, "close", "tab_close", { tab_id: tabId });
 
   assert.equal(closed.ok, true);
-  assert.deepEqual(responseTo(env.port, "open").error, unknownTab(tabId));
+  assert.deepEqual(responseTo(env.port, "open").error, unknownTabError(tabId));
 });
 
 test("client_gone during the wait gives unknown_tab and the tab stays open", async (t) => {
@@ -253,7 +226,7 @@ test("client_gone during the wait gives unknown_tab and the tab stays open", asy
   chrome.finishLoad(tabId);
   await flush();
 
-  assert.deepEqual(responseTo(env.port, "open").error, unknownTab(tabId));
+  assert.deepEqual(responseTo(env.port, "open").error, unknownTabError(tabId));
   assert.equal(chrome.tabs.closed.has(tabId), false);
   assert.deepEqual(chrome.tabs.removeCalls, []);
 });
@@ -268,7 +241,7 @@ test("a tab pulled during the wait gives unknown_tab", async (t) => {
   chrome.finishLoad(tabId);
   await flush();
 
-  assert.deepEqual(responseTo(env.port, "open-2").error, unknownTab(tabId));
+  assert.deepEqual(responseTo(env.port, "open-2").error, unknownTabError(tabId));
   assert.deepEqual(tabSets(env)[CLIENT], [kept]);
 });
 
@@ -280,7 +253,7 @@ test("the tab gone at the final read gives unknown_tab", async (t) => {
   chrome.finishLoad(tabId);
   await flush();
 
-  assert.deepEqual(responseTo(env.port, "open").error, unknownTab(tabId));
+  assert.deepEqual(responseTo(env.port, "open").error, unknownTabError(tabId));
 });
 
 // --- Windows
@@ -377,7 +350,7 @@ test("busy strip retries after 500 ms, then gives the drag error", async (t) => 
   assert.equal(answered(env, "open"), false);
   await tick(env, STRIP_RETRY_MS);
 
-  assert.deepEqual(responseTo(env.port, "open").error, DRAG_ERROR);
+  assert.deepEqual(responseTo(env.port, "open").error, tabStripError());
   assert.equal(chrome.tabs.createCalls.length, 2);
 });
 
@@ -423,7 +396,7 @@ test("joinGroup false gives unknown_tab and leaves the tab", async (t) => {
   const { error } = await call(env, "open", "tab_open");
 
   const tabId = newestTab(env);
-  assert.deepEqual(error, unknownTab(tabId));
+  assert.deepEqual(error, unknownTabError(tabId));
   assert.equal(chrome.tabs.closed.has(tabId), false);
   assert.deepEqual(tabSets(env), {});
 });
@@ -480,7 +453,7 @@ test("tab_close on a tab already gone gives unknown_tab and clears the set", asy
 
   const { error } = await call(env, "close", "tab_close", { tab_id: tabId });
 
-  assert.deepEqual(error, unknownTab(tabId));
+  assert.deepEqual(error, unknownTabError(tabId));
   assert.deepEqual(tabSets(env), {});
 });
 
@@ -510,7 +483,7 @@ test("a queued navigate after a real tab_close gets unknown_tab", async (t) => {
   await flush();
 
   assert.equal(responseTo(env.port, "close").ok, true);
-  assert.deepEqual(responseTo(env.port, "nav").error, unknownTab(tabId));
+  assert.deepEqual(responseTo(env.port, "nav").error, unknownTabError(tabId));
   assert.deepEqual(navigated, []);
 });
 
@@ -538,7 +511,7 @@ test("a busy strip on both removes gives the drag error and keeps the tab", asyn
   await flush();
   await tick(env, STRIP_RETRY_MS);
 
-  assert.deepEqual(responseTo(env.port, "close").error, DRAG_ERROR);
+  assert.deepEqual(responseTo(env.port, "close").error, tabStripError());
   assert.deepEqual(tabSets(env)[CLIENT], [tabId]);
 });
 

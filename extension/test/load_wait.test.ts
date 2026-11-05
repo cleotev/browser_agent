@@ -1,15 +1,11 @@
 import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
+import { CALL_LIMIT_MS } from "../dist/dispatch.js";
 import { waitForLoad } from "../dist/load_wait.js";
-import { bootWorker, type Env, flush, tick } from "./fake_chrome.ts";
+import { bootWorker, flush, listenerCounts, tick } from "./fake_chrome.ts";
 
 const TAB = 12;
 const OTHER_TAB = 13;
-const CALL_LIMIT_MS = 30_000;
-
-function listenerCounts({ chrome }: Env) {
-  return [chrome.tabs.onUpdated.listeners.length, chrome.tabs.onRemoved.listeners.length];
-}
 
 // The tab is loading, so a wait in read mode stays open.
 async function boot(t: TestContext) {

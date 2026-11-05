@@ -15,6 +15,7 @@ import { getTabs, markGone, upsertClient } from "./store.js";
 
 export const CALL_LIMIT_MS = 30_000;
 export const RETRY_FIX = "Call the tool again. If it fails again, tell the user.";
+export const TIMEOUT_FIX = "Call the tool again. If it times out again, tell the user.";
 
 export type Send = (frame: Envelope) => boolean;
 
@@ -140,7 +141,7 @@ function timeoutError(kind: "tool" | "control", name: string): ProtocolError {
   return {
     code: "timeout",
     message: `${kind} ${name} did not finish in ${CALL_LIMIT_MS / 1_000} seconds`,
-    fix: "Call the tool again. If it times out again, tell the user.",
+    fix: TIMEOUT_FIX,
     source: "builtin",
   };
 }

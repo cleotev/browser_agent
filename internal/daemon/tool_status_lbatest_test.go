@@ -25,9 +25,7 @@ func wantHeader(t *testing.T, block map[string]any) map[string]any {
 	t.Helper()
 	wantSuccess(t, block)
 	got := block["browser"].(map[string]any)
-	if got["name"] != "Google Chrome" || got["os"] != "macOS" || got["chrome_version"] != "156.0.8078.80" {
-		t.Errorf("browser = %v", got)
-	}
+	wantFixtureBrowser(t, got)
 	if got["host"] != hostName() {
 		t.Errorf("host = %v, want %s", got["host"], hostName())
 	}

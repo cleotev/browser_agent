@@ -10,6 +10,7 @@ import {
   hellos,
   innerStatus,
   NO_GROUP,
+  openBlank,
   request,
   responseTo,
   stubNavigator,
@@ -155,12 +156,6 @@ async function bootGroup(t: TestContext) {
   return env;
 }
 
-async function open(env: Env, id: string, client = CLIENT): Promise<number> {
-  env.port.deliver(request(id, "tab_open", {}, { client }));
-  await flush();
-  return responseTo(env.port, id).result.tab_id;
-}
-
 async function groupOf(env: Env, id: string, client = CLIENT) {
   env.port.deliver(innerStatus(id, { client }));
   await flush();
@@ -172,11 +167,11 @@ async function groupOf(env: Env, id: string, client = CLIENT) {
 
 test("group has one item for each window", async (t) => {
   const env = await bootGroup(t);
-  const first = await open(env, "open-1");
-  const second = await open(env, "open-2");
+  const first = await openBlank(env, "open-1");
+  const second = await openBlank(env, "open-2");
   // A window with this client's group wins the pick, so the first must not be listed.
   env.chrome.windows.list.shift();
-  const third = await open(env, "open-3");
+  const third = await openBlank(env, "open-3");
   const { state } = env.chrome.tabs;
 
   assert.deepEqual(await groupOf(env, "status"), [
@@ -187,15 +182,15 @@ test("group has one item for each window", async (t) => {
 
 test("group lists no tab of another client", async (t) => {
   const env = await bootGroup(t);
-  await open(env, "open-other", OTHER_CLIENT);
+  await openBlank(env, "open-other", OTHER_CLIENT);
 
   assert.deepEqual(await groupOf(env, "status"), []);
 });
 
 test("a closed tab is skipped", async (t) => {
   const env = await bootGroup(t);
-  const first = await open(env, "open-1");
-  const second = await open(env, "open-2");
+  const first = await openBlank(env, "open-1");
+  const second = await openBlank(env, "open-2");
   env.chrome.tabs.closed.add(first);
 
   const [item] = await groupOf(env, "status");
@@ -205,7 +200,7 @@ test("a closed tab is skipped", async (t) => {
 test("a -1 tab stays under a known window id and is skipped with none", async (t) => {
   const env = await bootGroup(t);
   const { state } = env.chrome.tabs;
-  const tab = await open(env, "open");
+  const tab = await openBlank(env, "open");
   const groupId = state.get(tab)!.groupId;
   state.set(tab, { ...state.get(tab)!, groupId: NO_GROUP });
   const stray = 70;
@@ -227,8 +222,8 @@ test("a tab in a window with no stored group gives its own group id", async (t) 
 test("two groups in one window give one item", async (t) => {
   const env = await bootGroup(t);
   const { state } = env.chrome.tabs;
-  const first = await open(env, "open-1");
-  const second = await open(env, "open-2");
+  const first = await openBlank(env, "open-1");
+  const second = await openBlank(env, "open-2");
   const groupId = state.get(first)!.groupId;
   state.set(second, { ...state.get(second)!, groupId: OTHER_GROUP });
 
@@ -237,7 +232,7 @@ test("two groups in one window give one item", async (t) => {
 
 test("a failed session read gives group [] and still answers", async (t) => {
   const env = await bootGroup(t);
-  await open(env, "open");
+  await openBlank(env, "open");
   env.chrome.storage.session.failGets = 1;
 
   assert.deepEqual(await groupOf(env, "status"), []);
@@ -245,7 +240,7 @@ test("a failed session read gives group [] and still answers", async (t) => {
 
 test("inner and outer match with tabs open", async (t) => {
   const env = await bootGroup(t);
-  await open(env, "open");
+  await openBlank(env, "open");
   env.port.deliver(innerStatus("inner"));
   env.port.deliver(request("outer", "browser_status"));
   await flush();

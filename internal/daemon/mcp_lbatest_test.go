@@ -421,8 +421,9 @@ func TestUC16NavigateErrorsCarryFix(t *testing.T) {
 }
 
 // TestOverrideReplacesForward sets h.tools[...].handler directly, which has the
-// effect of the toolOverrides seam of #16 and #19. It writes the second handler
-// after the first call has ended, so no call runs during a write.
+// effect of the toolOverrides seam. browser_status has its own override, so only
+// tab_list replaces forward here. It writes the second handler after the first
+// call has ended, so no call runs during a write.
 func TestOverrideReplacesForward(t *testing.T) {
 	h, cs := startMCPDaemon(t, daemonOpts{})
 	f := h.connect(t, "b1")

@@ -141,9 +141,7 @@ func TestStatusOutcomeNoBrowser(t *testing.T) {
 func TestStatusOutcomeOverlaysHeader(t *testing.T) {
 	block := statusBlock(t, statusInner, &Browser{}, nil)
 	got := block["browser"].(map[string]any)
-	if got["name"] != "Google Chrome" || got["os"] != "macOS" || got["chrome_version"] != "156.0.8078.80" {
-		t.Errorf("browser = %v", got)
-	}
+	wantFixtureBrowser(t, got)
 }
 
 func TestStatusOutcomeKeepsTableWhenOuterEmpty(t *testing.T) {
@@ -151,10 +149,16 @@ func TestStatusOutcomeKeepsTableWhenOuterEmpty(t *testing.T) {
 	b.ExtensionVersion = "0.2.0"
 	block := statusBlock(t, `{"group":[]}`, b, nil)
 	got := block["browser"].(map[string]any)
-	if got["name"] != "Google Chrome" || got["os"] != "macOS" || got["chrome_version"] != "156.0.8078.80" {
-		t.Errorf("browser = %v", got)
-	}
+	wantFixtureBrowser(t, got)
 	if v := block["result"].(map[string]any)["extension_version"]; v != "0.2.0" {
 		t.Errorf("extension_version = %v", v)
+	}
+}
+
+// wantFixtureBrowser fails unless got has the identity of the status fixture.
+func wantFixtureBrowser(t *testing.T, got map[string]any) {
+	t.Helper()
+	if got["name"] != "Google Chrome" || got["os"] != "macOS" || got["chrome_version"] != "156.0.8078.80" {
+		t.Errorf("browser = %v", got)
 	}
 }

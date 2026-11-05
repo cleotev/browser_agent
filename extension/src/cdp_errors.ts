@@ -81,7 +81,7 @@ export function chromeText(thrown: unknown): string {
 
 // The message is fixed, because Chrome's own text cannot be shown to hold no page
 // content (spec 17.1, MCP result).
-export function refused(label: string): ProtocolError {
+function refused(label: string): ProtocolError {
   return {
     code: "cdp_error",
     message: `Chrome refused ${label}.`,
@@ -115,7 +115,7 @@ export function detachedError(tabId: number): ProtocolError {
   };
 }
 
-// A drag in any window of the profile blocks group changes (from source, not
+// A drag in any window of the profile blocks tab strip changes (from source, not
 // tested live). The text is in the Chrome 156 binary (verified 2026-11-05 by a
 // string search).
 export function tabStripBusy(thrown: unknown): boolean {
@@ -137,8 +137,12 @@ export function tabGone(thrown: unknown): boolean {
   return chromeText(thrown).includes("No tab with id");
 }
 
+// For a call with no tab id yet, as tabs.create.
+export function stripFailure(thrown: unknown, label: string): ProtocolError {
+  return tabStripBusy(thrown) ? tabStripError() : refused(label);
+}
+
 // For chrome.tabs and chrome.tabGroups, whose texts differ from the table's.
 export function tabFailure(thrown: unknown, tabId: number, label: string): ProtocolError {
-  if (tabStripBusy(thrown)) return tabStripError();
-  return tabGone(thrown) ? unknownTabError(tabId) : refused(label);
+  return tabGone(thrown) ? unknownTabError(tabId) : stripFailure(thrown, label);
 }
