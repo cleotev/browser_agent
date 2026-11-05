@@ -57,7 +57,7 @@ func child(mode string) (string, error) {
 			calls++
 			return "", errors.New("first call failed")
 		}
-		viaFallback, err := readPath(os.Getpid(), failing, procArgsPath)
+		viaFallback, err := readPath(os.Getpid(), failing, procArgsPath, io.Discard)
 		if err != nil {
 			return "", err
 		}
@@ -167,7 +167,7 @@ func okReader(int) (string, error) { return "/bin/parent", nil }
 
 // testIdentity returns an Identity with no real read.
 func testIdentity(flagName string) *Identity {
-	return newIdentity(flagName, 1, okReader, okReader, io.Discard)
+	return newIdentity(flagName, 42, okReader, okReader, io.Discard)
 }
 
 // clientRequest returns a call that names its client in _meta.
@@ -297,7 +297,7 @@ func TestReadPathOrder(t *testing.T) {
 					return path, nil
 				}
 			}
-			got, err := readPath(pid, read(&firstCalls, "/from/first", c.first), read(&secondCalls, "/from/second", c.second))
+			got, err := readPath(pid, read(&firstCalls, "/from/first", c.first), read(&secondCalls, "/from/second", c.second), io.Discard)
 			if got != c.want {
 				t.Errorf("path %q, want %q", got, c.want)
 			}
@@ -314,6 +314,29 @@ func TestReadPathOrder(t *testing.T) {
 				t.Errorf("error %v, want both errors", err)
 			}
 		})
+	}
+}
+
+func TestFallbackResultWarns(t *testing.T) {
+	failing := func(int) (string, error) { return "", errors.New("first call failed") }
+	var stderr bytes.Buffer
+	id := newIdentity("", 42, failing, okReader, &stderr)
+	if got := id.Path(); got != "/bin/parent" {
+		t.Errorf("Path %q, want /bin/parent", got)
+	}
+	if text := stderr.String(); !strings.Contains(text, "first call failed") || strings.Count(text, "\n") != 1 {
+		t.Errorf("stderr %q, want one line with the error", text)
+	}
+}
+
+func TestOrphanHasNoPath(t *testing.T) {
+	var stderr bytes.Buffer
+	id := newIdentity("", launchdPID, okReader, okReader, &stderr)
+	if got := id.Path(); got != "" {
+		t.Errorf("Path %q, want empty", got)
+	}
+	if text := stderr.String(); !strings.Contains(text, "the parent process is gone") {
+		t.Errorf("stderr %q", text)
 	}
 }
 

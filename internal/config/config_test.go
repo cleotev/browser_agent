@@ -142,16 +142,6 @@ func TestUnsetFlagKeepsKey(t *testing.T) {
 	wantWarnings(t, stderr)
 }
 
-func TestLaunchFalse(t *testing.T) {
-	s, _, err := load(t, "launch = false\n")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if s.Launch {
-		t.Fatal("Launch = true, want false")
-	}
-}
-
 func TestClientNameFlag(t *testing.T) {
 	t.Run("value", func(t *testing.T) {
 		s, stderr, err := load(t, "", "--client-name", "demo")
@@ -260,6 +250,12 @@ func TestGrammarRejects(t *testing.T) {
 	}
 }
 
+func TestBareCRAtEndWarns(t *testing.T) {
+	s, stderr, err := load(t, "launch = false\r")
+	wantSettings(t, s, err, defaults)
+	wantWarnings(t, stderr, badLine)
+}
+
 func TestBareStringWarns(t *testing.T) {
 	s, stderr, err := load(t, "profile = Work\n")
 	wantSettings(t, s, err, defaults)
@@ -348,7 +344,7 @@ func TestSecretsFileKeepsTilde(t *testing.T) {
 }
 
 func TestQuietBounds(t *testing.T) {
-	const capText = "is over the cap, using 10000"
+	const capText = "quiet_ms is over the cap, using 10000"
 	tests := []struct {
 		value  string
 		want   int
@@ -362,11 +358,11 @@ func TestQuietBounds(t *testing.T) {
 		{"20000", 10000, true},
 		{"9223372036854775807", 10000, true},
 	}
-	check := func(t *testing.T, s Settings, stderr string, err error, want int, capped bool, value string) {
+	check := func(t *testing.T, s Settings, stderr string, err error, want int, capped bool) {
 		t.Helper()
 		wantSettings(t, s, err, Settings{Launch: true, QuietMS: want})
 		if capped {
-			wantWarnings(t, stderr, fmt.Sprintf("quiet_ms %s %s", value, capText))
+			wantWarnings(t, stderr, capText)
 		} else {
 			wantWarnings(t, stderr)
 		}
@@ -374,11 +370,11 @@ func TestQuietBounds(t *testing.T) {
 	for _, tt := range tests {
 		t.Run("file "+tt.value, func(t *testing.T) {
 			s, stderr, err := load(t, "quiet_ms = "+tt.value+"\n")
-			check(t, s, stderr, err, tt.want, tt.capped, tt.value)
+			check(t, s, stderr, err, tt.want, tt.capped)
 		})
 		t.Run("flag "+tt.value, func(t *testing.T) {
 			s, stderr, err := load(t, "", "--quiet-ms", tt.value)
-			check(t, s, stderr, err, tt.want, tt.capped, tt.value)
+			check(t, s, stderr, err, tt.want, tt.capped)
 		})
 	}
 }
@@ -436,7 +432,7 @@ func TestCapAfterMerge(t *testing.T) {
 	t.Run("high flag over a low key", func(t *testing.T) {
 		s, stderr, err := load(t, "quiet_ms = 500\n", "--quiet-ms", "20000")
 		wantSettings(t, s, err, Settings{Launch: true, QuietMS: 10000})
-		wantWarnings(t, stderr, "quiet_ms 20000 is over the cap, using 10000")
+		wantWarnings(t, stderr, "quiet_ms is over the cap, using 10000")
 	})
 }
 

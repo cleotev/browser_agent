@@ -26,13 +26,16 @@ const (
 )
 
 // A line of the file. Every line these two accept is valid TOML with the same
-// value. The negated class in both is all but the control characters, and it
-// keeps the tab.
+// value. controls is all the control characters but the tab, for a negated class.
+const (
+	controls = `\x00-\x08\x0a-\x1f\x7f`
+	comment  = `(?:#[^` + controls + `]*)?$`
+)
+
 var (
-	skipRE = regexp.MustCompile(`^[ \t]*(?:#[^\x00-\x08\x0a-\x1f\x7f]*)?$`)
+	skipRE = regexp.MustCompile(`^[ \t]*` + comment)
 	lineRE = regexp.MustCompile(`^[ \t]*([A-Za-z0-9_-]+)[ \t]*=[ \t]*` +
-		`(true|false|-?(?:0|[1-9][0-9]*)|"[^"\\\x00-\x08\x0a-\x1f\x7f]*")` +
-		`[ \t]*(?:#[^\x00-\x08\x0a-\x1f\x7f]*)?$`)
+		`(true|false|-?(?:0|[1-9][0-9]*)|"[^"\\` + controls + `]*")[ \t]*` + comment)
 )
 
 // errBadLine is the warning for a line of the wrong shape.
@@ -90,7 +93,7 @@ func Load(args []string, stderr io.Writer) (Settings, error) {
 	})
 
 	if capped := CapQuietMS(s.QuietMS); capped != s.QuietMS {
-		fmt.Fprintf(stderr, "lba: quiet_ms %d is over the cap, using %d\n", s.QuietMS, capped)
+		fmt.Fprintf(stderr, "lba: quiet_ms is over the cap, using %d\n", capped)
 		s.QuietMS = capped
 	}
 	return s, nil
@@ -125,11 +128,13 @@ func readFile(s *Settings, stderr io.Writer) {
 		return
 	}
 
+	// A CR counts only before an LF, so a bare CR at the end of the file is a bad
+	// line, as it is in TOML.
 	seen := map[string]bool{}
 	n := 0
-	for line := range strings.SplitSeq(string(data), "\n") {
+	for line := range strings.SplitSeq(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n") {
 		n++
-		if err := applyLine(s, seen, strings.TrimSuffix(line, "\r")); err != nil {
+		if err := applyLine(s, seen, line); err != nil {
 			fmt.Fprintf(stderr, "lba: config %s:%d: %v\n", path, n, err)
 		}
 	}

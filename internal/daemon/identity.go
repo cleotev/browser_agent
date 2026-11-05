@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"strings"
 	"sync"
 	"unsafe"
 
@@ -17,6 +16,9 @@ import (
 
 // unknownName is the client name with no flag and no name from the client.
 const unknownName = "unknown"
+
+// launchdPID is the parent of a process whose parent is gone.
+const launchdPID = 1
 
 // The proc_info arguments. Call 2 is the pid-info call, which no public header
 // defines. Flavor 11 is PROC_PIDPATHINFO and the size is
@@ -37,7 +39,8 @@ type Identity struct {
 }
 
 // NewIdentity reads the parent path once. flagName is Settings.ClientName, and
-// "" means unset. If both reads fail, it warns on stderr and Path is "".
+// "" means unset. If the parent is gone or both reads fail, it warns on stderr
+// and Path is "". If only the first read fails, it warns and uses the second.
 func NewIdentity(flagName string, stderr io.Writer) *Identity {
 	return newIdentity(flagName, os.Getppid(), procInfoPath, procArgsPath, stderr)
 }
@@ -48,10 +51,14 @@ func newIdentity(flagName string, ppid int, primary, fallback func(int) (string,
 	if !id.pinned {
 		id.name = unknownName
 	}
-	path, err := readPath(ppid, primary, fallback)
+	// launchd reads as a trusted system program, and it is not the client.
+	if ppid == launchdPID {
+		fmt.Fprintln(stderr, "lba: client path not read: the parent process is gone")
+		return id
+	}
+	path, err := readPath(ppid, primary, fallback, stderr)
 	if err != nil {
-		// errors.Join puts a line break between the two errors.
-		fmt.Fprintf(stderr, "lba: client path not read: %s\n", strings.ReplaceAll(err.Error(), "\n", "; "))
+		fmt.Fprintf(stderr, "lba: client path not read: %v\n", err)
 		return id
 	}
 	id.path = path
@@ -65,7 +72,7 @@ func (id *Identity) Name() string {
 	return id.name
 }
 
-// Path returns the parent path, or "" if both reads failed.
+// Path returns the parent path, or "" if NewIdentity did not get one.
 func (id *Identity) Path() string { return id.path }
 
 // Observe takes req.ClientInfo() on each request. It reports whether Name
@@ -84,18 +91,20 @@ func (id *Identity) Observe(info *mcp.Implementation) (changed bool) {
 	return true
 }
 
-// readPath calls primary, and on error calls fallback. If both fail, the error
-// holds both errors.
-func readPath(pid int, primary, fallback func(int) (string, error)) (string, error) {
+// readPath calls primary, and on error calls fallback. A fallback result gets a
+// warning, because it is the exec string and not the kernel path, and proc_info
+// has no stability promise. If both fail, the error holds both errors.
+func readPath(pid int, primary, fallback func(int) (string, error), stderr io.Writer) (string, error) {
 	path, err := primary(pid)
 	if err == nil {
 		return path, nil
 	}
 	path, err2 := fallback(pid)
 	if err2 == nil {
+		fmt.Fprintf(stderr, "lba: client path is the exec string: %v\n", err)
 		return path, nil
 	}
-	return "", errors.Join(err, err2)
+	return "", fmt.Errorf("%w; %w", err, err2)
 }
 
 // procInfoPath returns the kernel path of the executable of pid, with symlinks
