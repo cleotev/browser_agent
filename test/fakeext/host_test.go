@@ -14,8 +14,8 @@ import (
 	"github.com/cleotev/browser_agent/internal/proto"
 )
 
-// hostEnv selects the host behaviour of a re-exec of the test binary. lba host is
-// a stub today, so the test binary plays the host.
+// hostEnv selects the host behaviour of a re-exec of the test binary. The test
+// binary plays the host, so a test can script the host side of the link.
 const hostEnv = "FAKEEXT_TEST_HOST"
 
 // hostStartedTool is the tool name of the first request of a test host.

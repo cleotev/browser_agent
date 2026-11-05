@@ -96,8 +96,8 @@ func PairingLockPath() (string, error) { return child(StateDir, "pairing.lock") 
 func LocalStatePath() (string, error) { return child(chromeDataDir, "Local State") }
 
 // RegistrationDir returns the folder of the native messaging registration file.
-// It returns the error of Home. Do not call EnsureDir on it: Chrome's real folder
-// is not 0700.
+// It returns the error of Home. Do not call EnsureDir on it: Chrome owns this
+// folder, not LBA.
 func RegistrationDir() (string, error) { return child(chromeDataDir, "NativeMessagingHosts") }
 
 // SocketPath returns the socket of the daemon with this pid. One pid always gives
