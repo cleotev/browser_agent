@@ -1,6 +1,7 @@
 // The one owner of chrome.debugger. Tools send through a per-call session, so
-// that each response lists what that call sent. Cancel is a revocation by the
-// user, so a call that saw it never attaches again by itself.
+// that each response lists what that call sent. Any detach ends the session for
+// good as far as a running call knows, so a call that saw one never attaches again
+// by itself: Cancel is a revocation by the user, and an own detach gave the tab up.
 
 import { ToolError, runHook, unknownTabError } from "./dispatch.js";
 import type { ToolCall } from "./dispatch.js";
@@ -33,6 +34,10 @@ let timer: ReturnType<typeof setTimeout> | null = null;
 // above that value was detached during the call.
 let detaches = 0;
 const cutAt = new Map<number, number>();
+
+function cut(tabId: number): void {
+  cutAt.set(tabId, ++detaches);
+}
 
 const tabGoneHooks: TabGoneHook[] = [];
 
@@ -76,7 +81,8 @@ async function toolError(thrown: unknown, tabId: number, label: string): Promise
 
 // A client gone at either check gets no session (spec 17.1, Tabs and groups,
 // item 7). `held` is false when a Cancel, a teardown, or detachTab took the link
-// while the attach was running, and the session then ends here.
+// while the attach was running, and the session then ends here. A read that fails
+// counts as gone, because a session with no link would stay until the worker stops.
 async function open(client: string, tabId: number, held: () => boolean): Promise<void> {
   if (await isGone(client)) throw new ToolError(unknownTabError(tabId));
   try {
@@ -84,10 +90,14 @@ async function open(client: string, tabId: number, held: () => boolean): Promise
   } catch (thrown) {
     throw await toolError(thrown, tabId, "attach");
   }
-  const gone = await isGone(client);
+  const gone = await isGone(client).catch((thrown: unknown) => {
+    console.error(thrown);
+    return true;
+  });
   if (!gone && held()) return;
   if (held()) links.delete(tabId); // Before the detach, in case it fires onDetach.
-  await quietDetach(tabId);
+  // A newer link means a newer session, and Chrome has one session for each tab.
+  if (!links.has(tabId)) await quietDetach(tabId);
   throw new ToolError(gone ? unknownTabError(tabId) : await lostError(tabId));
 }
 
@@ -158,6 +168,7 @@ export async function withCall<T>(
 // not say, the listener then ignores it.
 export async function detachTab(tabId: number): Promise<void> {
   links.delete(tabId);
+  cut(tabId);
   await quietDetach(tabId);
 }
 
@@ -195,7 +206,7 @@ export function handleDetach(
 ): void {
   const { tabId } = source;
   if (tabId === undefined || !links.delete(tabId)) return;
-  cutAt.set(tabId, ++detaches);
+  cut(tabId);
   pending.set(tabId, reason);
   timer ??= setTimeout(() => {
     flush().catch(console.error);
@@ -208,6 +219,7 @@ export function handleDetach(
 // detach is then expected to say "not attached" (from general knowledge, unverified).
 export async function detachAll(reason: TeardownReason): Promise<void> {
   const tabs = new Set(links.keys());
+  tabs.forEach(cut);
   links.clear();
   pending.clear();
   if (timer !== null) clearTimeout(timer);

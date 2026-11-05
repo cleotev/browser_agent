@@ -60,7 +60,10 @@ const ROWS: ReadonlyArray<readonly [string, Failure | typeof unknownTabError]> =
   ["Detached while handling command.", "lost"],
   ["Cannot attach to this target.", RESTRICTED_PAGE],
   ["Cannot access a chrome:// URL", RESTRICTED_PAGE],
+  ["Cannot access a chrome-extension:// URL", RESTRICTED_PAGE],
+  ["Cannot access contents of", RESTRICTED_PAGE],
   ["The extensions gallery cannot be scripted.", RESTRICTED_PAGE],
+  ["The New Tab Page cannot be scripted.", RESTRICTED_PAGE],
 ];
 
 // A failure rejects with a plain string or with the protocol error as JSON. The

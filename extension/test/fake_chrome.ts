@@ -177,7 +177,7 @@ function fakeDebugger() {
     sendCommand: [],
     getTargets: [],
   };
-  const inFlight: { tabId: number; resolve: () => void; reject: (e: Error) => void }[] = [];
+  const inFlight: { tabId: number; reject: (e: Error) => void }[] = [];
 
   const enter = async (op: DebuggerOp) => {
     await flush(1);
@@ -225,7 +225,7 @@ function fakeDebugger() {
       debug.log.push({ op: "sendCommand", tabId, method, params });
       if (FORBIDDEN_METHODS.includes(method)) debug.forbidden.push(method);
       if (debug.holdCommands) {
-        await new Promise<void>((resolve, reject) => inFlight.push({ tabId, resolve, reject }));
+        await new Promise<void>((_, reject) => inFlight.push({ tabId, reject }));
       }
       await enter("sendCommand");
       if (!debug.attached.has(tabId)) throw new Error(notAttachedText(tabId));
@@ -237,11 +237,6 @@ function fakeDebugger() {
       await enter("getTargets");
       const own = [...debug.attached].map((tabId) => ({ attached: true, tabId }));
       return [...own, ...debug.extraTargets];
-    },
-
-    releaseCommands() {
-      debug.holdCommands = false;
-      for (const { resolve } of inFlight.splice(0)) resolve();
     },
 
     rejectInFlight(tabId: number, text = DETACHED_TEXT) {
@@ -329,10 +324,6 @@ export function fakeChrome(options: FakeChromeOptions = {}) {
         await flush(1);
         if (chrome.tabs.closed.has(tabId)) throw new Error(`No tab with id: ${tabId}.`);
         return { id: tabId };
-      },
-      async remove(tabId: number) {
-        await flush(1);
-        chrome.tabs.closed.add(tabId);
       },
     },
     sidePanel: {

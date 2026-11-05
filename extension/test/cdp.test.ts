@@ -983,6 +983,90 @@ test("detachTab during an attach in flight leaves no session", async (t) => {
   assert.equal(env.chrome.debugger.attached.has(TAB), false);
 });
 
+test("a stale attach that lands leaves the session of a newer attach", async (t) => {
+  const env = await bootCdp(t);
+  const { debugger: debug } = env.chrome;
+  const gate = Promise.withResolvers<void>();
+  const realAttach = debug.attach;
+  // Chrome runs calls in order, so detachTab ended this session before the newer attach.
+  debug.attach = async () => {
+    debug.attach = realAttach;
+    await gate.promise;
+  };
+  const stale = env.mods.cdp.attach(CLIENT, TAB);
+  await flush();
+
+  await env.mods.cdp.detachTab(TAB);
+  await env.mods.cdp.attach(CLIENT, TAB);
+  gate.resolve();
+
+  await assert.rejects(stale);
+  assert.ok(debug.attached.has(TAB));
+});
+
+test("a failed read after the attach leaves no session", async (t) => {
+  const env = await bootCdp(t);
+  const { debugger: debug } = env.chrome;
+  const realAttach = debug.attach;
+  debug.attach = async (target: { tabId: number }, version: string) => {
+    await realAttach(target, version);
+    env.chrome.storage.session.failGets = 1;
+  };
+
+  await assert.rejects(env.mods.cdp.attach(CLIENT, TAB), (thrown: any) => {
+    assert.deepEqual(thrown.error, unknownTab(TAB));
+    return true;
+  });
+  assert.equal(debug.attached.has(TAB), false);
+});
+
+test("a call that saw detachTab does not attach again", async (t) => {
+  const go = Promise.withResolvers<void>();
+  const env = await bootCdp(t, {
+    twice: async (session) => {
+      await session.send(TAB, METHOD);
+      await go.promise;
+      return session.send(TAB, METHOD);
+    },
+  });
+  env.port.deliver(request("twice", "twice", { tab_id: TAB }));
+  await flush();
+
+  await env.mods.cdp.detachTab(TAB);
+  go.resolve();
+  await flush();
+
+  assert.deepEqual(responseTo(env.port, "twice").error, detached(TAB));
+  assert.equal(logged(env, "attach").length, 1);
+  assert.equal(env.chrome.debugger.attached.has(TAB), false);
+});
+
+test("a call that outlives port loss does not attach after the next hello", async (t) => {
+  const go = Promise.withResolvers<void>();
+  const env = await bootCdp(t, {
+    twice: async (session) => {
+      await session.send(TAB, METHOD);
+      await go.promise;
+      return session.send(TAB, METHOD);
+    },
+  });
+  env.port.deliver(daemonHello());
+  await flush();
+  env.port.deliver(request("twice", "twice", { tab_id: TAB }));
+  await flush();
+
+  env.port.close("Native host has exited.");
+  await flush();
+  await tick(env, RETRY_DELAY_MS);
+  env.port.deliver(daemonHello());
+  await flush();
+  go.resolve();
+  await flush();
+
+  assert.equal(logged(env, "attach").length, 1);
+  assert.equal(env.chrome.debugger.attached.has(TAB), false);
+});
+
 for (const fires of [false, true]) {
   test(`own detach gives no event when ownDetachFires is ${fires}`, async (t) => {
     const env = await bootCdp(t);

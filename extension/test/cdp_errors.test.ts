@@ -58,6 +58,16 @@ const ROWS: [string, unknown][] = [
   ["Cannot attach to this target.", RESTRICTED_PAGE],
   ["Cannot access a chrome:// URL", RESTRICTED_PAGE],
   ["The extensions gallery cannot be scripted.", RESTRICTED_PAGE],
+  ["The New Tab Page cannot be scripted.", RESTRICTED_PAGE],
+  ["Cannot access a chrome-extension:// URL of different extension", RESTRICTED_PAGE],
+  [
+    "Cannot access contents of the page. Extension manifest must request permission to access the respective host.",
+    RESTRICTED_PAGE,
+  ],
+  [
+    'Cannot access contents of url "devtools://devtools/x". Extension manifest must request permission to access this host.',
+    RESTRICTED_PAGE,
+  ],
   ["Inspected target navigated or closed", refused("attach")],
   ["This page cannot be scripted due to an ExtensionsSettings policy.", POLICY_PAGE],
   [
@@ -163,7 +173,7 @@ test("no message or fix names a file, a path, or a list", () => {
       (failure) => typeof failure !== "string",
     ),
   ];
-  assert.equal(errors.length, 11);
+  assert.equal(errors.length, 15);
   for (const { message, fix } of errors) {
     for (const text of [message, fix]) {
       assert.doesNotMatch(text, /\.\w{2,4}\b/, "a file name");
