@@ -515,11 +515,3 @@ func TestForwardNoBrowser(t *testing.T) {
 		t.Errorf("block = %v", block)
 	}
 }
-
-func TestInvokeLaunchPlaceholder(t *testing.T) {
-	d := bareDaemon(t, Config{Settings: settingsWithLaunch()})
-	block := callTool(t, fullChain(d), t.Context(), "browser_launch", "")
-	if block["code"] != "launch_failed" || strings.Contains(block["fix"].(string), "browser_launch") {
-		t.Errorf("block = %v", block)
-	}
-}

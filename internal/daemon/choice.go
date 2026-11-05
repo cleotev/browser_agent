@@ -49,18 +49,27 @@ func (d *Daemon) view() view {
 	return v
 }
 
-// pick returns the link for a call, or its refusal. It waits while a link is
-// pending or the start window is open, for at most d.t.pendingWait from this call.
-// The limit is fixed here, so a pending link that closes cannot extend it. The
-// start window holds a call even with a browser connected, because a second
-// browser can still appear and no pick may be silent. A mismatch on any link ends
-// the wait, because decide refuses the call. A ctx or d.ctx that ends gives the
-// refusal of a cancelled call.
+// pick returns the link for a call, or its refusal.
 func (d *Daemon) pick(ctx context.Context) (*link, *proto.Error) {
+	v, refusal := d.settle(ctx)
+	if refusal != nil {
+		return nil, refusal
+	}
+	return decide(v, d.byDirectory, d.byBrowserID, d.refusals())
+}
+
+// settle returns the table for a call to read. It waits while a link is pending or
+// the start window is open, for at most d.t.pendingWait from this call. The limit
+// is fixed here, so a pending link that closes cannot extend it. The start window
+// holds a call even with a browser connected, because a second browser can still
+// appear and no pick may be silent. A mismatch on any link ends the wait, because
+// the caller refuses the call. A ctx or d.ctx that ends gives the refusal of a
+// cancelled call.
+func (d *Daemon) settle(ctx context.Context) (view, *proto.Error) {
 	end := time.Now().Add(d.t.pendingWait)
 	for {
 		if ctx.Err() != nil || d.ctx.Err() != nil {
-			return nil, new(callCancelled())
+			return view{}, new(callCancelled())
 		}
 		v := d.view()
 		wait := time.Until(end)
@@ -68,7 +77,7 @@ func (d *Daemon) pick(ctx context.Context) (*link, *proto.Error) {
 			wait = min(wait, d.t.startWait-time.Since(d.started))
 		}
 		if v.mismatch != nil || wait <= 0 {
-			return decide(v, d.byDirectory, d.byBrowserID, d.refusals())
+			return v, nil
 		}
 		select {
 		case <-v.changed:
@@ -173,6 +182,12 @@ func (r refusals) noBrowser(dir string) proto.Error {
 // unpaired ones. Two unpaired browsers have no name to choose by, so the first
 // step is to close one.
 func (r refusals) ambiguous(paired []pairing.Record, unpaired int) proto.Error {
+	return r.ambiguousAs("more than one browser connected", paired, unpaired)
+}
+
+// ambiguousAs is ambiguous with lead in place of the start of the message, for a
+// call that has too many records and not too many browsers.
+func (r refusals) ambiguousAs(lead string, paired []pairing.Record, unpaired int) proto.Error {
 	var names []string
 	for _, p := range paired {
 		names = append(names, fmt.Sprintf("%q in profile %q", p.Label, p.ProfileDirectory))
@@ -180,7 +195,7 @@ func (r refusals) ambiguous(paired []pairing.Record, unpaired int) proto.Error {
 	if unpaired > 0 {
 		names = append(names, fmt.Sprintf("%d unpaired", unpaired))
 	}
-	message := "more than one browser connected: " + strings.Join(names, ", ")
+	message := lead + ": " + strings.Join(names, ", ")
 
 	var fix string
 	switch {

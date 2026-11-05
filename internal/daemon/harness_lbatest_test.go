@@ -44,7 +44,12 @@ func TestMain(m *testing.M) {
 	if os.Getenv(roleEnv) != "" {
 		os.Exit(daemonRole())
 	}
-	os.Exit(m.Run())
+	code := m.Run()
+	if n := guardHits.Load(); n > 0 && code == 0 {
+		fmt.Fprintf(os.Stderr, "the Chrome guard refused %d starts\n", n)
+		code = 1
+	}
+	os.Exit(code)
 }
 
 // daemonRole is Run with the real signals and timings, and a serve that acts as
@@ -118,6 +123,7 @@ func testRoot(t *testing.T) string {
 	}
 	t.Cleanup(func() { os.RemoveAll(root) })
 	t.Setenv("LBA_TEST_ROOT", root)
+	t.Setenv("LBA_TEST_CHROME_HOME", "") // A scratch home makes ChromePath real.
 	return root
 }
 
@@ -203,6 +209,9 @@ func testTimings() timings {
 		ping:        time.Hour,
 		request:     5 * time.Second,
 		serveWait:   500 * time.Millisecond,
+
+		launchWait:    50 * time.Millisecond,
+		progressEvery: time.Hour,
 	}
 }
 

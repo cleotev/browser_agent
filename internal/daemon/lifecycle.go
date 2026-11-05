@@ -38,6 +38,9 @@ type timings struct {
 	ping        time.Duration
 	request     time.Duration // Over the 30-second limit of the extension.
 	serveWait   time.Duration // The cap on each wait during exit.
+
+	launchWait    time.Duration // browser_launch waits this long for a new browser.
+	progressEvery time.Duration // The gap between progress notes on an open prompt.
 }
 
 // defaultTimings returns the values of spec 17.1.
@@ -48,6 +51,9 @@ func defaultTimings() timings {
 		ping:        20 * time.Second,
 		request:     35 * time.Second,
 		serveWait:   500 * time.Millisecond,
+
+		launchWait:    15 * time.Second,
+		progressEvery: 5 * time.Second,
 	}
 }
 
@@ -77,13 +83,17 @@ type Daemon struct {
 
 	pairingWarn sync.Once // One warning for each run, for a pairing file that fails.
 
-	mu      sync.Mutex
-	links   []*link              // Open links, oldest first.
-	seq     uint64               // The seq of the newest link.
-	binds   map[string]*BindWait // By browser_id.
-	choice  string               // A profile directory. "" means no choice.
-	changed chan struct{}        // Closed and replaced at each table change.
-	closing bool                 // No new link or goroutine after this is set.
+	launchGate chan struct{} // Capacity 1: one launch at a time, see prepareLaunch.
+
+	mu       sync.Mutex
+	links    []*link              // Open links, oldest first.
+	seq      uint64               // The seq of the newest link.
+	binds    map[string]*BindWait // By browser_id.
+	runs     map[string]*bindRun  // The open binds of browser_launch, by browser_id.
+	declined map[string]string    // browser_id to directory, until the client restarts.
+	choice   string               // A profile directory. "" means no choice.
+	changed  chan struct{}        // Closed and replaced at each table change.
+	closing  bool                 // No new link or goroutine after this is set.
 }
 
 // Run starts the daemon, calls serve, and returns when serve returns or a signal
@@ -145,19 +155,22 @@ func run(ctx context.Context, cfg Config, t timings, serve func(context.Context,
 func newDaemon(ctx context.Context, cfg Config, t timings) *Daemon {
 	dctx, cancel := context.WithCancel(ctx)
 	return &Daemon{
-		cfg:      cfg,
-		t:        t,
-		client:   strconv.Itoa(os.Getpid()),
-		started:  time.Now(),
-		tools:    buildTools(cfg.Settings.Launch),
-		ctx:      dctx,
-		cancel:   cancel,
-		logs:     make(chan string, logBacklog),
-		logsStop: make(chan struct{}),
-		logsDone: make(chan struct{}),
-		binds:    make(map[string]*BindWait),
-		choice:   cfg.Settings.Profile,
-		changed:  make(chan struct{}),
+		cfg:        cfg,
+		t:          t,
+		client:     strconv.Itoa(os.Getpid()),
+		started:    time.Now(),
+		tools:      buildTools(cfg.Settings.Launch),
+		ctx:        dctx,
+		cancel:     cancel,
+		logs:       make(chan string, logBacklog),
+		logsStop:   make(chan struct{}),
+		logsDone:   make(chan struct{}),
+		launchGate: make(chan struct{}, 1),
+		binds:      make(map[string]*BindWait),
+		runs:       make(map[string]*bindRun),
+		declined:   make(map[string]string),
+		choice:     cfg.Settings.Profile,
+		changed:    make(chan struct{}),
 	}
 }
 
@@ -215,8 +228,9 @@ func (d *Daemon) cleanup() {
 	}
 }
 
-// spawn runs f on a goroutine that exit waits for. It reports false and runs
-// nothing once exit has started, because a wg.Go must not race wg.Wait.
+// spawn runs f on a goroutine that exit waits for. Once exit has started it runs
+// nothing, because a wg.Go must not race wg.Wait. So a caller must not wait for f
+// with no select on d.ctx.
 func (d *Daemon) spawn(f func()) {
 	d.mu.Lock()
 	defer d.mu.Unlock()

@@ -449,15 +449,6 @@ func TestOverrideReplacesForward(t *testing.T) {
 	h.wantNoLines(t, f)
 }
 
-func TestLaunchPlaceholder(t *testing.T) {
-	_, cs := startMCPDaemon(t, daemonOpts{settings: settingsWithLaunch()})
-	block := mcpCall(t, cs, "browser_launch", "")
-	wantRefusal(t, block, proto.CodeLaunchFailed, proto.SourceBuiltin)
-	if strings.Contains(block["fix"].(string), "browser_launch") {
-		t.Errorf("fix = %v", block["fix"])
-	}
-}
-
 // TestConcurrentCalls runs good calls, bad calls, and events at the same time. Each
 // event must reach the client once. The last good call follows the last event on
 // the socket, so all events are in the queue when the host is done.

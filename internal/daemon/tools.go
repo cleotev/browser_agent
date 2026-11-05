@@ -74,7 +74,7 @@ type toolHandler func(d *Daemon, ctx context.Context, args checkedArgs, req *mcp
 // toolOverrides holds the tools that do not use forward. An issue that adds a
 // handler adds its entry from an init function in its own file. Package variables
 // are set before any init, so that issue does not edit this file.
-var toolOverrides = map[string]toolHandler{"browser_launch": launchPlaceholder}
+var toolOverrides = map[string]toolHandler{}
 
 const (
 	urlForm     = "an http or https URL, or about:blank"
@@ -235,10 +235,4 @@ func failed(e proto.Error) toolOutcome { return toolOutcome{Reply: refused("", e
 // forward is the default handler: it sends the call to the browser.
 func (d *Daemon) forward(ctx context.Context, args checkedArgs, req *mcp.CallToolRequest) toolOutcome {
 	return toolOutcome{Reply: d.Call(ctx, req.Params.Name, args.Raw)}
-}
-
-// launchPlaceholder stands in for browser_launch. #19 replaces it.
-func launchPlaceholder(*Daemon, context.Context, checkedArgs, *mcp.CallToolRequest) toolOutcome {
-	return failed(proto.MustError(proto.CodeLaunchFailed, "this build cannot start Chrome",
-		"Ask the user to start Chrome.", proto.SourceBuiltin))
 }
