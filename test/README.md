@@ -17,6 +17,10 @@ The issue numbers are the planned users, from the plan of #5.
 | `test/fakechrome` | Library. Writes a shell script that stands in for the Chrome binary, and reads what each run logged. | #19, #22 |
 | `test/internal/repo` | `Root` finds the repository root. `Build` builds a program. | `test/server`, `test/fakeext`, the tests of `test/probe`, `test/gate`, and `test/acceptance` |
 | `test/acceptance` | Chain tests, tag `lbatest`, and `m1_chrome.sh`, the gate script of G1. Its `--dry-run` prints the prerequisites and each step, and starts nothing. A real run needs `M1_BIN`, the tool folder. `make acceptance-chrome` builds the tools and runs it. | #21, #22, #23 |
+| `test/acceptance/testdata/m1stub.sh` | The one stub of the tests of `m1_chrome.sh` and `run.sh`. The tests copy it as `scratch`, `uidrive`, `lba`, `probe`, `server`, and `ps`, and for `run.sh` also as `pgrep`, `sqlite3`, and `investigate`. It picks its part by that name. | The tests of `test/acceptance` |
+| `test/investigate/run.sh` | The gate script of G2, the section `inv` of the frame in `m1_chrome.sh`. Its `--dry-run` prints the prerequisites and each step, checks the README, and starts nothing. `make investigate` builds the tools and runs it. | #20 |
+| `test/investigate/README.md` | The run guide, the 23 items, the record form, and the snippets of G2. `run.sh` reads it. | #20 |
+| `test/investigate` | The `investigate` program. `toolsize` measures the tool list of a tagged `lba`, and `enable` reads an audit log. Neither needs Chrome. `make toolsize` builds what it needs and runs the first one. | `test/investigate/run.sh` |
 | `test/gate/scratch` | Library, tag `lbatest`. It starts, records, and stops a scratch Chrome. | `test/gate/scratch/cmd/scratch` |
 | `test/gate/scratch/cmd/scratch` | The `scratch` program of the gate runs. | #20, #21, #22, #23, gate scripts |
 | `test/gate/scratch/cmd/fakechrome` | Fake Chrome for the tests of `scratch`. | The tests of `test/gate/scratch` |
@@ -24,13 +28,13 @@ The issue numbers are the planned users, from the plan of #5.
 | `test/gate/stubext` | Stub extension of the `preflight` self-test. | `scratch preflight` |
 | `test/acceptance/m1_lifecycle.sh` | The gate script of G3. Its `--dry-run` lists the steps. `make acceptance-lifecycle` runs it. | #23, gate G3 |
 
-`test/gate/README.md` has the gate harness.
+`test/gate/README.md` has the gate harness. `test/investigate/README.md` has the investigation kit.
 
 ## Build rules
 
 **A child is a built binary, never `go run`.** SIGKILL would hit the `go run` wrapper and not the child.
 
-**Never build into the tree.** Use a temp dir or `repo.Build`. The exceptions are `make gate-tools` and `make acceptance-chrome`, which write their tools only to the gitignored `test/gate/bin`. This builds all four programs for the examples below:
+**Never build into the tree.** Use a temp dir or `repo.Build`. The exceptions are `make gate-tools`, `make acceptance-chrome`, `make toolsize`, and `make investigate`, which write their tools only to the gitignored `test/gate/bin`. This builds all four programs for the examples below:
 
 ```sh
 BIN=$(mktemp -d)
@@ -110,6 +114,8 @@ All pages declare UTF-8.
 | `slow.html` | `LBA slow` | `LBA-SLOW-MARKER`. The server delays this page. |
 | `long.html` | `LBA long` | See below. |
 | `hidden.html` | `LBA hidden` | See below. |
+| `viewport.html` | `LBA viewport` | `LBA-VIEWPORT-MARKER`. See below. |
+| `fields.html` | `LBA fields` | See below. |
 
 **`hidden.html`.** A `page_text` result must keep each `LBA-KEEP-*` marker and drop each `LBA-DROP-*` marker (spec 17.1, tool detail 7). No marker is in an attribute other than `value`, and no marker is in a label. A number field and a date field sanitize a word, so their two markers are valid values. They must also stay out of `page_text`. The date can show in another form, so the G1 check looks for the year `2187`.
 
@@ -135,6 +141,24 @@ All pages declare UTF-8.
 - Between them are 130 paragraphs of about 1,000 code points. They start `LBA-LONG-P0001` and count up to `LBA-LONG-P0130`, so a cursor walk can see lost text.
 - The text has at least 120,000 code points after the tags are stripped. Code points are the smallest count, so bytes and UTF-16 units also exceed the cap.
 - The text has characters of 1, 2, 3, and 4 UTF-8 bytes. A 4-byte character is within 20 code points of 100,000.
+
+**`viewport.html`.** This page reports its own size, because a run with no eval verb cannot ask for it. At `load` and at each `resize`, it sends one `fetch` to `/204`, so the values reach the server log. `<run>` is the `run` query of the page, and it is empty with no query. The route is the plain `/204`, which matches on the path.
+
+```
+/204?page=viewport&run=<run>&ev=load|resize&inner=<innerHeight>&outer=<outerHeight>&vis=<visibilityState>
+```
+
+**`fields.html`.** The fields that `hidden.html` does not have, for the items `ax-values`, `ax-search-combobox`, and `ax-editable` of `test/investigate/README.md`. Each `LBA-DROP-*` marker must stay out of `page_text` (spec 17.1, tool detail 7), and `LBA-KEEP-FIELDS` must stay in. G2 reports a leak as a finding. The one `<datalist>` option holds plain `one`, which is not a marker.
+
+| Element | Marker | In `page_text`? |
+|---|---|---|
+| `<p>` | `LBA-KEEP-FIELDS` | Yes |
+| `<input type="search">`, in `value` | `LBA-DROP-SEARCH` | No |
+| `<input role="combobox">`, in `value` | `LBA-DROP-COMBO-ROLE` | No |
+| `<input list="fields-list">` with a `<datalist>`, in `value` | `LBA-DROP-COMBO-LIST` | No |
+| `<select>`, in the `<option>` | `LBA-DROP-SELECT` | No |
+| `<div contenteditable="true">` | `LBA-DROP-CE-PLAIN` | No |
+| `<div contenteditable="true" role="textbox">` | `LBA-DROP-CE-ROLE` | No |
 
 **Real Chrome behaviour of the pages belongs to gates G1, G2, and G3** (`docs/M1_PROJECT_PLAN.md`). That covers the AX text of `hidden.html`, real `Sec-Fetch-*` values, and `webdriver: false`. The tests here read the files through the server and prove none of this.
 
@@ -492,6 +516,32 @@ The target builds the gate tools, then runs `TestLifecycle`, then the script. It
 `TestLifecycle/script` checks the script with nothing live. It reads the syntax and the rules of the file, runs the dry run with no tool on `PATH`, runs `--parse` on real probe output, runs `--pick` on fixed rows, and reads the recipe with `make -n`.
 
 `test/gate/README.md` has the output lines of the script and the routes that no live run has proved.
+
+## `test/investigate`
+
+The M1 investigation kit of gate G2. `test/investigate/README.md` has the run guide. A real run starts scratch Chromes, so `make investigate` is the only way to it. It runs `gate-preflight`, builds the tools, and then runs `run.sh`. With `GATE_DRY_RUN=1`, the preflight is dry, and `run.sh` gets `--dry-run`.
+
+```sh
+make toolsize                                             # no Chrome, no swiftc
+"$BIN/investigate" toolsize --lba <path> --probe <path>
+"$BIN/investigate" enable <audit.jsonl>
+```
+
+`toolsize` reads the tool list of `lba` through `probe`, with its own temporary root. It refuses an `lba` with no tag before it runs it, because that build ignores the root and uses the real socket and audit folders. The token count is bytes/4 rounded up. `over_budget` is true at 3,000 tokens and above, because rule R5 keeps the list under 3,000. `enable` prints one line for each M1 tool.
+
+| Exit code | Meaning |
+|---|---|
+| 0 | The step ran. A list over budget is a report, so it exits 0 too. |
+| 1 | A failure. stderr has one line. |
+| 2 | Bad usage. |
+
+| Variable of `run.sh` | Default | Meaning |
+|---|---|---|
+| `INV_HOST_WAIT` | `20` | The seconds to wait for a host process, the end of a host, or a server line. |
+| `INV_QUIT_WAIT` | `15` | The seconds that Chrome has to end after the menu press. |
+| `INV_SQLITE` | `/usr/bin/sqlite3` | The `sqlite3` program. |
+
+The tests run a copy of `run.sh` in which both waits default to 0 and `sqlite3` comes from `M1_BIN`, so the stub answers.
 
 ## Run the tests
 

@@ -23,6 +23,8 @@ make gate-preflight   # the same, then scratch preflight
 
 Both write only to `test/gate/bin`, which git ignores. `GATE_BIN=<dir>` on the make line moves that folder. `make gate-tools` needs `swiftc`.
 
+Gate step G2 is the M1 investigation kit, and `make investigate` runs it after the preflight. `test/investigate/README.md` has the run guide.
+
 ## Usage
 
 Run `preflight` once. Then a script goes like this:
@@ -36,11 +38,11 @@ pid=$("$BIN/scratch" start --owner $$)
 "$BIN/scratch" stop --pass
 ```
 
-`eval "$(scratch prepare)"` sets `LBA_TEST_CHROME_HOME`, `LBA_TEST_ROOT`, and `LBA_GATE_OUT`. The verbs `setup`, `start`, `stop`, `debug`, `pid`, and `adopt` refuse to run unless the first two are set.
+`eval "$(scratch prepare)"` sets `LBA_TEST_CHROME_HOME`, `LBA_TEST_ROOT`, and `LBA_GATE_OUT`. The verbs `setup`, `start`, `stop`, `debug`, `second`, `pid`, and `adopt` refuse to run unless the first two are set.
 
-**A script passes `--owner $$` to `start` and `adopt`.** The default owner is the parent process. In `pid=$(scratch start)` the parent is a subshell that ends at once, so the watcher would stop Chrome within a second. `setup` and `debug` stay in the foreground and own themselves, so they need no `--owner`.
+**A script passes `--owner $$` to `start` and `adopt`.** The default owner is the parent process. In `pid=$(scratch start)` the parent is a subshell that ends at once, so the watcher would stop Chrome within a second. `setup` and `debug` stay in the foreground and own themselves, so they need no `--owner`. `second` has no such flag, because it waits for its process and makes no record.
 
-Only one Chrome holds a scratch folder. `start`, `setup`, and `debug` refuse a live lock, so run `stop` between them. They also refuse a home or root with no marker, before any Chrome runs, so `prepare` must make both folders.
+Only one Chrome holds a scratch folder. `start`, `setup`, and `debug` refuse a live lock, so run `stop` between them. They also refuse a home or root with no marker, before any Chrome runs, so `prepare` must make both folders. `second` is the reverse: it needs a live lock.
 
 ## `scratch`
 
@@ -58,12 +60,13 @@ Only one Chrome holds a scratch folder. `start`, `setup`, and `debug` refuse a l
 | `start` | `--profile`, `--owner` | Starts Chrome with `--profile-directory=<profile>` as its only flag. The default profile is `Default`, and a profile must be one folder name. It prints the pid once the lock names it. |
 | `stop` | `--pass` | Stops all recorded pids. See [Teardown](#teardown). |
 | `debug` | `--ext-id`, `--timeout`, `--profile`, `--owner`, then `<snippet.js>...` | Starts a flagged Chrome, and evaluates each file in the extension worker. It prints one JSON line for each file, `{"file":...,"value":...,"exception":...}`, and ends Chrome. It exits 1 if a snippet threw. The ID comes from `gate/ext.json` by default. `--timeout` is the limit of one step, 30 s by default. |
+| `second` | `--profile`, `--timeout` | Runs one more Chrome process beside the Chrome that holds the scratch lock, with `--profile-directory=<profile>` as its only flag. It prints one JSON line, `{"exit_code":N,"signal":"","output":"...","ms":N,"stayed":false,"lock_kept":true}`. Any exit of that process is a result, so the verb exits 0. It exits 1 on a refusal or a failed spawn, with an empty stdout. `exit_code` is -1 if a signal ended the process, and `signal` has the name. `--timeout` is the limit of the process, 20 s by default. At the limit the process gets SIGTERM and, after the stop wait, SIGKILL, both by its pid, and `stayed` is `true`. So read `stayed`, not the code. `lock_kept` says that the first Chrome still holds the lock. See [Guards](#guards). |
 | `pid` | none | Prints the pid that holds the scratch lock. It exits 1 if no live process does. A process that started after the lock was written does not hold it, because it only reuses the pid of a dead Chrome. |
 | `adopt` | `--owner` | Records the pid that holds the lock, by the rule of `pid`, and starts a watcher. Use it for a Chrome that `browser_launch` started. It prints the pid and exits 1 with no live lock. A recorded pid stays as it is. |
 | `preflight` | none | See [Preflight](#preflight). |
 | `watch` | `--home`, `--owner` | Internal. `start`, `setup`, `debug`, and `adopt` run it. |
 
-`setup`, `start`, `stop`, `debug`, `adopt`, `watch`, and `preflight` also take `--lock-wait` (15 s) and `--stop-wait` (15 s). These are for tests. A debug run has no way to last across two calls, because its pipe dies with the process, so pass all snippets to one `debug`.
+`setup`, `start`, `stop`, `debug`, `second`, `adopt`, `watch`, and `preflight` also take `--lock-wait` (15 s) and `--stop-wait` (15 s). These are for tests. A debug run has no way to last across two calls, because its pipe dies with the process, so pass all snippets to one `debug`.
 
 **`prepare` refuses** a relative path, the real home, a root too long for the daemon sockets, and an `--out` inside the home, the root, or a repository. It refuses a folder that is not empty and has no marker. It also refuses a live lock that no record names, and the message has the pid. It keeps an absolute `LBA_GATE_OUT` that is already set.
 
@@ -74,7 +77,7 @@ Only one Chrome holds a scratch folder. `start`, `setup`, and `debug` refuse a l
 | `LBA_GATE_OUT` | The output folder of a run. It must be outside the repository. |
 | `LBA_GATE_CHROME` | The Chrome to run. The default is the path of the real Chrome. The tests set it to a path with no file. |
 | `LBA_GATE_UIDRIVE` | The `uidrive` to run. The default is the file beside `scratch`. |
-| `GATE_DRY_RUN` | The value `1` makes a dry `preflight`. |
+| `GATE_DRY_RUN` | The value `1` makes a dry `preflight`. `make investigate` then also passes `--dry-run` to `run.sh`, so a dry preflight never leads to a real run. |
 
 ## File layout
 
@@ -105,6 +108,7 @@ These come from spec 17.1, "Gate runs", item 4.
 - Stop Chrome only by pid. Never signal or quit a program by its name. `test/gate/static_test.go` fails on such a line under `test/`, under `cmd/`, or in the `Makefile`.
 - A signal needs three things: a record of the pid, the same process start time as in the record, and a scratch lock that names the pid. So a reused pid gets no signal. The SIGKILL step checks only the start time, because Chrome removes its lock during a SIGTERM exit.
 - If the scratch `SingletonLock` does not appear, `start` stops that pid and exits 1. The usual cause is that `CFFIXED_USER_HOME` stopped working and Chrome handed off.
+- `second` spawns only beside a Chrome that shows the scratch environment works in this run. The lock holder must have a record with the same process start time, and that record must have the kind `start` or `adopt`. It refuses a holder of kind `debug` or `setup`, because `--user-data-dir` put that lock there, so it shows nothing about `CFFIXED_USER_HOME`. Without this check, the process could hand off to the real Chrome. So `Kind` in `pids.json` is not only evidence now: `second` reads it.
 - A key goes to the window only after a check of the front pid. An unknown front pid counts as a failure.
 - On any exit, the watcher stops the scratch pids.
 - `prepare` and each verb refuse the real home, also under another spelling of its path.
@@ -124,7 +128,7 @@ These come from spec 17.1, "Gate runs", item 4.
 
 **A killed watcher.** If only the watcher dies, `stop` still works. If the owner dies too, the Chrome runs on until the next run. The next-run rule then stops it.
 
-**Known gap.** If `start` gets SIGKILL between the spawn and the record, a Chrome stays with no record. The next `prepare` or `start` refuses to run beside it and names the pid.
+**Known gap.** If `start` gets SIGKILL between the spawn and the record, a Chrome stays with no record. The next `prepare` or `start` refuses to run beside it and names the pid. The process of `second` has no record at all, so if `second` dies first, that process stays.
 
 ## Preflight
 
@@ -290,3 +294,5 @@ go test -race -tags lbatest ./test/gate/...
 ```
 
 The tests need no real Chrome, no grant, and no unlocked screen. `TestMain` points `LBA_GATE_CHROME` at a path with no file, so a test that forgets its fake fails. The `uidrive` tests run usage errors and `guard 1`. They never run `key`, `type`, `click`, `drag`, `press`, or `activate`. A usage test of `drag` goes through `usage-check`.
+
+`FAKECHROME_MODE` sets what the fake Chrome does, and `test/gate/scratch/cmd/fakechrome/main.go` lists the modes in its header. The mode `handoff` is for `second`. It prints `Opening in existing browser session.` and exits 7, before it touches the lock. That line and code are a stand-in: what a real Chrome does is what the item `oi4-second-process` of G2 records.
