@@ -165,8 +165,10 @@ verdict() {
 same() { [ "$1" = "$2" ]; }
 differ() { [ "$1" != "$2" ]; }
 
-# in_list reports whether a word is in a list of words.
+# in_list reports whether a word is in a list of words. An empty word is in no list,
+# so a step that gave no id cannot pass a check against a step that listed nothing.
 in_list() {
+  [ -n "$1" ] || return 1
   case " $2 " in
     *" $1 "*) return 0 ;;
   esac
@@ -218,23 +220,15 @@ count_of() {
   printf '%s\n' "$n"
 }
 
-step_code() {
+step_field() {
   local text
   text=$(step_text "$1" "$2")
-  field "$text" code
+  field "$text" "$3"
 }
 
-step_fix() {
-  local text
-  text=$(step_text "$1" "$2")
-  field "$text" fix
-}
-
-step_message() {
-  local text
-  text=$(step_text "$1" "$2")
-  field "$text" message
-}
+step_code() { step_field "$1" "$2" code; }
+step_fix() { step_field "$1" "$2" fix; }
+step_message() { step_field "$1" "$2" message; }
 
 # code_of is step_code for evidence: it is never empty.
 code_of() {
@@ -374,31 +368,27 @@ parse_step() {
   if step_ok "$file" "$n"; then printf 'ok=true\n'; else printf 'ok=false\n'; fi
 }
 
-# wait_step waits for the final line of a step.
-wait_step() {
-  local end=$((SECONDS + $3))
-  until [ -n "$(step_line "$1" "$2")" ]; do
+# wait_until runs a check every gap seconds, up to a limit in seconds.
+wait_until() {
+  local end=$((SECONDS + $1)) gap=$2
+  shift 2
+  until "$@"; do
     [ "$SECONDS" -lt "$end" ] || return 1
-    sleep 0.1
+    sleep "$gap"
   done
 }
+
+step_done() { [ -n "$(step_line "$1" "$2")" ]; }
+step_paused() { grep -qE "^\{\"step\":$2,\"kind\":\"wait\".*\"status\":\"waiting\"" "$1" 2> /dev/null; }
+probe_ended() { grep -q '^{"kind":"end"' "$1" 2> /dev/null; }
+
+# wait_step waits for the final line of a step.
+wait_step() { wait_until "$3" 0.1 step_done "$1" "$2"; }
 
 # wait_pause waits until the probe sits at a wait_file step.
-wait_pause() {
-  local end=$((SECONDS + $3))
-  until grep -qE "^\{\"step\":$2,\"kind\":\"wait\".*\"status\":\"waiting\"" "$1" 2> /dev/null; do
-    [ "$SECONDS" -lt "$end" ] || return 1
-    sleep 0.1
-  done
-}
+wait_pause() { wait_until "$3" 0.1 step_paused "$1" "$2"; }
 
-wait_end() {
-  local end=$((SECONDS + $2))
-  until grep -q '^{"kind":"end"' "$1" 2> /dev/null; do
-    [ "$SECONDS" -lt "$end" ] || return 1
-    sleep 0.1
-  done
-}
+wait_end() { wait_until "$2" 0.1 probe_ended "$1"; }
 
 # === Processes ===
 
@@ -552,13 +542,9 @@ chrome_alive() {
   [ -n "$SCRATCH_PID" ] && kill -0 "$SCRATCH_PID" 2> /dev/null
 }
 
-wait_gone() {
-  local end=$((SECONDS + $2))
-  while kill -0 "$1" 2> /dev/null; do
-    [ "$SECONDS" -lt "$end" ] || return 1
-    sleep 0.2
-  done
-}
+pid_gone() { ! kill -0 "$1" 2> /dev/null; }
+
+wait_gone() { wait_until "$2" 0.2 pid_gone "$1"; }
 
 start_chrome() {
   SCRATCH_PID=$("$GATE_BIN/scratch" start --owner $$)
@@ -800,13 +786,9 @@ close_tab() {
   ui_press none --menu --role AXMenuItem --name "Close Tab"
 }
 
-wait_bar() {
-  local end=$((SECONDS + $1))
-  until ui list --role AXButton --name cancel > /dev/null 2>&1; do
-    [ "$SECONDS" -lt "$end" ] || return 1
-    sleep 0.5
-  done
-}
+bar_shown() { ui list --role AXButton --name cancel > /dev/null 2>&1; }
+
+wait_bar() { wait_until "$1" 0.5 bar_shown; }
 
 # press_cancel returns 4 if no bar shows. The press itself is the control that the
 # bar was there.
@@ -853,10 +835,13 @@ fail_ui() {
 gate() { printf '%s/%s' "$GATES" "$1"; }
 open_gate() { : > "$(gate "$1")"; }
 
-# probe_start runs <id>.calls.json on a daemon, in the background.
+# probe_start runs <id>.calls.json on a daemon, in the background. The out folder
+# stays between runs, and the redirect runs in the child, so this empties the file
+# first: a wait must not read the lines of an old run.
 probe_start() {
   local id=$1 daemon=$2
   shift 2
+  : > "$OUT/$id.out"
   "$PROBE" --calls "$OUT/$id.calls.json" --call-timeout 180s "$@" -- "$daemon" mcp \
     < /dev/null > "$OUT/$id.out" 2> "$OUT/$id.err" &
   PROBE_PID=$!
@@ -905,23 +890,15 @@ new_socket() {
   return 1
 }
 
-wait_no_file() {
-  local end=$((SECONDS + $2))
-  while [ -e "$1" ]; do
-    [ "$SECONDS" -lt "$end" ] || return 1
-    sleep 0.1
-  done
-}
+no_file() { [ ! -e "$1" ]; }
+
+wait_no_file() { wait_until "$2" 0.1 no_file "$1"; }
 
 slow_hits() { grep -c '"path":"/slow.html"' "$OUT/server.log"; }
 
-wait_slow() {
-  local end=$((SECONDS + $2))
-  until [ "$(slow_hits)" -gt "$1" ]; do
-    [ "$SECONDS" -lt "$end" ] || return 1
-    sleep 0.1
-  done
-}
+slow_above() { [ "$(slow_hits)" -gt "$1" ]; }
+
+wait_slow() { wait_until "$2" 0.1 slow_above "$1"; }
 
 scratch_lock_gone() {
   "$GATE_BIN/scratch" pid > /dev/null 2>&1
@@ -1002,10 +979,10 @@ t3_attempt() {
   cat > "$OUT/t3-$n.calls.json" <<EOF
 [{"call":"navigate","args":{"tab_id":${tab:-1},"url":"$BASE/text.html"}}]
 EOF
-  chrome_list "$OUT/t3-$n.before" || diag "T3: no pid list before the call"
+  chrome_list "$OUT/t3-$n.before" || WHY="$WHY; no Chrome pid list before the call"
   probe_once "t3-$n" "$LBA"
   sleep 1
-  chrome_list "$OUT/t3-$n.after" || diag "T3: no pid list after the call"
+  chrome_list "$OUT/t3-$n.after" || WHY="$WHY; no Chrome pid list after the call"
   T3_NEW=$(comm -13 "$OUT/t3-$n.before" "$OUT/t3-$n.after" | tr '\n' ' ')
   T3_NEW=${T3_NEW% }
   T3_CODE=$(code_of "$OUT/t3-$n.out" 1)
@@ -1216,6 +1193,7 @@ step_UC15_GROUP() {
   wait_end "$f" 60
   g2=$(step_group "$f" 12)
   tabs=$(step_tabs "$f" 10)
+  need "step 10 $(code_of "$f" 10), want ok" step_ok "$f" 10
   need "step 10 lists: $tabs" same "$tabs" ""
   need "step 11 $(code_of "$f" 11), want ok" step_ok "$f" 11
   need "group ids $UC15_GROUP and $g2, want two" differ "$UC15_GROUP" "$g2"
@@ -1351,6 +1329,7 @@ EOF
   fi
   x=$((FRAME_X - WIN_X))
   y=$((FRAME_Y - WIN_Y))
+  : > "$OUT/drag.out"
   ui drag "$x" "$y" "$x" "$((WIN_H / 2))" --hold 6000 > "$OUT/drag.out" 2>&1 &
   drag_pid=$!
   own "$drag_pid"
@@ -1382,15 +1361,18 @@ EOF
   need "a negative id in step 8" no_negative_id "$f" 8
   need "step 9 $(code_of "$f" 9), want ok or cdp_error on the tab strip" tab_open_in_hold "$f"
   need "step 11 $(code_of "$f" 11), want unknown_tab" has_code "$f" 11 unknown_tab
+  need "step 12 $(code_of "$f" 12), want ok" step_ok "$f" 12
+  if in_list "$a" "$(step_tabs "$f" 12)"; then WHY="$WHY; the pulled tab $a is listed"; fi
+  need "step 13 $(code_of "$f" 13), want ok" step_ok "$f" 13
   need "step 15 $(code_of "$f" 15), want ok" step_ok "$f" 15
 
   listed=$(step_tabs "$f" 8)
-  if ! in_list "$a" "$listed"; then left=hold; fi
+  if step_ok "$f" 8 && ! in_list "$a" "$listed"; then left=hold; fi
   g2=$(step_group "$f" 14)
   groups=$(step_group_count "$f" 14)
   if [ -n "$g1" ] && [ "$g1" = "$g2" ] && [ "$groups" = 1 ]; then
     same_group=yes
-  else
+  elif [ -n "$g1" ] && [ -n "$g2" ]; then
     adopt=seen
   fi
   need "groups $g1 and $g2, $groups in the window" same "$same_group" yes
@@ -1418,13 +1400,7 @@ reload_rows() {
   [ "${n:-0}" -ge 2 ]
 }
 
-wait_reload_rows() {
-  local end=$((SECONDS + $1))
-  until reload_rows; do
-    [ "$SECONDS" -lt "$end" ] || return 1
-    sleep 1
-  done
-}
+wait_reload_rows() { wait_until "$1" 1 reload_rows; }
 
 open_extensions() {
   ui activate >> "$LOG" 2>&1 || return 1
@@ -1568,7 +1544,7 @@ EOF
     fail_ui PORT-CLOSE "no bar before the host end"
     return
   fi
-  chrome_list "$OUT/portclose.before" || diag "PORT-CLOSE: no pid list"
+  chrome_list "$OUT/portclose.before" || WHY="$WHY; no Chrome pid list before the host end"
   if ! host_term; then
     fail_ui PORT-CLOSE "host $old lost its proof, no signal sent"
     return
@@ -1583,7 +1559,7 @@ EOF
   open_gate p2
   wait_end "$f" 60
   wait_no_bar || bar=present
-  chrome_list "$OUT/portclose.after" || diag "PORT-CLOSE: no pid list"
+  chrome_list "$OUT/portclose.after" || WHY="$WHY; no Chrome pid list after the host end"
   if ! cmp -s "$OUT/portclose.before" "$OUT/portclose.after"; then chrome=changed; fi
   if has_code "$f" 4 unknown_tab; then
     gap=missed
@@ -1610,7 +1586,7 @@ EOF
 # hands off under CFFIXED_USER_HOME into the scratch Chrome, then waits 15 s, then
 # opens the prompt. The lock check comes first, so the hand-off has its target.
 step_PROMPT_QUIT() {
-  local f=$OUT/promptquit.out end gone=0 waited new pairing=present
+  local f=$OUT/promptquit.out gone=0 waited new pairing=present
   if [ "$("$GATE_BIN/scratch" pid 2> /dev/null)" != "$SCRATCH_PID" ]; then
     fail PROMPT-QUIT "the scratch lock does not name pid $SCRATCH_PID, no browser_launch sent"
     return
@@ -1620,15 +1596,11 @@ step_PROMPT_QUIT() {
 {"wait_file":"$(gate q)"}]
 EOF
   probe_start promptquit "$LBA"
-  end=$((SECONDS + 30))
-  until ui list --role AXButton --name Confirm > /dev/null 2>&1; do
-    if [ "$SECONDS" -ge "$end" ]; then
-      fail_ui PROMPT-QUIT "no Confirm button within 30 s"
-      return
-    fi
-    sleep 1
-  done
-  chrome_list "$OUT/promptquit.before" || diag "PROMPT-QUIT: no pid list"
+  if ! wait_until 30 1 confirm_shown; then
+    fail_ui PROMPT-QUIT "no Confirm button within 30 s"
+    return
+  fi
+  chrome_list "$OUT/promptquit.before" || WHY="$WHY; no Chrome pid list before the quit"
   if ! quit_chrome; then
     open_gate q
     fail_ui PROMPT-QUIT "the Quit item did not end pid $SCRATCH_PID"
@@ -1637,7 +1609,7 @@ EOF
   gone=$SECONDS
   wait_step "$f" 1 10
   waited=$((SECONDS - gone))
-  chrome_list "$OUT/promptquit.after" || diag "PROMPT-QUIT: no pid list"
+  chrome_list "$OUT/promptquit.after" || WHY="$WHY; no Chrome pid list after the quit"
   new=$(comm -13 "$OUT/promptquit.before" "$OUT/promptquit.after" | tr '\n' ' ')
   new=${new% }
   open_gate q
@@ -1652,6 +1624,8 @@ EOF
 }
 
 within_three() { [ "$1" -le 3 ]; }
+
+confirm_shown() { ui list --role AXButton --name Confirm > /dev/null 2>&1; }
 
 # === Run ===
 

@@ -117,12 +117,7 @@ func lcBuildV2(t *testing.T) string {
 // lcWrite writes one private file, and makes its folder.
 func lcWrite(t *testing.T, path, text string) {
 	t.Helper()
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	cc2Write(t, path, text, 0o600)
 }
 
 // lcRoot makes a test root with one Chrome profile and a fake Chrome. The path is
@@ -136,11 +131,9 @@ func lcRoot(t *testing.T) string {
 	}
 	t.Cleanup(func() { os.RemoveAll(root) })
 	lcWrite(t, filepath.Join(root, "chrome", "Local State"), lcOneProfile)
-	fakechrome.Write(t, lcChromePath(root), fakechrome.Hold)
+	fakechrome.Write(t, launchChainChrome(root), fakechrome.Hold)
 	return root
 }
-
-func lcChromePath(root string) string { return filepath.Join(root, "bin", "chrome") }
 
 func lcSock(root, pid string) string {
 	return filepath.Join(root, "state", "sock", pid+".sock")
@@ -149,7 +142,7 @@ func lcSock(root, pid string) string {
 // lcChromeRuns returns the starts of the fake so far.
 func lcChromeRuns(t *testing.T, root string) []fakechrome.Run {
 	t.Helper()
-	return fakechrome.Runs(t, filepath.Dir(lcChromePath(root)))
+	return fakechrome.Runs(t, filepath.Dir(launchChainChrome(root)))
 }
 
 // lcWantNoChrome fails if lba started Chrome. The 200 ms lets a start that is on its
@@ -165,7 +158,7 @@ func lcWantNoChrome(t *testing.T, root string) {
 // lcWantChrome waits for n starts of the fake, with the only flag that lba may use.
 func lcWantChrome(t *testing.T, root string, n int) []fakechrome.Run {
 	t.Helper()
-	fakechrome.WaitRuns(t, filepath.Dir(lcChromePath(root)), n, lcWait)
+	fakechrome.WaitRuns(t, filepath.Dir(launchChainChrome(root)), n, lcWait)
 	runs := lcChromeRuns(t, root)
 	if len(runs) != n {
 		t.Fatalf("%d runs, want %d: %+v", len(runs), n, runs)
@@ -1206,7 +1199,7 @@ var lcKills = map[string][]string{
 	"host_cont":       {`kill -CONT "$HOST_PID"`},
 	"host_term":       {`kill -TERM "$HOST_PID"`},
 	"chrome_alive":    {`kill -0 "$SCRATCH_PID"`},
-	"wait_gone":       {`kill -0 "$1"`},
+	"pid_gone":        {`kill -0 "$1"`},
 	"probe_stop":      {`kill -0 "$pid"`, `kill -TERM "$pid"`},
 	"step_PULLED_TAB": {`kill -0 "$drag_pid"`},
 }
@@ -1232,15 +1225,6 @@ func lcScriptPath(t *testing.T) (string, string) {
 	return root, filepath.Join(root, "test", "acceptance", "m1_lifecycle.sh")
 }
 
-func lcRead(t *testing.T, path string) string {
-	t.Helper()
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(data)
-}
-
 // lcScriptCode returns the lines of the script with no comment line. A function
 // starts at column 0 and ends at a } at column 0, which is the form of this script.
 func lcScriptCode(t *testing.T) []lcShellLine {
@@ -1248,7 +1232,7 @@ func lcScriptCode(t *testing.T) []lcShellLine {
 	_, path := lcScriptPath(t)
 	var lines []lcShellLine
 	fn := ""
-	for line := range strings.Lines(lcRead(t, path)) {
+	for line := range strings.Lines(cc2Read(t, path)) {
 		line = strings.TrimSuffix(line, "\n")
 		if strings.HasPrefix(strings.TrimSpace(line), "#") {
 			continue
@@ -1362,7 +1346,7 @@ func lcScriptStatic(t *testing.T) {
 	if info.Mode().Perm() != 0o755 {
 		t.Errorf("mode %v, want 0755", info.Mode().Perm())
 	}
-	text := lcRead(t, path)
+	text := cc2Read(t, path)
 	if first, _, _ := strings.Cut(text, "\n"); first != "#!/bin/bash" {
 		t.Errorf("first line %q", first)
 	}
@@ -1393,7 +1377,7 @@ func lcScriptStatic(t *testing.T) {
 	if !strings.Contains(body, version) {
 		t.Errorf("the script has no %q", version)
 	}
-	if !strings.Contains(lcRead(t, filepath.Join(root, "internal", "proto", "envelope.go")), "\n"+version+"\n") {
+	if !strings.Contains(cc2Read(t, filepath.Join(root, "internal", "proto", "envelope.go")), "\n"+version+"\n") {
 		t.Errorf("envelope.go has no line %q", version)
 	}
 	for _, id := range lcSteps {
@@ -1565,7 +1549,7 @@ func lcScriptParse(t *testing.T, b lcBins) {
 		fmt.Sprintf(`{"call":"navigate","args":{"tab_id":999,"url":%q}}`, lcURL),
 	), out)
 	lcWaitFor(t, lcWait, "the pause", func() bool {
-		return strings.Contains(lcRead(t, out), `"status":"waiting"`)
+		return strings.Contains(cc2Read(t, out), `"status":"waiting"`)
 	})
 	ext.send(ext.daemon(1), lcDetach)
 	ext.barrier()
@@ -1734,7 +1718,7 @@ func lcScriptMake(t *testing.T) {
 		if got := cmd.ProcessState.ExitCode(); got != c.want {
 			t.Errorf("go %s, script %s: exit %d, want %d: %s", c.goExit, c.scriptExit, got, c.want, out)
 		}
-		if got := lcRead(t, calls); got != "go\nbash\n" {
+		if got := cc2Read(t, calls); got != "go\nbash\n" {
 			t.Errorf("go %s, script %s: calls %q", c.goExit, c.scriptExit, got)
 		}
 	}
