@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/cleotev/browser_agent/internal/paths"
+	"github.com/cleotev/browser_agent/test/internal/repo"
 )
 
 func TestDataDirMatchesPaths(t *testing.T) {
@@ -41,7 +42,7 @@ func TestVerbsRefuseWithoutChromeEnv(t *testing.T) {
 		for name, extra := range envs {
 			t.Run(verb[0]+" "+name, func(t *testing.T) {
 				cmd := exec.Command(scratchBin, verb...)
-				cmd.Env = append(cleanEnv(), extra...)
+				cmd.Env = append(repo.EnvWithout(EnvHome, EnvRoot), extra...)
 				var stderr bytes.Buffer
 				cmd.Stderr = &stderr
 				err := cmd.Run()
@@ -55,18 +56,6 @@ func TestVerbsRefuseWithoutChromeEnv(t *testing.T) {
 			})
 		}
 	}
-}
-
-// cleanEnv returns the environment with no scratch variable. LBA_GATE_CHROME stays.
-func cleanEnv() []string {
-	var env []string
-	for _, kv := range os.Environ() {
-		name, _, _ := strings.Cut(kv, "=")
-		if name != EnvHome && name != EnvRoot {
-			env = append(env, kv)
-		}
-	}
-	return env
 }
 
 func TestRefuseRealHome(t *testing.T) {

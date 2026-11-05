@@ -67,16 +67,14 @@ func (e usageError) Error() string { return e.text }
 // flags is the shared flag set of a verb.
 type flags struct {
 	*flag.FlagSet
-	verb     string
 	owner    int
 	profile  string
-	chrome   string
 	lockWait time.Duration
 	stopWait time.Duration
 }
 
 func newFlags(verb string, stderr io.Writer) *flags {
-	f := &flags{FlagSet: flag.NewFlagSet(verb, flag.ContinueOnError), verb: verb}
+	f := &flags{FlagSet: flag.NewFlagSet(verb, flag.ContinueOnError)}
 	f.SetOutput(stderr)
 	return f
 }
@@ -86,7 +84,6 @@ func (f *flags) addOwner() { f.IntVar(&f.owner, "owner", 0, "pid whose death sto
 func (f *flags) addRun() {
 	f.addOwner()
 	f.StringVar(&f.profile, "profile", "", "Chrome profile directory")
-	f.StringVar(&f.chrome, "chrome", "", "Chrome executable, for tests")
 	f.addWaits()
 }
 
@@ -126,7 +123,7 @@ func (f *flags) harness(stderr io.Writer) (*scratch.Harness, error) {
 }
 
 func (f *flags) harnessOn(l scratch.Layout, stderr io.Writer) *scratch.Harness {
-	h := scratch.New(l, scratch.ChromePath(f.chrome), stderr)
+	h := scratch.New(l, scratch.ChromePath(), stderr)
 	if f.lockWait > 0 {
 		h.LockWait = f.lockWait
 	}
@@ -167,9 +164,8 @@ func prepare(args []string, stdout, stderr io.Writer) error {
 func setup(args []string, stdout, stderr io.Writer) error {
 	f := newFlags("setup", stderr)
 	f.addRun()
-	var ext, uidrive string
+	var ext string
 	f.StringVar(&ext, "ext", "", "unpacked extension folder")
-	f.StringVar(&uidrive, "uidrive", "", "uidrive program")
 	if err := f.parse(args, false); err != nil {
 		return err
 	}
@@ -180,7 +176,7 @@ func setup(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	bin, err := scratch.FindUIDrive(uidrive)
+	bin, err := scratch.FindUIDrive()
 	if err != nil {
 		return err
 	}
@@ -312,10 +308,6 @@ func watch(args []string, _, stderr io.Writer) error {
 func preflight(args []string, stdout, stderr io.Writer) error {
 	f := newFlags("preflight", stderr)
 	f.addWaits()
-	var stubext, uidrive string
-	f.StringVar(&stubext, "stubext", "", "stub extension folder")
-	f.StringVar(&uidrive, "uidrive", "", "uidrive program")
-	f.StringVar(&f.chrome, "chrome", "", "Chrome executable, for tests")
 	if err := f.parse(args, false); err != nil {
 		return err
 	}
@@ -326,14 +318,14 @@ func preflight(args []string, stdout, stderr io.Writer) error {
 		DryRun: os.Getenv(scratch.EnvDryRun) == "1",
 		Out:    stdout,
 	}
-	if bin, err := scratch.FindUIDrive(uidrive); err != nil {
-		o.DriverErr = err
+	if bin, err := scratch.FindUIDrive(); err != nil {
+		o.Grants = func() (scratch.Grants, error) { return scratch.Grants{}, err }
 	} else {
-		o.Driver = scratch.UIDrive{Bin: bin}
-		h.Driver = o.Driver
+		d := scratch.UIDrive{Bin: bin}
+		o.Grants, h.Driver = d.Check, d
 	}
 	o.SelfTest = func() error {
-		dir, err := scratch.StubextDir(stubext)
+		dir, err := scratch.StubextDir()
 		if err != nil {
 			return err
 		}

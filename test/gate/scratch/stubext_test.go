@@ -13,7 +13,7 @@ import (
 )
 
 func TestStubextKeyParses(t *testing.T) {
-	id, err := ManifestID(repoPath(t, stubRel))
+	id, err := manifestID(repoPath(t, stubRel))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -23,8 +23,8 @@ func TestStubextKeyParses(t *testing.T) {
 }
 
 func TestStubextHostNameDiffers(t *testing.T) {
-	if StubHost == install.HostName {
-		t.Errorf("the stub host is %q, the name of the real host", StubHost)
+	if stubHost == install.HostName {
+		t.Errorf("the stub host is %q, the name of the real host", stubHost)
 	}
 }
 
@@ -33,7 +33,7 @@ func TestStubextWorkerNamesHost(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := "connectNative('" + StubHost + "')"; !strings.Contains(string(data), want) {
+	if want := "connectNative('" + stubHost + "')"; !strings.Contains(string(data), want) {
 		t.Errorf("worker.js has no %s", want)
 	}
 }

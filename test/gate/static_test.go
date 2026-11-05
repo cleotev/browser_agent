@@ -14,8 +14,10 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
+	"github.com/cleotev/browser_agent/test/gate/internal/gatetest"
 	"github.com/cleotev/browser_agent/test/internal/repo"
 )
 
@@ -211,34 +213,24 @@ func TestRepoHasNoBannedLine(t *testing.T) {
 	}
 }
 
-// goEnv is the environment of a child make or go. An outer make test leaks the make
-// variables, and a tag in GOFLAGS would hide from the -tags check.
-func goEnv(extra ...string) []string {
-	var env []string
-	for _, kv := range os.Environ() {
-		name, _, _ := strings.Cut(kv, "=")
-		switch name {
-		case "MAKEFLAGS", "MFLAGS", "MAKELEVEL", "GOFLAGS":
-		default:
-			env = append(env, kv)
-		}
-	}
-	return append(env, extra...)
+// buildLine is the root and the words of the one go build line of make build.
+type buildLine struct {
+	root  string
+	words []string
 }
 
-// releaseBuild returns the root and the words of the one go build line of make build.
-func releaseBuild(t *testing.T) (string, []string) {
-	t.Helper()
+// readBuildLine asks make once for all the tests below.
+var readBuildLine = sync.OnceValues(func() (buildLine, error) {
 	root, err := repo.Root()
 	if err != nil {
-		t.Fatal(err)
+		return buildLine{}, err
 	}
 	cmd := exec.Command("make", "--no-print-directory", "-n", "build")
 	cmd.Dir = root
-	cmd.Env = goEnv()
+	cmd.Env = gatetest.MakeEnv()
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		t.Fatalf("make -n build: %v\n%s", err, out)
+		return buildLine{}, fmt.Errorf("make -n build: %w\n%s", err, out)
 	}
 	var lines [][]string
 	for line := range strings.Lines(string(out)) {
@@ -247,9 +239,19 @@ func releaseBuild(t *testing.T) (string, []string) {
 		}
 	}
 	if len(lines) != 1 {
-		t.Fatalf("make -n build has %d go build lines, want 1:\n%s", len(lines), out)
+		return buildLine{}, fmt.Errorf("make -n build has %d go build lines, want 1:\n%s", len(lines), out)
 	}
-	return root, lines[0]
+	return buildLine{root, lines[0]}, nil
+})
+
+// releaseBuild returns the root and the words of the go build line.
+func releaseBuild(t *testing.T) (string, []string) {
+	t.Helper()
+	line, err := readBuildLine()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return line.root, line.words
 }
 
 func TestMakeBuildLineHasNoTags(t *testing.T) {
@@ -273,7 +275,7 @@ func buildLba(t *testing.T, root string, args []string) []byte {
 	args[at+1] = bin
 	cmd := exec.Command(args[0], args[1:]...)
 	cmd.Dir = root
-	cmd.Env = goEnv("CGO_ENABLED=0") // The Makefile exports this.
+	cmd.Env = gatetest.MakeEnv("CGO_ENABLED=0") // The Makefile exports this.
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("%q: %v\n%s", args, err, out)
 	}

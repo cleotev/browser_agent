@@ -13,19 +13,19 @@ import (
 	"github.com/cleotev/browser_agent/internal/paths"
 )
 
-// BaseDir returns the folder of all scratch runs. Its length matters: the socket
+// baseDir returns the folder of all scratch runs. Its length matters: the socket
 // path limit applies below it.
-func BaseDir() string { return filepath.Join(os.TempDir(), "lba-gate") }
+func baseDir() string { return filepath.Join(os.TempDir(), "lba-gate") }
 
 // PrepareOptions are the folders of a run. An empty value takes the default under
-// BaseDir. Out also takes LBA_GATE_OUT.
+// baseDir. Out also takes LBA_GATE_OUT.
 type PrepareOptions struct {
 	Home, Root, Out string
 }
 
 // Resolve fills the defaults of o.
 func (o PrepareOptions) Resolve() PrepareOptions {
-	base := BaseDir()
+	base := baseDir()
 	if o.Home == "" {
 		o.Home = filepath.Join(base, "home")
 	}
@@ -57,38 +57,38 @@ func (h *Harness) Prepare(out string) error {
 	if err := h.makeFolders(out); err != nil {
 		return err
 	}
-	pids, err := h.Lister()
+	pids, err := h.lister()
 	if err != nil {
 		return err
 	}
-	return writePids(h.L.RealBefore(), pids)
+	return writePids(h.l.realBefore(), pids)
 }
 
 // checkPrepare refuses bad paths before anything changes.
 func (h *Harness) checkPrepare(out string) error {
-	if err := CheckHome(h.L.Home); err != nil {
+	if err := CheckHome(h.l.Home); err != nil {
 		return err
 	}
-	if !filepath.IsAbs(h.L.Root) {
-		return fmt.Errorf("scratch: root %q is not an absolute path", h.L.Root)
+	if !filepath.IsAbs(h.l.Root) {
+		return fmt.Errorf("scratch: root %q is not an absolute path", h.l.Root)
 	}
-	if err := checkRootLength(h.L.Root); err != nil {
+	if err := checkRootLength(h.l.Root); err != nil {
 		return err
 	}
 	if !filepath.IsAbs(out) {
 		return fmt.Errorf("scratch: out %q is not an absolute path", out)
 	}
-	if inside(out, h.L.Home) {
+	if inside(out, h.l.Home) {
 		return fmt.Errorf("scratch: out %s is inside the scratch home, which a pass removes", out)
 	}
-	if inside(out, h.L.Root) {
+	if inside(out, h.l.Root) {
 		return fmt.Errorf("scratch: out %s is inside the scratch root, which a pass removes", out)
 	}
 	if repo := repoAbove(out); repo != "" {
 		return fmt.Errorf("scratch: out %s is inside the repository %s", out, repo)
 	}
 	for _, dir := range []struct{ path, marker string }{
-		{h.L.Home, h.L.homeMarker()}, {h.L.Root, h.L.rootMarker()},
+		{h.l.Home, h.l.homeMarker()}, {h.l.Root, h.l.rootMarker()},
 	} {
 		if !isEmptyOrMissing(dir.path) && !isMarked(dir.marker) {
 			return fmt.Errorf("scratch: %s is not empty and has no marker, it stays", dir.path)
@@ -159,7 +159,7 @@ func (h *Harness) clearLeftovers() error {
 func (h *Harness) moveAside() error {
 	var failed string
 	for _, dir := range []struct{ path, name, marker string }{
-		{h.L.Home, "home", h.L.homeMarker()}, {h.L.Root, "root", h.L.rootMarker()},
+		{h.l.Home, "home", h.l.homeMarker()}, {h.l.Root, "root", h.l.rootMarker()},
 	} {
 		if !isMarked(dir.marker) {
 			continue
@@ -180,7 +180,7 @@ func (h *Harness) moveAside() error {
 
 // failedDir makes a new failed-<stamp> folder beside the home.
 func (h *Harness) failedDir() (string, error) {
-	base := filepath.Join(filepath.Dir(h.L.Home), "failed-"+h.Clock.Now().UTC().Format("20060102T150405Z"))
+	base := filepath.Join(filepath.Dir(h.l.Home), "failed-"+h.clock.Now().UTC().Format("20060102T150405Z"))
 	dir := base
 	for i := 2; ; i++ {
 		err := os.Mkdir(dir, 0o700)
@@ -197,22 +197,22 @@ func (h *Harness) failedDir() (string, error) {
 // makeFolders makes the scratch folders. The output folder may come from outside,
 // so it gets no mode check.
 func (h *Harness) makeFolders(out string) error {
-	for _, dir := range []string{h.L.Home, h.L.Gate(), h.L.Root} {
+	for _, dir := range []string{h.l.Home, h.l.Gate(), h.l.Root} {
 		if err := paths.EnsureDir(dir); err != nil {
 			return err
 		}
 	}
-	if err := writeMarker(h.L.homeMarker()); err != nil {
+	if err := writeMarker(h.l.homeMarker()); err != nil {
 		return fmt.Errorf("scratch: home marker: %w", err)
 	}
-	if err := writeMarker(h.L.rootMarker()); err != nil {
+	if err := writeMarker(h.l.rootMarker()); err != nil {
 		return fmt.Errorf("scratch: root marker: %w", err)
 	}
-	if err := os.MkdirAll(h.L.Data(), 0o700); err != nil {
+	if err := os.MkdirAll(h.l.Data(), 0o700); err != nil {
 		return fmt.Errorf("scratch: data folder: %w", err)
 	}
 	// With this file Chrome shows no first-run dialog, and it needs no flag.
-	if err := os.WriteFile(filepath.Join(h.L.Data(), "First Run"), nil, 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(h.l.Data(), "First Run"), nil, 0o600); err != nil {
 		return fmt.Errorf("scratch: first-run file: %w", err)
 	}
 	if err := os.MkdirAll(out, 0o700); err != nil {

@@ -5,10 +5,10 @@ package scratch
 import (
 	"bytes"
 	"errors"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/cleotev/browser_agent/test/gate/internal/gatetest"
 )
 
 func TestVersionRule(t *testing.T) {
@@ -31,38 +31,26 @@ func TestVersionRule(t *testing.T) {
 		{"156.0.8078.-1", false, false},
 	}
 	for _, c := range cases {
-		note, err := CheckVersion(c.version)
+		note, err := checkVersion(c.version)
 		if (err == nil) != c.pass || (note != "") != c.note {
-			t.Errorf("CheckVersion(%q) = %q, %v", c.version, note, err)
+			t.Errorf("checkVersion(%q) = %q, %v", c.version, note, err)
 		}
 	}
 }
 
-// fakeApp makes an app bundle with a version and returns its executable path. It
-// is never run.
-func fakeApp(t *testing.T, version string) string {
-	t.Helper()
-	contents := filepath.Join(t.TempDir(), "Fake.app", "Contents")
-	if err := os.MkdirAll(filepath.Join(contents, "MacOS"), 0o700); err != nil {
-		t.Fatal(err)
+func TestChromeVersion(t *testing.T) {
+	chrome, _ := gatetest.FakeApp(t, "156.0.8078.80")
+	got, err := chromeVersion(chrome)
+	if err != nil || got != "156.0.8078.80" {
+		t.Fatalf("chromeVersion = %q, %v", got, err)
 	}
-	plist := `<?xml version="1.0" encoding="UTF-8"?>
-<plist version="1.0"><dict><key>CFBundleShortVersionString</key><string>` + version + `</string></dict></plist>
-`
-	if err := os.WriteFile(filepath.Join(contents, "Info.plist"), []byte(plist), 0o600); err != nil {
-		t.Fatal(err)
+	if got, err := chromeVersion("/bin/ls"); err == nil {
+		t.Errorf("chromeVersion outside a bundle = %q", got)
 	}
-	return filepath.Join(contents, "MacOS", "Fake")
 }
 
-func TestChromeVersion(t *testing.T) {
-	got, err := ChromeVersion(fakeApp(t, "156.0.8078.80"))
-	if err != nil || got != "156.0.8078.80" {
-		t.Fatalf("ChromeVersion = %q, %v", got, err)
-	}
-	if got, err := ChromeVersion("/bin/ls"); err == nil {
-		t.Errorf("ChromeVersion outside a bundle = %q", got)
-	}
+func grantsOf(g Grants) func() (Grants, error) {
+	return func() (Grants, error) { return g, nil }
 }
 
 // preflightBed passes every check unless a test changes it.
@@ -70,11 +58,11 @@ func preflightBed(t *testing.T) (PreflightOptions, *bytes.Buffer, *bool) {
 	t.Helper()
 	var out bytes.Buffer
 	selfTest := false
+	chrome, _ := gatetest.FakeApp(t, "156.0.8078.80")
 	return PreflightOptions{
-		Driver:   &fakeDriver{grants: Grants{Accessibility: true, ScreenRecording: true}},
-		Chrome:   fakeApp(t, "156.0.8078.80"),
+		Grants:   grantsOf(Grants{accessibility: true, screenRecording: true, cliclick: true}),
+		Chrome:   chrome,
 		Out:      &out,
-		Cliclick: func() (string, error) { return "/x/cliclick", nil },
 		SelfTest: func() error { selfTest = true; return nil },
 	}, &out, &selfTest
 }
@@ -88,7 +76,7 @@ func TestPreflightAllPass(t *testing.T) {
 		t.Error("no self-test")
 	}
 	for _, want := range []string{"PASS accessibility", "PASS screen recording", "PASS screen unlocked",
-		"PASS Chrome version: 156.0.8078.80", "PASS cliclick: /x/cliclick", "PASS self-test"} {
+		"PASS Chrome version: 156.0.8078.80", "PASS cliclick\n", "PASS self-test"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("no %q in %q", want, out.String())
 		}
@@ -97,8 +85,8 @@ func TestPreflightAllPass(t *testing.T) {
 
 func TestPreflightMissingGrantNeedsPerson(t *testing.T) {
 	o, out, selfTest := preflightBed(t)
-	o.Driver = &fakeDriver{grants: Grants{ScreenRecording: true}}
-	if err := Preflight(o); !errors.Is(err, ErrPreflight) {
+	o.Grants = grantsOf(Grants{screenRecording: true, cliclick: true})
+	if err := Preflight(o); !errors.Is(err, errPreflight) {
 		t.Fatalf("err = %v", err)
 	}
 	if *selfTest {
@@ -113,8 +101,8 @@ func TestPreflightMissingGrantNeedsPerson(t *testing.T) {
 
 func TestPreflightLockedScreen(t *testing.T) {
 	o, out, _ := preflightBed(t)
-	o.Driver = &fakeDriver{grants: Grants{Accessibility: true, ScreenRecording: true, ScreenLocked: true}}
-	if err := Preflight(o); !errors.Is(err, ErrPreflight) {
+	o.Grants = grantsOf(Grants{accessibility: true, screenRecording: true, screenLocked: true, cliclick: true})
+	if err := Preflight(o); !errors.Is(err, errPreflight) {
 		t.Fatalf("err = %v", err)
 	}
 	for _, want := range []string{"FAIL screen unlocked", "NEEDS PERSON: unlock the screen"} {
@@ -126,22 +114,22 @@ func TestPreflightLockedScreen(t *testing.T) {
 
 func TestPreflightNoCliclick(t *testing.T) {
 	o, out, _ := preflightBed(t)
-	o.Cliclick = func() (string, error) { return "", errors.New("not found") }
-	if err := Preflight(o); !errors.Is(err, ErrPreflight) {
+	o.Grants = grantsOf(Grants{accessibility: true, screenRecording: true})
+	if err := Preflight(o); !errors.Is(err, errPreflight) {
 		t.Fatalf("err = %v", err)
 	}
-	if !strings.Contains(out.String(), "FAIL cliclick: not found") {
+	if !strings.Contains(out.String(), "FAIL cliclick") {
 		t.Errorf("output = %q", out.String())
 	}
 }
 
 func TestPreflightUidriveMissing(t *testing.T) {
 	o, out, _ := preflightBed(t)
-	o.Driver, o.DriverErr = nil, errors.New("no uidrive")
-	if err := Preflight(o); !errors.Is(err, ErrPreflight) {
+	o.Grants = func() (Grants, error) { return Grants{}, errors.New("no uidrive") }
+	if err := Preflight(o); !errors.Is(err, errPreflight) {
 		t.Fatalf("err = %v", err)
 	}
-	for _, name := range []string{"accessibility", "screen recording", "screen unlocked"} {
+	for _, name := range []string{"accessibility", "screen recording", "screen unlocked", "cliclick"} {
 		if want := "FAIL " + name + ": no uidrive"; !strings.Contains(out.String(), want) {
 			t.Errorf("no %q in %q", want, out.String())
 		}
@@ -150,8 +138,8 @@ func TestPreflightUidriveMissing(t *testing.T) {
 
 func TestPreflightOldChrome(t *testing.T) {
 	o, out, _ := preflightBed(t)
-	o.Chrome = fakeApp(t, "155.0.0.0")
-	if err := Preflight(o); !errors.Is(err, ErrPreflight) {
+	o.Chrome, _ = gatetest.FakeApp(t, "155.0.0.0")
+	if err := Preflight(o); !errors.Is(err, errPreflight) {
 		t.Fatalf("err = %v", err)
 	}
 	if !strings.Contains(out.String(), "FAIL Chrome version") {
@@ -161,7 +149,7 @@ func TestPreflightOldChrome(t *testing.T) {
 
 func TestPreflightNewerChromeNotes(t *testing.T) {
 	o, out, _ := preflightBed(t)
-	o.Chrome = fakeApp(t, "157.0.0.0")
+	o.Chrome, _ = gatetest.FakeApp(t, "157.0.0.0")
 	if err := Preflight(o); err != nil {
 		t.Fatal(err)
 	}
@@ -173,8 +161,8 @@ func TestPreflightNewerChromeNotes(t *testing.T) {
 func TestPreflightDryRunFailureNonZero(t *testing.T) {
 	o, out, selfTest := preflightBed(t)
 	o.DryRun = true
-	o.Driver = &fakeDriver{checkErr: errors.New("check failed")}
-	if err := Preflight(o); !errors.Is(err, ErrPreflight) {
+	o.Grants = func() (Grants, error) { return Grants{}, errors.New("check failed") }
+	if err := Preflight(o); !errors.Is(err, errPreflight) {
 		t.Fatalf("err = %v", err)
 	}
 	if *selfTest {
@@ -199,30 +187,10 @@ func TestPreflightDryRunPassSkips(t *testing.T) {
 func TestPreflightSelfTestFailure(t *testing.T) {
 	o, out, _ := preflightBed(t)
 	o.SelfTest = func() error { return errors.New("broke") }
-	if err := Preflight(o); !errors.Is(err, ErrPreflight) {
+	if err := Preflight(o); !errors.Is(err, errPreflight) {
 		t.Fatalf("err = %v", err)
 	}
 	if !strings.Contains(out.String(), "FAIL self-test: broke") {
 		t.Errorf("output = %q", out.String())
-	}
-}
-
-func TestFindCliclickSearchesDirs(t *testing.T) {
-	dir := t.TempDir()
-	file := filepath.Join(dir, "cliclick")
-	if err := os.WriteFile(file, nil, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", t.TempDir())
-	old := cliclickDirs
-	t.Cleanup(func() { cliclickDirs = old })
-
-	cliclickDirs = []string{dir}
-	if got, err := FindCliclick(); err != nil || got != file {
-		t.Errorf("FindCliclick = %q, %v", got, err)
-	}
-	cliclickDirs = nil
-	if got, err := FindCliclick(); err == nil {
-		t.Errorf("FindCliclick = %q, want an error", got)
 	}
 }

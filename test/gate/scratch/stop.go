@@ -12,11 +12,12 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 )
 
 const (
 	removeTries = 10 // A helper can outlive the main process and write one more file.
-	removeDelay = stepPoll * 3
+	removeDelay = 300 * time.Millisecond
 )
 
 // stopOne applies the stop rule to one record. A signal needs a matching start
@@ -24,52 +25,72 @@ const (
 // that may still write its lock. A live pid that no lock names gets no signal and
 // its record stays, so pids.json keeps the only list of what stop left alive.
 func (h *Harness) stopOne(r Record) (kept bool, err error) {
-	started, alive := h.Procs.Info(r.PID)
-	if !alive || started != r.Started {
-		return false, dropRecord(h.L, r)
+	if !h.running(r.PID, r.Started) {
+		return false, dropRecord(h.l, r)
 	}
-	if pid, ok := ReadLock(h.L.Data()); !ok || pid != r.PID {
+	if !h.lockNames(r.PID) {
 		if h.pending(r) {
 			return true, nil
 		}
 		h.logf("pid %d: no scratch lock names it, no signal", r.PID)
 		return false, nil
 	}
-	if err := h.Procs.Signal(r.PID, syscall.SIGTERM); err != nil && !errors.Is(err, syscall.ESRCH) {
+	if err := h.procs.signal(r.PID, syscall.SIGTERM); err != nil && !errors.Is(err, syscall.ESRCH) {
 		return false, fmt.Errorf("scratch: stop pid %d: %w", r.PID, err)
 	}
 	if h.waitDead(r) {
-		return false, dropRecord(h.L, r)
+		return false, dropRecord(h.l, r)
 	}
 	// Chrome removes its lock during a SIGTERM exit, so this step checks only the
 	// start time.
-	if started, alive := h.Procs.Info(r.PID); alive && started == r.Started {
-		if err := h.Procs.Signal(r.PID, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
+	if h.running(r.PID, r.Started) {
+		if err := h.procs.signal(r.PID, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
 			return false, fmt.Errorf("scratch: stop pid %d: %w", r.PID, err)
 		}
 		if !h.waitDead(r) {
 			return false, fmt.Errorf("scratch: pid %d is alive after SIGKILL", r.PID)
 		}
 	}
-	return false, dropRecord(h.L, r)
+	return false, dropRecord(h.l, r)
+}
+
+// running reports whether pid is alive and is still the process with this start
+// time.
+func (h *Harness) running(pid int, started int64) bool {
+	now, alive := h.procs.Info(pid)
+	return alive && now == started
+}
+
+// lockNames reports whether the scratch lock names pid. The SIGKILL step of stopOne
+// must not use it, because Chrome removes its lock during a SIGTERM exit.
+func (h *Harness) lockNames(pid int) bool {
+	got, ok := ReadLock(h.l.Data())
+	return ok && got == pid
 }
 
 // pending reports whether r may still write its lock.
 func (h *Harness) pending(r Record) bool {
-	return h.Clock.Now().Sub(r.Spawned) < h.LockWait
+	return h.clock.Now().Sub(r.Spawned) < h.LockWait
 }
 
 // waitDead waits up to StopWait for the process of r to end.
 func (h *Harness) waitDead(r Record) bool {
-	deadline := h.Clock.Now().Add(h.StopWait)
+	return h.waitUntil(h.StopWait, func() bool { return !h.running(r.PID, r.Started) })
+}
+
+// waitUntil checks done until it holds, up to limit, and reports whether it held. It
+// checks once more at the deadline, and no sleep runs past the deadline.
+func (h *Harness) waitUntil(limit time.Duration, done func() bool) bool {
+	deadline := h.clock.Now().Add(limit)
 	for {
-		if started, alive := h.Procs.Info(r.PID); !alive || started != r.Started {
+		if done() {
 			return true
 		}
-		if !h.Clock.Now().Before(deadline) {
+		left := deadline.Sub(h.clock.Now())
+		if left <= 0 {
 			return false
 		}
-		h.Clock.Sleep(min(stepPoll, deadline.Sub(h.Clock.Now())))
+		h.clock.Sleep(min(h.timing.Poll, left))
 	}
 }
 
@@ -78,7 +99,7 @@ func (h *Harness) waitDead(r Record) bool {
 // its record ends no wait. A corrupt list is an error with no signal. Every record gets
 // its turn, and the first error is returned.
 func (h *Harness) stopRecords(scope func(Record) bool) (kept int, err error) {
-	list, err := ReadRecords(h.L)
+	list, err := ReadRecords(h.l)
 	if err != nil {
 		return 0, err
 	}
@@ -105,7 +126,7 @@ func (h *Harness) stopSettled(scope func(Record) bool) error {
 		if err != nil || kept == 0 {
 			return err
 		}
-		h.Clock.Sleep(min(stepPoll, h.LockWait))
+		h.clock.Sleep(min(h.timing.Poll, h.LockWait))
 	}
 }
 
@@ -119,7 +140,7 @@ func everyRecord(Record) bool { return true }
 // use the folders. Each failure names the pid. With no pass such a pid is a note.
 func (h *Harness) Stop(pass bool) error {
 	if pass {
-		if _, err := os.Lstat(h.L.Home); errors.Is(err, fs.ErrNotExist) {
+		if _, err := os.Lstat(h.l.Home); errors.Is(err, fs.ErrNotExist) {
 			return nil // A pass already removed it.
 		}
 	}
@@ -137,14 +158,14 @@ func (h *Harness) Stop(pass bool) error {
 		h.noteReal()
 		return nil
 	}
-	if !isMarked(h.L.homeMarker()) {
-		return fmt.Errorf("scratch: %s has no marker, it stays", h.L.Home)
+	if !isMarked(h.l.homeMarker()) {
+		return fmt.Errorf("scratch: %s has no marker, it stays", h.l.Home)
 	}
 	if err != nil {
 		return err
 	}
 	if len(left) > 0 {
-		return fmt.Errorf("scratch: pids %v are alive with no scratch lock, %s stays", left, h.L.Home)
+		return fmt.Errorf("scratch: pids %v are alive with no scratch lock, %s stays", left, h.l.Home)
 	}
 	gone, added, err := h.compareReal()
 	if err != nil {
@@ -154,21 +175,21 @@ func (h *Harness) Stop(pass bool) error {
 		h.logf("note: new real Chrome pids %v", added)
 	}
 	if len(gone) > 0 {
-		return fmt.Errorf("scratch: real Chrome pids %v went away during the run, %s stays", gone, h.L.Home)
+		return fmt.Errorf("scratch: real Chrome pids %v went away during the run, %s stays", gone, h.l.Home)
 	}
-	if isMarked(h.L.rootMarker()) { // Or pairing.json would outlive the run.
-		if err := h.remove(h.L.Root); err != nil {
+	if isMarked(h.l.rootMarker()) { // Or pairing.json would outlive the run.
+		if err := h.remove(h.l.Root); err != nil {
 			return err
 		}
 	}
-	return h.remove(h.L.Home)
+	return h.remove(h.l.Home)
 }
 
 // leftPids returns the pids that are still on record after stopSettled. The stop
 // rule drops a record once its pid is dead or reused, so each one is a live pid that
 // no lock names.
 func (h *Harness) leftPids() ([]int, error) {
-	list, err := ReadRecords(h.L)
+	list, err := ReadRecords(h.l)
 	if err != nil {
 		return nil, err
 	}
@@ -192,11 +213,11 @@ func (h *Harness) noteReal() {
 
 // compareReal compares the real pids of now with the list from prepare.
 func (h *Harness) compareReal() (gone, added []int, err error) {
-	before, err := readPids(h.L.RealBefore())
+	before, err := readPids(h.l.realBefore())
 	if err != nil {
 		return nil, nil, fmt.Errorf("scratch: no real pid list from prepare: %w", err)
 	}
-	after, err := h.Lister()
+	after, err := h.lister()
 	if err != nil {
 		return nil, nil, err
 	}
@@ -218,11 +239,16 @@ func readPids(path string) ([]int, error) {
 	if err != nil {
 		return nil, err
 	}
+	return parsePids(string(data), path)
+}
+
+// parsePids reads whitespace-separated pids. what names the source in an error.
+func parsePids(text, what string) ([]int, error) {
 	var pids []int
-	for _, field := range strings.Fields(string(data)) {
+	for _, field := range strings.Fields(text) {
 		pid, err := strconv.Atoi(field)
 		if err != nil {
-			return nil, fmt.Errorf("%s: bad pid %q", path, field)
+			return nil, fmt.Errorf("%s: bad pid %q", what, field)
 		}
 		pids = append(pids, pid)
 	}
@@ -244,7 +270,7 @@ func (h *Harness) remove(dir string) error {
 		if err = os.RemoveAll(dir); err == nil {
 			return nil
 		}
-		h.Clock.Sleep(removeDelay)
+		h.clock.Sleep(removeDelay)
 	}
 	return fmt.Errorf("scratch: remove %s: %w", dir, err)
 }

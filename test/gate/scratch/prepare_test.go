@@ -12,16 +12,18 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+
+	"github.com/cleotev/browser_agent/test/gate/internal/gatetest"
 )
 
 func prepareBed(t *testing.T) (*fakeBed, string) {
 	t.Helper()
 	b := newFakeBed(t)
-	dir := filepath.Dir(b.L.Home)
-	if err := os.RemoveAll(b.L.Home); err != nil {
+	dir := filepath.Dir(b.l.Home)
+	if err := os.RemoveAll(b.l.Home); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.RemoveAll(b.L.Root); err != nil {
+	if err := os.RemoveAll(b.l.Root); err != nil {
 		t.Fatal(err)
 	}
 	return b, filepath.Join(dir, "out")
@@ -48,19 +50,19 @@ func TestPrepareMakesFirstRunAndOut(t *testing.T) {
 	if err := b.Prepare(out); err != nil {
 		t.Fatal(err)
 	}
-	for _, path := range []string{filepath.Join(b.L.Data(), "First Run"), out, b.L.homeMarker(), b.L.rootMarker()} {
+	for _, path := range []string{filepath.Join(b.l.Data(), "First Run"), out, b.l.homeMarker(), b.l.rootMarker()} {
 		if !exists(path) {
 			t.Errorf("no %s", path)
 		}
 	}
-	info, err := os.Stat(b.L.Home)
+	info, err := os.Stat(b.l.Home)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := info.Mode().Perm(); got != 0o700 {
 		t.Errorf("home mode = %04o", got)
 	}
-	data, err := os.ReadFile(b.L.RealBefore())
+	data, err := os.ReadFile(b.l.realBefore())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +72,7 @@ func TestPrepareMakesFirstRunAndOut(t *testing.T) {
 }
 
 func TestPrepareRootLength(t *testing.T) {
-	base := shortDir(t)
+	base := gatetest.ShortDir(t)
 	pad := func(n int) string {
 		return filepath.Join(base, strings.Repeat("r", n-len(base)-1))
 	}
@@ -85,11 +87,11 @@ func TestPrepareRootLength(t *testing.T) {
 	}
 
 	b, out := prepareBed(t)
-	b.L.Root = pad(82)
+	b.l.Root = pad(82)
 	if err := b.Prepare(out); err == nil {
 		t.Fatal("Prepare took a long root")
 	}
-	if exists(b.L.Home) {
+	if exists(b.l.Home) {
 		t.Error("a refused Prepare made the home")
 	}
 }
@@ -118,7 +120,7 @@ func TestPrepareKeepsSetOut(t *testing.T) {
 func TestPrepareDefaults(t *testing.T) {
 	o := PrepareOptions{}.Resolve()
 	for got, name := range map[string]string{o.Home: "home", o.Root: "root", o.Out: "out"} {
-		if want := filepath.Join(BaseDir(), name); got != want {
+		if want := filepath.Join(baseDir(), name); got != want {
 			t.Errorf("%s = %q, want %q", name, got, want)
 		}
 	}
@@ -157,7 +159,7 @@ func TestPrepareRefusesRealHome(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b.L.Home = real
+	b.l.Home = real
 	if err := b.Prepare(out); err == nil {
 		t.Fatal("Prepare took the real home")
 	}
@@ -186,15 +188,15 @@ func TestPrepareRefusesUnmarkedHome(t *testing.T) {
 func TestPrepareStopsLeftoverBeforeListing(t *testing.T) {
 	b := newFakeBed(t)
 	b.addRecord(t, 100, 1)
-	setLock(t, b.L, 100)
+	setLock(t, b.l, 100)
 	b.procs.onSignal = func(pid int, sig syscall.Signal) { b.procs.table[pid].dead = true }
-	b.Lister = func() ([]int, error) {
-		if _, alive := b.Procs.Info(100); alive {
+	b.lister = func() ([]int, error) {
+		if _, alive := b.procs.Info(100); alive {
 			t.Error("the lister ran before the leftover stopped")
 		}
 		return nil, nil
 	}
-	if err := b.Prepare(filepath.Join(filepath.Dir(b.L.Home), "out")); err != nil {
+	if err := b.Prepare(filepath.Join(filepath.Dir(b.l.Home), "out")); err != nil {
 		t.Fatal(err)
 	}
 	if len(b.procs.signals) != 1 {
@@ -205,23 +207,23 @@ func TestPrepareStopsLeftoverBeforeListing(t *testing.T) {
 func TestPrepareUnrecordedLiveLockRefuses(t *testing.T) {
 	b := newFakeBed(t)
 	b.procs.add(100, 1)
-	setLock(t, b.L, 100)
-	err := b.Prepare(filepath.Join(filepath.Dir(b.L.Home), "out"))
+	setLock(t, b.l, 100)
+	err := b.Prepare(filepath.Join(filepath.Dir(b.l.Home), "out"))
 	if err == nil || !strings.Contains(err.Error(), strconv.Itoa(100)) {
 		t.Fatalf("err = %v", err)
 	}
 	if len(b.procs.signals) != 0 {
 		t.Fatalf("signals = %+v", b.procs.signals)
 	}
-	if !exists(b.L.homeMarker()) {
+	if !exists(b.l.homeMarker()) {
 		t.Error("the home moved")
 	}
 }
 
 func TestPrepareMovesFailedHome(t *testing.T) {
 	b := newFakeBed(t)
-	dir := filepath.Dir(b.L.Home)
-	evidence := filepath.Join(b.L.Gate(), "evidence")
+	dir := filepath.Dir(b.l.Home)
+	evidence := filepath.Join(b.l.Gate(), "evidence")
 	if err := os.WriteFile(evidence, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -235,7 +237,7 @@ func TestPrepareMovesFailedHome(t *testing.T) {
 	if roots, _ := filepath.Glob(filepath.Join(dir, "failed-*", "root")); len(roots) != 1 {
 		t.Errorf("moved roots = %v", roots)
 	}
-	if exists(evidence) || !exists(b.L.homeMarker()) {
+	if exists(evidence) || !exists(b.l.homeMarker()) {
 		t.Error("the new home is not clean")
 	}
 
@@ -252,7 +254,7 @@ func TestPrepareMovesFailedHome(t *testing.T) {
 // goes aside with the old home.
 func TestPrepareMovesKeptRecordAside(t *testing.T) {
 	b := newFakeBed(t)
-	dir := filepath.Dir(b.L.Home)
+	dir := filepath.Dir(b.l.Home)
 	b.addRecord(t, 100, 1)
 	if err := b.Stop(false); err != nil {
 		t.Fatal(err)
@@ -278,11 +280,11 @@ func TestPrepareMovesKeptRecordAside(t *testing.T) {
 
 func TestPrepareListerErrorFails(t *testing.T) {
 	b, out := prepareBed(t)
-	b.Lister = func() ([]int, error) { return nil, errors.New("lister failed") }
+	b.lister = func() ([]int, error) { return nil, errors.New("lister failed") }
 	if err := b.Prepare(out); err == nil {
 		t.Fatal("Prepare passed with a failed lister")
 	}
-	if exists(b.L.RealBefore()) {
+	if exists(b.l.realBefore()) {
 		t.Error("real-before was written")
 	}
 }

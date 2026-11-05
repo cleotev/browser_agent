@@ -14,8 +14,8 @@ import (
 // DefaultDebugTimeout is the limit of one debug step.
 const DefaultDebugTimeout = 30 * time.Second
 
-// ErrSnippetThrew means at least one snippet threw. Its output line has the text.
-var ErrSnippetThrew = errors.New("scratch: a snippet threw an exception")
+// errSnippetThrew means at least one snippet threw. Its output line has the text.
+var errSnippetThrew = errors.New("scratch: a snippet threw an exception")
 
 // DebugOptions are the arguments of Debug.
 type DebugOptions struct {
@@ -36,11 +36,11 @@ type snippetLine struct {
 // Debug runs a flagged Chrome, attaches to the worker target, and evaluates each
 // file with one JSON line on out. The pipe fds die with the process, so one Debug
 // is one session, and it takes the whole list of files. It reads the files first,
-// so a bad path starts no Chrome. It returns ErrSnippetThrew after all files ran.
+// so a bad path starts no Chrome. It returns errSnippetThrew after all files ran.
 func (h *Harness) Debug(o DebugOptions, out io.Writer) error {
 	id := o.ExtID
 	if id == "" {
-		info, err := readExtInfo(h.L)
+		info, err := readExtInfo(h.l)
 		if err != nil {
 			return err
 		}
@@ -55,26 +55,37 @@ func (h *Harness) Debug(o DebugOptions, out io.Writer) error {
 		sources[i] = string(data)
 	}
 
-	p, err := h.openPipe(KindDebug, o.Profile, o.Owner)
+	p, err := h.openPipe(kindDebug, o.Profile, o.Owner)
 	if err != nil {
 		return err
 	}
-	target, err := p.findWorker(o.Timeout, id)
+	threw, err := p.runSnippets(o, id, sources, out)
 	if err != nil {
 		p.abort()
 		return err
+	}
+	p.finish()
+	if threw {
+		return errSnippetThrew
+	}
+	return nil
+}
+
+// runSnippets is the part of Debug with a Chrome running. It reports whether a
+// snippet threw.
+func (p *pipeRun) runSnippets(o DebugOptions, id string, sources []string, out io.Writer) (threw bool, err error) {
+	target, err := p.findWorker(o.Timeout, id)
+	if err != nil {
+		return false, err
 	}
 	session, err := p.attach(o.Timeout, target)
 	if err != nil {
-		p.abort()
-		return err
+		return false, err
 	}
-	threw := false
 	for i, file := range o.Files {
-		value, exception, err := p.evaluate(o.Timeout, session, sources[i], false)
+		value, exception, err := p.evaluate(o.Timeout, session, sources[i])
 		if err != nil {
-			p.abort()
-			return err
+			return threw, err
 		}
 		line := snippetLine{File: file, Value: value}
 		if exception != "" {
@@ -82,14 +93,9 @@ func (h *Harness) Debug(o DebugOptions, out io.Writer) error {
 		}
 		data, err := json.Marshal(line)
 		if err != nil {
-			p.abort()
-			return fmt.Errorf("scratch: encode line: %w", err)
+			return threw, fmt.Errorf("scratch: encode line: %w", err)
 		}
 		fmt.Fprintf(out, "%s\n", data)
 	}
-	p.finish()
-	if threw {
-		return ErrSnippetThrew
-	}
-	return nil
+	return threw, nil
 }

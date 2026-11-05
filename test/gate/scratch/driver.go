@@ -17,38 +17,34 @@ import (
 
 // Errors of the uidrive exit codes.
 var (
-	ErrFocus    = errors.New("scratch: focus guard: the front pid is not the scratch pid")
-	ErrNoMatch  = errors.New("scratch: no control matches")
-	ErrManyHits = errors.New("scratch: more than one control matches")
+	ErrFocus   = errors.New("scratch: focus guard: the front pid is not the scratch pid")
+	errNoMatch = errors.New("scratch: no control matches")
 )
 
 const uidriveLimit = 60 * time.Second
 
 // Grants is the result of uidrive check.
 type Grants struct {
-	Accessibility   bool
-	ScreenRecording bool
-	ScreenLocked    bool
+	accessibility   bool
+	screenRecording bool
+	screenLocked    bool
+	cliclick        bool // uidrive found the program that it clicks with.
 }
 
-// Driver controls the native window of one pid.
-type Driver interface {
-	Check() (Grants, error)
-	Activate(pid int) error
-	// Guard returns ErrFocus unless pid is known to be the front pid.
-	Guard(pid int) error
-	Key(pid int, spec string) error
-	Type(pid int, text string) error
-	Press(pid int, role, name string) error
+// driver controls the native window of one pid.
+type driver interface {
+	activate(pid int) error
+	// guard returns ErrFocus unless pid is known to be the front pid.
+	guard(pid int) error
+	key(pid int, spec string) error
+	typeText(pid int, text string) error
+	press(pid int, role, name string) error
 }
 
-// FindUIDrive returns the uidrive program: the flag, then LBA_GATE_UIDRIVE, then
-// the file beside this program.
-func FindUIDrive(flag string) (string, error) {
-	bin := flag
-	if bin == "" {
-		bin = os.Getenv(EnvUIDrive)
-	}
+// FindUIDrive returns the uidrive program: LBA_GATE_UIDRIVE, then the file beside
+// this program.
+func FindUIDrive() (string, error) {
+	bin := os.Getenv(EnvUIDrive)
 	if bin == "" {
 		self, err := os.Executable()
 		if err != nil {
@@ -66,7 +62,7 @@ func FindUIDrive(flag string) (string, error) {
 	return bin, nil
 }
 
-// UIDrive is the real Driver: one process of test/gate/uidrive for each call. The
+// UIDrive is the real driver: one process of test/gate/uidrive for each call. The
 // program runs its own guard before each key, so a Guard here is a second check.
 type UIDrive struct{ Bin string }
 
@@ -87,15 +83,13 @@ func (u UIDrive) run(args ...string) (string, error) {
 		case 3:
 			return "", fmt.Errorf("%w: %s", ErrFocus, detail)
 		case 4:
-			return "", fmt.Errorf("%w: %s", ErrNoMatch, detail)
-		case 5:
-			return "", fmt.Errorf("%w: %s", ErrManyHits, detail)
+			return "", fmt.Errorf("%w: %s", errNoMatch, detail)
 		}
 	}
 	return "", fmt.Errorf("scratch: uidrive %s: %w: %s", args[0], err, detail)
 }
 
-// Check parses the three lines of uidrive check. A missing or odd line is an
+// Check parses the four lines of uidrive check. A missing or odd line is an
 // error, so an unknown state never reads as a grant.
 func (u UIDrive) Check() (Grants, error) {
 	out, err := u.run("check")
@@ -114,15 +108,16 @@ func parseCheck(out string) (Grants, error) {
 		}
 		values[name] = value == "true"
 	}
-	for _, name := range []string{"accessibility", "screen_recording", "screen_locked"} {
+	for _, name := range []string{"accessibility", "screen_recording", "screen_locked", "cliclick"} {
 		if _, ok := values[name]; !ok {
 			return Grants{}, fmt.Errorf("scratch: uidrive check: no line %s", name)
 		}
 	}
 	return Grants{
-		Accessibility:   values["accessibility"],
-		ScreenRecording: values["screen_recording"],
-		ScreenLocked:    values["screen_locked"],
+		accessibility:   values["accessibility"],
+		screenRecording: values["screen_recording"],
+		screenLocked:    values["screen_locked"],
+		cliclick:        values["cliclick"],
 	}, nil
 }
 
@@ -131,27 +126,17 @@ func (u UIDrive) pidCall(verb string, pid int, args ...string) error {
 	return err
 }
 
-// Activate brings pid to the front.
-func (u UIDrive) Activate(pid int) error { return u.pidCall("activate", pid) }
+func (u UIDrive) activate(pid int) error { return u.pidCall("activate", pid) }
 
-// Guard runs the focus guard.
-func (u UIDrive) Guard(pid int) error { return u.pidCall("guard", pid) }
+func (u UIDrive) guard(pid int) error { return u.pidCall("guard", pid) }
 
-// Key posts one key, such as cmd+shift+g or return.
-func (u UIDrive) Key(pid int, spec string) error { return u.pidCall("key", pid, spec) }
+// key posts one key, such as cmd+shift+g or return.
+func (u UIDrive) key(pid int, spec string) error { return u.pidCall("key", pid, spec) }
 
-// Type posts text, with a guard before each character.
-func (u UIDrive) Type(pid int, text string) error { return u.pidCall("type", pid, text) }
+// typeText posts text, with a guard before each character.
+func (u UIDrive) typeText(pid int, text string) error { return u.pidCall("type", pid, text) }
 
-// Press presses the one control with this role and name prefix.
-func (u UIDrive) Press(pid int, role, name string) error {
+// press presses the one control with this role and name prefix.
+func (u UIDrive) press(pid int, role, name string) error {
 	return u.pidCall("press", pid, "--role", role, "--name", name)
-}
-
-// ignoreNoMatch returns nil for ErrNoMatch, so a caller can retry.
-func ignoreNoMatch(err error) error {
-	if errors.Is(err, ErrNoMatch) {
-		return nil
-	}
-	return err
 }

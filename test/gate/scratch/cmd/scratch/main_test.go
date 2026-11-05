@@ -10,7 +10,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -18,57 +17,38 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cleotev/browser_agent/test/gate/internal/gatetest"
 	"github.com/cleotev/browser_agent/test/gate/scratch"
 	"github.com/cleotev/browser_agent/test/internal/repo"
 )
 
-const noChrome = "/nonexistent/lba-gate-no-chrome"
+const noChrome = gatetest.NoChrome
 
 var (
 	fakeBin    string
 	scratchBin string
 )
 
-func TestMain(m *testing.M) { os.Exit(testMain(m)) }
-
-func testMain(m *testing.M) int {
-	// A test that forgets its fake fails here and cannot reach the real Chrome.
-	for name, value := range map[string]string{scratch.EnvChrome: noChrome, scratch.EnvUIDrive: noChrome + "-uidrive"} {
-		if err := os.Setenv(name, value); err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			return 1
-		}
-	}
-	dir, err := os.MkdirTemp("", "scratch-cli-*")
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		return 1
-	}
-	defer os.RemoveAll(dir)
-	if fakeBin, err = repo.Build(dir, "./test/gate/scratch/cmd/fakechrome", "lbatest"); err == nil {
-		scratchBin, err = repo.Build(dir, "./test/gate/scratch/cmd/scratch", "lbatest")
-	}
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		return 1
-	}
-	return m.Run()
+func TestMain(m *testing.M) {
+	os.Exit(gatetest.Run(m, scratch.EnvChrome, scratch.EnvUIDrive,
+		[]string{scratch.EnvHome, scratch.EnvRoot, scratch.EnvOut, scratch.EnvDryRun}, &fakeBin, &scratchBin))
 }
+
+// testedVersion passes the version check with no note.
+const testedVersion = "156.0.8078.80"
 
 // bed is one prepared scratch run for the real program.
 type bed struct {
-	l    scratch.Layout
-	dir  string
-	log  string
-	mode string
+	l       scratch.Layout
+	dir     string
+	log     string
+	mode    string
+	uidrive string // A fake uidrive. Empty leaves the path with no file.
 }
 
 func newBed(t *testing.T, mode string) *bed {
 	t.Helper()
-	dir, err := os.MkdirTemp("", "lg")
-	if err != nil {
-		t.Fatal(err)
-	}
+	dir := gatetest.ShortDir(t)
 	b := &bed{
 		l:    scratch.Layout{Home: filepath.Join(dir, "home"), Root: filepath.Join(dir, "root")},
 		dir:  dir,
@@ -79,7 +59,6 @@ func newBed(t *testing.T, mode string) *bed {
 		if out, err := b.command("stop", "--stop-wait", "2s", "--lock-wait", "1s").CombinedOutput(); err != nil {
 			t.Logf("cleanup stop: %v\n%s", err, out)
 		}
-		os.RemoveAll(dir)
 	})
 	out, err := b.command("prepare", "--home", b.l.Home, "--root", b.l.Root,
 		"--out", filepath.Join(dir, "out")).CombinedOutput()
@@ -90,20 +69,15 @@ func newBed(t *testing.T, mode string) *bed {
 }
 
 func (b *bed) env() []string {
-	var env []string
-	for _, kv := range os.Environ() {
-		name, _, _ := strings.Cut(kv, "=")
-		switch name {
-		case scratch.EnvHome, scratch.EnvRoot, scratch.EnvOut, scratch.EnvDryRun:
-		default:
-			env = append(env, kv)
-		}
-	}
-	return append(env,
+	env := append(repo.EnvWithout(scratch.EnvHome, scratch.EnvRoot, scratch.EnvOut, scratch.EnvDryRun),
 		scratch.EnvHome+"="+b.l.Home, scratch.EnvRoot+"="+b.l.Root,
 		scratch.EnvChrome+"="+fakeBin,
 		"FAKECHROME_MODE="+b.mode, "FAKECHROME_LOG="+b.log, "FAKECHROME_TTL=30s",
 		"SCRATCH="+scratchBin)
+	if b.uidrive != "" {
+		env = append(env, scratch.EnvUIDrive+"="+b.uidrive)
+	}
+	return env
 }
 
 // command runs the program. prepare and stop list the pids named like Chrome, and
@@ -147,22 +121,7 @@ func (b *bed) records(t *testing.T) []scratch.Record {
 
 func (b *bed) chromePids(t *testing.T) []int {
 	t.Helper()
-	data, err := os.ReadFile(b.log)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	var pids []int
-	for _, m := range regexp.MustCompile(`"event":"start","pid":(\d+)`).FindAllSubmatch(data, -1) {
-		pid, err := strconv.Atoi(string(m[1]))
-		if err != nil {
-			t.Fatal(err)
-		}
-		pids = append(pids, pid)
-	}
-	return pids
+	return gatetest.StartedPids(gatetest.ReadLog(t, b.log))
 }
 
 func waitFor(t *testing.T, limit time.Duration, what string, check func() bool) {
@@ -219,24 +178,31 @@ func (b *bed) startInShell(t *testing.T, tail string) int {
 }
 
 func TestTeardownAfterExit(t *testing.T) {
+	t.Parallel()
 	b := newBed(t, "ok")
 	b.startInShell(t, "exit 0")
 	b.waitClean(t)
+	if _, err := os.Stat(b.l.Gate()); err != nil {
+		t.Errorf("the watcher removed the home: %v", err)
+	}
 }
 
 func TestTeardownAfterCrash(t *testing.T) {
+	t.Parallel()
 	b := newBed(t, "ok")
 	b.startInShell(t, "kill -9 $$")
 	b.waitClean(t)
 }
 
 func TestTeardownAfterSIGTERM(t *testing.T) {
+	t.Parallel()
 	b := newBed(t, "ok")
 	b.startInShell(t, "kill -TERM $$")
 	b.waitClean(t)
 }
 
 func TestTeardownIgnoresTermThenKills(t *testing.T) {
+	t.Parallel()
 	b := newBed(t, "ignore-term")
 	cmd := exec.Command("/bin/sh", "-c", `"$SCRATCH" start --owner $$ --stop-wait 200ms; exit 0`)
 	cmd.Env = b.env()
@@ -244,15 +210,6 @@ func TestTeardownIgnoresTermThenKills(t *testing.T) {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	b.waitClean(t)
-}
-
-func TestTeardownKeepsHome(t *testing.T) {
-	b := newBed(t, "ok")
-	b.startInShell(t, "exit 0")
-	b.waitClean(t)
-	if _, err := os.Stat(b.l.Gate()); err != nil {
-		t.Errorf("the watcher removed the home: %v", err)
-	}
 }
 
 // waitLaunched waits for the first CDP call of a verb that stays in the foreground
@@ -277,17 +234,18 @@ func writeFile(t *testing.T, path, text string, mode os.FileMode) string {
 
 func stubext(t *testing.T) string {
 	t.Helper()
-	root, err := repo.Root()
+	dir, err := scratch.StubextDir()
 	if err != nil {
 		t.Fatal(err)
 	}
-	return filepath.Join(root, "test", "gate", "stubext")
+	return dir
 }
 
 func TestTeardownSetupProcessKilled(t *testing.T) {
+	t.Parallel()
 	b := newBed(t, "hang-cdp")
-	uidrive := writeFile(t, filepath.Join(b.dir, "uidrive"), "#!/bin/sh\nexit 0\n", 0o700)
-	setup := b.command("setup", "--ext", stubext(t), "--uidrive", uidrive, "--stop-wait", "3s")
+	b.uidrive = writeFile(t, filepath.Join(b.dir, "uidrive"), "#!/bin/sh\nexit 0\n", 0o700)
+	setup := b.command("setup", "--ext", stubext(t), "--stop-wait", "3s")
 	if err := setup.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -303,6 +261,7 @@ func TestTeardownSetupProcessKilled(t *testing.T) {
 }
 
 func TestTeardownDebugProcessSIGTERM(t *testing.T) {
+	t.Parallel()
 	b := newBed(t, "hang-cdp")
 	snippet := writeFile(t, filepath.Join(b.dir, "a.js"), "1", 0o600)
 	debug := b.command("debug", "--ext-id", "abc", "--stop-wait", "3s", snippet)
@@ -318,6 +277,7 @@ func TestTeardownDebugProcessSIGTERM(t *testing.T) {
 }
 
 func TestStartNoLockStopsChildExitsNonZero(t *testing.T) {
+	t.Parallel()
 	b := newBed(t, "nolock")
 	stdout, stderr, code := b.run(t, "start", "--owner", strconv.Itoa(os.Getpid()),
 		"--lock-wait", "200ms", "--stop-wait", "3s")
@@ -337,6 +297,7 @@ func TestStartNoLockStopsChildExitsNonZero(t *testing.T) {
 }
 
 func TestStartDefaultProfile(t *testing.T) {
+	t.Parallel()
 	b := newBed(t, "ok")
 	stdout, stderr, code := b.run(t, "start", "--owner", strconv.Itoa(os.Getpid()))
 	if code != 0 {
@@ -375,6 +336,7 @@ func (b *bed) fakeRun(t *testing.T) int {
 }
 
 func TestPidPrintsLivePid(t *testing.T) {
+	t.Parallel()
 	b := newBed(t, "ok")
 	pid := b.fakeRun(t)
 	stdout, stderr, code := b.run(t, "pid")
@@ -384,6 +346,7 @@ func TestPidPrintsLivePid(t *testing.T) {
 }
 
 func TestPidNoLock(t *testing.T) {
+	t.Parallel()
 	b := newBed(t, "ok")
 	if stdout, _, code := b.run(t, "pid"); code != 1 || stdout != "" {
 		t.Fatalf("exit %d, stdout %q", code, stdout)
@@ -398,6 +361,7 @@ func TestPidNoLock(t *testing.T) {
 }
 
 func TestAdoptRecordsLockPid(t *testing.T) {
+	t.Parallel()
 	b := newBed(t, "ok")
 	pid := b.fakeRun(t)
 	stdout, stderr, code := b.run(t, "adopt", "--owner", strconv.Itoa(os.Getpid()))
@@ -415,6 +379,7 @@ func TestAdoptRecordsLockPid(t *testing.T) {
 }
 
 func TestAdoptWatcherStopsOnOwnerGone(t *testing.T) {
+	t.Parallel()
 	b := newBed(t, "ok")
 	pid := b.fakeRun(t)
 	cmd := exec.Command("/bin/sh", "-c", `"$SCRATCH" adopt --owner $$ --stop-wait 3s; exit 0`)
@@ -426,6 +391,7 @@ func TestAdoptWatcherStopsOnOwnerGone(t *testing.T) {
 }
 
 func TestAdoptNoLock(t *testing.T) {
+	t.Parallel()
 	b := newBed(t, "ok")
 	if stdout, _, code := b.run(t, "adopt"); code != 1 || stdout != "" {
 		t.Fatalf("exit %d, stdout %q", code, stdout)
@@ -436,6 +402,7 @@ func TestAdoptNoLock(t *testing.T) {
 }
 
 func TestStopPassRemovesHomeAndRoot(t *testing.T) {
+	t.Parallel()
 	b := newBed(t, "ok")
 	if _, stderr, code := b.run(t, "start", "--owner", strconv.Itoa(os.Getpid())); code != 0 {
 		t.Fatalf("start: %s", stderr)
@@ -451,6 +418,7 @@ func TestStopPassRemovesHomeAndRoot(t *testing.T) {
 }
 
 func TestStopExitIsIdempotent(t *testing.T) {
+	t.Parallel()
 	b := newBed(t, "ok")
 	for range 2 {
 		if _, stderr, code := b.run(t, "stop"); code != 0 {
@@ -460,11 +428,8 @@ func TestStopExitIsIdempotent(t *testing.T) {
 }
 
 func TestPrepareOutputWorksInEval(t *testing.T) {
-	dir, err := os.MkdirTemp("", "lg")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer os.RemoveAll(dir)
+	t.Parallel()
+	dir := gatetest.ShortDir(t)
 	script := `eval "$("$SCRATCH" prepare --home "$D/ho me" --root "$D/root" --out "$D/out")" && ` +
 		`printf '%s\n' "$LBA_TEST_CHROME_HOME" "$LBA_TEST_ROOT" "$LBA_GATE_OUT"`
 	cmd := exec.Command("/bin/sh", "-c", script)
@@ -480,6 +445,7 @@ func TestPrepareOutputWorksInEval(t *testing.T) {
 }
 
 func TestUsageExitsTwo(t *testing.T) {
+	t.Parallel()
 	cases := [][]string{
 		{},
 		{"nonsense"},
@@ -511,6 +477,7 @@ func TestUsageExitsTwo(t *testing.T) {
 }
 
 func TestWatchRefusesRealHome(t *testing.T) {
+	t.Parallel()
 	home, err := os.UserHomeDir()
 	if err != nil {
 		t.Fatal(err)
@@ -523,32 +490,17 @@ func TestWatchRefusesRealHome(t *testing.T) {
 }
 
 func TestFocusGuardExitsThree(t *testing.T) {
+	t.Parallel()
 	b := newBed(t, "ok")
-	uidrive := writeFile(t, filepath.Join(b.dir, "uidrive"), `#!/bin/sh
+	b.uidrive = writeFile(t, filepath.Join(b.dir, "uidrive"), `#!/bin/sh
 case "$1" in guard) exit 3;; esac
 exit 0
 `, 0o700)
-	_, stderr, code := b.run(t, "setup", "--ext", stubext(t), "--uidrive", uidrive)
+	_, stderr, code := b.run(t, "setup", "--ext", stubext(t))
 	if code != 3 {
 		t.Fatalf("exit %d: %s", code, stderr)
 	}
 	b.waitClean(t)
-}
-
-// fakeApp makes an app bundle around a logging stub. The stub proves that no verb
-// runs it.
-func fakeApp(t *testing.T, dir string) (chrome, ran string) {
-	t.Helper()
-	contents := filepath.Join(dir, "Fake.app", "Contents")
-	if err := os.MkdirAll(filepath.Join(contents, "MacOS"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	writeFile(t, filepath.Join(contents, "Info.plist"), `<?xml version="1.0" encoding="UTF-8"?>
-<plist version="1.0"><dict><key>CFBundleShortVersionString</key><string>156.0.8078.80</string></dict></plist>
-`, 0o600)
-	ran = filepath.Join(dir, "chrome-ran")
-	chrome = writeFile(t, filepath.Join(contents, "MacOS", "Fake"), "#!/bin/sh\ntouch '"+ran+"'\n", 0o700)
-	return chrome, ran
 }
 
 // grantState returns a fake uidrive with this answer to check.
@@ -557,7 +509,8 @@ func grantState(accessibility, screenRecording, locked bool) string {
 case "$1" in check)
   echo accessibility=%t
   echo screen_recording=%t
-  echo screen_locked=%t;;
+  echo screen_locked=%t
+  echo cliclick=true;;
 esac
 `, accessibility, screenRecording, locked)
 }
@@ -581,18 +534,23 @@ func listFiles(t *testing.T, dir string) []string {
 }
 
 func TestDryRunStartsNoChrome(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	tmp := filepath.Join(dir, "tmp")
 	if err := os.Mkdir(tmp, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	chrome, ran := fakeApp(t, dir)
+	chrome, ran := gatetest.FakeApp(t, testedVersion)
 	uidrive := writeFile(t, filepath.Join(dir, "uidrive"), allGranted, 0o700)
-	cmd := exec.Command(scratchBin, "preflight", "--chrome", chrome, "--uidrive", uidrive)
-	cmd.Env = append(os.Environ(), scratch.EnvDryRun+"=1", "TMPDIR="+tmp)
-	out, _ := cmd.CombinedOutput() // cliclick may be missing, and that is a FAIL line.
+	cmd := exec.Command(scratchBin, "preflight")
+	cmd.Env = append(os.Environ(), scratch.EnvDryRun+"=1", scratch.EnvChrome+"="+chrome,
+		scratch.EnvUIDrive+"="+uidrive, "TMPDIR="+tmp)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Errorf("preflight: %v", err)
+	}
 	for _, want := range []string{"PASS accessibility", "PASS screen recording", "PASS screen unlocked",
-		"PASS Chrome version: 156.0.8078.80", " cliclick", "SKIP self-test"} {
+		"PASS Chrome version: " + testedVersion, "PASS cliclick", "SKIP self-test"} {
 		if !strings.Contains(string(out), want) {
 			t.Errorf("no %q in %q", want, out)
 		}
@@ -606,50 +564,40 @@ func TestDryRunStartsNoChrome(t *testing.T) {
 }
 
 func TestDryRunFailedCheckExitsOne(t *testing.T) {
-	dir := t.TempDir()
-	chrome, _ := fakeApp(t, dir)
-	cmd := exec.Command(scratchBin, "preflight", "--chrome", chrome, "--uidrive", filepath.Join(dir, "none"))
-	cmd.Env = append(os.Environ(), scratch.EnvDryRun+"=1")
+	t.Parallel()
+	chrome, _ := gatetest.FakeApp(t, testedVersion)
+	cmd := exec.Command(scratchBin, "preflight")
+	cmd.Env = append(os.Environ(), scratch.EnvDryRun+"=1", scratch.EnvChrome+"="+chrome,
+		scratch.EnvUIDrive+"="+filepath.Join(t.TempDir(), "none"))
 	var exit *exec.ExitError
 	if err := cmd.Run(); !errors.As(err, &exit) || exit.ExitCode() != 1 {
 		t.Fatalf("err = %v, want exit 1", err)
 	}
 }
 
-// makeEnv removes what an outer make or a GOFLAGS tag would leak into a child make.
-func makeEnv(extra ...string) []string {
-	var env []string
-	for _, kv := range os.Environ() {
-		name, _, _ := strings.Cut(kv, "=")
-		switch name {
-		case "MAKEFLAGS", "MFLAGS", "MAKELEVEL", "GOFLAGS":
-		default:
-			env = append(env, kv)
-		}
-	}
-	return append(env, extra...)
-}
-
 // The fake uidrive gives the grant state, so the result does not depend on the
 // grants or the screen of this computer. The fake uidrive wins over the real one
 // that make builds, because LBA_GATE_UIDRIVE comes before the file beside scratch.
+// So a stub swiftc is enough, and it comes first on PATH as in cmd/lba/build_test.go.
+// One GATE_BIN keeps the go build of each row in the cache.
 func TestMakeGatePreflightDryRun(t *testing.T) {
+	t.Parallel()
 	root, err := repo.Root()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := exec.LookPath("swiftc"); err != nil {
-		t.Skipf("swiftc not found: %v", err)
-	}
+	stubs := t.TempDir()
+	writeFile(t, filepath.Join(stubs, "swiftc"), "#!/bin/sh\nexit 0\n", 0o700)
+	bin := filepath.Join(t.TempDir(), "bin")
 	for _, tc := range []struct {
 		name    string
 		uidrive string
 		dryRun  string
 		want    []string
-		mayPass bool // cliclick may be missing, and that is a FAIL line.
+		passes  bool
 	}{
 		{"all granted", allGranted, "1", []string{"PASS accessibility", "PASS screen recording",
-			"PASS screen unlocked", "PASS Chrome version", " cliclick", "SKIP self-test"}, true},
+			"PASS screen unlocked", "PASS Chrome version", "PASS cliclick", "SKIP self-test"}, true},
 		{"locked screen", grantState(true, true, true), "1", []string{"FAIL screen unlocked",
 			"NEEDS PERSON: unlock the screen", "SKIP self-test"}, false},
 		{"grants missing", grantState(false, false, false), "1", []string{"FAIL accessibility",
@@ -667,15 +615,14 @@ func TestMakeGatePreflightDryRun(t *testing.T) {
 			if err := os.Mkdir(tmp, 0o700); err != nil {
 				t.Fatal(err)
 			}
-			chrome, ran := fakeApp(t, dir)
+			chrome, ran := gatetest.FakeApp(t, testedVersion)
 			uidrive := writeFile(t, filepath.Join(dir, "fake-uidrive"), tc.uidrive, 0o700)
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 			defer cancel()
-			cmd := exec.CommandContext(ctx, "make", "--no-print-directory", "gate-preflight",
-				"GATE_BIN="+filepath.Join(dir, "bin"))
+			cmd := exec.CommandContext(ctx, "make", "--no-print-directory", "gate-preflight", "GATE_BIN="+bin)
 			cmd.Dir = root
-			cmd.Env = makeEnv(scratch.EnvDryRun+"="+tc.dryRun, scratch.EnvChrome+"="+chrome,
-				scratch.EnvUIDrive+"="+uidrive, "TMPDIR="+tmp)
+			cmd.Env = gatetest.MakeEnv(scratch.EnvDryRun+"="+tc.dryRun, scratch.EnvChrome+"="+chrome,
+				scratch.EnvUIDrive+"="+uidrive, "TMPDIR="+tmp, "PATH="+stubs+":"+os.Getenv("PATH"))
 			out, err := cmd.CombinedOutput()
 			for _, want := range tc.want {
 				if !strings.Contains(string(out), want) {
@@ -683,7 +630,10 @@ func TestMakeGatePreflightDryRun(t *testing.T) {
 				}
 			}
 			var exit *exec.ExitError
-			if !tc.mayPass && !errors.As(err, &exit) {
+			if tc.passes && err != nil {
+				t.Errorf("make: %v\n%s", err, out)
+			}
+			if !tc.passes && !errors.As(err, &exit) {
 				t.Errorf("make: got %v, want a non-zero exit", err)
 			}
 			if _, err := os.Stat(ran); err == nil {

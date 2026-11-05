@@ -12,8 +12,8 @@ import (
 	"time"
 )
 
-// ErrCDPClosed means the pipe to Chrome ended.
-var ErrCDPClosed = errors.New("scratch: CDP pipe closed")
+// errCDPClosed means the pipe to Chrome ended.
+var errCDPClosed = errors.New("scratch: CDP pipe closed")
 
 const cdpWriteLimit = 5 * time.Second
 
@@ -22,10 +22,10 @@ type cdpReply struct {
 	err    error
 }
 
-// CDP is a client on Chrome's debug pipe. Each message is JSON with a NUL after it.
-// A reader goroutine matches replies by id and skips events, so a caller can send a
+// cdpClient is a client on Chrome's debug pipe. Each message is JSON with a NUL after
+// it. A reader goroutine matches replies by id and skips events, so a caller can send a
 // call, do other work, and then wait for the reply.
-type CDP struct {
+type cdpClient struct {
 	r, w *os.File
 
 	mu      sync.Mutex
@@ -34,21 +34,21 @@ type CDP struct {
 	failure error
 }
 
-// NewCDP starts a client that reads r and writes w. It owns both files.
-func NewCDP(r, w *os.File) *CDP {
-	c := &CDP{r: r, w: w, waiting: map[int]chan cdpReply{}}
+// newCDPClient starts a client that reads r and writes w. It owns both files.
+func newCDPClient(r, w *os.File) *cdpClient {
+	c := &cdpClient{r: r, w: w, waiting: map[int]chan cdpReply{}}
 	go c.read()
 	return c
 }
 
 // read runs until the pipe ends or a message does not parse. A bad message ends the
 // client, because a reply may be lost in it.
-func (c *CDP) read() {
+func (c *cdpClient) read() {
 	in := bufio.NewReader(c.r)
 	for {
 		raw, err := in.ReadBytes(0)
 		if err != nil {
-			c.fail(fmt.Errorf("%w: %v", ErrCDPClosed, err))
+			c.fail(fmt.Errorf("%w: %v", errCDPClosed, err))
 			return
 		}
 		var msg struct {
@@ -80,7 +80,7 @@ func (c *CDP) read() {
 }
 
 // fail ends every open wait and all later calls with err.
-func (c *CDP) fail(err error) {
+func (c *cdpClient) fail(err error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.failure == nil {
@@ -92,14 +92,14 @@ func (c *CDP) fail(err error) {
 	}
 }
 
-// Call is one CDP call in flight.
-type Call struct {
+// cdpCall is one CDP call in flight.
+type cdpCall struct {
 	method string
 	reply  chan cdpReply
 }
 
 // Send writes one call and returns at once. An empty session is the browser target.
-func (c *CDP) Send(session, method string, params any) (*Call, error) {
+func (c *cdpClient) Send(session, method string, params any) (*cdpCall, error) {
 	c.mu.Lock()
 	if c.failure != nil {
 		defer c.mu.Unlock()
@@ -107,7 +107,7 @@ func (c *CDP) Send(session, method string, params any) (*Call, error) {
 	}
 	c.next++
 	id := c.next
-	call := &Call{method: method, reply: make(chan cdpReply, 1)}
+	call := &cdpCall{method: method, reply: make(chan cdpReply, 1)}
 	c.waiting[id] = call.reply
 	c.mu.Unlock()
 
@@ -131,7 +131,7 @@ func (c *CDP) Send(session, method string, params any) (*Call, error) {
 }
 
 // Wait returns the result of a call, up to limit.
-func (call *Call) Wait(limit time.Duration) (json.RawMessage, error) {
+func (call *cdpCall) Wait(limit time.Duration) (json.RawMessage, error) {
 	timer := time.NewTimer(limit)
 	defer timer.Stop()
 	select {
@@ -146,7 +146,7 @@ func (call *Call) Wait(limit time.Duration) (json.RawMessage, error) {
 }
 
 // Call sends one call and waits for its result.
-func (c *CDP) Call(limit time.Duration, session, method string, params any) (json.RawMessage, error) {
+func (c *cdpClient) Call(limit time.Duration, session, method string, params any) (json.RawMessage, error) {
 	call, err := c.Send(session, method, params)
 	if err != nil {
 		return nil, err
@@ -155,7 +155,7 @@ func (c *CDP) Call(limit time.Duration, session, method string, params any) (jso
 }
 
 // Close closes both pipe ends.
-func (c *CDP) Close() {
+func (c *cdpClient) Close() {
 	c.w.Close()
 	c.r.Close()
 }

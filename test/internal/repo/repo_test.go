@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -83,6 +84,27 @@ func TestRootOutsideRepoFails(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), dir) {
 		t.Errorf("error %q does not name %s", err, dir)
+	}
+}
+
+func TestEnvWithout(t *testing.T) {
+	t.Setenv("LBA_REPO_DROP", "a")
+	t.Setenv("LBA_REPO_DROP_2", "b")
+	t.Setenv("LBA_REPO_DROP_NOT", "c")
+	t.Setenv("LBA_REPO_KEEP", "LBA_REPO_DROP=d")
+	env := EnvWithout("LBA_REPO_DROP", "LBA_REPO_DROP_2")
+	for _, kv := range []string{"LBA_REPO_DROP=a", "LBA_REPO_DROP_2=b"} {
+		if slices.Contains(env, kv) {
+			t.Errorf("env has %s", kv)
+		}
+	}
+	for _, kv := range []string{"LBA_REPO_DROP_NOT=c", "LBA_REPO_KEEP=LBA_REPO_DROP=d"} {
+		if !slices.Contains(env, kv) {
+			t.Errorf("env lost %s", kv)
+		}
+	}
+	if got := len(EnvWithout()); got != len(os.Environ()) {
+		t.Errorf("with no names: %d variables, want %d", got, len(os.Environ()))
 	}
 }
 

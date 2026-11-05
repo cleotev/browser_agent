@@ -5,6 +5,7 @@ package scratch
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -17,9 +18,9 @@ import (
 )
 
 const (
-	// StubHost is the native host of test/gate/stubext. It differs from
+	// stubHost is the native host of test/gate/stubext. It differs from
 	// install.HostName, so the self-test never starts the real host.
-	StubHost = "lba.gate.stub"
+	stubHost = "lba.gate.stub"
 
 	selfTestWait = 30 * time.Second
 	stubRel      = "test/gate/stubext"
@@ -28,15 +29,12 @@ const (
 // SelfTestLayout returns the folders of the self-test. They are apart from those of
 // a script, so preflight never touches a run in progress.
 func SelfTestLayout() (Layout, string) {
-	base := filepath.Join(BaseDir(), "preflight")
+	base := filepath.Join(baseDir(), "preflight")
 	return Layout{Home: filepath.Join(base, "home"), Root: filepath.Join(base, "root")}, filepath.Join(base, "out")
 }
 
 // StubextDir returns the stub extension in the repository.
-func StubextDir(flag string) (string, error) {
-	if flag != "" {
-		return flag, nil
-	}
+func StubextDir() (string, error) {
 	root, err := repo.Root()
 	if err != nil {
 		return "", err
@@ -52,7 +50,7 @@ func (h *Harness) SelfTest(stubext, out string, w io.Writer) error {
 		if stopErr := h.stopSettled(everyRecord); stopErr != nil {
 			h.logf("stop: %v", stopErr)
 		}
-		return fmt.Errorf("%w (kept %s)", err, h.L.Home)
+		return fmt.Errorf("%w (kept %s)", err, h.l.Home)
 	}
 	return nil
 }
@@ -64,16 +62,16 @@ func (h *Harness) selfTest(stubext, out string, w io.Writer) error {
 	if err := h.Prepare(out); err != nil {
 		return err
 	}
-	ext := filepath.Join(h.L.Gate(), "ext")
+	ext := filepath.Join(h.l.Gate(), "ext")
 	if err := os.CopyFS(ext, os.DirFS(stubext)); err != nil {
 		return fmt.Errorf("scratch: copy stubext: %w", err)
 	}
-	id, err := ManifestID(ext)
+	id, err := manifestID(ext)
 	if err != nil {
 		return err
 	}
-	hostLog, portLog := filepath.Join(h.L.Gate(), "host.log"), filepath.Join(h.L.Gate(), "port.log")
-	if err := writeStubHost(h.L, id, hostLog, portLog); err != nil {
+	hostLog, portLog := filepath.Join(h.l.Gate(), "host.log"), filepath.Join(h.l.Gate(), "port.log")
+	if err := writeStubHost(h.l, id, hostLog, portLog); err != nil {
 		return err
 	}
 
@@ -91,7 +89,7 @@ func (h *Harness) selfTest(stubext, out string, w io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if lock, ok := ReadLock(h.L.Data()); !ok || lock != pid {
+	if !h.lockNames(pid) {
 		return fmt.Errorf("scratch: the lock does not name pid %d", pid)
 	}
 	pass("lock pid")
@@ -106,8 +104,7 @@ func (h *Harness) selfTest(stubext, out string, w io.Writer) error {
 	}
 	pass("ps")
 
-	origin := originStart + id + "/"
-	err = h.waitLog(hostLog, "no native host line with the origin and the root", origin, "root="+h.L.Root)
+	err = h.waitLog(hostLog, "no native host line with the origin and the root", origin(id), "root="+h.l.Root)
 	if err != nil {
 		return err
 	}
@@ -117,12 +114,11 @@ func (h *Harness) selfTest(stubext, out string, w io.Writer) error {
 		return err
 	}
 	err = h.poll(selfTestWait, "no Cancel button", func() (bool, error) {
-		err := h.Driver.Press(pid, "AXButton", "cancel")
-		if err == nil {
-			return true, nil
+		err := h.Driver.press(pid, "AXButton", "cancel")
+		if errors.Is(err, errNoMatch) {
+			return false, nil // The bar can take a moment to appear in the tree.
 		}
-		// The bar can take a moment to appear in the accessibility tree.
-		return false, ignoreNoMatch(err)
+		return err == nil, err
 	})
 	if err != nil {
 		return err
@@ -168,11 +164,11 @@ func writeStubHost(l Layout, id, hostLog, portLog string) error {
 		return fmt.Errorf("scratch: host script: %w", err)
 	}
 	manifest, err := json.MarshalIndent(map[string]any{
-		"name":            StubHost,
+		"name":            stubHost,
 		"description":     "Gate self-test host",
 		"path":            script,
 		"type":            "stdio",
-		"allowed_origins": []string{originStart + id + "/"},
+		"allowed_origins": []string{origin(id)},
 	}, "", "  ")
 	if err != nil {
 		return fmt.Errorf("scratch: host manifest: %w", err)
@@ -181,7 +177,7 @@ func writeStubHost(l Layout, id, hostLog, portLog string) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("scratch: host folder: %w", err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, StubHost+".json"), manifest, 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, stubHost+".json"), manifest, 0o600); err != nil {
 		return fmt.Errorf("scratch: host manifest: %w", err)
 	}
 	return nil

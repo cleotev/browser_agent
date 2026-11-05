@@ -21,15 +21,15 @@ const watchPoll = 500 * time.Millisecond
 func (h *Harness) Watch(owner int) error {
 	gone := func(r Record) bool { return r.Owner == owner && h.ownerDead(r) }
 	waiting := func(r Record) bool { return r.Owner == owner && !h.ownerDead(r) }
-	var tried []Record
-	untried := func(r Record) bool { return gone(r) && !slices.ContainsFunc(tried, r.Same) }
+	var tried []Record // One try for each: a record that a stop left must not repeat.
+	untried := func(r Record) bool { return gone(r) && !slices.ContainsFunc(tried, r.same) }
 	for {
-		list, err := ReadRecords(h.L)
+		list, err := ReadRecords(h.l)
 		if err != nil {
 			h.watchLog("stop watching: %v", err)
 			return err
 		}
-		if hasRecord(list, untried) {
+		if slices.ContainsFunc(list, untried) {
 			h.watchLog("owner %d is gone, stopping its records", owner)
 			for _, r := range list {
 				if gone(r) {
@@ -41,30 +41,21 @@ func (h *Harness) Watch(owner int) error {
 			}
 			continue
 		}
-		if !hasRecord(list, waiting) {
+		if !slices.ContainsFunc(list, waiting) {
 			return nil
 		}
-		h.Clock.Sleep(watchPoll)
+		h.clock.Sleep(watchPoll)
 	}
-}
-
-func hasRecord(list []Record, match func(Record) bool) bool {
-	for _, r := range list {
-		if match(r) {
-			return true
-		}
-	}
-	return false
 }
 
 // watchLog appends one line to the watcher log. It makes no folder, so it cannot
 // rebuild a removed home, and a failed write is dropped.
 func (h *Harness) watchLog(format string, args ...any) {
-	f, err := os.OpenFile(h.L.WatchLog(), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	f, err := os.OpenFile(h.l.watchLog(), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
 		return
 	}
 	defer f.Close()
-	fmt.Fprintf(f, "%s pid %d: %s\n", h.Clock.Now().UTC().Format(time.RFC3339),
+	fmt.Fprintf(f, "%s pid %d: %s\n", h.clock.Now().UTC().Format(time.RFC3339),
 		os.Getpid(), fmt.Sprintf(format, args...))
 }

@@ -3,9 +3,6 @@
 package scratch
 
 import (
-	"bufio"
-	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -17,60 +14,23 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cleotev/browser_agent/test/internal/repo"
+	"github.com/cleotev/browser_agent/test/gate/internal/gatetest"
 )
 
-// noChrome is a path with no file. TestMain gives it to the harness, so a test that
-// forgets its fake fails and cannot reach the real Chrome.
-const noChrome = "/nonexistent/lba-gate-no-chrome"
+const noChrome = gatetest.NoChrome
 
 var (
 	fakeBin    string
 	scratchBin string
 )
 
-func TestMain(m *testing.M) { os.Exit(testMain(m)) }
-
-func testMain(m *testing.M) int {
-	for name, value := range map[string]string{EnvChrome: noChrome, EnvUIDrive: noChrome + "-uidrive"} {
-		if err := os.Setenv(name, value); err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			return 1
-		}
-	}
-	for _, name := range []string{EnvHome, EnvRoot, EnvOut, EnvDryRun, "CFFIXED_USER_HOME"} {
-		os.Unsetenv(name)
-	}
-	dir, err := os.MkdirTemp("", "scratch-test-*")
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		return 1
-	}
-	defer os.RemoveAll(dir)
-	if fakeBin, err = repo.Build(dir, "./test/gate/scratch/cmd/fakechrome", "lbatest"); err == nil {
-		scratchBin, err = repo.Build(dir, "./test/gate/scratch/cmd/scratch", "lbatest")
-	}
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		return 1
-	}
-	return m.Run()
-}
-
-// shortDir returns a temp folder short enough for the socket path limit.
-func shortDir(t *testing.T) string {
-	t.Helper()
-	dir, err := os.MkdirTemp("", "lg")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(dir) })
-	return dir
+func TestMain(m *testing.M) {
+	os.Exit(gatetest.Run(m, EnvChrome, EnvUIDrive, []string{EnvHome, EnvRoot, EnvOut, EnvDryRun}, &fakeBin, &scratchBin))
 }
 
 func newLayout(t *testing.T) Layout {
 	t.Helper()
-	dir := shortDir(t)
+	dir := gatetest.ShortDir(t)
 	return Layout{Home: filepath.Join(dir, "home"), Root: filepath.Join(dir, "root")}
 }
 
@@ -134,7 +94,7 @@ func (p *fakeProcs) Info(pid int) (int64, bool) {
 	return row.started, !row.dead
 }
 
-func (p *fakeProcs) Signal(pid int, sig syscall.Signal) error {
+func (p *fakeProcs) signal(pid int, sig syscall.Signal) error {
 	p.signals = append(p.signals, sent{pid, sig, p.clock.now})
 	if _, ok := p.table[pid]; !ok {
 		return syscall.ESRCH
@@ -168,7 +128,7 @@ func (c *fakeClock) Sleep(d time.Duration) {
 }
 
 // fakeHarness returns a harness with fake processes and a fake clock, on a marked
-// layout. The Lister gives the pids in real.
+// layout. The lister gives the pids in real.
 type fakeBed struct {
 	*Harness
 	procs *fakeProcs
@@ -183,17 +143,17 @@ func newFakeBed(t *testing.T) *fakeBed {
 	procs := &fakeProcs{table: map[int]*fakeProc{}, clock: clock}
 	b := &fakeBed{procs: procs, clock: clock, log: &strings.Builder{}}
 	b.Harness = &Harness{
-		L:        markedLayout(t),
-		Procs:    procs,
-		Clock:    clock,
+		l:        markedLayout(t),
+		procs:    procs,
+		clock:    clock,
 		Chrome:   noChrome,
-		Self:     noChrome,
+		self:     noChrome,
 		LockWait: DefaultLockWait,
 		StopWait: DefaultStopWait,
-		Log:      b.log,
-		Timing:   DefaultTiming,
+		log:      b.log,
+		timing:   defaultTiming,
 	}
-	b.Lister = func() ([]int, error) { return b.real, nil }
+	b.lister = func() ([]int, error) { return b.real, nil }
 	return b
 }
 
@@ -201,9 +161,9 @@ func newFakeBed(t *testing.T) *fakeBed {
 func (b *fakeBed) addRecord(t *testing.T, pid int, started int64) Record {
 	t.Helper()
 	b.procs.add(pid, started)
-	r := Record{PID: pid, Started: started, Owner: 1, OwnerStarted: 1, Kind: KindStart,
+	r := Record{PID: pid, Started: started, Owner: 1, OwnerStarted: 1, Kind: kindStart,
 		Spawned: b.clock.now.Add(-time.Hour)}
-	if err := addRecord(b.L, r); err != nil {
+	if err := addRecord(b.l, r); err != nil {
 		t.Fatal(err)
 	}
 	return r
@@ -211,7 +171,7 @@ func (b *fakeBed) addRecord(t *testing.T, pid int, started int64) Record {
 
 func (b *fakeBed) records(t *testing.T) []Record {
 	t.Helper()
-	list, err := ReadRecords(b.L)
+	list, err := ReadRecords(b.l)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -234,11 +194,11 @@ func newRealBed(t *testing.T, mode string) *realBed {
 	t.Setenv("FAKECHROME_TTL", "30s")
 	t.Setenv("FAKECHROME_LOCK_DELAY", "")
 	h := New(l, fakeBin, testWriter{t})
-	h.Self = scratchBin
+	h.self = scratchBin
 	h.LockWait = 5 * time.Second
 	h.StopWait = 3 * time.Second
-	h.Lister = func() ([]int, error) { return nil, nil }
-	h.Timing = Timing{Reply: 3 * time.Second, Ready: 3 * time.Second, Load: 3 * time.Second,
+	h.lister = func() ([]int, error) { return nil, nil }
+	h.timing = timing{Reply: 3 * time.Second, Ready: 3 * time.Second, Load: 3 * time.Second,
 		Close: 3 * time.Second, Poll: 10 * time.Millisecond}
 	t.Cleanup(func() {
 		if err := h.stopSettled(everyRecord); err != nil {
@@ -260,40 +220,7 @@ func (w testWriter) Write(p []byte) (int, error) {
 
 var _ io.Writer = testWriter{}
 
-// chromeEntry is one line of the fake Chrome log.
-type chromeEntry struct {
-	Event  string            `json:"event"`
-	PID    int               `json:"pid"`
-	Argv   []string          `json:"argv"`
-	Env    map[string]string `json:"env"`
-	Method string            `json:"method"`
-	Expr   string            `json:"expr"`
-}
-
-func readChromeLog(t *testing.T, path string) []chromeEntry {
-	t.Helper()
-	f, err := os.Open(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer f.Close()
-	var list []chromeEntry
-	in := bufio.NewScanner(f)
-	in.Buffer(nil, 1<<20)
-	for in.Scan() {
-		var e chromeEntry
-		if err := json.Unmarshal(in.Bytes(), &e); err != nil {
-			t.Fatalf("log line %q: %v", in.Text(), err)
-		}
-		list = append(list, e)
-	}
-	return list
-}
-
-func cdpMethods(list []chromeEntry) []string {
+func cdpMethods(list []gatetest.Entry) []string {
 	var methods []string
 	for _, e := range list {
 		if e.Event == "cdp" {
@@ -301,17 +228,6 @@ func cdpMethods(list []chromeEntry) []string {
 		}
 	}
 	return methods
-}
-
-// startedPids returns the pid of each Chrome start in the log.
-func startedPids(list []chromeEntry) []int {
-	var pids []int
-	for _, e := range list {
-		if e.Event == "start" {
-			pids = append(pids, e.PID)
-		}
-	}
-	return pids
 }
 
 // waitDeadPid polls until a real pid is dead.
@@ -338,8 +254,6 @@ type fakeDriver struct {
 	guardErr  error
 	moveAfter int
 	keys      int
-	grants    Grants
-	checkErr  error
 	onPress   func() error
 }
 
@@ -358,10 +272,9 @@ func (d *fakeDriver) sendKey(call string) error {
 	return nil
 }
 
-func (d *fakeDriver) Check() (Grants, error) { return d.grants, d.checkErr }
-func (d *fakeDriver) Activate(pid int) error { d.record("activate"); return nil }
+func (d *fakeDriver) activate(pid int) error { d.record("activate"); return nil }
 
-func (d *fakeDriver) Guard(pid int) error {
+func (d *fakeDriver) guard(pid int) error {
 	d.record("guard")
 	if d.guardErr != nil {
 		return d.guardErr
@@ -372,10 +285,10 @@ func (d *fakeDriver) Guard(pid int) error {
 	return nil
 }
 
-func (d *fakeDriver) Key(pid int, spec string) error  { return d.sendKey("key " + spec) }
-func (d *fakeDriver) Type(pid int, text string) error { return d.sendKey("type " + text) }
+func (d *fakeDriver) key(pid int, spec string) error      { return d.sendKey("key " + spec) }
+func (d *fakeDriver) typeText(pid int, text string) error { return d.sendKey("type " + text) }
 
-func (d *fakeDriver) Press(pid int, role, name string) error {
+func (d *fakeDriver) press(pid int, role, name string) error {
 	d.record("press " + role + " " + name)
 	if d.onPress != nil {
 		return d.onPress()

@@ -9,24 +9,26 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"golang.org/x/sys/unix"
 )
 
-// ErrCorruptRecords means pids.json does not parse. No signal follows from it.
-var ErrCorruptRecords = errors.New("scratch: corrupt pid records")
+// errCorruptRecords means pids.json does not parse. No signal follows from it.
+var errCorruptRecords = errors.New("scratch: corrupt pid records")
 
 // Record kinds.
 const (
-	KindStart = "start"
-	KindSetup = "setup"
-	KindDebug = "debug"
+	kindStart = "start"
+	kindSetup = "setup"
+	kindDebug = "debug"
 	KindAdopt = "adopt"
 )
 
 // Record is one scratch Chrome. Started is the process start time, so a reused
-// pid does not match. OwnerStarted does the same for the owner.
+// pid does not match. OwnerStarted does the same for the owner. Kind is for a person
+// who reads pids.json in a kept home: it is evidence, and no code acts on it.
 type Record struct {
 	PID          int       `json:"pid"`
 	Started      int64     `json:"started"`
@@ -36,15 +38,15 @@ type Record struct {
 	Spawned      time.Time `json:"spawned"`
 }
 
-// Same reports whether r and o name one process.
-func (r Record) Same(o Record) bool { return r.PID == o.PID && r.Started == o.Started }
+// same reports whether r and o name one process.
+func (r Record) same(o Record) bool { return r.PID == o.PID && r.Started == o.Started }
 
 func (l Layout) recordPath() string { return filepath.Join(l.Gate(), "pids.json") }
 func (l Layout) recordLock() string { return filepath.Join(l.Gate(), "pids.lock") }
 
 // ReadRecords returns the list. A missing file is an empty list. It takes no lock,
 // because a write is a rename, and it creates nothing, so a watcher cannot rebuild
-// a removed home. A file that does not parse returns ErrCorruptRecords.
+// a removed home. A file that does not parse returns errCorruptRecords.
 func ReadRecords(l Layout) ([]Record, error) {
 	data, err := os.ReadFile(l.recordPath())
 	if errors.Is(err, fs.ErrNotExist) {
@@ -55,18 +57,18 @@ func ReadRecords(l Layout) ([]Record, error) {
 	}
 	var list []Record
 	if err := json.Unmarshal(data, &list); err != nil {
-		return nil, fmt.Errorf("%w: %s: %v", ErrCorruptRecords, l.recordPath(), err)
+		return nil, fmt.Errorf("%w: %s: %v", errCorruptRecords, l.recordPath(), err)
 	}
 	if list == nil {
-		return nil, fmt.Errorf("%w: %s: not a list", ErrCorruptRecords, l.recordPath())
+		return nil, fmt.Errorf("%w: %s: not a list", errCorruptRecords, l.recordPath())
 	}
 	return list, nil
 }
 
-// UpdateRecords changes the list under the lock: flock on a separate file, read
+// updateRecords changes the list under the lock: flock on a separate file, read
 // again, write a temporary file, rename. It fails if the gate folder is gone, and
 // it does not make that folder.
-func UpdateRecords(l Layout, change func([]Record) []Record) error {
+func updateRecords(l Layout, change func([]Record) []Record) error {
 	f, err := os.OpenFile(l.recordLock(), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return fmt.Errorf("scratch: open lock: %w", err)
@@ -116,20 +118,12 @@ func writeRecords(l Layout, list []Record) error {
 	return nil
 }
 
-// addRecord appends r.
 func addRecord(l Layout, r Record) error {
-	return UpdateRecords(l, func(list []Record) []Record { return append(list, r) })
+	return updateRecords(l, func(list []Record) []Record { return append(list, r) })
 }
 
-// dropRecord removes r.
 func dropRecord(l Layout, r Record) error {
-	return UpdateRecords(l, func(list []Record) []Record {
-		kept := list[:0:0]
-		for _, old := range list {
-			if !old.Same(r) {
-				kept = append(kept, old)
-			}
-		}
-		return kept
+	return updateRecords(l, func(list []Record) []Record {
+		return slices.DeleteFunc(list, r.same)
 	})
 }

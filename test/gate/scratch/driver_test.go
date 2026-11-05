@@ -25,24 +25,29 @@ func TestUIDriveExitCodes(t *testing.T) {
 	cases := []struct {
 		code int
 		want error
-	}{{3, ErrFocus}, {4, ErrNoMatch}, {5, ErrManyHits}}
+	}{{3, ErrFocus}, {4, errNoMatch}}
 	for _, c := range cases {
 		d := scriptDriver(t, fmt.Sprintf("echo why >&2; exit %d", c.code))
-		err := d.Press(1, "AXButton", "cancel")
+		err := d.press(1, "AXButton", "cancel")
 		if !errors.Is(err, c.want) || !strings.Contains(err.Error(), "why") {
 			t.Errorf("exit %d: err = %v", c.code, err)
 		}
 	}
-	if err := scriptDriver(t, "exit 1").Guard(1); err == nil || errors.Is(err, ErrFocus) {
+	if err := scriptDriver(t, "exit 1").guard(1); err == nil || errors.Is(err, ErrFocus) {
 		t.Errorf("exit 1: err = %v", err)
+	}
+	// More than one match is a plain failure, with the list from stderr.
+	err := scriptDriver(t, "echo why >&2; exit 5").press(1, "AXButton", "cancel")
+	if err == nil || errors.Is(err, errNoMatch) || !strings.Contains(err.Error(), "why") {
+		t.Errorf("exit 5: err = %v", err)
 	}
 }
 
 func TestUIDriveArgs(t *testing.T) {
 	log := filepath.Join(t.TempDir(), "args")
 	d := scriptDriver(t, `printf '%s|' "$@" >> '`+log+`'; echo >> '`+log+`'`)
-	calls := []error{d.Activate(7), d.Guard(7), d.Key(7, "cmd+shift+g"), d.Type(7, "/a b"),
-		d.Press(7, "AXButton", "cancel")}
+	calls := []error{d.activate(7), d.guard(7), d.key(7, "cmd+shift+g"), d.typeText(7, "/a b"),
+		d.press(7, "AXButton", "cancel")}
 	for _, err := range calls {
 		if err != nil {
 			t.Fatal(err)
@@ -59,12 +64,12 @@ func TestUIDriveArgs(t *testing.T) {
 }
 
 func TestUIDriveCheck(t *testing.T) {
-	d := scriptDriver(t, `printf 'accessibility=true\nscreen_recording=false\nscreen_locked=true\n'`)
+	d := scriptDriver(t, `printf 'accessibility=true\nscreen_recording=false\nscreen_locked=true\ncliclick=true\n'`)
 	g, err := d.Check()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := (Grants{Accessibility: true, ScreenLocked: true}); g != want {
+	if want := (Grants{accessibility: true, screenLocked: true, cliclick: true}); g != want {
 		t.Errorf("grants = %+v", g)
 	}
 }
@@ -73,7 +78,9 @@ func TestParseCheckBadOutput(t *testing.T) {
 	for _, out := range []string{
 		"",
 		"accessibility=true\nscreen_recording=true\n",
-		"accessibility=1\nscreen_recording=true\nscreen_locked=false\n",
+		"accessibility=true\nscreen_recording=true\nscreen_locked=false\n",
+		"accessibility=1\nscreen_recording=true\nscreen_locked=false\ncliclick=true\n",
+		"accessibility=true\nscreen_recording=true\nscreen_locked=false\ncliclick=yes\n",
 		"nonsense\n",
 	} {
 		if g, err := parseCheck(out); err == nil {
@@ -87,18 +94,16 @@ func TestFindUIDrive(t *testing.T) {
 	if err := os.WriteFile(file, nil, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := FindUIDrive(file); err != nil || got != file {
-		t.Errorf("flag: %q, %v", got, err)
-	}
 	t.Setenv(EnvUIDrive, file)
-	if got, err := FindUIDrive(""); err != nil || got != file {
+	if got, err := FindUIDrive(); err != nil || got != file {
 		t.Errorf("env: %q, %v", got, err)
 	}
 	t.Setenv(EnvUIDrive, noChrome)
-	if got, err := FindUIDrive(""); err == nil {
+	if got, err := FindUIDrive(); err == nil {
 		t.Errorf("missing: %q", got)
 	}
-	if got, err := FindUIDrive(filepath.Dir(file)); err == nil {
+	t.Setenv(EnvUIDrive, filepath.Dir(file))
+	if got, err := FindUIDrive(); err == nil {
 		t.Errorf("directory: %q", got)
 	}
 }

@@ -45,7 +45,7 @@ func TestRealProcsStartTimeStable(t *testing.T) {
 
 func TestRealProcsRefusesGroupPids(t *testing.T) {
 	for _, pid := range []int{0, -1} {
-		if err := (RealProcs{}).Signal(pid, 0); err == nil {
+		if err := (RealProcs{}).signal(pid, 0); err == nil {
 			t.Errorf("Signal(%d) worked", pid)
 		}
 	}

@@ -14,7 +14,7 @@ import (
 
 func TestRecordRoundTrip(t *testing.T) {
 	l := markedLayout(t)
-	want := Record{PID: 7, Started: 8, Owner: 9, OwnerStarted: 10, Kind: KindSetup,
+	want := Record{PID: 7, Started: 8, Owner: 9, OwnerStarted: 10, Kind: kindSetup,
 		Spawned: time.Date(2026, 11, 5, 1, 2, 3, 4, time.UTC)}
 	if err := addRecord(l, want); err != nil {
 		t.Fatal(err)
@@ -68,8 +68,8 @@ func TestRecordCorruptIsError(t *testing.T) {
 		if err := os.WriteFile(l.recordPath(), []byte(body), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := ReadRecords(l); !errors.Is(err, ErrCorruptRecords) {
-			t.Errorf("body %q: err = %v, want ErrCorruptRecords", body, err)
+		if _, err := ReadRecords(l); !errors.Is(err, errCorruptRecords) {
+			t.Errorf("body %q: err = %v, want errCorruptRecords", body, err)
 		}
 	}
 }

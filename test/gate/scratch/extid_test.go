@@ -21,7 +21,7 @@ func repoPath(t *testing.T, rel string) string {
 }
 
 func TestExtensionIDMatchesProduct(t *testing.T) {
-	got, err := ManifestID(repoPath(t, "extension"))
+	got, err := manifestID(repoPath(t, "extension"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -32,8 +32,8 @@ func TestExtensionIDMatchesProduct(t *testing.T) {
 
 func TestExtensionIDBadKey(t *testing.T) {
 	for _, key := range []string{"", "!!!", "aGVsbG8="} {
-		if id, err := ExtensionID(key); err == nil {
-			t.Errorf("ExtensionID(%q) = %q, want an error", key, id)
+		if id, err := extensionID(key); err == nil {
+			t.Errorf("extensionID(%q) = %q, want an error", key, id)
 		}
 	}
 }
@@ -43,7 +43,7 @@ func TestManifestWithoutKey(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "manifest.json"), []byte(`{"name":"x"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if id, err := ManifestID(dir); err == nil {
-		t.Errorf("ManifestID = %q, want an error", id)
+	if id, err := manifestID(dir); err == nil {
+		t.Errorf("manifestID = %q, want an error", id)
 	}
 }

@@ -9,8 +9,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
-	"strconv"
-	"strings"
 	"syscall"
 	"time"
 
@@ -23,13 +21,13 @@ const szomb = 5
 
 const pgrepPath = "/usr/bin/pgrep"
 
-// Procs is the process table. The fake one in the tests holds no real process.
-type Procs interface {
+// procTable is the process table. The fake one in the tests holds no real process.
+type procTable interface {
 	// Info returns the start time of pid and whether it is alive. A zombie or
 	// a missing pid is not alive. started is 0 if the process is gone.
 	Info(pid int) (started int64, alive bool)
-	// Signal sends sig to pid.
-	Signal(pid int, sig syscall.Signal) error
+	// signal sends sig to pid.
+	signal(pid int, sig syscall.Signal) error
 }
 
 // RealProcs is the process table of this computer.
@@ -46,20 +44,20 @@ func (RealProcs) Info(pid int) (int64, bool) {
 	return t.Sec*1_000_000 + int64(t.Usec), kp.Proc.P_stat != szomb
 }
 
-// Signal sends sig to pid only.
-func (RealProcs) Signal(pid int, sig syscall.Signal) error {
+// signal sends sig to pid only.
+func (RealProcs) signal(pid int, sig syscall.Signal) error {
 	if pid <= 0 { // kill(2) on 0 or a negative value reaches a process group.
 		return fmt.Errorf("scratch: bad pid %d", pid)
 	}
 	return syscall.Kill(pid, sig)
 }
 
-// Lister returns the pids of the programs with the name of Chrome. They include
+// lister returns the pids of the programs with the name of Chrome. They include
 // the real Chrome, so a run can compare them. It only reads the process table.
-type Lister func() ([]int, error)
+type lister func() ([]int, error)
 
-// PgrepLister lists the processes named like the chrome executable.
-func PgrepLister(chrome string) Lister {
+// pgrepLister lists the processes named like the chrome executable.
+func pgrepLister(chrome string) lister {
 	return func() ([]int, error) { return pgrep(pgrepPath, filepath.Base(chrome)) }
 }
 
@@ -74,29 +72,23 @@ func pgrep(bin, name string) ([]int, error) {
 		}
 		return nil, fmt.Errorf("scratch: list %q: %w", name, err)
 	}
-	var pids []int
-	for _, field := range strings.Fields(string(out)) {
-		pid, err := strconv.Atoi(field)
-		if err != nil {
-			return nil, fmt.Errorf("scratch: list %q: bad pid %q", name, field)
-		}
-		pids = append(pids, pid)
+	pids, err := parsePids(string(out), fmt.Sprintf("scratch: list %q", name))
+	if err != nil {
+		return nil, err
 	}
 	slices.Sort(pids)
 	return pids, nil
 }
 
-// Clock is the time source. The fake one in the tests does not sleep.
-type Clock interface {
+// clock is the time source. The fake one in the tests does not sleep.
+type clock interface {
 	Now() time.Time
 	Sleep(time.Duration)
 }
 
-// RealClock is the clock of this computer.
-type RealClock struct{}
+// realClock is the clock of this computer.
+type realClock struct{}
 
-// Now returns the time.
-func (RealClock) Now() time.Time { return time.Now() }
+func (realClock) Now() time.Time { return time.Now() }
 
-// Sleep sleeps.
-func (RealClock) Sleep(d time.Duration) { time.Sleep(d) }
+func (realClock) Sleep(d time.Duration) { time.Sleep(d) }

@@ -7,6 +7,7 @@ These tools let a gate subagent drive a real scratch Chrome and its native windo
 | `test/gate/scratch` | Library. It starts, records, and stops a scratch Chrome. Tag `lbatest`. |
 | `test/gate/scratch/cmd/scratch` | The `scratch` program. |
 | `test/gate/scratch/cmd/fakechrome` | Fake Chrome for the tests. |
+| `test/gate/internal/gatetest` | What the test packages share: `TestMain` setup, the fake Chrome log, and a fake app bundle. |
 | `test/gate/uidrive` | The `uidrive` program in Swift. It reads and drives the window of one pid. |
 | `test/gate/stubext` | Stub extension for the self-test. It connects to the host `lba.gate.stub`, never to `lba`. |
 | `test/gate/static_test.go` | Static checks of the tree and the release binary. |
@@ -53,13 +54,13 @@ Only one Chrome holds a scratch folder. `start`, `setup`, and `debug` refuse a l
 | Verb | Flags | What it does |
 |---|---|---|
 | `prepare` | `--home`, `--root`, `--out` | Makes a clean run and prints the `export` lines. |
-| `setup` | `--ext` (required), `--profile`, `--owner`, `--uidrive`, `--chrome` | Loads an unpacked extension with a flagged Chrome, and answers the file dialog by script. It writes `gate/ext.json`, ends Chrome, and prints the extension ID. The manifest needs a `key`. |
-| `start` | `--profile`, `--owner`, `--chrome` | Starts Chrome with `--profile-directory=<profile>` as its only flag. The default profile is `Default`, and a profile must be one folder name. It prints the pid once the lock names it. |
+| `setup` | `--ext` (required), `--profile`, `--owner` | Loads an unpacked extension with a flagged Chrome, and answers the file dialog by script. It writes `gate/ext.json`, ends Chrome, and prints the extension ID. The manifest needs a `key`. |
+| `start` | `--profile`, `--owner` | Starts Chrome with `--profile-directory=<profile>` as its only flag. The default profile is `Default`, and a profile must be one folder name. It prints the pid once the lock names it. |
 | `stop` | `--pass` | Stops all recorded pids. See [Teardown](#teardown). |
-| `debug` | `--ext-id`, `--timeout`, `--profile`, `--owner`, `--chrome`, then `<snippet.js>...` | Starts a flagged Chrome, and evaluates each file in the extension worker. It prints one JSON line for each file, `{"file":...,"value":...,"exception":...}`, and ends Chrome. It exits 1 if a snippet threw. The ID comes from `gate/ext.json` by default. `--timeout` is the limit of one step, 30 s by default. |
+| `debug` | `--ext-id`, `--timeout`, `--profile`, `--owner`, then `<snippet.js>...` | Starts a flagged Chrome, and evaluates each file in the extension worker. It prints one JSON line for each file, `{"file":...,"value":...,"exception":...}`, and ends Chrome. It exits 1 if a snippet threw. The ID comes from `gate/ext.json` by default. `--timeout` is the limit of one step, 30 s by default. |
 | `pid` | none | Prints the pid that holds the scratch lock. It exits 1 if no live process does. A process that started after the lock was written does not hold it, because it only reuses the pid of a dead Chrome. |
 | `adopt` | `--owner` | Records the pid that holds the lock, by the rule of `pid`, and starts a watcher. Use it for a Chrome that `browser_launch` started. It prints the pid and exits 1 with no live lock. A recorded pid stays as it is. |
-| `preflight` | `--stubext`, `--uidrive`, `--chrome` | See [Preflight](#preflight). |
+| `preflight` | none | See [Preflight](#preflight). |
 | `watch` | `--home`, `--owner` | Internal. `start`, `setup`, `debug`, and `adopt` run it. |
 
 `setup`, `start`, `stop`, `debug`, `adopt`, `watch`, and `preflight` also take `--lock-wait` (15 s) and `--stop-wait` (15 s). These are for tests. A debug run has no way to last across two calls, because its pipe dies with the process, so pass all snippets to one `debug`.
@@ -71,8 +72,8 @@ Only one Chrome holds a scratch folder. `start`, `setup`, and `debug` refuse a l
 | `LBA_TEST_CHROME_HOME` | The scratch home. |
 | `LBA_TEST_ROOT` | The scratch state folder of `lba`. |
 | `LBA_GATE_OUT` | The output folder of a run. It must be outside the repository. |
-| `LBA_GATE_CHROME` | The Chrome to run, after `--chrome`. The tests set it to a path with no file. |
-| `LBA_GATE_UIDRIVE` | The `uidrive` to run, after `--uidrive`. The next choice is the file beside `scratch`. |
+| `LBA_GATE_CHROME` | The Chrome to run. The default is the path of the real Chrome. The tests set it to a path with no file. |
+| `LBA_GATE_UIDRIVE` | The `uidrive` to run. The default is the file beside `scratch`. |
 | `GATE_DRY_RUN` | The value `1` makes a dry `preflight`. |
 
 ## File layout
@@ -139,7 +140,7 @@ These come from spec 17.1, "Gate runs", item 4.
 | `SKIP self-test` | A dry run. |
 | `SKIP self-test: a check failed` | No dry run, and a check failed. No Chrome started. |
 
-The checks are `accessibility`, `screen recording`, `screen unlocked`, `Chrome version`, and `cliclick`, in this order. A Chrome below major 156 fails. A Chrome above 156.0.8078.80 passes with a note. The version comes from the app bundle, so Chrome does not run.
+The checks are `accessibility`, `screen recording`, `screen unlocked`, `Chrome version`, and `cliclick`, in this order. `uidrive check` answers all but the version, so with no `uidrive` those four lines fail. A Chrome below major 156 fails. A Chrome above 156.0.8078.80 passes with a note. The version comes from the app bundle, so Chrome does not run.
 
 The self-test prints `PASS` lines for `setup run`, `lock pid`, `ps`, `host log`, `Cancel press`, `detach:canceled_by_user`, and `real pids unchanged`. Then it prints `PASS self-test`, or `FAIL self-test: <reason>` with the kept home in the reason.
 
@@ -176,11 +177,11 @@ Every action names a pid. Nothing acts on an app name or on "the front app". Usa
 | 2 | Bad usage. |
 | 3 | Focus guard. The front pid differs or is unknown, so no key or click went out. |
 | 4 | No match. |
-| 5 | More than one match. Use `--index`. |
+| 5 | More than one match. stderr lists them. Use `--index`. |
 
 | Command | What it does |
 |---|---|
-| `check` | Prints `accessibility=`, `screen_recording=`, and `screen_locked=`. It never prompts. |
+| `check` | Prints `accessibility=`, `screen_recording=`, `screen_locked=`, and `cliclick=`. It never prompts. |
 | `front` | Prints the front pid. |
 | `guard <pid>` | Exits 3 unless the pid is the front pid. |
 | `list <pid> [select]` | Prints each match, numbered from 0. |

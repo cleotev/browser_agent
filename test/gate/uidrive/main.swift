@@ -20,7 +20,8 @@ enum Exit {
 
 let usageText = """
     usage: uidrive <command>
-      check                          print accessibility=, screen_recording=, screen_locked=
+      check                          print accessibility=, screen_recording=, screen_locked=,
+                                     cliclick=
       front                          print the front pid
       guard <pid>                    exit 3 unless pid is the front pid
       list <pid> [select]            print each match
@@ -422,14 +423,18 @@ func clickCoordinate(_ value: CGFloat) -> String {
     return whole < 0 ? "=\(whole)" : "\(whole)"
 }
 
-func findCliclick() -> String {
+// A make shell can have a short PATH, so the two Homebrew folders come after it.
+func cliclickPath() -> String? {
     let path = ProcessInfo.processInfo.environment["PATH"] ?? ""
     let folders = path.split(separator: ":").map(String.init) + ["/opt/homebrew/bin", "/usr/local/bin"]
-    for folder in folders {
-        let tool = folder + "/cliclick"
-        if FileManager.default.isExecutableFile(atPath: tool) { return tool }
+    return folders.map { $0 + "/cliclick" }.first { FileManager.default.isExecutableFile(atPath: $0) }
+}
+
+func findCliclick() -> String {
+    guard let tool = cliclickPath() else {
+        die(Exit.error, "cliclick not found in PATH, /opt/homebrew/bin or /usr/local/bin")
     }
-    die(Exit.error, "cliclick not found in PATH, /opt/homebrew/bin or /usr/local/bin")
+    return tool
 }
 
 func runTool(_ path: String, _ args: [String], limit: TimeInterval) -> Int32 {
@@ -574,6 +579,7 @@ func printCheck() {
     print("accessibility=\(AXIsProcessTrusted())")
     print("screen_recording=\(CGPreflightScreenCaptureAccess())")
     print("screen_locked=\(locked)")
+    print("cliclick=\(cliclickPath() != nil)")
 }
 
 func takeShot(_ pid: pid_t, _ png: String, _ id: CGWindowID?) {

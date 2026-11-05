@@ -10,11 +10,13 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/cleotev/browser_agent/test/gate/internal/gatetest"
 )
 
 func stubID(t *testing.T) string {
 	t.Helper()
-	id, err := ManifestID(repoPath(t, stubRel))
+	id, err := manifestID(repoPath(t, stubRel))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,8 +42,8 @@ func TestSetupHappyPathSequence(t *testing.T) {
 	if id != stubID(t) {
 		t.Errorf("id = %q", id)
 	}
-	list := readChromeLog(t, b.log)
-	wantArgv := []string{"--user-data-dir=" + b.L.Data(), "--remote-debugging-pipe",
+	list := gatetest.ReadLog(t, b.log)
+	wantArgv := []string{"--user-data-dir=" + b.l.Data(), "--remote-debugging-pipe",
 		"--enable-unsafe-extension-debugging", "about:blank"}
 	if !slices.Equal(list[0].Argv, wantArgv) {
 		t.Errorf("argv = %q, want %q", list[0].Argv, wantArgv)
@@ -55,14 +57,14 @@ func TestSetupHappyPathSequence(t *testing.T) {
 	if got := d.keyCalls(); !slices.Equal(got, wantKeys) {
 		t.Errorf("keys = %q, want %q", got, wantKeys)
 	}
-	info, err := readExtInfo(b.L)
+	info, err := readExtInfo(b.l)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.ID != id || info.Path != o.Ext {
+	if info.ID != id {
 		t.Errorf("ext.json = %+v", info)
 	}
-	if records, err := ReadRecords(b.L); err != nil || len(records) != 0 {
+	if records, err := ReadRecords(b.l); err != nil || len(records) != 0 {
 		t.Errorf("records = %+v, %v", records, err)
 	}
 	waitDeadPid(t, list[0].PID, 3*time.Second)
@@ -74,7 +76,7 @@ func TestSetupProfileFlag(t *testing.T) {
 	if _, err := b.Setup(o); err != nil {
 		t.Fatal(err)
 	}
-	argv := readChromeLog(t, b.log)[0].Argv
+	argv := gatetest.ReadLog(t, b.log)[0].Argv
 	if !slices.Contains(argv, "--profile-directory=Profile 3") {
 		t.Errorf("argv = %q", argv)
 	}
@@ -85,14 +87,14 @@ func TestSetupNeverSendsExtensionsLoadUnpacked(t *testing.T) {
 	if _, err := b.Setup(o); err != nil {
 		t.Fatal(err)
 	}
-	for _, e := range readChromeLog(t, b.log) {
+	for _, e := range gatetest.ReadLog(t, b.log) {
 		if strings.HasPrefix(e.Method, "Extensions.") {
 			t.Errorf("sent %s", e.Method)
 		}
 	}
 }
 
-func dialogTiming() Timing { return Timing{Focus: 1, GoSheet: 2, Typed: 3, Confirm: 4} }
+func dialogTiming() timing { return timing{Focus: 1, GoSheet: 2, Typed: 3, Confirm: 4} }
 
 func TestDialogHappyOrder(t *testing.T) {
 	d := &fakeDriver{front: 7}
@@ -146,17 +148,17 @@ func failedSetup(t *testing.T, b *realBed, o SetupOptions, want string) {
 	if err == nil || !strings.Contains(err.Error(), want) {
 		t.Fatalf("err = %v, want one with %q", err, want)
 	}
-	pids := startedPids(readChromeLog(t, b.log))
+	pids := gatetest.StartedPids(gatetest.ReadLog(t, b.log))
 	if len(pids) != 1 {
 		t.Fatalf("pids = %v", pids)
 	}
-	if _, alive := b.Procs.Info(pids[0]); alive {
+	if _, alive := b.procs.Info(pids[0]); alive {
 		t.Errorf("pid %d is alive", pids[0])
 	}
-	if records, err := ReadRecords(b.L); err != nil || len(records) != 0 {
+	if records, err := ReadRecords(b.l); err != nil || len(records) != 0 {
 		t.Errorf("records = %+v, %v", records, err)
 	}
-	if exists(b.L.ExtFile()) {
+	if exists(b.l.extFile()) {
 		t.Error("a failed run wrote ext.json")
 	}
 }
@@ -186,13 +188,13 @@ func TestSetupLoadErrorFails(t *testing.T) {
 
 func TestSetupHungCDPStopsChild(t *testing.T) {
 	b, _, o := setupBed(t, "hang-cdp")
-	b.Timing.Reply = 100 * time.Millisecond
+	b.timing.Reply = 100 * time.Millisecond
 	failedSetup(t, b, o, "no reply")
 }
 
 func TestSetupNoWorkerFails(t *testing.T) {
 	b, _, o := setupBed(t, "no-worker")
-	b.Timing.Ready = 100 * time.Millisecond
+	b.timing.Ready = 100 * time.Millisecond
 	failedSetup(t, b, o, "no worker target")
 }
 
@@ -211,7 +213,7 @@ func TestSetupMissingExtDir(t *testing.T) {
 	if _, err := b.Setup(o); err == nil {
 		t.Fatal("Setup passed")
 	}
-	if list := readChromeLog(t, b.log); len(list) != 0 || len(d.calls) != 0 {
+	if list := gatetest.ReadLog(t, b.log); len(list) != 0 || len(d.calls) != 0 {
 		t.Errorf("a run started: %+v, %q", list, d.calls)
 	}
 }
@@ -226,7 +228,7 @@ func TestSetupManifestWithoutKey(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "no key") {
 		t.Fatalf("err = %v", err)
 	}
-	if list := readChromeLog(t, b.log); len(list) != 0 {
+	if list := gatetest.ReadLog(t, b.log); len(list) != 0 {
 		t.Errorf("a Chrome ran: %+v", list)
 	}
 }
@@ -237,7 +239,7 @@ func TestSetupNeedsDriver(t *testing.T) {
 	if _, err := b.Setup(o); err == nil {
 		t.Fatal("Setup passed")
 	}
-	if list := readChromeLog(t, b.log); len(list) != 0 {
+	if list := gatetest.ReadLog(t, b.log); len(list) != 0 {
 		t.Errorf("a Chrome ran: %+v", list)
 	}
 }

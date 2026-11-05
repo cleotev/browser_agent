@@ -19,13 +19,13 @@ func watchBed(t *testing.T) (*fakeBed, Record) {
 	t.Helper()
 	b := newFakeBed(t)
 	b.procs.add(ownerPid, 50)
-	r := Record{PID: 100, Started: 1, Owner: ownerPid, OwnerStarted: 50, Kind: KindStart,
+	r := Record{PID: 100, Started: 1, Owner: ownerPid, OwnerStarted: 50, Kind: kindStart,
 		Spawned: b.clock.now.Add(-time.Hour)}
 	b.procs.add(100, 1)
-	if err := addRecord(b.L, r); err != nil {
+	if err := addRecord(b.l, r); err != nil {
 		t.Fatal(err)
 	}
-	setLock(t, b.L, 100)
+	setLock(t, b.l, 100)
 	b.procs.onSignal = func(pid int, sig syscall.Signal) { b.procs.table[pid].dead = true }
 	return b, r
 }
@@ -96,8 +96,8 @@ func TestWatchZombieOwnerCounts(t *testing.T) {
 	waitDeadPid(t, owner, 5*time.Second)
 
 	b, _ := watchBed(t)
-	b.Procs = zombieOwner{b.procs, owner}
-	if err := UpdateRecords(b.L, func(list []Record) []Record {
+	b.Harness.procs = zombieOwner{b.procs, owner}
+	if err := updateRecords(b.l, func(list []Record) []Record {
 		list[0].Owner = owner
 		return list
 	}); err != nil {
@@ -114,8 +114,8 @@ func TestWatchZombieOwnerCounts(t *testing.T) {
 func TestWatchOnlyOwnRecords(t *testing.T) {
 	b, _ := watchBed(t)
 	b.procs.add(200, 2)
-	other := Record{PID: 200, Started: 2, Owner: 600, Kind: KindStart, Spawned: b.clock.now.Add(-time.Hour)}
-	if err := addRecord(b.L, other); err != nil {
+	other := Record{PID: 200, Started: 2, Owner: 600, Kind: kindStart, Spawned: b.clock.now.Add(-time.Hour)}
+	if err := addRecord(b.l, other); err != nil {
 		t.Fatal(err)
 	}
 	b.procs.table[ownerPid].dead = true
@@ -133,7 +133,7 @@ func TestWatchOnlyOwnRecords(t *testing.T) {
 func TestWatchExitsWhenEmpty(t *testing.T) {
 	b, r := watchBed(t)
 	b.clock.onTick = func(now time.Time) {
-		if err := dropRecord(b.L, r); err != nil {
+		if err := dropRecord(b.l, r); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -148,14 +148,14 @@ func TestWatchExitsWhenEmpty(t *testing.T) {
 func TestWatchExitsWhenHomeRemoved(t *testing.T) {
 	b, _ := watchBed(t)
 	b.clock.onTick = func(now time.Time) {
-		if err := os.RemoveAll(b.L.Home); err != nil {
+		if err := os.RemoveAll(b.l.Home); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if err := b.Watch(ownerPid); err != nil {
 		t.Fatal(err)
 	}
-	if exists(b.L.Home) {
+	if exists(b.l.Home) {
 		t.Error("the watcher rebuilt the home")
 	}
 }
@@ -174,10 +174,10 @@ func TestWatchOwnerDeadAtLaunch(t *testing.T) {
 // A pending record stays until its deadline, and the watcher keeps trying.
 func TestWatchRetriesPending(t *testing.T) {
 	b, r := watchBed(t)
-	if err := os.Remove(b.L.Data() + "/" + singletonLock); err != nil {
+	if err := os.Remove(b.l.Data() + "/" + singletonLock); err != nil {
 		t.Fatal(err)
 	}
-	if err := UpdateRecords(b.L, func([]Record) []Record {
+	if err := updateRecords(b.l, func([]Record) []Record {
 		r.Spawned = b.clock.now
 		return []Record{r}
 	}); err != nil {
@@ -186,7 +186,7 @@ func TestWatchRetriesPending(t *testing.T) {
 	b.procs.table[ownerPid].dead = true
 	b.clock.onTick = func(now time.Time) {
 		if b.clock.sleeps == 4 {
-			setLock(t, b.L, 100)
+			setLock(t, b.l, 100)
 		}
 	}
 	if err := b.Watch(ownerPid); err != nil {
@@ -200,7 +200,7 @@ func TestWatchRetriesPending(t *testing.T) {
 // watchLines returns the lines of the watcher log.
 func watchLines(t *testing.T, b *fakeBed) []string {
 	t.Helper()
-	data, err := os.ReadFile(b.L.WatchLog())
+	data, err := os.ReadFile(b.l.watchLog())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -211,7 +211,7 @@ func watchLines(t *testing.T, b *fakeBed) []string {
 // it for the life of that pid, or watch.log would fill.
 func TestWatchExitsWithLiveUnlockedRecord(t *testing.T) {
 	b, r := watchBed(t)
-	if err := os.Remove(filepath.Join(b.L.Data(), singletonLock)); err != nil {
+	if err := os.Remove(filepath.Join(b.l.Data(), singletonLock)); err != nil {
 		t.Fatal(err)
 	}
 	b.procs.table[ownerPid].dead = true
@@ -221,7 +221,7 @@ func TestWatchExitsWithLiveUnlockedRecord(t *testing.T) {
 	if len(b.procs.signals) != 0 {
 		t.Fatalf("signals = %+v, want none", b.procs.signals)
 	}
-	if list := b.records(t); len(list) != 1 || !list[0].Same(r) {
+	if list := b.records(t); len(list) != 1 || !list[0].same(r) {
 		t.Errorf("records = %+v, want the record kept", list)
 	}
 	if lines := watchLines(t, b); len(lines) != 1 {
@@ -249,10 +249,10 @@ func TestWatchExitsAfterFailedStop(t *testing.T) {
 // the dead owner must not end the watch on the live owner, or fill the log.
 func TestWatchKeptRecordLeavesLiveOwnerWatched(t *testing.T) {
 	b, _ := watchBed(t)
-	old := Record{PID: 200, Started: 2, Owner: ownerPid, OwnerStarted: 49, Kind: KindStart,
+	old := Record{PID: 200, Started: 2, Owner: ownerPid, OwnerStarted: 49, Kind: kindStart,
 		Spawned: b.clock.now.Add(-time.Hour)}
 	b.procs.add(200, 2)
-	if err := addRecord(b.L, old); err != nil {
+	if err := addRecord(b.l, old); err != nil {
 		t.Fatal(err)
 	}
 	b.clock.onTick = func(now time.Time) {
@@ -266,7 +266,7 @@ func TestWatchKeptRecordLeavesLiveOwnerWatched(t *testing.T) {
 	if len(b.procs.signals) != 1 || b.procs.signals[0].pid != 100 {
 		t.Fatalf("signals = %+v, want one signal to the live owner's pid", b.procs.signals)
 	}
-	if list := b.records(t); len(list) != 1 || !list[0].Same(old) {
+	if list := b.records(t); len(list) != 1 || !list[0].same(old) {
 		t.Errorf("records = %+v, want only the kept record", list)
 	}
 	if lines := watchLines(t, b); len(lines) != 2 {
@@ -276,7 +276,7 @@ func TestWatchKeptRecordLeavesLiveOwnerWatched(t *testing.T) {
 
 func TestWatchCorruptListSendsNoSignal(t *testing.T) {
 	b, _ := watchBed(t)
-	if err := os.WriteFile(b.L.recordPath(), []byte("{bad"), 0o600); err != nil {
+	if err := os.WriteFile(b.l.recordPath(), []byte("{bad"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	b.procs.table[ownerPid].dead = true
@@ -286,7 +286,7 @@ func TestWatchCorruptListSendsNoSignal(t *testing.T) {
 	if len(b.procs.signals) != 0 {
 		t.Fatalf("signals = %+v", b.procs.signals)
 	}
-	if !exists(b.L.WatchLog()) {
+	if !exists(b.l.watchLog()) {
 		t.Error("no watch log")
 	}
 }

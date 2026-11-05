@@ -10,13 +10,16 @@ package uidrive
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/cleotev/browser_agent/test/gate/internal/gatetest"
 	"github.com/cleotev/browser_agent/test/internal/repo"
 )
 
@@ -25,15 +28,47 @@ const (
 	exitFocusGuard = 3
 )
 
+// toolDir holds the programs of make gate-tools. TestMain makes and removes it.
+var toolDir string
+
+func TestMain(m *testing.M) { os.Exit(testMain(m)) }
+
+func testMain(m *testing.M) int {
+	dir, err := os.MkdirTemp("", "uidrive-test-*")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	defer os.RemoveAll(dir)
+	toolDir = dir
+	return m.Run()
+}
+
+// gateTools runs make gate-tools once for all the tests, because swiftc is slow.
+var gateTools = sync.OnceValues(func() (string, error) {
+	root, err := repo.Root()
+	if err != nil {
+		return "", err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "make", "--no-print-directory", "gate-tools", "GATE_BIN="+toolDir)
+	cmd.Dir = root
+	cmd.Env = gatetest.MakeEnv()
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return "", fmt.Errorf("make gate-tools: %w\n%s", err, out)
+	}
+	return filepath.Join(toolDir, "uidrive"), nil
+})
+
 func buildUidrive(t *testing.T) string {
 	t.Helper()
-	swiftc, err := exec.LookPath("swiftc")
-	if err != nil {
+	if _, err := exec.LookPath("swiftc"); err != nil {
 		t.Skip("swiftc not found")
 	}
-	bin := filepath.Join(t.TempDir(), "uidrive")
-	if out, err := exec.Command(swiftc, "-O", "-o", bin, "main.swift").CombinedOutput(); err != nil {
-		t.Fatalf("swiftc: %v\n%s", err, out)
+	bin, err := gateTools()
+	if err != nil {
+		t.Fatal(err)
 	}
 	return bin
 }
@@ -105,41 +140,35 @@ func TestUsageExitsTwo(t *testing.T) {
 	}
 }
 
-// makeEnv drops what an outer make test would leak into a child make.
-func makeEnv() []string {
-	var env []string
-	for _, kv := range os.Environ() {
-		name, _, _ := strings.Cut(kv, "=")
-		if name != "MAKEFLAGS" && name != "MFLAGS" && name != "MAKELEVEL" {
-			env = append(env, kv)
-		}
-	}
-	return env
-}
-
 func TestMakeGateToolsBuildsUidrive(t *testing.T) {
 	t.Parallel()
-	if _, err := exec.LookPath("swiftc"); err != nil {
-		t.Skip("swiftc not found")
-	}
-	root, err := repo.Root()
-	if err != nil {
-		t.Fatal(err)
-	}
-	bin := t.TempDir()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "make", "--no-print-directory", "gate-tools", "GATE_BIN="+bin)
-	cmd.Dir = root
-	cmd.Env = makeEnv()
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("make gate-tools: %v\n%s", err, out)
-	}
+	bin := filepath.Dir(buildUidrive(t))
 	// A usage error proves that each program runs, and it does nothing else.
 	for _, name := range []string{"uidrive", "scratch"} {
 		if got := exitCode(t, filepath.Join(bin, name)); got != exitUsage {
 			t.Errorf("%s with no arguments: exit %d, want %d", name, got, exitUsage)
 		}
+	}
+}
+
+// check only reads state. A make shell can have a short PATH, but a tool in PATH
+// still counts.
+func TestCheckFindsCliclickInPath(t *testing.T) {
+	t.Parallel()
+	bin := buildUidrive(t)
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "cliclick"), nil, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(bin, "check")
+	cmd.Env = append(os.Environ(), "PATH="+dir)
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	if len(lines) != 4 || lines[3] != "cliclick=true" {
+		t.Errorf("check = %q", lines)
 	}
 }
 

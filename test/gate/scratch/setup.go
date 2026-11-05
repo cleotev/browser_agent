@@ -10,11 +10,13 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/cleotev/browser_agent/internal/install"
 )
 
-// Timing holds the waits of a Chrome run with a debug pipe. A signal replaces a
+// timing holds the waits of a Chrome run with a debug pipe. A signal replaces a
 // fixed sleep where one exists. The file panel gives none, so those waits stay.
-type Timing struct {
+type timing struct {
 	Reply   time.Duration // One CDP reply.
 	Ready   time.Duration // chrome.developerPrivate or the worker target to appear.
 	Load    time.Duration // The result of Load unpacked after the last key.
@@ -27,8 +29,8 @@ type Timing struct {
 	Confirm time.Duration // Between the two return keys.
 }
 
-// DefaultTiming holds the waits of the spike.
-var DefaultTiming = Timing{
+// defaultTiming holds the waits of the spike.
+var defaultTiming = timing{
 	Reply:   20 * time.Second,
 	Ready:   20 * time.Second,
 	Load:    15 * time.Second,
@@ -41,23 +43,21 @@ var DefaultTiming = Timing{
 	Confirm: time.Second,
 }
 
-const (
-	workerType  = "service_worker"
-	originStart = "chrome-extension://"
-)
+const workerType = "service_worker"
 
-// ExtInfo is gate/ext.json.
-type ExtInfo struct {
-	ID   string `json:"id"`
-	Path string `json:"path"`
+// origin returns the origin of an extension.
+func origin(id string) string { return install.OriginPrefix + id + "/" }
+
+// extInfo is gate/ext.json.
+type extInfo struct {
+	ID string `json:"id"`
 }
 
 // pipeRun is a flagged Chrome with a debug pipe.
 type pipeRun struct {
-	h      *Harness
-	child  *child
-	record Record
-	cdp    *CDP
+	h     *Harness
+	child *child
+	cdp   *cdpClient
 }
 
 // pipeArgs returns the argv of a flagged run. These flags stay in test code. The
@@ -87,26 +87,26 @@ func (h *Harness) openPipe(kind, profile string, owner int) (*pipeRun, error) {
 	}
 	defer fromChrome.Close()
 
-	c, r, err := h.launch(kind, pipeArgs(h.L.Data(), profile), []*os.File{toChrome, fromChrome}, owner)
+	c, err := h.launch(kind, pipeArgs(h.l.Data(), profile), []*os.File{toChrome, fromChrome}, owner)
 	if err != nil {
 		ours.Close()
 		replies.Close()
 		return nil, err
 	}
-	return &pipeRun{h: h, child: c, record: r, cdp: NewCDP(replies, ours)}, nil
+	return &pipeRun{h: h, child: c, cdp: newCDPClient(replies, ours)}, nil
 }
 
 // abort stops the Chrome of a failed run.
 func (p *pipeRun) abort() {
 	p.cdp.Close()
-	p.h.abandon(p.child, p.record)
+	p.h.abandon(p.child)
 }
 
 // finish ends a good run with Browser.close, and by pid if that does not work.
 func (p *pipeRun) finish() {
-	t := p.h.Timing
+	t := p.h.timing
 	if _, err := p.cdp.Call(t.Reply, "", "Browser.close", nil); err != nil {
-		p.h.logf("Browser.close: %v", err) // Chrome can close the pipe before the reply.
+		p.h.logf("%v", err) // Chrome can close the pipe before the reply.
 	}
 	select {
 	case <-p.child.exited:
@@ -118,8 +118,8 @@ func (p *pipeRun) finish() {
 
 // evaluate runs expression in a session and returns the JSON value, the text of an
 // exception if it threw, and any transport error.
-func (p *pipeRun) evaluate(limit time.Duration, session, expression string, gesture bool) (json.RawMessage, string, error) {
-	call, err := p.cdp.Send(session, "Runtime.evaluate", evaluateParams(expression, gesture))
+func (p *pipeRun) evaluate(limit time.Duration, session, expression string) (json.RawMessage, string, error) {
+	call, err := p.cdp.Send(session, "Runtime.evaluate", evaluateParams(expression, false))
 	if err != nil {
 		return nil, "", err
 	}
@@ -134,7 +134,7 @@ func evaluateParams(expression string, gesture bool) map[string]any {
 	return params
 }
 
-func readEvaluate(call *Call, limit time.Duration) (json.RawMessage, string, error) {
+func readEvaluate(call *cdpCall, limit time.Duration) (json.RawMessage, string, error) {
 	raw, err := call.Wait(limit)
 	if err != nil {
 		return nil, "", err
@@ -166,7 +166,7 @@ func readEvaluate(call *Call, limit time.Duration) (json.RawMessage, string, err
 // evalValue is evaluate for a call that must not throw. It returns "" for a value
 // that is not a string.
 func (p *pipeRun) evalValue(session, expression string) (string, error) {
-	value, exception, err := p.evaluate(p.h.Timing.Reply, session, expression, false)
+	value, exception, err := p.evaluate(p.h.timing.Reply, session, expression)
 	if err != nil {
 		return "", err
 	}
@@ -182,17 +182,16 @@ func (p *pipeRun) evalValue(session, expression string) (string, error) {
 
 // poll runs check until it reports done, up to limit. A check error ends it.
 func (h *Harness) poll(limit time.Duration, what string, check func() (bool, error)) error {
-	deadline := h.Clock.Now().Add(limit)
-	for {
-		done, err := check()
-		if err != nil || done {
-			return err
-		}
-		if !h.Clock.Now().Before(deadline) {
-			return fmt.Errorf("scratch: %s after %s", what, limit)
-		}
-		h.Clock.Sleep(h.Timing.Poll)
+	var err error
+	settled := h.waitUntil(limit, func() bool {
+		var done bool
+		done, err = check()
+		return done || err != nil
+	})
+	if !settled {
+		return fmt.Errorf("scratch: %s after %s", what, limit)
 	}
+	return err
 }
 
 // attach attaches to a target and returns the session.
@@ -230,7 +229,7 @@ func (p *pipeRun) findWorker(limit time.Duration, extID string) (string, error) 
 			return false, fmt.Errorf("scratch: Target.getTargets reply: %w", err)
 		}
 		for _, t := range reply.Targets {
-			if t.Type == workerType && strings.HasPrefix(t.URL, originStart+extID+"/") {
+			if t.Type == workerType && strings.HasPrefix(t.URL, origin(extID)) {
 				target = t.ID
 				return true, nil
 			}
@@ -255,7 +254,7 @@ func (h *Harness) Setup(o SetupOptions) (string, error) {
 	if h.Driver == nil {
 		return "", errors.New("scratch: setup needs uidrive")
 	}
-	id, err := ManifestID(o.Ext)
+	id, err := manifestID(o.Ext)
 	if err != nil {
 		return "", err
 	}
@@ -263,19 +262,11 @@ func (h *Harness) Setup(o SetupOptions) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("scratch: extension: %w", err)
 	}
-	p, err := h.openPipe(KindSetup, o.Profile, o.Owner)
+	p, err := h.openPipe(kindSetup, o.Profile, o.Owner)
 	if err != nil {
 		return "", err
 	}
-	if err := p.loadUnpacked(ext); err != nil {
-		p.abort()
-		return "", err
-	}
-	if _, err := p.findWorker(h.Timing.Ready, id); err != nil {
-		p.abort()
-		return "", err
-	}
-	if err := writeExtInfo(h.L, ExtInfo{ID: id, Path: ext}); err != nil {
+	if err := p.install(ext, id); err != nil {
 		p.abort()
 		return "", err
 	}
@@ -283,10 +274,21 @@ func (h *Harness) Setup(o SetupOptions) (string, error) {
 	return id, nil
 }
 
+// install is the part of Setup with a Chrome running.
+func (p *pipeRun) install(ext, id string) error {
+	if err := p.loadUnpacked(ext); err != nil {
+		return err
+	}
+	if _, err := p.findWorker(p.h.timing.Ready, id); err != nil {
+		return err
+	}
+	return writeExtInfo(p.h.l, extInfo{ID: id})
+}
+
 // loadUnpacked opens chrome://extensions, starts Load unpacked, answers the panel,
 // and requires the result ok.
 func (p *pipeRun) loadUnpacked(ext string) error {
-	h, t := p.h, p.h.Timing
+	h, t := p.h, p.h.timing
 	raw, err := p.cdp.Call(t.Reply, "", "Target.createTarget", map[string]any{"url": "chrome://extensions"})
 	if err != nil {
 		return err
@@ -303,7 +305,7 @@ func (p *pipeRun) loadUnpacked(ext string) error {
 	}
 	err = h.poll(t.Ready, "no chrome.developerPrivate on the extensions page", func() (bool, error) {
 		kind, err := p.evalValue(session, "typeof chrome.developerPrivate")
-		if errors.Is(err, ErrCDPClosed) {
+		if errors.Is(err, errCDPClosed) {
 			return false, err
 		}
 		// A call can land during the navigation and fail. Only the limit ends that.
@@ -323,8 +325,8 @@ func (p *pipeRun) loadUnpacked(ext string) error {
 	if err != nil {
 		return err
 	}
-	h.Clock.Sleep(t.Panel)
-	if err := answerDialog(h.Driver, h.Clock, t, p.child.pid, ext); err != nil {
+	h.clock.Sleep(t.Panel)
+	if err := answerDialog(h.Driver, h.clock, t, p.child.pid, ext); err != nil {
 		return err
 	}
 	value, exception, err := readEvaluate(load, t.Load)
@@ -340,8 +342,8 @@ func (p *pipeRun) loadUnpacked(ext string) error {
 
 // answerDialog gives the panel the folder path. Each step checks the front pid
 // first, so a key never reaches another program.
-func answerDialog(d Driver, clock Clock, t Timing, pid int, path string) error {
-	if err := d.Activate(pid); err != nil {
+func answerDialog(d driver, clock clock, t timing, pid int, path string) error {
+	if err := d.activate(pid); err != nil {
 		return err
 	}
 	clock.Sleep(t.Focus)
@@ -349,12 +351,12 @@ func answerDialog(d Driver, clock Clock, t Timing, pid int, path string) error {
 		send func() error
 		wait time.Duration
 	}{
-		{func() error { return d.Key(pid, "cmd+shift+g") }, t.GoSheet},
-		{func() error { return d.Type(pid, path) }, t.Typed},
-		{func() error { return d.Key(pid, "return") }, t.Confirm},
-		{func() error { return d.Key(pid, "return") }, 0},
+		{func() error { return d.key(pid, "cmd+shift+g") }, t.GoSheet},
+		{func() error { return d.typeText(pid, path) }, t.Typed},
+		{func() error { return d.key(pid, "return") }, t.Confirm},
+		{func() error { return d.key(pid, "return") }, 0},
 	} {
-		if err := d.Guard(pid); err != nil {
+		if err := d.guard(pid); err != nil {
 			return err
 		}
 		if err := step.send(); err != nil {
@@ -365,25 +367,25 @@ func answerDialog(d Driver, clock Clock, t Timing, pid int, path string) error {
 	return nil
 }
 
-func writeExtInfo(l Layout, info ExtInfo) error {
+func writeExtInfo(l Layout, info extInfo) error {
 	data, err := json.Marshal(info)
 	if err != nil {
 		return fmt.Errorf("scratch: encode ext.json: %w", err)
 	}
-	if err := os.WriteFile(l.ExtFile(), append(data, '\n'), 0o600); err != nil {
+	if err := os.WriteFile(l.extFile(), append(data, '\n'), 0o600); err != nil {
 		return fmt.Errorf("scratch: write ext.json: %w", err)
 	}
 	return nil
 }
 
-func readExtInfo(l Layout) (ExtInfo, error) {
-	var info ExtInfo
-	data, err := os.ReadFile(l.ExtFile())
+func readExtInfo(l Layout) (extInfo, error) {
+	var info extInfo
+	data, err := os.ReadFile(l.extFile())
 	if err != nil {
 		return info, fmt.Errorf("scratch: no extension ID, run setup or pass --ext-id: %w", err)
 	}
 	if err := json.Unmarshal(data, &info); err != nil || info.ID == "" {
-		return info, fmt.Errorf("scratch: bad %s", l.ExtFile())
+		return info, fmt.Errorf("scratch: bad %s", l.extFile())
 	}
 	return info, nil
 }

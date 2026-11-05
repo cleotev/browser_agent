@@ -14,7 +14,7 @@ import (
 const cdpLimit = 2 * time.Second
 
 // cdpPair returns a client and the two pipe ends of the far side.
-func cdpPair(t *testing.T) (c *CDP, fromClient, toClient *os.File) {
+func cdpPair(t *testing.T) (c *cdpClient, fromClient, toClient *os.File) {
 	t.Helper()
 	clientRead, farWrite, err := os.Pipe()
 	if err != nil {
@@ -24,7 +24,7 @@ func cdpPair(t *testing.T) (c *CDP, fromClient, toClient *os.File) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c = NewCDP(clientRead, clientWrite)
+	c = newCDPClient(clientRead, clientWrite)
 	t.Cleanup(func() {
 		c.Close()
 		farRead.Close()
@@ -54,7 +54,7 @@ func TestCDPFramingSplitReads(t *testing.T) {
 	write(t, far, `{"id":1,"res`)
 	time.Sleep(10 * time.Millisecond)
 	write(t, far, `ult":{"n":1}}`+"\x00"+`{"id":2,"result":{"n":2}}`+"\x00")
-	for want, call := range map[string]*Call{`{"n":1}`: one, `{"n":2}`: two} {
+	for want, call := range map[string]*cdpCall{`{"n":1}`: one, `{"n":2}`: two} {
 		got, err := call.Wait(cdpLimit)
 		if err != nil {
 			t.Fatal(err)
@@ -135,10 +135,10 @@ func TestCDPPipeClosed(t *testing.T) {
 		t.Fatal(err)
 	}
 	far.Close()
-	if _, err := call.Wait(cdpLimit); !errors.Is(err, ErrCDPClosed) {
+	if _, err := call.Wait(cdpLimit); !errors.Is(err, errCDPClosed) {
 		t.Fatalf("err = %v", err)
 	}
-	if _, err := c.Send("", "Two", nil); !errors.Is(err, ErrCDPClosed) {
+	if _, err := c.Send("", "Two", nil); !errors.Is(err, errCDPClosed) {
 		t.Fatalf("err after close = %v", err)
 	}
 }

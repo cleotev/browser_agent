@@ -13,15 +13,17 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/cleotev/browser_agent/test/gate/internal/gatetest"
 )
 
 // TestMain points the default Chrome at a path with no file. This holds it to that.
 func TestSpawnNeverUsesRealChrome(t *testing.T) {
-	if got := ChromePath(""); got != noChrome {
+	if got := ChromePath(); got != noChrome {
 		t.Fatalf("ChromePath = %q, want %q", got, noChrome)
 	}
 	b := newRealBed(t, "ok")
-	b.Chrome = ChromePath("")
+	b.Chrome = ChromePath()
 	pid, err := b.Start(DefaultProfile, os.Getpid())
 	if err == nil {
 		t.Fatalf("Start = %d, want an error", pid)
@@ -29,14 +31,17 @@ func TestSpawnNeverUsesRealChrome(t *testing.T) {
 	if !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("err = %v", err)
 	}
-	if list := readChromeLog(t, b.log); len(list) != 0 {
+	if list := gatetest.ReadLog(t, b.log); len(list) != 0 {
 		t.Errorf("a Chrome ran: %+v", list)
 	}
 }
 
-func TestChromePathFlagWins(t *testing.T) {
-	if got := ChromePath("/x/chrome"); got != "/x/chrome" {
-		t.Errorf("ChromePath = %q", got)
+func TestLogHasOnePrefix(t *testing.T) {
+	b := newFakeBed(t)
+	b.logf("%v", errors.New("scratch: no reply"))
+	b.logf("note: %s", "scratch: stays")
+	if want := "scratch: no reply\nscratch: note: scratch: stays\n"; b.log.String() != want {
+		t.Errorf("log = %q, want %q", b.log.String(), want)
 	}
 }
 
@@ -46,7 +51,7 @@ func TestStartArgvExact(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	list := readChromeLog(t, b.log)
+	list := gatetest.ReadLog(t, b.log)
 	if len(list) != 1 || list[0].PID != pid {
 		t.Fatalf("log = %+v", list)
 	}
@@ -62,8 +67,8 @@ func TestStartEnvHasHomeAndRoot(t *testing.T) {
 	if _, err := b.Start(DefaultProfile, os.Getpid()); err != nil {
 		t.Fatal(err)
 	}
-	env := readChromeLog(t, b.log)[0].Env
-	want := map[string]string{"CFFIXED_USER_HOME": b.L.Home, EnvHome: b.L.Home, EnvRoot: b.L.Root}
+	env := gatetest.ReadLog(t, b.log)[0].Env
+	want := map[string]string{"CFFIXED_USER_HOME": b.l.Home, EnvHome: b.l.Home, EnvRoot: b.l.Root}
 	for name, value := range want {
 		if env[name] != value {
 			t.Errorf("%s = %q, want %q", name, env[name], value)
@@ -77,11 +82,11 @@ func TestStartRecordsPidAndWatcher(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	list, err := ReadRecords(b.L)
+	list, err := ReadRecords(b.l)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(list) != 1 || list[0].PID != pid || list[0].Kind != KindStart || list[0].Owner != os.Getpid() {
+	if len(list) != 1 || list[0].PID != pid || list[0].Kind != kindStart || list[0].Owner != os.Getpid() {
 		t.Fatalf("records = %+v", list)
 	}
 	if err := b.Stop(false); err != nil {
@@ -96,7 +101,7 @@ func TestStartStaleLockDoesNotCount(t *testing.T) {
 	if pid, err := b.Start(DefaultProfile, os.Getpid()); err == nil {
 		t.Fatalf("Start = %d, want an error", pid)
 	}
-	pids := startedPids(readChromeLog(t, b.log))
+	pids := gatetest.StartedPids(gatetest.ReadLog(t, b.log))
 	if len(pids) != 1 {
 		t.Fatalf("pids = %v", pids)
 	}
@@ -124,7 +129,7 @@ func TestStartLockDeadlineBoundary(t *testing.T) {
 		if got := time.Since(begin); got < b.LockWait {
 			t.Errorf("Start gave up after %s", got)
 		}
-		if list, err := ReadRecords(b.L); err != nil || len(list) != 0 {
+		if list, err := ReadRecords(b.l); err != nil || len(list) != 0 {
 			t.Errorf("records = %+v, %v", list, err)
 		}
 	})
@@ -136,15 +141,15 @@ func TestStartNoLockStopsChild(t *testing.T) {
 	if pid, err := b.Start(DefaultProfile, os.Getpid()); err == nil {
 		t.Fatalf("Start = %d, want an error", pid)
 	}
-	list := readChromeLog(t, b.log)
-	pids := startedPids(list)
+	list := gatetest.ReadLog(t, b.log)
+	pids := gatetest.StartedPids(list)
 	if len(pids) != 1 {
 		t.Fatalf("pids = %v", pids)
 	}
-	if _, alive := b.Procs.Info(pids[0]); alive {
+	if _, alive := b.procs.Info(pids[0]); alive {
 		t.Errorf("pid %d is alive", pids[0])
 	}
-	if !slices.ContainsFunc(list, func(e chromeEntry) bool { return e.Event == "sigterm" }) {
+	if !slices.ContainsFunc(list, func(e gatetest.Entry) bool { return e.Event == "sigterm" }) {
 		t.Errorf("no SIGTERM in the log: %+v", list)
 	}
 }
@@ -159,19 +164,19 @@ func TestStartChildExitsEarly(t *testing.T) {
 	if got := time.Since(begin); got >= b.LockWait {
 		t.Errorf("Start waited %s", got)
 	}
-	if list, err := ReadRecords(b.L); err != nil || len(list) != 0 {
+	if list, err := ReadRecords(b.l); err != nil || len(list) != 0 {
 		t.Errorf("records = %+v, %v", list, err)
 	}
 }
 
 func TestStartRefusesLiveLock(t *testing.T) {
 	b := newRealBed(t, "ok")
-	setLock(t, b.L, os.Getpid())
+	setLock(t, b.l, os.Getpid())
 	_, err := b.Start(DefaultProfile, os.Getpid())
 	if err == nil || !strings.Contains(err.Error(), strconv.Itoa(os.Getpid())) {
 		t.Fatalf("err = %v, want one that names the pid", err)
 	}
-	if list := readChromeLog(t, b.log); len(list) != 0 {
+	if list := gatetest.ReadLog(t, b.log); len(list) != 0 {
 		t.Errorf("a Chrome ran: %+v", list)
 	}
 }
@@ -191,7 +196,7 @@ func TestStartStopsDeadOwnerLeftover(t *testing.T) {
 	}()
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		if pid, ok := ReadLock(b.L.Data()); ok && pid == old.Process.Pid {
+		if pid, ok := ReadLock(b.l.Data()); ok && pid == old.Process.Pid {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -199,9 +204,9 @@ func TestStartStopsDeadOwnerLeftover(t *testing.T) {
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	started, _ := b.Procs.Info(old.Process.Pid)
-	r := Record{PID: old.Process.Pid, Started: started, Owner: 2147483646, Kind: KindStart, Spawned: time.Now()}
-	if err := addRecord(b.L, r); err != nil {
+	started, _ := b.procs.Info(old.Process.Pid)
+	r := Record{PID: old.Process.Pid, Started: started, Owner: 2147483646, Kind: kindStart, Spawned: time.Now()}
+	if err := addRecord(b.l, r); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("FAKECHROME_MODE", "ok")
@@ -231,9 +236,9 @@ func (p *seenProcs) Info(pid int) (int64, bool) {
 // pid must come from the harness.
 func TestStartWatcherSpawnFailureStopsChild(t *testing.T) {
 	b := newRealBed(t, "ok")
-	b.Self = noChrome
+	b.self = noChrome
 	procs := &seenProcs{}
-	b.Procs = procs
+	b.procs = procs
 	if pid, err := b.Start(DefaultProfile, os.Getpid()); err == nil {
 		t.Fatalf("Start = %d, want an error", pid)
 	}
@@ -243,7 +248,7 @@ func TestStartWatcherSpawnFailureStopsChild(t *testing.T) {
 	if _, alive := (RealProcs{}).Info(procs.seen[0]); alive {
 		t.Errorf("pid %d is alive", procs.seen[0])
 	}
-	if list, err := ReadRecords(b.L); err != nil || len(list) != 0 {
+	if list, err := ReadRecords(b.l); err != nil || len(list) != 0 {
 		t.Errorf("records = %+v, %v", list, err)
 	}
 }
@@ -254,8 +259,8 @@ func TestChromeHoldsNoStdio(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "/bin/sh", "-c",
-		`pid=$("$SCRATCH" start --owner $$ --chrome "$FAKE") || exit 1; echo "$pid"; kill -9 $$`)
-	cmd.Env = append(b.chromeEnv(), "SCRATCH="+scratchBin, "FAKE="+fakeBin)
+		`pid=$("$SCRATCH" start --owner $$) || exit 1; echo "$pid"; kill -9 $$`)
+	cmd.Env = append(b.chromeEnv(), "SCRATCH="+scratchBin, EnvChrome+"="+fakeBin)
 	out, _ := cmd.Output() // The shell ends by the signal, with its output written.
 	if ctx.Err() != nil {
 		t.Fatal("$(scratch start) did not return")
@@ -271,7 +276,7 @@ func TestChromeHoldsNoStdio(t *testing.T) {
 // the lock, so it gets no record and so no signal.
 func TestLockOfReusedPidIsNotLive(t *testing.T) {
 	b := newFakeBed(t)
-	setLock(t, b.L, 100)
+	setLock(t, b.l, 100)
 	b.procs.add(100, time.Now().Add(time.Hour).UnixMicro())
 	if pid, err := b.LockPID(); err == nil {
 		t.Errorf("LockPID = %d", pid)
@@ -295,7 +300,7 @@ func TestLockOfReusedPidIsNotLive(t *testing.T) {
 // it, and it gets no signal.
 func TestStartRefusesLockOfReusedPid(t *testing.T) {
 	b := newFakeBed(t)
-	setLock(t, b.L, 100)
+	setLock(t, b.l, 100)
 	b.procs.add(100, time.Now().Add(time.Hour).UnixMicro())
 	if pid, err := b.LockPID(); err == nil {
 		t.Fatalf("LockPID = %d", pid)
@@ -314,18 +319,18 @@ func TestLaunchRefusesFolderWithoutMarker(t *testing.T) {
 	for _, name := range []string{"home", "root"} {
 		t.Run(name, func(t *testing.T) {
 			b := newRealBed(t, "ok")
-			marker := b.L.homeMarker()
+			marker := b.l.homeMarker()
 			if name == "root" {
-				marker = b.L.rootMarker()
+				marker = b.l.rootMarker()
 			}
 			if err := os.Remove(marker); err != nil {
 				t.Fatal(err)
 			}
 			_, err := b.Start(DefaultProfile, os.Getpid())
-			if !errors.Is(err, ErrNoChromeEnv) {
+			if !errors.Is(err, errNoChromeEnv) {
 				t.Fatalf("err = %v", err)
 			}
-			if list := readChromeLog(t, b.log); len(list) != 0 {
+			if list := gatetest.ReadLog(t, b.log); len(list) != 0 {
 				t.Errorf("a Chrome ran: %+v", list)
 			}
 		})
@@ -338,10 +343,10 @@ func TestProfileMustBeOneFolderName(t *testing.T) {
 		if _, err := b.Start(profile, os.Getpid()); err == nil {
 			t.Errorf("Start with profile %q passed", profile)
 		}
-		if _, err := b.openPipe(KindDebug, profile, os.Getpid()); err == nil {
+		if _, err := b.openPipe(kindDebug, profile, os.Getpid()); err == nil {
 			t.Errorf("openPipe with profile %q passed", profile)
 		}
-		if list := readChromeLog(t, b.log); len(list) != 0 {
+		if list := gatetest.ReadLog(t, b.log); len(list) != 0 {
 			t.Errorf("a Chrome ran: %+v", list)
 		}
 	}
@@ -356,14 +361,14 @@ func TestProfileMustBeOneFolderName(t *testing.T) {
 func TestStartWaitsForPendingLeftover(t *testing.T) {
 	b := newFakeBed(t)
 	b.procs.add(100, 1)
-	r := Record{PID: 100, Started: 1, Owner: 2147483646, Kind: KindStart, Spawned: b.clock.now}
-	if err := addRecord(b.L, r); err != nil {
+	r := Record{PID: 100, Started: 1, Owner: 2147483646, Kind: kindStart, Spawned: b.clock.now}
+	if err := addRecord(b.l, r); err != nil {
 		t.Fatal(err)
 	}
 	b.procs.onSignal = func(pid int, sig syscall.Signal) { b.procs.table[pid].dead = true }
 	b.clock.onTick = func(time.Time) {
 		if b.clock.sleeps == 2 {
-			setLock(t, b.L, 100)
+			setLock(t, b.l, 100)
 		}
 	}
 	// noChrome ends the start at the spawn, after the leftover rule.
@@ -385,11 +390,11 @@ func TestAdoptKeepsKnownRecord(t *testing.T) {
 	if err != nil || got != pid {
 		t.Fatalf("Adopt = %d, %v", got, err)
 	}
-	list, err := ReadRecords(b.L)
+	list, err := ReadRecords(b.l)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(list) != 1 || list[0].Kind != KindStart {
+	if len(list) != 1 || list[0].Kind != kindStart {
 		t.Errorf("records = %+v", list)
 	}
 }

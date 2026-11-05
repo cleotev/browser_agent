@@ -35,8 +35,8 @@ const (
 	rootMarker = "root-marker"
 )
 
-// ErrNoChromeEnv means a verb ran with no scratch environment.
-var ErrNoChromeEnv = errors.New("scratch: run eval \"$(scratch prepare)\" first")
+// errNoChromeEnv means a verb ran with no scratch environment.
+var errNoChromeEnv = errors.New("scratch: run eval \"$(scratch prepare)\" first")
 
 // Layout names the folders of one scratch run.
 type Layout struct {
@@ -50,14 +50,14 @@ func (l Layout) Data() string { return filepath.Join(l.Home, dataRel) }
 // Gate returns the folder of the harness files in the scratch home.
 func (l Layout) Gate() string { return filepath.Join(l.Home, gateDir) }
 
-// RealBefore returns the file with the real Chrome pids from before the run.
-func (l Layout) RealBefore() string { return filepath.Join(l.Gate(), "real-before") }
+// realBefore returns the file with the real Chrome pids from before the run.
+func (l Layout) realBefore() string { return filepath.Join(l.Gate(), "real-before") }
 
-// ExtFile returns the file that setup writes for debug.
-func (l Layout) ExtFile() string { return filepath.Join(l.Gate(), "ext.json") }
+// extFile returns the file that setup writes for debug.
+func (l Layout) extFile() string { return filepath.Join(l.Gate(), "ext.json") }
 
-// WatchLog returns the log of the watchers.
-func (l Layout) WatchLog() string { return filepath.Join(l.Gate(), "watch.log") }
+// watchLog returns the log of the watchers.
+func (l Layout) watchLog() string { return filepath.Join(l.Gate(), "watch.log") }
 
 func (l Layout) homeMarker() string { return filepath.Join(l.Gate(), homeMarker) }
 func (l Layout) rootMarker() string { return filepath.Join(l.Root, rootMarker) }
@@ -68,7 +68,7 @@ func (l Layout) rootMarker() string { return filepath.Join(l.Root, rootMarker) }
 func LayoutFromEnv() (Layout, error) {
 	l := Layout{Home: os.Getenv(EnvHome), Root: os.Getenv(EnvRoot)}
 	if l.Home == "" || l.Root == "" {
-		return Layout{}, fmt.Errorf("%w: %s and %s must both be set", ErrNoChromeEnv, EnvHome, EnvRoot)
+		return Layout{}, fmt.Errorf("%w: %s and %s must both be set", errNoChromeEnv, EnvHome, EnvRoot)
 	}
 	if !filepath.IsAbs(l.Root) {
 		return Layout{}, fmt.Errorf("scratch: %s %q is not an absolute path", EnvRoot, l.Root)

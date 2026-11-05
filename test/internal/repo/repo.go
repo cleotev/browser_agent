@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -30,6 +31,14 @@ func Root() (string, error) {
 		}
 		dir = parent
 	}
+}
+
+// EnvWithout returns the environment of this process with no variable in names.
+func EnvWithout(names ...string) []string {
+	return slices.DeleteFunc(os.Environ(), func(kv string) bool {
+		name, _, _ := strings.Cut(kv, "=")
+		return slices.Contains(names, name)
+	})
 }
 
 // Build compiles pkg ("./test/fakeserver") from the root into dir with

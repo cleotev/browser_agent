@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/cleotev/browser_agent/test/gate/internal/gatetest"
 )
 
 // selfTestBed runs the self-test on the fake Chrome in the mode native, which plays
@@ -17,17 +19,17 @@ func selfTestBed(t *testing.T) (*realBed, *fakeDriver, string) {
 	t.Helper()
 	b := newRealBed(t, "native")
 	t.Setenv("FAKECHROME_EXT_ID", stubID(t))
-	for _, dir := range []string{b.L.Home, b.L.Root} { // SelfTest prepares its own folders.
+	for _, dir := range []string{b.l.Home, b.l.Root} { // SelfTest prepares its own folders.
 		if err := os.RemoveAll(dir); err != nil {
 			t.Fatal(err)
 		}
 	}
 	d := &fakeDriver{}
 	d.onPress = func() error {
-		return os.WriteFile(filepath.Join(b.L.Data(), "cancel-pressed"), nil, 0o600)
+		return os.WriteFile(filepath.Join(b.l.Data(), "cancel-pressed"), nil, 0o600)
 	}
 	b.Driver = d
-	return b, d, filepath.Join(filepath.Dir(b.L.Home), "out")
+	return b, d, filepath.Join(filepath.Dir(b.l.Home), "out")
 }
 
 func TestSelfTestPassRemovesHome(t *testing.T) {
@@ -42,7 +44,7 @@ func TestSelfTestPassRemovesHome(t *testing.T) {
 			t.Errorf("no PASS %s in %q", want, w.String())
 		}
 	}
-	if exists(b.L.Home) || exists(b.L.Root) {
+	if exists(b.l.Home) || exists(b.l.Root) {
 		t.Error("a pass kept the home or the root")
 	}
 	if want := "press AXButton cancel"; len(d.calls) == 0 || d.calls[len(d.calls)-1] != want {
@@ -56,7 +58,7 @@ func TestSelfTestPressRetriesNoMatch(t *testing.T) {
 	press := d.onPress
 	d.onPress = func() error {
 		if tries++; tries < 3 {
-			return ErrNoMatch
+			return errNoMatch
 		}
 		return press()
 	}
@@ -72,14 +74,14 @@ func TestSelfTestFailureKeepsHomeAndStops(t *testing.T) {
 	b, d, out := selfTestBed(t)
 	d.onPress = func() error { return errors.New("press failed") }
 	err := b.SelfTest(repoPath(t, stubRel), out, &bytes.Buffer{})
-	if err == nil || !strings.Contains(err.Error(), b.L.Home) {
+	if err == nil || !strings.Contains(err.Error(), b.l.Home) {
 		t.Fatalf("err = %v, want one that names the home", err)
 	}
-	if !exists(b.L.homeMarker()) {
+	if !exists(b.l.homeMarker()) {
 		t.Error("a failure removed the home")
 	}
-	for _, pid := range startedPids(readChromeLog(t, b.log)) {
-		if _, alive := b.Procs.Info(pid); alive {
+	for _, pid := range gatetest.StartedPids(gatetest.ReadLog(t, b.log)) {
+		if _, alive := b.procs.Info(pid); alive {
 			t.Errorf("pid %d is alive", pid)
 		}
 	}

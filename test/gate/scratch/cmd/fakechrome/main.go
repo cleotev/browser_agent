@@ -20,7 +20,6 @@ package main
 
 import (
 	"bufio"
-	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -31,6 +30,9 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/cleotev/browser_agent/internal/proto"
+	"github.com/cleotev/browser_agent/test/gate/internal/gatetest"
 )
 
 const (
@@ -41,16 +43,7 @@ const (
 	cancelFile = "cancel-pressed"
 )
 
-// entry is one log line.
-type entry struct {
-	Event   string            `json:"event"`
-	PID     int               `json:"pid"`
-	Argv    []string          `json:"argv,omitempty"`
-	Env     map[string]string `json:"env,omitempty"`
-	Method  string            `json:"method,omitempty"`
-	Session string            `json:"session,omitempty"`
-	Expr    string            `json:"expr,omitempty"`
-}
+type entry = gatetest.Entry
 
 func logEntry(e entry) {
 	path := os.Getenv("FAKECHROME_LOG")
@@ -99,11 +92,10 @@ func main() {
 	if mode == "exit-early" {
 		os.Exit(1)
 	}
+	term := make(chan os.Signal, 1)
 	if mode == "ignore-term" {
 		signal.Ignore(syscall.SIGTERM)
-	}
-	term := make(chan os.Signal, 1)
-	if mode != "ignore-term" {
+	} else {
 		signal.Notify(term, syscall.SIGTERM)
 	}
 
@@ -128,11 +120,6 @@ func main() {
 			owned = os.Symlink(fmt.Sprintf("host-%d", os.Getpid()), lock) == nil
 		}
 	}
-	unlock := func() {
-		if owned {
-			os.Remove(lock)
-		}
-	}
 
 	closed := make(chan struct{}, 1)
 	if slices.Contains(args, pipeFlag) {
@@ -153,21 +140,22 @@ func main() {
 	case <-time.After(ttl):
 		logEntry(entry{Event: "ttl"})
 	}
-	unlock()
+	if owned {
+		os.Remove(lock)
+	}
 }
 
 // serve answers CDP on fds 3 and 4.
 func serve(mode string, closed chan<- struct{}) {
 	in := bufio.NewReader(os.NewFile(3, "cdp-in"))
 	out := os.NewFile(4, "cdp-out")
-	reply := func(id int, result any) {
-		data, err := json.Marshal(map[string]any{"id": id, "result": result})
-		if err == nil {
+	send := func(msg map[string]any) {
+		if data, err := json.Marshal(msg); err == nil {
 			out.Write(append(data, 0))
 		}
 	}
-	event, _ := json.Marshal(map[string]any{"method": "Target.targetCreated", "params": map[string]any{}})
-	out.Write(append(event, 0))
+	reply := func(id int, result any) { send(map[string]any{"id": id, "result": result}) }
+	send(map[string]any{"method": "Target.targetCreated", "params": map[string]any{}})
 	navigating := mode == "navigating"
 	for {
 		raw, err := in.ReadBytes(0)
@@ -200,9 +188,8 @@ func serve(mode string, closed chan<- struct{}) {
 		case "Runtime.evaluate":
 			if navigating {
 				navigating = false
-				data, _ := json.Marshal(map[string]any{"id": msg.ID,
+				send(map[string]any{"id": msg.ID,
 					"error": map[string]any{"code": -32000, "message": "Inspected target navigated or closed"}})
-				out.Write(append(data, 0))
 				continue
 			}
 			reply(msg.ID, evaluate(mode, msg.Params.Expression))
@@ -267,8 +254,7 @@ func runHost(data string) {
 	}
 	send := func(text string) {
 		body, _ := json.Marshal(map[string]string{"m": text})
-		_ = binary.Write(stdin, binary.NativeEndian, uint32(len(body)))
-		stdin.Write(body)
+		_ = proto.WriteNative(stdin, body)
 	}
 	send("startup")
 	send("attached")

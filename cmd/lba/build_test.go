@@ -904,9 +904,6 @@ func TestMakeGateToolsSwiftFailureStops(t *testing.T) {
 }
 
 func TestMakeTestRunsGatePackages(t *testing.T) {
-	if !strings.HasSuffix(goTagTestCall, " ./internal/... ./test/gate/...") {
-		t.Fatalf("goTagTestCall = %q", goTagTestCall)
-	}
 	b := newMakeBed(t, bedOptions{})
 	if out, err := b.make(t, "test"); err != nil {
 		t.Fatalf("make test: %v\n%s", err, out)

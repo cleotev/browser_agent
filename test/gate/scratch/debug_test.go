@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/cleotev/browser_agent/test/gate/internal/gatetest"
 )
 
 func snippet(t *testing.T, name, body string) string {
@@ -54,7 +56,7 @@ func TestDebugEvaluatesEachFile(t *testing.T) {
 			t.Errorf("line %d = %+v", i, got)
 		}
 	}
-	list := readChromeLog(t, b.log)
+	list := gatetest.ReadLog(t, b.log)
 	want := []string{"Target.getTargets", "Target.attachToTarget", "Runtime.evaluate", "Runtime.evaluate", "Browser.close"}
 	if got := cdpMethods(list); !slices.Equal(got, want) {
 		t.Errorf("methods = %q, want %q", got, want)
@@ -62,7 +64,7 @@ func TestDebugEvaluatesEachFile(t *testing.T) {
 	if !slices.Contains(list[0].Argv, "--remote-debugging-pipe") {
 		t.Errorf("argv = %q", list[0].Argv)
 	}
-	if records, err := ReadRecords(b.L); err != nil || len(records) != 0 {
+	if records, err := ReadRecords(b.l); err != nil || len(records) != 0 {
 		t.Errorf("records = %+v, %v", records, err)
 	}
 }
@@ -70,7 +72,7 @@ func TestDebugEvaluatesEachFile(t *testing.T) {
 func TestDebugExtIDFromFile(t *testing.T) {
 	b, o := debugBed(t, "ok")
 	o.ExtID = ""
-	if err := writeExtInfo(b.L, ExtInfo{ID: "abc", Path: "/x"}); err != nil {
+	if err := writeExtInfo(b.l, extInfo{ID: "abc"}); err != nil {
 		t.Fatal(err)
 	}
 	o.Files = []string{snippet(t, "a.js", "1")}
@@ -86,7 +88,7 @@ func TestDebugNoExtID(t *testing.T) {
 	if err := b.Debug(o, &bytes.Buffer{}); err == nil {
 		t.Fatal("Debug passed")
 	}
-	if list := readChromeLog(t, b.log); len(list) != 0 {
+	if list := gatetest.ReadLog(t, b.log); len(list) != 0 {
 		t.Errorf("a Chrome ran: %+v", list)
 	}
 }
@@ -95,7 +97,7 @@ func TestDebugExceptionExitsOne(t *testing.T) {
 	b, o := debugBed(t, "ok")
 	o.Files = []string{snippet(t, "a.js", "FAKE_THROW"), snippet(t, "b.js", "2")}
 	var out bytes.Buffer
-	if err := b.Debug(o, &out); !errors.Is(err, ErrSnippetThrew) {
+	if err := b.Debug(o, &out); !errors.Is(err, errSnippetThrew) {
 		t.Fatalf("err = %v", err)
 	}
 	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
@@ -121,11 +123,11 @@ func TestDebugNoWorker(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "no worker target") {
 		t.Fatalf("err = %v", err)
 	}
-	pids := startedPids(readChromeLog(t, b.log))
+	pids := gatetest.StartedPids(gatetest.ReadLog(t, b.log))
 	if len(pids) != 1 {
 		t.Fatalf("pids = %v", pids)
 	}
-	if _, alive := b.Procs.Info(pids[0]); alive {
+	if _, alive := b.procs.Info(pids[0]); alive {
 		t.Errorf("pid %d is alive", pids[0])
 	}
 }
@@ -136,7 +138,7 @@ func TestDebugMissingFile(t *testing.T) {
 	if err := b.Debug(o, &bytes.Buffer{}); err == nil {
 		t.Fatal("Debug passed")
 	}
-	if list := readChromeLog(t, b.log); len(list) != 0 {
+	if list := gatetest.ReadLog(t, b.log); len(list) != 0 {
 		t.Errorf("a Chrome ran: %+v", list)
 	}
 }
