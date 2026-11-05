@@ -43,7 +43,7 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		return 2
 	}
 	host := fs.Args()
-	if len(host) > 0 && args[len(args)-len(host)-1] != "--" {
+	if len(host) > 0 && (len(host) == len(args) || args[len(args)-len(host)-1] != "--") {
 		fmt.Fprint(stderr, usage)
 		return 2
 	}
