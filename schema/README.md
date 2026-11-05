@@ -47,7 +47,7 @@ The two recipes below ran on `github.com/google/jsonschema-go` v0.4.3 and `ajv` 
 
 ### Go
 
-`dir` is this folder. `data` is the text of a schema file. `raw` is the text of a fixture.
+The package path is `github.com/google/jsonschema-go/jsonschema`. `dir` is this folder. `data` is the text of a schema file. `raw` is the text of a fixture.
 
 ```go
 load := func(u *url.URL) (*jsonschema.Schema, error) {
@@ -114,7 +114,9 @@ For rule 1, check the raw bytes against the regex `^\s*\{\s*"events"\s*:`. This 
 
 ## Composition of an MCP result
 
-An inner result for a tab tool uses the keys `tab_id`, `page`, and `result`, as the MCP block does. Each key is present only if the tool has it: `tab_close` has no `page`, and `tab_list` has only `result`. The `browser_status` inner result is flat.
+An inner result for a tab tool uses the keys `tab_id`, `page`, and `result`, as the MCP block does. Each key is present only if the tool has it: `tab_close` has no `page`, and `tab_list` has only `result`.
+
+The `browser_status` inner result is flat. The daemon table of spec 17.1 uses four of its keys (`browser_id`, `name`, `os`, `chrome_version`), but `result_browser_status` requires all six, so #10 sends `extension_version` and `group` too. Until #16 fills `group`, `group: []` passes.
 
 | MCP key | Source |
 |---|---|
