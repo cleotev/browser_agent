@@ -382,6 +382,49 @@ func TestShortRootRule(t *testing.T) {
 	}
 }
 
+func TestSocketPID(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		pid  int
+		ok   bool
+	}{
+		{"1.sock", 1, true},
+		{"99999.sock", 99999, true},
+		{"2147483647.sock", 2147483647, true},
+		{"2147483648.sock", 0, false},
+		{"4294967296.sock", 0, false},
+		{"0.sock", 0, false},
+		{"-1.sock", 0, false},
+		{"+1.sock", 0, false},
+		{"007.sock", 0, false},
+		{".sock", 0, false},
+		{"abc.sock", 0, false},
+		{"1.sock.bak", 0, false},
+		{"1", 0, false},
+		{"", 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pid, ok := SocketPID(tc.name)
+			if pid != tc.pid || ok != tc.ok {
+				t.Errorf("SocketPID(%q) = %d, %v, want %d, %v", tc.name, pid, ok, tc.pid, tc.ok)
+			}
+		})
+	}
+}
+
+func TestSocketPIDMatchesSocketPath(t *testing.T) {
+	clearEnv(t)
+	for _, want := range []int{1, samplePID, 99999} {
+		p, err := SocketPath(want)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, ok := SocketPID(filepath.Base(p)); got != want || !ok {
+			t.Errorf("SocketPID(Base(%q)) = %d, %v, want %d, true", p, got, ok, want)
+		}
+	}
+}
+
 // TestSeamStringsStayInTaggedFile keeps the harness strings out of a release
 // build. Comments count too, so a plain text check is enough.
 func TestSeamStringsStayInTaggedFile(t *testing.T) {
