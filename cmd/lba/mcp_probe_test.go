@@ -639,12 +639,14 @@ func TestProbeNavigateErrors(t *testing.T) {
 func TestProbeNavigateHistory(t *testing.T) {
 	root := newRoot(t)
 	const direct, earlier = "http://example.test/next", "http://example.test/start"
-	history := fakeext.Reply{Patch: json.RawMessage(fmt.Sprintf(
-		`{"result":{"method":"history"},"page":{"url":%q,"title":"LBA start"}}`, earlier))}
+	history := func(url string) fakeext.Reply {
+		return fakeext.Reply{Patch: json.RawMessage(fmt.Sprintf(
+			`{"result":{"method":"history"},"page":{"url":%q,"title":"LBA page"}}`, url))}
+	}
 	ext := startExt(t, root, &fakeext.Script{Tools: map[string][]fakeext.Reply{"navigate": {
 		{},
-		history,
-		history,
+		history(earlier),
+		history(direct),
 		{Error: new(proto.MustError(proto.CodeBadArgs, "This tab has no history entry to go back to.",
 			"Call navigate with a url.", proto.SourceBuiltin))},
 	}}})
@@ -666,7 +668,7 @@ func TestProbeNavigateHistory(t *testing.T) {
 	}{
 		{2, "direct", direct},
 		{3, "history", earlier},
-		{4, "history", earlier},
+		{4, "history", direct},
 	} {
 		block := lines.wantOK(t, c.step)
 		wantResult := map[string]any{"status": "complete", "method": c.method}

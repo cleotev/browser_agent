@@ -1,7 +1,8 @@
-// The wait for a page load. `navigate` (#17) must not read the status, because the read
-// would see the old page's `complete`, so it arms and then starts. `tab_open` learns
-// the id only after `tabs.create`, so it arms and then reads. The listeners go up
-// first in both, so that no event falls between the two steps.
+// The wait for a page load. `navigate` must not read the status before its command,
+// because the read would see the old page's `complete`, so it arms and then starts,
+// and it reads only after a clean reply. `tab_open` learns the id only after
+// `tabs.create`, so it arms and then reads. The listeners go up first in both, so
+// that no event falls between the two steps.
 
 import { tabFailure } from "./cdp_errors.js";
 import { CALL_LIMIT_MS, TIMEOUT_FIX, ToolError, unknownTabError } from "./dispatch.js";
