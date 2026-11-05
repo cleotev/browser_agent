@@ -1,6 +1,6 @@
 # Test tools
 
-These tools let tests drive `lba` through real process and pipe boundaries with no Chrome. The code is the source of truth. If this file and the code differ, fix this file.
+These tools let tests drive `lba` through real process and pipe boundaries with no Chrome. The gate harness under `test/gate` is the one exception: its tests also use no Chrome, but a gate run drives a real scratch Chrome. The code is the source of truth. If this file and the code differ, fix this file.
 
 ## Tools
 
@@ -15,13 +15,20 @@ The issue numbers are the planned users, from the plan of #5.
 | `test/fakeext` | Library. A scripted fake extension on the native messaging link. | #7, #16, #17, #19, #21, #23 |
 | `test/fakeext/cmd/fakeext` | The same fake extension as a program. | #22 |
 | `test/fakechrome` | Library. Writes a shell script that stands in for the Chrome binary, and reads what each run logged. | #19 |
-| `test/internal/repo` | `Root` finds the repository root. `Build` builds a program. | `test/server`, `test/fakeext`, the tests of `test/probe`, and `test/acceptance` |
+| `test/internal/repo` | `Root` finds the repository root. `Build` builds a program. | `test/server`, `test/fakeext`, the tests of `test/probe`, `test/gate`, and `test/acceptance` |
+| `test/gate/scratch` | Library, tag `lbatest`. It starts, records, and stops a scratch Chrome. | `test/gate/scratch/cmd/scratch` |
+| `test/gate/scratch/cmd/scratch` | The `scratch` program of the gate runs. | #20, #21, #22, #23, gate scripts |
+| `test/gate/scratch/cmd/fakechrome` | Fake Chrome for the tests of `scratch`. | The tests of `test/gate/scratch` |
+| `test/gate/uidrive` | The `uidrive` program in Swift. It reads and drives the window of one pid. | `scratch`, #20, #21, #22, #23, gate scripts |
+| `test/gate/stubext` | Stub extension of the `preflight` self-test. | `scratch preflight` |
+
+`test/gate/README.md` has the gate harness.
 
 ## Build rules
 
 **A child is a built binary, never `go run`.** SIGKILL would hit the `go run` wrapper and not the child.
 
-**Never build into the tree.** Use a temp dir or `repo.Build`. This builds all four programs for the examples below:
+**Never build into the tree.** Use a temp dir or `repo.Build`. The one exception is `make gate-tools`, which writes only to the gitignored `test/gate/bin`. This builds all four programs for the examples below:
 
 ```sh
 BIN=$(mktemp -d)
@@ -30,10 +37,11 @@ for p in server probe fakeserver fakeext/cmd/fakeext; do
 done
 ```
 
-`repo.Build(dir, pkg)` runs `go build` from the root with `CGO_ENABLED=0` and returns the absolute binary path. Rules:
+`repo.Build(dir, pkg, tags...)` runs `go build` from the root with `CGO_ENABLED=0` and returns the absolute binary path. Rules:
 
 - `pkg` must be a main package. Pass `./test/fakeext/cmd/fakeext`, never `./test/fakeext`. For a package that is not main, `go build` writes an archive and reports success.
 - The binary takes the last path element of `pkg` as its name. Two builds with the same last path element into one dir overwrite each other.
+- `tags` are build tags, such as `"lbatest"`. Every package under `test/gate` needs that tag. With no tags, the go command gets no `-tags` flag.
 - `repo.Root` walks up from the working directory to the first `go.mod`, and `repo.Build` uses it. Both fail if the working directory is not in the repository.
 
 **Outside the repository, give the path.** Started outside the repo, `fakeext` must get `--results` and `server` must get `--pages`. Their defaults come from `repo.Root`, so with no flag they exit with a failure.
@@ -462,7 +470,7 @@ runs := fakechrome.WaitRuns(t, filepath.Dir(path), 1, 5*time.Second)
 - Each run writes one log beside the script, with a temporary file and a rename, so a read never sees a partial run. The log has the pid, `$0`, umask, `HOME`, `CFFIXED_USER_HOME`, `LBA_TEST_ROOT`, and each argument.
 - `Runs` takes the folder of the script, not its path. It returns the finished logs, sorted by pid. The script writes the log, so it can come after the exec.
 - `WaitRuns` polls `Runs` until the folder holds at least `n` logs, and fails the test at the limit. It returns all logs it read, so a test that needs exactly `n` checks the length.
-- The cleanup stops each logged process by pid, never with `killall` or `pkill`. Make the temporary folder before `Write`, so that the cleanup runs before the folder goes.
+- The cleanup stops each logged process by pid, never by name or pattern. Make the temporary folder before `Write`, so that the cleanup runs before the folder goes.
 
 ## Run the tests
 
@@ -475,4 +483,6 @@ go test -race ./test/...
 
 `T-xx` tags in test comments refer to the plan on the pull request for issue #5, where it is posted as a comment.
 
-`make test` and `make vet` cover the same packages with the rest of the repository. The tests need no Chrome. They build child binaries into temp dirs, and `git status --short` must show no binary after a run.
+The packages under `test/gate` have the tag `lbatest`, so these runs skip them. Add `-tags lbatest` for them.
+
+`make test` and `make vet` cover the same packages with the rest of the repository, and `make test` runs `test/gate` with the tag. The tests need no Chrome. They build child binaries into temp dirs, and `git status --short` must show no binary after a run.

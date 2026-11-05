@@ -1,0 +1,232 @@
+# Gate harness
+
+These tools let a gate subagent drive a real scratch Chrome and its native window with no person (spec 17.1, "Gate runs"). The user's real Chrome stays open and untouched. The code is the source of truth. If this file and the code differ, fix this file.
+
+| Path | What it is |
+|---|---|
+| `test/gate/scratch` | Library. It starts, records, and stops a scratch Chrome. Tag `lbatest`. |
+| `test/gate/scratch/cmd/scratch` | The `scratch` program. |
+| `test/gate/scratch/cmd/fakechrome` | Fake Chrome for the tests. |
+| `test/gate/internal/gatetest` | What the test packages share: `TestMain` setup, the fake Chrome log, and a fake app bundle. |
+| `test/gate/uidrive` | The `uidrive` program in Swift. It reads and drives the window of one pid. |
+| `test/gate/stubext` | Stub extension for the self-test. It connects to the host `lba.gate.stub`, never to `lba`. |
+| `test/gate/static_test.go` | Static checks of the tree and the release binary. |
+
+A build with no tag holds none of this.
+
+## Build
+
+```sh
+make gate-tools       # builds uidrive and scratch
+make gate-preflight   # the same, then scratch preflight
+```
+
+Both write only to `test/gate/bin`, which git ignores. `GATE_BIN=<dir>` on the make line moves that folder. `make gate-tools` needs `swiftc`.
+
+## Usage
+
+Run `preflight` once. Then a script goes like this:
+
+```sh
+BIN=$PWD/test/gate/bin
+eval "$("$BIN/scratch" prepare)"
+"$BIN/scratch" setup --ext "$EXT_DIR"       # prints the extension ID, Chrome ends
+pid=$("$BIN/scratch" start --owner $$)
+"$BIN/uidrive" list "$pid" --role AXButton
+"$BIN/scratch" stop --pass
+```
+
+`eval "$(scratch prepare)"` sets `LBA_TEST_CHROME_HOME`, `LBA_TEST_ROOT`, and `LBA_GATE_OUT`. The verbs `setup`, `start`, `stop`, `debug`, `pid`, and `adopt` refuse to run unless the first two are set.
+
+**A script passes `--owner $$` to `start` and `adopt`.** The default owner is the parent process. In `pid=$(scratch start)` the parent is a subshell that ends at once, so the watcher would stop Chrome within a second. `setup` and `debug` stay in the foreground and own themselves, so they need no `--owner`.
+
+Only one Chrome holds a scratch folder. `start`, `setup`, and `debug` refuse a live lock, so run `stop` between them. They also refuse a home or root with no marker, before any Chrome runs, so `prepare` must make both folders.
+
+## `scratch`
+
+| Exit code | Meaning |
+|---|---|
+| 0 | Success. |
+| 1 | Failure. stderr has the reason. |
+| 2 | Bad usage. |
+| 3 | The focus guard stopped a key. |
+
+| Verb | Flags | What it does |
+|---|---|---|
+| `prepare` | `--home`, `--root`, `--out` | Makes a clean run and prints the `export` lines. |
+| `setup` | `--ext` (required), `--profile`, `--owner` | Loads an unpacked extension with a flagged Chrome, and answers the file dialog by script. It writes `gate/ext.json`, ends Chrome, and prints the extension ID. The manifest needs a `key`. |
+| `start` | `--profile`, `--owner` | Starts Chrome with `--profile-directory=<profile>` as its only flag. The default profile is `Default`, and a profile must be one folder name. It prints the pid once the lock names it. |
+| `stop` | `--pass` | Stops all recorded pids. See [Teardown](#teardown). |
+| `debug` | `--ext-id`, `--timeout`, `--profile`, `--owner`, then `<snippet.js>...` | Starts a flagged Chrome, and evaluates each file in the extension worker. It prints one JSON line for each file, `{"file":...,"value":...,"exception":...}`, and ends Chrome. It exits 1 if a snippet threw. The ID comes from `gate/ext.json` by default. `--timeout` is the limit of one step, 30 s by default. |
+| `pid` | none | Prints the pid that holds the scratch lock. It exits 1 if no live process does. A process that started after the lock was written does not hold it, because it only reuses the pid of a dead Chrome. |
+| `adopt` | `--owner` | Records the pid that holds the lock, by the rule of `pid`, and starts a watcher. Use it for a Chrome that `browser_launch` started. It prints the pid and exits 1 with no live lock. A recorded pid stays as it is. |
+| `preflight` | none | See [Preflight](#preflight). |
+| `watch` | `--home`, `--owner` | Internal. `start`, `setup`, `debug`, and `adopt` run it. |
+
+`setup`, `start`, `stop`, `debug`, `adopt`, `watch`, and `preflight` also take `--lock-wait` (15 s) and `--stop-wait` (15 s). These are for tests. A debug run has no way to last across two calls, because its pipe dies with the process, so pass all snippets to one `debug`.
+
+**`prepare` refuses** a relative path, the real home, a root too long for the daemon sockets, and an `--out` inside the home, the root, or a repository. It refuses a folder that is not empty and has no marker. It also refuses a live lock that no record names, and the message has the pid. It keeps an absolute `LBA_GATE_OUT` that is already set.
+
+| Variable | Meaning |
+|---|---|
+| `LBA_TEST_CHROME_HOME` | The scratch home. |
+| `LBA_TEST_ROOT` | The scratch state folder of `lba`. |
+| `LBA_GATE_OUT` | The output folder of a run. It must be outside the repository. |
+| `LBA_GATE_CHROME` | The Chrome to run. The default is the path of the real Chrome. The tests set it to a path with no file. |
+| `LBA_GATE_UIDRIVE` | The `uidrive` to run. The default is the file beside `scratch`. |
+| `GATE_DRY_RUN` | The value `1` makes a dry `preflight`. |
+
+## File layout
+
+```
+$TMPDIR/lba-gate/          mode 0700
+  home/                    LBA_TEST_CHROME_HOME
+    gate/
+      home-marker          only a marked folder is moved or removed
+      pids.json            one record for each scratch pid
+      pids.lock            flock for pids.json
+      real-before          the real Chrome pids from prepare
+      ext.json             written by setup
+      watch.log            log of the watchers
+    Library/Application Support/Google/Chrome/
+      First Run            stops the first-run dialog with no flag
+  root/                    LBA_TEST_ROOT, with root-marker
+  out/                     the default LBA_GATE_OUT
+  failed-<UTC stamp>/      an old home and root, moved aside by prepare
+  preflight/               home, root, and out of the self-test
+```
+
+`preflight` has its own folders, so it never touches a run in progress.
+
+## Guards
+
+These come from spec 17.1, "Gate runs", item 4.
+
+- Stop Chrome only by pid. Never signal or quit a program by its name. `test/gate/static_test.go` fails on such a line under `test/`, under `cmd/`, or in the `Makefile`.
+- A signal needs three things: a record of the pid, the same process start time as in the record, and a scratch lock that names the pid. So a reused pid gets no signal. The SIGKILL step checks only the start time, because Chrome removes its lock during a SIGTERM exit.
+- If the scratch `SingletonLock` does not appear, `start` stops that pid and exits 1. The usual cause is that `CFFIXED_USER_HOME` stopped working and Chrome handed off.
+- A key goes to the window only after a check of the front pid. An unknown front pid counts as a failure.
+- On any exit, the watcher stops the scratch pids.
+- `prepare` and each verb refuse the real home, also under another spelling of its path.
+
+## Teardown
+
+`stop` sends SIGTERM, waits 15 s, and then sends SIGKILL. With no record it exits 0, so it can run twice.
+
+- A live recorded pid that no lock names gets no signal, and its record stays. The record drops once the pid dies.
+- `stop` keeps the home as evidence. It logs a note for a pid that it left alive, and it exits 0.
+- `stop --pass` fails on a live pid with no lock: it exits 1, names the pid, and keeps the home. It also compares the real Chrome pids with `real-before`. If one went away, it exits 1, names the pid, and keeps the home. A new real pid is only a note. If all agree, it removes the marked root and home.
+- `stop --pass` with the home already gone exits 0.
+
+**Watcher.** `start`, `setup`, `debug`, and `adopt` each start one detached `scratch watch` for their owner. It checks every 500 ms. When the owner is gone, it stops that owner's records once and keeps the home. So a script needs no trap: exit, crash, SIGTERM, and SIGKILL all end the same way. A watcher ends when no record of a live owner is left, or when the home is gone. A record that the stop left, such as a live pid with no lock, does not keep it running. It logs to `gate/watch.log`.
+
+**Next-run rule.** `prepare` stops every recorded pid that it finds, and it moves a kept record aside with the old home. `start`, `setup`, and `debug` stop the records of a dead owner, wait for one that is still pending, and then refuse a live lock.
+
+**A killed watcher.** If only the watcher dies, `stop` still works. If the owner dies too, the Chrome runs on until the next run. The next-run rule then stops it.
+
+**Known gap.** If `start` gets SIGKILL between the spawn and the record, a Chrome stays with no record. The next `prepare` or `start` refuses to run beside it and names the pid.
+
+## Preflight
+
+`make gate-preflight` runs the checks. If they all pass, it runs the self-test. The self-test starts a real scratch Chrome. Its setup run takes the keyboard focus for about 5 seconds.
+
+`GATE_DRY_RUN=1 make gate-preflight` runs only the checks. It starts no Chrome and writes no scratch folder. The exit is non-zero on any failed check, in both modes.
+
+| Line | Meaning |
+|---|---|
+| `PASS <check>` or `PASS <check>: <detail>` | The check passed. |
+| `FAIL <check>: <detail>` | The check failed. The detail can be missing. |
+| `NEEDS PERSON: <what>` | The next step is for a person. It follows the `FAIL` line. |
+| `SKIP self-test` | A dry run. |
+| `SKIP self-test: a check failed` | No dry run, and a check failed. No Chrome started. |
+
+The checks are `accessibility`, `screen recording`, `screen unlocked`, `Chrome version`, and `cliclick`, in this order. `uidrive check` answers all but the version, so with no `uidrive` those four lines fail. A Chrome below major 156 fails. A Chrome above 156.0.8078.80 passes with a note. The version comes from the app bundle, so Chrome does not run.
+
+The self-test prints `PASS` lines for `setup run`, `lock pid`, `ps`, `host log`, `Cancel press`, `detach:canceled_by_user`, and `real pids unchanged`. Then it prints `PASS self-test`, or `FAIL self-test: <reason>` with the kept home in the reason.
+
+**Not yet shown by a live run:**
+
+- The lock names the started pid.
+- CGEvent keys reach the file dialog, and `postToPid` is enough.
+- The front pid stays the Chrome pid while the file panel is open.
+- `CFFIXED_USER_HOME` works together with `--user-data-dir` in a setup run.
+
+## The one case for a person
+
+A person acts only for a missing macOS grant or a locked screen, and `preflight` names each with `NEEDS PERSON`:
+
+- Grant Accessibility to the terminal.
+- Grant Screen Recording to the terminal.
+- Unlock the screen.
+
+Everything else is for the subagent.
+
+## `uidrive`
+
+```sh
+"$BIN/uidrive" <command> [args]
+```
+
+Every action names a pid. Nothing acts on an app name or on "the front app". Usage is parsed in full before anything else runs.
+
+| Exit code | Meaning |
+|---|---|
+| 0 | Success. |
+| 1 | Error. |
+| 2 | Bad usage. |
+| 3 | Focus guard. The front pid differs or is unknown, so no key or click went out. |
+| 4 | No match. |
+| 5 | More than one match. stderr lists them. Use `--index`. |
+
+| Command | What it does |
+|---|---|
+| `check` | Prints `accessibility=`, `screen_recording=`, `screen_locked=`, and `cliclick=`. It never prompts. |
+| `front` | Prints the front pid. |
+| `guard <pid>` | Exits 3 unless the pid is the front pid. |
+| `list <pid> [select]` | Prints each match, numbered from 0. |
+| `read <pid> <select>` | Prints all attributes of one match. |
+| `press <pid> <select>` | Performs an action on one match through the Accessibility API. It needs no guard. |
+| `windows <pid>` | Prints `id`, `x`, `y`, `w`, `h`, `scale`, `layer`, and `onscreen` for each window, front window first. |
+| `shot <pid> <png> [id]` | Captures one window of the pid. It never captures the full screen. It refuses a path that is a folder. |
+| `activate <pid>` | Brings the pid to the front through the Accessibility API. It needs no guard. |
+| `key <pid> <spec>` | Sends one key, such as `cmd+shift+g` or `return`. |
+| `type <pid> <text>` | Sends text, with a guard before each character. It refuses control characters. |
+| `click <pid> <x> <y> [--right]` | Clicks through `cliclick`. It refuses if a window of another pid is on top at that point, in any layer. A system window that covers the whole display does not count. |
+
+| Select flag | Meaning |
+|---|---|
+| `--role <AXRole>` | Exact role. |
+| `--name <prefix>` | Case-insensitive prefix of AXTitle, AXDescription, AXValue, or AXHelp. |
+| `--menu` | Search the menu bar, not the windows. |
+| `--index <n>` | Take match n, counted from 0 in the order of `list`. |
+| `--action <AXName>` | `press` only. The default is `AXPress`. `AXShowMenu` opens a context menu. |
+
+`read` and `press` need `--role` or `--name`.
+
+**Window coordinates.** `click` takes window points, relative to the front window of the pid. Point = image pixel / scale from `windows`.
+
+**Key delivery.** Keys go with `postToPid`, so a key cannot reach another app even if focus moves after the guard. One report says that `postToPid` delivered nothing. If a live run shows that, set `keysUseGlobalTap` to `true` in `main.swift`. Keys then go through `.cghidEventTap`, behind the same guard. No live run has decided this yet.
+
+## A tagged `lba`
+
+The gates prove a `lbatest` build (spec 17.1, "Gate runs", item 5). `make build` has no tag, so build it apart:
+
+```sh
+CGO_ENABLED=0 go build -tags lbatest -o "$LBA_GATE_OUT/lba" ./cmd/lba
+```
+
+`eval "$(scratch prepare)"` already points `LBA_TEST_ROOT` and `LBA_TEST_CHROME_HOME` at the scratch folders, and a child of that shell gets both. To set them by hand, use the values that `prepare` printed.
+
+- With both set, `lba` runs the real Chrome path. `LocalStatePath` and the registration folder move under the scratch home.
+- With only `LBA_TEST_ROOT` set, `lba` looks for a fake Chrome at `<root>/bin/chrome`.
+- `paths.ChromeEnv` gives `CFFIXED_USER_HOME` for `browser_launch`. No tool calls it yet.
+- A build with no tag ignores both variables.
+
+## Tests
+
+```sh
+go test -tags lbatest ./test/gate/...
+go test -race -tags lbatest ./test/gate/...
+```
+
+The tests need no real Chrome, no grant, and no unlocked screen. `TestMain` points `LBA_GATE_CHROME` at a path with no file, so a test that forgets its fake fails. The `uidrive` tests run usage errors and `guard 1`. They never run `key`, `type`, `click`, `press`, or `activate`.

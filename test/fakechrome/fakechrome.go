@@ -66,8 +66,8 @@ type Run struct {
 
 // Write writes the fake to path with mode 0755 and makes the parent folders. The
 // logs go in the folder of path, so make path under a temporary folder first:
-// the cleanup stops each logged process by pid before that folder goes. It never
-// uses killall or pkill.
+// the cleanup stops each logged process by pid before that folder goes, never by
+// name or pattern.
 func Write(t testing.TB, path string, tail Tail) {
 	t.Helper()
 	if refused(path) {

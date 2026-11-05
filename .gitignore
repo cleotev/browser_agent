@@ -4,5 +4,6 @@ __pycache__/
 screenshots/
 *.pem
 /lba
+/test/gate/bin/
 extension/node_modules/
 extension/dist/
