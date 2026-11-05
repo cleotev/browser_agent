@@ -1,0 +1,375 @@
+// Package proto holds the envelope that crosses the inner links of LBA, and the
+// framing codecs that carry it. schema/messages.schema.json defines the wire
+// format.
+package proto
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+)
+
+// ProtocolVersion is the current value of v and protocol_version.
+const ProtocolVersion = 1
+
+// Values of Envelope.Type.
+const (
+	TypeRequest  = "request"
+	TypeResponse = "response"
+	TypeControl  = "control"
+	TypeEvent    = "event"
+)
+
+// Values of Envelope.Name on an event.
+const (
+	EventHello            = "hello"
+	EventClientGone       = "client_gone"
+	EventBindResult       = "bind_result"
+	EventDebuggerDetached = "debugger_detached"
+	EventGroupLost        = "group_lost"
+	EventCaptchaDetected  = "captcha_detected"
+	EventUserDone         = "user_done"
+	EventDownloadPending  = "download_pending"
+	EventDownloadDone     = "download_done"
+)
+
+// Values of Envelope.Name on a control message.
+const (
+	ControlPing       = "ping"
+	ControlSetTabMode = "set_tab_mode"
+	ControlBindPrompt = "bind_prompt"
+)
+
+// Values of Envelope.From on a hello event.
+const (
+	FromHost      = "host"
+	FromDaemon    = "daemon"
+	FromExtension = "extension"
+)
+
+// Values of Envelope.Reason on a debugger_detached event.
+const (
+	ReasonCanceledByUser = "canceled_by_user"
+	ReasonTargetClosed   = "target_closed"
+)
+
+// Values of Envelope.Answer. AnswerDeclined serves bind_result and download_done.
+const (
+	AnswerConfirmed = "confirmed"
+	AnswerDeclined  = "declined"
+	AnswerAllowed   = "allowed"
+)
+
+// ErrorCode is a value of Error.Code.
+type ErrorCode string
+
+// Error codes, in the order of $defs.error_code in the schema.
+const (
+	CodeNoBrowser               ErrorCode = "no_browser"
+	CodeLaunchFailed            ErrorCode = "launch_failed"
+	CodeExtensionMissing        ErrorCode = "extension_missing"
+	CodeAmbiguousBrowser        ErrorCode = "ambiguous_browser"
+	CodeStaleRef                ErrorCode = "stale_ref"
+	CodeCovered                 ErrorCode = "covered"
+	CodeSiteNotAllowed          ErrorCode = "site_not_allowed"
+	CodeSiteBlocked             ErrorCode = "site_blocked"
+	CodeUserHasControl          ErrorCode = "user_has_control"
+	CodeNotAttachable           ErrorCode = "not_attachable"
+	CodeUnknownTab              ErrorCode = "unknown_tab"
+	CodeDialogOpen              ErrorCode = "dialog_open"
+	CodeUseTypeSecret           ErrorCode = "use_type_secret"
+	CodeSecretNotFound          ErrorCode = "secret_not_found"
+	CodeSecretSiteMismatch      ErrorCode = "secret_site_mismatch"
+	CodeSecretsUnsafe           ErrorCode = "secrets_unsafe"
+	CodeSecretAttempts          ErrorCode = "secret_attempts"
+	CodeSecretVisible           ErrorCode = "secret_visible"
+	CodeSecretDeclined          ErrorCode = "secret_declined"
+	CodeDebuggerDetached        ErrorCode = "debugger_detached"
+	CodePolicyRestricted        ErrorCode = "policy_restricted"
+	CodeTimeout                 ErrorCode = "timeout"
+	CodeBadArgs                 ErrorCode = "bad_args"
+	CodeRepeatedFailure         ErrorCode = "repeated_failure"
+	CodeProtocolMismatch        ErrorCode = "protocol_mismatch"
+	CodeExtensionAsleep         ErrorCode = "extension_asleep"
+	CodeProtectedActionDeclined ErrorCode = "protected_action_declined"
+	CodePathBlocked             ErrorCode = "path_blocked"
+	CodeTabHidden               ErrorCode = "tab_hidden"
+	CodeBindDeclined            ErrorCode = "bind_declined"
+	CodeNavigateFailed          ErrorCode = "navigate_failed"
+	CodeCDPError                ErrorCode = "cdp_error"
+)
+
+// ErrorSource is a value of Error.Source. It names the origin of a rule.
+type ErrorSource string
+
+// Rule sources.
+const (
+	SourceBuiltin      ErrorSource = "builtin"
+	SourceUser         ErrorSource = "user"
+	SourceOrganization ErrorSource = "organization"
+)
+
+var errorCodes = []ErrorCode{
+	CodeNoBrowser,
+	CodeLaunchFailed,
+	CodeExtensionMissing,
+	CodeAmbiguousBrowser,
+	CodeStaleRef,
+	CodeCovered,
+	CodeSiteNotAllowed,
+	CodeSiteBlocked,
+	CodeUserHasControl,
+	CodeNotAttachable,
+	CodeUnknownTab,
+	CodeDialogOpen,
+	CodeUseTypeSecret,
+	CodeSecretNotFound,
+	CodeSecretSiteMismatch,
+	CodeSecretsUnsafe,
+	CodeSecretAttempts,
+	CodeSecretVisible,
+	CodeSecretDeclined,
+	CodeDebuggerDetached,
+	CodePolicyRestricted,
+	CodeTimeout,
+	CodeBadArgs,
+	CodeRepeatedFailure,
+	CodeProtocolMismatch,
+	CodeExtensionAsleep,
+	CodeProtectedActionDeclined,
+	CodePathBlocked,
+	CodeTabHidden,
+	CodeBindDeclined,
+	CodeNavigateFailed,
+	CodeCDPError,
+}
+
+var errorSources = []ErrorSource{SourceBuiltin, SourceUser, SourceOrganization}
+
+// ErrEmptyMessage means a message has no bytes.
+var ErrEmptyMessage = errors.New("proto: empty message")
+
+// ErrBadEnvelope means a message is not an envelope.
+var ErrBadEnvelope = errors.New("proto: not an envelope")
+
+// Error is the error object of a failed response.
+type Error struct {
+	Code    ErrorCode   `json:"code"`
+	Message string      `json:"message"`
+	Fix     string      `json:"fix"`
+	Source  ErrorSource `json:"source"`
+}
+
+// Error returns "<code>: <message>".
+func (e Error) Error() string { return string(e.Code) + ": " + e.Message }
+
+// Envelope is one message of any form on the inner links. Pointers and raw
+// values keep absent and zero distinct where the schema allows both.
+type Envelope struct {
+	V      int    `json:"v"`
+	ID     string `json:"id,omitempty"`
+	Client string `json:"client,omitempty"`
+	Type   string `json:"type"`
+
+	Tool  string          `json:"tool,omitempty"`
+	Args  json.RawMessage `json:"args,omitempty"` // Absent and {} stay distinct.
+	Inner *bool           `json:"inner,omitempty"`
+
+	OK     *bool           `json:"ok,omitempty"`
+	Result json.RawMessage `json:"result,omitempty"`
+	Error  *Error          `json:"error,omitempty"`
+	CDP    []string        `json:"cdp,omitzero"` // [] stays [].
+
+	Name string `json:"name,omitempty"`
+
+	From             string          `json:"from,omitempty"`
+	ProtocolVersion  int             `json:"protocol_version,omitempty"`
+	HostPID          *int            `json:"host_pid,omitempty"`
+	ClientName       string          `json:"client_name,omitempty"`
+	ClientPath       *string         `json:"client_path,omitempty"` // "" is valid.
+	Lists            json.RawMessage `json:"lists,omitempty"`
+	Label            json.RawMessage `json:"label,omitempty"`             // Absent, null, or a string.
+	ProfileDirectory json.RawMessage `json:"profile_directory,omitempty"` // Absent, null, or a string.
+	Paired           *bool           `json:"paired,omitempty"`
+	BrowserID        string          `json:"browser_id,omitempty"`
+	ExtensionVersion *string         `json:"extension_version,omitempty"` // "" is valid.
+
+	Answer string `json:"answer,omitempty"`
+	TabID  *int   `json:"tab_id,omitempty"` // 0 is valid.
+	TabIDs []int  `json:"tab_ids,omitzero"`
+	Reason string `json:"reason,omitempty"`
+}
+
+// SetTabModeArgs is the args object of a set_tab_mode control message.
+type SetTabModeArgs struct {
+	TabID int    `json:"tab_id"`
+	Mode  string `json:"mode"`
+}
+
+// BindPromptArgs is the args object of a bind_prompt control message.
+type BindPromptArgs struct {
+	BrowserID        string `json:"browser_id"`
+	Label            string `json:"label"`
+	ProfileDirectory string `json:"profile_directory"`
+	ClientName       string `json:"client_name"`
+	ClientPath       string `json:"client_path"`
+}
+
+// Route holds the two fields that the host reads to relay a message.
+type Route struct {
+	Type   string `json:"type"`
+	Client string `json:"client"`
+}
+
+// NewError returns an Error. It fails if message or fix is empty, or if code or
+// source is not in the schema.
+func NewError(code ErrorCode, message, fix string, source ErrorSource) (Error, error) {
+	switch {
+	case !slices.Contains(errorCodes, code):
+		return Error{}, fmt.Errorf("proto: unknown error code %q", code)
+	case message == "":
+		return Error{}, errors.New("proto: error message is empty")
+	case fix == "":
+		return Error{}, errors.New("proto: error fix is empty")
+	case !slices.Contains(errorSources, source):
+		return Error{}, fmt.Errorf("proto: unknown error source %q", source)
+	}
+	return Error{Code: code, Message: message, Fix: fix, Source: source}, nil
+}
+
+// MustError is NewError for literal call sites. It panics where NewError fails.
+func MustError(code ErrorCode, message, fix string, source ErrorSource) Error {
+	e, err := NewError(code, message, fix, source)
+	if err != nil {
+		panic(err)
+	}
+	return e
+}
+
+// NewRequest returns a request envelope. Nil args becomes {}. Other args must
+// encode to a JSON object.
+func NewRequest(id, tool string, args any) (Envelope, error) {
+	raw, err := objectOrEmpty("args", args)
+	if err != nil {
+		return Envelope{}, err
+	}
+	return Envelope{V: ProtocolVersion, ID: id, Type: TypeRequest, Tool: tool, Args: raw}, nil
+}
+
+// NewResponseOK returns a successful response envelope. Nil result becomes {}.
+// Other results must encode to a JSON object.
+func NewResponseOK(id string, result any) (Envelope, error) {
+	raw, err := objectOrEmpty("result", result)
+	if err != nil {
+		return Envelope{}, err
+	}
+	return Envelope{V: ProtocolVersion, ID: id, Type: TypeResponse, OK: new(true), Result: raw}, nil
+}
+
+// NewResponseError returns a failed response envelope.
+func NewResponseError(id string, e Error) Envelope {
+	return Envelope{V: ProtocolVersion, ID: id, Type: TypeResponse, OK: new(false), Error: &e}
+}
+
+// NewControl returns a control envelope. Nil args stays absent. Other args must
+// encode to a JSON object.
+func NewControl(id, name string, args any) (Envelope, error) {
+	var raw json.RawMessage
+	if args != nil {
+		var err error
+		if raw, err = object("args", args); err != nil {
+			return Envelope{}, err
+		}
+	}
+	return Envelope{V: ProtocolVersion, ID: id, Type: TypeControl, Name: name, Args: raw}, nil
+}
+
+// Decode parses one envelope. It ignores unknown fields and keeps unknown error
+// codes, so a message from another build still decodes. It returns
+// ErrBadEnvelope if the message has no type.
+func Decode(raw []byte) (Envelope, error) {
+	var e Envelope
+	if err := json.Unmarshal(raw, &e); err != nil {
+		return Envelope{}, err
+	}
+	if e.Type == "" {
+		return Envelope{}, ErrBadEnvelope
+	}
+	return e, nil
+}
+
+// Encode returns the JSON of e with no trailing newline. The codec adds the
+// framing.
+func Encode(e Envelope) ([]byte, error) { return encodeJSON(e) }
+
+// PeekRoute reads the type and client of a message and skips all other values.
+// It returns ErrBadEnvelope if the message has no type.
+func PeekRoute(raw []byte) (Route, error) {
+	var r Route
+	if err := json.Unmarshal(raw, &r); err != nil {
+		return Route{}, err
+	}
+	if r.Type == "" {
+		return Route{}, ErrBadEnvelope
+	}
+	return r, nil
+}
+
+// SetClient returns raw with client set as its only client key. Fields this
+// build does not know stay, and keys come out sorted. Duplicate keys collapse,
+// so the value of the host always wins. Sorting puts a case variant such as
+// Client first, so the client key is the last match for a Go reader. It returns
+// ErrBadEnvelope if raw is null.
+func SetClient(raw []byte, client string) ([]byte, error) {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return nil, err
+	}
+	if fields == nil {
+		return nil, ErrBadEnvelope
+	}
+	value, err := encodeJSON(client)
+	if err != nil {
+		return nil, err
+	}
+	fields["client"] = value
+	return encodeJSON(fields)
+}
+
+// encodeJSON returns the JSON of v with no trailing newline. It does not escape
+// <, >, or &, because json.Marshal escapes them in raw values too, and that
+// grows a message toward a size limit. U+2028 and U+2029 come out as   and
+//  , also in raw values, because the Go 1.27 default encoding/json keeps
+// that escape on. The decoded value does not change.
+func encodeJSON(v any) ([]byte, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(buf.Bytes(), []byte("\n")), nil
+}
+
+// object returns the JSON of v and fails unless it is an object. field names v
+// in the error.
+func object(field string, v any) (json.RawMessage, error) {
+	raw, err := encodeJSON(v)
+	if err != nil {
+		return nil, fmt.Errorf("proto: %s: %w", field, err)
+	}
+	if !bytes.HasPrefix(raw, []byte("{")) {
+		return nil, fmt.Errorf("proto: %s is not a JSON object", field)
+	}
+	return raw, nil
+}
+
+// objectOrEmpty is object with nil mapped to {}.
+func objectOrEmpty(field string, v any) (json.RawMessage, error) {
+	if v == nil {
+		return json.RawMessage("{}"), nil
+	}
+	return object(field, v)
+}
