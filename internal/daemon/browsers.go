@@ -29,6 +29,7 @@ type link struct {
 	lastHello helloFields
 
 	// Guarded by eventQueue.mu, so a call cannot see the event and not the block.
+	// That lock may be taken under Daemon.mu, and it takes no other lock.
 	blocked map[int]struct{} // Tabs of a detach that no call has used yet.
 
 	// Guarded by Daemon.mu.
@@ -101,7 +102,7 @@ func (d *Daemon) closeLink(l *link) {
 	}
 	waiting := l.pending
 	l.pending = nil
-	d.events.dropBlocked(l) // A call that chose l before this gets no_browser.
+	d.events.dropBlocked(l) // A call that chose l and has not read the set gets no_browser.
 	var bind *BindWait
 	if !d.idOpenLocked(l.browserID) { // Else another link can still answer.
 		bind = d.binds[l.browserID]

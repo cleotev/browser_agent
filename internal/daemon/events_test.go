@@ -88,7 +88,7 @@ func TestBlockedPerLink(t *testing.T) {
 		t.Error("a take on b removed the block on a")
 	}
 	if q.takeBlocked(&link{}, 12) {
-		t.Error("a link with no row reports a blocked tab")
+		t.Error("a link with no block reports a blocked tab")
 	}
 }
 

@@ -566,7 +566,7 @@ func TestObserveClientOnEveryRequest(t *testing.T) {
 	}
 }
 
-// connectedLink adds a link to d that pick chooses. It has no pending map, so a
+// connectedLink makes d's table one link that pick chooses. It has no pending map, so a
 // round trip on it ends as closed.
 func connectedLink(d *Daemon) *link {
 	l := &link{browserID: "b1", statusDone: true}
@@ -625,11 +625,12 @@ func TestInvokeCancelledKeepsBlock(t *testing.T) {
 // cancelledAfter is a ctx that ends after n calls of Err.
 type cancelledAfter struct {
 	context.Context
-	n atomic.Int32
+	n int
 }
 
 func (c *cancelledAfter) Err() error {
-	if c.n.Add(-1) < 0 {
+	c.n--
+	if c.n < 0 {
 		return context.Canceled
 	}
 	return nil
@@ -641,8 +642,7 @@ func TestPickTabCancelledAfterPick(t *testing.T) {
 	d := bareDaemon(t, Config{})
 	l := connectedLink(d)
 	d.events.push(l, detachEvent(12))
-	ctx := &cancelledAfter{Context: t.Context()}
-	ctx.n.Store(1)
+	ctx := &cancelledAfter{Context: t.Context(), n: 1}
 	if _, refusal := d.pickTab(12)(ctx); refusal == nil || refusal.Message != "the call was cancelled" {
 		t.Errorf("refusal = %+v", refusal)
 	}

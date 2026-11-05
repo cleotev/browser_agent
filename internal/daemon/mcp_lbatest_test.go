@@ -143,7 +143,7 @@ func navigateFailed() proto.Error {
 }
 
 // unknownTab is the error of the extension for a tab that it does not know. The
-// fix is its own text (extension/src/dispatch.ts).
+// fix is its own text (extension/src/dispatch.ts). test/fakeext has the same text.
 func unknownTab() proto.Error {
 	return proto.MustError(proto.CodeUnknownTab, "tab 12 is not in this client's agent tab set",
 		"Call tab_open to get a new tab.", proto.SourceBuiltin)
@@ -478,7 +478,7 @@ func TestBlockedTabRecoveryKeepsOtherBrowser(t *testing.T) {
 	recovered := h.connect(t, "b1")
 
 	// The recovered link goes first. One daemon-wide set would refuse this call, and
-	// the other order would hide that, because B would use up the shared row.
+	// the other order would hide that, because B would use up the one daemon-wide block.
 	h.SetChoice("Profile 1")
 	ch := mcpSend(t.Context(), cs, "navigate", goodNavigate)
 	recovered.refuse(t, "navigate", unknownTab())
@@ -541,7 +541,7 @@ func TestBlockedTabAmbiguousKeepsBlock(t *testing.T) {
 // TestBlockedTabOlderLinkOfBrowser has two links of one browser, as after a worker
 // restart. A call goes to the newest, so only a block on that link applies.
 func TestBlockedTabOlderLinkOfBrowser(t *testing.T) {
-	t.Run("row on the older link", func(t *testing.T) {
+	t.Run("block on the older link", func(t *testing.T) {
 		h, cs := startMCPDaemon(t, daemonOpts{})
 		older := h.connect(t, "b1")
 		older.detach(t, h, 12)
@@ -554,7 +554,7 @@ func TestBlockedTabOlderLinkOfBrowser(t *testing.T) {
 		h.wantNoLines(t, older)
 	})
 
-	t.Run("row on the newest link", func(t *testing.T) {
+	t.Run("block on the newest link", func(t *testing.T) {
 		h, cs := startMCPDaemon(t, daemonOpts{})
 		older := h.connect(t, "b1")
 		newer := h.connect(t, "b1")
@@ -606,7 +606,7 @@ func TestBlockedTabCancelledDuringPick(t *testing.T) {
 	}
 }
 
-// TestBlockedTabOnPendingLink has a detach before any hello. The key is the link
+// TestBlockedTabOnPendingLink has a detach before any hello. The set is on the link
 // and not its browser id, so the block holds once the id is known.
 func TestBlockedTabOnPendingLink(t *testing.T) {
 	h, cs := startMCPDaemon(t, daemonOpts{tune: func(tm *timings) { tm.pendingWait = time.Hour }})
