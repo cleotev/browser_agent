@@ -1,15 +1,18 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // These tests run from cmd/lba, so the repository root is two levels up.
@@ -24,15 +27,33 @@ const (
 	goTagTestCall = "go CGO_ENABLED=0 test -tags lbatest ./internal/..."
 	goVetCall     = "go CGO_ENABLED=0 vet ./..."
 	goTagVetCall  = "go CGO_ENABLED=0 vet -tags lbatest ./..."
-	npmCiCall     = "npm in extension: ci"
+	npmCiCall     = "npm in extension: ci --include=dev"
 	npmTestCall   = "npm in extension: test"
 	tscCall       = "local tsc in extension: -p ."
+
+	npmLabel = `npm in ${PWD##*/}:`
+
+	packagePath = "extension/package.json"
+	lockPath    = "extension/package-lock.json"
+	stampPath   = "extension/node_modules/.stamp"
 )
 
 func needTool(t *testing.T, name string) {
 	t.Helper()
 	if _, err := exec.LookPath(name); err != nil {
 		t.Skipf("%s not found: %v", name, err)
+	}
+}
+
+// needGitTree skips the test when the repository root is not in a git tree. In
+// a worktree .git is a file, so it asks git instead of looking for a directory.
+func needGitTree(t *testing.T) {
+	t.Helper()
+	needTool(t, "git")
+	check := exec.Command("git", "rev-parse", "--is-inside-work-tree")
+	check.Dir = repoRoot
+	if err := check.Run(); err != nil {
+		t.Skipf("not in a git tree: %v", err)
 	}
 }
 
@@ -123,6 +144,55 @@ func TestBinaryLinksOnlySystemLibraries(t *testing.T) {
 	}
 }
 
+// noticeEntries reads the "<prefix> <name> <version>" lines of a NOTICE text. It
+// returns each entry as "<name> <version>", with one problem for each bad line
+// and each repeat.
+func noticeEntries(notice, prefix string) (map[string]bool, []string) {
+	entries := map[string]bool{}
+	var problems []string
+	for line := range strings.Lines(notice) {
+		if !strings.HasPrefix(line, prefix) {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) != 3 {
+			problems = append(problems, fmt.Sprintf("bad NOTICE line %q, want %s <name> <version>", line, prefix))
+			continue
+		}
+		entry := fields[1] + " " + fields[2]
+		if entries[entry] {
+			problems = append(problems, "NOTICE lists "+entry+" twice")
+		}
+		entries[entry] = true
+	}
+	return entries, problems
+}
+
+func TestNoticeEntries(t *testing.T) {
+	for _, tc := range []struct {
+		name, notice string
+		wantEntries  []string
+		wantProblems int
+	}{
+		{"good lines", "Package: a 1.0.0\nother text\nPackage: @b/c 2.0.0\n", []string{"@b/c 2.0.0", "a 1.0.0"}, 0},
+		{"other prefix", "Module: a v1.0.0\n", nil, 0},
+		{"too few fields", "Package: a\n", nil, 1},
+		{"too many fields", "Package: a 1.0.0 extra\n", nil, 1},
+		{"duplicate", "Package: a 1.0.0\nPackage: a 1.0.0\n", []string{"a 1.0.0"}, 1},
+		{"prefix not at line start", "see Package: a 1.0.0\n", nil, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			entries, problems := noticeEntries(tc.notice, "Package:")
+			if got := slices.Sorted(maps.Keys(entries)); !slices.Equal(got, tc.wantEntries) {
+				t.Errorf("entries = %q, want %q", got, tc.wantEntries)
+			}
+			if len(problems) != tc.wantProblems {
+				t.Errorf("problems = %q, want %d", problems, tc.wantProblems)
+			}
+		})
+	}
+}
+
 func TestNoticeMatchesLinkedModules(t *testing.T) {
 	needTool(t, "go")
 	const format = `{{with .Module}}{{if not .Main}}{{.Path}} {{.Version}}{{end}}{{end}}`
@@ -137,21 +207,9 @@ func TestNoticeMatchesLinkedModules(t *testing.T) {
 	}
 
 	notice := readRepoFile(t, "NOTICE")
-	listed := map[string]bool{}
-	for line := range strings.Lines(notice) {
-		if !strings.HasPrefix(line, "Module:") {
-			continue
-		}
-		fields := strings.Fields(line)
-		if len(fields) != 3 {
-			t.Errorf("bad NOTICE line %q, want Module: <path> <version>", line)
-			continue
-		}
-		m := fields[1] + " " + fields[2]
-		if listed[m] {
-			t.Errorf("NOTICE lists %s twice", m)
-		}
-		listed[m] = true
+	listed, problems := noticeEntries(notice, "Module:")
+	for _, p := range problems {
+		t.Error(p)
 	}
 
 	for m := range linked {
@@ -169,6 +227,163 @@ func TestNoticeMatchesLinkedModules(t *testing.T) {
 	}
 }
 
+// lockedPackage is one entry of the packages map in package-lock.json.
+type lockedPackage struct {
+	Version  string
+	Optional bool
+}
+
+// lockfileProblems compares the NOTICE entries with the lockfile packages, which
+// are keyed by install path. Every non-optional package must have an entry, and
+// every entry must name a package. npm installs only the optional binary of the
+// platform, so an optional package may have an entry or not.
+func lockfileProblems(listed map[string]bool, packages map[string]lockedPackage) []string {
+	const prefix = "node_modules/"
+	var problems []string
+	locked := map[string]bool{}
+	for path, p := range packages {
+		if path == "" { // the root project itself
+			continue
+		}
+		i := strings.LastIndex(path, prefix)
+		if i < 0 { // a workspace or a linked folder
+			problems = append(problems, "lockfile path "+path+" is not under node_modules")
+			continue
+		}
+		entry := path[i+len(prefix):] + " " + p.Version
+		locked[entry] = true
+		if !listed[entry] && !p.Optional {
+			problems = append(problems, entry+" is in the lockfile but not in NOTICE")
+		}
+	}
+	for entry := range listed {
+		if !locked[entry] {
+			problems = append(problems, "NOTICE lists "+entry+", which is not in the lockfile")
+		}
+	}
+	slices.Sort(problems)
+	return problems
+}
+
+func TestLockfileProblems(t *testing.T) {
+	packages := map[string]lockedPackage{
+		"":                              {Version: "0.1.0"},
+		"node_modules/a":                {Version: "1.0.0"},
+		"node_modules/@b/c":             {Version: "2.0.0"},
+		"node_modules/@b/opt":           {Version: "3.0.0", Optional: true},
+		"node_modules/@b/other":         {Version: "3.0.0", Optional: true},
+		"node_modules/a/node_modules/d": {Version: "4.0.0"},
+	}
+	all := []string{"a 1.0.0", "@b/c 2.0.0", "d 4.0.0"}
+	for _, tc := range []struct {
+		name   string
+		listed []string
+		want   []string
+	}{
+		{"every required package", all, nil},
+		{"an optional package too", append(slices.Clone(all), "@b/opt 3.0.0"), nil},
+		{"a package is missing", all[1:], []string{"a 1.0.0 is in the lockfile but not in NOTICE"}},
+		{"a nested package is missing", all[:2], []string{"d 4.0.0 is in the lockfile but not in NOTICE"}},
+		{"a line names no package", append(slices.Clone(all), "e 1.0.0"),
+			[]string{"NOTICE lists e 1.0.0, which is not in the lockfile"}},
+		{"a line has an old version", []string{"a 0.9.0", "@b/c 2.0.0", "d 4.0.0"}, []string{
+			"NOTICE lists a 0.9.0, which is not in the lockfile",
+			"a 1.0.0 is in the lockfile but not in NOTICE",
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			listed := map[string]bool{}
+			for _, entry := range tc.listed {
+				listed[entry] = true
+			}
+			if got := lockfileProblems(listed, packages); !slices.Equal(got, tc.want) {
+				t.Errorf("problems:\n got %q\nwant %q", got, tc.want)
+			}
+		})
+	}
+	t.Run("a path outside node_modules", func(t *testing.T) {
+		got := lockfileProblems(nil, map[string]lockedPackage{"libs/x": {Version: "1.0.0"}})
+		want := []string{"lockfile path libs/x is not under node_modules"}
+		if !slices.Equal(got, want) {
+			t.Errorf("problems:\n got %q\nwant %q", got, want)
+		}
+	})
+}
+
+func TestNoticeMatchesLockfile(t *testing.T) {
+	var lock struct {
+		Packages map[string]lockedPackage
+	}
+	if err := json.Unmarshal([]byte(readRepoFile(t, lockPath)), &lock); err != nil {
+		t.Fatal(err)
+	}
+	if len(lock.Packages) == 0 {
+		t.Fatal("the lockfile has no packages")
+	}
+	listed, problems := noticeEntries(readRepoFile(t, "NOTICE"), "Package:")
+	for _, p := range problems {
+		t.Error(p)
+	}
+	for _, p := range lockfileProblems(listed, lock.Packages) {
+		t.Error(p)
+	}
+}
+
+// privateKeyMarker is split so that this file does not match its own check.
+const privateKeyMarker = "PRIVATE " + "KEY-----"
+
+// privateKeyMark says why a file looks like a private key, or returns "".
+func privateKeyMark(name string, body []byte) string {
+	if ext := strings.ToLower(filepath.Ext(name)); ext == ".pem" || ext == ".key" {
+		return "a key file name"
+	}
+	if bytes.Contains(body, []byte(privateKeyMarker)) {
+		return "a PEM private key marker"
+	}
+	return ""
+}
+
+func TestPrivateKeyMark(t *testing.T) {
+	marked := []byte("text\n-----BEGIN RSA " + privateKeyMarker + "\nabc\n")
+	for _, tc := range []struct {
+		name, file string
+		body       []byte
+		want       string
+	}{
+		{"pem name", "dir/extension-key.pem", nil, "a key file name"},
+		{"upper-case pem name", "X.PEM", nil, "a key file name"},
+		{"key name", "server.key", nil, "a key file name"},
+		{"marker in the body", "notes.txt", marked, "a PEM private key marker"},
+		{"public key", "notes.txt", []byte("-----BEGIN PUBLIC KEY-----\n"), ""},
+		{"key in the middle of a name", "x.key.txt", nil, ""},
+		{"clean file", "main.go", []byte("package main\n"), ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := privateKeyMark(tc.file, tc.body); got != tc.want {
+				t.Errorf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestNoPrivateKeyTracked(t *testing.T) {
+	needGitTree(t)
+	names := strings.Split(strings.TrimRight(runInRoot(t, "git", "ls-files", "-z"), "\x00"), "\x00")
+	if len(names) < 2 {
+		t.Fatalf("git ls-files found %d files", len(names))
+	}
+	for _, name := range names {
+		// A file deleted from the work tree still counts for its name.
+		body, err := os.ReadFile(filepath.Join(repoRoot, name))
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			t.Fatal(err)
+		}
+		if mark := privateKeyMark(name, body); mark != "" {
+			t.Errorf("%s has %s", name, mark)
+		}
+	}
+}
+
 func TestMakefileHasNoOsusergo(t *testing.T) {
 	makefile := readRepoFile(t, "Makefile")
 	if strings.Contains(makefile, "osusergo") {
@@ -180,20 +395,19 @@ func TestMakefileHasNoOsusergo(t *testing.T) {
 }
 
 func TestGitignoreRules(t *testing.T) {
-	needTool(t, "git")
-	// In a worktree .git is a file, so ask git instead of looking for a directory.
-	check := exec.Command("git", "rev-parse", "--is-inside-work-tree")
-	check.Dir = repoRoot
-	if err := check.Run(); err != nil {
-		t.Skipf("not in a git tree: %v", err)
-	}
+	needGitTree(t)
 
 	for path, want := range map[string]bool{
 		"lba":                      true,
 		"x.pem":                    true,
 		"extension/node_modules/a": true,
+		stampPath:                  true,
 		"extension/dist/a":         true,
+		"extension/dist/worker.js": true,
 		"cmd/lba/main.go":          false,
+		"extension/manifest.json":  false,
+		lockPath:                   false,
+		"extension/src/worker.ts":  false,
 	} {
 		// --no-index applies the rules to tracked files too. Without it,
 		// an unanchored "lba" rule would pass on cmd/lba/main.go.
@@ -232,10 +446,11 @@ type makeBed struct {
 
 // bedOptions selects the tree and the stub failures of a makeBed.
 type bedOptions struct {
-	extension   bool // write extension/package.json
-	nodeModules bool // install the local tsc before make runs
+	extension   bool // write extension/package.json and package-lock.json
+	noLockfile  bool // leave package-lock.json out
+	nodeModules bool // install the local tsc and the stamp before make runs
 	goFail      stubFail
-	npmFail     stubFail
+	npmFail     stubFail // on arg ci, npm stops before it clears anything
 	tscFail     stubFail
 }
 
@@ -247,26 +462,61 @@ func newMakeBed(t *testing.T, opts bedOptions) *makeBed {
 	writeFile(t, filepath.Join(b.dir, "Makefile"), readRepoFile(t, "Makefile"), 0o644)
 
 	writeStub(t, filepath.Join(b.bin, "go"), `go CGO_ENABLED=$CGO_ENABLED`, opts.goFail, "")
-	// npm ci is what brings the local tsc in a real tree.
-	writeStub(t, filepath.Join(b.bin, "npm"), `npm in ${PWD##*/}:`, opts.npmFail, `
-if [ "$1" = ci ]; then
-	mkdir -p node_modules/.bin
-	cp "$STUB_BIN/local-tsc" node_modules/.bin/tsc
-fi
-`)
+	// npm ci empties node_modules, as real npm does, so no stamp from before
+	// survives it. It is what brings the local tsc in a real tree.
+	writeStub(t, filepath.Join(b.bin, "npm"), npmLabel, opts.npmFail,
+		"if [ \"$1\" = ci ]; then\n\trm -rf node_modules\n\tmkdir -p node_modules/.bin\n"+
+			"\tcp \"$STUB_BIN/local-tsc\" node_modules/.bin/tsc\nfi\n")
 	// A tsc from PATH is the wrong compiler, so it stays in the log as a bad call.
 	writeStub(t, filepath.Join(b.bin, "tsc"), `tsc from PATH:`, stubFail{}, "")
 	const localTsc = `local tsc in ${PWD##*/}:`
 	writeStub(t, filepath.Join(b.bin, "local-tsc"), localTsc, opts.tscFail, "")
 
 	if opts.extension {
-		ext := filepath.Join(b.dir, "extension")
-		writeFile(t, filepath.Join(ext, "package.json"), "{}\n", 0o644)
+		// Explicit times, so that no test depends on how fast the clock moves.
+		inputs := time.Now().Add(-time.Hour)
+		writeFile(t, b.path(packagePath), "{}\n", 0o644)
+		b.setTime(t, packagePath, inputs)
+		if !opts.noLockfile {
+			writeFile(t, b.path(lockPath), "{}\n", 0o644)
+			b.setTime(t, lockPath, inputs)
+		}
 		if opts.nodeModules {
-			writeStub(t, filepath.Join(ext, "node_modules", ".bin", "tsc"), localTsc, opts.tscFail, "")
+			writeStub(t, b.path("extension/node_modules/.bin/tsc"), localTsc, opts.tscFail, "")
+			writeFile(t, b.path(stampPath), "", 0o644)
+			b.setTime(t, stampPath, inputs.Add(30*time.Minute))
 		}
 	}
 	return b
+}
+
+// path turns a slash path from the repository root into a path in the bed.
+func (b *makeBed) path(rel string) string {
+	return filepath.Join(b.dir, filepath.FromSlash(rel))
+}
+
+// touch makes a bed file newer than the stamp that newMakeBed writes.
+func (b *makeBed) touch(t *testing.T, rel string) {
+	t.Helper()
+	b.setTime(t, rel, time.Now().Add(-time.Minute))
+}
+
+// setTime sets the modification time of a bed file.
+func (b *makeBed) setTime(t *testing.T, rel string, when time.Time) {
+	t.Helper()
+	if err := os.Chtimes(b.path(rel), when, when); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// hasStamp reports whether the install stamp exists.
+func (b *makeBed) hasStamp(t *testing.T) bool {
+	t.Helper()
+	_, err := os.Stat(b.path(stampPath))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
+	return err == nil
 }
 
 // writeFile writes body to path and makes the parent directory.
@@ -291,12 +541,12 @@ func writeStub(t *testing.T, path, label string, fail stubFail, after string) {
 	writeFile(t, path, script+after, 0o755)
 }
 
-// make runs one target. The stubs come first on PATH, and the rest of PATH stays
+// make runs the targets. The stubs come first on PATH, and the rest of PATH stays
 // for make and sh. CGO_ENABLED=1 shows that the Makefile value wins, and the
 // make variables are dropped so that an outer make test does not leak flags in.
-func (b *makeBed) make(t *testing.T, target string) (string, error) {
+func (b *makeBed) make(t *testing.T, targets ...string) (string, error) {
 	t.Helper()
-	cmd := exec.Command("make", target)
+	cmd := exec.Command("make", targets...)
 	cmd.Dir = b.dir
 	for _, kv := range os.Environ() {
 		name, _, _ := strings.Cut(kv, "=")
@@ -330,12 +580,11 @@ func (b *makeBed) wantCalls(t *testing.T, want ...string) {
 	}
 }
 
-// wantMakeFails runs target in a new bed and returns the make output. The exit
-// must be non-zero and come from a recipe ending with code, so a Makefile syntax
-// error cannot pass as the expected failure. The stubs must have seen calls.
-func wantMakeFails(t *testing.T, opts bedOptions, target string, code int, calls ...string) string {
+// wantFails runs target and returns the make output. The exit must be non-zero
+// and come from a recipe ending with code, so a Makefile syntax error cannot pass
+// as the expected failure.
+func (b *makeBed) wantFails(t *testing.T, target string, code int) string {
 	t.Helper()
-	b := newMakeBed(t, opts)
 	out, err := b.make(t, target)
 	var exit *exec.ExitError
 	if !errors.As(err, &exit) {
@@ -344,6 +593,15 @@ func wantMakeFails(t *testing.T, opts bedOptions, target string, code int, calls
 	if want := fmt.Sprintf("Error %d", code); !strings.Contains(out, want) {
 		t.Errorf("make output has no %q:\n%s", want, out)
 	}
+	return out
+}
+
+// wantMakeFails runs target in a new bed and returns the make output. The make
+// exit must be as wantFails says. The stubs must have seen calls.
+func wantMakeFails(t *testing.T, opts bedOptions, target string, code int, calls ...string) string {
+	t.Helper()
+	b := newMakeBed(t, opts)
+	out := b.wantFails(t, target, code)
 	b.wantCalls(t, calls...)
 	return out
 }
@@ -371,19 +629,70 @@ func TestMakeSkipsWithoutExtension(t *testing.T) {
 	}
 }
 
+// A bare make must stay a build: the stamp rule must not become the first target.
+func TestMakeDefaultGoalIsBuild(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		extension bool
+		want      []string
+	}{
+		{"no extension", false, []string{goBuildCall}},
+		{"extension", true, []string{goBuildCall, tscCall}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := newMakeBed(t, bedOptions{extension: tc.extension, nodeModules: tc.extension})
+			if out, err := b.make(t); err != nil {
+				t.Fatalf("make: %v\n%s", err, out)
+			}
+			b.wantCalls(t, tc.want...)
+		})
+	}
+}
+
 func TestMakeRunsExtensionSteps(t *testing.T) {
+	// changed makes a file newer than the stamp and leaves the other input older.
+	changed := func(rel string) func(*testing.T, *makeBed) {
+		return func(t *testing.T, b *makeBed) { b.touch(t, rel) }
+	}
+	noStamp := func(t *testing.T, b *makeBed) {
+		if err := os.Remove(b.path(stampPath)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sameTime := func(t *testing.T, b *makeBed) {
+		when := time.Now().Add(-time.Minute)
+		for _, rel := range []string{packagePath, lockPath, stampPath} {
+			b.setTime(t, rel, when)
+		}
+	}
 	for _, tc := range []struct {
 		name, target string
 		nodeModules  bool
+		prepare      func(*testing.T, *makeBed)
 		want         []string
 	}{
-		{"build runs npm ci", "build", false, []string{goBuildCall, npmCiCall, tscCall}},
-		{"build keeps node_modules", "build", true, []string{goBuildCall, tscCall}},
-		{"test runs npm ci", "test", false, []string{goTestCall, goTagTestCall, npmCiCall, npmTestCall}},
-		{"test keeps node_modules", "test", true, []string{goTestCall, goTagTestCall, npmTestCall}},
+		{"build runs npm ci", "build", false, nil, []string{goBuildCall, npmCiCall, tscCall}},
+		{"build keeps node_modules", "build", true, nil, []string{goBuildCall, tscCall}},
+		{"test runs npm ci", "test", false, nil, []string{goTestCall, goTagTestCall, npmCiCall, npmTestCall}},
+		{"test keeps node_modules", "test", true, nil, []string{goTestCall, goTagTestCall, npmTestCall}},
+		{"build reinstalls after a lockfile change", "build", true, changed(lockPath),
+			[]string{goBuildCall, npmCiCall, tscCall}},
+		{"test reinstalls after a lockfile change", "test", true, changed(lockPath),
+			[]string{goTestCall, goTagTestCall, npmCiCall, npmTestCall}},
+		{"build reinstalls after a package.json change", "build", true, changed(packagePath),
+			[]string{goBuildCall, npmCiCall, tscCall}},
+		{"build repairs a cut-off install", "build", true, noStamp,
+			[]string{goBuildCall, npmCiCall, tscCall}},
+		{"test repairs a cut-off install", "test", true, noStamp,
+			[]string{goTestCall, goTagTestCall, npmCiCall, npmTestCall}},
+		{"build keeps a stamp as old as the lockfile", "build", true, sameTime,
+			[]string{goBuildCall, tscCall}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			b := newMakeBed(t, bedOptions{extension: true, nodeModules: tc.nodeModules})
+			if tc.prepare != nil {
+				tc.prepare(t, b)
+			}
 			out, err := b.make(t, tc.target)
 			if err != nil {
 				t.Fatalf("make %s: %v\n%s", tc.target, err, out)
@@ -391,6 +700,88 @@ func TestMakeRunsExtensionSteps(t *testing.T) {
 			b.wantCalls(t, tc.want...)
 			if strings.Contains(out, "skip:") {
 				t.Errorf("output has a skip line:\n%s", out)
+			}
+			if !b.hasStamp(t) {
+				t.Error("no stamp after a good run")
+			}
+		})
+	}
+}
+
+func TestMakeInstallsOnce(t *testing.T) {
+	b := newMakeBed(t, bedOptions{extension: true})
+	for range 2 {
+		if out, err := b.make(t, "build"); err != nil {
+			t.Fatalf("make build: %v\n%s", err, out)
+		}
+	}
+	b.wantCalls(t, goBuildCall, npmCiCall, tscCall, goBuildCall, tscCall)
+}
+
+// Under -j, two targets must share one install, in the order they were named.
+func TestMakeParallelTargetsInstallOnce(t *testing.T) {
+	b := newMakeBed(t, bedOptions{extension: true})
+	if out, err := b.make(t, "-j2", "build", "test"); err != nil {
+		t.Fatalf("make: %v\n%s", err, out)
+	}
+	b.wantCalls(t, goBuildCall, npmCiCall, tscCall, goTestCall, goTagTestCall, npmTestCall)
+}
+
+func TestMakeFailedInstallLeavesNoStamp(t *testing.T) {
+	for _, tc := range []struct {
+		target  string
+		goCalls []string
+	}{
+		{"build", []string{goBuildCall}},
+		{"test", []string{goTestCall, goTagTestCall}},
+	} {
+		t.Run(tc.target, func(t *testing.T) {
+			b := newMakeBed(t, bedOptions{extension: true})
+			// The stub stops after it empties node_modules, like a cut-off install.
+			writeStub(t, filepath.Join(b.bin, "npm"), npmLabel, stubFail{},
+				"if [ \"$1\" = ci ]; then\n\trm -rf node_modules\n\texit 3\nfi\n")
+			for range 2 {
+				b.wantFails(t, tc.target, 3)
+				if b.hasStamp(t) {
+					t.Fatal("a failed install left a stamp")
+				}
+			}
+			b.wantCalls(t, slices.Concat(tc.goCalls, []string{npmCiCall}, tc.goCalls, []string{npmCiCall})...)
+		})
+	}
+}
+
+// A lockfile out of sync stops npm ci before it clears anything, so the old stamp
+// stays. The lockfile is still newer, so the next run must try again.
+func TestMakeRetriesAfterFailedUpdate(t *testing.T) {
+	opts := bedOptions{extension: true, nodeModules: true, npmFail: stubFail{"ci", 3}}
+	b := newMakeBed(t, opts)
+	b.touch(t, lockPath)
+	for range 2 {
+		b.wantFails(t, "build", 3)
+		if !b.hasStamp(t) {
+			t.Fatal("the failed update removed the old stamp")
+		}
+	}
+	b.wantCalls(t, goBuildCall, npmCiCall, goBuildCall, npmCiCall)
+}
+
+func TestMakeFailsWithoutLockfile(t *testing.T) {
+	for _, tc := range []struct {
+		target      string
+		goCalls     []string
+		nodeModules bool
+	}{
+		{"build", []string{goBuildCall}, false},
+		{"build", []string{goBuildCall}, true}, // a stamp must not hide the loss
+		{"test", []string{goTestCall, goTagTestCall}, false},
+		{"test", []string{goTestCall, goTagTestCall}, true},
+	} {
+		t.Run(fmt.Sprintf("%s stamp=%t", tc.target, tc.nodeModules), func(t *testing.T) {
+			opts := bedOptions{extension: true, noLockfile: true, nodeModules: tc.nodeModules}
+			out := wantMakeFails(t, opts, tc.target, 2, tc.goCalls...)
+			if !strings.Contains(out, "package-lock.json") {
+				t.Errorf("output does not name the lockfile:\n%s", out)
 			}
 		})
 	}
@@ -437,4 +828,13 @@ func TestMakeBuildFailsOnTscFailure(t *testing.T) {
 		opts := bedOptions{extension: true, npmFail: stubFail{"ci", 4}}
 		wantMakeFails(t, opts, "build", 4, goBuildCall, npmCiCall)
 	})
+}
+
+// The skip branch must not be able to fire in the real repository, and npm ci
+// needs the lockfile.
+func TestExtensionFilesTracked(t *testing.T) {
+	needGitTree(t)
+	for _, name := range []string{packagePath, lockPath, "extension/manifest.json"} {
+		runInRoot(t, "git", "ls-files", "--error-unmatch", name)
+	}
 }
