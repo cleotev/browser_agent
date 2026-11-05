@@ -568,41 +568,39 @@ func TestObserveClientOnEveryRequest(t *testing.T) {
 
 func TestInvokeBlockedTab(t *testing.T) {
 	d := bareDaemon(t, Config{})
-	ran := 0
-	d.tools["tab_close"].handler = func(*Daemon, context.Context, checkedArgs, *mcp.CallToolRequest) toolOutcome {
-		ran++
-		return okOutcome(t, `{"tab_id":12,"result":{"ok":true}}`)
-	}
+	l := &link{browserID: "b1", statusDone: true}
+	d.links = []*link{l}
 	h := fullChain(d)
-	d.events.push(detachEvent(12))
+	d.events.push(l, detachEvent(12))
 	block := callTool(t, h, t.Context(), "tab_close", `{"tab_id":12}`)
 	if block["code"] != "debugger_detached" || len(block["events"].([]any)) != 1 {
 		t.Errorf("first call: %v", block)
 	}
-	if ran != 0 {
-		t.Error("the handler ran on a blocked tab")
-	}
+	// l has no pending map, so the round trip ends as closed. That shows the call
+	// passed the block. TestMCPBlockedTab shows that no envelope leaves.
 	block = callTool(t, h, t.Context(), "tab_close", `{"tab_id":12}`)
-	if _, failure := block["code"]; failure || ran != 1 || len(block["events"].([]any)) != 0 {
-		t.Errorf("second call: %v, ran %d", block, ran)
+	if block["code"] != "no_browser" || len(block["events"].([]any)) != 0 {
+		t.Errorf("second call: %v", block)
 	}
 }
 
 func TestInvokeBadCallKeepsBlock(t *testing.T) {
 	d := bareDaemon(t, Config{})
 	h := fullChain(d)
-	d.events.push(detachEvent(12))
+	l := &link{}
+	d.events.push(l, detachEvent(12))
 	if block := callTool(t, h, t.Context(), "navigate", `{"tab_id":12,"url":"chrome://x"}`); block["code"] != "not_attachable" {
 		t.Errorf("block = %v", block)
 	}
-	if !d.events.takeBlocked(12) {
+	if !d.events.takeBlocked(l, 12) {
 		t.Error("a refused URL used up the block")
 	}
 }
 
 func TestInvokeCancelledKeepsBlock(t *testing.T) {
 	d := bareDaemon(t, Config{})
-	d.events.push(detachEvent(12))
+	l := &link{}
+	d.events.push(l, detachEvent(12))
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	res, err := d.invoke(d.tools["tab_close"])(ctx, toolCall("tab_close", `{"tab_id":12}`))
@@ -612,7 +610,7 @@ func TestInvokeCancelledKeepsBlock(t *testing.T) {
 	if block := blockOf(t, res); block["message"] != "the call was cancelled" {
 		t.Errorf("block = %v", block)
 	}
-	if !d.events.takeBlocked(12) {
+	if !d.events.takeBlocked(l, 12) {
 		t.Error("a cancelled call used up the block")
 	}
 }

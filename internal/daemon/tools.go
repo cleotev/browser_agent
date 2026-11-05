@@ -73,7 +73,8 @@ type toolHandler func(d *Daemon, ctx context.Context, args checkedArgs, req *mcp
 
 // toolOverrides holds the tools that do not use forward. An issue that adds a
 // handler adds its entry from an init function in its own file. Package variables
-// are set before any init, so that issue does not edit this file.
+// are set before any init, so that issue does not edit this file. A tool with a
+// tab_id uses callTab.
 var toolOverrides = map[string]toolHandler{}
 
 const (
@@ -208,7 +209,7 @@ func (d *Daemon) invoke(def *toolDef) mcp.ToolHandler {
 }
 
 // runTool checks a call in the order of spec 17.1, then runs its handler. A
-// cancelled call stops before the blocked set, so it does not use up a block.
+// cancelled call runs no handler.
 func (d *Daemon) runTool(ctx context.Context, def *toolDef, req *mcp.CallToolRequest) toolOutcome {
 	args, refusal := checkArgs(def, req.Params.Arguments)
 	if refusal != nil {
@@ -222,9 +223,6 @@ func (d *Daemon) runTool(ctx context.Context, def *toolDef, req *mcp.CallToolReq
 	if ctx.Err() != nil {
 		return failed(callCancelled())
 	}
-	if args.TabID != nil && d.events.takeBlocked(*args.TabID) {
-		return failed(detached())
-	}
 	return def.handler(d, ctx, args, req)
 }
 
@@ -233,5 +231,8 @@ func failed(e proto.Error) toolOutcome { return toolOutcome{Reply: refused("", e
 
 // forward is the default handler: it sends the call to the browser.
 func (d *Daemon) forward(ctx context.Context, args checkedArgs, req *mcp.CallToolRequest) toolOutcome {
+	if args.TabID != nil {
+		return toolOutcome{Reply: d.callTab(ctx, *args.TabID, req.Params.Name, args.Raw)}
+	}
 	return toolOutcome{Reply: d.Call(ctx, req.Params.Name, args.Raw)}
 }

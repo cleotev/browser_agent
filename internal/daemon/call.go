@@ -63,12 +63,39 @@ func (d *Daemon) seal(e proto.Envelope) (sealed, error) {
 // when ctx ends, d ends, or the link closes, and after d.t.request at most, once
 // a browser is chosen.
 func (d *Daemon) Call(ctx context.Context, tool string, args any) Reply {
+	return d.request(ctx, tool, args, d.pick)
+}
+
+// callTab is Call for a tool with a tab_id. A tab in the blocked set of the chosen
+// link gets the debugger_detached refusal, and no envelope leaves.
+func (d *Daemon) callTab(ctx context.Context, tab int, tool string, args any) Reply {
+	return d.request(ctx, tool, args, d.pickTab(tab))
+}
+
+// pickTab returns the find function of route for a call on tab. Tab ids have meaning
+// only inside a link, so the blocked set is read after the pick. A refused pick uses
+// up no block, and a block on another link does not apply.
+func (d *Daemon) pickTab(tab int) func(context.Context) (*link, *proto.Error) {
+	return func(ctx context.Context) (*link, *proto.Error) {
+		l, refusal := d.pick(ctx)
+		if refusal != nil {
+			return nil, refusal
+		}
+		if d.events.takeBlocked(l, tab) {
+			return nil, new(detached())
+		}
+		return l, nil
+	}
+}
+
+// request builds a tool request and sends it with route.
+func (d *Daemon) request(ctx context.Context, tool string, args any, find func(context.Context) (*link, *proto.Error)) Reply {
 	id := newID()
 	e, err := proto.NewRequest(id, tool, args)
 	if err != nil {
 		return refused(id, badArgs(err))
 	}
-	return d.route(ctx, e, d.pick)
+	return d.route(ctx, e, find)
 }
 
 // ControlTo sends a control message to the newest open link of browser id and
@@ -89,12 +116,7 @@ func (d *Daemon) ControlTo(ctx context.Context, id, name string, args any) Reply
 // the response, with the limits of Call. It uses no browser choice, as ControlTo
 // does. Nil args becomes {}.
 func (d *Daemon) CallTo(ctx context.Context, id, tool string, args any) Reply {
-	reqID := newID()
-	e, err := proto.NewRequest(reqID, tool, args)
-	if err != nil {
-		return refused(reqID, badArgs(err))
-	}
-	return d.route(ctx, e, d.linkOf(id))
+	return d.request(ctx, tool, args, d.linkOf(id))
 }
 
 // linkOf returns the find function of route for browser id.

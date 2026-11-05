@@ -28,6 +28,9 @@ type link struct {
 	helloMu   sync.Mutex
 	lastHello helloFields
 
+	// Guarded by eventQueue.mu, so a call cannot see the event and not the block.
+	blocked map[int]struct{} // Tabs of a detach that no call has used yet.
+
 	// Guarded by Daemon.mu.
 	hostHello     bool
 	browserID     string // "" until a hello or a status gives it.
