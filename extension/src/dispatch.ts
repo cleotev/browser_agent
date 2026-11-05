@@ -214,7 +214,7 @@ function versionOf(value: unknown): number {
   return typeof value === "number" ? value : 0;
 }
 
-export function runHook<A>(hook: (arg: A) => void | Promise<void>, arg: A): void {
+function runHook<A>(hook: (arg: A) => void | Promise<void>, arg: A): void {
   try {
     Promise.resolve(hook(arg)).catch(console.error);
   } catch (thrown) {

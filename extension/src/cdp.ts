@@ -3,7 +3,7 @@
 // good as far as a running call knows, so a call that saw one never attaches again
 // by itself: Cancel is a revocation by the user, and an own detach gave the tab up.
 
-import { ToolError, runHook, unknownTabError } from "./dispatch.js";
+import { ToolError, unknownTabError } from "./dispatch.js";
 import type { CallEvent, ToolCall } from "./dispatch.js";
 import { detachAccepted, detachedError, mapFailure } from "./cdp_errors.js";
 import { sendEvent } from "./native.js";
@@ -13,8 +13,6 @@ import { isGone, ownerOf } from "./store.js";
 
 const CDP_VERSION = "1.3";
 export const DETACH_BATCH_MS = 100;
-
-type TabGoneHook = (tabId: number) => void | Promise<void>;
 
 export interface CdpSession {
   send<R = Record<string, unknown>>(tabId: number, method: string, params?: object): Promise<R>;
@@ -50,12 +48,6 @@ function isCut(tabId: number, since: number): boolean {
 
 export function stampCall(event: CallEvent): void {
   if (event.phase === "start") arrivals.set(event.call, detaches);
-}
-
-const tabGoneHooks: TabGoneHook[] = [];
-
-export function onTabGone(hook: TabGoneHook): void {
-  tabGoneHooks.push(hook);
 }
 
 async function tabAlive(tabId: number): Promise<boolean> {
@@ -173,8 +165,9 @@ export async function detachTab(tabId: number): Promise<void> {
 }
 
 // One event for each (client, reason), because `reason` is one value for each
-// event. A tab with no owner gives nothing. A gone tab goes to the set-removal
-// hooks, because `target_closed` does not always mean a closed tab.
+// event. A tab with no owner gives nothing. A gone tab gives nothing either, and
+// `chrome.tabs.onRemoved` owns its removal. The check stays, because
+// `target_closed` does not always mean a closed tab.
 async function flush(): Promise<void> {
   const batch = [...pending];
   pending.clear();
@@ -183,10 +176,7 @@ async function flush(): Promise<void> {
   for (const [tabId, reason] of batch) {
     const client = await ownerOf(tabId);
     if (client === null) continue;
-    if (reason === "target_closed" && !(await tabAlive(tabId))) {
-      for (const hook of tabGoneHooks) runHook(hook, tabId);
-      continue;
-    }
+    if (reason === "target_closed" && !(await tabAlive(tabId))) continue;
     const key = `${client} ${reason}`;
     const event = events.get(key);
     if (event === undefined) {

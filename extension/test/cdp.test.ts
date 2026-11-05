@@ -665,8 +665,6 @@ test("a detach in the window joins the batch, and one after the flush gives a se
 
 test("target_closed with a live tab sends debugger_detached and the tab stays in the set", async (t) => {
   const env = await bootCdp(t);
-  const gone: number[] = [];
-  env.mods.cdp.onTabGone((tabId: number) => void gone.push(tabId));
   await attached(env, TAB);
 
   env.chrome.debugger.closeTarget(TAB);
@@ -676,24 +674,9 @@ test("target_closed with a live tab sends debugger_detached and the tab stays in
     { client: CLIENT, tab_ids: [TAB], reason: "target_closed" },
   ]);
   assert.deepEqual(await env.mods.store.getTabs(CLIENT), [TAB]);
-  assert.deepEqual(gone, []);
 });
 
-test("target_closed with a gone tab sends nothing and calls the set-removal hook", async (t) => {
-  const env = await bootCdp(t);
-  const gone: number[] = [];
-  env.mods.cdp.onTabGone((tabId: number) => void gone.push(tabId));
-  await attached(env, TAB);
-
-  env.chrome.tabs.closed.add(TAB);
-  env.chrome.debugger.closeTarget(TAB);
-  await tick(env, BATCH_MS);
-
-  assert.deepEqual(detachEvents(env.port), []);
-  assert.deepEqual(gone, [TAB]);
-});
-
-test("a gone tab with no registered hook does not throw", async (t) => {
+test("target_closed with a gone tab sends nothing", async (t) => {
   const env = await bootCdp(t);
   await attached(env, TAB);
 
@@ -703,6 +686,7 @@ test("a gone tab with no registered hook does not throw", async (t) => {
 
   assert.deepEqual(detachEvents(env.port), []);
   assert.deepEqual(errorsLogged(), []);
+  assert.deepEqual(await env.mods.store.getTabs(CLIENT), [TAB], "tabs.onRemoved owns the removal");
 });
 
 test("mixed reasons give two events for one client", async (t) => {
@@ -722,8 +706,6 @@ test("mixed reasons give two events for one client", async (t) => {
 
 test("a tab with no owner gives no event", async (t) => {
   const env = await bootCdp(t);
-  const gone: number[] = [];
-  env.mods.cdp.onTabGone((tabId: number) => void gone.push(tabId));
   await env.mods.store.removeTab(TAB);
   await attached(env, TAB);
 
@@ -731,7 +713,6 @@ test("a tab with no owner gives no event", async (t) => {
   await tick(env, BATCH_MS);
 
   assert.deepEqual(detachEvents(env.port), []);
-  assert.deepEqual(gone, [], "no owner, so no hook");
 });
 
 test("onDetach for a tab not attached here does nothing", async (t) => {
@@ -749,14 +730,8 @@ test("onDetach for a tab not attached here does nothing", async (t) => {
   assert.equal(logged(env, "attach").length, 1);
 });
 
-test("a throwing set-removal hook does not stop the batch", async (t) => {
+test("gone and live tabs in one batch give one event for the live tab", async (t) => {
   const env = await bootCdp(t);
-  const gone: number[] = [];
-  env.mods.cdp.onTabGone(() => {
-    throw new Error("hook threw");
-  });
-  env.mods.cdp.onTabGone(() => Promise.reject(new Error("hook rejected")));
-  env.mods.cdp.onTabGone((tabId: number) => void gone.push(tabId));
   await env.mods.store.addTab(CLIENT, 13);
   await env.mods.store.addTab(CLIENT, 14);
   await attached(env, TAB, 13, 14);
@@ -768,14 +743,8 @@ test("a throwing set-removal hook does not stop the batch", async (t) => {
   env.chrome.debugger.closeTarget(14);
   await tick(env, BATCH_MS);
 
-  assert.deepEqual(gone, [TAB, 14]);
   assert.deepEqual(detachEvents(env.port).map((event) => event.tab_ids), [[13]]);
-  assert.deepEqual(errorsLogged().map((thrown: Error) => thrown.message).sort(), [
-    "hook rejected",
-    "hook rejected",
-    "hook threw",
-    "hook threw",
-  ]);
+  assert.deepEqual(errorsLogged(), []);
 });
 
 test("a lost port at the flush drops the event with no throw", async (t) => {
