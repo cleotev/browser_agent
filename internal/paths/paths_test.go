@@ -384,7 +384,7 @@ func TestSeamStringsStayInTaggedFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	checked := 0
+	found := false
 	for _, e := range entries {
 		name := e.Name()
 		if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
@@ -394,14 +394,14 @@ func TestSeamStringsStayInTaggedFile(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		checked++
+		found = found || name == tagged
 		for _, s := range []string{"LBA_TEST_", "CFFIXED_USER_HOME"} {
 			if has := strings.Contains(string(data), s); has != (name == tagged) {
 				t.Errorf("%s: has %s = %v, want %v", name, s, has, name == tagged)
 			}
 		}
 	}
-	if want := 4; checked != want {
-		t.Fatalf("checked %d files, want %d", checked, want)
+	if !found {
+		t.Fatalf("%s was not checked", tagged)
 	}
 }

@@ -18,11 +18,12 @@ var ErrOtherUser = errors.New("peer: other user")
 // own methods, so check tests for it first.
 var errNilConn = errors.New("peer: nil connection")
 
-// Check returns nil if the peer of c runs as this user. It reads the peer's user
-// id with LOCAL_PEERCRED. A peer with a different user id returns ErrOtherUser
+// Check returns nil if the peer of c runs as this user. It reads the peer's
+// effective user id with LOCAL_PEERCRED, so it compares the effective id of this
+// process. A peer with a different user id returns ErrOtherUser
 // with both ids in the text. A nil or closed c returns an error. A failed read
 // returns the wrapped socket error, and c must be treated as not checked.
-func Check(c *net.UnixConn) error { return check(c, os.Getuid) }
+func Check(c *net.UnixConn) error { return check(c, os.Geteuid) }
 
 // check is Check with the expected user id supplied by uid.
 func check(c *net.UnixConn, uid func() int) error {

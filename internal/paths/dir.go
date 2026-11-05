@@ -11,7 +11,7 @@ import (
 // ErrBadDir means a folder failed the check in EnsureDir.
 var ErrBadDir = errors.New("paths: bad directory")
 
-var getuid = os.Getuid // replaced in tests
+var geteuid = os.Geteuid // replaced in tests
 
 // EnsureDir makes path with mode 0700 if it is missing. Then it checks that path
 // is a real directory, not a symlink, that this user owns it, and that its
@@ -32,7 +32,7 @@ func EnsureDir(path string) error {
 	if !fi.IsDir() { // A symlink is not a directory to Lstat.
 		return fmt.Errorf("%w: %q is not a real directory", ErrBadDir, path)
 	}
-	if got, want := int(fi.Sys().(*syscall.Stat_t).Uid), getuid(); got != want {
+	if got, want := int(fi.Sys().(*syscall.Stat_t).Uid), geteuid(); got != want {
 		return fmt.Errorf("%w: %q has owner uid %d, want %d", ErrBadDir, path, got, want)
 	}
 	if got := fi.Mode().Perm(); got != dirMode {

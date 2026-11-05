@@ -372,6 +372,12 @@ var corruptFiles = []struct {
 	{"no directory", `[{"browser_id": "id-a"}]`},
 	{"no id", `[{"profile_directory": "Default"}]`},
 	{"list then text", "[] x"},
+	{"two records for one id", `[
+		{"browser_id": "id-a", "profile_directory": "Default"},
+		{"browser_id": "id-a", "profile_directory": "Profile 1"}]`},
+	{"two records for one directory", `[
+		{"browser_id": "id-a", "profile_directory": "Default"},
+		{"browser_id": "id-b", "profile_directory": "Default"}]`},
 }
 
 func TestReadCorrupt(t *testing.T) {

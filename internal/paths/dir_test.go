@@ -87,10 +87,10 @@ func TestEnsureDirWrongMode(t *testing.T) {
 
 func TestEnsureDirOtherOwner(t *testing.T) {
 	dir := makeDir(t, 0o700)
-	other := os.Getuid() + 1
-	old := getuid
-	getuid = func() int { return other }
-	t.Cleanup(func() { getuid = old })
+	other := os.Geteuid() + 1
+	old := geteuid
+	geteuid = func() int { return other }
+	t.Cleanup(func() { geteuid = old })
 	err := EnsureDir(dir)
 	wantBadDir(t, err, dir)
 	wantNames(t, err, fmt.Sprint(other))

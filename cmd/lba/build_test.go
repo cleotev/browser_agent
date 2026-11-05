@@ -23,6 +23,7 @@ const (
 	goTestCall    = "go CGO_ENABLED=0 test ./..."
 	goTagTestCall = "go CGO_ENABLED=0 test -tags lbatest ./internal/..."
 	goVetCall     = "go CGO_ENABLED=0 vet ./..."
+	goTagVetCall  = "go CGO_ENABLED=0 vet -tags lbatest ./internal/..."
 	npmCiCall     = "npm in extension: ci"
 	npmTestCall   = "npm in extension: test"
 	tscCall       = "local tsc in extension: -p ."
@@ -361,7 +362,7 @@ func TestMakeSkipsWithoutExtension(t *testing.T) {
 	}{
 		{"build", skipTsc, []string{goBuildCall}},
 		{"test", skipNpm, []string{goTestCall, goTagTestCall}},
-		{"vet", "go vet ./...", []string{goVetCall}},
+		{"vet", "go vet ./...", []string{goVetCall, goTagVetCall}},
 	} {
 		t.Run(tc.target, func(t *testing.T) {
 			b := newMakeBed(t, bedOptions{})

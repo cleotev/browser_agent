@@ -66,9 +66,10 @@ func Open() (*Store, error) {
 }
 
 // Read returns all records. A missing file is an empty list. A file that does not
-// parse, or a record with an empty browser_id or profile_directory, returns
-// ErrCorrupt with the path in the text. A zero-byte file is corrupt, because this
-// writer never makes one. Readers take no lock, because a write is a rename.
+// parse, a record with an empty browser_id or profile_directory, or a second
+// record for one browser_id or one directory returns ErrCorrupt with the path in
+// the text. A zero-byte file is corrupt, because this writer never makes one.
+// Readers take no lock, because a write is a rename.
 func (s *Store) Read() ([]Record, error) {
 	data, err := os.ReadFile(s.path)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -84,10 +85,16 @@ func (s *Store) Read() ([]Record, error) {
 	if list == nil { // The JSON value null parses with no error.
 		return nil, fmt.Errorf("%w: %q: not a list", ErrCorrupt, s.path)
 	}
+	ids, dirs := make(map[string]bool, len(list)), make(map[string]bool, len(list))
 	for i, r := range list {
 		if r.BrowserID == "" || r.ProfileDirectory == "" {
 			return nil, fmt.Errorf("%w: %q: record %d: %v", ErrCorrupt, s.path, i, ErrEmpty)
 		}
+		if ids[r.BrowserID] || dirs[r.ProfileDirectory] {
+			return nil, fmt.Errorf("%w: %q: record %d: repeats a browser_id or a directory",
+				ErrCorrupt, s.path, i)
+		}
+		ids[r.BrowserID], dirs[r.ProfileDirectory] = true, true
 	}
 	return list, nil
 }

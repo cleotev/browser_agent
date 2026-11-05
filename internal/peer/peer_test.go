@@ -49,7 +49,7 @@ func TestCheckSameUser(t *testing.T) {
 
 func TestCheckOtherUID(t *testing.T) {
 	a, _ := socketPair(t, unix.SOCK_STREAM)
-	mine := os.Getuid()
+	mine := os.Geteuid()
 	other := mine + 1
 	err := check(a, func() int { return other })
 	if !errors.Is(err, ErrOtherUser) {
