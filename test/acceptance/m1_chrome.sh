@@ -7,6 +7,11 @@
 # --dry-run prints the prerequisites and each step, and touches no tool. A real run
 # starts Chrome, and make acceptance-chrome is the way to it.
 #
+# test/investigate/run.sh sources this file to use the frame, and it runs its own
+# section. A sourced copy runs no step. The script that sources it must sit at the
+# same depth, because M1_ROOT comes from $0. It can replace m1_at_exit, and it can set
+# M1_NOTE_MAX after the source.
+#
 # M1_BIN    The folder of scratch, uidrive, lba, probe, and server. A real run needs
 #           it, and the script builds nothing. --dry-run does not.
 # M1_CHROME_PLIST
@@ -39,6 +44,7 @@ M1_NOTE=
 M1_CHROME_VERSION=
 M1_SOFT=0   # 1: a failed step does not end the run. Its step must own its Chrome.
 M1_FAILED=0 # The soft steps that failed.
+M1_NOTE_MAX=300 # The characters that m1_note keeps.
 
 m1_scratch() { "$M1_BIN/scratch" "$@"; }
 
@@ -52,7 +58,7 @@ m1_note() {
   home=${home%/}
   [ -z "$home" ] || text=${text//"$home"/[home]}
   [ -z "$host" ] || text=${text//"$host"/[host]}
-  printf '%s' "$text" | tr '\n|' '  ' | cut -c1-300 > "$M1_NOTE"
+  printf '%s' "$text" | tr '\n|' '  ' | cut -c1-"$M1_NOTE_MAX" > "$M1_NOTE"
 }
 
 # m1_fail ends a step, or the run if no step runs yet.
@@ -342,12 +348,16 @@ cc2_server_stop() {
   fi
 }
 
+# m1_at_exit is the one EXIT trap of the main shell, so the script that sources this
+# file adds to it by replacing this function, not by a trap of its own.
+m1_at_exit() { cc2_server_stop; }
+
 cc2_server() {
   local err=$LBA_GATE_OUT/server.err n=0
   "$M1_BIN/server" --addr 127.0.0.1:0 --pages "$M1_ROOT/test/pages" --log "$LBA_GATE_OUT/server.log" \
     < /dev/null > /dev/null 2> "$err" &
   CC2_SERVER_PID=$!
-  trap cc2_server_stop EXIT
+  trap m1_at_exit EXIT
   while [ -z "$CC2_PORT" ]; do
     [ "$n" -lt 100 ] || m1_fail "no port in $err"
     sleep 0.1
@@ -611,24 +621,32 @@ cc1_closed_port() {
   m1_fail "no closed port from 48650 to 48700"
 }
 
+# m1_scratch_home refuses any home but the scratch home of this run, before a step
+# reads or writes a file there. <word> starts each failure. Call it as a plain command,
+# never in $( ), because m1_fail must end the step.
+m1_scratch_home() {
+  local word=$1 home=${LBA_TEST_CHROME_HOME:-} root=${LBA_TEST_ROOT:-} real=${HOME:-} resolved
+  [ -n "$home" ] || m1_fail "$word: no scratch home"
+  [ -n "$root" ] || m1_fail "$word: no scratch root"
+  [ "$(dirname "$home")" = "$(dirname "$root")" ] || m1_fail "$word: $home is not in the run of $root"
+  [ -f "$home/gate/home-marker" ] || m1_fail "$word: $home has no scratch marker"
+  if [ -n "$real" ]; then # /var is a link on macOS, so compare the resolved paths.
+    resolved=$(cd "$home" && pwd -P) || m1_fail "$word: no folder $home"
+    real=$(cd "$real" && pwd -P) || m1_fail "$word: no real home $real"
+    case "$resolved/" in
+      "$real"/*) m1_fail "$word: $home is under the real home" ;;
+    esac
+  fi
+}
+
 # cc1_pin pins the toolbar button, because a manifest with "action": {} can leave it
 # in the Extensions menu. The pref name and whether Chrome honours a hand edit are
 # from general knowledge, unverified, so a miss shows in cc1_action. Chrome is stopped
-# here. The path comes only from the scratch home, and the checks refuse any other.
+# here. The path comes only from the scratch home, and m1_scratch_home refuses any other.
 cc1_pin() {
-  local home=${LBA_TEST_CHROME_HOME:-} root=${LBA_TEST_ROOT:-} real=${HOME:-} prefs tmp resolved
-  [ -n "$home" ] || m1_fail "pin: no scratch home"
-  [ -n "$root" ] || m1_fail "pin: no scratch root"
-  [ "$(dirname "$home")" = "$(dirname "$root")" ] || m1_fail "pin: $home is not in the run of $root"
-  [ -f "$home/gate/home-marker" ] || m1_fail "pin: $home has no scratch marker"
-  if [ -n "$real" ]; then # /var is a link on macOS, so compare the resolved paths.
-    resolved=$(cd "$home" && pwd -P) || m1_fail "pin: no folder $home"
-    real=$(cd "$real" && pwd -P) || m1_fail "pin: no real home $real"
-    case "$resolved/" in
-      "$real"/*) m1_fail "pin: $home is under the real home" ;;
-    esac
-  fi
-  prefs="$home/Library/Application Support/Google/Chrome/Default/Preferences"
+  local prefs tmp
+  m1_scratch_home pin
+  prefs="$LBA_TEST_CHROME_HOME/Library/Application Support/Google/Chrome/Default/Preferences"
   tmp=$prefs.pin
   [ -f "$prefs" ] || m1_fail "pin: no file $prefs"
   /usr/bin/jq --arg id "$CC2_EXT_ID" '.extensions.pinned_extensions = ((.extensions.pinned_extensions // []) + [$id] | unique)' \
@@ -1124,4 +1142,5 @@ m1_main() {
   fi
 }
 
-m1_main "$@"
+# A script that sources this file takes the frame and runs its own section.
+[ "${BASH_SOURCE[0]}" != "$0" ] || m1_main "$@"
