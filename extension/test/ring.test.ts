@@ -105,7 +105,7 @@ const LIMIT = 30_000;
 const ringOf = (env: Env) => env.chrome.storage.session.data.call_ring;
 
 async function bootTool(t: any, tool: string, handler: (call: any) => Promise<unknown>) {
-  return bootWorker(t, { before: ({ dispatch }) => dispatch.registerTool(tool, handler) });
+  return bootWorker(t, { after: ({ dispatch }) => dispatch.registerTool(tool, handler) });
 }
 
 test("the worker writes the ring with no panel open", async (t) => {

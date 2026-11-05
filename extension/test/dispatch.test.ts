@@ -57,7 +57,7 @@ function recorder() {
 async function bootRecording(t: TestContext, tool: string) {
   const { calls, handler } = recorder();
   const env = await bootWorker(t, {
-    before: ({ dispatch }) => dispatch.registerTool(tool, handler),
+    after: ({ dispatch }) => dispatch.registerTool(tool, handler),
   });
   return { calls, env };
 }

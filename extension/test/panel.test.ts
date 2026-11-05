@@ -448,7 +448,7 @@ test("the panel entry boots on document", async (t) => {
 test("T1 a navigate call shows in the panel as running, then ok", async (t) => {
   const gate = Promise.withResolvers<{ result: object }>();
   const env = await bootWorker(t, {
-    before: ({ dispatch }) => dispatch.registerTool("navigate", () => gate.promise),
+    after: ({ dispatch }) => dispatch.registerTool("navigate", () => gate.promise),
   });
   env.port.deliver(daemonHello({ client_name: "hermes" }));
   await flush();
