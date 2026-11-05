@@ -81,7 +81,13 @@ func (d *Daemon) prepareLaunch(ctx context.Context, want string) launchEnd {
 		return ended(failed(*refusal))
 	}
 
-	target, outcome := d.chooseTarget(ctx, v, cmp.Or(want, v.choice))
+	want = cmp.Or(want, v.choice)
+	if want == "" {
+		if run := d.joinOnly(ctx); run != nil {
+			return launchEnd{run: run}
+		}
+	}
+	target, outcome := d.chooseTarget(ctx, v, want)
 	if outcome != nil {
 		return ended(*outcome)
 	}
@@ -225,6 +231,23 @@ func (d *Daemon) joinDir(ctx context.Context, t launchTarget) *bindRun {
 			callFrom(ctx).NoCount = true
 			return run
 		}
+	}
+	return nil
+}
+
+// joinOnly returns the one open run of this daemon, and marks the call as a join. A
+// call with no want names no directory, so its repeat must join here: the browser of
+// the run can be the second connected one, and that count would refuse the call. With
+// two open runs the call cannot tell them apart, so it joins neither.
+func (d *Daemon) joinOnly(ctx context.Context) *bindRun {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if len(d.runs) != 1 {
+		return nil
+	}
+	callFrom(ctx).NoCount = true
+	for _, run := range d.runs {
+		return run
 	}
 	return nil
 }

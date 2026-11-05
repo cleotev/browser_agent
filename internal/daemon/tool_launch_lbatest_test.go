@@ -507,6 +507,38 @@ func TestBindRepeatJoinsNoCount(t *testing.T) {
 	h.wantRuns(t, 1)
 }
 
+// TestBindRepeatNoProfileJoinsWithTwoConnected has one old unpaired browser, and the
+// first call offers the new one. Two are now connected, so the repeat must join
+// before the count of connected browsers refuses it. A join ends in a failure, as in
+// TestBindRepeatJoinsNoCount.
+func TestBindRepeatNoProfileJoinsWithTwoConnected(t *testing.T) {
+	opts := launchOpts(t, fakechrome.Exit(0), twoProfiles)
+	opts.tune = wideWindow
+	h, cs, notes := startProgressDaemon(t, opts)
+	old := h.connect(t, "b1")
+	first := mcpSend(t.Context(), cs, "browser_launch", "")
+	h.waitRuns(t, 1)
+	fresh := h.connect(t, "b2")
+	if _, args := fresh.showPrompt(t); args.BrowserID != "b2" {
+		t.Errorf("prompt args %+v", args)
+	}
+
+	join := mcpSendToken(t.Context(), cs, "browser_launch", "{}", "join")
+	waitUntil(t, "the join", func() bool { return notes.count() == 1 })
+	if n := h.failCount("browser_launch", ""); n != 0 {
+		t.Errorf("count with the prompt open %d, want 0", n)
+	}
+	h.wantNoLines(t, old, fresh)
+
+	fresh.close()
+	wantRefusal(t, mcpBlock(t, first), proto.CodeNoBrowser, proto.SourceBuiltin)
+	wantRefusal(t, mcpBlock(t, join), proto.CodeNoBrowser, proto.SourceBuiltin)
+	if n := h.failCount("browser_launch", ""); n != 1 {
+		t.Errorf("count %d, want 1, the first call only", n)
+	}
+	h.wantRuns(t, 1)
+}
+
 // TestBindOneUnpairedOffered is AC 6: the paired browser of another profile is not
 // offered, and sees no line.
 func TestBindOneUnpairedOffered(t *testing.T) {
