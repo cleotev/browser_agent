@@ -20,6 +20,9 @@ import {
   responseTo,
   tabListTool,
   tick,
+  FIRST_WINDOW,
+  errorsLogged,
+  holdFirst,
 } from "./fake_chrome.ts";
 import { TAB_STRIP_TEXT } from "./support.ts";
 
@@ -27,7 +30,7 @@ const OTHER_CLIENT = "777";
 const NAME = "hermes";
 const OTHER_NAME = "codex";
 const TITLE = `agent · ${NAME}`;
-const WINDOW_A = 1;
+const WINDOW_A = FIRST_WINDOW;
 const WINDOW_B = 2;
 const FIRST_TAB = 11;
 const SECOND_TAB = 12;
@@ -93,12 +96,8 @@ function groupOf(chrome: FakeChrome, tabId: number) {
   return chrome.tabs.state.get(tabId)?.groupId as number;
 }
 
-function detachedTabs(chrome: FakeChrome) {
-  return chrome.debugger.logged("detach").map((entry) => entry.tabId);
-}
-
-function errorsLogged() {
-  return (console.error as any).mock.calls.map((entry: any) => entry.arguments[0]);
+function groupRecord(chrome: FakeChrome, tabId: number) {
+  return chrome.tabGroups.groups.get(groupOf(chrome, tabId))!;
 }
 
 // A group that no client knows.
@@ -110,21 +109,6 @@ function addGroup(chrome: FakeChrome, title: string, id = USER_GROUP, windowId =
 function dragInto(chrome: FakeChrome, tabId: number, groupId: number, windowId = WINDOW_A) {
   chrome.tabs.state.set(tabId, { groupId, windowId });
   chrome.tabs.onUpdated.fire(tabId, { groupId });
-}
-
-// holdFirst makes the first call of a method wait for the returned gate.
-function holdFirst(target: any, method: string) {
-  const gate = Promise.withResolvers<void>();
-  const real = target[method];
-  let held = false;
-  target[method] = async (...args: unknown[]) => {
-    if (!held) {
-      held = true;
-      await gate.promise;
-    }
-    return real(...args);
-  };
-  return gate;
 }
 
 // --- Acceptance criteria
@@ -153,7 +137,7 @@ test("a pulled tab is detached and removed, and the next call returns unknown_ta
   env.chrome.pullTab(FIRST_TAB);
   await flush();
 
-  assert.deepEqual(detachedTabs(env.chrome), [FIRST_TAB]);
+  assert.deepEqual(env.chrome.debugger.loggedTabs("detach"), [FIRST_TAB]);
   assert.deepEqual([...env.chrome.debugger.attached], [SECOND_TAB]);
   assert.deepEqual(await env.mods.store.getTabs(CLIENT), [SECOND_TAB]);
 
@@ -166,13 +150,13 @@ test("a pulled tab is detached and removed, and the next call returns unknown_ta
 test("tabGroups.onRemoved with live tabs leaves the set unchanged", async (t) => {
   const env = await bootGroups(t);
   const tab = await open(env, "open");
-  const group = env.chrome.tabGroups.groups.get(groupOf(env.chrome, tab));
+  const group = groupRecord(env.chrome, tab);
 
   env.chrome.tabGroups.onRemoved.fire(group);
   await flush();
 
   assert.deepEqual(await env.mods.store.getTabs(CLIENT), [tab]);
-  assert.deepEqual(detachedTabs(env.chrome), []);
+  assert.deepEqual(env.chrome.debugger.loggedTabs("detach"), []);
   assert.deepEqual(await env.mods.store.getGroups(), {}, "only the id is forgotten");
 });
 
@@ -190,7 +174,7 @@ test("client_gone detaches and drops only that client", async (t) => {
 
   assert.deepEqual(await env.mods.store.getTabSets(), { [OTHER_CLIENT]: [theirs] });
   assert.deepEqual(await env.mods.store.getGroups(), { [OTHER_CLIENT]: kept });
-  assert.deepEqual(detachedTabs(env.chrome), [mine]);
+  assert.deepEqual(env.chrome.debugger.loggedTabs("detach"), [mine]);
   assert.deepEqual([...env.chrome.debugger.attached], [theirs]);
   assert.equal(env.chrome.tabs.closed.size, 0);
   assert.equal(env.chrome.tabGroups.groups.size, 2, "no group changes");
@@ -217,7 +201,7 @@ test("a title longer than 18 characters keeps the client name first", async (t) 
   await sayHello(env, name);
   const tab = await open(env, "open");
 
-  const { title } = env.chrome.tabGroups.groups.get(groupOf(env.chrome, tab))!;
+  const { title } = groupRecord(env.chrome, tab);
   assert.ok(title.length > 18);
   assert.equal(title, `agent · ${name}`);
 });
@@ -287,7 +271,7 @@ test("a group move keeps the tabs in the set", async (t) => {
       }
 
       assert.deepEqual(await env.mods.store.getTabs(CLIENT), [first, second]);
-      assert.deepEqual(detachedTabs(chrome), []);
+      assert.deepEqual(chrome.debugger.loggedTabs("detach"), []);
       assert.deepEqual([...chrome.debugger.attached], [first]);
       assert.deepEqual(session(env).groups[CLIENT], { [WINDOW_B]: group });
     });
@@ -297,7 +281,7 @@ test("a group move keeps the tabs in the set", async (t) => {
 test("a hello from unknown to hermes gives agent · hermes on the existing group", async (t) => {
   const env = await bootGroups(t, { hello: false });
   const tab = await open(env, "open");
-  const group = env.chrome.tabGroups.groups.get(groupOf(env.chrome, tab))!;
+  const group = groupRecord(env.chrome, tab);
   assert.equal(group.title, "agent · unknown");
 
   await sayHello(env, NAME);
@@ -342,7 +326,7 @@ test("tab_open puts the tab in a titled group and the badge shows ON", async (t)
 
   const tab = await open(env, "open");
 
-  const group = chrome.tabGroups.groups.get(groupOf(chrome, tab))!;
+  const group = groupRecord(chrome, tab);
   assert.deepEqual(group, { id: group.id, title: TITLE, color: "blue", windowId: WINDOW_A });
   assert.deepEqual(session(env).tab_sets, { [CLIENT]: [tab] });
   assert.deepEqual(session(env).groups, { [CLIENT]: { [WINDOW_A]: group.id } });
@@ -404,7 +388,7 @@ test("a tab that moves inside its own group changes nothing", async (t) => {
 
   assert.equal(gets.mock.callCount(), 0);
   assert.equal(env.chrome.storage.session.writes, writes);
-  assert.deepEqual(detachedTabs(env.chrome), []);
+  assert.deepEqual(env.chrome.debugger.loggedTabs("detach"), []);
 });
 
 test("a client keeps its color after client_gone and hello", async (t) => {
@@ -430,7 +414,7 @@ test("a client keeps its color after client_gone and hello", async (t) => {
 test("a client with no record gets agent · unknown", async (t) => {
   const env = await bootGroups(t, { hello: false });
   const tab = await open(env, "open");
-  assert.equal(env.chrome.tabGroups.groups.get(groupOf(env.chrome, tab))!.title, "agent · unknown");
+  assert.equal(groupRecord(env.chrome, tab).title, "agent · unknown");
 });
 
 test("onUpdated with no groupId reads nothing", async (t) => {
@@ -455,7 +439,7 @@ test("onUpdated for a tab in no set stops at the owner check", async (t) => {
   await flush();
 
   assert.equal(env.chrome.tabs.gets, gets);
-  assert.deepEqual(detachedTabs(env.chrome), []);
+  assert.deepEqual(env.chrome.debugger.loggedTabs("detach"), []);
 });
 
 test("tabs.onRemoved of an unknown tab changes nothing", async (t) => {
@@ -488,7 +472,7 @@ test("client_gone with an empty set calls no detach", async (t) => {
   env.port.deliver(clientGone());
   await flush();
 
-  assert.deepEqual(detachedTabs(env.chrome), []);
+  assert.deepEqual(env.chrome.debugger.loggedTabs("detach"), []);
   assert.deepEqual(session(env).gone, [CLIENT]);
 });
 
@@ -523,12 +507,7 @@ test("a second tab-strip failure gives cdp_error and the tab is not in the set",
   await flush();
   await tick(env, STRIP_RETRY_MS);
 
-  assert.deepEqual(responseTo(env.port, "open").error, {
-    code: "cdp_error",
-    message: "Chrome refused the tab group change, because the tab strip cannot change now.",
-    fix: "Ask the user to finish dragging a tab, then call again.",
-    source: "builtin",
-  });
+  assert.equal(responseTo(env.port, "open").error.code, "cdp_error");
   assert.equal(env.chrome.tabs.groupCalls.length, 2);
   assert.deepEqual(await env.mods.store.getTabs(CLIENT), []);
 });
@@ -543,7 +522,7 @@ test("a tab-strip failure on tabGroups.update retries once", async (t) => {
   await tick(env, STRIP_RETRY_MS);
 
   assert.equal(env.chrome.tabGroups.updateCalls.length, 2);
-  assert.equal(env.chrome.tabGroups.groups.get(groupOf(env.chrome, FIRST_TAB))!.title, TITLE);
+  assert.equal(groupRecord(env.chrome, FIRST_TAB).title, TITLE);
   assert.equal(responseTo(env.port, "open").ok, true);
 });
 
@@ -608,7 +587,7 @@ test("a closing tab shows -1, then onRemoved, with no detach call", async (t) =>
   env.chrome.closeTab(tab);
   await flush();
 
-  assert.deepEqual(detachedTabs(env.chrome), []);
+  assert.deepEqual(env.chrome.debugger.loggedTabs("detach"), []);
   assert.deepEqual(await env.mods.store.getTabs(CLIENT), []);
   assert.deepEqual(errorsLogged(), []);
 });
@@ -624,7 +603,20 @@ test("a failed tabGroups.get logs and leaves the set unchanged", async (t) => {
 
   assert.equal(errorsLogged().length, 1);
   assert.deepEqual(await env.mods.store.getTabs(CLIENT), [tab]);
-  assert.deepEqual(detachedTabs(env.chrome), []);
+  assert.deepEqual(env.chrome.debugger.loggedTabs("detach"), []);
+});
+
+test("a failed tabs.get that is no close logs and leaves the set unchanged", async (t) => {
+  const env = await bootGroups(t);
+  const tab = await open(env, "open");
+  env.chrome.tabs.failNext("get", "refused");
+
+  dragInto(env.chrome, tab, NO_GROUP);
+  await flush();
+
+  assert.equal(errorsLogged().length, 1);
+  assert.deepEqual(await env.mods.store.getTabs(CLIENT), [tab]);
+  assert.deepEqual(env.chrome.debugger.loggedTabs("detach"), []);
 });
 
 test("a failed storage read in the update handler logs and changes nothing", async (t) => {
@@ -637,7 +629,7 @@ test("a failed storage read in the update handler logs and changes nothing", asy
 
   assert.equal(errorsLogged().length, 1);
   assert.deepEqual(await env.mods.store.getTabs(CLIENT), [tab]);
-  assert.deepEqual(detachedTabs(env.chrome), []);
+  assert.deepEqual(env.chrome.debugger.loggedTabs("detach"), []);
 });
 
 test("one failed retitle is logged and the others update", async (t) => {
@@ -677,7 +669,7 @@ test("a retitle retries a tab-strip failure once", async (t) => {
   await tick(env, STRIP_RETRY_MS);
 
   assert.equal(updateCalls.length, before + 2);
-  const title = env.chrome.tabGroups.groups.get(groupOf(env.chrome, tab))!.title;
+  const title = groupRecord(env.chrome, tab).title;
   assert.equal(title, `agent · ${OTHER_NAME}`);
   assert.deepEqual(errorsLogged(), []);
 });
@@ -691,7 +683,7 @@ test("joinGroup for a gone client detaches, returns false, and writes nothing", 
   const joined = await env.mods.group.joinGroup(CLIENT, FIRST_TAB, WINDOW_A);
 
   assert.equal(joined, false);
-  assert.deepEqual(detachedTabs(env.chrome), [FIRST_TAB]);
+  assert.deepEqual(env.chrome.debugger.loggedTabs("detach"), [FIRST_TAB]);
   assert.equal(env.chrome.debugger.attached.size, 0);
   assert.equal("tab_sets" in session(env), false);
   assert.equal("groups" in session(env), false);
@@ -724,14 +716,13 @@ test("a tab closed during its join leaves no dead tab in the set", async (t) => 
 test("a tab pulled during its join leaves the set with no session", async (t) => {
   const env = await bootGroups(t);
   afterFirstTitle(env.chrome, () => {
-    env.chrome.tabs.state.set(FIRST_TAB, { groupId: NO_GROUP, windowId: WINDOW_A });
-    env.chrome.tabs.onUpdated.fire(FIRST_TAB, { groupId: NO_GROUP });
+    dragInto(env.chrome, FIRST_TAB, NO_GROUP);
   });
 
   await open(env, "open");
 
   assert.deepEqual(await env.mods.store.getTabs(CLIENT), []);
-  assert.deepEqual(detachedTabs(env.chrome), [FIRST_TAB]);
+  assert.deepEqual(env.chrome.debugger.loggedTabs("detach"), [FIRST_TAB]);
 });
 
 test("ten clients wrap the colors", async (t) => {
@@ -739,7 +730,7 @@ test("ten clients wrap the colors", async (t) => {
   const colors: string[] = [];
   for (let i = 0; i < 10; i++) {
     const tab = await open(env, `open-${i}`, `${5000 + i}`);
-    colors.push(env.chrome.tabGroups.groups.get(groupOf(env.chrome, tab))!.color);
+    colors.push(groupRecord(env.chrome, tab).color);
   }
   assert.deepEqual(colors.slice(0, 9), env.mods.group.COLORS);
   assert.equal(new Set(colors.slice(0, 9)).size, 9);
@@ -755,7 +746,7 @@ test("an unknown group with this client's title is adopted", async (t) => {
   await flush();
 
   assert.deepEqual(await env.mods.store.getTabs(CLIENT), [tab]);
-  assert.deepEqual(detachedTabs(env.chrome), []);
+  assert.deepEqual(env.chrome.debugger.loggedTabs("detach"), []);
   assert.deepEqual(session(env).groups[CLIENT], { [WINDOW_A]: USER_GROUP });
 });
 
@@ -769,7 +760,7 @@ test("an unknown group with another title counts as left", async (t) => {
   await flush();
 
   assert.deepEqual(await env.mods.store.getTabs(CLIENT), []);
-  assert.deepEqual(detachedTabs(env.chrome), [tab]);
+  assert.deepEqual(env.chrome.debugger.loggedTabs("detach"), [tab]);
   assert.deepEqual(session(env).groups[CLIENT], known);
 });
 
@@ -786,7 +777,7 @@ test("a group of another client counts as left", async (t) => {
   assert.equal(gets.mock.callCount(), 0);
   assert.deepEqual(await env.mods.store.getTabs(CLIENT), []);
   assert.deepEqual(await env.mods.store.getTabs(OTHER_CLIENT), [theirs]);
-  assert.deepEqual(detachedTabs(env.chrome), [mine]);
+  assert.deepEqual(env.chrome.debugger.loggedTabs("detach"), [mine]);
 });
 
 test("a known id wins over a same-name title", async (t) => {
@@ -799,7 +790,7 @@ test("a known id wins over a same-name title", async (t) => {
   await flush();
 
   assert.deepEqual(await env.mods.store.getTabs(CLIENT), []);
-  assert.deepEqual(detachedTabs(env.chrome), [mine]);
+  assert.deepEqual(env.chrome.debugger.loggedTabs("detach"), [mine]);
 });
 
 test("a stale window entry is corrected by adopt", async (t) => {
@@ -855,6 +846,6 @@ test("a retitle during a create updates the new group", async (t) => {
   gate.resolve();
   await flush();
 
-  const { title } = env.chrome.tabGroups.groups.get(groupOf(env.chrome, FIRST_TAB))!;
+  const { title } = groupRecord(env.chrome, FIRST_TAB);
   assert.equal(title, `agent · ${OTHER_NAME}`);
 });

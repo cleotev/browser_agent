@@ -139,5 +139,6 @@ export function tabGone(thrown: unknown): boolean {
 
 // For chrome.tabs and chrome.tabGroups, whose texts differ from the table's.
 export function tabFailure(thrown: unknown, tabId: number, label: string): ProtocolError {
+  if (tabStripBusy(thrown)) return tabStripError();
   return tabGone(thrown) ? unknownTabError(tabId) : refused(label);
 }

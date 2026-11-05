@@ -3,7 +3,7 @@
 // (spec 17.1, Tabs and groups).
 
 import { detachTab } from "./cdp.js";
-import { tabFailure, tabGone, tabStripBusy, tabStripError } from "./cdp_errors.js";
+import { tabFailure, tabGone, tabStripBusy } from "./cdp_errors.js";
 import { ToolError, onChain } from "./dispatch.js";
 import type { ClientUpdate, Groups } from "./store.js";
 import {
@@ -30,13 +30,12 @@ export const COLORS: readonly `${chrome.tabGroups.Color}`[] = [
   "orange",
   "grey",
 ];
-export const STRIP_RETRY_MS = 500;
+const STRIP_RETRY_MS = 500;
 
 const TITLE_PREFIX = "agent · ";
-const NO_GROUP = -1; // chrome.tabGroups.TAB_GROUP_ID_NONE.
 
 // The name stays first after the prefix, because Chrome cuts the end of a title.
-export function titleOf(name: string): string {
+function titleOf(name: string): string {
   return `${TITLE_PREFIX}${name}`;
 }
 
@@ -104,11 +103,7 @@ export function joinGroup(client: string, tabId: number, windowId: number): Prom
     try {
       return await join(client, tabId, windowId);
     } catch (thrown) {
-      throw new ToolError(
-        tabStripBusy(thrown)
-          ? tabStripError()
-          : tabFailure(thrown, tabId, "the tab group change"),
-      );
+      throw new ToolError(tabFailure(thrown, tabId, "the tab group change"));
     }
   });
 }
@@ -131,6 +126,7 @@ async function reconcile(client: string, tabId: number): Promise<void> {
   } catch (thrown) {
     // onRemoved owns a close, but it finds nothing if the close beat the set write.
     if (tabGone(thrown)) await removeTab(tabId);
+    else console.error(thrown);
     return;
   }
   const groups = await getGroups();
@@ -138,21 +134,16 @@ async function reconcile(client: string, tabId: number): Promise<void> {
   // By window and not "any window", so that a stale entry from a drag there and
   // back is corrected, and tabs.group cannot pull a new tab into another window.
   if (groups[client]?.[windowId] === groupId) return;
-  if (groupId === NO_GROUP || ownedByOther(groups, client, groupId)) {
+  if (groupId === chrome.tabGroups.TAB_GROUP_ID_NONE || ownedByOther(groups, client, groupId)) {
     await leave(tabId);
     return;
   }
-  let title: string | undefined;
-  try {
-    ({ title } = await chrome.tabGroups.get(groupId));
-  } catch (thrown) {
-    // The tab's group changed again, so another event decides.
-    console.error(thrown);
-    return;
-  }
+  // A failed read leaves the set alone, and the next event decides.
+  const group = await chrome.tabGroups.get(groupId).catch(console.error);
+  if (group === undefined) return;
   // A moved group keeps its id and its title (from source, not tested live). Any
   // other title is a group of the user, so the user took the tab.
-  if (title === (await clientTitle(client))) await adoptGroup(client, windowId, groupId);
+  if (group.title === (await clientTitle(client))) await adoptGroup(client, windowId, groupId);
   else await leave(tabId);
 }
 

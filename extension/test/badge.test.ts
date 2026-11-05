@@ -9,13 +9,14 @@ import {
   type Env,
   flush,
   restart,
+  EXTENSION_NAME,
+  holdFirst,
 } from "./fake_chrome.ts";
 
 const OTHER_CLIENT = "777";
 const TAB = 12;
 const OTHER_TAB = 13;
 const PROMPT = { "a-browser": { id: "p" } };
-const EXTENSION = "Local Browser Agent";
 
 const record = (client_name: string, client_path: string) => ({
   client_name,
@@ -46,7 +47,7 @@ for (const [name, inputs, want] of TEXTS) {
 }
 
 const TITLES: [string, object, string][] = [
-  ["no client", NONE, EXTENSION],
+  ["no client", NONE, EXTENSION_NAME],
   ["one client", { ...NONE, sets: { [CLIENT]: [TAB] } }, "hermes: /bin/hermes"],
   ["an empty path", { ...NONE, sets: { [OTHER_CLIENT]: [TAB] } }, "codex"],
   [
@@ -55,12 +56,12 @@ const TITLES: [string, object, string][] = [
     "codex\nhermes: /bin/hermes",
   ],
   ["a client with no record", { ...NONE, sets: { 9: [TAB] } }, "unknown"],
-  ["a gone client", { ...NONE, sets: { [CLIENT]: [TAB] }, gone: [CLIENT] }, EXTENSION],
+  ["a gone client", { ...NONE, sets: { [CLIENT]: [TAB] }, gone: [CLIENT] }, EXTENSION_NAME],
 ];
 
 for (const [name, inputs, want] of TITLES) {
   test(`badgeTitle with ${name}`, () => {
-    assert.equal(badgeTitle(inputs as any, EXTENSION), want);
+    assert.equal(badgeTitle(inputs as any, EXTENSION_NAME), want);
   });
 }
 
@@ -103,7 +104,7 @@ test("ON goes to empty with the last client, and ? wins over ON", async (t) => {
   env.port.deliver(clientGone(OTHER_CLIENT));
   await flush();
   assert.equal(action.text, "");
-  assert.equal(action.title, EXTENSION);
+  assert.equal(action.title, EXTENSION_NAME);
 });
 
 test("port loss detaches every tab, empties all sets, keeps the tabs, and recomputes the badge", async (t) => {
@@ -123,7 +124,7 @@ test("port loss detaches every tab, empties all sets, keeps the tabs, and recomp
   assert.equal("tab_sets" in chrome.storage.session.data, false);
   assert.equal(chrome.tabs.closed.size, 0);
   assert.equal(chrome.action.text, "");
-  assert.equal(chrome.action.title, EXTENSION);
+  assert.equal(chrome.action.title, EXTENSION_NAME);
 });
 
 test("a stored prompt survives a restart and the badge shows ?", async (t) => {
@@ -177,16 +178,31 @@ test("a failed read logs and the next change paints", async (t) => {
   assert.equal(chrome.action.text, "ON");
 });
 
+test("a burst of writes queues one paint and ends on the final state", async (t) => {
+  const env = await bootBadge(t);
+  const { store } = env.mods;
+  const { action } = env.chrome;
+  const gate = holdFirst(action, "setBadgeText");
+  await store.addTab(CLIENT, TAB);
+  await flush();
+  const painted = action.log.length;
+
+  await Promise.all([store.addTab(CLIENT, OTHER_TAB), store.removeTab(OTHER_TAB)]);
+  await store.removeTab(TAB);
+  await flush();
+  gate.resolve();
+  await flush();
+
+  assert.equal(action.text, "");
+  const texts = action.log.slice(painted).filter((entry) => entry.op === "setBadgeText");
+  assert.equal(texts.length, 2, "the held paint, then one for the whole burst");
+});
+
 test("two quick changes paint in order", async (t) => {
   const env = await bootBadge(t);
   const { store } = env.mods;
   const { action } = env.chrome;
-  const gate = Promise.withResolvers<void>();
-  const real = action.setBadgeText;
-  action.setBadgeText = async (details) => {
-    if (details.text === "ON") await gate.promise; // The older paint is the slow one.
-    return real(details);
-  };
+  const gate = holdFirst(action, "setBadgeText"); // The older paint is the slow one.
 
   await store.addTab(CLIENT, TAB);
   await flush();

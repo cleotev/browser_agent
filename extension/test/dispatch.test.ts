@@ -16,6 +16,7 @@ import {
   responses,
   responseTo,
   tick,
+  errorsLogged,
 } from "./fake_chrome.ts";
 import { FIXTURES_DIR, readJson, walkFixtures } from "./support.ts";
 
@@ -902,8 +903,7 @@ test("an observer that rejects changes nothing", async (t) => {
   await flush();
   assert.equal(responseTo(env.port, "r").ok, true);
   assert.deepEqual(phases, ["start", "end"]);
-  const logged = (console.error as any).mock.calls.map((call: any) => call.arguments[0]);
-  assert.deepEqual(logged, [failure, failure]);
+  assert.deepEqual(errorsLogged(), [failure, failure]);
 });
 
 test("onCall sees a refused call end", async (t) => {

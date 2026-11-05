@@ -25,11 +25,12 @@ import {
 
 export const CLIENT = "4242";
 export const NOT_FOUND = "Specified native messaging host not found.";
-export const NO_GROUP = -1; // chrome.tabGroups.TAB_GROUP_ID_NONE.
+export const NO_GROUP = -1;
 export const FIRST_WINDOW = 1;
 
 const DIST_URL = `${pathToFileURL(join(EXT_DIR, "dist")).href}/`;
 const MANIFEST = readJson(join(EXT_DIR, "manifest.json"));
+export const EXTENSION_NAME: string = MANIFEST.name;
 const TIMER_APIS = { apis: ["setTimeout"] } as const;
 
 // The methods that no P0 tool may send (spec 18.1). bootWorker fails on one.
@@ -222,18 +223,12 @@ export type DebuggerOp = "attach" | "detach" | "sendCommand" | "getTargets";
 // Every call takes one real turn of the loop, as a call into Chrome does. The
 // sessions are on the fake chrome, so they outlive a restart of the worker.
 function fakeDebugger() {
-  const failures: Record<DebuggerOp, Error[]> = {
-    attach: [],
-    detach: [],
-    sendCommand: [],
-    getTargets: [],
-  };
+  const failures = callFailures<DebuggerOp>();
   const inFlight: { tabId: number; reject: (e: Error) => void }[] = [];
 
   const enter = async (op: DebuggerOp) => {
     await flush(1);
-    const failure = failures[op].shift();
-    if (failure !== undefined) throw failure;
+    failures.check(op);
   };
 
   const debug = {
@@ -247,12 +242,14 @@ function fakeDebugger() {
     ownDetachFires: false, // Chromium's source says false. Tests run true as well.
     onDetach: new FakeEvent(),
 
-    failNext(op: DebuggerOp, text: string, form: "plain" | "json" = "plain") {
-      failures[op].push(chromeFailure(text, form));
-    },
+    failNext: failures.failNext,
 
     logged(op: DebuggerOp) {
       return debug.log.filter((entry) => entry.op === op);
+    },
+
+    loggedTabs(op: DebuggerOp) {
+      return debug.logged(op).map((entry) => entry.tabId);
     },
 
     async attach({ tabId }: { tabId: number }, version: string) {
@@ -316,7 +313,7 @@ function fakeDebugger() {
   return debug;
 }
 
-// One list of failures for each call name, as on the fake debugger.
+// One list of failures for each call name.
 function callFailures<Op extends string>() {
   const queued = new Map<Op, Error[]>();
   return {
@@ -373,6 +370,7 @@ function fakeTabStrip() {
     async get(tabId: number) {
       tabs.gets++;
       await flush(1);
+      tabFailures.check("get");
       if (tabs.closed.has(tabId)) throw new Error(`No tab with id: ${tabId}.`);
       return { id: tabId, ...tabOf(tabId) };
     },
@@ -405,6 +403,7 @@ function fakeTabStrip() {
   };
 
   const tabGroups = {
+    TAB_GROUP_ID_NONE: NO_GROUP,
     groups: new Map<number, FakeGroup>(),
     updateCalls: [] as { groupId: number; properties: Partial<FakeGroup> }[],
     failNext: groupFailures.failNext,
@@ -556,7 +555,7 @@ export function fakeChrome(options: FakeChromeOptions = {}) {
     // The manifest's action is empty, so Chrome's tooltip is the extension name.
     action: {
       text: "",
-      title: MANIFEST.name as string,
+      title: EXTENSION_NAME,
       log: [] as { op: "setBadgeText" | "setTitle"; text?: string; title?: string; tabId?: number }[],
       async setBadgeText(details: { text: string; tabId?: number }) {
         chrome.action.log.push({ op: "setBadgeText", ...details });
@@ -582,7 +581,6 @@ export function fakeChrome(options: FakeChromeOptions = {}) {
 }
 
 export type Modules = {
-  badge: any;
   cdp: any;
   dispatch: any;
   group: any;
@@ -614,9 +612,9 @@ let generation = 0;
 async function startGeneration(env: Env, { before, settle = true }: BootOptions = {}) {
   const gen = ++generation;
   const load = (name: string) => import(`${DIST_URL}${name}.js?gen=${gen}`);
-  const names = ["badge", "cdp", "dispatch", "group", "native", "store"];
-  const [badge, cdp, dispatch, group, native, store] = await Promise.all(names.map(load));
-  env.mods = { badge, cdp, dispatch, group, native, store };
+  const names = ["cdp", "dispatch", "group", "native", "store"];
+  const [cdp, dispatch, group, native, store] = await Promise.all(names.map(load));
+  env.mods = { cdp, dispatch, group, native, store };
   await before?.(env.mods);
   await load("worker");
   if (settle) await flush();
@@ -676,6 +674,26 @@ export async function tick(env: Env, ms: number) {
 export async function fireAlarm(env: Env, name = "lba-reconnect") {
   env.chrome.alarms.onAlarm.fire({ name });
   await flush();
+}
+
+// What the source passed to console.error. bootWorker mocks it.
+export function errorsLogged() {
+  return (console.error as any).mock.calls.map((entry: any) => entry.arguments[0]);
+}
+
+// holdFirst makes the first call of a method wait for the returned gate.
+export function holdFirst(target: any, method: string) {
+  const gate = Promise.withResolvers<void>();
+  const real = target[method];
+  let held = false;
+  target[method] = async (...args: unknown[]) => {
+    if (!held) {
+      held = true;
+      await gate.promise;
+    }
+    return real(...args);
+  };
+  return gate;
 }
 
 export function stubNavigator(t: TestContext, userAgentData: unknown) {

@@ -14,6 +14,15 @@ export const STORAGE_KEYS = {
   prompts: "prompts",
 } as const;
 
+// What the badge reads, and so the keys whose change repaints it. The other keys
+// change often and cannot change the badge. #15's call ring is one.
+export const BADGE_KEYS = [
+  STORAGE_KEYS.tabSets,
+  STORAGE_KEYS.gone,
+  STORAGE_KEYS.clients,
+  STORAGE_KEYS.prompts,
+] as const;
+
 // The name of a client with no record, as after a tab_open before the first hello.
 export const UNKNOWN_CLIENT = "unknown";
 
@@ -44,7 +53,7 @@ export type HelloFields = Pick<
 // Client, then window id, then group id.
 export type Groups = Record<string, Record<string, number>>;
 
-export interface TabPlace {
+interface TabPlace {
   windowId: number;
   groupId: number;
 }
@@ -269,12 +278,7 @@ export function readBadgeInputs(): Promise<BadgeInputs> {
       gone = [],
       clients = {},
       prompts = {},
-    } = await readItems(
-      STORAGE_KEYS.tabSets,
-      STORAGE_KEYS.gone,
-      STORAGE_KEYS.clients,
-      STORAGE_KEYS.prompts,
-    );
+    } = await readItems(...BADGE_KEYS);
     return { sets, gone, clients, prompts };
   });
 }

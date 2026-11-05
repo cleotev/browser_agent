@@ -223,6 +223,11 @@ test("tabFailure holds the label and no Chrome text", () => {
   assert.doesNotMatch(JSON.stringify(failure), /hunter2/);
 });
 
+test("tabFailure gives the drag error for a busy tab strip", () => {
+  const thrown = chromeFailure(TAB_STRIP_TEXT);
+  assert.deepEqual(tabFailure(thrown, TAB, "tabs.group"), tabStripError());
+});
+
 test("no message or fix names a file, a path, or a list", () => {
   const errors = [
     detachedError(TAB),

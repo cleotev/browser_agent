@@ -23,6 +23,7 @@ import {
   responseTo,
   restart,
   tick,
+  errorsLogged,
 } from "./fake_chrome.ts";
 
 const TAB = 12;
@@ -128,11 +129,7 @@ function logged(env: Env, op: DebuggerOp) {
 }
 
 function loggedTabs(env: Env, op: DebuggerOp) {
-  return logged(env, op).map((entry) => entry.tabId);
-}
-
-function errorsLogged() {
-  return (console.error as any).mock.calls.map((entry: any) => entry.arguments[0]);
+  return env.chrome.debugger.loggedTabs(op);
 }
 
 // --- Chain

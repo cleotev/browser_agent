@@ -12,6 +12,7 @@ import {
   hellos,
   restart,
   tick,
+  EXTENSION_NAME,
 } from "./fake_chrome.ts";
 import { EXT_DIR } from "./support.ts";
 
@@ -100,7 +101,7 @@ test("at worker start the sets and groups are clear, no debugger stays, and the 
   assert.equal(chrome.debugger.attached.size, 0);
   assert.equal(chrome.tabs.closed.size, 0);
   assert.equal(chrome.action.text, "");
-  assert.equal(chrome.action.title, "Local Browser Agent");
+  assert.equal(chrome.action.title, EXTENSION_NAME);
 });
 
 test("a start that changes no storage still paints over a stale badge", async (t) => {

@@ -2,15 +2,7 @@
 // start and a change take one path (spec 17.1, Tabs and groups, item 8).
 
 import type { BadgeInputs } from "./store.js";
-import { STORAGE_KEYS, UNKNOWN_CLIENT, readBadgeInputs } from "./store.js";
-
-// The other keys change often and cannot change the badge. #15's call ring is one.
-const WATCHED: readonly string[] = [
-  STORAGE_KEYS.tabSets,
-  STORAGE_KEYS.gone,
-  STORAGE_KEYS.clients,
-  STORAGE_KEYS.prompts,
-];
+import { BADGE_KEYS, UNKNOWN_CLIENT, readBadgeInputs } from "./store.js";
 
 // Object.keys gives pid keys in number order, so the oldest pid comes first.
 function liveClients({ sets, gone }: BadgeInputs): string[] {
@@ -41,14 +33,23 @@ async function paint(): Promise<void> {
 }
 
 // A whole paint takes one turn on this chain, so a stale paint only runs before a
-// newer one, and the last paint reads the final state.
+// newer one, and the last paint reads the final state. A paint that has not started
+// reads that state too, so a burst of writes, as when a window closes, queues one.
 let painted: Promise<void> = Promise.resolve();
+let queued = false;
 
 export function refreshBadge(): Promise<void> {
-  painted = painted.then(paint).catch(console.error);
+  if (queued) return painted;
+  queued = true;
+  painted = painted
+    .then(() => {
+      queued = false;
+      return paint();
+    })
+    .catch(console.error);
   return painted;
 }
 
 export function handleStorageChange(changes: Record<string, unknown>): void {
-  if (WATCHED.some((key) => key in changes)) void refreshBadge();
+  if (BADGE_KEYS.some((key) => key in changes)) void refreshBadge();
 }

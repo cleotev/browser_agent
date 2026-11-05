@@ -15,10 +15,12 @@ import {
   restart,
   tabListTool,
   validateResult,
+  EXTENSION_NAME,
+  FIRST_WINDOW,
 } from "./fake_chrome.ts";
 import { chromeFailure, TAB_STRIP_TEXT } from "./support.ts";
 
-const WINDOW_A = 1;
+const WINDOW_A = FIRST_WINDOW;
 const WINDOW_B = 2;
 const GROUP = 7;
 const TAB = 12;
@@ -177,7 +179,7 @@ test("tabGroups.get rejects an unknown id and failNext", async () => {
 
 test("action keeps the text, the title, and a log with no added tabId", async () => {
   const { action } = fakeChrome();
-  assert.deepEqual([action.text, action.title], ["", "Local Browser Agent"]);
+  assert.deepEqual([action.text, action.title], ["", EXTENSION_NAME]);
   await action.setBadgeText({ text: "ON" });
   await action.setTitle({ title: "x" });
   assert.deepEqual([action.text, action.title], ["ON", "x"]);
