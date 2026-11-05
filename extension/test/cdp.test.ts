@@ -309,6 +309,72 @@ test("a handler past the limit keeps what it sent in the timeout response", asyn
   assert.deepEqual(response.cdp, [METHOD]);
 });
 
+test("a handler past the limit sends no command after its response", async (t) => {
+  const go = Promise.withResolvers<void>();
+  let given: any;
+  let late: any;
+  const env = await bootCdp(t, {
+    twice: async (session, call) => {
+      given = call;
+      try {
+        return await sendTwice(go.promise)(session, call);
+      } catch (thrown) {
+        late = thrown;
+        throw thrown;
+      }
+    },
+  });
+  env.port.deliver(request("twice", "twice", { tab_id: TAB }));
+  await flush();
+  await tick(env, LIMIT_MS);
+  const response = responseTo(env.port, "twice");
+  assert.equal(response.error.code, "timeout");
+  assert.deepEqual(response.cdp, [METHOD]);
+
+  go.resolve();
+  await flush();
+
+  assert.equal(logged(env, "sendCommand").length, 1);
+  assert.deepEqual(given.cdp, [METHOD], "the late send adds nothing to the list");
+  assert.equal(late.error.code, "timeout");
+});
+
+test("a retry that passes the limit sends nothing", async (t) => {
+  const env = await bootCdp(t);
+  await attached(env, TAB);
+  env.chrome.debugger.attached.delete(TAB);
+  const gate = holdAttach(env);
+  env.port.deliver(request("retry", "send", { tab_id: TAB }));
+  await flush();
+  assert.equal(logged(env, "attach").length, 2, "the retry attach is in flight");
+  assert.equal(logged(env, "sendCommand").length, 1);
+
+  await tick(env, LIMIT_MS);
+  const response = responseTo(env.port, "retry");
+  assert.equal(response.error.code, "timeout");
+  assert.deepEqual(response.cdp, [METHOD]);
+  gate.resolve();
+  await flush();
+
+  assert.equal(logged(env, "sendCommand").length, 1);
+});
+
+test("a command just before the limit still goes out", async (t) => {
+  const go = Promise.withResolvers<void>();
+  const env = await bootCdp(t, { twice: sendTwice(go.promise) });
+  env.port.deliver(request("twice", "twice", { tab_id: TAB }));
+  await flush();
+  await tick(env, LIMIT_MS - 1);
+
+  go.resolve();
+  await flush();
+
+  const response = responseTo(env.port, "twice");
+  assert.equal(response.ok, true);
+  assert.deepEqual(response.cdp, [METHOD, METHOD]);
+  assert.equal(logged(env, "sendCommand").length, 2);
+});
+
 test("a failed command stays in the list", async (t) => {
   const env = await bootCdp(t);
   env.chrome.debugger.failNext("sendCommand", "No node with given id");
