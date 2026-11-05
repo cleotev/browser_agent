@@ -68,6 +68,8 @@ type Daemon struct {
 	lis     transport.Listener
 	store   *pairing.Store
 	events  eventQueue
+	tools   map[string]*toolDef // Fixed after newDaemon.
+	loop    loopCounts
 
 	logs     chan string
 	logsStop chan struct{} // Closed by stopLogs, after all exit work.
@@ -147,6 +149,7 @@ func newDaemon(ctx context.Context, cfg Config, t timings) *Daemon {
 		t:        t,
 		client:   strconv.Itoa(os.Getpid()),
 		started:  time.Now(),
+		tools:    buildTools(cfg.Settings.Launch),
 		ctx:      dctx,
 		cancel:   cancel,
 		logs:     make(chan string, logBacklog),

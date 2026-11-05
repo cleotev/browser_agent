@@ -89,28 +89,11 @@ func runMCP(args []string, stderr io.Writer) int {
 		Identity: daemon.NewIdentity(settings.ClientName, stderr),
 		Stderr:   stderr,
 	}
-	if err := daemon.Run(context.Background(), cfg, waitStdin); err != nil {
+	if err := daemon.Run(context.Background(), cfg, daemon.ServeStdio); err != nil {
 		logLast(stderr, "lba mcp: %v\n", err)
 		return 1
 	}
 	return 0
-}
-
-// waitStdin stands in for the MCP server until #11 replaces it. It returns nil at
-// EOF on stdin, or ctx.Err(). A read that is still blocked at exit ends with the
-// process.
-func waitStdin(ctx context.Context, _ *daemon.Daemon) error {
-	eof := make(chan struct{})
-	go func() {
-		defer close(eof)
-		io.Copy(io.Discard, os.Stdin)
-	}()
-	select {
-	case <-eof:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
-	}
 }
 
 // logLast writes one line to stderr and waits at most lastLogWait for the write.

@@ -1,0 +1,181 @@
+package daemon
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/cleotev/browser_agent/internal/proto"
+)
+
+// The MCP methods that the middleware reads.
+const (
+	methodCall       = "tools/call"
+	methodInitialize = "initialize"
+)
+
+// loopLimit is the count of identical failed calls before a refusal (rule R5).
+const loopLimit = 3
+
+// callKey is the key of one call in the loop counts.
+type callKey = [sha256.Size]byte
+
+// recordKey is the context key of a callRecord.
+type recordKey struct{}
+
+// callRecord holds the facts of one tools/call for the audit log of #13. The
+// middleware makes it, and respond fills the end of it.
+type callRecord struct {
+	ID, Tool, Client, ClientPath, Method, URL string
+
+	Args    json.RawMessage
+	Start   time.Time
+	CDP     []string // nil means null: the call ended in the daemon.
+	Code    proto.ErrorCode
+	NoCount bool // A handler sets it for a call that the loop breaker must skip.
+}
+
+// callOf returns the tools/call in req, and reports false for any other request.
+func callOf(method string, req mcp.Request) (*mcp.CallToolRequest, bool) {
+	call, ok := req.(*mcp.CallToolRequest)
+	return call, ok && method == methodCall && call.Params != nil
+}
+
+// callFrom returns the record on ctx. With no record it returns a throwaway one,
+// so a caller never checks for nil.
+func callFrom(ctx context.Context) *callRecord {
+	if rec, ok := ctx.Value(recordKey{}).(*callRecord); ok {
+		return rec
+	}
+	return &callRecord{}
+}
+
+// recordCall reads the client name on every request and puts a callRecord on the
+// ctx of each tools/call. #13 adds its audit lines around next. It reads the name
+// again after initialize, because the SDK sets the session params inside next.
+func (d *Daemon) recordCall(next mcp.MethodHandler) mcp.MethodHandler {
+	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+		d.observeClient(req)
+		if call, ok := callOf(method, req); ok {
+			ctx = context.WithValue(ctx, recordKey{}, &callRecord{
+				ID:         newID(),
+				Tool:       call.Params.Name,
+				Client:     d.cfg.Identity.Name(),
+				ClientPath: d.cfg.Identity.Path(),
+				Args:       canonicalArgs(call.Params.Arguments),
+				Start:      time.Now(),
+			})
+		}
+		res, err := next(ctx, method, req)
+		if method == methodInitialize {
+			d.observeClient(req)
+		}
+		return res, err
+	}
+}
+
+// observeClient gives the client name of req to the identity, and sends a repeat
+// hello if the name changed.
+func (d *Daemon) observeClient(req mcp.Request) {
+	r, ok := req.(interface{ ClientInfo() *mcp.Implementation })
+	if ok && d.cfg.Identity.Observe(r.ClientInfo()) {
+		d.SendHello()
+	}
+}
+
+// breakLoop refuses a call that failed loopLimit times, and answers an unknown tool
+// with bad_args in place of the protocol error of the SDK. An unknown tool never
+// reaches next, so it counts the same as a known one. The SDK gives a typed nil
+// result for some failures, so the nil check comes after the type assertion. A
+// cancelled handler still sends a normal result, so ctx.Err() tells which it was,
+// and a cancelled call neither counts nor clears, because the client drops its
+// result. Two identical calls in flight can pass together, because the count goes
+// up at the end of a call.
+func (d *Daemon) breakLoop(next mcp.MethodHandler) mcp.MethodHandler {
+	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+		call, ok := callOf(method, req)
+		if !ok {
+			return next(ctx, method, req)
+		}
+		rec := callFrom(ctx)
+		key := loopKey(call.Params.Name, rec.Args)
+		if d.loop.stopped(key) {
+			return d.respond(ctx, failed(repeatedFailure())), nil
+		}
+
+		var res mcp.Result
+		var err error
+		if _, known := d.tools[call.Params.Name]; known {
+			res, err = next(ctx, method, req)
+		} else {
+			res = d.respond(ctx, failed(unknownTool(d.toolNames())))
+		}
+
+		cr, _ := res.(*mcp.CallToolResult)
+		switch {
+		case ctx.Err() != nil:
+		case err == nil && cr != nil && !cr.IsError:
+			d.loop.reset()
+		case !rec.NoCount && rec.Code != proto.CodeBindDeclined:
+			d.loop.add(key)
+		}
+		return res, err
+	}
+}
+
+// loopKey returns the key of a call from its canonical arguments. The spec key also
+// has the client and the tab id. A daemon serves one client, and the tab id is
+// inside the arguments. The hash keeps a run of large failed calls from holding
+// memory.
+func loopKey(tool string, args json.RawMessage) callKey {
+	return sha256.Sum256(append([]byte(tool+"\x00"), args...))
+}
+
+// loopCounts holds the failures of each call key. It is safe for concurrent use.
+type loopCounts struct {
+	mu    sync.Mutex
+	fails map[callKey]int
+}
+
+// stopped reports whether key has reached the limit.
+func (c *loopCounts) stopped(key callKey) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.fails[key] >= loopLimit
+}
+
+// add counts one failure of key.
+func (c *loopCounts) add(key callKey) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.fails == nil {
+		c.fails = make(map[callKey]int)
+	}
+	c.fails[key]++
+}
+
+// reset clears all counts. A success of any tool does this, so a good
+// browser_launch does not leave a later navigate refused.
+func (c *loopCounts) reset() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	clear(c.fails)
+}
+
+// repeatedFailure returns the refusal of every identical call after the third
+// failure, until a success clears the counts.
+func repeatedFailure() proto.Error {
+	return proto.MustError(proto.CodeRepeatedFailure, "stop: repeated failure",
+		"Do not repeat this call. Change the arguments, or ask the user.", proto.SourceBuiltin)
+}
+
+// unknownTool returns the refusal of a tool name that is not in names. It does not
+// echo the name. With launch false, names has no browser_launch.
+func unknownTool(names []string) proto.Error {
+	return fieldRefusal("unknown tool", "Call one of these tools: "+strings.Join(names, ", ")+".")
+}
