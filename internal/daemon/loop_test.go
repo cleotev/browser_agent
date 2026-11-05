@@ -1,10 +1,13 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"io"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -12,6 +15,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/cleotev/browser_agent/internal/audit"
 	"github.com/cleotev/browser_agent/internal/config"
 	"github.com/cleotev/browser_agent/internal/proto"
 )
@@ -417,6 +421,125 @@ func TestCallRecordFilled(t *testing.T) {
 	}
 	if refused.Code != proto.CodeNotAttachable || refused.CDP != nil || refused.URL != "chrome://x" {
 		t.Errorf("record = %+v", refused)
+	}
+}
+
+// openTestAudit gives d a log in a test folder and returns its path. A bare daemon
+// has no log, so its other tests write no file.
+func openTestAudit(t *testing.T, d *Daemon) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "audit.jsonl")
+	log, err := audit.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { log.Close() })
+	d.audit = log
+	return path
+}
+
+// readAudit returns each line of the log at path, decoded.
+func readAudit(t *testing.T, path string) []map[string]any {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lines []map[string]any
+	for line := range bytes.Lines(raw) {
+		var m map[string]any
+		if err := json.Unmarshal(line, &m); err != nil {
+			t.Fatalf("line %q: %v", line, err)
+		}
+		lines = append(lines, m)
+	}
+	return lines
+}
+
+// TestRecordCallGoErrorIsProtocolError has a fake next, because no path in the
+// daemon gives a tools/call a Go error today. A code on the record wins over the
+// Go error, so one rule covers every end.
+func TestRecordCallGoErrorIsProtocolError(t *testing.T) {
+	failure := errors.New("failure")
+	for _, tt := range []struct {
+		name string
+		code proto.ErrorCode
+		err  error
+		want string
+	}{
+		{"go error", "", failure, audit.CodeProtocolError},
+		{"go error and code", proto.CodeBadArgs, failure, string(proto.CodeBadArgs)},
+		{"code", proto.CodeBadArgs, nil, string(proto.CodeBadArgs)},
+		{"neither", "", nil, audit.CodeOK},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			d := bareDaemon(t, Config{})
+			path := openTestAudit(t, d)
+			record := d.recordCall(func(ctx context.Context, _ string, _ mcp.Request) (mcp.Result, error) {
+				callFrom(ctx).Code = tt.code
+				return nil, tt.err
+			})
+			if _, err := record(t.Context(), methodCall, toolCall("tab_list", "")); !errors.Is(err, tt.err) {
+				t.Errorf("err = %v, want %v", err, tt.err)
+			}
+			lines := readAudit(t, path)
+			if len(lines) != 2 {
+				t.Fatalf("lines = %v, want 2", lines)
+			}
+			if got := lines[1]["code"]; got != tt.want {
+				t.Errorf("code = %v, want %s", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestRecordCallNilLogNoLine(t *testing.T) {
+	d := bareDaemon(t, Config{})
+	s := &spy{f: func(context.Context) (mcp.Result, error) { return &mcp.CallToolResult{}, nil }}
+	if _, err := d.recordCall(s.next)(t.Context(), methodCall, toolCall("tab_list", "")); err != nil {
+		t.Fatal(err)
+	}
+	if s.runs.Load() != 1 {
+		t.Errorf("%d runs, want 1", s.runs.Load())
+	}
+	if n := len(d.logs); n != 0 {
+		t.Errorf("%d log lines, want none", n)
+	}
+}
+
+// TestRecordCallOtherRequestNoLine covers a request that is no tools/call, and a
+// tools/call with no params, which has no record.
+func TestRecordCallOtherRequestNoLine(t *testing.T) {
+	d := bareDaemon(t, Config{})
+	path := openTestAudit(t, d)
+	s := &spy{f: func(context.Context) (mcp.Result, error) { return &mcp.CallToolResult{}, nil }}
+	record := d.recordCall(s.next)
+	if _, err := record(t.Context(), "tools/list", &mcp.ListToolsRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := record(t.Context(), methodCall, &mcp.CallToolRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	if lines := readAudit(t, path); len(lines) != 0 {
+		t.Errorf("lines = %v, want none", lines)
+	}
+}
+
+func TestURLArg(t *testing.T) {
+	for args, want := range map[string]string{
+		`{"tab_id":12,"url":"http://a/"}`:       "http://a/",
+		`{"url":"chrome://x"}`:                  "chrome://x",
+		`{"url":5}`:                             "",
+		`{"url":null}`:                          "",
+		`{"tab_id":12}`:                         "",
+		`{}`:                                    "",
+		`["url"]`:                               "",
+		`text`:                                  "",
+		`{"url":"http://a/","url":"http://b/"}`: "",
+	} {
+		if got := urlArg(json.RawMessage(args)); got != want {
+			t.Errorf("urlArg(%s) = %q, want %q", args, got, want)
+		}
 	}
 }
 

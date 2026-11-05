@@ -34,9 +34,10 @@ type outcome struct {
 }
 
 // Reply is the end of a call. Envelope is a response: the one from the extension,
-// unchanged, or a refusal from the daemon. Browser is the browser that the call
-// went to. It is nil if the call was refused before a browser was chosen or the
-// link closed. Its Name and ChromeVersion can be "".
+// with its CDP list never nil, or a refusal from the daemon, with a nil list.
+// Browser is the browser that the call went to. It is nil if the call was refused
+// before a browser was chosen or the link closed. Its Name and ChromeVersion can be
+// "".
 type Reply struct {
 	Envelope proto.Envelope
 	Browser  *Browser
@@ -118,6 +119,9 @@ func (d *Daemon) route(ctx context.Context, e proto.Envelope, find func(context.
 	env, end := d.roundTrip(ctx, l, e.ID, m)
 	switch end {
 	case answered:
+		if env.CDP == nil { // null on an end line means that no list is known.
+			env.CDP = []string{}
+		}
 		return Reply{Envelope: env, Browser: d.browserOf(l)}
 	case closed:
 		if d.ctx.Err() != nil { // Exit closed the link. The browser is not gone.

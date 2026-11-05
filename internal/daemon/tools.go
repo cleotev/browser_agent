@@ -215,7 +215,6 @@ func (d *Daemon) runTool(ctx context.Context, def *toolDef, req *mcp.CallToolReq
 		return failed(*refusal)
 	}
 	if args.URL != nil {
-		callFrom(ctx).URL = *args.URL
 		if refusal := checkURL(*args.URL, args.History); refusal != nil {
 			return failed(*refusal)
 		}

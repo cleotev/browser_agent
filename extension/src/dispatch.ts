@@ -137,7 +137,7 @@ function noHandlerError(kind: "tool" | "control", name: string, fix: string): Pr
   };
 }
 
-function timeoutError(kind: "tool" | "control", name: string): ProtocolError {
+export function timeoutError(kind: "tool" | "control", name: string): ProtocolError {
   return {
     code: "timeout",
     message: `${kind} ${name} did not finish in ${CALL_LIMIT_MS / 1_000} seconds`,

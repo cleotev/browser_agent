@@ -851,7 +851,7 @@ func TestLaunchTwoRecordsNoProfileAmbiguous(t *testing.T) {
 		wantRefusal(t, block, proto.CodeExtensionMissing, proto.SourceBuiltin)
 		wantArgs(t, h.waitRuns(t, 1)[0], "Default")
 		cs.Close()
-		h.wantOneWarning(t)
+		h.wantOneWarning(t, "pairing file:")
 	})
 }
 

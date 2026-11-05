@@ -3,7 +3,7 @@
 // good as far as a running call knows, so a call that saw one never attaches again
 // by itself: Cancel is a revocation by the user, and an own detach gave the tab up.
 
-import { ToolError, unknownTabError } from "./dispatch.js";
+import { ToolError, timeoutError, unknownTabError } from "./dispatch.js";
 import type { CallEvent, ToolCall } from "./dispatch.js";
 import { detachAccepted, detachedError, mapFailure } from "./cdp_errors.js";
 import { sendEvent } from "./native.js";
@@ -36,6 +36,10 @@ let detaches = 0;
 const cutAt = new Map<number, number>();
 const arrivals = new WeakMap<ToolCall, number>();
 
+// The answered calls. The end event comes before the response in one turn, and
+// a response is final, so a later command could reach no list.
+const ended = new WeakSet<ToolCall>();
+
 function cut(tabId: number): void {
   cutAt.set(tabId, ++detaches);
 }
@@ -48,6 +52,7 @@ function isCut(tabId: number, since: number): boolean {
 
 export function stampCall(event: CallEvent): void {
   if (event.phase === "start") arrivals.set(event.call, detaches);
+  else ended.add(event.call);
 }
 
 async function tabAlive(tabId: number): Promise<boolean> {
@@ -118,7 +123,11 @@ async function command<R>(tabId: number, method: string, params?: object): Promi
 
 function sessionFor(call: ToolCall): CdpSession {
   const since = arrivals.get(call) ?? detaches;
+  const refuseEnded = (): void => {
+    if (ended.has(call)) throw new ToolError(timeoutError("tool", call.tool));
+  };
   const ready = async (tabId: number): Promise<void> => {
+    refuseEnded(); // First, so that an answered call opens no debugger session.
     if (isCut(tabId, since)) throw new ToolError(await lostError(tabId));
     await attach(call.client, tabId);
   };
@@ -126,6 +135,8 @@ function sessionFor(call: ToolCall): CdpSession {
     async send<R>(tabId: number, method: string, params?: object): Promise<R> {
       for (let retried = false; ; retried = true) {
         await ready(tabId);
+        // Each pass, in the turn of the push, so a command is listed or not sent.
+        refuseEnded();
         const used = links.get(tabId);
         // In the turn the command goes out, so a throw or the limit keeps it. A
         // retry adds nothing, because the list holds each command once.

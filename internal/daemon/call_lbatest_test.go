@@ -318,6 +318,63 @@ func TestExitEndsOpenCall(t *testing.T) {
 	}
 }
 
+// TestRouteAnsweredNilCDPIsEmpty shows that an answer with no list becomes an empty
+// list, because null on an end line means that no list is known.
+func TestRouteAnsweredNilCDPIsEmpty(t *testing.T) {
+	h := startDaemon(t, daemonOpts{})
+	f := h.connect(t, "b1")
+	ch := callAsync(t.Context(), h.Daemon, "navigate", nil)
+	f.answer(t, "navigate")
+	if got := reply(t, ch).Envelope.CDP; got == nil || len(got) != 0 {
+		t.Errorf("cdp = %#v, want an empty list", got)
+	}
+
+	ch = callAsync(t.Context(), h.Daemon, "navigate", nil)
+	f.refuse(t, "navigate", navigateFailed())
+	if got := reply(t, ch).Envelope.CDP; got == nil || len(got) != 0 {
+		t.Errorf("error: cdp = %#v, want an empty list", got)
+	}
+}
+
+// TestRouteDaemonEndsKeepNilCDP covers each end where the daemon cannot know what
+// the extension sent.
+func TestRouteDaemonEndsKeepNilCDP(t *testing.T) {
+	wantNil := func(t *testing.T, r Reply, code proto.ErrorCode) {
+		t.Helper()
+		wantCode(t, r, code)
+		if r.Envelope.CDP != nil {
+			t.Errorf("cdp = %#v, want nil", r.Envelope.CDP)
+		}
+	}
+	t.Run("refused", func(t *testing.T) {
+		h := startDaemon(t, daemonOpts{})
+		wantNil(t, h.Call(t.Context(), "navigate", nil), proto.CodeNoBrowser)
+	})
+	t.Run("timed out", func(t *testing.T) {
+		h := startDaemon(t, daemonOpts{tune: func(tm *timings) { tm.request = 30 * time.Millisecond }})
+		h.connect(t, "b1")
+		wantNil(t, h.Call(t.Context(), "navigate", nil), proto.CodeTimeout)
+	})
+	t.Run("cancelled", func(t *testing.T) {
+		h := startDaemon(t, daemonOpts{tune: func(tm *timings) { tm.request = time.Hour }})
+		f := h.connect(t, "b1")
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		ch := callAsync(ctx, h.Daemon, "navigate", nil)
+		f.next(t, "the request")
+		cancel()
+		wantNil(t, reply(t, ch), proto.CodeTimeout)
+	})
+	t.Run("closed", func(t *testing.T) {
+		h := startDaemon(t, daemonOpts{tune: func(tm *timings) { tm.request = time.Hour }})
+		f := h.connect(t, "b1")
+		ch := callAsync(t.Context(), h.Daemon, "navigate", nil)
+		f.next(t, "the request")
+		f.close()
+		wantNil(t, reply(t, ch), proto.CodeNoBrowser)
+	})
+}
+
 // TestLateResponseDropped is AC 18: an answer after the wait ends does not panic,
 // and the link still works.
 func TestLateResponseDropped(t *testing.T) {

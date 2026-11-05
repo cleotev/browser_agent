@@ -9,11 +9,12 @@ import (
 	"io"
 	"os"
 	"sync"
-	"unicode/utf8"
 	"unsafe"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"golang.org/x/sys/unix"
+
+	"github.com/cleotev/browser_agent/internal/audit"
 )
 
 // unknownName is the client name with no flag and no name from the client.
@@ -96,20 +97,9 @@ func (id *Identity) Observe(info *mcp.Implementation) (changed bool) {
 	return true
 }
 
-// capName cuts s to at most maxNameBytes, at a rune start when one is near. The
-// walk back is at most 3 bytes, so a name over the limit keeps at least 253 bytes
-// and the result is never empty. Bytes that are not UTF-8 get a plain cut.
-func capName(s string) string {
-	if len(s) <= maxNameBytes {
-		return s
-	}
-	for i := maxNameBytes; i > maxNameBytes-utf8.UTFMax; i-- {
-		if utf8.RuneStart(s[i]) {
-			return s[:i]
-		}
-	}
-	return s[:maxNameBytes]
-}
+// capName cuts s to at most maxNameBytes. A name over the limit keeps at least 253
+// bytes, so the result is never empty.
+func capName(s string) string { return audit.CutText(s, maxNameBytes) }
 
 // readPath calls primary, and on error calls fallback. A fallback result gets a
 // warning, because it is the exec string and not the kernel path. If both fail,
