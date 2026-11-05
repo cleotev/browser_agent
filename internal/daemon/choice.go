@@ -53,21 +53,26 @@ func (d *Daemon) pick(ctx context.Context) (*link, *proto.Error) {
 	if ctx.Err() != nil || d.ctx.Err() != nil {
 		return nil, new(callCancelled())
 	}
-	return decide(d.view(), d.byDirectory, d.byBrowserID, refusals{launch: d.cfg.Settings.Launch})
+	return decide(d.view(), d.byDirectory, d.byBrowserID, d.refusals())
 }
 
 // settle waits while a link is pending or the start window is open, for at most
 // d.t.pendingWait from this call. The limit is fixed here, so a pending link that
 // closes cannot extend it. The start window holds a call even with a browser
 // connected, because a second browser can still appear and no pick may be silent.
+// A mismatch on any link ends the wait, because decide then refuses the call.
 func (d *Daemon) settle(ctx context.Context) {
 	end := time.Now().Add(d.t.pendingWait)
 	for {
 		d.mu.Lock()
 		ch := d.changed
 		pending := slices.ContainsFunc(d.links, (*link).pendingLocked)
+		mismatch := slices.ContainsFunc(d.links, func(l *link) bool { return l.mismatch != nil })
 		d.mu.Unlock()
 
+		if mismatch {
+			return
+		}
 		wait := time.Until(end)
 		startLeft := d.t.startWait - time.Since(d.started)
 		if wait <= 0 || (!pending && startLeft <= 0) {
@@ -156,8 +161,11 @@ func (d *Daemon) pairingResult(r pairing.Record, ok bool, err error) (pairing.Re
 
 // noBrowserLocked returns the no_browser refusal for the current choice.
 func (d *Daemon) noBrowserLocked() proto.Error {
-	return refusals{launch: d.cfg.Settings.Launch}.noBrowser(d.choice)
+	return d.refusals().noBrowser(d.choice)
 }
+
+// refusals returns the refusal text for this daemon.
+func (d *Daemon) refusals() refusals { return refusals{launch: d.cfg.Settings.Launch} }
 
 // refusals holds the text of the refusals that depend on the launch setting. With
 // launch false, no text names browser_launch.
@@ -210,10 +218,13 @@ func asleep() proto.Error {
 		"Ask the user to check Chrome, then call the tool again.", proto.SourceBuiltin)
 }
 
-// tooLarge returns the refusal of a request over the size limit.
-func tooLarge() proto.Error {
-	return proto.MustError(proto.CodeBadArgs, "the request is over the 256 KB limit",
-		"Send shorter arguments.", proto.SourceBuiltin)
+// tooLarge returns the refusal of a message of type kind over its size limit.
+func tooLarge(kind string) proto.Error {
+	message := "the request is over the 256 KB limit"
+	if kind == proto.TypeControl {
+		message = "the control message is over the 1 MiB limit"
+	}
+	return proto.MustError(proto.CodeBadArgs, message, "Send shorter arguments.", proto.SourceBuiltin)
 }
 
 // badArgs returns the refusal of arguments that do not encode.

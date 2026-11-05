@@ -5,10 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"net"
 	"strings"
 
 	"github.com/cleotev/browser_agent/internal/proto"
+	"github.com/cleotev/browser_agent/internal/transport"
 )
 
 // readLoop handles messages until the link ends. A line that does not decode is
@@ -19,7 +19,7 @@ func (d *Daemon) readLoop(l *link) {
 	for {
 		raw, err := l.conn.Read()
 		if err != nil {
-			if !errors.Is(err, io.EOF) && !errors.Is(err, net.ErrClosed) {
+			if !errors.Is(err, io.EOF) && !errors.Is(err, transport.ErrClosed) {
 				d.logf("link %d: read: %v", l.seq, err)
 			}
 			return

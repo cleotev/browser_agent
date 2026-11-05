@@ -98,6 +98,19 @@ func TestLateMismatchedExtension(t *testing.T) {
 	}
 }
 
+// A mismatch on one link ends the wait, also with another link still pending. The
+// wait would otherwise never end.
+func TestMismatchEndsWaitForOtherLink(t *testing.T) {
+	h := startDaemon(t, daemonOpts{tune: func(tm *timings) { tm.pendingWait = time.Hour }})
+	h.dial(t)
+	f := h.dial(t)
+	f.hello(t, otherVersion)
+	h.waitMismatch(t, f)
+	waitUntil(t, "two links", func() bool { return len(h.openLinks()) == 2 })
+	r := reply(t, callAsync(t.Context(), h.Daemon, "navigate", nil))
+	wantCode(t, r, proto.CodeProtocolMismatch)
+}
+
 func TestMismatchBeforeChoice(t *testing.T) {
 	h := startDaemon(t, daemonOpts{settings: config.Settings{Profile: "Profile 1"}})
 	h.pair(t, "b1", "Work", "Profile 1")

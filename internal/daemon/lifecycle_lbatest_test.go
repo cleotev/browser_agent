@@ -283,10 +283,23 @@ func TestLogfDoesNotBlock(t *testing.T) {
 		t.Fatal("logf blocked on a stuck stderr")
 	}
 	close(w.release)
-	cancel()
+	d.stopLogs()
 	select {
 	case <-d.logsDone:
 	case <-time.After(deadline):
 		t.Fatal("the log writer did not end")
+	}
+}
+
+// cleanup ends d.ctx before the exit work logs, as waitLoops does.
+func TestLogAfterCancelIsWritten(t *testing.T) {
+	var stderr syncBuffer
+	d := newDaemon(t.Context(), Config{Stderr: &stderr}, testTimings())
+	go d.writeLogs()
+	d.cancel()
+	d.logf("late line")
+	d.stopLogs()
+	if got := stderr.String(); !strings.Contains(got, "late line") {
+		t.Errorf("stderr = %q, want the line logged after d.ctx ended", got)
 	}
 }

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"os"
 	"os/signal"
 	"slices"
@@ -71,6 +70,7 @@ type Daemon struct {
 	events  eventQueue
 
 	logs     chan string
+	logsStop chan struct{} // Closed by stopLogs, after all exit work.
 	logsDone chan struct{}
 
 	pairingWarn sync.Once // One warning for each run, for a pairing file that fails.
@@ -151,6 +151,7 @@ func newDaemon(ctx context.Context, cfg Config, t timings) *Daemon {
 		ctx:      dctx,
 		cancel:   cancel,
 		logs:     make(chan string, logBacklog),
+		logsStop: make(chan struct{}),
 		logsDone: make(chan struct{}),
 		binds:    make(map[string]*BindWait),
 		choice:   cfg.Settings.Profile,
@@ -177,7 +178,7 @@ func (d *Daemon) acceptLoop() {
 		switch {
 		case err == nil:
 			d.addLink(conn)
-		case d.ctx.Err() != nil, errors.Is(err, net.ErrClosed):
+		case d.ctx.Err() != nil, errors.Is(err, transport.ErrClosed):
 			return
 		default:
 			d.logf("accept: %v", err)
@@ -247,15 +248,16 @@ func (d *Daemon) logf(format string, args ...any) {
 	}
 }
 
-// writeLogs writes log lines until d.ctx ends, then writes what is left. A full
-// stderr pipe stops only this goroutine.
+// writeLogs writes log lines until stopLogs, then writes what is left. d.ctx ends
+// first, in cleanup, and the exit work after it still logs. A full stderr pipe
+// stops only this goroutine.
 func (d *Daemon) writeLogs() {
 	defer close(d.logsDone)
 	for {
 		select {
 		case line := <-d.logs:
 			io.WriteString(d.cfg.Stderr, line)
-		case <-d.ctx.Done():
+		case <-d.logsStop:
 			for {
 				select {
 				case line := <-d.logs:
@@ -268,9 +270,11 @@ func (d *Daemon) writeLogs() {
 	}
 }
 
-// stopLogs ends d.ctx and gives the log writer at most serveWait to finish.
+// stopLogs ends d.ctx and the log writer, and gives the writer at most serveWait
+// to finish. Call it once.
 func (d *Daemon) stopLogs() {
 	d.cancel()
+	close(d.logsStop)
 	select {
 	case <-d.logsDone:
 	case <-time.After(d.t.serveWait):

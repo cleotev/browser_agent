@@ -220,7 +220,11 @@ func TestControlToMismatchedLink(t *testing.T) {
 func TestControlToOverLimitRefused(t *testing.T) {
 	h := startDaemon(t, daemonOpts{})
 	f := h.connect(t, "b1")
-	wantCode(t, h.ControlTo(t.Context(), "b1", proto.ControlSetTabMode, padArgs(proto.MaxNativeWrite)), proto.CodeBadArgs)
+	r := h.ControlTo(t.Context(), "b1", proto.ControlSetTabMode, padArgs(proto.MaxNativeWrite))
+	wantCode(t, r, proto.CodeBadArgs)
+	if !strings.Contains(r.Envelope.Error.Message, "1 MiB") {
+		t.Errorf("message %q does not name the control limit", r.Envelope.Error.Message)
+	}
 	h.wantNoLines(t, f)
 }
 
@@ -230,6 +234,9 @@ func TestOversizeRequestRefusedBeforeWrite(t *testing.T) {
 	f := h.connect(t, "b1")
 	r := h.Call(t.Context(), "navigate", padArgs(proto.MaxRequest))
 	wantCode(t, r, proto.CodeBadArgs)
+	if !strings.Contains(r.Envelope.Error.Message, "256 KB") {
+		t.Errorf("message %q does not name the request limit", r.Envelope.Error.Message)
+	}
 	if r.Browser != nil {
 		t.Errorf("refusal has a browser: %+v", r.Browser)
 	}

@@ -89,7 +89,7 @@ func (d *Daemon) ControlTo(ctx context.Context, id, name string, args any) Reply
 func (d *Daemon) route(ctx context.Context, e proto.Envelope, find func(context.Context) (*link, *proto.Error)) Reply {
 	m, err := d.seal(e)
 	if errors.Is(err, proto.ErrRequestTooLarge) || errors.Is(err, proto.ErrWriteTooLarge) {
-		return refused(e.ID, tooLarge())
+		return refused(e.ID, tooLarge(e.Type))
 	}
 	if err != nil {
 		return refused(e.ID, badArgs(err))
