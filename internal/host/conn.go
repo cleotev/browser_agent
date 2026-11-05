@@ -167,14 +167,21 @@ func nativeFrame(body []byte) []byte {
 // teardown ends a conn. It runs only on the reader goroutine, so it runs once and
 // client_gone follows the last message. The name stays reserved until client_gone
 // is in h.out, or a new round could send a new hello before it. A live daemon
-// keeps its file, and the next directory event connects it again.
+// keeps its file. A closed link makes no directory event, so the scan after the
+// poll connects it again, at most once for each goneWait.
 func (h *host) teardown(c *conn) {
 	h.reserve(c.client)
 	c.link.Close()
 	close(c.done)
 	h.out <- goneFrame(c.client)
 	h.release(c.client)
-	removeWhenGone(c.socket)
+	if removeWhenGone(c.socket) {
+		return
+	}
+	if err := h.scan(); err != nil {
+		h.end(fmt.Errorf("host: scan: %w", err))
+	}
+	logf("%s: process still visible, file stays", c.client)
 }
 
 // reserve stops routing to client and keeps a new round from starting.
@@ -206,19 +213,19 @@ func goneFrame(client string) []byte {
 // alive.
 func processGone(pid int) bool { return errors.Is(unix.Kill(pid, 0), unix.ESRCH) }
 
-// removeWhenGone removes the file when the process is gone. It polls because a
-// dead process stays visible until its parent reaps it. A later scan removes a
-// file that this poll misses.
-func removeWhenGone(s socket) {
+// removeWhenGone removes the file when the process is gone, and reports whether
+// it did. It polls because a dead process stays visible until its parent reaps
+// it. A later scan removes a file that this poll misses.
+func removeWhenGone(s socket) bool {
 	deadline := time.Now().Add(goneWait)
 	for !processGone(s.pid) {
 		if time.Now().After(deadline) {
-			logf("%s: process still visible, file stays", s.client)
-			return
+			return false
 		}
 		time.Sleep(gonePoll)
 	}
 	removeFile(s.path)
+	return true
 }
 
 // removeFile removes a socket file. A round and a poll can both remove one file,

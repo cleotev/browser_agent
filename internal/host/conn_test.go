@@ -348,13 +348,21 @@ func TestClientGoneAfterFinalMessages(t *testing.T) {
 	}
 }
 
-func TestLiveDaemonReconnectsAtNextEvent(t *testing.T) {
+// One daemon and no directory event: only the scan after the poll can bring the
+// link back.
+func TestLiveDaemonReconnectsAfterHostClose(t *testing.T) {
 	h, ds := relay(t, 1)
 	a := ds[0]
 
 	fillQueue(t, h, a) // client_gone is out, and A has read nothing since.
 	a.cont(t)
-	nudgeUntil(t, h.dir, "a new hello on the live daemon", a.sawHello)
+	end := time.Now().Add(deadline)
+	for !a.sawHello() {
+		if time.Now().After(end) {
+			t.Fatalf("no new hello on the live daemon within %v, with no directory event", deadline)
+		}
+		time.Sleep(nudgeGap)
+	}
 
 	a.send(t, `{"v":1,"type":"event","name":"back"}`)
 	f := h.frame(t) // The next frame, so there was one client_gone.
