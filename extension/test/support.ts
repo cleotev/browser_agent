@@ -180,3 +180,14 @@ export function runTsc(lines: string[]) {
     return { status: run.status, output };
   }, cache);
 }
+
+export const DETACHED_TEXT = "Detached while handling command.";
+
+export function notAttachedText(tabId: number) {
+  return `Debugger is not attached to the tab with id: ${tabId}.`;
+}
+
+// chrome.debugger rejects with a plain string or with the protocol error as JSON.
+export function chromeFailure(text: string, form: "plain" | "json") {
+  return new Error(form === "json" ? JSON.stringify({ code: -32000, message: text }) : text);
+}

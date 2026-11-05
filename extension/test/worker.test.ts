@@ -96,7 +96,12 @@ test("concurrent start and onInstalled make one browser_id", async (t) => {
 
 test("all listeners exist before any await", async (t) => {
   const { chrome } = await bootWorker(t);
-  assert.deepEqual(chrome.listenersAtFirstStorage(), { onInstalled: 1, onStartup: 1, onAlarm: 1 });
+  assert.deepEqual(chrome.listenersAtFirstStorage(), {
+    onInstalled: 1,
+    onStartup: 1,
+    onAlarm: 1,
+    onDetach: 1,
+  });
 });
 
 test("the alarm is created with period 0.5 at each start", async (t) => {
