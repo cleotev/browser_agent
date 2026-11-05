@@ -315,6 +315,10 @@ func Decode(raw []byte) (Envelope, error) {
 // framing.
 func Encode(e Envelope) ([]byte, error) { return encodeJSON(e) }
 
+// EncodeValue returns the JSON of any value with no trailing newline. It has the
+// escape rules of Encode, so <, >, and & stay as they are.
+func EncodeValue(v any) ([]byte, error) { return encodeJSON(v) }
+
 // PeekRoute reads the type and client of a message and skips all other values.
 // It returns ErrBadEnvelope if the message has no type.
 func PeekRoute(raw []byte) (Route, error) {
