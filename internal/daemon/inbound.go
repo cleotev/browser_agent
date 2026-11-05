@@ -35,7 +35,7 @@ func (d *Daemon) readLoop(l *link) {
 
 // inbound routes one message from a host. It never blocks, so a slow call cannot
 // hold the read loop. Messages it does not name are ignored, group_lost among
-// them.
+// them until M2.
 func (d *Daemon) inbound(l *link, e proto.Envelope) {
 	switch e.Type {
 	case proto.TypeResponse:
@@ -82,7 +82,7 @@ func (d *Daemon) onHostHello(l *link, e proto.Envelope) {
 	d.mu.Lock()
 	l.hostHello = true
 	d.mu.Unlock()
-	d.checkVersion(l, "host", e)
+	d.checkVersion(l, e)
 	d.spawn(func() { d.greet(l) })
 }
 
@@ -99,13 +99,13 @@ func (d *Daemon) onExtensionHello(l *link, e proto.Envelope) {
 	}
 	d.broadcastLocked()
 	d.mu.Unlock()
-	d.checkVersion(l, "extension", e)
+	d.checkVersion(l, e)
 	d.spawn(func() { d.greet(l) })
 }
 
-// checkVersion marks l if the hello e of side has another version.
-func (d *Daemon) checkVersion(l *link, side string, e proto.Envelope) {
-	if m := versionError(side, cmp.Or(e.ProtocolVersion, e.V)); m != nil {
+// checkVersion marks l if the hello e has another version.
+func (d *Daemon) checkVersion(l *link, e proto.Envelope) {
+	if m := versionError(e.From, cmp.Or(e.ProtocolVersion, e.V)); m != nil {
 		d.markMismatch(l, *m)
 	}
 }

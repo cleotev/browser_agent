@@ -15,9 +15,6 @@ import (
 	"github.com/cleotev/browser_agent/internal/daemon"
 	"github.com/cleotev/browser_agent/internal/host"
 	"github.com/cleotev/browser_agent/internal/paths"
-
-	// Not needed for the link: internal/daemon imports the SDK. #11 removes this.
-	_ "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 const usage = "usage: lba <host|mcp|register|unregister>\n"

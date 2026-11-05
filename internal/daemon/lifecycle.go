@@ -117,7 +117,6 @@ func run(ctx context.Context, cfg Config, t timings, serve func(context.Context,
 	cleanup := sync.OnceFunc(d.cleanup)
 	stop := context.AfterFunc(ctx, cleanup)
 	defer stop()
-	defer cleanup()
 
 	d.wg.Go(d.acceptLoop)
 	result := make(chan error, 1)
@@ -215,14 +214,12 @@ func (d *Daemon) cleanup() {
 
 // spawn runs f on a goroutine that exit waits for. It reports false and runs
 // nothing once exit has started, because a wg.Go must not race wg.Wait.
-func (d *Daemon) spawn(f func()) bool {
+func (d *Daemon) spawn(f func()) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.closing {
-		return false
+	if !d.closing {
+		d.wg.Go(f)
 	}
-	d.wg.Go(f)
-	return true
 }
 
 // waitLoops waits for the goroutines of wg, for at most serveWait.
@@ -258,14 +255,10 @@ func (d *Daemon) writeLogs() {
 		case line := <-d.logs:
 			io.WriteString(d.cfg.Stderr, line)
 		case <-d.logsStop:
-			for {
-				select {
-				case line := <-d.logs:
-					io.WriteString(d.cfg.Stderr, line)
-				default:
-					return
-				}
+			for range len(d.logs) {
+				io.WriteString(d.cfg.Stderr, <-d.logs)
 			}
+			return
 		}
 	}
 }

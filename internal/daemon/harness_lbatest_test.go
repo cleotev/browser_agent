@@ -441,10 +441,13 @@ func (f *fakeHost) extHello(t *testing.T, id string, version int) {
 		From: proto.FromExtension, ProtocolVersion: version, BrowserID: id, ExtensionVersion: &ver})
 }
 
-// respond sends e as the answer to id.
-func (f *fakeHost) respond(t *testing.T, id string, e proto.Envelope) {
+// ok sends an empty good answer to id.
+func (f *fakeHost) ok(t *testing.T, id string) {
 	t.Helper()
-	e.ID = id
+	e, err := proto.NewResponseOK(id, nil)
+	if err != nil {
+		t.Fatalf("response: %v", err)
+	}
 	f.send(t, e)
 }
 
@@ -458,17 +461,20 @@ func (f *fakeHost) nextStatus(t *testing.T) proto.Envelope {
 	return req
 }
 
-// sendStatus answers the status request with this id for browser id.
+// sendStatus answers the status request with this id for browser id. The result
+// is the shared fixture, so these tests read the shape the extension sends.
 func (f *fakeHost) sendStatus(t *testing.T, reqID, id string) {
 	t.Helper()
-	e, err := proto.NewResponseOK(reqID, map[string]any{
-		"browser_id":        id,
-		"name":              "Google Chrome",
-		"os":                "macOS",
-		"chrome_version":    "156.0.8078.80",
-		"extension_version": "0.1.0",
-		"group":             []any{},
-	})
+	raw, err := os.ReadFile("../../schema/fixtures/valid/results/browser_status.json")
+	if err != nil {
+		t.Fatalf("fixture: %v", err)
+	}
+	var result map[string]any
+	if err := json.Unmarshal(raw, &result); err != nil {
+		t.Fatalf("fixture: %v", err)
+	}
+	result["browser_id"] = id
+	e, err := proto.NewResponseOK(reqID, result)
 	if err != nil {
 		t.Fatalf("response: %v", err)
 	}
@@ -523,8 +529,8 @@ func (h *testDaemon) flush(t *testing.T, f *fakeHost) []proto.Envelope {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), deadline)
 	defer cancel()
-	if err := f.l.enqueue(ctx, m); err != nil {
-		t.Fatalf("enqueue: %v", err)
+	if !f.l.enqueue(ctx, m) {
+		t.Fatal("enqueue failed")
 	}
 	var got []proto.Envelope
 	for {

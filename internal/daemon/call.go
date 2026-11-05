@@ -103,6 +103,9 @@ func (d *Daemon) route(ctx context.Context, e proto.Envelope, find func(context.
 	case answered:
 		return Reply{Envelope: env, Browser: d.browserOf(l)}
 	case closed:
+		if d.ctx.Err() != nil { // Exit closed the link. The browser is not gone.
+			return refused(e.ID, callCancelled())
+		}
 		d.mu.Lock()
 		gone := d.noBrowserLocked()
 		d.mu.Unlock()
@@ -137,9 +140,7 @@ func (d *Daemon) roundTrip(ctx context.Context, l *link, id string, m sealed) (p
 	l.pending[id] = ch
 	d.mu.Unlock()
 
-	if err := l.enqueue(ctx, m); errors.Is(err, errLinkClosed) {
-		return proto.Envelope{}, closed
-	}
+	l.enqueue(ctx, m) // A failure ends in the select: closeLink answers ch.
 	select {
 	case o := <-ch:
 		return o.env, o.end

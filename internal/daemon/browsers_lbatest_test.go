@@ -47,11 +47,7 @@ func TestLateDaemonLearnsBrowser(t *testing.T) {
 		if e.Tool != "browser_status" || e.Inner != nil {
 			t.Errorf("the call sent %+v", e)
 		}
-		ok, err := proto.NewResponseOK(e.ID, nil)
-		if err != nil {
-			t.Fatalf("response: %v", err)
-		}
-		f.send(t, ok)
+		f.ok(t, e.ID)
 	}
 	r := reply(t, ch)
 	wantOK(t, r)
@@ -144,9 +140,7 @@ func TestTwoLinksOneBrowserNewestCarries(t *testing.T) {
 	ch := callAsync(t.Context(), h.Daemon, "navigate", nil)
 	answer(t, newer)
 	wantOK(t, reply(t, ch))
-	if got := h.flush(t, older); len(got) != 0 {
-		t.Errorf("%d lines on the older link", len(got))
-	}
+	h.wantNoLines(t, older)
 }
 
 func TestNewestClosesOlderCarries(t *testing.T) {

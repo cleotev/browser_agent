@@ -2,7 +2,6 @@ package daemon
 
 import (
 	"context"
-	"errors"
 	"slices"
 	"strconv"
 	"sync"
@@ -14,8 +13,6 @@ import (
 // linkQueue is the number of messages that can wait for one link. A stopped host
 // fills it, and a call then waits at its ctx, so nothing else holds.
 const linkQueue = 64
-
-var errLinkClosed = errors.New("daemon: link closed")
 
 // link is one host connection. seq, pingPrefix, queue, and done do not change
 // after addLink.
@@ -29,7 +26,6 @@ type link struct {
 	// helloMu guards lastHello and helloSent. It may take Daemon.mu, never the
 	// reverse.
 	helloMu   sync.Mutex
-	helloSent bool
 	lastHello helloFields
 
 	// Guarded by Daemon.mu.
@@ -42,9 +38,7 @@ type link struct {
 	statusDone    bool // browser_status was answered.
 	innerOpen     int  // Inner requests in progress.
 	mismatch      *proto.Error
-	pingOpen      bool // The last ping has no answer yet.
-	asleep        bool
-	missed        int
+	unanswered    int // Ticks since the last ping answer.
 	pingN         uint64
 	pending       map[string]chan outcome // By request id. nil after close.
 }
@@ -104,11 +98,9 @@ func (d *Daemon) closeLink(l *link) {
 	}
 	waiting := l.pending
 	l.pending = nil
-	bind := d.binds[l.browserID]
-	if d.idOpenLocked(l.browserID) {
-		bind = nil // Another link of this browser can still answer.
-	}
-	if bind != nil {
+	var bind *BindWait
+	if !d.idOpenLocked(l.browserID) { // Else another link can still answer.
+		bind = d.binds[l.browserID]
 		delete(d.binds, l.browserID)
 	}
 	gone := d.noBrowserLocked()
@@ -143,14 +135,14 @@ func (d *Daemon) writeLoop(l *link) {
 
 // enqueue adds m to the queue of l. It blocks while the queue is full. It returns
 // errLinkClosed if the link ends first, and the cause of ctx if ctx ends first.
-func (l *link) enqueue(ctx context.Context, m sealed) error {
+func (l *link) enqueue(ctx context.Context, m sealed) bool {
 	select {
 	case l.queue <- m:
-		return nil
+		return true
 	case <-l.done:
-		return errLinkClosed
+		return false
 	case <-ctx.Done():
-		return context.Cause(ctx)
+		return false
 	}
 }
 
@@ -164,12 +156,17 @@ func (l *link) tryEnqueue(m sealed) bool {
 	}
 }
 
-// pendingLocked reports whether a call should wait for l: the link is open, and
-// the browser or its status is still unknown. A mismatch is known, so that link
-// does not wait.
+// pendingLocked reports whether a call should wait for l: the browser or its
+// status is still unknown. An asleep link with a known browser does not wait,
+// because its status answer is unlikely to come in time and the call can refuse at
+// once.
 func (l *link) pendingLocked() bool {
-	return l.mismatch == nil && (l.browserID == "" || !l.statusDone)
+	return l.browserID == "" || (!l.statusDone && !l.asleepLocked())
 }
+
+// asleepLocked reports whether l has the asleep mark. The ping of the tick that
+// counts is still open, so the mark comes one tick after the last miss.
+func (l *link) asleepLocked() bool { return l.unanswered > missedPings }
 
 // browserLocked returns the table fields of l, with no pairing fields.
 func (l *link) browserLocked() Browser {
@@ -179,7 +176,7 @@ func (l *link) browserLocked() Browser {
 		OS:               l.os,
 		ChromeVersion:    l.chromeVersion,
 		ExtensionVersion: l.extVersion,
-		Asleep:           l.asleep,
+		Asleep:           l.asleepLocked(),
 	}
 }
 

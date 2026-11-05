@@ -190,11 +190,7 @@ func TestStartWindowHoldsConnectedBrowser(t *testing.T) {
 	if since := time.Since(h.started); since < window {
 		t.Errorf("the request left %v after start, inside the window", since)
 	}
-	e, err := proto.NewResponseOK(req.ID, nil)
-	if err != nil {
-		t.Fatalf("response: %v", err)
-	}
-	f.send(t, e)
+	f.ok(t, req.ID)
 	wantOK(t, reply(t, ch))
 }
 
@@ -298,7 +294,7 @@ func TestAsleepNoIDNoChoice(t *testing.T) {
 	h := startDaemon(t, daemonOpts{tune: func(tm *timings) { tm.pendingWait = 10 * time.Millisecond }})
 	f := h.dial(t)
 	h.mu.Lock()
-	f.l.asleep = true
+	f.l.unanswered = missedPings + 1
 	h.mu.Unlock()
 	wantCode(t, h.Call(t.Context(), "navigate", nil), proto.CodeExtensionAsleep)
 }

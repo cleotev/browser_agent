@@ -27,70 +27,54 @@ type view struct {
 	mismatch  *proto.Error // Of the oldest link that has one.
 	connected []candidate  // The newest link of each browser, oldest first.
 	asleep    bool         // An open link is asleep, with or without a browser_id.
+	pending   bool         // A link holds calls, see link.pendingLocked.
+	changed   <-chan struct{}
 }
 
 // view returns the table as it is now.
 func (d *Daemon) view() view {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	v := view{choice: d.choice}
+	v := view{choice: d.choice, changed: d.changed}
 	for _, l := range d.links {
 		if v.mismatch == nil {
 			v.mismatch = l.mismatch
 		}
-		v.asleep = v.asleep || l.asleep
+		v.asleep = v.asleep || l.asleepLocked()
+		v.pending = v.pending || l.pendingLocked()
 	}
 	for _, l := range d.connectedLocked() {
-		v.connected = append(v.connected, candidate{l: l, id: l.browserID, asleep: l.asleep})
+		v.connected = append(v.connected, candidate{l: l, id: l.browserID, asleep: l.asleepLocked()})
 	}
 	return v
 }
 
-// pick returns the link for a call, or its refusal. It first lets the table settle.
-// A ctx or d.ctx that ends during the wait gives the refusal of a cancelled call.
+// pick returns the link for a call, or its refusal. It waits while a link is
+// pending or the start window is open, for at most d.t.pendingWait from this call.
+// The limit is fixed here, so a pending link that closes cannot extend it. The
+// start window holds a call even with a browser connected, because a second
+// browser can still appear and no pick may be silent. A mismatch on any link ends
+// the wait, because decide refuses the call. A ctx or d.ctx that ends gives the
+// refusal of a cancelled call.
 func (d *Daemon) pick(ctx context.Context) (*link, *proto.Error) {
-	d.settle(ctx)
-	if ctx.Err() != nil || d.ctx.Err() != nil {
-		return nil, new(callCancelled())
-	}
-	return decide(d.view(), d.byDirectory, d.byBrowserID, d.refusals())
-}
-
-// settle waits while a link is pending or the start window is open, for at most
-// d.t.pendingWait from this call. The limit is fixed here, so a pending link that
-// closes cannot extend it. The start window holds a call even with a browser
-// connected, because a second browser can still appear and no pick may be silent.
-// A mismatch on any link ends the wait, because decide then refuses the call.
-func (d *Daemon) settle(ctx context.Context) {
 	end := time.Now().Add(d.t.pendingWait)
 	for {
-		d.mu.Lock()
-		ch := d.changed
-		pending := slices.ContainsFunc(d.links, (*link).pendingLocked)
-		mismatch := slices.ContainsFunc(d.links, func(l *link) bool { return l.mismatch != nil })
-		d.mu.Unlock()
-
-		if mismatch {
-			return
+		if ctx.Err() != nil || d.ctx.Err() != nil {
+			return nil, new(callCancelled())
 		}
+		v := d.view()
 		wait := time.Until(end)
-		startLeft := d.t.startWait - time.Since(d.started)
-		if wait <= 0 || (!pending && startLeft <= 0) {
-			return
+		if !v.pending {
+			wait = min(wait, d.t.startWait-time.Since(d.started))
 		}
-		if startLeft > 0 {
-			wait = min(wait, startLeft)
+		if v.mismatch != nil || wait <= 0 {
+			return decide(v, d.byDirectory, d.byBrowserID, d.refusals())
 		}
-		timer := time.NewTimer(wait)
 		select {
-		case <-ch:
-		case <-timer.C:
+		case <-v.changed:
+		case <-time.After(wait):
 		case <-ctx.Done():
 		case <-d.ctx.Done():
-		}
-		timer.Stop()
-		if ctx.Err() != nil || d.ctx.Err() != nil {
-			return
 		}
 	}
 }

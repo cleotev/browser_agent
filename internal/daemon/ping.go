@@ -34,14 +34,10 @@ func (d *Daemon) pingLoop(l *link) {
 // asleep, because only an answer clears the mark.
 func (d *Daemon) pingTick(l *link) {
 	d.mu.Lock()
-	if l.pingOpen {
-		l.missed++
-		if l.missed >= missedPings && !l.asleep {
-			l.asleep = true
-			d.broadcastLocked()
-		}
+	l.unanswered++
+	if l.unanswered == missedPings+1 {
+		d.broadcastLocked()
 	}
-	l.pingOpen = true
 	l.pingN++
 	id := l.pingPrefix + strconv.FormatUint(l.pingN, 10)
 	d.mu.Unlock()
@@ -66,12 +62,10 @@ func (d *Daemon) pingTick(l *link) {
 // a second answer cannot start another.
 func (d *Daemon) onPingAnswer(l *link) {
 	d.mu.Lock()
-	l.pingOpen = false
-	l.missed = 0
-	if l.asleep {
-		l.asleep = false
+	if l.asleepLocked() {
 		d.broadcastLocked()
 	}
+	l.unanswered = 0
 	ask := !l.statusDone && l.innerOpen == 0
 	if ask {
 		l.innerOpen++

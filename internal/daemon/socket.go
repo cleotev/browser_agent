@@ -1,7 +1,6 @@
 package daemon
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -28,7 +27,6 @@ var (
 // unixListener is the socket of this daemon.
 type unixListener struct {
 	ln        *net.UnixListener
-	path      string
 	logf      func(format string, args ...any)
 	closeOnce sync.Once
 	closeErr  error
@@ -63,7 +61,7 @@ func listenUnix(logf func(format string, args ...any)) (*unixListener, error) {
 	if err != nil {
 		return nil, fmt.Errorf("daemon: listen %s: %w", path, err)
 	}
-	return &unixListener{ln: ln, path: path, logf: logf}, nil
+	return &unixListener{ln: ln, logf: logf}, nil
 }
 
 // Accept returns the next link whose peer passed checkPeer. It closes a peer that
@@ -94,9 +92,6 @@ func (u *unixListener) Accept(ctx context.Context) (transport.Link, error) {
 func (u *unixListener) Close() error {
 	u.closeOnce.Do(func() {
 		u.closeErr = u.ln.Close() // This also unlinks the file.
-		if err := os.Remove(u.path); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			u.closeErr = cmp.Or(u.closeErr, err)
-		}
 	})
 	return u.closeErr
 }

@@ -3,6 +3,7 @@
 package daemon
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
@@ -35,17 +36,7 @@ func (h *testDaemon) sleep(t *testing.T, f *fakeHost) []proto.Envelope {
 func (h *testDaemon) isAsleep(f *fakeHost) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return f.l.asleep
-}
-
-// pingAnswer sends a good answer to the ping id.
-func (f *fakeHost) pingAnswer(t *testing.T, id string) {
-	t.Helper()
-	e, err := proto.NewResponseOK(id, nil)
-	if err != nil {
-		t.Fatalf("response: %v", err)
-	}
-	f.send(t, e)
+	return f.l.asleepLocked()
 }
 
 // waitCounted waits until a ping answer has cleared the count of f.
@@ -54,7 +45,7 @@ func (h *testDaemon) waitCounted(t *testing.T, f *fakeHost) {
 	waitUntil(t, "the ping answer", func() bool {
 		h.mu.Lock()
 		defer h.mu.Unlock()
-		return !f.l.pingOpen && f.l.missed == 0 && !f.l.asleep
+		return f.l.unanswered == 0
 	})
 }
 
@@ -101,11 +92,25 @@ func TestOneAnswerClearsAsleep(t *testing.T) {
 	pings := h.sleep(t, f)
 	wantCode(t, h.Call(t.Context(), "navigate", nil), proto.CodeExtensionAsleep)
 
-	f.pingAnswer(t, pings[2].ID)
+	f.ok(t, pings[2].ID)
 	h.waitCounted(t, f)
 	ch := callAsync(t.Context(), h.Daemon, "navigate", nil)
 	answer(t, f)
 	wantOK(t, reply(t, ch))
+}
+
+// TestAsleepLinkDoesNotHoldCall has a known browser that never answered the status
+// and fell asleep. The answer is unlikely to come, so a call refuses at once.
+func TestAsleepLinkDoesNotHoldCall(t *testing.T) {
+	h := startDaemon(t, daemonOpts{tune: func(tm *timings) { tm.pendingWait = time.Hour }})
+	f := h.dial(t)
+	f.extHello(t, "b1", proto.ProtocolVersion)
+	h.mu.Lock()
+	f.l.unanswered = missedPings + 1
+	h.mu.Unlock()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	wantCode(t, h.Call(ctx, "navigate", nil), proto.CodeExtensionAsleep)
 }
 
 func TestOneMissNotAsleep(t *testing.T) {
@@ -126,7 +131,7 @@ func TestLateAnswerCounts(t *testing.T) {
 	h := startDaemon(t, daemonOpts{})
 	f := h.connect(t, "b1")
 	pings := h.sleep(t, f)
-	f.pingAnswer(t, pings[0].ID)
+	f.ok(t, pings[0].ID)
 	h.waitCounted(t, f)
 
 	h.tick(t, f)
@@ -207,8 +212,8 @@ func TestAnswerReasksStatusWhenUnknown(t *testing.T) {
 	h.endInner(t, f)
 
 	ping := h.tick(t, f)
-	f.pingAnswer(t, ping.ID)
-	f.pingAnswer(t, ping.ID)
+	f.ok(t, ping.ID)
+	f.ok(t, ping.ID)
 	h.waitCounted(t, f)
 	f.answerStatus(t, "b1")
 	h.waitStatus(t, f)
@@ -225,7 +230,7 @@ func TestAnswerNoReaskWhileOpen(t *testing.T) {
 	f.hello(t, proto.ProtocolVersion)
 	f.nextHello(t, "the daemon hello")
 	f.nextStatus(t)
-	f.pingAnswer(t, h.tick(t, f).ID)
+	f.ok(t, h.tick(t, f).ID)
 	h.waitCounted(t, f)
 	h.wantNoLines(t, f)
 }
@@ -233,7 +238,7 @@ func TestAnswerNoReaskWhileOpen(t *testing.T) {
 func TestAnswerNoReaskWhenDone(t *testing.T) {
 	h := startDaemon(t, daemonOpts{})
 	f := h.connect(t, "b1")
-	f.pingAnswer(t, h.tick(t, f).ID)
+	f.ok(t, h.tick(t, f).ID)
 	h.waitCounted(t, f)
 	h.wantNoLines(t, f)
 }

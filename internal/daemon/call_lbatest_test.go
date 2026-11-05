@@ -71,11 +71,7 @@ func wantOK(t *testing.T, r Reply) {
 func answer(t *testing.T, f *fakeHost) proto.Envelope {
 	t.Helper()
 	req := f.next(t, "a request")
-	e, err := proto.NewResponseOK(req.ID, nil)
-	if err != nil {
-		t.Fatalf("response: %v", err)
-	}
-	f.send(t, e)
+	f.ok(t, req.ID)
 	return req
 }
 
@@ -240,9 +236,7 @@ func TestOversizeRequestRefusedBeforeWrite(t *testing.T) {
 	if r.Browser != nil {
 		t.Errorf("refusal has a browser: %+v", r.Browser)
 	}
-	if got := h.flush(t, f); len(got) != 0 {
-		t.Errorf("%d lines left the daemon: %+v", len(got), got)
-	}
+	h.wantNoLines(t, f)
 }
 
 func TestRequestFitsOnlyWithoutClient(t *testing.T) {
@@ -256,9 +250,7 @@ func TestRequestFitsOnlyWithoutClient(t *testing.T) {
 		t.Fatalf("size with client is %d, want over %d", got, proto.MaxRequest)
 	}
 	wantCode(t, h.Call(t.Context(), "navigate", padArgs(pad)), proto.CodeBadArgs)
-	if got := h.flush(t, f); len(got) != 0 {
-		t.Errorf("%d lines left the daemon", len(got))
-	}
+	h.wantNoLines(t, f)
 }
 
 func TestRequestExactLimitPasses(t *testing.T) {
@@ -274,11 +266,7 @@ func TestRequestExactLimitPasses(t *testing.T) {
 	if err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	e, err := proto.NewResponseOK(req.ID, nil)
-	if err != nil {
-		t.Fatalf("response: %v", err)
-	}
-	f.send(t, e)
+	f.ok(t, req.ID)
 	wantOK(t, reply(t, ch))
 }
 
@@ -287,9 +275,7 @@ func TestArgsNotObjectBadArgs(t *testing.T) {
 	f := h.connect(t, "b1")
 	wantCode(t, h.Call(t.Context(), "navigate", []int{1}), proto.CodeBadArgs)
 	wantCode(t, h.ControlTo(t.Context(), "b1", proto.ControlSetTabMode, "text"), proto.CodeBadArgs)
-	if got := h.flush(t, f); len(got) != 0 {
-		t.Errorf("%d lines left the daemon", len(got))
-	}
+	h.wantNoLines(t, f)
 }
 
 func TestTimeoutIsBuiltin(t *testing.T) {
@@ -337,11 +323,7 @@ func TestLateResponseDropped(t *testing.T) {
 		req := f.next(t, "the request")
 		end()
 		wantCode(t, reply(t, ch), proto.CodeTimeout)
-		e, err := proto.NewResponseOK(req.ID, nil)
-		if err != nil {
-			t.Fatalf("response: %v", err)
-		}
-		f.send(t, e)
+		f.ok(t, req.ID)
 		// The line of the next call comes after the late answer on the socket.
 		ch = callAsync(t.Context(), h.Daemon, "navigate", nil)
 		answer(t, f)
@@ -495,10 +477,6 @@ func TestReadLoopNotHeldByCall(t *testing.T) {
 		t.Fatalf("the call ended early: %+v", r)
 	default:
 	}
-	e, err := proto.NewResponseOK(req.ID, nil)
-	if err != nil {
-		t.Fatalf("response: %v", err)
-	}
-	f.send(t, e)
+	f.ok(t, req.ID)
 	wantOK(t, reply(t, ch))
 }

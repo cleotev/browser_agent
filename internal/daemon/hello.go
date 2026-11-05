@@ -27,18 +27,21 @@ func (d *Daemon) sendHello(l *link) {
 	defer l.helloMu.Unlock()
 
 	d.mu.Lock()
-	ready, id := l.hostHello, l.browserID
+	ready := l.hostHello
 	d.mu.Unlock()
 	if !ready {
 		return
 	}
-	f := helloFields{name: d.cfg.Identity.Name(), path: d.cfg.Identity.Path(), known: id != ""}
-	if f.known {
-		if r, ok := d.byBrowserID(id); ok {
-			f.label, f.dir, f.paired = r.Label, r.ProfileDirectory, true
-		}
+	b := d.browserOf(l)
+	f := helloFields{
+		name:   d.cfg.Identity.Name(),
+		path:   d.cfg.Identity.Path(),
+		known:  b.ID != "",
+		label:  b.Label,
+		dir:    b.ProfileDirectory,
+		paired: b.Paired,
 	}
-	if l.helloSent && l.lastHello == f {
+	if l.lastHello == f {
 		return
 	}
 	m, err := d.seal(helloEnvelope(f))
@@ -46,8 +49,8 @@ func (d *Daemon) sendHello(l *link) {
 		d.logf("link %d: hello: %v", l.seq, err)
 		return
 	}
-	if l.enqueue(d.ctx, m) == nil {
-		l.helloSent, l.lastHello = true, f
+	if l.enqueue(d.ctx, m) {
+		l.lastHello = f
 	}
 }
 
