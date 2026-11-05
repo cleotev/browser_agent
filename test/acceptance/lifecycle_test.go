@@ -703,6 +703,7 @@ func TestLifecycle(t *testing.T) {
 		{"tabs_closed", lcTabsClosed},
 		{"client_exit", lcClientExit},
 		{"prompt", lcPrompt},
+		{"blocked_tab_after_link_loss", lcBlockedAfterLoss},
 	} {
 		t.Run(c.name, func(t *testing.T) { c.run(t, b) })
 	}
@@ -1146,4 +1147,33 @@ func lcPromptCancelled(t *testing.T, b lcBins) {
 	if got := ext.prompts(); got != 1 {
 		t.Errorf("%d prompts, want 1", got)
 	}
+}
+
+// lcBlockedAfterLoss holds spec 17.1 to its line on recovery: old tab ids return
+// unknown_tab. A Cancel that no call has used yet leaves the tab in the blocked set of
+// the daemon. Broken looks like debugger_detached on a tab of the old link, which
+// tells the client to ask the user about a tab that it no longer holds.
+func lcBlockedAfterLoss(t *testing.T, b lcBins) {
+	root := lcRoot(t)
+	ext := lcStartExt(t, b, root, nil)
+	a := filepath.Join(root, "a")
+	p := lcStartProbe(t, b, root, lcList(
+		`{"call":"tab_open","save":"tab"}`,
+		lcNavigate("tab"),
+		lcPause(a),
+		lcNavigate("tab"),
+		lcNavigate("tab"),
+	))
+	p.waitPause(3)
+	lcWantOK(t, p.waitStep(2))
+	ext.send(ext.daemon(1), lcDetach)
+	ext.barrier()
+
+	ext.close()
+	ext.open()
+	ext.daemon(2)
+	lcResume(t, a)
+	lcWantUnknownTab(t, p.waitStep(4))
+	lcWantUnknownTab(t, p.waitStep(5))
+	p.wantCleanEnd()
 }
