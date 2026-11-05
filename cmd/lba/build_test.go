@@ -19,12 +19,14 @@ const (
 	skipTsc = "skip: extension/package.json not found, no tsc step"
 	skipNpm = "skip: extension/package.json not found, no npm test"
 
-	goBuildCall = "go CGO_ENABLED=0 build -o lba ./cmd/lba"
-	goTestCall  = "go CGO_ENABLED=0 test ./..."
-	goVetCall   = "go CGO_ENABLED=0 vet ./..."
-	npmCiCall   = "npm in extension: ci"
-	npmTestCall = "npm in extension: test"
-	tscCall     = "local tsc in extension: -p ."
+	goBuildCall   = "go CGO_ENABLED=0 build -o lba ./cmd/lba"
+	goTestCall    = "go CGO_ENABLED=0 test ./..."
+	goTagTestCall = "go CGO_ENABLED=0 test -tags lbatest ./internal/..."
+	goVetCall     = "go CGO_ENABLED=0 vet ./..."
+	goTagVetCall  = "go CGO_ENABLED=0 vet -tags lbatest ./..."
+	npmCiCall     = "npm in extension: ci"
+	npmTestCall   = "npm in extension: test"
+	tscCall       = "local tsc in extension: -p ."
 )
 
 func needTool(t *testing.T, name string) {
@@ -214,7 +216,7 @@ func TestGitignoreRules(t *testing.T) {
 	}
 }
 
-// stubFail makes a stub exit with code when its first argument is arg.
+// stubFail makes a stub exit with code when its arguments start with arg.
 type stubFail struct {
 	arg  string
 	code int
@@ -284,7 +286,7 @@ func writeStub(t *testing.T, path, label string, fail stubFail, after string) {
 	t.Helper()
 	script := "#!/bin/sh\necho \"" + label + " $*\" >> \"$STUB_LOG\"\n"
 	if fail.code != 0 {
-		script += fmt.Sprintf("if [ \"$1\" = %q ]; then exit %d; fi\n", fail.arg, fail.code)
+		script += fmt.Sprintf("case \"$*\" in %q*) exit %d;; esac\n", fail.arg, fail.code)
 	}
 	writeFile(t, path, script+after, 0o755)
 }
@@ -348,11 +350,12 @@ func wantMakeFails(t *testing.T, opts bedOptions, target string, code int, calls
 
 func TestMakeSkipsWithoutExtension(t *testing.T) {
 	for _, tc := range []struct {
-		target, wantOut, wantCall string
+		target, wantOut string
+		wantCalls       []string
 	}{
-		{"build", skipTsc, goBuildCall},
-		{"test", skipNpm, goTestCall},
-		{"vet", "go vet ./...", goVetCall},
+		{"build", skipTsc, []string{goBuildCall}},
+		{"test", skipNpm, []string{goTestCall, goTagTestCall}},
+		{"vet", "go vet ./...", []string{goVetCall, goTagVetCall}},
 	} {
 		t.Run(tc.target, func(t *testing.T) {
 			b := newMakeBed(t, bedOptions{})
@@ -363,7 +366,7 @@ func TestMakeSkipsWithoutExtension(t *testing.T) {
 			if !strings.Contains(out, tc.wantOut) {
 				t.Errorf("output has no %q:\n%s", tc.wantOut, out)
 			}
-			b.wantCalls(t, tc.wantCall)
+			b.wantCalls(t, tc.wantCalls...)
 		})
 	}
 }
@@ -376,8 +379,8 @@ func TestMakeRunsExtensionSteps(t *testing.T) {
 	}{
 		{"build runs npm ci", "build", false, []string{goBuildCall, npmCiCall, tscCall}},
 		{"build keeps node_modules", "build", true, []string{goBuildCall, tscCall}},
-		{"test runs npm ci", "test", false, []string{goTestCall, npmCiCall, npmTestCall}},
-		{"test keeps node_modules", "test", true, []string{goTestCall, npmTestCall}},
+		{"test runs npm ci", "test", false, []string{goTestCall, goTagTestCall, npmCiCall, npmTestCall}},
+		{"test keeps node_modules", "test", true, []string{goTestCall, goTagTestCall, npmTestCall}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			b := newMakeBed(t, bedOptions{extension: true, nodeModules: tc.nodeModules})
@@ -396,11 +399,11 @@ func TestMakeRunsExtensionSteps(t *testing.T) {
 func TestMakeTestFailsOnNpmFailure(t *testing.T) {
 	t.Run("npm test fails", func(t *testing.T) {
 		opts := bedOptions{extension: true, nodeModules: true, npmFail: stubFail{"test", 3}}
-		wantMakeFails(t, opts, "test", 3, goTestCall, npmTestCall)
+		wantMakeFails(t, opts, "test", 3, goTestCall, goTagTestCall, npmTestCall)
 	})
 	t.Run("npm ci fails", func(t *testing.T) {
 		opts := bedOptions{extension: true, npmFail: stubFail{"ci", 3}}
-		wantMakeFails(t, opts, "test", 3, goTestCall, npmCiCall)
+		wantMakeFails(t, opts, "test", 3, goTestCall, goTagTestCall, npmCiCall)
 	})
 }
 
@@ -414,6 +417,14 @@ func TestMakeTestFailsOnGoFailure(t *testing.T) {
 	t.Run("with extension", func(t *testing.T) {
 		opts := bedOptions{extension: true, nodeModules: true, goFail: stubFail{"test", 1}}
 		wantMakeFails(t, opts, "test", 1, goTestCall)
+	})
+	t.Run("tagged run fails", func(t *testing.T) {
+		out := wantMakeFails(t, bedOptions{goFail: stubFail{"test -tags", 6}}, "test", 6, goTestCall, goTagTestCall)
+		if strings.Contains(out, skipNpm) {
+			t.Errorf("make went on after the tagged run failed:\n%s", out)
+		}
+		opts := bedOptions{extension: true, nodeModules: true, goFail: stubFail{"test -tags", 6}}
+		wantMakeFails(t, opts, "test", 6, goTestCall, goTagTestCall)
 	})
 }
 
