@@ -1,4 +1,4 @@
-// Reads of a tab that the tab tools share.
+// Reads of a tab that the tools share.
 
 import { tabFailure, tabGone } from "./cdp_errors.js";
 import { ToolError, unknownTabError } from "./dispatch.js";

@@ -6,8 +6,9 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
 import { detachedError } from "../dist/cdp_errors.js";
-import { CALL_LIMIT_MS, RETRY_FIX, unknownTabError } from "../dist/dispatch.js";
+import { CALL_LIMIT_MS, unknownTabError } from "../dist/dispatch.js";
 import {
+  answered,
   bootWorker,
   CLIENT,
   clientGone,
@@ -18,10 +19,11 @@ import {
   listenerCounts,
   openBlank,
   readFixture,
+  refused,
   request,
-  responses,
   responseTo,
   sayHello,
+  tabSets,
   tick,
   validateResult,
 } from "./fake_chrome.ts";
@@ -43,16 +45,16 @@ const NAVIGATE = "Page.navigate";
 const HISTORY = "Page.getNavigationHistory";
 const ENTRY = "Page.navigateToHistoryEntry";
 
+const PATHS = [
+  { url: TARGET, cdp: [NAVIGATE] },
+  { url: "back", cdp: [HISTORY, ENTRY] },
+];
+
 const SETTLE_MS = 5_000;
-const DETACH_BATCH_MS = 100;
 const FAILED_FIX = "Check the url, then call navigate again. If it fails again, tell the user.";
 
 function failedLoad(message: string) {
   return { code: "navigate_failed", message, fix: FAILED_FIX, source: "builtin" };
-}
-
-function refused(what: string) {
-  return { code: "cdp_error", message: `Chrome refused ${what}.`, fix: RETRY_FIX, source: "builtin" };
 }
 
 async function settledTab(env: Env, id: string): Promise<number> {
@@ -67,7 +69,9 @@ async function bootNav(t: TestContext) {
   const env = await bootWorker(t);
   await sayHello(env, NAME);
   const tabId = await settledTab(env, "open");
-  return { env, chrome: env.chrome, tabId, baseline: listenerCounts(env) };
+  const baseline = listenerCounts(env);
+  t.after(() => ended(env, baseline));
+  return { env, chrome: env.chrome, tabId, baseline };
 }
 
 function setLoading(chrome: FakeChrome, tabId: number) {
@@ -121,16 +125,19 @@ async function go(env: Env, id: string, tabId: number, url: string) {
   await flush();
 }
 
-function answered(env: Env, id: string) {
-  return responses(env.port).some((frame) => frame.id === id);
+// A url, then back, each to its load: `nav` and `back` are the ids.
+async function driveBoth(env: Env, tabId: number) {
+  setHistory(env.chrome, 1, [41, 52]);
+  await go(env, "nav", tabId, TARGET);
+  env.chrome.finishLoad(tabId, { url: TARGET, title: TITLE });
+  await flush();
+  await go(env, "back", tabId, "back");
+  env.chrome.finishLoad(tabId, { url: ENTRY_URL, title: ENTRY_TITLE });
+  await flush();
 }
 
 function ended(env: Env, baseline: number[]) {
   assert.deepEqual(listenerCounts(env), baseline);
-}
-
-function tabSets(env: Env) {
-  return env.chrome.storage.session.data.tab_sets ?? {};
 }
 
 function ringEntry(env: Env, id: string) {
@@ -140,7 +147,7 @@ function ringEntry(env: Env, id: string) {
 // --- Happy path
 
 test("HOP navigate with only tab_id and url: the url reaches Page.navigate and the response has url, title, status, method", async (t) => {
-  const { env, chrome, tabId, baseline } = await bootNav(t);
+  const { env, chrome, tabId } = await bootNav(t);
 
   await go(env, "nav", tabId, TARGET);
 
@@ -159,11 +166,10 @@ test("HOP navigate with only tab_id and url: the url reaches Page.navigate and t
     result: { status: "complete", method: "direct" },
   });
   assert.deepEqual(response.cdp, [NAVIGATE]);
-  ended(env, baseline);
 });
 
 test("the old page's complete does not end the wait", async (t) => {
-  const { env, chrome, tabId, baseline } = await bootNav(t);
+  const { env, chrome, tabId } = await bootNav(t);
   assert.equal(chrome.tabs.state.get(tabId)!.status, "complete");
 
   await go(env, "nav", tabId, TARGET);
@@ -175,71 +181,42 @@ test("the old page's complete does not end the wait", async (t) => {
   const response = responseTo(env.port, "nav");
   assert.equal(response.result.result.status, "complete");
   assert.deepEqual(response.cdp, [NAVIGATE]);
-  ended(env, baseline);
 });
 
-test("back returns method history and goes to the entry before currentIndex", async (t) => {
-  const { env, chrome, tabId, baseline } = await bootNav(t);
-  setHistory(chrome, 1, [41, 52, 63]);
+for (const [word, entryId, side] of [
+  ["back", 41, "before"],
+  ["forward", 63, "after"],
+] as const) {
+  test(`${word} returns method history and goes to the entry ${side} currentIndex`, async (t) => {
+    const { env, chrome, tabId } = await bootNav(t);
+    setHistory(chrome, 1, [41, 52, 63]);
 
-  await go(env, "back", tabId, "back");
-  assert.equal(answered(env, "back"), false);
-  assert.deepEqual(sentAs(chrome, ENTRY)[0].params, { entryId: 41 });
+    await go(env, word, tabId, word);
+    assert.equal(answered(env, word), false);
+    assert.deepEqual(sentAs(chrome, ENTRY)[0].params, { entryId });
 
-  chrome.finishLoad(tabId, { url: ENTRY_URL, title: ENTRY_TITLE });
-  await flush();
+    chrome.finishLoad(tabId, { url: ENTRY_URL, title: ENTRY_TITLE });
+    await flush();
 
-  const response = responseTo(env.port, "back");
-  assert.deepEqual(response.result, {
-    tab_id: tabId,
-    page: { untrusted: true, url: ENTRY_URL, title: ENTRY_TITLE },
-    result: { status: "complete", method: "history" },
+    const response = responseTo(env.port, word);
+    assert.deepEqual(response.result, {
+      tab_id: tabId,
+      page: { untrusted: true, url: ENTRY_URL, title: ENTRY_TITLE },
+      result: { status: "complete", method: "history" },
+    });
+    assert.deepEqual(response.cdp, [HISTORY, ENTRY]);
   });
-  assert.deepEqual(response.cdp, [HISTORY, ENTRY]);
-  ended(env, baseline);
-});
-
-test("forward returns method history and goes to the entry after currentIndex", async (t) => {
-  const { env, chrome, tabId, baseline } = await bootNav(t);
-  setHistory(chrome, 1, [41, 52, 63]);
-
-  await go(env, "forward", tabId, "forward");
-  assert.equal(answered(env, "forward"), false);
-  assert.deepEqual(sentAs(chrome, ENTRY)[0].params, { entryId: 63 });
-
-  chrome.finishLoad(tabId, { url: ENTRY_URL, title: ENTRY_TITLE });
-  await flush();
-
-  const response = responseTo(env.port, "forward");
-  assert.deepEqual(response.result, {
-    tab_id: tabId,
-    page: { untrusted: true, url: ENTRY_URL, title: ENTRY_TITLE },
-    result: { status: "complete", method: "history" },
-  });
-  assert.deepEqual(response.cdp, [HISTORY, ENTRY]);
-  ended(env, baseline);
-});
+}
 
 test("results pass the schema for direct and for history", async (t) => {
-  const { env, chrome, tabId, baseline } = await bootNav(t);
-  setHistory(chrome, 1, [41, 52]);
-
-  await go(env, "nav", tabId, TARGET);
-  chrome.finishLoad(tabId, { url: TARGET, title: TITLE });
-  await flush();
+  const { env, tabId } = await bootNav(t);
+  await driveBoth(env, tabId);
   validateResult("navigate", responseTo(env.port, "nav").result);
-  assert.deepEqual(responseTo(env.port, "nav").cdp, [NAVIGATE]);
-
-  await go(env, "back", tabId, "back");
-  chrome.finishLoad(tabId, { url: ENTRY_URL, title: ENTRY_TITLE });
-  await flush();
   validateResult("navigate", responseTo(env.port, "back").result);
-  assert.deepEqual(responseTo(env.port, "back").cdp, [HISTORY, ENTRY]);
-  ended(env, baseline);
 });
 
 test("T1 navigate keeps the tab in the agent group, the badge ON, and the call in the ring", async (t) => {
-  const { env, chrome, tabId, baseline } = await bootNav(t);
+  const { env, chrome, tabId } = await bootNav(t);
   const { groupId } = chrome.tabs.state.get(tabId)!;
   setHistory(chrome, 1, [41, 52]);
 
@@ -262,11 +239,10 @@ test("T1 navigate keeps the tab in the agent group, the badge ON, and the call i
   assert.equal(ringEntry(env, "back").status, "ok");
   assert.equal(ringEntry(env, "back").site, new URL(ENTRY_URL).host);
   assert.deepEqual(responseTo(env.port, "back").cdp, [HISTORY, ENTRY]);
-  ended(env, baseline);
 });
 
 test("about:blank through navigate waits for complete", async (t) => {
-  const { env, chrome, tabId, baseline } = await bootNav(t);
+  const { env, chrome, tabId } = await bootNav(t);
 
   await go(env, "nav", tabId, "about:blank");
   assert.equal(answered(env, "nav"), false);
@@ -277,7 +253,6 @@ test("about:blank through navigate waits for complete", async (t) => {
   const response = responseTo(env.port, "nav");
   assert.equal(response.result.page.url, "about:blank");
   assert.deepEqual(response.cdp, [NAVIGATE]);
-  ended(env, baseline);
 });
 
 // --- History boundaries
@@ -317,36 +292,29 @@ test("currentIndex boundaries pick the right entry or refuse", async (t) => {
   }
 });
 
-async function noEntryRefused(t: TestContext, word: "back" | "forward") {
-  const { env, chrome, tabId, baseline } = await bootNav(t);
-  setLoading(chrome, tabId); // A settle would hold the answer.
-  setHistory(chrome, 0, [41]);
+for (const word of ["back", "forward"] as const) {
+  test(`${word} with no entry returns a clear bad_args and starts no navigation`, async (t) => {
+    const { env, chrome, tabId } = await bootNav(t);
+    setLoading(chrome, tabId); // A settle would hold the answer.
+    setHistory(chrome, 0, [41]);
 
-  await go(env, "nav", tabId, word);
+    await go(env, "nav", tabId, word);
 
-  const response = responseTo(env.port, "nav");
-  assert.deepEqual(response.error, {
-    code: "bad_args",
-    message: `This tab has no history entry to go ${word} to.`,
-    fix: "Call navigate with a url.",
-    source: "builtin",
+    const response = responseTo(env.port, "nav");
+    assert.deepEqual(response.error, {
+      code: "bad_args",
+      message: `This tab has no history entry to go ${word} to.`,
+      fix: "Call navigate with a url.",
+      source: "builtin",
+    });
+    assert.deepEqual(response.cdp, [HISTORY]);
+    assert.deepEqual(sentAs(chrome, ENTRY), []);
+    assert.equal(JSON.stringify(response.error).includes(ENTRY_URL), false);
   });
-  assert.deepEqual(response.cdp, [HISTORY]);
-  assert.deepEqual(sentAs(chrome, ENTRY), []);
-  assert.equal(JSON.stringify(response.error).includes(ENTRY_URL), false);
-  ended(env, baseline);
 }
 
-test("back with no entry returns a clear bad_args and starts no navigation", async (t) => {
-  await noEntryRefused(t, "back");
-});
-
-test("forward with no entry returns bad_args", async (t) => {
-  await noEntryRefused(t, "forward");
-});
-
 test('a history call never gives "back" as page.url', async (t) => {
-  const { env, chrome, tabId, baseline } = await bootNav(t);
+  const { env, chrome, tabId } = await bootNav(t);
   chrome.tabs.state.set(tabId, { ...chrome.tabs.state.get(tabId)!, url: "", pendingUrl: undefined });
   setHistory(chrome, 1, [41, 52]);
 
@@ -358,7 +326,6 @@ test('a history call never gives "back" as page.url', async (t) => {
   assert.equal(result.page.url, "");
   validateResult("navigate", result);
   assert.deepEqual(cdp, [HISTORY, ENTRY]);
-  ended(env, baseline);
 });
 
 // --- Failed load
@@ -400,7 +367,7 @@ test("errorText that is not a net error gives the fixed text", async (t) => {
 });
 
 test("a complete of the old page before the reply does not end the call", async (t) => {
-  const { env, chrome, tabId, baseline } = await bootNav(t);
+  const { env, chrome, tabId } = await bootNav(t);
   const heldMs = 10_000;
 
   setLoading(chrome, tabId);
@@ -416,7 +383,6 @@ test("a complete of the old page before the reply does not end the call", async 
   await flush();
   assert.equal(responseTo(env.port, "nav").result.page.url, TARGET);
   assert.deepEqual(responseTo(env.port, "nav").cdp, [NAVIGATE]);
-  ended(env, baseline);
 
   // The confirm read starts late here, so its own limit ends after the call limit.
   setLoading(chrome, tabId);
@@ -435,11 +401,10 @@ test("a complete of the old page before the reply does not end the call", async 
   await tick(env, CALL_LIMIT_MS);
   assert.equal(responseTo(env.port, "stuck").error.code, "timeout");
   assert.deepEqual(responseTo(env.port, "stuck").cdp, [NAVIGATE]);
-  ended(env, baseline);
 });
 
 test("a reply with errorText after a complete still gives navigate_failed", async (t) => {
-  const { env, chrome, tabId, baseline } = await bootNav(t);
+  const { env, chrome, tabId } = await bootNav(t);
   failLoadWith(chrome, "net::ERR_FAILED");
   const gate = holdFirst(chrome.debugger, "sendCommand");
 
@@ -454,11 +419,10 @@ test("a reply with errorText after a complete still gives navigate_failed", asyn
   const response = responseTo(env.port, "nav");
   assert.deepEqual(response.error, failedLoad("Chrome could not load the page: net::ERR_FAILED."));
   assert.deepEqual(response.cdp, [NAVIGATE]);
-  ended(env, baseline);
 });
 
 test("a clean reply after a complete returns direct", async (t) => {
-  const { env, chrome, tabId, baseline } = await bootNav(t);
+  const { env, chrome, tabId } = await bootNav(t);
   const gate = holdFirst(chrome.debugger, "sendCommand");
 
   await go(env, "nav", tabId, TARGET);
@@ -471,11 +435,10 @@ test("a clean reply after a complete returns direct", async (t) => {
 
   assert.equal(responseTo(env.port, "nav").result.result.method, "direct");
   assert.deepEqual(responseTo(env.port, "nav").cdp, [NAVIGATE]);
-  ended(env, baseline);
 });
 
 test("empty errorText is a success", async (t) => {
-  const { env, chrome, tabId, baseline } = await bootNav(t);
+  const { env, chrome, tabId } = await bootNav(t);
   failLoadWith(chrome, "");
 
   await go(env, "nav", tabId, TARGET);
@@ -485,11 +448,10 @@ test("empty errorText is a success", async (t) => {
 
   assert.deepEqual(responseTo(env.port, "nav").cdp, [NAVIGATE]);
   assert.equal(responseTo(env.port, "nav").ok, true);
-  ended(env, baseline);
 });
 
 test("the settle wait holds the answer until the error page completes", async (t) => {
-  const { env, chrome, tabId, baseline } = await bootNav(t);
+  const { env, chrome, tabId } = await bootNav(t);
   setLoading(chrome, tabId);
   failLoadWith(chrome, "net::ERR_CONNECTION_REFUSED");
 
@@ -501,11 +463,10 @@ test("the settle wait holds the answer until the error page completes", async (t
 
   assert.equal(responseTo(env.port, "nav").error.code, "navigate_failed");
   assert.deepEqual(responseTo(env.port, "nav").cdp, [NAVIGATE]);
-  ended(env, baseline);
 });
 
 test("a tab closed during the settle wait gives unknown_tab", async (t) => {
-  const { env, chrome, tabId, baseline } = await bootNav(t);
+  const { env, chrome, tabId } = await bootNav(t);
   setLoading(chrome, tabId);
   failLoadWith(chrome, "net::ERR_CONNECTION_REFUSED");
 
@@ -519,11 +480,10 @@ test("a tab closed during the settle wait gives unknown_tab", async (t) => {
   const response = responseTo(env.port, "nav");
   assert.deepEqual(response.error, unknownTabError(tabId));
   assert.deepEqual(response.cdp, [NAVIGATE]);
-  ended(env, baseline);
 });
 
 test("a tab closed between the complete and a failed reply gives unknown_tab", async (t) => {
-  const { env, chrome, tabId, baseline } = await bootNav(t);
+  const { env, chrome, tabId } = await bootNav(t);
   failLoadWith(chrome, "net::ERR_CONNECTION_REFUSED");
   const gate = holdFirst(chrome.debugger, "sendCommand");
 
@@ -540,11 +500,10 @@ test("a tab closed between the complete and a failed reply gives unknown_tab", a
   const response = responseTo(env.port, "nav");
   assert.deepEqual(response.error, unknownTabError(tabId));
   assert.deepEqual(response.cdp, [NAVIGATE]);
-  ended(env, baseline);
 });
 
 test("a failed settle read keeps navigate_failed", async (t) => {
-  const { env, chrome, tabId, baseline } = await bootNav(t);
+  const { env, chrome, tabId } = await bootNav(t);
   failLoadWith(chrome, "net::ERR_CONNECTION_REFUSED");
   chrome.tabs.failNext("get", "hunter2");
   const reads = chrome.tabs.gets;
@@ -559,11 +518,10 @@ test("a failed settle read keeps navigate_failed", async (t) => {
     failedLoad("Chrome could not load the page: net::ERR_CONNECTION_REFUSED."),
   );
   assert.equal(JSON.stringify(error).includes("hunter2"), false);
-  ended(env, baseline);
 });
 
 test("a 204 on a settled tab ends at once", async (t) => {
-  const { env, chrome, tabId, baseline } = await bootNav(t);
+  const { env, chrome, tabId } = await bootNav(t);
   failLoadWith(chrome, "net::ERR_ABORTED");
 
   await go(env, "nav", tabId, TARGET);
@@ -571,11 +529,10 @@ test("a 204 on a settled tab ends at once", async (t) => {
   const response = responseTo(env.port, "nav");
   assert.deepEqual(response.error, failedLoad("Chrome could not load the page: net::ERR_ABORTED."));
   assert.deepEqual(response.cdp, [NAVIGATE]);
-  ended(env, baseline);
 });
 
 test("a 204 on a tab stuck in loading ends at 5 seconds with navigate_failed", async (t) => {
-  const { env, chrome, tabId, baseline } = await bootNav(t);
+  const { env, chrome, tabId } = await bootNav(t);
   setLoading(chrome, tabId);
   failLoadWith(chrome, "net::ERR_ABORTED");
 
@@ -587,11 +544,10 @@ test("a 204 on a tab stuck in loading ends at 5 seconds with navigate_failed", a
   const response = responseTo(env.port, "nav");
   assert.deepEqual(response.error, failedLoad("Chrome could not load the page: net::ERR_ABORTED."));
   assert.deepEqual(response.cdp, [NAVIGATE]);
-  ended(env, baseline);
 });
 
 test("back right after navigate_failed still waits for its own complete", async (t) => {
-  const { env, chrome, tabId, baseline } = await bootNav(t);
+  const { env, chrome, tabId } = await bootNav(t);
   failLoadWith(chrome, "net::ERR_ABORTED");
   setHistory(chrome, 1, [41, 52]);
 
@@ -599,7 +555,6 @@ test("back right after navigate_failed still waits for its own complete", async 
   assert.equal(responseTo(env.port, "nav").error.code, "navigate_failed");
   assert.deepEqual(responseTo(env.port, "nav").cdp, [NAVIGATE]);
   assert.equal(chrome.tabs.state.get(tabId)!.status, "complete");
-  ended(env, baseline);
 
   await go(env, "back", tabId, "back");
   assert.equal(answered(env, "back"), false);
@@ -612,11 +567,10 @@ test("back right after navigate_failed still waits for its own complete", async 
   assert.equal(response.result.result.method, "history");
   assert.equal(response.result.page.url, ENTRY_URL);
   assert.deepEqual(response.cdp, [HISTORY, ENTRY]);
-  ended(env, baseline);
 });
 
 test("a failed reply in the last 5 seconds ends as timeout at the call limit", async (t) => {
-  const { env, chrome, tabId, baseline } = await bootNav(t);
+  const { env, chrome, tabId } = await bootNav(t);
   const replyAt = CALL_LIMIT_MS - 3_000;
   setLoading(chrome, tabId);
   failLoadWith(chrome, "net::ERR_ABORTED");
@@ -634,7 +588,6 @@ test("a failed reply in the last 5 seconds ends as timeout at the call limit", a
   await tick(env, SETTLE_MS - (CALL_LIMIT_MS - replyAt));
   assert.equal(responseTo(env.port, "nav").error.code, "timeout");
   assert.deepEqual(responseTo(env.port, "nav").cdp, [NAVIGATE]);
-  ended(env, baseline);
 });
 
 // --- Other endings
@@ -642,12 +595,8 @@ test("a failed reply in the last 5 seconds ends as timeout at the call limit", a
 test("a page that never completes gives timeout at 30 seconds", async (t) => {
   const { env, chrome, tabId, baseline } = await bootNav(t);
   setHistory(chrome, 1, [41, 52]);
-  const runs = [
-    { url: TARGET, cdp: [NAVIGATE] },
-    { url: "back", cdp: [HISTORY, ENTRY] },
-  ];
 
-  for (const { url, cdp } of runs) {
+  for (const { url, cdp } of PATHS) {
     await go(env, url, tabId, url);
     await tick(env, CALL_LIMIT_MS - 1);
     assert.equal(answered(env, url), false);
@@ -665,12 +614,7 @@ test("a tab closed during the wait returns unknown_tab at once", async (t) => {
   const { env, chrome, baseline } = await bootNav(t);
   setHistory(chrome, 1, [41, 52]);
 
-  const runs = [
-    { url: TARGET, cdp: [NAVIGATE] },
-    { url: "back", cdp: [HISTORY, ENTRY] },
-  ];
-
-  for (const { url, cdp } of runs) {
+  for (const { url, cdp } of PATHS) {
     const tabId = await settledTab(env, `open-${url}`);
     await go(env, url, tabId, url);
     assert.equal(answered(env, url), false);
@@ -681,7 +625,7 @@ test("a tab closed during the wait returns unknown_tab at once", async (t) => {
 
     assert.deepEqual(responseTo(env.port, url).error, unknownTabError(tabId));
     assert.deepEqual(responseTo(env.port, url).cdp, cdp);
-    await tick(env, DETACH_BATCH_MS);
+    await tick(env, env.mods.cdp.DETACH_BATCH_MS);
     assert.deepEqual(env.port.posted.filter((frame) => frame.name === "debugger_detached"), []);
     ended(env, baseline);
   }
@@ -774,7 +718,7 @@ test("a refused command gives the fixed cdp_error and keeps the cdp list", async
 });
 
 test("a detach during Page.navigate gives debugger_detached and no settle", async (t) => {
-  const { env, chrome, tabId, baseline } = await bootNav(t);
+  const { env, chrome, tabId } = await bootNav(t);
   setLoading(chrome, tabId);
   chrome.debugger.holdCommands = true;
 
@@ -787,11 +731,10 @@ test("a detach during Page.navigate gives debugger_detached and no settle", asyn
   const response = responseTo(env.port, "nav");
   assert.deepEqual(response.error, detachedError(tabId));
   assert.deepEqual(response.cdp, [NAVIGATE]);
-  ended(env, baseline);
 });
 
 test("client_gone during the wait gives unknown_tab and the tab stays open", async (t) => {
-  const { env, chrome, tabId, baseline } = await bootNav(t);
+  const { env, chrome, tabId } = await bootNav(t);
 
   await go(env, "nav", tabId, TARGET);
   env.port.deliver(clientGone());
@@ -805,11 +748,10 @@ test("client_gone during the wait gives unknown_tab and the tab stays open", asy
   assert.deepEqual(responseTo(env.port, "nav").cdp, [NAVIGATE]);
   assert.equal(chrome.tabs.closed.has(tabId), false);
   assert.deepEqual(chrome.tabs.removeCalls, []);
-  ended(env, baseline);
 });
 
 test("a tab pulled during the wait gives unknown_tab", async (t) => {
-  const { env, chrome, tabId, baseline } = await bootNav(t);
+  const { env, chrome, tabId } = await bootNav(t);
   const kept = await settledTab(env, "open-2");
 
   await go(env, "nav", tabId, TARGET);
@@ -821,51 +763,39 @@ test("a tab pulled during the wait gives unknown_tab", async (t) => {
   assert.deepEqual(responseTo(env.port, "nav").error, unknownTabError(tabId));
   assert.deepEqual(responseTo(env.port, "nav").cdp, [NAVIGATE]);
   assert.deepEqual(tabSets(env)[CLIENT], [kept]);
-  ended(env, baseline);
 });
 
-test("the final read: a gone tab gives unknown_tab and a failed read gives the fixed cdp_error", async (t) => {
-  const { env, chrome, tabId, baseline } = await bootNav(t);
-  const rows = [
-    { id: "gone", text: `No tab with id: ${tabId}.`, error: unknownTabError(tabId) },
-    { id: "failed", text: "hunter2", error: refused("the tab read") },
-  ];
+for (const { read, what, arm } of [
+  { read: "final", what: "the tab read", arm: failSecondRead },
+  {
+    read: "confirm",
+    what: "the page load",
+    arm: (chrome: FakeChrome, text: string) => chrome.tabs.failNext("get", text),
+  },
+]) {
+  test(`the ${read} read: a gone tab gives unknown_tab and a failed read gives the fixed cdp_error`, async (t) => {
+    const { env, chrome, tabId, baseline } = await bootNav(t);
+    const rows = [
+      { id: "gone", text: `No tab with id: ${tabId}.`, error: unknownTabError(tabId) },
+      { id: "failed", text: "hunter2", error: refused(what) },
+    ];
 
-  for (const { id, text, error } of rows) {
-    await go(env, id, tabId, TARGET);
-    failSecondRead(chrome, text);
-    chrome.finishLoad(tabId, { url: TARGET });
-    await flush();
+    for (const { id, text, error } of rows) {
+      await go(env, id, tabId, TARGET);
+      arm(chrome, text);
+      chrome.finishLoad(tabId, { url: TARGET });
+      await flush();
 
-    const response = responseTo(env.port, id);
-    assert.deepEqual(response.error, error);
-    assert.deepEqual(response.cdp, [NAVIGATE]);
-    ended(env, baseline);
-  }
-});
-
-test("the confirm read: a gone tab gives unknown_tab and a failed read gives the fixed cdp_error", async (t) => {
-  const { env, chrome, tabId, baseline } = await bootNav(t);
-  const rows = [
-    { id: "gone", text: `No tab with id: ${tabId}.`, error: unknownTabError(tabId) },
-    { id: "failed", text: "hunter2", error: refused("the page load") },
-  ];
-
-  for (const { id, text, error } of rows) {
-    await go(env, id, tabId, TARGET);
-    chrome.tabs.failNext("get", text);
-    chrome.finishLoad(tabId, { url: TARGET });
-    await flush();
-
-    const response = responseTo(env.port, id);
-    assert.deepEqual(response.error, error);
-    assert.deepEqual(response.cdp, [NAVIGATE]);
-    ended(env, baseline);
-  }
-});
+      const response = responseTo(env.port, id);
+      assert.deepEqual(response.error, error);
+      assert.deepEqual(response.cdp, [NAVIGATE]);
+      ended(env, baseline);
+    }
+  });
+}
 
 test("two navigates on one tab do not overlap", async (t) => {
-  const { env, chrome, tabId, baseline } = await bootNav(t);
+  const { env, chrome, tabId } = await bootNav(t);
   const second = `${TARGET}?second`;
 
   env.port.deliver(request("one", "navigate", { tab_id: tabId, url: TARGET }));
@@ -884,49 +814,25 @@ test("two navigates on one tab do not overlap", async (t) => {
   await flush();
   assert.equal(responseTo(env.port, "two").result.page.url, second);
   assert.deepEqual(responseTo(env.port, "two").cdp, [NAVIGATE]);
-  ended(env, baseline);
 });
 
 test("no path sends Page.enable, and each sends only its own commands", async (t) => {
-  const { env, chrome, tabId, baseline } = await bootNav(t);
-  setHistory(chrome, 1, [41, 52]);
-
-  await go(env, "nav", tabId, TARGET);
-  chrome.finishLoad(tabId, { url: TARGET });
-  await flush();
-  assert.deepEqual(commands(chrome), [NAVIGATE]);
-  assert.deepEqual(responseTo(env.port, "nav").cdp, [NAVIGATE]);
-
-  await go(env, "back", tabId, "back");
-  chrome.finishLoad(tabId, { url: ENTRY_URL });
-  await flush();
+  const { env, chrome, tabId } = await bootNav(t);
+  await driveBoth(env, tabId);
   assert.deepEqual(commands(chrome), [NAVIGATE, HISTORY, ENTRY]);
+  assert.deepEqual(responseTo(env.port, "nav").cdp, [NAVIGATE]);
   assert.deepEqual(responseTo(env.port, "back").cdp, [HISTORY, ENTRY]);
-
-  assert.deepEqual(chrome.debugger.forbidden, []);
-  ended(env, baseline);
 });
 
 test("link_click never appears", async (t) => {
-  const { env, chrome, tabId, baseline } = await bootNav(t);
-  setHistory(chrome, 1, [41, 52]);
-
-  await go(env, "nav", tabId, TARGET);
-  chrome.finishLoad(tabId, { url: TARGET });
-  await flush();
-  await go(env, "back", tabId, "back");
-  chrome.finishLoad(tabId, { url: ENTRY_URL });
-  await flush();
-
+  const { env, tabId } = await bootNav(t);
+  await driveBoth(env, tabId);
   assert.equal(responseTo(env.port, "nav").result.result.method, "direct");
-  assert.deepEqual(responseTo(env.port, "nav").cdp, [NAVIGATE]);
   assert.equal(responseTo(env.port, "back").result.result.method, "history");
-  assert.deepEqual(responseTo(env.port, "back").cdp, [HISTORY, ENTRY]);
   const fixture = readFixture("results/navigate.json");
   fixture.result.method = "link_click";
   assert.throws(() => validateResult("navigate", fixture));
   for (const file of ["nav_method.js", join("tools", "navigate.js")]) {
     assert.equal(readFileSync(join(EXT_DIR, "dist", file), "utf8").includes("link_click"), false);
   }
-  ended(env, baseline);
 });

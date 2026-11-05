@@ -4,8 +4,9 @@
 import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
 import { tabStripError } from "../dist/cdp_errors.js";
-import { CALL_LIMIT_MS, RETRY_FIX, unknownTabError } from "../dist/dispatch.js";
+import { CALL_LIMIT_MS, unknownTabError } from "../dist/dispatch.js";
 import {
+  answered,
   bootWorker,
   CLIENT,
   clientGone,
@@ -17,10 +18,11 @@ import {
   listenerCounts,
   NO_GROUP,
   openBlank,
+  refused,
   request,
-  responses,
   responseTo,
   sayHello,
+  tabSets,
   tick,
   validateResult,
 } from "./fake_chrome.ts";
@@ -35,10 +37,6 @@ const FINAL_URL = "http://127.0.0.1:8765/landed.html";
 const TITLE = "LBA slow";
 const NEVER_TAB = 5555;
 const STRIP_RETRY_MS = 500;
-
-function refused(what: string) {
-  return { code: "cdp_error", message: `Chrome refused ${what}.`, fix: RETRY_FIX, source: "builtin" };
-}
 
 // bootTabs starts a worker with the real tools and a recording `navigate`, the tool
 // that the owner check guards here.
@@ -66,10 +64,6 @@ async function call(env: Env, id: string, tool: string, args: object = {}, clien
   return responseTo(env.port, id);
 }
 
-function answered(env: Env, id: string) {
-  return responses(env.port).some((frame) => frame.id === id);
-}
-
 function newestTab({ chrome }: Env) {
   return [...chrome.tabs.state.keys()].at(-1) as number;
 }
@@ -80,10 +74,6 @@ async function startSlow(env: Env, id: string) {
   await flush();
   assert.equal(answered(env, id), false);
   return newestTab(env);
-}
-
-function tabSets(env: Env) {
-  return env.chrome.storage.session.data.tab_sets ?? {};
 }
 
 function setWindows(env: Env, windows: { id: number; type?: string; focused?: boolean }[]) {

@@ -11,7 +11,7 @@ import { join } from "node:path";
 import type { TestContext } from "node:test";
 import { pathToFileURL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
-import { unknownTabError } from "../dist/dispatch.js";
+import { RETRY_FIX, unknownTabError } from "../dist/dispatch.js";
 import { FakeDocument } from "./fake_dom.ts";
 import {
   chromeFailure,
@@ -1062,6 +1062,19 @@ export function responseTo(port: FakePort, id: string) {
   const found = responses(port).filter((frame) => frame.id === id);
   assert.equal(found.length, 1, `want one response to ${id}, got ${found.length}`);
   return found[0];
+}
+
+export function answered(env: Env, id: string) {
+  return responses(env.port).some((frame) => frame.id === id);
+}
+
+export function tabSets(env: Env) {
+  return env.chrome.storage.session.data.tab_sets ?? {};
+}
+
+// The fixed text of a chrome.tabs or chrome.debugger failure with no mapped row.
+export function refused(what: string) {
+  return { code: "cdp_error", message: `Chrome refused ${what}.`, fix: RETRY_FIX, source: "builtin" };
 }
 
 export function hellos(port: FakePort) {
