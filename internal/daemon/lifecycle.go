@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/cleotev/browser_agent/internal/audit"
 	"github.com/cleotev/browser_agent/internal/config"
 	"github.com/cleotev/browser_agent/internal/pairing"
 	"github.com/cleotev/browser_agent/internal/paths"
@@ -74,6 +75,7 @@ type Daemon struct {
 	wg      sync.WaitGroup // The goroutines that exit waits for. Join with spawn.
 	lis     transport.Listener
 	store   *pairing.Store
+	audit   *audit.Log // Set before serve starts. Nil writes nothing.
 	events  eventQueue
 	tools   map[string]*toolDef // Fixed after newDaemon.
 	loop    loopCounts
@@ -83,6 +85,7 @@ type Daemon struct {
 	logsDone chan struct{}
 
 	pairingWarn sync.Once // One warning for each run, for a pairing file that fails.
+	auditWarn   sync.Once // One warning for each run, for an audit log that fails.
 
 	launchGate chan struct{} // Capacity 1: one launch at a time, see prepareLaunch.
 
@@ -126,6 +129,7 @@ func run(ctx context.Context, cfg Config, t timings, serve func(context.Context,
 		return err
 	}
 	d.lis, d.store = lis, store
+	d.audit = d.openAudit()
 
 	cleanup := sync.OnceFunc(d.cleanup)
 	stop := context.AfterFunc(ctx, cleanup)
@@ -185,6 +189,23 @@ func (d *Daemon) ensureConfigDir() {
 	if err != nil {
 		d.logf("config folder: %v", err)
 	}
+}
+
+// openAudit opens the audit log. The file stays open until the process ends,
+// because a late handler can still write its end line. A failure is only a warning
+// and returns nil, because the log must not block the link to the browser.
+func (d *Daemon) openAudit() *audit.Log {
+	path, err := paths.AuditPath()
+	if err != nil {
+		d.warnAudit(err)
+		return nil
+	}
+	log, err := audit.Open(path)
+	if err != nil {
+		d.warnAudit(err)
+		return nil
+	}
+	return log
 }
 
 // acceptLoop adds a link for each host until the listener ends.

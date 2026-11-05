@@ -10,6 +10,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/cleotev/browser_agent/internal/audit"
 	"github.com/cleotev/browser_agent/internal/proto"
 )
 
@@ -28,14 +29,15 @@ type callKey = [sha256.Size]byte
 // recordKey is the context key of a callRecord.
 type recordKey struct{}
 
-// callRecord holds the facts of one tools/call for the audit log of #13. The
-// middleware makes it, and respond fills the end of it.
+// callRecord holds the facts of one tools/call for the audit log. The middleware
+// makes it and writes the start line, respond fills the end of it, and the
+// middleware writes the end line from it.
 type callRecord struct {
 	ID, Tool, Client, ClientPath, Method, URL string
 
 	Args    json.RawMessage
 	Start   time.Time
-	CDP     []string // nil means null: the call ended in the daemon.
+	CDP     []string // nil means null: no list is known. See route.
 	Code    proto.ErrorCode
 	NoCount bool // A handler sets it for a call that the loop breaker must skip.
 }
@@ -55,28 +57,97 @@ func callFrom(ctx context.Context) *callRecord {
 	return &callRecord{}
 }
 
-// recordCall reads the client name on every request and puts a callRecord on the
-// ctx of each tools/call. #13 adds its audit lines around next. It reads the name
-// again after initialize, because the SDK sets the session params inside next.
+// recordCall reads the client name on every request. For each tools/call it puts a
+// callRecord on the ctx and writes the audit lines around next, so a call that a
+// later middleware refuses has both lines. A call that the SDK refuses before the
+// middleware has none. It reads the name again after initialize, because the SDK
+// sets the session params inside next.
 func (d *Daemon) recordCall(next mcp.MethodHandler) mcp.MethodHandler {
 	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
 		d.observeClient(req)
+		var rec *callRecord
 		if call, ok := callOf(method, req); ok {
-			ctx = context.WithValue(ctx, recordKey{}, &callRecord{
-				ID:         newID(),
-				Tool:       call.Params.Name,
-				Client:     d.cfg.Identity.Name(),
-				ClientPath: d.cfg.Identity.Path(),
-				Args:       canonicalArgs(call.Params.Arguments),
-				Start:      time.Now(),
-			})
+			rec = d.newRecord(call)
+			ctx = context.WithValue(ctx, recordKey{}, rec)
+			d.writeAudit(audit.Start{Head: rec.head(audit.EventStart), Args: rec.Args})
 		}
 		res, err := next(ctx, method, req)
+		if rec != nil {
+			d.writeAudit(rec.end(err))
+		}
 		if method == methodInitialize {
 			d.observeClient(req)
 		}
 		return res, err
 	}
+}
+
+// newRecord returns the record of call. It takes the URL from the arguments, so a
+// call that ends before its handler has one on both lines.
+func (d *Daemon) newRecord(call *mcp.CallToolRequest) *callRecord {
+	args := canonicalArgs(call.Params.Arguments)
+	return &callRecord{
+		ID:         newID(),
+		Tool:       call.Params.Name,
+		Client:     d.cfg.Identity.Name(),
+		ClientPath: d.cfg.Identity.Path(),
+		URL:        urlArg(args),
+		Args:       args,
+		Start:      time.Now(),
+	}
+}
+
+// urlArg returns the url argument, or "" if args has no string url.
+func urlArg(args json.RawMessage) string {
+	values, _, _ := topFields(args)
+	s, _ := jsonString(values["url"])
+	return s
+}
+
+// head returns the keys that both audit lines of r have, as of now.
+func (r *callRecord) head(event string) audit.Head {
+	return audit.Head{
+		Event:      event,
+		TS:         audit.Stamp(time.Now()),
+		ID:         r.ID,
+		Client:     r.Client,
+		ClientPath: r.ClientPath,
+		Tool:       r.Tool,
+		URL:        r.URL,
+	}
+}
+
+// end returns the end line of r. err is the Go error of next, which has no code of
+// its own.
+func (r *callRecord) end(err error) audit.End {
+	code := string(r.Code)
+	switch {
+	case code != "":
+	case err != nil:
+		code = audit.CodeProtocolError
+	default:
+		code = audit.CodeOK
+	}
+	return audit.End{
+		Head:   r.head(audit.EventEnd),
+		MS:     time.Since(r.Start).Milliseconds(),
+		Code:   code,
+		Method: r.Method,
+		CDP:    r.CDP,
+	}
+}
+
+// writeAudit adds line to the log. A failure warns once and the call goes on,
+// because the log must not stop the agent.
+func (d *Daemon) writeAudit(line audit.Line) {
+	if err := d.audit.Write(line); err != nil {
+		d.warnAudit(err)
+	}
+}
+
+// warnAudit logs the first failure of the audit log.
+func (d *Daemon) warnAudit(err error) {
+	d.auditWarn.Do(func() { d.logf("audit log: %v", err) })
 }
 
 // observeClient gives the client name of req to the identity, and sends a repeat
