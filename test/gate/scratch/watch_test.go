@@ -1,0 +1,200 @@
+//go:build lbatest
+
+package scratch
+
+import (
+	"os"
+	"os/exec"
+	"syscall"
+	"testing"
+	"time"
+)
+
+const ownerPid = 500
+
+// watchBed has a live owner and one record of that owner, with a lock on it.
+func watchBed(t *testing.T) (*fakeBed, Record) {
+	t.Helper()
+	b := newFakeBed(t)
+	b.procs.add(ownerPid, 50)
+	r := Record{PID: 100, Started: 1, Owner: ownerPid, OwnerStarted: 50, Kind: KindStart,
+		Spawned: b.clock.now.Add(-time.Hour)}
+	b.procs.add(100, 1)
+	if err := addRecord(b.L, r); err != nil {
+		t.Fatal(err)
+	}
+	setLock(t, b.L, 100)
+	b.procs.onSignal = func(pid int, sig syscall.Signal) { b.procs.table[pid].dead = true }
+	return b, r
+}
+
+func TestWatchStopsOnOwnerGone(t *testing.T) {
+	b, _ := watchBed(t)
+	b.clock.onTick = func(now time.Time) {
+		if b.clock.sleeps == 3 {
+			b.procs.table[ownerPid].dead = true
+		}
+	}
+	if err := b.Watch(ownerPid); err != nil {
+		t.Fatal(err)
+	}
+	if len(b.procs.signals) != 1 || b.procs.signals[0].pid != 100 {
+		t.Fatalf("signals = %+v", b.procs.signals)
+	}
+	if list := b.records(t); len(list) != 0 {
+		t.Errorf("records = %+v", list)
+	}
+}
+
+func TestWatchPidReuseOfOwnerFires(t *testing.T) {
+	b, _ := watchBed(t)
+	b.clock.onTick = func(now time.Time) { b.procs.table[ownerPid].started = 51 }
+	if err := b.Watch(ownerPid); err != nil {
+		t.Fatal(err)
+	}
+	if len(b.procs.signals) != 1 {
+		t.Fatalf("signals = %+v", b.procs.signals)
+	}
+}
+
+// zombieOwner is a process table where the owner comes from the real table.
+type zombieOwner struct {
+	*fakeProcs
+	owner int
+}
+
+func (p zombieOwner) Info(pid int) (int64, bool) {
+	if pid == p.owner {
+		return RealProcs{}.Info(pid)
+	}
+	return p.fakeProcs.Info(pid)
+}
+
+// A real zombie that nobody reaps counts as dead.
+func TestWatchZombieOwnerCounts(t *testing.T) {
+	cmd := exec.Command("/usr/bin/true")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer cmd.Wait()
+	owner := cmd.Process.Pid
+	waitDeadPid(t, owner, 5*time.Second)
+
+	b, _ := watchBed(t)
+	b.Procs = zombieOwner{b.procs, owner}
+	if err := UpdateRecords(b.L, func(list []Record) []Record {
+		list[0].Owner = owner
+		return list
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Watch(owner); err != nil {
+		t.Fatal(err)
+	}
+	if len(b.procs.signals) != 1 {
+		t.Fatalf("signals = %+v", b.procs.signals)
+	}
+}
+
+func TestWatchOnlyOwnRecords(t *testing.T) {
+	b, _ := watchBed(t)
+	b.procs.add(200, 2)
+	other := Record{PID: 200, Started: 2, Owner: 600, Kind: KindStart, Spawned: b.clock.now.Add(-time.Hour)}
+	if err := addRecord(b.L, other); err != nil {
+		t.Fatal(err)
+	}
+	b.procs.table[ownerPid].dead = true
+	if err := b.Watch(ownerPid); err != nil {
+		t.Fatal(err)
+	}
+	if len(b.procs.signals) != 1 || b.procs.signals[0].pid != 100 {
+		t.Fatalf("signals = %+v", b.procs.signals)
+	}
+	if list := b.records(t); len(list) != 1 || list[0].PID != 200 {
+		t.Errorf("records = %+v", list)
+	}
+}
+
+func TestWatchExitsWhenEmpty(t *testing.T) {
+	b, r := watchBed(t)
+	b.clock.onTick = func(now time.Time) {
+		if err := dropRecord(b.L, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := b.Watch(ownerPid); err != nil {
+		t.Fatal(err)
+	}
+	if len(b.procs.signals) != 0 {
+		t.Fatalf("signals = %+v", b.procs.signals)
+	}
+}
+
+func TestWatchExitsWhenHomeRemoved(t *testing.T) {
+	b, _ := watchBed(t)
+	b.clock.onTick = func(now time.Time) {
+		if err := os.RemoveAll(b.L.Home); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := b.Watch(ownerPid); err != nil {
+		t.Fatal(err)
+	}
+	if exists(b.L.Home) {
+		t.Error("the watcher rebuilt the home")
+	}
+}
+
+func TestWatchOwnerDeadAtLaunch(t *testing.T) {
+	b, _ := watchBed(t)
+	b.procs.table[ownerPid].dead = true
+	if err := b.Watch(ownerPid); err != nil {
+		t.Fatal(err)
+	}
+	if len(b.procs.signals) != 1 {
+		t.Fatalf("signals = %+v", b.procs.signals)
+	}
+}
+
+// A pending record stays until its deadline, and the watcher keeps trying.
+func TestWatchRetriesPending(t *testing.T) {
+	b, r := watchBed(t)
+	if err := os.Remove(b.L.Data() + "/" + singletonLock); err != nil {
+		t.Fatal(err)
+	}
+	if err := UpdateRecords(b.L, func([]Record) []Record {
+		r.Spawned = b.clock.now
+		return []Record{r}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	b.procs.table[ownerPid].dead = true
+	b.clock.onTick = func(now time.Time) {
+		if b.clock.sleeps == 4 {
+			setLock(t, b.L, 100)
+		}
+	}
+	if err := b.Watch(ownerPid); err != nil {
+		t.Fatal(err)
+	}
+	if len(b.procs.signals) != 1 {
+		t.Fatalf("signals = %+v", b.procs.signals)
+	}
+}
+
+func TestWatchCorruptListSendsNoSignal(t *testing.T) {
+	b, _ := watchBed(t)
+	if err := os.WriteFile(b.L.recordPath(), []byte("{bad"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b.procs.table[ownerPid].dead = true
+	if err := b.Watch(ownerPid); err == nil {
+		t.Fatal("Watch passed on a corrupt list")
+	}
+	if len(b.procs.signals) != 0 {
+		t.Fatalf("signals = %+v", b.procs.signals)
+	}
+	if !exists(b.L.WatchLog()) {
+		t.Error("no watch log")
+	}
+}
