@@ -274,19 +274,38 @@ func (h *testDaemon) dialStopped(t *testing.T) *fakeHost {
 	return &fakeHost{c: c, l: links[len(links)-1], lines: newInbox()}
 }
 
-// connect dials a host for browser id and waits until the table shows it. It sets
-// statusDone by hand, because nothing asks for the status yet. Remove that line
-// when the daemon sends browser_status: the test then calls answerStatus.
+// connect dials a host for browser id and runs the start of the link.
 func (h *testDaemon) connect(t *testing.T, id string) *fakeHost {
 	t.Helper()
 	f := h.dial(t)
-	f.hello(t, proto.ProtocolVersion)
-	f.extHello(t, id, proto.ProtocolVersion)
-	h.waitBrowser(t, f)
-	h.mu.Lock()
-	f.l.statusDone = true
-	h.mu.Unlock()
+	h.handshake(t, f, id)
 	return f
+}
+
+// handshake runs the normal start of a link and reads every line of it, so the
+// next line on f comes from the test: the host hello, the daemon hello, the inner
+// status, the repeat hello with the browser, the extension hello, and its inner
+// status. No hello follows the last answer, because the content did not change.
+func (h *testDaemon) handshake(t *testing.T, f *fakeHost, id string) {
+	t.Helper()
+	f.hello(t, proto.ProtocolVersion)
+	f.nextHello(t, "the daemon hello")
+	f.answerStatus(t, id)
+	f.nextHello(t, "the repeat hello")
+	f.extHello(t, id, proto.ProtocolVersion)
+	f.answerStatus(t, id)
+	h.waitStatus(t, f)
+}
+
+// waitStatus waits until a status answer is in the table and no inner request is
+// open on f.
+func (h *testDaemon) waitStatus(t *testing.T, f *fakeHost) {
+	t.Helper()
+	waitUntil(t, "the status answer", func() bool {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		return f.l.statusDone && f.l.innerOpen == 0
+	})
 }
 
 // waitBrowser waits until the link of f has a browser_id.
@@ -386,14 +405,20 @@ func (f *fakeHost) respond(t *testing.T, id string, e proto.Envelope) {
 	f.send(t, e)
 }
 
-// answerStatus reads the inner browser_status request and answers for browser id.
-func (f *fakeHost) answerStatus(t *testing.T, id string) {
+// nextStatus reads the inner browser_status request.
+func (f *fakeHost) nextStatus(t *testing.T) proto.Envelope {
 	t.Helper()
 	req := f.next(t, "the inner browser_status")
 	if req.Tool != "browser_status" || req.Inner == nil || !*req.Inner {
 		t.Fatalf("want the inner browser_status, got %+v", req)
 	}
-	e, err := proto.NewResponseOK(req.ID, map[string]any{
+	return req
+}
+
+// sendStatus answers the status request with this id for browser id.
+func (f *fakeHost) sendStatus(t *testing.T, reqID, id string) {
+	t.Helper()
+	e, err := proto.NewResponseOK(reqID, map[string]any{
 		"browser_id":        id,
 		"name":              "Google Chrome",
 		"os":                "macOS",
@@ -405,6 +430,22 @@ func (f *fakeHost) answerStatus(t *testing.T, id string) {
 		t.Fatalf("response: %v", err)
 	}
 	f.send(t, e)
+}
+
+// answerStatus reads the inner browser_status request and answers for browser id.
+func (f *fakeHost) answerStatus(t *testing.T, id string) {
+	t.Helper()
+	f.sendStatus(t, f.nextStatus(t).ID, id)
+}
+
+// nextHello reads a daemon hello.
+func (f *fakeHost) nextHello(t *testing.T, want string) proto.Envelope {
+	t.Helper()
+	e := f.next(t, want)
+	if e.Name != proto.EventHello || e.From != proto.FromDaemon {
+		t.Fatalf("want %s, got %+v", want, e)
+	}
+	return e
 }
 
 // next returns the next line from the daemon, checked against the schema.

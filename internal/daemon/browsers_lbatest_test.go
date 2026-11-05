@@ -29,6 +29,79 @@ func (d *Daemon) browserIDs() []string {
 	return ids
 }
 
+// TestLateDaemonLearnsBrowser is AC 2. The host connected before this daemon, so
+// the extension sends no hello, and only the inner response names the browser.
+func TestLateDaemonLearnsBrowser(t *testing.T) {
+	h := startDaemon(t, daemonOpts{tune: func(tm *timings) { tm.pendingWait = time.Hour }})
+	f := h.dial(t)
+	f.hello(t, proto.ProtocolVersion)
+	ch := callAsync(t.Context(), h.Daemon, "browser_status", nil)
+	f.nextHello(t, "the daemon hello")
+	f.answerStatus(t, "b1")
+	// The answer wakes the call and the repeat hello at once, so either can be first.
+	for range 2 {
+		e := f.next(t, "the request or the repeat hello")
+		if e.Type == proto.TypeEvent {
+			continue
+		}
+		if e.Tool != "browser_status" || e.Inner != nil {
+			t.Errorf("the call sent %+v", e)
+		}
+		ok, err := proto.NewResponseOK(e.ID, nil)
+		if err != nil {
+			t.Fatalf("response: %v", err)
+		}
+		f.send(t, ok)
+	}
+	r := reply(t, ch)
+	wantOK(t, r)
+	if r.Browser == nil || r.Browser.ID != "b1" || r.Browser.Name != "Google Chrome" {
+		t.Errorf("browser %+v", r.Browser)
+	}
+}
+
+// TestHelloAndStatusOneEntry is AC 3.
+func TestHelloAndStatusOneEntry(t *testing.T) {
+	check := func(t *testing.T, h *testDaemon, f *fakeHost) {
+		t.Helper()
+		h.waitStatus(t, f)
+		list := h.Browsers()
+		if len(list) != 1 || len(h.openLinks()) != 1 {
+			t.Fatalf("browsers %+v on %d links, want one", list, len(h.openLinks()))
+		}
+		b := list[0]
+		if b.ID != "b1" || b.Name != "Google Chrome" || b.OS != "macOS" ||
+			b.ChromeVersion != "156.0.8078.80" || b.ExtensionVersion != "0.1.0" {
+			t.Errorf("browser %+v", b)
+		}
+	}
+	t.Run("hello first", func(t *testing.T) {
+		h := startDaemon(t, daemonOpts{})
+		f := h.dial(t)
+		f.hello(t, proto.ProtocolVersion)
+		f.nextHello(t, "the daemon hello")
+		first := f.nextStatus(t)
+		f.extHello(t, "b1", proto.ProtocolVersion)
+		f.nextHello(t, "the repeat hello")
+		second := f.nextStatus(t)
+		f.sendStatus(t, first.ID, "b1")
+		f.sendStatus(t, second.ID, "b1")
+		check(t, h, f)
+	})
+	t.Run("status first", func(t *testing.T) {
+		h := startDaemon(t, daemonOpts{})
+		f := h.dial(t)
+		f.hello(t, proto.ProtocolVersion)
+		f.nextHello(t, "the daemon hello")
+		f.answerStatus(t, "b1")
+		f.nextHello(t, "the repeat hello")
+		h.waitStatus(t, f)
+		f.extHello(t, "b1", proto.ProtocolVersion)
+		f.answerStatus(t, "b1")
+		check(t, h, f)
+	})
+}
+
 // TestClosedLinkEndsOpenCall is AC 5.
 func TestClosedLinkEndsOpenCall(t *testing.T) {
 	const limit = time.Second

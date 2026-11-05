@@ -1,6 +1,8 @@
 package daemon
 
 import (
+	"cmp"
+	"encoding/json"
 	"errors"
 	"io"
 	"net"
@@ -42,7 +44,7 @@ func (d *Daemon) inbound(l *link, e proto.Envelope) {
 		case proto.EventHello:
 			switch e.From {
 			case proto.FromHost:
-				d.onHostHello(l)
+				d.onHostHello(l, e)
 			case proto.FromExtension:
 				d.onExtensionHello(l, e)
 			}
@@ -55,8 +57,12 @@ func (d *Daemon) inbound(l *link, e proto.Envelope) {
 }
 
 // onResponse gives e to the call that waits for it. With no waiter it drops e: the
-// call has ended, and a late response is not an error.
+// call has ended, and a late response is not an error. A protocol_mismatch marks
+// the link in every case, also on a late response.
 func (d *Daemon) onResponse(l *link, e proto.Envelope) {
+	if e.Error != nil && e.Error.Code == proto.CodeProtocolMismatch {
+		d.markMismatch(l, *e.Error)
+	}
 	d.mu.Lock()
 	ch, ok := l.pending[e.ID]
 	delete(l.pending, e.ID)
@@ -66,18 +72,20 @@ func (d *Daemon) onResponse(l *link, e proto.Envelope) {
 	}
 }
 
-// onHostHello marks that the host has spoken.
-func (d *Daemon) onHostHello(l *link) {
+// onHostHello marks that the host has spoken, checks its version, and greets it.
+func (d *Daemon) onHostHello(l *link, e proto.Envelope) {
 	d.mu.Lock()
-	defer d.mu.Unlock()
 	l.hostHello = true
+	d.mu.Unlock()
+	d.checkVersion(l, "host", e)
+	d.spawn(func() { d.greet(l) })
 }
 
-// onExtensionHello puts the browser in the table. An empty browser_id changes
-// nothing, because a known id must not turn unknown.
+// onExtensionHello puts the browser in the table, checks its version, and greets
+// it. An empty browser_id changes nothing, because a known id must not turn
+// unknown.
 func (d *Daemon) onExtensionHello(l *link, e proto.Envelope) {
 	d.mu.Lock()
-	defer d.mu.Unlock()
 	if e.BrowserID != "" {
 		l.browserID = e.BrowserID
 	}
@@ -85,6 +93,86 @@ func (d *Daemon) onExtensionHello(l *link, e proto.Envelope) {
 		l.extVersion = *e.ExtensionVersion
 	}
 	d.broadcastLocked()
+	d.mu.Unlock()
+	d.checkVersion(l, "extension", e)
+	d.spawn(func() { d.greet(l) })
+}
+
+// checkVersion marks l if the hello e of side has another version.
+func (d *Daemon) checkVersion(l *link, side string, e proto.Envelope) {
+	if m := versionError(side, cmp.Or(e.ProtocolVersion, e.V)); m != nil {
+		d.markMismatch(l, *m)
+	}
+}
+
+// greet sends the hello, then the inner browser_status, in that order on one
+// goroutine, so the hello is first on the wire.
+func (d *Daemon) greet(l *link) {
+	d.sendHello(l)
+	d.askStatus(l)
+}
+
+// askStatus runs one inner browser_status. A late daemon gets no hello from the
+// extension, so this response is how it learns the browser.
+func (d *Daemon) askStatus(l *link) {
+	d.mu.Lock()
+	l.innerOpen++
+	d.mu.Unlock()
+	d.runStatus(l)
+}
+
+// statusResult is the part of the browser_status result that the table holds.
+type statusResult struct {
+	BrowserID        string `json:"browser_id"`
+	Name             string `json:"name"`
+	OS               string `json:"os"`
+	ChromeVersion    string `json:"chrome_version"`
+	ExtensionVersion string `json:"extension_version"`
+}
+
+// runStatus is the round trip of an inner request that the caller counted in
+// innerOpen. Any answer ends the wait of a call, also an error. No answer leaves
+// statusDone false, so the next extension hello or ping answer asks again. It ends
+// when the round trip does: at d.t.request at the latest. The answer can name the
+// browser, so a repeat hello can follow.
+func (d *Daemon) runStatus(l *link) {
+	env, end := d.statusTrip(l)
+	var s statusResult
+	if end == answered && env.OK != nil && *env.OK {
+		if err := json.Unmarshal(env.Result, &s); err != nil {
+			d.logf("link %d: browser_status: %v", l.seq, err)
+		}
+	}
+	d.mu.Lock()
+	l.innerOpen--
+	if end == answered {
+		l.browserID = cmp.Or(s.BrowserID, l.browserID)
+		l.name = cmp.Or(s.Name, l.name)
+		l.os = cmp.Or(s.OS, l.os)
+		l.chromeVersion = cmp.Or(s.ChromeVersion, l.chromeVersion)
+		l.extVersion = cmp.Or(s.ExtensionVersion, l.extVersion)
+		l.statusDone = true
+		d.broadcastLocked()
+	}
+	d.mu.Unlock()
+	d.sendHello(l)
+}
+
+// statusTrip sends the inner request on l and waits for its answer. It waits on
+// d.ctx and no call ctx, because the table needs the answer after any call ends.
+func (d *Daemon) statusTrip(l *link) (proto.Envelope, ending) {
+	e, err := proto.NewRequest(newID(), "browser_status", nil)
+	if err != nil {
+		d.logf("link %d: browser_status: %v", l.seq, err)
+		return proto.Envelope{}, cancelled
+	}
+	e.Inner = new(true)
+	m, err := d.seal(e)
+	if err != nil {
+		d.logf("link %d: browser_status: %v", l.seq, err)
+		return proto.Envelope{}, cancelled
+	}
+	return d.roundTrip(d.ctx, l, e.ID, m)
 }
 
 // BindResult is the end of a bind wait: the answer of a bind_result, or Err when

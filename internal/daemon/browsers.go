@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"strconv"
+	"sync"
 
 	"github.com/cleotev/browser_agent/internal/proto"
 	"github.com/cleotev/browser_agent/internal/transport"
@@ -24,6 +25,12 @@ type link struct {
 	pingPrefix string
 	queue      chan sealed   // Only writeLoop reads it.
 	done       chan struct{} // Closed once by closeLink.
+
+	// helloMu guards lastHello and helloSent. It may take Daemon.mu, never the
+	// reverse.
+	helloMu   sync.Mutex
+	helloSent bool
+	lastHello helloFields
 
 	// Guarded by Daemon.mu.
 	hostHello     bool

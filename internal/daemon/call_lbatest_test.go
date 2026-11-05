@@ -301,7 +301,10 @@ func TestExtensionErrorKeepsFixAndCDP(t *testing.T) {
 // socket buffer, so the writer is stuck in Write. Then it fills the queue, so a
 // call is stuck at the queue. ctx ends both calls, and a close ends the Write.
 func TestStoppedHostCannotHangCall(t *testing.T) {
-	h := startDaemon(t, daemonOpts{tune: func(tm *timings) { tm.request = time.Hour }})
+	h := startDaemon(t, daemonOpts{tune: func(tm *timings) {
+		tm.request = time.Hour
+		tm.pendingWait = 0 // A stopped host cannot answer the status.
+	}})
 	f := h.dialStopped(t)
 	f.hello(t, proto.ProtocolVersion)
 	f.extHello(t, "b1", proto.ProtocolVersion)
@@ -320,7 +323,12 @@ func TestStoppedHostCannotHangCall(t *testing.T) {
 	ctx, cancel = context.WithTimeout(t.Context(), 50*time.Millisecond)
 	defer cancel()
 	wantCode(t, reply(t, callAsync(ctx, h.Daemon, "navigate", nil)), proto.CodeTimeout)
-	h.wantNoPending(t, f.l)
+	h.mu.Lock()
+	left, inner := len(f.l.pending), f.l.innerOpen // Only the unanswered status requests stay.
+	h.mu.Unlock()
+	if left != inner {
+		t.Errorf("%d pending entries, want %d", left, inner)
+	}
 
 	f.l.conn.Close()
 	waitUntil(t, "no link", func() bool { return len(h.openLinks()) == 0 })
