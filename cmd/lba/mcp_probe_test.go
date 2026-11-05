@@ -67,12 +67,8 @@ var resultSchema = sync.OnceValues(func() (*jsonschema.Resolved, error) {
 		var s jsonschema.Schema
 		return &s, json.Unmarshal(data, &s)
 	}
-	data, err := os.ReadFile(filepath.Join(dir, "mcp_result.schema.json"))
+	s, err := load(&url.URL{Path: "mcp_result.schema.json"})
 	if err != nil {
-		return nil, err
-	}
-	var s jsonschema.Schema
-	if err := json.Unmarshal(data, &s); err != nil {
 		return nil, err
 	}
 	return s.Resolve(&jsonschema.ResolveOptions{Loader: load})
@@ -155,36 +151,27 @@ func (p *probeRun) add(raw []byte) {
 	p.changed = make(chan struct{})
 }
 
-// waitLine returns the first line, old or new, that match accepts.
-func (p *probeRun) waitLine(want string, match func(probeLine) bool) probeLine {
+// waitPause returns when the probe has reached its wait_file step. It reads old
+// lines too.
+func (p *probeRun) waitPause() {
 	p.t.Helper()
 	limit := time.After(probeWait)
 	for {
 		p.mu.Lock()
-		i := slices.IndexFunc(p.lines, match)
-		var line probeLine
-		if i >= 0 {
-			line = p.lines[i]
-		}
+		paused := slices.ContainsFunc(p.lines, func(l probeLine) bool { return l.Kind == "wait" && l.Status == "waiting" })
 		changed := p.changed
 		p.mu.Unlock()
-		if i >= 0 {
-			return line
+		if paused {
+			return
 		}
 		select {
 		case <-changed:
 		case <-p.done:
-			p.t.Fatalf("want %s: the probe ended", want)
+			p.t.Fatal("want the wait step: the probe ended")
 		case <-limit:
-			p.t.Fatalf("want %s: not within %v", want, probeWait)
+			p.t.Fatalf("want the wait step: not within %v", probeWait)
 		}
 	}
-}
-
-// waitPause returns when the probe has reached its wait_file step.
-func (p *probeRun) waitPause() {
-	p.t.Helper()
-	p.waitLine("the wait step", func(l probeLine) bool { return l.Kind == "wait" && l.Status == "waiting" })
 }
 
 // finish waits for the probe to end and checks every result. It returns the lines
@@ -220,9 +207,9 @@ func (p *probeRun) wantCleanEnd() probeLines {
 }
 
 // runProbe runs a call list to its end, with a clean exit.
-func runProbe(t *testing.T, root, list string, flags ...string) probeLines {
+func runProbe(t *testing.T, root, list string) probeLines {
 	t.Helper()
-	return startProbe(t, root, list, flags...).wantCleanEnd()
+	return startProbe(t, root, list).wantCleanEnd()
 }
 
 // checkProbeResults applies the schema and the first-key rule to the text of every
@@ -411,9 +398,7 @@ func toolsSent(ext *fakeext.Ext) []string {
 // resume creates the file of a wait_file step.
 func resume(t *testing.T, file string) {
 	t.Helper()
-	if err := os.WriteFile(file, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	writeFile(t, file, "", 0o600)
 }
 
 // listOf joins steps into one call list.

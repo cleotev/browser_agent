@@ -10,11 +10,9 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"net/url"
 	"os"
 	"os/exec"
 	"os/signal"
-	"path"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -277,11 +275,10 @@ func startMCPServer(t *testing.T, opts daemonOpts) (*testDaemon, mcp.Transport) 
 	t.Helper()
 	server, client := mcp.NewInMemoryTransports()
 	opts.serve = func(ctx context.Context, d *Daemon) error {
-		if opts.outer == nil {
-			return d.serveMCP(ctx, server)
-		}
 		s := d.newServer()
-		s.AddReceivingMiddleware(opts.outer)
+		if opts.outer != nil {
+			s.AddReceivingMiddleware(opts.outer)
+		}
 		return s.Run(ctx, server)
 	}
 	return startDaemon(t, opts), client
@@ -511,7 +508,7 @@ func (f *fakeHost) nextStatus(t *testing.T) proto.Envelope {
 // is the shared fixture, so these tests read the shape the extension sends.
 func (f *fakeHost) sendStatus(t *testing.T, reqID, id string) {
 	t.Helper()
-	raw, err := os.ReadFile("../../schema/fixtures/valid/results/browser_status.json")
+	raw, err := os.ReadFile(filepath.Join(schemaDir, "fixtures", "valid", "results", "browser_status.json"))
 	if err != nil {
 		t.Fatalf("fixture: %v", err)
 	}
@@ -655,26 +652,7 @@ func (b *inbox) next(t *testing.T, want string) []byte {
 }
 
 // messageSchema is the root of messages.schema.json, resolved once.
-var messageSchema = sync.OnceValues(func() (*jsonschema.Resolved, error) {
-	dir := filepath.Join("..", "..", "schema")
-	load := func(u *url.URL) (*jsonschema.Schema, error) {
-		data, err := os.ReadFile(filepath.Join(dir, path.Base(u.Path)))
-		if err != nil {
-			return nil, err
-		}
-		var s jsonschema.Schema
-		return &s, json.Unmarshal(data, &s)
-	}
-	data, err := os.ReadFile(filepath.Join(dir, "messages.schema.json"))
-	if err != nil {
-		return nil, err
-	}
-	var s jsonschema.Schema
-	if err := json.Unmarshal(data, &s); err != nil {
-		return nil, err
-	}
-	return s.Resolve(&jsonschema.ResolveOptions{Loader: load})
-})
+var messageSchema = sync.OnceValues(func() (*jsonschema.Resolved, error) { return resolveSchema("messages.schema.json") })
 
 // checkOutbound fails the test unless raw is a valid message.
 func checkOutbound(t *testing.T, raw []byte) {

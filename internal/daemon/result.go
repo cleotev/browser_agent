@@ -12,15 +12,8 @@ import (
 	"github.com/cleotev/browser_agent/internal/proto"
 )
 
-// The text of a bad response.
-const (
-	badResponseMessage = "the browser sent a bad response"
-	badResponseFix     = "Call the tool again. If it fails again, ask the user to check Chrome."
-)
-
-// encodeFailed is the block for a result that does not encode.
-const encodeFailed = `{"events":[],"code":"cdp_error","message":"` + badResponseMessage +
-	`","fix":"` + badResponseFix + `","source":"builtin"}`
+// retryFix is the fix of a call that can pass on a second try.
+const retryFix = "Call the tool again. If it fails again, ask the user to check Chrome."
 
 // modelEvent is the part of an event that the model sees.
 type modelEvent struct {
@@ -109,11 +102,7 @@ func (d *Daemon) respond(ctx context.Context, o toolOutcome) *mcp.CallToolResult
 	if ctx.Err() == nil {
 		events = d.events.Drain()
 	}
-	block, isError, sum := compose(o, events, hostName())
-	if block == nil {
-		d.logf("result does not encode")
-		block = []byte(encodeFailed)
-	}
+	block, sum := compose(o, events, hostName())
 	rec := callFrom(ctx)
 	rec.Code, rec.CDP, rec.Method = sum.Code, sum.CDP, sum.Method
 	if sum.URL != "" {
@@ -121,14 +110,14 @@ func (d *Daemon) respond(ctx context.Context, o toolOutcome) *mcp.CallToolResult
 	}
 	return &mcp.CallToolResult{
 		Content: []mcp.Content{&mcp.TextContent{Text: string(block)}},
-		IsError: isError,
+		IsError: sum.Code != "",
 	}
 }
 
-// compose returns the text block of o and reports whether it is a failure. A Reply
-// that breaks the wire contract becomes cdp_error. block is nil if it does not
-// encode.
-func compose(o toolOutcome, events []proto.Envelope, host string) (block []byte, isError bool, sum composed) {
+// compose returns the text block of o. sum.Code is set only for a failure. A Reply
+// that breaks the wire contract becomes cdp_error.
+func compose(o toolOutcome, events []proto.Envelope, host string) ([]byte, composed) {
+	var sum composed
 	list := modelEvents(events)
 	sum.CDP = o.Reply.Envelope.CDP
 	inner, refusal := readReply(o)
@@ -155,51 +144,66 @@ func compose(o toolOutcome, events []proto.Envelope, host string) (block []byte,
 			Result:  inner.Result,
 		}
 	}
-	block, err := proto.EncodeValue(value)
-	if err != nil {
-		return nil, true, composed{Code: proto.CodeCDPError}
-	}
-	return block, refusal != nil, sum
+	// These values always encode. A result from the browser passed a decode with one
+	// level more than the block has, and a handler builds a Result far under the
+	// 10,000 levels of JSON.
+	block, _ := proto.EncodeValue(value)
+	return block, sum
 }
 
 // readReply returns the checked inner result of o, or the refusal that goes to the
-// model. A failure from the browser passes as it is if it has all its fields.
+// model.
 func readReply(o toolOutcome) (innerResult, *proto.Error) {
 	env := o.Reply.Envelope
-	switch {
-	case env.OK == nil:
-		return innerResult{}, new(badResponse())
-	case !*env.OK:
-		if env.Error == nil {
-			return innerResult{}, new(badResponse())
+	if env.OK != nil && !*env.OK {
+		if e := readFailure(env); e != nil {
+			return innerResult{}, e
 		}
-		e, err := proto.NewError(env.Error.Code, env.Error.Message, env.Error.Fix, env.Error.Source)
-		if err != nil {
-			return innerResult{}, new(badResponse())
-		}
-		return innerResult{}, &e
-	case o.Reply.Browser == nil:
-		return innerResult{}, new(badResponse())
+	} else if inner, ok := readSuccess(o); ok {
+		return inner, nil
+	}
+	return innerResult{}, new(badResponse())
+}
+
+// readFailure returns the error of a failed reply, which passes as it is if it has
+// all its fields. It returns nil if it does not.
+func readFailure(env proto.Envelope) *proto.Error {
+	if env.Error == nil {
+		return nil
+	}
+	e, err := proto.NewError(env.Error.Code, env.Error.Message, env.Error.Fix, env.Error.Source)
+	if err != nil {
+		return nil
+	}
+	return &e
+}
+
+// readSuccess returns the checked inner result of o. It reports false if o breaks
+// the wire contract.
+func readSuccess(o toolOutcome) (innerResult, bool) {
+	env := o.Reply.Envelope
+	if env.OK == nil || o.Reply.Browser == nil {
+		return innerResult{}, false
 	}
 	var inner innerResult
 	if len(env.Result) > 0 && json.Unmarshal(env.Result, &inner) != nil {
-		return innerResult{}, new(badResponse())
+		return innerResult{}, false
 	}
 	if inner.TabID != nil && *inner.TabID < 0 {
-		return innerResult{}, new(badResponse())
+		return innerResult{}, false
 	}
 	if inner.Page != nil && (inner.TabID == nil || !inner.Page.Untrusted) {
-		return innerResult{}, new(badResponse())
+		return innerResult{}, false
 	}
 	if o.Result != nil {
 		inner.Result = o.Result
 	}
 	result, ok := cleanResult(inner.Result)
 	if !ok {
-		return innerResult{}, new(badResponse())
+		return innerResult{}, false
 	}
 	inner.Result = result
-	return inner, nil
+	return inner, true
 }
 
 // cleanResult removes the keys that the model must not see. Absent and null give
@@ -214,8 +218,8 @@ func cleanResult(raw json.RawMessage) (json.RawMessage, bool) {
 	}
 	delete(fields, "cdp")
 	delete(fields, "browser_id")
-	out, err := proto.EncodeValue(fields)
-	return out, err == nil
+	out, _ := proto.EncodeValue(fields) // These values always encode.
+	return out, true
 }
 
 // resultMethod returns the method key of a clean result, or "".
@@ -239,5 +243,5 @@ func modelEvents(events []proto.Envelope) []modelEvent {
 
 // badResponse returns the refusal of a Reply that breaks the wire contract.
 func badResponse() proto.Error {
-	return proto.MustError(proto.CodeCDPError, badResponseMessage, badResponseFix, proto.SourceBuiltin)
+	return proto.MustError(proto.CodeCDPError, "the browser sent a bad response", retryFix, proto.SourceBuiltin)
 }

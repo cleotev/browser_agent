@@ -219,8 +219,7 @@ func badArgs(err error) proto.Error {
 
 // waitEnded returns the refusal of a call with no answer within the wait.
 func waitEnded() proto.Error {
-	return proto.MustError(proto.CodeTimeout, "the browser did not answer in time",
-		"Call the tool again. If it fails again, ask the user to check Chrome.", proto.SourceBuiltin)
+	return proto.MustError(proto.CodeTimeout, "the browser did not answer in time", retryFix, proto.SourceBuiltin)
 }
 
 // callCancelled returns the end of a call whose ctx ended. The spec list has no

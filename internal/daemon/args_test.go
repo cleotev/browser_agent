@@ -56,6 +56,10 @@ func TestCheckArgsNotObject(t *testing.T) {
 			wantBadArgs(t, refusal)
 		}
 	}
+	for _, raw := range []string{`{"tab_id":1`, `{"tab_id":1]`, `{"tab_id":1,`} {
+		_, refusal := checkArgs(toolNamed(t, "tab_close"), json.RawMessage(raw))
+		wantBadArgs(t, refusal)
+	}
 }
 
 func TestCheckArgsTabIDBoundary(t *testing.T) {
@@ -71,7 +75,7 @@ func TestCheckArgsTabIDBoundary(t *testing.T) {
 			t.Errorf("tab_id %s: TabID = %v, want %d", raw, got.TabID, want)
 		}
 	}
-	for _, raw := range []string{"-1", "-0", "1.5", "1.0", "1e2", `"12"`, "null", "true", "9007199254740992", "99999999999999999999"} {
+	for _, raw := range []string{"-1", "-0", "+1", "1.5", "1.0", "1e2", `"12"`, "null", "true", "9007199254740992", "99999999999999999999"} {
 		_, refusal := checkArgs(def, json.RawMessage(`{"tab_id":`+raw+`}`))
 		wantBadArgs(t, refusal)
 		if !strings.Contains(refusal.Fix, "tab_id") {
@@ -219,6 +223,24 @@ func TestCheckArgsSetsSlots(t *testing.T) {
 	}
 	if want := `{"tab_id":12,"url":"http://a/?x=1&y=<2>"}`; string(got.Raw) != want {
 		t.Errorf("Raw = %s, want %s", got.Raw, want)
+	}
+}
+
+func TestCheckArgsHistoryIsNavigateOnly(t *testing.T) {
+	for _, tt := range []struct {
+		tool, raw string
+		want      bool
+	}{
+		{"navigate", `{"tab_id":1,"url":"back"}`, true},
+		{"tab_open", `{"url":"back"}`, false},
+	} {
+		got, refusal := checkArgs(toolNamed(t, tt.tool), json.RawMessage(tt.raw))
+		if refusal != nil {
+			t.Fatalf("%s: %v", tt.tool, refusal)
+		}
+		if got.History != tt.want {
+			t.Errorf("%s: History = %v, want %v", tt.tool, got.History, tt.want)
+		}
 	}
 }
 

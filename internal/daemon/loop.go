@@ -22,6 +22,9 @@ const (
 // loopLimit is the count of identical failed calls before a refusal (rule R5).
 const loopLimit = 3
 
+// callKey is the key of one call in the loop counts.
+type callKey = [sha256.Size]byte
+
 // recordKey is the context key of a callRecord.
 type recordKey struct{}
 
@@ -35,6 +38,12 @@ type callRecord struct {
 	CDP     []string // nil means null: the call ended in the daemon.
 	Code    proto.ErrorCode
 	NoCount bool // A handler sets it for a call that the loop breaker must skip.
+}
+
+// callOf returns the tools/call in req, and reports false for any other request.
+func callOf(method string, req mcp.Request) (*mcp.CallToolRequest, bool) {
+	call, ok := req.(*mcp.CallToolRequest)
+	return call, ok && method == methodCall && call.Params != nil
 }
 
 // callFrom returns the record on ctx. With no record it returns a throwaway one,
@@ -52,7 +61,7 @@ func callFrom(ctx context.Context) *callRecord {
 func (d *Daemon) recordCall(next mcp.MethodHandler) mcp.MethodHandler {
 	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
 		d.observeClient(req)
-		if call, ok := req.(*mcp.CallToolRequest); ok && method == methodCall && call.Params != nil {
+		if call, ok := callOf(method, req); ok {
 			ctx = context.WithValue(ctx, recordKey{}, &callRecord{
 				ID:         newID(),
 				Tool:       call.Params.Name,
@@ -89,8 +98,8 @@ func (d *Daemon) observeClient(req mcp.Request) {
 // up at the end of a call.
 func (d *Daemon) breakLoop(next mcp.MethodHandler) mcp.MethodHandler {
 	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
-		call, ok := req.(*mcp.CallToolRequest)
-		if method != methodCall || !ok || call.Params == nil {
+		call, ok := callOf(method, req)
+		if !ok {
 			return next(ctx, method, req)
 		}
 		rec := callFrom(ctx)
@@ -123,29 +132,29 @@ func (d *Daemon) breakLoop(next mcp.MethodHandler) mcp.MethodHandler {
 // has the client and the tab id. A daemon serves one client, and the tab id is
 // inside the arguments. The hash keeps a run of large failed calls from holding
 // memory.
-func loopKey(tool string, args json.RawMessage) [sha256.Size]byte {
+func loopKey(tool string, args json.RawMessage) callKey {
 	return sha256.Sum256(append([]byte(tool+"\x00"), args...))
 }
 
 // loopCounts holds the failures of each call key. It is safe for concurrent use.
 type loopCounts struct {
 	mu    sync.Mutex
-	fails map[[sha256.Size]byte]int
+	fails map[callKey]int
 }
 
 // stopped reports whether key has reached the limit.
-func (c *loopCounts) stopped(key [sha256.Size]byte) bool {
+func (c *loopCounts) stopped(key callKey) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.fails[key] >= loopLimit
 }
 
 // add counts one failure of key.
-func (c *loopCounts) add(key [sha256.Size]byte) {
+func (c *loopCounts) add(key callKey) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.fails == nil {
-		c.fails = make(map[[sha256.Size]byte]int)
+		c.fails = make(map[callKey]int)
 	}
 	c.fails[key]++
 }
@@ -158,7 +167,8 @@ func (c *loopCounts) reset() {
 	clear(c.fails)
 }
 
-// repeatedFailure returns the refusal of the fourth identical failed call.
+// repeatedFailure returns the refusal of every identical call after the third
+// failure, until a success clears the counts.
 func repeatedFailure() proto.Error {
 	return proto.MustError(proto.CodeRepeatedFailure, "stop: repeated failure",
 		"Do not repeat this call. Change the arguments, or ask the user.", proto.SourceBuiltin)

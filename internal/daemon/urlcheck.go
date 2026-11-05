@@ -2,10 +2,15 @@ package daemon
 
 import (
 	"net/url"
+	"regexp"
 	"strings"
 
 	"github.com/cleotev/browser_agent/internal/proto"
 )
+
+// schemeForm is the form of a scheme in RFC 3986: a letter, then letters, digits,
+// +, -, or dot.
+var schemeForm = regexp.MustCompile("^[A-Za-z][A-Za-z0-9+.-]*$")
 
 // checkURL applies the scheme rules of spec 17.1. It is the one check for navigate
 // and tab_open, and allowHistory admits the words back and forward for navigate.
@@ -19,7 +24,7 @@ func checkURL(raw string, allowHistory bool) *proto.Error {
 		fix = "Set url to " + historyForm + "."
 	}
 	scheme, _, found := strings.Cut(raw, ":")
-	if !found || !validScheme(scheme) {
+	if !found || !schemeForm.MatchString(scheme) {
 		return new(fieldRefusal("url has no scheme", fix))
 	}
 	switch strings.ToLower(scheme) {
@@ -41,19 +46,4 @@ func checkURL(raw string, allowHistory bool) *proto.Error {
 		return new(fieldRefusal("this URL scheme is not allowed", fix))
 	}
 	return nil
-}
-
-// validScheme reports whether s has the form of RFC 3986: a letter, then letters,
-// digits, +, -, or dot.
-func validScheme(s string) bool {
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		switch {
-		case 'a' <= c && c <= 'z', 'A' <= c && c <= 'Z':
-		case i > 0 && ('0' <= c && c <= '9' || c == '+' || c == '-' || c == '.'):
-		default:
-			return false
-		}
-	}
-	return s != ""
 }

@@ -22,7 +22,7 @@ func TestToolNames(t *testing.T) {
 	if !slices.Equal(got, allTools) {
 		t.Errorf("tools = %v, want %v", got, allTools)
 	}
-	files, err := filepath.Glob(filepath.Join("..", "..", "schema", "fixtures", "valid", "results", "*.json"))
+	files, err := filepath.Glob(filepath.Join(schemaDir, "fixtures", "valid", "results", "*.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,8 +58,13 @@ func TestToolSchemas(t *testing.T) {
 			}
 			var required []any
 			for _, f := range def.fields {
-				if _, ok := props[f.name]; !ok {
+				p, ok := props[f.name].(map[string]any)
+				if !ok {
 					t.Errorf("field %s is not in properties", f.name)
+				}
+				low, high := f.kind.bounds()
+				if p["type"] == "integer" && (p["minimum"] != float64(low) || p["maximum"] != float64(high)) {
+					t.Errorf("field %s has bounds %v to %v, want %d to %d", f.name, p["minimum"], p["maximum"], low, high)
 				}
 				if f.required {
 					required = append(required, f.name)

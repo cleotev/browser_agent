@@ -15,12 +15,7 @@ const serverVersion = "0.1.0"
 // ServeStdio runs the MCP server on stdin and stdout until stdin closes or ctx
 // ends. Pass it to Run.
 func ServeStdio(ctx context.Context, d *Daemon) error {
-	return d.serveMCP(ctx, &mcp.StdioTransport{})
-}
-
-// serveMCP runs the MCP server on t.
-func (d *Daemon) serveMCP(ctx context.Context, t mcp.Transport) error {
-	return d.newServer().Run(ctx, t)
+	return d.newServer().Run(ctx, &mcp.StdioTransport{})
 }
 
 // newServer returns the server of d. The explicit capabilities turn off the logging

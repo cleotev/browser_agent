@@ -34,10 +34,7 @@ func canonicalArgs(raw json.RawMessage) []byte {
 	if _, dup, _ := topFields(raw); dup != nil {
 		return raw
 	}
-	out, err := proto.EncodeValue(v)
-	if err != nil {
-		return raw
-	}
+	out, _ := proto.EncodeValue(v) // These values always encode.
 	return out
 }
 
@@ -47,9 +44,12 @@ func canonicalArgs(raw json.RawMessage) []byte {
 // So one call always gives one text. A null value is bad for any field, because
 // the spec rule for null covers only the whole argument block.
 func checkArgs(def *toolDef, raw json.RawMessage) (checkedArgs, *proto.Error) {
-	values, refusal := argFields(def, raw)
-	if refusal != nil {
-		return checkedArgs{}, refusal
+	values, dup, ok := topFields(raw)
+	switch {
+	case !ok:
+		return checkedArgs{}, new(notObject(def))
+	case dup != nil:
+		return checkedArgs{}, new(repeatedField(*dup))
 	}
 	for _, key := range slices.Sorted(maps.Keys(values)) {
 		if !slices.ContainsFunc(def.fields, func(f field) bool { return f.name == key }) {
@@ -70,19 +70,6 @@ func checkArgs(def *toolDef, raw json.RawMessage) (checkedArgs, *proto.Error) {
 		}
 	}
 	return args, nil
-}
-
-// argFields returns the top-level keys of raw, or the refusal of a form that has
-// no such keys.
-func argFields(def *toolDef, raw json.RawMessage) (map[string]json.RawMessage, *proto.Error) {
-	values, dup, ok := topFields(raw)
-	switch {
-	case !ok:
-		return nil, new(notObject(def))
-	case dup != nil:
-		return nil, new(repeatedField(*dup))
-	}
-	return values, nil
 }
 
 // topFields returns the top-level keys of raw. A plain map decode keeps the last
@@ -107,10 +94,7 @@ func topFields(raw json.RawMessage) (values map[string]json.RawMessage, dup *str
 		if err != nil {
 			return nil, nil, false
 		}
-		key, isKey := tok.(string)
-		if !isKey {
-			return nil, nil, false
-		}
+		key, _ := tok.(string) // At a key, Token gives a string or an error.
 		if _, seen := values[key]; seen {
 			return nil, &key, true
 		}
@@ -120,6 +104,9 @@ func topFields(raw json.RawMessage) (values map[string]json.RawMessage, dup *str
 		}
 		values[key] = value
 	}
+	if _, err := dec.Token(); err != nil { // More is false at a bad closing byte.
+		return nil, nil, false
+	}
 	return values, nil, true
 }
 
@@ -128,41 +115,36 @@ func checkField(f field, value []byte, args *checkedArgs) *proto.Error {
 	if string(value) == "null" && !f.required {
 		return new(fieldRefusal(f.name+" must not be null", "Remove "+f.name+", or set it to "+f.form+"."))
 	}
-	bad := new(fieldRefusal(f.name+" must be "+f.form, "Set "+f.name+" to "+f.form+"."))
+	ok := false
 	switch f.kind {
-	case kindTabID:
-		n, ok := wholeNumber(value)
-		if !ok || n > maxTabID {
-			return bad
-		}
-		args.TabID = &n
-	case kindMaxChars:
-		n, ok := wholeNumber(value)
-		if !ok || n < 1 || n > maxCharsCap {
-			return bad
+	case kindTabID, kindMaxChars:
+		n, isNumber := wholeNumber(value)
+		low, high := f.kind.bounds()
+		ok = isNumber && low <= n && n <= high
+		if ok && f.kind == kindTabID {
+			args.TabID = &n
 		}
 	case kindText:
-		if s, ok := jsonString(value); !ok || s == "" {
-			return bad
+		s, isString := jsonString(value)
+		ok = isString && s != ""
+	case kindURL, kindHistoryURL:
+		s, isString := jsonString(value)
+		ok = isString
+		if ok {
+			args.URL, args.History = &s, f.kind == kindHistoryURL
 		}
-	case kindURL:
-		s, ok := jsonString(value)
-		if !ok {
-			return bad
-		}
-		args.URL = &s
+	}
+	if !ok {
+		return new(fieldRefusal(f.name+" must be "+f.form, "Set "+f.name+" to "+f.form+"."))
 	}
 	return nil
 }
 
-// wholeNumber reads a JSON number with digits only. Atoi refuses 1.0, 1e2, a
-// quoted number, null, and overflow. A minus sign fails, also on -0.
+// wholeNumber reads a JSON number with digits only. ParseUint refuses a sign, also
+// on -0, and 1.0, 1e2, a quoted number, null, and overflow.
 func wholeNumber(value []byte) (int, bool) {
-	if bytes.HasPrefix(value, []byte("-")) {
-		return 0, false
-	}
-	n, err := strconv.Atoi(string(value))
-	return n, err == nil
+	n, err := strconv.ParseUint(string(value), 10, 63)
+	return int(n), err == nil
 }
 
 // jsonString reads a JSON string. The first-byte check is needed, because

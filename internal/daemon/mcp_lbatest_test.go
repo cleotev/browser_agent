@@ -174,9 +174,8 @@ func TestMCPInitializeAndList(t *testing.T) {
 		}
 	}
 	slices.Sort(names)
-	want := []string{"browser_launch", "browser_status", "navigate", "page_text", "tab_close", "tab_list", "tab_open"}
-	if !slices.Equal(names, want) {
-		t.Errorf("tools = %v, want %v", names, want)
+	if !slices.Equal(names, allTools) {
+		t.Errorf("tools = %v, want %v", names, allTools)
 	}
 }
 
@@ -362,12 +361,12 @@ func TestMCPCancelledKeepsBlockedTab(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	ch := mcpSend(ctx, cs, "tab_close", `{"tab_id":12}`)
-	recv(t, entered, "the call at the gate")
+	waitChanged(t, entered, "the call at the gate")
 	cancel()
 	if r := mcpWait(t, ch); r.err == nil {
 		t.Fatalf("a cancelled call ended with a result: %+v", r.res)
 	}
-	recv(t, left, "the call past the gate")
+	waitChanged(t, left, "the call past the gate")
 	h.wantNoLines(t, f)
 	if !h.events.blockedNow(12) {
 		t.Fatal("a cancelled call used up the block")
@@ -377,16 +376,6 @@ func TestMCPCancelledKeepsBlockedTab(t *testing.T) {
 	wantRefusal(t, block, proto.CodeDebuggerDetached, proto.SourceBuiltin)
 	if got := eventsOf(block); len(got) != 1 {
 		t.Errorf("events = %v, want the event that the cancelled call kept", got)
-	}
-}
-
-// recv waits for one value on ch.
-func recv(t *testing.T, ch <-chan struct{}, want string) {
-	t.Helper()
-	select {
-	case <-ch:
-	case <-time.After(deadline):
-		t.Fatalf("want %s: not within %v", want, deadline)
 	}
 }
 
@@ -431,8 +420,9 @@ func TestUC16NavigateErrorsCarryFix(t *testing.T) {
 	wantRefusal(t, mcpBlock(t, ch), proto.CodePolicyRestricted, proto.SourceOrganization)
 }
 
-// TestOverrideReplacesForward uses the seam of #16 and #19. The test writes the
-// handlers before its first call, and only a call reads them.
+// TestOverrideReplacesForward sets h.tools[...].handler directly, which has the
+// effect of the toolOverrides seam of #16 and #19. It writes the second handler
+// after the first call has ended, so no call runs during a write.
 func TestOverrideReplacesForward(t *testing.T) {
 	h, cs := startMCPDaemon(t, daemonOpts{})
 	f := h.connect(t, "b1")

@@ -2,7 +2,6 @@ package daemon
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"io"
@@ -126,7 +125,7 @@ func TestCanonicalArgs(t *testing.T) {
 }
 
 func TestLoopKeySeparatesToolAndArgs(t *testing.T) {
-	key := func(tool, raw string) [sha256.Size]byte {
+	key := func(tool, raw string) callKey {
 		return loopKey(tool, canonicalArgs(json.RawMessage(raw)))
 	}
 	base := key("navigate", `{"a":1}`)
@@ -160,14 +159,20 @@ func TestLoopRepeatedKeyAllowsTheFix(t *testing.T) {
 	}
 }
 
+// do runs one call through h and fails the test on a Go error.
+func do(t *testing.T, h mcp.MethodHandler, ctx context.Context, tool, args string) {
+	t.Helper()
+	if _, err := h(ctx, methodCall, toolCall(tool, args)); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestLoopFourthRefused(t *testing.T) {
 	d := bareDaemon(t, Config{})
 	s := &spy{f: failing}
 	h := d.recordCall(d.breakLoop(s.next))
 	for range 3 {
-		if _, err := h(t.Context(), methodCall, toolCall("navigate", `{"tab_id":1,"url":"http://a/"}`)); err != nil {
-			t.Fatal(err)
-		}
+		do(t, h, t.Context(), "navigate", `{"tab_id":1,"url":"http://a/"}`)
 	}
 	for _, args := range []string{`{"url":"http://a/","tab_id":1}`, ` { "tab_id" : 1, "url" : "http://a/" } `} {
 		block := callTool(t, h, t.Context(), "navigate", args)
@@ -178,9 +183,7 @@ func TestLoopFourthRefused(t *testing.T) {
 	if got := s.runs.Load(); got != 3 {
 		t.Errorf("handler ran %d times, want 3", got)
 	}
-	if _, err := h(t.Context(), methodCall, toolCall("navigate", `{"tab_id":2,"url":"http://a/"}`)); err != nil {
-		t.Fatal(err)
-	}
+	do(t, h, t.Context(), "navigate", `{"tab_id":2,"url":"http://a/"}`)
 	if got := s.runs.Load(); got != 4 {
 		t.Errorf("other arguments: handler ran %d times, want 4", got)
 	}
@@ -277,16 +280,12 @@ func TestLoopCancelledSuccessDoesNotClear(t *testing.T) {
 	s := &spy{f: failing}
 	h := d.recordCall(d.breakLoop(s.next))
 	for range 3 {
-		if _, err := h(t.Context(), methodCall, toolCall("navigate", `{"tab_id":1,"url":"http://a/"}`)); err != nil {
-			t.Fatal(err)
-		}
+		do(t, h, t.Context(), "navigate", `{"tab_id":1,"url":"http://a/"}`)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	s.f = func(context.Context) (mcp.Result, error) { return &mcp.CallToolResult{}, nil }
-	if _, err := h(ctx, methodCall, toolCall("tab_list", "")); err != nil {
-		t.Fatal(err)
-	}
+	do(t, h, ctx, "tab_list", "")
 	if block := callTool(t, h, t.Context(), "navigate", `{"tab_id":1,"url":"http://a/"}`); block["code"] != "repeated_failure" {
 		t.Errorf("block = %v", block)
 	}
@@ -325,9 +324,7 @@ func TestLoopNoCountAndBindDeclined(t *testing.T) {
 			}}
 			h := d.recordCall(d.breakLoop(s.next))
 			for range 5 {
-				if _, err := h(t.Context(), methodCall, toolCall("tab_list", "")); err != nil {
-					t.Fatal(err)
-				}
+				do(t, h, t.Context(), "tab_list", "")
 			}
 			if got := s.runs.Load(); got != 5 {
 				t.Errorf("handler ran %d times, want 5", got)
@@ -343,28 +340,22 @@ func TestLoopSuccessClearsAll(t *testing.T) {
 		return &mcp.CallToolResult{IsError: !good}, nil
 	}}
 	h := d.recordCall(d.breakLoop(s.next))
-	do := func(tool string) {
-		t.Helper()
-		if _, err := h(t.Context(), methodCall, toolCall(tool, "")); err != nil {
-			t.Fatal(err)
-		}
-	}
 	for range 3 {
-		do("tab_list")
-		do("browser_status")
+		do(t, h, t.Context(), "tab_list", "")
+		do(t, h, t.Context(), "browser_status", "")
 	}
 	if got := s.runs.Load(); got != 6 {
 		t.Fatalf("handler ran %d times, want 6", got)
 	}
-	do("tab_list")
+	do(t, h, t.Context(), "tab_list", "")
 	if got := s.runs.Load(); got != 6 {
 		t.Fatalf("fourth call ran the handler")
 	}
 	good = true
-	do("tab_open")
+	do(t, h, t.Context(), "tab_open", "")
 	good = false
-	do("tab_list")
-	do("browser_status")
+	do(t, h, t.Context(), "tab_list", "")
+	do(t, h, t.Context(), "browser_status", "")
 	if got := s.runs.Load(); got != 9 {
 		t.Errorf("handler ran %d times, want 9: a success must clear each key", got)
 	}

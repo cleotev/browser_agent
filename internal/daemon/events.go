@@ -7,8 +7,9 @@ import (
 )
 
 // eventQueue holds the events for the next tool call and the tabs that a detach
-// blocked. It has no bound: events come from user actions, and each call empties
-// it. It is safe for concurrent use.
+// blocked. It has no bound: events come from user actions, and the next call that
+// is not cancelled empties the queue. A blocked tab stays until a call names it. It
+// is safe for concurrent use.
 type eventQueue struct {
 	mu      sync.Mutex
 	items   []proto.Envelope

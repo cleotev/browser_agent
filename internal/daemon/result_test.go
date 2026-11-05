@@ -25,8 +25,8 @@ const schemaDir = "../../schema"
 // eventsFirst is the check of schema/README.md for the first key of a block.
 var eventsFirst = regexp.MustCompile(`^\s*\{\s*"events"\s*:`)
 
-// mcpSchema is the root of mcp_result.schema.json, resolved once.
-var mcpSchema = sync.OnceValues(func() (*jsonschema.Resolved, error) {
+// resolveSchema returns the root of one file in schemaDir.
+func resolveSchema(file string) (*jsonschema.Resolved, error) {
 	load := func(u *url.URL) (*jsonschema.Schema, error) {
 		data, err := os.ReadFile(filepath.Join(schemaDir, path.Base(u.Path)))
 		if err != nil {
@@ -35,16 +35,15 @@ var mcpSchema = sync.OnceValues(func() (*jsonschema.Resolved, error) {
 		var s jsonschema.Schema
 		return &s, json.Unmarshal(data, &s)
 	}
-	data, err := os.ReadFile(filepath.Join(schemaDir, "mcp_result.schema.json"))
+	s, err := load(&url.URL{Path: file})
 	if err != nil {
 		return nil, err
 	}
-	var s jsonschema.Schema
-	if err := json.Unmarshal(data, &s); err != nil {
-		return nil, err
-	}
 	return s.Resolve(&jsonschema.ResolveOptions{Loader: load})
-})
+}
+
+// mcpSchema is the root of mcp_result.schema.json, resolved once.
+var mcpSchema = sync.OnceValues(func() (*jsonschema.Resolved, error) { return resolveSchema("mcp_result.schema.json") })
 
 // checkBlock fails the test unless raw passes the schema and has events first. It
 // returns the decoded block.
@@ -90,18 +89,18 @@ func okOutcome(t *testing.T, inner string) toolOutcome {
 }
 
 // wantFailure fails the test unless block is a failure with code.
-func wantFailure(t *testing.T, block []byte, isError bool, code proto.ErrorCode) map[string]any {
+func wantFailure(t *testing.T, block []byte, sum composed, code proto.ErrorCode) map[string]any {
 	t.Helper()
 	v := checkBlock(t, block)
-	if !isError || v["code"] != string(code) {
-		t.Errorf("got isError %v, block %s, want %s", isError, block, code)
+	if sum.Code != code || v["code"] != string(code) {
+		t.Errorf("got sum %+v, block %s, want %s", sum, block, code)
 	}
 	return v
 }
 
 func TestComposeEmptyEventsNotNull(t *testing.T) {
 	for _, o := range []toolOutcome{okOutcome(t, `{}`), failed(asleep())} {
-		block, _, _ := compose(o, nil, "h")
+		block, _ := compose(o, nil, "h")
 		if !strings.HasPrefix(string(block), `{"events":[],`) {
 			t.Errorf("block = %s", block)
 		}
@@ -113,7 +112,7 @@ func TestComposeEventsFirst(t *testing.T) {
 	events := []proto.Envelope{detachEvent(12), {Name: proto.EventGroupLost, Type: proto.TypeEvent}}
 	navigate := `{"tab_id":12,"page":{"untrusted":true,"url":"http://a/","title":"t"},"result":{"status":"complete","method":"direct"}}`
 	for _, o := range []toolOutcome{okOutcome(t, navigate), failed(detached())} {
-		block, _, _ := compose(o, events, "h")
+		block, _ := compose(o, events, "h")
 		got := checkBlock(t, block)["events"].([]any)
 		if len(got) != 2 {
 			t.Fatalf("events = %v, want 2", got)
@@ -130,9 +129,9 @@ func TestComposeEventsFirst(t *testing.T) {
 
 func TestComposeResultDefault(t *testing.T) {
 	for _, inner := range []string{`{}`, `{"result":null}`, `{"browser_id":"b","name":"n"}`} {
-		block, isError, _ := compose(okOutcome(t, inner), nil, "h")
-		if isError {
-			t.Errorf("%s: isError", inner)
+		block, sum := compose(okOutcome(t, inner), nil, "h")
+		if sum.Code != "" {
+			t.Errorf("%s: code %s", inner, sum.Code)
 		}
 		v := checkBlock(t, block)
 		if r, ok := v["result"].(map[string]any); !ok || len(r) != 0 {
@@ -176,10 +175,10 @@ func TestComposeBadInner(t *testing.T) {
 			if tt.noBrowser {
 				b = nil
 			}
-			block, isError, sum := compose(toolOutcome{Reply: Reply{Envelope: tt.env, Browser: b}}, nil, "h")
-			v := wantFailure(t, block, isError, proto.CodeCDPError)
-			if v["fix"] != badResponseFix || sum.Code != proto.CodeCDPError {
-				t.Errorf("block %s, sum %+v", block, sum)
+			block, sum := compose(toolOutcome{Reply: Reply{Envelope: tt.env, Browser: b}}, nil, "h")
+			v := wantFailure(t, block, sum, proto.CodeCDPError)
+			if v["fix"] != retryFix {
+				t.Errorf("block %s", block)
 			}
 		})
 	}
@@ -189,12 +188,12 @@ func TestComposeKeepsBrowserError(t *testing.T) {
 	e := proto.MustError(proto.CodePolicyRestricted, "blocked", "Ask the user.", proto.SourceOrganization)
 	env := proto.NewResponseError("r", e)
 	env.CDP = []string{"Page.navigate"}
-	block, isError, sum := compose(toolOutcome{Reply: Reply{Envelope: env, Browser: someBrowser()}}, nil, "h")
-	v := wantFailure(t, block, isError, proto.CodePolicyRestricted)
+	block, sum := compose(toolOutcome{Reply: Reply{Envelope: env, Browser: someBrowser()}}, nil, "h")
+	v := wantFailure(t, block, sum, proto.CodePolicyRestricted)
 	if v["source"] != "organization" || v["fix"] != "Ask the user." {
 		t.Errorf("block = %s", block)
 	}
-	if sum.Code != proto.CodePolicyRestricted || !slices.Equal(sum.CDP, env.CDP) {
+	if !slices.Equal(sum.CDP, env.CDP) {
 		t.Errorf("sum = %+v", sum)
 	}
 	if strings.Contains(string(block), "Page.navigate") {
@@ -207,9 +206,9 @@ func TestComposeStripsBrowserIDAndCDP(t *testing.T) {
 		`"result":{"ok":true,"browser_id":"<uuid>","cdp":["Page.navigate"]}}`
 	o := okOutcome(t, inner)
 	o.Reply.Envelope.CDP = []string{"Page.navigate"}
-	block, isError, sum := compose(o, nil, "h")
-	if isError {
-		t.Fatalf("isError: %s", block)
+	block, sum := compose(o, nil, "h")
+	if sum.Code != "" {
+		t.Fatalf("failure: %s", block)
 	}
 	checkBlock(t, block)
 	for _, word := range []string{"browser_id", "cdp", "uuid", "Page.navigate"} {
@@ -225,7 +224,7 @@ func TestComposeStripsBrowserIDAndCDP(t *testing.T) {
 func TestComposeUnpairedNulls(t *testing.T) {
 	o := okOutcome(t, `{}`)
 	o.Reply.Browser = &Browser{Name: "Google Chrome", OS: "macOS", ChromeVersion: "1"}
-	block, _, _ := compose(o, nil, "h")
+	block, _ := compose(o, nil, "h")
 	header := checkBlock(t, block)["browser"].(map[string]any)
 	for _, key := range []string{"label", "profile"} {
 		if value, ok := header[key]; !ok || value != nil {
@@ -239,7 +238,7 @@ func TestComposeUnpairedNulls(t *testing.T) {
 
 func TestComposeKeepsHTMLBytes(t *testing.T) {
 	inner := `{"tab_id":1,"page":{"untrusted":true,"url":"http://a/?x=1&y=2","title":"<t>","text":"a & b <c> d"},"result":{}}`
-	block, _, _ := compose(okOutcome(t, inner), nil, "h")
+	block, _ := compose(okOutcome(t, inner), nil, "h")
 	for _, want := range []string{"a & b <c> d", "x=1&y=2", `"title":"<t>"`} {
 		if !strings.Contains(string(block), want) {
 			t.Errorf("block does not hold %q: %s", want, block)
@@ -251,9 +250,9 @@ func TestComposeKeepsHTMLBytes(t *testing.T) {
 func TestComposeResultOverride(t *testing.T) {
 	o := okOutcome(t, `{"browser_id":"b"}`)
 	o.Result = json.RawMessage(`{"paired":true,"protocol_version":1,"extension_version":"0.1.0","group":[],"permissions":"none (M1)"}`)
-	block, isError, _ := compose(o, nil, "h")
-	if isError {
-		t.Fatalf("isError: %s", block)
+	block, sum := compose(o, nil, "h")
+	if sum.Code != "" {
+		t.Fatalf("failure: %s", block)
 	}
 	if got := checkBlock(t, block)["result"].(map[string]any); got["paired"] != true {
 		t.Errorf("result = %v", got)
@@ -262,7 +261,7 @@ func TestComposeResultOverride(t *testing.T) {
 
 func TestComposeSum(t *testing.T) {
 	navigate := `{"tab_id":12,"page":{"untrusted":true,"url":"http://a/","title":"t"},"result":{"status":"complete","method":"history"}}`
-	_, _, sum := compose(okOutcome(t, navigate), nil, "h")
+	_, sum := compose(okOutcome(t, navigate), nil, "h")
 	if sum.Code != "" || sum.Method != "history" || sum.URL != "http://a/" {
 		t.Errorf("sum = %+v", sum)
 	}
@@ -275,21 +274,13 @@ func TestComposeMatchesFixtures(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			block, isError, _ := compose(okOutcome(t, string(raw)), []proto.Envelope{detachEvent(12)}, "h")
-			if isError {
-				t.Fatalf("isError: %s", block)
+			block, sum := compose(okOutcome(t, string(raw)), []proto.Envelope{detachEvent(12)}, "h")
+			if sum.Code != "" {
+				t.Fatalf("failure: %s", block)
 			}
 			checkBlock(t, block)
 		})
 	}
-}
-
-func TestEncodeFailedIsAValidBlock(t *testing.T) {
-	block, _, _ := compose(failed(badResponse()), nil, "h")
-	if string(block) != encodeFailed {
-		t.Errorf("encodeFailed = %s, want %s", encodeFailed, block)
-	}
-	checkBlock(t, []byte(encodeFailed))
 }
 
 func TestHostName(t *testing.T) {
