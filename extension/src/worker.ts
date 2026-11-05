@@ -29,6 +29,7 @@ import {
 } from "./prompt_router.js";
 import { markCallsLost, recordCall } from "./ring.js";
 import { forgetGroup, removeTab } from "./store.js";
+import { navigate } from "./tools/navigate.js";
 import { browserStatus } from "./tools/status.js";
 import { tabClose, tabList, tabOpen } from "./tools/tabs.js";
 
@@ -36,6 +37,7 @@ registerTool("browser_status", browserStatus);
 registerTool("tab_open", tabOpen);
 registerTool("tab_close", tabClose);
 registerTool("tab_list", tabList);
+registerTool("navigate", navigate);
 registerControl("bind_prompt", handleBindPrompt);
 
 const wake = (): void => {

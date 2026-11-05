@@ -8,8 +8,8 @@ import type { ToolHandler } from "../dispatch.js";
 import { ToolError, unknownTabError } from "../dispatch.js";
 import { joinGroup, stripCall } from "../group.js";
 import { waitForLoad } from "../load_wait.js";
-import { getGroups, getTabs, ownerOf, removeTab } from "../store.js";
-import { type LiveTab, liveTabs, pageHeader } from "../tab_read.js";
+import { getGroups, getTabs, removeTab } from "../store.js";
+import { type LiveTab, liveTabs, loadedPage, pageHeader } from "../tab_read.js";
 
 const BLANK = "about:blank";
 
@@ -65,14 +65,7 @@ export const tabOpen: ToolHandler = async ({ client, args }) => {
   const { id, tab } = await newTab(client, url);
   await joinTab(client, id, tab.windowId);
   if (url !== BLANK) await waitForLoad(id);
-  // The tab can leave the set after the join. Every returned id is in the set.
-  if ((await ownerOf(id)) !== client) throw new ToolError(unknownTabError(id));
-  try {
-    const page = pageHeader(await chrome.tabs.get(id), url);
-    return { result: { tab_id: id, page, result: {} }, cdp: [] };
-  } catch (thrown) {
-    throw new ToolError(tabFailure(thrown, id, "the tab read"));
-  }
+  return { result: { tab_id: id, page: await loadedPage(client, id, url), result: {} }, cdp: [] };
 };
 
 // What `tabs.remove` does on a page with `beforeunload` is unverified. A hang ends
