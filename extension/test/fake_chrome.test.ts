@@ -228,7 +228,7 @@ test("remove of an absent key fires nothing", async () => {
   assert.deepEqual(fired, []);
 });
 
-test("restart leaves only the new worker's listener on the four new lists", async (t) => {
+test("restart leaves only the new worker's listener on the seven new lists", async (t) => {
   const env = await bootWorker(t);
   const { chrome } = env;
   const events = [
@@ -236,10 +236,13 @@ test("restart leaves only the new worker's listener on the four new lists", asyn
     chrome.tabs.onUpdated,
     chrome.tabGroups.onRemoved,
     chrome.storage.session.onChanged,
+    chrome.windows.onRemoved,
+    chrome.runtime.onConnect,
+    chrome.runtime.onMessage,
   ];
   for (const event of events) event.addListener(() => {});
   await restart(env);
-  assert.deepEqual(events.map((event) => event.listeners.length), [1, 1, 1, 1]);
+  assert.deepEqual(events.map((event) => event.listeners.length), [1, 1, 1, 1, 1, 1, 1]);
 });
 
 const PANEL_FILTER = { contextTypes: ["SIDE_PANEL"] };
@@ -424,7 +427,6 @@ test("restart closes page ports and keeps page listeners", async (t) => {
 test("a page's timer set in onDisconnect survives a restart", async (t) => {
   const env = await bootWorker(t);
   const { chrome } = env;
-  chrome.runtime.onConnect.addListener(() => {});
   const page = await connectPanel(chrome);
   let fired = 0;
   page.onDisconnect.addListener(() => setTimeout(() => fired++, 1_000));

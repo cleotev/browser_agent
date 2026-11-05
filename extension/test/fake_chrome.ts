@@ -632,6 +632,9 @@ export function fakeChrome(options: FakeChromeOptions = {}) {
       tabsOnUpdated: chrome.tabs.onUpdated.listeners.length,
       groupOnRemoved: chrome.tabGroups.onRemoved.listeners.length,
       storageOnChanged: chrome.storage.session.onChanged.listeners.length,
+      windowsOnRemoved: chrome.windows.onRemoved.listeners.length,
+      onConnect: chrome.runtime.onConnect.listeners.length,
+      onMessage: chrome.runtime.onMessage.listeners.length,
     };
   };
 
