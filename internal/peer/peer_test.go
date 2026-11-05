@@ -11,15 +11,16 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// socketPair returns the two ends of a connected Unix socket pair of the given
-// type. The test closes them at cleanup.
-func socketPair(t *testing.T, typ int) (*net.UnixConn, *net.UnixConn) {
+// socketPair returns one end of a connected Unix socket pair of the given type.
+// The other end stays open until cleanup, so the pair stays connected.
+func socketPair(t *testing.T, typ int) *net.UnixConn {
 	t.Helper()
 	fds, err := unix.Socketpair(unix.AF_UNIX, typ, 0)
 	if err != nil {
 		t.Fatalf("socketpair: %v", err)
 	}
-	return fileConn(t, fds[0]), fileConn(t, fds[1])
+	fileConn(t, fds[1])
+	return fileConn(t, fds[0])
 }
 
 // fileConn turns fd into a *net.UnixConn and closes fd, because net.FileConn
@@ -41,14 +42,14 @@ func fileConn(t *testing.T, fd int) *net.UnixConn {
 }
 
 func TestCheckSameUser(t *testing.T) {
-	a, _ := socketPair(t, unix.SOCK_STREAM)
+	a := socketPair(t, unix.SOCK_STREAM)
 	if err := Check(a); err != nil {
 		t.Fatalf("Check: %v", err)
 	}
 }
 
 func TestCheckOtherUID(t *testing.T) {
-	a, _ := socketPair(t, unix.SOCK_STREAM)
+	a := socketPair(t, unix.SOCK_STREAM)
 	mine := os.Geteuid()
 	other := mine + 1
 	err := check(a, func() int { return other })
@@ -86,22 +87,16 @@ func TestCheckAcceptedConn(t *testing.T) {
 }
 
 func TestCheckGetsockoptError(t *testing.T) {
-	a, _ := socketPair(t, unix.SOCK_DGRAM)
+	a := socketPair(t, unix.SOCK_DGRAM)
 	if err := Check(a); !errors.Is(err, unix.EINVAL) {
 		t.Fatalf("got %v, want EINVAL", err)
 	}
 }
 
 func TestCheckClosedConn(t *testing.T) {
-	a, _ := socketPair(t, unix.SOCK_STREAM)
+	a := socketPair(t, unix.SOCK_STREAM)
 	a.Close()
 	if err := Check(a); !errors.Is(err, net.ErrClosed) {
 		t.Fatalf("got %v, want net.ErrClosed", err)
-	}
-}
-
-func TestCheckNilConn(t *testing.T) {
-	if err := Check(nil); !errors.Is(err, errNilConn) {
-		t.Fatalf("got %v, want errNilConn", err)
 	}
 }

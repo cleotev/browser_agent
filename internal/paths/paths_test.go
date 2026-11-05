@@ -17,13 +17,16 @@ import (
 )
 
 // These tests compute paths as strings only. No test opens, makes, or lists a
-// path under the real home or the real Chrome folder. HOME itself stays real in
-// the parent process: realHome uses it only to build expected values.
+// path under the real home or the real Chrome folder. realHome comes from
+// user.Current and only builds expected values.
 
 const (
 	childEnv  = "LBA_PATHS_CHILD"
 	samplePID = 4242
 	fakeHome  = "/tmp/fake" // Never made. Only the child sees it, as HOME.
+
+	testRootDir = "/lba-test-root"
+	chromeHome  = "/lba-chrome-home"
 )
 
 // errorPaths lists every function that can return an error, by name.
@@ -152,6 +155,13 @@ func setUser(t *testing.T, fn func() (*user.User, error)) {
 }
 
 // wantLongPath fails the test unless err is ErrSocketPathLong.
+func wantNoChromeEnv(t *testing.T) {
+	t.Helper()
+	if got := ChromeEnv(); len(got) != 0 {
+		t.Fatalf("ChromeEnv = %q, want empty", got)
+	}
+}
+
 func wantLongPath(t *testing.T, err error) {
 	t.Helper()
 	if !errors.Is(err, ErrSocketPathLong) {
@@ -160,11 +170,7 @@ func wantLongPath(t *testing.T, err error) {
 }
 
 // pathOfLen returns a path of exactly n bytes.
-func pathOfLen(t *testing.T, n int) string {
-	t.Helper()
-	if n < 2 {
-		t.Fatalf("length %d is too short", n)
-	}
+func pathOfLen(n int) string {
 	return "/" + strings.Repeat("r", n-1)
 }
 
@@ -284,7 +290,7 @@ func TestSocketPathBoundary(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(fmt.Sprint(tt.size), func(t *testing.T) {
-			dir := pathOfLen(t, tt.size-len(name))
+			dir := pathOfLen(tt.size - len(name))
 			got, err := socketPathIn(dir, 12345)
 			if !tt.long {
 				if err != nil {
@@ -359,14 +365,14 @@ func TestShortRootRule(t *testing.T) {
 		root string
 		long bool
 	}{
-		{"87 bytes", pathOfLen(t, 87), false},
-		{"88 bytes", pathOfLen(t, 88), true},
+		{"81 bytes", pathOfLen(81), false},
+		{"82 bytes", pathOfLen(82), true},
 		{"long test name in TempDir", longTempDir, true},
 		{"short root", "/tmp/lba", false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := socketPathIn(filepath.Join(tt.root, "sock"), pid)
+			_, err := socketPathIn(filepath.Join(tt.root, "state", "sock"), pid)
 			if tt.long {
 				wantLongPath(t, err)
 			} else if err != nil {

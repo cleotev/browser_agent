@@ -6,12 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 )
 
@@ -409,12 +411,7 @@ func TestReadFolderIsError(t *testing.T) {
 		t.Fatalf("mkdir: %v", err)
 	}
 	_, err := s.Read()
-	if err == nil || errors.Is(err, ErrCorrupt) {
-		t.Fatalf("got %v, want a read error", err)
-	}
-	if !strings.Contains(err.Error(), s.path) {
-		t.Errorf("error %q does not name %s", err, s.path)
-	}
+	wantError(t, err, syscall.EISDIR, s.path)
 }
 
 func TestUpsertCorruptNeverOverwrites(t *testing.T) {
@@ -462,13 +459,7 @@ func TestWriteFailureRemovesTemp(t *testing.T) {
 	if err := os.Mkdir(s.path, 0o700); err != nil { // A rename onto a folder fails.
 		t.Fatalf("mkdir: %v", err)
 	}
-	err := s.write([]Record{recA})
-	if err == nil {
-		t.Fatal("write passed, want an error")
-	}
-	if !strings.Contains(err.Error(), s.path) {
-		t.Errorf("error %q does not name %s", err, s.path)
-	}
+	wantError(t, s.write([]Record{recA}), fs.ErrExist, s.path)
 	wantNames(t, s, "pairing.json") // The folder, and no temporary file.
 }
 

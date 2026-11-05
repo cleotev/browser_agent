@@ -58,12 +58,7 @@ func StateDir() (string, error) {
 
 // SocketDir returns the folder of the daemon sockets. It returns the error of
 // Home.
-func SocketDir() (string, error) {
-	if r := testRoot(); r != "" {
-		return filepath.Join(r, "sock"), nil
-	}
-	return child(StateDir, "sock")
-}
+func SocketDir() (string, error) { return child(StateDir, "sock") }
 
 // ConfigDir returns the folder of config, policy.md, and accounts.md. LBA_HOME
 // moves it, and an empty LBA_HOME counts as unset. A relative LBA_HOME returns an
@@ -104,9 +99,9 @@ func RegistrationDir() (string, error) { return child(chromeDataDir, "NativeMess
 // the same path. It returns ErrSocketPathLong if the path is over 103 bytes, and
 // the error of Home.
 //
-// Short-root rule: a test root must be at most 87 bytes, because /sock/99999.sock
-// is 16 bytes. t.TempDir passes for a short test name and fails for a long one.
-// os.MkdirTemp("", "lba") fits.
+// Short-root rule: a test root must be at most 81 bytes, because
+// /state/sock/99999.sock is 22 bytes. t.TempDir passes for a short test name and
+// fails for a long one. os.MkdirTemp("", "lba") fits.
 func SocketPath(pid int) (string, error) {
 	dir, err := SocketDir()
 	if err != nil {
@@ -117,8 +112,8 @@ func SocketPath(pid int) (string, error) {
 
 // ChromePath returns the Chrome executable.
 func ChromePath() string {
-	if r := testRoot(); r != "" && testChromeHome() == "" {
-		return filepath.Join(r, "bin", "chrome")
+	if p := testChromePath(); p != "" {
+		return p
 	}
 	return chromeBinary
 }

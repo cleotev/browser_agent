@@ -23,7 +23,7 @@ const (
 	goTestCall    = "go CGO_ENABLED=0 test ./..."
 	goTagTestCall = "go CGO_ENABLED=0 test -tags lbatest ./internal/..."
 	goVetCall     = "go CGO_ENABLED=0 vet ./..."
-	goTagVetCall  = "go CGO_ENABLED=0 vet -tags lbatest ./internal/..."
+	goTagVetCall  = "go CGO_ENABLED=0 vet -tags lbatest ./..."
 	npmCiCall     = "npm in extension: ci"
 	npmTestCall   = "npm in extension: test"
 	tscCall       = "local tsc in extension: -p ."
@@ -216,7 +216,7 @@ func TestGitignoreRules(t *testing.T) {
 	}
 }
 
-// stubFail makes a stub exit with code when its first argument is arg.
+// stubFail makes a stub exit with code when its arguments start with arg.
 type stubFail struct {
 	arg  string
 	code int
@@ -235,7 +235,6 @@ type bedOptions struct {
 	extension   bool // write extension/package.json
 	nodeModules bool // install the local tsc before make runs
 	goFail      stubFail
-	goTagFail   int // exit code of the go stub on a -tags run, 0 for none
 	npmFail     stubFail
 	tscFail     stubFail
 }
@@ -247,13 +246,7 @@ func newMakeBed(t *testing.T, opts bedOptions) *makeBed {
 	b.log = filepath.Join(b.bin, "calls.log")
 	writeFile(t, filepath.Join(b.dir, "Makefile"), readRepoFile(t, "Makefile"), 0o644)
 
-	// stubFail compares $1, which is test in both go test runs, so the tagged
-	// run needs its own check on $2.
-	var goAfter string
-	if opts.goTagFail != 0 {
-		goAfter = fmt.Sprintf("if [ \"$2\" = -tags ]; then exit %d; fi\n", opts.goTagFail)
-	}
-	writeStub(t, filepath.Join(b.bin, "go"), `go CGO_ENABLED=$CGO_ENABLED`, opts.goFail, goAfter)
+	writeStub(t, filepath.Join(b.bin, "go"), `go CGO_ENABLED=$CGO_ENABLED`, opts.goFail, "")
 	// npm ci is what brings the local tsc in a real tree.
 	writeStub(t, filepath.Join(b.bin, "npm"), `npm in ${PWD##*/}:`, opts.npmFail, `
 if [ "$1" = ci ]; then
@@ -293,7 +286,7 @@ func writeStub(t *testing.T, path, label string, fail stubFail, after string) {
 	t.Helper()
 	script := "#!/bin/sh\necho \"" + label + " $*\" >> \"$STUB_LOG\"\n"
 	if fail.code != 0 {
-		script += fmt.Sprintf("if [ \"$1\" = %q ]; then exit %d; fi\n", fail.arg, fail.code)
+		script += fmt.Sprintf("case \"$*\" in %q*) exit %d;; esac\n", fail.arg, fail.code)
 	}
 	writeFile(t, path, script+after, 0o755)
 }
@@ -426,11 +419,11 @@ func TestMakeTestFailsOnGoFailure(t *testing.T) {
 		wantMakeFails(t, opts, "test", 1, goTestCall)
 	})
 	t.Run("tagged run fails", func(t *testing.T) {
-		out := wantMakeFails(t, bedOptions{goTagFail: 6}, "test", 6, goTestCall, goTagTestCall)
+		out := wantMakeFails(t, bedOptions{goFail: stubFail{"test -tags", 6}}, "test", 6, goTestCall, goTagTestCall)
 		if strings.Contains(out, skipNpm) {
 			t.Errorf("make went on after the tagged run failed:\n%s", out)
 		}
-		opts := bedOptions{extension: true, nodeModules: true, goTagFail: 6}
+		opts := bedOptions{extension: true, nodeModules: true, goFail: stubFail{"test -tags", 6}}
 		wantMakeFails(t, opts, "test", 6, goTestCall, goTagTestCall)
 	})
 }

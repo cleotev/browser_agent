@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-// Every test here works under t.TempDir. Its leaf folder is 0755 under a normal
+// Every test that makes a folder works under t.TempDir. Its leaf folder is 0755 under a normal
 // umask, so a test uses a child of it.
 
 // wantMode fails the test unless path has these permission bits.

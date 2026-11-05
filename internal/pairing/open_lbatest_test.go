@@ -3,10 +3,8 @@
 package pairing
 
 import (
-	"errors"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/cleotev/browser_agent/internal/paths"
@@ -31,13 +29,7 @@ func TestOpenUsesStateDir(t *testing.T) {
 			t.Errorf("stat: %v", err)
 		}
 	}
-	fi, err := os.Stat(state)
-	if err != nil {
-		t.Fatalf("stat: %v", err)
-	}
-	if got := fi.Mode().Perm(); got != 0o700 {
-		t.Errorf("state folder mode %04o, want 0700", got)
-	}
+	wantMode(t, state, 0o700)
 }
 
 func TestOpenBadStateDir(t *testing.T) {
@@ -51,10 +43,5 @@ func TestOpenBadStateDir(t *testing.T) {
 		t.Fatalf("chmod: %v", err)
 	}
 	_, err := Open()
-	if !errors.Is(err, paths.ErrBadDir) {
-		t.Fatalf("got %v, want ErrBadDir", err)
-	}
-	if !strings.Contains(err.Error(), state) {
-		t.Errorf("error %q does not name %s", err, state)
-	}
+	wantError(t, err, paths.ErrBadDir, state)
 }

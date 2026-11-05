@@ -18,6 +18,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"golang.org/x/sys/unix"
 
@@ -117,12 +118,11 @@ func (s *Store) find(match func(Record) bool) (Record, bool, error) {
 	if err != nil {
 		return Record{}, false, err
 	}
-	for _, r := range list {
-		if match(r) {
-			return r, true, nil
-		}
+	i := slices.IndexFunc(list, match)
+	if i < 0 {
+		return Record{}, false, nil
 	}
-	return Record{}, false, nil
+	return list[i], true, nil
 }
 
 // Upsert writes r under the lock and keeps one record for each browser_id and one

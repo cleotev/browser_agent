@@ -10,11 +10,7 @@ import (
 	"testing"
 )
 
-const (
-	testRootDir  = "/lba-test-root"
-	chromeHome   = "/lba-chrome-home"
-	mirroredData = chromeHome + "/Library/Application Support/Google/Chrome"
-)
+const mirroredData = chromeHome + "/Library/Application Support/Google/Chrome"
 
 // rootLayout returns the value of every path under testRootDir.
 func rootLayout(t *testing.T) map[string]string {
@@ -23,14 +19,14 @@ func rootLayout(t *testing.T) map[string]string {
 	return map[string]string{
 		"Home":            realHome(t), // Never moved.
 		"StateDir":        state,
-		"SocketDir":       testRootDir + "/sock",
+		"SocketDir":       state + "/sock",
 		"ConfigDir":       testRootDir + "/config",
 		"AuditPath":       state + "/audit.jsonl",
 		"PairingPath":     state + "/pairing.json",
 		"PairingLockPath": state + "/pairing.lock",
 		"LocalStatePath":  testRootDir + "/chrome/Local State",
 		"RegistrationDir": testRootDir + "/chrome/NativeMessagingHosts",
-		"SocketPath":      fmt.Sprintf("%s/sock/%d.sock", testRootDir, samplePID),
+		"SocketPath":      fmt.Sprintf("%s/sock/%d.sock", state, samplePID),
 		"ChromePath":      testRootDir + "/bin/chrome",
 	}
 }
@@ -70,13 +66,11 @@ func TestRootWinsOverLBAHome(t *testing.T) {
 	wantPaths(t, allPaths(t), rootLayout(t))
 }
 
-// TestEmptyRootIsUnset relies on clearEnv, which sets both variables to empty.
+// TestEmptyRootIsUnset relies on clearEnv, which sets the three variables to empty.
 func TestEmptyRootIsUnset(t *testing.T) {
 	clearEnv(t)
 	wantPaths(t, allPaths(t), realLayout(t))
-	if got := ChromeEnv(); len(got) != 0 {
-		t.Fatalf("ChromeEnv = %q, want empty", got)
-	}
+	wantNoChromeEnv(t)
 }
 
 func TestChromeHomeMovesChromePaths(t *testing.T) {
@@ -105,17 +99,15 @@ func TestChromeHomeWinsOverRoot(t *testing.T) {
 func TestChromeEnvEmptyWithoutChromeHome(t *testing.T) {
 	clearEnv(t)
 	t.Setenv("LBA_TEST_ROOT", testRootDir)
-	if got := ChromeEnv(); len(got) != 0 {
-		t.Fatalf("ChromeEnv = %q, want empty", got)
-	}
+	wantNoChromeEnv(t)
 }
 
 func TestLongRootClearError(t *testing.T) {
 	clearEnv(t)
-	t.Setenv("LBA_TEST_ROOT", pathOfLen(t, 88))
+	t.Setenv("LBA_TEST_ROOT", pathOfLen(82))
 	_, err := SocketPath(99999)
 	wantLongPath(t, err)
-	t.Setenv("LBA_TEST_ROOT", pathOfLen(t, 87))
+	t.Setenv("LBA_TEST_ROOT", pathOfLen(81))
 	if _, err := SocketPath(99999); err != nil {
 		t.Fatal(err)
 	}
