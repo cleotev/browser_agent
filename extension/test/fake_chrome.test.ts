@@ -22,7 +22,7 @@ import {
   EXTENSION_NAME,
   FIRST_WINDOW,
 } from "./fake_chrome.ts";
-import { allTags, FakeDocument, find, textsOf } from "./fake_dom.ts";
+import { allTags, FakeDocument, find, findAll, textsOf } from "./fake_dom.ts";
 import { chromeFailure, TAB_STRIP_TEXT } from "./support.ts";
 
 const WINDOW_A = FIRST_WINDOW;
@@ -447,6 +447,7 @@ test("the fake DOM keeps markup as text and refuses innerHTML", () => {
   assert.deepEqual(textsOf(doc.body), ["a", "<img src=x>"]);
   assert.deepEqual(allTags(doc.body), ["body", "div", "button"]);
   assert.equal(find(doc.body, "button", "<img src=x>"), button);
+  assert.deepEqual(findAll(doc.body, "button"), [button]);
   assert.throws(() => (button.innerHTML = "x"), /not allowed/);
   assert.throws(() => (button.outerHTML = "x"), /not allowed/);
 });

@@ -901,6 +901,20 @@ export async function openPromptPage({ chrome }: PageEnv) {
   return page;
 }
 
+// An entry file takes its page from the globals, as it does in Chrome.
+export async function openEntry(t: TestContext, { chrome }: PageEnv, name: "panel" | "prompt") {
+  const page = { doc: new FakeDocument(), closes: 0 };
+  const globals = globalThis as any;
+  globals.document = page.doc;
+  globals.window = { close: () => void page.closes++ };
+  t.after(() => {
+    delete globals.document;
+    delete globals.window;
+  });
+  await onPage(chrome, name, () => {});
+  return page;
+}
+
 export async function tick(env: Env, ms: number) {
   env.t.mock.timers.tick(ms);
   await flush();

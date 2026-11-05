@@ -65,6 +65,10 @@ export function find(root: FakeElement, tag: string, text: string) {
   return elements(root).find((element) => element.tag === tag && element.textContent === text);
 }
 
+export function findAll(root: FakeElement, tag: string) {
+  return elements(root).filter((element) => element.tag === tag);
+}
+
 // Each piece of text in page order.
 export function textsOf(root: FakeElement): string[] {
   return root.nodes.flatMap((node) => (typeof node === "string" ? [node] : textsOf(node)));
