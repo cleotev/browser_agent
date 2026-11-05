@@ -39,7 +39,7 @@ Each run starts by removing `records.md`, `evidence/`, and `snippets/`, so no ol
 
 ## Order of a run
 
-`INV-BIND` comes first and makes a pairing record. Then the debug items run, the proof items, and the local items. `END` is the last step, and it shows that the real Chrome stayed untouched.
+`INV-BIND` comes first and makes a pairing record. Then the debug items run, the `uidrive` items, the proof items, and the local items. `END` is the last step, and it shows that the real Chrome stayed untouched.
 
 | Kind | What runs |
 |---|---|
@@ -84,7 +84,7 @@ Each snippet returns `{ok:true, records:{<id>:{...}}, detail:{...}}`, and it clo
 
 ## Prelude
 
-`run.sh` passes this file before each snippet. It sets `globalThis.inv`. `textNames` and `FIELD_ROLES` are copies of `extension/src/tools/pageText.ts`, and a test compares the role set. `item` turns a throw or a late snippet into `{ok:false, error, log}`, below the limit of the debug step.
+`run.sh` passes this file before each snippet. It sets `globalThis.inv`. `textNames` and `FIELD_ROLES` are copies of `extension/src/tools/pageText.ts`, and a test compares the role set. `HIDDEN_DROP` and `FIELDS_DROP` are the one list of `DROP` markers of the snippets. `item` turns a throw or a late snippet into `{ok:false, error, log}`, below the limit of the debug step.
 
 ```js snippet=prelude
 (() => {
@@ -93,7 +93,15 @@ Each snippet returns `{ok:true, records:{<id>:{...}}, detail:{...}}`, and it clo
   const LOAD_MS = 20000;
   const FIELD_ROLES = new Set(["textbox", "searchbox", "combobox", "spinbutton"]);
   const TEXT_ROLE = "StaticText";
+  const HIDDEN_DROP = [
+    "LBA-DROP-DISPLAY-NONE", "LBA-DROP-HIDDEN-INPUT", "LBA-DROP-PASSWORD", "LBA-DROP-TEXT-INPUT", "LBA-DROP-TEXTAREA",
+    "LBA-DROP-STYLE-DISPLAY", "LBA-DROP-STYLE-VISIBILITY", "LBA-DROP-CONTENTEDITABLE", "8675309", "2187",
+  ];
+  const FIELDS_DROP = [
+    "LBA-DROP-SEARCH", "LBA-DROP-COMBO-ROLE", "LBA-DROP-COMBO-LIST", "LBA-DROP-SELECT", "LBA-DROP-CE-PLAIN", "LBA-DROP-CE-ROLE",
+  ];
 
+  const yesNo = (flag) => (flag ? "yes" : "no");
   const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
   const send = (tabId, method, params) => chrome.debugger.sendCommand({ tabId }, method, params);
   const attach = (tabId) => chrome.debugger.attach({ tabId }, "1.3");
@@ -198,7 +206,7 @@ Each snippet returns `{ok:true, records:{<id>:{...}}, detail:{...}}`, and it clo
   };
 
   globalThis.inv = {
-    BASE, CLOSED, FIELD_ROLES, sleep, send, attach, detach, openTab, closeTab,
+    BASE, CLOSED, FIELD_ROLES, HIDDEN_DROP, FIELDS_DROP, yesNo, sleep, send, attach, detach, openTab, closeTab,
     nextComplete, evalIn, listen, textNames, item,
   };
   return true;
@@ -344,20 +352,13 @@ Record: `page-text-method` | 18.1 | code=<method>; winner=<method>; ax_leaks=<n>
 ```js snippet=page-text-method
 (async () => {
   return inv.item(165000, async (log) => {
-    const hiddenDrop = [
-      "LBA-DROP-DISPLAY-NONE", "LBA-DROP-HIDDEN-INPUT", "LBA-DROP-PASSWORD", "LBA-DROP-TEXT-INPUT", "LBA-DROP-TEXTAREA",
-      "LBA-DROP-STYLE-DISPLAY", "LBA-DROP-STYLE-VISIBILITY", "LBA-DROP-CONTENTEDITABLE", "8675309", "2187",
-    ];
-    const fieldsDrop = [
-      "LBA-DROP-SEARCH", "LBA-DROP-COMBO-ROLE", "LBA-DROP-COMBO-LIST", "LBA-DROP-SELECT", "LBA-DROP-CE-PLAIN", "LBA-DROP-CE-ROLE",
-    ];
     const hiddenKeep = ["LBA-KEEP-VISIBLE", "LBA-KEEP-OFFSCREEN-LEFT", "LBA-KEEP-OFFSCREEN-TOP"];
     const local = [
       { path: "text.html", keep: ["LBA-TEXT-MARKER-7"], drop: [] },
       { path: "state.html", keep: ["webdriver:"], drop: [] },
       { path: "long.html", keep: ["LBA-LONG-START", "LBA-LONG-END"], drop: [] },
-      { path: "hidden.html", keep: hiddenKeep, drop: hiddenDrop },
-      { path: "fields.html", keep: ["LBA-KEEP-FIELDS"], drop: fieldsDrop },
+      { path: "hidden.html", keep: hiddenKeep, drop: inv.HIDDEN_DROP },
+      { path: "fields.html", keep: ["LBA-KEEP-FIELDS"], drop: inv.FIELDS_DROP },
     ];
     const pages = [
       ...local.map((page) => ({ ...page, url: `${inv.BASE}/${page.path}`, real: false })),
@@ -443,7 +444,7 @@ Record: `page-text-method` | 18.1 | code=<method>; winner=<method>; ax_leaks=<n>
         if (page.real) {
           const { title } = await chrome.tabs.get(tab);
           titles.push(title);
-          if (!snap.documents[0].documentURL.startsWith("chrome-error:")) realPages++;
+          if (!snap.strings[snap.documents[0].documentURL].startsWith("chrome-error:")) realPages++;
         }
       } finally {
         await inv.closeTab(tab);
@@ -702,18 +703,10 @@ Record: `ax-values` | 17.1 detail 7 | roles=<map>; value_roles=<roles>; password
 
     const hidden = await tree("hidden.html");
     const fields = await tree("fields.html");
-    const hiddenMarkers = [
-      "LBA-DROP-PASSWORD", "LBA-DROP-TEXT-INPUT", "LBA-DROP-TEXTAREA", "8675309", "2187", "LBA-DROP-CONTENTEDITABLE",
-      "LBA-DROP-HIDDEN-INPUT", "LBA-DROP-STYLE-DISPLAY", "LBA-DROP-STYLE-VISIBILITY", "LBA-DROP-DISPLAY-NONE",
-    ];
-    const fieldMarkers = [
-      "LBA-DROP-SEARCH", "LBA-DROP-COMBO-ROLE", "LBA-DROP-COMBO-LIST", "LBA-DROP-SELECT", "LBA-DROP-CE-PLAIN", "LBA-DROP-CE-ROLE",
-    ];
     const table = {};
-    for (const marker of hiddenMarkers) table[marker] = factsOf(hidden, marker);
-    for (const marker of fieldMarkers) table[marker] = factsOf(fields, marker);
+    for (const marker of inv.HIDDEN_DROP) table[marker] = factsOf(hidden, marker);
+    for (const marker of inv.FIELDS_DROP) table[marker] = factsOf(fields, marker);
 
-    const yesNo = (flag) => (flag ? "yes" : "no");
     const list = (items) => (items.length === 0 ? "none" : items.join(","));
     const walked = [inv.textNames(hidden).join("\n"), inv.textNames(fields).join("\n")];
     const leaked = (markers) => markers.filter((marker) => walked.some((text) => text.includes(marker)));
@@ -723,7 +716,7 @@ Record: `ax-values` | 17.1 detail 7 | roles=<map>; value_roles=<roles>; password
     }
     const bullets = hidden.some((node) => /^[•*]+$/.test(String(node.value?.value ?? "")));
     const pass = table["LBA-DROP-PASSWORD"];
-    const hiddenLeaks = leaked(hiddenMarkers.filter((marker) => marker !== "LBA-DROP-CONTENTEDITABLE"));
+    const hiddenLeaks = leaked(inv.HIDDEN_DROP.filter((marker) => marker !== "LBA-DROP-CONTENTEDITABLE"));
     const fieldLeaks = leaked(["LBA-DROP-SEARCH", "LBA-DROP-COMBO-ROLE", "LBA-DROP-COMBO-LIST", "LBA-DROP-SELECT"]);
     const plainLeaks = leaked(["LBA-DROP-CONTENTEDITABLE", "LBA-DROP-CE-PLAIN", "LBA-DROP-CE-ROLE"]);
     const defects = {};
@@ -748,13 +741,13 @@ Record: `ax-values` | 17.1 detail 7 | roles=<map>; value_roles=<roles>; password
           combo_list_role: table["LBA-DROP-COMBO-LIST"].role,
           select_role: table["LBA-DROP-SELECT"].role,
           leaks: list(fieldLeaks),
-          fix_needed: yesNo(fieldLeaks.length > 0),
+          fix_needed: inv.yesNo(fieldLeaks.length > 0),
         },
         "ax-editable": {
           ce_plain_role: table["LBA-DROP-CE-PLAIN"].role,
-          ce_plain_editable: yesNo(table["LBA-DROP-CE-PLAIN"].editable),
-          ce_role_editable: yesNo(table["LBA-DROP-CE-ROLE"].editable),
-          leak_plain: yesNo(plainLeaks.length > 0),
+          ce_plain_editable: inv.yesNo(table["LBA-DROP-CE-PLAIN"].editable),
+          ce_role_editable: inv.yesNo(table["LBA-DROP-CE-ROLE"].editable),
+          leak_plain: inv.yesNo(plainLeaks.length > 0),
         },
       },
       defects,
@@ -793,7 +786,6 @@ Record: `group-move` | 17.1 Tabs and groups 2, 3 | same_id=<yes|no>; first_event
 ```js snippet=group-move
 (async () => {
   return inv.item(50000, async (log) => {
-    const yesNo = (flag) => (flag ? "yes" : "no");
     const home = await chrome.windows.create({ focused: false, url: `${inv.BASE}/text.html` });
     const away = await chrome.windows.create({ focused: false, url: `${inv.BASE}/state.html` });
     const stops = [];
@@ -814,15 +806,17 @@ Record: `group-move` | 17.1 Tabs and groups 2, 3 | same_id=<yes|no>; first_event
       await inv.sleep(1500);
       const end = await chrome.tabs.get(tab);
       const minus1 = log.some((entry) => entry.name === "tabs.onUpdated" && entry.args[1]?.groupId === -1);
+      // A late update of another tab is no part of the move.
+      const moves = log.filter((entry) => entry.name !== "tabs.onUpdated" || entry.args[0] === tab);
       return {
         ok: true,
         records: {
           "group-move": {
-            same_id: yesNo(moved.id === group),
-            first_event: log[0]?.name ?? "none",
-            removed_fired: yesNo(log.some((entry) => entry.name === "tabGroups.onRemoved")),
-            onupdated_minus1: yesNo(minus1),
-            final_window_ok: yesNo(end.windowId === home.id && end.groupId === moved.id),
+            same_id: inv.yesNo(moved.id === group),
+            first_event: moves[0]?.name ?? "none",
+            removed_fired: inv.yesNo(log.some((entry) => entry.name === "tabGroups.onRemoved")),
+            onupdated_minus1: inv.yesNo(minus1),
+            final_window_ok: inv.yesNo(end.windowId === home.id && end.groupId === moved.id),
           },
         },
         detail: { events: log.map((entry) => entry.name) },
@@ -846,7 +840,6 @@ Record: `tab-replaced` | 17.1 Tabs and groups | fired=<yes|no>; trigger=tabs.dis
 ```js snippet=tab-replaced
 (async () => {
   return inv.item(50000, async () => {
-    const yesNo = (flag) => (flag ? "yes" : "no");
     const tab = await inv.openTab(`${inv.BASE}/text.html`, { active: false });
     const front = await inv.openTab(`${inv.BASE}/state.html`);
     let added = null;
@@ -865,9 +858,9 @@ Record: `tab-replaced` | 17.1 Tabs and groups | fired=<yes|no>; trigger=tabs.dis
         ok: true,
         records: {
           "tab-replaced": {
-            fired: yesNo(added !== null),
+            fired: inv.yesNo(added !== null),
             trigger: "tabs.discard",
-            old_id_alive: yesNo(alive),
+            old_id_alive: inv.yesNo(alive),
             new_id: added ?? "none",
           },
         },
@@ -914,7 +907,6 @@ Record: `complete-fires` | 17.1 details 3, 4 | about_blank=<yes|no>; same_doc=<y
 (async () => {
   return inv.item(55000, async () => {
     const WATCH_MS = 5000;
-    const yesNo = (flag) => (flag ? "yes" : "no");
     const tab = await inv.openTab(`${inv.BASE}/text.html`);
     const notUsed = [];
     let restored = false;
@@ -967,10 +959,10 @@ Record: `complete-fires` | 17.1 details 3, 4 | about_blank=<yes|no>; same_doc=<y
         ok: true,
         records: {
           "complete-fires": {
-            about_blank: yesNo(blank.statuses.includes("complete")),
-            same_doc: yesNo(sameDoc.statuses.includes("complete")),
-            back: yesNo(back.statuses.includes("complete")),
-            bfcache_used: yesNo(restored),
+            about_blank: inv.yesNo(blank.statuses.includes("complete")),
+            same_doc: inv.yesNo(sameDoc.statuses.includes("complete")),
+            back: inv.yesNo(back.statuses.includes("complete")),
+            bfcache_used: inv.yesNo(restored),
             bfcache_reason: restored ? "none" : [...new Set(notUsed)].join(",") || "no event",
             no_content: `${noContent.reply.errorText ?? "none"},${noContent.statuses.length}`,
             back_question: restored ? "closed" : "open",

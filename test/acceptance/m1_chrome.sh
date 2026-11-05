@@ -1128,7 +1128,7 @@ m1_main() {
     fi
   done
   if [ "$M1_DRY" = 0 ]; then
-    [ -n "$M1_BIN" ] || m1_fail "M1_BIN is not set: run make acceptance-chrome"
+    [ -n "$M1_BIN" ] || m1_fail "M1_BIN is not set: run make acceptance-chrome or make investigate"
     m1_prereqs
     cc2_prepare
   fi

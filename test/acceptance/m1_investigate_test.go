@@ -1025,6 +1025,10 @@ func TestInvestigateWakeFallback(t *testing.T) {
 		})
 		r := invRun(t, dir, "", invCopy(t, nil, nil))
 		invWantBlocked(t, r, dir, "before the launch gave bad_args", "oi5-wake")
+		// The probe goes on to the launch, and the stop of the step needs a record.
+		if !strings.Contains(strings.Join(r.log, "\n"), "scratch adopt") {
+			t.Errorf("no adopt after the bad status: %q", r.log)
+		}
 	})
 }
 

@@ -250,10 +250,12 @@ inv_ui() {
 }
 
 # inv_front_tab brings the last tab to the front. A miss is a note, because the flagged
-# run of bar-height stands in for it.
+# run of bar-height stands in for it. The front pid changes after activate returns, and
+# each key checks it, so each key after an activate waits, as answerDialog of scratch does.
 inv_front_tab() {
   local rc=0
   cc2_ui activate >> "$LBA_GATE_OUT/uidrive.log" 2>&1 || rc=$?
+  sleep "$CC2_SETTLE"
   cc2_ui key cmd+9 >> "$LBA_GATE_OUT/uidrive.log" 2>&1 || rc=$?
   [ "$rc" = 0 ] || printf 'NOTE %s: the tab may stay in the back, uidrive exited with %s\n' "$INV_ITEM" "$rc"
 }
@@ -480,6 +482,7 @@ inv_oi4_second_process() {
   inv_second oi4-closed "Profile 1"
   inv_set closed_exit "$(inv_result oi4-closed .exit_code)"
   inv_set closed_output "$(inv_result oi4-closed .output)"
+  sleep "$CC2_SETTLE" # The process ends before the new window opens.
   inv_windows windows_after
   m1_scratch stop
   if [ "$(inv_result oi4-open .lock_kept)" = true ] && [ "$(inv_result oi4-closed .lock_kept)" = true ]; then
@@ -495,6 +498,7 @@ inv_oi4_second_process() {
 inv_wake_try() {
   local key=$1 name=oi5-$2 n=0
   cc2_ui activate >> "$LBA_GATE_OUT/uidrive.log" 2>&1 || true
+  sleep "$CC2_SETTLE"
   cc2_ui key "$key" >> "$LBA_GATE_OUT/uidrive.log" 2>&1 || printf 'NOTE oi5-wake: uidrive key %s failed\n' "$key"
   while [ "$n" -lt 3 ]; do
     cc1_once "$name" "$CC2_STATUS" --profile Default
@@ -507,12 +511,17 @@ inv_wake_try() {
 }
 
 # 3. The launch is the first Chrome of this step, so it takes the pid with cc2_adopt.
+# The probe goes on to the launch after a bad first status, and that Chrome needs a
+# record too, or the stop of a failed step leaves it and each later item is refused.
 inv_oi5_wake() {
   local code started block wake=none
   cc2_probe oi5 "$CC2_STATUS,$CC2_LAUNCH,$CC2_STATUS" --profile Default
   code=$(cc1_field oi5 1 .code | tr -d '"')
   inv_set status_before "$code"
-  [ "$code" = no_browser ] || m1_fail "browser_status before the launch gave $code"
+  if [ "$code" != no_browser ]; then
+    inv_part cc2_adopt
+    m1_fail "browser_status before the launch gave $code"
+  fi
   cc2_adopt
   block=$(cc1_block oi5 2)
   started=$(printf '%s\n' "$block" | /usr/bin/jq -c '.result.started // false')
@@ -558,6 +567,7 @@ inv_code_nav() {
 inv_nav_proof() {
   cc1_open
   inv_ui activate
+  sleep "$CC2_SETTLE"
   inv_ui key cmd+l
   inv_ui type "$(cc1_page 'text.html?via=typed')"
   inv_ui key return
