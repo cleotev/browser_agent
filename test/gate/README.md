@@ -62,7 +62,7 @@ Only one Chrome holds a scratch folder. `start`, `setup`, and `debug` refuse a l
 | `preflight` | `--stubext`, `--uidrive`, `--chrome` | See [Preflight](#preflight). |
 | `watch` | `--home`, `--owner` | Internal. `start`, `setup`, `debug`, and `adopt` run it. |
 
-`setup`, `start`, `stop`, `debug`, `adopt`, `watch`, and `preflight` also take `--lock-wait` (30 s) and `--stop-wait` (15 s). These are for tests. A debug run has no way to last across two calls, because its pipe dies with the process, so pass all snippets to one `debug`.
+`setup`, `start`, `stop`, `debug`, `adopt`, `watch`, and `preflight` also take `--lock-wait` (15 s) and `--stop-wait` (15 s). These are for tests. A debug run has no way to last across two calls, because its pipe dies with the process, so pass all snippets to one `debug`.
 
 **`prepare` refuses** a relative path, the real home, a root too long for the daemon sockets, and an `--out` inside the home, the root, or a repository. It refuses a folder that is not empty and has no marker. It also refuses a live lock that no record names, and the message has the pid. It keeps an absolute `LBA_GATE_OUT` that is already set.
 

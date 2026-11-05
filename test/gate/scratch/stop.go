@@ -32,6 +32,7 @@ func (h *Harness) stopOne(r Record) (kept bool, err error) {
 			return true, nil
 		}
 		h.logf("pid %d: no scratch lock names it, no signal", r.PID)
+		h.unstopped = append(h.unstopped, r.PID)
 		return false, dropRecord(h.L, r)
 	}
 	if err := h.Procs.Signal(r.PID, syscall.SIGTERM); err != nil && !errors.Is(err, syscall.ESRCH) {
@@ -128,6 +129,9 @@ func (h *Harness) Stop(pass bool) error {
 	}
 	if !isMarked(h.L.homeMarker()) {
 		return fmt.Errorf("scratch: %s has no marker, it stays", h.L.Home)
+	}
+	if len(h.unstopped) > 0 {
+		return fmt.Errorf("scratch: pids %v are alive with no scratch lock, %s stays", h.unstopped, h.L.Home)
 	}
 	gone, added, err := h.compareReal()
 	if err != nil {

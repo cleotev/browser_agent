@@ -323,6 +323,23 @@ func TestStopPassRefusesUnmarkedHome(t *testing.T) {
 	}
 }
 
+// A live Chrome that stop left alone must not read as a pass, and its home is the
+// evidence.
+func TestStopPassLiveUnlockedPidKeepsHome(t *testing.T) {
+	b := newFakeBed(t)
+	writeBefore(t, b)
+	b.addRecord(t, 100, 1)
+	if err := b.Stop(true); err == nil || !strings.Contains(err.Error(), "100") {
+		t.Fatalf("err = %v, want a failure that names the pid", err)
+	}
+	if len(b.procs.signals) != 0 {
+		t.Errorf("signals = %+v, want none", b.procs.signals)
+	}
+	if !exists(b.L.Gate()) {
+		t.Error("the home was removed")
+	}
+}
+
 func TestStopPassKeepsUnmarkedRoot(t *testing.T) {
 	b := newFakeBed(t)
 	writeBefore(t, b)

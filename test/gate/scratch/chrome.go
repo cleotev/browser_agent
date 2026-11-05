@@ -18,7 +18,7 @@ import (
 
 const (
 	// DefaultLockWait is how long Chrome has to write its lock.
-	DefaultLockWait = 30 * time.Second
+	DefaultLockWait = 15 * time.Second
 	// DefaultStopWait is how long a process has between SIGTERM and SIGKILL.
 	DefaultStopWait = 15 * time.Second
 
@@ -42,6 +42,8 @@ type Harness struct {
 
 	Timing Timing
 	Driver Driver
+
+	unstopped []int // Live pids that stop left alone, because no lock names them.
 }
 
 // New returns a harness for l with the real process table and the default waits.
