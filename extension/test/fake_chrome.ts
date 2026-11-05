@@ -10,6 +10,8 @@ import { registerHooks } from "node:module";
 import { join } from "node:path";
 import type { TestContext } from "node:test";
 import { pathToFileURL } from "node:url";
+import { isDeepStrictEqual } from "node:util";
+import { unknownTabError } from "../dist/dispatch.js";
 import {
   chromeFailure,
   DETACHED_TEXT,
@@ -23,6 +25,8 @@ import {
 
 export const CLIENT = "4242";
 export const NOT_FOUND = "Specified native messaging host not found.";
+export const NO_GROUP = -1; // chrome.tabGroups.TAB_GROUP_ID_NONE.
+export const FIRST_WINDOW = 1;
 
 const DIST_URL = `${pathToFileURL(join(EXT_DIR, "dist")).href}/`;
 const MANIFEST = readJson(join(EXT_DIR, "manifest.json"));
@@ -63,6 +67,33 @@ export function tabOpenTool(store: any, first: number) {
     const tab_id = next++;
     await store.addTab(call.client, tab_id);
     return { result: { tab_id } };
+  };
+}
+
+// groupedTabOpen does what tabOpenTool does through the real joinGroup. False is
+// unknown_tab and the tab stays open, because the client is gone. A throw closes
+// the tab, because the tab is not in the set.
+export function groupedTabOpen(group: any, chrome: FakeChrome, first: number, windowId = FIRST_WINDOW) {
+  let next = first;
+  return async (call: any) => {
+    const tab_id = next++;
+    chrome.tabs.state.set(tab_id, { groupId: NO_GROUP, windowId });
+    try {
+      if (await group.joinGroup(call.client, tab_id, windowId)) return { result: { tab_id } };
+    } catch (thrown) {
+      chrome.closeTab(tab_id);
+      throw thrown;
+    }
+    return { error: unknownTabError(tab_id) };
+  };
+}
+
+// tabListTool gives a tab_list handler over the set in the store.
+export function tabListTool(store: any) {
+  return async (call: any) => {
+    const page = { untrusted: true, url: "about:blank", title: "" };
+    const tabs = (await store.getTabs(call.client)).map((tab_id: number) => ({ tab_id, page }));
+    return { result: { result: { tabs } } };
   };
 }
 
@@ -119,11 +150,13 @@ export class FakePort {
 // unchained read-modify-write really loses a write.
 class FakeArea {
   data: Record<string, any>;
+  reads = 0;
   writes = 0;
   failGets = 0;
   failSets = 0;
   gate: Promise<void> | null = null;
   onUse: () => void;
+  onChanged = new FakeEvent();
 
   constructor(data: Record<string, unknown> | undefined, onUse: () => void) {
     this.data = structuredClone(data ?? {});
@@ -136,7 +169,21 @@ class FakeArea {
     await this.gate;
   }
 
+  // Chrome skips an unchanged key and an absent key, and fires only with a
+  // non-empty change list (from source, not tested live).
+  #fireChanges(before: Record<string, unknown>, keys: string[]) {
+    const changes: Record<string, { oldValue?: unknown; newValue?: unknown }> = {};
+    for (const key of keys) {
+      if (isDeepStrictEqual(before[key], this.data[key])) continue;
+      changes[key] = {};
+      if (key in before) changes[key].oldValue = before[key];
+      if (key in this.data) changes[key].newValue = this.data[key];
+    }
+    if (Object.keys(changes).length > 0) this.onChanged.fire(structuredClone(changes));
+  }
+
   async get(keys: string | string[]) {
+    this.reads++;
     await this.#turn();
     if (this.failGets > 0) {
       this.failGets--;
@@ -155,13 +202,18 @@ class FakeArea {
       this.failSets--;
       throw new Error("storage write failed");
     }
+    const before = { ...this.data };
     Object.assign(this.data, structuredClone(items));
     this.writes++;
+    this.#fireChanges(before, Object.keys(items));
   }
 
   async remove(keys: string | string[]) {
     await this.#turn();
-    for (const key of typeof keys === "string" ? [keys] : keys) delete this.data[key];
+    const before = { ...this.data };
+    const removed = typeof keys === "string" ? [keys] : keys;
+    for (const key of removed) delete this.data[key];
+    this.#fireChanges(before, removed);
   }
 }
 
@@ -264,6 +316,185 @@ function fakeDebugger() {
   return debug;
 }
 
+// One list of failures for each call name, as on the fake debugger.
+function callFailures<Op extends string>() {
+  const queued = new Map<Op, Error[]>();
+  return {
+    failNext(op: Op, text: string, form: "plain" | "json" = "plain") {
+      queued.set(op, [...(queued.get(op) ?? []), chromeFailure(text, form)]);
+    },
+
+    check(op: Op) {
+      const failure = queued.get(op)?.shift();
+      if (failure !== undefined) throw failure;
+    },
+  };
+}
+
+type FakeTab = { groupId: number; windowId: number };
+type FakeGroup = { id: number; title: string; color: string; windowId: number };
+type GroupOptions = {
+  tabIds: number | number[];
+  groupId?: number;
+  createProperties?: { windowId?: number };
+};
+
+// Every call takes one real turn of the loop, as on the fake debugger. The tabs
+// and groups are on the fake chrome, so they outlive a restart of the worker. A tab
+// with no entry in `state` is in no group, in the first window.
+function fakeTabStrip() {
+  const tabFailures = callFailures<"group">();
+  const groupFailures = callFailures<"get" | "update">();
+  let nextGroup = 100;
+
+  const tabOf = (tabId: number): FakeTab =>
+    tabs.state.get(tabId) ?? { groupId: NO_GROUP, windowId: FIRST_WINDOW };
+
+  const tabsIn = (groupId: number) =>
+    [...tabs.state].filter(([, tab]) => tab.groupId === groupId).map(([tabId]) => tabId);
+
+  const groupOf = (groupId: number) => {
+    const group = tabGroups.groups.get(groupId);
+    if (group === undefined) throw new Error(`No group with id: ${groupId}.`);
+    return group;
+  };
+
+  const tabs = {
+    state: new Map<number, FakeTab>(),
+    closed: new Set<number>(),
+    gets: 0,
+    groupCalls: [] as GroupOptions[],
+    failNext: tabFailures.failNext,
+    onRemoved: new FakeEvent(),
+    onUpdated: new FakeEvent(),
+    onDetached: new FakeEvent(),
+    onAttached: new FakeEvent(),
+
+    async get(tabId: number) {
+      tabs.gets++;
+      await flush(1);
+      if (tabs.closed.has(tabId)) throw new Error(`No tab with id: ${tabId}.`);
+      return { id: tabId, ...tabOf(tabId) };
+    },
+
+    // A given group keeps its window, and Chrome moves the tabs there.
+    async group(options: GroupOptions) {
+      tabs.groupCalls.push(structuredClone(options));
+      await flush(1);
+      const { tabIds, groupId, createProperties } = options;
+      if (groupId !== undefined && createProperties !== undefined) {
+        throw new Error("group takes groupId or createProperties, not both");
+      }
+      tabFailures.check("group");
+      const ids = [tabIds].flat();
+      for (const tabId of ids) {
+        if (tabs.closed.has(tabId)) throw new Error(`No tab with id: ${tabId}.`);
+      }
+      if (groupId !== undefined) groupOf(groupId);
+      const id = groupId ?? nextGroup++;
+      if (groupId === undefined) {
+        const windowId = createProperties?.windowId ?? tabOf(ids[0]).windowId;
+        tabGroups.groups.set(id, { id, title: "", color: "grey", windowId });
+      }
+      for (const tabId of ids) {
+        tabs.state.set(tabId, { groupId: id, windowId: groupOf(id).windowId });
+        tabs.onUpdated.fire(tabId, { groupId: id });
+      }
+      return id;
+    },
+  };
+
+  const tabGroups = {
+    groups: new Map<number, FakeGroup>(),
+    updateCalls: [] as { groupId: number; properties: Partial<FakeGroup> }[],
+    failNext: groupFailures.failNext,
+    onRemoved: new FakeEvent(),
+    onCreated: new FakeEvent(),
+    onUpdated: new FakeEvent(),
+
+    async get(groupId: number) {
+      await flush(1);
+      groupFailures.check("get");
+      return { ...groupOf(groupId) };
+    },
+
+    async update(groupId: number, properties: Partial<FakeGroup>) {
+      tabGroups.updateCalls.push({ groupId, properties });
+      await flush(1);
+      groupFailures.check("update");
+      return { ...Object.assign(groupOf(groupId), properties) };
+    },
+  };
+
+  type MoveOptions = {
+    payload?: number; // The groupId of step 2: -1 in the source, or the group id.
+    order?: "source" | "removed-last" | "no-removed";
+  };
+
+  // These helpers replay the event orders in Chromium's source (from source, not
+  // tested live). The tab model changes first, because the source runs each order
+  // in one task.
+  return {
+    tabs,
+    tabGroups,
+
+    // A whole group goes to another window and keeps its id. "removed-last" waits
+    // for the listeners, so a handler sees the old id before it is forgotten.
+    async moveGroup(groupId: number, windowId: number, options: MoveOptions = {}) {
+      const { payload = NO_GROUP, order = "source" } = options;
+      const group = groupOf(groupId);
+      const leaving = { ...group };
+      const moved = tabsIn(groupId);
+      group.windowId = windowId;
+      for (const tabId of moved) tabs.state.set(tabId, { groupId, windowId });
+
+      if (order === "source") tabGroups.onRemoved.fire(leaving);
+      for (const tabId of moved) {
+        tabs.onUpdated.fire(tabId, { groupId: payload });
+        tabs.onDetached.fire(tabId, { oldWindowId: leaving.windowId });
+      }
+      for (const tabId of moved) {
+        tabs.onAttached.fire(tabId, { newWindowId: windowId });
+        tabs.onUpdated.fire(tabId, { groupId });
+      }
+      if (order === "removed-last") {
+        await flush();
+        tabGroups.onRemoved.fire(leaving);
+      }
+      tabGroups.onCreated.fire({ ...group });
+      tabGroups.onUpdated.fire({ ...group });
+    },
+
+    // One tab leaves a group whose other tabs stay. A one-tab group moves whole.
+    pullTab(tabId: number, windowId = tabOf(tabId).windowId + 1) {
+      const { groupId, windowId: oldWindowId } = tabOf(tabId);
+      assert.ok(tabsIn(groupId).length > 1, "a one-tab group moves whole: use moveGroup");
+      tabs.state.set(tabId, { groupId: NO_GROUP, windowId });
+      tabs.onUpdated.fire(tabId, { groupId: NO_GROUP });
+      tabs.onDetached.fire(tabId, { oldWindowId });
+      tabs.onAttached.fire(tabId, { newWindowId: windowId });
+    },
+
+    // chrome.debugger is not part of this. Call debugger.closeTarget for a tab
+    // with a session.
+    closeTab(tabId: number) {
+      const { groupId, windowId } = tabOf(tabId);
+      const group = tabGroups.groups.get(groupId);
+      const last = tabsIn(groupId).length === 1;
+      tabs.state.delete(tabId);
+      tabs.closed.add(tabId);
+      if (group !== undefined) {
+        tabs.onUpdated.fire(tabId, { groupId: NO_GROUP });
+        if (last) {
+          tabGroups.groups.delete(groupId);
+          tabGroups.onRemoved.fire({ ...group });
+        }
+      }
+      tabs.onRemoved.fire(tabId, { windowId, isWindowClosing: false });
+    },
+  };
+}
+
 type FakeChromeOptions = {
   storage?: { local?: Record<string, unknown>; session?: Record<string, unknown> };
   hostMissing?: string; // connectNative gives a port that then closes with this text.
@@ -281,6 +512,10 @@ export function fakeChrome(options: FakeChromeOptions = {}) {
       onStartup: chrome.runtime.onStartup.listeners.length,
       onAlarm: chrome.alarms.onAlarm.listeners.length,
       onDetach: chrome.debugger.onDetach.listeners.length,
+      tabsOnRemoved: chrome.tabs.onRemoved.listeners.length,
+      tabsOnUpdated: chrome.tabs.onUpdated.listeners.length,
+      groupOnRemoved: chrome.tabGroups.onRemoved.listeners.length,
+      storageOnChanged: chrome.storage.session.onChanged.listeners.length,
     };
   };
 
@@ -317,12 +552,21 @@ export function fakeChrome(options: FakeChromeOptions = {}) {
       },
     },
     debugger: fakeDebugger(),
-    tabs: {
-      closed: new Set<number>(),
-      async get(tabId: number) {
+    ...fakeTabStrip(),
+    // The manifest's action is empty, so Chrome's tooltip is the extension name.
+    action: {
+      text: "",
+      title: MANIFEST.name as string,
+      log: [] as { op: "setBadgeText" | "setTitle"; text?: string; title?: string; tabId?: number }[],
+      async setBadgeText(details: { text: string; tabId?: number }) {
+        chrome.action.log.push({ op: "setBadgeText", ...details });
         await flush(1);
-        if (chrome.tabs.closed.has(tabId)) throw new Error(`No tab with id: ${tabId}.`);
-        return { id: tabId };
+        chrome.action.text = details.text;
+      },
+      async setTitle(details: { title: string; tabId?: number }) {
+        chrome.action.log.push({ op: "setTitle", ...details });
+        await flush(1);
+        chrome.action.title = details.title;
       },
     },
     sidePanel: {
@@ -407,6 +651,10 @@ export async function restart(env: Env) {
     env.chrome.runtime.onStartup,
     env.chrome.alarms.onAlarm,
     env.chrome.debugger.onDetach,
+    env.chrome.tabs.onRemoved,
+    env.chrome.tabs.onUpdated,
+    env.chrome.tabGroups.onRemoved,
+    env.chrome.storage.session.onChanged,
   ]) {
     event.listeners = [];
   }

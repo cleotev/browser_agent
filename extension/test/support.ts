@@ -182,6 +182,7 @@ export function runTsc(lines: string[]) {
 }
 
 export const DETACHED_TEXT = "Detached while handling command.";
+export const TAB_STRIP_TEXT = "Tabs cannot be edited right now (user may be dragging a tab).";
 
 export function notAttachedText(tabId: number) {
   return `Debugger is not attached to the tab with id: ${tabId}.`;

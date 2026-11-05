@@ -101,6 +101,10 @@ test("all listeners exist before any await", async (t) => {
     onStartup: 1,
     onAlarm: 1,
     onDetach: 1,
+    tabsOnRemoved: 0,
+    tabsOnUpdated: 0,
+    groupOnRemoved: 0,
+    storageOnChanged: 0,
   });
 });
 
