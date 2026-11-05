@@ -23,6 +23,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cleotev/browser_agent/internal/install"
 	"github.com/cleotev/browser_agent/internal/pairing"
 	"github.com/cleotev/browser_agent/internal/proto"
 	"github.com/cleotev/browser_agent/test/fakechrome"
@@ -687,14 +688,15 @@ func lcWantPaired(t *testing.T, block map[string]any, want bool) {
 }
 
 // TestLifecycle holds the built binaries for its subtests. They run in turn, because
-// each sets the environment for its host. The subtests of m1_lifecycle.sh go first
-// in this function when that script lands, so a script fault fails fast.
+// each sets the environment for its host. The subtests of m1_lifecycle.sh go first,
+// so a script fault fails fast.
 func TestLifecycle(t *testing.T) {
 	b := lcBuild(t)
 	for _, c := range []struct {
 		name string
 		run  func(*testing.T, lcBins)
 	}{
+		{"script", lcScript},
 		{"walk_link_loss", lcWalkLinkLoss},
 		{"t3_no_host", lcT3NoHost},
 		{"cancel_event", lcCancelEvent},
@@ -1176,4 +1178,555 @@ func lcBlockedAfterLoss(t *testing.T, b lcBins) {
 	lcWantUnknownTab(t, p.waitStep(4))
 	lcWantUnknownTab(t, p.waitStep(5))
 	p.wantCleanEnd()
+}
+
+// lcSteps is the step order of test/acceptance/m1_lifecycle.sh.
+var lcSteps = []string{
+	"T3", "UC13", "UC14", "CANCEL-ORDER", "UC15-TAB", "UC15-GROUP", "UC17", "UC20-STDIN",
+	"UC20-SIGKILL", "PULLED-TAB", "EXT-RELOAD", "HOST-STOP", "PORT-CLOSE", "PROMPT-QUIT",
+}
+
+// lcKills holds each signal line of the script by function. A signal goes only to a
+// $! of the script or to a pid that find_host proved, and a TERM to the host comes
+// only from host_term.
+var lcKills = map[string][]string{
+	"stop_owned":      {`kill -TERM "$pid"`},
+	"run_bounded":     {`kill -0 "$child"`, `kill -TERM "$child"`, `kill -KILL "$child"`, `kill -TERM "$dog"`},
+	"host_stop":       {`kill -STOP "$HOST_PID"`},
+	"host_watchdog":   {`kill -CONT "$pid"`},
+	"host_cont":       {`kill -CONT "$HOST_PID"`},
+	"host_term":       {`kill -TERM "$HOST_PID"`},
+	"chrome_alive":    {`kill -0 "$SCRATCH_PID"`},
+	"wait_gone":       {`kill -0 "$1"`},
+	"probe_stop":      {`kill -0 "$pid"`, `kill -TERM "$pid"`},
+	"step_PULLED_TAB": {`kill -0 "$drag_pid"`},
+}
+
+var (
+	lcShellFunc  = regexp.MustCompile(`^(\w+)\(\) \{`)
+	lcShellKill  = regexp.MustCompile(`\bkill\s+-\w+\s+"[^"]*"`)
+	lcKillWord   = regexp.MustCompile(`\bkill\s`)
+	lcSetE       = regexp.MustCompile(`^\s*set\s+-[a-z]*e`)
+	lcPersonWord = regexp.MustCompile(`(?i)person|by hand|manual|press enter|ask the user`)
+)
+
+// lcShellLine is one code line of the script and the function that holds it.
+type lcShellLine struct{ fn, text string }
+
+// lcScriptPath returns the repository root and the script.
+func lcScriptPath(t *testing.T) (string, string) {
+	t.Helper()
+	root, err := repo.Root()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return root, filepath.Join(root, "test", "acceptance", "m1_lifecycle.sh")
+}
+
+func lcRead(t *testing.T, path string) string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+// lcScriptCode returns the lines of the script with no comment line. A function
+// starts at column 0 and ends at a } at column 0, which is the form of this script.
+func lcScriptCode(t *testing.T) []lcShellLine {
+	t.Helper()
+	_, path := lcScriptPath(t)
+	var lines []lcShellLine
+	fn := ""
+	for line := range strings.Lines(lcRead(t, path)) {
+		line = strings.TrimSuffix(line, "\n")
+		if strings.HasPrefix(strings.TrimSpace(line), "#") {
+			continue
+		}
+		if m := lcShellFunc.FindStringSubmatch(line); m != nil {
+			lines = append(lines, lcShellLine{m[1], line})
+			if !strings.HasSuffix(line, "}") {
+				fn = m[1]
+			}
+			continue
+		}
+		lines = append(lines, lcShellLine{fn, line})
+		if line == "}" {
+			fn = ""
+		}
+	}
+	return lines
+}
+
+// lcRunScript runs the script with an exact environment, so no tool can be found.
+func lcRunScript(t *testing.T, env []string, args ...string) (string, string, int) {
+	t.Helper()
+	_, path := lcScriptPath(t)
+	cmd := exec.Command("/bin/bash", append([]string{path}, args...)...)
+	cmd.Env = env
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	err := cmd.Run()
+	var exit *exec.ExitError
+	if err != nil && !errors.As(err, &exit) {
+		t.Fatal(err)
+	}
+	return stdout.String(), stderr.String(), cmd.ProcessState.ExitCode()
+}
+
+// lcScript proves the script with nothing live: its syntax, its dry run, its rules,
+// its readers on real probe output, and the make target. Broken looks like a person
+// step, a step that left the list, or a pid that reaches uidrive by another path.
+func lcScript(t *testing.T, b lcBins) {
+	t.Run("syntax", lcScriptSyntax)
+	t.Run("dry_run", lcScriptDryRun)
+	t.Run("static", lcScriptStatic)
+	t.Run("parse", func(t *testing.T) { lcScriptParse(t, b) })
+	t.Run("pick", lcScriptPick)
+	t.Run("make", lcScriptMake)
+}
+
+func lcScriptSyntax(t *testing.T) {
+	_, path := lcScriptPath(t)
+	if out, err := exec.Command("/bin/bash", "-n", path).CombinedOutput(); err != nil {
+		t.Fatalf("bash -n: %v\n%s", err, out)
+	}
+}
+
+func lcWantEmptyDir(t *testing.T, dir string) {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Errorf("%s holds %v, want nothing", dir, entries)
+	}
+}
+
+// lcScriptDryRun has PATH on no folder and empty tool folders, so any tool that a dry
+// run reaches fails, and stderr shows it.
+func lcScriptDryRun(t *testing.T) {
+	bin, home, tmp, chrome := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
+	stdout, stderr, code := lcRunScript(t, []string{
+		"PATH=/nonexistent", "GATE_BIN=" + bin, "LBA_GATE_CHROME=" + filepath.Join(chrome, "no-file"),
+		"HOME=" + home, "TMPDIR=" + tmp,
+	}, "--dry-run")
+	if code != 0 || stderr != "" {
+		t.Fatalf("exit %d, stderr %q", code, stderr)
+	}
+	for _, dir := range []string{bin, home, tmp, chrome} {
+		lcWantEmptyDir(t, dir)
+	}
+	prereqs := 0
+	var steps []string
+	for line := range strings.Lines(stdout) {
+		switch {
+		case strings.HasPrefix(line, "PREREQ "):
+			prereqs++
+		case strings.HasPrefix(line, "STEP "):
+			id, _, _ := strings.Cut(strings.TrimPrefix(line, "STEP "), ":")
+			steps = append(steps, id)
+		}
+	}
+	if prereqs == 0 || !strings.HasPrefix(stdout, "PREREQ ") {
+		t.Errorf("%d PREREQ lines, and they must come first:\n%s", prereqs, stdout)
+	}
+	if !slices.Equal(steps, lcSteps) {
+		t.Errorf("steps %q, want %q", steps, lcSteps)
+	}
+	if !strings.Contains(stdout, "TEARDOWN ") {
+		t.Errorf("no TEARDOWN line:\n%s", stdout)
+	}
+	if m := lcPersonWord.FindString(stdout); m != "" {
+		t.Errorf("a person step: %q in\n%s", m, stdout)
+	}
+}
+
+func lcScriptStatic(t *testing.T) {
+	root, path := lcScriptPath(t)
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o755 {
+		t.Errorf("mode %v, want 0755", info.Mode().Perm())
+	}
+	text := lcRead(t, path)
+	if first, _, _ := strings.Cut(text, "\n"); first != "#!/bin/bash" {
+		t.Errorf("first line %q", first)
+	}
+	if !strings.Contains(text, "\nset -uo pipefail\n") {
+		t.Error("no set -uo pipefail line")
+	}
+	code := lcScriptCode(t)
+	lcWantShellLines(t, code)
+	lcWantShellSignals(t, code)
+	lcWantUIGuards(t, code)
+
+	all := make([]string, len(code))
+	for i, l := range code {
+		all[i] = l.text
+	}
+	body := strings.Join(all, "\n")
+	for _, word := range []string{
+		"/dev/tty", "read -p", "osascript", "open -a", "M1.md", "m1_chrome", "--remote-debugging", "npx",
+	} {
+		if strings.Contains(body, word) {
+			t.Errorf("the script has %q", word)
+		}
+	}
+	if !strings.Contains(body, "\nEXT_ID="+install.ExtensionID+"\n") {
+		t.Errorf("no EXT_ID=%s line", install.ExtensionID)
+	}
+	const version = "const ProtocolVersion = 1"
+	if !strings.Contains(body, version) {
+		t.Errorf("the script has no %q", version)
+	}
+	if !strings.Contains(lcRead(t, filepath.Join(root, "internal", "proto", "envelope.go")), "\n"+version+"\n") {
+		t.Errorf("envelope.go has no line %q", version)
+	}
+	for _, id := range lcSteps {
+		fn := "\nstep_" + strings.ReplaceAll(id, "-", "_") + "() {"
+		if !strings.Contains(body, fn) {
+			t.Errorf("no function for %s", id)
+		}
+	}
+}
+
+// lcWantShellLines holds the lines that a pid can come through.
+func lcWantShellLines(t *testing.T, code []lcShellLine) {
+	t.Helper()
+	const started = `SCRATCH_PID=$("$GATE_BIN/scratch" start --owner $$)`
+	starts := 0
+	for _, l := range code {
+		line := strings.TrimSpace(l.text)
+		if lcSetE.MatchString(line) {
+			t.Errorf("a set -e line: %q", line)
+		}
+		if strings.Contains(line, "UIDRIVE") || strings.Contains(line, "uidrive") {
+			assign := l.fn == "" && line == "UIDRIVE=$GATE_BIN/uidrive"
+			call := l.fn == "ui" && line == `run_bounded 45 "$UIDRIVE" "$verb" "$SCRATCH_PID" "$@"`
+			if !assign && !call {
+				t.Errorf("the UI tool outside ui: %q in %q", line, l.fn)
+			}
+		}
+		if strings.Contains(line, "SCRATCH_PID=") && line != "SCRATCH_PID=" {
+			if line != started || l.fn != "start_chrome" {
+				t.Errorf("a pid set by another form: %q in %q", line, l.fn)
+			}
+			starts++
+		}
+		if strings.Contains(line, "pg"+"rep") &&
+			line != `pg`+`rep -x "Google Chrome"` &&
+			line != `for child in $(pg`+`rep -P "$SCRATCH_PID"); do` {
+			t.Errorf("a process list by another form: %q", line)
+		}
+		if strings.Contains(line, "ui press") && l.fn != "ui_press" && l.fn != "ui_show_menu" {
+			t.Errorf("a press outside ui_press: %q in %q", line, l.fn)
+		}
+	}
+	if starts != 1 {
+		t.Errorf("%d lines set the pid from scratch start, want 1", starts)
+	}
+}
+
+// lcWantShellSignals holds every signal to the table above, and every entry of the
+// table to a line.
+func lcWantShellSignals(t *testing.T, code []lcShellLine) {
+	t.Helper()
+	seen := map[string]bool{}
+	for _, l := range code {
+		if !lcKillWord.MatchString(l.text) {
+			continue
+		}
+		calls := lcShellKill.FindAllString(l.text, -1)
+		if len(calls) == 0 {
+			t.Errorf("an unknown signal line: %q", l.text)
+		}
+		for _, call := range calls {
+			if !slices.Contains(lcKills[l.fn], call) {
+				t.Errorf("%s has an unknown signal: %q", l.fn, call)
+			}
+			seen[l.fn+" "+call] = true
+		}
+	}
+	for fn, calls := range lcKills {
+		for _, call := range calls {
+			if !seen[fn+" "+call] {
+				t.Errorf("%s has no %q", fn, call)
+			}
+		}
+	}
+}
+
+// lcWantUIGuards holds the four refusals of ui before its one call.
+func lcWantUIGuards(t *testing.T, code []lcShellLine) {
+	t.Helper()
+	at := -1
+	for _, l := range code {
+		if l.fn != "ui" {
+			continue
+		}
+		line := strings.TrimSpace(l.text)
+		for i, want := range []string{"return 90", "return 91", "return 92", "return 93"} {
+			if line == want {
+				if i != at+1 {
+					t.Errorf("%q comes out of order", want)
+				}
+				at = i
+			}
+		}
+		if strings.HasPrefix(line, "run_bounded") && at != 3 {
+			t.Errorf("ui calls the tool after %d of 4 guards", at+1)
+		}
+	}
+	if at != 3 {
+		t.Errorf("ui has %d of 4 guards", at+1)
+	}
+}
+
+// lcProbeFile runs the probe with its output in a file, which is how the script
+// reads it. It returns the wait for the end.
+func lcProbeFile(t *testing.T, b lcBins, root, list, out string) func() {
+	t.Helper()
+	calls := out + ".calls.json"
+	lcWrite(t, calls, list)
+	file, err := os.Create(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { file.Close() })
+	ctx, cancel := context.WithTimeout(context.Background(), lcProbeRun)
+	t.Cleanup(cancel)
+	cmd := exec.CommandContext(ctx, b.probe, "--calls", calls, "--call-timeout", lcCallLimit, "--", b.lba, "mcp")
+	cmd.Env = append(os.Environ(), "LBA_TEST_ROOT="+root, "LBA_TEST_CHROME_HOME=")
+	cmd.Stdout = file
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	return func() {
+		t.Helper()
+		if err := cmd.Wait(); err != nil {
+			t.Fatalf("probe: %v", err)
+		}
+	}
+}
+
+// lcParse returns the fields that --parse prints for one step.
+func lcParse(t *testing.T, file string, step int) map[string]string {
+	t.Helper()
+	stdout, stderr, code := lcRunScript(t, os.Environ(), "--parse", file, strconv.Itoa(step))
+	if code != 0 {
+		t.Fatalf("--parse %s %d: exit %d, stderr %q", file, step, code, stderr)
+	}
+	fields := map[string]string{}
+	for line := range strings.Lines(stdout) {
+		key, value, _ := strings.Cut(strings.TrimSuffix(line, "\n"), "=")
+		fields[key] = strings.TrimSpace(value)
+	}
+	return fields
+}
+
+func lcWantFields(t *testing.T, step int, got, want map[string]string) {
+	t.Helper()
+	for key, value := range want {
+		if got[key] != value {
+			t.Errorf("step %d: %s = %q, want %q: %v", step, key, got[key], value, got)
+		}
+	}
+}
+
+// lcScriptParse runs the readers on the bytes of the real probe, the real lba, and
+// the fake. The script has no jq, so a change of the output format fails here first.
+func lcScriptParse(t *testing.T, b lcBins) {
+	root := lcRoot(t)
+	ext := lcStartExt(t, b, root, nil)
+	a := filepath.Join(root, "a")
+	out := filepath.Join(t.TempDir(), "walk.out")
+	wait := lcProbeFile(t, b, root, lcList(
+		`{"call":"tab_open","save":"tab"}`,
+		`{"call":"tab_open","save":"tab2"}`,
+		`{"call":"browser_status"}`,
+		`{"call":"tab_list"}`,
+		lcNavigate("tab"),
+		lcPause(a),
+		lcNavigate("tab"),
+		fmt.Sprintf(`{"call":"navigate","args":{"tab_id":999,"url":%q}}`, lcURL),
+	), out)
+	lcWaitFor(t, lcWait, "the pause", func() bool {
+		return strings.Contains(lcRead(t, out), `"status":"waiting"`)
+	})
+	ext.send(ext.daemon(1), lcDetach)
+	ext.barrier()
+	lcResume(t, a)
+	wait()
+
+	second := lcParse(t, out, 2)["tab"]
+	tabs := "12 " + second
+	lcWantFields(t, 1, lcParse(t, out, 1), map[string]string{"status": "result", "ok": "true", "code": "", "tab": "12", "events": "0"})
+	lcWantFields(t, 3, lcParse(t, out, 3), map[string]string{"ok": "true", "group": "7", "groups": "1", "group_tabs": tabs})
+	lcWantFields(t, 4, lcParse(t, out, 4), map[string]string{"ok": "true", "tabs": tabs})
+	lcWantFields(t, 5, lcParse(t, out, 5), map[string]string{"ok": "true", "events": "0"})
+	lcWantFields(t, 7, lcParse(t, out, 7), map[string]string{"ok": "false", "code": "debugger_detached", "events": "1"})
+	eighth := lcParse(t, out, 8)
+	lcWantFields(t, 8, eighth, map[string]string{"ok": "false", "code": "unknown_tab", "events": "0"})
+	if !strings.Contains(eighth["fix"], "tab_open") {
+		t.Errorf("step 8: fix %q", eighth["fix"])
+	}
+	if _, stderr, code := lcRunScript(t, os.Environ(), "--parse", out, "6"); code != 1 || stderr == "" {
+		t.Errorf("a wait step: exit %d, stderr %q", code, stderr)
+	}
+
+	bare := filepath.Join(t.TempDir(), "bare.out")
+	wait = lcProbeFile(t, b, lcRoot(t), lcList(
+		fmt.Sprintf(`{"call":"navigate","args":{"tab_id":12,"url":%q}}`, lcURL),
+	), bare)
+	wait()
+	refused := lcParse(t, bare, 1)
+	lcWantFields(t, 1, refused, map[string]string{"ok": "false", "code": "no_browser", "message": "no browser connected"})
+	if !strings.Contains(refused["fix"], "browser_launch") {
+		t.Errorf("no_browser fix %q", refused["fix"])
+	}
+
+	// The two forms of the group that the fake cannot give, and a raw part with a code.
+	dir := t.TempDir()
+	for _, c := range []struct {
+		name, text string
+		want       map[string]string
+	}{
+		{"two", `{\"events\":[],\"browser\":{},\"result\":{\"group\":[{\"id\":7,\"tab_ids\":[1,2]},{\"id\":8,\"tab_ids\":[3]}],\"paired\":false}}`,
+			map[string]string{"ok": "true", "group": "7", "groups": "2", "group_tabs": "1 2", "code": ""}},
+		{"none", `{\"events\":[],\"browser\":{},\"result\":{\"group\":[],\"paired\":false}}`,
+			map[string]string{"ok": "true", "group": "", "groups": "0", "group_tabs": ""}},
+	} {
+		file := filepath.Join(dir, c.name)
+		lcWrite(t, file, `{"step":1,"kind":"call","name":"browser_status","id":2,"status":"result","is_error":false,"text":"`+
+			c.text+`","raw":"{\"code\":\"raw\"} \"code\":\"raw\""}`+"\n")
+		lcWantFields(t, 1, lcParse(t, file, 1), c.want)
+	}
+}
+
+// lcScriptPick checks each press rule with rows in the form of uidrive list.
+func lcScriptPick(t *testing.T) {
+	const (
+		cancel  = `[%d] role=AXButton depth=9 AXDescription="Cancel" frame=1,2,3,4`
+		tooLong = `[%d] role=AXButton depth=9 AXDescription="Cancel all" frame=1,2,3,4`
+	)
+	rows := func(lines ...string) string { return strings.Join(lines, "\n") + "\n" }
+	menu := rows(
+		`[0] role=AXMenuItem depth=3 AXTitle="Close other tabs"`,
+		`[1] role=AXMenuItem depth=3 AXTitle="Close"`,
+		`[2] role=AXMenuItem depth=3 AXTitle="Close tabs to the right"`,
+	)
+	reload := rows(
+		`[0] role=AXButton depth=7 AXDescription="Reload"`,
+		`[1] role=AXButton depth=22 AXDescription="Reload"`,
+	)
+	for _, c := range []struct {
+		name, rule, file, want string
+	}{
+		{"same", "same:Cancel", rows(fmt.Sprintf(cancel, 0), fmt.Sprintf(cancel, 1)), "0"},
+		{"same with a stderr line", "same:Cancel",
+			rows(fmt.Sprintf(cancel, 0), fmt.Sprintf(cancel, 1), "uidrive: 2 matches, use --index"), "0"},
+		{"same with a longer text", "same:Cancel", rows(fmt.Sprintf(cancel, 0), fmt.Sprintf(tooLong, 1)), ""},
+		{"same with no rows", "same:Cancel", "uidrive: no match\n", ""},
+		{"exact", "exact:Close", menu, "1"},
+		{"exact with no row", "exact:Open", menu, ""},
+		{"exact with two rows", "exact:Close", rows(
+			`[0] role=AXMenuItem depth=3 AXTitle="Close"`, `[1] role=AXMenuItem depth=4 AXHelp="Close"`), ""},
+		{"exact is not a prefix", "exact:Clos", menu, ""},
+		{"deepest", "deepest", reload, "1"},
+		{"deepest with a tie", "deepest", rows(
+			`[0] role=AXButton depth=9 AXTitle="x"`, `[1] role=AXButton depth=9 AXTitle="y"`), ""},
+		{"deepest with no rows", "deepest", "\n", ""},
+		{"none never picks", "none", reload, ""},
+		{"an unknown rule", "first", reload, ""},
+		{"same with no text", "same:", reload, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			file := filepath.Join(t.TempDir(), "rows")
+			lcWrite(t, file, c.file)
+			stdout, _, code := lcRunScript(t, os.Environ(), "--pick", c.rule, file)
+			want := 1
+			if c.want != "" {
+				want = 0
+			}
+			if code != want || strings.TrimSpace(stdout) != c.want {
+				t.Errorf("exit %d, stdout %q, want exit %d, stdout %q", code, stdout, want, c.want)
+			}
+		})
+	}
+}
+
+// lcMakeDry prints the recipe of the target. A sub-make keeps -n, so nothing runs.
+func lcMakeDry(t *testing.T, root string, extra ...string) string {
+	t.Helper()
+	cmd := exec.Command("make", "--no-print-directory", "-n", "acceptance-lifecycle", "GATE_BIN="+t.TempDir())
+	cmd.Dir = root
+	cmd.Env = append(repo.EnvWithout("MAKEFLAGS", "MFLAGS", "MAKELEVEL", "GOFLAGS", "GATE_DRY_RUN"), extra...)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("make -n: %v\n%s", err, out)
+	}
+	return string(out)
+}
+
+// lcScriptMake checks the recipe, and then runs its text with stubs for go and bash,
+// so a red Go test cannot stop the script. The text has --dry-run, so a stub that is
+// not found cannot start a live run.
+func lcScriptMake(t *testing.T) {
+	root, _ := lcScriptPath(t)
+	const goLine = "go test -count=1 -timeout 8m -tags lbatest ./test/acceptance/ -run TestLifecycle"
+	const scriptLine = "bash test/acceptance/m1_lifecycle.sh"
+
+	live := lcMakeDry(t, root)
+	if !strings.Contains(live, goLine) || !strings.Contains(live, scriptLine) {
+		t.Fatalf("the recipe lacks a line:\n%s", live)
+	}
+	if strings.Contains(live, "--dry-run") {
+		t.Errorf("--dry-run with no GATE_DRY_RUN:\n%s", live)
+	}
+	dry := lcMakeDry(t, root, "GATE_DRY_RUN=1")
+	if !strings.Contains(dry, scriptLine+" --dry-run") {
+		t.Fatalf("no --dry-run under GATE_DRY_RUN=1:\n%s", dry)
+	}
+
+	at := strings.Index(dry, "rc=0;")
+	end := strings.Index(dry, "exit $rc")
+	if at < 0 || end < at {
+		t.Fatalf("no rc recipe:\n%s", dry)
+	}
+	recipe := dry[at : end+len("exit $rc")]
+	stubs := t.TempDir()
+	calls := filepath.Join(t.TempDir(), "calls")
+	for name, code := range map[string]string{"go": "LC_GO", "bash": "LC_SCRIPT"} {
+		body := fmt.Sprintf("#!/bin/sh\necho %s >> %q\nexit \"$%s\"\n", name, calls, code)
+		if err := os.WriteFile(filepath.Join(stubs, name), []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []struct {
+		goExit, scriptExit string
+		want               int
+	}{{"0", "0", 0}, {"1", "0", 1}, {"0", "1", 1}, {"1", "1", 1}} {
+		if err := os.RemoveAll(calls); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command("/bin/sh", "-c", recipe)
+		cmd.Dir = root
+		cmd.Env = []string{"PATH=" + stubs, "LC_GO=" + c.goExit, "LC_SCRIPT=" + c.scriptExit}
+		out, err := cmd.CombinedOutput()
+		var exit *exec.ExitError
+		if err != nil && !errors.As(err, &exit) {
+			t.Fatal(err)
+		}
+		if got := cmd.ProcessState.ExitCode(); got != c.want {
+			t.Errorf("go %s, script %s: exit %d, want %d: %s", c.goExit, c.scriptExit, got, c.want, out)
+		}
+		if got := lcRead(t, calls); got != "go\nbash\n" {
+			t.Errorf("go %s, script %s: calls %q", c.goExit, c.scriptExit, got)
+		}
+	}
 }

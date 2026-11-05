@@ -3,7 +3,7 @@ export CGO_ENABLED := 0
 EXT_PRESENT := $(wildcard extension/package.json)
 EXT_STAMP := extension/node_modules/.stamp
 
-.PHONY: build test vet gate-tools gate-preflight acceptance-chrome
+.PHONY: build test vet gate-tools gate-preflight acceptance-chrome acceptance-lifecycle
 
 # Each target installs through a sub-make and runs tsc, so two targets under -j
 # would empty node_modules and write dist/ under each other.
@@ -49,6 +49,16 @@ acceptance-chrome: build gate-tools
 	go build -tags lbatest -o "$(GATE_BIN)/lba" ./cmd/lba
 	go build -o "$(GATE_BIN)/" ./test/probe ./test/server
 	M1_BIN="$(GATE_BIN)" test/acceptance/m1_chrome.sh
+
+# G3 of spec 17.1: the fake side, then the live script. GATE_DRY_RUN=1 makes the
+# script start nothing. Both always run, so a red test row cannot hide the script. No
+# line that holds both may name $(MAKE): make -n would run that line.
+acceptance-lifecycle: gate-tools
+	@$(MAKE) -s --no-print-directory $(EXT_STAMP)
+	@rc=0; \
+	go test -count=1 -timeout 8m -tags lbatest ./test/acceptance/ -run TestLifecycle || rc=1; \
+	GATE_BIN="$(GATE_BIN)" bash test/acceptance/m1_lifecycle.sh $(if $(filter 1,$(GATE_DRY_RUN)),--dry-run) || rc=1; \
+	exit $$rc
 
 # npm ci empties node_modules first, so a cut-off install leaves no stamp. This
 # rule stays below build, because the first target is what a bare make runs. All
