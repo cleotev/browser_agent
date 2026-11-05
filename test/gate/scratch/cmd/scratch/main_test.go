@@ -551,13 +551,18 @@ func fakeApp(t *testing.T, dir string) (chrome, ran string) {
 	return chrome, ran
 }
 
-const allGranted = `#!/bin/sh
+// grantState returns a fake uidrive with this answer to check.
+func grantState(accessibility, screenRecording, locked bool) string {
+	return fmt.Sprintf(`#!/bin/sh
 case "$1" in check)
-  echo accessibility=true
-  echo screen_recording=true
-  echo screen_locked=false;;
+  echo accessibility=%t
+  echo screen_recording=%t
+  echo screen_locked=%t;;
 esac
-`
+`, accessibility, screenRecording, locked)
+}
+
+var allGranted = grantState(true, true, false)
 
 // listFiles returns every path under dir.
 func listFiles(t *testing.T, dir string) []string {
@@ -625,44 +630,69 @@ func makeEnv(extra ...string) []string {
 	return append(env, extra...)
 }
 
-// The Makefile comes from a later group of #26, so this test waits for its target.
+// The fake uidrive gives the grant state, so the result does not depend on the
+// grants or the screen of this computer. The fake uidrive wins over the real one
+// that make builds, because LBA_GATE_UIDRIVE comes before the file beside scratch.
 func TestMakeGatePreflightDryRun(t *testing.T) {
 	root, err := repo.Root()
 	if err != nil {
 		t.Fatal(err)
 	}
-	data, err := os.ReadFile(filepath.Join(root, "Makefile"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(data), "gate-preflight:") {
-		t.Skip("the Makefile has no gate-preflight target")
-	}
 	if _, err := exec.LookPath("swiftc"); err != nil {
 		t.Skipf("swiftc not found: %v", err)
 	}
-	dir := t.TempDir()
-	tmp := filepath.Join(dir, "tmp")
-	if err := os.Mkdir(tmp, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	chrome, ran := fakeApp(t, dir)
-	uidrive := writeFile(t, filepath.Join(dir, "fake-uidrive"), allGranted, 0o700)
-	bin := filepath.Join(dir, "bin")
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "make", "--no-print-directory", "gate-preflight", "GATE_BIN="+bin)
-	cmd.Dir = root
-	cmd.Env = makeEnv(scratch.EnvDryRun+"=1", scratch.EnvChrome+"="+chrome,
-		scratch.EnvUIDrive+"="+uidrive, "TMPDIR="+tmp)
-	out, _ := cmd.CombinedOutput() // cliclick may be missing, and that is a FAIL line.
-	for _, want := range []string{"PASS accessibility", "PASS screen recording", "PASS screen unlocked",
-		"PASS Chrome version", " cliclick", "SKIP self-test"} {
-		if !strings.Contains(string(out), want) {
-			t.Errorf("no %q in %q", want, out)
-		}
-	}
-	if _, err := os.Stat(ran); err == nil {
-		t.Error("a dry run ran Chrome")
+	for _, tc := range []struct {
+		name    string
+		uidrive string
+		dryRun  string
+		want    []string
+		mayPass bool // cliclick may be missing, and that is a FAIL line.
+	}{
+		{"all granted", allGranted, "1", []string{"PASS accessibility", "PASS screen recording",
+			"PASS screen unlocked", "PASS Chrome version", " cliclick", "SKIP self-test"}, true},
+		{"locked screen", grantState(true, true, true), "1", []string{"FAIL screen unlocked",
+			"NEEDS PERSON: unlock the screen", "SKIP self-test"}, false},
+		{"grants missing", grantState(false, false, false), "1", []string{"FAIL accessibility",
+			"FAIL screen recording", "NEEDS PERSON: grant Accessibility",
+			"NEEDS PERSON: grant Screen Recording", "SKIP self-test"}, false},
+		// With no dry run a failed check is the only thing that stops the self-test.
+		{"locked screen, no dry run", grantState(true, true, true), "0", []string{"FAIL screen unlocked",
+			"NEEDS PERSON: unlock the screen", "SKIP self-test: a check failed"}, false},
+		{"grants missing, no dry run", grantState(false, true, false), "0", []string{"FAIL accessibility",
+			"NEEDS PERSON: grant Accessibility", "SKIP self-test: a check failed"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			tmp := filepath.Join(dir, "tmp")
+			if err := os.Mkdir(tmp, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			chrome, ran := fakeApp(t, dir)
+			uidrive := writeFile(t, filepath.Join(dir, "fake-uidrive"), tc.uidrive, 0o700)
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, "make", "--no-print-directory", "gate-preflight",
+				"GATE_BIN="+filepath.Join(dir, "bin"))
+			cmd.Dir = root
+			cmd.Env = makeEnv(scratch.EnvDryRun+"="+tc.dryRun, scratch.EnvChrome+"="+chrome,
+				scratch.EnvUIDrive+"="+uidrive, "TMPDIR="+tmp)
+			out, err := cmd.CombinedOutput()
+			for _, want := range tc.want {
+				if !strings.Contains(string(out), want) {
+					t.Errorf("no %q in %q", want, out)
+				}
+			}
+			var exit *exec.ExitError
+			if !tc.mayPass && !errors.As(err, &exit) {
+				t.Errorf("make: got %v, want a non-zero exit", err)
+			}
+			if _, err := os.Stat(ran); err == nil {
+				t.Error("preflight ran Chrome")
+			}
+			// swiftc and go use TMPDIR too, so only this folder tells.
+			if _, err := os.Stat(filepath.Join(tmp, "lba-gate")); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("preflight made its folder: %v", err)
+			}
+		})
 	}
 }

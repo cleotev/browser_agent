@@ -3,7 +3,7 @@ export CGO_ENABLED := 0
 EXT_PRESENT := $(wildcard extension/package.json)
 EXT_STAMP := extension/node_modules/.stamp
 
-.PHONY: build test vet
+.PHONY: build test vet gate-tools gate-preflight
 
 # Each target installs through a sub-make and runs tsc, so two targets under -j
 # would empty node_modules and write dist/ under each other.
@@ -20,7 +20,7 @@ endif
 
 test:
 	go test ./...
-	go test -tags lbatest ./internal/...
+	go test -tags lbatest ./internal/... ./test/gate/...
 ifneq ($(EXT_PRESENT),)
 	@$(MAKE) -s --no-print-directory $(EXT_STAMP)
 	cd extension && npm test
@@ -31,6 +31,17 @@ endif
 vet:
 	go vet ./...
 	go vet -tags lbatest ./...
+
+# The gate tools of spec 17.1 are test programs, so they stay out of build.
+GATE_BIN ?= $(CURDIR)/test/gate/bin
+
+gate-tools:
+	mkdir -p "$(GATE_BIN)"
+	swiftc -O -o "$(GATE_BIN)/uidrive" test/gate/uidrive/main.swift
+	go build -tags lbatest -o "$(GATE_BIN)/scratch" ./test/gate/scratch/cmd/scratch
+
+gate-preflight: gate-tools
+	"$(GATE_BIN)/scratch" preflight
 
 # npm ci empties node_modules first, so a cut-off install leaves no stamp. This
 # rule stays below build, because the first target is what a bare make runs. All
