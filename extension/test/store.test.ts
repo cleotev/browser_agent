@@ -358,6 +358,22 @@ test("adoptGroup for a gone client writes nothing", async (t) => {
   assert.deepEqual(await mods.store.getGroups(), {});
 });
 
+test("adoptGroup with window -1 keeps every stored window", async (t) => {
+  const { mods } = await bootWorker(t);
+  await mods.store.addTab(CLIENT, 12, PLACE);
+  await mods.store.addTab(CLIENT, 13, { windowId: 3, groupId: 8 });
+  await mods.store.adoptGroup(CLIENT, -1, GROUP);
+  assert.deepEqual(await mods.store.getGroups(), { [CLIENT]: { 1: GROUP, 3: 8 } });
+});
+
+test("adoptGroup with window -1 and no entry for the client writes nothing", async (t) => {
+  const { chrome, mods } = await bootWorker(t);
+  const writes = chrome.storage.session.writes;
+  await mods.store.adoptGroup(CLIENT, -1, GROUP);
+  assert.equal(chrome.storage.session.writes, writes);
+  assert.deepEqual(await mods.store.getGroups(), {});
+});
+
 test("clearTabSets removes groups and keeps client_colors", async (t) => {
   const { chrome, mods } = await bootWorker(t);
   const { store } = mods;

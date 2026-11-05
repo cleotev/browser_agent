@@ -1165,11 +1165,13 @@ step_UC20_SIGKILL() { uc20 UC20-SIGKILL uc20-sigkill long --kill-after sigkill; 
 
 # A -1 read cannot be seen directly, so this step reads its effects: tab_list and
 # browser_status during a real held drag, and the group id before and after. A read
-# with window -1 and a known group adopts the group into window -1 and drops the key
-# of the real window (extension/src/group.ts, extension/src/store.ts), so the next
-# tab_open makes a second group. That is the todo row of extension/test/group.test.ts,
-# "a read with window -1 and a known group keeps the window of the group". This step
-# is the only live check of that row, so its line says if the adopt showed up.
+# with window -1 writes no groups key (extension/src/store.ts). That is the row of
+# extension/test/group.test.ts, "a read with window -1 and a known group keeps the
+# window of the group". This step is the only live check of that row. minus1_adopt=seen
+# means the group id changed or the window has more than one group, which is the effect
+# a -1 adopt left before #50. It now points to another cause. seen implies same_group=no,
+# so need already fails the step. Nothing has shown yet that tabs.get gives -1 during a
+# drag, so not_seen proves little.
 step_PULLED_TAB() {
   local f=$OUT/pulled.out a g1 g2 groups x y drag_pid rc listed left=drop same_group=no
   local adopt=not_seen in_hold=answered s end
