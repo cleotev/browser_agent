@@ -132,6 +132,18 @@ func TestOversizeLineClosesOnlyThatSocket(t *testing.T) {
 	checkRelay(t, h, b)
 }
 
+func TestLineOverReadLimitClosesOnlyThatSocket(t *testing.T) {
+	h, ds := relay(t, 2)
+	a, b := ds[0], ds[1]
+
+	a.send(t, fmt.Sprintf("!flood 1 %d", proto.MaxLineRead))
+	if before := h.waitGone(t, a.client); len(before) != 0 {
+		t.Fatalf("%d frames before client_gone, want 0", len(before))
+	}
+	h.log.wait(t, "lba host: "+a.client+": "+proto.ErrLineTooLong.Error(), 1)
+	checkRelay(t, h, b)
+}
+
 func TestOversizeRequestClosesOnlyThatSocket(t *testing.T) {
 	h, ds := relay(t, 2)
 	a, b := ds[0], ds[1]
@@ -473,7 +485,7 @@ func TestTag(t *testing.T) {
 		{
 			// 3 bytes of U+2028 come out as 6.
 			"grows_past_1m",
-			head + strings.Repeat(" ", 200<<10) + tail,
+			head + strings.Repeat("\u2028", 200<<10) + tail,
 			proto.ErrWriteTooLarge,
 		},
 		{

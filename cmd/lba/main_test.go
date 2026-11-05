@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -103,5 +104,38 @@ func TestHostModeBadFrameExitsOne(t *testing.T) {
 	lines := strings.Split(strings.TrimSuffix(stderr.String(), "\n"), "\n")
 	if len(lines) != 1 || !strings.HasPrefix(lines[0], "lba host:") {
 		t.Errorf("stderr = %q, want one line that starts with lba host:", stderr.String())
+	}
+}
+
+// A full stderr pipe must not hold the host past Chrome's limit of 2 seconds.
+func TestHostModeFullStderrStillExits(t *testing.T) {
+	cmd, _ := hostCmd(t)
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	defer w.Close()
+	for _, size := range []int{4096, 1} { // Single bytes fill what a partial write left.
+		w.SetWriteDeadline(time.Now().Add(100 * time.Millisecond))
+		for err == nil {
+			_, err = w.Write(make([]byte, size))
+		}
+		if !errors.Is(err, os.ErrDeadlineExceeded) {
+			t.Fatal(err)
+		}
+		err = nil
+	}
+	w.SetWriteDeadline(time.Time{})
+
+	cmd.Stdin = bytes.NewReader([]byte{1, 0}) // A header cut short.
+	cmd.Stderr = w
+	start := time.Now()
+	cmd.Run()
+	if took := time.Since(start); took > 2*time.Second {
+		t.Errorf("host took %v to exit, want at most 2 s", took)
+	}
+	if got := cmd.ProcessState.ExitCode(); got != 1 {
+		t.Errorf("exit code = %d, want 1", got)
 	}
 }

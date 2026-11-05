@@ -170,10 +170,6 @@ func daemonRole() int {
 				fmt.Fprintln(os.Stderr, "daemon:", err)
 				return 1
 			}
-		case text == "!close":
-			if c := s.conn(); c != nil {
-				c.Close()
-			}
 		case text == "!exit":
 			return 0
 		case strings.HasPrefix(text, "!flood "):

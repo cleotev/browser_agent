@@ -58,8 +58,8 @@ func (h *host) connect(s socket) {
 			h.release(s.client)
 			return
 		case !errors.Is(err, unix.ECONNREFUSED):
-			logf("%s: dial: %v", s.client, err)
 			h.release(s.client)
+			logf("%s: dial: %v", s.client, err)
 			return
 		}
 		if processGone(s.pid) {
@@ -68,8 +68,8 @@ func (h *host) connect(s socket) {
 			return
 		}
 	}
-	logf("%s: refused, waiting for the next directory event", s.client)
 	h.release(s.client)
+	logf("%s: refused, waiting for the next directory event", s.client)
 }
 
 // open starts a conn. The hello goes into the queue before the conn joins the
@@ -117,7 +117,8 @@ func (c *conn) write() {
 }
 
 // read relays lines to stdout until the socket ends. A line that cannot go to
-// Chrome closes this socket only.
+// Chrome closes this socket only. Its log line has its own goroutine, because a
+// full stderr pipe must not hold back client_gone.
 func (h *host) read(c *conn) {
 	defer h.teardown(c)
 	lines := proto.NewLineReader(c.link)
@@ -126,12 +127,15 @@ func (h *host) read(c *conn) {
 		if errors.Is(err, proto.ErrEmptyMessage) {
 			continue
 		}
+		if errors.Is(err, proto.ErrLineTooLong) {
+			go logf("%s: %v", c.client, err)
+		}
 		if err != nil {
 			return
 		}
 		frame, err := tag(line, c.client)
 		if err != nil {
-			logf("%s: %v", c.client, err)
+			go logf("%s: %v", c.client, err)
 			return
 		}
 		h.out <- frame
@@ -152,7 +156,12 @@ func tag(line []byte, client string) ([]byte, error) {
 	if err := proto.CheckWriteSize(body); err != nil {
 		return nil, err
 	}
-	return proto.AppendNative(make([]byte, 0, 4+len(body)), body), nil
+	return nativeFrame(body), nil
+}
+
+// nativeFrame returns body as a native frame.
+func nativeFrame(body []byte) []byte {
+	return proto.AppendNative(make([]byte, 0, 4+len(body)), body)
 }
 
 // teardown ends a conn. It runs only on the reader goroutine, so it runs once and
@@ -184,13 +193,12 @@ func (h *host) release(client string) {
 
 // goneFrame returns the client_gone event as a native frame.
 func goneFrame(client string) []byte {
-	body := mustEncode(proto.Envelope{
+	return nativeFrame(mustEncode(proto.Envelope{
 		V:      proto.ProtocolVersion,
 		Type:   proto.TypeEvent,
 		Name:   proto.EventClientGone,
 		Client: client,
-	})
-	return proto.AppendNative(make([]byte, 0, 4+len(body)), body)
+	}))
 }
 
 // processGone reports whether no process has this pid. ESRCH is the only proof.

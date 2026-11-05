@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"time"
 
 	"github.com/cleotev/browser_agent/internal/host"
 	"github.com/cleotev/browser_agent/internal/paths"
@@ -15,6 +16,10 @@ import (
 )
 
 const usage = "usage: lba <host|mcp|register|unregister>\n"
+
+// hostLogWait limits the last stderr line of the host. Chrome gives the host 2
+// seconds to exit, and a full stderr pipe must not use them up.
+const hostLogWait = time.Second
 
 func main() { os.Exit(run(os.Args[1:], os.Stderr)) }
 
@@ -35,15 +40,24 @@ func run(args []string, stderr io.Writer) int {
 }
 
 // runHost runs the native host until it ends. It returns 0 at a clean EOF on
-// stdin, and 1 with one line on stderr for any other end.
+// stdin, and 1 with one line on stderr for any other end. It does not wait more
+// than hostLogWait for that line.
 func runHost(stderr io.Writer) int {
 	dir, err := paths.SocketDir()
 	if err == nil {
 		err = host.Run(dir, os.Stdin, os.Stdout)
 	}
-	if err != nil {
-		fmt.Fprintf(stderr, "lba %v\n", err)
-		return 1
+	if err == nil {
+		return 0
 	}
-	return 0
+	logged := make(chan struct{})
+	go func() {
+		defer close(logged)
+		fmt.Fprintf(stderr, "lba %v\n", err)
+	}()
+	select {
+	case <-logged:
+	case <-time.After(hostLogWait):
+	}
+	return 1
 }
