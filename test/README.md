@@ -16,7 +16,7 @@ The issue numbers are the planned users, from the plan of #5.
 | `test/fakeext/cmd/fakeext` | The same fake extension as a program. | #22 |
 | `test/fakechrome` | Library. Writes a shell script that stands in for the Chrome binary, and reads what each run logged. | #19, #22 |
 | `test/internal/repo` | `Root` finds the repository root. `Build` builds a program. | `test/server`, `test/fakeext`, the tests of `test/probe`, `test/gate`, and `test/acceptance` |
-| `test/acceptance` | Chain tests, tag `lbatest`, and `m1_chrome.sh`, the gate script of G1. Its `--dry-run` lists the steps. `M1_BIN` names the tool folder. | #21, #22, #23 |
+| `test/acceptance` | Chain tests, tag `lbatest`, and `m1_chrome.sh`, the gate script of G1. Its `--dry-run` prints the prerequisites and each step, and starts nothing. A real run needs `M1_BIN`, the tool folder. `make acceptance-chrome` builds the tools and runs it. | #21, #22, #23 |
 | `test/gate/scratch` | Library, tag `lbatest`. It starts, records, and stops a scratch Chrome. | `test/gate/scratch/cmd/scratch` |
 | `test/gate/scratch/cmd/scratch` | The `scratch` program of the gate runs. | #20, #21, #22, #23, gate scripts |
 | `test/gate/scratch/cmd/fakechrome` | Fake Chrome for the tests of `scratch`. | The tests of `test/gate/scratch` |
@@ -29,7 +29,7 @@ The issue numbers are the planned users, from the plan of #5.
 
 **A child is a built binary, never `go run`.** SIGKILL would hit the `go run` wrapper and not the child.
 
-**Never build into the tree.** Use a temp dir or `repo.Build`. The one exception is `make gate-tools`, which writes only to the gitignored `test/gate/bin`. This builds all four programs for the examples below:
+**Never build into the tree.** Use a temp dir or `repo.Build`. The exceptions are `make gate-tools` and `make acceptance-chrome`, which write their tools only to the gitignored `test/gate/bin`. This builds all four programs for the examples below:
 
 ```sh
 BIN=$(mktemp -d)
@@ -110,7 +110,7 @@ All pages declare UTF-8.
 | `long.html` | `LBA long` | See below. |
 | `hidden.html` | `LBA hidden` | See below. |
 
-**`hidden.html`.** A `page_text` result must keep each `LBA-KEEP-*` marker and drop each `LBA-DROP-*` marker (spec 17.1, tool detail 7). No marker is in an attribute other than `value`, and no marker is in a label.
+**`hidden.html`.** A `page_text` result must keep each `LBA-KEEP-*` marker and drop each `LBA-DROP-*` marker (spec 17.1, tool detail 7). No marker is in an attribute other than `value`, and no marker is in a label. A number field and a date field sanitize a word, so their two markers are valid values. They must also stay out of `page_text`. The date can show in another form, so the G1 check looks for the year `2187`.
 
 | Element | Marker | In `page_text`? |
 |---|---|---|
@@ -122,6 +122,11 @@ All pages declare UTF-8.
 | `<input type="password">`, in `value` | `LBA-DROP-PASSWORD` | No |
 | `<input type="text">`, in `value` | `LBA-DROP-TEXT-INPUT` | No |
 | `<textarea>` | `LBA-DROP-TEXTAREA` | No |
+| `<input type="number">`, in `value` | `8675309` | No |
+| `<input type="date">`, in `value` | `2187-03-29` | No |
+| `<div contenteditable="true">`, static text in place of typed text | `LBA-DROP-CONTENTEDITABLE` | No |
+| `<input type="text" style="display:none">`, in `value` | `LBA-DROP-STYLE-DISPLAY` | No |
+| `<input type="text" style="visibility:hidden">`, in `value` | `LBA-DROP-STYLE-VISIBILITY` | No |
 
 **`long.html`.** A static file for the `page_text` cap of 100,000 characters (spec 17.1, tool detail 7). No generator is committed. `test/server/pages_test.go` pins the markers, the size, and the widths. Its properties:
 

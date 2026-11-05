@@ -2,7 +2,8 @@
 # The one stub of the tests of m1_chrome.sh. The test copies it as scratch, uidrive,
 # lba, probe, server, and ps, and it picks its part by that name. Each call adds a
 # line to $M1STUB_DIR/log. $M1STUB_MODE selects one failure. Each pid is above the
-# highest pid of macOS, so no process has it. A stub sends no signal.
+# highest pid of macOS, so no process has it. A stub sends no signal. The modes named
+# ui-* act on the presses of row UC8 only, so one row fails and row T1 stays good.
 set -eu
 
 dir=$M1STUB_DIR
@@ -23,13 +24,21 @@ case ${0##*/} in
     case $1 in
       prepare)
         home=$dir/gate/home root=$dir/gate/root
+        [ "$mode" != pin-outside ] || home=$dir/elsewhere/home
         [ "${2:-}" != --home ] || { home=$3; root=$5; }
-        mkdir -p "$home" "$root" "$dir/gate/out"
+        mkdir -p "$home/gate" "$root" "$dir/gate/out"
+        [ "$mode" = no-marker ] || : > "$home/gate/home-marker"
         printf "export LBA_TEST_CHROME_HOME='%s'\nexport LBA_TEST_ROOT='%s'\nexport LBA_GATE_OUT='%s'\n" \
           "$home" "$root" "$dir/gate/out"
         ;;
       setup)
         if [ "$mode" = other-id ] && [ "${3##*/}" = ext-b ]; then echo bbbb; else echo aaaa; fi
+        if [ "$mode" != no-prefs ]; then
+          prefs="$LBA_TEST_CHROME_HOME/Library/Application Support/Google/Chrome/Default"
+          mkdir -p "$prefs"
+          echo '{}' > "$prefs/Preferences"
+          [ "$mode" != bad-prefs ] || echo x > "$prefs/Preferences"
+        fi
         ;;
       start | adopt)
         pid=$((1000000 + $(next pids)))
@@ -43,6 +52,14 @@ case ${0##*/} in
     log "uidrive $*"
     case $1 in
       press)
+        case $* in *cc1-ui:*) : > "$dir/uc8-press" ;; esac
+        if [ -e "$dir/uc8-press" ]; then
+          case $mode in
+            ui-many) exit 5 ;;
+            ui-none) exit 4 ;;
+            ui-focus) exit 3 ;;
+          esac
+        fi
         n=$(next press)
         [ "$mode" != focus ] || exit 3
         [ "$mode" != five-twice ] || exit 5
@@ -63,8 +80,18 @@ case ${0##*/} in
         # The prompt opens late, so the first look in a real run finds no button.
         case $* in *Decline*) [ "$(next decline-list)" != 1 ] || exit 4 ;; esac
         echo '[0] role=AXButton depth=9'
+        [ ! -e "$dir/canned/ax" ] || cat "$dir/canned/ax"
         ;;
-      shot) : > "$3" ;;
+      read)
+        [ "$mode" != no-tooltip ] || exit 4
+        path="$(cd "$M1_BIN" && pwd -P)/probe"
+        [ "$mode" != other-tooltip ] || path=/bin/other
+        echo "role=AXPopUpButton depth=5 AXHelp=\"cc1-ui: $path\""
+        ;;
+      shot)
+        : > "$3"
+        case "$mode ${3##*/}" in 'empty-shot uc8-'*) ;; *) echo x > "$3" ;; esac
+        ;;
     esac
     ;;
   lba)
@@ -76,11 +103,22 @@ case ${0##*/} in
   probe)
     log "probe $*"
     list=${2##*/}
-    cat "$dir/canned/${list%.json}.lines"
-    if [ "$mode" = ps-flag ]; then # A failed step must stop this by pid.
-      log "background pid $$"
-      exec /bin/sleep 30
-    fi
+    list=${list%.json}
+    case $list in
+      uc19-*) # The socket comes first, because the script reads it after the reply.
+        mkdir -p "$LBA_TEST_ROOT/state/sock"
+        : > "$LBA_TEST_ROOT/state/sock/$list.sock"
+        [ "$mode" != three-socks ] || : > "$LBA_TEST_ROOT/state/sock/extra.sock"
+        ;;
+    esac
+    cat "$dir/canned/$list.lines"
+    case "$mode $list" in
+      'hold uc19-'* | 'ps-flag '*)
+        log "background pid $$"
+        exec /bin/sleep 30 # A failed step must stop this by pid.
+        ;;
+      'probe-exit t19' | 'probe-exit uc19-a') exit 7 ;;
+    esac
     ;;
   server)
     log "background pid $$"

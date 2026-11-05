@@ -121,6 +121,12 @@ func launchChainScript(t *testing.T, root, id, answer string) string {
 		event := fmt.Sprintf(`{"name":%q,"browser_id":"$browser_id","answer":%q}`, proto.EventBindResult, answer)
 		script.Controls = map[string][]fakeext.Reply{proto.ControlBindPrompt: {{Events: []json.RawMessage{json.RawMessage(event)}}}}
 	}
+	return launchChainSaveScript(t, root, id, script)
+}
+
+// launchChainSaveScript writes script under root, and returns its path.
+func launchChainSaveScript(t *testing.T, root, id string, script fakeext.Script) string {
+	t.Helper()
 	data, err := json.Marshal(script)
 	if err != nil {
 		t.Fatal(err)
@@ -143,7 +149,14 @@ func (c launchChainTools) launchChainTail(script string) fakechrome.Tail {
 func (c launchChainTools) launchChainBrowser(t *testing.T, root, id, answer string) string {
 	t.Helper()
 	record := filepath.Join(filepath.Dir(launchChainChrome(root)), id+".jsonl")
-	cmd := exec.Command(c.fakeext, "--script", launchChainScript(t, root, id, answer), "--results", c.results,
+	c.launchChainServe(t, root, launchChainScript(t, root, id, answer), record)
+	return record
+}
+
+// launchChainServe starts the fake extension on a real host. Its cleanup ends both.
+func (c launchChainTools) launchChainServe(t *testing.T, root, script, record string) {
+	t.Helper()
+	cmd := exec.Command(c.fakeext, "--script", script, "--results", c.results,
 		"--record", record, "--", c.lba, fakeext.DefaultOrigin)
 	cmd.Env = launchChainEnv(root)
 	var stderr bytes.Buffer
@@ -159,11 +172,16 @@ func (c launchChainTools) launchChainBrowser(t *testing.T, root, id, answer stri
 			t.Errorf("fakeext end: %v, stderr %q", err, stderr.String())
 		}
 	})
-	return record
 }
 
-// launchChainFrames returns the frames of a record file. A missing file has none.
-func launchChainFrames(t *testing.T, path string) []proto.Envelope {
+// launchChainLine is one line of a record file.
+type launchChainLine struct {
+	Time  time.Time
+	Frame proto.Envelope
+}
+
+// launchChainLines returns the lines of a record file. A missing file has none.
+func launchChainLines(t *testing.T, path string) []launchChainLine {
 	t.Helper()
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -172,9 +190,10 @@ func launchChainFrames(t *testing.T, path string) []proto.Envelope {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var frames []proto.Envelope
+	var lines []launchChainLine
 	for line := range bytes.Lines(data) {
 		var r struct {
+			Time    time.Time       `json:"time"`
 			Message json.RawMessage `json:"message"`
 		}
 		if err := json.Unmarshal(line, &r); err != nil {
@@ -184,10 +203,23 @@ func launchChainFrames(t *testing.T, path string) []proto.Envelope {
 		if err != nil {
 			t.Fatalf("%s: %q: %v", path, line, err)
 		}
-		frames = append(frames, env)
+		lines = append(lines, launchChainLine{r.Time, env})
+	}
+	return lines
+}
+
+// launchChainFrames returns the frames of a record file. A missing file has none.
+func launchChainFrames(t *testing.T, path string) []proto.Envelope {
+	t.Helper()
+	var frames []proto.Envelope
+	for _, line := range launchChainLines(t, path) {
+		frames = append(frames, line.Frame)
 	}
 	return frames
 }
+
+// launchChainWaitFile returns a probe step that waits for a file.
+func launchChainWaitFile(path string) string { return fmt.Sprintf(`{"wait_file":%q}`, path) }
 
 // launchChainWaitLinked returns when a browser has its first browser_status from the
 // daemon. The daemon sends it at the link, so the call that comes next sees the
@@ -241,7 +273,7 @@ func (c launchChainTools) launchChainProbe(t *testing.T, root string, list []str
 func (c launchChainTools) launchChainLinked(t *testing.T, root string, records, calls []string, flags ...string) *launchChainRun {
 	t.Helper()
 	file := filepath.Join(root, "resume")
-	list := append([]string{fmt.Sprintf(`{"wait_file":%q}`, file)}, calls...)
+	list := append([]string{launchChainWaitFile(file)}, calls...)
 	r := c.launchChainProbe(t, root, list, flags...)
 	for _, record := range records {
 		launchChainWaitLinked(t, record)
