@@ -249,12 +249,14 @@ func TestM1ChromeStubRunCC2(t *testing.T) {
 	if want := []string{confirm, confirm + " --index 0", decline, decline, confirm, confirm, confirm, decline}; !slices.Equal(presses, want) {
 		t.Errorf("presses %q, want %q", presses, want)
 	}
-	at := slices.IndexFunc(r.log, func(line string) bool { return strings.HasPrefix(line, "uidrive press") })
-	if at < 0 || at+2 >= len(r.log) {
-		t.Fatalf("no press with two calls after it: %q", r.log)
+	// The probe starts in the background, so its log line can fall between these calls.
+	ui := slices.DeleteFunc(slices.Clone(r.log), func(line string) bool { return !strings.HasPrefix(line, "uidrive ") })
+	at := slices.IndexFunc(ui, func(line string) bool { return strings.HasPrefix(line, "uidrive press") })
+	if at < 0 || at+2 >= len(ui) {
+		t.Fatalf("no press with two calls after it: %q", ui)
 	}
-	if !strings.HasPrefix(r.log[at+1], "uidrive list") || !strings.Contains(r.log[at+2], "--index 0") {
-		t.Errorf("after exit 5: %q", r.log[at:at+3])
+	if !strings.HasPrefix(ui[at+1], "uidrive list") || !strings.Contains(ui[at+2], "--index 0") {
+		t.Errorf("after exit 5: %q", ui[at:at+3])
 	}
 
 	// By the stub, the first list of Decline has no match, as in each real run.
