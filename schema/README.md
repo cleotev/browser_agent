@@ -110,7 +110,7 @@ The "no lost field" check is meaningful for `valid/*.json`. The files in `valid/
 3. `browser.profile` and `browser.label` are `null` if and only if the browser is unpaired. `result.paired` is `false` for that browser. Only `browser_status` and `browser_launch` show `paired`, so #16 checks this rule.
 4. Page-controlled strings appear only in a `page` object.
 
-For rule 1, check the raw bytes against the regex `^\s*\{\s*"events"\s*:`. This check applies to `valid/mcp/*.json`. #11 should apply the same check to probe output.
+For rule 1, check the raw bytes against the regex `^\s*\{\s*"events"\s*:`. This check applies to `valid/mcp/*.json`, and `checkProbeResults` in `cmd/lba/mcp_probe_test.go` applies it to probe output.
 
 ## Composition of an MCP result
 
