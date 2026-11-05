@@ -633,10 +633,28 @@ test("a restart with no prompt window reopens it", async (t) => {
   env.chrome.windows.open.delete(data(env).prompt_window);
 
   await restart(env);
+  await tick(env, GRACE_MS - 1);
+  assert.equal(env.chrome.windows.created.length, 1);
 
+  await tick(env, 1);
   assert.equal(env.chrome.windows.created.length, 2);
   assert.equal(env.chrome.windows.open.has(data(env).prompt_window), true);
   assert.deepEqual(results(env.port), []);
+});
+
+test("a close that wakes the worker removes the prompt and opens no window", async (t) => {
+  const env = await bootBound(t);
+  const { prompt_window } = data(env);
+  env.chrome.windows.open.delete(prompt_window);
+
+  await restart(env);
+  env.chrome.windows.onRemoved.fire(prompt_window);
+  await flush();
+  await tick(env, GRACE_MS);
+
+  assert.equal(env.chrome.windows.created.length, 1);
+  assert.deepEqual(data(env).prompts, {});
+  assert.equal("prompt_window" in data(env), false);
 });
 
 test("a worker start with no prompts writes no prompt state and opens no window", async (t) => {

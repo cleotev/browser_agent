@@ -332,6 +332,42 @@ test("the panel repaints on a storage change", async (t) => {
   assert.equal(textsOf(doc.body)[1], "hermes");
 });
 
+test("a ring change keeps the prompt buttons, so a press is not lost", async (t) => {
+  const { chrome, doc } = await panelWith(t, { prompts: { browser: panelPrompt() } });
+  const confirm = find(doc.body, "button", "Confirm");
+  assert.ok(confirm);
+
+  await chrome.storage.session.set({ call_ring: [call("one")] });
+  await flush();
+
+  assert.equal(rows(doc).length, 1);
+  assert.equal(find(doc.body, "button", "Confirm"), confirm);
+});
+
+test("a prompt change repaints the prompt", async (t) => {
+  const { chrome, doc } = await panelWith(t, { prompts: { browser: panelPrompt() } });
+
+  await chrome.storage.session.set({ prompts: { browser: panelPrompt({ label: "Home" }) } });
+  await flush();
+
+  assert.ok(find(doc.body, "p", "Record this browser as Home (Profile 1) for hermes?"));
+  await chrome.storage.session.set({ prompts: {} });
+  await flush();
+  assert.equal(find(doc.body, "button", "Confirm"), undefined);
+});
+
+test("a ring change keeps the scroll of the log", async (t) => {
+  const { chrome, doc } = await panelWith(t, { call_ring: [call("one")] });
+  const logOf = () => findAll(doc.body, "div").find(({ className }) => className === "log");
+  logOf()!.scrollTop = 40;
+
+  await chrome.storage.session.set({ call_ring: [call("one"), call("two")] });
+  await flush();
+
+  assert.equal(rows(doc).length, 2);
+  assert.equal(logOf()!.scrollTop, 40);
+});
+
 test("a change outside the panel keys reads nothing", async (t) => {
   const { chrome } = await panelWith(t, {});
   const { reads } = chrome.storage.session;

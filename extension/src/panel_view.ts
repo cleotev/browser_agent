@@ -124,15 +124,37 @@ const HOST_TEXT = "The LBA host is not set up. Run lba register, then restart Ch
 const STOP_TEXT =
   "To stop: quit the client or quit Chrome. Closing the tab group ends only these tabs.";
 
-export function renderPanel(doc: Document, view: PanelView, answer: SendAnswer): HTMLElement[] {
+function renderStatus(doc: Document, view: PanelView): HTMLElement[] {
   return [
-    ...view.prompts.map((open) => renderPromptBlock(doc, open, answer)),
     ...(view.hostError ? [textElement(doc, "p", HOST_TEXT)] : []),
     ...(view.noClient ? noClientNote(doc) : []),
     ...view.clients.map((client) => clientBlock(doc, client)),
     ...(view.calls.length > 0 ? [callLog(doc, view.calls)] : []),
     ...(view.stopNote ? [textElement(doc, "p", STOP_TEXT)] : []),
   ];
+}
+
+// The ring changes twice for each call. A rebuilt button drops a press that spans
+// the repaint, and a rebuilt log loses its scroll, so the prompts have their own area
+// that changes only with them, and the log keeps its place.
+function panelPainter(doc: Document, answer: SendAnswer): (view: PanelView) => void {
+  const promptArea = doc.createElement("div");
+  const statusArea = doc.createElement("div");
+  doc.body.replaceChildren(promptArea, statusArea);
+  let shownPrompts = JSON.stringify([]);
+  let log: HTMLElement | undefined;
+  return (view) => {
+    const prompts = JSON.stringify(view.prompts);
+    if (prompts !== shownPrompts) {
+      shownPrompts = prompts;
+      promptArea.replaceChildren(...view.prompts.map((open) => renderPromptBlock(doc, open, answer)));
+    }
+    const status = renderStatus(doc, view);
+    const top = log?.scrollTop ?? 0;
+    log = status.find(({ className }) => className === "log");
+    statusArea.replaceChildren(...status);
+    if (log !== undefined) log.scrollTop = top;
+  };
 }
 
 function holdPort(windowId: number): void {
@@ -156,9 +178,10 @@ async function currentWindow(): Promise<number | null> {
 // window id the panel holds no port, because a prompt could not show here.
 export async function bootPanel(doc: Document): Promise<void> {
   let windowId: number | null = null;
+  const show = panelPainter(doc, sendAnswer);
   const paint = coalesced(async () => {
     const inputs = (await chrome.storage.session.get([...PANEL_KEYS])) as PanelInputs;
-    doc.body.replaceChildren(...renderPanel(doc, selectPanel(inputs, windowId), sendAnswer));
+    show(selectPanel(inputs, windowId));
   });
   chrome.storage.session.onChanged.addListener((changes) => {
     if (PANEL_KEYS.some((key) => key in changes)) void paint();

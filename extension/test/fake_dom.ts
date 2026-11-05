@@ -8,6 +8,7 @@ type Child = FakeElement | string;
 export class FakeElement {
   tag: string;
   className = "";
+  scrollTop = 0;
   nodes: Child[] = [];
   #listeners = new Map<string, Listener[]>();
 

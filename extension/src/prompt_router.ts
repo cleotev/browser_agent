@@ -17,7 +17,7 @@ import {
 
 export const PROMPT_WIDTH = 420;
 export const PROMPT_HEIGHT = 320;
-export const PANEL_GRACE_MS = 2_000; // Longer than the 1 second panel reconnect.
+export const WAKE_GRACE_MS = 2_000; // Longer than the 1 second panel reconnect.
 
 const BIND_TEXT_ARGS = ["label", "profile_directory", "client_name", "client_path"] as const;
 
@@ -193,6 +193,7 @@ export function handleWindowRemoved(windowId: number): Promise<void> {
     if ((await getPromptWindow()) !== windowId) return;
     await setPromptWindow(null);
     const declined = idsWhere(await getPrompts(), onWindow);
+    if (declined.length === 0) return;
     for (const browser_id of declined) {
       sendEvent({ name: "bind_result", browser_id, answer: "declined" });
     }
@@ -252,6 +253,12 @@ export function handlePromptMessage(message: unknown): void {
   if (isAnswer(message)) inOrder(() => answerPrompt(message)).catch(console.error);
 }
 
+function afterGrace(step: () => Promise<void>): void {
+  setTimeout(() => {
+    inOrder(step).catch(console.error);
+  }, WAKE_GRACE_MS);
+}
+
 // A live window is left alone, so a worker wake does not take the focus.
 async function reopenWindow(): Promise<void> {
   if (idsWhere(await getPrompts(), onWindow).length === 0) return;
@@ -269,12 +276,13 @@ async function recheckPanels(): Promise<void> {
     await moveLostPanels();
     return;
   }
-  setTimeout(() => {
-    inOrder(moveLostPanels).catch(console.error);
-  }, PANEL_GRACE_MS);
+  afterGrace(moveLostPanels);
 }
 
+// A close of the window can be what woke this worker, and its onRemoved comes after
+// this start. The reopen waits for it, or a new window would take the stored id and
+// the close would match nothing and decline nothing.
 export async function recheckPrompts(): Promise<void> {
-  inOrder(reopenWindow).catch(console.error);
+  afterGrace(reopenWindow);
   await inOrder(recheckPanels);
 }
