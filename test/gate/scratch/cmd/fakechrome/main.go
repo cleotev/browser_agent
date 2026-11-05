@@ -4,8 +4,10 @@
 // argv must stay what the harness sent, so the environment sets its behaviour:
 //
 //	FAKECHROME_MODE    ok, nolock, exit-early, stale-lock, ignore-term, hang-cdp,
-//	                   load-error, no-worker, navigating, or native. The default
-//	                   is ok. In navigating, the first page evaluate fails.
+//	                   load-error, no-worker, navigating, native, or handoff. The
+//	                   default is ok. In navigating, the first page evaluate fails.
+//	                   In handoff, it prints the line of a Chrome that hands off to
+//	                   the lock holder and exits 7, before it touches the lock.
 //	FAKECHROME_LOG     A file for one JSON line for each event.
 //	FAKECHROME_TTL     A Go duration. It exits after this, so a failed test leaves
 //	                   nothing behind. The default is 60s.
@@ -91,6 +93,10 @@ func main() {
 
 	if mode == "exit-early" {
 		os.Exit(1)
+	}
+	if mode == "handoff" {
+		fmt.Println("Opening in existing browser session.")
+		os.Exit(7)
 	}
 	term := make(chan os.Signal, 1)
 	if mode == "ignore-term" {

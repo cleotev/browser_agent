@@ -5,6 +5,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -335,6 +336,113 @@ func (b *bed) fakeRun(t *testing.T) int {
 	return pid
 }
 
+func TestSecondPrintsOneJSONLine(t *testing.T) {
+	t.Parallel()
+	b := newBed(t, "ok")
+	if _, stderr, code := b.run(t, "start", "--owner", strconv.Itoa(os.Getpid())); code != 0 {
+		t.Fatalf("start: exit %d: %s", code, stderr)
+	}
+	b.mode = "handoff"
+	stdout, stderr, code := b.run(t, "second", "--profile", "Profile 1")
+	if code != 0 || stderr != "" {
+		t.Fatalf("exit %d, stderr %q", code, stderr)
+	}
+	if strings.Count(stdout, "\n") != 1 || !strings.HasSuffix(stdout, "\n") {
+		t.Fatalf("stdout %q is not one line", stdout)
+	}
+	var keys []string
+	dec := json.NewDecoder(strings.NewReader(stdout))
+	if _, err := dec.Token(); err != nil { // The opening brace.
+		t.Fatal(err)
+	}
+	for dec.More() {
+		key, err := dec.Token()
+		if err != nil {
+			t.Fatal(err)
+		}
+		keys = append(keys, key.(string))
+		var skip any
+		if err := dec.Decode(&skip); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if want := []string{"exit_code", "signal", "output", "ms", "stayed", "lock_kept"}; !slices.Equal(keys, want) {
+		t.Errorf("keys %q, want %q", keys, want)
+	}
+	var r scratch.SecondResult
+	if err := json.Unmarshal([]byte(stdout), &r); err != nil {
+		t.Fatal(err)
+	}
+	if r.ExitCode != 7 || r.Signal != "" || r.Stayed || !r.LockKept ||
+		r.Output != "Opening in existing browser session.\n" {
+		t.Errorf("result %+v", r)
+	}
+	list := gatetest.ReadLog(t, b.log)
+	if got := list[len(list)-1].Argv; !slices.Equal(got, []string{"--profile-directory=Profile 1"}) {
+		t.Errorf("argv %q", got)
+	}
+}
+
+func TestSecondDefaultProfile(t *testing.T) {
+	t.Parallel()
+	b := newBed(t, "ok")
+	if _, stderr, code := b.run(t, "start", "--owner", strconv.Itoa(os.Getpid())); code != 0 {
+		t.Fatalf("start: exit %d: %s", code, stderr)
+	}
+	b.mode = "handoff"
+	if _, stderr, code := b.run(t, "second"); code != 0 {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+	list := gatetest.ReadLog(t, b.log)
+	if got := list[len(list)-1].Argv; !slices.Equal(got, []string{"--profile-directory=Default"}) {
+		t.Errorf("argv %q", got)
+	}
+}
+
+// The limit is not a failure of the verb: a Chrome that stayed is the result.
+func TestSecondStayedExitsZero(t *testing.T) {
+	t.Parallel()
+	b := newBed(t, "ok")
+	if _, stderr, code := b.run(t, "start", "--owner", strconv.Itoa(os.Getpid())); code != 0 {
+		t.Fatalf("start: exit %d: %s", code, stderr)
+	}
+	b.mode = "nolock"
+	stdout, stderr, code := b.run(t, "second", "--timeout", "100ms", "--stop-wait", "3s")
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+	if !strings.Contains(stdout, `"stayed":true`) {
+		t.Errorf("stdout %q", stdout)
+	}
+}
+
+func TestSecondRefusedExitsOne(t *testing.T) {
+	t.Parallel()
+	b := newBed(t, "handoff")
+	stdout, stderr, code := b.run(t, "second")
+	if code != 1 || stdout != "" || !strings.Contains(stderr, "no live scratch lock") {
+		t.Errorf("exit %d, stdout %q, stderr %q", code, stdout, stderr)
+	}
+	if pids := b.chromePids(t); len(pids) != 0 {
+		t.Errorf("a Chrome ran: %v", pids)
+	}
+}
+
+func TestSecondNeedsTheEnvironment(t *testing.T) {
+	t.Parallel()
+	b := newBed(t, "handoff")
+	cmd := exec.Command(scratchBin, "second")
+	cmd.Env = append(repo.EnvWithout(scratch.EnvHome, scratch.EnvRoot),
+		scratch.EnvChrome+"="+fakeBin, "FAKECHROME_LOG="+b.log)
+	var exit *exec.ExitError
+	if err := cmd.Run(); !errors.As(err, &exit) || exit.ExitCode() != 1 {
+		t.Fatalf("err = %v, want exit 1", err)
+	}
+	if pids := b.chromePids(t); len(pids) != 0 {
+		t.Errorf("a Chrome ran: %v", pids)
+	}
+}
+
 func TestPidPrintsLivePid(t *testing.T) {
 	t.Parallel()
 	b := newBed(t, "ok")
@@ -457,6 +565,9 @@ func TestUsageExitsTwo(t *testing.T) {
 		{"setup"},
 		{"debug"},
 		{"debug", "--timeout", "0s", "a.js"},
+		{"second", "stray"},
+		{"second", "--timeout", "0s"},
+		{"second", "--bad-flag"},
 		{"pid", "stray"},
 		{"stop", "stray"},
 		{"watch"},

@@ -11,6 +11,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -22,7 +23,7 @@ import (
 	"github.com/cleotev/browser_agent/test/gate/scratch"
 )
 
-const usage = "usage: scratch prepare|setup|start|stop|debug|pid|adopt|watch|preflight [flags]"
+const usage = "usage: scratch prepare|setup|start|stop|debug|second|pid|adopt|watch|preflight [flags]"
 
 func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
 
@@ -33,7 +34,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 	verbs := map[string]func([]string, io.Writer, io.Writer) error{
 		"prepare": prepare, "setup": setup, "start": start, "stop": stop, "debug": debug,
-		"pid": pid, "adopt": adopt, "watch": watch, "preflight": preflight,
+		"second": second, "pid": pid, "adopt": adopt, "watch": watch, "preflight": preflight,
 	}
 	verb, ok := verbs[args[0]]
 	if !ok {
@@ -247,6 +248,40 @@ func debug(args []string, stdout, stderr io.Writer) error {
 	}
 	o.Profile, o.Owner, o.Files = f.profile, f.ownerOr(os.Getpid()), f.Args()
 	return h.Debug(o, stdout)
+}
+
+// second prints one JSON line. Any exit of the second Chrome is a result, so only a
+// refusal or a failed spawn gives a failure.
+func second(args []string, stdout, stderr io.Writer) error {
+	f := newFlags("second", stderr)
+	f.addWaits()
+	f.StringVar(&f.profile, "profile", "", "Chrome profile directory")
+	var limit time.Duration
+	f.DurationVar(&limit, "timeout", scratch.DefaultSecondTimeout, "time limit of the process")
+	if err := f.parse(args, false); err != nil {
+		return err
+	}
+	if limit <= 0 {
+		return usageError{"--timeout must be positive"}
+	}
+	h, err := f.harness(stderr)
+	if err != nil {
+		return err
+	}
+	profile := f.profile
+	if profile == "" {
+		profile = scratch.DefaultProfile
+	}
+	r, err := h.Second(profile, limit)
+	if err != nil {
+		return err
+	}
+	data, err := json.Marshal(r)
+	if err != nil {
+		return fmt.Errorf("scratch: encode result: %w", err)
+	}
+	_, err = fmt.Fprintf(stdout, "%s\n", data)
+	return err
 }
 
 func pid(args []string, stdout, stderr io.Writer) error {
