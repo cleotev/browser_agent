@@ -24,7 +24,7 @@ const (
 
 	goBuildCall   = "go CGO_ENABLED=0 build -o lba ./cmd/lba"
 	goTestCall    = "go CGO_ENABLED=0 test ./..."
-	goTagTestCall = "go CGO_ENABLED=0 test -tags lbatest ./internal/..."
+	goTagTestCall = "go CGO_ENABLED=0 test -tags lbatest ./internal/... ./test/gate/..."
 	goVetCall     = "go CGO_ENABLED=0 vet ./..."
 	goTagVetCall  = "go CGO_ENABLED=0 vet -tags lbatest ./..."
 	npmCiCall     = "npm in extension: ci --include=dev"
@@ -398,16 +398,19 @@ func TestGitignoreRules(t *testing.T) {
 	needGitTree(t)
 
 	for path, want := range map[string]bool{
-		"lba":                      true,
-		"x.pem":                    true,
-		"extension/node_modules/a": true,
-		stampPath:                  true,
-		"extension/dist/a":         true,
-		"extension/dist/worker.js": true,
-		"cmd/lba/main.go":          false,
-		"extension/manifest.json":  false,
-		lockPath:                   false,
-		"extension/src/worker.ts":  false,
+		"lba":                          true,
+		"x.pem":                        true,
+		"extension/node_modules/a":     true,
+		stampPath:                      true,
+		"extension/dist/a":             true,
+		"extension/dist/worker.js":     true,
+		"cmd/lba/main.go":              false,
+		"extension/manifest.json":      false,
+		lockPath:                       false,
+		"extension/src/worker.ts":      false,
+		"test/gate/bin/uidrive":        true,
+		"test/gate/bin/scratch":        true,
+		"test/gate/uidrive/main.swift": false,
 	} {
 		// --no-index applies the rules to tracked files too. Without it,
 		// an unanchored "lba" rule would pass on cmd/lba/main.go.
@@ -452,6 +455,7 @@ type bedOptions struct {
 	goFail      stubFail
 	npmFail     stubFail // on arg ci, npm stops before it clears anything
 	tscFail     stubFail
+	swiftFail   stubFail
 }
 
 func newMakeBed(t *testing.T, opts bedOptions) *makeBed {
@@ -471,6 +475,9 @@ func newMakeBed(t *testing.T, opts bedOptions) *makeBed {
 	writeStub(t, filepath.Join(b.bin, "tsc"), `tsc from PATH:`, stubFail{}, "")
 	const localTsc = `local tsc in ${PWD##*/}:`
 	writeStub(t, filepath.Join(b.bin, "local-tsc"), localTsc, opts.tscFail, "")
+	writeStub(t, filepath.Join(b.bin, "swiftc"), "swiftc", opts.swiftFail, "")
+	// A test reaches this stub with GATE_BIN=<b.bin> on the make line.
+	writeStub(t, filepath.Join(b.bin, "scratch"), "scratch", stubFail{}, "")
 
 	if opts.extension {
 		// Explicit times, so that no test depends on how fast the clock moves.
@@ -580,12 +587,12 @@ func (b *makeBed) wantCalls(t *testing.T, want ...string) {
 	}
 }
 
-// wantFails runs target and returns the make output. The exit must be non-zero
-// and come from a recipe ending with code, so a Makefile syntax error cannot pass
-// as the expected failure.
-func (b *makeBed) wantFails(t *testing.T, target string, code int) string {
+// wantFails runs target with any make variables and returns the make output. The
+// exit must be non-zero and come from a recipe ending with code, so a Makefile
+// syntax error cannot pass as the expected failure.
+func (b *makeBed) wantFails(t *testing.T, target string, code int, vars ...string) string {
 	t.Helper()
-	out, err := b.make(t, target)
+	out, err := b.make(t, append([]string{target}, vars...)...)
 	var exit *exec.ExitError
 	if !errors.As(err, &exit) {
 		t.Fatalf("make: got %v, want a non-zero exit\n%s", err, out)
@@ -828,6 +835,80 @@ func TestMakeBuildFailsOnTscFailure(t *testing.T) {
 		opts := bedOptions{extension: true, npmFail: stubFail{"ci", 4}}
 		wantMakeFails(t, opts, "build", 4, goBuildCall, npmCiCall)
 	})
+}
+
+// gateToolCalls is what make gate-tools runs for a tools folder.
+func gateToolCalls(bin string) []string {
+	return []string{
+		"swiftc -O -o " + bin + "/uidrive test/gate/uidrive/main.swift",
+		"go CGO_ENABLED=0 build -tags lbatest -o " + bin + "/scratch ./test/gate/scratch/cmd/scratch",
+	}
+}
+
+func TestMakeGateTools(t *testing.T) {
+	t.Run("GATE_BIN on the make line", func(t *testing.T) {
+		b := newMakeBed(t, bedOptions{})
+		bin := filepath.Join(b.dir, "tools")
+		if out, err := b.make(t, "gate-tools", "GATE_BIN="+bin); err != nil {
+			t.Fatalf("make: %v\n%s", err, out)
+		}
+		b.wantCalls(t, gateToolCalls(bin)...)
+		if info, err := os.Stat(bin); err != nil || !info.IsDir() {
+			t.Errorf("no tools folder: %v", err)
+		}
+	})
+	t.Run("default folder", func(t *testing.T) {
+		b := newMakeBed(t, bedOptions{})
+		if out, err := b.make(t, "gate-tools"); err != nil {
+			t.Fatalf("make: %v\n%s", err, out)
+		}
+		// make reports its folder with the links resolved, and on macOS the temp
+		// dir is under a link.
+		dir, err := filepath.EvalSymlinks(b.dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b.wantCalls(t, gateToolCalls(dir+"/test/gate/bin")...)
+	})
+}
+
+func TestMakeGatePreflightRunsTools(t *testing.T) {
+	t.Run("tools then preflight", func(t *testing.T) {
+		b := newMakeBed(t, bedOptions{})
+		if out, err := b.make(t, "gate-preflight", "GATE_BIN="+b.bin); err != nil {
+			t.Fatalf("make: %v\n%s", err, out)
+		}
+		b.wantCalls(t, append(gateToolCalls(b.bin), "scratch preflight")...)
+	})
+	t.Run("a failed go build stops the run", func(t *testing.T) {
+		b := newMakeBed(t, bedOptions{goFail: stubFail{"build -tags", 8}})
+		b.wantFails(t, "gate-preflight", 8, "GATE_BIN="+b.bin)
+		b.wantCalls(t, gateToolCalls(b.bin)...)
+	})
+	t.Run("a failed check fails make", func(t *testing.T) {
+		b := newMakeBed(t, bedOptions{})
+		writeStub(t, filepath.Join(b.bin, "scratch"), "scratch", stubFail{"preflight", 1}, "")
+		b.wantFails(t, "gate-preflight", 1, "GATE_BIN="+b.bin)
+		b.wantCalls(t, append(gateToolCalls(b.bin), "scratch preflight")...)
+	})
+}
+
+func TestMakeGateToolsSwiftFailureStops(t *testing.T) {
+	for _, target := range []string{"gate-tools", "gate-preflight"} {
+		t.Run(target, func(t *testing.T) {
+			b := newMakeBed(t, bedOptions{swiftFail: stubFail{"-O", 7}})
+			b.wantFails(t, target, 7, "GATE_BIN="+b.bin)
+			b.wantCalls(t, gateToolCalls(b.bin)[0])
+		})
+	}
+}
+
+func TestMakeTestRunsGatePackages(t *testing.T) {
+	b := newMakeBed(t, bedOptions{})
+	if out, err := b.make(t, "test"); err != nil {
+		t.Fatalf("make test: %v\n%s", err, out)
+	}
+	b.wantCalls(t, goTestCall, goTagTestCall)
 }
 
 // The skip branch must not be able to fire in the real repository, and npm ci
