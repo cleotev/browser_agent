@@ -172,6 +172,9 @@ func (k fieldKind) schema() map[string]any {
 	}
 }
 
+// failed returns the outcome of a call that ends in the daemon.
+func failed(e proto.Error) toolOutcome { return toolOutcome{Reply: refused("", e)} }
+
 // forward is the default handler: it sends the call to the browser.
 func (d *Daemon) forward(ctx context.Context, args checkedArgs, req *mcp.CallToolRequest) toolOutcome {
 	return toolOutcome{Reply: d.Call(ctx, req.Params.Name, args.Raw)}
