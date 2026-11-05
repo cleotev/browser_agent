@@ -1,0 +1,1309 @@
+//go:build lbatest
+
+package acceptance
+
+import (
+	"encoding/json"
+	"fmt"
+	"maps"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// These tests run test/investigate/run.sh with no Chrome, on the stub of the tests of
+// m1_chrome.sh. G2 is the first real run, so each item gets a good row here and each
+// failure path gets at least one failing reply. run.sh takes its Chrome through the
+// frame, so a run here also proves the pid rule on what it calls.
+
+const (
+	invScript = "../investigate/run.sh"
+	invReadme = "../investigate/README.md"
+	invOut    = "gate/out"
+)
+
+// invIDs is the run order of the items.
+var invIDs = []string{
+	"page-text-method", "focus-emulation", "event-order", "data-error-text", "ax-values",
+	"ax-search-combobox", "ax-editable", "group-move", "tab-replaced", "complete-fires",
+	"tab-read-drag", "history-dead-page", "debugger-bar", "navigate-method",
+	"oi4-second-process", "oi5-wake", "onstartup-connect", "quit-eof", "host-per-profile",
+	"last-active-profiles", "enable-column", "singleton-exit", "tool-list-size",
+}
+
+// invSteps is the dry output of a run.
+func invSteps() []string { return slices.Concat([]string{"INV-BIND"}, invIDs, []string{"END"}) }
+
+// invScriptKeys are the keys of a debug item that run.sh sets, not its snippet.
+var invScriptKeys = map[string][]string{"page-text-method": {"code", "winner"}}
+
+// invCopy writes a tree with run.sh, its README, the frame, and the two source files
+// that name the methods, with the pairs applied. It returns the path of run.sh. A copy
+// takes sqlite3 from M1_BIN, and it has no wait, because a stub takes no time.
+func invCopy(t *testing.T, readmePairs, scriptPairs []string) string {
+	t.Helper()
+	frame := cc2Copy(t)
+	tree := filepath.Dir(filepath.Dir(filepath.Dir(frame)))
+	copyFile := func(from, to string, pairs ...string) {
+		body := strings.NewReplacer(pairs...).Replace(cc2Read(t, from))
+		cc2Write(t, filepath.Join(tree, to), body, 0o700)
+	}
+	copyFile(invReadme, "test/investigate/README.md", readmePairs...)
+	copyFile("../../extension/src/nav_method.ts", "extension/src/nav_method.ts")
+	copyFile("../../extension/src/tools/pageText.ts", "extension/src/tools/pageText.ts")
+	copyFile(invScript, "test/investigate/run.sh", slices.Concat(scriptPairs, []string{
+		"INV_SQLITE=${INV_SQLITE:-/usr/bin/sqlite3}", "INV_SQLITE=${INV_SQLITE:-$M1_BIN/sqlite3}",
+		"INV_HOST_WAIT=${INV_HOST_WAIT:-20}", "INV_HOST_WAIT=${INV_HOST_WAIT:-0}",
+		"INV_QUIT_WAIT=${INV_QUIT_WAIT:-15}", "INV_QUIT_WAIT=${INV_QUIT_WAIT:-0}",
+	})...)
+	return filepath.Join(tree, "test", "investigate", "run.sh")
+}
+
+// invItem is one row of INV_ITEMS.
+type invItem struct{ id, kind, snippet string }
+
+func invItems(t *testing.T) []invItem {
+	t.Helper()
+	_, rest, ok := strings.Cut(cc2Read(t, invScript), "INV_ITEMS='")
+	list, _, closed := strings.Cut(rest, "'\n")
+	if !ok || !closed {
+		t.Fatal("no INV_ITEMS")
+	}
+	var items []invItem
+	for line := range strings.Lines(list) {
+		f := strings.Split(strings.TrimSpace(line), "|")
+		if len(f) != 4 {
+			t.Fatalf("line %q", line)
+		}
+		items = append(items, invItem{f[0], f[1], f[2]})
+	}
+	return items
+}
+
+// invRecord is one Record: line of the README.
+type invRecord struct {
+	id, spec string
+	keys     []string
+}
+
+var invRecordLine = regexp.MustCompile("^Record: `([^`]+)` \\| ([^|]+) \\| (.+)$")
+
+func invRecords(t *testing.T, text string) map[string]invRecord {
+	t.Helper()
+	records := map[string]invRecord{}
+	for line := range strings.Lines(text) {
+		m := invRecordLine.FindStringSubmatch(strings.TrimSpace(line))
+		if m == nil {
+			continue
+		}
+		r := invRecord{id: m[1], spec: m[2]}
+		for _, field := range strings.Split(m[3], "; ") {
+			key, _, ok := strings.Cut(field, "=")
+			if !ok {
+				t.Fatalf("%s: field %q", m[1], field)
+			}
+			r.keys = append(r.keys, key)
+		}
+		records[r.id] = r
+	}
+	return records
+}
+
+// invFences returns the text of each snippet fence of the README, by name.
+func invFences(t *testing.T, text string) map[string]string {
+	t.Helper()
+	fences := map[string]string{}
+	name := ""
+	for line := range strings.Lines(text) {
+		switch {
+		case strings.HasPrefix(line, "```js snippet="):
+			name = strings.TrimSpace(strings.TrimPrefix(line, "```js snippet="))
+		case name != "" && strings.TrimSpace(line) == "```":
+			name = ""
+		case name != "":
+			fences[name] += line
+		}
+	}
+	return fences
+}
+
+// invLine returns one line of server.log.
+func invLine(path string, sfu, sfs, ref any) string {
+	line, err := json.Marshal(map[string]any{
+		"time": "t", "method": "GET", "path": path, "sec_fetch_user": sfu, "sec_fetch_site": sfs, "referer": ref,
+	})
+	if err != nil {
+		panic(err)
+	}
+	return string(line)
+}
+
+func invVia(via string, sfu, sfs, ref any) string {
+	return invLine("/text.html?via="+via, sfu, sfs, ref)
+}
+
+func invViewport(run, ev string, inner int) string {
+	return invLine(fmt.Sprintf("/204?page=viewport&run=%s&ev=%s&inner=%d&outer=1000&vis=visible", run, ev, inner), nil, nil, nil)
+}
+
+// invResults returns the result of each snippet of a good run, with each field that a
+// snippet sets taken from the README. Counts tie, so the method of the code stays.
+func invResults(t *testing.T) map[string]map[string]any {
+	t.Helper()
+	records := invRecords(t, cc2Read(t, invReadme))
+	results := map[string]map[string]any{}
+	add := func(snippet, id string, fields map[string]any) {
+		if results[snippet] == nil {
+			results[snippet] = map[string]any{"ok": true, "records": map[string]any{}, "detail": map[string]any{}}
+		}
+		results[snippet]["records"].(map[string]any)[id] = fields
+	}
+	for _, item := range invItems(t) {
+		if item.kind != "debug" {
+			continue
+		}
+		fields := map[string]any{}
+		for _, key := range records[item.id].keys {
+			if !slices.Contains(invScriptKeys[item.id], key) {
+				fields[key] = "v"
+			}
+		}
+		add(item.snippet, item.id, fields)
+	}
+	maps.Copy(results["page-text-method"]["records"].(map[string]any)["page-text-method"].(map[string]any), map[string]any{
+		"ax_leaks": 1, "snap_leaks": 1, "ax_lost": 0, "snap_lost": 0, "real_pages": "3/3",
+	})
+	add("navigate-method", "navigate-method", map[string]any{"page_navigate_type": "typed", "tabs_update_type": "link", "history_keys": "id,transitionType,url"})
+	add("bar-height", "debugger-bar", map[string]any{})
+	return results
+}
+
+// invSet is what a test can change before a run.
+type invSet struct {
+	cc1     *cc1Set
+	results map[string]map[string]any
+	lines   map[string][]string // Canned server lines, by file name under canned/.
+	reports map[string]string   // The report of each verb of investigate.
+}
+
+// invGoodReports are the reports of investigate. The README has the form.
+var invGoodReports = map[string]string{
+	"toolsize": `method bytes/4 rounded up
+tool navigate bytes=400 tokens=100
+measured tools=7 bytes=4000 tokens=1000
+draft act bytes=800 tokens=200
+projection screenshot=on tools=14 bytes=11000 tokens=2750 over_budget=false
+projection screenshot=off tools=13 bytes=10000 tokens=2500 over_budget=false
+`,
+	"enable": `tool=browser_status calls=2 known=2 unknown=0 truncated=0 cdp= enable=none row=yes
+tool=browser_launch calls=1 known=1 unknown=0 truncated=0 cdp= enable=none row=no
+tool=navigate calls=3 known=3 unknown=0 truncated=0 cdp=Page.getNavigationHistory,Page.navigate enable=none row=yes
+`,
+}
+
+// invBed returns the stubs of a good run, with change applied. The typed line equals
+// Page.navigate, which is the method of the code, so a good run has no DEFECT.
+func invBed(t *testing.T, change func(*invSet)) string {
+	t.Helper()
+	status := cc1Status(t)
+	detached := cc1Block(t, map[string]any{
+		"events": []any{map[string]any{"name": "debugger_detached", "tab_ids": []int{12}, "reason": "canceled_by_user"}},
+		"result": map[string]any{"paired": true, "group": []any{}},
+	})
+	viewport := cc1Site + "/viewport.html?run=bar"
+	set := invSet{
+		results: invResults(t),
+		lines: map[string][]string{
+			"via-typed":               {invVia("typed", "?1", "none", nil)},
+			"via-page-navigate-proof": {invVia("page-navigate-proof", "?1", "none", nil)},
+			"via-page-navigate":       {invVia("page-navigate", "?1", "none", nil)},
+			"via-tabs-update":         {invVia("tabs-update", nil, "none", nil)},
+			"bar":                     {invViewport("bar", "load", 900), invViewport("bar", "resize", 860), invViewport("bar", "resize", 900)},
+			"bar-height":              {invViewport("bar-height", "load", 900), invViewport("bar-height", "resize", 850)},
+		},
+		reports: maps.Clone(invGoodReports),
+	}
+	dir := cc1Bed(t, func(s *cc1Set) {
+		maps.Copy(s.canned, map[string][]string{
+			"bar": {
+				cc2Reply(1, cc1Page(t, 12, viewport, "LBA viewport", nil)),
+				cc2Reply(3, cc1Page(t, 12, viewport, "LBA viewport", nil, "LBA-VIEWPORT-MARKER")),
+				cc2Reply(5, detached), cc2Reply(6, cc1Fail("debugger_detached")),
+			},
+			"nav-proof":  {cc2Reply(1, cc1Opened(t, 12)), cc2Reply(2, cc1Moved(t, 12, cc1Site+"/text.html?via=page-navigate-proof", "direct"))},
+			"oi5":        {cc2Reply(1, cc1Fail("no_browser")), cc2Reply(2, cc2Launch("Default", true)), cc2Reply(3, status)},
+			"quit":       {cc2Reply(1, status), cc2Reply(3, cc1Fail("no_browser"))},
+			"inv-enable": {cc2Reply(1, status)},
+		})
+		s.ax = cc1AX + `[7] role=AXStaticText depth=9 AXValue="Local Browser Agent started debugging this browser"` + "\n"
+		set.cc1 = s
+		if change != nil {
+			change(&set)
+		}
+	})
+	stub := cc2Read(t, filepath.Join("testdata", "m1stub.sh"))
+	for _, tool := range []string{"pgrep", "sqlite3", "investigate"} {
+		cc2Write(t, filepath.Join(dir, tool), stub, 0o700)
+	}
+	for name, result := range set.results {
+		data, err := json.Marshal(result)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cc2Write(t, filepath.Join(dir, "canned", "debug", name+".json"), string(data), 0o600)
+	}
+	for name, lines := range set.lines {
+		cc2Write(t, filepath.Join(dir, "canned", name), strings.Join(lines, "\n")+"\n", 0o600)
+	}
+	for verb, report := range set.reports {
+		cc2Write(t, filepath.Join(dir, "canned", verb+".txt"), report, 0o600)
+	}
+	chrome := filepath.Join(dir, "gate", "home", "Library", "Application Support", "Google", "Chrome")
+	cc2Write(t, filepath.Join(chrome, "Default", "History"), "", 0o600)
+	cc2Write(t, filepath.Join(chrome, "Local State"),
+		`{"profile":{"last_used":"Profile 1","last_active_profiles":["Default","Profile 1"],"info_cache":{"Default":{},"Profile 1":{}}}}`, 0o600)
+	return dir
+}
+
+func invRun(t *testing.T, dir, mode, script string) cc2ScriptRun {
+	t.Helper()
+	return m1RunScript(t, "", script, dir, mode, dir)
+}
+
+// invRow is one row of records.md.
+type invRow struct{ date, chrome, kind, spec, status, record string }
+
+func invRows(t *testing.T, dir string) map[string]invRow {
+	t.Helper()
+	text := cc2Read(t, filepath.Join(dir, invOut, "records.md"))
+	lines := strings.Split(strings.TrimSpace(text), "\n")
+	if lines[0] != "| Date | Chrome | ID | Kind | Spec | Status | Record |" {
+		t.Fatalf("header %q", lines[0])
+	}
+	rows := map[string]invRow{}
+	for _, line := range lines[2:] {
+		f := strings.Split(strings.TrimSuffix(strings.TrimPrefix(line, "| "), " |"), " | ")
+		if len(f) != 7 {
+			t.Fatalf("row %q has %d cells", line, len(f))
+		}
+		if _, dup := rows[f[2]]; dup {
+			t.Errorf("two rows for %s", f[2])
+		}
+		rows[f[2]] = invRow{f[0], f[1], f[3], f[4], f[5], f[6]}
+	}
+	return rows
+}
+
+// invWantPidRule is m1WantPidRule with the two host reads of run.sh. A child list must
+// name the Chrome of that moment, and a comm line gives a pid back to no other tool.
+func invWantPidRule(t *testing.T, log []string) (pids map[string]bool) {
+	t.Helper()
+	pid := ""
+	var kept []string
+	for _, line := range log {
+		f := strings.Fields(line)
+		switch {
+		case f[0] == "printed":
+			pid = f[1]
+		case f[0] == "scratch" && f[1] == "stop":
+			pid = ""
+		case f[0] == "pgrep":
+			if line != "pgrep -P "+pid {
+				t.Errorf("%q, want pid %q", line, pid)
+			}
+			continue
+		case strings.HasPrefix(line, "ps -o comm= -p "):
+			continue
+		}
+		kept = append(kept, line)
+	}
+	pids, _, _ = m1WantPidRule(t, kept)
+	return pids
+}
+
+// invWantBlocked checks that only the items of ids are blocked, each with the reason,
+// that the rest are verified, and that END ran.
+func invWantBlocked(t *testing.T, r cc2ScriptRun, dir string, reason string, ids ...string) {
+	t.Helper()
+	if r.code != 1 || !strings.Contains(r.out, fmt.Sprintf("FAIL run: %d steps failed", len(ids))) {
+		t.Errorf("exit %d, want 1 and %d failed steps:\n%s", r.code, len(ids), r.out)
+	}
+	rows := invRows(t, dir)
+	for _, id := range invSteps() {
+		row, ok := rows[id]
+		switch {
+		case !ok:
+			t.Errorf("no row for %s", id)
+		case slices.Contains(ids, id):
+			if row.status != "blocked" || !strings.HasPrefix(row.record, "BLOCKED: ") || !strings.Contains(row.record, reason) {
+				t.Errorf("%s: %+v, want blocked with %q", id, row, reason)
+			}
+		case row.status != "verified":
+			t.Errorf("%s: %+v, want verified", id, row)
+		}
+	}
+	if len(r.log) == 0 || !strings.HasPrefix(r.log[len(r.log)-1], "scratch stop --pass") {
+		t.Errorf("the run did not end with stop --pass: %q", r.log)
+	}
+}
+
+func TestInvestigateSyntax(t *testing.T) {
+	if out, err := exec.Command("/bin/bash", "-n", invScript).CombinedOutput(); err != nil {
+		t.Errorf("bash -n: %v\n%s", err, out)
+	}
+	broken := invCopy(t, nil, []string{"inv_steps() {", "inv_steps() { if"})
+	if out, err := exec.Command("/bin/bash", "-n", broken).CombinedOutput(); err == nil {
+		t.Errorf("bash -n passed a broken copy:\n%s", out)
+	}
+}
+
+func TestInvestigateExecutable(t *testing.T) {
+	info, err := os.Stat(invScript)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mode := info.Mode().Perm(); mode != 0o755 {
+		t.Errorf("mode %o, want 755", mode)
+	}
+}
+
+func TestInvestigateDryRun(t *testing.T) {
+	t.Parallel()
+	script := invCopy(t, nil, nil)
+	dir := invBed(t, nil)
+	for _, bin := range []string{"", dir} {
+		r := m1WantDryRun(t, "", script, dir, bin, invSteps())
+		for _, want := range []string{"PREREQ tool investigate: ", "PREREQ sqlite3: ", "https://en.wikipedia.org/wiki/Web_browser"} {
+			if !strings.Contains(r.out, want) {
+				t.Errorf("no %q:\n%s", want, r.out)
+			}
+		}
+		if strings.Contains(r.out, "RECORDS") {
+			t.Errorf("a dry run has no records:\n%s", r.out)
+		}
+	}
+}
+
+func TestInvestigateDryRunReadmeFaults(t *testing.T) {
+	t.Parallel()
+	body := "(async () => {\n  return 1;\n})();\n"
+	for _, tt := range []struct {
+		name  string
+		pairs []string
+		want  string
+	}{
+		{"no record line", []string{"Record: `quit-eof` |", "Note: `quit-eof` |"}, "0 record lines for quit-eof"},
+		{"no section", []string{"## `quit-eof`:", "## quit-eof:"}, "0 sections for quit-eof"},
+		{"two sections", []string{"## `quit-eof`:", "## `quit-eof`: One\n\n## `quit-eof`:"}, "2 sections for quit-eof"},
+		{"two record lines", []string{"Record: `quit-eof` |", "Record: `quit-eof` | 1 | a=1\n\nRecord: `quit-eof` |"}, "2 record lines for quit-eof"},
+		{"unknown id", []string{"Record: `quit-eof` |", "Record: `no-such` | 1 | a=1\n\nRecord: `quit-eof` |"}, "unknown id no-such"},
+		{"no fence", []string{"```js snippet=group-move", "```js"}, "no fence for snippet group-move"},
+		{"fence with no user", []string{"# Open questions", "```js snippet=no-user\n" + body + "```\n\n# Open questions"}, "fence no-user has no user"},
+		{"two fences", []string{"# Open questions", "```js snippet=group-move\n" + body + "```\n\n# Open questions"}, "2 fences for snippet group-move"},
+		{"bad shape", []string{"```js snippet=group-move\n(async () => {", "```js snippet=group-move\nconst a = 1;"}, "fence group-move breaks the shape rule"},
+		{"no prelude", []string{"```js snippet=prelude", "```js"}, "no fence for snippet prelude"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			dir := cc2Stubs(t, nil)
+			r := m1RunScript(t, "", invCopy(t, tt.pairs, nil), dir, "", "", "--dry-run")
+			if r.code != 1 || !strings.Contains(r.out, "FAIL prereq: README: ") || !strings.Contains(r.out, tt.want) {
+				t.Errorf("exit %d, want 1 and %q:\n%s", r.code, tt.want, r.out)
+			}
+			if r.log != nil || strings.Contains(r.out, "STEP ") {
+				t.Errorf("a step or a stub ran: %q\n%s", r.log, r.out)
+			}
+		})
+	}
+	t.Run("every fault at once", func(t *testing.T) {
+		t.Parallel()
+		dir := cc2Stubs(t, nil)
+		pairs := []string{"Record: `quit-eof` |", "Note: `quit-eof` |", "## `oi5-wake`:", "## oi5-wake:"}
+		r := m1RunScript(t, "", invCopy(t, pairs, nil), dir, "", "", "--dry-run")
+		for _, want := range []string{"0 record lines for quit-eof", "0 sections for oi5-wake"} {
+			if !strings.Contains(r.out, want) {
+				t.Errorf("no %q:\n%s", want, r.out)
+			}
+		}
+	})
+}
+
+func TestInvestigateNoFunction(t *testing.T) {
+	t.Parallel()
+	dir := cc2Stubs(t, nil)
+	script := invCopy(t, nil, []string{"inv_quit_eof() {", "inv_gone_away() {"})
+	r := m1RunScript(t, "", script, dir, "", "", "--dry-run")
+	if r.code != 1 || !strings.Contains(r.out, "FAIL quit-eof: no function inv_quit_eof") || r.log != nil {
+		t.Errorf("exit %d, log %q\n%s", r.code, r.log, r.out)
+	}
+}
+
+func TestInvestigateReadmeCounts(t *testing.T) {
+	text := cc2Read(t, invReadme)
+	var groups []int
+	sections := 0
+	for line := range strings.Lines(text) {
+		switch {
+		case line == "# M1 investigation kit\n": // The title of the file.
+		case strings.HasPrefix(line, "# "):
+			groups = append(groups, 0)
+		case strings.HasPrefix(line, "## `"):
+			sections++
+			if len(groups) == 0 {
+				t.Fatalf("section before a group: %q", line)
+			}
+			groups[len(groups)-1]++
+		}
+	}
+	if want := []int{8, 7, 4, 4}; !slices.Equal(groups, want) {
+		t.Errorf("groups %v, want %v", groups, want)
+	}
+	records := invRecords(t, text)
+	if len(records) != 23 || sections != 23 {
+		t.Errorf("%d records, %d sections, want 23", len(records), sections)
+	}
+	for _, item := range invItems(t) {
+		if !strings.Contains(text, "## `"+item.id+"`: ") {
+			t.Errorf("no section for %s", item.id)
+		}
+		if records[item.id].spec == "" {
+			t.Errorf("no spec for %s", item.id)
+		}
+	}
+	got := []string{}
+	for _, item := range invItems(t) {
+		got = append(got, item.id)
+	}
+	if !slices.Equal(got, invIDs) {
+		t.Errorf("items %q, want %q", got, invIDs)
+	}
+}
+
+func TestInvestigateReadmeTitles(t *testing.T) {
+	script, text := cc2Read(t, invScript), cc2Read(t, invReadme)
+	for _, line := range regexp.MustCompile(`(?m)^(?:INV_ITEMS=')?[a-z0-9-]+\|[a-z]+\|[a-z-]+\|.*$`).FindAllString(script, -1) {
+		f := strings.Split(strings.TrimPrefix(strings.TrimSuffix(line, "'"), "INV_ITEMS='"), "|")
+		if want := "## `" + f[0] + "`: " + f[3] + "\n"; !strings.Contains(text, want) {
+			t.Errorf("no heading %q", want)
+		}
+	}
+}
+
+func TestInvestigateSnippetsCheck(t *testing.T) {
+	t.Parallel()
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skipf("node not found: %v", err)
+	}
+	names := []string{
+		"prelude", "bar-height", "navigate-method", "page-text-method", "focus-emulation", "event-order", "data-error-text",
+		"ax-values", "group-move", "tab-replaced", "complete-fires", "tab-read-drag", "history-dead-page",
+	}
+	written := func(script string) string {
+		dir := cc2Stubs(t, nil)
+		out := t.TempDir()
+		r := m1RunScript(t, "", script, dir, "", "", "--snippets", out)
+		if r.code != 0 || r.log != nil {
+			t.Fatalf("exit %d, log %q\n%s", r.code, r.log, r.out)
+		}
+		return out
+	}
+	out := written(invCopy(t, nil, nil))
+	files, err := os.ReadDir(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) != len(names) {
+		t.Errorf("%d files, want %d", len(files), len(names))
+	}
+	for _, name := range names {
+		path := filepath.Join(out, name+".js")
+		if text, err := exec.Command("node", "--check", path).CombinedOutput(); err != nil {
+			t.Errorf("%s: %v\n%s", name, err, text)
+		}
+		if body := cc2Read(t, path); !strings.HasSuffix(body, "})();\n") || strings.Contains(body, "```") {
+			t.Errorf("%s: not one clean snippet", name)
+		}
+	}
+	bad := written(invCopy(t, []string{"const sleep = (ms)", "const sleep = = (ms)"}, nil))
+	if text, err := exec.Command("node", "--check", filepath.Join(bad, "prelude.js")).CombinedOutput(); err == nil {
+		t.Errorf("node --check passed a syntax error:\n%s", text)
+	}
+	dir := cc2Stubs(t, nil)
+	script := invCopy(t, nil, nil)
+	for _, args := range [][]string{{"--snippets"}, {"--snippets", "a", "b"}, {"--bad"}} {
+		if r := m1RunScript(t, "", script, dir, "", "", args...); r.code != 2 || r.log != nil {
+			t.Errorf("%q: exit %d, log %q, want 2\n%s", args, r.code, r.log, r.out)
+		}
+	}
+}
+
+// node --check treats a .js file as CommonJS, so it passes a top-level return, and
+// Runtime.evaluate refuses one. So the shape rule must catch each place of it.
+func TestInvestigateSnippetShape(t *testing.T) {
+	t.Parallel()
+	fence := "```js snippet=tab-replaced\n"
+	for _, tt := range []struct{ name, new string }{
+		{"first line", fence + "return 1;\n(async () => {"},
+		{"plain code", fence + "const a = 1;\n(async () => {"},
+		{"middle", fence + "(async () => {\n})();\nreturn 1;\n(async () => {"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			pairs := []string{fence + "(async () => {", tt.new}
+			dir := cc2Stubs(t, nil)
+			r := m1RunScript(t, "", invCopy(t, pairs, nil), dir, "", "", "--dry-run")
+			if r.code != 1 || !strings.Contains(r.out, "fence tab-replaced breaks the shape rule") {
+				t.Errorf("exit %d\n%s", r.code, r.out)
+			}
+		})
+	}
+}
+
+func TestInvestigateSnippetKeys(t *testing.T) {
+	text := cc2Read(t, invReadme)
+	records, fences := invRecords(t, text), invFences(t, text)
+	for _, item := range invItems(t) {
+		if item.kind != "debug" {
+			continue
+		}
+		body, ok := fences[item.snippet]
+		if !ok {
+			t.Fatalf("%s: no fence %s", item.id, item.snippet)
+		}
+		if !strings.Contains(body, `"`+item.id+`"`) {
+			t.Errorf("%s: snippet %s has no record for it", item.id, item.snippet)
+		}
+		for _, key := range records[item.id].keys {
+			if slices.Contains(invScriptKeys[item.id], key) {
+				continue
+			}
+			if !regexp.MustCompile(`\b` + key + `\b`).MatchString(body) {
+				t.Errorf("%s: key %s is not in snippet %s", item.id, key, item.snippet)
+			}
+		}
+	}
+	for name, body := range fences {
+		if name != "prelude" && !strings.Contains(body, "inv.item(") {
+			t.Errorf("snippet %s has no inv.item", name)
+		}
+		if name != "prelude" && name != "complete-fires" && strings.Contains(body, "Page.enable") {
+			t.Errorf("snippet %s sends Page.enable", name)
+		}
+	}
+}
+
+func TestInvestigateSnippetFieldRoles(t *testing.T) {
+	roles := regexp.MustCompile(`FIELD_ROLES = new Set(?:<unknown>)?\(\[([^\]]*)\]\)`)
+	set := func(text string) []string {
+		m := roles.FindStringSubmatch(text)
+		if m == nil {
+			t.Fatal("no FIELD_ROLES")
+		}
+		list := regexp.MustCompile(`"([^"]+)"`).FindAllString(m[1], -1)
+		slices.Sort(list)
+		return list
+	}
+	prelude := invFences(t, cc2Read(t, invReadme))["prelude"]
+	if got, want := set(prelude), set(cc2Read(t, "../../extension/src/tools/pageText.ts")); !slices.Equal(got, want) {
+		t.Errorf("prelude %q, pageText.ts %q", got, want)
+	}
+}
+
+// TestInvestigateScriptRule pins what a run cannot show: run.sh has no way to a pid,
+// to Chrome, or to a file of Chrome but the ones of the frame.
+func TestInvestigateScriptRule(t *testing.T) {
+	script := cc2Read(t, invScript)
+	var code []string
+	for line := range strings.Lines(script) {
+		if !strings.HasPrefix(strings.TrimSpace(line), "#") {
+			code = append(code, line)
+		}
+	}
+	body := strings.Join(code, "")
+	for _, banned := range []string{"CC2_PID=", `/uidrive"`, "scratch pid", "/bin/ps", ".app/", "MacOS/", "CC2_CHROME", "open -a", "osascript"} {
+		if strings.Contains(script, banned) {
+			t.Errorf("the script has %q", banned)
+		}
+	}
+	if strings.Count(script, "pgrep") != 1 || strings.Count(script, `pgrep -P "$CC2_PID"`) != 1 {
+		t.Errorf("want one child list, on CC2_PID")
+	}
+	if strings.Count(script, "LBA_TEST_CHROME_HOME") != 1 || !strings.Contains(script, "\n  INV_FILE=$LBA_TEST_CHROME_HOME/") {
+		t.Error("only inv_home_file may build a home path")
+	}
+	if n := strings.Count(script, "INV_CHROME_DIR"); n != 2 {
+		t.Errorf("%d uses of INV_CHROME_DIR, want the value and inv_home_file", n)
+	}
+	if n := strings.Count(script, "m1_scratch second"); n != 1 {
+		t.Errorf("%d calls of second, want the one in inv_second", n)
+	}
+	for _, line := range code {
+		if regexp.MustCompile(`\bkill\b`).MatchString(line) && !strings.Contains(line, `while kill -0 "$1" 2> /dev/null; do`) {
+			t.Errorf("a signal other than 0: %q", line)
+		}
+		if strings.Contains(line, "$(inv_hosts") && !strings.Contains(line, "$(inv_hosts | wc -l") && !strings.Contains(line, "$(inv_hosts | head -n 1)") {
+			t.Errorf("a host pid reaches more than a count or signal 0: %q", line)
+		}
+		if strings.Contains(line, "$(inv_children") && !strings.Contains(line, "for child in $(inv_children); do") {
+			t.Errorf("a child pid leaves its loop: %q", line)
+		}
+		if strings.Contains(line, `"$host"`) && !strings.Contains(line, `[ -z "$host" ]`) && !strings.Contains(line, `inv_gone "$host"`) {
+			t.Errorf("a host pid reaches another call: %q", line)
+		}
+		if strings.Contains(line, `"$child"`) && !strings.Contains(line, `ps -o comm= -p "$child"`) && !strings.Contains(line, `printf '%s\n' "$child"`) {
+			t.Errorf("a child pid reaches another call: %q", line)
+		}
+	}
+	if !strings.Contains(body, `cc2_ui press --menu --name Quit`) {
+		t.Error("the menu press must go through cc2_ui")
+	}
+}
+
+func TestInvestigateStubRun(t *testing.T) {
+	t.Parallel()
+	dir := invBed(t, nil)
+	r := invRun(t, dir, "", invCopy(t, nil, nil))
+	if r.code != 0 {
+		t.Fatalf("exit %d\n%s", r.code, r.out)
+	}
+	for _, banned := range []string{"FAIL ", "NOTE DEFECT", "NOTE REPORT"} {
+		if strings.Contains(r.out, banned) {
+			t.Errorf("a good run has %q:\n%s", banned, r.out)
+		}
+	}
+	out := filepath.Join(dir, invOut)
+	if !strings.Contains(r.out, "RECORDS "+filepath.Join(out, "records.md")) {
+		t.Errorf("no RECORDS line:\n%s", r.out)
+	}
+	rows := invRows(t, dir)
+	if len(rows) != len(invSteps()) {
+		t.Errorf("%d rows, want %d", len(rows), len(invSteps()))
+	}
+	records := invRecords(t, cc2Read(t, invReadme))
+	items := invItems(t)
+	for _, item := range items {
+		row := rows[item.id]
+		if row.status != "verified" || row.chrome != "1.2.3.4" || row.kind != item.kind || row.spec != records[item.id].spec {
+			t.Errorf("%s: %+v", item.id, row)
+		}
+		if strings.Contains(row.record, "DEFECT") {
+			t.Errorf("%s: %q", item.id, row.record)
+		}
+		for _, key := range records[item.id].keys {
+			if !regexp.MustCompile(`(^|; )` + key + `=`).MatchString(row.record) {
+				t.Errorf("%s: no key %s in %q", item.id, key, row.record)
+			}
+		}
+	}
+	for _, id := range []string{"INV-BIND", "END"} {
+		if row := rows[id]; row.status != "verified" || row.kind != "-" || row.spec != "-" {
+			t.Errorf("%s: %+v", id, row)
+		}
+	}
+	for id, want := range map[string][]string{
+		"debugger-bar":         {"inner_before=900", "inner_after=860", "inner_delta=40", "inner_source=proof", "detach=canceled_by_user", "bar_after_cancel=no", "started debugging this browser"},
+		"navigate-method":      {"code=page-navigate", "typed=sfu=?1,sfs=none,ref=null", "typed_type=1", "tabs_update=sfu=null,sfs=none,ref=null", "winner=page-navigate", "diff_12_5=no", "flag_effect=no"},
+		"page-text-method":     {"code=ax", "winner=ax", "real_pages=3/3"},
+		"oi4-second-process":   {"open_exit=0", "closed_output=Opening in existing browser session.", "windows_before=1", "lock_kept=yes"},
+		"oi5-wake":             {"status_before=no_browser", "started=true", "hello=yes", "host=1", "wake=onStartup"},
+		"onstartup-connect":    {"host=1", "first_tool=none", "hello=yes"},
+		"quit-eof":             {"how=menu", "host_gone_s=0", "daemon_after=no_browser"},
+		"host-per-profile":     {"profiles=2", "hosts=2", "one_per_profile=yes"},
+		"last-active-profiles": {`last_used="Profile 1"`, `last_active_profiles=["Default","Profile 1"]`, `info_cache=["Default","Profile 1"]`},
+		"enable-column":        {"navigate:Page.getNavigationHistory+Page.navigate:none", "unknown=none", "no_row=browser_launch"},
+		"singleton-exit":       {"open_exit=0", "closed_exit=0", "nonzero=no"},
+		"tool-list-size":       {"bytes=4000", "tokens=1000", "projection_on=2750", "projection_off=2500", "over_budget=no"},
+	} {
+		for _, text := range want {
+			if !strings.Contains(rows[id].record, text) {
+				t.Errorf("%s: no %q in %q", id, text, rows[id].record)
+			}
+		}
+	}
+	invWantPidRule(t, r.log)
+	if last := r.log[len(r.log)-1]; !strings.HasPrefix(last, "scratch stop --pass @") {
+		t.Errorf("last call %q", last)
+	}
+	// One run for each snippet: ax-values has three items, and bar-height needs none.
+	debugs := 0
+	for _, line := range r.log {
+		if strings.HasPrefix(line, "scratch debug") {
+			debugs++
+			if !strings.Contains(line, "--profile Default") || !strings.Contains(line, "/snippets/prelude.js ") {
+				t.Errorf("%q", line)
+			}
+		}
+	}
+	if debugs != 11 {
+		t.Errorf("%d debug runs, want 11", debugs)
+	}
+	for _, name := range []string{
+		"evidence/bar-on.ax", "evidence/bar-off.ax", "evidence/bar-on.png", "evidence/bar-off.png", "evidence/enable.txt",
+		"evidence/toolsize.txt", "evidence/oi4-open.result", "evidence/oi4-closed.result", "audit.jsonl", "snippets/prelude.js",
+	} {
+		if info, err := os.Stat(filepath.Join(out, name)); err != nil || info.Size() == 0 {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	body := cc2Read(t, filepath.Join(out, "snippets", "prelude.js"))
+	if strings.Contains(body, "__LBA_") || !strings.Contains(body, `"`+cc1Site+`"`) || !regexp.MustCompile(`CLOSED = "48[67][0-9]{2}"`).MatchString(body) {
+		t.Errorf("the tokens are not filled:\n%.200s", body)
+	}
+	// INV-BIND, debugger-bar, nav-proof, oi5, quit, inv-enable, and the ready list.
+	m1WantListsRun(t, out, 7)
+}
+
+func TestInvestigateOneFailureKeepsOthers(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name, mode, reason string
+		ids                []string
+		also               []string // Blocked as well, for another reason.
+	}{
+		{"snippet throws", "debug-throw-focus-emulation", "threw: Error: boom", []string{"focus-emulation"}, nil},
+		{"debug with no line", "debug-silent-event-order", "no line for event-order: no target", []string{"event-order"}, nil},
+		{"ok false", "debug-false-group-move", "the snippet passed 50000 ms", []string{"group-move"}, nil},
+		{"focus guard on type", "type-focus", "uidrive type exited with 3", []string{"navigate-method"}, nil},
+		{"no Cancel", "no-cancel", "no Cancel button", []string{"debugger-bar"}, nil},
+		{
+			"second stayed", "second-stayed", "was still running at the limit",
+			[]string{"oi4-second-process", "host-per-profile", "last-active-profiles"}, []string{"singleton-exit"},
+		},
+		{"probe exit", "probe-exit-inv-enable", "probe inv-enable exited with 7", []string{"enable-column"}, nil},
+		{"probe exit of a background list", "probe-exit-quit", "", []string{"quit-eof"}, nil},
+		{"toolsize fails", "toolsize-fail", "investigate toolsize: it failed", []string{"tool-list-size"}, nil},
+		{"enable fails", "enable-fail", "investigate enable: it failed", []string{"enable-column"}, nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			dir := invBed(t, nil)
+			r := invRun(t, dir, tt.mode, invCopy(t, nil, nil))
+			invWantBlocked(t, r, dir, "", slices.Concat(tt.ids, tt.also)...)
+			rows := invRows(t, dir)
+			for _, id := range tt.ids {
+				if !strings.Contains(rows[id].record, tt.reason) {
+					t.Errorf("%s: %q, want %q", id, rows[id].record, tt.reason)
+				}
+			}
+			invWantPidRule(t, r.log)
+		})
+	}
+	t.Run("second refused", func(t *testing.T) {
+		t.Parallel()
+		dir := invBed(t, nil)
+		r := invRun(t, dir, "second-refused", invCopy(t, nil, nil))
+		invWantBlocked(t, r, dir, "", "oi4-second-process", "host-per-profile", "last-active-profiles", "singleton-exit")
+		rows := invRows(t, dir)
+		for id, want := range map[string]string{
+			"oi4-second-process":   "refused the case oi4-open",
+			"host-per-profile":     "refused the case hosts-second",
+			"last-active-profiles": "refused the case profiles-second",
+		} {
+			if !strings.Contains(rows[id].record, want) {
+				t.Errorf("%s: %q, want %q", id, rows[id].record, want)
+			}
+		}
+	})
+	t.Run("a blocked row keeps its fields", func(t *testing.T) {
+		t.Parallel()
+		dir := invBed(t, func(s *invSet) {
+			fields := s.results["page-text-method"]["records"].(map[string]any)["page-text-method"].(map[string]any)
+			fields["real_pages"] = "2/3"
+		})
+		r := invRun(t, dir, "", invCopy(t, nil, nil))
+		invWantBlocked(t, r, dir, "real_pages 2/3, want 3/3", "page-text-method")
+		for _, want := range []string{"ax_leaks=1", "code=ax", "winner=ax"} {
+			if record := invRows(t, dir)["page-text-method"].record; !strings.Contains(record, want) {
+				t.Errorf("no %q in %q", want, record)
+			}
+		}
+	})
+	t.Run("missing investigate", func(t *testing.T) {
+		t.Parallel()
+		dir := invBed(t, nil)
+		if err := os.Remove(filepath.Join(dir, "investigate")); err != nil {
+			t.Fatal(err)
+		}
+		r := invRun(t, dir, "", invCopy(t, nil, nil))
+		invWantBlocked(t, r, dir, "/investigate", "enable-column", "tool-list-size")
+	})
+}
+
+// The rule of spec 18, item 9.3. The code uses Page.navigate.
+func TestInvestigateNavigateRule(t *testing.T) {
+	t.Parallel()
+	typed := func(via string) string { return invVia(via, "?1", "none", nil) }
+	other := func(via string) string { return invVia(via, nil, "same-origin", "http://a/") }
+	for _, tt := range []struct {
+		name, proof, tabs string
+		want              []string
+		defect            bool
+	}{
+		{name: "typed equals Page.navigate", proof: typed("page-navigate-proof"), tabs: other("tabs-update"),
+			want: []string{"winner=page-navigate", "diff_12_5=no"}},
+		{name: "typed equals chrome.tabs.update", proof: other("page-navigate-proof"), tabs: typed("tabs-update"),
+			want: []string{"winner=tabs-update", "diff_12_5=no", "flag_effect=yes"}, defect: true},
+		{name: "neither, and tabs.update sends the header", proof: other("page-navigate-proof"), tabs: invVia("tabs-update", "?1", "same-origin", nil),
+			want: []string{"winner=tabs-update", "diff_12_5=yes"}, defect: true},
+		{name: "neither, and no header", proof: other("page-navigate-proof"), tabs: invVia("tabs-update", nil, "none", nil),
+			want: []string{"winner=page-navigate", "diff_12_5=yes"}},
+		{name: "both", proof: typed("page-navigate-proof"), tabs: typed("tabs-update"),
+			want: []string{"winner=page-navigate", "diff_12_5=no", "flag_effect=no"}},
+		{name: "no proof line", tabs: other("tabs-update"),
+			want: []string{"winner=page-navigate", "flag_effect=unknown", "page_navigate=sfu=?1,sfs=none,ref=null"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			dir := invBed(t, func(s *invSet) {
+				delete(s.lines, "via-page-navigate-proof")
+				if tt.proof != "" {
+					s.lines["via-page-navigate-proof"] = []string{tt.proof}
+				}
+				s.lines["via-tabs-update"] = []string{tt.tabs}
+			})
+			r := invRun(t, dir, "", invCopy(t, nil, nil))
+			if r.code != 0 {
+				t.Fatalf("exit %d\n%s", r.code, r.out)
+			}
+			row := invRows(t, dir)["navigate-method"]
+			for _, want := range tt.want {
+				if !strings.Contains(row.record, want) {
+					t.Errorf("no %q in %q", want, row.record)
+				}
+			}
+			if row.status != "verified" || strings.Contains(row.record, "DEFECT=") != tt.defect ||
+				strings.Contains(r.out, "NOTE DEFECT navigate-method: ") != tt.defect {
+				t.Errorf("defect %t: %+v\n%s", tt.defect, row, r.out)
+			}
+		})
+	}
+	t.Run("no typed line", func(t *testing.T) {
+		t.Parallel()
+		dir := invBed(t, func(s *invSet) { delete(s.lines, "via-typed") })
+		r := invRun(t, dir, "", invCopy(t, nil, nil))
+		invWantBlocked(t, r, dir, "no server line for via=typed", "navigate-method")
+		for _, want := range []string{"typed=missing", "tabs_update=", "page_navigate_type=typed", "history_keys="} {
+			if record := invRows(t, dir)["navigate-method"].record; !strings.Contains(record, want) {
+				t.Errorf("no %q in %q", want, record)
+			}
+		}
+	})
+	t.Run("no sqlite3 answer", func(t *testing.T) {
+		t.Parallel()
+		dir := invBed(t, nil)
+		r := invRun(t, dir, "no-history", invCopy(t, nil, nil))
+		if record := invRows(t, dir)["navigate-method"].record; r.code != 0 || !strings.Contains(record, "typed_type=unknown") {
+			t.Errorf("exit %d, record %q", r.code, record)
+		}
+	})
+}
+
+func TestInvestigatePageTextWinner(t *testing.T) {
+	t.Parallel()
+	fields := func(s *invSet) map[string]any {
+		return s.results["page-text-method"]["records"].(map[string]any)["page-text-method"].(map[string]any)
+	}
+	for _, tt := range []struct {
+		name   string
+		change map[string]any
+		winner string
+		defect bool
+	}{
+		{"snapshot has fewer leaks", map[string]any{"ax_leaks": 3, "snap_leaks": 1}, "snapshot", true},
+		{"AX has fewer lost markers", map[string]any{"ax_lost": 0, "snap_lost": 2}, "ax", false},
+		{"a tie keeps the code", map[string]any{"ax_leaks": 2, "ax_lost": 0, "snap_leaks": 1, "snap_lost": 1}, "ax", false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			dir := invBed(t, func(s *invSet) { maps.Copy(fields(s), tt.change) })
+			r := invRun(t, dir, "", invCopy(t, nil, nil))
+			row := invRows(t, dir)["page-text-method"]
+			if r.code != 0 || row.status != "verified" || !strings.Contains(row.record, "winner="+tt.winner) || strings.Contains(row.record, "DEFECT=") != tt.defect {
+				t.Errorf("exit %d, %+v", r.code, row)
+			}
+		})
+	}
+}
+
+func TestInvestigateCodeMethodGone(t *testing.T) {
+	t.Parallel()
+	script := invCopy(t, nil, nil)
+	tree := filepath.Dir(filepath.Dir(filepath.Dir(script)))
+	cc2Write(t, filepath.Join(tree, "extension", "src", "nav_method.ts"), "// No method.\n", 0o600)
+	cc2Write(t, filepath.Join(tree, "extension", "src", "tools", "pageText.ts"), "// No method.\n", 0o600)
+	dir := invBed(t, nil)
+	r := invRun(t, dir, "", script)
+	invWantBlocked(t, r, dir, "no method in extension/src/", "navigate-method", "page-text-method")
+	rows := invRows(t, dir)
+	for _, id := range []string{"navigate-method", "page-text-method"} {
+		if !strings.Contains(rows[id].record, "code=unknown") {
+			t.Errorf("%s: %q", id, rows[id].record)
+		}
+	}
+	if strings.Contains(strings.Join(r.log, "\n"), "page-text-method.js") {
+		t.Error("a snippet ran with no code method")
+	}
+}
+
+// A method that moves to chrome.tabs.update must show as the code method.
+func TestInvestigateCodeMethodMoved(t *testing.T) {
+	t.Parallel()
+	script := invCopy(t, nil, nil)
+	tree := filepath.Dir(filepath.Dir(filepath.Dir(script)))
+	cc2Write(t, filepath.Join(tree, "extension", "src", "nav_method.ts"), "await chrome.tabs.update(tabId, { url });\n", 0o600)
+	cc2Write(t, filepath.Join(tree, "extension", "src", "tools", "pageText.ts"), `session.send(tabId, "DOMSnapshot.captureSnapshot");`+"\n", 0o600)
+	dir := invBed(t, nil)
+	r := invRun(t, dir, "", script)
+	rows := invRows(t, dir)
+	if r.code != 0 || !strings.Contains(rows["navigate-method"].record, "code=tabs-update") || !strings.Contains(rows["navigate-method"].record, "DEFECT=") {
+		t.Errorf("exit %d, %+v", r.code, rows["navigate-method"])
+	}
+	if !strings.Contains(rows["page-text-method"].record, "code=snapshot") {
+		t.Errorf("%+v", rows["page-text-method"])
+	}
+}
+
+func TestInvestigateWakeFallback(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name          string
+		window, front string
+		wake          string
+		blocked       bool
+	}{
+		{name: "a first window", window: "good", front: "none", wake: "first-window"},
+		{name: "a first tab", window: "none", front: "good", wake: "first-tab"},
+		{name: "no wake", window: "none", front: "none", wake: "none", blocked: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			lines := func(word string) []string {
+				if word == "good" {
+					return []string{cc2Reply(1, cc1Status(t))}
+				}
+				return []string{cc2Reply(1, cc1Fail("no_browser"))}
+			}
+			dir := invBed(t, func(s *invSet) {
+				s.cc1.canned["oi5"][1] = cc2Reply(2, cc1Fail("extension_missing"))
+				s.cc1.canned["oi5"][2] = cc2Reply(3, cc1Fail("no_browser"))
+				s.cc1.canned["oi5-first-window"] = lines(tt.window)
+				s.cc1.canned["oi5-first-tab"] = lines(tt.front)
+			})
+			r := invRun(t, dir, "", invCopy(t, nil, nil))
+			row := invRows(t, dir)["oi5-wake"]
+			if !strings.Contains(row.record, "wake="+tt.wake) {
+				t.Errorf("%+v\n%s", row, r.out)
+			}
+			if tt.blocked {
+				invWantBlocked(t, r, dir, "no hello after the launch", "oi5-wake")
+			} else if r.code != 0 || row.status != "verified" || !strings.Contains(row.record, "hello=yes") {
+				t.Errorf("exit %d, %+v", r.code, row)
+			}
+			keys := strings.Join(r.log, "\n")
+			if !strings.Contains(keys, "key ") || !strings.Contains(keys, " cmd+n") {
+				t.Errorf("no key press: %q", r.log)
+			}
+			invWantPidRule(t, r.log)
+		})
+	}
+	t.Run("another code", func(t *testing.T) {
+		t.Parallel()
+		dir := invBed(t, func(s *invSet) {
+			s.cc1.canned["oi5"][1] = cc2Reply(2, cc1Fail("launch_failed"))
+		})
+		r := invRun(t, dir, "", invCopy(t, nil, nil))
+		invWantBlocked(t, r, dir, "browser_launch gave launch_failed", "oi5-wake")
+	})
+	t.Run("a browser before the launch", func(t *testing.T) {
+		t.Parallel()
+		dir := invBed(t, func(s *invSet) {
+			s.cc1.canned["oi5"][0] = cc2Reply(1, `{"events":[],"code":"bad_args","source":"builtin"}`)
+		})
+		r := invRun(t, dir, "", invCopy(t, nil, nil))
+		invWantBlocked(t, r, dir, "before the launch gave bad_args", "oi5-wake")
+	})
+}
+
+func TestInvestigateQuitFallback(t *testing.T) {
+	t.Parallel()
+	dir := invBed(t, nil)
+	r := invRun(t, dir, "quit-fail", invCopy(t, nil, nil))
+	row := invRows(t, dir)["quit-eof"]
+	if r.code != 0 || row.status != "verified" || !strings.Contains(row.record, "how=sigterm") {
+		t.Errorf("exit %d, %+v\n%s", r.code, row, r.out)
+	}
+	invWantPidRule(t, r.log)
+	// The press names the pid of the last Chrome, and the host pids never reach uidrive.
+	for _, line := range r.log {
+		if strings.HasPrefix(line, "uidrive") && strings.Contains(line, "200000") {
+			t.Errorf("a host pid reached uidrive: %q", line)
+		}
+		if strings.HasPrefix(line, "scratch") && strings.Contains(line, "200000") {
+			t.Errorf("a host pid reached scratch: %q", line)
+		}
+	}
+}
+
+func TestInvestigateHostFacts(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct{ name, mode string }{{"no child", "no-children"}, {"a child of another binary", "other-child"}} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			dir := invBed(t, nil)
+			r := invRun(t, dir, tt.mode, invCopy(t, nil, nil))
+			invWantBlocked(t, r, dir, "hosts=0", "onstartup-connect", "quit-eof", "host-per-profile")
+			if record := invRows(t, dir)["host-per-profile"].record; !strings.Contains(record, "not direct children") {
+				t.Errorf("%q", record)
+			}
+			for _, name := range []string{"onstartup", "quit", "hosts"} {
+				if _, err := os.Stat(filepath.Join(dir, invOut, "evidence", name+"-children.txt")); err != nil {
+					t.Error(err)
+				}
+			}
+			if row := invRows(t, dir)["oi5-wake"]; !strings.Contains(row.record, "host=0") || row.status != "verified" {
+				t.Errorf("%+v", row)
+			}
+		})
+	}
+}
+
+func TestInvestigateHomeGuard(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct{ mode, reason string }{
+		{"pin-outside", "investigate: "},
+		{"no-marker", "has no scratch marker"},
+	} {
+		t.Run(tt.mode, func(t *testing.T) {
+			t.Parallel()
+			dir := invBed(t, nil)
+			r := invRun(t, dir, tt.mode, invCopy(t, nil, nil))
+			invWantBlocked(t, r, dir, tt.reason, "navigate-method", "last-active-profiles")
+			if text := strings.Join(r.log, "\n"); strings.Contains(text, "sqlite3") {
+				t.Errorf("History was read: %q", r.log)
+			}
+			if record := invRows(t, dir)["last-active-profiles"].record; strings.Contains(record, "last_used=") {
+				t.Errorf("Local State was read: %q", record)
+			}
+		})
+	}
+}
+
+func TestInvestigateBarFallback(t *testing.T) {
+	t.Parallel()
+	dir := invBed(t, func(s *invSet) { s.lines["bar"] = []string{invViewport("bar", "load", 900)} })
+	r := invRun(t, dir, "", invCopy(t, nil, nil))
+	row := invRows(t, dir)["debugger-bar"]
+	if r.code != 0 || row.status != "verified" {
+		t.Fatalf("exit %d, %+v\n%s", r.code, row, r.out)
+	}
+	for _, want := range []string{"inner_source=flagged", "inner_after=850", "inner_delta=50"} {
+		if !strings.Contains(row.record, want) {
+			t.Errorf("no %q in %q", want, row.record)
+		}
+	}
+	if !strings.Contains(strings.Join(r.log, "\n"), "/snippets/bar-height.js") {
+		t.Errorf("no flagged run: %q", r.log)
+	}
+	t.Run("the fallback has no line", func(t *testing.T) {
+		t.Parallel()
+		dir := invBed(t, func(s *invSet) {
+			s.lines["bar"] = []string{invViewport("bar", "load", 900)}
+			delete(s.lines, "bar-height")
+		})
+		r := invRun(t, dir, "", invCopy(t, nil, nil))
+		invWantBlocked(t, r, dir, "no load and resize lines for run bar-height", "debugger-bar")
+	})
+}
+
+func TestInvestigateBlocksDependents(t *testing.T) {
+	t.Parallel()
+	t.Run("a shared snippet", func(t *testing.T) {
+		t.Parallel()
+		dir := invBed(t, nil)
+		r := invRun(t, dir, "debug-throw-ax-values", invCopy(t, nil, nil))
+		invWantBlocked(t, r, dir, "threw: Error: boom", "ax-values", "ax-search-combobox", "ax-editable")
+		n := 0
+		for _, line := range r.log {
+			if strings.HasPrefix(line, "scratch debug") && strings.Contains(line, "/ax-values.js") {
+				n++
+			}
+		}
+		if n != 3 {
+			t.Errorf("%d runs of ax-values, want one try for each item", n)
+		}
+	})
+	t.Run("a finding is no block", func(t *testing.T) {
+		t.Parallel()
+		dir := invBed(t, func(s *invSet) {
+			s.results["ax-values"]["defects"] = map[string]any{"ax-editable": "field text in the walk: LBA-DROP-CE-PLAIN"}
+		})
+		r := invRun(t, dir, "", invCopy(t, nil, nil))
+		row := invRows(t, dir)["ax-editable"]
+		if r.code != 0 || row.status != "verified" || !strings.Contains(row.record, "DEFECT=field text") ||
+			!strings.Contains(r.out, "NOTE DEFECT ax-editable: field text") {
+			t.Errorf("exit %d, %+v\n%s", r.code, row, r.out)
+		}
+		if strings.Contains(invRows(t, dir)["ax-values"].record, "DEFECT") {
+			t.Error("a finding of ax-editable reached ax-values")
+		}
+	})
+	t.Run("a snippet with no record", func(t *testing.T) {
+		t.Parallel()
+		dir := invBed(t, func(s *invSet) { delete(s.results["tab-replaced"]["records"].(map[string]any), "tab-replaced") })
+		r := invRun(t, dir, "", invCopy(t, nil, nil))
+		invWantBlocked(t, r, dir, "no record for tab-replaced", "tab-replaced")
+	})
+}
+
+func TestInvestigateReports(t *testing.T) {
+	t.Parallel()
+	t.Run("over the budget", func(t *testing.T) {
+		t.Parallel()
+		dir := invBed(t, func(s *invSet) {
+			s.reports["toolsize"] = strings.ReplaceAll(s.reports["toolsize"], "over_budget=false", "over_budget=true") +
+				"REPORT before M2: over the budget of 3000 tokens: on\n"
+		})
+		r := invRun(t, dir, "", invCopy(t, nil, nil))
+		row := invRows(t, dir)["tool-list-size"]
+		if r.code != 0 || row.status != "verified" || !strings.Contains(row.record, "over_budget=yes") ||
+			!strings.Contains(r.out, "NOTE REPORT before M2: ") {
+			t.Errorf("exit %d, %+v\n%s", r.code, row, r.out)
+		}
+	})
+	t.Run("a tool with only unknown lines", func(t *testing.T) {
+		t.Parallel()
+		dir := invBed(t, func(s *invSet) {
+			s.reports["enable"] += "tool=tab_close calls=1 known=0 unknown=1 truncated=0 cdp= enable=unknown row=yes\n"
+		})
+		r := invRun(t, dir, "", invCopy(t, nil, nil))
+		invWantBlocked(t, r, dir, "no known CDP list for tab_close", "enable-column")
+		if record := invRows(t, dir)["enable-column"].record; !strings.Contains(record, "unknown=tab_close") {
+			t.Errorf("%q", record)
+		}
+	})
+	t.Run("a failed window count is no block", func(t *testing.T) {
+		t.Parallel()
+		dir := invBed(t, nil)
+		r := invRun(t, dir, "no-windows", invCopy(t, nil, nil))
+		row := invRows(t, dir)["oi4-second-process"]
+		if r.code != 0 || !strings.Contains(row.record, "windows_before=unknown") || !strings.Contains(row.record, "windows_after=unknown") {
+			t.Errorf("exit %d, %+v", r.code, row)
+		}
+	})
+}
+
+func TestInvestigateSetupFails(t *testing.T) {
+	t.Parallel()
+	t.Run("setup", func(t *testing.T) {
+		t.Parallel()
+		dir := invBed(t, nil)
+		r := invRun(t, dir, "setup-fail", invCopy(t, nil, nil))
+		if r.code != 1 || !strings.Contains(r.out, "FAIL prereq: scratch setup failed") {
+			t.Errorf("exit %d\n%s", r.code, r.out)
+		}
+		rows := invRows(t, dir)
+		if len(rows) != len(invIDs) {
+			t.Errorf("%d rows, want %d", len(rows), len(invIDs))
+		}
+		for _, id := range invIDs {
+			if row := rows[id]; row.status != "blocked" || !strings.Contains(row.record, "the run stopped before this item") {
+				t.Errorf("%s: %+v", id, row)
+			}
+		}
+	})
+	t.Run("prepare", func(t *testing.T) {
+		t.Parallel()
+		dir := invBed(t, nil)
+		r := invRun(t, dir, "prepare-fail", invCopy(t, nil, nil))
+		if r.code != 1 || !strings.Contains(r.out, "FAIL prereq: scratch prepare failed") || strings.Contains(r.out, "RECORDS") {
+			t.Errorf("exit %d\n%s", r.code, r.out)
+		}
+		if _, err := os.Stat(filepath.Join(dir, invOut, "records.md")); !os.IsNotExist(err) {
+			t.Errorf("records.md: %v", err)
+		}
+	})
+}
+
+func TestInvestigateNoStaleRecords(t *testing.T) {
+	t.Parallel()
+	dir := invBed(t, nil)
+	out := filepath.Join(dir, invOut)
+	cc2Write(t, filepath.Join(out, "records.md"), "| old | old | quit-eof | old | old | verified | old-row |\n", 0o600)
+	cc2Write(t, filepath.Join(out, "evidence", "oi4-open.result"), `{"exit_code":9,"output":"old"}`, 0o600)
+	cc2Write(t, filepath.Join(out, "evidence", "oi4-closed.result"), `{"exit_code":9,"output":"old"}`, 0o600)
+	cc2Write(t, filepath.Join(out, "evidence", "old-file"), "x", 0o600)
+	cc2Write(t, filepath.Join(out, "snippets", "old.js"), "x", 0o600)
+	r := invRun(t, dir, "second-refused", invCopy(t, nil, nil))
+	invWantBlocked(t, r, dir, "", "oi4-second-process", "host-per-profile", "last-active-profiles", "singleton-exit")
+	if text := cc2Read(t, filepath.Join(out, "records.md")); strings.Contains(text, "old-row") {
+		t.Errorf("an old row stayed:\n%s", text)
+	}
+	if record := invRows(t, dir)["singleton-exit"].record; !strings.Contains(record, "no result from oi4-second-process") {
+		t.Errorf("an old result counted: %q", record)
+	}
+	for _, name := range []string{"evidence/old-file", "snippets/old.js"} {
+		if _, err := os.Stat(filepath.Join(out, name)); !os.IsNotExist(err) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	t.Run("a stale file with a failed setup", func(t *testing.T) {
+		t.Parallel()
+		dir := invBed(t, nil)
+		out := filepath.Join(dir, invOut)
+		cc2Write(t, filepath.Join(out, "records.md"), "| Date | Chrome | ID | Kind | Spec | Status | Record |\n|---|\n| d | c | quit-eof | k | s | verified | old-row |\n", 0o600)
+		invRun(t, dir, "setup-fail", invCopy(t, nil, nil))
+		if text := cc2Read(t, filepath.Join(out, "records.md")); strings.Contains(text, "old-row") {
+			t.Errorf("an old row stayed:\n%s", text)
+		}
+	})
+}
+
+// records.md goes into the spec, so a row names neither this host nor this home, also
+// in the fields of a blocked row.
+func TestInvestigateNoHostInRows(t *testing.T) {
+	t.Parallel()
+	host, _, _ := strings.Cut(readHost(t), ".")
+	value := "on " + host + " in /var/empty/x"
+	dir := invBed(t, func(s *invSet) {
+		s.results["event-order"]["records"].(map[string]any)["event-order"].(map[string]any)["fast"] = value
+		s.results["navigate-method"]["records"].(map[string]any)["navigate-method"].(map[string]any)["history_keys"] = value
+		delete(s.lines, "via-typed")
+	})
+	r := invRun(t, dir, "", invCopy(t, nil, nil))
+	if r.code != 1 {
+		t.Fatalf("exit %d\n%s", r.code, r.out)
+	}
+	text := cc2Read(t, filepath.Join(dir, invOut, "records.md"))
+	if strings.Contains(text, host) || strings.Contains(text, "/var/empty") {
+		t.Errorf("records.md has the host or the home:\n%s", text)
+	}
+	rows := invRows(t, dir)
+	for _, id := range []string{"event-order", "navigate-method"} {
+		if !strings.Contains(rows[id].record, "on [host] in [home]/x") {
+			t.Errorf("%s: %q", id, rows[id].record)
+		}
+	}
+}
+
+// A record stays one row: a value with a pipe or a newline must not split it.
+func TestInvestigateRowsStayOneLine(t *testing.T) {
+	t.Parallel()
+	dir := invBed(t, func(s *invSet) {
+		s.results["event-order"]["records"].(map[string]any)["event-order"].(map[string]any)["fast"] = "a|b\nc"
+	})
+	r := invRun(t, dir, "", invCopy(t, nil, nil))
+	if r.code != 0 {
+		t.Fatalf("exit %d\n%s", r.code, r.out)
+	}
+	if record := invRows(t, dir)["event-order"].record; !strings.Contains(record, "fast=a b c") {
+		t.Errorf("%q", record)
+	}
+	lines := strings.Count(cc2Read(t, filepath.Join(dir, invOut, "records.md")), "\n")
+	if want := len(invSteps()) + 2; lines != want {
+		t.Errorf("%d lines, want %d", lines, want)
+	}
+}
