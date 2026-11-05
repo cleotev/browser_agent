@@ -55,6 +55,7 @@ func cc2Copy(t *testing.T, pairs ...string) string {
 	body := strings.NewReplacer(pairs...).Replace(cc2Read(t, "m1_chrome.sh"))
 	cc2Write(t, filepath.Join(tree, "test", "acceptance", "m1_chrome.sh"), body, 0o700)
 	cc2Write(t, filepath.Join(tree, "extension", "dist", "worker.js"), "", 0o600)
+	cc2Write(t, filepath.Join(tree, "extension", "manifest.json"), `{"version":"0.1.0"}`, 0o600)
 	return filepath.Join(tree, "test", "acceptance", "m1_chrome.sh")
 }
 
@@ -113,15 +114,26 @@ type cc2ScriptRun struct {
 	log  []string
 }
 
-// cc2RunScript runs the CC2 section on the stubs in dir. An outer LBA value must not
-// leak in. CC2_PID is set to prove that the script does not take it from the
-// environment. A stub needs no time to settle, and it ignores the end of its probe.
+// cc2RunScript runs the CC2 section on the stubs in dir.
 func cc2RunScript(t *testing.T, script, dir, mode, bin string, args ...string) cc2ScriptRun {
 	t.Helper()
+	return m1RunScript(t, "cc2", script, dir, mode, bin, args...)
+}
+
+// m1RunScript runs the named sections on the stubs in dir. Empty sections leave
+// M1_SECTIONS out, so the script uses its default. An outer LBA value must not leak
+// in. CC2_PID is set to prove that the script does not take it from the environment.
+// HOME is a path that holds no temp dir. A stub needs no time to settle, it ignores
+// the end of its probe, and it has its toolbar button at once or never.
+func m1RunScript(t *testing.T, sections, script, dir, mode, bin string, args ...string) cc2ScriptRun {
+	t.Helper()
 	cmd := exec.Command("/bin/bash", append([]string{script}, args...)...)
-	cmd.Env = append(repo.EnvWithout("PATH", "LBA_HOME", "LBA_TEST_ROOT", "LBA_TEST_CHROME_HOME", "LBA_GATE_OUT", "M1_BIN", "M1_CHROME_PLIST", "M1_SECTIONS", "M1_SETTLE", "M1_STOP_TRIES", "CC2_PID"),
-		"PATH="+dir+":/usr/bin:/bin", "M1_BIN="+bin, "M1_CHROME_PLIST="+filepath.Join(dir, "Info.plist"),
-		"M1_SECTIONS=cc2", "M1_SETTLE=0", "M1_STOP_TRIES=1", "M1STUB_DIR="+dir, "M1STUB_MODE="+mode, "CC2_PID=1")
+	cmd.Env = append(repo.EnvWithout("PATH", "HOME", "LBA_HOME", "LBA_TEST_ROOT", "LBA_TEST_CHROME_HOME", "LBA_GATE_OUT", "M1_BIN", "M1_CHROME_PLIST", "M1_SECTIONS", "M1_SETTLE", "M1_STOP_TRIES", "M1_READY_TRIES", "M1_BUTTON_WAIT", "CC2_PID"),
+		"PATH="+dir+":/usr/bin:/bin", "HOME=/var/empty", "M1_BIN="+bin, "M1_CHROME_PLIST="+filepath.Join(dir, "Info.plist"),
+		"M1_SETTLE=0", "M1_STOP_TRIES=1", "M1_READY_TRIES=1", "M1_BUTTON_WAIT=0", "M1STUB_DIR="+dir, "M1STUB_MODE="+mode, "CC2_PID=1")
+	if sections != "" {
+		cmd.Env = append(cmd.Env, "M1_SECTIONS="+sections)
+	}
 	out, err := cmd.CombinedOutput()
 	if exit := (*exec.ExitError)(nil); err != nil && !errors.As(err, &exit) {
 		t.Fatal(err)
@@ -144,12 +156,23 @@ func cc2RunScript(t *testing.T, script, dir, mode, bin string, args ...string) c
 	return r
 }
 
+// m1Steps returns the STEP lines of a dry run.
+func m1Steps(out string) []string {
+	var steps []string
+	for _, line := range strings.Split(out, "\n") {
+		if strings.HasPrefix(line, "STEP ") {
+			steps = append(steps, line)
+		}
+	}
+	return steps
+}
+
 func TestM1ChromeDryRunCC2(t *testing.T) {
 	script := cc2Copy(t)
 	dir := cc2Stubs(t, nil)
 	for _, bin := range []string{"", dir} {
 		r := cc2RunScript(t, script, dir, "", bin, "--dry-run")
-		lines := strings.Split(strings.TrimSpace(r.out), "\n")
+		lines := m1Steps(r.out)
 		if r.code != 0 || len(lines) != len(cc2IDs) {
 			t.Fatalf("M1_BIN %q: exit %d\n%s", bin, r.code, r.out)
 		}
@@ -166,7 +189,7 @@ func TestM1ChromeDryRunCC2(t *testing.T) {
 		}
 	}
 	broken := cc2Copy(t, "cc2_t19() {", "cc2_gone() {")
-	if r := cc2RunScript(t, broken, dir, "", dir, "--dry-run"); r.code != 1 || !strings.HasPrefix(r.out, "FAIL T19: ") {
+	if r := cc2RunScript(t, broken, dir, "", dir, "--dry-run"); r.code != 1 || !strings.Contains(r.out, "FAIL T19: ") {
 		t.Errorf("a step with no function: exit %d\n%s", r.code, r.out)
 	}
 }
@@ -202,32 +225,7 @@ func TestM1ChromeStubRunCC2(t *testing.T) {
 		}
 	}
 
-	// The pid rule: each uidrive and ps call has the last pid that scratch printed, and
-	// a stop ends that pid.
-	pid, pids := "", map[string]bool{}
-	var stops, presses []string
-	for _, line := range r.log {
-		f := strings.Fields(line)
-		switch {
-		case f[0] == "printed":
-			pid = f[1]
-			pids[pid] = true
-		case f[0] == "uidrive":
-			if len(f) < 3 || pid == "" || f[2] != pid {
-				t.Errorf("%q, want pid %q", line, pid)
-			}
-			if f[1] == "press" {
-				presses = append(presses, strings.Join(f[3:], " "))
-			}
-		case f[0] == "ps" && line != "ps -ww -o command= -p "+pid:
-			t.Errorf("%q, want pid %q", line, pid)
-		case f[0] == "scratch" && f[1] == "pid":
-			t.Errorf("%q ran", line)
-		case f[0] == "scratch" && f[1] == "stop":
-			pid = ""
-			stops = append(stops, strings.TrimPrefix(line, "scratch "))
-		}
-	}
+	pids, stops, presses := m1WantPidRule(t, r.log)
 	if len(pids) != 5 {
 		t.Errorf("pids %v, want a new one for each of 5 Chromes", pids)
 	}
@@ -270,15 +268,52 @@ func TestM1ChromeStubRunCC2(t *testing.T) {
 		}
 	}
 
-	// The real probe must accept each list. It exits 2 for a bad list, and 1 for this
-	// child, which gives no handshake.
+	m1WantListsRun(t, out, len(cc2Canned()))
+}
+
+// m1WantPidRule pins the pid rule on the log of a run: each uidrive and ps call has
+// the last pid that scratch printed, and a stop ends that pid. It returns the pids,
+// the stops, and the arguments of each press.
+func m1WantPidRule(t *testing.T, log []string) (pids map[string]bool, stops, presses []string) {
+	t.Helper()
+	pid := ""
+	pids = map[string]bool{}
+	for _, line := range log {
+		f := strings.Fields(line)
+		switch {
+		case f[0] == "printed":
+			pid = f[1]
+			pids[pid] = true
+		case f[0] == "uidrive":
+			if len(f) < 3 || pid == "" || f[2] != pid {
+				t.Errorf("%q, want pid %q", line, pid)
+			}
+			if f[1] == "press" {
+				presses = append(presses, strings.Join(f[3:], " "))
+			}
+		case f[0] == "ps" && line != "ps -ww -o command= -p "+pid:
+			t.Errorf("%q, want pid %q", line, pid)
+		case f[0] == "scratch" && f[1] == "pid":
+			t.Errorf("%q ran", line)
+		case f[0] == "scratch" && f[1] == "stop":
+			pid = ""
+			stops = append(stops, strings.TrimPrefix(line, "scratch "))
+		}
+	}
+	return pids, stops, presses
+}
+
+// m1WantListsRun runs the real probe on each list of a run. It exits 2 for a bad list,
+// and 1 for this child, which gives no handshake.
+func m1WantListsRun(t *testing.T, out string, want int) {
+	t.Helper()
 	probe, err := repo.Build(t.TempDir(), "./test/probe")
 	if err != nil {
 		t.Fatal(err)
 	}
 	lists, err := filepath.Glob(filepath.Join(out, "*.json"))
-	if err != nil || len(lists) != len(cc2Canned()) {
-		t.Fatalf("lists %q, err %v", lists, err)
+	if err != nil || len(lists) != want {
+		t.Fatalf("lists %q, err %v, want %d", lists, err, want)
 	}
 	for _, list := range lists {
 		cmd := exec.Command(probe, "--calls", list, "--", "/usr/bin/true")
