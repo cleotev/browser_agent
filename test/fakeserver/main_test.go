@@ -128,6 +128,22 @@ func TestToolsList(t *testing.T) { // T-F2
 	}
 }
 
+func TestEchoTakesAnyArgs(t *testing.T) {
+	s := start(t)
+	s.send(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"echo","arguments":{"size":"big","ms":[1]}}}`)
+	if r := s.recvReply(); r.Error != nil {
+		t.Errorf("error code %d", r.Error.Code)
+	}
+}
+
+func TestBigNegativeSize(t *testing.T) {
+	s := start(t)
+	s.send(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"big","arguments":{"size":-1}}}`)
+	if r := s.recvReply(); r.Error == nil || r.Error.Code != codeInvalidParams {
+		t.Errorf("reply: %+v", r)
+	}
+}
+
 func TestNotificationNoReply(t *testing.T) { // T-F3
 	s := start(t)
 	s.send(`{"jsonrpc":"2.0","method":"notifications/initialized"}`)

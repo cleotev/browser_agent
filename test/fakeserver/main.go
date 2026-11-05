@@ -177,9 +177,11 @@ func (s *server) call(id, params json.RawMessage) (code int, exit bool) {
 		Orphan  bool `json:"orphan"`
 		Size    int  `json:"size"`
 	}
-	if err := json.Unmarshal(p.Arguments, &a); err != nil {
-		s.fail(id, codeInvalidParams, "bad arguments: "+err.Error())
-		return 0, false
+	if p.Name != "echo" { // echo takes any args and reads none of them.
+		if err := json.Unmarshal(p.Arguments, &a); err != nil {
+			s.fail(id, codeInvalidParams, "bad arguments: "+err.Error())
+			return 0, false
+		}
 	}
 
 	switch p.Name {
@@ -204,6 +206,10 @@ func (s *server) call(id, params json.RawMessage) (code int, exit bool) {
 		s.write("this line is not JSON")
 		s.text(id, "after garbage", false)
 	case "big":
+		if a.Size < 0 {
+			s.fail(id, codeInvalidParams, "size is negative")
+			break
+		}
 		s.text(id, strings.Repeat("x", a.Size), false)
 	default:
 		s.fail(id, codeInvalidParams, "unknown tool "+p.Name)

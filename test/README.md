@@ -179,7 +179,7 @@ A call list is one JSON array of step objects. An unknown key is a list error. `
 
 The list is refused for a field on a step kind that cannot use it. The probe keeps the child's stdin open until every open step has its final line, unless a flag stopped the run.
 
-`save` stores the first text block of a `call`, parsed as JSON, or the `result` of a `method`. Text that is not one JSON value stores nothing, so a later reference to it fails.
+`save` stores the first text block of a `call`, parsed as JSON, or the `result` of a `method`. A step drops any older value under its name when it starts. Text that is not one JSON value stores nothing, so a later reference to it fails.
 
 ### References
 
@@ -188,6 +188,7 @@ A string value in `args` or `params` that starts with `$` is a reference. It run
 - `"$name.a.0.b"` replaces the whole string and keeps the JSON type of the value. A number segment indexes an array.
 - `"$$x"` is the literal `$x`. Use this for any literal value that starts with `$`.
 - A reference that does not resolve gives status `bad_ref` and exit 1. The remaining steps print `skipped`.
+- `--client-name` and `--protocol-version` are literal. No reference runs in them.
 - Key order and number text in `args` and `params` stay as written.
 
 ### Output
@@ -223,7 +224,7 @@ echo '[{"call":"echo","args":{"x":1},"save":"e"},
 |---|---|
 | `initialize` | The handshake, step 0. |
 | `call`, `method`, `notification`, `raw`, `wait` | A list step. |
-| `unmatched` | A valid JSON line whose id matches no open step. It does not fail the run. A reply after a timeout is one. |
+| `unmatched` | A valid JSON line whose id matches no open step, or a request from the server, even with the id of an open step. It does not fail the run. A reply after a timeout is one. |
 | `bad_line` | A line that is not a JSON object, a blank line, or output that ended inside a line. Exit 1. |
 | `end` | The last line. See below. |
 
@@ -266,7 +267,7 @@ It answers `initialize` with the version that it got, and `tools/list`. A line w
 | `hold` | | Never replies. |
 | `die` | `code`, `partial`, `orphan` | Exits with `code`. `partial` writes half a line first. `orphan` first starts a `sleep 5` that holds stdout. |
 | `garbage` | | Prints the line `this line is not JSON`, then a normal reply. |
-| `big` | `size` | Text of `size` bytes. |
+| `big` | `size` | Text of `size` bytes. A negative `size` gets `-32602`. |
 
 An unknown tool gets `-32602`. An unknown method gets `-32601`. A line that is not JSON gets `-32700` with `id: null`.
 
@@ -297,7 +298,7 @@ ext, err := fakeext.New(fakeext.Config{Script: script})
 
 `Serve` and `ServeHost` return nil when the peer closes, ctx ends, or `CloseLink` runs. A broken frame stream returns an error that wraps `proto.ErrFrameTooLarge` or `io.ErrUnexpectedEOF`. A second link returns `ErrLinkOpen`. At the end of a link, `Serve` clears all tab sets and closes `r` and `w` if they are closers.
 
-`ServeHost` closes the host's stdin when the link ends. It kills a host that still runs after 2 seconds and returns `ErrHostStuck`. A host that exits with a failure returns the exit error.
+`ServeHost` closes the host's stdin when the link ends. It kills a host that still runs after 2 seconds and returns `ErrHostStuck`. A host that exits with a failure returns the exit error. A child of the host that holds stderr open does not count as a stuck host.
 
 One `Ext` serves one link at a time. Its records, reply queues, and next tab id live across links.
 
@@ -319,7 +320,7 @@ With no host, it serves native frames on its own stdin and stdout. With a host a
 |---|---|
 | 0 | The link ended cleanly. |
 | 1 | A frame error, or a host error. |
-| 2 | A usage, script, record file, or fixture error. A host with no `--` is a usage error. |
+| 2 | A usage, script, record file, or fixture error. A host with no `--`, or `--` with no host, is a usage error. |
 
 This run sends one `ping` frame of 64 bytes. The header is 32 bits in native byte order. The example is for little-endian arm64, where the octal `\100` is 64:
 

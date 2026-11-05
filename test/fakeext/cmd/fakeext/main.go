@@ -43,7 +43,10 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		return 2
 	}
 	host := fs.Args()
-	if len(host) > 0 && (len(host) == len(args) || args[len(args)-len(host)-1] != "--") {
+	// A host comes after --, and -- comes before a host. An unset host path must
+	// not fall through to stdio mode.
+	dash := len(args) - len(host) - 1
+	if hasDash := dash >= 0 && args[dash] == "--"; hasDash != (len(host) > 0) {
 		fmt.Fprint(stderr, usage)
 		return 2
 	}

@@ -217,12 +217,16 @@ func (e *Ext) applyResult(tool, client string, a toolArgs, m map[string]any) {
 	}
 }
 
-// removeTabs removes ids from the set of client. The caller holds e.mu.
+// removeTabs removes ids from the set of client. An id outside the set can be a
+// tab of another client, so its header stays. The caller holds e.mu.
 func (e *Ext) removeTabs(client string, ids ...int) {
-	e.sets[client] = slices.DeleteFunc(e.sets[client], func(id int) bool { return slices.Contains(ids, id) })
-	for _, id := range ids {
+	e.sets[client] = slices.DeleteFunc(e.sets[client], func(id int) bool {
+		if !slices.Contains(ids, id) {
+			return false
+		}
 		delete(e.pages, id)
-	}
+		return true
+	})
 	if len(e.sets[client]) == 0 {
 		delete(e.sets, client)
 	}

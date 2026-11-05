@@ -348,7 +348,7 @@ func TestBadScriptExit2(t *testing.T) {
 		t.Errorf("bad flag: exit %d", code)
 	}
 	// A Go panic also exits 2, so the code alone does not prove the usage path.
-	for _, args := range [][]string{{"stray"}, {"--results", t.TempDir(), "stray"}} {
+	for _, args := range [][]string{{"stray"}, {"--results", t.TempDir(), "stray"}, {"--"}, {"--results", t.TempDir(), "--"}} {
 		code, stderr := runOnce(t, bin, args...)
 		if code != 2 || !strings.Contains(stderr, "usage: fakeext") || strings.Contains(stderr, "panic") {
 			t.Errorf("host with no -- %q: exit %d, stderr %q", args, code, stderr)

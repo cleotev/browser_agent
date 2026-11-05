@@ -280,6 +280,16 @@ func TestClientNameReachesServer(t *testing.T) { // T-P5
 	}
 }
 
+func TestClientNameDollarIsLiteral(t *testing.T) {
+	for _, name := range []string{"$name", "$$name"} {
+		o := probe(t, `[{"call":"echo"}]`, []string{"--client-name", name})
+		o.wantCode(0)
+		if got := parseEcho(t, o.step(1)).ClientInfoName; got != name {
+			t.Errorf("name %q reached the server as %q", name, got)
+		}
+	}
+}
+
 func TestChildFlagPassesThrough(t *testing.T) { // T-P6
 	o := probe(t, `[{"call":"echo"}]`, []string{"--client-name", "outer"}, "--client-name", "inner")
 	o.wantCode(0)
@@ -363,6 +373,48 @@ func TestBadRefSkipsRest(t *testing.T) { // T-P12
 	o.wantStatus(4, statusSkipped)
 	if end := o.end(); end.Answered != 1 || end.Missing != 3 {
 		t.Errorf("end: %+v", end)
+	}
+}
+
+func TestSaveDropsOlderValue(t *testing.T) {
+	o := probe(t, `[{"call":"echo","save":"e"},{"call":"error","save":"e"},{"call":"echo","args":{"a":"$e.pid"}}]`, nil)
+	o.wantCode(1)
+	o.wantStatus(3, statusBadRef)
+}
+
+// TestServerRequestIsNotAReply gives step 1 a server request with its own id,
+// then a null line, then the real reply.
+func TestServerRequestIsNotAReply(t *testing.T) {
+	child := filepath.Join(t.TempDir(), "child.sh")
+	script := `#!/bin/sh
+read -r line
+echo '{"jsonrpc":"2.0","id":1,"result":{}}'
+read -r line
+read -r line
+echo '{"jsonrpc":"2.0","id":2,"method":"roots/list"}'
+echo 'null'
+echo '{"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"real"}]}}'
+`
+	if err := os.WriteFile(child, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	o := exec1(t, nil, "--calls", writeList(t, `[{"call":"x"}]`), "--", child)
+	o.wantCode(1) // The null line.
+	l := o.wantStatus(1, statusResult)
+	if l.Text == nil || *l.Text != "real" {
+		t.Errorf("step 1 took the wrong line: %+v", l)
+	}
+	var unmatched, bad int
+	for _, l := range o.lines {
+		switch l.Kind {
+		case kindUnmatched:
+			unmatched++
+		case kindBadLine:
+			bad++
+		}
+	}
+	if unmatched != 1 || bad != 1 {
+		t.Errorf("unmatched %d, bad_line %d, want 1 and 1\n%s", unmatched, bad, o.stdout)
 	}
 }
 

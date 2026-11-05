@@ -349,7 +349,12 @@ func waitHost(cmd *exec.Cmd) error {
 	select {
 	case err = <-exited:
 	case <-time.After(hostExitWait):
-		_ = cmd.Process.Kill()
+		// This wait and WaitDelay are equal, so a host that left in time and has
+		// a child on stderr gets here too. A finished process cannot be killed.
+		if errors.Is(cmd.Process.Kill(), os.ErrProcessDone) {
+			err = <-exited
+			break
+		}
 		<-exited
 		return ErrHostStuck
 	}

@@ -23,10 +23,11 @@ const hostStartedTool = "host_started"
 
 // Host modes.
 const (
-	hostOnEOFExit0 = "eof-exit-0"  // Runs until stdin closes, then exits 0.
-	hostOnEOFExit7 = "eof-exit-7"  // Runs until stdin closes, then exits 7.
-	hostQuits      = "quits"       // Exits 0 after its first frame.
-	hostIgnoresEOF = "ignores-eof" // Stays alive after stdin closes.
+	hostOnEOFExit0  = "eof-exit-0"   // Runs until stdin closes, then exits 0.
+	hostOnEOFExit7  = "eof-exit-7"   // Runs until stdin closes, then exits 7.
+	hostQuits       = "quits"        // Exits 0 after its first frame.
+	hostIgnoresEOF  = "ignores-eof"  // Stays alive after stdin closes.
+	hostLeavesChild = "leaves-child" // Exits 0 at EOF. A child keeps its stderr open.
 )
 
 func TestMain(m *testing.M) {
@@ -66,6 +67,13 @@ func hostMain(mode string) int {
 		return 0
 	case hostOnEOFExit7:
 		return 7
+	case hostLeavesChild:
+		child := exec.Command("sleep", "4")
+		child.Stderr = os.Stderr
+		if child.Start() != nil {
+			return 3
+		}
+		return 0
 	case hostIgnoresEOF:
 		time.Sleep(time.Hour) // The test kills it. A bare select would be a deadlock crash.
 	}
@@ -181,6 +189,17 @@ func TestHostIgnoresEOFIsKilled(t *testing.T) {
 	}
 	if err := syscall.Kill(pid, 0); !errors.Is(err, syscall.ESRCH) {
 		t.Errorf("host %d: kill 0 = %v, want ESRCH", pid, err)
+	}
+}
+
+// T-H6 takes about 2 seconds, the wait for the copy of stderr.
+func TestHostChildHoldsStderrIsNotStuck(t *testing.T) {
+	e := newExt(t, nil)
+	done := startHost(t, e, hostLeavesChild)
+	waitHostStarted(t, e, 1)
+	e.CloseLink()
+	if err := waitDone(t, done); err != nil {
+		t.Errorf("err = %v, want nil: the host exited 0 at once", err)
 	}
 }
 

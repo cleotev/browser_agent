@@ -289,6 +289,7 @@ func (r *runner) register(s *step) *pending {
 	if r.gone {
 		return nil
 	}
+	delete(r.vars, s.Save) // A reply that saves nothing must not leave an older value.
 	p := &pending{step: s, done: make(chan struct{})}
 	p.timer = time.AfterFunc(r.timeoutOf(s), func() {
 		r.settle(p, statusNoReply, "timed out")
@@ -408,8 +409,9 @@ func (r *runner) badLine(raw, detail string) {
 
 // handle matches one child line to its pending step.
 func (r *runner) handle(line []byte) {
-	var reply struct {
+	var reply *struct {
 		ID     json.RawMessage `json:"id"`
+		Method string          `json:"method"`
 		Result json.RawMessage `json:"result"`
 		Error  json.RawMessage `json:"error"`
 	}
@@ -417,11 +419,16 @@ func (r *runner) handle(line []byte) {
 		r.badLine(string(line), err.Error())
 		return
 	}
+	if reply == nil {
+		r.badLine(string(line), "line is null")
+		return
+	}
 
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	var p *pending
-	if id, err := strconv.Atoi(string(reply.ID)); err == nil {
+	// The ids of a server request are its own, so one can equal an open step.
+	if id, err := strconv.Atoi(string(reply.ID)); err == nil && reply.Method == "" {
 		p = r.pending[id]
 	}
 	if p == nil {
@@ -506,6 +513,8 @@ func (r *runner) request(s *step) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
+	case s.kind == kindInitialize:
+		params = s.Params // Flag values are literal text, so no reference runs.
 	case len(s.Params) > 0:
 		if params, err = resolve(s.Params, r.vars); err != nil {
 			return nil, err
@@ -628,6 +637,7 @@ func (r *runner) handshake() bool {
 	}
 	p := r.register(s)
 	if p == nil {
+		r.report(s.line(statusChildExit, ""))
 		return false
 	}
 	if err := r.send(line, r.timeoutOf(s)); err != nil {

@@ -888,6 +888,18 @@ func TestDropTabs(t *testing.T) {
 	}
 }
 
+func TestDropTabsLeavesOtherClientsHeader(t *testing.T) {
+	p := start(t, "")
+	tab := p.openTab(other)
+	const url = "http://127.0.0.1:8765/hidden.html"
+	p.call(other, "navigate", fmt.Sprintf(`{"tab_id":%d,"url":%q}`, tab, url))
+	p.ext.DropTabs(client, tab)
+	resp := p.call(other, "tab_list", "{}")
+	if !strings.Contains(string(resp.Result), url) {
+		t.Errorf("tab_list = %s", resp.Result)
+	}
+}
+
 // T-E35
 func TestEventPlaceholders(t *testing.T) {
 	p := start(t, `{"browser_id":"browser-a","tools":{"page_text":[{"events":[
