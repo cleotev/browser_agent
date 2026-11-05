@@ -156,7 +156,10 @@ func TestTwoUnpairedFixOrder(t *testing.T) {
 }
 
 // TestStartWindowNoSilentPick has one browser up when a call starts. A second one
-// connects inside the window, so the call must not use the first.
+// connects inside the window, so the call must not use the first. The pause is not
+// a sync: it gives a silent pick time to reach the wire, and the second dial would
+// otherwise hide it with a pending link. A slow run can only make this test pass
+// wrongly, never fail wrongly.
 func TestStartWindowNoSilentPick(t *testing.T) {
 	h := startDaemon(t, daemonOpts{tune: func(tm *timings) {
 		tm.startWait = time.Second
@@ -164,6 +167,12 @@ func TestStartWindowNoSilentPick(t *testing.T) {
 	}})
 	first := h.connect(t, "b1")
 	ch := callAsync(t.Context(), h.Daemon, "navigate", nil)
+	select {
+	case r := <-ch:
+		t.Fatalf("the call ended inside the window: %+v", r.Envelope)
+	case <-time.After(50 * time.Millisecond):
+	}
+	h.wantNoLines(t, first)
 	second := h.connect(t, "b2")
 	wantCode(t, reply(t, ch), proto.CodeAmbiguousBrowser)
 	h.wantNoLines(t, first, second)
