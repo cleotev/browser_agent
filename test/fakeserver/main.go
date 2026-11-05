@@ -170,19 +170,6 @@ func (s *server) call(id, params json.RawMessage) (code int, exit bool) {
 	if len(p.Arguments) == 0 {
 		p.Arguments = json.RawMessage("{}")
 	}
-	var a struct {
-		MS      int  `json:"ms"`
-		Code    int  `json:"code"`
-		Partial bool `json:"partial"`
-		Orphan  bool `json:"orphan"`
-		Size    int  `json:"size"`
-	}
-	if p.Name != "echo" { // echo takes any args and reads none of them.
-		if err := json.Unmarshal(p.Arguments, &a); err != nil {
-			s.fail(id, codeInvalidParams, "bad arguments: "+err.Error())
-			return 0, false
-		}
-	}
 
 	switch p.Name {
 	case "echo":
@@ -192,6 +179,10 @@ func (s *server) call(id, params json.RawMessage) (code int, exit bool) {
 	case "error":
 		s.text(id, "scripted error", true)
 	case "slow":
+		a, ok := s.args(id, p.Arguments)
+		if !ok {
+			break
+		}
 		go func() {
 			select {
 			case <-time.After(time.Duration(a.MS) * time.Millisecond):
@@ -201,11 +192,19 @@ func (s *server) call(id, params json.RawMessage) (code int, exit bool) {
 		}()
 	case "hold":
 	case "die":
+		a, ok := s.args(id, p.Arguments)
+		if !ok {
+			break
+		}
 		return s.die(id, a.Code, a.Partial, a.Orphan), true
 	case "garbage":
 		s.write("this line is not JSON")
 		s.text(id, "after garbage", false)
 	case "big":
+		a, ok := s.args(id, p.Arguments)
+		if !ok {
+			break
+		}
 		if a.Size < 0 {
 			s.fail(id, codeInvalidParams, "size is negative")
 			break
@@ -215,6 +214,25 @@ func (s *server) call(id, params json.RawMessage) (code int, exit bool) {
 		s.fail(id, codeInvalidParams, "unknown tool "+p.Name)
 	}
 	return 0, false
+}
+
+// toolArgs holds the args of the tools that read them.
+type toolArgs struct {
+	MS      int  `json:"ms"`
+	Code    int  `json:"code"`
+	Partial bool `json:"partial"`
+	Orphan  bool `json:"orphan"`
+	Size    int  `json:"size"`
+}
+
+// args decodes raw. A failure gets its reply here, and args reports false.
+func (s *server) args(id, raw json.RawMessage) (toolArgs, bool) {
+	var a toolArgs
+	if err := json.Unmarshal(raw, &a); err != nil {
+		s.fail(id, codeInvalidParams, "bad arguments: "+err.Error())
+		return a, false
+	}
+	return a, true
 }
 
 // die prepares the exit and returns its code. With orphan, a sleep process keeps

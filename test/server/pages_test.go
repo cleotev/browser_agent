@@ -124,8 +124,8 @@ func TestStatePageWritesBothValues(t *testing.T) { // T-G2
 	}
 }
 
-// hiddenElements is the table of plan section 6. keep says whether the marker
-// belongs in page_text.
+// hiddenElements is the hidden.html table in test/README.md. keep says whether
+// the marker belongs in page_text.
 var hiddenElements = []struct {
 	marker  string
 	element string

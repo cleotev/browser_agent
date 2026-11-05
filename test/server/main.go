@@ -167,7 +167,7 @@ func resolvePages(pages string) (string, error) {
 	return pages, nil
 }
 
-// run serves until ctx ends. It returns 0 after ctx ends, 1 on a bind or pages
+// run serves until ctx ends. It returns 0 after ctx ends, 1 on a startup or serve
 // failure, and 2 on bad flags.
 func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	c, err := parseFlags(args, stderr)

@@ -45,18 +45,16 @@ func resultsDir(t *testing.T) string {
 	return repoPath(t, "schema", "fixtures", "valid", "results")
 }
 
-var (
-	schemaOnce sync.Once
-	schemaFile jsonschema.Schema
-	schemaErr  error
-
-	resolvedMu sync.Mutex
-	resolved   = map[string]*jsonschema.Resolved{}
-)
+// resolved holds each schema that schemaFor has built. Tests run one at a time and
+// peers read on the test goroutine, so it needs no lock.
+var resolved = map[string]*jsonschema.Resolved{}
 
 // schemaFor returns the root of messages.schema.json, or its $defs entry def.
 func schemaFor(t *testing.T, def string) *jsonschema.Resolved {
 	t.Helper()
+	if rs := resolved[def]; rs != nil {
+		return rs
+	}
 	dir := repoPath(t, "schema")
 	load := func(u *url.URL) (*jsonschema.Schema, error) {
 		data, err := os.ReadFile(filepath.Join(dir, path.Base(u.Path)))
@@ -66,25 +64,15 @@ func schemaFor(t *testing.T, def string) *jsonschema.Resolved {
 		var s jsonschema.Schema
 		return &s, json.Unmarshal(data, &s)
 	}
-	schemaOnce.Do(func() {
-		var data []byte
-		if data, schemaErr = os.ReadFile(filepath.Join(dir, "messages.schema.json")); schemaErr == nil {
-			schemaErr = json.Unmarshal(data, &schemaFile)
-		}
-	})
-	if schemaErr != nil {
-		t.Fatal(schemaErr)
+	file, err := load(&url.URL{Path: "messages.schema.json"})
+	if err != nil {
+		t.Fatal(err)
 	}
-	resolvedMu.Lock()
-	defer resolvedMu.Unlock()
-	if rs := resolved[def]; rs != nil {
-		return rs
-	}
-	s := &jsonschema.Schema{Ref: schemaFile.ID}
+	ref := file.ID
 	if def != "" {
-		s = &jsonschema.Schema{Ref: schemaFile.ID + "#/$defs/" + def}
+		ref += "#/$defs/" + def
 	}
-	rs, err := s.Resolve(&jsonschema.ResolveOptions{Loader: load})
+	rs, err := (&jsonschema.Schema{Ref: ref}).Resolve(&jsonschema.ResolveOptions{Loader: load})
 	if err != nil {
 		t.Fatalf("resolve %q: %v", def, err)
 	}
@@ -316,7 +304,7 @@ func (p *peer) openTab(from string) int {
 
 func tabArgs(id int) string { return fmt.Sprintf(`{"tab_id":%d}`, id) }
 
-func hasRecord(recs []Record, match func(Record) bool) int {
+func countRecords(recs []Record, match func(Record) bool) int {
 	n := 0
 	for _, r := range recs {
 		if match(r) {
@@ -380,7 +368,7 @@ func TestOtherVersionHello(t *testing.T) {
 
 // T-E5
 func TestVersionMismatchHasBothNumbers(t *testing.T) {
-	p := start(t, `{"protocol_version":2,"tools":{"navigate":[{"hold":true}]}}`)
+	p := start(t, `{"protocol_version":2,"tools":{"navigate":[{"hold":true},{}]}}`)
 
 	env := p.call(client, "navigate", `{"tab_id":12}`) // v 1: the script reply stays.
 	wantCode(t, env, proto.CodeProtocolMismatch)
@@ -407,8 +395,8 @@ func TestVersionMismatchHasBothNumbers(t *testing.T) {
 	if !strings.Contains(env.Error.Fix, "extension") {
 		t.Errorf("fix %q does not name the older side", env.Error.Fix)
 	}
-	if got := len(p.ext.tools["navigate"].replies); p.ext.tools["navigate"].next != 0 || got != 1 {
-		t.Errorf("a mismatch moved the queue: next = %d", p.ext.tools["navigate"].next)
+	if got := len(p.ext.tools["navigate"]); got != 2 {
+		t.Errorf("a mismatch moved the queue: %d replies left, want 2", got)
 	}
 }
 
@@ -420,7 +408,7 @@ func TestDaemonHelloRecordedNoAnswer(t *testing.T) {
 	p.sendText(hello)
 	p.sendText(repeat)
 	p.barrier()
-	got := hasRecord(p.ext.Records(), func(r Record) bool {
+	got := countRecords(p.ext.Records(), func(r Record) bool {
 		return r.Env.Name == proto.EventHello && r.Env.From == proto.FromDaemon && r.Env.Client == client
 	})
 	if got != 2 {
@@ -513,7 +501,7 @@ func TestControlNoIDNoReply(t *testing.T) {
 	p.sendText(`{"v":1,"client":"4242","type":"control","name":"ping"}`)
 	p.sendText(`{"v":1,"client":"4242","type":"request","tool":"tab_list","args":{}}`)
 	p.barrier()
-	got := hasRecord(p.ext.Records(), func(r Record) bool { return r.Env.ID == "" })
+	got := countRecords(p.ext.Records(), func(r Record) bool { return r.Env.ID == "" })
 	if got != 2 {
 		t.Errorf("records with no id = %d, want 2", got)
 	}
@@ -705,7 +693,7 @@ func TestUnscriptedTool(t *testing.T) {
 	p := start(t, "")
 	id := p.request(client, "act", "{}")
 	wantCode(t, p.reply(id), proto.CodeCDPError)
-	got := hasRecord(p.ext.Records(), func(r Record) bool { return r.Env.ID == id && r.Env.Tool == "act" })
+	got := countRecords(p.ext.Records(), func(r Record) bool { return r.Env.ID == id && r.Env.Tool == "act" })
 	if got != 1 {
 		t.Errorf("records = %d, want 1", got)
 	}
@@ -1010,7 +998,7 @@ func TestZeroLengthFrameKeepsSync(t *testing.T) {
 	p := start(t, "")
 	p.write(binary.NativeEndian.AppendUint32(nil, 0))
 	p.reply(p.control(client, proto.ControlPing))
-	got := hasRecord(p.ext.Records(), func(r Record) bool { return errors.Is(r.Err, proto.ErrEmptyMessage) })
+	got := countRecords(p.ext.Records(), func(r Record) bool { return errors.Is(r.Err, proto.ErrEmptyMessage) })
 	if got != 1 {
 		t.Errorf("empty frame records = %d, want 1", got)
 	}

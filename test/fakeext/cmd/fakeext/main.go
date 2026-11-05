@@ -5,7 +5,7 @@
 //	fakeext [--script f] [--results dir] [--record f] [-- <host path> [args...]]
 //
 // It exits 0 at a clean link end, 1 on a frame or host error, and 2 on a usage,
-// script, or fixture error. SIGTERM ends the link.
+// script, record file, or fixture error. SIGTERM ends the link.
 package main
 
 import (
@@ -15,6 +15,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"slices"
 	"syscall"
 
 	"github.com/cleotev/browser_agent/test/fakeext"
@@ -39,14 +40,18 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	scriptPath := fs.String("script", "", "script file")
 	results := fs.String("results", "", "results fixture directory")
 	recordPath := fs.String("record", "", "append one JSON line for each frame to this file")
-	if err := fs.Parse(args); err != nil {
+	flags, host := args, []string(nil)
+	dash := slices.Index(args, "--")
+	hasDash := dash >= 0
+	if hasDash {
+		flags, host = args[:dash], args[dash+1:]
+	}
+	if err := fs.Parse(flags); err != nil {
 		return 2
 	}
-	host := fs.Args()
 	// A host comes after --, and -- comes before a host. An unset host path must
 	// not fall through to stdio mode.
-	dash := len(args) - len(host) - 1
-	if hasDash := dash >= 0 && args[dash] == "--"; hasDash != (len(host) > 0) {
+	if fs.NArg() > 0 || hasDash != (len(host) > 0) {
 		fmt.Fprint(stderr, usage)
 		return 2
 	}

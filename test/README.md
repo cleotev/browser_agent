@@ -148,8 +148,10 @@ A `no_wait` step finishes when it is sent, so `--kill-after` can hit a child wit
 | Exit code | Meaning |
 |---|---|
 | 0 | Every step has a reply, or the requested kill or stdin close took effect. |
-| 1 | A step has no reply, a reference failed, the child wrote a bad line, or the child did not start. |
+| 1 | The handshake failed, a step has no reply, a reference failed, the child wrote a bad line, or the child did not start. |
 | 2 | Bad usage or a bad list. The child does not start. An `N` past the end of the list is bad usage. |
+
+A failed handshake skips every step and exits 1, also with an empty list. A JSON-RPC error on `initialize` is not a failure: the steps run, with no `notifications/initialized`.
 
 A child that ignores the stdin close gets the `--exit-wait` kill. The probe then exits 1 if a step has no reply, and 0 if all steps have replies. In both cases the `end` line shows `"signal":"killed"`.
 
@@ -223,7 +225,7 @@ echo '[{"call":"echo","args":{"x":1},"save":"e"},
 | `kind` | Meaning |
 |---|---|
 | `initialize` | The handshake, step 0. |
-| `call`, `method`, `notification`, `raw`, `wait` | A list step. |
+| `call`, `method`, `notification`, `raw`, `wait` | A list step. A `notification` line with step 0 means that `notifications/initialized` did not reach the child. |
 | `unmatched` | A valid JSON line whose id matches no open step, or a request from the server, even with the id of an open step. It does not fail the run. A reply after a timeout is one. |
 | `bad_line` | A line that is not a JSON object, a blank line, or output that ended inside a line. Exit 1. |
 | `end` | The last line. See below. |
@@ -262,14 +264,14 @@ It answers `initialize` with the version that it got, and `tools/list`. A line w
 | Tool | Args | Behaviour |
 |---|---|---|
 | `echo` | Any | Text with `events`, `client_info_name`, `client_name_flag`, `pid`, `initialized`, and `args`. `args` keeps the bytes that arrived. |
-| `error` | | `isError: true` with the text `scripted error`. |
+| `error` | Any | `isError: true` with the text `scripted error`. |
 | `slow` | `ms` | Replies after `ms`. The other calls keep running. EOF ends the process, so a stdin close loses the reply. |
-| `hold` | | Never replies. |
+| `hold` | Any | Never replies. |
 | `die` | `code`, `partial`, `orphan` | Exits with `code`. `partial` writes half a line first. `orphan` first starts a `sleep 5` that holds stdout. |
-| `garbage` | | Prints the line `this line is not JSON`, then a normal reply. |
+| `garbage` | Any | Prints the line `this line is not JSON`, then a normal reply. |
 | `big` | `size` | Text of `size` bytes. A negative `size` gets `-32602`. |
 
-An unknown tool gets `-32602`. An unknown method gets `-32601`. A line that is not JSON gets `-32700` with `id: null`.
+An unknown tool gets `-32602`, and so do args that `slow`, `die`, or `big` cannot decode. An unknown method gets `-32601`. A line that is not JSON gets `-32700` with `id: null`.
 
 ## `test/fakeext`
 
@@ -453,5 +455,7 @@ From the repository root:
 go test ./test/...
 go test -race ./test/...
 ```
+
+`T-xx` tags in test comments refer to the plan on the pull request for issue #5, where it is posted as a comment.
 
 `make test` and `make vet` cover the same packages with the rest of the repository. The tests need no Chrome. They build child binaries into temp dirs, and `git status --short` must show no binary after a run.

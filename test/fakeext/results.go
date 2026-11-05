@@ -79,6 +79,16 @@ func decodeObject(raw []byte) (map[string]any, error) {
 	return m, nil
 }
 
+// mustObject decodes raw, which checkReply or loadFixture has accepted. It panics
+// on anything else.
+func mustObject(raw []byte) map[string]any {
+	m, err := decodeObject(raw)
+	if err != nil {
+		panic(err)
+	}
+	return m
+}
+
 // mergePatch applies an RFC 7386 merge patch to target and returns the result.
 // It can change target.
 func mergePatch(target, patch any) any {
@@ -102,8 +112,7 @@ func mergePatch(target, patch any) any {
 
 // toolArgs holds the args that the fake reads.
 type toolArgs struct {
-	hasTab  bool
-	tab     int    // -1 if tab_id is not an integer. A tab set holds no such id.
+	tab     *int   // Nil with no tab_id. -1 if tab_id is not a non-negative integer.
 	tabText string // The JSON text of tab_id.
 	url     string
 }
@@ -115,15 +124,22 @@ func readArgs(raw json.RawMessage) toolArgs {
 	}
 	var a toolArgs
 	if v, ok := fields["tab_id"]; ok && string(v) != "null" {
-		a.hasTab, a.tabText = true, string(v)
-		if json.Unmarshal(v, &a.tab) != nil || a.tab < 0 {
-			a.tab = -1
+		a.tabText = string(v)
+		a.tab = new(0)
+		if json.Unmarshal(v, a.tab) != nil || *a.tab < 0 {
+			*a.tab = -1
 		}
 	}
 	if v, ok := fields["url"]; ok {
 		_ = json.Unmarshal(v, &a.url) // A URL that is not a string stays unset.
 	}
 	return a
+}
+
+// tabKey names one tab of one client.
+type tabKey struct {
+	client string
+	id     int
 }
 
 // page is the header of one tab.
@@ -154,8 +170,8 @@ func setPageURL(m map[string]any, url string) {
 
 // substitute applies the per-tool table to a fixture. The caller holds e.mu.
 func (e *Ext) substitute(tool, client string, a toolArgs, m map[string]any) {
-	if a.hasTab && (tool == "navigate" || tool == "page_text" || tool == "tab_close") {
-		m["tab_id"] = a.tab
+	if a.tab != nil && (tool == "navigate" || tool == "page_text" || tool == "tab_close") {
+		m["tab_id"] = *a.tab
 	}
 	switch tool {
 	case "browser_status":
@@ -171,13 +187,15 @@ func (e *Ext) substitute(tool, client string, a toolArgs, m map[string]any) {
 			setPageURL(m, a.url)
 		}
 	case "page_text":
-		if p, ok := e.pages[a.tab]; ok && a.hasTab {
-			setPageURL(m, p.url)
+		if a.tab != nil {
+			if p, ok := e.pages[tabKey{client, *a.tab}]; ok {
+				setPageURL(m, p.url)
+			}
 		}
 	case "tab_list":
 		tabs := []any{}
 		for _, id := range e.sets[client] {
-			tabs = append(tabs, map[string]any{"tab_id": id, "page": e.pages[id].value()})
+			tabs = append(tabs, map[string]any{"tab_id": id, "page": e.pages[tabKey{client, id}].value()})
 		}
 		m["result"] = map[string]any{"tabs": tabs}
 	}
@@ -203,30 +221,26 @@ func (e *Ext) applyResult(tool, client string, a toolArgs, m map[string]any) {
 			e.sets[client] = append(e.sets[client], id)
 		}
 		if p, ok := pageOf(m); ok {
-			e.pages[id] = p
+			e.pages[tabKey{client, id}] = p
 		}
 		e.nextTab = max(e.nextTab, id+1)
 	case "navigate":
-		if p, ok := pageOf(m); ok && a.hasTab {
-			e.pages[a.tab] = p
+		if p, ok := pageOf(m); ok && a.tab != nil {
+			e.pages[tabKey{client, *a.tab}] = p
 		}
 	case "tab_close":
-		if a.hasTab {
-			e.removeTabs(client, a.tab)
+		if a.tab != nil {
+			e.removeTabs(client, *a.tab)
 		}
 	}
 }
 
-// removeTabs removes ids from the set of client. An id outside the set can be a
-// tab of another client, so its header stays. The caller holds e.mu.
+// removeTabs removes ids from the set of client. The caller holds e.mu.
 func (e *Ext) removeTabs(client string, ids ...int) {
-	e.sets[client] = slices.DeleteFunc(e.sets[client], func(id int) bool {
-		if !slices.Contains(ids, id) {
-			return false
-		}
-		delete(e.pages, id)
-		return true
-	})
+	e.sets[client] = slices.DeleteFunc(e.sets[client], func(id int) bool { return slices.Contains(ids, id) })
+	for _, id := range ids {
+		delete(e.pages, tabKey{client, id})
+	}
 	if len(e.sets[client]) == 0 {
 		delete(e.sets, client)
 	}
@@ -246,37 +260,23 @@ func intOf(v any) (int, bool) {
 // buildResult returns the result of one tool call, or an error if it has no
 // handler. The caller holds e.mu.
 func (e *Ext) buildResult(tool, client string, a toolArgs, r Reply) (map[string]any, *proto.Error) {
-	var m map[string]any
-	var err error
 	if len(r.Result) > 0 {
-		m, err = decodeObject(r.Result)
-	} else {
-		raw, ok := e.fixtures[cmp.Or(r.Fixture, tool)]
-		if !ok {
-			return nil, new(proto.MustError(proto.CodeCDPError, fmt.Sprintf("no handler for tool %q", tool),
-				"Call a tool that the extension has.", proto.SourceBuiltin))
-		}
-		m, err = e.fixtureResult(tool, client, a, raw, r.Patch)
+		return mustObject(r.Result), nil
 	}
-	if err != nil {
-		return nil, new(proto.MustError(proto.CodeCDPError, err.Error(), "Fix the script.", proto.SourceBuiltin))
+	raw, ok := e.fixtures[cmp.Or(r.Fixture, tool)]
+	if !ok {
+		return nil, new(proto.MustError(proto.CodeCDPError, fmt.Sprintf("no handler for tool %q", tool),
+			"Call a tool that the extension has.", proto.SourceBuiltin))
 	}
-	return m, nil
+	return e.fixtureResult(tool, client, a, raw, r.Patch), nil
 }
 
-func (e *Ext) fixtureResult(tool, client string, a toolArgs, raw, patch []byte) (map[string]any, error) {
-	m, err := decodeObject(raw)
-	if err != nil {
-		return nil, err
-	}
+func (e *Ext) fixtureResult(tool, client string, a toolArgs, raw, patch []byte) map[string]any {
+	m := mustObject(raw)
 	e.substitute(tool, client, a, m)
 	if len(patch) == 0 {
-		return m, nil
+		return m
 	}
-	p, err := decodeObject(patch)
-	if err != nil {
-		return nil, err
-	}
-	merged, _ := mergePatch(m, p).(map[string]any)
-	return merged, nil
+	merged, _ := mergePatch(m, mustObject(patch)).(map[string]any)
+	return merged
 }

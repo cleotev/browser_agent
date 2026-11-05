@@ -28,25 +28,16 @@ var probeBin, serverBin string
 func TestMain(m *testing.M) { os.Exit(testMain(m)) }
 
 // testMain builds both binaries once for the run. t.TempDir would end with the
-// first test, so the two directories are made here.
+// first test, so the directory is made here.
 func testMain(m *testing.M) int {
-	build := func(pkg string) (string, func(), error) {
-		dir, err := os.MkdirTemp("", "probe-test-*")
-		if err != nil {
-			return "", nil, err
-		}
-		bin, err := repo.Build(dir, pkg)
-		return bin, func() { os.RemoveAll(dir) }, err
+	dir, err := os.MkdirTemp("", "probe-test-*")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
 	}
-	var cleanProbe, cleanServer func()
-	var err error
-	if probeBin, cleanProbe, err = build("./test/probe"); cleanProbe != nil {
-		defer cleanProbe()
-	}
-	if err == nil {
-		if serverBin, cleanServer, err = build("./test/fakeserver"); cleanServer != nil {
-			defer cleanServer()
-		}
+	defer os.RemoveAll(dir)
+	if probeBin, err = repo.Build(dir, "./test/probe"); err == nil {
+		serverBin, err = repo.Build(dir, "./test/fakeserver")
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -404,16 +395,7 @@ echo '{"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"real"}
 	if l.Text == nil || *l.Text != "real" {
 		t.Errorf("step 1 took the wrong line: %+v", l)
 	}
-	var unmatched, bad int
-	for _, l := range o.lines {
-		switch l.Kind {
-		case kindUnmatched:
-			unmatched++
-		case kindBadLine:
-			bad++
-		}
-	}
-	if unmatched != 1 || bad != 1 {
+	if unmatched, bad := len(o.kind(kindUnmatched)), len(o.kind(kindBadLine)); unmatched != 1 || bad != 1 {
 		t.Errorf("unmatched %d, bad_line %d, want 1 and 1\n%s", unmatched, bad, o.stdout)
 	}
 }
@@ -847,6 +829,20 @@ echo '{"jsonrpc":"2.0","id":2,"result":{"content":[]}}'`
 	}
 	if end := o.end(); end.ExitCode != 0 {
 		t.Errorf("end: %+v", end)
+	}
+}
+
+// The child closes its stdin before it replies, so the notification cannot reach
+// it, and the failure must show with an empty list too.
+func TestInitializedSendFails(t *testing.T) {
+	const script = `read a
+exec 0<&-
+echo '{"jsonrpc":"2.0","id":1,"result":{}}'`
+	o := exec1(t, nil, "--calls", writeList(t, `[]`), "--", "/bin/sh", "-c", script)
+	o.wantCode(1)
+	got := o.kind(kindNotification)
+	if len(got) != 1 || *got[0].Step != 0 || got[0].Name != "notifications/initialized" || got[0].Status != statusChildExit {
+		t.Fatalf("notification lines: %+v\n%s", got, o.stdout)
 	}
 }
 

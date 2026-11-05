@@ -75,6 +75,7 @@ type Ext struct {
 	resultsDir       string
 	recordTo         io.Writer
 	stderr           io.Writer
+	hostWait         time.Duration // The wait of ServeHost. New sets hostExitWait.
 
 	mu       sync.Mutex
 	fixtures map[string][]byte
@@ -85,7 +86,7 @@ type Ext struct {
 	links    int
 	cur      *link
 	sets     map[string][]int // Agent tab set of each client, oldest first.
-	pages    map[int]page     // Header of each tab in a set.
+	pages    map[tabKey]page  // Header of each tab in a set.
 	nextTab  int
 }
 
@@ -112,12 +113,13 @@ func New(cfg Config) (*Ext, error) {
 		resultsDir: dir,
 		recordTo:   cfg.Record,
 		stderr:     cfg.Stderr,
+		hostWait:   hostExitWait,
 		fixtures:   map[string][]byte{},
 		tools:      queues{},
 		controls:   queues{},
 		changed:    make(chan struct{}),
 		sets:       map[string][]int{},
-		pages:      map[int]page{},
+		pages:      map[tabKey]page{},
 		nextTab:    firstTabID,
 	}
 	if e.stderr == nil {
@@ -322,7 +324,7 @@ func (e *Ext) ServeHost(ctx context.Context, path string, args ...string) error 
 	}
 	cmd := exec.Command(path, args...)
 	cmd.Stderr = e.stderr
-	cmd.WaitDelay = hostExitWait // A child of the host can hold stderr open.
+	cmd.WaitDelay = e.hostWait // A child of the host can hold stderr open.
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		e.endLink(l)
@@ -338,17 +340,17 @@ func (e *Ext) ServeHost(ctx context.Context, path string, args ...string) error 
 		return fmt.Errorf("fakeext: start host: %w", err)
 	}
 	serveErr := e.run(ctx, l, stdout, stdin)
-	return errors.Join(serveErr, waitHost(cmd))
+	return errors.Join(serveErr, waitHost(cmd, e.hostWait))
 }
 
-// waitHost waits for a host whose stdin is closed.
-func waitHost(cmd *exec.Cmd) error {
+// waitHost waits for a host whose stdin is closed. limit is also cmd.WaitDelay.
+func waitHost(cmd *exec.Cmd, limit time.Duration) error {
 	exited := make(chan error, 1)
 	go func() { exited <- cmd.Wait() }()
 	var err error
 	select {
 	case err = <-exited:
-	case <-time.After(hostExitWait):
+	case <-time.After(limit):
 		// This wait and WaitDelay are equal, so a host that left in time and has
 		// a child on stderr gets here too. A finished process cannot be killed.
 		if errors.Is(cmd.Process.Kill(), os.ErrProcessDone) {
@@ -382,10 +384,10 @@ func (e *Ext) CloseLink() {
 // not read, as a port does.
 type link struct {
 	id         int
+	turn       sync.Mutex // Held by the read loop for one frame, and by endLink.
 	mu         sync.Mutex
 	wake       *sync.Cond
 	queue      [][]byte
-	stopped    bool
 	stopping   chan struct{}         // Closed when the link stops taking frames.
 	writerDone chan struct{}         // Closed when the writer ends.
 	done       chan struct{}         // Closed when the link state is cleared.
@@ -396,7 +398,7 @@ type link struct {
 func (l *link) push(body []byte) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.stopped {
+	if isClosed(l.stopping) {
 		return false
 	}
 	l.queue = append(l.queue, proto.AppendNative(nil, body))
@@ -407,17 +409,10 @@ func (l *link) push(body []byte) bool {
 func (l *link) stop() {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if !l.stopped {
-		l.stopped = true
+	if !isClosed(l.stopping) {
 		close(l.stopping)
 		l.wake.Broadcast()
 	}
-}
-
-func (l *link) isStopped() bool {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.stopped
 }
 
 // writeLoop writes each frame in one Write. After stop it writes what is queued.
@@ -426,7 +421,7 @@ func (l *link) writeLoop(w io.Writer) {
 	defer close(l.writerDone)
 	for {
 		l.mu.Lock()
-		for len(l.queue) == 0 && !l.stopped {
+		for len(l.queue) == 0 && !isClosed(l.stopping) {
 			l.wake.Wait()
 		}
 		if len(l.queue) == 0 {
@@ -434,6 +429,7 @@ func (l *link) writeLoop(w io.Writer) {
 			return
 		}
 		frame := l.queue[0]
+		l.queue[0] = nil
 		l.queue = l.queue[1:]
 		l.mu.Unlock()
 		if _, err := w.Write(frame); err != nil {
@@ -474,9 +470,13 @@ func (e *Ext) openLink() (*link, error) {
 	return l, nil
 }
 
-// endLink clears the state of the link. Records stay.
+// endLink clears the state of the link. Records stay. After the stop, a frame in
+// hand finishes first and no other frame starts, so a read loop that outlives
+// the link cannot reach the state of the next one.
 func (e *Ext) endLink(l *link) {
 	l.stop()
+	l.turn.Lock()
+	defer l.turn.Unlock()
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	clear(e.sets)
@@ -517,19 +517,31 @@ func closeIfCloser(v any) {
 func (e *Ext) readLoop(l *link, r io.Reader) error {
 	for {
 		raw, err := proto.ReadNative(r)
-		switch {
-		case l.isStopped():
-			return nil
-		case err == nil:
-			e.handle(l, raw)
-		case errors.Is(err, proto.ErrEmptyMessage):
-			e.record(l, nil, proto.Envelope{}, err)
-		case errors.Is(err, io.EOF):
-			return nil
-		default:
-			return fmt.Errorf("fakeext: read: %w", err)
+		if done, failure := e.takeFrame(l, raw, err); done {
+			return failure
 		}
 	}
+}
+
+// takeFrame handles the result of one read under l.turn. It reports true when
+// the read loop must end, with the error of that end. Nothing under l.turn waits
+// for the peer: replies only queue, and delays run in goroutines.
+func (e *Ext) takeFrame(l *link, raw []byte, err error) (bool, error) {
+	l.turn.Lock()
+	defer l.turn.Unlock()
+	switch {
+	case isClosed(l.stopping):
+		return true, nil
+	case err == nil:
+		e.handle(l, raw)
+	case errors.Is(err, proto.ErrEmptyMessage):
+		e.record(l, nil, proto.Envelope{}, err)
+	case errors.Is(err, io.EOF):
+		return true, nil
+	default:
+		return true, fmt.Errorf("fakeext: read: %w", err)
+	}
+	return false, nil
 }
 
 // handle runs on the read loop, so state changes in the order of arrival.
@@ -576,11 +588,7 @@ func (e *Ext) onRequest(l *link, req proto.Envelope) {
 	a := readArgs(req.Args)
 
 	e.mu.Lock()
-	if e.cur != l {
-		e.mu.Unlock()
-		return // The link ended during this frame, and its tab sets are gone.
-	}
-	if a.hasTab && !slices.Contains(e.sets[req.Client], a.tab) {
+	if a.tab != nil && !slices.Contains(e.sets[req.Client], *a.tab) {
 		e.mu.Unlock()
 		e.sendEnvelope(l, e.failed(req, unknownTabError(a.tabText), nil))
 		return
@@ -592,17 +600,17 @@ func (e *Ext) onRequest(l *link, req proto.Envelope) {
 	}
 	e.mu.Unlock()
 
-	var chain *int
-	if a.hasTab {
-		chain = &a.tab
-	}
-	e.deliver(l, chain, req.Client, r, resp)
+	e.deliver(l, a.tab, req.Client, r, resp)
 }
 
 // respond builds the response of one tool call. The caller holds e.mu.
 func (e *Ext) respond(req proto.Envelope, a toolArgs, r Reply) proto.Envelope {
 	if r.Error != nil {
 		return e.failed(req, *r.Error, r.CDP)
+	}
+	if len(r.Result) > 0 && req.Tool != "tab_open" && req.Tool != "navigate" {
+		e.applyResult(req.Tool, req.Client, a, nil) // Only those two read the result.
+		return e.succeeded(req, r.Result, r.CDP)
 	}
 	m, failure := e.buildResult(req.Tool, req.Client, a, r)
 	if failure != nil {
@@ -640,11 +648,12 @@ func isControl(name string) bool {
 	return name == proto.ControlPing || name == proto.ControlSetTabMode || name == proto.ControlBindPrompt
 }
 
-// succeeded returns a response that copies the id and client of req.
+// succeeded returns a response that copies the id and client of req. Each caller
+// has a request with an id and a result that checkReply or loadFixture accepted.
 func (e *Ext) succeeded(req proto.Envelope, result any, cdp []string) proto.Envelope {
 	env, err := proto.NewResponseOK(req.ID, result)
 	if err != nil {
-		return e.failed(req, proto.MustError(proto.CodeCDPError, err.Error(), "Fix the script.", proto.SourceBuiltin), cdp)
+		panic(err)
 	}
 	env.V, env.Client, env.CDP = e.version, req.Client, cdp
 	return env

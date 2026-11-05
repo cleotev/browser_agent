@@ -41,6 +41,7 @@ type step struct {
 	kind    string
 	name    string
 	timeout time.Duration // 0 means the --call-timeout value.
+	status  string        // The final status of a pending step, set before done closes.
 }
 
 // awaits reports whether the step wants a reply.

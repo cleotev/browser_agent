@@ -42,8 +42,8 @@ type Script struct {
 	Controls         map[string][]Reply `json:"controls,omitempty"`
 }
 
-// ParseScript reads one script. It refuses unknown keys and every rule of
-// checkReply.
+// ParseScript reads one script. It refuses unknown keys and anything that fails
+// Script.check.
 func ParseScript(data []byte) (*Script, error) {
 	if t := bytes.TrimSpace(data); len(t) == 0 || t[0] != '{' {
 		return nil, errors.New("fakeext: script is not a JSON object")
@@ -193,31 +193,21 @@ func decodeAll(dec *json.Decoder, v any) error {
 }
 
 // queues holds the reply queue of each tool or control name.
-type queues map[string]*queue
-
-type queue struct {
-	replies []Reply
-	next    int
-}
+type queues map[string][]Reply
 
 // set replaces the queue of name. No replies restores the default answer.
 func (q queues) set(name string, replies []Reply) {
-	if len(replies) == 0 {
-		delete(q, name)
-		return
-	}
-	q[name] = &queue{replies: slices.Clone(replies)}
+	q[name] = slices.Clone(replies)
 }
 
 // take returns the next reply of name. It returns false if name has no queue.
 func (q queues) take(name string) (Reply, bool) {
 	s := q[name]
-	if s == nil {
+	if len(s) == 0 {
 		return Reply{}, false
 	}
-	r := s.replies[s.next]
-	if s.next < len(s.replies)-1 {
-		s.next++
+	if len(s) > 1 {
+		q[name] = s[1:]
 	}
-	return r, true
+	return s[0], true
 }

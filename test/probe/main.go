@@ -9,8 +9,9 @@
 // Usage: probe [flags] -- <command> [args...]
 //
 // Exit codes: 0 if every step has a reply or the requested kill or stdin close
-// took effect, 1 if a step has no reply, a line is bad, or the child does not
-// start, and 2 for bad usage or a bad list, before the child starts.
+// took effect, 1 if the handshake fails, a step has no reply, a reference fails,
+// a line is bad, or the child does not start, and 2 for bad usage or a bad list,
+// before the child starts.
 package main
 
 import (
@@ -24,6 +25,7 @@ import (
 	"os/exec"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -189,10 +191,9 @@ type endLine struct {
 
 // pending is a step that waits for a reply.
 type pending struct {
-	step   *step
-	timer  *time.Timer
-	status string        // The final status, set before done closes.
-	done   chan struct{} // Closed when the step has its final line.
+	step  *step
+	timer *time.Timer
+	done  chan struct{} // Closed when the step has its final line.
 }
 
 // runner is one probe run. The steps run on the main goroutine. The reader and
@@ -215,9 +216,10 @@ type runner struct {
 	closeSent bool // --close-stdin-after fired.
 	forced    bool // --exit-wait ran out.
 
+	open sync.WaitGroup // Counts the steps that wait for a reply.
+
 	mu       sync.Mutex
 	pending  map[int]*pending
-	waited   []*pending
 	vars     map[string]any
 	gone     bool // The child and its output are finished.
 	answered int
@@ -240,7 +242,7 @@ func (s *step) line(status, detail string) stepLine {
 	return stepLine{Step: s.n, Kind: s.kind, Name: s.name, ID: s.ID, Status: status, Detail: detail}
 }
 
-// record emits the final line of a step and counts it. The caller holds mu.
+// record emits one line of a step and counts a final one. The caller holds mu.
 func (r *runner) record(line stepLine) {
 	switch line.Status {
 	case statusResult, statusRPCError, statusSent, statusResumed:
@@ -249,10 +251,6 @@ func (r *runner) record(line stepLine) {
 		}
 	case statusNoReply, statusBadRef:
 		r.failed = true
-	case statusChildExit:
-		if line.Step == 0 { // Not in the step count, so nothing else shows it.
-			r.failed = true
-		}
 	}
 	r.emit(line)
 }
@@ -268,9 +266,10 @@ func (r *runner) report(line stepLine) {
 func (r *runner) finish(p *pending, line stepLine) {
 	delete(r.pending, *p.step.ID)
 	p.timer.Stop()
-	p.status = line.Status
+	p.step.status = line.Status
 	r.record(line)
 	close(p.done)
+	r.open.Done()
 }
 
 // settle finishes p if nothing else did first.
@@ -295,7 +294,7 @@ func (r *runner) register(s *step) *pending {
 		r.settle(p, statusNoReply, "timed out")
 	})
 	r.pending[*s.ID] = p
-	r.waited = append(r.waited, p)
+	r.open.Add(1) // Only the main goroutine registers, and it also calls Wait.
 	return p
 }
 
@@ -450,7 +449,6 @@ func (r *runner) handle(line []byte) {
 // caller holds mu. text is decoded once and never encoded again on the way in,
 // so it holds the same bytes that the server encoded.
 func (r *runner) takeResult(s *step, result json.RawMessage, out *stepLine) {
-	saved := []byte(result)
 	if s.kind == kindCall {
 		var call struct {
 			Content []struct {
@@ -467,12 +465,16 @@ func (r *runner) takeResult(s *step, result json.RawMessage, out *stepLine) {
 			return
 		}
 		out.Text = call.Content[0].Text
+	}
+	if s.Save == "" {
+		return
+	}
+	saved := []byte(result)
+	if out.Text != nil {
 		saved = []byte(*out.Text)
 	}
-	if s.Save != "" {
-		if value, ok := parseSaved(saved); ok {
-			r.vars[s.Save] = value
-		}
+	if value, ok := parseSaved(saved); ok {
+		r.vars[s.Save] = value
 	}
 }
 
@@ -491,48 +493,44 @@ func sendStatus(err error) string {
 	return statusNoReply
 }
 
-// request returns the line for a call, method, or notification step.
+// rpcRequest is one JSON-RPC line. The field order is the wire format.
+type rpcRequest struct {
+	JSONRPC string `json:"jsonrpc"`
+	ID      *int   `json:"id,omitempty"`
+	Method  string `json:"method"`
+	Params  any    `json:"params,omitempty"`
+}
+
+// request returns the line to send for s.
 func (r *runner) request(s *step) ([]byte, error) {
-	if s.kind == kindRaw {
+	if s.Raw != nil {
 		return []byte(*s.Raw + "\n"), nil
 	}
-	var params json.RawMessage
-	var err error
+	method := s.name
+	var params any
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	switch {
-	case s.kind == kindCall:
+	switch s.kind {
+	case kindCall:
+		method = "tools/call"
 		args, err := resolve(s.Args, r.vars)
 		if err != nil {
 			return nil, err
 		}
-		params, err = encodeJSON(struct {
+		params = struct {
 			Name      string          `json:"name"`
 			Arguments json.RawMessage `json:"arguments"`
-		}{s.name, args})
-		if err != nil {
-			return nil, err
-		}
-	case s.kind == kindInitialize:
-		params = s.Params // Flag values are literal text, so no reference runs.
-	case len(s.Params) > 0:
-		if params, err = resolve(s.Params, r.vars); err != nil {
-			return nil, err
+		}{s.name, args}
+	case kindMethod, kindNotification:
+		if len(s.Params) > 0 {
+			resolved, err := resolve(s.Params, r.vars)
+			if err != nil {
+				return nil, err
+			}
+			params = resolved
 		}
 	}
-	method := s.name
-	switch s.kind {
-	case kindCall:
-		method = "tools/call"
-	case kindInitialize:
-		method = "initialize"
-	}
-	return encodeJSON(struct {
-		JSONRPC string          `json:"jsonrpc"`
-		ID      *int            `json:"id,omitempty"`
-		Method  string          `json:"method"`
-		Params  json.RawMessage `json:"params,omitempty"`
-	}{"2.0", s.ID, method, params})
+	return encodeJSON(rpcRequest{"2.0", s.ID, method, params})
 }
 
 // runStep sends one step, and waits for its reply unless the step says no_wait.
@@ -573,9 +571,7 @@ func (r *runner) runStep(s *step) {
 
 // waitFile pauses until the file exists, so a shell script can act between steps.
 func (r *runner) waitFile(s *step) {
-	r.mu.Lock()
-	r.emit(s.line(statusWaiting, s.name))
-	r.mu.Unlock()
+	r.report(s.line(statusWaiting, s.name))
 
 	limit := time.After(r.timeoutOf(s))
 	tick := time.NewTicker(filePoll)
@@ -622,33 +618,29 @@ func (r *runner) afterStep(s *step) {
 // handshake runs initialize and reports whether the steps can run. A JSON-RPC
 // error is a result to report, so the steps run, with no initialized notification.
 func (r *runner) handshake() bool {
-	params, err := encodeJSON(map[string]any{
+	id := initializeID
+	data, err := encodeJSON(rpcRequest{"2.0", &id, "initialize", map[string]any{
 		"protocolVersion": r.o.protocolVersion,
 		"capabilities":    map[string]any{},
 		"clientInfo":      map[string]any{"name": r.o.clientName, "version": "0"},
-	})
+	}})
 	if err != nil {
-		panic(err) // Strings and maps always encode.
-	}
-	s := &step{kind: kindInitialize, ID: new(initializeID), Params: params}
-	line, err := r.request(s)
-	if err != nil {
-		panic(err) // The params hold no reference.
-	}
-	p := r.register(s)
-	if p == nil {
-		r.report(s.line(statusChildExit, ""))
+		fmt.Fprintf(r.stderr, "probe: initialize: %v\n", err)
 		return false
 	}
-	if err := r.send(line, r.timeoutOf(s)); err != nil {
-		r.settle(p, sendStatus(err), err.Error())
+	// As a raw line it gets no reference pass, so flag values stay literal.
+	line := strings.TrimSuffix(string(data), "\n")
+	s := &step{kind: kindInitialize, ID: &id, Raw: &line}
+	r.runStep(s)
+	if s.status != statusResult {
+		return s.status == statusRPCError
+	}
+	if err := r.send([]byte(`{"jsonrpc":"2.0","method":"notifications/initialized"}`+"\n"), r.o.callTimeout); err != nil {
+		n := &step{kind: kindNotification, name: "notifications/initialized"}
+		r.report(n.line(sendStatus(err), err.Error()))
 		return false
 	}
-	<-p.done
-	if p.status != statusResult {
-		return p.status == statusRPCError
-	}
-	return r.send([]byte(`{"jsonrpc":"2.0","method":"notifications/initialized"}`+"\n"), r.o.callTimeout) == nil
+	return true
 }
 
 func (r *runner) run() int {
@@ -661,6 +653,9 @@ func (r *runner) run() int {
 
 	if !r.o.noInitialize && !r.handshake() {
 		r.stop = true
+		r.mu.Lock()
+		r.failed = true
+		r.mu.Unlock()
 	}
 	for _, s := range r.steps {
 		if r.stop || r.isGone() {
@@ -673,12 +668,7 @@ func (r *runner) run() int {
 
 	// The child keeps stdin until every open call ends, unless a flag stopped it.
 	if !r.killSent && !r.closeSent {
-		r.mu.Lock()
-		waited := slices.Clone(r.waited)
-		r.mu.Unlock()
-		for _, p := range waited {
-			<-p.done
-		}
+		r.open.Wait()
 	}
 	r.closeStdin()
 	select {
@@ -702,9 +692,7 @@ func (r *runner) end() int {
 		ExitCode: state.ExitCode(),
 		Detail:   r.detail,
 	}
-	signaled := false
 	if status, ok := state.Sys().(syscall.WaitStatus); ok && status.Signaled() {
-		signaled = true
 		line.Signal = status.Signal().String()
 	}
 	r.emit(line)
@@ -714,7 +702,7 @@ func (r *runner) end() int {
 		return 1
 	case line.Missing == 0:
 		return 0
-	case r.killSent && signaled:
+	case r.killSent && line.Signal != "":
 		return 0
 	case r.closeSent && !r.forced:
 		return 0

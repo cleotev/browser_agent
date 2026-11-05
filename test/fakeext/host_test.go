@@ -21,6 +21,9 @@ const hostEnv = "FAKEEXT_TEST_HOST"
 // hostStartedTool is the tool name of the first request of a test host.
 const hostStartedTool = "host_started"
 
+// shortHostWait replaces the host wait in the tests that must see it run out.
+const shortHostWait = 200 * time.Millisecond
+
 // Host modes.
 const (
 	hostOnEOFExit0  = "eof-exit-0"   // Runs until stdin closes, then exits 0.
@@ -39,11 +42,7 @@ func TestMain(m *testing.M) {
 
 // hostMain sends one request that shows its pid and argv, then acts by mode.
 func hostMain(mode string) int {
-	args, err := json.Marshal(map[string]any{"pid": os.Getpid(), "argv": os.Args[1:]})
-	if err != nil {
-		return 3
-	}
-	env, err := proto.NewRequest("host-1", hostStartedTool, json.RawMessage(args))
+	env, err := proto.NewRequest("host-1", hostStartedTool, map[string]any{"pid": os.Getpid(), "argv": os.Args[1:]})
 	if err != nil {
 		return 3
 	}
@@ -68,7 +67,7 @@ func hostMain(mode string) int {
 	case hostOnEOFExit7:
 		return 7
 	case hostLeavesChild:
-		child := exec.Command("sleep", "4")
+		child := exec.Command("sleep", "1") // Longer than shortHostWait.
 		child.Stderr = os.Stderr
 		if child.Start() != nil {
 			return 3
@@ -174,9 +173,10 @@ func TestNewHostAfterExit(t *testing.T) {
 	}
 }
 
-// T-H4 takes about 2 seconds.
+// T-H4
 func TestHostIgnoresEOFIsKilled(t *testing.T) {
 	e := newExt(t, nil)
+	e.hostWait = shortHostWait
 	done := startHost(t, e, hostIgnoresEOF)
 	pid := waitHostStarted(t, e, 1).PID
 	begin := time.Now()
@@ -184,17 +184,19 @@ func TestHostIgnoresEOFIsKilled(t *testing.T) {
 	if err := waitDone(t, done); !errors.Is(err, ErrHostStuck) {
 		t.Fatalf("err = %v", err)
 	}
-	if d := time.Since(begin); d < hostExitWait-100*time.Millisecond {
-		t.Errorf("killed after %v, want about %v", d, hostExitWait)
+	if d := time.Since(begin); d < shortHostWait {
+		t.Errorf("killed after %v, want about %v", d, shortHostWait)
 	}
 	if err := syscall.Kill(pid, 0); !errors.Is(err, syscall.ESRCH) {
 		t.Errorf("host %d: kill 0 = %v, want ESRCH", pid, err)
 	}
 }
 
-// T-H6 takes about 2 seconds, the wait for the copy of stderr.
+// T-H6
 func TestHostChildHoldsStderrIsNotStuck(t *testing.T) {
+	t.Setenv("GORACE", "atexit_sleep_ms=0") // A race build sleeps 1s at exit, past the wait.
 	e := newExt(t, nil)
+	e.hostWait = shortHostWait
 	done := startHost(t, e, hostLeavesChild)
 	waitHostStarted(t, e, 1)
 	e.CloseLink()

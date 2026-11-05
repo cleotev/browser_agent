@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"bytes"
 	"encoding/json"
 	"errors"
@@ -28,11 +27,29 @@ const (
 	bindFrame  = `{"v":1,"id":"b1","client":"4242","type":"control","name":"bind_prompt","args":{"browser_id":"browser-a","label":"Work","profile_directory":"Profile 1","client_name":"claude-code","client_path":"/path"}}`
 )
 
+var bin string
+
 func TestMain(m *testing.M) {
 	if mode := os.Getenv(hostEnv); mode != "" {
 		os.Exit(hostMain(mode))
 	}
-	os.Exit(m.Run())
+	os.Exit(testMain(m))
+}
+
+// testMain builds fakeext once for the run. t.TempDir would end with the first
+// test, so the directory is made here.
+func testMain(m *testing.M) int {
+	dir, err := os.MkdirTemp("", "fakeext-test-*")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	defer os.RemoveAll(dir)
+	if bin, err = repo.Build(dir, "./test/fakeext/cmd/fakeext"); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	return m.Run()
 }
 
 // hostMain plays the host: it sends one request with its argv, then reads until
@@ -64,15 +81,6 @@ func hostMain(mode string) int {
 	return code
 }
 
-func build(t *testing.T) string {
-	t.Helper()
-	bin, err := repo.Build(t.TempDir(), "./test/fakeext/cmd/fakeext")
-	if err != nil {
-		t.Fatal(err)
-	}
-	return bin
-}
-
 func writeFile(t *testing.T, name, data string) string {
 	t.Helper()
 	p := filepath.Join(t.TempDir(), name)
@@ -90,7 +98,7 @@ type child struct {
 	stderr  bytes.Buffer
 }
 
-func startChild(t *testing.T, bin string, args ...string) *child {
+func startChild(t *testing.T, args ...string) *child {
 	t.Helper()
 	inR, inW, err := os.Pipe()
 	if err != nil {
@@ -139,7 +147,7 @@ func (c *child) send(body string) {
 	}
 }
 
-// exit waits for the child and returns its exit code.
+// exitCode waits for the child and returns its exit code.
 func exitCode(t *testing.T, cmd *exec.Cmd) int {
 	t.Helper()
 	done := make(chan error, 1)
@@ -160,7 +168,7 @@ func exitCode(t *testing.T, cmd *exec.Cmd) int {
 }
 
 // runOnce runs fakeext to its end with no input and returns its code and stderr.
-func runOnce(t *testing.T, bin string, args ...string) (int, string) {
+func runOnce(t *testing.T, args ...string) (int, string) {
 	t.Helper()
 	var stderr bytes.Buffer
 	cmd := exec.Command(bin, args...)
@@ -173,29 +181,24 @@ func runOnce(t *testing.T, bin string, args ...string) (int, string) {
 
 func recordLines(t *testing.T, path string) []map[string]json.RawMessage {
 	t.Helper()
-	f, err := os.Open(path)
+	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer f.Close()
 	var lines []map[string]json.RawMessage
-	sc := bufio.NewScanner(f)
-	for sc.Scan() {
+	for text := range bytes.Lines(data) {
 		var m map[string]json.RawMessage
-		if err := json.Unmarshal(sc.Bytes(), &m); err != nil {
-			t.Fatalf("line %q: %v", sc.Text(), err)
+		if err := json.Unmarshal(text, &m); err != nil {
+			t.Fatalf("line %q: %v", text, err)
 		}
 		lines = append(lines, m)
-	}
-	if err := sc.Err(); err != nil {
-		t.Fatal(err)
 	}
 	return lines
 }
 
 // T-C1
 func TestStdioBindPromptOnPipes(t *testing.T) {
-	c := startChild(t, build(t), "--script", writeFile(t, "script.json", bindScript))
+	c := startChild(t, "--script", writeFile(t, "script.json", bindScript))
 	hello := c.next()
 	if hello.Name != proto.EventHello || hello.BrowserID != "browser-a" {
 		t.Fatalf("hello = %+v", hello)
@@ -214,7 +217,7 @@ func TestStdioBindPromptOnPipes(t *testing.T) {
 // T-C2
 func TestRecordFile(t *testing.T) {
 	record := filepath.Join(t.TempDir(), "record.jsonl")
-	c := startChild(t, build(t), "--script", writeFile(t, "script.json", bindScript), "--record", record)
+	c := startChild(t, "--script", writeFile(t, "script.json", bindScript), "--record", record)
 	c.next()
 	c.send(bindFrame)
 	c.send("not json")
@@ -262,12 +265,11 @@ func TestHostMode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	bin := build(t)
 
 	t.Run("host exits", func(t *testing.T) {
 		record := filepath.Join(t.TempDir(), "record.jsonl")
 		t.Setenv(hostEnv, "quit")
-		code, stderr := runOnce(t, bin, "--record", record, "--", self)
+		code, stderr := runOnce(t, "--record", record, "--", self)
 		if code != 0 {
 			t.Fatalf("exit %d: %s", code, stderr)
 		}
@@ -287,7 +289,7 @@ func TestHostMode(t *testing.T) {
 	t.Run("host args", func(t *testing.T) {
 		record := filepath.Join(t.TempDir(), "record.jsonl")
 		t.Setenv(hostEnv, "quit")
-		if code, stderr := runOnce(t, bin, "--record", record, "--", self, "chrome-extension://x/"); code != 0 {
+		if code, stderr := runOnce(t, "--record", record, "--", self, "chrome-extension://x/"); code != 0 {
 			t.Fatalf("exit %d: %s", code, stderr)
 		}
 		if got := string(recordLines(t, record)[0]["message"]); !strings.Contains(got, `"chrome-extension://x/"`) {
@@ -334,22 +336,21 @@ func TestHostMode(t *testing.T) {
 
 // T-C4
 func TestBadScriptExit2(t *testing.T) {
-	bin := build(t)
 	for _, script := range []string{`{"nope":1}`, `{"tools":{"browser_launch":[{}]}}`} {
-		code, stderr := runOnce(t, bin, "--script", writeFile(t, "script.json", script))
+		code, stderr := runOnce(t, "--script", writeFile(t, "script.json", script))
 		if code != 2 || stderr == "" {
 			t.Errorf("%s: exit %d, stderr %q", script, code, stderr)
 		}
 	}
-	if code, _ := runOnce(t, bin, "--script", filepath.Join(t.TempDir(), "absent.json")); code != 2 {
+	if code, _ := runOnce(t, "--script", filepath.Join(t.TempDir(), "absent.json")); code != 2 {
 		t.Errorf("missing script: exit %d", code)
 	}
-	if code, _ := runOnce(t, bin, "--nope"); code != 2 {
+	if code, _ := runOnce(t, "--nope"); code != 2 {
 		t.Errorf("bad flag: exit %d", code)
 	}
 	// A Go panic also exits 2, so the code alone does not prove the usage path.
 	for _, args := range [][]string{{"stray"}, {"--results", t.TempDir(), "stray"}, {"--"}, {"--results", t.TempDir(), "--"}} {
-		code, stderr := runOnce(t, bin, args...)
+		code, stderr := runOnce(t, args...)
 		if code != 2 || !strings.Contains(stderr, "usage: fakeext") || strings.Contains(stderr, "panic") {
 			t.Errorf("host with no -- %q: exit %d, stderr %q", args, code, stderr)
 		}
@@ -358,7 +359,7 @@ func TestBadScriptExit2(t *testing.T) {
 
 // T-C5
 func TestMissingResultsExit2(t *testing.T) {
-	code, stderr := runOnce(t, build(t), "--results", filepath.Join(t.TempDir(), "absent"))
+	code, stderr := runOnce(t, "--results", filepath.Join(t.TempDir(), "absent"))
 	if code != 2 || !strings.Contains(stderr, "absent") {
 		t.Errorf("exit %d, stderr %q", code, stderr)
 	}
@@ -366,7 +367,7 @@ func TestMissingResultsExit2(t *testing.T) {
 
 // T-C6
 func TestStdinCloseExit0(t *testing.T) {
-	c := startChild(t, build(t))
+	c := startChild(t)
 	c.next()
 	c.in.Close()
 	if code := exitCode(t, c.cmd); code != 0 {
@@ -375,7 +376,7 @@ func TestStdinCloseExit0(t *testing.T) {
 }
 
 func TestTruncatedFrameExit1(t *testing.T) {
-	c := startChild(t, build(t))
+	c := startChild(t)
 	c.next()
 	if _, err := c.in.Write(fmt.Appendf(proto.AppendNative(nil, []byte("{}"))[:4], "x")); err != nil {
 		t.Fatal(err)
