@@ -1,6 +1,8 @@
 // Package paths names every file and folder that LBA uses, and the mode of the
-// folders it owns. The functions in this file do no filesystem work. EnsureDir
-// makes and checks a folder.
+// folders it owns. The one exception is the registration file: this package names
+// its folder, and internal/install names the file, because Chrome ties that file
+// name to the host name. The functions in this file do no filesystem work.
+// EnsureDir makes and checks a folder.
 //
 // The home folder comes from user.Current, never from $HOME, because an MCP
 // client can pass a fake HOME. Do not build with the tag osusergo: with that tag,
@@ -96,8 +98,8 @@ func PairingLockPath() (string, error) { return child(StateDir, "pairing.lock") 
 func LocalStatePath() (string, error) { return child(chromeDataDir, "Local State") }
 
 // RegistrationDir returns the folder of the native messaging registration file.
-// It returns the error of Home. Do not call EnsureDir on it: Chrome's real folder
-// is not 0700.
+// It returns the error of Home. Do not call EnsureDir on it: Chrome owns this
+// folder, not LBA.
 func RegistrationDir() (string, error) { return child(chromeDataDir, "NativeMessagingHosts") }
 
 // SocketPath returns the socket of the daemon with this pid. One pid always gives
