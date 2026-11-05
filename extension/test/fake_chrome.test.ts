@@ -221,7 +221,7 @@ test("remove of an absent key fires nothing", async () => {
   assert.deepEqual(fired, []);
 });
 
-test("restart clears the four new listener lists", async (t) => {
+test("restart leaves only the new worker's listener on the four new lists", async (t) => {
   const env = await bootWorker(t);
   const { chrome } = env;
   const events = [
@@ -232,7 +232,7 @@ test("restart clears the four new listener lists", async (t) => {
   ];
   for (const event of events) event.addListener(() => {});
   await restart(env);
-  assert.deepEqual(events.map((event) => event.listeners.length), [0, 0, 0, 0]);
+  assert.deepEqual(events.map((event) => event.listeners.length), [1, 1, 1, 1]);
 });
 
 test("groupedTabOpen gives the tab on true and unknown_tab on false", async (t) => {

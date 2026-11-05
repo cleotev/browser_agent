@@ -412,6 +412,7 @@ test("readBadgeInputs reads all four keys in one get", async (t) => {
   await store.addTab(CLIENT, 12);
   await store.markGone("777");
   await store.updateSession("prompts", () => ({ "a-browser": { id: "p" } }));
+  await flush(); // The badge reads after each of these writes.
   const reads = session.reads;
 
   const inputs = await store.readBadgeInputs();

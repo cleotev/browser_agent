@@ -581,7 +581,14 @@ export function fakeChrome(options: FakeChromeOptions = {}) {
   return chrome;
 }
 
-export type Modules = { cdp: any; dispatch: any; native: any; store: any };
+export type Modules = {
+  badge: any;
+  cdp: any;
+  dispatch: any;
+  group: any;
+  native: any;
+  store: any;
+};
 
 export type Env = {
   t: TestContext;
@@ -607,9 +614,9 @@ let generation = 0;
 async function startGeneration(env: Env, { before, settle = true }: BootOptions = {}) {
   const gen = ++generation;
   const load = (name: string) => import(`${DIST_URL}${name}.js?gen=${gen}`);
-  const names = ["cdp", "dispatch", "native", "store"];
-  const [cdp, dispatch, native, store] = await Promise.all(names.map(load));
-  env.mods = { cdp, dispatch, native, store };
+  const names = ["badge", "cdp", "dispatch", "group", "native", "store"];
+  const [badge, cdp, dispatch, group, native, store] = await Promise.all(names.map(load));
+  env.mods = { badge, cdp, dispatch, group, native, store };
   await before?.(env.mods);
   await load("worker");
   if (settle) await flush();

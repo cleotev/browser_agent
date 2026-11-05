@@ -798,7 +798,8 @@ for (const fires of [false, true]) {
     await flush();
 
     assert.deepEqual(responseTo(env.port, "gone").error, unknownTab(TAB));
-    assert.deepEqual(loggedTabs(env, "detach"), [TAB]);
+    // dropClient's detach comes before the attach ends, so the second one ends the session.
+    assert.deepEqual(loggedTabs(env, "detach"), [TAB, TAB]);
     assert.equal(env.chrome.debugger.attached.has(TAB), false);
     assert.equal(logged(env, "sendCommand").length, 0);
     await tick(env, BATCH_MS);
@@ -814,6 +815,7 @@ test("a client back after hello attaches again", async (t) => {
 
   env.port.deliver(daemonHello());
   await flush();
+  await env.mods.store.addTab(CLIENT, TAB); // client_gone dropped the set.
   const response = await call(env, "back");
 
   assert.equal(response.ok, true);
