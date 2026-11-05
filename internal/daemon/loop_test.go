@@ -566,18 +566,25 @@ func TestObserveClientOnEveryRequest(t *testing.T) {
 	}
 }
 
-func TestInvokeBlockedTab(t *testing.T) {
-	d := bareDaemon(t, Config{})
+// connectedLink adds a link to d that pick chooses. It has no pending map, so a
+// round trip on it ends as closed.
+func connectedLink(d *Daemon) *link {
 	l := &link{browserID: "b1", statusDone: true}
 	d.links = []*link{l}
+	return l
+}
+
+func TestInvokeBlockedTab(t *testing.T) {
+	d := bareDaemon(t, Config{})
+	l := connectedLink(d)
 	h := fullChain(d)
 	d.events.push(l, detachEvent(12))
 	block := callTool(t, h, t.Context(), "tab_close", `{"tab_id":12}`)
 	if block["code"] != "debugger_detached" || len(block["events"].([]any)) != 1 {
 		t.Errorf("first call: %v", block)
 	}
-	// l has no pending map, so the round trip ends as closed. That shows the call
-	// passed the block. TestMCPBlockedTab shows that no envelope leaves.
+	// The round trip ends as closed. That shows the call passed the block.
+	// TestMCPBlockedTab shows that no envelope leaves.
 	block = callTool(t, h, t.Context(), "tab_close", `{"tab_id":12}`)
 	if block["code"] != "no_browser" || len(block["events"].([]any)) != 0 {
 		t.Errorf("second call: %v", block)
@@ -587,7 +594,7 @@ func TestInvokeBlockedTab(t *testing.T) {
 func TestInvokeBadCallKeepsBlock(t *testing.T) {
 	d := bareDaemon(t, Config{})
 	h := fullChain(d)
-	l := &link{}
+	l := connectedLink(d)
 	d.events.push(l, detachEvent(12))
 	if block := callTool(t, h, t.Context(), "navigate", `{"tab_id":12,"url":"chrome://x"}`); block["code"] != "not_attachable" {
 		t.Errorf("block = %v", block)
@@ -599,7 +606,7 @@ func TestInvokeBadCallKeepsBlock(t *testing.T) {
 
 func TestInvokeCancelledKeepsBlock(t *testing.T) {
 	d := bareDaemon(t, Config{})
-	l := &link{}
+	l := connectedLink(d)
 	d.events.push(l, detachEvent(12))
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
@@ -609,6 +616,35 @@ func TestInvokeCancelledKeepsBlock(t *testing.T) {
 	}
 	if block := blockOf(t, res); block["message"] != "the call was cancelled" {
 		t.Errorf("block = %v", block)
+	}
+	if !d.events.takeBlocked(l, 12) {
+		t.Error("a cancelled call used up the block")
+	}
+}
+
+// cancelledAfter is a ctx that ends after n calls of Err.
+type cancelledAfter struct {
+	context.Context
+	n atomic.Int32
+}
+
+func (c *cancelledAfter) Err() error {
+	if c.n.Add(-1) < 0 {
+		return context.Canceled
+	}
+	return nil
+}
+
+// TestPickTabCancelledAfterPick ends the call after the last ctx check of pick. Its
+// result never reaches the client, so it must not use up the block.
+func TestPickTabCancelledAfterPick(t *testing.T) {
+	d := bareDaemon(t, Config{})
+	l := connectedLink(d)
+	d.events.push(l, detachEvent(12))
+	ctx := &cancelledAfter{Context: t.Context()}
+	ctx.n.Store(1)
+	if _, refusal := d.pickTab(12)(ctx); refusal == nil || refusal.Message != "the call was cancelled" {
+		t.Errorf("refusal = %+v", refusal)
 	}
 	if !d.events.takeBlocked(l, 12) {
 		t.Error("a cancelled call used up the block")

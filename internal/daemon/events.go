@@ -51,6 +51,14 @@ func (q *eventQueue) takeBlocked(l *link, tab int) bool {
 	return ok
 }
 
+// dropBlocked ends the blocked set of l, for a link that closes. A read goroutine
+// that has ended pushes nothing more, so the set stays empty.
+func (q *eventQueue) dropBlocked(l *link) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	l.blocked = nil
+}
+
 // detached returns the refusal of a call on a tab in the blocked set.
 func detached() proto.Error {
 	return proto.MustError(proto.CodeDebuggerDetached, "the debugger left this tab",

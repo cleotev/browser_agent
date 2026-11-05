@@ -101,6 +101,7 @@ func (d *Daemon) closeLink(l *link) {
 	}
 	waiting := l.pending
 	l.pending = nil
+	d.events.dropBlocked(l) // A call that chose l before this gets no_browser.
 	var bind *BindWait
 	if !d.idOpenLocked(l.browserID) { // Else another link can still answer.
 		bind = d.binds[l.browserID]

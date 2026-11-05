@@ -444,6 +444,9 @@ func TestUC13BlockedTabLinkLoss(t *testing.T) {
 	t.Run("no browser in the gap", func(t *testing.T) {
 		h, cs, f := cancelled(t)
 		h.lose(t, f)
+		if h.events.blockedNow(f.l, 12) {
+			t.Error("the blocked set outlived its link")
+		}
 		block := mcpCall(t, cs, "navigate", goodNavigate)
 		wantRefusal(t, block, proto.CodeNoBrowser, proto.SourceBuiltin)
 		if got := eventsOf(block); len(got) != 1 {
