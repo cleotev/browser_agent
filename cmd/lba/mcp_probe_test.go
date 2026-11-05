@@ -106,7 +106,14 @@ type probeRun struct {
 // flags go to the probe, and the child inherits its paths from root.
 func startProbe(t *testing.T, root, list string, flags ...string) *probeRun {
 	t.Helper()
-	lba := lbaBin(t)
+	return startProbeCmd(t, root, list, nil, flags, lbaBin(t), "mcp")
+}
+
+// startProbeCmd is startProbe with the child command of the caller, which must run
+// the lbatest binary. env adds to the environment of the probe and the child, and a
+// value in env wins.
+func startProbeCmd(t *testing.T, root, list string, env, flags []string, command ...string) *probeRun {
+	t.Helper()
 	bin, err := probeBin()
 	if err != nil {
 		t.Fatal(err)
@@ -114,8 +121,8 @@ func startProbe(t *testing.T, root, list string, flags ...string) *probeRun {
 	ctx, cancel := context.WithTimeout(context.Background(), probeWait)
 	t.Cleanup(cancel)
 	args := append([]string{"--call-timeout", "15s"}, flags...)
-	cmd := exec.CommandContext(ctx, bin, append(args, "--", lba, "mcp")...)
-	cmd.Env = append(os.Environ(), "LBA_TEST_ROOT="+root, "LBA_TEST_CHROME_HOME=")
+	cmd := exec.CommandContext(ctx, bin, slices.Concat(args, []string{"--"}, command)...)
+	cmd.Env = slices.Concat(os.Environ(), []string{"LBA_TEST_ROOT=" + root, "LBA_TEST_CHROME_HOME="}, env)
 	cmd.Stdin = strings.NewReader(list)
 	p := &probeRun{t: t, done: make(chan struct{}), changed: make(chan struct{})}
 	cmd.Stderr = &p.stderr
