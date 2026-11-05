@@ -1,0 +1,407 @@
+//go:build darwin && lbatest
+
+package daemon
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"math/rand/v2"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/cleotev/browser_agent/internal/proto"
+)
+
+// callAsync runs Call on a goroutine.
+func callAsync(ctx context.Context, d *Daemon, tool string, args any) <-chan Reply {
+	ch := make(chan Reply, 1)
+	go func() { ch <- d.Call(ctx, tool, args) }()
+	return ch
+}
+
+// reply returns the end of a call, or fails at the deadline.
+func reply(t *testing.T, ch <-chan Reply) Reply {
+	t.Helper()
+	select {
+	case r := <-ch:
+		return r
+	case <-time.After(deadline):
+		t.Fatalf("the call did not end within %v", deadline)
+		return Reply{}
+	}
+}
+
+// wantCode fails unless r is a refusal with this code, source builtin, and a fix.
+func wantCode(t *testing.T, r Reply, code proto.ErrorCode) {
+	t.Helper()
+	e := r.Envelope.Error
+	if e == nil {
+		t.Fatalf("want %s, got %+v", code, r.Envelope)
+	}
+	if e.Code != code {
+		t.Fatalf("code %s, want %s (%s)", e.Code, code, e.Message)
+	}
+	if e.Source != proto.SourceBuiltin {
+		t.Errorf("source %s, want builtin", e.Source)
+	}
+	if e.Fix == "" {
+		t.Error("empty fix")
+	}
+}
+
+// wantOK fails unless r is the successful answer to the request.
+func wantOK(t *testing.T, r Reply) {
+	t.Helper()
+	if r.Envelope.OK == nil || !*r.Envelope.OK {
+		t.Fatalf("want ok, got %+v", r.Envelope)
+	}
+}
+
+// answer reads one request and sends a good response.
+func answer(t *testing.T, f *fakeHost) proto.Envelope {
+	t.Helper()
+	req := f.next(t, "a request")
+	e, err := proto.NewResponseOK(req.ID, nil)
+	if err != nil {
+		t.Fatalf("response: %v", err)
+	}
+	f.send(t, e)
+	return req
+}
+
+// wantNoPending fails unless no call waits on l.
+func (h *testDaemon) wantNoPending(t *testing.T, l *link) {
+	t.Helper()
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if n := len(l.pending); n != 0 {
+		t.Errorf("%d pending entries, want 0", n)
+	}
+}
+
+// padArgs returns args of one text field with n bytes.
+func padArgs(n int) map[string]string { return map[string]string{"text": strings.Repeat("x", n)} }
+
+// sizeOf returns the size of a request with a pad of n and a real id length. With
+// client, the size is what the host sees.
+func sizeOf(t *testing.T, d *Daemon, n int, client bool) int {
+	t.Helper()
+	e, err := proto.NewRequest(newID(), "navigate", padArgs(n))
+	if err != nil {
+		t.Fatalf("request: %v", err)
+	}
+	if client {
+		e.Client = d.client
+	}
+	raw, err := proto.Encode(e)
+	if err != nil {
+		t.Fatalf("encode: %v", err)
+	}
+	return len(raw)
+}
+
+func TestDefaultTimings(t *testing.T) {
+	got := defaultTimings()
+	want := timings{
+		startWait:   2 * time.Second,
+		pendingWait: 2 * time.Second,
+		ping:        20 * time.Second,
+		request:     35 * time.Second,
+		serveWait:   500 * time.Millisecond,
+	}
+	if got != want {
+		t.Errorf("timings %+v, want %+v", got, want)
+	}
+}
+
+func TestRequestCarriesClient(t *testing.T) {
+	h := startDaemon(t, daemonOpts{})
+	f := h.connect(t, "b1")
+	ch := callAsync(t.Context(), h.Daemon, "navigate", map[string]string{"url": "https://example.com/"})
+	req := answer(t, f)
+	wantOK(t, reply(t, ch))
+	if req.Tool != "navigate" || req.Client != h.client {
+		t.Errorf("request has tool %q client %q, want navigate and %s", req.Tool, req.Client, h.client)
+	}
+	if got := string(req.Args); got != `{"url":"https://example.com/"}` {
+		t.Errorf("args %s", got)
+	}
+}
+
+func TestControlKeepsArgsAbsent(t *testing.T) {
+	h := startDaemon(t, daemonOpts{})
+	f := h.connect(t, "b1")
+	ch := make(chan Reply, 1)
+	go func() { ch <- h.Control(t.Context(), proto.ControlPing, nil) }()
+	req := answer(t, f)
+	wantOK(t, reply(t, ch))
+	if req.Type != proto.TypeControl || req.Client != h.client || req.Args != nil {
+		t.Errorf("control %+v", req)
+	}
+}
+
+// TestOversizeRequestRefusedBeforeWrite is AC 9.
+func TestOversizeRequestRefusedBeforeWrite(t *testing.T) {
+	h := startDaemon(t, daemonOpts{})
+	f := h.connect(t, "b1")
+	r := h.Call(t.Context(), "navigate", padArgs(proto.MaxRequest))
+	wantCode(t, r, proto.CodeBadArgs)
+	if r.Browser != nil {
+		t.Errorf("refusal has a browser: %+v", r.Browser)
+	}
+	if got := h.flush(t, f); len(got) != 0 {
+		t.Errorf("%d lines left the daemon: %+v", len(got), got)
+	}
+}
+
+func TestRequestFitsOnlyWithoutClient(t *testing.T) {
+	h := startDaemon(t, daemonOpts{})
+	f := h.connect(t, "b1")
+	pad := proto.MaxRequest - sizeOf(t, h.Daemon, 0, false)
+	if got := sizeOf(t, h.Daemon, pad, false); got != proto.MaxRequest {
+		t.Fatalf("size without client is %d, want %d", got, proto.MaxRequest)
+	}
+	if got := sizeOf(t, h.Daemon, pad, true); got <= proto.MaxRequest {
+		t.Fatalf("size with client is %d, want over %d", got, proto.MaxRequest)
+	}
+	wantCode(t, h.Call(t.Context(), "navigate", padArgs(pad)), proto.CodeBadArgs)
+	if got := h.flush(t, f); len(got) != 0 {
+		t.Errorf("%d lines left the daemon", len(got))
+	}
+}
+
+func TestRequestExactLimitPasses(t *testing.T) {
+	h := startDaemon(t, daemonOpts{})
+	f := h.connect(t, "b1")
+	pad := proto.MaxRequest - sizeOf(t, h.Daemon, 0, true)
+	ch := callAsync(t.Context(), h.Daemon, "navigate", padArgs(pad))
+	raw := f.lines.next(t, "the request")
+	if len(raw) != proto.MaxRequest {
+		t.Errorf("request is %d bytes, want %d", len(raw), proto.MaxRequest)
+	}
+	req, err := proto.Decode(raw)
+	if err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	e, err := proto.NewResponseOK(req.ID, nil)
+	if err != nil {
+		t.Fatalf("response: %v", err)
+	}
+	f.send(t, e)
+	wantOK(t, reply(t, ch))
+}
+
+func TestArgsNotObjectBadArgs(t *testing.T) {
+	h := startDaemon(t, daemonOpts{})
+	f := h.connect(t, "b1")
+	wantCode(t, h.Call(t.Context(), "navigate", []int{1}), proto.CodeBadArgs)
+	wantCode(t, h.Control(t.Context(), proto.ControlSetTabMode, "text"), proto.CodeBadArgs)
+	if got := h.flush(t, f); len(got) != 0 {
+		t.Errorf("%d lines left the daemon", len(got))
+	}
+}
+
+func TestTimeoutIsBuiltin(t *testing.T) {
+	h := startDaemon(t, daemonOpts{tune: func(tm *timings) { tm.request = 30 * time.Millisecond }})
+	f := h.connect(t, "b1")
+	r := reply(t, callAsync(t.Context(), h.Daemon, "navigate", nil))
+	wantCode(t, r, proto.CodeTimeout)
+	if r.Browser == nil || r.Browser.ID != "b1" {
+		t.Errorf("browser %+v, want b1", r.Browser)
+	}
+	h.wantNoPending(t, f.l)
+}
+
+func TestCancelEndsWaitAtOnce(t *testing.T) {
+	h := startDaemon(t, daemonOpts{tune: func(tm *timings) { tm.request = time.Hour }})
+	f := h.connect(t, "b1")
+	ctx, cancel := context.WithCancel(t.Context())
+	ch := callAsync(ctx, h.Daemon, "navigate", nil)
+	f.next(t, "the request")
+	cancel()
+	r := reply(t, ch)
+	wantCode(t, r, proto.CodeTimeout)
+	if !strings.Contains(r.Envelope.Error.Message, "cancelled") {
+		t.Errorf("message %q", r.Envelope.Error.Message)
+	}
+	h.wantNoPending(t, f.l)
+}
+
+func TestExitEndsOpenCall(t *testing.T) {
+	h := startDaemon(t, daemonOpts{tune: func(tm *timings) { tm.request = time.Hour }})
+	f := h.connect(t, "b1")
+	ch := callAsync(context.Background(), h.Daemon, "navigate", nil)
+	f.next(t, "the request")
+	h.cancel()
+	if e := reply(t, ch).Envelope.Error; e == nil {
+		t.Error("the call has no error")
+	}
+}
+
+// TestLateResponseDropped is AC 18: an answer after the wait ends does not panic,
+// and the link still works.
+func TestLateResponseDropped(t *testing.T) {
+	check := func(t *testing.T, ctx context.Context, h *testDaemon, f *fakeHost, end func()) {
+		ch := callAsync(ctx, h.Daemon, "navigate", nil)
+		req := f.next(t, "the request")
+		end()
+		wantCode(t, reply(t, ch), proto.CodeTimeout)
+		e, err := proto.NewResponseOK(req.ID, nil)
+		if err != nil {
+			t.Fatalf("response: %v", err)
+		}
+		f.send(t, e)
+		// The line of the next call comes after the late answer on the socket.
+		ch = callAsync(t.Context(), h.Daemon, "navigate", nil)
+		answer(t, f)
+		wantOK(t, reply(t, ch))
+	}
+	t.Run("after timeout", func(t *testing.T) {
+		h := startDaemon(t, daemonOpts{tune: func(tm *timings) { tm.request = 200 * time.Millisecond }})
+		f := h.connect(t, "b1")
+		check(t, t.Context(), h, f, func() {})
+	})
+	t.Run("after cancel", func(t *testing.T) {
+		h := startDaemon(t, daemonOpts{})
+		f := h.connect(t, "b1")
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		check(t, ctx, h, f, cancel)
+	})
+}
+
+// TestExtensionErrorKeepsFixAndCDP is AC 19. The times keep the ratio of spec
+// 17.1: the extension gives up at 30 s, and the daemon at 35 s.
+func TestExtensionErrorKeepsFixAndCDP(t *testing.T) {
+	const extensionLimit = 3 * time.Second
+	h := startDaemon(t, daemonOpts{tune: func(tm *timings) { tm.request = 3500 * time.Millisecond }})
+	f := h.connect(t, "b1")
+	ch := callAsync(t.Context(), h.Daemon, "navigate", nil)
+	req := f.next(t, "the request")
+	time.Sleep(extensionLimit)
+	want := proto.MustError(proto.CodeNavigateFailed, "net::ERR_TIMED_OUT", "Check the address.", proto.SourceBuiltin)
+	e := proto.NewResponseError(req.ID, want)
+	e.CDP = []string{"Page.navigate"}
+	f.send(t, e)
+	r := reply(t, ch)
+	if r.Envelope.Error == nil || *r.Envelope.Error != want {
+		t.Fatalf("error %+v, want %+v", r.Envelope.Error, want)
+	}
+	if len(r.Envelope.CDP) != 1 || r.Envelope.CDP[0] != "Page.navigate" {
+		t.Errorf("cdp %v", r.Envelope.CDP)
+	}
+	if r.Browser == nil || r.Browser.ID != "b1" {
+		t.Errorf("browser %+v, want b1", r.Browser)
+	}
+}
+
+// TestStoppedHostCannotHangCall stops the host with a request too big for the
+// socket buffer, so the writer is stuck in Write. Then it fills the queue, so a
+// call is stuck at the queue. ctx ends both calls, and a close ends the Write.
+func TestStoppedHostCannotHangCall(t *testing.T) {
+	h := startDaemon(t, daemonOpts{tune: func(tm *timings) { tm.request = time.Hour }})
+	f := h.dialStopped(t)
+	f.hello(t, proto.ProtocolVersion)
+	f.extHello(t, "b1", proto.ProtocolVersion)
+	h.waitBrowser(t, f)
+	big := padArgs(proto.MaxRequest - 1024)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	wantCode(t, reply(t, callAsync(ctx, h.Daemon, "navigate", big)), proto.CodeTimeout)
+
+	m, err := h.seal(mustRequest(t, "navigate"))
+	if err != nil {
+		t.Fatalf("seal: %v", err)
+	}
+	waitUntil(t, "a full queue", func() bool { return !f.l.tryEnqueue(m) })
+	ctx, cancel = context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	wantCode(t, reply(t, callAsync(ctx, h.Daemon, "navigate", nil)), proto.CodeTimeout)
+	h.wantNoPending(t, f.l)
+
+	f.l.conn.Close()
+	waitUntil(t, "no link", func() bool { return len(h.openLinks()) == 0 })
+	h.stop()
+	if s := h.stderr.String(); strings.Contains(s, "still running") {
+		t.Errorf("a goroutine stayed: %s", s)
+	}
+}
+
+// mustRequest returns a request with a new id.
+func mustRequest(t *testing.T, tool string) proto.Envelope {
+	t.Helper()
+	e, err := proto.NewRequest(newID(), tool, nil)
+	if err != nil {
+		t.Fatalf("request: %v", err)
+	}
+	return e
+}
+
+func TestManyCallsOneLink(t *testing.T) {
+	const calls = 50
+	h := startDaemon(t, daemonOpts{})
+	f := h.connect(t, "b1")
+
+	replies := make([]<-chan Reply, calls)
+	for i := range calls {
+		replies[i] = callAsync(t.Context(), h.Daemon, "navigate", map[string]int{"n": i})
+	}
+	reqs := make([]proto.Envelope, calls)
+	for i := range calls {
+		reqs[i] = f.next(t, "a request")
+	}
+	rand.Shuffle(calls, func(i, j int) { reqs[i], reqs[j] = reqs[j], reqs[i] })
+	for _, req := range reqs {
+		var args struct {
+			N int `json:"n"`
+		}
+		if err := json.Unmarshal(req.Args, &args); err != nil {
+			t.Fatalf("args: %v", err)
+		}
+		e, err := proto.NewResponseOK(req.ID, args)
+		if err != nil {
+			t.Fatalf("response: %v", err)
+		}
+		f.send(t, e)
+	}
+	for i, ch := range replies {
+		r := reply(t, ch)
+		wantOK(t, r)
+		if got, want := string(r.Envelope.Result), fmt.Sprintf(`{"n":%d}`, i); got != want {
+			t.Errorf("call %d got %s", i, got)
+		}
+	}
+	h.wantNoPending(t, f.l)
+}
+
+func TestReadLoopNotHeldByCall(t *testing.T) {
+	h := startDaemon(t, daemonOpts{})
+	f := h.connect(t, "b1")
+	ch := callAsync(t.Context(), h.Daemon, "navigate", nil)
+	req := f.next(t, "the request")
+
+	f.send(t, proto.Envelope{V: proto.ProtocolVersion, Type: proto.TypeEvent, Name: proto.EventDebuggerDetached,
+		Client: h.client, TabIDs: []int{12}, Reason: proto.ReasonCanceledByUser})
+	var got []proto.Envelope
+	waitUntil(t, "the event in the queue", func() bool {
+		got = h.events.Drain()
+		return len(got) > 0
+	})
+	if len(got) != 1 || got[0].Reason != proto.ReasonCanceledByUser || len(got[0].TabIDs) != 1 {
+		t.Errorf("events %+v", got)
+	}
+	select {
+	case r := <-ch:
+		t.Fatalf("the call ended early: %+v", r)
+	default:
+	}
+	e, err := proto.NewResponseOK(req.ID, nil)
+	if err != nil {
+		t.Fatalf("response: %v", err)
+	}
+	f.send(t, e)
+	wantOK(t, reply(t, ch))
+}

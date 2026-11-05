@@ -1,0 +1,155 @@
+package daemon
+
+import (
+	"context"
+	"crypto/rand"
+	"errors"
+
+	"github.com/cleotev/browser_agent/internal/proto"
+)
+
+// errWait is the cause of a call context that ran out of d.t.request.
+var errWait = errors.New("daemon: request wait ended")
+
+// sealed is a message that passed seal. A link queue takes nothing else, so no
+// message can skip the client tag or the size check.
+type sealed struct{ raw []byte }
+
+// ending says how a round trip ended.
+type ending int
+
+const (
+	answered ending = iota
+	closed
+	timedOut
+	cancelled
+)
+
+// outcome goes to the channel of a pending request. Each channel gets at most one,
+// from the side that took its entry out of link.pending, and has capacity 1, so
+// the send never blocks. It is never closed, so a late response cannot panic.
+type outcome struct {
+	env proto.Envelope
+	end ending
+}
+
+// Reply is the end of a call. Envelope is a response: the one from the extension,
+// unchanged, or a refusal from the daemon. Browser is the browser that the call
+// went to. It is nil if the call was refused before a browser was chosen or the
+// link closed. Its Name and ChromeVersion can be "".
+type Reply struct {
+	Envelope proto.Envelope
+	Browser  *Browser
+}
+
+// seal makes m from e, with client set first because the host checks the size
+// after it adds client. It returns the errors of proto.Encode and
+// proto.CheckWriteSize.
+func (d *Daemon) seal(e proto.Envelope) (sealed, error) {
+	e.Client = d.client
+	raw, err := proto.Encode(e)
+	if err != nil {
+		return sealed{}, err
+	}
+	if err := proto.CheckWriteSize(raw); err != nil {
+		return sealed{}, err
+	}
+	return sealed{raw: raw}, nil
+}
+
+// Call sends a tool request to the chosen browser and waits for the response. It
+// always returns a Reply, and a failure is a response with an error. It returns
+// when ctx ends, d ends, or the link closes, and after d.t.request at most, once
+// a browser is chosen.
+func (d *Daemon) Call(ctx context.Context, tool string, args any) Reply {
+	id := newID()
+	e, err := proto.NewRequest(id, tool, args)
+	if err != nil {
+		return refused(id, badArgs(err))
+	}
+	return d.route(ctx, e)
+}
+
+// Control is Call for a control message. Nil args stays absent, as the schema
+// needs for ping.
+func (d *Daemon) Control(ctx context.Context, name string, args any) Reply {
+	id := newID()
+	e, err := proto.NewControl(id, name, args)
+	if err != nil {
+		return refused(id, badArgs(err))
+	}
+	return d.route(ctx, e)
+}
+
+// route checks e, picks a browser, and sends e. A message that fails the checks
+// costs no wait.
+func (d *Daemon) route(ctx context.Context, e proto.Envelope) Reply {
+	m, err := d.seal(e)
+	if errors.Is(err, proto.ErrRequestTooLarge) || errors.Is(err, proto.ErrWriteTooLarge) {
+		return refused(e.ID, tooLarge())
+	}
+	if err != nil {
+		return refused(e.ID, badArgs(err))
+	}
+	l, refusal := d.pick(ctx)
+	if refusal != nil {
+		return refused(e.ID, *refusal)
+	}
+	env, end := d.roundTrip(ctx, l, e.ID, m)
+	switch end {
+	case answered:
+		return Reply{Envelope: env, Browser: d.browserOf(l)}
+	case closed:
+		d.mu.Lock()
+		gone := d.noBrowserLocked()
+		d.mu.Unlock()
+		return refused(e.ID, gone)
+	case timedOut:
+		return Reply{Envelope: proto.NewResponseError(e.ID, waitEnded()), Browser: d.browserOf(l)}
+	default:
+		return Reply{Envelope: proto.NewResponseError(e.ID, callCancelled()), Browser: d.browserOf(l)}
+	}
+}
+
+// refused returns the Reply of a call that reached no browser.
+func refused(id string, e proto.Error) Reply {
+	return Reply{Envelope: proto.NewResponseError(id, e)}
+}
+
+// roundTrip sends m and waits for the response to id. The entry goes in before the
+// send, so an answer cannot beat it. The wait ends at d.t.request, ctx, d.ctx, or
+// the end of the link. The ctx of the call and d.ctx both matter: the SDK cancels
+// the first, and exit cancels the second. A response after the end is dropped.
+func (d *Daemon) roundTrip(ctx context.Context, l *link, id string, m sealed) (proto.Envelope, ending) {
+	ctx, cancel := context.WithTimeoutCause(ctx, d.t.request, errWait)
+	defer cancel()
+	defer context.AfterFunc(d.ctx, cancel)()
+
+	ch := make(chan outcome, 1)
+	d.mu.Lock()
+	if l.pending == nil {
+		d.mu.Unlock()
+		return proto.Envelope{}, closed
+	}
+	l.pending[id] = ch
+	d.mu.Unlock()
+
+	if err := l.enqueue(ctx, m); errors.Is(err, errLinkClosed) {
+		return proto.Envelope{}, closed
+	}
+	select {
+	case o := <-ch:
+		return o.env, o.end
+	case <-ctx.Done():
+		d.mu.Lock()
+		delete(l.pending, id)
+		d.mu.Unlock()
+		if errors.Is(context.Cause(ctx), errWait) {
+			return proto.Envelope{}, timedOut
+		}
+		return proto.Envelope{}, cancelled
+	}
+}
+
+// newID returns a request id.
+func newID() string { return rand.Text() }

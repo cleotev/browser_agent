@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"slices"
 	"strconv"
 	"sync"
 	"syscall"
@@ -72,10 +73,15 @@ type Daemon struct {
 	logs     chan string
 	logsDone chan struct{}
 
+	pairingWarn sync.Once // One warning for each run, for a pairing file that fails.
+
 	mu      sync.Mutex
-	links   []*link // Open links, oldest first.
-	seq     uint64  // The seq of the newest link.
-	closing bool    // No new link or goroutine after this is set.
+	links   []*link              // Open links, oldest first.
+	seq     uint64               // The seq of the newest link.
+	binds   map[string]*BindWait // By browser_id.
+	choice  string               // A profile directory. "" means no choice.
+	changed chan struct{}        // Closed and replaced at each table change.
+	closing bool                 // No new link or goroutine after this is set.
 }
 
 // Run starts the daemon, calls serve, and returns when serve returns or a signal
@@ -146,6 +152,9 @@ func newDaemon(ctx context.Context, cfg Config, t timings) *Daemon {
 		cancel:   cancel,
 		logs:     make(chan string, logBacklog),
 		logsDone: make(chan struct{}),
+		binds:    make(map[string]*BindWait),
+		choice:   cfg.Settings.Profile,
+		changed:  make(chan struct{}),
 	}
 }
 
@@ -181,12 +190,18 @@ func (d *Daemon) acceptLoop() {
 	}
 }
 
-// cleanup ends everything in order: no new work, the open calls, the socket file,
-// then the links, which ends each read loop. It does not wait for those loops.
+// cleanup ends everything in order: no new work, the bind waiters, the open calls,
+// the socket file, then the links, which ends each read loop. It does not wait for
+// those loops.
 func (d *Daemon) cleanup() {
 	d.mu.Lock()
 	d.closing = true
-	links := append([]*link(nil), d.links...)
+	gone := d.noBrowserLocked()
+	for id, w := range d.binds {
+		w.finish(BindResult{Err: &gone})
+		delete(d.binds, id)
+	}
+	links := slices.Clone(d.links)
 	d.mu.Unlock()
 	d.cancel()
 	if err := d.lis.Close(); err != nil {

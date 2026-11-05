@@ -246,11 +246,22 @@ type fakeHost struct {
 	c     net.Conn
 	l     *link // The daemon side.
 	lines *inbox
+
+	mu   sync.Mutex // Guards ping.
+	ping func(proto.Envelope)
 }
 
-// dial connects a fake host and waits until the daemon has its link. A test dials
-// one host at a time, so the newest link is this host.
+// dial connects a fake host that reads its socket.
 func (h *testDaemon) dial(t *testing.T) *fakeHost {
+	t.Helper()
+	f := h.dialStopped(t)
+	go f.read()
+	return f
+}
+
+// dialStopped connects a fake host that never reads, so its socket fills. A test
+// dials one host at a time, so the newest link is this host.
+func (h *testDaemon) dialStopped(t *testing.T) *fakeHost {
 	t.Helper()
 	before := h.seen()
 	c, err := net.Dial("unix", socketPath(t))
@@ -259,9 +270,33 @@ func (h *testDaemon) dial(t *testing.T) *fakeHost {
 	}
 	t.Cleanup(func() { c.Close() })
 	waitUntil(t, "a new link", func() bool { return h.seen() > before })
-	f := &fakeHost{c: c, l: h.openLinks()[len(h.openLinks())-1], lines: newInbox()}
-	go f.read()
+	links := h.openLinks()
+	return &fakeHost{c: c, l: links[len(links)-1], lines: newInbox()}
+}
+
+// connect dials a host for browser id and waits until the table shows it. It sets
+// statusDone by hand, because nothing asks for the status yet. Remove that line
+// when the daemon sends browser_status: the test then calls answerStatus.
+func (h *testDaemon) connect(t *testing.T, id string) *fakeHost {
+	t.Helper()
+	f := h.dial(t)
+	f.hello(t, proto.ProtocolVersion)
+	f.extHello(t, id, proto.ProtocolVersion)
+	h.waitBrowser(t, f)
+	h.mu.Lock()
+	f.l.statusDone = true
+	h.mu.Unlock()
 	return f
+}
+
+// waitBrowser waits until the link of f has a browser_id.
+func (h *testDaemon) waitBrowser(t *testing.T, f *fakeHost) {
+	t.Helper()
+	waitUntil(t, "a known browser", func() bool {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		return f.l.browserID != ""
+	})
 }
 
 // seen returns the seq of the newest link.
@@ -283,8 +318,37 @@ func (f *fakeHost) read() {
 			f.lines.shut(err)
 			return
 		}
+		if f.handlePing(line) {
+			continue
+		}
 		f.lines.put(line)
 	}
+}
+
+// handlePing gives a ping of the ping loop to the function from onPing. With no
+// function a ping goes to the inbox, as any line does.
+func (f *fakeHost) handlePing(line []byte) bool {
+	f.mu.Lock()
+	ping := f.ping
+	f.mu.Unlock()
+	if ping == nil {
+		return false
+	}
+	e, err := proto.Decode(line)
+	if err != nil || e.Name != proto.ControlPing || !strings.HasPrefix(e.ID, f.l.pingPrefix) {
+		return false
+	}
+	ping(e)
+	return true
+}
+
+// onPing makes the read goroutine call fn for each ping, so a ping cannot get in
+// the way of a test that reads other lines. fn must not call a method that ends
+// the test.
+func (f *fakeHost) onPing(fn func(proto.Envelope)) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.ping = fn
 }
 
 // send writes e to the daemon.
@@ -322,6 +386,27 @@ func (f *fakeHost) respond(t *testing.T, id string, e proto.Envelope) {
 	f.send(t, e)
 }
 
+// answerStatus reads the inner browser_status request and answers for browser id.
+func (f *fakeHost) answerStatus(t *testing.T, id string) {
+	t.Helper()
+	req := f.next(t, "the inner browser_status")
+	if req.Tool != "browser_status" || req.Inner == nil || !*req.Inner {
+		t.Fatalf("want the inner browser_status, got %+v", req)
+	}
+	e, err := proto.NewResponseOK(req.ID, map[string]any{
+		"browser_id":        id,
+		"name":              "Google Chrome",
+		"os":                "macOS",
+		"chrome_version":    "156.0.8078.80",
+		"extension_version": "0.1.0",
+		"group":             []any{},
+	})
+	if err != nil {
+		t.Fatalf("response: %v", err)
+	}
+	f.send(t, e)
+}
+
 // next returns the next line from the daemon, checked against the schema.
 func (f *fakeHost) next(t *testing.T, want string) proto.Envelope {
 	t.Helper()
@@ -336,6 +421,36 @@ func (f *fakeHost) next(t *testing.T, want string) proto.Envelope {
 
 // close ends the socket from the host side.
 func (f *fakeHost) close() { f.c.Close() }
+
+// flush returns the lines that the daemon wrote to f so far. It puts a sentinel in
+// the link queue and reads up to it. The queue is first in, first out, so any line
+// of an earlier call comes before the sentinel. This proves "no request left" with
+// no sleep.
+func (h *testDaemon) flush(t *testing.T, f *fakeHost) []proto.Envelope {
+	t.Helper()
+	id := "flush-" + newID()
+	e, err := proto.NewControl(id, proto.ControlPing, nil)
+	if err != nil {
+		t.Fatalf("control: %v", err)
+	}
+	m, err := h.seal(e)
+	if err != nil {
+		t.Fatalf("seal: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), deadline)
+	defer cancel()
+	if err := f.l.enqueue(ctx, m); err != nil {
+		t.Fatalf("enqueue: %v", err)
+	}
+	var got []proto.Envelope
+	for {
+		e := f.next(t, "the flush sentinel")
+		if e.ID == id {
+			return got
+		}
+		got = append(got, e)
+	}
+}
 
 // inbox is an unbounded queue from a reader goroutine to the test goroutine.
 type inbox struct {
@@ -399,28 +514,6 @@ func (b *inbox) next(t *testing.T, want string) []byte {
 		case <-b.wake:
 		case <-timer.C:
 			t.Fatalf("want %s: nothing within %v", want, deadline)
-		}
-	}
-}
-
-// waitEnd returns when the stream has ended with no more items, and fails if an
-// item comes first.
-func (b *inbox) waitEnd(t *testing.T) {
-	t.Helper()
-	timer := time.NewTimer(deadline)
-	defer timer.Stop()
-	for {
-		v, ok, ended := b.poll()
-		switch {
-		case ok:
-			t.Fatalf("want the end of the stream, got %q", v)
-		case ended:
-			return
-		}
-		select {
-		case <-b.wake:
-		case <-timer.C:
-			t.Fatalf("the stream did not end within %v", deadline)
 		}
 	}
 }
