@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-// DefaultDebugTimeout is the limit of one debug step.
+// DefaultDebugTimeout is the limit of the evaluate of one debug file.
 const DefaultDebugTimeout = 30 * time.Second
 
 // errSnippetThrew means at least one snippet threw. Its output line has the text.
@@ -22,7 +22,7 @@ type DebugOptions struct {
 	ExtID   string // Empty takes the ID from gate/ext.json.
 	Profile string
 	Owner   int
-	Timeout time.Duration
+	Timeout time.Duration // The evaluate of each file. The harness timing has the rest.
 	Files   []string
 }
 
@@ -74,11 +74,11 @@ func (h *Harness) Debug(o DebugOptions, out io.Writer) error {
 // runSnippets is the part of Debug with a Chrome running. It reports whether a
 // snippet threw.
 func (p *pipeRun) runSnippets(o DebugOptions, id string, sources []string, out io.Writer) (threw bool, err error) {
-	target, err := p.findWorker(o.Timeout, id)
+	target, err := p.findWorker(p.h.timing.Ready, id)
 	if err != nil {
 		return false, err
 	}
-	session, err := p.attach(o.Timeout, target)
+	session, err := p.attach(p.h.timing.Reply, target)
 	if err != nil {
 		return false, err
 	}

@@ -1,9 +1,12 @@
 #!/bin/bash
-# The one stub of the tests of m1_chrome.sh. The test copies it as scratch, uidrive,
-# lba, probe, server, and ps, and it picks its part by that name. Each call adds a
-# line to $M1STUB_DIR/log. $M1STUB_MODE selects one failure. Each pid is above the
-# highest pid of macOS, so no process has it. A stub sends no signal. The modes named
-# ui-* act on the presses of row UC8 only, so one row fails and row T1 stays good.
+# The one stub of the tests of m1_chrome.sh and test/investigate/run.sh. The test copies
+# it as scratch, uidrive, lba, probe, server, and ps, and for run.sh also as pgrep,
+# sqlite3, and investigate. It picks its part by that name. Each call adds a line to
+# $M1STUB_DIR/log. $M1STUB_MODE selects one failure. Each pid is above the highest pid
+# of macOS, so no process has it. A stub sends no signal. The modes named ui-* act on
+# the presses of row UC8 only, so one row fails and row T1 stays good. A file under
+# canned/ gives each answer of run.sh, and a request that a real Chrome sends becomes a
+# line of server.log when the call that causes it runs.
 set -eu
 
 dir=$M1STUB_DIR
@@ -18,11 +21,17 @@ next() {
   echo $((n + 1)) | tee "$dir/$1"
 }
 
+# request adds the canned lines of $1 to the log of the test server.
+request() {
+  [ ! -e "$dir/canned/$1" ] || cat "$dir/canned/$1" >> "$LBA_GATE_OUT/server.log"
+}
+
 case ${0##*/} in
   scratch)
     log "scratch $* @${LBA_TEST_CHROME_HOME:-}"
     case $1 in
       prepare)
+        [ "$mode" != prepare-fail ] || exit 1
         home=$dir/gate/home root=$dir/gate/root
         [ "$mode" != pin-outside ] || home=$dir/elsewhere/home
         [ "${2:-}" != --home ] || { home=$3; root=$5; }
@@ -32,6 +41,7 @@ case ${0##*/} in
           "$home" "$root" "$dir/gate/out"
         ;;
       setup)
+        [ "$mode" != setup-fail ] || exit 1
         if [ "$mode" = other-id ] && [ "${3##*/}" = ext-b ]; then echo bbbb; else echo aaaa; fi
         if [ "$mode" != no-prefs ]; then
           prefs="$LBA_TEST_CHROME_HOME/Library/Application Support/Google/Chrome/Default"
@@ -46,12 +56,53 @@ case ${0##*/} in
         log "printed $pid"
         echo "$pid"
         ;;
+      stop)
+        rm -f "$dir/second-ran"
+        ;;
+      debug) # debug --timeout <t> --profile <p> <prelude> <snippet>
+        name=${7##*/}
+        name=${name%.js}
+        [ "$mode" != "debug-silent-$name" ] || { echo 'no target' >&2; exit 1; }
+        printf '{"file":"%s","value":true,"exception":null}\n' "$6"
+        case $mode in
+          "debug-throw-$name")
+            printf '{"file":"%s","value":null,"exception":"Error: boom"}\n' "$7"
+            exit 1
+            ;;
+          "debug-false-$name")
+            printf '{"file":"%s","value":{"ok":false,"error":"the snippet passed 50000 ms","log":["so far"]},"exception":null}\n' "$7"
+            exit 0
+            ;;
+        esac
+        case $name in
+          navigate-method)
+            request via-page-navigate
+            request via-tabs-update
+            ;;
+          bar-height) request bar-height ;;
+        esac
+        /usr/bin/jq -c -n --arg f "$7" --slurpfile v "$dir/canned/debug/$name.json" '{file: $f, value: $v[0], exception: null}'
+        ;;
+      second)
+        stayed=false
+        case $mode in
+          second-refused)
+            echo 'scratch: pid 1 holds the scratch lock, and no record names it' >&2
+            exit 1
+            ;;
+          second-stayed) stayed=true ;;
+        esac
+        : > "$dir/second-ran"
+        printf '{"exit_code":0,"signal":"","output":"Opening in existing browser session.\\n","ms":5,"stayed":%s,"lock_kept":true}\n' "$stayed"
+        ;;
     esac
     ;;
   uidrive)
     log "uidrive $*"
     case $1 in
       press)
+        case "$mode $*" in 'quit-fail '*Quit*) exit 1 ;; esac
+        case $* in *Cancel*) : > "$dir/cancel-pressed" ;; esac
         case $* in *cc1-ui:*) : > "$dir/uc8-press" ;; esac
         if [ -e "$dir/uc8-press" ]; then
           case $mode in
@@ -79,8 +130,23 @@ case ${0##*/} in
       list)
         # The prompt opens late, so the first look in a real run finds no button.
         case $* in *Decline*) [ "$(next decline-list)" != 1 ] || exit 4 ;; esac
+        case "$mode $*" in 'no-cancel '*Cancel*) exit 1 ;; esac
         echo '[0] role=AXButton depth=9'
-        [ ! -e "$dir/canned/ax" ] || cat "$dir/canned/ax"
+        if [ -e "$dir/cancel-pressed" ]; then # The bar ends with a press of Cancel.
+          grep -v debugging "$dir/canned/ax" || true
+        elif [ -e "$dir/canned/ax" ]; then
+          cat "$dir/canned/ax"
+        fi
+        ;;
+      key)
+        [ "$3" != return ] || request via-typed
+        ;;
+      type)
+        [ "$mode" != type-focus ] || exit 3
+        ;;
+      windows)
+        [ "$mode" != no-windows ] || exit 1
+        echo 'id=7 x=0 y=0 w=800 h=600 scale=2 layer=0 onscreen=true'
         ;;
       read)
         [ "$mode" != no-tooltip ] || exit 4
@@ -111,6 +177,11 @@ case ${0##*/} in
         [ "$mode" != three-socks ] || : > "$LBA_TEST_ROOT/state/sock/extra.sock"
         ;;
     esac
+    case $list in
+      bar) request bar ;;
+      nav-proof) request via-page-navigate-proof ;;
+    esac
+    [ "$mode" != "probe-exit-$list" ] || exit 7
     cat "$dir/canned/$list.lines"
     case "$mode $list" in
       'hold uc19-'* | 'ps-flag '*)
@@ -127,8 +198,28 @@ case ${0##*/} in
     ;;
   ps)
     log "ps $*"
+    if [ "$1" = -o ]; then # ps -o comm= -p <pid>
+      if [ "$mode" = other-child ]; then echo /bin/other; else echo "$M1_BIN/lba"; fi
+      exit 0
+    fi
     line='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome --profile-directory=Default'
     [ "$mode" != ps-flag ] || line="$line --enable-automation"
     echo "$line"
+    ;;
+  pgrep)
+    log "pgrep $*"
+    [ "$mode" != no-children ] || exit 1
+    echo 2000001
+    [ ! -e "$dir/second-ran" ] || echo 2000002
+    ;;
+  sqlite3)
+    log "sqlite3 $*"
+    [ "$mode" != no-history ] || exit 1
+    echo 1
+    ;;
+  investigate)
+    log "investigate $*"
+    [ "$mode" != "$1-fail" ] || { echo "investigate $1: it failed" >&2; exit 1; }
+    cat "$dir/canned/$1.txt"
     ;;
 esac

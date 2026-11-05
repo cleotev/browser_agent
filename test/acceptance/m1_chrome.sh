@@ -7,6 +7,10 @@
 # --dry-run prints the prerequisites and each step, and touches no tool. A real run
 # starts Chrome, and make acceptance-chrome is the way to it.
 #
+# test/investigate/run.sh sources this file to use the frame, and it runs its own
+# section. A sourced copy runs no step. It can replace m1_at_exit and m1_row, and it
+# can set M1_SECTIONS, M1_SOFT, and M1_NOTE_MAX after the source.
+#
 # M1_BIN    The folder of scratch, uidrive, lba, probe, and server. A real run needs
 #           it, and the script builds nothing. --dry-run does not.
 # M1_CHROME_PLIST
@@ -30,7 +34,7 @@
 
 set -eu
 
-M1_ROOT=$(cd "$(dirname "$0")/../.." && pwd)
+M1_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 M1_BIN=${M1_BIN:-}
 M1_PLIST=${M1_CHROME_PLIST:-/Applications/Google Chrome.app/Contents/Info.plist}
 M1_SECTIONS=${M1_SECTIONS:-cc2 cc1}
@@ -39,21 +43,26 @@ M1_NOTE=
 M1_CHROME_VERSION=
 M1_SOFT=0   # 1: a failed step does not end the run. Its step must own its Chrome.
 M1_FAILED=0 # The soft steps that failed.
+M1_NOTE_MAX=300 # The characters that m1_note keeps.
+M1_CHROME_DIR='Library/Application Support/Google/Chrome'
+M1_FILE= # The path of the last m1_scratch_file.
 
 m1_scratch() { "$M1_BIN/scratch" "$@"; }
 
-# m1_note writes one line to the note of the step. A row of M1.md must stay one row.
-# M1.md gets committed, so fixed words replace the home path and the host name. This
-# comes before the cut, which could leave a part of either.
-m1_note() {
+# m1_scrub prints its text as one line for a row, which must stay one row. The table
+# gets committed, so fixed words replace the home path and the host name. This comes
+# before the cut, which could leave a part of either.
+m1_scrub() {
   local text=$* home=${HOME:-} host
   host=$(/bin/hostname 2> /dev/null) || host=
   host=${host%%.*}
   home=${home%/}
   [ -z "$home" ] || text=${text//"$home"/[home]}
   [ -z "$host" ] || text=${text//"$host"/[host]}
-  printf '%s' "$text" | tr '\n|' '  ' | cut -c1-300 > "$M1_NOTE"
+  printf '%s' "$text" | tr '\n|' '  ' | cut -c1-"$M1_NOTE_MAX"
 }
+
+m1_note() { m1_scrub "$*" > "$M1_NOTE"; }
 
 # m1_fail ends a step, or the run if no step runs yet.
 m1_fail() {
@@ -291,15 +300,37 @@ cc2_probe_end() {
   [ "$rc" = 0 ] || m1_fail "probe exited with $rc, see $CC2_OUT"
 }
 
+# cc2_probe_gone tells whether no probe can still write output file $1. A foreground
+# probe has ended, and cc2_probe_stop takes a stopped one out of CC2_PROBES, so a file
+# with no entry is whole. Signal 0 sends nothing.
+cc2_probe_gone() {
+  local probe
+  for probe in $CC2_PROBES; do
+    if [ "$LBA_GATE_OUT/${probe#*:}.out" = "$1" ]; then
+      if kill -0 "${probe%%:*}" 2> /dev/null; then
+        return 1
+      fi
+      return 0
+    fi
+  done
+  return 0
+}
+
 # cc2_block prints the block of one list step, counted from 1. It waits, because the
-# probe runs in the background. 70 s is above the 60 s limit of a call.
+# probe runs in the background. 70 s is above the 60 s limit of a call. A probe that
+# has gone writes no more, so the file gets one more read and the wait ends.
 cc2_block() {
-  local step=$1 line end=$((SECONDS + 70))
+  local step=$1 line gone=0 end=$((SECONDS + 70))
   while :; do
     line=$(/usr/bin/jq -R -c --argjson s "$step" 'fromjson? | select(.kind == "call" and .step == $s)' "$CC2_OUT")
     [ -z "$line" ] || break
+    [ "$gone" = 0 ] || m1_fail "no reply to probe step $step in $CC2_OUT, and the probe has ended"
     [ "$SECONDS" -lt "$end" ] || m1_fail "no reply to probe step $step in $CC2_OUT"
-    sleep 0.1
+    if cc2_probe_gone "$CC2_OUT"; then
+      gone=1
+    else
+      sleep 0.1
+    fi
   done
   printf '%s\n' "$line" | /usr/bin/jq -e -c 'select(.status == "result") | .text | fromjson' ||
     m1_fail "probe step $step: $line"
@@ -342,12 +373,16 @@ cc2_server_stop() {
   fi
 }
 
+# m1_at_exit is the one EXIT trap of the main shell, and m1_main arms it. The script
+# that sources this file adds to it by replacing this function, not by a trap of its
+# own.
+m1_at_exit() { cc2_server_stop; }
+
 cc2_server() {
   local err=$LBA_GATE_OUT/server.err n=0
   "$M1_BIN/server" --addr 127.0.0.1:0 --pages "$M1_ROOT/test/pages" --log "$LBA_GATE_OUT/server.log" \
     < /dev/null > /dev/null 2> "$err" &
   CC2_SERVER_PID=$!
-  trap cc2_server_stop EXIT
   while [ -z "$CC2_PORT" ]; do
     [ "$n" -lt 100 ] || m1_fail "no port in $err"
     sleep 0.1
@@ -469,8 +504,9 @@ cc2_uc12_end() {
 # changes the scratch variables, and they end with this subshell. The second home has
 # its own stop --pass, which is the stop of this step.
 cc2_uc12() {
-  local origin="chrome-extension://$CC2_EXT_ID/" parent exports id
-  local reg="$LBA_TEST_CHROME_HOME/Library/Application Support/Google/Chrome/NativeMessagingHosts/lba.host.json"
+  local origin="chrome-extension://$CC2_EXT_ID/" parent exports id reg
+  m1_scratch_file uc12 NativeMessagingHosts/lba.host.json
+  reg=$M1_FILE
   /usr/bin/jq -e --arg o "$origin" '.allowed_origins | index($o) != null' "$reg" > /dev/null ||
     m1_fail "$reg does not name $origin"
   trap cc2_uc12_end EXIT
@@ -572,19 +608,28 @@ cc1_field() {
   printf '%s\n' "$block" | /usr/bin/jq -c "$3"
 }
 
-# cc1_ready waits for the first host link with a state signal in place of a fixed
-# wait. A no_browser answer takes about 2 s, so the loop paces itself.
-cc1_ready() {
-  local n=0 block=
-  while [ "$n" -lt "$CC1_READY_TRIES" ]; do
-    cc1_once cc1-ready "$CC2_STATUS" "$@"
-    block=$(cc1_block cc1-ready 1)
+# cc1_try_ready <name> <tries> <flags...> looks for a browser with browser_status, and
+# returns 1 if none shows. A failed call still ends the step. A caller can run this as
+# a condition, where set -e is off, so that exit is explicit.
+cc1_try_ready() {
+  local name=$1 tries=$2 n=0 block
+  shift 2
+  while [ "$n" -lt "$tries" ]; do
+    cc1_once "$name" "$CC2_STATUS" "$@"
+    block=$(cc1_block "$name" 1) || exit 1
     if printf '%s\n' "$block" | /usr/bin/jq -e '.browser.name' > /dev/null; then
       return 0
     fi
     n=$((n + 1))
   done
-  m1_fail "no browser after $CC1_READY_TRIES tries of browser_status: $block"
+  return 1
+}
+
+# cc1_ready waits for the first host link with a state signal in place of a fixed
+# wait. A no_browser answer takes about 2 s, so the loop paces itself.
+cc1_ready() {
+  cc1_try_ready cc1-ready "$CC1_READY_TRIES" "$@" ||
+    m1_fail "no browser after $CC1_READY_TRIES tries of browser_status: $(cc1_block cc1-ready 1)"
 }
 
 cc1_open() {
@@ -611,24 +656,40 @@ cc1_closed_port() {
   m1_fail "no closed port from 48650 to 48700"
 }
 
+# m1_scratch_home refuses any home but the scratch home of this run, before a step
+# reads or writes a file there. <word> starts each failure. Call it as a plain command,
+# never in $( ), because m1_fail must end the step.
+m1_scratch_home() {
+  local word=$1 home=${LBA_TEST_CHROME_HOME:-} root=${LBA_TEST_ROOT:-} real=${HOME:-} resolved
+  [ -n "$home" ] || m1_fail "$word: no scratch home"
+  [ -n "$root" ] || m1_fail "$word: no scratch root"
+  [ "$(dirname "$home")" = "$(dirname "$root")" ] || m1_fail "$word: $home is not in the run of $root"
+  [ -f "$home/gate/home-marker" ] || m1_fail "$word: $home has no scratch marker"
+  if [ -n "$real" ]; then # /var is a link on macOS, so compare the resolved paths.
+    resolved=$(cd "$home" && pwd -P) || m1_fail "$word: no folder $home"
+    real=$(cd "$real" && pwd -P) || m1_fail "$word: no real home $real"
+    case "$resolved/" in
+      "$real"/*) m1_fail "$word: $home is under the real home" ;;
+    esac
+  fi
+}
+
+# m1_scratch_file is the one way to a file of the scratch Chrome: <word>, then the path
+# under its Chrome folder. M1_FILE gets the path, because the guard must end the step.
+# Call it as a plain command, as m1_scratch_home.
+m1_scratch_file() {
+  m1_scratch_home "$1"
+  M1_FILE=$LBA_TEST_CHROME_HOME/$M1_CHROME_DIR/$2
+}
+
 # cc1_pin pins the toolbar button, because a manifest with "action": {} can leave it
 # in the Extensions menu. The pref name and whether Chrome honours a hand edit are
 # from general knowledge, unverified, so a miss shows in cc1_action. Chrome is stopped
-# here. The path comes only from the scratch home, and the checks refuse any other.
+# here. The path comes only from m1_scratch_file, which refuses any other home.
 cc1_pin() {
-  local home=${LBA_TEST_CHROME_HOME:-} root=${LBA_TEST_ROOT:-} real=${HOME:-} prefs tmp resolved
-  [ -n "$home" ] || m1_fail "pin: no scratch home"
-  [ -n "$root" ] || m1_fail "pin: no scratch root"
-  [ "$(dirname "$home")" = "$(dirname "$root")" ] || m1_fail "pin: $home is not in the run of $root"
-  [ -f "$home/gate/home-marker" ] || m1_fail "pin: $home has no scratch marker"
-  if [ -n "$real" ]; then # /var is a link on macOS, so compare the resolved paths.
-    resolved=$(cd "$home" && pwd -P) || m1_fail "pin: no folder $home"
-    real=$(cd "$real" && pwd -P) || m1_fail "pin: no real home $real"
-    case "$resolved/" in
-      "$real"/*) m1_fail "pin: $home is under the real home" ;;
-    esac
-  fi
-  prefs="$home/Library/Application Support/Google/Chrome/Default/Preferences"
+  local prefs tmp
+  m1_scratch_file pin Default/Preferences
+  prefs=$M1_FILE
   tmp=$prefs.pin
   [ -f "$prefs" ] || m1_fail "pin: no file $prefs"
   /usr/bin/jq --arg id "$CC2_EXT_ID" '.extensions.pinned_extensions = ((.extensions.pinned_extensions // []) + [$id] | unique)' \
@@ -1110,7 +1171,8 @@ m1_main() {
     fi
   done
   if [ "$M1_DRY" = 0 ]; then
-    [ -n "$M1_BIN" ] || m1_fail "M1_BIN is not set: run make acceptance-chrome"
+    [ -n "$M1_BIN" ] || m1_fail "M1_BIN is not set: run make acceptance-chrome or make investigate"
+    trap m1_at_exit EXIT # After the check: a run with no tools has nothing to close.
     m1_prereqs
     cc2_prepare
   fi
@@ -1124,4 +1186,4 @@ m1_main() {
   fi
 }
 
-m1_main "$@"
+[ "${BASH_SOURCE[0]}" != "$0" ] || m1_main "$@"

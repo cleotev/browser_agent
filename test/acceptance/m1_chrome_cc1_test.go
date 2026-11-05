@@ -653,7 +653,7 @@ func TestM1ChromePinScratchOnly(t *testing.T) {
 		home               []string
 	}{
 		{name: "empty home", reason: "pin: no scratch home", pairs: func(string) []string {
-			return []string{"local home=${LBA_TEST_CHROME_HOME:-} root=", "local home= root="}
+			return []string{"local word=$1 home=${LBA_TEST_CHROME_HOME:-} root=", "local word=$1 home= root="}
 		}},
 		{name: "empty root", reason: "pin: no scratch root", pairs: func(string) []string {
 			return []string{"root=${LBA_TEST_ROOT:-} real=", "root= real="}
@@ -661,14 +661,14 @@ func TestM1ChromePinScratchOnly(t *testing.T) {
 		{name: "home outside the run", mode: "pin-outside", reason: "is not in the run of", home: []string{"elsewhere", "home"}},
 		{name: "home with no marker", mode: "no-marker", reason: "has no scratch marker"},
 		{name: "home under the real home", reason: "is under the real home", pairs: func(dir string) []string {
-			return []string{"real=${HOME:-} prefs", "real=" + dir + " prefs"}
+			return []string{"real=${HOME:-} resolved", "real=" + dir + " resolved"}
 		}},
 		{name: "home under a link to the real home", reason: "is under the real home", pairs: func(dir string) []string {
 			link := filepath.Join(t.TempDir(), "link")
 			if err := os.Symlink(dir, link); err != nil {
 				t.Fatal(err)
 			}
-			return []string{"real=${HOME:-} prefs", "real=" + link + " prefs"}
+			return []string{"real=${HOME:-} resolved", "real=" + link + " resolved"}
 		}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -788,6 +788,137 @@ func TestM1ChromeNoteWords(t *testing.T) {
 				t.Errorf("note %q, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+// m1Sourcing writes a script with this body beside a copy of the gate script, at the
+// path of test/investigate/run.sh, and returns its path. The body comes after the
+// source line.
+func m1Sourcing(t *testing.T, body string) string {
+	t.Helper()
+	tree := filepath.Dir(filepath.Dir(filepath.Dir(cc2Copy(t))))
+	path := filepath.Join(tree, "test", "investigate", "run.sh")
+	cc2Write(t, path, "#!/bin/bash\n. \"$(dirname \"$0\")/../acceptance/m1_chrome.sh\"\n"+body+"\n", 0o700)
+	return path
+}
+
+// The arguments reach the sourced file, so with no guard each run below would start
+// m1_main. A direct run stays covered by each test of a dry run.
+func TestM1ChromeSourced(t *testing.T) {
+	t.Parallel()
+	for _, args := range [][]string{nil, {"--dry-run"}, {"--bad"}} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			t.Parallel()
+			dir := cc2Stubs(t, nil)
+			script := m1Sourcing(t, `declare -F m1_main; printf 'root %s\n' "$M1_ROOT"`)
+			r := m1RunScript(t, "", script, dir, "", dir, args...)
+			tree := filepath.Dir(filepath.Dir(filepath.Dir(script)))
+			if want := "m1_main\nroot " + tree + "\n"; r.code != 0 || r.out != want {
+				t.Errorf("exit %d, output %q, want %q", r.code, r.out, want)
+			}
+			if r.log != nil {
+				t.Errorf("a stub ran: %q", r.log)
+			}
+		})
+	}
+}
+
+func TestM1ChromeNoteCap(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name string
+		env  string
+		set  string
+		want int
+	}{
+		{name: "default", want: 300},
+		{name: "an outer value does not change a gate run", env: "M1_NOTE_MAX=5", want: 300},
+		{name: "set after the source", set: "M1_NOTE_MAX=800", want: 800},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			script := m1Sourcing(t, tt.set+"\nM1_NOTE=$1; shift; m1_note \"$@\"")
+			note := filepath.Join(t.TempDir(), "note")
+			cmd := exec.Command("/bin/bash", script, note, strings.Repeat("x", 900))
+			cmd.Env = append(repo.EnvWithout("HOME", "M1_NOTE_MAX"), "HOME=/var/empty", tt.env)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("%v\n%s", err, out)
+			}
+			// cut can end the line, as in TestM1ChromeNoteWords.
+			if got := len(strings.TrimSuffix(cc2Read(t, note), "\n")); got != tt.want {
+				t.Errorf("note has %d characters, want %d", got, tt.want)
+			}
+		})
+	}
+}
+
+// m1_main arms the one trap, so m1_at_exit is how a sourcing script gets its end. It
+// runs after a good run and after a failed prerequisite, and a dry run has no end.
+// m1RunScript fails on a server that stayed.
+func TestM1ChromeAtExitHook(t *testing.T) {
+	t.Parallel()
+	script := m1Sourcing(t, `m1_at_exit() { cc2_server_stop; echo hook ran; }
+hook_steps() { :; }
+m1_main "$@"`)
+	t.Run("a run", func(t *testing.T) {
+		t.Parallel()
+		dir := cc2Stubs(t, nil)
+		r := m1RunScript(t, "hook", script, dir, "", dir)
+		if r.code != 0 || !strings.HasSuffix(r.out, "hook ran\n") {
+			t.Errorf("exit %d, output %q", r.code, r.out)
+		}
+	})
+	t.Run("a failed prerequisite", func(t *testing.T) {
+		t.Parallel()
+		dir := cc2Stubs(t, nil)
+		r := m1RunScript(t, "hook", script, dir, "", t.TempDir())
+		if r.code != 1 || !strings.Contains(r.out, "FAIL prereq: no tool") || !strings.HasSuffix(r.out, "hook ran\n") {
+			t.Errorf("exit %d, output %q", r.code, r.out)
+		}
+	})
+	// run.sh rewrites records.md from this hook, so a call with no tools must not reach it.
+	t.Run("no M1_BIN", func(t *testing.T) {
+		t.Parallel()
+		dir := cc2Stubs(t, nil)
+		r := m1RunScript(t, "hook", script, dir, "", "")
+		if r.code != 1 || !strings.Contains(r.out, "FAIL prereq: M1_BIN is not set") || strings.Contains(r.out, "hook ran") {
+			t.Errorf("exit %d, output %q", r.code, r.out)
+		}
+	})
+	t.Run("a dry run", func(t *testing.T) {
+		t.Parallel()
+		dir := cc2Stubs(t, nil)
+		r := m1RunScript(t, "hook", script, dir, "", dir, "--dry-run")
+		if r.code != 0 || strings.Contains(r.out, "hook ran") {
+			t.Errorf("exit %d, output %q", r.code, r.out)
+		}
+	})
+}
+
+// A probe that has gone writes no more, so the step must not wait out the 70 s.
+func TestM1ChromeGoneProbeFailsAtOnce(t *testing.T) {
+	t.Parallel()
+	canned := cc2Canned()
+	canned["t19"] = canned["t19"][:1]
+	dir := cc2Stubs(t, canned)
+	start := time.Now()
+	r := cc2RunScript(t, cc2Copy(t), dir, "", dir)
+	if r.code != 1 || !strings.Contains(r.out, "FAIL T19: no reply to probe step 2") || !strings.Contains(r.out, "the probe has ended") {
+		t.Errorf("exit %d\n%s", r.code, r.out)
+	}
+	if took := time.Since(start); took > 30*time.Second {
+		t.Errorf("the run took %s", took)
+	}
+}
+
+// A sourcing script gets its own word in each failure.
+func TestM1ChromeScratchHomeWord(t *testing.T) {
+	t.Parallel()
+	dir := cc2Stubs(t, nil)
+	script := m1Sourcing(t, "m1_scratch_home investigate\necho went on")
+	r := m1RunScript(t, "", script, dir, "", dir)
+	if r.code != 1 || r.out != "FAIL prereq: investigate: no scratch home\n" {
+		t.Errorf("exit %d, output %q", r.code, r.out)
 	}
 }
 

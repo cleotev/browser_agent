@@ -27,8 +27,9 @@ const (
 )
 
 // Record is one scratch Chrome. Started is the process start time, so a reused
-// pid does not match. OwnerStarted does the same for the owner. Kind is for a person
-// who reads pids.json in a kept home: it is evidence, and no code acts on it.
+// pid does not match. OwnerStarted does the same for the owner. Kind is evidence for
+// a person who reads pids.json in a kept home, and Second reads it to tell a flagged
+// Chrome from one that ran on the scratch environment alone.
 type Record struct {
 	PID          int       `json:"pid"`
 	Started      int64     `json:"started"`

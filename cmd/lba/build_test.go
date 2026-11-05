@@ -900,10 +900,7 @@ func TestMakeAcceptanceChrome(t *testing.T) {
 	const script = "test/acceptance/m1_chrome.sh"
 	label := "m1_chrome M1_BIN=$M1_BIN"
 	calls := func(bin string) []string {
-		return slices.Concat([]string{goBuildCall}, gateToolCalls(bin), []string{
-			"go CGO_ENABLED=0 build -tags lbatest -o " + bin + "/lba ./cmd/lba",
-			"go CGO_ENABLED=0 build -o " + bin + "/ ./test/probe ./test/server",
-		})
+		return slices.Concat([]string{goBuildCall}, gateToolCalls(bin), []string{tagLbaCall(bin), gateProbeServerCall(bin)})
 	}
 	t.Run("the tagged lba comes before the script", func(t *testing.T) {
 		b := newMakeBed(t, bedOptions{})
@@ -925,6 +922,143 @@ func TestMakeAcceptanceChrome(t *testing.T) {
 		writeStub(t, filepath.Join(b.bin, "go"), `go CGO_ENABLED=$CGO_ENABLED`, stubFail{"build -tags lbatest -o " + b.bin + "/lba", 9}, "")
 		b.wantFails(t, "acceptance-chrome", 9, "GATE_BIN="+b.bin)
 		b.wantCalls(t, calls(b.bin)[:4]...)
+	})
+}
+
+// tagLbaCall is the build of the lba that a gate runs.
+func tagLbaCall(bin string) string {
+	return "go CGO_ENABLED=0 build -tags lbatest -o " + bin + "/lba ./cmd/lba"
+}
+
+// gateProbeServerCall builds the two other programs of a gate run.
+func gateProbeServerCall(bin string) string {
+	return "go CGO_ENABLED=0 build -o " + bin + "/ ./test/probe ./test/server"
+}
+
+// investigateToolCall builds the investigate program.
+func investigateToolCall(bin string) string {
+	return "go CGO_ENABLED=0 build -o " + bin + "/investigate ./test/investigate"
+}
+
+// Like the test above, this runs no real tool: the bed has stubs only, so the target
+// starts no browser. An outer GATE_DRY_RUN=1 must not turn the real case into a dry one.
+func TestMakeInvestigate(t *testing.T) {
+	const (
+		script   = "test/investigate/run.sh"
+		scriptIs = "run.sh M1_BIN=$M1_BIN"
+	)
+	t.Setenv("GATE_DRY_RUN", "")
+	toPreflight := func(bin string) []string {
+		return append(gateToolCalls(bin), "scratch preflight")
+	}
+	tools := func(bin string) []string {
+		return slices.Concat(toPreflight(bin), []string{
+			goBuildCall,
+			tagLbaCall(bin),
+			gateProbeServerCall(bin),
+			investigateToolCall(bin),
+		})
+	}
+	// bed adds the script stub to a new bed.
+	bed := func(t *testing.T, fail stubFail) *makeBed {
+		b := newMakeBed(t, bedOptions{})
+		writeStub(t, b.path(script), scriptIs, fail, "")
+		return b
+	}
+	for _, tc := range []struct {
+		name string
+		args []string
+	}{
+		{"preflight, tools, script", nil},
+		{"the order holds under -j", []string{"-j2"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := bed(t, stubFail{})
+			args := append([]string{"investigate", "GATE_BIN=" + b.bin}, tc.args...)
+			if out, err := b.make(t, args...); err != nil {
+				t.Fatalf("make: %v\n%s", err, out)
+			}
+			b.wantCalls(t, append(tools(b.bin), "run.sh M1_BIN="+b.bin)...)
+		})
+	}
+	t.Run("a failed preflight stops before the script", func(t *testing.T) {
+		b := bed(t, stubFail{})
+		writeStub(t, filepath.Join(b.bin, "scratch"), "scratch", stubFail{"preflight", 4}, "")
+		b.wantFails(t, "investigate", 4, "GATE_BIN="+b.bin)
+		b.wantCalls(t, toPreflight(b.bin)...)
+	})
+	t.Run("a failed tool build stops before the script", func(t *testing.T) {
+		b := bed(t, stubFail{})
+		writeStub(t, filepath.Join(b.bin, "go"), `go CGO_ENABLED=$CGO_ENABLED`,
+			stubFail{"build -o " + b.bin + "/investigate", 9}, "")
+		b.wantFails(t, "investigate", 9, "GATE_BIN="+b.bin)
+		b.wantCalls(t, tools(b.bin)...)
+	})
+	t.Run("a failed script fails make", func(t *testing.T) {
+		b := bed(t, stubFail{"", 3})
+		b.wantFails(t, "investigate", 3, "GATE_BIN="+b.bin)
+		b.wantCalls(t, append(tools(b.bin), "run.sh M1_BIN="+b.bin)...)
+	})
+	// Each case must give scratch and the script the same answer, or a dry preflight
+	// comes before a real run.
+	for _, tc := range []struct {
+		name, env, line  string
+		wantDry, wantArg string
+	}{
+		{"dry in the environment", "1", "", "1", "--dry-run"},
+		{"dry on the make line", "", "GATE_DRY_RUN=1", "1", "--dry-run"},
+		{"another value is a real run", "true", "", "true", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("GATE_DRY_RUN", tc.env)
+			b := bed(t, stubFail{})
+			writeStub(t, filepath.Join(b.bin, "scratch"), "scratch dry=$GATE_DRY_RUN", stubFail{}, "")
+			args := []string{"investigate", "GATE_BIN=" + b.bin}
+			if tc.line != "" {
+				args = append(args, tc.line)
+			}
+			if out, err := b.make(t, args...); err != nil {
+				t.Fatalf("make: %v\n%s", err, out)
+			}
+			want := tools(b.bin)
+			want[2] = "scratch dry=" + tc.wantDry + " preflight"
+			b.wantCalls(t, append(want, strings.TrimSpace("run.sh M1_BIN="+b.bin+" "+tc.wantArg))...)
+		})
+	}
+}
+
+// The calls are exact, so this also shows that no swiftc, no scratch, and no npm run:
+// the target works where the gate tools cannot.
+func TestMakeToolsize(t *testing.T) {
+	calls := func(bin string) []string {
+		return []string{
+			investigateToolCall(bin),
+			tagLbaCall(bin),
+			"go CGO_ENABLED=0 build -o " + bin + "/probe ./test/probe",
+			"investigate toolsize --lba " + bin + "/lba --probe " + bin + "/probe",
+		}
+	}
+	bed := func(t *testing.T, opts bedOptions, fail stubFail) *makeBed {
+		b := newMakeBed(t, opts)
+		writeStub(t, filepath.Join(b.bin, "investigate"), "investigate", fail, "")
+		return b
+	}
+	t.Run("the tagged lba comes before the report", func(t *testing.T) {
+		b := bed(t, bedOptions{extension: true}, stubFail{})
+		if out, err := b.make(t, "toolsize", "GATE_BIN="+b.bin); err != nil {
+			t.Fatalf("make: %v\n%s", err, out)
+		}
+		b.wantCalls(t, calls(b.bin)...)
+	})
+	t.Run("a failed report fails make", func(t *testing.T) {
+		b := bed(t, bedOptions{}, stubFail{"toolsize", 5})
+		b.wantFails(t, "toolsize", 5, "GATE_BIN="+b.bin)
+		b.wantCalls(t, calls(b.bin)...)
+	})
+	t.Run("a failed lba build stops before the report", func(t *testing.T) {
+		b := bed(t, bedOptions{goFail: stubFail{"build -tags", 9}}, stubFail{})
+		b.wantFails(t, "toolsize", 9, "GATE_BIN="+b.bin)
+		b.wantCalls(t, calls(b.bin)[:2]...)
 	})
 }
 

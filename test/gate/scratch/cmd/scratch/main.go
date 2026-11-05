@@ -11,6 +11,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -22,7 +23,7 @@ import (
 	"github.com/cleotev/browser_agent/test/gate/scratch"
 )
 
-const usage = "usage: scratch prepare|setup|start|stop|debug|pid|adopt|watch|preflight [flags]"
+const usage = "usage: scratch prepare|setup|start|stop|debug|second|pid|adopt|watch|preflight [flags]"
 
 func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
 
@@ -33,7 +34,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 	verbs := map[string]func([]string, io.Writer, io.Writer) error{
 		"prepare": prepare, "setup": setup, "start": start, "stop": stop, "debug": debug,
-		"pid": pid, "adopt": adopt, "watch": watch, "preflight": preflight,
+		"second": second, "pid": pid, "adopt": adopt, "watch": watch, "preflight": preflight,
 	}
 	verb, ok := verbs[args[0]]
 	if !ok {
@@ -141,6 +142,14 @@ func (f *flags) ownerOr(fallback int) int {
 	return fallback
 }
 
+// profileOr returns the profile flag, or the default.
+func (f *flags) profileOr(fallback string) string {
+	if f.profile != "" {
+		return f.profile
+	}
+	return fallback
+}
+
 func prepare(args []string, stdout, stderr io.Writer) error {
 	f := newFlags("prepare", stderr)
 	var o scratch.PrepareOptions
@@ -199,11 +208,7 @@ func start(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	profile := f.profile
-	if profile == "" {
-		profile = scratch.DefaultProfile
-	}
-	pid, err := h.Start(profile, f.ownerOr(os.Getppid()))
+	pid, err := h.Start(f.profileOr(scratch.DefaultProfile), f.ownerOr(os.Getppid()))
 	if err != nil {
 		return err
 	}
@@ -231,7 +236,7 @@ func debug(args []string, stdout, stderr io.Writer) error {
 	f.addRun()
 	var o scratch.DebugOptions
 	f.StringVar(&o.ExtID, "ext-id", "", "extension ID, default from gate/ext.json")
-	f.DurationVar(&o.Timeout, "timeout", scratch.DefaultDebugTimeout, "time limit of one step")
+	f.DurationVar(&o.Timeout, "timeout", scratch.DefaultDebugTimeout, "time limit of the evaluate of one file")
 	if err := f.parse(args, true); err != nil {
 		return err
 	}
@@ -247,6 +252,31 @@ func debug(args []string, stdout, stderr io.Writer) error {
 	}
 	o.Profile, o.Owner, o.Files = f.profile, f.ownerOr(os.Getpid()), f.Args()
 	return h.Debug(o, stdout)
+}
+
+// second prints one JSON line. Any exit of the second Chrome is a result, so only a
+// refusal or a failed spawn gives a failure.
+func second(args []string, stdout, stderr io.Writer) error {
+	f := newFlags("second", stderr)
+	f.addWaits()
+	f.StringVar(&f.profile, "profile", "", "Chrome profile directory")
+	var limit time.Duration
+	f.DurationVar(&limit, "timeout", scratch.DefaultSecondTimeout, "time limit of the process")
+	if err := f.parse(args, false); err != nil {
+		return err
+	}
+	if limit <= 0 {
+		return usageError{"--timeout must be positive"}
+	}
+	h, err := f.harness(stderr)
+	if err != nil {
+		return err
+	}
+	r, err := h.Second(f.profileOr(scratch.DefaultProfile), limit)
+	if err != nil {
+		return err
+	}
+	return json.NewEncoder(stdout).Encode(r)
 }
 
 func pid(args []string, stdout, stderr io.Writer) error {
