@@ -509,8 +509,8 @@ func TestCutText(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := cutText(tc.in, tc.n); got != tc.want {
-				t.Fatalf("cutText(%q, %d) = %q, want %q", tc.in, tc.n, got, tc.want)
+			if got := CutText(tc.in, tc.n); got != tc.want {
+				t.Fatalf("CutText(%q, %d) = %q, want %q", tc.in, tc.n, got, tc.want)
 			}
 		})
 	}

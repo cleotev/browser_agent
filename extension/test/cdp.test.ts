@@ -359,6 +359,26 @@ test("a retry that passes the limit sends nothing", async (t) => {
   assert.equal(logged(env, "sendCommand").length, 1);
 });
 
+test("a first send past the limit does not attach", async (t) => {
+  const go = Promise.withResolvers<void>();
+  const env = await bootCdp(t, {
+    late: async (session) => {
+      await go.promise;
+      return session.send(TAB, METHOD);
+    },
+  });
+  env.port.deliver(request("late", "late", { tab_id: TAB }));
+  await flush();
+  await tick(env, LIMIT_MS);
+  assert.equal(responseTo(env.port, "late").error.code, "timeout");
+
+  go.resolve();
+  await flush();
+
+  assert.equal(logged(env, "attach").length, 0);
+  assert.equal(logged(env, "sendCommand").length, 0);
+});
+
 test("a command just before the limit still goes out", async (t) => {
   const go = Promise.withResolvers<void>();
   const env = await bootCdp(t, { twice: sendTwice(go.promise) });

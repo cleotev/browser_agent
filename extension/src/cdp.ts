@@ -123,7 +123,11 @@ async function command<R>(tabId: number, method: string, params?: object): Promi
 
 function sessionFor(call: ToolCall): CdpSession {
   const since = arrivals.get(call) ?? detaches;
+  const refuseEnded = (): void => {
+    if (ended.has(call)) throw new ToolError(timeoutError("tool", call.tool));
+  };
   const ready = async (tabId: number): Promise<void> => {
+    refuseEnded(); // First, so that an answered call opens no debugger session.
     if (isCut(tabId, since)) throw new ToolError(await lostError(tabId));
     await attach(call.client, tabId);
   };
@@ -132,7 +136,7 @@ function sessionFor(call: ToolCall): CdpSession {
       for (let retried = false; ; retried = true) {
         await ready(tabId);
         // Each pass, in the turn of the push, so a command is listed or not sent.
-        if (ended.has(call)) throw new ToolError(timeoutError("tool", call.tool));
+        refuseEnded();
         const used = links.get(tabId);
         // In the turn the command goes out, so a throw or the limit keeps it. A
         // retry adds nothing, because the list holds each command once.

@@ -133,7 +133,7 @@ func (s Start) cut(n int) Line {
 	s.Head = s.Head.cut(n)
 	s.Truncated = true
 	if len(s.Args) > n {
-		s.Args = quoted(cutText(string(s.Args), n))
+		s.Args = quoted(CutText(string(s.Args), n))
 	}
 	return s
 }
@@ -145,8 +145,8 @@ func (e End) settle() Line { return e }
 func (e End) cut(n int) Line {
 	e.Head = e.Head.cut(n)
 	e.Truncated = true
-	e.Code = cutText(e.Code, n)
-	e.Method = cutText(e.Method, n)
+	e.Code = CutText(e.Code, n)
+	e.Method = CutText(e.Method, n)
 	e.CDP = cutList(e.CDP, n)
 	return e
 }
@@ -155,12 +155,12 @@ func (e End) cut(n int) Line {
 // the limit holds for any line. The values that a daemon gives them are short, and
 // so is a code, and each stays whole at any n that a line reaches.
 func (h Head) cut(n int) Head {
-	h.Event = cutText(h.Event, n)
-	h.ID = cutText(h.ID, n)
-	h.Client = cutText(h.Client, n)
-	h.ClientPath = cutText(h.ClientPath, n)
-	h.Tool = cutText(h.Tool, n)
-	h.URL = cutText(h.URL, n)
+	h.Event = CutText(h.Event, n)
+	h.ID = CutText(h.ID, n)
+	h.Client = CutText(h.Client, n)
+	h.ClientPath = CutText(h.ClientPath, n)
+	h.Tool = CutText(h.Tool, n)
+	h.URL = CutText(h.URL, n)
 	return h
 }
 
@@ -171,7 +171,7 @@ func (h Head) cut(n int) Head {
 func cutList(list []string, n int) []string {
 	out := list[:0:0]
 	for _, s := range list {
-		s = cutText(s, n)
+		s = CutText(s, n)
 		n -= len(s) + 1
 		if n < 0 {
 			break
@@ -181,10 +181,10 @@ func cutList(list []string, n int) []string {
 	return out
 }
 
-// cutText cuts s to at most n bytes, at a rune start when one is near. Bytes that
-// are not UTF-8 get a plain cut. It forks capName of the daemon, which has a fixed
-// limit. A limit here goes down to 0, so the walk back stops at the start of s.
-func cutText(s string, n int) string {
+// CutText cuts s to at most n bytes, at a rune start when one is near. Bytes that
+// are not UTF-8 get a plain cut. n can be 0, so the walk back stops at the start of
+// s.
+func CutText(s string, n int) string {
 	if len(s) <= n {
 		return s
 	}
