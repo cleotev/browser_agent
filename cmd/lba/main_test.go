@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -12,7 +13,18 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/cleotev/browser_agent/internal/install"
+	"github.com/cleotev/browser_agent/test/fakeext"
 )
+
+// Safety rule: this package has no build tag, so an in-process run with register,
+// unregister, host, or an origin reaches the real Chrome folder or the real socket
+// folder. This also holds for a case that must fail: run(["register", "extra"])
+// writes the real folder if the argument check ever breaks, and a near-miss origin
+// does the same to the socket folder if the prefix check breaks. In-process run is
+// only for no arguments, nope, and mcp. Every other case runs the lbatest binary
+// through lbaCmd. Never run a release lba register or lba unregister from a test.
 
 // binDir holds the lbatest binary, if a test built it.
 var binDir string
@@ -42,15 +54,18 @@ var hostBin = sync.OnceValues(func() (string, error) {
 	return bin, nil
 })
 
-// wantUsage checks that args exit with 2 and print the usage.
+// wantUsage checks that args exit with 2, print the usage, and leave stdout empty.
 func wantUsage(t *testing.T, args []string) {
 	t.Helper()
-	var stderr bytes.Buffer
-	if got := run(args, &stderr); got != 2 {
+	var stdout, stderr bytes.Buffer
+	if got := run(args, &stdout, &stderr); got != 2 {
 		t.Errorf("run(%q) = %d, want 2", args, got)
 	}
 	if !strings.Contains(stderr.String(), "usage:") {
 		t.Errorf("stderr = %q, want usage", stderr.String())
+	}
+	if stdout.Len() != 0 {
+		t.Errorf("stdout = %q, want empty", stdout.String())
 	}
 }
 
@@ -59,73 +74,362 @@ func TestRunNoArgs(t *testing.T) { wantUsage(t, nil) }
 func TestRunUnknownMode(t *testing.T) { wantUsage(t, []string{"nope"}) }
 
 func TestRunStubs(t *testing.T) {
-	for _, mode := range []string{"mcp", "register", "unregister"} {
-		t.Run(mode, func(t *testing.T) {
-			var stderr bytes.Buffer
-			if got := run([]string{mode}, &stderr); got != 1 {
-				t.Errorf("run(%s) = %d, want 1", mode, got)
-			}
-			want := "lba " + mode + ": not implemented\n"
-			if stderr.String() != want {
-				t.Errorf("stderr = %q, want %q", stderr.String(), want)
-			}
-		})
+	var stdout, stderr bytes.Buffer
+	if got := run([]string{"mcp"}, &stdout, &stderr); got != 1 {
+		t.Errorf("run(mcp) = %d, want 1", got)
+	}
+	if want := "lba mcp: not implemented\n"; stderr.String() != want {
+		t.Errorf("stderr = %q, want %q", stderr.String(), want)
+	}
+	if stdout.Len() != 0 {
+		t.Errorf("stdout = %q, want empty", stdout.String())
 	}
 }
 
-// hostCmd returns a host mode command of a lbatest binary and its test root. An
-// untagged run(["host"]) would touch the real socket folder.
-func hostCmd(t *testing.T) (*exec.Cmd, string) {
+// lbaBin returns the path of the lbatest binary.
+func lbaBin(t *testing.T) string {
 	t.Helper()
 	needTool(t, "go")
 	bin, err := hostBin()
 	if err != nil {
 		t.Fatal(err)
 	}
+	return bin
+}
+
+// newRoot makes a test root. It is short, as the rule in internal/paths says.
+func newRoot(t *testing.T) string {
+	t.Helper()
 	root, err := os.MkdirTemp("", "lba")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(root) })
+	return root
+}
 
+// lbaCmd returns a command of the lbatest binary with args. All of its paths are
+// under root. It clears LBA_TEST_CHROME_HOME because that value wins over the root,
+// so a value from an outer gate run would otherwise leak in.
+func lbaCmd(t *testing.T, root string, args ...string) *exec.Cmd {
+	t.Helper()
+	bin := lbaBin(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	t.Cleanup(cancel)
-	cmd := exec.CommandContext(ctx, bin, "host")
-	cmd.Env = append(os.Environ(), "LBA_TEST_ROOT="+root)
-	return cmd, root
+	cmd := exec.CommandContext(ctx, bin, args...)
+	cmd.Env = append(os.Environ(), "LBA_TEST_ROOT="+root, "LBA_TEST_CHROME_HOME=")
+	return cmd
+}
+
+// hostCmd returns a command of the lbatest binary with args and its new test root.
+func hostCmd(t *testing.T, args ...string) (*exec.Cmd, string) {
+	t.Helper()
+	root := newRoot(t)
+	return lbaCmd(t, root, args...), root
+}
+
+// runLba runs cmd and returns its exit code, stdout, and stderr. It fails the test
+// if cmd cannot start.
+func runLba(t *testing.T, cmd *exec.Cmd) (code int, stdout, stderr string) {
+	t.Helper()
+	var out, errOut bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &errOut
+	err := cmd.Run()
+	var exit *exec.ExitError
+	if err != nil && !errors.As(err, &exit) {
+		t.Fatal(err)
+	}
+	return cmd.ProcessState.ExitCode(), out.String(), errOut.String()
+}
+
+// wantRegistered runs a register cmd, checks that it worked, and returns its stdout.
+func wantRegistered(t *testing.T, cmd *exec.Cmd) string {
+	t.Helper()
+	code, stdout, stderr := runLba(t, cmd)
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0, stderr %q", code, stderr)
+	}
+	if stderr != "" {
+		t.Errorf("stderr = %q, want empty", stderr)
+	}
+	return stdout
+}
+
+// wantCmdUsage runs cmd and checks that it exits with 2 and prints only the usage.
+func wantCmdUsage(t *testing.T, cmd *exec.Cmd) {
+	t.Helper()
+	code, stdout, stderr := runLba(t, cmd)
+	if code != 2 {
+		t.Errorf("exit code = %d, want 2", code)
+	}
+	if stderr != usage {
+		t.Errorf("stderr = %q, want %q", stderr, usage)
+	}
+	if stdout != "" {
+		t.Errorf("stdout = %q, want empty", stdout)
+	}
+}
+
+// wantMissing checks that nothing exists at path.
+func wantMissing(t *testing.T, path string) {
+	t.Helper()
+	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("%s: got %v, want no such file", path, err)
+	}
+}
+
+// regFile returns the registration file under a test root.
+func regFile(root string) string {
+	return install.File(filepath.Join(root, "chrome", "NativeMessagingHosts"))
+}
+
+// hostFile is the part of the registration file that these tests read. The
+// install package exports no type for it. Decode the file to compare a path,
+// because the encoder escapes some characters.
+type hostFile struct {
+	Path           string   `json:"path"`
+	AllowedOrigins []string `json:"allowed_origins"`
+}
+
+func readHostFile(t *testing.T, file string) hostFile {
+	t.Helper()
+	data, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m hostFile
+	if err := json.Unmarshal(data, &m); err != nil {
+		t.Fatalf("%s: %v", file, err)
+	}
+	return m
 }
 
 func TestHostModeExitsOnStdinClose(t *testing.T) {
-	cmd, root := hostCmd(t)
-	stdin, err := cmd.StdinPipe()
+	for _, tc := range []struct {
+		name string
+		args []string
+	}{
+		{"host word", []string{"host"}},
+		{"origin", []string{"chrome-extension://abc/"}},
+		{"bare prefix", []string{"chrome-extension://"}},
+		{"origin with a trailing argument", []string{"chrome-extension://abc/", "--parent-window=0"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd, root := hostCmd(t, tc.args...)
+			stdin, err := cmd.StdinPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			var stderr bytes.Buffer
+			cmd.Stderr = &stderr
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			if err := stdin.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if err := cmd.Wait(); err != nil {
+				t.Fatalf("wait: %v, stderr %q", err, stderr.String())
+			}
+			if stderr.Len() != 0 {
+				t.Errorf("stderr = %q, want empty", stderr.String())
+			}
+			fi, err := os.Stat(filepath.Join(root, "state", "sock"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := fi.Mode().Perm(); got != 0o700 {
+				t.Errorf("socket folder mode = %04o, want 0700", got)
+			}
+		})
+	}
+}
+
+// An argument close to an origin must not start the host.
+func TestNearOriginIsUsage(t *testing.T) {
+	for _, arg := range []string{"chrome-extension:/abc/", "Chrome-Extension://abc/", "xchrome-extension://abc/", ""} {
+		t.Run(arg, func(t *testing.T) {
+			cmd, root := hostCmd(t, arg)
+			wantCmdUsage(t, cmd)
+			wantMissing(t, filepath.Join(root, "state"))
+		})
+	}
+}
+
+func TestRegisterCommand(t *testing.T) {
+	root := newRoot(t)
+	file := regFile(root)
+	stdout := wantRegistered(t, lbaCmd(t, root, "register"))
+	bin := lbaBin(t)
+	if want := fmt.Sprintf("registered %s in %s\n", bin, file); stdout != want {
+		t.Errorf("stdout = %q, want %q", stdout, want)
+	}
+	if got := readHostFile(t, file).Path; got != bin {
+		t.Errorf("path = %q, want %q", got, bin)
+	}
+}
+
+// The child can report the /private form of the temp folder, because exec.Cmd does
+// not set PWD when Env is set. So the test compares files, not strings.
+func TestRegisterFromRelativePath(t *testing.T) {
+	root := newRoot(t)
+	bin := lbaBin(t)
+	dir := filepath.Dir(bin)
+	cmd := lbaCmd(t, root, "register")
+	// filepath.Join would clean this path, and the test needs the "..".
+	rel := "../" + filepath.Base(dir) + "/lba"
+	cmd.Path, cmd.Args[0], cmd.Dir = rel, rel, dir
+	stdout := wantRegistered(t, cmd)
+
+	file := regFile(root)
+	got := readHostFile(t, file).Path
+	if !filepath.IsAbs(got) || got != filepath.Clean(got) {
+		t.Errorf("path = %q, want an absolute clean path", got)
+	}
+	if want := fmt.Sprintf("registered %s in %s\n", got, file); stdout != want {
+		t.Errorf("stdout = %q, want %q", stdout, want)
+	}
+	gotInfo, err := os.Stat(got)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	if err := stdin.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if err := cmd.Wait(); err != nil {
-		t.Fatalf("wait: %v, stderr %q", err, stderr.String())
-	}
-	if stderr.Len() != 0 {
-		t.Errorf("stderr = %q, want empty", stderr.String())
-	}
-	fi, err := os.Stat(filepath.Join(root, "state", "sock"))
+	binInfo, err := os.Stat(bin)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := fi.Mode().Perm(); got != 0o700 {
-		t.Errorf("socket folder mode = %04o, want 0700", got)
+	if !os.SameFile(gotInfo, binInfo) {
+		t.Errorf("path %q is not the binary %q", got, bin)
+	}
+}
+
+func TestRegisterScratchHome(t *testing.T) {
+	root := newRoot(t)
+	home := newRoot(t)
+	cmd := lbaCmd(t, root, "register")
+	cmd.Env = append(cmd.Env, "LBA_TEST_CHROME_HOME="+home) // The last value wins.
+	wantRegistered(t, cmd)
+
+	dir := filepath.Join(home, "Library", "Application Support", "Google", "Chrome", "NativeMessagingHosts")
+	if got, bin := readHostFile(t, install.File(dir)).Path, lbaBin(t); got != bin {
+		t.Errorf("path = %q, want %q", got, bin)
+	}
+	wantMissing(t, filepath.Join(root, "chrome"))
+}
+
+func TestUnregisterCommandTwice(t *testing.T) {
+	root := newRoot(t)
+	file := regFile(root)
+	wantRegistered(t, lbaCmd(t, root, "register"))
+	for _, want := range []string{"removed " + file + "\n", "not registered: " + file + "\n"} {
+		code, stdout, stderr := runLba(t, lbaCmd(t, root, "unregister"))
+		if code != 0 {
+			t.Errorf("exit code = %d, want 0, stderr %q", code, stderr)
+		}
+		if stdout != want {
+			t.Errorf("stdout = %q, want %q", stdout, want)
+		}
+		if stderr != "" {
+			t.Errorf("stderr = %q, want empty", stderr)
+		}
+		wantMissing(t, file)
+	}
+}
+
+func TestRegistrationExtraArg(t *testing.T) {
+	for _, mode := range []string{"register", "unregister"} {
+		t.Run(mode, func(t *testing.T) {
+			root := newRoot(t)
+			file := regFile(root)
+			wantCmdUsage(t, lbaCmd(t, root, mode, "extra"))
+			wantMissing(t, filepath.Join(root, "chrome"))
+
+			const old = "old content\n"
+			writeFile(t, file, old, 0o644)
+			wantCmdUsage(t, lbaCmd(t, root, mode, "extra"))
+			got, err := os.ReadFile(file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(got) != old {
+				t.Errorf("file = %q, want %q", got, old)
+			}
+		})
+	}
+}
+
+// A regular file at root/chrome stops both commands: a folder cannot go under it.
+func TestRegistrationFailureExitsOne(t *testing.T) {
+	for _, mode := range []string{"register", "unregister"} {
+		t.Run(mode, func(t *testing.T) {
+			root := newRoot(t)
+			writeFile(t, filepath.Join(root, "chrome"), "", 0o644)
+			code, stdout, stderr := runLba(t, lbaCmd(t, root, mode))
+			if code != 1 {
+				t.Errorf("exit code = %d, want 1, stderr %q", code, stderr)
+			}
+			if stdout != "" {
+				t.Errorf("stdout = %q, want empty", stdout)
+			}
+			if !strings.HasPrefix(stderr, "lba "+mode+": ") || strings.Count(stderr, "\n") != 1 ||
+				!strings.HasSuffix(stderr, "\n") {
+				t.Errorf("stderr = %q, want one line that starts with lba %s:", stderr, mode)
+			}
+		})
+	}
+}
+
+// The host takes path and allowed_origins from the file that register wrote, and
+// runs as Chrome runs it. A usage exit would fail here as an exit error.
+func TestRegisteredHostStartsLikeChrome(t *testing.T) {
+	root := newRoot(t)
+	wantRegistered(t, lbaCmd(t, root, "register"))
+	m := readHostFile(t, regFile(root))
+
+	// ServeHost sets no environment, so the host inherits these.
+	t.Setenv("LBA_TEST_ROOT", root)
+	t.Setenv("LBA_TEST_CHROME_HOME", "")
+
+	ext, err := fakeext.New(fakeext.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- ext.ServeHost(ctx, m.Path, m.AllowedOrigins...) }()
+
+	// CloseLink with no open link does nothing, so the host must be up first. Any
+	// end of the host here is a failure, even a clean one.
+	sock := filepath.Join(root, "state", "sock")
+	tick := time.NewTicker(10 * time.Millisecond)
+	defer tick.Stop()
+	limit := time.After(5 * time.Second)
+	for {
+		if _, err := os.Stat(sock); err == nil {
+			break
+		}
+		select {
+		case err := <-done:
+			t.Fatalf("host ended before it made %s: %v", sock, err)
+		case <-limit:
+			t.Fatalf("host did not make %s in 5 s", sock)
+		case <-tick.C:
+		}
+	}
+
+	ext.CloseLink()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Errorf("host end: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("ServeHost did not return 5 s after CloseLink")
 	}
 }
 
 func TestHostModeBadFrameExitsOne(t *testing.T) {
-	cmd, _ := hostCmd(t)
+	cmd, _ := hostCmd(t, "host")
 	cmd.Stdin = bytes.NewReader([]byte{1, 0}) // A header cut short.
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
@@ -141,7 +445,7 @@ func TestHostModeBadFrameExitsOne(t *testing.T) {
 
 // A full stderr pipe must not hold the host past Chrome's limit of 2 seconds.
 func TestHostModeFullStderrStillExits(t *testing.T) {
-	cmd, _ := hostCmd(t)
+	cmd, _ := hostCmd(t, "host")
 	r, w, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
