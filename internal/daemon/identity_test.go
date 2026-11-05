@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/cleotev/browser_agent/internal/config"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -398,5 +399,68 @@ func TestParseProcArgs(t *testing.T) {
 				t.Fatalf("got %q, want %q", got, c.want)
 			}
 		})
+	}
+}
+
+func TestCapName(t *testing.T) {
+	const rocket = "\U0001F680" // 4 bytes.
+	cases := []struct {
+		name, in, want string
+	}{
+		{"empty", "", ""},
+		{"at the limit", strings.Repeat("a", 256), strings.Repeat("a", 256)},
+		{"one over", strings.Repeat("a", 257), strings.Repeat("a", 256)},
+		{"rune ends at the limit", strings.Repeat("a", 252) + rocket + "b", strings.Repeat("a", 252) + rocket},
+		{"rune across the cut, 1 byte in", strings.Repeat("a", 255) + rocket, strings.Repeat("a", 255)},
+		{"rune across the cut, 2 bytes in", strings.Repeat("a", 254) + rocket, strings.Repeat("a", 254)},
+		{"rune across the cut, 3 bytes in", strings.Repeat("a", 253) + rocket, strings.Repeat("a", 253)},
+		{"only continuation bytes", strings.Repeat("\x80", 300), strings.Repeat("\x80", 256)},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got := capName(c.in)
+			if got != c.want {
+				t.Errorf("capName gave %d bytes, want %d", len(got), len(c.want))
+			}
+			if len(got) > maxNameBytes {
+				t.Errorf("capName gave %d bytes, over the limit", len(got))
+			}
+			if c.in != "" && got == "" {
+				t.Error("capName gave an empty name")
+			}
+			if utf8.ValidString(c.in) && !utf8.ValidString(got) {
+				t.Error("capName cut a rune")
+			}
+		})
+	}
+}
+
+func TestFlagNameCapped(t *testing.T) {
+	id := testIdentity(strings.Repeat("a", 300))
+	if got := len(id.Name()); got != maxNameBytes {
+		t.Errorf("name has %d bytes, want %d", got, maxNameBytes)
+	}
+}
+
+func TestObserveCapped(t *testing.T) {
+	id := testIdentity("")
+	if !id.Observe(&mcp.Implementation{Name: strings.Repeat("b", 300)}) {
+		t.Fatal("Observe reported no change for a new name")
+	}
+	if got, want := id.Name(), strings.Repeat("b", maxNameBytes); got != want {
+		t.Errorf("name has %d bytes, want %d", len(got), len(want))
+	}
+}
+
+func TestObserveLongNameRepeatNoChange(t *testing.T) {
+	id := testIdentity("")
+	info := &mcp.Implementation{Name: strings.Repeat("c", 300)}
+	if !id.Observe(info) {
+		t.Fatal("Observe reported no change for a new name")
+	}
+	for range 3 {
+		if id.Observe(info) {
+			t.Fatal("Observe reported a change for a repeat of a long name")
+		}
 	}
 }

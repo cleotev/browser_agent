@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"sync"
+	"unicode/utf8"
 	"unsafe"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -17,6 +18,9 @@ import (
 
 // unknownName is the client name with no flag and no name from the client.
 const unknownName = "unknown"
+
+// maxNameBytes is the limit of a client name.
+const maxNameBytes = 256
 
 // launchdPID is the parent of a process whose parent is gone.
 const launchdPID = 1
@@ -49,7 +53,7 @@ func NewIdentity(flagName string, stderr io.Writer) *Identity {
 
 // newIdentity is NewIdentity with the parent id and the two readers supplied.
 func newIdentity(flagName string, ppid int, primary, fallback func(int) (string, error), stderr io.Writer) *Identity {
-	id := &Identity{name: cmp.Or(flagName, unknownName), pinned: flagName != ""}
+	id := &Identity{name: capName(cmp.Or(flagName, unknownName)), pinned: flagName != ""}
 	// launchd reads as a trusted system program, and it is not the client.
 	if ppid == launchdPID {
 		fmt.Fprintln(stderr, "lba mcp: client path not read: the parent process is gone")
@@ -76,18 +80,35 @@ func (id *Identity) Path() string { return id.path }
 
 // Observe takes req.ClientInfo() on each request. It reports whether Name
 // changed, so the caller sends a repeat hello. nil and an empty name change
-// nothing, and a flag name never changes.
+// nothing, and a flag name never changes. It compares the capped name, so a long
+// name reports a change only once.
 func (id *Identity) Observe(info *mcp.Implementation) (changed bool) {
 	if info == nil || info.Name == "" {
 		return false
 	}
+	name := capName(info.Name)
 	id.mu.Lock()
 	defer id.mu.Unlock()
-	if id.pinned || id.name == info.Name {
+	if id.pinned || id.name == name {
 		return false
 	}
-	id.name = info.Name
+	id.name = name
 	return true
+}
+
+// capName cuts s to at most maxNameBytes, at a rune start when one is near. The
+// walk back is at most 3 bytes, so a name over the limit keeps at least 253 bytes
+// and the result is never empty. Bytes that are not UTF-8 get a plain cut.
+func capName(s string) string {
+	if len(s) <= maxNameBytes {
+		return s
+	}
+	for i := maxNameBytes; i > maxNameBytes-utf8.UTFMax; i-- {
+		if utf8.RuneStart(s[i]) {
+			return s[:i]
+		}
+	}
+	return s[:maxNameBytes]
 }
 
 // readPath calls primary, and on error calls fallback. A fallback result gets a
