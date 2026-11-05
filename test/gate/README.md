@@ -261,7 +261,7 @@ Each step has one verdict line. If setup fails, it prints `FAIL setup` and `FAIL
 
 These results decide the script:
 
-- `PULLED-TAB` holds a real `drag` to reach a read of a tab with `windowId` or `groupId` -1. Its line says `minus1_adopt=seen` or `not_seen`. `seen` means the group id changed or the window has more than one group, which is the effect a -1 adopt left before #50. It now points to another cause. `seen` implies `group_same=no`, so `need` already fails the step. The row `a read with window -1 and a known group keeps the window of the group` in `extension/test/group.test.ts` holds the rule on the fake. Nothing has shown yet that `tabs.get` gives -1 during a drag, so `not_seen` proves little.
+- `PULLED-TAB` holds a real `drag` to reach a read of a tab with `windowId` or `groupId` -1. Its line says `minus1_adopt=seen` or `not_seen`. `seen` means the group id changed or the window has more than one group. A -1 adopt had that effect before #50. The store now writes nothing for window -1, so `seen` means another cause. `seen` implies `group_same=no`, which fails the step. The row `a read with window -1 and a known group keeps the window of the group` in `extension/test/group.test.ts` holds the rule on the fake. Nothing has shown yet that `tabs.get` gives -1 during a drag, so `not_seen` proves little.
 - `PULLED-TAB` also says `left_at=hold` or `left_at=drop`. That is evidence, not a verdict.
 - `UC20-*` read the badge through its tooltip, as a proxy. AX probably cannot read the badge text, and the action is unpinned by default. A missed read is `NOTE ... badge=not read`, not a PASS.
 - `CANCEL-ORDER` is a smoke test. It cannot force the gap in `flush`, so a PASS does not clear that item.

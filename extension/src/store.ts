@@ -313,11 +313,12 @@ export function forgetGroup(groupId: number): Promise<void> {
 
 // A moved group keeps its id (from source, not tested live), so the id leaves the
 // client's old window here. A windowId of -1 names no window, so it writes nothing and
-// the next read decides. Whether tabs.get reads -1 in a drag is unverified.
+// the next event decides.
 export function adoptGroup(client: string, windowId: number, groupId: number): Promise<void> {
   return enqueue(async () => {
+    if (windowId === chrome.windows.WINDOW_ID_NONE) return;
     const { gone = [], groups = {} } = await readItems(STORAGE_KEYS.gone, STORAGE_KEYS.groups);
-    if (gone.includes(client) || windowId === chrome.windows.WINDOW_ID_NONE) return;
+    if (gone.includes(client)) return;
     const others = Object.entries(groups[client] ?? {}).filter(([, id]) => id !== groupId);
     const windows = { ...Object.fromEntries(others), [windowId]: groupId };
     await chrome.storage.session.set({
