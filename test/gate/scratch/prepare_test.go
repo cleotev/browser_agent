@@ -248,6 +248,34 @@ func TestPrepareMovesFailedHome(t *testing.T) {
 	}
 }
 
+// A live pid with no lock stays on record. Prepare must still finish, and the record
+// goes aside with the old home.
+func TestPrepareMovesKeptRecordAside(t *testing.T) {
+	b := newFakeBed(t)
+	dir := filepath.Dir(b.L.Home)
+	b.addRecord(t, 100, 1)
+	if err := b.Stop(false); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Prepare(filepath.Join(dir, "out")); err != nil {
+		t.Fatal(err)
+	}
+	if len(b.procs.signals) != 0 {
+		t.Fatalf("signals = %+v, want none", b.procs.signals)
+	}
+	if list := b.records(t); len(list) != 0 {
+		t.Errorf("records of the new home = %+v", list)
+	}
+	moved, err := filepath.Glob(filepath.Join(dir, "failed-*", "home"))
+	if err != nil || len(moved) != 1 {
+		t.Fatalf("moved homes = %v, %v", moved, err)
+	}
+	list, err := ReadRecords(Layout{Home: moved[0]})
+	if err != nil || len(list) != 1 || list[0].PID != 100 {
+		t.Errorf("records of the old home = %+v, %v", list, err)
+	}
+}
+
 func TestPrepareListerErrorFails(t *testing.T) {
 	b, out := prepareBed(t)
 	b.Lister = func() ([]int, error) { return nil, errors.New("lister failed") }

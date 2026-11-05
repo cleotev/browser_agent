@@ -30,15 +30,18 @@ func TestStopSignalsOnlyRecordedPid(t *testing.T) {
 
 func TestLeftoverNoLockNoSignal(t *testing.T) {
 	b := newFakeBed(t)
-	b.addRecord(t, 100, 1)
+	r := b.addRecord(t, 100, 1)
 	if err := b.Stop(false); err != nil {
 		t.Fatal(err)
 	}
 	if len(b.procs.signals) != 0 {
 		t.Fatalf("signals = %+v, want none", b.procs.signals)
 	}
-	if list := b.records(t); len(list) != 0 {
-		t.Errorf("records = %+v, want the record dropped", list)
+	if list := b.records(t); len(list) != 1 || !list[0].Same(r) {
+		t.Errorf("records = %+v, want the record kept", list)
+	}
+	if want := "pids [100] are alive with no scratch lock"; !strings.Contains(b.log.String(), want) {
+		t.Errorf("no note %q in %q", want, b.log.String())
 	}
 }
 
@@ -193,7 +196,9 @@ func TestStopPendingKeptBeforeDeadline(t *testing.T) {
 	}
 }
 
-func TestStopPendingDroppedAfterDeadline(t *testing.T) {
+// After its deadline a record is not pending, so no wait hangs on it. The live pid
+// stays on record, with no signal.
+func TestStopPendingEndsAfterDeadline(t *testing.T) {
 	b := newFakeBed(t)
 	r := b.addRecord(t, 100, 1)
 	if err := UpdateRecords(b.L, func([]Record) []Record {
@@ -206,7 +211,7 @@ func TestStopPendingDroppedAfterDeadline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if kept != 0 || len(b.records(t)) != 0 {
+	if kept != 0 || len(b.records(t)) != 1 {
 		t.Fatalf("kept = %d, records = %+v", kept, b.records(t))
 	}
 	if len(b.procs.signals) != 0 {
@@ -329,15 +334,93 @@ func TestStopPassLiveUnlockedPidKeepsHome(t *testing.T) {
 	b := newFakeBed(t)
 	writeBefore(t, b)
 	b.addRecord(t, 100, 1)
-	if err := b.Stop(true); err == nil || !strings.Contains(err.Error(), "100") {
-		t.Fatalf("err = %v, want a failure that names the pid", err)
+	for range 2 { // The record is the only memory of the pid, so a second try also fails.
+		if err := b.Stop(true); err == nil || !strings.Contains(err.Error(), "100") {
+			t.Fatalf("err = %v, want a failure that names the pid", err)
+		}
+		if len(b.procs.signals) != 0 {
+			t.Errorf("signals = %+v, want none", b.procs.signals)
+		}
+		if !exists(b.L.homeMarker()) || !exists(b.L.Root) {
+			t.Fatal("a failed pass removed something")
+		}
+	}
+}
+
+func TestStopPassAfterLiveUnlockedPidDies(t *testing.T) {
+	b := newFakeBed(t)
+	writeBefore(t, b)
+	b.addRecord(t, 100, 1)
+	if err := b.Stop(true); err == nil {
+		t.Fatal("a pass worked with a live pid")
+	}
+	b.procs.table[100].dead = true
+	if err := b.Stop(true); err != nil {
+		t.Fatal(err)
+	}
+	if exists(b.L.Home) || exists(b.L.Root) {
+		t.Error("a pass kept the home or the root")
 	}
 	if len(b.procs.signals) != 0 {
 		t.Errorf("signals = %+v, want none", b.procs.signals)
 	}
-	if !exists(b.L.Gate()) {
-		t.Error("the home was removed")
+}
+
+func TestStopDropsKeptRecordOfReusedPid(t *testing.T) {
+	b := newFakeBed(t)
+	b.addRecord(t, 100, 1)
+	if err := b.Stop(false); err != nil {
+		t.Fatal(err)
 	}
+	b.procs.table[100].started = 2
+	if err := b.Stop(false); err != nil {
+		t.Fatal(err)
+	}
+	if list := b.records(t); len(list) != 0 {
+		t.Errorf("records = %+v, want the record dropped", list)
+	}
+}
+
+// corruptingProcs damages the record file during the stop rule, so the read at the
+// start of a stop works and only the read after the rule fails.
+type corruptingProcs struct {
+	*fakeProcs
+	file string
+}
+
+func (p corruptingProcs) Info(pid int) (int64, bool) {
+	if err := os.WriteFile(p.file, []byte("{bad"), 0o600); err != nil {
+		panic(err)
+	}
+	return p.fakeProcs.Info(pid)
+}
+
+func TestStopRecordReadErrorAfterRule(t *testing.T) {
+	bed := func(t *testing.T) *fakeBed {
+		b := newFakeBed(t)
+		writeBefore(t, b)
+		b.addRecord(t, 100, 1)
+		b.Procs = corruptingProcs{b.procs, b.L.recordPath()}
+		return b
+	}
+	t.Run("a pass fails", func(t *testing.T) {
+		b := bed(t)
+		if err := b.Stop(true); !errors.Is(err, ErrCorruptRecords) {
+			t.Fatalf("err = %v", err)
+		}
+		if !exists(b.L.homeMarker()) {
+			t.Error("the home was removed")
+		}
+	})
+	t.Run("no pass notes it", func(t *testing.T) {
+		b := bed(t)
+		if err := b.Stop(false); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(b.log.String(), "note: "+ErrCorruptRecords.Error()) {
+			t.Errorf("no note in %q", b.log.String())
+		}
+	})
 }
 
 func TestStopPassKeepsUnmarkedRoot(t *testing.T) {

@@ -290,6 +290,26 @@ func TestLockOfReusedPidIsNotLive(t *testing.T) {
 	}
 }
 
+// The two lock rules differ on a stale lock that names a reused pid. That process
+// did not write the lock, so it gets no record, but start still refuses to run beside
+// it, and it gets no signal.
+func TestStartRefusesLockOfReusedPid(t *testing.T) {
+	b := newFakeBed(t)
+	setLock(t, b.L, 100)
+	b.procs.add(100, time.Now().Add(time.Hour).UnixMicro())
+	if pid, err := b.LockPID(); err == nil {
+		t.Fatalf("LockPID = %d", pid)
+	}
+	// noChrome would end a start at the spawn, so this error came before it.
+	_, err := b.Start(DefaultProfile, os.Getpid())
+	if err == nil || !strings.Contains(err.Error(), "the lock names live pid 100") {
+		t.Fatalf("err = %v", err)
+	}
+	if len(b.procs.signals) != 0 {
+		t.Errorf("signals = %+v", b.procs.signals)
+	}
+}
+
 func TestLaunchRefusesFolderWithoutMarker(t *testing.T) {
 	for _, name := range []string{"home", "root"} {
 		t.Run(name, func(t *testing.T) {

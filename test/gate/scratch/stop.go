@@ -21,7 +21,8 @@ const (
 
 // stopOne applies the stop rule to one record. A signal needs a matching start
 // time and a lock that names the pid. kept is true for a pending record: a Chrome
-// that may still write its lock.
+// that may still write its lock. A live pid that no lock names gets no signal and
+// its record stays, so pids.json keeps the only list of what stop left alive.
 func (h *Harness) stopOne(r Record) (kept bool, err error) {
 	started, alive := h.Procs.Info(r.PID)
 	if !alive || started != r.Started {
@@ -32,8 +33,7 @@ func (h *Harness) stopOne(r Record) (kept bool, err error) {
 			return true, nil
 		}
 		h.logf("pid %d: no scratch lock names it, no signal", r.PID)
-		h.unstopped = append(h.unstopped, r.PID)
-		return false, dropRecord(h.L, r)
+		return false, nil
 	}
 	if err := h.Procs.Signal(r.PID, syscall.SIGTERM); err != nil && !errors.Is(err, syscall.ESRCH) {
 		return false, fmt.Errorf("scratch: stop pid %d: %w", r.PID, err)
@@ -74,7 +74,8 @@ func (h *Harness) waitDead(r Record) bool {
 }
 
 // stopRecords applies the stop rule once to each record in scope and returns how
-// many stay pending. A corrupt list is an error with no signal. Every record gets
+// many stay pending. A live pid that no lock names does not count as pending, so
+// its record ends no wait. A corrupt list is an error with no signal. Every record gets
 // its turn, and the first error is returned.
 func (h *Harness) stopRecords(scope func(Record) bool) (kept int, err error) {
 	list, err := ReadRecords(h.L)
@@ -97,7 +98,7 @@ func (h *Harness) stopRecords(scope func(Record) bool) (kept int, err error) {
 }
 
 // stopSettled runs stopRecords until no record is pending. A record is pending for
-// at most LockWait, so this ends.
+// at most LockWait, so this ends. Records can stay after it: see stopOne.
 func (h *Harness) stopSettled(scope func(Record) bool) error {
 	for {
 		kept, err := h.stopRecords(scope)
@@ -113,7 +114,9 @@ func everyRecord(Record) bool { return true }
 // Stop stops all recorded pids. With pass it also compares the real Chrome pids
 // and removes the marked home and root. With no pass the home stays as evidence.
 // A real pid that went away fails a pass and keeps the home, because the harness
-// cannot tell a quit by the user from damage by the run. The failure names the pid.
+// cannot tell a quit by the user from damage by the run. A live recorded pid that
+// no lock names also fails a pass and keeps the home, because that Chrome may still
+// use the folders. Each failure names the pid. With no pass such a pid is a note.
 func (h *Harness) Stop(pass bool) error {
 	if pass {
 		if _, err := os.Lstat(h.L.Home); errors.Is(err, fs.ErrNotExist) {
@@ -123,15 +126,25 @@ func (h *Harness) Stop(pass bool) error {
 	if err := h.stopSettled(everyRecord); err != nil {
 		return err
 	}
+	left, err := h.leftPids()
 	if !pass {
+		switch {
+		case err != nil:
+			h.logf("note: %v", err)
+		case len(left) > 0:
+			h.logf("note: pids %v are alive with no scratch lock, their records stay", left)
+		}
 		h.noteReal()
 		return nil
 	}
 	if !isMarked(h.L.homeMarker()) {
 		return fmt.Errorf("scratch: %s has no marker, it stays", h.L.Home)
 	}
-	if len(h.unstopped) > 0 {
-		return fmt.Errorf("scratch: pids %v are alive with no scratch lock, %s stays", h.unstopped, h.L.Home)
+	if err != nil {
+		return err
+	}
+	if len(left) > 0 {
+		return fmt.Errorf("scratch: pids %v are alive with no scratch lock, %s stays", left, h.L.Home)
 	}
 	gone, added, err := h.compareReal()
 	if err != nil {
@@ -149,6 +162,21 @@ func (h *Harness) Stop(pass bool) error {
 		}
 	}
 	return h.remove(h.L.Home)
+}
+
+// leftPids returns the pids that are still on record after stopSettled. The stop
+// rule drops a record once its pid is dead or reused, so each one is a live pid that
+// no lock names.
+func (h *Harness) leftPids() ([]int, error) {
+	list, err := ReadRecords(h.L)
+	if err != nil {
+		return nil, err
+	}
+	var pids []int
+	for _, r := range list {
+		pids = append(pids, r.PID)
+	}
+	return pids, nil
 }
 
 // noteReal reports a real pid change on a run that is not a pass.

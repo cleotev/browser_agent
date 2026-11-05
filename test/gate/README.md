@@ -112,13 +112,14 @@ These come from spec 17.1, "Gate runs", item 4.
 
 `stop` sends SIGTERM, waits 15 s, and then sends SIGKILL. With no record it exits 0, so it can run twice.
 
-- `stop` keeps the home as evidence.
-- `stop --pass` also compares the real Chrome pids with `real-before`. If one went away, it exits 1, names the pid, and keeps the home. A new real pid is only a note. If they agree, it removes the marked root and home.
+- A live recorded pid that no lock names gets no signal, and its record stays. The record drops once the pid dies.
+- `stop` keeps the home as evidence. It logs a note for a pid that it left alive, and it exits 0.
+- `stop --pass` fails on a live pid with no lock: it exits 1, names the pid, and keeps the home. It also compares the real Chrome pids with `real-before`. If one went away, it exits 1, names the pid, and keeps the home. A new real pid is only a note. If all agree, it removes the marked root and home.
 - `stop --pass` with the home already gone exits 0.
 
-**Watcher.** `start`, `setup`, `debug`, and `adopt` each start one detached `scratch watch` for their owner. It checks every 500 ms. When the owner is gone, it stops that owner's records and keeps the home. So a script needs no trap: exit, crash, SIGTERM, and SIGKILL all end the same way. A watcher ends when its owner has no record left, or when the home is gone. It logs to `gate/watch.log`.
+**Watcher.** `start`, `setup`, `debug`, and `adopt` each start one detached `scratch watch` for their owner. It checks every 500 ms. When the owner is gone, it stops that owner's records once and keeps the home. So a script needs no trap: exit, crash, SIGTERM, and SIGKILL all end the same way. A watcher ends when no record of a live owner is left, or when the home is gone. A record that the stop left, such as a live pid with no lock, does not keep it running. It logs to `gate/watch.log`.
 
-**Next-run rule.** `prepare` stops every recorded pid that it finds. `start`, `setup`, and `debug` stop the records of a dead owner, wait for one that is still pending, and then refuse a live lock.
+**Next-run rule.** `prepare` stops every recorded pid that it finds, and it moves a kept record aside with the old home. `start`, `setup`, and `debug` stop the records of a dead owner, wait for one that is still pending, and then refuse a live lock.
 
 **A killed watcher.** If only the watcher dies, `stop` still works. If the owner dies too, the Chrome runs on until the next run. The next-run rule then stops it.
 

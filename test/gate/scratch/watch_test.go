@@ -5,6 +5,8 @@ package scratch
 import (
 	"os"
 	"os/exec"
+	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -192,6 +194,83 @@ func TestWatchRetriesPending(t *testing.T) {
 	}
 	if len(b.procs.signals) != 1 {
 		t.Fatalf("signals = %+v", b.procs.signals)
+	}
+}
+
+// watchLines returns the lines of the watcher log.
+func watchLines(t *testing.T, b *fakeBed) []string {
+	t.Helper()
+	data, err := os.ReadFile(b.L.WatchLog())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Split(strings.TrimSpace(string(data)), "\n")
+}
+
+// A stop leaves a live pid that no lock names on record. The watcher must not poll
+// it for the life of that pid, or watch.log would fill.
+func TestWatchExitsWithLiveUnlockedRecord(t *testing.T) {
+	b, r := watchBed(t)
+	if err := os.Remove(filepath.Join(b.L.Data(), singletonLock)); err != nil {
+		t.Fatal(err)
+	}
+	b.procs.table[ownerPid].dead = true
+	if err := b.Watch(ownerPid); err != nil {
+		t.Fatal(err)
+	}
+	if len(b.procs.signals) != 0 {
+		t.Fatalf("signals = %+v, want none", b.procs.signals)
+	}
+	if list := b.records(t); len(list) != 1 || !list[0].Same(r) {
+		t.Errorf("records = %+v, want the record kept", list)
+	}
+	if lines := watchLines(t, b); len(lines) != 1 {
+		t.Errorf("watch.log = %q, want one line", lines)
+	}
+}
+
+// A pid that outlives SIGKILL also stays on record, and the watcher still ends.
+func TestWatchExitsAfterFailedStop(t *testing.T) {
+	b, _ := watchBed(t)
+	b.procs.onSignal = nil
+	b.procs.table[ownerPid].dead = true
+	if err := b.Watch(ownerPid); err != nil {
+		t.Fatal(err)
+	}
+	if len(b.procs.signals) != 2 {
+		t.Fatalf("signals = %+v, want one stop", b.procs.signals)
+	}
+	if lines := watchLines(t, b); len(lines) != 2 {
+		t.Errorf("watch.log = %q, want the start and the failure", lines)
+	}
+}
+
+// A new owner can reuse the pid of a dead one in the same home. The kept record of
+// the dead owner must not end the watch on the live owner, or fill the log.
+func TestWatchKeptRecordLeavesLiveOwnerWatched(t *testing.T) {
+	b, _ := watchBed(t)
+	old := Record{PID: 200, Started: 2, Owner: ownerPid, OwnerStarted: 49, Kind: KindStart,
+		Spawned: b.clock.now.Add(-time.Hour)}
+	b.procs.add(200, 2)
+	if err := addRecord(b.L, old); err != nil {
+		t.Fatal(err)
+	}
+	b.clock.onTick = func(now time.Time) {
+		if b.clock.sleeps == 5 {
+			b.procs.table[ownerPid].dead = true
+		}
+	}
+	if err := b.Watch(ownerPid); err != nil {
+		t.Fatal(err)
+	}
+	if len(b.procs.signals) != 1 || b.procs.signals[0].pid != 100 {
+		t.Fatalf("signals = %+v, want one signal to the live owner's pid", b.procs.signals)
+	}
+	if list := b.records(t); len(list) != 1 || !list[0].Same(old) {
+		t.Errorf("records = %+v, want only the kept record", list)
+	}
+	if lines := watchLines(t, b); len(lines) != 2 {
+		t.Errorf("watch.log = %q, want one line for each owner", lines)
 	}
 }
 

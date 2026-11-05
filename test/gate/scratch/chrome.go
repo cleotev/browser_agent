@@ -42,8 +42,6 @@ type Harness struct {
 
 	Timing Timing
 	Driver Driver
-
-	unstopped []int // Live pids that stop left alone, because no lock names them.
 }
 
 // New returns a harness for l with the real process table and the default waits.
@@ -200,14 +198,17 @@ func checkProfile(profile string) error {
 // refuseLive runs the leftover rule for records whose owner is dead, and then
 // refuses a lock that a live process holds. Chrome would hand off to that process,
 // and start would then have nothing to report. It waits for a pending leftover,
-// which could otherwise take the lock from the Chrome of this run.
+// which could otherwise take the lock from the Chrome of this run. It differs from
+// lockHolder on purpose: any live pid in the lock counts here, also one that started
+// after the lock was written. A stale lock that names a reused pid is refused rather
+// than started beside. The run then needs a prepare, and that process gets no signal.
 func (h *Harness) refuseLive() error {
 	if err := h.stopSettled(h.ownerDead); err != nil {
 		return err
 	}
 	if pid, ok := ReadLock(h.L.Data()); ok {
 		if _, alive := h.Procs.Info(pid); alive {
-			return fmt.Errorf("scratch: pid %d holds the scratch lock in %s", pid, h.L.Data())
+			return fmt.Errorf("scratch: the lock names live pid %d in %s", pid, h.L.Data())
 		}
 	}
 	return nil
