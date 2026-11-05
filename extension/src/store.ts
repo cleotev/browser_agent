@@ -12,6 +12,8 @@ export const STORAGE_KEYS = {
   groups: "groups",
   clientColors: "client_colors",
   prompts: "prompts",
+  promptWindow: "prompt_window",
+  callRing: "call_ring",
 } as const;
 
 // What the badge reads, and so the keys whose change repaints it. The other keys
@@ -22,6 +24,20 @@ export const BADGE_KEYS = [
   STORAGE_KEYS.clients,
   STORAGE_KEYS.prompts,
 ] as const;
+
+// What the side panel reads, and so the keys whose change repaints it.
+export const PANEL_KEYS = [
+  STORAGE_KEYS.clients,
+  STORAGE_KEYS.tabSets,
+  STORAGE_KEYS.gone,
+  STORAGE_KEYS.hostError,
+  STORAGE_KEYS.prompts,
+  STORAGE_KEYS.callRing,
+] as const;
+
+// The panel names its window in the port name, because a side-panel context has
+// windowId -1 (from source, not tested live).
+export const PANEL_PORT_PREFIX = "lba-panel:";
 
 // The name of a client with no record, as after a tab_open before the first hello.
 export const UNKNOWN_CLIENT = "unknown";
@@ -58,9 +74,42 @@ interface TabPlace {
   groupId: number;
 }
 
-type Clients = Record<string, ClientRecord>;
+export interface PromptWaiter {
+  client: string;
+  client_name: string;
+  client_path: string;
+}
+
+// One open bind prompt. The first waiter is the client that the prompt names.
+export interface PromptRecord {
+  label: string;
+  profile_directory: string;
+  waiters: PromptWaiter[];
+  surface: "panel" | "window";
+  panel_window_id?: number;
+}
+
+export interface PromptAnswerMessage {
+  type: "prompt_answer";
+  browser_id: string;
+  answer: "confirmed" | "declined";
+}
+
+export interface CallEntry {
+  id: string;
+  client: string;
+  client_name: string;
+  tool: string;
+  site: string;
+  started_at: number;
+  ended_at: number | null;
+  status: "running" | "ok" | "error" | "lost";
+  code: string | null;
+}
+
+export type Clients = Record<string, ClientRecord>;
 type TabSets = Record<string, number[]>;
-type Prompts = Record<string, unknown>; // The record shape belongs to the writer.
+export type Prompts = Record<string, PromptRecord>; // By browser id.
 
 export interface BadgeInputs {
   sets: TabSets;
@@ -75,6 +124,7 @@ interface SessionItems {
   [STORAGE_KEYS.clients]: Clients;
   [STORAGE_KEYS.groups]: Groups;
   [STORAGE_KEYS.prompts]: Prompts;
+  [STORAGE_KEYS.callRing]: CallEntry[];
 }
 
 // chrome.storage has no transaction, so every access takes a turn on one chain.
@@ -119,6 +169,22 @@ export function updateSession<T>(key: string, change: (current: T | undefined) =
     const next = change(await readSession<T>(key));
     await chrome.storage.session.set({ [key]: next });
     return next;
+  });
+}
+
+// The clients go with the ring in one read, because a call's start and end can
+// come in one turn. The worker writes only a changed ring, so a change that returns
+// its input costs no onChanged.
+export function updateRing(
+  change: (ring: CallEntry[], clients: Clients) => CallEntry[],
+): Promise<void> {
+  return enqueue(async () => {
+    const { call_ring: ring = [], clients = {} } = await readItems(
+      STORAGE_KEYS.callRing,
+      STORAGE_KEYS.clients,
+    );
+    const next = change(ring, clients);
+    if (next !== ring) await chrome.storage.session.set({ [STORAGE_KEYS.callRing]: next });
   });
 }
 
@@ -281,6 +347,27 @@ export function readBadgeInputs(): Promise<BadgeInputs> {
     } = await readItems(...BADGE_KEYS);
     return { sets, gone, clients, prompts };
   });
+}
+
+export function getPrompts(): Promise<Prompts> {
+  return enqueue(async () => (await readSession<Prompts>(STORAGE_KEYS.prompts)) ?? {});
+}
+
+export function updatePrompts(change: (prompts: Prompts) => Prompts): Promise<Prompts> {
+  return updateSession<Prompts>(STORAGE_KEYS.prompts, (prompts = {}) => change(prompts));
+}
+
+export function getPromptWindow(): Promise<number | null> {
+  return enqueue(async () => (await readSession<number>(STORAGE_KEYS.promptWindow)) ?? null);
+}
+
+export function setPromptWindow(windowId: number | null): Promise<void> {
+  const key = STORAGE_KEYS.promptWindow;
+  return enqueue(() =>
+    windowId === null
+      ? chrome.storage.session.remove(key)
+      : chrome.storage.session.set({ [key]: windowId }),
+  );
 }
 
 export async function markGone(client: string): Promise<void> {
