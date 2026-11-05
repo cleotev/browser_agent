@@ -36,7 +36,8 @@ function textNames(nodes: readonly AXNode[]): string[] {
   const stack = root === undefined ? [] : [root];
   const names: string[] = [];
   for (let node = stack.pop(); node !== undefined; node = stack.pop()) {
-    // Before the `ignored` check, so an ignored field keeps its subtree out as well.
+    // Chrome sends an ignored field with role `none`, so this check cannot see it
+    // (from source, not tested live). Its inner text stays out only if that is ignored too.
     if (FIELD_ROLES.has(node.role?.value)) continue;
     const name = node.name?.value;
     const isText = !node.ignored && node.role?.value === TEXT_ROLE;

@@ -11,6 +11,7 @@ import { unknownTabError } from "../dist/dispatch.js";
 import {
   answered,
   bootWorker,
+  commands,
   type Env,
   type FakeChrome,
   flush,
@@ -141,10 +142,6 @@ async function walk(env: Env, tabId: number, max_chars: number) {
     cursor = result.result.more_cursor;
   } while (cursor !== undefined);
   return pages;
-}
-
-function commands(chrome: FakeChrome) {
-  return chrome.debugger.logged("sendCommand").map((entry) => entry.method);
 }
 
 function digits(length: number) {
@@ -356,6 +353,7 @@ test("an ignored text node gives nothing", async (t) => {
   assert.equal(await textOf(env, tabId, tree), "LBA-KEPT");
 });
 
+// The `ignored: true` rows are synthetic: Chrome sends an ignored field with role `none`.
 for (const role of ["textbox", "searchbox", "combobox", "spinbutton"]) {
   for (const ignored of [false, true]) {
     test(`each field role drops its whole subtree: ${role}, ignored ${ignored}`, async (t) => {
