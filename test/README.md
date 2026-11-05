@@ -13,7 +13,8 @@ The issue numbers are the planned users, from the plan of #5.
 | `test/probe` | MCP client on raw JSON lines. It runs a call list and prints what the server did. | #11, #21, #22, #23, gate scripts |
 | `test/fakeserver` | Stub MCP server that misbehaves on command. | The tests of `test/probe` |
 | `test/fakeext` | Library. A scripted fake extension on the native messaging link. | #7, #16, #17, #19, #21, #23 |
-| `test/fakeext/cmd/fakeext` | The same fake extension as a program. | #22, and the fake Chrome of #19 |
+| `test/fakeext/cmd/fakeext` | The same fake extension as a program. | #22 |
+| `test/fakechrome` | Library. Writes a shell script that stands in for the Chrome binary, and reads what each run logged. | #19 |
 | `test/internal/repo` | `Root` finds the repository root. `Build` builds a program. | `test/server`, `test/fakeext`, the tests of `test/probe`, `test/gate`, and `test/acceptance` |
 | `test/gate/scratch` | Library, tag `lbatest`. It starts, records, and stops a scratch Chrome. | `test/gate/scratch/cmd/scratch` |
 | `test/gate/scratch/cmd/scratch` | The `scratch` program of the gate runs. | #20, #21, #22, #23, gate scripts |
@@ -454,6 +455,22 @@ Each client has one tab set, keyed by the envelope's `client`.
 - One client's tab is `unknown_tab` for another client, so clients stay apart.
 - `client_gone` drops one client's set.
 - The end of a link clears all sets. An old id then gets `unknown_tab`. Records stay.
+
+## `test/fakechrome`
+
+A library for tests of `browser_launch`. It writes a shell script that stands in for the Chrome binary. The real Chrome never runs through this package.
+
+```go
+fakechrome.Write(t, path, fakechrome.Hold)
+runs := fakechrome.WaitRuns(t, filepath.Dir(path), 1, 5*time.Second)
+```
+
+- `Write` writes the script with mode 0755 and makes the parent folders. It refuses a path under `/Applications/`. In `lbatest` builds, the path is `<root>/bin/chrome`.
+- The tail sets what the script does after the log. `Hold` runs `sleep 30`. `Exit(code)` exits with that code, as a singleton hand-off does.
+- Each run writes one log beside the script, with a temporary file and a rename, so a read never sees a partial run. The log has the pid, `$0`, umask, `HOME`, `CFFIXED_USER_HOME`, `LBA_TEST_ROOT`, and each argument.
+- `Runs` takes the folder of the script, not its path. It returns the finished logs, sorted by pid. The script writes the log, so it can come after the exec.
+- `WaitRuns` polls `Runs` until the folder holds at least `n` logs, and fails the test at the limit. It returns all logs it read, so a test that needs exactly `n` checks the length.
+- The cleanup stops each logged process by pid, never by name or pattern. Make the temporary folder before `Write`, so that the cleanup runs before the folder goes.
 
 ## Run the tests
 

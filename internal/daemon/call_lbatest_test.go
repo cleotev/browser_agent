@@ -114,6 +114,9 @@ func TestDefaultTimings(t *testing.T) {
 		ping:        20 * time.Second,
 		request:     35 * time.Second,
 		serveWait:   500 * time.Millisecond,
+
+		launchWait:    15 * time.Second,
+		progressEvery: 5 * time.Second,
 	}
 	if got != want {
 		t.Errorf("timings %+v, want %+v", got, want)

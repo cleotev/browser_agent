@@ -29,12 +29,17 @@ type mcpReply struct {
 
 // mcpSend runs one tools/call on a goroutine. args is JSON, and "" sends none.
 func mcpSend(ctx context.Context, cs *mcp.ClientSession, name, args string) <-chan mcpReply {
+	params := &mcp.CallToolParams{Name: name}
+	if args != "" {
+		params.Arguments = json.RawMessage(args)
+	}
+	return mcpSendParams(ctx, cs, params)
+}
+
+// mcpSendParams runs one tools/call with params on a goroutine.
+func mcpSendParams(ctx context.Context, cs *mcp.ClientSession, params *mcp.CallToolParams) <-chan mcpReply {
 	ch := make(chan mcpReply, 1)
 	go func() {
-		params := &mcp.CallToolParams{Name: name}
-		if args != "" {
-			params.Arguments = json.RawMessage(args)
-		}
 		res, err := cs.CallTool(ctx, params)
 		ch <- mcpReply{res, err}
 	}()
@@ -447,15 +452,6 @@ func TestOverrideReplacesForward(t *testing.T) {
 	}
 	wantRefusal(t, mcpCall(t, cs, "tab_list", ""), proto.CodeExtensionAsleep, proto.SourceBuiltin)
 	h.wantNoLines(t, f)
-}
-
-func TestLaunchPlaceholder(t *testing.T) {
-	_, cs := startMCPDaemon(t, daemonOpts{settings: settingsWithLaunch()})
-	block := mcpCall(t, cs, "browser_launch", "")
-	wantRefusal(t, block, proto.CodeLaunchFailed, proto.SourceBuiltin)
-	if strings.Contains(block["fix"].(string), "browser_launch") {
-		t.Errorf("fix = %v", block["fix"])
-	}
 }
 
 // TestConcurrentCalls runs good calls, bad calls, and events at the same time. Each

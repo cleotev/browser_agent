@@ -270,6 +270,18 @@ func (d *Daemon) Changed() <-chan struct{} {
 func (d *Daemon) SetChoice(dir string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	d.setChoiceLocked(dir)
+}
+
+// setChoiceLocked is the one writer of the choice. An open run for another directory
+// loses its setChoice, so its late confirm cannot move the calls off this newer
+// choice (rule R1).
+func (d *Daemon) setChoiceLocked(dir string) {
 	d.choice = dir
+	for _, run := range d.runs {
+		if run.dir != dir {
+			run.setChoice = false
+		}
+	}
 	d.broadcastLocked()
 }

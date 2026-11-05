@@ -81,7 +81,24 @@ func (d *Daemon) ControlTo(ctx context.Context, id, name string, args any) Reply
 	if err != nil {
 		return refused(reqID, badArgs(err))
 	}
-	return d.route(ctx, e, func(context.Context) (*link, *proto.Error) { return d.newestLink(id) })
+	return d.route(ctx, e, d.linkOf(id))
+}
+
+// CallTo sends a tool request to the newest open link of browser id and waits for
+// the response, with the limits of Call. It uses no browser choice, as ControlTo
+// does. Nil args becomes {}.
+func (d *Daemon) CallTo(ctx context.Context, id, tool string, args any) Reply {
+	reqID := newID()
+	e, err := proto.NewRequest(reqID, tool, args)
+	if err != nil {
+		return refused(reqID, badArgs(err))
+	}
+	return d.route(ctx, e, d.linkOf(id))
+}
+
+// linkOf returns the find function of route for browser id.
+func (d *Daemon) linkOf(id string) func(context.Context) (*link, *proto.Error) {
+	return func(context.Context) (*link, *proto.Error) { return d.newestLink(id) }
 }
 
 // route checks e, finds its link, and sends e. A message that fails the checks

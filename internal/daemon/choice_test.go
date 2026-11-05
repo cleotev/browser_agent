@@ -1,8 +1,10 @@
 package daemon
 
 import (
+	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cleotev/browser_agent/internal/pairing"
 	"github.com/cleotev/browser_agent/internal/proto"
@@ -151,4 +153,29 @@ func TestAmbiguousMessageListsBrowsers(t *testing.T) {
 			t.Errorf("message %q does not hold %s", got, want)
 		}
 	}
+}
+
+// TestSettleEnds covers the two ends of settle that decide does not see.
+func TestSettleEnds(t *testing.T) {
+	long := timings{startWait: time.Hour, pendingWait: time.Hour}
+
+	t.Run("a mismatch ends the wait", func(t *testing.T) {
+		d := bareDaemon(t, Config{})
+		d.t = long
+		off := proto.MustError(proto.CodeProtocolMismatch, "versions differ", "Rebuild.", proto.SourceBuiltin)
+		d.links = []*link{{mismatch: &off}, {browserID: ""}}
+		if _, refusal := d.settle(t.Context()); refusal == nil || refusal.Code != off.Code {
+			t.Errorf("refusal %v, want the mismatch", refusal)
+		}
+	})
+
+	t.Run("a cancelled call", func(t *testing.T) {
+		d := bareDaemon(t, Config{})
+		d.t = long
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		if _, refusal := d.settle(ctx); refusal == nil || refusal.Message != callCancelled().Message {
+			t.Errorf("refusal %v, want the cancelled call", refusal)
+		}
+	})
 }

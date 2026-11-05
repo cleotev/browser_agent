@@ -337,7 +337,7 @@ func TestRespondKeepsEventsOfCancelledCall(t *testing.T) {
 
 // bannedWord matches the words that a refusal must not hold. tab_list is a tool
 // and not a rule list, and the underscore keeps it out of the match.
-var bannedWord = regexp.MustCompile(`\.md\b|\bconfig\b|\blist\b|/Users|/\.config|policy\.yaml`)
+var bannedWord = regexp.MustCompile(`\.md\b|\bconfig\b|\blist\b|/Users|/\.config|policy\.yaml|Local State`)
 
 // daemonRefusals returns each refusal the daemon can build, with the given launch
 // setting.
@@ -351,6 +351,13 @@ func daemonRefusals(t *testing.T, launch bool) []proto.Error {
 		r.ambiguous([]pairing.Record{work, work}, 0),
 		r.ambiguous([]pairing.Record{work}, 1),
 		r.ambiguous(nil, 2),
+		r.ambiguousAs("more than one profile paired", []pairing.Record{work, work}, 0),
+		unknownProfile([]string{"Default", "Profile 1"}),
+		extensionMissing(),
+		bindDeclined(),
+		localStateFailed(),
+		startFailed(),
+		pairingWriteFailed(),
 		asleep(),
 		tooLarge(proto.TypeRequest),
 		tooLarge(proto.TypeControl),
