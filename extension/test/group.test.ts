@@ -699,6 +699,41 @@ test("joinGroup for a gone client detaches, returns false, and writes nothing", 
 
 // --- Boundaries and races
 
+// afterFirstTitle runs `step` in the turn after the join's title write, so the step
+// lands before the set write.
+function afterFirstTitle(chrome: FakeChrome, step: () => void) {
+  const real = chrome.tabGroups.update;
+  chrome.tabGroups.update = async (...args: Parameters<typeof real>) => {
+    const group = await real(...args);
+    chrome.tabGroups.update = real;
+    step();
+    return group;
+  };
+}
+
+test("a tab closed during its join leaves no dead tab in the set", async (t) => {
+  const env = await bootGroups(t);
+  afterFirstTitle(env.chrome, () => env.chrome.closeTab(FIRST_TAB));
+
+  await open(env, "open");
+
+  assert.deepEqual(await env.mods.store.getTabs(CLIENT), []);
+  assert.equal(env.chrome.action.text, "");
+});
+
+test("a tab pulled during its join leaves the set with no session", async (t) => {
+  const env = await bootGroups(t);
+  afterFirstTitle(env.chrome, () => {
+    env.chrome.tabs.state.set(FIRST_TAB, { groupId: NO_GROUP, windowId: WINDOW_A });
+    env.chrome.tabs.onUpdated.fire(FIRST_TAB, { groupId: NO_GROUP });
+  });
+
+  await open(env, "open");
+
+  assert.deepEqual(await env.mods.store.getTabs(CLIENT), []);
+  assert.deepEqual(detachedTabs(env.chrome), [FIRST_TAB]);
+});
+
 test("ten clients wrap the colors", async (t) => {
   const env = await bootGroups(t);
   const colors: string[] = [];

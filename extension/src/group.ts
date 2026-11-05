@@ -4,7 +4,7 @@
 
 import { detachTab } from "./cdp.js";
 import { tabFailure, tabGone, tabStripBusy, tabStripError } from "./cdp_errors.js";
-import { ToolError } from "./dispatch.js";
+import { ToolError, onChain } from "./dispatch.js";
 import type { ClientUpdate, Groups } from "./store.js";
 import {
   UNKNOWN_CLIENT,
@@ -43,16 +43,6 @@ export function titleOf(name: string): string {
 // One chain for each client, so that two joins in one window make one group and a
 // retitle waits for a group that is being made.
 const chains = new Map<string, Promise<unknown>>();
-
-function onChain<T>(client: string, step: () => Promise<T>): Promise<T> {
-  const run = (chains.get(client) ?? Promise.resolve()).then(step);
-  const done = run.catch(() => undefined);
-  chains.set(client, done);
-  void done.then(() => {
-    if (chains.get(client) === done) chains.delete(client);
-  });
-  return run;
-}
 
 async function stripCall<T>(call: () => Promise<T>): Promise<T> {
   try {
@@ -96,16 +86,21 @@ async function join(client: string, tabId: number, windowId: number): Promise<bo
   const existing = (await getGroups())[client]?.[windowId];
   const known = existing !== undefined && (await joinKnownGroup(tabId, existing));
   const groupId = known ? existing : await makeGroup(client, tabId, windowId);
-  if (await addTab(client, tabId, { windowId, groupId })) return true;
+  if (await addTab(client, tabId, { windowId, groupId })) {
+    await reconcile(client, tabId);
+    return true;
+  }
   await detachTab(tabId);
   return false;
 }
 
 // It ends after the set write, so a tab_open can answer on it. False means that the
-// client went gone. The tab is not in the set until the write, so its own onUpdated
-// stops at the owner check.
+// client went gone. The tab is not in the set until the write, so any event of the
+// join stops at the owner check, and the join looks again after the write. A tab
+// that closed or left in that time is then not in the set, and the next call on it
+// returns unknown_tab.
 export function joinGroup(client: string, tabId: number, windowId: number): Promise<boolean> {
-  return onChain(client, async () => {
+  return onChain(chains, client, async () => {
     try {
       return await join(client, tabId, windowId);
     } catch (thrown) {
@@ -133,8 +128,10 @@ async function reconcile(client: string, tabId: number): Promise<void> {
   let tab: chrome.tabs.Tab;
   try {
     tab = await chrome.tabs.get(tabId);
-  } catch {
-    return; // A closed tab: chrome.tabs.onRemoved handles it.
+  } catch (thrown) {
+    // onRemoved owns a close, but it finds nothing if the close beat the set write.
+    if (tabGone(thrown)) await removeTab(tabId);
+    return;
   }
   const groups = await getGroups();
   const { groupId, windowId } = tab;
@@ -168,7 +165,7 @@ export async function handleTabUpdated(
   if (changeInfo.groupId === undefined) return;
   try {
     const client = await ownerOf(tabId);
-    if (client !== null) await onChain(client, () => reconcile(client, tabId));
+    if (client !== null) await onChain(chains, client, () => reconcile(client, tabId));
   } catch (thrown) {
     console.error(thrown);
   }
@@ -185,13 +182,13 @@ export async function dropClient(client: string): Promise<void> {
 export async function retitleGroups({ client, previous, record }: ClientUpdate): Promise<void> {
   if (previous?.client_name === record.client_name) return;
   const title = titleOf(record.client_name);
-  await onChain(client, async () => {
-    for (const groupId of Object.values((await getGroups())[client] ?? {})) {
-      try {
-        await stripCall(() => chrome.tabGroups.update(groupId, { title }));
-      } catch (thrown) {
-        console.error(thrown);
-      }
-    }
+  await onChain(chains, client, async () => {
+    const ids = Object.values((await getGroups())[client] ?? {});
+    // Together, so that a drag costs the chain one retry delay and not one for each.
+    await Promise.all(
+      ids.map((groupId) =>
+        stripCall(() => chrome.tabGroups.update(groupId, { title })).catch(console.error),
+      ),
+    );
   });
 }

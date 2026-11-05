@@ -34,8 +34,10 @@ export function badgeTitle(inputs: BadgeInputs, fallback: string): string {
 
 async function paint(): Promise<void> {
   const inputs = await readBadgeInputs();
-  await chrome.action.setBadgeText({ text: badgeText(inputs) });
-  await chrome.action.setTitle({ title: badgeTitle(inputs, chrome.runtime.getManifest().name) });
+  await Promise.all([
+    chrome.action.setBadgeText({ text: badgeText(inputs) }),
+    chrome.action.setTitle({ title: badgeTitle(inputs, chrome.runtime.getManifest().name) }),
+  ]);
 }
 
 // A whole paint takes one turn on this chain, so a stale paint only runs before a

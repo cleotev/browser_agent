@@ -83,11 +83,6 @@ async function readSession<T>(key: string): Promise<T | undefined> {
   return items[key] as T | undefined;
 }
 
-async function readTwo<A, B>(a: string, b: string): Promise<[A | undefined, B | undefined]> {
-  const items = await chrome.storage.session.get([a, b]);
-  return [items[a] as A | undefined, items[b] as B | undefined];
-}
-
 async function readItems(...keys: (keyof SessionItems)[]): Promise<Partial<SessionItems>> {
   return (await chrome.storage.session.get(keys)) as Partial<SessionItems>;
 }
@@ -120,10 +115,7 @@ export function updateSession<T>(key: string, change: (current: T | undefined) =
 
 export function upsertClient(client: string, hello: HelloFields): Promise<ClientUpdate> {
   return enqueue(async () => {
-    const [clients = {}, gone = []] = await readTwo<Clients, string[]>(
-      STORAGE_KEYS.clients,
-      STORAGE_KEYS.gone,
-    );
+    const { clients = {}, gone = [] } = await readItems(STORAGE_KEYS.clients, STORAGE_KEYS.gone);
     const previous = clients[client] ?? null;
     const record: ClientRecord = {
       client_name: hello.client_name,
@@ -200,7 +192,7 @@ export async function ownerOf(tabId: number): Promise<string | null> {
 // One step, so that a hello cannot land between the read and the drop.
 export function takeTabSet(client: string): Promise<number[]> {
   return enqueue(async () => {
-    const [sets = {}, groups = {}] = await readTwo<TabSets, Groups>(
+    const { tab_sets: sets = {}, groups = {} } = await readItems(
       STORAGE_KEYS.tabSets,
       STORAGE_KEYS.groups,
     );
@@ -247,10 +239,7 @@ export function forgetGroup(groupId: number): Promise<void> {
 // client's old window here.
 export function adoptGroup(client: string, windowId: number, groupId: number): Promise<void> {
   return enqueue(async () => {
-    const [gone = [], groups = {}] = await readTwo<string[], Groups>(
-      STORAGE_KEYS.gone,
-      STORAGE_KEYS.groups,
-    );
+    const { gone = [], groups = {} } = await readItems(STORAGE_KEYS.gone, STORAGE_KEYS.groups);
     if (gone.includes(client)) return;
     const others = Object.entries(groups[client] ?? {}).filter(([, id]) => id !== groupId);
     const windows = { ...Object.fromEntries(others), [windowId]: groupId };
@@ -300,10 +289,7 @@ export async function markGone(client: string): Promise<void> {
 // later writes no set, as after client_gone.
 export function markAllGone(): Promise<void> {
   return enqueue(async () => {
-    const [clients = {}, gone = []] = await readTwo<Clients, string[]>(
-      STORAGE_KEYS.clients,
-      STORAGE_KEYS.gone,
-    );
+    const { clients = {}, gone = [] } = await readItems(STORAGE_KEYS.clients, STORAGE_KEYS.gone);
     await chrome.storage.session.set({
       [STORAGE_KEYS.gone]: [...new Set([...gone, ...Object.keys(clients)])],
     });
