@@ -248,9 +248,13 @@ func MustError(code ErrorCode, message, fix string, source ErrorSource) Error {
 	return e
 }
 
-// NewRequest returns a request envelope. Nil args becomes {}. Other args must
-// encode to a JSON object.
+// NewRequest returns a request envelope. It fails if id or tool is empty, because
+// the schema requires both. Nil args becomes {}. Other args must encode to a JSON
+// object.
 func NewRequest(id, tool string, args any) (Envelope, error) {
+	if id == "" || tool == "" {
+		return Envelope{}, errors.New("proto: request needs an id and a tool")
+	}
 	raw, err := objectOrEmpty("args", args)
 	if err != nil {
 		return Envelope{}, err
@@ -258,9 +262,13 @@ func NewRequest(id, tool string, args any) (Envelope, error) {
 	return Envelope{V: ProtocolVersion, ID: id, Type: TypeRequest, Tool: tool, Args: raw}, nil
 }
 
-// NewResponseOK returns a successful response envelope. Nil result becomes {}.
-// Other results must encode to a JSON object.
+// NewResponseOK returns a successful response envelope. It fails if id is empty,
+// because the waiting caller matches on it. Nil result becomes {}. Other results
+// must encode to a JSON object.
 func NewResponseOK(id string, result any) (Envelope, error) {
+	if id == "" {
+		return Envelope{}, errors.New("proto: response needs an id")
+	}
 	raw, err := objectOrEmpty("result", result)
 	if err != nil {
 		return Envelope{}, err
@@ -273,9 +281,13 @@ func NewResponseError(id string, e Error) Envelope {
 	return Envelope{V: ProtocolVersion, ID: id, Type: TypeResponse, OK: new(false), Error: &e}
 }
 
-// NewControl returns a control envelope. Nil args stays absent. Other args must
-// encode to a JSON object.
+// NewControl returns a control envelope. It fails if id or name is empty, because
+// the schema requires both. Nil args stays absent. Other args must encode to a
+// JSON object.
 func NewControl(id, name string, args any) (Envelope, error) {
+	if id == "" || name == "" {
+		return Envelope{}, errors.New("proto: control needs an id and a name")
+	}
 	var raw json.RawMessage
 	if args != nil {
 		var err error
@@ -340,9 +352,10 @@ func SetClient(raw []byte, client string) ([]byte, error) {
 
 // encodeJSON returns the JSON of v with no trailing newline. It does not escape
 // <, >, or &, because json.Marshal escapes them in raw values too, and that
-// grows a message toward a size limit. U+2028 and U+2029 come out as   and
-//  , also in raw values, because the Go 1.27 default encoding/json keeps
-// that escape on. The decoded value does not change.
+// grows a message toward a size limit. U+2028 and U+2029 come out as the
+// six-character escapes \u2028 and \u2029, also in raw values, because the
+// Go 1.27 default encoding/json keeps that escape on. The decoded value does
+// not change.
 func encodeJSON(v any) ([]byte, error) {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)

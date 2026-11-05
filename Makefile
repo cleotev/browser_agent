@@ -1,13 +1,14 @@
 export CGO_ENABLED := 0
 
 EXT_PRESENT := $(wildcard extension/package.json)
+EXT_DEPS := cd extension && { test -d node_modules || npm ci; }
 
 .PHONY: build test vet
 
 build:
 	go build -o lba ./cmd/lba
 ifneq ($(EXT_PRESENT),)
-	cd extension && { test -d node_modules || npm ci; } && ./node_modules/.bin/tsc -p .
+	$(EXT_DEPS) && ./node_modules/.bin/tsc -p .
 else
 	@echo "skip: extension/package.json not found, no tsc step"
 endif
@@ -15,7 +16,7 @@ endif
 test:
 	go test ./...
 ifneq ($(EXT_PRESENT),)
-	cd extension && { test -d node_modules || npm ci; } && npm test
+	$(EXT_DEPS) && npm test
 else
 	@echo "skip: extension/package.json not found, no npm test"
 endif

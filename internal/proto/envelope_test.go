@@ -361,6 +361,26 @@ func TestConstructorsRejectNonObject(t *testing.T) {
 	}
 }
 
+func TestConstructorsRejectEmptyIdentity(t *testing.T) {
+	tests := []struct {
+		name  string
+		build func() (Envelope, error)
+	}{
+		{"request no id", func() (Envelope, error) { return NewRequest("", "act", nil) }},
+		{"request no tool", func() (Envelope, error) { return NewRequest("a", "", nil) }},
+		{"response no id", func() (Envelope, error) { return NewResponseOK("", nil) }},
+		{"control no id", func() (Envelope, error) { return NewControl("", ControlPing, nil) }},
+		{"control no name", func() (Envelope, error) { return NewControl("a", "", nil) }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if _, err := tt.build(); err == nil {
+				t.Error("got no error")
+			}
+		})
+	}
+}
+
 func TestPeekRoute(t *testing.T) {
 	for _, c := range fixturesIn(t, "valid") {
 		t.Run(c.Rel, func(t *testing.T) {
@@ -468,6 +488,24 @@ func TestSetClientCaseVariantKey(t *testing.T) {
 				t.Errorf("client = %q in %s, want host", route.Client, got)
 			}
 		})
+	}
+}
+
+// The doc of CheckWriteSize relies on this: a daemon that sets Client measures
+// the same size as the host does after SetClient.
+func TestClientFieldMatchesSetClientSize(t *testing.T) {
+	const pid = "4242"
+	e, err := NewRequest("a", "act", map[string]any{"ref": "e1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tagged, err := SetClient(mustEncode(t, e), pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.Client = pid
+	if got, want := len(mustEncode(t, e)), len(tagged); got != want {
+		t.Errorf("encoded size %d, tagged size %d", got, want)
 	}
 }
 

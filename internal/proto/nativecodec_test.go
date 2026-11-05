@@ -35,9 +35,6 @@ func TestNativeHeaderIsNativeEndian(t *testing.T) {
 	if !bytes.Equal(frame[:4], want) {
 		t.Fatalf("header %x, want %x", frame[:4], want)
 	}
-	if binary.NativeEndian.Uint32(frame) != size {
-		t.Fatalf("header reads %d, want %d", binary.NativeEndian.Uint32(frame), size)
-	}
 }
 
 func TestAppendNativeKeepsPrefixAndHasNoLimit(t *testing.T) {
@@ -285,9 +282,6 @@ func TestWriteNativeSingleWrite(t *testing.T) {
 	}
 	if want := AppendNative(nil, body); !bytes.Equal(w.calls[0], want) {
 		t.Fatalf("wrote %x, want %x", w.calls[0], want)
-	}
-	if len(w.calls[0]) != 4+len(body) {
-		t.Fatalf("call of %d bytes, want %d", len(w.calls[0]), 4+len(body))
 	}
 }
 

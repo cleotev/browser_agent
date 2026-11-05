@@ -3,13 +3,9 @@ package proto
 import (
 	"bufio"
 	"bytes"
-	"encoding/json"
 	"errors"
 	"io"
 	"net"
-	"os"
-	"path/filepath"
-	"reflect"
 	"strings"
 	"testing"
 	"testing/iotest"
@@ -432,11 +428,7 @@ func TestWriteLineSingleWrite(t *testing.T) {
 }
 
 func TestWriteLineCompactsEmbeddedNewline(t *testing.T) {
-	path := filepath.Join("..", "..", "schema", "fixtures", "valid", "response_error.json")
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("read fixture: %v", err)
-	}
+	raw := readFixture(t, "valid/response_error.json")
 	if !bytes.Contains(raw, []byte("\n")) {
 		t.Fatal("the fixture has no newline, so this test proves nothing")
 	}
@@ -451,22 +443,13 @@ func TestWriteLineCompactsEmbeddedNewline(t *testing.T) {
 	if n := bytes.Count(out, []byte("\n")); n != 1 || !bytes.HasSuffix(out, []byte("\n")) {
 		t.Fatalf("output has %d newlines, want only the last byte: %q", n, out)
 	}
-	var want, got any
-	if err := json.Unmarshal(raw, &want); err != nil {
-		t.Fatalf("decode fixture: %v", err)
-	}
-	if err := json.Unmarshal(out, &got); err != nil {
-		t.Fatalf("decode output: %v", err)
-	}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("value changed: got %v, want %v", got, want)
-	}
+	sameJSON(t, out, raw)
 }
 
 // TestWriteLineCompactKeepsBytes pins what json.Compact does on this toolchain:
 // it changes whitespace only, so a relayed value keeps its bytes and its size.
 func TestWriteLineCompactKeepsBytes(t *testing.T) {
-	const value = `{"text":"<&>` + "  " + `","escaped":"< \/",` +
+	const value = `{"text":"<&>` + "\u2028\u2029" + `","escaped":"\u003c\u2028\/",` +
 		`"big":12345678901234567890,"float":1.0e2,"dup":1,"dup":2}`
 	spaced := strings.NewReplacer(`,"`, ",\n  \"", `{"`, "{\n  \"").Replace(value) + "\n"
 	var w recordingWriter
