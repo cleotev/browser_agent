@@ -12,6 +12,7 @@ import {
   bootWorker,
   CLIENT,
   clientGone,
+  commands,
   type Env,
   type FakeChrome,
   flush,
@@ -76,10 +77,6 @@ async function bootNav(t: TestContext) {
 
 function setLoading(chrome: FakeChrome, tabId: number) {
   chrome.tabs.state.set(tabId, { ...chrome.tabs.state.get(tabId)!, status: "loading" });
-}
-
-function commands(chrome: FakeChrome) {
-  return chrome.debugger.logged("sendCommand").map((entry) => entry.method);
 }
 
 function sentAs(chrome: FakeChrome, method: string) {

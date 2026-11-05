@@ -1052,6 +1052,10 @@ export function clientGone(client = CLIENT) {
   return { ...readFixture("event_client_gone.json"), client };
 }
 
+export function commands(chrome: FakeChrome) {
+  return chrome.debugger.logged("sendCommand").map((entry) => entry.method);
+}
+
 export function responses(port: FakePort) {
   return port.posted.filter((frame) => frame.type === "response");
 }
