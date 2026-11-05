@@ -633,6 +633,59 @@ func TestProbeNavigateErrors(t *testing.T) {
 	}
 }
 
+// TestProbeNavigateHistory shows both methods on the pipes. fakeext copies args.url
+// into page.url, so a history reply needs a Patch: the extension reads that url from
+// the tab, and the word "back" must never reach page.url.
+func TestProbeNavigateHistory(t *testing.T) {
+	root := newRoot(t)
+	const direct, earlier = "http://example.test/next", "http://example.test/start"
+	history := fakeext.Reply{Patch: json.RawMessage(fmt.Sprintf(
+		`{"result":{"method":"history"},"page":{"url":%q,"title":"LBA start"}}`, earlier))}
+	ext := startExt(t, root, &fakeext.Script{Tools: map[string][]fakeext.Reply{"navigate": {
+		{},
+		history,
+		history,
+		{Error: new(proto.MustError(proto.CodeBadArgs, "This tab has no history entry to go back to.",
+			"Call navigate with a url.", proto.SourceBuiltin))},
+	}}})
+	step := func(target string) string {
+		return fmt.Sprintf(`{"call":"navigate","args":{"tab_id":"$tab.tab_id","url":%q}}`, target)
+	}
+	lines := runProbe(t, root, listOf(
+		`{"call":"tab_open","save":"tab"}`,
+		step(direct),
+		step("back"),
+		step("forward"),
+		step("back"),
+	))
+	lines.wantOK(t, 1)
+	for _, c := range []struct {
+		step    int
+		method  string
+		pageURL string
+	}{
+		{2, "direct", direct},
+		{3, "history", earlier},
+		{4, "history", earlier},
+	} {
+		block := lines.wantOK(t, c.step)
+		wantResult := map[string]any{"status": "complete", "method": c.method}
+		if got := block["result"]; !reflect.DeepEqual(got, wantResult) {
+			t.Errorf("step %d: result = %v, want %v", c.step, got, wantResult)
+		}
+		if got := block["page"].(map[string]any)["url"]; got != c.pageURL {
+			t.Errorf("step %d: page.url = %v, want %v", c.step, got, c.pageURL)
+		}
+	}
+	if block := lines.wantCode(t, 5, proto.CodeBadArgs); block["source"] != "builtin" {
+		t.Errorf("source = %v", block["source"])
+	}
+	want := []string{"tab_open", "navigate", "navigate", "navigate", "navigate"}
+	if got := toolsSent(ext); !slices.Equal(got, want) {
+		t.Errorf("tools sent = %v, want %v", got, want)
+	}
+}
+
 // TestProbeBrowserStatus is T2 on the pipes: the group comes from the extension,
 // and the keys of the table come from the daemon.
 func TestProbeBrowserStatus(t *testing.T) {
