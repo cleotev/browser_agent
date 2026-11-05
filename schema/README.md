@@ -12,7 +12,7 @@ The `$id` values are identifiers. Nothing fetches them.
 
 `messages.schema.json` has four kinds of `$defs`:
 
-- Leaf defs: `version`, `id`, `client`, `browser_id`, `tab_id`, `tab_ids`, `error_code`, `error_source`, `error_text`, `error`, `detach_reason`, `page`, `page_with_text`, `group_item`, and `group`.
+- Leaf defs: `version`, `id`, `client`, `client_name`, `browser_id`, `tab_id`, `tab_ids`, `cdp`, `error_code`, `error_source`, `error_text`, `error`, `detach_reason`, `page`, `page_with_text`, `group_item`, and `group`.
 - The 17 forms in the root `oneOf`: `request`, `response_*`, `control_*`, and `event_*`.
 - `fields_<tool>`: the content of `result`. The MCP schema uses the same defs.
 - `result_<tool>`: the inner result of one tool.
@@ -23,7 +23,9 @@ The `$id` values are identifiers. Nothing fetches them.
 
 The audit log key `client` (spec 17.1, Audit) holds the `client_name`. That log key is not a wire field.
 
-`client` is optional on every form. It is required on `event_client_gone` and `event_debugger_detached`.
+`client` is optional on most forms, because the host sets it on messages from a daemon. It is required on `event_client_gone`, `event_debugger_detached`, `event_download_pending`, and `event_download_done`. An event with no `client` goes to every daemon, and these events belong to one client.
+
+`tab_id` and a group `id` have `minimum: 0`, so the Chrome values `TAB_ID_NONE` and `TAB_GROUP_ID_NONE` (-1) fail.
 
 ## Fixture routing
 
@@ -100,6 +102,7 @@ A consumer may replace the placeholders. `test/fakeext` must send the same `brow
 - A Go `omitempty` loses `ok: false`, `paired: false`, `args: {}`, `result: {}`, `lists: {}`, `events: []`, and `label: null`. Use `json.RawMessage` or pointers.
 - A pointer cannot hold all three states of a key that can be absent, `null`, or a string. `valid/event_hello_daemon.json` has no `label`, and `valid/event_hello_daemon_unpaired.json` has `label: null`. Use `json.RawMessage` with `omitempty` for `label` and `profile_directory` in the daemon `hello`.
 - `control_ping` has no `args`, and `request` has `args: {}`. Absent and empty must stay distinct.
+- In the daemon `hello`, `label`, `profile_directory`, and `paired` come as a set. The first `hello` has none of them, and a later `hello` has all three.
 
 The "no lost field" check is meaningful for `valid/*.json`. The files in `valid/mcp/` and `valid/results/` are not envelopes. #2 can hold them as raw values until #11 and #16 add types.
 
@@ -107,7 +110,7 @@ The "no lost field" check is meaningful for `valid/*.json`. The files in `valid/
 
 1. `events` is the first key of an MCP result.
 2. In a `hello`, `v` equals `protocol_version`.
-3. `profile` is `null` only when `paired` is `false`.
+3. `browser.profile` and `browser.label` are `null` if and only if the browser is unpaired. `result.paired` is `false` for that browser. Only `browser_status` and `browser_launch` show `paired`, so #16 checks this rule.
 4. Page-controlled strings appear only in a `page` object.
 
 For rule 1, check the raw bytes against the regex `^\s*\{\s*"events"\s*:`. This check applies to `valid/mcp/*.json`. `invalid/mcp/no_events.json` has no `events` key, because that is its defect. #11 should apply the same check to probe output.
@@ -126,7 +129,7 @@ The `browser_status` inner result is flat. The daemon table of spec 17.1 uses fo
 | `tab_id`, `page` | Copied from inner |
 | `result` | Copied from inner |
 | `result` for `browser_status` | `extension_version` and `group` from inner; `paired`, `protocol_version`, `permissions` from the daemon |
-| `result` for `browser_launch` | As for `browser_status`, plus `started` from inner |
+| `result` for `browser_launch` | As for `browser_status`, plus `started` from #19 |
 
 The daemon drops `browser_id` and `cdp`.
 
@@ -158,9 +161,15 @@ Each invalid fixture has one defect: it is its base file with one change. The ba
 | `invalid/client_gone_no_client.json` | `valid/event_client_gone.json` | Remove `/client` |
 | `invalid/debugger_detached_no_client.json` | `valid/event_debugger_detached.json` | Remove `/client` |
 | `invalid/request_extra_field.json` | `valid/request_act.json` | Add `/extra` = `true` |
+| `invalid/download_pending_no_client.json` | `valid/event_download_pending.json` | Remove `/client` |
+| `invalid/download_done_no_client.json` | `valid/event_download_done.json` | Remove `/client` |
+| `invalid/hello_daemon_partial.json` | `valid/event_hello_daemon_paired.json` | Remove `/paired` |
+| `invalid/hello_daemon_empty_client_name.json` | `valid/event_hello_daemon.json` | `/client_name` = `""` |
+| `invalid/tab_id_none.json` | `valid/event_user_done.json` | `/tab_id` = `-1` |
 | `invalid/mcp/no_events.json` | `valid/mcp/error_no_browser.json` | Remove `/events` |
 | `invalid/mcp/has_cdp.json` | `valid/mcp/success_navigate.json` | Add `/cdp` = `["Page.navigate"]` |
 | `invalid/mcp/result_has_cdp.json` | `valid/mcp/success_navigate.json` | Add `/result/cdp` = `["Page.navigate"]` |
 | `invalid/mcp/has_browser_id.json` | `valid/mcp/success_navigate.json` | Add `/browser/browser_id` = `"<uuid>"` |
 | `invalid/mcp/page_not_untrusted.json` | `valid/mcp/success_navigate.json` | `/page/untrusted` = `false` |
 | `invalid/mcp/text_at_top_level.json` | `valid/mcp/success_navigate.json` | Add `/text` = `"..."` |
+| `invalid/mcp/page_no_tab_id.json` | `valid/mcp/success_navigate.json` | Remove `/tab_id` |

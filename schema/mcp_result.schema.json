@@ -28,6 +28,10 @@
         }
       ]
     },
+    "events": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/event" }
+    },
     "browser": {
       "type": "object",
       "additionalProperties": false,
@@ -45,11 +49,9 @@
       "type": "object",
       "additionalProperties": false,
       "required": ["events", "browser", "result"],
+      "dependentRequired": { "page": ["tab_id"] },
       "properties": {
-        "events": {
-          "type": "array",
-          "items": { "$ref": "#/$defs/event" }
-        },
+        "events": { "$ref": "#/$defs/events" },
         "browser": { "$ref": "#/$defs/browser" },
         "tab_id": { "$ref": "messages.schema.json#/$defs/tab_id" },
         "page": { "$ref": "messages.schema.json#/$defs/page" },
@@ -71,10 +73,7 @@
       "additionalProperties": false,
       "required": ["events", "code", "message", "fix", "source"],
       "properties": {
-        "events": {
-          "type": "array",
-          "items": { "$ref": "#/$defs/event" }
-        },
+        "events": { "$ref": "#/$defs/events" },
         "code": { "$ref": "messages.schema.json#/$defs/error_code" },
         "message": { "$ref": "messages.schema.json#/$defs/error_text" },
         "fix": { "$ref": "messages.schema.json#/$defs/error_text" },

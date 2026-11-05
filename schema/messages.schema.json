@@ -24,12 +24,17 @@
     "version": { "type": "integer", "minimum": 1 },
     "id": { "type": "string", "minLength": 1 },
     "client": { "type": "string", "minLength": 1 },
+    "client_name": { "type": "string", "minLength": 1 },
     "browser_id": { "type": "string", "minLength": 1 },
-    "tab_id": { "type": "integer" },
+    "tab_id": { "type": "integer", "minimum": 0 },
     "tab_ids": {
       "type": "array",
       "items": { "$ref": "#/$defs/tab_id" },
       "minItems": 1
+    },
+    "cdp": {
+      "type": "array",
+      "items": { "type": "string" }
     },
     "error_code": {
       "enum": [
@@ -94,21 +99,15 @@
     },
     "page_with_text": {
       "type": "object",
-      "additionalProperties": false,
-      "required": ["untrusted", "url", "title", "text"],
-      "properties": {
-        "untrusted": { "const": true },
-        "url": { "type": "string" },
-        "title": { "type": "string" },
-        "text": { "type": "string" }
-      }
+      "$ref": "#/$defs/page",
+      "required": ["text"]
     },
     "group_item": {
       "type": "object",
       "additionalProperties": false,
       "required": ["id", "tab_ids"],
       "properties": {
-        "id": { "type": "integer" },
+        "id": { "type": "integer", "minimum": 0 },
         "tab_ids": {
           "type": "array",
           "items": { "$ref": "#/$defs/tab_id" }
@@ -145,10 +144,7 @@
         "type": { "const": "response" },
         "ok": { "const": true },
         "result": { "type": "object" },
-        "cdp": {
-          "type": "array",
-          "items": { "type": "string" }
-        }
+        "cdp": { "$ref": "#/$defs/cdp" }
       }
     },
     "response_error": {
@@ -162,10 +158,7 @@
         "type": { "const": "response" },
         "ok": { "const": false },
         "error": { "$ref": "#/$defs/error" },
-        "cdp": {
-          "type": "array",
-          "items": { "type": "string" }
-        }
+        "cdp": { "$ref": "#/$defs/cdp" }
       }
     },
     "control_ping": {
@@ -196,7 +189,7 @@
           "required": ["tab_id", "mode"],
           "properties": {
             "tab_id": { "$ref": "#/$defs/tab_id" },
-            "mode": { "type": "string" }
+            "mode": { "type": "string", "minLength": 1 }
           }
         }
       }
@@ -219,7 +212,7 @@
             "browser_id": { "$ref": "#/$defs/browser_id" },
             "label": { "type": "string" },
             "profile_directory": { "type": "string" },
-            "client_name": { "type": "string" },
+            "client_name": { "$ref": "#/$defs/client_name" },
             "client_path": { "type": "string" }
           }
         }
@@ -250,12 +243,17 @@
         "name": { "const": "hello" },
         "from": { "const": "daemon" },
         "protocol_version": { "$ref": "#/$defs/version" },
-        "client_name": { "type": "string" },
+        "client_name": { "$ref": "#/$defs/client_name" },
         "client_path": { "type": "string" },
         "lists": { "type": "object" },
         "label": { "type": ["string", "null"] },
         "profile_directory": { "type": ["string", "null"] },
         "paired": { "type": "boolean" }
+      },
+      "dependentRequired": {
+        "label": ["profile_directory", "paired"],
+        "profile_directory": ["label", "paired"],
+        "paired": ["label", "profile_directory"]
       }
     },
     "event_hello_extension": {
@@ -348,7 +346,7 @@
     "event_download_pending": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["v", "type", "name", "tab_id"],
+      "required": ["v", "type", "name", "client", "tab_id"],
       "properties": {
         "v": { "$ref": "#/$defs/version" },
         "client": { "$ref": "#/$defs/client" },
@@ -360,7 +358,7 @@
     "event_download_done": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["v", "type", "name", "tab_id", "answer"],
+      "required": ["v", "type", "name", "client", "tab_id", "answer"],
       "properties": {
         "v": { "$ref": "#/$defs/version" },
         "client": { "$ref": "#/$defs/client" },
@@ -440,7 +438,7 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "more_cursor": { "type": "string" }
+        "more_cursor": { "type": "string", "minLength": 1 }
       }
     },
 

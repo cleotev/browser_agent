@@ -776,7 +776,10 @@ browser_agent/
   internal/proto/            envelope, error codes
   internal/perm/             site permissions, block lists
   internal/audit/            audit log
-  schema/messages.schema.json   one schema for Go and TypeScript
+  schema/messages.schema.json   inner messages, shared by Go and TypeScript
+  schema/mcp_result.schema.json the JSON text block of an MCP result
+  schema/fixtures/           valid and invalid samples
+  schema/README.md           fixture rules and validator recipes
   extension/                 TypeScript, Manifest V3
     manifest.json
     src/worker.ts  native.ts  cdp.ts  refs.ts  perm.ts  group.ts
