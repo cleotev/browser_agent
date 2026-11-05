@@ -3,11 +3,11 @@
 // Chrome. The two rows that need Chrome end in cdp.ts.
 
 import type { ProtocolError } from "./proto.js";
-import { unknownTabError } from "./dispatch.js";
+import { RETRY_FIX, unknownTabError } from "./dispatch.js";
 
 // "retry" asks for one attach and one more send. "lost" means that the session
 // ended under the command, and only chrome.tabs.get can tell which error follows.
-export type Failure = ProtocolError | "retry" | "lost";
+type Failure = ProtocolError | "retry" | "lost";
 
 const POLICY_BLOCKS_PAGE: ProtocolError = {
   code: "policy_restricted",
@@ -90,7 +90,7 @@ export function mapFailure(thrown: unknown, tabId: number, label: string): Failu
   return {
     code: "cdp_error",
     message: `Chrome refused ${label}.`,
-    fix: "Call the tool again. If it fails again, tell the user.",
+    fix: RETRY_FIX,
     source: "builtin",
   };
 }

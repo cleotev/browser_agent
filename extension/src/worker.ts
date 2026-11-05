@@ -1,8 +1,8 @@
 // The service worker entry and the one composition point. Chrome starts the
 // worker only for listeners registered in the first turn, so nothing here awaits.
 
-import { detachAll, handleDetach } from "./cdp.js";
-import { registerTool } from "./dispatch.js";
+import { detachAll, handleDetach, stampCall } from "./cdp.js";
+import { onCall, registerTool } from "./dispatch.js";
 import {
   ALARM_PERIOD_MINUTES,
   RETRY_ALARM,
@@ -29,6 +29,7 @@ chrome.alarms
   .catch(console.error);
 chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(console.error);
 
+onCall(stampCall);
 onTeardown(detachAll);
 chrome.debugger.onDetach.addListener(handleDetach);
 

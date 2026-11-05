@@ -10,7 +10,16 @@ import { registerHooks } from "node:module";
 import { join } from "node:path";
 import type { TestContext } from "node:test";
 import { pathToFileURL } from "node:url";
-import { EXT_DIR, FIXTURES_DIR, fixtureRule, loadValidators, readJson } from "./support.ts";
+import {
+  chromeFailure,
+  DETACHED_TEXT,
+  EXT_DIR,
+  FIXTURES_DIR,
+  fixtureRule,
+  loadValidators,
+  notAttachedText,
+  readJson,
+} from "./support.ts";
 
 export const CLIENT = "4242";
 export const NOT_FOUND = "Specified native messaging host not found.";
@@ -22,11 +31,6 @@ const TIMER_APIS = { apis: ["setTimeout"] } as const;
 // The methods that no P0 tool may send (spec 18.1). bootWorker fails on one.
 export const FORBIDDEN_METHODS = ["Runtime.enable", "Page.enable", "DOMSnapshot.disable"];
 
-export const DETACHED_TEXT = "Detached while handling command.";
-
-export function notAttachedText(tabId: number) {
-  return `Debugger is not attached to the tab with id: ${tabId}.`;
-}
 
 registerHooks({
   resolve(specifier, context, nextResolve) {
@@ -161,12 +165,7 @@ class FakeArea {
   }
 }
 
-type DebuggerOp = "attach" | "detach" | "sendCommand" | "getTargets";
-
-// chrome.debugger rejects with a plain string or with the protocol error as JSON.
-function chromeFailure(text: string, form: "plain" | "json") {
-  return new Error(form === "json" ? JSON.stringify({ code: -32000, message: text }) : text);
-}
+export type DebuggerOp = "attach" | "detach" | "sendCommand" | "getTargets";
 
 // Every call takes one real turn of the loop, as a call into Chrome does. The
 // sessions are on the fake chrome, so they outlive a restart of the worker.

@@ -2,12 +2,13 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
-import { EXT_DIR } from "./support.ts";
+import { DETACHED_TEXT, EXT_DIR, notAttachedText } from "./support.ts";
 import {
   bootWorker,
   CLIENT,
   clientGone,
   daemonHello,
+  type DebuggerOp,
   type Env,
   fakeChrome,
   type FakeChrome,
@@ -17,7 +18,7 @@ import {
   FORBIDDEN_METHODS,
   hellos,
   never,
-  notAttachedText,
+  readFixture,
   request,
   responseTo,
   restart,
@@ -62,6 +63,14 @@ type Probe = (session: Session, call: any) => Promise<any>;
 
 const sendOne: Probe = async (session) => session.send(TAB, METHOD);
 
+function sendTwice(go: Promise<void>): Probe {
+  return async (session) => {
+    await session.send(TAB, METHOD);
+    await go;
+    return session.send(TAB, METHOD);
+  };
+}
+
 // bootCdp starts a worker that owns TAB, with each probe as a tool in a withCall.
 // `send` is the default tool.
 async function bootCdp(
@@ -95,6 +104,13 @@ async function attached(env: Env, ...tabIds: number[]) {
   await Promise.all(tabIds.map((tabId) => env.mods.cdp.attach(CLIENT, tabId)));
 }
 
+// holdAttach makes every attach wait for the returned gate.
+function holdAttach(env: Env) {
+  const gate = Promise.withResolvers<void>();
+  env.chrome.debugger.attachGate = gate.promise;
+  return gate;
+}
+
 function directCall(id: string) {
   return { id, client: CLIENT, tool: "send", args: {}, inner: false, cdp: [] as string[] };
 }
@@ -107,11 +123,11 @@ function eventParts(port: FakePort) {
   return detachEvents(port).map(({ client, tab_ids, reason }) => ({ client, tab_ids, reason }));
 }
 
-function logged(env: Env, op: "attach" | "detach" | "sendCommand") {
+function logged(env: Env, op: DebuggerOp) {
   return env.chrome.debugger.logged(op);
 }
 
-function loggedTabs(env: Env, op: "attach" | "detach" | "sendCommand") {
+function loggedTabs(env: Env, op: DebuggerOp) {
   return logged(env, op).map((entry) => entry.tabId);
 }
 
@@ -146,14 +162,7 @@ test("HOP a Cancel reaches the native port as a debugger_detached frame", async 
   await tick(env, BATCH_MS);
 
   assert.deepEqual(detachEvents(env.port), [
-    {
-      v: 1,
-      type: "event",
-      name: "debugger_detached",
-      client: CLIENT,
-      tab_ids: [TAB],
-      reason: "canceled_by_user",
-    },
+    { ...readFixture("event_debugger_detached.json"), client: CLIENT, tab_ids: [TAB] },
   ]);
 });
 
@@ -209,8 +218,7 @@ test("withCall returns the result and the list", async (t) => {
 
 test("two concurrent first calls attach once and each list holds only its own commands", async (t) => {
   const env = await bootCdp(t);
-  const gate = Promise.withResolvers<void>();
-  env.chrome.debugger.attachGate = gate.promise;
+  const gate = holdAttach(env);
   const one = env.mods.cdp.withCall(directCall("one"), async (session: Session) => {
     await session.send(TAB, "DOM.getDocument");
     return 1;
@@ -256,8 +264,7 @@ test("a call that sends nothing returns an empty list", async (t) => {
 
 test("a failed shared attach fails both calls and the next call attaches again", async (t) => {
   const env = await bootCdp(t);
-  const gate = Promise.withResolvers<void>();
-  env.chrome.debugger.attachGate = gate.promise;
+  const gate = holdAttach(env);
   env.chrome.debugger.failNext("attach", "Cannot attach to this target.");
   const first = env.mods.cdp.withCall(directCall("one"), sendOne);
   const second = env.mods.cdp.withCall(directCall("two"), sendOne);
@@ -372,7 +379,7 @@ test("two calls on a stale link attach once", async (t) => {
 
 test("Detached while handling command with a live tab gives debugger_detached", async (t) => {
   const env = await bootCdp(t);
-  env.chrome.debugger.failNext("sendCommand", "Detached while handling command.");
+  env.chrome.debugger.failNext("sendCommand", DETACHED_TEXT);
   const response = await call(env, "cut");
   assert.deepEqual(response.error, detached(TAB));
   assert.deepEqual(response.cdp, [METHOD]);
@@ -382,7 +389,7 @@ test("Detached while handling command with a live tab gives debugger_detached", 
 test("Detached while handling command with a gone tab gives unknown_tab", async (t) => {
   const env = await bootCdp(t);
   env.chrome.tabs.closed.add(TAB);
-  env.chrome.debugger.failNext("sendCommand", "Detached while handling command.");
+  env.chrome.debugger.failNext("sendCommand", DETACHED_TEXT);
   const response = await call(env, "cut");
   assert.deepEqual(response.error, unknownTab(TAB));
   assert.deepEqual(response.cdp, [METHOD]);
@@ -417,7 +424,7 @@ for (const form of ["plain", "json"] as const) {
       source: "builtin",
     });
     assert.doesNotMatch(JSON.stringify(response), /hunter2/);
-    assert.ok(errorsLogged().includes(PAGE_TEXT), "the raw text goes to the log");
+    assert.deepEqual(errorsLogged(), [], "the raw text stays out of the log");
   });
 }
 
@@ -494,6 +501,30 @@ test("a live target_closed during a call refuses the retry", async (t) => {
   assert.equal(logged(env, "attach").length, 1);
 });
 
+test("a call that waits on the tab chain through a Cancel gets debugger_detached", async (t) => {
+  const go = Promise.withResolvers<void>();
+  const env = await bootCdp(t, {
+    late: async (session) => {
+      await go.promise;
+      return session.send(TAB, METHOD);
+    },
+  });
+  await attached(env, TAB);
+  env.port.deliver(request("late", "late", { tab_id: TAB }));
+  env.port.deliver(request("queued", "send", { tab_id: TAB }));
+  await flush();
+
+  env.chrome.debugger.cancel();
+  await tick(env, BATCH_MS);
+  assert.equal(detachEvents(env.port).length, 1, "the batch has flushed");
+  go.resolve();
+  await flush();
+
+  assert.deepEqual(responseTo(env.port, "queued").error, detached(TAB));
+  assert.equal(logged(env, "attach").length, 1);
+  assert.equal(logged(env, "sendCommand").length, 0);
+});
+
 test("a call in the 100 ms window gets debugger_detached and no attach", async (t) => {
   const env = await bootCdp(t);
   await attached(env, TAB);
@@ -543,8 +574,7 @@ test("a new call after the flush attaches again", async (t) => {
 test("an onDetach during the retry attach detaches and refuses", async (t) => {
   const env = await bootCdp(t);
   await attached(env, TAB);
-  const gate = Promise.withResolvers<void>();
-  env.chrome.debugger.attachGate = gate.promise;
+  const gate = holdAttach(env);
   env.chrome.debugger.attached.delete(TAB);
   env.port.deliver(request("retry", "send", { tab_id: TAB }));
   await flush();
@@ -788,8 +818,7 @@ for (const fires of [false, true]) {
   test(`a client gone during the attach is detached and refused, ownDetachFires ${fires}`, async (t) => {
     const env = await bootCdp(t);
     env.chrome.debugger.ownDetachFires = fires;
-    const gate = Promise.withResolvers<void>();
-    env.chrome.debugger.attachGate = gate.promise;
+    const gate = holdAttach(env);
     env.port.deliver(request("gone", "send", { tab_id: TAB }));
     await flush();
     assert.equal(logged(env, "attach").length, 1);
@@ -897,8 +926,7 @@ test("a failed getTargets does not stop connect", async (t) => {
 
 test("an attach in flight at port loss detaches when it lands, for a client with no hello", async (t) => {
   const env = await bootCdp(t);
-  const gate = Promise.withResolvers<void>();
-  env.chrome.debugger.attachGate = gate.promise;
+  const gate = holdAttach(env);
   const link = env.mods.cdp.attach(CLIENT, TAB);
   await flush();
   assert.equal(logged(env, "attach").length, 1);
@@ -908,10 +936,7 @@ test("an attach in flight at port loss detaches when it lands, for a client with
   assert.deepEqual(await env.mods.store.getGone(), [], "markAllGone does not see this client");
   gate.resolve();
 
-  await assert.rejects(link, (thrown: any) => {
-    assert.deepEqual(thrown.error, detached(TAB));
-    return true;
-  });
+  await assert.rejects(link, { error: detached(TAB) });
   assert.equal(env.chrome.debugger.attached.has(TAB), false);
 });
 
@@ -968,18 +993,14 @@ test("detachTab detaches and a later call attaches again", async (t) => {
 
 test("detachTab during an attach in flight leaves no session", async (t) => {
   const env = await bootCdp(t);
-  const gate = Promise.withResolvers<void>();
-  env.chrome.debugger.attachGate = gate.promise;
+  const gate = holdAttach(env);
   const link = env.mods.cdp.attach(CLIENT, TAB);
   await flush();
 
   await env.mods.cdp.detachTab(TAB);
   gate.resolve();
 
-  await assert.rejects(link, (thrown: any) => {
-    assert.deepEqual(thrown.error, detached(TAB));
-    return true;
-  });
+  await assert.rejects(link, { error: detached(TAB) });
   assert.equal(env.chrome.debugger.attached.has(TAB), false);
 });
 
@@ -1013,21 +1034,14 @@ test("a failed read after the attach leaves no session", async (t) => {
     env.chrome.storage.session.failGets = 1;
   };
 
-  await assert.rejects(env.mods.cdp.attach(CLIENT, TAB), (thrown: any) => {
-    assert.deepEqual(thrown.error, unknownTab(TAB));
-    return true;
-  });
+  await assert.rejects(env.mods.cdp.attach(CLIENT, TAB), { error: unknownTab(TAB) });
   assert.equal(debug.attached.has(TAB), false);
 });
 
 test("a call that saw detachTab does not attach again", async (t) => {
   const go = Promise.withResolvers<void>();
   const env = await bootCdp(t, {
-    twice: async (session) => {
-      await session.send(TAB, METHOD);
-      await go.promise;
-      return session.send(TAB, METHOD);
-    },
+    twice: sendTwice(go.promise),
   });
   env.port.deliver(request("twice", "twice", { tab_id: TAB }));
   await flush();
@@ -1044,11 +1058,7 @@ test("a call that saw detachTab does not attach again", async (t) => {
 test("a call that outlives port loss does not attach after the next hello", async (t) => {
   const go = Promise.withResolvers<void>();
   const env = await bootCdp(t, {
-    twice: async (session) => {
-      await session.send(TAB, METHOD);
-      await go.promise;
-      return session.send(TAB, METHOD);
-    },
+    twice: sendTwice(go.promise),
   });
   env.port.deliver(daemonHello());
   await flush();
@@ -1089,7 +1099,7 @@ for (const fires of [false, true]) {
     assert.equal(debug.attached.size, 0);
 
     const response = await call(env, "after");
-    assert.equal(response.ok, true, "the fence holds no own detach against a call");
+    assert.equal(response.ok, true, "a call that starts after an own detach attaches again");
     assert.equal(logged(env, "attach").length, 3);
   });
 }

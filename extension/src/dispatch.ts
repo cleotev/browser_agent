@@ -14,6 +14,7 @@ import type { ClientUpdate } from "./store.js";
 import { getTabs, markGone, upsertClient } from "./store.js";
 
 export const CALL_LIMIT_MS = 30_000;
+export const RETRY_FIX = "Call the tool again. If it fails again, tell the user.";
 
 export type Send = (frame: Envelope) => boolean;
 
@@ -151,7 +152,7 @@ function thrownAnswer(thrown: unknown): Answer {
     error: {
       code: "cdp_error",
       message: message === "" ? "the handler failed with no message" : message,
-      fix: "Call the tool again. If it fails again, tell the user.",
+      fix: RETRY_FIX,
       source: "builtin",
     },
   };

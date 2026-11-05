@@ -4,17 +4,17 @@
 // by itself: Cancel is a revocation by the user, and an own detach gave the tab up.
 
 import { ToolError, runHook, unknownTabError } from "./dispatch.js";
-import type { ToolCall } from "./dispatch.js";
-import { chromeText, detachAccepted, detachedError, mapFailure } from "./cdp_errors.js";
+import type { CallEvent, ToolCall } from "./dispatch.js";
+import { detachAccepted, detachedError, mapFailure } from "./cdp_errors.js";
 import { sendEvent } from "./native.js";
 import type { OutboundEvent, TeardownReason } from "./native.js";
 import type { DetachReason, ProtocolError } from "./proto.js";
 import { isGone, ownerOf } from "./store.js";
 
-export const CDP_VERSION = "1.3";
+const CDP_VERSION = "1.3";
 export const DETACH_BATCH_MS = 100;
 
-export type TabGoneHook = (tabId: number) => void | Promise<void>;
+type TabGoneHook = (tabId: number) => void | Promise<void>;
 
 export interface CdpSession {
   send<R = Record<string, unknown>>(tabId: number, method: string, params?: object): Promise<R>;
@@ -30,23 +30,32 @@ const links = new Map<number, Promise<void>>();
 const pending = new Map<number, DetachReason>();
 let timer: ReturnType<typeof setTimeout> | null = null;
 
-// The fence. A call takes `detaches` when it starts, and a tab whose `cutAt` is
-// above that value was detached during the call.
+// The fence. A call takes `detaches` when it arrives, and a tab whose `cutAt` is
+// above that value was detached since then. The arrival counts, so a call that
+// waits on the tab chain sees a Cancel too, and the daemon's blocked set cannot
+// stop it, because its envelope already left.
 let detaches = 0;
 const cutAt = new Map<number, number>();
+const arrivals = new WeakMap<ToolCall, number>();
 
 function cut(tabId: number): void {
   cutAt.set(tabId, ++detaches);
+}
+
+// `pending` counts as well: a call that arrives in the batch window took `detaches`
+// after the cut, and the daemon has no event yet.
+function isCut(tabId: number, since: number): boolean {
+  return pending.has(tabId) || (cutAt.get(tabId) ?? 0) > since;
+}
+
+export function stampCall(event: CallEvent): void {
+  if (event.phase === "start") arrivals.set(event.call, detaches);
 }
 
 const tabGoneHooks: TabGoneHook[] = [];
 
 export function onTabGone(hook: TabGoneHook): void {
   tabGoneHooks.push(hook);
-}
-
-function isCut(tabId: number, since: number): boolean {
-  return pending.has(tabId) || (cutAt.get(tabId) ?? 0) > since;
 }
 
 async function tabAlive(tabId: number): Promise<boolean> {
@@ -70,13 +79,12 @@ async function quietDetach(tabId: number): Promise<void> {
   }
 }
 
-// Every failure is wrapped, so Chrome's raw text cannot reach the response. A
-// "retry" here is the second "not attached" of a command, so the tab counts as lost.
+// Every failure is wrapped, and an unmapped one logs nothing, so Chrome's raw text
+// reaches neither the response nor the console. A "retry" here is the second "not
+// attached" of a command, so the tab counts as lost.
 async function toolError(thrown: unknown, tabId: number, label: string): Promise<ToolError> {
   const failure = mapFailure(thrown, tabId, label);
-  if (typeof failure === "string") return new ToolError(await lostError(tabId));
-  if (failure.code === "cdp_error") console.error(chromeText(thrown));
-  return new ToolError(failure);
+  return new ToolError(typeof failure === "string" ? await lostError(tabId) : failure);
 }
 
 // A client gone at either check gets no session (spec 17.1, Tabs and groups,
@@ -117,37 +125,29 @@ async function command<R>(tabId: number, method: string, params?: object): Promi
 }
 
 function sessionFor(call: ToolCall): CdpSession {
-  const since = detaches;
+  const since = arrivals.get(call) ?? detaches;
   const ready = async (tabId: number): Promise<void> => {
     if (isCut(tabId, since)) throw new ToolError(await lostError(tabId));
     await attach(call.client, tabId);
   };
   return {
-    async send<R = Record<string, unknown>>(
-      tabId: number,
-      method: string,
-      params?: object,
-    ): Promise<R> {
-      await ready(tabId);
-      const used = links.get(tabId);
-      // In the turn the command goes out, so a throw or the limit keeps it. A
-      // retry adds nothing, because the list holds each command once.
-      call.cdp.push(method);
-      try {
-        return await command<R>(tabId, method, params);
-      } catch (thrown) {
-        // The link stays for any other failure: Chrome rejects a command before
-        // it fires onDetach, and onDetach ignores a tab with no link.
-        if (mapFailure(thrown, tabId, method) !== "retry") {
-          throw await toolError(thrown, tabId, method);
+    async send<R>(tabId: number, method: string, params?: object): Promise<R> {
+      for (let retried = false; ; retried = true) {
+        await ready(tabId);
+        const used = links.get(tabId);
+        // In the turn the command goes out, so a throw or the limit keeps it. A
+        // retry adds nothing, because the list holds each command once.
+        if (!retried) call.cdp.push(method);
+        try {
+          return await command<R>(tabId, method, params);
+        } catch (thrown) {
+          // The link stays for any other failure: Chrome rejects a command before
+          // it fires onDetach, and onDetach ignores a tab with no link.
+          if (retried || mapFailure(thrown, tabId, method) !== "retry") {
+            throw await toolError(thrown, tabId, method);
+          }
+          if (links.get(tabId) === used) links.delete(tabId);
         }
-        if (links.get(tabId) === used) links.delete(tabId);
-      }
-      await ready(tabId);
-      try {
-        return await command<R>(tabId, method, params);
-      } catch (thrown) {
-        throw await toolError(thrown, tabId, method);
       }
     },
   };

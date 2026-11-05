@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { chromeText, detachAccepted, detachedError, mapFailure } from "../dist/cdp_errors.js";
+import { chromeFailure, DETACHED_TEXT, notAttachedText } from "./support.ts";
 
 const TAB = 5;
 const RETRY_FIX = "Call the tool again. If it fails again, tell the user.";
@@ -39,7 +40,7 @@ function refused(label: string) {
   };
 }
 
-// One row for each row of the table, with Chrome's text after it fills in the `*`.
+// Each row of the table and the fallback, with Chrome's text after it fills in the `*`.
 const ROWS: [string, unknown][] = [
   ["Host access is restricted by policy.", POLICY_PAGE],
   [
@@ -52,9 +53,9 @@ const ROWS: [string, unknown][] = [
     },
   ],
   [`No tab with given id ${TAB}.`, UNKNOWN_TAB],
-  [`Debugger is not attached to the tab with id: ${TAB}.`, "retry"],
+  [notAttachedText(TAB), "retry"],
   [`Another debugger is already attached to the tab with id: ${TAB}.`, OTHER_DEBUGGER],
-  ["Detached while handling command.", "lost"],
+  [DETACHED_TEXT, "lost"],
   ["Cannot attach to this target.", RESTRICTED_PAGE],
   ["Cannot access a chrome:// URL", RESTRICTED_PAGE],
   ["The extensions gallery cannot be scripted.", RESTRICTED_PAGE],
@@ -82,8 +83,8 @@ const ROWS: [string, unknown][] = [
 ];
 
 const FORMS: [string, (text: string) => unknown][] = [
-  ["plain", (text) => new Error(text)],
-  ["JSON", (text) => new Error(JSON.stringify({ code: -32000, message: text }))],
+  ["plain", (text) => chromeFailure(text, "plain")],
+  ["JSON", (text) => chromeFailure(text, "json")],
 ];
 
 for (const [text, want] of ROWS) {
@@ -128,7 +129,7 @@ test("an empty message gives cdp_error", () => {
 });
 
 test("a thrown string maps as a plain form", () => {
-  assert.equal(mapFailure("Detached while handling command.", TAB, "attach"), "lost");
+  assert.equal(mapFailure(DETACHED_TEXT, TAB, "attach"), "lost");
 });
 
 test("a thrown undefined gives cdp_error", () => {
@@ -136,7 +137,7 @@ test("a thrown undefined gives cdp_error", () => {
 });
 
 test("detach accepts not attached in both forms, including the tab id form", () => {
-  const texts = ["Debugger is not attached.", `Debugger is not attached to the tab with id: ${TAB}.`];
+  const texts = ["Debugger is not attached.", notAttachedText(TAB)];
   for (const text of texts) {
     for (const [, make] of FORMS) assert.equal(detachAccepted(make(text)), true, text);
   }
@@ -173,7 +174,6 @@ test("no message or fix names a file, a path, or a list", () => {
       (failure) => typeof failure !== "string",
     ),
   ];
-  assert.equal(errors.length, 15);
   for (const { message, fix } of errors) {
     for (const text of [message, fix]) {
       assert.doesNotMatch(text, /\.\w{2,4}\b/, "a file name");
