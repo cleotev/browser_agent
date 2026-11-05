@@ -27,12 +27,12 @@ var cc2IDs = []string{"T19", "UC7", "UC6-open", "UC6-closed", "UC18", "UC12", "E
 const cc2Plist = `<?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict><key>CFBundleShortVersionString</key><string>1.2.3.4</string></dict></plist>`
 
-func cc2Write(t *testing.T, path, body string) {
+func cc2Write(t *testing.T, path, body string, mode os.FileMode) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, []byte(body), 0o700); err != nil {
+	if err := os.WriteFile(path, []byte(body), mode); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -46,17 +46,15 @@ func cc2Read(t *testing.T, path string) string {
 	return string(data)
 }
 
-func cc2Same(s string) string { return s }
-
-// cc2Copy writes a copy of the script with change applied, in a tree with a built
-// extension, and returns its path. The script finds that tree from its own path. A
-// stub needs no time to settle.
-func cc2Copy(t *testing.T, change func(string) string) string {
+// cc2Copy writes a copy of the script with the old and new pairs applied, in a tree
+// with a built extension, and returns its path. The script finds that tree from its
+// own path.
+func cc2Copy(t *testing.T, pairs ...string) string {
 	t.Helper()
 	tree := t.TempDir()
-	body := strings.Replace(cc2Read(t, "m1_chrome.sh"), "CC2_SETTLE=3 ", "CC2_SETTLE=0 ", 1)
-	cc2Write(t, filepath.Join(tree, "test", "acceptance", "m1_chrome.sh"), change(body))
-	cc2Write(t, filepath.Join(tree, "extension", "dist", "worker.js"), "")
+	body := strings.NewReplacer(pairs...).Replace(cc2Read(t, "m1_chrome.sh"))
+	cc2Write(t, filepath.Join(tree, "test", "acceptance", "m1_chrome.sh"), body, 0o700)
+	cc2Write(t, filepath.Join(tree, "extension", "dist", "worker.js"), "", 0o600)
 	return filepath.Join(tree, "test", "acceptance", "m1_chrome.sh")
 }
 
@@ -67,13 +65,12 @@ func cc2Stubs(t *testing.T, canned map[string][]string) string {
 	dir := t.TempDir()
 	stub := cc2Read(t, filepath.Join("testdata", "m1stub.sh"))
 	for _, tool := range []string{"scratch", "uidrive", "lba", "probe", "server", "ps"} {
-		cc2Write(t, filepath.Join(dir, tool), stub)
+		cc2Write(t, filepath.Join(dir, tool), stub, 0o700)
 	}
 	for name, lines := range canned {
-		end := `{"kind":"end","steps":1,"answered":1,"missing":0,"exit_code":0}`
-		cc2Write(t, filepath.Join(dir, "canned", name+".lines"), strings.Join(append(slices.Clone(lines), end), "\n")+"\n")
+		cc2Write(t, filepath.Join(dir, "canned", name+".lines"), strings.Join(lines, "\n")+"\n", 0o600)
 	}
-	cc2Write(t, filepath.Join(dir, "Info.plist"), cc2Plist)
+	cc2Write(t, filepath.Join(dir, "Info.plist"), cc2Plist, 0o600)
 	return dir
 }
 
@@ -116,14 +113,15 @@ type cc2ScriptRun struct {
 	log  []string
 }
 
-// cc2RunScript runs the script on the stubs in dir. An outer LBA value must not leak
-// in. CC2_PID is set to prove that the script does not take it from the environment.
+// cc2RunScript runs the CC2 section on the stubs in dir. An outer LBA value must not
+// leak in. CC2_PID is set to prove that the script does not take it from the
+// environment. A stub needs no time to settle, and it ignores the end of its probe.
 func cc2RunScript(t *testing.T, script, dir, mode, bin string, args ...string) cc2ScriptRun {
 	t.Helper()
 	cmd := exec.Command("/bin/bash", append([]string{script}, args...)...)
-	cmd.Env = append(repo.EnvWithout("PATH", "LBA_HOME", "LBA_TEST_ROOT", "LBA_TEST_CHROME_HOME", "LBA_GATE_OUT", "M1_BIN", "M1_CHROME_PLIST", "CC2_PID"),
+	cmd.Env = append(repo.EnvWithout("PATH", "LBA_HOME", "LBA_TEST_ROOT", "LBA_TEST_CHROME_HOME", "LBA_GATE_OUT", "M1_BIN", "M1_CHROME_PLIST", "M1_SECTIONS", "M1_SETTLE", "M1_STOP_TRIES", "CC2_PID"),
 		"PATH="+dir+":/usr/bin:/bin", "M1_BIN="+bin, "M1_CHROME_PLIST="+filepath.Join(dir, "Info.plist"),
-		"M1STUB_DIR="+dir, "M1STUB_MODE="+mode, "CC2_PID=1")
+		"M1_SECTIONS=cc2", "M1_SETTLE=0", "M1_STOP_TRIES=1", "M1STUB_DIR="+dir, "M1STUB_MODE="+mode, "CC2_PID=1")
 	out, err := cmd.CombinedOutput()
 	if exit := (*exec.ExitError)(nil); err != nil && !errors.As(err, &exit) {
 		t.Fatal(err)
@@ -147,7 +145,7 @@ func cc2RunScript(t *testing.T, script, dir, mode, bin string, args ...string) c
 }
 
 func TestM1ChromeDryRunCC2(t *testing.T) {
-	script := cc2Copy(t, cc2Same)
+	script := cc2Copy(t)
 	dir := cc2Stubs(t, nil)
 	for _, bin := range []string{"", dir} {
 		r := cc2RunScript(t, script, dir, "", bin, "--dry-run")
@@ -167,7 +165,7 @@ func TestM1ChromeDryRunCC2(t *testing.T) {
 			t.Errorf("a step is not for a subagent:\n%s", r.out)
 		}
 	}
-	broken := cc2Copy(t, func(s string) string { return strings.Replace(s, "cc2_t19() {", "cc2_gone() {", 1) })
+	broken := cc2Copy(t, "cc2_t19() {", "cc2_gone() {")
 	if r := cc2RunScript(t, broken, dir, "", dir, "--dry-run"); r.code != 1 || !strings.HasPrefix(r.out, "FAIL T19: ") {
 		t.Errorf("a step with no function: exit %d\n%s", r.code, r.out)
 	}
@@ -192,7 +190,7 @@ func TestM1ChromeScriptRule(t *testing.T) {
 func TestM1ChromeStubRunCC2(t *testing.T) {
 	t.Parallel()
 	dir := cc2Stubs(t, cc2Canned())
-	r := cc2RunScript(t, cc2Copy(t, cc2Same), dir, "", dir)
+	r := cc2RunScript(t, cc2Copy(t), dir, "", dir)
 	if r.code != 0 {
 		t.Fatalf("exit %d\n%s", r.code, r.out)
 	}
@@ -291,6 +289,7 @@ func TestM1ChromeStubRunCC2(t *testing.T) {
 }
 
 func TestM1ChromeStubFailures(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name, mode, id, reason string
 		change                 func(c map[string][]string)
@@ -317,7 +316,7 @@ func TestM1ChromeStubFailures(t *testing.T) {
 				tt.change(canned)
 			}
 			dir := cc2Stubs(t, canned)
-			r := cc2RunScript(t, cc2Copy(t, cc2Same), dir, tt.mode, dir)
+			r := cc2RunScript(t, cc2Copy(t), dir, tt.mode, dir)
 			if r.code != 1 || !strings.Contains(r.out, "FAIL "+tt.id+": ") || !strings.Contains(r.out, tt.reason) {
 				t.Errorf("exit %d, want 1, FAIL %s, and %q:\n%s", r.code, tt.id, tt.reason, r.out)
 			}
@@ -341,7 +340,7 @@ func TestM1ChromeStubFailures(t *testing.T) {
 		if err := os.Remove(filepath.Join(dir, "probe")); err != nil {
 			t.Fatal(err)
 		}
-		r := cc2RunScript(t, cc2Copy(t, cc2Same), dir, "", dir)
+		r := cc2RunScript(t, cc2Copy(t), dir, "", dir)
 		if r.code != 1 || !strings.Contains(r.out, "FAIL prereq: no tool") || r.log != nil {
 			t.Errorf("exit %d, log %q\n%s", r.code, r.log, r.out)
 		}
@@ -349,8 +348,8 @@ func TestM1ChromeStubFailures(t *testing.T) {
 	t.Run("lba with no tag", func(t *testing.T) {
 		t.Parallel()
 		dir := cc2Stubs(t, nil)
-		cc2Write(t, filepath.Join(dir, "lba"), "#!/bin/sh\necho ran >> \"$M1STUB_DIR/log\"\n")
-		r := cc2RunScript(t, cc2Copy(t, cc2Same), dir, "", dir)
+		cc2Write(t, filepath.Join(dir, "lba"), "#!/bin/sh\necho ran >> \"$M1STUB_DIR/log\"\n", 0o700)
+		r := cc2RunScript(t, cc2Copy(t), dir, "", dir)
 		if r.code != 1 || !strings.Contains(r.out, "FAIL prereq: ") || !strings.Contains(r.out, "no tag lbatest") || r.log != nil {
 			t.Errorf("exit %d, log %q\n%s", r.code, r.log, r.out)
 		}

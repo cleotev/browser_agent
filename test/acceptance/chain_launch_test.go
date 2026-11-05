@@ -43,8 +43,8 @@ const (
 	launchChainState  = `{"profile":{"last_used":"Default","info_cache":{"Default":{"name":"Home"},"Profile 1":{"name":"Work"}}}}`
 )
 
-// launchChainTools holds the absolute paths that a chain needs. The fake extension
-// and the host run in the home folder.
+// launchChainTools holds the paths that a chain needs. They are absolute, because the
+// fake extension and the host run in the home folder.
 type launchChainTools struct{ lba, probe, fakeext, results string }
 
 // launchChainBuild builds the programs. This is the one build of the tagged lba,
@@ -56,16 +56,19 @@ func launchChainBuild(t *testing.T) launchChainTools {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	tools := launchChainTools{results: filepath.Join(root, "schema", "fixtures", "valid", "results")}
-	for pkg, bin := range map[string]*string{"./test/probe": &tools.probe, "./test/fakeext/cmd/fakeext": &tools.fakeext} {
-		if *bin, err = repo.Build(dir, pkg); err != nil {
+	build := func(pkg string, tags ...string) string {
+		bin, err := repo.Build(dir, pkg, tags...)
+		if err != nil {
 			t.Fatal(err)
 		}
+		return bin
 	}
-	if tools.lba, err = repo.Build(dir, "./cmd/lba", "lbatest"); err != nil {
-		t.Fatal(err)
+	return launchChainTools{
+		lba:     build("./cmd/lba", "lbatest"),
+		probe:   build("./test/probe"),
+		fakeext: build("./test/fakeext/cmd/fakeext"),
+		results: filepath.Join(root, "schema", "fixtures", "valid", "results"),
 	}
-	return tools
 }
 
 // launchChainRoot makes a short test root with two profiles. Default is last_used,
@@ -79,12 +82,7 @@ func launchChainRoot(t *testing.T) string {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(root) })
-	if err := os.Mkdir(filepath.Join(root, "chrome"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(root, "chrome", "Local State"), []byte(launchChainState), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	cc2Write(t, filepath.Join(root, "chrome", "Local State"), launchChainState, 0o600)
 	t.Cleanup(func() {
 		for _, run := range fakechrome.Runs(t, filepath.Dir(launchChainChrome(root))) {
 			launchChainPoll(t, "the end of the fake and its host", func() bool {
@@ -120,7 +118,7 @@ func launchChainScript(t *testing.T, root, id, answer string) string {
 	t.Helper()
 	script := fakeext.Script{BrowserID: id}
 	if answer != "" {
-		event := fmt.Sprintf(`{"name":"bind_result","browser_id":"$browser_id","answer":%q}`, answer)
+		event := fmt.Sprintf(`{"name":%q,"browser_id":"$browser_id","answer":%q}`, proto.EventBindResult, answer)
 		script.Controls = map[string][]fakeext.Reply{proto.ControlBindPrompt: {{Events: []json.RawMessage{json.RawMessage(event)}}}}
 	}
 	data, err := json.Marshal(script)
@@ -128,9 +126,7 @@ func launchChainScript(t *testing.T, root, id, answer string) string {
 		t.Fatal(err)
 	}
 	path := filepath.Join(root, id+".json")
-	if err := os.WriteFile(path, data, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	cc2Write(t, path, string(data), 0o600)
 	return path
 }
 
@@ -143,7 +139,7 @@ func (c launchChainTools) launchChainTail(script string) fakechrome.Tail {
 }
 
 // launchChainBrowser starts a browser that is open before the call, and returns its
-// record file. It needs the folder of the fake.
+// record file. Call fakechrome.Write first, because the file goes in its folder.
 func (c launchChainTools) launchChainBrowser(t *testing.T, root, id, answer string) string {
 	t.Helper()
 	record := filepath.Join(filepath.Dir(launchChainChrome(root)), id+".jsonl")
@@ -250,9 +246,7 @@ func (c launchChainTools) launchChainLinked(t *testing.T, root string, records, 
 	for _, record := range records {
 		launchChainWaitLinked(t, record)
 	}
-	if err := os.WriteFile(file, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	cc2Write(t, file, "", 0o600)
 	return r
 }
 
@@ -461,18 +455,13 @@ func launchChainSeed(t *testing.T, root string, records ...pairing.Record) []byt
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir := filepath.Join(root, "state")
-	if err := os.Mkdir(dir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "pairing.json"), data, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	cc2Write(t, filepath.Join(root, "state", "pairing.json"), string(data), 0o600)
 	return data
 }
 
 // TestChainLaunch runs the chain with no Chrome, at real timings.
 func TestChainLaunch(t *testing.T) {
+	t.Parallel()
 	c := launchChainBuild(t)
 	t.Run("confirm", func(t *testing.T) { cc2Confirm(t, c) })
 	t.Run("decline", func(t *testing.T) { cc2Decline(t, c) })
@@ -497,16 +486,7 @@ func cc2Confirm(t *testing.T, c launchChainTools) {
 	blocks := c.launchChainProbe(t, root, calls, "--profile", "Profile 1").blocks()
 
 	f := launchChainGather(t, root, blocks)
-	launchChainWantFacts(t, f, launchChainWant{
-		Args: []string{"--profile-directory=Profile 1"},
-		Steps: []launchChainStep{
-			{Profile: "Profile 1", Started: new(true)},
-			{Profile: "Profile 1"},
-			{Profile: "Profile 1", Started: new(false)},
-		},
-		Prompts: []string{"b-confirm Profile 1"},
-		Records: []pairing.Record{{BrowserID: "b-confirm", Label: "Work", ProfileDirectory: "Profile 1"}},
-	})
+	launchChainWantFacts(t, f, cc2ConfirmWant("b-confirm"))
 	if len(f.Runs) != 1 {
 		return
 	}
@@ -525,12 +505,32 @@ func cc2Decline(t *testing.T, c launchChainTools) {
 	fakechrome.Write(t, launchChainChrome(root), c.launchChainTail(script))
 	blocks := c.launchChainProbe(t, root, []string{launchChainCall, launchChainCall}).blocks()
 
+	launchChainWantFacts(t, launchChainGather(t, root, blocks), cc2DeclineWant("b-decline"))
+}
+
+// cc2ConfirmWant is what cc2Confirm must show. The negative tests use it too, so they
+// prove the check that the chain test runs.
+func cc2ConfirmWant(id string) launchChainWant {
+	return launchChainWant{
+		Args: []string{"--profile-directory=Profile 1"},
+		Steps: []launchChainStep{
+			{Profile: "Profile 1", Started: new(true)},
+			{Profile: "Profile 1"},
+			{Profile: "Profile 1", Started: new(false)},
+		},
+		Prompts: []string{id + " Profile 1"},
+		Records: []pairing.Record{{BrowserID: id, Label: "Work", ProfileDirectory: "Profile 1"}},
+	}
+}
+
+// cc2DeclineWant is what cc2Decline must show.
+func cc2DeclineWant(id string) launchChainWant {
 	refused := launchChainStep{Code: proto.CodeBindDeclined, Source: proto.SourceUser}
-	launchChainWantFacts(t, launchChainGather(t, root, blocks), launchChainWant{
+	return launchChainWant{
 		Args:    []string{"--profile-directory=Default"},
 		Steps:   []launchChainStep{refused, refused},
-		Prompts: []string{"b-decline Default"},
-	})
+		Prompts: []string{id + " Default"},
+	}
 }
 
 // cc2ExitOpen is a hand-off to a Chrome that has the profile open: the new process
@@ -627,31 +627,17 @@ func cc2Confirmed() (launchChainFacts, launchChainWant) {
 		Pairing: []byte(`[{"browser_id":"b","label":"Work","profile_directory":"Profile 1"}]`),
 		Mode:    0o600,
 	}
-	return f, launchChainWant{
-		Args: []string{"--profile-directory=Profile 1"},
-		Steps: []launchChainStep{
-			{Profile: "Profile 1", Started: new(true)},
-			{Profile: "Profile 1"},
-			{Profile: "Profile 1", Started: new(false)},
-		},
-		Prompts: []string{"b Profile 1"},
-		Records: []pairing.Record{{BrowserID: "b", Label: "Work", ProfileDirectory: "Profile 1"}},
-	}
+	return f, cc2ConfirmWant("b")
 }
 
 // cc2Declined returns the good evidence of a decline, and what it must fit.
 func cc2Declined() (launchChainFacts, launchChainWant) {
-	refused := launchChainStep{Code: proto.CodeBindDeclined, Source: proto.SourceUser}
 	block := cc2Refusal(proto.CodeBindDeclined, proto.SourceUser)
 	return launchChainFacts{
 		Runs:    []fakechrome.Run{{PID: 7, Args: []string{"--profile-directory=Default"}}},
 		Blocks:  []map[string]any{block, block},
 		Prompts: []string{"b Default"},
-	}, launchChainWant{
-		Args:    []string{"--profile-directory=Default"},
-		Steps:   []launchChainStep{refused, refused},
-		Prompts: []string{"b Default"},
-	}
+	}, cc2DeclineWant("b")
 }
 
 // cc2Handoff returns the good evidence of an exit with 1, and what it must fit.

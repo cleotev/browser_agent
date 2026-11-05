@@ -12,6 +12,13 @@
 # M1_CHROME_PLIST
 #           The Info.plist that gives the Chrome version. The default is the file in
 #           the app bundle. The tests set it, so a stub run reads nothing of Chrome.
+# M1_SECTIONS
+#           The sections to run, in order. Each name has a <name>_steps function. A
+#           test of one section names only that section, so a new section does not
+#           change it. The default holds every section.
+# M1_SETTLE, M1_STOP_TRIES
+#           The wait for a host link, in seconds, and the tries of 0.2 s for a probe
+#           to end. The stub tests lower them, because a stub takes no time.
 #
 # The frame must stay small, and it has no knowledge of a step. Bash 3.2: no
 # associative arrays, and no empty arrays under set -u.
@@ -21,6 +28,7 @@ set -eu
 M1_ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 M1_BIN=${M1_BIN:-}
 M1_PLIST=${M1_CHROME_PLIST:-/Applications/Google Chrome.app/Contents/Info.plist}
+M1_SECTIONS=${M1_SECTIONS:-cc2}
 M1_DRY=0
 M1_NOTE=
 M1_CHROME_VERSION=
@@ -119,18 +127,19 @@ m1_end() {
 CC2_CHROME='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
 CC2_LAUNCH='{"call":"browser_launch","timeout":"60s"}'
 CC2_STATUS='{"call":"browser_status","timeout":"30s"}'
-CC2_SETTLE=3 # Seconds for each host to link to a new daemon.
+CC2_SETTLE=${M1_SETTLE:-3} # Each host needs this time to link to a new daemon.
+CC2_STOP_TRIES=${M1_STOP_TRIES:-50}
 CC2_EXT_ID=
 CC2_PORT=
 CC2_SERVER_PID=
 CC2_PROBE_PID=
 CC2_OUT=
 CC2_DONE=
-CC2_HOME2=0
 
 # CC2_PID is the scratch Chrome of a step. uidrive does not tie its pid to the scratch
 # run, so a wrong pid can reach the real Chrome. cc2_take_pid is the one place that
-# sets it, cc2_start and cc2_adopt are the one source, and cc2_ui is the one user.
+# sets it, and cc2_start and cc2_adopt are the one source. cc2_ui is the one caller
+# of uidrive, and the ps check of T19 only reads the pid.
 CC2_PID=
 
 cc2_take_pid() {
@@ -164,36 +173,36 @@ cc2_ui() {
   "$M1_BIN/uidrive" "$action" "$CC2_PID" "$@"
 }
 
-# cc2_wait_button returns when the button shows. The prompt opens only after the
+# cc2_find runs one uidrive action on a button, and returns the exit code of the
+# last try. It retries while no button shows, because the prompt opens only after the
 # 15-second window of the call.
-cc2_wait_button() {
-  local rc end=$((SECONDS + 40))
+cc2_find() {
+  local action=$1 name=$2 rc end=$((SECONDS + 40))
   while :; do
     rc=0
-    cc2_ui list --role AXButton --name "$1" > /dev/null 2>&1 || rc=$?
-    [ "$rc" != 0 ] || return 0
-    [ "$rc" = 4 ] || m1_fail "uidrive list $1 exited with $rc"
-    [ "$SECONDS" -lt "$end" ] || m1_fail "no $1 button after 40 s, see $CC2_OUT"
+    cc2_ui "$action" --role AXButton --name "$name" || rc=$?
+    [ "$rc" = 4 ] || return "$rc"
+    [ "$SECONDS" -lt "$end" ] || m1_fail "no $name button after 40 s, see $CC2_OUT"
     sleep 1
   done
+}
+
+cc2_wait_button() {
+  local rc=0
+  cc2_find list "$1" > /dev/null 2>&1 || rc=$?
+  [ "$rc" = 0 ] || m1_fail "uidrive list $1 exited with $rc"
 }
 
 # cc2_press presses one prompt button. After exit 5 it presses --index 0 once, and
 # the caller checks the pairing outcome, so a wrong pick fails the step.
 cc2_press() {
-  local name=$1 rc end=$((SECONDS + 40)) list
-  while :; do
-    rc=0
-    cc2_ui press --role AXButton --name "$name" >> "$LBA_GATE_OUT/uidrive.log" || rc=$?
-    case $rc in
-      0) return 0 ;;
-      4) ;;
-      5) break ;;
-      *) m1_fail "uidrive press $name exited with $rc" ;;
-    esac
-    [ "$SECONDS" -lt "$end" ] || m1_fail "no $name button after 40 s, see $CC2_OUT"
-    sleep 1
-  done
+  local name=$1 rc=0 list
+  cc2_find press "$name" >> "$LBA_GATE_OUT/uidrive.log" || rc=$?
+  case $rc in
+    0) return 0 ;;
+    5) ;;
+    *) m1_fail "uidrive press $name exited with $rc" ;;
+  esac
   list=$LBA_GATE_OUT/press-$name-$SECONDS.list
   cc2_ui list --role AXButton --name "$name" > "$list" || true
   printf 'NOTE more than one %s button, see %s\n' "$name" "$list"
@@ -216,6 +225,7 @@ cc2_probe() {
   "$M1_BIN/probe" --calls "$LBA_GATE_OUT/$name.json" -- "$M1_BIN/lba" mcp "$@" \
     < /dev/null > "$CC2_OUT" 2> "$LBA_GATE_OUT/$name.err" &
   CC2_PROBE_PID=$!
+  trap cc2_probe_stop EXIT # A failed step must leave no probe.
 }
 
 # cc2_settled starts a probe whose calls wait until each host has linked to the new
@@ -236,7 +246,7 @@ cc2_probe_stop() {
   [ -n "$pid" ] || return 0
   CC2_PROBE_PID=
   : > "$CC2_DONE"
-  while kill -0 "$pid" 2> /dev/null && [ "$n" -lt 50 ]; do
+  while kill -0 "$pid" 2> /dev/null && [ "$n" -lt "$CC2_STOP_TRIES" ]; do
     sleep 0.2
     n=$((n + 1))
   done
@@ -270,6 +280,13 @@ cc2_block() {
 # cc2_want fails the step unless the JSON fits the jq filter.
 cc2_want() {
   printf '%s\n' "$1" | /usr/bin/jq -e "$2" > /dev/null || m1_fail "$3: $1"
+}
+
+# cc2_want_step is cc2_want on the block of one list step.
+cc2_want_step() {
+  local block
+  block=$(cc2_block "$1")
+  cc2_want "$block" "$2" "$3"
 }
 
 cc2_unpair() { rm -f -- "$LBA_TEST_ROOT/state/pairing.json"; }
@@ -327,19 +344,15 @@ cc2_prepare() {
 
 # T19: a launch with Chrome closed gives a normal Chrome.
 cc2_t19() {
-  local block line tab='"$tab.tab_id"'
-  trap cc2_probe_stop EXIT
+  local line tab='"$tab.tab_id"'
   cc2_probe t19 "$CC2_LAUNCH,$CC2_LAUNCH,{\"call\":\"tab_open\",\"timeout\":\"30s\",\"save\":\"tab\"},\
 {\"call\":\"navigate\",\"args\":{\"tab_id\":$tab,\"url\":\"http://127.0.0.1:$CC2_PORT/state.html\"},\"timeout\":\"30s\"},\
 {\"call\":\"page_text\",\"args\":{\"tab_id\":$tab},\"timeout\":\"30s\"}" --profile Default
   cc2_adopt
   cc2_press Confirm
-  block=$(cc2_block 1)
-  cc2_want "$block" '.result.started == true' "first call"
-  block=$(cc2_block 2)
-  cc2_want "$block" '.result.started == false' "second call"
-  block=$(cc2_block 5)
-  cc2_want "$block" '.page.text | contains("webdriver: false")' "page_text"
+  cc2_want_step 1 '.result.started == true' "first call"
+  cc2_want_step 2 '.result.started == false' "second call"
+  cc2_want_step 5 '.page.text | contains("webdriver: false")' "page_text"
   line=$(ps -ww -o command= -p "$CC2_PID")
   [ "$line" = "$CC2_CHROME --profile-directory=Default" ] || m1_fail "ps line: $line"
   cc2_records 1
@@ -350,25 +363,20 @@ cc2_t19() {
 
 # UC7: the real Decline control, and then a Confirm from a new daemon.
 cc2_uc7() {
-  local block
-  trap cc2_probe_stop EXIT
   cc2_unpair
   cc2_probe uc7-decline "$CC2_LAUNCH" --profile Default
   cc2_adopt
   cc2_wait_button Decline
   cc2_ui shot "$LBA_GATE_OUT/uc7-prompt.png" >> "$LBA_GATE_OUT/uidrive.log"
   cc2_press Decline
-  block=$(cc2_block 1)
-  cc2_want "$block" '.code == "bind_declined" and .source == "user"' "Decline"
+  cc2_want_step 1 '.code == "bind_declined" and .source == "user"' "Decline"
   cc2_no_record
   cc2_probe_end
   cc2_settled uc7-confirm "$CC2_LAUNCH" --profile Default
   cc2_press Confirm
-  block=$(cc2_block 2)
-  cc2_want "$block" '.result.paired == true and .result.started == false' "Confirm"
+  cc2_want_step 2 '.result.paired == true and .result.started == false' "Confirm"
   cc2_records 1
-  block=$(cat "$LBA_TEST_ROOT/state/pairing.json")
-  cc2_want "$block" '.[0].profile_directory == "Default"' "record"
+  cc2_want "$(cat "$LBA_TEST_ROOT/state/pairing.json")" '.[0].profile_directory == "Default"' "record"
   cc2_probe_end
   m1_scratch stop
   m1_note "Decline gave bind_declined and no file. Confirm gave one 0600 record. Image: uc7-prompt.png"
@@ -376,14 +384,11 @@ cc2_uc7() {
 
 # UC6, open: the call hands off to a Chrome that has the profile open.
 cc2_uc6_open() {
-  local block
-  trap cc2_probe_stop EXIT
   cc2_unpair
   cc2_start Default
   cc2_settled uc6-open "$CC2_LAUNCH" --profile Default
   cc2_press Confirm
-  block=$(cc2_block 2)
-  cc2_want "$block" '.code == null and .result.started == false and .result.paired == true' "open profile"
+  cc2_want_step 2 '.code == null and .result.started == false and .result.paired == true' "open profile"
   cc2_records 1
   cc2_probe_end
   m1_scratch stop
@@ -393,13 +398,10 @@ cc2_uc6_open() {
 # UC6, closed: the call hands off to a Chrome that has only another profile open. It
 # keeps the record of UC6-open, so Default is paired.
 cc2_uc6_closed() {
-  local block
-  trap cc2_probe_stop EXIT
   cc2_start Default
   cc2_settled uc6-closed "$CC2_LAUNCH" --profile "Profile 1"
   cc2_press Confirm
-  block=$(cc2_block 2)
-  cc2_want "$block" '.code == null and .result.started == false and .browser.profile == "Profile 1"' "closed profile"
+  cc2_want_step 2 '.code == null and .result.started == false and .browser.profile == "Profile 1"' "closed profile"
   cc2_records 2
   cc2_probe_end
   m1_scratch stop
@@ -408,33 +410,24 @@ cc2_uc6_closed() {
 
 # UC18: two unpaired browsers and no choice. A Decline keeps the second one unpaired.
 cc2_uc18() {
-  local block
-  trap cc2_probe_stop EXIT
   cc2_unpair
   cc2_start Default
   cc2_settled uc18-decline '{"call":"browser_launch","args":{"profile":"Profile 1"},"timeout":"60s"}'
   cc2_press Decline
-  block=$(cc2_block 2)
-  cc2_want "$block" '.code == "bind_declined"' "Decline of Profile 1"
+  cc2_want_step 2 '.code == "bind_declined"' "Decline of Profile 1"
   cc2_no_record
   cc2_probe_end
   cc2_settled uc18-both "$CC2_LAUNCH,$CC2_STATUS"
-  block=$(cc2_block 2)
-  cc2_want "$block" '.code == "ambiguous_browser"' "browser_launch"
-  block=$(cc2_block 3)
-  cc2_want "$block" '.code == "ambiguous_browser"' "browser_status"
+  cc2_want_step 2 '.code == "ambiguous_browser"' "browser_launch"
+  cc2_want_step 3 '.code == "ambiguous_browser"' "browser_status"
   cc2_no_record
   cc2_probe_end
   m1_scratch stop
   m1_note "browser_launch and browser_status gave ambiguous_browser, and no pairing file"
 }
 
-# The folder must come back in each case, because a later step can need it. The stop
-# here is on the second home, as the step set it.
+# The folder must come back in each case, because a later step can need it.
 cc2_uc12_end() {
-  if [ "$CC2_HOME2" = 1 ]; then
-    m1_scratch stop || true
-  fi
   if [ -d "$LBA_GATE_OUT/ext-b" ]; then
     mv -- "$LBA_GATE_OUT/ext-b" "$LBA_GATE_OUT/ext-a" || exit 1
   fi
@@ -453,11 +446,9 @@ cc2_uc12() {
   parent=$(dirname "$LBA_TEST_CHROME_HOME")
   exports=$(m1_scratch prepare --home "$parent/home2" --root "$parent/root2") || m1_fail "second prepare failed"
   eval "$exports"
-  CC2_HOME2=1
   id=$(m1_scratch setup --ext "$LBA_GATE_OUT/ext-b") || m1_fail "second setup failed"
   [ "$id" = "$CC2_EXT_ID" ] || m1_fail "extension ID $id after the move, want $CC2_EXT_ID"
   m1_scratch stop --pass
-  CC2_HOME2=0
   m1_note "extension ID $id after the move, and the registration file names it"
 }
 
@@ -488,8 +479,10 @@ m1_main() {
     m1_prereqs
     cc2_prepare
   fi
-  # #21 adds its call beside this one.
-  cc2_steps
+  local section
+  for section in $M1_SECTIONS; do
+    "${section}_steps"
+  done
   m1_step END "scratch stop --pass shows that the real Chrome stayed untouched" m1_end
 }
 
