@@ -195,6 +195,7 @@ Every action names a pid. Nothing acts on an app name or on "the front app". Usa
 | `key <pid> <spec>` | Sends one key, such as `cmd+shift+g` or `return`. |
 | `type <pid> <text>` | Sends text, with a guard before each character. It refuses control characters. |
 | `click <pid> <x> <y> [--right]` | Clicks through `cliclick`. It refuses if a window of another pid is on top at that point, in any layer. A system window that covers the whole display does not count. |
+| `usage-check <verb> ...` | Parses a command line and exits 0, or 2 on bad usage. It has no path to input. |
 | `drag <pid> <x1> <y1> <x2> <y2> [--hold <ms>]` | Presses at the first point, moves to the second in three steps, holds, and releases, through `cliclick`. The hold is 0 to 30000 ms, 3000 by default. It has the same guards as `click`, on both points, before the button goes down. It checks the front pid before each move and about every 250 ms of the hold. It prints `held <x>,<y>` in screen points at the start of the hold, and `released` after the release. |
 
 | Select flag | Meaning |
@@ -288,4 +289,4 @@ go test -tags lbatest ./test/gate/...
 go test -race -tags lbatest ./test/gate/...
 ```
 
-The tests need no real Chrome, no grant, and no unlocked screen. `TestMain` points `LBA_GATE_CHROME` at a path with no file, so a test that forgets its fake fails. The `uidrive` tests run usage errors and `guard 1`. They never run `key`, `type`, `click`, `press`, or `activate`. They run `drag` for usage errors only, always with pid 1, so a parser bug stops at the focus guard.
+The tests need no real Chrome, no grant, and no unlocked screen. `TestMain` points `LBA_GATE_CHROME` at a path with no file, so a test that forgets its fake fails. The `uidrive` tests run usage errors and `guard 1`. They never run `key`, `type`, `click`, `drag`, `press`, or `activate`. A usage test of `drag` goes through `usage-check`.

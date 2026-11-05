@@ -44,7 +44,7 @@ STEPS=(T3 UC13 UC14 CANCEL-ORDER UC15-TAB UC15-GROUP UC17 UC20-STDIN UC20-SIGKIL
   PULLED-TAB EXT-RELOAD HOST-STOP PORT-CLOSE PROMPT-QUIT)
 
 # SCRATCH_PID is the scratch Chrome. Only start_chrome sets it, from scratch start,
-# and it is cleared once that Chrome is gone. ui is the one caller of the UI tool.
+# and it is cleared once that Chrome is gone.
 SCRATCH_PID=
 
 OUT=
@@ -61,7 +61,6 @@ KEEP_PROBE=0 # The next step goes on with this probe.
 WHY=
 OWNED=" "
 PROBE_PID=
-SERVER_PID=
 HOST_PID=
 HOST_START=
 HOST_FLAG=
@@ -72,11 +71,12 @@ WIN_Y=0
 WIN_H=0
 FRAME_X=0
 FRAME_Y=0
-WALK_OK=0
-WALK_WHY=
+WALK_WHY="T3 did not run" # Cleared at the end of the walk that UC13 goes on with.
 QUIT_FAILED=0
+T3_NEW=
+T3_CODE=
 UC15_READY=0
-UC15_GROUP=0
+UC15_GROUP=
 
 # === Text ===
 
@@ -101,6 +101,7 @@ step_title() {
 
 print_prereqs() {
   printf 'PREREQ go\n'
+  printf 'PREREQ /usr/bin/jq\n'
   printf 'PREREQ gate tools in %s: make gate-tools\n' "$GATE_BIN"
   printf 'PREREQ Chrome major 156 or above\n'
   printf 'PREREQ Accessibility grant\n'
@@ -177,58 +178,37 @@ in_list() {
 
 # === Probe output ===
 
-# A step has one final line. text comes before raw, and a quote in text is escaped,
-# so ,"raw":" cannot come from inside text.
-q='\"'
-
-step_line() { grep -E "^\{\"step\":$2,\"kind\":\"(call|method)\"" "$1" 2> /dev/null | tail -n 1; }
-step_text() { step_line "$1" "$2" | sed -e 's/,"raw":".*$//'; }
-
-step_status() {
-  step_text "$1" "$2" |
-    sed -n -E 's/^\{"step":[0-9]+,"kind":"[a-z]+",("name":"[^"]*",)?("id":[0-9]+,)?"status":"([a-z_]+)".*$/\3/p'
+# step_line prints the final line of a step. fromjson? skips what is not a line yet.
+step_line() {
+  /usr/bin/jq -R -c --argjson s "$2" \
+    'fromjson? | select(.step == $s and (.kind == "call" or .kind == "method"))' "$1" 2> /dev/null |
+    tail -n 1
 }
 
-# field prints one string field of the block in a text.
-field() {
-  local rest
-  rest=${1#*"${q}$2${q}:${q}"}
-  [ "$rest" != "$1" ] || return 1
-  printf '%s\n' "${rest%%"$q"*}"
+step_status() { step_line "$1" "$2" | /usr/bin/jq -r .status; }
+
+# step_block prints the decoded text of a step. A step with no text prints nothing.
+step_block() { step_line "$1" "$2" | /usr/bin/jq -c '.text // empty | fromjson?'; }
+
+# step_query runs a filter on the block of a step. With no block, the filter reads null.
+step_query() { step_block "$1" "$2" | /usr/bin/jq -n -r "[inputs][0] | $3" 2> /dev/null; }
+
+step_code() { step_query "$1" "$2" '.code // empty'; }
+step_fix() { step_query "$1" "$2" '.fix // empty'; }
+step_message() { step_query "$1" "$2" '.message // empty'; }
+step_tab() { step_query "$1" "$2" '.tab_id // empty'; }
+step_tabs() { step_query "$1" "$2" '[.result.tabs[]?.tab_id] | join(" ")'; }
+step_group() { step_query "$1" "$2" '.result.group[0].id // empty'; }
+step_group_count() { step_query "$1" "$2" '.result.group // [] | length'; }
+step_group_tabs() { step_query "$1" "$2" '.result.group[0].tab_ids // [] | join(" ")'; }
+step_events() { step_query "$1" "$2" '[.events[]? | select(.name == "debugger_detached")] | length'; }
+
+file_events() {
+  /usr/bin/jq -R -n '[inputs | fromjson? | .text // empty | fromjson? | .events[]? |
+    select(.name == "debugger_detached")] | length' "$1" 2> /dev/null
 }
 
-# number prints the first whole-number field with this key in a text.
-number() {
-  local rest
-  rest=${1#*"${q}$2${q}:"}
-  [ "$rest" != "$1" ] || return 1
-  printf '%s\n' "${rest%%[!0-9]*}"
-}
-
-# count_of prints how many times a string is in a text.
-count_of() {
-  local rest=$1 n=0
-  while :; do
-    case $rest in
-      *"$2"*)
-        rest=${rest#*"$2"}
-        n=$((n + 1))
-        ;;
-      *) break ;;
-    esac
-  done
-  printf '%s\n' "$n"
-}
-
-step_field() {
-  local text
-  text=$(step_text "$1" "$2")
-  field "$text" "$3"
-}
-
-step_code() { step_field "$1" "$2" code; }
-step_fix() { step_field "$1" "$2" fix; }
-step_message() { step_field "$1" "$2" message; }
+no_negative_id() { [ "$(step_query "$1" "$2" 'any(..; type == "number" and . < 0)')" = false ]; }
 
 # code_of is step_code for evidence: it is never empty.
 code_of() {
@@ -253,100 +233,26 @@ fix_names() {
   return 1
 }
 
-fix_given() { [ -n "$(step_fix "$1" "$2")" ]; }
-
 step_ok() {
-  local text
-  text=$(step_text "$1" "$2")
-  case $text in
-    *'"status":"result","is_error":false'*) ;;
-    *) return 1 ;;
-  esac
-  case $text in
-    *"${q}code${q}:${q}"*) return 1 ;;
-  esac
-  return 0
+  step_line "$1" "$2" | /usr/bin/jq -e \
+    'select(.status == "result" and .is_error == false) | .text | fromjson | has("code") | not' \
+    > /dev/null 2>&1
 }
 
-step_tab() {
-  local text
-  text=$(step_text "$1" "$2")
-  number "$text" tab_id
-}
-
-# step_tabs prints the tab ids of a tab_list result, one line of words.
-step_tabs() {
-  local rest
-  rest=$(step_text "$1" "$2")
-  while :; do
-    case $rest in
-      *"${q}tab_id${q}:"[0-9]*)
-        rest=${rest#*"${q}tab_id${q}:"}
-        printf '%s ' "${rest%%[!0-9]*}"
-        ;;
-      *) break ;;
-    esac
+# want_ok adds to WHY for each step that is no success.
+want_ok() {
+  local f=$1 s
+  shift
+  for s in "$@"; do
+    need "step $s $(code_of "$f" "$s"), want ok" step_ok "$f" "$s"
   done
-  printf '\n'
 }
 
-# group_part prints the text from the group key of a browser_status result.
-group_part() {
-  local text rest
-  text=$(step_text "$1" "$2")
-  rest=${text#*"${q}group${q}:["}
-  [ "$rest" != "$text" ] || return 1
-  case $rest in
-    ']'*) return 0 ;;
-  esac
-  printf '%s\n' "${rest%%\}]*}"
+# want_code adds to WHY unless a step has this code and, if named, this word in its fix.
+want_code() {
+  need "step $2 $(code_of "$1" "$2"), want $3" has_code "$1" "$2" "$3"
+  if [ -n "${4:-}" ]; then need "step $2 fix" fix_names "$1" "$2" "$4"; fi
 }
-
-step_group() {
-  local part
-  part=$(group_part "$1" "$2")
-  number "$part" id
-}
-
-step_group_count() {
-  local part
-  part=$(group_part "$1" "$2")
-  count_of "$part" "${q}tab_ids${q}:"
-}
-
-# step_group_tabs prints the tab ids of the first group item.
-step_group_tabs() {
-  local part rest
-  part=$(group_part "$1" "$2")
-  rest=${part#*"${q}tab_ids${q}:["}
-  [ "$rest" != "$part" ] || return 1
-  rest=${rest%%]*}
-  printf '%s\n' "${rest//,/ }"
-}
-
-step_events() {
-  local text
-  text=$(step_text "$1" "$2")
-  count_of "$text" "${q}name${q}:${q}debugger_detached${q}"
-}
-
-# file_events counts the event over all the results of a run.
-file_events() {
-  local text
-  text=$(sed -e 's/,"raw":".*$//' "$1" 2> /dev/null)
-  count_of "$text" "${q}name${q}:${q}debugger_detached${q}"
-}
-
-has_negative_id() {
-  local text
-  text=$(step_text "$1" "$2")
-  case $text in
-    *':-'[0-9]*) return 0 ;;
-  esac
-  return 1
-}
-
-no_negative_id() { ! has_negative_id "$1" "$2"; }
 
 parse_step() {
   local file=$1 n=$2 status
@@ -382,10 +288,8 @@ step_done() { [ -n "$(step_line "$1" "$2")" ]; }
 step_paused() { grep -qE "^\{\"step\":$2,\"kind\":\"wait\".*\"status\":\"waiting\"" "$1" 2> /dev/null; }
 probe_ended() { grep -q '^{"kind":"end"' "$1" 2> /dev/null; }
 
-# wait_step waits for the final line of a step.
 wait_step() { wait_until "$3" 0.1 step_done "$1" "$2"; }
 
-# wait_pause waits until the probe sits at a wait_file step.
 wait_pause() { wait_until "$3" 0.1 step_paused "$1" "$2"; }
 
 wait_end() { wait_until "$2" 0.1 probe_ended "$1"; }
@@ -415,19 +319,17 @@ run_bounded() {
   (
     trap 'exit 0' TERM
     exec > /dev/null 2>&1
-    n=0
-    while [ "$n" -lt "$limit" ]; do
-      sleep 1
-      kill -0 "$child" || exit 0
-      n=$((n + 1))
-    done
+    tick() {
+      n=0
+      while [ "$n" -lt "$1" ]; do
+        sleep 1
+        kill -0 "$child" || exit 0
+        n=$((n + 1))
+      done
+    }
+    tick "$limit"
     kill -TERM "$child"
-    n=0
-    while [ "$n" -lt 25 ]; do
-      sleep 1
-      kill -0 "$child" || exit 0
-      n=$((n + 1))
-    done
+    tick 25
     kill -KILL "$child"
   ) &
   dog=$!
@@ -448,6 +350,8 @@ chrome_list() {
   real_chrome_pids | sort > "$1"
   [ "${PIPESTATUS[0]}" -le 1 ]
 }
+
+new_chrome_pids() { comm -13 "$1" "$2" | paste -sd ' ' -; }
 
 # find_host prints the one child of the recorded Chrome that is our binary. That a
 # native host is a direct child of the browser process is general knowledge, not
@@ -524,7 +428,6 @@ host_term() {
   kill -TERM "$HOST_PID"
 }
 
-# wait_new_host waits for a proven host that differs from the old pid.
 wait_new_host() {
   local old=$1 end=$((SECONDS + $2)) now
   while :; do
@@ -544,8 +447,6 @@ chrome_alive() {
 
 pid_gone() { ! kill -0 "$1" 2> /dev/null; }
 
-wait_gone() { wait_until "$2" 0.2 pid_gone "$1"; }
-
 start_chrome() {
   SCRATCH_PID=$("$GATE_BIN/scratch" start --owner $$)
   case $SCRATCH_PID in
@@ -557,7 +458,6 @@ start_chrome() {
   esac
 }
 
-# wait_link waits for the host, then for one short browser_status that passes.
 wait_link() {
   local end=$((SECONDS + $1)) calls=$OUT/link.calls.json out=$OUT/link.out
   until find_host > /dev/null; do
@@ -576,7 +476,6 @@ wait_link() {
 # ensure_chrome restores the state of a run after a step that failed.
 ensure_chrome() {
   chrome_alive && return 0
-  SCRATCH_PID=
   start_chrome || return 1
   wait_link 40
 }
@@ -586,8 +485,7 @@ ensure_chrome() {
 restart_chrome() {
   "$GATE_BIN/scratch" stop
   SCRATCH_PID=
-  start_chrome || return 1
-  wait_link 40
+  ensure_chrome
 }
 
 # quit_chrome presses the menu item, and only the end of the pid proves it. A press
@@ -600,7 +498,7 @@ quit_chrome() {
     0 | 1) ;;
     *) return "$rc" ;;
   esac
-  wait_gone "$pid" 15 || return 1
+  wait_until 15 0.2 pid_gone "$pid" || return 1
   SCRATCH_PID=
 }
 
@@ -719,7 +617,6 @@ EOF
   FRAME_Y=$((y + h / 2))
 }
 
-# window_word prints one number of a windows line, with no fraction.
 window_word() {
   local value
   value=${1#* $2=}
@@ -759,10 +656,11 @@ ui_show_menu() {
   menu_has "$want"
 }
 
-# find_tab sets TAB_ROLE and TAB_ROW. The role of a tab in Chrome is not verified.
+# find_tab sets TAB_ROLE and TAB_ROW. The role of a tab in Chrome is not verified, and
+# each miss costs a walk of the tree, so the last good role goes first.
 find_tab() {
   local role rows=$OUT/ui-tab.txt
-  for role in AXRadioButton AXTab; do
+  for role in $TAB_ROLE AXRadioButton AXTab; do
     if ui list --role "$role" --name "$1" > "$rows" 2>> "$LOG"; then
       TAB_ROLE=$role
       TAB_ROW=$(head -n 1 "$rows")
@@ -772,7 +670,6 @@ find_tab() {
   return 1
 }
 
-# close_tab closes one tab through its menu, or through the menu bar.
 close_tab() {
   local title=$1
   find_tab "$title" || return 1
@@ -786,9 +683,7 @@ close_tab() {
   ui_press none --menu --role AXMenuItem --name "Close Tab"
 }
 
-bar_shown() { ui list --role AXButton --name cancel > /dev/null 2>&1; }
-
-wait_bar() { wait_until "$1" 0.5 bar_shown; }
+wait_bar() { wait_until "$1" 0.5 ui list --role AXButton --name cancel > /dev/null 2>&1; }
 
 # press_cancel returns 4 if no bar shows. The press itself is the control that the
 # bar was there.
@@ -803,18 +698,18 @@ press_cancel() {
   done
 }
 
-# Spec 17.1, Debugger bar: it stays 5 seconds after the last detach. Only exit 4 is
-# no match, so a tool error does not count as gone.
+# Only exit 4 is no match, so a tool error does not count as gone.
+bar_gone() {
+  ui list --role AXButton --name cancel > /dev/null 2>> "$LOG"
+  [ "$?" = 4 ]
+}
+
+# Spec 17.1, Debugger bar: it stays 5 seconds after the last detach.
 wait_no_bar() {
-  local rc
   sleep 6
-  ui list --role AXButton --name cancel > /dev/null 2>> "$LOG"
-  rc=$?
-  [ "$rc" = 4 ] && return 0
+  bar_gone && return 0
   sleep 2
-  ui list --role AXButton --name cancel > /dev/null 2>> "$LOG"
-  rc=$?
-  [ "$rc" = 4 ]
+  bar_gone
 }
 
 ui_evidence() {
@@ -864,7 +759,6 @@ probe_stop() {
   unown "$pid"
 }
 
-# probe_once runs a short list in the foreground.
 probe_once() {
   local id=$1 daemon=$2
   run_bounded 40 "$PROBE" --calls "$OUT/$id.calls.json" --call-timeout 25s -- "$daemon" mcp \
@@ -878,7 +772,6 @@ sockets() {
   done
 }
 
-# new_socket prints a socket that is not in the list.
 new_socket() {
   local name
   for name in $(sockets); do
@@ -889,10 +782,6 @@ new_socket() {
   done
   return 1
 }
-
-no_file() { [ ! -e "$1" ]; }
-
-wait_no_file() { wait_until "$2" 0.1 no_file "$1"; }
 
 slow_hits() { grep -c '"path":"/slow.html"' "$OUT/server.log"; }
 
@@ -913,13 +802,16 @@ pairing_empty() {
 
 # === Steps ===
 
+# t3_no_walk is the FAIL of T3 when the walk stopped early, and UC13 reports the why.
+t3_no_walk() {
+  WALK_WHY=$1
+  fail_ui T3 "$1"
+}
+
 # T3 and UC13 share one quit, and the probe of UC13 lives across both steps.
 step_T3() {
   local f=$OUT/uc13.out n=1 slow fix=other lock=live
   KEEP_PROBE=1
-  WALK_OK=0
-  WALK_WHY=
-  QUIT_FAILED=0
   cat > "$OUT/uc13.calls.json" <<EOF
 [{"call":"tab_open","args":{"url":"$BASE/text.html"},"save":"tab"},
 {"call":"navigate","args":{"tab_id":"\$tab.tab_id","url":"$BASE/text.html"}},
@@ -936,30 +828,27 @@ EOF
   slow=$(slow_hits)
   probe_start uc13 "$LBA"
   if ! wait_pause "$f" 4 60 || ! step_ok "$f" 1 || ! step_ok "$f" 2; then
-    WALK_WHY="the first steps did not pass, step 1 $(code_of "$f" 1), step 2 $(code_of "$f" 2)"
-    fail_ui T3 "$WALK_WHY"
+    t3_no_walk "the first steps did not pass, step 1 $(code_of "$f" 1), step 2 $(code_of "$f" 2)"
     return
   fi
   if ! wait_slow "$slow" 15; then
-    WALK_WHY="no request for /slow.html"
-    fail_ui T3 "$WALK_WHY"
+    t3_no_walk "no request for /slow.html"
     return
   fi
   if ! quit_chrome; then
     QUIT_FAILED=1
-    WALK_WHY="the Quit item did not end pid $SCRATCH_PID"
-    fail_ui T3 "$WALK_WHY"
+    t3_no_walk "the Quit item did not end pid $SCRATCH_PID"
     return
   fi
-  WALK_OK=1
+  WALK_WHY=
   wait_step "$f" 3 5
 
-  while :; do
-    t3_attempt "$n"
-    [ -n "$T3_NEW" ] && [ "$n" = 1 ] || break
+  t3_attempt 1
+  if [ -n "$T3_NEW" ]; then
     note T3 "new Chrome pid $T3_NEW in attempt 1, running it once more"
     n=2
-  done
+    t3_attempt 2
+  fi
   if fix_names "$OUT/t3-$n.out" 1 browser_launch; then fix=browser_launch; fi
   if scratch_lock_gone; then lock=none; fi
   need "code $T3_CODE, want no_browser" same "$T3_CODE" no_browser
@@ -969,9 +858,6 @@ EOF
   verdict T3 "code=$T3_CODE fix=$fix new_chrome_pids=${T3_NEW:-none} scratch_lock=$lock attempt=$n"
 }
 
-T3_NEW=
-T3_CODE=
-
 # t3_attempt uses a new daemon, so the loop breaker cannot answer for no_browser.
 t3_attempt() {
   local n=$1 tab
@@ -979,19 +865,18 @@ t3_attempt() {
   cat > "$OUT/t3-$n.calls.json" <<EOF
 [{"call":"navigate","args":{"tab_id":${tab:-1},"url":"$BASE/text.html"}}]
 EOF
-  chrome_list "$OUT/t3-$n.before" || WHY="$WHY; no Chrome pid list before the call"
+  need "no Chrome pid list before the call" chrome_list "$OUT/t3-$n.before"
   probe_once "t3-$n" "$LBA"
   sleep 1
-  chrome_list "$OUT/t3-$n.after" || WHY="$WHY; no Chrome pid list after the call"
-  T3_NEW=$(comm -13 "$OUT/t3-$n.before" "$OUT/t3-$n.after" | tr '\n' ' ')
-  T3_NEW=${T3_NEW% }
+  need "no Chrome pid list after the call" chrome_list "$OUT/t3-$n.after"
+  T3_NEW=$(new_chrome_pids "$OUT/t3-$n.before" "$OUT/t3-$n.after")
   T3_CODE=$(code_of "$OUT/t3-$n.out" 1)
 }
 
 step_UC13() {
   local f=$OUT/uc13.out
   KEEP_PROBE=0
-  if [ "$WALK_OK" != 1 ]; then
+  if [ -n "$WALK_WHY" ]; then
     fail UC13 "no walk: $WALK_WHY"
     probe_stop
     if [ "$QUIT_FAILED" = 1 ]; then restart_chrome; fi
@@ -1006,15 +891,11 @@ step_UC13() {
   sleep "$HOST_SETTLE"
   open_gate uc13-b
   wait_end "$f" 60
-  need "step 3 $(code_of "$f" 3), want no_browser" has_code "$f" 3 no_browser
-  need "step 3 fix" fix_names "$f" 3 browser_launch
-  need "step 5 $(code_of "$f" 5), want no_browser" has_code "$f" 5 no_browser
-  need "step 7 $(code_of "$f" 7), want ok" step_ok "$f" 7
-  need "step 8 $(code_of "$f" 8), want unknown_tab" has_code "$f" 8 unknown_tab
-  need "step 8 fix" fix_names "$f" 8 tab_open
-  need "step 9 $(code_of "$f" 9), want ok" step_ok "$f" 9
-  need "step 10 $(code_of "$f" 10), want ok" step_ok "$f" 10
-  need "step 11 $(code_of "$f" 11), want ok" step_ok "$f" 11
+  want_code "$f" 3 no_browser browser_launch
+  want_code "$f" 5 no_browser
+  want_ok "$f" 7
+  want_code "$f" 8 unknown_tab tab_open
+  want_ok "$f" 9 10 11
   verdict UC13 "held=$(code_of "$f" 3) next=$(code_of "$f" 5) status=$(code_of "$f" 7) old_tab=$(code_of "$f" 8) tab_open=$(code_of "$f" 9)"
 }
 
@@ -1045,9 +926,8 @@ EOF
   wait_end "$f" 60
   need "$(step_events "$f" 4) events in step 4, want 1" same "$(step_events "$f" 4)" 1
   need "$(file_events "$f") events in the run, want 1" same "$(file_events "$f")" 1
-  need "step 4 $(code_of "$f" 4), want debugger_detached" has_code "$f" 4 debugger_detached
-  need "step 5 $(code_of "$f" 5), want ok" step_ok "$f" 5
-  need "step 6 $(code_of "$f" 6), want ok" step_ok "$f" 6
+  want_code "$f" 4 debugger_detached
+  want_ok "$f" 5 6
   verdict UC14 "events=$(file_events "$f") refused=$(code_of "$f" 4) next=$(code_of "$f" 5) reattach=$(code_of "$f" 6)"
 }
 
@@ -1103,9 +983,9 @@ EOF
     fi
   done
   need "$(file_events "$f") events in the run, want 1" same "$(file_events "$f")" 1
-  need "the bar is back 6 s after the last detach" same "$bar" none
+  need "the bar is back after the wait" same "$bar" none
   if [ "$bar" != none ]; then ui_evidence CANCEL-ORDER; fi
-  verdict CANCEL-ORDER "no_reply=$lost events=$(file_events "$f") bar_after_6s=$bar"
+  verdict CANCEL-ORDER "no_reply=$lost events=$(file_events "$f") bar_after_wait=$bar"
 }
 
 # The probe of UC15-TAB goes on in UC15-GROUP. Its own client name keeps the group
@@ -1113,8 +993,6 @@ EOF
 step_UC15_TAB() {
   local f=$OUT/uc15.out a b c listed group_tabs seen=
   KEEP_PROBE=1
-  UC15_READY=0
-  UC15_GROUP=
   cat > "$OUT/uc15.calls.json" <<EOF
 [{"call":"tab_open","args":{"url":"$BASE/text.html"},"save":"a"},
 {"call":"tab_open","args":{"url":"$BASE/state.html"},"save":"b"},
@@ -1158,8 +1036,7 @@ EOF
   fi
   need "tab c is not in the group: $group_tabs" in_list "$c" "$group_tabs"
   if in_list "$c" "$group_tabs"; then seen=$seen,c; fi
-  need "step 6 $(code_of "$f" 6), want unknown_tab" has_code "$f" 6 unknown_tab
-  need "step 6 fix" fix_names "$f" 6 tab_open
+  want_code "$f" 6 unknown_tab tab_open
   verdict UC15-TAB "listed=$seen dead=$(code_of "$f" 6)"
 }
 
@@ -1193,12 +1070,12 @@ step_UC15_GROUP() {
   wait_end "$f" 60
   g2=$(step_group "$f" 12)
   tabs=$(step_tabs "$f" 10)
-  need "step 10 $(code_of "$f" 10), want ok" step_ok "$f" 10
+  want_ok "$f" 10
   need "step 10 lists: $tabs" same "$tabs" ""
-  need "step 11 $(code_of "$f" 11), want ok" step_ok "$f" 11
+  want_ok "$f" 11
   need "group ids $UC15_GROUP and $g2, want two" differ "$UC15_GROUP" "$g2"
   need "no group id in step 12" differ "$g2" ""
-  need "step 13 $(code_of "$f" 13), want ok" step_ok "$f" 13
+  want_ok "$f" 13
   verdict UC15-GROUP "tabs=$(word_count $tabs) group_before=$UC15_GROUP group_after=$g2"
 }
 
@@ -1209,8 +1086,8 @@ step_UC17() {
 EOF
   probe_once uc17 "$LBA_V2"
   message=$(step_message "$f" 1)
-  need "step 1 $(code_of "$f" 1), want protocol_mismatch" has_code "$f" 1 protocol_mismatch
-  need "step 2 $(code_of "$f" 2), want protocol_mismatch" has_code "$f" 2 protocol_mismatch
+  want_code "$f" 1 protocol_mismatch
+  want_code "$f" 2 protocol_mismatch
   if has_both_numbers "$message"; then numbers=1,2; fi
   need "the message lacks both numbers: $message" same "$numbers" 1,2
   verdict UC17 "code=$(code_of "$f" 1) numbers=$numbers"
@@ -1252,7 +1129,7 @@ EOF
   open_gate "$name"
   wait_end "$f" 20
   need "no socket of the daemon was seen" differ "$sock" ""
-  if [ -n "$sock" ] && wait_no_file "$LBA_TEST_ROOT/state/sock/$sock" 5; then socket=gone; fi
+  if [ -n "$sock" ] && wait_until 5 0.1 [ ! -e "$LBA_TEST_ROOT/state/sock/$sock" ]; then socket=gone; fi
   need "the socket is still there" same "$socket" gone
   wait_no_bar || bar=present
   need "the bar is still there" same "$bar" gone
@@ -1294,7 +1171,7 @@ step_UC20_SIGKILL() { uc20 UC20-SIGKILL uc20-sigkill long --kill-after sigkill; 
 # "a read with window -1 and a known group keeps the window of the group". This step
 # is the only live check of that row, so its line says if the adopt showed up.
 step_PULLED_TAB() {
-  local f=$OUT/pulled.out a b g1 g2 groups x y drag_pid rc listed left=drop same_group=no
+  local f=$OUT/pulled.out a g1 g2 groups x y drag_pid rc listed left=drop same_group=no
   local adopt=not_seen in_hold=answered s end
   cat > "$OUT/pulled.calls.json" <<EOF
 [{"call":"tab_open","args":{"url":"$BASE/state.html"},"save":"a"},
@@ -1320,7 +1197,6 @@ EOF
     return
   fi
   a=$(step_tab "$f" 1)
-  b=$(step_tab "$f" 2)
   g1=$(step_group "$f" 5)
   if ! ui activate >> "$LOG" 2>&1 || ! find_tab "LBA state" ||
     ! frame_center "$TAB_ROW" || ! window_box; then
@@ -1356,15 +1232,14 @@ EOF
     if [ "$(step_status "$f" "$s")" != result ]; then in_hold="step $s $(code_of "$f" "$s")"; fi
   done
   need "a call in the hold: $in_hold" same "$in_hold" answered
-  need "step 7 $(code_of "$f" 7), want ok" step_ok "$f" 7
+  want_ok "$f" 7
   need "a negative id in step 7" no_negative_id "$f" 7
   need "a negative id in step 8" no_negative_id "$f" 8
   need "step 9 $(code_of "$f" 9), want ok or cdp_error on the tab strip" tab_open_in_hold "$f"
-  need "step 11 $(code_of "$f" 11), want unknown_tab" has_code "$f" 11 unknown_tab
-  need "step 12 $(code_of "$f" 12), want ok" step_ok "$f" 12
+  want_code "$f" 11 unknown_tab
+  want_ok "$f" 12
   if in_list "$a" "$(step_tabs "$f" 12)"; then WHY="$WHY; the pulled tab $a is listed"; fi
-  need "step 13 $(code_of "$f" 13), want ok" step_ok "$f" 13
-  need "step 15 $(code_of "$f" 15), want ok" step_ok "$f" 15
+  want_ok "$f" 13 15
 
   listed=$(step_tabs "$f" 8)
   if step_ok "$f" 8 && ! in_list "$a" "$listed"; then left=hold; fi
@@ -1461,15 +1336,12 @@ EOF
   wait_no_bar || bar=present
   open_gate r2
   wait_end "$f" 30
-  need "step 4 $(code_of "$f" 4), want ok" step_ok "$f" 4
-  need "step 5 $(code_of "$f" 5), want unknown_tab" has_code "$f" 5 unknown_tab
-  need "step 5 fix" fix_names "$f" 5 tab_open
-  need "step 6 $(code_of "$f" 6), want ok" step_ok "$f" 6
-  need "step 7 $(code_of "$f" 7), want ok" step_ok "$f" 7
-  need "step 8 $(code_of "$f" 8), want ok" step_ok "$f" 8
+  want_ok "$f" 4
+  want_code "$f" 5 unknown_tab tab_open
+  want_ok "$f" 6 7 8
   need "the bar stayed after the reload" same "$bar" none
   if [ "$bar" != none ]; then ui_evidence EXT-RELOAD; fi
-  verdict EXT-RELOAD "new_host=$new old_tab=$(code_of "$f" 5) new_tab=$(code_of "$f" 7) bar_after_6s=$bar"
+  verdict EXT-RELOAD "new_host=$new old_tab=$(code_of "$f" 5) new_tab=$(code_of "$f" 7) bar_after_wait=$bar"
 }
 
 # host_children lists what find_host looked at, for a FAIL line.
@@ -1507,9 +1379,9 @@ EOF
   sleep "$HOST_SETTLE"
   open_gate s2
   wait_step "$f" 5 10
-  need "step 3 $(code_of "$f" 3), want extension_asleep" has_code "$f" 3 extension_asleep
-  need "step 3 fix" fix_given "$f" 3
-  need "step 5 $(code_of "$f" 5), want ok" step_ok "$f" 5
+  want_code "$f" 3 extension_asleep
+  need "step 3 fix" [ -n "$(step_fix "$f" 3)" ]
+  want_ok "$f" 5
   verdict HOST-STOP "pid=$HOST_PID parent=$SCRATCH_PID asleep=$(code_of "$f" 3) after_cont=$(code_of "$f" 5)"
 }
 
@@ -1544,7 +1416,7 @@ EOF
     fail_ui PORT-CLOSE "no bar before the host end"
     return
   fi
-  chrome_list "$OUT/portclose.before" || WHY="$WHY; no Chrome pid list before the host end"
+  need "no Chrome pid list before the host end" chrome_list "$OUT/portclose.before"
   if ! host_term; then
     fail_ui PORT-CLOSE "host $old lost its proof, no signal sent"
     return
@@ -1559,34 +1431,30 @@ EOF
   open_gate p2
   wait_end "$f" 60
   wait_no_bar || bar=present
-  chrome_list "$OUT/portclose.after" || WHY="$WHY; no Chrome pid list after the host end"
+  need "no Chrome pid list after the host end" chrome_list "$OUT/portclose.after"
   if ! cmp -s "$OUT/portclose.before" "$OUT/portclose.after"; then chrome=changed; fi
   if has_code "$f" 4 unknown_tab; then
     gap=missed
     note PORT-CLOSE "gap missed"
   else
     gap=$(code_of "$f" 4)
-    need "step 4 $gap, want no_browser" same "$gap" no_browser
-    need "step 4 fix" fix_names "$f" 4 browser_launch
+    want_code "$f" 4 no_browser browser_launch
   fi
   need "the scratch lock moved" same "$("$GATE_BIN/scratch" pid 2> /dev/null)" "$SCRATCH_PID"
   need "the Chrome pids changed" same "$chrome" same
-  need "step 6 $(code_of "$f" 6), want ok" step_ok "$f" 6
-  need "step 7 $(code_of "$f" 7), want unknown_tab" has_code "$f" 7 unknown_tab
-  need "step 7 fix" fix_names "$f" 7 tab_open
-  need "step 8 $(code_of "$f" 8), want ok" step_ok "$f" 8
-  need "step 9 $(code_of "$f" 9), want ok" step_ok "$f" 9
-  need "step 10 $(code_of "$f" 10), want ok" step_ok "$f" 10
+  want_ok "$f" 6
+  want_code "$f" 7 unknown_tab tab_open
+  want_ok "$f" 8 9 10
   need "the bar stayed after the host end" same "$bar" none
   if [ "$bar" != none ]; then ui_evidence PORT-CLOSE; fi
-  verdict PORT-CLOSE "old_host=$old new_host=$new gap=$gap chrome_pid=$chrome old_tab=$(code_of "$f" 7) new_tab=$(code_of "$f" 9) bar_after_6s=$bar"
+  verdict PORT-CLOSE "old_host=$old new_host=$new gap=$gap chrome_pid=$chrome old_tab=$(code_of "$f" 7) new_tab=$(code_of "$f" 9) bar_after_wait=$bar"
 }
 
 # The last step, because Chrome stays down. Chrome is unpaired, so browser_launch
 # hands off under CFFIXED_USER_HOME into the scratch Chrome, then waits 15 s, then
 # opens the prompt. The lock check comes first, so the hand-off has its target.
 step_PROMPT_QUIT() {
-  local f=$OUT/promptquit.out gone=0 waited new pairing=present
+  local f=$OUT/promptquit.out gone waited new pairing=present
   if [ "$("$GATE_BIN/scratch" pid 2> /dev/null)" != "$SCRATCH_PID" ]; then
     fail PROMPT-QUIT "the scratch lock does not name pid $SCRATCH_PID, no browser_launch sent"
     return
@@ -1596,11 +1464,11 @@ step_PROMPT_QUIT() {
 {"wait_file":"$(gate q)"}]
 EOF
   probe_start promptquit "$LBA"
-  if ! wait_until 30 1 confirm_shown; then
+  if ! wait_until 30 1 ui list --role AXButton --name Confirm > /dev/null 2>&1; then
     fail_ui PROMPT-QUIT "no Confirm button within 30 s"
     return
   fi
-  chrome_list "$OUT/promptquit.before" || WHY="$WHY; no Chrome pid list before the quit"
+  need "no Chrome pid list before the quit" chrome_list "$OUT/promptquit.before"
   if ! quit_chrome; then
     open_gate q
     fail_ui PROMPT-QUIT "the Quit item did not end pid $SCRATCH_PID"
@@ -1609,23 +1477,17 @@ EOF
   gone=$SECONDS
   wait_step "$f" 1 10
   waited=$((SECONDS - gone))
-  chrome_list "$OUT/promptquit.after" || WHY="$WHY; no Chrome pid list after the quit"
-  new=$(comm -13 "$OUT/promptquit.before" "$OUT/promptquit.after" | tr '\n' ' ')
-  new=${new% }
+  need "no Chrome pid list after the quit" chrome_list "$OUT/promptquit.after"
+  new=$(new_chrome_pids "$OUT/promptquit.before" "$OUT/promptquit.after")
   open_gate q
-  need "step 1 $(code_of "$f" 1), want no_browser" has_code "$f" 1 no_browser
-  need "step 1 fix" fix_names "$f" 1 browser_launch
-  need "step 1 took $waited s after the pid went, want at most 3" within_three "$waited"
+  want_code "$f" 1 no_browser browser_launch
+  need "step 1 took $waited s after the pid went, want at most 3" [ "$waited" -le 3 ]
   if pairing_empty; then pairing=none; fi
   need "a pairing record exists" same "$pairing" none
   need "new Chrome pid $new" same "$new" ""
   need "the scratch lock has a live pid" scratch_lock_gone
   verdict PROMPT-QUIT "prompt=shown code=$(code_of "$f" 1) pairing=$pairing new_chrome_pids=${new:-none}"
 }
-
-within_three() { [ "$1" -le 3 ]; }
-
-confirm_shown() { ui list --role AXButton --name Confirm > /dev/null 2>&1; }
 
 # === Run ===
 
@@ -1644,20 +1506,28 @@ run_step() {
 
 setup_failed() {
   local id
-  say "FAIL setup: $1"
-  FAILED=$((FAILED + 1))
+  fail setup "$1"
   for id in "${STEPS[@]}"; do
     fail "$id" "setup failed"
   done
 }
 
-copy_extension() {
-  local dest=$LBA_TEST_CHROME_HOME/gate/ext item
-  mkdir -p "$dest" || return 1
-  for item in manifest.json panel.html prompt.html lba.css dist; do
-    cp -R "$REPO/extension/$item" "$dest/" || return 1
-  done
+# setup_do runs one setup action, and a failure ends the run under this name.
+setup_do() {
+  local what=$1
+  shift
+  "$@" && return 0
+  setup_failed "$what"
+  return 1
 }
+
+copy_extension() {
+  local dest=$LBA_TEST_CHROME_HOME/gate/ext
+  mkdir -p "$dest" || return 1
+  rsync -a --exclude=/node_modules "$REPO/extension/" "$dest/"
+}
+
+build_extension() { (cd extension && ./node_modules/.bin/tsc -p .); }
 
 build_tools() {
   local dir=$OUT/v2 env=$REPO/internal/proto/envelope.go
@@ -1678,8 +1548,7 @@ start_server() {
   local end=$((SECONDS + 10))
   "$SERVER" --addr "$ADDR" --pages "$REPO/test/pages" --log "$OUT/server.log" --slow-delay 12s \
     < /dev/null > "$OUT/server.out" 2>&1 &
-  SERVER_PID=$!
-  own "$SERVER_PID"
+  own "$!"
   until grep -q 'listening on' "$OUT/server.out" 2> /dev/null; do
     [ "$SECONDS" -lt "$end" ] || return 1
     sleep 0.1
@@ -1688,6 +1557,7 @@ start_server() {
 
 setup() {
   local out id
+  setup_do "no /usr/bin/jq" [ -x /usr/bin/jq ] || return 1
   if ! out=$(GATE_DRY_RUN=1 "$GATE_BIN/scratch" preflight 2>&1); then
     say "$out"
     setup_failed "preflight"
@@ -1708,47 +1578,20 @@ setup() {
   LBA_V2=$OUT/lba-v2
   PROBE=$OUT/probe
   SERVER=$OUT/server
-  cd "$REPO" || {
-    setup_failed "no repository"
-    return 1
-  }
-  build_tools || {
-    setup_failed "the build of lba, probe, server, or lba-v2"
-    return 1
-  }
-  (cd extension && ./node_modules/.bin/tsc -p .) || {
-    setup_failed "tsc"
-    return 1
-  }
-  copy_extension || {
-    setup_failed "the copy of the extension"
-    return 1
-  }
+  setup_do "no repository" cd "$REPO" || return 1
+  setup_do "the build of lba, probe, server, or lba-v2" build_tools || return 1
+  setup_do tsc build_extension || return 1
+  setup_do "the copy of the extension" copy_extension || return 1
   id=$("$GATE_BIN/scratch" setup --ext "$LBA_TEST_CHROME_HOME/gate/ext") || {
     setup_failed "scratch setup"
     return 1
   }
-  [ "$id" = "$EXT_ID" ] || {
-    setup_failed "the extension ID is $id, want $EXT_ID"
-    return 1
-  }
+  setup_do "the extension ID is $id, want $EXT_ID" [ "$id" = "$EXT_ID" ] || return 1
   # After setup, so no host runs in a flagged Chrome. The next start connects.
-  "$LBA" register || {
-    setup_failed "lba register"
-    return 1
-  }
-  start_server || {
-    setup_failed "the page server"
-    return 1
-  }
-  start_chrome || {
-    setup_failed "scratch start"
-    return 1
-  }
-  wait_link 30 || {
-    setup_failed "no link to the extension within 30 s"
-    return 1
-  }
+  setup_do "lba register" "$LBA" register || return 1
+  setup_do "the page server" start_server || return 1
+  setup_do "scratch start" start_chrome || return 1
+  setup_do "no link to the extension within 30 s" wait_link 30
 }
 
 save_evidence() {
@@ -1771,8 +1614,7 @@ teardown() {
   if [ "$rc" = 0 ]; then
     note teardown "scratch stop --pass found the real Chrome pids unchanged"
   else
-    FAILED=$((FAILED + 1))
-    say "FAIL teardown: $out"
+    fail teardown "$out"
   fi
 }
 

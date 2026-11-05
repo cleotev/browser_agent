@@ -53,6 +53,7 @@ type Config struct {
 	ResultsDir string    // Empty means schema/fixtures/valid/results in the repository.
 	Record     io.Writer // Optional. Gets one JSON line for each frame.
 	Stderr     io.Writer // Host stderr and log. Nil means os.Stderr. It must allow concurrent writes.
+	Env        []string  // Host environment of ServeHost. Nil means that of this process.
 }
 
 // Record is one frame from the peer. Err is set for a frame with no envelope.
@@ -75,6 +76,7 @@ type Ext struct {
 	resultsDir       string
 	recordTo         io.Writer
 	stderr           io.Writer
+	env              []string
 	hostWait         time.Duration // The wait of ServeHost. New sets hostExitWait.
 
 	mu       sync.Mutex
@@ -113,6 +115,7 @@ func New(cfg Config) (*Ext, error) {
 		resultsDir: dir,
 		recordTo:   cfg.Record,
 		stderr:     cfg.Stderr,
+		env:        cfg.Env,
 		hostWait:   hostExitWait,
 		fixtures:   map[string][]byte{},
 		tools:      queues{},
@@ -323,6 +326,7 @@ func (e *Ext) ServeHost(ctx context.Context, path string, args ...string) error 
 		return err
 	}
 	cmd := exec.Command(path, args...)
+	cmd.Env = e.env
 	cmd.Stderr = e.stderr
 	cmd.WaitDelay = e.hostWait // A child of the host can hold stderr open.
 	stdin, err := cmd.StdinPipe()

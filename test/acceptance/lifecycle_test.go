@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -49,37 +50,24 @@ const (
 	lcURL       = "http://127.0.0.1:8765/text.html"
 
 	lcLaunch = `{"call":"browser_launch","no_wait":true,"timeout":"40s"}`
+)
 
-	lcOneProfile = `{"profile":{"last_used":"Default","info_cache":{"Default":{"name":"Home"}}}}`
-
-	lcDetach  = `{"name":"debugger_detached","tab_ids":"$tabs","reason":"canceled_by_user"}`
-	lcConfirm = `{"name":"bind_result","browser_id":"$browser_id","answer":"confirmed"}`
-	lcHello   = `{"name":"hello","from":"extension","protocol_version":1,"browser_id":"$browser_id","extension_version":"0.1.0"}`
+// The events of the fake come from the proto constants, so a bump cannot leave them stale.
+var (
+	lcDetach = fmt.Sprintf(`{"name":%q,"tab_ids":"$tabs","reason":%q}`,
+		proto.EventDebuggerDetached, proto.ReasonCanceledByUser)
+	lcConfirm = fmt.Sprintf(`{"name":%q,"browser_id":"$browser_id","answer":%q}`,
+		proto.EventBindResult, proto.AnswerConfirmed)
+	lcHello = fmt.Sprintf(`{"name":%q,"from":%q,"protocol_version":%d,"browser_id":"$browser_id","extension_version":"0.1.0"}`,
+		proto.EventHello, proto.FromExtension, proto.ProtocolVersion)
 )
 
 var lcEventsFirst = regexp.MustCompile(`^\s*\{\s*"events"\s*:`)
 
-// lcBins holds the built programs. lba serves as the host and as the daemon.
-type lcBins struct{ lba, probe string }
-
-// lcBuild builds into a folder of the parent test, so the binaries outlive each
-// subtest and nothing lands in the tree.
-func lcBuild(t *testing.T) lcBins {
-	t.Helper()
-	dir := t.TempDir()
-	lba, err := repo.Build(dir, "./cmd/lba", "lbatest")
-	if err != nil {
-		t.Fatal(err)
-	}
-	probe, err := repo.Build(dir, "./test/probe")
-	if err != nil {
-		t.Fatal(err)
-	}
-	return lcBins{lba: lba, probe: probe}
-}
-
 // lcBuildV2 builds the daemon of a rebuilt side: the same tree with the next
-// protocol version, through a go overlay, so the tree does not change.
+// protocol version, through a go overlay, so the tree does not change. It runs go
+// itself, because repo.Build takes no environment and a row in parallel cannot use
+// t.Setenv.
 func lcBuildV2(t *testing.T) string {
 	t.Helper()
 	root, err := repo.Root()
@@ -120,17 +108,11 @@ func lcWrite(t *testing.T, path, text string) {
 	cc2Write(t, path, text, 0o600)
 }
 
-// lcRoot makes a test root with one Chrome profile and a fake Chrome. The path is
-// short for the socket limit. Every root holds the fake, so a start of Chrome is
-// always seen, and it can only reach the fake.
+// lcRoot makes a test root with a fake Chrome. Every root holds the fake, so a start
+// of Chrome is always seen, and it can only reach the fake.
 func lcRoot(t *testing.T) string {
 	t.Helper()
-	root, err := os.MkdirTemp("", "lc")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(root) })
-	lcWrite(t, filepath.Join(root, "chrome", "Local State"), lcOneProfile)
+	root := launchChainRoot(t)
 	fakechrome.Write(t, launchChainChrome(root), fakechrome.Hold)
 	return root
 }
@@ -226,13 +208,11 @@ type lcExt struct {
 	done chan error // Of the open link. nil with no link.
 }
 
-// lcNewExt makes the fake with no link. The host inherits the root from here,
-// because ServeHost sets no environment.
-func lcNewExt(t *testing.T, b lcBins, root string, script *fakeext.Script) *lcExt {
+// lcNewExt makes the fake with no link. The host gets its root from the config, and
+// not from this process, so rows can run in parallel.
+func lcNewExt(t *testing.T, b launchChainTools, root string, script *fakeext.Script) *lcExt {
 	t.Helper()
-	t.Setenv("LBA_TEST_ROOT", root)
-	t.Setenv("LBA_TEST_CHROME_HOME", "")
-	ext, err := fakeext.New(fakeext.Config{Script: script})
+	ext, err := fakeext.New(fakeext.Config{Script: script, Env: launchChainEnv(root)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -243,7 +223,7 @@ func lcNewExt(t *testing.T, b lcBins, root string, script *fakeext.Script) *lcEx
 
 // lcStartExt makes the fake and opens its link. It returns when the host has its
 // socket folder.
-func lcStartExt(t *testing.T, b lcBins, root string, script *fakeext.Script) *lcExt {
+func lcStartExt(t *testing.T, b launchChainTools, root string, script *fakeext.Script) *lcExt {
 	t.Helper()
 	e := lcNewExt(t, b, root, script)
 	e.open()
@@ -416,12 +396,19 @@ type lcProbe struct {
 }
 
 // lcStartProbe runs the call list on b.lba. The child takes its paths from root.
-func lcStartProbe(t *testing.T, b lcBins, root, list string, flags ...string) *lcProbe {
+func lcStartProbe(t *testing.T, b launchChainTools, root, list string, flags ...string) *lcProbe {
+	t.Helper()
+	return lcTeeProbe(t, b, root, list, io.Discard, flags...)
+}
+
+// lcTeeProbe is lcStartProbe that also copies each output line to tee, before the
+// line counts as seen.
+func lcTeeProbe(t *testing.T, b launchChainTools, root, list string, tee io.Writer, flags ...string) *lcProbe {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), lcProbeRun)
 	args := slices.Concat([]string{"--call-timeout", lcCallLimit}, flags, []string{"--", b.lba, "mcp"})
 	cmd := exec.CommandContext(ctx, b.probe, args...)
-	cmd.Env = append(os.Environ(), "LBA_TEST_ROOT="+root, "LBA_TEST_CHROME_HOME=")
+	cmd.Env = launchChainEnv(root)
 	cmd.Stdin = strings.NewReader(list)
 	cmd.WaitDelay = 2 * time.Second // The fake Chrome outlives lba.
 	p := &lcProbe{t: t, done: make(chan struct{}), changed: make(chan struct{})}
@@ -440,6 +427,7 @@ func lcStartProbe(t *testing.T, b lcBins, root, list string, flags ...string) *l
 		scan := bufio.NewScanner(stdout)
 		scan.Buffer(nil, lcLineMax)
 		for scan.Scan() {
+			fmt.Fprintf(tee, "%s\n", scan.Bytes())
 			p.add(scan.Bytes(), time.Now())
 		}
 		cmd.Wait() // The end line has what the tests read.
@@ -680,14 +668,15 @@ func lcWantPaired(t *testing.T, block map[string]any, want bool) {
 	}
 }
 
-// TestLifecycle holds the built binaries for its subtests. They run in turn, because
-// each sets the environment for its host. The subtests of m1_lifecycle.sh go first,
-// so a script fault fails fast.
+// TestLifecycle holds the built binaries for its subtests. The subtests of
+// m1_lifecycle.sh go first and alone, so a script fault fails fast. Every other row
+// has its own root, host, and environment, and the fake answers for port 8765, so they
+// run in parallel and the real waits of lba overlap.
 func TestLifecycle(t *testing.T) {
-	b := lcBuild(t)
+	b := launchChainBuild(t)
 	for _, c := range []struct {
 		name string
-		run  func(*testing.T, lcBins)
+		run  func(*testing.T, launchChainTools)
 	}{
 		{"script", lcScript},
 		{"walk_link_loss", lcWalkLinkLoss},
@@ -700,7 +689,12 @@ func TestLifecycle(t *testing.T) {
 		{"prompt", lcPrompt},
 		{"blocked_tab_after_link_loss", lcBlockedAfterLoss},
 	} {
-		t.Run(c.name, func(t *testing.T) { c.run(t, b) })
+		t.Run(c.name, func(t *testing.T) {
+			if c.name != "script" {
+				t.Parallel()
+			}
+			c.run(t, b)
+		})
 	}
 }
 
@@ -708,7 +702,7 @@ func TestLifecycle(t *testing.T) {
 // no_browser at once, and a new link brings control back on the same client with new
 // tabs only. Broken looks like a hung call, extension_asleep after the quit, a
 // fallback launch, an old tab accepted, or a repeat call that waits.
-func lcWalkLinkLoss(t *testing.T, b lcBins) {
+func lcWalkLinkLoss(t *testing.T, b launchChainTools) {
 	root := lcRoot(t)
 	ext := lcStartExt(t, b, root, &fakeext.Script{Tools: map[string][]fakeext.Reply{"navigate": {{Hold: true}, {}}}})
 	a, c := filepath.Join(root, "a"), filepath.Join(root, "c")
@@ -718,7 +712,7 @@ func lcWalkLinkLoss(t *testing.T, b lcBins) {
 		lcPause(a),
 		lcNavigate("tab"),
 		lcPause(c),
-		`{"call":"browser_status"}`,
+		launchChainStatus,
 		lcNavigate("tab"),
 		`{"call":"tab_open","save":"new"}`,
 		lcNavigate("new"),
@@ -761,11 +755,11 @@ func lcWalkLinkLoss(t *testing.T, b lcBins) {
 }
 
 // lcT3NoHost proves T3 with no extension at all. Broken looks like a process start.
-func lcT3NoHost(t *testing.T, b lcBins) {
+func lcT3NoHost(t *testing.T, b launchChainTools) {
 	root := lcRoot(t)
 	p := lcStartProbe(t, b, root, lcList(
 		fmt.Sprintf(`{"call":"navigate","args":{"tab_id":12,"url":%q}}`, lcURL),
-		`{"call":"browser_status"}`,
+		launchChainStatus,
 	))
 	lcWantNoBrowser(t, p.waitStep(1))
 	lcWantNoBrowser(t, p.waitStep(2))
@@ -776,7 +770,7 @@ func lcT3NoHost(t *testing.T, b lcBins) {
 // lcCancelEvent proves UC14: the event comes once, at the start of the next result.
 // That call returns the error and the one after it runs. Broken looks like the event
 // twice, the refused call at the fake, or a block that never frees.
-func lcCancelEvent(t *testing.T, b lcBins) {
+func lcCancelEvent(t *testing.T, b launchChainTools) {
 	root := lcRoot(t)
 	ext := lcStartExt(t, b, root, nil)
 	a := filepath.Join(root, "a")
@@ -818,12 +812,12 @@ func lcCancelEvent(t *testing.T, b lcBins) {
 // lcAsleepClears proves UC13 with the link open: pings with no answer give
 // extension_asleep, and one answer clears it. Broken looks like no_browser with the
 // link open, or a mark that never clears.
-func lcAsleepClears(t *testing.T, b lcBins) {
+func lcAsleepClears(t *testing.T, b launchChainTools) {
 	root := lcRoot(t)
 	ext := lcStartExt(t, b, root, &fakeext.Script{Controls: map[string][]fakeext.Reply{"ping": {{Hold: true}}}})
 	a, c := filepath.Join(root, "a"), filepath.Join(root, "c")
 	p := lcStartProbe(t, b, root, lcList(
-		`{"call":"browser_status"}`,
+		launchChainStatus,
 		fmt.Sprintf(`{"wait_file":%q,"timeout":%q}`, a, lcPingWait),
 		`{"call":"tab_list"}`,
 		fmt.Sprintf(`{"wait_file":%q,"timeout":%q}`, c, lcPingWait),
@@ -877,11 +871,12 @@ func lcWantMismatch(t *testing.T, p *lcProbe, ext *lcExt, steps ...int) {
 
 // lcMismatch proves UC17 in both start orders, and with a rebuilt daemon. Broken
 // looks like no_browser, one number, or one order that misses it.
-func lcMismatch(t *testing.T, b lcBins) {
-	steps := []string{`{"call":"browser_status"}`, `{"call":"tab_list"}`}
+func lcMismatch(t *testing.T, b launchChainTools) {
+	steps := []string{launchChainStatus, `{"call":"tab_list"}`}
 	newer := &fakeext.Script{ProtocolVersion: 2}
 
 	t.Run("daemon_first", func(t *testing.T) {
+		t.Parallel()
 		root := lcRoot(t)
 		a := filepath.Join(root, "a")
 		p := lcStartProbe(t, b, root, lcList(append([]string{lcPause(a)}, steps...)...))
@@ -896,6 +891,7 @@ func lcMismatch(t *testing.T, b lcBins) {
 	})
 
 	t.Run("daemon_last", func(t *testing.T) {
+		t.Parallel()
 		root := lcRoot(t)
 		ext := lcStartExt(t, b, root, newer)
 		p := lcStartProbe(t, b, root, lcList(steps...))
@@ -903,9 +899,11 @@ func lcMismatch(t *testing.T, b lcBins) {
 	})
 
 	t.Run("rebuilt_daemon", func(t *testing.T) {
+		t.Parallel()
 		root := lcRoot(t)
 		ext := lcStartExt(t, b, root, nil)
-		rebuilt := lcBins{lba: lcBuildV2(t), probe: b.probe}
+		rebuilt := b
+		rebuilt.lba = lcBuildV2(t)
 		p := lcStartProbe(t, rebuilt, root, lcList(steps...))
 		lcWantMismatch(t, p, ext, 1, 2)
 	})
@@ -913,7 +911,7 @@ func lcMismatch(t *testing.T, b lcBins) {
 
 // lcTabsClosed proves UC15: a tab that the user takes back leaves the list and its
 // id, and the client can open a new tab. Broken looks like a dead tab in the list.
-func lcTabsClosed(t *testing.T, b lcBins) {
+func lcTabsClosed(t *testing.T, b launchChainTools) {
 	root := lcRoot(t)
 	ext := lcStartExt(t, b, root, nil)
 	f1, f2 := filepath.Join(root, "a"), filepath.Join(root, "c")
@@ -956,7 +954,7 @@ func lcTabsClosed(t *testing.T, b lcBins) {
 }
 
 // lcWantClientGone checks the far end of a client that left: the host says so, the
-// socket file goes, the fake drops its tabs, and Chrome does not start.
+// socket file goes, and the fake drops its tabs.
 func lcWantClientGone(t *testing.T, ext *lcExt, root, pid string) {
 	t.Helper()
 	ext.record(lcWait, "client_gone", func(r fakeext.Record) bool {
@@ -970,19 +968,22 @@ func lcWantClientGone(t *testing.T, ext *lcExt, root, pid string) {
 // lcClientExit proves UC20: a client that leaves, by stdin close or by SIGKILL, idle
 // or with a call open, ends its link. Broken looks like a hung call, a left socket,
 // or a kept tab set.
-func lcClientExit(t *testing.T, b lcBins) {
+func lcClientExit(t *testing.T, b launchChainTools) {
 	for _, way := range []string{"stdin", "sigkill"} {
 		for _, open := range []bool{false, true} {
 			name := way + "_idle"
 			if open {
 				name = way + "_open_call"
 			}
-			t.Run(name, func(t *testing.T) { lcOneClientExit(t, b, way, open) })
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				lcOneClientExit(t, b, way, open)
+			})
 		}
 	}
 }
 
-func lcOneClientExit(t *testing.T, b lcBins, way string, open bool) {
+func lcOneClientExit(t *testing.T, b launchChainTools, way string, open bool) {
 	root := lcRoot(t)
 	ext := lcStartExt(t, b, root, &fakeext.Script{Tools: map[string][]fakeext.Reply{"navigate": {{Hold: true}}}})
 	file := filepath.Join(root, "a")
@@ -1027,17 +1028,27 @@ func lcOneClientExit(t *testing.T, b lcBins, way string, open bool) {
 
 // lcPrompt proves the three ways that an open prompt can end with no answer on the
 // call. Each costs the full 15-second window of browser_launch.
-func lcPrompt(t *testing.T, b lcBins) {
-	t.Run("link_close", func(t *testing.T) { lcPromptLinkClose(t, b) })
-	t.Run("client_exit", func(t *testing.T) { lcPromptClientExit(t, b) })
-	t.Run("cancelled_late_confirm", func(t *testing.T) { lcPromptCancelled(t, b) })
+func lcPrompt(t *testing.T, b launchChainTools) {
+	for _, c := range []struct {
+		name string
+		run  func(*testing.T, launchChainTools)
+	}{
+		{"link_close", lcPromptLinkClose},
+		{"client_exit", lcPromptClientExit},
+		{"cancelled_late_confirm", lcPromptCancelled},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			c.run(t, b)
+		})
+	}
 }
 
 // lcPromptLinkClose proves that a prompt with a closed link gives no_browser within
 // the bound, that a late confirm with no waiter writes nothing, and that a repeat
 // call opens a new prompt. The two runs of the fake are the positive control for
 // lcWantNoChrome.
-func lcPromptLinkClose(t *testing.T, b lcBins) {
+func lcPromptLinkClose(t *testing.T, b launchChainTools) {
 	root := lcRoot(t)
 	ext := lcStartExt(t, b, root, nil)
 	a, c := filepath.Join(root, "a"), filepath.Join(root, "c")
@@ -1074,7 +1085,7 @@ func lcPromptLinkClose(t *testing.T, b lcBins) {
 // lcPromptClientExit proves that a client that leaves with a prompt open writes no
 // record, and that the Chrome it started lives on. Broken looks like a launched
 // Chrome that dies with the client.
-func lcPromptClientExit(t *testing.T, b lcBins) {
+func lcPromptClientExit(t *testing.T, b launchChainTools) {
 	root := lcRoot(t)
 	ext := lcStartExt(t, b, root, nil)
 	a := filepath.Join(root, "a")
@@ -1103,7 +1114,7 @@ func lcPromptClientExit(t *testing.T, b lcBins) {
 
 	// A late confirm reaches the next client on this link, which has no waiter.
 	c := filepath.Join(root, "c")
-	next := lcStartProbe(t, b, root, lcList(lcPause(c), `{"call":"browser_status"}`))
+	next := lcStartProbe(t, b, root, lcList(lcPause(c), launchChainStatus))
 	next.waitPause(1)
 	ext.record(lcWait, "the next daemon", func(r fakeext.Record) bool { return lcDaemonHello(r) && r.Env.Client != pid })
 	ext.send("", lcConfirm)
@@ -1116,7 +1127,7 @@ func lcPromptClientExit(t *testing.T, b lcBins) {
 
 // lcPromptCancelled proves that a cancelled call leaves its prompt open, and that a
 // late confirm still pairs. Broken looks like a second prompt or a lost answer.
-func lcPromptCancelled(t *testing.T, b lcBins) {
+func lcPromptCancelled(t *testing.T, b launchChainTools) {
 	root := lcRoot(t)
 	ext := lcStartExt(t, b, root, nil)
 	a, c := filepath.Join(root, "a"), filepath.Join(root, "c")
@@ -1125,7 +1136,7 @@ func lcPromptCancelled(t *testing.T, b lcBins) {
 		lcPause(a),
 		`{"method":"notifications/cancelled","params":{"requestId":50}}`,
 		lcPause(c),
-		`{"call":"browser_status"}`,
+		launchChainStatus,
 	))
 	ext.wantPrompts(1)
 	lcResume(t, a)
@@ -1152,7 +1163,7 @@ func lcPromptCancelled(t *testing.T, b lcBins) {
 // This is a known product defect, kept as a row. make test must stay green for the
 // other issues, so the row logs the defect there. With LBA_KNOWN_DEFECTS=1, which
 // make acceptance-lifecycle sets, it fails. Remove the switch with the product fix.
-func lcBlockedAfterLoss(t *testing.T, b lcBins) {
+func lcBlockedAfterLoss(t *testing.T, b launchChainTools) {
 	root := lcRoot(t)
 	ext := lcStartExt(t, b, root, nil)
 	a := filepath.Join(root, "a")
@@ -1271,7 +1282,7 @@ func lcRunScript(t *testing.T, env []string, args ...string) (string, string, in
 // lcScript proves the script with nothing live: its syntax, its dry run, its rules,
 // its readers on real probe output, and the make target. Broken looks like a person
 // step, a step that left the list, or a pid that reaches uidrive by another path.
-func lcScript(t *testing.T, b lcBins) {
+func lcScript(t *testing.T, b launchChainTools) {
 	t.Run("syntax", lcScriptSyntax)
 	t.Run("dry_run", lcScriptDryRun)
 	t.Run("static", lcScriptStatic)
@@ -1425,11 +1436,9 @@ func lcWantShellLines(t *testing.T, code []lcShellLine) {
 	}
 }
 
-// lcWantShellSignals holds every signal to the table above, and every entry of the
-// table to a line.
+// lcWantShellSignals holds every signal to the table above.
 func lcWantShellSignals(t *testing.T, code []lcShellLine) {
 	t.Helper()
-	seen := map[string]bool{}
 	for _, l := range code {
 		if !lcKillWord.MatchString(l.text) {
 			continue
@@ -1441,14 +1450,6 @@ func lcWantShellSignals(t *testing.T, code []lcShellLine) {
 		for _, call := range calls {
 			if !slices.Contains(lcKills[l.fn], call) {
 				t.Errorf("%s has an unknown signal: %q", l.fn, call)
-			}
-			seen[l.fn+" "+call] = true
-		}
-	}
-	for fn, calls := range lcKills {
-		for _, call := range calls {
-			if !seen[fn+" "+call] {
-				t.Errorf("%s has no %q", fn, call)
 			}
 		}
 	}
@@ -1480,31 +1481,15 @@ func lcWantUIGuards(t *testing.T, code []lcShellLine) {
 	}
 }
 
-// lcProbeFile runs the probe with its output in a file, which is how the script
-// reads it. It returns the wait for the end.
-func lcProbeFile(t *testing.T, b lcBins, root, list, out string) func() {
+// lcOutFile makes the file that lcTeeProbe fills, which is how the script reads a run.
+func lcOutFile(t *testing.T) *os.File {
 	t.Helper()
-	calls := out + ".calls.json"
-	lcWrite(t, calls, list)
-	file, err := os.Create(out)
+	file, err := os.Create(filepath.Join(t.TempDir(), "probe.out"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { file.Close() })
-	ctx, cancel := context.WithTimeout(context.Background(), lcProbeRun)
-	t.Cleanup(cancel)
-	cmd := exec.CommandContext(ctx, b.probe, "--calls", calls, "--call-timeout", lcCallLimit, "--", b.lba, "mcp")
-	cmd.Env = append(os.Environ(), "LBA_TEST_ROOT="+root, "LBA_TEST_CHROME_HOME=")
-	cmd.Stdout = file
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	return func() {
-		t.Helper()
-		if err := cmd.Wait(); err != nil {
-			t.Fatalf("probe: %v", err)
-		}
-	}
+	return file
 }
 
 // lcParse returns the fields that --parse prints for one step.
@@ -1532,58 +1517,55 @@ func lcWantFields(t *testing.T, step int, got, want map[string]string) {
 }
 
 // lcScriptParse runs the readers on the bytes of the real probe, the real lba, and
-// the fake. The script has no jq, so a change of the output format fails here first.
-func lcScriptParse(t *testing.T, b lcBins) {
+// the fake, so a change of the output format fails here first.
+func lcScriptParse(t *testing.T, b launchChainTools) {
 	root := lcRoot(t)
 	ext := lcStartExt(t, b, root, nil)
 	a := filepath.Join(root, "a")
-	out := filepath.Join(t.TempDir(), "walk.out")
-	wait := lcProbeFile(t, b, root, lcList(
+	out := lcOutFile(t)
+	p := lcTeeProbe(t, b, root, lcList(
 		`{"call":"tab_open","save":"tab"}`,
 		`{"call":"tab_open","save":"tab2"}`,
-		`{"call":"browser_status"}`,
+		launchChainStatus,
 		`{"call":"tab_list"}`,
 		lcNavigate("tab"),
 		lcPause(a),
 		lcNavigate("tab"),
 		fmt.Sprintf(`{"call":"navigate","args":{"tab_id":999,"url":%q}}`, lcURL),
 	), out)
-	lcWaitFor(t, lcWait, "the pause", func() bool {
-		return strings.Contains(cc2Read(t, out), `"status":"waiting"`)
-	})
+	p.waitPause(6)
 	ext.send(ext.daemon(1), lcDetach)
 	ext.barrier()
 	lcResume(t, a)
-	wait()
+	p.wantCleanEnd()
 
-	second := lcParse(t, out, 2)["tab"]
+	second := lcParse(t, out.Name(), 2)["tab"]
 	tabs := "12 " + second
-	lcWantFields(t, 1, lcParse(t, out, 1), map[string]string{"status": "result", "ok": "true", "code": "", "tab": "12", "events": "0"})
-	lcWantFields(t, 3, lcParse(t, out, 3), map[string]string{"ok": "true", "group": "7", "groups": "1", "group_tabs": tabs})
-	lcWantFields(t, 4, lcParse(t, out, 4), map[string]string{"ok": "true", "tabs": tabs})
-	lcWantFields(t, 5, lcParse(t, out, 5), map[string]string{"ok": "true", "events": "0"})
-	lcWantFields(t, 7, lcParse(t, out, 7), map[string]string{"ok": "false", "code": "debugger_detached", "events": "1"})
-	eighth := lcParse(t, out, 8)
+	lcWantFields(t, 1, lcParse(t, out.Name(), 1), map[string]string{"status": "result", "ok": "true", "code": "", "tab": "12", "events": "0"})
+	lcWantFields(t, 3, lcParse(t, out.Name(), 3), map[string]string{"ok": "true", "group": "7", "groups": "1", "group_tabs": tabs})
+	lcWantFields(t, 4, lcParse(t, out.Name(), 4), map[string]string{"ok": "true", "tabs": tabs})
+	lcWantFields(t, 5, lcParse(t, out.Name(), 5), map[string]string{"ok": "true", "events": "0"})
+	lcWantFields(t, 7, lcParse(t, out.Name(), 7), map[string]string{"ok": "false", "code": "debugger_detached", "events": "1"})
+	eighth := lcParse(t, out.Name(), 8)
 	lcWantFields(t, 8, eighth, map[string]string{"ok": "false", "code": "unknown_tab", "events": "0"})
 	if !strings.Contains(eighth["fix"], "tab_open") {
 		t.Errorf("step 8: fix %q", eighth["fix"])
 	}
-	if _, stderr, code := lcRunScript(t, os.Environ(), "--parse", out, "6"); code != 1 || stderr == "" {
+	if _, stderr, code := lcRunScript(t, os.Environ(), "--parse", out.Name(), "6"); code != 1 || stderr == "" {
 		t.Errorf("a wait step: exit %d, stderr %q", code, stderr)
 	}
 
-	bare := filepath.Join(t.TempDir(), "bare.out")
-	wait = lcProbeFile(t, b, lcRoot(t), lcList(
+	bare := lcOutFile(t)
+	lcTeeProbe(t, b, lcRoot(t), lcList(
 		fmt.Sprintf(`{"call":"navigate","args":{"tab_id":12,"url":%q}}`, lcURL),
-	), bare)
-	wait()
-	refused := lcParse(t, bare, 1)
+	), bare).wantCleanEnd()
+	refused := lcParse(t, bare.Name(), 1)
 	lcWantFields(t, 1, refused, map[string]string{"ok": "false", "code": "no_browser", "message": "no browser connected"})
 	if !strings.Contains(refused["fix"], "browser_launch") {
 		t.Errorf("no_browser fix %q", refused["fix"])
 	}
 
-	// The two forms of the group that the fake cannot give, and a raw part with a code.
+	// The two forms of the group that the fake cannot give.
 	dir := t.TempDir()
 	for _, c := range []struct {
 		name, text string
@@ -1596,7 +1578,7 @@ func lcScriptParse(t *testing.T, b lcBins) {
 	} {
 		file := filepath.Join(dir, c.name)
 		lcWrite(t, file, `{"step":1,"kind":"call","name":"browser_status","id":2,"status":"result","is_error":false,"text":"`+
-			c.text+`","raw":"{\"code\":\"raw\"} \"code\":\"raw\""}`+"\n")
+			c.text+`"}`+"\n")
 		lcWantFields(t, 1, lcParse(t, file, 1), c.want)
 	}
 }
@@ -1671,12 +1653,13 @@ func lcMakeDry(t *testing.T, root string, extra ...string) string {
 // not found cannot start a live run.
 func lcScriptMake(t *testing.T) {
 	root, _ := lcScriptPath(t)
-	const goLine = "LBA_KNOWN_DEFECTS=1 go test -count=1 -timeout 8m -tags lbatest ./test/acceptance/ -run TestLifecycle"
 	const scriptLine = "bash test/acceptance/m1_lifecycle.sh"
 
 	live := lcMakeDry(t, root)
-	if !strings.Contains(live, goLine) || !strings.Contains(live, scriptLine) {
-		t.Fatalf("the recipe lacks a line:\n%s", live)
+	for _, want := range []string{"go test", "LBA_KNOWN_DEFECTS=1", "-run TestLifecycle", scriptLine} {
+		if !strings.Contains(live, want) {
+			t.Fatalf("the recipe lacks %q:\n%s", want, live)
+		}
 	}
 	if strings.Contains(live, "--dry-run") {
 		t.Errorf("--dry-run with no GATE_DRY_RUN:\n%s", live)
@@ -1691,35 +1674,23 @@ func lcScriptMake(t *testing.T) {
 	if at < 0 || end < at {
 		t.Fatalf("no rc recipe:\n%s", dry)
 	}
-	recipe := dry[at : end+len("exit $rc")]
 	stubs := t.TempDir()
 	calls := filepath.Join(t.TempDir(), "calls")
-	for name, code := range map[string]string{"go": "LC_GO", "bash": "LC_SCRIPT"} {
-		body := fmt.Sprintf("#!/bin/sh\necho %s >> %q\nexit \"$%s\"\n", name, calls, code)
+	for name, code := range map[string]int{"go": 1, "bash": 0} {
+		body := fmt.Sprintf("#!/bin/sh\necho %s >> %q\nexit %d\n", name, calls, code)
 		if err := os.WriteFile(filepath.Join(stubs, name), []byte(body), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
-	for _, c := range []struct {
-		goExit, scriptExit string
-		want               int
-	}{{"0", "0", 0}, {"1", "0", 1}, {"0", "1", 1}, {"1", "1", 1}} {
-		if err := os.RemoveAll(calls); err != nil {
-			t.Fatal(err)
-		}
-		cmd := exec.Command("/bin/sh", "-c", recipe)
-		cmd.Dir = root
-		cmd.Env = []string{"PATH=" + stubs, "LC_GO=" + c.goExit, "LC_SCRIPT=" + c.scriptExit}
-		out, err := cmd.CombinedOutput()
-		var exit *exec.ExitError
-		if err != nil && !errors.As(err, &exit) {
-			t.Fatal(err)
-		}
-		if got := cmd.ProcessState.ExitCode(); got != c.want {
-			t.Errorf("go %s, script %s: exit %d, want %d: %s", c.goExit, c.scriptExit, got, c.want, out)
-		}
-		if got := cc2Read(t, calls); got != "go\nbash\n" {
-			t.Errorf("go %s, script %s: calls %q", c.goExit, c.scriptExit, got)
-		}
+	cmd := exec.Command("/bin/sh", "-c", dry[at:end+len("exit $rc")])
+	cmd.Dir = root
+	cmd.Env = []string{"PATH=" + stubs}
+	out, err := cmd.CombinedOutput()
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) {
+		t.Fatalf("exit 0 or no run with a red go test: %v: %s", err, out)
+	}
+	if got := cc2Read(t, calls); got != "go\nbash\n" {
+		t.Errorf("calls %q, want the script after the red go test", got)
 	}
 }

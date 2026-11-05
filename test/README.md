@@ -302,7 +302,7 @@ ext, err := fakeext.New(fakeext.Config{Script: script})
 | Name | Use |
 |---|---|
 | `New(Config)` | Loads every fixture. It fails if one is missing or is not a JSON object. |
-| `Config` | `Script` (nil means defaults), `ResultsDir` (empty means the repository fixtures), `Record` (JSON lines), `Stderr` (nil means `os.Stderr`, and it must allow concurrent writes). |
+| `Config` | `Script` (nil means defaults), `ResultsDir` (empty means the repository fixtures), `Record` (JSON lines), `Stderr` (nil means `os.Stderr`, and it must allow concurrent writes), `Env` (the host environment of `ServeHost`, nil means that of this process). |
 | `ParseScript(data)`, `LoadScript(path)` | Read a script. |
 | `Serve(ctx, r, w)` | Runs one link on any pair of pipes. |
 | `ServeHost(ctx, path, args...)` | Starts the host as Chrome does and serves its stdin and stdout. No args means `DefaultOrigin`. |
@@ -487,7 +487,7 @@ make acceptance-lifecycle                  # Go test, then a live run on a scrat
 GATE_DRY_RUN=1 make acceptance-lifecycle   # Go test, then the step list, and no Chrome
 ```
 
-The target builds the gate tools, then runs `TestLifecycle`, then the script. It always runs both, and it exits non-zero if either failed. So a red row in the Go test does not stop the live script. `TestLifecycle` takes about 3 minutes, because the 15-second and 60-second waits of `lba` are real.
+The target builds the gate tools, then runs `TestLifecycle`, then the script. It always runs both, and it exits non-zero if either failed. So a red row in the Go test does not stop the live script. `TestLifecycle` takes about 90 seconds. The rows run in parallel, because the 15-second and 60-second waits of `lba` are real.
 
 `TestLifecycle/blocked_tab_after_link_loss` is a known product defect. It only logs in `make test`, and it fails under `make acceptance-lifecycle`, which sets `LBA_KNOWN_DEFECTS=1`. So that target exits non-zero until the product changes, also with `GATE_DRY_RUN=1`. The script still runs, because the recipe always runs both.
 

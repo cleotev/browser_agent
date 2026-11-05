@@ -37,6 +37,7 @@ let usageText = """
                                      press at x1,y1, move to x2,y2, hold, release, in window
                                      points as for click; hold 0 to 30000, default 3000;
                                      prints held x,y in screen points, then released
+      usage-check <verb> ...         parse a command line and exit 0, with no path to input
 
     select:
       --role <AXRole>     exact role
@@ -826,4 +827,9 @@ func run(_ command: Command) {
     }
 }
 
-run(parse(Array(CommandLine.arguments.dropFirst())))
+let arguments = Array(CommandLine.arguments.dropFirst())
+if arguments.first == "usage-check" {
+    _ = parse(Array(arguments.dropFirst()))
+    exit(0)
+}
+run(parse(arguments))
