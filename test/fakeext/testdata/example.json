@@ -1,0 +1,18 @@
+{
+  "browser_id": "browser-a",
+  "tools": {
+    "navigate": [
+      {"cdp": ["Page.navigate"], "patch": {"page": {"title": "LBA hidden"}}},
+      {"cdp": ["Page.navigate"], "error": {"code": "navigate_failed", "message": "net::ERR_ABORTED", "fix": "Check the URL, then call navigate again.", "source": "builtin"}}
+    ],
+    "page_text": [
+      {"cdp": ["Accessibility.getFullAXTree"], "patch": {"page": {"text": ""}}},
+      {"hold": true},
+      {"delay": "200ms", "events": [{"name": "debugger_detached", "client": "$client", "tab_ids": "$tabs", "reason": "canceled_by_user"}]}
+    ]
+  },
+  "controls": {
+    "bind_prompt": [{"events": [{"name": "bind_result", "browser_id": "$browser_id", "answer": "confirmed"}]}],
+    "ping": [{"hold": true}]
+  }
+}
