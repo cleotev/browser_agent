@@ -108,16 +108,18 @@ func fullDirAtFile(t *testing.T, dir string) string {
 	return inner
 }
 
-// readOnlyDir gives a temporary folder with mode 0500, and restores the mode for
-// the cleanup of t.TempDir. It skips the test for root, because root ignores the
-// mode.
-func readOnlyDir(t *testing.T, fill func(dir string)) string {
+// readOnlyDir gives a temporary folder with a registration file and mode 0500, and
+// restores the mode for the cleanup of t.TempDir. It skips the test for root,
+// because root ignores the mode.
+func readOnlyDir(t *testing.T) string {
 	t.Helper()
 	if os.Geteuid() == 0 {
 		t.Skip("root ignores the mode of a folder")
 	}
 	dir := t.TempDir()
-	fill(dir)
+	if err := Register(dir, exePath); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Chmod(dir, 0o500); err != nil {
 		t.Fatal(err)
 	}
@@ -220,13 +222,17 @@ func TestRegisterRelativePath(t *testing.T) {
 	}
 }
 
-func TestRegisterKeepsDotDot(t *testing.T) {
-	dir := t.TempDir()
-	if err := Register(dir, "/a/b/../lba"); err != nil {
-		t.Fatal(err)
-	}
-	if got := readManifest(t, dir).Path; got != "/a/b/../lba" {
-		t.Fatalf("path is %q, want /a/b/../lba", got)
+func TestRegisterWritesPathAsGiven(t *testing.T) {
+	for _, exe := range []string{"/a/b/../lba", "/Applications/Tools & More/my lba"} {
+		t.Run(exe, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := Register(dir, exe); err != nil {
+				t.Fatal(err)
+			}
+			if got := readManifest(t, dir).Path; got != exe {
+				t.Fatalf("path is %q, want %q", got, exe)
+			}
+		})
 	}
 }
 
@@ -246,17 +252,6 @@ func TestRegisterKeepsSymlinkPath(t *testing.T) {
 	}
 }
 
-func TestRegisterSpecialCharsInPath(t *testing.T) {
-	dir := t.TempDir()
-	exe := "/Applications/Tools & More/my lba"
-	if err := Register(dir, exe); err != nil {
-		t.Fatal(err)
-	}
-	if got := readManifest(t, dir).Path; got != exe {
-		t.Fatalf("path is %q, want %q", got, exe)
-	}
-}
-
 func TestRegisterDirectoryAtFile(t *testing.T) {
 	dir := t.TempDir()
 	inner := fullDirAtFile(t, dir)
@@ -270,11 +265,7 @@ func TestRegisterDirectoryAtFile(t *testing.T) {
 }
 
 func TestRegisterUnwritableFolder(t *testing.T) {
-	dir := readOnlyDir(t, func(dir string) {
-		if err := Register(dir, exePath); err != nil {
-			t.Fatal(err)
-		}
-	})
+	dir := readOnlyDir(t)
 	if err := Register(dir, "/other/lba"); err == nil {
 		t.Fatal("no error")
 	}
@@ -353,11 +344,7 @@ func TestUnregisterDirectoryAtFile(t *testing.T) {
 }
 
 func TestUnregisterUnwritableFolder(t *testing.T) {
-	dir := readOnlyDir(t, func(dir string) {
-		if err := Register(dir, exePath); err != nil {
-			t.Fatal(err)
-		}
-	})
+	dir := readOnlyDir(t)
 	removed, err := Unregister(dir)
 	if err == nil {
 		t.Fatal("no error")

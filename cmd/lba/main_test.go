@@ -54,18 +54,15 @@ var hostBin = sync.OnceValues(func() (string, error) {
 	return bin, nil
 })
 
-// wantUsage checks that args exit with 2, print the usage, and leave stdout empty.
+// wantUsage checks that args exit with 2 and print the usage.
 func wantUsage(t *testing.T, args []string) {
 	t.Helper()
-	var stdout, stderr bytes.Buffer
-	if got := run(args, &stdout, &stderr); got != 2 {
+	var stderr bytes.Buffer
+	if got := run(args, &stderr); got != 2 {
 		t.Errorf("run(%q) = %d, want 2", args, got)
 	}
 	if !strings.Contains(stderr.String(), "usage:") {
 		t.Errorf("stderr = %q, want usage", stderr.String())
-	}
-	if stdout.Len() != 0 {
-		t.Errorf("stdout = %q, want empty", stdout.String())
 	}
 }
 
@@ -74,15 +71,12 @@ func TestRunNoArgs(t *testing.T) { wantUsage(t, nil) }
 func TestRunUnknownMode(t *testing.T) { wantUsage(t, []string{"nope"}) }
 
 func TestRunStubs(t *testing.T) {
-	var stdout, stderr bytes.Buffer
-	if got := run([]string{"mcp"}, &stdout, &stderr); got != 1 {
+	var stderr bytes.Buffer
+	if got := run([]string{"mcp"}, &stderr); got != 1 {
 		t.Errorf("run(mcp) = %d, want 1", got)
 	}
 	if want := "lba mcp: not implemented\n"; stderr.String() != want {
 		t.Errorf("stderr = %q, want %q", stderr.String(), want)
-	}
-	if stdout.Len() != 0 {
-		t.Errorf("stdout = %q, want empty", stdout.String())
 	}
 }
 
@@ -142,8 +136,9 @@ func runLba(t *testing.T, cmd *exec.Cmd) (code int, stdout, stderr string) {
 	return cmd.ProcessState.ExitCode(), out.String(), errOut.String()
 }
 
-// wantRegistered runs a register cmd, checks that it worked, and returns its stdout.
-func wantRegistered(t *testing.T, cmd *exec.Cmd) string {
+// wantOK runs cmd, checks that it exits with 0 and prints nothing on stderr, and
+// returns its stdout.
+func wantOK(t *testing.T, cmd *exec.Cmd) string {
 	t.Helper()
 	code, stdout, stderr := runLba(t, cmd)
 	if code != 0 {
@@ -153,6 +148,15 @@ func wantRegistered(t *testing.T, cmd *exec.Cmd) string {
 		t.Errorf("stderr = %q, want empty", stderr)
 	}
 	return stdout
+}
+
+// wantOneLine checks that stderr is one line that starts with lba and the mode.
+func wantOneLine(t *testing.T, stderr, mode string) {
+	t.Helper()
+	if !strings.HasPrefix(stderr, "lba "+mode+": ") || strings.Count(stderr, "\n") != 1 ||
+		!strings.HasSuffix(stderr, "\n") {
+		t.Errorf("stderr = %q, want one line that starts with lba %s:", stderr, mode)
+	}
 }
 
 // wantCmdUsage runs cmd and checks that it exits with 2 and prints only the usage.
@@ -259,7 +263,7 @@ func TestNearOriginIsUsage(t *testing.T) {
 func TestRegisterCommand(t *testing.T) {
 	root := newRoot(t)
 	file := regFile(root)
-	stdout := wantRegistered(t, lbaCmd(t, root, "register"))
+	stdout := wantOK(t, lbaCmd(t, root, "register"))
 	bin := lbaBin(t)
 	if want := fmt.Sprintf("registered %s in %s\n", bin, file); stdout != want {
 		t.Errorf("stdout = %q, want %q", stdout, want)
@@ -279,7 +283,7 @@ func TestRegisterFromRelativePath(t *testing.T) {
 	// filepath.Join would clean this path, and the test needs the "..".
 	rel := "../" + filepath.Base(dir) + "/lba"
 	cmd.Path, cmd.Args[0], cmd.Dir = rel, rel, dir
-	stdout := wantRegistered(t, cmd)
+	stdout := wantOK(t, cmd)
 
 	file := regFile(root)
 	got := readHostFile(t, file).Path
@@ -315,7 +319,7 @@ func TestRegisterFromLinkedFolder(t *testing.T) {
 	cmd := lbaCmd(t, root, "register")
 	cmd.Path, cmd.Args[0], cmd.Dir = "../lba", "../lba", link
 	cmd.Env = append(cmd.Env, "PWD="+link)
-	wantRegistered(t, cmd)
+	wantOK(t, cmd)
 	wantSameFile(t, readHostFile(t, regFile(root)).Path, bin)
 }
 
@@ -346,7 +350,7 @@ func TestRegisterFromSymlink(t *testing.T) {
 	}
 	cmd := lbaCmd(t, root, "register")
 	cmd.Path, cmd.Args[0] = link, link
-	wantRegistered(t, cmd)
+	wantOK(t, cmd)
 	if got := readHostFile(t, regFile(root)).Path; got != link {
 		t.Errorf("path = %q, want the link %q", got, link)
 	}
@@ -357,7 +361,7 @@ func TestRegisterScratchHome(t *testing.T) {
 	home := newRoot(t)
 	cmd := lbaCmd(t, root, "register")
 	cmd.Env = append(cmd.Env, "LBA_TEST_CHROME_HOME="+home) // The last value wins.
-	wantRegistered(t, cmd)
+	wantOK(t, cmd)
 
 	dir := filepath.Join(home, "Library", "Application Support", "Google", "Chrome", "NativeMessagingHosts")
 	if got, bin := readHostFile(t, install.File(dir)).Path, lbaBin(t); got != bin {
@@ -369,17 +373,10 @@ func TestRegisterScratchHome(t *testing.T) {
 func TestUnregisterCommandTwice(t *testing.T) {
 	root := newRoot(t)
 	file := regFile(root)
-	wantRegistered(t, lbaCmd(t, root, "register"))
+	wantOK(t, lbaCmd(t, root, "register"))
 	for _, want := range []string{"removed " + file + "\n", "not registered: " + file + "\n"} {
-		code, stdout, stderr := runLba(t, lbaCmd(t, root, "unregister"))
-		if code != 0 {
-			t.Errorf("exit code = %d, want 0, stderr %q", code, stderr)
-		}
-		if stdout != want {
+		if stdout := wantOK(t, lbaCmd(t, root, "unregister")); stdout != want {
 			t.Errorf("stdout = %q, want %q", stdout, want)
-		}
-		if stderr != "" {
-			t.Errorf("stderr = %q, want empty", stderr)
 		}
 		wantMissing(t, file)
 	}
@@ -420,10 +417,7 @@ func TestRegistrationFailureExitsOne(t *testing.T) {
 			if stdout != "" {
 				t.Errorf("stdout = %q, want empty", stdout)
 			}
-			if !strings.HasPrefix(stderr, "lba "+mode+": ") || strings.Count(stderr, "\n") != 1 ||
-				!strings.HasSuffix(stderr, "\n") {
-				t.Errorf("stderr = %q, want one line that starts with lba %s:", stderr, mode)
-			}
+			wantOneLine(t, stderr, mode)
 		})
 	}
 }
@@ -432,7 +426,7 @@ func TestRegistrationFailureExitsOne(t *testing.T) {
 // runs as Chrome runs it. A usage exit would fail here as an exit error.
 func TestRegisteredHostStartsLikeChrome(t *testing.T) {
 	root := newRoot(t)
-	wantRegistered(t, lbaCmd(t, root, "register"))
+	wantOK(t, lbaCmd(t, root, "register"))
 	m := readHostFile(t, regFile(root))
 
 	// ServeHost sets no environment, so the host inherits these.
@@ -487,10 +481,7 @@ func TestHostModeBadFrameExitsOne(t *testing.T) {
 	if got := cmd.ProcessState.ExitCode(); got != 1 {
 		t.Errorf("exit code = %d, want 1, stderr %q", got, stderr.String())
 	}
-	lines := strings.Split(strings.TrimSuffix(stderr.String(), "\n"), "\n")
-	if len(lines) != 1 || !strings.HasPrefix(lines[0], "lba host:") {
-		t.Errorf("stderr = %q, want one line that starts with lba host:", stderr.String())
-	}
+	wantOneLine(t, stderr.String(), "host")
 }
 
 // A full stderr pipe must not hold the host past Chrome's limit of 2 seconds.

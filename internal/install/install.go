@@ -75,7 +75,7 @@ func Register(dir, exe string) error {
 	if err != nil {
 		return fmt.Errorf("install: encode: %w", err)
 	}
-	f, err := os.CreateTemp(dir, HostName+"-*.tmp") // Mode 0600.
+	f, err := os.CreateTemp(dir, HostName+"-*.tmp")
 	if err != nil {
 		return fmt.Errorf("install: write %q: %w", path, err)
 	}
