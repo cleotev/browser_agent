@@ -20,6 +20,7 @@ endif
 
 test:
 	go test ./...
+	go test -tags lbatest ./internal/...
 ifneq ($(EXT_PRESENT),)
 	@$(MAKE) -s --no-print-directory $(EXT_STAMP)
 	cd extension && npm test
@@ -29,6 +30,7 @@ endif
 
 vet:
 	go vet ./...
+	go vet -tags lbatest ./...
 
 # npm ci empties node_modules first, so a cut-off install leaves no stamp. This
 # rule stays below build, because the first target is what a bare make runs. All
