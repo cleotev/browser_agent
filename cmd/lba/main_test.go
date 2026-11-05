@@ -2,8 +2,13 @@ package main
 
 import (
 	"bytes"
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // wantUsage checks that args exit with 2 and print the usage.
@@ -23,7 +28,7 @@ func TestRunNoArgs(t *testing.T) { wantUsage(t, nil) }
 func TestRunUnknownMode(t *testing.T) { wantUsage(t, []string{"nope"}) }
 
 func TestRunStubs(t *testing.T) {
-	for _, mode := range []string{"host", "mcp", "register", "unregister"} {
+	for _, mode := range []string{"mcp", "register", "unregister"} {
 		t.Run(mode, func(t *testing.T) {
 			var stderr bytes.Buffer
 			if got := run([]string{mode}, &stderr); got != 1 {
@@ -34,5 +39,69 @@ func TestRunStubs(t *testing.T) {
 				t.Errorf("stderr = %q, want %q", stderr.String(), want)
 			}
 		})
+	}
+}
+
+// hostCmd returns a host mode command of a lbatest binary and its test root. An
+// untagged run(["host"]) would touch the real socket folder.
+func hostCmd(t *testing.T) (*exec.Cmd, string) {
+	t.Helper()
+	needTool(t, "go")
+	root, err := os.MkdirTemp("", "lba")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(root) })
+	bin := filepath.Join(root, "lba")
+	runInRoot(t, "go", "build", "-tags", "lbatest", "-o", bin, "./cmd/lba")
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	t.Cleanup(cancel)
+	cmd := exec.CommandContext(ctx, bin, "host")
+	cmd.Env = append(os.Environ(), "LBA_TEST_ROOT="+root)
+	return cmd, root
+}
+
+func TestHostModeExitsOnStdinClose(t *testing.T) {
+	cmd, root := hostCmd(t)
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	if err := stdin.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Wait(); err != nil {
+		t.Fatalf("wait: %v, stderr %q", err, stderr.String())
+	}
+	if stderr.Len() != 0 {
+		t.Errorf("stderr = %q, want empty", stderr.String())
+	}
+	fi, err := os.Stat(filepath.Join(root, "state", "sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := fi.Mode().Perm(); got != 0o700 {
+		t.Errorf("socket folder mode = %04o, want 0700", got)
+	}
+}
+
+func TestHostModeBadFrameExitsOne(t *testing.T) {
+	cmd, _ := hostCmd(t)
+	cmd.Stdin = bytes.NewReader([]byte{1, 0}) // A header cut short.
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	cmd.Run()
+	if got := cmd.ProcessState.ExitCode(); got != 1 {
+		t.Errorf("exit code = %d, want 1, stderr %q", got, stderr.String())
+	}
+	lines := strings.Split(strings.TrimSuffix(stderr.String(), "\n"), "\n")
+	if len(lines) != 1 || !strings.HasPrefix(lines[0], "lba host:") {
+		t.Errorf("stderr = %q, want one line that starts with lba host:", stderr.String())
 	}
 }
