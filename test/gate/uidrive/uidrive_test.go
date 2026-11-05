@@ -4,7 +4,9 @@
 //
 // These tests run on a live desktop with the user's real Chrome open. They must
 // never run key, type, click, press or activate, not even to test a usage error,
-// because a bug in the parser could turn that run into a real key or click.
+// because a bug in the parser could turn that run into a real key or click. drag
+// is the one exception, for usage errors with pid 1 only. pid 1 is never the front
+// pid, so a parser bug stops at the focus guard with exit 3 and sends no input.
 package uidrive
 
 import (
@@ -133,6 +135,40 @@ func TestUsageExitsTwo(t *testing.T) {
 		{"shot", "1"},
 		{"shot", "1", "-x.png"},
 		{"shot", "1", "out.png", "0"},
+	} {
+		if got := exitCode(t, bin, args...); got != exitUsage {
+			t.Errorf("%q: exit %d, want %d", args, got, exitUsage)
+		}
+	}
+}
+
+// Every case names pid 1. See the package comment.
+func TestDragUsageExitsTwo(t *testing.T) {
+	t.Parallel()
+	bin := buildUidrive(t)
+	withFlags := func(flags ...string) []string {
+		return append([]string{"drag", "1", "10", "10", "20", "20"}, flags...)
+	}
+	for _, args := range [][]string{
+		{"drag"},
+		{"drag", "1"},
+		{"drag", "1", "10"},
+		{"drag", "1", "10", "10"},
+		{"drag", "1", "10", "10", "20"},
+		{"drag", "1", "x", "10", "20", "20"},
+		{"drag", "1", "10", "10", "20", "x"},
+		{"drag", "1", "-1", "10", "20", "20"},
+		{"drag", "1", "10", "10", "20", "-1"},
+		{"drag", "1", "nan", "10", "20", "20"},
+		withFlags("--hold"),
+		withFlags("--hold", "x"),
+		withFlags("--hold", ""),
+		withFlags("--hold", "1.5"),
+		withFlags("--hold", "-5"),
+		withFlags("--hold", "30001"),
+		withFlags("--hold", "5", "extra"),
+		withFlags("--nosuch"),
+		withFlags("--nosuch", "5"),
 	} {
 		if got := exitCode(t, bin, args...); got != exitUsage {
 			t.Errorf("%q: exit %d, want %d", args, got, exitUsage)

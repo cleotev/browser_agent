@@ -150,6 +150,9 @@ The self-test prints `PASS` lines for `setup run`, `lock pid`, `ps`, `host log`,
 - CGEvent keys reach the file dialog, and `postToPid` is enough.
 - The front pid stays the Chrome pid while the file panel is open.
 - `CFFIXED_USER_HOME` works together with `--user-data-dir` in a setup run.
+- `uidrive drag` moves a Chrome tab: the tab strip takes the `cliclick` events, the three steps pass its drag threshold, a move of about 200 points detaches a tab, and the drag stays live with no move events during the hold.
+- The front pid stays the Chrome pid while the `drag` button is down.
+- `frame=` reads on the tabs and the group header of Chrome.
 
 ## The one case for a person
 
@@ -174,7 +177,7 @@ Every action names a pid. Nothing acts on an app name or on "the front app". Usa
 | 0 | Success. |
 | 1 | Error. |
 | 2 | Bad usage. |
-| 3 | Focus guard. The front pid differs or is unknown, so no key or click went out. |
+| 3 | Focus guard. The front pid differs or is unknown, so no key or click went out. A `drag` that loses focus with the button down releases it first, and then exits 3. |
 | 4 | No match. |
 | 5 | More than one match. stderr lists them. Use `--index`. |
 
@@ -192,6 +195,7 @@ Every action names a pid. Nothing acts on an app name or on "the front app". Usa
 | `key <pid> <spec>` | Sends one key, such as `cmd+shift+g` or `return`. |
 | `type <pid> <text>` | Sends text, with a guard before each character. It refuses control characters. |
 | `click <pid> <x> <y> [--right]` | Clicks through `cliclick`. It refuses if a window of another pid is on top at that point, in any layer. A system window that covers the whole display does not count. |
+| `drag <pid> <x1> <y1> <x2> <y2> [--hold <ms>]` | Presses at the first point, moves to the second in three steps, holds, and releases, through `cliclick`. The hold is 0 to 30000 ms, 3000 by default. It has the same guards as `click`, on both points, before the button goes down. It checks the front pid before each move and about every 250 ms of the hold. It prints `held <x>,<y>` in screen points at the start of the hold, and `released` after the release. |
 
 | Select flag | Meaning |
 |---|---|
@@ -203,7 +207,11 @@ Every action names a pid. Nothing acts on an app name or on "the front app". Usa
 
 `read` and `press` need `--role` or `--name`.
 
-**Window coordinates.** `click` takes window points, relative to the front window of the pid. Point = image pixel / scale from `windows`.
+**Window coordinates.** `click` and `drag` take window points, relative to the front window of the pid. Point = image pixel / scale from `windows`.
+
+**Match lines.** A line from `list`, `read`, or `press` has `role=`, `depth=`, the text attributes, and last ` frame=x,y,w,h`. The frame is rounded screen points from `AXPosition` and `AXSize`. The field is left out if the element lacks either one. Window point = frame point - `x`, `y` from `windows`.
+
+**A held button.** Once the button goes down, every exit path sends the release first: a focus loss, a failed `cliclick`, and SIGTERM, SIGINT, or SIGHUP. Only then does the command report the failure. It ignores SIGPIPE, so a reader that goes away does not end the hold. Only SIGKILL can leave the button down. If the release fails twice, it exits 1, and the message says that the button may be down.
 
 **Key delivery.** Keys go with `postToPid`, so a key cannot reach another app even if focus moves after the guard. One report says that `postToPid` delivered nothing. If a live run shows that, set `keysUseGlobalTap` to `true` in `main.swift`. Keys then go through `.cghidEventTap`, behind the same guard. No live run has decided this yet.
 
@@ -229,4 +237,4 @@ go test -tags lbatest ./test/gate/...
 go test -race -tags lbatest ./test/gate/...
 ```
 
-The tests need no real Chrome, no grant, and no unlocked screen. `TestMain` points `LBA_GATE_CHROME` at a path with no file, so a test that forgets its fake fails. The `uidrive` tests run usage errors and `guard 1`. They never run `key`, `type`, `click`, `press`, or `activate`.
+The tests need no real Chrome, no grant, and no unlocked screen. `TestMain` points `LBA_GATE_CHROME` at a path with no file, so a test that forgets its fake fails. The `uidrive` tests run usage errors and `guard 1`. They never run `key`, `type`, `click`, `press`, or `activate`. They run `drag` for usage errors only, always with pid 1, so a parser bug stops at the focus guard.

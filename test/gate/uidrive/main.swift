@@ -3,9 +3,9 @@
 // Build: swiftc -O -o uidrive test/gate/uidrive/main.swift
 //
 // Every action names a pid. Nothing acts on an app name or on "the front app".
-// Keys and clicks reach the system through postGuarded only, and the guard runs
-// before each key or click. press and activate go to the pid through the
-// Accessibility API, so they need no guard. Usage is parsed in full before any
+// Keys, clicks and drags reach the system through postGuarded only, and the guard
+// runs before each key, click or drag. press and activate go to the pid through
+// the Accessibility API, so they need no guard. Usage is parsed in full before any
 // of this runs.
 import ApplicationServices
 import Foundation
@@ -33,6 +33,10 @@ let usageText = """
       key <pid> <spec>               send one key, such as cmd+shift+g or return
       type <pid> <text>              send text, one guarded key at a time
       click <pid> <x> <y> [--right]  click at window points of the pid's front window
+      drag <pid> <x1> <y1> <x2> <y2> [--hold <ms>]
+                                     press at x1,y1, move to x2,y2, hold, release, in window
+                                     points as for click; hold 0 to 30000, default 3000;
+                                     prints held x,y in screen points, then released
 
     select:
       --role <AXRole>     exact role
@@ -56,6 +60,12 @@ let shotLimit: TimeInterval = 15
 let clickLimit: TimeInterval = 15
 let toolKillWait: TimeInterval = 1
 let keyGap: useconds_t = 20_000
+let dragDefaultHoldMs = 3000
+let dragMaxHoldMs = 30000
+let dragFirstStep: CGFloat = 12
+let dragStepGap: useconds_t = 150_000
+let dragHoldSliceMs = 50
+let dragFrontCheckMs = 250
 
 // The one switch for key delivery. postToPid keeps a key out of another app even
 // if focus moves after the guard, so it is the default. One report says that it
@@ -101,6 +111,7 @@ enum Command {
     case key(pid_t, KeyStroke)
     case type(pid_t, [Unicode.Scalar])
     case click(pid_t, Double, Double, right: Bool)
+    case drag(pid_t, from: CGPoint, to: CGPoint, holdMs: Int)
 }
 
 // US ANSI virtual key codes, the same values as Carbon's kVK_ names.
@@ -251,6 +262,22 @@ func parse(_ args: [String]) -> Command {
         if rest.count == 4 && rest[3] != "--right" { usage("unknown flag: \(rest[3])") }
         return .click(
             parsePid(rest[0]), parsePoint(rest[1]), parsePoint(rest[2]), right: rest.count == 4)
+    case "drag":
+        count(5...7)
+        var holdMs = dragDefaultHoldMs
+        if rest.count > 5 {
+            if rest[5] != "--hold" { usage("unknown flag: \(rest[5])") }
+            if rest.count == 6 { usage("--hold needs a value") }
+            guard let parsed = Int(rest[6]), (0...dragMaxHoldMs).contains(parsed) else {
+                usage("bad hold: \(rest[6])")
+            }
+            holdMs = parsed
+        }
+        return .drag(
+            parsePid(rest[0]),
+            from: CGPoint(x: parsePoint(rest[1]), y: parsePoint(rest[2])),
+            to: CGPoint(x: parsePoint(rest[3]), y: parsePoint(rest[4])),
+            holdMs: holdMs)
     default:
         usage("unknown command: \(verb)")
     }
@@ -272,20 +299,59 @@ func frontPid() -> pid_t? {
     return pid
 }
 
+func focusFault(_ pid: pid_t) -> String? {
+    guard let front = frontPid() else { return "focus guard: front unknown" }
+    return front == pid ? nil : "focus guard: front pid is \(front), not \(pid)"
+}
+
 func requireFront(_ pid: pid_t) {
-    guard let front = frontPid() else { die(Exit.focusGuard, "focus guard: front unknown") }
-    if front != pid { die(Exit.focusGuard, "focus guard: front pid is \(front), not \(pid)") }
+    if let fault = focusFault(pid) { die(Exit.focusGuard, fault) }
 }
 
 enum Input {
     case key(down: CGEvent, up: CGEvent)
     case click(tool: String, x: Double, y: Double, right: Bool)
+    case drag(tool: String, from: CGPoint, to: CGPoint, holdMs: Int)
+}
+
+// What ended a drag early. It waits in this form until the button is up.
+struct DragFault {
+    let code: Int32
+    let message: String
+}
+
+// The handler sets this, and a drag reads it between steps.
+var stopSignal: sig_atomic_t = 0
+
+// A held button must not outlive this process. A signal only sets the flag, so the
+// drag still releases. A reader that goes away must not end the process either.
+// Only SIGKILL can leave the button down, and the hold cap bounds every other run.
+func catchStopSignals() {
+    signal(SIGPIPE, SIG_IGN)
+    for number in [SIGTERM, SIGINT, SIGHUP] {
+        signal(number) { stopSignal = $0 }
+    }
+}
+
+func stopFault() -> DragFault? {
+    stopSignal == 0 ? nil : DragFault(code: Exit.error, message: "stopped by signal \(stopSignal)")
+}
+
+// A short step toward the end, the midpoint, the end. On a short drag the first
+// step stops at the midpoint, so the steps never go backward.
+func dragSteps(_ from: CGPoint, _ to: CGPoint) -> [CGPoint] {
+    let dx = to.x - from.x
+    let dy = to.y - from.y
+    let first = min(0.5, dragFirstStep / max(hypot(dx, dy), 1))
+    return [first, 0.5, 1].map {
+        CGPoint(x: (from.x + dx * $0).rounded(), y: (from.y + dy * $0).rounded())
+    }
 }
 
 // The only path to the system's input. The code that posts is nested here, so no
 // other code can reach it, and the guard is the first statement. Call this once
-// for each key or click. The up event of a key stays with its down event, because
-// a lone down would leave the key held.
+// for each key, click or drag. The up event of a key stays with its down event,
+// because a lone down would leave the key held. The same rule holds for a drag.
 func postGuarded(_ pid: pid_t, _ input: Input) {
     func deliver(_ event: CGEvent) {
         if keysUseGlobalTap {
@@ -300,6 +366,57 @@ func postGuarded(_ pid: pid_t, _ input: Input) {
             limit: clickLimit)
         if status != 0 { die(Exit.error, "cliclick exited \(status)") }
     }
+    func deliverDrag(_ tool: String, _ from: CGPoint, _ to: CGPoint, holdMs: Int) {
+        func send(_ verb: String, _ point: CGPoint) -> ToolRun {
+            runLimited(
+                tool, ["\(verb):\(clickCoordinate(point.x)),\(clickCoordinate(point.y))"],
+                limit: clickLimit)
+        }
+        func sendFault(_ verb: String, _ run: ToolRun) -> DragFault? {
+            run.failure.map { DragFault(code: Exit.error, message: "cliclick \(verb): \($0)") }
+        }
+        func focusLost() -> DragFault? {
+            focusFault(pid).map { DragFault(code: Exit.focusGuard, message: $0) }
+        }
+        // This runs with the button down. It must never call die, or the release
+        // below would not run.
+        func moveAndHold() -> DragFault? {
+            for point in dragSteps(from, to) {
+                usleep(dragStepGap)
+                if let fault = stopFault() ?? focusLost() { return fault }
+                if let fault = sendFault("dm", send("dm", point)) { return fault }
+            }
+            // Swift buffers a pipe or a file, and the reader waits for this line.
+            print("held \(Int(to.x)),\(Int(to.y))")
+            fflush(stdout)
+            var heldMs = 0
+            while heldMs < holdMs {
+                let slice = min(dragHoldSliceMs, holdMs - heldMs)
+                usleep(useconds_t(slice) * 1000)
+                heldMs += slice
+                if let fault = stopFault() { return fault }
+                if heldMs % dragFrontCheckMs == 0, let fault = focusLost() { return fault }
+            }
+            return nil
+        }
+
+        catchStopSignals()
+        let down = send("dd", from)
+        // A tool that never started pressed nothing, so there is nothing to release.
+        if case .notStarted = down, let failure = down.failure {
+            die(Exit.error, "cliclick dd: \(failure)")
+        }
+        // A dd that failed or timed out may still have pressed the button.
+        let fault = sendFault("dd", down) ?? moveAndHold()
+        // A signal to the process group can kill the first du, so it gets a second try.
+        if sendFault("du", send("du", to)) != nil, let last = sendFault("du", send("du", to)) {
+            let cause = fault.map { ", after: \($0.message)" } ?? ""
+            die(Exit.error, "\(last.message), the button may be down\(cause)")
+        }
+        print("released")
+        fflush(stdout)
+        if let fault { die(fault.code, fault.message) }
+    }
 
     requireFront(pid)
     switch input {
@@ -308,6 +425,10 @@ func postGuarded(_ pid: pid_t, _ input: Input) {
         deliver(up)
     case .click(let tool, let x, let y, let right):
         deliverClick(tool, clickTarget(pid, x, y), right: right)
+    case .drag(let tool, let from, let to, let holdMs):
+        let start = clickTarget(pid, from.x, from.y)
+        let end = clickTarget(pid, to.x, to.y)
+        deliverDrag(tool, start, end, holdMs: holdMs)
     }
 }
 
@@ -437,7 +558,24 @@ func findCliclick() -> String {
     return tool
 }
 
-func runTool(_ path: String, _ args: [String], limit: TimeInterval) -> Int32 {
+enum ToolRun {
+    case exited(Int32)
+    case timedOut(TimeInterval)
+    case notStarted(String)
+
+    // nil on exit 0.
+    var failure: String? {
+        switch self {
+        case .exited(0): return nil
+        case .exited(let status): return "exited \(status)"
+        case .timedOut(let limit): return "took more than \(Int(limit)) s"
+        case .notStarted(let reason): return "cannot run: \(reason)"
+        }
+    }
+}
+
+// This never exits, for a caller that must clean up after a failure.
+func runLimited(_ path: String, _ args: [String], limit: TimeInterval) -> ToolRun {
     let tool = Process()
     tool.executableURL = URL(fileURLWithPath: path)
     tool.arguments = args
@@ -446,16 +584,22 @@ func runTool(_ path: String, _ args: [String], limit: TimeInterval) -> Int32 {
     do {
         try tool.run()
     } catch {
-        die(Exit.error, "cannot run \(path): \(error)")
+        return .notStarted("\(error)")
     }
     if done.wait(timeout: .now() + limit) == .timedOut {
         tool.terminate()
         if done.wait(timeout: .now() + toolKillWait) == .timedOut {
             kill(tool.processIdentifier, SIGKILL)
         }
-        die(Exit.error, "\(path) took more than \(Int(limit)) s")
+        return .timedOut(limit)
     }
-    return tool.terminationStatus
+    return .exited(tool.terminationStatus)
+}
+
+func runTool(_ path: String, _ args: [String], limit: TimeInterval) -> Int32 {
+    let run = runLimited(path, args, limit: limit)
+    if case .exited(let status) = run { return status }
+    die(Exit.error, "\(path) \(run.failure ?? "failed")")
 }
 
 // MARK: - Accessibility tree
@@ -467,6 +611,7 @@ struct Match {
     let role: String
     let depth: Int
     let texts: [(name: String, text: String)]
+    let frame: String?
 }
 
 func attr(_ element: AXUIElement, _ name: String) -> AnyObject? {
@@ -488,6 +633,23 @@ func oneLine(_ text: String) -> String {
     text.replacingOccurrences(of: "\\", with: "\\\\")
         .replacingOccurrences(of: "\n", with: "\\n")
         .replacingOccurrences(of: "\r", with: "\\r")
+}
+
+// Screen points, the same space as the bounds from `windows`. Some elements have
+// no position or size, and an app can send a value that is no whole number.
+func frameText(_ element: AXUIElement) -> String? {
+    guard let position = attr(element, "AXPosition"), let size = attr(element, "AXSize"),
+        CFGetTypeID(position) == AXValueGetTypeID(), CFGetTypeID(size) == AXValueGetTypeID()
+    else { return nil }
+    var origin = CGPoint.zero
+    var extent = CGSize.zero
+    guard AXValueGetValue(position as! AXValue, .cgPoint, &origin),
+        AXValueGetValue(size as! AXValue, .cgSize, &extent)
+    else { return nil }
+    let parts = [origin.x, origin.y, extent.width, extent.height].compactMap {
+        Int(exactly: $0.rounded())
+    }
+    return parts.count == 4 ? "frame=" + parts.map(String.init).joined(separator: ",") : nil
 }
 
 // A failed role read means that AX cannot reach the pid. That is an error, not "no
@@ -534,7 +696,10 @@ func search(_ pid: pid_t, _ selector: Selector) -> [Match] {
                 texts.contains { $0.text.lowercased().hasPrefix(needle) }
             }
             if named ?? true {
-                matches.append(Match(element: element, role: role, depth: depth, texts: texts))
+                matches.append(
+                    Match(
+                        element: element, role: role, depth: depth, texts: texts,
+                        frame: frameText(element)))
             }
         }
         for child in attr(element, "AXChildren") as? [AXUIElement] ?? [] { walk(child, depth + 1) }
@@ -550,7 +715,8 @@ func describe(_ match: Match, clip: Int?) -> String {
         let text = clip.map { String(item.text.prefix($0)) } ?? item.text
         return "\(item.name)=\"\(oneLine(text))\""
     }
-    return (["role=\(match.role)", "depth=\(match.depth)"] + texts).joined(separator: " ")
+    let fields = ["role=\(match.role)", "depth=\(match.depth)"] + texts
+    return (fields + [match.frame].compactMap { $0 }).joined(separator: " ")
 }
 
 func pick(_ matches: [Match], _ selector: Selector) -> Match {
@@ -655,6 +821,8 @@ func run(_ command: Command) {
         }
     case .click(let pid, let x, let y, let right):
         postGuarded(pid, .click(tool: findCliclick(), x: x, y: y, right: right))
+    case .drag(let pid, let from, let to, let holdMs):
+        postGuarded(pid, .drag(tool: findCliclick(), from: from, to: to, holdMs: holdMs))
     }
 }
 
