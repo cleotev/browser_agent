@@ -68,14 +68,15 @@
       ]
     },
     "error_source": { "enum": ["builtin", "user", "organization"] },
+    "error_text": { "type": "string", "minLength": 1 },
     "error": {
       "type": "object",
       "additionalProperties": false,
       "required": ["code", "message", "fix", "source"],
       "properties": {
         "code": { "$ref": "#/$defs/error_code" },
-        "message": { "type": "string", "minLength": 1 },
-        "fix": { "type": "string", "minLength": 1 },
+        "message": { "$ref": "#/$defs/error_text" },
+        "fix": { "$ref": "#/$defs/error_text" },
         "source": { "$ref": "#/$defs/error_source" }
       }
     },
@@ -86,7 +87,7 @@
       "required": ["untrusted", "url", "title"],
       "properties": {
         "untrusted": { "const": true },
-        "url": { "type": "string", "minLength": 1 },
+        "url": { "type": "string" },
         "title": { "type": "string" },
         "text": { "type": "string" }
       }
@@ -97,7 +98,7 @@
       "required": ["untrusted", "url", "title", "text"],
       "properties": {
         "untrusted": { "const": true },
-        "url": { "type": "string", "minLength": 1 },
+        "url": { "type": "string" },
         "title": { "type": "string" },
         "text": { "type": "string" }
       }

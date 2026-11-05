@@ -76,8 +76,8 @@
           "items": { "$ref": "#/$defs/event" }
         },
         "code": { "$ref": "messages.schema.json#/$defs/error_code" },
-        "message": { "type": "string", "minLength": 1 },
-        "fix": { "type": "string", "minLength": 1 },
+        "message": { "$ref": "messages.schema.json#/$defs/error_text" },
+        "fix": { "$ref": "messages.schema.json#/$defs/error_text" },
         "source": { "$ref": "messages.schema.json#/$defs/error_source" }
       }
     }
