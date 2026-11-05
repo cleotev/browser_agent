@@ -6,6 +6,7 @@ import {
   detachedError,
   mapFailure,
   tabFailure,
+  tabGone,
   tabStripBusy,
   tabStripError,
 } from "../dist/cdp_errors.js";
@@ -173,6 +174,13 @@ test("detachedError names the tab and tells the model to ask the user", () => {
     fix: "Ask the user whether to go on, then call again.",
     source: "builtin",
   });
+});
+
+test("tabGone matches Chrome's text in both forms and no other", () => {
+  for (const [, make] of FORMS) {
+    assert.equal(tabGone(make(`No tab with id: ${TAB}.`)), true);
+    assert.equal(tabGone(make("No group with id: 9.")), false);
+  }
 });
 
 test("tabStripBusy matches Chrome's text in both forms", () => {

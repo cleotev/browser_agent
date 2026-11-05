@@ -14,6 +14,9 @@ export const STORAGE_KEYS = {
   prompts: "prompts",
 } as const;
 
+// The name of a client with no record, as after a tab_open before the first hello.
+export const UNKNOWN_CLIENT = "unknown";
+
 export interface ClientRecord {
   client_name: string;
   client_path: string;

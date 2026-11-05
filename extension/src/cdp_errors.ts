@@ -133,8 +133,11 @@ export function tabStripError(): ProtocolError {
   };
 }
 
+export function tabGone(thrown: unknown): boolean {
+  return chromeText(thrown).includes("No tab with id");
+}
+
 // For chrome.tabs and chrome.tabGroups, whose texts differ from the table's.
 export function tabFailure(thrown: unknown, tabId: number, label: string): ProtocolError {
-  if (chromeText(thrown).includes("No tab with id")) return unknownTabError(tabId);
-  return refused(label);
+  return tabGone(thrown) ? unknownTabError(tabId) : refused(label);
 }
