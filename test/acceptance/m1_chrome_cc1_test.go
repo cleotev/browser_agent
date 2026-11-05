@@ -37,20 +37,11 @@ var cc1Images = []string{
 	"t1-group-badge-panel.png", "uc8-group-badge.png", "uc8-panel-open.png", "uc8-panel-closed.png", "uc19-two-groups.png",
 }
 
-func cc1Host(t *testing.T) string {
-	t.Helper()
-	host, err := os.Hostname()
-	if err != nil {
-		t.Fatal(err)
-	}
-	return strings.TrimSuffix(host, ".local")
-}
-
 // cc1Block returns a success block with the header of a paired browser.
 func cc1Block(t *testing.T, extra map[string]any) string {
 	t.Helper()
 	block := map[string]any{"events": []any{}, "browser": map[string]any{
-		"name": "Google Chrome", "label": "Home", "os": "macOS", "host": cc1Host(t), "profile": "Default", "chrome_version": "1.2.3.4",
+		"name": "Google Chrome", "label": "Home", "os": "macOS", "host": readHost(t), "profile": "Default", "chrome_version": "1.2.3.4",
 	}}
 	maps.Copy(block, extra)
 	data, err := json.Marshal(block)
@@ -586,6 +577,51 @@ func TestM1ChromeStubFailuresCC1(t *testing.T) {
 		{name: "no tooltip", mode: "no-tooltip", id: "UC8", reason: "tooltip"},
 		{name: "empty image", mode: "empty-shot", id: "UC8", reason: "image"},
 		{name: "no pin file", mode: "no-prefs", id: "T1", also: "UC8", reason: "pin"},
+		{name: "pin file not JSON", mode: "bad-prefs", id: "T1", also: "UC8", reason: "is not JSON"},
+		{name: "other tooltip path", mode: "other-tooltip", id: "UC8", reason: "in the tooltip"},
+		{name: "T1 on another page", id: "T1", reason: "navigate to", change: func(t *testing.T, s *cc1Set) {
+			s.canned["t1"][1] = cc2Reply(2, cc1Moved(t, 12, "https://example.com/login", "direct"))
+		}},
+		{name: "second page ends early", id: "UC3-long", reason: "second page", change: func(t *testing.T, s *cc1Set) {
+			s.canned["uc3-long"][3] = cc2Reply(4, cc1Page(t, 12, cc1Site+"/long.html", "LBA long", nil, "LBA-LONG-P0120"))
+		}},
+		{name: "default page too long", id: "UC3-long", reason: "default page", change: func(t *testing.T, s *cc1Set) {
+			s.canned["uc3-long"][4] = cc2Reply(5, cc1LongPage(t, cc1Long(100000), "100000"))
+		}},
+		{name: "timeout then wrong page", id: "NAV-blank", reason: "DEFECT false timeout at step 4", change: func(_ *testing.T, s *cc1Set) {
+			s.canned["nav-blank"][3] = failed(4, "timeout")
+			s.canned["nav-blank"][4] = failed(5, "bad_args")
+		}},
+		{name: "own tab not closed", id: "UC9", reason: "tab_close of its own tab", change: func(_ *testing.T, s *cc1Set) {
+			s.canned["uc9-b"][5] = failed(6, "unknown_tab")
+		}},
+		{name: "A lost its tab", id: "UC9", reason: "tab_list of A after B", change: func(t *testing.T, s *cc1Set) {
+			s.canned["uc9-a"][3] = cc2Reply(5, cc1Tabs(t))
+		}},
+		{name: "closed port no net error", id: "UC16", reason: "closed port", change: func(_ *testing.T, s *cc1Set) {
+			s.canned["uc16"][1] = failed(2, "navigate_failed")
+		}},
+		{name: "chrome url other code", id: "UC16", reason: "chrome://version", change: func(_ *testing.T, s *cc1Set) {
+			s.canned["uc16"][2] = failed(3, "bad_args")
+		}},
+		{name: "data url other code", id: "UC16", reason: "data: url", change: func(_ *testing.T, s *cc1Set) {
+			s.canned["uc16"][3] = failed(4, "not_attachable")
+		}},
+		{name: "no group for B", id: "UC19", reason: "B: no group", change: func(t *testing.T, s *cc1Set) {
+			s.canned["uc19-b"][3] = cc2Reply(5, cc1Status(t))
+		}},
+		{name: "tab in the group of the other", id: "UC19", reason: "B: group", change: func(t *testing.T, s *cc1Set) {
+			s.canned["uc19-b"][3] = cc2Reply(5, cc1Status(t, cc1Group(8, 12)))
+		}},
+		{name: "path of another client", id: "UC21", reason: "audit", change: audited(func(lines []audit.Line) []audit.Line {
+			end := lines[3].(audit.End)
+			end.ClientPath = "/bin/other"
+			lines[3] = end
+			return lines
+		})},
+		{name: "late daemon gets no browser", id: "UC22", reason: "browser_status", change: func(_ *testing.T, s *cc1Set) {
+			s.canned["uc22"][0] = failed(1, "no_browser")
+		}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -637,10 +673,20 @@ func TestM1ChromePinScratchOnly(t *testing.T) {
 		{name: "empty home", reason: "pin: no scratch home", pairs: func(string) []string {
 			return []string{"local home=${LBA_TEST_CHROME_HOME:-} root=", "local home= root="}
 		}},
+		{name: "empty root", reason: "pin: no scratch root", pairs: func(string) []string {
+			return []string{"root=${LBA_TEST_ROOT:-} real=", "root= real="}
+		}},
 		{name: "home outside the run", mode: "pin-outside", reason: "is not in the run of", home: []string{"elsewhere", "home"}},
 		{name: "home with no marker", mode: "no-marker", reason: "has no scratch marker"},
 		{name: "home under the real home", reason: "is under the real home", pairs: func(dir string) []string {
 			return []string{"real=${HOME:-} prefs", "real=" + dir + " prefs"}
+		}},
+		{name: "home under a link to the real home", reason: "is under the real home", pairs: func(dir string) []string {
+			link := filepath.Join(t.TempDir(), "link")
+			if err := os.Symlink(dir, link); err != nil {
+				t.Fatal(err)
+			}
+			return []string{"real=${HOME:-} prefs", "real=" + link + " prefs"}
 		}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -667,6 +713,34 @@ func TestM1ChromePinScratchOnly(t *testing.T) {
 				t.Errorf("exit %d\n%s", r.code, r.out)
 			}
 		})
+	}
+}
+
+// UC3-fields reads the output of UC3-hidden, and the output folder outlives a run. So
+// the file of an earlier run must not pass a row whose probe never ran.
+func TestM1ChromeFieldsNoStaleOutput(t *testing.T) {
+	t.Parallel()
+	dir := cc1Bed(t, nil)
+	old := cc2Reply(3, cc1Page(t, 12, cc1Site+"/hidden.html", "LBA hidden", nil, cc1Keep()))
+	cc2Write(t, filepath.Join(dir, "gate", "out", "uc3-hidden.out"), old+"\n", 0o600)
+	r := cc1Run(t, dir, "", cc2Copy(t, "  cc1_once uc3-hidden ", "  m1_fail stop here\n  cc1_once uc3-hidden "))
+	if line := cc1Line(r.out, "FAIL UC3-fields: "); !strings.Contains(line, "no uc3-hidden.out") {
+		t.Errorf("FAIL UC3-fields line %q\n%s", line, r.out)
+	}
+}
+
+// The panel text decides nothing, because the image is the evidence. A miss must still
+// reach the row, and not only the output of the run.
+func TestM1ChromePanelMissInRow(t *testing.T) {
+	t.Parallel()
+	dir := cc1Bed(t, func(s *cc1Set) { s.ax = strings.ReplaceAll(s.ax, "AXValue=\"navigate\"", "AXValue=\"other\"") })
+	r := cc1Run(t, dir, "", cc2Copy(t))
+	if r.code != 0 {
+		t.Fatalf("exit %d\n%s", r.code, r.out)
+	}
+	table := cc2Read(t, filepath.Join(dir, "gate", "out", "M1.md"))
+	if !strings.Contains(table, "No navigate in t1-panel.ax") {
+		t.Errorf("no panel miss in the rows:\n%s", table)
 	}
 }
 

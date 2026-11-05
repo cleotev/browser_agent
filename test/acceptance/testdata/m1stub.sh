@@ -37,6 +37,7 @@ case ${0##*/} in
           prefs="$LBA_TEST_CHROME_HOME/Library/Application Support/Google/Chrome/Default"
           mkdir -p "$prefs"
           echo '{}' > "$prefs/Preferences"
+          [ "$mode" != bad-prefs ] || echo x > "$prefs/Preferences"
         fi
         ;;
       start | adopt)
@@ -83,7 +84,9 @@ case ${0##*/} in
         ;;
       read)
         [ "$mode" != no-tooltip ] || exit 4
-        echo "role=AXPopUpButton depth=5 AXHelp=\"cc1-ui: $(cd "$M1_BIN" && pwd -P)/probe\""
+        path="$(cd "$M1_BIN" && pwd -P)/probe"
+        [ "$mode" != other-tooltip ] || path=/bin/other
+        echo "role=AXPopUpButton depth=5 AXHelp=\"cc1-ui: $path\""
         ;;
       shot)
         : > "$3"

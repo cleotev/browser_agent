@@ -29,7 +29,7 @@ The issue numbers are the planned users, from the plan of #5.
 
 **A child is a built binary, never `go run`.** SIGKILL would hit the `go run` wrapper and not the child.
 
-**Never build into the tree.** Use a temp dir or `repo.Build`. The one exception is `make gate-tools`, which writes only to the gitignored `test/gate/bin`. This builds all four programs for the examples below:
+**Never build into the tree.** Use a temp dir or `repo.Build`. The exceptions are `make gate-tools` and `make acceptance-chrome`, which write their tools only to the gitignored `test/gate/bin`. This builds all four programs for the examples below:
 
 ```sh
 BIN=$(mktemp -d)

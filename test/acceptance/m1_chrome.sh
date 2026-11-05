@@ -482,7 +482,8 @@ CC1_MARKER=LBA-TEXT-MARKER-7
 CC1_AX_TREE=Accessibility.getFullAXTree
 CC1_READY_TRIES=${M1_READY_TRIES:-20}
 CC1_BUTTON_WAIT=${M1_BUTTON_WAIT:-15}
-CC1_BAD= # The steps of a NAV row that gave a false timeout.
+CC1_BAD=   # The steps of a NAV row that gave a false timeout.
+CC1_PANEL= # The miss of cc1_panel_wait, for the note of the row.
 
 # The markers of hidden.html. UC3-hidden checks KEEP and DROP. The likely finding of
 # a plain contenteditable and the two unverified roles have their own row, CC1_FIELDS,
@@ -500,6 +501,13 @@ CC1_OTHER_DONE=
 cc1_prereqs() { printf 'PREREQ network: https://example.com/ for T1\n'; }
 
 cc1_page() { printf 'http://127.0.0.1:%s/%s' "$CC2_PORT" "$1"; }
+
+# cc1_host prints the host name as the daemon shows it.
+cc1_host() {
+  local host
+  host=$(/bin/hostname)
+  printf '%s' "${host%.local}"
+}
 
 # cc1_nav prints a navigate step. 40 s is above the 35 s wait of the daemon, so a
 # timeout comes back as a block and not as a probe failure.
@@ -613,13 +621,15 @@ cc1_closed_port() {
 # from general knowledge, unverified, so a miss shows in cc1_action. Chrome is stopped
 # here. The path comes only from the scratch home, and the checks refuse any other.
 cc1_pin() {
-  local home=${LBA_TEST_CHROME_HOME:-} root=${LBA_TEST_ROOT:-} real=${HOME:-} prefs tmp
+  local home=${LBA_TEST_CHROME_HOME:-} root=${LBA_TEST_ROOT:-} real=${HOME:-} prefs tmp resolved
   [ -n "$home" ] || m1_fail "pin: no scratch home"
   [ -n "$root" ] || m1_fail "pin: no scratch root"
   [ "$(dirname "$home")" = "$(dirname "$root")" ] || m1_fail "pin: $home is not in the run of $root"
   [ -f "$home/gate/home-marker" ] || m1_fail "pin: $home has no scratch marker"
-  if [ -n "$real" ]; then
-    case "$home/" in
+  if [ -n "$real" ]; then # /var is a link on macOS, so compare the resolved paths.
+    resolved=$(cd "$home" && pwd -P) || m1_fail "pin: no folder $home"
+    real=$(cd "$real" && pwd -P) || m1_fail "pin: no real home $real"
+    case "$resolved/" in
       "$real"/*) m1_fail "pin: $home is under the real home" ;;
     esac
   fi
@@ -684,6 +694,7 @@ cc1_panel_wait() {
     sleep 1
   done
   printf 'NOTE no %s in %s-panel.ax after 5 tries\n' "$2" "$1"
+  CC1_PANEL=" No $2 in $1-panel.ax."
 }
 
 cc1_shot() {
@@ -706,16 +717,19 @@ cc1_audit() {
 }
 
 # cc1_nav_want is cc1_want_once for a NAV row. A timeout is noted and the row goes
-# on, so one row shows every false timeout.
+# on, so one row shows every false timeout. The steps after a timeout can fail for
+# that reason, so such a failure names the timeout first.
 cc1_nav_want() {
   local name=$1 step=$2 filter=$3 what=$4 block
   local CC2_OUT=$LBA_GATE_OUT/$name.out
+  shift 4
   block=$(cc2_block "$step")
   if printf '%s\n' "$block" | /usr/bin/jq -e '.code == "timeout"' > /dev/null; then
     CC1_BAD="$CC1_BAD $step"
     return 0
   fi
-  cc1_want "$block" "$filter" "$what"
+  [ -z "$CC1_BAD" ] || what="DEFECT false timeout at step$CC1_BAD, then $what"
+  cc1_want "$block" "$filter" "$what" "$@"
 }
 
 cc1_nav_end() {
@@ -762,14 +776,14 @@ cc1_t1() {
   cc1_pin
   cc1_open
   cc2_probe t1 "$CC1_OPEN,$(cc1_nav https://example.com/)" --profile Default --client-name cc1-t1
-  cc2_want_step 2 '.result.status == "complete" and .result.method == "direct"' "navigate to https://example.com/ needs network"
+  cc2_want_step 2 '.result.status == "complete" and .result.method == "direct" and .page.url == "https://example.com/"' "navigate to https://example.com/ needs network"
   cc1_dump t1
   cc1_action cc1-t1 t1
   cc1_panel_wait t1 navigate
   cc1_shot t1-group-badge-panel
   cc1_ax_has t1.ax "agent · cc1-t1" "group label"
   cc1_close
-  m1_note "navigate complete, method direct, label agent · cc1-t1 in t1.ax. Image for the second subagent: t1-group-badge-panel.png"
+  m1_note "navigate complete, method direct, label agent · cc1-t1 in t1.ax. Image for the second subagent: t1-group-badge-panel.png.$CC1_PANEL"
 }
 
 # T2: chrome_version against the Info.plist of the bundle that scratch runs, in place
@@ -777,8 +791,7 @@ cc1_t1() {
 # 3.1), and the plist still catches a major-only value.
 cc1_t2() {
   local host version
-  host=$(/bin/hostname)
-  host=${host%.local}
+  host=$(cc1_host)
   version=$(/usr/bin/jq -r .version "$M1_ROOT/extension/manifest.json") || m1_fail "no version in extension/manifest.json"
   cc1_open
   cc1_once t2 "$CC2_STATUS" --profile Default
@@ -805,8 +818,11 @@ cc1_uc3_text() {
   m1_note "$CC1_MARKER in page.text, untrusted, tab $tab in the group. Port $CC2_PORT stands in for 8765"
 }
 
+# The output folder outlives a run, and UC3-fields reads this file, so a row whose
+# probe never ran must leave none.
 cc1_uc3_hidden() {
   local block marker
+  rm -f -- "$LBA_GATE_OUT/uc3-hidden.out"
   cc1_open
   cc1_once uc3-hidden "$CC1_OPEN,$(cc1_nav "$(cc1_page hidden.html)"),$CC1_TEXT" --profile Default
   block=$(CC2_OUT=$LBA_GATE_OUT/uc3-hidden.out cc2_block 3)
@@ -869,10 +885,9 @@ cc1_uc3_slow() {
 
 # NAV-blank: spec 17.1, tool details, item 3 calls a back to about:blank unverified.
 cc1_nav_blank() {
-  local back='{"call":"navigate","args":{"tab_id":"$tab.tab_id","url":"back"},"timeout":"40s"}'
-  local forward='{"call":"navigate","args":{"tab_id":"$tab.tab_id","url":"forward"},"timeout":"40s"}'
-  local list code
-  list="$CC1_OPEN,$back,$(cc1_nav "$(cc1_page text.html)"),$back,$forward,$CC1_TEXT"
+  local list code back
+  back=$(cc1_nav back)
+  list="$CC1_OPEN,$back,$(cc1_nav "$(cc1_page text.html)"),$back,$(cc1_nav forward),$CC1_TEXT"
   cc1_open
   cc1_once nav-blank "$list" --profile Default
   cc1_nav_want nav-blank 2 '.code == "bad_args"' "back with no entry"
@@ -883,7 +898,7 @@ cc1_nav_blank() {
   else
     cc1_nav_want nav-blank 5 '.result.method == "history" and (.page.url|endswith("/text.html"))' "forward to text.html"
   fi
-  cc1_want_once nav-blank 6 '.page.text|contains($m)' "page_text" --arg m "$CC1_MARKER"
+  cc1_nav_want nav-blank 6 '.page.text|contains($m)' "page_text" --arg m "$CC1_MARKER"
   cc1_nav_end nav-blank
   cc1_close
   if [ "$code" = '"bad_args"' ]; then
@@ -895,14 +910,14 @@ cc1_nav_blank() {
 
 # NAV-samedoc: whether a same-document URL fires complete is unverified.
 cc1_nav_samedoc() {
-  local url back='{"call":"navigate","args":{"tab_id":"$tab.tab_id","url":"back"},"timeout":"40s"}'
+  local url
   url=$(cc1_page text.html)
   cc1_open
-  cc1_once nav-samedoc "$CC1_OPEN,$(cc1_nav "$url"),$(cc1_nav "$url#lba"),$(cc1_nav "$url#lba-2"),$back,$CC1_TEXT" --profile Default
+  cc1_once nav-samedoc "$CC1_OPEN,$(cc1_nav "$url"),$(cc1_nav "$url#lba"),$(cc1_nav "$url#lba-2"),$(cc1_nav back),$CC1_TEXT" --profile Default
   cc1_nav_want nav-samedoc 3 '.result.status == "complete" and .result.method == "direct" and (.page.url|endswith("#lba"))' "same-document url"
   cc1_nav_want nav-samedoc 4 '.result.status == "complete" and .result.method == "direct" and (.page.url|endswith("#lba-2"))' "second same-document url"
   cc1_nav_want nav-samedoc 5 '.result.method == "history" and (.page.url|endswith("#lba"))' "same-document back"
-  cc1_want_once nav-samedoc 6 '.page.text|contains($m)' "page_text" --arg m "$CC1_MARKER"
+  cc1_nav_want nav-samedoc 6 '.page.text|contains($m)' "page_text" --arg m "$CC1_MARKER"
   cc1_nav_end nav-samedoc
   cc1_close
   m1_note "No false timeout on a same-document navigate or back"
@@ -937,7 +952,7 @@ cc1_uc8() {
   grep -qF -- "$path" "$tooltip" || m1_fail "no $path in the tooltip, see uc8-tooltip.txt"
   cc1_ax_has uc8.ax "agent · cc1-ui" "group label"
   cc1_close
-  m1_note "A call ran after the panel closed. Label and tooltip read. Images for the second subagent: uc8-group-badge.png, uc8-panel-open.png, uc8-panel-closed.png"
+  m1_note "A call ran after the panel closed. Label and tooltip read. Images for the second subagent: uc8-group-badge.png, uc8-panel-open.png, uc8-panel-closed.png.$CC1_PANEL"
 }
 
 # UC9: another client sees and closes only its own tabs. A foreign tab and no tab
@@ -948,12 +963,12 @@ cc1_uc9() {
   local close='{"call":"tab_close","args":{"tab_id":%s},"timeout":"30s"}'
   rm -f -- "$go"
   cc1_open
-  cc2_probe uc9-a "$CC1_OPEN,$(cc1_nav "$(cc1_page text.html)"),$CC1_LIST,{\"wait_file\":\"$go\",\"timeout\":\"120s\"},$CC1_LIST" --profile Default --client-name cc1-a9
+  cc2_probe uc9-a "$CC1_OPEN,$(cc1_nav "$(cc1_page text.html)"),$CC1_LIST,{\"wait_file\":\"$go\",\"timeout\":\"120s\"},$CC1_LIST" --profile Default --client-name cc1-uc9-a
   cc2_want_step 3 '[.result.tabs[].tab_id] | length == 1' "tab_list of A"
   a=$(cc1_field uc9-a 1 .tab_id)
   # shellcheck disable=SC2059 # The two formats are constants of this function.
   b="$CC1_OPEN,$CC1_LIST,$(printf "$page" "$a"),$(printf "$close" "$a"),$(printf "$close" 999999),$(printf "$close" '"$tab.tab_id"'),$CC1_LIST"
-  cc1_once uc9-b "$b" --profile Default --client-name cc1-b9
+  cc1_once uc9-b "$b" --profile Default --client-name cc1-uc9-b
   own=$(cc1_field uc9-b 1 .tab_id)
   cc1_want_once uc9-b 2 '[.result.tabs[].tab_id] == [$o]' "tab_list of B" --argjson o "$own"
   for step in 3 4 5; do
@@ -1010,7 +1025,10 @@ cc1_uc19() {
   ga=$(cc1_field uc19-a 5 '.result.group[0].id')
   gb=$(cc1_field uc19-b 5 '.result.group[0].id')
   [ "$ga" != null ] || m1_fail "A: no group in browser_status"
+  [ "$gb" != null ] || m1_fail "B: no group in browser_status"
   [ "$ga" != "$gb" ] || m1_fail "one group $ga for both clients"
+  cc1_want_once uc19-a 5 '[.result.group[].tab_ids[]] == [$t]' "A: group" --argjson t "$a"
+  cc1_want_once uc19-b 5 '[.result.group[].tab_ids[]] == [$t]' "B: group" --argjson t "$b"
   cc1_want_once uc19-a 6 '[.result.tabs[].tab_id] == [$t]' "A: tab_list" --argjson t "$a"
   cc1_want_once uc19-b 6 '[.result.tabs[].tab_id] == [$t]' "B: tab_list" --argjson t "$b"
   cc1_socks > "$after"
@@ -1049,8 +1067,7 @@ cc1_uc21() {
 # run cannot see the inbound side of the daemon.
 cc1_uc22() {
   local host
-  host=$(/bin/hostname)
-  host=${host%.local}
+  host=$(cc1_host)
   cc1_open
   cc1_once uc22 "$CC2_STATUS" --profile Default
   cc1_want_once uc22 1 '.code == null and .browser.name == "Google Chrome" and .browser.host == $H
