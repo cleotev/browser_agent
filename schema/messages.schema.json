@@ -378,18 +378,6 @@
         "protocol_version": { "$ref": "#/$defs/version" },
         "extension_version": { "type": "string" },
         "group": { "$ref": "#/$defs/group" },
-        "permissions": { "const": "none (M1)" }
-      }
-    },
-    "fields_browser_launch": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["paired", "protocol_version", "extension_version", "group", "permissions", "started"],
-      "properties": {
-        "paired": { "type": "boolean" },
-        "protocol_version": { "$ref": "#/$defs/version" },
-        "extension_version": { "type": "string" },
-        "group": { "$ref": "#/$defs/group" },
         "permissions": { "const": "none (M1)" },
         "started": { "type": "boolean" }
       }

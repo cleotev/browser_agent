@@ -58,7 +58,6 @@
         "result": {
           "anyOf": [
             { "$ref": "messages.schema.json#/$defs/fields_browser_status" },
-            { "$ref": "messages.schema.json#/$defs/fields_browser_launch" },
             { "$ref": "messages.schema.json#/$defs/fields_tab_open" },
             { "$ref": "messages.schema.json#/$defs/fields_tab_close" },
             { "$ref": "messages.schema.json#/$defs/fields_tab_list" },

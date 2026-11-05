@@ -1,6 +1,6 @@
 # Schemas and fixtures
 
-This folder holds the M1 wire contract. Go (#2) and TypeScript (#4) test against the same files, so they cannot drift. The source is spec sections 17 and 17.1.
+This folder holds the M1 wire contract. Go (#2) and TypeScript (#4) read these files in place. This schema pair is the only copy, so the two sides cannot drift. The source is spec sections 17 and 17.1.
 
 | File | Content |
 |---|---|
@@ -12,9 +12,9 @@ The `$id` values are identifiers. Nothing fetches them.
 
 `messages.schema.json` has four kinds of `$defs`:
 
-- Leaf defs: `version`, `id`, `client`, `client_name`, `browser_id`, `tab_id`, `tab_ids`, `cdp`, `error_code`, `error_source`, `error_text`, `error`, `detach_reason`, `page`, `page_with_text`, `group_item`, and `group`.
+- Shared defs: the field shapes before the forms.
 - The 17 forms in the root `oneOf`: `request`, `response_*`, `control_*`, and `event_*`.
-- `fields_<tool>`: the content of `result`. The MCP schema uses the same defs.
+- `fields_<tool>`: the content of `result` in the MCP block. Tab tools also use them in `result_<tool>`. `browser_launch` shares `fields_browser_status`, where `started` is optional.
 - `result_<tool>`: the inner result of one tool.
 
 ## The `client` field
@@ -24,8 +24,6 @@ The `$id` values are identifiers. Nothing fetches them.
 The audit log key `client` (spec 17.1, Audit) holds the `client_name`. That log key is not a wire field.
 
 `client` is optional on most forms, because the host sets it on messages from a daemon. It is required on `event_client_gone`, `event_debugger_detached`, `event_download_pending`, and `event_download_done`. An event with no `client` goes to every daemon, and these events belong to one client.
-
-`tab_id` and a group `id` have `minimum: 0`, so the Chrome values `TAB_ID_NONE` and `TAB_GROUP_ID_NONE` (-1) fail.
 
 ## Fixture routing
 
@@ -40,8 +38,6 @@ The path of a fixture selects its schema. Paths are relative to `fixtures/`.
 | `valid/results/<tool>.json` | `messages.schema.json#/$defs/result_<tool>` | Pass |
 
 `results/` exists only under `valid/`. A walker recurses, skips names that start with `.` (for example `.DS_Store`), and fails on any other file with no rule.
-
-This schema pair is the only copy. #2 and #4 read these files in place.
 
 ## Validator recipes
 
@@ -96,30 +92,29 @@ Traps:
 
 A consumer may replace the placeholders. `test/fakeext` must send the same `browser_id` in its `hello` and in `results/browser_status.json`.
 
+`tab_id` and a group `id` have `minimum: 0`, so the Chrome values `TAB_ID_NONE` and `TAB_GROUP_ID_NONE` (-1) fail.
+
 ## Round-trip traps for #2
 
 - Compare by decoding both sides to `any`, not by bytes. Go's `json.Marshal` escapes `<` as `\u003c`, and sample spacing differs.
 - A Go `omitempty` loses `ok: false`, `paired: false`, `args: {}`, `result: {}`, `lists: {}`, `events: []`, and `label: null`. Use `json.RawMessage` or pointers.
 - A pointer cannot hold all three states of a key that can be absent, `null`, or a string. `valid/event_hello_daemon.json` has no `label`, and `valid/event_hello_daemon_unpaired.json` has `label: null`. Use `json.RawMessage` with `omitempty` for `label` and `profile_directory` in the daemon `hello`.
 - `control_ping` has no `args`, and `request` has `args: {}`. Absent and empty must stay distinct.
-- In the daemon `hello`, `label`, `profile_directory`, and `paired` come as a set. The first `hello` has none of them, and a later `hello` has all three.
 
 The "no lost field" check is meaningful for `valid/*.json`. The files in `valid/mcp/` and `valid/results/` are not envelopes. #2 can hold them as raw values until #11 and #16 add types.
 
-## Rules the schema cannot enforce
+## Rules the schemas do not enforce
 
 1. `events` is the first key of an MCP result.
 2. In a `hello`, `v` equals `protocol_version`.
 3. `browser.profile` and `browser.label` are `null` if and only if the browser is unpaired. `result.paired` is `false` for that browser. Only `browser_status` and `browser_launch` show `paired`, so #16 checks this rule.
 4. Page-controlled strings appear only in a `page` object.
 
-For rule 1, check the raw bytes against the regex `^\s*\{\s*"events"\s*:`. This check applies to `valid/mcp/*.json`. `invalid/mcp/no_events.json` has no `events` key, because that is its defect. #11 should apply the same check to probe output.
+For rule 1, check the raw bytes against the regex `^\s*\{\s*"events"\s*:`. This check applies to `valid/mcp/*.json`. #11 should apply the same check to probe output.
 
 ## Composition of an MCP result
 
-An inner result for a tab tool uses the keys `tab_id`, `page`, and `result`, as the MCP block does. Each key is present only if the tool has it: `tab_close` has no `page`, and `tab_list` has only `result`.
-
-The `browser_status` inner result is flat. The daemon table of spec 17.1 uses four of its keys (`browser_id`, `name`, `os`, `chrome_version`), but `result_browser_status` requires all six, so #10 sends `extension_version` and `group` too. Until #16 fills `group`, `group: []` passes.
+Spec 17.1 (Result composition) states the inner keys. The daemon table of spec 17.1 uses four keys of the `browser_status` inner result (`browser_id`, `name`, `os`, `chrome_version`), but `result_browser_status` requires all six, so #10 sends `extension_version` and `group` too. Until #16 fills `group`, `group: []` passes.
 
 | MCP key | Source |
 |---|---|
@@ -133,7 +128,7 @@ The `browser_status` inner result is flat. The daemon table of spec 17.1 uses fo
 
 The daemon drops `browser_id` and `cdp`.
 
-The MCP block has no tool name, so `result` is an `anyOf` of the seven `fields_*` defs. The schema does not tie `result` to a tool.
+The MCP block has no tool name, so `result` is an `anyOf` of the six `fields_*` defs. The schema does not tie `result` to a tool.
 
 ## `browser_launch`
 
