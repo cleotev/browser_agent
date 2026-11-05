@@ -656,6 +656,8 @@ Not tested: the side panel and the toolbar button through `uidrive`. `Extensions
 
 Encode with `SetEscapeHTML(false)`, or the client gets `&amp;` escapes as literal text. Absent, empty, and `null` arguments all mean `{}`. `events` always comes first, and it holds only events for the model: `debugger_detached` and `group_lost`. Page-controlled strings go only in `page`, and the extension sets `untrusted`. A tool with no tab omits `tab_id` and `page`. `profile` is `null` for an unpaired browser, and `paired` is then `false`. `group` in `browser_status` is a list, one item for each window. `browser_status` with no browser returns `no_browser`. The word in T3 and T9 ("no browser connected", "stop: repeated failure") is the `message`.
 
+**Result composition (decision of 2026-11-04).** An inner result for a tab tool uses the keys `tab_id`, `page`, and `result` where they apply, and the daemon adds `events` and `browser`. The `browser_status` inner result is flat: `browser_id`, `name`, `os`, `chrome_version`, `extension_version`, and `group`. In the MCP result, `paired`, `protocol_version`, `extension_version`, `group`, and `permissions` go in `result`. `label` is `null` for an unpaired browser, as `profile` is. `download_done` has `answer`, `allowed` or `declined`. `schema/README.md` has the full table, and `schema/fixtures/` holds the samples.
+
 **Tool details.**
 1. `navigate` and `tab_open` check the URL scheme first, in one function. `data:` returns `bad_args`. `chrome:`, `chrome-extension:`, `devtools:`, `view-source:`, and `file:` return `not_attachable`. Only `http`, `https`, and `about:blank` pass.
 2. `tab_open` with no `url` opens `about:blank`, because the New Tab page cannot take the debugger. With no open window, it uses `chrome.windows.create`. `tab_open` with a `url` waits by the same function as `navigate`, because `chrome.tabs.create` returns while the page loads.
@@ -774,7 +776,10 @@ browser_agent/
   internal/proto/            envelope, error codes
   internal/perm/             site permissions, block lists
   internal/audit/            audit log
-  schema/messages.schema.json   one schema for Go and TypeScript
+  schema/messages.schema.json   inner messages, shared by Go and TypeScript
+  schema/mcp_result.schema.json the JSON text block of an MCP result
+  schema/fixtures/           valid and invalid samples
+  schema/README.md           fixture rules and validator recipes
   extension/                 TypeScript, Manifest V3
     manifest.json
     src/worker.ts  native.ts  cdp.ts  refs.ts  perm.ts  group.ts
