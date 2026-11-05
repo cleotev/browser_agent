@@ -1253,6 +1253,35 @@ func TestBindLateConfirmKeepsNewerChoice(t *testing.T) {
 	h.wantChoice(t, "Default")
 }
 
+// TestBindSecondConfirmKeepsFirstChoice: two runs for two directories are open, and
+// both calls ask for their directory. The first confirm sets the choice, so the
+// second writes its record and leaves the calls on that choice (Bind item 1).
+func TestBindSecondConfirmKeepsFirstChoice(t *testing.T) {
+	opts := launchOpts(t, fakechrome.Exit(0), twoProfiles)
+	opts.tune = wideWindow
+	h, cs := startMCPDaemon(t, opts)
+	f1 := h.connect(t, "b1")
+	first := mcpSend(t.Context(), cs, "browser_launch", workArgs)
+	f1.showPrompt(t)
+	second := mcpSend(t.Context(), cs, "browser_launch", `{"profile":"Default"}`)
+	h.waitRuns(t, 2)
+	f2 := h.connect(t, "b2") // New in the window, so the call offers only this one.
+	f2.showPrompt(t)
+
+	f1.bindResult(t, "b1", proto.AnswerConfirmed)
+	f1.finishStatus(t, "b1")
+	wantSuccess(t, mcpBlock(t, first))
+	h.wantChoice(t, "Profile 1")
+
+	f2.bindResult(t, "b2", proto.AnswerConfirmed)
+	f2.finishStatus(t, "b2")
+	wantSuccess(t, mcpBlock(t, second))
+	h.wantRecords(t,
+		pairing.Record{BrowserID: "b1", Label: "Work", ProfileDirectory: "Profile 1"},
+		pairing.Record{BrowserID: "b2", Label: "Home", ProfileDirectory: "Default"})
+	h.wantChoice(t, "Profile 1")
+}
+
 // TestBindAsleepNotOffered: a prompt on an asleep link would wait out the request
 // limit, so the call refuses at the end of the window and leaves no run.
 func TestBindAsleepNotOffered(t *testing.T) {

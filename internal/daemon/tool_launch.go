@@ -29,7 +29,7 @@ type launchTarget struct{ dir, label, want string }
 // bindRun is one open bind. A goroutine of the daemon owns it, and each call only
 // watches it, so a cancelled call keeps the prompt, the record, and the choice. A
 // run stays in Daemon.runs until its work is done, so a repeat call joins it and
-// sees no gap. SetChoice clears want, so a late confirm cannot undo a newer choice.
+// sees no gap. A new choice clears want, so a late confirm cannot undo it.
 type bindRun struct {
 	id, dir, label string
 	want           string // Guarded by Daemon.mu.
@@ -400,8 +400,7 @@ func (d *Daemon) runBind(run *bindRun) {
 		d.declined[run.id] = run.dir
 	}
 	if confirmed && run.err == nil && run.want != "" {
-		d.choice = run.dir
-		d.broadcastLocked()
+		d.setChoiceLocked(run.dir)
 	}
 	d.mu.Unlock()
 	close(run.done)
