@@ -998,7 +998,7 @@ Record: `ax-editable` | 17.1 detail 7 | ce_plain_role=<r>; ce_plain_editable=<ye
 
 While `chrome.tabs.move` sends a tab to another window, and again during `chrome.tabGroups.move`, a loop of `chrome.tabs.get` keeps the lowest `windowId` and `groupId`. `tabs.move` takes the tab out of its group, so `read_min_groupid` can be -1 from that move alone. `group_min_groupid` covers only the group move.
 
-Limit: this is an API move, not a real drag. `uidrive` has no drag verb at this base, so no drag runs here, and G3 `PULLED-TAB` owns it through `minus1_adopt=`. The row says so in `drag`, and it stays `verified` for the API part.
+Limit: this is an API move, not a real drag. A drag needs a flagless Chrome and `uidrive drag`, so no drag runs here, and G3 `PULLED-TAB` owns it through `minus1_adopt=`. The row says so in `drag`, and it stays `verified` for the API part.
 
 Record: `tab-read-drag` | 17.1 Tabs and groups 3 | read_min_windowid=<n>; read_min_groupid=<n>; group_min_groupid=<n>; moves=tabs.move,group.move; drag=G3 PULLED-TAB minus1_adopt
 
