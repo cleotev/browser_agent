@@ -42,7 +42,7 @@ func loadProfiles(path string) (Profiles, error) {
 		return Profiles{}, fmt.Errorf("%w: %v", ErrLocalState, err)
 	}
 	var state struct {
-		Profile *struct {
+		Profile struct {
 			InfoCache map[string]struct {
 				Name string `json:"name"`
 			} `json:"info_cache"`
@@ -51,9 +51,6 @@ func loadProfiles(path string) (Profiles, error) {
 	}
 	if err := json.Unmarshal(data, &state); err != nil {
 		return Profiles{}, fmt.Errorf("%w: %q: %v", ErrLocalState, path, err)
-	}
-	if state.Profile == nil {
-		return Profiles{}, fmt.Errorf("%w: %q: no profile key", ErrLocalState, path)
 	}
 	if len(state.Profile.InfoCache) == 0 {
 		return Profiles{}, fmt.Errorf("%w: %q: no profile in info_cache", ErrLocalState, path)
@@ -100,10 +97,8 @@ func (p Profiles) LastUsed() (string, bool) {
 	if _, ok := p.names[p.lastUsed]; ok {
 		return p.lastUsed, true
 	}
-	if len(p.names) == 1 {
-		for dir := range p.names {
-			return dir, true
-		}
+	if dirs := p.Directories(); len(dirs) == 1 {
+		return dirs[0], true
 	}
 	return "", false
 }

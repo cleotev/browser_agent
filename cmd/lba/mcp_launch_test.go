@@ -50,9 +50,7 @@ func launchList(file string) string {
 // waitChrome returns the one run of the fake under root.
 func waitChrome(t *testing.T, root string) fakechrome.Run {
 	t.Helper()
-	dir := filepath.Dir(chromePath(root))
-	waitFor(t, probeWait, "a run of the fake", func() bool { return len(fakechrome.Runs(t, dir)) > 0 })
-	runs := fakechrome.Runs(t, dir)
+	runs := fakechrome.WaitRuns(t, filepath.Dir(chromePath(root)), 1, probeWait)
 	if len(runs) != 1 {
 		t.Fatalf("%d runs, want 1: %+v", len(runs), runs)
 	}

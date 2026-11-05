@@ -35,6 +35,9 @@ const (
 	untilStop = `while [ ! -e "$dir/stop" ]; do sleep 0.01; done; exit 21`
 )
 
+// workRecord is the record that a confirm of browser b1 for workArgs writes.
+var workRecord = pairing.Record{BrowserID: "b1", Label: "Work", ProfileDirectory: "Profile 1"}
+
 // chromeFolder returns the folder of the fake under root.
 func chromeFolder(root string) string { return filepath.Join(root, "bin") }
 
@@ -75,17 +78,10 @@ func wideWindow(tm *timings) { tm.launchWait = time.Second }
 // noEndWindow proves an early return: the window itself never ends.
 func noEndWindow(tm *timings) { tm.launchWait = time.Hour }
 
-// chromeRuns returns the logged runs of the fake.
-func (h *testDaemon) chromeRuns(t *testing.T) []fakechrome.Run {
-	t.Helper()
-	return fakechrome.Runs(t, chromeFolder(h.root))
-}
-
 // waitRuns waits until the fake has logged n runs.
 func (h *testDaemon) waitRuns(t *testing.T, n int) []fakechrome.Run {
 	t.Helper()
-	waitUntil(t, fmt.Sprintf("%d runs", n), func() bool { return len(h.chromeRuns(t)) >= n })
-	return h.chromeRuns(t)
+	return fakechrome.WaitRuns(t, chromeFolder(h.root), n, deadline)
 }
 
 // wantRuns fails unless this daemon started exactly n processes, and returns their
@@ -141,6 +137,17 @@ func (h *testDaemon) waitExit(t *testing.T, i int) {
 	case <-time.After(deadline):
 		t.Fatalf("process %d did not exit within %v", i, deadline)
 	}
+}
+
+// stopFake ends an untilStop fake after the window has seen a hello, and waits for
+// the exit.
+func (h *testDaemon) stopFake(t *testing.T) {
+	t.Helper()
+	time.Sleep(50 * time.Millisecond) // The window wakes on its own goroutine.
+	if err := os.WriteFile(filepath.Join(chromeFolder(h.root), "stop"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.waitExit(t, 0)
 }
 
 // waitChoice waits for the choice of the daemon.
@@ -275,14 +282,9 @@ func wantNoPrompt(t *testing.T, lines []proto.Envelope) {
 
 // mcpSendToken is mcpSend with a progress token.
 func mcpSendToken(ctx context.Context, cs *mcp.ClientSession, name, args, token string) <-chan mcpReply {
-	ch := make(chan mcpReply, 1)
-	go func() {
-		params := &mcp.CallToolParams{Name: name, Arguments: json.RawMessage(args)}
-		params.SetProgressToken(token)
-		res, err := cs.CallTool(ctx, params)
-		ch <- mcpReply{res, err}
-	}()
-	return ch
+	params := &mcp.CallToolParams{Name: name, Arguments: json.RawMessage(args)}
+	params.SetProgressToken(token)
+	return mcpSendParams(ctx, cs, params)
 }
 
 // progressLog holds the progress notes that a client got, by token.
@@ -333,30 +335,13 @@ func startProgressDaemon(t *testing.T, opts daemonOpts) (*testDaemon, *mcp.Clien
 	return h, cs, notes
 }
 
-// launchRequest returns a request for a test that calls a handler directly.
-func launchRequest() *mcp.CallToolRequest {
-	return &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{Name: "browser_launch"}}
-}
-
 // callLaunch runs the handler on a goroutine.
-func (h *testDaemon) callLaunch(ctx context.Context, args string) <-chan toolOutcome {
-	ch := make(chan toolOutcome, 1)
+func (h *testDaemon) callLaunch(ctx context.Context, args string) <-chan Reply {
+	ch := make(chan Reply, 1)
 	go func() {
-		ch <- h.browserLaunch(ctx, checkedArgs{Raw: json.RawMessage(args)}, launchRequest())
+		ch <- h.browserLaunch(ctx, checkedArgs{Raw: json.RawMessage(args)}, toolCall("browser_launch", "")).Reply
 	}()
 	return ch
-}
-
-// outcomeOf returns the end of a handler, or fails at the deadline.
-func outcomeOf(t *testing.T, ch <-chan toolOutcome) toolOutcome {
-	t.Helper()
-	select {
-	case o := <-ch:
-		return o
-	case <-time.After(deadline):
-		t.Fatalf("the handler did not return within %v", deadline)
-		return toolOutcome{}
-	}
 }
 
 // TestChainProfileReachesChildPromptRecordStarted is the hop test: one argument
@@ -423,7 +408,7 @@ func TestChainProfileReachesChildPromptRecordStarted(t *testing.T) {
 			if browser["label"] != "Work" || browser["profile"] != "Profile 1" {
 				t.Errorf("browser = %v", browser)
 			}
-			h.wantRecords(t, pairing.Record{BrowserID: "b1", Label: "Work", ProfileDirectory: "Profile 1"})
+			h.wantRecords(t, workRecord)
 			path, err := paths.PairingPath()
 			if err != nil {
 				t.Fatal(err)
@@ -467,7 +452,7 @@ func TestBindConfirmWritesOneRecord(t *testing.T) {
 	ch := mcpSend(t.Context(), cs, "browser_launch", workArgs)
 	f.confirmBind(t, "b1")
 	wantSuccess(t, mcpBlock(t, ch))
-	h.wantRecords(t, pairing.Record{BrowserID: "b1", Label: "Work", ProfileDirectory: "Profile 1"})
+	h.wantRecords(t, workRecord)
 	path, err := paths.PairingPath()
 	if err != nil {
 		t.Fatal(err)
@@ -490,7 +475,8 @@ func TestBindDeclineWritesNone(t *testing.T) {
 	h.wantChoice(t, "")
 }
 
-// TestBindCancelledCallLateConfirm is AC 4.
+// TestBindCancelledCallLateConfirm is AC 4. The late confirm also sets the choice,
+// because the record exists only then (Bind item 1).
 func TestBindCancelledCallLateConfirm(t *testing.T) {
 	h, cs := startMCPDaemon(t, launchOpts(t, fakechrome.Exit(0), twoProfiles))
 	f := h.connect(t, "b1")
@@ -501,8 +487,10 @@ func TestBindCancelledCallLateConfirm(t *testing.T) {
 	cancel()
 	mcpWait(t, ch)
 	h.wantNoLines(t, f)
+	h.wantChoice(t, "")
 	f.bindResult(t, "b1", proto.AnswerConfirmed)
-	h.waitRecord(t, pairing.Record{BrowserID: "b1", Label: "Work", ProfileDirectory: "Profile 1"})
+	h.waitRecord(t, workRecord)
+	h.waitChoice(t, "Profile 1")
 }
 
 // TestBindRepeatJoinsNoCount is AC 5. The joins end in a failure, because a success
@@ -645,11 +633,7 @@ func TestStartedReadAtHello(t *testing.T) {
 	ch := mcpSend(t.Context(), cs, "browser_launch", workArgs)
 	h.waitRuns(t, 1)
 	f := h.connect(t, "b1")
-	time.Sleep(50 * time.Millisecond) // The window wakes on its own goroutine.
-	if err := os.WriteFile(filepath.Join(chromeFolder(h.root), "stop"), nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	h.waitExit(t, 0)
+	h.stopFake(t)
 	f.confirmBind(t, "b1")
 	wantStarted(t, mcpBlock(t, ch), true)
 }
@@ -663,11 +647,7 @@ func TestStartedKeptAtLateRecord(t *testing.T) {
 	ch := mcpSend(t.Context(), cs, "browser_launch", workArgs)
 	h.waitRuns(t, 1)
 	f := h.connect(t, "b1")
-	time.Sleep(50 * time.Millisecond) // The window wakes on its own goroutine.
-	if err := os.WriteFile(filepath.Join(chromeFolder(h.root), "stop"), nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	h.waitExit(t, 0)
+	h.stopFake(t)
 	h.pair(t, "b1", "Work", "Profile 1")
 	h.SetChoice("") // A table change wakes the window.
 	f.finishStatus(t, "b1")
@@ -764,7 +744,7 @@ func TestBindTwoDaemonsOneRecord(t *testing.T) {
 	f2.finishStatus(t, "b1")
 	wantSuccess(t, mcpBlock(t, ch1))
 	wantSuccess(t, mcpBlock(t, ch2))
-	first.wantRecords(t, pairing.Record{BrowserID: "b1", Label: "Work", ProfileDirectory: "Profile 1"})
+	first.wantRecords(t, workRecord)
 }
 
 // TestBindReinstallReplacesRecord is AC 16: a reinstall makes a new browser_id. The
@@ -1074,9 +1054,7 @@ func TestLaunchAsleepChosen(t *testing.T) {
 			h, cs := startMCPDaemon(t, opts)
 			h.pair(t, "b1", "Work", "Profile 1")
 			f := h.connect(t, "b1")
-			h.mu.Lock()
-			f.l.unanswered = missedPings + 1
-			h.mu.Unlock()
+			h.sleep(t, f)
 			wantRefusal(t, mcpCall(t, cs, "browser_launch", args), proto.CodeExtensionAsleep, proto.SourceBuiltin)
 			h.wantNoLines(t, f)
 			h.wantRuns(t, 0)
@@ -1161,7 +1139,7 @@ func TestLaunchGateHonoursCancel(t *testing.T) {
 		ch := h.callLaunch(ctx, workArgs)
 		time.Sleep(wait) // Let the call reach the gate. A late cancel still ends it.
 		cancel()
-		wantCode(t, outcomeOf(t, ch).Reply, proto.CodeTimeout)
+		wantCode(t, reply(t, ch), proto.CodeTimeout)
 		h.wantRuns(t, 0)
 	})
 
@@ -1172,7 +1150,7 @@ func TestLaunchGateHonoursCancel(t *testing.T) {
 		ch := h.callLaunch(context.Background(), workArgs)
 		time.Sleep(wait)
 		h.stop()
-		wantCode(t, outcomeOf(t, ch).Reply, proto.CodeTimeout)
+		wantCode(t, reply(t, ch), proto.CodeTimeout)
 		h.wantRuns(t, 0)
 	})
 }
@@ -1187,20 +1165,6 @@ func TestBindDeclineStopsNoTools(t *testing.T) {
 	nav := mcpSend(t.Context(), cs, "navigate", goodNavigate)
 	f.answer(t, "navigate")
 	wantSuccess(t, mcpBlock(t, nav))
-}
-
-func TestBindConfirmSetsChoiceLate(t *testing.T) {
-	h, cs := startMCPDaemon(t, launchOpts(t, fakechrome.Exit(0), twoProfiles))
-	f := h.connect(t, "b1")
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	ch := mcpSend(ctx, cs, "browser_launch", workArgs)
-	f.showPrompt(t)
-	cancel()
-	mcpWait(t, ch)
-	h.wantChoice(t, "")
-	f.bindResult(t, "b1", proto.AnswerConfirmed)
-	h.waitChoice(t, "Profile 1")
 }
 
 func TestBindFailedWriteLaunchFailed(t *testing.T) {
@@ -1249,7 +1213,7 @@ func TestBindLateConfirmKeepsNewerChoice(t *testing.T) {
 		defer h.mu.Unlock()
 		return len(h.runs) == 0
 	})
-	h.wantRecords(t, home, pairing.Record{BrowserID: "b1", Label: "Work", ProfileDirectory: "Profile 1"})
+	h.wantRecords(t, home, workRecord)
 	h.wantChoice(t, "Default")
 }
 
@@ -1276,9 +1240,7 @@ func TestBindSecondConfirmKeepsFirstChoice(t *testing.T) {
 	f2.bindResult(t, "b2", proto.AnswerConfirmed)
 	f2.finishStatus(t, "b2")
 	wantSuccess(t, mcpBlock(t, second))
-	h.wantRecords(t,
-		pairing.Record{BrowserID: "b1", Label: "Work", ProfileDirectory: "Profile 1"},
-		pairing.Record{BrowserID: "b2", Label: "Home", ProfileDirectory: "Default"})
+	h.wantRecords(t, workRecord, pairing.Record{BrowserID: "b2", Label: "Home", ProfileDirectory: "Default"})
 	h.wantChoice(t, "Profile 1")
 }
 
@@ -1289,9 +1251,7 @@ func TestBindAsleepNotOffered(t *testing.T) {
 	opts.tune = func(tm *timings) { tm.request = time.Hour }
 	h, cs := startMCPDaemon(t, opts)
 	f := h.connect(t, "b1")
-	h.mu.Lock()
-	f.l.unanswered = missedPings + 1
-	h.mu.Unlock()
+	h.sleep(t, f)
 	wantRefusal(t, mcpCall(t, cs, "browser_launch", workArgs), proto.CodeExtensionAsleep, proto.SourceBuiltin)
 	h.wantNoLines(t, f)
 	h.wantRuns(t, 1)
@@ -1348,8 +1308,8 @@ func TestBindProgressOnlyWithToken(t *testing.T) {
 	})
 }
 
-// TestBindJoinSetsChoice: a run with no want takes the want of a join for the same
-// directory, because that record will exist.
+// TestBindJoinSetsChoice: a run that sets no choice takes setChoice from a join for
+// the same directory, because that record will exist.
 func TestBindJoinSetsChoice(t *testing.T) {
 	h, cs, notes := startProgressDaemon(t, launchOpts(t, fakechrome.Exit(0), twoProfiles))
 	f := h.connect(t, "b1")
@@ -1382,7 +1342,7 @@ func TestBindOfferedDeclinedOtherDir(t *testing.T) {
 }
 
 // TestBindJoinOtherDirOfferedID: a call for another directory joins the open run of
-// the offered browser. No record comes for its directory, so its want does not apply.
+// the offered browser. No record comes for its directory, so it sets no choice.
 func TestBindJoinOtherDirOfferedID(t *testing.T) {
 	h, cs, notes := startProgressDaemon(t, launchOpts(t, fakechrome.Exit(0), twoProfiles))
 	f := h.connect(t, "b1")
@@ -1466,10 +1426,10 @@ func TestBindRunStaysThroughWrite(t *testing.T) {
 func TestBindRunEndsOnExit(t *testing.T) {
 	h := startDaemon(t, launchOpts(t, fakechrome.Exit(0), twoProfiles))
 	f := h.connect(t, "b1")
-	ch := h.callLaunch(context.Background(), `{"profile":"Work"}`)
+	ch := h.callLaunch(context.Background(), workArgs)
 	f.showPrompt(t)
 	h.stop()
-	if outcomeOf(t, ch).Reply.Envelope.Error == nil {
+	if reply(t, ch).Envelope.Error == nil {
 		t.Error("the call has no error")
 	}
 	if text := h.stderr.String(); strings.Contains(text, "still running") {
@@ -1486,7 +1446,7 @@ func TestBindNoSpawnDuringExit(t *testing.T) {
 	if end.run == nil {
 		t.Fatalf("end = %+v, want a run", end)
 	}
-	ch := make(chan toolOutcome, 1)
-	go func() { ch <- h.waitRun(context.Background(), end, launchRequest()) }()
-	wantCode(t, outcomeOf(t, ch).Reply, proto.CodeTimeout)
+	ch := make(chan Reply, 1)
+	go func() { ch <- h.waitRun(context.Background(), end, toolCall("browser_launch", "")).Reply }()
+	wantCode(t, reply(t, ch), proto.CodeTimeout)
 }

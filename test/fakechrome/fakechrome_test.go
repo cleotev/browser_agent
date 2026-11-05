@@ -32,16 +32,7 @@ func run(t *testing.T, path string, args ...string) error {
 // waitRun waits for one logged run.
 func waitRun(t *testing.T, dir string) Run {
 	t.Helper()
-	deadline := time.Now().Add(waitLimit)
-	for {
-		if runs := Runs(t, dir); len(runs) > 0 {
-			return runs[0]
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("no run logged in %s", dir)
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+	return WaitRuns(t, dir, 1, waitLimit)[0]
 }
 
 // waitExit fails the test unless done closes in time.

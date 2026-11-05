@@ -176,29 +176,34 @@ func (s *Store) lock(ctx context.Context) (func(), error) {
 	if err != nil {
 		return nil, fmt.Errorf("pairing: open lock %q: %w", s.lockPath, err)
 	}
+	if err := flockWait(ctx, int(f.Fd())); err != nil {
+		f.Close()
+		return nil, fmt.Errorf("pairing: lock %q: %w", s.lockPath, err)
+	}
+	return func() { f.Close() }, nil
+}
+
+// flockWait polls for flock on fd. It returns the error of ctx, ErrLockBusy after
+// lockLimit, or an error of flock that a new try cannot fix.
+func flockWait(ctx context.Context, fd int) error {
 	limit := time.NewTimer(lockLimit)
 	defer limit.Stop()
-wait:
 	for {
-		err = unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB)
+		err := unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB)
 		if err == nil {
-			return func() { f.Close() }, nil
+			return nil
 		}
 		if err != unix.EWOULDBLOCK && err != unix.EINTR {
-			break
+			return err
 		}
 		select {
 		case <-ctx.Done():
-			err = ctx.Err()
-			break wait
+			return ctx.Err()
 		case <-limit.C:
-			err = ErrLockBusy
-			break wait
+			return ErrLockBusy
 		case <-time.After(lockPoll):
 		}
 	}
-	f.Close()
-	return nil, fmt.Errorf("pairing: lock %q: %w", s.lockPath, err)
 }
 
 // write replaces the pairing file with list. The caller holds the lock. Any

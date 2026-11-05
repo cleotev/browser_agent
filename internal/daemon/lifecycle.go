@@ -43,7 +43,8 @@ type timings struct {
 	progressEvery time.Duration // The gap between progress notes on an open prompt.
 }
 
-// defaultTimings returns the values of spec 17.1.
+// defaultTimings returns the timings of a normal run. Spec 17.1 sets all of them but
+// serveWait and progressEvery, which are choices of this code.
 func defaultTimings() timings {
 	return timings{
 		startWait:   2 * time.Second,

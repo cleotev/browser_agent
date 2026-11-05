@@ -274,13 +274,13 @@ func (d *Daemon) SetChoice(dir string) {
 }
 
 // setChoiceLocked is the one writer of the choice. An open run for another directory
-// loses its want, so its late confirm cannot move the calls off this newer choice
-// (rule R1).
+// loses its setChoice, so its late confirm cannot move the calls off this newer
+// choice (rule R1).
 func (d *Daemon) setChoiceLocked(dir string) {
 	d.choice = dir
 	for _, run := range d.runs {
 		if run.dir != dir {
-			run.want = ""
+			run.setChoice = false
 		}
 	}
 	d.broadcastLocked()

@@ -19,6 +19,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 )
 
 // The log of a run is a list of fields, each ended by a NUL, so that any value
@@ -28,6 +29,8 @@ const (
 	logSuffix = ".log"
 	logFields = 6 // The fields before the arguments.
 )
+
+const pollGap = 5 * time.Millisecond // Between two reads of WaitRuns.
 
 // script is the source of the fake. The verbs are the quoted log folder and the
 // tail.
@@ -93,6 +96,23 @@ func Runs(t testing.TB, dir string) []Run {
 		t.Fatalf("fakechrome: %v", err)
 	}
 	return runs
+}
+
+// WaitRuns polls until dir holds at least n finished logs, and returns them. It
+// fails the test at limit. The script writes the log, so it can come after the exec.
+func WaitRuns(t testing.TB, dir string, n int, limit time.Duration) []Run {
+	t.Helper()
+	end := time.Now().Add(limit)
+	for {
+		runs := Runs(t, dir)
+		if len(runs) >= n {
+			return runs
+		}
+		if time.Now().After(end) {
+			t.Fatalf("fakechrome: %d runs logged in %s within %v, want %d", len(runs), dir, limit, n)
+		}
+		time.Sleep(pollGap)
+	}
 }
 
 // readRuns is Runs with an error. A missing folder has no runs.

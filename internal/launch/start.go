@@ -37,7 +37,7 @@ func Command(binary, dir string) (*exec.Cmd, error) {
 }
 
 // Start starts Command. An error means the process did not start. An exit of any
-// kind is data, read through ExitErr.
+// kind is no error, so a caller only watches Running or Done.
 func Start(binary, dir string) (*Process, error) {
 	cmd, err := Command(binary, dir)
 	if err != nil {
@@ -66,6 +66,3 @@ func (p *Process) Running() bool {
 
 // Done returns a channel that closes when the process exits.
 func (p *Process) Done() <-chan struct{} { return p.done }
-
-// ExitErr returns the error of Wait. It is valid after Done closes.
-func (p *Process) ExitErr() error { return p.err }

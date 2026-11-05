@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -21,18 +22,21 @@ var startChrome = launch.Start // replaced in tests
 
 func init() { toolOverrides["browser_launch"] = (*Daemon).browserLaunch }
 
-// launchTarget is the profile that one call starts. want is the argument or the
-// choice, and "" means the call found the directory by itself. Only a want sets the
-// choice of the daemon.
-type launchTarget struct{ dir, label, want string }
+// launchTarget is the profile that one call starts. setChoice is true if the
+// directory comes from the argument or the choice, and false if the call found it by
+// itself. Only a true value sets the choice of the daemon.
+type launchTarget struct {
+	dir, label string
+	setChoice  bool
+}
 
 // bindRun is one open bind. A goroutine of the daemon owns it, and each call only
 // watches it, so a cancelled call keeps the prompt, the record, and the choice. A
 // run stays in Daemon.runs until its work is done, so a repeat call joins it and
-// sees no gap. A new choice clears want, so a late confirm cannot undo it.
+// sees no gap. A new choice clears setChoice, so a late confirm cannot undo it.
 type bindRun struct {
 	id, dir, label string
-	want           string // Guarded by Daemon.mu.
+	setChoice      bool // Guarded by Daemon.mu.
 	done           chan struct{}
 	err            *proto.Error // Set before done closes. nil means confirmed.
 }
@@ -69,22 +73,22 @@ func (d *Daemon) browserLaunch(ctx context.Context, args checkedArgs, req *mcp.C
 // the start, and it finds the browser or the run of the first. A call with a
 // mismatch refuses before the gate. The second settle gives a fresh table.
 func (d *Daemon) prepareLaunch(ctx context.Context, want string) launchEnd {
-	if _, refusal := d.settled(ctx); refusal != nil {
+	if _, refusal := d.settle(ctx); refusal != nil {
 		return ended(failed(*refusal))
 	}
 	if refusal := d.takeGate(ctx); refusal != nil {
 		return ended(failed(*refusal))
 	}
 	defer func() { <-d.launchGate }()
-	v, refusal := d.settled(ctx)
+	v, refusal := d.settle(ctx)
 	if refusal != nil {
 		return ended(failed(*refusal))
 	}
 
 	want = cmp.Or(want, v.choice)
 	if want == "" {
-		if run := d.joinOnly(ctx); run != nil {
-			return launchEnd{run: run}
+		if run := d.joinOnly(); run != nil {
+			return joined(ctx, run)
 		}
 	}
 	target, outcome := d.chooseTarget(ctx, v, want)
@@ -94,8 +98,8 @@ func (d *Daemon) prepareLaunch(ctx context.Context, want string) launchEnd {
 	if outcome := d.chosenEnd(ctx, v, target, false); outcome != nil {
 		return ended(*outcome)
 	}
-	if run := d.joinDir(ctx, target); run != nil {
-		return launchEnd{run: run}
+	if run := d.joinDir(target); run != nil {
+		return joined(ctx, run)
 	}
 	if d.declinedFor(v, target.dir) {
 		return ended(failed(bindDeclined()))
@@ -111,15 +115,6 @@ func (d *Daemon) prepareLaunch(ctx context.Context, want string) launchEnd {
 		return ended(failed(startFailed()))
 	}
 	return d.launchWindow(ctx, target, known, proc)
-}
-
-// settled returns the table after settle. A mismatch on any link is the refusal.
-func (d *Daemon) settled(ctx context.Context) (view, *proto.Error) {
-	v, refusal := d.settle(ctx)
-	if refusal == nil {
-		refusal = v.mismatch
-	}
-	return v, refusal
 }
 
 // takeGate waits for the launch gate. Only the end of the wait can refuse.
@@ -138,7 +133,7 @@ func (d *Daemon) takeGate(ctx context.Context) *proto.Error {
 // the count of connected browsers, the pairing records, then last_used.
 func (d *Daemon) chooseTarget(ctx context.Context, v view, want string) (launchTarget, *toolOutcome) {
 	if want != "" {
-		return d.wantedTarget(want)
+		return wantedTarget(want)
 	}
 	if len(v.connected) >= 2 {
 		_, refusal := decide(v, d.byDirectory, d.byBrowserID, d.refusals())
@@ -146,8 +141,8 @@ func (d *Daemon) chooseTarget(ctx context.Context, v view, want string) (launchT
 	}
 	if len(v.connected) == 1 {
 		if _, ok := d.byBrowserID(v.connected[0].id); ok {
-			if _, refusal := decide(v, d.byDirectory, d.byBrowserID, d.refusals()); refusal != nil {
-				return launchTarget{}, new(failed(*refusal))
+			if v.connected[0].asleep {
+				return launchTarget{}, new(failed(asleep()))
 			}
 			return launchTarget{}, new(d.statusOf(ctx, v.connected[0].id, false))
 		}
@@ -173,83 +168,78 @@ func (d *Daemon) chooseTarget(ctx context.Context, v view, want string) (launchT
 
 // wantedTarget resolves want against Chrome's profile data. Data that does not
 // parse must not block a known directory, so want then goes to Chrome as it is.
-func (d *Daemon) wantedTarget(want string) (launchTarget, *toolOutcome) {
+func wantedTarget(want string) (launchTarget, *toolOutcome) {
 	p, err := launch.ReadProfiles()
 	if err != nil {
-		return launchTarget{dir: want, label: want, want: want}, nil
+		return launchTarget{dir: want, label: want, setChoice: true}, nil
 	}
 	dir, ok := p.Resolve(want)
 	if !ok {
 		return launchTarget{}, new(failed(unknownProfile(p.Directories())))
 	}
-	return launchTarget{dir: dir, label: p.Label(dir), want: want}, nil
+	return launchTarget{dir: dir, label: p.Label(dir), setChoice: true}, nil
 }
 
 // records returns all pairing records. A read failure counts as none, with the
-// warning of pairingResult.
+// warning of warnPairing.
 func (d *Daemon) records() []pairing.Record {
 	list, err := d.store.Read()
 	if err != nil {
-		d.pairingResult(pairing.Record{}, false, err)
+		d.warnPairing(err)
 		return nil
 	}
 	return list
 }
 
-// chosenEnd ends a call whose directory has a record and a connected browser. Only
-// here and at a confirm does the choice change, so a choice always has a record.
-// It returns nil if the call goes on. An asleep link would hold the status for the
-// whole request wait, so it refuses at once, as decide does.
+// chosenEnd ends a call whose directory has a record and a connected browser. A
+// launch sets the choice only here and at a confirm, so a launch never sets a choice
+// with no record. It returns nil if the call goes on. An asleep link would hold the
+// status for the whole request wait, so it refuses at once, as decide does.
 func (d *Daemon) chosenEnd(ctx context.Context, v view, t launchTarget, started bool) *toolOutcome {
-	r, ok := d.byDirectory(t.dir)
+	c, ok := v.chosen(t.dir, d.byDirectory)
 	if !ok {
 		return nil
 	}
-	i := slices.IndexFunc(v.connected, func(c candidate) bool { return c.id == r.BrowserID })
-	if i < 0 {
-		return nil
-	}
-	if v.connected[i].asleep {
+	if c.asleep {
 		return new(failed(asleep()))
 	}
-	if t.want != "" {
+	if t.setChoice {
 		d.SetChoice(t.dir)
 	}
-	return new(d.statusOf(ctx, r.BrowserID, started))
+	return new(d.statusOf(ctx, c.id, started))
 }
 
-// joinDir returns the open run of the directory, and marks the call as a join. The
-// record of that run is for this directory, so a want also applies to it.
-func (d *Daemon) joinDir(ctx context.Context, t launchTarget) *bindRun {
+// joined returns the end of a call that joins run. The loop breaker skips a join.
+func joined(ctx context.Context, run *bindRun) launchEnd {
+	callFrom(ctx).NoCount = true
+	return launchEnd{run: run}
+}
+
+// joinDir returns the open run of the directory. The record of that run is for this
+// directory, so a setChoice of t also applies to it.
+func (d *Daemon) joinDir(t launchTarget) *bindRun {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	for _, run := range d.runs {
 		if run.dir == t.dir {
-			if t.want != "" {
-				run.want = t.want
-			}
-			callFrom(ctx).NoCount = true
+			run.setChoice = run.setChoice || t.setChoice
 			return run
 		}
 	}
 	return nil
 }
 
-// joinOnly returns the one open run of this daemon, and marks the call as a join. A
-// call with no want names no directory, so its repeat must join here: the browser of
-// the run can be the second connected one, and that count would refuse the call. With
-// two open runs the call cannot tell them apart, so it joins neither.
-func (d *Daemon) joinOnly(ctx context.Context) *bindRun {
+// joinOnly returns the one open run of this daemon. A call with no want names no
+// directory, so its repeat must join here: the browser of the run can be the second
+// connected one, and that count would refuse the call. With two open runs the call
+// cannot tell them apart, so it joins neither.
+func (d *Daemon) joinOnly() *bindRun {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if len(d.runs) != 1 {
 		return nil
 	}
-	callFrom(ctx).NoCount = true
-	for _, run := range d.runs {
-		return run
-	}
-	return nil
+	return slices.Collect(maps.Values(d.runs))[0]
 }
 
 // declinedFor reports whether a connected browser was declined for dir.
@@ -268,14 +258,14 @@ func (d *Daemon) declinedFor(v view, dir string) bool {
 func (d *Daemon) launchWindow(ctx context.Context, t launchTarget, known map[string]bool, proc *launch.Process) launchEnd {
 	timer := time.NewTimer(d.t.launchWait)
 	defer timer.Stop()
-	seen, started, over := false, false, false
+	started, over := false, false
 	for {
 		v := d.view()
 		if v.mismatch != nil {
 			return ended(failed(*v.mismatch))
 		}
-		if !seen && d.newBrowser(v, known, t.dir) {
-			seen, started = true, proc.Running()
+		if !started && proc.Running() && d.newBrowser(v, known, t.dir) {
+			started = true
 		}
 		if outcome := d.chosenEnd(ctx, v, t, started); outcome != nil {
 			return ended(*outcome)
@@ -311,14 +301,9 @@ func (d *Daemon) newBrowser(v view, known map[string]bool, dir string) bool {
 // because the old ones are other profiles. With none, an open profile sent no
 // hello, so the old unpaired browsers count (spec Bind item 9).
 func (d *Daemon) offerAfterWindow(ctx context.Context, v view, t launchTarget, known map[string]bool, started bool) launchEnd {
-	var paired []pairing.Record
-	var fresh, unpaired []candidate
-	for _, c := range v.connected {
-		if r, ok := d.byBrowserID(c.id); ok {
-			paired = append(paired, r)
-			continue
-		}
-		unpaired = append(unpaired, c)
+	paired, unpaired := partition(v.connected, d.byBrowserID)
+	var fresh []candidate
+	for _, c := range unpaired {
 		if !known[c.id] {
 			fresh = append(fresh, c)
 		}
@@ -346,10 +331,9 @@ func (d *Daemon) offerAfterWindow(ctx context.Context, v view, t launchTarget, k
 func (d *Daemon) offer(ctx context.Context, t launchTarget, id string, started bool) launchEnd {
 	d.mu.Lock()
 	_, declined := d.declined[id]
-	run := d.runs[id]
-	open := run != nil
+	run, open := d.runs[id]
 	if !declined && !open {
-		run = &bindRun{id: id, dir: t.dir, label: t.label, want: t.want, done: make(chan struct{})}
+		run = &bindRun{id: id, dir: t.dir, label: t.label, setChoice: t.setChoice, done: make(chan struct{})}
 		d.runs[id] = run
 	}
 	d.mu.Unlock()
@@ -357,8 +341,7 @@ func (d *Daemon) offer(ctx context.Context, t launchTarget, id string, started b
 	case declined:
 		return ended(failed(bindDeclined()))
 	case open:
-		callFrom(ctx).NoCount = true
-		return launchEnd{run: run}
+		return joined(ctx, run)
 	}
 	d.spawn(func() { d.runBind(run) })
 	return launchEnd{run: run, started: started}
@@ -399,7 +382,7 @@ func (d *Daemon) runBind(run *bindRun) {
 	if r.Err == nil && !confirmed {
 		d.declined[run.id] = run.dir
 	}
-	if confirmed && run.err == nil && run.want != "" {
+	if run.err == nil && run.setChoice {
 		d.setChoiceLocked(run.dir)
 	}
 	d.mu.Unlock()
@@ -429,7 +412,7 @@ func (d *Daemon) waitRun(ctx context.Context, end launchEnd, req *mcp.CallToolRe
 		defer ticker.Stop()
 		tick = ticker.C
 	}
-	for n := 1.0; ; {
+	for n := 1.0; ; n++ {
 		select {
 		case <-run.done:
 			if run.err != nil {
@@ -443,7 +426,6 @@ func (d *Daemon) waitRun(ctx context.Context, end launchEnd, req *mcp.CallToolRe
 				Progress:      n,
 				Message:       "Waiting for the user to answer the prompt in Chrome.",
 			})
-			n++
 		case <-ctx.Done():
 			return failed(callCancelled())
 		case <-d.ctx.Done():
@@ -456,12 +438,7 @@ func (d *Daemon) waitRun(ctx context.Context, end launchEnd, req *mcp.CallToolRe
 // goes to the link of id and around the choice: with two connected browsers and no
 // choice, Call would refuse a browser that this call just bound.
 func (d *Daemon) statusOf(ctx context.Context, id string, started bool) toolOutcome {
-	e, err := proto.NewRequest(newID(), "browser_status", nil)
-	if err != nil {
-		return failed(badArgs(err))
-	}
-	reply := d.route(ctx, e, func(context.Context) (*link, *proto.Error) { return d.newestLink(id) })
-	return statusOutcome(reply, &started)
+	return statusOutcome(d.CallTo(ctx, id, "browser_status", nil), &started)
 }
 
 // unknownProfile returns the refusal of a profile that is not one directory or one

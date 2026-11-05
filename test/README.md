@@ -454,13 +454,14 @@ A library for tests of `browser_launch`. It writes a shell script that stands in
 
 ```go
 fakechrome.Write(t, path, fakechrome.Hold)
-runs := fakechrome.Runs(t, filepath.Dir(path))
+runs := fakechrome.WaitRuns(t, filepath.Dir(path), 1, 5*time.Second)
 ```
 
 - `Write` writes the script with mode 0755 and makes the parent folders. It refuses a path under `/Applications/`. In `lbatest` builds, the path is `<root>/bin/chrome`.
 - The tail sets what the script does after the log. `Hold` runs `sleep 30`. `Exit(code)` exits with that code, as a singleton hand-off does.
 - Each run writes one log beside the script, with a temporary file and a rename, so a read never sees a partial run. The log has the pid, `$0`, umask, `HOME`, `CFFIXED_USER_HOME`, `LBA_TEST_ROOT`, and each argument.
-- `Runs` takes the folder of the script, not its path. It returns the finished logs, sorted by pid. The script writes the log, so a test polls for it.
+- `Runs` takes the folder of the script, not its path. It returns the finished logs, sorted by pid. The script writes the log, so it can come after the exec.
+- `WaitRuns` polls `Runs` until the folder holds at least `n` logs, and fails the test at the limit. It returns all logs it read, so a test that needs exactly `n` checks the length.
 - The cleanup stops each logged process by pid, never with `killall` or `pkill`. Make the temporary folder before `Write`, so that the cleanup runs before the folder goes.
 
 ## Run the tests

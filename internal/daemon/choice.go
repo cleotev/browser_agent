@@ -49,7 +49,8 @@ func (d *Daemon) view() view {
 	return v
 }
 
-// pick returns the link for a call, or its refusal.
+// pick returns the link for a call, or its refusal. settle returns a mismatch as the
+// refusal.
 func (d *Daemon) pick(ctx context.Context) (*link, *proto.Error) {
 	v, refusal := d.settle(ctx)
 	if refusal != nil {
@@ -62,9 +63,8 @@ func (d *Daemon) pick(ctx context.Context) (*link, *proto.Error) {
 // the start window is open, for at most d.t.pendingWait from this call. The limit
 // is fixed here, so a pending link that closes cannot extend it. The start window
 // holds a call even with a browser connected, because a second browser can still
-// appear and no pick may be silent. A mismatch on any link ends the wait, because
-// the caller refuses the call. A ctx or d.ctx that ends gives the refusal of a
-// cancelled call.
+// appear and no pick may be silent. A mismatch on any link ends the wait and is the
+// refusal. A ctx or d.ctx that ends gives the refusal of a cancelled call.
 func (d *Daemon) settle(ctx context.Context) (view, *proto.Error) {
 	end := time.Now().Add(d.t.pendingWait)
 	for {
@@ -77,7 +77,7 @@ func (d *Daemon) settle(ctx context.Context) (view, *proto.Error) {
 			wait = min(wait, d.t.startWait-time.Since(d.started))
 		}
 		if v.mismatch != nil || wait <= 0 {
-			return v, nil
+			return v, v.mismatch
 		}
 		select {
 		case <-v.changed:
@@ -98,30 +98,19 @@ func decide(v view, byDir, byID lookup, text refusals) (*link, *proto.Error) {
 	var chosen candidate
 	switch {
 	case v.choice != "":
-		i := -1
-		if r, ok := byDir(v.choice); ok {
-			i = slices.IndexFunc(v.connected, func(c candidate) bool { return c.id == r.BrowserID })
-		}
-		if i < 0 {
+		c, ok := v.chosen(v.choice, byDir)
+		if !ok {
 			return nil, new(text.noBrowser(v.choice))
 		}
-		chosen = v.connected[i]
+		chosen = c
 	case len(v.connected) == 0:
 		if v.asleep {
 			return nil, new(asleep())
 		}
 		return nil, new(text.noBrowser(""))
 	case len(v.connected) > 1:
-		var paired []pairing.Record
-		unpaired := 0
-		for _, c := range v.connected {
-			if r, ok := byID(c.id); ok {
-				paired = append(paired, r)
-			} else {
-				unpaired++
-			}
-		}
-		return nil, new(text.ambiguous(paired, unpaired))
+		paired, unpaired := partition(v.connected, byID)
+		return nil, new(text.ambiguous(paired, len(unpaired)))
 	default:
 		chosen = v.connected[0]
 	}
@@ -129,6 +118,32 @@ func decide(v view, byDir, byID lookup, text refusals) (*link, *proto.Error) {
 		return nil, new(asleep())
 	}
 	return chosen.l, nil
+}
+
+// chosen returns the connected browser whose pairing record has directory dir.
+func (v view) chosen(dir string, byDir lookup) (candidate, bool) {
+	r, ok := byDir(dir)
+	if !ok {
+		return candidate{}, false
+	}
+	i := slices.IndexFunc(v.connected, func(c candidate) bool { return c.id == r.BrowserID })
+	if i < 0 {
+		return candidate{}, false
+	}
+	return v.connected[i], true
+}
+
+// partition splits cs into the records of the paired browsers and the unpaired
+// browsers.
+func partition(cs []candidate, byID lookup) (paired []pairing.Record, unpaired []candidate) {
+	for _, c := range cs {
+		if r, ok := byID(c.id); ok {
+			paired = append(paired, r)
+		} else {
+			unpaired = append(unpaired, c)
+		}
+	}
+	return paired, unpaired
 }
 
 // byBrowserID returns the pairing record of id.
@@ -141,15 +156,19 @@ func (d *Daemon) byDirectory(dir string) (pairing.Record, bool) {
 	return d.pairingResult(d.store.ByDirectory(dir))
 }
 
-// pairingResult counts any read error as not found, with one warning for each
-// run, because the file must not block a browser that needs no pairing. The
-// refusal text never names the file.
+// pairingResult counts any read error as not found, because the file must not block
+// a browser that needs no pairing. The refusal text never names the file.
 func (d *Daemon) pairingResult(r pairing.Record, ok bool, err error) (pairing.Record, bool) {
 	if err != nil {
-		d.pairingWarn.Do(func() { d.logf("pairing file: %v", err) })
+		d.warnPairing(err)
 		return pairing.Record{}, false
 	}
 	return r, ok
+}
+
+// warnPairing logs a read error of the pairing file, once for each run.
+func (d *Daemon) warnPairing(err error) {
+	d.pairingWarn.Do(func() { d.logf("pairing file: %v", err) })
 }
 
 // noBrowserLocked returns the no_browser refusal for the current choice.

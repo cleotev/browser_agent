@@ -52,16 +52,7 @@ func waitDone(t *testing.T, p *Process) {
 // waitRun waits for the log of one run.
 func waitRun(t *testing.T, dir string) fakechrome.Run {
 	t.Helper()
-	deadline := time.Now().Add(waitLimit)
-	for {
-		if runs := fakechrome.Runs(t, dir); len(runs) > 0 {
-			return runs[0]
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the fake logged no run")
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+	return fakechrome.WaitRuns(t, dir, 1, waitLimit)[0]
 }
 
 // wantExitCode fails unless err is an exit with this code.
@@ -165,15 +156,15 @@ func TestStartNilStdio(t *testing.T) {
 	const check = "[ -c /dev/fd/0 ] && [ -c /dev/fd/1 ] && [ -c /dev/fd/2 ] && ! [ -t 1 ]"
 	p, _ := startFake(t, check)
 	waitDone(t, p)
-	if err := p.ExitErr(); err != nil {
-		t.Errorf("the check failed: %v", err)
+	if p.err != nil {
+		t.Errorf("the check failed: %v", p.err)
 	}
 }
 
 func TestStartNonZeroExitIsNoError(t *testing.T) {
 	p, dir := startFake(t, fakechrome.Exit(21))
 	waitDone(t, p)
-	wantExitCode(t, p.ExitErr(), 21)
+	wantExitCode(t, p.err, 21)
 	if got := fakechrome.Runs(t, dir); len(got) != 1 {
 		t.Errorf("runs %+v, want one", got)
 	}
@@ -205,8 +196,8 @@ func TestRunningFalseAfterExit(t *testing.T) {
 	if p.Running() {
 		t.Error("Running is true after the exit")
 	}
-	if err := p.ExitErr(); err != nil {
-		t.Errorf("exit error %v", err)
+	if p.err != nil {
+		t.Errorf("exit error %v", p.err)
 	}
 }
 

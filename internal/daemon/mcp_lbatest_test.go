@@ -29,12 +29,17 @@ type mcpReply struct {
 
 // mcpSend runs one tools/call on a goroutine. args is JSON, and "" sends none.
 func mcpSend(ctx context.Context, cs *mcp.ClientSession, name, args string) <-chan mcpReply {
+	params := &mcp.CallToolParams{Name: name}
+	if args != "" {
+		params.Arguments = json.RawMessage(args)
+	}
+	return mcpSendParams(ctx, cs, params)
+}
+
+// mcpSendParams runs one tools/call with params on a goroutine.
+func mcpSendParams(ctx context.Context, cs *mcp.ClientSession, params *mcp.CallToolParams) <-chan mcpReply {
 	ch := make(chan mcpReply, 1)
 	go func() {
-		params := &mcp.CallToolParams{Name: name}
-		if args != "" {
-			params.Arguments = json.RawMessage(args)
-		}
 		res, err := cs.CallTool(ctx, params)
 		ch <- mcpReply{res, err}
 	}()

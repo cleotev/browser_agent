@@ -160,19 +160,18 @@ func TestSettleEnds(t *testing.T) {
 	long := timings{startWait: time.Hour, pendingWait: time.Hour}
 
 	t.Run("a mismatch ends the wait", func(t *testing.T) {
-		d := newDaemon(context.Background(), Config{}, long)
-		t.Cleanup(d.cancel)
+		d := bareDaemon(t, Config{})
+		d.t = long
 		off := proto.MustError(proto.CodeProtocolMismatch, "versions differ", "Rebuild.", proto.SourceBuiltin)
 		d.links = []*link{{mismatch: &off}, {browserID: ""}}
-		v, refusal := d.settle(t.Context())
-		if refusal != nil || v.mismatch == nil || v.mismatch.Code != off.Code {
-			t.Errorf("view %+v, refusal %v, want the mismatch and no refusal", v, refusal)
+		if _, refusal := d.settle(t.Context()); refusal == nil || refusal.Code != off.Code {
+			t.Errorf("refusal %v, want the mismatch", refusal)
 		}
 	})
 
 	t.Run("a cancelled call", func(t *testing.T) {
-		d := newDaemon(context.Background(), Config{}, long)
-		t.Cleanup(d.cancel)
+		d := bareDaemon(t, Config{})
+		d.t = long
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
 		if _, refusal := d.settle(ctx); refusal == nil || refusal.Message != callCancelled().Message {
