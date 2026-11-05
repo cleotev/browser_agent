@@ -2,7 +2,6 @@ package daemon
 
 import (
 	"context"
-	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -151,7 +150,6 @@ func newDaemon(ctx context.Context, cfg Config, t timings) *Daemon {
 		client:   strconv.Itoa(os.Getpid()),
 		started:  time.Now(),
 		tools:    buildTools(cfg.Settings.Launch),
-		loop:     loopCounts{fails: make(map[[sha256.Size]byte]int)},
 		ctx:      dctx,
 		cancel:   cancel,
 		logs:     make(chan string, logBacklog),

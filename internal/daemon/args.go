@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -14,7 +15,9 @@ import (
 
 // canonicalArgs returns raw with sorted keys and no spaces, so two forms of one
 // call give the same bytes. Absent, empty, and null give {}. Numbers keep their
-// text. Bytes that are not JSON come back as they are.
+// text. Bytes that are not JSON come back as they are. So does an object with a
+// repeated key: a decode keeps only the last value, and the refused call must not
+// share its loop key with the corrected call.
 func canonicalArgs(raw json.RawMessage) []byte {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
@@ -27,6 +30,9 @@ func canonicalArgs(raw json.RawMessage) []byte {
 	}
 	if v == nil {
 		return []byte("{}")
+	}
+	if _, dup, _ := topFields(raw); dup != nil {
+		return raw
 	}
 	out, err := proto.EncodeValue(v)
 	if err != nil {
@@ -66,42 +72,55 @@ func checkArgs(def *toolDef, raw json.RawMessage) (checkedArgs, *proto.Error) {
 	return args, nil
 }
 
-// argFields returns the top-level keys of raw. A plain map decode keeps the last
-// duplicate, and a struct decode also folds case, so this walks the tokens and
-// compares keys exactly. Absent and null give no keys.
+// argFields returns the top-level keys of raw, or the refusal of a form that has
+// no such keys.
 func argFields(def *toolDef, raw json.RawMessage) (map[string]json.RawMessage, *proto.Error) {
+	values, dup, ok := topFields(raw)
+	switch {
+	case !ok:
+		return nil, new(notObject(def))
+	case dup != nil:
+		return nil, new(repeatedField(*dup))
+	}
+	return values, nil
+}
+
+// topFields returns the top-level keys of raw. A plain map decode keeps the last
+// duplicate, and a struct decode also folds case, so this walks the tokens and
+// compares keys exactly. Absent and null give no keys. It stops at the first
+// repeated key and returns that key in dup. ok is false if raw is not an object.
+func topFields(raw json.RawMessage) (values map[string]json.RawMessage, dup *string, ok bool) {
 	if len(bytes.TrimSpace(raw)) == 0 {
-		return nil, nil
+		return nil, nil, true
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	tok, err := dec.Token()
 	if err == nil && tok == nil {
-		return nil, nil
+		return nil, nil, true
 	}
 	if err != nil || tok != json.Delim('{') {
-		return nil, new(notObject(def))
+		return nil, nil, false
 	}
-	values := make(map[string]json.RawMessage)
+	values = make(map[string]json.RawMessage)
 	for dec.More() {
 		tok, err := dec.Token()
 		if err != nil {
-			return nil, new(notObject(def))
+			return nil, nil, false
 		}
-		key, ok := tok.(string)
-		if !ok {
-			return nil, new(notObject(def))
+		key, isKey := tok.(string)
+		if !isKey {
+			return nil, nil, false
 		}
-		if _, dup := values[key]; dup {
-			return nil, new(fieldRefusal(fmt.Sprintf("field %q appears more than once", key),
-				fmt.Sprintf("Send %q one time.", key)))
+		if _, seen := values[key]; seen {
+			return nil, &key, true
 		}
 		var value json.RawMessage
 		if err := dec.Decode(&value); err != nil {
-			return nil, new(notObject(def))
+			return nil, nil, false
 		}
 		values[key] = value
 	}
-	return values, nil
+	return values, nil, true
 }
 
 // checkField checks the value of f and sets its slot in args.
@@ -156,6 +175,11 @@ func jsonString(value []byte) (string, bool) {
 	return s, json.Unmarshal(value, &s) == nil
 }
 
+// plainKey is the form of an argument key that a refusal may repeat. A key comes
+// from the model, and a page can steer the model, so this keeps prose and long text
+// out of a block that is not marked untrusted (spec 17.1).
+var plainKey = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+
 // fieldNames returns the field names of def, in table order.
 func fieldNames(def *toolDef) string {
 	names := make([]string, 0, len(def.fields))
@@ -176,11 +200,24 @@ func notObject(def *toolDef) proto.Error {
 
 // extraField returns the refusal of a key that def does not have.
 func extraField(def *toolDef, key string) proto.Error {
-	fix := fmt.Sprintf("Remove %q. %s takes no arguments.", key, def.name)
-	if len(def.fields) > 0 {
-		fix = fmt.Sprintf("Remove %q. %s takes only these fields: %s.", key, def.name, fieldNames(def))
+	message, remove := "unknown field with a long or unusual name", "Remove that field."
+	if plainKey.MatchString(key) {
+		message, remove = fmt.Sprintf("unknown field %q", key), fmt.Sprintf("Remove %q.", key)
 	}
-	return fieldRefusal(fmt.Sprintf("unknown field %q", key), fix)
+	fix := remove + " " + def.name + " takes no arguments."
+	if len(def.fields) > 0 {
+		fix = remove + " " + def.name + " takes only these fields: " + fieldNames(def) + "."
+	}
+	return fieldRefusal(message, fix)
+}
+
+// repeatedField returns the refusal of a key that appears more than once.
+func repeatedField(key string) proto.Error {
+	if plainKey.MatchString(key) {
+		return fieldRefusal(fmt.Sprintf("field %q appears more than once", key),
+			fmt.Sprintf("Send %q one time.", key))
+	}
+	return fieldRefusal("a field appears more than once", "Send each field one time.")
 }
 
 // fieldRefusal returns a bad_args refusal.

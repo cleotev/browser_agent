@@ -18,7 +18,7 @@ func checkURL(raw string, allowHistory bool) *proto.Error {
 	if allowHistory {
 		fix = "Set url to " + historyForm + "."
 	}
-	scheme, rest, found := strings.Cut(raw, ":")
+	scheme, _, found := strings.Cut(raw, ":")
 	if !found || !validScheme(scheme) {
 		return new(fieldRefusal("url has no scheme", fix))
 	}
@@ -30,7 +30,7 @@ func checkURL(raw string, allowHistory bool) *proto.Error {
 		return new(proto.MustError(proto.CodeNotAttachable, "the debugger cannot attach to this kind of page",
 			"Use an http or https URL, or ask the user to open this page.", proto.SourceBuiltin))
 	case "about":
-		if rest != "blank" {
+		if raw != "about:blank" {
 			return new(fieldRefusal("about:blank is the only about page", fix))
 		}
 	case "http", "https":

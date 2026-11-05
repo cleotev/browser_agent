@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"io"
@@ -125,15 +126,37 @@ func TestCanonicalArgs(t *testing.T) {
 }
 
 func TestLoopKeySeparatesToolAndArgs(t *testing.T) {
-	base := loopKey("navigate", json.RawMessage(`{"a":1}`))
-	if base == loopKey("tab_open", json.RawMessage(`{"a":1}`)) {
+	key := func(tool, raw string) [sha256.Size]byte {
+		return loopKey(tool, canonicalArgs(json.RawMessage(raw)))
+	}
+	base := key("navigate", `{"a":1}`)
+	if base == key("tab_open", `{"a":1}`) {
 		t.Error("two tools give one key")
 	}
-	if base == loopKey("navigate", json.RawMessage(`{"a":2}`)) {
+	if base == key("navigate", `{"a":2}`) {
 		t.Error("two arguments give one key")
 	}
-	if base != loopKey("navigate", json.RawMessage(` { "a" : 1 } `)) {
+	if base != key("navigate", ` { "a" : 1 } `) {
 		t.Error("spaces change the key")
+	}
+}
+
+// TestLoopRepeatedKeyAllowsTheFix follows the fix of a repeated key. The corrected
+// call has the same last values, and it must not get repeated_failure.
+func TestLoopRepeatedKeyAllowsTheFix(t *testing.T) {
+	d := bareDaemon(t, Config{})
+	h := fullChain(d)
+	for range 3 {
+		block := callTool(t, h, t.Context(), "navigate", `{"tab_id":1,"tab_id":1,"url":"http://a/"}`)
+		if block["code"] != "bad_args" {
+			t.Fatalf("block = %v", block)
+		}
+	}
+	if block := callTool(t, h, t.Context(), "navigate", `{"tab_id":1,"url":"http://a/"}`); block["code"] != "no_browser" {
+		t.Errorf("corrected call: %v", block)
+	}
+	if block := callTool(t, h, t.Context(), "navigate", `{"tab_id":1,"tab_id":1,"url":"http://a/"}`); block["code"] != "repeated_failure" {
+		t.Errorf("fourth call: %v", block)
 	}
 }
 
@@ -244,6 +267,28 @@ func TestLoopCancelledDoesNotCount(t *testing.T) {
 	}
 	if got := s.runs.Load(); got != 5 {
 		t.Errorf("handler ran %d times, want 5", got)
+	}
+}
+
+// TestLoopCancelledSuccessDoesNotClear ends a good call with its ctx cancelled. The
+// client drops that result, so the counts stay.
+func TestLoopCancelledSuccessDoesNotClear(t *testing.T) {
+	d := bareDaemon(t, Config{})
+	s := &spy{f: failing}
+	h := d.recordCall(d.breakLoop(s.next))
+	for range 3 {
+		if _, err := h(t.Context(), methodCall, toolCall("navigate", `{"tab_id":1,"url":"http://a/"}`)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	s.f = func(context.Context) (mcp.Result, error) { return &mcp.CallToolResult{}, nil }
+	if _, err := h(ctx, methodCall, toolCall("tab_list", "")); err != nil {
+		t.Fatal(err)
+	}
+	if block := callTool(t, h, t.Context(), "navigate", `{"tab_id":1,"url":"http://a/"}`); block["code"] != "repeated_failure" {
+		t.Errorf("block = %v", block)
 	}
 }
 

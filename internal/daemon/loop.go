@@ -83,16 +83,18 @@ func (d *Daemon) observeClient(req mcp.Request) {
 // with bad_args in place of the protocol error of the SDK. An unknown tool never
 // reaches next, so it counts the same as a known one. The SDK gives a typed nil
 // result for some failures, so the nil check comes after the type assertion. A
-// cancelled handler still sends a normal result, so ctx.Err() tells which it was.
-// Two identical calls in flight can pass together, because the count goes up at
-// the end of a call.
+// cancelled handler still sends a normal result, so ctx.Err() tells which it was,
+// and a cancelled call neither counts nor clears, because the client drops its
+// result. Two identical calls in flight can pass together, because the count goes
+// up at the end of a call.
 func (d *Daemon) breakLoop(next mcp.MethodHandler) mcp.MethodHandler {
 	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
 		call, ok := req.(*mcp.CallToolRequest)
 		if method != methodCall || !ok || call.Params == nil {
 			return next(ctx, method, req)
 		}
-		key := loopKey(call.Params.Name, call.Params.Arguments)
+		rec := callFrom(ctx)
+		key := loopKey(call.Params.Name, rec.Args)
 		if d.loop.stopped(key) {
 			return d.respond(ctx, failed(repeatedFailure())), nil
 		}
@@ -106,22 +108,23 @@ func (d *Daemon) breakLoop(next mcp.MethodHandler) mcp.MethodHandler {
 		}
 
 		cr, _ := res.(*mcp.CallToolResult)
-		rec := callFrom(ctx)
 		switch {
+		case ctx.Err() != nil:
 		case err == nil && cr != nil && !cr.IsError:
 			d.loop.reset()
-		case ctx.Err() == nil && !rec.NoCount && rec.Code != proto.CodeBindDeclined:
+		case !rec.NoCount && rec.Code != proto.CodeBindDeclined:
 			d.loop.add(key)
 		}
 		return res, err
 	}
 }
 
-// loopKey returns the key of a call. The spec key also has the client and the tab
-// id. A daemon serves one client, and the tab id is inside the arguments. The hash
-// keeps a run of large failed calls from holding memory.
+// loopKey returns the key of a call from its canonical arguments. The spec key also
+// has the client and the tab id. A daemon serves one client, and the tab id is
+// inside the arguments. The hash keeps a run of large failed calls from holding
+// memory.
 func loopKey(tool string, args json.RawMessage) [sha256.Size]byte {
-	return sha256.Sum256(append([]byte(tool+"\x00"), canonicalArgs(args)...))
+	return sha256.Sum256(append([]byte(tool+"\x00"), args...))
 }
 
 // loopCounts holds the failures of each call key. It is safe for concurrent use.
@@ -141,6 +144,9 @@ func (c *loopCounts) stopped(key [sha256.Size]byte) bool {
 func (c *loopCounts) add(key [sha256.Size]byte) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.fails == nil {
+		c.fails = make(map[[sha256.Size]byte]int)
+	}
 	c.fails[key]++
 }
 
