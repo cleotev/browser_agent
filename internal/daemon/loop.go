@@ -33,8 +33,9 @@ type recordKey struct{}
 // makes it and writes the start line, respond fills the end of it, and the
 // middleware writes the end line from it.
 type callRecord struct {
-	ID, Tool, Client, ClientPath, Method, URL string
+	audit.Head // head sets Event and TS for each line.
 
+	Method  string
 	Args    json.RawMessage
 	Start   time.Time
 	CDP     []string // nil means null: no list is known. See route.
@@ -87,13 +88,15 @@ func (d *Daemon) recordCall(next mcp.MethodHandler) mcp.MethodHandler {
 func (d *Daemon) newRecord(call *mcp.CallToolRequest) *callRecord {
 	args := canonicalArgs(call.Params.Arguments)
 	return &callRecord{
-		ID:         newID(),
-		Tool:       call.Params.Name,
-		Client:     d.cfg.Identity.Name(),
-		ClientPath: d.cfg.Identity.Path(),
-		URL:        urlArg(args),
-		Args:       args,
-		Start:      time.Now(),
+		Head: audit.Head{
+			ID:         newID(),
+			Client:     d.cfg.Identity.Name(),
+			ClientPath: d.cfg.Identity.Path(),
+			Tool:       call.Params.Name,
+			URL:        urlArg(args),
+		},
+		Args:  args,
+		Start: time.Now(),
 	}
 }
 
@@ -106,15 +109,9 @@ func urlArg(args json.RawMessage) string {
 
 // head returns the keys that both audit lines of r have, as of now.
 func (r *callRecord) head(event string) audit.Head {
-	return audit.Head{
-		Event:      event,
-		TS:         audit.Stamp(time.Now()),
-		ID:         r.ID,
-		Client:     r.Client,
-		ClientPath: r.ClientPath,
-		Tool:       r.Tool,
-		URL:        r.URL,
-	}
+	h := r.Head
+	h.Event, h.TS = event, audit.Stamp(time.Now())
+	return h
 }
 
 // end returns the end line of r. err is the Go error of next, which has no code of

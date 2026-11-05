@@ -108,7 +108,7 @@ func checkWriters(t *testing.T, data []byte, names []string, perWriter int) int 
 	pad := strings.Repeat("x", padSize)
 	switches, last := 0, ""
 	for i, line := range lines {
-		if len(line)+1 >= Limit || len(line) < nearLimit {
+		if len(line)+1 >= limit || len(line) < nearLimit {
 			t.Fatalf("line %d has %d bytes", i, len(line))
 		}
 		var got Start
@@ -152,7 +152,7 @@ func encoded(t *testing.T, line Line) (string, map[string]json.RawMessage) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(out)+1 >= Limit {
+	if len(out)+1 >= limit {
 		t.Fatalf("line has %d bytes with its newline", len(out)+1)
 	}
 	if bytes.IndexByte(out, '\n') >= 0 {
@@ -318,7 +318,7 @@ var boundaryLines = []struct {
 func TestLineAtLimitPasses(t *testing.T) {
 	for _, tc := range boundaryLines {
 		t.Run(tc.name, func(t *testing.T) {
-			line := fitted(t, Limit-2, tc.build)
+			line := fitted(t, limit-2, tc.build)
 			whole, err := proto.EncodeValue(line.settle())
 			if err != nil {
 				t.Fatal(err)
@@ -327,8 +327,8 @@ func TestLineAtLimitPasses(t *testing.T) {
 			if got != string(whole) {
 				t.Fatalf("line changed: %.200q", got)
 			}
-			if len(got)+1 != Limit-1 {
-				t.Fatalf("line has %d bytes with its newline, want %d", len(got)+1, Limit-1)
+			if len(got)+1 != limit-1 {
+				t.Fatalf("line has %d bytes with its newline, want %d", len(got)+1, limit-1)
 			}
 			if keys["truncated"] != nil {
 				t.Fatal("line has a truncated key")
@@ -340,7 +340,7 @@ func TestLineAtLimitPasses(t *testing.T) {
 func TestLineOverLimitCut(t *testing.T) {
 	for _, tc := range boundaryLines {
 		t.Run(tc.name, func(t *testing.T) {
-			_, keys := encoded(t, fitted(t, Limit-1, tc.build))
+			_, keys := encoded(t, fitted(t, limit-1, tc.build))
 			wantTruncated(t, keys)
 		})
 	}
@@ -354,8 +354,8 @@ func TestLongArgsCutIsStringPrefix(t *testing.T) {
 	if !strings.HasPrefix(args, got) {
 		t.Fatalf("args are not a prefix: %.100q", got)
 	}
-	if len(got) != Limit/2 {
-		t.Fatalf("args keep %d bytes, want %d", len(got), Limit/2)
+	if len(got) != limit/2 {
+		t.Fatalf("args keep %d bytes, want %d", len(got), limit/2)
 	}
 }
 
@@ -483,7 +483,7 @@ func TestCutAtZeroEndsAnyLine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got)+1 >= Limit/2 {
+	if len(got)+1 >= limit/2 {
 		t.Fatalf("line at n=0 has %d bytes", len(got))
 	}
 	if !strings.Contains(string(got), `"cdp":[]`) {

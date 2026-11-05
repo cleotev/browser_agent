@@ -97,9 +97,8 @@ func (id *Identity) Observe(info *mcp.Implementation) (changed bool) {
 	return true
 }
 
-// capName cuts s to at most maxNameBytes, at a rune start when one is near. The
-// walk back is at most 3 bytes, so a name over the limit keeps at least 253 bytes
-// and the result is never empty. Bytes that are not UTF-8 get a plain cut.
+// capName cuts s to at most maxNameBytes. A name over the limit keeps at least 253
+// bytes, so the result is never empty.
 func capName(s string) string { return audit.CutText(s, maxNameBytes) }
 
 // readPath calls primary, and on error calls fallback. A fallback result gets a

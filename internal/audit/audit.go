@@ -22,7 +22,7 @@ const (
 	CodeOK            = "ok"             // The call succeeded.
 	CodeProtocolError = "protocol_error" // Log only, not in the schema list.
 
-	Limit = 4096 // A line with its newline stays under this.
+	limit = 4096 // A line with its newline stays under this.
 )
 
 // Head holds the keys of both lines.
@@ -34,24 +34,23 @@ type Head struct {
 	ClientPath string  `json:"client_path"`
 	Tool       string  `json:"tool"`
 	URL        string  `json:"url"`
+	Truncated  bool    `json:"truncated,omitzero"`
 }
 
 // Start is the line written before a call runs.
 type Start struct {
 	Head
-	Args      json.RawMessage `json:"args"`
-	Truncated bool            `json:"truncated,omitzero"`
+	Args json.RawMessage `json:"args"`
 }
 
 // End is the line written after a call ends.
 type End struct {
 	Head
-	MS        int64    `json:"ms"`
-	Code      string   `json:"code"`
-	Method    string   `json:"method"`
-	Masked    bool     `json:"masked"`
-	CDP       []string `json:"cdp"` // nil gives null, empty gives [].
-	Truncated bool     `json:"truncated,omitzero"`
+	MS     int64    `json:"ms"`
+	Code   string   `json:"code"`
+	Method string   `json:"method"`
+	Masked bool     `json:"masked"`
+	CDP    []string `json:"cdp"` // nil gives null, empty gives [].
 }
 
 // Line is a Start or an End.
@@ -64,8 +63,8 @@ type Line interface {
 // serializes writes. A nil Log writes nothing, so a daemon with no log runs on.
 type Log struct{ f *os.File }
 
-// Open opens path for appending, and creates it with mode 0600. The Chmod fixes
-// a file that an older run left with a wider mode.
+// Open opens path for appending, and creates it with mode 0600. O_CREATE leaves
+// the mode of a file that exists, so the Chmod narrows a wider one.
 func Open(path string) (*Log, error) {
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
 	if err != nil {
@@ -99,7 +98,7 @@ func (l *Log) Close() error { return l.f.Close() }
 // Stamp returns t as epoch seconds with millisecond precision.
 func Stamp(t time.Time) float64 { return float64(t.UnixMilli()) / 1000 }
 
-// encode returns the JSON of line with no newline, under Limit with one. Each
+// encode returns the JSON of line with no newline, under limit with one. Each
 // pass cuts from the whole line, with half the room of the pass before. A failed
 // encode gets the cut too: json.Valid passes args at the depth limit, and the
 // object of the line takes them past it. Such args are too long to stay, so a cut
@@ -108,7 +107,7 @@ func Stamp(t time.Time) float64 { return float64(t.UnixMilli()) / 1000 }
 func encode(line Line) ([]byte, error) {
 	line = line.settle()
 	out, err := proto.EncodeValue(line)
-	for n := Limit; (err != nil || len(out)+1 >= Limit) && n > 0; n /= 2 {
+	for n := limit; (err != nil || len(out)+1 >= limit) && n > 0; n /= 2 {
 		out, err = proto.EncodeValue(line.cut(n / 2))
 	}
 	return out, err
@@ -127,13 +126,12 @@ func (s Start) settle() Line {
 	return s
 }
 
-// cut returns s with each text under n bytes. Args over n become a string that
-// holds a prefix of the JSON text.
+// cut returns s with each text at most n bytes long. Args over n become a string
+// that holds a prefix of the JSON text.
 func (s Start) cut(n int) Line {
 	s.Head = s.Head.cut(n)
-	s.Truncated = true
 	if len(s.Args) > n {
-		s.Args = quoted(CutText(string(s.Args), n))
+		s.Args = quoted(CutText(string(s.Args[:n+1]), n)) // CutText reads the byte at n.
 	}
 	return s
 }
@@ -141,20 +139,21 @@ func (s Start) cut(n int) Line {
 // settle returns e as it is. It has no raw value.
 func (e End) settle() Line { return e }
 
-// cut returns e with each text and the list under n bytes.
+// cut returns e with each text and the list at most n bytes long.
 func (e End) cut(n int) Line {
 	e.Head = e.Head.cut(n)
-	e.Truncated = true
 	e.Code = CutText(e.Code, n)
 	e.Method = CutText(e.Method, n)
 	e.CDP = cutList(e.CDP, n)
 	return e
 }
 
-// cut returns h with each text under n bytes. Event and ID are cut too, because
-// the limit holds for any line. The values that a daemon gives them are short, and
-// so is a code, and each stays whole at any n that a line reaches.
+// cut returns h marked as cut, with each text at most n bytes long. Event and ID
+// are cut too, because the limit holds for any line. The values that a daemon gives
+// them are short, and so is a code, and each stays whole at any n that a line
+// reaches.
 func (h Head) cut(n int) Head {
+	h.Truncated = true
 	h.Event = CutText(h.Event, n)
 	h.ID = CutText(h.ID, n)
 	h.Client = CutText(h.Client, n)
@@ -181,9 +180,9 @@ func cutList(list []string, n int) []string {
 	return out
 }
 
-// CutText cuts s to at most n bytes, at a rune start when one is near. Bytes that
-// are not UTF-8 get a plain cut. n can be 0, so the walk back stops at the start of
-// s.
+// CutText cuts s to at most n bytes, at a rune start if one is within 3 bytes of
+// the cut. Bytes that are not UTF-8 get a plain cut. n can be 0, so the walk back
+// stops at the start of s.
 func CutText(s string, n int) string {
 	if len(s) <= n {
 		return s

@@ -880,12 +880,8 @@ func TestMCPModeSignalWithCallOpen(t *testing.T) {
 	for _, sig := range []syscall.Signal{syscall.SIGTERM, syscall.SIGINT} {
 		t.Run(sig.String(), func(t *testing.T) {
 			root := newRoot(t)
-			ext := startExt(t, root, &fakeext.Script{Tools: map[string][]fakeext.Reply{"navigate": {{Hold: true}}}})
-			p := startProbe(t, root, listOf(
-				`{"call":"tab_open","save":"tab"}`,
-				`{"call":"navigate","args":{"tab_id":"$tab.tab_id","url":"http://a/"},"no_wait":true}`,
-				fmt.Sprintf(`{"wait_file":%q}`, filepath.Join(root, "never")),
-			))
+			ext := startExt(t, root, holdNavigate())
+			p := startProbe(t, root, heldNavigate(filepath.Join(root, "never")))
 			req := waitRecord(t, ext, func(e proto.Envelope) bool { return e.Tool == "navigate" })
 			pid, err := strconv.Atoi(req.Client)
 			if err != nil {

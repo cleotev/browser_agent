@@ -16,6 +16,7 @@ import (
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/cleotev/browser_agent/internal/audit"
 	"github.com/cleotev/browser_agent/internal/pairing"
 	"github.com/cleotev/browser_agent/internal/proto"
 )
@@ -302,7 +303,7 @@ func TestHostName(t *testing.T) {
 func TestRespondDrainsAndFillsRecord(t *testing.T) {
 	d := bareDaemon(t, Config{})
 	d.events.push(detachEvent(12))
-	rec := &callRecord{URL: "http://from-args/"}
+	rec := &callRecord{Head: audit.Head{URL: "http://from-args/"}}
 	ctx := context.WithValue(t.Context(), recordKey{}, rec)
 	res := d.respond(ctx, failed(detached()))
 	if !res.IsError || len(res.Content) != 1 {

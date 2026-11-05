@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"maps"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -60,14 +59,17 @@ func wantPair(t *testing.T, tool string) (start, end map[string]any) {
 	return start, end
 }
 
-// wantCDP fails unless line has this list, where nil means null.
-func wantCDP(t *testing.T, line map[string]any, want []string) {
+// wantEnd fails unless end has this code and list, where nil means null.
+func wantEnd(t *testing.T, end map[string]any, code proto.ErrorCode, cdp []string) {
 	t.Helper()
-	got, ok := line["cdp"]
-	if !ok {
-		t.Fatalf("no cdp key in %v", line)
+	if end["code"] != string(code) {
+		t.Errorf("code = %v, want %s", end["code"], code)
 	}
-	if want == nil {
+	got, ok := end["cdp"]
+	if !ok {
+		t.Fatalf("no cdp key in %v", end)
+	}
+	if cdp == nil {
 		if got != nil {
 			t.Errorf("cdp = %v, want null", got)
 		}
@@ -81,18 +83,9 @@ func wantCDP(t *testing.T, line map[string]any, want []string) {
 	for _, v := range list {
 		names = append(names, v.(string))
 	}
-	if len(names) != len(want) || !slices.Equal(names, want) {
-		t.Errorf("cdp = %v, want %v", names, want)
+	if !slices.Equal(names, cdp) {
+		t.Errorf("cdp = %v, want %v", names, cdp)
 	}
-}
-
-// wantEnd fails unless end has this code and list.
-func wantEnd(t *testing.T, end map[string]any, code proto.ErrorCode, cdp []string) {
-	t.Helper()
-	if end["code"] != string(code) {
-		t.Errorf("code = %v, want %s", end["code"], code)
-	}
-	wantCDP(t, end, cdp)
 }
 
 // sendPage answers id with the inner result of a navigate to url, and with cdp in
@@ -109,16 +102,6 @@ func (f *fakeHost) sendPage(t *testing.T, id, url string, cdp []string) {
 	}
 	e.CDP = cdp
 	f.send(t, e)
-}
-
-// wantOneWarning stops the daemon and fails unless stderr has one audit warning.
-func wantOneWarning(t *testing.T, h *testDaemon, cs *mcp.ClientSession) {
-	t.Helper()
-	cs.Close()
-	h.stop()
-	if got := strings.Count(h.stderr.String(), "audit log:"); got != 1 {
-		t.Errorf("%d warnings, want 1:\n%s", got, h.stderr.String())
-	}
 }
 
 func TestAuditOneCallTwoLines(t *testing.T) {
@@ -314,6 +297,23 @@ func TestAuditInnerStatusNoLine(t *testing.T) {
 	wantEnd(t, end, audit.CodeOK, []string{})
 }
 
+// TestAuditBadStatusKeepsList has a browser_status reply with no group. The daemon
+// refuses it, but the browser answered, so the list is known.
+func TestAuditBadStatusKeepsList(t *testing.T) {
+	h, cs := startMCPDaemon(t, daemonOpts{})
+	f := h.connect(t, "b1")
+	ch := mcpSend(t.Context(), cs, "browser_status", "")
+	e, err := proto.NewResponseOK(f.nextTool(t, "browser_status").ID, map[string]any{"browser_id": "b1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.send(t, e)
+	block := mcpBlock(t, ch)
+	wantRefusal(t, block, badResponse().Code, badResponse().Source)
+	_, end := wantPair(t, "browser_status")
+	wantEnd(t, end, badResponse().Code, []string{})
+}
+
 // TestAuditBrowserLaunchTwoLines has the browser_status of statusOf inside the
 // call, which adds no line.
 func TestAuditBrowserLaunchTwoLines(t *testing.T) {
@@ -329,7 +329,7 @@ func TestAuditBrowserLaunchTwoLines(t *testing.T) {
 
 func TestAuditLongArgument(t *testing.T) {
 	_, cs := startMCPDaemon(t, daemonOpts{})
-	long := "http://a/" + strings.Repeat("x", 2*audit.Limit)
+	long := "http://a/" + strings.Repeat("x", 2*4096)
 	args := fmt.Sprintf(`{"url":%q}`, long)
 	wantRefusal(t, mcpCall(t, cs, "tab_open", args), proto.CodeNoBrowser, proto.SourceBuiltin)
 
@@ -338,8 +338,8 @@ func TestAuditLongArgument(t *testing.T) {
 		t.Fatal(err)
 	}
 	for line := range bytes.Lines(raw) {
-		if len(line) >= audit.Limit {
-			t.Errorf("a line has %d bytes, want under %d", len(line), audit.Limit)
+		if len(line) >= 4096 {
+			t.Errorf("a line has %d bytes, want under %d", len(line), 4096)
 		}
 	}
 	start, end := wantPair(t, "tab_open")
@@ -416,12 +416,13 @@ func TestAuditConcurrentCallsKeepPairs(t *testing.T) {
 // TestAuditOpenFailureWarnsCallRuns has a folder at the path of the log.
 func TestAuditOpenFailureWarnsCallRuns(t *testing.T) {
 	h, cs := startMCPDaemon(t, daemonOpts{before: func(root string) {
-		if err := os.MkdirAll(filepath.Join(root, "state", "audit.jsonl"), 0o700); err != nil {
+		if err := os.MkdirAll(auditPath(t), 0o700); err != nil {
 			t.Fatal(err)
 		}
 	}})
 	wantRefusal(t, mcpCall(t, cs, "tab_list", ""), proto.CodeNoBrowser, proto.SourceBuiltin)
-	wantOneWarning(t, h, cs)
+	cs.Close()
+	h.wantOneWarning(t, "audit log:")
 }
 
 // TestAuditWriteFailureWarnsOnce closes the file under the daemon. Each of the two
@@ -434,5 +435,6 @@ func TestAuditWriteFailureWarnsOnce(t *testing.T) {
 	for range 2 {
 		wantRefusal(t, mcpCall(t, cs, "tab_list", ""), proto.CodeNoBrowser, proto.SourceBuiltin)
 	}
-	wantOneWarning(t, h, cs)
+	cs.Close()
+	h.wantOneWarning(t, "audit log:")
 }

@@ -157,23 +157,15 @@ func TestAuditSIGTERMWritesEnd(t *testing.T) {
 	root := newRoot(t)
 	ext := startExt(t, root, holdNavigate())
 	p := startProbe(t, root, heldNavigate(filepath.Join(root, "never")))
-	waitRecord(t, ext, func(e proto.Envelope) bool { return e.Tool == "navigate" })
-	pid, err := strconv.Atoi(waitDaemon(t, ext).Client)
+	req := waitRecord(t, ext, func(e proto.Envelope) bool { return e.Tool == "navigate" })
+	pid, err := strconv.Atoi(req.Client)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := syscall.Kill(pid, syscall.SIGTERM); err != nil {
 		t.Fatal(err)
 	}
-	if _, end := p.finish(); end.ExitCode != 0 || end.Signal != "" {
-		t.Errorf("end = %+v, stderr %q", end, p.stderr.String())
-	}
-	if p.stderr.Len() != 0 {
-		t.Errorf("stderr = %q, want empty", p.stderr.String())
-	}
-	calls := auditCalls(t, root)
-	wantTools(t, calls, "tab_open", "navigate")
-	calls[1].wantEnded(t, string(proto.CodeTimeout), nil)
+	wantHeldCallEnded(t, p, root)
 }
 
 // TestAuditStdinCloseWritesEnd ends lba the normal way with a call open. The SDK
@@ -185,6 +177,14 @@ func TestAuditStdinCloseWritesEnd(t *testing.T) {
 	p := startProbe(t, root, heldNavigate(file), "--close-stdin-after", "3")
 	waitRecord(t, ext, func(e proto.Envelope) bool { return e.Tool == "navigate" })
 	resume(t, file)
+	wantHeldCallEnded(t, p, root)
+}
+
+// wantHeldCallEnded checks that lba exits cleanly with its call open, and that the
+// call has an end line with no list. wantCleanEnd does not fit, because the call
+// has no reply.
+func wantHeldCallEnded(t *testing.T, p *probeRun, root string) {
+	t.Helper()
 	if _, end := p.finish(); end.ExitCode != 0 || end.Signal != "" {
 		t.Errorf("end = %+v, stderr %q", end, p.stderr.String())
 	}

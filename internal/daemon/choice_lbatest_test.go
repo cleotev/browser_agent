@@ -45,11 +45,11 @@ func corruptPairing(t *testing.T) {
 	}
 }
 
-// wantOneWarning stops the daemon and fails unless stderr has one pairing warning.
-func (h *testDaemon) wantOneWarning(t *testing.T) {
+// wantOneWarning stops the daemon and fails unless stderr has text once.
+func (h *testDaemon) wantOneWarning(t *testing.T, text string) {
 	t.Helper()
 	h.stop()
-	if n := strings.Count(h.stderr.String(), "pairing file:"); n != 1 {
+	if n := strings.Count(h.stderr.String(), text); n != 1 {
 		t.Errorf("%d warnings, want 1: %s", n, h.stderr.String())
 	}
 }
@@ -252,7 +252,7 @@ func TestPairingCorruptNoChoiceUsesBrowser(t *testing.T) {
 	if r.Browser == nil || r.Browser.Paired {
 		t.Errorf("browser %+v, want unpaired", r.Browser)
 	}
-	h.wantOneWarning(t)
+	h.wantOneWarning(t, "pairing file:")
 }
 
 func TestPairingCorruptWithChoiceNoBrowser(t *testing.T) {
@@ -268,7 +268,7 @@ func TestPairingCorruptWithChoiceNoBrowser(t *testing.T) {
 		}
 	}
 	h.wantNoLines(t, f)
-	h.wantOneWarning(t)
+	h.wantOneWarning(t, "pairing file:")
 }
 
 func TestSetChoice(t *testing.T) {
