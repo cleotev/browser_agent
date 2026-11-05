@@ -24,7 +24,7 @@ const (
 
 	goBuildCall   = "go CGO_ENABLED=0 build -o lba ./cmd/lba"
 	goTestCall    = "go CGO_ENABLED=0 test ./..."
-	goTagTestCall = "go CGO_ENABLED=0 test -tags lbatest ./internal/... ./test/gate/..."
+	goTagTestCall = "go CGO_ENABLED=0 test -tags lbatest ./internal/... ./test/gate/... ./test/acceptance/..."
 	goVetCall     = "go CGO_ENABLED=0 vet ./..."
 	goTagVetCall  = "go CGO_ENABLED=0 vet -tags lbatest ./..."
 	npmCiCall     = "npm in extension: ci --include=dev"

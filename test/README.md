@@ -14,8 +14,9 @@ The issue numbers are the planned users, from the plan of #5.
 | `test/fakeserver` | Stub MCP server that misbehaves on command. | The tests of `test/probe` |
 | `test/fakeext` | Library. A scripted fake extension on the native messaging link. | #7, #16, #17, #19, #21, #23 |
 | `test/fakeext/cmd/fakeext` | The same fake extension as a program. | #22 |
-| `test/fakechrome` | Library. Writes a shell script that stands in for the Chrome binary, and reads what each run logged. | #19 |
+| `test/fakechrome` | Library. Writes a shell script that stands in for the Chrome binary, and reads what each run logged. | #19, #22 |
 | `test/internal/repo` | `Root` finds the repository root. `Build` builds a program. | `test/server`, `test/fakeext`, the tests of `test/probe`, `test/gate`, and `test/acceptance` |
+| `test/acceptance` | Chain tests, tag `lbatest`, and `m1_chrome.sh`, the gate script of G1. Its `--dry-run` lists the steps. `M1_BIN` names the tool folder. | #21, #22, #23 |
 | `test/gate/scratch` | Library, tag `lbatest`. It starts, records, and stops a scratch Chrome. | `test/gate/scratch/cmd/scratch` |
 | `test/gate/scratch/cmd/scratch` | The `scratch` program of the gate runs. | #20, #21, #22, #23, gate scripts |
 | `test/gate/scratch/cmd/fakechrome` | Fake Chrome for the tests of `scratch`. | The tests of `test/gate/scratch` |
@@ -471,6 +472,7 @@ runs := fakechrome.WaitRuns(t, filepath.Dir(path), 1, 5*time.Second)
 - `Runs` takes the folder of the script, not its path. It returns the finished logs, sorted by pid. The script writes the log, so it can come after the exec.
 - `WaitRuns` polls `Runs` until the folder holds at least `n` logs, and fails the test at the limit. It returns all logs it read, so a test that needs exactly `n` checks the length.
 - The cleanup stops each logged process by pid, never by name or pattern. Make the temporary folder before `Write`, so that the cleanup runs before the folder goes.
+- The cleanup stops a process only if its `ps` line has the script path. A tail that `exec`s another program must keep `"$0"` in the argv of that program, or the process stays.
 
 ## Run the tests
 
@@ -483,6 +485,6 @@ go test -race ./test/...
 
 `T-xx` tags in test comments refer to the plan on the pull request for issue #5, where it is posted as a comment.
 
-The packages under `test/gate` have the tag `lbatest`, so these runs skip them. Add `-tags lbatest` for them.
+The packages under `test/gate` and `test/acceptance` have the tag `lbatest`, so these runs skip them. Add `-tags lbatest` for them.
 
-`make test` and `make vet` cover the same packages with the rest of the repository, and `make test` runs `test/gate` with the tag. The tests need no Chrome. They build child binaries into temp dirs, and `git status --short` must show no binary after a run.
+`make test` and `make vet` cover the same packages with the rest of the repository, and `make test` runs `test/gate` and `test/acceptance` with the tag. The tests need no Chrome. They build child binaries into temp dirs, and `git status --short` must show no binary after a run.

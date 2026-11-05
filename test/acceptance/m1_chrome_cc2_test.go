@@ -1,0 +1,332 @@
+//go:build lbatest
+
+package acceptance
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+
+	"github.com/cleotev/browser_agent/test/internal/repo"
+)
+
+// These tests run m1_chrome.sh with no Chrome, on one stub copied under each tool
+// name. G1 is the first real run, and a wrong pid presses a window of another
+// process, so the pid rule gets a run here and not only a grep.
+
+var cc2IDs = []string{"T19", "UC7", "UC6-open", "UC6-closed", "UC18", "UC12", "END"}
+
+const cc2Plist = `<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict><key>CFBundleShortVersionString</key><string>1.2.3.4</string></dict></plist>`
+
+func cc2Write(t *testing.T, path, body string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(body), 0o700); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func cc2Read(t *testing.T, path string) string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+func cc2Same(s string) string { return s }
+
+// cc2Copy writes a copy of the script with change applied, in a tree with a built
+// extension, and returns its path. The script finds that tree from its own path. A
+// stub needs no time to settle.
+func cc2Copy(t *testing.T, change func(string) string) string {
+	t.Helper()
+	tree := t.TempDir()
+	body := strings.Replace(cc2Read(t, "m1_chrome.sh"), "CC2_SETTLE=3 ", "CC2_SETTLE=0 ", 1)
+	cc2Write(t, filepath.Join(tree, "test", "acceptance", "m1_chrome.sh"), change(body))
+	cc2Write(t, filepath.Join(tree, "extension", "dist", "worker.js"), "")
+	return filepath.Join(tree, "test", "acceptance", "m1_chrome.sh")
+}
+
+// cc2Stubs returns a new folder with the stub under each tool name, and the probe
+// lines of each list.
+func cc2Stubs(t *testing.T, canned map[string][]string) string {
+	t.Helper()
+	dir := t.TempDir()
+	stub := cc2Read(t, filepath.Join("testdata", "m1stub.sh"))
+	for _, tool := range []string{"scratch", "uidrive", "lba", "probe", "server", "ps"} {
+		cc2Write(t, filepath.Join(dir, tool), stub)
+	}
+	for name, lines := range canned {
+		end := `{"kind":"end","steps":1,"answered":1,"missing":0,"exit_code":0}`
+		cc2Write(t, filepath.Join(dir, "canned", name+".lines"), strings.Join(append(slices.Clone(lines), end), "\n")+"\n")
+	}
+	cc2Write(t, filepath.Join(dir, "Info.plist"), cc2Plist)
+	return dir
+}
+
+// cc2Reply returns one probe line, in the shape of test/README.md.
+func cc2Reply(step int, block string) string {
+	line, err := json.Marshal(map[string]any{"step": step, "kind": "call", "id": step + 1, "status": "result", "is_error": false, "text": block})
+	if err != nil {
+		panic(err)
+	}
+	return string(line)
+}
+
+func cc2Launch(profile string, started bool) string {
+	return fmt.Sprintf(`{"events":[],"browser":{"profile":%q},"result":{"paired":true,"started":%t}}`, profile, started)
+}
+
+// cc2Canned returns the probe lines of a good run, by list name. In a list that
+// settles first, the first call is step 2.
+func cc2Canned() map[string][]string {
+	declined := `{"events":[],"code":"bind_declined","source":"user"}`
+	ambiguous := `{"events":[],"code":"ambiguous_browser","source":"builtin"}`
+	return map[string][]string{
+		"t19": {
+			cc2Reply(1, cc2Launch("Default", true)), cc2Reply(2, cc2Launch("Default", false)), cc2Reply(3, `{"tab_id":12}`),
+			cc2Reply(4, `{"tab_id":12}`), cc2Reply(5, `{"tab_id":12,"page":{"text":"webdriver: false\nvisibilityState: visible"}}`),
+		},
+		"uc7-decline":  {cc2Reply(1, declined)},
+		"uc7-confirm":  {cc2Reply(1, cc2Launch("Default", false))},
+		"uc6-open":     {cc2Reply(2, cc2Launch("Default", false))},
+		"uc6-closed":   {cc2Reply(2, cc2Launch("Profile 1", false))},
+		"uc18-decline": {cc2Reply(2, declined)},
+		"uc18-both":    {cc2Reply(2, ambiguous), cc2Reply(3, ambiguous)},
+	}
+}
+
+// cc2ScriptRun is the end of one script run.
+type cc2ScriptRun struct {
+	out  string
+	code int
+	log  []string
+}
+
+// cc2RunScript runs the script on the stubs in dir. An outer LBA value must not leak
+// in. CC2_PID is set to prove that the script does not take it from the environment.
+func cc2RunScript(t *testing.T, script, dir, mode, bin string, args ...string) cc2ScriptRun {
+	t.Helper()
+	cmd := exec.Command("/bin/bash", append([]string{script}, args...)...)
+	cmd.Env = append(repo.EnvWithout("PATH", "LBA_HOME", "LBA_TEST_ROOT", "LBA_TEST_CHROME_HOME", "LBA_GATE_OUT", "M1_BIN", "M1_CHROME_PLIST", "CC2_PID"),
+		"PATH="+dir+":/usr/bin:/bin", "M1_BIN="+bin, "M1_CHROME_PLIST="+filepath.Join(dir, "Info.plist"),
+		"M1STUB_DIR="+dir, "M1STUB_MODE="+mode, "CC2_PID=1")
+	out, err := cmd.CombinedOutput()
+	if exit := (*exec.ExitError)(nil); err != nil && !errors.As(err, &exit) {
+		t.Fatal(err)
+	}
+	r := cc2ScriptRun{out: string(out), code: cmd.ProcessState.ExitCode()}
+	if data, err := os.ReadFile(filepath.Join(dir, "log")); err == nil {
+		r.log = strings.Split(strings.TrimSpace(string(data)), "\n")
+	}
+	for _, line := range r.log { // A stub that stays must have got its stop.
+		if pid, ok := strings.CutPrefix(line, "background pid "); ok {
+			n, err := strconv.Atoi(pid)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !errors.Is(syscall.Kill(n, 0), syscall.ESRCH) {
+				t.Errorf("pid %d still runs", n)
+			}
+		}
+	}
+	return r
+}
+
+func TestM1ChromeDryRunCC2(t *testing.T) {
+	script := cc2Copy(t, cc2Same)
+	dir := cc2Stubs(t, nil)
+	for _, bin := range []string{"", dir} {
+		r := cc2RunScript(t, script, dir, "", bin, "--dry-run")
+		lines := strings.Split(strings.TrimSpace(r.out), "\n")
+		if r.code != 0 || len(lines) != len(cc2IDs) {
+			t.Fatalf("M1_BIN %q: exit %d\n%s", bin, r.code, r.out)
+		}
+		if r.log != nil {
+			t.Errorf("M1_BIN %q: a stub ran: %q", bin, r.log)
+		}
+		for i, id := range cc2IDs {
+			if !strings.HasPrefix(lines[i], "STEP "+id+": ") {
+				t.Errorf("line %d = %q, want step %s", i, lines[i], id)
+			}
+		}
+		if text := strings.ToLower(r.out); strings.Contains(text, "person") || strings.Contains(text, "manual") {
+			t.Errorf("a step is not for a subagent:\n%s", r.out)
+		}
+	}
+	broken := cc2Copy(t, func(s string) string { return strings.Replace(s, "cc2_t19() {", "cc2_gone() {", 1) })
+	if r := cc2RunScript(t, broken, dir, "", dir, "--dry-run"); r.code != 1 || !strings.HasPrefix(r.out, "FAIL T19: ") {
+		t.Errorf("a step with no function: exit %d\n%s", r.code, r.out)
+	}
+}
+
+// TestM1ChromeScriptRule pins what a run cannot show: no other way to a pid exists.
+func TestM1ChromeScriptRule(t *testing.T) {
+	script := cc2Read(t, "m1_chrome.sh")
+	if n := strings.Count(script, "CC2_PID="); n != 2 {
+		t.Errorf("%d assignments of CC2_PID, want the clear and cc2_take_pid", n)
+	}
+	if n := strings.Count(script, `/uidrive"`); n != 1 {
+		t.Errorf("%d uidrive calls, want the one in cc2_ui", n)
+	}
+	for _, banned := range []string{"pgrep", "scratch pid", "/bin/ps"} {
+		if strings.Contains(script, banned) {
+			t.Errorf("the script has %q", banned)
+		}
+	}
+}
+
+func TestM1ChromeStubRunCC2(t *testing.T) {
+	t.Parallel()
+	dir := cc2Stubs(t, cc2Canned())
+	r := cc2RunScript(t, cc2Copy(t, cc2Same), dir, "", dir)
+	if r.code != 0 {
+		t.Fatalf("exit %d\n%s", r.code, r.out)
+	}
+	out := filepath.Join(dir, "gate", "out")
+	table := cc2Read(t, filepath.Join(out, "M1.md"))
+	for _, id := range cc2IDs {
+		if strings.Count(r.out, "PASS "+id+": ") != 1 || !strings.Contains(table, "| 1.2.3.4 | "+id+" | PASS | ") {
+			t.Errorf("no one PASS line and row for %s:\n%s\n%s", id, r.out, table)
+		}
+	}
+
+	// The pid rule: each uidrive and ps call has the last pid that scratch printed, and
+	// a stop ends that pid.
+	pid, pids := "", map[string]bool{}
+	var stops, presses []string
+	for _, line := range r.log {
+		f := strings.Fields(line)
+		switch {
+		case f[0] == "printed":
+			pid = f[1]
+			pids[pid] = true
+		case f[0] == "uidrive":
+			if len(f) < 3 || pid == "" || f[2] != pid {
+				t.Errorf("%q, want pid %q", line, pid)
+			}
+			if f[1] == "press" {
+				presses = append(presses, strings.Join(f[3:], " "))
+			}
+		case f[0] == "ps" && line != "ps -ww -o command= -p "+pid:
+			t.Errorf("%q, want pid %q", line, pid)
+		case f[0] == "scratch" && f[1] == "pid":
+			t.Errorf("%q ran", line)
+		case f[0] == "scratch" && f[1] == "stop":
+			pid = ""
+			stops = append(stops, strings.TrimPrefix(line, "scratch "))
+		}
+	}
+	if len(pids) != 5 {
+		t.Errorf("pids %v, want a new one for each of 5 Chromes", pids)
+	}
+	home := filepath.Join(dir, "gate", "home")
+	stop := "stop @" + home
+	if want := []string{stop, stop, stop, stop, stop, "stop --pass @" + home + "2", "stop --pass @" + home}; !slices.Equal(stops, want) {
+		t.Errorf("stops %q, want %q", stops, want)
+	}
+
+	// By the stub, the first press exits 5 and the third exits 4.
+	confirm, decline := "--role AXButton --name Confirm", "--role AXButton --name Decline"
+	if want := []string{confirm, confirm + " --index 0", decline, decline, confirm, confirm, confirm, decline}; !slices.Equal(presses, want) {
+		t.Errorf("presses %q, want %q", presses, want)
+	}
+	at := slices.IndexFunc(r.log, func(line string) bool { return strings.HasPrefix(line, "uidrive press") })
+	if !strings.HasPrefix(r.log[at+1], "uidrive list") || !strings.Contains(r.log[at+2], "--index 0") {
+		t.Errorf("after exit 5: %q", r.log[at:at+3])
+	}
+	saved, err := filepath.Glob(filepath.Join(out, "press-Confirm-*.list"))
+	if err != nil || len(saved) != 1 {
+		t.Errorf("saved lists %q, err %v", saved, err)
+	}
+	for _, name := range []string{"uc7-prompt.png", "ext-a"} {
+		if _, err := os.Stat(filepath.Join(out, name)); err != nil {
+			t.Error(err)
+		}
+	}
+
+	// The real probe must accept each list. It exits 2 for a bad list, and 1 for this
+	// child, which gives no handshake.
+	probe, err := repo.Build(t.TempDir(), "./test/probe")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lists, err := filepath.Glob(filepath.Join(out, "*.json"))
+	if err != nil || len(lists) != len(cc2Canned()) {
+		t.Fatalf("lists %q, err %v", lists, err)
+	}
+	for _, list := range lists {
+		cmd := exec.Command(probe, "--calls", list, "--", "/usr/bin/true")
+		if text, _ := cmd.CombinedOutput(); cmd.ProcessState.ExitCode() != 1 {
+			t.Errorf("%s: exit %d\n%s", list, cmd.ProcessState.ExitCode(), text)
+		}
+	}
+}
+
+func TestM1ChromeStubFailures(t *testing.T) {
+	for _, tt := range []struct {
+		name, mode, id, reason string
+		change                 func(c map[string][]string)
+	}{
+		{name: "ps with an extra flag", mode: "ps-flag", id: "T19", reason: "ps line"},
+		{name: "press exits 5 twice", mode: "five-twice", id: "T19", reason: "--index 0 exited with 5"},
+		{name: "focus guard", mode: "focus", id: "T19", reason: "press Confirm exited with 3"},
+		{name: "pid that is not a number", mode: "bad-adopt", id: "T19", reason: "no plain pid"},
+		{name: "other extension ID", mode: "other-id", id: "UC12", reason: "extension ID bbbb"},
+		{name: "second call started", id: "T19", reason: "second call", change: func(c map[string][]string) {
+			c["t19"][1] = cc2Reply(2, cc2Launch("Default", true))
+		}},
+		{name: "hand-off started", id: "UC6-open", reason: "open profile", change: func(c map[string][]string) {
+			c["uc6-open"][0] = cc2Reply(2, cc2Launch("Default", true))
+		}},
+		{name: "launch_failed on a hand-off", id: "UC6-closed", reason: "closed profile", change: func(c map[string][]string) {
+			c["uc6-closed"][0] = cc2Reply(2, `{"events":[],"code":"launch_failed","source":"builtin"}`)
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			canned := cc2Canned()
+			if tt.change != nil {
+				tt.change(canned)
+			}
+			dir := cc2Stubs(t, canned)
+			r := cc2RunScript(t, cc2Copy(t, cc2Same), dir, tt.mode, dir)
+			if r.code != 1 || !strings.Contains(r.out, "FAIL "+tt.id+": ") || !strings.Contains(r.out, tt.reason) {
+				t.Errorf("exit %d, want 1, FAIL %s, and %q:\n%s", r.code, tt.id, tt.reason, r.out)
+			}
+			if last := r.log[len(r.log)-1]; last != "scratch stop @"+filepath.Join(dir, "gate", "home") {
+				t.Errorf("last call %q, want a stop of the first home", last)
+			}
+			if _, err := os.Stat(filepath.Join(dir, "gate", "out", "ext-a")); err != nil {
+				t.Error(err)
+			}
+			if tt.mode == "bad-adopt" && strings.Contains(strings.Join(r.log, "\n"), "uidrive") {
+				t.Errorf("uidrive ran with a bad pid: %q", r.log)
+			}
+		})
+	}
+	t.Run("missing tool", func(t *testing.T) {
+		t.Parallel()
+		dir := cc2Stubs(t, nil)
+		if err := os.Remove(filepath.Join(dir, "probe")); err != nil {
+			t.Fatal(err)
+		}
+		r := cc2RunScript(t, cc2Copy(t, cc2Same), dir, "", dir)
+		if r.code != 1 || !strings.Contains(r.out, "FAIL prereq: no tool") || r.log != nil {
+			t.Errorf("exit %d, log %q\n%s", r.code, r.log, r.out)
+		}
+	})
+}
