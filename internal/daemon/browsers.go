@@ -88,6 +88,7 @@ func (d *Daemon) addLink(conn transport.Link) {
 	d.broadcastLocked()
 	d.wg.Go(func() { d.writeLoop(l) })
 	d.wg.Go(func() { d.readLoop(l) })
+	d.wg.Go(func() { d.pingLoop(l) })
 	d.mu.Unlock()
 }
 

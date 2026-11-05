@@ -254,7 +254,15 @@ type fakeHost struct {
 // dial connects a fake host that reads its socket.
 func (h *testDaemon) dial(t *testing.T) *fakeHost {
 	t.Helper()
+	return h.dialPinged(t, nil)
+}
+
+// dialPinged is dial with the function of onPing set before the first read, so a
+// ping of a short ticker cannot reach the inbox first.
+func (h *testDaemon) dialPinged(t *testing.T, ping func(proto.Envelope)) *fakeHost {
+	t.Helper()
 	f := h.dialStopped(t)
+	f.onPing(ping)
 	go f.read()
 	return f
 }

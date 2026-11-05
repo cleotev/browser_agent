@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"strings"
 
 	"github.com/cleotev/browser_agent/internal/proto"
 )
@@ -58,10 +59,14 @@ func (d *Daemon) inbound(l *link, e proto.Envelope) {
 
 // onResponse gives e to the call that waits for it. With no waiter it drops e: the
 // call has ended, and a late response is not an error. A protocol_mismatch marks
-// the link in every case, also on a late response.
+// the link in every case, also on a late response or a ping answer.
 func (d *Daemon) onResponse(l *link, e proto.Envelope) {
 	if e.Error != nil && e.Error.Code == proto.CodeProtocolMismatch {
 		d.markMismatch(l, *e.Error)
+	}
+	if strings.HasPrefix(e.ID, l.pingPrefix) {
+		d.onPingAnswer(l)
+		return
 	}
 	d.mu.Lock()
 	ch, ok := l.pending[e.ID]
