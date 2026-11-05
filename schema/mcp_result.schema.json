@@ -1,0 +1,85 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/cleotev/browser_agent/schema/mcp_result.schema.json",
+  "oneOf": [
+    { "$ref": "#/$defs/success" },
+    { "$ref": "#/$defs/failure" }
+  ],
+  "$defs": {
+    "event": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name", "tab_ids", "reason"],
+          "properties": {
+            "name": { "const": "debugger_detached" },
+            "tab_ids": { "$ref": "messages.schema.json#/$defs/tab_ids" },
+            "reason": { "$ref": "messages.schema.json#/$defs/detach_reason" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name"],
+          "properties": {
+            "name": { "const": "group_lost" }
+          }
+        }
+      ]
+    },
+    "browser": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "label", "os", "host", "profile", "chrome_version"],
+      "properties": {
+        "name": { "type": "string" },
+        "label": { "type": ["string", "null"] },
+        "os": { "type": "string" },
+        "host": { "type": "string" },
+        "profile": { "type": ["string", "null"] },
+        "chrome_version": { "type": "string" }
+      }
+    },
+    "success": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["events", "browser", "result"],
+      "properties": {
+        "events": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/event" }
+        },
+        "browser": { "$ref": "#/$defs/browser" },
+        "tab_id": { "$ref": "messages.schema.json#/$defs/tab_id" },
+        "page": { "$ref": "messages.schema.json#/$defs/page" },
+        "result": {
+          "anyOf": [
+            { "$ref": "messages.schema.json#/$defs/fields_browser_status" },
+            { "$ref": "messages.schema.json#/$defs/fields_browser_launch" },
+            { "$ref": "messages.schema.json#/$defs/fields_tab_open" },
+            { "$ref": "messages.schema.json#/$defs/fields_tab_close" },
+            { "$ref": "messages.schema.json#/$defs/fields_tab_list" },
+            { "$ref": "messages.schema.json#/$defs/fields_navigate" },
+            { "$ref": "messages.schema.json#/$defs/fields_page_text" }
+          ]
+        }
+      }
+    },
+    "failure": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["events", "code", "message", "fix", "source"],
+      "properties": {
+        "events": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/event" }
+        },
+        "code": { "$ref": "messages.schema.json#/$defs/error_code" },
+        "message": { "type": "string", "minLength": 1 },
+        "fix": { "type": "string", "minLength": 1 },
+        "source": { "$ref": "messages.schema.json#/$defs/error_source" }
+      }
+    }
+  }
+}
