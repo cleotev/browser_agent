@@ -15,13 +15,15 @@
 # M1_SECTIONS
 #           The sections to run, in order. Each name has a <name>_steps function. A
 #           test of one section names only that section, so a new section does not
-#           change it. The default holds every section, CC2 first, because CC1 needs
-#           what its launch and bind prove.
-# M1_SETTLE, M1_STOP_TRIES, M1_READY_TRIES, M1_BUTTON_WAIT
+#           change it. A section can also have a <name>_prereqs function, which
+#           prints its own PREREQ lines in both modes. The default holds every
+#           section, CC2 first, because CC1 needs what its launch and bind prove.
+# M1_SETTLE, M1_STOP_TRIES, M1_READY_TRIES, M1_BUTTON_WAIT, M1_PANEL_TRIES
 #           The wait for a host link, in seconds, the tries of 0.2 s for a probe to
-#           end, the tries of one browser_status for the first host link, and the
-#           seconds to look for the toolbar button. The stub tests lower them,
-#           because a stub takes no time.
+#           end, the tries of one browser_status for the first host link, the
+#           seconds to look for the toolbar button, and the tries of 1 s to find a
+#           tool name in the panel. The stub tests lower them, because a stub takes
+#           no time.
 #
 # The frame must stay small, and it has no knowledge of a step. Bash 3.2: no
 # associative arrays, and no empty arrays under set -u.
@@ -41,7 +43,17 @@ M1_FAILED=0 # The soft steps that failed.
 m1_scratch() { "$M1_BIN/scratch" "$@"; }
 
 # m1_note writes one line to the note of the step. A row of M1.md must stay one row.
-m1_note() { printf '%s' "$*" | tr '\n|' '  ' | cut -c1-300 > "$M1_NOTE"; }
+# M1.md gets committed, so fixed words replace the home path and the host name. This
+# comes before the cut, which could leave a part of either.
+m1_note() {
+  local text=$* home=${HOME:-} host
+  host=$(/bin/hostname 2> /dev/null) || host=
+  host=${host%%.*}
+  home=${home%/}
+  [ -z "$home" ] || text=${text//"$home"/[home]}
+  [ -z "$host" ] || text=${text//"$host"/[host]}
+  printf '%s' "$text" | tr '\n|' '  ' | cut -c1-300 > "$M1_NOTE"
+}
 
 # m1_fail ends a step, or the run if no step runs yet.
 m1_fail() {
@@ -138,13 +150,11 @@ CC2_LAUNCH='{"call":"browser_launch","timeout":"60s"}'
 CC2_STATUS='{"call":"browser_status","timeout":"30s"}'
 CC2_SETTLE=${M1_SETTLE:-3} # Each host needs this time to link to a new daemon.
 CC2_STOP_TRIES=${M1_STOP_TRIES:-50}
-CC2_TRAP=cc2_probe_stop # The EXIT trap of a step with a probe.
 CC2_EXT_ID=
 CC2_PORT=
 CC2_SERVER_PID=
-CC2_PROBE_PID=
+CC2_PROBES= # The probes of a step that still run, as pid:name, split by spaces.
 CC2_OUT=
-CC2_DONE=
 
 # CC2_PID is the scratch Chrome of a step. uidrive does not tie its pid to the scratch
 # run, so a wrong pid can reach the real Chrome. cc2_take_pid is the one place that
@@ -223,19 +233,19 @@ cc2_press() {
 
 # cc2_probe starts one probe in the background, on lba mcp with the flags that follow
 # the list. The list ends in a wait_file, because a probe must not cancel: a cancel in
-# the window opens no prompt. cc2_probe_stop releases it.
+# the window opens no prompt. cc2_probe_stop releases it. A step can have more than
+# one probe at a time. CC2_OUT then names the last one.
 cc2_probe() {
-  local name=$1 list=$2
+  local name=$1 list=$2 fin=$LBA_GATE_OUT/$1.done
   shift 2
   CC2_OUT=$LBA_GATE_OUT/$name.out
-  CC2_DONE=$LBA_GATE_OUT/$name.done
-  rm -f -- "$CC2_DONE"
+  rm -f -- "$fin"
   : > "$CC2_OUT" # cc2_block must find the file.
-  printf '[%s,{"wait_file":"%s","timeout":"180s"}]\n' "$list" "$CC2_DONE" > "$LBA_GATE_OUT/$name.json"
+  printf '[%s,{"wait_file":"%s","timeout":"180s"}]\n' "$list" "$fin" > "$LBA_GATE_OUT/$name.json"
   "$M1_BIN/probe" --calls "$LBA_GATE_OUT/$name.json" -- "$M1_BIN/lba" mcp "$@" \
     < /dev/null > "$CC2_OUT" 2> "$LBA_GATE_OUT/$name.err" &
-  CC2_PROBE_PID=$!
-  trap "$CC2_TRAP" EXIT # A failed step must leave no probe.
+  CC2_PROBES="$CC2_PROBES $!:$name"
+  trap cc2_probe_stop EXIT # A failed step must leave no probe.
 }
 
 # cc2_settled starts a probe whose calls wait until each host has linked to the new
@@ -249,21 +259,29 @@ cc2_settled() {
   : > "$go"
 }
 
-# cc2_probe_stop stops the probe of the step by its recorded pid. It is the EXIT trap
-# of a step, so a failed step leaves no probe. It returns the exit code of the probe.
+# cc2_probe_stop stops each probe of the step by its recorded pid. It is the EXIT trap
+# of a step, so a failed step leaves no probe. It returns the last exit code that is
+# not 0.
 cc2_probe_stop() {
-  local pid=$CC2_PROBE_PID rc=0 n=0
-  [ -n "$pid" ] || return 0
-  CC2_PROBE_PID=
-  : > "$CC2_DONE"
-  while kill -0 "$pid" 2> /dev/null && [ "$n" -lt "$CC2_STOP_TRIES" ]; do
-    sleep 0.2
-    n=$((n + 1))
+  local probes=$CC2_PROBES probe pid end rc=0 n
+  CC2_PROBES=
+  for probe in $probes; do
+    : > "$LBA_GATE_OUT/${probe#*:}.done"
   done
-  if kill -0 "$pid" 2> /dev/null; then
-    kill -TERM "$pid" 2> /dev/null || true
-  fi
-  wait "$pid" 2> /dev/null || rc=$?
+  for probe in $probes; do
+    pid=${probe%%:*}
+    n=0
+    while kill -0 "$pid" 2> /dev/null && [ "$n" -lt "$CC2_STOP_TRIES" ]; do
+      sleep 0.2
+      n=$((n + 1))
+    done
+    if kill -0 "$pid" 2> /dev/null; then
+      kill -TERM "$pid" 2> /dev/null || true
+    fi
+    end=0
+    wait "$pid" 2> /dev/null || end=$?
+    [ "$end" = 0 ] || rc=$end
+  done
   return "$rc"
 }
 
@@ -281,22 +299,26 @@ cc2_block() {
     line=$(/usr/bin/jq -R -c --argjson s "$step" 'fromjson? | select(.kind == "call" and .step == $s)' "$CC2_OUT")
     [ -z "$line" ] || break
     [ "$SECONDS" -lt "$end" ] || m1_fail "no reply to probe step $step in $CC2_OUT"
-    sleep 1
+    sleep 0.1
   done
   printf '%s\n' "$line" | /usr/bin/jq -e -c 'select(.status == "result") | .text | fromjson' ||
     m1_fail "probe step $step: $line"
 }
 
-# cc2_want fails the step unless the JSON fits the jq filter.
+# cc2_want fails the step unless the JSON fits the jq filter. jq arguments can follow
+# the text.
 cc2_want() {
-  printf '%s\n' "$1" | /usr/bin/jq -e "$2" > /dev/null || m1_fail "$3: $1"
+  local block=$1 filter=$2 what=$3
+  shift 3
+  printf '%s\n' "$block" | /usr/bin/jq -e "$@" "$filter" > /dev/null 2>&1 || m1_fail "$what: $block"
 }
 
 # cc2_want_step is cc2_want on the block of one list step.
 cc2_want_step() {
-  local block
-  block=$(cc2_block "$1")
-  cc2_want "$block" "$2" "$3"
+  local step=$1 filter=$2 what=$3 block
+  shift 3
+  block=$(cc2_block "$step")
+  cc2_want "$block" "$filter" "$what" "$@"
 }
 
 cc2_unpair() { rm -f -- "$LBA_TEST_ROOT/state/pairing.json"; }
@@ -482,6 +504,7 @@ CC1_MARKER=LBA-TEXT-MARKER-7
 CC1_AX_TREE=Accessibility.getFullAXTree
 CC1_READY_TRIES=${M1_READY_TRIES:-20}
 CC1_BUTTON_WAIT=${M1_BUTTON_WAIT:-15}
+CC1_PANEL_TRIES=${M1_PANEL_TRIES:-5}
 CC1_BAD=   # The steps of a NAV row that gave a false timeout.
 CC1_PANEL= # The miss of cc1_panel_wait, for the note of the row.
 
@@ -492,11 +515,6 @@ CC1_PANEL= # The miss of cc1_panel_wait, for the note of the row.
 CC1_KEEP='LBA-KEEP-VISIBLE LBA-KEEP-OFFSCREEN-LEFT LBA-KEEP-OFFSCREEN-TOP'
 CC1_DROP='LBA-DROP-DISPLAY-NONE LBA-DROP-HIDDEN-INPUT LBA-DROP-PASSWORD LBA-DROP-TEXT-INPUT LBA-DROP-TEXTAREA LBA-DROP-STYLE-DISPLAY LBA-DROP-STYLE-VISIBILITY'
 CC1_FIELDS='LBA-DROP-CONTENTEDITABLE 8675309 2187'
-
-# The second probe of UC19. See cc1_swap.
-CC1_OTHER_PID=
-CC1_OTHER_OUT=
-CC1_OTHER_DONE=
 
 cc1_prereqs() { printf 'PREREQ network: https://example.com/ for T1\n'; }
 
@@ -513,9 +531,15 @@ cc1_host() {
 # timeout comes back as a block and not as a probe failure.
 cc1_nav() { printf '{"call":"navigate","args":{"tab_id":"$tab.tab_id","url":"%s"},"timeout":"40s"}' "$1"; }
 
+# cc1_go prints the steps that open a tab and load a test page in it.
+cc1_go() { printf '%s,%s' "$CC1_OPEN" "$(cc1_nav "$(cc1_page "$1")")"; }
+
+# cc1_tab_call prints a call of a tool on one tab. The id is raw JSON.
+cc1_tab_call() { printf '{"call":"%s","args":{"tab_id":%s},"timeout":"30s"}' "$1" "$2"; }
+
 # cc1_once runs one probe to its end in the foreground. The steps of a list are all
-# bounded, so it has no slot and no trap. --calls stays first, because the stub reads
-# the name of the list from it.
+# bounded, so it is not in CC2_PROBES and has no trap. --calls stays first, because
+# the stub reads the name of the list from it.
 cc1_once() {
   local name=$1 list=$2 rc=0
   shift 2
@@ -525,28 +549,26 @@ cc1_once() {
   [ "$rc" = 0 ] || m1_fail "probe $name exited with $rc, see $name.out"
 }
 
-# cc1_want is cc2_want with jq arguments after the text.
-cc1_want() {
-  local block=$1 filter=$2 what=$3
-  shift 3
-  printf '%s\n' "$block" | /usr/bin/jq -e "$@" "$filter" > /dev/null 2>&1 || m1_fail "$what: $block"
+# cc1_block is cc2_block on a named probe. The local CC2_OUT reaches cc2_block by
+# dynamic scope, so it works on a foreground probe and after a background one.
+cc1_block() {
+  local CC2_OUT=$LBA_GATE_OUT/$1.out
+  cc2_block "$2"
 }
 
-# cc1_want_once checks one step of a named probe. The local CC2_OUT reaches cc2_block
-# by dynamic scope, so it works on a foreground probe and after a background one.
+# cc1_want_once is cc2_want_step on a named probe: name, then the arguments of
+# cc2_want_step.
 cc1_want_once() {
-  local name=$1 step=$2 filter=$3 what=$4 block
-  local CC2_OUT=$LBA_GATE_OUT/$name.out
-  shift 4
-  block=$(cc2_block "$step")
-  cc1_want "$block" "$filter" "$what" "$@"
+  local CC2_OUT=$LBA_GATE_OUT/$1.out
+  shift
+  cc2_want_step "$@"
 }
 
 # cc1_field prints one jq value of one step of a named probe. Its callers run it in
 # a command substitution, where bash turns set -e off, so the exit is explicit.
 cc1_field() {
-  local CC2_OUT=$LBA_GATE_OUT/$1.out block
-  block=$(cc2_block "$2") || exit 1
+  local block
+  block=$(cc1_block "$1" "$2") || exit 1
   printf '%s\n' "$block" | /usr/bin/jq -c "$3"
 }
 
@@ -554,10 +576,9 @@ cc1_field() {
 # wait. A no_browser answer takes about 2 s, so the loop paces itself.
 cc1_ready() {
   local n=0 block=
-  local CC2_OUT=$LBA_GATE_OUT/cc1-ready.out
   while [ "$n" -lt "$CC1_READY_TRIES" ]; do
     cc1_once cc1-ready "$CC2_STATUS" "$@"
-    block=$(cc2_block 1)
+    block=$(cc1_block cc1-ready 1)
     if printf '%s\n' "$block" | /usr/bin/jq -e '.browser.name' > /dev/null; then
       return 0
     fi
@@ -574,32 +595,6 @@ cc1_open() {
 cc1_close() {
   cc2_probe_end
   m1_scratch stop
-}
-
-# cc1_swap exchanges the slot of cc2_probe with a second slot, so UC19 can have two
-# probes in the background. A nested subshell could not keep its EXIT trap.
-cc1_swap() {
-  local pid=$CC2_PROBE_PID out=$CC2_OUT fin=$CC2_DONE
-  CC2_PROBE_PID=$CC1_OTHER_PID
-  CC2_OUT=$CC1_OTHER_OUT
-  CC2_DONE=$CC1_OTHER_DONE
-  CC1_OTHER_PID=$pid
-  CC1_OTHER_OUT=$out
-  CC1_OTHER_DONE=$fin
-}
-
-cc1_stop_both() {
-  local rc=0
-  cc2_probe_stop || rc=$?
-  cc1_swap
-  cc2_probe_stop || rc=$?
-  return "$rc"
-}
-
-cc1_end_both() {
-  local rc=0
-  cc1_stop_both || rc=$?
-  [ "$rc" = 0 ] || m1_fail "a probe of the pair exited with $rc"
 }
 
 # cc1_closed_port prints a loopback port that refuses. A connection failure must not
@@ -685,15 +680,15 @@ cc1_action() {
 # cc1_panel_wait goes on either way, because the image is the evidence of the panel.
 cc1_panel_wait() {
   local n=0
-  while [ "$n" -lt 5 ]; do
+  while [ "$n" -lt "$CC1_PANEL_TRIES" ]; do
     cc1_dump "$1-panel"
     if grep -qF -- "$2" "$LBA_GATE_OUT/$1-panel.ax"; then
       return 0
     fi
     n=$((n + 1))
-    sleep 1
+    [ "$n" = "$CC1_PANEL_TRIES" ] || sleep 1
   done
-  printf 'NOTE no %s in %s-panel.ax after 5 tries\n' "$2" "$1"
+  printf 'NOTE no %s in %s-panel.ax after %s tries\n' "$2" "$1" "$CC1_PANEL_TRIES"
   CC1_PANEL=" No $2 in $1-panel.ax."
 }
 
@@ -708,12 +703,15 @@ cc1_shot() {
 # links resolved as the system reports it.
 cc1_probe_path() { printf '%s/probe' "$(cd "$M1_BIN" && pwd -P)"; }
 
-# cc1_audit checks the whole audit file against a jq filter, with $p the probe path.
+# cc1_audit checks the whole audit file against a jq filter, with $p the probe path
+# and $a the CDP command of page_text. END removes the root, so a failure names the
+# copy of UC21.
 cc1_audit() {
   local file=$LBA_TEST_ROOT/state/audit.jsonl path
   path=$(cc1_probe_path)
   [ -f "$file" ] || m1_fail "audit: no file $file"
-  /usr/bin/jq -e -s --arg p "$path" "$1" "$file" > /dev/null 2>&1 || m1_fail "audit: $2, see $file"
+  /usr/bin/jq -e -s --arg p "$path" --arg a "$CC1_AX_TREE" "$1" "$file" > /dev/null 2>&1 ||
+    m1_fail "audit: $2, see audit.jsonl"
 }
 
 # cc1_nav_want is cc1_want_once for a NAV row. A timeout is noted and the row goes
@@ -721,15 +719,14 @@ cc1_audit() {
 # that reason, so such a failure names the timeout first.
 cc1_nav_want() {
   local name=$1 step=$2 filter=$3 what=$4 block
-  local CC2_OUT=$LBA_GATE_OUT/$name.out
   shift 4
-  block=$(cc2_block "$step")
+  block=$(cc1_block "$name" "$step")
   if printf '%s\n' "$block" | /usr/bin/jq -e '.code == "timeout"' > /dev/null; then
     CC1_BAD="$CC1_BAD $step"
     return 0
   fi
   [ -z "$CC1_BAD" ] || what="DEFECT false timeout at step$CC1_BAD, then $what"
-  cc1_want "$block" "$filter" "$what" "$@"
+  cc2_want "$block" "$filter" "$what" "$@"
 }
 
 cc1_nav_end() {
@@ -787,8 +784,8 @@ cc1_t1() {
 }
 
 # T2: chrome_version against the Info.plist of the bundle that scratch runs, in place
-# of chrome://version. No way to read that page from here is safe (issue #21 plan,
-# 3.1), and the plist still catches a major-only value.
+# of chrome://version. No way to read that page from here is safe, and the plist
+# still catches a major-only value.
 cc1_t2() {
   local host version
   host=$(cc1_host)
@@ -802,7 +799,7 @@ cc1_t2() {
     and .result.permissions == "none (M1)" and .result.group == [] and (has("tab_id")|not)' \
     "browser_status" --arg H "$host" --arg V "$M1_CHROME_VERSION" --arg E "$version"
   cc1_close
-  m1_note "chrome_version $M1_CHROME_VERSION equals CFBundleShortVersionString, which stands in for chrome://version. Host $host, extension $version"
+  m1_note "chrome_version $M1_CHROME_VERSION equals CFBundleShortVersionString, which stands in for chrome://version. Extension $version"
 }
 
 # UC3 on text.html, on the port of this run, which stands in for 8765. The list is the
@@ -810,7 +807,7 @@ cc1_t2() {
 cc1_uc3_text() {
   local tab
   cc1_open
-  cc1_once uc3-text "$CC1_OPEN,$(cc1_nav "$(cc1_page text.html)"),$CC1_TEXT,$CC2_STATUS" --profile Default --client-name cc1-text
+  cc1_once uc3-text "$(cc1_go text.html),$CC1_TEXT,$CC2_STATUS" --profile Default --client-name cc1-text
   cc1_want_read uc3-text
   tab=$(cc1_field uc3-text 1 .tab_id)
   cc1_want_once uc3-text 4 '[.result.group[].tab_ids[]] | index($t) != null' "tab not in the group" --argjson t "$tab"
@@ -824,13 +821,13 @@ cc1_uc3_hidden() {
   local block marker
   rm -f -- "$LBA_GATE_OUT/uc3-hidden.out"
   cc1_open
-  cc1_once uc3-hidden "$CC1_OPEN,$(cc1_nav "$(cc1_page hidden.html)"),$CC1_TEXT" --profile Default
-  block=$(CC2_OUT=$LBA_GATE_OUT/uc3-hidden.out cc2_block 3)
+  cc1_once uc3-hidden "$(cc1_go hidden.html),$CC1_TEXT" --profile Default
+  block=$(cc1_block uc3-hidden 3)
   for marker in $CC1_KEEP; do
-    cc1_want "$block" '.page.text|contains($m)' "page_text has no $marker" --arg m "$marker"
+    cc2_want "$block" '.page.text|contains($m)' "page_text has no $marker" --arg m "$marker"
   done
   for marker in $CC1_DROP; do
-    cc1_want "$block" '.page.text|contains($m)|not' "page_text has $marker" --arg m "$marker"
+    cc2_want "$block" '.page.text|contains($m)|not' "page_text has $marker" --arg m "$marker"
   done
   cc1_close
   m1_note "Each KEEP marker is in page.text, and no DROP marker. The number, date, and contenteditable fields are in UC3-fields"
@@ -838,12 +835,12 @@ cc1_uc3_hidden() {
 
 # UC3-fields reads the block of UC3-hidden. Plain contenteditable is not skipped, and
 # the number and date roles are unverified (spec 17.1, tool detail 7), so a leak here
-# is a finding for the link issue.
+# is a product finding, not a script fault.
 cc1_uc3_fields() {
   local block marker leaks=
   [ -s "$LBA_GATE_OUT/uc3-hidden.out" ] || m1_fail "no uc3-hidden.out: row UC3-hidden has no probe output"
-  block=$(CC2_OUT=$LBA_GATE_OUT/uc3-hidden.out cc2_block 3)
-  cc1_want "$block" '.page.text|contains("LBA-KEEP-VISIBLE")' "page_text has no text to check"
+  block=$(cc1_block uc3-hidden 3)
+  cc2_want "$block" '.page.text|contains("LBA-KEEP-VISIBLE")' "page_text has no text to check"
   for marker in $CC1_FIELDS; do
     if ! printf '%s\n' "$block" | /usr/bin/jq -e --arg m "$marker" '.page.text|contains($m)|not' > /dev/null 2>&1; then
       leaks="$leaks $marker"
@@ -858,7 +855,7 @@ cc1_uc3_long() {
   local first='{"call":"page_text","args":{"tab_id":"$tab.tab_id",'$big'},"timeout":"40s","save":"p1"}'
   local next='{"call":"page_text","args":{"tab_id":"$tab.tab_id",'$big',"cursor":"$p1.result.more_cursor"},"timeout":"40s"}'
   cc1_open
-  cc1_once uc3-long "$CC1_OPEN,$(cc1_nav "$(cc1_page long.html)"),$first,$next,$CC1_TEXT" --profile Default
+  cc1_once uc3-long "$(cc1_go long.html),$first,$next,$CC1_TEXT" --profile Default
   cc1_want_once uc3-long 3 '(.page.text|length) == 100000 and .result.more_cursor == "100000"
     and (.page.text|contains("LBA-LONG-START")) and (.page.text|contains("LBA-LONG-END")|not)
     and (.page.text|contains("�")|not)' "first page"
@@ -932,7 +929,7 @@ cc1_uc8() {
   rm -f -- "$go"
   cc1_pin
   cc1_open
-  cc2_probe uc8 "$CC1_OPEN,$(cc1_nav "$(cc1_page text.html)"),$CC1_TEXT,{\"wait_file\":\"$go\",\"timeout\":\"120s\"},$CC1_TEXT" --profile Default --client-name cc1-ui
+  cc2_probe uc8 "$(cc1_go text.html),$CC1_TEXT,{\"wait_file\":\"$go\",\"timeout\":\"120s\"},$CC1_TEXT" --profile Default --client-name cc1-ui
   cc1_want_read uc8
   cc1_dump uc8
   cc1_shot uc8-group-badge
@@ -959,15 +956,12 @@ cc1_uc8() {
 # give one message, so a client cannot tell them apart.
 cc1_uc9() {
   local go=$LBA_GATE_OUT/uc9.go a b own step words first
-  local page='{"call":"page_text","args":{"tab_id":%s},"timeout":"30s"}'
-  local close='{"call":"tab_close","args":{"tab_id":%s},"timeout":"30s"}'
   rm -f -- "$go"
   cc1_open
-  cc2_probe uc9-a "$CC1_OPEN,$(cc1_nav "$(cc1_page text.html)"),$CC1_LIST,{\"wait_file\":\"$go\",\"timeout\":\"120s\"},$CC1_LIST" --profile Default --client-name cc1-uc9-a
+  cc2_probe uc9-a "$(cc1_go text.html),$CC1_LIST,{\"wait_file\":\"$go\",\"timeout\":\"120s\"},$CC1_LIST" --profile Default --client-name cc1-uc9-a
   cc2_want_step 3 '[.result.tabs[].tab_id] | length == 1' "tab_list of A"
   a=$(cc1_field uc9-a 1 .tab_id)
-  # shellcheck disable=SC2059 # The two formats are constants of this function.
-  b="$CC1_OPEN,$CC1_LIST,$(printf "$page" "$a"),$(printf "$close" "$a"),$(printf "$close" 999999),$(printf "$close" '"$tab.tab_id"'),$CC1_LIST"
+  b="$CC1_OPEN,$CC1_LIST,$(cc1_tab_call page_text "$a"),$(cc1_tab_call tab_close "$a"),$(cc1_tab_call tab_close 999999),$(cc1_tab_call tab_close '"$tab.tab_id"'),$CC1_LIST"
   cc1_once uc9-b "$b" --profile Default --client-name cc1-uc9-b
   own=$(cc1_field uc9-b 1 .tab_id)
   cc1_want_once uc9-b 2 '[.result.tabs[].tab_id] == [$o]' "tab_list of B" --argjson o "$own"
@@ -1001,19 +995,17 @@ cc1_uc16() {
 # end, but one that got SIGKILL leaves it, and no host may be there to clear it.
 cc1_socks() { find "$LBA_TEST_ROOT/state/sock" -name '*.sock' 2> /dev/null | sort; }
 
-# UC19: two clients at the same time on one Chrome. The trap is set before the first
-# probe, so no probe runs unguarded. Only sockets new in this row count, because an
-# ended daemon of an earlier step can leave a file.
+# UC19: two clients at the same time on one Chrome. CC2_PROBES holds both, so a failed
+# row stops both. Only sockets new in this row count, because an ended daemon of an
+# earlier step can leave a file.
 cc1_uc19() {
   local go=$LBA_GATE_OUT/uc19.go before=$LBA_GATE_OUT/uc19-socks-before after=$LBA_GATE_OUT/uc19-socks-after
-  local hold="{\"wait_file\":\"$go\",\"timeout\":\"30s\"}" a b ga gb n
+  local hold="{\"wait_file\":\"$go\",\"timeout\":\"30s\"}" a b ga gb n rc=0
   rm -f -- "$go"
-  CC2_TRAP=cc1_stop_both
   cc1_open
   cc1_socks > "$before"
-  cc2_probe uc19-a "$hold,$CC1_OPEN,$(cc1_nav "$(cc1_page text.html)"),$CC1_TEXT,$CC2_STATUS,$CC1_LIST" --profile Default --client-name cc1-a
-  cc1_swap
-  cc2_probe uc19-b "$hold,$CC1_OPEN,$(cc1_nav "$(cc1_page state.html)"),$CC1_TEXT,$CC2_STATUS,$CC1_LIST" --profile Default --client-name cc1-b
+  cc2_probe uc19-a "$hold,$(cc1_go text.html),$CC1_TEXT,$CC2_STATUS,$CC1_LIST" --profile Default --client-name cc1-a
+  cc2_probe uc19-b "$hold,$(cc1_go state.html),$CC1_TEXT,$CC2_STATUS,$CC1_LIST" --profile Default --client-name cc1-b
   : > "$go"
   cc1_want_once uc19-a 3 '.page.url|endswith("/text.html")' "A: navigate"
   cc1_want_once uc19-b 3 '.page.url|endswith("/state.html")' "B: navigate"
@@ -1038,7 +1030,8 @@ cc1_uc19() {
   cc1_dump uc19
   cc1_ax_has uc19.ax "agent · cc1-a" "group label of A"
   cc1_ax_has uc19.ax "agent · cc1-b" "group label of B"
-  cc1_end_both
+  cc2_probe_stop || rc=$?
+  [ "$rc" = 0 ] || m1_fail "a probe of the pair exited with $rc"
   m1_scratch stop
   m1_note "Two sockets, groups $ga and $gb, tabs $a and $b, each client with its own page. Image: uc19-two-groups.png"
 }
@@ -1052,7 +1045,7 @@ cc1_uc21() {
     | ($l|group_by(.id)|all(length == 2 and (map(.event)|sort) == ["end","start"]))
     and ($e|map(.tool)|sort) == ["browser_status","navigate","page_text","tab_open"]
     and ($e|all(.code == "ok" and .client_path == $p))
-    and ($e|map(select(.tool == "page_text"))[0].cdp|index("Accessibility.getFullAXTree") != null)
+    and ($e|map(select(.tool == "page_text"))[0].cdp|index($a) != null)
     and ($e|map(select(.tool == "navigate"))[0].cdp|index("Page.navigate") != null)
     and ($e|map(select(.tool == "tab_open"))[0].cdp == [])' "the four calls of cc1-text"
   if grep -qF -- "$CC1_MARKER" "$copy"; then
@@ -1074,7 +1067,7 @@ cc1_uc22() {
     and .result.permissions == "none (M1)" and (.result.extension_version|length > 0)' \
     "browser_status" --arg H "$host"
   cc1_close
-  m1_note "A new daemon got the open browser with no wait. Host $host"
+  m1_note "A new daemon got the open browser with no wait"
 }
 
 cc1_steps() {

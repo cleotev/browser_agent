@@ -113,15 +113,12 @@ case ${0##*/} in
     esac
     cat "$dir/canned/$list.lines"
     case "$mode $list" in
-      'hold uc19-'*)
+      'hold uc19-'* | 'ps-flag '*)
         log "background pid $$"
-        exec /bin/sleep 30 # A failed step must stop both by pid.
+        exec /bin/sleep 30 # A failed step must stop this by pid.
         ;;
+      'probe-exit t19' | 'probe-exit uc19-a') exit 7 ;;
     esac
-    if [ "$mode" = ps-flag ]; then # A failed step must stop this by pid.
-      log "background pid $$"
-      exec /bin/sleep 30
-    fi
     ;;
   server)
     log "background pid $$"

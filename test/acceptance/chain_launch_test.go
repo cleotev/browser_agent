@@ -174,8 +174,14 @@ func (c launchChainTools) launchChainServe(t *testing.T, root, script, record st
 	})
 }
 
-// launchChainFrames returns the frames of a record file. A missing file has none.
-func launchChainFrames(t *testing.T, path string) []proto.Envelope {
+// launchChainLine is one line of a record file.
+type launchChainLine struct {
+	Time  time.Time
+	Frame proto.Envelope
+}
+
+// launchChainLines returns the lines of a record file. A missing file has none.
+func launchChainLines(t *testing.T, path string) []launchChainLine {
 	t.Helper()
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -184,9 +190,10 @@ func launchChainFrames(t *testing.T, path string) []proto.Envelope {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var frames []proto.Envelope
+	var lines []launchChainLine
 	for line := range bytes.Lines(data) {
 		var r struct {
+			Time    time.Time       `json:"time"`
 			Message json.RawMessage `json:"message"`
 		}
 		if err := json.Unmarshal(line, &r); err != nil {
@@ -196,10 +203,23 @@ func launchChainFrames(t *testing.T, path string) []proto.Envelope {
 		if err != nil {
 			t.Fatalf("%s: %q: %v", path, line, err)
 		}
-		frames = append(frames, env)
+		lines = append(lines, launchChainLine{r.Time, env})
+	}
+	return lines
+}
+
+// launchChainFrames returns the frames of a record file. A missing file has none.
+func launchChainFrames(t *testing.T, path string) []proto.Envelope {
+	t.Helper()
+	var frames []proto.Envelope
+	for _, line := range launchChainLines(t, path) {
+		frames = append(frames, line.Frame)
 	}
 	return frames
 }
+
+// launchChainWaitFile returns a probe step that waits for a file.
+func launchChainWaitFile(path string) string { return fmt.Sprintf(`{"wait_file":%q}`, path) }
 
 // launchChainWaitLinked returns when a browser has its first browser_status from the
 // daemon. The daemon sends it at the link, so the call that comes next sees the
@@ -253,7 +273,7 @@ func (c launchChainTools) launchChainProbe(t *testing.T, root string, list []str
 func (c launchChainTools) launchChainLinked(t *testing.T, root string, records, calls []string, flags ...string) *launchChainRun {
 	t.Helper()
 	file := filepath.Join(root, "resume")
-	list := append([]string{fmt.Sprintf(`{"wait_file":%q}`, file)}, calls...)
+	list := append([]string{launchChainWaitFile(file)}, calls...)
 	r := c.launchChainProbe(t, root, list, flags...)
 	for _, record := range records {
 		launchChainWaitLinked(t, record)

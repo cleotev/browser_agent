@@ -16,10 +16,12 @@ import (
 	"time"
 
 	"github.com/cleotev/browser_agent/internal/audit"
+	"github.com/cleotev/browser_agent/test/internal/repo"
 )
 
-// These tests run the CC1 section of m1_chrome.sh on the stubs of the CC2 tests. Each
-// assertion of the script gets a failing reply here, because G1 is its first real run.
+// These tests run the CC1 section of m1_chrome.sh on the stubs of the CC2 tests. G1 is
+// the first real run, so each row but END gets at least one failing reply here. An
+// assertion of the script can have no failing reply of its own.
 
 var cc1IDs = []string{
 	"CC1-BIND", "T1", "T2", "UC3-text", "UC3-hidden", "UC3-fields", "UC3-long", "UC3-slow",
@@ -27,8 +29,8 @@ var cc1IDs = []string{
 }
 
 const (
-	cc1Site   = "http://127.0.0.1:43210" // The stub server prints this port.
-	cc1Marker = "LBA-TEXT-MARKER-7"
+	cc1Site = "http://127.0.0.1:43210" // The stub server prints this port.
+
 	cc1Chrome = 14 // The steps that start a Chrome: all but UC3-fields, UC21, and END.
 )
 
@@ -41,7 +43,7 @@ var cc1Images = []string{
 func cc1Block(t *testing.T, extra map[string]any) string {
 	t.Helper()
 	block := map[string]any{"events": []any{}, "browser": map[string]any{
-		"name": "Google Chrome", "label": "Home", "os": "macOS", "host": readHost(t), "profile": "Default", "chrome_version": "1.2.3.4",
+		"name": readChromeName, "label": "Home", "os": readChromeOS, "host": readHost(t), "profile": "Default", "chrome_version": "1.2.3.4",
 	}}
 	maps.Copy(block, extra)
 	data, err := json.Marshal(block)
@@ -52,7 +54,11 @@ func cc1Block(t *testing.T, extra map[string]any) string {
 }
 
 func cc1Fail(code string) string {
-	return fmt.Sprintf(`{"events":[],"code":%q,"message":"tab 12 is not in this client's agent tab set","fix":"Call tab_open to get a new tab.","source":"builtin"}`, code)
+	return cc1FailMsg(code, "tab 12 is not in this client's agent tab set")
+}
+
+func cc1FailMsg(code, message string) string {
+	return fmt.Sprintf(`{"events":[],"code":%q,"message":%q,"fix":"Call tab_open to get a new tab.","source":"builtin"}`, code, message)
 }
 
 func cc1Page(t *testing.T, tab int, url, title string, result map[string]any, text ...string) string {
@@ -85,7 +91,7 @@ func cc1Status(t *testing.T, groups ...map[string]any) string {
 		groups = []map[string]any{}
 	}
 	return cc1Block(t, map[string]any{"result": map[string]any{
-		"paired": true, "protocol_version": 1, "extension_version": "0.1.0", "group": groups, "permissions": "none (M1)",
+		"paired": true, "protocol_version": 1, "extension_version": "0.1.0", "group": groups, "permissions": readPermissions,
 	}})
 }
 
@@ -127,7 +133,7 @@ func cc1Canned(t *testing.T) map[string][]string {
 		"t1":        {cc2Reply(1, cc1Opened(t, 12)), cc2Reply(2, cc1Moved(t, 12, "https://example.com/", "direct"))},
 		"t2":        {cc2Reply(1, cc1Status(t))},
 		"uc3-text": {
-			cc2Reply(1, cc1Opened(t, 12)), cc2Reply(2, cc1Moved(t, 12, text, "direct")), cc2Reply(3, cc1Read(t, 12, cc1Marker)),
+			cc2Reply(1, cc1Opened(t, 12)), cc2Reply(2, cc1Moved(t, 12, text, "direct")), cc2Reply(3, cc1Read(t, 12, readMarker)),
 			cc2Reply(4, cc1Status(t, cc1Group(7, 12))),
 		},
 		"uc3-hidden": {
@@ -147,16 +153,16 @@ func cc1Canned(t *testing.T) map[string][]string {
 		"nav-blank": {
 			cc2Reply(1, cc1Opened(t, 12)), cc2Reply(2, cc1Fail("bad_args")), cc2Reply(3, cc1Moved(t, 12, text, "direct")),
 			cc2Reply(4, cc1Moved(t, 12, "about:blank", "history")), cc2Reply(5, cc1Moved(t, 12, text, "history")),
-			cc2Reply(6, cc1Read(t, 12, cc1Marker)),
+			cc2Reply(6, cc1Read(t, 12, readMarker)),
 		},
 		"nav-samedoc": {
 			cc2Reply(1, cc1Opened(t, 12)), cc2Reply(2, cc1Moved(t, 12, text, "direct")),
 			cc2Reply(3, cc1Moved(t, 12, text+"#lba", "direct")), cc2Reply(4, cc1Moved(t, 12, text+"#lba-2", "direct")),
-			cc2Reply(5, cc1Moved(t, 12, text+"#lba", "history")), cc2Reply(6, cc1Read(t, 12, cc1Marker)),
+			cc2Reply(5, cc1Moved(t, 12, text+"#lba", "history")), cc2Reply(6, cc1Read(t, 12, readMarker)),
 		},
 		"uc8": {
-			cc2Reply(1, cc1Opened(t, 12)), cc2Reply(2, cc1Moved(t, 12, text, "direct")), cc2Reply(3, cc1Read(t, 12, cc1Marker)),
-			cc2Reply(5, cc1Read(t, 12, cc1Marker)),
+			cc2Reply(1, cc1Opened(t, 12)), cc2Reply(2, cc1Moved(t, 12, text, "direct")), cc2Reply(3, cc1Read(t, 12, readMarker)),
+			cc2Reply(5, cc1Read(t, 12, readMarker)),
 		},
 		"uc9-a": {
 			cc2Reply(1, cc1Opened(t, 12)), cc2Reply(2, cc1Moved(t, 12, text, "direct")), cc2Reply(3, cc1Tabs(t, 12)),
@@ -164,16 +170,16 @@ func cc1Canned(t *testing.T) map[string][]string {
 		},
 		"uc9-b": {
 			cc2Reply(1, cc1Opened(t, 13)), cc2Reply(2, cc1Tabs(t, 13)), cc2Reply(3, cc1Fail("unknown_tab")),
-			cc2Reply(4, cc1Fail("unknown_tab")), cc2Reply(5, strings.Replace(cc1Fail("unknown_tab"), "tab 12", "tab 999999", 1)),
+			cc2Reply(4, cc1Fail("unknown_tab")), cc2Reply(5, cc1FailMsg("unknown_tab", "tab 999999 is not in this client's agent tab set")),
 			cc2Reply(6, cc1Block(t, map[string]any{"tab_id": 13, "result": map[string]any{"ok": true}})), cc2Reply(7, cc1Tabs(t)),
 		},
 		"uc16": {
 			cc2Reply(1, cc1Opened(t, 12)),
-			cc2Reply(2, strings.Replace(cc1Fail("navigate_failed"), "tab 12 is not in this client's agent tab set", "Chrome could not load the page: net::ERR_CONNECTION_REFUSED.", 1)),
+			cc2Reply(2, cc1FailMsg("navigate_failed", "Chrome could not load the page: net::ERR_CONNECTION_REFUSED.")),
 			cc2Reply(3, cc1Fail("not_attachable")), cc2Reply(4, cc1Fail("bad_args")),
 		},
 		"uc19-a": {
-			cc2Reply(2, cc1Opened(t, 12)), cc2Reply(3, cc1Moved(t, 12, text, "direct")), cc2Reply(4, cc1Read(t, 12, cc1Marker)),
+			cc2Reply(2, cc1Opened(t, 12)), cc2Reply(3, cc1Moved(t, 12, text, "direct")), cc2Reply(4, cc1Read(t, 12, readMarker)),
 			cc2Reply(5, cc1Status(t, cc1Group(7, 12))), cc2Reply(6, cc1Tabs(t, 12)),
 		},
 		"uc19-b": {
@@ -210,8 +216,8 @@ func cc1AuditLines(path string) []audit.Line {
 	url := cc1Site + "/text.html"
 	return slices.Concat(
 		cc1AuditCall("a", "cc1-text", path, "tab_open", "about:blank", 5, []string{}),
-		cc1AuditCall("b", "cc1-text", path, "navigate", url, 90, []string{"Page.navigate"}),
-		cc1AuditCall("c", "cc1-text", path, "page_text", url, 40, []string{"Accessibility.getFullAXTree"}),
+		cc1AuditCall("b", "cc1-text", path, "navigate", url, 90, []string{readNavCDP}),
+		cc1AuditCall("c", "cc1-text", path, "page_text", url, 40, []string{readAXList}),
 		cc1AuditCall("d", "cc1-text", path, "browser_status", "", 1, []string{}),
 		cc1AuditCall("e", "cc1-slow", path, "tab_open", cc1Site+"/slow.html", 2100, []string{}),
 	)
@@ -236,9 +242,7 @@ func cc1Bed(t *testing.T, change func(*cc1Set)) string {
 	if change != nil {
 		change(&set)
 	}
-	for name, lines := range set.canned {
-		cc2Write(t, filepath.Join(dir, "canned", name+".lines"), strings.Join(lines, "\n")+"\n", 0o600)
-	}
+	cc2WriteCanned(t, dir, set.canned)
 	cc2Write(t, filepath.Join(dir, "canned", "ax"), set.ax, 0o600)
 	file := filepath.Join(dir, "gate", "root", "state", "audit.jsonl")
 	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
@@ -291,19 +295,10 @@ func TestM1ChromeDryRunCC1(t *testing.T) {
 	script := cc2Copy(t)
 	dir := cc2Stubs(t, nil)
 	for _, bin := range []string{"", dir} {
-		r := m1RunScript(t, "cc1", script, dir, "", bin, "--dry-run")
+		r := m1WantDryRun(t, "cc1", script, dir, bin, cc1IDs)
 		lines := strings.Split(strings.TrimSpace(r.out), "\n")
-		steps := m1Steps(r.out)
-		if r.code != 0 || len(steps) != len(cc1IDs) {
-			t.Fatalf("M1_BIN %q: exit %d\n%s", bin, r.code, r.out)
-		}
-		for i, id := range cc1IDs {
-			if !strings.HasPrefix(steps[i], "STEP "+id+": ") {
-				t.Errorf("step %d = %q, want %s", i, steps[i], id)
-			}
-		}
 		for i, line := range lines {
-			if want := i < len(lines)-len(steps); strings.HasPrefix(line, "PREREQ ") != want {
+			if want := i < len(lines)-len(cc1IDs); strings.HasPrefix(line, "PREREQ ") != want {
 				t.Errorf("line %d = %q: the PREREQ lines must come first", i, line)
 			}
 		}
@@ -311,12 +306,6 @@ func TestM1ChromeDryRunCC1(t *testing.T) {
 			if !strings.Contains(r.out, want) {
 				t.Errorf("no %q:\n%s", want, r.out)
 			}
-		}
-		if r.log != nil {
-			t.Errorf("M1_BIN %q: a stub ran: %q", bin, r.log)
-		}
-		if text := strings.ToLower(r.out); strings.Contains(text, "person") || strings.Contains(text, "manual") {
-			t.Errorf("a step is not for a subagent:\n%s", r.out)
 		}
 	}
 	broken := cc2Copy(t, "cc1_uc8() {", "cc1_gone() {")
@@ -327,17 +316,7 @@ func TestM1ChromeDryRunCC1(t *testing.T) {
 
 func TestM1ChromeDryRunDefault(t *testing.T) {
 	dir := cc2Stubs(t, nil)
-	r := m1RunScript(t, "", cc2Copy(t), dir, "", "", "--dry-run")
-	want := slices.Concat(cc2IDs[:len(cc2IDs)-1], cc1IDs)
-	steps := m1Steps(r.out)
-	if r.code != 0 || len(steps) != len(want) {
-		t.Fatalf("exit %d, %d steps, want %d\n%s", r.code, len(steps), len(want), r.out)
-	}
-	for i, id := range want {
-		if !strings.HasPrefix(steps[i], "STEP "+id+": ") {
-			t.Errorf("step %d = %q, want %s", i, steps[i], id)
-		}
-	}
+	m1WantDryRun(t, "", cc2Copy(t), dir, "", slices.Concat(cc2IDs[:len(cc2IDs)-1], cc1IDs))
 }
 
 func TestM1ChromeNoBin(t *testing.T) {
@@ -403,12 +382,7 @@ func TestM1ChromeStubRunCC1(t *testing.T) {
 		t.Errorf("a step failed or missed:\n%s", r.out)
 	}
 	out := filepath.Join(dir, "gate", "out")
-	table := cc2Read(t, filepath.Join(out, "M1.md"))
-	for _, id := range cc1IDs {
-		if strings.Count(r.out, "PASS "+id+": ") != 1 || !strings.Contains(table, "| 1.2.3.4 | "+id+" | PASS | ") {
-			t.Errorf("no one PASS line and row for %s:\n%s\n%s", id, r.out, table)
-		}
-	}
+	m1WantPassRows(t, r, dir, cc1IDs)
 
 	pids, stops, presses := m1WantPidRule(t, r.log)
 	if len(pids) != cc1Chrome {
@@ -478,10 +452,14 @@ func TestM1ChromeStubFailuresCC1(t *testing.T) {
 			s.canned["t2"][0] = cc2Reply(1, line)
 		}
 	}
-	audited := func(change func(lines []audit.Line) []audit.Line) func(*testing.T, *cc1Set) {
-		return func(_ *testing.T, s *cc1Set) { s.lines = change(s.lines) }
+	endAt := func(i int, set func(*audit.End)) func(*testing.T, *cc1Set) {
+		return func(_ *testing.T, s *cc1Set) {
+			end := s.lines[i].(audit.End)
+			set(&end)
+			s.lines[i] = end
+		}
 	}
-	good := map[string]any{"untrusted": true, "url": cc1Site + "/text.html", "title": "LBA text", "text": cc1Marker}
+	good := map[string]any{"untrusted": true, "url": cc1Site + "/text.html", "title": "LBA text", "text": readMarker}
 
 	for _, tt := range []struct {
 		name, mode, id, also, reason string
@@ -489,12 +467,12 @@ func TestM1ChromeStubFailuresCC1(t *testing.T) {
 	}{
 		{name: "empty text", id: "UC3-text", reason: "page_text", change: reply("uc3-text", 2, text(""))},
 		{name: "top-level text", id: "UC3-text", reason: "page_text", change: reply("uc3-text", 2, block(
-			map[string]any{"untrusted": true, "url": cc1Site + "/text.html", "title": "LBA text"}, map[string]any{"text": cc1Marker}))},
+			map[string]any{"untrusted": true, "url": cc1Site + "/text.html", "title": "LBA text"}, map[string]any{"text": readMarker}))},
 		{name: "not untrusted", id: "UC3-text", reason: "page_text", change: reply("uc3-text", 2, block(
-			map[string]any{"untrusted": false, "url": cc1Site + "/text.html", "title": "LBA text", "text": cc1Marker}, nil))},
-		{name: "cdp in text", id: "UC3-text", reason: "page_text", change: reply("uc3-text", 2, block(good, map[string]any{"cdp": []string{"Page.navigate"}}))},
-		{name: "cdp name in a block", id: "UC3-text", reason: "page_text", change: reply("uc3-text", 2, block(good, map[string]any{"result": map[string]any{"x": "Accessibility.getFullAXTree"}}))},
-		{name: "title in the text", id: "UC3-text", reason: "page_text", change: reply("uc3-text", 2, text("LBA text\n"+cc1Marker))},
+			map[string]any{"untrusted": false, "url": cc1Site + "/text.html", "title": "LBA text", "text": readMarker}, nil))},
+		{name: "cdp in text", id: "UC3-text", reason: "page_text", change: reply("uc3-text", 2, block(good, map[string]any{"cdp": []string{readNavCDP}}))},
+		{name: "cdp name in a block", id: "UC3-text", reason: "page_text", change: reply("uc3-text", 2, block(good, map[string]any{"result": map[string]any{"x": readAXList}}))},
+		{name: "title in the text", id: "UC3-text", reason: "page_text", change: reply("uc3-text", 2, text("LBA text\n"+readMarker))},
 		{name: "tab not in group", id: "UC3-text", reason: "group", change: func(t *testing.T, s *cc1Set) {
 			s.canned["uc3-text"][3] = cc2Reply(4, cc1Status(t))
 		}},
@@ -513,12 +491,7 @@ func TestM1ChromeStubFailuresCC1(t *testing.T) {
 		{name: "slow not waited", id: "UC3-slow", reason: "slow", change: func(t *testing.T, s *cc1Set) {
 			s.canned["uc3-slow"][0] = cc2Reply(1, cc1Page(t, 12, cc1Site+"/slow.html", "", nil))
 		}},
-		{name: "slow ended early", id: "UC3-slow", reason: "slow", change: audited(func(lines []audit.Line) []audit.Line {
-			end := lines[9].(audit.End)
-			end.MS = 40
-			lines[9] = end
-			return lines
-		})},
+		{name: "slow ended early", id: "UC3-slow", reason: "slow", change: endAt(9, func(e *audit.End) { e.MS = 40 })},
 		{name: "wrong version", id: "T2", reason: "browser_status", change: version("1.2.3.5")},
 		{name: "major-only version", id: "T2", reason: "browser_status", change: version("1")},
 		{name: "false timeout on back", id: "NAV-blank", reason: "false timeout", change: func(_ *testing.T, s *cc1Set) {
@@ -528,17 +501,16 @@ func TestM1ChromeStubFailuresCC1(t *testing.T) {
 			s.canned["nav-samedoc"][2] = failed(3, "timeout")
 		}},
 		{name: "net error on T1", id: "T1", reason: "net::ERR_INTERNET_DISCONNECTED", change: func(_ *testing.T, s *cc1Set) {
-			line := strings.Replace(cc1Fail("navigate_failed"), "tab 12 is not in this client's agent tab set", "Chrome could not load the page: net::ERR_INTERNET_DISCONNECTED.", 1)
-			s.canned["t1"][1] = cc2Reply(2, line)
+			s.canned["t1"][1] = cc2Reply(2, cc1FailMsg("navigate_failed", "Chrome could not load the page: net::ERR_INTERNET_DISCONNECTED."))
 		}},
 		{name: "foreign tab listed", id: "UC9", reason: "tab_list", change: func(t *testing.T, s *cc1Set) {
 			s.canned["uc9-b"][1] = cc2Reply(2, cc1Tabs(t, 13, 12))
 		}},
 		{name: "foreign tab tells more", id: "UC9", reason: "message differs", change: func(_ *testing.T, s *cc1Set) {
-			s.canned["uc9-b"][4] = cc2Reply(5, strings.Replace(cc1Fail("unknown_tab"), "is not in this", "was never in this", 1))
+			s.canned["uc9-b"][4] = cc2Reply(5, cc1FailMsg("unknown_tab", "tab 12 was never in this client's agent tab set"))
 		}},
 		{name: "foreign error names a page", id: "UC9", reason: "foreign tab", change: func(_ *testing.T, s *cc1Set) {
-			s.canned["uc9-b"][2] = cc2Reply(3, strings.Replace(cc1Fail("unknown_tab"), "tab 12", "tab at /text.html", 1))
+			s.canned["uc9-b"][2] = cc2Reply(3, cc1FailMsg("unknown_tab", "tab at /text.html is not in this client's agent tab set"))
 		}},
 		{name: "same group", id: "UC19", reason: "group", change: func(t *testing.T, s *cc1Set) {
 			s.canned["uc19-b"][3] = cc2Reply(5, cc1Status(t, cc1Group(7, 13)))
@@ -550,24 +522,39 @@ func TestM1ChromeStubFailuresCC1(t *testing.T) {
 			s.canned["uc19-b"][0] = `{"step":2,"kind":"call","status":"no_reply","detail":"timed out"}`
 		}},
 		{name: "text of the other client", id: "UC19", reason: "B: page_text", change: func(t *testing.T, s *cc1Set) {
-			s.canned["uc19-b"][2] = cc2Reply(4, cc1Read(t, 13, cc1Marker))
+			s.canned["uc19-b"][2] = cc2Reply(4, cc1Read(t, 13, readMarker))
 		}},
+		{name: "A on another page", id: "UC19", reason: "A: navigate", change: func(t *testing.T, s *cc1Set) {
+			s.canned["uc19-a"][1] = cc2Reply(3, cc1Moved(t, 12, cc1Site+"/state.html", "direct"))
+		}},
+		{name: "text missing for A", id: "UC19", reason: "A: page_text", change: func(t *testing.T, s *cc1Set) {
+			s.canned["uc19-a"][2] = cc2Reply(4, cc1Read(t, 12, "other"))
+		}},
+		{name: "foreign tab listed for A", id: "UC19", reason: "A: tab_list", change: func(t *testing.T, s *cc1Set) {
+			s.canned["uc19-a"][4] = cc2Reply(6, cc1Tabs(t, 12, 13))
+		}},
+		{name: "no label for A", id: "UC19", reason: "group label of A", change: func(_ *testing.T, s *cc1Set) {
+			s.ax = strings.ReplaceAll(s.ax, "agent · cc1-a", "agent")
+		}},
+		{name: "no label for B", id: "UC19", reason: "group label of B", change: func(_ *testing.T, s *cc1Set) {
+			s.ax = strings.ReplaceAll(s.ax, "agent · cc1-b", "agent")
+		}},
+		{name: "probe of the pair exits with a fault", mode: "probe-exit", id: "UC19", reason: "a probe of the pair exited with 7"},
 		{name: "three sockets", mode: "three-socks", id: "UC19", reason: "sockets"},
-		{name: "cdp missing", id: "UC21", reason: "audit", change: audited(func(lines []audit.Line) []audit.Line {
-			end := lines[5].(audit.End)
-			end.CDP = nil
-			lines[5] = end
-			return lines
-		})},
-		{name: "no end line", id: "UC21", reason: "audit", change: audited(func(lines []audit.Line) []audit.Line {
-			return slices.Delete(lines, 5, 6)
-		})},
-		{name: "marker in the audit file", id: "UC21", reason: "audit", change: audited(func(lines []audit.Line) []audit.Line {
-			end := lines[5].(audit.End)
-			end.URL = cc1Marker
-			lines[5] = end
-			return lines
-		})},
+		{name: "no reply to the status of A", id: "UC19", reason: "probe step 5", change: func(_ *testing.T, s *cc1Set) {
+			s.canned["uc19-a"][3] = `{"step":5,"kind":"call","status":"no_reply","detail":"timed out"}`
+		}},
+		{name: "no reply on the hidden page", id: "UC3-hidden", also: "UC3-fields", reason: "probe step 3", change: func(_ *testing.T, s *cc1Set) {
+			s.canned["uc3-hidden"][2] = `{"step":3,"kind":"call","status":"no_reply","detail":"timed out"}`
+		}},
+		{name: "no reply in a NAV row", id: "NAV-samedoc", reason: "probe step 3", change: func(_ *testing.T, s *cc1Set) {
+			s.canned["nav-samedoc"][2] = `{"step":3,"kind":"call","status":"no_reply","detail":"timed out"}`
+		}},
+		{name: "cdp missing", id: "UC21", reason: "see audit.jsonl", change: endAt(5, func(e *audit.End) { e.CDP = nil })},
+		{name: "no end line", id: "UC21", reason: "audit", change: func(_ *testing.T, s *cc1Set) {
+			s.lines = slices.Delete(s.lines, 5, 6)
+		}},
+		{name: "marker in the audit file", id: "UC21", reason: "audit", change: endAt(5, func(e *audit.End) { e.URL = readMarker })},
 		{name: "no label", id: "UC8", reason: "AX name is unverified", change: func(_ *testing.T, s *cc1Set) {
 			s.ax = strings.ReplaceAll(s.ax, "agent · cc1-ui", "agent")
 		}},
@@ -613,12 +600,7 @@ func TestM1ChromeStubFailuresCC1(t *testing.T) {
 		{name: "tab in the group of the other", id: "UC19", reason: "B: group", change: func(t *testing.T, s *cc1Set) {
 			s.canned["uc19-b"][3] = cc2Reply(5, cc1Status(t, cc1Group(8, 12)))
 		}},
-		{name: "path of another client", id: "UC21", reason: "audit", change: audited(func(lines []audit.Line) []audit.Line {
-			end := lines[3].(audit.End)
-			end.ClientPath = "/bin/other"
-			lines[3] = end
-			return lines
-		})},
+		{name: "path of another client", id: "UC21", reason: "audit", change: endAt(3, func(e *audit.End) { e.ClientPath = "/bin/other" })},
 		{name: "late daemon gets no browser", id: "UC22", reason: "browser_status", change: func(_ *testing.T, s *cc1Set) {
 			s.canned["uc22"][0] = failed(1, "no_browser")
 		}},
@@ -741,6 +723,71 @@ func TestM1ChromePanelMissInRow(t *testing.T) {
 	table := cc2Read(t, filepath.Join(dir, "gate", "out", "M1.md"))
 	if !strings.Contains(table, "No navigate in t1-panel.ax") {
 		t.Errorf("no panel miss in the rows:\n%s", table)
+	}
+}
+
+// M1.md gets committed. A good row names no host, and a failed row quotes a block, so
+// the host must go from it.
+func TestM1ChromeNoHostInRows(t *testing.T) {
+	t.Parallel()
+	host, _, _ := strings.Cut(readHost(t), ".")
+	for _, tt := range []struct {
+		name   string
+		change func(*cc1Set)
+		word   string // A failed row has this word in place of the host.
+	}{
+		{name: "good run"},
+		{name: "failed T2", word: "[host]", change: func(s *cc1Set) {
+			s.canned["t2"][0] = cc2Reply(1, strings.ReplaceAll(cc1Status(t), "1.2.3.4", "1.2.3.5"))
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			dir := cc1Bed(t, tt.change)
+			cc1Run(t, dir, "", cc2Copy(t))
+			table := cc2Read(t, filepath.Join(dir, "gate", "out", "M1.md"))
+			if strings.Contains(table, host) || !strings.Contains(table, tt.word) {
+				t.Errorf("M1.md, want no %q and want %q:\n%s", host, tt.word, table)
+			}
+		})
+	}
+}
+
+// m1_note is the one funnel to M1.md. The copy runs it with no stub and no step.
+func TestM1ChromeNoteWords(t *testing.T) {
+	t.Parallel()
+	script := cc2Copy(t, `m1_main "$@"`, `M1_NOTE=$1; shift; m1_note "$@"`)
+	host, _, _ := strings.Cut(readHost(t), ".")
+	long := strings.Repeat("x", 295)
+	for _, tt := range []struct {
+		name string
+		env  []string // Nil leaves HOME unset.
+		text string
+		want string
+	}{
+		{"home and host", []string{"HOME=/Users/a"}, "/Users/a/b on " + host + ".local", "[home]/b on [host].local"},
+		{"each match", []string{"HOME=/Users/a"}, "/Users/a /Users/a " + host + " " + host, "[home] [home] [host] [host]"},
+		{"one line", []string{"HOME=/Users/a"}, "one\ntwo|three", "one two three"},
+		{"home ends in a slash", []string{"HOME=/Users/a/"}, "/Users/a/b", "[home]/b"},
+		{"home with a pattern", []string{"HOME=/Users/*"}, "/Users/*/b /Users/a/b", "[home]/b /Users/a/b"},
+		{"root as home", []string{"HOME=/"}, "/usr/bin", "/usr/bin"},
+		{"empty home", []string{"HOME="}, "/Users/a on " + host, "/Users/a on [host]"},
+		{"no home", nil, "/Users/a on " + host + "\nend", "/Users/a on [host] end"},
+		{"a cut cannot leave a part", []string{"HOME=/Users/secret"}, long + "/Users/secret/b", long + "[home"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			note := filepath.Join(t.TempDir(), "note")
+			cmd := exec.Command("/bin/bash", script, note, tt.text)
+			cmd.Env = append(repo.EnvWithout("HOME"), tt.env...)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("%v\n%s", err, out)
+			}
+			// cut can end the line, and the script reads the note with $(cat).
+			if got := strings.TrimSuffix(cc2Read(t, note), "\n"); got != tt.want {
+				t.Errorf("note %q, want %q", got, tt.want)
+			}
+		})
 	}
 }
 

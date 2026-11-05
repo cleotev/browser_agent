@@ -11,6 +11,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -45,7 +46,9 @@ const (
 	readChromeOS      = "macOS"
 	readChromeVersion = "156.0.8078.80"
 	readExtVersion    = "0.1.0"
+	readPermissions   = "none (M1)"
 
+	readOpen    = `{"call":"tab_open","args":{},"save":"tab"}`
 	readTabList = `{"call":"tab_list"}`
 	readMaxCode = 100_000 // The cap of max_chars, in code points.
 )
@@ -56,7 +59,7 @@ var readTools = []string{"tab_open", "navigate", "page_text"}
 // readCalls returns the minimal payload for url.
 func readCalls(url string) []string {
 	return []string{
-		`{"call":"tab_open","args":{},"save":"tab"}`,
+		readOpen,
 		readNavigate(url),
 		`{"call":"page_text","args":{"tab_id":"$tab.tab_id"}}`,
 	}
@@ -66,9 +69,6 @@ func readCalls(url string) []string {
 func readNavigate(url string) string {
 	return fmt.Sprintf(`{"call":"navigate","args":{"tab_id":"$tab.tab_id","url":%q}}`, url)
 }
-
-// readWaitFile returns a step that waits for a file.
-func readWaitFile(path string) string { return fmt.Sprintf(`{"wait_file":%q}`, path) }
 
 // readScript returns the default answers of the fixtures, with the CDP lists that
 // the extension side sends.
@@ -105,6 +105,17 @@ func (c launchChainTools) readRun(t *testing.T, script fakeext.Script, calls []s
 	}
 }
 
+// readWantAt returns what the minimal payload must show for a client at path.
+func readWantAt(path string) readWant {
+	return readWant{
+		Marker: readMarker,
+		URL:    readURL,
+		Name:   readName,
+		Path:   path,
+		CDP:    map[string][]string{"tab_open": {}, "navigate": {readNavCDP}, "page_text": {readAXList}},
+	}
+}
+
 // readWant returns what the minimal payload must show. The path is the probe, which
 // is the parent of lba mcp. Its --client-name stays lba-probe, so the name proves the
 // flag of lba mcp.
@@ -114,13 +125,7 @@ func (c launchChainTools) readWant(t *testing.T) readWant {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return readWant{
-		Marker: readMarker,
-		URL:    readURL,
-		Name:   readName,
-		Path:   path,
-		CDP:    map[string][]string{"tab_open": {}, "navigate": {readNavCDP}, "page_text": {readAXList}},
-	}
+	return readWantAt(path)
 }
 
 // readCall is the two audit lines of one call. A line that is missing stays zero.
@@ -217,23 +222,10 @@ func readWaitFrames(t *testing.T, record, tool string, n int) {
 // readTimes returns the time of each frame of tool in a record file, in order.
 func readTimes(t *testing.T, record, tool string) []time.Time {
 	t.Helper()
-	data, err := os.ReadFile(record)
-	if err != nil {
-		t.Fatal(err)
-	}
 	var times []time.Time
-	for line := range bytes.Lines(data) {
-		var r struct {
-			Time    time.Time `json:"time"`
-			Message struct {
-				Tool string `json:"tool"`
-			} `json:"message"`
-		}
-		if err := json.Unmarshal(line, &r); err != nil {
-			t.Fatalf("%s: %q: %v", record, line, err)
-		}
-		if r.Message.Tool == tool {
-			times = append(times, r.Time)
+	for _, line := range launchChainLines(t, record) {
+		if line.Frame.Tool == tool {
+			times = append(times, line.Time)
 		}
 	}
 	return times
@@ -534,7 +526,7 @@ func (r readCall) brokenReasons(w readWant) []string {
 		add("end code %s", r.End.Code)
 	}
 	want := w.CDP[tool]
-	if (r.End.CDP == nil) != (want == nil) || !slices.Equal(r.End.CDP, want) {
+	if !reflect.DeepEqual(r.End.CDP, want) { // Nil differs from empty.
 		add("cdp %s want %s", readListText(r.End.CDP), readListText(want))
 	}
 	return bad
@@ -560,7 +552,7 @@ func readStatusBroken(block map[string]any, host string) []string {
 		{"browser.chrome_version", browser["chrome_version"], readChromeVersion},
 		{"result.extension_version", result["extension_version"], readExtVersion},
 		{"result.protocol_version", result["protocol_version"], float64(proto.ProtocolVersion)},
-		{"result.permissions", result["permissions"], "none (M1)"},
+		{"result.permissions", result["permissions"], readPermissions},
 		{"result.paired", result["paired"], false},
 	} {
 		if c.got != c.want {
@@ -794,10 +786,10 @@ func readLateDaemon(t *testing.T, c launchChainTools) {
 func readSideCalls(root, read, url string) []string {
 	calls := readCalls(url)
 	return []string{
-		readWaitFile(filepath.Join(root, "go")),
+		launchChainWaitFile(filepath.Join(root, "go")),
 		calls[0],
 		calls[1],
-		readWaitFile(filepath.Join(root, read)),
+		launchChainWaitFile(filepath.Join(root, read)),
 		calls[2],
 		readTabList,
 	}
@@ -843,12 +835,12 @@ func readOtherTab(t *testing.T, c launchChainTools) {
 	record := c.readServe(t, root, readScript())
 	goFile, resume := filepath.Join(root, "go"), filepath.Join(root, "b-resume")
 	calls := readCalls(readURL)
-	a := c.launchChainLinked(t, root, []string{record}, []string{calls[0], calls[1], readWaitFile(goFile), readTabList})
+	a := c.launchChainLinked(t, root, []string{record}, []string{calls[0], calls[1], launchChainWaitFile(goFile), readTabList})
 	readWaitFrames(t, record, "navigate", 1)
 
 	b := c.launchChainProbe(t, root, []string{
-		readWaitFile(resume),
-		`{"call":"tab_open","args":{},"save":"tab"}`,
+		launchChainWaitFile(resume),
+		readOpen,
 		readTabList,
 		`{"call":"page_text","args":{"tab_id":12}}`,
 		`{"call":"tab_close","args":{"tab_id":12}}`,
@@ -928,7 +920,7 @@ func readErrors(t *testing.T, c launchChainTools) {
 		if call.End.Code != string(tt.code) {
 			t.Errorf("audit call %d: code %s, want %s", i+1, call.End.Code, tt.code)
 		}
-		if (call.End.CDP == nil) != (tt.cdp == nil) || !slices.Equal(call.End.CDP, tt.cdp) {
+		if !reflect.DeepEqual(call.End.CDP, tt.cdp) { // Nil differs from empty.
 			t.Errorf("audit call %d: cdp %s, want %s", i+1, readListText(call.End.CDP), readListText(tt.cdp))
 		}
 	}
@@ -953,7 +945,7 @@ func readLargeText(t *testing.T, c launchChainTools) {
 	script := readScript()
 	script.Tools["page_text"] = []fakeext.Reply{{Patch: patch, CDP: []string{readAXList}}, {CDP: []string{readAXList}}}
 	f := c.readRun(t, script, []string{
-		`{"call":"tab_open","args":{},"save":"tab"}`,
+		readOpen,
 		fmt.Sprintf(`{"call":"page_text","args":{"tab_id":"$tab.tab_id","max_chars":%d},"save":"p1"}`, readMaxCode),
 		fmt.Sprintf(`{"call":"page_text","args":{"tab_id":"$tab.tab_id","max_chars":%d,"cursor":"$p1.result.more_cursor"}}`, readMaxCode),
 		fmt.Sprintf(`{"call":"page_text","args":{"tab_id":"$tab.tab_id","max_chars":%d}}`, readMaxCode+1),
@@ -1002,13 +994,7 @@ func readGoodBlock(tab int, page, result map[string]any) map[string]any {
 // readGoodFacts returns the good evidence of the minimal payload, and what it must
 // fit.
 func readGoodFacts() (readFacts, readWant) {
-	w := readWant{
-		Marker: readMarker,
-		URL:    readURL,
-		Name:   readName,
-		Path:   "/bin/client",
-		CDP:    map[string][]string{"tab_open": {}, "navigate": {readNavCDP}, "page_text": {readAXList}},
-	}
+	w := readWantAt("/bin/client")
 	path := w.Path
 	line := func(tool string, cdp []string) readCall {
 		head := audit.Head{ID: tool, Client: w.Name, ClientPath: path, Tool: tool}
@@ -1044,7 +1030,7 @@ func readGoodStatus() (map[string]any, string) {
 		},
 		"result": map[string]any{
 			"paired": false, "protocol_version": float64(proto.ProtocolVersion), "extension_version": readExtVersion,
-			"group": []any{}, "permissions": "none (M1)",
+			"group": []any{}, "permissions": readPermissions,
 		},
 	}, host
 }

@@ -68,11 +68,17 @@ func cc2Stubs(t *testing.T, canned map[string][]string) string {
 	for _, tool := range []string{"scratch", "uidrive", "lba", "probe", "server", "ps"} {
 		cc2Write(t, filepath.Join(dir, tool), stub, 0o700)
 	}
+	cc2WriteCanned(t, dir, canned)
+	cc2Write(t, filepath.Join(dir, "Info.plist"), cc2Plist, 0o600)
+	return dir
+}
+
+// cc2WriteCanned writes the probe lines of each list in dir.
+func cc2WriteCanned(t *testing.T, dir string, canned map[string][]string) {
+	t.Helper()
 	for name, lines := range canned {
 		cc2Write(t, filepath.Join(dir, "canned", name+".lines"), strings.Join(lines, "\n")+"\n", 0o600)
 	}
-	cc2Write(t, filepath.Join(dir, "Info.plist"), cc2Plist, 0o600)
-	return dir
 }
 
 // cc2Reply returns one probe line, in the shape of test/README.md.
@@ -124,13 +130,13 @@ func cc2RunScript(t *testing.T, script, dir, mode, bin string, args ...string) c
 // M1_SECTIONS out, so the script uses its default. An outer LBA value must not leak
 // in. CC2_PID is set to prove that the script does not take it from the environment.
 // HOME is a path that holds no temp dir. A stub needs no time to settle, it ignores
-// the end of its probe, and it has its toolbar button at once or never.
+// the end of its probe, and it has its toolbar button and its panel at once or never.
 func m1RunScript(t *testing.T, sections, script, dir, mode, bin string, args ...string) cc2ScriptRun {
 	t.Helper()
 	cmd := exec.Command("/bin/bash", append([]string{script}, args...)...)
-	cmd.Env = append(repo.EnvWithout("PATH", "HOME", "LBA_HOME", "LBA_TEST_ROOT", "LBA_TEST_CHROME_HOME", "LBA_GATE_OUT", "M1_BIN", "M1_CHROME_PLIST", "M1_SECTIONS", "M1_SETTLE", "M1_STOP_TRIES", "M1_READY_TRIES", "M1_BUTTON_WAIT", "CC2_PID"),
+	cmd.Env = append(repo.EnvWithout("PATH", "HOME", "LBA_HOME", "LBA_TEST_ROOT", "LBA_TEST_CHROME_HOME", "LBA_GATE_OUT", "M1_BIN", "M1_CHROME_PLIST", "M1_SECTIONS", "M1_SETTLE", "M1_STOP_TRIES", "M1_READY_TRIES", "M1_BUTTON_WAIT", "M1_PANEL_TRIES", "CC2_PID"),
 		"PATH="+dir+":/usr/bin:/bin", "HOME=/var/empty", "M1_BIN="+bin, "M1_CHROME_PLIST="+filepath.Join(dir, "Info.plist"),
-		"M1_SETTLE=0", "M1_STOP_TRIES=1", "M1_READY_TRIES=1", "M1_BUTTON_WAIT=0", "M1STUB_DIR="+dir, "M1STUB_MODE="+mode, "CC2_PID=1")
+		"M1_SETTLE=0", "M1_STOP_TRIES=1", "M1_READY_TRIES=1", "M1_BUTTON_WAIT=0", "M1_PANEL_TRIES=1", "M1STUB_DIR="+dir, "M1STUB_MODE="+mode, "CC2_PID=1")
 	if sections != "" {
 		cmd.Env = append(cmd.Env, "M1_SECTIONS="+sections)
 	}
@@ -167,26 +173,34 @@ func m1Steps(out string) []string {
 	return steps
 }
 
+// m1WantDryRun does a dry run and checks that it has the steps of ids in order, that
+// it runs no stub, and that each step is for a subagent. It returns the run.
+func m1WantDryRun(t *testing.T, sections, script, dir, bin string, ids []string) cc2ScriptRun {
+	t.Helper()
+	r := m1RunScript(t, sections, script, dir, "", bin, "--dry-run")
+	steps := m1Steps(r.out)
+	if r.code != 0 || len(steps) != len(ids) {
+		t.Fatalf("M1_BIN %q: exit %d, %d steps, want %d\n%s", bin, r.code, len(steps), len(ids), r.out)
+	}
+	for i, id := range ids {
+		if !strings.HasPrefix(steps[i], "STEP "+id+": ") {
+			t.Errorf("step %d = %q, want %s", i, steps[i], id)
+		}
+	}
+	if r.log != nil {
+		t.Errorf("M1_BIN %q: a stub ran: %q", bin, r.log)
+	}
+	if text := strings.ToLower(r.out); strings.Contains(text, "person") || strings.Contains(text, "manual") {
+		t.Errorf("a step is not for a subagent:\n%s", r.out)
+	}
+	return r
+}
+
 func TestM1ChromeDryRunCC2(t *testing.T) {
 	script := cc2Copy(t)
 	dir := cc2Stubs(t, nil)
 	for _, bin := range []string{"", dir} {
-		r := cc2RunScript(t, script, dir, "", bin, "--dry-run")
-		lines := m1Steps(r.out)
-		if r.code != 0 || len(lines) != len(cc2IDs) {
-			t.Fatalf("M1_BIN %q: exit %d\n%s", bin, r.code, r.out)
-		}
-		if r.log != nil {
-			t.Errorf("M1_BIN %q: a stub ran: %q", bin, r.log)
-		}
-		for i, id := range cc2IDs {
-			if !strings.HasPrefix(lines[i], "STEP "+id+": ") {
-				t.Errorf("line %d = %q, want step %s", i, lines[i], id)
-			}
-		}
-		if text := strings.ToLower(r.out); strings.Contains(text, "person") || strings.Contains(text, "manual") {
-			t.Errorf("a step is not for a subagent:\n%s", r.out)
-		}
+		m1WantDryRun(t, "cc2", script, dir, bin, cc2IDs)
 	}
 	broken := cc2Copy(t, "cc2_t19() {", "cc2_gone() {")
 	if r := cc2RunScript(t, broken, dir, "", dir, "--dry-run"); r.code != 1 || !strings.Contains(r.out, "FAIL T19: ") {
@@ -218,12 +232,7 @@ func TestM1ChromeStubRunCC2(t *testing.T) {
 		t.Fatalf("exit %d\n%s", r.code, r.out)
 	}
 	out := filepath.Join(dir, "gate", "out")
-	table := cc2Read(t, filepath.Join(out, "M1.md"))
-	for _, id := range cc2IDs {
-		if strings.Count(r.out, "PASS "+id+": ") != 1 || !strings.Contains(table, "| 1.2.3.4 | "+id+" | PASS | ") {
-			t.Errorf("no one PASS line and row for %s:\n%s\n%s", id, r.out, table)
-		}
-	}
+	m1WantPassRows(t, r, dir, cc2IDs)
 
 	pids, stops, presses := m1WantPidRule(t, r.log)
 	if len(pids) != 5 {
@@ -269,6 +278,17 @@ func TestM1ChromeStubRunCC2(t *testing.T) {
 	}
 
 	m1WantListsRun(t, out, len(cc2Canned()))
+}
+
+// m1WantPassRows checks one PASS line and one M1.md row for each id of a run.
+func m1WantPassRows(t *testing.T, r cc2ScriptRun, dir string, ids []string) {
+	t.Helper()
+	table := cc2Read(t, filepath.Join(dir, "gate", "out", "M1.md"))
+	for _, id := range ids {
+		if strings.Count(r.out, "PASS "+id+": ") != 1 || !strings.Contains(table, "| 1.2.3.4 | "+id+" | PASS | ") {
+			t.Errorf("no one PASS line and row for %s:\n%s\n%s", id, r.out, table)
+		}
+	}
 }
 
 // m1WantPidRule pins the pid rule on the log of a run: each uidrive and ps call has
@@ -332,6 +352,7 @@ func TestM1ChromeStubFailures(t *testing.T) {
 		{name: "ps with an extra flag", mode: "ps-flag", id: "T19", reason: "ps line"},
 		{name: "press exits 5 twice", mode: "five-twice", id: "T19", reason: "--index 0 exited with 5"},
 		{name: "focus guard", mode: "focus", id: "T19", reason: "press Confirm exited with 3"},
+		{name: "probe exits with a fault", mode: "probe-exit", id: "T19", reason: "probe exited with 7, see "},
 		{name: "pid that is not a number", mode: "bad-adopt", id: "T19", reason: "no plain pid"},
 		{name: "other extension ID", mode: "other-id", id: "UC12", reason: "extension ID bbbb"},
 		{name: "second call started", id: "T19", reason: "second call", change: func(c map[string][]string) {
