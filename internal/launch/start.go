@@ -19,15 +19,17 @@ type Process struct {
 
 // Command returns the command for Chrome with exactly one argument, and runs
 // nothing (rule R9). dir stays one argument, whatever it holds. Chrome outlives
-// the daemon, so the command has no context and starts its own session. Its stdio
-// is nil. It passes the real home in HOME, because a client can pass a fake one.
-// It returns the error of Home.
+// the daemon, so the command has no context, starts its own session, and runs in
+// the home folder, not in the folder of the client. Its stdio is nil. It passes the
+// real home in HOME, because a client can pass a fake one. It returns the error of
+// Home.
 func Command(binary, dir string) (*exec.Cmd, error) {
 	home, err := paths.Home()
 	if err != nil {
 		return nil, err
 	}
 	cmd := exec.Command(binary, "--profile-directory="+dir)
+	cmd.Dir = home
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	cmd.Env = append(os.Environ(), "HOME="+home) // The last value wins.
 	cmd.Env = append(cmd.Env, paths.ChromeEnv()...)

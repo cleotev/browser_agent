@@ -29,7 +29,7 @@ type launchTarget struct{ dir, label, want string }
 // bindRun is one open bind. A goroutine of the daemon owns it, and each call only
 // watches it, so a cancelled call keeps the prompt, the record, and the choice. A
 // run stays in Daemon.runs until its work is done, so a repeat call joins it and
-// sees no gap.
+// sees no gap. SetChoice clears want, so a late confirm cannot undo a newer choice.
 type bindRun struct {
 	id, dir, label string
 	want           string // Guarded by Daemon.mu.
@@ -277,7 +277,7 @@ func (d *Daemon) launchWindow(ctx context.Context, t launchTarget, known map[str
 		if !seen && d.newBrowser(v, known, t.dir) {
 			seen, started = true, proc.Running()
 		}
-		if outcome := d.chosenEnd(ctx, v, t, proc.Running()); outcome != nil {
+		if outcome := d.chosenEnd(ctx, v, t, started); outcome != nil {
 			return ended(*outcome)
 		}
 		if over {
@@ -312,15 +312,15 @@ func (d *Daemon) newBrowser(v view, known map[string]bool, dir string) bool {
 // hello, so the old unpaired browsers count (spec Bind item 9).
 func (d *Daemon) offerAfterWindow(ctx context.Context, v view, t launchTarget, known map[string]bool, started bool) launchEnd {
 	var paired []pairing.Record
-	var fresh, unpaired []string
+	var fresh, unpaired []candidate
 	for _, c := range v.connected {
 		if r, ok := d.byBrowserID(c.id); ok {
 			paired = append(paired, r)
 			continue
 		}
-		unpaired = append(unpaired, c.id)
+		unpaired = append(unpaired, c)
 		if !known[c.id] {
-			fresh = append(fresh, c.id)
+			fresh = append(fresh, c)
 		}
 	}
 	candidates := unpaired
@@ -331,7 +331,10 @@ func (d *Daemon) offerAfterWindow(ctx context.Context, v view, t launchTarget, k
 	case 0:
 		return ended(failed(extensionMissing()))
 	case 1:
-		return d.offer(ctx, t, candidates[0], started)
+		if candidates[0].asleep { // A prompt would wait out the request limit, as in decide.
+			return ended(failed(asleep()))
+		}
+		return d.offer(ctx, t, candidates[0].id, started)
 	default:
 		return ended(failed(d.refusals().ambiguous(paired, len(candidates))))
 	}
@@ -365,6 +368,7 @@ func (d *Daemon) offer(ctx context.Context, t launchTarget, id string, started b
 // it. d.ctx carries the prompt, so a cancelled call cannot drop it. A refused
 // prompt must end the waiter, or later calls join a wait that nothing ends. The
 // prompt handler returns when the prompt shows, and the answer is a bind_result.
+// The waiter also ends at exit, so an answer that came first keeps its record.
 func (d *Daemon) runBind(run *bindRun) {
 	w := d.AwaitBind(run.id)
 	reply := d.ControlTo(d.ctx, run.id, proto.ControlBindPrompt, proto.BindPromptArgs{
@@ -377,13 +381,8 @@ func (d *Daemon) runBind(run *bindRun) {
 	if e := reply.Envelope.Error; e != nil {
 		d.finishBind(run.id, BindResult{Err: e})
 	}
-	var r BindResult
-	select {
-	case <-w.Done():
-		r = w.Result()
-	case <-d.ctx.Done():
-		r = BindResult{Err: new(callCancelled())}
-	}
+	<-w.Done()
+	r := w.Result()
 
 	confirmed := r.Err == nil && r.Answer == proto.AnswerConfirmed
 	switch {

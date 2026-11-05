@@ -30,6 +30,9 @@ const (
 	twoProfiles = `{"profile":{"last_used":"Default","info_cache":{"Default":{"name":"Home"},"Profile 1":{"name":"Work"}}}}`
 
 	workArgs = `{"profile":"Work"}`
+
+	// untilStop keeps the fake running until a test makes the file stop.
+	untilStop = `while [ ! -e "$dir/stop" ]; do sleep 0.01; done; exit 21`
 )
 
 // chromeFolder returns the folder of the fake under root.
@@ -57,6 +60,7 @@ func launchOpts(t *testing.T, tail fakechrome.Tail, state string) daemonOpts {
 	return daemonOpts{
 		settings: settingsWithLaunch(),
 		before: func(root string) {
+			t.Cleanup(waitProcesses) // After the cleanup of the fake, before the root goes.
 			fakechrome.Write(t, paths.ChromePath(), tail)
 			if state != "" {
 				writeLocalState(t, state)
@@ -110,6 +114,23 @@ func (h *testDaemon) process(t *testing.T, i int) *launch.Process {
 	guardMu.Lock()
 	defer guardMu.Unlock()
 	return guardProcs[h.procs+i]
+}
+
+// waitProcesses waits for each process that the guard let start, or the deadline. A
+// late run writes its log into a root that a cleanup is removing, and the root then
+// stays behind.
+func waitProcesses() {
+	guardMu.Lock()
+	procs := slices.Clone(guardProcs)
+	guardMu.Unlock()
+	limit := time.After(deadline)
+	for _, p := range procs {
+		select {
+		case <-p.Done():
+		case <-limit:
+			return
+		}
+	}
 }
 
 // waitExit waits for process i to end.
@@ -618,7 +639,6 @@ func TestStartedFirstCallThenFalse(t *testing.T) {
 // TestStartedReadAtHello: the process exits after the hello and before the prompt.
 // Bind item 11 reads the process when the hello comes, so started stays true.
 func TestStartedReadAtHello(t *testing.T) {
-	const untilStop = `while [ ! -e "$dir/stop" ]; do sleep 0.01; done; exit 21`
 	opts := launchOpts(t, untilStop, twoProfiles)
 	opts.tune = wideWindow
 	h, cs := startMCPDaemon(t, opts)
@@ -631,6 +651,26 @@ func TestStartedReadAtHello(t *testing.T) {
 	}
 	h.waitExit(t, 0)
 	f.confirmBind(t, "b1")
+	wantStarted(t, mcpBlock(t, ch), true)
+}
+
+// TestStartedKeptAtLateRecord: the record comes in the window after the process has
+// exited, as a confirm in another daemon does. started is still the value at the hello.
+func TestStartedKeptAtLateRecord(t *testing.T) {
+	opts := launchOpts(t, untilStop, twoProfiles)
+	opts.tune = noEndWindow
+	h, cs := startMCPDaemon(t, opts)
+	ch := mcpSend(t.Context(), cs, "browser_launch", workArgs)
+	h.waitRuns(t, 1)
+	f := h.connect(t, "b1")
+	time.Sleep(50 * time.Millisecond) // The window wakes on its own goroutine.
+	if err := os.WriteFile(filepath.Join(chromeFolder(h.root), "stop"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.waitExit(t, 0)
+	h.pair(t, "b1", "Work", "Profile 1")
+	h.SetChoice("") // A table change wakes the window.
+	f.finishStatus(t, "b1")
 	wantStarted(t, mcpBlock(t, ch), true)
 }
 
@@ -1181,6 +1221,51 @@ func TestBindFailedWriteLaunchFailed(t *testing.T) {
 	if !strings.Contains(h.stderr.String(), "pairing file:") {
 		t.Errorf("stderr = %q", h.stderr.String())
 	}
+}
+
+// TestBindLateConfirmKeepsNewerChoice: a call moves the choice to another browser
+// while a prompt is open. The late confirm writes its record, and the calls stay on
+// the newer choice.
+func TestBindLateConfirmKeepsNewerChoice(t *testing.T) {
+	h, cs := startMCPDaemon(t, launchOpts(t, fakechrome.Exit(0), twoProfiles))
+	home := pairing.Record{BrowserID: "b2", Label: "Home", ProfileDirectory: "Default"}
+	h.pair(t, home.BrowserID, home.Label, home.ProfileDirectory)
+	f1 := h.connect(t, "b1")
+	f2 := h.connect(t, "b2")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	ch := mcpSend(ctx, cs, "browser_launch", workArgs)
+	f1.showPrompt(t)
+	cancel()
+	mcpWait(t, ch)
+
+	newer := mcpSend(t.Context(), cs, "browser_launch", `{"profile":"Default"}`)
+	f2.finishStatus(t, "b2")
+	wantStarted(t, mcpBlock(t, newer), false)
+
+	f1.bindResult(t, "b1", proto.AnswerConfirmed)
+	waitUntil(t, "the end of the run", func() bool {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		return len(h.runs) == 0
+	})
+	h.wantRecords(t, home, pairing.Record{BrowserID: "b1", Label: "Work", ProfileDirectory: "Profile 1"})
+	h.wantChoice(t, "Default")
+}
+
+// TestBindAsleepNotOffered: a prompt on an asleep link would wait out the request
+// limit, so the call refuses at the end of the window and leaves no run.
+func TestBindAsleepNotOffered(t *testing.T) {
+	opts := launchOpts(t, fakechrome.Exit(0), twoProfiles)
+	opts.tune = func(tm *timings) { tm.request = time.Hour }
+	h, cs := startMCPDaemon(t, opts)
+	f := h.connect(t, "b1")
+	h.mu.Lock()
+	f.l.unanswered = missedPings + 1
+	h.mu.Unlock()
+	wantRefusal(t, mcpCall(t, cs, "browser_launch", workArgs), proto.CodeExtensionAsleep, proto.SourceBuiltin)
+	h.wantNoLines(t, f)
+	h.wantRuns(t, 1)
 }
 
 // TestBindPromptRefusedEndsRun: a dead waiter would hold each later call, so a

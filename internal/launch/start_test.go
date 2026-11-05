@@ -133,6 +133,9 @@ func TestCommandEnv(t *testing.T) {
 	if !slices.Contains(env, "LBA_FAKECHROME_KEPT=yes") {
 		t.Error("the parent environment was dropped")
 	}
+	if cmd.Dir != u.HomeDir { // Chrome outlives the client, so it must not hold its folder.
+		t.Errorf("folder %q, want %q", cmd.Dir, u.HomeDir)
+	}
 }
 
 func TestCommandSetsid(t *testing.T) {
