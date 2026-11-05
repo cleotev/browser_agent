@@ -52,7 +52,7 @@ func (d *Daemon) inbound(l *link, e proto.Envelope) {
 		case proto.EventBindResult:
 			d.finishBind(e.BrowserID, BindResult{Answer: e.Answer})
 		case proto.EventDebuggerDetached:
-			d.events.push(e)
+			d.events.push(l, e)
 		}
 	}
 }

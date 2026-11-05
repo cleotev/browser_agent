@@ -36,6 +36,17 @@ func TestToolNames(t *testing.T) {
 	}
 }
 
+// TestTabToolsUseForward keeps each tool with a tab_id on callTab, because the
+// blocked set is read only there.
+func TestTabToolsUseForward(t *testing.T) {
+	for _, def := range toolTable {
+		hasTab := slices.ContainsFunc(def.fields, func(f field) bool { return f.kind == kindTabID })
+		if hasTab && toolOverrides[def.name] != nil {
+			t.Errorf("%s has a tab_id and an override: the override must use callTab, and this test must then change", def.name)
+		}
+	}
+}
+
 func TestToolSchemas(t *testing.T) {
 	for name, def := range buildTools(true) {
 		t.Run(name, func(t *testing.T) {

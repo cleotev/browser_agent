@@ -25,6 +25,9 @@ const (
 	cancelled
 )
 
+// linkFinder returns the link for a message, or its refusal.
+type linkFinder func(context.Context) (*link, *proto.Error)
+
 // outcome goes to the channel of a pending request. Each channel gets at most one,
 // from the side that took its entry out of link.pending, and has capacity 1, so
 // the send never blocks. It is never closed, so a late response cannot panic.
@@ -35,9 +38,9 @@ type outcome struct {
 
 // Reply is the end of a call. Envelope is a response: the one from the extension,
 // with its CDP list never nil, or a refusal from the daemon, with a nil list.
-// Browser is the browser that the call went to. It is nil if the call was refused
-// before a browser was chosen or the link closed. Its Name and ChromeVersion can be
-// "".
+// Browser is the browser that the call went to. It is nil if the call left for no
+// browser, also for a blocked tab, or if the link closed. Its Name and ChromeVersion
+// can be "".
 type Reply struct {
 	Envelope proto.Envelope
 	Browser  *Browser
@@ -63,12 +66,43 @@ func (d *Daemon) seal(e proto.Envelope) (sealed, error) {
 // when ctx ends, d ends, or the link closes, and after d.t.request at most, once
 // a browser is chosen.
 func (d *Daemon) Call(ctx context.Context, tool string, args any) Reply {
+	return d.request(ctx, tool, args, d.pick)
+}
+
+// callTab is Call for a tool with a tab_id. A tab in the blocked set of the chosen
+// link gets the debugger_detached refusal, and no envelope leaves.
+func (d *Daemon) callTab(ctx context.Context, tab int, tool string, args any) Reply {
+	return d.request(ctx, tool, args, d.pickTab(tab))
+}
+
+// pickTab returns the find function of route for a call on tab. Tab ids have meaning
+// only inside a link, so the blocked set is read after the pick. A refused pick uses
+// up no block, and a block on another link does not apply. A call cancelled during
+// the pick uses up no block either, because the client drops its result.
+func (d *Daemon) pickTab(tab int) linkFinder {
+	return func(ctx context.Context) (*link, *proto.Error) {
+		l, refusal := d.pick(ctx)
+		if refusal != nil {
+			return nil, refusal
+		}
+		if ctx.Err() != nil {
+			return nil, new(callCancelled())
+		}
+		if d.events.takeBlocked(l, tab) {
+			return nil, new(detached())
+		}
+		return l, nil
+	}
+}
+
+// request builds a tool request and sends it with route.
+func (d *Daemon) request(ctx context.Context, tool string, args any, find linkFinder) Reply {
 	id := newID()
 	e, err := proto.NewRequest(id, tool, args)
 	if err != nil {
 		return refused(id, badArgs(err))
 	}
-	return d.route(ctx, e, d.pick)
+	return d.route(ctx, e, find)
 }
 
 // ControlTo sends a control message to the newest open link of browser id and
@@ -89,22 +123,17 @@ func (d *Daemon) ControlTo(ctx context.Context, id, name string, args any) Reply
 // the response, with the limits of Call. It uses no browser choice, as ControlTo
 // does. Nil args becomes {}.
 func (d *Daemon) CallTo(ctx context.Context, id, tool string, args any) Reply {
-	reqID := newID()
-	e, err := proto.NewRequest(reqID, tool, args)
-	if err != nil {
-		return refused(reqID, badArgs(err))
-	}
-	return d.route(ctx, e, d.linkOf(id))
+	return d.request(ctx, tool, args, d.linkOf(id))
 }
 
 // linkOf returns the find function of route for browser id.
-func (d *Daemon) linkOf(id string) func(context.Context) (*link, *proto.Error) {
+func (d *Daemon) linkOf(id string) linkFinder {
 	return func(context.Context) (*link, *proto.Error) { return d.newestLink(id) }
 }
 
 // route checks e, finds its link, and sends e. A message that fails the checks
 // costs no wait.
-func (d *Daemon) route(ctx context.Context, e proto.Envelope, find func(context.Context) (*link, *proto.Error)) Reply {
+func (d *Daemon) route(ctx context.Context, e proto.Envelope, find linkFinder) Reply {
 	m, err := d.seal(e)
 	if errors.Is(err, proto.ErrRequestTooLarge) || errors.Is(err, proto.ErrWriteTooLarge) {
 		return refused(e.ID, tooLarge(e.Type))

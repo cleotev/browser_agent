@@ -302,7 +302,7 @@ func TestHostName(t *testing.T) {
 
 func TestRespondDrainsAndFillsRecord(t *testing.T) {
 	d := bareDaemon(t, Config{})
-	d.events.push(detachEvent(12))
+	d.events.push(&link{}, detachEvent(12))
 	rec := &callRecord{Head: audit.Head{URL: "http://from-args/"}}
 	ctx := context.WithValue(t.Context(), recordKey{}, rec)
 	res := d.respond(ctx, failed(detached()))
@@ -323,7 +323,7 @@ func TestRespondDrainsAndFillsRecord(t *testing.T) {
 
 func TestRespondKeepsEventsOfCancelledCall(t *testing.T) {
 	d := bareDaemon(t, Config{})
-	d.events.push(detachEvent(12))
+	d.events.push(&link{}, detachEvent(12))
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	res := d.respond(ctx, failed(callCancelled()))
