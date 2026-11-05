@@ -436,6 +436,7 @@ function fakeTabStrip(closePanel: (windowId: number) => void) {
   // Every call takes one real turn of the loop. The windows are on the fake chrome,
   // so they outlive a restart of the worker. Error texts are from general knowledge.
   const windows = {
+    WINDOW_ID_NONE: -1,
     list: [{ id: FIRST_WINDOW, type: "normal", focused: true }] as FakeWindow[],
     createCalls: [] as CreateOptions[],
     updates: [] as { windowId: number; properties: { focused?: boolean } }[],

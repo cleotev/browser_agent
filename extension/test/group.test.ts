@@ -800,24 +800,52 @@ test("a stale window entry is corrected by adopt", async (t) => {
   assert.deepEqual(await env.mods.store.getTabs(CLIENT), [tab]);
 });
 
-// A known failure, kept as a row: reconcile adopts the group into window -1 and drops
-// the real window. todo keeps make test green and the failure in its output. Remove
-// todo with the product fix. Whether Chrome reads -1 for a window in the middle of a
-// drag is not shown. Gate step G3 looks for it in PULLED-TAB.
-const WINDOW_ONE_DEFECT = "product defect, issue 50: a -1 window read is adopted";
-test("a read with window -1 and a known group keeps the window of the group", { todo: WINDOW_ONE_DEFECT }, async (t) => {
+// Whether Chrome reads -1 for a window in the middle of a drag is not shown. Gate step
+// G3 looks for it in PULLED-TAB.
+test("a read with window -1 and a known group keeps the window of the group", async (t) => {
   const env = await bootGroups(t);
   const tab = await open(env, "open-1");
   const group = groupOf(env.chrome, tab);
 
-  env.chrome.tabs.state.set(tab, { groupId: group, windowId: -1 });
-  env.chrome.tabs.onUpdated.fire(tab, { groupId: group });
+  dragInto(env.chrome, tab, group, -1);
   await flush();
   env.chrome.tabs.state.set(tab, { groupId: group, windowId: WINDOW_A });
 
   assert.deepEqual(session(env).groups[CLIENT], { [WINDOW_A]: group });
   const next = await open(env, "open-2");
   assert.equal(groupOf(env.chrome, next), group, "one group in the window");
+});
+
+test("a read with a real new window still adopts the group into that window", async (t) => {
+  const env = await bootGroups(t);
+  const tab = await open(env, "open");
+  const group = groupOf(env.chrome, tab);
+
+  dragInto(env.chrome, tab, group, WINDOW_B);
+  await flush();
+
+  assert.deepEqual(session(env).groups[CLIENT], { [WINDOW_B]: group });
+  assert.deepEqual(await env.mods.store.getTabs(CLIENT), [tab]);
+  assert.deepEqual(env.chrome.debugger.loggedTabs("detach"), []);
+});
+
+test("a read with window -1 after a forgotten id writes no key, and a real read adopts", async (t) => {
+  const env = await bootGroups(t);
+  const tab = await open(env, "open");
+  const group = groupOf(env.chrome, tab);
+  await env.mods.store.forgetGroup(group);
+
+  dragInto(env.chrome, tab, group, -1);
+  await flush();
+
+  assert.deepEqual(await env.mods.store.getGroups(), {});
+  assert.deepEqual(await env.mods.store.getTabs(CLIENT), [tab]);
+  assert.deepEqual(env.chrome.debugger.loggedTabs("detach"), []);
+
+  dragInto(env.chrome, tab, group, WINDOW_B);
+  await flush();
+
+  assert.deepEqual(await env.mods.store.getGroups(), { [CLIENT]: { [WINDOW_B]: group } });
 });
 
 test("a late onUpdated after client_gone writes no group id", async (t) => {
