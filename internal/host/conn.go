@@ -63,7 +63,7 @@ func (h *host) connect(s socket) {
 			return
 		}
 		if processGone(s.pid) {
-			removeFile(s.path)
+			removeFile(s)
 			h.release(s.client)
 			return
 		}
@@ -117,8 +117,7 @@ func (c *conn) write() {
 }
 
 // read relays lines to stdout until the socket ends. A line that cannot go to
-// Chrome closes this socket only. Its log line has its own goroutine, because a
-// full stderr pipe must not hold back client_gone.
+// Chrome closes this socket only.
 func (h *host) read(c *conn) {
 	defer h.teardown(c)
 	lines := proto.NewLineReader(c.link)
@@ -128,14 +127,14 @@ func (h *host) read(c *conn) {
 			continue
 		}
 		if errors.Is(err, proto.ErrLineTooLong) {
-			go logf("%s: %v", c.client, err)
+			logf("%s: %v", c.client, err)
 		}
 		if err != nil {
 			return
 		}
 		frame, err := tag(line, c.client)
 		if err != nil {
-			go logf("%s: %v", c.client, err)
+			logf("%s: %v", c.client, err)
 			return
 		}
 		h.out <- frame
@@ -175,11 +174,12 @@ func (h *host) teardown(c *conn) {
 	close(c.done)
 	h.out <- goneFrame(c.client)
 	h.release(c.client)
-	if removeWhenGone(c.socket) {
+	if waitGone(c.pid) {
+		removeFile(c.socket)
 		return
 	}
 	if err := h.scan(); err != nil {
-		h.end(fmt.Errorf("host: scan: %w", err))
+		h.end(err)
 	}
 	logf("%s: process still visible, file stays", c.client)
 }
@@ -213,30 +213,44 @@ func goneFrame(client string) []byte {
 // alive.
 func processGone(pid int) bool { return errors.Is(unix.Kill(pid, 0), unix.ESRCH) }
 
-// removeWhenGone removes the file when the process is gone, and reports whether
-// it did. It polls because a dead process stays visible until its parent reaps
-// it. A later scan removes a file that this poll misses.
-func removeWhenGone(s socket) bool {
+// waitGone polls for up to goneWait and reports whether the process is gone. It
+// polls because a dead process stays visible until its parent reaps it. A later
+// scan removes a file that this poll misses.
+func waitGone(pid int) bool {
 	deadline := time.Now().Add(goneWait)
-	for !processGone(s.pid) {
+	for !processGone(pid) {
 		if time.Now().After(deadline) {
 			return false
 		}
 		time.Sleep(gonePoll)
 	}
-	removeFile(s.path)
 	return true
 }
 
 // removeFile removes a socket file. A round and a poll can both remove one file,
 // so ENOENT is not an error.
-func removeFile(path string) {
-	if err := os.Remove(path); err != nil && !errors.Is(err, unix.ENOENT) {
-		logf("remove: %v", err)
+func removeFile(s socket) {
+	if err := os.Remove(s.path); err != nil && !errors.Is(err, unix.ENOENT) {
+		logf("%s: remove: %v", s.client, err)
 	}
 }
 
-// logf writes one line to stderr. The stdin reader must not call it.
+// logLines holds the lines that writeLogs has not written.
+var logLines = make(chan string, logBacklog)
+
+// writeLogs writes log lines to stderr. A full stderr pipe stops only this
+// goroutine.
+func writeLogs() {
+	for line := range logLines {
+		os.Stderr.WriteString(line)
+	}
+}
+
+// logf adds one line for stderr. It never blocks, so no log line can hold a name
+// or client_gone. A line that does not fit is dropped.
 func logf(format string, args ...any) {
-	fmt.Fprintf(os.Stderr, "lba host: "+format+"\n", args...)
+	select {
+	case logLines <- fmt.Sprintf("lba host: "+format+"\n", args...):
+	default:
+	}
 }

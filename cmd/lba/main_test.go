@@ -4,13 +4,43 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
+
+// binDir holds the lbatest binary, if a test built it.
+var binDir string
+
+// TestMain removes binDir, which outlives every test that uses the binary.
+func TestMain(m *testing.M) {
+	code := m.Run()
+	os.RemoveAll(binDir)
+	os.Exit(code)
+}
+
+// hostBin builds the lbatest binary on the first call and returns its path. A
+// failed build fails every test that calls it.
+var hostBin = sync.OnceValues(func() (string, error) {
+	dir, err := os.MkdirTemp("", "lba")
+	if err != nil {
+		return "", err
+	}
+	binDir = dir
+	bin := filepath.Join(dir, "lba")
+	cmd := exec.Command("go", "build", "-tags", "lbatest", "-o", bin, "./cmd/lba")
+	cmd.Dir = repoRoot
+	cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return "", fmt.Errorf("go build: %v\n%s", err, out)
+	}
+	return bin, nil
+})
 
 // wantUsage checks that args exit with 2 and print the usage.
 func wantUsage(t *testing.T, args []string) {
@@ -48,13 +78,15 @@ func TestRunStubs(t *testing.T) {
 func hostCmd(t *testing.T) (*exec.Cmd, string) {
 	t.Helper()
 	needTool(t, "go")
+	bin, err := hostBin()
+	if err != nil {
+		t.Fatal(err)
+	}
 	root, err := os.MkdirTemp("", "lba")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(root) })
-	bin := filepath.Join(root, "lba")
-	runInRoot(t, "go", "build", "-tags", "lbatest", "-o", bin, "./cmd/lba")
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	t.Cleanup(cancel)

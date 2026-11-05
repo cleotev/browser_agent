@@ -32,7 +32,6 @@ const (
 
 	deadline = 10 * time.Second // The limit of every wait on a real signal.
 	pollGap  = 5 * time.Millisecond
-	nudgeGap = 20 * time.Millisecond
 )
 
 // TestMain runs a role in a child process. The relay needs real pipes, a real
@@ -96,7 +95,6 @@ func (s *daemonRoleState) listen() error {
 			s.mu.Lock()
 			s.cur = c
 			s.mu.Unlock()
-			s.say([]byte("!connected"))
 			go s.bridge(c)
 		}
 	}()
@@ -263,19 +261,12 @@ func (b *inbox[T]) next(t *testing.T, want string) T {
 type logTail struct {
 	mu    sync.Mutex
 	lines []string
-	wake  chan struct{}
 }
-
-func newLogTail() *logTail { return &logTail{wake: make(chan struct{}, 1)} }
 
 func (l *logTail) add(line string) {
 	l.mu.Lock()
+	defer l.mu.Unlock()
 	l.lines = append(l.lines, line)
-	l.mu.Unlock()
-	select {
-	case l.wake <- struct{}{}:
-	default:
-	}
 }
 
 func (l *logTail) all() []string {
@@ -298,15 +289,7 @@ func (l *logTail) count(line string) int {
 // wait returns when at least n lines equal line.
 func (l *logTail) wait(t *testing.T, line string, n int) {
 	t.Helper()
-	timer := time.NewTimer(deadline)
-	defer timer.Stop()
-	for l.count(line) < n {
-		select {
-		case <-l.wake:
-		case <-timer.C:
-			t.Fatalf("want %d of stderr line %q within %v, got %q", n, line, deadline, l.all())
-		}
-	}
+	waitUntil(t, fmt.Sprintf("%d of stderr line %q", n, line), func() bool { return l.count(line) >= n })
 }
 
 // drain reads r to EOF into the tail and closes done.
@@ -365,6 +348,25 @@ func pipe(t *testing.T) (r, w *os.File) {
 	return r, w
 }
 
+// spawn starts a role with env and returns its process and the test's ends of its
+// pipes.
+func spawn(t *testing.T, env []string) (cmd *exec.Cmd, stdin, stdout, stderr *os.File) {
+	t.Helper()
+	inR, inW := pipe(t)
+	outR, outW := pipe(t)
+	errR, errW := pipe(t)
+	cmd = exec.Command(testExe(t))
+	cmd.Env = env
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = inR, outW, errW
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	inR.Close()
+	outW.Close()
+	errW.Close()
+	return cmd, inW, outR, errR
+}
+
 // writeAll writes data, or fails at the deadline if the reader stopped reading.
 // The parent's end of an os.Pipe is pollable, so the deadline holds.
 func writeAll(f *os.File, data []byte) error {
@@ -386,7 +388,6 @@ type fakeHost struct {
 	log     *logTail
 	logDone chan struct{}
 	exited  chan struct{}
-	exitAt  time.Time // Valid after exited closes.
 }
 
 // startHost starts a host and reads its stdout into h.frames.
@@ -420,33 +421,21 @@ func (h *fakeHost) readFrames() {
 // launchHost starts a host, and nothing reads its stdout.
 func launchHost(t *testing.T, dir string) *fakeHost {
 	t.Helper()
-	inR, inW := pipe(t)
-	outR, outW := pipe(t)
-	errR, errW := pipe(t)
-	cmd := exec.Command(testExe(t))
-	cmd.Env = childEnv("host", dir)
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = inR, outW, errW
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	inR.Close()
-	outW.Close()
-	errW.Close()
+	cmd, stdin, stdout, stderr := spawn(t, childEnv("host", dir))
 
 	h := &fakeHost{
 		dir:     dir,
 		cmd:     cmd,
-		stdin:   inW,
-		stdout:  outR,
+		stdin:   stdin,
+		stdout:  stdout,
 		frames:  newInbox[[]byte](),
-		log:     newLogTail(),
+		log:     new(logTail),
 		logDone: make(chan struct{}),
 		exited:  make(chan struct{}),
 	}
-	go h.log.drain(errR, h.logDone)
+	go h.log.drain(stderr, h.logDone)
 	go func() {
 		cmd.Wait()
-		h.exitAt = time.Now()
 		close(h.exited)
 	}()
 	t.Cleanup(func() {
@@ -459,7 +448,7 @@ func launchHost(t *testing.T, dir string) *fakeHost {
 			<-h.exited
 		}
 		<-h.logDone
-		errR.Close()
+		stderr.Close()
 		h.stdout.Close()
 		reportChild(t, "host", h.log)
 	})
@@ -497,6 +486,14 @@ func (h *fakeHost) waitGone(t *testing.T, client string) [][]byte {
 			return before
 		}
 		before = append(before, f)
+	}
+}
+
+// wantGoneNext checks that no frame comes before client_gone for client.
+func (h *fakeHost) wantGoneNext(t *testing.T, client string) {
+	t.Helper()
+	if before := h.waitGone(t, client); len(before) != 0 {
+		t.Fatalf("%d frames before client_gone, want 0", len(before))
 	}
 }
 
@@ -545,32 +542,21 @@ func startBoundDaemon(t *testing.T, dir string) *fakeDaemon {
 
 func launchDaemon(t *testing.T, dir, wait string) *fakeDaemon {
 	t.Helper()
-	inR, inW := pipe(t)
-	outR, outW := pipe(t)
-	errR, errW := pipe(t)
-	cmd := exec.Command(testExe(t))
-	cmd.Env = childEnv("daemon", dir, waitEnv+"="+wait)
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = inR, outW, errW
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	inR.Close()
-	outW.Close()
-	errW.Close()
+	cmd, stdin, stdout, stderr := spawn(t, childEnv("daemon", dir, waitEnv+"="+wait))
 
 	client := strconv.Itoa(cmd.Process.Pid)
 	d := &fakeDaemon{
 		cmd:    cmd,
 		client: client,
 		path:   filepath.Join(dir, client+".sock"),
-		stdin:  inW,
+		stdin:  stdin,
 		lines:  newInbox[string](),
-		log:    newLogTail(),
+		log:    new(logTail),
 	}
 	logDone := make(chan struct{})
-	go d.log.drain(errR, logDone)
+	go d.log.drain(stderr, logDone)
 	go func() {
-		r := bufio.NewReaderSize(outR, 64<<10)
+		r := bufio.NewReaderSize(stdout, 64<<10)
 		for {
 			line, err := r.ReadBytes('\n')
 			if err != nil {
@@ -585,12 +571,11 @@ func launchDaemon(t *testing.T, dir, wait string) *fakeDaemon {
 			syscall.Kill(cmd.Process.Pid, syscall.SIGCONT) // A stopped child must not stay.
 			cmd.Process.Kill()
 			cmd.Wait()
-			d.reaped = true
 		}
 		d.stdin.Close()
 		<-logDone
-		errR.Close()
-		outR.Close()
+		stderr.Close()
+		stdout.Close()
 		reportChild(t, "daemon "+client, d.log)
 	})
 	return d
@@ -604,12 +589,12 @@ func (d *fakeDaemon) send(t *testing.T, line string) {
 	}
 }
 
-// next returns the next socket line. It skips the two lines that report setup.
+// next returns the next socket line. It skips the line that reports setup.
 func (d *fakeDaemon) next(t *testing.T, want string) string {
 	t.Helper()
 	for {
 		line := d.lines.next(t, want+" on daemon "+d.client)
-		if line != "!bound" && line != "!connected" {
+		if line != "!bound" {
 			return line
 		}
 	}
@@ -626,14 +611,17 @@ func (d *fakeDaemon) waitFor(t *testing.T, want string) {
 func (d *fakeDaemon) hello(t *testing.T) proto.Envelope {
 	t.Helper()
 	line := d.next(t, "the host hello")
-	e, err := proto.Decode([]byte(line))
-	if err != nil {
-		t.Fatalf("first line on daemon %s: %v: %q", d.client, err, clip(line))
-	}
-	if e.Name != proto.EventHello || e.From != proto.FromHost || e.HostPID == nil {
+	e, ok := hostHello(line)
+	if !ok {
 		t.Fatalf("first line on daemon %s is not the host hello: %q", d.client, clip(line))
 	}
 	return e
+}
+
+// hostHello reports whether line is the host hello, and returns it.
+func hostHello(line string) (proto.Envelope, bool) {
+	e, err := proto.Decode([]byte(line))
+	return e, err == nil && e.Name == proto.EventHello && e.From == proto.FromHost && e.HostPID != nil
 }
 
 // wantSentinel checks that the next socket line is the event name.
@@ -652,7 +640,7 @@ func (d *fakeDaemon) sawHello() bool {
 		if !ok {
 			return false
 		}
-		if strings.Contains(line, `"name":"hello"`) {
+		if _, ok := hostHello(line); ok {
 			return true
 		}
 	}
@@ -698,15 +686,26 @@ func tempDir(t *testing.T) string {
 	return dir
 }
 
+// waitUntil polls cond until it holds, or fails the test at the deadline.
+func waitUntil(t *testing.T, want string, cond func() bool) {
+	t.Helper()
+	end := time.Now().Add(deadline)
+	for !cond() {
+		if time.Now().After(end) {
+			t.Fatalf("want %s: not true within %v", want, deadline)
+		}
+		time.Sleep(pollGap)
+	}
+}
+
 // nudgeUntil makes directory events until cond holds. A round starts only on an
 // event, and an event can come just before the name is free, so one is not enough.
 func nudgeUntil(t *testing.T, dir, want string, cond func() bool) {
 	t.Helper()
 	path := filepath.Join(dir, "nudge")
-	end := time.Now().Add(deadline)
-	for !cond() {
-		if time.Now().After(end) {
-			t.Fatalf("want %s: not true within %v of directory events", want, deadline)
+	waitUntil(t, want, func() bool {
+		if cond() {
+			return true
 		}
 		if err := os.WriteFile(path, nil, 0o600); err != nil {
 			t.Fatal(err)
@@ -714,8 +713,8 @@ func nudgeUntil(t *testing.T, dir, want string, cond func() bool) {
 		if err := os.Remove(path); err != nil {
 			t.Fatal(err)
 		}
-		time.Sleep(nudgeGap)
-	}
+		return false
+	})
 }
 
 func exists(t *testing.T, path string) bool {
@@ -730,13 +729,7 @@ func exists(t *testing.T, path string) bool {
 // waitNoFile returns when path is gone.
 func waitNoFile(t *testing.T, path string) {
 	t.Helper()
-	end := time.Now().Add(deadline)
-	for exists(t, path) {
-		if time.Now().After(end) {
-			t.Fatalf("want %s removed within %v", path, deadline)
-		}
-		time.Sleep(pollGap)
-	}
+	waitUntil(t, path+" removed", func() bool { return !exists(t, path) })
 }
 
 // deadPID returns the pid of a reaped process.
@@ -808,6 +801,12 @@ func eventTo(client, name string) []byte {
 // padded returns a message of type kind with about size bytes of padding.
 func padded(kind, client string, size int) []byte {
 	return fmt.Appendf(nil, `{"v":1,"type":%q,"client":%q,"name":"pad","pad":"%s"}`, kind, client, strings.Repeat("x", size))
+}
+
+// requestOf returns a request of exactly size bytes.
+func requestOf(size int) string {
+	const head, tail = `{"v":1,"type":"request","id":"r","pad":"`, `"}`
+	return head + strings.Repeat("x", size-len(head)-len(tail)) + tail
 }
 
 func decode(t *testing.T, raw []byte) map[string]any {

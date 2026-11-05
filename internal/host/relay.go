@@ -29,6 +29,7 @@ const (
 	queueMessages = 1024
 	queueBytes    = 2 * proto.MaxNativeRead // 128 MiB. One 64 MiB frame always fits an empty queue.
 	stdoutFrames  = 64                      // About 64 MiB at most.
+	logBacklog    = 64
 )
 
 // host is the state of one relay.
@@ -54,6 +55,7 @@ func Run(dir string, stdin io.Reader, stdout io.Writer) error {
 		return err
 	}
 	h := newHost(dir)
+	go writeLogs()
 	go h.writeStdout(stdout)
 	go func() { h.end(h.readStdin(stdin)) }()
 	go func() { h.end(h.follow(w)) }()
@@ -88,8 +90,8 @@ func (h *host) end(err error) {
 }
 
 // readStdin routes frames until stdin ends. It returns nil at EOF on a frame
-// boundary. It must not log, touch h.out, or do socket I/O, because each of these
-// can block and delay the exit.
+// boundary. It must not touch h.out or do socket I/O, because each of these can
+// block and delay the exit.
 func (h *host) readStdin(r io.Reader) error {
 	for {
 		raw, err := proto.ReadNative(r)

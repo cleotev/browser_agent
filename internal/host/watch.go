@@ -12,13 +12,14 @@ import (
 	"github.com/cleotev/browser_agent/internal/paths"
 )
 
-// watcher is a kqueue watch on one directory. fd must stay open for the life of
-// the process, because the watch ends when it closes.
-type watcher struct{ fd, kq int }
+// watcher is a kqueue watch on one directory.
+type watcher struct{ kq int }
 
 // newWatcher turns the watch on for dir. A bind or a remove in dir posts
 // NOTE_WRITE. EV_CLEAR makes each event mean "look again", and a change between
-// this call and the first wait stays pending, so no change is lost.
+// this call and the first wait stays pending, so no change is lost. The
+// directory fd stays open for the life of the process, because the watch ends
+// when it closes.
 func newWatcher(dir string) (watcher, error) {
 	fd, err := retryEINTR(func() (int, error) {
 		return unix.Open(dir, unix.O_EVTONLY|unix.O_CLOEXEC, 0)
@@ -40,7 +41,7 @@ func newWatcher(dir string) (watcher, error) {
 	if _, err := retryEINTR(func() (int, error) { return unix.Kevent(kq, change, nil, nil) }); err != nil {
 		return watcher{}, fmt.Errorf("host: watch %s: %w", dir, err)
 	}
-	return watcher{fd: fd, kq: kq}, nil
+	return watcher{kq: kq}, nil
 }
 
 // wait blocks until the directory changes.
@@ -66,7 +67,7 @@ func retryEINTR(call func() (int, error)) (int, error) {
 func (h *host) follow(w watcher) error {
 	for {
 		if err := h.scan(); err != nil {
-			return fmt.Errorf("host: scan: %w", err)
+			return err
 		}
 		if err := w.wait(); err != nil {
 			return fmt.Errorf("host: watch: %w", err)
@@ -79,7 +80,7 @@ func (h *host) follow(w watcher) error {
 func (h *host) scan() error {
 	entries, err := os.ReadDir(h.dir)
 	if err != nil {
-		return err
+		return fmt.Errorf("host: scan: %w", err)
 	}
 	for _, e := range entries {
 		pid, ok := paths.SocketPID(e.Name())

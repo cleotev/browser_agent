@@ -20,6 +20,18 @@ import (
 // exitBound is the time from stdin closing to the end of the process.
 const exitBound = time.Second
 
+// wantOnly sends body and checks that a gets the same bytes and b gets nothing.
+func wantOnly(t *testing.T, h *fakeHost, a, b *fakeDaemon, body []byte) {
+	t.Helper()
+	h.send(t, body)
+	s := h.sentinel(t)
+	if got := a.next(t, "the message"); got != string(body) {
+		t.Fatalf("daemon %s got %q, want the same bytes %q", a.client, clip(got), clip(string(body)))
+	}
+	a.wantSentinel(t, s)
+	b.wantSentinel(t, s) // The message did not go to b.
+}
+
 func TestResponseReturnsOnlyToSender(t *testing.T) {
 	h, ds := relay(t, 2)
 	a, b := ds[0], ds[1]
@@ -30,15 +42,7 @@ func TestResponseReturnsOnlyToSender(t *testing.T) {
 		t.Fatalf("request has client %q, want %s", got, a.client)
 	}
 
-	resp := fmt.Appendf(nil, `{"v":1,"id":"r1","client":%q,"type":"response","ok":true}`, a.client)
-	h.send(t, resp)
-	s := h.sentinel(t)
-
-	if got := a.next(t, "the response"); got != string(resp) {
-		t.Fatalf("sender got %q, want %q", got, resp)
-	}
-	a.wantSentinel(t, s)
-	b.wantSentinel(t, s) // The response did not go to b.
+	wantOnly(t, h, a, b, fmt.Appendf(nil, `{"v":1,"id":"r1","client":%q,"type":"response","ok":true}`, a.client))
 }
 
 func TestUntaggedEventReachesEveryDaemon(t *testing.T) {
@@ -76,7 +80,7 @@ func TestExitWithin1s(t *testing.T) {
 		start := time.Now()
 		h.stdin.Close()
 		st := h.waitExit(t)
-		if took := h.exitAt.Sub(start); took > exitBound {
+		if took := time.Since(start); took > exitBound {
 			t.Errorf("host took %v to exit after stdin closed, want at most %v", took, exitBound)
 		}
 		if st.ExitCode() != 0 {
@@ -191,14 +195,7 @@ func TestChainHop(t *testing.T) {
 	t.Run("stdin_frame_tagged", func(t *testing.T) {
 		h, ds := relay(t, 2)
 		a, b := ds[0], ds[1]
-		body := fmt.Appendf(nil, `{"v":1, "id":"r2", "type":"response", "client":%q, "ok":true}`, a.client)
-		h.send(t, body)
-		s := h.sentinel(t)
-		if got := a.next(t, "the tagged body"); got != string(body) {
-			t.Fatalf("socket line %q, want the same bytes %q", got, body)
-		}
-		a.wantSentinel(t, s)
-		b.wantSentinel(t, s)
+		wantOnly(t, h, a, b, fmt.Appendf(nil, `{"v":1, "id":"r2", "type":"response", "client":%q, "ok":true}`, a.client))
 	})
 
 	t.Run("daemon_eof", func(t *testing.T) {
@@ -216,20 +213,20 @@ func TestBadStdinFrameDropped(t *testing.T) {
 
 	rows := []struct {
 		name string
-		raw  []byte // A whole frame, with its header.
+		body []byte
 	}{
-		{"zero_length", proto.AppendNative(nil, nil)},
-		{"non_json", proto.AppendNative(nil, []byte("not json"))},
-		{"empty_object", proto.AppendNative(nil, []byte("{}"))},
-		{"client_number", proto.AppendNative(nil, []byte(`{"v":1,"type":"event","client":5}`))},
-		{"unknown_client", proto.AppendNative(nil, eventTo("999999999", "x"))},
-		{"untagged_response", proto.AppendNative(nil, []byte(`{"v":1,"type":"response","id":"1"}`))},
-		{"untagged_control", proto.AppendNative(nil, []byte(`{"v":1,"type":"control","name":"ping"}`))},
-		{"null", proto.AppendNative(nil, []byte("null"))},
+		{"zero_length", nil},
+		{"non_json", []byte("not json")},
+		{"empty_object", []byte("{}")},
+		{"client_number", []byte(`{"v":1,"type":"event","client":5}`)},
+		{"unknown_client", eventTo("999999999", "x")},
+		{"untagged_response", []byte(`{"v":1,"type":"response","id":"1"}`)},
+		{"untagged_control", []byte(`{"v":1,"type":"control","name":"ping"}`)},
+		{"null", []byte("null")},
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
-			h.write(t, row.raw)
+			h.send(t, row.body)
 			name := "good-" + row.name
 			h.send(t, eventTo(a.client, name))
 			a.wantSentinel(t, name) // The stream stayed in sync, and nothing came before it.
@@ -241,14 +238,7 @@ func TestTaggedRequestRoutes(t *testing.T) {
 	h, ds := relay(t, 2)
 	a, b := ds[0], ds[1]
 
-	body := fmt.Appendf(nil, `{"v":1,"id":"r3","client":%q,"type":"request","tool":"x"}`, a.client)
-	h.send(t, body)
-	s := h.sentinel(t)
-	if got := a.next(t, "the tagged request"); got != string(body) {
-		t.Fatalf("socket line %q, want %q", got, body)
-	}
-	a.wantSentinel(t, s)
-	b.wantSentinel(t, s)
+	wantOnly(t, h, a, b, fmt.Appendf(nil, `{"v":1,"id":"r3","client":%q,"type":"request","tool":"x"}`, a.client))
 }
 
 func TestEmptyClientIsUntagged(t *testing.T) {

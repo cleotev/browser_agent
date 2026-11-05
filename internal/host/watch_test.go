@@ -20,17 +20,11 @@ func TestExistingSocketGetsConnection(t *testing.T) {
 }
 
 func TestNewSocketGetsConnection(t *testing.T) {
-	dir := tempDir(t)
-	h := startHost(t, dir)
-
 	// The host is at its first wait or near it. A hello now can come only from
 	// the NOTE_WRITE of this bind, or from the first scan if that is still to run,
 	// so prove the scan is over with a first daemon, then bind a second one.
-	a := startDaemon(t, dir)
-	a.hello(t)
-	b := startDaemon(t, dir)
-	b.hello(t)
-	checkRelay(t, h, b)
+	h, ds := relay(t, 2)
+	checkRelay(t, h, ds[1])
 }
 
 func TestDaemonsStartingDuringHostStart(t *testing.T) {
