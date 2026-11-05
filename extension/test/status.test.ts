@@ -3,10 +3,9 @@ import { test } from "node:test";
 import { pickBrowser } from "../dist/tools/status.js";
 import {
   bootWorker,
-  CLIENT,
   flush,
   hellos,
-  readFixture,
+  innerStatus,
   request,
   responseTo,
   stubNavigator,
@@ -28,10 +27,6 @@ function userAgentData(extra: object = {}) {
     getHighEntropyValues: async () => ({ fullVersionList: [GREASE, CHROMIUM, CHROME] }),
     ...extra,
   };
-}
-
-function innerStatus(id: string) {
-  return { ...readFixture("request_inner_browser_status.json"), id, client: CLIENT };
 }
 
 test("inner browser_status before any daemon hello returns all six fields", async (t) => {
@@ -104,50 +99,30 @@ test("pickBrowser keeps a brand that only looks like grease", () => {
   assert.deepEqual(pickBrowser([brand]), brand);
 });
 
-test("chrome_version is the full version", async (t) => {
-  stubNavigator(t, userAgentData());
-  const env = await bootWorker(t);
-  env.port.deliver(innerStatus("r"));
-  await flush();
-  assert.equal(responseTo(env.port, "r").result.chrome_version, CHROME.version);
-});
+const NO_FULL_LIST = [
+  { name: "an empty fullVersionList", values: async () => ({ fullVersionList: [] }) },
+  {
+    name: "a rejected getHighEntropyValues",
+    values: async () => {
+      throw new Error("denied");
+    },
+  },
+  { name: "a getHighEntropyValues with no list", values: async () => ({}) },
+];
 
-test("an empty fullVersionList falls back to brands", async (t) => {
-  stubNavigator(t, userAgentData({ getHighEntropyValues: async () => ({ fullVersionList: [] }) }));
-  const env = await bootWorker(t);
-  env.port.deliver(innerStatus("r"));
-  await flush();
-  const { result } = responseTo(env.port, "r");
-  assert.equal(result.name, "Google Chrome");
-  assert.equal(result.chrome_version, "147");
-});
-
-test("a rejected getHighEntropyValues falls back to brands", async (t) => {
-  stubNavigator(
-    t,
-    userAgentData({
-      getHighEntropyValues: async () => {
-        throw new Error("denied");
-      },
-    }),
-  );
-  const env = await bootWorker(t);
-  env.port.deliver(innerStatus("r"));
-  await flush();
-  const { ok, result } = responseTo(env.port, "r");
-  assert.equal(ok, true);
-  validateResult("browser_status", result);
-  assert.equal(result.name, "Google Chrome");
-  assert.equal(result.chrome_version, "147");
-});
-
-test("a getHighEntropyValues with no list falls back to brands", async (t) => {
-  stubNavigator(t, userAgentData({ getHighEntropyValues: async () => ({}) }));
-  const env = await bootWorker(t);
-  env.port.deliver(innerStatus("r"));
-  await flush();
-  assert.equal(responseTo(env.port, "r").result.chrome_version, "147");
-});
+for (const { name, values } of NO_FULL_LIST) {
+  test(`${name} falls back to brands`, async (t) => {
+    stubNavigator(t, userAgentData({ getHighEntropyValues: values }));
+    const env = await bootWorker(t);
+    env.port.deliver(innerStatus("r"));
+    await flush();
+    const { ok, result } = responseTo(env.port, "r");
+    assert.equal(ok, true);
+    validateResult("browser_status", result);
+    assert.equal(result.name, "Google Chrome");
+    assert.equal(result.chrome_version, "147");
+  });
+}
 
 test("no userAgentData still gives a valid result", async (t) => {
   stubNavigator(t, undefined);

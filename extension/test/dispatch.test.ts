@@ -1,11 +1,15 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { join } from "node:path";
+import { type TestContext, test } from "node:test";
 import {
   bootWorker,
   CLIENT,
   clientGone,
   daemonHello,
   flush,
+  innerStatus,
+  never,
+  okTool,
   ping,
   readFixture,
   request,
@@ -13,11 +17,9 @@ import {
   responseTo,
   tick,
 } from "./fake_chrome.ts";
-import { FIXTURES_DIR, walkFixtures } from "./support.ts";
+import { FIXTURES_DIR, readJson, walkFixtures } from "./support.ts";
 
 const LIMIT = 30_000;
-const never = () => new Promise<never>(() => {});
-const okTool = async () => ({ result: {} });
 const NO_TAB_FIX = "Call tab_open to get a new tab.";
 const RETRY_FIX = "Call the tool again. If it fails again, tell the user.";
 const TIMEOUT_FIX = "Call the tool again. If it times out again, tell the user.";
@@ -48,6 +50,15 @@ function recorder() {
     return { result: {} };
   };
   return { calls, handler };
+}
+
+// bootRecording starts a worker with one recording tool.
+async function bootRecording(t: TestContext, tool: string) {
+  const { calls, handler } = recorder();
+  const env = await bootWorker(t, {
+    before: ({ dispatch }) => dispatch.registerTool(tool, handler),
+  });
+  return { calls, env };
 }
 
 test("each row of the table reaches its consumer", async (t) => {
@@ -98,10 +109,7 @@ test("ping gets an answer with the same id", async (t) => {
 });
 
 test("a request reaches its handler, and the response has the same id and client", async (t) => {
-  const { calls, handler } = recorder();
-  const env = await bootWorker(t, {
-    before: ({ dispatch }) => dispatch.registerTool("act", handler),
-  });
+  const { calls, env } = await bootRecording(t, "act");
   env.port.deliver(request("req-1", "act", {}, { client: "777" }));
   await flush();
   assert.equal(calls.length, 1);
@@ -114,12 +122,7 @@ test("HOP request reaches the handler with id, client, tool, args, inner", async
   const { calls, handler } = recorder();
   const env = await bootWorker(t);
   env.mods.dispatch.registerTool("browser_status", handler); // Replaces the real one.
-  env.port.deliver({
-    ...readFixture("request_inner_browser_status.json"),
-    id: "req-1",
-    client: "777",
-    args: { depth: 2 },
-  });
+  env.port.deliver(innerStatus("req-1", { client: "777", args: { depth: 2 } }));
   await flush();
   assert.deepEqual(calls, [
     { id: "req-1", client: "777", tool: "browser_status", args: { depth: 2 }, inner: true, cdp: [] },
@@ -201,10 +204,7 @@ test("HOP response carries id, client, and cdp", async (t) => {
 });
 
 test("a frame with no client gets a response with no client key", async (t) => {
-  const { calls, handler } = recorder();
-  const env = await bootWorker(t, {
-    before: ({ dispatch }) => dispatch.registerTool("act", handler),
-  });
+  const { calls, env } = await bootRecording(t, "act");
   env.port.deliver(request("req-1", "act", {}, { client: undefined }));
   env.port.deliver(ping("ping-1", { client: undefined }));
   await flush();
@@ -214,10 +214,7 @@ test("a frame with no client gets a response with no client key", async (t) => {
 });
 
 test("tab_id outside the set returns unknown_tab, and the handler does not run", async (t) => {
-  const { calls, handler } = recorder();
-  const env = await bootWorker(t, {
-    before: ({ dispatch }) => dispatch.registerTool("navigate", handler),
-  });
+  const { calls, env } = await bootRecording(t, "navigate");
   await env.mods.store.addTab("other", 12);
   await env.mods.store.addTab(CLIENT, 13);
 
@@ -247,10 +244,7 @@ test("unknown_tab has a fix that names tab_open and names no other tab", async (
 });
 
 test("tab_id table: a bad value gets unknown_tab, and null and absent skip the check", async (t) => {
-  const { calls, handler } = recorder();
-  const env = await bootWorker(t, {
-    before: ({ dispatch }) => dispatch.registerTool("x", handler),
-  });
+  const { calls, env } = await bootRecording(t, "x");
   for (const value of ["12", 1.5, -1, {}]) {
     const id = `bad-${JSON.stringify(value)}`;
     env.port.deliver(request(id, "x", { tab_id: value }));
@@ -268,10 +262,7 @@ test("tab_id table: a bad value gets unknown_tab, and null and absent skip the c
 });
 
 test("request with a higher v returns protocol_mismatch with both versions", async (t) => {
-  const { calls, handler } = recorder();
-  const env = await bootWorker(t, {
-    before: ({ dispatch }) => dispatch.registerTool("x", handler),
-  });
+  const { calls, env } = await bootRecording(t, "x");
   env.port.deliver(request("r", "x", {}, { v: 2 }));
   await flush();
   assert.deepEqual(responseTo(env.port, "r").error, mismatch(2, "the extension"));
@@ -293,10 +284,7 @@ test("a request with a non-number v counts as version 0", async (t) => {
 });
 
 test("hello with another protocol_version and matching v refuses requests", async (t) => {
-  const { calls, handler } = recorder();
-  const env = await bootWorker(t, {
-    before: ({ dispatch }) => dispatch.registerTool("x", handler),
-  });
+  const { calls, env } = await bootRecording(t, "x");
   env.port.deliver(daemonHello({ protocol_version: 2 }));
   env.port.deliver(request("r", "x"));
   await flush();
@@ -309,9 +297,8 @@ test("hello with another protocol_version and matching v refuses requests", asyn
 });
 
 test("a repeat hello with the right version clears the mismatch", async (t) => {
-  const { handler } = recorder();
   const env = await bootWorker(t, {
-    before: ({ dispatch }) => dispatch.registerTool("x", handler),
+    before: ({ dispatch }) => dispatch.registerTool("x", okTool),
   });
   env.port.deliver(daemonHello({ protocol_version: 2 }));
   env.port.deliver(daemonHello());
@@ -321,9 +308,8 @@ test("a repeat hello with the right version clears the mismatch", async (t) => {
 });
 
 test("client_gone and link loss forget the hello version", async (t) => {
-  const { handler } = recorder();
   const env = await bootWorker(t, {
-    before: ({ dispatch }) => dispatch.registerTool("x", handler),
+    before: ({ dispatch }) => dispatch.registerTool("x", okTool),
   });
   env.port.deliver(daemonHello({ protocol_version: 2 }));
   env.port.deliver(clientGone());
@@ -354,11 +340,7 @@ test("ping is answered under a mismatch", async (t) => {
 test("inner browser_status returns protocol_mismatch under a mismatch", async (t) => {
   const env = await bootWorker(t);
   env.port.deliver(daemonHello({ protocol_version: 2 }));
-  env.port.deliver({
-    ...readFixture("request_inner_browser_status.json"),
-    id: "r",
-    client: CLIENT,
-  });
+  env.port.deliver(innerStatus("r"));
   await flush();
   assert.deepEqual(responseTo(env.port, "r").error, mismatch(2, "the extension"));
 });
@@ -473,7 +455,7 @@ test("every valid fixture dispatches without a throw", async (t) => {
   assert.ok(envelopes.length > 0);
   let answered = 0;
   for (const c of envelopes) {
-    const frame = readFixture(c.rel.slice("valid/".length));
+    const frame = readJson(join(FIXTURES_DIR, c.rel));
     if (frame.type === "request" || frame.type === "control") {
       frame.id = c.rel;
       answered++;
@@ -485,10 +467,7 @@ test("every valid fixture dispatches without a throw", async (t) => {
 });
 
 test("missing args counts as empty", async (t) => {
-  const { calls, handler } = recorder();
-  const env = await bootWorker(t, {
-    before: ({ dispatch }) => dispatch.registerTool("x", handler),
-  });
+  const { calls, env } = await bootRecording(t, "x");
   env.port.deliver(request("r1", "x", {}, { args: undefined }));
   env.port.deliver(request("r2", "x", {}, { args: "text" }));
   env.port.deliver(request("r3", "x", {}, { args: [1] }));
@@ -769,10 +748,7 @@ test("a call whose limit passes in the queue never runs", async (t) => {
 });
 
 test("a call whose limit passes during the owner check never runs", async (t) => {
-  const { calls, handler } = recorder();
-  const env = await bootWorker(t, {
-    before: ({ dispatch }) => dispatch.registerTool("x", handler),
-  });
+  const { calls, env } = await bootRecording(t, "x");
   await env.mods.store.addTab(CLIENT, 12);
   const gate = Promise.withResolvers<void>();
   env.chrome.storage.session.gate = gate.promise;
@@ -908,6 +884,26 @@ test("onCall sees start and end, flags inner, and a throwing observer changes no
   );
   assert.deepEqual(events[2].response, responseTo(env.port, "outer"));
   assert.deepEqual(events[3].response, responseTo(env.port, "inner"));
+});
+
+test("an observer that rejects changes nothing", async (t) => {
+  const failure = new Error("observer rejected");
+  const phases: string[] = [];
+  const env = await bootWorker(t, {
+    before: ({ dispatch }) => {
+      dispatch.registerTool("x", okTool);
+      dispatch.onCall(async () => {
+        throw failure;
+      });
+      dispatch.onCall((event: any) => void phases.push(event.phase));
+    },
+  });
+  env.port.deliver(request("r", "x"));
+  await flush();
+  assert.equal(responseTo(env.port, "r").ok, true);
+  assert.deepEqual(phases, ["start", "end"]);
+  const logged = (console.error as any).mock.calls.map((call: any) => call.arguments[0]);
+  assert.deepEqual(logged, [failure, failure]);
 });
 
 test("onCall sees a refused call end", async (t) => {

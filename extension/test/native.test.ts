@@ -12,16 +12,17 @@ import {
   fireAlarm,
   flush,
   hellos,
+  never,
   NOT_FOUND,
+  okTool,
   ping,
   readFixture,
   request,
   responses,
   responseTo,
+  tabOpenTool,
   tick,
 } from "./fake_chrome.ts";
-
-const never = () => new Promise<never>(() => {});
 
 // attemptSeconds runs 10 minutes in steps of 1 second, with an alarm each 30
 // seconds, and returns the second of each connectNative call.
@@ -103,14 +104,14 @@ test("missing registration makes no tight loop", async (t) => {
   const chrome = fakeChrome({ hostMissing: NOT_FOUND });
   const env = await bootWorker(t, { chrome });
   assert.deepEqual(await attemptSeconds(env), [0, 1, ...EVERY_ALARM]);
-  assert.equal((chrome.storage.session.data.host_error as any).message, NOT_FOUND);
+  assert.equal(chrome.storage.session.data.host_error.message, NOT_FOUND);
 });
 
 test("connectNative that throws makes no tight loop", async (t) => {
   const chrome = fakeChrome({ connectThrows: "no host" });
   const env = await bootWorker(t, { chrome });
   assert.deepEqual(await attemptSeconds(env), [0, 1, ...EVERY_ALARM]);
-  assert.equal((chrome.storage.session.data.host_error as any).message, "no host");
+  assert.equal(chrome.storage.session.data.host_error.message, "no host");
 });
 
 test("onDisconnect stores lastError.message", async (t) => {
@@ -118,7 +119,7 @@ test("onDisconnect stores lastError.message", async (t) => {
   const env = await bootWorker(t);
   env.port.close(NOT_FOUND);
   await flush();
-  const stored = env.chrome.storage.session.data.host_error as any;
+  const stored = env.chrome.storage.session.data.host_error;
   assert.equal(stored.message, NOT_FOUND);
   assert.ok(stored.at >= before);
   assert.equal(env.chrome.runtime.lastError, undefined);
@@ -128,7 +129,7 @@ test("disconnect with no lastError stores the fallback text", async (t) => {
   const env = await bootWorker(t);
   env.port.close();
   await flush();
-  assert.equal((env.chrome.storage.session.data.host_error as any).message, "The native host closed.");
+  assert.equal(env.chrome.storage.session.data.host_error.message, "The native host closed.");
 });
 
 test("a port open at an alarm tick clears the host error", async (t) => {
@@ -194,7 +195,7 @@ test("a storage failure at connect leaves the alarm retry working", async (t) =>
   chrome.storage.local.failGets = Infinity;
   const env = await bootWorker(t, { chrome });
   assert.equal(chrome.connects.length, 0);
-  assert.equal((chrome.storage.session.data.host_error as any).message, "storage read failed");
+  assert.equal(chrome.storage.session.data.host_error.message, "storage read failed");
 
   await tick(env, 1_000);
   assert.equal(chrome.connects.length, 0);
@@ -227,6 +228,8 @@ test("a call queued on a lost link does not run during teardown", async (t) => {
   const first = Promise.withResolvers<{ result: object }>();
   const hook = Promise.withResolvers<void>();
   const ran: string[] = [];
+  const ends: any[] = [];
+  let hookEnded = false;
   const env = await bootWorker(t, {
     before: ({ dispatch, native }) => {
       dispatch.registerTool("first", () => first.promise);
@@ -234,7 +237,14 @@ test("a call queued on a lost link does not run during teardown", async (t) => {
         ran.push("second");
         return { result: {} };
       });
-      native.onTeardown((reason: string) => (reason === "port_lost" ? hook.promise : undefined));
+      dispatch.onCall((event: any) => {
+        if (event.phase === "end") ends.push(event.response);
+      });
+      native.onTeardown(async (reason: string) => {
+        if (reason !== "port_lost") return;
+        await hook.promise;
+        hookEnded = true;
+      });
     },
   });
   await env.mods.store.addTab(CLIENT, 12);
@@ -245,12 +255,81 @@ test("a call queued on a lost link does not run during teardown", async (t) => {
   oldPort.close();
   await flush();
 
+  // No timer moves here, so the refusal cannot come from the 30-second limit.
   first.resolve({ result: {} });
   await flush();
-  assert.deepEqual(await env.mods.store.getTabs(CLIENT), [12], "the set is still there");
+  assert.equal(hookEnded, false, "the hook is still in progress");
   assert.deepEqual(ran, []);
+  assert.deepEqual(ends.map((response) => [response.id, response.ok]), [
+    ["a", true],
+    ["b", false],
+  ]);
+  assert.equal(ends[1].error.code, "unknown_tab");
+  assert.deepEqual(responses(oldPort), []);
+
   hook.resolve();
   await flush();
+  assert.equal(hookEnded, true);
+  assert.deepEqual(ran, []);
+  assert.equal(ends.length, 2);
+});
+
+test("link loss marks every client gone", async (t) => {
+  const env = await bootWorker(t);
+  env.port.deliver(daemonHello());
+  env.port.deliver(daemonHello({ client: "777" }));
+  await flush();
+  assert.deepEqual(env.chrome.storage.session.data.gone, []);
+
+  env.port.close();
+  await flush();
+  assert.deepEqual(env.chrome.storage.session.data.gone, ["777", CLIENT]);
+});
+
+test("a tab write after link loss is refused until the next hello", async (t) => {
+  const gate = Promise.withResolvers<void>();
+  const wrote: boolean[] = [];
+  const env = await bootWorker(t, {
+    before: ({ dispatch, store }) => {
+      dispatch.registerTool("tab_open", async (call: any) => {
+        await gate.promise;
+        wrote.push(await store.addTab(call.client, 20));
+        return { result: {} };
+      });
+    },
+  });
+  env.port.deliver(daemonHello());
+  env.port.deliver(request("r", "tab_open"));
+  await flush();
+  env.port.close();
+  await flush();
+
+  gate.resolve();
+  await flush();
+  assert.deepEqual(wrote, [false]);
+  assert.deepEqual(await env.mods.store.getTabSets(), {});
+
+  await tick(env, 1_000);
+  assert.equal(env.chrome.ports.length, 2);
+  assert.equal(await env.mods.store.addTab(CLIENT, 21), false, "a new port is not a hello");
+  assert.deepEqual(await env.mods.store.getTabSets(), {});
+});
+
+test("a daemon hello on the new link takes the client off the gone list", async (t) => {
+  const env = await bootWorker(t);
+  env.port.deliver(daemonHello());
+  env.port.deliver(daemonHello({ client: "777" }));
+  await flush();
+  env.port.close();
+  await tick(env, 1_000);
+  assert.deepEqual(env.chrome.storage.session.data.gone, ["777", CLIENT]);
+
+  env.port.deliver(daemonHello());
+  await flush();
+  assert.deepEqual(env.chrome.storage.session.data.gone, ["777"]);
+  assert.equal(await env.mods.store.addTab(CLIENT, 12), true);
+  assert.equal(await env.mods.store.addTab("777", 13), false);
+  assert.deepEqual(await env.mods.store.getTabSets(), { [CLIENT]: [12] });
 });
 
 test("sendEvent with no port returns false", async (t) => {
@@ -317,24 +396,25 @@ test("a hanging teardown hook delays connect by the hook limit only", async (t) 
   assert.equal(chrome.connects.length, 2);
 });
 
-test("teardown hooks run before the sets clear", async (t) => {
+test("a hook that reads the sets before its first await sees them", async (t) => {
   const seen: unknown[] = [];
   const chrome = fakeChrome({ storage: { session: { tab_sets: { [CLIENT]: [12] } } } });
   const env = await bootWorker(t, {
     chrome,
     before: ({ native, store }) => {
       native.onTeardown(async (reason: string) => {
-        seen.push([reason, await store.getTabSets()]);
+        const before = await store.getTabSets();
+        seen.push([reason, before, await store.getTabSets()]);
       });
     },
   });
-  assert.deepEqual(seen, [["worker_start", { [CLIENT]: [12] }]]);
+  assert.deepEqual(seen, [["worker_start", { [CLIENT]: [12] }, {}]]);
   assert.equal("tab_sets" in chrome.storage.session.data, false);
 
   await env.mods.store.addTab(CLIENT, 13);
   env.port.close();
   await flush();
-  assert.deepEqual(seen[1], ["port_lost", { [CLIENT]: [13] }]);
+  assert.deepEqual(seen[1], ["port_lost", { [CLIENT]: [13] }, {}]);
   assert.equal("tab_sets" in chrome.storage.session.data, false);
 });
 
@@ -377,15 +457,10 @@ test("HOP bind_result event reaches the host frame", async (t) => {
 });
 
 test("after port loss and a new hello the old tab_id gets unknown_tab, and tab_open works", async (t) => {
-  let next = 20;
   const env = await bootWorker(t, {
     before: ({ dispatch, store }) => {
-      dispatch.registerTool("tab_open", async (call: any) => {
-        const tab_id = next++;
-        await store.addTab(call.client, tab_id);
-        return { result: { tab_id } };
-      });
-      dispatch.registerTool("navigate", async () => ({ result: {} }));
+      dispatch.registerTool("tab_open", tabOpenTool(store, 20));
+      dispatch.registerTool("navigate", okTool);
     },
   });
   env.port.deliver(daemonHello());

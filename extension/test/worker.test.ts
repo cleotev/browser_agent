@@ -66,8 +66,12 @@ test("a restart keeps browser_id, gone, and clients, and clears sets", async (t)
   await restart(env);
   assert.equal(env.chrome.storage.local.data.browser_id, browser_id);
   assert.deepEqual(env.chrome.storage.session.data.clients, clients);
-  assert.deepEqual(env.chrome.storage.session.data.gone, gone);
+  assert.deepEqual(env.chrome.storage.session.data.gone, [...gone, CLIENT]);
   assert.equal("tab_sets" in env.chrome.storage.session.data, false);
+
+  env.port.deliver(daemonHello());
+  await flush();
+  assert.deepEqual(env.chrome.storage.session.data.gone, gone);
 });
 
 test("a retry timer of a stopped worker does not run after a restart", async (t) => {

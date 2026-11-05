@@ -4,7 +4,13 @@
 import type { Envelope } from "./proto.js";
 import { PROTOCOL_VERSION } from "./proto.js";
 import { dispatch, resetLink } from "./dispatch.js";
-import { clearHostError, clearTabSets, ensureBrowserId, setHostError } from "./store.js";
+import {
+  clearHostError,
+  clearTabSets,
+  ensureBrowserId,
+  markAllGone,
+  setHostError,
+} from "./store.js";
 
 export const HOST_NAME = "lba.host";
 export const RETRY_ALARM = "lba-reconnect";
@@ -32,7 +38,8 @@ export function onTeardown(hook: TeardownHook): void {
 
 // Hooks start together, so a hung hook delays none of the others. They must be
 // idempotent: a failed start and a lost port take the same path, because Chrome
-// has no signal that a port opened.
+// has no signal that a port opened. A hook that needs the agent tab sets reads
+// them before its first await, because the clear is next on the store chain.
 async function runTeardown(reason: TeardownReason): Promise<void> {
   const running = teardownHooks.map(async (hook) => {
     try {
@@ -41,14 +48,17 @@ async function runTeardown(reason: TeardownReason): Promise<void> {
       console.error(thrown);
     }
   });
+  // In this turn, so that any owner check or addTab after the loss sees it. A
+  // call queued on the old link then gets unknown_tab, and a handler that ends
+  // later writes no set (spec 17.1, Tabs and groups, item 7).
+  const cleared = Promise.all([markAllGone(), clearTabSets()]).catch(console.error);
   let timer: ReturnType<typeof setTimeout> | undefined;
   const limit = new Promise<void>((resolve) => {
     timer = setTimeout(resolve, HOOK_LIMIT_MS);
   });
   await Promise.race([Promise.all(running), limit]);
   clearTimeout(timer);
-  // After the hooks, because a hook may need the sets to find tabs to detach.
-  await clearTabSets().catch(console.error);
+  await cleared;
 }
 
 function post(target: chrome.runtime.Port, frame: Envelope): boolean {

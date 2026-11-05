@@ -8,20 +8,16 @@ import {
   flush,
   request,
   responseTo,
+  tabOpenTool,
 } from "./fake_chrome.ts";
 
 const FIELDS = { client_name: "codex", client_path: "/bin/codex" };
 
 test("two concurrent tab_open store writes keep both tabs", async (t) => {
-  let next = 11;
   const ran: number[] = [];
   const env = await bootWorker(t, {
     before: ({ dispatch, store }) => {
-      dispatch.registerTool("tab_open", async (call: any) => {
-        const tab_id = next++;
-        await store.addTab(call.client, tab_id);
-        return { result: { tab_id } };
-      });
+      dispatch.registerTool("tab_open", tabOpenTool(store, 11));
       dispatch.registerTool("navigate", async (call: any) => {
         ran.push(call.args.tab_id);
         return { result: {} };
@@ -55,7 +51,7 @@ test("100 concurrent mixed writes lose nothing", async (t) => {
   }
   await Promise.all(writes);
 
-  const { tab_sets, gone, clients, count } = chrome.storage.session.data as any;
+  const { tab_sets, gone, clients, count } = chrome.storage.session.data;
   assert.equal(tab_sets[CLIENT].length, 25);
   assert.equal(gone.length, 25);
   assert.equal(Object.keys(clients).length, 25);
@@ -104,7 +100,7 @@ test("a repeat hello updates them", async (t) => {
 
 test("an absent key keeps, null overwrites, paired is kept", async (t) => {
   const env = await bootWorker(t);
-  const stored = () => (env.chrome.storage.session.data.clients as any)[CLIENT];
+  const stored = () => env.chrome.storage.session.data.clients[CLIENT];
 
   env.port.deliver(daemonHello());
   await flush();
@@ -137,7 +133,7 @@ test("an empty client_path is stored", async (t) => {
   const env = await bootWorker(t);
   env.port.deliver(daemonHello({ client_path: "" }));
   await flush();
-  assert.equal((env.chrome.storage.session.data.clients as any)[CLIENT].client_path, "");
+  assert.equal(env.chrome.storage.session.data.clients[CLIENT].client_path, "");
 });
 
 test("onClientUpdate gets previous and record", async (t) => {
@@ -161,7 +157,7 @@ test("lists is not stored", async (t) => {
   const env = await bootWorker(t);
   env.port.deliver(daemonHello({ lists: { allow: ["a.example"] } }));
   await flush();
-  const record = (env.chrome.storage.session.data.clients as any)[CLIENT];
+  const record = env.chrome.storage.session.data.clients[CLIENT];
   assert.equal("lists" in record, false);
   assert.equal(JSON.stringify(env.chrome.storage.session.data).includes("a.example"), false);
 });
@@ -180,13 +176,28 @@ test("gone, then hello, then not gone", async (t) => {
   assert.equal(await env.mods.store.addTab(CLIENT, 12), true);
 });
 
+test("markAllGone keeps earlier entries and adds no duplicate", async (t) => {
+  const env = await bootWorker(t);
+  const { store } = env.mods;
+  env.port.deliver(daemonHello());
+  env.port.deliver(daemonHello({ client: "777" }));
+  await flush();
+  await store.markGone("888");
+  await store.markGone(CLIENT);
+
+  await store.markAllGone();
+  assert.deepEqual(env.chrome.storage.session.data.gone, ["888", CLIENT, "777"]);
+  await store.markAllGone();
+  assert.deepEqual(env.chrome.storage.session.data.gone, ["888", CLIENT, "777"]);
+});
+
 test("a client record survives client_gone", async (t) => {
   const env = await bootWorker(t);
   env.port.deliver(daemonHello());
   await flush();
   env.port.deliver(clientGone());
   await flush();
-  assert.equal((env.chrome.storage.session.data.clients as any)[CLIENT].client_name, "claude-code");
+  assert.equal(env.chrome.storage.session.data.clients[CLIENT].client_name, "claude-code");
 });
 
 test("addTab returns false for a gone client and writes nothing", async (t) => {

@@ -173,6 +173,20 @@ export async function markGone(client: string): Promise<void> {
   );
 }
 
+// A lost link ends every client until its next hello, so a handler that ends
+// later writes no set, as after client_gone.
+export function markAllGone(): Promise<void> {
+  return enqueue(async () => {
+    const [clients = {}, gone = []] = await readTwo<Clients, string[]>(
+      STORAGE_KEYS.clients,
+      STORAGE_KEYS.gone,
+    );
+    await chrome.storage.session.set({
+      [STORAGE_KEYS.gone]: [...new Set([...gone, ...Object.keys(clients)])],
+    });
+  });
+}
+
 export async function isGone(client: string): Promise<boolean> {
   return (await getGone()).includes(client);
 }
@@ -181,8 +195,9 @@ export function getGone(): Promise<string[]> {
   return enqueue(async () => (await readSession<string[]>(STORAGE_KEYS.gone)) ?? []);
 }
 
-export async function setHostError(message: string): Promise<void> {
-  await updateSession<HostError>(STORAGE_KEYS.hostError, () => ({ message, at: Date.now() }));
+export function setHostError(message: string): Promise<void> {
+  const error: HostError = { message, at: Date.now() };
+  return enqueue(() => chrome.storage.session.set({ [STORAGE_KEYS.hostError]: error }));
 }
 
 export function clearHostError(): Promise<void> {

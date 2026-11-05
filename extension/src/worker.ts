@@ -7,12 +7,11 @@ import { browserStatus } from "./tools/status.js";
 
 registerTool("browser_status", browserStatus);
 
-chrome.runtime.onInstalled.addListener(() => {
+const wake = (): void => {
   connect().catch(console.error);
-});
-chrome.runtime.onStartup.addListener(() => {
-  connect().catch(console.error);
-});
+};
+chrome.runtime.onInstalled.addListener(wake);
+chrome.runtime.onStartup.addListener(wake);
 chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === RETRY_ALARM) alarmTick().catch(console.error);
 });

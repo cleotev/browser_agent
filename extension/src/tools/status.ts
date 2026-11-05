@@ -42,10 +42,11 @@ async function readBrands(data: UserAgentData | undefined): Promise<readonly Bra
 
 export const browserStatus: ToolHandler = async () => {
   const data = (navigator as Navigator & { userAgentData?: UserAgentData }).userAgentData;
-  const browser = pickBrowser(await readBrands(data));
+  const [brands, browserId] = await Promise.all([readBrands(data), ensureBrowserId()]);
+  const browser = pickBrowser(brands);
   return {
     result: {
-      browser_id: await ensureBrowserId(),
+      browser_id: browserId,
       name: browser.brand,
       os: data?.platform ?? "",
       chrome_version: browser.version,

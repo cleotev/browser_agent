@@ -1,5 +1,5 @@
 // The one consumer table for frames from the host. The native port hands every
-// frame here, and each request or control gets exactly one response.
+// frame here, and each request or control with an id gets exactly one response.
 
 import type {
   ControlName,
@@ -82,8 +82,6 @@ const observers: CallObserver[] = [];
 // A hello version belongs to a link, and the daemon sends hello on every link.
 const helloVersions = new Map<string, number>();
 const tabChains = new Map<number, Promise<void>>();
-// Counts lost links, so a call queued on a lost link does not start.
-let lostLinks = 0;
 
 export function registerTool(name: string, handler: ToolHandler): void {
   tools.set(name, handler);
@@ -106,7 +104,6 @@ export function onCall(observer: CallObserver): void {
 }
 
 export function resetLink(): void {
-  lostLinks++;
   helloVersions.clear();
 }
 
@@ -141,7 +138,7 @@ function noHandlerError(kind: "tool" | "control", name: string, fix: string): Pr
 function timeoutError(kind: "tool" | "control", name: string): ProtocolError {
   return {
     code: "timeout",
-    message: `${kind} ${name} did not finish in 30 seconds`,
+    message: `${kind} ${name} did not finish in ${CALL_LIMIT_MS / 1_000} seconds`,
     fix: "Call the tool again. If it times out again, tell the user.",
     source: "builtin",
   };
@@ -216,22 +213,16 @@ function versionOf(value: unknown): number {
   return typeof value === "number" ? value : 0;
 }
 
-function emit(event: CallEvent): void {
-  for (const observer of observers) {
-    try {
-      observer(event);
-    } catch (thrown) {
-      console.error(thrown);
-    }
-  }
-}
-
 function runHook<A>(hook: (arg: A) => void | Promise<void>, arg: A): void {
   try {
     Promise.resolve(hook(arg)).catch(console.error);
   } catch (thrown) {
     console.error(thrown);
   }
+}
+
+function emit(event: CallEvent): void {
+  for (const observer of observers) runHook(observer, event);
 }
 
 // A request's own `v` can show the mismatch alone. When it matches, the hello of
@@ -249,22 +240,13 @@ function enterTab(tabId: number, step: () => Promise<void>): void {
   });
 }
 
-async function runTool(
-  call: ToolCall,
-  tabId: number | null,
-  flight: Flight,
-  link: number,
-): Promise<void> {
+async function runTool(call: ToolCall, tabId: number | null, flight: Flight): Promise<void> {
   try {
-    if (flight.finished()) return;
     if (tabId !== null && !(await getTabs(call.client)).includes(tabId)) {
       flight.finish({ error: unknownTabError(tabId) });
       return;
     }
-    // After a link loss the sets stay until the teardown hooks end, so the owner
-    // check can pass. A handler here could attach after the detach. Nothing can
-    // read an answer on that link, so the limit ends the flight.
-    if (flight.finished() || link !== lostLinks) return;
+    if (flight.finished()) return;
     const handler = tools.get(call.tool);
     if (handler === undefined) {
       flight.finish({
@@ -308,13 +290,12 @@ function handleRequest(frame: Record<string, unknown>, send: Send): void {
     return;
   }
 
-  const link = lostLinks;
   const tabId = args.tab_id ?? null;
   if (tabId === null) {
-    void runTool(call, null, flight, link);
+    void runTool(call, null, flight);
   } else if (isInteger(tabId)) {
     // The race lets the chain move on from a hung handler.
-    enterTab(tabId, () => Promise.race([runTool(call, tabId, flight, link), flight.limit]));
+    enterTab(tabId, () => Promise.race([runTool(call, tabId, flight), flight.limit]));
   } else {
     flight.finish({ error: unknownTabError(tabId) }); // It cannot key a chain.
   }

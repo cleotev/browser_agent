@@ -40,6 +40,19 @@ export function readFixture(name: string) {
   return readJson(join(FIXTURES_DIR, "valid", name));
 }
 
+export const never = () => new Promise<never>(() => {});
+export const okTool = async () => ({ result: {} });
+
+// tabOpenTool gives a tab_open handler that numbers its tabs from first.
+export function tabOpenTool(store: any, first: number) {
+  let next = first;
+  return async (call: any) => {
+    const tab_id = next++;
+    await store.addTab(call.client, tab_id);
+    return { result: { tab_id } };
+  };
+}
+
 export class FakeEvent {
   listeners: ((...args: any[]) => void)[] = [];
 
@@ -92,7 +105,7 @@ export class FakePort {
 // Reads and writes yield through a real setImmediate and clone their values, so an
 // unchained read-modify-write really loses a write.
 class FakeArea {
-  data: Record<string, unknown>;
+  data: Record<string, any>;
   writes = 0;
   failGets = 0;
   failSets = 0;
@@ -106,7 +119,7 @@ class FakeArea {
 
   async #turn() {
     this.onUse();
-    await new Promise((resolve) => setImmediate(resolve));
+    await flush(1);
     await this.gate;
   }
 
@@ -162,8 +175,6 @@ export function fakeChrome(options: FakeChromeOptions = {}) {
     ports: [] as FakePort[],
     connects: [] as string[], // The host name of each connectNative call.
     badFrames: [] as unknown[],
-    connectThrows: options.connectThrows,
-    hostMissing: options.hostMissing,
     listenersAtFirstStorage: () => listenersAtFirstStorage,
     runtime: {
       lastError: undefined as { message: string } | undefined,
@@ -172,10 +183,10 @@ export function fakeChrome(options: FakeChromeOptions = {}) {
       getManifest: () => MANIFEST,
       connectNative(name: string) {
         chrome.connects.push(name);
-        if (chrome.connectThrows !== undefined) throw new Error(chrome.connectThrows);
+        if (options.connectThrows !== undefined) throw new Error(options.connectThrows);
         const port = new FakePort(chrome);
         chrome.ports.push(port);
-        const missing = chrome.hostMissing;
+        const missing = options.hostMissing;
         if (missing !== undefined) setImmediate(() => port.close(missing));
         return port;
       },
@@ -204,7 +215,7 @@ export function fakeChrome(options: FakeChromeOptions = {}) {
   return chrome;
 }
 
-export type Modules = { dispatch: any; native: any; store: any; status: any };
+export type Modules = { dispatch: any; native: any; store: any };
 
 export type Env = {
   t: TestContext;
@@ -227,13 +238,11 @@ export async function flush(passes = 64) {
 
 let generation = 0;
 
-async function startGeneration(env: Env, { before, settle = true }: BootOptions) {
+async function startGeneration(env: Env, { before, settle = true }: BootOptions = {}) {
   const gen = ++generation;
   const load = (name: string) => import(`${DIST_URL}${name}.js?gen=${gen}`);
-  const [dispatch, native, store, status] = await Promise.all(
-    ["dispatch", "native", "store", "tools/status"].map(load),
-  );
-  env.mods = { dispatch, native, store, status };
+  const [dispatch, native, store] = await Promise.all(["dispatch", "native", "store"].map(load));
+  env.mods = { dispatch, native, store };
   await before?.(env.mods);
   await load("worker");
   if (settle) await flush();
@@ -264,7 +273,7 @@ export async function bootWorker(t: TestContext, options: BootOptions = {}): Pro
 
 // restart stops the worker the way Chrome does. Ports close with no onDisconnect,
 // pending timers die, and listeners go. Storage stays.
-export async function restart(env: Env, options: BootOptions = {}) {
+export async function restart(env: Env) {
   await flush();
   for (const port of env.chrome.ports) port.closed = true;
   env.t.mock.timers.reset();
@@ -276,7 +285,7 @@ export async function restart(env: Env, options: BootOptions = {}) {
   ]) {
     event.listeners = [];
   }
-  await startGeneration(env, options);
+  await startGeneration(env);
 }
 
 export async function tick(env: Env, ms: number) {
@@ -301,11 +310,15 @@ export function stubNavigator(t: TestContext, userAgentData: unknown) {
 }
 
 export function request(id: string, tool: string, args: object = {}, extra: object = {}) {
-  return { v: 1, id, client: CLIENT, type: "request", tool, args, ...extra };
+  return { ...readFixture("request_act.json"), id, client: CLIENT, tool, args, ...extra };
 }
 
 export function ping(id: string, extra: object = {}) {
-  return { v: 1, id, client: CLIENT, type: "control", name: "ping", ...extra };
+  return { ...readFixture("control_ping.json"), id, client: CLIENT, ...extra };
+}
+
+export function innerStatus(id: string, extra: object = {}) {
+  return { ...readFixture("request_inner_browser_status.json"), id, client: CLIENT, ...extra };
 }
 
 export function daemonHello(extra: object = {}) {
@@ -313,7 +326,7 @@ export function daemonHello(extra: object = {}) {
 }
 
 export function clientGone(client = CLIENT) {
-  return { v: 1, type: "event", name: "client_gone", client };
+  return { ...readFixture("event_client_gone.json"), client };
 }
 
 export function responses(port: FakePort) {
