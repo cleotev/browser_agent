@@ -12,6 +12,7 @@ import type { TestContext } from "node:test";
 import { pathToFileURL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { unknownTabError } from "../dist/dispatch.js";
+import { FakeDocument } from "./fake_dom.ts";
 import {
   chromeFailure,
   DETACHED_TEXT,
@@ -27,6 +28,8 @@ export const CLIENT = "4242";
 export const NOT_FOUND = "Specified native messaging host not found.";
 export const NO_GROUP = -1;
 export const FIRST_WINDOW = 1;
+export const NO_RECEIVER = "Could not establish connection. Receiving end does not exist.";
+export const EXTENSION_ORIGIN = "chrome-extension://lba-test-extension";
 
 const DIST_URL = `${pathToFileURL(join(EXT_DIR, "dist")).href}/`;
 const MANIFEST = readJson(join(EXT_DIR, "manifest.json"));
@@ -98,15 +101,22 @@ export function tabListTool(store: any) {
   };
 }
 
-export class FakeEvent {
-  listeners: ((...args: any[]) => void)[] = [];
+type Listener = (...args: any[]) => void;
 
-  addListener(listener: (...args: any[]) => void) {
+export class FakeEvent {
+  listeners: Listener[] = [];
+  keep = new Set<Listener>(); // Listeners of an open page, which a worker stop leaves.
+
+  addListener(listener: Listener) {
     this.listeners.push(listener);
   }
 
   fire(...args: unknown[]) {
     for (const listener of [...this.listeners]) listener(...args);
+  }
+
+  dropWorkerListeners() {
+    this.listeners = this.listeners.filter((listener) => this.keep.has(listener));
   }
 }
 
@@ -144,6 +154,26 @@ export class FakePort {
     runtime.lastError = lastErrorMessage === undefined ? undefined : { message: lastErrorMessage };
     this.onDisconnect.fire();
     runtime.lastError = undefined;
+  }
+}
+
+// One end of a chrome.runtime.connect port. Chrome tells only the far end of a
+// disconnect.
+export class RuntimePort extends FakePort {
+  name: string;
+  windowId: number; // The window of the page, for closePanel.
+  peer!: RuntimePort;
+
+  constructor(chrome: FakeChrome, name: string, windowId: number) {
+    super(chrome);
+    this.name = name;
+    this.windowId = windowId;
+  }
+
+  disconnect() {
+    if (this.closed) return;
+    this.closed = true;
+    this.peer.close();
   }
 }
 
@@ -494,6 +524,93 @@ function fakeTabStrip() {
   };
 }
 
+type WindowOp = "create" | "get" | "update" | "remove" | "getLastFocused" | "getCurrent";
+type FakeWindow = { id: number; type: string; url?: string; width?: number; height?: number };
+type CreateOptions = Omit<FakeWindow, "id">;
+
+// Every call takes one real turn of the loop. The windows are on the fake chrome, so
+// they outlive a restart of the worker. The error texts are from general knowledge.
+function fakeWindows(closePanel: (windowId: number) => void) {
+  const failures = callFailures<WindowOp>();
+  let nextWindow = 200;
+
+  const enter = async (op: WindowOp) => {
+    await flush(1);
+    failures.check(op);
+  };
+
+  const known = (windowId: number) => {
+    const window = windows.open.get(windowId);
+    if (window === undefined) throw new Error(`No window with id: ${windowId}.`);
+    return { ...window };
+  };
+
+  const windows = {
+    open: new Map<number, FakeWindow>([[FIRST_WINDOW, { id: FIRST_WINDOW, type: "normal" }]]),
+    created: [] as CreateOptions[],
+    updates: [] as { windowId: number; properties: { focused?: boolean } }[],
+    lastFocused: FIRST_WINDOW,
+    current: FIRST_WINDOW, // What the page that runs next gets from getCurrent.
+    failNext: failures.failNext,
+    onRemoved: new FakeEvent(),
+
+    addNormal(windowId: number) {
+      windows.open.set(windowId, { id: windowId, type: "normal" });
+    },
+
+    // Chrome focuses a new window by default (from general knowledge).
+    async create(options: CreateOptions) {
+      windows.created.push(structuredClone(options));
+      await enter("create");
+      const id = nextWindow++;
+      windows.open.set(id, { ...options, id });
+      windows.lastFocused = id;
+      return known(id);
+    },
+
+    async get(windowId: number) {
+      await enter("get");
+      return known(windowId);
+    },
+
+    async update(windowId: number, properties: { focused?: boolean }) {
+      windows.updates.push({ windowId, properties });
+      await enter("update");
+      known(windowId);
+      if (properties.focused) windows.lastFocused = windowId;
+      return known(windowId);
+    },
+
+    async remove(windowId: number) {
+      await enter("remove");
+      known(windowId);
+      closeWindow(windowId);
+    },
+
+    async getLastFocused() {
+      await enter("getLastFocused");
+      return known(windows.lastFocused);
+    },
+
+    async getCurrent() {
+      await enter("getCurrent");
+      return known(windows.current);
+    },
+  };
+
+  // Also the user's close. A window takes its side panel with it.
+  const closeWindow = (windowId: number) => {
+    windows.open.delete(windowId);
+    if (windows.lastFocused === windowId) {
+      windows.lastFocused = [...windows.open.keys()].at(-1) ?? -1;
+    }
+    closePanel(windowId);
+    windows.onRemoved.fire(windowId);
+  };
+
+  return { windows, closeWindow };
+}
+
 type FakeChromeOptions = {
   storage?: { local?: Record<string, unknown>; session?: Record<string, unknown> };
   hostMissing?: string; // connectNative gives a port that then closes with this text.
@@ -518,8 +635,12 @@ export function fakeChrome(options: FakeChromeOptions = {}) {
     };
   };
 
+  const contextFailures = callFailures<"getContexts">();
+
   const chrome = {
     ports: [] as FakePort[],
+    pagePorts: [] as RuntimePort[], // The page end of each runtime.connect port.
+    panels: new Set<number>(), // The windows with an open side panel.
     connects: [] as string[], // The host name of each connectNative call.
     badFrames: [] as unknown[],
     listenersAtFirstStorage: () => listenersAtFirstStorage,
@@ -527,7 +648,46 @@ export function fakeChrome(options: FakeChromeOptions = {}) {
       lastError: undefined as { message: string } | undefined,
       onInstalled: new FakeEvent(),
       onStartup: new FakeEvent(),
+      onConnect: new FakeEvent(),
+      onMessage: new FakeEvent(),
+      failNext: contextFailures.failNext,
       getManifest: () => MANIFEST,
+      getURL: (path: string) => `${EXTENSION_ORIGIN}/${path}`,
+
+      // A side-panel context has windowId -1 (Chromium's GetSidePanelContext test).
+      async getContexts(filter: { contextTypes?: string[] }) {
+        assert.deepEqual(filter, { contextTypes: ["SIDE_PANEL"] });
+        await flush(1);
+        contextFailures.check("getContexts");
+        return [...chrome.panels].map(() => ({
+          contextType: "SIDE_PANEL",
+          windowId: -1,
+          tabId: -1,
+        }));
+      },
+
+      connect({ name }: { name: string }) {
+        const windowId = chrome.windows.current;
+        const page = new RuntimePort(chrome, name, windowId);
+        const worker = new RuntimePort(chrome, name, windowId);
+        page.peer = worker;
+        worker.peer = page;
+        chrome.pagePorts.push(page);
+        setImmediate(() => {
+          if (page.closed) return;
+          if (chrome.runtime.onConnect.listeners.length === 0) page.close(NO_RECEIVER);
+          else chrome.runtime.onConnect.fire(worker);
+        });
+        return page;
+      },
+
+      async sendMessage(message: unknown) {
+        const copy = structuredClone(message);
+        await flush(1);
+        if (chrome.runtime.onMessage.listeners.length === 0) throw new Error(NO_RECEIVER);
+        chrome.runtime.onMessage.fire(copy, {}, () => {});
+      },
+
       connectNative(name: string) {
         chrome.connects.push(name);
         if (options.connectThrows !== undefined) throw new Error(options.connectThrows);
@@ -552,6 +712,24 @@ export function fakeChrome(options: FakeChromeOptions = {}) {
     },
     debugger: fakeDebugger(),
     ...fakeTabStrip(),
+    ...fakeWindows((windowId) => chrome.closePanel(windowId)),
+
+    // The page goes, so the worker end hears of it and the page end hears nothing.
+    closePanel(windowId: number) {
+      chrome.panels.delete(windowId);
+      for (const port of chrome.pagePorts) {
+        if (port.windowId === windowId) port.disconnect();
+      }
+    },
+
+    // A stopped worker gets no onDisconnect, and an open page does.
+    dropPagePorts() {
+      for (const port of chrome.pagePorts.splice(0)) {
+        port.peer.closed = true;
+        if (!port.closed) port.close();
+      }
+    },
+
     // The manifest's action is empty, so Chrome's tooltip is the extension name.
     action: {
       text: "",
@@ -645,7 +823,8 @@ export async function bootWorker(t: TestContext, options: BootOptions = {}): Pro
 }
 
 // restart stops the worker the way Chrome does. Ports close with no onDisconnect,
-// pending timers die, and listeners go. Storage stays.
+// pending timers die, and listeners go. Storage stays. An open page keeps its
+// listeners and sees its port close, after the timer reset so that it can set a timer.
 export async function restart(env: Env) {
   await flush();
   for (const port of env.chrome.ports) port.closed = true;
@@ -660,10 +839,63 @@ export async function restart(env: Env) {
     env.chrome.tabs.onUpdated,
     env.chrome.tabGroups.onRemoved,
     env.chrome.storage.session.onChanged,
+    env.chrome.windows.onRemoved,
+    env.chrome.runtime.onConnect,
+    env.chrome.runtime.onMessage,
   ]) {
-    event.listeners = [];
+    event.dropWorkerListeners();
   }
+  env.chrome.dropPagePorts();
   await startGeneration(env);
+}
+
+type PageEnv = Pick<Env, "chrome">;
+
+// bootPage readies a page test with seeded storage and no worker, because a worker
+// start clears tab_sets.
+export function bootPage(t: TestContext, chrome: FakeChrome): PageEnv {
+  (globalThis as any).chrome = chrome;
+  t.mock.timers.enable(TIMER_APIS);
+  t.mock.method(console, "error", () => {});
+  return { chrome };
+}
+
+// connectPanel stands in for an open panel page when a test needs only its presence.
+export async function connectPanel(chrome: FakeChrome, windowId = FIRST_WINDOW) {
+  chrome.panels.add(windowId);
+  chrome.windows.current = windowId;
+  const port = chrome.runtime.connect({ name: `lba-panel:${windowId}` });
+  await flush();
+  return port;
+}
+
+// A page gets its own module generation, as a page has its own globals. What it
+// adds to storage.session.onChanged stays through a worker stop.
+async function onPage<M>(chrome: FakeChrome, name: string, boot: (module: M) => unknown) {
+  const { onChanged } = chrome.storage.session;
+  const before = new Set(onChanged.listeners);
+  await boot(await import(`${DIST_URL}${name}.js?gen=${++generation}`));
+  await flush();
+  for (const listener of onChanged.listeners) {
+    if (!before.has(listener)) onChanged.keep.add(listener);
+  }
+}
+
+export async function openPanel({ chrome }: PageEnv, windowId = FIRST_WINDOW) {
+  chrome.panels.add(windowId);
+  chrome.windows.current = windowId;
+  const doc = new FakeDocument();
+  await onPage<any>(chrome, "panel_view", ({ bootPanel }) => bootPanel(doc));
+  return doc;
+}
+
+export async function openPromptPage({ chrome }: PageEnv) {
+  const page = { doc: new FakeDocument(), closes: 0 };
+  const close = () => void page.closes++;
+  await onPage<any>(chrome, "prompt_view", ({ bootPromptWindow }) => {
+    return bootPromptWindow(page.doc, close);
+  });
+  return page;
 }
 
 export async function tick(env: Env, ms: number) {
