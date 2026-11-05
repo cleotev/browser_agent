@@ -16,7 +16,7 @@ const permissionsNone = "none (M1)"
 
 // groupItem is the agent tabs of a client in one window.
 type groupItem struct {
-	ID     int   `json:"id"`
+	ID     *int  `json:"id"` // A pointer, because 0 must differ from no id.
 	TabIDs []int `json:"tab_ids"`
 }
 
@@ -73,10 +73,10 @@ func statusOutcome(reply Reply, started *bool) toolOutcome {
 }
 
 // goodGroup reports whether group can go in a block. nil means the key was absent
-// or null, and the schema refuses a -1 id and a missing tab_ids.
+// or null, and the schema refuses a -1 id, a missing id, and a missing tab_ids.
 func goodGroup(group []groupItem) bool {
 	negative := func(id int) bool { return id < 0 }
 	return group != nil && !slices.ContainsFunc(group, func(item groupItem) bool {
-		return item.ID < 0 || item.TabIDs == nil || slices.ContainsFunc(item.TabIDs, negative)
+		return item.ID == nil || *item.ID < 0 || item.TabIDs == nil || slices.ContainsFunc(item.TabIDs, negative)
 	})
 }

@@ -123,7 +123,7 @@ Spec 17.1 (Result composition) states the inner keys. The daemon table of spec 1
 | `browser.host`, `label`, `profile` | Daemon |
 | `tab_id`, `page` | Copied from inner |
 | `result` | Copied from inner |
-| `result` for `browser_status` | `extension_version` and `group` from inner; `paired`, `protocol_version`, `permissions` from the daemon |
+| `result` for `browser_status` | `group` from inner; `extension_version` from inner or the daemon table; `paired`, `protocol_version`, `permissions` from the daemon |
 | `result` for `browser_launch` | As for `browser_status`, plus `started` from #19 |
 
 The daemon drops `browser_id` and `cdp`.

@@ -114,6 +114,8 @@ func TestStatusOutcomeBadGroup(t *testing.T) {
 		{"group not a list", `{"group":{}}`},
 		{"group of null", `{"group":[null]}`},
 		{"no tab_ids", `{"group":[{"id":7}]}`},
+		{"no id", `{"group":[{"tab_ids":[12]}]}`},
+		{"id null", `{"group":[{"id":null,"tab_ids":[12]}]}`},
 		{"negative id", `{"group":[{"id":-1,"tab_ids":[12]}]}`},
 		{"negative tab", `{"group":[{"id":7,"tab_ids":[-1]}]}`},
 		{"name not text", `{"name":1,"group":[]}`},
