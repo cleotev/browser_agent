@@ -35,6 +35,7 @@ var errorPaths = map[string]func() (string, error){
 	"StateDir":        StateDir,
 	"SocketDir":       SocketDir,
 	"ConfigDir":       ConfigDir,
+	"ConfigPath":      ConfigPath,
 	"AuditPath":       AuditPath,
 	"PairingPath":     PairingPath,
 	"PairingLockPath": PairingLockPath,
@@ -112,6 +113,7 @@ func realLayout(t *testing.T) map[string]string {
 		"StateDir":        state,
 		"SocketDir":       state + "/sock",
 		"ConfigDir":       home + "/.config/lba",
+		"ConfigPath":      home + "/.config/lba/config",
 		"AuditPath":       state + "/audit.jsonl",
 		"PairingPath":     state + "/pairing.json",
 		"PairingLockPath": state + "/pairing.lock",
@@ -209,6 +211,7 @@ func TestLBAHomeMovesConfigOnly(t *testing.T) {
 	t.Setenv("LBA_HOME", dir)
 	want := realLayout(t)
 	want["ConfigDir"] = dir
+	want["ConfigPath"] = dir + "/config"
 	wantPaths(t, allPaths(t), want)
 }
 
@@ -244,6 +247,11 @@ func TestLBAHomeRelativeIsError(t *testing.T) {
 			wantNames(t, err, value)
 			if got != "" {
 				t.Fatalf("ConfigDir = %q with an error", got)
+			}
+			got, err = ConfigPath()
+			wantNames(t, err, value)
+			if got != "" {
+				t.Fatalf("ConfigPath = %q with an error", got)
 			}
 		})
 	}

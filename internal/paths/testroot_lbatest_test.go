@@ -21,6 +21,7 @@ func rootLayout(t *testing.T) map[string]string {
 		"StateDir":        state,
 		"SocketDir":       state + "/sock",
 		"ConfigDir":       testRootDir + "/config",
+		"ConfigPath":      testRootDir + "/config/config",
 		"AuditPath":       state + "/audit.jsonl",
 		"PairingPath":     state + "/pairing.json",
 		"PairingLockPath": state + "/pairing.lock",
