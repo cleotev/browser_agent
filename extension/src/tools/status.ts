@@ -47,8 +47,9 @@ async function readBrands(data: UserAgentData | undefined): Promise<readonly Bra
 }
 
 // One item for each window. The stored id wins over the tab's own, so a tab with
-// -1 stays listed: what `tabs.get` reports during a group move is unverified, and
-// the set is the truth.
+// group -1 in a real window stays listed: what `tabs.get` reports during a group move
+// is unverified, and the set is the truth. Window -1 has no stored id, so a tab with
+// both -1 is not listed.
 async function windowGroups(client: string): Promise<GroupItem[]> {
   const [tabIds, groups] = await Promise.all([getTabs(client), getGroups()]);
   const known = groups[client] ?? {};

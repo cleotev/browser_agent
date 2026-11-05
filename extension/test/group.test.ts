@@ -807,8 +807,7 @@ test("a read with window -1 and a known group keeps the window of the group", as
   const tab = await open(env, "open-1");
   const group = groupOf(env.chrome, tab);
 
-  env.chrome.tabs.state.set(tab, { groupId: group, windowId: -1 });
-  env.chrome.tabs.onUpdated.fire(tab, { groupId: group });
+  dragInto(env.chrome, tab, group, -1);
   await flush();
   env.chrome.tabs.state.set(tab, { groupId: group, windowId: WINDOW_A });
 
