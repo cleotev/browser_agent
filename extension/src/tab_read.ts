@@ -25,8 +25,8 @@ export function pageHeader(tab: chrome.tabs.Tab, requested = ""): PageHeader {
   };
 }
 
-// The end of a tool that waited for a load. The tab can leave the set during the
-// wait, and every returned id is in the set.
+// The end of a tool. The tab can leave the set during the call, and every returned
+// id is in the set.
 export async function loadedPage(client: string, tabId: number, requested?: string): Promise<PageHeader> {
   if ((await ownerOf(tabId)) !== client) throw new ToolError(unknownTabError(tabId));
   try {

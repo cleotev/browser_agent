@@ -1,5 +1,6 @@
 // page_text: the text of a tab in reading order (spec 17.1, Tool details, item 7).
-// `readText` is the one function that G2 replaces if DOMSnapshot wins.
+// `readText` is the seam for G2: if DOMSnapshot wins, it and the AX code above it go,
+// and the paging below stays.
 
 import { type CdpSession, withCall } from "../cdp.js";
 import type { ToolHandler } from "../dispatch.js";
@@ -12,7 +13,7 @@ const TEXT_ROLE = "StaticText";
 // `spinbutton` is here because `<input type=number>` is a text control (from source,
 // not tested live). Date roles and a plain contenteditable stay unverified.
 const FIELD_ROLES = new Set<unknown>(["textbox", "searchbox", "combobox", "spinbutton"]);
-// "0" is out too, because no call ever emits it.
+// No leading zero and no "0", because no call emits them.
 const CURSOR = /^[1-9][0-9]*$/;
 
 // `value` is left out on purpose, so reading it does not compile.
@@ -25,7 +26,7 @@ interface AXNode {
   childIds?: string[];
 }
 
-// `nodes` is breadth-first, so only the child ids give the reading order. The stack
+// `nodes` is not in reading order, so only the child ids give it. The stack
 // is explicit, because a DOM built by script can overflow the call stack. Only a
 // StaticText gives text, so a heading or link name does not repeat. An ignored node
 // can hold real content, so its children are walked. A child can be missing from
@@ -42,8 +43,9 @@ function textNames(nodes: readonly AXNode[]): string[] {
     const name = node.name?.value;
     const isText = !node.ignored && node.role?.value === TEXT_ROLE;
     if (isText && typeof name === "string" && name.trim() !== "") names.push(name);
-    for (const childId of (node.childIds ?? []).toReversed()) {
-      const child = byId.get(childId);
+    const childIds = node.childIds ?? [];
+    for (let index = childIds.length - 1; index >= 0; index--) {
+      const child = byId.get(childIds[index]);
       if (child !== undefined) stack.push(child);
     }
   }
@@ -68,7 +70,7 @@ function advance(text: string, start: number, count: number): number {
   return index;
 }
 
-// The text repeats no value, because a model can copy a cursor from a page.
+// The error text repeats no value, because a model can copy a cursor from a page.
 function offsetOf(cursor: string | undefined): number {
   if (cursor === undefined) return 0;
   const offset = Number(cursor);

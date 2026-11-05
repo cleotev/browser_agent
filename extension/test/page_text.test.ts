@@ -148,10 +148,6 @@ function digits(length: number) {
   return "0123456789".repeat(Math.ceil(length / 10)).slice(0, length);
 }
 
-function codePoints(value: string) {
-  return Array.from(value).length;
-}
-
 function walkIds(nodes: any[]) {
   const byId = new Map(nodes.map((node) => [node.nodeId, node]));
   const visit = (node: any): string[] => [
@@ -259,9 +255,8 @@ test("a 30,000-character tree gives 20,000 characters and a more_cursor, and a s
   assert.equal(cursor, String(DEFAULT_MAX));
   const second = await read(env, "second", { tab_id: tabId, cursor });
 
-  assert.equal(codePoints(first.result.page.text), DEFAULT_MAX);
-  assert.equal(codePoints(second.result.page.text), 10_000);
-  assert.equal(first.result.page.text + second.result.page.text, whole);
+  assert.equal(first.result.page.text, whole.slice(0, DEFAULT_MAX));
+  assert.equal(second.result.page.text, whole.slice(DEFAULT_MAX));
   assert.deepEqual(second.result.result, {});
 });
 
@@ -353,29 +348,33 @@ test("an ignored text node gives nothing", async (t) => {
   assert.equal(await textOf(env, tabId, tree), "LBA-KEPT");
 });
 
-// The `ignored: true` rows are synthetic: Chrome sends an ignored field with role `none`.
-for (const role of ["textbox", "searchbox", "combobox", "spinbutton"]) {
-  for (const ignored of [false, true]) {
-    test(`each field role drops its whole subtree: ${role}, ignored ${ignored}`, async (t) => {
-      const { env, chrome, tabId } = await bootText(t);
-      const field: Shape = {
-        role,
-        ignored,
-        name: "LBA-DROP-NAME",
-        value: "LBA-DROP-VALUE",
-        kids: [
-          { role: "generic", kids: [text("LBA-DROP-NESTED")] },
-          { role: "none", ignored: true, kids: [{ role: "generic", kids: [text("LBA-DROP-WRAPPED")] }] },
-        ],
-      };
-      setTree(chrome, underRoot(text("LBA-BEFORE"), field, text("LBA-AFTER")));
+// The `ignored: true` row is synthetic: Chrome sends an ignored field with role `none`.
+for (const [role, ignored] of [
+  ["textbox", false],
+  ["searchbox", false],
+  ["combobox", false],
+  ["spinbutton", false],
+  ["textbox", true],
+] as const) {
+  test(`each field role drops its whole subtree: ${role}, ignored ${ignored}`, async (t) => {
+    const { env, chrome, tabId } = await bootText(t);
+    const field: Shape = {
+      role,
+      ignored,
+      name: "LBA-DROP-NAME",
+      value: "LBA-DROP-VALUE",
+      kids: [
+        { role: "generic", kids: [text("LBA-DROP-NESTED")] },
+        { role: "none", ignored: true, kids: [{ role: "generic", kids: [text("LBA-DROP-WRAPPED")] }] },
+      ],
+    };
+    setTree(chrome, underRoot(text("LBA-BEFORE"), field, text("LBA-AFTER")));
 
-      const response = await read(env, "read", { tab_id: tabId });
+    const response = await read(env, "read", { tab_id: tabId });
 
-      assert.equal(response.result.page.text, "LBA-BEFORE\nLBA-AFTER");
-      assert.doesNotMatch(JSON.stringify(response), /LBA-DROP/);
-    });
-  }
+    assert.equal(response.result.page.text, "LBA-BEFORE\nLBA-AFTER");
+    assert.doesNotMatch(JSON.stringify(response), /LBA-DROP/);
+  });
 }
 
 test("the top-level value of a node never reaches the text", async (t) => {
@@ -393,12 +392,6 @@ test("the top-level value of a node never reaches the text", async (t) => {
 
   assert.equal(response.result.page.text, "LBA-KEPT");
   assert.doesNotMatch(JSON.stringify(response), /LBA-DROP/);
-});
-
-test("node text joins with one newline", async (t) => {
-  const { env, tabId } = await bootText(t);
-
-  assert.equal(await textOf(env, tabId, textTree(["a", "b", "c"])), "a\nb\nc");
 });
 
 test("a name keeps its own spaces and line breaks", async (t) => {
@@ -469,13 +462,7 @@ test("a tree of max_chars + 1 gives max_chars and a more_cursor, and the next ca
   const { env, chrome, tabId } = await bootText(t);
   setTree(chrome, textTree(["abcde"]));
 
-  const first = await read(env, "first", { tab_id: tabId, max_chars: 4 });
-  assert.equal(first.result.page.text, "abcd");
-  const { more_cursor: cursor } = first.result.result;
-  const second = await read(env, "second", { tab_id: tabId, max_chars: 4, cursor });
-
-  assert.equal(second.result.page.text, "e");
-  assert.deepEqual(second.result.result, {});
+  assert.deepEqual(await walk(env, tabId, 4), ["abcd", "e"]);
 });
 
 test("a tree of exactly 20,000 with no max_chars gives no more_cursor", async (t) => {
@@ -489,7 +476,7 @@ test("a tree of exactly 20,000 with no max_chars gives no more_cursor", async (t
   assert.deepEqual(result.result, {});
 });
 
-test("max_chars: 1 walks the whole tree one code point at a time", async (t) => {
+test("max_chars: 1 walks the whole tree one code point at a time, and a newline counts as one", async (t) => {
   const { env, chrome, tabId } = await bootText(t);
   setTree(chrome, textTree(["ab", "c"]));
 
@@ -507,13 +494,6 @@ test("max_chars: 100000 is honoured above the default", async (t) => {
   assert.deepEqual(result.result, { more_cursor: String(CAP) });
 });
 
-test("each newline counts toward max_chars", async (t) => {
-  const { env, chrome, tabId } = await bootText(t);
-  setTree(chrome, textTree(["ab", "cd"]));
-
-  assert.deepEqual(await walk(env, tabId, 3), ["ab\n", "cd"]);
-});
-
 test("a cut at a surrogate pair keeps the pair whole", async (t) => {
   const { env, chrome, tabId } = await bootText(t);
   setTree(chrome, textTree(["a😀b"]));
@@ -525,7 +505,6 @@ test("a cut at a surrogate pair keeps the pair whole", async (t) => {
   const { more_cursor: cursor } = one.result.result;
   const pair = await read(env, "pair", { tab_id: tabId, max_chars: 1, cursor });
   assert.equal(pair.result.page.text, "😀");
-  assert.equal(pair.result.page.text.isWellFormed(), true);
   assert.deepEqual(pair.result.result, { more_cursor: "2" });
 });
 
@@ -534,11 +513,7 @@ test("a cursor walk over 1, 2, 3 and 4-byte characters returns each code point o
   const whole = "aé漢😀".repeat(3);
   setTree(chrome, textTree([whole]));
 
-  const pages = await walk(env, tabId, 1);
-
-  assert.deepEqual(pages, Array.from(whole));
-  assert.equal(pages.length, 12);
-  assert.ok(pages.every((page) => page.isWellFormed()));
+  assert.deepEqual(await walk(env, tabId, 1), Array.from(whole));
 });
 
 test("a client can change max_chars between pages", async (t) => {
@@ -592,7 +567,7 @@ test("each call reads the tree again", async (t) => {
 // A worker start clears the tab sets (spec 17.1, Keep-alive and link loss), so the
 // old tab id ends as unknown_tab. The cursor holds no worker state, so it still
 // reads on a tab opened after the start.
-test("a cursor survives a worker restart", async (t) => {
+test("after a worker restart the old tab gives unknown_tab, and the cursor still reads on a new tab", async (t) => {
   const { env, chrome, tabId } = await bootText(t);
   setTree(chrome, textTree(["abcdefgh"]));
   const first = await read(env, "first", { tab_id: tabId, max_chars: 3 });
