@@ -15,8 +15,12 @@ import {
 } from "./native.js";
 import { forgetGroup, removeTab } from "./store.js";
 import { browserStatus } from "./tools/status.js";
+import { tabClose, tabList, tabOpen } from "./tools/tabs.js";
 
 registerTool("browser_status", browserStatus);
+registerTool("tab_open", tabOpen);
+registerTool("tab_close", tabClose);
+registerTool("tab_list", tabList);
 
 const wake = (): void => {
   connect().catch(console.error);

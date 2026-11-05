@@ -197,7 +197,7 @@ test("tabStripBusy does not match other text", () => {
 test("tabStripError asks the user to finish the drag", () => {
   assert.deepEqual(tabStripError(), {
     code: "cdp_error",
-    message: "Chrome refused the tab group change, because the tab strip cannot change now.",
+    message: "Chrome refused the tab change, because the tab strip cannot change now.",
     fix: "Ask the user to finish dragging a tab, then call again.",
     source: "builtin",
   });

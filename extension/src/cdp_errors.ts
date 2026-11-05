@@ -81,7 +81,7 @@ export function chromeText(thrown: unknown): string {
 
 // The message is fixed, because Chrome's own text cannot be shown to hold no page
 // content (spec 17.1, MCP result).
-function refused(label: string): ProtocolError {
+export function refused(label: string): ProtocolError {
   return {
     code: "cdp_error",
     message: `Chrome refused ${label}.`,
@@ -127,7 +127,7 @@ export function tabStripBusy(thrown: unknown): boolean {
 export function tabStripError(): ProtocolError {
   return {
     code: "cdp_error",
-    message: "Chrome refused the tab group change, because the tab strip cannot change now.",
+    message: "Chrome refused the tab change, because the tab strip cannot change now.",
     fix: "Ask the user to finish dragging a tab, then call again.",
     source: "builtin",
   };
