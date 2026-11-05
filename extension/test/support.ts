@@ -12,12 +12,21 @@ export const REPO_DIR = dirname(EXT_DIR);
 export const SCHEMA_DIR = join(REPO_DIR, "schema");
 export const FIXTURES_DIR = join(SCHEMA_DIR, "fixtures");
 
-export const FIXTURE_BUCKETS = ["valid", "invalid", "valid/mcp", "invalid/mcp", "valid/results"];
-
 export const MESSAGES = "messages.schema.json";
 export const MCP_RESULT = "mcp_result.schema.json";
 
-export type FixtureCase = {
+// The routing table of schema/README.md.
+const ROUTES = new Map([
+  ["valid", { schema: MESSAGES, valid: true, results: false }],
+  ["invalid", { schema: MESSAGES, valid: false, results: false }],
+  ["valid/mcp", { schema: MCP_RESULT, valid: true, results: false }],
+  ["invalid/mcp", { schema: MCP_RESULT, valid: false, results: false }],
+  ["valid/results", { schema: MESSAGES, valid: true, results: true }],
+]);
+
+export const FIXTURE_BUCKETS = [...ROUTES.keys()];
+
+type FixtureCase = {
   rel: string;
   bucket: string;
   schema: string;
@@ -29,11 +38,12 @@ export function readJson(path: string) {
   return JSON.parse(readFileSync(path, "utf8"));
 }
 
-// withTempDir runs check on a new folder, and removes the folder after it.
-export function withTempDir(check: (dir: string) => void) {
-  const dir = mkdtempSync(join(tmpdir(), "lba-test-"));
+// withTempDir returns check on a new folder under parent, and removes the folder
+// after it.
+export function withTempDir<T>(check: (dir: string) => T, parent = tmpdir()): T {
+  const dir = mkdtempSync(join(parent, "lba-test-"));
   try {
-    check(dir);
+    return check(dir);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -47,22 +57,10 @@ export function fixtureRule(rel: string): FixtureCase {
   if (!base.endsWith(".json")) {
     throw new Error(`fixture ${rel}: no rule for this file`);
   }
-  const tool = base.slice(0, -".json".length);
-  const route = (schema: string, valid: boolean, def = "") => ({ rel, bucket, schema, def, valid });
-  switch (bucket) {
-    case "valid":
-      return route(MESSAGES, true);
-    case "invalid":
-      return route(MESSAGES, false);
-    case "valid/mcp":
-      return route(MCP_RESULT, true);
-    case "invalid/mcp":
-      return route(MCP_RESULT, false);
-    case "valid/results":
-      return route(MESSAGES, true, `result_${tool}`);
-    default:
-      throw new Error(`fixture ${rel}: no rule for this directory`);
-  }
+  const route = ROUTES.get(bucket);
+  if (!route) throw new Error(`fixture ${rel}: no rule for this directory`);
+  const def = route.results ? `result_${base.slice(0, -".json".length)}` : "";
+  return { rel, bucket, schema: route.schema, def, valid: route.valid };
 }
 
 // walkFixtures routes every file under root. It skips names that start with a
@@ -104,7 +102,7 @@ export function loadValidators() {
     if (!validate) throw new Error(`fixture ${c.rel}: no schema at ${ref}`);
     return validate;
   };
-  return { validatorFor };
+  return validatorFor;
 }
 
 // fixtureVerdict returns a failure message, or null if the result is as named.
@@ -129,7 +127,7 @@ export function sameSet(label: string, schema: readonly string[], code: readonly
   }
 }
 
-export function readMessages() {
+function readMessages() {
   return readJson(join(SCHEMA_DIR, MESSAGES));
 }
 
@@ -160,8 +158,7 @@ export function formConsts(type: string, prop: string): string[] {
 export function runTsc(lines: string[]) {
   const cache = join(EXT_DIR, "node_modules", ".cache");
   mkdirSync(cache, { recursive: true });
-  const dir = mkdtempSync(join(cache, "proto-check-"));
-  try {
+  return withTempDir((dir) => {
     writeFileSync(join(dir, "check.ts"), lines.join("\n"));
     writeFileSync(
       join(dir, "tsconfig.json"),
@@ -181,7 +178,5 @@ export function runTsc(lines: string[]) {
       (text, line) => `${text}\n  > ${lines[Number(line) - 1]}`,
     );
     return { status: run.status, output };
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+  }, cache);
 }

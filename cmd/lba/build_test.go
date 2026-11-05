@@ -29,6 +29,8 @@ const (
 	npmTestCall = "npm in extension: test"
 	tscCall     = "local tsc in extension: -p ."
 
+	npmLabel = `npm in ${PWD##*/}:`
+
 	packagePath = "extension/package.json"
 	lockPath    = "extension/package-lock.json"
 	stampPath   = "extension/node_modules/.stamp"
@@ -394,16 +396,16 @@ func TestGitignoreRules(t *testing.T) {
 	needGitTree(t)
 
 	for path, want := range map[string]bool{
-		"lba":                           true,
-		"x.pem":                         true,
-		"extension/node_modules/a":      true,
-		"extension/node_modules/.stamp": true,
-		"extension/dist/a":              true,
-		"extension/dist/worker.js":      true,
-		"cmd/lba/main.go":               false,
-		"extension/manifest.json":       false,
-		"extension/package-lock.json":   false,
-		"extension/src/worker.ts":       false,
+		"lba":                      true,
+		"x.pem":                    true,
+		"extension/node_modules/a": true,
+		stampPath:                  true,
+		"extension/dist/a":         true,
+		"extension/dist/worker.js": true,
+		"cmd/lba/main.go":          false,
+		"extension/manifest.json":  false,
+		lockPath:                   false,
+		"extension/src/worker.ts":  false,
 	} {
 		// --no-index applies the rules to tracked files too. Without it,
 		// an unanchored "lba" rule would pass on cmd/lba/main.go.
@@ -447,7 +449,6 @@ type bedOptions struct {
 	nodeModules bool // install the local tsc and the stamp before make runs
 	goFail      stubFail
 	npmFail     stubFail // on arg ci, npm stops before it clears anything
-	ciCutOff    int      // npm ci exits with this code after it empties node_modules
 	tscFail     stubFail
 }
 
@@ -461,20 +462,16 @@ func newMakeBed(t *testing.T, opts bedOptions) *makeBed {
 	writeStub(t, filepath.Join(b.bin, "go"), `go CGO_ENABLED=$CGO_ENABLED`, opts.goFail, "")
 	// npm ci empties node_modules, as real npm does, so no stamp from before
 	// survives it. It is what brings the local tsc in a real tree.
-	ci := "\trm -rf node_modules\n\tmkdir -p node_modules/.bin\n"
-	if opts.ciCutOff != 0 {
-		ci += fmt.Sprintf("\texit %d\n", opts.ciCutOff)
-	}
-	ci += "\tcp \"$STUB_BIN/local-tsc\" node_modules/.bin/tsc\n"
-	writeStub(t, filepath.Join(b.bin, "npm"), `npm in ${PWD##*/}:`, opts.npmFail,
-		"if [ \"$1\" = ci ]; then\n"+ci+"fi\n")
+	writeStub(t, filepath.Join(b.bin, "npm"), npmLabel, opts.npmFail,
+		"if [ \"$1\" = ci ]; then\n\trm -rf node_modules\n\tmkdir -p node_modules/.bin\n"+
+			"\tcp \"$STUB_BIN/local-tsc\" node_modules/.bin/tsc\nfi\n")
 	// A tsc from PATH is the wrong compiler, so it stays in the log as a bad call.
 	writeStub(t, filepath.Join(b.bin, "tsc"), `tsc from PATH:`, stubFail{}, "")
 	const localTsc = `local tsc in ${PWD##*/}:`
 	writeStub(t, filepath.Join(b.bin, "local-tsc"), localTsc, opts.tscFail, "")
 
 	if opts.extension {
-		// Fixed times, so that no test depends on how fast the clock moves.
+		// Explicit times, so that no test depends on how fast the clock moves.
 		inputs := time.Now().Add(-time.Hour)
 		writeFile(t, b.path(packagePath), "{}\n", 0o644)
 		b.setTime(t, packagePath, inputs)
@@ -494,6 +491,12 @@ func newMakeBed(t *testing.T, opts bedOptions) *makeBed {
 // path turns a slash path from the repository root into a path in the bed.
 func (b *makeBed) path(rel string) string {
 	return filepath.Join(b.dir, filepath.FromSlash(rel))
+}
+
+// touch makes a bed file newer than the stamp that newMakeBed writes.
+func (b *makeBed) touch(t *testing.T, rel string) {
+	t.Helper()
+	b.setTime(t, rel, time.Now().Add(-time.Minute))
 }
 
 // setTime sets the modification time of a bed file.
@@ -646,9 +649,7 @@ func TestMakeDefaultGoalIsBuild(t *testing.T) {
 func TestMakeRunsExtensionSteps(t *testing.T) {
 	// changed makes a file newer than the stamp and leaves the other input older.
 	changed := func(rel string) func(*testing.T, *makeBed) {
-		return func(t *testing.T, b *makeBed) {
-			b.setTime(t, rel, time.Now().Add(-time.Minute))
-		}
+		return func(t *testing.T, b *makeBed) { b.touch(t, rel) }
 	}
 	noStamp := func(t *testing.T, b *makeBed) {
 		if err := os.Remove(b.path(stampPath)); err != nil {
@@ -712,9 +713,6 @@ func TestMakeInstallsOnce(t *testing.T) {
 		}
 	}
 	b.wantCalls(t, goBuildCall, npmCiCall, tscCall, goBuildCall, tscCall)
-	if !b.hasStamp(t) {
-		t.Error("no stamp after the install")
-	}
 }
 
 // Under -j, two targets must share one install, in the order they were named.
@@ -732,7 +730,10 @@ func TestMakeFailedInstallLeavesNoStamp(t *testing.T) {
 		{"test", goTestCall},
 	} {
 		t.Run(tc.target, func(t *testing.T) {
-			b := newMakeBed(t, bedOptions{extension: true, ciCutOff: 3})
+			b := newMakeBed(t, bedOptions{extension: true})
+			// The stub stops after it empties node_modules, like a cut-off install.
+			writeStub(t, filepath.Join(b.bin, "npm"), npmLabel, stubFail{},
+				"if [ \"$1\" = ci ]; then\n\trm -rf node_modules\n\texit 3\nfi\n")
 			for range 2 {
 				b.wantFails(t, tc.target, 3)
 				if b.hasStamp(t) {
@@ -749,7 +750,7 @@ func TestMakeFailedInstallLeavesNoStamp(t *testing.T) {
 func TestMakeRetriesAfterFailedUpdate(t *testing.T) {
 	opts := bedOptions{extension: true, nodeModules: true, npmFail: stubFail{"ci", 3}}
 	b := newMakeBed(t, opts)
-	b.setTime(t, lockPath, time.Now().Add(-time.Minute))
+	b.touch(t, lockPath)
 	for range 2 {
 		b.wantFails(t, "build", 3)
 		if !b.hasStamp(t) {

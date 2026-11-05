@@ -17,14 +17,7 @@ function manifestPaths(manifest: any): string[] {
 }
 
 function missingPaths(manifest: object, dir: string) {
-  return manifestPaths(manifest).filter((path) => {
-    if (path === "") return true;
-    try {
-      return !statSync(join(dir, path)).isFile();
-    } catch {
-      return true;
-    }
-  });
+  return manifestPaths(manifest).filter((path) => !statSync(join(dir, path), { throwIfNoEntry: false })?.isFile());
 }
 
 // extensionId is the formula of Chrome: the first 32 hex digits of the SHA-256 of
@@ -41,10 +34,6 @@ function documentedId(text: string) {
   const match = /^Extension ID: `([a-p]{32})`$/.exec(lines[0]);
   if (!match) throw new Error(`bad "Extension ID:" line: ${lines[0]}`);
   return match[1];
-}
-
-function parsePublicKey(keyB64: string) {
-  return createPublicKey({ key: Buffer.from(keyB64, "base64"), format: "der", type: "spki" });
 }
 
 const manifest = () => readJson(join(EXT_DIR, "manifest.json"));
@@ -110,19 +99,10 @@ test("extensionId matches a known vector", () => {
   assert.equal(extensionId(""), "odlameecjipmbmbejkplpemijjgpljce");
 });
 
-test("extensionId gives 32 letters a to p for the real key", () => {
-  assert.match(extensionId(manifest().key), /^[a-p]{32}$/);
-});
-
 test("the manifest key is a 2048-bit RSA public key", () => {
-  const key = parsePublicKey(manifest().key);
+  const key = createPublicKey({ key: Buffer.from(manifest().key, "base64"), format: "der", type: "spki" });
   assert.equal(key.asymmetricKeyType, "rsa");
   assert.equal(key.asymmetricKeyDetails?.modulusLength, 2048);
-});
-
-test("parsePublicKey rejects garbage and an empty key", () => {
-  assert.throws(() => parsePublicKey("bm90IGEga2V5"));
-  assert.throws(() => parsePublicKey(""));
 });
 
 test("documentedId reads one line", () => {

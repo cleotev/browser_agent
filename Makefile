@@ -5,8 +5,8 @@ EXT_STAMP := extension/node_modules/.stamp
 
 .PHONY: build test vet
 
-# Each target installs through a sub-make, so two targets under -j would run npm ci
-# twice and empty node_modules under each other.
+# Each target installs through a sub-make and runs tsc, so two targets under -j
+# would empty node_modules and write dist/ under each other.
 .NOTPARALLEL:
 
 build:

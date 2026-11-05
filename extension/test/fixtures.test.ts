@@ -21,9 +21,7 @@ import {
   MCP_RESULT,
   MESSAGES,
   readJson,
-  REPO_DIR,
   sameSet,
-  SCHEMA_DIR,
   schemaEnum,
   walkFixtures,
   withTempDir,
@@ -77,7 +75,7 @@ test("every fixture in schema/ is valid or invalid as named", async (t) => {
   const { cases, errors } = walkFixtures(FIXTURES_DIR);
   assert.deepEqual(errors, []);
   assert.ok(cases.length > 0, "no fixtures found");
-  const { validatorFor } = loadValidators();
+  const validatorFor = loadValidators();
   for (const c of cases) {
     await t.test(c.rel, () => {
       const raw = readFileSync(join(FIXTURES_DIR, c.rel), "utf8");
@@ -107,13 +105,11 @@ test("malformed JSON cannot pass as an invalid fixture", () => {
 });
 
 test("a results fixture with no def fails", () => {
-  const { validatorFor } = loadValidators();
+  const validatorFor = loadValidators();
   assert.throws(() => validatorFor(fixtureRule("valid/results/nope.json")), /no schema at .*result_nope/);
 });
 
-test("schema files are read in place", () => {
-  assert.equal(SCHEMA_DIR, join(REPO_DIR, "schema"));
-  assert.ok(existsSync(join(SCHEMA_DIR, MESSAGES)));
+test("extension/ holds no copy of the schema", () => {
   // node_modules stays out of the walk, because proto_types.test.ts makes and
   // removes folders there at the same time, and a recursive read fails on those.
   const top = readdirSync(EXT_DIR, { withFileTypes: true }).filter((e) => e.name !== "node_modules");

@@ -1,11 +1,10 @@
-// proto.ts erases at runtime, so the compiler is the checker. These tests
+// The envelope types of proto.ts erase at runtime, so the compiler is the checker. These tests
 // generate a file from the real fixtures and schema, and run tsc on it.
 
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { FIXTURES_DIR, messageForms, runTsc, walkFixtures } from "./support.ts";
+import { FIXTURES_DIR, messageForms, readJson, runTsc, walkFixtures } from "./support.ts";
 
 // These two break only value rules (minLength, minimum) that types cannot
 // express, so tsc accepts them.
@@ -25,7 +24,7 @@ function envelopeFixtures() {
     .map((c) => ({
       rel: c.rel,
       valid: c.valid,
-      doc: JSON.parse(readFileSync(join(FIXTURES_DIR, c.rel), "utf8")),
+      doc: readJson(join(FIXTURES_DIR, c.rel)),
     }));
 }
 
