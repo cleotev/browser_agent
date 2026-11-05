@@ -18,3 +18,13 @@ export function coalesced(paint: () => Promise<void>): () => Promise<void> {
     return painted;
   };
 }
+
+// Paints now, and again when a key changes. The listener comes first, so a change
+// during the first paint repaints.
+export function paintOnChange(keys: readonly string[], paint: () => Promise<void>): Promise<void> {
+  const repaint = coalesced(paint);
+  chrome.storage.session.onChanged.addListener((changes) => {
+    if (keys.some((key) => key in changes)) void repaint();
+  });
+  return repaint();
+}

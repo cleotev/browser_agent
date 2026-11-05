@@ -1,7 +1,7 @@
 // Worker state in chrome.storage. The worker's memory is only a cache, because
 // Chrome can stop the worker at any time. Only the worker writes here.
 
-import type { EventHelloDaemon } from "./proto.js";
+import type { ControlBindPrompt, EventBindResult, EventHelloDaemon } from "./proto.js";
 
 export const STORAGE_KEYS = {
   browserId: "browser_id",
@@ -17,7 +17,7 @@ export const STORAGE_KEYS = {
 } as const;
 
 // What the badge reads, and so the keys whose change repaints it. The other keys
-// change often and cannot change the badge. #15's call ring is one.
+// change often and cannot change the badge. The call ring is one.
 export const BADGE_KEYS = [
   STORAGE_KEYS.tabSets,
   STORAGE_KEYS.gone,
@@ -74,16 +74,14 @@ interface TabPlace {
   groupId: number;
 }
 
-export interface PromptWaiter {
+type BindArgs = ControlBindPrompt["args"];
+
+export interface PromptWaiter extends Pick<BindArgs, "client_name" | "client_path"> {
   client: string;
-  client_name: string;
-  client_path: string;
 }
 
 // One open bind prompt. The first waiter is the client that the prompt names.
-export interface PromptRecord {
-  label: string;
-  profile_directory: string;
+export interface PromptRecord extends Pick<BindArgs, "label" | "profile_directory"> {
   waiters: PromptWaiter[];
   surface: "panel" | "window";
   panel_window_id?: number;
@@ -92,7 +90,7 @@ export interface PromptRecord {
 export interface PromptAnswerMessage {
   type: "prompt_answer";
   browser_id: string;
-  answer: "confirmed" | "declined";
+  answer: EventBindResult["answer"];
 }
 
 export interface CallEntry {
@@ -119,6 +117,7 @@ export interface BadgeInputs {
 }
 
 interface SessionItems {
+  [STORAGE_KEYS.hostError]: HostError;
   [STORAGE_KEYS.tabSets]: TabSets;
   [STORAGE_KEYS.gone]: string[];
   [STORAGE_KEYS.clients]: Clients;
@@ -126,6 +125,8 @@ interface SessionItems {
   [STORAGE_KEYS.prompts]: Prompts;
   [STORAGE_KEYS.callRing]: CallEntry[];
 }
+
+export type PanelInputs = Partial<Pick<SessionItems, (typeof PANEL_KEYS)[number]>>;
 
 // chrome.storage has no transaction, so every access takes a turn on one chain.
 // Reads do too, so that a read sees the writes that came before it.

@@ -2,15 +2,14 @@
 // record in storage is the prompt, so a page only reads it and sends the answer.
 // All page and client strings go through textContent.
 
-import { coalesced } from "./repaint.js";
+import { paintOnChange } from "./repaint.js";
 import type { PromptAnswerMessage, PromptRecord, Prompts } from "./store.js";
 import { STORAGE_KEYS } from "./store.js";
 
 type Answer = PromptAnswerMessage["answer"];
-export type SendAnswer = (browser_id: string, answer: Answer) => void;
 type OpenPrompt = [browser_id: string, record: PromptRecord];
 
-export function sendAnswer(browser_id: string, answer: Answer): void {
+function sendAnswer(browser_id: string, answer: Answer): void {
   const message: PromptAnswerMessage = { type: "prompt_answer", browser_id, answer };
   chrome.runtime.sendMessage(message).catch(console.error);
 }
@@ -33,21 +32,16 @@ function button(doc: Document, text: string, onClick: () => void): HTMLButtonEle
   return element;
 }
 
-// The first waiter is the client that the prompt names.
-export function promptText({ label, profile_directory, waiters }: PromptRecord): string {
+function promptText({ label, profile_directory, waiters }: PromptRecord): string {
   return `Record this browser as ${label} (${profile_directory}) for ${waiters[0].client_name}?`;
 }
 
-export function renderPromptBlock(
-  doc: Document,
-  [browser_id, record]: OpenPrompt,
-  answer: SendAnswer,
-): HTMLElement {
+export function renderPromptBlock(doc: Document, [browser_id, record]: OpenPrompt): HTMLElement {
   const buttons = doc.createElement("div");
   buttons.className = "buttons";
   buttons.append(
-    button(doc, "Confirm", () => answer(browser_id, "confirmed")),
-    button(doc, "Decline", () => answer(browser_id, "declined")),
+    button(doc, "Confirm", () => sendAnswer(browser_id, "confirmed")),
+    button(doc, "Decline", () => sendAnswer(browser_id, "declined")),
   );
   const block = doc.createElement("section");
   block.className = "block";
@@ -60,16 +54,15 @@ export function renderPromptBlock(
   return block;
 }
 
-export function renderPromptWindow(
+function renderPromptWindow(
   doc: Document,
   open: OpenPrompt | undefined,
-  answer: SendAnswer,
   close: () => void,
 ): HTMLElement[] {
   if (open === undefined) {
     return [textElement(doc, "p", "This request ended."), button(doc, "Close", close)];
   }
-  return [textElement(doc, "h1", "LBA"), renderPromptBlock(doc, open, answer)];
+  return [textElement(doc, "h1", "LBA"), renderPromptBlock(doc, open)];
 }
 
 function windowPrompt(prompts: Prompts): OpenPrompt | undefined {
@@ -78,12 +71,8 @@ function windowPrompt(prompts: Prompts): OpenPrompt | undefined {
 
 export async function bootPromptWindow(doc: Document, close: () => void): Promise<void> {
   const key = STORAGE_KEYS.prompts;
-  const paint = coalesced(async () => {
+  await paintOnChange([key], async () => {
     const prompts = ((await chrome.storage.session.get(key))[key] ?? {}) as Prompts;
-    doc.body.replaceChildren(...renderPromptWindow(doc, windowPrompt(prompts), sendAnswer, close));
+    doc.body.replaceChildren(...renderPromptWindow(doc, windowPrompt(prompts), close));
   });
-  chrome.storage.session.onChanged.addListener((changes) => {
-    if (key in changes) void paint();
-  });
-  await paint();
 }

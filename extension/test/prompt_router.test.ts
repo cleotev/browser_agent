@@ -1,51 +1,41 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  BIND_ARGS,
+  bindPrompt,
+  bindResult,
+  bindResults,
   bootWorker,
+  BROWSER,
   CLIENT,
   clientGone,
   connectPanel,
   type Env,
   EXTENSION_ORIGIN,
   type FakeChrome,
-  type FakePort,
   flush,
   FIRST_WINDOW,
   holdFirst,
-  readFixture,
   responseTo,
   restart,
   tick,
+  WAITER,
 } from "./fake_chrome.ts";
 
-const BROWSER = "browser-1";
 const OTHER_BROWSER = "browser-2";
 const OTHER_CLIENT = "777";
 const OTHER_WINDOW = 2;
 const WORK = { label: "Work", profile_directory: "Profile 1" };
-const ARGS = { browser_id: BROWSER, ...WORK, client_name: "hermes", client_path: "/bin/hermes" };
 const OTHER_ARGS = { client_name: "codex", client_path: "/bin/codex" };
-const WAITER = { client: CLIENT, client_name: "hermes", client_path: "/bin/hermes" };
 const OTHER_WAITER = { client: OTHER_CLIENT, ...OTHER_ARGS };
 const RECONNECT_MS = 1_000;
 const GRACE_MS = 2_000;
 const FAILED = "the call failed";
 
-function bindFrame(id: string, client = CLIENT, args: object = {}) {
-  const frame = readFixture("control_bind_prompt.json");
-  return { ...frame, id, client, args: { ...ARGS, ...args } };
-}
-
 const data = (env: Env) => env.chrome.storage.session.data;
 const record = (env: Env, id = BROWSER) => data(env).prompts?.[id];
-const results = (port: FakePort) => port.posted.filter((frame) => frame.name === "bind_result");
-
-function resultFrame(answer: string, browser_id = BROWSER) {
-  return { v: 1, type: "event", name: "bind_result", browser_id, answer };
-}
-
 async function bound(env: Env, id = "bind-1", client = CLIENT, args: object = {}) {
-  env.port.deliver(bindFrame(id, client, args));
+  env.port.deliver(bindPrompt(id, client, args));
   await flush();
   return responseTo(env.port, id);
 }
@@ -111,7 +101,7 @@ test("the record is written before windows.create", async (t) => {
 test("the handler returns with the prompt open and no answer", async (t) => {
   const env = await bootBound(t);
   assert.equal(responseTo(env.port, "bind-1").ok, true);
-  assert.deepEqual(results(env.port), []);
+  assert.deepEqual(bindResults(env.port), []);
   await tick(env, 30_000);
   assert.equal(responseTo(env.port, "bind-1").ok, true, "no timeout follows");
   assert.ok(record(env));
@@ -155,8 +145,8 @@ test("a port whose context is gone takes the window path", async (t) => {
 
 test("two bind_prompt calls in one turn give one window and two waiters", async (t) => {
   const env = await bootWorker(t);
-  env.port.deliver(bindFrame("one"));
-  env.port.deliver(bindFrame("two", OTHER_CLIENT, OTHER_ARGS));
+  env.port.deliver(bindPrompt("one"));
+  env.port.deliver(bindPrompt("two", OTHER_CLIENT, OTHER_ARGS));
   await flush();
   assert.equal(env.chrome.windows.createCalls.length, 1);
   assert.deepEqual(record(env).waiters, [WAITER, OTHER_WAITER]);
@@ -183,7 +173,7 @@ test("closing the window sends bind_result declined", async (t) => {
   const env = await bootBound(t);
   env.chrome.closeWindow(data(env).prompt_window);
   await flush();
-  assert.deepEqual(results(env.port), [resultFrame("declined")]);
+  assert.deepEqual(bindResults(env.port), [bindResult("declined")]);
   assert.deepEqual(data(env).prompts, {});
   assert.equal("prompt_window" in data(env), false);
   assert.equal(env.chrome.action.text, "");
@@ -195,7 +185,7 @@ test("closing an unrelated window sends and writes nothing", async (t) => {
   const { writes } = env.chrome.storage.session;
   env.chrome.closeWindow(OTHER_WINDOW);
   await flush();
-  assert.deepEqual(results(env.port), []);
+  assert.deepEqual(bindResults(env.port), []);
   assert.equal(env.chrome.storage.session.writes, writes);
   assert.ok(record(env));
 });
@@ -204,7 +194,7 @@ test("closing the panel opens the window and sends no decline", async (t) => {
   const env = await bootOnPanel(t);
   env.chrome.closePanel(FIRST_WINDOW);
   await flush();
-  assert.deepEqual(results(env.port), []);
+  assert.deepEqual(bindResults(env.port), []);
   assert.deepEqual(record(env), { ...WORK, waiters: [WAITER], surface: "window" });
   assert.equal(env.chrome.windows.createCalls.length, 1);
   assert.equal(env.chrome.action.text, "?");
@@ -215,7 +205,7 @@ test("closing the panel during a prompt still gets an answer", async (t) => {
   env.chrome.closePanel(FIRST_WINDOW);
   await flush();
   await answered(env.chrome, "confirmed");
-  assert.deepEqual(results(env.port), [resultFrame("confirmed")]);
+  assert.deepEqual(bindResults(env.port), [bindResult("confirmed")]);
 });
 
 test("closing the panel leaves another window's panel prompt in place", async (t) => {
@@ -265,7 +255,7 @@ test("client_gone with one waiter withdraws and clears ?", async (t) => {
   await flush();
   assert.deepEqual(data(env).prompts, {});
   assert.equal(data(env).prompt_window, prompt_window, "the window stays to show the state");
-  assert.deepEqual(results(env.port), []);
+  assert.deepEqual(bindResults(env.port), []);
   assert.equal(env.chrome.action.text, "");
 });
 
@@ -276,7 +266,7 @@ test("client_gone with two waiters keeps the prompt and names the second", async
   await flush();
   assert.deepEqual(record(env).waiters, [OTHER_WAITER]);
   assert.equal(env.chrome.action.text, "?");
-  assert.deepEqual(results(env.port), []);
+  assert.deepEqual(bindResults(env.port), []);
 });
 
 test("client_gone with no prompt writes no prompts", async (t) => {
@@ -300,7 +290,7 @@ test("closing a withdrawn window sends nothing", async (t) => {
   await flush();
   env.chrome.closeWindow(data(env).prompt_window);
   await flush();
-  assert.deepEqual(results(env.port), []);
+  assert.deepEqual(bindResults(env.port), []);
   assert.equal("prompt_window" in data(env), false);
 });
 
@@ -330,14 +320,14 @@ test("closing a reused window declines the new prompt", async (t) => {
   env.chrome.closeWindow(data(env).prompt_window);
   await flush();
 
-  assert.deepEqual(results(env.port), [resultFrame("declined")]);
+  assert.deepEqual(bindResults(env.port), [bindResult("declined")]);
 });
 
 test("an answer removes the record and closes the window, with one bind_result", async (t) => {
   const env = await bootBound(t);
   const { prompt_window } = data(env);
   await answered(env.chrome, "confirmed");
-  assert.deepEqual(results(env.port), [resultFrame("confirmed")]);
+  assert.deepEqual(bindResults(env.port), [bindResult("confirmed")]);
   assert.deepEqual(data(env).prompts, {});
   assert.equal("prompt_window" in data(env), false);
   assert.equal(env.chrome.windows.has(prompt_window), false);
@@ -354,7 +344,7 @@ test("a bind between windows.remove and onRemoved opens a new window", async (t)
 
   gate.resolve();
   await flush();
-  assert.deepEqual(results(env.port), [resultFrame("confirmed")]);
+  assert.deepEqual(bindResults(env.port), [bindResult("confirmed")]);
   assert.deepEqual(record(env).waiters, [OTHER_WAITER]);
   assert.equal(env.chrome.windows.has(data(env).prompt_window), true);
 });
@@ -362,7 +352,7 @@ test("a bind between windows.remove and onRemoved opens a new window", async (t)
 test("a decline sends declined", async (t) => {
   const env = await bootOnPanel(t);
   await answered(env.chrome, "declined");
-  assert.deepEqual(results(env.port), [resultFrame("declined")]);
+  assert.deepEqual(bindResults(env.port), [bindResult("declined")]);
 });
 
 test("an answer on the panel leaves a withdrawn window open", async (t) => {
@@ -402,7 +392,7 @@ test("first answer wins", async (t) => {
   await answered(env.chrome, "declined");
   await first;
   await answered(env.chrome, "declined");
-  assert.deepEqual(results(env.port), [resultFrame("confirmed")]);
+  assert.deepEqual(bindResults(env.port), [bindResult("confirmed")]);
 });
 
 test("a port loss keeps the prompt", async (t) => {
@@ -477,7 +467,7 @@ test("sendEvent false on Confirm keeps the record and a later answer goes throug
 
   await tick(env, RECONNECT_MS);
   await answered(env.chrome, "confirmed");
-  assert.deepEqual(results(env.port), [resultFrame("confirmed")]);
+  assert.deepEqual(bindResults(env.port), [bindResult("confirmed")]);
   assert.deepEqual(data(env).prompts, {});
 });
 
@@ -489,7 +479,7 @@ test("closing the window with no port removes the record and sends nothing", asy
   env.chrome.closeWindow(data(env).prompt_window);
   await flush();
   assert.deepEqual(data(env).prompts, {});
-  assert.deepEqual(results(port), []);
+  assert.deepEqual(bindResults(port), []);
 });
 
 const BAD_ARGS: [string, string, object][] = [
@@ -539,7 +529,7 @@ test("malformed messages change nothing", async (t) => {
     await env.chrome.runtime.sendMessage(message);
     await flush();
   }
-  assert.deepEqual(results(env.port), []);
+  assert.deepEqual(bindResults(env.port), []);
   assert.equal(env.chrome.storage.session.writes, writes);
 });
 
@@ -553,7 +543,7 @@ test("a listener returns nothing, so no message channel stays open", async (t) =
 test("an answer for an unknown browser sends nothing", async (t) => {
   const env = await bootBound(t);
   await answered(env.chrome, "confirmed", OTHER_BROWSER);
-  assert.deepEqual(results(env.port), []);
+  assert.deepEqual(bindResults(env.port), []);
   assert.ok(record(env));
 });
 
@@ -589,7 +579,7 @@ test("no panel context at start moves the prompt at once", async (t) => {
 
   assert.deepEqual(record(env), { ...WORK, waiters: [WAITER], surface: "window" });
   assert.equal(env.chrome.windows.createCalls.length, 1);
-  assert.deepEqual(results(env.port), []);
+  assert.deepEqual(bindResults(env.port), []);
 });
 
 test("another window's panel open at start moves the prompt after the grace", async (t) => {
@@ -639,7 +629,7 @@ test("a restart with no prompt window reopens it", async (t) => {
   await tick(env, 1);
   assert.equal(env.chrome.windows.createCalls.length, 2);
   assert.equal(env.chrome.windows.has(data(env).prompt_window), true);
-  assert.deepEqual(results(env.port), []);
+  assert.deepEqual(bindResults(env.port), []);
 });
 
 test("a close that wakes the worker removes the prompt and opens no window", async (t) => {
@@ -668,6 +658,6 @@ test("an answer after a restart goes through", async (t) => {
   const env = await bootBound(t);
   await restart(env);
   await answered(env.chrome, "confirmed");
-  assert.deepEqual(results(env.port), [resultFrame("confirmed")]);
+  assert.deepEqual(bindResults(env.port), [bindResult("confirmed")]);
   assert.deepEqual(data(env).prompts, {});
 });

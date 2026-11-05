@@ -30,7 +30,6 @@ export function ringStart(
   clients: Clients,
   now: number,
 ): CallEntry[] {
-  if (call.inner) return ring;
   const entry: CallEntry = {
     id: call.id,
     client: call.client,
@@ -46,7 +45,7 @@ export function ringStart(
 }
 
 // Only a running entry matches, so a flight timer that outlives its link cannot
-// turn `lost` back, and an evicted or inner call changes nothing.
+// turn `lost` back, and an evicted call changes nothing.
 export function ringEnd(
   ring: CallEntry[],
   call: ToolCall,
@@ -57,15 +56,13 @@ export function ringEnd(
     (entry) => entry.id === call.id && entry.client === call.client && entry.status === "running",
   );
   if (index === -1) return ring;
-  const next = [...ring];
-  next[index] = {
+  return ring.with(index, {
     ...ring[index],
     site: pageHost(response) || ring[index].site,
     ended_at: now,
     status: response.ok ? "ok" : "error",
     code: response.ok ? null : response.error.code,
-  };
-  return next;
+  });
 }
 
 export function ringLost(ring: CallEntry[], now: number): CallEntry[] {
@@ -76,13 +73,14 @@ export function ringLost(ring: CallEntry[], now: number): CallEntry[] {
 }
 
 // Dispatch does not wait for this, so a failed ring write cannot stop a call.
-export function recordCall(event: CallEvent): void {
+export async function recordCall(event: CallEvent): Promise<void> {
+  if (event.call.inner) return;
   const now = Date.now();
-  updateRing((ring, clients) =>
+  await updateRing((ring, clients) =>
     event.phase === "start"
       ? ringStart(ring, event.call, clients, now)
       : ringEnd(ring, event.call, event.response, now),
-  ).catch(console.error);
+  );
 }
 
 export function markCallsLost(): Promise<void> {

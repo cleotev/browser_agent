@@ -18,16 +18,15 @@ import {
 
 const NOW = 1_000;
 const LATER = 2_000;
-const CALLER = "4242";
 
 const call = (id: string, extra: object = {}) =>
-  ({ id, client: CALLER, tool: "navigate", args: {}, inner: false, cdp: [], ...extra }) as any;
+  ({ id, client: CLIENT, tool: "navigate", args: {}, inner: false, cdp: [], ...extra }) as any;
 const ok = (id: string, result: object = {}) =>
   ({ v: 1, type: "response", ok: true, id, result }) as any;
 
 const entry = (id: string, extra: object = {}) => ({
   id,
-  client: CALLER,
+  client: CLIENT,
   client_name: "hermes",
   tool: "navigate",
   site: "",
@@ -70,11 +69,6 @@ test("ringStart at 200 entries drops the oldest and keeps 200", () => {
   assert.equal(ring.length, 200);
   assert.equal(ring[0].id, "old-1");
   assert.equal(ring.at(-1)?.id, "new");
-});
-
-test("ringStart returns the same array for an inner call", () => {
-  const ring = ended(1);
-  assert.equal(ringStart(ring, call("inner", { inner: true }), {}, NOW), ring);
 });
 
 test("ringEnd of an evicted id returns the same array", () => {

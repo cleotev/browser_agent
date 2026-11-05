@@ -1,22 +1,12 @@
 // The side panel. It shows stored state and holds a port only to say that it is
 // open. A worker stop closes the port, so the panel connects again.
 
-import type { SendAnswer } from "./prompt_view.js";
-import { renderPromptBlock, sendAnswer, textElement } from "./prompt_view.js";
-import { coalesced } from "./repaint.js";
-import type { CallEntry, Clients, HostError, PromptRecord, Prompts } from "./store.js";
+import { renderPromptBlock, textElement } from "./prompt_view.js";
+import { paintOnChange } from "./repaint.js";
+import type { CallEntry, PanelInputs, PromptRecord } from "./store.js";
 import { PANEL_KEYS, PANEL_PORT_PREFIX } from "./store.js";
 
 const RECONNECT_MS = 1_000;
-
-export interface PanelInputs {
-  clients?: Clients;
-  tab_sets?: Record<string, number[]>;
-  gone?: string[];
-  host_error?: HostError;
-  prompts?: Prompts;
-  call_ring?: CallEntry[];
-}
 
 interface ClientView {
   name: string;
@@ -26,12 +16,15 @@ interface ClientView {
   exited: boolean;
 }
 
-export interface PanelView {
+interface StatusView {
   hostError: boolean;
   noClient: boolean;
+  clients: ClientView[];
+}
+
+interface PanelView extends StatusView {
   stopNote: boolean;
   prompts: [string, PromptRecord][];
-  clients: ClientView[];
   calls: CallEntry[];
 }
 
@@ -41,12 +34,18 @@ function runningFirst(ring: CallEntry[]): CallEntry[] {
   return [...newest.filter(running), ...newest.filter((entry) => !running(entry))];
 }
 
-export function selectPanel(inputs: PanelInputs, windowId: number | null): PanelView {
-  const { clients = {}, tab_sets: sets = {}, gone = [], prompts = {} } = inputs;
-  const ring = inputs.call_ring ?? [];
+function selectPanel(inputs: PanelInputs, windowId: number | null): PanelView {
+  const {
+    clients = {},
+    tab_sets: sets = {},
+    gone = [],
+    prompts = {},
+    call_ring: ring = [],
+  } = inputs;
+  const tabCount = (id: string): number => sets[id]?.length ?? 0;
   const isLive = (id: string): boolean => !gone.includes(id);
   const hasTrace = (id: string): boolean =>
-    (sets[id]?.length ?? 0) > 0 || ring.some(({ client }) => client === id);
+    tabCount(id) > 0 || ring.some(({ client }) => client === id);
   const live = Object.keys(clients).filter(isLive);
   const shown = Object.keys(clients).filter((id) => isLive(id) || hasTrace(id));
   const hostError = inputs.host_error !== undefined && live.length === 0;
@@ -61,7 +60,7 @@ export function selectPanel(inputs: PanelInputs, windowId: number | null): Panel
       name: clients[id].client_name,
       path: clients[id].client_path,
       label: clients[id].label,
-      tabs: sets[id]?.length ?? 0,
+      tabs: tabCount(id),
       exited: !isLive(id),
     })),
     calls: runningFirst(ring),
@@ -103,13 +102,10 @@ function callRow(doc: Document, entry: CallEntry): HTMLElement {
   return row;
 }
 
-function callLog(doc: Document, calls: CallEntry[]): HTMLElement {
+function callTable(doc: Document, calls: CallEntry[]): HTMLElement {
   const table = doc.createElement("table");
   table.append(...calls.map((entry) => callRow(doc, entry)));
-  const log = doc.createElement("div");
-  log.className = "log";
-  log.append(table);
-  return log;
+  return table;
 }
 
 function noClientNote(doc: Document): HTMLElement[] {
@@ -124,36 +120,47 @@ const HOST_TEXT = "The LBA host is not set up. Run lba register, then restart Ch
 const STOP_TEXT =
   "To stop: quit the client or quit Chrome. Closing the tab group ends only these tabs.";
 
-function renderStatus(doc: Document, view: PanelView): HTMLElement[] {
+function renderStatus(doc: Document, view: StatusView): HTMLElement[] {
   return [
     ...(view.hostError ? [textElement(doc, "p", HOST_TEXT)] : []),
     ...(view.noClient ? noClientNote(doc) : []),
     ...view.clients.map((client) => clientBlock(doc, client)),
-    ...(view.calls.length > 0 ? [callLog(doc, view.calls)] : []),
-    ...(view.stopNote ? [textElement(doc, "p", STOP_TEXT)] : []),
   ];
 }
 
-// The ring changes twice for each call. A rebuilt button drops a press that spans
-// the repaint, and a rebuilt log loses its scroll, so the prompts have their own area
-// that changes only with them, and the log keeps its place.
-function panelPainter(doc: Document, answer: SendAnswer): (view: PanelView) => void {
-  const promptArea = doc.createElement("div");
-  const statusArea = doc.createElement("div");
-  doc.body.replaceChildren(promptArea, statusArea);
-  let shownPrompts = JSON.stringify([]);
-  let log: HTMLElement | undefined;
-  return (view) => {
-    const prompts = JSON.stringify(view.prompts);
-    if (prompts !== shownPrompts) {
-      shownPrompts = prompts;
-      promptArea.replaceChildren(...view.prompts.map((open) => renderPromptBlock(doc, open, answer)));
-    }
-    const status = renderStatus(doc, view);
-    const top = log?.scrollTop ?? 0;
-    log = status.find(({ className }) => className === "log");
-    statusArea.replaceChildren(...status);
-    if (log !== undefined) log.scrollTop = top;
+// An area changes only when its content does. The ring changes twice for each call,
+// and a rebuilt button drops a press that spans the repaint, and a rebuilt scroller
+// loses its place.
+function areaPainter<T>(area: HTMLElement, build: (value: T) => HTMLElement[]): (value: T) => void {
+  let shown: string | undefined;
+  return (value) => {
+    const next = JSON.stringify(value);
+    if (next === shown) return;
+    shown = next;
+    area.replaceChildren(...build(value));
+  };
+}
+
+function panelPainter(doc: Document): (view: PanelView) => void {
+  const area = (): HTMLElement => doc.createElement("div");
+  const [promptArea, statusArea, logArea, stopArea] = [area(), area(), area(), area()];
+  logArea.className = "log";
+  doc.body.replaceChildren(promptArea, statusArea, logArea, stopArea);
+  const showPrompts = areaPainter(promptArea, (prompts: PanelView["prompts"]) =>
+    prompts.map((open) => renderPromptBlock(doc, open)),
+  );
+  const showStatus = areaPainter(statusArea, (view: StatusView) => renderStatus(doc, view));
+  const showLog = areaPainter(logArea, (calls: CallEntry[]) =>
+    calls.length > 0 ? [callTable(doc, calls)] : [],
+  );
+  const showStop = areaPainter(stopArea, (stopNote: boolean) =>
+    stopNote ? [textElement(doc, "p", STOP_TEXT)] : [],
+  );
+  return ({ hostError, noClient, clients, prompts, calls, stopNote }) => {
+    showPrompts(prompts);
+    showStatus({ hostError, noClient, clients });
+    showLog(calls);
+    showStop(stopNote);
   };
 }
 
@@ -174,21 +181,13 @@ async function currentWindow(): Promise<number | null> {
   }
 }
 
-// The listener comes first, so a change during the first paint repaints. With no
-// window id the panel holds no port, because a prompt could not show here.
+// With no window id the panel holds no port, because a prompt could not show here.
 export async function bootPanel(doc: Document): Promise<void> {
-  let windowId: number | null = null;
-  const show = panelPainter(doc, sendAnswer);
-  const paint = coalesced(async () => {
+  const windowId = await currentWindow();
+  const show = panelPainter(doc);
+  await paintOnChange(PANEL_KEYS, async () => {
     const inputs = (await chrome.storage.session.get([...PANEL_KEYS])) as PanelInputs;
     show(selectPanel(inputs, windowId));
   });
-  chrome.storage.session.onChanged.addListener((changes) => {
-    if (PANEL_KEYS.some((key) => key in changes)) void paint();
-  });
-  await paint();
-  windowId = await currentWindow();
-  if (windowId === null) return;
-  holdPort(windowId);
-  await paint();
+  if (windowId !== null) holdPort(windowId);
 }

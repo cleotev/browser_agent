@@ -58,6 +58,10 @@ button {
   font: inherit;
 }
 
+.log:empty {
+  display: none;
+}
+
 .log {
   max-height: 50vh;
   margin-bottom: 8px;

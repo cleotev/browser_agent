@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
 import {
+  bindPrompt,
+  bindResult,
+  bindResults,
   bootPage,
   bootWorker,
+  BROWSER,
   CLIENT,
   clientGone,
   type Env,
@@ -16,12 +20,11 @@ import {
   openPromptPage,
   readFixture,
   responseTo,
+  WAITER,
 } from "./fake_chrome.ts";
 import { allTags, type FakeElement, find, textsOf } from "./fake_dom.ts";
 
-const BROWSER = "browser-1";
 const OTHER_CLIENT = "777";
-const WAITER = { client: CLIENT, client_name: "hermes", client_path: "/bin/hermes" };
 const RECORD = {
   label: "Work",
   profile_directory: "Profile 1",
@@ -38,14 +41,6 @@ const WINDOW_PROMPT = [
 ];
 const WITHDRAWN = ["This request ended.", "Close"];
 
-const ARGS = {
-  browser_id: BROWSER,
-  label: "Work",
-  profile_directory: "Profile 1",
-  client_name: "hermes",
-  client_path: "/bin/hermes",
-};
-
 async function pageWith(t: TestContext, session: object) {
   const env = bootPage(t, fakeChrome({ storage: { session } }));
   return { ...env, page: await openPromptPage(env) };
@@ -57,14 +52,10 @@ function button(root: FakeElement, text: string) {
   return found;
 }
 
-const results = (env: Env) => env.port.posted.filter((frame) => frame.name === "bind_result");
-const resultFrame = (answer: string, browser_id = BROWSER) => [
-  { v: 1, type: "event", name: "bind_result", browser_id, answer },
-];
+const results = (env: Env) => bindResults(env.port);
 
-async function bound(env: Env, args: object = ARGS) {
-  const frame = readFixture("control_bind_prompt.json");
-  env.port.deliver({ ...frame, id: "bind", client: CLIENT, args });
+async function bound(env: Env) {
+  env.port.deliver(bindPrompt("bind"));
   await flush();
   return responseTo(env.port, "bind");
 }
@@ -164,7 +155,7 @@ test("Confirm in the panel sends confirmed", async (t) => {
   button(doc.body, "Confirm").click();
   await flush();
 
-  assert.deepEqual(results(env), resultFrame("confirmed"));
+  assert.deepEqual(results(env), [bindResult("confirmed")]);
   assert.deepEqual(env.chrome.storage.session.data.prompts, {});
   assert.equal(find(doc.body, "button", "Confirm"), undefined);
 });
@@ -177,7 +168,7 @@ test("Decline in the panel sends declined", async (t) => {
   button(doc.body, "Decline").click();
   await flush();
 
-  assert.deepEqual(results(env), resultFrame("declined"));
+  assert.deepEqual(results(env), [bindResult("declined")]);
   assert.equal(find(doc.body, "button", "Decline"), undefined);
 });
 
@@ -190,7 +181,7 @@ test("Decline in the window sends declined", async (t) => {
   button(doc.body, "Decline").click();
   await flush();
 
-  assert.deepEqual(results(env), resultFrame("declined"));
+  assert.deepEqual(results(env), [bindResult("declined")]);
   assert.equal(env.chrome.windows.has(prompt_window), false);
 });
 
@@ -215,7 +206,7 @@ test("closing the panel moves the prompt, and the window page answers it", async
   button(doc.body, "Confirm").click();
   await flush();
 
-  assert.deepEqual(results(env), resultFrame("confirmed"));
+  assert.deepEqual(results(env), [bindResult("confirmed")]);
   assert.deepEqual(env.chrome.storage.session.data.prompts, {});
 });
 
@@ -243,9 +234,8 @@ test("a withdrawn page shows the next prompt when the window is reused", async (
   env.port.deliver(clientGone());
   await flush();
 
-  const frame = readFixture("control_bind_prompt.json");
-  const args = { ...ARGS, client_name: "codex", client_path: "/bin/codex" };
-  env.port.deliver({ ...frame, id: "two", client: OTHER_CLIENT, args });
+  const args = { client_name: "codex", client_path: "/bin/codex" };
+  env.port.deliver(bindPrompt("two", OTHER_CLIENT, args));
   await flush();
 
   assert.deepEqual(textsOf(page.doc.body).slice(1, 3), [

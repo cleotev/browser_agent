@@ -15,9 +15,9 @@ import {
   updatePrompts,
 } from "./store.js";
 
-export const PROMPT_WIDTH = 420;
-export const PROMPT_HEIGHT = 320;
-export const WAKE_GRACE_MS = 2_000; // Longer than the 1 second panel reconnect.
+const PROMPT_WIDTH = 420;
+const PROMPT_HEIGHT = 320;
+const WAKE_GRACE_MS = 2_000; // Longer than the 1 second panel reconnect.
 
 const BIND_TEXT_ARGS = ["label", "profile_directory", "client_name", "client_path"] as const;
 
@@ -56,9 +56,7 @@ async function panelOpen(): Promise<boolean> {
   return contexts.length > 0;
 }
 
-// The port names the window, because a side-panel context has windowId -1 (from
-// source, not tested live). The context check catches a panel that closed before
-// its port did.
+// The context check catches a panel that closed before its port did.
 async function focusedPanel(): Promise<number | null> {
   try {
     const [open, focused] = await Promise.all([panelOpen(), chrome.windows.getLastFocused()]);
@@ -265,24 +263,26 @@ async function reopenWindow(): Promise<void> {
   if ((await liveWindow()) === null) await openWindow();
 }
 
-// A context cannot name its window, so an open panel gets time to reconnect.
-async function recheckPanels(): Promise<void> {
-  if (idsWhere(await getPrompts(), onPanel).length === 0) return;
-  const open = await panelOpen().catch((thrown: unknown) => {
+async function panelMayBeOpen(): Promise<boolean> {
+  try {
+    return await panelOpen();
+  } catch (thrown) {
     console.error(thrown);
     return true;
-  });
-  if (!open) {
-    await moveLostPanels();
-    return;
   }
-  afterGrace(moveLostPanels);
 }
 
-// A close of the window can be what woke this worker, and its onRemoved comes after
-// this start. The reopen waits for it, or a new window would take the stored id and
-// the close would match nothing and decline nothing.
+// A context cannot name its window, so an open panel gets time to reconnect. A close
+// of the window can be what woke this worker, and its onRemoved comes after this
+// start. The reopen waits for it, or a new window would take the stored id and the
+// close would match nothing and decline nothing.
 export async function recheckPrompts(): Promise<void> {
-  afterGrace(reopenWindow);
-  await inOrder(recheckPanels);
+  if (Object.keys(await getPrompts()).length === 0) return;
+  afterGrace(async () => {
+    await moveLostPanels();
+    await reopenWindow();
+  });
+  await inOrder(async () => {
+    if (!(await panelMayBeOpen())) await moveLostPanels();
+  });
 }

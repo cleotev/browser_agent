@@ -251,11 +251,6 @@ function fakeDebugger() {
   const failures = callFailures<DebuggerOp>();
   const inFlight: { tabId: number; reject: (e: Error) => void }[] = [];
 
-  const enter = async (op: DebuggerOp) => {
-    await flush(1);
-    failures.check(op);
-  };
-
   const debug = {
     attached: new Set<number>(),
     log: [] as { op: DebuggerOp; tabId?: number; version?: string; method?: string; params?: any }[],
@@ -280,7 +275,7 @@ function fakeDebugger() {
     async attach({ tabId }: { tabId: number }, version: string) {
       debug.log.push({ op: "attach", tabId, version });
       await debug.attachGate;
-      await enter("attach");
+      await failures.enter("attach");
       if (debug.attached.has(tabId)) {
         throw new Error(`Another debugger is already attached to the tab with id: ${tabId}.`);
       }
@@ -289,7 +284,7 @@ function fakeDebugger() {
 
     async detach({ tabId }: { tabId: number }) {
       debug.log.push({ op: "detach", tabId });
-      await enter("detach");
+      await failures.enter("detach");
       if (!debug.attached.delete(tabId)) throw new Error(notAttachedText(tabId));
       if (debug.ownDetachFires) debug.onDetach.fire({ tabId }, "target_closed");
     },
@@ -300,14 +295,14 @@ function fakeDebugger() {
       if (debug.holdCommands) {
         await new Promise<void>((_, reject) => inFlight.push({ tabId, reject }));
       }
-      await enter("sendCommand");
+      await failures.enter("sendCommand");
       if (!debug.attached.has(tabId)) throw new Error(notAttachedText(tabId));
       return structuredClone(debug.results.get(method));
     },
 
     async getTargets() {
       debug.log.push({ op: "getTargets" });
-      await enter("getTargets");
+      await failures.enter("getTargets");
       const own = [...debug.attached].map((tabId) => ({ attached: true, tabId }));
       return [...own, ...debug.extraTargets];
     },
@@ -349,6 +344,12 @@ function callFailures<Op extends string>() {
     check(op: Op) {
       const failure = queued.get(op)?.shift();
       if (failure !== undefined) throw failure;
+    },
+
+    // Every fake call takes one real turn of the loop, then may fail.
+    async enter(op: Op) {
+      await flush(1);
+      this.check(op);
     },
   };
 }
@@ -426,11 +427,6 @@ function fakeTabStrip(closePanel: (windowId: number) => void) {
     tabs.onRemoved.fire(tabId, { windowId, isWindowClosing: false });
   };
 
-  const enterWindows = async (op: WindowOp) => {
-    await flush(1);
-    windowFailures.check(op);
-  };
-
   const knownWindow = (windowId: number) => {
     const window = windows.list.find(({ id }) => id === windowId);
     if (window === undefined) throw new Error(`No window with id: ${windowId}.`);
@@ -455,14 +451,14 @@ function fakeTabStrip(closePanel: (windowId: number) => void) {
     },
 
     async getAll({ windowTypes = ["normal", "popup"] }: { windowTypes?: string[] } = {}) {
-      await enterWindows("getAll");
+      await windowFailures.enter("getAll");
       return windows.list.filter(({ type }) => windowTypes.includes(type)).map((w) => ({ ...w }));
     },
 
     // Chrome focuses a new window by default (from general knowledge).
     async create(options: CreateOptions) {
       windows.createCalls.push(structuredClone(options));
-      await enterWindows("create");
+      await windowFailures.enter("create");
       const { url, focused = true, type = "normal" } = options;
       const window = { id: nextWindow++, type, focused };
       windows.list.push(window);
@@ -471,31 +467,31 @@ function fakeTabStrip(closePanel: (windowId: number) => void) {
     },
 
     async get(windowId: number) {
-      await enterWindows("get");
+      await windowFailures.enter("get");
       return knownWindow(windowId);
     },
 
     async update(windowId: number, properties: { focused?: boolean }) {
       windows.updates.push({ windowId, properties });
-      await enterWindows("update");
+      await windowFailures.enter("update");
       knownWindow(windowId);
       if (properties.focused) windows.lastFocused = windowId;
       return knownWindow(windowId);
     },
 
     async remove(windowId: number) {
-      await enterWindows("remove");
+      await windowFailures.enter("remove");
       knownWindow(windowId);
       closeWindow(windowId);
     },
 
     async getLastFocused() {
-      await enterWindows("getLastFocused");
+      await windowFailures.enter("getLastFocused");
       return knownWindow(windows.lastFocused);
     },
 
     async getCurrent() {
-      await enterWindows("getCurrent");
+      await windowFailures.enter("getCurrent");
       return knownWindow(windows.current);
     },
   };
@@ -716,8 +712,7 @@ export function fakeChrome(options: FakeChromeOptions = {}) {
       // A side-panel context has windowId -1 (Chromium's GetSidePanelContext test).
       async getContexts(filter: { contextTypes?: string[] }) {
         assert.deepEqual(filter, { contextTypes: ["SIDE_PANEL"] });
-        await flush(1);
-        contextFailures.check("getContexts");
+        await contextFailures.enter("getContexts");
         return [...chrome.panels].map(() => ({
           contextType: "SIDE_PANEL",
           windowId: -1,
@@ -860,11 +855,15 @@ async function startGeneration(env: Env, { before, after, settle = true }: BootO
 
 // bootWorker starts a fresh worker with mock setTimeout. After the test it fails
 // on any posted frame that broke the schema and on any forbidden CDP method.
-export async function bootWorker(t: TestContext, options: BootOptions = {}): Promise<Env> {
-  const chrome = options.chrome ?? fakeChrome();
+function installChrome(t: TestContext, chrome: FakeChrome) {
   (globalThis as any).chrome = chrome;
   t.mock.timers.enable(TIMER_APIS);
   t.mock.method(console, "error", () => {}); // The source logs what these tests provoke.
+}
+
+export async function bootWorker(t: TestContext, options: BootOptions = {}): Promise<Env> {
+  const chrome = options.chrome ?? fakeChrome();
+  installChrome(t, chrome);
   t.after(async () => {
     await flush();
     assert.deepEqual(chrome.badFrames, []);
@@ -914,9 +913,7 @@ type PageEnv = Pick<Env, "chrome">;
 // bootPage readies a page test with seeded storage and no worker, because a worker
 // start clears tab_sets.
 export function bootPage(t: TestContext, chrome: FakeChrome): PageEnv {
-  (globalThis as any).chrome = chrome;
-  t.mock.timers.enable(TIMER_APIS);
-  t.mock.method(console, "error", () => {});
+  installChrome(t, chrome);
   return { chrome };
 }
 
@@ -1027,6 +1024,28 @@ export function innerStatus(id: string, extra: object = {}) {
 
 export function daemonHello(extra: object = {}) {
   return { ...readFixture("event_hello_daemon.json"), client: CLIENT, ...extra };
+}
+
+export const BROWSER = "browser-1";
+export const BIND_ARGS = {
+  browser_id: BROWSER,
+  label: "Work",
+  profile_directory: "Profile 1",
+  client_name: "hermes",
+  client_path: "/bin/hermes",
+};
+export const WAITER = { client: CLIENT, client_name: "hermes", client_path: "/bin/hermes" };
+
+export function bindPrompt(id: string, client = CLIENT, args: object = {}) {
+  const frame = readFixture("control_bind_prompt.json");
+  return { ...frame, id, client, args: { ...BIND_ARGS, ...args } };
+}
+
+export const bindResults = (port: FakePort) =>
+  port.posted.filter((frame) => frame.name === "bind_result");
+
+export function bindResult(answer: string, browser_id = BROWSER) {
+  return { v: 1, type: "event", name: "bind_result", browser_id, answer };
 }
 
 export function clientGone(client = CLIENT) {
