@@ -1,9 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -138,6 +140,55 @@ func TestBinaryLinksOnlySystemLibraries(t *testing.T) {
 	}
 }
 
+// noticeEntries reads the "<prefix> <name> <version>" lines of a NOTICE text. It
+// returns each entry as "<name> <version>", with one problem for each bad line
+// and each repeat.
+func noticeEntries(notice, prefix string) (map[string]bool, []string) {
+	entries := map[string]bool{}
+	var problems []string
+	for line := range strings.Lines(notice) {
+		if !strings.HasPrefix(line, prefix) {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) != 3 {
+			problems = append(problems, fmt.Sprintf("bad NOTICE line %q, want %s <name> <version>", line, prefix))
+			continue
+		}
+		entry := fields[1] + " " + fields[2]
+		if entries[entry] {
+			problems = append(problems, "NOTICE lists "+entry+" twice")
+		}
+		entries[entry] = true
+	}
+	return entries, problems
+}
+
+func TestNoticeEntries(t *testing.T) {
+	for _, tc := range []struct {
+		name, notice string
+		wantEntries  []string
+		wantProblems int
+	}{
+		{"good lines", "Package: a 1.0.0\nother text\nPackage: @b/c 2.0.0\n", []string{"@b/c 2.0.0", "a 1.0.0"}, 0},
+		{"other prefix", "Module: a v1.0.0\n", nil, 0},
+		{"too few fields", "Package: a\n", nil, 1},
+		{"too many fields", "Package: a 1.0.0 extra\n", nil, 1},
+		{"duplicate", "Package: a 1.0.0\nPackage: a 1.0.0\n", []string{"a 1.0.0"}, 1},
+		{"prefix not at line start", "see Package: a 1.0.0\n", nil, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			entries, problems := noticeEntries(tc.notice, "Package:")
+			if got := slices.Sorted(maps.Keys(entries)); !slices.Equal(got, tc.wantEntries) {
+				t.Errorf("entries = %q, want %q", got, tc.wantEntries)
+			}
+			if len(problems) != tc.wantProblems {
+				t.Errorf("problems = %q, want %d", problems, tc.wantProblems)
+			}
+		})
+	}
+}
+
 func TestNoticeMatchesLinkedModules(t *testing.T) {
 	needTool(t, "go")
 	const format = `{{with .Module}}{{if not .Main}}{{.Path}} {{.Version}}{{end}}{{end}}`
@@ -152,21 +203,9 @@ func TestNoticeMatchesLinkedModules(t *testing.T) {
 	}
 
 	notice := readRepoFile(t, "NOTICE")
-	listed := map[string]bool{}
-	for line := range strings.Lines(notice) {
-		if !strings.HasPrefix(line, "Module:") {
-			continue
-		}
-		fields := strings.Fields(line)
-		if len(fields) != 3 {
-			t.Errorf("bad NOTICE line %q, want Module: <path> <version>", line)
-			continue
-		}
-		m := fields[1] + " " + fields[2]
-		if listed[m] {
-			t.Errorf("NOTICE lists %s twice", m)
-		}
-		listed[m] = true
+	listed, problems := noticeEntries(notice, "Module:")
+	for _, p := range problems {
+		t.Error(p)
 	}
 
 	for m := range linked {
@@ -181,6 +220,151 @@ func TestNoticeMatchesLinkedModules(t *testing.T) {
 	}
 	if !strings.Contains(notice, "Go standard library") {
 		t.Error("NOTICE has no Go standard library entry")
+	}
+}
+
+// lockedPackage is one entry of the packages map in package-lock.json.
+type lockedPackage struct {
+	Version  string
+	Optional bool
+}
+
+// lockfileProblems compares the NOTICE entries with the lockfile packages, which
+// are keyed by install path. Every non-optional package must have an entry, and
+// every entry must name a package. npm installs only the optional binary of the
+// platform, so an optional package may have an entry or not.
+func lockfileProblems(listed map[string]bool, packages map[string]lockedPackage) []string {
+	const prefix = "node_modules/"
+	var problems []string
+	locked := map[string]bool{}
+	for path, p := range packages {
+		if path == "" { // the root project itself
+			continue
+		}
+		entry := path[strings.LastIndex(path, prefix)+len(prefix):] + " " + p.Version
+		locked[entry] = true
+		if !listed[entry] && !p.Optional {
+			problems = append(problems, entry+" is in the lockfile but not in NOTICE")
+		}
+	}
+	for entry := range listed {
+		if !locked[entry] {
+			problems = append(problems, "NOTICE lists "+entry+", which is not in the lockfile")
+		}
+	}
+	slices.Sort(problems)
+	return problems
+}
+
+func TestLockfileProblems(t *testing.T) {
+	packages := map[string]lockedPackage{
+		"":                              {Version: "0.1.0"},
+		"node_modules/a":                {Version: "1.0.0"},
+		"node_modules/@b/c":             {Version: "2.0.0"},
+		"node_modules/@b/opt":           {Version: "3.0.0", Optional: true},
+		"node_modules/@b/other":         {Version: "3.0.0", Optional: true},
+		"node_modules/a/node_modules/d": {Version: "4.0.0"},
+	}
+	all := []string{"a 1.0.0", "@b/c 2.0.0", "d 4.0.0"}
+	for _, tc := range []struct {
+		name   string
+		listed []string
+		want   []string
+	}{
+		{"every required package", all, nil},
+		{"an optional package too", append(slices.Clone(all), "@b/opt 3.0.0"), nil},
+		{"a package is missing", all[1:], []string{"a 1.0.0 is in the lockfile but not in NOTICE"}},
+		{"a nested package is missing", all[:2], []string{"d 4.0.0 is in the lockfile but not in NOTICE"}},
+		{"a line names no package", append(slices.Clone(all), "e 1.0.0"),
+			[]string{"NOTICE lists e 1.0.0, which is not in the lockfile"}},
+		{"a line has an old version", []string{"a 0.9.0", "@b/c 2.0.0", "d 4.0.0"}, []string{
+			"NOTICE lists a 0.9.0, which is not in the lockfile",
+			"a 1.0.0 is in the lockfile but not in NOTICE",
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			listed := map[string]bool{}
+			for _, entry := range tc.listed {
+				listed[entry] = true
+			}
+			if got := lockfileProblems(listed, packages); !slices.Equal(got, tc.want) {
+				t.Errorf("problems:\n got %q\nwant %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestNoticeMatchesLockfile(t *testing.T) {
+	var lock struct {
+		Packages map[string]lockedPackage
+	}
+	if err := json.Unmarshal([]byte(readRepoFile(t, lockPath)), &lock); err != nil {
+		t.Fatal(err)
+	}
+	if len(lock.Packages) == 0 {
+		t.Fatal("the lockfile has no packages")
+	}
+	listed, problems := noticeEntries(readRepoFile(t, "NOTICE"), "Package:")
+	for _, p := range problems {
+		t.Error(p)
+	}
+	for _, p := range lockfileProblems(listed, lock.Packages) {
+		t.Error(p)
+	}
+}
+
+// privateKeyMarker is split so that this file does not match its own check.
+const privateKeyMarker = "PRIVATE " + "KEY-----"
+
+// privateKeyMark says why a file looks like a private key, or returns "".
+func privateKeyMark(name string, body []byte) string {
+	if ext := strings.ToLower(filepath.Ext(name)); ext == ".pem" || ext == ".key" {
+		return "a key file name"
+	}
+	if bytes.Contains(body, []byte(privateKeyMarker)) {
+		return "a PEM private key marker"
+	}
+	return ""
+}
+
+func TestPrivateKeyMark(t *testing.T) {
+	marked := []byte("text\n-----BEGIN RSA " + privateKeyMarker + "\nabc\n")
+	for _, tc := range []struct {
+		name, file string
+		body       []byte
+		want       string
+	}{
+		{"pem name", "dir/extension-key.pem", nil, "a key file name"},
+		{"upper-case pem name", "X.PEM", nil, "a key file name"},
+		{"key name", "server.key", nil, "a key file name"},
+		{"marker in the body", "notes.txt", marked, "a PEM private key marker"},
+		{"public key", "notes.txt", []byte("-----BEGIN PUBLIC KEY-----\n"), ""},
+		{"key in the middle of a name", "x.key.txt", nil, ""},
+		{"clean file", "main.go", []byte("package main\n"), ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := privateKeyMark(tc.file, tc.body); got != tc.want {
+				t.Errorf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestNoPrivateKeyTracked(t *testing.T) {
+	needGitTree(t)
+	names := strings.Split(strings.TrimRight(runInRoot(t, "git", "ls-files", "-z"), "\x00"), "\x00")
+	if len(names) < 2 {
+		t.Fatalf("git ls-files found %d files", len(names))
+	}
+	for _, name := range names {
+		// A file deleted from the work tree still counts for its name.
+		body, err := os.ReadFile(filepath.Join(repoRoot, name))
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			t.Fatal(err)
+		}
+		if mark := privateKeyMark(name, body); mark != "" {
+			t.Errorf("%s has %s", name, mark)
+		}
 	}
 }
 
