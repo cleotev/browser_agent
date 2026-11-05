@@ -203,12 +203,17 @@ func (d *Daemon) idOpenLocked(id string) bool {
 	return id != "" && slices.ContainsFunc(d.links, func(l *link) bool { return l.browserID == id })
 }
 
-// newestLink returns the newest open link of browser id, or the no_browser refusal.
+// newestLink returns the newest open link of browser id. It returns the
+// no_browser refusal if there is none, and the mismatch of a marked link, because
+// the other side cannot read a message from this build.
 func (d *Daemon) newestLink(id string) (*link, *proto.Error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	for _, l := range slices.Backward(d.links) {
 		if id != "" && l.browserID == id {
+			if l.mismatch != nil {
+				return nil, new(*l.mismatch)
+			}
 			return l, nil
 		}
 	}

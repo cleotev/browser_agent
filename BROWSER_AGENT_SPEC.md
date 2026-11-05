@@ -607,7 +607,7 @@ With `launch = false`, a fix tells the user to start Chrome and does not name `b
 
 Two links with one `browser_id` are one browser, and the newest link carries the calls. This state lasts a short time after a worker restart (decision of 2026-11-05, PR for #9).
 
-A control message does not use these rules. It goes to the newest link of a named `browser_id`, because `bind_prompt` must reach a browser that has no pairing record yet, and `set_tab_mode` belongs to the browser that gave the page (decision of 2026-11-05, PR for #9).
+A control message does not use these rules. It goes to the newest link of a named `browser_id`, because `bind_prompt` must reach a browser that has no pairing record yet, and `set_tab_mode` belongs to the browser that gave the page. A mismatched link refuses it with `protocol_mismatch` (decision of 2026-11-05, PR for #9).
 
 Tab ids are used only inside the chosen browser link.
 

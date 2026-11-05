@@ -203,6 +203,19 @@ func TestControlToNoLink(t *testing.T) {
 	h.wantNoLines(t, f)
 }
 
+func TestControlToMismatchedLink(t *testing.T) {
+	h := startDaemon(t, daemonOpts{})
+	f := h.connect(t, "b1")
+	f.send(t, proto.NewResponseError("any", extensionMismatch()))
+	h.waitMismatch(t, f)
+	r := h.ControlTo(t.Context(), "b1", proto.ControlBindPrompt, nil)
+	wantCode(t, r, proto.CodeProtocolMismatch)
+	if r.Envelope.Error.Message != extensionMismatch().Message {
+		t.Errorf("message %q", r.Envelope.Error.Message)
+	}
+	h.wantNoLines(t, f)
+}
+
 // A control has the limit of a native write. The 256 KB limit is for a request.
 func TestControlToOverLimitRefused(t *testing.T) {
 	h := startDaemon(t, daemonOpts{})
