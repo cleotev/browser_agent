@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cleotev/browser_agent/internal/config"
 	"github.com/cleotev/browser_agent/internal/proto"
 )
 
@@ -18,6 +19,13 @@ import (
 func callAsync(ctx context.Context, d *Daemon, tool string, args any) <-chan Reply {
 	ch := make(chan Reply, 1)
 	go func() { ch <- d.Call(ctx, tool, args) }()
+	return ch
+}
+
+// controlAsync runs ControlTo on a goroutine.
+func controlAsync(ctx context.Context, d *Daemon, id, name string, args any) <-chan Reply {
+	ch := make(chan Reply, 1)
+	go func() { ch <- d.ControlTo(ctx, id, name, args) }()
 	return ch
 }
 
@@ -133,13 +141,74 @@ func TestRequestCarriesClient(t *testing.T) {
 func TestControlKeepsArgsAbsent(t *testing.T) {
 	h := startDaemon(t, daemonOpts{})
 	f := h.connect(t, "b1")
-	ch := make(chan Reply, 1)
-	go func() { ch <- h.Control(t.Context(), proto.ControlPing, nil) }()
+	ch := controlAsync(t.Context(), h.Daemon, "b1", proto.ControlPing, nil)
 	req := answer(t, f)
 	wantOK(t, reply(t, ch))
 	if req.Type != proto.TypeControl || req.Client != h.client || req.Args != nil {
 		t.Errorf("control %+v", req)
 	}
+}
+
+// A browser with no pairing record must still get its bind_prompt, while rule 1
+// refuses it for a call.
+func TestControlToUnpairedBrowser(t *testing.T) {
+	h := startDaemon(t, daemonOpts{settings: config.Settings{Profile: "Profile 1"}})
+	f := h.connect(t, "b1")
+	wantCode(t, h.Call(t.Context(), "navigate", nil), proto.CodeNoBrowser)
+
+	ch := controlAsync(t.Context(), h.Daemon, "b1", proto.ControlBindPrompt, proto.BindPromptArgs{
+		BrowserID: "b1", Label: "Default", ProfileDirectory: "Profile 1",
+		ClientName: "claude-code", ClientPath: "/path/to/claude",
+	})
+	req := answer(t, f)
+	r := reply(t, ch)
+	wantOK(t, r)
+	if req.Name != proto.ControlBindPrompt || r.Browser == nil || r.Browser.ID != "b1" {
+		t.Errorf("control %+v, browser %+v", req, r.Browser)
+	}
+}
+
+func TestControlToOneOfTwoBrowsers(t *testing.T) {
+	h := startDaemon(t, daemonOpts{})
+	a := h.connect(t, "b1")
+	b := h.connect(t, "b2")
+	wantCode(t, h.Call(t.Context(), "navigate", nil), proto.CodeAmbiguousBrowser)
+
+	ch := controlAsync(t.Context(), h.Daemon, "b2", proto.ControlPing, nil)
+	answer(t, b)
+	wantOK(t, reply(t, ch))
+	h.wantNoLines(t, a)
+}
+
+func TestControlToNewestLink(t *testing.T) {
+	h := startDaemon(t, daemonOpts{})
+	older := h.connect(t, "b1")
+	newer := h.connect(t, "b1")
+	ch := controlAsync(t.Context(), h.Daemon, "b1", proto.ControlPing, nil)
+	answer(t, newer)
+	wantOK(t, reply(t, ch))
+	h.wantNoLines(t, older)
+}
+
+func TestControlToNoLink(t *testing.T) {
+	h := startDaemon(t, daemonOpts{})
+	f := h.connect(t, "b1")
+	for _, id := range []string{"b2", ""} {
+		r := h.ControlTo(t.Context(), id, proto.ControlPing, nil)
+		wantCode(t, r, proto.CodeNoBrowser)
+		if r.Browser != nil {
+			t.Errorf("refusal has a browser: %+v", r.Browser)
+		}
+	}
+	h.wantNoLines(t, f)
+}
+
+// A control has the limit of a native write. The 256 KB limit is for a request.
+func TestControlToOverLimitRefused(t *testing.T) {
+	h := startDaemon(t, daemonOpts{})
+	f := h.connect(t, "b1")
+	wantCode(t, h.ControlTo(t.Context(), "b1", proto.ControlSetTabMode, padArgs(proto.MaxNativeWrite)), proto.CodeBadArgs)
+	h.wantNoLines(t, f)
 }
 
 // TestOversizeRequestRefusedBeforeWrite is AC 9.
@@ -197,7 +266,7 @@ func TestArgsNotObjectBadArgs(t *testing.T) {
 	h := startDaemon(t, daemonOpts{})
 	f := h.connect(t, "b1")
 	wantCode(t, h.Call(t.Context(), "navigate", []int{1}), proto.CodeBadArgs)
-	wantCode(t, h.Control(t.Context(), proto.ControlSetTabMode, "text"), proto.CodeBadArgs)
+	wantCode(t, h.ControlTo(t.Context(), "b1", proto.ControlSetTabMode, "text"), proto.CodeBadArgs)
 	if got := h.flush(t, f); len(got) != 0 {
 		t.Errorf("%d lines left the daemon", len(got))
 	}

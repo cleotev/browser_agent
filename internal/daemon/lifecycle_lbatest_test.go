@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/cleotev/browser_agent/internal/paths"
+	"github.com/cleotev/browser_agent/internal/proto"
 )
 
 // runAsync runs run on a goroutine and returns its result channel.
@@ -38,17 +40,43 @@ func result(t *testing.T, ended <-chan error) error {
 	}
 }
 
-// TestExitRemovesSocket is AC 8 for an idle daemon, with the real signal path.
+// openCall dials the socket of a role as a fake host, and holds one call of the
+// role open. The call goes out only after the start of the link, so a slow start
+// cannot end it with no_browser. The host never answers.
+func openCall(t *testing.T, sock string, stdin io.Writer) {
+	t.Helper()
+	c, err := net.Dial("unix", sock)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	t.Cleanup(func() { c.Close() })
+	f := &fakeHost{c: c, lines: newInbox()}
+	go f.read()
+	f.start(t, "b1")
+	if _, err := io.WriteString(stdin, "call\n"); err != nil {
+		t.Fatalf("stdin: %v", err)
+	}
+	if req := f.next(t, "the open call"); req.Tool != "navigate" {
+		t.Fatalf("want the open call, got %+v", req)
+	}
+}
+
+// TestExitRemovesSocket is AC 8, with the real signal path. A call that is open at
+// the end gets a result before the exit, and the test sees that on stdout.
 func TestExitRemovesSocket(t *testing.T) {
-	const limit = 500 * time.Millisecond
 	cases := []struct {
-		name string
-		end  func(p *os.Process, stdin io.Closer) error
+		name  string
+		open  bool // A call is open at the end.
+		limit time.Duration
+		end   func(p *os.Process, stdin io.Closer) error
 	}{
-		{"SIGTERM", func(p *os.Process, _ io.Closer) error { return p.Signal(syscall.SIGTERM) }},
-		{"SIGINT", func(p *os.Process, _ io.Closer) error { return p.Signal(syscall.SIGINT) }},
-		{"SIGHUP", func(p *os.Process, _ io.Closer) error { return p.Signal(syscall.SIGHUP) }},
-		{"stdin EOF", func(_ *os.Process, stdin io.Closer) error { return stdin.Close() }},
+		{"SIGTERM", false, 500 * time.Millisecond, func(p *os.Process, _ io.Closer) error { return p.Signal(syscall.SIGTERM) }},
+		{"SIGINT", false, 500 * time.Millisecond, func(p *os.Process, _ io.Closer) error { return p.Signal(syscall.SIGINT) }},
+		{"SIGHUP", false, 500 * time.Millisecond, func(p *os.Process, _ io.Closer) error { return p.Signal(syscall.SIGHUP) }},
+		{"stdin EOF", false, 500 * time.Millisecond, func(_ *os.Process, stdin io.Closer) error { return stdin.Close() }},
+		{"SIGTERM with a call open", true, 2 * time.Second, func(p *os.Process, _ io.Closer) error { return p.Signal(syscall.SIGTERM) }},
+		{"SIGINT with a call open", true, 2 * time.Second, func(p *os.Process, _ io.Closer) error { return p.Signal(syscall.SIGINT) }},
+		{"stdin EOF with a call open", true, 2 * time.Second, func(_ *os.Process, stdin io.Closer) error { return stdin.Close() }},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -68,14 +96,13 @@ func TestExitRemovesSocket(t *testing.T) {
 			if err := cmd.Start(); err != nil {
 				t.Fatalf("start: %v", err)
 			}
-			exited := make(chan error, 1)
 			defer cmd.Process.Kill()
 
-			line, err := bufio.NewReader(stdout).ReadString('\n')
+			lines := bufio.NewReader(stdout)
+			line, err := lines.ReadString('\n')
 			if err != nil || strings.TrimSpace(line) != readyLine {
 				t.Fatalf("role start: %q, %v, stderr %s", line, err, stderr.String())
 			}
-			go func() { exited <- cmd.Wait() }()
 			sock, err := paths.SocketPath(cmd.Process.Pid)
 			if err != nil {
 				t.Fatalf("socket path: %v", err)
@@ -83,13 +110,23 @@ func TestExitRemovesSocket(t *testing.T) {
 			if fileGone(t, sock) {
 				t.Fatal("no socket file before the end")
 			}
+			if c.open {
+				openCall(t, sock, stdin)
+			}
+			// Wait closes stdout, so it comes after the last read.
+			exited := make(chan error, 1)
+			var rest []byte
+			go func() {
+				rest, _ = io.ReadAll(lines)
+				exited <- cmd.Wait()
+			}()
 
 			start := time.Now()
 			if err := c.end(cmd.Process, stdin); err != nil {
 				t.Fatalf("end: %v", err)
 			}
 			for !fileGone(t, sock) {
-				if since := time.Since(start); since > limit {
+				if since := time.Since(start); since > c.limit {
 					t.Fatalf("socket file still there after %v", since)
 				}
 				time.Sleep(time.Millisecond)
@@ -101,6 +138,9 @@ func TestExitRemovesSocket(t *testing.T) {
 				}
 			case <-time.After(deadline):
 				t.Fatalf("no exit within %v", deadline)
+			}
+			if want := callEndPrefix + string(proto.CodeTimeout); c.open && !strings.Contains(string(rest), want) {
+				t.Errorf("stdout %q, want %q", rest, want)
 			}
 			childReport(t, stderr.String())
 		})

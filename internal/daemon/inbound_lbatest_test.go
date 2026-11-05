@@ -5,6 +5,7 @@ package daemon
 import (
 	"bytes"
 	"context"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -46,6 +47,74 @@ func wantBindGone(t *testing.T, r BindResult) {
 	t.Helper()
 	if r.Err == nil || r.Err.Code != proto.CodeNoBrowser || r.Answer != "" {
 		t.Errorf("result %+v, want no_browser", r)
+	}
+}
+
+// TestChainHostToTargets is the hop test: one host link, and a daemon that starts
+// late, so a call must wait for the status answer. After that the host sends only
+// debugger_detached, group_lost, bind_result, and responses. A dropped message
+// fails at its target: an empty queue, a bind wait that does not end, or a call
+// that does not return.
+func TestChainHostToTargets(t *testing.T) {
+	h := startDaemon(t, daemonOpts{tune: func(tm *timings) { tm.pendingWait = time.Hour }})
+	f := h.dial(t)
+
+	f.hello(t, proto.ProtocolVersion)
+	hello := f.nextHello(t, "the daemon hello")
+	if hello.Client != h.client || hello.ClientName != h.cfg.Identity.Name() ||
+		hello.ClientPath == nil || *hello.ClientPath != h.cfg.Identity.Path() || *hello.ClientPath == "" {
+		t.Errorf("daemon hello %+v", hello)
+	}
+
+	ch := callAsync(t.Context(), h.Daemon, "navigate", map[string]string{"url": "https://example.com/"})
+	f.answerStatus(t, "b1")
+	// The answer wakes the call and the repeat hello at once, so either can be first.
+	var req proto.Envelope
+	for range 2 {
+		if e := f.next(t, "the request or the repeat hello"); e.Type == proto.TypeRequest {
+			req = e
+		}
+	}
+	if req.Tool != "navigate" || req.Client != h.client || string(req.Args) != `{"url":"https://example.com/"}` {
+		t.Errorf("request %+v, want navigate from client %s", req, h.client)
+	}
+	res, err := proto.NewResponseOK(req.ID, map[string]string{"status": "complete"})
+	if err != nil {
+		t.Fatalf("response: %v", err)
+	}
+	f.send(t, res)
+	r := reply(t, ch)
+	wantOK(t, r)
+	if string(r.Envelope.Result) != `{"status":"complete"}` || r.Browser == nil || r.Browser.ID != "b1" {
+		t.Errorf("reply %s, browser %+v", r.Envelope.Result, r.Browser)
+	}
+
+	w := h.AwaitBind("b1")
+	prompt := proto.BindPromptArgs{BrowserID: "b1", Label: "Work", ProfileDirectory: "Profile 1",
+		ClientName: "claude-code", ClientPath: "/path/to/claude"}
+	ctl := controlAsync(t.Context(), h.Daemon, "b1", proto.ControlBindPrompt, prompt)
+	got := answer(t, f)
+	wantOK(t, reply(t, ctl))
+	if got.Type != proto.TypeControl || got.Name != proto.ControlBindPrompt || got.Client != h.client {
+		t.Errorf("control %+v, want bind_prompt from client %s", got, h.client)
+	}
+
+	f.send(t, proto.Envelope{V: proto.ProtocolVersion, Type: proto.TypeEvent, Name: proto.EventDebuggerDetached,
+		Client: h.client, TabIDs: []int{12}, Reason: proto.ReasonCanceledByUser})
+	f.send(t, proto.Envelope{V: proto.ProtocolVersion, Type: proto.TypeEvent, Name: proto.EventGroupLost})
+	f.bindResult(t, "b1", proto.AnswerConfirmed)
+	if r := bindEnd(t, w); r.Answer != proto.AnswerConfirmed || r.Err != nil {
+		t.Errorf("bind result %+v", r)
+	}
+	// The read loop keeps the order of the link, so the bind end means that the two
+	// events before it were handled.
+	queued := h.events.Drain()
+	if len(queued) != 1 || queued[0].Name != proto.EventDebuggerDetached ||
+		!slices.Equal(queued[0].TabIDs, []int{12}) || queued[0].Reason != proto.ReasonCanceledByUser {
+		t.Fatalf("queue %+v, want only the debugger_detached", queued)
+	}
+	if left := h.events.Drain(); len(left) != 0 {
+		t.Errorf("queue after a drain %+v", left)
 	}
 }
 

@@ -35,7 +35,8 @@ const (
 	deadline = 10 * time.Second // The limit of every wait in a test.
 	pollGap  = 5 * time.Millisecond
 
-	readyLine = "ready" // daemonRole prints it on stdout when serve starts.
+	readyLine     = "ready"       // daemonRole prints it on stdout when serve starts.
+	callEndPrefix = "call ended " // daemonRole prints it with the code at the end of a call.
 )
 
 // TestMain runs a role in a child process, because a signal test needs its own
@@ -47,22 +48,50 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// daemonRole is Run with the real signals and timings, and a serve that reads
-// stdin to EOF, as the MCP server does.
+// daemonRole is Run with the real signals and timings, and a serve that acts as
+// the MCP server does: it reads stdin to EOF, cancels its handlers at EOF, and
+// waits for them. Each write to stdin starts one handler, which makes a Call. Only
+// d.ctx can end that Call at a signal.
 func daemonRole() int {
 	cfg := Config{Identity: testIdentity(""), Stderr: os.Stderr}
-	err := Run(context.Background(), cfg, func(ctx context.Context, _ *Daemon) error {
+	err := Run(context.Background(), cfg, func(ctx context.Context, d *Daemon) error {
 		if !signal.Ignored(syscall.SIGPIPE) {
 			return errors.New("SIGPIPE is not ignored")
 		}
 		fmt.Println(readyLine)
-		return serveStdin(ctx, os.Stdin)
+		handlers, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		calls := &callWriter{ctx: handlers, d: d}
+		err := serveStdin(ctx, io.TeeReader(os.Stdin, calls))
+		if err == nil {
+			cancel()
+		}
+		calls.open.Wait()
+		return err
 	})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "daemon role:", err)
 		return 1
 	}
 	return 0
+}
+
+// callWriter starts one Call for each write, and prints the code of its end.
+type callWriter struct {
+	ctx  context.Context
+	d    *Daemon
+	open sync.WaitGroup
+}
+
+func (w *callWriter) Write(p []byte) (int, error) {
+	w.open.Go(func() {
+		var code proto.ErrorCode
+		if e := w.d.Call(w.ctx, "navigate", nil).Envelope.Error; e != nil {
+			code = e.Code
+		}
+		fmt.Printf("%s%s\n", callEndPrefix, code)
+	})
+	return len(p), nil
 }
 
 // serveStdin returns nil at EOF on r, or ctx.Err().
@@ -290,11 +319,18 @@ func (h *testDaemon) connect(t *testing.T, id string) *fakeHost {
 	return f
 }
 
-// handshake runs the normal start of a link and reads every line of it, so the
-// next line on f comes from the test: the host hello, the daemon hello, the inner
+// handshake runs start and waits for the table.
+func (h *testDaemon) handshake(t *testing.T, f *fakeHost, id string) {
+	t.Helper()
+	f.start(t, id)
+	h.waitStatus(t, f)
+}
+
+// start runs the normal start of a link and reads every line of it, so the next
+// line on f comes from the test: the host hello, the daemon hello, the inner
 // status, the repeat hello with the browser, the extension hello, and its inner
 // status. No hello follows the last answer, because the content did not change.
-func (h *testDaemon) handshake(t *testing.T, f *fakeHost, id string) {
+func (f *fakeHost) start(t *testing.T, id string) {
 	t.Helper()
 	f.hello(t, proto.ProtocolVersion)
 	f.nextHello(t, "the daemon hello")
@@ -302,7 +338,6 @@ func (h *testDaemon) handshake(t *testing.T, f *fakeHost, id string) {
 	f.nextHello(t, "the repeat hello")
 	f.extHello(t, id, proto.ProtocolVersion)
 	f.answerStatus(t, id)
-	h.waitStatus(t, f)
 }
 
 // waitStatus waits until a status answer is in the table and no inner request is

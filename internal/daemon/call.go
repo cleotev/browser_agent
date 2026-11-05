@@ -67,23 +67,26 @@ func (d *Daemon) Call(ctx context.Context, tool string, args any) Reply {
 	if err != nil {
 		return refused(id, badArgs(err))
 	}
-	return d.route(ctx, e)
+	return d.route(ctx, e, d.pick)
 }
 
-// Control is Call for a control message. Nil args stays absent, as the schema
-// needs for ping.
-func (d *Daemon) Control(ctx context.Context, name string, args any) Reply {
-	id := newID()
-	e, err := proto.NewControl(id, name, args)
+// ControlTo sends a control message to the newest open link of browser id and
+// waits for the response, with the limits of Call. It uses no browser choice, so
+// it reaches a browser that the rules of pick refuse, such as one with no pairing
+// record yet. With no open link of id it returns no_browser. Nil args stays absent,
+// as the schema needs for ping.
+func (d *Daemon) ControlTo(ctx context.Context, id, name string, args any) Reply {
+	reqID := newID()
+	e, err := proto.NewControl(reqID, name, args)
 	if err != nil {
-		return refused(id, badArgs(err))
+		return refused(reqID, badArgs(err))
 	}
-	return d.route(ctx, e)
+	return d.route(ctx, e, func(context.Context) (*link, *proto.Error) { return d.newestLink(id) })
 }
 
-// route checks e, picks a browser, and sends e. A message that fails the checks
+// route checks e, finds its link, and sends e. A message that fails the checks
 // costs no wait.
-func (d *Daemon) route(ctx context.Context, e proto.Envelope) Reply {
+func (d *Daemon) route(ctx context.Context, e proto.Envelope, find func(context.Context) (*link, *proto.Error)) Reply {
 	m, err := d.seal(e)
 	if errors.Is(err, proto.ErrRequestTooLarge) || errors.Is(err, proto.ErrWriteTooLarge) {
 		return refused(e.ID, tooLarge())
@@ -91,7 +94,7 @@ func (d *Daemon) route(ctx context.Context, e proto.Envelope) Reply {
 	if err != nil {
 		return refused(e.ID, badArgs(err))
 	}
-	l, refusal := d.pick(ctx)
+	l, refusal := find(ctx)
 	if refusal != nil {
 		return refused(e.ID, *refusal)
 	}

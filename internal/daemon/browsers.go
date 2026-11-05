@@ -203,6 +203,18 @@ func (d *Daemon) idOpenLocked(id string) bool {
 	return id != "" && slices.ContainsFunc(d.links, func(l *link) bool { return l.browserID == id })
 }
 
+// newestLink returns the newest open link of browser id, or the no_browser refusal.
+func (d *Daemon) newestLink(id string) (*link, *proto.Error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for _, l := range slices.Backward(d.links) {
+		if id != "" && l.browserID == id {
+			return l, nil
+		}
+	}
+	return nil, new(d.noBrowserLocked())
+}
+
 // broadcastLocked wakes every holder of the channel from Changed.
 func (d *Daemon) broadcastLocked() {
 	close(d.changed)
