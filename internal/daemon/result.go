@@ -85,7 +85,7 @@ var hostName = sync.OnceValue(func() string {
 // trimHost removes the suffix that macOS adds to the name.
 func trimHost(host string) string { return strings.TrimSuffix(host, ".local") }
 
-// browserHeaderOf returns the header of b. #16 uses it too.
+// browserHeaderOf returns the header of b.
 func browserHeaderOf(b *Browser, host string) browserHeader {
 	h := browserHeader{Name: b.Name, OS: b.OS, Host: host, ChromeVersion: b.ChromeVersion}
 	if b.Paired {

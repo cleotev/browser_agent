@@ -1,0 +1,584 @@
+// The real tab_open, tab_close, and tab_list, driven by the frames that reach the
+// worker. A tab starts in `loading` and stays there until a test calls finishLoad.
+
+import assert from "node:assert/strict";
+import { type TestContext, test } from "node:test";
+import { tabStripError } from "../dist/cdp_errors.js";
+import { CALL_LIMIT_MS, RETRY_FIX, unknownTabError } from "../dist/dispatch.js";
+import {
+  bootWorker,
+  CLIENT,
+  clientGone,
+  type Env,
+  errorsLogged,
+  FIRST_WINDOW,
+  flush,
+  holdFirst,
+  listenerCounts,
+  NO_GROUP,
+  openBlank,
+  request,
+  responses,
+  responseTo,
+  sayHello,
+  tick,
+  validateResult,
+} from "./fake_chrome.ts";
+import { TAB_STRIP_TEXT } from "./support.ts";
+
+const OTHER_CLIENT = "777";
+const NAME = "hermes";
+const OTHER_NAME = "codex";
+const WINDOW_B = 2;
+const SLOW_URL = "http://127.0.0.1:8765/slow.html";
+const FINAL_URL = "http://127.0.0.1:8765/landed.html";
+const TITLE = "LBA slow";
+const NEVER_TAB = 5555;
+const STRIP_RETRY_MS = 500;
+
+function refused(what: string) {
+  return { code: "cdp_error", message: `Chrome refused ${what}.`, fix: RETRY_FIX, source: "builtin" };
+}
+
+// bootTabs starts a worker with the real tools and a recording `navigate`, the tool
+// that the owner check guards here.
+async function bootTabs(t: TestContext) {
+  const navigated: number[] = [];
+  const env = await bootWorker(t, {
+    after: ({ dispatch }) => {
+      dispatch.registerTool("navigate", async (call: any) => {
+        navigated.push(call.args.tab_id);
+        return { result: {} };
+      });
+    },
+  });
+  await sayHello(env, NAME);
+  return { env, chrome: env.chrome, navigated };
+}
+
+function send(env: Env, id: string, tool: string, args: object = {}, client = CLIENT) {
+  env.port.deliver(request(id, tool, args, { client }));
+}
+
+async function call(env: Env, id: string, tool: string, args: object = {}, client = CLIENT) {
+  send(env, id, tool, args, client);
+  await flush();
+  return responseTo(env.port, id);
+}
+
+function answered(env: Env, id: string) {
+  return responses(env.port).some((frame) => frame.id === id);
+}
+
+function newestTab({ chrome }: Env) {
+  return [...chrome.tabs.state.keys()].at(-1) as number;
+}
+
+// startSlow sends a tab_open that stays in the wait, and returns the new tab.
+async function startSlow(env: Env, id: string) {
+  send(env, id, "tab_open", { url: SLOW_URL });
+  await flush();
+  assert.equal(answered(env, id), false);
+  return newestTab(env);
+}
+
+function tabSets(env: Env) {
+  return env.chrome.storage.session.data.tab_sets ?? {};
+}
+
+function setWindows(env: Env, windows: { id: number; type?: string; focused?: boolean }[]) {
+  env.chrome.windows.list = windows.map(({ id, type = "normal", focused = false }) => ({
+    id,
+    type,
+    focused,
+  }));
+}
+
+async function listedIds(env: Env, id: string, client = CLIENT): Promise<number[]> {
+  const { tabs } = (await call(env, id, "tab_list", {}, client)).result.result;
+  return tabs.map((tab: any) => tab.tab_id);
+}
+
+// --- Happy and empty input
+
+test("HOP tab_open with only client: tab_id lands in that set and passes the owner check", async (t) => {
+  const { env, navigated } = await bootTabs(t);
+  await sayHello(env, OTHER_NAME, OTHER_CLIENT);
+
+  const response = await call(env, "open", "tab_open", {}, OTHER_CLIENT);
+  const tabId = response.result.tab_id;
+
+  assert.equal(response.client, OTHER_CLIENT);
+  assert.deepEqual(tabSets(env)[OTHER_CLIENT], [tabId]);
+  assert.equal(CLIENT in tabSets(env), false);
+
+  assert.equal((await call(env, "nav", "navigate", { tab_id: tabId }, OTHER_CLIENT)).ok, true);
+  assert.deepEqual(navigated, [tabId]);
+
+  const refusal = await call(env, "nav-other", "navigate", { tab_id: tabId });
+  assert.deepEqual(refusal.error, unknownTabError(tabId));
+  assert.deepEqual(navigated, [tabId]);
+});
+
+test("tab_open with no url opens about:blank in the client group and does not wait", async (t) => {
+  const { env, chrome } = await bootTabs(t);
+
+  const { result } = await call(env, "open", "tab_open");
+
+  assert.equal(chrome.tabs.createCalls[0].url, "about:blank");
+  assert.deepEqual(result.page, { untrusted: true, url: "about:blank", title: "" });
+  const { groupId } = chrome.tabs.state.get(result.tab_id)!;
+  assert.equal(chrome.tabGroups.groups.get(groupId)!.title, `agent · ${NAME}`);
+});
+
+test("explicit about:blank does not wait", async (t) => {
+  const { env } = await bootTabs(t);
+  const { ok } = await call(env, "open", "tab_open", { url: "about:blank" });
+  assert.equal(ok, true);
+});
+
+test("results pass the schema", async (t) => {
+  const { env, chrome } = await bootTabs(t);
+
+  const tabId = await startSlow(env, "open");
+  chrome.finishLoad(tabId, { title: TITLE });
+  await flush();
+  validateResult("tab_open", responseTo(env.port, "open").result);
+
+  validateResult("tab_list", (await call(env, "list", "tab_list")).result);
+  validateResult("tab_close", (await call(env, "close", "tab_close", { tab_id: tabId })).result);
+});
+
+// --- Slow page and races
+
+test("tab_open waits for the slow page and returns the final url and title", async (t) => {
+  const { env, chrome } = await bootTabs(t);
+  const tabId = await startSlow(env, "open");
+
+  chrome.finishLoad(tabId, { url: FINAL_URL, title: TITLE });
+  await flush();
+
+  const { result } = responseTo(env.port, "open");
+  assert.equal(result.tab_id, tabId);
+  assert.deepEqual(result.page, { untrusted: true, url: FINAL_URL, title: TITLE });
+  assert.deepEqual(result.result, {});
+});
+
+test("complete before arm still answers", async (t) => {
+  const { env, chrome } = await bootTabs(t);
+  const gate = holdFirst(chrome.tabs, "group");
+  send(env, "open", "tab_open", { url: SLOW_URL });
+  await flush();
+  const tabId = newestTab(env);
+
+  chrome.finishLoad(tabId, { title: TITLE });
+  await flush();
+  assert.equal(answered(env, "open"), false);
+  gate.resolve();
+  await flush();
+
+  assert.equal(responseTo(env.port, "open").result.page.title, TITLE);
+});
+
+test("pendingUrl is the url while the tab has none", async (t) => {
+  const { env, chrome } = await bootTabs(t);
+  const tabId = await startSlow(env, "open");
+
+  const { tabs } = (await call(env, "list", "tab_list")).result.result;
+
+  assert.deepEqual(tabs, [{ tab_id: tabId, page: { untrusted: true, url: SLOW_URL, title: "" } }]);
+  chrome.finishLoad(tabId);
+  await flush();
+});
+
+test("timeout answers once at 30 seconds, the tab stays in the set and in tab_list, and listeners are gone", async (t) => {
+  const { env } = await bootTabs(t);
+  const baseline = listenerCounts(env);
+  const tabId = await startSlow(env, "open");
+
+  await tick(env, CALL_LIMIT_MS - 1);
+  assert.equal(answered(env, "open"), false);
+  await tick(env, 1);
+
+  assert.equal(responseTo(env.port, "open").error.code, "timeout");
+  assert.deepEqual(tabSets(env)[CLIENT], [tabId]);
+  assert.deepEqual(await listedIds(env, "list"), [tabId]);
+  assert.deepEqual(listenerCounts(env), baseline);
+});
+
+test("tab_close during the wait gives tab_open unknown_tab", async (t) => {
+  const { env } = await bootTabs(t);
+  const tabId = await startSlow(env, "open");
+
+  const closed = await call(env, "close", "tab_close", { tab_id: tabId });
+
+  assert.equal(closed.ok, true);
+  assert.deepEqual(responseTo(env.port, "open").error, unknownTabError(tabId));
+});
+
+test("client_gone during the wait gives unknown_tab and the tab stays open", async (t) => {
+  const { env, chrome } = await bootTabs(t);
+  const tabId = await startSlow(env, "open");
+
+  env.port.deliver(clientGone());
+  await flush();
+  assert.equal(answered(env, "open"), false);
+  chrome.finishLoad(tabId);
+  await flush();
+
+  assert.deepEqual(responseTo(env.port, "open").error, unknownTabError(tabId));
+  assert.equal(chrome.tabs.closed.has(tabId), false);
+  assert.deepEqual(chrome.tabs.removeCalls, []);
+});
+
+test("a tab pulled during the wait gives unknown_tab", async (t) => {
+  const { env, chrome } = await bootTabs(t);
+  const kept = await openBlank(env, "open-1");
+  const tabId = await startSlow(env, "open-2");
+
+  chrome.pullTab(tabId);
+  await flush();
+  chrome.finishLoad(tabId);
+  await flush();
+
+  assert.deepEqual(responseTo(env.port, "open-2").error, unknownTabError(tabId));
+  assert.deepEqual(tabSets(env)[CLIENT], [kept]);
+});
+
+test("the tab gone at the final read gives unknown_tab", async (t) => {
+  const { env, chrome } = await bootTabs(t);
+  const tabId = await startSlow(env, "open");
+
+  chrome.tabs.failNext("get", `No tab with id: ${tabId}.`);
+  chrome.finishLoad(tabId);
+  await flush();
+
+  assert.deepEqual(responseTo(env.port, "open").error, unknownTabError(tabId));
+});
+
+// --- Windows
+
+test("no normal window: windows.create is used with focused false and a tab_id returns", async (t) => {
+  const { env, chrome } = await bootTabs(t);
+  setWindows(env, []);
+
+  const { result } = await call(env, "open", "tab_open");
+
+  assert.deepEqual(chrome.windows.createCalls, [
+    { url: "about:blank", focused: false, type: "normal" },
+  ]);
+  assert.deepEqual(chrome.tabs.createCalls, []);
+  assert.deepEqual(tabSets(env)[CLIENT], [result.tab_id]);
+  assert.equal(chrome.tabs.state.get(result.tab_id)!.windowId, chrome.windows.list[0].id);
+});
+
+test("a popup alone counts as no window", async (t) => {
+  const { env, chrome } = await bootTabs(t);
+  setWindows(env, [{ id: WINDOW_B, type: "popup", focused: true }]);
+
+  await call(env, "open", "tab_open");
+
+  assert.equal(chrome.windows.createCalls.length, 1);
+  assert.deepEqual(chrome.tabs.createCalls, []);
+});
+
+test("the window with the client group wins over the focused one", async (t) => {
+  const { env, chrome } = await bootTabs(t);
+  await openBlank(env, "open-1");
+  setWindows(env, [{ id: WINDOW_B, focused: true }, { id: FIRST_WINDOW }]);
+
+  await openBlank(env, "open-2");
+
+  assert.equal(chrome.tabs.createCalls[1].windowId, FIRST_WINDOW);
+});
+
+test("focused wins over first", async (t) => {
+  const { env, chrome } = await bootTabs(t);
+  setWindows(env, [{ id: FIRST_WINDOW }, { id: WINDOW_B, focused: true }]);
+  await openBlank(env, "open");
+  assert.equal(chrome.tabs.createCalls[0].windowId, WINDOW_B);
+});
+
+test("first is used with none focused", async (t) => {
+  const { env, chrome } = await bootTabs(t);
+  setWindows(env, [{ id: WINDOW_B }, { id: FIRST_WINDOW }]);
+  await openBlank(env, "open");
+  assert.equal(chrome.tabs.createCalls[0].windowId, WINDOW_B);
+});
+
+test("two windows and two clients stay apart", async (t) => {
+  const { env, chrome } = await bootTabs(t);
+  await sayHello(env, OTHER_NAME, OTHER_CLIENT);
+  setWindows(env, [{ id: FIRST_WINDOW, focused: true }, { id: WINDOW_B }]);
+  const first = await openBlank(env, "open-1");
+  setWindows(env, [{ id: FIRST_WINDOW }, { id: WINDOW_B, focused: true }]);
+  const second = await openBlank(env, "open-2", OTHER_CLIENT);
+
+  const [one, two] = [first, second].map((tabId) => chrome.tabs.state.get(tabId)!);
+  assert.deepEqual([one.windowId, two.windowId], [FIRST_WINDOW, WINDOW_B]);
+  assert.notEqual(one.groupId, two.groupId);
+  assert.deepEqual(env.chrome.storage.session.data.groups, {
+    [CLIENT]: { [FIRST_WINDOW]: one.groupId },
+    [OTHER_CLIENT]: { [WINDOW_B]: two.groupId },
+  });
+});
+
+test("tabs.create gets active false and the windowId", async (t) => {
+  const { env, chrome } = await bootTabs(t);
+  await openBlank(env, "open");
+  assert.deepEqual(chrome.tabs.createCalls, [
+    { windowId: FIRST_WINDOW, url: "about:blank", active: false },
+  ]);
+});
+
+// --- Failures
+
+test("tabs.create failure gives cdp_error with fixed text", async (t) => {
+  const { env, chrome } = await bootTabs(t);
+  chrome.tabs.failNext("create", "hunter2");
+  const { error } = await call(env, "open", "tab_open");
+  assert.deepEqual(error, refused("the new tab"));
+});
+
+test("busy strip retries after 500 ms, then gives the drag error", async (t) => {
+  const { env, chrome } = await bootTabs(t);
+  chrome.tabs.failNext("create", TAB_STRIP_TEXT);
+  chrome.tabs.failNext("create", TAB_STRIP_TEXT);
+
+  send(env, "open", "tab_open");
+  await flush();
+  assert.equal(answered(env, "open"), false);
+  await tick(env, STRIP_RETRY_MS);
+
+  assert.deepEqual(responseTo(env.port, "open").error, tabStripError());
+  assert.equal(chrome.tabs.createCalls.length, 2);
+});
+
+test("a busy strip that clears lets the retry open the tab", async (t) => {
+  const { env, chrome } = await bootTabs(t);
+  chrome.tabs.failNext("create", TAB_STRIP_TEXT);
+
+  send(env, "open", "tab_open");
+  await flush();
+  await tick(env, STRIP_RETRY_MS);
+
+  assert.equal(responseTo(env.port, "open").ok, true);
+});
+
+test("windows.getAll failure gives cdp_error", async (t) => {
+  const { env, chrome } = await bootTabs(t);
+  chrome.windows.failNext("getAll", "hunter2");
+  const { error } = await call(env, "open", "tab_open");
+  assert.deepEqual(error, refused("the new tab"));
+});
+
+test("windows.create failure gives cdp_error", async (t) => {
+  const { env, chrome } = await bootTabs(t);
+  setWindows(env, []);
+  chrome.windows.failNext("create", "hunter2");
+  const { error } = await call(env, "open", "tab_open");
+  assert.deepEqual(error, refused("the new tab"));
+});
+
+test("a window with no tab gives cdp_error", async (t) => {
+  const { env, chrome } = await bootTabs(t);
+  setWindows(env, []);
+  chrome.windows.create = (async () => ({ id: WINDOW_B, tabs: [] })) as any;
+  const { error } = await call(env, "open", "tab_open");
+  assert.deepEqual(error, refused("the new tab"));
+});
+
+test("joinGroup false gives unknown_tab and leaves the tab", async (t) => {
+  const { env, chrome } = await bootTabs(t);
+  env.port.deliver(clientGone());
+  await flush();
+
+  const { error } = await call(env, "open", "tab_open");
+
+  const tabId = newestTab(env);
+  assert.deepEqual(error, unknownTabError(tabId));
+  assert.equal(chrome.tabs.closed.has(tabId), false);
+  assert.deepEqual(tabSets(env), {});
+});
+
+test("joinGroup throw closes the tab and rethrows", async (t) => {
+  const { env, chrome } = await bootTabs(t);
+  chrome.tabs.failNext("group", "hunter2");
+
+  const { error } = await call(env, "open", "tab_open");
+
+  assert.deepEqual(error, refused("the tab group change"));
+  assert.equal(chrome.tabs.closed.size, 1);
+  assert.deepEqual(tabSets(env), {});
+});
+
+test("a failed cleanup close keeps the first error", async (t) => {
+  const { env, chrome } = await bootTabs(t);
+  chrome.tabs.failNext("group", "hunter2");
+  chrome.tabs.failNext("remove", "close failed");
+
+  const { error } = await call(env, "open", "tab_open");
+
+  assert.deepEqual(error, refused("the tab group change"));
+  assert.equal(chrome.tabs.removeCalls.length, 1);
+  assert.equal(errorsLogged().at(-1).message, "close failed");
+});
+
+// --- tab_close
+
+test("tab_close closes and removes before the answer", async (t) => {
+  const { env, chrome } = await bootTabs(t);
+  const tabId = await openBlank(env, "open");
+  // Only the tool can write now, so the check cannot pass on the event's removal.
+  chrome.tabs.onRemoved.listeners = [];
+  const port = env.port;
+  const post = port.postMessage.bind(port);
+  let setAtAnswer: unknown;
+  port.postMessage = (frame: any) => {
+    if (frame.id === "close") setAtAnswer = structuredClone(tabSets(env));
+    post(frame);
+  };
+
+  const { result } = await call(env, "close", "tab_close", { tab_id: tabId });
+
+  assert.deepEqual(result, { tab_id: tabId, result: { ok: true } });
+  assert.equal(chrome.tabs.closed.has(tabId), true);
+  assert.deepEqual(setAtAnswer, {});
+});
+
+test("tab_close on a tab already gone gives unknown_tab and clears the set", async (t) => {
+  const { env, chrome } = await bootTabs(t);
+  const tabId = await openBlank(env, "open");
+  chrome.tabs.closed.add(tabId);
+
+  const { error } = await call(env, "close", "tab_close", { tab_id: tabId });
+
+  assert.deepEqual(error, unknownTabError(tabId));
+  assert.deepEqual(tabSets(env), {});
+});
+
+test("tab_close on a tab of another client gives unknown_tab and names no other tab", async (t) => {
+  const { env, chrome } = await bootTabs(t);
+  await sayHello(env, OTHER_NAME, OTHER_CLIENT);
+  const foreign = await openBlank(env, "open-other", OTHER_CLIENT);
+  const own = await openBlank(env, "open-own");
+
+  const { error } = await call(env, "close", "tab_close", { tab_id: foreign });
+  const never = await call(env, "close-never", "tab_close", { tab_id: NEVER_TAB });
+
+  const blank = (id: number, text: string) => text.replaceAll(String(id), "N");
+  assert.equal(blank(foreign, error.message), blank(NEVER_TAB, never.error.message));
+  assert.deepEqual({ ...error, message: "" }, { ...never.error, message: "" });
+  assert.equal(JSON.stringify(error).includes(String(own)), false);
+  assert.deepEqual(chrome.tabs.removeCalls, []);
+  assert.deepEqual(tabSets(env)[OTHER_CLIENT], [foreign]);
+});
+
+test("a queued navigate after a real tab_close gets unknown_tab", async (t) => {
+  const { env, navigated } = await bootTabs(t);
+  const tabId = await openBlank(env, "open");
+
+  send(env, "close", "tab_close", { tab_id: tabId });
+  send(env, "nav", "navigate", { tab_id: tabId });
+  await flush();
+
+  assert.equal(responseTo(env.port, "close").ok, true);
+  assert.deepEqual(responseTo(env.port, "nav").error, unknownTabError(tabId));
+  assert.deepEqual(navigated, []);
+});
+
+test("busy strip on remove retries once", async (t) => {
+  const { env, chrome } = await bootTabs(t);
+  const tabId = await openBlank(env, "open");
+  chrome.tabs.failNext("remove", TAB_STRIP_TEXT);
+
+  send(env, "close", "tab_close", { tab_id: tabId });
+  await flush();
+  assert.equal(answered(env, "close"), false);
+  await tick(env, STRIP_RETRY_MS);
+
+  assert.equal(responseTo(env.port, "close").ok, true);
+  assert.equal(chrome.tabs.removeCalls.length, 2);
+});
+
+test("a busy strip on both removes gives the drag error and keeps the tab", async (t) => {
+  const { env, chrome } = await bootTabs(t);
+  const tabId = await openBlank(env, "open");
+  chrome.tabs.failNext("remove", TAB_STRIP_TEXT);
+  chrome.tabs.failNext("remove", TAB_STRIP_TEXT);
+
+  send(env, "close", "tab_close", { tab_id: tabId });
+  await flush();
+  await tick(env, STRIP_RETRY_MS);
+
+  assert.deepEqual(responseTo(env.port, "close").error, tabStripError());
+  assert.deepEqual(tabSets(env)[CLIENT], [tabId]);
+});
+
+// --- tab_list
+
+test("tab_list shows only this client's tabs", async (t) => {
+  const { env } = await bootTabs(t);
+  await sayHello(env, OTHER_NAME, OTHER_CLIENT);
+  const own = await openBlank(env, "open-own");
+  const foreign = await openBlank(env, "open-other", OTHER_CLIENT);
+
+  assert.deepEqual(await listedIds(env, "list-own"), [own]);
+  assert.deepEqual(await listedIds(env, "list-other", OTHER_CLIENT), [foreign]);
+});
+
+test("tab_list with 0 tabs gives an empty list", async (t) => {
+  const { env } = await bootTabs(t);
+  assert.deepEqual((await call(env, "list", "tab_list")).result, { result: { tabs: [] } });
+});
+
+test("tab_list skips a tab whose read fails", async (t) => {
+  const { env, chrome } = await bootTabs(t);
+  await openBlank(env, "open-1");
+  const second = await openBlank(env, "open-2");
+  chrome.tabs.failNext("get", "read failed");
+
+  assert.deepEqual(await listedIds(env, "list"), [second]);
+  assert.equal(errorsLogged().at(-1).message, "read failed");
+});
+
+test("tab_list skips a closed tab and logs nothing", async (t) => {
+  const { env, chrome } = await bootTabs(t);
+  const first = await openBlank(env, "open-1");
+  const second = await openBlank(env, "open-2");
+  chrome.tabs.closed.add(first);
+  const logged = errorsLogged().length;
+
+  assert.deepEqual(await listedIds(env, "list"), [second]);
+  assert.equal(errorsLogged().length, logged);
+});
+
+test("all three send no CDP", async (t) => {
+  const { env, chrome } = await bootTabs(t);
+  const sent = chrome.debugger.log.length; // The worker start asks for its targets.
+  const tabId = await startSlow(env, "open");
+  chrome.finishLoad(tabId);
+  await flush();
+  const list = await call(env, "list", "tab_list");
+  const close = await call(env, "close", "tab_close", { tab_id: tabId });
+
+  for (const response of [responseTo(env.port, "open"), list, close]) {
+    assert.deepEqual(response.cdp, []);
+  }
+  assert.deepEqual(chrome.debugger.log.slice(sent), []);
+});
+
+test("after all tabs close the next real tab_open makes a new group", async (t) => {
+  const { env, chrome } = await bootTabs(t);
+  const first = await openBlank(env, "open-1");
+  const { groupId } = chrome.tabs.state.get(first)!;
+  await call(env, "close", "tab_close", { tab_id: first });
+  await flush();
+
+  const second = await openBlank(env, "open-2");
+
+  const next = chrome.tabs.state.get(second)!.groupId;
+  assert.notEqual(next, NO_GROUP);
+  assert.notEqual(next, groupId);
+  assert.equal(chrome.tabGroups.groups.get(next)!.title, `agent · ${NAME}`);
+});

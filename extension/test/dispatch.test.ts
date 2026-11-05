@@ -632,7 +632,7 @@ test("a queued tab_close makes the next navigate get unknown_tab", async (t) => 
   const gate = Promise.withResolvers<void>();
   const { calls, handler } = recorder();
   const env = await bootWorker(t, {
-    before: ({ dispatch, store }) => {
+    after: ({ dispatch, store }) => {
       dispatch.registerTool("tab_close", async (call: any) => {
         await gate.promise;
         await store.removeTab(call.args.tab_id);

@@ -115,7 +115,7 @@ export function detachedError(tabId: number): ProtocolError {
   };
 }
 
-// A drag in any window of the profile blocks group changes (from source, not
+// A drag in any window of the profile blocks tab strip changes (from source, not
 // tested live). The text is in the Chrome 156 binary (verified 2026-11-05 by a
 // string search).
 export function tabStripBusy(thrown: unknown): boolean {
@@ -127,7 +127,7 @@ export function tabStripBusy(thrown: unknown): boolean {
 export function tabStripError(): ProtocolError {
   return {
     code: "cdp_error",
-    message: "Chrome refused the tab group change, because the tab strip cannot change now.",
+    message: "Chrome refused the tab change, because the tab strip cannot change now.",
     fix: "Ask the user to finish dragging a tab, then call again.",
     source: "builtin",
   };
@@ -137,8 +137,12 @@ export function tabGone(thrown: unknown): boolean {
   return chromeText(thrown).includes("No tab with id");
 }
 
+// For a call with no tab id yet, as tabs.create.
+export function stripFailure(thrown: unknown, label: string): ProtocolError {
+  return tabStripBusy(thrown) ? tabStripError() : refused(label);
+}
+
 // For chrome.tabs and chrome.tabGroups, whose texts differ from the table's.
 export function tabFailure(thrown: unknown, tabId: number, label: string): ProtocolError {
-  if (tabStripBusy(thrown)) return tabStripError();
-  return tabGone(thrown) ? unknownTabError(tabId) : refused(label);
+  return tabGone(thrown) ? unknownTabError(tabId) : stripFailure(thrown, label);
 }

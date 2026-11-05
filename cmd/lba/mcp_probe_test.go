@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -622,6 +623,94 @@ func TestProbeNavigateErrors(t *testing.T) {
 	}
 	if block := lines.wantCode(t, 3, proto.CodePolicyRestricted); block["source"] != "organization" {
 		t.Errorf("source = %v", block["source"])
+	}
+}
+
+// TestProbeBrowserStatus is T2 on the pipes: the group comes from the extension,
+// and the keys of the table come from the daemon.
+func TestProbeBrowserStatus(t *testing.T) {
+	root := newRoot(t)
+	startExt(t, root, nil)
+	lines := runProbe(t, root, listOf(
+		`{"call":"browser_status"}`,
+		`{"call":"tab_open"}`,
+		`{"call":"browser_status"}`,
+	))
+	host, err := os.Hostname()
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantBrowser := map[string]any{
+		"name":           "Google Chrome",
+		"label":          nil,
+		"os":             "macOS",
+		"host":           strings.TrimSuffix(host, ".local"),
+		"profile":        nil,
+		"chrome_version": "156.0.8078.80",
+	}
+	for step, group := range map[int][]any{
+		1: {},
+		3: {map[string]any{"id": 7.0, "tab_ids": []any{12.0}}},
+	} {
+		block := lines.wantOK(t, step)
+		if got := block["browser"]; !reflect.DeepEqual(got, wantBrowser) {
+			t.Errorf("step %d: browser = %v, want %v", step, got, wantBrowser)
+		}
+		wantResult := map[string]any{
+			"paired":            false,
+			"protocol_version":  float64(proto.ProtocolVersion),
+			"extension_version": "0.1.0",
+			"group":             group,
+			"permissions":       "none (M1)",
+		}
+		if got := block["result"]; !reflect.DeepEqual(got, wantResult) {
+			t.Errorf("step %d: result = %v, want %v", step, got, wantResult)
+		}
+		if text := *lines.step(t, step).Text; strings.Contains(text, "browser_id") {
+			t.Errorf("step %d: the block has browser_id: %s", step, text)
+		}
+	}
+}
+
+// TestProbeTabOpenSlowPage shows that a late answer reaches the client with the
+// final url and title, not the requested url. The file is slow.html only by name,
+// because fakeext loads no page.
+func TestProbeTabOpenSlowPage(t *testing.T) {
+	root := newRoot(t)
+	const final = "http://127.0.0.1:8765/slow.html?done=1"
+	startExt(t, root, &fakeext.Script{Tools: map[string][]fakeext.Reply{"tab_open": {{
+		Delay: "200ms",
+		Patch: json.RawMessage(fmt.Sprintf(`{"page":{"url":%q,"title":"LBA slow"}}`, final)),
+	}}}})
+	lines := runProbe(t, root, listOf(`{"call":"tab_open","args":{"url":"http://127.0.0.1:8765/slow.html"}}`))
+	page := lines.wantOK(t, 1)["page"].(map[string]any)
+	if page["url"] != final || page["title"] != "LBA slow" {
+		t.Errorf("page = %v", page)
+	}
+}
+
+// TestProbeTabCloseUnknownPasses shows the unknown_tab of the extension on the
+// pipes. It names the asked tab and no tab of the set.
+func TestProbeTabCloseUnknownPasses(t *testing.T) {
+	root := newRoot(t)
+	ext := startExt(t, root, nil)
+	lines := runProbe(t, root, listOf(
+		`{"call":"tab_open"}`,
+		`{"call":"tab_close","args":{"tab_id":999}}`,
+		`{"call":"tab_list"}`,
+	))
+	lines.wantOK(t, 1)
+	block := lines.wantCode(t, 2, proto.CodeUnknownTab)
+	if text := fmt.Sprint(block["message"], block["fix"]); !strings.Contains(text, "999") || strings.Contains(text, "12") {
+		t.Errorf("block = %v", block)
+	}
+	tabs := lines.wantOK(t, 3)["result"].(map[string]any)["tabs"].([]any)
+	if len(tabs) != 1 || tabs[0].(map[string]any)["tab_id"] != 12.0 {
+		t.Errorf("tabs = %v, want tab 12 still open", tabs)
+	}
+	want := []string{"tab_open", "tab_close", "tab_list"}
+	if got := toolsSent(ext); !slices.Equal(got, want) {
+		t.Errorf("tools sent = %v, want %v", got, want)
 	}
 }
 

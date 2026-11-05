@@ -290,7 +290,7 @@ test("a tab write after link loss is refused until the next hello", async (t) =>
   const gate = Promise.withResolvers<void>();
   const wrote: boolean[] = [];
   const env = await bootWorker(t, {
-    before: ({ dispatch, store }) => {
+    after: ({ dispatch, store }) => {
       dispatch.registerTool("tab_open", async (call: any) => {
         await gate.promise;
         wrote.push(await store.addTab(call.client, 20));
@@ -458,7 +458,7 @@ test("HOP bind_result event reaches the host frame", async (t) => {
 
 test("after port loss and a new hello the old tab_id gets unknown_tab, and tab_open works", async (t) => {
   const env = await bootWorker(t, {
-    before: ({ dispatch, store }) => {
+    after: ({ dispatch, store }) => {
       dispatch.registerTool("tab_open", tabOpenTool(store, 20));
       dispatch.registerTool("navigate", okTool);
     },

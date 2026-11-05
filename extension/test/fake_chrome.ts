@@ -89,20 +89,15 @@ export function groupedTabOpen(group: any, chrome: FakeChrome, first: number, wi
   };
 }
 
-// tabListTool gives a tab_list handler over the set in the store.
-export function tabListTool(store: any) {
-  return async (call: any) => {
-    const page = { untrusted: true, url: "about:blank", title: "" };
-    const tabs = (await store.getTabs(call.client)).map((tab_id: number) => ({ tab_id, page }));
-    return { result: { result: { tabs } } };
-  };
-}
-
 export class FakeEvent {
   listeners: ((...args: any[]) => void)[] = [];
 
   addListener(listener: (...args: any[]) => void) {
     this.listeners.push(listener);
+  }
+
+  removeListener(listener: (...args: any[]) => void) {
+    this.listeners = this.listeners.filter((entry) => entry !== listener);
   }
 
   fire(...args: unknown[]) {
@@ -328,7 +323,15 @@ function callFailures<Op extends string>() {
   };
 }
 
-type FakeTab = { groupId: number; windowId: number };
+type FakeTab = {
+  groupId: number;
+  windowId: number;
+  url?: string;
+  title?: string;
+  status?: string;
+  pendingUrl?: string;
+};
+type FakeWindow = { id: number; type: string; focused: boolean };
 type FakeGroup = { id: number; title: string; color: string; windowId: number };
 type GroupOptions = {
   tabIds: number | number[];
@@ -340,9 +343,12 @@ type GroupOptions = {
 // and groups are on the fake chrome, so they outlive a restart of the worker. A tab
 // with no entry in `state` is in no group, in the first window.
 function fakeTabStrip() {
-  const tabFailures = callFailures<"group">();
+  const tabFailures = callFailures<"group" | "get" | "create" | "remove">();
   const groupFailures = callFailures<"get" | "update">();
+  const windowFailures = callFailures<"getAll" | "create">();
   let nextGroup = 100;
+  let nextWindow = 100;
+  let nextTab = 1000;
 
   const tabOf = (tabId: number): FakeTab =>
     tabs.state.get(tabId) ?? { groupId: NO_GROUP, windowId: FIRST_WINDOW };
@@ -356,11 +362,61 @@ function fakeTabStrip() {
     return group;
   };
 
+  // A new tab has no `url` until it commits (from the Chrome docs on `pendingUrl`).
+  const addTab = (windowId: number, url?: string) => {
+    const id = nextTab++;
+    const tab = { groupId: NO_GROUP, windowId, status: "loading", url: "", pendingUrl: url };
+    tabs.state.set(id, tab);
+    return { id, ...tab };
+  };
+
+  // chrome.debugger is not part of this. Call debugger.closeTarget for a tab with
+  // a session.
+  const closeTab = (tabId: number) => {
+    const { groupId, windowId } = tabOf(tabId);
+    const group = tabGroups.groups.get(groupId);
+    const last = tabsIn(groupId).length === 1;
+    tabs.state.delete(tabId);
+    tabs.closed.add(tabId);
+    if (group !== undefined) {
+      tabs.onUpdated.fire(tabId, { groupId: NO_GROUP });
+      if (last) {
+        tabGroups.groups.delete(groupId);
+        tabGroups.onRemoved.fire({ ...group });
+      }
+    }
+    tabs.onRemoved.fire(tabId, { windowId, isWindowClosing: false });
+  };
+
+  const windows = {
+    list: [{ id: FIRST_WINDOW, type: "normal", focused: true }] as FakeWindow[],
+    createCalls: [] as { url?: string; focused?: boolean; type?: string }[],
+    failNext: windowFailures.failNext,
+
+    async getAll({ windowTypes = ["normal", "popup"] }: { windowTypes?: string[] } = {}) {
+      await flush(1);
+      windowFailures.check("getAll");
+      return windows.list.filter(({ type }) => windowTypes.includes(type)).map((w) => ({ ...w }));
+    },
+
+    async create(options: { url?: string; focused?: boolean; type?: string }) {
+      windows.createCalls.push(structuredClone(options));
+      await flush(1);
+      windowFailures.check("create");
+      const { url, focused = true, type = "normal" } = options;
+      const window = { id: nextWindow++, type, focused };
+      windows.list.push(window);
+      return { ...window, tabs: [addTab(window.id, url)] };
+    },
+  };
+
   const tabs = {
     state: new Map<number, FakeTab>(),
     closed: new Set<number>(),
     gets: 0,
     groupCalls: [] as GroupOptions[],
+    createCalls: [] as { windowId?: number; url?: string; active?: boolean }[],
+    removeCalls: [] as number[],
     failNext: tabFailures.failNext,
     onRemoved: new FakeEvent(),
     onUpdated: new FakeEvent(),
@@ -373,6 +429,25 @@ function fakeTabStrip() {
       tabFailures.check("get");
       if (tabs.closed.has(tabId)) throw new Error(`No tab with id: ${tabId}.`);
       return { id: tabId, ...tabOf(tabId) };
+    },
+
+    async create(options: { windowId?: number; url?: string; active?: boolean }) {
+      tabs.createCalls.push(structuredClone(options));
+      await flush(1);
+      tabFailures.check("create");
+      const { windowId = FIRST_WINDOW, url } = options;
+      if (!windows.list.some(({ id }) => id === windowId)) {
+        throw new Error(`No window with id: ${windowId}.`);
+      }
+      return addTab(windowId, url);
+    },
+
+    async remove(tabId: number) {
+      tabs.removeCalls.push(tabId);
+      await flush(1);
+      tabFailures.check("remove");
+      if (tabs.closed.has(tabId)) throw new Error(`No tab with id: ${tabId}.`);
+      closeTab(tabId);
     },
 
     // A given group keeps its window, and Chrome moves the tabs there.
@@ -395,7 +470,7 @@ function fakeTabStrip() {
         tabGroups.groups.set(id, { id, title: "", color: "grey", windowId });
       }
       for (const tabId of ids) {
-        tabs.state.set(tabId, { groupId: id, windowId: groupOf(id).windowId });
+        tabs.state.set(tabId, { ...tabOf(tabId), groupId: id, windowId: groupOf(id).windowId });
         tabs.onUpdated.fire(tabId, { groupId: id });
       }
       return id;
@@ -436,6 +511,21 @@ function fakeTabStrip() {
   return {
     tabs,
     tabGroups,
+    windows,
+    closeTab,
+
+    // The load of a tab ends. `url` differs from `pendingUrl` after a redirect.
+    finishLoad(tabId: number, { url, title }: { url?: string; title?: string } = {}) {
+      const { pendingUrl, ...tab } = tabOf(tabId);
+      const done = {
+        ...tab,
+        status: "complete",
+        url: url ?? pendingUrl ?? tab.url,
+        title: title ?? tab.title,
+      };
+      tabs.state.set(tabId, done);
+      tabs.onUpdated.fire(tabId, { status: "complete" }, { id: tabId, ...done });
+    },
 
     // A whole group goes to another window and keeps its id. "removed-last" waits
     // for the listeners, so a handler sees the old id before it is forgotten.
@@ -445,7 +535,7 @@ function fakeTabStrip() {
       const leaving = { ...group };
       const moved = tabsIn(groupId);
       group.windowId = windowId;
-      for (const tabId of moved) tabs.state.set(tabId, { groupId, windowId });
+      for (const tabId of moved) tabs.state.set(tabId, { ...tabOf(tabId), groupId, windowId });
 
       if (order === "source") tabGroups.onRemoved.fire(leaving);
       for (const tabId of moved) {
@@ -468,28 +558,10 @@ function fakeTabStrip() {
     pullTab(tabId: number, windowId = tabOf(tabId).windowId + 1) {
       const { groupId, windowId: oldWindowId } = tabOf(tabId);
       assert.ok(tabsIn(groupId).length > 1, "a one-tab group moves whole: use moveGroup");
-      tabs.state.set(tabId, { groupId: NO_GROUP, windowId });
+      tabs.state.set(tabId, { ...tabOf(tabId), groupId: NO_GROUP, windowId });
       tabs.onUpdated.fire(tabId, { groupId: NO_GROUP });
       tabs.onDetached.fire(tabId, { oldWindowId });
       tabs.onAttached.fire(tabId, { newWindowId: windowId });
-    },
-
-    // chrome.debugger is not part of this. Call debugger.closeTarget for a tab
-    // with a session.
-    closeTab(tabId: number) {
-      const { groupId, windowId } = tabOf(tabId);
-      const group = tabGroups.groups.get(groupId);
-      const last = tabsIn(groupId).length === 1;
-      tabs.state.delete(tabId);
-      tabs.closed.add(tabId);
-      if (group !== undefined) {
-        tabs.onUpdated.fire(tabId, { groupId: NO_GROUP });
-        if (last) {
-          tabGroups.groups.delete(groupId);
-          tabGroups.onRemoved.fire({ ...group });
-        }
-      }
-      tabs.onRemoved.fire(tabId, { windowId, isWindowClosing: false });
     },
   };
 }
@@ -598,6 +670,7 @@ export type Env = {
 type BootOptions = {
   chrome?: FakeChrome;
   before?: (mods: Modules) => void | Promise<void>; // Runs before worker.js evaluates.
+  after?: (mods: Modules) => void | Promise<void>; // Runs next, and can replace a real tool.
   settle?: boolean; // False returns before the worker's first async work is done.
 };
 
@@ -609,7 +682,7 @@ export async function flush(passes = 64) {
 
 let generation = 0;
 
-async function startGeneration(env: Env, { before, settle = true }: BootOptions = {}) {
+async function startGeneration(env: Env, { before, after, settle = true }: BootOptions = {}) {
   const gen = ++generation;
   const load = (name: string) => import(`${DIST_URL}${name}.js?gen=${gen}`);
   const names = ["cdp", "dispatch", "group", "native", "store"];
@@ -617,6 +690,7 @@ async function startGeneration(env: Env, { before, settle = true }: BootOptions 
   env.mods = { cdp, dispatch, group, native, store };
   await before?.(env.mods);
   await load("worker");
+  await after?.(env.mods);
   if (settle) await flush();
 }
 
@@ -741,4 +815,19 @@ export function responseTo(port: FakePort, id: string) {
 
 export function hellos(port: FakePort) {
   return port.posted.filter((frame) => frame.type === "event" && frame.name === "hello");
+}
+
+export async function sayHello(env: Env, client_name: string, client = CLIENT) {
+  env.port.deliver(daemonHello({ client, client_name }));
+  await flush();
+}
+
+export async function openBlank(env: Env, id: string, client = CLIENT): Promise<number> {
+  env.port.deliver(request(id, "tab_open", {}, { client }));
+  await flush();
+  return responseTo(env.port, id).result.tab_id;
+}
+
+export function listenerCounts({ chrome }: Env) {
+  return [chrome.tabs.onUpdated.listeners.length, chrome.tabs.onRemoved.listeners.length];
 }

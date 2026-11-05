@@ -18,7 +18,7 @@ const PLACE = { windowId: 1, groupId: GROUP };
 test("two concurrent tab_open store writes keep both tabs", async (t) => {
   const ran: number[] = [];
   const env = await bootWorker(t, {
-    before: ({ dispatch, store }) => {
+    after: ({ dispatch, store }) => {
       dispatch.registerTool("tab_open", tabOpenTool(store, 11));
       dispatch.registerTool("navigate", async (call: any) => {
         ran.push(call.args.tab_id);

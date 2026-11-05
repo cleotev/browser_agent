@@ -1,6 +1,6 @@
 // The group behavior, driven from the listeners and the frames that reach the
-// worker. The tools here are test tools around the real joinGroup, because the real
-// tab_open comes later.
+// worker. tab_open here is a test tool around the real joinGroup, for fixed ids, a
+// second window, and injected joins. tabs.test.ts drives the real one.
 
 import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
@@ -18,7 +18,7 @@ import {
   okTool,
   request,
   responseTo,
-  tabListTool,
+  sayHello,
   tick,
   FIRST_WINDOW,
   errorsLogged,
@@ -48,10 +48,9 @@ async function bootGroups(t: TestContext, { hello = true } = {}) {
   const chrome = fakeChrome();
   const env = await bootWorker(t, {
     chrome,
-    before: ({ cdp, dispatch, group, store }) => {
+    after: ({ cdp, dispatch, group }) => {
       dispatch.registerTool("tab_open", groupedTabOpen(group, chrome, FIRST_TAB));
       dispatch.registerTool("tab_open_b", groupedTabOpen(group, chrome, WINDOW_B_TAB, WINDOW_B));
-      dispatch.registerTool("tab_list", tabListTool(store));
       dispatch.registerTool("act", okTool);
       dispatch.registerTool("probe", (call: any) =>
         cdp.withCall(call, async (session: Session) => {
@@ -68,11 +67,6 @@ async function bootGroups(t: TestContext, { hello = true } = {}) {
   });
   if (hello) await sayHello(env, NAME);
   return env;
-}
-
-async function sayHello(env: Env, client_name: string, client = CLIENT) {
-  env.port.deliver(daemonHello({ client, client_name }));
-  await flush();
 }
 
 async function open(env: Env, id: string, client = CLIENT, tool = "tab_open") {

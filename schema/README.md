@@ -114,7 +114,7 @@ For rule 1, check the raw bytes against the regex `^\s*\{\s*"events"\s*:`. This 
 
 ## Composition of an MCP result
 
-Spec 17.1 (Result composition) states the inner keys. The daemon table of spec 17.1 uses four keys of the `browser_status` inner result (`browser_id`, `name`, `os`, `chrome_version`), but `result_browser_status` requires all six, so #10 sends `extension_version` and `group` too. Until #16 fills `group`, `group: []` passes.
+Spec 17.1 (Result composition) states the inner keys. The daemon table of spec 17.1 uses four keys of the `browser_status` inner result (`browser_id`, `name`, `os`, `chrome_version`), but `result_browser_status` requires all six, so #10 sends `extension_version` and `group` too.
 
 | MCP key | Source |
 |---|---|
@@ -123,7 +123,7 @@ Spec 17.1 (Result composition) states the inner keys. The daemon table of spec 1
 | `browser.host`, `label`, `profile` | Daemon |
 | `tab_id`, `page` | Copied from inner |
 | `result` | Copied from inner |
-| `result` for `browser_status` | `extension_version` and `group` from inner; `paired`, `protocol_version`, `permissions` from the daemon |
+| `result` for `browser_status` | `group` from inner; `extension_version` from inner or the daemon table; `paired`, `protocol_version`, `permissions` from the daemon |
 | `result` for `browser_launch` | As for `browser_status`, plus `started` from #19 |
 
 The daemon drops `browser_id` and `cdp`.
