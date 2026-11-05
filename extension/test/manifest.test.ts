@@ -1,10 +1,9 @@
 import assert from "node:assert/strict";
 import { createHash, createPublicKey } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { EXT_DIR, readJson, REPO_DIR } from "./support.ts";
+import { EXT_DIR, readJson, REPO_DIR, withTempDir } from "./support.ts";
 
 const BANNED_KEYS = ["web_accessible_resources", "externally_connectable", "content_scripts", "host_permissions"];
 const M1_PERMISSIONS = ["debugger", "nativeMessaging", "tabs", "tabGroups", "sidePanel", "storage", "alarms"];
@@ -51,15 +50,6 @@ function parsePublicKey(keyB64: string) {
 const manifest = () => readJson(join(EXT_DIR, "manifest.json"));
 const packageJson = () => readJson(join(EXT_DIR, "package.json"));
 
-function withDir(check: (dir: string) => void) {
-  const dir = mkdtempSync(join(tmpdir(), "lba-manifest-"));
-  try {
-    check(dir);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-}
-
 test("bannedKeys finds each banned key", () => {
   for (const key of BANNED_KEYS) {
     assert.deepEqual(bannedKeys({ name: "x", [key]: ["a"] }), [key]);
@@ -96,7 +86,7 @@ test("manifest version equals package version", () => {
 });
 
 test("missingPaths reports a missing file", () => {
-  withDir((dir) => {
+  withTempDir((dir) => {
     writeFileSync(join(dir, "panel.html"), "");
     const m = { background: { service_worker: "dist/worker.js" }, side_panel: { default_path: "panel.html" } };
     assert.deepEqual(missingPaths(m, dir), ["dist/worker.js"]);
@@ -104,7 +94,7 @@ test("missingPaths reports a missing file", () => {
 });
 
 test("missingPaths rejects a directory and an empty path", () => {
-  withDir((dir) => {
+  withTempDir((dir) => {
     mkdirSync(join(dir, "dist"));
     const m = { background: { service_worker: "dist" }, side_panel: { default_path: "" } };
     assert.deepEqual(missingPaths(m, dir), ["dist", ""]);

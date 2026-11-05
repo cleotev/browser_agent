@@ -5,6 +5,10 @@ EXT_STAMP := extension/node_modules/.stamp
 
 .PHONY: build test vet
 
+# Each target installs through a sub-make, so two targets under -j would run npm ci
+# twice and empty node_modules under each other.
+.NOTPARALLEL:
+
 build:
 	go build -o lba ./cmd/lba
 ifneq ($(EXT_PRESENT),)
@@ -27,7 +31,8 @@ vet:
 	go vet ./...
 
 # npm ci empties node_modules first, so a cut-off install leaves no stamp. This
-# rule stays below build, because the first target is what a bare make runs.
+# rule stays below build, because the first target is what a bare make runs. All
+# packages are dev packages, so NODE_ENV=production must not drop them.
 $(EXT_STAMP): extension/package.json extension/package-lock.json
-	cd extension && npm ci
+	cd extension && npm ci --include=dev
 	touch $@

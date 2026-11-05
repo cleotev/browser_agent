@@ -2,6 +2,7 @@
 
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Ajv2020 } from "ajv/dist/2020.js";
@@ -13,8 +14,8 @@ export const FIXTURES_DIR = join(SCHEMA_DIR, "fixtures");
 
 export const FIXTURE_BUCKETS = ["valid", "invalid", "valid/mcp", "invalid/mcp", "valid/results"];
 
-const MESSAGES = "messages.schema.json";
-const MCP_RESULT = "mcp_result.schema.json";
+export const MESSAGES = "messages.schema.json";
+export const MCP_RESULT = "mcp_result.schema.json";
 
 export type FixtureCase = {
   rel: string;
@@ -26,6 +27,16 @@ export type FixtureCase = {
 
 export function readJson(path: string) {
   return JSON.parse(readFileSync(path, "utf8"));
+}
+
+// withTempDir runs check on a new folder, and removes the folder after it.
+export function withTempDir(check: (dir: string) => void) {
+  const dir = mkdtempSync(join(tmpdir(), "lba-test-"));
+  try {
+    check(dir);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 // fixtureRule applies the routing table of schema/README.md to one path.
@@ -81,7 +92,7 @@ export function walkFixtures(root: string) {
 }
 
 export function loadValidators() {
-  const messages = readJson(join(SCHEMA_DIR, MESSAGES));
+  const messages = readMessages();
   const mcpResult = readJson(join(SCHEMA_DIR, MCP_RESULT));
   const ajv = new Ajv2020({ strict: true, schemas: [messages, mcpResult] });
   // validatorFor throws on a def with no schema, so a results fixture of an
@@ -93,7 +104,7 @@ export function loadValidators() {
     if (!validate) throw new Error(`fixture ${c.rel}: no schema at ${ref}`);
     return validate;
   };
-  return { messages, validatorFor };
+  return { validatorFor };
 }
 
 // fixtureVerdict returns a failure message, or null if the result is as named.

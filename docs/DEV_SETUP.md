@@ -10,6 +10,8 @@ Extension ID: `agmbedgicndepfbaimjnlidgbflgijio`
 
 ## Build
 
+The build needs Go 1.27 and Node.js with npm. `make test` also needs a Node.js version that runs `.ts` files with no flag, which is 22.18 or later (from general knowledge). Node.js 26.11.1 is the verified version.
+
 ```sh
 make build
 ```

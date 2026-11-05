@@ -25,7 +25,7 @@ const (
 	goBuildCall = "go CGO_ENABLED=0 build -o lba ./cmd/lba"
 	goTestCall  = "go CGO_ENABLED=0 test ./..."
 	goVetCall   = "go CGO_ENABLED=0 vet ./..."
-	npmCiCall   = "npm in extension: ci"
+	npmCiCall   = "npm in extension: ci --include=dev"
 	npmTestCall = "npm in extension: test"
 	tscCall     = "local tsc in extension: -p ."
 
@@ -241,7 +241,12 @@ func lockfileProblems(listed map[string]bool, packages map[string]lockedPackage)
 		if path == "" { // the root project itself
 			continue
 		}
-		entry := path[strings.LastIndex(path, prefix)+len(prefix):] + " " + p.Version
+		i := strings.LastIndex(path, prefix)
+		if i < 0 { // a workspace or a linked folder
+			problems = append(problems, "lockfile path "+path+" is not under node_modules")
+			continue
+		}
+		entry := path[i+len(prefix):] + " " + p.Version
 		locked[entry] = true
 		if !listed[entry] && !p.Optional {
 			problems = append(problems, entry+" is in the lockfile but not in NOTICE")
@@ -292,6 +297,13 @@ func TestLockfileProblems(t *testing.T) {
 			}
 		})
 	}
+	t.Run("a path outside node_modules", func(t *testing.T) {
+		got := lockfileProblems(nil, map[string]lockedPackage{"libs/x": {Version: "1.0.0"}})
+		want := []string{"lockfile path libs/x is not under node_modules"}
+		if !slices.Equal(got, want) {
+			t.Errorf("problems:\n got %q\nwant %q", got, want)
+		}
+	})
 }
 
 func TestNoticeMatchesLockfile(t *testing.T) {
@@ -703,6 +715,15 @@ func TestMakeInstallsOnce(t *testing.T) {
 	if !b.hasStamp(t) {
 		t.Error("no stamp after the install")
 	}
+}
+
+// Under -j, two targets must share one install, in the order they were named.
+func TestMakeParallelTargetsInstallOnce(t *testing.T) {
+	b := newMakeBed(t, bedOptions{extension: true})
+	if out, err := b.make(t, "-j2", "build", "test"); err != nil {
+		t.Fatalf("make: %v\n%s", err, out)
+	}
+	b.wantCalls(t, goBuildCall, npmCiCall, tscCall, goTestCall, npmTestCall)
 }
 
 func TestMakeFailedInstallLeavesNoStamp(t *testing.T) {

@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import {
@@ -19,28 +18,25 @@ import {
   fixtureVerdict,
   formConsts,
   loadValidators,
+  MCP_RESULT,
+  MESSAGES,
   readJson,
   REPO_DIR,
   sameSet,
   SCHEMA_DIR,
   schemaEnum,
   walkFixtures,
+  withTempDir,
 } from "./support.ts";
 
-const MESSAGES = "messages.schema.json";
-const MCP_RESULT = "mcp_result.schema.json";
-
 function withTree(files: string[], check: (root: string) => void) {
-  const root = mkdtempSync(join(tmpdir(), "lba-fixtures-"));
-  try {
+  withTempDir((root) => {
     for (const rel of files) {
       mkdirSync(dirname(join(root, rel)), { recursive: true });
       writeFileSync(join(root, rel), "{}");
     }
     check(root);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
+  });
 }
 
 test("fixtureRule routes each bucket", () => {
@@ -118,9 +114,13 @@ test("a results fixture with no def fails", () => {
 test("schema files are read in place", () => {
   assert.equal(SCHEMA_DIR, join(REPO_DIR, "schema"));
   assert.ok(existsSync(join(SCHEMA_DIR, MESSAGES)));
-  const entries = readdirSync(EXT_DIR, { recursive: true, encoding: "utf8" });
-  const copies = entries.filter((p) => !p.startsWith("node_modules") && p.endsWith(".schema.json"));
-  assert.deepEqual(copies, []);
+  // node_modules stays out of the walk, because proto_types.test.ts makes and
+  // removes folders there at the same time, and a recursive read fails on those.
+  const top = readdirSync(EXT_DIR, { withFileTypes: true }).filter((e) => e.name !== "node_modules");
+  const entries = top.flatMap((e) =>
+    e.isDirectory() ? readdirSync(join(EXT_DIR, e.name), { recursive: true, encoding: "utf8" }) : [e.name],
+  );
+  assert.deepEqual(entries.filter((p) => p.endsWith(".schema.json")), []);
   assert.equal(existsSync(join(EXT_DIR, "schema")), false);
 });
 
