@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -192,9 +193,116 @@ func TestHiddenMarkersNotInAttributes(t *testing.T) { // T-G4
 	}
 }
 
+// viewport.html reports its size to /204, so a proof run, which has no way to read a
+// page by script, can still see the size before the debugger attaches.
+func TestViewportPage(t *testing.T) {
+	html := page(t, "/viewport.html")
+	if !strings.Contains(html, "<title>LBA viewport</title>") {
+		t.Error("wrong title")
+	}
+	if n := strings.Count(html, "<p>LBA-VIEWPORT-MARKER</p>"); n != 1 {
+		t.Errorf("the marker appears %d times", n)
+	}
+	script := strings.Index(html, "<script>")
+	if script < 0 {
+		t.Fatal(`no plain <script>: the script must be inline with no src, async, defer, or type`)
+	}
+	var keys []int // The order is the order of the query in the plan of #20.
+	for _, s := range []string{
+		`page: "viewport",`,
+		`run: new URLSearchParams(location.search).get("run") || "",`,
+		`ev: ev,`,
+		`inner: window.innerHeight,`,
+		`outer: window.outerHeight,`,
+		`vis: document.visibilityState`,
+	} {
+		keys = append(keys, strings.Index(html[script:], s))
+	}
+	for i, at := range keys {
+		if at < 0 || i > 0 && at < keys[i-1] {
+			t.Errorf("query key %d at %d, all at %v", i, at, keys)
+		}
+	}
+	for _, s := range []string{
+		`fetch("/204?" + query);`,
+		`window.addEventListener("load", function () { report("load"); });`,
+		`window.addEventListener("resize", function () { report("resize"); });`,
+	} {
+		if !strings.Contains(html[script:], s) {
+			t.Errorf("script has no %s", s)
+		}
+	}
+}
+
+// The report needs no route of its own: /204 matches on the path, and the log keeps
+// the query.
+func TestViewportReportLogged(t *testing.T) {
+	const target = "/204?page=viewport&run=bar&ev=resize&inner=700&outer=800&vis=visible"
+	var log bytes.Buffer
+	h := newHandler(Options{Pages: pagesDir(t), Log: &log, SlowDelay: time.Nanosecond})
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, target, nil))
+	if rec.Code != http.StatusNoContent {
+		t.Errorf("status %d", rec.Code)
+	}
+	var line struct {
+		Path string `json:"path"`
+	}
+	if err := json.Unmarshal(log.Bytes(), &line); err != nil {
+		t.Fatal(err)
+	}
+	if line.Path != target {
+		t.Errorf("path %q, want %q", line.Path, target)
+	}
+}
+
+// fieldsElements are the controls that hidden.html lacks. Each marker is the value of
+// a field, so each must stay out of page_text (spec, tool detail 7).
+var fieldsElements = []struct {
+	marker  string
+	element string
+}{
+	{"LBA-KEEP-FIELDS", `<p>LBA-KEEP-FIELDS</p>`},
+	{"LBA-DROP-SEARCH", `<input type="search" value="LBA-DROP-SEARCH">`},
+	{"LBA-DROP-COMBO-ROLE", `<input role="combobox" value="LBA-DROP-COMBO-ROLE">`},
+	{"LBA-DROP-COMBO-LIST", `<input list="fields-list" value="LBA-DROP-COMBO-LIST">`},
+	{"LBA-DROP-SELECT", `<select><option>LBA-DROP-SELECT</option></select>`},
+	{"LBA-DROP-CE-PLAIN", `<div contenteditable="true">LBA-DROP-CE-PLAIN</div>`},
+	{"LBA-DROP-CE-ROLE", `<div contenteditable="true" role="textbox">LBA-DROP-CE-ROLE</div>`},
+}
+
+func TestFieldsPage(t *testing.T) {
+	html := page(t, "/fields.html")
+	if !strings.Contains(html, "<title>LBA fields</title>") {
+		t.Error("wrong title")
+	}
+	for _, e := range fieldsElements {
+		if n := strings.Count(html, e.element); n != 1 {
+			t.Errorf("%s appears %d times", e.element, n)
+		}
+		if n := strings.Count(html, e.marker); n != 1 {
+			t.Errorf("marker %s appears %d times", e.marker, n)
+		}
+	}
+	if n := strings.Count(html, "LBA-KEEP-") + strings.Count(html, "LBA-DROP-"); n != len(fieldsElements) {
+		t.Errorf("%d markers on the page, want %d", n, len(fieldsElements))
+	}
+	if !strings.Contains(html, `<datalist id="fields-list">`) {
+		t.Error("the list field has no datalist")
+	}
+	for _, m := range attrRE.FindAllStringSubmatch(html, -1) {
+		if name, value := m[1], m[2]; strings.Contains(value, "LBA-") && name != "value" {
+			t.Errorf("attribute %s holds a marker: %q", name, value)
+		}
+	}
+}
+
 func TestMarkersNotSubstrings(t *testing.T) { // T-G5
-	markers := []string{"LBA-TEXT-MARKER-7", "LBA-SLOW-MARKER", "LBA-LONG-START", "LBA-LONG-END", "LBA-LONG-P0001"}
+	markers := []string{"LBA-TEXT-MARKER-7", "LBA-SLOW-MARKER", "LBA-LONG-START", "LBA-LONG-END", "LBA-LONG-P0001", "LBA-VIEWPORT-MARKER"}
 	for _, e := range hiddenElements {
+		markers = append(markers, e.marker)
+	}
+	for _, e := range fieldsElements {
 		markers = append(markers, e.marker)
 	}
 	for _, a := range markers {
@@ -217,7 +325,7 @@ func TestSlowPageMarker(t *testing.T) { // T-G6
 }
 
 func TestPagesDeclareUTF8(t *testing.T) { // T-G7
-	for _, name := range []string{"text", "state", "hidden", "slow", "long"} {
+	for _, name := range []string{"text", "state", "hidden", "slow", "long", "viewport", "fields"} {
 		html := page(t, "/"+name+".html")
 		// The HTML standard wants the declaration in the first 1,024 bytes.
 		if i := strings.Index(html, `<meta charset="utf-8">`); i < 0 || i > 1024 {
