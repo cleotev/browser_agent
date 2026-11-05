@@ -1,0 +1,516 @@
+package proto
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+// fixturesIn returns the fixtures of the named buckets.
+func fixturesIn(t *testing.T, buckets ...string) []fixtureCase {
+	t.Helper()
+	all, errs := walkFixtures(fixturesDir)
+	if len(errs) > 0 {
+		t.Fatal(errs)
+	}
+	var cases []fixtureCase
+	for _, c := range all {
+		for _, bucket := range buckets {
+			if c.Bucket == bucket {
+				cases = append(cases, c)
+			}
+		}
+	}
+	if len(cases) == 0 {
+		t.Fatalf("no fixtures in %v", buckets)
+	}
+	return cases
+}
+
+func decodeAny(t *testing.T, raw []byte) any {
+	t.Helper()
+	var v any
+	if err := json.Unmarshal(raw, &v); err != nil {
+		t.Fatalf("decode %s: %v", raw, err)
+	}
+	return v
+}
+
+func decodeObject(t *testing.T, raw []byte) map[string]any {
+	t.Helper()
+	m, ok := decodeAny(t, raw).(map[string]any)
+	if !ok {
+		t.Fatalf("%s is not an object", raw)
+	}
+	return m
+}
+
+func sameJSON(t *testing.T, got, want []byte) {
+	t.Helper()
+	if !reflect.DeepEqual(decodeAny(t, got), decodeAny(t, want)) {
+		t.Errorf("JSON differs:\ngot  %s\nwant %s", got, want)
+	}
+}
+
+func mustEncode(t *testing.T, e Envelope) []byte {
+	t.Helper()
+	raw, err := Encode(e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+func mustDecode(t *testing.T, raw []byte) Envelope {
+	t.Helper()
+	e, err := Decode(raw)
+	if err != nil {
+		t.Fatalf("decode %s: %v", raw, err)
+	}
+	return e
+}
+
+// decodeStrict is Decode with unknown fields refused, so a schema field with no
+// struct field shows up as an error.
+func decodeStrict(t *testing.T, raw []byte) Envelope {
+	t.Helper()
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	var e Envelope
+	if err := dec.Decode(&e); err != nil {
+		t.Fatalf("decode %s: %v", raw, err)
+	}
+	return e
+}
+
+func TestEnvelopeRoundTripValidFixtures(t *testing.T) {
+	for _, c := range fixturesIn(t, "valid") {
+		t.Run(c.Rel, func(t *testing.T) {
+			raw := readFixture(t, c.Rel)
+			e := decodeStrict(t, raw)
+			if decoded := mustDecode(t, raw); !reflect.DeepEqual(decoded, e) {
+				t.Errorf("Decode = %+v, strict decode = %+v", decoded, e)
+			}
+			sameJSON(t, mustEncode(t, e), raw)
+		})
+	}
+}
+
+func TestEnvelopeRoundTripEdgeValues(t *testing.T) {
+	root := resolveSchema(t, messagesSchema, "")
+	tests := []struct{ name, raw string }{
+		{"tab_id 0", `{"v":1,"type":"event","name":"user_done","tab_id":0}`},
+		{"host_pid 0", `{"v":1,"type":"event","name":"hello","from":"host","protocol_version":1,"host_pid":0}`},
+		{"client_path empty", `{"v":1,"type":"event","name":"hello","from":"daemon","protocol_version":1,` +
+			`"client_name":"c","client_path":"","lists":{}}`},
+		{"extension_version empty", `{"v":1,"type":"event","name":"hello","from":"extension","protocol_version":1,` +
+			`"browser_id":"b","extension_version":""}`},
+		{"cdp empty", `{"v":1,"id":"a","type":"response","ok":true,"result":{},"cdp":[]}`},
+		{"inner false", `{"v":1,"id":"a","type":"request","tool":"act","args":{},"inner":false}`},
+		{"label null", `{"v":1,"type":"event","name":"hello","from":"daemon","protocol_version":1,` +
+			`"client_name":"c","client_path":"/p","lists":{},"label":null,"profile_directory":null,"paired":false}`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			raw := []byte(tt.raw)
+			if err := validateRaw(t, root, raw); err != nil {
+				t.Fatalf("case is not schema-valid: %v", err)
+			}
+			sameJSON(t, mustEncode(t, mustDecode(t, raw)), raw)
+		})
+	}
+}
+
+func TestAbsentAndEmptyStayDistinct(t *testing.T) {
+	tests := []struct {
+		name    string
+		fixture string
+		key     string
+		field   func(Envelope) json.RawMessage
+		want    string // Empty means the key is absent.
+	}{
+		{"ping has no args", "valid/control_ping.json", "args", func(e Envelope) json.RawMessage { return e.Args }, ""},
+		{"request has empty args", "valid/request_act.json", "args", func(e Envelope) json.RawMessage { return e.Args }, "{}"},
+		{"hello has no label", "valid/event_hello_daemon.json", "label", func(e Envelope) json.RawMessage { return e.Label }, ""},
+		{"hello has null label", "valid/event_hello_daemon_unpaired.json", "label", func(e Envelope) json.RawMessage { return e.Label }, "null"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := mustDecode(t, readFixture(t, tt.fixture))
+			if got := string(tt.field(e)); got != tt.want {
+				t.Errorf("decoded %s = %q, want %q", tt.key, got, tt.want)
+			}
+			if _, present := decodeObject(t, mustEncode(t, e))[tt.key]; present != (tt.want != "") {
+				t.Errorf("encoded key %s present = %v, want %v", tt.key, present, tt.want != "")
+			}
+		})
+	}
+}
+
+func TestRawFixturesRoundTrip(t *testing.T) {
+	for _, c := range fixturesIn(t, "valid/mcp", "valid/results") {
+		t.Run(c.Rel, func(t *testing.T) {
+			raw := readFixture(t, c.Rel)
+			var held json.RawMessage
+			if err := json.Unmarshal(raw, &held); err != nil {
+				t.Fatal(err)
+			}
+			got, err := encodeJSON(held)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sameJSON(t, got, raw)
+		})
+	}
+}
+
+func TestDecodeRejects(t *testing.T) {
+	tests := []struct {
+		name string
+		raw  string
+		want error // Nil means any error, as the encoding/json errors are unwrapped.
+	}{
+		{"null", `null`, ErrBadEnvelope},
+		{"empty object", `{}`, ErrBadEnvelope},
+		{"array", `[]`, nil},
+		{"bad JSON", `{"v":`, nil},
+		{"wrong field type", `{"v":"1","type":"event"}`, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := Decode([]byte(tt.raw))
+			if err == nil {
+				t.Fatal("got no error")
+			}
+			if tt.want != nil && !errors.Is(err, tt.want) {
+				t.Errorf("err = %v, want %v", err, tt.want)
+			}
+		})
+	}
+}
+
+func TestDecodeKeepsUnknownCode(t *testing.T) {
+	raw := []byte(`{"v":1,"id":"a","type":"response","ok":false,` +
+		`"error":{"code":"from_a_later_build","message":"m","fix":"f","source":"builtin"}}`)
+	e := mustDecode(t, raw)
+	if e.Error == nil || e.Error.Code != "from_a_later_build" {
+		t.Fatalf("error = %+v", e.Error)
+	}
+	sameJSON(t, mustEncode(t, e), raw)
+}
+
+func TestEncodeDoesNotEscapeHTML(t *testing.T) {
+	got := mustEncode(t, Envelope{
+		V: ProtocolVersion, ID: "<uuid>", Client: "<pid>", Type: TypeResponse, OK: new(true),
+		Result: json.RawMessage(`{"text":"<pid>"}`),
+	})
+	if n := bytes.Count(got, []byte("<pid>")); n != 2 {
+		t.Errorf("found <pid> %d times in %s, want 2", n, got)
+	}
+	if !bytes.Contains(got, []byte("<uuid>")) {
+		t.Errorf("no <uuid> in %s", got)
+	}
+	if bytes.HasSuffix(got, []byte("\n")) {
+		t.Error("output ends in a newline")
+	}
+}
+
+func TestNewError(t *testing.T) {
+	tests := []struct {
+		name    string
+		code    ErrorCode
+		message string
+		fix     string
+		source  ErrorSource
+		want    string // Word that the error must name.
+	}{
+		{"no code", "", "m", "f", SourceBuiltin, "code"},
+		{"no message", CodeTimeout, "", "f", SourceBuiltin, "message"},
+		{"no fix", CodeTimeout, "m", "", SourceBuiltin, "fix"},
+		{"no source", CodeTimeout, "m", "f", "", "source"},
+		{"unknown code", "not_a_code", "m", "f", SourceBuiltin, "code"},
+		{"unknown source", CodeTimeout, "m", "f", "nobody", "source"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := NewError(tt.code, tt.message, tt.fix, tt.source)
+			if err == nil {
+				t.Fatal("got no error")
+			}
+			if !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("err = %v, want it to name %s", err, tt.want)
+			}
+		})
+	}
+
+	got, err := NewError(CodeStaleRef, "m", "f", SourceUser)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := (Error{Code: CodeStaleRef, Message: "m", Fix: "f", Source: SourceUser}); got != want {
+		t.Errorf("got %+v, want %+v", got, want)
+	}
+}
+
+func TestMustErrorPanics(t *testing.T) {
+	panicked := func(message string) (p bool) {
+		defer func() { p = recover() != nil }()
+		MustError(CodeTimeout, message, "f", SourceBuiltin)
+		return false
+	}
+	if !panicked("") {
+		t.Error("no panic on an empty message")
+	}
+	if panicked("m") {
+		t.Error("panic on valid values")
+	}
+}
+
+func TestErrorImplementsError(t *testing.T) {
+	wrapped := fmt.Errorf("call failed: %w", MustError(CodeTimeout, "too slow", "f", SourceBuiltin))
+	var got Error
+	if !errors.As(wrapped, &got) {
+		t.Fatalf("errors.As found no Error in %v", wrapped)
+	}
+	if got.Code != CodeTimeout {
+		t.Errorf("code = %s", got.Code)
+	}
+	if got.Error() != "timeout: too slow" {
+		t.Errorf("Error() = %q", got.Error())
+	}
+}
+
+func TestConstructorsMatchSchema(t *testing.T) {
+	root := resolveSchema(t, messagesSchema, "")
+	failure := MustError(CodeStaleRef, "m", "f", SourceBuiltin)
+	tests := []struct {
+		name  string
+		build func() (Envelope, error)
+	}{
+		{"request nil args", func() (Envelope, error) { return NewRequest("a", "act", nil) }},
+		{"request args", func() (Envelope, error) { return NewRequest("a", "act", map[string]any{"ref": "e1"}) }},
+		{"inner request", func() (Envelope, error) {
+			e, err := NewRequest("a", "browser_status", nil)
+			e.Inner = new(true)
+			return e, err
+		}},
+		{"response nil result", func() (Envelope, error) { return NewResponseOK("a", nil) }},
+		{"response result", func() (Envelope, error) { return NewResponseOK("a", map[string]any{"tab_id": 1}) }},
+		{"response error", func() (Envelope, error) { return NewResponseError("a", failure), nil }},
+		{"ping", func() (Envelope, error) { return NewControl("a", ControlPing, nil) }},
+		{"set_tab_mode", func() (Envelope, error) {
+			return NewControl("a", ControlSetTabMode, SetTabModeArgs{TabID: 0, Mode: "ask_each"})
+		}},
+		{"bind_prompt", func() (Envelope, error) {
+			return NewControl("a", ControlBindPrompt, BindPromptArgs{
+				BrowserID: "b", Label: "Work", ProfileDirectory: "Profile 1", ClientName: "c", ClientPath: "/p",
+			})
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e, err := tt.build()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if e.V != ProtocolVersion {
+				t.Errorf("v = %d, want %d", e.V, ProtocolVersion)
+			}
+			raw := mustEncode(t, e)
+			if err := validateRaw(t, root, raw); err != nil {
+				t.Errorf("%s: %v", raw, err)
+			}
+		})
+	}
+}
+
+func TestConstructorsRejectNonObject(t *testing.T) {
+	constructors := []struct {
+		name  string
+		build func(any) error
+	}{
+		{"NewRequest", func(v any) error { _, err := NewRequest("a", "act", v); return err }},
+		{"NewResponseOK", func(v any) error { _, err := NewResponseOK("a", v); return err }},
+		{"NewControl", func(v any) error { _, err := NewControl("a", ControlSetTabMode, v); return err }},
+	}
+	values := []struct {
+		name string
+		v    any
+	}{
+		{"array", []int{1}},
+		{"raw array", json.RawMessage(`[1]`)},
+		{"string", "x"},
+		{"number", 1},
+		{"bool", true},
+		// Only an untyped nil means no value. A typed nil encodes to null.
+		{"typed nil pointer", (*SetTabModeArgs)(nil)},
+		{"typed nil map", map[string]any(nil)},
+	}
+	for _, c := range constructors {
+		for _, v := range values {
+			t.Run(c.name+"/"+v.name, func(t *testing.T) {
+				if c.build(v.v) == nil {
+					t.Error("got no error")
+				}
+			})
+		}
+	}
+}
+
+func TestPeekRoute(t *testing.T) {
+	for _, c := range fixturesIn(t, "valid") {
+		t.Run(c.Rel, func(t *testing.T) {
+			raw := readFixture(t, c.Rel)
+			got, err := PeekRoute(raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			fields := decodeObject(t, raw)
+			client, _ := fields["client"].(string)
+			if want := (Route{Type: fields["type"].(string), Client: client}); got != want {
+				t.Errorf("got %+v, want %+v", got, want)
+			}
+		})
+	}
+
+	got, err := PeekRoute([]byte(`{"v":1,"type":"event","name":"group_lost"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := (Route{Type: TypeEvent}); got != want {
+		t.Errorf("untagged message: got %+v, want %+v", got, want)
+	}
+
+	bad := []struct {
+		name string
+		raw  string
+		want error // Nil means any error.
+	}{
+		{"null", `null`, ErrBadEnvelope},
+		{"empty object", `{}`, ErrBadEnvelope},
+		{"array", `[]`, nil},
+		{"bad JSON", `{"type":`, nil},
+		{"wrong field type", `{"type":1}`, nil},
+	}
+	for _, tt := range bad {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := PeekRoute([]byte(tt.raw))
+			if err == nil {
+				t.Fatal("got no error")
+			}
+			if tt.want != nil && !errors.Is(err, tt.want) {
+				t.Errorf("err = %v, want %v", err, tt.want)
+			}
+		})
+	}
+}
+
+func TestSetClientPreservesEveryField(t *testing.T) {
+	const host = "4242"
+	for _, c := range fixturesIn(t, "valid") {
+		t.Run(c.Rel, func(t *testing.T) {
+			raw := readFixture(t, c.Rel)
+			got, err := SetClient(raw, host)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := decodeObject(t, raw)
+			want["client"] = host
+			if !reflect.DeepEqual(decodeAny(t, got), any(want)) {
+				t.Errorf("got %s, want %v", got, want)
+			}
+		})
+	}
+}
+
+func TestSetClientReplacesDaemonValue(t *testing.T) {
+	got, err := SetClient([]byte(`{"v":1,"client":"daemon","type":"event","name":"group_lost"}`), "host")
+	if err != nil {
+		t.Fatal(err)
+	}
+	route, err := PeekRoute(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if route.Client != "host" {
+		t.Errorf("client = %q, want host", route.Client)
+	}
+}
+
+func TestSetClientDuplicateKey(t *testing.T) {
+	got, err := SetClient([]byte(`{"client":"a","client":"b","v":1}`), "host")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := bytes.Count(got, []byte(`"client"`)); n != 1 {
+		t.Errorf("%s has %d client keys, want 1", got, n)
+	}
+	sameJSON(t, got, []byte(`{"client":"host","v":1}`))
+}
+
+func TestSetClientCaseVariantKey(t *testing.T) {
+	for _, key := range []string{"Client", "CLIENT", "cLiEnT"} {
+		t.Run(key, func(t *testing.T) {
+			raw := fmt.Sprintf(`{"v":1,%q:"spoof","type":"event","name":"group_lost"}`, key)
+			got, err := SetClient([]byte(raw), "host")
+			if err != nil {
+				t.Fatal(err)
+			}
+			route, err := PeekRoute(got)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if route.Client != "host" {
+				t.Errorf("client = %q in %s, want host", route.Client, got)
+			}
+		})
+	}
+}
+
+func TestSetClientRejectsNonObject(t *testing.T) {
+	tests := []struct {
+		name string
+		raw  string
+		want error // Nil means any error.
+	}{
+		{"null", `null`, ErrBadEnvelope},
+		{"array", `[]`, nil},
+		{"number", `1`, nil},
+		{"bad JSON", `{"v":`, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := SetClient([]byte(tt.raw), "host")
+			if err == nil {
+				t.Fatal("got no error")
+			}
+			if tt.want != nil && !errors.Is(err, tt.want) {
+				t.Errorf("err = %v, want %v", err, tt.want)
+			}
+		})
+	}
+}
+
+func TestSetClientKeepsValues(t *testing.T) {
+	const text = "<a&b>\u2028"
+	raw := []byte(`{"v":1,"type":"response","result":{"text":"` + text + `","big":12345678901234567890}}`)
+	got, err := SetClient(raw, "host")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"<a&b>", "12345678901234567890"} {
+		if !bytes.Contains(got, []byte(want)) {
+			t.Errorf("no %s in %s", want, got)
+		}
+	}
+	// Go 1.27 encoding/json writes U+2028 as its six-character escape, even
+	// inside a RawMessage, so this one is compared by decoded value.
+	result, ok := decodeObject(t, got)["result"].(map[string]any)
+	if !ok || result["text"] != text {
+		t.Errorf("result = %v, want text %q", result, text)
+	}
+}
