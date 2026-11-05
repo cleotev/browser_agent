@@ -424,7 +424,7 @@ test("the panel reconnects 1 second after a disconnect", async (t) => {
   const doc = await openPanel(env);
   env.port.deliver(readFixture("control_bind_prompt.json"));
   await flush();
-  assert.equal(env.chrome.windows.created.length, 0);
+  assert.equal(env.chrome.windows.createCalls.length, 0);
   assert.ok(find(doc.body, "button", "Confirm"));
 
   await restart(env);
@@ -435,7 +435,7 @@ test("the panel reconnects 1 second after a disconnect", async (t) => {
   assert.equal(env.chrome.pagePorts.length, 1);
 
   await tick(env, 2_000);
-  assert.equal(env.chrome.windows.created.length, 0, "the prompt stays on the panel");
+  assert.equal(env.chrome.windows.createCalls.length, 0, "the prompt stays on the panel");
   assert.ok(find(doc.body, "button", "Confirm"));
 });
 

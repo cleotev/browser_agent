@@ -1,5 +1,5 @@
-// The fake holds the Chromium facts that the group tests stand on, so these tests
-// pin its event orders and its storage events.
+// The fake holds the Chromium facts that the group and tab tests stand on, so these
+// tests pin its event orders, its storage events, and its tab and window calls.
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -16,9 +16,7 @@ import {
   request,
   responseTo,
   restart,
-  tabListTool,
   tick,
-  validateResult,
   EXTENSION_NAME,
   FIRST_WINDOW,
 } from "./fake_chrome.ts";
@@ -307,10 +305,10 @@ test("failNext takes one windows call", async () => {
   const { windows } = fakeChrome();
   windows.failNext("create", "no window for you");
   await assert.rejects(windows.create({ type: "popup" }), /no window for you/);
-  assert.equal(windows.open.size, 1);
-  assert.equal(windows.created.length, 1);
+  assert.equal(windows.list.length, 1);
+  assert.equal(windows.createCalls.length, 1);
   await windows.create({ type: "popup" });
-  assert.equal(windows.open.size, 2);
+  assert.equal(windows.list.length, 2);
 });
 
 test("getCurrent gives the page's window", async () => {
@@ -473,7 +471,7 @@ test("groupedTabOpen gives the tab on true and unknown_tab on false", async (t) 
   const chrome = fakeChrome();
   const env = await bootWorker(t, {
     chrome,
-    before: ({ dispatch }) => {
+    after: ({ dispatch }) => {
       dispatch.registerTool("tab_open", groupedTabOpen(group, chrome, TAB, WINDOW_B));
     },
   });
@@ -494,7 +492,7 @@ test("groupedTabOpen closes the tab when joinGroup throws, and rethrows", async 
   const chrome = fakeChrome();
   const env = await bootWorker(t, {
     chrome,
-    before: ({ dispatch }) => {
+    after: ({ dispatch }) => {
       dispatch.registerTool("tab_open", groupedTabOpen(group, chrome, TAB));
     },
   });
@@ -506,17 +504,60 @@ test("groupedTabOpen closes the tab when joinGroup throws, and rethrows", async 
   assert.equal(chrome.tabs.closed.has(TAB), true);
 });
 
-test("tabListTool lists only this client's tabs in the schema's shape", async (t) => {
-  const env = await bootWorker(t, {
-    before: ({ dispatch, store }) => dispatch.registerTool("tab_list", tabListTool(store)),
-  });
-  await env.mods.store.addTab(CLIENT, TAB);
-  await env.mods.store.addTab("other", OTHER_TAB);
+test("tabs.group keeps url and title", async () => {
+  const { chrome } = stripWith();
+  const { id } = await chrome.tabs.create({ url: "http://a.test/" });
+  chrome.finishLoad(id, { title: "A" });
 
-  env.port.deliver(request("list", "tab_list"));
-  await flush();
+  await chrome.tabs.group({ tabIds: id });
 
-  const { result } = responseTo(env.port, "list");
-  validateResult("tab_list", result);
-  assert.deepEqual(result.result.tabs.map((tab: any) => tab.tab_id), [TAB]);
+  const { url, title, status } = await chrome.tabs.get(id);
+  assert.deepEqual({ url, title, status }, { url: "http://a.test/", title: "A", status: "complete" });
+});
+
+test("moveGroup and pullTab keep url and title", async () => {
+  const { chrome } = stripWith();
+  const moved = await chrome.tabs.create({ url: "http://a.test/" });
+  const pulled = await chrome.tabs.create({ url: "http://b.test/" });
+  chrome.finishLoad(moved.id, { title: "A" });
+  chrome.finishLoad(pulled.id, { title: "B" });
+  await chrome.tabs.group({ tabIds: moved.id, groupId: GROUP });
+  await chrome.tabs.group({ tabIds: pulled.id, groupId: GROUP });
+
+  chrome.pullTab(pulled.id, WINDOW_B);
+  await chrome.moveGroup(GROUP, WINDOW_B);
+
+  assert.equal((await chrome.tabs.get(moved.id)).title, "A");
+  assert.equal((await chrome.tabs.get(pulled.id)).title, "B");
+});
+
+test("getAll filters by type, and its default gives normal and popup", async () => {
+  const chrome = fakeChrome();
+  chrome.windows.list.push(
+    { id: WINDOW_B, type: "popup", focused: false },
+    { id: 3, type: "app", focused: false },
+  );
+
+  const ids = (list: { id: number }[]) => list.map(({ id }) => id);
+  assert.deepEqual(ids(await chrome.windows.getAll()), [WINDOW_A, WINDOW_B]);
+  assert.deepEqual(ids(await chrome.windows.getAll({ windowTypes: ["normal"] })), [WINDOW_A]);
+});
+
+test("create and remove failures", async () => {
+  const chrome = fakeChrome();
+  await assert.rejects(chrome.tabs.create({ windowId: 99 }), /No window with id: 99\./);
+
+  chrome.tabs.failNext("create", "create failed");
+  await assert.rejects(chrome.tabs.create({}), /create failed/);
+  chrome.windows.failNext("create", "window failed");
+  await assert.rejects(chrome.windows.create({}), /window failed/);
+
+  const { id } = await chrome.tabs.create({});
+  chrome.tabs.failNext("remove", "remove failed");
+  await assert.rejects(chrome.tabs.remove(id), /remove failed/);
+  assert.equal(chrome.tabs.closed.has(id), false);
+
+  await chrome.tabs.remove(id);
+  assert.equal(chrome.tabs.closed.has(id), true);
+  await assert.rejects(chrome.tabs.remove(id), new RegExp(`No tab with id: ${id}\\.`));
 });

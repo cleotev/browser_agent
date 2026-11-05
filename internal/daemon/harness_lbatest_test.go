@@ -10,11 +10,9 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"net/url"
 	"os"
 	"os/exec"
 	"os/signal"
-	"path"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -23,6 +21,7 @@ import (
 	"time"
 
 	"github.com/google/jsonschema-go/jsonschema"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/cleotev/browser_agent/internal/config"
 	"github.com/cleotev/browser_agent/internal/paths"
@@ -190,6 +189,9 @@ type daemonOpts struct {
 	settings config.Settings
 	tune     func(*timings)    // Changes the test timings.
 	before   func(root string) // Runs after the root is made and before the daemon starts.
+
+	serve func(context.Context, *Daemon) error // Replaces the stdin wait. stop then only waits for it.
+	outer mcp.Middleware                       // startMCPServer puts it around the server's middleware.
 }
 
 // testTimings has no start window and a ping that never comes, so a test drives
@@ -237,6 +239,9 @@ func startDaemon(t *testing.T, opts daemonOpts) *testDaemon {
 	go func() {
 		ended <- run(context.Background(), cfg, tm, func(ctx context.Context, d *Daemon) error {
 			ready <- d
+			if opts.serve != nil {
+				return opts.serve(ctx, d)
+			}
 			return serveStdin(ctx, stdinR)
 		})
 	}()
@@ -261,6 +266,44 @@ func startDaemon(t *testing.T, opts daemonOpts) *testDaemon {
 		t.Fatalf("serve did not start within %v", deadline)
 	}
 	return h
+}
+
+// startMCPServer runs the daemon with its MCP server on an in-memory transport, and
+// returns the client end. Give that end to connectClient, because the server runs
+// until its client closes.
+func startMCPServer(t *testing.T, opts daemonOpts) (*testDaemon, mcp.Transport) {
+	t.Helper()
+	server, client := mcp.NewInMemoryTransports()
+	opts.serve = func(ctx context.Context, d *Daemon) error {
+		s := d.newServer()
+		if opts.outer != nil {
+			s.AddReceivingMiddleware(opts.outer)
+		}
+		return s.Run(ctx, server)
+	}
+	return startDaemon(t, opts), client
+}
+
+// connectClient runs initialize as the client name. Its cleanup comes after the one
+// of startDaemon, so it runs first and stop finds the server ended.
+func connectClient(t *testing.T, transport mcp.Transport, name string) *mcp.ClientSession {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), deadline)
+	defer cancel()
+	client := mcp.NewClient(&mcp.Implementation{Name: name, Version: "0"}, nil)
+	cs, err := client.Connect(ctx, transport, nil)
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	t.Cleanup(func() { cs.Close() })
+	return cs
+}
+
+// startMCPDaemon is startMCPServer with a client that has done initialize.
+func startMCPDaemon(t *testing.T, opts daemonOpts) (*testDaemon, *mcp.ClientSession) {
+	t.Helper()
+	h, transport := startMCPServer(t, opts)
+	return h, connectClient(t, transport, "test-client")
 }
 
 // openLinks returns a copy of the table.
@@ -465,7 +508,7 @@ func (f *fakeHost) nextStatus(t *testing.T) proto.Envelope {
 // is the shared fixture, so these tests read the shape the extension sends.
 func (f *fakeHost) sendStatus(t *testing.T, reqID, id string) {
 	t.Helper()
-	raw, err := os.ReadFile("../../schema/fixtures/valid/results/browser_status.json")
+	raw, err := os.ReadFile(filepath.Join(schemaDir, "fixtures", "valid", "results", "browser_status.json"))
 	if err != nil {
 		t.Fatalf("fixture: %v", err)
 	}
@@ -609,26 +652,7 @@ func (b *inbox) next(t *testing.T, want string) []byte {
 }
 
 // messageSchema is the root of messages.schema.json, resolved once.
-var messageSchema = sync.OnceValues(func() (*jsonschema.Resolved, error) {
-	dir := filepath.Join("..", "..", "schema")
-	load := func(u *url.URL) (*jsonschema.Schema, error) {
-		data, err := os.ReadFile(filepath.Join(dir, path.Base(u.Path)))
-		if err != nil {
-			return nil, err
-		}
-		var s jsonschema.Schema
-		return &s, json.Unmarshal(data, &s)
-	}
-	data, err := os.ReadFile(filepath.Join(dir, "messages.schema.json"))
-	if err != nil {
-		return nil, err
-	}
-	var s jsonschema.Schema
-	if err := json.Unmarshal(data, &s); err != nil {
-		return nil, err
-	}
-	return s.Resolve(&jsonschema.ResolveOptions{Loader: load})
-})
+var messageSchema = sync.OnceValues(func() (*jsonschema.Resolved, error) { return resolveSchema("messages.schema.json") })
 
 // checkOutbound fails the test unless raw is a valid message.
 func checkOutbound(t *testing.T, raw []byte) {

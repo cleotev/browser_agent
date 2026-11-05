@@ -43,7 +43,7 @@ function titleOf(name: string): string {
 // retitle waits for a group that is being made.
 const chains = new Map<string, Promise<unknown>>();
 
-async function stripCall<T>(call: () => Promise<T>): Promise<T> {
+export async function stripCall<T>(call: () => Promise<T>): Promise<T> {
   try {
     return await call();
   } catch (thrown) {

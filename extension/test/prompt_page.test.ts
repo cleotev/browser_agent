@@ -159,7 +159,7 @@ test("Confirm in the panel sends confirmed", async (t) => {
   const env = await bootWorker(t);
   const doc = await openPanel(env);
   await bound(env);
-  assert.deepEqual(env.chrome.windows.created, []);
+  assert.deepEqual(env.chrome.windows.createCalls, []);
 
   button(doc.body, "Confirm").click();
   await flush();
@@ -191,7 +191,7 @@ test("Decline in the window sends declined", async (t) => {
   await flush();
 
   assert.deepEqual(results(env), resultFrame("declined"));
-  assert.equal(env.chrome.windows.open.has(prompt_window), false);
+  assert.equal(env.chrome.windows.has(prompt_window), false);
 });
 
 test("a click with no worker keeps the prompt and logs the failure", async (t) => {
@@ -252,7 +252,7 @@ test("a withdrawn page shows the next prompt when the window is reused", async (
     "Record this browser as Work (Profile 1) for codex?",
     "/bin/codex",
   ]);
-  assert.equal(env.chrome.windows.created.length, 1);
+  assert.equal(env.chrome.windows.createCalls.length, 1);
 });
 
 test("HOP bind_prompt control to bind_result frame through a Confirm click", async (t) => {

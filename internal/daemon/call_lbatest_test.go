@@ -462,8 +462,7 @@ func TestReadLoopNotHeldByCall(t *testing.T) {
 	ch := callAsync(t.Context(), h.Daemon, "navigate", nil)
 	req := f.next(t, "the request")
 
-	f.send(t, proto.Envelope{V: proto.ProtocolVersion, Type: proto.TypeEvent, Name: proto.EventDebuggerDetached,
-		Client: h.client, TabIDs: []int{12}, Reason: proto.ReasonCanceledByUser})
+	f.detach(t, h, 12)
 	var got []proto.Envelope
 	waitUntil(t, "the event in the queue", func() bool {
 		got = h.events.Drain()

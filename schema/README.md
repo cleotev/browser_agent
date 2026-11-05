@@ -110,11 +110,11 @@ The "no lost field" check is meaningful for `valid/*.json`. The files in `valid/
 3. `browser.profile` and `browser.label` are `null` if and only if the browser is unpaired. `result.paired` is `false` for that browser. Only `browser_status` and `browser_launch` show `paired`, so #16 checks this rule.
 4. Page-controlled strings appear only in a `page` object.
 
-For rule 1, check the raw bytes against the regex `^\s*\{\s*"events"\s*:`. This check applies to `valid/mcp/*.json`. #11 should apply the same check to probe output.
+For rule 1, check the raw bytes against the regex `^\s*\{\s*"events"\s*:`. This check applies to `valid/mcp/*.json`, and `checkProbeResults` in `cmd/lba/mcp_probe_test.go` applies it to probe output.
 
 ## Composition of an MCP result
 
-Spec 17.1 (Result composition) states the inner keys. The daemon table of spec 17.1 uses four keys of the `browser_status` inner result (`browser_id`, `name`, `os`, `chrome_version`), but `result_browser_status` requires all six, so #10 sends `extension_version` and `group` too. Until #16 fills `group`, `group: []` passes.
+Spec 17.1 (Result composition) states the inner keys. The daemon table of spec 17.1 uses four keys of the `browser_status` inner result (`browser_id`, `name`, `os`, `chrome_version`), but `result_browser_status` requires all six, so #10 sends `extension_version` and `group` too.
 
 | MCP key | Source |
 |---|---|
@@ -123,7 +123,7 @@ Spec 17.1 (Result composition) states the inner keys. The daemon table of spec 1
 | `browser.host`, `label`, `profile` | Daemon |
 | `tab_id`, `page` | Copied from inner |
 | `result` | Copied from inner |
-| `result` for `browser_status` | `extension_version` and `group` from inner; `paired`, `protocol_version`, `permissions` from the daemon |
+| `result` for `browser_status` | `group` from inner; `extension_version` from inner or the daemon table; `paired`, `protocol_version`, `permissions` from the daemon |
 | `result` for `browser_launch` | As for `browser_status`, plus `started` from #19 |
 
 The daemon drops `browser_id` and `cdp`.

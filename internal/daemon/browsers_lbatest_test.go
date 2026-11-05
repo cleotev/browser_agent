@@ -10,7 +10,7 @@ import (
 	"github.com/cleotev/browser_agent/internal/proto"
 )
 
-// waitChanged fails unless ch closes.
+// waitChanged fails unless ch closes or gives a value.
 func waitChanged(t *testing.T, ch <-chan struct{}, want string) {
 	t.Helper()
 	select {

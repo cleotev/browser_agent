@@ -539,3 +539,19 @@ func TestSetClientKeepsValues(t *testing.T) {
 		t.Errorf("result = %v, want text %q", result, text)
 	}
 }
+
+func TestEncodeValueKeepsHTMLBytes(t *testing.T) {
+	got, err := EncodeValue(map[string]any{"text": "a & b <c> d"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `{"text":"a & b <c> d"}`; string(got) != want {
+		t.Errorf("got %s, want %s", got, want)
+	}
+}
+
+func TestEncodeValueRefusesAChannel(t *testing.T) {
+	if _, err := EncodeValue(make(chan int)); err == nil {
+		t.Error("got no error for a value that does not encode")
+	}
+}
