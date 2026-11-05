@@ -79,6 +79,9 @@ func ConfigDir() (string, error) {
 	return child(Home, filepath.Join(".config", "lba"))
 }
 
+// ConfigPath returns the config file. It returns the error of ConfigDir.
+func ConfigPath() (string, error) { return child(ConfigDir, "config") }
+
 // AuditPath returns the audit log file. It returns the error of Home.
 func AuditPath() (string, error) { return child(StateDir, "audit.jsonl") }
 
