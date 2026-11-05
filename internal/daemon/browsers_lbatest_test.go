@@ -184,7 +184,7 @@ func TestChangedFiresOnEachChange(t *testing.T) {
 
 func TestBrowsersSnapshotPairing(t *testing.T) {
 	h := startDaemon(t, daemonOpts{})
-	if err := h.store.Upsert(pairing.Record{BrowserID: "b1", Label: "Work", ProfileDirectory: "Profile 1"}); err != nil {
+	if err := h.store.Upsert(t.Context(), pairing.Record{BrowserID: "b1", Label: "Work", ProfileDirectory: "Profile 1"}); err != nil {
 		t.Fatalf("upsert: %v", err)
 	}
 	h.connect(t, "b1")

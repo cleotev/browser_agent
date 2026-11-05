@@ -20,7 +20,7 @@ func TestOpenUsesStateDir(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
-	if err := s.Upsert(recA); err != nil {
+	if err := s.Upsert(t.Context(), recA); err != nil {
 		t.Fatalf("Upsert: %v", err)
 	}
 	state := filepath.Join(root, "state")

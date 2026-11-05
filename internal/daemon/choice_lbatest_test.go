@@ -18,7 +18,7 @@ import (
 // pair writes one pairing record.
 func (h *testDaemon) pair(t *testing.T, id, label, dir string) {
 	t.Helper()
-	if err := h.store.Upsert(pairing.Record{BrowserID: id, Label: label, ProfileDirectory: dir}); err != nil {
+	if err := h.store.Upsert(t.Context(), pairing.Record{BrowserID: id, Label: label, ProfileDirectory: dir}); err != nil {
 		t.Fatalf("upsert: %v", err)
 	}
 }

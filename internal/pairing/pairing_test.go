@@ -2,6 +2,7 @@ package pairing
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+	"time"
 )
 
 // These tests build a Store under t.TempDir and never call Open, so they do not
@@ -25,6 +27,8 @@ const (
 
 	processCount = 8
 	perProcess   = 10
+
+	quickReturn = 2 * time.Second // A wide bound, for a loaded computer.
 )
 
 var (
@@ -61,9 +65,12 @@ func runChild(job string) error {
 	if _, err := io.Copy(io.Discard, os.Stdin); err != nil {
 		return err
 	}
+	// Polling is not fair the way a blocking flock is. These jobs prove the lock,
+	// not the limit.
+	lockLimit = time.Minute
 	s := &Store{path: j.Path, lockPath: j.LockPath}
 	for _, r := range j.Records {
-		if err := s.Upsert(r); err != nil {
+		if err := s.Upsert(context.Background(), r); err != nil {
 			return err
 		}
 	}
@@ -121,10 +128,30 @@ func newStore(t *testing.T) *Store {
 func upsert(t *testing.T, s *Store, records ...Record) {
 	t.Helper()
 	for _, r := range records {
-		if err := s.Upsert(r); err != nil {
+		if err := s.Upsert(t.Context(), r); err != nil {
 			t.Fatalf("Upsert(%+v): %v", r, err)
 		}
 	}
+}
+
+// holdLock takes the write lock of s on its own open file description, the way
+// another daemon does. It returns the function that drops the lock.
+func holdLock(t *testing.T, s *Store) func() {
+	t.Helper()
+	unlock, err := s.lock(t.Context())
+	if err != nil {
+		t.Fatalf("lock: %v", err)
+	}
+	t.Cleanup(unlock)
+	return unlock
+}
+
+// setLockLimit replaces lockLimit for one test.
+func setLockLimit(t *testing.T, limit time.Duration) {
+	t.Helper()
+	old := lockLimit
+	lockLimit = limit
+	t.Cleanup(func() { lockLimit = old })
 }
 
 // wantRecords checks the exact list in the file, in order.
@@ -353,7 +380,7 @@ func TestUpsertRejectsEmpty(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			s := newStore(t)
-			if err := s.Upsert(tt.r); !errors.Is(err, ErrEmpty) {
+			if err := s.Upsert(t.Context(), tt.r); !errors.Is(err, ErrEmpty) {
 				t.Fatalf("got %v, want ErrEmpty", err)
 			}
 			wantNames(t, s)
@@ -419,7 +446,7 @@ func TestUpsertCorruptNeverOverwrites(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			s := newStore(t)
 			writeFile(t, s, tt.content, 0o600)
-			wantError(t, s.Upsert(recA), ErrCorrupt, s.path)
+			wantError(t, s.Upsert(t.Context(), recA), ErrCorrupt, s.path)
 			if got := string(readBytes(t, s.path)); got != tt.content {
 				t.Errorf("file is %q, want %q", got, tt.content)
 			}
@@ -449,7 +476,7 @@ func TestUpsertMissingFolder(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			wantError(t, tt.store.Upsert(recA), os.ErrNotExist, tt.named)
+			wantError(t, tt.store.Upsert(t.Context(), recA), os.ErrNotExist, tt.named)
 		})
 	}
 }
@@ -469,13 +496,86 @@ func TestUpsertGoroutines(t *testing.T) {
 	var wg sync.WaitGroup
 	for _, r := range want {
 		wg.Go(func() {
-			if err := s.Upsert(r); err != nil {
+			if err := s.Upsert(t.Context(), r); err != nil {
 				t.Errorf("Upsert(%+v): %v", r, err)
 			}
 		})
 	}
 	wg.Wait()
 	wantSameSet(t, s, want)
+}
+
+func TestUpsertLockBusy(t *testing.T) {
+	const limit = 50 * time.Millisecond
+	s := newStore(t)
+	holdLock(t, s)
+	setLockLimit(t, limit)
+	start := time.Now()
+	err := s.Upsert(t.Context(), recA)
+	took := time.Since(start)
+	wantError(t, err, ErrLockBusy, s.lockPath)
+	if took < limit || took > quickReturn {
+		t.Errorf("took %v, want at least %v and at most %v", took, limit, quickReturn)
+	}
+	wantNames(t, s, "pairing.lock")
+}
+
+func TestUpsertCancelledCtxReturnsAtOnce(t *testing.T) {
+	t.Run("before the call", func(t *testing.T) {
+		s := newStore(t)
+		holdLock(t, s)
+		setLockLimit(t, time.Minute)
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		start := time.Now()
+		err := s.Upsert(ctx, recA)
+		wantError(t, err, context.Canceled, s.lockPath)
+		if took := time.Since(start); took > quickReturn {
+			t.Errorf("took %v, want at most %v", took, quickReturn)
+		}
+		wantNames(t, s, "pairing.lock")
+	})
+	t.Run("during the wait", func(t *testing.T) {
+		s := newStore(t)
+		holdLock(t, s)
+		setLockLimit(t, time.Minute)
+		ctx, cancel := context.WithCancel(t.Context())
+		time.AfterFunc(20*time.Millisecond, cancel)
+		start := time.Now()
+		err := s.Upsert(ctx, recA)
+		wantError(t, err, context.Canceled, s.lockPath)
+		if took := time.Since(start); took > quickReturn {
+			t.Errorf("took %v, want at most %v", took, quickReturn)
+		}
+	})
+	t.Run("free lock still writes", func(t *testing.T) {
+		s := newStore(t)
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		if err := s.Upsert(ctx, recA); err != nil {
+			t.Fatalf("Upsert: %v", err)
+		}
+		wantRecords(t, s, recA)
+	})
+}
+
+func TestUpsertWaitsForFreeLock(t *testing.T) {
+	s := newStore(t)
+	unlock := holdLock(t, s)
+	setLockLimit(t, time.Minute)
+	done := make(chan error, 1)
+	go func() { done <- s.Upsert(context.Background(), recA) }()
+	select {
+	case err := <-done:
+		t.Fatalf("Upsert returned %v while the lock was held", err)
+	case <-time.After(10 * lockPoll):
+	}
+	wantRecords(t, s)
+	unlock()
+	if err := <-done; err != nil {
+		t.Fatalf("Upsert: %v", err)
+	}
+	wantRecords(t, s, recA)
 }
 
 // TestUpsertProcessesOneRecord shows the rule of spec 17.1: two daemons on one

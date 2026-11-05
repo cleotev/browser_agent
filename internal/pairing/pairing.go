@@ -5,13 +5,15 @@
 // temporary file, and renames it over the pairing file. The lock file is never
 // deleted. The kernel drops the lock when a process dies, so a lock cannot go
 // stale. flock excludes two open file descriptions, also in one process, so a
-// Store needs no mutex.
+// Store needs no mutex. A stopped process keeps its lock, so a write polls the
+// lock for a limited time and never blocks in flock.
 //
 // A write does not fsync the folder. A rename lost in a power cut gives the old
 // list, so the next launch asks the user again.
 package pairing
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,6 +21,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"time"
 
 	"golang.org/x/sys/unix"
 
@@ -32,7 +35,15 @@ var (
 
 	// ErrEmpty means Upsert got an empty browser_id or profile_directory.
 	ErrEmpty = errors.New("pairing: empty browser_id or profile_directory")
+
+	// ErrLockBusy means another holder kept the write lock past the time limit.
+	ErrLockBusy = errors.New("pairing: lock busy")
 )
+
+// lockPoll is the wait between two tries of the lock.
+const lockPoll = 5 * time.Millisecond
+
+var lockLimit = 5 * time.Second // replaced in tests
 
 // Record is one entry of the pairing file.
 type Record struct {
@@ -129,12 +140,13 @@ func (s *Store) find(match func(Record) bool) (Record, bool, error) {
 // for each directory. It drops every older record that has the id or the directory
 // of r. The same pair is no change and no write, even with a new label. It returns
 // ErrEmpty with nothing written. It returns the errors of Read, and a corrupt file
-// stays as it is.
-func (s *Store) Upsert(r Record) error {
+// stays as it is. If the lock is held, it returns ErrLockBusy at the time limit, or
+// the error of ctx. A free lock ignores ctx, so a confirm at exit keeps its record.
+func (s *Store) Upsert(ctx context.Context, r Record) error {
 	if r.BrowserID == "" || r.ProfileDirectory == "" {
 		return ErrEmpty
 	}
-	unlock, err := s.lock()
+	unlock, err := s.lock(ctx)
 	if err != nil {
 		return err
 	}
@@ -156,24 +168,37 @@ func (s *Store) Upsert(r Record) error {
 	return s.write(append(kept, r))
 }
 
-// lock takes the write lock and returns the function that drops it. It waits with
-// no time limit, because the kernel drops the lock of a dead process.
-func (s *Store) lock() (func(), error) {
+// lock takes the write lock and returns the function that drops it. It polls,
+// because a blocking flock cannot end on ctx. The wait ends at ctx.Done or after
+// lockLimit, with ErrLockBusy. All errors name the lock path.
+func (s *Store) lock(ctx context.Context) (func(), error) {
 	f, err := os.OpenFile(s.lockPath, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("pairing: open lock %q: %w", s.lockPath, err)
 	}
+	limit := time.NewTimer(lockLimit)
+	defer limit.Stop()
+wait:
 	for {
-		err = unix.Flock(int(f.Fd()), unix.LOCK_EX)
-		if err != unix.EINTR {
+		err = unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB)
+		if err == nil {
+			return func() { f.Close() }, nil
+		}
+		if err != unix.EWOULDBLOCK && err != unix.EINTR {
 			break
 		}
+		select {
+		case <-ctx.Done():
+			err = ctx.Err()
+			break wait
+		case <-limit.C:
+			err = ErrLockBusy
+			break wait
+		case <-time.After(lockPoll):
+		}
 	}
-	if err != nil {
-		f.Close()
-		return nil, fmt.Errorf("pairing: lock %q: %w", s.lockPath, err)
-	}
-	return func() { f.Close() }, nil
+	f.Close()
+	return nil, fmt.Errorf("pairing: lock %q: %w", s.lockPath, err)
 }
 
 // write replaces the pairing file with list. The caller holds the lock. Any
