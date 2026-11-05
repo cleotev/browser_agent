@@ -121,7 +121,7 @@ func TestParentPath(t *testing.T) {
 }
 
 // The fallback gives the exec string, not the kernel path, so a run through a
-// symlink shows that the sysctl and the parser ran and the first call did not.
+// symlink shows that the sysctl and the parser gave the result.
 func TestFallbackRunsWhenFirstCallFails(t *testing.T) {
 	exe, resolved := testBinary(t)
 	link := filepath.Join(t.TempDir(), "via-link")

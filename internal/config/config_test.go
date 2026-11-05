@@ -60,7 +60,7 @@ func wantSettings(t *testing.T, s Settings, err error, want Settings) {
 }
 
 // wantWarnings fails the test unless stderr has one line for each entry of want,
-// and each line ends with its entry.
+// and each line starts with the lba mcp prefix and ends with its entry.
 func wantWarnings(t *testing.T, stderr string, want ...string) {
 	t.Helper()
 	var lines []string
@@ -71,7 +71,7 @@ func wantWarnings(t *testing.T, stderr string, want ...string) {
 		t.Fatalf("got %d warnings, want %d: %q", len(lines), len(want), stderr)
 	}
 	for i, line := range lines {
-		if !strings.HasPrefix(line, "lba: ") || !strings.HasSuffix(line, want[i]) {
+		if !strings.HasPrefix(line, "lba mcp: ") || !strings.HasSuffix(line, want[i]) {
 			t.Errorf("warning %d = %q, want the end %q", i, line, want[i])
 		}
 	}
@@ -305,9 +305,9 @@ func TestRepeatKeyFirstWins(t *testing.T) {
 }
 
 func TestBadLineDoesNotCountAsRepeat(t *testing.T) {
-	s, stderr, err := load(t, "quiet_ms = x\nquiet_ms = 500\n")
+	s, stderr, err := load(t, "quiet_ms = -1\nquiet_ms = 500\n")
 	wantSettings(t, s, err, Settings{Launch: true, QuietMS: 500})
-	wantWarnings(t, stderr, badLine)
+	wantWarnings(t, stderr, "quiet_ms must not be negative")
 }
 
 func TestGoodLinesSurviveBadLines(t *testing.T) {
@@ -476,7 +476,7 @@ func TestUnreadableFileWarns(t *testing.T) {
 	s, stderr, err := run()
 	wantSettings(t, s, err, defaults)
 	wantWarnings(t, stderr, "is a directory")
-	if !strings.HasPrefix(stderr, "lba: config not read: ") {
+	if !strings.HasPrefix(stderr, "lba mcp: config not read: ") {
 		t.Fatalf("stderr = %q", stderr)
 	}
 }
@@ -510,16 +510,10 @@ func TestUsageErrors(t *testing.T) {
 			if err == nil {
 				t.Fatal("got no error")
 			}
-			if tt.name == "help" && !errors.Is(err, flag.ErrHelp) {
-				t.Fatalf("got %v, want flag.ErrHelp", err)
-			}
-			if !strings.Contains(stderr, tt.text) {
-				t.Fatalf("stderr %q does not hold %q", stderr, tt.text)
-			}
 			if strings.Count(stderr, tt.text) != 1 {
-				t.Fatalf("stderr %q holds %q more than once", stderr, tt.text)
+				t.Fatalf("stderr %q does not hold %q once", stderr, tt.text)
 			}
-			if strings.Contains(stderr, "lba: config") {
+			if strings.Contains(stderr, "lba mcp: config") {
 				t.Fatalf("stderr %q has a config warning", stderr)
 			}
 		})
@@ -527,7 +521,10 @@ func TestUsageErrors(t *testing.T) {
 }
 
 func TestHelpStatesRealDefaults(t *testing.T) {
-	_, stderr, _ := load(t, "", "--help")
+	_, stderr, err := load(t, "", "--help")
+	if !errors.Is(err, flag.ErrHelp) {
+		t.Fatalf("got %v, want flag.ErrHelp", err)
+	}
 	if !strings.Contains(stderr, "(default: 1500)") {
 		t.Fatalf("stderr = %q", stderr)
 	}

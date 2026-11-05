@@ -3,6 +3,7 @@ package daemon
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -32,10 +33,11 @@ const (
 // Identity is the client_name and client_path of hello. It is safe for
 // concurrent use.
 type Identity struct {
-	mu     sync.Mutex
-	name   string
 	pinned bool // A flag set the name.
 	path   string
+
+	mu   sync.Mutex // Guards name.
+	name string
 }
 
 // NewIdentity reads the parent path once. flagName is Settings.ClientName, and
@@ -47,18 +49,15 @@ func NewIdentity(flagName string, stderr io.Writer) *Identity {
 
 // newIdentity is NewIdentity with the parent id and the two readers supplied.
 func newIdentity(flagName string, ppid int, primary, fallback func(int) (string, error), stderr io.Writer) *Identity {
-	id := &Identity{name: flagName, pinned: flagName != ""}
-	if !id.pinned {
-		id.name = unknownName
-	}
+	id := &Identity{name: cmp.Or(flagName, unknownName), pinned: flagName != ""}
 	// launchd reads as a trusted system program, and it is not the client.
 	if ppid == launchdPID {
-		fmt.Fprintln(stderr, "lba: client path not read: the parent process is gone")
+		fmt.Fprintln(stderr, "lba mcp: client path not read: the parent process is gone")
 		return id
 	}
 	path, err := readPath(ppid, primary, fallback, stderr)
 	if err != nil {
-		fmt.Fprintf(stderr, "lba: client path not read: %v\n", err)
+		fmt.Fprintf(stderr, "lba mcp: client path not read: %v\n", err)
 		return id
 	}
 	id.path = path
@@ -92,8 +91,8 @@ func (id *Identity) Observe(info *mcp.Implementation) (changed bool) {
 }
 
 // readPath calls primary, and on error calls fallback. A fallback result gets a
-// warning, because it is the exec string and not the kernel path, and proc_info
-// has no stability promise. If both fail, the error holds both errors.
+// warning, because it is the exec string and not the kernel path. If both fail,
+// the error holds both errors.
 func readPath(pid int, primary, fallback func(int) (string, error), stderr io.Writer) (string, error) {
 	path, err := primary(pid)
 	if err == nil {
@@ -101,7 +100,7 @@ func readPath(pid int, primary, fallback func(int) (string, error), stderr io.Wr
 	}
 	path, err2 := fallback(pid)
 	if err2 == nil {
-		fmt.Fprintf(stderr, "lba: client path is the exec string: %v\n", err)
+		fmt.Fprintf(stderr, "lba mcp: client path is the exec string: %v\n", err)
 		return path, nil
 	}
 	return "", fmt.Errorf("%w; %w", err, err2)
@@ -131,11 +130,11 @@ func procInfoPath(pid int) (string, error) {
 // belongs to the working folder of pid. The read works only for a process of the
 // same user.
 func procArgsPath(pid int) (string, error) {
+	var path string
 	b, err := unix.SysctlRaw("kern.procargs2", pid)
-	if err != nil {
-		return "", fmt.Errorf("daemon: kern.procargs2 of pid %d: %w", pid, err)
+	if err == nil {
+		path, err = parseProcArgs(b)
 	}
-	path, err := parseProcArgs(b)
 	if err != nil {
 		return "", fmt.Errorf("daemon: kern.procargs2 of pid %d: %w", pid, err)
 	}

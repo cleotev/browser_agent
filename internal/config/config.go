@@ -2,7 +2,8 @@
 // The file holds only a short form of TOML, and the package reads it line by
 // line, so one bad line gives one warning and the other lines still apply. A
 // warning about a line never holds the value on that line: stderr can reach a
-// client's log, and a bad line can be a stray secret.
+// client's log, and a bad line can be a stray secret. An unknown key is named,
+// because the user needs the name to fix the line.
 package config
 
 import (
@@ -25,17 +26,18 @@ const (
 	maxQuietMS     = 10000
 )
 
-// A line of the file. Every line these two accept is valid TOML with the same
-// value. controls is all the control characters but the tab, for a negated class.
+// A line of the file. Every line that skipRE and lineRE accept is valid TOML with
+// the same value. controls is all the control characters but the tab, for a
+// negated class.
 const (
 	controls = `\x00-\x08\x0a-\x1f\x7f`
-	comment  = `(?:#[^` + controls + `]*)?$`
+	lineEnd  = `(?:#[^` + controls + `]*)?$`
 )
 
 var (
-	skipRE = regexp.MustCompile(`^[ \t]*` + comment)
+	skipRE = regexp.MustCompile(`^[ \t]*` + lineEnd)
 	lineRE = regexp.MustCompile(`^[ \t]*([A-Za-z0-9_-]+)[ \t]*=[ \t]*` +
-		`(true|false|-?(?:0|[1-9][0-9]*)|"[^"\\` + controls + `]*")[ \t]*` + comment)
+		`(true|false|-?(?:0|[1-9][0-9]*)|"[^"\\` + controls + `]*")[ \t]*` + lineEnd)
 )
 
 // errBadLine is the warning for a line of the wrong shape.
@@ -61,7 +63,7 @@ func Load(args []string, stderr io.Writer) (Settings, error) {
 	flags := flag.NewFlagSet("lba mcp", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	profile := flags.String("profile", "", "Chrome profile folder (default: no choice)")
-	quietMS := flags.Int("quiet-ms", 0, "quiet limit in ms, 0 to 10000 (default: 1500)")
+	quietMS := flags.Int("quiet-ms", 0, fmt.Sprintf("quiet limit in ms, 0 to %d (default: %d)", maxQuietMS, defaultQuietMS))
 	screenshots := flags.Bool("screenshots", false, "turn screenshots on (default: off)")
 	clientName := flags.String("client-name", "", "client name (default: the name the client reports)")
 
@@ -69,7 +71,7 @@ func Load(args []string, stderr io.Writer) (Settings, error) {
 		return Settings{}, err
 	}
 	// A bool flag takes no next word, so "--screenshots false --profile x" stops
-	// at "false". Without this check, --profile is lost and the route is silent.
+	// at "false". Without this check, --profile is lost with no warning.
 	if flags.NArg() > 0 {
 		return Settings{}, usageError(stderr, "lba mcp: unexpected argument %q", flags.Arg(0))
 	}
@@ -93,7 +95,7 @@ func Load(args []string, stderr io.Writer) (Settings, error) {
 	})
 
 	if capped := CapQuietMS(s.QuietMS); capped != s.QuietMS {
-		fmt.Fprintf(stderr, "lba: quiet_ms is over the cap, using %d\n", capped)
+		fmt.Fprintf(stderr, "lba mcp: quiet_ms is over the cap, using %d\n", capped)
 		s.QuietMS = capped
 	}
 	return s, nil
@@ -116,7 +118,7 @@ func usageError(stderr io.Writer, format string, args ...any) error {
 func readFile(s *Settings, stderr io.Writer) {
 	path, err := paths.ConfigPath()
 	if err != nil {
-		fmt.Fprintf(stderr, "lba: config not read: %v\n", err)
+		fmt.Fprintf(stderr, "lba mcp: config not read: %v\n", err)
 		return
 	}
 	data, err := os.ReadFile(path)
@@ -124,18 +126,16 @@ func readFile(s *Settings, stderr io.Writer) {
 		return
 	}
 	if err != nil {
-		fmt.Fprintf(stderr, "lba: config not read: %v\n", err)
+		fmt.Fprintf(stderr, "lba mcp: config not read: %v\n", err)
 		return
 	}
 
+	seen := map[string]bool{}
 	// A CR counts only before an LF, so a bare CR at the end of the file is a bad
 	// line, as it is in TOML.
-	seen := map[string]bool{}
-	n := 0
-	for line := range strings.SplitSeq(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n") {
-		n++
+	for i, line := range strings.Split(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n") {
 		if err := applyLine(s, seen, line); err != nil {
-			fmt.Fprintf(stderr, "lba: config %s:%d: %v\n", path, n, err)
+			fmt.Fprintf(stderr, "lba mcp: config %s:%d: %v\n", path, i+1, err)
 		}
 	}
 }
@@ -171,23 +171,11 @@ func applyLine(s *Settings, seen map[string]bool, line string) error {
 func setKey(s *Settings, key, val string) error {
 	switch key {
 	case "profile":
-		v, ok := stringValue(val)
-		if !ok {
-			return errors.New("profile needs a double-quoted string")
-		}
-		s.Profile = v
+		return setString(&s.Profile, key, val)
 	case "launch":
-		v, ok := boolValue(val)
-		if !ok {
-			return errors.New("launch needs true or false")
-		}
-		s.Launch = v
+		return setBool(&s.Launch, key, val)
 	case "screenshots":
-		v, ok := boolValue(val)
-		if !ok {
-			return errors.New("screenshots needs true or false")
-		}
-		s.Screenshots = v
+		return setBool(&s.Screenshots, key, val)
 	case "quiet_ms":
 		v, err := strconv.Atoi(val)
 		if errors.Is(err, strconv.ErrRange) {
@@ -201,26 +189,27 @@ func setKey(s *Settings, key, val string) error {
 		}
 		s.QuietMS = v
 	case "secrets_file":
-		v, ok := stringValue(val)
-		if !ok {
-			return errors.New("secrets_file needs a double-quoted string")
-		}
-		s.SecretsFile = v
+		return setString(&s.SecretsFile, key, val)
 	default:
 		return fmt.Errorf("unknown key %q", key)
 	}
 	return nil
 }
 
-// boolValue returns the bool that val holds.
-func boolValue(val string) (v, ok bool) {
-	return val == "true", val == "true" || val == "false"
+// setBool sets dst from a true or false in val.
+func setBool(dst *bool, key, val string) error {
+	if val != "true" && val != "false" {
+		return errors.New(key + " needs true or false")
+	}
+	*dst = val == "true"
+	return nil
 }
 
-// stringValue returns the text inside the quotes of val.
-func stringValue(val string) (string, bool) {
+// setString sets dst to the text inside the quotes of val.
+func setString(dst *string, key, val string) error {
 	if !strings.HasPrefix(val, `"`) {
-		return "", false
+		return errors.New(key + " needs a double-quoted string")
 	}
-	return val[1 : len(val)-1], true
+	*dst = val[1 : len(val)-1]
+	return nil
 }
