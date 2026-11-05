@@ -33,7 +33,7 @@ async function readBrands(data: UserAgentData | undefined): Promise<readonly Bra
   if (data === undefined) return [];
   try {
     const { fullVersionList } = await data.getHighEntropyValues(["fullVersionList"]);
-    return fullVersionList ?? data.brands;
+    return fullVersionList?.length ? fullVersionList : data.brands;
   } catch (thrown) {
     console.error(thrown);
     return data.brands;

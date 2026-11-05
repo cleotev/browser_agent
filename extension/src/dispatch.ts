@@ -23,8 +23,8 @@ export interface ToolCall {
   tool: string;
   args: Record<string, unknown>;
   inner: boolean;
-  // Handlers add each CDP command as they send it. It is the only list a
-  // response at the time limit can carry.
+  // Handlers add each CDP command as they send it. A response with no list of
+  // its own carries this one, so a throw or the time limit keeps what was sent.
   cdp: string[];
 }
 
@@ -82,6 +82,8 @@ const observers: CallObserver[] = [];
 // A hello version belongs to a link, and the daemon sends hello on every link.
 const helloVersions = new Map<string, number>();
 const tabChains = new Map<number, Promise<void>>();
+// Counts lost links, so a call queued on a lost link does not start.
+let lostLinks = 0;
 
 export function registerTool(name: string, handler: ToolHandler): void {
   tools.set(name, handler);
@@ -104,6 +106,7 @@ export function onCall(observer: CallObserver): void {
 }
 
 export function resetLink(): void {
+  lostLinks++;
   helloVersions.clear();
 }
 
@@ -168,6 +171,11 @@ function responseTo(id: string, client: string, answer: Answer): ResponseOk | Re
   return "error" in answer
     ? { ...head, ok: false, error: answer.error, ...cdp }
     : { ...head, ok: true, result: answer.result, ...cdp };
+}
+
+function withSentCdp(answer: Answer, call: ToolCall): Answer {
+  if (answer.cdp !== undefined || call.cdp.length === 0) return answer;
+  return { ...answer, cdp: [...call.cdp] };
 }
 
 function arm(respond: (answer: Answer) => void, timedOut: () => Answer): Flight {
@@ -241,14 +249,22 @@ function enterTab(tabId: number, step: () => Promise<void>): void {
   });
 }
 
-async function runTool(call: ToolCall, tabId: number | null, flight: Flight): Promise<void> {
+async function runTool(
+  call: ToolCall,
+  tabId: number | null,
+  flight: Flight,
+  link: number,
+): Promise<void> {
   try {
     if (flight.finished()) return;
     if (tabId !== null && !(await getTabs(call.client)).includes(tabId)) {
       flight.finish({ error: unknownTabError(tabId) });
       return;
     }
-    if (flight.finished()) return;
+    // After a link loss the sets stay until the teardown hooks end, so the owner
+    // check can pass. A handler here could attach after the detach. Nothing can
+    // read an answer on that link, so the limit ends the flight.
+    if (flight.finished() || link !== lostLinks) return;
     const handler = tools.get(call.tool);
     if (handler === undefined) {
       flight.finish({
@@ -279,14 +295,11 @@ function handleRequest(frame: Record<string, unknown>, send: Send): void {
   emit({ phase: "start", call });
   const flight = arm(
     (answer) => {
-      const response = responseTo(id, client, answer);
+      const response = responseTo(id, client, withSentCdp(answer, call));
       emit({ phase: "end", call, response });
       send(response);
     },
-    () => ({
-      error: timeoutError("tool", call.tool),
-      cdp: call.cdp.length > 0 ? [...call.cdp] : undefined,
-    }),
+    () => ({ error: timeoutError("tool", call.tool) }),
   );
 
   const daemon = daemonVersion(frame, client);
@@ -295,12 +308,13 @@ function handleRequest(frame: Record<string, unknown>, send: Send): void {
     return;
   }
 
+  const link = lostLinks;
   const tabId = args.tab_id ?? null;
   if (tabId === null) {
-    void runTool(call, null, flight);
+    void runTool(call, null, flight, link);
   } else if (isInteger(tabId)) {
     // The race lets the chain move on from a hung handler.
-    enterTab(tabId, () => Promise.race([runTool(call, tabId, flight), flight.limit]));
+    enterTab(tabId, () => Promise.race([runTool(call, tabId, flight, link), flight.limit]));
   } else {
     flight.finish({ error: unknownTabError(tabId) }); // It cannot key a chain.
   }

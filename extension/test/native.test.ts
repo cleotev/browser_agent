@@ -223,6 +223,36 @@ test("a response from an old link does not reach the new port", async (t) => {
   assert.deepEqual(responses(env.port), []);
 });
 
+test("a call queued on a lost link does not run during teardown", async (t) => {
+  const first = Promise.withResolvers<{ result: object }>();
+  const hook = Promise.withResolvers<void>();
+  const ran: string[] = [];
+  const env = await bootWorker(t, {
+    before: ({ dispatch, native }) => {
+      dispatch.registerTool("first", () => first.promise);
+      dispatch.registerTool("second", async () => {
+        ran.push("second");
+        return { result: {} };
+      });
+      native.onTeardown((reason: string) => (reason === "port_lost" ? hook.promise : undefined));
+    },
+  });
+  await env.mods.store.addTab(CLIENT, 12);
+  const oldPort = env.port;
+  oldPort.deliver(request("a", "first", { tab_id: 12 }));
+  oldPort.deliver(request("b", "second", { tab_id: 12 }));
+  await flush();
+  oldPort.close();
+  await flush();
+
+  first.resolve({ result: {} });
+  await flush();
+  assert.deepEqual(await env.mods.store.getTabs(CLIENT), [12], "the set is still there");
+  assert.deepEqual(ran, []);
+  hook.resolve();
+  await flush();
+});
+
 test("sendEvent with no port returns false", async (t) => {
   const env = await bootWorker(t);
   const { port } = env;

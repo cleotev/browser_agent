@@ -112,6 +112,16 @@ test("chrome_version is the full version", async (t) => {
   assert.equal(responseTo(env.port, "r").result.chrome_version, CHROME.version);
 });
 
+test("an empty fullVersionList falls back to brands", async (t) => {
+  stubNavigator(t, userAgentData({ getHighEntropyValues: async () => ({ fullVersionList: [] }) }));
+  const env = await bootWorker(t);
+  env.port.deliver(innerStatus("r"));
+  await flush();
+  const { result } = responseTo(env.port, "r");
+  assert.equal(result.name, "Google Chrome");
+  assert.equal(result.chrome_version, "147");
+});
+
 test("a rejected getHighEntropyValues falls back to brands", async (t) => {
   stubNavigator(
     t,

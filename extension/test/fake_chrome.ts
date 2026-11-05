@@ -6,7 +6,6 @@
 // the whole graph again while the fake storage stays. That is what Chrome does.
 
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { join } from "node:path";
 import type { TestContext } from "node:test";
@@ -38,7 +37,7 @@ export function validateResult(tool: string, result: unknown) {
 }
 
 export function readFixture(name: string) {
-  return JSON.parse(readFileSync(join(FIXTURES_DIR, "valid", name), "utf8"));
+  return readJson(join(FIXTURES_DIR, "valid", name));
 }
 
 export class FakeEvent {

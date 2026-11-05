@@ -536,6 +536,31 @@ test("a handler that throws anything else returns cdp_error", async (t) => {
   }
 });
 
+test("a throw and a result with no list keep the cdp list of the call", async (t) => {
+  const env = await bootWorker(t, {
+    before: ({ dispatch }) => {
+      dispatch.registerTool("plain", async (call: any) => {
+        call.cdp.push("DOM.getBoxModel");
+        throw new Error("boom");
+      });
+      dispatch.registerTool("tool_error", async (call: any) => {
+        call.cdp.push("Input.dispatchMouseEvent");
+        const error = { code: "covered", message: "covered", fix: "Scroll.", source: "builtin" };
+        throw new dispatch.ToolError(error);
+      });
+      dispatch.registerTool("ok", async (call: any) => {
+        call.cdp.push("Page.navigate");
+        return { result: {} };
+      });
+    },
+  });
+  for (const tool of ["plain", "tool_error", "ok"]) env.port.deliver(request(tool, tool));
+  await flush();
+  assert.deepEqual(responseTo(env.port, "plain").cdp, ["DOM.getBoxModel"]);
+  assert.deepEqual(responseTo(env.port, "tool_error").cdp, ["Input.dispatchMouseEvent"]);
+  assert.deepEqual(responseTo(env.port, "ok").cdp, ["Page.navigate"]);
+});
+
 test("a handler that throws with empty text gets the no-message text", async (t) => {
   const env = await bootWorker(t, {
     before: ({ dispatch }) => {
