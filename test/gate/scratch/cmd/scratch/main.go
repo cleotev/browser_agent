@@ -142,6 +142,14 @@ func (f *flags) ownerOr(fallback int) int {
 	return fallback
 }
 
+// profileOr returns the profile flag, or the default.
+func (f *flags) profileOr(fallback string) string {
+	if f.profile != "" {
+		return f.profile
+	}
+	return fallback
+}
+
 func prepare(args []string, stdout, stderr io.Writer) error {
 	f := newFlags("prepare", stderr)
 	var o scratch.PrepareOptions
@@ -200,11 +208,7 @@ func start(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	profile := f.profile
-	if profile == "" {
-		profile = scratch.DefaultProfile
-	}
-	pid, err := h.Start(profile, f.ownerOr(os.Getppid()))
+	pid, err := h.Start(f.profileOr(scratch.DefaultProfile), f.ownerOr(os.Getppid()))
 	if err != nil {
 		return err
 	}
@@ -232,7 +236,7 @@ func debug(args []string, stdout, stderr io.Writer) error {
 	f.addRun()
 	var o scratch.DebugOptions
 	f.StringVar(&o.ExtID, "ext-id", "", "extension ID, default from gate/ext.json")
-	f.DurationVar(&o.Timeout, "timeout", scratch.DefaultDebugTimeout, "time limit of one step")
+	f.DurationVar(&o.Timeout, "timeout", scratch.DefaultDebugTimeout, "time limit of the evaluate of one file")
 	if err := f.parse(args, true); err != nil {
 		return err
 	}
@@ -268,20 +272,11 @@ func second(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	profile := f.profile
-	if profile == "" {
-		profile = scratch.DefaultProfile
-	}
-	r, err := h.Second(profile, limit)
+	r, err := h.Second(f.profileOr(scratch.DefaultProfile), limit)
 	if err != nil {
 		return err
 	}
-	data, err := json.Marshal(r)
-	if err != nil {
-		return fmt.Errorf("scratch: encode result: %w", err)
-	}
-	_, err = fmt.Fprintf(stdout, "%s\n", data)
-	return err
+	return json.NewEncoder(stdout).Encode(r)
 }
 
 func pid(args []string, stdout, stderr io.Writer) error {

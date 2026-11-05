@@ -64,7 +64,7 @@ func invCopy(t *testing.T, readmePairs, scriptPairs []string) string {
 }
 
 // invItem is one row of INV_ITEMS.
-type invItem struct{ id, kind, snippet string }
+type invItem struct{ id, kind, snippet, title string }
 
 func invItems(t *testing.T) []invItem {
 	t.Helper()
@@ -79,7 +79,7 @@ func invItems(t *testing.T) []invItem {
 		if len(f) != 4 {
 			t.Fatalf("line %q", line)
 		}
-		items = append(items, invItem{f[0], f[1], f[2]})
+		items = append(items, invItem{f[0], f[1], f[2], f[3]})
 	}
 	return items
 }
@@ -269,9 +269,31 @@ func invBed(t *testing.T, change func(*invSet)) string {
 	return dir
 }
 
-func invRun(t *testing.T, dir, mode, script string) cc2ScriptRun {
+// invRunScript runs this copy of run.sh on the stubs in dir.
+func invRunScript(t *testing.T, dir, mode, script string) cc2ScriptRun {
 	t.Helper()
 	return m1RunScript(t, "", script, dir, mode, dir)
+}
+
+// invRun runs a plain copy of run.sh.
+func invRun(t *testing.T, dir, mode string) cc2ScriptRun {
+	t.Helper()
+	return invRunScript(t, dir, mode, invCopy(t, nil, nil))
+}
+
+// invFields returns the fields that a snippet gives for one item.
+func invFields(s *invSet, snippet, id string) map[string]any {
+	return s.results[snippet]["records"].(map[string]any)[id].(map[string]any)
+}
+
+// invWantRecord checks that a record holds each text.
+func invWantRecord(t *testing.T, record string, wants ...string) {
+	t.Helper()
+	for _, want := range wants {
+		if !strings.Contains(record, want) {
+			t.Errorf("no %q in %q", want, record)
+		}
+	}
 }
 
 // invRow is one row of records.md.
@@ -466,6 +488,7 @@ func TestInvestigateReadmeCounts(t *testing.T) {
 	if len(records) != 23 || sections != 23 {
 		t.Errorf("%d records, %d sections, want 23", len(records), sections)
 	}
+	got := []string{}
 	for _, item := range invItems(t) {
 		if !strings.Contains(text, "## `"+item.id+"`: ") {
 			t.Errorf("no section for %s", item.id)
@@ -473,9 +496,6 @@ func TestInvestigateReadmeCounts(t *testing.T) {
 		if records[item.id].spec == "" {
 			t.Errorf("no spec for %s", item.id)
 		}
-	}
-	got := []string{}
-	for _, item := range invItems(t) {
 		got = append(got, item.id)
 	}
 	if !slices.Equal(got, invIDs) {
@@ -484,10 +504,9 @@ func TestInvestigateReadmeCounts(t *testing.T) {
 }
 
 func TestInvestigateReadmeTitles(t *testing.T) {
-	script, text := cc2Read(t, invScript), cc2Read(t, invReadme)
-	for _, line := range regexp.MustCompile(`(?m)^(?:INV_ITEMS=')?[a-z0-9-]+\|[a-z]+\|[a-z-]+\|.*$`).FindAllString(script, -1) {
-		f := strings.Split(strings.TrimPrefix(strings.TrimSuffix(line, "'"), "INV_ITEMS='"), "|")
-		if want := "## `" + f[0] + "`: " + f[3] + "\n"; !strings.Contains(text, want) {
+	text := cc2Read(t, invReadme)
+	for _, item := range invItems(t) {
+		if want := "## `" + item.id + "`: " + item.title + "\n"; !strings.Contains(text, want) {
 			t.Errorf("no heading %q", want)
 		}
 	}
@@ -498,9 +517,9 @@ func TestInvestigateSnippetsCheck(t *testing.T) {
 	if _, err := exec.LookPath("node"); err != nil {
 		t.Skipf("node not found: %v", err)
 	}
-	names := []string{
-		"prelude", "bar-height", "navigate-method", "page-text-method", "focus-emulation", "event-order", "data-error-text",
-		"ax-values", "group-move", "tab-replaced", "complete-fires", "tab-read-drag", "history-dead-page",
+	names := slices.Sorted(maps.Keys(invFences(t, cc2Read(t, invReadme))))
+	if len(names) != 13 {
+		t.Errorf("%d fences, want 13: %q", len(names), names)
 	}
 	written := func(script string) string {
 		dir := cc2Stubs(t, nil)
@@ -624,7 +643,10 @@ func TestInvestigateScriptRule(t *testing.T) {
 		}
 	}
 	body := strings.Join(code, "")
-	for _, banned := range []string{"CC2_PID=", `/uidrive"`, "scratch pid", "/bin/ps", ".app/", "MacOS/", "CC2_CHROME", "open -a", "osascript"} {
+	for _, banned := range []string{
+		"CC2_PID=", `/uidrive"`, "scratch pid", "/bin/ps", ".app/", "MacOS/", "CC2_CHROME", "open -a", "osascript",
+		"LBA_TEST_CHROME_HOME", "Application Support", "M1_CHROME_DIR", "$(m1_scratch_file", "$(m1_scratch_home", "$(inv_need_pid",
+	} {
 		if strings.Contains(script, banned) {
 			t.Errorf("the script has %q", banned)
 		}
@@ -632,11 +654,11 @@ func TestInvestigateScriptRule(t *testing.T) {
 	if strings.Count(script, "pgrep") != 1 || strings.Count(script, `pgrep -P "$CC2_PID"`) != 1 {
 		t.Errorf("want one child list, on CC2_PID")
 	}
-	if strings.Count(script, "LBA_TEST_CHROME_HOME") != 1 || !strings.Contains(script, "\n  INV_FILE=$LBA_TEST_CHROME_HOME/") {
-		t.Error("only inv_home_file may build a home path")
+	if n := strings.Count(script, "\n  m1_scratch_file investigate "); n != 2 {
+		t.Errorf("%d reads of a Chrome file, want History and Local State, each by a plain call", n)
 	}
-	if n := strings.Count(script, "INV_CHROME_DIR"); n != 2 {
-		t.Errorf("%d uses of INV_CHROME_DIR, want the value and inv_home_file", n)
+	if n := strings.Count(body, "\n  inv_need_pid\n"); n != 4 {
+		t.Errorf("%d plain pid checks, want inv_children and its three callers", n)
 	}
 	if n := strings.Count(script, "m1_scratch second"); n != 1 {
 		t.Errorf("%d calls of second, want the one in inv_second", n)
@@ -651,7 +673,7 @@ func TestInvestigateScriptRule(t *testing.T) {
 		if strings.Contains(line, "$(inv_children") && !strings.Contains(line, "for child in $(inv_children); do") {
 			t.Errorf("a child pid leaves its loop: %q", line)
 		}
-		if strings.Contains(line, `"$host"`) && !strings.Contains(line, `[ -z "$host" ]`) && !strings.Contains(line, `inv_gone "$host"`) {
+		if strings.Contains(line, `"$host"`) && !strings.Contains(line, `[ -n "$host" ]`) && !strings.Contains(line, `inv_gone "$host"`) {
 			t.Errorf("a host pid reaches another call: %q", line)
 		}
 		if strings.Contains(line, `"$child"`) && !strings.Contains(line, `ps -o comm= -p "$child"`) && !strings.Contains(line, `printf '%s\n' "$child"`) {
@@ -666,7 +688,7 @@ func TestInvestigateScriptRule(t *testing.T) {
 func TestInvestigateStubRun(t *testing.T) {
 	t.Parallel()
 	dir := invBed(t, nil)
-	r := invRun(t, dir, "", invCopy(t, nil, nil))
+	r := invRun(t, dir, "")
 	if r.code != 0 {
 		t.Fatalf("exit %d\n%s", r.code, r.out)
 	}
@@ -718,11 +740,7 @@ func TestInvestigateStubRun(t *testing.T) {
 		"singleton-exit":       {"open_exit=0", "closed_exit=0", "nonzero=no"},
 		"tool-list-size":       {"bytes=4000", "tokens=1000", "projection_on=2750", "projection_off=2500", "over_budget=no"},
 	} {
-		for _, text := range want {
-			if !strings.Contains(rows[id].record, text) {
-				t.Errorf("%s: no %q in %q", id, text, rows[id].record)
-			}
-		}
+		invWantRecord(t, rows[id].record, want...)
 	}
 	invWantPidRule(t, r.log)
 	if last := r.log[len(r.log)-1]; !strings.HasPrefix(last, "scratch stop --pass @") {
@@ -781,7 +799,7 @@ func TestInvestigateOneFailureKeepsOthers(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			dir := invBed(t, nil)
-			r := invRun(t, dir, tt.mode, invCopy(t, nil, nil))
+			r := invRun(t, dir, tt.mode)
 			invWantBlocked(t, r, dir, "", slices.Concat(tt.ids, tt.also)...)
 			rows := invRows(t, dir)
 			for _, id := range tt.ids {
@@ -795,7 +813,7 @@ func TestInvestigateOneFailureKeepsOthers(t *testing.T) {
 	t.Run("second refused", func(t *testing.T) {
 		t.Parallel()
 		dir := invBed(t, nil)
-		r := invRun(t, dir, "second-refused", invCopy(t, nil, nil))
+		r := invRun(t, dir, "second-refused")
 		invWantBlocked(t, r, dir, "", "oi4-second-process", "host-per-profile", "last-active-profiles", "singleton-exit")
 		rows := invRows(t, dir)
 		for id, want := range map[string]string{
@@ -811,16 +829,11 @@ func TestInvestigateOneFailureKeepsOthers(t *testing.T) {
 	t.Run("a blocked row keeps its fields", func(t *testing.T) {
 		t.Parallel()
 		dir := invBed(t, func(s *invSet) {
-			fields := s.results["page-text-method"]["records"].(map[string]any)["page-text-method"].(map[string]any)
-			fields["real_pages"] = "2/3"
+			invFields(s, "page-text-method", "page-text-method")["real_pages"] = "2/3"
 		})
-		r := invRun(t, dir, "", invCopy(t, nil, nil))
+		r := invRun(t, dir, "")
 		invWantBlocked(t, r, dir, "real_pages 2/3, want 3/3", "page-text-method")
-		for _, want := range []string{"ax_leaks=1", "code=ax", "winner=ax"} {
-			if record := invRows(t, dir)["page-text-method"].record; !strings.Contains(record, want) {
-				t.Errorf("no %q in %q", want, record)
-			}
-		}
+		invWantRecord(t, invRows(t, dir)["page-text-method"].record, "ax_leaks=1", "code=ax", "winner=ax")
 	})
 	t.Run("missing investigate", func(t *testing.T) {
 		t.Parallel()
@@ -828,7 +841,7 @@ func TestInvestigateOneFailureKeepsOthers(t *testing.T) {
 		if err := os.Remove(filepath.Join(dir, "investigate")); err != nil {
 			t.Fatal(err)
 		}
-		r := invRun(t, dir, "", invCopy(t, nil, nil))
+		r := invRun(t, dir, "")
 		invWantBlocked(t, r, dir, "/investigate", "enable-column", "tool-list-size")
 	})
 }
@@ -865,16 +878,12 @@ func TestInvestigateNavigateRule(t *testing.T) {
 				}
 				s.lines["via-tabs-update"] = []string{tt.tabs}
 			})
-			r := invRun(t, dir, "", invCopy(t, nil, nil))
+			r := invRun(t, dir, "")
 			if r.code != 0 {
 				t.Fatalf("exit %d\n%s", r.code, r.out)
 			}
 			row := invRows(t, dir)["navigate-method"]
-			for _, want := range tt.want {
-				if !strings.Contains(row.record, want) {
-					t.Errorf("no %q in %q", want, row.record)
-				}
-			}
+			invWantRecord(t, row.record, tt.want...)
 			if row.status != "verified" || strings.Contains(row.record, "DEFECT=") != tt.defect ||
 				strings.Contains(r.out, "NOTE DEFECT navigate-method: ") != tt.defect {
 				t.Errorf("defect %t: %+v\n%s", tt.defect, row, r.out)
@@ -884,18 +893,14 @@ func TestInvestigateNavigateRule(t *testing.T) {
 	t.Run("no typed line", func(t *testing.T) {
 		t.Parallel()
 		dir := invBed(t, func(s *invSet) { delete(s.lines, "via-typed") })
-		r := invRun(t, dir, "", invCopy(t, nil, nil))
+		r := invRun(t, dir, "")
 		invWantBlocked(t, r, dir, "no server line for via=typed", "navigate-method")
-		for _, want := range []string{"typed=missing", "tabs_update=", "page_navigate_type=typed", "history_keys="} {
-			if record := invRows(t, dir)["navigate-method"].record; !strings.Contains(record, want) {
-				t.Errorf("no %q in %q", want, record)
-			}
-		}
+		invWantRecord(t, invRows(t, dir)["navigate-method"].record, "typed=missing", "tabs_update=", "page_navigate_type=typed", "history_keys=")
 	})
 	t.Run("no sqlite3 answer", func(t *testing.T) {
 		t.Parallel()
 		dir := invBed(t, nil)
-		r := invRun(t, dir, "no-history", invCopy(t, nil, nil))
+		r := invRun(t, dir, "no-history")
 		if record := invRows(t, dir)["navigate-method"].record; r.code != 0 || !strings.Contains(record, "typed_type=unknown") {
 			t.Errorf("exit %d, record %q", r.code, record)
 		}
@@ -904,9 +909,6 @@ func TestInvestigateNavigateRule(t *testing.T) {
 
 func TestInvestigatePageTextWinner(t *testing.T) {
 	t.Parallel()
-	fields := func(s *invSet) map[string]any {
-		return s.results["page-text-method"]["records"].(map[string]any)["page-text-method"].(map[string]any)
-	}
 	for _, tt := range []struct {
 		name   string
 		change map[string]any
@@ -919,8 +921,8 @@ func TestInvestigatePageTextWinner(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			dir := invBed(t, func(s *invSet) { maps.Copy(fields(s), tt.change) })
-			r := invRun(t, dir, "", invCopy(t, nil, nil))
+			dir := invBed(t, func(s *invSet) { maps.Copy(invFields(s, "page-text-method", "page-text-method"), tt.change) })
+			r := invRun(t, dir, "")
 			row := invRows(t, dir)["page-text-method"]
 			if r.code != 0 || row.status != "verified" || !strings.Contains(row.record, "winner="+tt.winner) || strings.Contains(row.record, "DEFECT=") != tt.defect {
 				t.Errorf("exit %d, %+v", r.code, row)
@@ -936,7 +938,7 @@ func TestInvestigateCodeMethodGone(t *testing.T) {
 	cc2Write(t, filepath.Join(tree, "extension", "src", "nav_method.ts"), "// No method.\n", 0o600)
 	cc2Write(t, filepath.Join(tree, "extension", "src", "tools", "pageText.ts"), "// No method.\n", 0o600)
 	dir := invBed(t, nil)
-	r := invRun(t, dir, "", script)
+	r := invRunScript(t, dir, "", script)
 	invWantBlocked(t, r, dir, "no method in extension/src/", "navigate-method", "page-text-method")
 	rows := invRows(t, dir)
 	for _, id := range []string{"navigate-method", "page-text-method"} {
@@ -957,7 +959,7 @@ func TestInvestigateCodeMethodMoved(t *testing.T) {
 	cc2Write(t, filepath.Join(tree, "extension", "src", "nav_method.ts"), "await chrome.tabs.update(tabId, { url });\n", 0o600)
 	cc2Write(t, filepath.Join(tree, "extension", "src", "tools", "pageText.ts"), `session.send(tabId, "DOMSnapshot.captureSnapshot");`+"\n", 0o600)
 	dir := invBed(t, nil)
-	r := invRun(t, dir, "", script)
+	r := invRunScript(t, dir, "", script)
 	rows := invRows(t, dir)
 	if r.code != 0 || !strings.Contains(rows["navigate-method"].record, "code=tabs-update") || !strings.Contains(rows["navigate-method"].record, "DEFECT=") {
 		t.Errorf("exit %d, %+v", r.code, rows["navigate-method"])
@@ -993,7 +995,7 @@ func TestInvestigateWakeFallback(t *testing.T) {
 				s.cc1.canned["oi5-first-window"] = lines(tt.window)
 				s.cc1.canned["oi5-first-tab"] = lines(tt.front)
 			})
-			r := invRun(t, dir, "", invCopy(t, nil, nil))
+			r := invRun(t, dir, "")
 			row := invRows(t, dir)["oi5-wake"]
 			if !strings.Contains(row.record, "wake="+tt.wake) {
 				t.Errorf("%+v\n%s", row, r.out)
@@ -1015,7 +1017,7 @@ func TestInvestigateWakeFallback(t *testing.T) {
 		dir := invBed(t, func(s *invSet) {
 			s.cc1.canned["oi5"][1] = cc2Reply(2, cc1Fail("launch_failed"))
 		})
-		r := invRun(t, dir, "", invCopy(t, nil, nil))
+		r := invRun(t, dir, "")
 		invWantBlocked(t, r, dir, "browser_launch gave launch_failed", "oi5-wake")
 	})
 	t.Run("a browser before the launch", func(t *testing.T) {
@@ -1023,7 +1025,7 @@ func TestInvestigateWakeFallback(t *testing.T) {
 		dir := invBed(t, func(s *invSet) {
 			s.cc1.canned["oi5"][0] = cc2Reply(1, `{"events":[],"code":"bad_args","source":"builtin"}`)
 		})
-		r := invRun(t, dir, "", invCopy(t, nil, nil))
+		r := invRun(t, dir, "")
 		invWantBlocked(t, r, dir, "before the launch gave bad_args", "oi5-wake")
 		// The probe goes on to the launch, and the stop of the step needs a record.
 		if !strings.Contains(strings.Join(r.log, "\n"), "scratch adopt") {
@@ -1035,7 +1037,7 @@ func TestInvestigateWakeFallback(t *testing.T) {
 func TestInvestigateQuitFallback(t *testing.T) {
 	t.Parallel()
 	dir := invBed(t, nil)
-	r := invRun(t, dir, "quit-fail", invCopy(t, nil, nil))
+	r := invRun(t, dir, "quit-fail")
 	row := invRows(t, dir)["quit-eof"]
 	if r.code != 0 || row.status != "verified" || !strings.Contains(row.record, "how=sigterm") {
 		t.Errorf("exit %d, %+v\n%s", r.code, row, r.out)
@@ -1058,11 +1060,9 @@ func TestInvestigateHostFacts(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			dir := invBed(t, nil)
-			r := invRun(t, dir, tt.mode, invCopy(t, nil, nil))
+			r := invRun(t, dir, tt.mode)
 			invWantBlocked(t, r, dir, "hosts=0", "onstartup-connect", "quit-eof", "host-per-profile")
-			if record := invRows(t, dir)["host-per-profile"].record; !strings.Contains(record, "not direct children") {
-				t.Errorf("%q", record)
-			}
+			invWantRecord(t, invRows(t, dir)["host-per-profile"].record, "no direct child of Chrome runs lba, see evidence/hosts-children.txt")
 			for _, name := range []string{"onstartup", "quit", "hosts"} {
 				if _, err := os.Stat(filepath.Join(dir, invOut, "evidence", name+"-children.txt")); err != nil {
 					t.Error(err)
@@ -1070,6 +1070,32 @@ func TestInvestigateHostFacts(t *testing.T) {
 			}
 			if row := invRows(t, dir)["oi5-wake"]; !strings.Contains(row.record, "host=0") || row.status != "verified" {
 				t.Errorf("%+v", row)
+			}
+		})
+	}
+}
+
+// In $( ) a failure cannot end a step, so the check of the pid must come before the child
+// list. A step with no Chrome then ends there, and no field says hosts=0.
+func TestInvestigateHostNoPid(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		id    string
+		pairs []string
+	}{
+		{"onstartup-connect", []string{"  cc2_start Default\n  inv_wait_hosts 1\n", "  inv_wait_hosts 1\n"}},
+		{"quit-eof", []string{"  cc1_open\n  inv_need_pid\n  host=", "  inv_need_pid\n  host="}},
+	} {
+		t.Run(tt.id, func(t *testing.T) {
+			t.Parallel()
+			dir := invBed(t, nil)
+			r := invRunScript(t, dir, "", invCopy(t, nil, tt.pairs))
+			invWantBlocked(t, r, dir, "a child list with an empty pid", tt.id)
+			if record := invRows(t, dir)[tt.id].record; strings.Contains(record, "host=") {
+				t.Errorf("the step went on: %q", record)
+			}
+			if slices.ContainsFunc(r.log, func(line string) bool { return strings.TrimSpace(line) == "pgrep -P" }) {
+				t.Errorf("a child list ran with an empty pid: %q", r.log)
 			}
 		})
 	}
@@ -1084,7 +1110,7 @@ func TestInvestigateHomeGuard(t *testing.T) {
 		t.Run(tt.mode, func(t *testing.T) {
 			t.Parallel()
 			dir := invBed(t, nil)
-			r := invRun(t, dir, tt.mode, invCopy(t, nil, nil))
+			r := invRun(t, dir, tt.mode)
 			invWantBlocked(t, r, dir, tt.reason, "navigate-method", "last-active-profiles")
 			if text := strings.Join(r.log, "\n"); strings.Contains(text, "sqlite3") {
 				t.Errorf("History was read: %q", r.log)
@@ -1099,16 +1125,12 @@ func TestInvestigateHomeGuard(t *testing.T) {
 func TestInvestigateBarFallback(t *testing.T) {
 	t.Parallel()
 	dir := invBed(t, func(s *invSet) { s.lines["bar"] = []string{invViewport("bar", "load", 900)} })
-	r := invRun(t, dir, "", invCopy(t, nil, nil))
+	r := invRun(t, dir, "")
 	row := invRows(t, dir)["debugger-bar"]
 	if r.code != 0 || row.status != "verified" {
 		t.Fatalf("exit %d, %+v\n%s", r.code, row, r.out)
 	}
-	for _, want := range []string{"inner_source=flagged", "inner_after=850", "inner_delta=50"} {
-		if !strings.Contains(row.record, want) {
-			t.Errorf("no %q in %q", want, row.record)
-		}
-	}
+	invWantRecord(t, row.record, "inner_source=flagged", "inner_after=850", "inner_delta=50")
 	if !strings.Contains(strings.Join(r.log, "\n"), "/snippets/bar-height.js") {
 		t.Errorf("no flagged run: %q", r.log)
 	}
@@ -1118,34 +1140,49 @@ func TestInvestigateBarFallback(t *testing.T) {
 			s.lines["bar"] = []string{invViewport("bar", "load", 900)}
 			delete(s.lines, "bar-height")
 		})
-		r := invRun(t, dir, "", invCopy(t, nil, nil))
+		r := invRun(t, dir, "")
 		invWantBlocked(t, r, dir, "no load and resize lines for run bar-height", "debugger-bar")
 	})
 }
 
 func TestInvestigateBlocksDependents(t *testing.T) {
 	t.Parallel()
-	t.Run("a shared snippet", func(t *testing.T) {
-		t.Parallel()
-		dir := invBed(t, nil)
-		r := invRun(t, dir, "debug-throw-ax-values", invCopy(t, nil, nil))
-		invWantBlocked(t, r, dir, "threw: Error: boom", "ax-values", "ax-search-combobox", "ax-editable")
-		n := 0
-		for _, line := range r.log {
-			if strings.HasPrefix(line, "scratch debug") && strings.Contains(line, "/ax-values.js") {
-				n++
+	// A snippet gives one answer, so only a transport fault gets a new try.
+	for _, tt := range []struct {
+		name, mode, reason string
+		runs               int
+		failed             bool
+	}{
+		{"a shared snippet that throws", "debug-throw-ax-values", "threw: Error: boom", 1, true},
+		{"a shared snippet with ok false", "debug-false-ax-values", "the snippet passed 50000 ms", 1, true},
+		{"a shared snippet with no line", "debug-silent-ax-values", "no line for ax-values: no target", 3, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			dir := invBed(t, nil)
+			r := invRun(t, dir, tt.mode)
+			invWantBlocked(t, r, dir, tt.reason, "ax-values", "ax-search-combobox", "ax-editable")
+			n := 0
+			for _, line := range r.log {
+				if strings.HasPrefix(line, "scratch debug") && strings.Contains(line, "/ax-values.js") {
+					n++
+				}
 			}
-		}
-		if n != 3 {
-			t.Errorf("%d runs of ax-values, want one try for each item", n)
-		}
-	})
+			if n != tt.runs {
+				t.Errorf("%d runs of ax-values, want %d", n, tt.runs)
+			}
+			_, err := os.Stat(filepath.Join(dir, invOut, "evidence", "ax-values.failed"))
+			if (err == nil) != tt.failed {
+				t.Errorf("ax-values.failed: %v, want it %t", err, tt.failed)
+			}
+		})
+	}
 	t.Run("a finding is no block", func(t *testing.T) {
 		t.Parallel()
 		dir := invBed(t, func(s *invSet) {
 			s.results["ax-values"]["defects"] = map[string]any{"ax-editable": "field text in the walk: LBA-DROP-CE-PLAIN"}
 		})
-		r := invRun(t, dir, "", invCopy(t, nil, nil))
+		r := invRun(t, dir, "")
 		row := invRows(t, dir)["ax-editable"]
 		if r.code != 0 || row.status != "verified" || !strings.Contains(row.record, "DEFECT=field text") ||
 			!strings.Contains(r.out, "NOTE DEFECT ax-editable: field text") {
@@ -1158,7 +1195,7 @@ func TestInvestigateBlocksDependents(t *testing.T) {
 	t.Run("a snippet with no record", func(t *testing.T) {
 		t.Parallel()
 		dir := invBed(t, func(s *invSet) { delete(s.results["tab-replaced"]["records"].(map[string]any), "tab-replaced") })
-		r := invRun(t, dir, "", invCopy(t, nil, nil))
+		r := invRun(t, dir, "")
 		invWantBlocked(t, r, dir, "no record for tab-replaced", "tab-replaced")
 	})
 }
@@ -1171,7 +1208,7 @@ func TestInvestigateReports(t *testing.T) {
 			s.reports["toolsize"] = strings.ReplaceAll(s.reports["toolsize"], "over_budget=false", "over_budget=true") +
 				"REPORT before M2: not under the budget of 3000 tokens: on\n"
 		})
-		r := invRun(t, dir, "", invCopy(t, nil, nil))
+		r := invRun(t, dir, "")
 		row := invRows(t, dir)["tool-list-size"]
 		if r.code != 0 || row.status != "verified" || !strings.Contains(row.record, "over_budget=yes") ||
 			!strings.Contains(r.out, "NOTE REPORT before M2: ") {
@@ -1183,7 +1220,7 @@ func TestInvestigateReports(t *testing.T) {
 		dir := invBed(t, func(s *invSet) {
 			s.reports["enable"] += "tool=tab_close calls=1 known=0 unknown=1 truncated=0 cdp= enable=unknown row=yes\n"
 		})
-		r := invRun(t, dir, "", invCopy(t, nil, nil))
+		r := invRun(t, dir, "")
 		invWantBlocked(t, r, dir, "no known CDP list for tab_close", "enable-column")
 		if record := invRows(t, dir)["enable-column"].record; !strings.Contains(record, "unknown=tab_close") {
 			t.Errorf("%q", record)
@@ -1192,7 +1229,7 @@ func TestInvestigateReports(t *testing.T) {
 	t.Run("a failed window count is no block", func(t *testing.T) {
 		t.Parallel()
 		dir := invBed(t, nil)
-		r := invRun(t, dir, "no-windows", invCopy(t, nil, nil))
+		r := invRun(t, dir, "no-windows")
 		row := invRows(t, dir)["oi4-second-process"]
 		if r.code != 0 || !strings.Contains(row.record, "windows_before=unknown") || !strings.Contains(row.record, "windows_after=unknown") {
 			t.Errorf("exit %d, %+v", r.code, row)
@@ -1205,7 +1242,7 @@ func TestInvestigateSetupFails(t *testing.T) {
 	t.Run("setup", func(t *testing.T) {
 		t.Parallel()
 		dir := invBed(t, nil)
-		r := invRun(t, dir, "setup-fail", invCopy(t, nil, nil))
+		r := invRun(t, dir, "setup-fail")
 		if r.code != 1 || !strings.Contains(r.out, "FAIL prereq: scratch setup failed") {
 			t.Errorf("exit %d\n%s", r.code, r.out)
 		}
@@ -1222,7 +1259,7 @@ func TestInvestigateSetupFails(t *testing.T) {
 	t.Run("prepare", func(t *testing.T) {
 		t.Parallel()
 		dir := invBed(t, nil)
-		r := invRun(t, dir, "prepare-fail", invCopy(t, nil, nil))
+		r := invRun(t, dir, "prepare-fail")
 		if r.code != 1 || !strings.Contains(r.out, "FAIL prereq: scratch prepare failed") || strings.Contains(r.out, "RECORDS") {
 			t.Errorf("exit %d\n%s", r.code, r.out)
 		}
@@ -1241,7 +1278,7 @@ func TestInvestigateNoStaleRecords(t *testing.T) {
 	cc2Write(t, filepath.Join(out, "evidence", "oi4-closed.result"), `{"exit_code":9,"output":"old"}`, 0o600)
 	cc2Write(t, filepath.Join(out, "evidence", "old-file"), "x", 0o600)
 	cc2Write(t, filepath.Join(out, "snippets", "old.js"), "x", 0o600)
-	r := invRun(t, dir, "second-refused", invCopy(t, nil, nil))
+	r := invRun(t, dir, "second-refused")
 	invWantBlocked(t, r, dir, "", "oi4-second-process", "host-per-profile", "last-active-profiles", "singleton-exit")
 	if text := cc2Read(t, filepath.Join(out, "records.md")); strings.Contains(text, "old-row") {
 		t.Errorf("an old row stayed:\n%s", text)
@@ -1259,7 +1296,7 @@ func TestInvestigateNoStaleRecords(t *testing.T) {
 		dir := invBed(t, nil)
 		out := filepath.Join(dir, invOut)
 		cc2Write(t, filepath.Join(out, "records.md"), "| Date | Chrome | ID | Kind | Spec | Status | Record |\n|---|\n| d | c | quit-eof | k | s | verified | old-row |\n", 0o600)
-		invRun(t, dir, "setup-fail", invCopy(t, nil, nil))
+		invRun(t, dir, "setup-fail")
 		if text := cc2Read(t, filepath.Join(out, "records.md")); strings.Contains(text, "old-row") {
 			t.Errorf("an old row stayed:\n%s", text)
 		}
@@ -1273,11 +1310,11 @@ func TestInvestigateNoHostInRows(t *testing.T) {
 	host, _, _ := strings.Cut(readHost(t), ".")
 	value := "on " + host + " in /var/empty/x"
 	dir := invBed(t, func(s *invSet) {
-		s.results["event-order"]["records"].(map[string]any)["event-order"].(map[string]any)["fast"] = value
-		s.results["navigate-method"]["records"].(map[string]any)["navigate-method"].(map[string]any)["history_keys"] = value
+		invFields(s, "event-order", "event-order")["fast"] = value
+		invFields(s, "navigate-method", "navigate-method")["history_keys"] = value
 		delete(s.lines, "via-typed")
 	})
-	r := invRun(t, dir, "", invCopy(t, nil, nil))
+	r := invRun(t, dir, "")
 	if r.code != 1 {
 		t.Fatalf("exit %d\n%s", r.code, r.out)
 	}
@@ -1297,9 +1334,9 @@ func TestInvestigateNoHostInRows(t *testing.T) {
 func TestInvestigateRowsStayOneLine(t *testing.T) {
 	t.Parallel()
 	dir := invBed(t, func(s *invSet) {
-		s.results["event-order"]["records"].(map[string]any)["event-order"].(map[string]any)["fast"] = "a|b\nc"
+		invFields(s, "event-order", "event-order")["fast"] = "a|b\nc"
 	})
-	r := invRun(t, dir, "", invCopy(t, nil, nil))
+	r := invRun(t, dir, "")
 	if r.code != 0 {
 		t.Fatalf("exit %d\n%s", r.code, r.out)
 	}

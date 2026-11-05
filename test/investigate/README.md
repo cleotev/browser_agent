@@ -29,13 +29,13 @@ A run leaves these files in `$LBA_GATE_OUT`:
 | Path | What it is |
 |---|---|
 | `records.md` | The rows. |
-| `evidence/` | Results, reports, AX files, and images. A row names the file. |
+| `evidence/` | Results, reports, AX files, and images. A row names the file. `<snippet>.failed` holds the reason of a snippet that threw or gave `ok:false`. |
 | `snippets/` | The snippets with the two tokens filled. |
 | `server.log` | One JSON line for each request to the test server. |
 | `<name>.json`, `<name>.out` | The probe list and output of each step. |
 | `audit.jsonl` | A copy of the audit log, from `enable-column`. |
 
-Each run starts by removing `records.md`, `evidence/`, and `snippets/`, so no old row or result counts.
+`inv_start` removes `records.md`, `evidence/`, and `snippets/`, and it truncates `server.log`, so no old row, result, or request counts.
 
 ## Order of a run
 
@@ -68,6 +68,8 @@ The form of a record line in this file is `` Record: `<id>` | <spec sections> | 
 
 **One failed item loses no other.** A failed item writes a `blocked` row of the form `BLOCKED: <reason>. <fields so far>`. `m1_step` stops its Chrome, and the run goes on. The run exits 1 at the end if any step is blocked. An item with no row at the exit gets a `blocked` row that says the run stopped first.
 
+Items that share a snippet share its answer. A throw or `ok:false` blocks each of them with the one reason and no new Chrome. Only a run with no result line, which is a transport fault, gets a new try from the next item.
+
 **A finding is not a failure.** If the code uses a method and the measure picks another, or a field leaks, the status stays `verified`, the row has `DEFECT=<what>`, and a `NOTE DEFECT <id>: ...` line prints. The exit code does not change. The gate files the defect.
 
 `navigate-method` and `page-text-method` read the method of the code from `extension/src/nav_method.ts` and `extension/src/tools/pageText.ts`. If no method is found there, the row has `code=unknown` and is blocked.
@@ -84,7 +86,7 @@ Each snippet returns `{ok:true, records:{<id>:{...}}, detail:{...}}`, and it clo
 
 ## Prelude
 
-`run.sh` passes this file before each snippet. It sets `globalThis.inv`. `textNames` and `FIELD_ROLES` are copies of `extension/src/tools/pageText.ts`, and a test compares the role set. `HIDDEN_DROP` and `FIELDS_DROP` are the one list of `DROP` markers of the snippets. `item` turns a throw or a late snippet into `{ok:false, error, log}`, below the limit of the debug step.
+`run.sh` passes this file before each snippet. It sets `globalThis.inv`. `textNames` and `FIELD_ROLES` are copies of `extension/src/tools/pageText.ts`, and a test compares the role set. `go` is `Page.navigate` in the typed form of `extension/src/nav_method.ts`, and `errorText` gives the text of a throw. `HIDDEN_DROP` and `FIELDS_DROP` are the one list of `DROP` markers of the snippets. `item` turns a throw or a late snippet into `{ok:false, error, log}`, below the limit of `scratch debug`.
 
 ```js snippet=prelude
 (() => {
@@ -102,8 +104,10 @@ Each snippet returns `{ok:true, records:{<id>:{...}}, detail:{...}}`, and it clo
   ];
 
   const yesNo = (flag) => (flag ? "yes" : "no");
+  const errorText = (thrown) => String(thrown?.message ?? thrown);
   const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
   const send = (tabId, method, params) => chrome.debugger.sendCommand({ tabId }, method, params);
+  const go = (tabId, url) => send(tabId, "Page.navigate", { url, transitionType: "typed" });
   const attach = (tabId) => chrome.debugger.attach({ tabId }, "1.3");
 
   const detach = async (tabId) => {
@@ -199,15 +203,15 @@ Each snippet returns `{ok:true, records:{<id>:{...}}, detail:{...}}`, and it clo
     try {
       return await Promise.race([fn(log), deadline]);
     } catch (thrown) {
-      return { ok: false, error: String(thrown?.message ?? thrown), log };
+      return { ok: false, error: errorText(thrown), log };
     } finally {
       clearTimeout(timer);
     }
   };
 
   globalThis.inv = {
-    BASE, CLOSED, FIELD_ROLES, HIDDEN_DROP, FIELDS_DROP, yesNo, sleep, send, attach, detach, openTab, closeTab,
-    nextComplete, evalIn, listen, textNames, item,
+    BASE, CLOSED, FIELD_ROLES, HIDDEN_DROP, FIELDS_DROP, yesNo, errorText, sleep, send, go, attach, detach, openTab,
+    closeTab, nextComplete, evalIn, listen, textNames, item,
   };
   return true;
 })();
@@ -307,7 +311,7 @@ Record: `navigate-method` | 18 item 9.3, 12.5 | code=<method>; typed=<sfu,sfs,re
     try {
       await inv.attach(first);
       const url = page("page-navigate");
-      const reply = await inv.nextComplete(first, () => inv.send(first, "Page.navigate", { url, transitionType: "typed" }));
+      const reply = await inv.nextComplete(first, () => inv.go(first, url));
       const byPage = await inv.send(first, "Page.getNavigationHistory");
       await inv.nextComplete(second, () => chrome.tabs.update(second, { url: page("tabs-update") }));
       await inv.attach(second);
@@ -380,7 +384,7 @@ Record: `page-text-method` | 18.1 | code=<method>; winner=<method>; ax_leaks=<n>
     };
     const inOrder = (text) => {
       const seen = text.match(/LBA-LONG-P[0-9]+/g) ?? [];
-      return seen.length > 0 && seen.every((marker, index) => index === 0 || seen[index - 1] < marker) ? "yes" : "no";
+      return inv.yesNo(seen.length > 0 && seen.every((marker, index) => index === 0 || seen[index - 1] < marker));
     };
     const count = (text, page) => ({
       leaks: page.drop.filter((marker) => text.includes(marker)).length,
@@ -412,11 +416,11 @@ Record: `page-text-method` | 18.1 | code=<method>; winner=<method>; ax_leaks=<n>
             await capture();
             enableNeeded = "no";
             await inv.send(tab, "DOMSnapshot.disable").catch((thrown) => {
-              disableError = String(thrown?.message ?? thrown);
+              disableError = inv.errorText(thrown);
             });
           } catch (thrown) {
             enableNeeded = "yes";
-            log.push({ capture_with_no_enable: String(thrown?.message ?? thrown) });
+            log.push({ capture_with_no_enable: inv.errorText(thrown) });
             await inv.send(tab, "DOMSnapshot.enable");
             enabled = true;
           }
@@ -456,7 +460,7 @@ Record: `page-text-method` | 18.1 | code=<method>; winner=<method>; ax_leaks=<n>
         await read(page);
       } catch (thrown) {
         if (!page.real) throw thrown;
-        log.push({ url: page.url, error: String(thrown?.message ?? thrown) });
+        log.push({ url: page.url, error: inv.errorText(thrown) });
       }
     }
     return {
@@ -577,7 +581,7 @@ Record: `event-order` | 17.1 detail 3 | fast=<seq>; slow=<seq>; read_at_complete
       };
       chrome.tabs.onUpdated.addListener(listener);
       try {
-        await inv.send(tab, "Page.navigate", { url, transitionType: "typed" });
+        await inv.go(tab, url);
         seq.push("reply");
         for (const end = Date.now() + 15000; Date.now() < end && first === null; await inv.sleep(50));
         await inv.sleep(500);
@@ -598,7 +602,7 @@ Record: `event-order` | 17.1 detail 3 | fast=<seq>; slow=<seq>; read_at_complete
             fast: quick.seq,
             slow: late.seq,
             read_at_complete: `${late.status},${late.url}`,
-            old_complete: quick.old || late.old ? "yes" : "no",
+            old_complete: inv.yesNo(quick.old || late.old),
           },
         },
         detail: { quick, late },
@@ -626,17 +630,17 @@ Record: `data-error-text` | 17.1 details 1, 4 | page_navigate=<text>; tabs_updat
         const reply = await fn();
         return reply?.errorText ?? "no error";
       } catch (thrown) {
-        return String(thrown?.message ?? thrown);
+        return inv.errorText(thrown);
       }
     };
     try {
       await inv.attach(tab);
-      const page_navigate = await answer(() => inv.send(tab, "Page.navigate", { url, transitionType: "typed" }));
+      const page_navigate = await answer(() => inv.go(tab, url));
       await inv.sleep(1500);
       const tabs_update = await answer(() => chrome.tabs.update(tab, { url }));
       await inv.sleep(1500);
       const { url: url_after } = await chrome.tabs.get(tab);
-      const net_form = /^net::ERR_[A-Z0-9_]+$/.test(page_navigate) ? "yes" : "no";
+      const net_form = inv.yesNo(/^net::ERR_[A-Z0-9_]+$/.test(page_navigate));
       return { ok: true, records: { "data-error-text": { page_navigate, tabs_update, url_after, net_form } }, detail: {} };
     } finally {
       await inv.closeTab(tab);
@@ -769,11 +773,11 @@ Record: `singleton-exit` | 7.6.1, 12 item 4 | open_exit=<n>; closed_exit=<n>; no
 
 Chrome starts one host process for each port, and a profile with the extension opens one port (`docs/M1_PROJECT_PLAN.md` 6.5, note 1). `Default` runs, `scratch second` opens `Profile 1`, and the step counts the children of Chrome that run `lba`.
 
-Failure: `hosts=0` saves `evidence/hosts-children.txt` and blocks as "not direct children".
+Failure: `hosts=0` saves `evidence/hosts-children.txt` and blocks.
 
 Record: `host-per-profile` | M1 plan 6.5 note 1 | profiles=2; hosts=<n>; one_per_profile=<yes|no>
 
-# Added by the issue
+# Group, AX, and profile facts
 
 ## `group-move`: Move a tab group to another window through the API
 
@@ -877,7 +881,7 @@ Record: `tab-replaced` | 17.1 Tabs and groups | fired=<yes|no>; trigger=tabs.dis
 
 ## `ax-search-combobox`: Read the AX roles of search, combobox, and select fields
 
-`fields.html` holds the fields that `hidden.html` lacks. This item shares the run of `ax-values`, and a failed run gets one new try here.
+`fields.html` holds the fields that `hidden.html` lacks. This item shares the run of `ax-values`.
 
 Failure: as `ax-values`.
 
@@ -885,7 +889,7 @@ Record: `ax-search-combobox` | 17.1 detail 7 | search_role=<r>; combo_role=<r>; 
 
 ## `last-active-profiles`: Read the profile keys of Local State
 
-`Default` runs, `scratch second` opens `Profile 1`, and Chrome stops, because it writes the file at its end. The read goes through `inv_home_file`, which refuses any home but the scratch home of this run.
+`Default` runs, `scratch second` opens `Profile 1`, and Chrome stops, because it writes the file at its end. The read goes through `m1_scratch_file`, which refuses any home but the scratch home of this run.
 
 Failure: the guard refuses a path outside the scratch home and reads nothing. A missing key shows as `null`, which is a result.
 
@@ -917,7 +921,7 @@ Record: `complete-fires` | 17.1 details 3, 4 | about_blank=<yes|no>; same_doc=<y
       }
       if (method === "Page.frameNavigated" && params.type === "BackForwardCacheRestore") restored = true;
     };
-    const go = (url) => inv.send(tab, "Page.navigate", { url, transitionType: "typed" });
+    const go = (url) => inv.go(tab, url);
     const watch = async (start) => {
       const statuses = [];
       const listener = (id, change) => {
@@ -952,7 +956,7 @@ Record: `complete-fires` | 17.1 details 3, 4 | about_blank=<yes|no>; same_doc=<y
         try {
           back = await pair("https://example.com/?a=1", "https://example.com/?b=1");
         } catch (thrown) {
-          notUsed.push(`example.com: ${String(thrown?.message ?? thrown)}`);
+          notUsed.push(`example.com: ${inv.errorText(thrown)}`);
         }
       }
       return {
@@ -1065,10 +1069,10 @@ Record: `history-dead-page` | 17.1 detail 4 | reply=<json>; complete=<yes|no>; u
     };
     try {
       await inv.attach(tab);
-      const failed = await inv.send(tab, "Page.navigate", { url: dead, transitionType: "typed" });
+      const failed = await inv.go(tab, dead);
       await inv.sleep(1500);
       const url = `${inv.BASE}/state.html`;
-      await inv.nextComplete(tab, () => inv.send(tab, "Page.navigate", { url, transitionType: "typed" }));
+      await inv.nextComplete(tab, () => inv.go(tab, url));
       const { currentIndex, entries } = await inv.send(tab, "Page.getNavigationHistory");
       const entry = entries.find((candidate) => candidate.url === dead) ?? entries[currentIndex - 1];
       chrome.tabs.onUpdated.addListener(listener);
@@ -1080,10 +1084,10 @@ Record: `history-dead-page` | 17.1 detail 4 | reply=<json>; complete=<yes|no>; u
         records: {
           "history-dead-page": {
             reply: JSON.stringify(reply ?? {}),
-            complete: statuses.includes("complete") ? "yes" : "no",
+            complete: inv.yesNo(statuses.includes("complete")),
             url_after: after.url,
             status_after: after.status,
-            error_text: reply?.errorText === undefined ? "no" : "yes",
+            error_text: inv.yesNo(reply?.errorText !== undefined),
           },
         },
         detail: { first_reply: failed, statuses, entries },

@@ -900,10 +900,7 @@ func TestMakeAcceptanceChrome(t *testing.T) {
 	const script = "test/acceptance/m1_chrome.sh"
 	label := "m1_chrome M1_BIN=$M1_BIN"
 	calls := func(bin string) []string {
-		return slices.Concat([]string{goBuildCall}, gateToolCalls(bin), []string{
-			"go CGO_ENABLED=0 build -tags lbatest -o " + bin + "/lba ./cmd/lba",
-			"go CGO_ENABLED=0 build -o " + bin + "/ ./test/probe ./test/server",
-		})
+		return slices.Concat([]string{goBuildCall}, gateToolCalls(bin), []string{tagLbaCall(bin), gateProbeServerCall(bin)})
 	}
 	t.Run("the tagged lba comes before the script", func(t *testing.T) {
 		b := newMakeBed(t, bedOptions{})
@@ -933,6 +930,11 @@ func tagLbaCall(bin string) string {
 	return "go CGO_ENABLED=0 build -tags lbatest -o " + bin + "/lba ./cmd/lba"
 }
 
+// gateProbeServerCall builds the two other programs of a gate run.
+func gateProbeServerCall(bin string) string {
+	return "go CGO_ENABLED=0 build -o " + bin + "/ ./test/probe ./test/server"
+}
+
 // investigateToolCall builds the investigate program.
 func investigateToolCall(bin string) string {
 	return "go CGO_ENABLED=0 build -o " + bin + "/investigate ./test/investigate"
@@ -953,7 +955,7 @@ func TestMakeInvestigate(t *testing.T) {
 		return slices.Concat(toPreflight(bin), []string{
 			goBuildCall,
 			tagLbaCall(bin),
-			"go CGO_ENABLED=0 build -o " + bin + "/ ./test/probe ./test/server",
+			gateProbeServerCall(bin),
 			investigateToolCall(bin),
 		})
 	}

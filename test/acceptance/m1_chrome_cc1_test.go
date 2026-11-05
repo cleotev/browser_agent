@@ -792,8 +792,8 @@ func TestM1ChromeNoteWords(t *testing.T) {
 }
 
 // m1Sourcing writes a script with this body beside a copy of the gate script, at the
-// path and depth of test/investigate/run.sh, and returns its path. The body comes
-// after the source line.
+// path of test/investigate/run.sh, and returns its path. The body comes after the
+// source line.
 func m1Sourcing(t *testing.T, body string) string {
 	t.Helper()
 	tree := filepath.Dir(filepath.Dir(filepath.Dir(cc2Copy(t))))
@@ -852,17 +852,62 @@ func TestM1ChromeNoteCap(t *testing.T) {
 	}
 }
 
-// A trap of its own would be lost at cc2_server, so m1_at_exit is how a sourcing
-// script gets its end. m1RunScript fails on a server that stayed.
+// m1_main arms the one trap, so m1_at_exit is how a sourcing script gets its end. It
+// runs after a good run and after a failed prerequisite, and a dry run has no end.
+// m1RunScript fails on a server that stayed.
 func TestM1ChromeAtExitHook(t *testing.T) {
 	t.Parallel()
-	dir := cc2Stubs(t, nil)
 	script := m1Sourcing(t, `m1_at_exit() { cc2_server_stop; echo hook ran; }
-LBA_GATE_OUT=$M1STUB_DIR
-cc2_server`)
-	r := m1RunScript(t, "", script, dir, "", dir)
-	if r.code != 0 || r.out != "hook ran\n" {
-		t.Errorf("exit %d, output %q", r.code, r.out)
+hook_steps() { :; }
+m1_main "$@"`)
+	t.Run("a run", func(t *testing.T) {
+		t.Parallel()
+		dir := cc2Stubs(t, nil)
+		r := m1RunScript(t, "hook", script, dir, "", dir)
+		if r.code != 0 || !strings.HasSuffix(r.out, "hook ran\n") {
+			t.Errorf("exit %d, output %q", r.code, r.out)
+		}
+	})
+	t.Run("a failed prerequisite", func(t *testing.T) {
+		t.Parallel()
+		dir := cc2Stubs(t, nil)
+		r := m1RunScript(t, "hook", script, dir, "", t.TempDir())
+		if r.code != 1 || !strings.Contains(r.out, "FAIL prereq: no tool") || !strings.HasSuffix(r.out, "hook ran\n") {
+			t.Errorf("exit %d, output %q", r.code, r.out)
+		}
+	})
+	// run.sh rewrites records.md from this hook, so a call with no tools must not reach it.
+	t.Run("no M1_BIN", func(t *testing.T) {
+		t.Parallel()
+		dir := cc2Stubs(t, nil)
+		r := m1RunScript(t, "hook", script, dir, "", "")
+		if r.code != 1 || !strings.Contains(r.out, "FAIL prereq: M1_BIN is not set") || strings.Contains(r.out, "hook ran") {
+			t.Errorf("exit %d, output %q", r.code, r.out)
+		}
+	})
+	t.Run("a dry run", func(t *testing.T) {
+		t.Parallel()
+		dir := cc2Stubs(t, nil)
+		r := m1RunScript(t, "hook", script, dir, "", dir, "--dry-run")
+		if r.code != 0 || strings.Contains(r.out, "hook ran") {
+			t.Errorf("exit %d, output %q", r.code, r.out)
+		}
+	})
+}
+
+// A probe that has gone writes no more, so the step must not wait out the 70 s.
+func TestM1ChromeGoneProbeFailsAtOnce(t *testing.T) {
+	t.Parallel()
+	canned := cc2Canned()
+	canned["t19"] = canned["t19"][:1]
+	dir := cc2Stubs(t, canned)
+	start := time.Now()
+	r := cc2RunScript(t, cc2Copy(t), dir, "", dir)
+	if r.code != 1 || !strings.Contains(r.out, "FAIL T19: no reply to probe step 2") || !strings.Contains(r.out, "the probe has ended") {
+		t.Errorf("exit %d\n%s", r.code, r.out)
+	}
+	if took := time.Since(start); took > 30*time.Second {
+		t.Errorf("the run took %s", took)
 	}
 }
 

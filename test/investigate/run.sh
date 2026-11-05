@@ -31,14 +31,11 @@ INV_README=$M1_ROOT/test/investigate/README.md
 INV_HOST_WAIT=${INV_HOST_WAIT:-20}
 INV_QUIT_WAIT=${INV_QUIT_WAIT:-15}
 INV_SQLITE=${INV_SQLITE:-/usr/bin/sqlite3}
-INV_CHROME_DIR='Library/Application Support/Google/Chrome'
 INV_ITEM= # The item of the step that runs.
 INV_STARTED=0
 INV_CLOSED=
 INV_RC=0    # The exit code of the last inv_part.
 INV_HOSTS=0 # The count of the last inv_wait_hosts.
-INV_FILE=   # The path of the last inv_home_file.
-INV_TYPED=  # The value of the last inv_history.
 
 # The one list of items, in run order: id|kind|snippet|title. A kind is debug, uidrive,
 # proof, or local. Debug items come first, because they need neither a pairing nor the
@@ -68,7 +65,13 @@ enable-column|proof|-|Read the CDP list of each M1 tool from the audit log
 singleton-exit|local|-|Read the exit codes of the second process
 tool-list-size|local|-|Measure tools/list and project the P0 list'
 
-inv_ids() { printf '%s\n' "$INV_ITEMS" | cut -d'|' -f1; }
+# inv_column prints column $1 of each item.
+inv_column() { printf '%s\n' "$INV_ITEMS" | cut -d'|' -f"$1"; }
+
+inv_ids() { inv_column 1; }
+
+# inv_fences prints the name of each snippet fence of the README.
+inv_fences() { sed -n 's/^```js snippet=//p' "$INV_README"; }
 
 # inv_field prints column $2 of item $1, or nothing for a frame step.
 inv_field() { printf '%s\n' "$INV_ITEMS" | awk -F'|' -v id="$1" -v n="$2" '$1 == id { print $n }'; }
@@ -109,20 +112,16 @@ inv_check_readme() {
     [ "$n" = 1 ] || faults="$faults; $n record lines for $id"
   done
   for id in $(sed -n 's/^Record: `\([^`]*\)`.*/\1/p' "$INV_README"); do
-    case " $(printf '%s ' $ids)" in
-      *" $id "*) ;;
-      *) faults="$faults; record line with unknown id $id" ;;
-    esac
+    printf '%s\n' "$ids" | grep -qxF -- "$id" || faults="$faults; record line with unknown id $id"
   done
-  fences=$(sed -n 's/^```js snippet=//p' "$INV_README")
-  for name in prelude $(printf '%s\n' "$INV_ITEMS" | cut -d'|' -f3 | grep -vx -- '-' | sort -u); do
+  fences=$(inv_fences)
+  for name in prelude $(inv_column 3 | grep -vx -- '-' | sort -u); do
     n=$(printf '%s\n' "$fences" | grep -cx -- "$name" || true)
     [ "$n" != 0 ] || faults="$faults; no fence for snippet $name"
     [ "$n" -le 1 ] || faults="$faults; $n fences for snippet $name"
   done
   for name in $fences; do
-    n=$(printf 'prelude\n%s\n' "$(printf '%s\n' "$INV_ITEMS" | cut -d'|' -f3)" | grep -cx -- "$name" || true)
-    [ "$n" != 0 ] || faults="$faults; fence $name has no user"
+    { printf 'prelude\n'; inv_column 3; } | grep -qxF -- "$name" || faults="$faults; fence $name has no user"
   done
   for name in $(inv_shape); do
     faults="$faults; fence $name breaks the shape rule"
@@ -134,7 +133,6 @@ inv_prereqs() {
   printf 'PREREQ tool investigate: %s/investigate, for tool-list-size and enable-column\n' "$M1_BIN"
   printf 'PREREQ network: https://example.com/, https://www.apache.org/licenses/LICENSE-2.0, and https://en.wikipedia.org/wiki/Web_browser for page-text-method\n'
   printf 'PREREQ sqlite3: %s for navigate-method. With none, typed_type is unknown\n' "$INV_SQLITE"
-  trap m1_at_exit EXIT
   inv_check_readme
 }
 
@@ -149,15 +147,12 @@ inv_snippets() {
 }
 
 # inv_render fills the two tokens. Both sit in string literals, so the raw text also
-# passes node --check.
+# passes node --check. inv_start emptied the folder, so the glob holds only the fences.
+# -i '' is the form of BSD sed, and a GNU sed can come first in PATH.
 inv_render() {
-  local dir=$LBA_GATE_OUT/snippets name
+  local dir=$LBA_GATE_OUT/snippets
   inv_snippets "$dir"
-  for name in $(sed -n 's/^```js snippet=//p' "$INV_README"); do
-    sed -e "s|__LBA_BASE__|http://127.0.0.1:$CC2_PORT|g" -e "s|__LBA_CLOSED__|$INV_CLOSED|g" \
-      "$dir/$name.js" > "$dir/$name.js.tmp"
-    mv -- "$dir/$name.js.tmp" "$dir/$name.js"
-  done
+  /usr/bin/sed -i '' -e "s|__LBA_BASE__|http://127.0.0.1:$CC2_PORT|g" -e "s|__LBA_CLOSED__|$INV_CLOSED|g" "$dir"/*.js
 }
 
 # inv_start clears what an earlier run left, so no old row or result counts here.
@@ -179,7 +174,7 @@ inv_ev() { printf '%s/evidence/%s' "$LBA_GATE_OUT" "$1"; }
 # step keeps its fields, so they live in a file.
 inv_set() { printf '%s=%s; ' "$1" "$2" >> "$(inv_ev "$INV_ITEM.fields")"; }
 
-# inv_fields prints the fields of item $1 as one line.
+# inv_fields prints the fields of item $1 as one line, whatever newlines a value holds.
 inv_fields() {
   local file
   file=$(inv_ev "$1.fields")
@@ -196,14 +191,12 @@ inv_defect() {
 }
 
 # m1_row replaces the row of the frame. PASS is verified and FAIL is blocked. A blocked
-# row keeps the fields so far. Each text goes through m1_note, which scrubs and cuts.
+# row keeps the fields so far. Each text goes through m1_scrub.
 m1_row() {
   local id=$1 status=verified text=$3 file=$LBA_GATE_OUT/records.md kind spec
   if [ "$2" != PASS ]; then
     status=blocked
-    M1_NOTE=${M1_NOTE:-$LBA_GATE_OUT/step-note}
-    m1_note "BLOCKED: ${text%.}. $(inv_fields "$id")"
-    text=$(cat "$M1_NOTE")
+    text=$(m1_scrub "BLOCKED: ${text%.}. $(inv_fields "$id")")
   fi
   kind=$(inv_field "$id" 2)
   spec=$(inv_spec "$id")
@@ -219,16 +212,11 @@ m1_row() {
 m1_at_exit() {
   local id file
   cc2_server_stop
-  [ "$M1_DRY" = 0 ] || return 0
-  if [ -z "${LBA_GATE_OUT:-}" ] || [ ! -d "$LBA_GATE_OUT" ]; then
-    return 0
-  fi
+  [ -d "${LBA_GATE_OUT:-}" ] || return 0
   file=$LBA_GATE_OUT/records.md
   [ "$INV_STARTED" = 1 ] || rm -f -- "$file"
   for id in $(inv_ids); do
-    if [ ! -e "$file" ] || ! grep -qF "| $id |" "$file"; then
-      m1_row "$id" FAIL "the run stopped before this item"
-    fi
+    grep -qsF "| $id |" "$file" || m1_row "$id" FAIL "the run stopped before this item"
   done
   printf 'RECORDS %s\n' "$file"
 }
@@ -242,22 +230,40 @@ inv_part() {
   set -e
 }
 
+# inv_ui_log is cc2_ui with its output in the log.
+inv_ui_log() { cc2_ui "$@" >> "$LBA_GATE_OUT/uidrive.log" 2>&1; }
+
 # inv_ui is cc2_ui for a step that must end on a failure.
 inv_ui() {
   local rc=0
-  cc2_ui "$@" >> "$LBA_GATE_OUT/uidrive.log" 2>&1 || rc=$?
+  inv_ui_log "$@" || rc=$?
   [ "$rc" = 0 ] || m1_fail "uidrive $1 exited with $rc"
 }
 
+# inv_key_front presses one key with Chrome in front, and returns the last code that is
+# not 0. The front pid changes after activate returns, and each key checks it, so each
+# key after an activate waits, as answerDialog of scratch does.
+inv_key_front() {
+  local rc=0
+  inv_ui_log activate || rc=$?
+  sleep "$CC2_SETTLE"
+  inv_ui_log key "$1" || rc=$?
+  return "$rc"
+}
+
 # inv_front_tab brings the last tab to the front. A miss is a note, because the flagged
-# run of bar-height stands in for it. The front pid changes after activate returns, and
-# each key checks it, so each key after an activate waits, as answerDialog of scratch does.
+# run of bar-height stands in for it.
 inv_front_tab() {
   local rc=0
-  cc2_ui activate >> "$LBA_GATE_OUT/uidrive.log" 2>&1 || rc=$?
-  sleep "$CC2_SETTLE"
-  cc2_ui key cmd+9 >> "$LBA_GATE_OUT/uidrive.log" 2>&1 || rc=$?
+  inv_key_front cmd+9 || rc=$?
   [ "$rc" = 0 ] || printf 'NOTE %s: the tab may stay in the back, uidrive exited with %s\n' "$INV_ITEM" "$rc"
+}
+
+# inv_snippet_fail ends a step on a run that gave its answer, a throw or ok:false. A new
+# run gives the same one, so the file keeps the text for the items that share the snippet.
+inv_snippet_fail() {
+  printf '%s\n' "$2" > "$(inv_ev "$1.failed")"
+  m1_fail "$2"
 }
 
 # inv_debug runs one snippet in its own flagged Chrome. An evaluate past the limit is a
@@ -269,11 +275,11 @@ inv_debug() {
   m1_scratch debug --timeout "$limit" --profile Default "$dir/prelude.js" "$dir/$name.js" \
     > "$lines" 2> "$lines.err" || rc=$?
   why=$(/usr/bin/jq -r 'select(.exception != null) | .exception' "$lines" 2> /dev/null | head -n 1)
-  [ -z "$why" ] || m1_fail "snippet $name threw: $why"
+  [ -z "$why" ] || inv_snippet_fail "$name" "snippet $name threw: $why"
   line=$(/usr/bin/jq -c --arg f "$dir/$name.js" 'select(.file == $f)' "$lines" 2> /dev/null) || line=
   [ -n "$line" ] || m1_fail "scratch debug exited with $rc and no line for $name: $(head -c 300 "$lines.err")"
   if ! printf '%s\n' "$line" | /usr/bin/jq -e '.value.ok == true' > /dev/null 2>&1; then
-    m1_fail "snippet $name: $(printf '%s\n' "$line" | /usr/bin/jq -c '[.value.error, .value.log]')"
+    inv_snippet_fail "$name" "snippet $name: $(printf '%s\n' "$line" | /usr/bin/jq -c '[.value.error, .value.log]')"
   fi
   printf '%s\n' "$line" | /usr/bin/jq -c .value > "$(inv_ev "$name.result")"
 }
@@ -284,28 +290,36 @@ inv_take_record() {
   local result=$1 defect
   /usr/bin/jq -e --arg id "$INV_ITEM" '.records[$id] | type == "object"' "$result" > /dev/null 2>&1 ||
     m1_fail "no record for $INV_ITEM in ${result##*/}"
-  /usr/bin/jq -r --arg id "$INV_ITEM" \
-    '.records[$id] | to_entries | map("\(.key)=\(.value | if type == "string" then . else tojson end | gsub("\n"; " ")); ") | join("")' \
-    "$result" | tr -d '\n' >> "$(inv_ev "$INV_ITEM.fields")"
+  /usr/bin/jq -j --arg id "$INV_ITEM" \
+    '.records[$id] | to_entries[] | "\(.key)=\(.value | if type == "string" then . else tojson end); "' \
+    "$result" >> "$(inv_ev "$INV_ITEM.fields")"
   defect=$(/usr/bin/jq -r --arg id "$INV_ITEM" '(.defects // {})[$id] // empty' "$result")
   [ -z "$defect" ] || inv_defect "$defect"
 }
 
-# inv_debug_item runs a debug item. Items that share a snippet share its one good run,
-# and a failed run gets a new try from the next item.
+# inv_debug_item runs a debug item. Items that share a snippet share its one good run
+# and its one answer. Only a transport fault, with no result line, gets a new try from
+# the next item.
 inv_debug_item() {
-  local snippet result
+  local snippet result failed
   snippet=$(inv_field "$INV_ITEM" 3)
   result=$(inv_ev "$snippet.result")
+  failed=$(inv_ev "$snippet.failed")
+  [ ! -s "$failed" ] || m1_fail "$(cat "$failed")"
   [ -s "$result" ] || inv_debug "$snippet" 60s
   inv_take_record "$result"
   inv_done
 }
 
+# inv_need_pid ends a step with no Chrome. Call it as a plain command, never in $( ),
+# because m1_fail must end the step. In inv_children it only keeps the list from an
+# empty pid, so each caller outside $( ) runs it first.
+inv_need_pid() { [ -n "$CC2_PID" ] || m1_fail "a child list with an empty pid"; }
+
 # inv_children prints the child pids of the Chrome of this step, and inv_hosts keeps
 # those that run our binary. A pid from here gets kill -0 and a count, and nothing else.
 inv_children() {
-  [ -n "$CC2_PID" ] || m1_fail "a child list with an empty pid"
+  inv_need_pid
   pgrep -P "$CC2_PID" || true
 }
 
@@ -320,6 +334,7 @@ inv_hosts() {
 # inv_wait_hosts sets INV_HOSTS once the count reaches $1 or the wait ends.
 inv_wait_hosts() {
   local end=$((SECONDS + INV_HOST_WAIT))
+  inv_need_pid
   while :; do
     INV_HOSTS=$(inv_hosts | wc -l | tr -d ' ')
     [ "$INV_HOSTS" -lt "$1" ] || return 0
@@ -331,9 +346,17 @@ inv_wait_hosts() {
 # inv_save_children keeps the evidence of a host that is not a direct child.
 inv_save_children() {
   local child
+  inv_need_pid
   for child in $(inv_children); do
     printf '%s %s\n' "$child" "$(ps -o comm= -p "$child")"
   done > "$(inv_ev "$1-children.txt")"
+}
+
+# inv_no_host ends a step that found no host. A host that is not a direct child shows as
+# no host, so the file of children names that case.
+inv_no_host() {
+  inv_save_children "$1"
+  m1_fail "hosts=0: no direct child of Chrome runs lba, see evidence/$1-children.txt"
 }
 
 # inv_gone waits up to $2 seconds for pid $1 to end. Signal 0 sends nothing.
@@ -370,24 +393,17 @@ inv_inners() {
     "$LBA_GATE_OUT/server.log"
 }
 
-# inv_home_file is the one way to a file of the scratch Chrome. The guard must end the
-# step, so it runs here, as a plain call and not in $( ), and INV_FILE gets the path.
-inv_home_file() {
-  m1_scratch_home investigate
-  INV_FILE=$LBA_TEST_CHROME_HOME/$INV_CHROME_DIR/$1
-}
-
-# inv_history sets INV_TYPED to the core type of the typed visit, the low byte of the
+# inv_history sets typed_type to the core type of the typed visit, the low byte of the
 # stored transition, or to unknown. Chrome has ended, so it holds no lock on the file.
 inv_history() {
   local value=
-  inv_home_file Default/History
-  INV_TYPED=unknown
-  [ -f "$INV_FILE" ] || return 0
-  value=$("$INV_SQLITE" -readonly "$INV_FILE" \
-    "select v.transition & 255 from visits v join urls u on v.url = u.id where u.url like '%via=typed' order by v.id desc limit 1" \
-    2> /dev/null) || value=
-  [ -z "$value" ] || INV_TYPED=$value
+  m1_scratch_file investigate Default/History
+  if [ -f "$M1_FILE" ]; then
+    value=$("$INV_SQLITE" -readonly "$M1_FILE" \
+      "select v.transition & 255 from visits v join urls u on v.url = u.id where u.url like '%via=typed' order by v.id desc limit 1" \
+      2> /dev/null) || value=
+  fi
+  inv_set typed_type "${value:-unknown}"
 }
 
 # inv_second runs one more Chrome process and keeps its result. A refused verb names
@@ -417,7 +433,7 @@ inv_windows() {
   fi
 }
 
-# 1. The bar gets its before value from viewport.html, which reports before the attach.
+# The bar gets its before value from viewport.html, which reports before the attach.
 inv_debugger_bar() {
   local go1=$LBA_GATE_OUT/bar-1.go go2=$LBA_GATE_OUT/bar-2.go list text run=bar source=proof before after
   rm -f -- "$go1" "$go2"
@@ -471,7 +487,7 @@ inv_debugger_bar() {
   inv_done
 }
 
-# 2. The verb refuses unless a recorded Chrome holds the scratch lock, so the process
+# The verb refuses unless a recorded Chrome holds the scratch lock, so the process
 # cannot reach the real Chrome.
 inv_oi4_second_process() {
   cc1_open
@@ -496,21 +512,11 @@ inv_oi4_second_process() {
 # inv_wake_try presses one key and looks for a browser three times. The step that calls
 # it owns the probe, so this one is a foreground list of its own.
 inv_wake_try() {
-  local key=$1 name=oi5-$2 n=0
-  cc2_ui activate >> "$LBA_GATE_OUT/uidrive.log" 2>&1 || true
-  sleep "$CC2_SETTLE"
-  cc2_ui key "$key" >> "$LBA_GATE_OUT/uidrive.log" 2>&1 || printf 'NOTE oi5-wake: uidrive key %s failed\n' "$key"
-  while [ "$n" -lt 3 ]; do
-    cc1_once "$name" "$CC2_STATUS" --profile Default
-    if cc1_block "$name" 1 | /usr/bin/jq -e '.browser.name' > /dev/null; then
-      return 0
-    fi
-    n=$((n + 1))
-  done
-  return 1
+  inv_key_front "$1" || printf 'NOTE oi5-wake: uidrive key %s failed\n' "$1"
+  cc1_try_ready "oi5-$2" 3 --profile Default
 }
 
-# 3. The launch is the first Chrome of this step, so it takes the pid with cc2_adopt.
+# The launch is the first Chrome of this step, so it takes the pid with cc2_adopt.
 # The probe goes on to the launch after a bad first status, and that Chrome needs a
 # record too, or the stop of a failed step leaves it and each later item is refused.
 inv_oi5_wake() {
@@ -577,7 +583,7 @@ inv_nav_proof() {
   m1_scratch stop
 }
 
-# 4. The rule of spec 18, item 9.3. A failed proof part leaves the flagged part, so the
+# The rule of spec 18, item 9.3. A failed proof part leaves the flagged part, so the
 # row keeps those values, and only a missing typed line blocks the row.
 inv_navigate_method() {
   local code why= typed proof flagged tabs pn winner diff=no effect=unknown
@@ -594,7 +600,6 @@ inv_navigate_method() {
   typed=$(inv_headers typed)
   inv_set typed "$typed"
   inv_history
-  inv_set typed_type "$INV_TYPED"
   inv_debug navigate-method 60s
   inv_take_record "$(inv_ev navigate-method.result)"
   proof=$(inv_headers page-navigate-proof)
@@ -636,7 +641,7 @@ inv_navigate_method() {
 # inv_code_text names the method of page_text in the code now.
 inv_code_text() {
   local file=$M1_ROOT/extension/src/tools/pageText.ts
-  if grep -qF '"Accessibility.getFullAXTree"' "$file"; then
+  if grep -qF "\"$CC1_AX_TREE\"" "$file"; then
     printf 'ax\n'
   elif grep -qF '"DOMSnapshot.captureSnapshot"' "$file"; then
     printf 'snapshot\n'
@@ -645,7 +650,7 @@ inv_code_text() {
   fi
 }
 
-# 5. Fewer leaks plus lost markers win. On a tie the code method stays.
+# Fewer leaks plus lost markers win. On a tie the code method stays.
 inv_page_text_method() {
   local code result ax snap winner real
   code=$(inv_code_text)
@@ -671,7 +676,7 @@ inv_page_text_method() {
   inv_done
 }
 
-# 7. The audit file of the whole run counts, so this runs after each other Chrome item.
+# The audit file of the whole run counts, so this runs after each other Chrome item.
 inv_enable_column() {
   local audit=$LBA_TEST_ROOT/state/audit.jsonl copy=$LBA_GATE_OUT/audit.jsonl report rows unknown list
   report=$(inv_ev enable.txt)
@@ -713,9 +718,9 @@ inv_report() {
   }' "$2"
 }
 
-# 8. The tool makes its own root, so this needs no Chrome and leaves the run alone.
+# The tool makes its own root, so this needs no Chrome and leaves the run alone.
 inv_tool_list_size() {
-  local report on off note over=no
+  local report on off note
   report=$(inv_ev toolsize.txt)
   [ -x "$M1_BIN/investigate" ] || m1_fail "no tool $M1_BIN/investigate"
   "$M1_BIN/investigate" toolsize --lba "$M1_BIN/lba" --probe "$M1_BIN/probe" > "$report" 2> "$report.err" ||
@@ -727,16 +732,17 @@ inv_tool_list_size() {
   inv_set method bytes/4
   inv_set projection_on "$(inv_report "$on" "$report" tokens)"
   inv_set projection_off "$(inv_report "$off" "$report" tokens)"
-  if [ "$(inv_report "$on" "$report" over_budget)" = true ] || [ "$(inv_report "$off" "$report" over_budget)" = true ]; then
-    over=yes
+  note=$(sed -n '/^REPORT/p' "$report") # The tool prints this line only over the budget.
+  if [ -n "$note" ]; then
+    inv_set over_budget yes
+    printf 'NOTE %s\n' "$note"
+  else
+    inv_set over_budget no
   fi
-  inv_set over_budget "$over"
-  note=$(sed -n '/^REPORT/p' "$report")
-  [ -z "$note" ] || printf 'NOTE %s\n' "$note"
   inv_done
 }
 
-# 9. No tool call comes before the host, because that is what this item shows.
+# No tool call comes before the host, because that is what this item shows.
 inv_onstartup_connect() {
   local begin=$SECONDS
   cc2_start Default
@@ -744,27 +750,22 @@ inv_onstartup_connect() {
   inv_set host "$INV_HOSTS"
   inv_set s_to_host $((SECONDS - begin))
   inv_set first_tool none
-  if [ "$INV_HOSTS" = 0 ]; then
-    inv_save_children onstartup
-    m1_fail "hosts=0: no direct child of Chrome runs lba, see evidence/onstartup-children.txt"
-  fi
+  [ "$INV_HOSTS" != 0 ] || inv_no_host onstartup
   cc1_ready --profile Default
   inv_set hello yes
   m1_scratch stop
   inv_done
 }
 
-# 10. The press takes the pid of the Chrome that this step started, through cc2_ui. The
+# The press takes the pid of the Chrome that this step started, through cc2_ui. The
 # pid of the host only gets signal 0.
 inv_quit_eof() {
   local go=$LBA_GATE_OUT/quit.go host how=menu begin code rc=0
   rm -f -- "$go"
   cc1_open
+  inv_need_pid
   host=$(inv_hosts | head -n 1)
-  if [ -z "$host" ]; then
-    inv_save_children quit
-    m1_fail "hosts=0: no direct child of Chrome runs lba, see evidence/quit-children.txt"
-  fi
+  [ -n "$host" ] || inv_no_host quit
   cc2_probe quit "$CC2_STATUS,{\"wait_file\":\"$go\",\"timeout\":\"120s\"},$CC2_STATUS" --profile Default
   cc2_want_step 1 '.browser.name != null' "browser_status while Chrome runs"
   cc2_ui press --menu --name Quit >> "$LBA_GATE_OUT/uidrive.log" 2>&1 || rc=$?
@@ -789,7 +790,7 @@ inv_quit_eof() {
   inv_done
 }
 
-# 14. It reads the results of oi4-second-process, so it starts no Chrome.
+# It reads the results of oi4-second-process, so it starts no Chrome.
 inv_singleton_exit() {
   local open closed nonzero=no
   if [ ! -s "$(inv_ev oi4-open.result)" ] || [ ! -s "$(inv_ev oi4-closed.result)" ]; then
@@ -807,7 +808,6 @@ inv_singleton_exit() {
   inv_done
 }
 
-# 15. A host that is not a direct child shows as no host, so that case names itself.
 inv_host_per_profile() {
   local one=no
   cc1_open
@@ -815,29 +815,26 @@ inv_host_per_profile() {
   inv_wait_hosts 2
   inv_set profiles 2
   inv_set hosts "$INV_HOSTS"
-  if [ "$INV_HOSTS" = 0 ]; then
-    inv_save_children hosts
-    m1_fail "hosts=0: not direct children of Chrome, see evidence/hosts-children.txt"
-  fi
+  [ "$INV_HOSTS" != 0 ] || inv_no_host hosts
   [ "$INV_HOSTS" != 2 ] || one=yes
   inv_set one_per_profile "$one"
   m1_scratch stop
   inv_done
 }
 
-# 19. Chrome writes the file at its end, so the read comes after the stop. A missing
+# Chrome writes the file at its end, so the read comes after the stop. A missing
 # key prints as null, which is a result.
 inv_last_active_profiles() {
   cc1_open
   inv_second profiles-second "Profile 1"
   sleep "$CC2_SETTLE"
   m1_scratch stop
-  inv_home_file "Local State"
-  [ -f "$INV_FILE" ] || m1_fail "no file Local State in the scratch home"
-  /usr/bin/jq -e . "$INV_FILE" > /dev/null 2>&1 || m1_fail "Local State is not JSON"
-  inv_set last_used "$(/usr/bin/jq -c .profile.last_used "$INV_FILE")"
-  inv_set last_active_profiles "$(/usr/bin/jq -c .profile.last_active_profiles "$INV_FILE")"
-  inv_set info_cache "$(/usr/bin/jq -c '.profile.info_cache | if . == null then null else keys end' "$INV_FILE")"
+  m1_scratch_file investigate "Local State"
+  [ -f "$M1_FILE" ] || m1_fail "no file Local State in the scratch home"
+  /usr/bin/jq -e . "$M1_FILE" > /dev/null 2>&1 || m1_fail "Local State is not JSON"
+  inv_set last_used "$(/usr/bin/jq -c .profile.last_used "$M1_FILE")"
+  inv_set last_active_profiles "$(/usr/bin/jq -c .profile.last_active_profiles "$M1_FILE")"
+  inv_set info_cache "$(/usr/bin/jq -c '.profile.info_cache | if . == null then null else keys end' "$M1_FILE")"
   inv_done
 }
 

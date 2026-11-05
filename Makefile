@@ -3,8 +3,8 @@ export CGO_ENABLED := 0
 EXT_PRESENT := $(wildcard extension/package.json)
 EXT_STAMP := extension/node_modules/.stamp
 
-.PHONY: build test vet gate-tools gate-preflight gate-run-tools acceptance-chrome \
-	acceptance-lifecycle investigate-tool investigate toolsize
+.PHONY: build test vet gate-tools gate-preflight gate-lba gate-run-tools \
+	acceptance-chrome acceptance-lifecycle investigate-tool investigate toolsize
 
 # Each target installs through a sub-make and runs tsc, so two targets under -j
 # would empty node_modules and write dist/ under each other.
@@ -44,9 +44,13 @@ gate-tools:
 gate-preflight: gate-tools
 	"$(GATE_BIN)/scratch" preflight
 
-# The lba of a gate needs the tag: a build with no tag reaches the real Chrome.
-gate-run-tools: build gate-tools
+# The lba of a gate needs the tag: a build with no tag reaches the real Chrome, and
+# investigate refuses one.
+gate-lba:
+	mkdir -p "$(GATE_BIN)"
 	go build -tags lbatest -o "$(GATE_BIN)/lba" ./cmd/lba
+
+gate-run-tools: build gate-tools gate-lba
 	go build -o "$(GATE_BIN)/" ./test/probe ./test/server
 
 # G1. It starts a scratch Chrome, so it is not part of test. Run gate-preflight first.
@@ -73,10 +77,8 @@ investigate-tool:
 investigate: gate-preflight gate-run-tools investigate-tool
 	M1_BIN="$(GATE_BIN)" test/investigate/run.sh $(if $(filter 1,$(GATE_DRY_RUN)),--dry-run)
 
-# No Chrome and no swiftc. The tag is for the same reason as above: lba runs here, and
-# investigate refuses one with no tag.
-toolsize: investigate-tool
-	go build -tags lbatest -o "$(GATE_BIN)/lba" ./cmd/lba
+# No Chrome and no swiftc.
+toolsize: investigate-tool gate-lba
 	go build -o "$(GATE_BIN)/probe" ./test/probe
 	"$(GATE_BIN)/investigate" toolsize --lba "$(GATE_BIN)/lba" --probe "$(GATE_BIN)/probe"
 

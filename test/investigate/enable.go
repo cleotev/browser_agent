@@ -37,9 +37,6 @@ func (c *toolCounts) add(line audit.End) {
 	default:
 		c.known++
 	}
-	if c.cdp == nil {
-		c.cdp = map[string]bool{}
-	}
 	for _, command := range line.CDP {
 		c.cdp[command] = true
 	}
@@ -75,9 +72,6 @@ func runEnable(args []string, stdout, stderr io.Writer) int {
 	}
 	for _, name := range m1Tools {
 		c := counts[name]
-		if c == nil {
-			c = &toolCounts{}
-		}
 		row := "yes"
 		if name == noRowTool {
 			row = "no"
@@ -92,7 +86,7 @@ func runEnable(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// readAudit returns the counts of each M1 tool in the log at path, and the
+// readAudit returns the counts of every M1 tool in the log at path, and the
 // number of end lines of other tools. The daemon logs a call to a name it does
 // not have, so such a line is valid. A bad line is an error with its number, and so
 // is a log with no end line. Start lines count for nothing.
@@ -101,7 +95,10 @@ func readAudit(path string) (map[string]*toolCounts, int, error) {
 	if err != nil {
 		return nil, 0, err
 	}
-	counts := map[string]*toolCounts{}
+	counts := make(map[string]*toolCounts, len(m1Tools))
+	for _, name := range m1Tools {
+		counts[name] = &toolCounts{cdp: map[string]bool{}}
+	}
 	number, ends, other := 0, 0, 0
 	for line := range bytes.Lines(data) {
 		number++
@@ -117,14 +114,12 @@ func readAudit(path string) (map[string]*toolCounts, int, error) {
 			return nil, 0, fmt.Errorf("%s: line %d: event %q is not start or end", path, number, entry.Event)
 		}
 		ends++
-		if !slices.Contains(m1Tools, entry.Tool) {
+		c, ok := counts[entry.Tool]
+		if !ok {
 			other++
 			continue
 		}
-		if counts[entry.Tool] == nil {
-			counts[entry.Tool] = &toolCounts{}
-		}
-		counts[entry.Tool].add(entry)
+		c.add(entry)
 	}
 	if ends == 0 {
 		return nil, 0, errors.New(path + ": no end line")

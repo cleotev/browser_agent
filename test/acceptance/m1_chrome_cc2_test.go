@@ -222,6 +222,20 @@ func TestM1ChromeScriptRule(t *testing.T) {
 			t.Errorf("the script has %q", banned)
 		}
 	}
+	// One route to a file of the scratch Chrome, and the guard comes first on it.
+	if n := strings.Count(script, "Application Support"); n != 1 {
+		t.Errorf("%d copies of the Chrome folder, want the one constant", n)
+	}
+	if n := strings.Count(script, "$LBA_TEST_CHROME_HOME/"); n != 1 {
+		t.Errorf("%d paths built on the home, want the one in m1_scratch_file", n)
+	}
+	guarded := "m1_scratch_file() {\n  m1_scratch_home \"$1\"\n  M1_FILE=$LBA_TEST_CHROME_HOME/$M1_CHROME_DIR/$2\n}\n"
+	if !strings.Contains(script, guarded) {
+		t.Error("m1_scratch_file must run the guard, then build the path")
+	}
+	if strings.Contains(script, "$(m1_scratch_file") || strings.Contains(script, "$(m1_scratch_home") {
+		t.Error("in $( ) the guard cannot end a step")
+	}
 }
 
 func TestM1ChromeStubRunCC2(t *testing.T) {

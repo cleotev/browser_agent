@@ -115,9 +115,11 @@ func TestDebugExceptionExitsOne(t *testing.T) {
 	}
 }
 
+// The search has its own limit, so a long snippet limit must not stretch it.
 func TestDebugNoWorker(t *testing.T) {
 	b, o := debugBed(t, "no-worker")
-	o.Timeout = 100 * time.Millisecond
+	b.timing.Ready = 100 * time.Millisecond
+	o.Timeout = time.Hour
 	o.Files = []string{snippet(t, "a.js", "1")}
 	err := b.Debug(o, &bytes.Buffer{})
 	if err == nil || !strings.Contains(err.Error(), "no worker target") {

@@ -111,6 +111,14 @@ func (b *bed) run(t *testing.T, args ...string) (string, string, int) {
 	return "", "", 0
 }
 
+// start runs the start verb with this test as the owner.
+func (b *bed) start(t *testing.T) {
+	t.Helper()
+	if _, stderr, code := b.run(t, "start", "--owner", strconv.Itoa(os.Getpid())); code != 0 {
+		t.Fatalf("start: exit %d: %s", code, stderr)
+	}
+}
+
 func (b *bed) records(t *testing.T) []scratch.Record {
 	t.Helper()
 	list, err := scratch.ReadRecords(b.l)
@@ -339,9 +347,7 @@ func (b *bed) fakeRun(t *testing.T) int {
 func TestSecondPrintsOneJSONLine(t *testing.T) {
 	t.Parallel()
 	b := newBed(t, "ok")
-	if _, stderr, code := b.run(t, "start", "--owner", strconv.Itoa(os.Getpid())); code != 0 {
-		t.Fatalf("start: exit %d: %s", code, stderr)
-	}
+	b.start(t)
 	b.mode = "handoff"
 	stdout, stderr, code := b.run(t, "second", "--profile", "Profile 1")
 	if code != 0 || stderr != "" {
@@ -386,9 +392,7 @@ func TestSecondPrintsOneJSONLine(t *testing.T) {
 func TestSecondDefaultProfile(t *testing.T) {
 	t.Parallel()
 	b := newBed(t, "ok")
-	if _, stderr, code := b.run(t, "start", "--owner", strconv.Itoa(os.Getpid())); code != 0 {
-		t.Fatalf("start: exit %d: %s", code, stderr)
-	}
+	b.start(t)
 	b.mode = "handoff"
 	if _, stderr, code := b.run(t, "second"); code != 0 {
 		t.Fatalf("exit %d: %s", code, stderr)
@@ -403,9 +407,7 @@ func TestSecondDefaultProfile(t *testing.T) {
 func TestSecondStayedExitsZero(t *testing.T) {
 	t.Parallel()
 	b := newBed(t, "ok")
-	if _, stderr, code := b.run(t, "start", "--owner", strconv.Itoa(os.Getpid())); code != 0 {
-		t.Fatalf("start: exit %d: %s", code, stderr)
-	}
+	b.start(t)
 	b.mode = "nolock"
 	stdout, stderr, code := b.run(t, "second", "--timeout", "100ms", "--stop-wait", "3s")
 	if code != 0 {
@@ -512,9 +514,7 @@ func TestAdoptNoLock(t *testing.T) {
 func TestStopPassRemovesHomeAndRoot(t *testing.T) {
 	t.Parallel()
 	b := newBed(t, "ok")
-	if _, stderr, code := b.run(t, "start", "--owner", strconv.Itoa(os.Getpid())); code != 0 {
-		t.Fatalf("start: %s", stderr)
-	}
+	b.start(t)
 	if _, stderr, code := b.run(t, "stop", "--pass", "--stop-wait", "3s"); code != 0 {
 		t.Fatalf("stop: %s", stderr)
 	}
