@@ -56,7 +56,7 @@ acceptance-chrome: build gate-tools
 acceptance-lifecycle: gate-tools
 	@$(MAKE) -s --no-print-directory $(EXT_STAMP)
 	@rc=0; \
-	LBA_KNOWN_DEFECTS=1 go test -count=1 -timeout 8m -tags lbatest ./test/acceptance/ -run TestLifecycle || rc=1; \
+	go test -count=1 -timeout 8m -tags lbatest ./test/acceptance/ -run TestLifecycle || rc=1; \
 	GATE_BIN="$(GATE_BIN)" bash test/acceptance/m1_lifecycle.sh $(if $(filter 1,$(GATE_DRY_RUN)),--dry-run) || rc=1; \
 	exit $$rc
 

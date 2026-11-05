@@ -489,8 +489,6 @@ GATE_DRY_RUN=1 make acceptance-lifecycle   # Go test, then the step list, and no
 
 The target builds the gate tools, then runs `TestLifecycle`, then the script. It always runs both, and it exits non-zero if either failed. So a red row in the Go test does not stop the live script. `TestLifecycle` takes about 90 seconds. The rows run in parallel, because the 15-second and 60-second waits of `lba` are real.
 
-`TestLifecycle/blocked_tab_after_link_loss` is a known product defect. It only logs in `make test`, and it fails under `make acceptance-lifecycle`, which sets `LBA_KNOWN_DEFECTS=1`. So that target exits non-zero until the product changes, also with `GATE_DRY_RUN=1`. The script still runs, because the recipe always runs both.
-
 `TestLifecycle/script` checks the script with nothing live. It reads the syntax and the rules of the file, runs the dry run with no tool on `PATH`, runs `--parse` on real probe output, runs `--pick` on fixed rows, and reads the recipe with `make -n`.
 
 `test/gate/README.md` has the output lines of the script and the routes that no live run has proved.

@@ -804,7 +804,7 @@ test("a stale window entry is corrected by adopt", async (t) => {
 // the real window. todo keeps make test green and the failure in its output. Remove
 // todo with the product fix. Whether Chrome reads -1 for a window in the middle of a
 // drag is not shown. Gate step G3 looks for it in PULLED-TAB.
-const WINDOW_ONE_DEFECT = "product defect, issue 23: a -1 window read is adopted";
+const WINDOW_ONE_DEFECT = "product defect, issue 50: a -1 window read is adopted";
 test("a read with window -1 and a known group keeps the window of the group", { todo: WINDOW_ONE_DEFECT }, async (t) => {
   const env = await bootGroups(t);
   const tab = await open(env, "open-1");

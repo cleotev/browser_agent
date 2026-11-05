@@ -1156,13 +1156,9 @@ func lcPromptCancelled(t *testing.T, b launchChainTools) {
 }
 
 // lcBlockedAfterLoss holds spec 17.1 to its line on recovery: old tab ids return
-// unknown_tab. A Cancel that no call has used yet leaves the tab in the blocked set of
-// the daemon. Broken looks like debugger_detached on a tab of the old link, which
-// tells the client to ask the user about a tab that it no longer holds.
-//
-// This is a known product defect, kept as a row. make test must stay green for the
-// other issues, so the row logs the defect there. With LBA_KNOWN_DEFECTS=1, which
-// make acceptance-lifecycle sets, it fails. Remove the switch with the product fix.
+// unknown_tab, also for a tab with a Cancel that no call has used yet. Broken looks
+// like debugger_detached on a tab of the old link, which tells the client to ask the
+// user about a tab that it no longer holds.
 func lcBlockedAfterLoss(t *testing.T, b launchChainTools) {
 	root := lcRoot(t)
 	ext := lcStartExt(t, b, root, nil)
@@ -1183,12 +1179,7 @@ func lcBlockedAfterLoss(t *testing.T, b launchChainTools) {
 	ext.open()
 	ext.daemon(2)
 	lcResume(t, a)
-	first := p.waitStep(4)
-	if os.Getenv("LBA_KNOWN_DEFECTS") != "1" && lcBlock(t, first)["code"] == string(proto.CodeDebuggerDetached) {
-		t.Logf("known product defect: step 4 is debugger_detached, spec 17.1 says unknown_tab: %v", first)
-	} else {
-		lcWantUnknownTab(t, first)
-	}
+	lcWantUnknownTab(t, p.waitStep(4))
 	lcWantUnknownTab(t, p.waitStep(5))
 	p.wantCleanEnd()
 }
@@ -1656,7 +1647,7 @@ func lcScriptMake(t *testing.T) {
 	const scriptLine = "bash test/acceptance/m1_lifecycle.sh"
 
 	live := lcMakeDry(t, root)
-	for _, want := range []string{"go test", "LBA_KNOWN_DEFECTS=1", "-run TestLifecycle", scriptLine} {
+	for _, want := range []string{"go test", "-run TestLifecycle", scriptLine} {
 		if !strings.Contains(live, want) {
 			t.Fatalf("the recipe lacks %q:\n%s", want, live)
 		}
