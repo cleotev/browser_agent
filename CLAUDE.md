@@ -4,13 +4,36 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## State of the project
 
-This directory holds a design, not a product. There is no build system, no test suite, and no linter. The work for M1 is on the branch `m1` (GitHub project P9). The LBA (Local Browser Agent) code in the spec does not exist yet (`cmd/`, `internal/`, `extension/`, `schema/`). Do not assume those paths exist.
+This repository holds the M1 skeleton of LBA (Local Browser Agent): the Go program `lba`, the Chrome extension, the shared schema, and their tests (`cmd/`, `internal/`, `extension/`, `schema/`, `test/`). It has a build system and a test suite, and no linter. The work for M1 is on the branch `m1` (GitHub project P9). Only M1 is built. M1 has the seven tools in `internal/daemon/tools.go`. The other tools and features in the spec belong to later milestones and do not exist yet. Do not assume them.
 
 `BROWSER_AGENT_SPEC.md` is the source of truth (draft 0.3, 2026-10-27, with the M1 contract of 2026-11-04 in section 17.1). Read it before you make a design or code change. `SPEC_SUMMARY.html` is a stale summary of draft 0.1; do not treat it as current. Update it when a decision changes. It records dated decisions, and it marks facts as "verified", "unverified", or "from general knowledge". Keep that distinction when you edit it.
 
 The spec cites a `REPORT.md` (Hermes tests) that is not in this directory.
 
-The license is Apache-2.0 (decision of 2026-11-03). `LICENSE` and `NOTICE` are in the repository root. Add a notice to `NOTICE` for each third-party dependency when you add it. Until M5, the extension is installed with "load unpacked" and the program is built from source. Set a fixed extension ID with a `key` field in `manifest.json` from the first build.
+The license is Apache-2.0 (decision of 2026-11-03). `LICENSE` and `NOTICE` are in the repository root. Add a notice to `NOTICE` for each third-party dependency when you add it. Until M5, the extension is installed with "load unpacked" and the program is built from source. The `key` field in `extension/manifest.json` fixes the extension ID, so keep it.
+
+## Commands
+
+`docs/DEV_SETUP.md` has the setup steps.
+
+```sh
+make build   # builds ./lba and compiles the extension into extension/dist/
+make test    # Go tests, Go tests with the tag lbatest, extension tests
+make vet     # go vet, with and without the tag lbatest
+```
+
+`make test` starts no Chrome. The gate targets are not part of it:
+
+```sh
+make gate-tools            # builds uidrive and scratch in test/gate/bin; needs swiftc
+make gate-preflight        # gate-tools, then the checks and a self-test on a scratch Chrome
+make acceptance-chrome     # G1, on a scratch Chrome; run gate-preflight first
+make investigate           # G2, on scratch Chromes
+make acceptance-lifecycle  # G3: the fake side, then the live script
+make toolsize              # measures the tool list; no Chrome and no swiftc
+```
+
+`GATE_DRY_RUN=1` with `make gate-preflight`, `make investigate`, or `make acceptance-lifecycle` starts no Chrome. `test/README.md` and `test/gate/README.md` have the details.
 
 ## What LBA is
 
@@ -27,7 +50,7 @@ native host --(native messaging: 32-bit length + JSON)--> extension service work
 extension --(chrome.debugger CDP, tabs, tabGroups)--> agent tab group
 ```
 
-- Go, one static executable `lba` with two modes (`host`, `mcp`). Official `modelcontextprotocol/go-sdk` is the chosen MCP library. `mark3labs/mcp-go` is the fallback.
+- Go, one executable `lba` with no cgo and four modes (`host`, `mcp`, `register`, `unregister`). Official `modelcontextprotocol/go-sdk` is the chosen MCP library. `mark3labs/mcp-go` is the fallback.
 - One daemon per MCP client (decision 2026-10-27, as in Claude in Chrome). The client starts `lba mcp` over stdio. Each daemon owns one socket `<socket dir>/<pid>.sock` and one tab group labeled with the client name and executable path. The host watches the socket directory and connects to each socket.
 - The native host is a thin relay (rule R4). Its only logic is the `client` tag and the socket duties of spec 17.1. All other state and the audit log belong to the daemon. Site permissions and protected-action prompts are enforced in the extension and shared by all clients.
 - Permission prompts block the tool call until the user answers (no `permission_pending`). A repeat call joins the open prompt and does not count for the loop breaker.
@@ -53,7 +76,7 @@ These rules come from the research and appear in spec sections 3, 5, and 6:
 
 ## Milestones and acceptance tests
 
-M1 skeleton, M2 core and safety, M3 client/model conformance, M4 P1 tools, M5 packaging for others, M6 relay. Acceptance tests T1 to T16 are in spec section 10. Each milestone lists the tests it must pass (section 13).
+M1 skeleton, M2 core and safety, M3 client/model conformance, M4 P1 tools, M5 packaging for others, M6 relay. Acceptance tests T1 to T26 are in spec section 10, where T26 comes after T22. Each milestone lists the tests it must pass (section 13).
 
 ## Existing scripts (not part of LBA)
 
@@ -62,6 +85,6 @@ These are earlier research tools. The spec says LBA will not use them, except th
 - `prototypes/cdp.py`: Python CDP client over the Chrome debug port. It needs Chrome started with `--remote-debugging-port=9222` and the `websocket-client` package. Subcommands: `targets`, `eval <JS> [needle]`, `open <url>`, `shot <png> [needle]`, `click <JS> [needle]`.
 - `prototypes/find_button.py <needle> [app_name] [max_depth]`: finds a UI element through the macOS Accessibility API (needs PyObjC and the Accessibility permission for the terminal). It exits 1 on no match.
 - `research/ctx.py` and `research/ctx2.py`: print text around a string or regex in a large binary (the `claude` program). Run with `python3 -I research/ctx.py <binary> <needle>...`.
-- `research/go_middleware_spike.go`: a spike (2026-11-03) of a receiving middleware on the official Go MCP SDK v1.8.0. It shows the loop breaker: the fourth identical failed `tools/call` gets `stop: repeated failure` and the handler does not run. It has the build tag `ignore`, so a future `go build ./...` skips it. `mcp.HasParams` is not in v1.8.0; check `r.Params == nil`. The run steps are in the file header.
+- `research/go_middleware_spike.go`: a spike (2026-11-03) of a receiving middleware on the official Go MCP SDK v1.8.0. It shows the loop breaker: the fourth identical failed `tools/call` gets `stop: repeated failure` and the handler does not run. It has the build tag `ignore`, so `go build ./...` skips it. `mcp.HasParams` is not in v1.8.0; check `r.Params == nil`. The run steps are in the file header.
 - `research/scratch_chrome_spike.py` and `research/ax_press.swift`: a spike (2026-11-04) of the gate harness in spec 17.1. It runs real Chrome beside the user's Chrome with no automation flag, loads an unpacked extension with no person, and presses Cancel on the debugger bar by pid. The setup run takes the keyboard focus for about 5 seconds. The run steps are in the file header.
 - `screenshots/`: four images from earlier browser tests (54 MB). Git ignores this folder. They may show signed-in pages, so check them before you share them.
