@@ -283,22 +283,72 @@ func TestRegisterFromRelativePath(t *testing.T) {
 
 	file := regFile(root)
 	got := readHostFile(t, file).Path
-	if !filepath.IsAbs(got) || got != filepath.Clean(got) {
-		t.Errorf("path = %q, want an absolute clean path", got)
+	if !filepath.IsAbs(got) {
+		t.Errorf("path = %q, want an absolute path", got)
 	}
 	if want := fmt.Sprintf("registered %s in %s\n", got, file); stdout != want {
 		t.Errorf("stdout = %q, want %q", stdout, want)
 	}
+	wantSameFile(t, got, bin)
+}
+
+// A lexical clean of link/../lba gives a path beside the link, not beside the link
+// target. The registered path must still name the program that ran. Go takes the
+// working folder from PWD if it is valid, so PWD must name the link to show this.
+func TestRegisterFromLinkedFolder(t *testing.T) {
+	root := newRoot(t)
+	sub := filepath.Join(root, "data", "sub")
+	home := filepath.Join(root, "home")
+	for _, dir := range []string{sub, home} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link := filepath.Join(home, "link")
+	if err := os.Symlink(sub, link); err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(root, "data", "lba")
+	if err := os.Symlink(lbaBin(t), bin); err != nil {
+		t.Fatal(err)
+	}
+	cmd := lbaCmd(t, root, "register")
+	cmd.Path, cmd.Args[0], cmd.Dir = "../lba", "../lba", link
+	cmd.Env = append(cmd.Env, "PWD="+link)
+	wantRegistered(t, cmd)
+	wantSameFile(t, readHostFile(t, regFile(root)).Path, bin)
+}
+
+// wantSameFile checks that the two paths name one file.
+func wantSameFile(t *testing.T, got, want string) {
+	t.Helper()
 	gotInfo, err := os.Stat(got)
 	if err != nil {
 		t.Fatal(err)
 	}
-	binInfo, err := os.Stat(bin)
+	wantInfo, err := os.Stat(want)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !os.SameFile(gotInfo, binInfo) {
-		t.Errorf("path %q is not the binary %q", got, bin)
+	if !os.SameFile(gotInfo, wantInfo) {
+		t.Errorf("path %q is not the file %q", got, want)
+	}
+}
+
+// A run through a link must register the link. An upgrade behind a stable link then
+// keeps working. TestRegisterKeepsSymlinkPath in internal/install does not run
+// os.Executable, so only this test covers the path that Chrome really gets.
+func TestRegisterFromSymlink(t *testing.T) {
+	root := newRoot(t)
+	link := filepath.Join(root, "lba")
+	if err := os.Symlink(lbaBin(t), link); err != nil {
+		t.Fatal(err)
+	}
+	cmd := lbaCmd(t, root, "register")
+	cmd.Path, cmd.Args[0] = link, link
+	wantRegistered(t, cmd)
+	if got := readHostFile(t, regFile(root)).Path; got != link {
+		t.Errorf("path = %q, want the link %q", got, link)
 	}
 }
 

@@ -50,8 +50,10 @@ func File(dir string) string { return filepath.Join(dir, HostName+".json") }
 
 // Register writes the registration file in dir, with exe as the path that Chrome
 // runs. Chrome requires an absolute path, so a relative or empty exe is an error
-// and nothing is written. Register cleans exe but does not resolve a symbolic link,
-// because a stable link must not turn into a versioned path.
+// and nothing is written. Register writes exe as it is. It does not resolve a
+// symbolic link, because a stable link must not turn into a versioned path. It does
+// not clean exe, because filepath.Clean is lexical: through a linked folder,
+// link/../lba can then name another file, and Chrome would run that file.
 //
 // It makes a missing dir with mode 0700 and does not change an existing dir. Any
 // failure removes the temporary file and leaves the old file as it is.
@@ -66,7 +68,7 @@ func Register(dir, exe string) error {
 	data, err := json.MarshalIndent(manifest{
 		Name:           HostName,
 		Description:    description,
-		Path:           filepath.Clean(exe),
+		Path:           exe,
 		Type:           "stdio",
 		AllowedOrigins: []string{Origin},
 	}, "", "  ")

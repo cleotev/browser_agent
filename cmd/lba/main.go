@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -82,8 +81,8 @@ func runHost(stderr io.Writer) int {
 }
 
 // runRegister writes the registration file, with this program as the path that
-// Chrome runs. The path keeps any symbolic link. It returns 0, or 1 with one line
-// on stderr.
+// Chrome runs. The path keeps any symbolic link and any "..". It returns 0, or 1
+// with one line on stderr.
 func runRegister(stdout, stderr io.Writer) int {
 	dir, err := paths.RegistrationDir()
 	var exe string
@@ -91,7 +90,6 @@ func runRegister(stdout, stderr io.Writer) int {
 		exe, err = os.Executable()
 	}
 	if err == nil {
-		exe = filepath.Clean(exe)
 		err = install.Register(dir, exe)
 	}
 	if err != nil {

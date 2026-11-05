@@ -220,13 +220,13 @@ func TestRegisterRelativePath(t *testing.T) {
 	}
 }
 
-func TestRegisterCleansPath(t *testing.T) {
+func TestRegisterKeepsDotDot(t *testing.T) {
 	dir := t.TempDir()
 	if err := Register(dir, "/a/b/../lba"); err != nil {
 		t.Fatal(err)
 	}
-	if got := readManifest(t, dir).Path; got != "/a/lba" {
-		t.Fatalf("path is %q, want /a/lba", got)
+	if got := readManifest(t, dir).Path; got != "/a/b/../lba" {
+		t.Fatalf("path is %q, want /a/b/../lba", got)
 	}
 }
 
@@ -371,12 +371,6 @@ func TestUnregisterUnwritableFolder(t *testing.T) {
 func TestOrigin(t *testing.T) {
 	if want := "chrome-extension://agmbedgicndepfbaimjnlidgbflgijio/"; Origin != want {
 		t.Fatalf("Origin is %q, want %q", Origin, want)
-	}
-	if !strings.HasSuffix(Origin, "/") {
-		t.Fatalf("Origin %q has no trailing slash", Origin)
-	}
-	if strings.Contains(Origin, "*") {
-		t.Fatalf("Origin %q has a wildcard", Origin)
 	}
 }
 
