@@ -17,11 +17,13 @@ import (
 	"os/user"
 	"path/filepath"
 	"strconv"
+	"strings"
 )
 
 const (
 	chromeBinary  = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 	maxSocketPath = 103 // sun_path holds 104 bytes with the NUL.
+	socketSuffix  = ".sock"
 	dirMode       = 0o700
 )
 
@@ -110,6 +112,22 @@ func SocketPath(pid int) (string, error) {
 	return socketPathIn(dir, pid)
 }
 
+// SocketPID returns the pid in a socket file name. ok is false unless name is
+// exactly the canonical form that socketName writes, with 0 < pid <= MaxInt32.
+// The bound matters: libc takes a 32-bit pid_t, so a larger value would wrap to
+// the pid of another process.
+func SocketPID(name string) (pid int, ok bool) {
+	digits, found := strings.CutSuffix(name, socketSuffix)
+	if !found {
+		return 0, false
+	}
+	n, err := strconv.ParseInt(digits, 10, 32)
+	if err != nil || n <= 0 || socketName(int(n)) != name {
+		return 0, false
+	}
+	return int(n), true
+}
+
 // ChromePath returns the Chrome executable.
 func ChromePath() string {
 	if p := testChromePath(); p != "" {
@@ -142,9 +160,12 @@ func chromeDataDir() (string, error) {
 	return child(Home, chromeDataRel)
 }
 
+// socketName returns the socket file name of the daemon with this pid.
+func socketName(pid int) string { return strconv.Itoa(pid) + socketSuffix }
+
 // socketPathIn is SocketPath for a named folder.
 func socketPathIn(dir string, pid int) (string, error) {
-	p := filepath.Join(dir, strconv.Itoa(pid)+".sock")
+	p := filepath.Join(dir, socketName(pid))
 	if len(p) > maxSocketPath {
 		return "", fmt.Errorf("%w: %s is %d bytes, the limit is %d",
 			ErrSocketPathLong, p, len(p), maxSocketPath)

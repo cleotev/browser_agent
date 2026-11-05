@@ -2,9 +2,45 @@ package main
 
 import (
 	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 )
+
+// binDir holds the lbatest binary, if a test built it.
+var binDir string
+
+// TestMain removes binDir, which outlives every test that uses the binary.
+func TestMain(m *testing.M) {
+	code := m.Run()
+	os.RemoveAll(binDir)
+	os.Exit(code)
+}
+
+// hostBin builds the lbatest binary on the first call and returns its path. A
+// failed build fails every test that calls it.
+var hostBin = sync.OnceValues(func() (string, error) {
+	dir, err := os.MkdirTemp("", "lba")
+	if err != nil {
+		return "", err
+	}
+	binDir = dir
+	bin := filepath.Join(dir, "lba")
+	cmd := exec.Command("go", "build", "-tags", "lbatest", "-o", bin, "./cmd/lba")
+	cmd.Dir = repoRoot
+	cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return "", fmt.Errorf("go build: %v\n%s", err, out)
+	}
+	return bin, nil
+})
 
 // wantUsage checks that args exit with 2 and print the usage.
 func wantUsage(t *testing.T, args []string) {
@@ -23,7 +59,7 @@ func TestRunNoArgs(t *testing.T) { wantUsage(t, nil) }
 func TestRunUnknownMode(t *testing.T) { wantUsage(t, []string{"nope"}) }
 
 func TestRunStubs(t *testing.T) {
-	for _, mode := range []string{"host", "mcp", "register", "unregister"} {
+	for _, mode := range []string{"mcp", "register", "unregister"} {
 		t.Run(mode, func(t *testing.T) {
 			var stderr bytes.Buffer
 			if got := run([]string{mode}, &stderr); got != 1 {
@@ -34,5 +70,104 @@ func TestRunStubs(t *testing.T) {
 				t.Errorf("stderr = %q, want %q", stderr.String(), want)
 			}
 		})
+	}
+}
+
+// hostCmd returns a host mode command of a lbatest binary and its test root. An
+// untagged run(["host"]) would touch the real socket folder.
+func hostCmd(t *testing.T) (*exec.Cmd, string) {
+	t.Helper()
+	needTool(t, "go")
+	bin, err := hostBin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.MkdirTemp("", "lba")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(root) })
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	t.Cleanup(cancel)
+	cmd := exec.CommandContext(ctx, bin, "host")
+	cmd.Env = append(os.Environ(), "LBA_TEST_ROOT="+root)
+	return cmd, root
+}
+
+func TestHostModeExitsOnStdinClose(t *testing.T) {
+	cmd, root := hostCmd(t)
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	if err := stdin.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Wait(); err != nil {
+		t.Fatalf("wait: %v, stderr %q", err, stderr.String())
+	}
+	if stderr.Len() != 0 {
+		t.Errorf("stderr = %q, want empty", stderr.String())
+	}
+	fi, err := os.Stat(filepath.Join(root, "state", "sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := fi.Mode().Perm(); got != 0o700 {
+		t.Errorf("socket folder mode = %04o, want 0700", got)
+	}
+}
+
+func TestHostModeBadFrameExitsOne(t *testing.T) {
+	cmd, _ := hostCmd(t)
+	cmd.Stdin = bytes.NewReader([]byte{1, 0}) // A header cut short.
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	cmd.Run()
+	if got := cmd.ProcessState.ExitCode(); got != 1 {
+		t.Errorf("exit code = %d, want 1, stderr %q", got, stderr.String())
+	}
+	lines := strings.Split(strings.TrimSuffix(stderr.String(), "\n"), "\n")
+	if len(lines) != 1 || !strings.HasPrefix(lines[0], "lba host:") {
+		t.Errorf("stderr = %q, want one line that starts with lba host:", stderr.String())
+	}
+}
+
+// A full stderr pipe must not hold the host past Chrome's limit of 2 seconds.
+func TestHostModeFullStderrStillExits(t *testing.T) {
+	cmd, _ := hostCmd(t)
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	defer w.Close()
+	for _, size := range []int{4096, 1} { // Single bytes fill what a partial write left.
+		w.SetWriteDeadline(time.Now().Add(100 * time.Millisecond))
+		for err == nil {
+			_, err = w.Write(make([]byte, size))
+		}
+		if !errors.Is(err, os.ErrDeadlineExceeded) {
+			t.Fatal(err)
+		}
+		err = nil
+	}
+	w.SetWriteDeadline(time.Time{})
+
+	cmd.Stdin = bytes.NewReader([]byte{1, 0}) // A header cut short.
+	cmd.Stderr = w
+	start := time.Now()
+	cmd.Run()
+	if took := time.Since(start); took > 2*time.Second {
+		t.Errorf("host took %v to exit, want at most 2 s", took)
+	}
+	if got := cmd.ProcessState.ExitCode(); got != 1 {
+		t.Errorf("exit code = %d, want 1", got)
 	}
 }

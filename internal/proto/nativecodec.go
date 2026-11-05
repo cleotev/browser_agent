@@ -90,7 +90,8 @@ func CheckWriteSize(body []byte) error {
 }
 
 // AppendNative appends one frame to dst and returns the result. It has no limit.
-// It is for callers on the Chrome side of the port, such as test/fakeext.
+// It is for callers on the Chrome side of the port, such as test/fakeext, and for
+// the host, which calls CheckWriteSize on what it relays.
 func AppendNative(dst, body []byte) []byte {
 	dst = binary.NativeEndian.AppendUint32(dst, uint32(len(body)))
 	return append(dst, body...)
