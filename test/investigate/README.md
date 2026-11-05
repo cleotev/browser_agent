@@ -526,9 +526,9 @@ Record: `enable-column` | 18.1 | rows=<tool:cdp:enable,...>; unknown=<tools>; no
 
 ## `tool-list-size`: Measure tools/list and project the P0 list
 
-Record the bytes of `tools/list` and the count method. Project the full P0 list from draft schemas. If the projection is over 3,000 tokens, report it before M2.
+Record the bytes of `tools/list` and the count method. Project the full P0 list from draft schemas. Rule R5 keeps the list under 3,000 tokens, so if the projection is 3,000 tokens or more, report it before M2.
 
-`investigate toolsize` needs no Chrome, and it makes its own root. The report is `evidence/toolsize.txt`. Over the budget stays `verified`, and a `NOTE REPORT` line prints.
+`investigate toolsize` needs no Chrome, and it makes its own root. The report is `evidence/toolsize.txt`. `over_budget=yes` starts at 3,000 tokens. It stays `verified`, and a `NOTE REPORT` line prints.
 
 Failure: a missing tool blocks this item only.
 

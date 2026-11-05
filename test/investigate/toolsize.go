@@ -59,7 +59,9 @@ type projection struct {
 
 func (p projection) tokens() int { return tokens(p.size) }
 
-func (p projection) over() bool { return p.tokens() > budgetTokens }
+// over reports a list past rule R5, which keeps the list under the budget. So a list
+// of exactly budgetTokens is over.
+func (p projection) over() bool { return p.tokens() >= budgetTokens }
 
 // tokens returns the estimate of budget rule R5 for n bytes.
 func tokens(n int) int { return (n + 3) / 4 }
@@ -294,7 +296,7 @@ func writeReport(w io.Writer, measured toolList, drafts []toolEntry) error {
 		}
 	}
 	if len(over) > 0 {
-		fmt.Fprintf(w, "REPORT before M2: over the budget of %d tokens: %s\n", budgetTokens, strings.Join(over, ", "))
+		fmt.Fprintf(w, "REPORT before M2: not under the budget of %d tokens: %s\n", budgetTokens, strings.Join(over, ", "))
 	}
 	return nil
 }

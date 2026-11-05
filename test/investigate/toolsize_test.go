@@ -211,7 +211,7 @@ func TestToolsizeSevenTools(t *testing.T) {
 func wantProjection(t *testing.T, got []string, tools, size int) {
 	t.Helper()
 	want := []string{strconv.Itoa(tools), strconv.Itoa(size), strconv.Itoa(tokens(size)),
-		strconv.FormatBool(tokens(size) > budgetTokens)}
+		strconv.FormatBool(tokens(size) >= budgetTokens)}
 	if !slices.Equal(got, want) {
 		t.Errorf("projection = %v, want %v", got, want)
 	}
@@ -389,12 +389,15 @@ func TestProjection(t *testing.T) {
 		{"both under", 1000,
 			"projection screenshot=on tools=9 bytes=1121 tokens=281 over_budget=false",
 			"projection screenshot=off tools=8 bytes=1020 tokens=255 over_budget=false", ""},
-		{"one byte over", 11880,
+		{"one token under", 11875,
+			"projection screenshot=on tools=9 bytes=11996 tokens=2999 over_budget=false",
+			"projection screenshot=off tools=8 bytes=11895 tokens=2974 over_budget=false", ""},
+		{"first byte at the budget", 11876,
+			"projection screenshot=on tools=9 bytes=11997 tokens=3000 over_budget=true",
+			"projection screenshot=off tools=8 bytes=11896 tokens=2974 over_budget=false", "screenshot=on tokens=3000"},
+		{"one token over", 11880,
 			"projection screenshot=on tools=9 bytes=12001 tokens=3001 over_budget=true",
 			"projection screenshot=off tools=8 bytes=11900 tokens=2975 over_budget=false", "screenshot=on tokens=3001"},
-		{"at the budget", 11879,
-			"projection screenshot=on tools=9 bytes=12000 tokens=3000 over_budget=false",
-			"projection screenshot=off tools=8 bytes=11899 tokens=2975 over_budget=false", ""},
 		{"both over", 11981,
 			"projection screenshot=on tools=9 bytes=12102 tokens=3026 over_budget=true",
 			"projection screenshot=off tools=8 bytes=12001 tokens=3001 over_budget=true",
@@ -412,7 +415,7 @@ func TestProjection(t *testing.T) {
 					t.Errorf("output has no %q:\n%s", want, text)
 				}
 			}
-			report := "REPORT before M2: over the budget of 3000 tokens: " + tc.wantReportFor + "\n"
+			report := "REPORT before M2: not under the budget of 3000 tokens: " + tc.wantReportFor + "\n"
 			if got := strings.Contains(text, "REPORT"); got != (tc.wantReportFor != "") {
 				t.Errorf("REPORT line = %t:\n%s", got, text)
 			}

@@ -1165,7 +1165,7 @@ func TestInvestigateReports(t *testing.T) {
 		t.Parallel()
 		dir := invBed(t, func(s *invSet) {
 			s.reports["toolsize"] = strings.ReplaceAll(s.reports["toolsize"], "over_budget=false", "over_budget=true") +
-				"REPORT before M2: over the budget of 3000 tokens: on\n"
+				"REPORT before M2: not under the budget of 3000 tokens: on\n"
 		})
 		r := invRun(t, dir, "", invCopy(t, nil, nil))
 		row := invRows(t, dir)["tool-list-size"]
