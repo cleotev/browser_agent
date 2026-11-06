@@ -12,12 +12,13 @@ const TEXT_ROLE = "StaticText";
 // A native text field keeps its content in StaticText children (checked 2026-11-04).
 // `spinbutton` is here because `<input type=number>` is a text control (from source,
 // not tested live). `isEditable` does not replace this list, because G2 measured no
-// `editable` on `<select>` or Date (2026-11-05). Date roles are not skipped and stay
-// unverified.
+// `editable` on `<select>` (2026-11-05). A Date is not skipped and has no `editable`,
+// and it gives only its two `/` separators as text (checked 2026-11-06).
 const FIELD_ROLES = new Set<unknown>(["textbox", "searchbox", "combobox", "spinbutton"]);
-// Blink sends `editable` only on an editable node, as `richtext` or `plaintext` (from
-// source, Chromium `main`, fetched 2026-11-05, not tested live). This lists the values
-// that mean "not editable" and not the tokens, so a new token drops text and cannot leak.
+// Chrome sends `editable` as `richtext` on a contenteditable, and as `plaintext` on a text
+// control and on `contenteditable="plaintext-only"` (checked 2026-11-06). A read-only node
+// has no entry. This lists the values that mean "not editable" and not the tokens, so a
+// new token drops text and cannot leak.
 const NOT_EDITABLE = new Set<unknown>([false, "false"]);
 // No leading zero and no "0", because no call emits them.
 const CURSOR = /^[1-9][0-9]*$/;

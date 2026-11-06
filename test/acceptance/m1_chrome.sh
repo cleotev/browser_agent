@@ -975,9 +975,8 @@ cc1_leaks() {
   done
 }
 
-# UC3-fields reads the block of UC3-hidden, then fields.html in its own Chrome. The rule
-# for a contenteditable is from source and the number and date roles are unverified
-# (spec 17.1, tool detail 7), so a leak here is a product finding, not a script fault.
+# UC3-fields reads the block of UC3-hidden, then fields.html in its own Chrome (spec
+# 17.1, tool detail 7). A leak here is a product finding, not a script fault.
 # Both pages are read before the leak check, so its line names each leak. A failed read
 # of fields.html fails the row first and names no leak of hidden.html.
 cc1_uc3_fields() {

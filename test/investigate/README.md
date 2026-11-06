@@ -1021,7 +1021,7 @@ Record: `complete-fires` | 17.1 details 3, 4 | about_blank=<yes|no>; same_doc=<y
 
 ## `ax-editable`: Read the AX facts of a contenteditable
 
-The spec drops a contenteditable by its `editable` property, and its token values are from source. This item shares the run of `ax-values`, and `ce_plain_*` reads `fields.html`. `leak_plain` covers the contenteditable fields of `hidden.html` and `fields.html`.
+The spec drops a contenteditable by its `editable` property. This item shares the run of `ax-values`, and `ce_plain_*` reads `fields.html`. `leak_plain` covers the contenteditable fields of `hidden.html` and `fields.html`.
 
 `evidence/ax-editable-nodes.json` is the fixture of issue 60. It has one entry for each contenteditable of the two test pages: `page`, `marker`, the whole AX `node`, and `text_children`, the whole `StaticText` nodes under it. `raw_nodes` names the file, or prints `not measured` if a node or a text child is missing.
 
