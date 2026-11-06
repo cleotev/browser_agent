@@ -774,9 +774,9 @@ wait_tab_absent() { wait_until 5 0.5 tab_absent "$1"; }
 window_shows() { menu_has AXWindow "$1"; }
 
 # close_tab returns 0 only if the tab left the strip. The exit of a press proves nothing
-# either way. On the last tab of a group a press of Close exits 0 and the tab stays,
-# because Chrome opens the sheet "Close Tab and Delete Group?" (issue 67), and a menu that
-# blocks the press can give an error after it acted. The menu bar item closes the tab in
+# either way. On the last tab of a group a press of Close exits 0 and the tab stays, and
+# the sheet "Close Tab and Delete Group?" comes up (issue 67). A menu that blocks the
+# press can give an error after it acted. The menu bar item closes the tab in
 # front, so it goes only when a window shows this tab and that window is raised. Any
 # window can match the read, and PULLED-TAB has two.
 close_tab() {
@@ -787,7 +787,7 @@ close_tab() {
     ui_press exact:Close --role AXMenuItem --name Close
     wait_tab_absent "$title" && return 0
   fi
-  # The menu bar item opens the same sheet, so it could not end this.
+  # The tab stays while the sheet is open, so the menu bar item could not end this.
   if menu_has AXButton "Delete Group"; then
     diag "close_tab: $title is the last tab of a group, and the sheet of Chrome is open"
     return 1
@@ -1369,8 +1369,8 @@ group_tabs_absent() { tab_absent "LBA text" && tab_absent "LBA hidden"; }
 group_header_absent() { ui_absent --role AXTabGroup --contains "$UC15_CLIENT"; }
 
 # close_group closes the group by its header, and the proof is that both tabs left the
-# strip. One close for each tab is no route: the last close opens the sheet that
-# close_tab names, and the tab stays.
+# strip. One close for each tab is no route: at the last close the tab stays, with the
+# sheet that close_tab names.
 close_group() {
   ui_show_menu AXButton "$GROUP_ITEM" --role AXTabGroup --contains "$UC15_CLIENT" || return 1
   ui_press none --role AXButton --name "$GROUP_ITEM"

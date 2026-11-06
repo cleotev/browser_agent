@@ -312,7 +312,7 @@ Each step has one verdict line. If setup fails, it prints `FAIL setup` and `FAIL
 | `shallowest` | The first try of `Extensions` in the menu bar | The one row of least depth. |
 | `none` | The Quit item | It never picks. |
 
-**A press is no proof.** The exit of a press on a Chrome menu proves nothing either way. On G3 of 7fa3a6c, `close_tab` pressed `Close` with exit 0, and the tab stayed. A diagnostic run of #67 showed why: `Close` on the last tab of a group opens the sheet `Close Tab and Delete Group?` with `Cancel` and `Delete Group`, and the tab stays until the sheet has an answer. `Close Tab` in the menu bar opens the same sheet. `AXShowMenu` prints `AXError -25204`, and the menu opens all the same. So each menu press has its own proof, and a static row of `TestLifecycle/script/effects/menu_proofs` holds this list:
+**A press is no proof.** The exit of a press on a Chrome menu proves nothing either way. On G3 of 7fa3a6c, `close_tab` pressed `Close` with exit 0, and the tab stayed. A diagnostic run of #67 showed why: on the last tab of a group, `Close` left the tab open, and after `Close` and then `Close Tab` in the menu bar, the sheet `Close Tab and Delete Group?` was open, with `Cancel` and `Delete Group`. The run does not show which of the two presses opened the sheet. It is probably `Close`. `AXShowMenu` prints `AXError -25204`, and the menu opens all the same. So each menu press has its own proof, and a static row of `TestLifecycle/script/effects/menu_proofs` holds this list:
 
 | Function | Menu item | The proof |
 |---|---|---|
