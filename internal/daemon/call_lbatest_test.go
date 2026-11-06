@@ -611,6 +611,66 @@ func TestTabLostAnswerStandsWhenLinkStays(t *testing.T) {
 	wantCode(t, h.Call(t.Context(), "navigate", nil), proto.CodeNoBrowser)
 }
 
+// TestWrongTabSkipsHold is a model that passes a wrong id: the owner check of the
+// extension answers before any CDP, so the call must not wait. tab_close on a tab that
+// is gone has the same form.
+func TestWrongTabSkipsHold(t *testing.T) {
+	for _, tool := range []string{"navigate", "page_text", "tab_close"} {
+		for _, cdp := range [][]string{nil, {}} {
+			t.Run(fmt.Sprintf("%s/%v", tool, cdp), func(t *testing.T) {
+				h := startDaemon(t, daemonOpts{tune: holdTune})
+				f := h.connect(t, "b1")
+				ch := callAsync(t.Context(), h.Daemon, tool, nil)
+				e := proto.NewResponseError(f.next(t, "the request").ID, unknownTab())
+				e.CDP = cdp
+				f.send(t, e)
+				wantCode(t, reply(t, ch), proto.CodeUnknownTab)
+			})
+		}
+	}
+}
+
+// TestLostWithNoCDPHeld covers the two answers with no list that a quit can cause:
+// tab_open sends no CDP, and a detach during the attach comes before the first command.
+func TestLostWithNoCDPHeld(t *testing.T) {
+	for _, c := range []struct {
+		tool string
+		e    proto.Error
+	}{{"tab_open", unknownTab()}, {"navigate", detached()}} {
+		t.Run(c.tool, func(t *testing.T) {
+			h := startDaemon(t, daemonOpts{settings: settingsWithLaunch(), tune: holdTune})
+			f := h.connect(t, "b1")
+			ch := callAsync(t.Context(), h.Daemon, c.tool, nil)
+			f.send(t, proto.NewResponseError(f.next(t, "the request").ID, c.e))
+			wantOpen(t, ch, 50*time.Millisecond)
+			f.close()
+			wantCode(t, reply(t, ch), proto.CodeNoBrowser)
+		})
+	}
+}
+
+// TestHeldAnswerOneResultPerCall shows that a hold changes no count: each call has one
+// result and one pair of audit lines, the fourth identical failure is refused, and it
+// sends nothing.
+func TestHeldAnswerOneResultPerCall(t *testing.T) {
+	h, cs := startMCPDaemon(t, daemonOpts{tune: func(tm *timings) { tm.linkGrace = 10 * time.Millisecond }})
+	f := h.connect(t, "b1")
+	for range loopLimit {
+		ch := mcpSend(t.Context(), cs, "navigate", goodNavigate)
+		f.sendLost(t, unknownTab())
+		wantRefusal(t, mcpBlock(t, ch), proto.CodeUnknownTab, proto.SourceBuiltin)
+	}
+	block := mcpCall(t, cs, "navigate", goodNavigate)
+	if block["code"] != string(proto.CodeRepeatedFailure) {
+		t.Errorf("block = %v", block)
+	}
+	h.wantNoLines(t, f)
+	lines := readAudit(t, auditPath(t))
+	if len(lines) != 2*(loopLimit+1) {
+		t.Errorf("audit lines = %d, want %d", len(lines), 2*(loopLimit+1))
+	}
+}
+
 func TestOtherAnswersSkipHold(t *testing.T) {
 	cdpError := proto.MustError(proto.CodeCDPError, "the command failed", "Try again.", proto.SourceBuiltin)
 	for _, c := range []struct {

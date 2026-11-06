@@ -690,6 +690,7 @@ func TestLifecycle(t *testing.T) {
 		{"blocked_tab_after_link_loss", lcBlockedAfterLoss},
 		{"tab_lost_then_link_loss", lcTabLostThenLinkLoss},
 		{"tab_lost_link_stays", lcTabLostLinkStays},
+		{"wrong_tab_at_once", lcWrongTabAtOnce},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			if c.name != "script" {
@@ -1206,17 +1207,20 @@ func lcIsNavigate(r fakeext.Record) bool { return r.Env.Tool == "navigate" }
 // lcTabLostThenLinkLoss proves the daemon half of UC13 (issue 66): an answer that the
 // tab is gone, and a link close soon after, give no_browser at the close. Broken
 // looks like unknown_tab, which sends the client to tab_open. The fake cannot show
-// that Chrome has this order. Only the live row UC13 can. A stall of about 850 ms
-// between the sleep and the close gives a false failure.
+// that Chrome has this order. Only the live row UC13 can. A stall before the close can
+// use up the hold, and the row then shows nothing, so it skips.
 func lcTabLostThenLinkLoss(t *testing.T, b launchChainTools) {
 	root := lcRoot(t)
 	ext := lcStartExt(t, b, root, lcTabLostScript())
 	a := filepath.Join(root, "a")
 	p := lcStartProbe(t, b, root, lcList(`{"call":"tab_open","save":"tab"}`, lcNavigateOpen("tab"), lcPause(a)))
-	ext.record(lcWait, "the navigate", lcIsNavigate)
+	req := ext.record(lcWait, "the navigate", lcIsNavigate)
 	time.Sleep(lcCrossing)
 
 	t0 := time.Now()
+	if stall := t0.Sub(req.Time); stall >= lcHeld {
+		t.Skipf("the close came %v after the request, so the hold may have ended", stall)
+	}
 	ext.close()
 	held := p.waitStep(2)
 	lcWantNoBrowser(t, held)
@@ -1243,6 +1247,23 @@ func lcTabLostLinkStays(t *testing.T, b launchChainTools) {
 		t.Errorf("step 2 took %v after the request, want at least %v", d, lcHeld)
 	}
 	lcWantOK(t, p.waitStep(3))
+	p.wantCleanEnd()
+}
+
+// lcWrongTabAtOnce shows that a model with a wrong tab id does not wait. Broken looks
+// like the same answer about 1 second later.
+func lcWrongTabAtOnce(t *testing.T, b launchChainTools) {
+	root := lcRoot(t)
+	ext := lcStartExt(t, b, root, &fakeext.Script{})
+	wrong := fmt.Sprintf(`{"call":"navigate","args":{"tab_id":999999,"url":%q}}`, lcURL)
+	p := lcStartProbe(t, b, root, lcList(`{"call":"tab_open","save":"tab"}`, wrong))
+	req := ext.record(lcWait, "the navigate", lcIsNavigate)
+
+	got := p.waitStep(2)
+	lcWantUnknownTab(t, got)
+	if d := got.at.Sub(req.Time); d >= lcHeld {
+		t.Errorf("step 2 took %v after the request, want under %v", d, lcHeld)
+	}
 	p.wantCleanEnd()
 }
 

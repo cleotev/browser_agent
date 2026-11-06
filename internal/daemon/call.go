@@ -146,7 +146,7 @@ func (d *Daemon) route(ctx context.Context, e proto.Envelope, find linkFinder) R
 	if refusal != nil {
 		return refused(e.ID, *refusal)
 	}
-	env, end := d.roundTrip(ctx, l, e.ID, m)
+	env, end := d.roundTrip(ctx, l, e, m)
 	switch end {
 	case answered:
 		if env.CDP == nil { // null on an end line means that no list is known.
@@ -175,12 +175,12 @@ func refused(id string, e proto.Error) Reply {
 	return Reply{Envelope: proto.NewResponseError(id, e)}
 }
 
-// roundTrip sends m and waits for the response to id. The entry goes in before the
+// roundTrip sends m, the sealed form of e, and waits for the response. The entry goes in before the
 // send, so an answer cannot beat it. The wait ends at d.t.request, ctx, d.ctx, or
 // the end of the link. The ctx of the call and d.ctx both matter: the SDK cancels
 // the first, and exit cancels the second. A response after the end is dropped. A
 // tab-lost answer waits in linkEnds, inside the same limits.
-func (d *Daemon) roundTrip(ctx context.Context, l *link, id string, m sealed) (proto.Envelope, ending) {
+func (d *Daemon) roundTrip(ctx context.Context, l *link, e proto.Envelope, m sealed) (proto.Envelope, ending) {
 	ctx, cancel := context.WithTimeoutCause(ctx, d.t.request, errWait)
 	defer cancel()
 	defer context.AfterFunc(d.ctx, cancel)()
@@ -191,19 +191,19 @@ func (d *Daemon) roundTrip(ctx context.Context, l *link, id string, m sealed) (p
 		d.mu.Unlock()
 		return proto.Envelope{}, closed
 	}
-	l.pending[id] = ch
+	l.pending[e.ID] = ch
 	d.mu.Unlock()
 
 	l.enqueue(ctx, m) // A failure ends in the select: closeLink answers ch.
 	select {
 	case o := <-ch:
-		if tabLost(o.env) && d.linkEnds(ctx, l) {
+		if tabLost(e.Tool, o.env) && d.linkEnds(ctx, l) {
 			return o.env, closed
 		}
 		return o.env, o.end
 	case <-ctx.Done():
 		d.mu.Lock()
-		delete(l.pending, id)
+		delete(l.pending, e.ID)
 		d.mu.Unlock()
 		if errors.Is(context.Cause(ctx), errWait) {
 			return proto.Envelope{}, timedOut
@@ -213,13 +213,28 @@ func (d *Daemon) roundTrip(ctx context.Context, l *link, id string, m sealed) (p
 }
 
 // tabLost reports an answer that a quit can cause, because Chrome closes the tabs
-// before the port (spec 17.1, Keep-alive and link loss).
-func tabLost(e proto.Envelope) bool {
-	return e.Error != nil && (e.Error.Code == proto.CodeUnknownTab || e.Error.Code == proto.CodeDebuggerDetached)
+// before the port (spec 17.1, Keep-alive and link loss). A wrong tab id gets
+// unknown_tab from the owner check of the extension, before any CDP, so it is not
+// one. tab_open sends no CDP, and it gets that code only for the tab that it opened.
+func tabLost(tool string, e proto.Envelope) bool {
+	if e.Error == nil {
+		return false
+	}
+	switch e.Error.Code {
+	case proto.CodeDebuggerDetached:
+		return true
+	case proto.CodeUnknownTab:
+		return len(e.CDP) > 0 || tool == "tab_open"
+	}
+	return false
 }
 
 // linkEnds waits d.t.linkGrace for l to end. A call that ends first keeps the answer.
+// A grace of zero is no hold, so a link that is closing cannot change the answer.
 func (d *Daemon) linkEnds(ctx context.Context, l *link) bool {
+	if d.t.linkGrace == 0 {
+		return false
+	}
 	start := time.Now()
 	t := time.NewTimer(d.t.linkGrace)
 	defer t.Stop()
