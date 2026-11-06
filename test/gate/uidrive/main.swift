@@ -2,7 +2,8 @@
 // (spec 17.1, issue #26). It grew from research/ax_press.swift.
 // Build: swiftc -O -o uidrive test/gate/uidrive/main.swift
 //
-// Every action names a pid. Nothing acts on an app name or on "the front app".
+// Every action names a pid. Nothing acts on an app name. A key goes to the front app,
+// and the guard requires that app to be the named pid.
 // Keys, clicks and drags reach the system through postGuarded only, and the guard
 // runs before each key, click or drag. press and activate go to the pid through
 // the Accessibility API, so they need no guard. Usage is parsed in full before any
@@ -66,8 +67,8 @@ let toolKillWait: TimeInterval = 1
 let lsappinfo = "/usr/bin/lsappinfo"
 let frontReadLimit: TimeInterval = 2
 let keyGap: useconds_t = 20_000
-// Down to up, as a finger does it. With no hold, a live run sent Return to the
-// go-to sheet of the file panel and the sheet stayed open.
+// Part of the set that made Return close the go-to sheet of the file panel. The
+// live runs do not separate the three. test/gate/README.md has them under Key delivery.
 let keyHold: useconds_t = 30_000
 let dragDefaultHoldMs = 3000
 let dragMaxHoldMs = 30000
@@ -297,7 +298,8 @@ func parse(_ args: [String]) -> Command {
 
 // The answer comes from launchservicesd, through a new lsappinfo process for each
 // read, so no state stays in this process. NSWorkspace.frontmostApplication can go
-// stale in a process with no run loop, which would defeat a check before each key.
+// stale in a process with no run loop (from general knowledge, unverified), which
+// would defeat a check before each key.
 // The system-wide AX query is no source on macOS 27: it returns -25204 with any app
 // in front. This must never exit, because drag reads it with the button down.
 func frontPid() -> pid_t? {
@@ -387,7 +389,8 @@ func catchStopSignals() {
 }
 
 // A held key must not outlive this process either. The signals wait until the body
-// ends, and then they act as usual. A key takes no handler, so that type stops at once.
+// ends, and then they act as usual. key and type install no handler, so the default
+// action ends the process at the unblock.
 func holdingStopSignals(_ body: () -> Void) {
     var stop = sigset_t()
     sigemptyset(&stop)

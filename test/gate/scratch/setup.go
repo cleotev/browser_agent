@@ -29,7 +29,8 @@ type timing struct {
 	Confirm time.Duration // Between the two return keys.
 }
 
-// defaultTiming holds the waits of the spike, with a longer Typed.
+// defaultTiming holds the waits of the spike. Typed is longer: test/gate/README.md
+// has why under Key delivery.
 var defaultTiming = timing{
 	Reply:   20 * time.Second,
 	Ready:   20 * time.Second,

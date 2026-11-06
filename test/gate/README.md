@@ -184,7 +184,7 @@ Everything else is for the subagent.
 "$BIN/uidrive" <command> [args]
 ```
 
-Every action names a pid. Nothing acts on an app name or on "the front app". Usage is parsed in full before anything else runs.
+Every action names a pid. Nothing acts on an app name. A key goes to the front app, and the guard requires that app to be the named pid. Usage is parsed in full before anything else runs.
 
 | Exit code | Meaning |
 |---|---|
@@ -234,7 +234,7 @@ Every action names a pid. Nothing acts on an app name or on "the front app". Usa
 Every guard reads the front pid in the same way. It runs `/usr/bin/lsappinfo front`, then `lsappinfo info <ASN>`, with a limit of 2 s for each. Any other result than one ASN, a first line that ends with `<ASN> (in front)`, and one `pid = N` field reads as unknown, and an unknown front pid refuses. So a change of focus between the two calls refuses too.
 
 - **Why not the Accessibility API.** The system-wide `kAXFocusedApplicationAttribute` returns -25204 on this macOS with any app in front, and `AXIsProcessTrusted` is true. The cause is not known.
-- **Why not NSWorkspace.** `frontmostApplication` can go stale in a process with no run loop.
+- **Why not NSWorkspace.** `frontmostApplication` can go stale in a process with no run loop (from general knowledge, unverified). In the live runs it agreed with `lsappinfo`.
 - **Why it is fresh.** Each read is a new process, so it holds no old state. The answer comes from `launchservicesd`. Over four live runs, a sampler compared it with NSWorkspace and the top window at each of 12 changes of focus. It followed each one within one sample, at most 85 ms. Each sample reads `uidrive front` first, so most of that is the order of the sample. A guard on a new Chrome also cannot pass on a stale read, because that pid did not exist before.
 
 ### Key delivery
