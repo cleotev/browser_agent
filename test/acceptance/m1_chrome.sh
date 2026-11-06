@@ -122,6 +122,7 @@ m1_step() {
 m1_prereq_lines() {
   printf 'PREREQ grants: macOS Accessibility and Screen Recording for this terminal, and an unlocked screen. scratch preflight checks them\n'
   printf 'PREREQ tools: scratch, uidrive, lba with tag lbatest, probe, and server in M1_BIN\n'
+  printf 'PREREQ cliclick: uidrive click-on needs it. scratch preflight checks it\n'
   printf 'PREREQ jq: /usr/bin/jq\n'
   printf 'PREREQ extension build: extension/dist/worker.js\n'
   printf 'PREREQ Chrome version source: %s\n' "$M1_PLIST"
@@ -222,22 +223,53 @@ cc2_wait_button() {
   [ "$rc" = 0 ] || m1_fail "uidrive list $1 exited with $rc"
 }
 
-# cc2_press presses one prompt button. After exit 5 it presses --index 0 once, and
-# the caller checks the pairing outcome, so a wrong pick fails the step.
-cc2_press() {
-  local name=$1 rc=0 list
-  cc2_find press "$name" >> "$LBA_GATE_OUT/uidrive.log" || rc=$?
+# cc2_act runs press or click-on on one button. After exit 5 it acts on --index 0
+# once, and the caller checks the outcome, so a wrong pick fails the step. Exit 5 comes
+# before the guard reads the front pid, so exit 3 can come from either try, and it goes
+# back to the caller.
+cc2_act() {
+  local action=$1 name=$2 rc=0 list
+  cc2_find "$action" "$name" >> "$LBA_GATE_OUT/uidrive.log" || rc=$?
   case $rc in
     0) return 0 ;;
     5) ;;
-    *) m1_fail "uidrive press $name exited with $rc" ;;
+    *) return "$rc" ;;
   esac
-  list=$LBA_GATE_OUT/press-$name-$SECONDS.list
+  list=$LBA_GATE_OUT/many-$name-$SECONDS.list
   cc2_ui list --role AXButton --name "$name" > "$list" || true
   printf 'NOTE more than one %s button, see %s\n' "$name" "$list"
   rc=0
-  cc2_ui press --role AXButton --name "$name" --index 0 >> "$LBA_GATE_OUT/uidrive.log" || rc=$?
-  [ "$rc" = 0 ] || m1_fail "uidrive press $name --index 0 exited with $rc"
+  cc2_ui "$action" --role AXButton --name "$name" --index 0 >> "$LBA_GATE_OUT/uidrive.log" || rc=$?
+  case $rc in
+    0 | 3) return "$rc" ;;
+    *) m1_fail "uidrive $action $name --index 0 exited with $rc" ;;
+  esac
+}
+
+# cc2_press presses a control of Chrome's own window, such as Cancel on the debugger
+# bar. It did not work on the prompt page, see cc2_click.
+cc2_press() {
+  local rc=0
+  cc2_act press "$1" || rc=$?
+  [ "$rc" = 0 ] || m1_fail "uidrive press $1 exited with $rc"
+}
+
+# cc2_click clicks one button of the prompt page. AXPress on that button returns
+# success and fires no event in the page (issue 58), so a press would leave the prompt
+# open. A click goes through the focus guard. If the guard refuses, the usual cause is
+# another app in front, so the scratch Chrome comes forward once and the guard reads
+# again. A window of this Chrome over the match stays there, and the second refusal
+# fails the step.
+cc2_click() {
+  local name=$1 rc=0
+  cc2_act click-on "$name" || rc=$?
+  if [ "$rc" = 3 ]; then
+    cc2_ui activate >> "$LBA_GATE_OUT/uidrive.log" 2>&1 || m1_fail "uidrive activate exited with $?"
+    sleep "$CC2_SETTLE"
+    rc=0
+    cc2_act click-on "$name" || rc=$?
+  fi
+  [ "$rc" = 0 ] || m1_fail "uidrive click-on $name exited with $rc"
 }
 
 # cc2_probe starts one probe in the background, on lba mcp with the flags that follow
@@ -416,7 +448,7 @@ cc2_t19() {
 {\"call\":\"navigate\",\"args\":{\"tab_id\":$tab,\"url\":\"http://127.0.0.1:$CC2_PORT/state.html\"},\"timeout\":\"30s\"},\
 {\"call\":\"page_text\",\"args\":{\"tab_id\":$tab},\"timeout\":\"30s\"}" --profile Default
   cc2_adopt
-  cc2_press Confirm
+  cc2_click Confirm
   cc2_want_step 1 '.result.started == true' "first call"
   cc2_want_step 2 '.result.started == false' "second call"
   cc2_want_step 5 '.page.text | contains("webdriver: false")' "page_text"
@@ -435,12 +467,12 @@ cc2_uc7() {
   cc2_adopt
   cc2_wait_button Decline
   cc2_ui shot "$LBA_GATE_OUT/uc7-prompt.png" >> "$LBA_GATE_OUT/uidrive.log"
-  cc2_press Decline
+  cc2_click Decline
   cc2_want_step 1 '.code == "bind_declined" and .source == "user"' "Decline"
   cc2_no_record
   cc2_probe_end
   cc2_settled uc7-confirm "$CC2_LAUNCH" --profile Default
-  cc2_press Confirm
+  cc2_click Confirm
   cc2_want_step 2 '.result.paired == true and .result.started == false' "Confirm"
   cc2_records 1
   cc2_want "$(cat "$LBA_TEST_ROOT/state/pairing.json")" '.[0].profile_directory == "Default"' "record"
@@ -454,7 +486,7 @@ cc2_uc6_open() {
   cc2_unpair
   cc2_start Default
   cc2_settled uc6-open "$CC2_LAUNCH" --profile Default
-  cc2_press Confirm
+  cc2_click Confirm
   cc2_want_step 2 '.code == null and .result.started == false and .result.paired == true' "open profile"
   cc2_records 1
   cc2_probe_end
@@ -467,7 +499,7 @@ cc2_uc6_open() {
 cc2_uc6_closed() {
   cc2_start Default
   cc2_settled uc6-closed "$CC2_LAUNCH" --profile "Profile 1"
-  cc2_press Confirm
+  cc2_click Confirm
   cc2_want_step 2 '.code == null and .result.started == false and .browser.profile == "Profile 1"' "closed profile"
   cc2_records 2
   cc2_probe_end
@@ -480,7 +512,7 @@ cc2_uc18() {
   cc2_unpair
   cc2_start Default
   cc2_settled uc18-decline '{"call":"browser_launch","args":{"profile":"Profile 1"},"timeout":"60s"}'
-  cc2_press Decline
+  cc2_click Decline
   cc2_want_step 2 '.code == "bind_declined"' "Decline of Profile 1"
   cc2_no_record
   cc2_probe_end
@@ -821,7 +853,7 @@ cc1_bind() {
   cc2_start Default
   cc1_ready
   cc2_probe cc1-bind "$CC2_STATUS,$CC2_LAUNCH" --profile Default
-  cc2_press Confirm
+  cc2_click Confirm
   cc2_want_step 2 '.code == null and .result.paired == true and .result.started == false' "browser_launch"
   cc2_records 1
   cc1_close

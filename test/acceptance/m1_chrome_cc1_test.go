@@ -393,8 +393,8 @@ func TestM1ChromeStubRunCC1(t *testing.T) {
 	if !slices.Equal(stops, want) {
 		t.Errorf("stops %q, want %q", stops, want)
 	}
-	// By the stub, the first press exits 5 and the third, the first of the button,
-	// exits 4.
+	// By the stub, the first press or click-on exits 5 and the third, the first of the
+	// button, exits 4.
 	confirm := "--role AXButton --name Confirm"
 	wantPress := []string{confirm, confirm + " --index 0", "--name cc1-t1:", "--name Local Browser Agent", "--name cc1-ui:", "--name cc1-ui:"}
 	if !slices.Equal(presses, wantPress) {

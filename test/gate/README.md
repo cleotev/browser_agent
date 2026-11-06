@@ -109,7 +109,7 @@ These come from spec 17.1, "Gate runs", item 4.
 - A signal needs three things: a record of the pid, the same process start time as in the record, and a scratch lock that names the pid. So a reused pid gets no signal. The SIGKILL step checks only the start time, because Chrome removes its lock during a SIGTERM exit.
 - If the scratch `SingletonLock` does not appear, `start` stops that pid and exits 1. The usual cause is that `CFFIXED_USER_HOME` stopped working and Chrome handed off.
 - `second` spawns only beside a Chrome that shows the scratch environment works in this run. The lock holder must have a record with the same process start time, and that record must have the kind `start` or `adopt`. It refuses a holder of kind `debug` or `setup`, because `--user-data-dir` put that lock there, so it shows nothing about `CFFIXED_USER_HOME`. Without this check, the process could hand off to the real Chrome. So `Kind` in `pids.json` is not only evidence now: `second` reads it.
-- A key goes to the window only after a check of the front pid. An unknown front pid counts as a failure. See [Front pid](#front-pid).
+- A key or a click goes to the window only after a check of the front pid. An unknown front pid counts as a failure. See [Front pid](#front-pid).
 - On any exit, the watcher stops the scratch pids.
 - `prepare` and each verb refuse the real home, also under another spelling of its path.
 
@@ -157,6 +157,7 @@ The self-test prints `PASS` lines for `setup run`, `lock pid`, `ps`, `host log`,
 - CGEvent keys reach the file panel through `.cghidEventTap`. `postToPid` does not reach it. See [Key delivery](#key-delivery).
 - The Accessibility walk finds the debugger bar in a real window, and `press` on `cancel` finds one match.
 - `frame=` reads on the buttons and groups of a real window.
+- `click-on` clicks the Confirm and Decline buttons of the prompt window, and the click reaches the page. Its window check passes there, so the frame of the Accessibility window is the same as the bounds in the window list. See [Press and click](#press-and-click).
 
 **Not yet shown by a live run:**
 
@@ -167,6 +168,16 @@ The self-test prints `PASS` lines for `setup run`, `lock pid`, `ps`, `host log`,
 - The watcher stops a real Chrome.
 
 **Open:** the file panel opened in a folder of an earlier run, and the scratch home has no `Library/Preferences`. So the panel keeps its last folder outside the scratch home. Where it keeps it is not known.
+
+## Press and click
+
+`press` works on a control of Chrome's own window, such as Cancel on the debugger bar. It did not work on a button of a web page. This is from live runs on 2026-11-05, Chrome 156.0.8078.80, on the Confirm button of the prompt window (#58):
+
+- `press` exited 0 and printed `AXPress`, with the window visible and focused. Capture listeners on the document saw no event, and the prompt stayed open. The same happened after `activate`.
+- `click-on` gave trusted `pointerdown`, `mousedown`, `mouseup`, and `click` events with the target `BUTTON`, and the prompt answered.
+- `click` takes window points, not screen points. The numbers of `frame=` are screen points, so `click` with those numbers lands somewhere else in the window. `click-on` does not have this trap.
+
+Why `AXPress` fires nothing is not known. Other web pages were not tried, so treat `press` on any web page as unproven until a run shows an effect. A click moves the pointer, and a press does not.
 
 ## The one case for a person
 
@@ -191,7 +202,7 @@ Every action names a pid. Nothing acts on an app name. A key goes to the front a
 | 0 | Success. |
 | 1 | Error. |
 | 2 | Bad usage. |
-| 3 | Focus guard. The front pid differs or is unknown, so no key or click went out. A `drag` that loses focus with the button down releases it first, and then exits 3. |
+| 3 | Focus guard. The front pid differs or is unknown, or the window at the point of a click is the wrong one, so no key or click went out. A `drag` that loses focus with the button down releases it first, and then exits 3. |
 | 4 | No match. |
 | 5 | More than one match. stderr lists them. Use `--index`. |
 
@@ -209,6 +220,7 @@ Every action names a pid. Nothing acts on an app name. A key goes to the front a
 | `key <pid> <spec>` | Sends one key, such as `cmd+shift+g` or `return`. |
 | `type <pid> <text>` | Sends text, with a guard before each character. It refuses control characters. |
 | `click <pid> <x> <y> [--right]` | Clicks through `cliclick`. It refuses if a window of another pid is on top at that point, in any layer. A system window that covers the whole display does not count. |
+| `click-on <pid> <select>` | Clicks the center of one match through `cliclick`, at the screen points of its Accessibility frame. It has the guards of `click`, and the top window at that point must also have the frame of the window of the match, so a second window of the same pid with another frame cannot take the click. A match with no frame exits 4, because a retry can end that. It refuses `--menu`. It prints `click-on` and the match. Use it for a button of a web page: see [Press and click](#press-and-click). |
 | `usage-check <verb> ...` | Parses a command line and exits 0, or 2 on bad usage. It has no path to input. |
 | `front-parse <front> <info> <pid>` | Applies the decision of the guard to the given `lsappinfo` text. It exits 3 unless the text shows that the pid is the front pid. It has no path to input. |
 | `drag <pid> <x1> <y1> <x2> <y2> [--hold <ms>]` | Presses at the first point, moves to the second in three steps, holds, and releases, through `cliclick`. The hold is 0 to 30000 ms, 3000 by default. It has the same guards as `click`, on both points, before the button goes down. It checks the front pid before each move and about every 250 ms of the hold. It prints `held <x>,<y>` in screen points at the start of the hold, and `released` after the release. |
@@ -217,15 +229,15 @@ Every action names a pid. Nothing acts on an app name. A key goes to the front a
 |---|---|
 | `--role <AXRole>` | Exact role. |
 | `--name <prefix>` | Case-insensitive prefix of AXTitle, AXDescription, AXValue, or AXHelp. |
-| `--menu` | Search the menu bar, not the windows. |
+| `--menu` | Search the menu bar, not the windows. Not for `click-on`. |
 | `--index <n>` | Take match n, counted from 0 in the order of `list`. |
 | `--action <AXName>` | `press` only. The default is `AXPress`. `AXShowMenu` opens a context menu. |
 
-`read` and `press` need `--role` or `--name`.
+`read`, `press`, and `click-on` need `--role` or `--name`.
 
 **Window coordinates.** `click` and `drag` take window points, relative to the front window of the pid. Point = image pixel / scale from `windows`.
 
-**Match lines.** A line from `list`, `read`, or `press` has `role=`, `depth=`, the text attributes, and last ` frame=x,y,w,h`. The frame is rounded screen points from `AXPosition` and `AXSize`. The field is left out if the element lacks either one. Window point = frame point - `x`, `y` from `windows`.
+**Match lines.** A line from `list`, `read`, `press`, or `click-on` has `role=`, `depth=`, the text attributes, and last ` frame=x,y,w,h`. The frame is rounded screen points from `AXPosition` and `AXSize`. The field is left out if the element lacks either one. Window point = frame point - `x`, `y` from `windows`.
 
 **A held button.** Once the button goes down, every exit path sends the release first: a focus loss, a failed `cliclick`, and SIGTERM, SIGINT, or SIGHUP. Only then does the command report the failure. It ignores SIGPIPE, so a reader that goes away does not end the hold. Only SIGKILL can leave the button down. If the release fails twice, it exits 1, and the message says that the button may be down.
 
@@ -315,6 +327,6 @@ go test -tags lbatest ./test/gate/...
 go test -race -tags lbatest ./test/gate/...
 ```
 
-The tests need no real Chrome, no grant, and no unlocked screen. `TestMain` points `LBA_GATE_CHROME` at a path with no file, so a test that forgets its fake fails. The `uidrive` tests run usage errors, `guard 1`, `front`, and `front-parse`. They never run `key`, `type`, `click`, `drag`, `press`, or `activate`. A usage test of `drag` goes through `usage-check`.
+The tests need no real Chrome, no grant, and no unlocked screen. `TestMain` points `LBA_GATE_CHROME` at a path with no file, so a test that forgets its fake fails. The `uidrive` tests run usage errors, `guard 1`, `front`, and `front-parse`. They never run `key`, `type`, `click`, `click-on`, `drag`, `press`, or `activate`. A usage test of `drag` or `click-on` goes through `usage-check`.
 
 `FAKECHROME_MODE` sets what the fake Chrome does, and `test/gate/scratch/cmd/fakechrome/main.go` lists the modes in its header. The mode `handoff` is for `second`. It prints `Opening in existing browser session.` and exits 7, before it touches the lock. That line and code are a stand-in: what a real Chrome does is what the item `oi4-second-process` of G2 records.

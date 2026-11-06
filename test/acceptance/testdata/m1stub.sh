@@ -100,7 +100,7 @@ case ${0##*/} in
   uidrive)
     log "uidrive $*"
     case $1 in
-      press)
+      press | click-on)
         case "$mode $*" in 'quit-fail '*Quit*) exit 1 ;; esac
         case $* in *Cancel*) : > "$dir/cancel-pressed" ;; esac
         case $* in *cc1-ui:*) : > "$dir/uc8-press" ;; esac
@@ -111,13 +111,15 @@ case ${0##*/} in
             ui-focus) exit 3 ;;
           esac
         fi
+        case "$mode $*" in 'focus-index '*'--index 0'*) exit 3 ;; esac
         n=$(next press)
         [ "$mode" != focus ] || exit 3
         [ "$mode" != five-twice ] || exit 5
         [ "$n" != 1 ] || exit 5 # Then list and --index 0 follow.
         [ "$n" != 3 ] || exit 4 # Then a retry follows.
+        # As in a real run, a press of a prompt button changes nothing (issue 58).
         case $* in
-          *Confirm*)
+          click-on*Confirm*)
             file=$LBA_TEST_ROOT/state/pairing.json
             record='{"browser_id":"b","label":"Home","profile_directory":"Default"}'
             [ ! -e "$file" ] || record="$record,$record"

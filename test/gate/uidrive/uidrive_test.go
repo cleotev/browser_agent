@@ -3,7 +3,7 @@
 // Package uidrive tests the Swift tool in main.swift by its exit codes.
 //
 // These tests run on a live desktop with the user's real Chrome open. They must
-// never run key, type, click, drag, press or activate, not even to test a usage
+// never run key, type, click, click-on, drag, press or activate, not even to test a usage
 // error, because a bug in the parser could turn that run into a real key or click.
 // A usage test of such a verb goes through usage-check, which has no path to input.
 package uidrive
@@ -140,6 +140,28 @@ func TestUsageExitsTwo(t *testing.T) {
 		{"shot", "1"},
 		{"shot", "1", "-x.png"},
 		{"shot", "1", "out.png", "0"},
+	} {
+		if got := exitCode(t, bin, args...); got != exitUsage {
+			t.Errorf("%q: exit %d, want %d", args, got, exitUsage)
+		}
+	}
+}
+
+func TestClickOnUsage(t *testing.T) {
+	t.Parallel()
+	bin := buildUidrive(t)
+	good := []string{"usage-check", "click-on", "1", "--role", "AXButton", "--name", "Confirm", "--index", "0"}
+	if got := exitCode(t, bin, good...); got != 0 {
+		t.Errorf("%q: exit %d, want 0", good, got)
+	}
+	for _, args := range [][]string{
+		{"usage-check", "click-on"},
+		{"usage-check", "click-on", "1"},                                       // A click needs a selector.
+		{"usage-check", "click-on", "x", "--name", "Confirm"},                  // A pid only.
+		{"usage-check", "click-on", "1", "--index", "0"},                       // An index alone selects nothing.
+		{"usage-check", "click-on", "1", "--name", "a", "--action", "AXPress"}, // --action is for press only.
+		{"usage-check", "click-on", "1", "--name", "a", "--menu"},              // A closed menu has no point to click.
+		{"usage-check", "click-on", "1", "--name", "a", "--nosuch"},
 	} {
 		if got := exitCode(t, bin, args...); got != exitUsage {
 			t.Errorf("%q: exit %d, want %d", args, got, exitUsage)
