@@ -1,0 +1,90 @@
+export CGO_ENABLED := 0
+
+EXT_PRESENT := $(wildcard extension/package.json)
+EXT_STAMP := extension/node_modules/.stamp
+
+.PHONY: build test vet gate-tools gate-preflight gate-lba gate-run-tools \
+	acceptance-chrome acceptance-lifecycle investigate-tool investigate toolsize
+
+# Each target installs through a sub-make and runs tsc, so two targets under -j
+# would empty node_modules and write dist/ under each other.
+.NOTPARALLEL:
+
+build:
+	go build -o lba ./cmd/lba
+ifneq ($(EXT_PRESENT),)
+	@$(MAKE) -s --no-print-directory $(EXT_STAMP)
+	cd extension && ./node_modules/.bin/tsc -p .
+else
+	@echo "skip: extension/package.json not found, no tsc step"
+endif
+
+test:
+	go test ./...
+	go test -tags lbatest ./internal/... ./test/gate/... ./test/acceptance/...
+ifneq ($(EXT_PRESENT),)
+	@$(MAKE) -s --no-print-directory $(EXT_STAMP)
+	cd extension && npm test
+else
+	@echo "skip: extension/package.json not found, no npm test"
+endif
+
+vet:
+	go vet ./...
+	go vet -tags lbatest ./...
+
+# The gate tools of spec 17.1 are test programs, so they stay out of build.
+GATE_BIN ?= $(CURDIR)/test/gate/bin
+
+gate-tools:
+	mkdir -p "$(GATE_BIN)"
+	swiftc -O -o "$(GATE_BIN)/uidrive" test/gate/uidrive/main.swift
+	go build -tags lbatest -o "$(GATE_BIN)/scratch" ./test/gate/scratch/cmd/scratch
+
+gate-preflight: gate-tools
+	"$(GATE_BIN)/scratch" preflight
+
+# The lba of a gate needs the tag: a build with no tag reaches the real Chrome, and
+# investigate refuses one.
+gate-lba:
+	mkdir -p "$(GATE_BIN)"
+	go build -tags lbatest -o "$(GATE_BIN)/lba" ./cmd/lba
+
+gate-run-tools: build gate-tools gate-lba
+	go build -o "$(GATE_BIN)/" ./test/probe ./test/server
+
+# G1. It starts a scratch Chrome, so it is not part of test. Run gate-preflight first.
+acceptance-chrome: gate-run-tools
+	M1_BIN="$(GATE_BIN)" test/acceptance/m1_chrome.sh
+
+# G3 of spec 17.1: the fake side, then the live script. GATE_DRY_RUN=1 makes the
+# script start nothing. Both always run, so a red test row cannot hide the script. No
+# line that holds both may name $(MAKE): make -n would run that line.
+acceptance-lifecycle: gate-tools
+	@$(MAKE) -s --no-print-directory $(EXT_STAMP)
+	@rc=0; \
+	go test -count=1 -timeout 8m -tags lbatest ./test/acceptance/ -run TestLifecycle || rc=1; \
+	GATE_BIN="$(GATE_BIN)" bash test/acceptance/m1_lifecycle.sh $(if $(filter 1,$(GATE_DRY_RUN)),--dry-run) || rc=1; \
+	exit $$rc
+
+investigate-tool:
+	mkdir -p "$(GATE_BIN)"
+	go build -o "$(GATE_BIN)/investigate" ./test/investigate
+
+# G2. It starts scratch Chromes, so it is not part of test. The preflight comes first,
+# so it fails before npm ci, and .NOTPARALLEL keeps that order under -j. A dry preflight
+# must not lead to a real run, so this reads GATE_DRY_RUN as scratch does.
+investigate: gate-preflight gate-run-tools investigate-tool
+	M1_BIN="$(GATE_BIN)" test/investigate/run.sh $(if $(filter 1,$(GATE_DRY_RUN)),--dry-run)
+
+# No Chrome and no swiftc.
+toolsize: investigate-tool gate-lba
+	go build -o "$(GATE_BIN)/probe" ./test/probe
+	"$(GATE_BIN)/investigate" toolsize --lba "$(GATE_BIN)/lba" --probe "$(GATE_BIN)/probe"
+
+# npm ci empties node_modules first, so a cut-off install leaves no stamp. This
+# rule stays below build, because the first target is what a bare make runs. All
+# packages are dev packages, so NODE_ENV=production must not drop them.
+$(EXT_STAMP): extension/package.json extension/package-lock.json
+	cd extension && npm ci --include=dev
+	touch $@

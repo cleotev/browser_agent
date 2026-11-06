@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>LBA viewport</title>
+</head>
+<body>
+<p>LBA-VIEWPORT-MARKER</p>
+<script>
+function report(ev) {
+  var query = new URLSearchParams({
+    page: "viewport",
+    run: new URLSearchParams(location.search).get("run") || "",
+    ev: ev,
+    inner: window.innerHeight,
+    outer: window.outerHeight,
+    vis: document.visibilityState
+  });
+  fetch("/204?" + query);
+}
+window.addEventListener("load", function () { report("load"); });
+window.addEventListener("resize", function () { report("resize"); });
+</script>
+</body>
+</html>

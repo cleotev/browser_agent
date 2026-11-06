@@ -1,0 +1,11 @@
+[
+  {"call": "tab_open", "args": {}, "save": "tab"},
+  {"call": "navigate", "args": {"tab_id": "$tab.tab_id", "url": "http://127.0.0.1:8765/text.html"}},
+  {"wait_file": "/path/to/go-file"},
+  {"call": "page_text", "args": {"tab_id": "$tab.tab_id"}, "timeout": "50s"},
+  {"method": "tools/list", "save": "tools"},
+  {"raw": "{\"jsonrpc\":\"2.0\",\"id\":900,\"method\":\"tools/call\",\"params\":{\"name\":\"nope\"}}", "id": 900},
+  {"raw": "not json"},
+  {"call": "page_text", "args": {"tab_id": 12}, "id": 901, "no_wait": true},
+  {"method": "notifications/cancelled", "params": {"requestId": 901, "reason": "test"}}
+]

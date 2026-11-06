@@ -1,0 +1,276 @@
+#!/bin/bash
+# The one stub of the tests of m1_chrome.sh and test/investigate/run.sh. The test copies
+# it as scratch, uidrive, lba, probe, server, and ps, and for run.sh also as pgrep,
+# sqlite3, and investigate. It picks its part by that name. Each call adds a line to
+# $M1STUB_DIR/log. $M1STUB_MODE selects one failure. Each pid is above the highest pid
+# of macOS, so no process has it. A stub sends no signal. The modes named ui-* act on
+# the presses of row UC8 only, so one row fails and row T1 stays good. A file under
+# canned/ gives each answer of run.sh, and a request that a real Chrome sends becomes a
+# line of server.log when the call that causes it runs.
+set -eu
+
+dir=$M1STUB_DIR
+mode=${M1STUB_MODE:-}
+
+log() { printf '%s\n' "$*" >> "$dir/log"; }
+
+# next adds 1 to a counter file and prints it.
+next() {
+  local n=0
+  [ ! -e "$dir/$1" ] || n=$(cat "$dir/$1")
+  echo $((n + 1)) | tee "$dir/$1"
+}
+
+# uc8_rows prints a read of the whole window once the panel of UC8 has moved. As in a
+# real run, the first read after the close still shows the panel, and the second has
+# the panel gone and other frames. The row of the call after the close needs that call
+# to have started.
+uc8_rows() {
+  local read
+  case $(cat "$dir/uc8-toggle") in
+    2)
+      read=$(next uc8-close-read)
+      if [ "$read" = 1 ] || [ "$mode" = panel-stays ]; then
+        cat "$dir/canned/ax"
+        return
+      fi
+      grep -v -e 'Close Side Panel' -e 'AXValue="page_text"' "$dir/canned/ax" || true
+      [ "$read" != 2 ] || echo '[8] role=AXGroup depth=7 frame=1,1,1,1'
+      ;;
+    3)
+      cat "$dir/canned/ax"
+      # A panel that stayed open closes on this press, so it shows no row.
+      if [ "$mode" != no-later-row ] && [ "$mode" != panel-stays ] && [ -e "$LBA_GATE_OUT/uc8.go" ]; then
+        echo '[9] role=AXStaticText depth=20 AXValue="page_text"'
+      fi
+      ;;
+    *) cat "$dir/canned/ax" ;;
+  esac
+}
+
+# request adds the canned lines of $1 to the log of the test server.
+request() {
+  [ ! -e "$dir/canned/$1" ] || cat "$dir/canned/$1" >> "$LBA_GATE_OUT/server.log"
+}
+
+case ${0##*/} in
+  scratch)
+    log "scratch $* @${LBA_TEST_CHROME_HOME:-}"
+    case $1 in
+      prepare)
+        [ "$mode" != prepare-fail ] || exit 1
+        home=$dir/gate/home root=$dir/gate/root
+        [ "$mode" != pin-outside ] || home=$dir/elsewhere/home
+        [ "${2:-}" != --home ] || { home=$3; root=$5; }
+        mkdir -p "$home/gate" "$root" "$dir/gate/out"
+        [ "$mode" = no-marker ] || : > "$home/gate/home-marker"
+        printf "export LBA_TEST_CHROME_HOME='%s'\nexport LBA_TEST_ROOT='%s'\nexport LBA_GATE_OUT='%s'\n" \
+          "$home" "$root" "$dir/gate/out"
+        ;;
+      setup)
+        [ "$mode" != setup-fail ] || exit 1
+        if [ "$mode" = other-id ] && [ "${3##*/}" = ext-b ]; then echo bbbb; else echo aaaa; fi
+        if [ "$mode" != no-prefs ]; then
+          prefs="$LBA_TEST_CHROME_HOME/Library/Application Support/Google/Chrome/Default"
+          mkdir -p "$prefs"
+          echo '{}' > "$prefs/Preferences"
+          [ "$mode" != bad-prefs ] || echo x > "$prefs/Preferences"
+        fi
+        ;;
+      start | adopt)
+        pid=$((1000000 + $(next pids)))
+        [ "$mode $1" != "bad-adopt adopt" ] || pid=12abc
+        log "printed $pid"
+        echo "$pid"
+        ;;
+      stop)
+        rm -f "$dir/second-ran" "$dir/typed-landed" "$dir/typed-text"
+        ;;
+      debug) # debug --timeout <t> --profile <p> <prelude> <snippet>
+        name=${7##*/}
+        name=${name%.js}
+        [ "$mode" != "debug-silent-$name" ] || { echo 'no target' >&2; exit 1; }
+        printf '{"file":"%s","value":true,"exception":null}\n' "$6"
+        case $mode in
+          "debug-throw-$name")
+            printf '{"file":"%s","value":null,"exception":"Error: boom"}\n' "$7"
+            exit 1
+            ;;
+          "debug-false-$name")
+            printf '{"file":"%s","value":{"ok":false,"error":"the snippet passed 50000 ms","log":["so far"]},"exception":null}\n' "$7"
+            exit 0
+            ;;
+        esac
+        case $name in
+          navigate-method)
+            request via-page-navigate
+            request via-tabs-update
+            ;;
+          bar-height) request bar-height ;;
+        esac
+        /usr/bin/jq -c -n --arg f "$7" --slurpfile v "$dir/canned/debug/$name.json" '{file: $f, value: $v[0], exception: null}'
+        ;;
+      second)
+        stayed=false
+        case $mode in
+          second-refused)
+            echo 'scratch: pid 1 holds the scratch lock, and no record names it' >&2
+            exit 1
+            ;;
+          second-stayed) stayed=true ;;
+        esac
+        : > "$dir/second-ran"
+        printf '{"exit_code":0,"signal":"","output":"Opening in existing browser session.\\n","ms":5,"stayed":%s,"lock_kept":true}\n' "$stayed"
+        ;;
+    esac
+    ;;
+  uidrive)
+    log "uidrive $*"
+    case $1 in
+      press | click-on)
+        case "$mode $*" in 'quit-fail '*Quit*) exit 1 ;; esac
+        case $* in *Cancel*) : > "$dir/cancel-pressed" ;; esac
+        case $* in *cc1-ui:*) : > "$dir/uc8-press" ;; esac
+        if [ -e "$dir/uc8-press" ]; then
+          case $mode in
+            ui-many) exit 5 ;;
+            ui-none) exit 4 ;;
+            ui-focus) exit 3 ;;
+          esac
+        fi
+        case "$mode $*" in 'focus-index '*'--index 0'*) exit 3 ;; esac
+        n=$(next press)
+        [ "$mode" != focus ] || exit 3
+        [ "$mode" != five-twice ] || exit 5
+        [ "$n" != 1 ] || exit 5 # Then list and --index 0 follow.
+        [ "$n" != 3 ] || exit 4 # Then a retry follows.
+        case $* in
+          *cc1-ui:*)
+            [ "$(next uc8-toggle)" != 3 ] || [ -e "$LBA_GATE_OUT/uc8.go" ] || log 'opened again before the call'
+            ;;
+        esac
+        # As in a real run, a press of a prompt button changes nothing (issue 58).
+        case $* in
+          click-on*Confirm*)
+            file=$LBA_TEST_ROOT/state/pairing.json
+            record='{"browser_id":"b","label":"Home","profile_directory":"Default"}'
+            [ ! -e "$file" ] || record="$record,$record"
+            mkdir -p "${file%/*}"
+            echo "[$record]" > "$file"
+            chmod 600 "$file"
+            ;;
+        esac
+        ;;
+      list)
+        # The prompt opens late, so the first look in a real run finds no button.
+        case $* in *Decline*) [ "$(next decline-list)" != 1 ] || exit 4 ;; esac
+        case "$mode $*" in 'no-cancel '*Cancel*) exit 1 ;; esac
+        [ "$mode" != typed-list-fail ] || [ ! -e "$dir/typed-text" ] || exit 1
+        echo '[0] role=AXButton depth=9'
+        if [ -e "$dir/cancel-pressed" ]; then # The bar ends with a press of Cancel.
+          grep -v debugging "$dir/canned/ax" || true
+        elif [ "$#" = 2 ] && [ -e "$dir/uc8-toggle" ]; then
+          uc8_rows
+        elif [ -e "$dir/canned/ax" ]; then
+          cat "$dir/canned/ax"
+        fi
+        # As in a real run, the address bar has no scheme, and the keys of a mode can land
+        # in another Chrome or stop short of the return key.
+        if [ -e "$dir/typed-text" ] && [ "$mode" != typed-elsewhere ]; then
+          typed=$(cat "$dir/typed-text")
+          echo "[90] role=AXTextField depth=9 AXTitle=\"Address and search bar\" AXValue=\"${typed#http://}\""
+        fi
+        [ ! -e "$dir/typed-landed" ] || echo '[91] role=AXWebArea depth=9 AXTitle="LBA text"'
+        ;;
+      key)
+        if [ "$3" = return ]; then
+          request via-typed
+          [ "$mode" = typed-no-return ] || : > "$dir/typed-landed"
+        fi
+        ;;
+      type)
+        [ "$mode" != type-focus ] || exit 3
+        printf '%s' "$3" > "$dir/typed-text"
+        ;;
+      windows)
+        [ "$mode" != no-windows ] || exit 1
+        echo 'id=7 x=0 y=0 w=800 h=600 scale=2 layer=0 onscreen=true'
+        echo 'id=8 x=0 y=0 w=1 h=1 scale=2 layer=0 onscreen=false'
+        echo 'id=9 x=0 y=0 w=90 h=20 scale=2 layer=3 onscreen=true'
+        ;;
+      read)
+        [ "$mode" != no-tooltip ] || exit 4
+        path="$(cd "$M1_BIN" && pwd -P)/probe"
+        [ "$mode" != other-tooltip ] || path=/bin/other
+        echo "role=AXPopUpButton depth=5 AXHelp=\"cc1-ui: $path\""
+        ;;
+      shot)
+        : > "$3"
+        case "$mode ${3##*/}" in 'empty-shot uc8-'*) ;; *) echo x > "$3" ;; esac
+        ;;
+    esac
+    ;;
+  lba)
+    log "lba $*"
+    folder="$LBA_TEST_CHROME_HOME/Library/Application Support/Google/Chrome/NativeMessagingHosts"
+    mkdir -p "$folder"
+    echo '{"name":"lba.host","allowed_origins":["chrome-extension://aaaa/"]}' > "$folder/lba.host.json"
+    ;;
+  probe)
+    log "probe $*"
+    list=${2##*/}
+    list=${list%.json}
+    case $list in
+      uc19-*) # The socket comes first, because the script reads it after the reply.
+        mkdir -p "$LBA_TEST_ROOT/state/sock"
+        : > "$LBA_TEST_ROOT/state/sock/$list.sock"
+        [ "$mode" != three-socks ] || : > "$LBA_TEST_ROOT/state/sock/extra.sock"
+        ;;
+    esac
+    case $list in
+      bar) request bar ;;
+      nav-proof) request via-page-navigate-proof ;;
+    esac
+    [ "$mode" != "probe-exit-$list" ] || exit 7
+    cat "$dir/canned/$list.lines"
+    case "$mode $list" in
+      'hold uc19-'* | 'ps-flag '*)
+        log "background pid $$"
+        exec /bin/sleep 30 # A failed step must stop this by pid.
+        ;;
+      'probe-exit t19' | 'probe-exit uc19-a') exit 7 ;;
+    esac
+    ;;
+  server)
+    log "background pid $$"
+    echo 'listening on http://127.0.0.1:43210' >&2
+    exec /bin/sleep 30 # The script must stop this by pid.
+    ;;
+  ps)
+    log "ps $*"
+    if [ "$1" = -o ]; then # ps -o comm= -p <pid>
+      if [ "$mode" = other-child ]; then echo /bin/other; else echo "$M1_BIN/lba"; fi
+      exit 0
+    fi
+    line='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome --profile-directory=Default'
+    [ "$mode" != ps-flag ] || line="$line --enable-automation"
+    echo "$line"
+    ;;
+  pgrep)
+    log "pgrep $*"
+    [ "$mode" != no-children ] || exit 1
+    echo 2000001
+    [ ! -e "$dir/second-ran" ] || echo 2000002
+    ;;
+  sqlite3)
+    log "sqlite3 $*"
+    [ "$mode" != no-history ] || { echo 'Error: in prepare, database is locked (5)' >&2; exit 1; }
+    [ "$mode" != empty-history ] || exit 0
+    echo 1
+    ;;
+  investigate)
+    log "investigate $*"
+    [ "$mode" != "$1-fail" ] || { echo "investigate $1: it failed" >&2; exit 1; }
+    cat "$dir/canned/$1.txt"
+    ;;
+esac

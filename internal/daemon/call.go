@@ -1,0 +1,251 @@
+package daemon
+
+import (
+	"context"
+	"crypto/rand"
+	"errors"
+	"time"
+
+	"github.com/cleotev/browser_agent/internal/proto"
+)
+
+// errWait is the cause of a call context that ran out of d.t.request.
+var errWait = errors.New("daemon: request wait ended")
+
+// sealed is a message that passed seal. A link queue takes nothing else, so no
+// message can skip the client tag or the size check.
+type sealed struct{ raw []byte }
+
+// ending says how a round trip ended.
+type ending int
+
+const (
+	answered ending = iota
+	closed
+	timedOut
+	cancelled
+)
+
+// linkFinder returns the link for a message, or its refusal.
+type linkFinder func(context.Context) (*link, *proto.Error)
+
+// outcome goes to the channel of a pending request. Each channel gets at most one,
+// from the side that took its entry out of link.pending, and has capacity 1, so
+// the send never blocks. It is never closed, so a late response cannot panic.
+type outcome struct {
+	env proto.Envelope
+	end ending
+}
+
+// Reply is the end of a call. Envelope is a response: the one from the extension,
+// with its CDP list never nil, or a refusal from the daemon, with a nil list, or
+// with the list of a held answer if the link closed during the hold. Browser is the
+// browser that the call went to. It is nil if the call left for no browser, also for
+// a blocked tab, or if the link closed. Its Name and ChromeVersion can be "".
+type Reply struct {
+	Envelope proto.Envelope
+	Browser  *Browser
+}
+
+// seal makes m from e, with client set first because the host checks the size
+// after it adds client. It returns the errors of proto.Encode and
+// proto.CheckWriteSize.
+func (d *Daemon) seal(e proto.Envelope) (sealed, error) {
+	e.Client = d.client
+	raw, err := proto.Encode(e)
+	if err != nil {
+		return sealed{}, err
+	}
+	if err := proto.CheckWriteSize(raw); err != nil {
+		return sealed{}, err
+	}
+	return sealed{raw: raw}, nil
+}
+
+// Call sends a tool request to the chosen browser and waits for the response. It
+// always returns a Reply, and a failure is a response with an error. It returns
+// when ctx ends, d ends, or the link closes, and after d.t.request at most, once
+// a browser is chosen. The hold of a tab-lost answer can add d.t.linkGrace.
+func (d *Daemon) Call(ctx context.Context, tool string, args any) Reply {
+	return d.request(ctx, tool, args, d.pick)
+}
+
+// callTab is Call for a tool with a tab_id. A tab in the blocked set of the chosen
+// link gets the debugger_detached refusal, and no envelope leaves.
+func (d *Daemon) callTab(ctx context.Context, tab int, tool string, args any) Reply {
+	return d.request(ctx, tool, args, d.pickTab(tab))
+}
+
+// pickTab returns the find function of route for a call on tab. Tab ids have meaning
+// only inside a link, so the blocked set is read after the pick. A refused pick uses
+// up no block, and a block on another link does not apply. A call cancelled during
+// the pick uses up no block either, because the client drops its result.
+func (d *Daemon) pickTab(tab int) linkFinder {
+	return func(ctx context.Context) (*link, *proto.Error) {
+		l, refusal := d.pick(ctx)
+		if refusal != nil {
+			return nil, refusal
+		}
+		if ctx.Err() != nil {
+			return nil, new(callCancelled())
+		}
+		if d.events.takeBlocked(l, tab) {
+			return nil, new(detached())
+		}
+		return l, nil
+	}
+}
+
+// request builds a tool request and sends it with route.
+func (d *Daemon) request(ctx context.Context, tool string, args any, find linkFinder) Reply {
+	id := newID()
+	e, err := proto.NewRequest(id, tool, args)
+	if err != nil {
+		return refused(id, badArgs(err))
+	}
+	return d.route(ctx, e, find)
+}
+
+// ControlTo sends a control message to the newest open link of browser id and
+// waits for the response, with the limits of Call. It uses no browser choice, so
+// it reaches a browser that the rules of pick refuse, such as one with no pairing
+// record yet. With no open link of id it returns no_browser. Nil args stays absent,
+// as the schema needs for ping.
+func (d *Daemon) ControlTo(ctx context.Context, id, name string, args any) Reply {
+	reqID := newID()
+	e, err := proto.NewControl(reqID, name, args)
+	if err != nil {
+		return refused(reqID, badArgs(err))
+	}
+	return d.route(ctx, e, d.linkOf(id))
+}
+
+// CallTo sends a tool request to the newest open link of browser id and waits for
+// the response, with the limits of Call. It uses no browser choice, as ControlTo
+// does. Nil args becomes {}.
+func (d *Daemon) CallTo(ctx context.Context, id, tool string, args any) Reply {
+	return d.request(ctx, tool, args, d.linkOf(id))
+}
+
+// linkOf returns the find function of route for browser id.
+func (d *Daemon) linkOf(id string) linkFinder {
+	return func(context.Context) (*link, *proto.Error) { return d.newestLink(id) }
+}
+
+// route checks e, finds its link, and sends e. A message that fails the checks
+// costs no wait.
+func (d *Daemon) route(ctx context.Context, e proto.Envelope, find linkFinder) Reply {
+	m, err := d.seal(e)
+	if errors.Is(err, proto.ErrRequestTooLarge) || errors.Is(err, proto.ErrWriteTooLarge) {
+		return refused(e.ID, tooLarge(e.Type))
+	}
+	if err != nil {
+		return refused(e.ID, badArgs(err))
+	}
+	l, refusal := find(ctx)
+	if refusal != nil {
+		return refused(e.ID, *refusal)
+	}
+	env, end := d.roundTrip(ctx, l, e.ID, m)
+	if end == answered && tabLost(e.Tool, env) && d.linkEnds(ctx, l) {
+		end = closed
+	}
+	switch end {
+	case answered:
+		if env.CDP == nil { // null on an end line means that no list is known.
+			env.CDP = []string{}
+		}
+		return Reply{Envelope: env, Browser: d.browserOf(l)}
+	case closed:
+		why := callCancelled() // Exit closed the link. The browser is not gone.
+		if d.ctx.Err() == nil {
+			d.mu.Lock()
+			why = d.noBrowserLocked()
+			d.mu.Unlock()
+		}
+		r := refused(e.ID, why)
+		r.Envelope.CDP = env.CDP // A link that closed first gives nil.
+		return r
+	case timedOut:
+		return Reply{Envelope: proto.NewResponseError(e.ID, waitEnded()), Browser: d.browserOf(l)}
+	default:
+		return Reply{Envelope: proto.NewResponseError(e.ID, callCancelled()), Browser: d.browserOf(l)}
+	}
+}
+
+// refused returns a Reply with no browser.
+func refused(id string, e proto.Error) Reply {
+	return Reply{Envelope: proto.NewResponseError(id, e)}
+}
+
+// roundTrip sends m and waits for the response to id. The entry goes in before the
+// send, so an answer cannot beat it. The wait ends at d.t.request, ctx, d.ctx, or
+// the end of the link. The ctx of the call and d.ctx both matter: the SDK cancels
+// the first, and exit cancels the second. A response after the end is dropped.
+func (d *Daemon) roundTrip(ctx context.Context, l *link, id string, m sealed) (proto.Envelope, ending) {
+	ctx, cancel := context.WithTimeoutCause(ctx, d.t.request, errWait)
+	defer cancel()
+	defer context.AfterFunc(d.ctx, cancel)()
+
+	ch := make(chan outcome, 1)
+	d.mu.Lock()
+	if l.pending == nil {
+		d.mu.Unlock()
+		return proto.Envelope{}, closed
+	}
+	l.pending[id] = ch
+	d.mu.Unlock()
+
+	l.enqueue(ctx, m) // A failure ends in the select: closeLink answers ch.
+	select {
+	case o := <-ch:
+		return o.env, o.end
+	case <-ctx.Done():
+		d.mu.Lock()
+		delete(l.pending, id)
+		d.mu.Unlock()
+		if errors.Is(context.Cause(ctx), errWait) {
+			return proto.Envelope{}, timedOut
+		}
+		return proto.Envelope{}, cancelled
+	}
+}
+
+// tabLost reports an answer that a quit can cause. That Chrome closes the tabs before
+// the port is inferred (spec 17.1, Keep-alive and link loss). A wrong tab id gets
+// unknown_tab from the owner check of the extension, before any CDP, so it is not
+// one. tab_open sends no CDP, and it gets that code only for the tab that it opened.
+func tabLost(tool string, e proto.Envelope) bool {
+	if e.Error == nil {
+		return false
+	}
+	switch e.Error.Code {
+	case proto.CodeDebuggerDetached:
+		return true
+	case proto.CodeUnknownTab:
+		return len(e.CDP) > 0 || tool == "tab_open"
+	}
+	return false
+}
+
+// linkEnds waits d.t.linkGrace for l to end. A call that ends first keeps the answer.
+// A grace of zero, as in testTimings, is no hold, so a link that is closing cannot
+// make the result random.
+func (d *Daemon) linkEnds(ctx context.Context, l *link) bool {
+	if d.t.linkGrace == 0 {
+		return false
+	}
+	start := time.Now()
+	ctx, cancel := context.WithTimeout(ctx, d.t.linkGrace)
+	defer cancel()
+	select {
+	case <-l.done:
+		d.logf("link %d: closed %v after a tab-lost answer", l.seq, time.Since(start).Round(time.Millisecond))
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
+// newID returns a request id.
+func newID() string { return rand.Text() }

@@ -1,0 +1,9 @@
+{
+  "manifest_version": 3,
+  "name": "LBA gate stub",
+  "version": "1",
+  "description": "Self-test extension of the gate harness. It is never shipped.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAuOHfCmeJbjLgnDrBcgwhWjCYfMZVsNsB5w4pi0wAasaM5NzqHH17BdyNMS1Bgdm7fsvcJXwfkEE6SgORnez9FzKmghZUnZNpTV30L4Gb0At784T2//T5WAVDCsoR9sK/rYnmX1phhpiziGo/CSclhMnUxPFKjxxmKr6AkAF78WgHqjdWoNSrG5gbqXalcINR3SbysD22YHFGyy7l/3ppDu3yYDQOb095V7qqrtuver9/au7oJhmnEuE/Z2TSAybc1KzvKCcuIU9KXjodfhLB2oms+3FPmjDJyhTEOWGCkJJ+mE3MPKHg+779Px/Gf4vfHLdNf8Xc7yakEnl341X7IwIDAQAB",
+  "permissions": ["nativeMessaging", "debugger", "tabs"],
+  "background": { "service_worker": "worker.js" }
+}

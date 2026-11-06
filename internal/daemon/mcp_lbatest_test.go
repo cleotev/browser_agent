@@ -1,0 +1,750 @@
+//go:build darwin && lbatest
+
+package daemon
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/cleotev/browser_agent/internal/proto"
+)
+
+const goodNavigate = `{"tab_id":12,"url":"http://a/"}`
+
+// mcpReply is the end of one call through the SDK client.
+type mcpReply struct {
+	res *mcp.CallToolResult
+	err error
+}
+
+// mcpSend runs one tools/call on a goroutine. args is JSON, and "" sends none.
+func mcpSend(ctx context.Context, cs *mcp.ClientSession, name, args string) <-chan mcpReply {
+	params := &mcp.CallToolParams{Name: name}
+	if args != "" {
+		params.Arguments = json.RawMessage(args)
+	}
+	return mcpSendParams(ctx, cs, params)
+}
+
+// mcpSendParams runs one tools/call with params on a goroutine.
+func mcpSendParams(ctx context.Context, cs *mcp.ClientSession, params *mcp.CallToolParams) <-chan mcpReply {
+	ch := make(chan mcpReply, 1)
+	go func() {
+		res, err := cs.CallTool(ctx, params)
+		ch <- mcpReply{res, err}
+	}()
+	return ch
+}
+
+// mcpWait returns the end of a call, or fails at the deadline.
+func mcpWait(t *testing.T, ch <-chan mcpReply) mcpReply {
+	t.Helper()
+	select {
+	case r := <-ch:
+		return r
+	case <-time.After(deadline):
+		t.Fatalf("the call did not end within %v", deadline)
+		return mcpReply{}
+	}
+}
+
+// mcpBlock returns the checked block of a call that a test sent with mcpSend.
+func mcpBlock(t *testing.T, ch <-chan mcpReply) map[string]any {
+	t.Helper()
+	r := mcpWait(t, ch)
+	if r.err != nil {
+		t.Fatalf("call: %v", r.err)
+	}
+	return blockOf(t, r.res)
+}
+
+// mcpCall runs one call and returns its checked block.
+func mcpCall(t *testing.T, cs *mcp.ClientSession, name, args string) map[string]any {
+	t.Helper()
+	return mcpBlock(t, mcpSend(t.Context(), cs, name, args))
+}
+
+// wantRefusal fails unless block is a failure with this code, source, and a fix.
+func wantRefusal(t *testing.T, block map[string]any, code proto.ErrorCode, source proto.ErrorSource) {
+	t.Helper()
+	if block["code"] != string(code) || block["source"] != string(source) {
+		t.Errorf("block = %v, want %s from %s", block, code, source)
+	}
+	if fix, _ := block["fix"].(string); fix == "" {
+		t.Errorf("block has no fix: %v", block)
+	}
+}
+
+// wantSuccess fails if block is a failure.
+func wantSuccess(t *testing.T, block map[string]any) {
+	t.Helper()
+	if code, failure := block["code"]; failure {
+		t.Errorf("got %v: %v", code, block)
+	}
+}
+
+// eventsOf returns the events of a block.
+func eventsOf(block map[string]any) []any { return block["events"].([]any) }
+
+// nextTool reads the next line and fails unless it is a request for tool.
+func (f *fakeHost) nextTool(t *testing.T, tool string) proto.Envelope {
+	t.Helper()
+	req := f.next(t, "a "+tool+" request")
+	if req.Type != proto.TypeRequest || req.Tool != tool {
+		t.Fatalf("want a %s request, got %+v", tool, req)
+	}
+	return req
+}
+
+// answer reads the next request for tool and gives it an empty good answer.
+func (f *fakeHost) answer(t *testing.T, tool string) { f.ok(t, f.nextTool(t, tool).ID) }
+
+// refuse reads the next request for tool and answers with e.
+func (f *fakeHost) refuse(t *testing.T, tool string, e proto.Error) {
+	t.Helper()
+	f.send(t, proto.NewResponseError(f.nextTool(t, tool).ID, e))
+}
+
+// detach sends a debugger_detached event for tabs.
+func (f *fakeHost) detach(t *testing.T, h *testDaemon, tabs ...int) {
+	t.Helper()
+	e := detachEvent(tabs...)
+	e.Client = h.client
+	f.send(t, e)
+}
+
+// blockedNow reports whether tab is in the blocked set of l, and leaves it there.
+func (q *eventQueue) blockedNow(l *link, tab int) bool {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	_, ok := l.blocked[tab]
+	return ok
+}
+
+// waitBlocked waits until the read loop of f has taken the event of tab.
+func (h *testDaemon) waitBlocked(t *testing.T, f *fakeHost, tab int) {
+	t.Helper()
+	waitUntil(t, "the tab in the blocked set", func() bool { return h.events.blockedNow(f.l, tab) })
+}
+
+func navigateFailed() proto.Error {
+	return proto.MustError(proto.CodeNavigateFailed, "net::ERR_CONNECTION_REFUSED",
+		"Check the URL, or ask the user.", proto.SourceBuiltin)
+}
+
+// unknownTab is the error of the extension for a tab that it does not know. The
+// fix is its own text (extension/src/dispatch.ts). test/fakeext has the same text.
+func unknownTab() proto.Error {
+	return proto.MustError(proto.CodeUnknownTab, "tab 12 is not in this client's agent tab set",
+		"Call tab_open to get a new tab.", proto.SourceBuiltin)
+}
+
+func TestMCPInitializeAndList(t *testing.T) {
+	_, cs := startMCPDaemon(t, daemonOpts{settings: settingsWithLaunch()})
+	init := cs.InitializeResult()
+	if init.Instructions != instructions {
+		t.Errorf("instructions = %q", init.Instructions)
+	}
+	spec, err := os.ReadFile(filepath.Join("..", "..", "BROWSER_AGENT_SPEC.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(spec, []byte(instructions)) {
+		t.Error("the instructions are not the text of the spec")
+	}
+	if init.ServerInfo.Name != "lba" || init.ServerInfo.Version != serverVersion {
+		t.Errorf("server info = %+v", init.ServerInfo)
+	}
+	if init.Capabilities.Logging != nil {
+		t.Errorf("capabilities have logging: %+v", init.Capabilities)
+	}
+	if init.Capabilities.Tools == nil || init.Capabilities.Tools.ListChanged {
+		t.Errorf("tools capability = %+v", init.Capabilities.Tools)
+	}
+	list, err := cs.ListTools(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, tool := range list.Tools {
+		names = append(names, tool.Name)
+		if tool.OutputSchema != nil {
+			t.Errorf("%s has an outputSchema", tool.Name)
+		}
+		if tool.InputSchema == nil {
+			t.Errorf("%s has no inputSchema", tool.Name)
+		}
+	}
+	slices.Sort(names)
+	if !slices.Equal(names, allTools) {
+		t.Errorf("tools = %v, want %v", names, allTools)
+	}
+}
+
+func TestMCPBadArgsNoEnvelope(t *testing.T) {
+	h, cs := startMCPDaemon(t, daemonOpts{})
+	f := h.connect(t, "b1")
+	for _, tt := range []struct{ name, tool, args, field string }{
+		{"missing", "navigate", `{"tab_id":12}`, "url"},
+		{"wrong type", "navigate", `{"tab_id":"12","url":"http://a/"}`, "tab_id"},
+		{"extra", "tab_close", `{"tab_id":12,"force":true}`, "force"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			block := mcpCall(t, cs, tt.tool, tt.args)
+			wantRefusal(t, block, proto.CodeBadArgs, proto.SourceBuiltin)
+			if text := block["message"].(string) + block["fix"].(string); !strings.Contains(text, tt.field) {
+				t.Errorf("the text does not name %s: %v", tt.field, block)
+			}
+			h.wantNoLines(t, f)
+		})
+	}
+}
+
+func TestMCPUnknownTool(t *testing.T) {
+	h, cs := startMCPDaemon(t, daemonOpts{})
+	f := h.connect(t, "b1")
+	for _, name := range []string{"no_such_tool", "browser_launch"} {
+		block := mcpCall(t, cs, name, `{"x":1}`)
+		wantRefusal(t, block, proto.CodeBadArgs, proto.SourceBuiltin)
+		if block["message"] != "unknown tool" {
+			t.Errorf("%s: %v", name, block)
+		}
+		fix := block["fix"].(string)
+		if strings.Contains(fix, "browser_launch") || strings.Contains(fix, "no_such_tool") {
+			t.Errorf("%s: fix = %q", name, fix)
+		}
+		h.wantNoLines(t, f)
+	}
+	ch := mcpSend(t.Context(), cs, "tab_list", "")
+	f.answer(t, "tab_list")
+	wantSuccess(t, mcpBlock(t, ch))
+}
+
+func TestMCPFourthFailureRefused(t *testing.T) {
+	h, cs := startMCPDaemon(t, daemonOpts{})
+	f := h.connect(t, "b1")
+	for range 3 {
+		ch := mcpSend(t.Context(), cs, "navigate", goodNavigate)
+		f.refuse(t, "navigate", navigateFailed())
+		wantRefusal(t, mcpBlock(t, ch), proto.CodeNavigateFailed, proto.SourceBuiltin)
+	}
+	block := mcpCall(t, cs, "navigate", `{ "url" : "http://a/", "tab_id" : 12 }`)
+	wantRefusal(t, block, proto.CodeRepeatedFailure, proto.SourceBuiltin)
+	if block["message"] != "stop: repeated failure" {
+		t.Errorf("message = %v", block["message"])
+	}
+	h.wantNoLines(t, f)
+}
+
+func TestMCPSuccessClearsCounts(t *testing.T) {
+	h, cs := startMCPDaemon(t, daemonOpts{})
+	for range 3 {
+		wantRefusal(t, mcpCall(t, cs, "navigate", goodNavigate), proto.CodeNoBrowser, proto.SourceBuiltin)
+	}
+	f := h.connect(t, "b1")
+	ch := mcpSend(t.Context(), cs, "tab_list", "")
+	f.answer(t, "tab_list")
+	wantSuccess(t, mcpBlock(t, ch))
+
+	ch = mcpSend(t.Context(), cs, "navigate", goodNavigate)
+	f.answer(t, "navigate")
+	wantSuccess(t, mcpBlock(t, ch))
+}
+
+// TestMCPCancelledCall cancels a call while the host holds it. The queued event is
+// for another tab, so the calls go on to the host and only the cancel keeps it.
+func TestMCPCancelledCall(t *testing.T) {
+	h, cs := startMCPDaemon(t, daemonOpts{})
+	f := h.connect(t, "b1")
+	f.detach(t, h, 99)
+	h.waitBlocked(t, f, 99)
+	for range 4 {
+		ctx, cancel := context.WithCancel(t.Context())
+		ch := mcpSend(ctx, cs, "navigate", goodNavigate)
+		f.nextTool(t, "navigate")
+		cancel()
+		if r := mcpWait(t, ch); r.err == nil {
+			t.Fatalf("a cancelled call ended with a result: %+v", r.res)
+		}
+		waitUntil(t, "the end of the call", func() bool {
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			return len(f.l.pending) == 0
+		})
+	}
+	ch := mcpSend(t.Context(), cs, "navigate", goodNavigate)
+	f.answer(t, "navigate")
+	block := mcpBlock(t, ch)
+	wantSuccess(t, block)
+	if got := eventsOf(block); len(got) != 1 {
+		t.Errorf("events = %v, want the queued event", got)
+	}
+}
+
+// TestMCPPendingEventThenEmpty sends the event and then the response on one socket,
+// so the read loop takes them in that order.
+func TestMCPPendingEventThenEmpty(t *testing.T) {
+	h, cs := startMCPDaemon(t, daemonOpts{})
+	f := h.connect(t, "b1")
+	ch := mcpSend(t.Context(), cs, "tab_list", "")
+	req := f.nextTool(t, "tab_list")
+	f.detach(t, h, 12)
+	f.ok(t, req.ID)
+	block := mcpBlock(t, ch)
+	got := eventsOf(block)
+	if len(got) != 1 {
+		t.Fatalf("events = %v, want one", got)
+	}
+	event := got[0].(map[string]any)
+	if event["name"] != "debugger_detached" || event["reason"] != "canceled_by_user" {
+		t.Errorf("event = %v", event)
+	}
+
+	ch = mcpSend(t.Context(), cs, "tab_list", "")
+	f.answer(t, "tab_list")
+	if got := eventsOf(mcpBlock(t, ch)); len(got) != 0 {
+		t.Errorf("second result has events: %v", got)
+	}
+	if left := h.events.Drain(); len(left) != 0 {
+		t.Errorf("queue holds %d events", len(left))
+	}
+}
+
+func TestMCPBlockedTab(t *testing.T) {
+	h, cs := startMCPDaemon(t, daemonOpts{})
+	f := h.connect(t, "b1")
+	f.detach(t, h, 12)
+	h.waitBlocked(t, f, 12)
+	block := mcpCall(t, cs, "navigate", goodNavigate)
+	wantRefusal(t, block, proto.CodeDebuggerDetached, proto.SourceBuiltin)
+	if got := eventsOf(block); len(got) != 1 {
+		t.Errorf("events = %v, want the event with the error", got)
+	}
+	h.wantNoLines(t, f)
+
+	ch := mcpSend(t.Context(), cs, "navigate", goodNavigate)
+	f.answer(t, "navigate")
+	block = mcpBlock(t, ch)
+	wantSuccess(t, block)
+	if got := eventsOf(block); len(got) != 0 {
+		t.Errorf("following call has events: %v", got)
+	}
+
+	f.detach(t, h, 13)
+	h.waitBlocked(t, f, 13)
+	wantRefusal(t, mcpCall(t, cs, "tab_close", `{"tab_id":13}`), proto.CodeDebuggerDetached, proto.SourceBuiltin)
+	h.wantNoLines(t, f)
+}
+
+// TestMCPCancelledKeepsBlockedTab holds the call in a middleware until its cancel,
+// so the call reaches the tool handler with its ctx already ended. A call that the
+// client cancels first never leaves the client.
+func TestMCPCancelledKeepsBlockedTab(t *testing.T) {
+	entered := make(chan struct{}, 1)
+	left := make(chan struct{}, 1)
+	gate := func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			call, ok := req.(*mcp.CallToolRequest)
+			if !ok || call.Params.Name != "tab_close" {
+				return next(ctx, method, req)
+			}
+			entered <- struct{}{}
+			<-ctx.Done()
+			res, err := next(ctx, method, req)
+			left <- struct{}{}
+			return res, err
+		}
+	}
+	h, cs := startMCPDaemon(t, daemonOpts{outer: gate})
+	f := h.connect(t, "b1")
+	f.detach(t, h, 12)
+	h.waitBlocked(t, f, 12)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	ch := mcpSend(ctx, cs, "tab_close", `{"tab_id":12}`)
+	waitChanged(t, entered, "the call at the gate")
+	cancel()
+	if r := mcpWait(t, ch); r.err == nil {
+		t.Fatalf("a cancelled call ended with a result: %+v", r.res)
+	}
+	waitChanged(t, left, "the call past the gate")
+	h.wantNoLines(t, f)
+	if !h.events.blockedNow(f.l, 12) {
+		t.Fatal("a cancelled call used up the block")
+	}
+
+	block := mcpCall(t, cs, "navigate", goodNavigate)
+	wantRefusal(t, block, proto.CodeDebuggerDetached, proto.SourceBuiltin)
+	if got := eventsOf(block); len(got) != 1 {
+		t.Errorf("events = %v, want the event that the cancelled call kept", got)
+	}
+}
+
+// lose closes f and waits until its link has left the table.
+func (h *testDaemon) lose(t *testing.T, f *fakeHost) {
+	t.Helper()
+	f.close()
+	waitUntil(t, "the end of the link", func() bool { return !slices.Contains(h.openLinks(), f.l) })
+}
+
+// connectTwo pairs b1 as Work in Profile 1 and b2 as Home in Profile 2, and connects
+// both.
+func (h *testDaemon) connectTwo(t *testing.T) (a, b *fakeHost) {
+	t.Helper()
+	h.pair(t, "b1", "Work", "Profile 1")
+	h.pair(t, "b2", "Home", "Profile 2")
+	return h.connect(t, "b1"), h.connect(t, "b2")
+}
+
+// TestUC13BlockedTabLinkLoss proves UC13. A Cancel that no call used ends with its
+// link, so after a recovery a call on an old tab id reaches the browser and returns
+// unknown_tab. With no link loss the Cancel still gives debugger_detached.
+func TestUC13BlockedTabLinkLoss(t *testing.T) {
+	cancelled := func(t *testing.T) (*testDaemon, *mcp.ClientSession, *fakeHost) {
+		t.Helper()
+		h, cs := startMCPDaemon(t, daemonOpts{})
+		f := h.connect(t, "b1")
+		f.detach(t, h, 12)
+		h.waitBlocked(t, f, 12)
+		return h, cs, f
+	}
+
+	t.Run("cancel then recovery", func(t *testing.T) {
+		h, cs, f := cancelled(t)
+		h.lose(t, f)
+		recovered := h.connect(t, "b1")
+
+		ch := mcpSend(t.Context(), cs, "navigate", goodNavigate)
+		recovered.refuse(t, "navigate", unknownTab())
+		block := mcpBlock(t, ch)
+		wantRefusal(t, block, proto.CodeUnknownTab, proto.SourceBuiltin)
+		if fix := block["fix"].(string); !strings.Contains(fix, "tab_open") {
+			t.Errorf("fix = %q", fix)
+		}
+		if got := eventsOf(block); len(got) != 1 {
+			t.Errorf("events = %v, want the event of the Cancel", got)
+		}
+
+		ch = mcpSend(t.Context(), cs, "navigate", goodNavigate)
+		recovered.answer(t, "navigate")
+		wantSuccess(t, mcpBlock(t, ch))
+	})
+
+	t.Run("no browser in the gap", func(t *testing.T) {
+		h, cs, f := cancelled(t)
+		h.lose(t, f)
+		if h.events.blockedNow(f.l, 12) {
+			t.Error("the blocked set outlived its link")
+		}
+		block := mcpCall(t, cs, "navigate", goodNavigate)
+		wantRefusal(t, block, proto.CodeNoBrowser, proto.SourceBuiltin)
+		if got := eventsOf(block); len(got) != 1 {
+			t.Errorf("events = %v, want the event of the Cancel", got)
+		}
+	})
+
+	t.Run("cancel with no link loss", func(t *testing.T) {
+		h, cs, f := cancelled(t)
+		wantRefusal(t, mcpCall(t, cs, "navigate", goodNavigate), proto.CodeDebuggerDetached, proto.SourceBuiltin)
+		h.wantNoLines(t, f)
+
+		ch := mcpSend(t.Context(), cs, "navigate", goodNavigate)
+		f.answer(t, "navigate")
+		wantSuccess(t, mcpBlock(t, ch))
+	})
+}
+
+// TestBlockedTabRecoveryKeepsOtherBrowser has a block on two browsers. The recovery
+// of one browser must not free the tab of the other.
+func TestBlockedTabRecoveryKeepsOtherBrowser(t *testing.T) {
+	h, cs := startMCPDaemon(t, daemonOpts{})
+	a, b := h.connectTwo(t)
+	a.detach(t, h, 12)
+	b.detach(t, h, 12)
+	h.waitBlocked(t, a, 12)
+	h.waitBlocked(t, b, 12)
+	h.lose(t, a)
+	recovered := h.connect(t, "b1")
+
+	// The recovered link goes first. One daemon-wide set would refuse this call, and
+	// the other order would hide that, because B would use up the one daemon-wide block.
+	h.SetChoice("Profile 1")
+	ch := mcpSend(t.Context(), cs, "navigate", goodNavigate)
+	recovered.refuse(t, "navigate", unknownTab())
+	wantRefusal(t, mcpBlock(t, ch), proto.CodeUnknownTab, proto.SourceBuiltin)
+	h.wantNoLines(t, b)
+
+	h.SetChoice("Profile 2")
+	wantRefusal(t, mcpCall(t, cs, "navigate", goodNavigate), proto.CodeDebuggerDetached, proto.SourceBuiltin)
+	h.wantNoLines(t, recovered, b)
+}
+
+// TestBlockedTabOtherBrowserNotRefused has a block on A and a call that goes to B.
+// Tab 12 of B is another tab, so the call goes on and the block on A stays.
+func TestBlockedTabOtherBrowserNotRefused(t *testing.T) {
+	h, cs := startMCPDaemon(t, daemonOpts{})
+	a, b := h.connectTwo(t)
+	a.detach(t, h, 12)
+	h.waitBlocked(t, a, 12)
+
+	h.SetChoice("Profile 2")
+	ch := mcpSend(t.Context(), cs, "navigate", goodNavigate)
+	b.answer(t, "navigate")
+	block := mcpBlock(t, ch)
+	wantSuccess(t, block)
+	if got := eventsOf(block); len(got) != 1 {
+		t.Errorf("events = %v, want the event of A", got)
+	}
+	if !h.events.blockedNow(a.l, 12) {
+		t.Error("a call on B used up the block on A")
+	}
+	h.wantNoLines(t, a)
+
+	h.SetChoice("Profile 1")
+	wantRefusal(t, mcpCall(t, cs, "navigate", goodNavigate), proto.CodeDebuggerDetached, proto.SourceBuiltin)
+	h.wantNoLines(t, a, b)
+}
+
+// TestBlockedTabAmbiguousKeepsBlock has no choice between two browsers, so no link
+// is known and the block stays. The refusal carries the event.
+func TestBlockedTabAmbiguousKeepsBlock(t *testing.T) {
+	h, cs := startMCPDaemon(t, daemonOpts{})
+	a, b := h.connectTwo(t)
+	a.detach(t, h, 12)
+	h.waitBlocked(t, a, 12)
+
+	wantRefusal(t, mcpCall(t, cs, "navigate", goodNavigate), proto.CodeAmbiguousBrowser, proto.SourceBuiltin)
+	h.wantNoLines(t, a, b)
+	if !h.events.blockedNow(a.l, 12) {
+		t.Fatal("a refused pick used up the block")
+	}
+
+	h.SetChoice("Profile 1")
+	block := mcpCall(t, cs, "navigate", goodNavigate)
+	wantRefusal(t, block, proto.CodeDebuggerDetached, proto.SourceBuiltin)
+	if got := eventsOf(block); len(got) != 0 {
+		t.Errorf("events = %v, want none: the refusal carried the event", got)
+	}
+}
+
+// TestBlockedTabOlderLinkOfBrowser has two links of one browser, as after a worker
+// restart. A call goes to the newest, so only a block on that link applies.
+func TestBlockedTabOlderLinkOfBrowser(t *testing.T) {
+	t.Run("block on the older link", func(t *testing.T) {
+		h, cs := startMCPDaemon(t, daemonOpts{})
+		older := h.connect(t, "b1")
+		older.detach(t, h, 12)
+		h.waitBlocked(t, older, 12)
+		newer := h.connect(t, "b1")
+
+		ch := mcpSend(t.Context(), cs, "navigate", goodNavigate)
+		newer.refuse(t, "navigate", unknownTab())
+		wantRefusal(t, mcpBlock(t, ch), proto.CodeUnknownTab, proto.SourceBuiltin)
+		h.wantNoLines(t, older)
+	})
+
+	t.Run("block on the newest link", func(t *testing.T) {
+		h, cs := startMCPDaemon(t, daemonOpts{})
+		older := h.connect(t, "b1")
+		newer := h.connect(t, "b1")
+		newer.detach(t, h, 12)
+		h.waitBlocked(t, newer, 12)
+
+		wantRefusal(t, mcpCall(t, cs, "navigate", goodNavigate), proto.CodeDebuggerDetached, proto.SourceBuiltin)
+		h.wantNoLines(t, older, newer)
+	})
+}
+
+// TestBlockedTabCancelledDuringPick holds a call in the wait of pick with a pending
+// link. The signals come from around the handler, not from a middleware, so the call
+// has passed the ctx check of runTool and only pick can end it.
+func TestBlockedTabCancelledDuringPick(t *testing.T) {
+	h, cs := startMCPDaemon(t, daemonOpts{tune: func(tm *timings) { tm.pendingWait = time.Hour }})
+	entered := make(chan struct{}, 1)
+	left := make(chan struct{}, 1)
+	forward := h.tools["navigate"].handler
+	h.tools["navigate"].handler = func(d *Daemon, ctx context.Context, args checkedArgs, req *mcp.CallToolRequest) toolOutcome {
+		entered <- struct{}{}
+		defer func() { left <- struct{}{} }()
+		return forward(d, ctx, args, req)
+	}
+	f := h.connect(t, "b1")
+	f.detach(t, h, 12)
+	h.waitBlocked(t, f, 12)
+	pending := h.dial(t)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	ch := mcpSend(ctx, cs, "navigate", goodNavigate)
+	waitChanged(t, entered, "the call in the handler")
+	cancel()
+	if r := mcpWait(t, ch); r.err == nil {
+		t.Fatalf("a cancelled call ended with a result: %+v", r.res)
+	}
+	waitChanged(t, left, "the end of the handler")
+	h.wantNoLines(t, f, pending)
+	if !h.events.blockedNow(f.l, 12) {
+		t.Fatal("a call cancelled in the pick used up the block")
+	}
+
+	h.lose(t, pending)
+	block := mcpCall(t, cs, "navigate", goodNavigate)
+	wantRefusal(t, block, proto.CodeDebuggerDetached, proto.SourceBuiltin)
+	if got := eventsOf(block); len(got) != 1 {
+		t.Errorf("events = %v, want the event that the cancelled call kept", got)
+	}
+}
+
+// TestBlockedTabOnPendingLink has a detach before any hello. The set is on the link
+// and not its browser id, so the block holds once the id is known.
+func TestBlockedTabOnPendingLink(t *testing.T) {
+	h, cs := startMCPDaemon(t, daemonOpts{tune: func(tm *timings) { tm.pendingWait = time.Hour }})
+	f := h.dial(t)
+	f.detach(t, h, 12)
+	h.waitBlocked(t, f, 12)
+	ch := mcpSend(t.Context(), cs, "navigate", goodNavigate)
+	h.handshake(t, f, "b1")
+	wantRefusal(t, mcpBlock(t, ch), proto.CodeDebuggerDetached, proto.SourceBuiltin)
+	h.wantNoLines(t, f)
+}
+
+// TestBlockedTabOversizeKeepsBlock has a call that route refuses before the pick, as
+// the URL check does before the handler. The block stays for a call that can go out.
+func TestBlockedTabOversizeKeepsBlock(t *testing.T) {
+	h, cs := startMCPDaemon(t, daemonOpts{})
+	f := h.connect(t, "b1")
+	f.detach(t, h, 12)
+	h.waitBlocked(t, f, 12)
+
+	args := fmt.Sprintf(`{"tab_id":12,"cursor":%q}`, strings.Repeat("x", proto.MaxRequest))
+	wantRefusal(t, mcpCall(t, cs, "page_text", args), proto.CodeBadArgs, proto.SourceBuiltin)
+	h.wantNoLines(t, f)
+	if !h.events.blockedNow(f.l, 12) {
+		t.Fatal("a call over the limit used up the block")
+	}
+
+	wantRefusal(t, mcpCall(t, cs, "navigate", goodNavigate), proto.CodeDebuggerDetached, proto.SourceBuiltin)
+	h.wantNoLines(t, f)
+}
+
+func TestMCPChromeNoBrowser(t *testing.T) {
+	_, cs := startMCPDaemon(t, daemonOpts{})
+	for tool, args := range map[string]string{
+		"navigate": `{"tab_id":12,"url":"chrome://version"}`,
+		"tab_open": `{"url":"chrome://version"}`,
+	} {
+		wantRefusal(t, mcpCall(t, cs, tool, args), proto.CodeNotAttachable, proto.SourceBuiltin)
+	}
+}
+
+func TestMCPClientNameReachesHello(t *testing.T) {
+	h, transport := startMCPServer(t, daemonOpts{})
+	f := h.connect(t, "b1")
+	connectClient(t, transport, "late-client")
+	if e := f.nextHello(t, "the hello with the name"); e.ClientName != "late-client" {
+		t.Errorf("client name = %q", e.ClientName)
+	}
+}
+
+// TestUC16NavigateErrorsCarryFix proves UC16. A policy applies to the whole Chrome
+// install, so the host stands in for it here.
+func TestUC16NavigateErrorsCarryFix(t *testing.T) {
+	h, cs := startMCPDaemon(t, daemonOpts{})
+	f := h.connect(t, "b1")
+	wantRefusal(t, mcpCall(t, cs, "navigate", `{"tab_id":12,"url":"chrome://settings"}`),
+		proto.CodeNotAttachable, proto.SourceBuiltin)
+	wantRefusal(t, mcpCall(t, cs, "navigate", `{"tab_id":12,"url":"data:text/html,x"}`),
+		proto.CodeBadArgs, proto.SourceBuiltin)
+	h.wantNoLines(t, f)
+
+	ch := mcpSend(t.Context(), cs, "navigate", `{"tab_id":12,"url":"http://127.0.0.1:1/"}`)
+	f.refuse(t, "navigate", navigateFailed())
+	wantRefusal(t, mcpBlock(t, ch), proto.CodeNavigateFailed, proto.SourceBuiltin)
+
+	policy := proto.MustError(proto.CodePolicyRestricted, "Host access is restricted by policy.",
+		"Ask the user to check the Chrome policy.", proto.SourceOrganization)
+	ch = mcpSend(t.Context(), cs, "navigate", `{"tab_id":12,"url":"http://blocked.example/"}`)
+	f.refuse(t, "navigate", policy)
+	wantRefusal(t, mcpBlock(t, ch), proto.CodePolicyRestricted, proto.SourceOrganization)
+}
+
+// TestOverrideReplacesForward sets h.tools[...].handler directly, which has the
+// effect of the toolOverrides seam. browser_status has its own override, so only
+// tab_list replaces forward here. It writes the second handler after the first
+// call has ended, so no call runs during a write.
+func TestOverrideReplacesForward(t *testing.T) {
+	h, cs := startMCPDaemon(t, daemonOpts{})
+	f := h.connect(t, "b1")
+	h.tools["browser_status"].handler = func(d *Daemon, ctx context.Context, args checkedArgs, _ *mcp.CallToolRequest) toolOutcome {
+		return toolOutcome{
+			Reply:  d.Call(ctx, "browser_status", args.Raw),
+			Result: json.RawMessage(`{"paired":false,"protocol_version":1,"extension_version":"0.1.0","group":[],"permissions":"none (M1)"}`),
+		}
+	}
+	ch := mcpSend(t.Context(), cs, "browser_status", "")
+	f.sendStatus(t, f.nextTool(t, "browser_status").ID, "b1")
+	block := mcpBlock(t, ch)
+	wantSuccess(t, block)
+	result := block["result"].(map[string]any)
+	if result["paired"] != false || result["browser_id"] != nil {
+		t.Errorf("result = %v", result)
+	}
+
+	h.tools["tab_list"].handler = func(*Daemon, context.Context, checkedArgs, *mcp.CallToolRequest) toolOutcome {
+		return failed(asleep())
+	}
+	wantRefusal(t, mcpCall(t, cs, "tab_list", ""), proto.CodeExtensionAsleep, proto.SourceBuiltin)
+	h.wantNoLines(t, f)
+}
+
+// TestConcurrentCalls runs good calls, bad calls, and events at the same time. Each
+// event must reach the client once. The last good call follows the last event on
+// the socket, so all events are in the queue when the host is done.
+func TestConcurrentCalls(t *testing.T) {
+	h, cs := startMCPDaemon(t, daemonOpts{})
+	f := h.connect(t, "b1")
+	const n = 24
+	var replies []<-chan mcpReply
+	for i := range n {
+		replies = append(replies,
+			mcpSend(t.Context(), cs, "navigate", fmt.Sprintf(`{"tab_id":%d,"url":"http://a/"}`, i)),
+			mcpSend(t.Context(), cs, "tab_list", ""),
+			mcpSend(t.Context(), cs, "navigate", fmt.Sprintf(`{"tab_id":"%d"}`, i)))
+	}
+	for i := range 2 * n {
+		req := f.next(t, "a request")
+		if req.Type != proto.TypeRequest {
+			t.Fatalf("want a request, got %+v", req)
+		}
+		f.detach(t, h, 1000+i)
+		f.ok(t, req.ID)
+	}
+	events, bad := 0, 0
+	for _, ch := range replies {
+		block := mcpBlock(t, ch)
+		events += len(eventsOf(block))
+		if block["code"] == string(proto.CodeBadArgs) {
+			bad++
+		} else {
+			wantSuccess(t, block)
+		}
+	}
+	if bad != n {
+		t.Errorf("%d bad calls, want %d", bad, n)
+	}
+	events += len(h.events.Drain())
+	if events != 2*n {
+		t.Errorf("%d events reached the client or the queue, want %d", events, 2*n)
+	}
+}

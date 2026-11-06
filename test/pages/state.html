@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>LBA state</title>
+</head>
+<body>
+<p id="webdriver">webdriver: unknown</p>
+<p id="visibility">visibilityState: unknown</p>
+<script>
+function writeState() {
+  document.getElementById("webdriver").textContent = "webdriver: " + navigator.webdriver;
+  document.getElementById("visibility").textContent = "visibilityState: " + document.visibilityState;
+}
+writeState();
+document.addEventListener("visibilitychange", writeState);
+</script>
+</body>
+</html>

@@ -1,0 +1,216 @@
+//go:build lbatest
+
+package scratch
+
+import (
+	"bytes"
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/cleotev/browser_agent/test/gate/internal/gatetest"
+)
+
+func TestVersionRule(t *testing.T) {
+	cases := []struct {
+		version string
+		pass    bool
+		note    bool
+	}{
+		{"155.9.0.0", false, false},
+		{"156.0.0.0", true, false},
+		{"156.0.8078.79", true, false},
+		{"156.0.8078.80", true, false},
+		{"156.0.8078.81", true, true},
+		{"156.1.0.0", true, true},
+		{"157.0.0.0", true, true},
+		{"", false, false},
+		{"garbage", false, false},
+		{"156.0.8078", false, false},
+		{"156.0.8078.x", false, false},
+		{"156.0.8078.-1", false, false},
+	}
+	for _, c := range cases {
+		note, err := checkVersion(c.version)
+		if (err == nil) != c.pass || (note != "") != c.note {
+			t.Errorf("checkVersion(%q) = %q, %v", c.version, note, err)
+		}
+	}
+}
+
+func TestChromeVersion(t *testing.T) {
+	chrome, _ := gatetest.FakeApp(t, "156.0.8078.80")
+	got, err := chromeVersion(chrome)
+	if err != nil || got != "156.0.8078.80" {
+		t.Fatalf("chromeVersion = %q, %v", got, err)
+	}
+	if got, err := chromeVersion("/bin/ls"); err == nil {
+		t.Errorf("chromeVersion outside a bundle = %q", got)
+	}
+}
+
+func grantsOf(g Grants) func() (Grants, error) {
+	return func() (Grants, error) { return g, nil }
+}
+
+// preflightBed passes every check unless a test changes it.
+func preflightBed(t *testing.T) (PreflightOptions, *bytes.Buffer, *bool) {
+	t.Helper()
+	var out bytes.Buffer
+	selfTest := false
+	chrome, _ := gatetest.FakeApp(t, "156.0.8078.80")
+	return PreflightOptions{
+		Grants:   grantsOf(Grants{accessibility: true, screenRecording: true, cliclick: true, frontKnown: true}),
+		Chrome:   chrome,
+		Out:      &out,
+		SelfTest: func() error { selfTest = true; return nil },
+	}, &out, &selfTest
+}
+
+func TestPreflightAllPass(t *testing.T) {
+	o, out, selfTest := preflightBed(t)
+	if err := Preflight(o); err != nil {
+		t.Fatal(err)
+	}
+	if !*selfTest {
+		t.Error("no self-test")
+	}
+	for _, want := range []string{"PASS accessibility", "PASS screen recording", "PASS screen unlocked",
+		"PASS Chrome version: 156.0.8078.80", "PASS cliclick\n", "PASS front pid\n", "PASS self-test"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("no %q in %q", want, out.String())
+		}
+	}
+}
+
+func TestPreflightMissingGrantNeedsPerson(t *testing.T) {
+	o, out, selfTest := preflightBed(t)
+	o.Grants = grantsOf(Grants{screenRecording: true, cliclick: true, frontKnown: true})
+	if err := Preflight(o); !errors.Is(err, errPreflight) {
+		t.Fatalf("err = %v", err)
+	}
+	if *selfTest {
+		t.Error("the self-test ran")
+	}
+	for _, want := range []string{"FAIL accessibility", "NEEDS PERSON: grant Accessibility"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("no %q in %q", want, out.String())
+		}
+	}
+}
+
+func TestPreflightLockedScreen(t *testing.T) {
+	o, out, _ := preflightBed(t)
+	o.Grants = grantsOf(Grants{accessibility: true, screenRecording: true, screenLocked: true, cliclick: true, frontKnown: true})
+	if err := Preflight(o); !errors.Is(err, errPreflight) {
+		t.Fatalf("err = %v", err)
+	}
+	for _, want := range []string{"FAIL screen unlocked", "NEEDS PERSON: unlock the screen"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("no %q in %q", want, out.String())
+		}
+	}
+}
+
+func TestPreflightNoCliclick(t *testing.T) {
+	o, out, _ := preflightBed(t)
+	o.Grants = grantsOf(Grants{accessibility: true, screenRecording: true})
+	if err := Preflight(o); !errors.Is(err, errPreflight) {
+		t.Fatalf("err = %v", err)
+	}
+	if !strings.Contains(out.String(), "FAIL cliclick") {
+		t.Errorf("output = %q", out.String())
+	}
+}
+
+// A guard refuses every key if the front pid is unknown, so no Chrome may start.
+func TestPreflightFrontUnknownStopsBeforeChrome(t *testing.T) {
+	o, out, ran := preflightBed(t)
+	o.Grants = grantsOf(Grants{accessibility: true, screenRecording: true, cliclick: true})
+	if err := Preflight(o); !errors.Is(err, errPreflight) {
+		t.Fatalf("err = %v", err)
+	}
+	if *ran {
+		t.Error("the self-test ran")
+	}
+	for _, want := range []string{"FAIL front pid: uidrive front cannot read the front pid", "SKIP self-test: a check failed"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("no %q in %q", want, out.String())
+		}
+	}
+	if strings.Contains(out.String(), "NEEDS PERSON") {
+		t.Errorf("no grant fixes this, but the output asks a person: %q", out.String())
+	}
+}
+
+func TestPreflightUidriveMissing(t *testing.T) {
+	o, out, _ := preflightBed(t)
+	o.Grants = func() (Grants, error) { return Grants{}, errors.New("no uidrive") }
+	if err := Preflight(o); !errors.Is(err, errPreflight) {
+		t.Fatalf("err = %v", err)
+	}
+	for _, name := range []string{"accessibility", "screen recording", "screen unlocked", "cliclick", "front pid"} {
+		if want := "FAIL " + name + ": no uidrive"; !strings.Contains(out.String(), want) {
+			t.Errorf("no %q in %q", want, out.String())
+		}
+	}
+}
+
+func TestPreflightOldChrome(t *testing.T) {
+	o, out, _ := preflightBed(t)
+	o.Chrome, _ = gatetest.FakeApp(t, "155.0.0.0")
+	if err := Preflight(o); !errors.Is(err, errPreflight) {
+		t.Fatalf("err = %v", err)
+	}
+	if !strings.Contains(out.String(), "FAIL Chrome version") {
+		t.Errorf("output = %q", out.String())
+	}
+}
+
+func TestPreflightNewerChromeNotes(t *testing.T) {
+	o, out, _ := preflightBed(t)
+	o.Chrome, _ = gatetest.FakeApp(t, "157.0.0.0")
+	if err := Preflight(o); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "PASS Chrome version: 157.0.0.0, newer than the tested") {
+		t.Errorf("output = %q", out.String())
+	}
+}
+
+func TestPreflightDryRunFailureNonZero(t *testing.T) {
+	o, out, selfTest := preflightBed(t)
+	o.DryRun = true
+	o.Grants = func() (Grants, error) { return Grants{}, errors.New("check failed") }
+	if err := Preflight(o); !errors.Is(err, errPreflight) {
+		t.Fatalf("err = %v", err)
+	}
+	if *selfTest {
+		t.Error("the self-test ran")
+	}
+	if !strings.Contains(out.String(), "SKIP self-test") {
+		t.Errorf("output = %q", out.String())
+	}
+}
+
+func TestPreflightDryRunPassSkips(t *testing.T) {
+	o, out, selfTest := preflightBed(t)
+	o.DryRun = true
+	if err := Preflight(o); err != nil {
+		t.Fatal(err)
+	}
+	if *selfTest || !strings.Contains(out.String(), "SKIP self-test\n") {
+		t.Errorf("self-test %v, output %q", *selfTest, out.String())
+	}
+}
+
+func TestPreflightSelfTestFailure(t *testing.T) {
+	o, out, _ := preflightBed(t)
+	o.SelfTest = func() error { return errors.New("broke") }
+	if err := Preflight(o); !errors.Is(err, errPreflight) {
+		t.Fatalf("err = %v", err)
+	}
+	if !strings.Contains(out.String(), "FAIL self-test: broke") {
+		t.Errorf("output = %q", out.String())
+	}
+}
