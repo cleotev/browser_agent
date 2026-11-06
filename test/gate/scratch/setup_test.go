@@ -291,11 +291,13 @@ func TestSeedProfileBadFile(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, []byte("not json"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := b.seedProfile(DefaultProfile); err == nil {
-		t.Error("a bad file gave no error")
+	for _, text := range []string{"not json", "null", "[]"} {
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := b.seedProfile(DefaultProfile); err == nil {
+			t.Errorf("%q gave no error", text)
+		}
 	}
 }
 
@@ -303,12 +305,29 @@ func TestSetupSeedsItsProfile(t *testing.T) {
 	for option, folder := range map[string]string{"": DefaultProfile, "Profile 2": "Profile 2"} {
 		b, _, o := setupBed(t, "ok")
 		o.Profile = option
+		path := filepath.Join(b.l.Data(), folder, "Preferences")
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("{}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
 		if _, err := b.Setup(o); err != nil {
 			t.Fatal(err)
 		}
-		prefs := readPrefs(t, filepath.Join(b.l.Data(), folder, "Preferences"))
+		prefs := readPrefs(t, path)
 		if got := fmt.Sprint(prefs["browser"].(map[string]any)["session_restore_infobar_times_shown"]); got != "3" {
 			t.Errorf("%q: count = %s", option, got)
 		}
+	}
+}
+
+func TestSeedProfileMissingFileWritesNothing(t *testing.T) {
+	b, _, _ := setupBed(t, "ok")
+	if err := b.seedProfile(DefaultProfile); err != nil {
+		t.Fatal(err)
+	}
+	if path := filepath.Join(b.l.Data(), DefaultProfile, "Preferences"); exists(path) {
+		t.Errorf("%s was written", path)
 	}
 }

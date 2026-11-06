@@ -256,6 +256,7 @@ type fakeDriver struct {
 	keys      int
 	onPress   func() error
 	shotErr   error
+	listErr   error
 }
 
 func (d *fakeDriver) record(call string) {
@@ -299,6 +300,9 @@ func (d *fakeDriver) press(pid int, role, name string) error {
 
 func (d *fakeDriver) list(pid int) (string, error) {
 	d.record(fmt.Sprintf("list %d", pid))
+	if d.listErr != nil {
+		return "", d.listErr
+	}
 	return "the list\n", nil
 }
 

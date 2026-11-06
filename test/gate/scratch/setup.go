@@ -287,8 +287,9 @@ const sessionRestoreShown = 3
 // seedProfile sets the count of that bar in the Preferences of a profile, with no
 // Chrome running. While that bar shows, the window shows no debugger bar, so a press
 // of Cancel finds no button: test/gate/README.md has the live runs under Debugger bar.
-// It runs after the setup run and not in prepare, because the same value in a new
-// profile cost the stub worker its runtime.onStartup in a live run.
+// It runs after the setup run and not in prepare: in the one live run with the same
+// value in a new profile, the stub worker saw no runtime.onStartup. That run does not
+// show that the value caused it.
 func (h *Harness) seedProfile(profile string) error {
 	if profile == "" { // A flagged run with no profile flag uses this one on a new home.
 		profile = DefaultProfile
@@ -303,10 +304,13 @@ func (h *Harness) seedProfile(profile string) error {
 		if err := decoder.Decode(&prefs); err != nil {
 			return fmt.Errorf("scratch: read %s: %w", path, err)
 		}
-	case errors.Is(err, fs.ErrNotExist):
-		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-			return fmt.Errorf("scratch: profile folder: %w", err)
+		if prefs == nil { // The JSON value null decodes with no error.
+			return fmt.Errorf("scratch: read %s: not an object", path)
 		}
+	case errors.Is(err, fs.ErrNotExist):
+		// A profile with only this value is what the live run above had, so write none.
+		h.logf("no %s, so the bar of the session restore can hide the debugger bar", path)
+		return nil
 	default:
 		return fmt.Errorf("scratch: read preferences: %w", err)
 	}

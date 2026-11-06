@@ -132,6 +132,30 @@ func TestBarTexts(t *testing.T) {
 	if got := barTexts("[1] role=AXWindow depth=1 AXTitle=\"x\"\n"); got != "none" {
 		t.Errorf("no bar: %q", got)
 	}
+	noText := "[1] role=AXGroup depth=7 AXTitle=\"Infobar\" frame=1,1,1,1\n[2] role=AXButton depth=8 AXDescription=\"Close\"\n"
+	if got, want := barTexts(noText), "1 with no text"; got != want {
+		t.Errorf("no text: %q, want %q", got, want)
+	}
+	help := "[1] role=AXGroup depth=7 AXTitle=\"Infobar\"\n[2] role=AXStaticText depth=8 AXValue=\"a\" AXHelp=\"b\" frame=1,1,1,1\n"
+	if got, want := barTexts(help), `"a"`; got != want {
+		t.Errorf("help: %q, want %q", got, want)
+	}
+}
+
+// A failed list must not read as a window with no bar.
+func TestSaveWindowFailedListIsNotNone(t *testing.T) {
+	b := newRealBed(t, "ok")
+	b.Driver = &fakeDriver{listErr: errors.New("list failed")}
+	first := errors.New("first")
+	err := b.saveWindow(7, first)
+	if !errors.Is(err, first) {
+		t.Errorf("err = %v, want the first failure", err)
+	}
+	for _, want := range []string{"bars shown: unknown", "no .ax.txt: list failed", "selftest-failure.windows.txt", "selftest-failure.png"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("err = %v, want %q", err, want)
+		}
+	}
 }
 
 func TestSelfTestFailedSaveKeepsFailure(t *testing.T) {
@@ -150,7 +174,7 @@ func TestSelfTestPassSavesNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, call := range d.calls {
-		if strings.HasPrefix(call, "shot") || strings.HasPrefix(call, "list") {
+		if strings.HasPrefix(call, "shot") || strings.HasPrefix(call, "list") || strings.HasPrefix(call, "windows") {
 			t.Errorf("a pass ran %q", call)
 		}
 	}

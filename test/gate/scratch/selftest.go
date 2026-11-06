@@ -144,52 +144,59 @@ func (h *Harness) selfTest(stubext, out string, w io.Writer) error {
 // failure. A failed save is noted in the error and never replaces the failure.
 func (h *Harness) saveWindow(pid int, failure error) error {
 	base := filepath.Join(h.l.Gate(), "selftest-failure")
-	var listed string
-	save := func(ext string, read func(int) (string, error)) string {
+	// save returns the text that it read, also after a failed write, and a note.
+	save := func(ext string, read func(int) (string, error)) (string, string) {
 		text, err := read(pid)
 		if err == nil {
 			err = os.WriteFile(base+ext, []byte(text), 0o600)
 		}
 		if err != nil {
-			return fmt.Sprintf("no %s: %v", ext, err)
+			return text, fmt.Sprintf("no %s: %v", ext, err)
 		}
-		if ext == ".ax.txt" {
-			listed = text
-		}
-		return base + ext
+		return text, base + ext
 	}
-	saved := []string{save(".ax.txt", h.Driver.list), save(".windows.txt", h.Driver.windows)}
-	if err := h.Driver.shot(pid, base+".png"); err != nil {
-		saved = append(saved, fmt.Sprintf("no .png: %v", err))
-	} else {
-		saved = append(saved, base+".png")
+	list, listNote := save(".ax.txt", h.Driver.list)
+	_, windowsNote := save(".windows.txt", h.Driver.windows)
+	shotNote := base + ".png"
+	if err := h.Driver.shot(pid, shotNote); err != nil {
+		shotNote = fmt.Sprintf("no .png: %v", err)
 	}
-	return fmt.Errorf("%w; bars shown: %s; saved %s", failure, barTexts(listed), strings.Join(saved, ", "))
+	// A list that failed shows nothing about the bars, so it must not read as none.
+	bars := "unknown, no list"
+	if list != "" {
+		bars = barTexts(list)
+	}
+	return fmt.Errorf("%w; bars shown: %s; saved %s, %s, %s", failure, bars, listNote, windowsNote, shotNote)
 }
 
-// barTexts returns the text of each bar in a uidrive list, or "none". It names the
-// bar that shows in place of the debugger bar.
+// barTexts returns the text of each bar in a uidrive list, or "none" if the list has
+// no bar. It names the bar that shows in place of the debugger bar.
 func barTexts(list string) string {
 	var texts []string
-	barDepth := -1
+	barDepth, bars := -1, 0
 	for _, line := range strings.Split(list, "\n") {
 		depth := lineDepth(line)
 		switch {
 		case strings.Contains(line, `AXTitle="Infobar"`):
 			barDepth = depth
+			bars++
 		case barDepth >= 0 && depth <= barDepth:
 			barDepth = -1
 		case barDepth >= 0 && strings.Contains(line, "role=AXStaticText"):
 			if _, value, ok := strings.Cut(line, "AXValue="); ok {
 				value, _, _ = strings.Cut(value, " frame=")
+				value, _, _ = strings.Cut(value, " AXHelp=") // The one text after AXValue.
 				texts = append(texts, value)
 			}
 		}
 	}
-	if len(texts) == 0 {
-		return "none"
+	switch {
+	case len(texts) > 0:
+		return strings.Join(texts, ", ")
+	case bars > 0:
+		return fmt.Sprintf("%d with no text", bars)
 	}
-	return strings.Join(texts, ", ")
+	return "none"
 }
 
 // lineDepth reads depth=N of a uidrive line, and -1 if the line has none.
