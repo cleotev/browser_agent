@@ -34,6 +34,7 @@ let usageText = """
       key <pid> <spec>               send one key, such as cmd+shift+g or return
       type <pid> <text>              send text, one guarded key at a time
       click <pid> <x> <y> [--right]  click at window points of the pid's front window
+      click-on <pid> <select>        click the center of one match, with the guards of click
       drag <pid> <x1> <y1> <x2> <y2> [--hold <ms>]
                                      press at x1,y1, move to x2,y2, hold, release, in window
                                      points as for click; hold 0 to 30000, default 3000;
@@ -49,7 +50,7 @@ let usageText = """
       --menu              search the menu bar, not the windows
       --index <n>         take match n, counted from 0 in the order list prints
       --action <AXName>   press only, default AXPress
-    read and press need --role or --name.
+    read, press and click-on need --role or --name.
 
     exit: 0 ok, 1 error, 2 usage, 3 focus guard, 4 no match, 5 more than one match
 
@@ -122,6 +123,7 @@ enum Command {
     case key(pid_t, KeyStroke)
     case type(pid_t, [Unicode.Scalar])
     case click(pid_t, Double, Double, right: Bool)
+    case clickOn(pid_t, Selector)
     case drag(pid_t, from: CGPoint, to: CGPoint, holdMs: Int)
 }
 
@@ -273,6 +275,9 @@ func parse(_ args: [String]) -> Command {
         if rest.count == 4 && rest[3] != "--right" { usage("unknown flag: \(rest[3])") }
         return .click(
             parsePid(rest[0]), parsePoint(rest[1]), parsePoint(rest[2]), right: rest.count == 4)
+    case "click-on":
+        let (pid, selector) = selector()
+        return .clickOn(pid, selector)
     case "drag":
         count(5...7)
         var holdMs = dragDefaultHoldMs
@@ -364,6 +369,7 @@ func requireFront(_ pid: pid_t) {
 enum Input {
     case key(down: CGEvent, up: CGEvent)
     case click(tool: String, x: Double, y: Double, right: Bool)
+    case clickAt(tool: String, point: CGPoint)
     case drag(tool: String, from: CGPoint, to: CGPoint, holdMs: Int)
 }
 
@@ -499,6 +505,8 @@ func postGuarded(_ pid: pid_t, _ input: Input) {
         }
     case .click(let tool, let x, let y, let right):
         deliverClick(tool, clickTarget(pid, x, y), right: right)
+    case .clickAt(let tool, let point):
+        deliverClick(tool, checkedPoint(pid, point), right: false)
     case .drag(let tool, let from, let to, let holdMs):
         let start = clickTarget(pid, from.x, from.y)
         let end = clickTarget(pid, to.x, to.y)
@@ -591,8 +599,17 @@ func clickTarget(_ pid: pid_t, _ x: Double, _ y: Double) -> CGPoint {
     if x >= window.bounds.width || y >= window.bounds.height {
         die(Exit.error, "\(x),\(y) is outside window \(window.id)")
     }
-    let point = CGPoint(
-        x: (window.bounds.minX + x).rounded(.down), y: (window.bounds.minY + y).rounded(.down))
+    return checkedPoint(pid, CGPoint(x: window.bounds.minX + x, y: window.bounds.minY + y))
+}
+
+// checkedPoint takes a point in screen points. The pid must own the top window at
+// that point, and no window of another pid may be over it in any layer.
+func checkedPoint(_ pid: pid_t, _ screen: CGPoint) -> CGPoint {
+    guard let all = windowList(.optionOnScreenOnly) else {
+        die(Exit.focusGuard, "focus guard: no window list")
+    }
+    let stack = all.filter { $0.layer == 0 }
+    let point = CGPoint(x: screen.x.rounded(.down), y: screen.y.rounded(.down))
     guard let top = stack.first(where: { $0.bounds.contains(point) }) else {
         die(Exit.focusGuard, "focus guard: no window at \(point.x),\(point.y)")
     }
@@ -715,7 +732,7 @@ func oneLine(_ text: String) -> String {
 
 // Screen points, the same space as the bounds from `windows`. Some elements have
 // no position or size, and an app can send a value that is no whole number.
-func frameText(_ element: AXUIElement) -> String? {
+func frameRect(_ element: AXUIElement) -> CGRect? {
     guard let position = attr(element, "AXPosition"), let size = attr(element, "AXSize"),
         CFGetTypeID(position) == AXValueGetTypeID(), CFGetTypeID(size) == AXValueGetTypeID()
     else { return nil }
@@ -724,7 +741,12 @@ func frameText(_ element: AXUIElement) -> String? {
     guard AXValueGetValue(position as! AXValue, .cgPoint, &origin),
         AXValueGetValue(size as! AXValue, .cgSize, &extent)
     else { return nil }
-    let parts = [origin.x, origin.y, extent.width, extent.height].compactMap {
+    return CGRect(origin: origin, size: extent)
+}
+
+func frameText(_ element: AXUIElement) -> String? {
+    guard let frame = frameRect(element) else { return nil }
+    let parts = [frame.minX, frame.minY, frame.width, frame.height].compactMap {
         Int(exactly: $0.rounded())
     }
     return parts.count == 4 ? "frame=" + parts.map(String.init).joined(separator: ",") : nil
@@ -877,6 +899,13 @@ func run(_ command: Command) {
         let status = AXUIElementPerformAction(match.element, action as CFString)
         if status != .success { die(Exit.error, "\(action) failed: AXError \(status.rawValue)") }
         print("\(action) \(describe(match, clip: listClip))")
+    case .clickOn(let pid, let selector):
+        let match = pick(search(pid, selector), selector)
+        guard let frame = frameRect(match.element), !frame.isEmpty else {
+            die(Exit.error, "the match has no frame: \(describe(match, clip: listClip))")
+        }
+        postGuarded(pid, .clickAt(tool: findCliclick(), point: CGPoint(x: frame.midX, y: frame.midY)))
+        print("click-on \(describe(match, clip: listClip))")
     case .windows(let pid):
         for window in windowsOf(pid) {
             let b = window.bounds

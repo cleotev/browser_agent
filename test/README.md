@@ -24,7 +24,7 @@ The issue numbers are the planned users, from the plan of #5.
 | `test/gate/scratch` | Library, tag `lbatest`. It starts, records, and stops a scratch Chrome. | `test/gate/scratch/cmd/scratch` |
 | `test/gate/scratch/cmd/scratch` | The `scratch` program of the gate runs. | #20, #21, #22, #23, gate scripts |
 | `test/gate/scratch/cmd/fakechrome` | Fake Chrome for the tests of `scratch`. | The tests of `test/gate/scratch` |
-| `test/gate/uidrive` | The `uidrive` program in Swift. It reads and drives the window of one pid. | `scratch`, #20, #21, #22, #23, gate scripts |
+| `test/gate/uidrive` | The `uidrive` program in Swift. It reads and drives the window of one pid. A button of a web page takes `click-on`, not `press`. | `scratch`, #20, #21, #22, #23, gate scripts |
 | `test/gate/stubext` | Stub extension of the `preflight` self-test. | `scratch preflight` |
 | `test/acceptance/m1_lifecycle.sh` | The gate script of G3. Its `--dry-run` lists the steps. `make acceptance-lifecycle` runs it. | #23, gate G3 |
 

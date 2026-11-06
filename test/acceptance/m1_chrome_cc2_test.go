@@ -265,7 +265,7 @@ func TestM1ChromeStubRunCC2(t *testing.T) {
 	}
 	// The probe starts in the background, so its log line can fall between these calls.
 	ui := slices.DeleteFunc(slices.Clone(r.log), func(line string) bool { return !strings.HasPrefix(line, "uidrive ") })
-	at := slices.IndexFunc(ui, func(line string) bool { return strings.HasPrefix(line, "uidrive press") })
+	at := slices.IndexFunc(ui, func(line string) bool { return strings.HasPrefix(line, "uidrive click-on") })
 	if at < 0 || at+2 >= len(ui) {
 		t.Fatalf("no press with two calls after it: %q", ui)
 	}
@@ -324,7 +324,11 @@ func m1WantPidRule(t *testing.T, log []string) (pids map[string]bool, stops, pre
 			if len(f) < 3 || pid == "" || f[2] != pid {
 				t.Errorf("%q, want pid %q", line, pid)
 			}
-			if f[1] == "press" {
+			// A press of a prompt button fires no event in the page (issue 58).
+			if f[1] == "press" && (strings.Contains(line, "Confirm") || strings.Contains(line, "Decline")) {
+				t.Errorf("%q: a prompt button needs click-on", line)
+			}
+			if f[1] == "press" || f[1] == "click-on" {
 				presses = append(presses, strings.Join(f[3:], " "))
 			}
 		case f[0] == "ps" && line != "ps -ww -o command= -p "+pid:
@@ -367,7 +371,7 @@ func TestM1ChromeStubFailures(t *testing.T) {
 	}{
 		{name: "ps with an extra flag", mode: "ps-flag", id: "T19", reason: "ps line"},
 		{name: "press exits 5 twice", mode: "five-twice", id: "T19", reason: "--index 0 exited with 5"},
-		{name: "focus guard", mode: "focus", id: "T19", reason: "press Confirm exited with 3"},
+		{name: "focus guard", mode: "focus", id: "T19", reason: "click-on Confirm exited with 3"},
 		{name: "probe exits with a fault", mode: "probe-exit", id: "T19", reason: "probe exited with 7, see "},
 		{name: "pid that is not a number", mode: "bad-adopt", id: "T19", reason: "no plain pid"},
 		{name: "other extension ID", mode: "other-id", id: "UC12", reason: "extension ID bbbb"},

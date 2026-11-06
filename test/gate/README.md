@@ -109,7 +109,7 @@ These come from spec 17.1, "Gate runs", item 4.
 - A signal needs three things: a record of the pid, the same process start time as in the record, and a scratch lock that names the pid. So a reused pid gets no signal. The SIGKILL step checks only the start time, because Chrome removes its lock during a SIGTERM exit.
 - If the scratch `SingletonLock` does not appear, `start` stops that pid and exits 1. The usual cause is that `CFFIXED_USER_HOME` stopped working and Chrome handed off.
 - `second` spawns only beside a Chrome that shows the scratch environment works in this run. The lock holder must have a record with the same process start time, and that record must have the kind `start` or `adopt`. It refuses a holder of kind `debug` or `setup`, because `--user-data-dir` put that lock there, so it shows nothing about `CFFIXED_USER_HOME`. Without this check, the process could hand off to the real Chrome. So `Kind` in `pids.json` is not only evidence now: `second` reads it.
-- A key goes to the window only after a check of the front pid. An unknown front pid counts as a failure. See [Front pid](#front-pid).
+- A key or a click goes to the window only after a check of the front pid. An unknown front pid counts as a failure. See [Front pid](#front-pid).
 - On any exit, the watcher stops the scratch pids.
 - `prepare` and each verb refuse the real home, also under another spelling of its path.
 
@@ -157,6 +157,7 @@ The self-test prints `PASS` lines for `setup run`, `lock pid`, `ps`, `host log`,
 - CGEvent keys reach the file panel through `.cghidEventTap`. `postToPid` does not reach it. See [Key delivery](#key-delivery).
 - The Accessibility walk finds the debugger bar in a real window, and `press` on `cancel` finds one match.
 - `frame=` reads on the buttons and groups of a real window.
+- `click-on` clicks the Confirm button of the prompt window, and the click reaches the page. See [Press and click](#press-and-click).
 
 **Not yet shown by a live run:**
 
@@ -167,6 +168,16 @@ The self-test prints `PASS` lines for `setup run`, `lock pid`, `ps`, `host log`,
 - The watcher stops a real Chrome.
 
 **Open:** the file panel opened in a folder of an earlier run, and the scratch home has no `Library/Preferences`. So the panel keeps its last folder outside the scratch home. Where it keeps it is not known.
+
+## Press and click
+
+`press` works on a control of Chrome's own window, such as Cancel on the debugger bar. It did not work on a button of a web page. This is from live runs on 2026-11-05, Chrome 156.0.8078.80, on the Confirm button of the prompt window (#58):
+
+- `press` exited 0 and printed `AXPress`, with the window visible and focused. Capture listeners on the document saw no event, and the prompt stayed open. The same happened after `activate`.
+- `click-on` gave trusted `pointerdown`, `mousedown`, `mouseup`, and `click` events with the target `BUTTON`, and the prompt answered.
+- `click` takes window points, not screen points. The numbers of `frame=` are screen points, so `click` with those numbers lands somewhere else in the window. `click-on` does not have this trap.
+
+Why `AXPress` fires nothing is not known. Other web pages were not tried, so treat `press` on any web page as unproven until a run shows an effect. A click moves the pointer, and a press does not.
 
 ## The one case for a person
 
@@ -211,6 +222,7 @@ Every action names a pid. Nothing acts on an app name. A key goes to the front a
 | `click <pid> <x> <y> [--right]` | Clicks through `cliclick`. It refuses if a window of another pid is on top at that point, in any layer. A system window that covers the whole display does not count. |
 | `usage-check <verb> ...` | Parses a command line and exits 0, or 2 on bad usage. It has no path to input. |
 | `front-parse <front> <info> <pid>` | Applies the decision of the guard to the given `lsappinfo` text. It exits 3 unless the text shows that the pid is the front pid. It has no path to input. |
+| `click-on <pid> <select>` | Clicks the center of one match through `cliclick`, at the screen points of its Accessibility frame. It has the same guards as `click`. It prints `click-on` and the match. Use it for a button of a web page: see [Press and click](#press-and-click). |
 | `drag <pid> <x1> <y1> <x2> <y2> [--hold <ms>]` | Presses at the first point, moves to the second in three steps, holds, and releases, through `cliclick`. The hold is 0 to 30000 ms, 3000 by default. It has the same guards as `click`, on both points, before the button goes down. It checks the front pid before each move and about every 250 ms of the hold. It prints `held <x>,<y>` in screen points at the start of the hold, and `released` after the release. |
 
 | Select flag | Meaning |
