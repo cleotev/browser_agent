@@ -1270,7 +1270,7 @@ func lcWrongTabAtOnce(t *testing.T, b launchChainTools) {
 
 // lcSteps is the step order of test/acceptance/m1_lifecycle.sh.
 var lcSteps = []string{
-	"T3", "UC13", "UC14", "CANCEL-ORDER", "UC15-TAB", "UC15-GROUP", "UC17", "UC20-STDIN",
+	"T3", "UC13", "UC14", "CANCEL-ORDER", "CANCEL-CLOSE", "UC15-TAB", "UC15-GROUP", "UC17", "UC20-STDIN",
 	"UC20-SIGKILL", "PULLED-TAB", "EXT-RELOAD", "HOST-STOP", "PORT-CLOSE", "PROMPT-QUIT",
 }
 
@@ -1371,6 +1371,7 @@ func lcScript(t *testing.T, b launchChainTools) {
 	t.Run("long_line", lcScriptLongLine)
 	t.Run("pick", lcScriptPick)
 	t.Run("click", lcScriptClick)
+	t.Run("effects", lcScriptEffects)
 	t.Run("make", lcScriptMake)
 }
 
@@ -1832,6 +1833,12 @@ func lcScriptPick(t *testing.T) {
 		{"deepest with a tie", "deepest", rows(
 			`[0] role=AXButton depth=9 AXTitle="x"`, `[1] role=AXButton depth=9 AXTitle="y"`), ""},
 		{"deepest with no rows", "deepest", "\n", ""},
+		{"shallowest", "shallowest", rows(
+			`[0] role=AXMenuItem depth=5 AXTitle="Extensions" frame=0,1080,0,0`,
+			`[1] role=AXMenuItem depth=3 AXTitle="Extensions" frame=0,1080,0,0`), "1"},
+		{"shallowest with a tie", "shallowest", rows(
+			`[0] role=AXButton depth=9 AXTitle="x"`, `[1] role=AXButton depth=9 AXTitle="y"`), ""},
+		{"shallowest with no rows", "shallowest", "\n", ""},
 		{"none never picks", "none", reload, ""},
 		{"an unknown rule", "first", reload, ""},
 		{"same with no text", "same:", reload, ""},

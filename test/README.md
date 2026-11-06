@@ -513,7 +513,9 @@ GATE_DRY_RUN=1 make acceptance-lifecycle   # Go test, then the step list, and no
 
 The target builds the gate tools, then runs `TestLifecycle`, then the script. It always runs both, and it exits non-zero if either failed. So a red row in the Go test does not stop the live script. `TestLifecycle` takes about 90 seconds. The rows run in parallel, because the 15-second and 60-second waits of `lba` are real.
 
-`TestLifecycle/script` checks the script with nothing live. It reads the syntax and the rules of the file, runs the dry run with no tool on `PATH`, runs `--parse` on real probe output, runs `--pick` on fixed rows, and reads the recipe with `make -n`.
+`TestLifecycle/script` checks the script with nothing live. It reads the syntax and the rules of the file, runs the dry run with no tool on `PATH`, runs `--parse` on real probe output, runs `--pick` on fixed rows, and reads the recipe with `make -n`. Its row `effects` runs the proofs of the window routes on a stub `uidrive` that models the tab strip. There, a press can exit 0 with no effect, as a stale menu did live, and the step must not pass. `test/gate/tap` runs the tap under `node` with a fake `chrome`, and it skips with no `node`.
+
+To run single steps live, use `--only`. `test/gate/README.md` has the command.
 
 `test/gate/README.md` has the output lines of the script and the routes that no live run has proved.
 

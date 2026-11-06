@@ -3,12 +3,14 @@
 # person acts (spec 17.1, "Gate runs"). test/gate/README.md has the tools and the
 # routes that no live run has proved yet.
 #
-# Usage: test/acceptance/m1_lifecycle.sh [--dry-run]
+# Usage: test/acceptance/m1_lifecycle.sh [--only <id,id...>] [--dry-run]
 #        test/acceptance/m1_lifecycle.sh --parse <probe output> <step>
 #        test/acceptance/m1_lifecycle.sh --pick <rule> <row file>
 #
 # --dry-run prints each step and touches no tool. --parse and --pick run one reader
 # of this script on a file, and they also start nothing. Any other run starts Chrome.
+# --only runs the named steps after the setup. T3 and UC13 share a probe, and so do
+# UC15-TAB and UC15-GROUP, so naming one of a pair runs both.
 #
 # GATE_BIN  The folder of scratch and uidrive. The default is test/gate/bin.
 #
@@ -31,6 +33,14 @@ PROTO_LINE='const ProtocolVersion = 1'
 ADDR=127.0.0.1:8765
 BASE=http://$ADDR
 HOST_SETTLE=3 # A new host needs this time to link to each daemon.
+# DETACH_BATCH_MS is 100 in extension/src/cdp.ts. A wait of this many seconds is past it.
+BATCH_WAIT=0.5
+# A removal this many ms after the first detach came before or after the flush. The
+# flush starts at 100 ms and reads the owner of each tab in turns of its own, so a time
+# between the two says nothing.
+CLOSE_FIRST_MS=80
+FLUSH_FIRST_MS=150
+MIN_WINDOW_H=200 # A popup or a hover card of Chrome is no window of its own here.
 
 case ${BASH_SOURCE[0]} in
   */*) SCRIPT_DIR=${BASH_SOURCE[0]%/*} ;;
@@ -40,8 +50,9 @@ REPO=$(cd "$SCRIPT_DIR/../.." && pwd)
 GATE_BIN=${GATE_BIN:-$REPO/test/gate/bin}
 UIDRIVE=$GATE_BIN/uidrive
 
-STEPS=(T3 UC13 UC14 CANCEL-ORDER UC15-TAB UC15-GROUP UC17 UC20-STDIN UC20-SIGKILL
+STEPS=(T3 UC13 UC14 CANCEL-ORDER CANCEL-CLOSE UC15-TAB UC15-GROUP UC17 UC20-STDIN UC20-SIGKILL
   PULLED-TAB EXT-RELOAD HOST-STOP PORT-CLOSE PROMPT-QUIT)
+SELECTED=("${STEPS[@]}")
 
 # SCRATCH_PID is the scratch Chrome. Only start_chrome sets it, from scratch start,
 # and it is cleared once that Chrome is gone.
@@ -68,6 +79,7 @@ TAB_ROLE=
 TAB_ROW=
 WIN_X=0
 WIN_Y=0
+WIN_W=0
 WIN_H=0
 FRAME_X=0
 FRAME_Y=0
@@ -77,6 +89,9 @@ T3_NEW=
 T3_CODE=
 UC15_READY=0
 UC15_GROUP=
+UC15_ROUTE=none
+CLOSE_ORDER=unknown
+CLOSE_GAPS=none
 
 # === Text ===
 
@@ -85,13 +100,14 @@ step_title() {
     T3) printf 'A quit with a call in flight, then a call starts no process' ;;
     UC13) printf 'The held call and the next give no_browser, and a restart gives control back' ;;
     UC14) printf 'Cancel on the bar gives one event, one refusal, and a working next call' ;;
-    CANCEL-ORDER) printf 'Calls right after Cancel end, and the bar stays gone' ;;
+    CANCEL-ORDER) printf 'Calls right after Cancel end, one event comes past the batch time, and the bar stays gone' ;;
+    CANCEL-CLOSE) printf 'A close right after Cancel: the row states the order and what it gives' ;;
     UC15-TAB) printf 'A tab closed from its menu leaves the list and its id' ;;
     UC15-GROUP) printf 'A closed group leaves no tabs, and the next tab gets a new group' ;;
     UC17) printf 'A rebuilt daemon gets protocol_mismatch with both numbers' ;;
     UC20-STDIN) printf 'A client that closes stdin leaves the tab open, and the bar goes' ;;
     UC20-SIGKILL) printf 'A killed client leaves the tab open, and the bar goes' ;;
-    PULLED-TAB) printf 'A tab held in a drag and pulled out leaves the set, and the group stays' ;;
+    PULLED-TAB) printf 'A tab pulled into a new window leaves the set, and the group stays' ;;
     EXT-RELOAD) printf 'An extension reload brings a new host, new tabs work, and old tabs do not' ;;
     HOST-STOP) printf 'A stopped host gives extension_asleep, and SIGCONT clears it' ;;
     PORT-CLOSE) printf 'A host that ends with Chrome up gives no_browser in the gap, then a new host' ;;
@@ -116,7 +132,7 @@ print_prereqs() {
 dry_run() {
   local id
   print_prereqs
-  for id in "${STEPS[@]}"; do
+  for id in "${SELECTED[@]}"; do
     printf 'STEP %s: %s\n' "$id" "$(step_title "$id")"
   done
   printf 'TEARDOWN copy the evidence, then scratch stop --pass\n'
@@ -543,16 +559,18 @@ ui() {
 #                 so each window shows one, and Cancel detaches every tab.
 #   exact:<text>  Exactly one row has this exact text.
 #   deepest       The one row of greatest depth.
+#   shallowest    The one row of least depth.
 #   none          Never picks.
 pick_index() {
   local rule=$1 file=$2 line n depth text= rows=0 hits=0 hit= top=-1 ties=0 deep=
+  local low=-1 low_ties=0 shallow=
   [ -r "$file" ] || return 1
   case $rule in
     same:* | exact:*)
       text=${rule#*:}
       [ -n "$text" ] || return 1
       ;;
-    deepest) ;;
+    deepest | shallowest) ;;
     *) return 1 ;;
   esac
   while IFS= read -r line || [ -n "$line" ]; do
@@ -563,7 +581,7 @@ pick_index() {
     n=${line#\[}
     n=${n%%\]*}
     rows=$((rows + 1))
-    if [ "$rule" = deepest ]; then
+    if [ "$rule" = deepest ] || [ "$rule" = shallowest ]; then
       depth=${line#* depth=}
       depth=${depth%% *}
       case $depth in
@@ -575,6 +593,13 @@ pick_index() {
         ties=1
       elif [ "$depth" = "$top" ]; then
         ties=$((ties + 1))
+      fi
+      if [ "$low" = -1 ] || [ "$depth" -lt "$low" ]; then
+        low=$depth
+        shallow=$n
+        low_ties=1
+      elif [ "$depth" = "$low" ]; then
+        low_ties=$((low_ties + 1))
       fi
       continue
     fi
@@ -589,6 +614,7 @@ pick_index() {
     same:*) [ "$rows" -gt 0 ] && [ "$hits" = "$rows" ] && printf '%s\n' "$hit" ;;
     exact:*) [ "$hits" = 1 ] && printf '%s\n' "$hit" ;;
     deepest) [ "$ties" = 1 ] && printf '%s\n' "$deep" ;;
+    shallowest) [ "$low_ties" = 1 ] && printf '%s\n' "$shallow" ;;
   esac
 }
 
@@ -636,7 +662,48 @@ ui_click() {
   done
 }
 
-menu_has() { ui list --role AXMenuItem --name "$1" > /dev/null 2>> "$LOG"; }
+# menu_has reads a menu item. GROUP is the group header, whose items may be buttons of a
+# bubble and not menu items, so it takes any role. A stale menu in the tree can pass
+# this, so it only says that a press may go on, and the effect is the proof.
+menu_has() {
+  if [ "$1" = GROUP ]; then
+    group_item > /dev/null
+    return
+  fi
+  ui list --role AXMenuItem --name "$1" > /dev/null 2>> "$LOG"
+}
+
+# group_item prints the name of the item of the group header that closes the group.
+# "Hide group" is the name that a saved group may show (general knowledge, unverified).
+group_item() {
+  local name
+  for name in "Close group" "Hide group"; do
+    if ui list --name "$name" > /dev/null 2>> "$LOG"; then
+      printf '%s\n' "$name"
+      return 0
+    fi
+  done
+  return 1
+}
+
+# row_role prints the role of one list row.
+row_role() {
+  local role
+  role=${1#* role=}
+  [ "$role" != "$1" ] || role=${1#role=}
+  printf '%s\n' "${role%% *}"
+}
+
+# menu_close ends a menu that stayed open, so it cannot answer for the next tab. It
+# asks with AXCancel first, because a key has no target pid. The Escape is the old
+# route of this script, and it has the guard of every key.
+menu_close() {
+  menu_has "$1" || return 0
+  ui_press none --role AXMenu --action AXCancel >> "$LOG" 2>&1
+  menu_has "$1" || return 0
+  ui key escape >> "$LOG" 2>&1
+  ! menu_has "$1"
+}
 
 # frame_center sets FRAME_X and FRAME_Y from a list row, in screen points.
 frame_center() {
@@ -657,7 +724,7 @@ window_word() {
   printf '%s\n' "${value%%.*}"
 }
 
-# window_box sets WIN_X, WIN_Y, and WIN_H from the front window.
+# window_box sets WIN_X, WIN_Y, WIN_W, and WIN_H from the front window.
 window_box() {
   local rows=$OUT/ui-windows.txt line
   ui windows > "$rows" 2>> "$LOG" || return 1
@@ -665,12 +732,31 @@ window_box() {
   [ -n "$line" ] || return 1
   WIN_X=$(window_word "$line" x)
   WIN_Y=$(window_word "$line" y)
+  WIN_W=$(window_word "$line" w)
   WIN_H=$(window_word "$line" h)
 }
 
-# ui_show_menu opens a context menu. AXPress on a menu commonly blocks for the AX
-# timeout and returns an error (general knowledge, unverified), so exit 0 and 1 both
-# go on to look for the item. The fallback is a right click at the frame centre.
+# big_windows prints the sorted ids of the on-screen windows in a list of `ui windows`.
+big_windows() {
+  local line h id
+  while IFS= read -r line || [ -n "$line" ]; do
+    case $line in
+      *'layer=0 onscreen=true'*) ;;
+      *) continue ;;
+    esac
+    h=$(window_word "$line" h)
+    case $h in
+      '' | *[!0-9]*) continue ;;
+    esac
+    [ "$h" -ge "$MIN_WINDOW_H" ] || continue
+    id=${line#id=}
+    printf '%s\n' "${id%% *}"
+  done < "$1" | sort
+}
+
+# ui_show_menu opens a context menu. AXShowMenu gave AXError -25204 on G3 runs, and the
+# menu opened all the same, so the error is no proof either way: exit 0 and 1 both go
+# on to look for the item. The fallback is a right click at the frame centre.
 ui_show_menu() {
   local want=$1 rc row
   shift
@@ -703,17 +789,41 @@ find_tab() {
   return 1
 }
 
+# tab_absent is true only on a no-match answer, so a tool error does not count as a
+# closed tab. The role that found the tab is the one to read.
+tab_absent() {
+  local role rc
+  for role in ${TAB_ROLE:-AXRadioButton AXTab}; do
+    ui list --role "$role" --name "$1" > /dev/null 2>> "$LOG"
+    rc=$?
+    [ "$rc" = 4 ] || return 1
+  done
+}
+
+wait_tab_absent() { wait_until 5 0.5 tab_absent "$1"; }
+
+# window_shows reads the title of a window, which names the tab in front.
+window_shows() { ui list --role AXWindow --name "$1" > /dev/null 2>> "$LOG"; }
+
+# close_tab returns 0 only if the tab left the strip. The exit of a press proves nothing
+# either way: a press at a stale menu exited 0 and the tab stayed (issue 67), and a menu
+# that blocks the press can give an error after it acted. The menu bar item closes the
+# tab in front, so it goes only when the window shows this tab.
 close_tab() {
   local title=$1
   find_tab "$title" || return 1
-  if ui_show_menu Close --role "$TAB_ROLE" --name "$title" &&
-    ui_press exact:Close --role AXMenuItem --name Close; then
-    return 0
+  menu_close Close
+  if ui_show_menu Close --role "$TAB_ROLE" --name "$title"; then
+    ui_press exact:Close --role AXMenuItem --name Close
+    wait_tab_absent "$title" && return 0
   fi
-  ui key escape >> "$LOG" 2>&1
+  diag "close_tab: the context menu did not close $title"
+  menu_close Close
   ui_press none --role "$TAB_ROLE" --name "$title" || return 1
   ui activate >> "$LOG" 2>&1 || return 1
-  ui_press none --menu --role AXMenuItem --name "Close Tab"
+  wait_until 3 0.5 window_shows "$title" || return 1
+  ui_press "exact:Close Tab" --menu --role AXMenuItem --name "Close Tab"
+  wait_tab_absent "$title"
 }
 
 wait_bar() { wait_until "$1" 0.5 ui list --role AXButton --name cancel > /dev/null 2>&1; }
@@ -831,6 +941,52 @@ pairing_empty() {
   local file=$LBA_TEST_ROOT/state/pairing.json
   [ -e "$file" ] || return 0
   ! grep -q '"browser_id"' "$file"
+}
+
+# === The tap ===
+
+# test/gate/tap/gate_tap.js records what the worker reads, in the page server log. It
+# lives only in the scratch copy of the extension. Its header lists the kinds. A row here
+# is the path after /gate-tap/, such as tabs_get/seq=4/ms=1793/tab=12/window=3/group=7.
+
+tap_rows() { sed -n 's|.*"path":"/gate-tap/\([^"]*\)".*|\1|p' "$OUT/server.log" 2> /dev/null; }
+
+# tap_value prints one field of a row, and returns 1 if the row has no such field.
+tap_value() {
+  local value=${1#*/$2=}
+  [ "$value" != "$1" ] || return 1
+  printf '%s\n' "${value%%/*}"
+}
+
+# tap_tab prints the rows of one kind for one tab.
+tap_tab() { tap_rows | grep -E "^$1/.*/tab=$2(/|\$)"; }
+
+tap_last() { tap_rows | grep "^$1/" | tail -n 1; }
+
+tap_seen() { [ -n "$(tap_last start)" ]; }
+
+# tap_badge prints the last badge that the tap read, or nothing.
+tap_badge() {
+  local row
+  row=$(tap_last badge)
+  [ -n "$row" ] || return 0
+  tap_value "$row" text
+}
+
+tap_badge_is() { [ "$(tap_badge)" = "$1" ]; }
+
+# tap_install changes only the copy: the tap goes first in the worker, and the manifest
+# names the page server, so a local request from the worker needs no prompt (general
+# knowledge, unverified). test/gate/README.md says why this seam exists.
+tap_install() {
+  local dest=$1 tmp
+  cp "$REPO/test/gate/tap/gate_tap.js" "$dest/dist/gate_tap.js" || return 1
+  tmp=$dest/dist/worker.js.tap
+  { printf 'import "./gate_tap.js";\n' && cat "$dest/dist/worker.js"; } > "$tmp" || return 1
+  mv -f -- "$tmp" "$dest/dist/worker.js" || return 1
+  tmp=$dest/manifest.json.tap
+  /usr/bin/jq --arg host "$BASE/*" '.host_permissions = [$host]' "$dest/manifest.json" > "$tmp" || return 1
+  mv -f -- "$tmp" "$dest/manifest.json"
 }
 
 # === Steps ===
@@ -968,8 +1124,15 @@ EOF
 # set before the event, so a call in that gap can attach after Cancel. The gap cannot
 # be forced. Both tabs attach first, or a late call attaches legally and the bar
 # comes back for a valid reason. A bar at the end of this step is a real finding.
+#
+# The closes wait past the batch time, so this row counts the one event of the Cancel.
+# G3 on 7fa3a6c closed within the 100 ms, and flush sends nothing for a tab with no
+# owner, so it had 0 events (issue 67). The hold of a tab-lost answer (PR 69) now also
+# keeps steps 5, 7, and 8 open for up to 1 s, but the wait does not lean on that.
+# CANCEL-CLOSE has the close that comes first. A close here may be the call that the
+# blocked set refuses once, so it goes twice, and the last list is the proof.
 step_CANCEL_ORDER() {
-  local f=$OUT/cancel.out rc slow s lost=0 code bar=none
+  local f=$OUT/cancel.out rc slow s lost=0 code bar=none closes left where=
   cat > "$OUT/cancel.calls.json" <<EOF
 [{"call":"tab_open","args":{"url":"$BASE/text.html"},"save":"a"},
 {"call":"tab_open","args":{"url":"$BASE/state.html"},"save":"b"},
@@ -982,7 +1145,10 @@ step_CANCEL_ORDER() {
 {"wait_file":"$(gate c2)"},
 {"call":"tab_list"},
 {"call":"tab_close","args":{"tab_id":"\$a.tab_id"}},
-{"call":"tab_close","args":{"tab_id":"\$b.tab_id"}}]
+{"call":"tab_close","args":{"tab_id":"\$b.tab_id"}},
+{"call":"tab_close","args":{"tab_id":"\$a.tab_id"}},
+{"call":"tab_close","args":{"tab_id":"\$b.tab_id"}},
+{"call":"tab_list"}]
 EOF
   slow=$(slow_hits)
   probe_start cancel "$LBA"
@@ -1005,6 +1171,7 @@ EOF
     wait_step "$f" "$s" 45
     if [ "$(step_status "$f" "$s")" != result ]; then lost=$((lost + 1)); fi
   done
+  sleep "$BATCH_WAIT"
   open_gate c2
   wait_end "$f" 30
   wait_no_bar || bar=present
@@ -1014,15 +1181,157 @@ EOF
     if [ "$code" != debugger_detached ] && { [ "$s" != 5 ] || [ "$code" != ok ]; }; then
       WHY="$WHY; step $s $code, want debugger_detached"
     fi
+    if [ "$(step_events "$f" "$s")" != 0 ]; then where="$where$s,"; fi
   done
+  want_ok "$f" 10
+  if [ "$(step_events "$f" 10)" != 0 ]; then where="$where"10,; fi
+  closes=$(code_of "$f" 11),$(code_of "$f" 12)
+  want_close "$f" 11
+  want_close "$f" 12
+  left=$(step_tabs "$f" 15)
+  want_ok "$f" 15
+  need "listed after the closes: $left" same "$left" ""
   need "$(file_events "$f") events in the run, want 1" same "$(file_events "$f")" 1
   need "the bar is back after the wait" same "$bar" none
   if [ "$bar" != none ]; then ui_evidence CANCEL-ORDER; fi
-  verdict CANCEL-ORDER "no_reply=$lost events=$(file_events "$f") bar_after_wait=$bar"
+  verdict CANCEL-ORDER "no_reply=$lost events=$(file_events "$f") event_step=${where%,} waited=$BATCH_WAIT closes=$closes left=$(word_count $left) bar_after_wait=$bar"
+}
+
+# want_close adds to WHY unless a close ended or the blocked set refused it.
+want_close() {
+  case $(code_of "$1" "$2") in
+    ok | debugger_detached) ;;
+    *) WHY="$WHY; step $2 $(code_of "$1" "$2"), want ok or debugger_detached" ;;
+  esac
+}
+
+# tap_detach_first prints the first detach time of two tabs.
+tap_detach_first() {
+  local row ms first=
+  while IFS= read -r row; do
+    ms=$(tap_value "$row" ms) || continue
+    if [ -z "$first" ] || [ "$ms" -lt "$first" ]; then first=$ms; fi
+  done <<EOF
+$(tap_tab detach "$1"; tap_tab detach "$2")
+EOF
+  [ -n "$first" ] && printf '%s\n' "$first"
+}
+
+# close_order sets CLOSE_ORDER and CLOSE_GAPS from the tap: how long after the first
+# detach each tab went. A tab with no removal had its close refused by the blocked set,
+# so the event had reached the daemon first.
+close_order() {
+  local a=$1 b=$2 first row ms tab gaps= refused=0 early=0 late=0
+  CLOSE_ORDER=unknown
+  CLOSE_GAPS=none
+  first=$(tap_detach_first "$a" "$b") || return 0
+  for tab in "$a" "$b"; do
+    row=$(tap_tab removed "$tab" | head -n 1)
+    if ! ms=$(tap_value "$row" ms); then
+      gaps=$gaps,refused
+      refused=$((refused + 1))
+      continue
+    fi
+    ms=$((ms - first))
+    gaps=$gaps,$ms
+    if [ "$ms" -lt "$CLOSE_FIRST_MS" ]; then early=$((early + 1)); fi
+    if [ "$ms" -gt "$FLUSH_FIRST_MS" ]; then late=$((late + 1)); fi
+  done
+  CLOSE_GAPS=${gaps#,}
+  if [ "$early" = 2 ]; then
+    CLOSE_ORDER=close_first
+  elif [ "$((late + refused))" = 2 ]; then
+    CLOSE_ORDER=flush_first
+  else
+    CLOSE_ORDER=edge
+  fi
+}
+
+# The other half of CANCEL-ORDER: the closes go as soon as Cancel returns, so they can
+# beat the flush of 100 ms. flush sends nothing for a tab with no owner, so a close that
+# comes first gives no event. A close after the event is refused once by the blocked
+# set, and that tab stays open until the next close. The order cannot be forced, so the
+# tap times it, and the row says which case ran and what it gave.
+step_CANCEL_CLOSE() {
+  local f=$OUT/cancelclose.out rc a b s code bar=none events closes listed left kept=
+  cat > "$OUT/cancelclose.calls.json" <<EOF
+[{"call":"tab_open","args":{"url":"$BASE/text.html"},"save":"a"},
+{"call":"tab_open","args":{"url":"$BASE/state.html"},"save":"b"},
+{"call":"page_text","args":{"tab_id":"\$a.tab_id"}},
+{"call":"page_text","args":{"tab_id":"\$b.tab_id"}},
+{"wait_file":"$(gate cc1)"},
+{"call":"tab_close","args":{"tab_id":"\$a.tab_id"},"no_wait":true},
+{"call":"tab_close","args":{"tab_id":"\$b.tab_id"},"no_wait":true},
+{"wait_file":"$(gate cc2)"},
+{"call":"tab_list"},
+{"call":"tab_close","args":{"tab_id":"\$a.tab_id"}},
+{"call":"tab_close","args":{"tab_id":"\$b.tab_id"}},
+{"call":"tab_list"}]
+EOF
+  probe_start cancelclose "$LBA"
+  if ! wait_pause "$f" 5 60 || ! step_ok "$f" 3 || ! step_ok "$f" 4; then
+    fail_ui CANCEL-CLOSE "the tabs did not attach, step 3 $(code_of "$f" 3), step 4 $(code_of "$f" 4)"
+    return
+  fi
+  press_cancel
+  rc=$?
+  open_gate cc1
+  if [ "$rc" != 0 ]; then
+    fail_ui CANCEL-CLOSE "the press of Cancel exited with $rc"
+    return
+  fi
+  wait_step "$f" 6 10
+  wait_step "$f" 7 10
+  sleep "$BATCH_WAIT"
+  open_gate cc2
+  wait_end "$f" 30
+  wait_no_bar || bar=present
+  sleep "$BATCH_WAIT"
+  a=$(step_tab "$f" 1)
+  b=$(step_tab "$f" 2)
+  close_order "$a" "$b"
+  events=$(file_events "$f")
+  closes=$(code_of "$f" 6),$(code_of "$f" 7)
+  want_close "$f" 6
+  want_close "$f" 7
+  want_ok "$f" 9 12
+  for s in 6:"$a" 7:"$b"; do
+    code=$(code_of "$f" "${s%%:*}")
+    if [ "$code" = debugger_detached ]; then kept="$kept ${s#*:}"; fi
+  done
+  listed=$(step_tabs "$f" 9)
+  need "after the closes, the list has '$listed', want the refused tabs '${kept# }'" same_words "$listed" "$kept"
+  left=$(step_tabs "$f" 12)
+  need "listed after the second closes: $left" same "$left" ""
+  need "no tap line, so the order is not known" differ "$CLOSE_ORDER" unknown
+  case $CLOSE_ORDER in
+    close_first) need "$events events with the closes first, want 0" same "$events" 0 ;;
+    flush_first) need "$events events with the flush first, want 1" same "$events" 1 ;;
+    *) need "$events events, want at most 1" [ "$events" -le 1 ] ;;
+  esac
+  need "the bar is back after the wait" same "$bar" none
+  if [ "$bar" != none ]; then ui_evidence CANCEL-CLOSE; fi
+  if [ "$CLOSE_ORDER" != close_first ]; then
+    note CANCEL-CLOSE "the closes did not come before the flush, so this run does not show that case"
+  fi
+  verdict CANCEL-CLOSE "order=$CLOSE_ORDER detach_to_close_ms=$CLOSE_GAPS closes=$closes events=$events left=$(word_count $left) bar_after_wait=$bar"
+}
+
+# same_words compares two lists of words in any order.
+same_words() {
+  local word
+  for word in $1; do
+    in_list "$word" "$2" || return 1
+  done
+  for word in $2; do
+    in_list "$word" "$1" || return 1
+  done
 }
 
 # The probe of UC15-TAB goes on in UC15-GROUP. Its own client name keeps the group
 # header unique.
+UC15_CLIENT=lba-uc15
+
 step_UC15_TAB() {
   local f=$OUT/uc15.out a b c listed group_tabs seen=
   KEEP_PROBE=1
@@ -1041,7 +1350,7 @@ step_UC15_TAB() {
 {"call":"browser_status"},
 {"call":"tab_close","args":{"tab_id":"\$d.tab_id"}}]
 EOF
-  probe_start uc15 "$LBA" --client-name lba-uc15
+  probe_start uc15 "$LBA" --client-name "$UC15_CLIENT"
   if ! wait_pause "$f" 4 60 || ! step_ok "$f" 3; then
     fail_ui UC15-TAB "no tabs, step 3 $(code_of "$f" 3)"
     return
@@ -1073,14 +1382,58 @@ EOF
   verdict UC15-TAB "listed=$seen dead=$(code_of "$f" 6)"
 }
 
-close_group() {
-  local name="agent · lba-uc15"
-  if ui_show_menu "Close group" --name "$name" &&
-    ui_press "exact:Close group" --role AXMenuItem --name "Close group"; then
+# group_header_role reads which role holds the name of the group. The header name is
+# not known: a prefix match on the title found nothing on G3 of 7fa3a6c. A tab or a window
+# can carry the name too, so those rows do not count.
+group_header_role() {
+  local rows=$OUT/uc15-group-rows.txt line role
+  ui list --contains "$UC15_CLIENT" > "$rows" 2>> "$LOG" || return 1
+  cat "$rows" >> "$LOG"
+  while IFS= read -r line; do
+    role=$(row_role "$line")
+    case $role in
+      AXRadioButton | AXTab | AXWindow | AXStaticText) continue ;;
+    esac
+    printf '%s\n' "$role"
     return 0
+  done < "$rows"
+  return 1
+}
+
+group_tabs_absent() { tab_absent "LBA text" && tab_absent "LBA hidden"; }
+
+# group_header_absent is true only on a no-match answer.
+group_header_absent() {
+  ui list --contains "$UC15_CLIENT" > /dev/null 2>> "$LOG"
+  [ "$?" = 4 ]
+}
+
+# press_group_item presses the item that the header opened. Only the effect proves it.
+press_group_item() {
+  local item role
+  item=$(group_item) || return 1
+  role=$(ui list --name "$item" 2>> "$LOG" | head -n 1)
+  role=$(row_role "$role")
+  diag "close_group: the item is $item, role $role"
+  ui_press "exact:$item" --role "$role" --name "$item"
+}
+
+# close_group closes the group by its header, and the proof is that both tabs left the
+# strip. A route of one close for each tab also ends the group, so it stays as the
+# fallback, and the row names the route.
+close_group() {
+  local role
+  if role=$(group_header_role) && ui_show_menu GROUP --role "$role" --contains "$UC15_CLIENT"; then
+    press_group_item
+    if wait_until 5 0.5 group_tabs_absent; then
+      UC15_ROUTE=header
+      return 0
+    fi
   fi
-  ui key escape >> "$LOG" 2>&1
+  ui_evidence UC15-GROUP-header
+  menu_close GROUP
   note UC15-GROUP "the header route failed, closing each tab"
+  UC15_ROUTE=tabs
   close_tab "LBA text" && close_tab "LBA hidden"
 }
 
@@ -1095,9 +1448,11 @@ step_UC15_GROUP() {
   fi
   if ! close_group; then
     ui key escape >> "$LOG" 2>&1
-    fail_ui UC15-GROUP "no route closed the group"
+    open_gate u2
+    fail_ui UC15-GROUP "no route closed the group, route $UC15_ROUTE"
     return
   fi
+  need "the group header is still there" group_header_absent
   sleep 1
   open_gate u2
   wait_end "$f" 60
@@ -1109,7 +1464,7 @@ step_UC15_GROUP() {
   need "group ids $UC15_GROUP and $g2, want two" differ "$UC15_GROUP" "$g2"
   need "no group id in step 12" differ "$g2" ""
   want_ok "$f" 13
-  verdict UC15-GROUP "tabs=$(word_count $tabs) group_before=$UC15_GROUP group_after=$g2"
+  verdict UC15-GROUP "route=$UC15_ROUTE tabs=$(word_count $tabs) group_before=$UC15_GROUP group_after=$g2"
 }
 
 step_UC17() {
@@ -1137,12 +1492,13 @@ has_both_numbers() {
   return 1
 }
 
-# uc20 runs one client end. The tooltip is a proxy for the badge: paint sets both from
-# the same inputs. AX probably cannot read the badge text, and the action is unpinned
-# by default, so a missed read is a NOTE and not a PASS.
+# uc20 runs one client end. The badge comes from the tap, which reads
+# chrome.action.getBadgeText in the worker. AX cannot reach it: the action is unpinned
+# by default, and G3 of 7fa3a6c found no such element. With no tap line, the row says
+# badge=not read. A read that is wrong fails the row.
 uc20() {
   local id=$1 name=$2 page=$3 flag=$4 tag=$5 f=$OUT/$2.out before sock
-  local socket=left bar=gone tab=closed chrome=gone badge="not read" tail=
+  local socket=left bar=gone tab=closed chrome=gone badge="not read" tail= before_badge after_badge
   cat > "$OUT/$name.calls.json" <<EOF
 [{"call":"tab_open","args":{"url":"$BASE/$page.html"},"save":"t"},
 {"call":"page_text","args":{"tab_id":"\$t.tab_id"}},
@@ -1159,6 +1515,8 @@ EOF
     return
   fi
   sock=$(new_socket "$before")
+  wait_until 4 0.2 tap_badge_is ON
+  before_badge=$(tap_badge)
   open_gate "$name"
   wait_end "$f" 20
   need "no socket of the daemon was seen" differ "$sock" ""
@@ -1176,10 +1534,13 @@ EOF
     need "no signal in the end line" same "$tail" " signal=killed"
   fi
   ui shot "$OUT/uc20-$tag.png" >> "$LOG" 2>&1
-  if ui list --name "Local Browser Agent" >> "$LOG" 2>&1; then
-    badge="tooltip_idle"
+  wait_until 4 0.2 tap_badge_is none
+  after_badge=$(tap_badge)
+  if [ -z "$before_badge$after_badge" ]; then
+    note "$id" "badge=not read, no tap line"
   else
-    note "$id" "badge=not read"
+    badge="${before_badge:-unread}->${after_badge:-unread}"
+    need "the badge read $badge, want ON->none" same "$badge" "ON->none"
   fi
   verdict "$id" "socket=$socket bar=$bar tab=$tab chrome=$chrome badge=$badge$tail"
 }
@@ -1196,15 +1557,21 @@ probe_end_killed() {
 step_UC20_STDIN() { uc20 UC20-STDIN uc20-stdin hidden --close-stdin-after stdin; }
 step_UC20_SIGKILL() { uc20 UC20-SIGKILL uc20-sigkill long --kill-after sigkill; }
 
-# A -1 read cannot be seen directly, so this step reads its effects: tab_list and
-# browser_status during a real held drag, and the group id before and after. A read
-# with window -1 writes no groups key (extension/src/store.ts). That is the row of
-# extension/test/group.test.ts, "a read with window -1 and a known group keeps the
-# window of the group". This step is the only live check of that row. test/gate/README.md
-# says what minus1_adopt means.
+# The step pulls a real tab out of the group and drops it at the center of the window.
+# A drop near the side makes a split view on Chrome 156, and that is no tear-off: G3 on
+# 7fa3a6c dropped at 82% of the width and read "LBA state - Right view". So the proof
+# is a window list before and after, the title of the new window, and the windowId of
+# the tab from the tap. A split view fails the step.
+#
+# The tap also logs each tabs.get of the worker, and a sample of the tab while it moves,
+# to pulled-reads.txt. That answers whether a read gives -1 in a drag, and with it the
+# row "a read with window -1 and a known group keeps the window of the group" of
+# extension/test/group.test.ts. test/gate/README.md says what the fields mean.
 step_PULLED_TAB() {
-  local f=$OUT/pulled.out a g1 g2 groups x y drag_pid rc listed left=drop same_group=no
-  local adopt=not_seen in_hold=answered s end
+  local f=$OUT/pulled.out a b g1 g2 groups x y drag_pid rc listed left=drop same_group=no
+  local adopt=not_seen in_hold=answered s end before after new_win split=no shown=no
+  local win_before=$OUT/pulled-windows-before.txt win_after=$OUT/pulled-windows-after.txt
+  local a_place b_place a_win=none a_group=none a_split=none b_win=none reads=$OUT/pulled-reads.txt
   cat > "$OUT/pulled.calls.json" <<EOF
 [{"call":"tab_open","args":{"url":"$BASE/state.html"},"save":"a"},
 {"call":"tab_open","args":{"url":"$BASE/text.html"},"save":"b"},
@@ -1229,16 +1596,19 @@ EOF
     return
   fi
   a=$(step_tab "$f" 1)
+  b=$(step_tab "$f" 2)
   g1=$(step_group "$f" 5)
   if ! ui activate >> "$LOG" 2>&1 || ! find_tab "LBA state" ||
     ! frame_center "$TAB_ROW" || ! window_box; then
     fail_ui PULLED-TAB "no frame for the tab LBA state: $TAB_ROW"
     return
   fi
+  ui windows > "$win_before" 2>> "$LOG"
+  before=$(big_windows "$win_before")
   x=$((FRAME_X - WIN_X))
   y=$((FRAME_Y - WIN_Y))
   : > "$OUT/drag.out"
-  ui drag "$x" "$y" "$x" "$((WIN_H / 2))" --hold 6000 > "$OUT/drag.out" 2>&1 &
+  ui drag "$x" "$y" "$((WIN_W / 2))" "$((WIN_H / 2))" --hold 6000 > "$OUT/drag.out" 2>&1 &
   drag_pid=$!
   own "$drag_pid"
   end=$((SECONDS + 15))
@@ -1254,11 +1624,18 @@ EOF
   if [ "$rc" != 0 ]; then
     open_gate d2
     fail_ui PULLED-TAB "the drag exited with $rc: $(tr '\n' ' ' < "$OUT/drag.out")"
+    pulled_cleanup
     return
   fi
   sleep 1
+  ui windows > "$win_after" 2>> "$LOG"
+  after=$(big_windows "$win_after")
+  new_win=$(comm -13 <(printf '%s\n' "$before") <(printf '%s\n' "$after") | paste -sd ' ' -)
+  if split_view_shown; then split=yes; fi
+  if window_shows "LBA state"; then shown=yes; fi
   open_gate d2
   wait_end "$f" 60
+  sleep "$BATCH_WAIT"
 
   for s in 7 8 9; do
     if [ "$(step_status "$f" "$s")" != result ]; then in_hold="step $s $(code_of "$f" "$s")"; fi
@@ -1284,7 +1661,71 @@ EOF
   fi
   need "groups $g1 and $g2, $groups in the window" same "$same_group" yes
   need "the pulled tab is gone from Chrome" find_tab "LBA state"
-  verdict PULLED-TAB "calls_in_hold=$in_hold left_at=$left group_same=$same_group pulled=$(code_of "$f" 11) minus1_adopt=$adopt"
+
+  need "no new window: $(word_count $before) before, $(word_count $after) after" differ "$new_win" ""
+  need "a split view" same "$split" no
+  need "no window shows the pulled tab" same "$shown" yes
+  a_place=$(tap_tab snap "$a" | tail -n 1)
+  b_place=$(tap_tab snap "$b" | tail -n 1)
+  if [ -n "$a_place" ]; then
+    a_win=$(tap_value "$a_place" window)
+    a_group=$(tap_value "$a_place" group)
+    a_split=$(tap_value "$a_place" split)
+  fi
+  if [ -n "$b_place" ]; then b_win=$(tap_value "$b_place" window); fi
+  need "no windowId read of the pulled tab" differ "$a_win" none
+  need "no windowId read of the other tab" differ "$b_win" none
+  need "the pulled tab has window $a_win, the same as the other tab" differ "$a_win" "$b_win"
+  case $a_split in
+    none | -1) ;;
+    *) WHY="$WHY; the tap read split view $a_split on the pulled tab" ;;
+  esac
+  { tap_tab tabs_get "$a"; tap_tab sample "$a"; tap_tab updated "$a"; tap_tab snap "$a"; } > "$reads"
+  need "no tabs.get read of the pulled tab" [ -n "$(tap_tab tabs_get "$a" | head -n 1)$(tap_tab sample "$a" | head -n 1)" ]
+  if [ -n "$WHY" ]; then ui_evidence PULLED-TAB; fi
+  pulled_cleanup
+  verdict PULLED-TAB "calls_in_hold=$in_hold left_at=$left group_same=$same_group pulled=$(code_of "$f" 11) minus1_adopt=$adopt windows=$(word_count $before)->$(word_count $after) new_window=${new_win:-none} split=$split a_window=$a_win a_group=$a_group b_window=$b_win $(read_counts "$a")"
+}
+
+# split_view_shown looks for the words that Chrome 156 adds to the tab title.
+split_view_shown() {
+  local word
+  for word in "right view" "left view"; do
+    if ui list --contains "$word" > /dev/null 2>> "$LOG"; then return 0; fi
+  done
+  return 1
+}
+
+# read_counts sums what the tap saw for a tab. window_minus1 is a read with window -1.
+# group_minus1 is a read with group -1, which is the normal end of a pulled tab.
+# adopt_case is a read with window -1 and a known group, the case of the row in
+# group.test.ts, and only a read by product code counts for it.
+read_counts() {
+  local row window group gets=0 samples=0 window_minus1=0 group_minus1=0 adopt_case=0
+  while IFS= read -r row; do
+    window=$(tap_value "$row" window) || continue
+    group=$(tap_value "$row" group) || continue
+    case $row in
+      tabs_get/*) gets=$((gets + 1)) ;;
+      *) samples=$((samples + 1)) ;;
+    esac
+    if [ "$window" = -1 ]; then window_minus1=$((window_minus1 + 1)); fi
+    if [ "$group" = -1 ]; then group_minus1=$((group_minus1 + 1)); fi
+    case $row in
+      tabs_get/*) if [ "$window" = -1 ] && [ "$group" != -1 ]; then adopt_case=$((adopt_case + 1)); fi ;;
+    esac
+  done <<EOF
+$(tap_tab tabs_get "$1"; tap_tab sample "$1")
+EOF
+  printf 'tabs_get=%s samples=%s window_minus1=%s group_minus1=%s adopt_case=%s' \
+    "$gets" "$samples" "$window_minus1" "$group_minus1" "$adopt_case"
+}
+
+# The next steps act on the front window, so the window of the pull must go. A tab left
+# here is no verdict on the pull, so it is a NOTE.
+pulled_cleanup() {
+  find_tab "LBA state" || return 0
+  close_tab "LBA state" || note PULLED-TAB "the tab LBA state stayed open"
 }
 
 # The tab_open in the hold may meet a busy tab strip (PR 38).
@@ -1310,10 +1751,14 @@ reload_rows() {
 wait_reload_rows() { wait_until "$1" 1 reload_rows; }
 
 open_extensions() {
+  local rule
   ui activate >> "$LOG" 2>&1 || return 1
-  if ui_press none --menu --role AXMenuItem --name Extensions && wait_reload_rows 10; then
-    return 0
-  fi
+  # "Extensions" has two rows in the menu bar, and which one opens the page is not
+  # known. Only the Reload rows of the page prove a press.
+  for rule in shallowest deepest; do
+    ui_press "$rule" --menu --role AXMenuItem --name Extensions
+    wait_reload_rows 6 && return 0
+  done
   note EXT-RELOAD "the menu route failed, typing the address"
   ui key cmd+l >> "$LOG" 2>&1 || return 1
   ui type chrome://extensions >> "$LOG" 2>&1 || return 1
@@ -1539,7 +1984,7 @@ run_step() {
 setup_failed() {
   local id
   fail setup "$1"
-  for id in "${STEPS[@]}"; do
+  for id in "${SELECTED[@]}"; do
     fail "$id" "setup failed"
   done
 }
@@ -1556,7 +2001,8 @@ setup_do() {
 copy_extension() {
   local dest=$LBA_TEST_CHROME_HOME/gate/ext
   mkdir -p "$dest" || return 1
-  rsync -a --exclude=/node_modules "$REPO/extension/" "$dest/"
+  rsync -a --exclude=/node_modules "$REPO/extension/" "$dest/" || return 1
+  tap_install "$dest"
 }
 
 build_extension() { (cd extension && ./node_modules/.bin/tsc -p .); }
@@ -1578,6 +2024,8 @@ build_tools() {
 
 start_server() {
   local end=$((SECONDS + 10))
+  # The tap rows of an older run in this folder must not count.
+  : > "$OUT/server.log"
   "$SERVER" --addr "$ADDR" --pages "$REPO/test/pages" --log "$OUT/server.log" --slow-delay 12s \
     < /dev/null > "$OUT/server.out" 2>&1 &
   own "$!"
@@ -1623,7 +2071,8 @@ setup() {
   setup_do "lba register" "$LBA" register || return 1
   setup_do "the page server" start_server || return 1
   setup_do "scratch start" start_chrome || return 1
-  setup_do "no link to the extension within 30 s" wait_link 30
+  setup_do "no link to the extension within 30 s" wait_link 30 || return 1
+  if ! tap_seen; then note setup "no line from the tap in the page server log"; fi
 }
 
 save_evidence() {
@@ -1664,12 +2113,50 @@ summary() {
 }
 
 usage() {
-  printf 'usage: m1_lifecycle.sh [--dry-run | --parse <file> <step> | --pick <rule> <file>]\n' >&2
+  printf 'usage: m1_lifecycle.sh [--only <id,id...>] [--dry-run] | --parse <file> <step> | --pick <rule> <file>\n' >&2
   exit 2
+}
+
+# select_steps sets SELECTED to the named steps in the order of the run, with the other
+# step of a pair that shares a probe.
+select_steps() {
+  local list=,$1, rest=$1 id known want
+  case $list in
+    *,T3,* | *,UC13,*) list=$list,T3,UC13, ;;
+  esac
+  case $list in
+    *,UC15-TAB,* | *,UC15-GROUP,*) list=$list,UC15-TAB,UC15-GROUP, ;;
+  esac
+  while :; do
+    want=${rest%%,*}
+    known=0
+    for id in "${STEPS[@]}"; do
+      if [ "$id" = "$want" ]; then known=1; fi
+    done
+    if [ "$known" = 0 ]; then
+      printf 'unknown step: %s\n' "$want" >&2
+      usage
+    fi
+    case $rest in
+      *,*) rest=${rest#*,} ;;
+      *) break ;;
+    esac
+  done
+  SELECTED=()
+  for id in "${STEPS[@]}"; do
+    case $list in
+      *,"$id",*) SELECTED+=("$id") ;;
+    esac
+  done
 }
 
 main() {
   local id
+  if [ "${1:-}" = --only ]; then
+    [ "$#" -ge 2 ] || usage
+    select_steps "$2"
+    shift 2
+  fi
   case ${1:-} in
     '') [ "$#" = 0 ] || usage ;;
     --dry-run)
@@ -1696,7 +2183,7 @@ main() {
   trap 'exit 143' TERM
   trap 'exit 129' HUP
   if setup; then
-    for id in "${STEPS[@]}"; do
+    for id in "${SELECTED[@]}"; do
       run_step "$id"
     done
     teardown
