@@ -1,6 +1,10 @@
 // The real page_text, driven by the frames that reach the worker. The trees here and
 // in fixtures/ax_fields.json are hand-written from the protocol and spec 17.1, Tool
-// details, item 7. They are not captured from Chrome, and gate G1 reads a real page.
+// details, item 7, and gate G1 reads a real page. fixtures/ax_contenteditable.json is
+// captured from Chrome 156 on the test pages (2026-11-06), in a `scratch debug` Chrome.
+// Only `frameId` and the port of `url` changed, and `name.sources` is left out.
+// `fields_added` is fields.html with markup added by script, and `design_mode` is
+// text.html with `designMode` on.
 // `nodes` comes out breadth-first, as Blink emits it (from source, not tested live).
 
 import assert from "node:assert/strict";
@@ -47,6 +51,7 @@ const BAD_CURSOR = {
 };
 
 const FIXTURE = readJson(join(EXT_DIR, "test", "fixtures", "ax_fields.json"));
+const CAPTURED = () => readJson(join(EXT_DIR, "test", "fixtures", "ax_contenteditable.json"));
 const FIXTURE_TEXT = "LBA-KEEP-HEADING\nLBA-KEEP-FIRST\nLBA-KEEP-SECOND\nLBA-KEEP-LAST";
 
 type Shape = {
@@ -54,18 +59,20 @@ type Shape = {
   name?: unknown;
   value?: string;
   ignored?: boolean;
+  properties?: unknown;
   kids?: Shape[];
 };
 
 // A leaf has no `childIds`, and the fixture has an empty list, so both forms pass.
 function axNode(shape: Shape, nodeId: string, parentId?: string, kids: string[] = []) {
-  const { role, name, value, ignored = false } = shape;
+  const { role, name, value, properties, ignored = false } = shape;
   return {
     nodeId,
     ignored,
     role: { type: "role", value: role },
     ...(name === undefined ? {} : { name: { type: "computedString", value: name } }),
     ...(value === undefined ? {} : { value: { type: "string", value } }),
+    ...(properties === undefined ? {} : { properties }),
     ...(parentId === undefined ? { frameId: FRAME } : { parentId }),
     ...(kids.length === 0 ? {} : { childIds: kids }),
   };
@@ -98,6 +105,16 @@ function text(name: unknown): Shape {
 
 function textTree(names: unknown[]) {
   return underRoot(...names.map(text));
+}
+
+function editable(value: unknown) {
+  return { name: "editable", value: { type: "token", value } };
+}
+
+// A plain `<div contenteditable>` has no field role. The role here is from general
+// knowledge, not tested live.
+function holder(properties: unknown, ...kids: Shape[]): Shape {
+  return { role: "generic", properties, kids };
 }
 
 function setTree(chrome: FakeChrome, tree: unknown) {
@@ -392,6 +409,174 @@ test("the top-level value of a node never reaches the text", async (t) => {
 
   assert.equal(response.result.page.text, "LBA-KEPT");
   assert.doesNotMatch(JSON.stringify(response), /LBA-DROP/);
+});
+
+// --- Contenteditable
+
+test("the captured tree has the tokens of each editable holder", () => {
+  const facts = (tree: { nodes: any[] }, value: string) => {
+    const node = tree.nodes.find((candidate) => candidate.value?.value === value);
+    const entry = node.properties.find((property: any) => property.name === "editable");
+    return [node.role.value, entry.value];
+  };
+  const { fields, fields_added: added, hidden } = CAPTURED();
+
+  assert.deepEqual(facts(fields, "LBA-DROP-CE-PLAIN"), ["generic", { type: "token", value: "richtext" }]);
+  assert.deepEqual(facts(fields, "LBA-DROP-CE-ROLE"), ["textbox", { type: "token", value: "richtext" }]);
+  assert.deepEqual(facts(hidden, "LBA-DROP-CONTENTEDITABLE"), ["generic", { type: "token", value: "richtext" }]);
+  assert.deepEqual(facts(added, "LBA-DROP-CE-PLAINONLY"), ["generic", { type: "token", value: "plaintext" }]);
+});
+
+// `contenteditable="false"` gives no entry, so only the skip of the subtree holds the island.
+test("a captured island in an editable has no editable entry, and it does not leak", async (t) => {
+  const { env, tabId } = await bootText(t);
+  const tree = CAPTURED().fields_added;
+  const island = tree.nodes.find((node: any) => node.name?.value === "LBA-DROP-CE-ISLAND" && node.role.value === "StaticText");
+  assert.deepEqual(island.properties, []);
+
+  assert.doesNotMatch(await textOf(env, tabId, tree), /LBA-DROP-CE-ISLAND/);
+});
+
+for (const [page, want] of [
+  ["fields", "LBA-KEEP-FIELDS"],
+  ["fields_added", "LBA-KEEP-FIELDS\nLBA-KEEP-BESIDE-BEFORE\nLBA-KEEP-BESIDE-AFTER\nLBA-KEEP-CE-FALSE"],
+  ["hidden", "LBA-KEEP-VISIBLE\nLBA-KEEP-OFFSCREEN-LEFT\nLBA-KEEP-OFFSCREEN-TOP\n/\n/"],
+  ["design_mode", ""],
+] as const) {
+  test(`the captured tree gives only its read-only text: ${page}`, async (t) => {
+    const { env, chrome, tabId } = await bootText(t);
+    setTree(chrome, CAPTURED()[page]);
+
+    const response = await read(env, "read", { tab_id: tabId });
+
+    assert.equal(response.result.page.text, want);
+    assert.doesNotMatch(JSON.stringify(response), /LBA-DROP/);
+    assert.deepEqual(response.cdp, [TREE]);
+  });
+}
+
+test("the captured tree holds only the markers and controls of the test pages", () => {
+  const allowed = /^(LBA[- ].*|\/|\d+|2187-03-29|Day|Month|Year|Show date picker|•+)$/s;
+  for (const [page, tree] of Object.entries<{ nodes: any[] }>(CAPTURED())) {
+    for (const node of tree.nodes) {
+      for (const field of [node.name?.value, node.value?.value]) {
+        if (field !== undefined && field !== "") assert.match(String(field), allowed, `${page} ${node.nodeId}`);
+      }
+    }
+  }
+});
+
+for (const [label, role] of [
+  ["no role", "generic"],
+  ["a role", "textbox"],
+] as const) {
+  test(`a contenteditable with ${label} drops its text and keeps the text beside it`, async (t) => {
+    const { env, chrome, tabId } = await bootText(t);
+    const field: Shape = { role, properties: [editable("richtext")], kids: [text("LBA-DROP-CE")] };
+    setTree(chrome, underRoot(text("LBA-BEFORE"), field, text("LBA-AFTER")));
+
+    const response = await read(env, "read", { tab_id: tabId });
+
+    assert.equal(response.result.page.text, "LBA-BEFORE\nLBA-AFTER");
+    assert.doesNotMatch(JSON.stringify(response), /LBA-DROP/);
+  });
+}
+
+test("an editable inside a read-only page keeps the text beside it in order", async (t) => {
+  const { env, tabId } = await bootText(t);
+  const tree = underRoot({
+    role: "article",
+    kids: [
+      { role: "paragraph", kids: [text("LBA-FIRST")] },
+      holder([editable("richtext")], { role: "paragraph", kids: [text("LBA-DROP-CE")] }),
+      { role: "paragraph", kids: [text("LBA-SECOND")] },
+      holder([editable("plaintext")], text("LBA-DROP-CE-TWO")),
+      text("LBA-LAST"),
+    ],
+  });
+
+  assert.equal(await textOf(env, tabId, tree), "LBA-FIRST\nLBA-SECOND\nLBA-LAST");
+});
+
+for (const [label, inner] of [
+  ["a list", { role: "list", kids: [{ role: "listitem", kids: [text("LBA-DROP-CE")] }] }],
+  ["a non-editable island", holder([editable(false)], text("LBA-DROP-CE"))],
+] as [string, Shape][]) {
+  test(`an editable drops its whole subtree: ${label}`, async (t) => {
+    const { env, tabId } = await bootText(t);
+    const tree = underRoot(holder([editable("richtext")], inner), text("LBA-KEPT"));
+
+    assert.equal(await textOf(env, tabId, tree), "LBA-KEPT");
+  });
+}
+
+for (const [label, entry] of [
+  ...["plaintext", "richtext", "plaintextonly", "surprise-token"].map(
+    (value) => [JSON.stringify(value), editable(value)] as const,
+  ),
+  ["no value key", { name: "editable" }],
+] as const) {
+  test(`an editable value drops the text: ${label}`, async (t) => {
+    const { env, tabId } = await bootText(t);
+    const tree = underRoot(holder([entry], text("LBA-DROP-CE")), text("LBA-KEPT"));
+
+    assert.equal(await textOf(env, tabId, tree), "LBA-KEPT");
+  });
+}
+
+for (const value of [false, "false"]) {
+  test(`an editable value keeps the text: ${JSON.stringify(value)}`, async (t) => {
+    const { env, tabId } = await bootText(t);
+
+    assert.equal(await textOf(env, tabId, underRoot(holder([editable(value)], text("LBA-KEPT")))), "LBA-KEPT");
+  });
+}
+
+// An absent list is the normal read-only node. A list of another type shows nothing,
+// so it drops.
+for (const [label, properties, want] of [
+  ["absent", undefined, "LBA-CE\nLBA-KEPT"],
+  ["empty", [], "LBA-CE\nLBA-KEPT"],
+  ["only malformed entries", [null, 7, "editable", {}, { name: 7 }, { name: "focusable", value: { value: true } }], "LBA-CE\nLBA-KEPT"],
+  ["null", null, "LBA-KEPT"],
+  ["a string", "editable", "LBA-KEPT"],
+  ["a malformed entry before a real one", [null, 7, { name: 7 }, editable("plaintext")], "LBA-KEPT"],
+  ["a false entry before a plaintext entry", [editable(false), editable("plaintext")], "LBA-KEPT"],
+] as const) {
+  test(`properties, no throw: ${label}`, async (t) => {
+    const { env, tabId } = await bootText(t);
+
+    assert.equal(await textOf(env, tabId, underRoot(holder(properties, text("LBA-CE")), text("LBA-KEPT"))), want);
+  });
+}
+
+// Synthetic: in the capture a StaticText carries `editable` below an editable holder, and
+// no holder is ignored.
+test("an editable StaticText under an ignored holder gives nothing", async (t) => {
+  const { env, tabId } = await bootText(t);
+  const tree = underRoot(
+    { role: "none", ignored: true, kids: [{ ...text("LBA-DROP-CE"), properties: [editable("plaintext")] }] },
+    text("LBA-KEPT"),
+  );
+
+  assert.equal(await textOf(env, tabId, tree), "LBA-KEPT");
+});
+
+test("an editable root gives text \"\", the known loss of a page editable as a whole", async (t) => {
+  const { env, chrome, tabId } = await bootText(t);
+  setTree(chrome, treeOf({ role: "RootWebArea", properties: [editable("richtext")], kids: [text("LBA-DROP-CE")] }));
+
+  const { result } = await read(env, "read", { tab_id: tabId });
+
+  assert.equal(result.page.text, "");
+  assert.deepEqual(result.result, {});
+});
+
+test("the cursor counts no dropped text", async (t) => {
+  const { env, chrome, tabId } = await bootText(t);
+  setTree(chrome, underRoot(text("abcd"), holder([editable("plaintext")], text("LBA-DROP-CE")), text("efgh")));
+
+  assert.deepEqual(await walk(env, tabId, 4), ["abcd", "\nefg", "h"]);
 });
 
 test("a name keeps its own spaces and line breaks", async (t) => {
