@@ -247,11 +247,12 @@ Every action names a pid. Nothing acts on an app name. A key goes to the front a
 |---|---|
 | `--role <AXRole>` | Exact role. |
 | `--name <prefix>` | Case-insensitive prefix of AXTitle, AXDescription, AXValue, or AXHelp. |
+| `--contains <text>` | Case-insensitive part of the same four attributes. |
 | `--menu` | Search the menu bar, not the windows. Not for `click-on`. |
 | `--index <n>` | Take match n, counted from 0 in the order of `list`. |
 | `--action <AXName>` | `press` only. The default is `AXPress`. `AXShowMenu` opens a context menu. |
 
-`read`, `press`, and `click-on` need `--role` or `--name`.
+`read`, `press`, and `click-on` need `--role`, `--name`, or `--contains`.
 
 **Window coordinates.** `click` and `drag` take window points, relative to the front window of the pid. Point = image pixel / scale from `windows`.
 
@@ -275,7 +276,13 @@ A key is held for 30 ms, and `key` waits 20 ms before it exits. During the hold,
 
 ## The G3 script
 
-`test/acceptance/m1_lifecycle.sh` runs the 14 live steps of gate G3 on a scratch Chrome, with no person. `make acceptance-lifecycle` runs it after `TestLifecycle`. It takes about 7.5 minutes, which is an estimate, because it has never run live.
+`test/acceptance/m1_lifecycle.sh` runs the 15 live steps of gate G3 on a scratch Chrome, with no person. `make acceptance-lifecycle` runs it after `TestLifecycle`. The live part took 277 seconds with 15 steps on 2026-11-06.
+
+To run some steps, build the tools with `make gate-tools`, then run the script with `--only`. The setup still runs. T3 and UC13 share a probe, and so do UC15-TAB and UC15-GROUP, so naming one of a pair runs both.
+
+```sh
+GATE_BIN=test/gate/bin bash test/acceptance/m1_lifecycle.sh --only UC15-GROUP,PULLED-TAB
+```
 
 | Line | Meaning |
 |---|---|
@@ -287,7 +294,7 @@ A key is held for 30 ms, and `key` waits 20 ms before it exits. During the hold,
 | `NOTE <id>: <text>` | A fact that is no verdict, such as a read that missed, or `gap missed`. |
 | `SUMMARY pass=N fail=M seconds=S log=<path>` | The last line. The exit is 1 on any FAIL. |
 
-The steps run in this order: `T3 UC13 UC14 CANCEL-ORDER UC15-TAB UC15-GROUP UC17 UC20-STDIN UC20-SIGKILL PULLED-TAB EXT-RELOAD HOST-STOP PORT-CLOSE PROMPT-QUIT`. The lines go to stdout and to `$LBA_GATE_OUT/m1_lifecycle.log`. The script never writes `M1.md`.
+The steps run in this order: `T3 UC13 UC14 CANCEL-ORDER CANCEL-CLOSE UC15-TAB UC15-GROUP UC17 UC20-STDIN UC20-SIGKILL PULLED-TAB EXT-RELOAD HOST-STOP PORT-CLOSE PROMPT-QUIT`. The lines go to stdout and to `$LBA_GATE_OUT/m1_lifecycle.log`. The script never writes `M1.md`.
 
 Each step has one verdict line. If setup fails, it prints `FAIL setup` and `FAIL <id>: setup failed` for each step. If the preflight fails, there is no `LBA_GATE_OUT` yet, so the lines go only to stdout.
 
@@ -301,27 +308,45 @@ Each step has one verdict line. If setup fails, it prints `FAIL setup` and `FAIL
 |---|---|---|
 | `same:Cancel` | The debugger bar | Every row has this exact text, so take the first. Each window shows one bar. |
 | `exact:Close` | Menu items | Exactly one row has this exact text. |
-| `deepest` | `Reload` on the extensions page | The one row of greatest depth. |
+| `deepest` | `Reload` on the extensions page, then the second try of `Extensions` | The one row of greatest depth. |
+| `shallowest` | The first try of `Extensions` in the menu bar | The one row of least depth. |
 | `none` | The Quit item | It never picks. |
 
-**What no live run has shown.** The script has run only as `--dry-run`, `--parse`, and `--pick`, plus its functions on stub tools during development. No route below has reached a real Chrome. The `make gate-preflight` self-test passed live on 2026-11-05, so the lock pid and the keys in the file dialog are shown. A first live run should work through the routes in this order, because each one needs the one before it:
+**A press is no proof.** The exit of a press on a Chrome menu proves nothing either way. On G3 of 7fa3a6c, `close_tab` pressed `Close` with exit 0, and the tab stayed. A diagnostic run of #67 showed why: on the last tab of a group, `Close` left the tab open, and after `Close` and then `Close Tab` in the menu bar, the sheet `Close Tab and Delete Group?` was open, with `Cancel` and `Delete Group`. The run does not show which of the two presses opened the sheet. It is probably `Close`. `AXShowMenu` prints `AXError -25204`, and the menu opens all the same. So each menu press has its own proof, and a static row of `TestLifecycle/script/effects/menu_proofs` holds this list:
 
-1. `scratch setup` with the real extension.
-2. `lba register`, and the host start from the scratch `NativeMessagingHosts`.
-3. A press of the Quit item. This is the first press of a menu item.
-4. `find_host`: that the host is a direct child of the Chrome process.
-5. The new host after a SIGTERM.
-6. `list` on tabs and the group header: the role names, `frame=`, and `AXShowMenu`.
-7. `drag`. See the list in [Preflight](#preflight).
-8. The extensions page and the prompt window through the Accessibility tree.
+| Function | Menu item | The proof |
+|---|---|---|
+| `quit_chrome` | `Quit` | The pid ended. |
+| `close_tab` | `Close`, then `Close Tab` in the menu bar | The tab left the strip. The menu bar item goes only when a window title shows this tab, because it closes the tab in front. That window gets `AXRaise` first, because the read matches any window and `PULLED-TAB` has two. No live run has reached this `AXRaise`. |
+| `close_group` | `Close group` in the bubble of the group header. It is an `AXButton`, and its title also shows the shortcut. | Both tabs left the strip, and the header is gone. Then `tab_list` is empty, and the next tab has a new group id. |
+| `open_extensions` | `Extensions` in the menu bar | The page shows a second `Reload` row. |
 
-These results decide the script:
+A tool error does not count as a closed tab. Only exit 4 of `list` does, and a walk that stopped at its node limit with no match exits 1, not 4. `menu_close` ends a menu that stayed open with `AXCancel`, which needs no key, and then with the Escape key.
 
-- `PULLED-TAB` holds a real `drag` to reach a read of a tab with `windowId` or `groupId` -1. Its line says `minus1_adopt=seen` or `not_seen`. `seen` means the group id changed or the window has more than one group. A -1 adopt had that effect before #50. The store now writes nothing for window -1, so `seen` means another cause. `seen` implies `group_same=no`, which fails the step. The row `a read with window -1 and a known group keeps the window of the group` in `extension/test/group.test.ts` holds the rule on the fake. Nothing has shown yet that `tabs.get` gives -1 during a drag, so `not_seen` proves little.
+**The tap.** Some facts exist only in the worker: `windowId`, `groupId`, the badge text, and the time of a detach. AX cannot read them, and no tool result shows a tab that left the set. So `tap_install` adds `test/gate/tap/gate_tap.js` to the scratch copy of the extension, as the first import of `dist/worker.js`. The tap only records: each read gives the caller the value or the rejection of Chrome. A post is one GET to the page server, with the fields in the path, and `server.log` keeps each path. The header of the file lists the kinds of row.
+
+The copy also gets `host_permissions` for the page server, so a local request from the worker needs no prompt (general knowledge, unverified). `extension/` has neither the tap nor that key, and a test holds this. So G3 runs the product code plus a recorder, and a release has no seam.
+
+**Rows that read the tap.**
+
+- `CANCEL-ORDER` waits 0.5 s after the three calls, past the batch time of 100 ms, then closes. So it counts the one event of the Cancel. A close may be the call that the blocked set refuses once, so both closes go twice, and the last `tab_list` is the proof. The row has `event_step`, `closes`, and `left`. The hold of a tab-lost answer (PR 69) also keeps the three calls open for up to 1 s, so on this tip the row does not depend on the order of the close and the flush. The wait does not lean on that hold.
+- `CANCEL-CLOSE` sends both closes as soon as Cancel returns. The row says which case ran. The order cannot be forced, so it comes from the tap: `detach_to_close_ms` is the time from the first detach to each `tabs.onRemoved`.
+
+| `order=` | Meaning | What it must give |
+|---|---|---|
+| `close_first` | Both tabs went within 80 ms of the first detach, before the flush of 100 ms. | `events=0`, because `flush` sends nothing for a tab with no owner. |
+| `flush_first` | Both tabs went after 150 ms, or the blocked set refused the close. | `events=1`. A refused tab stays listed until the second close. |
+| `edge` | Any other time. | At most one event. A time near the flush says nothing about the order. |
+
+- `PULLED-TAB` drops the tab at the center of the window. A drop at 82% of the width gave `"LBA state - Right view"` on G3 of 7fa3a6c, which looks like a split view. The proof of a tear-off has three parts: a new on-screen window in `uidrive windows`, a window title that shows the tab, and a `windowId` from the tap that differs from that of the other tab. A title with `right view` or `left view`, or a `splitViewId` on the tab, fails the step. The step closes the new window at the end, because the next steps act on the front window.
+- `PULLED-TAB` writes the reads of the tab to `pulled-reads.txt`, and the row has the counts. A `wrap_failed` row from the tap fails the step, because `tabs_get=0` then says nothing. `tabs_get` counts reads by product code, and `samples` counts changes that the tap read itself every 100 ms while the tab moved. `window_minus1` and `group_minus1` count reads with -1. `adopt_case` counts product reads with window -1 and a known group: that is the row `a read with window -1 and a known group keeps the window of the group` in `extension/test/group.test.ts`. `minus1_adopt=seen` means that the group id changed, or that the window has more than one group, and it fails the step through `group_same=no`.
 - `PULLED-TAB` also says `left_at=hold` or `left_at=drop`. That is evidence, not a verdict.
-- `UC20-*` read the badge through its tooltip, as a proxy. AX probably cannot read the badge text, and the action is unpinned by default. A missed read is `NOTE ... badge=not read`, not a PASS.
-- `CANCEL-ORDER` is a smoke test. It cannot force the gap in `flush`, so a PASS does not clear that item.
-- `UC15-GROUP` tries the group header, then closes each tab. `EXT-RELOAD` tries the Window menu, then types the address. Each fallback prints a `NOTE`.
+- `UC20-*` read the badge from the tap, because the action is unpinned by default and G3 of 7fa3a6c found no such element in the AX tree. The row has `badge=ON->none`. A wrong read fails the row. With no tap line, the row says `badge=not read`, and a `NOTE` says why.
+- `UC15-GROUP` finds the group header with `--role AXTabGroup --contains lba-uc15`. The title starts with `" group agent"`, so a prefix match found nothing. A tab has the name too, and so has the button of the saved group in the bookmarks bar, which stays after the close. One close for each tab is no route for a whole group, because of the sheet above. `EXT-RELOAD` presses `Extensions` in the menu bar. If that item has two rows, it tries the upper row and then the lower row, and last it types the address. A typed route prints a `NOTE`.
+
+**Chrome saves the agent group.** With Chrome 156 and a new profile, each agent group also shows as a saved group in the bookmarks bar, with a button such as `agent · lba-probe group - Closed`, and that button stays after the group closes. This is why the sheet above comes up. Seen on the scratch profile. Whether this is so on a signed-in profile is not known.
+
+**What the runs of #67 show (2026-11-06, two full runs).** A drop at the center of the window made a new window, with no split view. In these drags no read had window -1: the 100 ms samples and each `tabs.get` read the old window and the group, then the new window and group -1. The tab left the group at the same read as it left the window. `adopt_case` was 0, so the row in `group.test.ts` has no live case yet. `CANCEL-CLOSE` had `order=close_first`, with 11 and 14 ms in one run and 9 and 13 ms in the other, and it gave no event. `CANCEL-ORDER` got its one event on step 5, and both closes were refused once by the blocked set. `UC13` passed in both runs. The daemon log of the second has `closed 17ms after a tab-lost answer`, so the hold of PR 69 decided that result. Two passes are weak proof, because the order depends on timing.
 
 ## A tagged `lba`
 

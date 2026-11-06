@@ -162,9 +162,28 @@ func TestClickOnUsage(t *testing.T) {
 		{"usage-check", "click-on", "1", "--name", "a", "--action", "AXPress"}, // --action is for press only.
 		{"usage-check", "click-on", "1", "--name", "a", "--menu"},              // A closed menu has no point to click.
 		{"usage-check", "click-on", "1", "--name", "a", "--nosuch"},
+		{"usage-check", "click-on", "1", "--contains"}, // The flag needs its text.
+		{"usage-check", "press", "1", "--contains", ""},
 	} {
 		if got := exitCode(t, bin, args...); got != exitUsage {
 			t.Errorf("%q: exit %d, want %d", args, got, exitUsage)
+		}
+	}
+}
+
+// --contains selects on its own, and with the other flags.
+func TestContainsUsage(t *testing.T) {
+	t.Parallel()
+	bin := buildUidrive(t)
+	for _, args := range [][]string{
+		{"usage-check", "press", "1", "--contains", "lba-uc15"},
+		{"usage-check", "read", "1", "--contains", "lba-uc15"},
+		{"usage-check", "click-on", "1", "--contains", "lba-uc15"},
+		{"usage-check", "list", "1", "--contains", "a", "--role", "AXTab", "--name", "b", "--index", "0"},
+		{"usage-check", "press", "1", "--contains", "a", "--action", "AXShowMenu"},
+	} {
+		if got := exitCode(t, bin, args...); got != 0 {
+			t.Errorf("%q: exit %d, want 0", args, got)
 		}
 	}
 }

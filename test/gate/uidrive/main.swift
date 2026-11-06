@@ -47,10 +47,11 @@ let usageText = """
     select:
       --role <AXRole>     exact role
       --name <prefix>     case-insensitive prefix of AXTitle, AXDescription, AXValue, AXHelp
+      --contains <text>   case-insensitive part of the same four attributes
       --menu              search the menu bar, not the windows; not for click-on
       --index <n>         take match n, counted from 0 in the order list prints
       --action <AXName>   press only, default AXPress
-    read, press and click-on need --role or --name.
+    read, press and click-on need --role, --name or --contains.
 
     exit: 0 ok, 1 error, 2 usage, 3 focus guard, 4 no match, 5 more than one match
 
@@ -100,6 +101,7 @@ func usage(_ problem: String) -> Never {
 struct Selector {
     var role: String?
     var name: String?
+    var contains: String?
     var menu = false
     var index: Int?
     var action: String?
@@ -194,6 +196,7 @@ func parseSelector(_ args: ArraySlice<String>) -> Selector {
         switch flag {
         case "--role": selector.role = value(flag)
         case "--name": selector.name = value(flag).lowercased()
+        case "--contains": selector.contains = value(flag).lowercased()
         case "--menu": selector.menu = true
         case "--action": selector.action = value(flag)
         case "--index":
@@ -218,8 +221,8 @@ func parse(_ args: [String]) -> Command {
         if verb != "press" && selector.action != nil { usage("--action is for press only") }
         // A menu item has no point to click until its menu is open.
         if verb == "click-on" && selector.menu { usage("--menu is not for click-on") }
-        if verb != "list" && selector.role == nil && selector.name == nil {
-            usage("\(verb) needs --role or --name")
+        if verb != "list" && selector.role == nil && selector.name == nil && selector.contains == nil {
+            usage("\(verb) needs --role, --name or --contains")
         }
         return (parsePid(first), selector)
     }
@@ -816,7 +819,10 @@ func search(_ pid: pid_t, _ selector: Selector) -> [Match] {
             let named = selector.name.map { needle in
                 texts.contains { $0.text.lowercased().hasPrefix(needle) }
             }
-            if named ?? true {
+            let holds = selector.contains.map { needle in
+                texts.contains { $0.text.lowercased().contains(needle) }
+            }
+            if (named ?? true) && (holds ?? true) {
                 matches.append(
                     Match(
                         element: element, role: role, depth: depth, texts: texts,
@@ -828,7 +834,11 @@ func search(_ pid: pid_t, _ selector: Selector) -> [Match] {
         }
     }
     walk(root, 0, nil)
-    if nodes > maxWalkNodes { fputs("uidrive: walk stopped at \(maxWalkNodes) nodes\n", stderr) }
+    if nodes > maxWalkNodes {
+        fputs("uidrive: walk stopped at \(maxWalkNodes) nodes\n", stderr)
+        // Exit 4 is the proof that a tab or the bar is gone, and this walk did not see it all.
+        if matches.isEmpty { die(Exit.error, "no match, but the walk did not finish") }
+    }
     if matches.isEmpty { die(Exit.noMatch, "no match in \(nodes) nodes") }
     return matches
 }
