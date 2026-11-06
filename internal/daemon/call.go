@@ -154,13 +154,15 @@ func (d *Daemon) route(ctx context.Context, e proto.Envelope, find linkFinder) R
 		}
 		return Reply{Envelope: env, Browser: d.browserOf(l)}
 	case closed:
+		var r Reply
 		if d.ctx.Err() != nil { // Exit closed the link. The browser is not gone.
-			return refused(e.ID, callCancelled())
+			r = refused(e.ID, callCancelled())
+		} else {
+			d.mu.Lock()
+			gone := d.noBrowserLocked()
+			d.mu.Unlock()
+			r = refused(e.ID, gone)
 		}
-		d.mu.Lock()
-		gone := d.noBrowserLocked()
-		d.mu.Unlock()
-		r := refused(e.ID, gone)
 		r.Envelope.CDP = env.CDP // A link that closed first gives nil.
 		return r
 	case timedOut:

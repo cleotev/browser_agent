@@ -617,7 +617,7 @@ func TestTabLostAnswerStandsWhenLinkStays(t *testing.T) {
 func TestWrongTabSkipsHold(t *testing.T) {
 	for _, tool := range []string{"navigate", "page_text", "tab_close"} {
 		for _, cdp := range [][]string{nil, {}} {
-			t.Run(fmt.Sprintf("%s/%v", tool, cdp), func(t *testing.T) {
+			t.Run(fmt.Sprintf("%s/nil=%t", tool, cdp == nil), func(t *testing.T) {
 				h := startDaemon(t, daemonOpts{tune: holdTune})
 				f := h.connect(t, "b1")
 				ch := callAsync(t.Context(), h.Daemon, tool, nil)
@@ -729,8 +729,9 @@ func TestHoldEndsAtExit(t *testing.T) {
 	f.sendLost(t, unknownTab())
 	wantOpen(t, ch, 50*time.Millisecond)
 	h.cancel()
-	if e := reply(t, ch).Envelope.Error; e == nil {
-		t.Error("the call has no error")
+	// Exit can come first or the link end can, and in both the browser is not gone.
+	if e := reply(t, ch).Envelope.Error; e == nil || e.Code == proto.CodeNoBrowser {
+		t.Errorf("error %+v, want unknown_tab or the cancel of exit", e)
 	}
 }
 

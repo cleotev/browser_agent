@@ -721,7 +721,7 @@ func lcWalkLinkLoss(t *testing.T, b launchChainTools) {
 		lcNavigate("new"),
 	))
 	pid := ext.daemon(1)
-	ext.record(lcWait, "the held navigate", func(r fakeext.Record) bool { return r.Env.Tool == "navigate" })
+	ext.record(lcWait, "the held navigate", lcIsNavigate)
 
 	t0 := time.Now()
 	ext.close()
@@ -1005,7 +1005,7 @@ func lcOneClientExit(t *testing.T, b launchChainTools, way string, open bool) {
 	p.waitPause(stop)
 	pid := ext.daemon(1)
 	if open {
-		ext.record(lcWait, "the held navigate", func(r fakeext.Record) bool { return r.Env.Tool == "navigate" })
+		ext.record(lcWait, "the held navigate", lcIsNavigate)
 	}
 	if len(ext.Tabs(pid)) != 1 || lcFileGone(t, lcSock(root, pid)) {
 		t.Fatalf("before the exit: tabs %v, want one tab and a socket file", ext.Tabs(pid))
@@ -1218,7 +1218,8 @@ func lcTabLostThenLinkLoss(t *testing.T, b launchChainTools) {
 	time.Sleep(lcCrossing)
 
 	t0 := time.Now()
-	if stall := t0.Sub(req.Time); stall >= lcHeld {
+	// Half of the hold, so that the close still has time to cross the real host.
+	if stall := t0.Sub(req.Time); stall >= lcHeld/2 {
 		t.Skipf("the close came %v after the request, so the hold may have ended", stall)
 	}
 	ext.close()
