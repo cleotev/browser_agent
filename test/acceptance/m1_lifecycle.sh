@@ -89,7 +89,6 @@ T3_NEW=
 T3_CODE=
 UC15_READY=0
 UC15_GROUP=
-UC15_ROUTE=none
 CLOSE_ORDER=unknown
 CLOSE_GAPS=none
 
@@ -662,36 +661,13 @@ ui_click() {
   done
 }
 
-# menu_has reads a menu item. GROUP is the group header, whose items may be buttons of a
-# bubble and not menu items, so it takes any role. A stale menu in the tree can pass
-# this, so it only says that a press may go on, and the effect is the proof.
+# menu_has reads an item of an open menu. The items of the group header are buttons of a
+# bubble. A stale menu in the tree could pass this, so it only says that a press may go
+# on, and the effect is the proof.
 menu_has() {
-  if [ "$1" = GROUP ]; then
-    group_item > /dev/null
-    return
-  fi
-  ui list --role AXMenuItem --name "$1" > /dev/null 2>> "$LOG"
-}
-
-# group_item prints the name of the item of the group header that closes the group.
-# "Hide group" is the name that a saved group may show (general knowledge, unverified).
-group_item() {
-  local name
-  for name in "Close group" "Hide group"; do
-    if ui list --name "$name" > /dev/null 2>> "$LOG"; then
-      printf '%s\n' "$name"
-      return 0
-    fi
-  done
-  return 1
-}
-
-# row_role prints the role of one list row.
-row_role() {
-  local role
-  role=${1#* role=}
-  [ "$role" != "$1" ] || role=${1#role=}
-  printf '%s\n' "${role%% *}"
+  local role=AXMenuItem
+  if [ "$1" = "$GROUP_ITEM" ]; then role=AXButton; fi
+  ui list --role "$role" --name "$1" > /dev/null 2>> "$LOG"
 }
 
 # menu_close ends a menu that stayed open, so it cannot answer for the next tab. It
@@ -806,9 +782,10 @@ wait_tab_absent() { wait_until 5 0.5 tab_absent "$1"; }
 window_shows() { ui list --role AXWindow --name "$1" > /dev/null 2>> "$LOG"; }
 
 # close_tab returns 0 only if the tab left the strip. The exit of a press proves nothing
-# either way: a press at a stale menu exited 0 and the tab stayed (issue 67), and a menu
-# that blocks the press can give an error after it acted. The menu bar item closes the
-# tab in front, so it goes only when the window shows this tab.
+# either way. On the last tab of a group a press of Close exits 0 and the tab stays,
+# because Chrome opens the sheet "Close Tab and Delete Group?" (issue 67), and a menu that
+# blocks the press can give an error after it acted. The menu bar item closes the tab in
+# front, so it goes only when the window shows this tab.
 close_tab() {
   local title=$1
   find_tab "$title" || return 1
@@ -1331,6 +1308,7 @@ same_words() {
 # The probe of UC15-TAB goes on in UC15-GROUP. Its own client name keeps the group
 # header unique.
 UC15_CLIENT=lba-uc15
+GROUP_ITEM="Close group" # Its title also shows the shortcut, so this is a prefix.
 
 step_UC15_TAB() {
   local f=$OUT/uc15.out a b c listed group_tabs seen=
@@ -1382,59 +1360,25 @@ EOF
   verdict UC15-TAB "listed=$seen dead=$(code_of "$f" 6)"
 }
 
-# group_header_role reads which role holds the name of the group. The header name is
-# not known: a prefix match on the title found nothing on G3 of 7fa3a6c. A tab or a window
-# can carry the name too, so those rows do not count.
-group_header_role() {
-  local rows=$OUT/uc15-group-rows.txt line role
-  ui list --contains "$UC15_CLIENT" > "$rows" 2>> "$LOG" || return 1
-  cat "$rows" >> "$LOG"
-  while IFS= read -r line; do
-    role=$(row_role "$line")
-    case $role in
-      AXRadioButton | AXTab | AXWindow | AXStaticText) continue ;;
-    esac
-    printf '%s\n' "$role"
-    return 0
-  done < "$rows"
-  return 1
-}
-
 group_tabs_absent() { tab_absent "LBA text" && tab_absent "LBA hidden"; }
 
-# group_header_absent is true only on a no-match answer.
+# The header is the one AXTabGroup with the client name: " group agent · lba-uc15 - 2 Tabs,
+# ...". A tab has the name too, and so has the button of the saved group in the bookmarks
+# bar, which stays after a close. So the role is part of each read. group_header_absent
+# is true only on a no-match answer.
 group_header_absent() {
-  ui list --contains "$UC15_CLIENT" > /dev/null 2>> "$LOG"
+  ui list --role AXTabGroup --contains "$UC15_CLIENT" > /dev/null 2>> "$LOG"
   [ "$?" = 4 ]
 }
 
-# press_group_item presses the item that the header opened. Only the effect proves it.
-press_group_item() {
-  local item role
-  item=$(group_item) || return 1
-  role=$(ui list --name "$item" 2>> "$LOG" | head -n 1)
-  role=$(row_role "$role")
-  diag "close_group: the item is $item, role $role"
-  ui_press "exact:$item" --role "$role" --name "$item"
-}
-
 # close_group closes the group by its header, and the proof is that both tabs left the
-# strip. A route of one close for each tab also ends the group, so it stays as the
-# fallback, and the row names the route.
+# strip. One close for each tab is no route: the last close opens the sheet that
+# close_tab names, and the tab stays.
 close_group() {
-  local role
-  if role=$(group_header_role) && ui_show_menu GROUP --role "$role" --contains "$UC15_CLIENT"; then
-    press_group_item
-    if wait_until 5 0.5 group_tabs_absent; then
-      UC15_ROUTE=header
-      return 0
-    fi
-  fi
-  ui_evidence UC15-GROUP-header
-  menu_close GROUP
-  note UC15-GROUP "the header route failed, closing each tab"
-  UC15_ROUTE=tabs
-  close_tab "LBA text" && close_tab "LBA hidden"
+  ui list --contains "$UC15_CLIENT" >> "$LOG" 2>&1
+  ui_show_menu "$GROUP_ITEM" --role AXTabGroup --contains "$UC15_CLIENT" || return 1
+  ui_press none --role AXButton --name "$GROUP_ITEM"
+  wait_until 5 0.5 group_tabs_absent
 }
 
 word_count() { printf '%s\n' "$#"; }
@@ -1447,9 +1391,10 @@ step_UC15_GROUP() {
     return
   fi
   if ! close_group; then
+    ui_evidence UC15-GROUP
     ui key escape >> "$LOG" 2>&1
     open_gate u2
-    fail_ui UC15-GROUP "no route closed the group, route $UC15_ROUTE"
+    fail UC15-GROUP "the header route did not close the group"
     return
   fi
   need "the group header is still there" group_header_absent
@@ -1464,7 +1409,7 @@ step_UC15_GROUP() {
   need "group ids $UC15_GROUP and $g2, want two" differ "$UC15_GROUP" "$g2"
   need "no group id in step 12" differ "$g2" ""
   want_ok "$f" 13
-  verdict UC15-GROUP "route=$UC15_ROUTE tabs=$(word_count $tabs) group_before=$UC15_GROUP group_after=$g2"
+  verdict UC15-GROUP "route=header tabs=$(word_count $tabs) group_before=$UC15_GROUP group_after=$g2"
 }
 
 step_UC17() {

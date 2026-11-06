@@ -312,13 +312,13 @@ Each step has one verdict line. If setup fails, it prints `FAIL setup` and `FAIL
 | `shallowest` | The first try of `Extensions` in the menu bar | The one row of least depth. |
 | `none` | The Quit item | It never picks. |
 
-**A press is no proof.** The exit of a press on a Chrome menu proves nothing either way. On G3 of 7fa3a6c, `close_tab` pressed `Close` with exit 0, and the tab stayed. `AXShowMenu` printed `AXError -25204` three times, and the menu opened each time. So each menu press has its own proof, and a static row of `TestLifecycle/script/effects/menu_proofs` holds this list:
+**A press is no proof.** The exit of a press on a Chrome menu proves nothing either way. On G3 of 7fa3a6c, `close_tab` pressed `Close` with exit 0, and the tab stayed. A diagnostic run of #67 showed why: `Close` on the last tab of a group opens the sheet `Close Tab and Delete Group?` with `Cancel` and `Delete Group`, and the tab stays until the sheet has an answer. `Close Tab` in the menu bar opens the same sheet. `AXShowMenu` prints `AXError -25204`, and the menu opens all the same. So each menu press has its own proof, and a static row of `TestLifecycle/script/effects/menu_proofs` holds this list:
 
 | Function | Menu item | The proof |
 |---|---|---|
 | `quit_chrome` | `Quit` | The pid ended. |
 | `close_tab` | `Close`, then `Close Tab` in the menu bar | The tab left the strip. The menu bar item goes only when the window title shows this tab, because it closes the tab in front. |
-| `close_group` | The item of the group header, `Close group` or `Hide group` | Both tabs left the strip, and no row has the client name. Then `tab_list` is empty, and the next tab has a new group id. |
+| `close_group` | `Close group` in the bubble of the group header. It is an `AXButton`, and its title also shows the shortcut. | Both tabs left the strip, and the header is gone. Then `tab_list` is empty, and the next tab has a new group id. |
 | `open_extensions` | `Extensions` in the menu bar | The page shows a second `Reload` row. |
 
 A tool error does not count as a closed tab. Only exit 4 of `list` does. `menu_close` ends a menu that stayed open with `AXCancel`, which needs no key, and then with the Escape key that this script always had.
@@ -342,7 +342,11 @@ The copy also gets `host_permissions` for the page server, so a local request fr
 - `PULLED-TAB` writes the reads of the tab to `pulled-reads.txt`, and the row has the counts. `tabs_get` counts reads by product code, and `samples` counts changes that the tap read itself every 100 ms while the tab moved. `window_minus1` and `group_minus1` count reads with -1. `adopt_case` counts product reads with window -1 and a known group: that is the row `a read with window -1 and a known group keeps the window of the group` in `extension/test/group.test.ts`. `minus1_adopt=seen` means that the group id changed, or that the window has more than one group, and it fails the step through `group_same=no`.
 - `PULLED-TAB` also says `left_at=hold` or `left_at=drop`. That is evidence, not a verdict.
 - `UC20-*` read the badge from the tap, because the action is unpinned by default and G3 of 7fa3a6c found no such element in the AX tree. The row has `badge=ON->none`. A wrong read fails the row. With no tap line, the row says `badge=not read`, and a `NOTE` says why.
-- `UC15-GROUP` finds the group header with `--contains lba-uc15`, because a prefix match on the title found nothing. The row names the route: `route=header`, or `route=tabs` with a `NOTE` and `UC15-GROUP-header-list.txt`. `EXT-RELOAD` tries the two `Extensions` rows, then types the address. A typed route prints a `NOTE`.
+- `UC15-GROUP` finds the group header with `--role AXTabGroup --contains lba-uc15`. The title starts with `" group agent"`, so a prefix match found nothing. A tab has the name too, and so has the button of the saved group in the bookmarks bar, which stays after the close. One close for each tab is no route for a whole group, because of the sheet above. `EXT-RELOAD` presses `Extensions` in the menu bar. If that item has two rows, it tries the upper row and then the lower row, and last it types the address. A typed route prints a `NOTE`.
+
+**Chrome saves the agent group.** With Chrome 156 and a new profile, each agent group also shows as a saved group in the bookmarks bar, with a button such as `agent · lba-probe group - Closed`, and that button stays after the group closes. This is why the sheet above comes up. Seen on the scratch profile. Whether this is so on a signed-in profile is not known.
+
+**What the runs of #67 show (2026-11-06, one run of each).** A drop at the center of the window made a new window, with no split view. In that drag no read had window -1: the 100 ms samples and each `tabs.get` read the old window and the group, then the new window and group -1. The tab left the group at the same read as it left the window. `adopt_case` was 0, so the row in `group.test.ts` has no live case yet. `CANCEL-CLOSE` had `order=close_first` with 11 and 14 ms, and it gave no event.
 
 ## A tagged `lba`
 

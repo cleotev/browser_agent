@@ -14,8 +14,8 @@ import (
 )
 
 // These tests run the proof of each window route of m1_lifecycle.sh on a stub uidrive
-// that keeps a small model of the tab strip. The stub can press with no effect, as a stale
-// menu did on G3 of 7fa3a6c (issue 67). They prove what the script accepts. A live run
+// that keeps a small model of the tab strip. The stub can press with no effect, as a press
+// of Close did on G3 of 7fa3a6c (issue 67). They prove what the script accepts. A live run
 // is what proves the routes.
 
 const lcStubPid = "1000001"
@@ -72,27 +72,24 @@ case "$verb $args" in
     ;;
   "press --role AXMenu --action AXCancel") rm -f "$STUB/menu" "$STUB/groupmenu"; exit 0 ;;
   "press --menu --role AXMenuItem --name Close Tab") has no_bar_item || drop "$(cat "$STUB/front")"; exit 0 ;;
-  "list --contains lba-uc15")
+  "list --role AXTabGroup --contains lba-uc15")
     has no_header && exit 4
     [ -s "$STUB/tabs" ] || exit 4
-    echo '[0] role=AXRadioButton depth=5 AXTitle="LBA text - Part of group agent · lba-uc15"'
-    echo '[1] role=AXTabGroup depth=5 AXDescription="Group agent · lba-uc15"'
+    echo '[0] role=AXTabGroup depth=5 AXDescription=" group agent · lba-uc15 - 2 Tabs" frame=10,20,30,40'
     exit 0
     ;;
-  "press --role AXTabGroup --contains lba-uc15 --action AXShowMenu") touch "$STUB/groupmenu"; has show_err && exit 1; exit 0 ;;
-  "list --name Close group")
-    has hide && exit 4
+  "press --role AXTabGroup --contains lba-uc15 --action AXShowMenu")
+    has no_header && exit 4
+    touch "$STUB/groupmenu"
+    has show_err && exit 1
+    exit 0
+    ;;
+  "list --role AXButton --name Close group")
     [ -e "$STUB/groupmenu" ] || exit 4
-    echo '[0] role=AXButton depth=4 AXTitle="Close group"'
+    echo '[0] role=AXButton depth=7 AXTitle="Close group ⌃⌘W"'
     exit 0
     ;;
-  "list --name Hide group")
-    has hide || exit 4
-    [ -e "$STUB/groupmenu" ] || exit 4
-    echo '[0] role=AXButton depth=4 AXTitle="Hide group"'
-    exit 0
-    ;;
-  "press --role AXButton --name Close group" | "press --role AXButton --name Hide group")
+  "press --role AXButton --name Close group")
     has group_stale || : > "$STUB/tabs"
     exit 0
     ;;
@@ -267,24 +264,18 @@ func lcEffectCloseTab(t *testing.T) {
 func lcEffectCloseGroup(t *testing.T) {
 	for _, c := range []struct {
 		name, mode, want string
-		note             bool
 	}{
-		{"the header closes it", "", "rc=0 route=header", false},
-		{"AXShowMenu gives an error and the bubble opens", "show_err", "rc=0 route=header", false},
-		{"a saved group names the item Hide group", "hide", "rc=0 route=header", false},
-		{"no header row", "no_header", "rc=0 route=tabs", true},
-		{"the item has no effect", "group_stale", "rc=0 route=tabs", true},
-		{"no route has an effect", "group_stale stale no_bar_item", "rc=1 route=tabs", true},
+		{"the header closes it", "", "rc=0"},
+		{"AXShowMenu gives an error and the bubble opens", "show_err", "rc=0"},
+		{"no header row", "no_header", "rc=1"},
+		{"the item has no effect", "group_stale", "rc=1"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			s := lcStub{mode: c.mode, tabs: []string{"LBA text", "LBA hidden"}}
-			stdout, _ := s.run(t, `close_group; printf 'rc=%s route=%s\n' "$?" "$UC15_ROUTE"`)
+			stdout, _ := s.run(t, `close_group; printf 'rc=%s\n' "$?"`)
 			if !strings.Contains(stdout, c.want+"\n") {
 				t.Errorf("want %q:\n%s", c.want, stdout)
-			}
-			if got := strings.Contains(stdout, "NOTE UC15-GROUP: the header route failed"); got != c.note {
-				t.Errorf("NOTE %v, want %v:\n%s", got, c.note, stdout)
 			}
 		})
 	}
@@ -326,18 +317,13 @@ func lcEffectMenuProofs(t *testing.T) {
 		if !strings.Contains(l.text, "ui_press") {
 			continue
 		}
-		menu := strings.Contains(l.text, "AXMenuItem") || strings.Contains(l.text, `"exact:$item"`)
-		if !menu {
+		if !strings.Contains(l.text, "AXMenuItem") && !strings.Contains(l.text, "$GROUP_ITEM") {
 			continue
 		}
-		fn := l.fn
-		if fn == "press_group_item" {
-			fn = "close_group"
-		}
-		if _, ok := proofs[fn]; !ok {
+		if _, ok := proofs[l.fn]; !ok {
 			t.Errorf("a menu press with no known proof: %q in %q", l.text, l.fn)
 		}
-		seen[fn] = true
+		seen[l.fn] = true
 	}
 	for fn, proof := range proofs {
 		if !seen[fn] {
