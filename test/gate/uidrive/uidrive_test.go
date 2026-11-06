@@ -16,6 +16,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -123,6 +124,10 @@ func TestUsageExitsTwo(t *testing.T) {
 		{"nosuch"},
 		{"check", "extra"},
 		{"front", "extra"},
+		{"front-parse"},
+		{"front-parse", "a", "b"},
+		{"front-parse", "a", "b", "abc"},
+		{"front-parse", "a", "b", "1", "extra"},
 		{"guard"},
 		{"guard", "1", "2"},
 		{"windows"},
@@ -204,8 +209,66 @@ func TestCheckFindsCliclickInPath(t *testing.T) {
 		t.Fatal(err)
 	}
 	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
-	if len(lines) != 4 || lines[3] != "cliclick=true" {
+	if len(lines) != 5 || lines[3] != "cliclick=true" {
 		t.Errorf("check = %q", lines)
+	}
+}
+
+// frontInfo is a block of lsappinfo info on this macOS, cut to its load-bearing lines.
+const frontInfo = `"Terminal" ASN:0x0-0xd00d: (in front) 
+    bundleID="com.apple.Terminal"
+    pid = 476 token=[sess=100002 pid=476 uid:501,501,501 g:20,20 pV:1161] type="Foreground"
+    coalition: 538  { 476 580 }
+`
+
+// The guard must pass only on text that shows the pid in front. front-parse has no
+// path to input, so this runs the decision of every guard with no key.
+func TestFrontParse(t *testing.T) {
+	t.Parallel()
+	bin := buildUidrive(t)
+	const front = "ASN:0x0-0xd00d:\n"
+	for _, c := range []struct {
+		name, front, info, pid string
+		want                   int
+	}{
+		{"front is the pid", front, frontInfo, "476", 0},
+		{"front is another pid", front, frontInfo, "999", exitFocusGuard},
+		{"empty front", "", frontInfo, "476", exitFocusGuard},
+		{"no front app", "[ NULL ]\n", frontInfo, "476", exitFocusGuard},
+		{"front with extra text", "ASN:0x0-0xd00d: x\n", frontInfo, "476", exitFocusGuard},
+		{"front with no number", "ASN:0x-0xd00d:\n", frontInfo, "476", exitFocusGuard},
+		{"empty info", front, "", "476", exitFocusGuard},
+		{"focus moved between the calls", front,
+			strings.Replace(frontInfo, " (in front)", "", 1), "476", exitFocusGuard},
+		{"info of another app", "ASN:0x0-0xe00e:\n", frontInfo, "476", exitFocusGuard},
+		{"mark inside the name of another app", front,
+			"\"ASN:0x0-0xd00d: (in front)\" ASN:0x0-0xe00e: \n  pid = 476 x\n", "476", exitFocusGuard},
+		{"no pid field", front, "\"T\" ASN:0x0-0xd00d: (in front)\n", "476", exitFocusGuard},
+		{"null pid field", front, "\"T\" ASN:0x0-0xd00d: (in front)\n  pid = [ NULL ]\n", "476", exitFocusGuard},
+		{"two pid fields", front, frontInfo + "    pid = 476\n", "476", exitFocusGuard},
+		{"pid zero", front, "\"T\" ASN:0x0-0xd00d: (in front)\n  pid = 0 x\n", "1", exitFocusGuard},
+		{"negative pid", front, "\"T\" ASN:0x0-0xd00d: (in front)\n  pid = -5 x\n", "1", exitFocusGuard},
+		{"pid with a tail", front, "\"T\" ASN:0x0-0xd00d: (in front)\n  pid = 476x\n", "476", exitFocusGuard},
+	} {
+		if got := exitCode(t, bin, "front-parse", c.front, c.info, c.pid); got != c.want {
+			t.Errorf("%s: exit %d, want %d", c.name, got, c.want)
+		}
+	}
+}
+
+// The live query reads one of two ways, and neither may pass as pid 1.
+func TestFrontPrintsPidOrFailsClosed(t *testing.T) {
+	t.Parallel()
+	bin := buildUidrive(t)
+	out, err := exec.Command(bin, "front").Output()
+	if err != nil {
+		if got := exitCode(t, bin, "front"); got != exitFocusGuard {
+			t.Errorf("front: exit %d, want 0 or %d", got, exitFocusGuard)
+		}
+		return
+	}
+	if pid, err := strconv.Atoi(strings.TrimSpace(string(out))); err != nil || pid <= 1 {
+		t.Errorf("front printed %q", out)
 	}
 }
 

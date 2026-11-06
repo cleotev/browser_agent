@@ -21,7 +21,7 @@ enum Exit {
 let usageText = """
     usage: uidrive <command>
       check                          print accessibility=, screen_recording=, screen_locked=,
-                                     cliclick=
+                                     cliclick=, front_known=
       front                          print the front pid
       guard <pid>                    exit 3 unless pid is the front pid
       list <pid> [select]            print each match
@@ -38,6 +38,9 @@ let usageText = """
                                      points as for click; hold 0 to 30000, default 3000;
                                      prints held x,y in screen points, then released
       usage-check <verb> ...         parse a command line and exit 0, with no path to input
+      front-parse <front> <info> <pid>
+                                     apply the guard to given lsappinfo text, with no path to
+                                     input: exit 3 unless it shows that pid is the front pid
 
     select:
       --role <AXRole>     exact role
@@ -60,7 +63,12 @@ let listClip = 200
 let shotLimit: TimeInterval = 15
 let clickLimit: TimeInterval = 15
 let toolKillWait: TimeInterval = 1
+let lsappinfo = "/usr/bin/lsappinfo"
+let frontReadLimit: TimeInterval = 2
 let keyGap: useconds_t = 20_000
+// Down to up, as a finger does it. With no hold, a live run sent Return to the
+// go-to sheet of the file panel and the sheet stayed open.
+let keyHold: useconds_t = 30_000
 let dragDefaultHoldMs = 3000
 let dragMaxHoldMs = 30000
 let dragFirstStep: CGFloat = 12
@@ -68,11 +76,12 @@ let dragStepGap: useconds_t = 150_000
 let dragHoldSliceMs = 50
 let dragFrontCheckMs = 250
 
-// The one switch for key delivery. postToPid keeps a key out of another app even
-// if focus moves after the guard, so it is the default. One report says that it
-// delivered nothing. If the live run shows that it does not reach the file panel,
-// set this to true: keys then go through .cghidEventTap, behind the same guard.
-let keysUseGlobalTap = false
+// The one switch for key delivery. Live run of 2026-11-05 on Chrome 156: with
+// postToPid, keys passed their guards and the file panel did not change, so keys go
+// through .cghidEventTap. That tap has no target: the key goes to the front app. So
+// the guard before each key is the only thing that keeps a key out of another app,
+// and a change of focus in the moment after a guard is not covered.
+let keysUseGlobalTap = true
 
 func die(_ code: Int32, _ message: String) -> Never {
     fputs("uidrive: \(message)\n", stderr)
@@ -286,24 +295,61 @@ func parse(_ args: [String]) -> Command {
 
 // MARK: - Focus guard
 
-// The AX query is live. NSWorkspace.frontmostApplication can go stale in a process
-// with no run loop, which would defeat a check before each key.
+// The answer comes from launchservicesd, through a new lsappinfo process for each
+// read, so no state stays in this process. NSWorkspace.frontmostApplication can go
+// stale in a process with no run loop, which would defeat a check before each key.
+// The system-wide AX query is no source on macOS 27: it returns -25204 with any app
+// in front. This must never exit, because drag reads it with the button down.
 func frontPid() -> pid_t? {
-    var focused: AnyObject?
-    let system = AXUIElementCreateSystemWide()
-    guard AXUIElementCopyAttributeValue(
-        system, kAXFocusedApplicationAttribute as CFString, &focused) == .success,
-        let focused, CFGetTypeID(focused) == AXUIElementGetTypeID()
+    guard let front = capture(lsappinfo, ["front"]), let asn = parseFrontASN(front),
+        let info = capture(lsappinfo, ["info", asn])
     else { return nil }
-    var pid: pid_t = 0
-    guard AXUIElementGetPid(focused as! AXUIElement, &pid) == .success, pid > 0 else { return nil }
+    return parseFrontPid(asn: asn, info: info)
+}
+
+func capture(_ path: String, _ args: [String]) -> String? {
+    let pipe = Pipe()
+    guard case .exited(0) = runLimited(path, args, limit: frontReadLimit, stdout: pipe) else {
+        return nil
+    }
+    // The read ends at the close of the last write end, so this one must close too.
+    try? pipe.fileHandleForWriting.close()
+    return String(bytes: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)
+}
+
+// One line, such as ASN:0x0-0xd00d: and nothing else.
+func parseFrontASN(_ text: String) -> String? {
+    let asn = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    let parts = asn.split(separator: ":", omittingEmptySubsequences: false)
+    guard asn.hasSuffix(":"), parts.count == 3, parts[0] == "ASN" else { return nil }
+    let numbers = parts[1].split(separator: "-", omittingEmptySubsequences: false)
+    let isHex = { (part: Substring) in
+        part.hasPrefix("0x") && part.count > 2 && part.dropFirst(2).allSatisfy(\.isHexDigit)
+    }
+    return numbers.count == 2 && numbers.allSatisfy(isHex) ? asn : nil
+}
+
+// The first line must still mark this ASN as the front app, so a change of focus
+// between the two lsappinfo calls reads as unknown. An app name can hold any text,
+// so the mark must end the line.
+func parseFrontPid(asn: String, info: String) -> pid_t? {
+    let lines = info.components(separatedBy: "\n").map {
+        $0.trimmingCharacters(in: .whitespaces)
+    }
+    guard lines[0].hasSuffix("\(asn) (in front)") else { return nil }
+    let pidFields = lines.filter { $0.hasPrefix("pid = ") }
+    guard pidFields.count == 1 else { return nil }
+    let words = pidFields[0].split(separator: " ")
+    guard words.count >= 3, let pid = pid_t(words[2]), pid > 0 else { return nil }
     return pid
 }
 
-func focusFault(_ pid: pid_t) -> String? {
-    guard let front = frontPid() else { return "focus guard: front unknown" }
+func frontFault(front: pid_t?, _ pid: pid_t) -> String? {
+    guard let front else { return "focus guard: front unknown" }
     return front == pid ? nil : "focus guard: front pid is \(front), not \(pid)"
 }
+
+func focusFault(_ pid: pid_t) -> String? { frontFault(front: frontPid(), pid) }
 
 func requireFront(_ pid: pid_t) {
     if let fault = focusFault(pid) { die(Exit.focusGuard, fault) }
@@ -423,6 +469,7 @@ func postGuarded(_ pid: pid_t, _ input: Input) {
     switch input {
     case .key(let down, let up):
         deliver(down)
+        usleep(keyHold)
         deliver(up)
     case .click(let tool, let x, let y, let right):
         deliverClick(tool, clickTarget(pid, x, y), right: right)
@@ -575,11 +622,15 @@ enum ToolRun {
     }
 }
 
-// This never exits, for a caller that must clean up after a failure.
-func runLimited(_ path: String, _ args: [String], limit: TimeInterval) -> ToolRun {
+// This never exits, for a caller that must clean up after a failure. Output past the
+// size of a pipe stops the tool, so a tool for a stdout pipe prints a short answer.
+func runLimited(
+    _ path: String, _ args: [String], limit: TimeInterval, stdout: Pipe? = nil
+) -> ToolRun {
     let tool = Process()
     tool.executableURL = URL(fileURLWithPath: path)
     tool.arguments = args
+    if let stdout { tool.standardOutput = stdout }
     let done = DispatchSemaphore(value: 0)
     tool.terminationHandler = { _ in done.signal() }
     do {
@@ -747,6 +798,7 @@ func printCheck() {
     print("screen_recording=\(CGPreflightScreenCaptureAccess())")
     print("screen_locked=\(locked)")
     print("cliclick=\(cliclickPath() != nil)")
+    print("front_known=\(frontPid() != nil)")
 }
 
 func takeShot(_ pid: pid_t, _ png: String, _ id: CGWindowID?) {
@@ -814,6 +866,7 @@ func run(_ command: Command) {
         if status != .success { die(Exit.error, "AXFrontmost failed: AXError \(status.rawValue)") }
     case .key(let pid, let key):
         postGuarded(pid, keyEvents(code: key.code, flags: key.flags))
+        usleep(keyGap)
     case .type(let pid, let scalars):
         for scalar in scalars {
             let text = Array(String(scalar).utf16)
@@ -830,6 +883,12 @@ func run(_ command: Command) {
 let arguments = Array(CommandLine.arguments.dropFirst())
 if arguments.first == "usage-check" {
     _ = parse(Array(arguments.dropFirst()))
+    exit(0)
+}
+if arguments.first == "front-parse" {
+    if arguments.count != 4 { usage("wrong arguments for front-parse") }
+    let front = parseFrontASN(arguments[1]).flatMap { parseFrontPid(asn: $0, info: arguments[2]) }
+    if let fault = frontFault(front: front, parsePid(arguments[3])) { die(Exit.focusGuard, fault) }
     exit(0)
 }
 run(parse(arguments))

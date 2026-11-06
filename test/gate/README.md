@@ -109,7 +109,7 @@ These come from spec 17.1, "Gate runs", item 4.
 - A signal needs three things: a record of the pid, the same process start time as in the record, and a scratch lock that names the pid. So a reused pid gets no signal. The SIGKILL step checks only the start time, because Chrome removes its lock during a SIGTERM exit.
 - If the scratch `SingletonLock` does not appear, `start` stops that pid and exits 1. The usual cause is that `CFFIXED_USER_HOME` stopped working and Chrome handed off.
 - `second` spawns only beside a Chrome that shows the scratch environment works in this run. The lock holder must have a record with the same process start time, and that record must have the kind `start` or `adopt`. It refuses a holder of kind `debug` or `setup`, because `--user-data-dir` put that lock there, so it shows nothing about `CFFIXED_USER_HOME`. Without this check, the process could hand off to the real Chrome. So `Kind` in `pids.json` is not only evidence now: `second` reads it.
-- A key goes to the window only after a check of the front pid. An unknown front pid counts as a failure.
+- A key goes to the window only after a check of the front pid. An unknown front pid counts as a failure. See [Front pid](#front-pid).
 - On any exit, the watcher stops the scratch pids.
 - `prepare` and each verb refuse the real home, also under another spelling of its path.
 
@@ -144,19 +144,29 @@ These come from spec 17.1, "Gate runs", item 4.
 | `SKIP self-test` | A dry run. |
 | `SKIP self-test: a check failed` | No dry run, and a check failed. No Chrome started. |
 
-The checks are `accessibility`, `screen recording`, `screen unlocked`, `Chrome version`, and `cliclick`, in this order. `uidrive check` answers all but the version, so with no `uidrive` those four lines fail. A Chrome below major 156 fails. A Chrome above 156.0.8078.80 passes with a note. The version comes from the app bundle, so Chrome does not run.
+The checks are `accessibility`, `screen recording`, `screen unlocked`, `Chrome version`, `cliclick`, and `front pid`, in this order. `uidrive check` answers all but the version, so with no `uidrive` those five lines fail. `front pid` runs the query of the focus guard. It fails if the query fails, and no person can fix that. A Chrome below major 156 fails. A Chrome above 156.0.8078.80 passes with a note. The version comes from the app bundle, so Chrome does not run.
 
 The self-test prints `PASS` lines for `setup run`, `lock pid`, `ps`, `host log`, `Cancel press`, `detach:canceled_by_user`, and `real pids unchanged`. Then it prints `PASS self-test`, or `FAIL self-test: <reason>` with the kept home in the reason.
 
-**Not yet shown by a live run:**
+**Shown by a live run (2026-11-05, Chrome 156.0.8078.80, beside the real Chrome):**
 
 - The lock names the started pid.
-- CGEvent keys reach the file dialog, and `postToPid` is enough.
+- `CFFIXED_USER_HOME` works together with `--user-data-dir` in a setup run. The extension of that run starts in the proof run.
 - The front pid stays the Chrome pid while the file panel is open.
-- `CFFIXED_USER_HOME` works together with `--user-data-dir` in a setup run.
+- The file panel is a window of the Chrome pid, and the Accessibility tree of that pid reaches its controls.
+- CGEvent keys reach the file panel through `.cghidEventTap`. `postToPid` does not reach it. See [Key delivery](#key-delivery).
+- The Accessibility walk finds the debugger bar in a real window, and `press` on `cancel` finds one match.
+- `frame=` reads on the buttons and groups of a real window.
+
+**Not yet shown by a live run:**
+
 - `uidrive drag` moves a Chrome tab: the tab strip takes the `cliclick` events, the three steps pass its drag threshold, a move of about 200 points detaches a tab, and the drag stays live with no move events during the hold.
 - The front pid stays the Chrome pid while the `drag` button is down.
 - `frame=` reads on the tabs and the group header of Chrome.
+- A `press` with two matches. The Go `press` passes no `--index`, so it would fail on exit 5.
+- The watcher stops a real Chrome.
+
+**Open:** the file panel opened in a folder of an earlier run, and the scratch home has no `Library/Preferences`. So the panel keeps its last folder outside the scratch home. Where it keeps it is not known.
 
 ## The one case for a person
 
@@ -187,8 +197,8 @@ Every action names a pid. Nothing acts on an app name or on "the front app". Usa
 
 | Command | What it does |
 |---|---|
-| `check` | Prints `accessibility=`, `screen_recording=`, `screen_locked=`, and `cliclick=`. It never prompts. |
-| `front` | Prints the front pid. |
+| `check` | Prints `accessibility=`, `screen_recording=`, `screen_locked=`, `cliclick=`, and `front_known=`. It never prompts. |
+| `front` | Prints the front pid. It exits 3 if it cannot tell. |
 | `guard <pid>` | Exits 3 unless the pid is the front pid. |
 | `list <pid> [select]` | Prints each match, numbered from 0. |
 | `read <pid> <select>` | Prints all attributes of one match. |
@@ -200,6 +210,7 @@ Every action names a pid. Nothing acts on an app name or on "the front app". Usa
 | `type <pid> <text>` | Sends text, with a guard before each character. It refuses control characters. |
 | `click <pid> <x> <y> [--right]` | Clicks through `cliclick`. It refuses if a window of another pid is on top at that point, in any layer. A system window that covers the whole display does not count. |
 | `usage-check <verb> ...` | Parses a command line and exits 0, or 2 on bad usage. It has no path to input. |
+| `front-parse <front> <info> <pid>` | Applies the decision of the guard to the given `lsappinfo` text. It exits 3 unless the text shows that the pid is the front pid. It has no path to input. |
 | `drag <pid> <x1> <y1> <x2> <y2> [--hold <ms>]` | Presses at the first point, moves to the second in three steps, holds, and releases, through `cliclick`. The hold is 0 to 30000 ms, 3000 by default. It has the same guards as `click`, on both points, before the button goes down. It checks the front pid before each move and about every 250 ms of the hold. It prints `held <x>,<y>` in screen points at the start of the hold, and `released` after the release. |
 
 | Select flag | Meaning |
@@ -218,7 +229,19 @@ Every action names a pid. Nothing acts on an app name or on "the front app". Usa
 
 **A held button.** Once the button goes down, every exit path sends the release first: a focus loss, a failed `cliclick`, and SIGTERM, SIGINT, or SIGHUP. Only then does the command report the failure. It ignores SIGPIPE, so a reader that goes away does not end the hold. Only SIGKILL can leave the button down. If the release fails twice, it exits 1, and the message says that the button may be down.
 
-**Key delivery.** Keys go with `postToPid`, so a key cannot reach another app even if focus moves after the guard. One report says that `postToPid` delivered nothing. If a live run shows that, set `keysUseGlobalTap` to `true` in `main.swift`. Keys then go through `.cghidEventTap`, behind the same guard. No live run has decided this yet.
+### Front pid
+
+Every guard reads the front pid in the same way. It runs `/usr/bin/lsappinfo front`, then `lsappinfo info <ASN>`, with a limit of 2 s for each. Any other result than one ASN, a first line that ends with `<ASN> (in front)`, and one `pid = N` field reads as unknown, and an unknown front pid refuses. So a change of focus between the two calls refuses too.
+
+- **Why not the Accessibility API.** The system-wide `kAXFocusedApplicationAttribute` returns -25204 on this macOS with any app in front, and `AXIsProcessTrusted` is true. The cause is not known.
+- **Why not NSWorkspace.** `frontmostApplication` can go stale in a process with no run loop.
+- **Why it is fresh.** Each read is a new process, so it holds no old state. The answer comes from `launchservicesd`. Over four live runs, a sampler compared it with NSWorkspace and the top window at each of 12 changes of focus. It followed each one within one sample, at most 85 ms. Each sample reads `uidrive front` first, so most of that is the order of the sample. A guard on a new Chrome also cannot pass on a stale read, because that pid did not exist before.
+
+### Key delivery
+
+Keys go through `.cghidEventTap`, because `keysUseGlobalTap` in `main.swift` is `true`. With `postToPid`, a live run sent all four keys of the dialog behind their guards, and the file panel did not change. So a key now has no target: it goes to the front app. The guard before each key is the only thing that keeps it out of another app. A change of focus in the moment after a guard is not covered.
+
+A key is held for 30 ms, and `key` waits 20 ms before it exits. A run with no hold, no wait, and a `Typed` wait of 0.5 s typed the path, but Return left the go-to sheet open. A run with the hold, the wait, and a `Typed` wait of 1 s passed. The runs do not show which of the three changes did it.
 
 ## The G3 script
 
@@ -251,17 +274,16 @@ Each step has one verdict line. If setup fails, it prints `FAIL setup` and `FAIL
 | `deepest` | `Reload` on the extensions page | The one row of greatest depth. |
 | `none` | The Quit item | It never picks. |
 
-**What no live run has shown.** The script has run only as `--dry-run`, `--parse`, and `--pick`, plus its functions on stub tools during development. No route below has reached a real Chrome. A first live run should work through them in this order, because each one needs the one before it:
+**What no live run has shown.** The script has run only as `--dry-run`, `--parse`, and `--pick`, plus its functions on stub tools during development. No route below has reached a real Chrome. The `make gate-preflight` self-test passed live on 2026-11-05, so the lock pid and the keys in the file dialog are shown. A first live run should work through the routes in this order, because each one needs the one before it:
 
-1. The `make gate-preflight` self-test: the lock pid, and keys in the file dialog.
-2. `scratch setup` with the real extension.
-3. `lba register`, and the host start from the scratch `NativeMessagingHosts`.
-4. A press of the Quit item. This is the first press of a menu item.
-5. `find_host`: that the host is a direct child of the Chrome process.
-6. The new host after a SIGTERM.
-7. `list` on tabs and the group header: the role names, `frame=`, and `AXShowMenu`.
-8. `drag`. See the list in [Preflight](#preflight).
-9. The extensions page and the prompt window through the Accessibility tree.
+1. `scratch setup` with the real extension.
+2. `lba register`, and the host start from the scratch `NativeMessagingHosts`.
+3. A press of the Quit item. This is the first press of a menu item.
+4. `find_host`: that the host is a direct child of the Chrome process.
+5. The new host after a SIGTERM.
+6. `list` on tabs and the group header: the role names, `frame=`, and `AXShowMenu`.
+7. `drag`. See the list in [Preflight](#preflight).
+8. The extensions page and the prompt window through the Accessibility tree.
 
 These results decide the script:
 
@@ -293,6 +315,6 @@ go test -tags lbatest ./test/gate/...
 go test -race -tags lbatest ./test/gate/...
 ```
 
-The tests need no real Chrome, no grant, and no unlocked screen. `TestMain` points `LBA_GATE_CHROME` at a path with no file, so a test that forgets its fake fails. The `uidrive` tests run usage errors and `guard 1`. They never run `key`, `type`, `click`, `drag`, `press`, or `activate`. A usage test of `drag` goes through `usage-check`.
+The tests need no real Chrome, no grant, and no unlocked screen. `TestMain` points `LBA_GATE_CHROME` at a path with no file, so a test that forgets its fake fails. The `uidrive` tests run usage errors, `guard 1`, `front`, and `front-parse`. They never run `key`, `type`, `click`, `drag`, `press`, or `activate`. A usage test of `drag` goes through `usage-check`.
 
 `FAKECHROME_MODE` sets what the fake Chrome does, and `test/gate/scratch/cmd/fakechrome/main.go` lists the modes in its header. The mode `handoff` is for `second`. It prints `Opening in existing browser session.` and exits 7, before it touches the lock. That line and code are a stand-in: what a real Chrome does is what the item `oi4-second-process` of G2 records.

@@ -98,6 +98,16 @@ func Preflight(o PreflightOptions) error {
 	default:
 		line(true, "cliclick", "")
 	}
+	// A focus guard refuses every key if this query fails, so it shows here, before
+	// any Chrome starts. It takes no grant, so no person can fix it.
+	switch {
+	case err != nil:
+		line(false, "front pid", err.Error())
+	case !g.frontKnown:
+		line(false, "front pid", "uidrive front cannot read the front pid")
+	default:
+		line(true, "front pid", "")
+	}
 
 	switch {
 	case o.DryRun:

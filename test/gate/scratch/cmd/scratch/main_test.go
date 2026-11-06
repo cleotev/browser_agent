@@ -621,7 +621,8 @@ case "$1" in check)
   echo accessibility=%t
   echo screen_recording=%t
   echo screen_locked=%t
-  echo cliclick=true;;
+  echo cliclick=true
+  echo front_known=true;;
 esac
 `, accessibility, screenRecording, locked)
 }

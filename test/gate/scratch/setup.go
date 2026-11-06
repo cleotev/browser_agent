@@ -29,7 +29,7 @@ type timing struct {
 	Confirm time.Duration // Between the two return keys.
 }
 
-// defaultTiming holds the waits of the spike.
+// defaultTiming holds the waits of the spike, with a longer Typed.
 var defaultTiming = timing{
 	Reply:   20 * time.Second,
 	Ready:   20 * time.Second,
@@ -39,7 +39,7 @@ var defaultTiming = timing{
 	Panel:   2 * time.Second,
 	Focus:   500 * time.Millisecond,
 	GoSheet: time.Second,
-	Typed:   500 * time.Millisecond,
+	Typed:   time.Second,
 	Confirm: time.Second,
 }
 
