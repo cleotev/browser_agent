@@ -663,18 +663,21 @@ func TestInvestigateSnippetFieldRoles(t *testing.T) {
 // indent, and no TS type, so the source and the prelude can be compared.
 func invWalk(t *testing.T, text string) string {
 	t.Helper()
-	var walk []string
-	cut := func(head *regexp.Regexp, whole bool) {
-		lines := slices.Collect(strings.Lines(text))
-		start := slices.IndexFunc(lines, head.MatchString)
+	lines := slices.Collect(strings.Lines(text))
+	at := func(head string) int {
+		start := slices.IndexFunc(lines, regexp.MustCompile(`^\s*`+head).MatchString)
 		if start < 0 {
 			t.Fatalf("no line for %s", head)
 		}
+		return start
+	}
+	var walk []string
+	for _, head := range []string{`const TEXT_ROLE = `, `const NOT_EDITABLE = `} {
+		walk = append(walk, strings.TrimSpace(lines[at(head)]))
+	}
+	body := func(head string) {
+		start := at(head)
 		indent := lines[start][:len(lines[start])-len(strings.TrimLeft(lines[start], " "))]
-		if whole {
-			walk = append(walk, strings.TrimSpace(lines[start]))
-			return
-		}
 		for _, line := range lines[start+1:] {
 			if strings.HasPrefix(line, indent+"}") {
 				return
@@ -685,10 +688,8 @@ func invWalk(t *testing.T, text string) string {
 		}
 		t.Fatalf("no end for %s", head)
 	}
-	cut(regexp.MustCompile(`^\s*const TEXT_ROLE = `), true)
-	cut(regexp.MustCompile(`^\s*const NOT_EDITABLE = `), true)
-	cut(regexp.MustCompile(`^\s*(function isEditable\(|const isEditable = )`), false)
-	cut(regexp.MustCompile(`^\s*(function textNames\(|const textNames = )`), false)
+	body(`(function isEditable\(|const isEditable = )`)
+	body(`(function textNames\(|const textNames = )`)
 	return strings.NewReplacer("new Set<unknown>(", "new Set(", "const names: string[] = ", "const names = ").Replace(strings.Join(walk, "\n"))
 }
 

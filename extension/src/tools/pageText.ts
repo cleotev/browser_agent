@@ -11,9 +11,9 @@ const DEFAULT_MAX_CHARS = 20_000;
 const TEXT_ROLE = "StaticText";
 // A native text field keeps its content in StaticText children (checked 2026-11-04).
 // `spinbutton` is here because `<input type=number>` is a text control (from source,
-// not tested live). The list stays beside isEditable, because G2 measured no `editable`
-// on `<select>` (2026-11-05). G2 measured none on Date too, so isEditable does not cover
-// Date. Date roles are not skipped and stay unverified.
+// not tested live). `isEditable` does not replace this list, because G2 measured no
+// `editable` on `<select>` or Date (2026-11-05). Date roles are not skipped and stay
+// unverified.
 const FIELD_ROLES = new Set<unknown>(["textbox", "searchbox", "combobox", "spinbutton"]);
 // Blink sends `editable` only on an editable node, as `richtext` or `plaintext` (from
 // source, Chromium `main`, fetched 2026-11-05, not tested live). This lists the values

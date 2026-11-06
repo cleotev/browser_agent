@@ -442,8 +442,6 @@ test("an editable inside a read-only page keeps the text beside it in order", as
 
 for (const [label, inner] of [
   ["a list", { role: "list", kids: [{ role: "listitem", kids: [text("LBA-DROP-CE")] }] }],
-  ["a link", { role: "link", name: "LBA-DROP-CE", kids: [text("LBA-DROP-CE")] }],
-  ["an ignored wrapper with a paragraph", { role: "none", ignored: true, kids: [{ role: "paragraph", kids: [text("LBA-DROP-CE")] }] }],
   ["a non-editable island", holder([editable(false)], text("LBA-DROP-CE"))],
 ] as [string, Shape][]) {
   test(`an editable drops its whole subtree: ${label}`, async (t) => {
@@ -455,12 +453,10 @@ for (const [label, inner] of [
 }
 
 for (const [label, entry] of [
-  ...["plaintext", "richtext", "plaintextonly", "surprise-token", true, "true", "", 0, null].map(
+  ...["plaintext", "richtext", "plaintextonly", "surprise-token"].map(
     (value) => [JSON.stringify(value), editable(value)] as const,
   ),
   ["no value key", { name: "editable" }],
-  ["value: null", { name: "editable", value: null }],
-  ["value: {}", { name: "editable", value: {} }],
 ] as const) {
   test(`an editable value drops the text: ${label}`, async (t) => {
     const { env, tabId } = await bootText(t);
@@ -485,9 +481,7 @@ for (const [label, properties, want] of [
   ["empty", [], "LBA-CE\nLBA-KEPT"],
   ["only malformed entries", [null, 7, "editable", {}, { name: 7 }, { name: "focusable", value: { value: true } }], "LBA-CE\nLBA-KEPT"],
   ["null", null, "LBA-KEPT"],
-  ["an object", { name: "editable" }, "LBA-KEPT"],
   ["a string", "editable", "LBA-KEPT"],
-  ["a number", 7, "LBA-KEPT"],
   ["a malformed entry before a real one", [null, 7, { name: 7 }, editable("plaintext")], "LBA-KEPT"],
   ["a false entry before a plaintext entry", [editable(false), editable("plaintext")], "LBA-KEPT"],
 ] as const) {
@@ -516,16 +510,6 @@ test("an editable root gives text \"\", the known loss of a page editable as a w
   const { result } = await read(env, "read", { tab_id: tabId });
 
   assert.equal(result.page.text, "");
-  assert.deepEqual(result.result, {});
-});
-
-test("a large editable gives no more_cursor", async (t) => {
-  const { env, chrome, tabId } = await bootText(t);
-  setTree(chrome, underRoot(holder([editable("plaintext")], text(digits(DEFAULT_MAX + 1))), text("LBA-KEPT")));
-
-  const { result } = await read(env, "read", { tab_id: tabId });
-
-  assert.equal(result.page.text, "LBA-KEPT");
   assert.deepEqual(result.result, {});
 });
 

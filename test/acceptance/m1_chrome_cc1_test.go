@@ -471,14 +471,11 @@ func TestM1ChromeStubFailuresCC1(t *testing.T) {
 	text := func(body string) func(*testing.T) string {
 		return func(t *testing.T) string { return cc2Reply(3, cc1Read(t, 12, body)) }
 	}
-	pageRead := func(path, title string) func(string) func(*testing.T) string {
-		return func(body string) func(*testing.T) string {
-			return func(t *testing.T) string {
-				return cc2Reply(3, cc1Page(t, 12, cc1Site+path, title, nil, body))
-			}
+	hidden := func(body string) func(*testing.T) string {
+		return func(t *testing.T) string {
+			return cc2Reply(3, cc1Page(t, 12, cc1Site+"/hidden.html", "LBA hidden", nil, body))
 		}
 	}
-	hidden, fieldsRead := pageRead("/hidden.html", "LBA hidden"), pageRead("/fields.html", "LBA fields")
 	block := func(page map[string]any, top map[string]any) func(*testing.T) string {
 		return func(t *testing.T) string {
 			fields := map[string]any{"tab_id": 12, "page": page, "result": map[string]any{}}
@@ -521,13 +518,13 @@ func TestM1ChromeStubFailuresCC1(t *testing.T) {
 		{name: "contenteditable leak", id: "UC3-fields", reason: "LBA-DROP-CONTENTEDITABLE", change: reply("uc3-hidden", 2, hidden(cc1Keep()+"\nLBA-DROP-CONTENTEDITABLE"))},
 		{name: "number leak", id: "UC3-fields", reason: "8675309", change: reply("uc3-hidden", 2, hidden(cc1Keep()+"\n8675309"))},
 		{name: "date leak by year", id: "UC3-fields", reason: "2187", change: reply("uc3-hidden", 2, hidden(cc1Keep()+"\n03/29/2187"))},
-		{name: "contenteditable leak with no role", id: "UC3-fields", reason: "LBA-DROP-CE-PLAIN", change: reply("uc3-fields", 2, fieldsRead("LBA-KEEP-FIELDS\nLBA-DROP-CE-PLAIN"))},
-		{name: "contenteditable leak with a role", id: "UC3-fields", reason: "LBA-DROP-CE-ROLE", change: reply("uc3-fields", 2, fieldsRead("LBA-KEEP-FIELDS\nLBA-DROP-CE-ROLE"))},
+		{name: "contenteditable leak with no role", id: "UC3-fields", reason: "LBA-DROP-CE-PLAIN", change: reply("uc3-fields", 2, text("LBA-KEEP-FIELDS\nLBA-DROP-CE-PLAIN"))},
+		{name: "contenteditable leak with a role", id: "UC3-fields", reason: "LBA-DROP-CE-ROLE", change: reply("uc3-fields", 2, text("LBA-KEEP-FIELDS\nLBA-DROP-CE-ROLE"))},
 		{name: "leak on both pages names both", id: "UC3-fields", reason: "LBA-DROP-CONTENTEDITABLE LBA-DROP-CE-PLAIN", change: func(t *testing.T, s *cc1Set) {
 			reply("uc3-hidden", 2, hidden(cc1Keep()+"\nLBA-DROP-CONTENTEDITABLE"))(t, s)
-			reply("uc3-fields", 2, fieldsRead("LBA-KEEP-FIELDS\nLBA-DROP-CE-PLAIN"))(t, s)
+			reply("uc3-fields", 2, text("LBA-KEEP-FIELDS\nLBA-DROP-CE-PLAIN"))(t, s)
 		}},
-		{name: "read-only text lost on the fields page", id: "UC3-fields", reason: "page_text has no LBA-KEEP-FIELDS", change: reply("uc3-fields", 2, fieldsRead("other"))},
+		{name: "read-only text lost on the fields page", id: "UC3-fields", reason: "page_text has no LBA-KEEP-FIELDS", change: reply("uc3-fields", 2, text("other"))},
 		{name: "no reply on the fields page", id: "UC3-fields", reason: "probe step 3", change: func(_ *testing.T, s *cc1Set) {
 			s.canned["uc3-fields"][2] = `{"step":3,"kind":"call","status":"no_reply","detail":"timed out"}`
 		}},
