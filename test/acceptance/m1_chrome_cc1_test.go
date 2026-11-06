@@ -386,7 +386,12 @@ func TestM1ChromeFieldsMarkers(t *testing.T) {
 	page := cc2Read(t, filepath.Join("..", "pages", "fields.html"))
 	script := cc2Read(t, "m1_chrome.sh")
 	editable := cc1List(t, script, "CC1_EDITABLE")
-	if want := regexp.MustCompile(`LBA-DROP-CE-[A-Z]+`).FindAllString(page, -1); len(want) == 0 || !slices.Equal(slices.Sorted(slices.Values(editable)), slices.Sorted(slices.Values(want))) {
+	var want []string
+	for _, m := range regexp.MustCompile(`<[^>]*\bcontenteditable\b[^>]*>([^<]*)`).FindAllStringSubmatch(page, -1) {
+		want = append(want, m[1])
+	}
+	slices.Sort(want)
+	if len(want) == 0 || !slices.Equal(slices.Sorted(slices.Values(editable)), want) {
 		t.Errorf("CC1_EDITABLE %q, want the markers of the page %q", editable, want)
 	}
 	if !strings.Contains(page, "LBA-KEEP-FIELDS") || !strings.Contains(script, `contains("LBA-KEEP-FIELDS")`) {
@@ -466,16 +471,14 @@ func TestM1ChromeStubFailuresCC1(t *testing.T) {
 	text := func(body string) func(*testing.T) string {
 		return func(t *testing.T) string { return cc2Reply(3, cc1Read(t, 12, body)) }
 	}
-	hidden := func(body string) func(*testing.T) string {
-		return func(t *testing.T) string {
-			return cc2Reply(3, cc1Page(t, 12, cc1Site+"/hidden.html", "LBA hidden", nil, body))
+	pageRead := func(path, title string) func(string) func(*testing.T) string {
+		return func(body string) func(*testing.T) string {
+			return func(t *testing.T) string {
+				return cc2Reply(3, cc1Page(t, 12, cc1Site+path, title, nil, body))
+			}
 		}
 	}
-	fieldsRead := func(body string) func(*testing.T) string {
-		return func(t *testing.T) string {
-			return cc2Reply(3, cc1Page(t, 12, cc1Site+"/fields.html", "LBA fields", nil, body))
-		}
-	}
+	hidden, fieldsRead := pageRead("/hidden.html", "LBA hidden"), pageRead("/fields.html", "LBA fields")
 	block := func(page map[string]any, top map[string]any) func(*testing.T) string {
 		return func(t *testing.T) string {
 			fields := map[string]any{"tab_id": 12, "page": page, "result": map[string]any{}}

@@ -89,7 +89,7 @@ Each snippet returns `{ok:true, records:{<id>:{...}}, detail:{...}}`, and it clo
 
 ## Prelude
 
-`run.sh` passes this file before each snippet. It sets `globalThis.inv`. `textNames`, `isEditable`, `NOT_EDITABLE`, and `FIELD_ROLES` are copies of `extension/src/tools/pageText.ts`, and two tests compare the role set and the walk. `go` is `Page.navigate` in the typed form of `extension/src/nav_method.ts`, and `errorText` gives the text of a throw. `HIDDEN_DROP` and `FIELDS_DROP` are the one list of `DROP` markers of the snippets. `item` turns a throw or a late snippet into `{ok:false, error, log}`, below the limit of `scratch debug`.
+`run.sh` passes this file before each snippet. It sets `globalThis.inv`. `textNames`, `isEditable`, `NOT_EDITABLE`, `TEXT_ROLE`, and `FIELD_ROLES` are copies of `extension/src/tools/pageText.ts`, and two tests compare the role set and the walk. `go` is `Page.navigate` in the typed form of `extension/src/nav_method.ts`, and `errorText` gives the text of a throw. `HIDDEN_DROP` and `FIELDS_DROP` are the one list of `DROP` markers of the snippets. `item` turns a throw or a late snippet into `{ok:false, error, log}`, below the limit of `scratch debug`.
 
 ```js snippet=prelude
 (() => {

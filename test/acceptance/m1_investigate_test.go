@@ -659,7 +659,7 @@ func TestInvestigateSnippetFieldRoles(t *testing.T) {
 	}
 }
 
-// invWalk returns NOT_EDITABLE, isEditable, and textNames of text with no comment, no
+// invWalk returns TEXT_ROLE, NOT_EDITABLE, isEditable, and textNames of text with no comment, no
 // indent, and no TS type, so the source and the prelude can be compared.
 func invWalk(t *testing.T, text string) string {
 	t.Helper()
@@ -685,6 +685,7 @@ func invWalk(t *testing.T, text string) string {
 		}
 		t.Fatalf("no end for %s", head)
 	}
+	cut(regexp.MustCompile(`^\s*const TEXT_ROLE = `), true)
 	cut(regexp.MustCompile(`^\s*const NOT_EDITABLE = `), true)
 	cut(regexp.MustCompile(`^\s*(function isEditable\(|const isEditable = )`), false)
 	cut(regexp.MustCompile(`^\s*(function textNames\(|const textNames = )`), false)
