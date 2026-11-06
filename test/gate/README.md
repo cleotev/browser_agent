@@ -163,6 +163,7 @@ The self-test prints `PASS` lines for `setup run`, `lock pid`, `ps`, `host log`,
 
 - `uidrive drag` moves a Chrome tab: the tab strip takes the `cliclick` events, the three steps pass its drag threshold, a move of about 200 points detaches a tab, and the drag stays live with no move events during the hold.
 - The front pid stays the Chrome pid while the `drag` button is down.
+- The window check of `click-on` passes on the prompt window: the frame of the Accessibility window is the same as the bounds in the window list.
 - `frame=` reads on the tabs and the group header of Chrome.
 - A `press` with two matches. The Go `press` passes no `--index`, so it would fail on exit 5.
 - The watcher stops a real Chrome.
@@ -220,9 +221,9 @@ Every action names a pid. Nothing acts on an app name. A key goes to the front a
 | `key <pid> <spec>` | Sends one key, such as `cmd+shift+g` or `return`. |
 | `type <pid> <text>` | Sends text, with a guard before each character. It refuses control characters. |
 | `click <pid> <x> <y> [--right]` | Clicks through `cliclick`. It refuses if a window of another pid is on top at that point, in any layer. A system window that covers the whole display does not count. |
+| `click-on <pid> <select>` | Clicks the center of one match through `cliclick`, at the screen points of its Accessibility frame. It has the guards of `click`, and the top window at that point must also be the window of the match, so a second window of the same pid cannot take the click. A match with no frame exits 4, because a retry can end that. It refuses `--menu`. It prints `click-on` and the match. Use it for a button of a web page: see [Press and click](#press-and-click). |
 | `usage-check <verb> ...` | Parses a command line and exits 0, or 2 on bad usage. It has no path to input. |
 | `front-parse <front> <info> <pid>` | Applies the decision of the guard to the given `lsappinfo` text. It exits 3 unless the text shows that the pid is the front pid. It has no path to input. |
-| `click-on <pid> <select>` | Clicks the center of one match through `cliclick`, at the screen points of its Accessibility frame. It has the same guards as `click`. It prints `click-on` and the match. Use it for a button of a web page: see [Press and click](#press-and-click). |
 | `drag <pid> <x1> <y1> <x2> <y2> [--hold <ms>]` | Presses at the first point, moves to the second in three steps, holds, and releases, through `cliclick`. The hold is 0 to 30000 ms, 3000 by default. It has the same guards as `click`, on both points, before the button goes down. It checks the front pid before each move and about every 250 ms of the hold. It prints `held <x>,<y>` in screen points at the start of the hold, and `released` after the release. |
 
 | Select flag | Meaning |

@@ -363,6 +363,25 @@ func m1WantListsRun(t *testing.T, out string, want int) {
 	}
 }
 
+// The guard stops the --index 0 try, because exit 5 comes before it reads the front
+// pid. The activate and the second try must still follow.
+func TestM1ChromeStubFocusAfterManyMatches(t *testing.T) {
+	t.Parallel()
+	dir := cc2Stubs(t, cc2Canned())
+	r := cc2RunScript(t, cc2Copy(t), dir, "focus-index", dir)
+	if r.code != 0 {
+		t.Fatalf("exit %d\n%s", r.code, r.out)
+	}
+	ui := slices.DeleteFunc(slices.Clone(r.log), func(line string) bool { return !strings.HasPrefix(line, "uidrive ") })
+	at := slices.IndexFunc(ui, func(line string) bool { return strings.HasPrefix(line, "uidrive activate") })
+	if at < 1 || at+1 >= len(ui) {
+		t.Fatalf("no activate between two tries: %q\n%s", ui, r.out)
+	}
+	if !strings.Contains(ui[at-1], "--index 0") || !strings.HasPrefix(ui[at+1], "uidrive click-on") {
+		t.Errorf("around the activate: %q", ui[at-1:at+2])
+	}
+}
+
 func TestM1ChromeStubFailures(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct {

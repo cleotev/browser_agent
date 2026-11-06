@@ -160,6 +160,7 @@ func TestClickOnUsage(t *testing.T) {
 		{"usage-check", "click-on", "x", "--name", "Confirm"},                  // A pid only.
 		{"usage-check", "click-on", "1", "--index", "0"},                       // An index alone selects nothing.
 		{"usage-check", "click-on", "1", "--name", "a", "--action", "AXPress"}, // --action is for press only.
+		{"usage-check", "click-on", "1", "--name", "a", "--menu"},              // A closed menu has no point to click.
 		{"usage-check", "click-on", "1", "--name", "a", "--nosuch"},
 	} {
 		if got := exitCode(t, bin, args...); got != exitUsage {

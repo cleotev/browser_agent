@@ -122,6 +122,7 @@ m1_step() {
 m1_prereq_lines() {
   printf 'PREREQ grants: macOS Accessibility and Screen Recording for this terminal, and an unlocked screen. scratch preflight checks them\n'
   printf 'PREREQ tools: scratch, uidrive, lba with tag lbatest, probe, and server in M1_BIN\n'
+  printf 'PREREQ cliclick: uidrive click-on needs it. scratch preflight checks it\n'
   printf 'PREREQ jq: /usr/bin/jq\n'
   printf 'PREREQ extension build: extension/dist/worker.js\n'
   printf 'PREREQ Chrome version source: %s\n' "$M1_PLIST"
@@ -223,7 +224,9 @@ cc2_wait_button() {
 }
 
 # cc2_act runs press or click-on on one button. After exit 5 it acts on --index 0
-# once, and the caller checks the outcome, so a wrong pick fails the step.
+# once, and the caller checks the outcome, so a wrong pick fails the step. Exit 5 comes
+# before the guard reads the front pid, so exit 3 can come from either try, and it goes
+# back to the caller.
 cc2_act() {
   local action=$1 name=$2 rc=0 list
   cc2_find "$action" "$name" >> "$LBA_GATE_OUT/uidrive.log" || rc=$?
@@ -237,7 +240,10 @@ cc2_act() {
   printf 'NOTE more than one %s button, see %s\n' "$name" "$list"
   rc=0
   cc2_ui "$action" --role AXButton --name "$name" --index 0 >> "$LBA_GATE_OUT/uidrive.log" || rc=$?
-  [ "$rc" = 0 ] || m1_fail "uidrive $action $name --index 0 exited with $rc"
+  case $rc in
+    0 | 3) return "$rc" ;;
+    *) m1_fail "uidrive $action $name --index 0 exited with $rc" ;;
+  esac
 }
 
 # cc2_press presses a control of Chrome's own window, such as Cancel on the debugger
@@ -257,7 +263,7 @@ cc2_click() {
   cc2_act click-on "$name" || rc=$?
   if [ "$rc" = 3 ]; then
     cc2_ui activate >> "$LBA_GATE_OUT/uidrive.log" 2>&1 || m1_fail "uidrive activate exited with $?"
-    sleep 1
+    sleep "$CC2_SETTLE"
     rc=0
     cc2_act click-on "$name" || rc=$?
   fi

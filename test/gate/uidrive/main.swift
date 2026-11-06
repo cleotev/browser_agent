@@ -47,7 +47,7 @@ let usageText = """
     select:
       --role <AXRole>     exact role
       --name <prefix>     case-insensitive prefix of AXTitle, AXDescription, AXValue, AXHelp
-      --menu              search the menu bar, not the windows
+      --menu              search the menu bar, not the windows; not for click-on
       --index <n>         take match n, counted from 0 in the order list prints
       --action <AXName>   press only, default AXPress
     read, press and click-on need --role or --name.
@@ -216,6 +216,8 @@ func parse(_ args: [String]) -> Command {
         guard let first = rest.first else { usage("\(verb) needs a pid") }
         let selector = parseSelector(rest.dropFirst())
         if verb != "press" && selector.action != nil { usage("--action is for press only") }
+        // A menu item has no point to click until its menu is open.
+        if verb == "click-on" && selector.menu { usage("--menu is not for click-on") }
         if verb != "list" && selector.role == nil && selector.name == nil {
             usage("\(verb) needs --role or --name")
         }
@@ -369,7 +371,7 @@ func requireFront(_ pid: pid_t) {
 enum Input {
     case key(down: CGEvent, up: CGEvent)
     case click(tool: String, x: Double, y: Double, right: Bool)
-    case clickAt(tool: String, point: CGPoint)
+    case clickAt(tool: String, point: CGPoint, window: CGRect)
     case drag(tool: String, from: CGPoint, to: CGPoint, holdMs: Int)
 }
 
@@ -505,8 +507,8 @@ func postGuarded(_ pid: pid_t, _ input: Input) {
         }
     case .click(let tool, let x, let y, let right):
         deliverClick(tool, clickTarget(pid, x, y), right: right)
-    case .clickAt(let tool, let point):
-        deliverClick(tool, checkedPoint(pid, point), right: false)
+    case .clickAt(let tool, let point, let window):
+        deliverClick(tool, checkedPoint(pid, point, in: onScreenWindows(), matchWindow: window), right: false)
     case .drag(let tool, let from, let to, let holdMs):
         let start = clickTarget(pid, from.x, from.y)
         let end = clickTarget(pid, to.x, to.y)
@@ -589,32 +591,48 @@ func coversDisplay(_ bounds: CGRect, at point: CGPoint) -> Bool {
 // the pid sit above layer 0, and so do the full-screen system windows that would
 // refuse every click, so neither counts.
 func clickTarget(_ pid: pid_t, _ x: Double, _ y: Double) -> CGPoint {
-    guard let all = windowList(.optionOnScreenOnly) else {
-        die(Exit.focusGuard, "focus guard: no window list")
-    }
-    let stack = all.filter { $0.layer == 0 }
-    guard let window = stack.first(where: { $0.owner == pid }) else {
+    let all = onScreenWindows()
+    guard let window = all.first(where: { $0.layer == 0 && $0.owner == pid }) else {
         die(Exit.error, "pid \(pid) has no on-screen window")
     }
     if x >= window.bounds.width || y >= window.bounds.height {
         die(Exit.error, "\(x),\(y) is outside window \(window.id)")
     }
-    return checkedPoint(pid, CGPoint(x: window.bounds.minX + x, y: window.bounds.minY + y))
+    return checkedPoint(
+        pid, CGPoint(x: window.bounds.minX + x, y: window.bounds.minY + y), in: all)
 }
 
-// checkedPoint takes a point in screen points. The pid must own the top window at
-// that point, and no window of another pid may be over it in any layer.
-func checkedPoint(_ pid: pid_t, _ screen: CGPoint) -> CGPoint {
+func onScreenWindows() -> [WindowInfo] {
     guard let all = windowList(.optionOnScreenOnly) else {
         die(Exit.focusGuard, "focus guard: no window list")
     }
-    let stack = all.filter { $0.layer == 0 }
+    return all
+}
+
+// AX and the window list can differ by a fraction of a point on a scaled display.
+func sameFrame(_ a: CGRect, _ b: CGRect) -> Bool {
+    [a.minX - b.minX, a.minY - b.minY, a.width - b.width, a.height - b.height]
+        .allSatisfy { abs($0) <= 1 }
+}
+
+// checkedPoint takes a point in screen points. The pid must own the top window at
+// that point, and no window of another pid may be over it in any layer. With
+// matchWindow, the top window must also be the window that holds the match. A second
+// window of the same pid can cover the match, and the click would land in that window.
+func checkedPoint(
+    _ pid: pid_t, _ screen: CGPoint, in all: [WindowInfo], matchWindow: CGRect? = nil
+) -> CGPoint {
     let point = CGPoint(x: screen.x.rounded(.down), y: screen.y.rounded(.down))
-    guard let top = stack.first(where: { $0.bounds.contains(point) }) else {
+    guard let top = all.first(where: { $0.layer == 0 && $0.bounds.contains(point) }) else {
         die(Exit.focusGuard, "focus guard: no window at \(point.x),\(point.y)")
     }
     if top.owner != pid {
         die(Exit.focusGuard, "focus guard: top window at \(point.x),\(point.y) is pid \(top.owner)")
+    }
+    if let matchWindow, !sameFrame(top.bounds, matchWindow) {
+        die(
+            Exit.focusGuard,
+            "focus guard: top window at \(point.x),\(point.y) is window \(top.id), not the window of the match")
     }
     let above = all.first {
         $0.layer > 0 && $0.owner != pid && $0.bounds.contains(point)
@@ -707,6 +725,7 @@ struct Match {
     let depth: Int
     let texts: [(name: String, text: String)]
     let frame: String?
+    let window: CGRect?  // The frame of the window or sheet that holds the match.
 }
 
 func attr(_ element: AXUIElement, _ name: String) -> AnyObject? {
@@ -782,12 +801,13 @@ func search(_ pid: pid_t, _ selector: Selector) -> [Match] {
     // The tree can hold a cycle. A window of a test app on this macOS read as the
     // application itself, so the application was its own child.
     var seen = Set<AXUIElement>()
-    func walk(_ element: AXUIElement, _ depth: Int) {
+    func walk(_ element: AXUIElement, _ depth: Int, _ parentWindow: CGRect?) {
         if !seen.insert(element).inserted { return }
         nodes += 1
         if depth > maxWalkDepth || nodes > maxWalkNodes { return }
         let role = attrText(element, "AXRole") ?? ""
         if role == "AXMenuBar" && !selector.menu { return }
+        let window = role == "AXWindow" || role == "AXSheet" ? frameRect(element) : parentWindow
         if selector.role == nil || selector.role == role {
             let texts = matchedAttributes.compactMap { name in
                 attrText(element, name).flatMap { $0.isEmpty ? nil : (name: name, text: $0) }
@@ -799,12 +819,14 @@ func search(_ pid: pid_t, _ selector: Selector) -> [Match] {
                 matches.append(
                     Match(
                         element: element, role: role, depth: depth, texts: texts,
-                        frame: frameText(element)))
+                        frame: frameText(element), window: window))
             }
         }
-        for child in attr(element, "AXChildren") as? [AXUIElement] ?? [] { walk(child, depth + 1) }
+        for child in attr(element, "AXChildren") as? [AXUIElement] ?? [] {
+            walk(child, depth + 1, window)
+        }
     }
-    walk(root, 0)
+    walk(root, 0, nil)
     if nodes > maxWalkNodes { fputs("uidrive: walk stopped at \(maxWalkNodes) nodes\n", stderr) }
     if matches.isEmpty { die(Exit.noMatch, "no match in \(nodes) nodes") }
     return matches
@@ -901,10 +923,17 @@ func run(_ command: Command) {
         print("\(action) \(describe(match, clip: listClip))")
     case .clickOn(let pid, let selector):
         let match = pick(search(pid, selector), selector)
+        // A page can show a button before its layout, so this is a miss that a retry can
+        // end, not an error.
         guard let frame = frameRect(match.element), !frame.isEmpty else {
-            die(Exit.error, "the match has no frame: \(describe(match, clip: listClip))")
+            die(Exit.noMatch, "the match has no frame: \(describe(match, clip: listClip))")
         }
-        postGuarded(pid, .clickAt(tool: findCliclick(), point: CGPoint(x: frame.midX, y: frame.midY)))
+        guard let window = match.window else {
+            die(Exit.error, "the match is in no window: \(describe(match, clip: listClip))")
+        }
+        postGuarded(
+            pid,
+            .clickAt(tool: findCliclick(), point: CGPoint(x: frame.midX, y: frame.midY), window: window))
         print("click-on \(describe(match, clip: listClip))")
     case .windows(let pid):
         for window in windowsOf(pid) {
