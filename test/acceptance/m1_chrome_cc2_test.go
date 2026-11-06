@@ -9,11 +9,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"syscall"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/cleotev/browser_agent/test/internal/repo"
 )
@@ -134,9 +136,9 @@ func cc2RunScript(t *testing.T, script, dir, mode, bin string, args ...string) c
 func m1RunScript(t *testing.T, sections, script, dir, mode, bin string, args ...string) cc2ScriptRun {
 	t.Helper()
 	cmd := exec.Command("/bin/bash", append([]string{script}, args...)...)
-	cmd.Env = append(repo.EnvWithout("PATH", "HOME", "LBA_HOME", "LBA_TEST_ROOT", "LBA_TEST_CHROME_HOME", "LBA_GATE_OUT", "M1_BIN", "M1_CHROME_PLIST", "M1_SECTIONS", "M1_SETTLE", "M1_STOP_TRIES", "M1_READY_TRIES", "M1_BUTTON_WAIT", "M1_PANEL_TRIES", "CC2_PID"),
+	cmd.Env = append(repo.EnvWithout("PATH", "HOME", "LBA_HOME", "LBA_TEST_ROOT", "LBA_TEST_CHROME_HOME", "LBA_GATE_OUT", "M1_BIN", "M1_CHROME_PLIST", "M1_SECTIONS", "M1_SETTLE", "M1_STOP_TRIES", "M1_READY_TRIES", "M1_BUTTON_WAIT", "M1_PANEL_TRIES", "M1_PANEL_POLL", "CC2_PID"),
 		"PATH="+dir+":/usr/bin:/bin", "HOME=/var/empty", "M1_BIN="+bin, "M1_CHROME_PLIST="+filepath.Join(dir, "Info.plist"),
-		"M1_SETTLE=0", "M1_STOP_TRIES=1", "M1_READY_TRIES=1", "M1_BUTTON_WAIT=0", "M1_PANEL_TRIES=1", "M1STUB_DIR="+dir, "M1STUB_MODE="+mode, "CC2_PID=1")
+		"M1_SETTLE=0", "M1_STOP_TRIES=1", "M1_READY_TRIES=1", "M1_BUTTON_WAIT=0", "M1_PANEL_TRIES=1", "M1_PANEL_POLL=0", "M1STUB_DIR="+dir, "M1STUB_MODE="+mode, "CC2_PID=1")
 	if sections != "" {
 		cmd.Env = append(cmd.Env, "M1_SECTIONS="+sections)
 	}
@@ -236,6 +238,111 @@ func TestM1ChromeScriptRule(t *testing.T) {
 	if strings.Contains(script, "$(m1_scratch_file") || strings.Contains(script, "$(m1_scratch_home") {
 		t.Error("in $( ) the guard cannot end a step")
 	}
+}
+
+// jq -R damages a long line of multi-byte text (issue 61). No reader of a probe file may
+// use it. test/investigate/run.sh has its two readers of server.log, which holds short
+// ASCII lines. A new reader must change the count here.
+func TestGateNoRawJQOnProbeOutput(t *testing.T) {
+	raw := regexp.MustCompile(`jq\b[^|]*\s(-[a-zA-Z]*R\b|--raw-input\b)`)
+	for file, want := range map[string]int{"m1_chrome.sh": 0, "m1_lifecycle.sh": 0, filepath.Join("..", "investigate", "run.sh"): 2} {
+		got := 0
+		for _, line := range strings.Split(strings.ReplaceAll(cc2Read(t, file), "\\\n", " "), "\n") {
+			if !strings.HasPrefix(strings.TrimSpace(line), "#") && raw.MatchString(line) {
+				got++
+			}
+		}
+		if got != want {
+			t.Errorf("%s: %d readers with jq -R, want %d", file, got, want)
+		}
+	}
+}
+
+// cc2LongText has 120,000 code points of 1 to 4 bytes, so an edge of any part of the
+// line can fall inside a character.
+func cc2LongText() string { return strings.Repeat("aé日😀", 30_000) }
+
+// cc2CutInRune returns line up to the middle of its last 😀, as a probe that has not
+// finished the line leaves it.
+func cc2CutInRune(line string) string { return line[:strings.LastIndex(line, "😀")+2] }
+
+// cc2WantSameText checks that a reader kept the long text with no change.
+func cc2WantSameText(t *testing.T, got, want string) {
+	t.Helper()
+	if got != want {
+		t.Errorf("text has %d code points and %d U+FFFD, want %d code points and none",
+			utf8.RuneCountInString(got), strings.Count(got, "\uFFFD"), utf8.RuneCountInString(want))
+	}
+}
+
+// cc2BlockCase runs cc2_block with the output file in $1 and body before it.
+func cc2BlockCase(t *testing.T, content, body string, step int) cc2ScriptRun {
+	t.Helper()
+	dir := cc2Stubs(t, nil)
+	file := filepath.Join(t.TempDir(), "long.out")
+	cc2Write(t, file, content, 0o600)
+	run := fmt.Sprintf("CC2_OUT=$1\nLBA_GATE_OUT=${1%%/*}\n%s\ncc2_block %d", body, step)
+	return m1RunScript(t, "", cc2Copy(t, `m1_main "$@"`, run), dir, "", dir, file)
+}
+
+// cc2WantLongBlock checks that the block of a run has the text with no change.
+func cc2WantLongBlock(t *testing.T, r cc2ScriptRun, text string) {
+	t.Helper()
+	if r.code != 0 {
+		t.Fatalf("exit %d\n%.300s", r.code, r.out)
+	}
+	var block struct {
+		Page struct {
+			Text string `json:"text"`
+		} `json:"page"`
+	}
+	if err := json.Unmarshal([]byte(r.out), &block); err != nil {
+		t.Fatalf("%v\n%.300s", err, r.out)
+	}
+	cc2WantSameText(t, block.Page.Text, text)
+}
+
+// TestM1ChromeBlockLongLine runs the reader of UC3-long on the failure of a live G1:
+// jq -R gave 100,015 code points and 25 U+FFFD from a text of 100,000 and none. A line
+// that a live probe has not finished must not fail the step either.
+func TestM1ChromeBlockLongLine(t *testing.T) {
+	t.Parallel()
+	text := cc2LongText()
+	data, err := json.Marshal(map[string]any{"page": map[string]any{"text": text}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	long := cc2Reply(3, string(data))
+	if !strings.Contains(long, "😀") {
+		t.Fatal("the line must hold raw multi-byte text, as the probe prints it")
+	}
+	next := cc2Reply(4, string(data))
+	cut := cc2CutInRune(next)
+	head := cc2Reply(1, `{}`) + "\n" + long + "\n"
+
+	t.Run("whole", func(t *testing.T) {
+		t.Parallel()
+		cc2WantLongBlock(t, cc2BlockCase(t, head, "", 3), text)
+	})
+	t.Run("cut line after it", func(t *testing.T) {
+		t.Parallel()
+		cc2WantLongBlock(t, cc2BlockCase(t, head+cut, "", 3), text)
+	})
+	// The probe still runs, so the wait goes on until the line has its end.
+	t.Run("cut line ends later", func(t *testing.T) {
+		t.Parallel()
+		rest := filepath.Join(t.TempDir(), "rest")
+		cc2Write(t, rest, next[len(cut):]+"\n", 0o600)
+		body := fmt.Sprintf("CC2_PROBES=\"$$:long\"\n(sleep 1; cat -- %q >> \"$CC2_OUT\") &", rest)
+		cc2WantLongBlock(t, cc2BlockCase(t, head+cut, body, 4), text)
+	})
+	t.Run("cut line and no probe", func(t *testing.T) {
+		t.Parallel()
+		r := cc2BlockCase(t, head+cut, "", 4)
+		if r.code != 1 || !strings.Contains(r.out, "no reply to probe step 4") {
+			t.Errorf("exit %d\n%.300s", r.code, r.out)
+		}
+	})
 }
 
 func TestM1ChromeStubRunCC2(t *testing.T) {

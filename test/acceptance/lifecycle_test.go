@@ -1258,6 +1258,12 @@ func lcScriptCode(t *testing.T) []lcShellLine {
 func lcRunScript(t *testing.T, env []string, args ...string) (string, string, int) {
 	t.Helper()
 	_, path := lcScriptPath(t)
+	return lcRunScriptAt(t, path, env, args...)
+}
+
+// lcRunScriptAt is lcRunScript on a copy of the script.
+func lcRunScriptAt(t *testing.T, path string, env []string, args ...string) (string, string, int) {
+	t.Helper()
 	cmd := exec.Command("/bin/bash", append([]string{path}, args...)...)
 	cmd.Env = env
 	var stdout, stderr bytes.Buffer
@@ -1278,7 +1284,9 @@ func lcScript(t *testing.T, b launchChainTools) {
 	t.Run("dry_run", lcScriptDryRun)
 	t.Run("static", lcScriptStatic)
 	t.Run("parse", func(t *testing.T) { lcScriptParse(t, b) })
+	t.Run("long_line", lcScriptLongLine)
 	t.Run("pick", lcScriptPick)
+	t.Run("click", lcScriptClick)
 	t.Run("make", lcScriptMake)
 }
 
@@ -1394,7 +1402,7 @@ func lcScriptStatic(t *testing.T) {
 func lcWantShellLines(t *testing.T, code []lcShellLine) {
 	t.Helper()
 	const started = `SCRATCH_PID=$("$GATE_BIN/scratch" start --owner $$)`
-	starts := 0
+	starts, clicks := 0, 0
 	for _, l := range code {
 		line := strings.TrimSpace(l.text)
 		if lcSetE.MatchString(line) {
@@ -1418,12 +1426,32 @@ func lcWantShellLines(t *testing.T, code []lcShellLine) {
 			line != `for child in $(pg`+`rep -P "$SCRATCH_PID"); do` {
 			t.Errorf("a process list by another form: %q", line)
 		}
-		if strings.Contains(line, "ui press") && l.fn != "ui_press" && l.fn != "ui_show_menu" {
-			t.Errorf("a press outside ui_press: %q in %q", line, l.fn)
+		if strings.Contains(line, "ui press") && l.fn != "ui_show_menu" {
+			t.Errorf("a press outside ui_show_menu: %q in %q", line, l.fn)
+		}
+		if strings.Contains(line, `ui "$verb"`) && l.fn != "ui_act" {
+			t.Errorf("an action outside ui_act: %q in %q", line, l.fn)
+		}
+		if strings.Contains(line, "ui_act ") && l.fn != "ui_press" && l.fn != "ui_click" {
+			t.Errorf("ui_act outside ui_press and ui_click: %q in %q", line, l.fn)
+		}
+		if strings.Contains(line, "click-on") && l.fn != "ui_click" {
+			t.Errorf("a click-on outside ui_click: %q in %q", line, l.fn)
+		}
+		// AXPress on a web button fires no event (issue 58). The Reload button is the one
+		// web button of this script. All other presses act on Chrome's own window.
+		if strings.Contains(line, "--name Reload") && strings.Contains(line, "ui_press") {
+			t.Errorf("a press of Reload: %q in %q", line, l.fn)
+		}
+		if strings.Contains(line, "ui_click deepest --role AXButton --name Reload") {
+			clicks++
 		}
 	}
 	if starts != 1 {
 		t.Errorf("%d lines set the pid from scratch start, want 1", starts)
+	}
+	if clicks != 1 {
+		t.Errorf("%d clicks of Reload, want 1", clicks)
 	}
 }
 
@@ -1574,7 +1602,120 @@ func lcScriptParse(t *testing.T, b launchChainTools) {
 	}
 }
 
-// lcScriptPick checks each press rule with rows in the form of uidrive list.
+// lcScriptLongLine runs the readers on a line of more than 100,000 code points of
+// multi-byte text, then on a last line that the probe has not finished. jq -R damages
+// the first, and a plain jq fails at the second (issue 61).
+func lcScriptLongLine(t *testing.T) {
+	block := func(message string) string {
+		data, err := json.Marshal(map[string]any{
+			"code": "cdp_error", "message": message, "events": []any{map[string]any{"name": "debugger_detached"}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	text := cc2LongText()
+	file := filepath.Join(t.TempDir(), "probe.out")
+	lcWrite(t, file, cc2Reply(1, block(text))+"\n"+cc2Reply(3, block("short"))+"\n"+cc2Reply(4, `{"tab_id":1}`)+"\n"+
+		cc2CutInRune(cc2Reply(2, block("😀"))))
+
+	got := lcParse(t, file, 1)
+	cc2WantSameText(t, got["message"], text)
+	lcWantFields(t, 1, got, map[string]string{"status": "result", "code": "cdp_error", "events": "1", "run_events": "2"})
+	lcWantFields(t, 3, lcParse(t, file, 3), map[string]string{"status": "result", "run_events": "2"})
+	lcWantFields(t, 4, lcParse(t, file, 4), map[string]string{"status": "result", "tab": "1", "ok": "true"})
+	if _, stderr, code := lcRunScript(t, os.Environ(), "--parse", file, "2"); code != 1 || !strings.Contains(stderr, "no step 2") {
+		t.Errorf("a cut line: exit %d, stderr %.300q", code, stderr)
+	}
+}
+
+// lcClickRun runs ui_click on Reload with a stub uidrive and a stub scratch, and returns
+// the uidrive calls with the pid left out, and the exit code of ui_click. codes holds
+// the exit codes of each click-on.
+func lcClickRun(t *testing.T, codes []string, rows, realBefore string) ([]string, int) {
+	t.Helper()
+	const pid = "1000001"
+	root := t.TempDir()
+	stubs := filepath.Join(root, "bin")
+	cc2Write(t, filepath.Join(stubs, "scratch"), "#!/bin/bash\necho "+pid+"\n", 0o700)
+	cc2Write(t, filepath.Join(stubs, "uidrive"), `#!/bin/bash
+printf '%s\n' "$*" >> "$STUB/calls"
+case $1 in
+  click-on)
+    n=$(($(cat "$STUB/n" 2> /dev/null || echo 0) + 1))
+    echo "$n" > "$STUB/n"
+    code=$(sed -n "${n}p" "$STUB/codes")
+    exit "${code:-0}"
+    ;;
+  list) cat "$STUB/rows" ;;
+esac
+`, 0o700)
+	lcWrite(t, filepath.Join(root, "codes"), strings.Join(codes, "\n")+"\n")
+	lcWrite(t, filepath.Join(root, "rows"), rows)
+	lcWrite(t, filepath.Join(root, "home", "gate", "real-before"), realBefore+"\n")
+	_, path := lcScriptPath(t)
+	script := strings.Replace(cc2Read(t, path), `main "$@"`,
+		`SCRATCH_PID=`+pid+`; OUT=$STUB; LOG=$STUB/log
+ui_click deepest --role AXButton --name Reload`, 1)
+	file := filepath.Join(root, "test", "acceptance", "m1_lifecycle.sh")
+	cc2Write(t, file, script, 0o700)
+	_, _, code := lcRunScriptAt(t, file, []string{"PATH=/usr/bin:/bin", "STUB=" + root, "GATE_BIN=" + stubs, "LBA_TEST_CHROME_HOME=" + filepath.Join(root, "home")})
+	var calls []string
+	if data, err := os.ReadFile(filepath.Join(root, "calls")); err == nil {
+		for line := range strings.Lines(string(data)) {
+			verb, rest, ok := strings.Cut(strings.TrimSpace(line), " "+pid)
+			if !ok {
+				t.Errorf("a call with another pid: %q", line)
+			}
+			calls = append(calls, verb+rest)
+		}
+	}
+	return calls, code
+}
+
+// lcScriptClick runs what EXT-RELOAD sends to the Reload button of the extensions page.
+// G3 is what proves the click on a real page. Here the route to it gets a run on each
+// exit code.
+func lcScriptClick(t *testing.T) {
+	const (
+		sel  = " --role AXButton --name Reload"
+		deep = "[0] role=AXButton depth=9 AXTitle=\"Reload\" frame=1,2,3,4\n[1] role=AXButton depth=20 AXTitle=\"Reload\" frame=5,6,7,8\n"
+		tie  = "[0] role=AXButton depth=9 AXTitle=\"Reload\" frame=1,2,3,4\n[1] role=AXButton depth=9 AXTitle=\"Reload\" frame=5,6,7,8\n"
+	)
+	click := "click-on" + sel
+	list := "list" + sel
+	for _, c := range []struct {
+		name, rows string
+		codes      []string
+		code       int
+		calls      []string
+	}{
+		{"one match", deep, []string{"0"}, 0, []string{click}},
+		{"two matches take the deepest", deep, []string{"5", "0"}, 0, []string{click, list, click + " --index 1"}},
+		{"no row fits the rule", tie, []string{"5"}, 5, []string{click, list}},
+		{"focus comes back", deep, []string{"3", "0"}, 0, []string{click, "activate", click}},
+		{"focus stays away", deep, []string{"3", "3"}, 3, []string{click, "activate", click}},
+		{"no frame yet", deep, []string{"4", "0"}, 0, []string{click, click}},
+		{"other failure", deep, []string{"1"}, 1, []string{click}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			calls, code := lcClickRun(t, c.codes, c.rows, "1")
+			if code != c.code || !slices.Equal(calls, c.calls) {
+				t.Errorf("exit %d and calls %q, want %d and %q", code, calls, c.code, c.calls)
+			}
+		})
+	}
+	t.Run("a pid of the real Chrome", func(t *testing.T) {
+		t.Parallel()
+		if calls, code := lcClickRun(t, []string{"0"}, deep, "1000001"); code != 93 || calls != nil {
+			t.Errorf("exit %d and calls %q, want 93 and none", code, calls)
+		}
+	})
+}
+
+// lcScriptPick checks each rule of a press or click with rows in the form of uidrive list.
 func lcScriptPick(t *testing.T) {
 	const (
 		cancel  = `[%d] role=AXButton depth=9 AXDescription="Cancel" frame=1,2,3,4`
