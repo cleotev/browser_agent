@@ -262,8 +262,10 @@ func TestFrontPrintsPidOrFailsClosed(t *testing.T) {
 	bin := buildUidrive(t)
 	out, err := exec.Command(bin, "front").Output()
 	if err != nil {
-		if got := exitCode(t, bin, "front"); got != exitFocusGuard {
-			t.Errorf("front: exit %d, want 0 or %d", got, exitFocusGuard)
+		// This reads the exit of the same run. A new run can pass after a change of focus.
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) || exit.ExitCode() != exitFocusGuard {
+			t.Errorf("front: %v, want exit 0 or %d", err, exitFocusGuard)
 		}
 		return
 	}

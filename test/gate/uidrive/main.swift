@@ -307,14 +307,18 @@ func frontPid() -> pid_t? {
     return parseFrontPid(asn: asn, info: info)
 }
 
+// The main thread has no autorelease pool, and with none, each read kept two file
+// descriptors open to the end of the process.
 func capture(_ path: String, _ args: [String]) -> String? {
-    let pipe = Pipe()
-    guard case .exited(0) = runLimited(path, args, limit: frontReadLimit, stdout: pipe) else {
-        return nil
+    autoreleasepool {
+        let pipe = Pipe()
+        guard case .exited(0) = runLimited(path, args, limit: frontReadLimit, stdout: pipe) else {
+            return nil
+        }
+        // The read ends at the close of the last write end, so this one must close too.
+        try? pipe.fileHandleForWriting.close()
+        return String(bytes: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)
     }
-    // The read ends at the close of the last write end, so this one must close too.
-    try? pipe.fileHandleForWriting.close()
-    return String(bytes: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)
 }
 
 // One line, such as ASN:0x0-0xd00d: and nothing else.
@@ -367,6 +371,8 @@ struct DragFault {
     let message: String
 }
 
+let stopSignals = [SIGTERM, SIGINT, SIGHUP]
+
 // The handler sets this, and a drag reads it between steps.
 var stopSignal: sig_atomic_t = 0
 
@@ -375,9 +381,21 @@ var stopSignal: sig_atomic_t = 0
 // Only SIGKILL can leave the button down, and the hold cap bounds every other run.
 func catchStopSignals() {
     signal(SIGPIPE, SIG_IGN)
-    for number in [SIGTERM, SIGINT, SIGHUP] {
+    for number in stopSignals {
         signal(number) { stopSignal = $0 }
     }
+}
+
+// A held key must not outlive this process either. The signals wait until the body
+// ends, and then they act as usual. A key takes no handler, so that type stops at once.
+func holdingStopSignals(_ body: () -> Void) {
+    var stop = sigset_t()
+    sigemptyset(&stop)
+    for number in stopSignals { sigaddset(&stop, number) }
+    var before = sigset_t()
+    sigprocmask(SIG_BLOCK, &stop, &before)
+    body()
+    sigprocmask(SIG_SETMASK, &before, nil)
 }
 
 func stopFault() -> DragFault? {
@@ -422,8 +440,11 @@ func postGuarded(_ pid: pid_t, _ input: Input) {
         func sendFault(_ verb: String, _ run: ToolRun) -> DragFault? {
             run.failure.map { DragFault(code: Exit.error, message: "cliclick \(verb): \($0)") }
         }
+        // A signal to the process group also stops lsappinfo, and that reads as
+        // unknown, so the signal comes first.
         func focusLost() -> DragFault? {
-            focusFault(pid).map { DragFault(code: Exit.focusGuard, message: $0) }
+            let fault = focusFault(pid)
+            return stopFault() ?? fault.map { DragFault(code: Exit.focusGuard, message: $0) }
         }
         // This runs with the button down. It must never call die, or the release
         // below would not run.
@@ -468,9 +489,11 @@ func postGuarded(_ pid: pid_t, _ input: Input) {
     requireFront(pid)
     switch input {
     case .key(let down, let up):
-        deliver(down)
-        usleep(keyHold)
-        deliver(up)
+        holdingStopSignals {
+            deliver(down)
+            usleep(keyHold)
+            deliver(up)
+        }
     case .click(let tool, let x, let y, let right):
         deliverClick(tool, clickTarget(pid, x, y), right: right)
     case .drag(let tool, let from, let to, let holdMs):

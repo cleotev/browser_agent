@@ -341,7 +341,8 @@ func (p *pipeRun) loadUnpacked(ext string) error {
 }
 
 // answerDialog gives the panel the folder path. Each step checks the front pid
-// first, so a key never reaches another program.
+// first. A key has no target, so a change of focus just after a guard can send it
+// to another program. test/gate/README.md has this under Key delivery.
 func answerDialog(d driver, clock clock, t timing, pid int, path string) error {
 	if err := d.activate(pid); err != nil {
 		return err

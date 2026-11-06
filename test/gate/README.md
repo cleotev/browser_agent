@@ -144,7 +144,7 @@ These come from spec 17.1, "Gate runs", item 4.
 | `SKIP self-test` | A dry run. |
 | `SKIP self-test: a check failed` | No dry run, and a check failed. No Chrome started. |
 
-The checks are `accessibility`, `screen recording`, `screen unlocked`, `Chrome version`, `cliclick`, and `front pid`, in this order. `uidrive check` answers all but the version, so with no `uidrive` those five lines fail. `front pid` runs the query of the focus guard. It fails if the query fails, and no person can fix that. A Chrome below major 156 fails. A Chrome above 156.0.8078.80 passes with a note. The version comes from the app bundle, so Chrome does not run.
+The checks are `accessibility`, `screen recording`, `screen unlocked`, `Chrome version`, `cliclick`, and `front pid`, in this order. `uidrive check` answers all but the version, so with no `uidrive` those five lines fail. `front pid` runs the query of the focus guard. It fails if the query fails. No grant fixes that. A change of focus during the read also fails it, and then a new run passes. A Chrome below major 156 fails. A Chrome above 156.0.8078.80 passes with a note. The version comes from the app bundle, so Chrome does not run.
 
 The self-test prints `PASS` lines for `setup run`, `lock pid`, `ps`, `host log`, `Cancel press`, `detach:canceled_by_user`, and `real pids unchanged`. Then it prints `PASS self-test`, or `FAIL self-test: <reason>` with the kept home in the reason.
 
@@ -241,7 +241,7 @@ Every guard reads the front pid in the same way. It runs `/usr/bin/lsappinfo fro
 
 Keys go through `.cghidEventTap`, because `keysUseGlobalTap` in `main.swift` is `true`. With `postToPid`, a live run sent all four keys of the dialog behind their guards, and the file panel did not change. So a key now has no target: it goes to the front app. The guard before each key is the only thing that keeps it out of another app. A change of focus in the moment after a guard is not covered.
 
-A key is held for 30 ms, and `key` waits 20 ms before it exits. A run with no hold, no wait, and a `Typed` wait of 0.5 s typed the path, but Return left the go-to sheet open. A run with the hold, the wait, and a `Typed` wait of 1 s passed. The runs do not show which of the three changes did it.
+A key is held for 30 ms, and `key` waits 20 ms before it exits. During the hold, SIGTERM, SIGINT, and SIGHUP wait until the up event is out, so only SIGKILL can leave a key down. A run with no hold, no wait, and a `Typed` wait of 0.5 s typed the path, but Return left the go-to sheet open. A run with the hold, the wait, and a `Typed` wait of 1 s passed. The runs do not show which of the three changes did it.
 
 ## The G3 script
 

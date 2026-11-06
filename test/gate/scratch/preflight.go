@@ -90,24 +90,21 @@ func Preflight(o PreflightOptions) error {
 	g, err := o.Grants()
 	checkGrants(g, err, line, person)
 	checkChrome(o, line)
-	switch {
-	case err != nil:
-		line(false, "cliclick", err.Error())
-	case !g.cliclick:
-		line(false, "cliclick", "not in PATH, /opt/homebrew/bin, or /usr/local/bin")
-	default:
-		line(true, "cliclick", "")
+	checkLine := func(name string, ok bool, why string) {
+		switch {
+		case err != nil:
+			line(false, name, err.Error())
+		case !ok:
+			line(false, name, why)
+		default:
+			line(true, name, "")
+		}
 	}
+	checkLine("cliclick", g.cliclick, "not in PATH, /opt/homebrew/bin, or /usr/local/bin")
 	// A focus guard refuses every key if this query fails, so it shows here, before
-	// any Chrome starts. It takes no grant, so no person can fix it.
-	switch {
-	case err != nil:
-		line(false, "front pid", err.Error())
-	case !g.frontKnown:
-		line(false, "front pid", "uidrive front cannot read the front pid")
-	default:
-		line(true, "front pid", "")
-	}
+	// any Chrome starts. No grant fixes it. A change of focus during the read also
+	// fails it, and then a new run passes.
+	checkLine("front pid", g.frontKnown, "uidrive front cannot read the front pid")
 
 	switch {
 	case o.DryRun:
