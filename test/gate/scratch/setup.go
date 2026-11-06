@@ -29,7 +29,8 @@ type timing struct {
 	Confirm time.Duration // Between the two return keys.
 }
 
-// defaultTiming holds the waits of the spike.
+// defaultTiming holds the waits of the spike. Typed is longer: test/gate/README.md
+// has why under Key delivery.
 var defaultTiming = timing{
 	Reply:   20 * time.Second,
 	Ready:   20 * time.Second,
@@ -39,7 +40,7 @@ var defaultTiming = timing{
 	Panel:   2 * time.Second,
 	Focus:   500 * time.Millisecond,
 	GoSheet: time.Second,
-	Typed:   500 * time.Millisecond,
+	Typed:   time.Second,
 	Confirm: time.Second,
 }
 
@@ -341,7 +342,8 @@ func (p *pipeRun) loadUnpacked(ext string) error {
 }
 
 // answerDialog gives the panel the folder path. Each step checks the front pid
-// first, so a key never reaches another program.
+// first. A key has no target, so a change of focus just after a guard can send it
+// to another program. test/gate/README.md has this under Key delivery.
 func answerDialog(d driver, clock clock, t timing, pid int, path string) error {
 	if err := d.activate(pid); err != nil {
 		return err

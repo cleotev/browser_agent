@@ -64,12 +64,12 @@ func TestUIDriveArgs(t *testing.T) {
 }
 
 func TestUIDriveCheck(t *testing.T) {
-	d := scriptDriver(t, `printf 'accessibility=true\nscreen_recording=false\nscreen_locked=true\ncliclick=true\n'`)
+	d := scriptDriver(t, `printf 'accessibility=true\nscreen_recording=false\nscreen_locked=true\ncliclick=true\nfront_known=true\n'`)
 	g, err := d.Check()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := (Grants{accessibility: true, screenLocked: true, cliclick: true}); g != want {
+	if want := (Grants{accessibility: true, screenLocked: true, cliclick: true, frontKnown: true}); g != want {
 		t.Errorf("grants = %+v", g)
 	}
 }
@@ -79,8 +79,10 @@ func TestParseCheckBadOutput(t *testing.T) {
 		"",
 		"accessibility=true\nscreen_recording=true\n",
 		"accessibility=true\nscreen_recording=true\nscreen_locked=false\n",
-		"accessibility=1\nscreen_recording=true\nscreen_locked=false\ncliclick=true\n",
-		"accessibility=true\nscreen_recording=true\nscreen_locked=false\ncliclick=yes\n",
+		"accessibility=true\nscreen_recording=true\nscreen_locked=false\ncliclick=true\n",
+		"accessibility=1\nscreen_recording=true\nscreen_locked=false\ncliclick=true\nfront_known=true\n",
+		"accessibility=true\nscreen_recording=true\nscreen_locked=false\ncliclick=yes\nfront_known=true\n",
+		"accessibility=true\nscreen_recording=true\nscreen_locked=false\ncliclick=true\nfront_known=unknown\n",
 		"nonsense\n",
 	} {
 		if g, err := parseCheck(out); err == nil {

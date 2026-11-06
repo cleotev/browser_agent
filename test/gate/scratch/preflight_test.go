@@ -60,7 +60,7 @@ func preflightBed(t *testing.T) (PreflightOptions, *bytes.Buffer, *bool) {
 	selfTest := false
 	chrome, _ := gatetest.FakeApp(t, "156.0.8078.80")
 	return PreflightOptions{
-		Grants:   grantsOf(Grants{accessibility: true, screenRecording: true, cliclick: true}),
+		Grants:   grantsOf(Grants{accessibility: true, screenRecording: true, cliclick: true, frontKnown: true}),
 		Chrome:   chrome,
 		Out:      &out,
 		SelfTest: func() error { selfTest = true; return nil },
@@ -76,7 +76,7 @@ func TestPreflightAllPass(t *testing.T) {
 		t.Error("no self-test")
 	}
 	for _, want := range []string{"PASS accessibility", "PASS screen recording", "PASS screen unlocked",
-		"PASS Chrome version: 156.0.8078.80", "PASS cliclick\n", "PASS self-test"} {
+		"PASS Chrome version: 156.0.8078.80", "PASS cliclick\n", "PASS front pid\n", "PASS self-test"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("no %q in %q", want, out.String())
 		}
@@ -85,7 +85,7 @@ func TestPreflightAllPass(t *testing.T) {
 
 func TestPreflightMissingGrantNeedsPerson(t *testing.T) {
 	o, out, selfTest := preflightBed(t)
-	o.Grants = grantsOf(Grants{screenRecording: true, cliclick: true})
+	o.Grants = grantsOf(Grants{screenRecording: true, cliclick: true, frontKnown: true})
 	if err := Preflight(o); !errors.Is(err, errPreflight) {
 		t.Fatalf("err = %v", err)
 	}
@@ -101,7 +101,7 @@ func TestPreflightMissingGrantNeedsPerson(t *testing.T) {
 
 func TestPreflightLockedScreen(t *testing.T) {
 	o, out, _ := preflightBed(t)
-	o.Grants = grantsOf(Grants{accessibility: true, screenRecording: true, screenLocked: true, cliclick: true})
+	o.Grants = grantsOf(Grants{accessibility: true, screenRecording: true, screenLocked: true, cliclick: true, frontKnown: true})
 	if err := Preflight(o); !errors.Is(err, errPreflight) {
 		t.Fatalf("err = %v", err)
 	}
@@ -123,13 +123,33 @@ func TestPreflightNoCliclick(t *testing.T) {
 	}
 }
 
+// A guard refuses every key if the front pid is unknown, so no Chrome may start.
+func TestPreflightFrontUnknownStopsBeforeChrome(t *testing.T) {
+	o, out, ran := preflightBed(t)
+	o.Grants = grantsOf(Grants{accessibility: true, screenRecording: true, cliclick: true})
+	if err := Preflight(o); !errors.Is(err, errPreflight) {
+		t.Fatalf("err = %v", err)
+	}
+	if *ran {
+		t.Error("the self-test ran")
+	}
+	for _, want := range []string{"FAIL front pid: uidrive front cannot read the front pid", "SKIP self-test: a check failed"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("no %q in %q", want, out.String())
+		}
+	}
+	if strings.Contains(out.String(), "NEEDS PERSON") {
+		t.Errorf("no grant fixes this, but the output asks a person: %q", out.String())
+	}
+}
+
 func TestPreflightUidriveMissing(t *testing.T) {
 	o, out, _ := preflightBed(t)
 	o.Grants = func() (Grants, error) { return Grants{}, errors.New("no uidrive") }
 	if err := Preflight(o); !errors.Is(err, errPreflight) {
 		t.Fatalf("err = %v", err)
 	}
-	for _, name := range []string{"accessibility", "screen recording", "screen unlocked", "cliclick"} {
+	for _, name := range []string{"accessibility", "screen recording", "screen unlocked", "cliclick", "front pid"} {
 		if want := "FAIL " + name + ": no uidrive"; !strings.Contains(out.String(), want) {
 			t.Errorf("no %q in %q", want, out.String())
 		}

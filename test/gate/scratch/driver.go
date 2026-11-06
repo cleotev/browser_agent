@@ -29,6 +29,7 @@ type Grants struct {
 	screenRecording bool
 	screenLocked    bool
 	cliclick        bool // uidrive found the program that it clicks with.
+	frontKnown      bool // uidrive read the front pid, by the query of its guard.
 }
 
 // driver controls the native window of one pid.
@@ -89,7 +90,7 @@ func (u UIDrive) run(args ...string) (string, error) {
 	return "", fmt.Errorf("scratch: uidrive %s: %w: %s", args[0], err, detail)
 }
 
-// Check parses the four lines of uidrive check. A missing or odd line is an
+// Check parses the five lines of uidrive check. A missing or odd line is an
 // error, so an unknown state never reads as a grant.
 func (u UIDrive) Check() (Grants, error) {
 	out, err := u.run("check")
@@ -108,7 +109,7 @@ func parseCheck(out string) (Grants, error) {
 		}
 		values[name] = value == "true"
 	}
-	for _, name := range []string{"accessibility", "screen_recording", "screen_locked", "cliclick"} {
+	for _, name := range []string{"accessibility", "screen_recording", "screen_locked", "cliclick", "front_known"} {
 		if _, ok := values[name]; !ok {
 			return Grants{}, fmt.Errorf("scratch: uidrive check: no line %s", name)
 		}
@@ -118,6 +119,7 @@ func parseCheck(out string) (Grants, error) {
 		screenRecording: values["screen_recording"],
 		screenLocked:    values["screen_locked"],
 		cliclick:        values["cliclick"],
+		frontKnown:      values["front_known"],
 	}, nil
 }
 
