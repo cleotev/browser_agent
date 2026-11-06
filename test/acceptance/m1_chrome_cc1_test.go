@@ -764,7 +764,7 @@ func TestM1ChromeUC8PanelOrder(t *testing.T) {
 	if ax := cc2Read(t, filepath.Join(out, "uc8-closed.ax")); strings.Contains(ax, "Close Side Panel") {
 		t.Errorf("uc8-closed.ax still has the panel:\n%s", ax)
 	}
-	stamp := regexp.MustCompile(`uc8-panel-reopened-after-call\.png \(newest page_text row later than the close at \d\d:\d\d:\d\d, `)
+	stamp := regexp.MustCompile(`uc8-panel-reopened-after-call\.png \(newest page_text row later than the close at \d\d:\d\d:\d\d\)`)
 	if table := cc2Read(t, filepath.Join(out, "M1.md")); !stamp.MatchString(table) {
 		t.Errorf("no image and close time in the rows:\n%s", table)
 	}
@@ -774,9 +774,16 @@ func TestM1ChromeUC8PanelOrder(t *testing.T) {
 // reach the row whole, and the image must still be taken.
 func TestM1ChromeUC8PanelMiss(t *testing.T) {
 	t.Parallel()
-	for _, tt := range []struct{ mode, want string }{
-		{"panel-stays", "No close read in uc8-closed.ax."},
-		{"no-later-row", `No 2 of AXValue="page_text" in uc8-reopened-panel.ax.`},
+	const (
+		noClose = "No close read in uc8-closed.ax."
+		noRow   = `No 2 of AXValue="page_text" in uc8-reopened-panel.ax.`
+	)
+	for _, tt := range []struct {
+		mode string
+		want []string
+	}{
+		{"panel-stays", []string{noClose, noRow, "uc8-panel-reopened-after-call.png"}},
+		{"no-later-row", []string{noRow, "uc8-panel-reopened-after-call.png"}},
 	} {
 		t.Run(tt.mode, func(t *testing.T) {
 			t.Parallel()
@@ -786,8 +793,11 @@ func TestM1ChromeUC8PanelMiss(t *testing.T) {
 				t.Fatalf("exit %d\n%s", r.code, r.out)
 			}
 			out := filepath.Join(dir, "gate", "out")
-			if table := cc2Read(t, filepath.Join(out, "M1.md")); !strings.Contains(table, tt.want) {
-				t.Errorf("no %q in the rows:\n%s", tt.want, table)
+			table := cc2Read(t, filepath.Join(out, "M1.md"))
+			for _, want := range tt.want {
+				if !strings.Contains(table, want) {
+					t.Errorf("no %q in the rows:\n%s", want, table)
+				}
 			}
 			for _, name := range cc1Images {
 				if info, err := os.Stat(filepath.Join(out, name)); err != nil || info.Size() == 0 {

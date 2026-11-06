@@ -39,7 +39,8 @@ uc8_rows() {
       ;;
     3)
       cat "$dir/canned/ax"
-      if [ "$mode" != no-later-row ] && [ -e "$LBA_GATE_OUT/uc8.go" ]; then
+      # A panel that stayed open closes on this press, so it shows no row.
+      if [ "$mode" != no-later-row ] && [ "$mode" != panel-stays ] && [ -e "$LBA_GATE_OUT/uc8.go" ]; then
         echo '[9] role=AXStaticText depth=20 AXValue="page_text"'
       fi
       ;;

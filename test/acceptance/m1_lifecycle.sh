@@ -183,11 +183,13 @@ in_list() {
 # one JSON object per line, so only the last line can be a part. There, jq stops after
 # the lines before it and fails, so its exit code and its message mean nothing.
 
-# step_line prints the final line of a step.
+# step_line prints the final line of a step. Under pipefail, the exit code of jq would
+# reach a caller that reads the exit code of its pipe, such as step_ok.
 step_line() {
-  /usr/bin/jq -c --argjson s "$2" \
-    'select(.step == $s and (.kind == "call" or .kind == "method"))' "$1" 2> /dev/null |
-    tail -n 1
+  {
+    /usr/bin/jq -c --argjson s "$2" \
+      'select(.step == $s and (.kind == "call" or .kind == "method"))' "$1" 2> /dev/null || true
+  } | tail -n 1
 }
 
 step_status() { step_line "$1" "$2" | /usr/bin/jq -r .status; }

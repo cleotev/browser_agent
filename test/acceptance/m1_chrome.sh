@@ -815,7 +815,7 @@ cc1_panel_gone() {
       before=$now
     fi
     n=$((n + 1))
-    sleep "$CC1_PANEL_POLL"
+    [ "$n" = "$CC1_CLOSE_TRIES" ] || sleep "$CC1_PANEL_POLL"
   done
   printf 'NOTE the panel did not read as closed in %s-closed.ax after %s tries\n' "$1" "$CC1_CLOSE_TRIES"
   CC1_PANEL="$CC1_PANEL No close read in $1-closed.ax."
@@ -1054,8 +1054,9 @@ cc1_nav_samedoc() {
 # Exit of CC1. A second subagent reads them with the note of the row, so the file name
 # and the note say what each one shows. The state after the second press is a toggle
 # from general knowledge, so that image decides it. The third press opens the panel
-# again: the panel log has seconds, so the wait of one poll puts the row of the call in
-# a later second than the time in the note.
+# again: the panel log has seconds, so the wait for the next second puts the row of the
+# call in a later second than the time in the note. The note has a cap, so a miss comes
+# first, and the cap can cut only the last sentence.
 cc1_uc8() {
   local go=$LBA_GATE_OUT/uc8.go tooltip=$LBA_GATE_OUT/uc8-tooltip.txt path rc=0 closed
   rm -f -- "$go"
@@ -1072,7 +1073,7 @@ cc1_uc8() {
   cc1_panel_gone uc8
   cc1_shot uc8-panel-closed
   closed=$(/bin/date +%H:%M:%S)
-  sleep "$CC1_PANEL_POLL"
+  while [ "$(/bin/date +%H:%M:%S)" = "$closed" ]; do sleep 0.1; done
   : > "$go"
   cc1_want_text uc8 5
   cc1_action cc1-ui uc8-reopen
@@ -1087,7 +1088,7 @@ cc1_uc8() {
   grep -qF -- "$path" "$tooltip" || m1_fail "no $path in the tooltip, see uc8-tooltip.txt"
   cc1_ax_has uc8.ax "agent · cc1-ui" "group label"
   cc1_close
-  m1_note "Images for the second subagent: uc8-group-badge.png, uc8-panel-open.png, uc8-panel-closed.png (panel gone), uc8-panel-reopened-after-call.png (newest page_text row later than the close at $closed, from the call after it). Label and tooltip read.$CC1_PANEL"
+  m1_note "${CC1_PANEL# }${CC1_PANEL:+ }Images: uc8-group-badge.png, uc8-panel-open.png, uc8-panel-closed.png (panel gone), uc8-panel-reopened-after-call.png (newest page_text row later than the close at $closed). Label and tooltip read."
 }
 
 # UC9: another client sees and closes only its own tabs. A foreign tab and no tab

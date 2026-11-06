@@ -1422,7 +1422,7 @@ func lcWantShellLines(t *testing.T, code []lcShellLine) {
 			t.Errorf("a process list by another form: %q", line)
 		}
 		if strings.Contains(line, "ui press") && l.fn != "ui_show_menu" {
-			t.Errorf("a press outside ui_press: %q in %q", line, l.fn)
+			t.Errorf("a press outside ui_act and ui_show_menu: %q in %q", line, l.fn)
 		}
 		if strings.Contains(line, `ui "$verb"`) && l.fn != "ui_act" {
 			t.Errorf("an action outside ui_act: %q in %q", line, l.fn)
@@ -1615,7 +1615,7 @@ func lcScriptLongLine(t *testing.T) {
 		t.Fatal("the cut must fall inside a character")
 	}
 	file := filepath.Join(t.TempDir(), "probe.out")
-	cc2Write(t, file, line+"\n"+cc2Reply(3, string(data))+"\n"+cut, 0o600)
+	cc2Write(t, file, line+"\n"+cc2Reply(3, string(data))+"\n"+cc2Reply(4, `{"tab_id":1}`)+"\n"+cut, 0o600)
 
 	got := lcParse(t, file, 1)
 	if got["message"] != text {
@@ -1624,6 +1624,7 @@ func lcScriptLongLine(t *testing.T) {
 	}
 	lcWantFields(t, 1, got, map[string]string{"status": "result", "code": "cdp_error", "events": "1", "run_events": "2"})
 	lcWantFields(t, 3, lcParse(t, file, 3), map[string]string{"status": "result", "run_events": "2"})
+	lcWantFields(t, 4, lcParse(t, file, 4), map[string]string{"status": "result", "tab": "1", "ok": "true"})
 	if _, stderr, code := lcRunScript(t, os.Environ(), "--parse", file, "2"); code != 1 || !strings.Contains(stderr, "no step 2") {
 		t.Errorf("a cut line: exit %d, stderr %.300q", code, stderr)
 	}

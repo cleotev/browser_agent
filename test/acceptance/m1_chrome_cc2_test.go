@@ -247,7 +247,7 @@ func TestGateNoRawJQOnProbeOutput(t *testing.T) {
 	raw := regexp.MustCompile(`jq\b[^|]*\s(-[a-zA-Z]*R\b|--raw-input\b)`)
 	for file, want := range map[string]int{"m1_chrome.sh": 0, "m1_lifecycle.sh": 0, filepath.Join("..", "investigate", "run.sh"): 2} {
 		got := 0
-		lines := strings.Split(cc2Read(t, file), "\n")
+		lines := strings.Split(strings.ReplaceAll(cc2Read(t, file), "\\\n", " "), "\n")
 		for i, line := range lines {
 			if strings.HasPrefix(strings.TrimSpace(line), "#") || !raw.MatchString(line) {
 				continue
