@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -23,6 +24,7 @@ const event = (name) => ({ addListener: (fn) => { listeners[name] = fn; } });
 const tabValue = { id: 12, windowId: -1, groupId: 7 };
 const gone = new Error("No tab with id");
 let getArgs = [];
+let badge = null;
 const tabs = {
   get(...args) { getArgs = args; return args[0] === 12 ? Promise.resolve(tabValue) : Promise.reject(gone); },
   onRemoved: event("removed"), onUpdated: event("updated"), onCreated: event("created"),
@@ -36,8 +38,7 @@ globalThis.chrome = {
     onCreated: event("winCreated"), onRemoved: event("winRemoved"),
     getAll: async () => [{ tabs: [{ id: 12, windowId: 5, groupId: -1, splitViewId: 3 }, { id: 13, windowId: 5, groupId: 7 }] }],
   },
-  storage: { onChanged: event("storage") },
-  action: { getBadgeText: async () => process.env.BADGE ?? "ON" },
+  action: { setBadgeText: async ({ text }) => { badge = text; }, getBadgeText: async () => badge },
 };
 await import(process.argv[2]);
 const out = { frozen: process.env.FROZEN === "1" };
@@ -50,7 +51,8 @@ if (!out.frozen) {
   listeners.removed(13);
   listeners.updated(12, { title: "no group change" });
   listeners.updated(12, { groupId: -1 });
-  listeners.storage({});
+  const painted = chrome.action.setBadgeText({ text: process.env.BADGE ?? "ON" });
+  out.painted = (await painted) === undefined && badge === (process.env.BADGE ?? "ON");
   await new Promise((r) => setTimeout(r, 400));
 }
 out.posts = posts;
@@ -62,6 +64,7 @@ type result struct {
 	Same     bool `json:"same"`
 	Rejected bool `json:"rejected"`
 	Extra    int  `json:"extra"`
+	Painted  bool `json:"painted"`
 	Posts    []struct {
 		URL  string `json:"url"`
 		Mode string `json:"mode"`
@@ -122,6 +125,9 @@ func TestTapOnlyRecords(t *testing.T) {
 	if !r.Same || !r.Rejected {
 		t.Errorf("the caller got another value or error: %+v", r)
 	}
+	if !r.Painted {
+		t.Error("the badge did not reach Chrome")
+	}
 	if r.Extra != 2 {
 		t.Errorf("a form with two arguments reached Chrome with %d", r.Extra)
 	}
@@ -139,11 +145,7 @@ func TestTapOnlyRecords(t *testing.T) {
 		"snap/tab=13/window=5/group=7/split=none",
 		"badge/text=ON",
 	} {
-		found := false
-		for _, row := range rows {
-			found = found || row == want
-		}
-		if !found {
+		if !slices.Contains(rows, want) {
 			t.Errorf("no row %q in %q", want, rows)
 		}
 	}

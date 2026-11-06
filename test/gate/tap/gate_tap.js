@@ -10,7 +10,7 @@
 //
 // Kinds:
 //   start        The worker loaded this file.
-//   wrap_failed  chrome.tabs.get could not be wrapped, so tabs_get lines cannot come.
+//   wrap_failed  A call could not be wrapped: name. Its lines cannot come.
 //   tabs_get     A read by product code: tab, window, group, or gone=1.
 //   sample       A read by this file while a tab moves: tab, window, group, or gone=1.
 //   updated      tabs.onUpdated with a group change: tab, group.
@@ -22,7 +22,6 @@
 
 const TAP = "http://127.0.0.1:8765/gate-tap/";
 const SETTLE_MS = 200;
-const BADGE_LATE_MS = 1500;
 const SAMPLE_GAP_MS = 100;
 const SAMPLE_FOR_MS = 12000;
 
@@ -62,16 +61,16 @@ function wrappedGet(...args) {
   return args.length === 1 ? recorded(args[0]) : realGet(...args);
 }
 
-function wrap() {
+function wrap(owner, name, wrapped) {
   try {
-    chrome.tabs.get = wrappedGet;
-    if (chrome.tabs.get === wrappedGet) return;
-    Object.defineProperty(chrome.tabs, "get", { value: wrappedGet, configurable: true });
-    if (chrome.tabs.get === wrappedGet) return;
+    owner[name] = wrapped;
+    if (owner[name] === wrapped) return;
+    Object.defineProperty(owner, name, { value: wrapped, configurable: true });
+    if (owner[name] === wrapped) return;
   } catch {
     // The line below reports it.
   }
-  post("wrap_failed");
+  post("wrap_failed", { name });
 }
 
 // One sampler for each tab. It posts a change only, so a long hold gives few lines. A
@@ -112,11 +111,20 @@ function sample(tabId) {
 
 let windowsTimer = null;
 
+// A snap posts on a change only, so the last one of a tab is still its place.
+const snaps = new Map();
+
 async function postWindows() {
   const windows = await chrome.windows.getAll({ populate: true, windowTypes: ["normal"] });
   post("windows", { n: windows.length });
   for (const { tabs = [] } of windows) {
-    for (const tab of tabs) post("snap", { ...place(tab), split: tab.splitViewId ?? "none" });
+    for (const tab of tabs) {
+      const fields = { ...place(tab), split: tab.splitViewId ?? "none" };
+      const now = JSON.stringify(fields);
+      if (snaps.get(tab.id) === now) continue;
+      snaps.set(tab.id, now);
+      post("snap", fields);
+    }
   }
 }
 
@@ -137,18 +145,18 @@ async function postBadge() {
   post("badge", { text: text === "" ? "none" : text });
 }
 
-// The badge paints after the storage change, in its own turns, so a second read comes
-// late. Only a change posts.
-function badgeSoon() {
-  for (const wait of [SETTLE_MS, BADGE_LATE_MS]) {
-    setTimeout(() => {
-      postBadge().catch(() => {});
-    }, wait);
-  }
+const realSetBadge = chrome.action.setBadgeText.bind(chrome.action);
+
+// The caller gets the promise of Chrome itself, and the read comes after the paint.
+function recordedBadge(...args) {
+  const done = realSetBadge(...args);
+  done.then(postBadge).catch(() => {});
+  return done;
 }
 
 post("start");
-wrap();
+wrap(chrome.tabs, "get", wrappedGet);
+wrap(chrome.action, "setBadgeText", recordedBadge);
 
 chrome.debugger.onDetach.addListener(({ tabId }, reason) => {
   post("detach", { tab: tabId ?? "none", reason });
@@ -173,4 +181,3 @@ for (const event of [chrome.tabs.onAttached, chrome.tabs.onDetached]) {
 for (const event of [chrome.windows.onCreated, chrome.windows.onRemoved]) {
   event.addListener(windowsSoon);
 }
-chrome.storage.onChanged.addListener(badgeSoon);

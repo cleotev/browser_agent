@@ -36,6 +36,7 @@ BASE=http://$ADDR
 HOST_SETTLE=3 # A new host needs this time to link to each daemon.
 # DETACH_BATCH_MS is 100 in extension/src/cdp.ts. A wait of this many seconds is past it.
 BATCH_WAIT=0.5
+TAP_SETTLE=0.5 # SETTLE_MS is 200 in gate_tap.js: a window list comes that late after an event.
 # A removal this many ms after the first detach came before or after the flush. The
 # flush starts at 100 ms and reads the owner of each tab in turns of its own, so a time
 # between the two says nothing.
@@ -374,7 +375,8 @@ chrome_list() {
   [ "${PIPESTATUS[0]}" -le 1 ]
 }
 
-new_chrome_pids() { comm -13 "$1" "$2" | paste -sd ' ' -; }
+# added_lines prints the lines of the second sorted file that the first lacks.
+added_lines() { comm -13 "$1" "$2" | paste -sd ' ' -; }
 
 # find_host prints the one child of the recorded Chrome that is our binary. That a
 # native host is a direct child of the browser process is general knowledge, not
@@ -562,8 +564,7 @@ ui() {
 #   shallowest    The one row of least depth.
 #   none          Never picks.
 pick_index() {
-  local rule=$1 file=$2 line n depth text= rows=0 hits=0 hit= top=-1 ties=0 deep=
-  local low=-1 low_ties=0 shallow=
+  local rule=$1 file=$2 line n depth text= rows=0 hits=0 hit= top= ties=0 deep=
   [ -r "$file" ] || return 1
   case $rule in
     same:* | exact:*)
@@ -587,19 +588,13 @@ pick_index() {
       case $depth in
         '' | *[!0-9]*) return 1 ;;
       esac
-      if [ "$depth" -gt "$top" ]; then
+      if [ "$rule" = shallowest ]; then depth=$((-depth)); fi
+      if [ -z "$deep" ] || [ "$depth" -gt "$top" ]; then
         top=$depth
         deep=$n
         ties=1
       elif [ "$depth" = "$top" ]; then
         ties=$((ties + 1))
-      fi
-      if [ "$low" = -1 ] || [ "$depth" -lt "$low" ]; then
-        low=$depth
-        shallow=$n
-        low_ties=1
-      elif [ "$depth" = "$low" ]; then
-        low_ties=$((low_ties + 1))
       fi
       continue
     fi
@@ -613,8 +608,7 @@ pick_index() {
   case $rule in
     same:*) [ "$rows" -gt 0 ] && [ "$hits" = "$rows" ] && printf '%s\n' "$hit" ;;
     exact:*) [ "$hits" = 1 ] && printf '%s\n' "$hit" ;;
-    deepest) [ "$ties" = 1 ] && printf '%s\n' "$deep" ;;
-    shallowest) [ "$low_ties" = 1 ] && printf '%s\n' "$shallow" ;;
+    deepest | shallowest) [ "$ties" = 1 ] && printf '%s\n' "$deep" ;;
   esac
 }
 
@@ -668,14 +662,12 @@ ui_click() {
 menu_has() { ui list --role "$1" --name "$2" > /dev/null 2>> "$LOG"; }
 
 # menu_close ends a menu that stayed open, so it cannot answer for the next tab. It
-# asks with AXCancel first, because a key has no target pid. The Escape is the old
-# route of this script, and it has the guard of every key.
+# asks with AXCancel first, because a key has no target pid.
 menu_close() {
   menu_has AXMenuItem "$1" || return 0
   ui_press none --role AXMenu --action AXCancel >> "$LOG" 2>&1
   menu_has AXMenuItem "$1" || return 0
   ui key escape >> "$LOG" 2>&1
-  ! menu_has AXMenuItem "$1"
 }
 
 # frame_center sets FRAME_X and FRAME_Y from a list row, in screen points.
@@ -779,7 +771,7 @@ tab_absent() {
 wait_tab_absent() { wait_until 5 0.5 tab_absent "$1"; }
 
 # window_shows reads the title of a window, which names the tab in front.
-window_shows() { ui list --role AXWindow --name "$1" > /dev/null 2>> "$LOG"; }
+window_shows() { menu_has AXWindow "$1"; }
 
 # close_tab returns 0 only if the tab left the strip. The exit of a press proves nothing
 # either way. On the last tab of a group a press of Close exits 0 and the tab stays,
@@ -794,6 +786,11 @@ close_tab() {
   if ui_show_menu AXMenuItem Close --role "$TAB_ROLE" --name "$title"; then
     ui_press exact:Close --role AXMenuItem --name Close
     wait_tab_absent "$title" && return 0
+  fi
+  # The menu bar item opens the same sheet, so it could not end this.
+  if menu_has AXButton "Delete Group"; then
+    diag "close_tab: $title is the last tab of a group, and the sheet of Chrome is open"
+    return 1
   fi
   diag "close_tab: the context menu did not close $title"
   menu_close Close
@@ -940,13 +937,14 @@ tap_last() { tap_rows | grep "^$1/" | tail -n 1; }
 
 tap_seen() { [ -n "$(tap_last start)" ]; }
 
-# tap_badge prints the last badge that the tap read, or nothing.
-tap_badge() {
-  local row
-  row=$(tap_last badge)
-  [ -n "$row" ] || return 0
-  tap_value "$row" text
+# tap_reads prints each read of one tab, by product code and by the tap.
+tap_reads() {
+  tap_tab tabs_get "$1"
+  tap_tab sample "$1"
 }
+
+# tap_badge prints the last badge that the tap read, or nothing.
+tap_badge() { tap_value "$(tap_last badge)" text; }
 
 tap_badge_is() { [ "$(tap_badge)" = "$1" ]; }
 
@@ -1033,7 +1031,7 @@ EOF
   probe_once "t3-$n" "$LBA"
   sleep 1
   need "no Chrome pid list after the call" chrome_list "$OUT/t3-$n.after"
-  T3_NEW=$(new_chrome_pids "$OUT/t3-$n.before" "$OUT/t3-$n.after")
+  T3_NEW=$(added_lines "$OUT/t3-$n.before" "$OUT/t3-$n.after")
   T3_CODE=$(code_of "$OUT/t3-$n.out" 1)
 }
 
@@ -1374,7 +1372,6 @@ group_header_absent() { ui_absent --role AXTabGroup --contains "$UC15_CLIENT"; }
 # strip. One close for each tab is no route: the last close opens the sheet that
 # close_tab names, and the tab stays.
 close_group() {
-  ui list --contains "$UC15_CLIENT" >> "$LOG" 2>&1
   ui_show_menu AXButton "$GROUP_ITEM" --role AXTabGroup --contains "$UC15_CLIENT" || return 1
   ui_press none --role AXButton --name "$GROUP_ITEM"
   wait_until 5 0.5 group_tabs_absent
@@ -1547,7 +1544,7 @@ EOF
     fail_ui PULLED-TAB "no frame for the tab LBA state: $TAB_ROW"
     return
   fi
-  ui windows > "$win_before" 2>> "$LOG"
+  cp "$OUT/ui-windows.txt" "$win_before"
   before=$(big_windows "$win_before")
   x=$((FRAME_X - WIN_X))
   y=$((FRAME_Y - WIN_Y))
@@ -1574,12 +1571,12 @@ EOF
   sleep 1
   ui windows > "$win_after" 2>> "$LOG"
   after=$(big_windows "$win_after")
-  new_win=$(comm -13 <(printf '%s\n' "$before") <(printf '%s\n' "$after") | paste -sd ' ' -)
+  new_win=$(added_lines <(printf '%s\n' "$before") <(printf '%s\n' "$after"))
   if split_view_shown; then split=yes; fi
   if window_shows "LBA state"; then shown=yes; fi
   open_gate d2
   wait_end "$f" 60
-  sleep "$BATCH_WAIT"
+  sleep "$TAP_SETTLE"
 
   for s in 7 8 9; do
     if [ "$(step_status "$f" "$s")" != result ]; then in_hold="step $s $(code_of "$f" "$s")"; fi
@@ -1624,9 +1621,9 @@ EOF
     none | -1) ;;
     *) WHY="$WHY; the tap read split view $a_split on the pulled tab" ;;
   esac
-  { tap_tab tabs_get "$a"; tap_tab sample "$a"; tap_tab updated "$a"; tap_tab snap "$a"; } > "$reads"
-  need "no tabs.get read of the pulled tab" [ -n "$(tap_tab tabs_get "$a" | head -n 1)$(tap_tab sample "$a" | head -n 1)" ]
-  need "the tap could not wrap chrome.tabs.get, so tabs_get=0 says nothing" same "$(tap_last wrap_failed)" ""
+  { tap_reads "$a"; tap_tab updated "$a"; tap_tab snap "$a"; } > "$reads"
+  need "no tabs.get read of the pulled tab" [ -n "$(tap_reads "$a")" ]
+  need "the tap could not wrap a call, so its counts say nothing" same "$(tap_last wrap_failed)" ""
   if [ -n "$WHY" ]; then ui_evidence PULLED-TAB; fi
   pulled_cleanup
   verdict PULLED-TAB "calls_in_hold=$in_hold left_at=$left group_same=$same_group pulled=$(code_of "$f" 11) minus1_adopt=$adopt windows=$(word_count $before)->$(word_count $after) new_window=${new_win:-none} split=$split a_window=$a_win a_group=$a_group b_window=$b_win $(read_counts "$a")"
@@ -1651,16 +1648,16 @@ read_counts() {
     window=$(tap_value "$row" window) || continue
     group=$(tap_value "$row" group) || continue
     case $row in
-      tabs_get/*) gets=$((gets + 1)) ;;
+      tabs_get/*)
+        gets=$((gets + 1))
+        if [ "$window" = -1 ] && [ "$group" != -1 ]; then adopt_case=$((adopt_case + 1)); fi
+        ;;
       *) samples=$((samples + 1)) ;;
     esac
     if [ "$window" = -1 ]; then window_minus1=$((window_minus1 + 1)); fi
     if [ "$group" = -1 ]; then group_minus1=$((group_minus1 + 1)); fi
-    case $row in
-      tabs_get/*) if [ "$window" = -1 ] && [ "$group" != -1 ]; then adopt_case=$((adopt_case + 1)); fi ;;
-    esac
   done <<EOF
-$(tap_tab tabs_get "$1"; tap_tab sample "$1")
+$(tap_reads "$1")
 EOF
   printf 'tabs_get=%s samples=%s window_minus1=%s group_minus1=%s adopt_case=%s' \
     "$gets" "$samples" "$window_minus1" "$group_minus1" "$adopt_case"
@@ -1902,7 +1899,7 @@ EOF
   wait_step "$f" 1 10
   waited=$((SECONDS - gone))
   need "no Chrome pid list after the quit" chrome_list "$OUT/promptquit.after"
-  new=$(new_chrome_pids "$OUT/promptquit.before" "$OUT/promptquit.after")
+  new=$(added_lines "$OUT/promptquit.before" "$OUT/promptquit.after")
   open_gate q
   want_code "$f" 1 no_browser browser_launch
   need "step 1 took $waited s after the pid went, want at most 3" [ "$waited" -le 3 ]

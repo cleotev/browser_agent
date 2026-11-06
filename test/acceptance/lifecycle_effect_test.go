@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -21,8 +22,10 @@ import (
 const lcStubPid = "1000001"
 
 // lcStubUI is the stub uidrive. Its files in $STUB: tabs has one title on each line, menu
-// holds the tab of an open menu, front holds the tab in front, and mode has the words that
-// change what a press does.
+// holds the tab of an open menu, groupmenu marks an open bubble of the group header, front
+// holds the tab in front, page marks the extensions page, dragged marks a drag that ended,
+// and windows.before and windows.after are the window lists. mode has the words that change
+// what a press does. Any other list answers no match, and any other call exits 0.
 const lcStubUI = `#!/bin/bash
 printf '%s\n' "$*" >> "$STUB/calls"
 verb=$1
@@ -31,7 +34,7 @@ args="$*"
 has() { grep -qw "$1" "$STUB/mode" 2> /dev/null; }
 drop() { grep -vx "$1" "$STUB/tabs" > "$STUB/tabs.new"; mv "$STUB/tabs.new" "$STUB/tabs"; }
 case "$verb $args" in
-  activate* | shot* | "key escape") rm -f "$STUB/menu" "$STUB/groupmenu"; exit 0 ;;
+  activate* | shot*) exit 0 ;;
   key* | type*) has typed && touch "$STUB/page"; exit 0 ;;
   windows*)
     if [ -e "$STUB/dragged" ]; then cat "$STUB/windows.after"; else cat "$STUB/windows.before"; fi
@@ -44,7 +47,6 @@ case "$verb $args" in
     echo "[0] role=AXRadioButton depth=5 AXTitle=\"$t\" frame=10,20,30,40"
     exit 0
     ;;
-  "list --role AXTab"*) exit 4 ;;
   "list --role AXMenuItem --name Close") [ -e "$STUB/menu" ] || exit 4; echo '[0] role=AXMenuItem depth=3 AXTitle="Close"'; exit 0 ;;
   "list --role AXWindow --name "*)
     t=${args#*--name }
@@ -65,15 +67,18 @@ case "$verb $args" in
     exit 0
     ;;
   "press --role AXMenuItem --name Close")
-    has stale || drop "$(cat "$STUB/menu")"
+    has sheet && touch "$STUB/sheet"
+    has stale || has sheet || drop "$(cat "$STUB/menu")"
     has stale || rm -f "$STUB/menu"
     has press_err && exit 1
     exit 0
     ;;
-  "press --role AXMenu --action AXCancel") rm -f "$STUB/menu" "$STUB/groupmenu"; exit 0 ;;
+  "list --role AXButton --name Delete Group") [ -e "$STUB/sheet" ] || exit 4; exit 0 ;;
+  "press --role AXMenu --action AXCancel") rm -f "$STUB/menu"; exit 0 ;;
   "press --menu --role AXMenuItem --name Close Tab") has no_bar_item || drop "$(cat "$STUB/front")"; exit 0 ;;
   "list --role AXTabGroup --contains lba-uc15")
     has no_header && exit 4
+    has header_stays && exit 0
     [ -s "$STUB/tabs" ] || exit 4
     echo '[0] role=AXTabGroup depth=5 AXDescription=" group agent · lba-uc15 - 2 Tabs" frame=10,20,30,40'
     exit 0
@@ -93,10 +98,7 @@ case "$verb $args" in
     has group_stale || : > "$STUB/tabs"
     exit 0
     ;;
-  "list --role AXButton --name cancel") has bar && exit 0; exit 4 ;;
-  "press --role AXButton --name cancel") exit 0 ;;
   "list --contains right view") has split && exit 0; exit 4 ;;
-  "list --contains left view") exit 4 ;;
   "press --menu --role AXMenuItem --name Extensions")
     echo '2 matches' >&2
     exit 5
@@ -170,16 +172,38 @@ TAB_ROLE=AXRadioButton
 
 // lcScriptEffects is the row of TestLifecycle/script for the tests in this file.
 func lcScriptEffects(t *testing.T) {
-	t.Run("only", lcScriptOnly)
-	t.Run("close_tab", lcEffectCloseTab)
-	t.Run("close_group", lcEffectCloseGroup)
-	t.Run("extensions", lcEffectExtensions)
-	t.Run("menu_proofs", lcEffectMenuProofs)
-	t.Run("tap_readers", lcEffectTapReaders)
-	t.Run("tap_install", lcEffectTapInstall)
-	t.Run("pulled", lcEffectPulled)
-	t.Run("cancel_close", lcEffectCancelClose)
-	t.Run("cancel_order", lcEffectCancelOrder)
+	for _, c := range []struct {
+		name string
+		run  func(*testing.T)
+	}{
+		{"only", lcScriptOnly},
+		{"close_tab", lcEffectCloseTab},
+		{"close_group", lcEffectCloseGroup},
+		{"uc15_group", lcEffectUC15Group},
+		{"extensions", lcEffectExtensions},
+		{"menu_proofs", lcEffectMenuProofs},
+		{"constants", lcEffectConstants},
+		{"tap_readers", lcEffectTapReaders},
+		{"tap_install", lcEffectTapInstall},
+		{"pulled", lcEffectPulled},
+		{"cancel_close", lcEffectCancelClose},
+		{"cancel_order", lcEffectCancelOrder},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			c.run(t)
+		})
+	}
+}
+
+// lcWantAll wants each text in stdout.
+func lcWantAll(t *testing.T, stdout string, wants []string) {
+	t.Helper()
+	for _, want := range wants {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("no %q in:\n%s", want, stdout)
+		}
+	}
 }
 
 // lcScriptOnly needs no tool, so a bad list starts nothing.
@@ -239,6 +263,7 @@ func lcEffectCloseTab(t *testing.T) {
 		{"a stale menu, and the menu bar closes it", "stale", "0", true},
 		{"a stale menu, and no route has an effect", "stale no_bar_item", "1", true},
 		{"a stale menu, and the tab does not come to the front", "stale noselect", "1", false},
+		{"the sheet of the last tab of a group", "sheet", "1", false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -281,6 +306,38 @@ func lcEffectCloseGroup(t *testing.T) {
 	}
 }
 
+// lcEffectUC15Group runs the step on a canned probe, so the proof by the tab and group
+// state has a row with each part wrong.
+func lcEffectUC15Group(t *testing.T) {
+	status := func(group int) string {
+		return fmt.Sprintf(`{"events":[],"result":{"group":[{"id":%d,"tab_ids":[103]}]}}`, group)
+	}
+	for _, c := range []struct {
+		name, mode string
+		list, last string
+		want       []string
+	}{
+		{"the group goes", "", lcListBlock(), status(8),
+			[]string{"PASS UC15-GROUP: route=header tabs=0 group_before=7 group_after=8"}},
+		{"the next tab joins the old id", "", lcListBlock(), status(7),
+			[]string{"FAIL UC15-GROUP: ", "group ids 7 and 7, want two"}},
+		{"a tab is still listed", "", lcListBlock(102), status(8),
+			[]string{"FAIL UC15-GROUP: ", "step 10 lists: 102"}},
+		{"the header stays", "header_stays", lcListBlock(), status(8),
+			[]string{"FAIL UC15-GROUP: ", "the group header is still there"}},
+		{"the item has no effect", "group_stale", lcListBlock(102), status(7),
+			[]string{"FAIL UC15-GROUP: the header route did not close the group"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			probe := lcProbeOut([]int{9}, map[int]string{10: c.list, 11: lcTabBlock(103), 12: c.last, 13: lcTabBlock(103)})
+			s := lcStub{mode: c.mode, tabs: []string{"LBA text", "LBA hidden"}, files: map[string]string{"out/uc15.out": probe}}
+			stdout, _ := s.run(t, `UC15_READY=1; UC15_GROUP=7; step_UC15_GROUP`)
+			lcWantAll(t, stdout, c.want)
+		})
+	}
+}
+
 func lcEffectExtensions(t *testing.T) {
 	for _, c := range []struct {
 		name, mode, want string
@@ -304,7 +361,8 @@ func lcEffectExtensions(t *testing.T) {
 	}
 }
 
-// lcEffectMenuProofs reads which function presses a Chrome menu, and what proves it.
+// lcEffectMenuProofs fails closed: each press in the script is on the list of presses that
+// need no proof of their own, or its function has the proof after the press.
 func lcEffectMenuProofs(t *testing.T) {
 	proofs := map[string]string{
 		"quit_chrome":     "wait_until 15 0.2 pid_gone",
@@ -312,41 +370,77 @@ func lcEffectMenuProofs(t *testing.T) {
 		"open_extensions": "wait_reload_rows",
 		"close_group":     "group_tabs_absent",
 	}
+	noMenu := []string{
+		"same:Cancel",                        // The bar: the row reads debugger_detached.
+		"--role AXMenu --action AXCancel",    // It only ends a menu.
+		`--role "$TAB_ROLE" --name "$title"`, // It selects the tab.
+		"--action AXRaise",                   // It raises the window.
+	}
+	code := lcScriptCode(t)
 	seen := map[string]bool{}
-	for _, l := range lcScriptCode(t) {
-		if !strings.Contains(l.text, "ui_press") {
+	for i, l := range code {
+		if !strings.Contains(l.text, "ui_press ") ||
+			slices.ContainsFunc(noMenu, func(s string) bool { return strings.Contains(l.text, s) }) {
 			continue
 		}
-		if !strings.Contains(l.text, "AXMenuItem") && !strings.Contains(l.text, "$GROUP_ITEM") {
+		proof, ok := proofs[l.fn]
+		if !ok {
+			t.Errorf("a press with no known proof: %q in %q", l.text, l.fn)
 			continue
-		}
-		if _, ok := proofs[l.fn]; !ok {
-			t.Errorf("a menu press with no known proof: %q in %q", l.text, l.fn)
 		}
 		seen[l.fn] = true
+		if !slices.ContainsFunc(code[i+1:], func(after lcShellLine) bool {
+			return after.fn == l.fn && strings.Contains(after.text, proof)
+		}) {
+			t.Errorf("%q in %s has no %q after it", l.text, l.fn, proof)
+		}
 	}
-	for fn, proof := range proofs {
+	for fn := range proofs {
 		if !seen[fn] {
 			t.Errorf("%s presses no menu", fn)
 		}
-		found := false
-		for _, l := range lcScriptCode(t) {
-			found = found || (l.fn == fn && strings.Contains(l.text, proof))
+	}
+}
+
+// lcEffectConstants ties the times of the script to the code that they stand for, as a
+// comment alone cannot.
+func lcEffectConstants(t *testing.T) {
+	root, path := lcScriptPath(t)
+	script := cc2Read(t, path)
+	number := func(text, pattern string) float64 {
+		t.Helper()
+		m := regexp.MustCompile(pattern).FindStringSubmatch(text)
+		if m == nil {
+			t.Fatalf("no %q", pattern)
 		}
-		if !found {
-			t.Errorf("%s has no %q", fn, proof)
+		value, err := strconv.ParseFloat(m[1], 64)
+		if err != nil {
+			t.Fatal(err)
 		}
+		return value
+	}
+	batch := number(cc2Read(t, filepath.Join(root, "extension", "src", "cdp.ts")), `DETACH_BATCH_MS = (\d+)`)
+	settle := number(cc2Read(t, filepath.Join(root, "test", "gate", "tap", "gate_tap.js")), `SETTLE_MS = (\d+)`)
+	first := number(script, `(?m)^CLOSE_FIRST_MS=(\d+)`)
+	flush := number(script, `(?m)^FLUSH_FIRST_MS=(\d+)`)
+	if first >= batch || flush <= batch {
+		t.Errorf("CLOSE_FIRST_MS %v and FLUSH_FIRST_MS %v must lie on each side of the batch of %v", first, flush, batch)
+	}
+	if wait := number(script, `(?m)^BATCH_WAIT=([\d.]+)`) * 1000; wait <= batch {
+		t.Errorf("BATCH_WAIT is %v ms, not past the batch of %v", wait, batch)
+	}
+	if wait := number(script, `(?m)^TAP_SETTLE=([\d.]+)`) * 1000; wait <= settle {
+		t.Errorf("TAP_SETTLE is %v ms, not past the %v of the tap", wait, settle)
 	}
 }
 
 // lcTapLog makes a page server log from rows of the tap.
 func lcTapLog(rows ...string) string {
-	var b strings.Builder
-	b.WriteString(`{"time":"t","method":"GET","path":"/text.html","sec_fetch_user":null,"sec_fetch_site":"none","referer":null}` + "\n")
+	lines := []string{invLine("/text.html", nil, "none", nil)}
 	for _, row := range rows {
-		fmt.Fprintf(&b, `{"time":"t","method":"GET","path":"/gate-tap/%s","sec_fetch_user":null,"sec_fetch_site":"cross-site","referer":null}`+"\n", row)
+		lines = append(lines, invLine("/gate-tap/"+row, nil, "cross-site", nil))
 	}
-	return b.String()
+	return strings.Join(lines, "\n") + "\n"
 }
 
 func lcEffectTapReaders(t *testing.T) {
@@ -522,11 +616,7 @@ func lcEffectPulled(t *testing.T) {
 				"probe.out": probe, "windows.before": one, "windows.after": c.after, "out/server.log": lcTapLog(c.rows...),
 			}}
 			stdout, _ := s.run(t, `step_PULLED_TAB; cat "$STUB/calls"`)
-			for _, want := range c.want {
-				if !strings.Contains(stdout, want) {
-					t.Errorf("no %q in:\n%s", want, stdout)
-				}
-			}
+			lcWantAll(t, stdout, c.want)
 			if strings.Contains(c.want[0], "PASS") && !strings.Contains(stdout, "--name Close\n") {
 				t.Errorf("the window of the pull stayed:\n%s", stdout)
 			}
@@ -583,11 +673,7 @@ func lcEffectCancelClose(t *testing.T) {
 				"probe.out": lcProbeOut([]int{5, 8}, c.blocks), "out/server.log": lcTapLog(c.rows...),
 			}}
 			stdout, _ := s.run(t, `step_CANCEL_CLOSE`)
-			for _, want := range c.want {
-				if !strings.Contains(stdout, want) {
-					t.Errorf("no %q in:\n%s", want, stdout)
-				}
-			}
+			lcWantAll(t, stdout, c.want)
 		})
 	}
 }
@@ -634,11 +720,7 @@ func lcEffectCancelOrder(t *testing.T) {
 			t.Parallel()
 			s := lcStub{files: map[string]string{"probe.out": lcProbeOut([]int{6, 9}, c.blocks)}}
 			stdout, _ := s.run(t, `step_CANCEL_ORDER`)
-			for _, want := range c.want {
-				if !strings.Contains(stdout, want) {
-					t.Errorf("no %q in:\n%s", want, stdout)
-				}
-			}
+			lcWantAll(t, stdout, c.want)
 		})
 	}
 }
