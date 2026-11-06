@@ -3,7 +3,10 @@
 package scratch
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -241,5 +244,71 @@ func TestSetupNeedsDriver(t *testing.T) {
 	}
 	if list := gatetest.ReadLog(t, b.log); len(list) != 0 {
 		t.Errorf("a Chrome ran: %+v", list)
+	}
+}
+
+func readPrefs(t *testing.T, path string) map[string]any {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	prefs := map[string]any{}
+	if err := decoder.Decode(&prefs); err != nil {
+		t.Fatal(err)
+	}
+	return prefs
+}
+
+func TestSeedProfileKeepsOtherPrefs(t *testing.T) {
+	b, _, _ := setupBed(t, "ok")
+	path := filepath.Join(b.l.Data(), DefaultProfile, "Preferences")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	old := `{"browser":{"session_restore_infobar_times_shown":1,"x":"y"},"big":13438413521978688}`
+	if err := os.WriteFile(path, []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.seedProfile(DefaultProfile); err != nil {
+		t.Fatal(err)
+	}
+	prefs := readPrefs(t, path)
+	browser := prefs["browser"].(map[string]any)
+	if got := fmt.Sprint(browser["session_restore_infobar_times_shown"]); got != "3" {
+		t.Errorf("count = %s", got)
+	}
+	if browser["x"] != "y" || fmt.Sprint(prefs["big"]) != "13438413521978688" {
+		t.Errorf("prefs = %v", prefs)
+	}
+}
+
+func TestSeedProfileBadFile(t *testing.T) {
+	b, _, _ := setupBed(t, "ok")
+	path := filepath.Join(b.l.Data(), DefaultProfile, "Preferences")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.seedProfile(DefaultProfile); err == nil {
+		t.Error("a bad file gave no error")
+	}
+}
+
+func TestSetupSeedsItsProfile(t *testing.T) {
+	for option, folder := range map[string]string{"": DefaultProfile, "Profile 2": "Profile 2"} {
+		b, _, o := setupBed(t, "ok")
+		o.Profile = option
+		if _, err := b.Setup(o); err != nil {
+			t.Fatal(err)
+		}
+		prefs := readPrefs(t, filepath.Join(b.l.Data(), folder, "Preferences"))
+		if got := fmt.Sprint(prefs["browser"].(map[string]any)["session_restore_infobar_times_shown"]); got != "3" {
+			t.Errorf("%q: count = %s", option, got)
+		}
 	}
 }

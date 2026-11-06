@@ -40,6 +40,12 @@ type driver interface {
 	key(pid int, spec string) error
 	typeText(pid int, text string) error
 	press(pid int, role, name string) error
+	// list returns one line for each element in the windows of pid, with no filter.
+	list(pid int) (string, error)
+	// windows returns one line for each window of pid.
+	windows(pid int) (string, error)
+	// shot writes an image of one window of pid. It never captures the screen.
+	shot(pid int, png string) error
 }
 
 // FindUIDrive returns the uidrive program: LBA_GATE_UIDRIVE, then the file beside
@@ -142,3 +148,9 @@ func (u UIDrive) typeText(pid int, text string) error { return u.pidCall("type",
 func (u UIDrive) press(pid int, role, name string) error {
 	return u.pidCall("press", pid, "--role", role, "--name", name)
 }
+
+func (u UIDrive) list(pid int) (string, error) { return u.run("list", strconv.Itoa(pid)) }
+
+func (u UIDrive) windows(pid int) (string, error) { return u.run("windows", strconv.Itoa(pid)) }
+
+func (u UIDrive) shot(pid int, png string) error { return u.pidCall("shot", pid, png) }

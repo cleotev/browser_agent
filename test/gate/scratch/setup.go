@@ -3,9 +3,11 @@
 package scratch
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -272,7 +274,56 @@ func (h *Harness) Setup(o SetupOptions) (string, error) {
 		return "", err
 	}
 	p.finish()
+	if err := h.seedProfile(o.Profile); err != nil {
+		return "", err
+	}
 	return id, nil
+}
+
+// sessionRestoreShown is kSessionRestoreInfoBarMaxTimesToShow of Chromium. At this
+// count Chrome stops showing its bar "Continue where you left off".
+const sessionRestoreShown = 3
+
+// seedProfile sets the count of that bar in the Preferences of a profile, with no
+// Chrome running. While that bar shows, the window shows no debugger bar, so a press
+// of Cancel finds no button: test/gate/README.md has the live runs under Debugger bar.
+// It runs after the setup run and not in prepare, because the same value in a new
+// profile cost the stub worker its runtime.onStartup in a live run.
+func (h *Harness) seedProfile(profile string) error {
+	if profile == "" { // A flagged run with no profile flag uses this one on a new home.
+		profile = DefaultProfile
+	}
+	path := filepath.Join(h.l.Data(), profile, "Preferences")
+	prefs := map[string]any{}
+	data, err := os.ReadFile(path)
+	switch {
+	case err == nil:
+		decoder := json.NewDecoder(bytes.NewReader(data))
+		decoder.UseNumber() // A large integer must keep its digits.
+		if err := decoder.Decode(&prefs); err != nil {
+			return fmt.Errorf("scratch: read %s: %w", path, err)
+		}
+	case errors.Is(err, fs.ErrNotExist):
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			return fmt.Errorf("scratch: profile folder: %w", err)
+		}
+	default:
+		return fmt.Errorf("scratch: read preferences: %w", err)
+	}
+	browser, ok := prefs["browser"].(map[string]any)
+	if !ok {
+		browser = map[string]any{}
+		prefs["browser"] = browser
+	}
+	browser["session_restore_infobar_times_shown"] = sessionRestoreShown
+	data, err = json.Marshal(prefs)
+	if err != nil {
+		return fmt.Errorf("scratch: write %s: %w", path, err)
+	}
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		return fmt.Errorf("scratch: write preferences: %w", err)
+	}
+	return nil
 }
 
 // install is the part of Setup with a Chrome running.

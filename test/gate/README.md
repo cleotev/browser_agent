@@ -148,6 +148,23 @@ The checks are `accessibility`, `screen recording`, `screen unlocked`, `Chrome v
 
 The self-test prints `PASS` lines for `setup run`, `lock pid`, `ps`, `host log`, `Cancel press`, `detach:canceled_by_user`, and `real pids unchanged`. Then it prints `PASS self-test`, or `FAIL self-test: <reason>` with the kept home in the reason.
 
+**A failure after the host log.** While Chrome still runs, the self-test saves `selftest-failure.ax.txt` (the full `uidrive list`), `selftest-failure.windows.txt`, and `selftest-failure.png` (one window of the scratch pid) in the `gate` folder of the kept home. The reason names these files and has `bars shown:` with the text of each bar in the list, or `none`. A failed save is noted in the reason and does not replace the failure.
+
+### Debugger bar
+
+The self-test presses Cancel on the real debugger bar, and it must see `detach:canceled_by_user`. Live runs of 2026-11-05 on Chrome 156.0.8078.80 (#62) show what can hide that bar:
+
+- **The bar of the session restore.** After a setup run, the started Chrome shows the bar "Continue where you left off: Chrome can restore your tabs every time you restart". The debugger attach succeeds, the port log has `attached`, and the window shows that bar alone, for at least 30 s. Its `Close` is the `AXButton` at depth 9 at `1178,153`. The `gate` tab is the active tab.
+- **The proof.** In a run with a side script, a press of that `Close` by `AXPress` was followed by `PASS Cancel press` and `PASS detach:canceled_by_user`. So the debugger bar waits behind the other bar, and it does not fail to appear.
+- **The fix.** `setup` sets `browser.session_restore_infobar_times_shown` to 3 in the `Preferences` of its profile, after its Chrome ends. Chromium stops the bar at that count (`kSessionRestoreInfoBarMaxTimesToShow`, from source, Chromium `main`, fetched 2026-11-05). A `start` or a `browser_launch` of that profile then shows no such bar. A profile that no `setup` ran on keeps the bar.
+- **Not in `prepare`.** The same value written before the first run left a profile with no `created_by_version`. In the one live run of that form, the host started, the port log stayed empty, and the worker never saw `runtime.onStartup`. One run does not show that the seed caused it, so the seed went after the setup run.
+
+**Unverified.**
+
+- Why the same self-test passed before, at 18:16 on 2026-11-05 and in the last two runs of #56. A pass removes the home, so no passing home exists to compare. Each new home gets a new arm of the study `CentralizedInfoBarFramework` in `ChromeFeatureState`: the kept homes have `Control_20261103` and `EnabledV1_20261103`, and only `EnabledV1` lists `MigratedSessionRestore`. All three kept homes of this failure have `Control`. That is a lead and no proof.
+- Which rule of Chrome keeps the debugger bar back. The source that was read shows no limit of one bar.
+- The same bar in a real profile. A user whose Chrome shows that bar may not see the debugger bar, and so not its Cancel, until they close it. No run tested this.
+
 **Shown by a live run (2026-11-05, Chrome 156.0.8078.80, beside the real Chrome):**
 
 - The lock names the started pid.

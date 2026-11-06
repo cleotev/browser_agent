@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -111,7 +112,7 @@ func (h *Harness) selfTest(stubext, out string, w io.Writer) error {
 	pass("host log")
 
 	if err := h.waitLog(portLog, "no attached line in the port log", "attached"); err != nil {
-		return err
+		return h.saveWindow(pid, err)
 	}
 	err = h.poll(selfTestWait, "no Cancel button", func() (bool, error) {
 		err := h.Driver.press(pid, "AXButton", "cancel")
@@ -121,12 +122,12 @@ func (h *Harness) selfTest(stubext, out string, w io.Writer) error {
 		return err == nil, err
 	})
 	if err != nil {
-		return err
+		return h.saveWindow(pid, err)
 	}
 	pass("Cancel press")
 
 	if err := h.waitLog(portLog, "no detach line in the port log", "detach:canceled_by_user"); err != nil {
-		return err
+		return h.saveWindow(pid, err)
 	}
 	pass("detach:canceled_by_user")
 
@@ -135,6 +136,74 @@ func (h *Harness) selfTest(stubext, out string, w io.Writer) error {
 	}
 	pass("real pids unchanged")
 	return nil
+}
+
+// saveWindow saves what the window of the scratch pid shows, while Chrome still runs:
+// the full Accessibility list, the window list, and an image of the window. The files
+// go in the gate folder of the home, which a failure keeps, and they add to the
+// failure. A failed save is noted in the error and never replaces the failure.
+func (h *Harness) saveWindow(pid int, failure error) error {
+	base := filepath.Join(h.l.Gate(), "selftest-failure")
+	var listed string
+	save := func(ext string, read func(int) (string, error)) string {
+		text, err := read(pid)
+		if err == nil {
+			err = os.WriteFile(base+ext, []byte(text), 0o600)
+		}
+		if err != nil {
+			return fmt.Sprintf("no %s: %v", ext, err)
+		}
+		if ext == ".ax.txt" {
+			listed = text
+		}
+		return base + ext
+	}
+	saved := []string{save(".ax.txt", h.Driver.list), save(".windows.txt", h.Driver.windows)}
+	if err := h.Driver.shot(pid, base+".png"); err != nil {
+		saved = append(saved, fmt.Sprintf("no .png: %v", err))
+	} else {
+		saved = append(saved, base+".png")
+	}
+	return fmt.Errorf("%w; bars shown: %s; saved %s", failure, barTexts(listed), strings.Join(saved, ", "))
+}
+
+// barTexts returns the text of each bar in a uidrive list, or "none". It names the
+// bar that shows in place of the debugger bar.
+func barTexts(list string) string {
+	var texts []string
+	barDepth := -1
+	for _, line := range strings.Split(list, "\n") {
+		depth := lineDepth(line)
+		switch {
+		case strings.Contains(line, `AXTitle="Infobar"`):
+			barDepth = depth
+		case barDepth >= 0 && depth <= barDepth:
+			barDepth = -1
+		case barDepth >= 0 && strings.Contains(line, "role=AXStaticText"):
+			if _, value, ok := strings.Cut(line, "AXValue="); ok {
+				value, _, _ = strings.Cut(value, " frame=")
+				texts = append(texts, value)
+			}
+		}
+	}
+	if len(texts) == 0 {
+		return "none"
+	}
+	return strings.Join(texts, ", ")
+}
+
+// lineDepth reads depth=N of a uidrive line, and -1 if the line has none.
+func lineDepth(line string) int {
+	_, rest, ok := strings.Cut(line, " depth=")
+	if !ok {
+		return -1
+	}
+	field, _, _ := strings.Cut(rest, " ")
+	depth, err := strconv.Atoi(field)
+	if err != nil {
+		return -1
+	}
+	return depth
 }
 
 // waitLog polls a log until it has every text.

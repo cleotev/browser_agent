@@ -5,8 +5,10 @@ package scratch
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -83,6 +85,73 @@ func TestSelfTestFailureKeepsHomeAndStops(t *testing.T) {
 	for _, pid := range gatetest.StartedPids(gatetest.ReadLog(t, b.log)) {
 		if _, alive := b.procs.Info(pid); alive {
 			t.Errorf("pid %d is alive", pid)
+		}
+	}
+}
+
+func TestSelfTestSavesWindowOnFailure(t *testing.T) {
+	b, d, out := selfTestBed(t)
+	d.onPress = func() error { return errors.New("press failed") }
+	err := b.SelfTest(repoPath(t, stubRel), out, &bytes.Buffer{})
+	if err == nil || !strings.Contains(err.Error(), "press failed") {
+		t.Fatalf("err = %v", err)
+	}
+	for name, want := range map[string]string{".ax.txt": "the list\n", ".windows.txt": "the windows\n", ".png": "image"} {
+		path := filepath.Join(b.l.Gate(), "selftest-failure"+name)
+		if !strings.Contains(err.Error(), path) {
+			t.Errorf("err = %v, want one that names %s", err, path)
+		}
+		if data, readErr := os.ReadFile(path); readErr != nil || string(data) != want {
+			t.Errorf("%s = %q, %v", name, data, readErr)
+		}
+	}
+	// Each read names the pid that the self-test started, and no other.
+	pids := gatetest.StartedPids(gatetest.ReadLog(t, b.log))
+	if len(pids) == 0 {
+		t.Fatal("no started pid")
+	}
+	last := pids[len(pids)-1]
+	for _, verb := range []string{"list", "windows", "shot"} {
+		if want := fmt.Sprintf("%s %d", verb, last); !slices.Contains(d.calls, want) {
+			t.Errorf("calls = %q, want %q", d.calls, want)
+		}
+	}
+}
+
+func TestBarTexts(t *testing.T) {
+	list := `[29] role=AXGroup depth=6 AXTitle="Infobar Container" frame=22,139,1200,56
+[30] role=AXGroup depth=7 AXTitle="Infobar" frame=22,139,1200,56
+[34] role=AXStaticText depth=9 AXValue="Continue where you left off" frame=297,157,627,20
+[35] role=AXLink depth=9 AXTitle="Settings" frame=928,157,55,20
+[36] role=AXGroup depth=7 frame=22,195,1200,14
+[37] role=AXStaticText depth=8 AXValue="not a bar" frame=1,1,1,1
+`
+	if got, want := barTexts(list), `"Continue where you left off"`; got != want {
+		t.Errorf("barTexts = %q, want %q", got, want)
+	}
+	if got := barTexts("[1] role=AXWindow depth=1 AXTitle=\"x\"\n"); got != "none" {
+		t.Errorf("no bar: %q", got)
+	}
+}
+
+func TestSelfTestFailedSaveKeepsFailure(t *testing.T) {
+	b, d, out := selfTestBed(t)
+	d.onPress = func() error { return errors.New("press failed") }
+	d.shotErr = errors.New("no window")
+	err := b.SelfTest(repoPath(t, stubRel), out, &bytes.Buffer{})
+	if err == nil || !strings.Contains(err.Error(), "press failed") || !strings.Contains(err.Error(), "no .png: no window") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestSelfTestPassSavesNothing(t *testing.T) {
+	b, d, out := selfTestBed(t)
+	if err := b.SelfTest(repoPath(t, stubRel), out, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, call := range d.calls {
+		if strings.HasPrefix(call, "shot") || strings.HasPrefix(call, "list") {
+			t.Errorf("a pass ran %q", call)
 		}
 	}
 }
