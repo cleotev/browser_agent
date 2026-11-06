@@ -84,9 +84,12 @@ func runTap(t *testing.T, env ...string) result {
 	}
 	cmd := exec.Command(node, file, "file://"+tap)
 	cmd.Env = append(os.Environ(), env...)
-	out, err := cmd.CombinedOutput()
+	// Only stdout is the JSON, because node can print a warning on stderr.
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
 	if err != nil {
-		t.Fatalf("node: %v\n%s", err, out)
+		t.Fatalf("node: %v\n%s\n%s", err, out, stderr.String())
 	}
 	var r result
 	if err := json.Unmarshal(out, &r); err != nil {
@@ -95,7 +98,7 @@ func runTap(t *testing.T, env ...string) result {
 	return r
 }
 
-// kinds returns the path after the prefix of each post, with its seq and ms cut.
+// rows returns the path after the prefix of each post, with its seq and ms cut.
 func (r result) rows(t *testing.T) []string {
 	t.Helper()
 	var rows []string

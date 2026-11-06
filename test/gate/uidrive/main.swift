@@ -834,7 +834,11 @@ func search(_ pid: pid_t, _ selector: Selector) -> [Match] {
         }
     }
     walk(root, 0, nil)
-    if nodes > maxWalkNodes { fputs("uidrive: walk stopped at \(maxWalkNodes) nodes\n", stderr) }
+    if nodes > maxWalkNodes {
+        fputs("uidrive: walk stopped at \(maxWalkNodes) nodes\n", stderr)
+        // Exit 4 is the proof that a tab or the bar is gone, and this walk did not see it all.
+        if matches.isEmpty { die(Exit.error, "no match, but the walk did not finish") }
+    }
     if matches.isEmpty { die(Exit.noMatch, "no match in \(nodes) nodes") }
     return matches
 }

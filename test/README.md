@@ -517,7 +517,7 @@ The target builds the gate tools, then runs `TestLifecycle`, then the script. It
 
 To run single steps live, use `--only`. `test/gate/README.md` has the command.
 
-`test/gate/README.md` has the output lines of the script and the routes that no live run has proved.
+`test/gate/README.md` has the output lines of the script and what the live runs have shown.
 
 ## `test/investigate`
 

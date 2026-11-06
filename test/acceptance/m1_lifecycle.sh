@@ -1,7 +1,7 @@
 #!/bin/bash
 # The lifecycle gate script: gate G3 drives a real scratch Chrome with it, and no
-# person acts (spec 17.1, "Gate runs"). test/gate/README.md has the tools and the
-# routes that no live run has proved yet.
+# person acts (spec 17.1, "Gate runs"). test/gate/README.md has the tools and what
+# the live runs have shown.
 #
 # Usage: test/acceptance/m1_lifecycle.sh [--only <id,id...>] [--dry-run]
 #        test/acceptance/m1_lifecycle.sh --parse <probe output> <step>
@@ -24,7 +24,8 @@
 # pipefail, grep -q at the end of a pipe can fail a match with SIGPIPE, so a check
 # reads into a variable first. A process gets a signal only by a $! of this script
 # or by a pid that find_host proved. Chrome stops only through ui or scratch stop.
-# Every route that touches a window is unproved, so a failed one saves what it saw.
+# A route that touches a window can stop working on a new Chrome, so a failed one saves
+# what it saw.
 
 set -uo pipefail
 
@@ -661,24 +662,20 @@ ui_click() {
   done
 }
 
-# menu_has reads an item of an open menu. The items of the group header are buttons of a
-# bubble. A stale menu in the tree could pass this, so it only says that a press may go
-# on, and the effect is the proof.
-menu_has() {
-  local role=AXMenuItem
-  if [ "$1" = "$GROUP_ITEM" ]; then role=AXButton; fi
-  ui list --role "$role" --name "$1" > /dev/null 2>> "$LOG"
-}
+# menu_has reads an item of an open menu, by role and name. The items of the group header
+# are buttons of a bubble. A stale menu in the tree could pass this, so it only says that
+# a press may go on, and the effect is the proof.
+menu_has() { ui list --role "$1" --name "$2" > /dev/null 2>> "$LOG"; }
 
 # menu_close ends a menu that stayed open, so it cannot answer for the next tab. It
 # asks with AXCancel first, because a key has no target pid. The Escape is the old
 # route of this script, and it has the guard of every key.
 menu_close() {
-  menu_has "$1" || return 0
+  menu_has AXMenuItem "$1" || return 0
   ui_press none --role AXMenu --action AXCancel >> "$LOG" 2>&1
-  menu_has "$1" || return 0
+  menu_has AXMenuItem "$1" || return 0
   ui key escape >> "$LOG" 2>&1
-  ! menu_has "$1"
+  ! menu_has AXMenuItem "$1"
 }
 
 # frame_center sets FRAME_X and FRAME_Y from a list row, in screen points.
@@ -734,21 +731,21 @@ big_windows() {
 # menu opened all the same, so the error is no proof either way: exit 0 and 1 both go
 # on to look for the item. The fallback is a right click at the frame centre.
 ui_show_menu() {
-  local want=$1 rc row
-  shift
+  local role=$1 want=$2 rc row
+  shift 2
   ui press "$@" --action AXShowMenu >> "$LOG" 2>&1
   rc=$?
   case $rc in
     0 | 1) ;;
     *) return "$rc" ;;
   esac
-  menu_has "$want" && return 0
+  menu_has "$role" "$want" && return 0
   row=$(ui list "$@" 2>> "$LOG" | head -n 1)
   frame_center "$row" || return 1
   ui activate >> "$LOG" 2>&1 || return 1
   window_box || return 1
   ui click "$((FRAME_X - WIN_X))" "$((FRAME_Y - WIN_Y))" --right >> "$LOG" 2>&1 || return 1
-  menu_has "$want"
+  menu_has "$role" "$want"
 }
 
 # find_tab sets TAB_ROLE and TAB_ROW. The role of a tab in Chrome is not verified, and
@@ -765,14 +762,17 @@ find_tab() {
   return 1
 }
 
-# tab_absent is true only on a no-match answer, so a tool error does not count as a
-# closed tab. The role that found the tab is the one to read.
+# ui_absent is true only on a no-match answer, so a tool error does not count as gone.
+ui_absent() {
+  ui list "$@" > /dev/null 2>> "$LOG"
+  [ "$?" = 4 ]
+}
+
+# The role that found the tab is the one to read.
 tab_absent() {
-  local role rc
+  local role
   for role in ${TAB_ROLE:-AXRadioButton AXTab}; do
-    ui list --role "$role" --name "$1" > /dev/null 2>> "$LOG"
-    rc=$?
-    [ "$rc" = 4 ] || return 1
+    ui_absent --role "$role" --name "$1" || return 1
   done
 }
 
@@ -785,12 +785,13 @@ window_shows() { ui list --role AXWindow --name "$1" > /dev/null 2>> "$LOG"; }
 # either way. On the last tab of a group a press of Close exits 0 and the tab stays,
 # because Chrome opens the sheet "Close Tab and Delete Group?" (issue 67), and a menu that
 # blocks the press can give an error after it acted. The menu bar item closes the tab in
-# front, so it goes only when the window shows this tab.
+# front, so it goes only when a window shows this tab and that window is raised. Any
+# window can match the read, and PULLED-TAB has two.
 close_tab() {
   local title=$1
   find_tab "$title" || return 1
   menu_close Close
-  if ui_show_menu Close --role "$TAB_ROLE" --name "$title"; then
+  if ui_show_menu AXMenuItem Close --role "$TAB_ROLE" --name "$title"; then
     ui_press exact:Close --role AXMenuItem --name Close
     wait_tab_absent "$title" && return 0
   fi
@@ -799,6 +800,7 @@ close_tab() {
   ui_press none --role "$TAB_ROLE" --name "$title" || return 1
   ui activate >> "$LOG" 2>&1 || return 1
   wait_until 3 0.5 window_shows "$title" || return 1
+  ui_press none --role AXWindow --name "$title" --action AXRaise || return 1
   ui_press "exact:Close Tab" --menu --role AXMenuItem --name "Close Tab"
   wait_tab_absent "$title"
 }
@@ -818,11 +820,7 @@ press_cancel() {
   done
 }
 
-# Only exit 4 is no match, so a tool error does not count as gone.
-bar_gone() {
-  ui list --role AXButton --name cancel > /dev/null 2>> "$LOG"
-  [ "$?" = 4 ]
-}
+bar_gone() { ui_absent --role AXButton --name cancel; }
 
 # Spec 17.1, Debugger bar: it stays 5 seconds after the last detach.
 wait_no_bar() {
@@ -838,8 +836,8 @@ ui_evidence() {
   ui shot "$OUT/$1.png" >> "$LOG" 2>&1
 }
 
-# fail_ui is the FAIL of a window route. No live run has proved any route, so what
-# it saves is what the gate agent uses to fix the script.
+# fail_ui is the FAIL of a window route. What it saves is what the gate agent uses to fix
+# the script.
 fail_ui() {
   ui_evidence "$1"
   fail "$1" "$2"
@@ -1195,18 +1193,23 @@ EOF
 }
 
 # close_order sets CLOSE_ORDER and CLOSE_GAPS from the tap: how long after the first
-# detach each tab went. A tab with no removal had its close refused by the blocked set,
-# so the event had reached the daemon first.
+# detach each tab went. A tab in the third word list had its first close refused by the
+# blocked set, so the event had reached the daemon first. Its removal comes from the
+# second close, so that time says nothing about the order.
 close_order() {
-  local a=$1 b=$2 first row ms tab gaps= refused=0 early=0 late=0
+  local a=$1 b=$2 kept=$3 first row ms tab gaps= refused=0 early=0 late=0
   CLOSE_ORDER=unknown
   CLOSE_GAPS=none
   first=$(tap_detach_first "$a" "$b") || return 0
   for tab in "$a" "$b"; do
-    row=$(tap_tab removed "$tab" | head -n 1)
-    if ! ms=$(tap_value "$row" ms); then
+    if in_list "$tab" "$kept"; then
       gaps=$gaps,refused
       refused=$((refused + 1))
+      continue
+    fi
+    row=$(tap_tab removed "$tab" | head -n 1)
+    if ! ms=$(tap_value "$row" ms); then
+      gaps=$gaps,none
       continue
     fi
     ms=$((ms - first))
@@ -1263,19 +1266,18 @@ EOF
   open_gate cc2
   wait_end "$f" 30
   wait_no_bar || bar=present
-  sleep "$BATCH_WAIT"
   a=$(step_tab "$f" 1)
   b=$(step_tab "$f" 2)
-  close_order "$a" "$b"
+  for s in 6:"$a" 7:"$b"; do
+    code=$(code_of "$f" "${s%%:*}")
+    if [ "$code" = debugger_detached ]; then kept="$kept ${s#*:}"; fi
+  done
+  close_order "$a" "$b" "$kept"
   events=$(file_events "$f")
   closes=$(code_of "$f" 6),$(code_of "$f" 7)
   want_close "$f" 6
   want_close "$f" 7
   want_ok "$f" 9 12
-  for s in 6:"$a" 7:"$b"; do
-    code=$(code_of "$f" "${s%%:*}")
-    if [ "$code" = debugger_detached ]; then kept="$kept ${s#*:}"; fi
-  done
   listed=$(step_tabs "$f" 9)
   need "after the closes, the list has '$listed', want the refused tabs '${kept# }'" same_words "$listed" "$kept"
   left=$(step_tabs "$f" 12)
@@ -1366,17 +1368,14 @@ group_tabs_absent() { tab_absent "LBA text" && tab_absent "LBA hidden"; }
 # ...". A tab has the name too, and so has the button of the saved group in the bookmarks
 # bar, which stays after a close. So the role is part of each read. group_header_absent
 # is true only on a no-match answer.
-group_header_absent() {
-  ui list --role AXTabGroup --contains "$UC15_CLIENT" > /dev/null 2>> "$LOG"
-  [ "$?" = 4 ]
-}
+group_header_absent() { ui_absent --role AXTabGroup --contains "$UC15_CLIENT"; }
 
 # close_group closes the group by its header, and the proof is that both tabs left the
 # strip. One close for each tab is no route: the last close opens the sheet that
 # close_tab names, and the tab stays.
 close_group() {
   ui list --contains "$UC15_CLIENT" >> "$LOG" 2>&1
-  ui_show_menu "$GROUP_ITEM" --role AXTabGroup --contains "$UC15_CLIENT" || return 1
+  ui_show_menu AXButton "$GROUP_ITEM" --role AXTabGroup --contains "$UC15_CLIENT" || return 1
   ui_press none --role AXButton --name "$GROUP_ITEM"
   wait_until 5 0.5 group_tabs_absent
 }
@@ -1627,6 +1626,7 @@ EOF
   esac
   { tap_tab tabs_get "$a"; tap_tab sample "$a"; tap_tab updated "$a"; tap_tab snap "$a"; } > "$reads"
   need "no tabs.get read of the pulled tab" [ -n "$(tap_tab tabs_get "$a" | head -n 1)$(tap_tab sample "$a" | head -n 1)" ]
+  need "the tap could not wrap chrome.tabs.get, so tabs_get=0 says nothing" same "$(tap_last wrap_failed)" ""
   if [ -n "$WHY" ]; then ui_evidence PULLED-TAB; fi
   pulled_cleanup
   verdict PULLED-TAB "calls_in_hold=$in_hold left_at=$left group_same=$same_group pulled=$(code_of "$f" 11) minus1_adopt=$adopt windows=$(word_count $before)->$(word_count $after) new_window=${new_win:-none} split=$split a_window=$a_win a_group=$a_group b_window=$b_win $(read_counts "$a")"
@@ -1686,11 +1686,13 @@ tab_open_in_hold() {
 }
 
 # The toolbar has a Reload too, and a click on a single match would hit it, so the
-# page must show two rows before the deepest one is clicked.
+# page must show two rows before the deepest one is clicked. A second window has a
+# toolbar too, and two toolbars tie, so the deepest row must also be one row.
 reload_rows() {
-  local n
-  n=$(ui list --role AXButton --name Reload 2>> "$LOG" | grep -c '^\[')
-  [ "${n:-0}" -ge 2 ]
+  local n rows=$OUT/ui-reload.txt
+  ui list --role AXButton --name Reload > "$rows" 2>> "$LOG" || return 1
+  n=$(grep -c '^\[' "$rows")
+  [ "${n:-0}" -ge 2 ] && pick_index deepest "$rows" > /dev/null
 }
 
 wait_reload_rows() { wait_until "$1" 1 reload_rows; }
