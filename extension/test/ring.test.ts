@@ -1,0 +1,263 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { RING_SIZE, hostOf, ringEnd, ringLost, ringStart } from "../dist/ring.js";
+import {
+  bootWorker,
+  CLIENT,
+  daemonHello,
+  type Env,
+  flush,
+  innerStatus,
+  never,
+  okTool,
+  request,
+  responseTo,
+  restart,
+  tick,
+} from "./fake_chrome.ts";
+
+const NOW = 1_000;
+const LATER = 2_000;
+
+const call = (id: string, extra: object = {}) =>
+  ({ id, client: CLIENT, tool: "navigate", args: {}, inner: false, cdp: [], ...extra }) as any;
+const ok = (id: string, result: object = {}) =>
+  ({ v: 1, type: "response", ok: true, id, result }) as any;
+
+const entry = (id: string, extra: object = {}) => ({
+  id,
+  client: CLIENT,
+  client_name: "hermes",
+  tool: "navigate",
+  site: "",
+  started_at: NOW,
+  ended_at: null as number | null,
+  status: "running" as const,
+  code: null as string | null,
+  ...extra,
+});
+
+const ended = (count: number) =>
+  Array.from({ length: count }, (_, i) => entry(`old-${i}`, { status: "ok", ended_at: NOW }));
+
+const HOSTS: [string, string][] = [
+  ["https://a.example/path?q=1#top", "a.example"],
+  ["http://a.example:8443/", "a.example:8443"],
+  ["https://user:pass@a.example/", "a.example"],
+  ["http://127.0.0.1:8765/text.html", "127.0.0.1:8765"],
+];
+
+test("hostOf gives only the host for each url form", () => {
+  for (const [url, want] of HOSTS) assert.equal(hostOf(url), want, url);
+});
+
+test("hostOf gives empty text for a non-string, a bad url, and about:blank", () => {
+  for (const url of [undefined, null, 7, {}, "", "not a url", "about:blank"]) {
+    assert.equal(hostOf(url), "", String(url));
+  }
+});
+
+test("ringStart at 199 entries keeps all 200", () => {
+  const ring = ringStart(ended(RING_SIZE - 1), call("new"), {}, NOW);
+  assert.equal(ring.length, 200);
+  assert.equal(ring[0].id, "old-0");
+  assert.equal(ring.at(-1)?.id, "new");
+});
+
+test("ringStart at 200 entries drops the oldest and keeps 200", () => {
+  const ring = ringStart(ended(RING_SIZE), call("new"), {}, NOW);
+  assert.equal(ring.length, 200);
+  assert.equal(ring[0].id, "old-1");
+  assert.equal(ring.at(-1)?.id, "new");
+});
+
+test("ringEnd of an evicted id returns the same array", () => {
+  const ring = ended(RING_SIZE);
+  assert.equal(ringEnd(ring, call("evicted"), ok("evicted"), LATER), ring);
+});
+
+test("ringEnd matches the client as well as the id", () => {
+  const ring = [entry("same", { client: "777" })];
+  assert.equal(ringEnd(ring, call("same"), ok("same"), LATER), ring);
+});
+
+test("a late end keeps lost", () => {
+  const lost = ringLost([entry("r")], LATER);
+  assert.equal(lost[0].status, "lost");
+  assert.equal(ringEnd(lost, call("r"), ok("r"), LATER + 1), lost);
+});
+
+test("ringLost sets lost and the end time on running calls only", () => {
+  const done = entry("done", { status: "ok", ended_at: NOW });
+  assert.deepEqual(ringLost([done, entry("r")], LATER), [
+    done,
+    entry("r", { status: "lost", ended_at: LATER }),
+  ]);
+});
+
+test("ringLost with no running call returns the same array", () => {
+  const ring = ended(2);
+  assert.equal(ringLost(ring, LATER), ring);
+});
+
+const LIMIT = 30_000;
+
+const ringOf = (env: Env) => env.chrome.storage.session.data.call_ring;
+
+async function bootTool(t: any, tool: string, handler: (call: any) => Promise<unknown>) {
+  return bootWorker(t, { after: ({ dispatch }) => dispatch.registerTool(tool, handler) });
+}
+
+test("the worker writes the ring with no panel open", async (t) => {
+  const gate = Promise.withResolvers<{ result: object }>();
+  const env = await bootTool(t, "navigate", () => gate.promise);
+  assert.equal(env.chrome.panels.size, 0);
+
+  env.port.deliver(request("r", "navigate"));
+  await flush();
+  assert.deepEqual(
+    ringOf(env).map(({ id, status }: any) => [id, status]),
+    [["r", "running"]],
+  );
+
+  gate.resolve({ result: {} });
+  await flush();
+  assert.deepEqual(
+    ringOf(env).map(({ id, status }: any) => [id, status]),
+    [["r", "ok"]],
+  );
+  assert.equal(typeof ringOf(env)[0].ended_at, "number");
+});
+
+test("start and end in one turn leave one ended entry", async (t) => {
+  const env = await bootWorker(t);
+  env.port.deliver(request("r", "navigate", {}, { v: 99 }));
+  await flush();
+  assert.equal(responseTo(env.port, "r").error.code, "protocol_mismatch");
+  assert.deepEqual(
+    ringOf(env).map(({ id, status, code }: any) => [id, status, code]),
+    [["r", "error", "protocol_mismatch"]],
+  );
+});
+
+test("an inner request writes no ring entry", async (t) => {
+  const env = await bootWorker(t);
+  env.port.deliver(innerStatus("r"));
+  await flush();
+  assert.equal(responseTo(env.port, "r").ok, true);
+  assert.equal("call_ring" in env.chrome.storage.session.data, false);
+});
+
+test("an entry holds the host and no args, path, or query", async (t) => {
+  const env = await bootTool(t, "navigate", never);
+  const url = "https://a.example:8443/private/path?token=hidden#part";
+  env.port.deliver(request("r", "navigate", { url, text: "typed words" }));
+  await flush();
+
+  const [entry] = ringOf(env);
+  assert.equal(entry.site, "a.example:8443");
+  assert.deepEqual(Object.keys(entry).sort(), [
+    "client",
+    "client_name",
+    "code",
+    "ended_at",
+    "id",
+    "site",
+    "started_at",
+    "status",
+    "tool",
+  ]);
+  for (const part of ["private", "hidden", "part", "typed"]) {
+    assert.equal(JSON.stringify(ringOf(env)).includes(part), false, part);
+  }
+});
+
+test("the response page url gives the site", async (t) => {
+  const page = { untrusted: true, url: "https://b.example/landing", title: "" };
+  const env = await bootTool(t, "navigate", async () => ({ result: { page } }));
+  env.port.deliver(request("r", "navigate", { url: "https://a.example/" }));
+  await flush();
+  assert.equal(ringOf(env)[0].site, "b.example");
+});
+
+test("a response page with no host keeps the site of the call", async (t) => {
+  const page = { untrusted: true, url: "about:blank", title: "" };
+  const env = await bootTool(t, "navigate", async () => ({ result: { page } }));
+  env.port.deliver(request("r", "navigate", { url: "https://a.example/" }));
+  await flush();
+  assert.equal(ringOf(env)[0].site, "a.example");
+});
+
+test("an error response stores status error and the code", async (t) => {
+  const env = await bootWorker(t);
+  env.port.deliver(request("r", "navigate", { tab_id: 12 }));
+  await flush();
+  const [entry] = ringOf(env);
+  assert.deepEqual([entry.status, entry.code], ["error", "unknown_tab"]);
+});
+
+test("a renamed client keeps the name its calls had", async (t) => {
+  const env = await bootTool(t, "navigate", okTool);
+  env.port.deliver(daemonHello({ client_name: "first" }));
+  env.port.deliver(request("one", "navigate"));
+  env.port.deliver(daemonHello({ client_name: "second" }));
+  env.port.deliver(request("two", "navigate"));
+  await flush();
+  assert.deepEqual(
+    ringOf(env).map(({ id, client, client_name }: any) => [id, client, client_name]),
+    [
+      ["one", CLIENT, "first"],
+      ["two", CLIENT, "second"],
+    ],
+  );
+});
+
+test("a call with no client record has the name unknown", async (t) => {
+  const env = await bootTool(t, "navigate", okTool);
+  env.port.deliver(request("r", "navigate"));
+  await flush();
+  assert.equal(ringOf(env)[0].client_name, "unknown");
+});
+
+test("a failed ring write does not stop the call", async (t) => {
+  const env = await bootTool(t, "navigate", okTool);
+  env.chrome.storage.session.failSets = 1;
+  env.port.deliver(request("r", "navigate"));
+  await flush();
+  assert.equal(responseTo(env.port, "r").ok, true);
+});
+
+test("a port loss marks running calls lost, and the timer end changes nothing", async (t) => {
+  const env = await bootTool(t, "navigate", never);
+  env.port.deliver(request("r", "navigate"));
+  await flush();
+  const port = env.port;
+
+  port.close("Native host has exited.");
+  await flush();
+  const lost = ringOf(env);
+  assert.equal(lost[0].status, "lost");
+  assert.equal(typeof lost[0].ended_at, "number");
+
+  await tick(env, LIMIT);
+  assert.deepEqual(ringOf(env), lost);
+  assert.equal(port.posted.some((frame) => frame.type === "response"), false);
+});
+
+test("a worker restart marks running calls lost and keeps the ring", async (t) => {
+  const env = await bootTool(t, "navigate", never);
+  env.mods.dispatch.registerTool("browser_status", okTool);
+  env.port.deliver(request("done", "browser_status"));
+  env.port.deliver(request("r", "navigate"));
+  await flush();
+
+  await restart(env);
+
+  assert.deepEqual(
+    ringOf(env).map(({ id, status }: any) => [id, status]),
+    [
+      ["done", "ok"],
+      ["r", "lost"],
+    ],
+  );
+});

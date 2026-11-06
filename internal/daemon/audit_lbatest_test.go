@@ -1,0 +1,472 @@
+//go:build darwin && lbatest
+
+package daemon
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"maps"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/cleotev/browser_agent/internal/audit"
+	"github.com/cleotev/browser_agent/internal/paths"
+	"github.com/cleotev/browser_agent/internal/proto"
+	"github.com/cleotev/browser_agent/test/fakechrome"
+)
+
+// recordCall writes the end line before the SDK sends the reply, so a test that
+// has the reply needs no wait for the line.
+
+var (
+	startKeys = []string{"args", "client", "client_path", "event", "id", "tool", "ts", "url"}
+	endKeys   = []string{"cdp", "client", "client_path", "code", "event", "id", "masked", "method", "ms", "tool", "ts", "url"}
+)
+
+// auditPath returns the log of the current root.
+func auditPath(t *testing.T) string {
+	t.Helper()
+	path, err := paths.AuditPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// wantPair fails unless the log is one start line and then one end line with one
+// id. It returns the two lines.
+func wantPair(t *testing.T, tool string) (start, end map[string]any) {
+	t.Helper()
+	lines := readAudit(t, auditPath(t))
+	if len(lines) != 2 {
+		t.Fatalf("lines = %v, want 2", lines)
+	}
+	start, end = lines[0], lines[1]
+	if start["event"] != audit.EventStart || end["event"] != audit.EventEnd {
+		t.Errorf("events = %v, %v", start["event"], end["event"])
+	}
+	if id, _ := start["id"].(string); id == "" || end["id"] != id {
+		t.Errorf("ids = %v, %v", start["id"], end["id"])
+	}
+	if start["tool"] != tool || end["tool"] != tool {
+		t.Errorf("tools = %v, %v, want %s", start["tool"], end["tool"], tool)
+	}
+	return start, end
+}
+
+// wantEnd fails unless end has this code and list, where nil means null.
+func wantEnd(t *testing.T, end map[string]any, code proto.ErrorCode, cdp []string) {
+	t.Helper()
+	if end["code"] != string(code) {
+		t.Errorf("code = %v, want %s", end["code"], code)
+	}
+	got, ok := end["cdp"]
+	if !ok {
+		t.Fatalf("no cdp key in %v", end)
+	}
+	if cdp == nil {
+		if got != nil {
+			t.Errorf("cdp = %v, want null", got)
+		}
+		return
+	}
+	list, ok := got.([]any)
+	if !ok {
+		t.Fatalf("cdp = %v, want a list", got)
+	}
+	var names []string
+	for _, v := range list {
+		names = append(names, v.(string))
+	}
+	if !slices.Equal(names, cdp) {
+		t.Errorf("cdp = %v, want %v", names, cdp)
+	}
+}
+
+// sendPage answers id with the inner result of a navigate to url, and with cdp in
+// the response.
+func (f *fakeHost) sendPage(t *testing.T, id, url string, cdp []string) {
+	t.Helper()
+	e, err := proto.NewResponseOK(id, map[string]any{
+		"tab_id": 12,
+		"page":   map[string]any{"untrusted": true, "url": url, "title": "T"},
+		"result": map[string]any{"status": "complete", "method": "direct"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.CDP = cdp
+	f.send(t, e)
+}
+
+func TestAuditOneCallTwoLines(t *testing.T) {
+	h, cs := startMCPDaemon(t, daemonOpts{})
+	f := h.connect(t, "b1")
+	ch := mcpSend(t.Context(), cs, "tab_list", "")
+	f.answer(t, "tab_list")
+	wantSuccess(t, mcpBlock(t, ch))
+
+	start, end := wantPair(t, "tab_list")
+	if got := slices.Sorted(maps.Keys(start)); !slices.Equal(got, startKeys) {
+		t.Errorf("start keys = %v, want %v", got, startKeys)
+	}
+	if got := slices.Sorted(maps.Keys(end)); !slices.Equal(got, endKeys) {
+		t.Errorf("end keys = %v, want %v", got, endKeys)
+	}
+	for _, line := range []map[string]any{start, end} {
+		if line["client"] != "test-client" || line["client_path"] != h.cfg.Identity.Path() {
+			t.Errorf("client = %v, path = %v", line["client"], line["client_path"])
+		}
+	}
+	if start["ts"].(float64) > end["ts"].(float64) || end["ms"].(float64) < 0 {
+		t.Errorf("ts = %v, %v, ms = %v", start["ts"], end["ts"], end["ms"])
+	}
+	if args, ok := start["args"].(map[string]any); !ok || len(args) != 0 {
+		t.Errorf("args = %v, want {}", start["args"])
+	}
+	if end["code"] != audit.CodeOK || end["masked"] != false {
+		t.Errorf("end = %v", end)
+	}
+	cs.Close()
+	h.stop()
+	if got := h.stderr.String(); got != "" {
+		t.Errorf("stderr = %q, want empty", got)
+	}
+}
+
+func TestAuditBadArgsBothLines(t *testing.T) {
+	h, cs := startMCPDaemon(t, daemonOpts{})
+	f := h.connect(t, "b1")
+	wantRefusal(t, mcpCall(t, cs, "navigate", `{"tab_id":"x","url":"http://a/"}`), proto.CodeBadArgs, proto.SourceBuiltin)
+	h.wantNoLines(t, f)
+
+	start, end := wantPair(t, "navigate")
+	wantEnd(t, end, proto.CodeBadArgs, nil)
+	if start["url"] != "http://a/" || end["url"] != "http://a/" {
+		t.Errorf("urls = %v, %v", start["url"], end["url"])
+	}
+	args, _ := start["args"].(map[string]any)
+	if args["tab_id"] != "x" {
+		t.Errorf("args = %v", start["args"])
+	}
+}
+
+func TestAuditUnknownToolBothLines(t *testing.T) {
+	_, cs := startMCPDaemon(t, daemonOpts{})
+	wantRefusal(t, mcpCall(t, cs, "no_such_tool", `{"url":"http://a/"}`), proto.CodeBadArgs, proto.SourceBuiltin)
+	_, end := wantPair(t, "no_such_tool")
+	wantEnd(t, end, proto.CodeBadArgs, nil)
+}
+
+func TestAuditRepeatedFailureBothLines(t *testing.T) {
+	_, cs := startMCPDaemon(t, daemonOpts{})
+	for range loopLimit {
+		wantRefusal(t, mcpCall(t, cs, "navigate", goodNavigate), proto.CodeNoBrowser, proto.SourceBuiltin)
+	}
+	wantRefusal(t, mcpCall(t, cs, "navigate", goodNavigate), proto.CodeRepeatedFailure, proto.SourceBuiltin)
+
+	lines := readAudit(t, auditPath(t))
+	if want := 2 * (loopLimit + 1); len(lines) != want {
+		t.Fatalf("%d lines, want %d: %v", len(lines), want, lines)
+	}
+	start, end := lines[len(lines)-2], lines[len(lines)-1]
+	if start["event"] != audit.EventStart || start["id"] != end["id"] {
+		t.Errorf("start = %v, end = %v", start, end)
+	}
+	wantEnd(t, end, proto.CodeRepeatedFailure, nil)
+	if start["url"] != "http://a/" || end["url"] != "http://a/" {
+		t.Errorf("urls = %v, %v", start["url"], end["url"])
+	}
+}
+
+// TestChainRecordReachesAuditEndLine is the hop test of the ## Chain of #13. The
+// response holds a list, a method, and a URL that the arguments do not, so the end
+// line can have them only from the record that respond filled. It fails if a value
+// is dropped.
+func TestChainRecordReachesAuditEndLine(t *testing.T) {
+	h, cs := startMCPDaemon(t, daemonOpts{})
+	f := h.connect(t, "b1")
+	ch := mcpSend(t.Context(), cs, "navigate", goodNavigate)
+	f.sendPage(t, f.nextTool(t, "navigate").ID, "http://b/final", []string{"Page.navigate"})
+	wantSuccess(t, mcpBlock(t, ch))
+
+	start, end := wantPair(t, "navigate")
+	if start["url"] != "http://a/" {
+		t.Errorf("start url = %v, want the url of the arguments", start["url"])
+	}
+	wantEnd(t, end, audit.CodeOK, []string{"Page.navigate"})
+	if end["method"] != "direct" {
+		t.Errorf("method = %v", end["method"])
+	}
+	if end["url"] != "http://b/final" {
+		t.Errorf("end url = %v, want the url of the page", end["url"])
+	}
+}
+
+func TestAuditEndCDPEqualsFakeResponse(t *testing.T) {
+	list := []string{"Page.navigate", "Accessibility.getFullAXTree", "Page.navigate"}
+	t.Run("success", func(t *testing.T) {
+		h, cs := startMCPDaemon(t, daemonOpts{})
+		f := h.connect(t, "b1")
+		ch := mcpSend(t.Context(), cs, "navigate", goodNavigate)
+		f.sendPage(t, f.nextTool(t, "navigate").ID, "http://a/", list)
+		wantSuccess(t, mcpBlock(t, ch))
+		_, end := wantPair(t, "navigate")
+		wantEnd(t, end, audit.CodeOK, list)
+	})
+	t.Run("failure", func(t *testing.T) {
+		h, cs := startMCPDaemon(t, daemonOpts{})
+		f := h.connect(t, "b1")
+		ch := mcpSend(t.Context(), cs, "navigate", goodNavigate)
+		e := proto.NewResponseError(f.nextTool(t, "navigate").ID, navigateFailed())
+		e.CDP = list
+		f.send(t, e)
+		wantRefusal(t, mcpBlock(t, ch), proto.CodeNavigateFailed, proto.SourceBuiltin)
+		_, end := wantPair(t, "navigate")
+		wantEnd(t, end, proto.CodeNavigateFailed, list)
+	})
+}
+
+// TestAuditCDPNotInMCPText has a list in the response and one in the inner result.
+// Neither reaches the client, and the log has the first.
+func TestAuditCDPNotInMCPText(t *testing.T) {
+	h, cs := startMCPDaemon(t, daemonOpts{})
+	f := h.connect(t, "b1")
+	ch := mcpSend(t.Context(), cs, "navigate", goodNavigate)
+	e, err := proto.NewResponseOK(f.nextTool(t, "navigate").ID, map[string]any{
+		"tab_id": 12,
+		"page":   map[string]any{"untrusted": true, "url": "http://a/", "title": "T"},
+		"result": map[string]any{"status": "complete", "method": "direct", "cdp": []string{"Page.reload"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.CDP = []string{"Page.navigate"}
+	f.send(t, e)
+	r := mcpWait(t, ch)
+	if r.err != nil {
+		t.Fatal(r.err)
+	}
+	wantSuccess(t, blockOf(t, r.res))
+	text := r.res.Content[0].(*mcp.TextContent).Text
+	for _, word := range []string{"cdp", "Page.navigate", "Page.reload"} {
+		if strings.Contains(text, word) {
+			t.Errorf("the text holds %s: %s", word, text)
+		}
+	}
+	_, end := wantPair(t, "navigate")
+	wantEnd(t, end, audit.CodeOK, []string{"Page.navigate"})
+}
+
+// TestAuditNoListLogsEmpty has an answer with no list. The browser answered, so the
+// line has [] and not null.
+func TestAuditNoListLogsEmpty(t *testing.T) {
+	h, cs := startMCPDaemon(t, daemonOpts{})
+	f := h.connect(t, "b1")
+	ch := mcpSend(t.Context(), cs, "navigate", goodNavigate)
+	f.refuse(t, "navigate", navigateFailed())
+	wantRefusal(t, mcpBlock(t, ch), proto.CodeNavigateFailed, proto.SourceBuiltin)
+	_, end := wantPair(t, "navigate")
+	wantEnd(t, end, proto.CodeNavigateFailed, []string{})
+}
+
+// TestAuditHeldAnswerThenLinkClose keeps the list of the answer that the extension
+// sent, on the end line of a call that ends with no_browser.
+func TestAuditHeldAnswerThenLinkClose(t *testing.T) {
+	h, cs := startMCPDaemon(t, daemonOpts{settings: settingsWithLaunch(), tune: holdTune})
+	f := h.connect(t, "b1")
+	ch := mcpSend(t.Context(), cs, "navigate", goodNavigate)
+	f.sendWithCDP(t, unknownTab())
+	f.close()
+	block := mcpBlock(t, ch)
+	wantRefusal(t, block, proto.CodeNoBrowser, proto.SourceBuiltin)
+	if fix, _ := block["fix"].(string); !strings.Contains(fix, "browser_launch") {
+		t.Errorf("fix = %q", fix)
+	}
+	_, end := wantPair(t, "navigate")
+	wantEnd(t, end, proto.CodeNoBrowser, []string{"Page.navigate"})
+}
+
+func TestAuditHeldAnswerStandsMs(t *testing.T) {
+	const grace = 30 * time.Millisecond
+	h, cs := startMCPDaemon(t, daemonOpts{tune: func(tm *timings) { tm.linkGrace = grace }})
+	f := h.connect(t, "b1")
+	ch := mcpSend(t.Context(), cs, "navigate", goodNavigate)
+	f.sendWithCDP(t, unknownTab())
+	wantRefusal(t, mcpBlock(t, ch), proto.CodeUnknownTab, proto.SourceBuiltin)
+	_, end := wantPair(t, "navigate")
+	wantEnd(t, end, proto.CodeUnknownTab, []string{"Page.navigate"})
+	if ms := end["ms"].(float64); ms < float64(grace.Milliseconds()) {
+		t.Errorf("ms = %v, want at least %d", ms, grace.Milliseconds())
+	}
+}
+
+func TestAuditDaemonRefusalLogsNull(t *testing.T) {
+	_, cs := startMCPDaemon(t, daemonOpts{})
+	wantRefusal(t, mcpCall(t, cs, "tab_list", ""), proto.CodeNoBrowser, proto.SourceBuiltin)
+	_, end := wantPair(t, "tab_list")
+	wantEnd(t, end, proto.CodeNoBrowser, nil)
+}
+
+// TestAuditInnerStatusNoLine runs the inner status of the link first, which leaves
+// the log empty, and then one call of the same tool.
+func TestAuditInnerStatusNoLine(t *testing.T) {
+	h, cs := startMCPDaemon(t, daemonOpts{})
+	f := h.connect(t, "b1")
+	if lines := readAudit(t, auditPath(t)); len(lines) != 0 {
+		t.Fatalf("the inner status wrote %v", lines)
+	}
+	ch := mcpSend(t.Context(), cs, "browser_status", "")
+	f.sendStatus(t, f.nextTool(t, "browser_status").ID, "b1")
+	wantSuccess(t, mcpBlock(t, ch))
+	_, end := wantPair(t, "browser_status")
+	wantEnd(t, end, audit.CodeOK, []string{})
+}
+
+// TestAuditBadStatusKeepsList has a browser_status reply with no group. The daemon
+// refuses it, but the browser answered, so the list is known.
+func TestAuditBadStatusKeepsList(t *testing.T) {
+	h, cs := startMCPDaemon(t, daemonOpts{})
+	f := h.connect(t, "b1")
+	ch := mcpSend(t.Context(), cs, "browser_status", "")
+	e, err := proto.NewResponseOK(f.nextTool(t, "browser_status").ID, map[string]any{"browser_id": "b1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.send(t, e)
+	block := mcpBlock(t, ch)
+	wantRefusal(t, block, badResponse().Code, badResponse().Source)
+	_, end := wantPair(t, "browser_status")
+	wantEnd(t, end, badResponse().Code, []string{})
+}
+
+// TestAuditBrowserLaunchTwoLines has the browser_status of statusOf inside the
+// call, which adds no line.
+func TestAuditBrowserLaunchTwoLines(t *testing.T) {
+	h, cs := startMCPDaemon(t, launchOpts(t, fakechrome.Hold, ""))
+	h.pair(t, "b1", "Work", "Profile 1")
+	f := h.connect(t, "b1")
+	ch := mcpSend(t.Context(), cs, "browser_launch", "")
+	f.finishStatus(t, "b1")
+	wantStarted(t, mcpBlock(t, ch), false)
+	_, end := wantPair(t, "browser_launch")
+	wantEnd(t, end, audit.CodeOK, []string{})
+}
+
+func TestAuditLongArgument(t *testing.T) {
+	_, cs := startMCPDaemon(t, daemonOpts{})
+	long := "http://a/" + strings.Repeat("x", 2*4096)
+	args := fmt.Sprintf(`{"url":%q}`, long)
+	wantRefusal(t, mcpCall(t, cs, "tab_open", args), proto.CodeNoBrowser, proto.SourceBuiltin)
+
+	raw, err := os.ReadFile(auditPath(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for line := range bytes.Lines(raw) {
+		if len(line) >= 4096 {
+			t.Errorf("a line has %d bytes, want under %d", len(line), 4096)
+		}
+	}
+	start, end := wantPair(t, "tab_open")
+	if start["truncated"] != true || end["truncated"] != true {
+		t.Errorf("truncated = %v, %v", start["truncated"], end["truncated"])
+	}
+	text, ok := start["args"].(string)
+	if !ok || text == "" || !strings.HasPrefix(args, text) {
+		t.Errorf("args = %v, want a prefix of %.40s", start["args"], args)
+	}
+	if url, _ := end["url"].(string); url == "" || !strings.HasPrefix(long, url) {
+		t.Errorf("url = %v", end["url"])
+	}
+	wantEnd(t, end, proto.CodeNoBrowser, nil)
+}
+
+// TestAuditCancelledCall has the end line after the client stopped waiting, so the
+// test waits for it.
+func TestAuditCancelledCall(t *testing.T) {
+	h, cs := startMCPDaemon(t, daemonOpts{})
+	f := h.connect(t, "b1")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	ch := mcpSend(ctx, cs, "navigate", goodNavigate)
+	f.nextTool(t, "navigate")
+	cancel()
+	if r := mcpWait(t, ch); r.err == nil {
+		t.Fatalf("a cancelled call ended with a result: %+v", r.res)
+	}
+	waitUntil(t, "the end line", func() bool { return len(readAudit(t, auditPath(t))) == 2 })
+	_, end := wantPair(t, "navigate")
+	wantEnd(t, end, proto.CodeTimeout, nil)
+}
+
+func TestAuditFileMode(t *testing.T) {
+	_, cs := startMCPDaemon(t, daemonOpts{})
+	wantRefusal(t, mcpCall(t, cs, "tab_list", ""), proto.CodeNoBrowser, proto.SourceBuiltin)
+	wantMode(t, auditPath(t), 0o600)
+}
+
+// TestAuditConcurrentCallsKeepPairs ends the calls in any order, so the lines of
+// the calls mix. Each call still has its one start line before its one end line.
+func TestAuditConcurrentCallsKeepPairs(t *testing.T) {
+	h, cs := startMCPDaemon(t, daemonOpts{})
+	f := h.connect(t, "b1")
+	const n = 16
+	var replies []<-chan mcpReply
+	for i := range n {
+		replies = append(replies,
+			mcpSend(t.Context(), cs, "tab_close", fmt.Sprintf(`{"tab_id":%d}`, i)),
+			mcpSend(t.Context(), cs, "tab_close", fmt.Sprintf(`{"tab_id":"%d"}`, i)))
+	}
+	for range n {
+		f.ok(t, f.next(t, "a request").ID)
+	}
+	for _, ch := range replies {
+		mcpWait(t, ch)
+	}
+	events := make(map[string][]any)
+	for _, line := range readAudit(t, auditPath(t)) {
+		id := line["id"].(string)
+		events[id] = append(events[id], line["event"])
+	}
+	if len(events) != 2*n {
+		t.Errorf("%d ids, want %d", len(events), 2*n)
+	}
+	for id, got := range events {
+		if !slices.Equal(got, []any{audit.EventStart, audit.EventEnd}) {
+			t.Errorf("id %s has events %v", id, got)
+		}
+	}
+}
+
+// TestAuditOpenFailureWarnsCallRuns has a folder at the path of the log.
+func TestAuditOpenFailureWarnsCallRuns(t *testing.T) {
+	h, cs := startMCPDaemon(t, daemonOpts{before: func(root string) {
+		if err := os.MkdirAll(auditPath(t), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}})
+	wantRefusal(t, mcpCall(t, cs, "tab_list", ""), proto.CodeNoBrowser, proto.SourceBuiltin)
+	cs.Close()
+	h.wantOneWarning(t, "audit log:")
+}
+
+// TestAuditWriteFailureWarnsOnce closes the file under the daemon. Each of the two
+// calls has two failed writes, and they give one warning.
+func TestAuditWriteFailureWarnsOnce(t *testing.T) {
+	h, cs := startMCPDaemon(t, daemonOpts{})
+	if err := h.audit.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		wantRefusal(t, mcpCall(t, cs, "tab_list", ""), proto.CodeNoBrowser, proto.SourceBuiltin)
+	}
+	cs.Close()
+	h.wantOneWarning(t, "audit log:")
+}

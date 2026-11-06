@@ -1,0 +1,228 @@
+// Envelope types of the inner links, written by hand from
+// schema/messages.schema.json. The tests in test/ compare them with the schema.
+
+export const PROTOCOL_VERSION = 1;
+
+export const ERROR_CODES = [
+  "no_browser",
+  "launch_failed",
+  "extension_missing",
+  "ambiguous_browser",
+  "stale_ref",
+  "covered",
+  "site_not_allowed",
+  "site_blocked",
+  "user_has_control",
+  "not_attachable",
+  "unknown_tab",
+  "dialog_open",
+  "use_type_secret",
+  "secret_not_found",
+  "secret_site_mismatch",
+  "secrets_unsafe",
+  "secret_attempts",
+  "secret_visible",
+  "secret_declined",
+  "debugger_detached",
+  "policy_restricted",
+  "timeout",
+  "bad_args",
+  "repeated_failure",
+  "protocol_mismatch",
+  "extension_asleep",
+  "protected_action_declined",
+  "path_blocked",
+  "tab_hidden",
+  "bind_declined",
+  "navigate_failed",
+  "cdp_error",
+] as const;
+export type ErrorCode = (typeof ERROR_CODES)[number];
+
+export const ERROR_SOURCES = ["builtin", "user", "organization"] as const;
+export type ErrorSource = (typeof ERROR_SOURCES)[number];
+
+export const DETACH_REASONS = ["canceled_by_user", "target_closed"] as const;
+export type DetachReason = (typeof DETACH_REASONS)[number];
+
+export const EVENT_NAMES = [
+  "hello",
+  "client_gone",
+  "bind_result",
+  "debugger_detached",
+  "group_lost",
+  "captcha_detected",
+  "user_done",
+  "download_pending",
+  "download_done",
+] as const;
+export type EventName = (typeof EVENT_NAMES)[number];
+
+export const CONTROL_NAMES = ["ping", "set_tab_mode", "bind_prompt"] as const;
+export type ControlName = (typeof CONTROL_NAMES)[number];
+
+// `v` is any positive integer on the wire, so that a message from another build
+// can reach the version compare.
+interface Base {
+  v: number;
+  client?: string;
+}
+
+interface ControlBase extends Base {
+  type: "control";
+  id: string;
+}
+
+interface EventBase extends Base {
+  type: "event";
+}
+
+export interface ProtocolError {
+  code: ErrorCode;
+  message: string;
+  fix: string;
+  source: ErrorSource;
+}
+
+export interface Request extends Base {
+  type: "request";
+  id: string;
+  tool: string;
+  args: Record<string, unknown>;
+  inner?: boolean;
+}
+
+export interface ResponseOk extends Base {
+  type: "response";
+  ok: true;
+  id: string;
+  result: Record<string, unknown>;
+  cdp?: string[];
+}
+
+export interface ResponseError extends Base {
+  type: "response";
+  ok: false;
+  id: string;
+  error: ProtocolError;
+  cdp?: string[];
+}
+
+export interface ControlPing extends ControlBase {
+  name: "ping";
+}
+
+export interface ControlSetTabMode extends ControlBase {
+  name: "set_tab_mode";
+  args: { tab_id: number; mode: string };
+}
+
+export interface ControlBindPrompt extends ControlBase {
+  name: "bind_prompt";
+  args: {
+    browser_id: string;
+    label: string;
+    profile_directory: string;
+    client_name: string;
+    client_path: string;
+  };
+}
+
+export interface EventHelloHost extends EventBase {
+  name: "hello";
+  from: "host";
+  protocol_version: number;
+  host_pid: number;
+}
+
+interface EventHelloDaemonBase extends EventBase {
+  name: "hello";
+  from: "daemon";
+  protocol_version: number;
+  client_name: string;
+  client_path: string;
+  lists: Record<string, unknown>;
+}
+
+// The schema has dependentRequired on these three: all present or all absent.
+export type EventHelloDaemon = EventHelloDaemonBase &
+  (
+    | { label: string | null; profile_directory: string | null; paired: boolean }
+    | { label?: never; profile_directory?: never; paired?: never }
+  );
+
+export interface EventHelloExtension extends EventBase {
+  name: "hello";
+  from: "extension";
+  protocol_version: number;
+  browser_id: string;
+  extension_version: string;
+}
+
+export interface EventClientGone extends EventBase {
+  name: "client_gone";
+  client: string;
+}
+
+export interface EventBindResult extends EventBase {
+  name: "bind_result";
+  browser_id: string;
+  answer: "confirmed" | "declined";
+}
+
+export interface EventDebuggerDetached extends EventBase {
+  name: "debugger_detached";
+  client: string;
+  tab_ids: number[];
+  reason: DetachReason;
+}
+
+export interface EventGroupLost extends EventBase {
+  name: "group_lost";
+}
+
+export interface EventCaptchaDetected extends EventBase {
+  name: "captcha_detected";
+  tab_id: number;
+}
+
+export interface EventUserDone extends EventBase {
+  name: "user_done";
+  tab_id: number;
+}
+
+export interface EventDownloadPending extends EventBase {
+  name: "download_pending";
+  client: string;
+  tab_id: number;
+}
+
+export interface EventDownloadDone extends EventBase {
+  name: "download_done";
+  client: string;
+  tab_id: number;
+  answer: "allowed" | "declined";
+}
+
+// Keys are the exact $defs names of the schema, so a test can tie each form to it.
+export interface EnvelopeForms {
+  request: Request;
+  response_ok: ResponseOk;
+  response_error: ResponseError;
+  control_ping: ControlPing;
+  control_set_tab_mode: ControlSetTabMode;
+  control_bind_prompt: ControlBindPrompt;
+  event_hello_host: EventHelloHost;
+  event_hello_daemon: EventHelloDaemon;
+  event_hello_extension: EventHelloExtension;
+  event_client_gone: EventClientGone;
+  event_bind_result: EventBindResult;
+  event_debugger_detached: EventDebuggerDetached;
+  event_group_lost: EventGroupLost;
+  event_captcha_detected: EventCaptchaDetected;
+  event_user_done: EventUserDone;
+  event_download_pending: EventDownloadPending;
+  event_download_done: EventDownloadDone;
+}
+
+export type Envelope = EnvelopeForms[keyof EnvelopeForms];
