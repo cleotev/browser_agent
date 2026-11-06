@@ -276,7 +276,7 @@ A key is held for 30 ms, and `key` waits 20 ms before it exits. During the hold,
 
 ## The G3 script
 
-`test/acceptance/m1_lifecycle.sh` runs the 15 live steps of gate G3 on a scratch Chrome, with no person. `make acceptance-lifecycle` runs it after `TestLifecycle`. The live part of G3-1 took 258 seconds with 14 steps.
+`test/acceptance/m1_lifecycle.sh` runs the 15 live steps of gate G3 on a scratch Chrome, with no person. `make acceptance-lifecycle` runs it after `TestLifecycle`. The live part took 277 seconds with 15 steps on 2026-11-06.
 
 To run some steps, build the tools with `make gate-tools`, then run the script with `--only`. The setup still runs. T3 and UC13 share a probe, and so do UC15-TAB and UC15-GROUP, so naming one of a pair runs both.
 
@@ -346,7 +346,7 @@ The copy also gets `host_permissions` for the page server, so a local request fr
 
 **Chrome saves the agent group.** With Chrome 156 and a new profile, each agent group also shows as a saved group in the bookmarks bar, with a button such as `agent · lba-probe group - Closed`, and that button stays after the group closes. This is why the sheet above comes up. Seen on the scratch profile. Whether this is so on a signed-in profile is not known.
 
-**What the runs of #67 show (2026-11-06, one run of each).** A drop at the center of the window made a new window, with no split view. In that drag no read had window -1: the 100 ms samples and each `tabs.get` read the old window and the group, then the new window and group -1. The tab left the group at the same read as it left the window. `adopt_case` was 0, so the row in `group.test.ts` has no live case yet. `CANCEL-CLOSE` had `order=close_first` with 11 and 14 ms, and it gave no event.
+**What the runs of #67 show (2026-11-06, two full runs).** A drop at the center of the window made a new window, with no split view. In these drags no read had window -1: the 100 ms samples and each `tabs.get` read the old window and the group, then the new window and group -1. The tab left the group at the same read as it left the window. `adopt_case` was 0, so the row in `group.test.ts` has no live case yet. `CANCEL-CLOSE` had `order=close_first`, with 11 and 14 ms in one run and 9 and 13 ms in the other, and it gave no event. `CANCEL-ORDER` got its one event on step 5, and both closes were refused once by the blocked set. `UC13` passed in both runs. The daemon log of the second has `closed 17ms after a tab-lost answer`, so the hold of PR 69 decided that result. Two passes are weak proof, because the order depends on timing.
 
 ## A tagged `lba`
 
