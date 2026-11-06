@@ -26,7 +26,7 @@ next() {
 # the panel gone and other frames. The row of the call after the close needs that call
 # to have started.
 uc8_rows() {
-  local panel='Close Side Panel' read
+  local read
   case $(cat "$dir/uc8-toggle") in
     2)
       read=$(next uc8-close-read)
@@ -34,7 +34,7 @@ uc8_rows() {
         cat "$dir/canned/ax"
         return
       fi
-      grep -v -e "$panel" -e 'AXValue="page_text"' "$dir/canned/ax" || true
+      grep -v -e 'Close Side Panel' -e 'AXValue="page_text"' "$dir/canned/ax" || true
       [ "$read" != 2 ] || echo '[8] role=AXGroup depth=7 frame=1,1,1,1'
       ;;
     3)

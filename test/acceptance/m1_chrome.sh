@@ -22,13 +22,13 @@
 #           change it. A section can also have a <name>_prereqs function, which
 #           prints its own PREREQ lines in both modes. The default holds every
 #           section, CC2 first, because CC1 needs what its launch and bind prove.
-# M1_SETTLE, M1_STOP_TRIES, M1_READY_TRIES, M1_BUTTON_WAIT, M1_PANEL_TRIES,
-# M1_CLOSE_TRIES, M1_PANEL_POLL
+# M1_SETTLE, M1_STOP_TRIES, M1_READY_TRIES, M1_BUTTON_WAIT, M1_PANEL_TRIES, M1_PANEL_POLL
 #           The wait for a host link, in seconds, the tries of 0.2 s for a probe to
 #           end, the tries of one browser_status for the first host link, the
 #           seconds to look for the toolbar button, the tries to find a tool name in
-#           the panel, the tries to read the panel as closed, and the seconds between
-#           two such tries. The stub tests lower them, because a stub takes no time.
+#           the panel, and the seconds between two reads of the panel. The stub tests
+#           lower them, because a stub takes no time. A live run needs a poll of 1 s or
+#           more, because UC8 waits one poll to reach a later second.
 #
 # The frame must stay small, and it has no knowledge of a step. Bash 3.2: no
 # associative arrays, and no empty arrays under set -u.
@@ -354,7 +354,7 @@ cc2_probe_gone() {
 # has gone writes no more, so the file gets one more read and the wait ends.
 #
 # This is a stream parse and not jq -R. jq -R reads a line in parts, and a multi-byte
-# character on the edge of a part becomes U+FFFD (issue 61, from about 4 KB). The probe
+# character on the edge of a part becomes U+FFFD (issue 61, seen at 6 KB). The probe
 # prints one JSON object per line, so only the last line can be a part. There, jq stops
 # after the lines before it and fails, so its exit code and its message mean nothing.
 cc2_block() {
@@ -579,10 +579,10 @@ CC1_AX_TREE=Accessibility.getFullAXTree
 CC1_READY_TRIES=${M1_READY_TRIES:-20}
 CC1_BUTTON_WAIT=${M1_BUTTON_WAIT:-15}
 CC1_PANEL_TRIES=${M1_PANEL_TRIES:-5}
-CC1_CLOSE_TRIES=${M1_CLOSE_TRIES:-10}
+CC1_CLOSE_TRIES=10
 CC1_PANEL_POLL=${M1_PANEL_POLL:-1}
 CC1_BAD=   # The steps of a NAV row that gave a false timeout.
-CC1_PANEL= # The miss of cc1_panel_wait, for the note of the row.
+CC1_PANEL= # The misses of the panel reads, each with a space after it, for the note of the row.
 
 # The markers of hidden.html. UC3-hidden checks KEEP and DROP. The likely finding of
 # a plain contenteditable and the two unverified roles have their own row, CC1_FIELDS,
@@ -778,6 +778,12 @@ cc1_action() {
   done
 }
 
+# cc1_panel_miss prints one miss of a panel read and keeps it for the note of the row.
+cc1_panel_miss() {
+  printf 'NOTE no %s in %s after %s tries\n' "$1" "$2" "$3"
+  CC1_PANEL="${CC1_PANEL}No $1 in $2. "
+}
+
 # cc1_panel_wait waits for at least $3 lines with text $2, by default one. It goes on
 # either way, because the image is the evidence of the panel.
 cc1_panel_wait() {
@@ -791,8 +797,7 @@ cc1_panel_wait() {
     n=$((n + 1))
     [ "$n" = "$CC1_PANEL_TRIES" ] || sleep "$CC1_PANEL_POLL"
   done
-  printf 'NOTE no %s in %s-panel.ax after %s tries\n' "$what" "$1" "$CC1_PANEL_TRIES"
-  CC1_PANEL="$CC1_PANEL No $what in $1-panel.ax."
+  cc1_panel_miss "$what" "$1-panel.ax" "$CC1_PANEL_TRIES"
 }
 
 # cc1_panel_gone waits for the end of the close, because an image right after the press
@@ -807,18 +812,14 @@ cc1_panel_gone() {
   while [ "$n" -lt "$CC1_CLOSE_TRIES" ]; do
     cc1_dump "$1-closed"
     now=$(cat -- "$file")
-    if grep -qiF -- 'close side panel' "$file"; then
-      before=
-    elif [ -n "$now" ] && [ "$now" = "$before" ]; then
+    if ! grep -qiF -- 'close side panel' "$file" && [ -n "$now" ] && [ "$now" = "$before" ]; then
       return 0
-    else
-      before=$now
     fi
+    before=$now
     n=$((n + 1))
     [ "$n" = "$CC1_CLOSE_TRIES" ] || sleep "$CC1_PANEL_POLL"
   done
-  printf 'NOTE the panel did not read as closed in %s-closed.ax after %s tries\n' "$1" "$CC1_CLOSE_TRIES"
-  CC1_PANEL="$CC1_PANEL No close read in $1-closed.ax."
+  cc1_panel_miss "closed panel" "$1-closed.ax" "$CC1_CLOSE_TRIES"
 }
 
 cc1_shot() {
@@ -909,7 +910,7 @@ cc1_t1() {
   cc1_shot t1-group-badge-panel
   cc1_ax_has t1.ax "agent · cc1-t1" "group label"
   cc1_close
-  m1_note "navigate complete, method direct, label agent · cc1-t1 in t1.ax. Image for the second subagent: t1-group-badge-panel.png.$CC1_PANEL"
+  m1_note "${CC1_PANEL}navigate complete, method direct, label agent · cc1-t1 in t1.ax. Image for the second subagent: t1-group-badge-panel.png."
 }
 
 # T2: chrome_version against the Info.plist of the bundle that scratch runs, in place
@@ -1054,9 +1055,9 @@ cc1_nav_samedoc() {
 # Exit of CC1. A second subagent reads them with the note of the row, so the file name
 # and the note say what each one shows. The state after the second press is a toggle
 # from general knowledge, so that image decides it. The third press opens the panel
-# again: the panel log has seconds, so the wait for the next second puts the row of the
-# call in a later second than the time in the note. The note has a cap, so a miss comes
-# first, and the cap can cut only the last sentence.
+# again: the panel log has seconds, so the wait of one poll puts the row of the call in
+# a later second than the time in the note. The note has a cap, so a miss comes first,
+# and the cap can cut only the last sentence.
 cc1_uc8() {
   local go=$LBA_GATE_OUT/uc8.go tooltip=$LBA_GATE_OUT/uc8-tooltip.txt path rc=0 closed
   rm -f -- "$go"
@@ -1073,7 +1074,7 @@ cc1_uc8() {
   cc1_panel_gone uc8
   cc1_shot uc8-panel-closed
   closed=$(/bin/date +%H:%M:%S)
-  while [ "$(/bin/date +%H:%M:%S)" = "$closed" ]; do sleep 0.1; done
+  sleep "$CC1_PANEL_POLL"
   : > "$go"
   cc1_want_text uc8 5
   cc1_action cc1-ui uc8-reopen
@@ -1088,7 +1089,7 @@ cc1_uc8() {
   grep -qF -- "$path" "$tooltip" || m1_fail "no $path in the tooltip, see uc8-tooltip.txt"
   cc1_ax_has uc8.ax "agent · cc1-ui" "group label"
   cc1_close
-  m1_note "${CC1_PANEL# }${CC1_PANEL:+ }Images: uc8-group-badge.png, uc8-panel-open.png, uc8-panel-closed.png (panel gone), uc8-panel-reopened-after-call.png (newest page_text row later than the close at $closed). Label and tooltip read."
+  m1_note "${CC1_PANEL}Images: uc8-group-badge.png, uc8-panel-open.png, uc8-panel-closed.png (want: panel gone), uc8-panel-reopened-after-call.png (want: newest page_text row later than the close at $closed). Label and tooltip read."
 }
 
 # UC9: another client sees and closes only its own tabs. A foreign tab and no tab

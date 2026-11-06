@@ -372,6 +372,16 @@ func TestM1ChromeHiddenMarkers(t *testing.T) {
 	}
 }
 
+// cc1WantFiles checks that each named file of a run has content.
+func cc1WantFiles(t *testing.T, out string, names []string) {
+	t.Helper()
+	for _, name := range names {
+		if info, err := os.Stat(filepath.Join(out, name)); err != nil || info.Size() == 0 {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
 func TestM1ChromeStubRunCC1(t *testing.T) {
 	t.Parallel()
 	dir := cc1Bed(t, nil)
@@ -407,11 +417,7 @@ func TestM1ChromeStubRunCC1(t *testing.T) {
 		}
 	}
 
-	for _, name := range slices.Concat(cc1Images, []string{"audit.jsonl", "uc8-tooltip.txt", "t1.ax", "uc8.ax", "uc19.ax"}) {
-		if info, err := os.Stat(filepath.Join(out, name)); err != nil || info.Size() == 0 {
-			t.Errorf("%s: %v", name, err)
-		}
-	}
+	cc1WantFiles(t, out, slices.Concat(cc1Images, []string{"audit.jsonl", "uc8-tooltip.txt", "t1.ax", "uc8.ax", "uc19.ax"}))
 	var prefs struct {
 		Extensions struct {
 			Pinned []string `json:"pinned_extensions"`
@@ -734,7 +740,7 @@ func TestM1ChromeUC8PanelOrder(t *testing.T) {
 	t.Parallel()
 	dir := cc1Bed(t, nil)
 	r := cc1Run(t, dir, "", cc2Copy(t))
-	if r.code != 0 || strings.Contains(r.out, "NOTE no ") || strings.Contains(r.out, "NOTE the panel") {
+	if r.code != 0 || strings.Contains(r.out, "NOTE no ") {
 		t.Fatalf("exit %d\n%s", r.code, r.out)
 	}
 	if slices.Contains(r.log, "opened again before the call") {
@@ -764,7 +770,7 @@ func TestM1ChromeUC8PanelOrder(t *testing.T) {
 	if ax := cc2Read(t, filepath.Join(out, "uc8-closed.ax")); strings.Contains(ax, "Close Side Panel") {
 		t.Errorf("uc8-closed.ax still has the panel:\n%s", ax)
 	}
-	stamp := regexp.MustCompile(`uc8-panel-reopened-after-call\.png \(newest page_text row later than the close at \d\d:\d\d:\d\d\)`)
+	stamp := regexp.MustCompile(`uc8-panel-reopened-after-call\.png \(want: newest page_text row later than the close at \d\d:\d\d:\d\d\)`)
 	if table := cc2Read(t, filepath.Join(out, "M1.md")); !stamp.MatchString(table) {
 		t.Errorf("no image and close time in the rows:\n%s", table)
 	}
@@ -775,15 +781,15 @@ func TestM1ChromeUC8PanelOrder(t *testing.T) {
 func TestM1ChromeUC8PanelMiss(t *testing.T) {
 	t.Parallel()
 	const (
-		noClose = "No close read in uc8-closed.ax."
+		noClose = "No closed panel in uc8-closed.ax."
 		noRow   = `No 2 of AXValue="page_text" in uc8-reopened-panel.ax.`
 	)
 	for _, tt := range []struct {
 		mode string
 		want []string
 	}{
-		{"panel-stays", []string{noClose, noRow, "uc8-panel-reopened-after-call.png"}},
-		{"no-later-row", []string{noRow, "uc8-panel-reopened-after-call.png"}},
+		{"panel-stays", []string{noClose, noRow}},
+		{"no-later-row", []string{noRow}},
 	} {
 		t.Run(tt.mode, func(t *testing.T) {
 			t.Parallel()
@@ -794,16 +800,12 @@ func TestM1ChromeUC8PanelMiss(t *testing.T) {
 			}
 			out := filepath.Join(dir, "gate", "out")
 			table := cc2Read(t, filepath.Join(out, "M1.md"))
-			for _, want := range tt.want {
+			for _, want := range append(tt.want, "uc8-panel-reopened-after-call.png") {
 				if !strings.Contains(table, want) {
 					t.Errorf("no %q in the rows:\n%s", want, table)
 				}
 			}
-			for _, name := range cc1Images {
-				if info, err := os.Stat(filepath.Join(out, name)); err != nil || info.Size() == 0 {
-					t.Errorf("%s: %v", name, err)
-				}
-			}
+			cc1WantFiles(t, out, cc1Images)
 		})
 	}
 }

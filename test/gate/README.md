@@ -177,7 +177,7 @@ The self-test prints `PASS` lines for `setup run`, `lock pid`, `ps`, `host log`,
 - `click-on` gave trusted `pointerdown`, `mousedown`, `mouseup`, and `click` events with the target `BUTTON`, and the prompt answered.
 - `click` takes window points, not screen points. The numbers of `frame=` are screen points, so `click` with those numbers lands somewhere else in the window. `click-on` does not have this trap.
 
-So exit 0 from `press` gives no proof of a DOM event on a button of a web page. Why `AXPress` fires nothing is not known. Other web pages were not tried, so treat `press` on any web page as unproven until a run shows an effect. `m1_chrome.sh` uses `click-on` on the prompt window, and `m1_lifecycle.sh` uses it on Reload on the `chrome://extensions` page. No live run has shown that click yet: the next G3 shows it in `EXT-RELOAD`. A click moves the pointer, and a press does not.
+So exit 0 from `press` gives no proof of a DOM event on a button of a web page. Why `AXPress` fires nothing is not known. Other web pages were not tried, so treat `press` on any web page as unproven until a run shows an effect. `m1_chrome.sh` uses `click-on` on the prompt window, and `m1_lifecycle.sh` uses it on Reload on the `chrome://extensions` page. `EXT-RELOAD` in G3 is what shows that second click. A click moves the pointer, and a press does not.
 
 ## The one case for a person
 

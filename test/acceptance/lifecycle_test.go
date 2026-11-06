@@ -23,7 +23,6 @@ import (
 	"syscall"
 	"testing"
 	"time"
-	"unicode/utf8"
 
 	"github.com/cleotev/browser_agent/internal/install"
 	"github.com/cleotev/browser_agent/internal/pairing"
@@ -1259,6 +1258,12 @@ func lcScriptCode(t *testing.T) []lcShellLine {
 func lcRunScript(t *testing.T, env []string, args ...string) (string, string, int) {
 	t.Helper()
 	_, path := lcScriptPath(t)
+	return lcRunScriptAt(t, path, env, args...)
+}
+
+// lcRunScriptAt is lcRunScript on a copy of the script.
+func lcRunScriptAt(t *testing.T, path string, env []string, args ...string) (string, string, int) {
+	t.Helper()
 	cmd := exec.Command("/bin/bash", append([]string{path}, args...)...)
 	cmd.Env = env
 	var stdout, stderr bytes.Buffer
@@ -1422,7 +1427,7 @@ func lcWantShellLines(t *testing.T, code []lcShellLine) {
 			t.Errorf("a process list by another form: %q", line)
 		}
 		if strings.Contains(line, "ui press") && l.fn != "ui_show_menu" {
-			t.Errorf("a press outside ui_act and ui_show_menu: %q in %q", line, l.fn)
+			t.Errorf("a press outside ui_show_menu: %q in %q", line, l.fn)
 		}
 		if strings.Contains(line, `ui "$verb"`) && l.fn != "ui_act" {
 			t.Errorf("an action outside ui_act: %q in %q", line, l.fn)
@@ -1601,27 +1606,22 @@ func lcScriptParse(t *testing.T, b launchChainTools) {
 // multi-byte text, then on a last line that the probe has not finished. jq -R damages
 // the first, and a plain jq fails at the second (issue 61).
 func lcScriptLongLine(t *testing.T) {
+	block := func(message string) string {
+		data, err := json.Marshal(map[string]any{
+			"code": "cdp_error", "message": message, "events": []any{map[string]any{"name": "debugger_detached"}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
 	text := cc2LongText()
-	data, err := json.Marshal(map[string]any{
-		"code": "cdp_error", "message": text, "events": []any{map[string]any{"name": "debugger_detached"}},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	line := cc2Reply(1, string(data))
-	cut := cc2Reply(2, string(data))
-	cut = cut[:len(cut)-len(`\"}"}`)-2] // Inside the last 😀.
-	if utf8.ValidString(cut) {
-		t.Fatal("the cut must fall inside a character")
-	}
 	file := filepath.Join(t.TempDir(), "probe.out")
-	cc2Write(t, file, line+"\n"+cc2Reply(3, string(data))+"\n"+cc2Reply(4, `{"tab_id":1}`)+"\n"+cut, 0o600)
+	lcWrite(t, file, cc2Reply(1, block(text))+"\n"+cc2Reply(3, block("short"))+"\n"+cc2Reply(4, `{"tab_id":1}`)+"\n"+
+		cc2CutInRune(cc2Reply(2, block("😀"))))
 
 	got := lcParse(t, file, 1)
-	if got["message"] != text {
-		t.Errorf("message has %d code points and %d U+FFFD, want %d and none",
-			utf8.RuneCountInString(got["message"]), strings.Count(got["message"], "\uFFFD"), utf8.RuneCountInString(text))
-	}
+	cc2WantSameText(t, got["message"], text)
 	lcWantFields(t, 1, got, map[string]string{"status": "result", "code": "cdp_error", "events": "1", "run_events": "2"})
 	lcWantFields(t, 3, lcParse(t, file, 3), map[string]string{"status": "result", "run_events": "2"})
 	lcWantFields(t, 4, lcParse(t, file, 4), map[string]string{"status": "result", "tab": "1", "ok": "true"})
@@ -1633,7 +1633,7 @@ func lcScriptLongLine(t *testing.T) {
 // lcClickRun runs ui_click on Reload with a stub uidrive and a stub scratch, and returns
 // the uidrive calls with the pid left out, and the exit code of ui_click. codes holds
 // the exit codes of each click-on.
-func lcClickRun(t *testing.T, codes []string, rows, realBefore string) ([]string, string) {
+func lcClickRun(t *testing.T, codes []string, rows, realBefore string) ([]string, int) {
 	t.Helper()
 	const pid = "1000001"
 	root := t.TempDir()
@@ -1651,37 +1651,32 @@ case $1 in
   list) cat "$STUB/rows" ;;
 esac
 `, 0o700)
-	cc2Write(t, filepath.Join(root, "codes"), strings.Join(codes, "\n")+"\n", 0o600)
-	cc2Write(t, filepath.Join(root, "rows"), rows, 0o600)
-	cc2Write(t, filepath.Join(root, "home", "gate", "real-before"), realBefore+"\n", 0o600)
+	lcWrite(t, filepath.Join(root, "codes"), strings.Join(codes, "\n")+"\n")
+	lcWrite(t, filepath.Join(root, "rows"), rows)
+	lcWrite(t, filepath.Join(root, "home", "gate", "real-before"), realBefore+"\n")
 	_, path := lcScriptPath(t)
 	script := strings.Replace(cc2Read(t, path), `main "$@"`,
 		`SCRATCH_PID=`+pid+`; OUT=$STUB; LOG=$STUB/log
-ui_click deepest --role AXButton --name Reload
-printf 'rc=%s\n' "$?"`, 1)
+ui_click deepest --role AXButton --name Reload`, 1)
 	file := filepath.Join(root, "test", "acceptance", "m1_lifecycle.sh")
 	cc2Write(t, file, script, 0o700)
-	cmd := exec.Command("/bin/bash", file)
-	cmd.Env = []string{"PATH=/usr/bin:/bin", "STUB=" + root, "GATE_BIN=" + stubs, "LBA_TEST_CHROME_HOME=" + filepath.Join(root, "home")}
-	out, err := cmd.Output()
-	if err != nil {
-		t.Fatal(err)
-	}
+	_, _, code := lcRunScriptAt(t, file, []string{"PATH=/usr/bin:/bin", "STUB=" + root, "GATE_BIN=" + stubs, "LBA_TEST_CHROME_HOME=" + filepath.Join(root, "home")})
 	var calls []string
 	if data, err := os.ReadFile(filepath.Join(root, "calls")); err == nil {
 		for line := range strings.Lines(string(data)) {
-			verb, rest, _ := strings.Cut(strings.TrimSpace(line), " "+pid)
-			if !strings.Contains(line, " "+pid) {
+			verb, rest, ok := strings.Cut(strings.TrimSpace(line), " "+pid)
+			if !ok {
 				t.Errorf("a call with another pid: %q", line)
 			}
 			calls = append(calls, verb+rest)
 		}
 	}
-	return calls, strings.TrimPrefix(strings.TrimSpace(string(out)), "rc=")
+	return calls, code
 }
 
 // lcScriptClick runs what EXT-RELOAD sends to the Reload button of the extensions page.
-// G3 proves the click on a real page. Here the route to it gets a run on each exit code.
+// G3 is what proves the click on a real page. Here the route to it gets a run on each
+// exit code.
 func lcScriptClick(t *testing.T) {
 	const (
 		sel  = " --role AXButton --name Reload"
@@ -1693,34 +1688,34 @@ func lcScriptClick(t *testing.T) {
 	for _, c := range []struct {
 		name, rows string
 		codes      []string
-		code       string
+		code       int
 		calls      []string
 	}{
-		{"one match", deep, []string{"0"}, "0", []string{click}},
-		{"two matches take the deepest", deep, []string{"5", "0"}, "0", []string{click, list, click + " --index 1"}},
-		{"no row fits the rule", tie, []string{"5"}, "5", []string{click, list}},
-		{"focus comes back", deep, []string{"3", "0"}, "0", []string{click, "activate", click}},
-		{"focus stays away", deep, []string{"3", "3"}, "3", []string{click, "activate", click}},
-		{"no frame yet", deep, []string{"4", "0"}, "0", []string{click, click}},
-		{"other failure", deep, []string{"1"}, "1", []string{click}},
+		{"one match", deep, []string{"0"}, 0, []string{click}},
+		{"two matches take the deepest", deep, []string{"5", "0"}, 0, []string{click, list, click + " --index 1"}},
+		{"no row fits the rule", tie, []string{"5"}, 5, []string{click, list}},
+		{"focus comes back", deep, []string{"3", "0"}, 0, []string{click, "activate", click}},
+		{"focus stays away", deep, []string{"3", "3"}, 3, []string{click, "activate", click}},
+		{"no frame yet", deep, []string{"4", "0"}, 0, []string{click, click}},
+		{"other failure", deep, []string{"1"}, 1, []string{click}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			calls, code := lcClickRun(t, c.codes, c.rows, "1")
 			if code != c.code || !slices.Equal(calls, c.calls) {
-				t.Errorf("exit %s and calls %q, want %s and %q", code, calls, c.code, c.calls)
+				t.Errorf("exit %d and calls %q, want %d and %q", code, calls, c.code, c.calls)
 			}
 		})
 	}
 	t.Run("a pid of the real Chrome", func(t *testing.T) {
 		t.Parallel()
-		if calls, code := lcClickRun(t, []string{"0"}, deep, "1000001"); code != "93" || calls != nil {
-			t.Errorf("exit %s and calls %q, want 93 and none", code, calls)
+		if calls, code := lcClickRun(t, []string{"0"}, deep, "1000001"); code != 93 || calls != nil {
+			t.Errorf("exit %d and calls %q, want 93 and none", code, calls)
 		}
 	})
 }
 
-// lcScriptPick checks each press rule with rows in the form of uidrive list.
+// lcScriptPick checks each rule of a press or click with rows in the form of uidrive list.
 func lcScriptPick(t *testing.T) {
 	const (
 		cancel  = `[%d] role=AXButton depth=9 AXDescription="Cancel" frame=1,2,3,4`

@@ -180,16 +180,15 @@ in_list() {
 
 # These readers are stream parses and not jq -R. jq -R reads a line in parts, and a
 # multi-byte character on the edge of a part becomes U+FFFD (issue 61). The probe prints
-# one JSON object per line, so only the last line can be a part. There, jq stops after
-# the lines before it and fails, so its exit code and its message mean nothing.
+# one JSON object per line, so only the last line can be a part. There, jq has an error
+# after the lines before it, and try ends the read with no failed exit, which step_ok
+# would see through pipefail.
 
-# step_line prints the final line of a step. Under pipefail, the exit code of jq would
-# reach a caller that reads the exit code of its pipe, such as step_ok.
+# step_line prints the final line of a step.
 step_line() {
-  {
-    /usr/bin/jq -c --argjson s "$2" \
-      'select(.step == $s and (.kind == "call" or .kind == "method"))' "$1" 2> /dev/null || true
-  } | tail -n 1
+  /usr/bin/jq -c -n --argjson s "$2" \
+    'try inputs catch empty | select(.step == $s and (.kind == "call" or .kind == "method"))' "$1" 2> /dev/null |
+    tail -n 1
 }
 
 step_status() { step_line "$1" "$2" | /usr/bin/jq -r .status; }
@@ -538,7 +537,7 @@ ui() {
   run_bounded 45 "$UIDRIVE" "$verb" "$SCRATCH_PID" "$@"
 }
 
-# pick_index prints the row to press after exit 5, or exits 1 for no fit. A row is a
+# pick_index prints the row to act on after exit 5, or exits 1 for no fit. A row is a
 # line of list: [n] role=... depth=... AXTitle="..." ... frame=...
 #   same:<text>   Every row has this exact text, so take the first. The bar is global,
 #                 so each window shows one, and Cancel detaches every tab.
