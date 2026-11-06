@@ -157,13 +157,12 @@ The self-test prints `PASS` lines for `setup run`, `lock pid`, `ps`, `host log`,
 - CGEvent keys reach the file panel through `.cghidEventTap`. `postToPid` does not reach it. See [Key delivery](#key-delivery).
 - The Accessibility walk finds the debugger bar in a real window, and `press` on `cancel` finds one match.
 - `frame=` reads on the buttons and groups of a real window.
-- `click-on` clicks the Confirm button of the prompt window, and the click reaches the page. See [Press and click](#press-and-click).
+- `click-on` clicks the Confirm and Decline buttons of the prompt window, and the click reaches the page. Its window check passes there, so the frame of the Accessibility window is the same as the bounds in the window list. See [Press and click](#press-and-click).
 
 **Not yet shown by a live run:**
 
 - `uidrive drag` moves a Chrome tab: the tab strip takes the `cliclick` events, the three steps pass its drag threshold, a move of about 200 points detaches a tab, and the drag stays live with no move events during the hold.
 - The front pid stays the Chrome pid while the `drag` button is down.
-- The window check of `click-on` passes on the prompt window: the frame of the Accessibility window is the same as the bounds in the window list.
 - `frame=` reads on the tabs and the group header of Chrome.
 - A `press` with two matches. The Go `press` passes no `--index`, so it would fail on exit 5.
 - The watcher stops a real Chrome.
