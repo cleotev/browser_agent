@@ -31,7 +31,7 @@ var cc1IDs = []string{
 const (
 	cc1Site = "http://127.0.0.1:43210" // The stub server prints this port.
 
-	cc1Chrome = 14 // The steps that start a Chrome: all but UC3-fields, UC21, and END.
+	cc1Chrome = 15 // The steps that start a Chrome: all but UC21 and END.
 )
 
 // cc1Images are the images of the second subagent.
@@ -125,6 +125,7 @@ func cc1LongPage(t *testing.T, text, cursor string) string {
 func cc1Canned(t *testing.T) map[string][]string {
 	t.Helper()
 	text, hidden, long := cc1Site+"/text.html", cc1Site+"/hidden.html", cc1Site+"/long.html"
+	fields := cc1Site + "/fields.html"
 	slow := cc1Site + "/slow.html"
 	state := cc1Site + "/state.html"
 	return map[string][]string{
@@ -139,6 +140,10 @@ func cc1Canned(t *testing.T) map[string][]string {
 		"uc3-hidden": {
 			cc2Reply(1, cc1Opened(t, 12)), cc2Reply(2, cc1Moved(t, 12, hidden, "direct")),
 			cc2Reply(3, cc1Page(t, 12, hidden, "LBA hidden", nil, cc1Keep())),
+		},
+		"uc3-fields": {
+			cc2Reply(1, cc1Opened(t, 12)), cc2Reply(2, cc1Moved(t, 12, fields, "direct")),
+			cc2Reply(3, cc1Page(t, 12, fields, "LBA fields", nil, "LBA-KEEP-FIELDS")),
 		},
 		"uc3-long": {
 			cc2Reply(1, cc1Opened(t, 12)), cc2Reply(2, cc1Moved(t, 12, long, "direct")),
@@ -344,17 +349,20 @@ func TestM1ChromeCC1Rule(t *testing.T) {
 	}
 }
 
+// cc1List returns the words of one marker list of the script.
+func cc1List(t *testing.T, script, name string) []string {
+	t.Helper()
+	m := regexp.MustCompile(`(?m)^` + name + `='(.*)'$`).FindStringSubmatch(script)
+	if m == nil {
+		t.Fatalf("no line for %s", name)
+	}
+	return strings.Fields(m[1])
+}
+
 func TestM1ChromeHiddenMarkers(t *testing.T) {
 	page := cc2Read(t, filepath.Join("..", "pages", "hidden.html"))
 	script := cc2Read(t, "m1_chrome.sh")
-	list := func(name string) []string {
-		m := regexp.MustCompile(`(?m)^` + name + `='(.*)'$`).FindStringSubmatch(script)
-		if m == nil {
-			t.Fatalf("no line for %s", name)
-		}
-		return strings.Fields(m[1])
-	}
-	keep, drop, fields := list("CC1_KEEP"), list("CC1_DROP"), list("CC1_FIELDS")
+	keep, drop, fields := cc1List(t, script, "CC1_KEEP"), cc1List(t, script, "CC1_DROP"), cc1List(t, script, "CC1_FIELDS")
 	for _, marker := range regexp.MustCompile(`LBA-(?:KEEP|DROP)-[A-Z-]+`).FindAllString(page, -1) {
 		if !slices.Contains(keep, marker) && !slices.Contains(drop, marker) && !slices.Contains(fields, marker) {
 			t.Errorf("%s is in no list", marker)
@@ -369,6 +377,20 @@ func TestM1ChromeHiddenMarkers(t *testing.T) {
 		if !slices.Contains(fields, marker) || slices.Contains(drop, marker) {
 			t.Errorf("%s must be in CC1_FIELDS and not in CC1_DROP", marker)
 		}
+	}
+}
+
+// CC1_EDITABLE must name each contenteditable of fields.html, and only those, so a good
+// row reads every form. The other markers of that page belong to the items of G2.
+func TestM1ChromeFieldsMarkers(t *testing.T) {
+	page := cc2Read(t, filepath.Join("..", "pages", "fields.html"))
+	script := cc2Read(t, "m1_chrome.sh")
+	editable := cc1List(t, script, "CC1_EDITABLE")
+	if want := regexp.MustCompile(`LBA-DROP-CE-[A-Z]+`).FindAllString(page, -1); len(want) == 0 || !slices.Equal(slices.Sorted(slices.Values(editable)), slices.Sorted(slices.Values(want))) {
+		t.Errorf("CC1_EDITABLE %q, want the markers of the page %q", editable, want)
+	}
+	if !strings.Contains(page, "LBA-KEEP-FIELDS") || !strings.Contains(script, `contains("LBA-KEEP-FIELDS")`) {
+		t.Error("the page and the script must both have LBA-KEEP-FIELDS")
 	}
 }
 
@@ -417,7 +439,10 @@ func TestM1ChromeStubRunCC1(t *testing.T) {
 		}
 	}
 
-	cc1WantFiles(t, out, slices.Concat(cc1Images, []string{"audit.jsonl", "uc8-tooltip.txt", "t1.ax", "uc8.ax", "uc19.ax"}))
+	cc1WantFiles(t, out, slices.Concat(cc1Images, []string{"audit.jsonl", "uc8-tooltip.txt", "t1.ax", "uc8.ax", "uc19.ax", "uc3-fields.out"}))
+	if list := cc2Read(t, filepath.Join(out, "uc3-fields.json")); !strings.Contains(list, "/fields.html") {
+		t.Errorf("uc3-fields.json has no /fields.html:\n%s", list)
+	}
 	var prefs struct {
 		Extensions struct {
 			Pinned []string `json:"pinned_extensions"`
@@ -444,6 +469,11 @@ func TestM1ChromeStubFailuresCC1(t *testing.T) {
 	hidden := func(body string) func(*testing.T) string {
 		return func(t *testing.T) string {
 			return cc2Reply(3, cc1Page(t, 12, cc1Site+"/hidden.html", "LBA hidden", nil, body))
+		}
+	}
+	fieldsRead := func(body string) func(*testing.T) string {
+		return func(t *testing.T) string {
+			return cc2Reply(3, cc1Page(t, 12, cc1Site+"/fields.html", "LBA fields", nil, body))
 		}
 	}
 	block := func(page map[string]any, top map[string]any) func(*testing.T) string {
@@ -488,6 +518,17 @@ func TestM1ChromeStubFailuresCC1(t *testing.T) {
 		{name: "contenteditable leak", id: "UC3-fields", reason: "LBA-DROP-CONTENTEDITABLE", change: reply("uc3-hidden", 2, hidden(cc1Keep()+"\nLBA-DROP-CONTENTEDITABLE"))},
 		{name: "number leak", id: "UC3-fields", reason: "8675309", change: reply("uc3-hidden", 2, hidden(cc1Keep()+"\n8675309"))},
 		{name: "date leak by year", id: "UC3-fields", reason: "2187", change: reply("uc3-hidden", 2, hidden(cc1Keep()+"\n03/29/2187"))},
+		{name: "contenteditable leak with no role", id: "UC3-fields", reason: "LBA-DROP-CE-PLAIN", change: reply("uc3-fields", 2, fieldsRead("LBA-KEEP-FIELDS\nLBA-DROP-CE-PLAIN"))},
+		{name: "contenteditable leak with a role", id: "UC3-fields", reason: "LBA-DROP-CE-ROLE", change: reply("uc3-fields", 2, fieldsRead("LBA-KEEP-FIELDS\nLBA-DROP-CE-ROLE"))},
+		{name: "leak on both pages names both", id: "UC3-fields", reason: "LBA-DROP-CONTENTEDITABLE LBA-DROP-CE-PLAIN", change: func(t *testing.T, s *cc1Set) {
+			reply("uc3-hidden", 2, hidden(cc1Keep()+"\nLBA-DROP-CONTENTEDITABLE"))(t, s)
+			reply("uc3-fields", 2, fieldsRead("LBA-KEEP-FIELDS\nLBA-DROP-CE-PLAIN"))(t, s)
+		}},
+		{name: "read-only text lost on the fields page", id: "UC3-fields", reason: "page_text has no LBA-KEEP-FIELDS", change: reply("uc3-fields", 2, fieldsRead("other"))},
+		{name: "no reply on the fields page", id: "UC3-fields", reason: "probe step 3", change: func(_ *testing.T, s *cc1Set) {
+			s.canned["uc3-fields"][2] = `{"step":3,"kind":"call","status":"no_reply","detail":"timed out"}`
+		}},
+		{name: "probe of the fields page exits", mode: "probe-exit-uc3-fields", id: "UC3-fields", reason: "probe uc3-fields exited with 7"},
 		{name: "short long page", id: "UC3-long", reason: "first page", change: func(t *testing.T, s *cc1Set) {
 			s.canned["uc3-long"][2] = cc2Reply(3, cc1LongPage(t, cc1Long(99999), "100000"))
 		}},
@@ -706,7 +747,8 @@ func TestM1ChromePinScratchOnly(t *testing.T) {
 }
 
 // UC3-fields reads the output of UC3-hidden, and the output folder outlives a run. So
-// the file of an earlier run must not pass a row whose probe never ran.
+// the file of an earlier run must not pass a row whose probe never ran, and the row
+// must stop before it reads fields.html.
 func TestM1ChromeFieldsNoStaleOutput(t *testing.T) {
 	t.Parallel()
 	dir := cc1Bed(t, nil)
@@ -715,6 +757,9 @@ func TestM1ChromeFieldsNoStaleOutput(t *testing.T) {
 	r := cc1Run(t, dir, "", cc2Copy(t, "  cc1_once uc3-hidden ", "  m1_fail stop here\n  cc1_once uc3-hidden "))
 	if line := cc1Line(r.out, "FAIL UC3-fields: "); !strings.Contains(line, "no uc3-hidden.out") {
 		t.Errorf("FAIL UC3-fields line %q\n%s", line, r.out)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "gate", "out", "uc3-fields.json")); !os.IsNotExist(err) {
+		t.Errorf("the row went on to fields.html: %v", err)
 	}
 }
 

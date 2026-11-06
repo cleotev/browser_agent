@@ -89,7 +89,7 @@ Each snippet returns `{ok:true, records:{<id>:{...}}, detail:{...}}`, and it clo
 
 ## Prelude
 
-`run.sh` passes this file before each snippet. It sets `globalThis.inv`. `textNames` and `FIELD_ROLES` are copies of `extension/src/tools/pageText.ts`, and a test compares the role set. `go` is `Page.navigate` in the typed form of `extension/src/nav_method.ts`, and `errorText` gives the text of a throw. `HIDDEN_DROP` and `FIELDS_DROP` are the one list of `DROP` markers of the snippets. `item` turns a throw or a late snippet into `{ok:false, error, log}`, below the limit of `scratch debug`.
+`run.sh` passes this file before each snippet. It sets `globalThis.inv`. `textNames`, `isEditable`, `NOT_EDITABLE`, and `FIELD_ROLES` are copies of `extension/src/tools/pageText.ts`, and two tests compare the role set and the walk. `go` is `Page.navigate` in the typed form of `extension/src/nav_method.ts`, and `errorText` gives the text of a throw. `HIDDEN_DROP` and `FIELDS_DROP` are the one list of `DROP` markers of the snippets. `item` turns a throw or a late snippet into `{ok:false, error, log}`, below the limit of `scratch debug`.
 
 ```js snippet=prelude
 (() => {
@@ -97,6 +97,7 @@ Each snippet returns `{ok:true, records:{<id>:{...}}, detail:{...}}`, and it clo
   const CLOSED = "__LBA_CLOSED__";
   const LOAD_MS = 20000;
   const FIELD_ROLES = new Set(["textbox", "searchbox", "combobox", "spinbutton"]);
+  const NOT_EDITABLE = new Set([false, "false"]);
   const TEXT_ROLE = "StaticText";
   const HIDDEN_DROP = [
     "LBA-DROP-DISPLAY-NONE", "LBA-DROP-HIDDEN-INPUT", "LBA-DROP-PASSWORD", "LBA-DROP-TEXT-INPUT", "LBA-DROP-TEXTAREA",
@@ -177,6 +178,14 @@ Each snippet returns `{ok:true, records:{<id>:{...}}, detail:{...}}`, and it clo
     return () => event.removeListener(listener);
   };
 
+  // The same check as isEditable in pageText.ts.
+  const isEditable = (node) => {
+    const { properties } = node;
+    if (properties === undefined) return false;
+    if (!Array.isArray(properties)) return true;
+    return properties.some((property) => property?.name === "editable" && !NOT_EDITABLE.has(property.value?.value));
+  };
+
   // The same walk as textNames in pageText.ts.
   const textNames = (nodes) => {
     const byId = new Map(nodes.map((node) => [node.nodeId, node]));
@@ -184,7 +193,7 @@ Each snippet returns `{ok:true, records:{<id>:{...}}, detail:{...}}`, and it clo
     const stack = root === undefined ? [] : [root];
     const names = [];
     for (let node = stack.pop(); node !== undefined; node = stack.pop()) {
-      if (FIELD_ROLES.has(node.role?.value)) continue;
+      if (FIELD_ROLES.has(node.role?.value) || isEditable(node)) continue;
       const name = node.name?.value;
       const isText = !node.ignored && node.role?.value === TEXT_ROLE;
       if (isText && typeof name === "string" && name.trim() !== "") names.push(name);
@@ -1012,7 +1021,7 @@ Record: `complete-fires` | 17.1 details 3, 4 | about_blank=<yes|no>; same_doc=<y
 
 ## `ax-editable`: Read the AX facts of a contenteditable
 
-The spec calls a plain contenteditable unverified. This item shares the run of `ax-values`, and `ce_plain_*` reads `fields.html`. `leak_plain` covers the contenteditable fields of `hidden.html` and `fields.html`.
+The spec drops a contenteditable by its `editable` property, and its token values are from source. This item shares the run of `ax-values`, and `ce_plain_*` reads `fields.html`. `leak_plain` covers the contenteditable fields of `hidden.html` and `fields.html`.
 
 `evidence/ax-editable-nodes.json` is the fixture of issue 60. It has one entry for each contenteditable of the two test pages: `page`, `marker`, the whole AX `node`, and `text_children`, the whole `StaticText` nodes under it. `raw_nodes` names the file, or prints `not measured` if a node or a text child is missing.
 

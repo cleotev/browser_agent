@@ -584,13 +584,14 @@ CC1_PANEL_POLL=${M1_PANEL_POLL:-1}
 CC1_BAD=   # The steps of a NAV row that gave a false timeout.
 CC1_PANEL= # The misses of the panel reads, each with a space after it, for the note of the row.
 
-# The markers of hidden.html. UC3-hidden checks KEEP and DROP. The likely finding of
-# a plain contenteditable and the two unverified roles have their own row, CC1_FIELDS,
-# so a leak there fails one row only. 2187 is the year of the date field, because a
-# leak can show as 03/29/2187.
+# The markers of hidden.html. UC3-hidden checks KEEP and DROP. A contenteditable and
+# the two unverified roles have their own row, CC1_FIELDS, so a leak there fails one
+# row only. 2187 is the year of the date field, because a leak can show as 03/29/2187.
+# CC1_EDITABLE is the same row on fields.html, and these markers are not on hidden.html.
 CC1_KEEP='LBA-KEEP-VISIBLE LBA-KEEP-OFFSCREEN-LEFT LBA-KEEP-OFFSCREEN-TOP'
 CC1_DROP='LBA-DROP-DISPLAY-NONE LBA-DROP-HIDDEN-INPUT LBA-DROP-PASSWORD LBA-DROP-TEXT-INPUT LBA-DROP-TEXTAREA LBA-DROP-STYLE-DISPLAY LBA-DROP-STYLE-VISIBILITY'
 CC1_FIELDS='LBA-DROP-CONTENTEDITABLE 8675309 2187'
+CC1_EDITABLE='LBA-DROP-CE-PLAIN LBA-DROP-CE-ROLE'
 
 cc1_prereqs() { printf 'PREREQ network: https://example.com/ for T1\n'; }
 
@@ -963,21 +964,34 @@ cc1_uc3_hidden() {
   m1_note "Each KEEP marker is in page.text, and no DROP marker. The number, date, and contenteditable fields are in UC3-fields"
 }
 
-# UC3-fields reads the block of UC3-hidden. Plain contenteditable is not skipped, and
-# the number and date roles are unverified (spec 17.1, tool detail 7), so a leak here
-# is a product finding, not a script fault.
-cc1_uc3_fields() {
-  local block marker leaks=
-  [ -s "$LBA_GATE_OUT/uc3-hidden.out" ] || m1_fail "no uc3-hidden.out: row UC3-hidden has no probe output"
-  block=$(cc1_block uc3-hidden 3)
-  cc2_want "$block" '.page.text|contains("LBA-KEEP-VISIBLE")' "page_text has no text to check"
-  for marker in $CC1_FIELDS; do
-    if ! printf '%s\n' "$block" | /usr/bin/jq -e --arg m "$marker" '.page.text|contains($m)|not' > /dev/null 2>&1; then
-      leaks="$leaks $marker"
+# cc1_leaks <block> <markers> prints each marker that the text of the block holds, with
+# a space before it. A block that jq cannot read counts as a leak.
+cc1_leaks() {
+  local marker
+  for marker in $2; do
+    if ! printf '%s\n' "$1" | /usr/bin/jq -e --arg m "$marker" '.page.text|contains($m)|not' > /dev/null 2>&1; then
+      printf ' %s' "$marker"
     fi
   done
+}
+
+# UC3-fields reads the block of UC3-hidden, then fields.html in its own Chrome. The rule
+# for a contenteditable is from source and the number and date roles are unverified
+# (spec 17.1, tool detail 7), so a leak here is a product finding, not a script fault.
+# Both pages are read before the row fails, so its line names each leak.
+cc1_uc3_fields() {
+  local hidden block leaks
+  [ -s "$LBA_GATE_OUT/uc3-hidden.out" ] || m1_fail "no uc3-hidden.out: row UC3-hidden has no probe output"
+  hidden=$(cc1_block uc3-hidden 3)
+  cc2_want "$hidden" '.page.text|contains("LBA-KEEP-VISIBLE")' "page_text has no text to check"
+  cc1_open
+  cc1_once uc3-fields "$(cc1_go fields.html),$CC1_TEXT" --profile Default
+  block=$(cc1_block uc3-fields 3)
+  cc2_want "$block" '.page.text|contains("LBA-KEEP-FIELDS")' "page_text has no LBA-KEEP-FIELDS"
+  leaks="$(cc1_leaks "$hidden" "$CC1_FIELDS")$(cc1_leaks "$block" "$CC1_EDITABLE")"
   [ -z "$leaks" ] || m1_fail "DEFECT field text in page_text:$leaks"
-  m1_note "No text of the number, date, or contenteditable field in page.text. The contenteditable holds static text in place of typed text"
+  cc1_close
+  m1_note "No text of the number, date, or contenteditable field in page.text, and LBA-KEEP-FIELDS is there. A contenteditable holds static text in place of typed text"
 }
 
 cc1_uc3_long() {

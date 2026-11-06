@@ -659,6 +659,51 @@ func TestInvestigateSnippetFieldRoles(t *testing.T) {
 	}
 }
 
+// invWalk returns NOT_EDITABLE, isEditable, and textNames of text with no comment, no
+// indent, and no TS type, so the source and the prelude can be compared.
+func invWalk(t *testing.T, text string) string {
+	t.Helper()
+	var walk []string
+	cut := func(head *regexp.Regexp, whole bool) {
+		lines := slices.Collect(strings.Lines(text))
+		start := slices.IndexFunc(lines, head.MatchString)
+		if start < 0 {
+			t.Fatalf("no line for %s", head)
+		}
+		indent := lines[start][:len(lines[start])-len(strings.TrimLeft(lines[start], " "))]
+		if whole {
+			walk = append(walk, strings.TrimSpace(lines[start]))
+			return
+		}
+		for _, line := range lines[start+1:] {
+			if strings.HasPrefix(line, indent+"}") {
+				return
+			}
+			if line = strings.TrimSpace(line); !strings.HasPrefix(line, "//") {
+				walk = append(walk, line)
+			}
+		}
+		t.Fatalf("no end for %s", head)
+	}
+	cut(regexp.MustCompile(`^\s*const NOT_EDITABLE = `), true)
+	cut(regexp.MustCompile(`^\s*(function isEditable\(|const isEditable = )`), false)
+	cut(regexp.MustCompile(`^\s*(function textNames\(|const textNames = )`), false)
+	return strings.NewReplacer("new Set<unknown>(", "new Set(", "const names: string[] = ", "const names = ").Replace(strings.Join(walk, "\n"))
+}
+
+// The prelude holds a copy of the walk, so G2 must measure the code that ships.
+func TestInvestigateSnippetWalk(t *testing.T) {
+	prelude := invFences(t, cc2Read(t, invReadme))["prelude"]
+	source := invWalk(t, cc2Read(t, "../../extension/src/tools/pageText.ts"))
+	if got := invWalk(t, prelude); got != source {
+		t.Errorf("the walk of the prelude:\n%s\nthe walk of pageText.ts:\n%s", got, source)
+	}
+	stale := strings.Replace(prelude, " || isEditable(node)", "", 1)
+	if stale == prelude || invWalk(t, stale) == source {
+		t.Error("a prelude with no isEditable in the walk must differ from pageText.ts")
+	}
+}
+
 // TestInvestigateScriptRule pins what a run cannot show: run.sh has no way to a pid,
 // to Chrome, or to a file of Chrome but the ones of the frame.
 func TestInvestigateScriptRule(t *testing.T) {
