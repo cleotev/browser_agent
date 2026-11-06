@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"time"
 
 	"github.com/cleotev/browser_agent/internal/proto"
 )
@@ -37,10 +38,10 @@ type outcome struct {
 }
 
 // Reply is the end of a call. Envelope is a response: the one from the extension,
-// with its CDP list never nil, or a refusal from the daemon, with a nil list.
-// Browser is the browser that the call went to. It is nil if the call left for no
-// browser, also for a blocked tab, or if the link closed. Its Name and ChromeVersion
-// can be "".
+// with its CDP list never nil, or a refusal from the daemon, with a nil list, or
+// with the list of a held answer if the link closed during the hold. Browser is the
+// browser that the call went to. It is nil if the call left for no browser, also for
+// a blocked tab, or if the link closed. Its Name and ChromeVersion can be "".
 type Reply struct {
 	Envelope proto.Envelope
 	Browser  *Browser
@@ -159,7 +160,9 @@ func (d *Daemon) route(ctx context.Context, e proto.Envelope, find linkFinder) R
 		d.mu.Lock()
 		gone := d.noBrowserLocked()
 		d.mu.Unlock()
-		return refused(e.ID, gone)
+		r := refused(e.ID, gone)
+		r.Envelope.CDP = env.CDP // A link that closed first gives nil.
+		return r
 	case timedOut:
 		return Reply{Envelope: proto.NewResponseError(e.ID, waitEnded()), Browser: d.browserOf(l)}
 	default:
@@ -175,7 +178,8 @@ func refused(id string, e proto.Error) Reply {
 // roundTrip sends m and waits for the response to id. The entry goes in before the
 // send, so an answer cannot beat it. The wait ends at d.t.request, ctx, d.ctx, or
 // the end of the link. The ctx of the call and d.ctx both matter: the SDK cancels
-// the first, and exit cancels the second. A response after the end is dropped.
+// the first, and exit cancels the second. A response after the end is dropped. A
+// tab-lost answer waits in linkEnds, inside the same limits.
 func (d *Daemon) roundTrip(ctx context.Context, l *link, id string, m sealed) (proto.Envelope, ending) {
 	ctx, cancel := context.WithTimeoutCause(ctx, d.t.request, errWait)
 	defer cancel()
@@ -193,6 +197,9 @@ func (d *Daemon) roundTrip(ctx context.Context, l *link, id string, m sealed) (p
 	l.enqueue(ctx, m) // A failure ends in the select: closeLink answers ch.
 	select {
 	case o := <-ch:
+		if tabLost(o.env) && d.linkEnds(ctx, l) {
+			return o.env, closed
+		}
 		return o.env, o.end
 	case <-ctx.Done():
 		d.mu.Lock()
@@ -203,6 +210,27 @@ func (d *Daemon) roundTrip(ctx context.Context, l *link, id string, m sealed) (p
 		}
 		return proto.Envelope{}, cancelled
 	}
+}
+
+// tabLost reports an answer that a quit can cause, because Chrome closes the tabs
+// before the port (spec 17.1, Keep-alive and link loss).
+func tabLost(e proto.Envelope) bool {
+	return e.Error != nil && (e.Error.Code == proto.CodeUnknownTab || e.Error.Code == proto.CodeDebuggerDetached)
+}
+
+// linkEnds waits d.t.linkGrace for l to end. A call that ends first keeps the answer.
+func (d *Daemon) linkEnds(ctx context.Context, l *link) bool {
+	start := time.Now()
+	t := time.NewTimer(d.t.linkGrace)
+	defer t.Stop()
+	select {
+	case <-l.done:
+		d.logf("link %d: closed %v after a tab-lost answer", l.seq, time.Since(start).Round(time.Millisecond))
+		return true
+	case <-t.C:
+	case <-ctx.Done():
+	}
+	return false
 }
 
 // newID returns a request id.

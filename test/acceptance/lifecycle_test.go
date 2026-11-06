@@ -688,6 +688,8 @@ func TestLifecycle(t *testing.T) {
 		{"client_exit", lcClientExit},
 		{"prompt", lcPrompt},
 		{"blocked_tab_after_link_loss", lcBlockedAfterLoss},
+		{"tab_lost_then_link_loss", lcTabLostThenLinkLoss},
+		{"tab_lost_link_stays", lcTabLostLinkStays},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			if c.name != "script" {
@@ -1181,6 +1183,66 @@ func lcBlockedAfterLoss(t *testing.T, b launchChainTools) {
 	lcResume(t, a)
 	lcWantUnknownTab(t, p.waitStep(4))
 	lcWantUnknownTab(t, p.waitStep(5))
+	p.wantCleanEnd()
+}
+
+const (
+	lcCrossing = 150 * time.Millisecond // Lets an answer of the fake cross the real host.
+	lcHeld     = 900 * time.Millisecond // The least time of a held answer, with a tolerance.
+)
+
+// lcTabLostScript answers the first navigate with unknown_tab, and the next with a
+// good result. The fix is the text of the extension.
+func lcTabLostScript() *fakeext.Script {
+	lost := proto.MustError(proto.CodeUnknownTab, "tab 12 is not in this client's agent tab set",
+		"Call tab_open to get a new tab.", proto.SourceBuiltin)
+	return &fakeext.Script{Tools: map[string][]fakeext.Reply{
+		"navigate": {{Error: &lost, CDP: []string{"Page.navigate"}}, {}},
+	}}
+}
+
+func lcIsNavigate(r fakeext.Record) bool { return r.Env.Tool == "navigate" }
+
+// lcTabLostThenLinkLoss proves the daemon half of UC13 (issue 66): an answer that the
+// tab is gone, and a link close soon after, give no_browser at the close. Broken
+// looks like unknown_tab, which sends the client to tab_open. The fake cannot show
+// that Chrome has this order. Only the live row UC13 can. A stall of about 850 ms
+// between the sleep and the close gives a false failure.
+func lcTabLostThenLinkLoss(t *testing.T, b launchChainTools) {
+	root := lcRoot(t)
+	ext := lcStartExt(t, b, root, lcTabLostScript())
+	a := filepath.Join(root, "a")
+	p := lcStartProbe(t, b, root, lcList(`{"call":"tab_open","save":"tab"}`, lcNavigateOpen("tab"), lcPause(a)))
+	ext.record(lcWait, "the navigate", lcIsNavigate)
+	time.Sleep(lcCrossing)
+
+	t0 := time.Now()
+	ext.close()
+	held := p.waitStep(2)
+	lcWantNoBrowser(t, held)
+	lcWantWithin(t, held, t0)
+	lcResume(t, a)
+	p.wantCleanEnd()
+	if s := p.stderr.String(); !strings.Contains(s, "after a tab-lost answer") {
+		t.Errorf("no line of the hold in stderr %q", s)
+	}
+}
+
+// lcTabLostLinkStays shows that the hold of the real binary is on, so the row above
+// gets its result from the hold. The answer stands after the hold, and the link
+// still works. Broken looks like an answer at once, or a link that ends.
+func lcTabLostLinkStays(t *testing.T, b launchChainTools) {
+	root := lcRoot(t)
+	ext := lcStartExt(t, b, root, lcTabLostScript())
+	p := lcStartProbe(t, b, root, lcList(`{"call":"tab_open","save":"tab"}`, lcNavigate("tab"), lcNavigate("tab")))
+	req := ext.record(lcWait, "the navigate", lcIsNavigate)
+
+	lost := p.waitStep(2)
+	lcWantUnknownTab(t, lost)
+	if d := lost.at.Sub(req.Time); d < lcHeld {
+		t.Errorf("step 2 took %v after the request, want at least %v", d, lcHeld)
+	}
+	lcWantOK(t, p.waitStep(3))
 	p.wantCleanEnd()
 }
 

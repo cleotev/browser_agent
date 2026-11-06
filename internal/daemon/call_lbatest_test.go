@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math/rand/v2"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -113,6 +114,7 @@ func TestDefaultTimings(t *testing.T) {
 		pendingWait: 2 * time.Second,
 		ping:        20 * time.Second,
 		request:     35 * time.Second,
+		linkGrace:   time.Second,
 		serveWait:   500 * time.Millisecond,
 
 		launchWait:    15 * time.Second,
@@ -538,4 +540,187 @@ func TestReadLoopNotHeldByCall(t *testing.T) {
 	}
 	f.ok(t, req.ID)
 	wantOK(t, reply(t, ch))
+}
+
+// holdTune is the timing of a hold test: nothing but the event of the test ends it.
+func holdTune(tm *timings) {
+	tm.request = time.Hour
+	tm.linkGrace = time.Hour
+}
+
+// sendLost reads the next request and answers it with e and a list of one method.
+func (f *fakeHost) sendLost(t *testing.T, e proto.Error) {
+	t.Helper()
+	answer := proto.NewResponseError(f.next(t, "the request").ID, e)
+	answer.CDP = []string{"Page.navigate"}
+	f.send(t, answer)
+}
+
+// wantOpen fails if the call ends within d.
+func wantOpen(t *testing.T, ch <-chan Reply, d time.Duration) {
+	t.Helper()
+	select {
+	case r := <-ch:
+		t.Fatalf("the call ended early: %+v", r)
+	case <-time.After(d):
+	}
+}
+
+// TestTabLostAnswerThenLinkClose is the failure of issue 66: at a quit, the answer
+// comes before the end of the link, and the client must get no_browser.
+func TestTabLostAnswerThenLinkClose(t *testing.T) {
+	for _, e := range []proto.Error{unknownTab(), detached()} {
+		t.Run(string(e.Code), func(t *testing.T) {
+			h := startDaemon(t, daemonOpts{settings: settingsWithLaunch(), tune: holdTune})
+			f := h.connect(t, "b1")
+			ch := callAsync(t.Context(), h.Daemon, "navigate", nil)
+			f.sendLost(t, e)
+			wantOpen(t, ch, 50*time.Millisecond)
+			f.close()
+			r := reply(t, ch)
+			wantCode(t, r, proto.CodeNoBrowser)
+			if !strings.Contains(r.Envelope.Error.Fix, "browser_launch") {
+				t.Errorf("fix %q", r.Envelope.Error.Fix)
+			}
+			if r.Browser != nil {
+				t.Errorf("browser %+v, want nil", r.Browser)
+			}
+			if !slices.Equal(r.Envelope.CDP, []string{"Page.navigate"}) {
+				t.Errorf("cdp %v", r.Envelope.CDP)
+			}
+		})
+	}
+}
+
+func TestTabLostAnswerStandsWhenLinkStays(t *testing.T) {
+	const grace = 30 * time.Millisecond
+	h := startDaemon(t, daemonOpts{tune: func(tm *timings) { tm.linkGrace = grace }})
+	f := h.connect(t, "b1")
+	start := time.Now()
+	ch := callAsync(t.Context(), h.Daemon, "navigate", nil)
+	f.sendLost(t, unknownTab())
+	r := reply(t, ch)
+	wantCode(t, r, proto.CodeUnknownTab)
+	if got := time.Since(start); got < grace {
+		t.Errorf("the call ended after %v, want at least %v", got, grace)
+	}
+	if r.Browser == nil || r.Browser.ID != "b1" {
+		t.Errorf("browser %+v, want b1", r.Browser)
+	}
+	h.lose(t, f)
+	wantCode(t, h.Call(t.Context(), "navigate", nil), proto.CodeNoBrowser)
+}
+
+func TestOtherAnswersSkipHold(t *testing.T) {
+	cdpError := proto.MustError(proto.CodeCDPError, "the command failed", "Try again.", proto.SourceBuiltin)
+	for _, c := range []struct {
+		name string
+		send func(*testing.T, *fakeHost)
+		code proto.ErrorCode
+	}{
+		{"ok", func(t *testing.T, f *fakeHost) { answer(t, f) }, ""},
+		{"navigate_failed", func(t *testing.T, f *fakeHost) { f.sendLost(t, navigateFailed()) }, proto.CodeNavigateFailed},
+		{"cdp_error", func(t *testing.T, f *fakeHost) { f.sendLost(t, cdpError) }, proto.CodeCDPError},
+		{"timeout", func(t *testing.T, f *fakeHost) { f.sendLost(t, waitEnded()) }, proto.CodeTimeout},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h := startDaemon(t, daemonOpts{tune: holdTune})
+			f := h.connect(t, "b1")
+			ch := callAsync(t.Context(), h.Daemon, "navigate", nil)
+			c.send(t, f)
+			r := reply(t, ch)
+			if c.code == "" {
+				wantOK(t, r)
+				return
+			}
+			wantCode(t, r, c.code)
+		})
+	}
+}
+
+// The limit is long enough for the fake to answer first, as in TestLateResponseDropped.
+func TestHoldEndsAtRequestLimit(t *testing.T) {
+	h := startDaemon(t, daemonOpts{tune: func(tm *timings) {
+		tm.request = 200 * time.Millisecond
+		tm.linkGrace = time.Hour
+	}})
+	f := h.connect(t, "b1")
+	ch := callAsync(t.Context(), h.Daemon, "navigate", nil)
+	f.sendLost(t, unknownTab())
+	wantCode(t, reply(t, ch), proto.CodeUnknownTab)
+}
+
+func TestHoldEndsOnCancel(t *testing.T) {
+	h := startDaemon(t, daemonOpts{tune: holdTune})
+	f := h.connect(t, "b1")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	ch := callAsync(ctx, h.Daemon, "navigate", nil)
+	f.sendLost(t, unknownTab())
+	wantOpen(t, ch, 100*time.Millisecond)
+	cancel()
+	wantCode(t, reply(t, ch), proto.CodeUnknownTab)
+}
+
+func TestHoldEndsAtExit(t *testing.T) {
+	h := startDaemon(t, daemonOpts{tune: holdTune})
+	f := h.connect(t, "b1")
+	ch := callAsync(context.Background(), h.Daemon, "navigate", nil)
+	f.sendLost(t, unknownTab())
+	wantOpen(t, ch, 50*time.Millisecond)
+	h.cancel()
+	if e := reply(t, ch).Envelope.Error; e == nil {
+		t.Error("the call has no error")
+	}
+}
+
+// The hold is tied to the link of the call, so a newer link does not end it, and a
+// close of the older link does not end the newer one.
+func TestHoldOnOlderLinkWithNewerLink(t *testing.T) {
+	h := startDaemon(t, daemonOpts{tune: holdTune})
+	older := h.connect(t, "b1")
+	ch := callAsync(t.Context(), h.Daemon, "navigate", nil)
+	older.sendLost(t, unknownTab())
+	wantOpen(t, ch, 50*time.Millisecond)
+	newer := h.connect(t, "b1")
+	wantOpen(t, ch, 50*time.Millisecond)
+	older.close()
+	wantCode(t, reply(t, ch), proto.CodeNoBrowser)
+
+	ch = callAsync(t.Context(), h.Daemon, "navigate", nil)
+	answer(t, newer)
+	wantOK(t, reply(t, ch))
+}
+
+func TestOtherLinkCloseLeavesHold(t *testing.T) {
+	h := startDaemon(t, daemonOpts{tune: func(tm *timings) { tm.linkGrace = 200 * time.Millisecond }})
+	a := h.connect(t, "b1")
+	b := h.connect(t, "b2")
+	ch := make(chan Reply, 1)
+	go func() { ch <- h.CallTo(t.Context(), "b1", "navigate", nil) }()
+	a.sendLost(t, unknownTab())
+	b.close()
+	wantCode(t, reply(t, ch), proto.CodeUnknownTab)
+}
+
+// An event that comes during the hold goes out on the held answer, as on any next
+// result. The block of its tab stays for the next call on that tab.
+func TestEventDuringHoldOnHeldAnswer(t *testing.T) {
+	h, cs := startMCPDaemon(t, daemonOpts{tune: func(tm *timings) { tm.linkGrace = 500 * time.Millisecond }})
+	f := h.connect(t, "b1")
+	ch := mcpSend(t.Context(), cs, "navigate", goodNavigate)
+	f.sendLost(t, detached())
+	f.detach(t, h, 12)
+	block := mcpBlock(t, ch)
+	wantRefusal(t, block, proto.CodeDebuggerDetached, proto.SourceBuiltin)
+	if got := eventsOf(block); len(got) != 1 {
+		t.Errorf("events = %v, want one", got)
+	}
+
+	block = mcpCall(t, cs, "navigate", goodNavigate)
+	wantRefusal(t, block, proto.CodeDebuggerDetached, proto.SourceBuiltin)
+	if got := eventsOf(block); len(got) != 0 {
+		t.Errorf("the event came twice: %v", got)
+	}
+	h.wantNoLines(t, f)
 }
