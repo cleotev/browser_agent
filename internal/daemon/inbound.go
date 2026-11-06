@@ -177,7 +177,7 @@ func (d *Daemon) statusTrip(l *link) (proto.Envelope, ending) {
 		d.logf("link %d: browser_status: %v", l.seq, err)
 		return proto.Envelope{}, cancelled
 	}
-	return d.roundTrip(d.ctx, l, e, m)
+	return d.roundTrip(d.ctx, l, e.ID, m)
 }
 
 // BindResult is the end of a bind wait: the answer of a bind_result, or Err when

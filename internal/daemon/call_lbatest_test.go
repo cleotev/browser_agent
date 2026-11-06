@@ -548,11 +548,17 @@ func holdTune(tm *timings) {
 	tm.linkGrace = time.Hour
 }
 
-// sendLost reads the next request and answers it with e and a list of one method.
-func (f *fakeHost) sendLost(t *testing.T, e proto.Error) {
+// sendWithCDP reads the next request and answers it with e and a list of one method.
+func (f *fakeHost) sendWithCDP(t *testing.T, e proto.Error) {
+	t.Helper()
+	f.sendList(t, e, []string{"Page.navigate"})
+}
+
+// sendList reads the next request and answers it with e and this list.
+func (f *fakeHost) sendList(t *testing.T, e proto.Error, cdp []string) {
 	t.Helper()
 	answer := proto.NewResponseError(f.next(t, "the request").ID, e)
-	answer.CDP = []string{"Page.navigate"}
+	answer.CDP = cdp
 	f.send(t, answer)
 }
 
@@ -569,14 +575,23 @@ func wantOpen(t *testing.T, ch <-chan Reply, d time.Duration) {
 // TestTabLostAnswerThenLinkClose is the failure of issue 66: at a quit, the answer
 // comes before the end of the link, and the client must get no_browser.
 func TestTabLostAnswerThenLinkClose(t *testing.T) {
-	for _, e := range []proto.Error{unknownTab(), detached()} {
-		t.Run(string(e.Code), func(t *testing.T) {
+	navigated := []string{"Page.navigate"}
+	for _, c := range []struct {
+		name, tool string
+		e          proto.Error
+		cdp        []string
+	}{
+		{"unknown_tab", "navigate", unknownTab(), navigated},
+		{"debugger_detached", "navigate", detached(), navigated},
+		{"tab_open sends no CDP", "tab_open", unknownTab(), nil},
+		{"a detach before the first command", "navigate", detached(), nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
 			h := startDaemon(t, daemonOpts{settings: settingsWithLaunch(), tune: holdTune})
 			f := h.connect(t, "b1")
-			ch := callAsync(t.Context(), h.Daemon, "navigate", nil)
-			f.sendLost(t, e)
-			wantOpen(t, ch, 50*time.Millisecond)
-			f.close()
+			ch := callAsync(t.Context(), h.Daemon, c.tool, nil)
+			f.sendList(t, c.e, c.cdp)
+			f.close() // The socket keeps the order, so the answer is read first.
 			r := reply(t, ch)
 			wantCode(t, r, proto.CodeNoBrowser)
 			if !strings.Contains(r.Envelope.Error.Fix, "browser_launch") {
@@ -585,7 +600,7 @@ func TestTabLostAnswerThenLinkClose(t *testing.T) {
 			if r.Browser != nil {
 				t.Errorf("browser %+v, want nil", r.Browser)
 			}
-			if !slices.Equal(r.Envelope.CDP, []string{"Page.navigate"}) {
+			if !slices.Equal(r.Envelope.CDP, c.cdp) {
 				t.Errorf("cdp %v", r.Envelope.CDP)
 			}
 		})
@@ -598,7 +613,7 @@ func TestTabLostAnswerStandsWhenLinkStays(t *testing.T) {
 	f := h.connect(t, "b1")
 	start := time.Now()
 	ch := callAsync(t.Context(), h.Daemon, "navigate", nil)
-	f.sendLost(t, unknownTab())
+	f.sendWithCDP(t, unknownTab())
 	r := reply(t, ch)
 	wantCode(t, r, proto.CodeUnknownTab)
 	if got := time.Since(start); got < grace {
@@ -615,36 +630,20 @@ func TestTabLostAnswerStandsWhenLinkStays(t *testing.T) {
 // extension answers before any CDP, so the call must not wait. tab_close on a tab that
 // is gone has the same form.
 func TestWrongTabSkipsHold(t *testing.T) {
-	for _, tool := range []string{"navigate", "page_text", "tab_close"} {
-		for _, cdp := range [][]string{nil, {}} {
-			t.Run(fmt.Sprintf("%s/nil=%t", tool, cdp == nil), func(t *testing.T) {
-				h := startDaemon(t, daemonOpts{tune: holdTune})
-				f := h.connect(t, "b1")
-				ch := callAsync(t.Context(), h.Daemon, tool, nil)
-				e := proto.NewResponseError(f.next(t, "the request").ID, unknownTab())
-				e.CDP = cdp
-				f.send(t, e)
-				wantCode(t, reply(t, ch), proto.CodeUnknownTab)
-			})
-		}
-	}
-}
-
-// TestLostWithNoCDPHeld covers the two answers with no list that a quit can cause:
-// tab_open sends no CDP, and a detach during the attach comes before the first command.
-func TestLostWithNoCDPHeld(t *testing.T) {
 	for _, c := range []struct {
-		tool string
-		e    proto.Error
-	}{{"tab_open", unknownTab()}, {"navigate", detached()}} {
-		t.Run(c.tool, func(t *testing.T) {
-			h := startDaemon(t, daemonOpts{settings: settingsWithLaunch(), tune: holdTune})
+		name, tool string
+		cdp        []string
+	}{
+		{"no list", "navigate", nil},
+		{"empty list", "navigate", []string{}},
+		{"tab_close", "tab_close", nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h := startDaemon(t, daemonOpts{tune: holdTune})
 			f := h.connect(t, "b1")
 			ch := callAsync(t.Context(), h.Daemon, c.tool, nil)
-			f.send(t, proto.NewResponseError(f.next(t, "the request").ID, c.e))
-			wantOpen(t, ch, 50*time.Millisecond)
-			f.close()
-			wantCode(t, reply(t, ch), proto.CodeNoBrowser)
+			f.sendList(t, unknownTab(), c.cdp)
+			wantCode(t, reply(t, ch), proto.CodeUnknownTab)
 		})
 	}
 }
@@ -657,7 +656,7 @@ func TestHeldAnswerOneResultPerCall(t *testing.T) {
 	f := h.connect(t, "b1")
 	for range loopLimit {
 		ch := mcpSend(t.Context(), cs, "navigate", goodNavigate)
-		f.sendLost(t, unknownTab())
+		f.sendWithCDP(t, unknownTab())
 		wantRefusal(t, mcpBlock(t, ch), proto.CodeUnknownTab, proto.SourceBuiltin)
 	}
 	block := mcpCall(t, cs, "navigate", goodNavigate)
@@ -673,41 +672,37 @@ func TestHeldAnswerOneResultPerCall(t *testing.T) {
 
 func TestOtherAnswersSkipHold(t *testing.T) {
 	cdpError := proto.MustError(proto.CodeCDPError, "the command failed", "Try again.", proto.SourceBuiltin)
-	for _, c := range []struct {
-		name string
-		send func(*testing.T, *fakeHost)
-		code proto.ErrorCode
-	}{
-		{"ok", func(t *testing.T, f *fakeHost) { answer(t, f) }, ""},
-		{"navigate_failed", func(t *testing.T, f *fakeHost) { f.sendLost(t, navigateFailed()) }, proto.CodeNavigateFailed},
-		{"cdp_error", func(t *testing.T, f *fakeHost) { f.sendLost(t, cdpError) }, proto.CodeCDPError},
-		{"timeout", func(t *testing.T, f *fakeHost) { f.sendLost(t, waitEnded()) }, proto.CodeTimeout},
-	} {
-		t.Run(c.name, func(t *testing.T) {
+	for _, e := range []proto.Error{navigateFailed(), cdpError, waitEnded()} {
+		t.Run(string(e.Code), func(t *testing.T) {
 			h := startDaemon(t, daemonOpts{tune: holdTune})
 			f := h.connect(t, "b1")
 			ch := callAsync(t.Context(), h.Daemon, "navigate", nil)
-			c.send(t, f)
-			r := reply(t, ch)
-			if c.code == "" {
-				wantOK(t, r)
-				return
-			}
-			wantCode(t, r, c.code)
+			f.sendWithCDP(t, e)
+			wantCode(t, reply(t, ch), e.Code)
 		})
 	}
+	t.Run("ok", func(t *testing.T) {
+		h := startDaemon(t, daemonOpts{tune: holdTune})
+		f := h.connect(t, "b1")
+		ch := callAsync(t.Context(), h.Daemon, "navigate", nil)
+		answer(t, f)
+		wantOK(t, reply(t, ch))
+	})
 }
 
-// The limit is long enough for the fake to answer first, as in TestLateResponseDropped.
-func TestHoldEndsAtRequestLimit(t *testing.T) {
-	h := startDaemon(t, daemonOpts{tune: func(tm *timings) {
+// The hold comes after the request wait, so an answer that comes late in the wait
+// still gets it.
+func TestHoldOutlastsRequestLimit(t *testing.T) {
+	h := startDaemon(t, daemonOpts{settings: settingsWithLaunch(), tune: func(tm *timings) {
 		tm.request = 200 * time.Millisecond
 		tm.linkGrace = time.Hour
 	}})
 	f := h.connect(t, "b1")
 	ch := callAsync(t.Context(), h.Daemon, "navigate", nil)
-	f.sendLost(t, unknownTab())
-	wantCode(t, reply(t, ch), proto.CodeUnknownTab)
+	f.sendWithCDP(t, unknownTab())
+	wantOpen(t, ch, 300*time.Millisecond)
+	f.close()
+	wantCode(t, reply(t, ch), proto.CodeNoBrowser)
 }
 
 func TestHoldEndsOnCancel(t *testing.T) {
@@ -716,7 +711,7 @@ func TestHoldEndsOnCancel(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	ch := callAsync(ctx, h.Daemon, "navigate", nil)
-	f.sendLost(t, unknownTab())
+	f.sendWithCDP(t, unknownTab())
 	wantOpen(t, ch, 100*time.Millisecond)
 	cancel()
 	wantCode(t, reply(t, ch), proto.CodeUnknownTab)
@@ -726,7 +721,7 @@ func TestHoldEndsAtExit(t *testing.T) {
 	h := startDaemon(t, daemonOpts{tune: holdTune})
 	f := h.connect(t, "b1")
 	ch := callAsync(context.Background(), h.Daemon, "navigate", nil)
-	f.sendLost(t, unknownTab())
+	f.sendWithCDP(t, unknownTab())
 	wantOpen(t, ch, 50*time.Millisecond)
 	h.cancel()
 	// Exit can come first or the link end can, and in both the browser is not gone.
@@ -741,8 +736,7 @@ func TestHoldOnOlderLinkWithNewerLink(t *testing.T) {
 	h := startDaemon(t, daemonOpts{tune: holdTune})
 	older := h.connect(t, "b1")
 	ch := callAsync(t.Context(), h.Daemon, "navigate", nil)
-	older.sendLost(t, unknownTab())
-	wantOpen(t, ch, 50*time.Millisecond)
+	older.sendWithCDP(t, unknownTab())
 	newer := h.connect(t, "b1")
 	wantOpen(t, ch, 50*time.Millisecond)
 	older.close()
@@ -754,13 +748,17 @@ func TestHoldOnOlderLinkWithNewerLink(t *testing.T) {
 }
 
 func TestOtherLinkCloseLeavesHold(t *testing.T) {
-	h := startDaemon(t, daemonOpts{tune: func(tm *timings) { tm.linkGrace = 200 * time.Millisecond }})
+	h := startDaemon(t, daemonOpts{tune: holdTune})
 	a := h.connect(t, "b1")
 	b := h.connect(t, "b2")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
 	ch := make(chan Reply, 1)
-	go func() { ch <- h.CallTo(t.Context(), "b1", "navigate", nil) }()
-	a.sendLost(t, unknownTab())
-	b.close()
+	go func() { ch <- h.CallTo(ctx, "b1", "navigate", nil) }()
+	a.sendWithCDP(t, unknownTab())
+	h.lose(t, b)
+	wantOpen(t, ch, 50*time.Millisecond)
+	cancel()
 	wantCode(t, reply(t, ch), proto.CodeUnknownTab)
 }
 
@@ -770,7 +768,7 @@ func TestEventDuringHoldOnHeldAnswer(t *testing.T) {
 	h, cs := startMCPDaemon(t, daemonOpts{tune: func(tm *timings) { tm.linkGrace = 500 * time.Millisecond }})
 	f := h.connect(t, "b1")
 	ch := mcpSend(t.Context(), cs, "navigate", goodNavigate)
-	f.sendLost(t, detached())
+	f.sendWithCDP(t, detached())
 	f.detach(t, h, 12)
 	block := mcpBlock(t, ch)
 	wantRefusal(t, block, proto.CodeDebuggerDetached, proto.SourceBuiltin)

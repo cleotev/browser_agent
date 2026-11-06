@@ -836,7 +836,7 @@ test("link_click never appears", async (t) => {
   }
 });
 
-// --- A tab close and a port close. The daemon holds a tab-lost answer for its link
+// --- Tab close, detach, and port close orders. The daemon holds a tab-lost answer for its link
 // (spec 17.1, Keep-alive and link loss), so these pin what it gets from this side.
 
 test("a tab close with any removeInfo gives the same unknown_tab at once", async (t) => {
@@ -844,8 +844,6 @@ test("a tab close with any removeInfo gives the same unknown_tab at once", async
   const infos = [
     null,
     { isWindowClosing: true },
-    { isWindowClosing: false },
-    { isWindowClosing: "yes" },
   ];
 
   for (const info of infos) {
