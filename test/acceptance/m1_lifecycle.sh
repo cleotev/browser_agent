@@ -178,10 +178,15 @@ in_list() {
 
 # === Probe output ===
 
-# step_line prints the final line of a step. fromjson? skips what is not a line yet.
+# These readers are stream parses and not jq -R. jq -R reads a line in parts, and a
+# multi-byte character on the edge of a part becomes U+FFFD (issue 61). The probe prints
+# one JSON object per line, so only the last line can be a part. There, jq stops after
+# the lines before it and fails, so its exit code and its message mean nothing.
+
+# step_line prints the final line of a step.
 step_line() {
-  /usr/bin/jq -R -c --argjson s "$2" \
-    'fromjson? | select(.step == $s and (.kind == "call" or .kind == "method"))' "$1" 2> /dev/null |
+  /usr/bin/jq -c --argjson s "$2" \
+    'select(.step == $s and (.kind == "call" or .kind == "method"))' "$1" 2> /dev/null |
     tail -n 1
 }
 
@@ -204,7 +209,7 @@ step_group_tabs() { step_query "$1" "$2" '.result.group[0].tab_ids // [] | join(
 step_events() { step_query "$1" "$2" '[.events[]? | select(.name == "debugger_detached")] | length'; }
 
 file_events() {
-  /usr/bin/jq -R -n '[inputs | fromjson? | .text // empty | fromjson? | .events[]? |
+  /usr/bin/jq -n '[try inputs catch empty | .text // empty | fromjson? | .events[]? |
     select(.name == "debugger_detached")] | length' "$1" 2> /dev/null
 }
 
@@ -271,6 +276,7 @@ parse_step() {
   printf 'group_tabs=%s\n' "$(step_group_tabs "$file" "$n")"
   printf 'groups=%s\n' "$(step_group_count "$file" "$n")"
   printf 'events=%s\n' "$(step_events "$file" "$n")"
+  printf 'run_events=%s\n' "$(file_events "$file")"
   if step_ok "$file" "$n"; then printf 'ok=true\n'; else printf 'ok=false\n'; fi
 }
 
@@ -585,22 +591,48 @@ pick_index() {
   esac
 }
 
-# ui_press presses one match. After exit 5 it logs the rows and applies the rule, and
-# with no fit it presses nothing.
-ui_press() {
-  local rule=$1 rc idx rows=$OUT/ui-rows.txt
-  shift
-  ui press "$@" >> "$LOG" 2>&1
+# ui_act runs press or click-on on one match. After exit 5 it logs the rows and applies
+# the rule, and with no fit it acts on nothing.
+ui_act() {
+  local verb=$1 rule=$2 rc idx rows=$OUT/ui-rows.txt
+  shift 2
+  ui "$verb" "$@" >> "$LOG" 2>&1
   rc=$?
   [ "$rc" = 5 ] || return "$rc"
   ui list "$@" > "$rows" 2>> "$LOG"
   cat "$rows" >> "$LOG"
   if ! idx=$(pick_index "$rule" "$rows"); then
-    diag "ui_press: no row fits the rule $rule, nothing pressed"
+    diag "$verb: no row fits the rule $rule, nothing done"
     return 5
   fi
-  diag "ui_press: the rule $rule picks row $idx"
-  ui press "$@" --index "$idx" >> "$LOG" 2>&1
+  diag "$verb: the rule $rule picks row $idx"
+  ui "$verb" "$@" --index "$idx" >> "$LOG" 2>&1
+}
+
+# ui_press presses a control of Chrome's own window: a menu item, a tab, or the debugger
+# bar. A button of a web page takes ui_click.
+ui_press() { ui_act press "$@"; }
+
+# ui_click clicks one button of a web page. AXPress on such a button returns success
+# and fires no event (issue 58). A click goes through the focus guard. If the guard
+# refuses, Chrome comes forward once and the guard reads again. A match with no frame
+# yet exits 4, and a retry can end that.
+ui_click() {
+  local rc end=$((SECONDS + 10)) forward=0
+  while :; do
+    ui_act click-on "$@"
+    rc=$?
+    case $rc in
+      3)
+        [ "$forward" = 0 ] || return 3
+        forward=1
+        ui activate >> "$LOG" 2>&1 || return 1
+        ;;
+      4) [ "$SECONDS" -lt "$end" ] || return 4 ;;
+      *) return "$rc" ;;
+    esac
+    sleep 1
+  done
 }
 
 menu_has() { ui list --role AXMenuItem --name "$1" > /dev/null 2>> "$LOG"; }
@@ -1266,8 +1298,8 @@ tab_open_in_hold() {
   return 1
 }
 
-# The toolbar has a Reload too, and a press of a single match would hit it, so the
-# page must show two rows before the deepest one is pressed.
+# The toolbar has a Reload too, and a click on a single match would hit it, so the
+# page must show two rows before the deepest one is clicked.
 reload_rows() {
   local n
   n=$(ui list --role AXButton --name Reload 2>> "$LOG" | grep -c '^\[')
@@ -1320,8 +1352,8 @@ EOF
     fail_ui EXT-RELOAD "no route reached the extensions page"
     return
   fi
-  if ! ui_press deepest --role AXButton --name Reload; then
-    fail_ui EXT-RELOAD "the press of Reload failed"
+  if ! ui_click deepest --role AXButton --name Reload; then
+    fail_ui EXT-RELOAD "the click of Reload failed"
     return
   fi
   # The alarm period is 30 s.

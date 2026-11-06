@@ -22,12 +22,13 @@
 #           change it. A section can also have a <name>_prereqs function, which
 #           prints its own PREREQ lines in both modes. The default holds every
 #           section, CC2 first, because CC1 needs what its launch and bind prove.
-# M1_SETTLE, M1_STOP_TRIES, M1_READY_TRIES, M1_BUTTON_WAIT, M1_PANEL_TRIES
+# M1_SETTLE, M1_STOP_TRIES, M1_READY_TRIES, M1_BUTTON_WAIT, M1_PANEL_TRIES,
+# M1_CLOSE_TRIES, M1_PANEL_POLL
 #           The wait for a host link, in seconds, the tries of 0.2 s for a probe to
 #           end, the tries of one browser_status for the first host link, the
-#           seconds to look for the toolbar button, and the tries of 1 s to find a
-#           tool name in the panel. The stub tests lower them, because a stub takes
-#           no time.
+#           seconds to look for the toolbar button, the tries to find a tool name in
+#           the panel, the tries to read the panel as closed, and the seconds between
+#           two such tries. The stub tests lower them, because a stub takes no time.
 #
 # The frame must stay small, and it has no knowledge of a step. Bash 3.2: no
 # associative arrays, and no empty arrays under set -u.
@@ -351,10 +352,15 @@ cc2_probe_gone() {
 # cc2_block prints the block of one list step, counted from 1. It waits, because the
 # probe runs in the background. 70 s is above the 60 s limit of a call. A probe that
 # has gone writes no more, so the file gets one more read and the wait ends.
+#
+# This is a stream parse and not jq -R. jq -R reads a line in parts, and a multi-byte
+# character on the edge of a part becomes U+FFFD (issue 61, from about 4 KB). The probe
+# prints one JSON object per line, so only the last line can be a part. There, jq stops
+# after the lines before it and fails, so its exit code and its message mean nothing.
 cc2_block() {
   local step=$1 line gone=0 end=$((SECONDS + 70))
   while :; do
-    line=$(/usr/bin/jq -R -c --argjson s "$step" 'fromjson? | select(.kind == "call" and .step == $s)' "$CC2_OUT")
+    line=$(/usr/bin/jq -c --argjson s "$step" 'select(.kind == "call" and .step == $s)' "$CC2_OUT" 2> /dev/null) || true
     [ -z "$line" ] || break
     [ "$gone" = 0 ] || m1_fail "no reply to probe step $step in $CC2_OUT, and the probe has ended"
     [ "$SECONDS" -lt "$end" ] || m1_fail "no reply to probe step $step in $CC2_OUT"
@@ -573,6 +579,8 @@ CC1_AX_TREE=Accessibility.getFullAXTree
 CC1_READY_TRIES=${M1_READY_TRIES:-20}
 CC1_BUTTON_WAIT=${M1_BUTTON_WAIT:-15}
 CC1_PANEL_TRIES=${M1_PANEL_TRIES:-5}
+CC1_CLOSE_TRIES=${M1_CLOSE_TRIES:-10}
+CC1_PANEL_POLL=${M1_PANEL_POLL:-1}
 CC1_BAD=   # The steps of a NAV row that gave a false timeout.
 CC1_PANEL= # The miss of cc1_panel_wait, for the note of the row.
 
@@ -770,19 +778,47 @@ cc1_action() {
   done
 }
 
-# cc1_panel_wait goes on either way, because the image is the evidence of the panel.
+# cc1_panel_wait waits for at least $3 lines with text $2, by default one. It goes on
+# either way, because the image is the evidence of the panel.
 cc1_panel_wait() {
-  local n=0
+  local n=0 want=${3:-1} what=$2
+  [ "$want" = 1 ] || what="$want of $2"
   while [ "$n" -lt "$CC1_PANEL_TRIES" ]; do
     cc1_dump "$1-panel"
-    if grep -qF -- "$2" "$LBA_GATE_OUT/$1-panel.ax"; then
+    if [ "$(grep -cF -- "$2" "$LBA_GATE_OUT/$1-panel.ax")" -ge "$want" ]; then
       return 0
     fi
     n=$((n + 1))
-    [ "$n" = "$CC1_PANEL_TRIES" ] || sleep 1
+    [ "$n" = "$CC1_PANEL_TRIES" ] || sleep "$CC1_PANEL_POLL"
   done
-  printf 'NOTE no %s in %s-panel.ax after %s tries\n' "$2" "$1" "$CC1_PANEL_TRIES"
-  CC1_PANEL=" No $2 in $1-panel.ax."
+  printf 'NOTE no %s in %s-panel.ax after %s tries\n' "$what" "$1" "$CC1_PANEL_TRIES"
+  CC1_PANEL="$CC1_PANEL No $what in $1-panel.ax."
+}
+
+# cc1_panel_gone waits for the end of the close, because an image right after the press
+# showed the panel on its way out (issue 61). The panel is gone when no line names its
+# close button, and the slide is over when a second read has the same lines and frames.
+# That read comes a poll later, so the window has painted. The dumps of a live G1 with
+# the panel open have that name, and uc8.ax, from before the first open, does not. uidrive
+# windows cannot show this, because it has the frame of the whole window. A miss goes
+# on as in cc1_panel_wait, because the image decides.
+cc1_panel_gone() {
+  local n=0 file=$LBA_GATE_OUT/$1-closed.ax now before=
+  while [ "$n" -lt "$CC1_CLOSE_TRIES" ]; do
+    cc1_dump "$1-closed"
+    now=$(cat -- "$file")
+    if grep -qiF -- 'close side panel' "$file"; then
+      before=
+    elif [ -n "$now" ] && [ "$now" = "$before" ]; then
+      return 0
+    else
+      before=$now
+    fi
+    n=$((n + 1))
+    sleep "$CC1_PANEL_POLL"
+  done
+  printf 'NOTE the panel did not read as closed in %s-closed.ax after %s tries\n' "$1" "$CC1_CLOSE_TRIES"
+  CC1_PANEL="$CC1_PANEL No close read in $1-closed.ax."
 }
 
 cc1_shot() {
@@ -1015,10 +1051,13 @@ cc1_nav_samedoc() {
 
 # UC8: the images come first, because the checks after them rest on unverified AX
 # names. The list is the minimal payload, so the images are the on-Chrome part of the
-# Exit of CC1. A second subagent reads them. The state after the second press is a
-# toggle from general knowledge, so that image decides it.
+# Exit of CC1. A second subagent reads them with the note of the row, so the file name
+# and the note say what each one shows. The state after the second press is a toggle
+# from general knowledge, so that image decides it. The third press opens the panel
+# again: the panel log has seconds, so the wait of one poll puts the row of the call in
+# a later second than the time in the note.
 cc1_uc8() {
-  local go=$LBA_GATE_OUT/uc8.go tooltip=$LBA_GATE_OUT/uc8-tooltip.txt path rc=0
+  local go=$LBA_GATE_OUT/uc8.go tooltip=$LBA_GATE_OUT/uc8-tooltip.txt path rc=0 closed
   rm -f -- "$go"
   cc1_pin
   cc1_open
@@ -1030,9 +1069,15 @@ cc1_uc8() {
   cc1_panel_wait uc8 page_text
   cc1_shot uc8-panel-open
   cc1_action cc1-ui uc8-close
+  cc1_panel_gone uc8
   cc1_shot uc8-panel-closed
+  closed=$(/bin/date +%H:%M:%S)
+  sleep "$CC1_PANEL_POLL"
   : > "$go"
   cc1_want_text uc8 5
+  cc1_action cc1-ui uc8-reopen
+  cc1_panel_wait uc8-reopened 'AXValue="page_text"' 2
+  cc1_shot uc8-panel-reopened-after-call
   cc2_ui read --name "cc1-ui:" > "$tooltip" 2>> "$LBA_GATE_OUT/uidrive.log" || rc=$?
   if [ "$rc" != 0 ]; then
     cc1_save_ax uc8-no-tooltip || true
@@ -1042,7 +1087,7 @@ cc1_uc8() {
   grep -qF -- "$path" "$tooltip" || m1_fail "no $path in the tooltip, see uc8-tooltip.txt"
   cc1_ax_has uc8.ax "agent · cc1-ui" "group label"
   cc1_close
-  m1_note "A call ran after the panel closed. Label and tooltip read. Images for the second subagent: uc8-group-badge.png, uc8-panel-open.png, uc8-panel-closed.png.$CC1_PANEL"
+  m1_note "Images for the second subagent: uc8-group-badge.png, uc8-panel-open.png, uc8-panel-closed.png (panel gone), uc8-panel-reopened-after-call.png (newest page_text row later than the close at $closed, from the call after it). Label and tooltip read.$CC1_PANEL"
 }
 
 # UC9: another client sees and closes only its own tabs. A foreign tab and no tab

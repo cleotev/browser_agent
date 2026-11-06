@@ -368,6 +368,10 @@ inv_gone() {
   done
 }
 
+# jq -R damages a long line of multi-byte text (issue 61). These two readers may use
+# it, and need it to skip a line that is still being written, because each server.log
+# line is a short ASCII line: a test page URL and its headers.
+
 # inv_headers prints the headers of the last request of one via value, or missing. A
 # line that is still being written gets skipped.
 inv_headers() {

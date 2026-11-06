@@ -36,7 +36,7 @@ const (
 
 // cc1Images are the images of the second subagent.
 var cc1Images = []string{
-	"t1-group-badge-panel.png", "uc8-group-badge.png", "uc8-panel-open.png", "uc8-panel-closed.png", "uc19-two-groups.png",
+	"t1-group-badge-panel.png", "uc8-group-badge.png", "uc8-panel-open.png", "uc8-panel-closed.png", "uc8-panel-reopened-after-call.png", "uc19-two-groups.png",
 }
 
 // cc1Block returns a success block with the header of a paired browser.
@@ -198,6 +198,7 @@ const cc1AX = `[1] role=AXGroup depth=7 AXTitle="agent · cc1-t1"
 [4] role=AXGroup depth=7 AXTitle="agent · cc1-b"
 [5] role=AXStaticText depth=20 AXValue="navigate"
 [6] role=AXStaticText depth=20 AXValue="page_text"
+[7] role=AXButton depth=9 AXTitle="Close Side Panel"
 `
 
 // cc1AuditCall returns the two lines of one call.
@@ -396,7 +397,7 @@ func TestM1ChromeStubRunCC1(t *testing.T) {
 	// By the stub, the first press or click-on exits 5 and the third, the first of the
 	// button, exits 4.
 	confirm := "--role AXButton --name Confirm"
-	wantPress := []string{confirm, confirm + " --index 0", "--name cc1-t1:", "--name Local Browser Agent", "--name cc1-ui:", "--name cc1-ui:"}
+	wantPress := []string{confirm, confirm + " --index 0", "--name cc1-t1:", "--name Local Browser Agent", "--name cc1-ui:", "--name cc1-ui:", "--name cc1-ui:"}
 	if !slices.Equal(presses, wantPress) {
 		t.Errorf("presses %q, want %q", presses, wantPress)
 	}
@@ -723,6 +724,77 @@ func TestM1ChromePanelMissInRow(t *testing.T) {
 	table := cc2Read(t, filepath.Join(dir, "gate", "out", "M1.md"))
 	if !strings.Contains(table, "No navigate in t1-panel.ax") {
 		t.Errorf("no panel miss in the rows:\n%s", table)
+	}
+}
+
+// A live image taken right after the press showed the panel on its way out, and no image
+// showed a call after the close (issue 61). So the closed image must wait for two equal
+// reads with no panel, and the third press and its image must come after the call.
+func TestM1ChromeUC8PanelOrder(t *testing.T) {
+	t.Parallel()
+	dir := cc1Bed(t, nil)
+	r := cc1Run(t, dir, "", cc2Copy(t))
+	if r.code != 0 || strings.Contains(r.out, "NOTE no ") || strings.Contains(r.out, "NOTE the panel") {
+		t.Fatalf("exit %d\n%s", r.code, r.out)
+	}
+	if slices.Contains(r.log, "opened again before the call") {
+		t.Error("the panel must open again after the call")
+	}
+	var seq []string
+	for _, line := range cc2UILines(r.log) {
+		f := strings.Fields(line)
+		switch {
+		case f[1] == "press" && strings.Contains(line, "--name cc1-ui:"):
+			seq = append(seq, "press")
+		case f[1] == "list" && len(f) == 3 && len(seq) > 0:
+			seq = append(seq, "read")
+		case f[1] == "shot" && len(seq) > 0:
+			seq = append(seq, strings.TrimSuffix(filepath.Base(f[3]), ".png"))
+		}
+	}
+	want := []string{
+		"press", "read", "uc8-panel-open",
+		"press", "read", "read", "read", "read", "uc8-panel-closed",
+		"press", "read", "uc8-panel-reopened-after-call",
+	}
+	if len(seq) < len(want) || !slices.Equal(seq[:len(want)], want) {
+		t.Errorf("order %q, want it to start with %q", seq, want)
+	}
+	out := filepath.Join(dir, "gate", "out")
+	if ax := cc2Read(t, filepath.Join(out, "uc8-closed.ax")); strings.Contains(ax, "Close Side Panel") {
+		t.Errorf("uc8-closed.ax still has the panel:\n%s", ax)
+	}
+	stamp := regexp.MustCompile(`uc8-panel-reopened-after-call\.png \(newest page_text row later than the close at \d\d:\d\d:\d\d, `)
+	if table := cc2Read(t, filepath.Join(out, "M1.md")); !stamp.MatchString(table) {
+		t.Errorf("no image and close time in the rows:\n%s", table)
+	}
+}
+
+// A miss of either read decides nothing, because the image is the evidence. It must
+// reach the row whole, and the image must still be taken.
+func TestM1ChromeUC8PanelMiss(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct{ mode, want string }{
+		{"panel-stays", "No close read in uc8-closed.ax."},
+		{"no-later-row", `No 2 of AXValue="page_text" in uc8-reopened-panel.ax.`},
+	} {
+		t.Run(tt.mode, func(t *testing.T) {
+			t.Parallel()
+			dir := cc1Bed(t, nil)
+			r := cc1Run(t, dir, tt.mode, cc2Copy(t))
+			if r.code != 0 {
+				t.Fatalf("exit %d\n%s", r.code, r.out)
+			}
+			out := filepath.Join(dir, "gate", "out")
+			if table := cc2Read(t, filepath.Join(out, "M1.md")); !strings.Contains(table, tt.want) {
+				t.Errorf("no %q in the rows:\n%s", tt.want, table)
+			}
+			for _, name := range cc1Images {
+				if info, err := os.Stat(filepath.Join(out, name)); err != nil || info.Size() == 0 {
+					t.Errorf("%s: %v", name, err)
+				}
+			}
+		})
 	}
 }
 

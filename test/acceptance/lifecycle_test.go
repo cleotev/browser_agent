@@ -23,6 +23,7 @@ import (
 	"syscall"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/cleotev/browser_agent/internal/install"
 	"github.com/cleotev/browser_agent/internal/pairing"
@@ -1278,7 +1279,9 @@ func lcScript(t *testing.T, b launchChainTools) {
 	t.Run("dry_run", lcScriptDryRun)
 	t.Run("static", lcScriptStatic)
 	t.Run("parse", func(t *testing.T) { lcScriptParse(t, b) })
+	t.Run("long_line", lcScriptLongLine)
 	t.Run("pick", lcScriptPick)
+	t.Run("click", lcScriptClick)
 	t.Run("make", lcScriptMake)
 }
 
@@ -1394,7 +1397,7 @@ func lcScriptStatic(t *testing.T) {
 func lcWantShellLines(t *testing.T, code []lcShellLine) {
 	t.Helper()
 	const started = `SCRATCH_PID=$("$GATE_BIN/scratch" start --owner $$)`
-	starts := 0
+	starts, clicks := 0, 0
 	for _, l := range code {
 		line := strings.TrimSpace(l.text)
 		if lcSetE.MatchString(line) {
@@ -1418,12 +1421,32 @@ func lcWantShellLines(t *testing.T, code []lcShellLine) {
 			line != `for child in $(pg`+`rep -P "$SCRATCH_PID"); do` {
 			t.Errorf("a process list by another form: %q", line)
 		}
-		if strings.Contains(line, "ui press") && l.fn != "ui_press" && l.fn != "ui_show_menu" {
+		if strings.Contains(line, "ui press") && l.fn != "ui_show_menu" {
 			t.Errorf("a press outside ui_press: %q in %q", line, l.fn)
+		}
+		if strings.Contains(line, `ui "$verb"`) && l.fn != "ui_act" {
+			t.Errorf("an action outside ui_act: %q in %q", line, l.fn)
+		}
+		if strings.Contains(line, "ui_act ") && l.fn != "ui_press" && l.fn != "ui_click" {
+			t.Errorf("ui_act outside ui_press and ui_click: %q in %q", line, l.fn)
+		}
+		if strings.Contains(line, "click-on") && l.fn != "ui_click" {
+			t.Errorf("a click-on outside ui_click: %q in %q", line, l.fn)
+		}
+		// AXPress on a web button fires no event (issue 58). The Reload button is the one
+		// web button of this script. All other presses act on Chrome's own window.
+		if strings.Contains(line, "--name Reload") && strings.Contains(line, "ui_press") {
+			t.Errorf("a press of Reload: %q in %q", line, l.fn)
+		}
+		if strings.Contains(line, "ui_click deepest --role AXButton --name Reload") {
+			clicks++
 		}
 	}
 	if starts != 1 {
 		t.Errorf("%d lines set the pid from scratch start, want 1", starts)
+	}
+	if clicks != 1 {
+		t.Errorf("%d clicks of Reload, want 1", clicks)
 	}
 }
 
@@ -1572,6 +1595,128 @@ func lcScriptParse(t *testing.T, b launchChainTools) {
 			c.text+`"}`+"\n")
 		lcWantFields(t, 1, lcParse(t, file, 1), c.want)
 	}
+}
+
+// lcScriptLongLine runs the readers on a line of more than 100,000 code points of
+// multi-byte text, then on a last line that the probe has not finished. jq -R damages
+// the first, and a plain jq fails at the second (issue 61).
+func lcScriptLongLine(t *testing.T) {
+	text := cc2LongText()
+	data, err := json.Marshal(map[string]any{
+		"code": "cdp_error", "message": text, "events": []any{map[string]any{"name": "debugger_detached"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	line := cc2Reply(1, string(data))
+	cut := cc2Reply(2, string(data))
+	cut = cut[:len(cut)-len(`\"}"}`)-2] // Inside the last 😀.
+	if utf8.ValidString(cut) {
+		t.Fatal("the cut must fall inside a character")
+	}
+	file := filepath.Join(t.TempDir(), "probe.out")
+	cc2Write(t, file, line+"\n"+cc2Reply(3, string(data))+"\n"+cut, 0o600)
+
+	got := lcParse(t, file, 1)
+	if got["message"] != text {
+		t.Errorf("message has %d code points and %d U+FFFD, want %d and none",
+			utf8.RuneCountInString(got["message"]), strings.Count(got["message"], "\uFFFD"), utf8.RuneCountInString(text))
+	}
+	lcWantFields(t, 1, got, map[string]string{"status": "result", "code": "cdp_error", "events": "1", "run_events": "2"})
+	lcWantFields(t, 3, lcParse(t, file, 3), map[string]string{"status": "result", "run_events": "2"})
+	if _, stderr, code := lcRunScript(t, os.Environ(), "--parse", file, "2"); code != 1 || !strings.Contains(stderr, "no step 2") {
+		t.Errorf("a cut line: exit %d, stderr %.300q", code, stderr)
+	}
+}
+
+// lcClickRun runs ui_click on Reload with a stub uidrive and a stub scratch, and returns
+// the uidrive calls with the pid left out, and the exit code of ui_click. codes holds
+// the exit codes of each click-on.
+func lcClickRun(t *testing.T, codes []string, rows, realBefore string) ([]string, string) {
+	t.Helper()
+	const pid = "1000001"
+	root := t.TempDir()
+	stubs := filepath.Join(root, "bin")
+	cc2Write(t, filepath.Join(stubs, "scratch"), "#!/bin/bash\necho "+pid+"\n", 0o700)
+	cc2Write(t, filepath.Join(stubs, "uidrive"), `#!/bin/bash
+printf '%s\n' "$*" >> "$STUB/calls"
+case $1 in
+  click-on)
+    n=$(($(cat "$STUB/n" 2> /dev/null || echo 0) + 1))
+    echo "$n" > "$STUB/n"
+    code=$(sed -n "${n}p" "$STUB/codes")
+    exit "${code:-0}"
+    ;;
+  list) cat "$STUB/rows" ;;
+esac
+`, 0o700)
+	cc2Write(t, filepath.Join(root, "codes"), strings.Join(codes, "\n")+"\n", 0o600)
+	cc2Write(t, filepath.Join(root, "rows"), rows, 0o600)
+	cc2Write(t, filepath.Join(root, "home", "gate", "real-before"), realBefore+"\n", 0o600)
+	_, path := lcScriptPath(t)
+	script := strings.Replace(cc2Read(t, path), `main "$@"`,
+		`SCRATCH_PID=`+pid+`; OUT=$STUB; LOG=$STUB/log
+ui_click deepest --role AXButton --name Reload
+printf 'rc=%s\n' "$?"`, 1)
+	file := filepath.Join(root, "test", "acceptance", "m1_lifecycle.sh")
+	cc2Write(t, file, script, 0o700)
+	cmd := exec.Command("/bin/bash", file)
+	cmd.Env = []string{"PATH=/usr/bin:/bin", "STUB=" + root, "GATE_BIN=" + stubs, "LBA_TEST_CHROME_HOME=" + filepath.Join(root, "home")}
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var calls []string
+	if data, err := os.ReadFile(filepath.Join(root, "calls")); err == nil {
+		for line := range strings.Lines(string(data)) {
+			verb, rest, _ := strings.Cut(strings.TrimSpace(line), " "+pid)
+			if !strings.Contains(line, " "+pid) {
+				t.Errorf("a call with another pid: %q", line)
+			}
+			calls = append(calls, verb+rest)
+		}
+	}
+	return calls, strings.TrimPrefix(strings.TrimSpace(string(out)), "rc=")
+}
+
+// lcScriptClick runs what EXT-RELOAD sends to the Reload button of the extensions page.
+// G3 proves the click on a real page. Here the route to it gets a run on each exit code.
+func lcScriptClick(t *testing.T) {
+	const (
+		sel  = " --role AXButton --name Reload"
+		deep = "[0] role=AXButton depth=9 AXTitle=\"Reload\" frame=1,2,3,4\n[1] role=AXButton depth=20 AXTitle=\"Reload\" frame=5,6,7,8\n"
+		tie  = "[0] role=AXButton depth=9 AXTitle=\"Reload\" frame=1,2,3,4\n[1] role=AXButton depth=9 AXTitle=\"Reload\" frame=5,6,7,8\n"
+	)
+	click := "click-on" + sel
+	list := "list" + sel
+	for _, c := range []struct {
+		name, rows string
+		codes      []string
+		code       string
+		calls      []string
+	}{
+		{"one match", deep, []string{"0"}, "0", []string{click}},
+		{"two matches take the deepest", deep, []string{"5", "0"}, "0", []string{click, list, click + " --index 1"}},
+		{"no row fits the rule", tie, []string{"5"}, "5", []string{click, list}},
+		{"focus comes back", deep, []string{"3", "0"}, "0", []string{click, "activate", click}},
+		{"focus stays away", deep, []string{"3", "3"}, "3", []string{click, "activate", click}},
+		{"no frame yet", deep, []string{"4", "0"}, "0", []string{click, click}},
+		{"other failure", deep, []string{"1"}, "1", []string{click}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			calls, code := lcClickRun(t, c.codes, c.rows, "1")
+			if code != c.code || !slices.Equal(calls, c.calls) {
+				t.Errorf("exit %s and calls %q, want %s and %q", code, calls, c.code, c.calls)
+			}
+		})
+	}
+	t.Run("a pid of the real Chrome", func(t *testing.T) {
+		t.Parallel()
+		if calls, code := lcClickRun(t, []string{"0"}, deep, "1000001"); code != "93" || calls != nil {
+			t.Errorf("exit %s and calls %q, want 93 and none", code, calls)
+		}
+	})
 }
 
 // lcScriptPick checks each press rule with rows in the form of uidrive list.

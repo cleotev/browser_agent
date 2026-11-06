@@ -177,7 +177,7 @@ The self-test prints `PASS` lines for `setup run`, `lock pid`, `ps`, `host log`,
 - `click-on` gave trusted `pointerdown`, `mousedown`, `mouseup`, and `click` events with the target `BUTTON`, and the prompt answered.
 - `click` takes window points, not screen points. The numbers of `frame=` are screen points, so `click` with those numbers lands somewhere else in the window. `click-on` does not have this trap.
 
-Why `AXPress` fires nothing is not known. Other web pages were not tried, so treat `press` on any web page as unproven until a run shows an effect. A click moves the pointer, and a press does not.
+So exit 0 from `press` gives no proof of a DOM event on a button of a web page. Why `AXPress` fires nothing is not known. Other web pages were not tried, so treat `press` on any web page as unproven until a run shows an effect. `m1_chrome.sh` uses `click-on` on the prompt window, and `m1_lifecycle.sh` uses it on Reload on the `chrome://extensions` page. No live run has shown that click yet: the next G3 shows it in `EXT-RELOAD`. A click moves the pointer, and a press does not.
 
 ## The one case for a person
 
@@ -213,7 +213,7 @@ Every action names a pid. Nothing acts on an app name. A key goes to the front a
 | `guard <pid>` | Exits 3 unless the pid is the front pid. |
 | `list <pid> [select]` | Prints each match, numbered from 0. |
 | `read <pid> <select>` | Prints all attributes of one match. |
-| `press <pid> <select>` | Performs an action on one match through the Accessibility API. It needs no guard. |
+| `press <pid> <select>` | Performs an action on one match through the Accessibility API. It needs no guard. Exit 0 gives no proof of a DOM event on a button of a web page: see [Press and click](#press-and-click). |
 | `windows <pid>` | Prints `id`, `x`, `y`, `w`, `h`, `scale`, `layer`, and `onscreen` for each window, front window first. |
 | `shot <pid> <png> [id]` | Captures one window of the pid. It never captures the full screen. It refuses a path that is a folder. |
 | `activate <pid>` | Brings the pid to the front through the Accessibility API. It needs no guard. |
@@ -277,7 +277,7 @@ Each step has one verdict line. If setup fails, it prints `FAIL setup` and `FAIL
 
 **Pids.** All `uidrive` calls go through one shell function, `ui`. It takes its pid only from the variable set by `scratch start`. It refuses an empty pid, a pid that differs from `scratch pid`, and a pid in `real-before`. A signal goes only to a `$!` of the script or to a host that `find_host` proved. Chrome stops only through the Quit item or `scratch stop`.
 
-**A press with more than one match.** After exit 5, the script logs the rows and applies a rule. With no fit, it presses nothing.
+**A press or click with more than one match.** After exit 5, the script logs the rows and applies a rule. With no fit, it acts on nothing. `ui_press` is for Chrome's own window, and `ui_click` is for a button of a web page.
 
 | Rule | Use | Meaning |
 |---|---|---|

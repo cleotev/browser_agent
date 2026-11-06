@@ -21,6 +21,32 @@ next() {
   echo $((n + 1)) | tee "$dir/$1"
 }
 
+# uc8_rows prints a read of the whole window once the panel of UC8 has moved. As in a
+# real run, the first read after the close still shows the panel, and the second has
+# the panel gone and other frames. The row of the call after the close needs that call
+# to have started.
+uc8_rows() {
+  local panel='Close Side Panel' read
+  case $(cat "$dir/uc8-toggle") in
+    2)
+      read=$(next uc8-close-read)
+      if [ "$read" = 1 ] || [ "$mode" = panel-stays ]; then
+        cat "$dir/canned/ax"
+        return
+      fi
+      grep -v -e "$panel" -e 'AXValue="page_text"' "$dir/canned/ax" || true
+      [ "$read" != 2 ] || echo '[8] role=AXGroup depth=7 frame=1,1,1,1'
+      ;;
+    3)
+      cat "$dir/canned/ax"
+      if [ "$mode" != no-later-row ] && [ -e "$LBA_GATE_OUT/uc8.go" ]; then
+        echo '[9] role=AXStaticText depth=20 AXValue="page_text"'
+      fi
+      ;;
+    *) cat "$dir/canned/ax" ;;
+  esac
+}
+
 # request adds the canned lines of $1 to the log of the test server.
 request() {
   [ ! -e "$dir/canned/$1" ] || cat "$dir/canned/$1" >> "$LBA_GATE_OUT/server.log"
@@ -117,6 +143,11 @@ case ${0##*/} in
         [ "$mode" != five-twice ] || exit 5
         [ "$n" != 1 ] || exit 5 # Then list and --index 0 follow.
         [ "$n" != 3 ] || exit 4 # Then a retry follows.
+        case $* in
+          *cc1-ui:*)
+            [ "$(next uc8-toggle)" != 3 ] || [ -e "$LBA_GATE_OUT/uc8.go" ] || log 'opened again before the call'
+            ;;
+        esac
         # As in a real run, a press of a prompt button changes nothing (issue 58).
         case $* in
           click-on*Confirm*)
@@ -136,6 +167,8 @@ case ${0##*/} in
         echo '[0] role=AXButton depth=9'
         if [ -e "$dir/cancel-pressed" ]; then # The bar ends with a press of Cancel.
           grep -v debugging "$dir/canned/ax" || true
+        elif [ "$#" = 2 ] && [ -e "$dir/uc8-toggle" ]; then
+          uc8_rows
         elif [ -e "$dir/canned/ax" ]; then
           cat "$dir/canned/ax"
         fi
