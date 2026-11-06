@@ -210,6 +210,7 @@ func testTimings() timings {
 		pendingWait: 500 * time.Millisecond,
 		ping:        time.Hour,
 		request:     5 * time.Second,
+		linkGrace:   0,
 		serveWait:   500 * time.Millisecond,
 
 		launchWait:    50 * time.Millisecond,

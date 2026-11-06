@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -273,6 +274,37 @@ func TestAuditNoListLogsEmpty(t *testing.T) {
 	wantRefusal(t, mcpBlock(t, ch), proto.CodeNavigateFailed, proto.SourceBuiltin)
 	_, end := wantPair(t, "navigate")
 	wantEnd(t, end, proto.CodeNavigateFailed, []string{})
+}
+
+// TestAuditHeldAnswerThenLinkClose keeps the list of the answer that the extension
+// sent, on the end line of a call that ends with no_browser.
+func TestAuditHeldAnswerThenLinkClose(t *testing.T) {
+	h, cs := startMCPDaemon(t, daemonOpts{settings: settingsWithLaunch(), tune: holdTune})
+	f := h.connect(t, "b1")
+	ch := mcpSend(t.Context(), cs, "navigate", goodNavigate)
+	f.sendWithCDP(t, unknownTab())
+	f.close()
+	block := mcpBlock(t, ch)
+	wantRefusal(t, block, proto.CodeNoBrowser, proto.SourceBuiltin)
+	if fix, _ := block["fix"].(string); !strings.Contains(fix, "browser_launch") {
+		t.Errorf("fix = %q", fix)
+	}
+	_, end := wantPair(t, "navigate")
+	wantEnd(t, end, proto.CodeNoBrowser, []string{"Page.navigate"})
+}
+
+func TestAuditHeldAnswerStandsMs(t *testing.T) {
+	const grace = 30 * time.Millisecond
+	h, cs := startMCPDaemon(t, daemonOpts{tune: func(tm *timings) { tm.linkGrace = grace }})
+	f := h.connect(t, "b1")
+	ch := mcpSend(t.Context(), cs, "navigate", goodNavigate)
+	f.sendWithCDP(t, unknownTab())
+	wantRefusal(t, mcpBlock(t, ch), proto.CodeUnknownTab, proto.SourceBuiltin)
+	_, end := wantPair(t, "navigate")
+	wantEnd(t, end, proto.CodeUnknownTab, []string{"Page.navigate"})
+	if ms := end["ms"].(float64); ms < float64(grace.Milliseconds()) {
+		t.Errorf("ms = %v, want at least %d", ms, grace.Milliseconds())
+	}
 }
 
 func TestAuditDaemonRefusalLogsNull(t *testing.T) {

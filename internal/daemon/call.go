@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"time"
 
 	"github.com/cleotev/browser_agent/internal/proto"
 )
@@ -37,10 +38,10 @@ type outcome struct {
 }
 
 // Reply is the end of a call. Envelope is a response: the one from the extension,
-// with its CDP list never nil, or a refusal from the daemon, with a nil list.
-// Browser is the browser that the call went to. It is nil if the call left for no
-// browser, also for a blocked tab, or if the link closed. Its Name and ChromeVersion
-// can be "".
+// with its CDP list never nil, or a refusal from the daemon, with a nil list, or
+// with the list of a held answer if the link closed during the hold. Browser is the
+// browser that the call went to. It is nil if the call left for no browser, also for
+// a blocked tab, or if the link closed. Its Name and ChromeVersion can be "".
 type Reply struct {
 	Envelope proto.Envelope
 	Browser  *Browser
@@ -64,7 +65,7 @@ func (d *Daemon) seal(e proto.Envelope) (sealed, error) {
 // Call sends a tool request to the chosen browser and waits for the response. It
 // always returns a Reply, and a failure is a response with an error. It returns
 // when ctx ends, d ends, or the link closes, and after d.t.request at most, once
-// a browser is chosen.
+// a browser is chosen. The hold of a tab-lost answer can add d.t.linkGrace.
 func (d *Daemon) Call(ctx context.Context, tool string, args any) Reply {
 	return d.request(ctx, tool, args, d.pick)
 }
@@ -146,6 +147,9 @@ func (d *Daemon) route(ctx context.Context, e proto.Envelope, find linkFinder) R
 		return refused(e.ID, *refusal)
 	}
 	env, end := d.roundTrip(ctx, l, e.ID, m)
+	if end == answered && tabLost(e.Tool, env) && d.linkEnds(ctx, l) {
+		end = closed
+	}
 	switch end {
 	case answered:
 		if env.CDP == nil { // null on an end line means that no list is known.
@@ -153,13 +157,15 @@ func (d *Daemon) route(ctx context.Context, e proto.Envelope, find linkFinder) R
 		}
 		return Reply{Envelope: env, Browser: d.browserOf(l)}
 	case closed:
-		if d.ctx.Err() != nil { // Exit closed the link. The browser is not gone.
-			return refused(e.ID, callCancelled())
+		why := callCancelled() // Exit closed the link. The browser is not gone.
+		if d.ctx.Err() == nil {
+			d.mu.Lock()
+			why = d.noBrowserLocked()
+			d.mu.Unlock()
 		}
-		d.mu.Lock()
-		gone := d.noBrowserLocked()
-		d.mu.Unlock()
-		return refused(e.ID, gone)
+		r := refused(e.ID, why)
+		r.Envelope.CDP = env.CDP // A link that closed first gives nil.
+		return r
 	case timedOut:
 		return Reply{Envelope: proto.NewResponseError(e.ID, waitEnded()), Browser: d.browserOf(l)}
 	default:
@@ -167,7 +173,7 @@ func (d *Daemon) route(ctx context.Context, e proto.Envelope, find linkFinder) R
 	}
 }
 
-// refused returns the Reply of a call that reached no browser.
+// refused returns a Reply with no browser.
 func refused(id string, e proto.Error) Reply {
 	return Reply{Envelope: proto.NewResponseError(id, e)}
 }
@@ -202,6 +208,42 @@ func (d *Daemon) roundTrip(ctx context.Context, l *link, id string, m sealed) (p
 			return proto.Envelope{}, timedOut
 		}
 		return proto.Envelope{}, cancelled
+	}
+}
+
+// tabLost reports an answer that a quit can cause. That Chrome closes the tabs before
+// the port is inferred (spec 17.1, Keep-alive and link loss). A wrong tab id gets
+// unknown_tab from the owner check of the extension, before any CDP, so it is not
+// one. tab_open sends no CDP, and it gets that code only for the tab that it opened.
+func tabLost(tool string, e proto.Envelope) bool {
+	if e.Error == nil {
+		return false
+	}
+	switch e.Error.Code {
+	case proto.CodeDebuggerDetached:
+		return true
+	case proto.CodeUnknownTab:
+		return len(e.CDP) > 0 || tool == "tab_open"
+	}
+	return false
+}
+
+// linkEnds waits d.t.linkGrace for l to end. A call that ends first keeps the answer.
+// A grace of zero, as in testTimings, is no hold, so a link that is closing cannot
+// make the result random.
+func (d *Daemon) linkEnds(ctx context.Context, l *link) bool {
+	if d.t.linkGrace == 0 {
+		return false
+	}
+	start := time.Now()
+	ctx, cancel := context.WithTimeout(ctx, d.t.linkGrace)
+	defer cancel()
+	select {
+	case <-l.done:
+		d.logf("link %d: closed %v after a tab-lost answer", l.seq, time.Since(start).Round(time.Millisecond))
+		return true
+	case <-ctx.Done():
+		return false
 	}
 }
 

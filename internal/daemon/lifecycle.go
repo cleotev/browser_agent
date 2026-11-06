@@ -38,6 +38,7 @@ type timings struct {
 	pendingWait time.Duration // The cap on the wait of one call for a pending link.
 	ping        time.Duration
 	request     time.Duration // Over the 30-second limit of the extension.
+	linkGrace   time.Duration // A tab-lost answer waits this long for its link to end.
 	serveWait   time.Duration // The cap on each wait during exit.
 
 	launchWait    time.Duration // browser_launch waits this long for a new browser.
@@ -52,6 +53,7 @@ func defaultTimings() timings {
 		pendingWait: 2 * time.Second,
 		ping:        20 * time.Second,
 		request:     35 * time.Second,
+		linkGrace:   time.Second,
 		serveWait:   500 * time.Millisecond,
 
 		launchWait:    15 * time.Second,

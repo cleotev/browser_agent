@@ -15,6 +15,7 @@ import {
   commands,
   type Env,
   type FakeChrome,
+  FIRST_WINDOW,
   flush,
   holdFirst,
   listenerCounts,
@@ -23,6 +24,7 @@ import {
   refused,
   request,
   responseTo,
+  retryHasNoResponse,
   sayHello,
   tabSets,
   tick,
@@ -832,4 +834,141 @@ test("link_click never appears", async (t) => {
   for (const file of ["nav_method.js", join("tools", "navigate.js")]) {
     assert.equal(readFileSync(join(EXT_DIR, "dist", file), "utf8").includes("link_click"), false);
   }
+});
+
+// --- Tab close, detach, and port close orders. The daemon holds a tab-lost answer for its link
+// (spec 17.1, Keep-alive and link loss), so these pin what it gets from this side.
+
+test("a tab close with any removeInfo gives the same unknown_tab at once", async (t) => {
+  const { env, chrome, baseline } = await bootNav(t);
+  const infos = [
+    null,
+    { isWindowClosing: true },
+  ];
+
+  for (const info of infos) {
+    const id = JSON.stringify(info);
+    const tabId = await settledTab(env, `open-${id}`);
+    await go(env, id, tabId, TARGET);
+    assert.equal(answered(env, id), false);
+    const seen: unknown[][] = [];
+    const spy = (...args: unknown[]) => void seen.push(args);
+    chrome.tabs.onRemoved.addListener(spy);
+
+    chrome.closeTab(tabId, info);
+    chrome.debugger.closeTarget(tabId);
+    await flush();
+    chrome.tabs.onRemoved.removeListener(spy);
+
+    // The fake passed the value on, so that no row is the default again.
+    const fired = info === null ? [tabId] : [tabId, { windowId: FIRST_WINDOW, ...info }];
+    assert.deepEqual(seen, [fired]);
+    assert.deepEqual(responseTo(env.port, id).error, unknownTabError(tabId));
+    assert.deepEqual(responseTo(env.port, id).cdp, [NAVIGATE]);
+    ended(env, baseline);
+  }
+});
+
+test("a tab close, then a port close: the answer is out first, once", async (t) => {
+  const { env, chrome, tabId } = await bootNav(t);
+  const old = env.port;
+
+  await go(env, "nav", tabId, TARGET);
+  chrome.closeTab(tabId);
+  chrome.debugger.closeTarget(tabId);
+  await flush();
+
+  assert.deepEqual(responseTo(old, "nav").error, unknownTabError(tabId));
+  assert.deepEqual(responseTo(old, "nav").cdp, [NAVIGATE]);
+
+  old.close();
+  await flush();
+  // The ring and the client can differ at a quit: the daemon says no_browser for
+  // the link, and this says what the extension answered about the tab.
+  assert.equal(ringEntry(env, "nav").status, "error");
+  assert.equal(ringEntry(env, "nav").code, "unknown_tab");
+
+  await retryHasNoResponse(env);
+  assert.equal(responseTo(old, "nav").error.code, "unknown_tab");
+  assert.equal(ringEntry(env, "nav").status, "error");
+});
+
+// The daemon half of this order is lcWalkLinkLoss in test/acceptance/lifecycle_test.go.
+test("a tab close and a port close in one turn post nothing, and the ring says lost", async (t) => {
+  const { env, chrome, tabId } = await bootNav(t);
+  const old = env.port;
+
+  await go(env, "nav", tabId, TARGET);
+  assert.equal(answered(env, "nav"), false);
+
+  chrome.closeTab(tabId);
+  chrome.debugger.closeTarget(tabId);
+  old.close();
+  await flush();
+
+  assert.equal(old.posted.some((frame) => frame.id === "nav"), false);
+  assert.equal(ringEntry(env, "nav").status, "lost");
+  assert.equal(ringEntry(env, "nav").code, null);
+
+  await retryHasNoResponse(env);
+  assert.equal(old.posted.some((frame) => frame.id === "nav"), false);
+  assert.equal(ringEntry(env, "nav").status, "lost");
+});
+
+test("with Page.navigate pending, a tab close and a debugger.lose right after give one unknown_tab", async (t) => {
+  const { env, chrome, tabId } = await bootNav(t);
+  chrome.debugger.holdCommands = true;
+
+  await go(env, "nav", tabId, TARGET);
+  assert.equal(answered(env, "nav"), false);
+
+  chrome.closeTab(tabId);
+  chrome.debugger.lose(tabId, "target_closed");
+  await flush();
+
+  assert.deepEqual(responseTo(env.port, "nav").error, unknownTabError(tabId));
+  assert.deepEqual(responseTo(env.port, "nav").cdp, [NAVIGATE]);
+
+  await tick(env, CALL_LIMIT_MS);
+  assert.equal(responseTo(env.port, "nav").error.code, "unknown_tab");
+  assert.deepEqual(env.port.posted.filter((frame) => frame.name === "debugger_detached"), []);
+});
+
+test("with Page.navigate pending, a detach with the tab gone gives one unknown_tab, and a later onRemoved adds nothing", async (t) => {
+  const { env, chrome, tabId } = await bootNav(t);
+  chrome.debugger.holdCommands = true;
+
+  await go(env, "nav", tabId, TARGET);
+  assert.equal(answered(env, "nav"), false);
+
+  chrome.tabs.closed.add(tabId);
+  chrome.debugger.closeTarget(tabId);
+  await flush();
+
+  assert.deepEqual(responseTo(env.port, "nav").error, unknownTabError(tabId));
+  assert.deepEqual(responseTo(env.port, "nav").cdp, [NAVIGATE]);
+
+  chrome.closeTab(tabId);
+  await tick(env, CALL_LIMIT_MS);
+  assert.equal(responseTo(env.port, "nav").error.code, "unknown_tab");
+  assert.deepEqual(env.port.posted.filter((frame) => frame.name === "debugger_detached"), []);
+  assert.deepEqual(tabSets(env), {});
+});
+
+test("with Page.navigate pending, a detach with the tab alive gives one debugger_detached", async (t) => {
+  const { env, chrome, tabId } = await bootNav(t);
+  chrome.debugger.holdCommands = true;
+
+  await go(env, "nav", tabId, TARGET);
+  assert.equal(answered(env, "nav"), false);
+
+  chrome.debugger.closeTarget(tabId);
+  await flush();
+
+  assert.deepEqual(responseTo(env.port, "nav").error, detachedError(tabId));
+  assert.deepEqual(responseTo(env.port, "nav").cdp, [NAVIGATE]);
+
+  await tick(env, CALL_LIMIT_MS);
+  assert.equal(responseTo(env.port, "nav").error.code, "debugger_detached");
+  assert.deepEqual(tabSets(env)[CLIENT], [tabId]);
 });

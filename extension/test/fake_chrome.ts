@@ -410,8 +410,8 @@ function fakeTabStrip(closePanel: (windowId: number) => void) {
   };
 
   // chrome.debugger is not part of this. Call debugger.closeTarget for a tab with
-  // a session.
-  const closeTab = (tabId: number) => {
+  // a session. `info` is the removeInfo beside windowId, and null fires with none.
+  const closeTab = (tabId: number, info: object | null = { isWindowClosing: false }) => {
     const { groupId, windowId } = tabOf(tabId);
     const group = tabGroups.groups.get(groupId);
     const last = tabsIn(groupId).length === 1;
@@ -424,7 +424,8 @@ function fakeTabStrip(closePanel: (windowId: number) => void) {
         tabGroups.onRemoved.fire({ ...group });
       }
     }
-    tabs.onRemoved.fire(tabId, { windowId, isWindowClosing: false });
+    if (info === null) tabs.onRemoved.fire(tabId);
+    else tabs.onRemoved.fire(tabId, { windowId, ...info });
   };
 
   const knownWindow = (windowId: number) => {
@@ -1071,6 +1072,14 @@ export function responseTo(port: FakePort, id: string) {
 
 export function answered(env: Env, id: string) {
   return responses(env.port).some((frame) => frame.id === id);
+}
+
+// A port is closed: pass the 1-second retry, and the new port has no response.
+export async function retryHasNoResponse(env: Env) {
+  const before = env.chrome.ports.length;
+  await tick(env, env.mods.native.RETRY_DELAY_MS);
+  assert.equal(env.chrome.ports.length, before + 1);
+  assert.deepEqual(responses(env.port), []);
 }
 
 export function tabSets(env: Env) {

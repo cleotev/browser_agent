@@ -21,6 +21,7 @@ import {
   refused,
   request,
   responseTo,
+  retryHasNoResponse,
   sayHello,
   tabSets,
   tick,
@@ -246,7 +247,44 @@ test("the tab gone at the final read gives unknown_tab", async (t) => {
   assert.deepEqual(responseTo(env.port, "open").error, unknownTabError(tabId));
 });
 
+test("tab_open with a url: a tab close, then a port close, answers once", async (t) => {
+  const { env, chrome } = await bootTabs(t);
+  const old = env.port;
+  const tabId = await startSlow(env, "open");
+
+  chrome.closeTab(tabId);
+  await flush();
+  assert.deepEqual(responseTo(old, "open").error, unknownTabError(tabId));
+
+  old.close();
+  await flush();
+  await retryHasNoResponse(env);
+  assert.deepEqual(responseTo(old, "open").error, unknownTabError(tabId));
+});
+
 // --- Windows
+
+test("the last window closes with the port open: unknown_tab at once, and tab_open opens a window", async (t) => {
+  const { env, chrome } = await bootTabs(t);
+  const tabId = await startSlow(env, "open");
+
+  chrome.closeTab(tabId, { isWindowClosing: true });
+  chrome.closeWindow(FIRST_WINDOW);
+  await flush();
+
+  assert.deepEqual(responseTo(env.port, "open").error, unknownTabError(tabId));
+  assert.equal(env.port.closed, false);
+  assert.deepEqual(tabSets(env), {});
+
+  const { result } = await call(env, "open-2", "tab_open");
+
+  assert.deepEqual(chrome.windows.createCalls, [
+    { url: "about:blank", focused: false, type: "normal" },
+  ]);
+  assert.equal(chrome.tabs.createCalls.length, 1); // Only the first tab_open.
+  assert.deepEqual(tabSets(env)[CLIENT], [result.tab_id]);
+  assert.equal(chrome.tabs.state.get(result.tab_id)!.windowId, chrome.windows.list[0].id);
+});
 
 test("no normal window: windows.create is used with focused false and a tab_id returns", async (t) => {
   const { env, chrome } = await bootTabs(t);
