@@ -18,6 +18,9 @@
 # INV_HOST_WAIT  The seconds to wait for a host process, a host end, or a server line.
 # INV_QUIT_WAIT  The seconds that Chrome has to end after the menu press.
 # INV_SQLITE     The sqlite3 program.
+# INV_HISTORY_WAIT
+#                The seconds that Chrome keeps running after the typed visit, so that it
+#                writes History.
 #
 # Bash 3.2: no associative arrays, and no empty arrays under set -u.
 
@@ -31,6 +34,7 @@ INV_README=$M1_ROOT/test/investigate/README.md
 INV_HOST_WAIT=${INV_HOST_WAIT:-20}
 INV_QUIT_WAIT=${INV_QUIT_WAIT:-15}
 INV_SQLITE=${INV_SQLITE:-/usr/bin/sqlite3}
+INV_HISTORY_WAIT=${INV_HISTORY_WAIT:-12} # Above the 10 s commit of History, from general knowledge.
 INV_ITEM= # The item of the step that runs.
 INV_STARTED=0
 INV_CLOSED=
@@ -132,7 +136,7 @@ inv_check_readme() {
 inv_prereqs() {
   printf 'PREREQ tool investigate: %s/investigate, for tool-list-size and enable-column\n' "$M1_BIN"
   printf 'PREREQ network: https://example.com/, https://www.apache.org/licenses/LICENSE-2.0, and https://en.wikipedia.org/wiki/Web_browser for page-text-method\n'
-  printf 'PREREQ sqlite3: %s for navigate-method. With none, typed_type is unknown\n' "$INV_SQLITE"
+  printf 'PREREQ sqlite3: %s for navigate-method. With none, typed_type is not measured\n' "$INV_SQLITE"
   inv_check_readme
 }
 
@@ -297,10 +301,10 @@ inv_take_record() {
   [ -z "$defect" ] || inv_defect "$defect"
 }
 
-# inv_debug_item runs a debug item. Items that share a snippet share its one good run
-# and its one answer. Only a transport fault, with no result line, gets a new try from
-# the next item.
-inv_debug_item() {
+# inv_debug_take adds the record of a debug item. Items that share a snippet share its
+# one good run and its one answer. Only a transport fault, with no result line, gets a
+# new try from the next item.
+inv_debug_take() {
   local snippet result failed
   snippet=$(inv_field "$INV_ITEM" 3)
   result=$(inv_ev "$snippet.result")
@@ -308,6 +312,29 @@ inv_debug_item() {
   [ ! -s "$failed" ] || m1_fail "$(cat "$failed")"
   [ -s "$result" ] || inv_debug "$snippet" 60s
   inv_take_record "$result"
+}
+
+inv_debug_item() {
+  inv_debug_take
+  inv_done
+}
+
+# inv_ax_editable saves the raw nodes for issue 60 from the one run of ax-values. The
+# snippet reads only the two test pages, so no other page data reaches the file.
+inv_ax_editable() {
+  local result file miss
+  inv_debug_take
+  result=$(inv_ev ax-values.result)
+  file=$(inv_ev ax-editable-nodes.json)
+  /usr/bin/jq '.detail.editable_nodes // []' "$result" > "$file"
+  miss=$(/usr/bin/jq -r '[.[] | select(.node == null or (.text_children | length) == 0) | .marker] | join(",")' "$file")
+  if [ "$(/usr/bin/jq 'length' "$file")" = 0 ]; then
+    inv_set raw_nodes "not measured: the snippet gave no node"
+  elif [ -n "$miss" ]; then
+    inv_set raw_nodes "not measured: no node or text child for $miss"
+  else
+    inv_set raw_nodes evidence/ax-editable-nodes.json
+  fi
   inv_done
 }
 
@@ -390,24 +417,67 @@ inv_wait_via() {
   done
 }
 
-# inv_inners prints the innerHeight of each line of one run and event of viewport.html.
+# inv_inners prints the innerHeight of each line of one run of viewport.html with the
+# tab visible, in order. The load line of a background tab has another height.
 inv_inners() {
-  /usr/bin/jq -R -r -n --arg p "/204?page=viewport&run=$1&ev=$2&" '
-    inputs | fromjson? | (.path // "") | select(startswith($p)) | capture("&inner=(?<n>[0-9]+)&").n' \
-    "$LBA_GATE_OUT/server.log"
+  /usr/bin/jq -R -r -n --arg p "/204?page=viewport&run=$1&" '
+    inputs | fromjson? | (.path // "") | select(startswith($p) and endswith("&vis=visible"))
+    | capture("&inner=(?<n>[0-9]+)&").n' "$LBA_GATE_OUT/server.log"
 }
 
 # inv_history sets typed_type to the core type of the typed visit, the low byte of the
-# stored transition, or to unknown. Chrome has ended, so it holds no lock on the file.
+# stored transition, or to not measured with the reason. Chrome has ended, but a helper
+# can hold the file for a moment, so a miss gets a new try. The last error stays in
+# evidence/history.err.
 inv_history() {
-  local value=
+  local value why rc err end=$((SECONDS + INV_HOST_WAIT))
+  err=$(inv_ev history.err)
   m1_scratch_file investigate Default/History
-  if [ -f "$M1_FILE" ]; then
-    value=$("$INV_SQLITE" -readonly "$M1_FILE" \
-      "select v.transition & 255 from visits v join urls u on v.url = u.id where u.url like '%via=typed' order by v.id desc limit 1" \
-      2> /dev/null) || value=
-  fi
-  inv_set typed_type "${value:-unknown}"
+  while :; do
+    rc=0
+    why=
+    value=
+    if [ ! -f "$M1_FILE" ]; then
+      why="no file Default/History"
+    else
+      value=$("$INV_SQLITE" -readonly "$M1_FILE" \
+        "select v.transition & 255 from visits v join urls u on v.url = u.id where u.url like '%via=typed' order by v.id desc limit 1" \
+        2> "$err") || rc=$?
+      if [ "$rc" != 0 ]; then
+        value=
+        why="sqlite3 exited with $rc: $(head -n 1 "$err" | tr ';' ',')"
+      elif [ -z "$value" ]; then
+        why="History has no visit of via=typed"
+      fi
+    fi
+    [ -n "$why" ] || break
+    [ "$SECONDS" -lt "$end" ] || break
+    sleep 1
+  done
+  inv_set typed_type "${value:-not measured: $why}"
+}
+
+# inv_typed_tab shows that the typed keys landed in the scratch Chrome. The server line
+# shows only that some browser made the request. uidrive reads the window of the
+# recorded pid, so this cannot read another Chrome. The probe cannot do it, because
+# tab_list gives only the tabs of its client, and a Chrome with no flags has no CDP.
+# A prefetch can send a server line before the return key lands, so the page title of
+# the front tab must show too.
+inv_typed_tab() {
+  local file end=$((SECONDS + INV_HOST_WAIT))
+  file=$(inv_ev nav-typed.ax)
+  while :; do
+    cc1_dump evidence/nav-typed
+    if grep -F 'role=AXTextField' "$file" | grep -qF "127.0.0.1:$CC2_PORT/text.html?via=typed\"" &&
+      grep -F 'role=AXWebArea' "$file" | grep -qF 'AXTitle="LBA text"'; then
+      inv_set typed_tab yes
+      return 0
+    fi
+    [ "$SECONDS" -lt "$end" ] || break
+    sleep 1
+  done
+  inv_set typed_tab no
+  m1_fail "the typed URL is in no tab of the scratch Chrome, see evidence/nav-typed.ax"
 }
 
 # inv_second runs one more Chrome process and keeps its result. A refused verb names
@@ -426,20 +496,44 @@ inv_second() {
 # inv_result prints one jq value of one result file, with no quotes around a string.
 inv_result() { /usr/bin/jq -r "$2" "$(inv_ev "$1.result")"; }
 
-# inv_windows sets one field to the window count. A miss is a result, not a failure.
+# inv_windows sets one field to the count of on-screen windows. The list also has each
+# hidden window of the pid. A miss is a result, not a failure.
 inv_windows() {
-  local out
-  if out=$(cc2_ui windows 2>> "$LBA_GATE_OUT/uidrive.log"); then
+  local out rc=0
+  out=$(cc2_ui windows 2>> "$LBA_GATE_OUT/uidrive.log") || rc=$?
+  if [ "$rc" = 0 ]; then
     printf '%s\n' "$out" > "$(inv_ev "$1.txt")"
-    inv_set "$1" "$(printf '%s\n' "$out" | grep -c . || true)"
+    inv_set "$1" "$(printf '%s\n' "$out" | grep -c 'onscreen=true' || true)"
   else
-    inv_set "$1" unknown
+    inv_set "$1" "not measured: uidrive windows exited with $rc"
+  fi
+}
+
+# inv_bar_heights sets the height fields from the lines of one run. The bar opens and
+# closes on a visible tab, so the first and last lines have no bar and must agree. If
+# they differ, the tab came to the front while the bar was open, and the first line is
+# not a height with no bar.
+inv_bar_heights() {
+  local run=$1 lines before after end
+  lines=$(inv_inners "$run")
+  before=$(printf '%s\n' "$lines" | head -n 1)
+  after=$(printf '%s\n' "$lines" | sort -n | head -n 1)
+  end=$(printf '%s\n' "$lines" | tail -n 1)
+  [ -n "$before" ] || m1_fail "no visible lines for run $run in server.log"
+  inv_set inner_after "$after"
+  inv_set inner_end "$end"
+  if [ "$before" = "$end" ] && [ "$after" -lt "$before" ]; then
+    inv_set inner_before "$before"
+    inv_set inner_delta $((before - after))
+  else
+    inv_set inner_before "not measured: the first visible line is $before, the last $end, the lowest $after"
+    inv_set inner_delta "not measured: no height with no bar before the attach"
   fi
 }
 
 # The bar gets its before value from viewport.html, which reports before the attach.
 inv_debugger_bar() {
-  local go1=$LBA_GATE_OUT/bar-1.go go2=$LBA_GATE_OUT/bar-2.go list text run=bar source=proof before after
+  local go1=$LBA_GATE_OUT/bar-1.go go2=$LBA_GATE_OUT/bar-2.go list text run=bar source=proof
   rm -f -- "$go1" "$go2"
   cc1_open
   list="{\"call\":\"tab_open\",\"args\":{\"url\":\"$(cc1_page 'viewport.html?run=bar')\"},\"timeout\":\"40s\",\"save\":\"tab\"},\
@@ -447,6 +541,7 @@ inv_debugger_bar() {
   cc2_probe bar "$list" --profile Default
   cc2_want_step 1 '(.tab_id|type) == "number"' "tab_open"
   inv_front_tab
+  sleep "$CC2_SETTLE" # The tab must report a visible height before the bar opens.
   : > "$go1"
   cc2_want_step 3 '.page.text|contains("LBA-VIEWPORT-MARKER")' "page_text"
   inv_part cc2_wait_button Cancel
@@ -475,18 +570,13 @@ inv_debugger_bar() {
   fi
   inv_set images evidence/bar-on.png,evidence/bar-off.png
   cc1_close
-  if [ -z "$(inv_inners bar resize)" ]; then
-    printf 'NOTE debugger-bar: no resize line, so the tab stayed in the back. A flagged run gives the height\n'
+  if [ -z "$(inv_inners bar)" ]; then
+    printf 'NOTE debugger-bar: no visible line, so the tab stayed in the back. A flagged run gives the height\n'
     inv_debug bar-height 60s
     run=bar-height
     source=flagged
   fi
-  before=$(inv_inners "$run" load | tail -n 1)
-  after=$(inv_inners "$run" resize | sort -n | head -n 1)
-  [ -n "$before" ] && [ -n "$after" ] || m1_fail "no load and resize lines for run $run in server.log"
-  inv_set inner_before "$before"
-  inv_set inner_after "$after"
-  inv_set inner_delta $((before - after))
+  inv_bar_heights "$run"
   inv_set inner_source "$source"
   inv_done
 }
@@ -582,15 +672,17 @@ inv_nav_proof() {
   inv_ui type "$(cc1_page 'text.html?via=typed')"
   inv_ui key return
   inv_wait_via typed
+  inv_typed_tab
   cc1_once nav-proof "$CC1_OPEN,$(cc1_nav "$(cc1_page 'text.html?via=page-navigate-proof')")" --profile Default
   cc1_want_once nav-proof 2 '.result.status == "complete"' "navigate in the proof part"
+  sleep "$INV_HISTORY_WAIT" # Chrome writes History late.
   m1_scratch stop
 }
 
 # The rule of spec 18, item 9.3. A failed proof part leaves the flagged part, so the
 # row keeps those values, and only a missing typed line blocks the row.
 inv_navigate_method() {
-  local code why= typed proof flagged tabs pn winner diff=no effect=unknown
+  local code why= typed proof flagged tabs pn winner diff=no effect='not measured: no line from the proof part'
   code=$(inv_code_nav)
   inv_set code "$code"
   [ "$code" != unknown ] || m1_fail "no method in extension/src/nav_method.ts"
@@ -621,6 +713,7 @@ inv_navigate_method() {
   inv_set tabs_update "$tabs"
   inv_set flag_effect "$effect"
   [ "$typed" != missing ] || m1_fail "no server line for via=typed. ${why:-The proof part ended with no fault}"
+  grep -qF 'typed_tab=yes; ' "$(inv_ev "$INV_ITEM.fields")" || m1_fail "${why:-no read of the typed tab}"
   [ "$pn" != missing ] || m1_fail "no server line for via=page-navigate"
   [ "$tabs" != missing ] || m1_fail "no server line for via=tabs-update"
   if [ "$typed" = "$pn" ] && [ "$typed" = "$tabs" ]; then
@@ -707,7 +800,7 @@ inv_enable_column() {
   unknown=$(awk '/^tool=/ && / enable=unknown / { printf "%s%s", sep, substr($1, 6); sep = "," }' "$report")
   inv_set rows "$rows"
   inv_set unknown "${unknown:-none}"
-  inv_set no_row browser_launch
+  inv_set note "browser_launch has no row in spec 18.1, a fixed fact and not a measure"
   inv_set file evidence/enable.txt
   [ -z "$unknown" ] || m1_fail "no known CDP list for $unknown"
   inv_done

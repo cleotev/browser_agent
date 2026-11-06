@@ -23,6 +23,7 @@ test/investigate/run.sh --snippets <dir>     # writes each snippet to <dir>/<nam
 | `INV_HOST_WAIT` | `20` | The seconds to wait for a host process, the end of a host, or a server line. |
 | `INV_QUIT_WAIT` | `15` | The seconds that Chrome has to end after the menu press. |
 | `INV_SQLITE` | `/usr/bin/sqlite3` | The `sqlite3` program. |
+| `INV_HISTORY_WAIT` | `12` | The seconds that Chrome keeps running after the typed visit, so that it writes `History`. The 10 s commit of `History` is from general knowledge, unverified. |
 
 A run leaves these files in `$LBA_GATE_OUT`:
 
@@ -69,6 +70,8 @@ The form of a record line in this file is `` Record: `<id>` | <spec sections> | 
 **One failed item loses no other.** A failed item writes a `blocked` row of the form `BLOCKED: <reason>. <fields so far>`. `m1_step` stops its Chrome, and the run goes on. The run exits 1 at the end if any step is blocked. An item with no row at the exit gets a `blocked` row that says the run stopped first.
 
 Items that share a snippet share its answer. A throw or `ok:false` blocks each of them with the one reason and no new Chrome. Only a run with no result line, which is a transport fault, gets a new try from the next item.
+
+**A row holds no guess.** A value that the run could not measure prints `not measured: <reason>`. A fixed text of the kit goes in a field that says so, or it names a file.
 
 **A finding is not a failure.** If the code uses a method and the measure picks another, or a field leaks, the status stays `verified`, the row has `DEFECT=<what>`, and a `NOTE DEFECT <id>: ...` line prints. The exit code does not change. The gate files the defect.
 
@@ -230,13 +233,15 @@ Record the bar text, its position, the effect on `innerHeight`, and the `cancele
 3. Cancel is pressed. `evidence/bar-off.ax` and `evidence/bar-off.png` follow.
 4. `browser_status` must carry a `debugger_detached` event with `canceled_by_user`, and the next `page_text` must give the code `debugger_detached`.
 
-`uidrive read` prints no position, so the G2 subagent reads the position from `bar-on.png`. `inner_after` is the lowest `resize` line, because the page reports a resize when the bar opens and again when it closes.
+`uidrive read` prints no position, so the G2 subagent reads the position from `bar-on.png`.
+
+Only lines with `vis=visible` count, because the load line of a background tab has another height. `inner_before` is the first such line, `inner_after` the lowest, and `inner_end` the last, because the page reports a resize when the bar opens and again when it closes. `inner_delta` is `inner_before` minus `inner_after`. If the first and last lines differ, or nothing dropped, the tab came to the front late, so `inner_before` and `inner_delta` print `not measured`.
 
 Failure: no Cancel button saves `evidence/bar-no-cancel.ax` and blocks.
 
-Fallback: with no `resize` line the tab stayed in the back. Snippet `bar-height` then runs in a flagged Chrome, and the row has `inner_source=flagged`.
+Fallback: with no visible line the tab stayed in the back. Snippet `bar-height` then runs in a flagged Chrome, and the row has `inner_source=flagged`.
 
-Record: `debugger-bar` | 12.1 | bar_text=<text>; position=<read from bar-on.png>; inner_before=<px>; inner_after=<px>; inner_delta=<px>; inner_source=<proof|flagged>; detach=<reason>; bar_after_cancel=<yes|no>; images=<paths>
+Record: `debugger-bar` | 12.1 | bar_text=<text>; position=<read from bar-on.png>; inner_before=<px|not measured: why>; inner_after=<px>; inner_end=<px>; inner_delta=<px|not measured: why>; inner_source=<proof|flagged>; detach=<reason>; bar_after_cancel=<yes|no>; images=<paths>
 
 ```js snippet=bar-height
 (async () => {
@@ -263,9 +268,11 @@ Run the launch command with Chrome open, for an open profile and for a closed pr
 
 `scratch second` is the only second process. It refuses unless a recorded Chrome holds the scratch lock, so the process cannot reach the real Chrome. `Default` is the open case, and `Profile 1` is the closed case. The results are `evidence/oi4-open.result` and `evidence/oi4-closed.result`.
 
-Failure: a refused verb, or a process that stayed at the limit, blocks and names the case. A failed window count gives `windows_*=unknown` and does not block.
+`windows_*` count the lines of `uidrive windows` with `onscreen=true`. That list also has each hidden window of the pid, such as a tooltip or a bubble. `evidence/windows_before.txt` and `evidence/windows_after.txt` have the whole lists.
 
-Record: `oi4-second-process` | 7.6.1, 12 | open_exit=<n>; open_output=<text>; closed_exit=<n>; closed_output=<text>; windows_before=<n>; windows_after=<n>; lock_kept=<yes|no>
+Failure: a refused verb, or a process that stayed at the limit, blocks and names the case. A failed window count gives `windows_*=not measured: <why>` and does not block.
+
+Record: `oi4-second-process` | 7.6.1, 12 | open_exit=<n>; open_output=<text>; closed_exit=<n>; closed_output=<text>; windows_before=<on-screen n|not measured: why>; windows_after=<on-screen n|not measured: why>; lock_kept=<yes|no>
 
 ## `oi5-wake`: Find what wakes the extension at the start of Chrome
 
@@ -281,7 +288,9 @@ Record: `oi5-wake` | 7.6.3, 12 | status_before=<code>; started=<bool>; hello=<ye
 
 Compare a typed URL, `Page.navigate` with `transitionType: "typed"`, and `chrome.tabs.update({url})`, then apply the rule of spec 18, item 9.3. `code` is the method in `extension/src/nav_method.ts`.
 
-The proof part runs on a Chrome with no flags. `uidrive` types `text.html?via=typed` in the address bar, and a `navigate` call goes to `?via=page-navigate-proof`. Chrome stops, and `sqlite3` reads the core type of the typed visit from `History`.
+The proof part runs on a Chrome with no flags. `uidrive` types `text.html?via=typed` in the address bar, and a `navigate` call goes to `?via=page-navigate-proof`. Chrome runs on for `INV_HISTORY_WAIT` seconds, because it writes `History` late. Chrome stops, and `sqlite3` reads the core type of the typed visit from `History`.
+
+The keys go through the global tap, and the server line shows only that some browser made the request. So `typed_tab` is a safety check: `uidrive list` on the recorded pid must show the typed URL in the address bar and `LBA text` as the title of the web area, and `evidence/nav-typed.ax` keeps the read. It adds no key. The probe cannot make this read, because `tab_list` gives only the tabs of its client, and a Chrome with no flags has no CDP.
 
 The debug part runs the snippet below from `state.html`.
 
@@ -293,13 +302,13 @@ The rule compares `sfu,sfs,ref`, the headers `Sec-Fetch-User`, `Sec-Fetch-Site`,
 | Both match. | The method of the code. |
 | Neither matches. | `tabs-update` if it sends `sfu=?1`, else `page-navigate`, with `diff_12_5=yes`. |
 
-`page_navigate` takes the proof value, and the flagged value if the proof part failed. `flag_effect=yes` means that the two differ. A winner other than `code` gives `DEFECT`, and the gate files it.
+`page_navigate` takes the proof value, and the flagged value if the proof part failed. `flag_effect=yes` means that the two differ, and with no proof line it prints `not measured`. A winner other than `code` gives `DEFECT`, and the gate files it.
 
-Failure: no typed line blocks after the other parts ran, so the row keeps their values. The last line of a `via` value counts, because the address bar can also send a prefetch.
+Failure: no typed line, or `typed_tab` that is not `yes`, blocks after the other parts ran, so the row keeps their values. `END` still runs. The last line of a `via` value counts, because the address bar can also send a prefetch.
 
-Fallback: an unreadable `History` gives `typed_type=unknown`, which is a limit of the row. The transition numbers are from general knowledge, so the row keeps the raw number.
+Fallback: an unreadable `History` gives `typed_type=not measured: <why>`, with the `sqlite3` error, and `evidence/history.err` keeps it. This is a limit of the row. The transition numbers are from general knowledge, so the row keeps the raw number.
 
-Record: `navigate-method` | 18 item 9.3, 12.5 | code=<method>; typed=<sfu,sfs,ref>; typed_type=<n|unknown>; page_navigate=<sfu,sfs,ref>; page_navigate_type=<t>; tabs_update=<sfu,sfs,ref>; tabs_update_type=<t>; history_keys=<keys>; winner=<method>; diff_12_5=<yes|no>; flag_effect=<yes|no|unknown>
+Record: `navigate-method` | 18 item 9.3, 12.5 | code=<method>; typed=<sfu,sfs,ref>; typed_tab=<yes|no>; typed_type=<n|not measured: why>; page_navigate=<sfu,sfs,ref>; page_navigate_type=<t>; tabs_update=<sfu,sfs,ref>; tabs_update_type=<t>; history_keys=<keys>; winner=<method>; diff_12_5=<yes|no>; flag_effect=<yes|no|not measured: why>
 
 ```js snippet=navigate-method
 (async () => {
@@ -523,11 +532,11 @@ Record: `focus-emulation` | 12.5 | fg=<vis,focus,fps>; before=<vis,focus,fps>; a
 
 Read the command log for each M1 tool. One list runs each tool with the client name `inv-enable`. The whole audit file of the run counts, so this item runs after each other Chrome item. `investigate enable` reads a copy in `$LBA_GATE_OUT/audit.jsonl` and writes `evidence/enable.txt`.
 
-In `rows`, a `+` joins the commands of one tool. `cdp: null` on an end line counts as unknown, never as no command.
+`note` is a fixed text of the kit, not a measure. In `rows`, a `+` joins the commands of one tool. `cdp: null` on an end line counts as unknown, never as no command.
 
 Failure: an M1 tool with only `unknown` lines blocks.
 
-Record: `enable-column` | 18.1 | rows=<tool:cdp:enable,...>; unknown=<tools>; no_row=browser_launch; file=evidence/enable.txt
+Record: `enable-column` | 18.1 | rows=<tool:cdp:enable,...>; unknown=<tools>; note=<a fixed text: browser_launch has no row in spec 18.1>; file=evidence/enable.txt
 
 ## `tool-list-size`: Measure tools/list and project the P0 list
 
@@ -671,15 +680,13 @@ Record: `ax-values` | 17.1 detail 7 | roles=<map>; value_roles=<roles>; password
       }
     };
     const has = (value, marker) => typeof value === "string" && value.includes(marker);
+    const textChildren = (node, byId) => (node.childIds ?? [])
+      .map((id) => byId.get(id))
+      .filter((child) => child?.role?.value === "StaticText");
 
     // The field of a marker: the node with the marker in its value, else the nearest
     // field role above the text, else the parent of the text.
-    const factsOf = (nodes, marker) => {
-      const byId = new Map(nodes.map((node) => [node.nodeId, node]));
-      const childTexts = (node) => (node.childIds ?? [])
-        .map((id) => byId.get(id))
-        .filter((child) => child?.role?.value === "StaticText")
-        .map((child) => child.name?.value);
+    const holderOf = (nodes, marker, byId) => {
       const owner = nodes.find((node) => has(node.value?.value, marker));
       const text = nodes.find((node) => node.role?.value === "StaticText" && has(node.name?.value, marker));
       let holder = owner ?? byId.get(text?.parentId);
@@ -689,6 +696,12 @@ Record: `ax-values` | 17.1 detail 7 | roles=<map>; value_roles=<roles>; password
           break;
         }
       }
+      return holder;
+    };
+
+    const factsOf = (nodes, marker) => {
+      const byId = new Map(nodes.map((node) => [node.nodeId, node]));
+      const holder = holderOf(nodes, marker, byId);
       if (holder === undefined) return { role: "absent", ignored: false, value: null, props: [], text: [], editable: false };
       const props = (holder.properties ?? []).map((property) => property.name);
       let editable = false;
@@ -700,9 +713,17 @@ Record: `ax-values` | 17.1 detail 7 | roles=<map>; value_roles=<roles>; password
         ignored: holder.ignored === true,
         value: holder.value?.value ?? null,
         props,
-        text: childTexts(holder),
+        text: textChildren(holder, byId).map((child) => child.name?.value),
         editable,
       };
+    };
+
+    // The whole nodes of a contenteditable and its text, for issue 60. Only the two test
+    // pages reach this, so a file of these nodes holds no other page data.
+    const rawOf = (nodes, page, marker) => {
+      const byId = new Map(nodes.map((node) => [node.nodeId, node]));
+      const node = holderOf(nodes, marker, byId) ?? null;
+      return { page, marker, node, text_children: node === null ? [] : textChildren(node, byId) };
     };
 
     const hidden = await tree("hidden.html");
@@ -755,7 +776,14 @@ Record: `ax-values` | 17.1 detail 7 | roles=<map>; value_roles=<roles>; password
         },
       },
       defects,
-      detail: { table },
+      detail: {
+        table,
+        editable_nodes: [
+          rawOf(hidden, "hidden.html", "LBA-DROP-CONTENTEDITABLE"),
+          rawOf(fields, "fields.html", "LBA-DROP-CE-PLAIN"),
+          rawOf(fields, "fields.html", "LBA-DROP-CE-ROLE"),
+        ],
+      },
     };
   });
 })();
@@ -986,17 +1014,21 @@ Record: `complete-fires` | 17.1 details 3, 4 | about_blank=<yes|no>; same_doc=<y
 
 The spec calls a plain contenteditable unverified. This item shares the run of `ax-values`, and `ce_plain_*` reads `fields.html`. `leak_plain` covers the contenteditable fields of `hidden.html` and `fields.html`.
 
+`evidence/ax-editable-nodes.json` is the fixture of issue 60. It has one entry for each contenteditable of the two test pages: `page`, `marker`, the whole AX `node`, and `text_children`, the whole `StaticText` nodes under it. `raw_nodes` names the file, or prints `not measured` if a node or a text child is missing.
+
 Failure: as `ax-values`.
 
-Record: `ax-editable` | 17.1 detail 7 | ce_plain_role=<r>; ce_plain_editable=<yes|no>; ce_role_editable=<yes|no>; leak_plain=<yes|no>
+Record: `ax-editable` | 17.1 detail 7 | ce_plain_role=<r>; ce_plain_editable=<yes|no>; ce_role_editable=<yes|no>; leak_plain=<yes|no>; raw_nodes=<path|not measured: why>
 
 ## `tab-read-drag`: Read a tab while the API moves it
 
-While `chrome.tabs.move` sends a tab to another window, and again during `chrome.tabGroups.move`, a loop of `chrome.tabs.get` keeps the lowest `windowId` and `groupId`. `tabs.move` takes the tab out of its group, so `read_min_groupid` can be -1 from that move alone. `group_min_groupid` covers only the group move.
+While `chrome.tabs.move` sends a tab to another window, and again during `chrome.tabGroups.move`, a loop of `chrome.tabs.get` keeps each read. `evidence/tab-read-drag.result` has them under `detail`: `byTab.reads` and `byGroup.reads`, in order, with one entry for each run of equal reads. An entry has `groupId` and `windowId` or `error`, then `count`, `first_ms`, and `last_ms`.
+
+`tabs_move_groupids` and `group_move_groupids` print the same order with no counts, so a `-1` in the middle shows a short gap and a `-1` at the end shows a tab that left its group. `tabs.move` takes the tab out of its group, so `read_min_groupid` can be -1 from that move alone. `group_min_groupid` covers only the group move.
 
 Limit: this is an API move, not a real drag. A drag needs a flagless Chrome and `uidrive drag`, so no drag runs here, and G3 `PULLED-TAB` owns it through `minus1_adopt=`. The row says so in `drag`, and it stays `verified` for the API part.
 
-Record: `tab-read-drag` | 17.1 Tabs and groups 3 | read_min_windowid=<n>; read_min_groupid=<n>; group_min_groupid=<n>; moves=tabs.move,group.move; drag=G3 PULLED-TAB minus1_adopt
+Record: `tab-read-drag` | 17.1 Tabs and groups 3 | read_min_windowid=<n>; read_min_groupid=<n>; group_min_groupid=<n>; tabs_move_groupids=<id>...; group_move_groupids=<id>...; reads=evidence/tab-read-drag.result; moves=tabs.move,group.move; drag=G3 PULLED-TAB minus1_adopt
 
 ```js snippet=tab-read-drag
 (async () => {
@@ -1004,15 +1036,28 @@ Record: `tab-read-drag` | 17.1 Tabs and groups 3 | read_min_windowid=<n>; read_m
     const home = await chrome.windows.create({ focused: false, url: `${inv.BASE}/text.html` });
     const away = await chrome.windows.create({ focused: false, url: `${inv.BASE}/state.html` });
     const during = async (tab, move) => {
-      const low = { windowId: Infinity, groupId: Infinity, errors: 0 };
+      const low = { windowId: Infinity, groupId: Infinity, errors: 0, reads: [] };
+      const begin = Date.now();
+      const keep = (entry) => {
+        const ms = Date.now() - begin;
+        const last = low.reads.at(-1);
+        if (last?.groupId === entry.groupId && last?.windowId === entry.windowId && last?.error === entry.error) {
+          last.count++;
+          last.last_ms = ms;
+        } else {
+          low.reads.push({ ...entry, count: 1, first_ms: ms, last_ms: ms });
+        }
+      };
       let running = true;
       const loop = (async () => {
         while (running) {
           await chrome.tabs.get(tab).then((read) => {
             low.windowId = Math.min(low.windowId, read.windowId);
             low.groupId = Math.min(low.groupId, read.groupId);
-          }, () => {
+            keep({ groupId: read.groupId, windowId: read.windowId });
+          }, (thrown) => {
             low.errors++;
+            keep({ error: inv.errorText(thrown) });
           });
         }
       })();
@@ -1025,6 +1070,12 @@ Record: `tab-read-drag` | 17.1 Tabs and groups 3 | read_min_windowid=<n>; read_m
       }
       return low;
     };
+    // The groupId of each read, with a repeat dropped. An error is no read of a groupId.
+    const groupIds = ({ reads }) => reads
+      .filter((entry) => entry.error === undefined)
+      .map((entry) => entry.groupId)
+      .filter((id, index, ids) => index === 0 || id !== ids[index - 1])
+      .join(">") || "not measured: no read gave a groupId";
     try {
       const single = await inv.openTab(`${inv.BASE}/text.html`, { active: false, windowId: home.id });
       await chrome.tabs.group({ tabIds: [single], createProperties: { windowId: home.id } });
@@ -1039,6 +1090,9 @@ Record: `tab-read-drag` | 17.1 Tabs and groups 3 | read_min_windowid=<n>; read_m
             read_min_windowid: Math.min(byTab.windowId, byGroup.windowId),
             read_min_groupid: Math.min(byTab.groupId, byGroup.groupId),
             group_min_groupid: byGroup.groupId,
+            tabs_move_groupids: groupIds(byTab),
+            group_move_groupids: groupIds(byGroup),
+            reads: "evidence/tab-read-drag.result",
             moves: "tabs.move,group.move",
             drag: "G3 PULLED-TAB minus1_adopt",
           },
