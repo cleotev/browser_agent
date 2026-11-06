@@ -75,7 +75,7 @@ Items that share a snippet share its answer. A throw or `ok:false` blocks each o
 
 **A finding is not a failure.** If the code uses a method and the measure picks another, or a field leaks, the status stays `verified`, the row has `DEFECT=<what>`, and a `NOTE DEFECT <id>: ...` line prints. The exit code does not change. The gate files the defect.
 
-`navigate-method` and `page-text-method` read the method of the code from `extension/src/nav_method.ts` and `extension/src/tools/pageText.ts`. If no method is found there, the row has `code=unknown` and is blocked.
+`navigate-method` and `page-text-method` read the method of the code from `extension/src/nav_method.ts` and `extension/src/tools/pageText.ts`. If no method is found there, the row has `code=not measured: <why>` and is blocked.
 
 ## Snippets
 
@@ -235,13 +235,13 @@ Record the bar text, its position, the effect on `innerHeight`, and the `cancele
 
 `uidrive read` prints no position, so the G2 subagent reads the position from `bar-on.png`.
 
-Only lines with `vis=visible` count, because the load line of a background tab has another height. `inner_before` is the first such line, `inner_after` the lowest, and `inner_end` the last, because the page reports a resize when the bar opens and again when it closes. `inner_delta` is `inner_before` minus `inner_after`. If the first and last lines differ, or nothing dropped, the tab came to the front late, so `inner_before` and `inner_delta` print `not measured`.
+Only lines with `vis=visible` count, because the load line of a background tab has another height. `inner_before` is the first such line, `inner_after` the lowest, and `inner_end` the last, because the page reports a resize when the bar opens and again when it closes. `inner_delta` is `inner_before` minus `inner_after`. If the first and last lines differ, or nothing dropped, the tab came to the front late, so `inner_before` and `inner_delta` print `not measured`. If each line has the same height, no line shows the bar, so `inner_after` prints `not measured` too.
 
 Failure: no Cancel button saves `evidence/bar-no-cancel.ax` and blocks.
 
 Fallback: with no visible line the tab stayed in the back. Snippet `bar-height` then runs in a flagged Chrome, and the row has `inner_source=flagged`.
 
-Record: `debugger-bar` | 12.1 | bar_text=<text>; position=<read from bar-on.png>; inner_before=<px|not measured: why>; inner_after=<px>; inner_end=<px>; inner_delta=<px|not measured: why>; inner_source=<proof|flagged>; detach=<reason>; bar_after_cancel=<yes|no>; images=<paths>
+Record: `debugger-bar` | 12.1 | bar_text=<text|not measured: why>; position=<read from bar-on.png>; inner_before=<px|not measured: why>; inner_after=<px|not measured: why>; inner_end=<px>; inner_delta=<px|not measured: why>; inner_source=<proof|flagged>; detach=<reason>; bar_after_cancel=<yes|no>; images=<paths>
 
 ```js snippet=bar-height
 (async () => {
@@ -268,7 +268,7 @@ Run the launch command with Chrome open, for an open profile and for a closed pr
 
 `scratch second` is the only second process. It refuses unless a recorded Chrome holds the scratch lock, so the process cannot reach the real Chrome. `Default` is the open case, and `Profile 1` is the closed case. The results are `evidence/oi4-open.result` and `evidence/oi4-closed.result`.
 
-`windows_*` count the lines of `uidrive windows` with `onscreen=true`. That list also has each hidden window of the pid, such as a tooltip or a bubble. `evidence/windows_before.txt` and `evidence/windows_after.txt` have the whole lists.
+`windows_*` count the lines of `uidrive windows` with `layer=0` and `onscreen=true`. That list also has each hidden window of the pid, and a tooltip or a bubble in another layer. `evidence/windows_before.txt` and `evidence/windows_after.txt` have the whole lists.
 
 Failure: a refused verb, or a process that stayed at the limit, blocks and names the case. A failed window count gives `windows_*=not measured: <why>` and does not block.
 
@@ -302,13 +302,13 @@ The rule compares `sfu,sfs,ref`, the headers `Sec-Fetch-User`, `Sec-Fetch-Site`,
 | Both match. | The method of the code. |
 | Neither matches. | `tabs-update` if it sends `sfu=?1`, else `page-navigate`, with `diff_12_5=yes`. |
 
-`page_navigate` takes the proof value, and the flagged value if the proof part failed. `flag_effect=yes` means that the two differ, and with no proof line it prints `not measured`. A winner other than `code` gives `DEFECT`, and the gate files it.
+`page_navigate` takes the proof value, and the flagged value if the proof part failed. `flag_effect=yes` means that the two differ, and with no proof line or no flagged line it prints `not measured`. A winner other than `code` gives `DEFECT`, and the gate files it.
 
-Failure: no typed line, or `typed_tab` that is not `yes`, blocks after the other parts ran, so the row keeps their values. `END` still runs. The last line of a `via` value counts, because the address bar can also send a prefetch.
+Failure: no typed line, or `typed_tab` that is not `yes`, blocks after the other parts ran, so the row keeps their values. With no `typed_tab=yes`, `typed` prints `not measured`, because its server line can be from a prefetch or another browser. `END` still runs. The last line of a `via` value counts, because the address bar can also send a prefetch.
 
 Fallback: an unreadable `History` gives `typed_type=not measured: <why>`, with the `sqlite3` error, and `evidence/history.err` keeps it. This is a limit of the row. The transition numbers are from general knowledge, so the row keeps the raw number.
 
-Record: `navigate-method` | 18 item 9.3, 12.5 | code=<method>; typed=<sfu,sfs,ref>; typed_tab=<yes|no>; typed_type=<n|not measured: why>; page_navigate=<sfu,sfs,ref>; page_navigate_type=<t>; tabs_update=<sfu,sfs,ref>; tabs_update_type=<t>; history_keys=<keys>; winner=<method>; diff_12_5=<yes|no>; flag_effect=<yes|no|not measured: why>
+Record: `navigate-method` | 18 item 9.3, 12.5 | code=<method|not measured: why>; typed=<sfu,sfs,ref|not measured: why>; typed_tab=<yes|no|not measured: why>; typed_type=<n|not measured: why>; page_navigate=<sfu,sfs,ref|not measured: why>; page_navigate_type=<t>; tabs_update=<sfu,sfs,ref|not measured: why>; tabs_update_type=<t>; history_keys=<keys>; winner=<method>; diff_12_5=<yes|no>; flag_effect=<yes|no|not measured: why>
 
 ```js snippet=navigate-method
 (async () => {
@@ -556,7 +556,7 @@ Record: `tool-list-size` | 5, 8 | bytes=<n>; tokens=<n>; method=bytes/4; project
 
 Failure: `hosts=0` saves `evidence/onstartup-children.txt` and blocks. That the host is a direct child of Chrome is general knowledge.
 
-Record: `onstartup-connect` | 7.6.3, 12 item 5 | host=<n>; s_to_host=<n>; first_tool=none; hello=<yes|no>
+Record: `onstartup-connect` | 7.6.3, 12 item 5 | host=<n>; s_to_host=<n|not measured: why>; first_tool=none; hello=<yes|no>
 
 ## `quit-eof`: The host ends when Chrome ends
 
@@ -1028,7 +1028,7 @@ While `chrome.tabs.move` sends a tab to another window, and again during `chrome
 
 Limit: this is an API move, not a real drag. A drag needs a flagless Chrome and `uidrive drag`, so no drag runs here, and G3 `PULLED-TAB` owns it through `minus1_adopt=`. The row says so in `drag`, and it stays `verified` for the API part.
 
-Record: `tab-read-drag` | 17.1 Tabs and groups 3 | read_min_windowid=<n>; read_min_groupid=<n>; group_min_groupid=<n>; tabs_move_groupids=<id>...; group_move_groupids=<id>...; reads=evidence/tab-read-drag.result; moves=tabs.move,group.move; drag=G3 PULLED-TAB minus1_adopt
+Record: `tab-read-drag` | 17.1 Tabs and groups 3 | read_min_windowid=<n|not measured: why>; read_min_groupid=<n|not measured: why>; group_min_groupid=<n|not measured: why>; tabs_move_groupids=<id>...; group_move_groupids=<id>...; reads=evidence/tab-read-drag.result; moves=tabs.move,group.move; drag=G3 PULLED-TAB minus1_adopt
 
 ```js snippet=tab-read-drag
 (async () => {
@@ -1076,6 +1076,11 @@ Record: `tab-read-drag` | 17.1 Tabs and groups 3 | read_min_windowid=<n>; read_m
       .map((entry) => entry.groupId)
       .filter((id, index, ids) => index === 0 || id !== ids[index - 1])
       .join(">") || "not measured: no read gave a groupId";
+    // A move with no good read keeps Infinity, which JSON turns into null.
+    const lowest = (...values) => {
+      const low = Math.min(...values);
+      return Number.isFinite(low) ? low : "not measured: no read gave a value";
+    };
     try {
       const single = await inv.openTab(`${inv.BASE}/text.html`, { active: false, windowId: home.id });
       await chrome.tabs.group({ tabIds: [single], createProperties: { windowId: home.id } });
@@ -1087,9 +1092,9 @@ Record: `tab-read-drag` | 17.1 Tabs and groups 3 | read_min_windowid=<n>; read_m
         ok: true,
         records: {
           "tab-read-drag": {
-            read_min_windowid: Math.min(byTab.windowId, byGroup.windowId),
-            read_min_groupid: Math.min(byTab.groupId, byGroup.groupId),
-            group_min_groupid: byGroup.groupId,
+            read_min_windowid: lowest(byTab.windowId, byGroup.windowId),
+            read_min_groupid: lowest(byTab.groupId, byGroup.groupId),
+            group_min_groupid: lowest(byGroup.groupId),
             tabs_move_groupids: groupIds(byTab),
             group_move_groupids: groupIds(byGroup),
             reads: "evidence/tab-read-drag.result",

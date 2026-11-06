@@ -464,11 +464,12 @@ inv_history() {
 # A prefetch can send a server line before the return key lands, so the page title of
 # the front tab must show too.
 inv_typed_tab() {
-  local file end=$((SECONDS + INV_HOST_WAIT))
+  local file rc end=$((SECONDS + INV_HOST_WAIT))
   file=$(inv_ev nav-typed.ax)
   while :; do
-    cc1_dump evidence/nav-typed
-    if grep -F 'role=AXTextField' "$file" | grep -qF "127.0.0.1:$CC2_PORT/text.html?via=typed\"" &&
+    rc=0
+    cc1_save_ax evidence/nav-typed || rc=$?
+    if [ "$rc" = 0 ] && grep -F 'role=AXTextField' "$file" | grep -qF "127.0.0.1:$CC2_PORT/text.html?via=typed\"" &&
       grep -F 'role=AXWebArea' "$file" | grep -qF 'AXTitle="LBA text"'; then
       inv_set typed_tab yes
       return 0
@@ -476,6 +477,10 @@ inv_typed_tab() {
     [ "$SECONDS" -lt "$end" ] || break
     sleep 1
   done
+  if [ "$rc" != 0 ]; then
+    inv_set typed_tab "not measured: uidrive list exited with $rc"
+    m1_fail "no read of the typed tab: uidrive list exited with $rc"
+  fi
   inv_set typed_tab no
   m1_fail "the typed URL is in no tab of the scratch Chrome, see evidence/nav-typed.ax"
 }
@@ -496,14 +501,15 @@ inv_second() {
 # inv_result prints one jq value of one result file, with no quotes around a string.
 inv_result() { /usr/bin/jq -r "$2" "$(inv_ev "$1.result")"; }
 
-# inv_windows sets one field to the count of on-screen windows. The list also has each
-# hidden window of the pid. A miss is a result, not a failure.
+# inv_windows sets one field to the count of on-screen windows of layer 0. The list also
+# has each hidden window of the pid, and a tooltip or a bubble in another layer. A miss
+# is a result, not a failure.
 inv_windows() {
   local out rc=0
   out=$(cc2_ui windows 2>> "$LBA_GATE_OUT/uidrive.log") || rc=$?
   if [ "$rc" = 0 ]; then
     printf '%s\n' "$out" > "$(inv_ev "$1.txt")"
-    inv_set "$1" "$(printf '%s\n' "$out" | grep -c 'onscreen=true' || true)"
+    inv_set "$1" "$(printf '%s\n' "$out" | grep -c 'layer=0 onscreen=true' || true)"
   else
     inv_set "$1" "not measured: uidrive windows exited with $rc"
   fi
@@ -520,7 +526,11 @@ inv_bar_heights() {
   after=$(printf '%s\n' "$lines" | sort -n | head -n 1)
   end=$(printf '%s\n' "$lines" | tail -n 1)
   [ -n "$before" ] || m1_fail "no visible lines for run $run in server.log"
-  inv_set inner_after "$after"
+  if [ "$after" -lt "$before" ] || [ "$after" -lt "$end" ]; then
+    inv_set inner_after "$after"
+  else
+    inv_set inner_after "not measured: each visible line is $after, so no line shows the bar"
+  fi
   inv_set inner_end "$end"
   if [ "$before" = "$end" ] && [ "$after" -lt "$before" ]; then
     inv_set inner_before "$before"
@@ -553,7 +563,7 @@ inv_debugger_bar() {
   cc1_shot evidence/bar-on
   cc2_ui windows > "$(inv_ev bar-windows.txt)" 2>> "$LBA_GATE_OUT/uidrive.log" || true
   text=$(grep -i debugging "$(inv_ev bar-on.ax)" | head -n 1 | sed 's/^\[[0-9]*\] //')
-  inv_set bar_text "${text:-none}"
+  inv_set bar_text "${text:-not measured: no line with debugging in evidence/bar-on.ax}"
   inv_set position "read evidence/bar-on.png"
   cc2_press Cancel
   sleep "$CC2_SETTLE"
@@ -679,13 +689,31 @@ inv_nav_proof() {
   m1_scratch stop
 }
 
+# inv_set_line sets field $1 to the headers $2 of a server line of via=$3.
+inv_set_line() {
+  if [ "$2" = missing ]; then
+    inv_set "$1" "not measured: no server line for via=$3"
+  else
+    inv_set "$1" "$2"
+  fi
+}
+
+# inv_set_code sets the field code to the method $1, or ends the step if source file $2
+# names none.
+inv_set_code() {
+  if [ "$1" = unknown ]; then
+    inv_set code "not measured: no method in $2"
+    m1_fail "no method in $2"
+  fi
+  inv_set code "$1"
+}
+
 # The rule of spec 18, item 9.3. A failed proof part leaves the flagged part, so the
 # row keeps those values, and only a missing typed line blocks the row.
 inv_navigate_method() {
-  local code why= typed proof flagged tabs pn winner diff=no effect='not measured: no line from the proof part'
+  local code why= typed proof flagged tabs pn winner diff=no effect='not measured: no line from the proof part' tab=no
   code=$(inv_code_nav)
-  inv_set code "$code"
-  [ "$code" != unknown ] || m1_fail "no method in extension/src/nav_method.ts"
+  inv_set_code "$code" extension/src/nav_method.ts
   inv_part inv_nav_proof
   if [ "$INV_RC" != 0 ]; then
     why=$(cat "$M1_NOTE")
@@ -694,7 +722,14 @@ inv_navigate_method() {
     m1_scratch stop || true
   fi
   typed=$(inv_headers typed)
-  inv_set typed "$typed"
+  if grep -qF 'typed_tab=yes; ' "$(inv_ev "$INV_ITEM.fields")"; then
+    tab=yes
+  fi
+  if [ "$typed" != missing ] && [ "$tab" != yes ]; then
+    inv_set typed "not measured: the server line of via=typed can be from a prefetch or another browser"
+  else
+    inv_set_line typed "$typed" typed
+  fi
   inv_history
   inv_debug navigate-method 60s
   inv_take_record "$(inv_ev navigate-method.result)"
@@ -704,16 +739,18 @@ inv_navigate_method() {
   pn=$proof
   if [ "$proof" = missing ]; then
     pn=$flagged
+  elif [ "$flagged" = missing ]; then
+    effect='not measured: no line from the flagged part'
   elif [ "$proof" = "$flagged" ]; then
     effect=no
   else
     effect=yes
   fi
-  inv_set page_navigate "$pn"
-  inv_set tabs_update "$tabs"
+  inv_set_line page_navigate "$pn" page-navigate
+  inv_set_line tabs_update "$tabs" tabs-update
   inv_set flag_effect "$effect"
   [ "$typed" != missing ] || m1_fail "no server line for via=typed. ${why:-The proof part ended with no fault}"
-  grep -qF 'typed_tab=yes; ' "$(inv_ev "$INV_ITEM.fields")" || m1_fail "${why:-no read of the typed tab}"
+  [ "$tab" = yes ] || m1_fail "${why:-no read of the typed tab}"
   [ "$pn" != missing ] || m1_fail "no server line for via=page-navigate"
   [ "$tabs" != missing ] || m1_fail "no server line for via=tabs-update"
   if [ "$typed" = "$pn" ] && [ "$typed" = "$tabs" ]; then
@@ -751,8 +788,7 @@ inv_code_text() {
 inv_page_text_method() {
   local code result ax snap winner real
   code=$(inv_code_text)
-  inv_set code "$code"
-  [ "$code" != unknown ] || m1_fail "no method in extension/src/tools/pageText.ts"
+  inv_set_code "$code" extension/src/tools/pageText.ts
   inv_debug page-text-method 180s
   result=$(inv_ev page-text-method.result)
   inv_take_record "$result"
@@ -845,7 +881,11 @@ inv_onstartup_connect() {
   cc2_start Default
   inv_wait_hosts 1
   inv_set host "$INV_HOSTS"
-  inv_set s_to_host $((SECONDS - begin))
+  if [ "$INV_HOSTS" != 0 ]; then
+    inv_set s_to_host $((SECONDS - begin))
+  else
+    inv_set s_to_host "not measured: no host came"
+  fi
   inv_set first_tool none
   [ "$INV_HOSTS" != 0 ] || inv_no_host onstartup
   cc1_ready --profile Default

@@ -84,7 +84,7 @@ case ${0##*/} in
         echo "$pid"
         ;;
       stop)
-        rm -f "$dir/second-ran" "$dir/typed-landed"
+        rm -f "$dir/second-ran" "$dir/typed-landed" "$dir/typed-text"
         ;;
       debug) # debug --timeout <t> --profile <p> <prelude> <snippet>
         name=${7##*/}
@@ -165,6 +165,7 @@ case ${0##*/} in
         # The prompt opens late, so the first look in a real run finds no button.
         case $* in *Decline*) [ "$(next decline-list)" != 1 ] || exit 4 ;; esac
         case "$mode $*" in 'no-cancel '*Cancel*) exit 1 ;; esac
+        [ "$mode" != typed-list-fail ] || [ ! -e "$dir/typed-text" ] || exit 1
         echo '[0] role=AXButton depth=9'
         if [ -e "$dir/cancel-pressed" ]; then # The bar ends with a press of Cancel.
           grep -v debugging "$dir/canned/ax" || true
@@ -195,6 +196,7 @@ case ${0##*/} in
         [ "$mode" != no-windows ] || { echo 'no window list' >&2; exit 1; }
         echo 'id=7 x=0 y=0 w=800 h=600 scale=2 layer=0 onscreen=true'
         echo 'id=8 x=0 y=0 w=1 h=1 scale=2 layer=0 onscreen=false'
+        echo 'id=9 x=0 y=0 w=90 h=20 scale=2 layer=3 onscreen=true'
         ;;
       read)
         [ "$mode" != no-tooltip ] || exit 4

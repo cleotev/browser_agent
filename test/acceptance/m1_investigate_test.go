@@ -3,6 +3,7 @@
 package acceptance
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -13,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // These tests run test/investigate/run.sh with no Chrome, on the stub of the tests of
@@ -926,7 +928,28 @@ func TestInvestigateNavigateRule(t *testing.T) {
 		dir := invBed(t, func(s *invSet) { delete(s.lines, "via-typed") })
 		r := invRun(t, dir, "")
 		invWantBlocked(t, r, dir, "no server line for via=typed", "navigate-method")
-		invWantRecord(t, invRows(t, dir)["navigate-method"].record, "typed=missing", "tabs_update=", "page_navigate_type=typed", "history_keys=")
+		invWantRecord(t, invRows(t, dir)["navigate-method"].record, "typed=not measured: no server line for via=typed", "tabs_update=", "page_navigate_type=typed", "history_keys=")
+	})
+	t.Run("no flagged line", func(t *testing.T) {
+		t.Parallel()
+		dir := invBed(t, func(s *invSet) { delete(s.lines, "via-page-navigate") })
+		r := invRun(t, dir, "")
+		if r.code != 0 {
+			t.Fatalf("exit %d\n%s", r.code, r.out)
+		}
+		invWantRecord(t, invRows(t, dir)["navigate-method"].record, "flag_effect=not measured: no line from the flagged part")
+	})
+	t.Run("no line of the two others", func(t *testing.T) {
+		t.Parallel()
+		dir := invBed(t, func(s *invSet) {
+			delete(s.lines, "via-page-navigate-proof")
+			delete(s.lines, "via-page-navigate")
+			delete(s.lines, "via-tabs-update")
+		})
+		r := invRun(t, dir, "")
+		invWantBlocked(t, r, dir, "no server line for via=page-navigate", "navigate-method")
+		invWantRecord(t, invRows(t, dir)["navigate-method"].record,
+			"page_navigate=not measured: no server line for via=page-navigate", "tabs_update=not measured: no server line for via=tabs-update")
 	})
 	t.Run("no sqlite3 answer", func(t *testing.T) {
 		t.Parallel()
@@ -986,10 +1009,18 @@ func TestInvestigateNavigateRule(t *testing.T) {
 			dir := invBed(t, nil)
 			r := invRun(t, dir, tt.mode)
 			invWantBlocked(t, r, dir, "the typed URL is in no tab of the scratch Chrome", "navigate-method")
-			invWantRecord(t, invRows(t, dir)["navigate-method"].record, "typed_tab=no", "typed=sfu=?1", "tabs_update=")
+			invWantRecord(t, invRows(t, dir)["navigate-method"].record, "typed_tab=no", "typed=not measured: ", "tabs_update=")
 			invWantPidRule(t, r.log)
 		})
 	}
+	t.Run("the read of the tab fails", func(t *testing.T) {
+		t.Parallel()
+		dir := invBed(t, nil)
+		r := invRun(t, dir, "typed-list-fail")
+		invWantBlocked(t, r, dir, "no read of the typed tab: uidrive list exited with 1", "navigate-method")
+		invWantRecord(t, invRows(t, dir)["navigate-method"].record,
+			"typed_tab=not measured: uidrive list exited with 1", "typed=not measured: ")
+	})
 	t.Run("the title that the read wants is the title of the page", func(t *testing.T) {
 		t.Parallel()
 		title := "LBA text"
@@ -1030,7 +1061,9 @@ func TestInvestigateBarHeights(t *testing.T) {
 			[]string{"inner_before=not measured: the first visible line is 813, the last 836, the lowest 780", "inner_after=780", "inner_delta=not measured: "},
 			[]string{"inner_delta=33"}},
 		{"nothing dropped", invBarLines("bar", 836, 836),
-			[]string{"inner_before=not measured: ", "inner_delta=not measured: "}, []string{"inner_delta=0"}},
+			[]string{"inner_before=not measured: ", "inner_after=not measured: ", "inner_delta=not measured: "}, []string{"inner_delta=0", "inner_after=836"}},
+		{"the tab came to the front with the bar all open", invBarLines("bar", 780, 798, 836),
+			[]string{"inner_before=not measured: ", "inner_after=780", "inner_end=836", "inner_delta=not measured: "}, nil},
 		{"a line of another run", append(invBarLines("bar-other", 700, 600, 700), invBarLines("bar", 836, 780, 836)...),
 			[]string{"inner_before=836", "inner_delta=56"}, nil},
 	} {
@@ -1087,7 +1120,7 @@ func TestInvestigateCodeMethodGone(t *testing.T) {
 	invWantBlocked(t, r, dir, "no method in extension/src/", "navigate-method", "page-text-method")
 	rows := invRows(t, dir)
 	for _, id := range []string{"navigate-method", "page-text-method"} {
-		if !strings.Contains(rows[id].record, "code=unknown") {
+		if !strings.Contains(rows[id].record, "code=not measured: no method in extension/src/") {
 			t.Errorf("%s: %q", id, rows[id].record)
 		}
 	}
@@ -1208,6 +1241,7 @@ func TestInvestigateHostFacts(t *testing.T) {
 			r := invRun(t, dir, tt.mode)
 			invWantBlocked(t, r, dir, "hosts=0", "onstartup-connect", "quit-eof", "host-per-profile")
 			invWantRecord(t, invRows(t, dir)["host-per-profile"].record, "no direct child of Chrome runs lba, see evidence/hosts-children.txt")
+			invWantRecord(t, invRows(t, dir)["onstartup-connect"].record, "s_to_host=not measured: no host came")
 			for _, name := range []string{"onstartup", "quit", "hosts"} {
 				if _, err := os.Stat(filepath.Join(dir, invOut, "evidence", name+"-children.txt")); err != nil {
 					t.Error(err)
@@ -1279,6 +1313,17 @@ func TestInvestigateBarFallback(t *testing.T) {
 	if !strings.Contains(strings.Join(r.log, "\n"), "/snippets/bar-height.js") {
 		t.Errorf("no flagged run: %q", r.log)
 	}
+	t.Run("no line of the bar text", func(t *testing.T) {
+		t.Parallel()
+		dir := invBed(t, nil)
+		file := filepath.Join(dir, "canned", "ax")
+		cc2Write(t, file, strings.ReplaceAll(cc2Read(t, file), "started debugging", "started"), 0o600)
+		r := invRun(t, dir, "")
+		if r.code != 0 {
+			t.Fatalf("exit %d\n%s", r.code, r.out)
+		}
+		invWantRecord(t, invRows(t, dir)["debugger-bar"].record, "bar_text=not measured: no line with debugging")
+	})
 	t.Run("the fallback has no line", func(t *testing.T) {
 		t.Parallel()
 		dir := invBed(t, func(s *invSet) {
@@ -1581,10 +1626,14 @@ globalThis.chrome = {
     get: async (id) => {
       const tab = tabs.get(id);
       const groupId = moves.has(id) && tab.reads.length > 1 ? tab.reads.shift() : tab.reads[0];
-      await pause(1);
+      await pause(1); // Before the throw too: a loop of microtasks alone never lets a timer fire.
+      if (process.env.INV_FAKE_NO_READ && tab.grouped) throw new Error("no tab");
       return { status: "complete", windowId: tab.windowId, groupId };
     },
-    group: async ({ tabIds }) => tabIds[0],
+    group: async ({ tabIds }) => {
+      tabs.get(tabIds[0]).grouped = true;
+      return tabIds[0];
+    },
     move: async (id) => move(id),
   },
   tabGroups: { move: async (group) => move(group) },
@@ -1608,7 +1657,7 @@ globalThis.chrome = {
 `
 
 // invRunSnippet runs one snippet of the README in node on the fake, and gives its result.
-func invRunSnippet(t *testing.T, name string) map[string]any {
+func invRunSnippet(t *testing.T, name string, env ...string) map[string]any {
 	t.Helper()
 	node, err := exec.LookPath("node")
 	if err != nil {
@@ -1619,8 +1668,12 @@ func invRunSnippet(t *testing.T, name string) map[string]any {
 	cc2Write(t, filepath.Join(dir, "prelude.js"), fences["prelude"], 0o600)
 	cc2Write(t, filepath.Join(dir, "snippet.js"), fences[name], 0o600)
 	cc2Write(t, filepath.Join(dir, "fake.js"), invSnippetFake, 0o600)
-	cmd := exec.Command(node, filepath.Join(dir, "fake.js"), filepath.Join(dir, "prelude.js"), filepath.Join(dir, "snippet.js"))
+	// A snippet that never lets a timer fire must not cost the whole timeout of the suite.
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, node, filepath.Join(dir, "fake.js"), filepath.Join(dir, "prelude.js"), filepath.Join(dir, "snippet.js"))
 	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), env...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("node: %v\n%s", err, out)
@@ -1633,6 +1686,18 @@ func invRunSnippet(t *testing.T, name string) map[string]any {
 		t.Fatalf("the snippet gave %s", out)
 	}
 	return value
+}
+
+// With no good read, each value of the row must say so. JSON would make Infinity a null.
+func TestInvestigateSnippetNoRead(t *testing.T) {
+	t.Parallel()
+	value := invRunSnippet(t, "tab-read-drag", "INV_FAKE_NO_READ=1")
+	record := value["records"].(map[string]any)["tab-read-drag"].(map[string]any)
+	for _, key := range []string{"read_min_windowid", "read_min_groupid", "group_min_groupid", "tabs_move_groupids", "group_move_groupids"} {
+		if text, ok := record[key].(string); !ok || !strings.HasPrefix(text, "not measured: ") {
+			t.Errorf("%s: %v", key, record[key])
+		}
+	}
 }
 
 // Issue 60 uses these nodes as its fixture, so each must be whole, and no other node may
