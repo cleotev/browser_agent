@@ -56,7 +56,7 @@ Only one Chrome holds a scratch folder. `start`, `setup`, and `debug` refuse a l
 | Verb | Flags | What it does |
 |---|---|---|
 | `prepare` | `--home`, `--root`, `--out` | Makes a clean run and prints the `export` lines. |
-| `setup` | `--ext` (required), `--profile`, `--owner` | Loads an unpacked extension with a flagged Chrome, and answers the file dialog by script. It writes `gate/ext.json`, ends Chrome, and prints the extension ID. The manifest needs a `key`. |
+| `setup` | `--ext` (required), `--profile`, `--owner` | Loads an unpacked extension with a flagged Chrome, and answers the file dialog by script. It writes `gate/ext.json`, ends Chrome, sets a count in the `Preferences` of the profile (see [Debugger bar](#debugger-bar)), and prints the extension ID. The manifest needs a `key`. |
 | `start` | `--profile`, `--owner` | Starts Chrome with `--profile-directory=<profile>` as its only flag. The default profile is `Default`, and a profile must be one folder name. It prints the pid once the lock names it. |
 | `stop` | `--pass` | Stops all recorded pids. See [Teardown](#teardown). |
 | `debug` | `--ext-id`, `--timeout`, `--profile`, `--owner`, then `<snippet.js>...` | Starts a flagged Chrome, and evaluates each file in the extension worker. It prints one JSON line for each file, `{"file":...,"value":...,"exception":...}`, and ends Chrome. It exits 1 if a snippet threw. The ID comes from `gate/ext.json` by default. `--timeout` is the limit of the evaluate of each file, 30 s by default. The search for the worker and the attach have their own fixed limits. |
@@ -148,6 +148,8 @@ The checks are `accessibility`, `screen recording`, `screen unlocked`, `Chrome v
 
 The self-test prints `PASS` lines for `setup run`, `lock pid`, `ps`, `host log`, `Cancel press`, `detach:canceled_by_user`, and `real pids unchanged`. Then it prints `PASS self-test`, or `FAIL self-test: <reason>` with the kept home in the reason.
 
+**A failure after the host log.** While Chrome still runs, the self-test saves `selftest-failure.ax.txt` (the full `uidrive list`), `selftest-failure.windows.txt`, and `selftest-failure.png` (one window of the scratch pid) in the `gate` folder of the kept home. The reason names these files and has `bars shown:` with the text of each bar in the list, `<n> with no text`, `none` if the list has no bar, or `unknown, no list` if the list failed. A failed save is noted in the reason and does not replace the failure.
+
 **Shown by a live run (2026-11-05, Chrome 156.0.8078.80, beside the real Chrome):**
 
 - The lock names the started pid.
@@ -168,6 +170,22 @@ The self-test prints `PASS` lines for `setup run`, `lock pid`, `ps`, `host log`,
 - The watcher stops a real Chrome.
 
 **Open:** the file panel opened in a folder of an earlier run, and the scratch home has no `Library/Preferences`. So the panel keeps its last folder outside the scratch home. Where it keeps it is not known.
+
+### Debugger bar
+
+The self-test presses Cancel on the real debugger bar, and it must see `detach:canceled_by_user`. Live runs of 2026-11-05 on Chrome 156.0.8078.80 (#62) show what can hide that bar:
+
+- **The bar of the session restore.** After a setup run, the started Chrome shows the bar "Continue where you left off: Chrome can restore your tabs every time you restart". The debugger attach succeeds, the port log has `attached`, and the window shows that bar alone, for at least 30 s. Its `Close` is the `AXButton` at depth 9 at `1178,153`. The `gate` tab is the active tab.
+- **The proof.** In a run with a side script, a press of that `Close` by `AXPress` was followed by `PASS Cancel press` and `PASS detach:canceled_by_user`. So the debugger bar waits behind the other bar, and it does not fail to appear.
+- **The fix.** `setup` sets `browser.session_restore_infobar_times_shown` to 3 in the `Preferences` of its profile, after its Chrome ends. Chromium stops the bar at that count (`kSessionRestoreInfoBarMaxTimesToShow`, from source, Chromium `main`, fetched 2026-11-05). A profile that no `setup` ran on keeps the bar. If `setup` finds no `Preferences`, it writes none and logs a note.
+- **The result.** Each home gets one arm of the study `CentralizedInfoBarFramework`, in `ChromeFeatureState`. In the arm `Control_20261103`, three runs with no seed failed with no Cancel, and three runs in a row with the seed passed. The count read 3 in the running profile, and the window showed the debugger bar alone. One more run with the seed passed in the arm `EnabledV1_20261103`.
+- **Not in `prepare`.** The same value written before the first run left a profile with no `created_by_version`. In the one live run of that form, the host started, the port log stayed empty, and the worker never saw `runtime.onStartup`. One run does not show that the seed caused it, so the seed went after the setup run.
+
+**Unverified.**
+
+- Why the same self-test passed before, at 18:16 on 2026-11-05 and in the last two runs of #56. A pass removes the home, so no passing home exists to compare. Only `EnabledV1` lists `MigratedSessionRestore`, and all three kept homes of this failure have `Control`. So the arm may decide it. No run with no seed in the arm `EnabledV1` was seen, so that is a lead and no proof.
+- Which rule of Chrome keeps the debugger bar back. The source that was read, Chromium `main` and not the 156 build, shows no limit of one bar. So the key or the count can change in a later Chrome, and the seed then does nothing. The reason then names the bar under `bars shown:`.
+- The same bar in a real profile. A user whose Chrome shows that bar may not see the debugger bar, and so not its Cancel, until they close it. No run tested this.
 
 ## Press and click
 

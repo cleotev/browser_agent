@@ -47,8 +47,10 @@ func TestUIDriveArgs(t *testing.T) {
 	log := filepath.Join(t.TempDir(), "args")
 	d := scriptDriver(t, `printf '%s|' "$@" >> '`+log+`'; echo >> '`+log+`'`)
 	calls := []error{d.activate(7), d.guard(7), d.key(7, "cmd+shift+g"), d.typeText(7, "/a b"),
-		d.press(7, "AXButton", "cancel")}
-	for _, err := range calls {
+		d.press(7, "AXButton", "cancel"), d.shot(7, "/a.png")}
+	_, listErr := d.list(7)
+	_, windowsErr := d.windows(7)
+	for _, err := range append(calls, listErr, windowsErr) {
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -57,7 +59,7 @@ func TestUIDriveArgs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "activate|7|\nguard|7|\nkey|7|cmd+shift+g|\ntype|7|/a b|\npress|7|--role|AXButton|--name|cancel|\n"
+	want := "activate|7|\nguard|7|\nkey|7|cmd+shift+g|\ntype|7|/a b|\npress|7|--role|AXButton|--name|cancel|\nshot|7|/a.png|\nlist|7|\nwindows|7|\n"
 	if string(data) != want {
 		t.Errorf("args = %q, want %q", data, want)
 	}

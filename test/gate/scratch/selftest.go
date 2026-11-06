@@ -110,10 +110,24 @@ func (h *Harness) selfTest(stubext, out string, w io.Writer) error {
 	}
 	pass("host log")
 
+	if err := h.pressCancel(pid, portLog, pass); err != nil {
+		return h.saveWindow(pid, err)
+	}
+
+	if err := h.Stop(true); err != nil {
+		return err
+	}
+	pass("real pids unchanged")
+	return nil
+}
+
+// pressCancel is the proof of the self-test: a press of Cancel on the real debugger
+// bar gives detach:canceled_by_user in the port log.
+func (h *Harness) pressCancel(pid int, portLog string, pass func(string)) error {
 	if err := h.waitLog(portLog, "no attached line in the port log", "attached"); err != nil {
 		return err
 	}
-	err = h.poll(selfTestWait, "no Cancel button", func() (bool, error) {
+	err := h.poll(selfTestWait, "no Cancel button", func() (bool, error) {
 		err := h.Driver.press(pid, "AXButton", "cancel")
 		if errors.Is(err, errNoMatch) {
 			return false, nil // The bar can take a moment to appear in the tree.
@@ -129,12 +143,78 @@ func (h *Harness) selfTest(stubext, out string, w io.Writer) error {
 		return err
 	}
 	pass("detach:canceled_by_user")
-
-	if err := h.Stop(true); err != nil {
-		return err
-	}
-	pass("real pids unchanged")
 	return nil
+}
+
+// saveWindow saves what the window of the scratch pid shows, while Chrome still runs:
+// the full Accessibility list, the window list, and an image of the window. The files
+// go in the gate folder of the home, which a failure keeps, and they add to the
+// failure. A failed save is noted in the error and never replaces the failure.
+func (h *Harness) saveWindow(pid int, failure error) error {
+	base := filepath.Join(h.l.Gate(), "selftest-failure")
+	// save writes a text that was read, and returns the path or a note of the fault.
+	save := func(ext, text string, err error) string {
+		if err == nil {
+			err = os.WriteFile(base+ext, []byte(text), 0o600)
+		}
+		if err != nil {
+			return fmt.Sprintf("no %s: %v", ext, err)
+		}
+		return base + ext
+	}
+	list, err := h.Driver.list(pid)
+	listNote := save(".ax.txt", list, err)
+	windows, err := h.Driver.windows(pid)
+	windowsNote := save(".windows.txt", windows, err)
+	shotNote := base + ".png"
+	if err := h.Driver.shot(pid, shotNote); err != nil {
+		shotNote = fmt.Sprintf("no .png: %v", err)
+	}
+	// A list that failed shows nothing about the bars, so it must not read as none.
+	bars := "unknown, no list"
+	if list != "" {
+		bars = barTexts(list)
+	}
+	return fmt.Errorf("%w; bars shown: %s; saved %s, %s, %s", failure, bars, listNote, windowsNote, shotNote)
+}
+
+// barTexts returns the text of each bar in a uidrive list, or "none" if the list has
+// no bar. So a failure names a bar that shows in place of the debugger bar.
+func barTexts(list string) string {
+	var texts []string
+	barDepth, bars := -1, 0
+	for _, line := range strings.Split(list, "\n") {
+		depth := lineDepth(line)
+		switch {
+		case strings.Contains(line, `AXTitle="Infobar"`):
+			barDepth = depth
+			bars++
+		case barDepth >= 0 && depth <= barDepth:
+			barDepth = -1
+		case barDepth >= 0 && strings.Contains(line, "role=AXStaticText"):
+			if _, value, ok := strings.Cut(line, "AXValue="); ok {
+				value, _, _ = strings.Cut(value, " frame=")
+				value, _, _ = strings.Cut(value, " AXHelp=") // The one text after AXValue.
+				texts = append(texts, value)
+			}
+		}
+	}
+	switch {
+	case len(texts) > 0:
+		return strings.Join(texts, ", ")
+	case bars > 0:
+		return fmt.Sprintf("%d with no text", bars)
+	}
+	return "none"
+}
+
+// lineDepth reads depth=N of a uidrive line, and -1 if the line has none.
+func lineDepth(line string) int {
+	depth := -1
+	if _, rest, ok := strings.Cut(line, " depth="); ok {
+		fmt.Sscan(rest, &depth)
+	}
+	return depth
 }
 
 // waitLog polls a log until it has every text.

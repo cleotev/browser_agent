@@ -3,15 +3,18 @@
 package scratch
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/cleotev/browser_agent/internal/install"
+	"github.com/cleotev/browser_agent/internal/proto"
 )
 
 // timing holds the waits of a Chrome run with a debug pipe. A signal replaces a
@@ -272,7 +275,68 @@ func (h *Harness) Setup(o SetupOptions) (string, error) {
 		return "", err
 	}
 	p.finish()
+	if err := h.seedProfile(o.Profile); err != nil {
+		return "", err
+	}
 	return id, nil
+}
+
+// sessionRestoreShown is kSessionRestoreInfoBarMaxTimesToShow of Chromium. At this
+// count Chrome stops showing its bar "Continue where you left off".
+const sessionRestoreShown = 3
+
+// seedProfile sets the count of that bar in the Preferences of a profile, with no
+// Chrome running. While that bar shows, the window shows no debugger bar, so a press
+// of Cancel finds no button: test/gate/README.md has the live runs under Debugger bar.
+// It runs after the setup run and not in prepare: in the one live run with the same
+// value in a new profile, the stub worker saw no runtime.onStartup. That run does not
+// show that the value caused it.
+func (h *Harness) seedProfile(profile string) error {
+	if profile == "" { // A flagged run with no profile flag uses this one on a new home.
+		profile = DefaultProfile
+	}
+	path := filepath.Join(h.l.Data(), profile, "Preferences")
+	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		// A profile with only this value is what the live run above had, so write none.
+		h.logf("note: no %s, so the bar of the session restore can hide the debugger bar", path)
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("scratch: read preferences: %w", err)
+	}
+	prefs, err := decodePrefs(data)
+	if err != nil {
+		return fmt.Errorf("scratch: read %s: %w", path, err)
+	}
+	browser, ok := prefs["browser"].(map[string]any)
+	if !ok {
+		browser = map[string]any{}
+		prefs["browser"] = browser
+	}
+	browser["session_restore_infobar_times_shown"] = sessionRestoreShown
+	data, err = proto.EncodeValue(prefs) // It keeps &, <, and > as Chrome wrote them.
+	if err != nil {
+		return fmt.Errorf("scratch: encode preferences: %w", err)
+	}
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		return fmt.Errorf("scratch: write preferences: %w", err)
+	}
+	return nil
+}
+
+// decodePrefs reads a Preferences file. A large integer keeps its digits.
+func decodePrefs(data []byte) (map[string]any, error) {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	var prefs map[string]any
+	if err := decoder.Decode(&prefs); err != nil {
+		return nil, err
+	}
+	if prefs == nil { // The JSON value null decodes with no error.
+		return nil, errors.New("not an object")
+	}
+	return prefs, nil
 }
 
 // install is the part of Setup with a Chrome running.

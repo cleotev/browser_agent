@@ -255,6 +255,8 @@ type fakeDriver struct {
 	moveAfter int
 	keys      int
 	onPress   func() error
+	shotErr   error
+	listErr   error
 }
 
 func (d *fakeDriver) record(call string) {
@@ -294,6 +296,27 @@ func (d *fakeDriver) press(pid int, role, name string) error {
 		return d.onPress()
 	}
 	return nil
+}
+
+func (d *fakeDriver) list(pid int) (string, error) {
+	d.record(fmt.Sprintf("list %d", pid))
+	if d.listErr != nil {
+		return "", d.listErr
+	}
+	return "the list\n", nil
+}
+
+func (d *fakeDriver) windows(pid int) (string, error) {
+	d.record(fmt.Sprintf("windows %d", pid))
+	return "the windows\n", nil
+}
+
+func (d *fakeDriver) shot(pid int, png string) error {
+	d.record(fmt.Sprintf("shot %d", pid))
+	if d.shotErr != nil {
+		return d.shotErr
+	}
+	return os.WriteFile(png, []byte("image"), 0o600)
 }
 
 func (d *fakeDriver) keyCalls() []string {
