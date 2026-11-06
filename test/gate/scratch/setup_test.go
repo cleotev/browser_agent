@@ -4,7 +4,6 @@ package scratch
 
 import (
 	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -247,54 +246,61 @@ func TestSetupNeedsDriver(t *testing.T) {
 	}
 }
 
-func readPrefs(t *testing.T, path string) map[string]any {
+// writePrefs writes the Preferences of a profile and returns the path.
+func writePrefs(t *testing.T, l Layout, folder, text string) string {
+	t.Helper()
+	path := filepath.Join(l.Data(), folder, "Preferences")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// wantSeed returns the parsed file, and fails the test unless it has the seed.
+func wantSeed(t *testing.T, path string) map[string]any {
 	t.Helper()
 	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.UseNumber()
-	prefs := map[string]any{}
-	if err := decoder.Decode(&prefs); err != nil {
+	prefs, err := decodePrefs(data)
+	if err != nil {
 		t.Fatal(err)
+	}
+	browser, _ := prefs["browser"].(map[string]any)
+	if got := fmt.Sprint(browser["session_restore_infobar_times_shown"]); got != "3" {
+		t.Errorf("%s: count = %s", path, got)
 	}
 	return prefs
 }
 
 func TestSeedProfileKeepsOtherPrefs(t *testing.T) {
 	b, _, _ := setupBed(t, "ok")
-	path := filepath.Join(b.l.Data(), DefaultProfile, "Preferences")
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	old := `{"browser":{"session_restore_infobar_times_shown":1,"x":"y"},"big":13438413521978688}`
-	if err := os.WriteFile(path, []byte(old), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	path := writePrefs(t, b.l, DefaultProfile,
+		`{"browser":{"session_restore_infobar_times_shown":1,"x":"a&b"},"big":13438413521978688}`)
 	if err := b.seedProfile(DefaultProfile); err != nil {
 		t.Fatal(err)
 	}
-	prefs := readPrefs(t, path)
-	browser := prefs["browser"].(map[string]any)
-	if got := fmt.Sprint(browser["session_restore_infobar_times_shown"]); got != "3" {
-		t.Errorf("count = %s", got)
-	}
-	if browser["x"] != "y" || fmt.Sprint(prefs["big"]) != "13438413521978688" {
+	prefs := wantSeed(t, path)
+	if prefs["browser"].(map[string]any)["x"] != "a&b" || fmt.Sprint(prefs["big"]) != "13438413521978688" {
 		t.Errorf("prefs = %v", prefs)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(data, []byte("a&b")) {
+		t.Errorf("the write changed the bytes of a value: %s", data)
 	}
 }
 
 func TestSeedProfileBadFile(t *testing.T) {
 	b, _, _ := setupBed(t, "ok")
-	path := filepath.Join(b.l.Data(), DefaultProfile, "Preferences")
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		t.Fatal(err)
-	}
 	for _, text := range []string{"not json", "null", "[]"} {
-		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		writePrefs(t, b.l, DefaultProfile, text)
 		if err := b.seedProfile(DefaultProfile); err == nil {
 			t.Errorf("%q gave no error", text)
 		}
@@ -305,20 +311,11 @@ func TestSetupSeedsItsProfile(t *testing.T) {
 	for option, folder := range map[string]string{"": DefaultProfile, "Profile 2": "Profile 2"} {
 		b, _, o := setupBed(t, "ok")
 		o.Profile = option
-		path := filepath.Join(b.l.Data(), folder, "Preferences")
-		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, []byte("{}"), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		path := writePrefs(t, b.l, folder, "{}")
 		if _, err := b.Setup(o); err != nil {
 			t.Fatal(err)
 		}
-		prefs := readPrefs(t, path)
-		if got := fmt.Sprint(prefs["browser"].(map[string]any)["session_restore_infobar_times_shown"]); got != "3" {
-			t.Errorf("%q: count = %s", option, got)
-		}
+		wantSeed(t, path)
 	}
 }
 

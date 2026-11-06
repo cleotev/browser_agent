@@ -11,7 +11,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
@@ -111,10 +110,24 @@ func (h *Harness) selfTest(stubext, out string, w io.Writer) error {
 	}
 	pass("host log")
 
-	if err := h.waitLog(portLog, "no attached line in the port log", "attached"); err != nil {
+	if err := h.pressCancel(pid, portLog, pass); err != nil {
 		return h.saveWindow(pid, err)
 	}
-	err = h.poll(selfTestWait, "no Cancel button", func() (bool, error) {
+
+	if err := h.Stop(true); err != nil {
+		return err
+	}
+	pass("real pids unchanged")
+	return nil
+}
+
+// pressCancel is the proof of the self-test: a press of Cancel on the real debugger
+// bar gives detach:canceled_by_user in the port log.
+func (h *Harness) pressCancel(pid int, portLog string, pass func(string)) error {
+	if err := h.waitLog(portLog, "no attached line in the port log", "attached"); err != nil {
+		return err
+	}
+	err := h.poll(selfTestWait, "no Cancel button", func() (bool, error) {
 		err := h.Driver.press(pid, "AXButton", "cancel")
 		if errors.Is(err, errNoMatch) {
 			return false, nil // The bar can take a moment to appear in the tree.
@@ -122,19 +135,14 @@ func (h *Harness) selfTest(stubext, out string, w io.Writer) error {
 		return err == nil, err
 	})
 	if err != nil {
-		return h.saveWindow(pid, err)
+		return err
 	}
 	pass("Cancel press")
 
 	if err := h.waitLog(portLog, "no detach line in the port log", "detach:canceled_by_user"); err != nil {
-		return h.saveWindow(pid, err)
-	}
-	pass("detach:canceled_by_user")
-
-	if err := h.Stop(true); err != nil {
 		return err
 	}
-	pass("real pids unchanged")
+	pass("detach:canceled_by_user")
 	return nil
 }
 
@@ -144,19 +152,20 @@ func (h *Harness) selfTest(stubext, out string, w io.Writer) error {
 // failure. A failed save is noted in the error and never replaces the failure.
 func (h *Harness) saveWindow(pid int, failure error) error {
 	base := filepath.Join(h.l.Gate(), "selftest-failure")
-	// save returns the text that it read, also after a failed write, and a note.
-	save := func(ext string, read func(int) (string, error)) (string, string) {
-		text, err := read(pid)
+	// save writes a text that was read, and returns the path or a note of the fault.
+	save := func(ext, text string, err error) string {
 		if err == nil {
 			err = os.WriteFile(base+ext, []byte(text), 0o600)
 		}
 		if err != nil {
-			return text, fmt.Sprintf("no %s: %v", ext, err)
+			return fmt.Sprintf("no %s: %v", ext, err)
 		}
-		return text, base + ext
+		return base + ext
 	}
-	list, listNote := save(".ax.txt", h.Driver.list)
-	_, windowsNote := save(".windows.txt", h.Driver.windows)
+	list, err := h.Driver.list(pid)
+	listNote := save(".ax.txt", list, err)
+	windows, err := h.Driver.windows(pid)
+	windowsNote := save(".windows.txt", windows, err)
 	shotNote := base + ".png"
 	if err := h.Driver.shot(pid, shotNote); err != nil {
 		shotNote = fmt.Sprintf("no .png: %v", err)
@@ -170,7 +179,7 @@ func (h *Harness) saveWindow(pid int, failure error) error {
 }
 
 // barTexts returns the text of each bar in a uidrive list, or "none" if the list has
-// no bar. It names the bar that shows in place of the debugger bar.
+// no bar. So a failure names a bar that shows in place of the debugger bar.
 func barTexts(list string) string {
 	var texts []string
 	barDepth, bars := -1, 0
@@ -201,14 +210,9 @@ func barTexts(list string) string {
 
 // lineDepth reads depth=N of a uidrive line, and -1 if the line has none.
 func lineDepth(line string) int {
-	_, rest, ok := strings.Cut(line, " depth=")
-	if !ok {
-		return -1
-	}
-	field, _, _ := strings.Cut(rest, " ")
-	depth, err := strconv.Atoi(field)
-	if err != nil {
-		return -1
+	depth := -1
+	if _, rest, ok := strings.Cut(line, " depth="); ok {
+		fmt.Sscan(rest, &depth)
 	}
 	return depth
 }
