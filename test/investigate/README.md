@@ -20,7 +20,7 @@ test/investigate/run.sh --snippets <dir>     # writes each snippet to <dir>/<nam
 | Variable | Default | Meaning |
 |---|---|---|
 | `M1_BIN` | none | The folder of `scratch`, `uidrive`, `lba`, `probe`, `server`, and `investigate`. A real run needs it. |
-| `INV_HOST_WAIT` | `20` | The seconds to wait for a host process, the end of a host, or a server line. |
+| `INV_HOST_WAIT` | `20` | The seconds to wait for a host process, the end of a host, a server line, a visible height, or a read of the typed tab or of `History`. |
 | `INV_QUIT_WAIT` | `15` | The seconds that Chrome has to end after the menu press. |
 | `INV_SQLITE` | `/usr/bin/sqlite3` | The `sqlite3` program. |
 | `INV_HISTORY_WAIT` | `12` | The seconds that Chrome keeps running after the typed visit, so that it writes `History`. The 10 s commit of `History` is from general knowledge, unverified. |
@@ -71,7 +71,7 @@ The form of a record line in this file is `` Record: `<id>` | <spec sections> | 
 
 Items that share a snippet share its answer. A throw or `ok:false` blocks each of them with the one reason and no new Chrome. Only a run with no result line, which is a transport fault, gets a new try from the next item.
 
-**A row holds no guess.** A value that the run could not measure prints `not measured: <reason>`. A fixed text of the kit goes in a field that says so, or it names a file.
+**A row holds no guess.** A value that the run could not measure prints `not measured: <reason>`. An empty value and a `null` from a snippet print it too. These fields are fixed text of the kit, not measures: `position`, `images`, `reads`, `file`, `note`, `moves`, `drag`, `method`, `first_tool`, and `profiles`. `first_tool` and `profiles` state what the step does: it makes no call before the host, and it asks for two profiles.
 
 **A finding is not a failure.** If the code uses a method and the measure picks another, or a field leaks, the status stays `verified`, the row has `DEFECT=<what>`, and a `NOTE DEFECT <id>: ...` line prints. The exit code does not change. The gate files the defect.
 
@@ -235,7 +235,7 @@ Record the bar text, its position, the effect on `innerHeight`, and the `cancele
 
 `uidrive read` prints no position, so the G2 subagent reads the position from `bar-on.png`.
 
-Only lines with `vis=visible` count, because the load line of a background tab has another height. `inner_before` is the first such line, `inner_after` the lowest, and `inner_end` the last, because the page reports a resize when the bar opens and again when it closes. `inner_delta` is `inner_before` minus `inner_after`. If the first and last lines differ, or nothing dropped, the tab came to the front late, so `inner_before` and `inner_delta` print `not measured`. If each line has the same height, no line shows the bar, so `inner_after` prints `not measured` too.
+Only lines with `vis=visible` count, because the load line of a background tab has another height. `inner_before` is the first such line, `inner_after` the lowest, and `inner_end` the last, because the page reports a resize when the bar opens and again when it closes. `inner_delta` is `inner_before` minus `inner_after`. If the first and last lines differ, the tab came to the front late, so `inner_before` and `inner_delta` print `not measured`. If each line has the same height, no line shows the bar, so `inner_after` prints `not measured` too. The step waits for a first visible line before the bar opens.
 
 Failure: no Cancel button saves `evidence/bar-no-cancel.ax` and blocks.
 
@@ -1028,7 +1028,7 @@ While `chrome.tabs.move` sends a tab to another window, and again during `chrome
 
 Limit: this is an API move, not a real drag. A drag needs a flagless Chrome and `uidrive drag`, so no drag runs here, and G3 `PULLED-TAB` owns it through `minus1_adopt=`. The row says so in `drag`, and it stays `verified` for the API part.
 
-Record: `tab-read-drag` | 17.1 Tabs and groups 3 | read_min_windowid=<n|not measured: why>; read_min_groupid=<n|not measured: why>; group_min_groupid=<n|not measured: why>; tabs_move_groupids=<id>...; group_move_groupids=<id>...; reads=evidence/tab-read-drag.result; moves=tabs.move,group.move; drag=G3 PULLED-TAB minus1_adopt
+Record: `tab-read-drag` | 17.1 Tabs and groups 3 | read_min_windowid=<n|not measured: why>; read_min_groupid=<n|not measured: why>; group_min_groupid=<n|not measured: why>; tabs_move_groupids=<id>...|not measured: why; group_move_groupids=<id>...|not measured: why; reads=evidence/tab-read-drag.result; moves=tabs.move,group.move; drag=G3 PULLED-TAB minus1_adopt
 
 ```js snippet=tab-read-drag
 (async () => {
@@ -1036,29 +1036,25 @@ Record: `tab-read-drag` | 17.1 Tabs and groups 3 | read_min_windowid=<n|not meas
     const home = await chrome.windows.create({ focused: false, url: `${inv.BASE}/text.html` });
     const away = await chrome.windows.create({ focused: false, url: `${inv.BASE}/state.html` });
     const during = async (tab, move) => {
-      const low = { windowId: Infinity, groupId: Infinity, errors: 0, reads: [] };
+      const reads = [];
       const begin = Date.now();
       const keep = (entry) => {
         const ms = Date.now() - begin;
-        const last = low.reads.at(-1);
+        const last = reads.at(-1);
         if (last?.groupId === entry.groupId && last?.windowId === entry.windowId && last?.error === entry.error) {
           last.count++;
           last.last_ms = ms;
         } else {
-          low.reads.push({ ...entry, count: 1, first_ms: ms, last_ms: ms });
+          reads.push({ ...entry, count: 1, first_ms: ms, last_ms: ms });
         }
       };
       let running = true;
       const loop = (async () => {
         while (running) {
-          await chrome.tabs.get(tab).then((read) => {
-            low.windowId = Math.min(low.windowId, read.windowId);
-            low.groupId = Math.min(low.groupId, read.groupId);
-            keep({ groupId: read.groupId, windowId: read.windowId });
-          }, (thrown) => {
-            low.errors++;
-            keep({ error: inv.errorText(thrown) });
-          });
+          await chrome.tabs.get(tab).then(
+            (read) => keep({ groupId: read.groupId, windowId: read.windowId }),
+            (thrown) => keep({ error: inv.errorText(thrown) }),
+          );
         }
       })();
       try {
@@ -1068,18 +1064,18 @@ Record: `tab-read-drag` | 17.1 Tabs and groups 3 | read_min_windowid=<n|not meas
         running = false;
         await loop;
       }
-      return low;
+      return { reads };
     };
-    // The groupId of each read, with a repeat dropped. An error is no read of a groupId.
-    const groupIds = ({ reads }) => reads
-      .filter((entry) => entry.error === undefined)
+    // An error is no read of an id.
+    const good = ({ reads }) => reads.filter((entry) => entry.error === undefined);
+    // The groupId of each read, with a repeat dropped.
+    const groupIds = (run) => good(run)
       .map((entry) => entry.groupId)
       .filter((id, index, ids) => index === 0 || id !== ids[index - 1])
       .join(">") || "not measured: no read gave a groupId";
-    // A move with no good read keeps Infinity, which JSON turns into null.
-    const lowest = (...values) => {
-      const low = Math.min(...values);
-      return Number.isFinite(low) ? low : "not measured: no read gave a value";
+    const lowest = (key, ...runs) => {
+      const values = runs.flatMap((run) => good(run).map((entry) => entry[key]));
+      return values.length > 0 ? Math.min(...values) : "not measured: no read gave a value";
     };
     try {
       const single = await inv.openTab(`${inv.BASE}/text.html`, { active: false, windowId: home.id });
@@ -1092,9 +1088,9 @@ Record: `tab-read-drag` | 17.1 Tabs and groups 3 | read_min_windowid=<n|not meas
         ok: true,
         records: {
           "tab-read-drag": {
-            read_min_windowid: lowest(byTab.windowId, byGroup.windowId),
-            read_min_groupid: lowest(byTab.groupId, byGroup.groupId),
-            group_min_groupid: lowest(byGroup.groupId),
+            read_min_windowid: lowest("windowId", byTab, byGroup),
+            read_min_groupid: lowest("groupId", byTab, byGroup),
+            group_min_groupid: lowest("groupId", byGroup),
             tabs_move_groupids: groupIds(byTab),
             group_move_groupids: groupIds(byGroup),
             reads: "evidence/tab-read-drag.result",

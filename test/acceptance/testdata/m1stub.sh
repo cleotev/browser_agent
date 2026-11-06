@@ -185,7 +185,7 @@ case ${0##*/} in
       key)
         if [ "$3" = return ]; then
           request via-typed
-          [ "$mode" = typed-elsewhere ] || [ "$mode" = typed-no-return ] || : > "$dir/typed-landed"
+          [ "$mode" = typed-no-return ] || : > "$dir/typed-landed"
         fi
         ;;
       type)
@@ -193,7 +193,7 @@ case ${0##*/} in
         printf '%s' "$3" > "$dir/typed-text"
         ;;
       windows)
-        [ "$mode" != no-windows ] || { echo 'no window list' >&2; exit 1; }
+        [ "$mode" != no-windows ] || exit 1
         echo 'id=7 x=0 y=0 w=800 h=600 scale=2 layer=0 onscreen=true'
         echo 'id=8 x=0 y=0 w=1 h=1 scale=2 layer=0 onscreen=false'
         echo 'id=9 x=0 y=0 w=90 h=20 scale=2 layer=3 onscreen=true'

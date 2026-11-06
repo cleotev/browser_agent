@@ -15,7 +15,8 @@
 # blocked row, and the run goes on. The rows go out as the items end.
 #
 # M1_BIN         As in m1_chrome.sh. A real run also uses investigate from this folder.
-# INV_HOST_WAIT  The seconds to wait for a host process, a host end, or a server line.
+# INV_HOST_WAIT  The seconds to wait for a host process, a host end, a server line, a
+#                visible height, or a read of the typed tab or of History.
 # INV_QUIT_WAIT  The seconds that Chrome has to end after the menu press.
 # INV_SQLITE     The sqlite3 program.
 # INV_HISTORY_WAIT
@@ -175,8 +176,9 @@ inv_start() {
 inv_ev() { printf '%s/evidence/%s' "$LBA_GATE_OUT" "$1"; }
 
 # inv_set adds one field to the record of the item. The step is a subshell and a failed
-# step keeps its fields, so they live in a file.
-inv_set() { printf '%s=%s; ' "$1" "$2" >> "$(inv_ev "$INV_ITEM.fields")"; }
+# step keeps its fields, so they live in a file. A row holds no guess, so an empty value
+# says that it has no measure.
+inv_set() { printf '%s=%s; ' "$1" "${2:-not measured: no value}" >> "$(inv_ev "$INV_ITEM.fields")"; }
 
 # inv_fields prints the fields of item $1 as one line, whatever newlines a value holds.
 inv_fields() {
@@ -295,7 +297,7 @@ inv_take_record() {
   /usr/bin/jq -e --arg id "$INV_ITEM" '.records[$id] | type == "object"' "$result" > /dev/null 2>&1 ||
     m1_fail "no record for $INV_ITEM in ${result##*/}"
   /usr/bin/jq -j --arg id "$INV_ITEM" \
-    '.records[$id] | to_entries[] | "\(.key)=\(.value | if type == "string" then . else tojson end); "' \
+    '.records[$id] | to_entries[] | "\(.key)=\(.value | if . == null then "not measured: the snippet gave null" elif type == "string" then . else tojson end); "' \
     "$result" >> "$(inv_ev "$INV_ITEM.fields")"
   defect=$(/usr/bin/jq -r --arg id "$INV_ITEM" '(.defects // {})[$id] // empty' "$result")
   [ -z "$defect" ] || inv_defect "$defect"
@@ -322,11 +324,10 @@ inv_debug_item() {
 # inv_ax_editable saves the raw nodes for issue 60 from the one run of ax-values. The
 # snippet reads only the two test pages, so no other page data reaches the file.
 inv_ax_editable() {
-  local result file miss
+  local file miss
   inv_debug_take
-  result=$(inv_ev ax-values.result)
   file=$(inv_ev ax-editable-nodes.json)
-  /usr/bin/jq '.detail.editable_nodes // []' "$result" > "$file"
+  inv_result ax-values '.detail.editable_nodes // []' > "$file"
   miss=$(/usr/bin/jq -r '[.[] | select(.node == null or (.text_children | length) == 0) | .marker] | join(",")' "$file")
   if [ "$(/usr/bin/jq 'length' "$file")" = 0 ]; then
     inv_set raw_nodes "not measured: the snippet gave no node"
@@ -427,34 +428,30 @@ inv_inners() {
 
 # inv_history sets typed_type to the core type of the typed visit, the low byte of the
 # stored transition, or to not measured with the reason. Chrome has ended, but a helper
-# can hold the file for a moment, so a miss gets a new try. The last error stays in
-# evidence/history.err.
+# can hold the file for a moment, so a failed read gets a new try. The last error stays
+# in evidence/history.err.
 inv_history() {
-  local value why rc err end=$((SECONDS + INV_HOST_WAIT))
+  local value rc err end=$((SECONDS + INV_HOST_WAIT))
   err=$(inv_ev history.err)
   m1_scratch_file investigate Default/History
+  if [ ! -f "$M1_FILE" ]; then
+    inv_set typed_type "not measured: no file Default/History"
+    return 0
+  fi
   while :; do
     rc=0
-    why=
-    value=
-    if [ ! -f "$M1_FILE" ]; then
-      why="no file Default/History"
-    else
-      value=$("$INV_SQLITE" -readonly "$M1_FILE" \
-        "select v.transition & 255 from visits v join urls u on v.url = u.id where u.url like '%via=typed' order by v.id desc limit 1" \
-        2> "$err") || rc=$?
-      if [ "$rc" != 0 ]; then
-        value=
-        why="sqlite3 exited with $rc: $(head -n 1 "$err" | tr ';' ',')"
-      elif [ -z "$value" ]; then
-        why="History has no visit of via=typed"
-      fi
-    fi
-    [ -n "$why" ] || break
+    value=$("$INV_SQLITE" -readonly "$M1_FILE" \
+      "select v.transition & 255 from visits v join urls u on v.url = u.id where u.url like '%via=typed' order by v.id desc limit 1" \
+      2> "$err") || rc=$?
+    [ "$rc" != 0 ] || break
     [ "$SECONDS" -lt "$end" ] || break
     sleep 1
   done
-  inv_set typed_type "${value:-not measured: $why}"
+  if [ "$rc" != 0 ]; then
+    inv_set typed_type "not measured: sqlite3 exited with $rc: $(head -n 1 "$err" | tr ';' ',')"
+  else
+    inv_set typed_type "${value:-not measured: History has no visit of via=typed}"
+  fi
 }
 
 # inv_typed_tab shows that the typed keys landed in the scratch Chrome. The server line
@@ -464,12 +461,13 @@ inv_history() {
 # A prefetch can send a server line before the return key lands, so the page title of
 # the front tab must show too.
 inv_typed_tab() {
-  local file rc end=$((SECONDS + INV_HOST_WAIT))
+  local file url rc end=$((SECONDS + INV_HOST_WAIT))
   file=$(inv_ev nav-typed.ax)
+  url=$(cc1_page 'text.html?via=typed')
   while :; do
     rc=0
     cc1_save_ax evidence/nav-typed || rc=$?
-    if [ "$rc" = 0 ] && grep -F 'role=AXTextField' "$file" | grep -qF "127.0.0.1:$CC2_PORT/text.html?via=typed\"" &&
+    if [ "$rc" = 0 ] && grep -F 'role=AXTextField' "$file" | grep -qF "${url#http://}\"" &&
       grep -F 'role=AXWebArea' "$file" | grep -qF 'AXTitle="LBA text"'; then
       inv_set typed_tab yes
       return 0
@@ -501,6 +499,9 @@ inv_second() {
 # inv_result prints one jq value of one result file, with no quotes around a string.
 inv_result() { /usr/bin/jq -r "$2" "$(inv_ev "$1.result")"; }
 
+# inv_output prints the output of a second process. No output is a result.
+inv_output() { inv_result "$1" '.output | if . == "" then "no output" else . end'; }
+
 # inv_windows sets one field to the count of on-screen windows of layer 0. The list also
 # has each hidden window of the pid, and a tooltip or a bubble in another layer. A miss
 # is a result, not a failure.
@@ -526,19 +527,30 @@ inv_bar_heights() {
   after=$(printf '%s\n' "$lines" | sort -n | head -n 1)
   end=$(printf '%s\n' "$lines" | tail -n 1)
   [ -n "$before" ] || m1_fail "no visible lines for run $run in server.log"
-  if [ "$after" -lt "$before" ] || [ "$after" -lt "$end" ]; then
-    inv_set inner_after "$after"
-  else
-    inv_set inner_after "not measured: each visible line is $after, so no line shows the bar"
-  fi
   inv_set inner_end "$end"
-  if [ "$before" = "$end" ] && [ "$after" -lt "$before" ]; then
+  if [ "$after" = "$before" ] && [ "$after" = "$end" ]; then
+    inv_set inner_after "not measured: each visible line is $after, so no line shows the bar"
+    inv_set inner_before "not measured: no line shows the bar"
+    inv_set inner_delta "not measured: no line shows the bar"
+    return 0
+  fi
+  inv_set inner_after "$after"
+  if [ "$before" = "$end" ]; then
     inv_set inner_before "$before"
     inv_set inner_delta $((before - after))
   else
     inv_set inner_before "not measured: the first visible line is $before, the last $end, the lowest $after"
     inv_set inner_delta "not measured: no height with no bar before the attach"
   fi
+}
+
+# inv_wait_visible waits for the first visible height of a run. The bar must open after
+# it, or the first line is not a height with no bar.
+inv_wait_visible() {
+  local end=$((SECONDS + INV_HOST_WAIT))
+  until [ -n "$(inv_inners "$1")" ] || [ "$SECONDS" -ge "$end" ]; do
+    sleep 1
+  done
 }
 
 # The bar gets its before value from viewport.html, which reports before the attach.
@@ -551,7 +563,7 @@ inv_debugger_bar() {
   cc2_probe bar "$list" --profile Default
   cc2_want_step 1 '(.tab_id|type) == "number"' "tab_open"
   inv_front_tab
-  sleep "$CC2_SETTLE" # The tab must report a visible height before the bar opens.
+  inv_wait_visible bar
   : > "$go1"
   cc2_want_step 3 '.page.text|contains("LBA-VIEWPORT-MARKER")' "page_text"
   inv_part cc2_wait_button Cancel
@@ -598,10 +610,10 @@ inv_oi4_second_process() {
   inv_windows windows_before
   inv_second oi4-open Default
   inv_set open_exit "$(inv_result oi4-open .exit_code)"
-  inv_set open_output "$(inv_result oi4-open .output)"
+  inv_set open_output "$(inv_output oi4-open)"
   inv_second oi4-closed "Profile 1"
   inv_set closed_exit "$(inv_result oi4-closed .exit_code)"
-  inv_set closed_output "$(inv_result oi4-closed .output)"
+  inv_set closed_output "$(inv_output oi4-closed)"
   sleep "$CC2_SETTLE" # The process ends before the new window opens.
   inv_windows windows_after
   m1_scratch stop
@@ -709,9 +721,9 @@ inv_set_code() {
 }
 
 # The rule of spec 18, item 9.3. A failed proof part leaves the flagged part, so the
-# row keeps those values, and only a missing typed line blocks the row.
+# row keeps those values, and the checks after the fields decide the block.
 inv_navigate_method() {
-  local code why= typed proof flagged tabs pn winner diff=no effect='not measured: no line from the proof part' tab=no
+  local code why= typed proof flagged tabs pn winner diff=no effect tab=no
   code=$(inv_code_nav)
   inv_set_code "$code" extension/src/nav_method.ts
   inv_part inv_nav_proof
@@ -739,6 +751,7 @@ inv_navigate_method() {
   pn=$proof
   if [ "$proof" = missing ]; then
     pn=$flagged
+    effect='not measured: no line from the proof part'
   elif [ "$flagged" = missing ]; then
     effect='not measured: no line from the flagged part'
   elif [ "$proof" = "$flagged" ]; then
@@ -941,7 +954,7 @@ inv_singleton_exit() {
     nonzero=yes
   fi
   inv_set nonzero "$nonzero"
-  inv_set message "$(inv_result oi4-open .output)"
+  inv_set message "$(inv_output oi4-open)"
   inv_done
 }
 
