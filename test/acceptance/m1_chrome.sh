@@ -235,7 +235,7 @@ cc2_act() {
     5) ;;
     *) return "$rc" ;;
   esac
-  list=$LBA_GATE_OUT/press-$name-$SECONDS.list
+  list=$LBA_GATE_OUT/many-$name-$SECONDS.list
   cc2_ui list --role AXButton --name "$name" > "$list" || true
   printf 'NOTE more than one %s button, see %s\n' "$name" "$list"
   rc=0
@@ -247,7 +247,7 @@ cc2_act() {
 }
 
 # cc2_press presses a control of Chrome's own window, such as Cancel on the debugger
-# bar. It does not work on a web page, see cc2_click.
+# bar. It did not work on the prompt page, see cc2_click.
 cc2_press() {
   local rc=0
   cc2_act press "$1" || rc=$?
@@ -256,8 +256,10 @@ cc2_press() {
 
 # cc2_click clicks one button of the prompt page. AXPress on that button returns
 # success and fires no event in the page (issue 58), so a press would leave the prompt
-# open. A click goes through the focus guard. If the guard stops it, another app is in
-# front, so the scratch Chrome comes forward once and the guard reads again.
+# open. A click goes through the focus guard. If the guard refuses, the usual cause is
+# another app in front, so the scratch Chrome comes forward once and the guard reads
+# again. A window of this Chrome over the match stays there, and the second refusal
+# fails the step.
 cc2_click() {
   local name=$1 rc=0
   cc2_act click-on "$name" || rc=$?

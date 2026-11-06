@@ -203,7 +203,7 @@ Every action names a pid. Nothing acts on an app name. A key goes to the front a
 | 0 | Success. |
 | 1 | Error. |
 | 2 | Bad usage. |
-| 3 | Focus guard. The front pid differs or is unknown, so no key or click went out. A `drag` that loses focus with the button down releases it first, and then exits 3. |
+| 3 | Focus guard. The front pid differs or is unknown, or the window at the point of a click is the wrong one, so no key or click went out. A `drag` that loses focus with the button down releases it first, and then exits 3. |
 | 4 | No match. |
 | 5 | More than one match. stderr lists them. Use `--index`. |
 
@@ -221,7 +221,7 @@ Every action names a pid. Nothing acts on an app name. A key goes to the front a
 | `key <pid> <spec>` | Sends one key, such as `cmd+shift+g` or `return`. |
 | `type <pid> <text>` | Sends text, with a guard before each character. It refuses control characters. |
 | `click <pid> <x> <y> [--right]` | Clicks through `cliclick`. It refuses if a window of another pid is on top at that point, in any layer. A system window that covers the whole display does not count. |
-| `click-on <pid> <select>` | Clicks the center of one match through `cliclick`, at the screen points of its Accessibility frame. It has the guards of `click`, and the top window at that point must also be the window of the match, so a second window of the same pid cannot take the click. A match with no frame exits 4, because a retry can end that. It refuses `--menu`. It prints `click-on` and the match. Use it for a button of a web page: see [Press and click](#press-and-click). |
+| `click-on <pid> <select>` | Clicks the center of one match through `cliclick`, at the screen points of its Accessibility frame. It has the guards of `click`, and the top window at that point must also have the frame of the window of the match, so a second window of the same pid with another frame cannot take the click. A match with no frame exits 4, because a retry can end that. It refuses `--menu`. It prints `click-on` and the match. Use it for a button of a web page: see [Press and click](#press-and-click). |
 | `usage-check <verb> ...` | Parses a command line and exits 0, or 2 on bad usage. It has no path to input. |
 | `front-parse <front> <info> <pid>` | Applies the decision of the guard to the given `lsappinfo` text. It exits 3 unless the text shows that the pid is the front pid. It has no path to input. |
 | `drag <pid> <x1> <y1> <x2> <y2> [--hold <ms>]` | Presses at the first point, moves to the second in three steps, holds, and releases, through `cliclick`. The hold is 0 to 30000 ms, 3000 by default. It has the same guards as `click`, on both points, before the button goes down. It checks the front pid before each move and about every 250 ms of the hold. It prints `held <x>,<y>` in screen points at the start of the hold, and `released` after the release. |
@@ -230,15 +230,15 @@ Every action names a pid. Nothing acts on an app name. A key goes to the front a
 |---|---|
 | `--role <AXRole>` | Exact role. |
 | `--name <prefix>` | Case-insensitive prefix of AXTitle, AXDescription, AXValue, or AXHelp. |
-| `--menu` | Search the menu bar, not the windows. |
+| `--menu` | Search the menu bar, not the windows. Not for `click-on`. |
 | `--index <n>` | Take match n, counted from 0 in the order of `list`. |
 | `--action <AXName>` | `press` only. The default is `AXPress`. `AXShowMenu` opens a context menu. |
 
-`read` and `press` need `--role` or `--name`.
+`read`, `press`, and `click-on` need `--role` or `--name`.
 
 **Window coordinates.** `click` and `drag` take window points, relative to the front window of the pid. Point = image pixel / scale from `windows`.
 
-**Match lines.** A line from `list`, `read`, or `press` has `role=`, `depth=`, the text attributes, and last ` frame=x,y,w,h`. The frame is rounded screen points from `AXPosition` and `AXSize`. The field is left out if the element lacks either one. Window point = frame point - `x`, `y` from `windows`.
+**Match lines.** A line from `list`, `read`, `press`, or `click-on` has `role=`, `depth=`, the text attributes, and last ` frame=x,y,w,h`. The frame is rounded screen points from `AXPosition` and `AXSize`. The field is left out if the element lacks either one. Window point = frame point - `x`, `y` from `windows`.
 
 **A held button.** Once the button goes down, every exit path sends the release first: a focus loss, a failed `cliclick`, and SIGTERM, SIGINT, or SIGHUP. Only then does the command report the failure. It ignores SIGPIPE, so a reader that goes away does not end the hold. Only SIGKILL can leave the button down. If the release fails twice, it exits 1, and the message says that the button may be down.
 
@@ -328,6 +328,6 @@ go test -tags lbatest ./test/gate/...
 go test -race -tags lbatest ./test/gate/...
 ```
 
-The tests need no real Chrome, no grant, and no unlocked screen. `TestMain` points `LBA_GATE_CHROME` at a path with no file, so a test that forgets its fake fails. The `uidrive` tests run usage errors, `guard 1`, `front`, and `front-parse`. They never run `key`, `type`, `click`, `drag`, `press`, or `activate`. A usage test of `drag` goes through `usage-check`.
+The tests need no real Chrome, no grant, and no unlocked screen. `TestMain` points `LBA_GATE_CHROME` at a path with no file, so a test that forgets its fake fails. The `uidrive` tests run usage errors, `guard 1`, `front`, and `front-parse`. They never run `key`, `type`, `click`, `click-on`, `drag`, `press`, or `activate`. A usage test of `drag` or `click-on` goes through `usage-check`.
 
 `FAKECHROME_MODE` sets what the fake Chrome does, and `test/gate/scratch/cmd/fakechrome/main.go` lists the modes in its header. The mode `handoff` is for `second`. It prints `Opening in existing browser session.` and exits 7, before it touches the lock. That line and code are a stand-in: what a real Chrome does is what the item `oi4-second-process` of G2 records.

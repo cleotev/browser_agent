@@ -258,16 +258,16 @@ func TestM1ChromeStubRunCC2(t *testing.T) {
 		t.Errorf("stops %q, want %q", stops, want)
 	}
 
-	// By the stub, the first press exits 5 and the third exits 4.
+	// By the stub, the first press or click-on exits 5 and the third exits 4.
 	confirm, decline := "--role AXButton --name Confirm", "--role AXButton --name Decline"
 	if want := []string{confirm, confirm + " --index 0", decline, decline, confirm, confirm, confirm, decline}; !slices.Equal(presses, want) {
 		t.Errorf("presses %q, want %q", presses, want)
 	}
 	// The probe starts in the background, so its log line can fall between these calls.
-	ui := slices.DeleteFunc(slices.Clone(r.log), func(line string) bool { return !strings.HasPrefix(line, "uidrive ") })
+	ui := cc2UILines(r.log)
 	at := slices.IndexFunc(ui, func(line string) bool { return strings.HasPrefix(line, "uidrive click-on") })
 	if at < 0 || at+2 >= len(ui) {
-		t.Fatalf("no press with two calls after it: %q", ui)
+		t.Fatalf("no click-on with two calls after it: %q", ui)
 	}
 	if !strings.HasPrefix(ui[at+1], "uidrive list") || !strings.Contains(ui[at+2], "--index 0") {
 		t.Errorf("after exit 5: %q", ui[at:at+3])
@@ -283,7 +283,7 @@ func TestM1ChromeStubRunCC2(t *testing.T) {
 	if looks != 2 {
 		t.Errorf("%d looks for Decline, want a miss and a hit", looks)
 	}
-	saved, err := filepath.Glob(filepath.Join(out, "press-Confirm-*.list"))
+	saved, err := filepath.Glob(filepath.Join(out, "many-Confirm-*.list"))
 	if err != nil || len(saved) != 1 {
 		t.Errorf("saved lists %q, err %v", saved, err)
 	}
@@ -307,9 +307,14 @@ func m1WantPassRows(t *testing.T, r cc2ScriptRun, dir string, ids []string) {
 	}
 }
 
+// cc2UILines returns the uidrive lines of a run log.
+func cc2UILines(log []string) []string {
+	return slices.DeleteFunc(slices.Clone(log), func(line string) bool { return !strings.HasPrefix(line, "uidrive ") })
+}
+
 // m1WantPidRule pins the pid rule on the log of a run: each uidrive and ps call has
 // the last pid that scratch printed, and a stop ends that pid. It returns the pids,
-// the stops, and the arguments of each press.
+// the stops, and the arguments of each press and click-on.
 func m1WantPidRule(t *testing.T, log []string) (pids map[string]bool, stops, presses []string) {
 	t.Helper()
 	pid := ""
@@ -372,7 +377,7 @@ func TestM1ChromeStubFocusAfterManyMatches(t *testing.T) {
 	if r.code != 0 {
 		t.Fatalf("exit %d\n%s", r.code, r.out)
 	}
-	ui := slices.DeleteFunc(slices.Clone(r.log), func(line string) bool { return !strings.HasPrefix(line, "uidrive ") })
+	ui := cc2UILines(r.log)
 	at := slices.IndexFunc(ui, func(line string) bool { return strings.HasPrefix(line, "uidrive activate") })
 	if at < 1 || at+1 >= len(ui) {
 		t.Fatalf("no activate between two tries: %q\n%s", ui, r.out)
@@ -389,7 +394,7 @@ func TestM1ChromeStubFailures(t *testing.T) {
 		change                 func(c map[string][]string)
 	}{
 		{name: "ps with an extra flag", mode: "ps-flag", id: "T19", reason: "ps line"},
-		{name: "press exits 5 twice", mode: "five-twice", id: "T19", reason: "--index 0 exited with 5"},
+		{name: "click-on exits 5 twice", mode: "five-twice", id: "T19", reason: "--index 0 exited with 5"},
 		{name: "focus guard", mode: "focus", id: "T19", reason: "click-on Confirm exited with 3"},
 		{name: "probe exits with a fault", mode: "probe-exit", id: "T19", reason: "probe exited with 7, see "},
 		{name: "pid that is not a number", mode: "bad-adopt", id: "T19", reason: "no plain pid"},

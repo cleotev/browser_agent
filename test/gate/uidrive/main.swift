@@ -586,10 +586,7 @@ func coversDisplay(_ bounds: CGRect, at point: CGPoint) -> Bool {
     return bounds.contains(CGDisplayBounds(display))
 }
 
-// Window points are relative to the pid's front window. The point must show the pid
-// in layer 0, and no window of another pid may sit above it. Menus and pop-ups of
-// the pid sit above layer 0, and so do the full-screen system windows that would
-// refuse every click, so neither counts.
+// Window points are relative to the pid's front window.
 func clickTarget(_ pid: pid_t, _ x: Double, _ y: Double) -> CGPoint {
     let all = onScreenWindows()
     guard let window = all.first(where: { $0.layer == 0 && $0.owner == pid }) else {
@@ -615,10 +612,13 @@ func sameFrame(_ a: CGRect, _ b: CGRect) -> Bool {
         .allSatisfy { abs($0) <= 1 }
 }
 
-// checkedPoint takes a point in screen points. The pid must own the top window at
-// that point, and no window of another pid may be over it in any layer. With
-// matchWindow, the top window must also be the window that holds the match. A second
-// window of the same pid can cover the match, and the click would land in that window.
+// checkedPoint takes a point in screen points. The point must show the pid in layer 0,
+// and no window of another pid may sit above it. Menus and pop-ups of the pid sit above
+// layer 0, and so do the full-screen system windows that would refuse every click, so
+// neither counts. With matchWindow, the top window must also have the frame of the
+// window that holds the match. A second window of the same pid can cover the match, and
+// the click would land in that window. A window list has no element to compare, so a
+// second window with the same frame passes.
 func checkedPoint(
     _ pid: pid_t, _ screen: CGPoint, in all: [WindowInfo], matchWindow: CGRect? = nil
 ) -> CGPoint {
@@ -725,7 +725,7 @@ struct Match {
     let depth: Int
     let texts: [(name: String, text: String)]
     let frame: String?
-    let window: CGRect?  // The frame of the window or sheet that holds the match.
+    let window: AXUIElement?  // The window or sheet that holds the match.
 }
 
 func attr(_ element: AXUIElement, _ name: String) -> AnyObject? {
@@ -750,7 +750,7 @@ func oneLine(_ text: String) -> String {
 }
 
 // Screen points, the same space as the bounds from `windows`. Some elements have
-// no position or size, and an app can send a value that is no whole number.
+// no position or size.
 func frameRect(_ element: AXUIElement) -> CGRect? {
     guard let position = attr(element, "AXPosition"), let size = attr(element, "AXSize"),
         CFGetTypeID(position) == AXValueGetTypeID(), CFGetTypeID(size) == AXValueGetTypeID()
@@ -763,6 +763,7 @@ func frameRect(_ element: AXUIElement) -> CGRect? {
     return CGRect(origin: origin, size: extent)
 }
 
+// An app can send a value that is no whole number.
 func frameText(_ element: AXUIElement) -> String? {
     guard let frame = frameRect(element) else { return nil }
     let parts = [frame.minX, frame.minY, frame.width, frame.height].compactMap {
@@ -801,13 +802,13 @@ func search(_ pid: pid_t, _ selector: Selector) -> [Match] {
     // The tree can hold a cycle. A window of a test app on this macOS read as the
     // application itself, so the application was its own child.
     var seen = Set<AXUIElement>()
-    func walk(_ element: AXUIElement, _ depth: Int, _ parentWindow: CGRect?) {
+    func walk(_ element: AXUIElement, _ depth: Int, _ parentWindow: AXUIElement?) {
         if !seen.insert(element).inserted { return }
         nodes += 1
         if depth > maxWalkDepth || nodes > maxWalkNodes { return }
         let role = attrText(element, "AXRole") ?? ""
         if role == "AXMenuBar" && !selector.menu { return }
-        let window = role == "AXWindow" || role == "AXSheet" ? frameRect(element) : parentWindow
+        let window = role == "AXWindow" || role == "AXSheet" ? element : parentWindow
         if selector.role == nil || selector.role == role {
             let texts = matchedAttributes.compactMap { name in
                 attrText(element, name).flatMap { $0.isEmpty ? nil : (name: name, text: $0) }
@@ -923,12 +924,13 @@ func run(_ command: Command) {
         print("\(action) \(describe(match, clip: listClip))")
     case .clickOn(let pid, let selector):
         let match = pick(search(pid, selector), selector)
-        // A page can show a button before its layout, so this is a miss that a retry can
-        // end, not an error.
+        // The walk can take a while, so both frames come from this moment. A page can
+        // show a button before its layout, so this is a miss that a retry can end, not an
+        // error.
         guard let frame = frameRect(match.element), !frame.isEmpty else {
             die(Exit.noMatch, "the match has no frame: \(describe(match, clip: listClip))")
         }
-        guard let window = match.window else {
+        guard let window = match.window.flatMap(frameRect) else {
             die(Exit.error, "the match is in no window: \(describe(match, clip: listClip))")
         }
         postGuarded(
