@@ -5,6 +5,7 @@ package daemon
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -13,11 +14,23 @@ import (
 	"github.com/cleotev/browser_agent/internal/proto"
 )
 
-// bindResult sends a bind_result for browser id.
+// bindResult sends a bind_result for browser id, with no directory.
 func (f *fakeHost) bindResult(t *testing.T, id, answer string) {
 	t.Helper()
+	f.sendBind(t, id, answer, nil)
+}
+
+// bindResultFor sends a bind_result that names the directory of its prompt, as the
+// extension does.
+func (f *fakeHost) bindResultFor(t *testing.T, id, answer, dir string) {
+	t.Helper()
+	f.sendBind(t, id, answer, pairedText(dir, true))
+}
+
+func (f *fakeHost) sendBind(t *testing.T, id, answer string, dir json.RawMessage) {
+	t.Helper()
 	f.send(t, proto.Envelope{V: proto.ProtocolVersion, Type: proto.TypeEvent, Name: proto.EventBindResult,
-		BrowserID: id, Answer: answer})
+		BrowserID: id, ProfileDirectory: dir, Answer: answer})
 }
 
 // bindEnd returns the end of w, or fails at the deadline.

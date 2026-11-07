@@ -369,6 +369,9 @@ func daemonRefusals(t *testing.T, launch bool) []proto.Error {
 		*versionError(proto.FromHost, 2),
 		*versionError(proto.FromExtension, 2),
 	}
+	if launch { // Only browser_launch can reach it, and its fix names that tool.
+		list = append(list, otherDirOpen("Work", "Profile 1"))
+	}
 	raws := []string{`5`, `{"a":1,"a":2}`, `{"x":1}`, `{}`, `{"tab_id":"x","url":5,"max_chars":0,"cursor":"","profile":""}`,
 		`{"tab_id":1,"url":null,"max_chars":null,"cursor":null,"profile":null}`}
 	for _, def := range buildTools(launch) {

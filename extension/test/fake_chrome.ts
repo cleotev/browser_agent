@@ -1046,8 +1046,8 @@ export function bindPrompt(id: string, client = CLIENT, args: object = {}) {
 export const bindResults = (port: FakePort) =>
   port.posted.filter((frame) => frame.name === "bind_result");
 
-export function bindResult(answer: string, browser_id = BROWSER) {
-  return { v: 1, type: "event", name: "bind_result", browser_id, answer };
+export function bindResult(answer: string, browser_id = BROWSER, profile_directory = BIND_ARGS.profile_directory) {
+  return { v: 1, type: "event", name: "bind_result", browser_id, profile_directory, answer };
 }
 
 export function clientGone(client = CLIENT) {

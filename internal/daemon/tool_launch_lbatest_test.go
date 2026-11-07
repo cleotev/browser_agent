@@ -1230,7 +1230,9 @@ func TestBindSecondConfirmKeepsFirstChoice(t *testing.T) {
 	second := mcpSend(t.Context(), cs, "browser_launch", `{"profile":"Default"}`)
 	h.waitRuns(t, 2)
 	f2 := h.connect(t, "b2") // New in the window, so the call offers only this one.
-	f2.showPrompt(t)
+	if _, args := f2.showPrompt(t); args.BrowserID != "b2" || args.ProfileDirectory != "Default" {
+		t.Errorf("prompt args %+v", args)
+	}
 
 	f1.bindResult(t, "b1", proto.AnswerConfirmed)
 	f1.finishStatus(t, "b1")
@@ -1341,44 +1343,207 @@ func TestBindOfferedDeclinedOtherDir(t *testing.T) {
 	h.wantRuns(t, 2)
 }
 
-// TestBindJoinOtherDirOfferedID: a call for another directory joins the open run of
-// the offered browser. No record comes for its directory, so it sets no choice.
-func TestBindJoinOtherDirOfferedID(t *testing.T) {
-	h, cs, notes := startProgressDaemon(t, launchOpts(t, fakechrome.Exit(0), twoProfiles))
+// homeRecord is the record that a confirm of browser b1 for the directory Default
+// writes.
+var homeRecord = pairing.Record{BrowserID: "b1", Label: "Home", ProfileDirectory: "Default"}
+
+// wantOtherDirRefusal fails unless block refuses a call because the prompt of Default
+// is open. The message and the fix must name that prompt.
+func wantOtherDirRefusal(t *testing.T, block map[string]any) {
+	t.Helper()
+	wantRefusal(t, block, proto.CodeAmbiguousBrowser, proto.SourceBuiltin)
+	const message = `the browser has an open prompt for another profile: "Home" in profile "Default"`
+	if block["message"] != message {
+		t.Errorf("message = %v, want %q", block["message"], message)
+	}
+	const fix = `Ask the user to answer the prompt for profile "Default" in Chrome, then call browser_launch again.`
+	if block["fix"] != fix {
+		t.Errorf("fix = %v, want %q", block["fix"], fix)
+	}
+}
+
+// TestBindOtherDirRefusedOfferedID: a call for another directory does not join the
+// open run of the offered browser. A join would return success for the directory of
+// that run (rule R1). The run goes on, and the refused call leaves no record and no
+// choice.
+func TestBindOtherDirRefusedOfferedID(t *testing.T) {
+	h, cs := startMCPDaemon(t, launchOpts(t, fakechrome.Exit(0), twoProfiles))
 	f := h.connect(t, "b1")
 	first := mcpSend(t.Context(), cs, "browser_launch", "")
 	f.showPrompt(t)
+	wantOtherDirRefusal(t, mcpCall(t, cs, "browser_launch", workArgs))
+	wantNoPrompt(t, h.flush(t, f))
+	h.wantRecords(t)
+
+	f.bindResult(t, "b1", proto.AnswerConfirmed)
+	f.finishStatus(t, "b1")
+	wantSuccess(t, mcpBlock(t, first))
+	h.wantRecords(t, homeRecord)
+	h.wantChoice(t, "")
+	h.wantRuns(t, 2)
+}
+
+// TestBindOtherDirRefusedAnyName: the rule is the same for each way to name the
+// directory. TestBindOtherDirRefusedOfferedID has the display name. A config profile
+// and the --profile flag are both Settings.Profile, and a call with no argument then
+// takes that choice.
+func TestBindOtherDirRefusedAnyName(t *testing.T) {
+	for _, tc := range []struct {
+		name, choice, args string
+	}{
+		{name: "directory", args: `{"profile":"Profile 1"}`},
+		{name: "config or flag", choice: "Profile 1", args: "{}"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			opts := launchOpts(t, fakechrome.Exit(0), twoProfiles)
+			opts.settings.Profile = tc.choice
+			h, cs := startMCPDaemon(t, opts)
+			f := h.connect(t, "b1")
+			first := mcpSend(t.Context(), cs, "browser_launch", `{"profile":"Default"}`)
+			f.showPrompt(t)
+			wantOtherDirRefusal(t, mcpCall(t, cs, "browser_launch", tc.args))
+			wantNoPrompt(t, h.flush(t, f))
+			h.wantChoice(t, tc.choice)
+
+			f.bindResult(t, "b1", proto.AnswerConfirmed)
+			f.finishStatus(t, "b1")
+			wantSuccess(t, mcpBlock(t, first))
+			h.wantRecords(t, homeRecord)
+			h.wantChoice(t, "Default")
+		})
+	}
+}
+
+// TestBindOtherDirRefusalCounts: a refusal is no join, so the loop breaker counts it,
+// and it stops the fourth call with no run of Chrome. The open run stays, and its
+// success clears the counts.
+func TestBindOtherDirRefusalCounts(t *testing.T) {
+	h, cs := startMCPDaemon(t, launchOpts(t, fakechrome.Exit(0), twoProfiles))
+	f := h.connect(t, "b1")
+	first := mcpSend(t.Context(), cs, "browser_launch", "")
+	f.showPrompt(t)
+	for i := range loopLimit {
+		wantOtherDirRefusal(t, mcpCall(t, cs, "browser_launch", workArgs))
+		if n := h.failCount("browser_launch", workArgs); n != i+1 {
+			t.Errorf("count after refusal %d is %d", i+1, n)
+		}
+	}
+	wantRefusal(t, mcpCall(t, cs, "browser_launch", workArgs), proto.CodeRepeatedFailure, proto.SourceBuiltin)
+	h.wantRuns(t, 1+loopLimit)
+	if n := h.failCount("browser_launch", ""); n != 0 {
+		t.Errorf("count of the first call %d, want 0", n)
+	}
+
+	f.bindResult(t, "b1", proto.AnswerConfirmed)
+	f.finishStatus(t, "b1")
+	wantSuccess(t, mcpBlock(t, first))
+	if n := h.failCount("browser_launch", workArgs); n != 0 {
+		t.Errorf("count after the success %d, want 0", n)
+	}
+}
+
+// TestBindRepeatOtherSpellingJoins: the rule compares directories, so a display name
+// and its directory are one directory, and the join does not count. A join ends in a
+// failure, as in TestBindRepeatJoinsNoCount.
+func TestBindRepeatOtherSpellingJoins(t *testing.T) {
+	h, cs, notes := startProgressDaemon(t, launchOpts(t, fakechrome.Exit(0), twoProfiles))
+	f := h.connect(t, "b1")
+	first := mcpSend(t.Context(), cs, "browser_launch", `{"profile":"Profile 1"}`)
+	f.showPrompt(t)
 	join := mcpSendToken(t.Context(), cs, "browser_launch", workArgs, "join")
+	waitUntil(t, "the join", func() bool { return notes.count() == 1 })
+	wantNoPrompt(t, h.flush(t, f))
+	f.close()
+	wantRefusal(t, mcpBlock(t, first), proto.CodeNoBrowser, proto.SourceBuiltin)
+	wantRefusal(t, mcpBlock(t, join), proto.CodeNoBrowser, proto.SourceBuiltin)
+	if n := h.failCount("browser_launch", workArgs); n != 0 {
+		t.Errorf("count of the join %d, want 0", n)
+	}
+	h.wantRuns(t, 1)
+}
+
+// TestBindNoProfileJoinsRunWithDir: a call with no profile and no choice names no
+// directory, so it joins the run. Its header names the directory of that run.
+func TestBindNoProfileJoinsRunWithDir(t *testing.T) {
+	h, cs, notes := startProgressDaemon(t, launchOpts(t, fakechrome.Exit(0), twoProfiles))
+	f := h.connect(t, "b1")
+	first := mcpSend(t.Context(), cs, "browser_launch", workArgs)
+	f.showPrompt(t)
+	join := mcpSendToken(t.Context(), cs, "browser_launch", "{}", "join")
 	waitUntil(t, "the join", func() bool { return notes.count() == 1 })
 	wantNoPrompt(t, h.flush(t, f))
 	f.bindResult(t, "b1", proto.AnswerConfirmed)
 	f.finishStatus(t, "b1")
 	f.finishStatus(t, "b1")
 	wantSuccess(t, mcpBlock(t, first))
-	wantStarted(t, mcpBlock(t, join), false)
-	h.wantRecords(t, pairing.Record{BrowserID: "b1", Label: "Home", ProfileDirectory: "Default"})
-	h.wantChoice(t, "")
-	h.wantRuns(t, 2)
+	block := mcpBlock(t, join)
+	wantStarted(t, block, false)
+	browser := block["browser"].(map[string]any)
+	if browser["label"] != "Work" || browser["profile"] != "Profile 1" {
+		t.Errorf("browser = %v", browser)
+	}
+	h.wantRecords(t, workRecord)
+	h.wantRuns(t, 1)
 }
 
-// TestBindJoinOtherDirNoCount: the join at the end of a window does not count. The
-// run ends in a failure, because a success clears all counts.
-func TestBindJoinOtherDirNoCount(t *testing.T) {
-	h, cs, notes := startProgressDaemon(t, launchOpts(t, fakechrome.Exit(0), twoProfiles))
-	f := h.connect(t, "b1")
-	first := mcpSend(t.Context(), cs, "browser_launch", "")
-	f.showPrompt(t)
-	join := mcpSendToken(t.Context(), cs, "browser_launch", workArgs, "join")
-	waitUntil(t, "the join", func() bool { return notes.count() == 1 })
-	f.close()
-	wantRefusal(t, mcpBlock(t, first), proto.CodeNoBrowser, proto.SourceBuiltin)
-	wantRefusal(t, mcpBlock(t, join), proto.CodeNoBrowser, proto.SourceBuiltin)
-	if n := h.failCount("browser_launch", ""); n != 1 {
-		t.Errorf("count of the first call %d, want 1", n)
-	}
-	if n := h.failCount("browser_launch", workArgs); n != 0 {
-		t.Errorf("count of the join %d, want 0", n)
-	}
+// TestBindTwoDaemonsOtherDirRefused: the extension holds one prompt for each browser,
+// and it refuses the bind_prompt of a second daemon for another directory. That
+// refusal ends the run of the second daemon. So the answer writes only the directory
+// that the prompt showed, also when the second daemon gets the bind_result too.
+// prompt_router.test.ts tests the refusal itself.
+func TestBindTwoDaemonsOtherDirRefused(t *testing.T) {
+	first, cs1 := startMCPDaemon(t, launchOpts(t, fakechrome.Exit(0), twoProfiles))
+	f1 := first.connect(t, "b1")
+	opts := launchOpts(t, fakechrome.Exit(0), twoProfiles)
+	opts.store = first.store
+	second, cs2 := startMCPDaemon(t, opts)
+	f2 := second.connect(t, "b1")
+
+	ch1 := mcpSend(t.Context(), cs1, "browser_launch", `{"profile":"Default"}`)
+	f1.showPrompt(t)
+	ch2 := mcpSend(t.Context(), cs2, "browser_launch", workArgs)
+	prompt := f2.nextControl(t, proto.ControlBindPrompt)
+	f2.send(t, proto.NewResponseError(prompt.ID, otherDirOpen("Home", "Default")))
+	wantOtherDirRefusal(t, mcpBlock(t, ch2))
+	second.wantChoice(t, "")
+	first.wantRecords(t)
+
+	f2.bindResultFor(t, "b1", proto.AnswerConfirmed, "Default")
+	f1.bindResultFor(t, "b1", proto.AnswerConfirmed, "Default")
+	f1.finishStatus(t, "b1")
+	wantSuccess(t, mcpBlock(t, ch1))
+	first.wantRecords(t, homeRecord)
+	second.wantNoLines(t, f2)
+}
+
+// TestBindAnswerOtherDirDropped: the user answers the old prompt of another directory
+// in the moment after this daemon sent its bind_prompt. That answer is not for this
+// run, whose prompt opens after it, so only the answer that names its directory ends
+// the run. Each first answer is the opposite of the second, so a run that takes it
+// has the wrong end.
+func TestBindAnswerOtherDirDropped(t *testing.T) {
+	t.Run("the other is a decline", func(t *testing.T) {
+		h, cs := startMCPDaemon(t, launchOpts(t, fakechrome.Exit(0), twoProfiles))
+		f := h.connect(t, "b1")
+		ch := mcpSend(t.Context(), cs, "browser_launch", workArgs)
+		f.showPrompt(t)
+		f.bindResultFor(t, "b1", proto.AnswerDeclined, "Default")
+		f.bindResultFor(t, "b1", proto.AnswerConfirmed, "Profile 1")
+		f.finishStatus(t, "b1")
+		wantSuccess(t, mcpBlock(t, ch))
+		h.wantRecords(t, workRecord)
+	})
+
+	t.Run("the other is a confirm", func(t *testing.T) {
+		h, cs := startMCPDaemon(t, launchOpts(t, fakechrome.Exit(0), twoProfiles))
+		f := h.connect(t, "b1")
+		ch := mcpSend(t.Context(), cs, "browser_launch", workArgs)
+		f.showPrompt(t)
+		f.bindResultFor(t, "b1", proto.AnswerConfirmed, "Default")
+		f.bindResultFor(t, "b1", proto.AnswerDeclined, "Profile 1")
+		wantRefusal(t, mcpBlock(t, ch), proto.CodeBindDeclined, proto.SourceUser)
+		h.wantRecords(t)
+	})
 }
 
 // TestBindRunStaysThroughWrite holds the write of a confirm on the pairing lock. The
@@ -1442,7 +1607,7 @@ func TestBindRunEndsOnExit(t *testing.T) {
 func TestBindNoSpawnDuringExit(t *testing.T) {
 	h := startDaemon(t, launchOpts(t, fakechrome.Exit(0), twoProfiles))
 	h.stop()
-	end := h.offer(context.Background(), launchTarget{dir: "Default", label: "Home"}, "b1", false)
+	end := h.offer(launchTarget{dir: "Default", label: "Home"}, "b1", false)
 	if end.run == nil {
 		t.Fatalf("end = %+v, want a run", end)
 	}

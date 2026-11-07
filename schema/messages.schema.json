@@ -292,6 +292,7 @@
         "type": { "const": "event" },
         "name": { "const": "bind_result" },
         "browser_id": { "$ref": "#/$defs/browser_id" },
+        "profile_directory": { "type": "string" },
         "answer": { "enum": ["confirmed", "declined"] }
       }
     },
