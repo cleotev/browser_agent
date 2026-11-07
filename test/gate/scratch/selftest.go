@@ -181,36 +181,6 @@ func (h *Harness) saveWindow(pid int, failure error) error {
 	return fmt.Errorf("%w; bars shown: %s; saved %s, %s, %s", failure, bars, listNote, windowsNote, shotNote)
 }
 
-// barTexts returns the text of each bar in a uidrive list, or "none" if the list has
-// no bar. So a failure names a bar that shows in place of the debugger bar.
-func barTexts(list string) string {
-	var texts []string
-	barDepth, bars := -1, 0
-	for _, line := range strings.Split(list, "\n") {
-		depth := lineDepth(line)
-		switch {
-		case strings.Contains(line, `AXTitle="Infobar"`):
-			barDepth = depth
-			bars++
-		case barDepth >= 0 && depth <= barDepth:
-			barDepth = -1
-		case barDepth >= 0 && strings.Contains(line, "role=AXStaticText"):
-			if _, value, ok := strings.Cut(line, "AXValue="); ok {
-				value, _, _ = strings.Cut(value, " frame=")
-				value, _, _ = strings.Cut(value, " AXHelp=") // The one text after AXValue.
-				texts = append(texts, value)
-			}
-		}
-	}
-	switch {
-	case len(texts) > 0:
-		return strings.Join(texts, ", ")
-	case bars > 0:
-		return fmt.Sprintf("%d with no text", bars)
-	}
-	return "none"
-}
-
 // lineDepth reads depth=N of a uidrive line, and -1 if the line has none.
 func lineDepth(line string) int {
 	depth := -1

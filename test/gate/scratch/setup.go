@@ -222,6 +222,9 @@ type SetupOptions struct {
 	Ext     string // The unpacked extension folder.
 	Profile string
 	Owner   int
+	// NoSeed leaves the count of the session restore bar as Chrome wrote it, so the
+	// next start can show that bar. The gate seeds, and only the bar study does not.
+	NoSeed bool
 }
 
 // Setup runs the setup run of spec 17.1: it loads the extension so that it stays in
@@ -244,6 +247,10 @@ func (h *Harness) Setup(o SetupOptions) (string, error) {
 		return "", err
 	}
 	p.finish()
+	if o.NoSeed {
+		h.logf("note: no seed, so the bar of the session restore can hide the debugger bar")
+		return id, nil
+	}
 	if err := h.seedProfile(o.Profile); err != nil {
 		return "", err
 	}

@@ -569,6 +569,11 @@ func TestUsageExitsTwo(t *testing.T) {
 		{"watch", "--home", "/x"},
 		{"prepare", "stray"},
 		{"preflight", "stray"},
+		{"barstudy", "stray"},
+		{"barstudy", "--every", "0s"},
+		{"barstudy", "--hold", "-1s"},
+		{"barstudy", "--restarts", "4"},
+		{"barstudy", "--restarts", "-1"},
 	}
 	for _, args := range cases {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
@@ -602,6 +607,18 @@ func TestSetupNeedsNoUidrive(t *testing.T) {
 	b := newBed(t, "load-error")
 	_, stderr, code := b.run(t, "setup", "--ext", stubext(t))
 	if code != 1 || !strings.Contains(stderr, "Extensions.loadUnpacked") || strings.Contains(stderr, "uidrive") {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+	b.waitClean(t)
+}
+
+// --no-seed is a flag of setup: the run reaches the load in Chrome, where an unknown
+// flag would exit 2 first.
+func TestSetupNoSeedFlagParses(t *testing.T) {
+	t.Parallel()
+	b := newBed(t, "load-error")
+	_, stderr, code := b.run(t, "setup", "--no-seed", "--ext", stubext(t))
+	if code != 1 || !strings.Contains(stderr, "Extensions.loadUnpacked") {
 		t.Fatalf("exit %d: %s", code, stderr)
 	}
 	b.waitClean(t)
@@ -669,6 +686,37 @@ func TestDryRunStartsNoChrome(t *testing.T) {
 	}
 	if list := listFiles(t, tmp); !slices.Equal(list, []string{tmp}) {
 		t.Errorf("a dry run wrote %q", list)
+	}
+}
+
+// The bar study checks the grants before it writes a folder or starts a Chrome.
+func TestBarStudyRefusesBeforeChrome(t *testing.T) {
+	t.Parallel()
+	for name, state := range map[string]string{
+		"locked":   grantState(true, true, true),
+		"no grant": grantState(false, true, false),
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			tmp := filepath.Join(dir, "tmp")
+			if err := os.Mkdir(tmp, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			chrome, ran := gatetest.FakeApp(t, testedVersion)
+			uidrive := writeFile(t, filepath.Join(dir, "uidrive"), state, 0o700)
+			cmd := exec.Command(scratchBin, "barstudy")
+			cmd.Env = append(os.Environ(), scratch.EnvChrome+"="+chrome, scratch.EnvUIDrive+"="+uidrive, "TMPDIR="+tmp)
+			var exit *exec.ExitError
+			if err := cmd.Run(); !errors.As(err, &exit) || exit.ExitCode() != 1 {
+				t.Fatalf("err = %v, want exit 1", err)
+			}
+			if _, err := os.Stat(ran); err == nil {
+				t.Error("a refused study ran Chrome")
+			}
+			if list := listFiles(t, tmp); !slices.Equal(list, []string{tmp}) {
+				t.Errorf("a refused study wrote %q", list)
+			}
+		})
 	}
 }
 

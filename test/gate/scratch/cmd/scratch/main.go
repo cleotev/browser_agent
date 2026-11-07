@@ -23,7 +23,7 @@ import (
 	"github.com/cleotev/browser_agent/test/gate/scratch"
 )
 
-const usage = "usage: scratch prepare|setup|start|stop|debug|second|pid|adopt|watch|preflight [flags]"
+const usage = "usage: scratch prepare|setup|start|stop|debug|second|pid|adopt|watch|preflight|barstudy [flags]"
 
 func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
 
@@ -35,6 +35,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	verbs := map[string]func([]string, io.Writer, io.Writer) error{
 		"prepare": prepare, "setup": setup, "start": start, "stop": stop, "debug": debug,
 		"second": second, "pid": pid, "adopt": adopt, "watch": watch, "preflight": preflight,
+		"barstudy": barstudy,
 	}
 	verb, ok := verbs[args[0]]
 	if !ok {
@@ -171,7 +172,9 @@ func setup(args []string, stdout, stderr io.Writer) error {
 	f := newFlags("setup", stderr)
 	f.addRun()
 	var ext string
+	var noSeed bool
 	f.StringVar(&ext, "ext", "", "unpacked extension folder")
+	f.BoolVar(&noSeed, "no-seed", false, "keep the count of the session restore bar, so that bar can show")
 	if err := f.parse(args, false); err != nil {
 		return err
 	}
@@ -182,7 +185,7 @@ func setup(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	id, err := h.Setup(scratch.SetupOptions{Ext: ext, Profile: f.profile, Owner: f.ownerOr(os.Getpid())})
+	id, err := h.Setup(scratch.SetupOptions{Ext: ext, Profile: f.profile, Owner: f.ownerOr(os.Getpid()), NoSeed: noSeed})
 	if err != nil {
 		return err
 	}
@@ -325,6 +328,44 @@ func watch(args []string, _, stderr io.Writer) error {
 		return err
 	}
 	return f.harnessOn(scratch.Layout{Home: home}, stderr).Watch(f.owner)
+}
+
+// barstudy runs the bar study of #72 in its own folders, as preflight runs its
+// self-test. It needs uidrive with its grants before any Chrome starts.
+func barstudy(args []string, stdout, stderr io.Writer) error {
+	f := newFlags("barstudy", stderr)
+	f.addWaits()
+	o := scratch.DefaultBarStudy
+	f.DurationVar(&o.Hold, "hold", o.Hold, "how long the first start runs before the press of close")
+	f.DurationVar(&o.Every, "every", o.Every, "time between two reads of the window")
+	f.IntVar(&o.Restarts, "restarts", 0, "starts after the first one, each only read")
+	f.DurationVar(&o.RestartHold, "restart-hold", o.RestartHold, "how long each later start is read")
+	if err := f.parse(args, false); err != nil {
+		return err
+	}
+	if o.Every <= 0 || o.Hold < 0 || o.RestartHold < 0 || o.Restarts < 0 || o.Restarts > 3 {
+		return usageError{"--every must be positive, the holds not negative, and --restarts 0 to 3"}
+	}
+	l, out := scratch.BarStudyLayout()
+	h := f.harnessOn(l, stderr)
+	bin, err := scratch.FindUIDrive()
+	if err != nil {
+		return err
+	}
+	d := scratch.UIDrive{Bin: bin}
+	g, err := d.Check()
+	if err != nil {
+		return err
+	}
+	if err := g.ReadyToPress(); err != nil {
+		return err
+	}
+	h.Driver = d
+	ext, err := scratch.BarStudyDir()
+	if err != nil {
+		return err
+	}
+	return h.BarStudy(ext, out, o, stdout)
 }
 
 func preflight(args []string, stdout, stderr io.Writer) error {

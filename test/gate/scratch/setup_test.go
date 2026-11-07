@@ -287,6 +287,24 @@ func TestSetupSeedsItsProfile(t *testing.T) {
 	}
 }
 
+// NoSeed leaves the count that Chrome wrote, so the bar of the session restore can
+// show at the next start. That is what the bar study needs (#72).
+func TestSetupNoSeedKeepsCount(t *testing.T) {
+	b, o := setupBed(t, "ok")
+	o.NoSeed = true
+	path := writePrefs(t, b.l, DefaultProfile, `{"browser":{"session_restore_infobar_times_shown":1}}`)
+	if _, err := b.Setup(o); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `{"browser":{"session_restore_infobar_times_shown":1}}`; string(data) != want {
+		t.Errorf("Preferences = %s, want %s", data, want)
+	}
+}
+
 func TestSeedProfileMissingFileWritesNothing(t *testing.T) {
 	b, _ := setupBed(t, "ok")
 	if err := b.seedProfile(DefaultProfile); err != nil {

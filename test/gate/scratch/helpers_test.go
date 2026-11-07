@@ -245,13 +245,17 @@ func waitDeadPid(t *testing.T, pid int, limit time.Duration) {
 	}
 }
 
-// fakeDriver records calls.
+// fakeDriver records calls. With listFn set, list returns its text, and match and
+// pressAt answer for the bar study.
 type fakeDriver struct {
-	mu      sync.Mutex
-	calls   []string
-	onPress func() error
-	shotErr error
-	listErr error
+	mu        sync.Mutex
+	calls     []string
+	onPress   func() error
+	onPressAt func(index int) error
+	shotErr   error
+	listErr   error
+	listFn    func() string
+	matches   string
 }
 
 func (d *fakeDriver) record(call string) {
@@ -273,7 +277,23 @@ func (d *fakeDriver) list(pid int) (string, error) {
 	if d.listErr != nil {
 		return "", d.listErr
 	}
+	if d.listFn != nil {
+		return d.listFn(), nil
+	}
 	return "the list\n", nil
+}
+
+func (d *fakeDriver) match(pid int, role, name string) (string, error) {
+	d.record(fmt.Sprintf("match %d %s %s", pid, role, name))
+	return d.matches, nil
+}
+
+func (d *fakeDriver) pressAt(pid int, role, name string, index int) error {
+	d.record(fmt.Sprintf("pressAt %d %s %s %d", pid, role, name, index))
+	if d.onPressAt != nil {
+		return d.onPressAt(index)
+	}
+	return nil
 }
 
 func (d *fakeDriver) windows(pid int) (string, error) {

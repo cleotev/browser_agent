@@ -55,7 +55,7 @@ Only one Chrome holds a scratch folder. `start`, `setup`, and `debug` refuse a l
 | Verb | Flags | What it does |
 |---|---|---|
 | `prepare` | `--home`, `--root`, `--out` | Makes a clean run and prints the `export` lines. |
-| `setup` | `--ext` (required), `--profile`, `--owner` | Loads an unpacked extension with a flagged Chrome: the CDP command `Extensions.loadUnpacked`, then a reload through `chrome.developerPrivate`, so the load lasts. It opens no file panel, sends no key, and needs no `uidrive`. See [The real preferences file](#the-real-preferences-file). It writes `gate/ext.json`, ends Chrome, sets a count in the `Preferences` of the profile (see [Debugger bar](#debugger-bar)), and prints the extension ID. The manifest needs a `key`. |
+| `setup` | `--ext` (required), `--profile`, `--owner`, `--no-seed` | Loads an unpacked extension with a flagged Chrome: the CDP command `Extensions.loadUnpacked`, then a reload through `chrome.developerPrivate`, so the load lasts. It opens no file panel, sends no key, and needs no `uidrive`. See [The real preferences file](#the-real-preferences-file). It writes `gate/ext.json`, ends Chrome, sets a count in the `Preferences` of the profile (see [Debugger bar](#debugger-bar)), and prints the extension ID. With `--no-seed` it sets no count, so the next start can show the bar of the session restore. The gates keep the seed. The manifest needs a `key`. |
 | `start` | `--profile`, `--owner` | Starts Chrome with `--profile-directory=<profile>` as its only flag. The default profile is `Default`, and a profile must be one folder name. It prints the pid once the lock names it. |
 | `stop` | `--pass` | Stops all recorded pids. See [Teardown](#teardown). |
 | `debug` | `--ext-id`, `--timeout`, `--profile`, `--owner`, then `<snippet.js>...` | Starts a flagged Chrome, and evaluates each file in the extension worker. It prints one JSON line for each file, `{"file":...,"value":...,"exception":...}`, and ends Chrome. It exits 1 if a snippet threw. The ID comes from `gate/ext.json` by default. `--timeout` is the limit of the evaluate of each file, 30 s by default. The search for the worker and the attach have their own fixed limits. |
@@ -63,9 +63,10 @@ Only one Chrome holds a scratch folder. `start`, `setup`, and `debug` refuse a l
 | `pid` | none | Prints the pid that holds the scratch lock. It exits 1 if no live process does. A process that started after the lock was written does not hold it, because it only reuses the pid of a dead Chrome. |
 | `adopt` | `--owner` | Records the pid that holds the lock, by the rule of `pid`, and starts a watcher. Use it for a Chrome that `browser_launch` started. It prints the pid and exits 1 with no live lock. A recorded pid stays as it is. |
 | `preflight` | none | See [Preflight](#preflight). |
+| `barstudy` | `--hold` (55 s), `--every` (2 s), `--restarts` (0 to 3), `--restart-hold` (12 s) | Runs the bar study in its own folders. See [The bar study](#the-bar-study). |
 | `watch` | `--home`, `--owner` | Internal. `start`, `setup`, `debug`, and `adopt` run it. |
 
-`setup`, `start`, `stop`, `debug`, `second`, `adopt`, `watch`, and `preflight` also take `--lock-wait` (15 s) and `--stop-wait` (15 s). These are for tests. A debug run has no way to last across two calls, because its pipe dies with the process, so pass all snippets to one `debug`.
+`setup`, `start`, `stop`, `debug`, `second`, `adopt`, `watch`, `preflight`, and `barstudy` also take `--lock-wait` (15 s) and `--stop-wait` (15 s). These are for tests. A debug run has no way to last across two calls, because its pipe dies with the process, so pass all snippets to one `debug`.
 
 **`prepare` refuses** a relative path, the real home, a root too long for the daemon sockets, and an `--out` inside the home, the root, or a repository. It refuses a folder that is not empty and has no marker. It also refuses a live lock that no record names, and the message has the pid. It keeps an absolute `LBA_GATE_OUT` that is already set.
 
@@ -97,9 +98,10 @@ $TMPDIR/lba-gate/          mode 0700
   out/                     the default LBA_GATE_OUT
   failed-<UTC stamp>/      an old home and root, moved aside by prepare
   preflight/               home, root, and out of the self-test
+  barstudy/                home, root, and out of the bar study
 ```
 
-`preflight` has its own folders, so it never touches a run in progress.
+`preflight` and `barstudy` each have their own folders, so they never touch a run in progress.
 
 ## Guards
 
@@ -187,6 +189,33 @@ The self-test presses Cancel on the real debugger bar, and it must see `detach:c
 - Why the same self-test passed before, at 18:16 on 2026-11-05 and in the last two runs of #56. A pass removes the home, so no passing home exists to compare. Only `EnabledV1` lists `MigratedSessionRestore`, and all three kept homes of this failure have `Control`. So the arm may decide it. No run with no seed in the arm `EnabledV1` was seen, so that is a lead and no proof.
 - Which rule of Chrome keeps the debugger bar back. The source that was read, Chromium `main` and not the 156 build, shows no limit of one bar. So the key or the count can change in a later Chrome, and the seed then does nothing. The reason then names the bar under `bars shown:`.
 - The same bar in a real profile. A user whose Chrome shows that bar may not see the debugger bar, and so not its Cancel, until they close it. No run tested this.
+
+### The bar study
+
+`scratch barstudy` shows what Chrome does with the debugger bar while another bar is in the window (#72, spec 12.1). It runs the extension in `test/gate/barstudy` on a profile that `setup --no-seed` made, so the bar of the session restore can show. It never runs on a real profile.
+
+1. It checks the grants with `uidrive check`: Accessibility and an unlocked screen. With a failure it starts no Chrome and writes no folder. A window image needs Screen Recording too, and a missing image is only a `NOTE`.
+2. It prepares `$TMPDIR/lba-gate/barstudy`, writes the stub host, runs `setup --no-seed`, and starts Chrome with `--profile-directory=Default` only.
+3. The worker opens one background tab in a group `agent · barstudy`, as LBA does, and attaches the debugger to it. Then it changes the window at fixed times after the attach: at 15 s it navigates the front tab to `about:blank`, at 30 s it opens a new tab in front, and at 45 s it brings the agent tab to the front. It logs each step, and the height of the front tab on each change, because a bar above the page makes the page smaller.
+4. The study reads the window every `--every` for `--hold`, and prints one `READ` line for each read. Each change of state saves the full list and a window image of the scratch pid in the evidence folder.
+5. Then it presses the close button of the first bar that is not the debugger bar, as a person would. It finds the button by its frame inside that bar, and presses it by `--index`, by the pid. It reads until the debugger bar and Cancel show, for at most 15 s, and presses Cancel. `detach:canceled_by_user` must follow.
+6. Each later start of `--restarts` only reads, for `--restart-hold`, which ends before the first step of the worker.
+7. `stop --pass` ends the run, so the real Chrome pids are checked.
+
+A press needs no key and no click, so the study moves neither the keyboard nor the pointer. Each start of Chrome still takes the focus for a moment.
+
+| Line | Meaning |
+|---|---|
+| `PREFS <start> times_shown=… restore_on_startup=… exit_type=…` | Values that the bar depends on, from the scratch `Preferences` after Chrome ended. `setup` is the value after the setup run. |
+| `EVIDENCE <folder>` | The evidence folder of this run: `read-NN.ax.txt`, `read-NN.png`, and `port-<start>.log`. |
+| `START <n> pid=<pid>` | A start of Chrome. |
+| `READ +<s> <phase> other=<texts> debugger=<shown or hidden> cancel=<yes or no> group=<yes or no>` | One read. `other` holds the text of each bar that is not the debugger bar. `group` says that the tab group of the worker shows in the tab strip. The time counts from the first `attached` line. |
+| `PRESS +<s> close of <text> index=<n>` | The press of the close button of that bar. |
+| `SHOWN <s> after the close` | The debugger bar and Cancel showed. |
+| `NOTE no other bar to close: …` | The window showed no other bar, which is a result too. |
+| `WORKER <start> +<s> <text>` | A line of the worker, with its own time on the same base. |
+
+The exit is 0 when the run went through, whatever the window showed, and 1 on a failure of the run. A failure keeps the home and names it.
 
 ## The real preferences file
 
