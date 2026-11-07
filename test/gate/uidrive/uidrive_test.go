@@ -297,6 +297,106 @@ func TestFrontParse(t *testing.T) {
 	}
 }
 
+// key and type take one spec or one text, so an extra word is a usage error. A text can
+// look like a flag.
+func TestKeyUsage(t *testing.T) {
+	t.Parallel()
+	bin := buildUidrive(t)
+	for _, args := range [][]string{
+		{"usage-check", "key", "1", "cmd+shift+g"},
+		{"usage-check", "type", "1", "chrome://extensions"},
+		{"usage-check", "type", "1", "--tap"}, // A text can look like a flag.
+	} {
+		if got := exitCode(t, bin, args...); got != 0 {
+			t.Errorf("%q: exit %d, want 0", args, got)
+		}
+	}
+	for _, args := range [][]string{
+		{"usage-check", "key", "1"},
+		{"usage-check", "key", "1", "return", "--tap"},
+		{"usage-check", "key", "1", "cmd+nosuch"},
+		{"usage-check", "type", "1"},
+		{"usage-check", "type", "1", "text", "--tap"},
+		{"usage-check", "type", "1", "a\nb"},
+	} {
+		if got := exitCode(t, bin, args...); got != exitUsage {
+			t.Errorf("%q: exit %d, want %d", args, got, exitUsage)
+		}
+	}
+}
+
+// Rows of the window list, front to back, in the form of key-focus-parse. They come from
+// the live run of 2026-11-07 (#73): the scratch Chrome is pid 476, the test panel is pid
+// 900, and the display is 1920 by 1080 points.
+const (
+	rowDisplay  = "display 0 0 1920 1080"
+	rowMenuBar  = "window 1 176 24 0 0 1920 30"
+	rowDock     = "window 2 556 20 0 0 1920 1080"
+	rowCursor   = "window 3 176 2147483630 399 803 42 61"
+	rowChrome   = "window 10 476 0 22 52 1200 923"
+	rowTerminal = "window 20 547 0 599 360 860 505"
+	rowPanel    = "window 30 900 3 40 871 220 88"
+	rowPanelL0  = "window 31 900 0 40 871 220 88"
+	rowMenu     = "window 11 476 101 285 133 192 366" // A context menu of the pid.
+)
+
+func rows(lines ...string) string { return strings.Join(lines, "\n") }
+
+// The check must refuse on any window of another pid above the top window of the pid,
+// and pass the menu bar, the Dock, the cursor, and windows below. key-focus-parse has no
+// path to input, so this runs the decision of every key with no key.
+func TestKeyFocusParse(t *testing.T) {
+	t.Parallel()
+	bin := buildUidrive(t)
+	normal := []string{rowDisplay, rowMenuBar, rowDock}
+	with := func(more ...string) string { return rows(slices.Concat(normal, more)...) }
+	for _, c := range []struct {
+		name, rows string
+		want       int
+	}{
+		{"Chrome on top", with(rowChrome, rowTerminal), 0},
+		{"the cursor above", with(rowCursor, rowChrome), 0},
+		{"a menu and a help tag of the pid above", with(rowMenu, "window 12 476 0 41 1016 260 22", rowChrome), 0},
+		{"a floating panel above", with(rowPanel, rowChrome), exitFocusGuard},
+		{"a panel in layer 0 above", with(rowPanelL0, rowChrome), exitFocusGuard},
+		{"a panel between a menu of the pid and its window", with(rowMenu, rowPanel, rowChrome), exitFocusGuard},
+		{"a strip in layer 0 at the top", with("window 40 900 0 0 0 1920 30", rowChrome), exitFocusGuard},
+		{"a tall window in the menu layer", with("window 41 900 24 0 0 400 300", rowChrome), exitFocusGuard},
+		{"a menu bar item off the top", with("window 42 900 25 100 40 30 30", rowChrome), exitFocusGuard},
+		{"a menu bar item at the top", with("window 43 900 25 1500 0 30 30", rowChrome), 0},
+		{"a window of layer 0 over the display", with("window 44 900 0 0 0 1920 1080", rowChrome), exitFocusGuard},
+		{"a system window over the display", with("window 46 176 2147483646 0 0 1920 1080", rowChrome), 0},
+		{"a menu bar on a second display", rows(rowDisplay, "display 1920 0 1280 800", "window 45 176 24 1920 0 1280 30", rowChrome), 0},
+		{"a menu bar row with no display", rows(rowMenuBar, rowChrome), exitFocusGuard},
+		{"no window of the pid", with(rowTerminal), 0},
+		{"no window of the pid and a panel", with(rowPanel, rowTerminal), exitFocusGuard},
+		{"no window of the pid and a panel in layer 0", with(rowPanelL0, rowTerminal), 0},
+		{"no rows", rowDisplay, 0},
+	} {
+		if got := exitCode(t, bin, "key-focus-parse", "476", c.rows); got != c.want {
+			t.Errorf("%s: exit %d, want %d", c.name, got, c.want)
+		}
+	}
+	for _, args := range [][]string{
+		{"key-focus-parse"},
+		{"key-focus-parse", "476"},
+		{"key-focus-parse", "476", rowChrome, "extra"},
+		{"key-focus-parse", "abc", rowChrome},
+		{"key-focus-parse", "476", "window 1 2 3"},
+		{"key-focus-parse", "476", "window 1 476 0 0 0 10 x"},
+		{"key-focus-parse", "476", "window 1 476 0 0 0 10 10 9"},
+		{"key-focus-parse", "476", "window -1 476 0 0 0 10 10"},
+		{"key-focus-parse", "476", "window 0 476 0 0 0 10 10"},
+		{"key-focus-parse", "476", "window 1 0 0 0 0 10 10"},
+		{"key-focus-parse", "476", "display 0 0 10"},
+		{"key-focus-parse", "476", "screen 0 0 10 10"},
+	} {
+		if got := exitCode(t, bin, args...); got != exitUsage {
+			t.Errorf("%q: exit %d, want %d", args, got, exitUsage)
+		}
+	}
+}
+
 // The live query reads one of two ways, and neither may pass as pid 1.
 func TestFrontPrintsPidOrFailsClosed(t *testing.T) {
 	t.Parallel()

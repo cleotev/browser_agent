@@ -352,6 +352,29 @@ func TestPrefsCodeIsStatOnly(t *testing.T) {
 	}
 }
 
+// uidrive posts each key with postToPid, so a key can land only in the scratch pid. The
+// global tap has no target, and the live run of #73 showed no key that needs it. An event
+// tap could also change or send a key for the whole system.
+func TestKeysGoByPid(t *testing.T) {
+	root, err := repo.Root()
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(root, "test", "gate", "uidrive", "main.swift"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	code := string(data)
+	if n := strings.Count(code, ".postToPid("); n != 1 {
+		t.Errorf("main.swift has %d postToPid calls, want 1", n)
+	}
+	for _, word := range []string{".post(tap:", ".postToPSN(", ".tapCreate("} {
+		if strings.Contains(code, word) {
+			t.Errorf("main.swift has %s", word)
+		}
+	}
+}
+
 // buildLine is the root and the words of the one go build line of make build.
 type buildLine struct {
 	root  string
