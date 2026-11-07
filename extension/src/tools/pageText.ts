@@ -44,7 +44,7 @@ function isEditable(node: AXNode): boolean {
   return properties.some((property) => property?.name === "editable" && !NOT_EDITABLE.has(property.value?.value));
 }
 
-// A skip here loses text of the page, so it sets `skipped_editable` (spec 17.1, Tool
+// A skip here can lose text of the page, so it sets `skipped_editable` (spec 17.1, Tool
 // details, item 7). A form field is out: most pages have one, and it holds what a person
 // typed, so a plain form must not look like a page with hidden content. A native text
 // control has a field role and `plaintext`, and `<select>` has no entry. `richtext` on a

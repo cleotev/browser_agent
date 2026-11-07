@@ -198,6 +198,9 @@ func readSuccess(o toolOutcome) (innerResult, bool) {
 	if inner.Page != nil && (inner.TabID == nil || !inner.Page.Untrusted) {
 		return innerResult{}, false
 	}
+	if inner.Page != nil && inner.Page.SkippedEditable && inner.Page.Text == nil {
+		return innerResult{}, false
+	}
 	if o.Result != nil {
 		inner.Result = o.Result
 	}

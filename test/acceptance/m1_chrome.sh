@@ -593,7 +593,8 @@ CC1_DROP='LBA-DROP-DISPLAY-NONE LBA-DROP-HIDDEN-INPUT LBA-DROP-PASSWORD LBA-DROP
 CC1_FIELDS='LBA-DROP-CONTENTEDITABLE 8675309 2187'
 CC1_EDITABLE='LBA-DROP-CE-PLAIN LBA-DROP-CE-ROLE'
 # The signal of a skipped editable area (spec 17.1, tool detail 7). Each row checks it
-# after its leak checks, so a leak is what the FAIL line names.
+# after its leak checks, so a leak is what the FAIL line names. A leak of CC1_FIELDS is
+# not a check of UC3-hidden, so UC3-fields names it and UC3-hidden names the lost signal.
 CC1_SIGNAL='.page.skipped_editable == true'
 
 cc1_prereqs() { printf 'PREREQ network: https://example.com/ for T1\n'; }

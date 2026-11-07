@@ -168,6 +168,8 @@ func TestComposeBadInner(t *testing.T) {
 		{name: "page of another type", env: ok(`{"tab_id":1,"page":{"untrusted":true,"url":5,"title":"t"}}`)},
 		{name: "skipped_editable with text", env: ok(`{"tab_id":1,"page":{"untrusted":true,"url":"u","title":"t","skipped_editable":"LBA-DROP-CE","text":""}}`)},
 		{name: "skipped_editable with a count", env: ok(`{"tab_id":1,"page":{"untrusted":true,"url":"u","title":"t","skipped_editable":2,"text":""}}`)},
+		{name: "skipped_editable and no text", env: ok(`{"tab_id":1,"page":{"untrusted":true,"url":"u","title":"t","skipped_editable":true}}`)},
+		{name: "skipped_editable and a null text", env: ok(`{"tab_id":1,"page":{"untrusted":true,"url":"u","title":"t","skipped_editable":true,"text":null}}`)},
 		{name: "negative tab_id", env: ok(`{"tab_id":-1}`)},
 		{name: "text tab_id", env: ok(`{"tab_id":"1"}`)},
 		{name: "no browser", env: ok(`{}`), noBrowser: true},
