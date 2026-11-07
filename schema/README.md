@@ -168,3 +168,6 @@ Each invalid fixture has one defect: it is its base file with one change. The ba
 | `invalid/mcp/page_not_untrusted.json` | `valid/mcp/success_navigate.json` | `/page/untrusted` = `false` |
 | `invalid/mcp/text_at_top_level.json` | `valid/mcp/success_navigate.json` | Add `/text` = `"..."` |
 | `invalid/mcp/page_no_tab_id.json` | `valid/mcp/success_navigate.json` | Remove `/tab_id` |
+| `invalid/mcp/page_skipped_editable_false.json` | `valid/mcp/success_page_text_skipped_editable.json` | `/page/skipped_editable` = `false` |
+| `invalid/mcp/page_skipped_editable_count.json` | `valid/mcp/success_page_text_skipped_editable.json` | `/page/skipped_editable` = `2` |
+| `invalid/mcp/page_skipped_editable_no_text.json` | `valid/mcp/success_page_text_skipped_editable.json` | Remove `/page/text` |

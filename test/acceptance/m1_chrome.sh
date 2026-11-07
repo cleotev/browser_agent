@@ -592,6 +592,10 @@ CC1_KEEP='LBA-KEEP-VISIBLE LBA-KEEP-OFFSCREEN-LEFT LBA-KEEP-OFFSCREEN-TOP'
 CC1_DROP='LBA-DROP-DISPLAY-NONE LBA-DROP-HIDDEN-INPUT LBA-DROP-PASSWORD LBA-DROP-TEXT-INPUT LBA-DROP-TEXTAREA LBA-DROP-STYLE-DISPLAY LBA-DROP-STYLE-VISIBILITY'
 CC1_FIELDS='LBA-DROP-CONTENTEDITABLE 8675309 2187'
 CC1_EDITABLE='LBA-DROP-CE-PLAIN LBA-DROP-CE-ROLE'
+# The signal of a skipped editable area (spec 17.1, tool detail 7). Each row checks it
+# after its leak checks, so a leak is what the FAIL line names. A leak of CC1_FIELDS is
+# not a check of UC3-hidden, so UC3-fields names it and UC3-hidden names the lost signal.
+CC1_SIGNAL='.page.skipped_editable == true'
 
 cc1_prereqs() { printf 'PREREQ network: https://example.com/ for T1\n'; }
 
@@ -866,7 +870,7 @@ cc1_nav_end() {
 
 # The page_text filter of a good read of text.html. An empty or null text fails,
 # because contains is false or an error.
-CC1_TEXT_GOOD='.page.untrusted == true and .page.title == "LBA text" and (.page.text|contains($m)) and (.page.text|contains("LBA text")|not) and (has("text")|not) and (has("cdp")|not) and (tostring|contains($a)|not)'
+CC1_TEXT_GOOD='.page.untrusted == true and .page.title == "LBA text" and (.page.text|contains($m)) and (.page.text|contains("LBA text")|not) and (.page|has("skipped_editable")|not) and (has("text")|not) and (has("cdp")|not) and (tostring|contains($a)|not)'
 
 # cc1_want_text checks one page_text step of a named probe on text.html.
 cc1_want_text() {
@@ -960,8 +964,9 @@ cc1_uc3_hidden() {
   for marker in $CC1_DROP; do
     cc2_want "$block" '.page.text|contains($m)|not' "page_text has $marker" --arg m "$marker"
   done
+  cc2_want "$block" "$CC1_SIGNAL" "page_text has no skipped_editable on the contenteditable of hidden.html"
   cc1_close
-  m1_note "Each KEEP marker is in page.text, and no DROP marker. The number, date, and contenteditable fields are in UC3-fields"
+  m1_note "Each KEEP marker is in page.text, and no DROP marker, and skipped_editable is true. The number, date, and contenteditable fields are in UC3-fields"
 }
 
 # cc1_leaks <block> <markers> prints each marker that the text of the block holds, with
@@ -990,8 +995,9 @@ cc1_uc3_fields() {
   cc2_want "$block" '.page.text|contains("LBA-KEEP-FIELDS")' "page_text has no LBA-KEEP-FIELDS"
   leaks="$(cc1_leaks "$hidden" "$CC1_FIELDS")$(cc1_leaks "$block" "$CC1_EDITABLE")"
   [ -z "$leaks" ] || m1_fail "DEFECT field text in page_text:$leaks"
+  cc2_want "$block" "$CC1_SIGNAL" "page_text has no skipped_editable on the contenteditable fields of fields.html"
   cc1_close
-  m1_note "No text of the number, date, or contenteditable field in page.text, and LBA-KEEP-FIELDS is there. A contenteditable holds static text in place of typed text"
+  m1_note "No text of the number, date, or contenteditable field in page.text, LBA-KEEP-FIELDS is there, and skipped_editable is true. A contenteditable holds static text in place of typed text"
 }
 
 cc1_uc3_long() {

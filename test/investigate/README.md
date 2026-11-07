@@ -186,14 +186,17 @@ Each snippet returns `{ok:true, records:{<id>:{...}}, detail:{...}}`, and it clo
     return properties.some((property) => property?.name === "editable" && !NOT_EDITABLE.has(property.value?.value));
   };
 
-  // The same walk as textNames in pageText.ts.
-  const textNames = (nodes) => {
+  // The same walk as textNames in pageText.ts. No snippet reads a skip, so `onSkip` has a default.
+  const textNames = (nodes, onSkip = () => {}) => {
     const byId = new Map(nodes.map((node) => [node.nodeId, node]));
     const root = nodes.find((node) => node.parentId === undefined);
     const stack = root === undefined ? [] : [root];
     const names = [];
     for (let node = stack.pop(); node !== undefined; node = stack.pop()) {
-      if (FIELD_ROLES.has(node.role?.value) || isEditable(node)) continue;
+      if (FIELD_ROLES.has(node.role?.value) || isEditable(node)) {
+        onSkip(node);
+        continue;
+      }
       const name = node.name?.value;
       const isText = !node.ignored && node.role?.value === TEXT_ROLE;
       if (isText && typeof name === "string" && name.trim() !== "") names.push(name);

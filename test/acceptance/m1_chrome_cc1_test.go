@@ -106,6 +106,13 @@ func cc1Tabs(t *testing.T, tabs ...int) string {
 	return cc1Block(t, map[string]any{"result": map[string]any{"tabs": items}})
 }
 
+// cc1Signal returns a read of a page with an editable area, as the worker gives it.
+func cc1Signal(t *testing.T, url, title, text string) string {
+	t.Helper()
+	page := map[string]any{"untrusted": true, "url": url, "title": title, "skipped_editable": true, "text": text}
+	return cc1Block(t, map[string]any{"tab_id": 12, "page": page, "result": map[string]any{}})
+}
+
 func cc1Keep() string {
 	return "LBA-KEEP-VISIBLE\nLBA-KEEP-OFFSCREEN-LEFT\nLBA-KEEP-OFFSCREEN-TOP"
 }
@@ -139,11 +146,11 @@ func cc1Canned(t *testing.T) map[string][]string {
 		},
 		"uc3-hidden": {
 			cc2Reply(1, cc1Opened(t, 12)), cc2Reply(2, cc1Moved(t, 12, hidden, "direct")),
-			cc2Reply(3, cc1Page(t, 12, hidden, "LBA hidden", nil, cc1Keep())),
+			cc2Reply(3, cc1Signal(t, hidden, "LBA hidden", cc1Keep())),
 		},
 		"uc3-fields": {
 			cc2Reply(1, cc1Opened(t, 12)), cc2Reply(2, cc1Moved(t, 12, fields, "direct")),
-			cc2Reply(3, cc1Page(t, 12, fields, "LBA fields", nil, "LBA-KEEP-FIELDS")),
+			cc2Reply(3, cc1Signal(t, fields, "LBA fields", "LBA-KEEP-FIELDS")),
 		},
 		"uc3-long": {
 			cc2Reply(1, cc1Opened(t, 12)), cc2Reply(2, cc1Moved(t, 12, long, "direct")),
@@ -468,19 +475,24 @@ func TestM1ChromeStubFailuresCC1(t *testing.T) {
 	reply := func(list string, at int, line func(t *testing.T) string) func(*testing.T, *cc1Set) {
 		return func(t *testing.T, s *cc1Set) { s.canned[list][at] = line(t) }
 	}
-	text := func(body string) func(*testing.T) string {
-		return func(t *testing.T) string { return cc2Reply(3, cc1Read(t, 12, body)) }
-	}
-	hidden := func(body string) func(*testing.T) string {
-		return func(t *testing.T) string {
-			return cc2Reply(3, cc1Page(t, 12, cc1Site+"/hidden.html", "LBA hidden", nil, body))
+	pageRead := func(file, title string, signal bool) func(string) func(*testing.T) string {
+		return func(body string) func(*testing.T) string {
+			return func(t *testing.T) string {
+				if signal {
+					return cc2Reply(3, cc1Signal(t, cc1Site+file, title, body))
+				}
+				return cc2Reply(3, cc1Page(t, 12, cc1Site+file, title, nil, body))
+			}
 		}
 	}
+	text := pageRead("/text.html", "LBA text", false)
+	hidden, hiddenNoSignal := pageRead("/hidden.html", "LBA hidden", true), pageRead("/hidden.html", "LBA hidden", false)
+	fields, fieldsNoSignal := pageRead("/fields.html", "LBA fields", true), pageRead("/fields.html", "LBA fields", false)
 	block := func(page map[string]any, top map[string]any) func(*testing.T) string {
 		return func(t *testing.T) string {
-			fields := map[string]any{"tab_id": 12, "page": page, "result": map[string]any{}}
-			maps.Copy(fields, top)
-			return cc2Reply(3, cc1Block(t, fields))
+			keys := map[string]any{"tab_id": 12, "page": page, "result": map[string]any{}}
+			maps.Copy(keys, top)
+			return cc2Reply(3, cc1Block(t, keys))
 		}
 	}
 	version := func(v string) func(*testing.T, *cc1Set) {
@@ -518,13 +530,20 @@ func TestM1ChromeStubFailuresCC1(t *testing.T) {
 		{name: "contenteditable leak", id: "UC3-fields", reason: "LBA-DROP-CONTENTEDITABLE", change: reply("uc3-hidden", 2, hidden(cc1Keep()+"\nLBA-DROP-CONTENTEDITABLE"))},
 		{name: "number leak", id: "UC3-fields", reason: "8675309", change: reply("uc3-hidden", 2, hidden(cc1Keep()+"\n8675309"))},
 		{name: "date leak by year", id: "UC3-fields", reason: "2187", change: reply("uc3-hidden", 2, hidden(cc1Keep()+"\n03/29/2187"))},
-		{name: "contenteditable leak with no role", id: "UC3-fields", reason: "LBA-DROP-CE-PLAIN", change: reply("uc3-fields", 2, text("LBA-KEEP-FIELDS\nLBA-DROP-CE-PLAIN"))},
-		{name: "contenteditable leak with a role", id: "UC3-fields", reason: "LBA-DROP-CE-ROLE", change: reply("uc3-fields", 2, text("LBA-KEEP-FIELDS\nLBA-DROP-CE-ROLE"))},
+		{name: "contenteditable leak with no role", id: "UC3-fields", reason: "LBA-DROP-CE-PLAIN", change: reply("uc3-fields", 2, fields("LBA-KEEP-FIELDS\nLBA-DROP-CE-PLAIN"))},
+		{name: "contenteditable leak with a role", id: "UC3-fields", reason: "LBA-DROP-CE-ROLE", change: reply("uc3-fields", 2, fields("LBA-KEEP-FIELDS\nLBA-DROP-CE-ROLE"))},
 		{name: "leak on both pages names both", id: "UC3-fields", reason: "LBA-DROP-CONTENTEDITABLE LBA-DROP-CE-PLAIN", change: func(t *testing.T, s *cc1Set) {
 			reply("uc3-hidden", 2, hidden(cc1Keep()+"\nLBA-DROP-CONTENTEDITABLE"))(t, s)
-			reply("uc3-fields", 2, text("LBA-KEEP-FIELDS\nLBA-DROP-CE-PLAIN"))(t, s)
+			reply("uc3-fields", 2, fields("LBA-KEEP-FIELDS\nLBA-DROP-CE-PLAIN"))(t, s)
 		}},
-		{name: "read-only text lost on the fields page", id: "UC3-fields", reason: "page_text has no LBA-KEEP-FIELDS", change: reply("uc3-fields", 2, text("other"))},
+		{name: "read-only text lost on the fields page", id: "UC3-fields", reason: "page_text has no LBA-KEEP-FIELDS", change: reply("uc3-fields", 2, fields("other"))},
+		{name: "no signal on the hidden page", id: "UC3-hidden", reason: "no skipped_editable", change: reply("uc3-hidden", 2, hiddenNoSignal(cc1Keep()))},
+		{name: "no signal on the fields page", id: "UC3-fields", reason: "no skipped_editable", change: reply("uc3-fields", 2, fieldsNoSignal("LBA-KEEP-FIELDS"))},
+		{name: "a signal with no true value", id: "UC3-fields", reason: "no skipped_editable", change: reply("uc3-fields", 2, block(
+			map[string]any{"untrusted": true, "url": cc1Site + "/fields.html", "title": "LBA fields", "skipped_editable": "LBA-DROP-CE-PLAIN", "text": "LBA-KEEP-FIELDS"}, nil))},
+		{name: "a leak with no signal names the leak", id: "UC3-fields", reason: "LBA-DROP-CE-ROLE", change: reply("uc3-fields", 2, fieldsNoSignal("LBA-KEEP-FIELDS\nLBA-DROP-CE-ROLE"))},
+		{name: "a hidden leak with no signal names the leak", id: "UC3-hidden", reason: "page_text has LBA-DROP-TEXTAREA", change: reply("uc3-hidden", 2, hiddenNoSignal(cc1Keep()+"\nLBA-DROP-TEXTAREA"))},
+		{name: "a signal on the text page", id: "UC3-text", reason: "page_text", change: reply("uc3-text", 2, pageRead("/text.html", "LBA text", true)(readMarker))},
 		{name: "no reply on the fields page", id: "UC3-fields", reason: "probe step 3", change: func(_ *testing.T, s *cc1Set) {
 			s.canned["uc3-fields"][2] = `{"step":3,"kind":"call","status":"no_reply","detail":"timed out"}`
 		}},
