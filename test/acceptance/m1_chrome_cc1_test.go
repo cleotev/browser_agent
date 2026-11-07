@@ -843,7 +843,8 @@ func TestM1ChromeLockStopsTheLivePart(t *testing.T) {
 		}
 	}
 	// The lock read names no pid, and each other uidrive call names the pid of its step.
-	if _, _, _ = m1WantPidRule(t, r.log); !slices.Contains(r.log, "uidrive check") {
+	m1WantPidRule(t, r.log)
+	if !slices.Contains(r.log, "uidrive check") {
 		t.Errorf("no lock read in the log: %q", r.log)
 	}
 }

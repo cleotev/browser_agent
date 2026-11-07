@@ -1,19 +1,14 @@
 #!/bin/bash
 # awake.sh holds the display awake while one process lives, so the screen does not lock
-# in a live gate run (issue 91). The target gate-awake of the Makefile runs it once for
-# each make, with the pid of that make, so the hold lasts through the builds and the run
-# and ends with make. caffeinate -w ends the hold when that pid ends: at a normal end, a
-# failure, a SIGTERM, and a SIGKILL of make alike.
+# in a live gate run (issue 91). caffeinate -w ends the hold when that pid ends, so a
+# SIGKILL of the pid ends it too. test/gate/README.md, "Display hold", has the target
+# that runs this and what is verified of the hold.
 #
 # Usage: test/gate/awake.sh <pid>
 #
-# -d keeps the display from its idle sleep, and -i keeps the system from its idle sleep.
-# caffeinate(8) names no screen saver and no lock, so test/gate/README.md, "Display
-# hold", says what is verified. A person can still lock the screen, so the scripts read
-# the lock when a step fails.
-#
 # The one output line: HOLD display awake: caffeinate pid <C> ends with pid <P>. It exits
-# 1 if caffeinate does not start or ends at once, and 2 on bad usage.
+# 1 if the pid does not run, or if caffeinate does not start or ends at once, and 2 on bad
+# usage.
 
 set -u
 
@@ -42,7 +37,8 @@ if [ ! -x "$CAFFEINATE" ]; then
   exit 1
 fi
 
-# No stdio, so the hold keeps no pipe of make open.
+# -d keeps the display and -i the system from idle sleep. No stdio, so the hold keeps no
+# pipe of make open.
 "$CAFFEINATE" -d -i -w "$pid" < /dev/null > /dev/null 2>&1 &
 hold=$!
 # A bad flag or pid ends caffeinate at once. Signal 0 sends nothing.

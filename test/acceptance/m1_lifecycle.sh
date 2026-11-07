@@ -76,7 +76,7 @@ SERVER=
 PASSED=0
 FAILED=0
 STEP_DONE=0
-STEP_LIVE=0 # A step runs, so a FAIL reads the lock first.
+STEP_LIVE=0 # 1 in run_step: a step runs, so a FAIL reads the lock first.
 LOCKED=0    # A step found the screen locked, so no later step runs.
 KEEP_PROBE=0 # The next step goes on with this probe.
 WHY=
@@ -1664,8 +1664,7 @@ EOF
   need "the pulled tab is gone from Chrome" find_tab "LBA state"
 
   need "no new window: $(word_count $before) before, $(word_count $after) after" differ "$new_win" ""
-  need "a split view" differ "$split" yes
-  need "no read of the split view had a window" differ "$split" unknown
+  need "a split view read: $split" same "$split" no
   need "no window shows the pulled tab" same "$shown" yes
   a_place=$(tap_tab snap "$a" | tail -n 1)
   b_place=$(tap_tab snap "$b" | tail -n 1)
@@ -1694,11 +1693,10 @@ EOF
 # a match, no when each read found none on a tree with a window, and unknown otherwise,
 # because a dark tree shows no split view either.
 split_view() {
-  local word rc
+  local word
   for word in "right view" "left view"; do
     ui_seen --contains "$word"
-    rc=$?
-    case $rc in
+    case $? in
       0)
         printf 'yes\n'
         return
@@ -1988,19 +1986,17 @@ EOF
 
 # === Run ===
 
+# STEP_LIVE is local here, so fail sees it in the step and no return can leave it set.
 run_step() {
-  local id=$1 fn=step_${1//-/_}
+  local id=$1 fn=step_${1//-/_} STEP_LIVE=1
   STEP_DONE=0
   WHY=
-  STEP_LIVE=1
   if [ "$KEEP_PROBE" = 0 ] && ! ensure_chrome; then
     fail "$id" "no scratch Chrome to run on"
-    STEP_LIVE=0
     return
   fi
   "$fn"
   if [ "$STEP_DONE" != 1 ]; then fail "$id" "the step ended with no verdict"; fi
-  STEP_LIVE=0
   if [ "$KEEP_PROBE" = 0 ]; then probe_stop; fi
 }
 

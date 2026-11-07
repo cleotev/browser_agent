@@ -3,7 +3,6 @@
 package gate
 
 import (
-	"bufio"
 	"errors"
 	"fmt"
 	"os"
@@ -16,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cleotev/browser_agent/test/gate/internal/gatetest"
 	"github.com/cleotev/browser_agent/test/internal/repo"
 )
 
@@ -28,19 +28,19 @@ until [ -s "$FAKE_DIR/go" ]; do sleep 0.05; done
 exit "$(cat "$FAKE_DIR/go")"
 `
 
-var awakeHold = regexp.MustCompile(`^HOLD display awake: caffeinate pid ([0-9]+) ends with pid ([0-9]+)$`)
+var awakeHold = regexp.MustCompile(`(?m)^HOLD display awake: caffeinate pid ([0-9]+) ends with pid ([0-9]+)$`)
 
-// awakeRun is one make gate-preflight on the fake scratch.
+// awakeRun is one make gate-preflight on the fake scratch. The output of make goes to a
+// file: the hold prints its line and exits before make starts the fake.
 type awakeRun struct {
-	cmd   *exec.Cmd
-	dir   string
-	lines chan string
-	out   strings.Builder
+	cmd *exec.Cmd
+	dir string
+	out string
 }
 
 // startAwake starts make with the tools taken as built, so the only recipes are the hold
 // and the fake preflight. It returns once the fake runs, so the hold has started.
-func startAwake(t *testing.T, extra ...string) *awakeRun {
+func startAwake(t *testing.T) *awakeRun {
 	t.Helper()
 	root, err := repo.Root()
 	if err != nil {
@@ -54,27 +54,19 @@ func startAwake(t *testing.T, extra ...string) *awakeRun {
 	if err := os.WriteFile(filepath.Join(bin, "scratch"), []byte(awakeFake), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	r := &awakeRun{dir: dir, lines: make(chan string, 32)}
-	r.cmd = exec.Command("make", "--no-print-directory", "-o", "gate-tools", "gate-preflight", "GATE_BIN="+bin)
-	r.cmd.Dir = root
-	// An outer GATE_DRY_RUN must not decide the case.
-	r.cmd.Env = append(repo.EnvWithout("MAKEFLAGS", "MFLAGS", "MAKELEVEL", "GOFLAGS", "GATE_DRY_RUN"), "FAKE_DIR="+dir)
-	r.cmd.Env = append(r.cmd.Env, extra...)
-	pipe, err := r.cmd.StdoutPipe()
+	r := &awakeRun{dir: dir, out: filepath.Join(dir, "make.out")}
+	out, err := os.Create(r.out)
 	if err != nil {
 		t.Fatal(err)
 	}
-	r.cmd.Stderr = r.cmd.Stdout
+	defer out.Close()
+	r.cmd = exec.Command("make", "--no-print-directory", "-o", "gate-tools", "gate-preflight", "GATE_BIN="+bin)
+	r.cmd.Dir = root
+	r.cmd.Env = gatetest.MakeEnv("FAKE_DIR=" + dir)
+	r.cmd.Stdout, r.cmd.Stderr = out, out
 	if err := r.cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	go func() {
-		defer close(r.lines)
-		scan := bufio.NewScanner(pipe)
-		for scan.Scan() {
-			r.lines <- scan.Text()
-		}
-	}()
 	// The fake ends at the cleanup, also after make died, so no process of the test stays.
 	t.Cleanup(func() {
 		r.release("0")
@@ -91,7 +83,7 @@ func startAwake(t *testing.T, extra ...string) *awakeRun {
 		}
 	})
 	if !waitFor(10*time.Second, func() bool { _, err := os.Stat(filepath.Join(dir, "run.pid")); return err == nil }) {
-		t.Fatalf("the fake run did not start:\n%s", r.drain())
+		t.Fatalf("the fake run did not start:\n%s", r.output(t))
 	}
 	return r
 }
@@ -101,19 +93,13 @@ func (r *awakeRun) release(code string) {
 	os.WriteFile(filepath.Join(r.dir, "go"), []byte(code+"\n"), 0o600)
 }
 
-// drain reads the output that is there now.
-func (r *awakeRun) drain() string {
-	for {
-		select {
-		case line, ok := <-r.lines:
-			if !ok {
-				return r.out.String()
-			}
-			r.out.WriteString(line + "\n")
-		case <-time.After(200 * time.Millisecond):
-			return r.out.String()
-		}
+func (r *awakeRun) output(t *testing.T) string {
+	t.Helper()
+	data, err := os.ReadFile(r.out)
+	if err != nil {
+		t.Fatal(err)
 	}
+	return string(data)
 }
 
 // wait waits for make and returns all its output.
@@ -123,12 +109,9 @@ func (r *awakeRun) wait(t *testing.T) (string, error) {
 	go func() { done <- r.cmd.Wait() }()
 	select {
 	case err := <-done:
-		for line := range r.lines {
-			r.out.WriteString(line + "\n")
-		}
-		return r.out.String(), err
+		return r.output(t), err
 	case <-time.After(20 * time.Second):
-		t.Fatalf("make did not end:\n%s", r.drain())
+		t.Fatalf("make did not end:\n%s", r.output(t))
 		return "", nil
 	}
 }
@@ -136,15 +119,14 @@ func (r *awakeRun) wait(t *testing.T) (string, error) {
 // hold returns the caffeinate pid and the pid it watches, from the HOLD line.
 func (r *awakeRun) hold(t *testing.T) (int, int) {
 	t.Helper()
-	for line := range strings.Lines(r.drain()) {
-		if m := awakeHold.FindStringSubmatch(strings.TrimSuffix(line, "\n")); m != nil {
-			hold, _ := strconv.Atoi(m[1])
-			watched, _ := strconv.Atoi(m[2])
-			return hold, watched
-		}
+	out := r.output(t)
+	m := awakeHold.FindStringSubmatch(out)
+	if m == nil {
+		t.Fatalf("no HOLD line:\n%s", out)
 	}
-	t.Fatalf("no HOLD line:\n%s", r.out.String())
-	return 0, 0
+	hold, _ := strconv.Atoi(m[1])
+	watched, _ := strconv.Atoi(m[2])
+	return hold, watched
 }
 
 func waitFor(limit time.Duration, ok func() bool) bool {
@@ -158,7 +140,7 @@ func waitFor(limit time.Duration, ok func() bool) bool {
 	}
 }
 
-// psArgs prints the command line of one pid, or "" if no process has it.
+// psArgs returns the command line of one pid, or "" if no process has it.
 func psArgs(pid int) string {
 	out, err := exec.Command("/bin/ps", "-o", "args=", "-p", strconv.Itoa(pid)).Output()
 	if err != nil {
@@ -232,7 +214,8 @@ func wantDisplayAssertion(t *testing.T, hold int) {
 			return
 		}
 	}
-	t.Errorf("pmset lists no PreventUserIdleDisplaySleep for %s:\n%s", owner, out)
+	// The list names other apps too, so only its size goes in the message.
+	t.Errorf("pmset lists no PreventUserIdleDisplaySleep for %s in %d lines", owner, strings.Count(string(out), "\n"))
 }
 
 // TestGateAwakeFirst reads each live target with make -n: the hold is its first command,
@@ -246,7 +229,7 @@ func TestGateAwakeFirst(t *testing.T) {
 	for _, target := range []string{"gate-preflight", "acceptance-chrome", "investigate", "acceptance-lifecycle"} {
 		cmd := exec.Command("make", "--no-print-directory", "-n", target, "GATE_BIN="+t.TempDir())
 		cmd.Dir = root
-		cmd.Env = repo.EnvWithout("MAKEFLAGS", "MFLAGS", "MAKELEVEL", "GOFLAGS", "GATE_DRY_RUN")
+		cmd.Env = gatetest.MakeEnv()
 		out, err := cmd.CombinedOutput()
 		if err != nil {
 			t.Fatalf("make -n %s: %v\n%s", target, err, out)
@@ -257,19 +240,6 @@ func TestGateAwakeFirst(t *testing.T) {
 		if n := strings.Count(string(out), "test/gate/awake.sh"); n != 1 {
 			t.Errorf("make -n %s has %d holds, want 1", target, n)
 		}
-	}
-}
-
-// TestGateAwakeDryRun holds nothing, because a dry run starts no Chrome.
-func TestGateAwakeDryRun(t *testing.T) {
-	r := startAwake(t, "GATE_DRY_RUN=1")
-	r.release("0")
-	out, err := r.wait(t)
-	if err != nil {
-		t.Fatalf("%v:\n%s", err, out)
-	}
-	if !strings.Contains(out, "SKIP display hold: a dry run\n") || strings.Contains(out, "HOLD ") {
-		t.Errorf("a dry run must hold nothing:\n%s", out)
 	}
 }
 

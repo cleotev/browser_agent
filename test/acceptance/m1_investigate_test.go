@@ -956,13 +956,9 @@ func TestInvestigateLockStopsTheLivePart(t *testing.T) {
 	at := slices.Index(invIDs, "focus-emulation")
 	invWantBlocked(t, r, dir, "the screen locked", invIDs[at:]...)
 	rows := invRows(t, dir)
-	if !strings.Contains(rows["focus-emulation"].record, "The step saw: ") || !strings.Contains(rows["focus-emulation"].record, "Error: boom") {
-		t.Errorf("focus-emulation: %q, want what the step saw", rows["focus-emulation"].record)
-	}
+	invWantRecord(t, rows["focus-emulation"].record, "The step saw: ", "Error: boom")
 	for _, id := range invIDs[at+1:] {
-		if !strings.Contains(rows[id].record, "not run, the screen locked") {
-			t.Errorf("%s: %q, want not run", id, rows[id].record)
-		}
+		invWantRecord(t, rows[id].record, "not run, the screen locked")
 	}
 	if line := cc1Line(r.out, "FAIL focus-emulation: "); line != "FAIL focus-emulation: the screen locked" {
 		t.Errorf("FAIL line %q:\n%s", line, r.out)

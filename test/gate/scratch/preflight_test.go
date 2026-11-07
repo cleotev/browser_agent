@@ -221,28 +221,28 @@ func TestPreflightSelfTestFailure(t *testing.T) {
 // to unlock, as the lock check before it does (issue 91). A lock read that fails, or an
 // open screen, keeps the plain error.
 func TestPreflightSelfTestFailureWithLock(t *testing.T) {
-	open := Grants{accessibility: true, screenRecording: true, cliclick: true, frontKnown: true}
-	locked := open
-	locked.screenLocked = true
 	for _, c := range []struct {
 		name   string
-		second func() (Grants, error)
+		locked bool
+		err    error
 		want   string
 		person bool
 	}{
-		{"the screen locked", func() (Grants, error) { return locked, nil }, "FAIL self-test: the screen locked; the self-test saw: no Cancel button\n", true},
-		{"the screen is open", func() (Grants, error) { return open, nil }, "FAIL self-test: no Cancel button\n", false},
-		{"no lock read", func() (Grants, error) { return Grants{}, errors.New("no uidrive") }, "FAIL self-test: no Cancel button\n", false},
+		{"the screen locked", true, nil, "FAIL self-test: the screen locked; the self-test saw: no Cancel button\n", true},
+		{"the screen is open", false, nil, "FAIL self-test: no Cancel button\n", false},
+		{"no lock read", true, errors.New("no uidrive"), "FAIL self-test: no Cancel button\n", false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			o, out, _ := preflightBed(t)
-			reads := 0
+			first, reads := o.Grants, 0
 			o.Grants = func() (Grants, error) {
 				reads++
 				if reads == 1 {
-					return open, nil
+					return first()
 				}
-				return c.second()
+				g, _ := first()
+				g.screenLocked = c.locked
+				return g, c.err
 			}
 			o.SelfTest = func() error { return errors.New("no Cancel button") }
 			if err := Preflight(o); !errors.Is(err, errPreflight) {

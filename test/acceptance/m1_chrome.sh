@@ -43,7 +43,7 @@ M1_DRY=0
 M1_NOTE=
 M1_CHROME_VERSION=
 M1_SOFT=0   # 1: a failed step does not end the run. Its step must own its Chrome.
-M1_FAILED=0 # The soft steps that failed.
+M1_FAILED=0 # The failed steps that did not end the run: soft ones, and each after a lock.
 M1_LOCKED=0 # A step found the screen locked, so only END runs after it.
 M1_NOTE_MAX=300 # The characters that m1_note keeps.
 M1_CHROME_DIR='Library/Application Support/Google/Chrome'
@@ -122,19 +122,18 @@ m1_step() {
     return 0
   fi
   note=${note:-the step exited with $rc}
+  local line=$note row=$note locked=0
   if [ "$fn" != m1_end ] && m1_locked; then
+    locked=1
     M1_LOCKED=1
-    M1_FAILED=$((M1_FAILED + 1))
-    printf 'FAIL %s: the screen locked\n' "$id"
-    printf 'NOTE %s: the step saw: %s\n' "$id" "$note"
-    m1_row "$id" FAIL "the screen locked. The step saw: $note"
-    m1_scratch stop || true
-    return 0
+    line="the screen locked"
+    row="the screen locked. The step saw: $note"
   fi
-  printf 'FAIL %s: %s\n' "$id" "$note"
-  m1_row "$id" FAIL "$note"
+  printf 'FAIL %s: %s\n' "$id" "$line"
+  [ "$locked" = 0 ] || printf 'NOTE %s: the step saw: %s\n' "$id" "$note"
+  m1_row "$id" FAIL "$row"
   m1_scratch stop || true
-  if [ "$M1_SOFT" = 1 ]; then
+  if [ "$M1_SOFT" = 1 ] || [ "$locked" = 1 ]; then
     M1_FAILED=$((M1_FAILED + 1))
     return 0
   fi
@@ -787,10 +786,11 @@ cc1_pin() {
 cc1_save_ax() { cc2_ui list > "$LBA_GATE_OUT/$1.ax" 2>> "$LBA_GATE_OUT/uidrive.log"; }
 
 # cc1_dump saves the full list, and refuses one of CC1_DARK_ROWS rows or less. A full list
-# has a row for each node but the menu bar, so a tree of 2 nodes gives at most 2 rows, and
-# a window of Chrome gives over 100. Such a list read no window, as when the screen locked
-# on G3 of 2026-11-07, so a row that it lacks says nothing. A reader of a missing row, such
-# as cc1_panel_gone or the bar of G2, must read a dump of this function.
+# has a row for each node but the menu bar, so the dark tree of G3 on 2026-11-07, the
+# application and its menu bar, gave 1 row. A window of Chrome gives over 100, so a limit
+# of 2 leaves a margin. Such a list read no window, so a row that it lacks says nothing.
+# A reader of a missing row, such as cc1_panel_gone or the bar of G2, must read a dump of
+# this function.
 cc1_dump() {
   local rc=0 rows
   cc1_save_ax "$1" || rc=$?

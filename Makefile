@@ -44,14 +44,10 @@ gate-tools:
 # Each live gate target holds the display awake until this make ends, so the screen does
 # not lock in the run (issue 91). A target runs its recipe once for each make, so one
 # hold covers the builds and the run. The pid of make is the parent of the recipe shell.
-# A dry run starts no Chrome, so it holds nothing. acceptance-chrome reads no GATE_DRY_RUN
-# and always runs live, so it always holds.
+# A dry run holds too: the hold ends with make, and acceptance-chrome has no dry run.
+# test/gate/README.md, "Display hold", has the rest.
 gate-awake:
-ifeq ($(GATE_DRY_RUN)$(filter acceptance-chrome,$(MAKECMDGOALS)),1)
-	@echo "SKIP display hold: a dry run"
-else
 	@test/gate/awake.sh "$$PPID"
-endif
 
 gate-preflight: gate-awake gate-tools
 	"$(GATE_BIN)/scratch" preflight
@@ -85,8 +81,8 @@ investigate-tool:
 
 # G2. It starts scratch Chromes, so it is not part of test. The preflight comes first
 # after the hold, so it fails before npm ci, and .NOTPARALLEL keeps that order under -j.
-# The hold lasts through the builds. A dry preflight must not lead to a real run, so
-# this reads GATE_DRY_RUN as scratch does.
+# A dry preflight must not lead to a real run, so this reads GATE_DRY_RUN as scratch
+# does.
 investigate: gate-awake gate-preflight gate-run-tools investigate-tool
 	M1_BIN="$(GATE_BIN)" test/investigate/run.sh $(if $(filter 1,$(GATE_DRY_RUN)),--dry-run)
 

@@ -768,12 +768,9 @@ func lcEffectDarkTree(t *testing.T) {
 	}
 	t.Run("no count in the text", func(t *testing.T) {
 		t.Parallel()
-		s := lcStub{files: map[string]string{"mode": "\n"}}
 		// A no match with no count, as from a tool of another form, is no evidence.
-		stdout, _ := s.run(t, `ui() { return 4; }; ui_absent --role AXRadioButton --name x; printf 'rc=%s\n' "$?"`)
-		if !strings.Contains(stdout, "rc=1\n") {
-			t.Errorf("want rc=1:\n%s", stdout)
-		}
+		stdout, _ := lcStub{}.run(t, `ui() { return 4; }; ui_absent --role AXRadioButton --name x; printf 'rc=%s\n' "$?"`)
+		lcWantAll(t, stdout, []string{"rc=1\n"})
 	})
 	t.Run("the reader fits uidrive", func(t *testing.T) {
 		root, path := lcScriptPath(t)
@@ -785,10 +782,6 @@ func lcEffectDarkTree(t *testing.T) {
 			if !strings.Contains(swift, want) {
 				t.Errorf("main.swift has no %q, so the reader of ui_seen may not fit", want)
 			}
-		}
-		re := regexp.MustCompile(`^uidrive: no match in ([0-9][0-9]*) nodes$`)
-		if m := re.FindStringSubmatch("uidrive: no match in 2 nodes"); m == nil || m[1] != "2" {
-			t.Errorf("the pattern does not read the text of die: %v", m)
 		}
 	})
 }
