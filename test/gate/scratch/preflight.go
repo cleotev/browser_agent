@@ -106,9 +106,10 @@ func Preflight(o PreflightOptions) error {
 		}
 	}
 	checkLine("cliclick", g.cliclick, "not in PATH, /opt/homebrew/bin, or /usr/local/bin")
-	// A focus guard refuses every key if this query fails, so it shows here, before
-	// any Chrome starts. No grant fixes it. A change of focus during the read also
-	// fails it, and then a new run passes.
+	// The focus guard of the scripts refuses every key if this query fails, so it
+	// shows here, before any Chrome starts. scratch itself sends no key. No grant
+	// fixes it. A change of focus during the read also fails it, and then a new run
+	// passes.
 	checkLine("front pid", g.frontKnown, "uidrive front cannot read the front pid")
 
 	selfTestRan := false

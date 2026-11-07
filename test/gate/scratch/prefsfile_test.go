@@ -188,7 +188,7 @@ func TestPrefsStampLeavesFileAlone(t *testing.T) {
 func TestPrefsMoveOneNanosecond(t *testing.T) {
 	f := prefsFixture(t, "x")
 	before := f.stamp()
-	if got, want := noteChange(before, f.stamp()), "no move during the self-test, "+lastMovedText; got != want {
+	if got, want := noteChange(before, f.stamp()), "no move during the preflight, "+lastMovedText; got != want {
 		t.Errorf("no move: note = %q, want %q", got, want)
 	}
 	for _, tc := range []struct {
@@ -199,7 +199,7 @@ func TestPrefsMoveOneNanosecond(t *testing.T) {
 		{-time.Nanosecond, "2026-11-06T12:04:56.123456788Z"},
 	} {
 		setFileTime(t, f.Path, prefsAt.Add(tc.by))
-		want := "moved during the self-test, " + prefsAtText + " to " + tc.text + movedTail
+		want := "moved during the preflight, " + prefsAtText + " to " + tc.text + movedTail
 		if got := noteChange(before, f.stamp()); got != want {
 			t.Errorf("move by %v: note = %q, want %q", tc.by, got, want)
 		}
@@ -215,7 +215,7 @@ func TestPrefsFileAppearsOrGoes(t *testing.T) {
 	}
 	setFileTime(t, f.Path, prefsAt)
 	present := f.stamp()
-	if got, want := noteChange(missing, present), "moved during the self-test, no such file to "+prefsAtText+movedTail; got != want {
+	if got, want := noteChange(missing, present), "moved during the preflight, no such file to "+prefsAtText+movedTail; got != want {
 		t.Errorf("appears: note = %q, want %q", got, want)
 	}
 
@@ -223,7 +223,7 @@ func TestPrefsFileAppearsOrGoes(t *testing.T) {
 		t.Fatal(err)
 	}
 	gone := f.stamp()
-	if got, want := noteChange(present, gone), "moved during the self-test, "+prefsAtText+" to no such file"+movedTail; got != want {
+	if got, want := noteChange(present, gone), "moved during the preflight, "+prefsAtText+" to no such file"+movedTail; got != want {
 		t.Errorf("goes: note = %q, want %q", got, want)
 	}
 	if got := noteChange(missing, gone); got != noFileText {

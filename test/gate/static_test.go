@@ -343,7 +343,9 @@ func TestPrefsCodeIsStatOnly(t *testing.T) {
 	if !bytes.Contains(data, []byte("os.Stat(")) {
 		t.Errorf("%s has no os.Stat", prefsCode)
 	}
-	for _, word := range []string{"os.ReadFile", "os.Open", "os.Create", "os.WriteFile", "os.Remove", "os.Rename", "exec."} {
+	for _, word := range []string{"os.ReadFile", "os.Open", "os.Create", "os.WriteFile", "os.Remove", "os.Rename",
+		"os.Chtimes", "os.Chmod", "os.Chown", "os.Lchown", "os.Truncate", "os.Link", "os.Symlink", "os.CopyFS",
+		"syscall.", "unix.", "exec."} {
 		if bytes.Contains(data, []byte(word)) {
 			t.Errorf("%s has %s", prefsCode, word)
 		}

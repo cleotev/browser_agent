@@ -14,7 +14,8 @@
 //	FAKECHROME_LOG     A file for one JSON line for each event.
 //	FAKECHROME_TTL     A Go duration. It exits after this, so a failed test leaves
 //	                   nothing behind. The default is 60s.
-//	FAKECHROME_EXT_ID  The extension ID in the worker target.
+//	FAKECHROME_EXT_ID  The extension ID in the worker target and in the reply of
+//	                   Extensions.loadUnpacked.
 //	FAKECHROME_LOCK_DELAY  A Go duration to wait before the lock is written.
 //
 // The data folder comes from --user-data-dir or CFFIXED_USER_HOME. The mode native

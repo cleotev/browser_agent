@@ -101,12 +101,12 @@ func noteChange(before, after prefsStamp) string {
 	case after.err != nil:
 		return after.note()
 	case !before.moved.Equal(after.moved):
-		return fmt.Sprintf("moved during the self-test, %s to %s (stat only, contents not read, a stat names no writer)",
+		return fmt.Sprintf("moved during the preflight, %s to %s (stat only, contents not read, a stat names no writer)",
 			before.when(), after.when())
 	case after.moved.IsZero():
 		return after.note()
 	}
-	return "no move during the self-test, " + after.note()
+	return "no move during the preflight, " + after.note()
 }
 
 // stampPrefs takes the first stamp of each file.

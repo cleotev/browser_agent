@@ -229,9 +229,9 @@ func prefsBed(t *testing.T) (PreflightOptions, *bytes.Buffer, *bool, PrefsFile) 
 // movedLine and stillLine are the lines of a bed with the first file moved to later.
 var (
 	later     = prefsAt.Add(time.Second)
-	movedLine = "NOTE prefs-file: moved during the self-test, " + prefsAtText +
+	movedLine = "NOTE prefs-file: moved during the preflight, " + prefsAtText +
 		" to 2026-11-06T12:04:57.123456789Z" + movedTail + "\n"
-	stillLine = "NOTE panel-file: no move during the self-test, " + lastMovedText + "\n"
+	stillLine = "NOTE panel-file: no move during the preflight, " + lastMovedText + "\n"
 )
 
 func wantLines(t *testing.T, out string, lines ...string) {
@@ -263,7 +263,7 @@ func TestPreflightNoMoveNote(t *testing.T) {
 	if !*selfTest {
 		t.Error("no self-test")
 	}
-	wantLines(t, out.String(), "PASS self-test\n", "NOTE prefs-file: no move during the self-test, "+lastMovedText+"\n", stillLine)
+	wantLines(t, out.String(), "PASS self-test\n", "NOTE prefs-file: no move during the preflight, "+lastMovedText+"\n", stillLine)
 }
 
 // The real Chrome can move this file, so a move must not make the gate depend on it.
