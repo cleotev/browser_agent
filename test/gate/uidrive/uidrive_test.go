@@ -297,6 +297,96 @@ func TestFrontParse(t *testing.T) {
 	}
 }
 
+// The route of a key: by pid unless the caller names the tap. A text can be the flag.
+func TestKeyRouteUsage(t *testing.T) {
+	t.Parallel()
+	bin := buildUidrive(t)
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"key", "1", "return"}, "route=pid"},
+		{[]string{"key", "1", "cmd+l", "--tap"}, "route=tap"},
+		{[]string{"type", "1", "chrome://extensions"}, "route=pid"},
+		{[]string{"type", "1", "/a b", "--tap"}, "route=tap"},
+		{[]string{"type", "1", "--tap"}, "route=pid"},
+	} {
+		out, err := exec.Command(bin, append([]string{"usage-check"}, c.args...)...).Output()
+		if err != nil || strings.TrimSpace(string(out)) != c.want {
+			t.Errorf("%q: %q, %v, want %s", c.args, out, err, c.want)
+		}
+	}
+	for _, args := range [][]string{
+		{"usage-check", "key", "1"},
+		{"usage-check", "key", "1", "return", "--pid"},
+		{"usage-check", "key", "1", "return", "--tap", "extra"},
+		{"usage-check", "key", "1", "--tap", "return"},
+		{"usage-check", "type", "1"},
+		{"usage-check", "type", "1", "text", "--nosuch"},
+		{"usage-check", "type", "1", "a\nb", "--tap"},
+	} {
+		if got := exitCode(t, bin, args...); got != exitUsage {
+			t.Errorf("%q: exit %d, want %d", args, got, exitUsage)
+		}
+	}
+}
+
+// The AXError values of the reads.
+const (
+	axSuccess      = "0"
+	axFailure      = "-25200"
+	axCannot       = "-25204"
+	axAPIDisabled  = "-25211"
+	axNoValue      = "-25212"
+	axNotSupported = "-25205"
+)
+
+// The check must pass only on reads that show the pid holds key focus. key-focus-parse
+// has no path to input, so this runs the decision of every key with no key.
+func TestKeyFocusParse(t *testing.T) {
+	t.Parallel()
+	bin := buildUidrive(t)
+	for _, c := range []struct {
+		name, route, window, focused, count string
+		want                                int
+	}{
+		{"focused by pid", "pid", axSuccess, "true", "none", 0},
+		{"focused by tap", "tap", axSuccess, "true", "none", 0},
+		{"another window holds focus, by pid", "pid", axSuccess, "false", "none", exitFocusGuard},
+		{"another window holds focus, by tap", "tap", axSuccess, "false", "none", exitFocusGuard},
+		{"a window with no read of AXFocused", "tap", axSuccess, "none", "none", exitFocusGuard},
+		{"no focused window among others, by pid", "pid", axNoValue, "none", "2", exitFocusGuard},
+		{"no focused window among others, by tap", "tap", axNoValue, "none", "2", exitFocusGuard},
+		{"no window at all, by pid", "pid", axNoValue, "none", "0", 0},
+		{"no window at all, by tap", "tap", axNoValue, "none", "0", exitFocusGuard},
+		{"no read of AXWindows, by pid", "pid", axNoValue, "none", "none", exitFocusGuard},
+		{"no read of AXWindows, by tap", "tap", axNoValue, "none", "none", exitFocusGuard},
+		{"a failed read", "pid", axFailure, "none", "none", exitFocusGuard},
+		{"a read that cannot complete", "pid", axCannot, "none", "none", exitFocusGuard},
+		{"no such attribute", "pid", axNotSupported, "none", "none", exitFocusGuard},
+		{"no grant", "tap", axAPIDisabled, "none", "none", exitFocusGuard},
+		{"a failed read with a stale true", "pid", axCannot, "true", "none", exitFocusGuard},
+		{"a status with no name", "pid", "1", "true", "none", exitFocusGuard},
+	} {
+		got := exitCode(t, bin, "key-focus-parse", "476", c.route, c.window, c.focused, c.count)
+		if got != c.want {
+			t.Errorf("%s: exit %d, want %d", c.name, got, c.want)
+		}
+	}
+	for _, args := range [][]string{
+		{"key-focus-parse"},
+		{"key-focus-parse", "476", "pid", axSuccess, "true"},
+		{"key-focus-parse", "476", "pid", axSuccess, "true", "none", "extra"},
+		{"key-focus-parse", "476", "both", axSuccess, "true", "none"},
+		{"key-focus-parse", "476", "pid", "x", "true", "none"},
+		{"key-focus-parse", "abc", "pid", axSuccess, "true", "none"},
+	} {
+		if got := exitCode(t, bin, args...); got != exitUsage {
+			t.Errorf("%q: exit %d, want %d", args, got, exitUsage)
+		}
+	}
+}
+
 // The live query reads one of two ways, and neither may pass as pid 1.
 func TestFrontPrintsPidOrFailsClosed(t *testing.T) {
 	t.Parallel()

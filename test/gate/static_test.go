@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -349,6 +350,64 @@ func TestPrefsCodeIsStatOnly(t *testing.T) {
 		if bytes.Contains(data, []byte(word)) {
 			t.Errorf("%s has %s", prefsCode, word)
 		}
+	}
+}
+
+// tapCallers names each script line that sends a key through the global tap, with the
+// live run that showed a key by pid does not reach its window. test/gate/README.md has
+// them under Key delivery. A new line must show here, so the tap does not spread to keys
+// that a key by pid delivers.
+var tapCallers = map[string]int{}
+
+// scanTapLines returns one entry for each script line that passes the tap flag, on the
+// walk of scan. The flag is split, so this file does not match its own scan.
+func scanTapLines(root string) ([]string, error) {
+	flag := "--" + "tap"
+	return scanWith(root, func(rel, line string) string {
+		if (strings.HasSuffix(rel, ".sh") || rel == "Makefile") && strings.Contains(line, flag) {
+			return flag
+		}
+		return ""
+	})
+}
+
+func TestTapCallersAreNamed(t *testing.T) {
+	root, err := repo.Root()
+	if err != nil {
+		t.Fatal(err)
+	}
+	hits, err := scanTapLines(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := map[string]int{}
+	for _, hit := range hits {
+		file, _, _ := strings.Cut(hit, ":")
+		found[file]++
+	}
+	if !maps.Equal(found, tapCallers) {
+		t.Errorf("script lines with the tap flag = %q, want the counts %v", hits, tapCallers)
+	}
+}
+
+// The control of the test above: the scan finds the flag in a script and the Makefile.
+func TestTapScanFindsPlanted(t *testing.T) {
+	root := t.TempDir()
+	flag := "--" + "tap"
+	writeTree(t, root, map[string]string{
+		"Makefile":           "all:\n\tuidrive key 1 return " + flag + "\n",
+		"test/a/b.sh":        "clean\nui key escape " + flag + "\n",
+		"test/gate/a.go":     `"` + flag + `"` + "\n", // No script.
+		"test/gate/bin/x.sh": flag + "\n",             // A built folder.
+		"cmd/lba/README.md":  flag + "\n",
+	})
+	got, err := scanTapLines(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"Makefile:2: " + flag, "test/a/b.sh:2: " + flag}
+	if !slices.Equal(got, want) {
+		t.Errorf("hits = %q, want %q", got, want)
 	}
 }
 
