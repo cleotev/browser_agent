@@ -654,7 +654,8 @@ cc1_field() {
 }
 
 # cc1_try_ready <name> <tries> <flags...> looks for a browser with browser_status, and
-# returns 1 if none shows. A failed call still ends the step. A caller can run this as
+# returns 1 if none shows. A failed call still ends the step, and it can name the
+# browser (spec 17.1, Failure form), so only a success counts. A caller can run this as
 # a condition, where set -e is off, so that exit is explicit.
 cc1_try_ready() {
   local name=$1 tries=$2 n=0 block
@@ -662,7 +663,7 @@ cc1_try_ready() {
   while [ "$n" -lt "$tries" ]; do
     cc1_once "$name" "$CC2_STATUS" "$@"
     block=$(cc1_block "$name" 1) || exit 1
-    if printf '%s\n' "$block" | /usr/bin/jq -e '.browser.name' > /dev/null; then
+    if printf '%s\n' "$block" | /usr/bin/jq -e '.code == null and .browser.name' > /dev/null; then
       return 0
     fi
     n=$((n + 1))
@@ -1126,7 +1127,8 @@ cc1_uc9() {
   own=$(cc1_field uc9-b 1 .tab_id)
   cc1_want_once uc9-b 2 '[.result.tabs[].tab_id] == [$o]' "tab_list of B" --argjson o "$own"
   for step in 3 4 5; do
-    cc1_want_once uc9-b "$step" '.code == "unknown_tab" and (.fix|contains("tab_open")) and (.message|contains("text.html")|not)' "foreign tab, step $step"
+    cc1_want_once uc9-b "$step" '.code == "unknown_tab" and (.fix|contains("tab_open")) and (.message|contains("text.html")|not)
+      and .browser.name == "Google Chrome"' "foreign tab, step $step"
     words=$(cc1_field uc9-b "$step" '.message|gsub("[0-9]+";"N")')
     first=${first:-$words}
     [ "$words" = "$first" ] || m1_fail "foreign tab, step $step: the message differs: $words"
@@ -1144,9 +1146,10 @@ cc1_uc16() {
   port=$(cc1_closed_port)
   cc1_open
   cc1_once uc16 "$CC1_OPEN,$(cc1_nav "http://127.0.0.1:$port/"),$(cc1_nav chrome://version),$(cc1_nav data:text/html,LBA)" --profile Default
-  cc1_want_once uc16 2 '.code == "navigate_failed" and (.message|contains("net::ERR_CONNECTION_REFUSED")) and (.fix|length > 0)' "closed port $port"
-  cc1_want_once uc16 3 '.code == "not_attachable" and (.fix|length > 0)' "chrome://version"
-  cc1_want_once uc16 4 '.code == "bad_args" and (.fix|length > 0)' "data: url"
+  cc1_want_once uc16 2 '.code == "navigate_failed" and (.message|contains("net::ERR_CONNECTION_REFUSED")) and (.fix|length > 0)
+    and .browser.name == "Google Chrome"' "closed port $port"
+  cc1_want_once uc16 3 '.code == "not_attachable" and (.fix|length > 0) and (has("browser")|not)' "chrome://version"
+  cc1_want_once uc16 4 '.code == "bad_args" and (.fix|length > 0) and (has("browser")|not)' "data: url"
   cc1_close
   m1_note "Connection failure, chrome://, and data: each gave a fix. The policy block is mapped by extension/test/cdp_errors.test.ts"
 }

@@ -41,14 +41,14 @@ func TestDecideOrder(t *testing.T) {
 		v    view
 		recs records
 		code proto.ErrorCode // "" means the call goes to want.
-		want *link
+		want *link           // With a code, the link that the refusal names.
 	}{
 		{name: "empty table", code: proto.CodeNoBrowser},
 		{name: "no choice, one link with no id, not asleep", code: proto.CodeNoBrowser},
 		{name: "no choice, asleep link with no id", v: view{asleep: true}, code: proto.CodeExtensionAsleep},
 		{name: "choice, asleep link with no id", v: view{choice: "Work", asleep: true}, recs: both, code: proto.CodeNoBrowser},
 		{name: "one browser", v: view{connected: []candidate{one}}, want: first},
-		{name: "one browser asleep", v: view{connected: []candidate{tired}, asleep: true}, code: proto.CodeExtensionAsleep},
+		{name: "one browser asleep", v: view{connected: []candidate{tired}, asleep: true}, code: proto.CodeExtensionAsleep, want: first},
 		{name: "two browsers", v: view{connected: []candidate{one, two}}, code: proto.CodeAmbiguousBrowser},
 		{name: "two browsers, one asleep", v: view{connected: []candidate{tired, two}, asleep: true}, code: proto.CodeAmbiguousBrowser},
 		{name: "mismatch before everything", v: view{mismatch: &off, connected: []candidate{one}}, code: proto.CodeProtocolMismatch},
@@ -56,7 +56,7 @@ func TestDecideOrder(t *testing.T) {
 		{name: "choice before count", v: view{choice: "Home", connected: []candidate{one, two}}, recs: both, want: second},
 		{name: "choice with no record", v: view{choice: "Other", connected: []candidate{one}}, recs: both, code: proto.CodeNoBrowser},
 		{name: "choice not connected", v: view{choice: "Home", connected: []candidate{one}}, recs: both, code: proto.CodeNoBrowser},
-		{name: "chosen asleep", v: view{choice: "Work", connected: []candidate{tired, two}, asleep: true}, recs: both, code: proto.CodeExtensionAsleep},
+		{name: "chosen asleep", v: view{choice: "Work", connected: []candidate{tired, two}, asleep: true}, recs: both, code: proto.CodeExtensionAsleep, want: first},
 		{name: "chosen awake, other asleep", v: view{choice: "Home", connected: []candidate{tired, two}, asleep: true}, recs: both, want: second},
 	}
 	for _, tt := range tests {
@@ -68,8 +68,8 @@ func TestDecideOrder(t *testing.T) {
 				}
 				return
 			}
-			if got != nil || refusal == nil || refusal.Code != tt.code {
-				t.Fatalf("got link %p, refusal %v; want %s", got, refusal, tt.code)
+			if got != tt.want || refusal == nil || refusal.Code != tt.code {
+				t.Fatalf("got link %p, refusal %v; want link %p, %s", got, refusal, tt.want, tt.code)
 			}
 		})
 	}

@@ -76,7 +76,8 @@
         "code": { "$ref": "messages.schema.json#/$defs/error_code" },
         "message": { "$ref": "messages.schema.json#/$defs/error_text" },
         "fix": { "$ref": "messages.schema.json#/$defs/error_text" },
-        "source": { "$ref": "messages.schema.json#/$defs/error_source" }
+        "source": { "$ref": "messages.schema.json#/$defs/error_source" },
+        "browser": { "$ref": "#/$defs/browser" }
       }
     }
   }

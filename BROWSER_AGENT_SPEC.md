@@ -4,7 +4,7 @@ Status: draft 0.3. Date: 2026-10-27. Changes from 0.2 (review of 2026-10-27): pe
 Changes from 0.1: one daemon per client, permission prompts block, profile bind, protected-action rules, client identity, and text fixes (see section 12, decided items 6 to 9).
 Additions of 2026-10-28, still draft 0.3: measured facts from the stand-in run in `../playwrite` (`PROXY_TEST.md` sections 9 and 12, `proxy/RESULTS.md`) in sections 6.1.2, 6.2.5, 10, 11, 17, and 18.4.6. No existing text was removed.
 Additions of 2026-10-29, still draft 0.3: the Hermes with Qwen3.8-27B-MLX-4bit numbers from the same stand-in (`../playwrite/PROXY_TEST.md` 12.1 to 12.5 and section 9, `proxy/RESULTS.md` Hermes sections) in sections 5, 6.1.2, 6.2.6, 10, 11, and 17. No existing text was removed.
-Additions of 2026-11-06, still draft 0.3: the M1 gate records in section 17.2, with a dated record line in each named section. The audit mask in section 6, item 8, and in section 17.1 (PR for #79).
+Additions of 2026-11-06, still draft 0.3: the M1 gate records in section 17.2, with a dated record line in each named section. The audit mask in section 6, item 8, and in section 17.1 (PR for #79). Rule R2 and the failure form in sections 3, 5, 16, and 17.1 (PR for #80).
 Source: the Claude in Chrome research in this session, plus the Hermes tests in `REPORT.md`.
 
 ## 1. Purpose
@@ -33,7 +33,7 @@ Non-goals:
 ## 3. Lessons from the research (why the design looks like this)
 | Observation | Design rule |
 |---|---|
-| A cloud bridge matched our session to a browser on a different computer. The user saw nothing. | R1: no silent routing. R2: show browser identity in every result. |
+| A cloud bridge matched our session to a browser on a different computer. The user saw nothing. | R1: no silent routing. R2: show browser identity in every success result, and in a failure when the daemon knows the browser (section 17.1, Failure form; decision of 2026-11-06). |
 | The local socket sits in `/tmp` with a PID name (`<pid>.sock`). | R3: put sockets in a per-user directory with mode 0700. Sockets use mode 0600. |
 | The native host is a thin relay. The program that owns the session reads local files. | R4: keep the host small and without logic. Its only additions are a `client` tag on each envelope and the socket duties of section 17.1. |
 | Hermes issues show tool-call loops, fake tool calls, and 64K context pressure on local models. | R5: small tool schemas, text-first page reads, strict argument checks, a loop breaker. |
@@ -97,7 +97,7 @@ P0 tools:
 P1 tools: `form_fill`, `console_read`, `network_read`, `file_upload`, `eval_js` (off by default), `record_gif`, `downloads_list`, `clipboard`.
 
 Rules:
-1. Each result starts with a header: browser identity, tab id, URL, title.
+1. Each success result starts with a header: browser identity, tab id, URL, title. A failure keeps the code form and adds `browser` when the daemon knows it (section 17.1, Failure form; decision of 2026-11-06).
 2. An argument error returns the exact fix, for example "missing `action`: use one of click, type, key."
 3. The daemon rejects a malformed call. It does not pass it on.
 4. Loop breaker: after 3 identical failed calls, return "stop: repeated failure" and refuse a fourth. Identical means the same tool name and the same arguments after JSON normalization (sorted keys, no whitespace).
@@ -478,7 +478,7 @@ This is a design. It shows how the pieces in sections 4 to 8 work together. The 
 Every call adds two lines to the audit log.
 
 ## 16. Tool schemas (P0)
-Rules for all tools: every result starts with a header `browser` (name and host), `tab_id`, `url`, and `title`. Fields marked `?` are optional. Sizes have caps, with a `cursor` to get more.
+Rules for all tools: every success result starts with a header `browser` (name and host), `tab_id`, `url`, and `title`. A failure has the form of section 17.1. Fields marked `?` are optional. Sizes have caps, with a `cursor` to get more.
 
 | Tool | Input | Output |
 |---|---|---|
@@ -672,11 +672,33 @@ Live facts of #67 (verified 2026-11-06, Chrome 156.0.8078.80, scratch profile; t
  "page": {"untrusted": true, "url": "https://example.com/", "title": "Example Domain", "text": "..."},
  "result": {"status": "complete", "method": "direct"}}
 {"events": [], "code": "no_browser", "message": "no browser connected", "fix": "Call browser_launch.", "source": "builtin"}
+{"events": [], "code": "unknown_tab", "message": "tab 12 is not in this client's agent tab set", "fix": "Call tab_open to get a new tab.", "source": "builtin",
+ "browser": {"name": "Google Chrome", "label": "Work", "os": "macOS", "host": "cleo-mac", "profile": "Profile 1", "chrome_version": "156.0.8078.80"}}
 ```
 
 Encode with `SetEscapeHTML(false)`, or the client gets `&amp;` escapes as literal text. Absent, empty, and `null` arguments all mean `{}`. A `null` value for an optional field, `max_chars` below 1 or above the cap, and a `tab_id` above 2^53-1 return `bad_args` (decision of 2026-11-05, PR for #11). `events` always comes first, and it holds only events for the model: `debugger_detached` and `group_lost`. Page-controlled strings go only in `page`, and the extension sets `untrusted`. A `bad_args` text repeats an argument key only if the key has 1 to 64 letters, digits, `_`, or `-`, because the model can copy a key from a page. The text repeats no other key, no tool name, and no URL (decision of 2026-11-05, PR for #11). A tool with no tab omits `tab_id` and `page`. `profile` is `null` for an unpaired browser, and `paired` is then `false`. `group` in `browser_status` is a list, one item for each window. The item `id` is the stored group id of that window, else the `groupId` of the tab, and a tab with neither is left out. A failed read gives `group: []`, because the inner status must still answer. The daemon returns `cdp_error` for a `group` that is absent or that holds a negative or missing id (decisions of 2026-11-05, PR for #16). `browser_status` with no browser returns `no_browser`. The word in T3 and T9 ("no browser connected", "stop: repeated failure") is the `message`.
 
 **Result composition (decision of 2026-11-04).** An inner result for a tab tool uses the keys `tab_id`, `page`, and `result` where they apply, and the daemon adds `events` and `browser`. The `browser_status` inner result is flat: `browser_id`, `name`, `os`, `chrome_version`, `extension_version`, and `group`. In the MCP result, `paired`, `protocol_version`, `extension_version`, `group`, and `permissions` go in `result`. `label` is `null` for an unpaired browser, as `profile` is. A non-empty `name`, `os`, or `chrome_version` of the outer `browser_status` result fills the header of that result, because a failed inner status leaves the table empty. It does not change the table (decision of 2026-11-05, PR for #16). `download_done` has `answer`, `allowed` or `declined`. `schema/README.md` has the full table, and `schema/fixtures/` holds the samples.
+
+**Failure form (decision of 2026-11-06, PR for #80).** Rule R2 applies to a success: it starts with the header. A failure keeps the code form, `events`, `code`, `message`, `fix`, and `source`. It has no `tab_id` and no `page`, because a failure often has no tab to name, and the small result helps a small model (rule R5). The daemon adds `browser` when it knows the browser. The key has the same shape as the header of a success. It is the last key, so the start of the code form does not change. The daemon knows the browser if the call went to it or chose it, with the exceptions in this table:
+
+| Failure | `browser` | Why |
+|---|---|---|
+| An error that the extension answers on a link, such as `unknown_tab`, `navigate_failed`, `not_attachable`, `debugger_detached`, `cdp_error`, `policy_restricted`, or `bad_args` for `back` with no entry | yes | The call went to that browser |
+| `timeout` on a link, and a reply that breaks the wire contract (`cdp_error`) | yes | Same |
+| `debugger_detached` from the blocked set | yes | The pick chose the link, and no envelope left |
+| `extension_asleep` of a chosen browser | yes | The pick chose it |
+| The inner `browser_status` of `browser_launch` on a known link | yes | It is a call on a link |
+| `extension_asleep` of a link with no `browser_id` | no | No browser is known |
+| `no_browser`, also when the link of a call closes during the call | no | The code says that no browser is there. After a worker restart a newer link of the same browser can be open, and the next call finds it (from reading the code, not tested live) |
+| `ambiguous_browser` | no | No pick. The message names the choices |
+| `bad_args` and `not_attachable` from the checks of the daemon (arguments, URL scheme, size), and an unknown tool | no | The call ended before any link |
+| `repeated_failure` | no | The loop breaker refuses before any link, also after failures that named the browser |
+| `protocol_mismatch` from the mark of a link | no | The mark can come from any link, so it names no chosen browser |
+| Every refusal of `browser_launch` itself (`launch_failed`, `extension_missing`, `bind_declined`, `ambiguous_browser`, `extension_asleep`, `bad_args`) | no | One rule for a launch, because most of these have no bound browser yet. `extension_asleep` is an exception to that reason: the call chose a browser, and it still has no key |
+| A browser with no name in the daemon table and no pairing record | no | It has no name to show. A failed inner status leaves the table empty. A later `browser_status` shows a name in its own header, but that does not change the table |
+
+Verified with fakes on 2026-11-07: `internal/daemon/failure_browser_lbatest_test.go`, `TestProbeTabCloseUnknownPasses` and `TestProbeSuccessClearsCounts` in `cmd/lba`, and the fake side of G3 (real `lba` binaries, fake extension). Unverified on a real Chrome until the next gate run. The rows that assert this are G1 `UC9` (steps 3 to 5) and `UC16` (step 2 names the browser, steps 3 and 4 do not), and G3 `UC13` (steps 3 and 5 do not, step 8 does), `UC14` (step 4), and `HOST-STOP` (step 3). `make toolsize` is not affected, because the tool list does not change. A reader must not take `browser` as a sign of success: `code` is the sign.
 
 **Tool details.**
 1. `navigate` and `tab_open` check the URL scheme first, in one function. `data:` returns `bad_args`. `chrome:`, `chrome-extension:`, `devtools:`, `view-source:`, and `file:` return `not_attachable`. Only `http`, `https`, and `about:blank` pass. A bare host and any scheme that this item does not name return `bad_args` (decision of 2026-11-05, PR for #11). Only the exact text `about:blank` passes, so `about:srcdoc` and `about:blank#x` return `bad_args` (decision of 2026-11-05, PR for #11).

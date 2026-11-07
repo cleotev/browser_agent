@@ -109,6 +109,7 @@ The "no lost field" check is meaningful for `valid/*.json`. The files in `valid/
 2. In a `hello`, `v` equals `protocol_version`.
 3. `browser.profile` and `browser.label` are `null` if and only if the browser is unpaired. `result.paired` is `false` for that browser. Only `browser_status` and `browser_launch` show `paired`, so #16 checks this rule.
 4. Page-controlled strings appear only in a `page` object.
+5. A failure has `browser` only when the daemon knows the browser, and it is the last key. Spec 17.1 (Failure form) lists each case.
 
 For rule 1, check the raw bytes against the regex `^\s*\{\s*"events"\s*:`. This check applies to `valid/mcp/*.json`, and `checkProbeResults` in `cmd/lba/mcp_probe_test.go` applies it to probe output.
 
@@ -121,6 +122,7 @@ Spec 17.1 (Result composition) states the inner keys. The daemon table of spec 1
 | `events` | Daemon queue |
 | `browser.name`, `os`, `chrome_version` | Inner result or daemon table |
 | `browser.host`, `label`, `profile` | Daemon |
+| `browser` of a failure | Daemon. The same shape as the header of a success, or no key (spec 17.1, Failure form) |
 | `tab_id`, `page` | Copied from inner |
 | `result` | Copied from inner |
 | `result` for `browser_status` | `group` from inner; `extension_version` from inner or the daemon table; `paired`, `protocol_version`, `permissions` from the daemon |
@@ -171,3 +173,5 @@ Each invalid fixture has one defect: it is its base file with one change. The ba
 | `invalid/mcp/page_skipped_editable_false.json` | `valid/mcp/success_page_text_skipped_editable.json` | `/page/skipped_editable` = `false` |
 | `invalid/mcp/page_skipped_editable_count.json` | `valid/mcp/success_page_text_skipped_editable.json` | `/page/skipped_editable` = `2` |
 | `invalid/mcp/page_skipped_editable_no_text.json` | `valid/mcp/success_page_text_skipped_editable.json` | Remove `/page/text` |
+| `invalid/mcp/error_has_tab_id.json` | `valid/mcp/error_known_browser.json` | Add `/tab_id` = `12` |
+| `invalid/mcp/error_browser_no_host.json` | `valid/mcp/error_known_browser.json` | Remove `/browser/host` |

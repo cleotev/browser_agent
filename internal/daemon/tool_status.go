@@ -56,7 +56,8 @@ func statusOutcome(reply Reply, started *bool) toolOutcome {
 	var s statusReply
 	if json.Unmarshal(env.Result, &s) != nil || !goodGroup(s.Group) {
 		bad := refused(env.ID, badResponse())
-		bad.Envelope.CDP = env.CDP // The browser answered, so the list is known.
+		// The browser answered, so the list and the browser are known.
+		bad.Envelope.CDP, bad.Browser = env.CDP, reply.Browser
 		return toolOutcome{Reply: bad}
 	}
 	b := reply.Browser
