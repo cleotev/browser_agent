@@ -659,7 +659,7 @@ func TestInvestigateSnippetFieldRoles(t *testing.T) {
 	}
 }
 
-// invWalk returns TEXT_ROLE, NOT_EDITABLE, isEditable, isEditor, and textNames of text with no comment, no
+// invWalk returns TEXT_ROLE, NOT_EDITABLE, isEditable, and textNames of text with no comment, no
 // indent, and no TS type, so the source and the prelude can be compared.
 func invWalk(t *testing.T, text string) string {
 	t.Helper()
@@ -689,7 +689,6 @@ func invWalk(t *testing.T, text string) string {
 		t.Fatalf("no end for %s", head)
 	}
 	body(`(function isEditable\(|const isEditable = )`)
-	body(`(function isEditor\(|const isEditor = )`)
 	body(`(function textNames\(|const textNames = )`)
 	return strings.NewReplacer("new Set<unknown>(", "new Set(", "const names: string[] = ", "const names = ").Replace(strings.Join(walk, "\n"))
 }
@@ -701,11 +700,9 @@ func TestInvestigateSnippetWalk(t *testing.T) {
 	if got := invWalk(t, prelude); got != source {
 		t.Errorf("the walk of the prelude:\n%s\nthe walk of pageText.ts:\n%s", got, source)
 	}
-	for _, cut := range []string{" || isEditable(node)", "skippedEditable ||= isEditor(node);"} {
-		stale := strings.Replace(prelude, cut, "", 1)
-		if stale == prelude || invWalk(t, stale) == source {
-			t.Errorf("a prelude with no %q must differ from pageText.ts", cut)
-		}
+	stale := strings.Replace(prelude, " || isEditable(node)", "", 1)
+	if stale == prelude || invWalk(t, stale) == source {
+		t.Error("a prelude with no isEditable in the walk must differ from pageText.ts")
 	}
 }
 

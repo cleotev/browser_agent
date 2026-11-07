@@ -95,7 +95,7 @@
         "url": { "type": "string" },
         "title": { "type": "string" },
         "skipped_editable": {
-          "description": "Decision of 2026-11-06 (spec 17.1, Tool details, item 7): page_text skipped an editable area, so any text in it is left out. Absent otherwise. A form field does not set it. It holds no text and no count.",
+          "description": "Decision of 2026-11-06 (spec 17.1, Tool details, item 7): page_text skipped an editable area, so any text in it is left out. Absent otherwise. It holds no text and no count.",
           "const": true
         },
         "text": { "type": "string" }

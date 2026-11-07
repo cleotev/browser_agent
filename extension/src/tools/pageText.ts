@@ -44,14 +44,15 @@ function isEditable(node: AXNode): boolean {
   return properties.some((property) => property?.name === "editable" && !NOT_EDITABLE.has(property.value?.value));
 }
 
-// A skip here can lose text of the page, so it sets `skipped_editable` (spec 17.1, Tool
-// details, item 7). A form field is out: most pages have one, and it holds what a person
-// typed, so a plain form must not look like a page with hidden content. A native text
-// control has a field role and `plaintext`, and `<select>` has no entry. `richtext` on a
-// field role is `<div contenteditable role="textbox">`. This names the token, so a new
-// token on a field role cannot mark every form.
-function isEditor(node: AXNode): boolean {
-  if (!FIELD_ROLES.has(node.role?.value)) return isEditable(node);
+// True if the skip of this node can lose text of the page, so the result has
+// `skipped_editable` (spec 17.1, Tool details, item 7). Only for a node that the walk
+// skipped, so another role needs no check. A form field is out: most pages have one, and
+// it holds what a person typed, so a plain form must not look like a page with hidden
+// content. A native text control has a field role and `plaintext`, and `<select>` has no
+// entry. `richtext` on a field role is `<div contenteditable role="textbox">`. This names
+// the token, so a new token on a field role cannot mark every form.
+function isEditorSkip(node: AXNode): boolean {
+  if (!FIELD_ROLES.has(node.role?.value)) return true;
   const { properties } = node;
   return Array.isArray(properties) && properties.some((property) => property?.name === "editable" && property.value?.value === "richtext");
 }
@@ -61,18 +62,19 @@ function isEditor(node: AXNode): boolean {
 // StaticText gives text, so a heading or link name does not repeat. An ignored node
 // can hold real content, so its children are walked. A child can be missing from
 // `nodes`, because Chrome skips detached children (from source, not tested live).
-function textNames(nodes: readonly AXNode[]): { names: string[]; skippedEditable: boolean } {
+// `onSkip` gets each skipped node, so the rule of the signal stays out of the walk and out
+// of its copy in test/investigate/README.md.
+function textNames(nodes: readonly AXNode[], onSkip: (node: AXNode) => void): string[] {
   const byId = new Map(nodes.map((node) => [node.nodeId, node]));
   const root = nodes.find((node) => node.parentId === undefined);
   const stack = root === undefined ? [] : [root];
   const names: string[] = [];
-  let skippedEditable = false;
   for (let node = stack.pop(); node !== undefined; node = stack.pop()) {
     // Chrome sends an ignored field with role `none` and no `properties`, so this check
     // cannot see it (from source, not tested live). Its inner text stays out only if that
     // is ignored too. A skip drops the whole subtree, also a read-only island in it.
     if (FIELD_ROLES.has(node.role?.value) || isEditable(node)) {
-      skippedEditable ||= isEditor(node);
+      onSkip(node);
       continue;
     }
     const name = node.name?.value;
@@ -84,14 +86,17 @@ function textNames(nodes: readonly AXNode[]): { names: string[]; skippedEditable
       if (child !== undefined) stack.push(child);
     }
   }
-  return { names, skippedEditable };
+  return names;
 }
 
 // No `enable`, because this command has no enabled check, and so no `disable`. The
 // AX context stays on the document until detach (from source, not tested live).
 async function readText(session: CdpSession, tabId: number): Promise<{ text: string; skippedEditable: boolean }> {
   const { nodes = [] } = await session.send<{ nodes?: AXNode[] }>(tabId, "Accessibility.getFullAXTree");
-  const { names, skippedEditable } = textNames(nodes);
+  let skippedEditable = false;
+  const names = textNames(nodes, (node) => {
+    skippedEditable ||= isEditorSkip(node);
+  });
   return { text: names.join("\n"), skippedEditable };
 }
 
