@@ -671,7 +671,7 @@ ui_click() {
 menu_has() { ui list --role "$1" --name "$2" > /dev/null 2>> "$LOG"; }
 
 # menu_close ends a menu that stayed open, so it cannot answer for the next tab. It
-# asks with AXCancel first, because that needs no key.
+# asks with AXCancel first, because a press needs no focus guard.
 menu_close() {
   menu_has AXMenuItem "$1" || return 0
   ui_press none --role AXMenu --action AXCancel >> "$LOG" 2>&1

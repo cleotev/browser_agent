@@ -297,8 +297,8 @@ func TestFrontParse(t *testing.T) {
 	}
 }
 
-// A key goes only by pid since #73, and key and type have no flag for the global tap, so
-// a --tap after the key or the text is a usage error.
+// key and type take one spec or one text, so an extra word is a usage error. A text can
+// look like a flag.
 func TestKeyUsage(t *testing.T) {
 	t.Parallel()
 	bin := buildUidrive(t)
@@ -337,6 +337,7 @@ const (
 	rowTerminal = "window 20 547 0 599 360 860 505"
 	rowPanel    = "window 30 900 3 40 871 220 88"
 	rowPanelL0  = "window 31 900 0 40 871 220 88"
+	rowMenu     = "window 11 476 101 285 133 192 366" // A context menu of the pid.
 )
 
 func rows(lines ...string) string { return strings.Join(lines, "\n") }
@@ -355,10 +356,10 @@ func TestKeyFocusParse(t *testing.T) {
 	}{
 		{"Chrome on top", with(rowChrome, rowTerminal), 0},
 		{"the cursor above", with(rowCursor, rowChrome), 0},
-		{"a menu and a help tag of the pid above", with("window 11 476 101 285 133 192 366", "window 12 476 0 41 1016 260 22", rowChrome), 0},
+		{"a menu and a help tag of the pid above", with(rowMenu, "window 12 476 0 41 1016 260 22", rowChrome), 0},
 		{"a floating panel above", with(rowPanel, rowChrome), exitFocusGuard},
 		{"a panel in layer 0 above", with(rowPanelL0, rowChrome), exitFocusGuard},
-		{"a panel between a menu of the pid and its window", with("window 11 476 101 285 133 192 366", rowPanel, rowChrome), exitFocusGuard},
+		{"a panel between a menu of the pid and its window", with(rowMenu, rowPanel, rowChrome), exitFocusGuard},
 		{"a strip in layer 0 at the top", with("window 40 900 0 0 0 1920 30", rowChrome), exitFocusGuard},
 		{"a tall window in the menu layer", with("window 41 900 24 0 0 400 300", rowChrome), exitFocusGuard},
 		{"a menu bar item off the top", with("window 42 900 25 100 40 30 30", rowChrome), exitFocusGuard},
@@ -385,6 +386,8 @@ func TestKeyFocusParse(t *testing.T) {
 		{"key-focus-parse", "476", "window 1 476 0 0 0 10 x"},
 		{"key-focus-parse", "476", "window 1 476 0 0 0 10 10 9"},
 		{"key-focus-parse", "476", "window -1 476 0 0 0 10 10"},
+		{"key-focus-parse", "476", "window 0 476 0 0 0 10 10"},
+		{"key-focus-parse", "476", "window 1 0 0 0 0 10 10"},
 		{"key-focus-parse", "476", "display 0 0 10"},
 		{"key-focus-parse", "476", "screen 0 0 10 10"},
 	} {

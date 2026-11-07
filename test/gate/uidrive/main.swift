@@ -5,8 +5,8 @@
 // Every action names a pid. Nothing acts on an app name. A key goes to the named pid,
 // and the guards require that pid to be the front app with no window of another
 // process above it.
-// Keys, clicks and drags reach the system through postGuarded only, and the guard
-// runs before each key, click or drag. press and activate go to the pid through
+// Keys, clicks and drags reach the system through postGuarded only, and the guards
+// run before each key, click or drag. press and activate go to the pid through
 // the Accessibility API, so they need no guard. Usage is parsed in full before any
 // of this runs.
 import ApplicationServices
@@ -83,11 +83,6 @@ let dragFirstStep: CGFloat = 12
 let dragStepGap: useconds_t = 150_000
 let dragHoldSliceMs = 50
 let dragFrontCheckMs = 250
-
-// A key goes to the pid with postToPid, so it can land only in that process. Live run of
-// 2026-11-07 (#73), Chrome 156: each key of the scripts went by pid and had its effect.
-// The global tap (.cghidEventTap) had no target and was only for the file panel of the
-// old setup route, which #75 removed. test/gate/README.md has this under Key delivery.
 
 func die(_ code: Int32, _ message: String) -> Never {
     fputs("uidrive: \(message)\n", stderr)
@@ -376,9 +371,9 @@ func parseWindowRows(_ text: String) -> ([WindowInfo], [CGRect]) {
         }
         switch (words.first, numbers.count) {
         case ("window", 7):
-            guard let id = CGWindowID(exactly: numbers[0]), let owner = pid_t(exactly: numbers[1]) else {
-                usage("bad row: \(line)")
-            }
+            guard numbers[0] > 0, numbers[1] > 0, let id = CGWindowID(exactly: numbers[0]),
+                let owner = pid_t(exactly: numbers[1])
+            else { usage("bad row: \(line)") }
             windows.append(WindowInfo(id: id, owner: owner, layer: numbers[2], bounds: rect(3), onScreen: true))
         case ("display", 4):
             displays.append(rect(0))
@@ -401,14 +396,13 @@ func requireFront(_ pid: pid_t) {
 }
 
 // A key goes to the window with key focus, and a non-activating panel of another process
-// can hold that focus while the front pid stays the same. No read shows key focus. In the
-// live run of 2026-11-07 (#73), AXFocused read 0 on every window of the scratch Chrome and
-// of a test panel, with key focus or without it, and the system-wide query gave -25204.
-// A window with key focus is on screen, so this refuses on any on-screen window of another
-// pid above the top window of the pid, in any layer, as checkedPoint does at the point of
-// a click. It reads no other process. A key window under the top window, or off screen,
-// does not show. A key by pid cannot land in another process, so this guard is a second
-// wall. With no window of the pid, as for cmd+n, only the layers above 0 count.
+// can hold that focus while the front pid stays the same. No read that the live runs of
+// #73 tried shows key focus (test/gate/README.md, Key focus). A window with key focus is
+// on screen, so this refuses on any on-screen window of another pid above the top window
+// of the pid, in any layer, as checkedPoint does at the point of a click. A key window
+// under the top window, or off screen, does not show. A key by pid cannot land in another
+// process, so this guard is a second wall. With no window of the pid, as for cmd+n, only
+// the layers above 0 count.
 func keyFocusFault(_ pid: pid_t, in all: [WindowInfo], displays: [CGRect]) -> String? {
     let top = all.firstIndex { $0.layer == 0 && $0.owner == pid }
     let above = all[..<(top ?? all.endIndex)].first {
@@ -424,15 +418,13 @@ let menuBarMaxHeight: CGFloat = 60
 
 // The menu bar and its items, the cursor, and a window above layer 0 that covers a
 // display, such as the Dock on this macOS, sit above every app and take no key focus.
-// checkedPoint passes the same covering windows.
+// checkedPoint passes a covering window in the same way, at its point.
 func takesNoKey(_ window: WindowInfo, _ displays: [CGRect]) -> Bool {
     let b = window.bounds
     if window.layer == cursorLayer { return true }
-    return displays.contains { display in
-        window.layer > 0 && b.contains(display)
-            || menuBarLayers.contains(window.layer) && display.contains(b)
-            && abs(b.minY - display.minY) < 1 && b.height <= menuBarMaxHeight
-    }
+    if window.layer > 0 && displays.contains(where: { b.contains($0) }) { return true }
+    return menuBarLayers.contains(window.layer) && b.height <= menuBarMaxHeight
+        && displays.contains { $0.contains(b) && abs(b.minY - $0.minY) < 1 }
 }
 
 func activeDisplays() -> [CGRect] {
@@ -504,6 +496,8 @@ func dragSteps(_ from: CGPoint, _ to: CGPoint) -> [CGPoint] {
 // for each key, click or drag. The up event of a key stays with its down event,
 // because a lone down would leave the key held. The same rule holds for a drag.
 func postGuarded(_ pid: pid_t, _ input: Input) {
+    // By pid, so a key can land only in that process. test/gate/README.md has the live
+    // runs under Key delivery.
     func deliver(_ event: CGEvent) {
         event.postToPid(pid)
     }
