@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"slices"
 	"strconv"
@@ -271,7 +272,7 @@ func (d *Daemon) launchWindow(ctx context.Context, t launchTarget, known map[str
 			return ended(*outcome)
 		}
 		if over {
-			return d.offerAfterWindow(ctx, v, t, known, started)
+			return d.offerAfterWindow(v, t, known, started)
 		}
 		select {
 		case <-v.changed:
@@ -300,7 +301,7 @@ func (d *Daemon) newBrowser(v view, known map[string]bool, dir string) bool {
 // offerAfterWindow picks the browser to offer. New unpaired browsers come first,
 // because the old ones are other profiles. With none, an open profile sent no
 // hello, so the old unpaired browsers count (spec Bind item 9).
-func (d *Daemon) offerAfterWindow(ctx context.Context, v view, t launchTarget, known map[string]bool, started bool) launchEnd {
+func (d *Daemon) offerAfterWindow(v view, t launchTarget, known map[string]bool, started bool) launchEnd {
 	paired, unpaired := partition(v.connected, d.byBrowserID)
 	var fresh []candidate
 	for _, c := range unpaired {
@@ -319,16 +320,18 @@ func (d *Daemon) offerAfterWindow(ctx context.Context, v view, t launchTarget, k
 		if candidates[0].asleep { // A prompt would wait out the request limit, as in decide.
 			return ended(failed(asleep()))
 		}
-		return d.offer(ctx, t, candidates[0].id, started)
+		return d.offer(t, candidates[0].id, started)
 	default:
 		return ended(failed(d.refusals().ambiguous(paired, len(candidates))))
 	}
 }
 
-// offer starts a run for id, or joins the open run of id, which can have another
-// directory. Only one run exists for each id. A run that spawn does not start
-// leaves its callers on d.ctx, which ends at once during exit.
-func (d *Daemon) offer(ctx context.Context, t launchTarget, id string, started bool) launchEnd {
+// offer starts a run for id. Only one run exists for each id. An open run of id has
+// another directory, because joinDir took the same directory before the window and
+// the gate keeps new runs out. A join would return success for that directory, so
+// the call refuses (rule R1). A run that spawn does not start leaves its callers on
+// d.ctx, which ends at once during exit.
+func (d *Daemon) offer(t launchTarget, id string, started bool) launchEnd {
 	d.mu.Lock()
 	_, declined := d.declined[id]
 	run, open := d.runs[id]
@@ -341,7 +344,7 @@ func (d *Daemon) offer(ctx context.Context, t launchTarget, id string, started b
 	case declined:
 		return ended(failed(bindDeclined()))
 	case open:
-		return joined(ctx, run)
+		return ended(failed(otherDirOpen(run.label, run.dir)))
 	}
 	d.spawn(func() { d.runBind(run) })
 	return launchEnd{run: run, started: started}
@@ -450,6 +453,15 @@ func unknownProfile(dirs []string) proto.Error {
 	}
 	return fieldRefusal("profile does not name one Chrome profile",
 		"Set profile to one of these directories: "+strings.Join(quoted, ", ")+".")
+}
+
+// otherDirOpen returns the refusal of a call when the browser to offer has an open
+// prompt for another directory. handleBindPrompt in the extension has the same text.
+func otherDirOpen(label, dir string) proto.Error {
+	return proto.MustError(proto.CodeAmbiguousBrowser,
+		fmt.Sprintf("the browser has an open prompt for another profile: %q in profile %q", label, dir),
+		fmt.Sprintf("Ask the user to answer that prompt, or call browser_launch with profile %q to wait for the answer. Then call browser_launch again.", dir),
+		proto.SourceBuiltin)
 }
 
 // extensionMissing returns the refusal of a start with no browser to bind.

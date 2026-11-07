@@ -142,6 +142,18 @@ function badArgs(need: string): ToolError {
   });
 }
 
+// A join would write a record for a directory that the prompt does not show (rule
+// R1). otherDirOpen in the daemon has the same text.
+function otherDirOpen({ label, profile_directory }: PromptRecord): ToolError {
+  const dir = JSON.stringify(profile_directory);
+  return new ToolError({
+    code: "ambiguous_browser",
+    message: `the browser has an open prompt for another profile: ${JSON.stringify(label)} in profile ${dir}`,
+    fix: `Ask the user to answer that prompt, or call browser_launch with profile ${dir} to wait for the answer. Then call browser_launch again.`,
+    source: "builtin",
+  });
+}
+
 function checkBind({ client, args }: ControlCall): void {
   if (client === "") throw badArgs("a client");
   if (typeof args.browser_id !== "string" || args.browser_id === "") {
@@ -160,6 +172,7 @@ export async function handleBindPrompt(call: ControlCall): Promise<void> {
   await inOrder(async () => {
     const existing = (await getPrompts())[args.browser_id];
     if (existing === undefined) await openPrompt(args, waiter);
+    else if (existing.profile_directory !== args.profile_directory) throw otherDirOpen(existing);
     else await joinPrompt(args.browser_id, existing, waiter);
   });
 }
