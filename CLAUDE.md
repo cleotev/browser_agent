@@ -64,7 +64,7 @@ extension --(chrome.debugger CDP, tabs, tabGroups)--> agent tab group
 
 These rules come from the research and appear in spec sections 3, 5, and 6:
 
-- R1/R2: Never route silently to a browser. With two paired browsers and no choice, return `ambiguous_browser`. Every result starts with a header (browser identity, tab id, URL, title).
+- R1/R2: Never route silently to a browser. With two paired browsers and no choice, return `ambiguous_browser`. Every success result starts with a header (browser identity, tab id, URL, title). A failure keeps the code form and adds `browser` when the daemon knows it (spec 17.1, Failure form; decision of 2026-11-06).
 - R3: Sockets live in a per-user directory with mode 0700, not in `/tmp`. Socket files use mode 0600.
 - R5: The P0 tool list must stay under 3,000 tokens. The daemon rejects malformed calls with the exact fix. After 3 identical failed calls it returns `repeated_failure` and refuses a fourth.
 - R6: Every refusal names its rule source.

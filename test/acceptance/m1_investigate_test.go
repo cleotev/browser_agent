@@ -1296,6 +1296,18 @@ func TestInvestigateQuitFallback(t *testing.T) {
 	}
 }
 
+// A failed status can name the browser (spec 17.1, Failure form), so it is no proof
+// that Chrome runs.
+func TestInvestigateQuitNeedsSuccess(t *testing.T) {
+	t.Parallel()
+	dir := invBed(t, func(set *invSet) {
+		set.cc1.canned["quit"][0] = cc2Reply(1, cc1LinkFail(t, "timeout", "the browser did not answer in time"))
+	})
+	r := invRun(t, dir, "")
+	invWantBlocked(t, r, dir, "browser_status while Chrome runs", "quit-eof")
+	invWantPidRule(t, r.log)
+}
+
 func TestInvestigateHostFacts(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct{ name, mode string }{{"no child", "no-children"}, {"a child of another binary", "other-child"}} {

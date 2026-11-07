@@ -101,6 +101,9 @@ func TestStatusOutcomeErrorPassesThrough(t *testing.T) {
 			if v["message"] != e.Message || v["fix"] != e.Fix || v["source"] != string(e.Source) {
 				t.Errorf("block = %s", block)
 			}
+			if _, has := v["browser"]; has != (tt.reply.Browser != nil) {
+				t.Errorf("browser key %v: %s", has, block)
+			}
 		})
 	}
 }
@@ -124,7 +127,9 @@ func TestStatusOutcomeBadGroup(t *testing.T) {
 			o := toolOutcome{Reply: Reply{Browser: someBrowser()}}
 			o.Reply.Envelope = proto.Envelope{ID: "r1", OK: new(true), Result: json.RawMessage(tt.inner)}
 			block, sum := compose(statusOutcome(o.Reply, nil), nil, "h")
-			wantFailure(t, block, sum, proto.CodeCDPError)
+			if _, has := wantFailure(t, block, sum, proto.CodeCDPError)["browser"]; !has {
+				t.Errorf("the browser answered, so the block names it: %s", block)
+			}
 		})
 	}
 }

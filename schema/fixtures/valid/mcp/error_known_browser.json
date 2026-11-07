@@ -1,0 +1,1 @@
+{"events":[],"code":"unknown_tab","message":"tab 12 is not in this client's agent tab set","fix":"Call tab_open to get a new tab.","source":"builtin","browser":{"name":"Google Chrome","label":"Work","os":"macOS","host":"cleo-mac","profile":"Profile 1","chrome_version":"156.0.8078.80"}}

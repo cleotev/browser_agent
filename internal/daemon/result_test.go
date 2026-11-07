@@ -3,10 +3,12 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"net/url"
 	"os"
 	"path"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -185,6 +187,9 @@ func TestComposeBadInner(t *testing.T) {
 			if v["fix"] != retryFix {
 				t.Errorf("block %s", block)
 			}
+			if _, has := v["browser"]; has == tt.noBrowser {
+				t.Errorf("browser key %v with no browser %v: %s", has, tt.noBrowser, block)
+			}
 		})
 	}
 }
@@ -238,6 +243,63 @@ func TestComposeKeepsBrowserError(t *testing.T) {
 	}
 	if strings.Contains(string(block), "Page.navigate") {
 		t.Errorf("cdp reached the text: %s", block)
+	}
+}
+
+// codeForm is the keys of a failure with no browser (spec 17.1, Failure form).
+var codeForm = []string{"code", "events", "fix", "message", "source"}
+
+// failedOn returns the outcome of an unknown_tab answer from b.
+func failedOn(b *Browser) toolOutcome {
+	e := proto.MustError(proto.CodeUnknownTab, "tab 12 is not in this client's agent tab set",
+		"Call tab_open to get a new tab.", proto.SourceBuiltin)
+	return toolOutcome{Reply: Reply{Envelope: proto.NewResponseError("r", e), Browser: b}}
+}
+
+func TestComposeFailureNamesKnownBrowser(t *testing.T) {
+	success, _ := compose(okOutcome(t, `{}`), nil, "h")
+	block, sum := compose(failedOn(someBrowser()), nil, "h")
+	v := wantFailure(t, block, sum, proto.CodeUnknownTab)
+	if got, want := slices.Sorted(maps.Keys(v)), append([]string{"browser"}, codeForm...); !slices.Equal(got, want) {
+		t.Errorf("keys = %v, want %v: a failure stays small", got, want)
+	}
+	if got, want := v["browser"], checkBlock(t, success)["browser"]; !reflect.DeepEqual(got, want) {
+		t.Errorf("browser = %v, want the header of a success, %v", got, want)
+	}
+	if !strings.HasPrefix(string(block), `{"events":[],"code":"unknown_tab","message":`) {
+		t.Errorf("the code form lost its start: %s", block)
+	}
+	if !regexp.MustCompile(`"source":"builtin","browser":\{[^{}]*\}\}$`).Match(block) {
+		t.Errorf("browser is not the last key: %s", block)
+	}
+}
+
+func TestComposeFailureKeepsCodeForm(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		b    *Browser
+	}{
+		{"no browser", nil},
+		{"no status and no record", &Browser{ID: "b1"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			block, sum := compose(failedOn(tt.b), nil, "h")
+			v := wantFailure(t, block, sum, proto.CodeUnknownTab)
+			if got := slices.Sorted(maps.Keys(v)); !slices.Equal(got, codeForm) {
+				t.Errorf("keys = %v, want %v", got, codeForm)
+			}
+		})
+	}
+}
+
+// TestComposeFailureNamesPairedBrowserWithNoStatus: a record names the browser, also
+// before its status is answered.
+func TestComposeFailureNamesPairedBrowserWithNoStatus(t *testing.T) {
+	b := &Browser{ID: "b1", Label: "Work", ProfileDirectory: "Profile 1", Paired: true}
+	block, sum := compose(failedOn(b), nil, "h")
+	got := wantFailure(t, block, sum, proto.CodeUnknownTab)["browser"].(map[string]any)
+	if got["label"] != "Work" || got["profile"] != "Profile 1" || got["name"] != "" {
+		t.Errorf("browser = %v", got)
 	}
 }
 

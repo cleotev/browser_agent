@@ -225,6 +225,7 @@ step_group() { step_query "$1" "$2" '.result.group[0].id // empty'; }
 step_group_count() { step_query "$1" "$2" '.result.group // [] | length'; }
 step_group_tabs() { step_query "$1" "$2" '.result.group[0].tab_ids // [] | join(" ")'; }
 step_events() { step_query "$1" "$2" '[.events[]? | select(.name == "debugger_detached")] | length'; }
+step_browser() { step_query "$1" "$2" '.browser.name // empty'; }
 
 file_events() {
   /usr/bin/jq -n '[try inputs catch empty | .text // empty | fromjson? | .events[]? |
@@ -262,6 +263,11 @@ step_ok() {
     > /dev/null 2>&1
 }
 
+# names_browser and names_none read the browser key of a failure (spec 17.1, Failure
+# form).
+names_browser() { [ -n "$(step_browser "$1" "$2")" ]; }
+names_none() { [ -z "$(step_browser "$1" "$2")" ]; }
+
 # want_ok adds to WHY for each step that is no success.
 want_ok() {
   local f=$1 s
@@ -276,6 +282,9 @@ want_code() {
   need "step $2 $(code_of "$1" "$2"), want $3" has_code "$1" "$2" "$3"
   if [ -n "${4:-}" ]; then need "step $2 fix" fix_names "$1" "$2" "$4"; fi
 }
+
+want_named() { need "step $2 names no browser" names_browser "$1" "$2"; }
+want_unnamed() { need "step $2 names browser $(step_browser "$1" "$2")" names_none "$1" "$2"; }
 
 parse_step() {
   local file=$1 n=$2 status
@@ -294,6 +303,7 @@ parse_step() {
   printf 'group_tabs=%s\n' "$(step_group_tabs "$file" "$n")"
   printf 'groups=%s\n' "$(step_group_count "$file" "$n")"
   printf 'events=%s\n' "$(step_events "$file" "$n")"
+  printf 'browser=%s\n' "$(step_browser "$file" "$n")"
   printf 'run_events=%s\n' "$(file_events "$file")"
   if step_ok "$file" "$n"; then printf 'ok=true\n'; else printf 'ok=false\n'; fi
 }
@@ -1054,9 +1064,12 @@ step_UC13() {
   open_gate uc13-b
   wait_end "$f" 60
   want_code "$f" 3 no_browser browser_launch
+  want_unnamed "$f" 3
   want_code "$f" 5 no_browser
+  want_unnamed "$f" 5
   want_ok "$f" 7
   want_code "$f" 8 unknown_tab tab_open
+  want_named "$f" 8
   want_ok "$f" 9 10 11
   verdict UC13 "held=$(code_of "$f" 3) next=$(code_of "$f" 5) status=$(code_of "$f" 7) old_tab=$(code_of "$f" 8) tab_open=$(code_of "$f" 9)"
 }
@@ -1089,6 +1102,7 @@ EOF
   need "$(step_events "$f" 4) events in step 4, want 1" same "$(step_events "$f" 4)" 1
   need "$(file_events "$f") events in the run, want 1" same "$(file_events "$f")" 1
   want_code "$f" 4 debugger_detached
+  want_named "$f" 4
   want_ok "$f" 5 6
   verdict UC14 "events=$(file_events "$f") refused=$(code_of "$f" 4) next=$(code_of "$f" 5) reattach=$(code_of "$f" 6)"
 }
@@ -1801,6 +1815,7 @@ EOF
   open_gate s2
   wait_step "$f" 5 10
   want_code "$f" 3 extension_asleep
+  want_named "$f" 3
   need "step 3 fix" [ -n "$(step_fix "$f" 3)" ]
   want_ok "$f" 5
   verdict HOST-STOP "pid=$HOST_PID parent=$SCRATCH_PID asleep=$(code_of "$f" 3) after_cont=$(code_of "$f" 5)"

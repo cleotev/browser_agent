@@ -594,6 +594,16 @@ func lcWantOK(t *testing.T, l lcLine) map[string]any {
 	return block
 }
 
+// lcWantNamed fails unless a failure names the browser of the fake (spec 17.1, Failure
+// form).
+func lcWantNamed(t *testing.T, block map[string]any) {
+	t.Helper()
+	browser, _ := block["browser"].(map[string]any)
+	if browser["name"] != "Google Chrome" {
+		t.Errorf("browser = %v, want the browser of the link: %v", block["browser"], block)
+	}
+}
+
 // lcWantNoBrowser checks the refusal of a client with no browser.
 func lcWantNoBrowser(t *testing.T, l lcLine) {
 	t.Helper()
@@ -604,6 +614,9 @@ func lcWantNoBrowser(t *testing.T, l lcLine) {
 	if fix, _ := block["fix"].(string); !strings.Contains(fix, "browser_launch") {
 		t.Errorf("step %d: the fix does not name browser_launch: %v", l.Step, block)
 	}
+	if got, has := block["browser"]; has {
+		t.Errorf("step %d: browser = %v, want no key", l.Step, got)
+	}
 }
 
 // lcWantUnknownTab checks the refusal of a tab that left the set.
@@ -613,6 +626,7 @@ func lcWantUnknownTab(t *testing.T, l lcLine) {
 	if fix, _ := block["fix"].(string); !strings.Contains(fix, "tab_open") {
 		t.Errorf("step %d: the fix does not name tab_open: %v", l.Step, block)
 	}
+	lcWantNamed(t, block)
 }
 
 // lcWantWithin fails unless the line arrived within the 1-second bound.
@@ -797,6 +811,7 @@ func lcCancelEvent(t *testing.T, b launchChainTools) {
 	if refused.Text == nil || !lcEventsFirst.MatchString(*refused.Text) {
 		t.Errorf("events is not the first key: %v", refused)
 	}
+	lcWantNamed(t, block)
 	want := []any{map[string]any{"name": "debugger_detached", "tab_ids": []any{float64(tab)}, "reason": "canceled_by_user"}}
 	if got := lcEvents(t, block); !reflect.DeepEqual(got, want) {
 		t.Errorf("events = %v, want %v", got, want)
@@ -832,7 +847,7 @@ func lcAsleepClears(t *testing.T, b launchChainTools) {
 	t0 := time.Now()
 	lcResume(t, a)
 	sleeping := p.waitStep(3)
-	lcWantCode(t, sleeping, proto.CodeExtensionAsleep)
+	lcWantNamed(t, lcWantCode(t, sleeping, proto.CodeExtensionAsleep))
 	lcWantWithin(t, sleeping, t0)
 	if got := ext.toolsSent(); len(got) != 1 {
 		t.Errorf("tools sent while asleep = %v", got)
@@ -1649,9 +1664,9 @@ func lcScriptParse(t *testing.T, b launchChainTools) {
 	lcWantFields(t, 3, lcParse(t, out.Name(), 3), map[string]string{"ok": "true", "group": "7", "groups": "1", "group_tabs": tabs})
 	lcWantFields(t, 4, lcParse(t, out.Name(), 4), map[string]string{"ok": "true", "tabs": tabs})
 	lcWantFields(t, 5, lcParse(t, out.Name(), 5), map[string]string{"ok": "true", "events": "0"})
-	lcWantFields(t, 7, lcParse(t, out.Name(), 7), map[string]string{"ok": "false", "code": "debugger_detached", "events": "1"})
+	lcWantFields(t, 7, lcParse(t, out.Name(), 7), map[string]string{"ok": "false", "code": "debugger_detached", "events": "1", "browser": "Google Chrome"})
 	eighth := lcParse(t, out.Name(), 8)
-	lcWantFields(t, 8, eighth, map[string]string{"ok": "false", "code": "unknown_tab", "events": "0"})
+	lcWantFields(t, 8, eighth, map[string]string{"ok": "false", "code": "unknown_tab", "events": "0", "browser": "Google Chrome"})
 	if !strings.Contains(eighth["fix"], "tab_open") {
 		t.Errorf("step 8: fix %q", eighth["fix"])
 	}
@@ -1664,7 +1679,7 @@ func lcScriptParse(t *testing.T, b launchChainTools) {
 		fmt.Sprintf(`{"call":"navigate","args":{"tab_id":12,"url":%q}}`, lcURL),
 	), bare).wantCleanEnd()
 	refused := lcParse(t, bare.Name(), 1)
-	lcWantFields(t, 1, refused, map[string]string{"ok": "false", "code": "no_browser", "message": "no browser connected"})
+	lcWantFields(t, 1, refused, map[string]string{"ok": "false", "code": "no_browser", "message": "no browser connected", "browser": ""})
 	if !strings.Contains(refused["fix"], "browser_launch") {
 		t.Errorf("no_browser fix %q", refused["fix"])
 	}

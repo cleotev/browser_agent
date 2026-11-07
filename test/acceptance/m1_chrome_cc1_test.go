@@ -53,12 +53,22 @@ func cc1Block(t *testing.T, extra map[string]any) string {
 	return string(data)
 }
 
-func cc1Fail(code string) string {
-	return cc1FailMsg(code, "tab 12 is not in this client's agent tab set")
-}
+// cc1ForeignTab is the message of a tab that is not in the set.
+const cc1ForeignTab = "tab 12 is not in this client's agent tab set"
+
+func cc1Fail(code string) string { return cc1FailMsg(code, cc1ForeignTab) }
 
 func cc1FailMsg(code, message string) string {
 	return fmt.Sprintf(`{"events":[],"code":%q,"message":%q,"fix":"Call tab_open to get a new tab.","source":"builtin"}`, code, message)
+}
+
+// cc1LinkFail is cc1FailMsg for a failure on a link, which names the browser (spec
+// 17.1, Failure form).
+func cc1LinkFail(t *testing.T, code, message string) string {
+	t.Helper()
+	return cc1Block(t, map[string]any{
+		"code": code, "message": message, "fix": "Call tab_open to get a new tab.", "source": "builtin",
+	})
 }
 
 func cc1Page(t *testing.T, tab int, url, title string, result map[string]any, text ...string) string {
@@ -181,13 +191,13 @@ func cc1Canned(t *testing.T) map[string][]string {
 			cc2Reply(5, cc1Tabs(t, 12)),
 		},
 		"uc9-b": {
-			cc2Reply(1, cc1Opened(t, 13)), cc2Reply(2, cc1Tabs(t, 13)), cc2Reply(3, cc1Fail("unknown_tab")),
-			cc2Reply(4, cc1Fail("unknown_tab")), cc2Reply(5, cc1FailMsg("unknown_tab", "tab 999999 is not in this client's agent tab set")),
+			cc2Reply(1, cc1Opened(t, 13)), cc2Reply(2, cc1Tabs(t, 13)), cc2Reply(3, cc1LinkFail(t, "unknown_tab", cc1ForeignTab)),
+			cc2Reply(4, cc1LinkFail(t, "unknown_tab", cc1ForeignTab)), cc2Reply(5, cc1LinkFail(t, "unknown_tab", "tab 999999 is not in this client's agent tab set")),
 			cc2Reply(6, cc1Block(t, map[string]any{"tab_id": 13, "result": map[string]any{"ok": true}})), cc2Reply(7, cc1Tabs(t)),
 		},
 		"uc16": {
 			cc2Reply(1, cc1Opened(t, 12)),
-			cc2Reply(2, cc1FailMsg("navigate_failed", "Chrome could not load the page: net::ERR_CONNECTION_REFUSED.")),
+			cc2Reply(2, cc1LinkFail(t, "navigate_failed", "Chrome could not load the page: net::ERR_CONNECTION_REFUSED.")),
 			cc2Reply(3, cc1Fail("not_attachable")), cc2Reply(4, cc1Fail("bad_args")),
 		},
 		"uc19-a": {
@@ -573,11 +583,14 @@ func TestM1ChromeStubFailuresCC1(t *testing.T) {
 		{name: "foreign tab listed", id: "UC9", reason: "tab_list", change: func(t *testing.T, s *cc1Set) {
 			s.canned["uc9-b"][1] = cc2Reply(2, cc1Tabs(t, 13, 12))
 		}},
-		{name: "foreign tab tells more", id: "UC9", reason: "message differs", change: func(_ *testing.T, s *cc1Set) {
-			s.canned["uc9-b"][4] = cc2Reply(5, cc1FailMsg("unknown_tab", "tab 12 was never in this client's agent tab set"))
+		{name: "foreign tab tells more", id: "UC9", reason: "message differs", change: func(t *testing.T, s *cc1Set) {
+			s.canned["uc9-b"][4] = cc2Reply(5, cc1LinkFail(t, "unknown_tab", "tab 12 was never in this client's agent tab set"))
 		}},
-		{name: "foreign error names a page", id: "UC9", reason: "foreign tab", change: func(_ *testing.T, s *cc1Set) {
-			s.canned["uc9-b"][2] = cc2Reply(3, cc1FailMsg("unknown_tab", "tab at /text.html is not in this client's agent tab set"))
+		{name: "foreign error names a page", id: "UC9", reason: "foreign tab", change: func(t *testing.T, s *cc1Set) {
+			s.canned["uc9-b"][2] = cc2Reply(3, cc1LinkFail(t, "unknown_tab", "tab at /text.html is not in this client's agent tab set"))
+		}},
+		{name: "foreign tab names no browser", id: "UC9", reason: "foreign tab", change: func(_ *testing.T, s *cc1Set) {
+			s.canned["uc9-b"][2] = failed(3, "unknown_tab")
 		}},
 		{name: "same group", id: "UC19", reason: "group", change: func(t *testing.T, s *cc1Set) {
 			s.canned["uc19-b"][3] = cc2Reply(5, cc1Status(t, cc1Group(7, 13)))
@@ -652,8 +665,17 @@ func TestM1ChromeStubFailuresCC1(t *testing.T) {
 		{name: "A lost its tab", id: "UC9", reason: "tab_list of A after B", change: func(t *testing.T, s *cc1Set) {
 			s.canned["uc9-a"][3] = cc2Reply(5, cc1Tabs(t))
 		}},
-		{name: "closed port no net error", id: "UC16", reason: "closed port", change: func(_ *testing.T, s *cc1Set) {
-			s.canned["uc16"][1] = failed(2, "navigate_failed")
+		{name: "closed port no net error", id: "UC16", reason: "closed port", change: func(t *testing.T, s *cc1Set) {
+			s.canned["uc16"][1] = cc2Reply(2, cc1LinkFail(t, "navigate_failed", cc1ForeignTab))
+		}},
+		{name: "closed port names no browser", id: "UC16", reason: "closed port", change: func(_ *testing.T, s *cc1Set) {
+			s.canned["uc16"][1] = cc2Reply(2, cc1FailMsg("navigate_failed", "Chrome could not load the page: net::ERR_CONNECTION_REFUSED."))
+		}},
+		{name: "chrome url names a browser", id: "UC16", reason: "chrome://version", change: func(t *testing.T, s *cc1Set) {
+			s.canned["uc16"][2] = cc2Reply(3, cc1LinkFail(t, "not_attachable", cc1ForeignTab))
+		}},
+		{name: "data url names a browser", id: "UC16", reason: "data: url", change: func(t *testing.T, s *cc1Set) {
+			s.canned["uc16"][3] = cc2Reply(4, cc1LinkFail(t, "bad_args", cc1ForeignTab))
 		}},
 		{name: "chrome url other code", id: "UC16", reason: "chrome://version", change: func(_ *testing.T, s *cc1Set) {
 			s.canned["uc16"][2] = failed(3, "bad_args")
@@ -1086,10 +1108,18 @@ func TestM1ChromeBindFailureStops(t *testing.T) {
 
 func TestM1ChromeReadyLimit(t *testing.T) {
 	t.Parallel()
-	dir := cc1Bed(t, func(s *cc1Set) { s.canned["cc1-ready"][0] = cc2Reply(1, cc1Fail("no_browser")) })
-	r := cc1Run(t, dir, "", cc2Copy(t))
-	if r.code != 1 || !strings.Contains(r.out, "FAIL CC1-BIND: no browser after 1 tries of browser_status") {
-		t.Errorf("exit %d\n%s", r.code, r.out)
+	for name, line := range map[string]string{
+		"no browser":              cc1Fail("no_browser"),
+		"failure names a browser": cc1LinkFail(t, "timeout", "the browser did not answer in time"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := cc1Bed(t, func(s *cc1Set) { s.canned["cc1-ready"][0] = cc2Reply(1, line) })
+			r := cc1Run(t, dir, "", cc2Copy(t))
+			if r.code != 1 || !strings.Contains(r.out, "FAIL CC1-BIND: no browser after 1 tries of browser_status") {
+				t.Errorf("exit %d\n%s", r.code, r.out)
+			}
+		})
 	}
 }
 

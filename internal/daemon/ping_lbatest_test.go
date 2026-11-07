@@ -60,8 +60,8 @@ func TestNoPingAnswerReturnsAsleep(t *testing.T) {
 
 	r := h.Call(t.Context(), "navigate", nil)
 	wantCode(t, r, proto.CodeExtensionAsleep)
-	if r.Browser != nil {
-		t.Errorf("browser %+v, want nil", r.Browser)
+	if r.Browser == nil || r.Browser.ID != "b1" {
+		t.Errorf("browser %+v, want the chosen b1", r.Browser)
 	}
 	if n := len(h.openLinks()); n != 1 {
 		t.Errorf("%d links, want the link to stay open", n)

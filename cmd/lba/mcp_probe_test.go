@@ -688,6 +688,33 @@ func TestProbeNavigateHistory(t *testing.T) {
 	}
 }
 
+// TestProbeFailureBrowser is the failure form of spec 17.1 on the pipes. A failure on
+// a link has the header of a success, and the failures that reach no link have none.
+func TestProbeFailureBrowser(t *testing.T) {
+	root := newRoot(t)
+	startExt(t, root, nil)
+	lines := runProbe(t, root, listOf(
+		`{"call":"browser_status"}`,
+		`{"call":"tab_close","args":{"tab_id":999999}}`,
+		`{"call":"navigate","args":{"tab_id":999999,"url":"data:text/html,x"}}`,
+		`{"call":"navigate","args":{"tab_id":999999,"url":"chrome://version"}}`,
+	))
+	header := lines.wantOK(t, 1)["browser"]
+	if got := lines.wantCode(t, 2, proto.CodeUnknownTab)["browser"]; !reflect.DeepEqual(got, header) {
+		t.Errorf("step 2: browser = %v, want %v", got, header)
+	}
+	for step, code := range map[int]proto.ErrorCode{3: proto.CodeBadArgs, 4: proto.CodeNotAttachable} {
+		if got, has := lines.wantCode(t, step, code)["browser"]; has {
+			t.Errorf("step %d: browser = %v, want no key", step, got)
+		}
+	}
+
+	alone := runProbe(t, newRoot(t), listOf(`{"call":"tab_list"}`))
+	if got, has := alone.wantCode(t, 1, proto.CodeNoBrowser)["browser"]; has {
+		t.Errorf("no_browser: browser = %v, want no key", got)
+	}
+}
+
 // TestProbeBrowserStatus is T2 on the pipes: the group comes from the extension,
 // and the keys of the table come from the daemon.
 func TestProbeBrowserStatus(t *testing.T) {

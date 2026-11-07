@@ -917,7 +917,7 @@ inv_quit_eof() {
   host=$(inv_hosts | head -n 1)
   [ -n "$host" ] || inv_no_host quit
   cc2_probe quit "$CC2_STATUS,{\"wait_file\":\"$go\",\"timeout\":\"120s\"},$CC2_STATUS" --profile Default
-  cc2_want_step 1 '.browser.name != null' "browser_status while Chrome runs"
+  cc2_want_step 1 '.code == null and .browser.name != null' "browser_status while Chrome runs"
   cc2_ui press --menu --name Quit >> "$LBA_GATE_OUT/uidrive.log" 2>&1 || rc=$?
   if [ "$rc" != 0 ] || ! inv_gone "$CC2_PID" "$INV_QUIT_WAIT"; then
     printf 'NOTE quit-eof: the menu press gave %s or Chrome stayed, so scratch stop ends it\n' "$rc"

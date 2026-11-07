@@ -54,13 +54,17 @@ type successBlock struct {
 	Result  json.RawMessage `json:"result"`
 }
 
-// failureBlock is the text block of a failure. Events is the first field.
+// failureBlock is the text block of a failure. Events is the first field. Browser is
+// the last field, so the code form keeps its start, and it is absent if the daemon
+// does not know the browser (spec 17.1, Failure form). A failure stays small, so it
+// has no tab_id and no page.
 type failureBlock struct {
 	Events  []modelEvent      `json:"events"`
 	Code    proto.ErrorCode   `json:"code"`
 	Message string            `json:"message"`
 	Fix     string            `json:"fix"`
 	Source  proto.ErrorSource `json:"source"`
+	Browser *browserHeader    `json:"browser,omitempty"`
 }
 
 // innerResult is the part of a successful Reply that the block uses. browser_id,
@@ -95,6 +99,16 @@ func browserHeaderOf(b *Browser, host string) browserHeader {
 		h.Label, h.Profile = &b.Label, &b.ProfileDirectory
 	}
 	return h
+}
+
+// failureHeader returns the browser key of a failure, or nil if the daemon does not
+// know the browser. A browser with no answered status and no record has no name, so
+// a header would tell the model nothing.
+func failureHeader(b *Browser, host string) *browserHeader {
+	if b == nil || (b.Name == "" && !b.Paired) {
+		return nil
+	}
+	return new(browserHeaderOf(b, host))
 }
 
 // respond returns the MCP result of o. It empties the event queue into the block,
@@ -133,6 +147,7 @@ func compose(o toolOutcome, events []proto.Envelope, host string) ([]byte, compo
 			Message: refusal.Message,
 			Fix:     refusal.Fix,
 			Source:  refusal.Source,
+			Browser: failureHeader(o.Reply.Browser, host),
 		}
 	} else {
 		sum.Method = resultMethod(inner.Result)
