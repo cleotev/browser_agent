@@ -456,7 +456,9 @@ func unknownProfile(dirs []string) proto.Error {
 }
 
 // otherDirOpen returns the refusal of a call when the browser to offer has an open
-// prompt for another directory. handleBindPrompt in the extension has the same text.
+// prompt for another directory. handleBindPrompt in the extension has the same text,
+// except that %q escapes a non-printable character, such as U+200D in a label, and
+// JSON.stringify keeps it.
 func otherDirOpen(label, dir string) proto.Error {
 	return proto.MustError(proto.CodeAmbiguousBrowser,
 		fmt.Sprintf("the browser has an open prompt for another profile: %q in profile %q", label, dir),

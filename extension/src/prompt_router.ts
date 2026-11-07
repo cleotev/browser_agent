@@ -143,7 +143,8 @@ function badArgs(need: string): ToolError {
 }
 
 // A join would write a record for a directory that the prompt does not show (rule
-// R1). otherDirOpen in the daemon has the same text.
+// R1). otherDirOpen in the daemon has the same text, except that its %q escapes a
+// non-printable character that JSON.stringify keeps.
 function otherDirOpen({ label, profile_directory }: PromptRecord): ToolError {
   const dir = JSON.stringify(profile_directory);
   return new ToolError({
