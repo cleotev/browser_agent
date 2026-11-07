@@ -231,7 +231,7 @@ Design notes:
 5. Schema checks in Go use `github.com/google/jsonschema-go`, which the SDK brings.
 6. `NOTICE` lists the nine linked modules. `golang.org/x/sys` is already linked through the SDK.
 7. The daemon fills the host name in `browser_status`. This is correct for a local link only. Record it for M6.
-8. The audit log is `~/Library/Application Support/lba/audit.jsonl` with mode 0600. The password mask waits for `act` in M2.
+8. The audit log is `~/Library/Application Support/lba/audit.jsonl` with mode 0600. The password mask waits for `act` in M2. The URL and argument mask is in spec section 6, item 8 (2026-11-06).
 9. The private extension key stays out of git. `docs/DEV_SETUP.md` records the extension ID.
 10. M1 is purely additive. It moves no caller off anything. The stand-in stays.
 
