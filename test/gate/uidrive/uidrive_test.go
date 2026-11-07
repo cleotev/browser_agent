@@ -297,33 +297,26 @@ func TestFrontParse(t *testing.T) {
 	}
 }
 
-// The route of a key: by pid unless the caller names the tap. A text can be the flag.
-func TestKeyRouteUsage(t *testing.T) {
+// A key goes only by pid since #73, so the flag of the old global tap is a usage error.
+func TestKeyUsage(t *testing.T) {
 	t.Parallel()
 	bin := buildUidrive(t)
-	for _, c := range []struct {
-		args []string
-		want string
-	}{
-		{[]string{"key", "1", "return"}, "route=pid"},
-		{[]string{"key", "1", "cmd+l", "--tap"}, "route=tap"},
-		{[]string{"type", "1", "chrome://extensions"}, "route=pid"},
-		{[]string{"type", "1", "/a b", "--tap"}, "route=tap"},
-		{[]string{"type", "1", "--tap"}, "route=pid"},
+	for _, args := range [][]string{
+		{"usage-check", "key", "1", "cmd+shift+g"},
+		{"usage-check", "type", "1", "chrome://extensions"},
+		{"usage-check", "type", "1", "--tap"}, // A text can look like a flag.
 	} {
-		out, err := exec.Command(bin, append([]string{"usage-check"}, c.args...)...).Output()
-		if err != nil || strings.TrimSpace(string(out)) != c.want {
-			t.Errorf("%q: %q, %v, want %s", c.args, out, err, c.want)
+		if got := exitCode(t, bin, args...); got != 0 {
+			t.Errorf("%q: exit %d, want 0", args, got)
 		}
 	}
 	for _, args := range [][]string{
 		{"usage-check", "key", "1"},
-		{"usage-check", "key", "1", "return", "--pid"},
-		{"usage-check", "key", "1", "return", "--tap", "extra"},
-		{"usage-check", "key", "1", "--tap", "return"},
+		{"usage-check", "key", "1", "return", "--tap"},
+		{"usage-check", "key", "1", "cmd+nosuch"},
 		{"usage-check", "type", "1"},
-		{"usage-check", "type", "1", "text", "--nosuch"},
-		{"usage-check", "type", "1", "a\nb", "--tap"},
+		{"usage-check", "type", "1", "text", "--tap"},
+		{"usage-check", "type", "1", "a\nb"},
 	} {
 		if got := exitCode(t, bin, args...); got != exitUsage {
 			t.Errorf("%q: exit %d, want %d", args, got, exitUsage)
@@ -331,55 +324,68 @@ func TestKeyRouteUsage(t *testing.T) {
 	}
 }
 
-// The AXError values of the reads.
+// Rows of the window list, front to back, in the form of key-focus-parse. They come from
+// the live run of 2026-11-07 (#73): the scratch Chrome is pid 476, the test panel is pid
+// 900, and the display is 1920 by 1080 points.
 const (
-	axSuccess      = "0"
-	axFailure      = "-25200"
-	axCannot       = "-25204"
-	axAPIDisabled  = "-25211"
-	axNoValue      = "-25212"
-	axNotSupported = "-25205"
+	rowDisplay  = "display 0 0 1920 1080"
+	rowMenuBar  = "window 1 176 24 0 0 1920 30"
+	rowDock     = "window 2 556 20 0 0 1920 1080"
+	rowCursor   = "window 3 176 2147483630 399 803 42 61"
+	rowChrome   = "window 10 476 0 22 52 1200 923"
+	rowTerminal = "window 20 547 0 599 360 860 505"
+	rowPanel    = "window 30 900 3 40 871 220 88"
+	rowPanelL0  = "window 31 900 0 40 871 220 88"
 )
 
-// The check must pass only on reads that show the pid holds key focus. key-focus-parse
-// has no path to input, so this runs the decision of every key with no key.
+func rows(lines ...string) string { return strings.Join(lines, "\n") }
+
+// The check must refuse on any window of another pid above the top window of the pid,
+// and pass the menu bar, the Dock, the cursor, and windows below. key-focus-parse has no
+// path to input, so this runs the decision of every key with no key.
 func TestKeyFocusParse(t *testing.T) {
 	t.Parallel()
 	bin := buildUidrive(t)
+	normal := []string{rowDisplay, rowMenuBar, rowDock}
+	with := func(more ...string) string { return rows(slices.Concat(normal, more)...) }
 	for _, c := range []struct {
-		name, route, window, focused, count string
-		want                                int
+		name, rows string
+		want       int
 	}{
-		{"focused by pid", "pid", axSuccess, "true", "none", 0},
-		{"focused by tap", "tap", axSuccess, "true", "none", 0},
-		{"another window holds focus, by pid", "pid", axSuccess, "false", "none", exitFocusGuard},
-		{"another window holds focus, by tap", "tap", axSuccess, "false", "none", exitFocusGuard},
-		{"a window with no read of AXFocused", "tap", axSuccess, "none", "none", exitFocusGuard},
-		{"no focused window among others, by pid", "pid", axNoValue, "none", "2", exitFocusGuard},
-		{"no focused window among others, by tap", "tap", axNoValue, "none", "2", exitFocusGuard},
-		{"no window at all, by pid", "pid", axNoValue, "none", "0", 0},
-		{"no window at all, by tap", "tap", axNoValue, "none", "0", exitFocusGuard},
-		{"no read of AXWindows, by pid", "pid", axNoValue, "none", "none", exitFocusGuard},
-		{"no read of AXWindows, by tap", "tap", axNoValue, "none", "none", exitFocusGuard},
-		{"a failed read", "pid", axFailure, "none", "none", exitFocusGuard},
-		{"a read that cannot complete", "pid", axCannot, "none", "none", exitFocusGuard},
-		{"no such attribute", "pid", axNotSupported, "none", "none", exitFocusGuard},
-		{"no grant", "tap", axAPIDisabled, "none", "none", exitFocusGuard},
-		{"a failed read with a stale true", "pid", axCannot, "true", "none", exitFocusGuard},
-		{"a status with no name", "pid", "1", "true", "none", exitFocusGuard},
+		{"Chrome on top", with(rowChrome, rowTerminal), 0},
+		{"the cursor above", with(rowCursor, rowChrome), 0},
+		{"a menu and a help tag of the pid above", with("window 11 476 101 285 133 192 366", "window 12 476 0 41 1016 260 22", rowChrome), 0},
+		{"a floating panel above", with(rowPanel, rowChrome), exitFocusGuard},
+		{"a panel in layer 0 above", with(rowPanelL0, rowChrome), exitFocusGuard},
+		{"a panel between a menu of the pid and its window", with("window 11 476 101 285 133 192 366", rowPanel, rowChrome), exitFocusGuard},
+		{"a strip in layer 0 at the top", with("window 40 900 0 0 0 1920 30", rowChrome), exitFocusGuard},
+		{"a tall window in the menu layer", with("window 41 900 24 0 0 400 300", rowChrome), exitFocusGuard},
+		{"a menu bar item off the top", with("window 42 900 25 100 40 30 30", rowChrome), exitFocusGuard},
+		{"a menu bar item at the top", with("window 43 900 25 1500 0 30 30", rowChrome), 0},
+		{"a window of layer 0 over the display", with("window 44 900 0 0 0 1920 1080", rowChrome), exitFocusGuard},
+		{"a system window over the display", with("window 46 176 2147483646 0 0 1920 1080", rowChrome), 0},
+		{"a menu bar on a second display", rows(rowDisplay, "display 1920 0 1280 800", "window 45 176 24 1920 0 1280 30", rowChrome), 0},
+		{"a menu bar row with no display", rows(rowMenuBar, rowChrome), exitFocusGuard},
+		{"no window of the pid", with(rowTerminal), 0},
+		{"no window of the pid and a panel", with(rowPanel, rowTerminal), exitFocusGuard},
+		{"no window of the pid and a panel in layer 0", with(rowPanelL0, rowTerminal), 0},
+		{"no rows", rowDisplay, 0},
 	} {
-		got := exitCode(t, bin, "key-focus-parse", "476", c.route, c.window, c.focused, c.count)
-		if got != c.want {
+		if got := exitCode(t, bin, "key-focus-parse", "476", c.rows); got != c.want {
 			t.Errorf("%s: exit %d, want %d", c.name, got, c.want)
 		}
 	}
 	for _, args := range [][]string{
 		{"key-focus-parse"},
-		{"key-focus-parse", "476", "pid", axSuccess, "true"},
-		{"key-focus-parse", "476", "pid", axSuccess, "true", "none", "extra"},
-		{"key-focus-parse", "476", "both", axSuccess, "true", "none"},
-		{"key-focus-parse", "476", "pid", "x", "true", "none"},
-		{"key-focus-parse", "abc", "pid", axSuccess, "true", "none"},
+		{"key-focus-parse", "476"},
+		{"key-focus-parse", "476", rowChrome, "extra"},
+		{"key-focus-parse", "abc", rowChrome},
+		{"key-focus-parse", "476", "window 1 2 3"},
+		{"key-focus-parse", "476", "window 1 476 0 0 0 10 x"},
+		{"key-focus-parse", "476", "window 1 476 0 0 0 10 10 9"},
+		{"key-focus-parse", "476", "window -1 476 0 0 0 10 10"},
+		{"key-focus-parse", "476", "display 0 0 10"},
+		{"key-focus-parse", "476", "screen 0 0 10 10"},
 	} {
 		if got := exitCode(t, bin, args...); got != exitUsage {
 			t.Errorf("%q: exit %d, want %d", args, got, exitUsage)

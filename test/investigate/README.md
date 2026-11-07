@@ -302,7 +302,7 @@ Compare a typed URL, `Page.navigate` with `transitionType: "typed"`, and `chrome
 
 The proof part runs on a Chrome with no flags. `uidrive` types `text.html?via=typed` in the address bar, and a `navigate` call goes to `?via=page-navigate-proof`. Chrome runs on for `INV_HISTORY_WAIT` seconds, because it writes `History` late. Chrome stops, and `sqlite3` reads the core type of the typed visit from `History`.
 
-The keys go through the global tap, and the server line shows only that some browser made the request. So `typed_tab` is a safety check: `uidrive list` on the recorded pid must show the typed URL in the address bar and `LBA text` as the title of the web area, and `evidence/nav-typed.ax` keeps the read. It adds no key. The probe cannot make this read, because `tab_list` gives only the tabs of its client, and a Chrome with no flags has no CDP.
+The keys go to the recorded pid by `postToPid` since #73, but the server line shows only that some browser made the request. So `typed_tab` is a safety check: `uidrive list` on the recorded pid must show the typed URL in the address bar and `LBA text` as the title of the web area, and `evidence/nav-typed.ax` keeps the read. It adds no key. The probe cannot make this read, because `tab_list` gives only the tabs of its client, and a Chrome with no flags has no CDP.
 
 The debug part runs the snippet below from `state.html`.
 

@@ -109,7 +109,7 @@ These come from spec 17.1, "Gate runs", item 4.
 - A signal needs three things: a record of the pid, the same process start time as in the record, and a scratch lock that names the pid. So a reused pid gets no signal. The SIGKILL step checks only the start time, because Chrome removes its lock during a SIGTERM exit.
 - If the scratch `SingletonLock` does not appear, `start` stops that pid and exits 1. The usual cause is that `CFFIXED_USER_HOME` stopped working and Chrome handed off.
 - `second` spawns only beside a Chrome that shows the scratch environment works in this run. The lock holder must have a record with the same process start time, and that record must have the kind `start` or `adopt`. It refuses a holder of kind `debug` or `setup`, because `--user-data-dir` put that lock there, so it shows nothing about `CFFIXED_USER_HOME`. Without this check, the process could hand off to the real Chrome. So `Kind` in `pids.json` is not only evidence now: `second` reads it.
-- A key or a click goes to the window only after a check of the front pid. An unknown front pid counts as a failure. See [Front pid](#front-pid).
+- A key or a click goes to the window only after a check of the front pid. An unknown front pid counts as a failure. See [Front pid](#front-pid). A key also needs no window of another pid above the pid. See [Key focus](#key-focus).
 - On any exit, the watcher stops the scratch pids.
 - `prepare` and each verb refuse the real home, also under another spelling of its path.
 
@@ -249,14 +249,14 @@ Everything else is for the subagent.
 "$BIN/uidrive" <command> [args]
 ```
 
-Every action names a pid. Nothing acts on an app name. A key goes to the front app, and the guard requires that app to be the named pid. Usage is parsed in full before anything else runs.
+Every action names a pid. Nothing acts on an app name. A key goes to the named pid, and the guards require that pid to be in front, with no window of another pid above it. Usage is parsed in full before anything else runs.
 
 | Exit code | Meaning |
 |---|---|
 | 0 | Success. |
 | 1 | Error. |
 | 2 | Bad usage. |
-| 3 | Focus guard. The front pid differs or is unknown, or the window at the point of a click is the wrong one, so no key or click went out. A `drag` that loses focus with the button down releases it first, and then exits 3. |
+| 3 | Focus guard. The front pid differs or is unknown, a window of another pid is above the pid at a key, or the window at the point of a click is the wrong one, so no key or click went out. A `drag` that loses focus with the button down releases it first, and then exits 3. |
 | 4 | No match. |
 | 5 | More than one match. stderr lists them. Use `--index`. |
 
@@ -271,12 +271,13 @@ Every action names a pid. Nothing acts on an app name. A key goes to the front a
 | `windows <pid>` | Prints `id`, `x`, `y`, `w`, `h`, `scale`, `layer`, and `onscreen` for each window, front window first. |
 | `shot <pid> <png> [id]` | Captures one window of the pid. It never captures the full screen. It refuses a path that is a folder. |
 | `activate <pid>` | Brings the pid to the front through the Accessibility API. It needs no guard. |
-| `key <pid> <spec>` | Sends one key, such as `cmd+shift+g` or `return`. |
-| `type <pid> <text>` | Sends text, with a guard before each character. It refuses control characters. |
+| `key <pid> <spec>` | Sends one key to the pid, such as `cmd+shift+g` or `return`. See [Key delivery](#key-delivery) and [Key focus](#key-focus). |
+| `type <pid> <text>` | Sends text to the pid, with the guards before each character. It refuses control characters. |
 | `click <pid> <x> <y> [--right]` | Clicks through `cliclick`. It refuses if a window of another pid is on top at that point, in any layer. A system window that covers the whole display does not count. |
 | `click-on <pid> <select>` | Clicks the center of one match through `cliclick`, at the screen points of its Accessibility frame. It has the guards of `click`, and the top window at that point must also have the frame of the window of the match, so a second window of the same pid with another frame cannot take the click. A match with no frame exits 4, because a retry can end that. It refuses `--menu`. It prints `click-on` and the match. Use it for a button of a web page: see [Press and click](#press-and-click). |
 | `usage-check <verb> ...` | Parses a command line and exits 0, or 2 on bad usage. It has no path to input. |
 | `front-parse <front> <info> <pid>` | Applies the decision of the guard to the given `lsappinfo` text. It exits 3 unless the text shows that the pid is the front pid. It has no path to input. |
+| `key-focus-parse <pid> <rows>` | Applies the decision of the key-focus check to the given rows, one on each line, front to back: `window <id> <pid> <layer> <x> <y> <w> <h>` or `display <x> <y> <w> <h>`. It exits 3 if the check refuses, and 2 on a bad row. It has no path to input. |
 | `drag <pid> <x1> <y1> <x2> <y2> [--hold <ms>]` | Presses at the first point, moves to the second in three steps, holds, and releases, through `cliclick`. The hold is 0 to 30000 ms, 3000 by default. It has the same guards as `click`, on both points, before the button goes down. It checks the front pid before each move and about every 250 ms of the hold. It prints `held <x>,<y>` in screen points at the start of the hold, and `released` after the release. |
 
 | Select flag | Meaning |
@@ -306,9 +307,35 @@ Every guard reads the front pid in the same way. It runs `/usr/bin/lsappinfo fro
 
 ### Key delivery
 
-`scratch` sends no key since #75. The keys of `uidrive` are for the scripts. Keys go through `.cghidEventTap`, because `keysUseGlobalTap` in `main.swift` is `true`. With `postToPid`, a live run sent all four keys of the old file dialog behind their guards, and the file panel did not change. So a key now has no target: it goes to the front app. The guard before each key is the only thing that keeps it out of another app. A change of focus in the moment after a guard is not covered.
+Since #73, each key goes to the named pid with `postToPid`, so it can land only in that process. The global tap `.cghidEventTap` has no target, and only the file panel of the setup route before #75 needed it. `scratch` sends no key since #75, so the keys of `uidrive` are for the scripts. `TestKeysGoByPid` in `test/gate/static_test.go` holds that `main.swift` posts by pid only.
+
+**Shown by live runs (2026-11-07, Chrome 156.0.8078.80, beside the real Chrome, #73).** In run 2, each key by pid had its effect on a scratch Chrome with no flag:
+
+| Key | Caller | Proof |
+|---|---|---|
+| Text, then `return` | `navigate-method` of G2, the typed route of `EXT-RELOAD` in G3 | The address bar showed `chrome://version`, and the window title became `About Version - Google Chrome`. |
+| `cmd+l`, text, `return` | The same | With the focus in the page, the address bar showed `chrome://extensions`, and the title became `Extensions - Google Chrome`. |
+| `cmd+t`, `cmd+1`, `cmd+9` | `oi5-wake` and `inv_front_tab` of G2 | The tab count went from 1 to 2, and the title followed each tab. |
+| `cmd+n` | `oi5-wake` | A second window opened. |
+| `escape` | `menu_close` and the fallbacks of `UC15-*` in G3 | The tab menu from `AXShowMenu` closed: 3 `Close` rows, then none. |
+| `cmd+shift+w`, then `cmd+t` and `cmd+n` with no window | `oi5-wake` | All windows closed, then each key opened one window. |
+
+In run 3, `debugger-bar`, `navigate-method`, and `oi5-wake` of G2 passed with these tools, with `typed_tab=yes` and `typed_type=1`. `oi5-wake` gave `wake=onStartup`, so it sent no key. G3 sends a key only on a failure path, and its run 4 sent none. No run sent `escape` to the bubble of a group header.
 
 A key is held for 30 ms, and `key` waits 20 ms before it exits. During the hold, SIGTERM, SIGINT, and SIGHUP wait until the up event is out, so only SIGKILL can leave a key down. In the old file dialog, a run with no hold, no wait, and a wait of 0.5 s after the typed path typed it, but Return left the go-to sheet open. A run with the hold, the wait, and a wait of 1 s passed. The runs do not show which of the three changes did it.
+
+### Key focus
+
+A key goes to the window with key focus. A non-activating panel of another process can hold that focus while the front pid stays the same, so the front guard passes. So before each key, `uidrive` also reads the on-screen window list, front to back. It refuses with exit 3 if a window of another pid is above the top window of the pid in layer 0, in any layer, as `click` does at its point. It passes the menu bar and its items (layer 24 or 25, in the top 60 points of a display), the cursor, and a window above layer 0 that covers a display, such as the Dock on this macOS. With no window of the pid, as for `cmd+n`, only the layers above 0 count. It reads no other process.
+
+**Shown by live runs (2026-11-07, runs 1 and 2 of #73).** A test panel of a separate process, non-activating, in layer 3 or in layer 0:
+
+- With the panel key, `lsappinfo` still named the scratch pid. `uidrive key` and `uidrive type` exited 3, and the panel got no key.
+- The control: one key through the global tap, sent only while the front pid was the scratch pid and the panel said that it was key, reached the panel. A listen-only tap at the annotated session read the pid of the panel as the target of that key. So the danger is real, and the refusal is no accident.
+- The check also refuses a panel with no key focus, because the window list does not show key focus.
+- No read shows key focus. `AXFocused` read 0 on every window of the scratch Chrome and of the panel, with key focus or without it. The system-wide `kAXFocusedApplication` and `kAXFocusedUIElement` gave -25204. With a secure field of the panel in key focus, `kCGSSessionSecureInputPID` named the scratch pid, not the panel.
+
+Not covered: a window with key focus under the top window of the pid or off screen, and a change of focus in the moment after the check. A key by pid cannot land in another process, so this check is a second wall.
 
 ## The G3 script
 
@@ -406,6 +433,6 @@ go test -tags lbatest ./test/gate/...
 go test -race -tags lbatest ./test/gate/...
 ```
 
-The tests need no real Chrome, no grant, and no unlocked screen. `TestMain` points `LBA_GATE_CHROME` at a path with no file, so a test that forgets its fake fails. It also points `LBA_GATE_PREFS_HOME` at a path with no file, so no test takes the time of a real preferences file. The `uidrive` tests run usage errors, `guard 1`, `front`, and `front-parse`. They never run `key`, `type`, `click`, `click-on`, `drag`, `press`, or `activate`. A usage test of `drag` or `click-on` goes through `usage-check`.
+The tests need no real Chrome, no grant, and no unlocked screen. `TestMain` points `LBA_GATE_CHROME` at a path with no file, so a test that forgets its fake fails. It also points `LBA_GATE_PREFS_HOME` at a path with no file, so no test takes the time of a real preferences file. The `uidrive` tests run usage errors, `guard 1`, `front`, `front-parse`, and `key-focus-parse`. They never run `key`, `type`, `click`, `click-on`, `drag`, `press`, or `activate`. A usage test of `drag` or `click-on` goes through `usage-check`.
 
 `FAKECHROME_MODE` sets what the fake Chrome does, and `test/gate/scratch/cmd/fakechrome/main.go` lists the modes in its header. The mode `handoff` is for `second`. It prints `Opening in existing browser session.` and exits 7, before it touches the lock. That line and code are a stand-in: what a real Chrome does is what the item `oi4-second-process` of G2 records.
