@@ -368,7 +368,7 @@ func TestKeysGoByPid(t *testing.T) {
 	if n := strings.Count(code, ".postTo"+"Pid("); n != 1 {
 		t.Errorf("main.swift has %d postToPid calls, want 1", n)
 	}
-	for _, word := range []string{".post(" + "tap:", "keysUseGlobal" + "Tap", "CGEvent" + "TapCreate", ".tap" + "Create("} {
+	for _, word := range []string{".post(" + "tap:", ".postTo" + "PSN(", "keysUseGlobal" + "Tap", "CGEvent" + "TapCreate", ".tap" + "Create("} {
 		if strings.Contains(code, word) {
 			t.Errorf("main.swift has %s", word)
 		}

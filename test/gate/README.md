@@ -333,9 +333,11 @@ A key goes to the window with key focus. A non-activating panel of another proce
 - With the panel key, `lsappinfo` still named the scratch pid. `uidrive key` and `uidrive type` exited 3, and the panel got no key.
 - The control: one key through the global tap, sent only while the front pid was the scratch pid and the panel said that it was key, reached the panel. A listen-only tap at the annotated session read the pid of the panel as the target of that key. So the danger is real, and the refusal is no accident.
 - The check also refuses a panel with no key focus, because the window list does not show key focus.
-- No read shows key focus. `AXFocused` read 0 on every window of the scratch Chrome and of the panel, with key focus or without it. The system-wide `kAXFocusedApplication` and `kAXFocusedUIElement` gave -25204. With a secure field of the panel in key focus, `kCGSSessionSecureInputPID` named the scratch pid, not the panel.
+- No read that the runs tried shows key focus. `AXFocused` read 0 on every window of the scratch Chrome and of the panel, with key focus or without it. The system-wide `kAXFocusedApplication` and `kAXFocusedUIElement` gave -25204. With a secure field of the panel in key focus, `kCGSSessionSecureInputPID` named the scratch pid, not the panel.
 
 Not covered: a window with key focus under the top window of the pid or off screen, and a change of focus in the moment after the check. A key by pid cannot land in another process, so this check is a second wall.
+
+**It fails closed.** Any window of another app above layer 0 refuses a key, also with no key focus: a notification banner, a volume overlay, or the floating window of a menu bar app. Such a refusal names the pid, the window, and the layer, and a new run passes once the window is gone. `preflight` does not run this check, so it shows only at a key. These cases are from general knowledge, and no run saw one.
 
 ## The G3 script
 

@@ -297,7 +297,8 @@ func TestFrontParse(t *testing.T) {
 	}
 }
 
-// A key goes only by pid since #73, so the flag of the old global tap is a usage error.
+// A key goes only by pid since #73, and key and type have no flag for the global tap, so
+// a --tap after the key or the text is a usage error.
 func TestKeyUsage(t *testing.T) {
 	t.Parallel()
 	bin := buildUidrive(t)
