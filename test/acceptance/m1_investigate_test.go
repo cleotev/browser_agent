@@ -945,6 +945,27 @@ func TestInvestigateOneFailureKeepsOthers(t *testing.T) {
 	})
 }
 
+// An item that fails with the screen locked names the lock, and each later item is
+// blocked with no run, so no row reads a dark window. END still ends with stop --pass
+// (issue 91).
+func TestInvestigateLockStopsTheLivePart(t *testing.T) {
+	t.Parallel()
+	dir := invBed(t, nil)
+	cc2Write(t, filepath.Join(dir, "locked"), "", 0o600)
+	r := invRun(t, dir, "debug-throw-focus-emulation")
+	at := slices.Index(invIDs, "focus-emulation")
+	invWantBlocked(t, r, dir, "the screen locked", invIDs[at:]...)
+	rows := invRows(t, dir)
+	invWantRecord(t, rows["focus-emulation"].record, "The step saw: ", "Error: boom")
+	for _, id := range invIDs[at+1:] {
+		invWantRecord(t, rows[id].record, "not run, the screen locked")
+	}
+	if line := cc1Line(r.out, "FAIL focus-emulation: "); line != "FAIL focus-emulation: the screen locked" {
+		t.Errorf("FAIL line %q:\n%s", line, r.out)
+	}
+	invWantPidRule(t, r.log)
+}
+
 // The rule of spec 18, item 9.3. The code uses Page.navigate.
 func TestInvestigateNavigateRule(t *testing.T) {
 	t.Parallel()

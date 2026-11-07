@@ -69,6 +69,8 @@ The form of a record line in this file is `` Record: `<id>` | <spec sections> | 
 
 **One failed item loses no other.** A failed item writes a `blocked` row of the form `BLOCKED: <reason>. <fields so far>`. `m1_step` stops its Chrome, and the run goes on. The run exits 1 at the end if any step is blocked. An item with no row at the exit gets a `blocked` row that says the run stopped first.
 
+**A locked screen stops the live part.** `m1_step` reads the lock with `uidrive check` when an item fails. With the screen locked, the row is `BLOCKED: the screen locked. The step saw: <reason>`, and each later item gets `BLOCKED: not run, the screen locked` with no run. `END` still runs `scratch stop --pass`. `make investigate` holds the display awake for the run. `test/gate/README.md` has both, under "Display hold" and "The lock in a run".
+
 Items that share a snippet share its answer. A throw or `ok:false` blocks each of them with the one reason and no new Chrome. Only a run with no result line, which is a transport fault, gets a new try from the next item.
 
 **A row holds no guess.** A value that the run could not measure prints `not measured: <reason>`. An empty value and a `null` from a snippet print it too. These fields are fixed text of the kit, not measures: `position`, `images`, `reads`, `file`, `note`, `moves`, `drag`, `method`, `first_tool`, and `profiles`. `first_tool` and `profiles` state what the step does: it makes no call before the host, and it asks for two profiles.

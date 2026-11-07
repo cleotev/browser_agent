@@ -121,7 +121,7 @@ func Preflight(o PreflightOptions) error {
 	default:
 		selfTestRan = true
 		if err := o.SelfTest(); err != nil {
-			line(false, "self-test", err.Error())
+			selfTestFailed(o, err, line, person)
 		} else {
 			line(true, "self-test", "")
 		}
@@ -131,6 +131,18 @@ func Preflight(o PreflightOptions) error {
 		return errPreflight
 	}
 	return nil
+}
+
+// selfTestFailed reads the lock again. A locked screen reads as no window, no bar, and no
+// image, so the error of the self-test would name a fault of the harness that it never
+// saw (issue 91). The line then names the lock first, and keeps the error after it.
+func selfTestFailed(o PreflightOptions, failure error, line func(bool, string, string), person func(string)) {
+	if g, err := o.Grants(); err == nil && g.screenLocked {
+		line(false, "self-test", "the screen locked; the self-test saw: "+failure.Error())
+		person(needUnlock)
+		return
+	}
+	line(false, "self-test", failure.Error())
 }
 
 func checkGrants(g Grants, err error, line func(bool, string, string), person func(string)) {

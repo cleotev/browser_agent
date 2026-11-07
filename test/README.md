@@ -515,7 +515,9 @@ GATE_DRY_RUN=1 make acceptance-lifecycle   # Go test, then the step list, and no
 
 The target builds the gate tools, then runs `TestLifecycle`, then the script. It always runs both, and it exits non-zero if either failed. So a red row in the Go test does not stop the live script. `TestLifecycle` takes about 2 minutes. The rows run in parallel, because the 15-second and 60-second waits of `lba` are real.
 
-`TestLifecycle/script` checks the script with nothing live. It reads the syntax and the rules of the file, runs the dry run with no tool on `PATH`, runs `--parse` on real probe output, runs `--pick` on fixed rows, and reads the recipe with `make -n`. Its row `effects` runs the proofs of the window routes on a stub `uidrive` that models the tab strip. There, a press can exit 0 with no effect, as `Close` did live on the last tab of a group, and the step must not pass. `test/gate/tap` runs the tap under `node` with a fake `chrome`, and it skips with no `node`.
+`TestLifecycle/script` checks the script with nothing live. It reads the syntax and the rules of the file, runs the dry run with no tool on `PATH`, runs `--parse` on real probe output, runs `--pick` on fixed rows, and reads the recipe with `make -n`. Its row `effects` runs the proofs of the window routes on a stub `uidrive` that models the tab strip. There, a press can exit 0 with no effect, as `Close` did live on the last tab of a group, and the step must not pass. The stub can also give a dark tree, a no match of 2 nodes, and a locked screen, so a dark read cannot pass as gone and a lock stops the later steps (#91). `test/gate/tap` runs the tap under `node` with a fake `chrome`, and it skips with no `node`.
+
+The target holds the display awake until make ends. `test/gate/README.md`, "Display hold", has the hold and what is verified of it, and `TestGateAwake` in `test/gate` runs it on a fake run.
 
 To run single steps live, use `--only`. `test/gate/README.md` has the command.
 

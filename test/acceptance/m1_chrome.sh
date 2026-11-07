@@ -43,7 +43,8 @@ M1_DRY=0
 M1_NOTE=
 M1_CHROME_VERSION=
 M1_SOFT=0   # 1: a failed step does not end the run. Its step must own its Chrome.
-M1_FAILED=0 # The soft steps that failed.
+M1_FAILED=0 # The failed steps that did not end the run: soft ones, and each after a lock.
+M1_LOCKED=0 # A step found the screen locked, so only END runs after it.
 M1_NOTE_MAX=300 # The characters that m1_note keeps.
 M1_CHROME_DIR='Library/Application Support/Google/Chrome'
 M1_FILE= # The path of the last m1_scratch_file.
@@ -86,6 +87,12 @@ m1_row() {
 # m1_step is the only dispatcher, so the dry output cannot drift from the real steps.
 # set -e is off inside "if fn", so the step runs in a subshell with its own set -e.
 # A failed step always stops its Chrome, which is what makes M1_SOFT safe.
+#
+# A failed step reads the lock first. A locked screen reads as no window, no match, and no
+# image, so the note would name a product fault that the step never saw. Then the line is
+# FAIL <id>: the screen locked, a NOTE keeps the note, and each later step prints FAIL
+# <id>: not run, the screen locked. END needs no screen and is the proof that the real
+# Chrome stayed untouched, so it runs after a lock too, and it is never read as a lock.
 m1_step() {
   local id=$1 title=$2 fn=$3 rc note
   if ! declare -F "$fn" > /dev/null; then
@@ -94,6 +101,12 @@ m1_step() {
   fi
   if [ "$M1_DRY" = 1 ]; then
     printf 'STEP %s: %s\n' "$id" "$title"
+    return 0
+  fi
+  if [ "$M1_LOCKED" = 1 ] && [ "$fn" != m1_end ]; then
+    M1_FAILED=$((M1_FAILED + 1))
+    printf 'FAIL %s: not run, the screen locked\n' "$id"
+    m1_row "$id" FAIL "not run, the screen locked"
     return 0
   fi
   M1_NOTE=$LBA_GATE_OUT/step-note
@@ -109,14 +122,33 @@ m1_step() {
     return 0
   fi
   note=${note:-the step exited with $rc}
-  printf 'FAIL %s: %s\n' "$id" "$note"
-  m1_row "$id" FAIL "$note"
+  local line=$note row=$note locked=0
+  if [ "$fn" != m1_end ] && m1_locked; then
+    locked=1
+    M1_LOCKED=1
+    line="the screen locked"
+    row="the screen locked. The step saw: $note"
+  fi
+  printf 'FAIL %s: %s\n' "$id" "$line"
+  [ "$locked" = 0 ] || printf 'NOTE %s: the step saw: %s\n' "$id" "$note"
+  m1_row "$id" FAIL "$row"
   m1_scratch stop || true
-  if [ "$M1_SOFT" = 1 ]; then
+  if [ "$M1_SOFT" = 1 ] || [ "$locked" = 1 ]; then
     M1_FAILED=$((M1_FAILED + 1))
     return 0
   fi
   exit 1
+}
+
+# m1_locked reads the lock of the session with uidrive check, which names no pid. A read
+# that fails is no lock, so the step keeps its own note.
+m1_locked() {
+  local out
+  out=$(cc2_ui check 2>> "$LBA_GATE_OUT/uidrive.log") || return 1
+  case $out in
+    *screen_locked=true*) return 0 ;;
+  esac
+  return 1
 }
 
 # m1_prereq_lines prints the frame facts in both modes, so it runs no tool.
@@ -170,7 +202,8 @@ CC2_OUT=
 # CC2_PID is the scratch Chrome of a step. uidrive does not tie its pid to the scratch
 # run, so a wrong pid can reach the real Chrome. cc2_take_pid is the one place that
 # sets it, and cc2_start and cc2_adopt are the one source. cc2_ui is the one caller
-# of uidrive, and the ps check of T19 only reads the pid.
+# of uidrive, and the ps check of T19 only reads the pid. Its verb check reads the lock
+# of the session and takes no pid, so the frame can call it after a step has ended.
 CC2_PID=
 
 cc2_take_pid() {
@@ -200,8 +233,11 @@ cc2_adopt() {
 cc2_ui() {
   local action=$1
   shift
-  [ -n "$CC2_PID" ] || m1_fail "uidrive $action with an empty CC2_PID"
-  "$M1_BIN/uidrive" "$action" "$CC2_PID" "$@"
+  if [ "$action" != check ]; then
+    [ -n "$CC2_PID" ] || m1_fail "uidrive $action with an empty CC2_PID"
+    set -- "$CC2_PID" "$@"
+  fi
+  "$M1_BIN/uidrive" "$action" "$@"
 }
 
 # cc2_find runs one uidrive action on a button, and returns the exit code of the
@@ -581,6 +617,7 @@ CC1_BUTTON_WAIT=${M1_BUTTON_WAIT:-15}
 CC1_PANEL_TRIES=${M1_PANEL_TRIES:-5}
 CC1_CLOSE_TRIES=10
 CC1_PANEL_POLL=${M1_PANEL_POLL:-1}
+CC1_DARK_ROWS=2 # A full list of this many rows or less read no window. See cc1_dump.
 CC1_BAD=   # The steps of a NAV row that gave a false timeout.
 CC1_PANEL= # The misses of the panel reads, each with a space after it, for the note of the row.
 
@@ -748,10 +785,18 @@ cc1_pin() {
 # fixes a name after a first live run.
 cc1_save_ax() { cc2_ui list > "$LBA_GATE_OUT/$1.ax" 2>> "$LBA_GATE_OUT/uidrive.log"; }
 
+# cc1_dump saves the full list, and refuses one of CC1_DARK_ROWS rows or less. A full list
+# has a row for each node but the menu bar, so the dark tree of G3 on 2026-11-07, the
+# application and its menu bar, gave 1 row. A window of Chrome gives over 100, so a limit
+# of 2 leaves a margin. Such a list read no window, so a row that it lacks says nothing.
+# A reader of a missing row, such as cc1_panel_gone or the bar of G2, must read a dump of
+# this function.
 cc1_dump() {
-  local rc=0
+  local rc=0 rows
   cc1_save_ax "$1" || rc=$?
   [ "$rc" = 0 ] || m1_fail "uidrive list exited with $rc for $1.ax"
+  rows=$(grep -c '^\[' "$LBA_GATE_OUT/$1.ax" || true)
+  [ "$rows" -gt "$CC1_DARK_ROWS" ] || m1_fail "$1.ax has $rows rows: a tree with no window is no evidence"
 }
 
 cc1_ax_has() {
