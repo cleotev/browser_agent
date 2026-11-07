@@ -26,7 +26,8 @@ type timing struct {
 	Poll  time.Duration // Between two checks of a condition.
 }
 
-// defaultTiming holds the waits of the spike.
+// defaultTiming holds the waits of the spike. Load bounded the result of Load
+// unpacked there, and it now bounds the reload.
 var defaultTiming = timing{
 	Reply: 20 * time.Second,
 	Ready: 20 * time.Second,
@@ -111,19 +112,8 @@ func (p *pipeRun) finish() {
 // evaluate runs expression in a session and returns the JSON value, the text of an
 // exception if it threw, and any transport error.
 func (p *pipeRun) evaluate(limit time.Duration, session, expression string) (json.RawMessage, string, error) {
-	call, err := p.cdp.Send(session, "Runtime.evaluate", evaluateParams(expression))
-	if err != nil {
-		return nil, "", err
-	}
-	return readEvaluate(call, limit)
-}
-
-func evaluateParams(expression string) map[string]any {
-	return map[string]any{"expression": expression, "awaitPromise": true, "returnByValue": true}
-}
-
-func readEvaluate(call *cdpCall, limit time.Duration) (json.RawMessage, string, error) {
-	raw, err := call.Wait(limit)
+	raw, err := p.cdp.Call(limit, session, "Runtime.evaluate",
+		map[string]any{"expression": expression, "awaitPromise": true, "returnByValue": true})
 	if err != nil {
 		return nil, "", err
 	}
@@ -153,8 +143,8 @@ func readEvaluate(call *cdpCall, limit time.Duration) (json.RawMessage, string, 
 
 // evalValue is evaluate for a call that must not throw. It returns "" for a value
 // that is not a string.
-func (p *pipeRun) evalValue(session, expression string) (string, error) {
-	value, exception, err := p.evaluate(p.h.timing.Reply, session, expression)
+func (p *pipeRun) evalValue(limit time.Duration, session, expression string) (string, error) {
+	value, exception, err := p.evaluate(limit, session, expression)
 	if err != nil {
 		return "", err
 	}
@@ -235,8 +225,7 @@ type SetupOptions struct {
 }
 
 // Setup runs the setup run of spec 17.1: it loads the extension so that it stays in
-// the scratch profile after Chrome ends, and it opens no file panel. Setup returns
-// the extension ID.
+// the scratch profile after Chrome ends. Setup returns the extension ID.
 func (h *Harness) Setup(o SetupOptions) (string, error) {
 	id, err := manifestID(o.Ext)
 	if err != nil {
@@ -353,7 +342,7 @@ func (p *pipeRun) loadUnpacked(ext, id string) error {
 		return err
 	}
 	err = h.poll(t.Ready, "no chrome.developerPrivate on the extensions page", func() (bool, error) {
-		kind, err := p.evalValue(session, "typeof chrome.developerPrivate")
+		kind, err := p.evalValue(t.Reply, session, "typeof chrome.developerPrivate")
 		if errors.Is(err, errCDPClosed) {
 			return false, err
 		}
@@ -364,7 +353,7 @@ func (p *pipeRun) loadUnpacked(ext, id string) error {
 		return err
 	}
 	// A restart loads an unpacked extension only in developer mode.
-	_, err = p.evalValue(session, "chrome.developerPrivate.updateProfileConfiguration({inDeveloperMode:true})")
+	_, err = p.evalValue(t.Reply, session, "chrome.developerPrivate.updateProfileConfiguration({inDeveloperMode:true})")
 	if err != nil {
 		return err
 	}
@@ -384,15 +373,14 @@ func (p *pipeRun) loadUnpacked(ext, id string) error {
 	}
 	// populateErrorForUnpacked makes the call wait for the load, and a failed load
 	// comes back as a value.
-	value, exception, err := p.evaluate(t.Load, session, fmt.Sprintf(
+	result, err := p.evalValue(t.Load, session, fmt.Sprintf(
 		"chrome.developerPrivate.reload(%q,{failQuietly:true,populateErrorForUnpacked:true})"+
 			".then(e=>e?JSON.stringify(e):'ok',e=>String(e))", id))
 	if err != nil {
 		return err
 	}
-	var result string
-	if exception != "" || json.Unmarshal(value, &result) != nil || result != "ok" {
-		return fmt.Errorf("scratch: reload of the extension failed: %s%s", value, exception)
+	if result != "ok" {
+		return fmt.Errorf("scratch: reload of the extension failed: %s", result)
 	}
 	return nil
 }

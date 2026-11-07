@@ -24,18 +24,19 @@ func stubID(t *testing.T) string {
 	return id
 }
 
-// setupBed returns a bed for a setup run of the stub extension.
-func setupBed(t *testing.T, mode string) (*realBed, *fakeDriver, SetupOptions) {
+// setupBed returns a bed for a setup run of the stub extension. It has no driver,
+// so a setup that used one would panic: setup opens no file panel and sends no key.
+func setupBed(t *testing.T, mode string) (*realBed, SetupOptions) {
 	t.Helper()
 	b := newRealBed(t, mode)
 	t.Setenv("FAKECHROME_EXT_ID", stubID(t))
-	d := &fakeDriver{}
-	b.Driver = d
-	return b, d, SetupOptions{Ext: repoPath(t, stubRel), Owner: os.Getpid()}
+	return b, SetupOptions{Ext: repoPath(t, stubRel), Owner: os.Getpid()}
 }
 
+// The file panel of the old route wrote to the preferences of the real Chrome:
+// test/gate/README.md, The real preferences file.
 func TestSetupHappyPathSequence(t *testing.T) {
-	b, d, o := setupBed(t, "ok")
+	b, o := setupBed(t, "ok")
 	id, err := b.Setup(o)
 	if err != nil {
 		t.Fatal(err)
@@ -55,8 +56,19 @@ func TestSetupHappyPathSequence(t *testing.T) {
 	if got := cdpMethods(list); !slices.Equal(got, wantMethods) {
 		t.Errorf("methods = %q, want %q", got, wantMethods)
 	}
-	if len(d.calls) != 0 {
-		t.Errorf("driver calls = %q", d.calls)
+	var reload string
+	for _, e := range list {
+		if strings.Contains(e.Expr, "loadUnpacked") {
+			t.Errorf("sent %q", e.Expr)
+		}
+		if strings.Contains(e.Expr, "developerPrivate.reload") {
+			reload = e.Expr
+		}
+	}
+	for _, want := range []string{`"` + id + `"`, "failQuietly:true", "populateErrorForUnpacked:true"} {
+		if !strings.Contains(reload, want) {
+			t.Errorf("reload %q has no %s", reload, want)
+		}
 	}
 	info, err := readExtInfo(b.l)
 	if err != nil {
@@ -72,7 +84,7 @@ func TestSetupHappyPathSequence(t *testing.T) {
 }
 
 func TestSetupProfileFlag(t *testing.T) {
-	b, _, o := setupBed(t, "ok")
+	b, o := setupBed(t, "ok")
 	o.Profile = "Profile 3"
 	if _, err := b.Setup(o); err != nil {
 		t.Fatal(err)
@@ -100,7 +112,7 @@ func cdpEntry(t *testing.T, list []gatetest.Entry, method string) gatetest.Entry
 
 // A relative folder reaches Chrome as an absolute path, and Chrome loads that path.
 func TestSetupSendsAbsoluteExtPath(t *testing.T) {
-	b, _, o := setupBed(t, "ok")
+	b, o := setupBed(t, "ok")
 	t.Chdir(filepath.Dir(o.Ext))
 	want := o.Ext
 	o.Ext = filepath.Base(o.Ext)
@@ -109,49 +121,6 @@ func TestSetupSendsAbsoluteExtPath(t *testing.T) {
 	}
 	if got := cdpEntry(t, gatetest.ReadLog(t, b.log), "Extensions.loadUnpacked").Path; got != want {
 		t.Errorf("path = %q, want %q", got, want)
-	}
-}
-
-func TestSetupReloadNamesTheID(t *testing.T) {
-	b, _, o := setupBed(t, "ok")
-	if _, err := b.Setup(o); err != nil {
-		t.Fatal(err)
-	}
-	var reload string
-	for _, e := range gatetest.ReadLog(t, b.log) {
-		if strings.Contains(e.Expr, "developerPrivate.reload") {
-			reload = e.Expr
-		}
-	}
-	for _, want := range []string{`"` + stubID(t) + `"`, "failQuietly:true", "populateErrorForUnpacked:true"} {
-		if !strings.Contains(reload, want) {
-			t.Errorf("reload %q has no %s", reload, want)
-		}
-	}
-}
-
-// The file panel of Load unpacked wrote to the preferences of the real Chrome, and
-// its keys needed the focus: test/gate/README.md, The real preferences file.
-func TestSetupOpensNoPanel(t *testing.T) {
-	b, d, o := setupBed(t, "ok")
-	if _, err := b.Setup(o); err != nil {
-		t.Fatal(err)
-	}
-	for _, e := range gatetest.ReadLog(t, b.log) {
-		if strings.Contains(e.Expr, "loadUnpacked") || strings.Contains(e.Expr, "userGesture") {
-			t.Errorf("sent %q", e.Expr)
-		}
-	}
-	if len(d.calls) != 0 {
-		t.Errorf("driver calls = %q", d.calls)
-	}
-}
-
-func TestSetupRunsWithNoDriver(t *testing.T) {
-	b, _, o := setupBed(t, "ok")
-	b.Driver = nil
-	if _, err := b.Setup(o); err != nil {
-		t.Fatal(err)
 	}
 }
 
@@ -180,61 +149,58 @@ func failedSetup(t *testing.T, b *realBed, o SetupOptions, want string) {
 // A call that lands during the navigation to chrome://extensions fails, and the
 // next poll goes on.
 func TestSetupRetriesEvaluateDuringNavigation(t *testing.T) {
-	b, _, o := setupBed(t, "navigating")
+	b, o := setupBed(t, "navigating")
 	if _, err := b.Setup(o); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func TestSetupLoadErrorFails(t *testing.T) {
-	b, _, o := setupBed(t, "load-error")
+	b, o := setupBed(t, "load-error")
 	failedSetup(t, b, o, "bad manifest")
 }
 
 func TestSetupWrongIDFails(t *testing.T) {
-	b, _, o := setupBed(t, "wrong-id")
+	b, o := setupBed(t, "wrong-id")
 	failedSetup(t, b, o, "the manifest key gives "+stubID(t))
 }
 
 func TestSetupReloadErrorFails(t *testing.T) {
-	b, _, o := setupBed(t, "reload-error")
+	b, o := setupBed(t, "reload-error")
 	failedSetup(t, b, o, "reload of the extension failed")
 }
 
 func TestSetupHungCDPStopsChild(t *testing.T) {
-	b, _, o := setupBed(t, "hang-cdp")
+	b, o := setupBed(t, "hang-cdp")
 	b.timing.Reply = 100 * time.Millisecond
 	failedSetup(t, b, o, "no reply")
 }
 
 func TestSetupNoWorkerFails(t *testing.T) {
-	b, _, o := setupBed(t, "no-worker")
+	b, o := setupBed(t, "no-worker")
 	b.timing.Ready = 100 * time.Millisecond
 	failedSetup(t, b, o, "no worker target")
 }
 
 func TestSetupNoLockStopsChild(t *testing.T) {
-	b, d, o := setupBed(t, "nolock")
+	b, o := setupBed(t, "nolock")
 	b.LockWait = 100 * time.Millisecond
 	failedSetup(t, b, o, "no scratch lock")
-	if len(d.calls) != 0 {
-		t.Errorf("driver calls = %q", d.calls)
-	}
 }
 
 func TestSetupMissingExtDir(t *testing.T) {
-	b, d, o := setupBed(t, "ok")
+	b, o := setupBed(t, "ok")
 	o.Ext = filepath.Join(t.TempDir(), "none")
 	if _, err := b.Setup(o); err == nil {
 		t.Fatal("Setup passed")
 	}
-	if list := gatetest.ReadLog(t, b.log); len(list) != 0 || len(d.calls) != 0 {
-		t.Errorf("a run started: %+v, %q", list, d.calls)
+	if list := gatetest.ReadLog(t, b.log); len(list) != 0 {
+		t.Errorf("a run started: %+v", list)
 	}
 }
 
 func TestSetupManifestWithoutKey(t *testing.T) {
-	b, _, o := setupBed(t, "ok")
+	b, o := setupBed(t, "ok")
 	o.Ext = t.TempDir()
 	if err := os.WriteFile(filepath.Join(o.Ext, "manifest.json"), []byte(`{"name":"x"}`), 0o600); err != nil {
 		t.Fatal(err)
@@ -280,7 +246,7 @@ func wantSeed(t *testing.T, path string) map[string]any {
 }
 
 func TestSeedProfileKeepsOtherPrefs(t *testing.T) {
-	b, _, _ := setupBed(t, "ok")
+	b, _ := setupBed(t, "ok")
 	path := writePrefs(t, b.l, DefaultProfile,
 		`{"browser":{"session_restore_infobar_times_shown":1,"x":"a&b"},"big":13438413521978688}`)
 	if err := b.seedProfile(DefaultProfile); err != nil {
@@ -300,7 +266,7 @@ func TestSeedProfileKeepsOtherPrefs(t *testing.T) {
 }
 
 func TestSeedProfileBadFile(t *testing.T) {
-	b, _, _ := setupBed(t, "ok")
+	b, _ := setupBed(t, "ok")
 	for _, text := range []string{"not json", "null", "[]"} {
 		writePrefs(t, b.l, DefaultProfile, text)
 		if err := b.seedProfile(DefaultProfile); err == nil {
@@ -311,7 +277,7 @@ func TestSeedProfileBadFile(t *testing.T) {
 
 func TestSetupSeedsItsProfile(t *testing.T) {
 	for option, folder := range map[string]string{"": DefaultProfile, "Profile 2": "Profile 2"} {
-		b, _, o := setupBed(t, "ok")
+		b, o := setupBed(t, "ok")
 		o.Profile = option
 		path := writePrefs(t, b.l, folder, "{}")
 		if _, err := b.Setup(o); err != nil {
@@ -322,7 +288,7 @@ func TestSetupSeedsItsProfile(t *testing.T) {
 }
 
 func TestSeedProfileMissingFileWritesNothing(t *testing.T) {
-	b, _, _ := setupBed(t, "ok")
+	b, _ := setupBed(t, "ok")
 	if err := b.seedProfile(DefaultProfile); err != nil {
 		t.Fatal(err)
 	}

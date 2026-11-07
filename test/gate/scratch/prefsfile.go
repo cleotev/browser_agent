@@ -21,8 +21,8 @@ var prefsFileNames = []struct{ label, name string }{
 	{"panel-file", "com.apple.appkit.xpc.openAndSavePanelService.plist"},
 }
 
-// prefsTimeForm is always UTC with nine digits, so two times compare as text and a
-// move of 1 ns shows.
+// prefsTimeForm is always UTC with nine digits, so a person can compare two NOTE
+// lines as text, and a move of 1 ns shows.
 const prefsTimeForm = "2006-01-02T15:04:05.000000000Z"
 
 // PrefsFile is one file that preflight reports.

@@ -76,10 +76,8 @@ func (u UIDrive) run(args ...string) (string, error) {
 	}
 	detail := strings.TrimSpace(stderr.String())
 	var exit *exec.ExitError
-	if errors.As(err, &exit) {
-		if exit.ExitCode() == 4 {
-			return "", fmt.Errorf("%w: %s", errNoMatch, detail)
-		}
+	if errors.As(err, &exit) && exit.ExitCode() == 4 {
+		return "", fmt.Errorf("%w: %s", errNoMatch, detail)
 	}
 	return "", fmt.Errorf("scratch: uidrive %s: %w: %s", args[0], err, detail)
 }

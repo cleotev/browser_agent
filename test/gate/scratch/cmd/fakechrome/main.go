@@ -165,6 +165,9 @@ func serve(mode string, closed chan<- struct{}) {
 		}
 	}
 	reply := func(id int, result any) { send(map[string]any{"id": id, "result": result}) }
+	fail := func(id int, message string) {
+		send(map[string]any{"id": id, "error": map[string]any{"code": -32000, "message": message}})
+	}
 	send(map[string]any{"method": "Target.targetCreated", "params": map[string]any{}})
 	navigating := mode == "navigating"
 	for {
@@ -200,8 +203,7 @@ func serve(mode string, closed chan<- struct{}) {
 		case "Extensions.loadUnpacked":
 			switch mode {
 			case "load-error":
-				send(map[string]any{"id": msg.ID,
-					"error": map[string]any{"code": -32000, "message": "Manifest file is invalid: bad manifest"}})
+				fail(msg.ID, "Manifest file is invalid: bad manifest")
 			case "wrong-id":
 				reply(msg.ID, map[string]any{"id": "pppppppppppppppppppppppppppppppp"})
 			default:
@@ -210,8 +212,7 @@ func serve(mode string, closed chan<- struct{}) {
 		case "Runtime.evaluate":
 			if navigating {
 				navigating = false
-				send(map[string]any{"id": msg.ID,
-					"error": map[string]any{"code": -32000, "message": "Inspected target navigated or closed"}})
+				fail(msg.ID, "Inspected target navigated or closed")
 				continue
 			}
 			reply(msg.ID, evaluate(mode, msg.Params.Expression))

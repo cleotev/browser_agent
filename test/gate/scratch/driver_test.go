@@ -22,28 +22,16 @@ func scriptDriver(t *testing.T, body string) UIDrive {
 }
 
 func TestUIDriveExitCodes(t *testing.T) {
-	cases := []struct {
-		code int
-		want error
-	}{{4, errNoMatch}}
-	for _, c := range cases {
-		d := scriptDriver(t, fmt.Sprintf("echo why >&2; exit %d", c.code))
-		err := d.press(1, "AXButton", "cancel")
-		if !errors.Is(err, c.want) || !strings.Contains(err.Error(), "why") {
+	// Only 4 is no match. uidrive exits 3 only for a key or a click, which this
+	// driver never sends, and 5 is more than one match, with the list on stderr.
+	for _, c := range []struct {
+		code    int
+		noMatch bool
+	}{{1, false}, {3, false}, {4, true}, {5, false}} {
+		err := scriptDriver(t, fmt.Sprintf("echo why >&2; exit %d", c.code)).press(1, "AXButton", "cancel")
+		if err == nil || errors.Is(err, errNoMatch) != c.noMatch || !strings.Contains(err.Error(), "why") {
 			t.Errorf("exit %d: err = %v", c.code, err)
 		}
-	}
-	// uidrive exits 3 only for a key or a click, which this driver never sends.
-	for _, code := range []int{1, 3} {
-		err := scriptDriver(t, fmt.Sprintf("exit %d", code)).press(1, "AXButton", "cancel")
-		if err == nil || errors.Is(err, errNoMatch) {
-			t.Errorf("exit %d: err = %v", code, err)
-		}
-	}
-	// More than one match is a plain failure, with the list from stderr.
-	err := scriptDriver(t, "echo why >&2; exit 5").press(1, "AXButton", "cancel")
-	if err == nil || errors.Is(err, errNoMatch) || !strings.Contains(err.Error(), "why") {
-		t.Errorf("exit 5: err = %v", err)
 	}
 }
 

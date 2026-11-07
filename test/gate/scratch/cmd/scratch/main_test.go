@@ -40,11 +40,10 @@ const testedVersion = "156.0.8078.80"
 
 // bed is one prepared scratch run for the real program.
 type bed struct {
-	l       scratch.Layout
-	dir     string
-	log     string
-	mode    string
-	uidrive string // A fake uidrive. Empty leaves the path with no file.
+	l    scratch.Layout
+	dir  string
+	log  string
+	mode string
 }
 
 func newBed(t *testing.T, mode string) *bed {
@@ -75,9 +74,6 @@ func (b *bed) env() []string {
 		scratch.EnvChrome+"="+fakeBin,
 		"FAKECHROME_MODE="+b.mode, "FAKECHROME_LOG="+b.log, "FAKECHROME_TTL=30s",
 		"SCRATCH="+scratchBin)
-	if b.uidrive != "" {
-		env = append(env, scratch.EnvUIDrive+"="+b.uidrive)
-	}
 	return env
 }
 
