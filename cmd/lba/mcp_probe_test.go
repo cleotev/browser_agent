@@ -751,6 +751,27 @@ func TestProbeTabOpenSlowPage(t *testing.T) {
 	}
 }
 
+// TestProbePageTextSkippedEditable carries the field from the extension side to the
+// client through the real host and daemon. The daemon decodes the page into a struct, so
+// this hop is where a field is lost with no error.
+func TestProbePageTextSkippedEditable(t *testing.T) {
+	root := newRoot(t)
+	startExt(t, root, &fakeext.Script{Tools: map[string][]fakeext.Reply{"page_text": {
+		{Patch: json.RawMessage(`{"page":{"skipped_editable":true,"text":"kept"}}`)},
+		{},
+	}}})
+	read := `{"call":"page_text","args":{"tab_id":"$tab.tab_id"}}`
+	lines := runProbe(t, root, listOf(`{"call":"tab_open","save":"tab"}`, read, read))
+	signal := lines.wantOK(t, 2)["page"].(map[string]any)
+	if signal["skipped_editable"] != true || signal["text"] != "kept" {
+		t.Errorf("page = %v, want the field and the text", signal)
+	}
+	plain := lines.wantOK(t, 3)["page"].(map[string]any)
+	if _, ok := plain["skipped_editable"]; ok {
+		t.Errorf("page = %v, want no skipped_editable", plain)
+	}
+}
+
 // TestProbeTabCloseUnknownPasses shows the unknown_tab of the extension on the
 // pipes. It names the asked tab and no tab of the set.
 func TestProbeTabCloseUnknownPasses(t *testing.T) {

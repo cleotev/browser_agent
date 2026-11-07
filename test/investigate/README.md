@@ -89,7 +89,7 @@ Each snippet returns `{ok:true, records:{<id>:{...}}, detail:{...}}`, and it clo
 
 ## Prelude
 
-`run.sh` passes this file before each snippet. It sets `globalThis.inv`. `textNames`, `isEditable`, `NOT_EDITABLE`, `TEXT_ROLE`, and `FIELD_ROLES` are copies of `extension/src/tools/pageText.ts`, and two tests compare the role set and the walk. `go` is `Page.navigate` in the typed form of `extension/src/nav_method.ts`, and `errorText` gives the text of a throw. `HIDDEN_DROP` and `FIELDS_DROP` are the one list of `DROP` markers of the snippets. `item` turns a throw or a late snippet into `{ok:false, error, log}`, below the limit of `scratch debug`.
+`run.sh` passes this file before each snippet. It sets `globalThis.inv`. `textNames`, `isEditable`, `isEditor`, `NOT_EDITABLE`, `TEXT_ROLE`, and `FIELD_ROLES` are copies of `extension/src/tools/pageText.ts`, and two tests compare the role set and the walk. `go` is `Page.navigate` in the typed form of `extension/src/nav_method.ts`, and `errorText` gives the text of a throw. `HIDDEN_DROP` and `FIELDS_DROP` are the one list of `DROP` markers of the snippets. `item` turns a throw or a late snippet into `{ok:false, error, log}`, below the limit of `scratch debug`.
 
 ```js snippet=prelude
 (() => {
@@ -186,14 +186,25 @@ Each snippet returns `{ok:true, records:{<id>:{...}}, detail:{...}}`, and it clo
     return properties.some((property) => property?.name === "editable" && !NOT_EDITABLE.has(property.value?.value));
   };
 
+  // The same check as isEditor in pageText.ts.
+  const isEditor = (node) => {
+    if (!FIELD_ROLES.has(node.role?.value)) return isEditable(node);
+    const { properties } = node;
+    return Array.isArray(properties) && properties.some((property) => property?.name === "editable" && property.value?.value === "richtext");
+  };
+
   // The same walk as textNames in pageText.ts.
   const textNames = (nodes) => {
     const byId = new Map(nodes.map((node) => [node.nodeId, node]));
     const root = nodes.find((node) => node.parentId === undefined);
     const stack = root === undefined ? [] : [root];
     const names = [];
+    let skippedEditable = false;
     for (let node = stack.pop(); node !== undefined; node = stack.pop()) {
-      if (FIELD_ROLES.has(node.role?.value) || isEditable(node)) continue;
+      if (FIELD_ROLES.has(node.role?.value) || isEditable(node)) {
+        skippedEditable ||= isEditor(node);
+        continue;
+      }
       const name = node.name?.value;
       const isText = !node.ignored && node.role?.value === TEXT_ROLE;
       if (isText && typeof name === "string" && name.trim() !== "") names.push(name);
@@ -203,7 +214,7 @@ Each snippet returns `{ok:true, records:{<id>:{...}}, detail:{...}}`, and it clo
         if (child !== undefined) stack.push(child);
       }
     }
-    return names;
+    return { names, skippedEditable };
   };
 
   const item = async (limitMs, fn) => {
@@ -446,7 +457,7 @@ Record: `page-text-method` | 18.1 | code=<method>; winner=<method>; ax_leaks=<n>
           await inv.send(tab, "DOMSnapshot.enable");
         }
         const [snap, snapMs] = await timed(capture);
-        const axText = inv.textNames(ax.nodes ?? []).join("\n");
+        const axText = inv.textNames(ax.nodes ?? []).names.join("\n");
         const snapText = snapshotText(snap);
         const axCount = count(axText, page);
         const snapCount = count(snapText, page);
@@ -742,7 +753,7 @@ Record: `ax-values` | 17.1 detail 7 | roles=<map>; value_roles=<roles>; password
     for (const marker of inv.FIELDS_DROP) table[marker] = factsOf(fields, marker);
 
     const list = (items) => (items.length === 0 ? "none" : items.join(","));
-    const walked = [inv.textNames(hidden).join("\n"), inv.textNames(fields).join("\n")];
+    const walked = [inv.textNames(hidden).names.join("\n"), inv.textNames(fields).names.join("\n")];
     const leaked = (markers) => markers.filter((marker) => walked.some((text) => text.includes(marker)));
     const valueRoles = new Set();
     for (const facts of Object.values(table)) {

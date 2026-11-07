@@ -135,6 +135,8 @@ All pages declare UTF-8.
 | `<input type="text" style="display:none">`, in `value` | `LBA-DROP-STYLE-DISPLAY` | No |
 | `<input type="text" style="visibility:hidden">`, in `value` | `LBA-DROP-STYLE-VISIBILITY` | No |
 
+`hidden.html` has a `contenteditable`, so a `page_text` result also has `page.skipped_editable: true`. `fields.html` has two, and it is the same there. `text.html` has none, so it has no such key (spec 17.1, tool detail 7).
+
 **`long.html`.** A static file for the `page_text` cap of 100,000 characters (spec 17.1, tool detail 7). No generator is committed. `test/server/pages_test.go` pins the markers, the size, and the widths. Its properties:
 
 - The first text is `LBA-LONG-START`. The last text is `LBA-LONG-END`, past code point 100,000.

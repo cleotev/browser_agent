@@ -166,6 +166,8 @@ func TestComposeBadInner(t *testing.T) {
 		{name: "untrusted false", env: ok(`{"tab_id":1,"page":{"untrusted":false,"url":"u","title":"t"}}`)},
 		{name: "untrusted absent", env: ok(`{"tab_id":1,"page":{"url":"u","title":"t"}}`)},
 		{name: "page of another type", env: ok(`{"tab_id":1,"page":{"untrusted":true,"url":5,"title":"t"}}`)},
+		{name: "skipped_editable with text", env: ok(`{"tab_id":1,"page":{"untrusted":true,"url":"u","title":"t","skipped_editable":"LBA-DROP-CE","text":""}}`)},
+		{name: "skipped_editable with a count", env: ok(`{"tab_id":1,"page":{"untrusted":true,"url":"u","title":"t","skipped_editable":2,"text":""}}`)},
 		{name: "negative tab_id", env: ok(`{"tab_id":-1}`)},
 		{name: "text tab_id", env: ok(`{"tab_id":"1"}`)},
 		{name: "no browser", env: ok(`{}`), noBrowser: true},
@@ -180,6 +182,41 @@ func TestComposeBadInner(t *testing.T) {
 			v := wantFailure(t, block, sum, proto.CodeCDPError)
 			if v["fix"] != retryFix {
 				t.Errorf("block %s", block)
+			}
+		})
+	}
+}
+
+// The daemon decodes the page into a struct, so a field with no struct field is lost
+// here with no error. The block with the field must also pass the schema.
+func TestComposeSkippedEditable(t *testing.T) {
+	inner := func(field string) string {
+		return `{"tab_id":1,"page":{"untrusted":true,"url":"u","title":"t",` + field + `"text":"kept"},"result":{}}`
+	}
+	for _, tt := range []struct {
+		name, field string
+		want        bool
+	}{
+		{name: "true", field: `"skipped_editable":true,`, want: true},
+		{name: "absent", field: ``},
+		{name: "false is left out", field: `"skipped_editable":false,`},
+		{name: "null is left out", field: `"skipped_editable":null,`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			block, sum := compose(okOutcome(t, inner(tt.field)), nil, "h")
+			if sum.Code != "" {
+				t.Fatalf("code %s, block %s", sum.Code, block)
+			}
+			page := checkBlock(t, block)["page"].(map[string]any)
+			got, ok := page["skipped_editable"]
+			if ok != tt.want || (ok && got != true) {
+				t.Errorf("skipped_editable = %v, %v, want %v: %s", got, ok, tt.want, block)
+			}
+			if page["text"] != "kept" {
+				t.Errorf("text = %v", page["text"])
+			}
+			if tt.want && strings.Index(string(block), `"skipped_editable"`) > strings.Index(string(block), `"text"`) {
+				t.Errorf("the field must come before the text: %s", block)
 			}
 		})
 	}

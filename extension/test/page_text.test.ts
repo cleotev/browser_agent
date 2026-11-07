@@ -572,6 +572,193 @@ test("an editable root gives text \"\", the known loss of a page editable as a w
   assert.deepEqual(result.result, {});
 });
 
+// --- skipped_editable
+
+const SIGNAL_KEYS = ["skipped_editable", "text", "title", "untrusted", "url"];
+
+// One read of `tree`, with the checks that hold on each read: the schema, and no text of
+// the page in any other key.
+async function signalOf(env: Env, tabId: number, tree: unknown, args: object = {}, id = "read") {
+  setTree(env.chrome, tree);
+  const { result } = await read(env, id, { tab_id: tabId, ...args });
+  validateResult("page_text", result);
+  return result.page;
+}
+
+// A captured page with one holder taken out of its parent, so what is left is real
+// nodes of a page with no editor.
+function withoutHolders(tree: { nodes: any[] }, ...values: string[]) {
+  const nodes = structuredClone(tree.nodes);
+  for (const value of values) {
+    const holder = nodes.find((node) => node.value?.value === value);
+    assert.ok(holder, `no holder of ${value}`);
+    const parent = nodes.find((node) => node.nodeId === holder.parentId);
+    parent.childIds = parent.childIds.filter((id: string) => id !== holder.nodeId);
+  }
+  return { nodes };
+}
+
+for (const page of ["hidden", "fields", "fields_added", "design_mode"]) {
+  test(`a captured page with an editable gives the signal and no field text: ${page}`, async (t) => {
+    const { env, tabId } = await bootText(t);
+
+    const got = await signalOf(env, tabId, CAPTURED()[page]);
+
+    assert.equal(got.skipped_editable, true);
+    assert.deepEqual(Object.keys(got).sort(), SIGNAL_KEYS);
+    assert.doesNotMatch(JSON.stringify(got), /LBA-DROP|8675309|2187/);
+  });
+}
+
+test("the captured form fields of the two test pages give no signal when the editors are gone", async (t) => {
+  const { env, tabId } = await bootText(t);
+  const { hidden, fields } = CAPTURED();
+
+  const form = await signalOf(env, tabId, withoutHolders(hidden, "LBA-DROP-CONTENTEDITABLE"), {}, "form");
+  const others = await signalOf(env, tabId, withoutHolders(fields, "LBA-DROP-CE-PLAIN", "LBA-DROP-CE-ROLE"), {}, "others");
+
+  for (const got of [form, others]) {
+    assert.equal("skipped_editable" in got, false);
+    assert.doesNotMatch(got.text, /LBA-DROP|8675309|2187/);
+  }
+  assert.match(form.text, /LBA-KEEP-VISIBLE/);
+  assert.match(others.text, /LBA-KEEP-FIELDS/);
+});
+
+test("a page with no editable node has no skipped_editable key", async (t) => {
+  const { env, tabId } = await bootText(t);
+
+  const got = await signalOf(env, tabId, textTree(["LBA-KEPT"]));
+
+  assert.deepEqual(Object.keys(got).sort(), SIGNAL_KEYS.filter((key) => key !== "skipped_editable"));
+});
+
+test("an empty page and an empty tree have no skipped_editable key", async (t) => {
+  const { env, tabId } = await bootText(t);
+
+  for (const [id, tree] of [["empty", underRoot()], ["no-nodes", { nodes: [] }]] as const) {
+    const got = await signalOf(env, tabId, tree, {}, id);
+    assert.equal(got.text, "");
+    assert.equal("skipped_editable" in got, false);
+  }
+});
+
+for (const role of ["textbox", "searchbox", "combobox", "spinbutton"]) {
+  for (const [label, properties] of [
+    ["no properties", undefined],
+    ["the plaintext of a native control", [editable("plaintext")]],
+    ["a false entry", [editable(false)]],
+    ["a new token, so it cannot mark every form", [editable("LBA-NEW-TOKEN")]],
+    ["a list of another type", "editable"],
+  ] as const) {
+    test(`a form field gives no signal: ${role}, ${label}`, async (t) => {
+      const { env, tabId } = await bootText(t);
+
+      const got = await signalOf(env, tabId, underRoot({ role, properties, kids: [text("LBA-DROP-CE")] }, text("LBA-KEPT")));
+
+      assert.equal(got.text, "LBA-KEPT");
+      assert.equal("skipped_editable" in got, false);
+    });
+  }
+
+  test(`richtext on a field role gives the signal, as on a contenteditable with a role: ${role}`, async (t) => {
+    const { env, tabId } = await bootText(t);
+
+    const got = await signalOf(env, tabId, underRoot({ role, properties: [editable("richtext")], kids: [text("LBA-DROP-CE")] }, text("LBA-KEPT")));
+
+    assert.equal(got.text, "LBA-KEPT");
+    assert.equal(got.skipped_editable, true);
+  });
+}
+
+for (const [label, properties] of [
+  ["richtext", [editable("richtext")]],
+  ["plaintext, as on contenteditable=plaintext-only", [editable("plaintext")]],
+  ["a new token", [editable("LBA-NEW-TOKEN")]],
+  ["true", [editable(true)]],
+  ["no value key", [{ name: "editable" }]],
+  ["a real entry after a malformed one", [null, 7, { name: 7 }, editable("richtext")]],
+  ["a list of another type", "editable"],
+] as const) {
+  test(`a skip on another role gives the signal: ${label}`, async (t) => {
+    const { env, tabId } = await bootText(t);
+
+    const got = await signalOf(env, tabId, underRoot(holder(properties, text("LBA-DROP-CE")), text("LBA-KEPT")));
+
+    assert.equal(got.text, "LBA-KEPT");
+    assert.equal(got.skipped_editable, true);
+  });
+}
+
+for (const value of [false, "false"]) {
+  test(`an editable entry that keeps the text gives no signal: ${JSON.stringify(value)}`, async (t) => {
+    const { env, tabId } = await bootText(t);
+
+    const got = await signalOf(env, tabId, underRoot(holder([editable(value)], text("LBA-KEPT"))));
+
+    assert.equal(got.text, "LBA-KEPT");
+    assert.equal("skipped_editable" in got, false);
+  });
+}
+
+// The role skip ends the walk first, so an editor below a field does not reach the check.
+// The result has no field text either way.
+test("an editor inside a role-skipped node gives no signal, and no text", async (t) => {
+  const { env, tabId } = await bootText(t);
+  const editor = holder([editable("richtext")], text("LBA-DROP-CE"));
+
+  const got = await signalOf(env, tabId, underRoot({ role: "textbox", kids: [editor] }, text("LBA-KEPT")));
+
+  assert.equal(got.text, "LBA-KEPT");
+  assert.equal("skipped_editable" in got, false);
+});
+
+test("many editors give one true and not a count", async (t) => {
+  const { env, tabId } = await bootText(t);
+  const editors = ["one", "two", "three"].map((name) => holder([editable("richtext")], text(`LBA-DROP-${name}`)));
+
+  const got = await signalOf(env, tabId, underRoot(...editors));
+
+  assert.strictEqual(got.skipped_editable, true);
+  assert.equal(got.text, "");
+});
+
+test("the signal is for the whole tree: each page of a cursor walk has it, wherever the skip sits", async (t) => {
+  const { env, tabId } = await bootText(t);
+  const editor = holder([editable("richtext")], text("LBA-DROP-CE"));
+
+  for (const [label, tree] of [
+    ["first", underRoot(editor, text("abcdefgh"))],
+    ["last", underRoot(text("abcdefgh"), editor)],
+  ] as const) {
+    setTree(env.chrome, tree);
+    const { result: first } = await read(env, `${label}-1`, { tab_id: tabId, max_chars: 4 });
+    assert.equal(first.page.text, "abcd");
+    assert.equal(first.page.skipped_editable, true);
+    assert.equal(first.result.more_cursor, "4");
+
+    const second = await signalOf(env, tabId, tree, { max_chars: 4, cursor: first.result.more_cursor }, `${label}-2`);
+    assert.equal(second.text, "efgh");
+    assert.equal(second.skipped_editable, true);
+
+    const past = await signalOf(env, tabId, tree, { cursor: "99" }, `${label}-past`);
+    assert.equal(past.text, "");
+    assert.equal(past.skipped_editable, true);
+  }
+});
+
+test("the signal follows the tree of each call, and the worker keeps no state", async (t) => {
+  const { env, tabId } = await bootText(t);
+  const editor = holder([editable("richtext")], text("LBA-DROP-CE"));
+
+  const before = await signalOf(env, tabId, underRoot(editor, text("abcdefgh")), { max_chars: 4 }, "before");
+  const after = await signalOf(env, tabId, textTree(["abcdefgh"]), { max_chars: 4, cursor: "4" }, "after");
+
+  assert.equal(before.skipped_editable, true);
+  assert.equal(after.text, "efgh");
+  assert.equal("skipped_editable" in after, false);
+});
+
 test("the cursor counts no dropped text", async (t) => {
   const { env, chrome, tabId } = await bootText(t);
   setTree(chrome, underRoot(text("abcd"), holder([editable("plaintext")], text("LBA-DROP-CE")), text("efgh")));

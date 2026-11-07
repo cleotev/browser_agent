@@ -33,12 +33,15 @@ type browserHeader struct {
 	ChromeVersion string  `json:"chrome_version"`
 }
 
-// pageBlock is the only place for strings that a page controls.
+// pageBlock is the only place for strings that a page controls. SkippedEditable comes
+// before Text, because a model reads it before a long text. A false value is left out,
+// and a value of another type fails the decode, so it cannot carry text.
 type pageBlock struct {
-	Untrusted bool    `json:"untrusted"`
-	URL       string  `json:"url"`
-	Title     string  `json:"title"`
-	Text      *string `json:"text,omitempty"`
+	Untrusted       bool    `json:"untrusted"`
+	URL             string  `json:"url"`
+	Title           string  `json:"title"`
+	SkippedEditable bool    `json:"skipped_editable,omitempty"`
+	Text            *string `json:"text,omitempty"`
 }
 
 // successBlock is the text block of a success. Events is the first field, because
