@@ -150,7 +150,7 @@ function otherDirOpen({ label, profile_directory }: PromptRecord): ToolError {
   return new ToolError({
     code: "ambiguous_browser",
     message: `the browser has an open prompt for another profile: ${JSON.stringify(label)} in profile ${dir}`,
-    fix: `Ask the user to answer that prompt, or call browser_launch with profile ${dir} to wait for the answer. Then call browser_launch again.`,
+    fix: `Ask the user to answer the prompt for profile ${dir} in Chrome, then call browser_launch again.`,
     source: "builtin",
   });
 }
@@ -204,10 +204,12 @@ export function handleWindowRemoved(windowId: number): Promise<void> {
   return inOrder(async () => {
     if ((await getPromptWindow()) !== windowId) return;
     await setPromptWindow(null);
-    const declined = idsWhere(await getPrompts(), onWindow);
+    const prompts = await getPrompts();
+    const declined = idsWhere(prompts, onWindow);
     if (declined.length === 0) return;
     for (const browser_id of declined) {
-      sendEvent({ name: "bind_result", browser_id, answer: "declined" });
+      const { profile_directory } = prompts[browser_id];
+      sendEvent({ name: "bind_result", browser_id, profile_directory, answer: "declined" });
     }
     await removePrompts(declined);
   });
@@ -245,7 +247,8 @@ async function closeWindowIfDone(prompts: Prompts): Promise<void> {
 async function answerPrompt({ browser_id, answer }: PromptAnswerMessage): Promise<void> {
   const record = (await getPrompts())[browser_id];
   if (record === undefined) return; // The first answer won.
-  if (!sendEvent({ name: "bind_result", browser_id, answer })) return;
+  const { profile_directory } = record;
+  if (!sendEvent({ name: "bind_result", browser_id, profile_directory, answer })) return;
   const rest = await removePrompts([browser_id]);
   if (onWindow(record)) await closeWindowIfDone(rest);
 }

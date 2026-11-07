@@ -1355,7 +1355,7 @@ func wantOtherDirRefusal(t *testing.T, block map[string]any) {
 	if block["message"] != message {
 		t.Errorf("message = %v, want %q", block["message"], message)
 	}
-	const fix = `Ask the user to answer that prompt, or call browser_launch with profile "Default" to wait for the answer. Then call browser_launch again.`
+	const fix = `Ask the user to answer the prompt for profile "Default" in Chrome, then call browser_launch again.`
 	if block["fix"] != fix {
 		t.Errorf("fix = %v, want %q", block["fix"], fix)
 	}
@@ -1532,12 +1532,54 @@ func TestBindTwoDaemonsOtherDirRefused(t *testing.T) {
 	second.wantChoice(t, "")
 	first.wantRecords(t)
 
-	f2.bindResult(t, "b1", proto.AnswerConfirmed)
-	f1.bindResult(t, "b1", proto.AnswerConfirmed)
+	f2.bindResultFor(t, "b1", proto.AnswerConfirmed, "Default")
+	f1.bindResultFor(t, "b1", proto.AnswerConfirmed, "Default")
 	f1.finishStatus(t, "b1")
 	wantSuccess(t, mcpBlock(t, ch1))
 	first.wantRecords(t, homeRecord)
 	second.wantNoLines(t, f2)
+}
+
+// bindResultFor sends a bind_result that names the directory of its prompt, as the
+// extension does.
+func (f *fakeHost) bindResultFor(t *testing.T, id, answer, dir string) {
+	t.Helper()
+	raw, err := json.Marshal(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.send(t, proto.Envelope{V: proto.ProtocolVersion, Type: proto.TypeEvent, Name: proto.EventBindResult,
+		BrowserID: id, ProfileDirectory: raw, Answer: answer})
+}
+
+// TestBindAnswerOtherDirDropped: the user answers the old prompt of another directory
+// in the moment after this daemon sent its bind_prompt. That answer is not for this
+// run, whose prompt opens after it, so only the answer that names its directory ends
+// the run. Each first answer is the opposite of the second, so a run that takes it
+// has the wrong end.
+func TestBindAnswerOtherDirDropped(t *testing.T) {
+	t.Run("the other is a decline", func(t *testing.T) {
+		h, cs := startMCPDaemon(t, launchOpts(t, fakechrome.Exit(0), twoProfiles))
+		f := h.connect(t, "b1")
+		ch := mcpSend(t.Context(), cs, "browser_launch", workArgs)
+		f.showPrompt(t)
+		f.bindResultFor(t, "b1", proto.AnswerDeclined, "Default")
+		f.bindResultFor(t, "b1", proto.AnswerConfirmed, "Profile 1")
+		f.finishStatus(t, "b1")
+		wantSuccess(t, mcpBlock(t, ch))
+		h.wantRecords(t, workRecord)
+	})
+
+	t.Run("the other is a confirm", func(t *testing.T) {
+		h, cs := startMCPDaemon(t, launchOpts(t, fakechrome.Exit(0), twoProfiles))
+		f := h.connect(t, "b1")
+		ch := mcpSend(t.Context(), cs, "browser_launch", workArgs)
+		f.showPrompt(t)
+		f.bindResultFor(t, "b1", proto.AnswerConfirmed, "Default")
+		f.bindResultFor(t, "b1", proto.AnswerDeclined, "Profile 1")
+		wantRefusal(t, mcpBlock(t, ch), proto.CodeBindDeclined, proto.SourceUser)
+		h.wantRecords(t)
+	})
 }
 
 // TestBindRunStaysThroughWrite holds the write of a confirm on the pairing lock. The

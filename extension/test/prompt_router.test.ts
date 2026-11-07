@@ -173,7 +173,7 @@ const HOME = { label: "Home", profile_directory: "Default" };
 const OTHER_DIR_ERROR = {
   code: "ambiguous_browser",
   message: 'the browser has an open prompt for another profile: "Work" in profile "Profile 1"',
-  fix: 'Ask the user to answer that prompt, or call browser_launch with profile "Profile 1" to wait for the answer. Then call browser_launch again.',
+  fix: 'Ask the user to answer the prompt for profile "Profile 1" in Chrome, then call browser_launch again.',
   source: "builtin",
 };
 
@@ -212,6 +212,13 @@ test("after the answer another directory opens its own prompt", async (t) => {
   const reply = await bound(env, "two", OTHER_CLIENT, { ...OTHER_ARGS, ...HOME });
   assert.equal(reply.ok, true);
   assert.deepEqual(record(env), { ...HOME, waiters: [OTHER_WAITER], surface: "window" });
+});
+
+test("a bind_result names the directory of its prompt", async (t) => {
+  const env = await bootWorker(t);
+  await bound(env, "one", CLIENT, HOME);
+  await answered(env.chrome, "confirmed");
+  assert.deepEqual(bindResults(env.port), [bindResult("confirmed", BROWSER, "Default")]);
 });
 
 test("another browser has its own prompt for another directory", async (t) => {

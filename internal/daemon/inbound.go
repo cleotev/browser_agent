@@ -50,7 +50,7 @@ func (d *Daemon) inbound(l *link, e proto.Envelope) {
 				d.onExtensionHello(l, e)
 			}
 		case proto.EventBindResult:
-			d.finishBind(e.BrowserID, BindResult{Answer: e.Answer})
+			d.onBindResult(e)
 		case proto.EventDebuggerDetached:
 			d.events.push(l, e)
 		}
@@ -224,6 +224,21 @@ func (d *Daemon) AwaitBind(id string) *BindWait {
 	}
 	d.binds[id] = w
 	return w
+}
+
+// onBindResult ends the wait of the browser. An answer that names another directory
+// is for a prompt that the run never joined: the bind_prompt of the run reached the
+// extension after that answer, and it opens a prompt of its own. So the run keeps
+// waiting (rule R1). An answer with no directory counts, as from a fake.
+func (d *Daemon) onBindResult(e proto.Envelope) {
+	dir, named := jsonString(e.ProfileDirectory)
+	d.mu.Lock()
+	run := d.runs[e.BrowserID]
+	d.mu.Unlock()
+	if named && run != nil && run.dir != dir {
+		return
+	}
+	d.finishBind(e.BrowserID, BindResult{Answer: e.Answer})
 }
 
 // finishBind ends the waiter of id. With no waiter it drops r.

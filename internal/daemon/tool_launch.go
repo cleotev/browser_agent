@@ -462,7 +462,7 @@ func unknownProfile(dirs []string) proto.Error {
 func otherDirOpen(label, dir string) proto.Error {
 	return proto.MustError(proto.CodeAmbiguousBrowser,
 		fmt.Sprintf("the browser has an open prompt for another profile: %q in profile %q", label, dir),
-		fmt.Sprintf("Ask the user to answer that prompt, or call browser_launch with profile %q to wait for the answer. Then call browser_launch again.", dir),
+		fmt.Sprintf("Ask the user to answer the prompt for profile %q in Chrome, then call browser_launch again.", dir),
 		proto.SourceBuiltin)
 }
 
