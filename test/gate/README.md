@@ -63,7 +63,7 @@ Only one Chrome holds a scratch folder. `start`, `setup`, and `debug` refuse a l
 | `pid` | none | Prints the pid that holds the scratch lock. It exits 1 if no live process does. A process that started after the lock was written does not hold it, because it only reuses the pid of a dead Chrome. |
 | `adopt` | `--owner` | Records the pid that holds the lock, by the rule of `pid`, and starts a watcher. Use it for a Chrome that `browser_launch` started. It prints the pid and exits 1 with no live lock. A recorded pid stays as it is. |
 | `preflight` | none | See [Preflight](#preflight). |
-| `barstudy` | `--hold` (55 s), `--every` (2 s), `--restarts` (0 to 3), `--restart-hold` (12 s) | Runs the bar study in its own folders. See [The bar study](#the-bar-study). |
+| `barstudy` | `--hold` (55 s), `--every` (2 s), `--restarts` (0 to 3), `--restart-hold` (6 s), `--after` (6 s) | Runs the bar study in its own folders. See [The bar study](#the-bar-study). |
 | `watch` | `--home`, `--owner` | Internal. `start`, `setup`, `debug`, and `adopt` run it. |
 
 `setup`, `start`, `stop`, `debug`, `second`, `adopt`, `watch`, `preflight`, and `barstudy` also take `--lock-wait` (15 s) and `--stop-wait` (15 s). These are for tests. A debug run has no way to last across two calls, because its pipe dies with the process, so pass all snippets to one `debug`.
@@ -182,13 +182,14 @@ The self-test presses Cancel on the real debugger bar, and it must see `detach:c
 - **The proof.** In a run with a side script, a press of that `Close` by `AXPress` was followed by `PASS Cancel press` and `PASS detach:canceled_by_user`. So the debugger bar waits behind the other bar, and it does not fail to appear.
 - **The fix.** `setup` sets `browser.session_restore_infobar_times_shown` to 3 in the `Preferences` of its profile, after its Chrome ends. Chromium stops the bar at that count (`kSessionRestoreInfoBarMaxTimesToShow`, from source, Chromium `main`, fetched 2026-11-05). A profile that no `setup` ran on keeps the bar. If `setup` finds no `Preferences`, it writes none and logs a note.
 - **The result.** Each home gets one arm of the study `CentralizedInfoBarFramework`, in `ChromeFeatureState`. In the arm `Control_20261103`, three runs with no seed failed with no Cancel, and three runs in a row with the seed passed. The count read 3 in the running profile, and the window showed the debugger bar alone. One more run with the seed passed in the arm `EnabledV1_20261103`.
-- **Not in `prepare`.** The same value written before the first run left a profile with no `created_by_version`. In the one live run of that form, the host started, the port log stayed empty, and the worker never saw `runtime.onStartup`. One run does not show that the seed caused it, so the seed went after the setup run.
+- **Not in `prepare`.** The same value written before the first run left a profile with no `created_by_version`. In the one live run of that form, the host started, the port log stayed empty, and the worker never saw `runtime.onStartup`. One run does not show that the seed caused it, so the seed went after the setup run. Run 3 of the bar study (#72) had the same failure with no seed at all, so the seed is not the cause.
 
 **Unverified.**
 
 - Why the same self-test passed before, at 18:16 on 2026-11-05 and in the last two runs of #56. A pass removes the home, so no passing home exists to compare. Only `EnabledV1` lists `MigratedSessionRestore`, and all three kept homes of this failure have `Control`. So the arm may decide it. No run with no seed in the arm `EnabledV1` was seen, so that is a lead and no proof.
-- Which rule of Chrome keeps the debugger bar back. The source that was read, Chromium `main` and not the 156 build, shows no limit of one bar. So the key or the count can change in a later Chrome, and the seed then does nothing. The reason then names the bar under `bars shown:`.
-- The same bar in a real profile. A user whose Chrome shows that bar may not see the debugger bar, and so not its Cancel, until they close it. No run tested this.
+- The same bar in a real profile. No run read a real profile. The bar study shows it on a new scratch profile in a normal start: see [The bar study](#the-bar-study).
+
+**Answered (2026-11-07, #72):** the rule that keeps the debugger bar back is a queue of Chrome, from source at tag 156.0.8078.80, and the bar study shows it live. See [The bar study](#the-bar-study) and spec 12.1. The key or the count can still change in a later Chrome, and the seed then does nothing. The reason then names the bar under `bars shown:`.
 
 ### The bar study
 
@@ -196,10 +197,10 @@ The self-test presses Cancel on the real debugger bar, and it must see `detach:c
 
 1. It checks the grants with `uidrive check`: Accessibility and an unlocked screen. With a failure it starts no Chrome and writes no folder. A window image needs Screen Recording too, and a missing image is only a `NOTE`.
 2. It prepares `$TMPDIR/lba-gate/barstudy`, writes the stub host, runs `setup --no-seed`, and starts Chrome with `--profile-directory=Default` only.
-3. The worker opens one background tab in a group `agent · barstudy`, as LBA does, and attaches the debugger to it. Then it changes the window at fixed times after the attach: at 15 s it navigates the front tab to `about:blank`, at 30 s it opens a new tab in front, and at 45 s it brings the agent tab to the front. It logs each step, and the height of the front tab on each change, because a bar above the page makes the page smaller.
+3. The worker starts its run on `runtime.onStartup`, or 2 s after the worker starts if no `runtime.onInstalled` came first, because run 3 below got no `runtime.onStartup`. The load of the setup run fires `runtime.onInstalled`, so the setup Chrome gets no run. The worker opens one background tab in a group `agent · barstudy`, as LBA does, and attaches the debugger to it. Then it changes the window at fixed times after the attach: at 15 s it navigates the front tab to `about:blank`, at 30 s it opens a new tab in front, and at 45 s it brings the agent tab to the front. It logs each step, and the height of the front tab on each change, because a bar above the page makes the page smaller.
 4. The study reads the window every `--every` for `--hold`, and prints one `READ` line for each read. Each change of state saves the full list and a window image of the scratch pid in the evidence folder.
-5. Then it presses the close button of the first bar that is not the debugger bar, as a person would. It finds the button by its frame inside that bar, and presses it by `--index`, by the pid. It reads until the debugger bar and Cancel show, for at most 15 s, and presses Cancel. `detach:canceled_by_user` must follow.
-6. Each later start of `--restarts` only reads, for `--restart-hold`, which ends before the first step of the worker.
+5. Then it presses the close button of the first bar that is not the debugger bar, as a person would. It finds the button by its frame inside that bar, and presses it by `--index`, by the pid. It reads until the debugger bar and Cancel show, for at most 15 s, and presses Cancel. `detach:canceled_by_user` must follow. Then it reads for `--after`, so a bar that waited behind the debugger bar can show.
+6. It stops Chrome by the pid and reads the scratch `Preferences`. Each later start of `--restarts` does steps 4 to 6, with `--restart-hold` in place of `--hold`. That hold ends before the first step of the worker, so it shows the window as Chrome opened it.
 7. `stop --pass` ends the run, so the real Chrome pids are checked.
 
 A press needs no key and no click, so the study moves neither the keyboard nor the pointer. Each start of Chrome still takes the focus for a moment.
@@ -209,6 +210,7 @@ A press needs no key and no click, so the study moves neither the keyboard nor t
 | `PREFS <start> times_shown=… restore_on_startup=… exit_type=…` | Values that the bar depends on, from the scratch `Preferences` after Chrome ended. `setup` is the value after the setup run. |
 | `EVIDENCE <folder>` | The evidence folder of this run: `read-NN.ax.txt`, `read-NN.png`, and `port-<start>.log`. |
 | `START <n> pid=<pid>` | A start of Chrome. |
+| `ATTACHED <s> after the start` | The time from the lock of Chrome to the `attached` line of the worker. The order of two bars can follow it. |
 | `READ +<s> <phase> other=<texts> debugger=<shown or hidden> cancel=<yes or no> group=<yes or no>` | One read. `other` holds the text of each bar that is not the debugger bar. `group` says that the tab group of the worker shows in the tab strip. The time counts from the first `attached` line. |
 | `PRESS +<s> close of <text> index=<n>` | The press of the close button of that bar. |
 | `SHOWN <s> after the close` | The debugger bar and Cancel showed. |
@@ -216,6 +218,21 @@ A press needs no key and no click, so the study moves neither the keyboard nor t
 | `WORKER <start> +<s> <text>` | A line of the worker, with its own time on the same base. |
 
 The exit is 0 when the run went through, whatever the window showed, and 1 on a failure of the run. A failure keeps the home and names it.
+
+**Shown by live runs (2026-11-07, Chrome 156.0.8078.80, beside the real Chrome).** Three runs, each on a new scratch folder. Run 1 had no reads after Cancel and no `ATTACHED` line yet. Runs 1 and 2 started the worker on `runtime.onStartup` only.
+
+| Run | Start | Count before, after | What the window showed |
+|---|---|---|---|
+| 1, 2 | setup | absent, 1 | The flagged setup run counts as a start that shows the bar. |
+| 1, 2 | 0 | 1, 2 | The bar of the session restore alone, and no debugger bar and no Cancel, in each of 17 reads over 56.6 s. The steps at 15, 30, and 45 s changed nothing. The group label showed in each read. After the press of that bar's close, the debugger bar and Cancel showed at the next read, 1.6 s later in both runs. Cancel gave `detach:canceled_by_user`. In run 2, the 3 reads after Cancel showed no bar. |
+| 1 | 1 | 2, 3 | The debugger bar and Cancel alone in 4 reads over 12 s. No bar of the session restore showed, and the count still went up. |
+| 2 | 1 | 2, 3 | The worker attached 0.3 s after the start. The bar of the session restore alone in 4 reads, then the same as start 0: the debugger bar 1.7 s after the close, Cancel, and no bar after it. |
+| 2 | 2 | 3, 3 | At the count of 3, no bar of the session restore. The debugger bar and Cancel alone, then no bar after Cancel. |
+| 3 | 0 | 1, not read | The host started, the port log stayed empty, and no `attached` line came in 30 s: the worker never saw `runtime.onStartup`. The study stopped its Chrome and kept the home. |
+
+`exit_type` read `SessionEnded` after each `stop` by SIGTERM, and the next start still showed the bar in run 2. The front tab height of the worker was 1099 on the New Tab page and 1133 on `about:blank` with either bar alone, and 1155 and 1189 with no bar. So both bars are 56 points high, the bookmarks bar of the New Tab page is 34, and the height cannot tell which bar shows. The evidence folders hold the lists and images. After each run, `ps -p` on each recorded scratch pid found none alive. Runs 1 and 2 ended with `PASS real pids unchanged`, and a `scratch stop --pass` on the kept home of run 3 exited 0, so no real Chrome pid went away.
+
+Not shown: that the bar of the session restore waits behind the debugger bar, as source says, in start 1 of run 1. That run read nothing after a Cancel. The timer start of step 3 came after run 3 and has no live run yet.
 
 ## The real preferences file
 

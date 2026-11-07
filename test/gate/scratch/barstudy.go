@@ -40,14 +40,28 @@ type BarStudyOptions struct {
 	Hold     time.Duration // How long the first start runs before the press of close.
 	Every    time.Duration // The time between two reads of the window.
 	Restarts int           // Starts after the first one, each read for RestartHold.
-	// RestartHold is how long each later start is read. It ends before the first
-	// step of the worker, so a restart shows the window as Chrome opened it.
+	// RestartHold is how long each later start is read before the presses. It ends
+	// before the first step of the worker, so a restart shows the window as Chrome
+	// opened it.
 	RestartHold time.Duration
+	// After is how long each start is read after Cancel, so a bar that waited behind
+	// the debugger bar can come forward.
+	After time.Duration
 }
 
 // DefaultBarStudy holds the waits of the live runs of #72. The steps of the worker
 // come at 15, 30, and 45 s, so the hold covers each of them.
-var DefaultBarStudy = BarStudyOptions{Hold: 55 * time.Second, Every: 2 * time.Second, RestartHold: 12 * time.Second}
+var DefaultBarStudy = BarStudyOptions{Hold: 55 * time.Second, Every: 2 * time.Second,
+	RestartHold: 6 * time.Second, After: 6 * time.Second}
+
+// Check refuses a read time that is not positive, a negative hold, and more than
+// three restarts. Chrome shows the bar of the session restore on three starts at most.
+func (o BarStudyOptions) Check() error {
+	if o.Every <= 0 || o.Hold < 0 || o.RestartHold < 0 || o.After < 0 || o.Restarts < 0 || o.Restarts > 3 {
+		return errors.New("the bar study needs a positive --every, holds that are not negative, and --restarts 0 to 3")
+	}
+	return nil
+}
 
 // BarStudyLayout returns the folders of the study. They are apart from those of a
 // script and of the self-test, so the study never touches a run in progress.
@@ -320,8 +334,8 @@ func (h *Harness) barStudy(extSrc, out string, o BarStudyOptions, w io.Writer) e
 	if h.Driver == nil { // Before any Chrome.
 		return errors.New("scratch: the bar study needs uidrive")
 	}
-	if o.Every <= 0 || o.Hold < 0 || o.RestartHold < 0 || o.Restarts < 0 {
-		return errors.New("scratch: the bar study needs a positive read time")
+	if err := o.Check(); err != nil {
+		return fmt.Errorf("scratch: %w", err)
 	}
 	owner := os.Getpid()
 	if err := h.Prepare(out); err != nil {
@@ -364,8 +378,9 @@ func (h *Harness) barStudy(extSrc, out string, o BarStudyOptions, w io.Writer) e
 	return nil
 }
 
-// start runs one start of Chrome. The first one presses the close button of the other
-// bar and then Cancel. A later one only reads.
+// start runs one start of Chrome: it reads, presses the close button of the other
+// bar, presses Cancel, and reads again. The first start reads for Hold, through the
+// steps of the worker, and a later one for RestartHold.
 func (s *study) start(n, owner int) error {
 	h := s.h
 	for _, log := range []string{filepath.Join(h.l.Gate(), "host.log"), s.portLog} {
@@ -380,22 +395,28 @@ func (s *study) start(n, owner int) error {
 	if !h.lockNames(pid) {
 		return fmt.Errorf("scratch: the lock does not name pid %d", pid)
 	}
+	started := h.clock.Now()
 	fmt.Fprintf(s.w, "START %d pid=%d\n", n, pid)
 	if err := h.waitLog(s.portLog, "no attached line in the port log", "attached"); err != nil {
 		return err
 	}
+	// The order of the two bars can follow the time of the attach.
+	fmt.Fprintf(s.w, "ATTACHED %.1fs after the start\n", h.clock.Now().Sub(started).Seconds())
+	label, hold := fmt.Sprintf("restart%d", n), s.o.RestartHold
 	if n == 0 {
 		s.base = h.clock.Now()
-		if err := s.readFor(pid, "hold", s.o.Hold); err != nil {
-			return err
-		}
-		if err := s.closeOther(pid); err != nil {
-			return err
-		}
-		if err := h.pressCancel(pid, s.portLog, func(name string) { fmt.Fprintf(s.w, "PASS %s\n", name) }); err != nil {
-			return h.saveWindow(pid, err)
-		}
-	} else if err := s.readFor(pid, fmt.Sprintf("restart%d", n), s.o.RestartHold); err != nil {
+		label, hold = "hold", s.o.Hold
+	}
+	if err := s.readFor(pid, label, hold); err != nil {
+		return err
+	}
+	if err := s.closeOther(pid); err != nil {
+		return err
+	}
+	if err := h.pressCancel(pid, s.portLog, func(name string) { fmt.Fprintf(s.w, "PASS %s\n", name) }); err != nil {
+		return h.saveWindow(pid, err)
+	}
+	if err := s.readFor(pid, "after-cancel", s.o.After); err != nil {
 		return err
 	}
 	if err := h.Stop(false); err != nil {

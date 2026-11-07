@@ -338,13 +338,14 @@ func barstudy(args []string, stdout, stderr io.Writer) error {
 	o := scratch.DefaultBarStudy
 	f.DurationVar(&o.Hold, "hold", o.Hold, "how long the first start runs before the press of close")
 	f.DurationVar(&o.Every, "every", o.Every, "time between two reads of the window")
-	f.IntVar(&o.Restarts, "restarts", 0, "starts after the first one, each only read")
-	f.DurationVar(&o.RestartHold, "restart-hold", o.RestartHold, "how long each later start is read")
+	f.IntVar(&o.Restarts, "restarts", 0, "starts after the first one")
+	f.DurationVar(&o.RestartHold, "restart-hold", o.RestartHold, "how long each later start is read before the presses")
+	f.DurationVar(&o.After, "after", o.After, "how long each start is read after Cancel")
 	if err := f.parse(args, false); err != nil {
 		return err
 	}
-	if o.Every <= 0 || o.Hold < 0 || o.RestartHold < 0 || o.Restarts < 0 || o.Restarts > 3 {
-		return usageError{"--every must be positive, the holds not negative, and --restarts 0 to 3"}
+	if err := o.Check(); err != nil {
+		return usageError{err.Error()}
 	}
 	l, out := scratch.BarStudyLayout()
 	h := f.harnessOn(l, stderr)

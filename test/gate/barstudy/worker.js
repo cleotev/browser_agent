@@ -31,8 +31,7 @@ const steps = [
   [45, 'bring the agent tab to the front', (agent) => chrome.tabs.update(agent, { active: true })],
 ];
 
-chrome.runtime.onStartup.addListener(async () => {
-  say('startup');
+async function run() {
   setInterval(() => watchHeight().catch((e) => say('front error ' + e)), 250);
   const tab = await chrome.tabs.create({ url: 'about:blank', active: false });
   const group = await chrome.tabs.group({ tabIds: tab.id });
@@ -44,4 +43,19 @@ chrome.runtime.onStartup.addListener(async () => {
       act(tab.id).then(() => say('step ' + name), (e) => say(`step ${name} error ${e}`));
     }, seconds * 1000);
   }
-});
+}
+
+// One run for each worker. A live run of #72 had a worker that started and never got
+// runtime.onStartup, as one run of #62 had, so a timer starts the run too. The load
+// of the setup run fires runtime.onInstalled, and that run must not attach.
+let begun = null;
+let installed = false;
+function begin(by) {
+  if (begun === null) {
+    say('startup by ' + by);
+    begun = run().catch((e) => say('run error ' + e));
+  }
+}
+chrome.runtime.onInstalled.addListener(() => { installed = true; });
+chrome.runtime.onStartup.addListener(() => begin('onStartup'));
+setTimeout(() => { if (!installed) begin('timer'); }, 2000);

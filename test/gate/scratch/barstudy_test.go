@@ -138,6 +138,31 @@ func TestPrintWorkerTimes(t *testing.T) {
 	}
 }
 
+func TestBarStudyOptionsCheck(t *testing.T) {
+	if err := DefaultBarStudy.Check(); err != nil {
+		t.Errorf("default: %v", err)
+	}
+	for name, change := range map[string]func(*BarStudyOptions){
+		"every 0":      func(o *BarStudyOptions) { o.Every = 0 },
+		"hold -1":      func(o *BarStudyOptions) { o.Hold = -1 },
+		"restart hold": func(o *BarStudyOptions) { o.RestartHold = -1 },
+		"after -1":     func(o *BarStudyOptions) { o.After = -1 },
+		"restarts -1":  func(o *BarStudyOptions) { o.Restarts = -1 },
+		"restarts 4":   func(o *BarStudyOptions) { o.Restarts = 4 },
+	} {
+		o := DefaultBarStudy
+		change(&o)
+		if o.Check() == nil {
+			t.Errorf("%s passed", name)
+		}
+	}
+	o := DefaultBarStudy
+	o.Restarts, o.Hold = 3, 0
+	if err := o.Check(); err != nil {
+		t.Errorf("3 restarts and no hold: %v", err)
+	}
+}
+
 func TestReadyToPress(t *testing.T) {
 	cases := []struct {
 		g    Grants
@@ -192,7 +217,7 @@ func studyBed(t *testing.T) (*realBed, *fakeDriver, string) {
 }
 
 var fastStudy = BarStudyOptions{Hold: 100 * time.Millisecond, Every: 20 * time.Millisecond,
-	Restarts: 1, RestartHold: 50 * time.Millisecond}
+	Restarts: 1, RestartHold: 50 * time.Millisecond, After: 50 * time.Millisecond}
 
 func TestBarStudyPass(t *testing.T) {
 	b, d, out := studyBed(t)
@@ -207,7 +232,8 @@ func TestBarStudyPass(t *testing.T) {
 		` hold other="Continue where you left off" debugger=hidden cancel=no group=yes` + "\n",
 		`close of "\"Continue where you left off\"" index=1` + "\n",
 		" after-close other=none debugger=shown cancel=yes group=yes\n", "SHOWN ",
-		"PASS Cancel press\n", "PASS detach:canceled_by_user\n", "PREFS 0 ", "START 1 pid=",
+		"PASS Cancel press\n", "PASS detach:canceled_by_user\n", " after-cancel other=", "PREFS 0 ",
+		"START 1 pid=", "ATTACHED ",
 		" restart1 other=", "PREFS 1 ", `WORKER 0 {"m":"startup"}` + "\n", `WORKER 0 {"m":"attached"}` + "\n",
 		`WORKER 1 {"m":"startup"}` + "\n",
 		"PASS real pids unchanged\n",

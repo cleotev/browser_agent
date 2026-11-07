@@ -574,6 +574,7 @@ func TestUsageExitsTwo(t *testing.T) {
 		{"barstudy", "--hold", "-1s"},
 		{"barstudy", "--restarts", "4"},
 		{"barstudy", "--restarts", "-1"},
+		{"barstudy", "--after", "-1s"},
 	}
 	for _, args := range cases {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
