@@ -3,10 +3,10 @@
 // `tab_id`, and tab_open has none, so it runs beside the tab's calls and a tab_close
 // can reach a tab that is still loading.
 
-import { stripFailure, tabFailure, tabGone, tabStripBusy } from "../cdp_errors.js";
+import { stripFailure, tabFailure, tabGone } from "../cdp_errors.js";
 import type { ToolHandler } from "../dispatch.js";
 import { ToolError, unknownTabError } from "../dispatch.js";
-import { joinGroup, stripCall } from "../group.js";
+import { endGroup, joinGroup, stripCall } from "../group.js";
 import { waitForLoad } from "../load_wait.js";
 import { getGroups, getTabs, removeTab } from "../store.js";
 import { type LiveTab, liveTabs, loadedPage, pageHeader } from "../tab_read.js";
@@ -44,37 +44,13 @@ async function newTab(client: string, url: string): Promise<LiveTab> {
   }
 }
 
-// Chrome saves every group, and the close of the last tab of a window keeps the saved
-// group, with its button on the bookmarks bar. The ungroup of the last tab of a group
-// deletes the saved group in each case (spec 17.1, Tabs and groups, item 9). The tab
-// then fires onUpdated with no group, so the reconcile of group.ts detaches it and
-// takes it out of the set, as for a tab that the user took back. With `client`, only
-// a group of that client ends, so that a tab the user moved to a group of the user's
-// own, before the reconcile took it out of the set, never deletes the user's group.
-async function endGroupOf(tabId: number, client?: string): Promise<void> {
-  const { groupId, windowId } = await chrome.tabs.get(tabId);
-  if (groupId === chrome.tabGroups.TAB_GROUP_ID_NONE) return;
-  if (client !== undefined && (await getGroups())[client]?.[windowId] !== groupId) return;
-  if ((await chrome.tabs.query({ groupId })).length !== 1) return;
-  await stripCall(() => chrome.tabs.ungroup(tabId));
-}
-
-// A failed end of the group must not block the close, and the remove reports a gone
-// tab and a busy strip.
-function endGroupFailed(thrown: unknown): void {
-  if (!tabGone(thrown) && !tabStripBusy(thrown)) console.error(thrown);
-}
-
 // `joinGroup` gives false when the client is gone, and its tabs stay open. A tab
-// that failed to join is in no set, so nothing else would ever close it. A join can
-// fail after it made the group, as at the title update, and the tab is then the one
-// tab of that new group.
+// that failed to join is in no set, so nothing else would ever close it.
 async function joinTab(client: string, tabId: number, windowId: number): Promise<void> {
   let joined: boolean;
   try {
     joined = await joinGroup(client, tabId, windowId);
   } catch (thrown) {
-    await endGroupOf(tabId).catch(endGroupFailed);
     await stripCall(() => chrome.tabs.remove(tabId)).catch(console.error);
     throw thrown;
   }
@@ -92,12 +68,13 @@ export const tabOpen: ToolHandler = async ({ client, args }) => {
   return { result: { tab_id: id, page: await loadedPage(client, id, url), result: {} }, cdp: [] };
 };
 
-// What `tabs.remove` does on a page with `beforeunload` is unverified. A hang ends at
-// the dispatch limit, and the set is then true: the tab is in it, or it was the last
-// tab of its group and is in no group and no set.
+// The group ends first, so that Chrome keeps no saved group of it. What `tabs.remove`
+// does on a page with `beforeunload` is unverified. A hang ends at the dispatch limit,
+// and the set is then true: the tab is in it, or it was the last tab of its group and
+// is in no group and no set.
 export const tabClose: ToolHandler = async ({ client, args }) => {
   const tabId = args.tab_id as number;
-  await endGroupOf(tabId, client).catch(endGroupFailed);
+  await endGroup(client, tabId);
   try {
     await stripCall(() => chrome.tabs.remove(tabId));
   } catch (thrown) {

@@ -409,7 +409,8 @@ function fakeTabStrip(closePanel: (windowId: number) => void) {
     return { id, ...tab };
   };
 
-  // A tab leaves its group, and a group with no tab goes, as at a close or an ungroup.
+  // Call it after `state` has the tab out of the group: it fires the event, and it
+  // drops the group if no tab is left, as a close or an ungroup does.
   const leaveGroup = (tabId: number, groupId: number) => {
     const group = tabGroups.groups.get(groupId);
     if (group === undefined) return;
@@ -516,7 +517,7 @@ function fakeTabStrip(closePanel: (windowId: number) => void) {
     closed: new Set<number>(),
     gets: 0,
     groupCalls: [] as GroupOptions[],
-    ungroupCalls: [] as number[][],
+    ungroupCalls: [] as number[],
     createCalls: [] as { windowId?: number; url?: string; active?: boolean }[],
     removeCalls: [] as number[],
     failNext: tabFailures.failNext,
@@ -578,22 +579,17 @@ function fakeTabStrip(closePanel: (windowId: number) => void) {
       return id;
     },
 
-    // A tab in no group is no error, as in Chrome (from general knowledge).
-    async ungroup(tabIds: number | number[]) {
-      const ids = [tabIds].flat();
-      tabs.ungroupCalls.push(ids);
+    // One id, as the extension sends. A tab in no group is no error, as in Chrome (from
+    // general knowledge), and it keeps its entry as it is.
+    async ungroup(tabId: number) {
+      tabs.ungroupCalls.push(tabId);
       await flush(1);
       tabFailures.check("ungroup");
-      for (const tabId of ids) {
-        if (tabs.closed.has(tabId)) throw new Error(`No tab with id: ${tabId}.`);
-      }
-      // A tab in no group keeps its entry as it is, so an unknown id adds none.
-      for (const tabId of ids) {
-        const { groupId } = tabOf(tabId);
-        if (groupId === NO_GROUP) continue;
-        tabs.state.set(tabId, { ...tabOf(tabId), groupId: NO_GROUP });
-        leaveGroup(tabId, groupId);
-      }
+      if (tabs.closed.has(tabId)) throw new Error(`No tab with id: ${tabId}.`);
+      const tab = tabOf(tabId);
+      if (tab.groupId === NO_GROUP) return;
+      tabs.state.set(tabId, { ...tab, groupId: NO_GROUP });
+      leaveGroup(tabId, tab.groupId);
     },
 
     // Only the groupId filter, the one that the extension uses.

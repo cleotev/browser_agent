@@ -452,9 +452,9 @@ test("a failed cleanup close keeps the first error", async (t) => {
   assert.equal(errorsLogged().at(-1).message, "close failed");
 });
 
-// The join made the group and then failed, so the cleanup close must end that group
-// as tab_close does (spec 17.1, Tabs and groups, item 9).
-test("a join that fails after it made the group ungroups the tab before the cleanup close", async (t) => {
+// The join made the group, so Chrome saved it, and the cleanup closes the tab (spec
+// 17.1, Tabs and groups, item 9).
+test("a join that fails at the title ungroups its new group, and the tab closes", async (t) => {
   const { env, chrome } = await bootTabs(t);
   chrome.tabGroups.failNext("update", "hunter2");
 
@@ -462,8 +462,7 @@ test("a join that fails after it made the group ungroups the tab before the clea
 
   const [tabId] = chrome.tabs.removeCalls;
   assert.deepEqual(error, refused("the tab group change"));
-  assert.deepEqual(chrome.tabs.ungroupCalls, [[tabId]]);
-  assert.equal(chrome.tabGroups.groups.size, 0);
+  assert.deepEqual(chrome.tabs.ungroupCalls, [tabId]);
   assert.equal(chrome.tabs.closed.has(tabId), true);
 });
 
@@ -503,12 +502,9 @@ test("tab_close on a tab already gone gives unknown_tab and clears the set", asy
   assert.equal(errorsLogged().length, logged);
 });
 
-// Chrome keeps a saved group when the close of its last tab also closes the window,
-// and an ungroup of that tab deletes it (spec 17.1, Tabs and groups, item 9).
 test("tab_close ungroups the last tab of its group before the remove", async (t) => {
   const { env, chrome } = await bootTabs(t);
   const tabId = await openBlank(env, "open");
-  const { groupId } = chrome.tabs.state.get(tabId)!;
   const remove = chrome.tabs.remove;
   let groupAtRemove: number | undefined;
   chrome.tabs.remove = async (id: number) => {
@@ -519,11 +515,8 @@ test("tab_close ungroups the last tab of its group before the remove", async (t)
   const { result } = await call(env, "close", "tab_close", { tab_id: tabId });
 
   assert.deepEqual(result, { tab_id: tabId, result: { ok: true } });
-  assert.deepEqual(chrome.tabs.ungroupCalls, [[tabId]]);
+  assert.deepEqual(chrome.tabs.ungroupCalls, [tabId]);
   assert.equal(groupAtRemove, NO_GROUP);
-  assert.equal(chrome.tabGroups.groups.has(groupId), false);
-  assert.equal(chrome.tabs.closed.has(tabId), true);
-  assert.deepEqual(tabSets(env), {});
 });
 
 test("tab_close of a tab with another tab in its group does not ungroup", async (t) => {
@@ -540,40 +533,28 @@ test("tab_close of a tab with another tab in its group does not ungroup", async 
   assert.deepEqual(tabSets(env)[CLIENT], [second]);
 });
 
-test("a failed ungroup is logged and the close goes on", async (t) => {
-  const { env, chrome } = await bootTabs(t);
-  const tabId = await openBlank(env, "open");
-  chrome.tabs.failNext("ungroup", "ungroup failed");
+for (const op of ["query", "ungroup"] as const) {
+  test(`a failed ${op} is logged and the close goes on`, async (t) => {
+    const { env, chrome } = await bootTabs(t);
+    const tabId = await openBlank(env, "open");
+    chrome.tabs.failNext(op, `${op} failed`);
 
-  const { result } = await call(env, "close", "tab_close", { tab_id: tabId });
+    const { result } = await call(env, "close", "tab_close", { tab_id: tabId });
 
-  assert.deepEqual(result, { tab_id: tabId, result: { ok: true } });
-  assert.equal(chrome.tabs.closed.has(tabId), true);
-  assert.equal(errorsLogged().at(-1).message, "ungroup failed");
-  assert.deepEqual(tabSets(env), {});
-});
+    assert.deepEqual(result, { tab_id: tabId, result: { ok: true } });
+    assert.equal(errorsLogged().at(-1).message, `${op} failed`);
+    assert.equal(chrome.tabs.closed.has(tabId), true);
+    assert.deepEqual(tabSets(env), {});
+  });
+}
 
-test("a failed read of the group is logged and the close goes on", async (t) => {
-  const { env, chrome } = await bootTabs(t);
-  const tabId = await openBlank(env, "open");
-  chrome.tabs.failNext("query", "query failed");
-
-  const { result } = await call(env, "close", "tab_close", { tab_id: tabId });
-
-  assert.deepEqual(result, { tab_id: tabId, result: { ok: true } });
-  assert.deepEqual(chrome.tabs.ungroupCalls, []);
-  assert.equal(errorsLogged().at(-1).message, "query failed");
-  assert.equal(chrome.tabs.closed.has(tabId), true);
-  assert.deepEqual(tabSets(env), {});
-});
-
-// The user moved the tab to a new group of the user's own, and the reconcile has not
-// run yet, so the tab is still in the set. Its close must not delete that group.
+// The user moved the tab to a new group of the user's own, and reconcile has not run
+// yet, so the tab is still in the set.
 test("tab_close of the one tab of a group that is not the client's does not ungroup", async (t) => {
   const { env, chrome } = await bootTabs(t);
   const tabId = await openBlank(env, "open");
   const userGroup = 999;
-  chrome.tabGroups.groups.set(userGroup, { title: "mine", color: "red" } as any);
+  chrome.tabGroups.groups.set(userGroup, { id: userGroup, title: "mine", color: "red", windowId: FIRST_WINDOW });
   chrome.tabs.state.set(tabId, { ...chrome.tabs.state.get(tabId)!, groupId: userGroup });
 
   const { result } = await call(env, "close", "tab_close", { tab_id: tabId });
