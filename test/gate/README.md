@@ -320,7 +320,7 @@ Since #73, each key goes to the named pid with `postToPid`, so it can land only 
 | `escape` | `menu_close` and the fallbacks of `UC15-*` in G3 | The tab menu from `AXShowMenu` closed: 3 `Close` rows, then none. |
 | `cmd+shift+w`, then `cmd+t` and `cmd+n` with no window | `oi5-wake` | All windows closed, then each key opened one window. |
 
-In run 3, `debugger-bar`, `navigate-method`, and `oi5-wake` of G2 passed with these tools, with `typed_tab=yes` and `typed_type=1`. `oi5-wake` gave `wake=onStartup`, so it sent no key. G3 sends a key only on a failure path, and its run 4 sent none. No run sent `escape` to the bubble of a group header.
+Run 5 repeated each key with the final `uidrive`, with the same result. In run 3, `debugger-bar`, `navigate-method`, and `oi5-wake` of G2 passed with these tools, with `typed_tab=yes` and `typed_type=1`. `oi5-wake` gave `wake=onStartup`, so it sent no key. G3 sends a key only on a failure path, and its run 4 sent none. No run sent `escape` to the bubble of a group header.
 
 A key is held for 30 ms, and `key` waits 20 ms before it exits. During the hold, SIGTERM, SIGINT, and SIGHUP wait until the up event is out, so only SIGKILL can leave a key down. In the old file dialog, a run with no hold, no wait, and a wait of 0.5 s after the typed path typed it, but Return left the go-to sheet open. A run with the hold, the wait, and a wait of 1 s passed. The runs do not show which of the three changes did it.
 
@@ -328,11 +328,12 @@ A key is held for 30 ms, and `key` waits 20 ms before it exits. During the hold,
 
 A key goes to the window with key focus. A non-activating panel of another process can hold that focus while the front pid stays the same, so the front guard passes. So before each key, `uidrive` also reads the on-screen window list, front to back. It refuses with exit 3 if a window of another pid is above the top window of the pid in layer 0, in any layer, as `click` does at its point. It passes the menu bar and its items (layer 24 or 25, in the top 60 points of a display), the cursor, and a window above layer 0 that covers a display, such as the Dock on this macOS. With no window of the pid, as for `cmd+n`, only the layers above 0 count. It reads no other process.
 
-**Shown by live runs (2026-11-07, runs 1 and 2 of #73).** A test panel of a separate process, non-activating, in layer 3 or in layer 0:
+**Shown by live runs (2026-11-07, runs 1, 2, 5, and 6 of #73).** A test panel of a separate process, non-activating, in layer 3 or in layer 0:
 
 - With the panel key, `lsappinfo` still named the scratch pid. `uidrive key` and `uidrive type` exited 3, and the panel got no key.
 - The control: one key through the global tap, sent only while the front pid was the scratch pid and the panel said that it was key, reached the panel. A listen-only tap at the annotated session read the pid of the panel as the target of that key. So the danger is real, and the refusal is no accident.
 - The check also refuses a panel with no key focus, because the window list does not show key focus.
+- In run 5, a panel in layer 0 had key focus, and the check passed. The run read no rows at that moment. The key went to the scratch pid: the `x` showed in its address bar, and the panel got no key. Run 6 did the same with a read: the panel was above the scratch window, and the check refused. A panel under the scratch window, the gap below, is the likely cause of run 5 (unverified).
 - No read that the runs tried shows key focus. `AXFocused` read 0 on every window of the scratch Chrome and of the panel, with key focus or without it. The system-wide `kAXFocusedApplication` and `kAXFocusedUIElement` gave -25204. With a secure field of the panel in key focus, `kCGSSessionSecureInputPID` named the scratch pid, not the panel.
 
 Not covered: a window with key focus under the top window of the pid or off screen, and a change of focus in the moment after the check. A key by pid cannot land in another process, so this check is a second wall.
