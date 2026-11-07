@@ -186,7 +186,7 @@ The self-test presses Cancel on the real debugger bar, and it must see `detach:c
 
 **Unverified.**
 
-- Why the same self-test passed before, at 18:16 on 2026-11-05 and in the last two runs of #56. A pass removes the home, so no passing home exists to compare. Only `EnabledV1` lists `MigratedSessionRestore`, and all three kept homes of this failure have `Control`. So the arm may decide it. No run with no seed in the arm `EnabledV1` was seen, so that is a lead and no proof.
+- Why the same self-test passed before, at 18:16 on 2026-11-05 and in the last two runs of #56. A pass removes the home, so no passing home exists to compare. Only `EnabledV1` lists `MigratedSessionRestore`, and all three kept homes of this failure have `Control`. So the arm may decide it. No run with no seed in the arm `EnabledV1` was seen, so that is a lead and no proof. A second lead (#72): the order of the two bars at a start varies. In start 1 of run 1 of the bar study, the debugger bar showed first and alone, so a self-test with no seed can pass when its attach comes first.
 - The same bar in a real profile. No run read a real profile. The bar study shows it on a new scratch profile in a normal start: see [The bar study](#the-bar-study).
 
 **Answered (2026-11-07, #72):** the rule that keeps the debugger bar back is a queue of Chrome, from source at tag 156.0.8078.80, and the bar study shows it live. See [The bar study](#the-bar-study) and spec 12.1. The key or the count can still change in a later Chrome, and the seed then does nothing. The reason then names the bar under `bars shown:`.
