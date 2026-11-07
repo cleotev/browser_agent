@@ -716,8 +716,9 @@ Encode with `SetEscapeHTML(false)`, or the client gets `&amp;` escapes as litera
 | `back`, `forward`, `about:blank` (exact) | The same. |
 | `scheme://host/path`, with a port or an IPv6 host such as `http://[::1]:8080/x` | The same. The scheme becomes lower case, and the path has the form of `EscapedPath`. An IPv6 zone is decoded: `http://[fe80::1%25en0]:80/` gives `http://[fe80::1%en0]:80/`. |
 | Userinfo: `https://u:p@h/x` | `https://***@h/x` |
-| Query: `?a=1&b=2`, `?a=`, `?` | `?a=***&b=***`, `?a=***`, `?` |
-| A query item with no `=`, or a key that is not plain: `?abc`, `?a%20b=1` | `?***`, `?***=***` |
+| Query: `?a=1&b=2`, `?` | `?a=***&b=***`, `?` |
+| A query item with no `=` or with no value, because base64 can end in `=`: `?abc`, `?abc=`, `?abc==` | `?***` |
+| A query key that is not plain: `?a%20b=1` | `?***=***` |
 | Fragment: `#t`, `#` | `#***`, nothing |
 | `data:`, `about:`, `javascript:`, `blob:`, or `view-source:`, with or without `//` after the colon: `view-source://https://u:p@h/` | `data:***`, and so on. |
 | An empty host on any scheme but `file`: `https:///u:p@h/x`, `http://?x=1`, `user:///x`. `url.Parse` reads the text as a path (verified, a run on Go 1.27.3, 2026-11-06), and `TestMaskURL` pins the `***`. That a browser skips the extra slash and reads `u:p@h` as userinfo and host is from general knowledge. | `***` |

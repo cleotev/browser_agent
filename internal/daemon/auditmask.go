@@ -70,10 +70,10 @@ func maskURL(raw string) string {
 func maskQuery(raw string) string {
 	items := strings.Split(raw, "&")
 	for i, item := range items {
-		key, _, found := strings.Cut(item, "=")
+		key, value, found := strings.Cut(item, "=")
 		switch {
-		case !found:
-			items[i] = maskMark // A bare item can be a value.
+		case !found, strings.Trim(value, "=") == "":
+			items[i] = maskMark // A bare item can be a value, and base64 can end in =.
 		case plainKey.MatchString(key):
 			items[i] = key + "=" + maskMark
 		default:
