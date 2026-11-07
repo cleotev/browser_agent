@@ -948,6 +948,15 @@ func TestMakeAcceptanceChrome(t *testing.T) {
 		b.wantFails(t, "acceptance-chrome", 9, "GATE_BIN="+b.bin)
 		b.wantCalls(t, calls(b.bin)[:5]...)
 	})
+	// The script reads no GATE_DRY_RUN, so the run is live and needs the hold (issue 91).
+	t.Run("GATE_DRY_RUN=1 still holds the display", func(t *testing.T) {
+		b := newMakeBed(t, bedOptions{})
+		writeStub(t, b.path(script), label, stubFail{}, "")
+		if out, err := b.make(t, "acceptance-chrome", "GATE_BIN="+b.bin, "GATE_DRY_RUN=1"); err != nil {
+			t.Fatalf("make: %v\n%s", err, out)
+		}
+		b.wantCalls(t, append(calls(b.bin), "m1_chrome M1_BIN="+b.bin)...)
+	})
 }
 
 // tagLbaCall is the build of the lba that a gate runs.

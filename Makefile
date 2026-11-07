@@ -44,9 +44,10 @@ gate-tools:
 # Each live gate target holds the display awake until this make ends, so the screen does
 # not lock in the run (issue 91). A target runs its recipe once for each make, so one
 # hold covers the builds and the run. The pid of make is the parent of the recipe shell.
-# A dry run starts no Chrome, so it holds nothing.
+# A dry run starts no Chrome, so it holds nothing. acceptance-chrome reads no GATE_DRY_RUN
+# and always runs live, so it always holds.
 gate-awake:
-ifeq ($(GATE_DRY_RUN),1)
+ifeq ($(GATE_DRY_RUN)$(filter acceptance-chrome,$(MAKECMDGOALS)),1)
 	@echo "SKIP display hold: a dry run"
 else
 	@test/gate/awake.sh "$$PPID"
