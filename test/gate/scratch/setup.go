@@ -17,34 +17,22 @@ import (
 	"github.com/cleotev/browser_agent/internal/proto"
 )
 
-// timing holds the waits of a Chrome run with a debug pipe. A signal replaces a
-// fixed sleep where one exists. The file panel gives none, so those waits stay.
+// timing holds the waits of a Chrome run with a debug pipe.
 type timing struct {
-	Reply   time.Duration // One CDP reply.
-	Ready   time.Duration // chrome.developerPrivate or the worker target to appear.
-	Load    time.Duration // The result of Load unpacked after the last key.
-	Close   time.Duration // The exit after Browser.close.
-	Poll    time.Duration // Between two checks of a condition.
-	Panel   time.Duration // The file panel to open.
-	Focus   time.Duration // Activation to take effect.
-	GoSheet time.Duration // The go-to-folder sheet to open.
-	Typed   time.Duration // The sheet to take the typed path.
-	Confirm time.Duration // Between the two return keys.
+	Reply time.Duration // One CDP reply.
+	Ready time.Duration // chrome.developerPrivate or the worker target to appear.
+	Load  time.Duration // The result of the reload of the extension.
+	Close time.Duration // The exit after Browser.close.
+	Poll  time.Duration // Between two checks of a condition.
 }
 
-// defaultTiming holds the waits of the spike. Typed is longer: test/gate/README.md
-// has why under Key delivery.
+// defaultTiming holds the waits of the spike.
 var defaultTiming = timing{
-	Reply:   20 * time.Second,
-	Ready:   20 * time.Second,
-	Load:    15 * time.Second,
-	Close:   15 * time.Second,
-	Poll:    100 * time.Millisecond,
-	Panel:   2 * time.Second,
-	Focus:   500 * time.Millisecond,
-	GoSheet: time.Second,
-	Typed:   time.Second,
-	Confirm: time.Second,
+	Reply: 20 * time.Second,
+	Ready: 20 * time.Second,
+	Load:  15 * time.Second,
+	Close: 15 * time.Second,
+	Poll:  100 * time.Millisecond,
 }
 
 const workerType = "service_worker"
@@ -123,19 +111,15 @@ func (p *pipeRun) finish() {
 // evaluate runs expression in a session and returns the JSON value, the text of an
 // exception if it threw, and any transport error.
 func (p *pipeRun) evaluate(limit time.Duration, session, expression string) (json.RawMessage, string, error) {
-	call, err := p.cdp.Send(session, "Runtime.evaluate", evaluateParams(expression, false))
+	call, err := p.cdp.Send(session, "Runtime.evaluate", evaluateParams(expression))
 	if err != nil {
 		return nil, "", err
 	}
 	return readEvaluate(call, limit)
 }
 
-func evaluateParams(expression string, gesture bool) map[string]any {
-	params := map[string]any{"expression": expression, "awaitPromise": true, "returnByValue": true}
-	if gesture {
-		params["userGesture"] = true
-	}
-	return params
+func evaluateParams(expression string) map[string]any {
+	return map[string]any{"expression": expression, "awaitPromise": true, "returnByValue": true}
 }
 
 func readEvaluate(call *cdpCall, limit time.Duration) (json.RawMessage, string, error) {
@@ -250,14 +234,10 @@ type SetupOptions struct {
 	Owner   int
 }
 
-// Setup runs the setup run of spec 17.1: it loads the extension through Load
-// unpacked and answers the file dialog, so the extension stays in the scratch
-// profile after Chrome ends. The CDP call Extensions.loadUnpacked does not do that:
-// its load lasts for one session. Setup returns the extension ID.
+// Setup runs the setup run of spec 17.1: it loads the extension so that it stays in
+// the scratch profile after Chrome ends, and it opens no file panel. Setup returns
+// the extension ID.
 func (h *Harness) Setup(o SetupOptions) (string, error) {
-	if h.Driver == nil {
-		return "", errors.New("scratch: setup needs uidrive")
-	}
 	id, err := manifestID(o.Ext)
 	if err != nil {
 		return "", err
@@ -341,7 +321,7 @@ func decodePrefs(data []byte) (map[string]any, error) {
 
 // install is the part of Setup with a Chrome running.
 func (p *pipeRun) install(ext, id string) error {
-	if err := p.loadUnpacked(ext); err != nil {
+	if err := p.loadUnpacked(ext, id); err != nil {
 		return err
 	}
 	if _, err := p.findWorker(p.h.timing.Ready, id); err != nil {
@@ -350,9 +330,13 @@ func (p *pipeRun) install(ext, id string) error {
 	return writeExtInfo(p.h.l, extInfo{ID: id})
 }
 
-// loadUnpacked opens chrome://extensions, starts Load unpacked, answers the panel,
-// and requires the result ok.
-func (p *pipeRun) loadUnpacked(ext string) error {
+// loadUnpacked loads the extension with no file panel. The CDP command
+// Extensions.loadUnpacked alone lasts for one session: Chrome marks that load and
+// drops it at the next start. A reload through chrome.developerPrivate loads the
+// folder again as a plain unpacked extension, so it lasts. The file panel of Load
+// unpacked wrote to the preferences of the real Chrome, which test/gate/README.md
+// has under The real preferences file.
+func (p *pipeRun) loadUnpacked(ext, id string) error {
 	h, t := p.h, p.h.timing
 	raw, err := p.cdp.Call(t.Reply, "", "Target.createTarget", map[string]any{"url": "chrome://extensions"})
 	if err != nil {
@@ -379,56 +363,36 @@ func (p *pipeRun) loadUnpacked(ext string) error {
 	if err != nil {
 		return err
 	}
+	// A restart loads an unpacked extension only in developer mode.
 	_, err = p.evalValue(session, "chrome.developerPrivate.updateProfileConfiguration({inDeveloperMode:true})")
 	if err != nil {
 		return err
 	}
-	// The reply comes only after the panel closes, so the call stays open during
-	// the keys.
-	load, err := p.cdp.Send(session, "Runtime.evaluate", evaluateParams(
-		"chrome.developerPrivate.loadUnpacked({failQuietly:true}).then(()=>'ok',e=>String(e))", true))
+	// After the page exists, so that both land in the profile of the page.
+	raw, err = p.cdp.Call(t.Reply, "", "Extensions.loadUnpacked", map[string]any{"path": ext})
 	if err != nil {
-		return err
+		return fmt.Errorf("scratch: Extensions.loadUnpacked: %w", err)
 	}
-	h.clock.Sleep(t.Panel)
-	if err := answerDialog(h.Driver, h.clock, t, p.child.pid, ext); err != nil {
-		return err
+	var loaded struct {
+		ID string `json:"id"`
 	}
-	value, exception, err := readEvaluate(load, t.Load)
+	if err := json.Unmarshal(raw, &loaded); err != nil || loaded.ID == "" {
+		return fmt.Errorf("scratch: Extensions.loadUnpacked reply: %s", raw)
+	}
+	if loaded.ID != id {
+		return fmt.Errorf("scratch: Extensions.loadUnpacked loaded %s, the manifest key gives %s", loaded.ID, id)
+	}
+	// populateErrorForUnpacked makes the call wait for the load, and a failed load
+	// comes back as a value.
+	value, exception, err := p.evaluate(t.Load, session, fmt.Sprintf(
+		"chrome.developerPrivate.reload(%q,{failQuietly:true,populateErrorForUnpacked:true})"+
+			".then(e=>e?JSON.stringify(e):'ok',e=>String(e))", id))
 	if err != nil {
 		return err
 	}
 	var result string
 	if exception != "" || json.Unmarshal(value, &result) != nil || result != "ok" {
-		return fmt.Errorf("scratch: load unpacked failed: %s%s", value, exception)
-	}
-	return nil
-}
-
-// answerDialog gives the panel the folder path. Each step checks the front pid
-// first. A key has no target, so a change of focus just after a guard can send it
-// to another program. test/gate/README.md has this under Key delivery.
-func answerDialog(d driver, clock clock, t timing, pid int, path string) error {
-	if err := d.activate(pid); err != nil {
-		return err
-	}
-	clock.Sleep(t.Focus)
-	for _, step := range []struct {
-		send func() error
-		wait time.Duration
-	}{
-		{func() error { return d.key(pid, "cmd+shift+g") }, t.GoSheet},
-		{func() error { return d.typeText(pid, path) }, t.Typed},
-		{func() error { return d.key(pid, "return") }, t.Confirm},
-		{func() error { return d.key(pid, "return") }, 0},
-	} {
-		if err := d.guard(pid); err != nil {
-			return err
-		}
-		if err := step.send(); err != nil {
-			return err
-		}
-		clock.Sleep(step.wait)
+		return fmt.Errorf("scratch: reload of the extension failed: %s%s", value, exception)
 	}
 	return nil
 }

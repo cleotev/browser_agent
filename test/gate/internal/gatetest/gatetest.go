@@ -86,6 +86,7 @@ type Entry struct {
 	Method  string            `json:"method,omitempty"`
 	Session string            `json:"session,omitempty"`
 	Expr    string            `json:"expr,omitempty"`
+	Path    string            `json:"path,omitempty"` // The path of Extensions.loadUnpacked.
 }
 
 // ReadLog returns the lines of a fake Chrome log. A missing file is an empty log.

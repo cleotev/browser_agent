@@ -253,7 +253,6 @@ func stubext(t *testing.T) string {
 func TestTeardownSetupProcessKilled(t *testing.T) {
 	t.Parallel()
 	b := newBed(t, "hang-cdp")
-	b.uidrive = writeFile(t, filepath.Join(b.dir, "uidrive"), "#!/bin/sh\nexit 0\n", 0o700)
 	setup := b.command("setup", "--ext", stubext(t), "--stop-wait", "3s")
 	if err := setup.Start(); err != nil {
 		t.Fatal(err)
@@ -600,15 +599,13 @@ func TestWatchRefusesRealHome(t *testing.T) {
 	}
 }
 
-func TestFocusGuardExitsThree(t *testing.T) {
+// setup sends no key, so it needs no uidrive: with no uidrive file it reaches the
+// load in Chrome, and the load error of the fake is what ends it.
+func TestSetupNeedsNoUidrive(t *testing.T) {
 	t.Parallel()
-	b := newBed(t, "ok")
-	b.uidrive = writeFile(t, filepath.Join(b.dir, "uidrive"), `#!/bin/sh
-case "$1" in guard) exit 3;; esac
-exit 0
-`, 0o700)
+	b := newBed(t, "load-error")
 	_, stderr, code := b.run(t, "setup", "--ext", stubext(t))
-	if code != 3 {
+	if code != 1 || !strings.Contains(stderr, "Extensions.loadUnpacked") || strings.Contains(stderr, "uidrive") {
 		t.Fatalf("exit %d: %s", code, stderr)
 	}
 	b.waitClean(t)

@@ -4,7 +4,6 @@ package scratch
 
 import (
 	"bytes"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -50,14 +49,14 @@ func TestSetupHappyPathSequence(t *testing.T) {
 	if !slices.Equal(list[0].Argv, wantArgv) {
 		t.Errorf("argv = %q, want %q", list[0].Argv, wantArgv)
 	}
+	// The page comes first, so the CDP load lands in the profile of the page.
 	wantMethods := []string{"Target.createTarget", "Target.attachToTarget", "Runtime.evaluate",
-		"Runtime.evaluate", "Runtime.evaluate", "Target.getTargets", "Browser.close"}
+		"Runtime.evaluate", "Extensions.loadUnpacked", "Runtime.evaluate", "Target.getTargets", "Browser.close"}
 	if got := cdpMethods(list); !slices.Equal(got, wantMethods) {
 		t.Errorf("methods = %q, want %q", got, wantMethods)
 	}
-	wantKeys := []string{"key cmd+shift+g", "type " + o.Ext, "key return", "key return"}
-	if got := d.keyCalls(); !slices.Equal(got, wantKeys) {
-		t.Errorf("keys = %q, want %q", got, wantKeys)
+	if len(d.calls) != 0 {
+		t.Errorf("driver calls = %q", d.calls)
 	}
 	info, err := readExtInfo(b.l)
 	if err != nil {
@@ -84,62 +83,75 @@ func TestSetupProfileFlag(t *testing.T) {
 	}
 }
 
-func TestSetupNeverSendsExtensionsLoadUnpacked(t *testing.T) {
+// cdpEntry returns the one CDP entry of a method.
+func cdpEntry(t *testing.T, list []gatetest.Entry, method string) gatetest.Entry {
+	t.Helper()
+	var found []gatetest.Entry
+	for _, e := range list {
+		if e.Event == "cdp" && e.Method == method {
+			found = append(found, e)
+		}
+	}
+	if len(found) != 1 {
+		t.Fatalf("%d entries of %s", len(found), method)
+	}
+	return found[0]
+}
+
+// A relative folder reaches Chrome as an absolute path, and Chrome loads that path.
+func TestSetupSendsAbsoluteExtPath(t *testing.T) {
+	b, _, o := setupBed(t, "ok")
+	t.Chdir(filepath.Dir(o.Ext))
+	want := o.Ext
+	o.Ext = filepath.Base(o.Ext)
+	if _, err := b.Setup(o); err != nil {
+		t.Fatal(err)
+	}
+	if got := cdpEntry(t, gatetest.ReadLog(t, b.log), "Extensions.loadUnpacked").Path; got != want {
+		t.Errorf("path = %q, want %q", got, want)
+	}
+}
+
+func TestSetupReloadNamesTheID(t *testing.T) {
 	b, _, o := setupBed(t, "ok")
 	if _, err := b.Setup(o); err != nil {
 		t.Fatal(err)
 	}
+	var reload string
 	for _, e := range gatetest.ReadLog(t, b.log) {
-		if strings.HasPrefix(e.Method, "Extensions.") {
-			t.Errorf("sent %s", e.Method)
+		if strings.Contains(e.Expr, "developerPrivate.reload") {
+			reload = e.Expr
+		}
+	}
+	for _, want := range []string{`"` + stubID(t) + `"`, "failQuietly:true", "populateErrorForUnpacked:true"} {
+		if !strings.Contains(reload, want) {
+			t.Errorf("reload %q has no %s", reload, want)
 		}
 	}
 }
 
-func dialogTiming() timing { return timing{Focus: 1, GoSheet: 2, Typed: 3, Confirm: 4} }
-
-func TestDialogHappyOrder(t *testing.T) {
-	d := &fakeDriver{front: 7}
-	clock := &fakeClock{}
-	if err := answerDialog(d, clock, dialogTiming(), 7, "/ext"); err != nil {
+// The file panel of Load unpacked wrote to the preferences of the real Chrome, and
+// its keys needed the focus: test/gate/README.md, The real preferences file.
+func TestSetupOpensNoPanel(t *testing.T) {
+	b, d, o := setupBed(t, "ok")
+	if _, err := b.Setup(o); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"activate", "guard", "key cmd+shift+g", "guard", "type /ext",
-		"guard", "key return", "guard", "key return"}
-	if !slices.Equal(d.calls, want) {
-		t.Errorf("calls = %q, want %q", d.calls, want)
+	for _, e := range gatetest.ReadLog(t, b.log) {
+		if strings.Contains(e.Expr, "loadUnpacked") || strings.Contains(e.Expr, "userGesture") {
+			t.Errorf("sent %q", e.Expr)
+		}
+	}
+	if len(d.calls) != 0 {
+		t.Errorf("driver calls = %q", d.calls)
 	}
 }
 
-func TestDialogFakeFrontSendsNoKey(t *testing.T) {
-	d := &fakeDriver{front: 99}
-	err := answerDialog(d, &fakeClock{}, dialogTiming(), 7, "/ext")
-	if !errors.Is(err, ErrFocus) {
-		t.Fatalf("err = %v", err)
-	}
-	if got := d.keyCalls(); len(got) != 0 {
-		t.Errorf("keys = %q", got)
-	}
-}
-
-func TestDialogFrontMovesMidway(t *testing.T) {
-	d := &fakeDriver{front: 7, moveAfter: 1}
-	err := answerDialog(d, &fakeClock{}, dialogTiming(), 7, "/ext")
-	if !errors.Is(err, ErrFocus) {
-		t.Fatalf("err = %v", err)
-	}
-	if got := d.keyCalls(); !slices.Equal(got, []string{"key cmd+shift+g"}) {
-		t.Errorf("keys = %q", got)
-	}
-}
-
-func TestDialogFrontErrorSendsNoKey(t *testing.T) {
-	d := &fakeDriver{guardErr: errors.New("front unknown")}
-	if err := answerDialog(d, &fakeClock{}, dialogTiming(), 7, "/ext"); err == nil {
-		t.Fatal("answerDialog passed")
-	}
-	if got := d.keyCalls(); len(got) != 0 {
-		t.Errorf("keys = %q", got)
+func TestSetupRunsWithNoDriver(t *testing.T) {
+	b, _, o := setupBed(t, "ok")
+	b.Driver = nil
+	if _, err := b.Setup(o); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -165,15 +177,6 @@ func failedSetup(t *testing.T, b *realBed, o SetupOptions, want string) {
 	}
 }
 
-func TestSetupFocusGuardStopsChild(t *testing.T) {
-	b, d, o := setupBed(t, "ok")
-	d.front = -1
-	failedSetup(t, b, o, "focus guard")
-	if got := d.keyCalls(); len(got) != 0 {
-		t.Errorf("keys = %q", got)
-	}
-}
-
 // A call that lands during the navigation to chrome://extensions fails, and the
 // next poll goes on.
 func TestSetupRetriesEvaluateDuringNavigation(t *testing.T) {
@@ -186,6 +189,16 @@ func TestSetupRetriesEvaluateDuringNavigation(t *testing.T) {
 func TestSetupLoadErrorFails(t *testing.T) {
 	b, _, o := setupBed(t, "load-error")
 	failedSetup(t, b, o, "bad manifest")
+}
+
+func TestSetupWrongIDFails(t *testing.T) {
+	b, _, o := setupBed(t, "wrong-id")
+	failedSetup(t, b, o, "the manifest key gives "+stubID(t))
+}
+
+func TestSetupReloadErrorFails(t *testing.T) {
+	b, _, o := setupBed(t, "reload-error")
+	failedSetup(t, b, o, "reload of the extension failed")
 }
 
 func TestSetupHungCDPStopsChild(t *testing.T) {
@@ -229,17 +242,6 @@ func TestSetupManifestWithoutKey(t *testing.T) {
 	_, err := b.Setup(o)
 	if err == nil || !strings.Contains(err.Error(), "no key") {
 		t.Fatalf("err = %v", err)
-	}
-	if list := gatetest.ReadLog(t, b.log); len(list) != 0 {
-		t.Errorf("a Chrome ran: %+v", list)
-	}
-}
-
-func TestSetupNeedsDriver(t *testing.T) {
-	b, _, o := setupBed(t, "ok")
-	b.Driver = nil
-	if _, err := b.Setup(o); err == nil {
-		t.Fatal("Setup passed")
 	}
 	if list := gatetest.ReadLog(t, b.log); len(list) != 0 {
 		t.Errorf("a Chrome ran: %+v", list)
