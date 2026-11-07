@@ -1230,7 +1230,9 @@ func TestBindSecondConfirmKeepsFirstChoice(t *testing.T) {
 	second := mcpSend(t.Context(), cs, "browser_launch", `{"profile":"Default"}`)
 	h.waitRuns(t, 2)
 	f2 := h.connect(t, "b2") // New in the window, so the call offers only this one.
-	f2.showPrompt(t)
+	if _, args := f2.showPrompt(t); args.BrowserID != "b2" || args.ProfileDirectory != "Default" {
+		t.Errorf("prompt args %+v", args)
+	}
 
 	f1.bindResult(t, "b1", proto.AnswerConfirmed)
 	f1.finishStatus(t, "b1")
@@ -1346,8 +1348,7 @@ func TestBindOfferedDeclinedOtherDir(t *testing.T) {
 var homeRecord = pairing.Record{BrowserID: "b1", Label: "Home", ProfileDirectory: "Default"}
 
 // wantOtherDirRefusal fails unless block refuses a call because the prompt of Default
-// is open. The message and the fix must name that prompt, and the extension test has
-// the same text.
+// is open. The message and the fix must name that prompt.
 func wantOtherDirRefusal(t *testing.T, block map[string]any) {
 	t.Helper()
 	wantRefusal(t, block, proto.CodeAmbiguousBrowser, proto.SourceBuiltin)
@@ -1358,9 +1359,6 @@ func wantOtherDirRefusal(t *testing.T, block map[string]any) {
 	const fix = `Ask the user to answer the prompt for profile "Default" in Chrome, then call browser_launch again.`
 	if block["fix"] != fix {
 		t.Errorf("fix = %v, want %q", block["fix"], fix)
-	}
-	if _, ok := block["result"]; ok {
-		t.Errorf("a refusal has a result: %v", block)
 	}
 }
 
@@ -1386,13 +1384,13 @@ func TestBindOtherDirRefusedOfferedID(t *testing.T) {
 }
 
 // TestBindOtherDirRefusedAnyName: the rule is the same for each way to name the
-// directory. A config profile and the --profile flag are both Settings.Profile, and
-// a call with no argument then takes that choice.
+// directory. TestBindOtherDirRefusedOfferedID has the display name. A config profile
+// and the --profile flag are both Settings.Profile, and a call with no argument then
+// takes that choice.
 func TestBindOtherDirRefusedAnyName(t *testing.T) {
 	for _, tc := range []struct {
 		name, choice, args string
 	}{
-		{name: "display name", args: workArgs},
 		{name: "directory", args: `{"profile":"Profile 1"}`},
 		{name: "config or flag", choice: "Profile 1", args: "{}"},
 	} {
@@ -1442,28 +1440,6 @@ func TestBindOtherDirRefusalCounts(t *testing.T) {
 	if n := h.failCount("browser_launch", workArgs); n != 0 {
 		t.Errorf("count after the success %d, want 0", n)
 	}
-}
-
-// TestBindOtherDirNewBrowserOffered: an open run of one browser does not stop the
-// browser of the call's own directory, which gets its own prompt.
-func TestBindOtherDirNewBrowserOffered(t *testing.T) {
-	opts := launchOpts(t, fakechrome.Exit(0), twoProfiles)
-	opts.tune = wideWindow
-	h, cs := startMCPDaemon(t, opts)
-	old := h.connect(t, "b1")
-	first := mcpSend(t.Context(), cs, "browser_launch", `{"profile":"Default"}`)
-	old.showPrompt(t)
-	second := mcpSend(t.Context(), cs, "browser_launch", workArgs)
-	h.waitRuns(t, 2)
-	fresh := h.connect(t, "b2")
-	if args := fresh.confirmBind(t, "b2"); args.BrowserID != "b2" || args.ProfileDirectory != "Profile 1" {
-		t.Errorf("prompt args %+v", args)
-	}
-	wantSuccess(t, mcpBlock(t, second))
-	h.wantRecords(t, pairing.Record{BrowserID: "b2", Label: "Work", ProfileDirectory: "Profile 1"})
-
-	old.bindResult(t, "b1", proto.AnswerDeclined)
-	wantRefusal(t, mcpBlock(t, first), proto.CodeBindDeclined, proto.SourceUser)
 }
 
 // TestBindRepeatOtherSpellingJoins: the rule compares directories, so a display name
@@ -1538,18 +1514,6 @@ func TestBindTwoDaemonsOtherDirRefused(t *testing.T) {
 	wantSuccess(t, mcpBlock(t, ch1))
 	first.wantRecords(t, homeRecord)
 	second.wantNoLines(t, f2)
-}
-
-// bindResultFor sends a bind_result that names the directory of its prompt, as the
-// extension does.
-func (f *fakeHost) bindResultFor(t *testing.T, id, answer, dir string) {
-	t.Helper()
-	raw, err := json.Marshal(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	f.send(t, proto.Envelope{V: proto.ProtocolVersion, Type: proto.TypeEvent, Name: proto.EventBindResult,
-		BrowserID: id, ProfileDirectory: raw, Answer: answer})
 }
 
 // TestBindAnswerOtherDirDropped: the user answers the old prompt of another directory

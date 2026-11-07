@@ -229,7 +229,8 @@ func (d *Daemon) AwaitBind(id string) *BindWait {
 // onBindResult ends the wait of the browser. An answer that names another directory
 // is for a prompt that the run never joined: the bind_prompt of the run reached the
 // extension after that answer, and it opens a prompt of its own. So the run keeps
-// waiting (rule R1). An answer with no directory counts, as from a fake.
+// waiting (rule R1). An answer with no directory counts: an extension built before
+// this field sends none, and the protocol version cannot tell. So do the fakes.
 func (d *Daemon) onBindResult(e proto.Envelope) {
 	dir, named := jsonString(e.ProfileDirectory)
 	d.mu.Lock()

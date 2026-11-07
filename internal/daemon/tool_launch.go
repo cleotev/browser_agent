@@ -71,7 +71,8 @@ func (d *Daemon) browserLaunch(ctx context.Context, args checkedArgs, req *mcp.C
 
 // prepareLaunch runs one launch up to the wait for the user. It holds the gate, so
 // concurrent calls run one binary. A second call waits, then reads the table from
-// the start, and it finds the browser or the run of the first. A call with a
+// the start, and it finds the browser or the run of its directory. A call for another
+// directory goes on to its own window, and offer can refuse it. A call with a
 // mismatch refuses before the gate. The second settle gives a fresh table.
 func (d *Daemon) prepareLaunch(ctx context.Context, want string) launchEnd {
 	if _, refusal := d.settle(ctx); refusal != nil {
@@ -456,9 +457,8 @@ func unknownProfile(dirs []string) proto.Error {
 }
 
 // otherDirOpen returns the refusal of a call when the browser to offer has an open
-// prompt for another directory. handleBindPrompt in the extension has the same text,
-// except that %q escapes a non-printable character, such as U+200D in a label, and
-// JSON.stringify keeps it.
+// prompt for another directory. otherDirOpen in prompt_router.ts is the same refusal
+// for a prompt that this daemon cannot see.
 func otherDirOpen(label, dir string) proto.Error {
 	return proto.MustError(proto.CodeAmbiguousBrowser,
 		fmt.Sprintf("the browser has an open prompt for another profile: %q in profile %q", label, dir),

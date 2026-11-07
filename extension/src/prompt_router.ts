@@ -143,8 +143,7 @@ function badArgs(need: string): ToolError {
 }
 
 // A join would write a record for a directory that the prompt does not show (rule
-// R1). otherDirOpen in the daemon has the same text, except that its %q escapes a
-// non-printable character that JSON.stringify keeps.
+// R1). otherDirOpen in the daemon is the same refusal for a run of its own.
 function otherDirOpen({ label, profile_directory }: PromptRecord): ToolError {
   const dir = JSON.stringify(profile_directory);
   return new ToolError({
@@ -198,6 +197,12 @@ export function withdrawClient(client: string): Promise<void> {
   });
 }
 
+// The directory lets a daemon drop the answer to a prompt that it did not join.
+function sendAnswer(browser_id: string, record: PromptRecord, answer: "confirmed" | "declined"): boolean {
+  const { profile_directory } = record;
+  return sendEvent({ name: "bind_result", browser_id, profile_directory, answer });
+}
+
 // A closed window that shows a live prompt is a decline. With no port the send
 // fails and the record still goes, because nothing shows it now.
 export function handleWindowRemoved(windowId: number): Promise<void> {
@@ -207,10 +212,7 @@ export function handleWindowRemoved(windowId: number): Promise<void> {
     const prompts = await getPrompts();
     const declined = idsWhere(prompts, onWindow);
     if (declined.length === 0) return;
-    for (const browser_id of declined) {
-      const { profile_directory } = prompts[browser_id];
-      sendEvent({ name: "bind_result", browser_id, profile_directory, answer: "declined" });
-    }
+    for (const browser_id of declined) sendAnswer(browser_id, prompts[browser_id], "declined");
     await removePrompts(declined);
   });
 }
@@ -247,8 +249,7 @@ async function closeWindowIfDone(prompts: Prompts): Promise<void> {
 async function answerPrompt({ browser_id, answer }: PromptAnswerMessage): Promise<void> {
   const record = (await getPrompts())[browser_id];
   if (record === undefined) return; // The first answer won.
-  const { profile_directory } = record;
-  if (!sendEvent({ name: "bind_result", browser_id, profile_directory, answer })) return;
+  if (!sendAnswer(browser_id, record, answer)) return;
   const rest = await removePrompts([browser_id]);
   if (onWindow(record)) await closeWindowIfDone(rest);
 }
