@@ -37,9 +37,6 @@ const (
 [41] role=AXTabGroup depth=6 AXTitle="agent · barstudy group" frame=100,40,120,30
 [42] role=AXButton depth=10 AXDescription="Close" frame=300,40,16,16
 `
-	closeMatches = `[0] role=AXButton depth=10 AXDescription="Close" frame=300,40,16,16
-[1] role=AXButton depth=9 AXDescription="Close" frame=1178,153,28,28
-`
 )
 
 func TestParseBars(t *testing.T) {
@@ -48,21 +45,21 @@ func TestParseBars(t *testing.T) {
 		t.Fatalf("bars = %+v", bars)
 	}
 	b := bars[0]
-	if b.debugger || b.cancel || !b.framed || b.frame != (rect{22, 139, 1200, 56}) {
+	if b.debugger || b.cancel || b.frame != (rect{22, 139, 1200, 56}) {
 		t.Errorf("bar = %+v", b)
 	}
 	if !slices.Equal(b.texts, []string{`"Continue where you left off"`}) {
 		t.Errorf("texts = %q", b.texts)
 	}
 	// The tab close button below the bar is not part of it.
-	state, _ := readState(restoreBar + tabStrip)
+	state := readState(restoreBar + tabStrip)
 	if got, want := state.String(), `other="Continue where you left off" debugger=hidden cancel=no group=yes`; got != want {
 		t.Errorf("state = %s, want %s", got, want)
 	}
 
-	state, bars = readState(debuggerBar)
-	if len(bars) != 1 || !bars[0].debugger || !bars[0].cancel {
-		t.Fatalf("bars = %+v", bars)
+	state = readState(debuggerBar)
+	if len(state.bars) != 1 || !state.bars[0].debugger || !state.bars[0].cancel || len(state.other()) != 0 {
+		t.Fatalf("bars = %+v", state.bars)
 	}
 	if got, want := state.String(), "other=none debugger=shown cancel=yes group=no"; got != want {
 		t.Errorf("state = %s, want %s", got, want)
@@ -77,7 +74,7 @@ func TestParseBars(t *testing.T) {
 		t.Errorf("no bar = %+v", bars)
 	}
 	empty := "[1] role=AXGroup depth=7 AXTitle=\"Infobar\"\n"
-	if state, _ := readState(empty); state.String() != "other=(no text) debugger=hidden cancel=no group=no" {
+	if state := readState(empty); state.String() != "other=1 with no text debugger=hidden cancel=no group=no" {
 		t.Errorf("no text = %s", state)
 	}
 }
@@ -95,17 +92,30 @@ func TestLineFrame(t *testing.T) {
 	}
 }
 
+// The index counts only the close buttons, in list order, as the select of pressAt
+// does: the tab close button comes first here, so the bar's button is match 1.
 func TestCloseIndex(t *testing.T) {
 	in := rect{22, 139, 1200, 56}
-	if got, err := closeIndex(closeMatches, in); err != nil || got != 1 {
+	if got, err := closeIndex(tabStrip+restoreBar, in); err != nil || got != 1 {
 		t.Errorf("closeIndex = %d, %v", got, err)
 	}
-	if _, err := closeIndex(closeMatches, rect{0, 500, 10, 10}); !errors.Is(err, errNoMatch) {
+	if got, err := closeIndex(restoreBar+tabStrip, in); err != nil || got != 0 {
+		t.Errorf("bar first: closeIndex = %d, %v", got, err)
+	}
+	if _, err := closeIndex(tabStrip, in); !errors.Is(err, errNoMatch) {
 		t.Errorf("no button in the bar: err = %v", err)
 	}
-	bad := "stderr text\n[x] role=AXButton frame=1178,153,28,28\n[2] role=AXButton depth=9\n"
-	if _, err := closeIndex(bad, in); !errors.Is(err, errNoMatch) {
-		t.Errorf("bad lines: err = %v", err)
+	if _, err := closeIndex(restoreBar, rect{}); !errors.Is(err, errNoMatch) {
+		t.Errorf("a bar with no frame: err = %v", err)
+	}
+	// A button of another role, a button with no frame, and a name that only holds
+	// the word do not count.
+	other := "[1] role=AXButtonX depth=9 AXDescription=\"Close\" frame=1178,153,28,28\n" +
+		"[2] role=AXButton depth=9 AXDescription=\"Close\"\n" +
+		"[3] role=AXButton depth=9 AXDescription=\"Do not close\" frame=1178,153,28,28\n" +
+		"[4] role=AXButton depth=9 AXDescription=\"Close\" frame=1178,153,28,28\n"
+	if got, err := closeIndex(other, in); err != nil || got != 1 {
+		t.Errorf("other lines: closeIndex = %d, %v", got, err)
 	}
 }
 
@@ -124,14 +134,14 @@ func TestNativeFrames(t *testing.T) {
 
 func TestPrintWorkerTimes(t *testing.T) {
 	var w bytes.Buffer
-	s := &study{w: &w, out: t.TempDir(), base: time.UnixMilli(1_000_000)}
+	s := &study{w: &w, out: t.TempDir(), base: time.UnixMilli(1_000_000), o: BarStudyOptions{Restarts: 1}}
 	data := proto.AppendNative(nil, []byte(`{"m":"attached tab=5","t":1001500}`))
 	data = proto.AppendNative(data, []byte(`{"m":"front tab=1 height=1133","t":999000}`))
 	data = proto.AppendNative(data, []byte(`not json`))
 	if err := os.WriteFile(s.workerLog(0), data, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	s.printWorker(1)
+	s.printWorker()
 	want := "WORKER 0 +1.5s attached tab=5\nWORKER 0 -1.0s front tab=1 height=1133\nWORKER 0 not json\nNOTE no worker log 1: "
 	if !strings.HasPrefix(w.String(), want) {
 		t.Errorf("output = %q, want the prefix %q", w.String(), want)
@@ -171,7 +181,7 @@ func TestReadyToPress(t *testing.T) {
 		{Grants{accessibility: true}, ""},
 		{Grants{accessibility: true, screenRecording: true}, ""},
 		{Grants{}, "Accessibility"},
-		{Grants{accessibility: true, screenLocked: true}, "locked"},
+		{Grants{accessibility: true, screenLocked: true}, "unlock"},
 	}
 	for _, c := range cases {
 		err := c.g.ReadyToPress()
@@ -181,24 +191,13 @@ func TestReadyToPress(t *testing.T) {
 	}
 }
 
-// studyBed runs the study on the fake Chrome in the mode native, which plays the part
-// of the real Chrome and the worker. The list shows the bar of the session restore
-// until the press of close, and then the debugger bar.
+// studyBed is the bed of the self-test with the study extension. The list shows the
+// bar of the session restore until the press of close, and then the debugger bar.
 func studyBed(t *testing.T) (*realBed, *fakeDriver, string) {
 	t.Helper()
-	b := newRealBed(t, "native")
-	id, err := manifestID(repoPath(t, barStudyRel))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("FAKECHROME_EXT_ID", id)
-	for _, dir := range []string{b.l.Home, b.l.Root} { // BarStudy prepares its own folders.
-		if err := os.RemoveAll(dir); err != nil {
-			t.Fatal(err)
-		}
-	}
+	b, d, out := selfTestBed(t)
+	t.Setenv("FAKECHROME_EXT_ID", extID(t, barStudyRel))
 	var closed atomic.Bool
-	d := &fakeDriver{matches: closeMatches}
 	d.listFn = func() string {
 		if closed.Load() {
 			return debuggerBar + tabStrip
@@ -209,11 +208,7 @@ func studyBed(t *testing.T) (*realBed, *fakeDriver, string) {
 		closed.Store(true)
 		return nil
 	}
-	d.onPress = func() error {
-		return os.WriteFile(filepath.Join(b.l.Data(), "cancel-pressed"), nil, 0o600)
-	}
-	b.Driver = d
-	return b, d, filepath.Join(filepath.Dir(b.l.Home), "out")
+	return b, d, out
 }
 
 var fastStudy = BarStudyOptions{Hold: 100 * time.Millisecond, Every: 20 * time.Millisecond,
@@ -228,9 +223,9 @@ func TestBarStudyPass(t *testing.T) {
 	text := w.String()
 	t.Log(text)
 	for _, want := range []string{
-		"PASS setup run, no seed\n", "PREFS setup ", "EVIDENCE " + out, "START 0 pid=",
+		"NOTE no Chrome version: ", "PASS setup run, no seed\n", "PREFS setup ", "EVIDENCE " + out, "START 0 pid=",
 		` hold other="Continue where you left off" debugger=hidden cancel=no group=yes` + "\n",
-		`close of "\"Continue where you left off\"" index=1` + "\n",
+		`close of "Continue where you left off" index=0` + "\n",
 		" after-close other=none debugger=shown cancel=yes group=yes\n", "SHOWN ",
 		"PASS Cancel press\n", "PASS detach:canceled_by_user\n", " after-cancel other=", "PREFS 0 ",
 		"START 1 pid=", "ATTACHED ",
@@ -299,7 +294,7 @@ func TestBarStudyNoOtherBar(t *testing.T) {
 		t.Errorf("output:\n%s", w.String())
 	}
 	for _, call := range d.calls {
-		if strings.HasPrefix(call, "pressAt") || strings.HasPrefix(call, "match") {
+		if strings.HasPrefix(call, "pressAt") {
 			t.Errorf("call %q with no other bar", call)
 		}
 	}

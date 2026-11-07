@@ -32,10 +32,8 @@ type Grants struct {
 // driver reads and presses the native window of one pid. It sends no key.
 type driver interface {
 	press(pid int, role, name string) error
-	// match returns one line for each control with this role and name prefix,
-	// numbered from 0 in the order that pressAt counts.
-	match(pid int, role, name string) (string, error)
-	// pressAt presses match index of that list.
+	// pressAt presses match index of the controls with this role and name prefix,
+	// counted from 0 in the order of list.
 	pressAt(pid int, role, name string, index int) error
 	// list returns one line for each element in the windows of pid, with no filter.
 	list(pid int) (string, error)
@@ -120,15 +118,22 @@ func parseCheck(out string) (Grants, error) {
 	}, nil
 }
 
+// The steps of a person for a missing grant, for preflight and the bar study.
+const (
+	needAccessibility   = "grant Accessibility to the terminal in System Settings, Privacy & Security"
+	needScreenRecording = "grant Screen Recording to the terminal in System Settings, Privacy & Security"
+	needUnlock          = "unlock the screen"
+)
+
 // ReadyToPress returns an error unless uidrive can read and press a window: it needs
 // the Accessibility grant and an unlocked screen. An image also needs Screen
 // Recording, and a run with no image only notes it.
 func (g Grants) ReadyToPress() error {
 	switch {
 	case !g.accessibility:
-		return errors.New("scratch: grant Accessibility to the terminal first")
+		return errors.New("scratch: " + needAccessibility)
 	case g.screenLocked:
-		return errors.New("scratch: the screen is locked")
+		return errors.New("scratch: " + needUnlock)
 	}
 	return nil
 }
@@ -141,10 +146,6 @@ func (u UIDrive) pidCall(verb string, pid int, args ...string) error {
 // press presses the one control with this role and name prefix.
 func (u UIDrive) press(pid int, role, name string) error {
 	return u.pidCall("press", pid, "--role", role, "--name", name)
-}
-
-func (u UIDrive) match(pid int, role, name string) (string, error) {
-	return u.run("list", strconv.Itoa(pid), "--role", role, "--name", name)
 }
 
 func (u UIDrive) pressAt(pid int, role, name string, index int) error {

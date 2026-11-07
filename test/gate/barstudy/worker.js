@@ -13,12 +13,19 @@ async function front() {
   return tab;
 }
 
+// A bar that comes or goes fires no tab event, so the height is polled. The next read
+// waits for this one, so two reads never overlap.
 let lastHeight = '';
 async function watchHeight() {
-  const tab = await front();
-  const height = tab ? `tab=${tab.id} height=${tab.height}` : 'tab=none';
-  if (height !== lastHeight) say('front ' + height);
-  lastHeight = height;
+  try {
+    const tab = await front();
+    const height = tab ? `tab=${tab.id} height=${tab.height}` : 'tab=none';
+    if (height !== lastHeight) say('front ' + height);
+    lastHeight = height;
+  } catch (e) {
+    say('front error ' + e);
+  }
+  setTimeout(watchHeight, 250);
 }
 
 // Seconds after the attach. Each step is what a person can do while the agent works.
@@ -32,7 +39,7 @@ const steps = [
 ];
 
 async function run() {
-  setInterval(() => watchHeight().catch((e) => say('front error ' + e)), 250);
+  watchHeight();
   const tab = await chrome.tabs.create({ url: 'about:blank', active: false });
   const group = await chrome.tabs.group({ tabIds: tab.id });
   await chrome.tabGroups.update(group, { title: 'agent · barstudy' });
@@ -46,19 +53,17 @@ async function run() {
 }
 
 // One run for each worker. A live run of #72 had a worker that started and never got
-// runtime.onStartup, as one run of #62 had, so a timer starts the run too. The load
-// of the setup run fires runtime.onInstalled with the reason install, and that run
-// must not attach.
-let begun = null;
+// runtime.onStartup, as one run of #62 had, so a timer starts the run too. Only the
+// load of the setup run is an install, and that run must not attach. A start that
+// Chrome reports as an update still gets the timer.
+let begun = false;
 let installed = false;
 function begin(by) {
-  if (begun === null) {
-    say('startup by ' + by);
-    begun = run().catch((e) => say('run error ' + e));
-  }
+  if (begun) return;
+  begun = true;
+  say('startup by ' + by);
+  run().catch((e) => say('run error ' + e));
 }
-// Only the load of the setup run is an install. A later start that Chrome reports as
-// an update must still get the timer.
 chrome.runtime.onInstalled.addListener((d) => { if (d.reason === 'install') installed = true; });
 chrome.runtime.onStartup.addListener(() => begin('onStartup'));
 setTimeout(() => { if (!installed) begin('timer'); }, 2000);

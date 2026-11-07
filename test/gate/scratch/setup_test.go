@@ -15,14 +15,17 @@ import (
 	"github.com/cleotev/browser_agent/test/gate/internal/gatetest"
 )
 
-func stubID(t *testing.T) string {
+// extID returns the ID of an extension of the repository.
+func extID(t *testing.T, rel string) string {
 	t.Helper()
-	id, err := manifestID(repoPath(t, stubRel))
+	id, err := manifestID(repoPath(t, rel))
 	if err != nil {
 		t.Fatal(err)
 	}
 	return id
 }
+
+func stubID(t *testing.T) string { return extID(t, stubRel) }
 
 // setupBed returns a bed for a setup run of the stub extension. It has no driver,
 // so a setup that used one would panic: setup opens no file panel and sends no key.

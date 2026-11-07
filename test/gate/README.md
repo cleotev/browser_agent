@@ -199,7 +199,7 @@ The self-test presses Cancel on the real debugger bar, and it must see `detach:c
 2. It prepares `$TMPDIR/lba-gate/barstudy`, writes the stub host, runs `setup --no-seed`, and starts Chrome with `--profile-directory=Default` only.
 3. The worker starts its run on `runtime.onStartup`, or 2 s after the worker starts if no `runtime.onInstalled` with the reason `install` came first, because run 3 below got no `runtime.onStartup`. The load of the setup run fires `runtime.onInstalled` with that reason. Its reload can fire it with `update`, so a run can start in the setup Chrome if that Chrome lasts 2 s more. That Chrome then closes, and each start clears the logs. The worker opens one background tab in a group `agent · barstudy`, as LBA does, and attaches the debugger to it. Then it changes the window at fixed times after the attach: at 15 s it navigates the front tab to `about:blank`, at 30 s it opens a new tab in front, and at 45 s it brings the agent tab to the front. It logs each step, and the height of the front tab on each change, because a bar above the page makes the page smaller.
 4. The study reads the window every `--every` for `--hold`, and prints one `READ` line for each read. Each change of state saves the full list and a window image of the scratch pid in the evidence folder.
-5. Then it presses the close button of the first bar that is not the debugger bar, as a person would. It finds the button by its frame inside that bar, and presses it by `--index`, by the pid. The list of `close` buttons and the press are two walks of the tree, so a change of the window between them can move the index to another button. The default holds keep the press away from the steps of the worker. If the bar or its button is gone at the press, a `NOTE no close pressed` line follows, and the Cancel step still decides. It reads until the debugger bar and Cancel show, for at most 15 s, and presses Cancel. `detach:canceled_by_user` must follow. Then it reads for `--after`, so a bar that waited behind the debugger bar can show.
+5. Then it presses the close button of the first bar that is not the debugger bar, as a person would. It finds the button by its frame inside that bar in the last read, counts the `close` buttons before it in that list, and presses it by that `--index`, by the pid, with no second walk. A change of the window between that read and the press can still move the index to another button. The default holds keep the press away from the steps of the worker. If the bar or its button is gone at the press, a `NOTE no close pressed` line follows, and the Cancel step still decides. It reads until the debugger bar and Cancel show, for at most 15 s, and presses Cancel. `detach:canceled_by_user` must follow. Then it reads for `--after`, so a bar that waited behind the debugger bar can show.
 6. It stops Chrome by the pid and reads the scratch `Preferences`. Each later start of `--restarts` does steps 4 to 6, with `--restart-hold` in place of `--hold`. That hold ends before the first step of the worker, so it shows the window as Chrome opened it.
 7. `stop --pass` ends the run, so the real Chrome pids are checked.
 
@@ -207,6 +207,7 @@ A press needs no key and no click, so the study moves neither the keyboard nor t
 
 | Line | Meaning |
 |---|---|
+| `CHROME <version>` | The version of the Chrome app, from its bundle. |
 | `PREFS <start> times_shown=… restore_on_startup=… exit_type=…` | Values that the bar depends on, from the scratch `Preferences` after Chrome ended. `setup` is the value after the setup run. |
 | `EVIDENCE <folder>` | The evidence folder of this run: `read-NN.ax.txt`, `read-NN.png`, and `port-<start>.log`. |
 | `START <n> pid=<pid>` | A start of Chrome. |
@@ -215,7 +216,9 @@ A press needs no key and no click, so the study moves neither the keyboard nor t
 | `PRESS +<s> close of <text> index=<n>` | The press of the close button of that bar. |
 | `SHOWN <s> after the close` | The debugger bar and Cancel showed. |
 | `NOTE no other bar to close: …` | The window showed no other bar, which is a result too. |
-| `WORKER <start> +<s> <text>` | A line of the worker, with its own time on the same base. |
+| `NOTE <text>` | Any other fact that is no verdict, such as no image, no close pressed, or no debugger bar after the close. |
+| `PASS <check>` | The setup run, the press of Cancel, `detach:canceled_by_user`, and the real Chrome pids at the end. |
+| `WORKER <start> <±s> <text>` | A line of the worker, with its own time on the same base. A line before the first `attached` has a negative time, and a line with no time prints as it came. |
 
 The exit is 0 when the run went through, whatever the window showed, and 1 on a failure of the run. A failure keeps the home and names it. A failure while Chrome runs also saves `barstudy-failure.ax.txt`, `.windows.txt`, and `.png` in the `gate` folder of that home, as the self-test does.
 
