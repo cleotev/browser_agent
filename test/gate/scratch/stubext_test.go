@@ -12,13 +12,18 @@ import (
 	"github.com/cleotev/browser_agent/internal/install"
 )
 
+// testExtensions are the extensions of the harness that talk to the stub host.
+var testExtensions = []string{stubRel, barStudyRel}
+
 func TestStubextKeyParses(t *testing.T) {
-	id, err := manifestID(repoPath(t, stubRel))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if id == install.ExtensionID {
-		t.Error("the stub has the ID of the product extension")
+	for _, rel := range testExtensions {
+		id, err := manifestID(repoPath(t, rel))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if id == install.ExtensionID {
+			t.Errorf("%s has the ID of the product extension", rel)
+		}
 	}
 }
 
@@ -29,28 +34,32 @@ func TestStubextHostNameDiffers(t *testing.T) {
 }
 
 func TestStubextWorkerNamesHost(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join(repoPath(t, stubRel), "worker.js"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := "connectNative('" + stubHost + "')"; !strings.Contains(string(data), want) {
-		t.Errorf("worker.js has no %s", want)
+	for _, rel := range testExtensions {
+		data, err := os.ReadFile(filepath.Join(repoPath(t, rel), "worker.js"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := "connectNative('" + stubHost + "')"; !strings.Contains(string(data), want) {
+			t.Errorf("%s/worker.js has no %s", rel, want)
+		}
 	}
 }
 
 // R8 applies to the stub too: a test page must see nothing of it.
 func TestStubextManifestShape(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join(repoPath(t, stubRel), "manifest.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var m map[string]any
-	if err := json.Unmarshal(data, &m); err != nil {
-		t.Fatal(err)
-	}
-	for _, name := range []string{"web_accessible_resources", "externally_connectable", "content_scripts"} {
-		if _, ok := m[name]; ok {
-			t.Errorf("manifest has %s", name)
+	for _, rel := range testExtensions {
+		data, err := os.ReadFile(filepath.Join(repoPath(t, rel), "manifest.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var m map[string]any
+		if err := json.Unmarshal(data, &m); err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{"web_accessible_resources", "externally_connectable", "content_scripts"} {
+			if _, ok := m[name]; ok {
+				t.Errorf("%s manifest has %s", rel, name)
+			}
 		}
 	}
 }

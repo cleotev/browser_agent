@@ -142,15 +142,15 @@ func checkGrants(g Grants, err error, line func(bool, string, string), person fu
 	}
 	line(g.accessibility, "accessibility", "")
 	if !g.accessibility {
-		person("grant Accessibility to the terminal in System Settings, Privacy & Security")
+		person(needAccessibility)
 	}
 	line(g.screenRecording, "screen recording", "")
 	if !g.screenRecording {
-		person("grant Screen Recording to the terminal in System Settings, Privacy & Security")
+		person(needScreenRecording)
 	}
 	line(!g.screenLocked, "screen unlocked", "")
 	if g.screenLocked {
-		person("unlock the screen")
+		person(needUnlock)
 	}
 }
 

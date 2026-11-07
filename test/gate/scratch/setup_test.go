@@ -15,14 +15,17 @@ import (
 	"github.com/cleotev/browser_agent/test/gate/internal/gatetest"
 )
 
-func stubID(t *testing.T) string {
+// extID returns the ID of an extension of the repository.
+func extID(t *testing.T, rel string) string {
 	t.Helper()
-	id, err := manifestID(repoPath(t, stubRel))
+	id, err := manifestID(repoPath(t, rel))
 	if err != nil {
 		t.Fatal(err)
 	}
 	return id
 }
+
+func stubID(t *testing.T) string { return extID(t, stubRel) }
 
 // setupBed returns a bed for a setup run of the stub extension. It has no driver,
 // so a setup that used one would panic: setup opens no file panel and sends no key.
@@ -284,6 +287,24 @@ func TestSetupSeedsItsProfile(t *testing.T) {
 			t.Fatal(err)
 		}
 		wantSeed(t, path)
+	}
+}
+
+// NoSeed leaves the count that Chrome wrote, so the bar of the session restore can
+// show at the next start. That is what the bar study needs (#72).
+func TestSetupNoSeedKeepsCount(t *testing.T) {
+	b, o := setupBed(t, "ok")
+	o.NoSeed = true
+	path := writePrefs(t, b.l, DefaultProfile, `{"browser":{"session_restore_infobar_times_shown":1}}`)
+	if _, err := b.Setup(o); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `{"browser":{"session_restore_infobar_times_shown":1}}`; string(data) != want {
+		t.Errorf("Preferences = %s, want %s", data, want)
 	}
 }
 
