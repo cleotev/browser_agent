@@ -39,7 +39,7 @@ var cc1Images = []string{
 	"t1-group-badge-panel.png", "uc8-group-badge.png", "uc8-panel-open.png", "uc8-panel-closed.png", "uc8-panel-reopened-after-call.png", "uc19-two-groups.png",
 }
 
-// cc1Block returns a success block with the header of a paired browser.
+// cc1Block returns a block with the header of a paired browser and the keys of extra.
 func cc1Block(t *testing.T, extra map[string]any) string {
 	t.Helper()
 	block := map[string]any{"events": []any{}, "browser": map[string]any{
@@ -66,7 +66,7 @@ func cc1FailMsg(code, message string) string {
 }
 
 // cc1LinkFail is cc1FailMsg for a failure on a link, which names the browser (spec
-// 17.1, Failure form).
+// 17.1, Failure form). The keys are sorted, and no reader of a stub reads their order.
 func cc1LinkFail(t *testing.T, code, message string) string {
 	t.Helper()
 	return cc1Block(t, map[string]any{

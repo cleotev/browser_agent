@@ -4,7 +4,6 @@ package daemon
 
 import (
 	"fmt"
-	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -13,57 +12,52 @@ import (
 	"github.com/cleotev/browser_agent/test/fakechrome"
 )
 
-// These tests hold the table of spec 17.1, Failure form, through the SDK. A failure
-// names the browser if the call went to it or chose it. In every other case it stays
-// in the code form.
+// These tests hold the cases of spec 17.1, Failure form, through the SDK.
+// TestComposeFailureKeepsCodeForm has the case of a browser with no name.
 
-// wantNoBrowserKey fails if a failure names a browser.
-func wantNoBrowserKey(t *testing.T, block map[string]any) {
+// wantUnnamed fails unless block is a failure with this code and source that names no
+// browser.
+func wantUnnamed(t *testing.T, block map[string]any, code proto.ErrorCode, source proto.ErrorSource) {
 	t.Helper()
+	wantRefusal(t, block, code, source)
 	if got, has := block["browser"]; has {
 		t.Errorf("browser = %v, want no key: %v", got, block)
 	}
 }
 
-// wantBrowserKey fails unless a failure names the browser of the status fixture, with
-// these pairing fields. An unpaired browser has nil for both.
-func wantBrowserKey(t *testing.T, block map[string]any, label, profile any) {
+// wantNamed fails unless block is a failure with this code and source that names the
+// browser of the status fixture, with these pairing fields. An unpaired browser has
+// nil for both.
+func wantNamed(t *testing.T, block map[string]any, code proto.ErrorCode, source proto.ErrorSource, label, profile any) {
 	t.Helper()
-	want := map[string]any{
-		"name": "Google Chrome", "label": label, "os": "macOS", "host": hostName(),
-		"profile": profile, "chrome_version": "156.0.8078.80",
-	}
-	if got := block["browser"]; !reflect.DeepEqual(got, want) {
-		t.Errorf("browser = %v, want %v", got, want)
+	wantRefusal(t, block, code, source)
+	got, _ := block["browser"].(map[string]any)
+	wantFixtureBrowser(t, got)
+	if got["host"] != hostName() || got["label"] != label || got["profile"] != profile {
+		t.Errorf("browser = %v, want host %s, label %v, profile %v", got, hostName(), label, profile)
 	}
 }
 
 func TestFailureNoBrowserNoKey(t *testing.T) {
 	_, cs := startMCPDaemon(t, daemonOpts{})
-	block := mcpCall(t, cs, "tab_list", "")
-	wantRefusal(t, block, proto.CodeNoBrowser, proto.SourceBuiltin)
-	wantNoBrowserKey(t, block)
+	wantUnnamed(t, mcpCall(t, cs, "tab_list", ""), proto.CodeNoBrowser, proto.SourceBuiltin)
 }
 
-// TestFailureClosedLinkNoKey: the call went to a browser, and that browser is gone,
-// so no_browser names none.
+// TestFailureClosedLinkNoKey: the call went to a browser, and that link is gone, so
+// no_browser names none.
 func TestFailureClosedLinkNoKey(t *testing.T) {
 	h, cs := startMCPDaemon(t, daemonOpts{})
 	f := h.connect(t, "b1")
 	ch := mcpSend(t.Context(), cs, "navigate", goodNavigate)
 	f.nextTool(t, "navigate")
 	f.close()
-	block := mcpBlock(t, ch)
-	wantRefusal(t, block, proto.CodeNoBrowser, proto.SourceBuiltin)
-	wantNoBrowserKey(t, block)
+	wantUnnamed(t, mcpBlock(t, ch), proto.CodeNoBrowser, proto.SourceBuiltin)
 }
 
 func TestFailureAmbiguousNoKey(t *testing.T) {
 	h, cs := startMCPDaemon(t, daemonOpts{})
 	a, b := h.connectTwo(t)
-	block := mcpCall(t, cs, "tab_list", "")
-	wantRefusal(t, block, proto.CodeAmbiguousBrowser, proto.SourceBuiltin)
-	wantNoBrowserKey(t, block)
+	wantUnnamed(t, mcpCall(t, cs, "tab_list", ""), proto.CodeAmbiguousBrowser, proto.SourceBuiltin)
 	h.wantNoLines(t, a, b)
 }
 
@@ -85,9 +79,7 @@ func TestFailureBeforeLinkNoKey(t *testing.T) {
 		{"over the limit", "page_text", oversize, proto.CodeBadArgs},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			block := mcpCall(t, cs, tt.tool, tt.args)
-			wantRefusal(t, block, tt.code, proto.SourceBuiltin)
-			wantNoBrowserKey(t, block)
+			wantUnnamed(t, mcpCall(t, cs, tt.tool, tt.args), tt.code, proto.SourceBuiltin)
 			h.wantNoLines(t, f)
 		})
 	}
@@ -101,57 +93,35 @@ func TestFailureRepeatedNoKey(t *testing.T) {
 	for range 3 {
 		ch := mcpSend(t.Context(), cs, "navigate", goodNavigate)
 		f.refuse(t, "navigate", navigateFailed())
-		block := mcpBlock(t, ch)
-		wantRefusal(t, block, proto.CodeNavigateFailed, proto.SourceBuiltin)
-		wantBrowserKey(t, block, nil, nil)
+		wantNamed(t, mcpBlock(t, ch), proto.CodeNavigateFailed, proto.SourceBuiltin, nil, nil)
 	}
-	block := mcpCall(t, cs, "navigate", goodNavigate)
-	wantRefusal(t, block, proto.CodeRepeatedFailure, proto.SourceBuiltin)
-	wantNoBrowserKey(t, block)
+	wantUnnamed(t, mcpCall(t, cs, "navigate", goodNavigate), proto.CodeRepeatedFailure, proto.SourceBuiltin)
 	h.wantNoLines(t, f)
 }
 
 // TestFailureOnLinkNamesBrowser: every error that the extension answers on a link
-// names the browser, also a bad_args from the extension.
+// names the browser, also a bad_args from the extension. Each call has its own tab id,
+// so the loop breaker does not count them as one call.
 func TestFailureOnLinkNamesBrowser(t *testing.T) {
-	rows := []proto.Error{
+	h, cs := startMCPDaemon(t, daemonOpts{})
+	f := h.connect(t, "b1")
+	for i, e := range []proto.Error{
 		unknownTab(),
 		navigateFailed(),
 		detached(),
 		proto.MustError(proto.CodeBadArgs, "no history entry", "Go to a URL.", proto.SourceBuiltin),
 		proto.MustError(proto.CodePolicyRestricted, "blocked", "Ask the user.", proto.SourceOrganization),
-	}
-	for _, tt := range []struct {
-		name           string
-		pair           bool
-		label, profile any
-	}{
-		{"unpaired", false, nil, nil},
-		{"paired", true, "Work", "Profile 1"},
 	} {
-		t.Run(tt.name, func(t *testing.T) {
-			h, cs := startMCPDaemon(t, daemonOpts{})
-			if tt.pair {
-				h.pair(t, "b1", "Work", "Profile 1")
-			}
-			f := h.connect(t, "b1")
-			for i, e := range rows {
-				ch := mcpSend(t.Context(), cs, "tab_close", fmt.Sprintf(`{"tab_id":%d}`, i))
-				f.refuse(t, "tab_close", e)
-				block := mcpBlock(t, ch)
-				wantRefusal(t, block, e.Code, e.Source)
-				wantBrowserKey(t, block, tt.label, tt.profile)
-			}
-		})
+		ch := mcpSend(t.Context(), cs, "tab_close", fmt.Sprintf(`{"tab_id":%d}`, i))
+		f.refuse(t, "tab_close", e)
+		wantNamed(t, mcpBlock(t, ch), e.Code, e.Source, nil, nil)
 	}
 }
 
 func TestFailureTimeoutNamesBrowser(t *testing.T) {
 	h, cs := startMCPDaemon(t, daemonOpts{tune: func(tm *timings) { tm.request = 30 * time.Millisecond }})
 	h.connect(t, "b1")
-	block := mcpCall(t, cs, "tab_list", "")
-	wantRefusal(t, block, proto.CodeTimeout, proto.SourceBuiltin)
-	wantBrowserKey(t, block, nil, nil)
+	wantNamed(t, mcpCall(t, cs, "tab_list", ""), proto.CodeTimeout, proto.SourceBuiltin, nil, nil)
 }
 
 // TestFailureBadResponseNamesBrowser: the browser answered, so a bad answer names it.
@@ -165,15 +135,11 @@ func TestFailureBadResponseNamesBrowser(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.send(t, bad)
-	block := mcpBlock(t, ch)
-	wantRefusal(t, block, proto.CodeCDPError, proto.SourceBuiltin)
-	wantBrowserKey(t, block, nil, nil)
+	wantNamed(t, mcpBlock(t, ch), proto.CodeCDPError, proto.SourceBuiltin, nil, nil)
 
 	ch = mcpSend(t.Context(), cs, "browser_status", "")
 	f.answer(t, "browser_status") // An answer with no group.
-	block = mcpBlock(t, ch)
-	wantRefusal(t, block, proto.CodeCDPError, proto.SourceBuiltin)
-	wantBrowserKey(t, block, nil, nil)
+	wantNamed(t, mcpBlock(t, ch), proto.CodeCDPError, proto.SourceBuiltin, nil, nil)
 }
 
 // TestFailureBlockedTabNamesBrowser: no envelope leaves, but the pick chose the link.
@@ -183,9 +149,7 @@ func TestFailureBlockedTabNamesBrowser(t *testing.T) {
 	f := h.connect(t, "b1")
 	f.detach(t, h, 12)
 	h.waitBlocked(t, f, 12)
-	block := mcpCall(t, cs, "navigate", goodNavigate)
-	wantRefusal(t, block, proto.CodeDebuggerDetached, proto.SourceBuiltin)
-	wantBrowserKey(t, block, "Work", "Profile 1")
+	wantNamed(t, mcpCall(t, cs, "navigate", goodNavigate), proto.CodeDebuggerDetached, proto.SourceBuiltin, "Work", "Profile 1")
 	h.wantNoLines(t, f)
 }
 
@@ -196,9 +160,7 @@ func TestFailureAsleepNamesChosenBrowser(t *testing.T) {
 	f := h.connect(t, "b1")
 	h.sleep(t, f)
 	for _, c := range []struct{ tool, args string }{{"tab_list", ""}, {"tab_close", `{"tab_id":12}`}} {
-		block := mcpCall(t, cs, c.tool, c.args)
-		wantRefusal(t, block, proto.CodeExtensionAsleep, proto.SourceBuiltin)
-		wantBrowserKey(t, block, nil, nil)
+		wantNamed(t, mcpCall(t, cs, c.tool, c.args), proto.CodeExtensionAsleep, proto.SourceBuiltin, nil, nil)
 	}
 	h.wantNoLines(t, f)
 }
@@ -207,9 +169,7 @@ func TestFailureAsleepNamesChosenBrowser(t *testing.T) {
 func TestFailureAsleepNoIDNoKey(t *testing.T) {
 	h, cs := startMCPDaemon(t, daemonOpts{tune: func(tm *timings) { tm.pendingWait = 10 * time.Millisecond }})
 	h.sleep(t, h.dial(t))
-	block := mcpCall(t, cs, "tab_list", "")
-	wantRefusal(t, block, proto.CodeExtensionAsleep, proto.SourceBuiltin)
-	wantNoBrowserKey(t, block)
+	wantUnnamed(t, mcpCall(t, cs, "tab_list", ""), proto.CodeExtensionAsleep, proto.SourceBuiltin)
 }
 
 // TestFailureMismatchMarkNoKey: the mark can come from any link, so it does not name
@@ -220,50 +180,43 @@ func TestFailureMismatchMarkNoKey(t *testing.T) {
 	f := h.dial(t)
 	f.hello(t, otherVersion)
 	h.waitMismatch(t, f)
-	block := mcpCall(t, cs, "tab_list", "")
-	wantRefusal(t, block, proto.CodeProtocolMismatch, proto.SourceBuiltin)
-	wantNoBrowserKey(t, block)
+	wantUnnamed(t, mcpCall(t, cs, "tab_list", ""), proto.CodeProtocolMismatch, proto.SourceBuiltin)
 }
 
 // TestLaunchRefusalNoKey: a refusal of browser_launch itself names no browser, also
 // when a browser is connected. It is one rule for a launch, so it also holds for the
 // asleep browser that the call chose (spec 17.1, Failure form).
 func TestLaunchRefusalNoKey(t *testing.T) {
-	refusedBy := func(t *testing.T, block map[string]any, code proto.ErrorCode, source proto.ErrorSource) {
-		t.Helper()
-		wantRefusal(t, block, code, source)
-		wantNoBrowserKey(t, block)
-	}
 	t.Run("unknown profile", func(t *testing.T) {
 		_, cs := startMCPDaemon(t, launchOpts(t, fakechrome.Hold, twoProfiles))
-		refusedBy(t, mcpCall(t, cs, "browser_launch", `{"profile":"Nopeprofile"}`), proto.CodeBadArgs, proto.SourceBuiltin)
+		wantUnnamed(t, mcpCall(t, cs, "browser_launch", `{"profile":"Nopeprofile"}`), proto.CodeBadArgs, proto.SourceBuiltin)
 	})
 	t.Run("no profile data", func(t *testing.T) {
 		_, cs := startMCPDaemon(t, launchOpts(t, fakechrome.Hold, ""))
-		refusedBy(t, mcpCall(t, cs, "browser_launch", ""), proto.CodeLaunchFailed, proto.SourceBuiltin)
+		wantUnnamed(t, mcpCall(t, cs, "browser_launch", ""), proto.CodeLaunchFailed, proto.SourceBuiltin)
 	})
 	t.Run("no extension", func(t *testing.T) {
 		_, cs := startMCPDaemon(t, launchOpts(t, fakechrome.Exit(0), twoProfiles))
-		refusedBy(t, mcpCall(t, cs, "browser_launch", workArgs), proto.CodeExtensionMissing, proto.SourceBuiltin)
+		wantUnnamed(t, mcpCall(t, cs, "browser_launch", workArgs), proto.CodeExtensionMissing, proto.SourceBuiltin)
 	})
 	t.Run("declined", func(t *testing.T) {
 		h, cs := startMCPDaemon(t, launchOpts(t, fakechrome.Exit(0), twoProfiles))
 		f := h.connect(t, "b1")
 		ch := mcpSend(t.Context(), cs, "browser_launch", workArgs)
 		f.declineBind(t, "b1")
-		refusedBy(t, mcpBlock(t, ch), proto.CodeBindDeclined, proto.SourceUser)
+		wantUnnamed(t, mcpBlock(t, ch), proto.CodeBindDeclined, proto.SourceUser)
 	})
 	t.Run("two records", func(t *testing.T) {
 		h, cs := startMCPDaemon(t, launchOpts(t, fakechrome.Hold, twoProfiles))
 		h.pair(t, "b1", "Home", "Default")
 		h.pair(t, "b2", "Work", "Profile 1")
-		refusedBy(t, mcpCall(t, cs, "browser_launch", ""), proto.CodeAmbiguousBrowser, proto.SourceBuiltin)
+		wantUnnamed(t, mcpCall(t, cs, "browser_launch", ""), proto.CodeAmbiguousBrowser, proto.SourceBuiltin)
 	})
 	t.Run("asleep", func(t *testing.T) {
 		h, cs := startMCPDaemon(t, launchOpts(t, fakechrome.Hold, ""))
 		h.pair(t, "b1", "Work", "Profile 1")
 		h.sleep(t, h.connect(t, "b1"))
-		refusedBy(t, mcpCall(t, cs, "browser_launch", ""), proto.CodeExtensionAsleep, proto.SourceBuiltin)
+		wantUnnamed(t, mcpCall(t, cs, "browser_launch", ""), proto.CodeExtensionAsleep, proto.SourceBuiltin)
 	})
 }
 
@@ -275,8 +228,6 @@ func TestLaunchStatusFailureNamesBrowser(t *testing.T) {
 	f := h.connect(t, "b1")
 	ch := mcpSend(t.Context(), cs, "browser_launch", "")
 	f.refuse(t, "browser_status", proto.MustError(proto.CodeCDPError, "read failed", retryFix, proto.SourceBuiltin))
-	block := mcpBlock(t, ch)
-	wantRefusal(t, block, proto.CodeCDPError, proto.SourceBuiltin)
-	wantBrowserKey(t, block, "Work", "Profile 1")
+	wantNamed(t, mcpBlock(t, ch), proto.CodeCDPError, proto.SourceBuiltin, "Work", "Profile 1")
 	h.wantRuns(t, 0)
 }

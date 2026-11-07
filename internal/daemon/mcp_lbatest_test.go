@@ -142,13 +142,6 @@ func navigateFailed() proto.Error {
 		"Check the URL, or ask the user.", proto.SourceBuiltin)
 }
 
-// unknownTab is the error of the extension for a tab that it does not know. The
-// fix is its own text (extension/src/dispatch.ts). test/fakeext has the same text.
-func unknownTab() proto.Error {
-	return proto.MustError(proto.CodeUnknownTab, "tab 12 is not in this client's agent tab set",
-		"Call tab_open to get a new tab.", proto.SourceBuiltin)
-}
-
 func TestMCPInitializeAndList(t *testing.T) {
 	_, cs := startMCPDaemon(t, daemonOpts{settings: settingsWithLaunch()})
 	init := cs.InitializeResult()

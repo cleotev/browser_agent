@@ -599,7 +599,7 @@ func lcWantOK(t *testing.T, l lcLine) map[string]any {
 func lcWantNamed(t *testing.T, block map[string]any) {
 	t.Helper()
 	browser, _ := block["browser"].(map[string]any)
-	if browser["name"] != "Google Chrome" {
+	if browser["name"] != readChromeName {
 		t.Errorf("browser = %v, want the browser of the link: %v", block["browser"], block)
 	}
 }
@@ -1664,9 +1664,9 @@ func lcScriptParse(t *testing.T, b launchChainTools) {
 	lcWantFields(t, 3, lcParse(t, out.Name(), 3), map[string]string{"ok": "true", "group": "7", "groups": "1", "group_tabs": tabs})
 	lcWantFields(t, 4, lcParse(t, out.Name(), 4), map[string]string{"ok": "true", "tabs": tabs})
 	lcWantFields(t, 5, lcParse(t, out.Name(), 5), map[string]string{"ok": "true", "events": "0"})
-	lcWantFields(t, 7, lcParse(t, out.Name(), 7), map[string]string{"ok": "false", "code": "debugger_detached", "events": "1", "browser": "Google Chrome"})
+	lcWantFields(t, 7, lcParse(t, out.Name(), 7), map[string]string{"ok": "false", "code": "debugger_detached", "events": "1", "browser": readChromeName, "browser_key": "true"})
 	eighth := lcParse(t, out.Name(), 8)
-	lcWantFields(t, 8, eighth, map[string]string{"ok": "false", "code": "unknown_tab", "events": "0", "browser": "Google Chrome"})
+	lcWantFields(t, 8, eighth, map[string]string{"ok": "false", "code": "unknown_tab", "events": "0", "browser": readChromeName, "browser_key": "true"})
 	if !strings.Contains(eighth["fix"], "tab_open") {
 		t.Errorf("step 8: fix %q", eighth["fix"])
 	}
@@ -1679,12 +1679,12 @@ func lcScriptParse(t *testing.T, b launchChainTools) {
 		fmt.Sprintf(`{"call":"navigate","args":{"tab_id":12,"url":%q}}`, lcURL),
 	), bare).wantCleanEnd()
 	refused := lcParse(t, bare.Name(), 1)
-	lcWantFields(t, 1, refused, map[string]string{"ok": "false", "code": "no_browser", "message": "no browser connected", "browser": ""})
+	lcWantFields(t, 1, refused, map[string]string{"ok": "false", "code": "no_browser", "message": "no browser connected", "browser": "", "browser_key": "false"})
 	if !strings.Contains(refused["fix"], "browser_launch") {
 		t.Errorf("no_browser fix %q", refused["fix"])
 	}
 
-	// The two forms of the group that the fake cannot give.
+	// The forms that the fake cannot give: two groups, no group, and a key with no name.
 	dir := t.TempDir()
 	for _, c := range []struct {
 		name, text string
@@ -1694,6 +1694,8 @@ func lcScriptParse(t *testing.T, b launchChainTools) {
 			map[string]string{"ok": "true", "group": "7", "groups": "2", "group_tabs": "1 2", "code": ""}},
 		{"none", `{\"events\":[],\"browser\":{},\"result\":{\"group\":[],\"paired\":false}}`,
 			map[string]string{"ok": "true", "group": "", "groups": "0", "group_tabs": ""}},
+		{"no-name", `{\"events\":[],\"code\":\"timeout\",\"browser\":{\"name\":\"\"}}`,
+			map[string]string{"code": "timeout", "browser": "", "browser_key": "true"}},
 	} {
 		file := filepath.Join(dir, c.name)
 		lcWrite(t, file, `{"step":1,"kind":"call","name":"browser_status","id":2,"status":"result","is_error":false,"text":"`+

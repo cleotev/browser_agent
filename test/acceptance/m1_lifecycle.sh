@@ -226,6 +226,7 @@ step_group_count() { step_query "$1" "$2" '.result.group // [] | length'; }
 step_group_tabs() { step_query "$1" "$2" '.result.group[0].tab_ids // [] | join(" ")'; }
 step_events() { step_query "$1" "$2" '[.events[]? | select(.name == "debugger_detached")] | length'; }
 step_browser() { step_query "$1" "$2" '.browser.name // empty'; }
+step_browser_key() { step_query "$1" "$2" 'has("browser")?'; }
 
 file_events() {
   /usr/bin/jq -n '[try inputs catch empty | .text // empty | fromjson? | .events[]? |
@@ -263,11 +264,6 @@ step_ok() {
     > /dev/null 2>&1
 }
 
-# names_browser and names_none read the browser key of a failure (spec 17.1, Failure
-# form). A key with an empty name is still a key, so names_none reads the key itself.
-names_browser() { [ -n "$(step_browser "$1" "$2")" ]; }
-names_none() { [ "$(step_query "$1" "$2" 'has("browser")?')" != true ]; }
-
 # want_ok adds to WHY for each step that is no success.
 want_ok() {
   local f=$1 s
@@ -283,8 +279,10 @@ want_code() {
   if [ -n "${4:-}" ]; then need "step $2 fix" fix_names "$1" "$2" "$4"; fi
 }
 
-want_named() { need "step $2 names no browser" names_browser "$1" "$2"; }
-want_unnamed() { need "step $2 names browser $(step_browser "$1" "$2")" names_none "$1" "$2"; }
+# want_named and want_unnamed read the browser key of a failure (spec 17.1, Failure
+# form). A key with an empty name is still a key, so want_unnamed reads the key itself.
+want_named() { need "step $2 names no browser" [ -n "$(step_browser "$1" "$2")" ]; }
+want_unnamed() { need "step $2 names a browser" [ "$(step_browser_key "$1" "$2")" != true ]; }
 
 parse_step() {
   local file=$1 n=$2 status
@@ -304,6 +302,7 @@ parse_step() {
   printf 'groups=%s\n' "$(step_group_count "$file" "$n")"
   printf 'events=%s\n' "$(step_events "$file" "$n")"
   printf 'browser=%s\n' "$(step_browser "$file" "$n")"
+  printf 'browser_key=%s\n' "$(step_browser_key "$file" "$n")"
   printf 'run_events=%s\n' "$(file_events "$file")"
   if step_ok "$file" "$n"; then printf 'ok=true\n'; else printf 'ok=false\n'; fi
 }

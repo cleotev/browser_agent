@@ -548,7 +548,9 @@ func TestProbeSuccessClearsCounts(t *testing.T) {
 	resume(t, file)
 	lines := p.wantCleanEnd()
 	for n := 1; n <= 3; n++ {
-		lines.wantCode(t, n, proto.CodeNoBrowser)
+		if got, has := lines.wantCode(t, n, proto.CodeNoBrowser)["browser"]; has {
+			t.Errorf("step %d: browser = %v, want no key", n, got)
+		}
 	}
 	lines.wantCode(t, 4, proto.CodeRepeatedFailure)
 	lines.wantOK(t, 6)
@@ -688,33 +690,6 @@ func TestProbeNavigateHistory(t *testing.T) {
 	}
 }
 
-// TestProbeFailureBrowser is the failure form of spec 17.1 on the pipes. A failure on
-// a link has the header of a success, and the failures that reach no link have none.
-func TestProbeFailureBrowser(t *testing.T) {
-	root := newRoot(t)
-	startExt(t, root, nil)
-	lines := runProbe(t, root, listOf(
-		`{"call":"browser_status"}`,
-		`{"call":"tab_close","args":{"tab_id":999999}}`,
-		`{"call":"navigate","args":{"tab_id":999999,"url":"data:text/html,x"}}`,
-		`{"call":"navigate","args":{"tab_id":999999,"url":"chrome://version"}}`,
-	))
-	header := lines.wantOK(t, 1)["browser"]
-	if got := lines.wantCode(t, 2, proto.CodeUnknownTab)["browser"]; !reflect.DeepEqual(got, header) {
-		t.Errorf("step 2: browser = %v, want %v", got, header)
-	}
-	for step, code := range map[int]proto.ErrorCode{3: proto.CodeBadArgs, 4: proto.CodeNotAttachable} {
-		if got, has := lines.wantCode(t, step, code)["browser"]; has {
-			t.Errorf("step %d: browser = %v, want no key", step, got)
-		}
-	}
-
-	alone := runProbe(t, newRoot(t), listOf(`{"call":"tab_list"}`))
-	if got, has := alone.wantCode(t, 1, proto.CodeNoBrowser)["browser"]; has {
-		t.Errorf("no_browser: browser = %v, want no key", got)
-	}
-}
-
 // TestProbeBrowserStatus is T2 on the pipes: the group comes from the extension,
 // and the keys of the table come from the daemon.
 func TestProbeBrowserStatus(t *testing.T) {
@@ -808,11 +783,23 @@ func TestProbeTabCloseUnknownPasses(t *testing.T) {
 		`{"call":"tab_open"}`,
 		`{"call":"tab_close","args":{"tab_id":999}}`,
 		`{"call":"tab_list"}`,
+		`{"call":"navigate","args":{"tab_id":999,"url":"data:text/html,x"}}`,
+		`{"call":"navigate","args":{"tab_id":999,"url":"chrome://version"}}`,
 	))
-	lines.wantOK(t, 1)
+	header := lines.wantOK(t, 1)["browser"]
 	block := lines.wantCode(t, 2, proto.CodeUnknownTab)
 	if text := fmt.Sprint(block["message"], block["fix"]); !strings.Contains(text, "999") || strings.Contains(text, "12") {
 		t.Errorf("block = %v", block)
+	}
+	// The failure form of spec 17.1: a failure on a link has the header of a success,
+	// and a failure that reaches no link has none.
+	if got := block["browser"]; !reflect.DeepEqual(got, header) {
+		t.Errorf("step 2: browser = %v, want %v", got, header)
+	}
+	for step, code := range map[int]proto.ErrorCode{4: proto.CodeBadArgs, 5: proto.CodeNotAttachable} {
+		if got, has := lines.wantCode(t, step, code)["browser"]; has {
+			t.Errorf("step %d: browser = %v, want no key", step, got)
+		}
 	}
 	tabs := lines.wantOK(t, 3)["result"].(map[string]any)["tabs"].([]any)
 	if len(tabs) != 1 || tabs[0].(map[string]any)["tab_id"] != 12.0 {

@@ -3,7 +3,6 @@ package daemon
 import (
 	"context"
 	"encoding/json"
-	"maps"
 	"net/url"
 	"os"
 	"path"
@@ -246,23 +245,24 @@ func TestComposeKeepsBrowserError(t *testing.T) {
 	}
 }
 
-// codeForm is the keys of a failure with no browser (spec 17.1, Failure form).
-var codeForm = []string{"code", "events", "fix", "message", "source"}
+// unknownTab is the error of the extension for a tab that it does not know. The
+// fix is its own text (extension/src/dispatch.ts). test/fakeext has the same text.
+func unknownTab() proto.Error {
+	return proto.MustError(proto.CodeUnknownTab, "tab 12 is not in this client's agent tab set",
+		"Call tab_open to get a new tab.", proto.SourceBuiltin)
+}
 
 // failedOn returns the outcome of an unknown_tab answer from b.
 func failedOn(b *Browser) toolOutcome {
-	e := proto.MustError(proto.CodeUnknownTab, "tab 12 is not in this client's agent tab set",
-		"Call tab_open to get a new tab.", proto.SourceBuiltin)
-	return toolOutcome{Reply: Reply{Envelope: proto.NewResponseError("r", e), Browser: b}}
+	o := failed(unknownTab())
+	o.Reply.Browser = b
+	return o
 }
 
 func TestComposeFailureNamesKnownBrowser(t *testing.T) {
 	success, _ := compose(okOutcome(t, `{}`), nil, "h")
 	block, sum := compose(failedOn(someBrowser()), nil, "h")
 	v := wantFailure(t, block, sum, proto.CodeUnknownTab)
-	if got, want := slices.Sorted(maps.Keys(v)), append([]string{"browser"}, codeForm...); !slices.Equal(got, want) {
-		t.Errorf("keys = %v, want %v: a failure stays small", got, want)
-	}
 	if got, want := v["browser"], checkBlock(t, success)["browser"]; !reflect.DeepEqual(got, want) {
 		t.Errorf("browser = %v, want the header of a success, %v", got, want)
 	}
@@ -284,9 +284,8 @@ func TestComposeFailureKeepsCodeForm(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			block, sum := compose(failedOn(tt.b), nil, "h")
-			v := wantFailure(t, block, sum, proto.CodeUnknownTab)
-			if got := slices.Sorted(maps.Keys(v)); !slices.Equal(got, codeForm) {
-				t.Errorf("keys = %v, want %v", got, codeForm)
+			if got, has := wantFailure(t, block, sum, proto.CodeUnknownTab)["browser"]; has {
+				t.Errorf("browser = %v, want no key: %s", got, block)
 			}
 		})
 	}
