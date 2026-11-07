@@ -344,9 +344,10 @@ func preflight(args []string, stdout, stderr io.Writer) error {
 	l, out := scratch.SelfTestLayout()
 	h := f.harnessOn(l, stderr)
 	o := scratch.PreflightOptions{
-		Chrome: h.Chrome,
-		DryRun: os.Getenv(scratch.EnvDryRun) == "1",
-		Out:    stdout,
+		Chrome:     h.Chrome,
+		DryRun:     os.Getenv(scratch.EnvDryRun) == "1",
+		Out:        stdout,
+		PrefsFiles: scratch.PrefsFiles(),
 	}
 	if bin, err := scratch.FindUIDrive(); err != nil {
 		o.Grants = func() (scratch.Grants, error) { return scratch.Grants{}, err }

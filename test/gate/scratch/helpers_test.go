@@ -25,7 +25,8 @@ var (
 )
 
 func TestMain(m *testing.M) {
-	os.Exit(gatetest.Run(m, EnvChrome, EnvUIDrive, []string{EnvHome, EnvRoot, EnvOut, EnvDryRun}, &fakeBin, &scratchBin))
+	os.Exit(gatetest.Run(m, EnvChrome, EnvUIDrive, EnvPrefsHome,
+		[]string{EnvHome, EnvRoot, EnvOut, EnvDryRun}, &fakeBin, &scratchBin))
 }
 
 func newLayout(t *testing.T) Layout {

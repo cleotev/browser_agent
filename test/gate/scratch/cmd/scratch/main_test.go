@@ -31,7 +31,7 @@ var (
 )
 
 func TestMain(m *testing.M) {
-	os.Exit(gatetest.Run(m, scratch.EnvChrome, scratch.EnvUIDrive,
+	os.Exit(gatetest.Run(m, scratch.EnvChrome, scratch.EnvUIDrive, scratch.EnvPrefsHome,
 		[]string{scratch.EnvHome, scratch.EnvRoot, scratch.EnvOut, scratch.EnvDryRun}, &fakeBin, &scratchBin))
 }
 
@@ -629,6 +629,10 @@ esac
 
 var allGranted = grantState(true, true, false)
 
+// noPrefsNotes are the lines of a preflight on the path of TestMain. They show that
+// the path reached the program, so no run of it here stats a real file.
+var noPrefsNotes = []string{"NOTE prefs-file: no such file (stat only)\n", "NOTE panel-file: no such file (stat only)\n"}
+
 // listFiles returns every path under dir.
 func listFiles(t *testing.T, dir string) []string {
 	t.Helper()
@@ -661,8 +665,8 @@ func TestDryRunStartsNoChrome(t *testing.T) {
 	if err != nil {
 		t.Errorf("preflight: %v", err)
 	}
-	for _, want := range []string{"PASS accessibility", "PASS screen recording", "PASS screen unlocked",
-		"PASS Chrome version: " + testedVersion, "PASS cliclick", "SKIP self-test"} {
+	for _, want := range append([]string{"PASS accessibility", "PASS screen recording", "PASS screen unlocked",
+		"PASS Chrome version: " + testedVersion, "PASS cliclick", "SKIP self-test"}, noPrefsNotes...) {
 		if !strings.Contains(string(out), want) {
 			t.Errorf("no %q in %q", want, out)
 		}
@@ -736,7 +740,7 @@ func TestMakeGatePreflightDryRun(t *testing.T) {
 			cmd.Env = gatetest.MakeEnv(scratch.EnvDryRun+"="+tc.dryRun, scratch.EnvChrome+"="+chrome,
 				scratch.EnvUIDrive+"="+uidrive, "TMPDIR="+tmp, "PATH="+stubs+":"+os.Getenv("PATH"))
 			out, err := cmd.CombinedOutput()
-			for _, want := range tc.want {
+			for _, want := range append(tc.want, noPrefsNotes...) {
 				if !strings.Contains(string(out), want) {
 					t.Errorf("no %q in %q", want, out)
 				}
