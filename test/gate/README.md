@@ -1,6 +1,6 @@
 # Gate harness
 
-These tools let a gate subagent drive a real scratch Chrome and its native window with no person (spec 17.1, "Gate runs"). The user's real Chrome stays open and untouched. The code is the source of truth. If this file and the code differ, fix this file.
+These tools let a gate subagent drive a real scratch Chrome and its native window with no person (spec 17.1, "Gate runs"). The user's real Chrome stays open, and a run does not stop it or read its profile. Its preferences file is a case of its own: see [The real preferences file](#the-real-preferences-file). The code is the source of truth. If this file and the code differ, fix this file.
 
 | Path | What it is |
 |---|---|
@@ -51,12 +51,11 @@ Only one Chrome holds a scratch folder. `start`, `setup`, and `debug` refuse a l
 | 0 | Success. |
 | 1 | Failure. stderr has the reason. |
 | 2 | Bad usage. |
-| 3 | The focus guard stopped a key. |
 
 | Verb | Flags | What it does |
 |---|---|---|
 | `prepare` | `--home`, `--root`, `--out` | Makes a clean run and prints the `export` lines. |
-| `setup` | `--ext` (required), `--profile`, `--owner` | Loads an unpacked extension with a flagged Chrome, and answers the file dialog by script. It writes `gate/ext.json`, ends Chrome, sets a count in the `Preferences` of the profile (see [Debugger bar](#debugger-bar)), and prints the extension ID. The manifest needs a `key`. |
+| `setup` | `--ext` (required), `--profile`, `--owner` | Loads an unpacked extension with a flagged Chrome: the CDP command `Extensions.loadUnpacked`, then a reload through `chrome.developerPrivate`, so the load lasts. It opens no file panel, sends no key, and needs no `uidrive`. See [The real preferences file](#the-real-preferences-file). It writes `gate/ext.json`, ends Chrome, sets a count in the `Preferences` of the profile (see [Debugger bar](#debugger-bar)), and prints the extension ID. The manifest needs a `key`. |
 | `start` | `--profile`, `--owner` | Starts Chrome with `--profile-directory=<profile>` as its only flag. The default profile is `Default`, and a profile must be one folder name. It prints the pid once the lock names it. |
 | `stop` | `--pass` | Stops all recorded pids. See [Teardown](#teardown). |
 | `debug` | `--ext-id`, `--timeout`, `--profile`, `--owner`, then `<snippet.js>...` | Starts a flagged Chrome, and evaluates each file in the extension worker. It prints one JSON line for each file, `{"file":...,"value":...,"exception":...}`, and ends Chrome. It exits 1 if a snippet threw. The ID comes from `gate/ext.json` by default. `--timeout` is the limit of the evaluate of each file, 30 s by default. The search for the worker and the attach have their own fixed limits. |
@@ -77,6 +76,7 @@ Only one Chrome holds a scratch folder. `start`, `setup`, and `debug` refuse a l
 | `LBA_GATE_OUT` | The output folder of a run. It must be outside the repository. |
 | `LBA_GATE_CHROME` | The Chrome to run. The default is the path of the real Chrome. The tests set it to a path with no file. |
 | `LBA_GATE_UIDRIVE` | The `uidrive` to run. The default is the file beside `scratch`. |
+| `LBA_GATE_PREFS_HOME` | The home whose `Library/Preferences` the `NOTE` lines of `preflight` take the file times from. The default is the real home, from `user.Current()`. The tests set it to a path with no file. |
 | `GATE_DRY_RUN` | The value `1` makes a dry `preflight`. `make investigate` then also passes `--dry-run` to `run.sh`, so a dry preflight never leads to a real run. |
 
 ## File layout
@@ -132,7 +132,7 @@ These come from spec 17.1, "Gate runs", item 4.
 
 ## Preflight
 
-`make gate-preflight` runs the checks. If they all pass, it runs the self-test. The self-test starts a real scratch Chrome. Its setup run takes the keyboard focus for about 5 seconds.
+`make gate-preflight` runs the checks. If they all pass, it runs the self-test. The self-test starts a real scratch Chrome. Since #75 its setup run opens no file panel and sends no key. A new Chrome window can still take the focus.
 
 `GATE_DRY_RUN=1 make gate-preflight` runs only the checks. It starts no Chrome and writes no scratch folder. The exit is non-zero on any failed check, in both modes.
 
@@ -143,6 +143,7 @@ These come from spec 17.1, "Gate runs", item 4.
 | `NEEDS PERSON: <what>` | The next step is for a person. It follows the `FAIL` line. |
 | `SKIP self-test` | A dry run. |
 | `SKIP self-test: a check failed` | No dry run, and a check failed. No Chrome started. |
+| `NOTE prefs-file: <text>` and `NOTE panel-file: <text>` | The file time of a real preferences file, with `stat` only. See [The real preferences file](#the-real-preferences-file). A note never fails the run. |
 
 The checks are `accessibility`, `screen recording`, `screen unlocked`, `Chrome version`, `cliclick`, and `front pid`, in this order. `uidrive check` answers all but the version, so with no `uidrive` those five lines fail. `front pid` runs the query of the focus guard. It fails if the query fails. No grant fixes that. A change of focus during the read also fails it, and then a new run passes. A Chrome below major 156 fails. A Chrome above 156.0.8078.80 passes with a note. The version comes from the app bundle, so Chrome does not run.
 
@@ -150,7 +151,7 @@ The self-test prints `PASS` lines for `setup run`, `lock pid`, `ps`, `host log`,
 
 **A failure after the host log.** While Chrome still runs, the self-test saves `selftest-failure.ax.txt` (the full `uidrive list`), `selftest-failure.windows.txt`, and `selftest-failure.png` (one window of the scratch pid) in the `gate` folder of the kept home. The reason names these files and has `bars shown:` with the text of each bar in the list, `<n> with no text`, `none` if the list has no bar, or `unknown, no list` if the list failed. A failed save is noted in the reason and does not replace the failure.
 
-**Shown by a live run (2026-11-05, Chrome 156.0.8078.80, beside the real Chrome):**
+**Shown by a live run (2026-11-05, Chrome 156.0.8078.80, beside the real Chrome).** The three lines on the file panel and its keys hold for the setup route of that date. Since #75, `setup` opens no file panel.
 
 - The lock names the started pid.
 - `CFFIXED_USER_HOME` works together with `--user-data-dir` in a setup run. The extension of that run starts in the proof run.
@@ -169,7 +170,7 @@ The self-test prints `PASS` lines for `setup run`, `lock pid`, `ps`, `host log`,
 - A `press` with two matches. The Go `press` passes no `--index`, so it would fail on exit 5.
 - The watcher stops a real Chrome.
 
-**Open:** the file panel opened in a folder of an earlier run, and the scratch home has no `Library/Preferences`. So the panel keeps its last folder outside the scratch home. Where it keeps it is not known.
+**Answered (2026-11-07, #75):** the file panel opened in a folder of an earlier run, because it keeps its last folder in the real preferences file, not in the scratch home. See [The real preferences file](#the-real-preferences-file).
 
 ### Debugger bar
 
@@ -186,6 +187,41 @@ The self-test presses Cancel on the real debugger bar, and it must see `detach:c
 - Why the same self-test passed before, at 18:16 on 2026-11-05 and in the last two runs of #56. A pass removes the home, so no passing home exists to compare. Only `EnabledV1` lists `MigratedSessionRestore`, and all three kept homes of this failure have `Control`. So the arm may decide it. No run with no seed in the arm `EnabledV1` was seen, so that is a lead and no proof.
 - Which rule of Chrome keeps the debugger bar back. The source that was read, Chromium `main` and not the 156 build, shows no limit of one bar. So the key or the count can change in a later Chrome, and the seed then does nothing. The reason then names the bar under `bars shown:`.
 - The same bar in a real profile. A user whose Chrome shows that bar may not see the debugger bar, and so not its Cancel, until they close it. No run tested this.
+
+## The real preferences file
+
+`~/Library/Preferences/com.google.Chrome.plist` belongs to the user, and the real Chrome uses it. No code of this harness writes, removes, restores, or copies it, and no code reads its contents. The same goes for the file of the panel service, `com.apple.appkit.xpc.openAndSavePanelService.plist`. `scratch preflight` takes only the file time of each, with `stat`, and `test/gate/scratch/prefsfile.go` is the one code file that names them. Static tests hold this.
+
+**What the file panel changed (2026-11-07, Chrome 156.0.8078.80, beside the real Chrome, issue #75).** Up to #75, `setup` loaded the extension through the file panel of Load unpacked. Two live runs used that code, each on a new scratch folder. A watcher read the key names of the Chrome file and a SHA-256 of each value, in memory, and it took the file time of the panel file. It never printed or saved a value.
+
+| Run | What ran | Chrome file | Panel file |
+|---|---|---|---|
+| No panel | 60 s with no scratch Chrome, then `scratch debug` (flagged), `scratch start` (no flag), `stop`, about 3 minutes in all | No move. | No move. |
+| Panel | 60 s with no scratch Chrome, then `scratch setup`, 60 s with no Chrome, `scratch start`, `stop` | A move 5.7 s into `setup`, with no value changed. A move 3.3 s after `setup` ended, with `NSOSPLastRootDirectory` changed. | A move 3.2 s after `setup` ended. |
+
+Nothing moved during a `start`, a `stop`, or a wait. The file has four keys: `LastRunAppBundlePath`, `NSNavPanelExpandedSizeForOpenMode`, `NSOSPLastRootDirectory`, and `NSWindow Frame GoToSheet`. The last three are strings of the macOS shared cache and not of the framework of Chrome 156.0.8078.80, and the first is a string of that framework (string search, 2026-11-06). So the second move of G3 on 2026-11-06 came after its setup run ended, and not from its first `start`.
+
+**The writer: the file panel of the setup run.** The grade is "by timing and elimination": strong, and not proof. The key that changed is a key of the panel, it changed only in the run with a panel, and its second write came when no scratch Chrome ran, 0.1 s after the panel file moved. With no log of the preferences daemon, a write by AppKit inside the scratch Chrome is not told apart from a write by the panel service. The real Chrome ran through both runs (one pid in `real-before`) and moved nothing in the run with no panel or in any wait. That it did not write at that moment is not proven, only very unlikely.
+
+**Why `CFFIXED_USER_HOME` did not keep it out.** Every scratch Chrome has it, and the file still moved. A small Swift probe (verified 2026-11-06, a read only, not Chrome) put a test domain under a scratch home: `CFFIXED_USER_HOME` moved `NSHomeDirectory()`, but a read of preferences still did not find the domain, and `__CFPREFERENCES_AVOID_DAEMON=1` changed nothing. So no setting of the scratch environment is known to move these writes.
+
+**Is the change safe?** `NSOSPLastRootDirectory` is where the next file panel of the real Chrome opens, so it can open in a scratch folder. The other two panel keys hold a size and a frame of the panel. The recent places in the panel file can show a scratch folder in the panels of other apps too. All of this is from general knowledge and unverified, and no value was read. These keys hold no profile data, extension, or flag, and nothing in them acts before a file panel opens. The change stays after a run, because nothing restores it. A pick of a folder in any file panel of Chrome sets the key again. Runs before #75, G1 to G3 included, made the same change.
+
+**The fix (#75).** `setup` loads the folder with the CDP command `Extensions.loadUnpacked` and then reloads it with `chrome.developerPrivate.reload`, so it opens no file panel and sends no key. **Not yet shown by a live run:** that the extension of this route runs after a restart on Chrome 156.0.8078.80, and that a setup run of this route moves neither file. The live run for it was not made on 2026-11-07, because the screen locked. Until a `make gate-preflight` passes on this route, it is unverified.
+
+**Why the reload makes the load last.** Chromium marks an extension that CDP loaded and drops it at the next start, and a reload loads the folder again as a plain unpacked extension with no mark (from source, Chromium `main`, fetched 2026-11-06, not the 156 build). This goes around a rule that Chromium has on purpose, so a later Chrome may stop it. Then the self-test fails at `host log`, and `setup` itself still passes. The route with the file panel is in git before #75.
+
+**The lines.** `preflight` stamps both files before its checks and prints one line for each:
+
+| Line | Meaning |
+|---|---|
+| `NOTE <label>: last moved <time> (stat only, contents not read)` | A dry run, or a check failed. |
+| `NOTE <label>: no move during the preflight, last moved <time> (stat only, contents not read)` | The file time did not change from the first stamp, before the checks, to the end of the self-test. |
+| `NOTE <label>: moved during the preflight, <t1> to <t2> (stat only, contents not read, a stat names no writer)` | It changed. The real Chrome can also move it, so this is no failure. |
+| `NOTE <label>: no such file (stat only)` | No file. A file that comes or goes is a move. |
+| `NOTE <label>: unknown, <error> (stat only)` | The stat or the home failed. |
+
+The label is `prefs-file` or `panel-file`. A time is UTC with nine digits. A move after the line prints does not show. `m1_lifecycle.sh` runs a dry preflight, so G3 shows only the first form.
 
 ## Press and click
 
@@ -270,9 +306,9 @@ Every guard reads the front pid in the same way. It runs `/usr/bin/lsappinfo fro
 
 ### Key delivery
 
-Keys go through `.cghidEventTap`, because `keysUseGlobalTap` in `main.swift` is `true`. With `postToPid`, a live run sent all four keys of the dialog behind their guards, and the file panel did not change. So a key now has no target: it goes to the front app. The guard before each key is the only thing that keeps it out of another app. A change of focus in the moment after a guard is not covered.
+`scratch` sends no key since #75. The keys of `uidrive` are for the scripts. Keys go through `.cghidEventTap`, because `keysUseGlobalTap` in `main.swift` is `true`. With `postToPid`, a live run sent all four keys of the old file dialog behind their guards, and the file panel did not change. So a key now has no target: it goes to the front app. The guard before each key is the only thing that keeps it out of another app. A change of focus in the moment after a guard is not covered.
 
-A key is held for 30 ms, and `key` waits 20 ms before it exits. During the hold, SIGTERM, SIGINT, and SIGHUP wait until the up event is out, so only SIGKILL can leave a key down. A run with no hold, no wait, and a `Typed` wait of 0.5 s typed the path, but Return left the go-to sheet open. A run with the hold, the wait, and a `Typed` wait of 1 s passed. The runs do not show which of the three changes did it.
+A key is held for 30 ms, and `key` waits 20 ms before it exits. During the hold, SIGTERM, SIGINT, and SIGHUP wait until the up event is out, so only SIGKILL can leave a key down. In the old file dialog, a run with no hold, no wait, and a wait of 0.5 s after the typed path typed it, but Return left the go-to sheet open. A run with the hold, the wait, and a wait of 1 s passed. The runs do not show which of the three changes did it.
 
 ## The G3 script
 
@@ -370,6 +406,6 @@ go test -tags lbatest ./test/gate/...
 go test -race -tags lbatest ./test/gate/...
 ```
 
-The tests need no real Chrome, no grant, and no unlocked screen. `TestMain` points `LBA_GATE_CHROME` at a path with no file, so a test that forgets its fake fails. The `uidrive` tests run usage errors, `guard 1`, `front`, and `front-parse`. They never run `key`, `type`, `click`, `click-on`, `drag`, `press`, or `activate`. A usage test of `drag` or `click-on` goes through `usage-check`.
+The tests need no real Chrome, no grant, and no unlocked screen. `TestMain` points `LBA_GATE_CHROME` at a path with no file, so a test that forgets its fake fails. It also points `LBA_GATE_PREFS_HOME` at a path with no file, so no test takes the time of a real preferences file. The `uidrive` tests run usage errors, `guard 1`, `front`, and `front-parse`. They never run `key`, `type`, `click`, `click-on`, `drag`, `press`, or `activate`. A usage test of `drag` or `click-on` goes through `usage-check`.
 
 `FAKECHROME_MODE` sets what the fake Chrome does, and `test/gate/scratch/cmd/fakechrome/main.go` lists the modes in its header. The mode `handoff` is for `second`. It prints `Opening in existing browser session.` and exits 7, before it touches the lock. That line and code are a stand-in: what a real Chrome does is what the item `oi4-second-process` of G2 records.
