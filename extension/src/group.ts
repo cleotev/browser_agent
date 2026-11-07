@@ -71,14 +71,46 @@ async function joinKnownGroup(tabId: number, groupId: number): Promise<boolean> 
   }
 }
 
+// The close or the call that follows reports a gone tab and a busy strip.
+function logEndFailure(thrown: unknown): void {
+  if (!tabGone(thrown) && !tabStripBusy(thrown)) console.error(thrown);
+}
+
+// Chrome saves the group as soon as it exists, and tab_open closes a tab whose join
+// failed. A close of the one tab of a window keeps a saved group, so the new group
+// ends first (spec 17.1, Tabs and groups, item 9).
 async function makeGroup(client: string, tabId: number, windowId: number): Promise<number> {
   const groupId = await stripCall(() =>
     chrome.tabs.group({ tabIds: tabId, createProperties: { windowId } }),
   );
-  const title = await clientTitle(client);
-  const color = COLORS[(await colorIndex(client)) % COLORS.length];
-  await stripCall(() => chrome.tabGroups.update(groupId, { title, color }));
+  try {
+    const title = await clientTitle(client);
+    const color = COLORS[(await colorIndex(client)) % COLORS.length];
+    await stripCall(() => chrome.tabGroups.update(groupId, { title, color }));
+  } catch (thrown) {
+    await stripCall(() => chrome.tabs.ungroup(tabId)).catch(logEndFailure);
+    throw thrown;
+  }
   return groupId;
+}
+
+// The ungroup of the last tab of a group deletes the saved group, also when the close
+// that follows closes the window, which a remove alone does not (spec 17.1, Tabs and
+// groups, item 9). Only the client's group in the window of the tab ends, so a tab
+// that the user moved to a group of the user's own, before reconcile took it out of
+// the set, never deletes that group. The ungroup fires onUpdated, and reconcile then
+// detaches the tab and takes it out of the set. It never throws, because a saved
+// group that stays must not block the close.
+export async function endGroup(client: string, tabId: number): Promise<void> {
+  try {
+    const { groupId, windowId } = await chrome.tabs.get(tabId);
+    if (groupId === chrome.tabGroups.TAB_GROUP_ID_NONE) return;
+    if ((await chrome.tabs.query({ groupId })).length !== 1) return;
+    if ((await getGroups())[client]?.[windowId] !== groupId) return;
+    await stripCall(() => chrome.tabs.ungroup(tabId));
+  } catch (thrown) {
+    logEndFailure(thrown);
+  }
 }
 
 async function join(client: string, tabId: number, windowId: number): Promise<boolean> {
