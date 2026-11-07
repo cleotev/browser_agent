@@ -235,6 +235,31 @@ func wantDisplayAssertion(t *testing.T, hold int) {
 	t.Errorf("pmset lists no PreventUserIdleDisplaySleep for %s:\n%s", owner, out)
 }
 
+// TestGateAwakeFirst reads each live target with make -n: the hold is its first command,
+// so no build and no Chrome comes before it. make -n runs only the line of a sub-make,
+// and that one prints its commands too.
+func TestGateAwakeFirst(t *testing.T) {
+	root, err := repo.Root()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, target := range []string{"gate-preflight", "acceptance-chrome", "investigate", "acceptance-lifecycle"} {
+		cmd := exec.Command("make", "--no-print-directory", "-n", target, "GATE_BIN="+t.TempDir())
+		cmd.Dir = root
+		cmd.Env = repo.EnvWithout("MAKEFLAGS", "MFLAGS", "MAKELEVEL", "GOFLAGS", "GATE_DRY_RUN")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("make -n %s: %v\n%s", target, err, out)
+		}
+		if first, _, _ := strings.Cut(string(out), "\n"); first != `test/gate/awake.sh "$PPID"` {
+			t.Errorf("make -n %s starts with %q, want the hold:\n%s", target, first, out)
+		}
+		if n := strings.Count(string(out), "test/gate/awake.sh"); n != 1 {
+			t.Errorf("make -n %s has %d holds, want 1", target, n)
+		}
+	}
+}
+
 // TestGateAwakeDryRun holds nothing, because a dry run starts no Chrome.
 func TestGateAwakeDryRun(t *testing.T) {
 	r := startAwake(t, "GATE_DRY_RUN=1")
