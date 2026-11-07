@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"os"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -67,6 +67,20 @@ func TestMaskURL(t *testing.T) {
 		{"javascript:alert(1)", "javascript:***"},
 		{"blob:https://h/u", "blob:***"},
 		{"view-source:https://u:p@h/?c=1", "view-source:***"},
+		{"view-source://https://u:p@h/?c=1", "view-source:***"},
+		{"data://text/plain,S", "data:***"},
+		{"javascript://x/S", "javascript:***"},
+		{"blob://https://u:p@h/u", "blob:***"},
+		{"about://S", "about:***"},
+
+		// An empty host on any scheme but file.
+		{"https:///u:p@h/x?c=1", "***"},
+		{"https:////u:p@h/x", "***"},
+		{"http:///x", "***"},
+		{"http://?x=1", "***"},
+		{"http://", "***"},
+		{"user:///x", "***"},
+		{"file:///", "file:///"},
 
 		// Any other scheme with no // after the colon.
 		{"user:pw@host/x?y=1", "***"},
@@ -300,26 +314,6 @@ func TestNewRecordURLField(t *testing.T) {
 	}
 }
 
-// startArgs returns the bytes of args on each start line of the log at path.
-func startArgs(t *testing.T, path string) []string {
-	t.Helper()
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var list []string
-	for line := range bytes.Lines(raw) {
-		var start audit.Start
-		if err := json.Unmarshal(line, &start); err != nil {
-			t.Fatalf("line %q: %v", line, err)
-		}
-		if start.Event == audit.EventStart {
-			list = append(list, string(start.Args))
-		}
-	}
-	return list
-}
-
 // TestLoopKeyReadsRawArgs has pairs of calls that differ only in a value that the
 // log masks. Each pair has one form in the file and two loop keys. It fails if the
 // key reads masked args.
@@ -345,12 +339,17 @@ func TestLoopKeyReadsRawArgs(t *testing.T) {
 			if block := callTool(t, h, t.Context(), tt.tool, tt.a); block["code"] != "repeated_failure" {
 				t.Errorf("fourth call of A: %v", block)
 			}
-			list := startArgs(t, path)
-			if len(list) != loopLimit+2 {
-				t.Fatalf("start lines = %q, want %d", list, loopLimit+2)
+			var list []any
+			for _, line := range readAudit(t, path) {
+				if line["event"] == audit.EventStart {
+					list = append(list, line["args"])
+				}
 			}
-			if list[0] != list[loopLimit] {
-				t.Errorf("args in the file differ: %s and %s, so this pair does not test the mask", list[0], list[loopLimit])
+			if len(list) != loopLimit+2 {
+				t.Fatalf("start lines = %v, want %d", list, loopLimit+2)
+			}
+			if !reflect.DeepEqual(list[0], list[loopLimit]) {
+				t.Errorf("args in the file differ: %v and %v, so this pair does not test the mask", list[0], list[loopLimit])
 			}
 		})
 	}

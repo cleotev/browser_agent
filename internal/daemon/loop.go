@@ -32,8 +32,8 @@ type recordKey struct{}
 // callRecord holds the facts of one tools/call for the audit log. The middleware
 // makes it and writes the start line, respond fills the end of it, and the
 // middleware writes the end line from it. Head and Args hold raw values, and the loop
-// key reads Args. head and maskArgs mask them for a line, so a line must come from
-// those two (spec section 6, item 8).
+// key reads Args. start and end mask them, so a line must come from those two (spec
+// section 6, item 8).
 type callRecord struct {
 	audit.Head // head sets Event and TS for each line, and masks Tool and URL.
 
@@ -72,7 +72,7 @@ func (d *Daemon) recordCall(next mcp.MethodHandler) mcp.MethodHandler {
 		if call, ok := callOf(method, req); ok {
 			rec = d.newRecord(call)
 			ctx = context.WithValue(ctx, recordKey{}, rec)
-			d.writeAudit(audit.Start{Head: rec.head(audit.EventStart), Args: maskArgs(d.tools[call.Params.Name], rec.Args)})
+			d.writeAudit(rec.start(d.tools[call.Params.Name]))
 		}
 		res, err := next(ctx, method, req)
 		if rec != nil {
@@ -117,6 +117,12 @@ func (r *callRecord) head(event string) audit.Head {
 	h.Event, h.TS = event, audit.Stamp(time.Now())
 	h.Tool, h.URL = maskTool(h.Tool), maskURL(h.URL)
 	return h
+}
+
+// start returns the start line of r. def is nil for a tool that the daemon does not
+// have.
+func (r *callRecord) start(def *toolDef) audit.Start {
+	return audit.Start{Head: r.head(audit.EventStart), Args: maskArgs(def, r.Args)}
 }
 
 // end returns the end line of r. err is the Go error of next, which has no code of

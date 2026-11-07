@@ -366,15 +366,7 @@ func TestAuditLongArgument(t *testing.T) {
 	args := fmt.Sprintf(`{"url":%q}`, long)
 	wantRefusal(t, mcpCall(t, cs, "tab_open", args), proto.CodeNoBrowser, proto.SourceBuiltin)
 
-	raw, err := os.ReadFile(auditPath(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for line := range bytes.Lines(raw) {
-		if len(line) >= 4096 {
-			t.Errorf("a line has %d bytes, want under %d", len(line), 4096)
-		}
-	}
+	wantLinesFit(t)
 	start, end := wantPair(t, "tab_open")
 	if start["truncated"] != true || end["truncated"] != true {
 		t.Errorf("truncated = %v, %v", start["truncated"], end["truncated"])
@@ -387,6 +379,20 @@ func TestAuditLongArgument(t *testing.T) {
 		t.Errorf("url = %v", end["url"])
 	}
 	wantEnd(t, end, proto.CodeNoBrowser, nil)
+}
+
+// wantLinesFit fails if a line of the log has 4096 bytes or more with its newline.
+func wantLinesFit(t *testing.T) {
+	t.Helper()
+	raw, err := os.ReadFile(auditPath(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for line := range bytes.Lines(raw) {
+		if len(line) >= 4096 {
+			t.Errorf("a line has %d bytes, want under %d", len(line), 4096)
+		}
+	}
 }
 
 // secretMark is in each value that the log must not hold.
@@ -528,15 +534,7 @@ func TestAuditLongURLMasked(t *testing.T) {
 
 	t.Run("a long path is cut", func(t *testing.T) {
 		start, end := call(t, "http://a/"+strings.Repeat("x", 5000)+"?code=SECRET")
-		raw, err := os.ReadFile(auditPath(t))
-		if err != nil {
-			t.Fatal(err)
-		}
-		for line := range bytes.Lines(raw) {
-			if len(line) >= 4096 {
-				t.Errorf("a line has %d bytes, want under %d", len(line), 4096)
-			}
-		}
+		wantLinesFit(t)
 		if start["truncated"] != true || end["truncated"] != true {
 			t.Errorf("truncated = %v, %v", start["truncated"], end["truncated"])
 		}

@@ -35,11 +35,16 @@ func maskURL(raw string) string {
 	if err != nil || u.Scheme == "" {
 		return maskMark
 	}
+	// This comes before the // check: Parse reads the "u:p@h" of view-source://https://u:p@h/
+	// as a path.
+	if slices.Contains(opaqueSchemes, u.Scheme) {
+		return u.Scheme + ":" + maskMark
+	}
 	// No field of URL tells that the text had an authority: Opaque is empty for "user:".
-	if _, rest, _ := strings.Cut(raw, ":"); !strings.HasPrefix(rest, "//") {
-		if slices.Contains(opaqueSchemes, u.Scheme) {
-			return u.Scheme + ":" + maskMark
-		}
+	// With no host, Parse reads the "u:p@h" of https:///u:p@h/ as a path, and a browser
+	// can skip the extra slash, so only file keeps an empty host.
+	_, rest, _ := strings.Cut(raw, ":")
+	if !strings.HasPrefix(rest, "//") || (u.Host == "" && u.Scheme != "file") {
 		return maskMark
 	}
 	var b strings.Builder
