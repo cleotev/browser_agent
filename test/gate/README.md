@@ -132,7 +132,7 @@ These come from spec 17.1, "Gate runs", item 4.
 
 ## Preflight
 
-`make gate-preflight` runs the checks. If they all pass, it runs the self-test. The self-test starts a real scratch Chrome. Since #75 its setup run opens no file panel and sends no key. A new Chrome window can still take the focus.
+`make gate-preflight` runs the checks. If they all pass, it runs the self-test. The self-test starts a real scratch Chrome. Since #75 its setup run opens no file panel and sends no key. A new Chrome window still takes the focus for a moment: in the live run of 2026-11-07, `uidrive front` every 250 ms showed the setup Chrome in front for about 0.75 s and the proof Chrome for about 1.75 s.
 
 `GATE_DRY_RUN=1 make gate-preflight` runs only the checks. It starts no Chrome and writes no scratch folder. The exit is non-zero on any failed check, in both modes.
 
@@ -207,9 +207,9 @@ Nothing moved during a `start`, a `stop`, or a wait. The file has four keys: `La
 
 **Is the change safe?** `NSOSPLastRootDirectory` is where the next file panel of the real Chrome opens, so it can open in a scratch folder. The other two panel keys hold a size and a frame of the panel. The recent places in the panel file can show a scratch folder in the panels of other apps too. All of this is from general knowledge and unverified, and no value was read. These keys hold no profile data, extension, or flag, and nothing in them acts before a file panel opens. The change stays after a run, because nothing restores it. A pick of a folder in any file panel of Chrome sets the key again. Runs before #75, G1 to G3 included, made the same change.
 
-**The fix (#75).** `setup` loads the folder with the CDP command `Extensions.loadUnpacked` and then reloads it with `chrome.developerPrivate.reload`, so it opens no file panel and sends no key. **Not yet shown by a live run:** that the extension of this route runs after a restart on Chrome 156.0.8078.80, and that a setup run of this route moves neither file. The live run for it was not made on 2026-11-07, because the screen locked. Until a `make gate-preflight` passes on this route, it is unverified.
+**The fix (#75).** `setup` loads the folder with the CDP command `Extensions.loadUnpacked` and then reloads it with `chrome.developerPrivate.reload`, so it opens no file panel and sends no key. **Shown by live runs (2026-11-07, Chrome 156.0.8078.80, beside the real Chrome):** `make gate-preflight` passed with `PASS host log`, `PASS detach:canceled_by_user`, and `PASS real pids unchanged`. So the extension of this route runs in the proof Chrome, which has no flag, after the setup Chrome ends. G1 (`make acceptance-chrome`) passed all 23 rows, with two setups on one folder and a setup after a folder move. G3 (`make acceptance-lifecycle`) passed all 15 steps, `EXT-RELOAD` included. In all three runs, and 20 s after each, a watcher that used only `stat` saw no move of either file, and both `NOTE` lines of the preflight read `no move during the preflight`.
 
-**Why the reload makes the load last.** Chromium marks an extension that CDP loaded and drops it at the next start, and a reload loads the folder again as a plain unpacked extension with no mark (from source, Chromium `main`, fetched 2026-11-06, not the 156 build). This goes around a rule that Chromium has on purpose, so a later Chrome may stop it. Then the self-test fails at `host log`, and `setup` itself still passes. The route with the file panel is in git before #75.
+**Why the reload makes the load last.** Chromium marks an extension that CDP loaded and drops it at the next start, and a reload loads the folder again as a plain unpacked extension with no mark (from source, Chromium `main`, fetched 2026-11-06, not the 156 build). The live runs above show that the load lasts on 156.0.8078.80. This goes around a rule that Chromium has on purpose, so a later Chrome may stop it. Then the self-test fails at `host log`, and `setup` itself still passes. The route with the file panel is in git before #75.
 
 **The lines.** `preflight` stamps both files before its checks and prints one line for each:
 
