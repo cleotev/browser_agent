@@ -305,12 +305,31 @@ func TestBarStudyNoOtherBar(t *testing.T) {
 	}
 }
 
+// A bar that goes between the read and the press is a note, not a failure.
+func TestBarStudyCloseNoMatchIsNote(t *testing.T) {
+	b, d, out := studyBed(t)
+	d.onPressAt = func(int) error { return fmt.Errorf("%w: index 1 of 1 matches", errNoMatch) }
+	o := fastStudy
+	o.Restarts = 0
+	var w bytes.Buffer
+	if err := b.BarStudy(repoPath(t, barStudyRel), out, o, &w); err != nil {
+		t.Fatalf("%v\n%s", err, w.String())
+	}
+	if !strings.Contains(w.String(), "NOTE no close pressed: ") || strings.Contains(w.String(), "PRESS ") {
+		t.Errorf("output:\n%s", w.String())
+	}
+}
+
 func TestBarStudyFailureKeepsHome(t *testing.T) {
 	b, d, out := studyBed(t)
 	d.onPress = func() error { return errors.New("press failed") }
 	err := b.BarStudy(repoPath(t, barStudyRel), out, fastStudy, &bytes.Buffer{})
 	if err == nil || !strings.Contains(err.Error(), "press failed") || !strings.Contains(err.Error(), b.l.Home) {
 		t.Fatalf("err = %v", err)
+	}
+	// The window files of a study do not read as a failed self-test.
+	if want := filepath.Join(b.l.Gate(), "barstudy-failure.ax.txt"); !strings.Contains(err.Error(), want) || !exists(want) {
+		t.Errorf("err = %v, want one that names %s", err, want)
 	}
 	if !exists(b.l.homeMarker()) {
 		t.Error("a failure removed the home")

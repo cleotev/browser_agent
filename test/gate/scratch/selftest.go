@@ -114,7 +114,7 @@ func (h *Harness) selfTest(stubext, out string, w io.Writer) error {
 	pass("host log")
 
 	if err := h.pressCancel(pid, portLog, pass); err != nil {
-		return h.saveWindow(pid, err)
+		return h.saveWindow(pid, "selftest-failure", err)
 	}
 
 	if err := h.Stop(true); err != nil {
@@ -153,8 +153,8 @@ func (h *Harness) pressCancel(pid int, portLog string, pass func(string)) error 
 // the full Accessibility list, the window list, and an image of the window. The files
 // go in the gate folder of the home, which a failure keeps, and they add to the
 // failure. A failed save is noted in the error and never replaces the failure.
-func (h *Harness) saveWindow(pid int, failure error) error {
-	base := filepath.Join(h.l.Gate(), "selftest-failure")
+func (h *Harness) saveWindow(pid int, name string, failure error) error {
+	base := filepath.Join(h.l.Gate(), name)
 	// save writes a text that was read, and returns the path or a note of the fault.
 	save := func(ext, text string, err error) string {
 		if err == nil {

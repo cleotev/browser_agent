@@ -338,7 +338,7 @@ func barstudy(args []string, stdout, stderr io.Writer) error {
 	o := scratch.DefaultBarStudy
 	f.DurationVar(&o.Hold, "hold", o.Hold, "how long the first start runs before the press of close")
 	f.DurationVar(&o.Every, "every", o.Every, "time between two reads of the window")
-	f.IntVar(&o.Restarts, "restarts", 0, "starts after the first one")
+	f.IntVar(&o.Restarts, "restarts", o.Restarts, "starts after the first one")
 	f.DurationVar(&o.RestartHold, "restart-hold", o.RestartHold, "how long each later start is read before the presses")
 	f.DurationVar(&o.After, "after", o.After, "how long each start is read after Cancel")
 	if err := f.parse(args, false); err != nil {

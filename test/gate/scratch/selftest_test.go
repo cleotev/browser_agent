@@ -159,7 +159,7 @@ func TestSaveWindowFailedListIsNotNone(t *testing.T) {
 	b := newRealBed(t, "ok")
 	b.Driver = &fakeDriver{listErr: errors.New("list failed")}
 	first := errors.New("first")
-	err := b.saveWindow(7, first)
+	err := b.saveWindow(7, "selftest-failure", first)
 	if !errors.Is(err, first) {
 		t.Errorf("err = %v, want the first failure", err)
 	}

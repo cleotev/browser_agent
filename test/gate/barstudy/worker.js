@@ -47,7 +47,8 @@ async function run() {
 
 // One run for each worker. A live run of #72 had a worker that started and never got
 // runtime.onStartup, as one run of #62 had, so a timer starts the run too. The load
-// of the setup run fires runtime.onInstalled, and that run must not attach.
+// of the setup run fires runtime.onInstalled with the reason install, and that run
+// must not attach.
 let begun = null;
 let installed = false;
 function begin(by) {
@@ -56,6 +57,8 @@ function begin(by) {
     begun = run().catch((e) => say('run error ' + e));
   }
 }
-chrome.runtime.onInstalled.addListener(() => { installed = true; });
+// Only the load of the setup run is an install. A later start that Chrome reports as
+// an update must still get the timer.
+chrome.runtime.onInstalled.addListener((d) => { if (d.reason === 'install') installed = true; });
 chrome.runtime.onStartup.addListener(() => begin('onStartup'));
 setTimeout(() => { if (!installed) begin('timer'); }, 2000);

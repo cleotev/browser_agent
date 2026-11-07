@@ -397,8 +397,9 @@ func (s *study) start(n, owner int) error {
 	}
 	started := h.clock.Now()
 	fmt.Fprintf(s.w, "START %d pid=%d\n", n, pid)
+	// A failure while Chrome runs saves what the window shows, as for Cancel below.
 	if err := h.waitLog(s.portLog, "no attached line in the port log", "attached"); err != nil {
-		return err
+		return h.saveWindow(pid, "barstudy-failure", err)
 	}
 	// The order of the two bars can follow the time of the attach.
 	fmt.Fprintf(s.w, "ATTACHED %.1fs after the start\n", h.clock.Now().Sub(started).Seconds())
@@ -411,10 +412,10 @@ func (s *study) start(n, owner int) error {
 		return err
 	}
 	if err := s.closeOther(pid); err != nil {
-		return err
+		return h.saveWindow(pid, "barstudy-failure", err)
 	}
 	if err := h.pressCancel(pid, s.portLog, func(name string) { fmt.Fprintf(s.w, "PASS %s\n", name) }); err != nil {
-		return h.saveWindow(pid, err)
+		return h.saveWindow(pid, "barstudy-failure", err)
 	}
 	if err := s.readFor(pid, "after-cancel", s.o.After); err != nil {
 		return err
@@ -450,15 +451,28 @@ func (s *study) closeOther(pid int) error {
 		fmt.Fprintf(s.w, "NOTE no other bar to close: %s\n", state)
 		return nil
 	}
+	// The bar can go between the read and the press. Then nothing was pressed, which
+	// is a result too: Cancel below still has to show.
+	noMatch := func(err error) bool {
+		if errors.Is(err, errNoMatch) {
+			fmt.Fprintf(s.w, "NOTE no close pressed: %v\n", err)
+			return true
+		}
+		return false
+	}
 	matches, err := s.h.Driver.match(pid, "AXButton", "close")
-	if err != nil {
+	if noMatch(err) {
+		return nil
+	} else if err != nil {
 		return err
 	}
 	index, err := closeIndex(matches, other.frame)
-	if err != nil {
-		return err
+	if noMatch(err) {
+		return nil
 	}
-	if err := s.h.Driver.pressAt(pid, "AXButton", "close", index); err != nil {
+	if err := s.h.Driver.pressAt(pid, "AXButton", "close", index); noMatch(err) {
+		return nil
+	} else if err != nil {
 		return err
 	}
 	fmt.Fprintf(s.w, "PRESS %s close of %q index=%d\n", s.since(), strings.Join(other.texts, " "), index)
