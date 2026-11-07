@@ -22,32 +22,23 @@ func scriptDriver(t *testing.T, body string) UIDrive {
 }
 
 func TestUIDriveExitCodes(t *testing.T) {
-	cases := []struct {
-		code int
-		want error
-	}{{3, ErrFocus}, {4, errNoMatch}}
-	for _, c := range cases {
-		d := scriptDriver(t, fmt.Sprintf("echo why >&2; exit %d", c.code))
-		err := d.press(1, "AXButton", "cancel")
-		if !errors.Is(err, c.want) || !strings.Contains(err.Error(), "why") {
+	// Only 4 is no match. uidrive exits 3 only for a key or a click, which this
+	// driver never sends, and 5 is more than one match, with the list on stderr.
+	for _, c := range []struct {
+		code    int
+		noMatch bool
+	}{{1, false}, {3, false}, {4, true}, {5, false}} {
+		err := scriptDriver(t, fmt.Sprintf("echo why >&2; exit %d", c.code)).press(1, "AXButton", "cancel")
+		if err == nil || errors.Is(err, errNoMatch) != c.noMatch || !strings.Contains(err.Error(), "why") {
 			t.Errorf("exit %d: err = %v", c.code, err)
 		}
-	}
-	if err := scriptDriver(t, "exit 1").guard(1); err == nil || errors.Is(err, ErrFocus) {
-		t.Errorf("exit 1: err = %v", err)
-	}
-	// More than one match is a plain failure, with the list from stderr.
-	err := scriptDriver(t, "echo why >&2; exit 5").press(1, "AXButton", "cancel")
-	if err == nil || errors.Is(err, errNoMatch) || !strings.Contains(err.Error(), "why") {
-		t.Errorf("exit 5: err = %v", err)
 	}
 }
 
 func TestUIDriveArgs(t *testing.T) {
 	log := filepath.Join(t.TempDir(), "args")
 	d := scriptDriver(t, `printf '%s|' "$@" >> '`+log+`'; echo >> '`+log+`'`)
-	calls := []error{d.activate(7), d.guard(7), d.key(7, "cmd+shift+g"), d.typeText(7, "/a b"),
-		d.press(7, "AXButton", "cancel"), d.shot(7, "/a.png")}
+	calls := []error{d.press(7, "AXButton", "cancel"), d.shot(7, "/a.png")}
 	_, listErr := d.list(7)
 	_, windowsErr := d.windows(7)
 	for _, err := range append(calls, listErr, windowsErr) {
@@ -59,7 +50,7 @@ func TestUIDriveArgs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "activate|7|\nguard|7|\nkey|7|cmd+shift+g|\ntype|7|/a b|\npress|7|--role|AXButton|--name|cancel|\nshot|7|/a.png|\nlist|7|\nwindows|7|\n"
+	want := "press|7|--role|AXButton|--name|cancel|\nshot|7|/a.png|\nlist|7|\nwindows|7|\n"
 	if string(data) != want {
 		t.Errorf("args = %q, want %q", data, want)
 	}

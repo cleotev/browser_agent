@@ -29,6 +29,8 @@ type PreflightOptions struct {
 	DryRun   bool
 	Out      io.Writer
 	SelfTest func() error // Runs after the checks pass, unless DryRun.
+	// PrefsFiles get one NOTE line each. With an empty list no line prints.
+	PrefsFiles []PrefsFile
 }
 
 // checkVersion applies the version rule: a major below minMajor or an unparseable
@@ -72,8 +74,11 @@ func chromeVersion(chrome string) (string, error) {
 }
 
 // Preflight prints one line for each check, and then runs the self-test unless it
-// is a dry run or a check failed. A dry run starts no Chrome and writes nothing.
+// is a dry run or a check failed. A dry run starts no Chrome and writes nothing. The
+// NOTE lines come last. Their first stamp comes before the checks, and they do not
+// change the result.
 func Preflight(o PreflightOptions) error {
+	before := stampPrefs(o.PrefsFiles)
 	failed := false
 	line := func(ok bool, name, detail string) {
 		word := "PASS"
@@ -101,23 +106,27 @@ func Preflight(o PreflightOptions) error {
 		}
 	}
 	checkLine("cliclick", g.cliclick, "not in PATH, /opt/homebrew/bin, or /usr/local/bin")
-	// A focus guard refuses every key if this query fails, so it shows here, before
-	// any Chrome starts. No grant fixes it. A change of focus during the read also
-	// fails it, and then a new run passes.
+	// The focus guard of the scripts refuses every key if this query fails, so it
+	// shows here, before any Chrome starts. scratch itself sends no key. No grant
+	// fixes it. A change of focus during the read also fails it, and then a new run
+	// passes.
 	checkLine("front pid", g.frontKnown, "uidrive front cannot read the front pid")
 
+	selfTestRan := false
 	switch {
 	case o.DryRun:
 		fmt.Fprintln(o.Out, "SKIP self-test")
 	case failed:
 		fmt.Fprintln(o.Out, "SKIP self-test: a check failed")
 	default:
+		selfTestRan = true
 		if err := o.SelfTest(); err != nil {
 			line(false, "self-test", err.Error())
 		} else {
 			line(true, "self-test", "")
 		}
 	}
+	notePrefs(o.Out, o.PrefsFiles, before, selfTestRan)
 	if failed {
 		return errPreflight
 	}

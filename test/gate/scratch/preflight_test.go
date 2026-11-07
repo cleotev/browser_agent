@@ -5,8 +5,10 @@ package scratch
 import (
 	"bytes"
 	"errors"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cleotev/browser_agent/test/gate/internal/gatetest"
 )
@@ -212,5 +214,121 @@ func TestPreflightSelfTestFailure(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "FAIL self-test: broke") {
 		t.Errorf("output = %q", out.String())
+	}
+}
+
+// prefsBed adds two fixture files to a bed. A test moves the first one.
+func prefsBed(t *testing.T) (PreflightOptions, *bytes.Buffer, *bool, PrefsFile) {
+	t.Helper()
+	o, out, selfTest := preflightBed(t)
+	moved := prefsFixture(t, "prefs-file")
+	o.PrefsFiles = []PrefsFile{moved, prefsFixture(t, "panel-file")}
+	return o, out, selfTest, moved
+}
+
+// movedLine and stillLine are the lines of a bed with the first file moved to later.
+var (
+	later     = prefsAt.Add(time.Second)
+	movedLine = "NOTE prefs-file: moved during the preflight, " + prefsAtText +
+		" to 2026-11-06T12:04:57.123456789Z" + movedTail + "\n"
+	stillLine = "NOTE panel-file: no move during the preflight, " + lastMovedText + "\n"
+)
+
+func wantLines(t *testing.T, out string, lines ...string) {
+	t.Helper()
+	for _, want := range lines {
+		if !strings.Contains(out, want) {
+			t.Errorf("no %q in %q", want, out)
+		}
+	}
+}
+
+func TestPreflightDryRunNotesPrefsFile(t *testing.T) {
+	o, out, selfTest, _ := prefsBed(t)
+	o.DryRun = true
+	if err := Preflight(o); err != nil {
+		t.Fatal(err)
+	}
+	if *selfTest {
+		t.Error("the self-test ran")
+	}
+	wantLines(t, out.String(), "SKIP self-test\n", "NOTE prefs-file: "+lastMovedText+"\n", "NOTE panel-file: "+lastMovedText+"\n")
+}
+
+func TestPreflightNoMoveNote(t *testing.T) {
+	o, out, selfTest, _ := prefsBed(t)
+	if err := Preflight(o); err != nil {
+		t.Fatal(err)
+	}
+	if !*selfTest {
+		t.Error("no self-test")
+	}
+	wantLines(t, out.String(), "PASS self-test\n", "NOTE prefs-file: no move during the preflight, "+lastMovedText+"\n", stillLine)
+}
+
+// The real Chrome can move this file, so a move must not make the gate depend on it.
+func TestPreflightMoveIsNoFailure(t *testing.T) {
+	o, out, _, moved := prefsBed(t)
+	o.SelfTest = func() error { setFileTime(t, moved.Path, later); return nil }
+	if err := Preflight(o); err != nil {
+		t.Fatal(err)
+	}
+	wantLines(t, out.String(), "PASS self-test\n", movedLine, stillLine)
+}
+
+func TestPreflightFailedCheckStillNotes(t *testing.T) {
+	o, out, selfTest, _ := prefsBed(t)
+	o.Grants = grantsOf(Grants{screenRecording: true, cliclick: true, frontKnown: true})
+	if err := Preflight(o); !errors.Is(err, errPreflight) {
+		t.Fatalf("err = %v", err)
+	}
+	if *selfTest {
+		t.Error("the self-test ran")
+	}
+	wantLines(t, out.String(), "SKIP self-test: a check failed\n", "NOTE prefs-file: "+lastMovedText+"\n", "NOTE panel-file: "+lastMovedText+"\n")
+}
+
+func TestPreflightSelfTestFailureNotesMove(t *testing.T) {
+	o, out, _, moved := prefsBed(t)
+	o.SelfTest = func() error { setFileTime(t, moved.Path, later); return errors.New("broke") }
+	if err := Preflight(o); !errors.Is(err, errPreflight) {
+		t.Fatalf("err = %v", err)
+	}
+	wantLines(t, out.String(), "FAIL self-test: broke\n", movedLine, stillLine)
+}
+
+// The first stamp comes before the checks, so a move during a check shows.
+func TestPreflightFirstStampBeforeChecks(t *testing.T) {
+	o, out, _, moved := prefsBed(t)
+	grants := o.Grants
+	o.Grants = func() (Grants, error) { setFileTime(t, moved.Path, later); return grants() }
+	if err := Preflight(o); err != nil {
+		t.Fatal(err)
+	}
+	wantLines(t, out.String(), movedLine, stillLine)
+}
+
+func TestPreflightMissingPrefsFile(t *testing.T) {
+	for _, dryRun := range []bool{true, false} {
+		o, out, _ := preflightBed(t)
+		o.DryRun = dryRun
+		o.PrefsFiles = []PrefsFile{{Label: "prefs-file", Path: filepath.Join(t.TempDir(), "none")}}
+		if err := Preflight(o); err != nil {
+			t.Fatalf("dry run %t: %v", dryRun, err)
+		}
+		wantLines(t, out.String(), "NOTE prefs-file: "+noFileText+"\n")
+	}
+}
+
+func TestPreflightNoFileListNoLine(t *testing.T) {
+	for _, dryRun := range []bool{true, false} {
+		o, out, _ := preflightBed(t)
+		o.DryRun = dryRun
+		if err := Preflight(o); err != nil {
+			t.Fatalf("dry run %t: %v", dryRun, err)
+		}
+		if strings.Contains(out.String(), "NOTE") {
+			t.Errorf("dry run %t: output = %q", dryRun, out.String())
+		}
 	}
 }

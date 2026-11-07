@@ -5,7 +5,7 @@
 //
 // Usage: scratch <verb> [flags]
 //
-// Exit codes: 0 ok, 1 failure, 2 bad usage, 3 focus guard. test/gate/README.md
+// Exit codes: 0 ok, 1 failure, 2 bad usage. test/gate/README.md
 // has the verbs. A script passes --owner $$ to start and adopt: the default owner
 // is the parent, and in $(scratch start) that is a subshell that ends at once.
 package main
@@ -51,9 +51,6 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case errors.As(err, &bad):
 		fmt.Fprintf(stderr, "scratch: %v\n", err)
 		return 2
-	case errors.Is(err, scratch.ErrFocus):
-		fmt.Fprintln(stderr, err)
-		return 3
 	default:
 		fmt.Fprintln(stderr, err)
 		return 1
@@ -185,11 +182,6 @@ func setup(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	bin, err := scratch.FindUIDrive()
-	if err != nil {
-		return err
-	}
-	h.Driver = scratch.UIDrive{Bin: bin}
 	id, err := h.Setup(scratch.SetupOptions{Ext: ext, Profile: f.profile, Owner: f.ownerOr(os.Getpid())})
 	if err != nil {
 		return err
@@ -344,9 +336,10 @@ func preflight(args []string, stdout, stderr io.Writer) error {
 	l, out := scratch.SelfTestLayout()
 	h := f.harnessOn(l, stderr)
 	o := scratch.PreflightOptions{
-		Chrome: h.Chrome,
-		DryRun: os.Getenv(scratch.EnvDryRun) == "1",
-		Out:    stdout,
+		Chrome:     h.Chrome,
+		DryRun:     os.Getenv(scratch.EnvDryRun) == "1",
+		Out:        stdout,
+		PrefsFiles: scratch.PrefsFiles(),
 	}
 	if bin, err := scratch.FindUIDrive(); err != nil {
 		o.Grants = func() (scratch.Grants, error) { return scratch.Grants{}, err }

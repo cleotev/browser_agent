@@ -7,7 +7,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -25,7 +24,8 @@ var (
 )
 
 func TestMain(m *testing.M) {
-	os.Exit(gatetest.Run(m, EnvChrome, EnvUIDrive, []string{EnvHome, EnvRoot, EnvOut, EnvDryRun}, &fakeBin, &scratchBin))
+	os.Exit(gatetest.Run(m, EnvChrome, EnvUIDrive, EnvPrefsHome,
+		[]string{EnvHome, EnvRoot, EnvOut, EnvDryRun}, &fakeBin, &scratchBin))
 }
 
 func newLayout(t *testing.T) Layout {
@@ -245,18 +245,13 @@ func waitDeadPid(t *testing.T, pid int, limit time.Duration) {
 	}
 }
 
-// fakeDriver records calls. Guard follows the front value: 0 means every pid is
-// front. moveAfter moves the front pid after that many keys.
+// fakeDriver records calls.
 type fakeDriver struct {
-	mu        sync.Mutex
-	calls     []string
-	front     int
-	guardErr  error
-	moveAfter int
-	keys      int
-	onPress   func() error
-	shotErr   error
-	listErr   error
+	mu      sync.Mutex
+	calls   []string
+	onPress func() error
+	shotErr error
+	listErr error
 }
 
 func (d *fakeDriver) record(call string) {
@@ -264,31 +259,6 @@ func (d *fakeDriver) record(call string) {
 	defer d.mu.Unlock()
 	d.calls = append(d.calls, call)
 }
-
-func (d *fakeDriver) sendKey(call string) error {
-	d.record(call)
-	d.keys++
-	if d.moveAfter > 0 && d.keys >= d.moveAfter {
-		d.front = -1
-	}
-	return nil
-}
-
-func (d *fakeDriver) activate(pid int) error { d.record("activate"); return nil }
-
-func (d *fakeDriver) guard(pid int) error {
-	d.record("guard")
-	if d.guardErr != nil {
-		return d.guardErr
-	}
-	if d.front != 0 && d.front != pid {
-		return ErrFocus
-	}
-	return nil
-}
-
-func (d *fakeDriver) key(pid int, spec string) error      { return d.sendKey("key " + spec) }
-func (d *fakeDriver) typeText(pid int, text string) error { return d.sendKey("type " + text) }
 
 func (d *fakeDriver) press(pid int, role, name string) error {
 	d.record("press " + role + " " + name)
@@ -317,10 +287,4 @@ func (d *fakeDriver) shot(pid int, png string) error {
 		return d.shotErr
 	}
 	return os.WriteFile(png, []byte("image"), 0o600)
-}
-
-func (d *fakeDriver) keyCalls() []string {
-	return slices.DeleteFunc(slices.Clone(d.calls), func(c string) bool {
-		return !strings.HasPrefix(c, "key ") && !strings.HasPrefix(c, "type ")
-	})
 }

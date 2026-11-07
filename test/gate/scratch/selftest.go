@@ -58,6 +58,9 @@ func (h *Harness) SelfTest(stubext, out string, w io.Writer) error {
 func (h *Harness) selfTest(stubext, out string, w io.Writer) error {
 	pass := func(name string) { fmt.Fprintf(w, "PASS %s\n", name) }
 	owner := os.Getpid()
+	if h.Driver == nil { // Before any Chrome: the press of Cancel needs uidrive.
+		return errors.New("scratch: the self-test needs uidrive")
+	}
 
 	if err := h.Prepare(out); err != nil {
 		return err

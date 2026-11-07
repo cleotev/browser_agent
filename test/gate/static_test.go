@@ -30,6 +30,7 @@ const (
 	chromeWord    = "google" + " chrome"
 	tellWord      = "tell" + " app" // Also the short form of AppleScript.
 	bundleWord    = "com.google" + ".chrome"
+	panelWord     = "openandsave" + "panelservice"
 	listWord      = "pg" + "rep"
 	signalWord    = "ki" + "ll"
 )
@@ -66,6 +67,12 @@ func bannedLine(line string) string {
 // scan returns one entry for each banned line under test/ and cmd/ and in the
 // Makefile. It walks the file system, so a file that is not committed counts.
 func scan(root string) ([]string, error) {
+	return scanWith(root, func(_, line string) string { return bannedLine(line) })
+}
+
+// scanWith is the walk of scan. rule gets the slash path from root and one line, and
+// returns why the line counts, or "".
+func scanWith(root string, rule func(rel, line string) string) ([]string, error) {
 	var hits []string
 	check := func(path string) error {
 		data, err := os.ReadFile(path)
@@ -76,9 +83,10 @@ func scan(root string) ([]string, error) {
 		if err != nil {
 			return err
 		}
+		rel = filepath.ToSlash(rel)
 		for i, line := range bytes.Split(data, []byte("\n")) {
-			if why := bannedLine(string(line)); why != "" {
-				hits = append(hits, fmt.Sprintf("%s:%d: %s", filepath.ToSlash(rel), i+1, why))
+			if why := rule(rel, string(line)); why != "" {
+				hits = append(hits, fmt.Sprintf("%s:%d: %s", rel, i+1, why))
 			}
 		}
 		return nil
@@ -210,6 +218,137 @@ func TestRepoHasNoBannedLine(t *testing.T) {
 	}
 	for _, hit := range hits {
 		t.Error(hit)
+	}
+}
+
+// prefsCode is the one code file that may name a real preferences file.
+const prefsCode = "test/gate/scratch/prefsfile.go"
+
+// prefsWords are the names of those files. A code line with one of them can reach
+// the file, and that also covers defaults on the domain.
+var prefsWords = []string{bundleWord, panelWord}
+
+// scanPrefsNames returns one entry for each line that names a preferences file, on
+// the walk of scan. A .md file may name them, because it runs nothing.
+func scanPrefsNames(root string) ([]string, error) {
+	return scanWith(root, func(rel, line string) string {
+		if strings.EqualFold(filepath.Ext(rel), ".md") {
+			return ""
+		}
+		line = strings.ToLower(line)
+		for _, word := range prefsWords {
+			if strings.Contains(line, word) {
+				return word
+			}
+		}
+		return ""
+	})
+}
+
+// prefsNameFaults returns each hit outside prefsCode, and each word that prefsCode
+// does not have. The second kind keeps a wrong word or a moved file from passing with
+// no hits at all.
+func prefsNameFaults(hits []string) []string {
+	var faults []string
+	found := map[string]bool{}
+	for _, hit := range hits {
+		if !strings.HasPrefix(hit, prefsCode+":") {
+			faults = append(faults, hit)
+			continue
+		}
+		for _, word := range prefsWords {
+			found[word] = found[word] || strings.HasSuffix(hit, ": "+word)
+		}
+	}
+	for _, word := range prefsWords {
+		if !found[word] {
+			faults = append(faults, prefsCode+" does not name "+word)
+		}
+	}
+	return faults
+}
+
+func TestPrefsNameInOneCodeFile(t *testing.T) {
+	root, err := repo.Root()
+	if err != nil {
+		t.Fatal(err)
+	}
+	hits, err := scanPrefsNames(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, fault := range prefsNameFaults(hits) {
+		t.Error(fault)
+	}
+}
+
+// This is the control of the test above: the scan finds a name in each kind of file
+// that the walk reaches, and only prefsCode may have one.
+func TestPrefsNameScanFindsPlanted(t *testing.T) {
+	root := t.TempDir()
+	writeTree(t, root, map[string]string{
+		prefsCode:               "// clean\n" + bundleWord + "\n" + panelWord + "\n",
+		"Makefile":              "all:\n\tdefaults read " + bundleWord + "\n",
+		"cmd/lba/a.go":          "// clean\n// " + strings.ToUpper(panelWord) + "\n",
+		"test/deep/er/b.sh":     "clean\n\nstat ~/Library/Preferences/com.google" + ".Chrome.plist\n",
+		"test/gate/a_test.go":   `"com.google" + ".chrome"` + "\n", // A split marker is no name.
+		"test/gate/README.md":   bundleWord + "\n" + strings.ToUpper(panelWord) + "\n",
+		"test/gate/C.MD":        bundleWord + "\n",
+		"test/gate/bin/uidrive": bundleWord + "\n", // A built program is not source.
+		"internal/x.go":         bundleWord + "\n", // Outside the walk.
+	})
+	hits, err := scanPrefsNames(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := prefsNameFaults(hits)
+	want := []string{
+		"Makefile:2: " + bundleWord,
+		"cmd/lba/a.go:2: " + panelWord,
+		"test/deep/er/b.sh:3: " + bundleWord,
+	}
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Errorf("faults:\n got %q\nwant %q", got, want)
+	}
+}
+
+// A code file that has lost a name must fail, or a wrong word could pass.
+func TestPrefsNameFaultsWithNoName(t *testing.T) {
+	root := t.TempDir()
+	writeTree(t, root, map[string]string{prefsCode: bundleWord + "\n", "Makefile": "", "cmd/a": "", "test/b": ""})
+	hits, err := scanPrefsNames(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{prefsCode + " does not name " + panelWord}
+	if got := prefsNameFaults(hits); !slices.Equal(got, want) {
+		t.Errorf("faults = %q, want %q", got, want)
+	}
+	if _, err := scanPrefsNames(t.TempDir()); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("empty folder: err = %v", err)
+	}
+}
+
+func TestPrefsCodeIsStatOnly(t *testing.T) {
+	root, err := repo.Root()
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(prefsCode)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(data, []byte("os.Stat(")) {
+		t.Errorf("%s has no os.Stat", prefsCode)
+	}
+	for _, word := range []string{"os.ReadFile", "os.Open", "os.Create", "os.WriteFile", "os.Remove", "os.Rename",
+		"os.Chtimes", "os.Chmod", "os.Chown", "os.Lchown", "os.Truncate", "os.Link", "os.Symlink", "os.CopyFS",
+		"syscall.", "unix.", "exec."} {
+		if bytes.Contains(data, []byte(word)) {
+			t.Errorf("%s has %s", prefsCode, word)
+		}
 	}
 }
 

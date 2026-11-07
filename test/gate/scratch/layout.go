@@ -17,12 +17,13 @@ import (
 
 // Environment variables of the harness.
 const (
-	EnvHome    = "LBA_TEST_CHROME_HOME"
-	EnvRoot    = "LBA_TEST_ROOT"
-	EnvOut     = "LBA_GATE_OUT"
-	EnvChrome  = "LBA_GATE_CHROME"
-	EnvUIDrive = "LBA_GATE_UIDRIVE"
-	EnvDryRun  = "GATE_DRY_RUN"
+	EnvHome      = "LBA_TEST_CHROME_HOME"
+	EnvRoot      = "LBA_TEST_ROOT"
+	EnvOut       = "LBA_GATE_OUT"
+	EnvChrome    = "LBA_GATE_CHROME"
+	EnvUIDrive   = "LBA_GATE_UIDRIVE"
+	EnvDryRun    = "GATE_DRY_RUN"
+	EnvPrefsHome = "LBA_GATE_PREFS_HOME"
 )
 
 // dataRel is Chrome's data folder relative to a home folder. It repeats the

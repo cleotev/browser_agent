@@ -31,7 +31,7 @@ var (
 )
 
 func TestMain(m *testing.M) {
-	os.Exit(gatetest.Run(m, scratch.EnvChrome, scratch.EnvUIDrive,
+	os.Exit(gatetest.Run(m, scratch.EnvChrome, scratch.EnvUIDrive, scratch.EnvPrefsHome,
 		[]string{scratch.EnvHome, scratch.EnvRoot, scratch.EnvOut, scratch.EnvDryRun}, &fakeBin, &scratchBin))
 }
 
@@ -40,11 +40,10 @@ const testedVersion = "156.0.8078.80"
 
 // bed is one prepared scratch run for the real program.
 type bed struct {
-	l       scratch.Layout
-	dir     string
-	log     string
-	mode    string
-	uidrive string // A fake uidrive. Empty leaves the path with no file.
+	l    scratch.Layout
+	dir  string
+	log  string
+	mode string
 }
 
 func newBed(t *testing.T, mode string) *bed {
@@ -75,9 +74,6 @@ func (b *bed) env() []string {
 		scratch.EnvChrome+"="+fakeBin,
 		"FAKECHROME_MODE="+b.mode, "FAKECHROME_LOG="+b.log, "FAKECHROME_TTL=30s",
 		"SCRATCH="+scratchBin)
-	if b.uidrive != "" {
-		env = append(env, scratch.EnvUIDrive+"="+b.uidrive)
-	}
 	return env
 }
 
@@ -253,7 +249,6 @@ func stubext(t *testing.T) string {
 func TestTeardownSetupProcessKilled(t *testing.T) {
 	t.Parallel()
 	b := newBed(t, "hang-cdp")
-	b.uidrive = writeFile(t, filepath.Join(b.dir, "uidrive"), "#!/bin/sh\nexit 0\n", 0o700)
 	setup := b.command("setup", "--ext", stubext(t), "--stop-wait", "3s")
 	if err := setup.Start(); err != nil {
 		t.Fatal(err)
@@ -600,15 +595,13 @@ func TestWatchRefusesRealHome(t *testing.T) {
 	}
 }
 
-func TestFocusGuardExitsThree(t *testing.T) {
+// setup sends no key, so it needs no uidrive: with no uidrive file it reaches the
+// load in Chrome, and the load error of the fake is what ends it.
+func TestSetupNeedsNoUidrive(t *testing.T) {
 	t.Parallel()
-	b := newBed(t, "ok")
-	b.uidrive = writeFile(t, filepath.Join(b.dir, "uidrive"), `#!/bin/sh
-case "$1" in guard) exit 3;; esac
-exit 0
-`, 0o700)
+	b := newBed(t, "load-error")
 	_, stderr, code := b.run(t, "setup", "--ext", stubext(t))
-	if code != 3 {
+	if code != 1 || !strings.Contains(stderr, "Extensions.loadUnpacked") || strings.Contains(stderr, "uidrive") {
 		t.Fatalf("exit %d: %s", code, stderr)
 	}
 	b.waitClean(t)
@@ -628,6 +621,10 @@ esac
 }
 
 var allGranted = grantState(true, true, false)
+
+// noPrefsNotes are the lines of a preflight on the path of TestMain. They show that
+// the path reached the program, so no run of it here stats a real file.
+var noPrefsNotes = []string{"NOTE prefs-file: no such file (stat only)\n", "NOTE panel-file: no such file (stat only)\n"}
 
 // listFiles returns every path under dir.
 func listFiles(t *testing.T, dir string) []string {
@@ -661,8 +658,8 @@ func TestDryRunStartsNoChrome(t *testing.T) {
 	if err != nil {
 		t.Errorf("preflight: %v", err)
 	}
-	for _, want := range []string{"PASS accessibility", "PASS screen recording", "PASS screen unlocked",
-		"PASS Chrome version: " + testedVersion, "PASS cliclick", "SKIP self-test"} {
+	for _, want := range append([]string{"PASS accessibility", "PASS screen recording", "PASS screen unlocked",
+		"PASS Chrome version: " + testedVersion, "PASS cliclick", "SKIP self-test"}, noPrefsNotes...) {
 		if !strings.Contains(string(out), want) {
 			t.Errorf("no %q in %q", want, out)
 		}
@@ -736,7 +733,7 @@ func TestMakeGatePreflightDryRun(t *testing.T) {
 			cmd.Env = gatetest.MakeEnv(scratch.EnvDryRun+"="+tc.dryRun, scratch.EnvChrome+"="+chrome,
 				scratch.EnvUIDrive+"="+uidrive, "TMPDIR="+tmp, "PATH="+stubs+":"+os.Getenv("PATH"))
 			out, err := cmd.CombinedOutput()
-			for _, want := range tc.want {
+			for _, want := range append(tc.want, noPrefsNotes...) {
 				if !strings.Contains(string(out), want) {
 					t.Errorf("no %q in %q", want, out)
 				}
