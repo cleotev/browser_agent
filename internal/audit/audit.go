@@ -5,6 +5,9 @@
 // with one from another goroutine or process. O_APPEND places each write at the
 // end of the file. That a whole line stays in one piece across processes is from
 // general knowledge, and TestTwoProcessesNoMixedLine covers it on this OS.
+//
+// This package writes each value as it gets it, and the daemon masks first (spec
+// section 6, item 8).
 package audit
 
 import (
@@ -114,8 +117,8 @@ func encode(line Line) ([]byte, error) {
 }
 
 // settle makes args safe to embed. Empty and non-nil args do not encode. Bytes
-// that are not JSON become a JSON string. json.Valid does not check UTF-8, and a
-// repeated-key object comes back from the daemon as raw bytes.
+// that are not JSON become a JSON string, and json.Valid does not check UTF-8. A
+// caller can pass such bytes, and the daemon masks such args first.
 func (s Start) settle() Line {
 	switch {
 	case len(s.Args) == 0:
