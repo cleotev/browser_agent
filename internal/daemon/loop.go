@@ -31,9 +31,11 @@ type recordKey struct{}
 
 // callRecord holds the facts of one tools/call for the audit log. The middleware
 // makes it and writes the start line, respond fills the end of it, and the
-// middleware writes the end line from it.
+// middleware writes the end line from it. Head and Args hold raw values, and the loop
+// key reads Args. head and maskArgs mask them for a line, so a line must come from
+// those two (spec section 6, item 8).
 type callRecord struct {
-	audit.Head // head sets Event and TS for each line.
+	audit.Head // head sets Event and TS for each line, and masks Tool and URL.
 
 	Method  string
 	Args    json.RawMessage
@@ -70,7 +72,7 @@ func (d *Daemon) recordCall(next mcp.MethodHandler) mcp.MethodHandler {
 		if call, ok := callOf(method, req); ok {
 			rec = d.newRecord(call)
 			ctx = context.WithValue(ctx, recordKey{}, rec)
-			d.writeAudit(audit.Start{Head: rec.head(audit.EventStart), Args: rec.Args})
+			d.writeAudit(audit.Start{Head: rec.head(audit.EventStart), Args: maskArgs(d.tools[call.Params.Name], rec.Args)})
 		}
 		res, err := next(ctx, method, req)
 		if rec != nil {
@@ -84,7 +86,8 @@ func (d *Daemon) recordCall(next mcp.MethodHandler) mcp.MethodHandler {
 }
 
 // newRecord returns the record of call. It takes the URL from the arguments, so a
-// call that ends before its handler has one on both lines.
+// call that ends before its handler has one on both lines. A tool with no URL field
+// on its allow list has none.
 func (d *Daemon) newRecord(call *mcp.CallToolRequest) *callRecord {
 	args := canonicalArgs(call.Params.Arguments)
 	return &callRecord{
@@ -93,7 +96,7 @@ func (d *Daemon) newRecord(call *mcp.CallToolRequest) *callRecord {
 			Client:     d.cfg.Identity.Name(),
 			ClientPath: d.cfg.Identity.Path(),
 			Tool:       call.Params.Name,
-			URL:        urlArg(args),
+			URL:        headURL(d.tools[call.Params.Name], args),
 		},
 		Args:  args,
 		Start: time.Now(),
@@ -107,10 +110,12 @@ func urlArg(args json.RawMessage) string {
 	return s
 }
 
-// head returns the keys that both audit lines of r have, as of now.
+// head returns the keys that both audit lines of r have, as of now, with Tool and URL
+// masked.
 func (r *callRecord) head(event string) audit.Head {
 	h := r.Head
 	h.Event, h.TS = event, audit.Stamp(time.Now())
+	h.Tool, h.URL = maskTool(h.Tool), maskURL(h.URL)
 	return h
 }
 
