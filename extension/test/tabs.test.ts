@@ -452,6 +452,21 @@ test("a failed cleanup close keeps the first error", async (t) => {
   assert.equal(errorsLogged().at(-1).message, "close failed");
 });
 
+// The join made the group and then failed, so the cleanup close must end that group
+// as tab_close does (spec 17.1, Tabs and groups, item 9).
+test("a join that fails after it made the group ungroups the tab before the cleanup close", async (t) => {
+  const { env, chrome } = await bootTabs(t);
+  chrome.tabGroups.failNext("update", "hunter2");
+
+  const { error } = await call(env, "open", "tab_open");
+
+  const [tabId] = chrome.tabs.removeCalls;
+  assert.deepEqual(error, refused("the tab group change"));
+  assert.deepEqual(chrome.tabs.ungroupCalls, [[tabId]]);
+  assert.equal(chrome.tabGroups.groups.size, 0);
+  assert.equal(chrome.tabs.closed.has(tabId), true);
+});
+
 // --- tab_close
 
 test("tab_close closes and removes before the answer", async (t) => {
@@ -548,6 +563,24 @@ test("a failed read of the group is logged and the close goes on", async (t) => 
   assert.deepEqual(result, { tab_id: tabId, result: { ok: true } });
   assert.deepEqual(chrome.tabs.ungroupCalls, []);
   assert.equal(errorsLogged().at(-1).message, "query failed");
+  assert.equal(chrome.tabs.closed.has(tabId), true);
+  assert.deepEqual(tabSets(env), {});
+});
+
+// The user moved the tab to a new group of the user's own, and the reconcile has not
+// run yet, so the tab is still in the set. Its close must not delete that group.
+test("tab_close of the one tab of a group that is not the client's does not ungroup", async (t) => {
+  const { env, chrome } = await bootTabs(t);
+  const tabId = await openBlank(env, "open");
+  const userGroup = 999;
+  chrome.tabGroups.groups.set(userGroup, { title: "mine", color: "red" } as any);
+  chrome.tabs.state.set(tabId, { ...chrome.tabs.state.get(tabId)!, groupId: userGroup });
+
+  const { result } = await call(env, "close", "tab_close", { tab_id: tabId });
+
+  assert.deepEqual(result, { tab_id: tabId, result: { ok: true } });
+  assert.deepEqual(chrome.tabs.ungroupCalls, []);
+  assert.equal(chrome.tabs.closed.has(tabId), true);
 });
 
 test("tab_close on a tab of another client gives unknown_tab and names no other tab", async (t) => {

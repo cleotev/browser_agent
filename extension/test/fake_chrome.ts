@@ -587,8 +587,10 @@ function fakeTabStrip(closePanel: (windowId: number) => void) {
       for (const tabId of ids) {
         if (tabs.closed.has(tabId)) throw new Error(`No tab with id: ${tabId}.`);
       }
+      // A tab in no group keeps its entry as it is, so an unknown id adds none.
       for (const tabId of ids) {
         const { groupId } = tabOf(tabId);
+        if (groupId === NO_GROUP) continue;
         tabs.state.set(tabId, { ...tabOf(tabId), groupId: NO_GROUP });
         leaveGroup(tabId, groupId);
       }
