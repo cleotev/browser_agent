@@ -3,7 +3,7 @@
 // `tab_id`, and tab_open has none, so it runs beside the tab's calls and a tab_close
 // can reach a tab that is still loading.
 
-import { stripFailure, tabFailure, tabGone } from "../cdp_errors.js";
+import { stripFailure, tabFailure, tabGone, tabStripBusy } from "../cdp_errors.js";
 import type { ToolHandler } from "../dispatch.js";
 import { ToolError, unknownTabError } from "../dispatch.js";
 import { joinGroup, stripCall } from "../group.js";
@@ -68,10 +68,27 @@ export const tabOpen: ToolHandler = async ({ client, args }) => {
   return { result: { tab_id: id, page: await loadedPage(client, id, url), result: {} }, cdp: [] };
 };
 
-// What `tabs.remove` does on a page with `beforeunload` is unverified. A hang ends
-// at the dispatch limit with the tab still in the set, which is then true.
+// Chrome saves every group, and the close of the last tab of a window keeps the saved
+// group, with its button on the bookmarks bar. The ungroup of the last tab of a group
+// deletes the saved group in each case (spec 17.1, Tabs and groups, item 9). The tab
+// then fires onUpdated with no group, so the reconcile of group.ts detaches it and
+// takes it out of the set, as for a tab that the user took back.
+async function endGroupOf(tabId: number): Promise<void> {
+  const { groupId } = await chrome.tabs.get(tabId);
+  if (groupId === chrome.tabGroups.TAB_GROUP_ID_NONE) return;
+  if ((await chrome.tabs.query({ groupId })).length !== 1) return;
+  await stripCall(() => chrome.tabs.ungroup(tabId));
+}
+
+// A failed end of the group must not block the close, and the remove reports a gone
+// tab and a busy strip. What `tabs.remove` does on a page with `beforeunload` is
+// unverified. A hang ends at the dispatch limit, and the set is then true: the tab
+// is in it, or it was the last tab of its group and is in no group and no set.
 export const tabClose: ToolHandler = async ({ args }) => {
   const tabId = args.tab_id as number;
+  await endGroupOf(tabId).catch((thrown) => {
+    if (!tabGone(thrown) && !tabStripBusy(thrown)) console.error(thrown);
+  });
   try {
     await stripCall(() => chrome.tabs.remove(tabId));
   } catch (thrown) {

@@ -382,7 +382,7 @@ type GroupOptions = {
 // and groups are on the fake chrome, so they outlive a restart of the worker. A tab
 // with no entry in `state` is in no group, in the first window.
 function fakeTabStrip(closePanel: (windowId: number) => void) {
-  const tabFailures = callFailures<"group" | "get" | "create" | "remove">();
+  const tabFailures = callFailures<"group" | "ungroup" | "query" | "get" | "create" | "remove">();
   const groupFailures = callFailures<"get" | "update">();
   const windowFailures = callFailures<WindowOp>();
   let nextGroup = 100;
@@ -409,21 +409,24 @@ function fakeTabStrip(closePanel: (windowId: number) => void) {
     return { id, ...tab };
   };
 
+  // A tab leaves its group, and a group with no tab goes, as at a close or an ungroup.
+  const leaveGroup = (tabId: number, groupId: number) => {
+    const group = tabGroups.groups.get(groupId);
+    if (group === undefined) return;
+    tabs.onUpdated.fire(tabId, { groupId: NO_GROUP });
+    if (tabsIn(groupId).length === 0) {
+      tabGroups.groups.delete(groupId);
+      tabGroups.onRemoved.fire({ ...group });
+    }
+  };
+
   // chrome.debugger is not part of this. Call debugger.closeTarget for a tab with
   // a session. `info` is the removeInfo beside windowId, and null fires with none.
   const closeTab = (tabId: number, info: object | null = { isWindowClosing: false }) => {
     const { groupId, windowId } = tabOf(tabId);
-    const group = tabGroups.groups.get(groupId);
-    const last = tabsIn(groupId).length === 1;
     tabs.state.delete(tabId);
     tabs.closed.add(tabId);
-    if (group !== undefined) {
-      tabs.onUpdated.fire(tabId, { groupId: NO_GROUP });
-      if (last) {
-        tabGroups.groups.delete(groupId);
-        tabGroups.onRemoved.fire({ ...group });
-      }
-    }
+    leaveGroup(tabId, groupId);
     if (info === null) tabs.onRemoved.fire(tabId);
     else tabs.onRemoved.fire(tabId, { windowId, ...info });
   };
@@ -513,6 +516,7 @@ function fakeTabStrip(closePanel: (windowId: number) => void) {
     closed: new Set<number>(),
     gets: 0,
     groupCalls: [] as GroupOptions[],
+    ungroupCalls: [] as number[][],
     createCalls: [] as { windowId?: number; url?: string; active?: boolean }[],
     removeCalls: [] as number[],
     failNext: tabFailures.failNext,
@@ -572,6 +576,29 @@ function fakeTabStrip(closePanel: (windowId: number) => void) {
         tabs.onUpdated.fire(tabId, { groupId: id });
       }
       return id;
+    },
+
+    // A tab in no group is no error, as in Chrome (from general knowledge).
+    async ungroup(tabIds: number | number[]) {
+      const ids = [tabIds].flat();
+      tabs.ungroupCalls.push(ids);
+      await flush(1);
+      tabFailures.check("ungroup");
+      for (const tabId of ids) {
+        if (tabs.closed.has(tabId)) throw new Error(`No tab with id: ${tabId}.`);
+      }
+      for (const tabId of ids) {
+        const { groupId } = tabOf(tabId);
+        tabs.state.set(tabId, { ...tabOf(tabId), groupId: NO_GROUP });
+        leaveGroup(tabId, groupId);
+      }
+    },
+
+    // Only the groupId filter, the one that the extension uses.
+    async query({ groupId }: { groupId: number }) {
+      await flush(1);
+      tabFailures.check("query");
+      return tabsIn(groupId).map((id) => ({ id, ...tabOf(id) }));
     },
   };
 
