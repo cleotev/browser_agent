@@ -790,6 +790,64 @@ func TestM1ChromePinScratchOnly(t *testing.T) {
 	}
 }
 
+// A full list of a dark tree has one row, as on G3 of 2026-11-07 after the lock. A row
+// that reads a dump must not take it as a window with no panel or no label (issue 91).
+func TestM1ChromeDarkTreeIsNoEvidence(t *testing.T) {
+	t.Parallel()
+	dir := cc1Bed(t, nil)
+	r := cc1Run(t, dir, "dark", cc2Copy(t))
+	for _, id := range []string{"T1", "UC8", "UC19"} {
+		want := strings.ToLower(id) + ".ax has 1 rows: a tree with no window is no evidence"
+		if line := cc1Line(r.out, "FAIL "+id+": "); !strings.Contains(line, want) {
+			t.Errorf("FAIL %s line %q, want %q:\n%s", id, line, want, r.out)
+		}
+	}
+	if r.code != 1 || !strings.Contains(r.out, "FAIL run: 3 steps failed") || !strings.Contains(r.out, "PASS END: ") {
+		t.Errorf("exit %d, want 1, 3 failed steps, and END:\n%s", r.code, r.out)
+	}
+	if strings.Contains(r.out, "the screen locked") {
+		t.Errorf("an open screen read as locked:\n%s", r.out)
+	}
+}
+
+// A step that fails with the screen locked names the lock, keeps its note in a NOTE,
+// and no later step runs. END still runs, because it needs no screen and it proves that
+// the real Chrome stayed untouched (issue 91).
+func TestM1ChromeLockStopsTheLivePart(t *testing.T) {
+	t.Parallel()
+	dir := cc1Bed(t, nil)
+	cc2Write(t, filepath.Join(dir, "locked"), "", 0o600)
+	r := cc1Run(t, dir, "dark", cc2Copy(t))
+	if line := cc1Line(r.out, "FAIL T1: "); line != "FAIL T1: the screen locked" {
+		t.Errorf("FAIL T1 line %q:\n%s", line, r.out)
+	}
+	if line := cc1Line(r.out, "NOTE T1: "); !strings.Contains(line, "the step saw: t1.ax has 1 rows") {
+		t.Errorf("NOTE T1 line %q:\n%s", line, r.out)
+	}
+	if !strings.Contains(r.out, "PASS CC1-BIND: ") || !strings.Contains(r.out, "PASS END: ") {
+		t.Errorf("CC1-BIND or END did not pass:\n%s", r.out)
+	}
+	later := cc1IDs[slices.Index(cc1IDs, "T1")+1 : len(cc1IDs)-1]
+	for _, id := range later {
+		if line := cc1Line(r.out, "FAIL "+id+": "); line != "FAIL "+id+": not run, the screen locked" {
+			t.Errorf("FAIL %s line %q", id, line)
+		}
+	}
+	if want := fmt.Sprintf("FAIL run: %d steps failed", 1+len(later)); r.code != 1 || !strings.Contains(r.out, want) {
+		t.Errorf("exit %d, want 1 and %q:\n%s", r.code, want, r.out)
+	}
+	rows := cc2Read(t, filepath.Join(dir, "gate", "out", "M1.md"))
+	for _, want := range []string{"| T1 | FAIL | the screen locked. The step saw: t1.ax has 1 rows", "| T2 | FAIL | not run, the screen locked |"} {
+		if !strings.Contains(rows, want) {
+			t.Errorf("no %q in M1.md:\n%s", want, rows)
+		}
+	}
+	// The lock read names no pid, and each other uidrive call names the pid of its step.
+	if _, _, _ = m1WantPidRule(t, r.log); !slices.Contains(r.log, "uidrive check") {
+		t.Errorf("no lock read in the log: %q", r.log)
+	}
+}
+
 // UC3-fields reads the output of UC3-hidden, and the output folder outlives a run. So
 // the file of an earlier run must not pass a row whose probe never ran, and the row
 // must stop before it reads fields.html.

@@ -439,6 +439,13 @@ type stubFail struct {
 	code int
 }
 
+// awakePath is the display hold of the live gate targets, and awakeCall is the log line
+// of its stub when make passes its own pid (issue 91).
+const (
+	awakePath = "test/gate/awake.sh"
+	awakeCall = "awake with the pid of make"
+)
+
 // makeBed is a temp dir with a copy of the Makefile and stub tools. The stubs
 // log each call, so a test can read what make ran and in what order.
 type makeBed struct {
@@ -478,6 +485,10 @@ func newMakeBed(t *testing.T, opts bedOptions) *makeBed {
 	writeStub(t, filepath.Join(b.bin, "swiftc"), "swiftc", opts.swiftFail, "")
 	// A test reaches this stub with GATE_BIN=<b.bin> on the make line.
 	writeStub(t, filepath.Join(b.bin, "scratch"), "scratch", stubFail{}, "")
+	// The display hold of a live gate target. It starts no caffeinate. It reads one pid,
+	// its argument, and logs whether that pid runs make.
+	writeFile(t, b.path(awakePath), "#!/bin/sh\ncomm=$(ps -o comm= -p \"$1\")\n"+
+		"case ${comm##*/} in *make) echo \""+awakeCall+"\" ;; *) echo \"awake $* is no make\" ;; esac >> \"$STUB_LOG\"\n", 0o755)
 
 	if opts.extension {
 		// Explicit times, so that no test depends on how fast the clock moves.
@@ -878,18 +889,32 @@ func TestMakeGatePreflightRunsTools(t *testing.T) {
 		if out, err := b.make(t, "gate-preflight", "GATE_BIN="+b.bin); err != nil {
 			t.Fatalf("make: %v\n%s", err, out)
 		}
-		b.wantCalls(t, append(gateToolCalls(b.bin), "scratch preflight")...)
+		b.wantCalls(t, slices.Concat([]string{awakeCall}, gateToolCalls(b.bin), []string{"scratch preflight"})...)
 	})
 	t.Run("a failed go build stops the run", func(t *testing.T) {
 		b := newMakeBed(t, bedOptions{goFail: stubFail{"build -tags", 8}})
 		b.wantFails(t, "gate-preflight", 8, "GATE_BIN="+b.bin)
-		b.wantCalls(t, gateToolCalls(b.bin)...)
+		b.wantCalls(t, append([]string{awakeCall}, gateToolCalls(b.bin)...)...)
 	})
 	t.Run("a failed check fails make", func(t *testing.T) {
 		b := newMakeBed(t, bedOptions{})
 		writeStub(t, filepath.Join(b.bin, "scratch"), "scratch", stubFail{"preflight", 1}, "")
 		b.wantFails(t, "gate-preflight", 1, "GATE_BIN="+b.bin)
+		b.wantCalls(t, slices.Concat([]string{awakeCall}, gateToolCalls(b.bin), []string{"scratch preflight"})...)
+	})
+	t.Run("a dry run holds no display", func(t *testing.T) {
+		b := newMakeBed(t, bedOptions{})
+		out, err := b.make(t, "gate-preflight", "GATE_BIN="+b.bin, "GATE_DRY_RUN=1")
+		if err != nil || !strings.Contains(out, "SKIP display hold: a dry run\n") {
+			t.Fatalf("make: %v\n%s", err, out)
+		}
 		b.wantCalls(t, append(gateToolCalls(b.bin), "scratch preflight")...)
+	})
+	t.Run("a failed hold stops before the tools", func(t *testing.T) {
+		b := newMakeBed(t, bedOptions{})
+		writeFile(t, b.path(awakePath), "#!/bin/sh\nexit 6\n", 0o755)
+		b.wantFails(t, "gate-preflight", 6, "GATE_BIN="+b.bin)
+		b.wantCalls(t)
 	})
 }
 
@@ -900,7 +925,7 @@ func TestMakeAcceptanceChrome(t *testing.T) {
 	const script = "test/acceptance/m1_chrome.sh"
 	label := "m1_chrome M1_BIN=$M1_BIN"
 	calls := func(bin string) []string {
-		return slices.Concat([]string{goBuildCall}, gateToolCalls(bin), []string{tagLbaCall(bin), gateProbeServerCall(bin)})
+		return slices.Concat([]string{awakeCall, goBuildCall}, gateToolCalls(bin), []string{tagLbaCall(bin), gateProbeServerCall(bin)})
 	}
 	t.Run("the tagged lba comes before the script", func(t *testing.T) {
 		b := newMakeBed(t, bedOptions{})
@@ -921,7 +946,7 @@ func TestMakeAcceptanceChrome(t *testing.T) {
 		writeStub(t, b.path(script), label, stubFail{}, "")
 		writeStub(t, filepath.Join(b.bin, "go"), `go CGO_ENABLED=$CGO_ENABLED`, stubFail{"build -tags lbatest -o " + b.bin + "/lba", 9}, "")
 		b.wantFails(t, "acceptance-chrome", 9, "GATE_BIN="+b.bin)
-		b.wantCalls(t, calls(b.bin)[:4]...)
+		b.wantCalls(t, calls(b.bin)[:5]...)
 	})
 }
 
@@ -949,7 +974,7 @@ func TestMakeInvestigate(t *testing.T) {
 	)
 	t.Setenv("GATE_DRY_RUN", "")
 	toPreflight := func(bin string) []string {
-		return append(gateToolCalls(bin), "scratch preflight")
+		return slices.Concat([]string{awakeCall}, gateToolCalls(bin), []string{"scratch preflight"})
 	}
 	tools := func(bin string) []string {
 		return slices.Concat(toPreflight(bin), []string{
@@ -1021,7 +1046,10 @@ func TestMakeInvestigate(t *testing.T) {
 				t.Fatalf("make: %v\n%s", err, out)
 			}
 			want := tools(b.bin)
-			want[2] = "scratch dry=" + tc.wantDry + " preflight"
+			if tc.wantDry == "1" {
+				want = want[1:] // A dry run holds no display.
+			}
+			want[slices.Index(want, "scratch preflight")] = "scratch dry=" + tc.wantDry + " preflight"
 			b.wantCalls(t, append(want, strings.TrimSpace("run.sh M1_BIN="+b.bin+" "+tc.wantArg))...)
 		})
 	}
@@ -1067,7 +1095,11 @@ func TestMakeGateToolsSwiftFailureStops(t *testing.T) {
 		t.Run(target, func(t *testing.T) {
 			b := newMakeBed(t, bedOptions{swiftFail: stubFail{"-O", 7}})
 			b.wantFails(t, target, 7, "GATE_BIN="+b.bin)
-			b.wantCalls(t, gateToolCalls(b.bin)[0])
+			want := []string{gateToolCalls(b.bin)[0]}
+			if target == "gate-preflight" {
+				want = append([]string{awakeCall}, want...)
+			}
+			b.wantCalls(t, want...)
 		})
 	}
 }

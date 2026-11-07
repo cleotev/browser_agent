@@ -25,13 +25,25 @@ const lcStubPid = "1000001"
 // holds the tab of an open menu, groupmenu marks an open bubble of the group header, front
 // holds the tab in front, page marks the extensions page, dragged marks a drag that ended,
 // and windows.before and windows.after are the window lists. mode has the words that change
-// what a press does. Any other list answers no match, and any other call exits 0.
+// what a press does, and two more: dark makes each no match a walk of 2 nodes, as after the
+// lock of G3 on 2026-11-07, and locked makes check read a locked screen. Any other list
+// answers no match, and any other call exits 0.
 const lcStubUI = `#!/bin/bash
 printf '%s\n' "$*" >> "$STUB/calls"
+has() { grep -qw "$1" "$STUB/mode" 2> /dev/null; }
+# miss is a no match, with the text of the real tool. A dark tree has the application and
+# its menu bar.
+miss() {
+  if has dark; then echo 'uidrive: no match in 2 nodes' >&2; else echo 'uidrive: no match in 140 nodes' >&2; fi
+  exit 4
+}
+if [ "$1" = check ]; then
+  if has locked; then echo screen_locked=true; else echo screen_locked=false; fi
+  exit 0
+fi
 verb=$1
 shift 2
 args="$*"
-has() { grep -qw "$1" "$STUB/mode" 2> /dev/null; }
 drop() { grep -vx "$1" "$STUB/tabs" > "$STUB/tabs.new"; mv "$STUB/tabs.new" "$STUB/tabs"; }
 case "$verb $args" in
   activate* | shot*) exit 0 ;;
@@ -43,15 +55,15 @@ case "$verb $args" in
   drag*) touch "$STUB/dragged"; echo "held 1,2"; echo released; exit 0 ;;
   "list --role AXRadioButton --name "*)
     t=${args#*--name }
-    grep -qx "$t" "$STUB/tabs" 2> /dev/null || exit 4
+    grep -qx "$t" "$STUB/tabs" 2> /dev/null || miss
     echo "[0] role=AXRadioButton depth=5 AXTitle=\"$t\" frame=10,20,30,40"
     exit 0
     ;;
-  "list --role AXMenuItem --name Close") [ -e "$STUB/menu" ] || exit 4; echo '[0] role=AXMenuItem depth=3 AXTitle="Close"'; exit 0 ;;
+  "list --role AXMenuItem --name Close") [ -e "$STUB/menu" ] || miss; echo '[0] role=AXMenuItem depth=3 AXTitle="Close"'; exit 0 ;;
   "list --role AXWindow --name "*)
     t=${args#*--name }
     has shown && exit 0
-    [ "$(cat "$STUB/front" 2> /dev/null)" = "$t" ] || exit 4
+    [ "$(cat "$STUB/front" 2> /dev/null)" = "$t" ] || miss
     echo "[0] role=AXWindow depth=1 AXTitle=\"$t - Google Chrome\""
     exit 0
     ;;
@@ -73,24 +85,24 @@ case "$verb $args" in
     has press_err && exit 1
     exit 0
     ;;
-  "list --role AXButton --name Delete Group") [ -e "$STUB/sheet" ] || exit 4; exit 0 ;;
+  "list --role AXButton --name Delete Group") [ -e "$STUB/sheet" ] || miss; exit 0 ;;
   "press --role AXMenu --action AXCancel") rm -f "$STUB/menu"; exit 0 ;;
   "press --menu --role AXMenuItem --name Close Tab") has no_bar_item || drop "$(cat "$STUB/front")"; exit 0 ;;
   "list --role AXTabGroup --contains lba-uc15")
-    has no_header && exit 4
+    has no_header && miss
     has header_stays && exit 0
-    [ -s "$STUB/tabs" ] || exit 4
+    [ -s "$STUB/tabs" ] || miss
     echo '[0] role=AXTabGroup depth=5 AXDescription=" group agent · lba-uc15 - 2 Tabs" frame=10,20,30,40'
     exit 0
     ;;
   "press --role AXTabGroup --contains lba-uc15 --action AXShowMenu")
-    has no_header && exit 4
+    has no_header && miss
     touch "$STUB/groupmenu"
     has show_err && exit 1
     exit 0
     ;;
   "list --role AXButton --name Close group")
-    [ -e "$STUB/groupmenu" ] || exit 4
+    [ -e "$STUB/groupmenu" ] || miss
     echo '[0] role=AXButton depth=7 AXTitle="Close group ⌃⌘W"'
     exit 0
     ;;
@@ -98,7 +110,7 @@ case "$verb $args" in
     has group_stale || : > "$STUB/tabs"
     exit 0
     ;;
-  "list --contains right view") has split && exit 0; exit 4 ;;
+  "list --contains right view") has split && exit 0; miss ;;
   "press --menu --role AXMenuItem --name Extensions")
     echo '2 matches' >&2
     exit 5
@@ -115,7 +127,7 @@ case "$verb $args" in
     [ -e "$STUB/page" ] && echo '[1] role=AXButton depth=13 AXTitle="Reload"'
     exit 0
     ;;
-  list*) exit 4 ;;
+  list*) miss ;;
 esac
 exit 0
 `
@@ -188,6 +200,9 @@ func lcScriptEffects(t *testing.T) {
 		{"pulled", lcEffectPulled},
 		{"cancel_close", lcEffectCancelClose},
 		{"cancel_order", lcEffectCancelOrder},
+		{"dark_tree", lcEffectDarkTree},
+		{"find_tab_miss", lcEffectFindTabMiss},
+		{"lock", lcEffectLock},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -723,4 +738,107 @@ func lcEffectCancelOrder(t *testing.T) {
 			lcWantAll(t, stdout, c.want)
 		})
 	}
+}
+
+// lcEffectDarkTree holds the rule of issue 91: a no match on a tree of 2 nodes or less is
+// no evidence. On G3 of 57e5d05 the screen locked, each walk saw 2 nodes, and UC15-TAB
+// read its tab as gone. The rows run on the stub, and the last checks that the reader of
+// ui_seen fits the text of uidrive.
+func lcEffectDarkTree(t *testing.T) {
+	for _, c := range []struct {
+		name, mode, body, want string
+	}{
+		{"a gone tab on a tree with a window", "", `ui_absent --role AXRadioButton --name "LBA gone"; printf 'rc=%s\n' "$?"`, "rc=0"},
+		{"a gone tab on a dark tree", "dark", `ui_absent --role AXRadioButton --name "LBA gone"; printf 'rc=%s\n' "$?"`, "rc=1"},
+		{"a dark tree reads 6", "dark", `ui_seen --role AXRadioButton --name "LBA gone"; printf 'rc=%s\n' "$?"`, "rc=6"},
+		{"a match on a dark tree is still a match", "dark", `ui_seen --role AXRadioButton --name "LBA text"; printf 'rc=%s\n' "$?"`, "rc=0"},
+		{"a press that closed the tab, then a dark tree", "dark", `close_tab "LBA hidden"; printf 'rc=%s\n' "$?"`, "rc=1"},
+		{"no split view on a tree with a window", "", `printf 'split=%s\n' "$(split_view)"`, "split=no"},
+		{"no split view read on a dark tree", "dark", `printf 'split=%s\n' "$(split_view)"`, "split=unknown"},
+		{"a split view", "split dark", `printf 'split=%s\n' "$(split_view)"`, "split=yes"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			s := lcStub{mode: c.mode, tabs: []string{"LBA text", "LBA hidden"}}
+			stdout, _ := s.run(t, c.body)
+			if !strings.Contains(stdout, c.want+"\n") {
+				t.Errorf("want %q:\n%s", c.want, stdout)
+			}
+		})
+	}
+	t.Run("no count in the text", func(t *testing.T) {
+		t.Parallel()
+		s := lcStub{files: map[string]string{"mode": "\n"}}
+		// A no match with no count, as from a tool of another form, is no evidence.
+		stdout, _ := s.run(t, `ui() { return 4; }; ui_absent --role AXRadioButton --name x; printf 'rc=%s\n' "$?"`)
+		if !strings.Contains(stdout, "rc=1\n") {
+			t.Errorf("want rc=1:\n%s", stdout)
+		}
+	})
+	t.Run("the reader fits uidrive", func(t *testing.T) {
+		root, path := lcScriptPath(t)
+		if !strings.Contains(cc2Read(t, path), "\n  "+lcNoMatchReader+"\n") {
+			t.Errorf("ui_seen has no line %q", lcNoMatchReader)
+		}
+		swift := cc2Read(t, filepath.Join(root, "test", "gate", "uidrive", "main.swift"))
+		for _, want := range []string{`fputs("uidrive: \(message)\n", stderr)`, `die(Exit.noMatch, "no match in \(nodes) nodes")`} {
+			if !strings.Contains(swift, want) {
+				t.Errorf("main.swift has no %q, so the reader of ui_seen may not fit", want)
+			}
+		}
+		re := regexp.MustCompile(`^uidrive: no match in ([0-9][0-9]*) nodes$`)
+		if m := re.FindStringSubmatch("uidrive: no match in 2 nodes"); m == nil || m[1] != "2" {
+			t.Errorf("the pattern does not read the text of die: %v", m)
+		}
+	})
+}
+
+// lcEffectFindTabMiss: a miss leaves no row, so a later step cannot print the row of an
+// older tab, as PULLED-TAB did on G3 of 57e5d05.
+func lcEffectFindTabMiss(t *testing.T) {
+	s := lcStub{tabs: []string{"LBA text"}}
+	stdout, _ := s.run(t, `find_tab "LBA text"; printf 'rc1=%s row1=%s\n' "$?" "$TAB_ROW"; find_tab "LBA state"; printf 'rc2=%s row2=%s.\n' "$?" "$TAB_ROW"`)
+	lcWantAll(t, stdout, []string{`rc1=0 row1=[0] role=AXRadioButton depth=5 AXTitle="LBA text"`, "rc2=1 row2=.\n"})
+}
+
+// lcEffectLock runs the step loop with steps that fail. With the screen locked, the first
+// FAIL names the lock and keeps what the step saw in a NOTE, and no later step runs.
+func lcEffectLock(t *testing.T) {
+	const steps = `ensure_chrome() { return 0; }
+probe_stop() { :; }
+step_T3() { fail T3 "no bar before the quit"; }
+step_UC13() { pass UC13 ran; }
+step_UC14() { pass UC14 ran; }
+SELECTED=(T3 UC13 UC14)
+run_steps
+printf 'passed=%s failed=%s locked=%s\n' "$PASSED" "$FAILED" "$LOCKED"
+`
+	for _, c := range []struct {
+		name, mode string
+		want, not  []string
+	}{
+		{"the screen locked", "locked",
+			[]string{"FAIL T3: the screen locked\n", "NOTE T3: the step saw: no bar before the quit\n",
+				"FAIL UC13: not run, the screen locked\n", "FAIL UC14: not run, the screen locked\n", "passed=0 failed=3 locked=1\n"},
+			[]string{"FAIL T3: no bar", "PASS UC13", "PASS UC14"}},
+		{"the screen is open", "",
+			[]string{"FAIL T3: no bar before the quit\n", "PASS UC13: ran\n", "PASS UC14: ran\n", "passed=2 failed=1 locked=0\n"},
+			[]string{"the screen locked"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			stdout, _ := lcStub{mode: c.mode}.run(t, steps)
+			lcWantAll(t, stdout, c.want)
+			for _, not := range c.not {
+				if strings.Contains(stdout, not) {
+					t.Errorf("%q in:\n%s", not, stdout)
+				}
+			}
+		})
+	}
+	t.Run("no lock check outside a step", func(t *testing.T) {
+		t.Parallel()
+		stdout, _ := lcStub{mode: "locked"}.run(t, `fail teardown "a real pid went away"`)
+		lcWantAll(t, stdout, []string{"FAIL teardown: a real pid went away\n"})
+	})
 }

@@ -1283,6 +1283,10 @@ func lcWrongTabAtOnce(t *testing.T, b launchChainTools) {
 	p.wantCleanEnd()
 }
 
+// lcNoMatchReader is the line of ui_seen that reads the node count of a no match. It
+// must fit the text of die in test/gate/uidrive/main.swift: lcEffectDarkTree holds both.
+const lcNoMatchReader = `nodes=$(sed -n 's/^uidrive: no match in \([0-9][0-9]*\) nodes$/\1/p' "$err")`
+
 // lcSteps is the step order of test/acceptance/m1_lifecycle.sh.
 var lcSteps = []string{
 	"T3", "UC13", "UC14", "CANCEL-ORDER", "CANCEL-CLOSE", "UC15-TAB", "UC15-GROUP", "UC17", "UC20-STDIN",
@@ -1511,7 +1515,11 @@ func lcWantShellLines(t *testing.T, code []lcShellLine) {
 		if strings.Contains(line, "UIDRIVE") || strings.Contains(line, "uidrive") {
 			assign := l.fn == "" && line == "UIDRIVE=$GATE_BIN/uidrive"
 			call := l.fn == "ui" && line == `run_bounded 45 "$UIDRIVE" "$verb" "$SCRATCH_PID" "$@"`
-			if !assign && !call {
+			// The lock read names no pid, so it needs none of the guards of ui.
+			check := l.fn == "screen_locked" && line == `out=$(run_bounded 20 "$UIDRIVE" check 2>> "$LOG") || return 1`
+			// ui_seen reads the text of a no match, which names no pid.
+			text := l.fn == "ui_seen" && line == lcNoMatchReader
+			if !assign && !call && !check && !text {
 				t.Errorf("the UI tool outside ui: %q in %q", line, l.fn)
 			}
 		}

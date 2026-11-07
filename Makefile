@@ -3,7 +3,7 @@ export CGO_ENABLED := 0
 EXT_PRESENT := $(wildcard extension/package.json)
 EXT_STAMP := extension/node_modules/.stamp
 
-.PHONY: build test vet gate-tools gate-preflight gate-lba gate-run-tools \
+.PHONY: build test vet gate-tools gate-awake gate-preflight gate-lba gate-run-tools \
 	acceptance-chrome acceptance-lifecycle investigate-tool investigate toolsize
 
 # Each target installs through a sub-make and runs tsc, so two targets under -j
@@ -41,7 +41,18 @@ gate-tools:
 	swiftc -O -o "$(GATE_BIN)/uidrive" test/gate/uidrive/main.swift
 	go build -tags lbatest -o "$(GATE_BIN)/scratch" ./test/gate/scratch/cmd/scratch
 
-gate-preflight: gate-tools
+# Each live gate target holds the display awake until this make ends, so the screen does
+# not lock in the run (issue 91). A target runs its recipe once for each make, so one
+# hold covers the builds and the run. The pid of make is the parent of the recipe shell.
+# A dry run starts no Chrome, so it holds nothing.
+gate-awake:
+ifeq ($(GATE_DRY_RUN),1)
+	@echo "SKIP display hold: a dry run"
+else
+	@test/gate/awake.sh "$$PPID"
+endif
+
+gate-preflight: gate-awake gate-tools
 	"$(GATE_BIN)/scratch" preflight
 
 # The lba of a gate needs the tag: a build with no tag reaches the real Chrome, and
@@ -54,13 +65,13 @@ gate-run-tools: build gate-tools gate-lba
 	go build -o "$(GATE_BIN)/" ./test/probe ./test/server
 
 # G1. It starts a scratch Chrome, so it is not part of test. Run gate-preflight first.
-acceptance-chrome: gate-run-tools
+acceptance-chrome: gate-awake gate-run-tools
 	M1_BIN="$(GATE_BIN)" test/acceptance/m1_chrome.sh
 
 # G3 of spec 17.1: the fake side, then the live script. GATE_DRY_RUN=1 makes the
 # script start nothing. Both always run, so a red test row cannot hide the script. No
 # line that holds both may name $(MAKE): make -n would run that line.
-acceptance-lifecycle: gate-tools
+acceptance-lifecycle: gate-awake gate-tools
 	@$(MAKE) -s --no-print-directory $(EXT_STAMP)
 	@rc=0; \
 	go test -count=1 -timeout 8m -tags lbatest ./test/acceptance/ -run TestLifecycle || rc=1; \
@@ -71,10 +82,11 @@ investigate-tool:
 	mkdir -p "$(GATE_BIN)"
 	go build -o "$(GATE_BIN)/investigate" ./test/investigate
 
-# G2. It starts scratch Chromes, so it is not part of test. The preflight comes first,
-# so it fails before npm ci, and .NOTPARALLEL keeps that order under -j. A dry preflight
-# must not lead to a real run, so this reads GATE_DRY_RUN as scratch does.
-investigate: gate-preflight gate-run-tools investigate-tool
+# G2. It starts scratch Chromes, so it is not part of test. The preflight comes first
+# after the hold, so it fails before npm ci, and .NOTPARALLEL keeps that order under -j.
+# The hold lasts through the builds. A dry preflight must not lead to a real run, so
+# this reads GATE_DRY_RUN as scratch does.
+investigate: gate-awake gate-preflight gate-run-tools investigate-tool
 	M1_BIN="$(GATE_BIN)" test/investigate/run.sh $(if $(filter 1,$(GATE_DRY_RUN)),--dry-run)
 
 # No Chrome and no swiftc.

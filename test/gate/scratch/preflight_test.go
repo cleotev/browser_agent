@@ -217,6 +217,48 @@ func TestPreflightSelfTestFailure(t *testing.T) {
 	}
 }
 
+// A self-test that fails while the screen locked names the lock first, and asks a person
+// to unlock, as the lock check before it does (issue 91). A lock read that fails, or an
+// open screen, keeps the plain error.
+func TestPreflightSelfTestFailureWithLock(t *testing.T) {
+	open := Grants{accessibility: true, screenRecording: true, cliclick: true, frontKnown: true}
+	locked := open
+	locked.screenLocked = true
+	for _, c := range []struct {
+		name   string
+		second func() (Grants, error)
+		want   string
+		person bool
+	}{
+		{"the screen locked", func() (Grants, error) { return locked, nil }, "FAIL self-test: the screen locked; the self-test saw: no Cancel button\n", true},
+		{"the screen is open", func() (Grants, error) { return open, nil }, "FAIL self-test: no Cancel button\n", false},
+		{"no lock read", func() (Grants, error) { return Grants{}, errors.New("no uidrive") }, "FAIL self-test: no Cancel button\n", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			o, out, _ := preflightBed(t)
+			reads := 0
+			o.Grants = func() (Grants, error) {
+				reads++
+				if reads == 1 {
+					return open, nil
+				}
+				return c.second()
+			}
+			o.SelfTest = func() error { return errors.New("no Cancel button") }
+			if err := Preflight(o); !errors.Is(err, errPreflight) {
+				t.Fatalf("err = %v", err)
+			}
+			if reads != 2 {
+				t.Errorf("%d reads of the grants, want 2", reads)
+			}
+			wantLines(t, out.String(), c.want)
+			if got := strings.Contains(out.String(), "NEEDS PERSON: "+needUnlock); got != c.person {
+				t.Errorf("unlock asked %v, want %v: %q", got, c.person, out.String())
+			}
+		})
+	}
+}
+
 // prefsBed adds two fixture files to a bed. A test moves the first one.
 func prefsBed(t *testing.T) (PreflightOptions, *bytes.Buffer, *bool, PrefsFile) {
 	t.Helper()

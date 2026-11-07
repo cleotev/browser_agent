@@ -6,7 +6,8 @@
 # of macOS, so no process has it. A stub sends no signal. The modes named ui-* act on
 # the presses of row UC8 only, so one row fails and row T1 stays good. A file under
 # canned/ gives each answer of run.sh, and a request that a real Chrome sends becomes a
-# line of server.log when the call that causes it runs.
+# line of server.log when the call that causes it runs. The file locked in
+# $M1STUB_DIR makes uidrive check read a locked screen, with any mode.
 set -eu
 
 dir=$M1STUB_DIR
@@ -127,6 +128,9 @@ case ${0##*/} in
   uidrive)
     log "uidrive $*"
     case $1 in
+      check) # The file locked stands for a locked screen.
+        if [ -e "$dir/locked" ]; then echo screen_locked=true; else echo screen_locked=false; fi
+        ;;
       press | click-on)
         case "$mode $*" in 'quit-fail '*Quit*) exit 1 ;; esac
         case $* in *Cancel*) : > "$dir/cancel-pressed" ;; esac
@@ -162,6 +166,13 @@ case ${0##*/} in
         esac
         ;;
       list)
+        # A dark tree, as when the screen locked on G3 of 2026-11-07: the application
+        # and its menu bar. A full list gives one row, and a select finds no match.
+        if [ "$mode" = dark ]; then
+          [ "$#" = 2 ] || { echo 'uidrive: no match in 2 nodes' >&2; exit 4; }
+          echo '[0] role=AXApplication depth=0 AXTitle="Chrome"'
+          exit 0
+        fi
         # The prompt opens late, so the first look in a real run finds no button.
         case $* in *Decline*) [ "$(next decline-list)" != 1 ] || exit 4 ;; esac
         case "$mode $*" in 'no-cancel '*Cancel*) exit 1 ;; esac

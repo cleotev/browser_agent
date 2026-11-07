@@ -432,6 +432,8 @@ func m1WantPidRule(t *testing.T, log []string) (pids map[string]bool, stops, pre
 		case f[0] == "printed":
 			pid = f[1]
 			pids[pid] = true
+		case line == "uidrive check":
+			// The lock read of m1_step names no pid, so it acts on no Chrome (issue 91).
 		case f[0] == "uidrive":
 			if len(f) < 3 || pid == "" || f[2] != pid {
 				t.Errorf("%q, want pid %q", line, pid)
@@ -536,7 +538,10 @@ func TestM1ChromeStubFailures(t *testing.T) {
 			if _, err := os.Stat(filepath.Join(dir, "gate", "out", "ext-a")); err != nil {
 				t.Error(err)
 			}
-			if tt.mode == "bad-adopt" && strings.Contains(strings.Join(r.log, "\n"), "uidrive") {
+			// The lock read of the failed step names no pid, so only it may run.
+			if tt.mode == "bad-adopt" && slices.ContainsFunc(r.log, func(line string) bool {
+				return strings.HasPrefix(line, "uidrive ") && line != "uidrive check"
+			}) {
 				t.Errorf("uidrive ran with a bad pid: %q", r.log)
 			}
 		})

@@ -10,7 +10,9 @@ These tools let a gate subagent drive a real scratch Chrome and its native windo
 | `test/gate/internal/gatetest` | What the test packages share: `TestMain` setup, the fake Chrome log, and a fake app bundle. |
 | `test/gate/uidrive` | The `uidrive` program in Swift. It reads and drives the window of one pid. |
 | `test/gate/stubext` | Stub extension for the self-test. It connects to the host `lba.gate.stub`, never to `lba`. |
+| `test/gate/awake.sh` | Holds the display awake while one pid lives. `make` runs it for each live gate target. See [Display hold](#display-hold). |
 | `test/gate/static_test.go` | Static checks of the tree and the release binary. |
+| `test/gate/awake_test.go` | The test of the display hold, on a fake run. |
 
 A build with no tag holds none of this.
 
@@ -21,7 +23,7 @@ make gate-tools       # builds uidrive and scratch
 make gate-preflight   # the same, then scratch preflight
 ```
 
-Both write only to `test/gate/bin`, which git ignores. `GATE_BIN=<dir>` on the make line moves that folder. `make gate-tools` needs `swiftc`.
+Both write only to `test/gate/bin`, which git ignores. `GATE_BIN=<dir>` on the make line moves that folder. `make gate-tools` needs `swiftc`. The four live targets, `gate-preflight`, `acceptance-chrome`, `investigate`, and `acceptance-lifecycle`, first hold the display awake until their make ends. See [Display hold](#display-hold).
 
 Gate step G2 is the M1 investigation kit, and `make investigate` runs it after the preflight. `test/investigate/README.md` has the run guide.
 
@@ -149,7 +151,7 @@ These come from spec 17.1, "Gate runs", item 4.
 
 The checks are `accessibility`, `screen recording`, `screen unlocked`, `Chrome version`, `cliclick`, and `front pid`, in this order. `uidrive check` answers all but the version, so with no `uidrive` those five lines fail. `front pid` runs the query of the focus guard. It fails if the query fails. No grant fixes that. A change of focus during the read also fails it, and then a new run passes. A Chrome below major 156 fails. A Chrome above 156.0.8078.80 passes with a note. The version comes from the app bundle, so Chrome does not run.
 
-The self-test prints `PASS` lines for `setup run`, `lock pid`, `ps`, `host log`, `Cancel press`, `detach:canceled_by_user`, and `real pids unchanged`. Then it prints `PASS self-test`, or `FAIL self-test: <reason>` with the kept home in the reason.
+The self-test prints `PASS` lines for `setup run`, `lock pid`, `ps`, `host log`, `Cancel press`, `detach:canceled_by_user`, and `real pids unchanged`. Then it prints `PASS self-test`, or `FAIL self-test: <reason>` with the kept home in the reason. A failed self-test reads the lock again. With the screen locked, the line is `FAIL self-test: the screen locked; the self-test saw: <reason>`, and `NEEDS PERSON: unlock the screen` follows. See [The lock in a run](#the-lock-in-a-run).
 
 **A failure after the host log.** While Chrome still runs, the self-test saves `selftest-failure.ax.txt` (the full `uidrive list`), `selftest-failure.windows.txt`, and `selftest-failure.png` (one window of the scratch pid) in the `gate` folder of the kept home. The reason names these files and has `bars shown:` with the text of each bar in the list, `<n> with no text`, `none` if the list has no bar, or `unknown, no list` if the list failed. A failed save is noted in the reason and does not replace the failure.
 
@@ -292,6 +294,47 @@ A person acts only for a missing macOS grant or a locked screen, and `preflight`
 
 Everything else is for the subagent.
 
+## Display hold
+
+A live gate needs an unlocked screen for its whole run. On G3 of 57e5d05 (2026-11-07, #91), `pmset -g log` has `Display is turned off` at 13:21:06, with `displaysleep 10` in `pmset -g`. The screen locked, each later walk saw 2 nodes, each window image failed, and 7 of 15 steps failed. No code of the harness held the display awake, and G3 read the lock only at its start.
+
+The four live targets have the phony target `gate-awake` first. A target runs its recipe once for each make, so this runs once. It runs `test/gate/awake.sh` with the pid of make, which is the parent of the recipe shell. The script starts `/usr/bin/caffeinate -d -i -w <pid>` with no stdio, checks that it still runs 0.2 s later, and prints `HOLD display awake: caffeinate pid <C> ends with pid <P>`. So one hold covers the builds and the run, also the builds between the preflight and `run.sh` in `make investigate`. If caffeinate does not start, the target fails before any Chrome. `GATE_DRY_RUN=1` prints `SKIP display hold: a dry run` and holds nothing.
+
+caffeinate(8) has no flag for the screen saver or for the lock. `-d` keeps the display from its idle sleep, `-i` keeps the system from its idle sleep, `-s` keeps the system awake on AC power only, and `-u` declares the user active, turns a display on, and lasts 5 s by default. `-w` is ignored when caffeinate runs a utility, so the hold runs none. The gate uses `-d` and `-i`.
+
+| Fact | Grade |
+|---|---|
+| `-d -i -w <pid>` takes `PreventUserIdleDisplaySleep` and `PreventUserIdleSystemSleep` for that pid. | Verified 2026-11-07 with `pmset -g assertions`, and `TestGateAwake` reads the first. |
+| The hold ends after a normal end, a failure, a SIGTERM, and a SIGKILL of make. | Verified by `TestGateAwake`, by the pid of the caffeinate. |
+| The pid in the recipe is the pid of make, with GNU Make 3.81. | Verified 2026-11-07, and `TestGateAwake` checks it. |
+| The assertion keeps the display on past `displaysleep`. | From general knowledge. No live run has held past 10 minutes of idle time yet. |
+| The assertion also keeps the screen saver from starting. | From general knowledge, unverified. caffeinate(8) names no screen saver. |
+| With no display sleep and no screen saver, macOS does not lock the screen for idle time. | From general knowledge, unverified. caffeinate(8) names no lock. |
+
+A person can still lock the screen, and no hold stops that. So each live script reads the lock when a step fails: see [The lock in a run](#the-lock-in-a-run).
+
+**Known gap.** A SIGKILL of the make pid alone ends the hold, and a script that make started runs on with no hold. Its scratch watcher still stops Chrome when the script ends.
+
+**A direct run** of a script holds nothing. To hold one, put the hold on the pid of the shell that `exec` turns into the script:
+
+```sh
+GATE_BIN=$PWD/test/gate/bin bash -c 'test/gate/awake.sh $$ && exec bash test/acceptance/m1_lifecycle.sh --only UC15-GROUP'
+```
+
+## The lock in a run
+
+`uidrive check` prints `screen_locked=`. Each live script reads it when a step fails, because a locked screen reads as no window, no match, and no image, and the step would name a product fault that it never saw. A read that fails counts as no lock, so the step keeps its own text. The read names no pid. In G3 it is the one call of `uidrive` outside `ui`, in `screen_locked`. In G1 and G2 it goes through `cc2_ui check`, which stays the one caller of `uidrive` and adds no pid for `check`.
+
+| Script | Where | Lines | Then |
+|---|---|---|---|
+| G3 `m1_lifecycle.sh` | `fail`, in a step | `FAIL <id>: the screen locked`, then `NOTE <id>: the step saw: <text>` | Each later step prints `FAIL <id>: not run, the screen locked`. The teardown still copies the evidence and runs `scratch stop --pass`. |
+| G1 `m1_chrome.sh` and G2 `run.sh` | `m1_step` | `FAIL <id>: the screen locked`, `NOTE <id>: the step saw: <note>`, and a row with both | `m1_step` stops the scratch Chrome. Each later step prints `FAIL <id>: not run, the screen locked` and a row. `END` still runs, and it is never read as a lock, because it needs no screen and it is the proof for the real Chrome. |
+| `scratch preflight` | a failed self-test | `FAIL self-test: the screen locked; the self-test saw: <reason>`, then `NEEDS PERSON: unlock the screen` | The self-test has stopped its Chrome. |
+
+**A dark tree is no evidence.** A no match on a walk of 2 nodes or less read no window: on G3 of 57e5d05 such a walk let `UC15-TAB` read its tab as gone. In G3, `ui_seen` reads the count from the text `uidrive: no match in N nodes`, and `ui_absent` is true only for exit 4 with more than 2 nodes. A text with no count is no evidence too. `split_view` gives `unknown` on a read with no evidence, and that fails `PULLED-TAB`. In G1 and G2, `cc1_dump` refuses a full list of 2 rows or less, because a full list has one row for each node but the menu bar. The readers of a missing row, `cc1_panel_gone` and `bar_after_cancel` of G2, read only such dumps. Each no match of the G3 runs that passed saw over 130 nodes, on 2026-11-06 and 2026-11-07. The retry loops, such as `press_cancel` of G3 and `cc2_find` of G1, wait on exit 4 as before, because a new Chrome can have no window for a moment. They fail at their limit, and the lock read then names the cause.
+
+`find_tab` empties `TAB_ROW` first. On G3 of 57e5d05, `PULLED-TAB` printed the row of `UC15-TAB` after a miss.
+
 ## `uidrive`
 
 ```sh
@@ -306,7 +349,7 @@ Every action names a pid. Nothing acts on an app name. A key goes to the named p
 | 1 | Error. |
 | 2 | Bad usage. |
 | 3 | Focus guard. The front pid differs or is unknown, a window of another pid is above the pid at a key, or the window at the point of a click is the wrong one, so no key or click went out. A `drag` that loses focus with the button down releases it first, and then exits 3. |
-| 4 | No match. |
+| 4 | No match. stderr has `uidrive: no match in <N> nodes`, the nodes of the walk. The scripts read 2 nodes or less as no evidence: see [The lock in a run](#the-lock-in-a-run). |
 | 5 | More than one match. stderr lists them. Use `--index`. |
 
 | Command | What it does |
@@ -393,7 +436,7 @@ Not covered: a window with key focus under the top window of the pid or off scre
 
 `test/acceptance/m1_lifecycle.sh` runs the 15 live steps of gate G3 on a scratch Chrome, with no person. `make acceptance-lifecycle` runs it after `TestLifecycle`. The live part took 277 seconds with 15 steps on 2026-11-06.
 
-To run some steps, build the tools with `make gate-tools`, then run the script with `--only`. The setup still runs. T3 and UC13 share a probe, and so do UC15-TAB and UC15-GROUP, so naming one of a pair runs both.
+To run some steps, build the tools with `make gate-tools`, then run the script with `--only`. The setup still runs. Such a run holds no display: [Display hold](#display-hold) has the form with a hold. T3 and UC13 share a probe, and so do UC15-TAB and UC15-GROUP, so naming one of a pair runs both.
 
 ```sh
 GATE_BIN=test/gate/bin bash test/acceptance/m1_lifecycle.sh --only UC15-GROUP,PULLED-TAB
@@ -406,6 +449,8 @@ GATE_BIN=test/gate/bin bash test/acceptance/m1_lifecycle.sh --only UC15-GROUP,PU
 | `TEARDOWN <what>` | The last action, in a dry run only. |
 | `PASS <id>: <evidence>` | The step passed. |
 | `FAIL <id>: <evidence>` | The step failed. The run goes on. |
+| `FAIL <id>: the screen locked` | The step failed with the screen locked. A `NOTE <id>: the step saw: <text>` follows, and no later step runs. See [The lock in a run](#the-lock-in-a-run). |
+| `FAIL <id>: not run, the screen locked` | An earlier step found the lock. |
 | `NOTE <id>: <text>` | A fact that is no verdict, such as a read that missed, or `gap missed`. |
 | `SUMMARY pass=N fail=M seconds=S log=<path>` | The last line. The exit is 1 on any FAIL. |
 
@@ -436,7 +481,7 @@ Each step has one verdict line. If setup fails, it prints `FAIL setup` and `FAIL
 | `close_group` | `Close group` in the bubble of the group header. It is an `AXButton`, and its title also shows the shortcut. | Both tabs left the strip, and the header is gone. Then `tab_list` is empty, and the next tab has a new group id. |
 | `open_extensions` | `Extensions` in the menu bar | The page shows a second `Reload` row. |
 
-A tool error does not count as a closed tab. Only exit 4 of `list` does, and a walk that stopped at its node limit with no match exits 1, not 4. `menu_close` ends a menu that stayed open with `AXCancel`, which needs no key, and then with the Escape key.
+A tool error does not count as a closed tab. Only exit 4 of `list` on a walk of more than 2 nodes does, and a walk that stopped at its node limit with no match exits 1, not 4. `menu_close` ends a menu that stayed open with `AXCancel`, which needs no key, and then with the Escape key.
 
 **The tap.** Some facts exist only in the worker: `windowId`, `groupId`, the badge text, and the time of a detach. AX cannot read them, and no tool result shows a tab that left the set. So `tap_install` adds `test/gate/tap/gate_tap.js` to the scratch copy of the extension, as the first import of `dist/worker.js`. The tap only records: each read gives the caller the value or the rejection of Chrome. A post is one GET to the page server, with the fields in the path, and `server.log` keeps each path. The header of the file lists the kinds of row.
 
