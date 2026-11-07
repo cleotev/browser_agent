@@ -264,9 +264,9 @@ step_ok() {
 }
 
 # names_browser and names_none read the browser key of a failure (spec 17.1, Failure
-# form).
+# form). A key with an empty name is still a key, so names_none reads the key itself.
 names_browser() { [ -n "$(step_browser "$1" "$2")" ]; }
-names_none() { [ -z "$(step_browser "$1" "$2")" ]; }
+names_none() { [ "$(step_query "$1" "$2" 'has("browser")?')" != true ]; }
 
 # want_ok adds to WHY for each step that is no success.
 want_ok() {

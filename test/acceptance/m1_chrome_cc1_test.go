@@ -53,13 +53,16 @@ func cc1Block(t *testing.T, extra map[string]any) string {
 	return string(data)
 }
 
-// cc1ForeignTab is the message of a tab that is not in the set.
-const cc1ForeignTab = "tab 12 is not in this client's agent tab set"
+// cc1ForeignTab and cc1ForeignFix are the text of a tab that is not in the set.
+const (
+	cc1ForeignTab = "tab 12 is not in this client's agent tab set"
+	cc1ForeignFix = "Call tab_open to get a new tab."
+)
 
 func cc1Fail(code string) string { return cc1FailMsg(code, cc1ForeignTab) }
 
 func cc1FailMsg(code, message string) string {
-	return fmt.Sprintf(`{"events":[],"code":%q,"message":%q,"fix":"Call tab_open to get a new tab.","source":"builtin"}`, code, message)
+	return fmt.Sprintf(`{"events":[],"code":%q,"message":%q,"fix":%q,"source":"builtin"}`, code, message, cc1ForeignFix)
 }
 
 // cc1LinkFail is cc1FailMsg for a failure on a link, which names the browser (spec
@@ -67,7 +70,7 @@ func cc1FailMsg(code, message string) string {
 func cc1LinkFail(t *testing.T, code, message string) string {
 	t.Helper()
 	return cc1Block(t, map[string]any{
-		"code": code, "message": message, "fix": "Call tab_open to get a new tab.", "source": "builtin",
+		"code": code, "message": message, "fix": cc1ForeignFix, "source": "builtin",
 	})
 }
 

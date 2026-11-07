@@ -226,7 +226,8 @@ func TestFailureMismatchMarkNoKey(t *testing.T) {
 }
 
 // TestLaunchRefusalNoKey: a refusal of browser_launch itself names no browser, also
-// when a browser is connected. The profile has no bound browser yet.
+// when a browser is connected. It is one rule for a launch, so it also holds for the
+// asleep browser that the call chose (spec 17.1, Failure form).
 func TestLaunchRefusalNoKey(t *testing.T) {
 	refusedBy := func(t *testing.T, block map[string]any, code proto.ErrorCode, source proto.ErrorSource) {
 		t.Helper()

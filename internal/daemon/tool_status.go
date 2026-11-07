@@ -46,24 +46,25 @@ func (d *Daemon) browserStatus(ctx context.Context, args checkedArgs, _ *mcp.Cal
 
 // statusOutcome composes a browser_status reply. A nil started leaves that key out.
 // The outer answer can be newer than the table, because a failed inner status
-// leaves the table empty, so its header fields win. A reply that failed or that
-// compose would refuse passes as it is.
+// leaves the table empty, so its header fields win, also in the refusal of a bad
+// answer. A reply that failed or that compose would refuse passes as it is.
 func statusOutcome(reply Reply, started *bool) toolOutcome {
 	env := reply.Envelope
 	if env.OK == nil || !*env.OK || reply.Browser == nil {
 		return toolOutcome{Reply: reply}
 	}
 	var s statusReply
-	if json.Unmarshal(env.Result, &s) != nil || !goodGroup(s.Group) {
-		bad := refused(env.ID, badResponse())
-		// The browser answered, so the list and the browser are known.
-		bad.Envelope.CDP, bad.Browser = env.CDP, reply.Browser
-		return toolOutcome{Reply: bad}
-	}
+	bad := json.Unmarshal(env.Result, &s) != nil || !goodGroup(s.Group)
 	b := reply.Browser
 	b.Name = cmp.Or(s.Name, b.Name)
 	b.OS = cmp.Or(s.OS, b.OS)
 	b.ChromeVersion = cmp.Or(s.ChromeVersion, b.ChromeVersion)
+	if bad {
+		r := refused(env.ID, badResponse())
+		// The browser answered, so the list and the browser are known.
+		r.Envelope.CDP, r.Browser = env.CDP, b
+		return toolOutcome{Reply: r}
+	}
 	result, _ := proto.EncodeValue(statusFields{ // These values always encode.
 		Paired:           b.Paired,
 		ProtocolVersion:  proto.ProtocolVersion,

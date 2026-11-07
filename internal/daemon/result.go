@@ -22,8 +22,8 @@ type modelEvent struct {
 	Reason string `json:"reason,omitempty"`
 }
 
-// browserHeader is the browser key of a success. Label and Profile are null for
-// an unpaired browser.
+// browserHeader is the browser key of a success and of a failure that names its
+// browser. Label and Profile are null for an unpaired browser.
 type browserHeader struct {
 	Name          string  `json:"name"`
 	Label         *string `json:"label"`
@@ -102,8 +102,8 @@ func browserHeaderOf(b *Browser, host string) browserHeader {
 }
 
 // failureHeader returns the browser key of a failure, or nil if the daemon does not
-// know the browser. A browser with no answered status and no record has no name, so
-// a header would tell the model nothing.
+// know the browser. A browser with no name in the table and no record has nothing to
+// show, so a header would tell the model nothing.
 func failureHeader(b *Browser, host string) *browserHeader {
 	if b == nil || (b.Name == "" && !b.Paired) {
 		return nil

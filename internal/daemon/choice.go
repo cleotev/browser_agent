@@ -49,8 +49,9 @@ func (d *Daemon) view() view {
 	return v
 }
 
-// pick returns the link for a call, or its refusal. settle returns a mismatch as the
-// refusal.
+// pick returns the link for a call, or its refusal. A refusal can also return the
+// link that it names (see decide), so test the refusal first. settle returns a
+// mismatch as the refusal.
 func (d *Daemon) pick(ctx context.Context) (*link, *proto.Error) {
 	v, refusal := d.settle(ctx)
 	if refusal != nil {

@@ -280,7 +280,7 @@ func TestComposeFailureKeepsCodeForm(t *testing.T) {
 		b    *Browser
 	}{
 		{"no browser", nil},
-		{"no status and no record", &Browser{ID: "b1"}},
+		{"no name and no record", &Browser{ID: "b1"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			block, sum := compose(failedOn(tt.b), nil, "h")
@@ -292,9 +292,9 @@ func TestComposeFailureKeepsCodeForm(t *testing.T) {
 	}
 }
 
-// TestComposeFailureNamesPairedBrowserWithNoStatus: a record names the browser, also
-// before its status is answered.
-func TestComposeFailureNamesPairedBrowserWithNoStatus(t *testing.T) {
+// TestComposeFailureNamesPairedBrowserWithNoName: a record names the browser, also
+// when the table has no name.
+func TestComposeFailureNamesPairedBrowserWithNoName(t *testing.T) {
 	b := &Browser{ID: "b1", Label: "Work", ProfileDirectory: "Profile 1", Paired: true}
 	block, sum := compose(failedOn(b), nil, "h")
 	got := wantFailure(t, block, sum, proto.CodeUnknownTab)["browser"].(map[string]any)

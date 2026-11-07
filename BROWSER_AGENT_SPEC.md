@@ -680,7 +680,7 @@ Encode with `SetEscapeHTML(false)`, or the client gets `&amp;` escapes as litera
 
 **Result composition (decision of 2026-11-04).** An inner result for a tab tool uses the keys `tab_id`, `page`, and `result` where they apply, and the daemon adds `events` and `browser`. The `browser_status` inner result is flat: `browser_id`, `name`, `os`, `chrome_version`, `extension_version`, and `group`. In the MCP result, `paired`, `protocol_version`, `extension_version`, `group`, and `permissions` go in `result`. `label` is `null` for an unpaired browser, as `profile` is. A non-empty `name`, `os`, or `chrome_version` of the outer `browser_status` result fills the header of that result, because a failed inner status leaves the table empty. It does not change the table (decision of 2026-11-05, PR for #16). `download_done` has `answer`, `allowed` or `declined`. `schema/README.md` has the full table, and `schema/fixtures/` holds the samples.
 
-**Failure form (decision of 2026-11-06, PR for #80).** Rule R2 applies to a success: it starts with the header. A failure keeps the code form, `events`, `code`, `message`, `fix`, and `source`. It has no `tab_id` and no `page`, because a failure often has no tab to name, and the small result helps a small model (rule R5). The daemon adds `browser` when it knows the browser. The key has the same shape as the header of a success. It is the last key, so the start of the code form does not change. The daemon knows the browser if the call went to it or chose it:
+**Failure form (decision of 2026-11-06, PR for #80).** Rule R2 applies to a success: it starts with the header. A failure keeps the code form, `events`, `code`, `message`, `fix`, and `source`. It has no `tab_id` and no `page`, because a failure often has no tab to name, and the small result helps a small model (rule R5). The daemon adds `browser` when it knows the browser. The key has the same shape as the header of a success. It is the last key, so the start of the code form does not change. The daemon knows the browser if the call went to it or chose it, with the exceptions in this table:
 
 | Failure | `browser` | Why |
 |---|---|---|
@@ -690,13 +690,13 @@ Encode with `SetEscapeHTML(false)`, or the client gets `&amp;` escapes as litera
 | `extension_asleep` of a chosen browser | yes | The pick chose it |
 | The inner `browser_status` of `browser_launch` on a known link | yes | It is a call on a link |
 | `extension_asleep` of a link with no `browser_id` | no | No browser is known |
-| `no_browser`, also when a link closes during a call | no | There is no browser |
+| `no_browser`, also when the link of a call closes during the call | no | The code says that no browser is there. After a worker restart a newer link of the same browser can be open, and the next call finds it (from reading the code, not tested live) |
 | `ambiguous_browser` | no | No pick. The message names the choices |
 | `bad_args` and `not_attachable` from the checks of the daemon (arguments, URL scheme, size), and an unknown tool | no | The call ended before any link |
 | `repeated_failure` | no | The loop breaker refuses before any link, also after failures that named the browser |
 | `protocol_mismatch` from the mark of a link | no | The mark can come from any link, so it names no chosen browser |
-| Every refusal of `browser_launch` itself (`launch_failed`, `extension_missing`, `bind_declined`, `ambiguous_browser`, `extension_asleep`, `bad_args`) | no | The profile has no bound browser yet, or the call did not reach a link |
-| A link with no pairing record and no answered status | no | It has no name to show |
+| Every refusal of `browser_launch` itself (`launch_failed`, `extension_missing`, `bind_declined`, `ambiguous_browser`, `extension_asleep`, `bad_args`) | no | One rule for a launch, because most of these have no bound browser yet. `extension_asleep` is an exception to that reason: the call chose a browser, and it still has no key |
+| A browser with no name in the daemon table and no pairing record | no | It has no name to show. A failed inner status leaves the table empty. A later `browser_status` shows a name in its own header, but that does not change the table |
 
 Verified with fakes on 2026-11-06: `internal/daemon/failure_browser_lbatest_test.go`, `TestProbeFailureBrowser` in `cmd/lba`, and the fake side of G3 (real `lba` binaries, fake extension). Unverified on a real Chrome until the next gate run. The rows that assert this are G1 `UC9` (steps 3 to 5) and `UC16` (step 2 names the browser, steps 3 and 4 do not), and G3 `UC13` (steps 3 and 5 do not, step 8 does), `UC14` (step 4), and `HOST-STOP` (step 3). `make toolsize` is not affected, because the tool list does not change. A reader must not take `browser` as a sign of success: `code` is the sign.
 

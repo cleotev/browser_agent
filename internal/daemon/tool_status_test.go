@@ -134,6 +134,22 @@ func TestStatusOutcomeBadGroup(t *testing.T) {
 	}
 }
 
+// TestStatusOutcomeBadGroupNamesFromAnswer: a failed inner status leaves the table
+// empty, so the header of a bad answer comes from that answer, as in a success.
+func TestStatusOutcomeBadGroupNamesFromAnswer(t *testing.T) {
+	for _, inner := range []string{
+		`{"name":"Google Chrome","os":"macOS","chrome_version":"1"}`,
+		`{"name":"Google Chrome","os":"macOS","chrome_version":"1","group":[{"id":-1,"tab_ids":[]}]}`,
+	} {
+		env := proto.Envelope{ID: "r1", OK: new(true), Result: json.RawMessage(inner)}
+		block, sum := compose(statusOutcome(Reply{Envelope: env, Browser: &Browser{ID: "b1"}}, nil), nil, "h")
+		got, _ := wantFailure(t, block, sum, proto.CodeCDPError)["browser"].(map[string]any)
+		if got["name"] != "Google Chrome" || got["os"] != "macOS" || got["chrome_version"] != "1" {
+			t.Errorf("browser = %v: %s", got, block)
+		}
+	}
+}
+
 // TestStatusOutcomeNoBrowser is a success that names no browser, which compose
 // refuses. It shows that statusOutcome leaves that to compose and does not panic.
 func TestStatusOutcomeNoBrowser(t *testing.T) {
