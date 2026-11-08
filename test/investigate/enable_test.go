@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -183,6 +184,19 @@ func TestEnableOtherTool(t *testing.T) {
 	}
 	if strings.Contains(stdout, "nope") {
 		t.Errorf("output names the tool:\n%s", stdout)
+	}
+}
+
+// TestEnableMaskedForms reads the forms that the audit mask writes (spec section 6,
+// item 8). Masked args and a masked url change no row, and a masked tool name counts
+// as another tool.
+func TestEnableMaskedForms(t *testing.T) {
+	start := `{"event":"start","ts":1.5,"id":"X","tool":"tab_list","url":"***","args":"***"}` + "\n"
+	end := endLine("tab_list", "[]")
+	want := rowsOf(t, end)
+	want["other"] = "other calls=1"
+	if got := rowsOf(t, start+end+endLine("***", "null")); !maps.Equal(got, want) {
+		t.Errorf("rows:\n got %v\nwant %v", got, want)
 	}
 }
 

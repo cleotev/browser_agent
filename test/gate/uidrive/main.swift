@@ -2,10 +2,11 @@
 // (spec 17.1, issue #26). It grew from research/ax_press.swift.
 // Build: swiftc -O -o uidrive test/gate/uidrive/main.swift
 //
-// Every action names a pid. Nothing acts on an app name. A key goes to the front app,
-// and the guard requires that app to be the named pid.
-// Keys, clicks and drags reach the system through postGuarded only, and the guard
-// runs before each key, click or drag. press and activate go to the pid through
+// Every action names a pid. Nothing acts on an app name. A key goes to the named pid,
+// and the guards require that pid to be the front app with no window of another
+// process above it.
+// Keys, clicks and drags reach the system through postGuarded only, and the guards
+// run before each key, click or drag. press and activate go to the pid through
 // the Accessibility API, so they need no guard. Usage is parsed in full before any
 // of this runs.
 import ApplicationServices
@@ -31,8 +32,8 @@ let usageText = """
       windows <pid>                  print id, bounds and scale, front window first
       shot <pid> <png> [id]          capture one window of the pid to png
       activate <pid>                 bring the pid to the front
-      key <pid> <spec>               send one key, such as cmd+shift+g or return
-      type <pid> <text>              send text, one guarded key at a time
+      key <pid> <spec>               send one key, such as cmd+shift+g or return, to the pid
+      type <pid> <text>              send text to the pid, one guarded key at a time
       click <pid> <x> <y> [--right]  click at window points of the pid's front window
       click-on <pid> <select>        click the center of one match, with the guards of click
       drag <pid> <x1> <y1> <x2> <y2> [--hold <ms>]
@@ -43,6 +44,10 @@ let usageText = """
       front-parse <front> <info> <pid>
                                      apply the guard to given lsappinfo text, with no path to
                                      input: exit 3 unless it shows that pid is the front pid
+      key-focus-parse <pid> <rows>
+                                     apply the key-focus check to given rows, with no path to
+                                     input: one line each, front to back, "window <id> <pid>
+                                     <layer> <x> <y> <w> <h>" or "display <x> <y> <w> <h>"
 
     select:
       --role <AXRole>     exact role
@@ -78,13 +83,6 @@ let dragFirstStep: CGFloat = 12
 let dragStepGap: useconds_t = 150_000
 let dragHoldSliceMs = 50
 let dragFrontCheckMs = 250
-
-// The one switch for key delivery. Live run of 2026-11-05 on Chrome 156: with
-// postToPid, keys passed their guards and the file panel did not change, so keys go
-// through .cghidEventTap. That tap has no target: the key goes to the front app. So
-// the guard before each key is the only thing that keeps a key out of another app,
-// and a change of focus in the moment after a guard is not covered.
-let keysUseGlobalTap = true
 
 func die(_ code: Int32, _ message: String) -> Never {
     fputs("uidrive: \(message)\n", stderr)
@@ -360,6 +358,32 @@ func parseFrontPid(asn: String, info: String) -> pid_t? {
     return pid
 }
 
+// The rows of key-focus-parse. A bad line is a usage error, so it never reads as no window.
+func parseWindowRows(_ text: String) -> ([WindowInfo], [CGRect]) {
+    var windows = [WindowInfo]()
+    var displays = [CGRect]()
+    for line in text.split(separator: "\n") {
+        let words = line.split(separator: " ").map(String.init)
+        let numbers = words.dropFirst().compactMap { Int($0) }
+        guard numbers.count == words.count - 1 else { usage("bad row: \(line)") }
+        func rect(_ at: Int) -> CGRect {
+            CGRect(x: numbers[at], y: numbers[at + 1], width: numbers[at + 2], height: numbers[at + 3])
+        }
+        switch (words.first, numbers.count) {
+        case ("window", 7):
+            guard numbers[0] > 0, numbers[1] > 0, let id = CGWindowID(exactly: numbers[0]),
+                let owner = pid_t(exactly: numbers[1])
+            else { usage("bad row: \(line)") }
+            windows.append(WindowInfo(id: id, owner: owner, layer: numbers[2], bounds: rect(3), onScreen: true))
+        case ("display", 4):
+            displays.append(rect(0))
+        default:
+            usage("bad row: \(line)")
+        }
+    }
+    return (windows, displays)
+}
+
 func frontFault(front: pid_t?, _ pid: pid_t) -> String? {
     guard let front else { return "focus guard: front unknown" }
     return front == pid ? nil : "focus guard: front pid is \(front), not \(pid)"
@@ -369,6 +393,46 @@ func focusFault(_ pid: pid_t) -> String? { frontFault(front: frontPid(), pid) }
 
 func requireFront(_ pid: pid_t) {
     if let fault = focusFault(pid) { die(Exit.focusGuard, fault) }
+}
+
+// A key goes to the window with key focus, and a non-activating panel of another process
+// can hold that focus while the front pid stays the same. No read that the live runs of
+// #73 tried shows key focus (test/gate/README.md, Key focus). A window with key focus is
+// on screen, so this refuses on any on-screen window of another pid above the top window
+// of the pid, in any layer, as checkedPoint does at the point of a click. A key window
+// under the top window, or off screen, does not show. A key by pid cannot land in another
+// process, so this guard is a second wall. With no window of the pid, as for cmd+n, only
+// the layers above 0 count.
+func keyFocusFault(_ pid: pid_t, in all: [WindowInfo], displays: [CGRect]) -> String? {
+    let top = all.firstIndex { $0.layer == 0 && $0.owner == pid }
+    let above = all[..<(top ?? all.endIndex)].first {
+        $0.owner != pid && (top != nil || $0.layer > 0) && !takesNoKey($0, displays)
+    }
+    guard let above else { return nil }
+    return "focus guard: pid \(above.owner) has window \(above.id) in layer \(above.layer) above pid \(pid)"
+}
+
+let menuBarLayers = [CGWindowLevelKey.mainMenuWindow, .statusWindow].map { Int(CGWindowLevelForKey($0)) }
+let cursorLayer = Int(CGWindowLevelForKey(.cursorWindow))
+let menuBarMaxHeight: CGFloat = 60
+
+// The menu bar and its items, the cursor, and a window above layer 0 that covers a
+// display, such as the Dock on this macOS, sit above every app and take no key focus.
+// checkedPoint passes a covering window in the same way, at its point.
+func takesNoKey(_ window: WindowInfo, _ displays: [CGRect]) -> Bool {
+    let b = window.bounds
+    if window.layer == cursorLayer { return true }
+    if window.layer > 0 && displays.contains(where: { b.contains($0) }) { return true }
+    return menuBarLayers.contains(window.layer) && b.height <= menuBarMaxHeight
+        && displays.contains { $0.contains(b) && abs(b.minY - $0.minY) < 1 }
+}
+
+func activeDisplays() -> [CGRect] {
+    var count: UInt32 = 0
+    guard CGGetActiveDisplayList(0, nil, &count) == .success, count > 0 else { return [] }
+    var ids = [CGDirectDisplayID](repeating: 0, count: Int(count))
+    guard CGGetActiveDisplayList(count, &ids, &count) == .success else { return [] }
+    return ids.prefix(Int(count)).map { CGDisplayBounds($0) }
 }
 
 enum Input {
@@ -432,12 +496,10 @@ func dragSteps(_ from: CGPoint, _ to: CGPoint) -> [CGPoint] {
 // for each key, click or drag. The up event of a key stays with its down event,
 // because a lone down would leave the key held. The same rule holds for a drag.
 func postGuarded(_ pid: pid_t, _ input: Input) {
+    // By pid, so a key can land only in that process. test/gate/README.md has the live
+    // runs under Key delivery.
     func deliver(_ event: CGEvent) {
-        if keysUseGlobalTap {
-            event.post(tap: .cghidEventTap)
-        } else {
-            event.postToPid(pid)
-        }
+        event.postToPid(pid)
     }
     func deliverClick(_ tool: String, _ point: CGPoint, right: Bool) {
         let status = runTool(
@@ -503,6 +565,9 @@ func postGuarded(_ pid: pid_t, _ input: Input) {
     requireFront(pid)
     switch input {
     case .key(let down, let up):
+        if let fault = keyFocusFault(pid, in: onScreenWindows(), displays: activeDisplays()) {
+            die(Exit.focusGuard, fault)
+        }
         holdingStopSignals {
             deliver(down)
             usleep(keyHold)
@@ -985,6 +1050,14 @@ if arguments.first == "front-parse" {
     if arguments.count != 4 { usage("wrong arguments for front-parse") }
     let front = parseFrontASN(arguments[1]).flatMap { parseFrontPid(asn: $0, info: arguments[2]) }
     if let fault = frontFault(front: front, parsePid(arguments[3])) { die(Exit.focusGuard, fault) }
+    exit(0)
+}
+if arguments.first == "key-focus-parse" {
+    if arguments.count != 3 { usage("wrong arguments for key-focus-parse") }
+    let (windows, displays) = parseWindowRows(arguments[2])
+    if let fault = keyFocusFault(parsePid(arguments[1]), in: windows, displays: displays) {
+        die(Exit.focusGuard, fault)
+    }
     exit(0)
 }
 run(parse(arguments))

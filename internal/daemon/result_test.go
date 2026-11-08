@@ -7,6 +7,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -166,6 +167,10 @@ func TestComposeBadInner(t *testing.T) {
 		{name: "untrusted false", env: ok(`{"tab_id":1,"page":{"untrusted":false,"url":"u","title":"t"}}`)},
 		{name: "untrusted absent", env: ok(`{"tab_id":1,"page":{"url":"u","title":"t"}}`)},
 		{name: "page of another type", env: ok(`{"tab_id":1,"page":{"untrusted":true,"url":5,"title":"t"}}`)},
+		{name: "skipped_editable with text", env: ok(`{"tab_id":1,"page":{"untrusted":true,"url":"u","title":"t","skipped_editable":"LBA-DROP-CE","text":""}}`)},
+		{name: "skipped_editable with a count", env: ok(`{"tab_id":1,"page":{"untrusted":true,"url":"u","title":"t","skipped_editable":2,"text":""}}`)},
+		{name: "skipped_editable and no text", env: ok(`{"tab_id":1,"page":{"untrusted":true,"url":"u","title":"t","skipped_editable":true}}`)},
+		{name: "skipped_editable and a null text", env: ok(`{"tab_id":1,"page":{"untrusted":true,"url":"u","title":"t","skipped_editable":true,"text":null}}`)},
 		{name: "negative tab_id", env: ok(`{"tab_id":-1}`)},
 		{name: "text tab_id", env: ok(`{"tab_id":"1"}`)},
 		{name: "no browser", env: ok(`{}`), noBrowser: true},
@@ -180,6 +185,44 @@ func TestComposeBadInner(t *testing.T) {
 			v := wantFailure(t, block, sum, proto.CodeCDPError)
 			if v["fix"] != retryFix {
 				t.Errorf("block %s", block)
+			}
+			if _, has := v["browser"]; has == tt.noBrowser {
+				t.Errorf("browser key %v with no browser %v: %s", has, tt.noBrowser, block)
+			}
+		})
+	}
+}
+
+// The daemon decodes the page into a struct, so a field with no struct field is lost
+// here with no error. The block with the field must also pass the schema.
+func TestComposeSkippedEditable(t *testing.T) {
+	inner := func(field string) string {
+		return `{"tab_id":1,"page":{"untrusted":true,"url":"u","title":"t",` + field + `"text":"kept"},"result":{}}`
+	}
+	for _, tt := range []struct {
+		name, field string
+		want        bool
+	}{
+		{name: "true", field: `"skipped_editable":true,`, want: true},
+		{name: "absent", field: ``},
+		{name: "false is left out", field: `"skipped_editable":false,`},
+		{name: "null is left out", field: `"skipped_editable":null,`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			block, sum := compose(okOutcome(t, inner(tt.field)), nil, "h")
+			if sum.Code != "" {
+				t.Fatalf("code %s, block %s", sum.Code, block)
+			}
+			page := checkBlock(t, block)["page"].(map[string]any)
+			got, ok := page["skipped_editable"]
+			if ok != tt.want || (ok && got != true) {
+				t.Errorf("skipped_editable = %v, %v, want %v: %s", got, ok, tt.want, block)
+			}
+			if page["text"] != "kept" {
+				t.Errorf("text = %v", page["text"])
+			}
+			if tt.want && strings.Index(string(block), `"skipped_editable"`) > strings.Index(string(block), `"text"`) {
+				t.Errorf("the field must come before the text: %s", block)
 			}
 		})
 	}
@@ -199,6 +242,63 @@ func TestComposeKeepsBrowserError(t *testing.T) {
 	}
 	if strings.Contains(string(block), "Page.navigate") {
 		t.Errorf("cdp reached the text: %s", block)
+	}
+}
+
+// unknownTab is the error of the extension for a tab that it does not know. The
+// fix is its own text (extension/src/dispatch.ts). test/fakeext has the same text.
+func unknownTab() proto.Error {
+	return proto.MustError(proto.CodeUnknownTab, "tab 12 is not in this client's agent tab set",
+		"Call tab_open to get a new tab.", proto.SourceBuiltin)
+}
+
+// failedOn returns the outcome of an unknown_tab answer from b.
+func failedOn(b *Browser) toolOutcome {
+	o := failed(unknownTab())
+	o.Reply.Browser = b
+	return o
+}
+
+func TestComposeFailureNamesKnownBrowser(t *testing.T) {
+	success, _ := compose(okOutcome(t, `{}`), nil, "h")
+	block, sum := compose(failedOn(someBrowser()), nil, "h")
+	v := wantFailure(t, block, sum, proto.CodeUnknownTab)
+	if got, want := v["browser"], checkBlock(t, success)["browser"]; !reflect.DeepEqual(got, want) {
+		t.Errorf("browser = %v, want the header of a success, %v", got, want)
+	}
+	if !strings.HasPrefix(string(block), `{"events":[],"code":"unknown_tab","message":`) {
+		t.Errorf("the code form lost its start: %s", block)
+	}
+	if !regexp.MustCompile(`"source":"builtin","browser":\{[^{}]*\}\}$`).Match(block) {
+		t.Errorf("browser is not the last key: %s", block)
+	}
+}
+
+func TestComposeFailureKeepsCodeForm(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		b    *Browser
+	}{
+		{"no browser", nil},
+		{"no name and no record", &Browser{ID: "b1"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			block, sum := compose(failedOn(tt.b), nil, "h")
+			if got, has := wantFailure(t, block, sum, proto.CodeUnknownTab)["browser"]; has {
+				t.Errorf("browser = %v, want no key: %s", got, block)
+			}
+		})
+	}
+}
+
+// TestComposeFailureNamesPairedBrowserWithNoName: a record names the browser, also
+// when the table has no name.
+func TestComposeFailureNamesPairedBrowserWithNoName(t *testing.T) {
+	b := &Browser{ID: "b1", Label: "Work", ProfileDirectory: "Profile 1", Paired: true}
+	block, sum := compose(failedOn(b), nil, "h")
+	got := wantFailure(t, block, sum, proto.CodeUnknownTab)["browser"].(map[string]any)
+	if got["label"] != "Work" || got["profile"] != "Profile 1" || got["name"] != "" {
+		t.Errorf("browser = %v", got)
 	}
 }
 
@@ -368,6 +468,9 @@ func daemonRefusals(t *testing.T, launch bool) []proto.Error {
 		badResponse(),
 		*versionError(proto.FromHost, 2),
 		*versionError(proto.FromExtension, 2),
+	}
+	if launch { // Only browser_launch can reach it, and its fix names that tool.
+		list = append(list, otherDirOpen("Work", "Profile 1"))
 	}
 	raws := []string{`5`, `{"a":1,"a":2}`, `{"x":1}`, `{}`, `{"tab_id":"x","url":5,"max_chars":0,"cursor":"","profile":""}`,
 		`{"tab_id":1,"url":null,"max_chars":null,"cursor":null,"profile":null}`}

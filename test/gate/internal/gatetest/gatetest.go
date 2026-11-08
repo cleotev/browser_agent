@@ -21,12 +21,20 @@ import (
 // forgets its fake fails and cannot reach the real Chrome.
 const NoChrome = "/nonexistent/lba-gate-no-chrome"
 
-// Run is the body of a TestMain. It points chromeEnv and uidriveEnv at paths with no
-// file and clears the variables in unset and CFFIXED_USER_HOME, so no test runs on
-// the scratch run of the shell that called it. It builds the fake Chrome and the
-// scratch program, and then runs the tests.
-func Run(m *testing.M, chromeEnv, uidriveEnv string, unset []string, fakeBin, scratchBin *string) int {
-	for name, value := range map[string]string{chromeEnv: NoChrome, uidriveEnv: NoChrome + "-uidrive"} {
+// NoPrefsHome is a path with no file. Run gives it to the harness, so a test cannot
+// stat the real preferences files. A child make or scratch inherits it.
+const NoPrefsHome = NoChrome + "-prefs"
+
+// Run is the body of a TestMain. It points chromeEnv, uidriveEnv, and prefsHomeEnv at
+// paths with no file and clears the variables in unset and CFFIXED_USER_HOME, so no
+// test runs on the scratch run of the shell that called it. It builds the fake Chrome
+// and the scratch program, and then runs the tests.
+func Run(m *testing.M, chromeEnv, uidriveEnv, prefsHomeEnv string, unset []string, fakeBin, scratchBin *string) int {
+	for name, value := range map[string]string{
+		chromeEnv:    NoChrome,
+		uidriveEnv:   NoChrome + "-uidrive",
+		prefsHomeEnv: NoPrefsHome,
+	} {
 		if err := os.Setenv(name, value); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			return 1
@@ -78,6 +86,7 @@ type Entry struct {
 	Method  string            `json:"method,omitempty"`
 	Session string            `json:"session,omitempty"`
 	Expr    string            `json:"expr,omitempty"`
+	Path    string            `json:"path,omitempty"` // The path of Extensions.loadUnpacked.
 }
 
 // ReadLog returns the lines of a fake Chrome log. A missing file is an empty log.

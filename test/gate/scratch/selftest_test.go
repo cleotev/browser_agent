@@ -54,6 +54,18 @@ func TestSelfTestPassRemovesHome(t *testing.T) {
 	}
 }
 
+func TestSelfTestNeedsDriver(t *testing.T) {
+	b, _, out := selfTestBed(t)
+	b.Driver = nil
+	var w bytes.Buffer
+	if err := b.SelfTest(repoPath(t, stubRel), out, &w); err == nil || !strings.Contains(err.Error(), "needs uidrive") {
+		t.Fatalf("err = %v", err)
+	}
+	if list := gatetest.ReadLog(t, b.log); len(list) != 0 {
+		t.Errorf("a Chrome ran: %+v", list)
+	}
+}
+
 func TestSelfTestPressRetriesNoMatch(t *testing.T) {
 	b, d, out := selfTestBed(t)
 	tries := 0
@@ -147,7 +159,7 @@ func TestSaveWindowFailedListIsNotNone(t *testing.T) {
 	b := newRealBed(t, "ok")
 	b.Driver = &fakeDriver{listErr: errors.New("list failed")}
 	first := errors.New("first")
-	err := b.saveWindow(7, first)
+	err := b.saveWindow(7, "selftest-failure", first)
 	if !errors.Is(err, first) {
 		t.Errorf("err = %v, want the first failure", err)
 	}

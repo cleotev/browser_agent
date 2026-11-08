@@ -17,6 +17,7 @@ import (
 
 	"github.com/cleotev/browser_agent/internal/audit"
 	"github.com/cleotev/browser_agent/internal/config"
+	"github.com/cleotev/browser_agent/internal/pairing"
 	"github.com/cleotev/browser_agent/internal/proto"
 )
 
@@ -571,6 +572,7 @@ func TestObserveClientOnEveryRequest(t *testing.T) {
 func connectedLink(d *Daemon) *link {
 	l := &link{browserID: "b1", statusDone: true}
 	d.links = []*link{l}
+	d.store = &pairing.Store{} // No path is a missing file, so no real state is read.
 	return l
 }
 

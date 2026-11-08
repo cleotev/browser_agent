@@ -22,8 +22,8 @@ type modelEvent struct {
 	Reason string `json:"reason,omitempty"`
 }
 
-// browserHeader is the browser key of a success. Label and Profile are null for
-// an unpaired browser.
+// browserHeader is the browser key of a success and of a failure that names its
+// browser. Label and Profile are null for an unpaired browser.
 type browserHeader struct {
 	Name          string  `json:"name"`
 	Label         *string `json:"label"`
@@ -33,12 +33,15 @@ type browserHeader struct {
 	ChromeVersion string  `json:"chrome_version"`
 }
 
-// pageBlock is the only place for strings that a page controls.
+// pageBlock is the only place for strings that a page controls. SkippedEditable comes
+// before Text, because a model reads it before a long text. A false value is left out,
+// and a value of another type fails the decode, so it cannot carry text.
 type pageBlock struct {
-	Untrusted bool    `json:"untrusted"`
-	URL       string  `json:"url"`
-	Title     string  `json:"title"`
-	Text      *string `json:"text,omitempty"`
+	Untrusted       bool    `json:"untrusted"`
+	URL             string  `json:"url"`
+	Title           string  `json:"title"`
+	SkippedEditable bool    `json:"skipped_editable,omitempty"`
+	Text            *string `json:"text,omitempty"`
 }
 
 // successBlock is the text block of a success. Events is the first field, because
@@ -51,13 +54,17 @@ type successBlock struct {
 	Result  json.RawMessage `json:"result"`
 }
 
-// failureBlock is the text block of a failure. Events is the first field.
+// failureBlock is the text block of a failure. Events is the first field. Browser is
+// the last field, so the code form keeps its start, and it is absent if the daemon
+// does not know the browser (spec 17.1, Failure form). A failure stays small, so it
+// has no tab_id and no page.
 type failureBlock struct {
 	Events  []modelEvent      `json:"events"`
 	Code    proto.ErrorCode   `json:"code"`
 	Message string            `json:"message"`
 	Fix     string            `json:"fix"`
 	Source  proto.ErrorSource `json:"source"`
+	Browser *browserHeader    `json:"browser,omitempty"`
 }
 
 // innerResult is the part of a successful Reply that the block uses. browser_id,
@@ -92,6 +99,16 @@ func browserHeaderOf(b *Browser, host string) browserHeader {
 		h.Label, h.Profile = &b.Label, &b.ProfileDirectory
 	}
 	return h
+}
+
+// failureHeader returns the browser key of a failure, or nil if the daemon does not
+// know the browser. A browser with no name in the table and no record has nothing to
+// show, so a header would tell the model nothing.
+func failureHeader(b *Browser, host string) *browserHeader {
+	if b == nil || (b.Name == "" && !b.Paired) {
+		return nil
+	}
+	return new(browserHeaderOf(b, host))
 }
 
 // respond returns the MCP result of o. It empties the event queue into the block,
@@ -130,6 +147,7 @@ func compose(o toolOutcome, events []proto.Envelope, host string) ([]byte, compo
 			Message: refusal.Message,
 			Fix:     refusal.Fix,
 			Source:  refusal.Source,
+			Browser: failureHeader(o.Reply.Browser, host),
 		}
 	} else {
 		sum.Method = resultMethod(inner.Result)
@@ -193,6 +211,9 @@ func readSuccess(o toolOutcome) (innerResult, bool) {
 		return innerResult{}, false
 	}
 	if inner.Page != nil && (inner.TabID == nil || !inner.Page.Untrusted) {
+		return innerResult{}, false
+	}
+	if inner.Page != nil && inner.Page.SkippedEditable && inner.Page.Text == nil {
 		return innerResult{}, false
 	}
 	if o.Result != nil {

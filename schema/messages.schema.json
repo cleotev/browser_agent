@@ -94,8 +94,13 @@
         "untrusted": { "const": true },
         "url": { "type": "string" },
         "title": { "type": "string" },
+        "skipped_editable": {
+          "description": "Decision of 2026-11-06 (spec 17.1, Tool details, item 7): page_text skipped an editable area, so any text in it is left out. Absent otherwise. It holds no text and no count.",
+          "const": true
+        },
         "text": { "type": "string" }
-      }
+      },
+      "dependentRequired": { "skipped_editable": ["text"] }
     },
     "page_with_text": {
       "type": "object",
@@ -292,6 +297,7 @@
         "type": { "const": "event" },
         "name": { "const": "bind_result" },
         "browser_id": { "$ref": "#/$defs/browser_id" },
+        "profile_directory": { "type": "string" },
         "answer": { "enum": ["confirmed", "declined"] }
       }
     },

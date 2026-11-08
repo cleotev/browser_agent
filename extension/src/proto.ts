@@ -167,6 +167,7 @@ export interface EventClientGone extends EventBase {
 export interface EventBindResult extends EventBase {
   name: "bind_result";
   browser_id: string;
+  profile_directory?: string;
   answer: "confirmed" | "declined";
 }
 

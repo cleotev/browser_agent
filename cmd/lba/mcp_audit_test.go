@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"syscall"
@@ -127,6 +128,73 @@ func TestUC21AuditLog(t *testing.T) {
 	}
 	if calls[1].end["method"] != "direct" || calls[1].end["url"] != "http://a/" {
 		t.Errorf("end = %v", calls[1].end)
+	}
+}
+
+// auditSecret finds a secret of TestUC21AuditMasksSecrets. A secret holds SECRET and
+// the name of its route, so a match tells which route leaked. wantNoSecret of
+// internal/daemon is in a test of that package, so this package has its own scan.
+var auditSecret = regexp.MustCompile(`SECRET( name|[A-Za-z]*)`)
+
+// TestUC21AuditMasksSecrets sends each kind of secret on the real pipes and reads the
+// raw bytes of the log, so an escape or a key cannot hide a value. The extension and
+// the blocks still get the raw URLs, so the mask is only on the file.
+func TestUC21AuditMasksSecrets(t *testing.T) {
+	const (
+		openURL = "https://SECRETopenUser:SECRETopenPass@a.test/x?code=SECRETopenQuery#SECRETopenFragment"
+		argURL  = "https://SECRETargUser:SECRETargPass@a.test/y?code=SECRETargQuery#SECRETargFragment"
+		pageURL = "https://SECRETpageUser:SECRETpagePass@b.test/final?code=SECRETpageQuery#SECRETpageFragment"
+	)
+	root := newRoot(t)
+	ext := startExt(t, root, &fakeext.Script{Tools: map[string][]fakeext.Reply{"navigate": {{
+		Patch: json.RawMessage(fmt.Sprintf(`{"page":{"url":%q}}`, pageURL)),
+	}}}})
+	lines := runProbe(t, root, listOf(
+		fmt.Sprintf(`{"call":"tab_open","args":{"url":%q},"save":"tab"}`, openURL),
+		fmt.Sprintf(`{"call":"navigate","args":{"tab_id":"$tab.tab_id","url":%q}}`, argURL),
+		`{"call":"no_such_tool","args":{"text":"SECRETunknownText","url":"http://a/?x=SECRETunknownURL"}}`,
+		`{"call":"page_text","args":{"tab_id":"$tab.tab_id","url":"http://a/?x=SECRETextraURL"}}`,
+		rawCall(900, `{"name":"navigate","arguments":{"tab_id":12,"url":"http://a/?x=SECRETrepeatOne","url":"http://b/?x=SECRETrepeatTwo"}}`),
+		rawCall(901, `{"name":"tab_list","arguments":"SECRETstring"}`),
+		`{"call":"navigate","args":{"tab_id":"SECRETtabID","url":"http://a/"}}`,
+		rawCall(902, `{"name":"SECRET name","arguments":{}}`),
+	))
+
+	for n, want := range map[int]string{1: openURL, 2: pageURL} {
+		if page, _ := lines.wantOK(t, n)["page"].(map[string]any); page["url"] != want {
+			t.Errorf("step %d: page = %v, want the url %s", n, page, want)
+		}
+	}
+	for n := 3; n <= 8; n++ {
+		lines.wantCode(t, n, proto.CodeBadArgs)
+	}
+	if want := `field "url" appears more than once`; lines.block(t, 5)["message"] != want {
+		t.Errorf("repeated key: block = %v, want the message %s", lines.block(t, 5), want)
+	}
+	req := waitRecord(t, ext, func(e proto.Envelope) bool { return e.Tool == "navigate" })
+	if !bytes.Contains(req.Args, []byte(argURL)) {
+		t.Errorf("the extension got %s, want the url %s", req.Args, argURL)
+	}
+
+	raw, err := os.ReadFile(filepath.Join(root, "state", "audit.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if found := auditSecret.FindAll(raw, -1); found != nil {
+		t.Errorf("the log holds %q:\n%s", found, raw)
+	}
+
+	// Each route must reach the log, or the scan proves nothing.
+	calls := auditCalls(t, root)
+	wantTools(t, calls, "tab_open", "navigate", "no_such_tool", "page_text", "navigate", "tab_list", "navigate", "***")
+	const maskedPage = "https://***@b.test/final?code=***#***"
+	if calls[1].end["url"] != maskedPage {
+		t.Errorf("end url = %v, want %s", calls[1].end["url"], maskedPage)
+	}
+	for _, n := range []int{4, 5} {
+		if c := calls[n]; c.start["args"] != "***" || c.start["url"] != "" {
+			t.Errorf("%v: args = %v, url = %v, want *** and empty", c.start["tool"], c.start["args"], c.start["url"])
+		}
 	}
 }
 

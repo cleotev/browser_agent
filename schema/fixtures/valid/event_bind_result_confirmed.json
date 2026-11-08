@@ -1,1 +1,1 @@
-{"v": 1, "type": "event", "name": "bind_result", "browser_id": "<uuid>", "answer": "confirmed"}
+{"v": 1, "type": "event", "name": "bind_result", "browser_id": "<uuid>", "profile_directory": "Profile 1", "answer": "confirmed"}

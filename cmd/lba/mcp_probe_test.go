@@ -548,7 +548,9 @@ func TestProbeSuccessClearsCounts(t *testing.T) {
 	resume(t, file)
 	lines := p.wantCleanEnd()
 	for n := 1; n <= 3; n++ {
-		lines.wantCode(t, n, proto.CodeNoBrowser)
+		if got, has := lines.wantCode(t, n, proto.CodeNoBrowser)["browser"]; has {
+			t.Errorf("step %d: browser = %v, want no key", n, got)
+		}
 	}
 	lines.wantCode(t, 4, proto.CodeRepeatedFailure)
 	lines.wantOK(t, 6)
@@ -751,6 +753,27 @@ func TestProbeTabOpenSlowPage(t *testing.T) {
 	}
 }
 
+// TestProbePageTextSkippedEditable carries the field from the extension side to the
+// client through the real host and daemon. The daemon decodes the page into a struct, so
+// this hop is where a field is lost with no error.
+func TestProbePageTextSkippedEditable(t *testing.T) {
+	root := newRoot(t)
+	startExt(t, root, &fakeext.Script{Tools: map[string][]fakeext.Reply{"page_text": {
+		{Patch: json.RawMessage(`{"page":{"skipped_editable":true,"text":"kept"}}`)},
+		{},
+	}}})
+	read := `{"call":"page_text","args":{"tab_id":"$tab.tab_id"}}`
+	lines := runProbe(t, root, listOf(`{"call":"tab_open","save":"tab"}`, read, read))
+	signal := lines.wantOK(t, 2)["page"].(map[string]any)
+	if signal["skipped_editable"] != true || signal["text"] != "kept" {
+		t.Errorf("page = %v, want the field and the text", signal)
+	}
+	plain := lines.wantOK(t, 3)["page"].(map[string]any)
+	if _, ok := plain["skipped_editable"]; ok {
+		t.Errorf("page = %v, want no skipped_editable", plain)
+	}
+}
+
 // TestProbeTabCloseUnknownPasses shows the unknown_tab of the extension on the
 // pipes. It names the asked tab and no tab of the set.
 func TestProbeTabCloseUnknownPasses(t *testing.T) {
@@ -760,11 +783,23 @@ func TestProbeTabCloseUnknownPasses(t *testing.T) {
 		`{"call":"tab_open"}`,
 		`{"call":"tab_close","args":{"tab_id":999}}`,
 		`{"call":"tab_list"}`,
+		`{"call":"navigate","args":{"tab_id":999,"url":"data:text/html,x"}}`,
+		`{"call":"navigate","args":{"tab_id":999,"url":"chrome://version"}}`,
 	))
-	lines.wantOK(t, 1)
+	header := lines.wantOK(t, 1)["browser"]
 	block := lines.wantCode(t, 2, proto.CodeUnknownTab)
 	if text := fmt.Sprint(block["message"], block["fix"]); !strings.Contains(text, "999") || strings.Contains(text, "12") {
 		t.Errorf("block = %v", block)
+	}
+	// The failure form of spec 17.1: a failure on a link has the header of a success,
+	// and a failure that reaches no link has none.
+	if got := block["browser"]; !reflect.DeepEqual(got, header) {
+		t.Errorf("step 2: browser = %v, want %v", got, header)
+	}
+	for step, code := range map[int]proto.ErrorCode{4: proto.CodeBadArgs, 5: proto.CodeNotAttachable} {
+		if got, has := lines.wantCode(t, step, code)["browser"]; has {
+			t.Errorf("step %d: browser = %v, want no key", step, got)
+		}
 	}
 	tabs := lines.wantOK(t, 3)["result"].(map[string]any)["tabs"].([]any)
 	if len(tabs) != 1 || tabs[0].(map[string]any)["tab_id"] != 12.0 {

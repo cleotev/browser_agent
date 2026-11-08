@@ -169,6 +169,66 @@ test("a repeat from one client adds no waiter", async (t) => {
   assert.equal(env.chrome.windows.createCalls.length, 1);
 });
 
+const HOME = { label: "Home", profile_directory: "Default" };
+const OTHER_DIR_ERROR = {
+  code: "ambiguous_browser",
+  message: 'the browser has an open prompt for another profile: "Work" in profile "Profile 1"',
+  fix: 'Ask the user to answer the prompt for profile "Profile 1" in Chrome, then call browser_launch again.',
+  source: "builtin",
+};
+
+test("a second client for another directory is refused, and the prompt stays", async (t) => {
+  const env = await bootBound(t);
+  const before = record(env);
+  const reply = await bound(env, "two", OTHER_CLIENT, { ...OTHER_ARGS, ...HOME });
+  assert.equal(reply.ok, false);
+  assert.deepEqual(reply.error, OTHER_DIR_ERROR);
+  assert.deepEqual(record(env), before);
+  assert.equal(env.chrome.windows.createCalls.length, 1);
+  assert.deepEqual(env.chrome.windows.updates, []);
+});
+
+// A closed link ends the wait of a daemon and the prompt stays, so its next call can
+// name another directory (Bind item 7).
+test("the waiter of a prompt is also refused for another directory", async (t) => {
+  const env = await bootBound(t);
+  const before = record(env);
+  const reply = await bound(env, "again", CLIENT, HOME);
+  assert.deepEqual(reply.error, OTHER_DIR_ERROR);
+  assert.deepEqual(record(env), before);
+});
+
+test("a refused bind_prompt leaves the answer to the open prompt", async (t) => {
+  const env = await bootBound(t);
+  await bound(env, "two", OTHER_CLIENT, { ...OTHER_ARGS, ...HOME });
+  await answered(env.chrome, "confirmed");
+  assert.deepEqual(bindResults(env.port), [bindResult("confirmed")]);
+  assert.equal(record(env), undefined);
+});
+
+test("after the answer another directory opens its own prompt", async (t) => {
+  const env = await bootBound(t);
+  await answered(env.chrome, "declined");
+  const reply = await bound(env, "two", OTHER_CLIENT, { ...OTHER_ARGS, ...HOME });
+  assert.equal(reply.ok, true);
+  assert.deepEqual(record(env), { ...HOME, waiters: [OTHER_WAITER], surface: "window" });
+});
+
+test("a bind_result names the directory of its prompt", async (t) => {
+  const env = await bootWorker(t);
+  await bound(env, "one", CLIENT, HOME);
+  await answered(env.chrome, "confirmed");
+  assert.deepEqual(bindResults(env.port), [bindResult("confirmed", BROWSER, "Default")]);
+});
+
+test("another browser has its own prompt for another directory", async (t) => {
+  const env = await bootBound(t);
+  const args = { ...OTHER_ARGS, ...HOME, browser_id: OTHER_BROWSER };
+  const reply = await bound(env, "two", OTHER_CLIENT, args);
+  assert.equal(reply.ok, true);
+  assert.deepEqual(record(env, OTHER_BROWSER), { ...HOME, waiters: [OTHER_WAITER], surface: "window" });
+});
+
 test("closing the window sends bind_result declined", async (t) => {
   const env = await bootBound(t);
   env.chrome.closeWindow(data(env).prompt_window);

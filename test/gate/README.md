@@ -1,6 +1,6 @@
 # Gate harness
 
-These tools let a gate subagent drive a real scratch Chrome and its native window with no person (spec 17.1, "Gate runs"). The user's real Chrome stays open and untouched. The code is the source of truth. If this file and the code differ, fix this file.
+These tools let a gate subagent drive a real scratch Chrome and its native window with no person (spec 17.1, "Gate runs"). The user's real Chrome stays open, and a run does not stop it or read its profile. Its preferences file is a case of its own: see [The real preferences file](#the-real-preferences-file). The code is the source of truth. If this file and the code differ, fix this file.
 
 | Path | What it is |
 |---|---|
@@ -10,7 +10,9 @@ These tools let a gate subagent drive a real scratch Chrome and its native windo
 | `test/gate/internal/gatetest` | What the test packages share: `TestMain` setup, the fake Chrome log, and a fake app bundle. |
 | `test/gate/uidrive` | The `uidrive` program in Swift. It reads and drives the window of one pid. |
 | `test/gate/stubext` | Stub extension for the self-test. It connects to the host `lba.gate.stub`, never to `lba`. |
+| `test/gate/awake.sh` | Holds the display awake while one pid lives. `make` runs it for each live gate target. See [Display hold](#display-hold). |
 | `test/gate/static_test.go` | Static checks of the tree and the release binary. |
+| `test/gate/awake_test.go` | The test of the display hold, on a fake run. |
 
 A build with no tag holds none of this.
 
@@ -21,7 +23,7 @@ make gate-tools       # builds uidrive and scratch
 make gate-preflight   # the same, then scratch preflight
 ```
 
-Both write only to `test/gate/bin`, which git ignores. `GATE_BIN=<dir>` on the make line moves that folder. `make gate-tools` needs `swiftc`.
+Both write only to `test/gate/bin`, which git ignores. `GATE_BIN=<dir>` on the make line moves that folder. `make gate-tools` needs `swiftc`. The four live targets, `gate-preflight`, `acceptance-chrome`, `investigate`, and `acceptance-lifecycle`, first hold the display awake until their make ends. See [Display hold](#display-hold).
 
 Gate step G2 is the M1 investigation kit, and `make investigate` runs it after the preflight. `test/investigate/README.md` has the run guide.
 
@@ -51,12 +53,11 @@ Only one Chrome holds a scratch folder. `start`, `setup`, and `debug` refuse a l
 | 0 | Success. |
 | 1 | Failure. stderr has the reason. |
 | 2 | Bad usage. |
-| 3 | The focus guard stopped a key. |
 
 | Verb | Flags | What it does |
 |---|---|---|
 | `prepare` | `--home`, `--root`, `--out` | Makes a clean run and prints the `export` lines. |
-| `setup` | `--ext` (required), `--profile`, `--owner` | Loads an unpacked extension with a flagged Chrome, and answers the file dialog by script. It writes `gate/ext.json`, ends Chrome, sets a count in the `Preferences` of the profile (see [Debugger bar](#debugger-bar)), and prints the extension ID. The manifest needs a `key`. |
+| `setup` | `--ext` (required), `--profile`, `--owner`, `--no-seed` | Loads an unpacked extension with a flagged Chrome: the CDP command `Extensions.loadUnpacked`, then a reload through `chrome.developerPrivate`, so the load lasts. It opens no file panel, sends no key, and needs no `uidrive`. See [The real preferences file](#the-real-preferences-file). It writes `gate/ext.json`, ends Chrome, sets a count in the `Preferences` of the profile (see [Debugger bar](#debugger-bar)), and prints the extension ID. With `--no-seed` it sets no count, so the next start can show the bar of the session restore. The gates keep the seed. The manifest needs a `key`. |
 | `start` | `--profile`, `--owner` | Starts Chrome with `--profile-directory=<profile>` as its only flag. The default profile is `Default`, and a profile must be one folder name. It prints the pid once the lock names it. |
 | `stop` | `--pass` | Stops all recorded pids. See [Teardown](#teardown). |
 | `debug` | `--ext-id`, `--timeout`, `--profile`, `--owner`, then `<snippet.js>...` | Starts a flagged Chrome, and evaluates each file in the extension worker. It prints one JSON line for each file, `{"file":...,"value":...,"exception":...}`, and ends Chrome. It exits 1 if a snippet threw. The ID comes from `gate/ext.json` by default. `--timeout` is the limit of the evaluate of each file, 30 s by default. The search for the worker and the attach have their own fixed limits. |
@@ -64,9 +65,10 @@ Only one Chrome holds a scratch folder. `start`, `setup`, and `debug` refuse a l
 | `pid` | none | Prints the pid that holds the scratch lock. It exits 1 if no live process does. A process that started after the lock was written does not hold it, because it only reuses the pid of a dead Chrome. |
 | `adopt` | `--owner` | Records the pid that holds the lock, by the rule of `pid`, and starts a watcher. Use it for a Chrome that `browser_launch` started. It prints the pid and exits 1 with no live lock. A recorded pid stays as it is. |
 | `preflight` | none | See [Preflight](#preflight). |
+| `barstudy` | `--hold` (55 s), `--every` (2 s), `--restarts` (0 to 3), `--restart-hold` (6 s), `--after` (6 s) | Runs the bar study in its own folders. See [The bar study](#the-bar-study). |
 | `watch` | `--home`, `--owner` | Internal. `start`, `setup`, `debug`, and `adopt` run it. |
 
-`setup`, `start`, `stop`, `debug`, `second`, `adopt`, `watch`, and `preflight` also take `--lock-wait` (15 s) and `--stop-wait` (15 s). These are for tests. A debug run has no way to last across two calls, because its pipe dies with the process, so pass all snippets to one `debug`.
+`setup`, `start`, `stop`, `debug`, `second`, `adopt`, `watch`, `preflight`, and `barstudy` also take `--lock-wait` (15 s) and `--stop-wait` (15 s). These are for tests. A debug run has no way to last across two calls, because its pipe dies with the process, so pass all snippets to one `debug`.
 
 **`prepare` refuses** a relative path, the real home, a root too long for the daemon sockets, and an `--out` inside the home, the root, or a repository. It refuses a folder that is not empty and has no marker. It also refuses a live lock that no record names, and the message has the pid. It keeps an absolute `LBA_GATE_OUT` that is already set.
 
@@ -77,6 +79,7 @@ Only one Chrome holds a scratch folder. `start`, `setup`, and `debug` refuse a l
 | `LBA_GATE_OUT` | The output folder of a run. It must be outside the repository. |
 | `LBA_GATE_CHROME` | The Chrome to run. The default is the path of the real Chrome. The tests set it to a path with no file. |
 | `LBA_GATE_UIDRIVE` | The `uidrive` to run. The default is the file beside `scratch`. |
+| `LBA_GATE_PREFS_HOME` | The home whose `Library/Preferences` the `NOTE` lines of `preflight` take the file times from. The default is the real home, from `user.Current()`. The tests set it to a path with no file. |
 | `GATE_DRY_RUN` | The value `1` makes a dry `preflight`. `make investigate` then also passes `--dry-run` to `run.sh`, so a dry preflight never leads to a real run. |
 
 ## File layout
@@ -97,9 +100,10 @@ $TMPDIR/lba-gate/          mode 0700
   out/                     the default LBA_GATE_OUT
   failed-<UTC stamp>/      an old home and root, moved aside by prepare
   preflight/               home, root, and out of the self-test
+  barstudy/                home, root, and out of the bar study
 ```
 
-`preflight` has its own folders, so it never touches a run in progress.
+`preflight` and `barstudy` each have their own folders, so they never touch a run in progress.
 
 ## Guards
 
@@ -109,7 +113,7 @@ These come from spec 17.1, "Gate runs", item 4.
 - A signal needs three things: a record of the pid, the same process start time as in the record, and a scratch lock that names the pid. So a reused pid gets no signal. The SIGKILL step checks only the start time, because Chrome removes its lock during a SIGTERM exit.
 - If the scratch `SingletonLock` does not appear, `start` stops that pid and exits 1. The usual cause is that `CFFIXED_USER_HOME` stopped working and Chrome handed off.
 - `second` spawns only beside a Chrome that shows the scratch environment works in this run. The lock holder must have a record with the same process start time, and that record must have the kind `start` or `adopt`. It refuses a holder of kind `debug` or `setup`, because `--user-data-dir` put that lock there, so it shows nothing about `CFFIXED_USER_HOME`. Without this check, the process could hand off to the real Chrome. So `Kind` in `pids.json` is not only evidence now: `second` reads it.
-- A key or a click goes to the window only after a check of the front pid. An unknown front pid counts as a failure. See [Front pid](#front-pid).
+- A key or a click goes to the window only after a check of the front pid. An unknown front pid counts as a failure. See [Front pid](#front-pid). A key also needs no window of another pid above the pid. See [Key focus](#key-focus).
 - On any exit, the watcher stops the scratch pids.
 - `prepare` and each verb refuse the real home, also under another spelling of its path.
 
@@ -132,7 +136,7 @@ These come from spec 17.1, "Gate runs", item 4.
 
 ## Preflight
 
-`make gate-preflight` runs the checks. If they all pass, it runs the self-test. The self-test starts a real scratch Chrome. Its setup run takes the keyboard focus for about 5 seconds.
+`make gate-preflight` runs the checks. If they all pass, it runs the self-test. The self-test starts a real scratch Chrome. Since #75 its setup run opens no file panel and sends no key. A new Chrome window still takes the focus for a moment: in the live run of 2026-11-07, `uidrive front` every 250 ms showed the setup Chrome in front for about 0.75 s and the proof Chrome for about 1.75 s.
 
 `GATE_DRY_RUN=1 make gate-preflight` runs only the checks. It starts no Chrome and writes no scratch folder. The exit is non-zero on any failed check, in both modes.
 
@@ -143,14 +147,15 @@ These come from spec 17.1, "Gate runs", item 4.
 | `NEEDS PERSON: <what>` | The next step is for a person. It follows the `FAIL` line. |
 | `SKIP self-test` | A dry run. |
 | `SKIP self-test: a check failed` | No dry run, and a check failed. No Chrome started. |
+| `NOTE prefs-file: <text>` and `NOTE panel-file: <text>` | The file time of a real preferences file, with `stat` only. See [The real preferences file](#the-real-preferences-file). A note never fails the run. |
 
 The checks are `accessibility`, `screen recording`, `screen unlocked`, `Chrome version`, `cliclick`, and `front pid`, in this order. `uidrive check` answers all but the version, so with no `uidrive` those five lines fail. `front pid` runs the query of the focus guard. It fails if the query fails. No grant fixes that. A change of focus during the read also fails it, and then a new run passes. A Chrome below major 156 fails. A Chrome above 156.0.8078.80 passes with a note. The version comes from the app bundle, so Chrome does not run.
 
-The self-test prints `PASS` lines for `setup run`, `lock pid`, `ps`, `host log`, `Cancel press`, `detach:canceled_by_user`, and `real pids unchanged`. Then it prints `PASS self-test`, or `FAIL self-test: <reason>` with the kept home in the reason.
+The self-test prints `PASS` lines for `setup run`, `lock pid`, `ps`, `host log`, `Cancel press`, `detach:canceled_by_user`, and `real pids unchanged`. Then it prints `PASS self-test`, or `FAIL self-test: <reason>` with the kept home in the reason. A failed self-test reads the lock again. With the screen locked, the line is `FAIL self-test: the screen locked; the self-test saw: <reason>`, and `NEEDS PERSON: unlock the screen` follows. See [The lock in a run](#the-lock-in-a-run).
 
 **A failure after the host log.** While Chrome still runs, the self-test saves `selftest-failure.ax.txt` (the full `uidrive list`), `selftest-failure.windows.txt`, and `selftest-failure.png` (one window of the scratch pid) in the `gate` folder of the kept home. The reason names these files and has `bars shown:` with the text of each bar in the list, `<n> with no text`, `none` if the list has no bar, or `unknown, no list` if the list failed. A failed save is noted in the reason and does not replace the failure.
 
-**Shown by a live run (2026-11-05, Chrome 156.0.8078.80, beside the real Chrome):**
+**Shown by a live run (2026-11-05, Chrome 156.0.8078.80, beside the real Chrome).** The three lines on the file panel and its keys hold for the setup route of that date. Since #75, `setup` opens no file panel.
 
 - The lock names the started pid.
 - `CFFIXED_USER_HOME` works together with `--user-data-dir` in a setup run. The extension of that run starts in the proof run.
@@ -169,7 +174,7 @@ The self-test prints `PASS` lines for `setup run`, `lock pid`, `ps`, `host log`,
 - A `press` with two matches. The Go `press` passes no `--index`, so it would fail on exit 5.
 - The watcher stops a real Chrome.
 
-**Open:** the file panel opened in a folder of an earlier run, and the scratch home has no `Library/Preferences`. So the panel keeps its last folder outside the scratch home. Where it keeps it is not known.
+**Answered (2026-11-07, #75):** the file panel opened in a folder of an earlier run, because it keeps its last folder in the real preferences file, not in the scratch home. See [The real preferences file](#the-real-preferences-file).
 
 ### Debugger bar
 
@@ -179,13 +184,95 @@ The self-test presses Cancel on the real debugger bar, and it must see `detach:c
 - **The proof.** In a run with a side script, a press of that `Close` by `AXPress` was followed by `PASS Cancel press` and `PASS detach:canceled_by_user`. So the debugger bar waits behind the other bar, and it does not fail to appear.
 - **The fix.** `setup` sets `browser.session_restore_infobar_times_shown` to 3 in the `Preferences` of its profile, after its Chrome ends. Chromium stops the bar at that count (`kSessionRestoreInfoBarMaxTimesToShow`, from source, Chromium `main`, fetched 2026-11-05). A profile that no `setup` ran on keeps the bar. If `setup` finds no `Preferences`, it writes none and logs a note.
 - **The result.** Each home gets one arm of the study `CentralizedInfoBarFramework`, in `ChromeFeatureState`. In the arm `Control_20261103`, three runs with no seed failed with no Cancel, and three runs in a row with the seed passed. The count read 3 in the running profile, and the window showed the debugger bar alone. One more run with the seed passed in the arm `EnabledV1_20261103`.
-- **Not in `prepare`.** The same value written before the first run left a profile with no `created_by_version`. In the one live run of that form, the host started, the port log stayed empty, and the worker never saw `runtime.onStartup`. One run does not show that the seed caused it, so the seed went after the setup run.
+- **Not in `prepare`.** The same value written before the first run left a profile with no `created_by_version`. In the one live run of that form, the host started, the port log stayed empty, and the worker never saw `runtime.onStartup`. One run does not show that the seed caused it, so the seed went after the setup run. Run 3 of the bar study (#72) had the same failure with no seed at all, so the seed is not the cause.
 
 **Unverified.**
 
-- Why the same self-test passed before, at 18:16 on 2026-11-05 and in the last two runs of #56. A pass removes the home, so no passing home exists to compare. Only `EnabledV1` lists `MigratedSessionRestore`, and all three kept homes of this failure have `Control`. So the arm may decide it. No run with no seed in the arm `EnabledV1` was seen, so that is a lead and no proof.
-- Which rule of Chrome keeps the debugger bar back. The source that was read, Chromium `main` and not the 156 build, shows no limit of one bar. So the key or the count can change in a later Chrome, and the seed then does nothing. The reason then names the bar under `bars shown:`.
-- The same bar in a real profile. A user whose Chrome shows that bar may not see the debugger bar, and so not its Cancel, until they close it. No run tested this.
+- Why the same self-test passed before, at 18:16 on 2026-11-05 and in the last two runs of #56. A pass removes the home, so no passing home exists to compare. Only `EnabledV1` lists `MigratedSessionRestore`, and all three kept homes of this failure have `Control`. So the arm may decide it. No run with no seed in the arm `EnabledV1` was seen, so that is a lead and no proof. A second lead (#72): the order of the two bars at a start varies. In start 1 of run 1 of the bar study, the debugger bar showed first and alone, so a self-test with no seed can pass when its attach comes first.
+- The same bar in a real profile. No run read a real profile. The bar study shows it on a new scratch profile in a normal start: see [The bar study](#the-bar-study).
+
+**Answered (2026-11-07, #72):** the rule that keeps the debugger bar back is a queue of Chrome, from source at tag 156.0.8078.80, and the bar study shows it live. See [The bar study](#the-bar-study) and spec 12.1. The key or the count can still change in a later Chrome, and the seed then does nothing. The reason then names the bar under `bars shown:`.
+
+### The bar study
+
+`scratch barstudy` shows what Chrome does with the debugger bar while another bar is in the window (#72, spec 12.1). It runs the extension in `test/gate/barstudy` on a profile that `setup --no-seed` made, so the bar of the session restore can show. It never runs on a real profile.
+
+1. It checks the grants with `uidrive check`: Accessibility and an unlocked screen. With a failure it starts no Chrome and writes no folder. A window image needs Screen Recording too, and a missing image is only a `NOTE`.
+2. It prepares `$TMPDIR/lba-gate/barstudy`, writes the stub host, runs `setup --no-seed`, and starts Chrome with `--profile-directory=Default` only.
+3. The worker starts its run on `runtime.onStartup`, or 2 s after the worker starts if no `runtime.onInstalled` with the reason `install` came first, because run 3 below got no `runtime.onStartup`. The load of the setup run fires `runtime.onInstalled` with that reason. Its reload can fire it with `update`, so a run can start in the setup Chrome if that Chrome lasts 2 s more. That Chrome then closes, and each start clears the logs. The worker opens one background tab in a group `agent · barstudy`, as LBA does, and attaches the debugger to it. Then it changes the window at fixed times after the attach: at 15 s it navigates the front tab to `about:blank`, at 30 s it opens a new tab in front, and at 45 s it brings the agent tab to the front. It logs each step, and the height of the front tab on each change, because a bar above the page makes the page smaller.
+4. The study reads the window every `--every` for `--hold`, and prints one `READ` line for each read. Each change of state saves the full list and a window image of the scratch pid in the evidence folder.
+5. Then it presses the close button of the first bar that is not the debugger bar, as a person would. It finds the button by its frame inside that bar in the last read, counts the `close` buttons before it in that list, and presses it by that `--index`, by the pid, with no second walk. A change of the window between that read and the press can still move the index to another button. The default holds keep the press away from the steps of the worker. If the bar or its button is gone at the press, a `NOTE no close pressed` line follows, and the Cancel step still decides. It reads until the debugger bar and Cancel show, for at most 15 s, and presses Cancel. `detach:canceled_by_user` must follow. Then it reads for `--after`, so a bar that waited behind the debugger bar can show.
+6. It stops Chrome by the pid and reads the scratch `Preferences`. Each later start of `--restarts` does steps 4 to 6, with `--restart-hold` in place of `--hold`. That hold ends before the first step of the worker, so it shows the window as Chrome opened it.
+7. `stop --pass` ends the run, so the real Chrome pids are checked.
+
+A press needs no key and no click, so the study moves neither the keyboard nor the pointer. Each start of Chrome still takes the focus for a moment.
+
+| Line | Meaning |
+|---|---|
+| `CHROME <version>` | The version of the Chrome app, from its bundle. |
+| `PREFS <start> times_shown=… restore_on_startup=… exit_type=…` | Values that the bar depends on, from the scratch `Preferences` after Chrome ended. `setup` is the value after the setup run. |
+| `EVIDENCE <folder>` | The evidence folder of this run: `read-NN.ax.txt`, `read-NN.png`, and `port-<start>.log`. |
+| `START <n> pid=<pid>` | A start of Chrome. |
+| `ATTACHED <s> after the start` | The time from the lock of Chrome to the `attached` line of the worker. The order of two bars can follow it. |
+| `READ +<s> <phase> other=<texts> debugger=<shown or hidden> cancel=<yes or no> group=<yes or no>` | One read. `other` holds the text of each bar that is not the debugger bar. `group` says that the tab group of the worker shows in the tab strip. The time counts from the first `attached` line. |
+| `PRESS +<s> close of <text> index=<n>` | The press of the close button of that bar. |
+| `SHOWN <s> after the close` | The debugger bar and Cancel showed. |
+| `NOTE no other bar to close: …` | The window showed no other bar, which is a result too. |
+| `NOTE <text>` | Any other fact that is no verdict, such as no image, no close pressed, or no debugger bar after the close. |
+| `PASS <check>` | The setup run, the press of Cancel, `detach:canceled_by_user`, and the real Chrome pids at the end. |
+| `WORKER <start> <±s> <text>` | A line of the worker, with its own time on the same base. A line before the first `attached` has a negative time, and a line with no time prints as it came. |
+
+The exit is 0 when the run went through, whatever the window showed, and 1 on a failure of the run. A failure keeps the home and names it. A failure while Chrome runs also saves `barstudy-failure.ax.txt`, `.windows.txt`, and `.png` in the `gate` folder of that home, as the self-test does.
+
+**Shown by live runs (2026-11-07, Chrome 156.0.8078.80, beside the real Chrome).** Three runs, each on a new scratch folder. Run 1 had no reads after Cancel and no `ATTACHED` line yet. Runs 1 and 2 started the worker on `runtime.onStartup` only.
+
+| Run | Start | Count before, after | What the window showed |
+|---|---|---|---|
+| 1, 2 | setup | absent, 1 | The flagged setup run counts as a start that shows the bar. |
+| 1, 2 | 0 | 1, 2 | The bar of the session restore alone, and no debugger bar and no Cancel, in each of 17 reads over 56.6 s. The steps at 15, 30, and 45 s changed nothing. The group label showed in each read. After the press of that bar's close, the debugger bar and Cancel showed at the next read, 1.6 s later in both runs. Cancel gave `detach:canceled_by_user`. In run 2, the 3 reads after Cancel showed no bar. |
+| 1 | 1 | 2, 3 | The debugger bar and Cancel alone in 4 reads over 12 s. No bar of the session restore showed, and the count still went up. |
+| 2 | 1 | 2, 3 | The worker attached 0.3 s after the start. The bar of the session restore alone in 4 reads, then the same as start 0: the debugger bar 1.7 s after the close, Cancel, and no bar after it. |
+| 2 | 2 | 3, 3 | At the count of 3, no bar of the session restore. The debugger bar and Cancel alone, then no bar after Cancel. |
+| 3 | 0 | 1, not read | The host started, the port log stayed empty, and no `attached` line came in 30 s: the worker never saw `runtime.onStartup`. The study stopped its Chrome and kept the home. |
+
+`exit_type` read `SessionEnded` after each `stop` by SIGTERM, and the next start still showed the bar in run 2. The front tab height of the worker was 1099 on the New Tab page and 1133 on `about:blank` with either bar alone, and 1155 and 1189 with no bar. So both bars are 56 points high, the bookmarks bar of the New Tab page is 34, and the height cannot tell which bar shows. The evidence folders hold the lists and images. After each run, `ps -p` on each recorded scratch pid found none alive. Runs 1 and 2 ended with `PASS real pids unchanged`, and a `scratch stop --pass` on the kept home of run 3 exited 0, so no real Chrome pid went away.
+
+Not shown: that the bar of the session restore waits behind the debugger bar, as source says, in start 1 of run 1. That run read nothing after a Cancel. The timer start of step 3 came after run 3 and has no live run yet.
+
+## The real preferences file
+
+`~/Library/Preferences/com.google.Chrome.plist` belongs to the user, and the real Chrome uses it. No code of this harness writes, removes, restores, or copies it, and no code reads its contents. The same goes for the file of the panel service, `com.apple.appkit.xpc.openAndSavePanelService.plist`. `scratch preflight` takes only the file time of each, with `stat`, and `test/gate/scratch/prefsfile.go` is the one code file that names them. Static tests hold this.
+
+**What the file panel changed (2026-11-07, Chrome 156.0.8078.80, beside the real Chrome, issue #75).** Up to #75, `setup` loaded the extension through the file panel of Load unpacked. Two live runs used that code, each on a new scratch folder. A watcher read the key names of the Chrome file and a SHA-256 of each value, in memory, and it took the file time of the panel file. It never printed or saved a value.
+
+| Run | What ran | Chrome file | Panel file |
+|---|---|---|---|
+| No panel | 60 s with no scratch Chrome, then `scratch debug` (flagged), `scratch start` (no flag), `stop`, about 3 minutes in all | No move. | No move. |
+| Panel | 60 s with no scratch Chrome, then `scratch setup`, 60 s with no Chrome, `scratch start`, `stop` | A move 5.7 s into `setup`, with no value changed. A move 3.3 s after `setup` ended, with `NSOSPLastRootDirectory` changed. | A move 3.2 s after `setup` ended. |
+
+Nothing moved during a `start`, a `stop`, or a wait. The file has four keys: `LastRunAppBundlePath`, `NSNavPanelExpandedSizeForOpenMode`, `NSOSPLastRootDirectory`, and `NSWindow Frame GoToSheet`. The last three are strings of the macOS shared cache and not of the framework of Chrome 156.0.8078.80, and the first is a string of that framework (string search, 2026-11-06). So the second move of G3 on 2026-11-06 came after its setup run ended, and not from its first `start`.
+
+**The writer: the file panel of the setup run.** The grade is "by timing and elimination": strong, and not proof. The key that changed is a key of the panel, it changed only in the run with a panel, and its second write came when no scratch Chrome ran, 0.1 s after the panel file moved. With no log of the preferences daemon, a write by AppKit inside the scratch Chrome is not told apart from a write by the panel service. The real Chrome ran through both runs (one pid in `real-before`) and moved nothing in the run with no panel or in any wait. That it did not write at that moment is not proven, only very unlikely.
+
+**Why `CFFIXED_USER_HOME` did not keep it out.** Every scratch Chrome has it, and the file still moved. A small Swift probe (verified 2026-11-06, a read only, not Chrome) put a test domain under a scratch home: `CFFIXED_USER_HOME` moved `NSHomeDirectory()`, but a read of preferences still did not find the domain, and `__CFPREFERENCES_AVOID_DAEMON=1` changed nothing. So no setting of the scratch environment is known to move these writes.
+
+**Is the change safe?** `NSOSPLastRootDirectory` is where the next file panel of the real Chrome opens, so it can open in a scratch folder. The other two panel keys hold a size and a frame of the panel. The recent places in the panel file can show a scratch folder in the panels of other apps too. All of this is from general knowledge and unverified, and no value was read. These keys hold no profile data, extension, or flag, and nothing in them acts before a file panel opens. The change stays after a run, because nothing restores it. A pick of a folder in any file panel of Chrome sets the key again. Runs before #75, G1 to G3 included, made the same change.
+
+**The fix (#75).** `setup` loads the folder with the CDP command `Extensions.loadUnpacked` and then reloads it with `chrome.developerPrivate.reload`, so it opens no file panel and sends no key. **Shown by live runs (2026-11-07, Chrome 156.0.8078.80, beside the real Chrome):** `make gate-preflight` passed with `PASS host log`, `PASS detach:canceled_by_user`, and `PASS real pids unchanged`. So the extension of this route runs in the proof Chrome, which has no flag, after the setup Chrome ends. G1 (`make acceptance-chrome`) passed all 23 rows, with two setups on one folder and a setup after a folder move. G3 (`make acceptance-lifecycle`) passed all 15 steps, `EXT-RELOAD` included. In all three runs, and 20 s after each, a watcher that used only `stat` saw no move of either file, and both `NOTE` lines of the preflight read `no move during the preflight`.
+
+**Why the reload makes the load last.** Chromium marks an extension that CDP loaded and drops it at the next start, and a reload loads the folder again as a plain unpacked extension with no mark (from source, Chromium `main`, fetched 2026-11-06, not the 156 build). The live runs above show that the load lasts on 156.0.8078.80. This goes around a rule that Chromium has on purpose, so a later Chrome may stop it. Then the self-test fails at `host log`, and `setup` itself still passes. The route with the file panel is in git before #75.
+
+**The lines.** `preflight` stamps both files before its checks and prints one line for each:
+
+| Line | Meaning |
+|---|---|
+| `NOTE <label>: last moved <time> (stat only, contents not read)` | A dry run, or a check failed. |
+| `NOTE <label>: no move during the preflight, last moved <time> (stat only, contents not read)` | The file time did not change from the first stamp, before the checks, to the end of the self-test. |
+| `NOTE <label>: moved during the preflight, <t1> to <t2> (stat only, contents not read, a stat names no writer)` | It changed. The real Chrome can also move it, so this is no failure. |
+| `NOTE <label>: no such file (stat only)` | No file. A file that comes or goes is a move. |
+| `NOTE <label>: unknown, <error> (stat only)` | The stat or the home failed. |
+
+The label is `prefs-file` or `panel-file`. A time is UTC with nine digits. A move after the line prints does not show. `m1_lifecycle.sh` runs a dry preflight, so G3 shows only the first form.
 
 ## Press and click
 
@@ -207,21 +294,62 @@ A person acts only for a missing macOS grant or a locked screen, and `preflight`
 
 Everything else is for the subagent.
 
+## Display hold
+
+A live gate needs an unlocked screen for its whole run. On G3 of 57e5d05 (2026-11-07, #91), `pmset -g log` has `Display is turned off` at 13:21:06, with `displaysleep 10` in `pmset -g`. The screen locked, each later walk saw 2 nodes, each window image failed, and 7 of 15 steps failed. No code of the harness held the display awake, and G3 read the lock only at its start.
+
+The four live targets have the phony target `gate-awake` first. A target runs its recipe once for each make, so this runs once. It runs `test/gate/awake.sh` with the pid of make, which is the parent of the recipe shell. The script starts `/usr/bin/caffeinate -d -i -w <pid>` with no stdio, checks that it still runs 0.2 s later, and prints `HOLD display awake: caffeinate pid <C> ends with pid <P>`. So one hold covers the builds and the run, also the builds between the preflight and `run.sh` in `make investigate`. If caffeinate does not start, the target fails before any Chrome. A dry run holds too. The hold ends with its make, and `make acceptance-chrome` has no dry run: `m1_chrome.sh` reads no `GATE_DRY_RUN`.
+
+caffeinate(8) has no flag for the screen saver or for the lock. `-d` keeps the display from its idle sleep, `-i` keeps the system from its idle sleep, `-s` keeps the system awake on AC power only, and `-u` declares the user active, turns a display on, and lasts 5 s by default. `-w` is ignored when caffeinate runs a utility, so the hold runs none. The gate uses `-d` and `-i`.
+
+| Fact | Grade |
+|---|---|
+| `-d -i -w <pid>` takes `PreventUserIdleDisplaySleep` and `PreventUserIdleSystemSleep` for that pid. | Verified 2026-11-07 with `pmset -g assertions`, and `TestGateAwake` reads the first. |
+| The hold ends after a normal end, a failure, a SIGTERM, and a SIGKILL of make. | Verified by `TestGateAwake`, by the pid of the caffeinate. |
+| The pid in the recipe is the pid of make, with GNU Make 3.81. | Verified 2026-11-07, and `TestGateAwake` checks it. |
+| The assertion keeps the display on past `displaysleep`. | From general knowledge. No live run has held past 10 minutes of idle time yet. |
+| The assertion also keeps the screen saver from starting. | From general knowledge, unverified. caffeinate(8) names no screen saver. |
+| With no display sleep and no screen saver, macOS does not lock the screen for idle time. | From general knowledge, unverified. caffeinate(8) names no lock. |
+
+A person can still lock the screen, and no hold stops that. So each live script reads the lock when a step fails: see [The lock in a run](#the-lock-in-a-run).
+
+**Known gap.** A SIGKILL of the make pid alone ends the hold, and a script that make started runs on with no hold. Its scratch watcher still stops Chrome when the script ends.
+
+**A direct run** of a script holds nothing. To hold one, put the hold on the pid of the shell that `exec` turns into the script:
+
+```sh
+GATE_BIN=$PWD/test/gate/bin bash -c 'test/gate/awake.sh $$ && exec bash test/acceptance/m1_lifecycle.sh --only UC15-GROUP'
+```
+
+## The lock in a run
+
+`uidrive check` prints `screen_locked=`. Each live script reads it when a step fails, because a locked screen reads as no window, no match, and no image, and the step would name a product fault that it never saw. A read that fails counts as no lock, so the step keeps its own text. The read names no pid. In G3 it is the one call of `uidrive` outside `ui`, in `screen_locked`. In G1 and G2 it goes through `cc2_ui check`, which stays the one caller of `uidrive` and adds no pid for `check`.
+
+| Script | Where | Lines | Then |
+|---|---|---|---|
+| G3 `m1_lifecycle.sh` | `fail`, in a step | `FAIL <id>: the screen locked`, then `NOTE <id>: the step saw: <text>` | Each later step prints `FAIL <id>: not run, the screen locked`. The teardown still copies the evidence and runs `scratch stop --pass`. |
+| G1 `m1_chrome.sh` and G2 `run.sh` | `m1_step` | `FAIL <id>: the screen locked`, `NOTE <id>: the step saw: <note>`, and a row with both | `m1_step` stops the scratch Chrome. Each later step prints `FAIL <id>: not run, the screen locked` and a row. `END` still runs, and it is never read as a lock, because it needs no screen and it is the proof for the real Chrome. |
+| `scratch preflight` | a failed self-test | `FAIL self-test: the screen locked; the self-test saw: <reason>`, then `NEEDS PERSON: unlock the screen` | The self-test has stopped its Chrome. |
+
+**A dark tree is no evidence.** A no match on a walk of 2 nodes or less read no window: on G3 of 57e5d05 such a walk let `UC15-TAB` read its tab as gone. In G3, `ui_seen` reads the count from the text `uidrive: no match in N nodes`, and `ui_absent` is true only for exit 4 with more than 2 nodes. A text with no count is no evidence too. `split_view` gives `unknown` on a read with no evidence, and that fails `PULLED-TAB`. In G1 and G2, `cc1_dump` refuses a full list of 2 rows or less. A full list has one row for each node but the menu bar, so the dark tree gave 1 row, and the limit of 2 leaves a margin. The readers of a missing row, `cc1_panel_gone` and `bar_after_cancel` of G2, read only such dumps. Each no match of the G3 runs that passed saw over 130 nodes, on 2026-11-06 and 2026-11-07. The retry loops, such as `press_cancel` of G3 and `cc2_find` of G1, wait on exit 4 as before, because a new Chrome can have no window for a moment. They fail at their limit, and the lock read then names the cause.
+
+`find_tab` empties `TAB_ROW` first. On G3 of 57e5d05, `PULLED-TAB` printed the row of `UC15-TAB` after a miss.
+
 ## `uidrive`
 
 ```sh
 "$BIN/uidrive" <command> [args]
 ```
 
-Every action names a pid. Nothing acts on an app name. A key goes to the front app, and the guard requires that app to be the named pid. Usage is parsed in full before anything else runs.
+Every action names a pid. Nothing acts on an app name. A key goes to the named pid, and the guards require that pid to be in front, with no window of another pid above it. Usage is parsed in full before anything else runs.
 
 | Exit code | Meaning |
 |---|---|
 | 0 | Success. |
 | 1 | Error. |
 | 2 | Bad usage. |
-| 3 | Focus guard. The front pid differs or is unknown, or the window at the point of a click is the wrong one, so no key or click went out. A `drag` that loses focus with the button down releases it first, and then exits 3. |
-| 4 | No match. |
+| 3 | Focus guard. The front pid differs or is unknown, a window of another pid is above the pid at a key, or the window at the point of a click is the wrong one, so no key or click went out. A `drag` that loses focus with the button down releases it first, and then exits 3. |
+| 4 | No match. stderr has `uidrive: no match in <N> nodes`, the nodes of the walk. The scripts read 2 nodes or less as no evidence: see [The lock in a run](#the-lock-in-a-run). |
 | 5 | More than one match. stderr lists them. Use `--index`. |
 
 | Command | What it does |
@@ -235,12 +363,13 @@ Every action names a pid. Nothing acts on an app name. A key goes to the front a
 | `windows <pid>` | Prints `id`, `x`, `y`, `w`, `h`, `scale`, `layer`, and `onscreen` for each window, front window first. |
 | `shot <pid> <png> [id]` | Captures one window of the pid. It never captures the full screen. It refuses a path that is a folder. |
 | `activate <pid>` | Brings the pid to the front through the Accessibility API. It needs no guard. |
-| `key <pid> <spec>` | Sends one key, such as `cmd+shift+g` or `return`. |
-| `type <pid> <text>` | Sends text, with a guard before each character. It refuses control characters. |
+| `key <pid> <spec>` | Sends one key to the pid, such as `cmd+shift+g` or `return`. See [Key delivery](#key-delivery) and [Key focus](#key-focus). |
+| `type <pid> <text>` | Sends text to the pid, with the guards before each character. It refuses control characters. |
 | `click <pid> <x> <y> [--right]` | Clicks through `cliclick`. It refuses if a window of another pid is on top at that point, in any layer. A system window that covers the whole display does not count. |
 | `click-on <pid> <select>` | Clicks the center of one match through `cliclick`, at the screen points of its Accessibility frame. It has the guards of `click`, and the top window at that point must also have the frame of the window of the match, so a second window of the same pid with another frame cannot take the click. A match with no frame exits 4, because a retry can end that. It refuses `--menu`. It prints `click-on` and the match. Use it for a button of a web page: see [Press and click](#press-and-click). |
 | `usage-check <verb> ...` | Parses a command line and exits 0, or 2 on bad usage. It has no path to input. |
 | `front-parse <front> <info> <pid>` | Applies the decision of the guard to the given `lsappinfo` text. It exits 3 unless the text shows that the pid is the front pid. It has no path to input. |
+| `key-focus-parse <pid> <rows>` | Applies the decision of the key-focus check to the given rows, one on each line, front to back: `window <id> <pid> <layer> <x> <y> <w> <h>` or `display <x> <y> <w> <h>`. It exits 3 if the check refuses, and 2 on a bad row. It has no path to input. |
 | `drag <pid> <x1> <y1> <x2> <y2> [--hold <ms>]` | Presses at the first point, moves to the second in three steps, holds, and releases, through `cliclick`. The hold is 0 to 30000 ms, 3000 by default. It has the same guards as `click`, on both points, before the button goes down. It checks the front pid before each move and about every 250 ms of the hold. It prints `held <x>,<y>` in screen points at the start of the hold, and `released` after the release. |
 
 | Select flag | Meaning |
@@ -270,15 +399,44 @@ Every guard reads the front pid in the same way. It runs `/usr/bin/lsappinfo fro
 
 ### Key delivery
 
-Keys go through `.cghidEventTap`, because `keysUseGlobalTap` in `main.swift` is `true`. With `postToPid`, a live run sent all four keys of the dialog behind their guards, and the file panel did not change. So a key now has no target: it goes to the front app. The guard before each key is the only thing that keeps it out of another app. A change of focus in the moment after a guard is not covered.
+Since #73, each key goes to the named pid with `postToPid`, so it can land only in that process. The global tap `.cghidEventTap` has no target, and only the file panel of the setup route before #75 needed it. `scratch` sends no key since #75, so the keys of `uidrive` are for the scripts. `TestKeysGoByPid` in `test/gate/static_test.go` holds that `main.swift` posts by pid only.
 
-A key is held for 30 ms, and `key` waits 20 ms before it exits. During the hold, SIGTERM, SIGINT, and SIGHUP wait until the up event is out, so only SIGKILL can leave a key down. A run with no hold, no wait, and a `Typed` wait of 0.5 s typed the path, but Return left the go-to sheet open. A run with the hold, the wait, and a `Typed` wait of 1 s passed. The runs do not show which of the three changes did it.
+**Shown by live runs (2026-11-07, Chrome 156.0.8078.80, beside the real Chrome, #73).** In run 2, each key by pid had its effect on a scratch Chrome with no flag:
+
+| Key | Caller | Proof |
+|---|---|---|
+| Text, then `return` | `navigate-method` of G2, the typed route of `EXT-RELOAD` in G3 | The address bar showed `chrome://version`, and the window title became `About Version - Google Chrome`. |
+| `cmd+l`, text, `return` | The same | With the focus in the page, the address bar showed `chrome://extensions`, and the title became `Extensions - Google Chrome`. |
+| `cmd+t`, `cmd+1`, `cmd+9` | `oi5-wake` and `inv_front_tab` of G2 | The tab count went from 1 to 2, and the title followed each tab. |
+| `cmd+n` | `oi5-wake` | A second window opened. |
+| `escape` | `menu_close` and the fallbacks of `UC15-*` in G3 | The tab menu from `AXShowMenu` closed: 3 `Close` rows, then none. |
+| `cmd+shift+w`, then `cmd+t` and `cmd+n` with no window | `oi5-wake` | All windows closed, then each key opened one window. |
+
+Run 5 repeated each key with the final `uidrive`, with the same result. In run 3, `debugger-bar`, `navigate-method`, and `oi5-wake` of G2 passed with these tools, with `typed_tab=yes` and `typed_type=1`. `oi5-wake` gave `wake=onStartup`, so it sent no key. G3 sends a key only on a failure path, and its run 4 sent none. No run sent `escape` to the bubble of a group header.
+
+A key is held for 30 ms, and `key` waits 20 ms before it exits. During the hold, SIGTERM, SIGINT, and SIGHUP wait until the up event is out, so only SIGKILL can leave a key down. In the old file dialog, a run with no hold, no wait, and a wait of 0.5 s after the typed path typed it, but Return left the go-to sheet open. A run with the hold, the wait, and a wait of 1 s passed. The runs do not show which of the three changes did it.
+
+### Key focus
+
+A key goes to the window with key focus. A non-activating panel of another process can hold that focus while the front pid stays the same, so the front guard passes. So before each key, `uidrive` also reads the on-screen window list, front to back. It refuses with exit 3 if a window of another pid is above the top window of the pid in layer 0, in any layer, as `click` does at its point. It passes the menu bar and its items (layer 24 or 25, in the top 60 points of a display), the cursor, and a window above layer 0 that covers a display, such as the Dock on this macOS. With no window of the pid, as for `cmd+n`, only the layers above 0 count. It reads no other process.
+
+**Shown by live runs (2026-11-07, runs 1, 2, 5, and 6 of #73).** A test panel of a separate process, non-activating, in layer 3 or in layer 0:
+
+- With the panel key, `lsappinfo` still named the scratch pid. `uidrive key` and `uidrive type` exited 3, and the panel got no key.
+- The control: one key through the global tap, sent only while the front pid was the scratch pid and the panel said that it was key, reached the panel. A listen-only tap at the annotated session read the pid of the panel as the target of that key. So the danger is real, and the refusal is no accident.
+- The check also refuses a panel with no key focus, because the window list does not show key focus.
+- In run 5, a panel in layer 0 had key focus, and the check passed. The run read no rows at that moment. The key went to the scratch pid: the `x` showed in its address bar, and the panel got no key. Run 6 did the same with a read: the panel was above the scratch window, and the check refused. A panel under the scratch window, the gap below, is the likely cause of run 5 (unverified).
+- No read that the runs tried shows key focus. `AXFocused` read 0 on every window of the scratch Chrome and of the panel, with key focus or without it. The system-wide `kAXFocusedApplication` and `kAXFocusedUIElement` gave -25204. With a secure field of the panel in key focus, `kCGSSessionSecureInputPID` named the scratch pid, not the panel.
+
+Not covered: a window with key focus under the top window of the pid or off screen, and a change of focus in the moment after the check. A key by pid cannot land in another process, so this check is a second wall.
+
+**It fails closed.** Any window of another app above layer 0 refuses a key, also with no key focus: a notification banner, a volume overlay, or the floating window of a menu bar app. Such a refusal names the pid, the window, and the layer, and a new run passes once the window is gone. `preflight` does not run this check, so it shows only at a key. These cases are from general knowledge, and no run saw one.
 
 ## The G3 script
 
 `test/acceptance/m1_lifecycle.sh` runs the 15 live steps of gate G3 on a scratch Chrome, with no person. `make acceptance-lifecycle` runs it after `TestLifecycle`. The live part took 277 seconds with 15 steps on 2026-11-06.
 
-To run some steps, build the tools with `make gate-tools`, then run the script with `--only`. The setup still runs. T3 and UC13 share a probe, and so do UC15-TAB and UC15-GROUP, so naming one of a pair runs both.
+To run some steps, build the tools with `make gate-tools`, then run the script with `--only`. The setup still runs. Such a run holds no display: [Display hold](#display-hold) has the form with a hold. T3 and UC13 share a probe, and so do UC15-TAB and UC15-GROUP, so naming one of a pair runs both.
 
 ```sh
 GATE_BIN=test/gate/bin bash test/acceptance/m1_lifecycle.sh --only UC15-GROUP,PULLED-TAB
@@ -291,6 +449,8 @@ GATE_BIN=test/gate/bin bash test/acceptance/m1_lifecycle.sh --only UC15-GROUP,PU
 | `TEARDOWN <what>` | The last action, in a dry run only. |
 | `PASS <id>: <evidence>` | The step passed. |
 | `FAIL <id>: <evidence>` | The step failed. The run goes on. |
+| `FAIL <id>: the screen locked` | The step failed with the screen locked. A `NOTE <id>: the step saw: <text>` follows, and no later step runs. See [The lock in a run](#the-lock-in-a-run). |
+| `FAIL <id>: not run, the screen locked` | An earlier step found the lock. |
 | `NOTE <id>: <text>` | A fact that is no verdict, such as a read that missed, or `gap missed`. |
 | `SUMMARY pass=N fail=M seconds=S log=<path>` | The last line. The exit is 1 on any FAIL. |
 
@@ -321,7 +481,7 @@ Each step has one verdict line. If setup fails, it prints `FAIL setup` and `FAIL
 | `close_group` | `Close group` in the bubble of the group header. It is an `AXButton`, and its title also shows the shortcut. | Both tabs left the strip, and the header is gone. Then `tab_list` is empty, and the next tab has a new group id. |
 | `open_extensions` | `Extensions` in the menu bar | The page shows a second `Reload` row. |
 
-A tool error does not count as a closed tab. Only exit 4 of `list` does, and a walk that stopped at its node limit with no match exits 1, not 4. `menu_close` ends a menu that stayed open with `AXCancel`, which needs no key, and then with the Escape key.
+A tool error does not count as a closed tab. Only exit 4 of `list` on a walk of more than 2 nodes does, and a walk that stopped at its node limit with no match exits 1, not 4. `menu_close` ends a menu that stayed open with `AXCancel`, which needs no key, and then with the Escape key.
 
 **The tap.** Some facts exist only in the worker: `windowId`, `groupId`, the badge text, and the time of a detach. AX cannot read them, and no tool result shows a tab that left the set. So `tap_install` adds `test/gate/tap/gate_tap.js` to the scratch copy of the extension, as the first import of `dist/worker.js`. The tap only records: each read gives the caller the value or the rejection of Chrome. A post is one GET to the page server, with the fields in the path, and `server.log` keeps each path. The header of the file lists the kinds of row.
 
@@ -344,7 +504,7 @@ The copy also gets `host_permissions` for the page server, so a local request fr
 - `UC20-*` read the badge from the tap, because the action is unpinned by default and G3 of 7fa3a6c found no such element in the AX tree. The row has `badge=ON->none`. A wrong read fails the row. With no tap line, the row says `badge=not read`, and a `NOTE` says why.
 - `UC15-GROUP` finds the group header with `--role AXTabGroup --contains lba-uc15`. The title starts with `" group agent"`, so a prefix match found nothing. A tab has the name too, and so has the button of the saved group in the bookmarks bar, which stays after the close. One close for each tab is no route for a whole group, because of the sheet above. `EXT-RELOAD` presses `Extensions` in the menu bar. If that item has two rows, it tries the upper row and then the lower row, and last it types the address. A typed route prints a `NOTE`.
 
-**Chrome saves the agent group.** With Chrome 156 and a new profile, each agent group also shows as a saved group in the bookmarks bar, with a button such as `agent · lba-probe group - Closed`, and that button stays after the group closes. This is why the sheet above comes up. Seen on the scratch profile. Whether this is so on a signed-in profile is not known.
+**Chrome saves the agent group.** With Chrome 156 and a new profile, each agent group also shows as a saved group in the bookmarks bar, with a button such as `agent · lba-probe group - Closed`, and that button stays after the group closes. This is why the sheet above comes up. Seen on the scratch profile. Whether this is so on a signed-in profile is not known. Spec 17.1, Tabs and groups, item 9 has the live runs of #74: which close keeps the button, and why `tab_close` ungroups the last tab of a group first.
 
 **What the runs of #67 show (2026-11-06, two full runs).** A drop at the center of the window made a new window, with no split view. In these drags no read had window -1: the 100 ms samples and each `tabs.get` read the old window and the group, then the new window and group -1. The tab left the group at the same read as it left the window. `adopt_case` was 0, so the row in `group.test.ts` has no live case yet. `CANCEL-CLOSE` had `order=close_first`, with 11 and 14 ms in one run and 9 and 13 ms in the other, and it gave no event. `CANCEL-ORDER` got its one event on step 5, and both closes were refused once by the blocked set. `UC13` passed in both runs. The daemon log of the second has `closed 17ms after a tab-lost answer`, so the hold of PR 69 decided that result. Two passes are weak proof, because the order depends on timing.
 
@@ -370,6 +530,6 @@ go test -tags lbatest ./test/gate/...
 go test -race -tags lbatest ./test/gate/...
 ```
 
-The tests need no real Chrome, no grant, and no unlocked screen. `TestMain` points `LBA_GATE_CHROME` at a path with no file, so a test that forgets its fake fails. The `uidrive` tests run usage errors, `guard 1`, `front`, and `front-parse`. They never run `key`, `type`, `click`, `click-on`, `drag`, `press`, or `activate`. A usage test of `drag` or `click-on` goes through `usage-check`.
+The tests need no real Chrome, no grant, and no unlocked screen. `TestMain` points `LBA_GATE_CHROME` at a path with no file, so a test that forgets its fake fails. It also points `LBA_GATE_PREFS_HOME` at a path with no file, so no test takes the time of a real preferences file. The `uidrive` tests run usage errors, `guard 1`, `front`, `front-parse`, and `key-focus-parse`. They never run `key`, `type`, `click`, `click-on`, `drag`, `press`, or `activate`. A usage test of `drag` or `click-on` goes through `usage-check`.
 
 `FAKECHROME_MODE` sets what the fake Chrome does, and `test/gate/scratch/cmd/fakechrome/main.go` lists the modes in its header. The mode `handoff` is for `second`. It prints `Opening in existing browser session.` and exits 7, before it touches the lock. That line and code are a stand-in: what a real Chrome does is what the item `oi4-second-process` of G2 records.

@@ -159,7 +159,9 @@ func jsonString(value []byte) (string, bool) {
 
 // plainKey is the form of an argument key that a refusal may repeat. A key comes
 // from the model, and a page can steer the model, so this keeps prose and long text
-// out of a block that is not marked untrusted (spec 17.1).
+// out of a block that is not marked untrusted (spec 17.1). The audit log uses the
+// same form for an argument key, a query key, and a tool name, so a change here
+// moves the log rule too.
 var plainKey = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
 // fieldNames returns the field names of def, in table order.

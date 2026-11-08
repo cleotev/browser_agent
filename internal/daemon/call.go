@@ -26,7 +26,9 @@ const (
 	cancelled
 )
 
-// linkFinder returns the link for a message, or its refusal.
+// linkFinder returns the link for a message, or its refusal. A refusal can also
+// return the link of the browser that the call chose. No message goes to that link,
+// and the refusal names its browser.
 type linkFinder func(context.Context) (*link, *proto.Error)
 
 // outcome goes to the channel of a pending request. Each channel gets at most one,
@@ -40,8 +42,8 @@ type outcome struct {
 // Reply is the end of a call. Envelope is a response: the one from the extension,
 // with its CDP list never nil, or a refusal from the daemon, with a nil list, or
 // with the list of a held answer if the link closed during the hold. Browser is the
-// browser that the call went to. It is nil if the call left for no browser, also for
-// a blocked tab, or if the link closed. Its Name and ChromeVersion can be "".
+// browser that the call went to or chose, also for a blocked tab. It is nil if the
+// call chose no browser, or if the link closed. Its Name and ChromeVersion can be "".
 type Reply struct {
 	Envelope proto.Envelope
 	Browser  *Browser
@@ -84,13 +86,13 @@ func (d *Daemon) pickTab(tab int) linkFinder {
 	return func(ctx context.Context) (*link, *proto.Error) {
 		l, refusal := d.pick(ctx)
 		if refusal != nil {
-			return nil, refusal
+			return l, refusal
 		}
 		if ctx.Err() != nil {
 			return nil, new(callCancelled())
 		}
 		if d.events.takeBlocked(l, tab) {
-			return nil, new(detached())
+			return l, new(detached())
 		}
 		return l, nil
 	}
@@ -144,7 +146,11 @@ func (d *Daemon) route(ctx context.Context, e proto.Envelope, find linkFinder) R
 	}
 	l, refusal := find(ctx)
 	if refusal != nil {
-		return refused(e.ID, *refusal)
+		r := refused(e.ID, *refusal)
+		if l != nil {
+			r.Browser = d.browserOf(l)
+		}
+		return r
 	}
 	env, end := d.roundTrip(ctx, l, e.ID, m)
 	if end == answered && tabLost(e.Tool, env) && d.linkEnds(ctx, l) {

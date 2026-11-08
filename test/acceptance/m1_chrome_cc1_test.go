@@ -39,7 +39,7 @@ var cc1Images = []string{
 	"t1-group-badge-panel.png", "uc8-group-badge.png", "uc8-panel-open.png", "uc8-panel-closed.png", "uc8-panel-reopened-after-call.png", "uc19-two-groups.png",
 }
 
-// cc1Block returns a success block with the header of a paired browser.
+// cc1Block returns a block with the header of a paired browser and the keys of extra.
 func cc1Block(t *testing.T, extra map[string]any) string {
 	t.Helper()
 	block := map[string]any{"events": []any{}, "browser": map[string]any{
@@ -53,12 +53,25 @@ func cc1Block(t *testing.T, extra map[string]any) string {
 	return string(data)
 }
 
-func cc1Fail(code string) string {
-	return cc1FailMsg(code, "tab 12 is not in this client's agent tab set")
-}
+// cc1ForeignTab and cc1ForeignFix are the text of a tab that is not in the set.
+const (
+	cc1ForeignTab = "tab 12 is not in this client's agent tab set"
+	cc1ForeignFix = "Call tab_open to get a new tab."
+)
+
+func cc1Fail(code string) string { return cc1FailMsg(code, cc1ForeignTab) }
 
 func cc1FailMsg(code, message string) string {
-	return fmt.Sprintf(`{"events":[],"code":%q,"message":%q,"fix":"Call tab_open to get a new tab.","source":"builtin"}`, code, message)
+	return fmt.Sprintf(`{"events":[],"code":%q,"message":%q,"fix":%q,"source":"builtin"}`, code, message, cc1ForeignFix)
+}
+
+// cc1LinkFail is cc1FailMsg for a failure on a link, which names the browser (spec
+// 17.1, Failure form). The keys are sorted, and no reader of a stub reads their order.
+func cc1LinkFail(t *testing.T, code, message string) string {
+	t.Helper()
+	return cc1Block(t, map[string]any{
+		"code": code, "message": message, "fix": cc1ForeignFix, "source": "builtin",
+	})
 }
 
 func cc1Page(t *testing.T, tab int, url, title string, result map[string]any, text ...string) string {
@@ -106,6 +119,13 @@ func cc1Tabs(t *testing.T, tabs ...int) string {
 	return cc1Block(t, map[string]any{"result": map[string]any{"tabs": items}})
 }
 
+// cc1Signal returns a read of a page with an editable area, as the worker gives it.
+func cc1Signal(t *testing.T, url, title, text string) string {
+	t.Helper()
+	page := map[string]any{"untrusted": true, "url": url, "title": title, "skipped_editable": true, "text": text}
+	return cc1Block(t, map[string]any{"tab_id": 12, "page": page, "result": map[string]any{}})
+}
+
 func cc1Keep() string {
 	return "LBA-KEEP-VISIBLE\nLBA-KEEP-OFFSCREEN-LEFT\nLBA-KEEP-OFFSCREEN-TOP"
 }
@@ -139,11 +159,11 @@ func cc1Canned(t *testing.T) map[string][]string {
 		},
 		"uc3-hidden": {
 			cc2Reply(1, cc1Opened(t, 12)), cc2Reply(2, cc1Moved(t, 12, hidden, "direct")),
-			cc2Reply(3, cc1Page(t, 12, hidden, "LBA hidden", nil, cc1Keep())),
+			cc2Reply(3, cc1Signal(t, hidden, "LBA hidden", cc1Keep())),
 		},
 		"uc3-fields": {
 			cc2Reply(1, cc1Opened(t, 12)), cc2Reply(2, cc1Moved(t, 12, fields, "direct")),
-			cc2Reply(3, cc1Page(t, 12, fields, "LBA fields", nil, "LBA-KEEP-FIELDS")),
+			cc2Reply(3, cc1Signal(t, fields, "LBA fields", "LBA-KEEP-FIELDS")),
 		},
 		"uc3-long": {
 			cc2Reply(1, cc1Opened(t, 12)), cc2Reply(2, cc1Moved(t, 12, long, "direct")),
@@ -174,13 +194,13 @@ func cc1Canned(t *testing.T) map[string][]string {
 			cc2Reply(5, cc1Tabs(t, 12)),
 		},
 		"uc9-b": {
-			cc2Reply(1, cc1Opened(t, 13)), cc2Reply(2, cc1Tabs(t, 13)), cc2Reply(3, cc1Fail("unknown_tab")),
-			cc2Reply(4, cc1Fail("unknown_tab")), cc2Reply(5, cc1FailMsg("unknown_tab", "tab 999999 is not in this client's agent tab set")),
+			cc2Reply(1, cc1Opened(t, 13)), cc2Reply(2, cc1Tabs(t, 13)), cc2Reply(3, cc1LinkFail(t, "unknown_tab", cc1ForeignTab)),
+			cc2Reply(4, cc1LinkFail(t, "unknown_tab", cc1ForeignTab)), cc2Reply(5, cc1LinkFail(t, "unknown_tab", "tab 999999 is not in this client's agent tab set")),
 			cc2Reply(6, cc1Block(t, map[string]any{"tab_id": 13, "result": map[string]any{"ok": true}})), cc2Reply(7, cc1Tabs(t)),
 		},
 		"uc16": {
 			cc2Reply(1, cc1Opened(t, 12)),
-			cc2Reply(2, cc1FailMsg("navigate_failed", "Chrome could not load the page: net::ERR_CONNECTION_REFUSED.")),
+			cc2Reply(2, cc1LinkFail(t, "navigate_failed", "Chrome could not load the page: net::ERR_CONNECTION_REFUSED.")),
 			cc2Reply(3, cc1Fail("not_attachable")), cc2Reply(4, cc1Fail("bad_args")),
 		},
 		"uc19-a": {
@@ -468,19 +488,24 @@ func TestM1ChromeStubFailuresCC1(t *testing.T) {
 	reply := func(list string, at int, line func(t *testing.T) string) func(*testing.T, *cc1Set) {
 		return func(t *testing.T, s *cc1Set) { s.canned[list][at] = line(t) }
 	}
-	text := func(body string) func(*testing.T) string {
-		return func(t *testing.T) string { return cc2Reply(3, cc1Read(t, 12, body)) }
-	}
-	hidden := func(body string) func(*testing.T) string {
-		return func(t *testing.T) string {
-			return cc2Reply(3, cc1Page(t, 12, cc1Site+"/hidden.html", "LBA hidden", nil, body))
+	pageRead := func(file, title string, signal bool) func(string) func(*testing.T) string {
+		return func(body string) func(*testing.T) string {
+			return func(t *testing.T) string {
+				if signal {
+					return cc2Reply(3, cc1Signal(t, cc1Site+file, title, body))
+				}
+				return cc2Reply(3, cc1Page(t, 12, cc1Site+file, title, nil, body))
+			}
 		}
 	}
+	text := pageRead("/text.html", "LBA text", false)
+	hidden, hiddenNoSignal := pageRead("/hidden.html", "LBA hidden", true), pageRead("/hidden.html", "LBA hidden", false)
+	fields, fieldsNoSignal := pageRead("/fields.html", "LBA fields", true), pageRead("/fields.html", "LBA fields", false)
 	block := func(page map[string]any, top map[string]any) func(*testing.T) string {
 		return func(t *testing.T) string {
-			fields := map[string]any{"tab_id": 12, "page": page, "result": map[string]any{}}
-			maps.Copy(fields, top)
-			return cc2Reply(3, cc1Block(t, fields))
+			keys := map[string]any{"tab_id": 12, "page": page, "result": map[string]any{}}
+			maps.Copy(keys, top)
+			return cc2Reply(3, cc1Block(t, keys))
 		}
 	}
 	version := func(v string) func(*testing.T, *cc1Set) {
@@ -518,13 +543,20 @@ func TestM1ChromeStubFailuresCC1(t *testing.T) {
 		{name: "contenteditable leak", id: "UC3-fields", reason: "LBA-DROP-CONTENTEDITABLE", change: reply("uc3-hidden", 2, hidden(cc1Keep()+"\nLBA-DROP-CONTENTEDITABLE"))},
 		{name: "number leak", id: "UC3-fields", reason: "8675309", change: reply("uc3-hidden", 2, hidden(cc1Keep()+"\n8675309"))},
 		{name: "date leak by year", id: "UC3-fields", reason: "2187", change: reply("uc3-hidden", 2, hidden(cc1Keep()+"\n03/29/2187"))},
-		{name: "contenteditable leak with no role", id: "UC3-fields", reason: "LBA-DROP-CE-PLAIN", change: reply("uc3-fields", 2, text("LBA-KEEP-FIELDS\nLBA-DROP-CE-PLAIN"))},
-		{name: "contenteditable leak with a role", id: "UC3-fields", reason: "LBA-DROP-CE-ROLE", change: reply("uc3-fields", 2, text("LBA-KEEP-FIELDS\nLBA-DROP-CE-ROLE"))},
+		{name: "contenteditable leak with no role", id: "UC3-fields", reason: "LBA-DROP-CE-PLAIN", change: reply("uc3-fields", 2, fields("LBA-KEEP-FIELDS\nLBA-DROP-CE-PLAIN"))},
+		{name: "contenteditable leak with a role", id: "UC3-fields", reason: "LBA-DROP-CE-ROLE", change: reply("uc3-fields", 2, fields("LBA-KEEP-FIELDS\nLBA-DROP-CE-ROLE"))},
 		{name: "leak on both pages names both", id: "UC3-fields", reason: "LBA-DROP-CONTENTEDITABLE LBA-DROP-CE-PLAIN", change: func(t *testing.T, s *cc1Set) {
 			reply("uc3-hidden", 2, hidden(cc1Keep()+"\nLBA-DROP-CONTENTEDITABLE"))(t, s)
-			reply("uc3-fields", 2, text("LBA-KEEP-FIELDS\nLBA-DROP-CE-PLAIN"))(t, s)
+			reply("uc3-fields", 2, fields("LBA-KEEP-FIELDS\nLBA-DROP-CE-PLAIN"))(t, s)
 		}},
-		{name: "read-only text lost on the fields page", id: "UC3-fields", reason: "page_text has no LBA-KEEP-FIELDS", change: reply("uc3-fields", 2, text("other"))},
+		{name: "read-only text lost on the fields page", id: "UC3-fields", reason: "page_text has no LBA-KEEP-FIELDS", change: reply("uc3-fields", 2, fields("other"))},
+		{name: "no signal on the hidden page", id: "UC3-hidden", reason: "no skipped_editable", change: reply("uc3-hidden", 2, hiddenNoSignal(cc1Keep()))},
+		{name: "no signal on the fields page", id: "UC3-fields", reason: "no skipped_editable", change: reply("uc3-fields", 2, fieldsNoSignal("LBA-KEEP-FIELDS"))},
+		{name: "a signal with no true value", id: "UC3-fields", reason: "no skipped_editable", change: reply("uc3-fields", 2, block(
+			map[string]any{"untrusted": true, "url": cc1Site + "/fields.html", "title": "LBA fields", "skipped_editable": "LBA-DROP-CE-PLAIN", "text": "LBA-KEEP-FIELDS"}, nil))},
+		{name: "a leak with no signal names the leak", id: "UC3-fields", reason: "LBA-DROP-CE-ROLE", change: reply("uc3-fields", 2, fieldsNoSignal("LBA-KEEP-FIELDS\nLBA-DROP-CE-ROLE"))},
+		{name: "a hidden leak with no signal names the leak", id: "UC3-hidden", reason: "page_text has LBA-DROP-TEXTAREA", change: reply("uc3-hidden", 2, hiddenNoSignal(cc1Keep()+"\nLBA-DROP-TEXTAREA"))},
+		{name: "a signal on the text page", id: "UC3-text", reason: "page_text", change: reply("uc3-text", 2, pageRead("/text.html", "LBA text", true)(readMarker))},
 		{name: "no reply on the fields page", id: "UC3-fields", reason: "probe step 3", change: func(_ *testing.T, s *cc1Set) {
 			s.canned["uc3-fields"][2] = `{"step":3,"kind":"call","status":"no_reply","detail":"timed out"}`
 		}},
@@ -554,11 +586,14 @@ func TestM1ChromeStubFailuresCC1(t *testing.T) {
 		{name: "foreign tab listed", id: "UC9", reason: "tab_list", change: func(t *testing.T, s *cc1Set) {
 			s.canned["uc9-b"][1] = cc2Reply(2, cc1Tabs(t, 13, 12))
 		}},
-		{name: "foreign tab tells more", id: "UC9", reason: "message differs", change: func(_ *testing.T, s *cc1Set) {
-			s.canned["uc9-b"][4] = cc2Reply(5, cc1FailMsg("unknown_tab", "tab 12 was never in this client's agent tab set"))
+		{name: "foreign tab tells more", id: "UC9", reason: "message differs", change: func(t *testing.T, s *cc1Set) {
+			s.canned["uc9-b"][4] = cc2Reply(5, cc1LinkFail(t, "unknown_tab", "tab 12 was never in this client's agent tab set"))
 		}},
-		{name: "foreign error names a page", id: "UC9", reason: "foreign tab", change: func(_ *testing.T, s *cc1Set) {
-			s.canned["uc9-b"][2] = cc2Reply(3, cc1FailMsg("unknown_tab", "tab at /text.html is not in this client's agent tab set"))
+		{name: "foreign error names a page", id: "UC9", reason: "foreign tab", change: func(t *testing.T, s *cc1Set) {
+			s.canned["uc9-b"][2] = cc2Reply(3, cc1LinkFail(t, "unknown_tab", "tab at /text.html is not in this client's agent tab set"))
+		}},
+		{name: "foreign tab names no browser", id: "UC9", reason: "foreign tab", change: func(_ *testing.T, s *cc1Set) {
+			s.canned["uc9-b"][2] = failed(3, "unknown_tab")
 		}},
 		{name: "same group", id: "UC19", reason: "group", change: func(t *testing.T, s *cc1Set) {
 			s.canned["uc19-b"][3] = cc2Reply(5, cc1Status(t, cc1Group(7, 13)))
@@ -633,8 +668,17 @@ func TestM1ChromeStubFailuresCC1(t *testing.T) {
 		{name: "A lost its tab", id: "UC9", reason: "tab_list of A after B", change: func(t *testing.T, s *cc1Set) {
 			s.canned["uc9-a"][3] = cc2Reply(5, cc1Tabs(t))
 		}},
-		{name: "closed port no net error", id: "UC16", reason: "closed port", change: func(_ *testing.T, s *cc1Set) {
-			s.canned["uc16"][1] = failed(2, "navigate_failed")
+		{name: "closed port no net error", id: "UC16", reason: "closed port", change: func(t *testing.T, s *cc1Set) {
+			s.canned["uc16"][1] = cc2Reply(2, cc1LinkFail(t, "navigate_failed", cc1ForeignTab))
+		}},
+		{name: "closed port names no browser", id: "UC16", reason: "closed port", change: func(_ *testing.T, s *cc1Set) {
+			s.canned["uc16"][1] = cc2Reply(2, cc1FailMsg("navigate_failed", "Chrome could not load the page: net::ERR_CONNECTION_REFUSED."))
+		}},
+		{name: "chrome url names a browser", id: "UC16", reason: "chrome://version", change: func(t *testing.T, s *cc1Set) {
+			s.canned["uc16"][2] = cc2Reply(3, cc1LinkFail(t, "not_attachable", cc1ForeignTab))
+		}},
+		{name: "data url names a browser", id: "UC16", reason: "data: url", change: func(t *testing.T, s *cc1Set) {
+			s.canned["uc16"][3] = cc2Reply(4, cc1LinkFail(t, "bad_args", cc1ForeignTab))
 		}},
 		{name: "chrome url other code", id: "UC16", reason: "chrome://version", change: func(_ *testing.T, s *cc1Set) {
 			s.canned["uc16"][2] = failed(3, "bad_args")
@@ -743,6 +787,65 @@ func TestM1ChromePinScratchOnly(t *testing.T) {
 				t.Errorf("exit %d\n%s", r.code, r.out)
 			}
 		})
+	}
+}
+
+// A full list of a dark tree has one row, as on G3 of 2026-11-07 after the lock. A row
+// that reads a dump must not take it as a window with no panel or no label (issue 91).
+func TestM1ChromeDarkTreeIsNoEvidence(t *testing.T) {
+	t.Parallel()
+	dir := cc1Bed(t, nil)
+	r := cc1Run(t, dir, "dark", cc2Copy(t))
+	for _, id := range []string{"T1", "UC8", "UC19"} {
+		want := strings.ToLower(id) + ".ax has 1 rows: a tree with no window is no evidence"
+		if line := cc1Line(r.out, "FAIL "+id+": "); !strings.Contains(line, want) {
+			t.Errorf("FAIL %s line %q, want %q:\n%s", id, line, want, r.out)
+		}
+	}
+	if r.code != 1 || !strings.Contains(r.out, "FAIL run: 3 steps failed") || !strings.Contains(r.out, "PASS END: ") {
+		t.Errorf("exit %d, want 1, 3 failed steps, and END:\n%s", r.code, r.out)
+	}
+	if strings.Contains(r.out, "the screen locked") {
+		t.Errorf("an open screen read as locked:\n%s", r.out)
+	}
+}
+
+// A step that fails with the screen locked names the lock, keeps its note in a NOTE,
+// and no later step runs. END still runs, because it needs no screen and it proves that
+// the real Chrome stayed untouched (issue 91).
+func TestM1ChromeLockStopsTheLivePart(t *testing.T) {
+	t.Parallel()
+	dir := cc1Bed(t, nil)
+	cc2Write(t, filepath.Join(dir, "locked"), "", 0o600)
+	r := cc1Run(t, dir, "dark", cc2Copy(t))
+	if line := cc1Line(r.out, "FAIL T1: "); line != "FAIL T1: the screen locked" {
+		t.Errorf("FAIL T1 line %q:\n%s", line, r.out)
+	}
+	if line := cc1Line(r.out, "NOTE T1: "); !strings.Contains(line, "the step saw: t1.ax has 1 rows") {
+		t.Errorf("NOTE T1 line %q:\n%s", line, r.out)
+	}
+	if !strings.Contains(r.out, "PASS CC1-BIND: ") || !strings.Contains(r.out, "PASS END: ") {
+		t.Errorf("CC1-BIND or END did not pass:\n%s", r.out)
+	}
+	later := cc1IDs[slices.Index(cc1IDs, "T1")+1 : len(cc1IDs)-1]
+	for _, id := range later {
+		if line := cc1Line(r.out, "FAIL "+id+": "); line != "FAIL "+id+": not run, the screen locked" {
+			t.Errorf("FAIL %s line %q", id, line)
+		}
+	}
+	if want := fmt.Sprintf("FAIL run: %d steps failed", 1+len(later)); r.code != 1 || !strings.Contains(r.out, want) {
+		t.Errorf("exit %d, want 1 and %q:\n%s", r.code, want, r.out)
+	}
+	rows := cc2Read(t, filepath.Join(dir, "gate", "out", "M1.md"))
+	for _, want := range []string{"| T1 | FAIL | the screen locked. The step saw: t1.ax has 1 rows", "| T2 | FAIL | not run, the screen locked |"} {
+		if !strings.Contains(rows, want) {
+			t.Errorf("no %q in M1.md:\n%s", want, rows)
+		}
+	}
+	// The lock read names no pid, and each other uidrive call names the pid of its step.
+	m1WantPidRule(t, r.log)
+	if !slices.Contains(r.log, "uidrive check") {
+		t.Errorf("no lock read in the log: %q", r.log)
 	}
 }
 
@@ -1067,10 +1170,18 @@ func TestM1ChromeBindFailureStops(t *testing.T) {
 
 func TestM1ChromeReadyLimit(t *testing.T) {
 	t.Parallel()
-	dir := cc1Bed(t, func(s *cc1Set) { s.canned["cc1-ready"][0] = cc2Reply(1, cc1Fail("no_browser")) })
-	r := cc1Run(t, dir, "", cc2Copy(t))
-	if r.code != 1 || !strings.Contains(r.out, "FAIL CC1-BIND: no browser after 1 tries of browser_status") {
-		t.Errorf("exit %d\n%s", r.code, r.out)
+	for name, line := range map[string]string{
+		"no browser":              cc1Fail("no_browser"),
+		"failure names a browser": cc1LinkFail(t, "timeout", "the browser did not answer in time"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := cc1Bed(t, func(s *cc1Set) { s.canned["cc1-ready"][0] = cc2Reply(1, line) })
+			r := cc1Run(t, dir, "", cc2Copy(t))
+			if r.code != 1 || !strings.Contains(r.out, "FAIL CC1-BIND: no browser after 1 tries of browser_status") {
+				t.Errorf("exit %d\n%s", r.code, r.out)
+			}
+		})
 	}
 }
 

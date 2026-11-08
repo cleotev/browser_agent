@@ -15,11 +15,8 @@ import (
 	"time"
 )
 
-// Errors of the uidrive exit codes.
-var (
-	ErrFocus   = errors.New("scratch: focus guard: the front pid is not the scratch pid")
-	errNoMatch = errors.New("scratch: no control matches")
-)
+// errNoMatch is exit 4 of uidrive.
+var errNoMatch = errors.New("scratch: no control matches")
 
 const uidriveLimit = 60 * time.Second
 
@@ -32,14 +29,12 @@ type Grants struct {
 	frontKnown      bool // uidrive read the front pid, by the query of its guard.
 }
 
-// driver controls the native window of one pid.
+// driver reads and presses the native window of one pid. It sends no key.
 type driver interface {
-	activate(pid int) error
-	// guard returns ErrFocus unless pid is known to be the front pid.
-	guard(pid int) error
-	key(pid int, spec string) error
-	typeText(pid int, text string) error
 	press(pid int, role, name string) error
+	// pressAt presses match index of the controls with this role and name prefix,
+	// counted from 0 in the order of list.
+	pressAt(pid int, role, name string, index int) error
 	// list returns one line for each element in the windows of pid, with no filter.
 	list(pid int) (string, error)
 	// windows returns one line for each window of pid.
@@ -69,8 +64,7 @@ func FindUIDrive() (string, error) {
 	return bin, nil
 }
 
-// UIDrive is the real driver: one process of test/gate/uidrive for each call. The
-// program runs its own guard before each key, so a Guard here is a second check.
+// UIDrive is the real driver: one process of test/gate/uidrive for each call.
 type UIDrive struct{ Bin string }
 
 func (u UIDrive) run(args ...string) (string, error) {
@@ -85,13 +79,8 @@ func (u UIDrive) run(args ...string) (string, error) {
 	}
 	detail := strings.TrimSpace(stderr.String())
 	var exit *exec.ExitError
-	if errors.As(err, &exit) {
-		switch exit.ExitCode() {
-		case 3:
-			return "", fmt.Errorf("%w: %s", ErrFocus, detail)
-		case 4:
-			return "", fmt.Errorf("%w: %s", errNoMatch, detail)
-		}
+	if errors.As(err, &exit) && exit.ExitCode() == 4 {
+		return "", fmt.Errorf("%w: %s", errNoMatch, detail)
 	}
 	return "", fmt.Errorf("scratch: uidrive %s: %w: %s", args[0], err, detail)
 }
@@ -129,24 +118,38 @@ func parseCheck(out string) (Grants, error) {
 	}, nil
 }
 
+// The steps of a person for a missing grant, for preflight and the bar study.
+const (
+	needAccessibility   = "grant Accessibility to the terminal in System Settings, Privacy & Security"
+	needScreenRecording = "grant Screen Recording to the terminal in System Settings, Privacy & Security"
+	needUnlock          = "unlock the screen"
+)
+
+// ReadyToPress returns an error unless uidrive can read and press a window: it needs
+// the Accessibility grant and an unlocked screen. An image also needs Screen
+// Recording, and a run with no image only notes it.
+func (g Grants) ReadyToPress() error {
+	switch {
+	case !g.accessibility:
+		return errors.New("scratch: " + needAccessibility)
+	case g.screenLocked:
+		return errors.New("scratch: " + needUnlock)
+	}
+	return nil
+}
+
 func (u UIDrive) pidCall(verb string, pid int, args ...string) error {
 	_, err := u.run(append([]string{verb, strconv.Itoa(pid)}, args...)...)
 	return err
 }
 
-func (u UIDrive) activate(pid int) error { return u.pidCall("activate", pid) }
-
-func (u UIDrive) guard(pid int) error { return u.pidCall("guard", pid) }
-
-// key posts one key, such as cmd+shift+g or return.
-func (u UIDrive) key(pid int, spec string) error { return u.pidCall("key", pid, spec) }
-
-// typeText posts text, with a guard before each character.
-func (u UIDrive) typeText(pid int, text string) error { return u.pidCall("type", pid, text) }
-
 // press presses the one control with this role and name prefix.
 func (u UIDrive) press(pid int, role, name string) error {
 	return u.pidCall("press", pid, "--role", role, "--name", name)
+}
+
+func (u UIDrive) pressAt(pid int, role, name string, index int) error {
+	return u.pidCall("press", pid, "--role", role, "--name", name, "--index", strconv.Itoa(index))
 }
 
 func (u UIDrive) list(pid int) (string, error) { return u.run("list", strconv.Itoa(pid)) }

@@ -6,7 +6,7 @@
 import { stripFailure, tabFailure, tabGone } from "../cdp_errors.js";
 import type { ToolHandler } from "../dispatch.js";
 import { ToolError, unknownTabError } from "../dispatch.js";
-import { joinGroup, stripCall } from "../group.js";
+import { endGroup, joinGroup, stripCall } from "../group.js";
 import { waitForLoad } from "../load_wait.js";
 import { getGroups, getTabs, removeTab } from "../store.js";
 import { type LiveTab, liveTabs, loadedPage, pageHeader } from "../tab_read.js";
@@ -68,10 +68,13 @@ export const tabOpen: ToolHandler = async ({ client, args }) => {
   return { result: { tab_id: id, page: await loadedPage(client, id, url), result: {} }, cdp: [] };
 };
 
-// What `tabs.remove` does on a page with `beforeunload` is unverified. A hang ends
-// at the dispatch limit with the tab still in the set, which is then true.
-export const tabClose: ToolHandler = async ({ args }) => {
+// The group ends first, so that Chrome keeps no saved group of it. What `tabs.remove`
+// does on a page with `beforeunload` is unverified. A hang ends at the dispatch limit,
+// and the set is then true: the tab is in it, or it was the last tab of its group and
+// is in no group and no set.
+export const tabClose: ToolHandler = async ({ client, args }) => {
   const tabId = args.tab_id as number;
+  await endGroup(client, tabId);
   try {
     await stripCall(() => chrome.tabs.remove(tabId));
   } catch (thrown) {

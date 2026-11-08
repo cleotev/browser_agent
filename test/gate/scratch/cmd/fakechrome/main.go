@@ -4,14 +4,18 @@
 // argv must stay what the harness sent, so the environment sets its behaviour:
 //
 //	FAKECHROME_MODE    ok, nolock, exit-early, stale-lock, ignore-term, hang-cdp,
-//	                   load-error, no-worker, navigating, native, or handoff. The
-//	                   default is ok. In navigating, the first page evaluate fails.
-//	                   In handoff, it prints the line of a Chrome that hands off to
-//	                   the lock holder and exits 7, before it touches the lock.
+//	                   load-error, wrong-id, reload-error, no-worker, navigating,
+//	                   native, or handoff. The default is ok. In navigating, the
+//	                   first page evaluate fails. In load-error, Extensions.loadUnpacked
+//	                   fails. In wrong-id, it loads another ID. In reload-error, the
+//	                   reload gives a load error. In handoff, it prints the line of a
+//	                   Chrome that hands off to the lock holder and exits 7, before it
+//	                   touches the lock.
 //	FAKECHROME_LOG     A file for one JSON line for each event.
 //	FAKECHROME_TTL     A Go duration. It exits after this, so a failed test leaves
 //	                   nothing behind. The default is 60s.
-//	FAKECHROME_EXT_ID  The extension ID in the worker target.
+//	FAKECHROME_EXT_ID  The extension ID in the worker target and in the reply of
+//	                   Extensions.loadUnpacked.
 //	FAKECHROME_LOCK_DELAY  A Go duration to wait before the lock is written.
 //
 // The data folder comes from --user-data-dir or CFFIXED_USER_HOME. The mode native
@@ -161,6 +165,9 @@ func serve(mode string, closed chan<- struct{}) {
 		}
 	}
 	reply := func(id int, result any) { send(map[string]any{"id": id, "result": result}) }
+	fail := func(id int, message string) {
+		send(map[string]any{"id": id, "error": map[string]any{"code": -32000, "message": message}})
+	}
 	send(map[string]any{"method": "Target.targetCreated", "params": map[string]any{}})
 	navigating := mode == "navigating"
 	for {
@@ -175,12 +182,14 @@ func serve(mode string, closed chan<- struct{}) {
 			Params    struct {
 				Expression string `json:"expression"`
 				TargetID   string `json:"targetId"`
+				Path       string `json:"path"`
 			} `json:"params"`
 		}
 		if err := json.Unmarshal(raw[:len(raw)-1], &msg); err != nil {
 			return
 		}
-		logEntry(entry{Event: "cdp", Method: msg.Method, Session: msg.SessionID, Expr: msg.Params.Expression})
+		logEntry(entry{Event: "cdp", Method: msg.Method, Session: msg.SessionID, Expr: msg.Params.Expression,
+			Path: msg.Params.Path})
 		if mode == "hang-cdp" {
 			continue
 		}
@@ -191,11 +200,19 @@ func serve(mode string, closed chan<- struct{}) {
 			reply(msg.ID, map[string]any{"sessionId": "session-" + msg.Params.TargetID})
 		case "Target.getTargets":
 			reply(msg.ID, map[string]any{"targetInfos": targets(mode)})
+		case "Extensions.loadUnpacked":
+			switch mode {
+			case "load-error":
+				fail(msg.ID, "Manifest file is invalid: bad manifest")
+			case "wrong-id":
+				reply(msg.ID, map[string]any{"id": "pppppppppppppppppppppppppppppppp"})
+			default:
+				reply(msg.ID, map[string]any{"id": os.Getenv("FAKECHROME_EXT_ID")})
+			}
 		case "Runtime.evaluate":
 			if navigating {
 				navigating = false
-				send(map[string]any{"id": msg.ID,
-					"error": map[string]any{"code": -32000, "message": "Inspected target navigated or closed"}})
+				fail(msg.ID, "Inspected target navigated or closed")
 				continue
 			}
 			reply(msg.ID, evaluate(mode, msg.Params.Expression))
@@ -223,9 +240,9 @@ func evaluate(mode, expression string) map[string]any {
 	switch {
 	case strings.Contains(expression, "typeof chrome.developerPrivate"):
 		return value("object")
-	case strings.Contains(expression, "loadUnpacked"):
-		if mode == "load-error" {
-			return value("Error: bad manifest")
+	case strings.Contains(expression, "developerPrivate.reload"):
+		if mode == "reload-error" {
+			return value(`{"error":"bad manifest","path":"/x","retryGuid":"g"}`)
 		}
 		return value("ok")
 	case strings.Contains(expression, "FAKE_THROW"):

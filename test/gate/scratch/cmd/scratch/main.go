@@ -5,7 +5,7 @@
 //
 // Usage: scratch <verb> [flags]
 //
-// Exit codes: 0 ok, 1 failure, 2 bad usage, 3 focus guard. test/gate/README.md
+// Exit codes: 0 ok, 1 failure, 2 bad usage. test/gate/README.md
 // has the verbs. A script passes --owner $$ to start and adopt: the default owner
 // is the parent, and in $(scratch start) that is a subshell that ends at once.
 package main
@@ -23,7 +23,7 @@ import (
 	"github.com/cleotev/browser_agent/test/gate/scratch"
 )
 
-const usage = "usage: scratch prepare|setup|start|stop|debug|second|pid|adopt|watch|preflight [flags]"
+const usage = "usage: scratch prepare|setup|start|stop|debug|second|pid|adopt|watch|preflight|barstudy [flags]"
 
 func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
 
@@ -35,6 +35,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	verbs := map[string]func([]string, io.Writer, io.Writer) error{
 		"prepare": prepare, "setup": setup, "start": start, "stop": stop, "debug": debug,
 		"second": second, "pid": pid, "adopt": adopt, "watch": watch, "preflight": preflight,
+		"barstudy": barstudy,
 	}
 	verb, ok := verbs[args[0]]
 	if !ok {
@@ -51,9 +52,6 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case errors.As(err, &bad):
 		fmt.Fprintf(stderr, "scratch: %v\n", err)
 		return 2
-	case errors.Is(err, scratch.ErrFocus):
-		fmt.Fprintln(stderr, err)
-		return 3
 	default:
 		fmt.Fprintln(stderr, err)
 		return 1
@@ -174,7 +172,9 @@ func setup(args []string, stdout, stderr io.Writer) error {
 	f := newFlags("setup", stderr)
 	f.addRun()
 	var ext string
+	var noSeed bool
 	f.StringVar(&ext, "ext", "", "unpacked extension folder")
+	f.BoolVar(&noSeed, "no-seed", false, "keep the count of the session restore bar, so that bar can show")
 	if err := f.parse(args, false); err != nil {
 		return err
 	}
@@ -185,12 +185,7 @@ func setup(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	bin, err := scratch.FindUIDrive()
-	if err != nil {
-		return err
-	}
-	h.Driver = scratch.UIDrive{Bin: bin}
-	id, err := h.Setup(scratch.SetupOptions{Ext: ext, Profile: f.profile, Owner: f.ownerOr(os.Getpid())})
+	id, err := h.Setup(scratch.SetupOptions{Ext: ext, Profile: f.profile, Owner: f.ownerOr(os.Getpid()), NoSeed: noSeed})
 	if err != nil {
 		return err
 	}
@@ -335,6 +330,45 @@ func watch(args []string, _, stderr io.Writer) error {
 	return f.harnessOn(scratch.Layout{Home: home}, stderr).Watch(f.owner)
 }
 
+// barstudy runs the bar study of #72 in its own folders, as preflight runs its
+// self-test. It needs uidrive with its grants before any Chrome starts.
+func barstudy(args []string, stdout, stderr io.Writer) error {
+	f := newFlags("barstudy", stderr)
+	f.addWaits()
+	o := scratch.DefaultBarStudy
+	f.DurationVar(&o.Hold, "hold", o.Hold, "how long the first start runs before the press of close")
+	f.DurationVar(&o.Every, "every", o.Every, "time between two reads of the window")
+	f.IntVar(&o.Restarts, "restarts", o.Restarts, "starts after the first one")
+	f.DurationVar(&o.RestartHold, "restart-hold", o.RestartHold, "how long each later start is read before the presses")
+	f.DurationVar(&o.After, "after", o.After, "how long each start is read after Cancel")
+	if err := f.parse(args, false); err != nil {
+		return err
+	}
+	if err := o.Check(); err != nil {
+		return usageError{err.Error()}
+	}
+	l, out := scratch.BarStudyLayout()
+	h := f.harnessOn(l, stderr)
+	bin, err := scratch.FindUIDrive()
+	if err != nil {
+		return err
+	}
+	d := scratch.UIDrive{Bin: bin}
+	g, err := d.Check()
+	if err != nil {
+		return err
+	}
+	if err := g.ReadyToPress(); err != nil {
+		return err
+	}
+	h.Driver = d
+	ext, err := scratch.BarStudyDir()
+	if err != nil {
+		return err
+	}
+	return h.BarStudy(ext, out, o, stdout)
+}
+
 func preflight(args []string, stdout, stderr io.Writer) error {
 	f := newFlags("preflight", stderr)
 	f.addWaits()
@@ -344,9 +378,10 @@ func preflight(args []string, stdout, stderr io.Writer) error {
 	l, out := scratch.SelfTestLayout()
 	h := f.harnessOn(l, stderr)
 	o := scratch.PreflightOptions{
-		Chrome: h.Chrome,
-		DryRun: os.Getenv(scratch.EnvDryRun) == "1",
-		Out:    stdout,
+		Chrome:     h.Chrome,
+		DryRun:     os.Getenv(scratch.EnvDryRun) == "1",
+		Out:        stdout,
+		PrefsFiles: scratch.PrefsFiles(),
 	}
 	if bin, err := scratch.FindUIDrive(); err != nil {
 		o.Grants = func() (scratch.Grants, error) { return scratch.Grants{}, err }

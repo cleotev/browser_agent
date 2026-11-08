@@ -1,0 +1,9 @@
+{
+  "manifest_version": 3,
+  "name": "LBA bar study",
+  "version": "1",
+  "description": "Bar study extension of the gate harness. It is never shipped.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAki65NWSpvwHlWrfZWrp5JmFiuyeRMV8wXtSjMuUQQNES0TJcXmW/KpfCcl2NlE81rQECgJ+PSfco74UTr/RgjcG3+aBJKtA7HXydEMeh/zJYuxiQlFoPASHTm5JtNb7fru0YwS3k4ArpSPGlAARsgE+RM+FLS9C89mQSaxyqBrWRbwniCCXh1aWxMds4ZStki5f/PvlgGczSpSaoRsDBm23kKGGNsjaX5FlTfZ9vsa9dKv7ntnyP/kxZn2dzMSWpqIQaoxW3+qJFLvgKJmnK9UWk06xpeUYCd5EYu6kxw8+0UO8tZ2IA6HMxafOzym6DKC/WSwtDbcdbFtgpRS82CQIDAQAB",
+  "permissions": ["nativeMessaging", "debugger", "tabs", "tabGroups"],
+  "background": { "service_worker": "worker.js" }
+}

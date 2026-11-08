@@ -17,7 +17,9 @@
 # Output lines: PASS <id>: <evidence>, FAIL <id>: <evidence>, NOTE <id>: <text>, and
 # last SUMMARY pass=N fail=M seconds=S log=<path>. They go to stdout and to
 # $LBA_GATE_OUT/m1_lifecycle.log. It runs every step after a failure, and it exits 1
-# on any FAIL.
+# on any FAIL. A step that fails with the screen locked prints FAIL <id>: the screen
+# locked, and a NOTE with what it saw. Each later step then prints FAIL <id>: not run,
+# the screen locked, and the teardown still runs.
 #
 # Rules of this file. There is no set -e, because a failed step must not stop the
 # run. Bash 3.2: no associative arrays, and no empty arrays under set -u. Under
@@ -43,6 +45,10 @@ TAP_SETTLE=0.5 # SETTLE_MS is 200 in gate_tap.js: a window list comes that late 
 CLOSE_FIRST_MS=80
 FLUSH_FIRST_MS=150
 MIN_WINDOW_H=200 # A popup or a hover card of Chrome is no window of its own here.
+# A walk of this many nodes or less read no window, so its no match is no evidence. On G3
+# of 2026-11-07 the screen locked, and each walk saw 2 nodes: the application and its
+# menu bar. Each no match of the G3 runs that passed saw over 130.
+DARK_NODES=2
 
 case ${BASH_SOURCE[0]} in
   */*) SCRIPT_DIR=${BASH_SOURCE[0]%/*} ;;
@@ -70,6 +76,8 @@ SERVER=
 PASSED=0
 FAILED=0
 STEP_DONE=0
+STEP_LIVE=0 # 1 in run_step: a step runs, so a FAIL reads the lock first.
+LOCKED=0    # A step found the screen locked, so no later step runs.
 KEEP_PROBE=0 # The next step goes on with this probe.
 WHY=
 OWNED=" "
@@ -156,9 +164,17 @@ pass() {
   say "PASS $1: $2"
 }
 
+# fail reads the lock when a step fails. A locked screen reads as no window, no match, and
+# no image, so the text of the step would name a product fault that it never saw.
 fail() {
   FAILED=$((FAILED + 1))
   STEP_DONE=1
+  if [ "$STEP_LIVE" = 1 ] && screen_locked; then
+    LOCKED=1
+    say "FAIL $1: the screen locked"
+    note "$1" "the step saw: $2"
+    return
+  fi
   say "FAIL $1: $2"
 }
 
@@ -225,6 +241,8 @@ step_group() { step_query "$1" "$2" '.result.group[0].id // empty'; }
 step_group_count() { step_query "$1" "$2" '.result.group // [] | length'; }
 step_group_tabs() { step_query "$1" "$2" '.result.group[0].tab_ids // [] | join(" ")'; }
 step_events() { step_query "$1" "$2" '[.events[]? | select(.name == "debugger_detached")] | length'; }
+step_browser() { step_query "$1" "$2" '.browser.name // empty'; }
+step_browser_key() { step_query "$1" "$2" 'has("browser")?'; }
 
 file_events() {
   /usr/bin/jq -n '[try inputs catch empty | .text // empty | fromjson? | .events[]? |
@@ -277,6 +295,11 @@ want_code() {
   if [ -n "${4:-}" ]; then need "step $2 fix" fix_names "$1" "$2" "$4"; fi
 }
 
+# want_named and want_unnamed read the browser key of a failure (spec 17.1, Failure
+# form). A key with an empty name is still a key, so want_unnamed reads the key itself.
+want_named() { need "step $2 names no browser" [ -n "$(step_browser "$1" "$2")" ]; }
+want_unnamed() { need "step $2 names a browser" [ "$(step_browser_key "$1" "$2")" != true ]; }
+
 parse_step() {
   local file=$1 n=$2 status
   status=$(step_status "$file" "$n")
@@ -294,6 +317,8 @@ parse_step() {
   printf 'group_tabs=%s\n' "$(step_group_tabs "$file" "$n")"
   printf 'groups=%s\n' "$(step_group_count "$file" "$n")"
   printf 'events=%s\n' "$(step_events "$file" "$n")"
+  printf 'browser=%s\n' "$(step_browser "$file" "$n")"
+  printf 'browser_key=%s\n' "$(step_browser_key "$file" "$n")"
   printf 'run_events=%s\n' "$(file_events "$file")"
   if step_ok "$file" "$n"; then printf 'ok=true\n'; else printf 'ok=false\n'; fi
 }
@@ -555,6 +580,17 @@ ui() {
   run_bounded 45 "$UIDRIVE" "$verb" "$SCRATCH_PID" "$@"
 }
 
+# screen_locked reads the lock of the session. check names no pid, so it is the one call of
+# the UI tool outside ui. A read that fails is no lock, so the step keeps its own text.
+screen_locked() {
+  local out
+  out=$(run_bounded 20 "$UIDRIVE" check 2>> "$LOG") || return 1
+  case $out in
+    *screen_locked=true*) return 0 ;;
+  esac
+  return 1
+}
+
 # pick_index prints the row to act on after exit 5, or exits 1 for no fit. A row is a
 # line of list: [n] role=... depth=... AXTitle="..." ... frame=...
 #   same:<text>   Every row has this exact text, so take the first. The bar is global,
@@ -662,7 +698,7 @@ ui_click() {
 menu_has() { ui list --role "$1" --name "$2" > /dev/null 2>> "$LOG"; }
 
 # menu_close ends a menu that stayed open, so it cannot answer for the next tab. It
-# asks with AXCancel first, because a key has no target pid.
+# asks with AXCancel first, because a press needs no focus guard.
 menu_close() {
   menu_has AXMenuItem "$1" || return 0
   ui_press none --role AXMenu --action AXCancel >> "$LOG" 2>&1
@@ -741,9 +777,11 @@ ui_show_menu() {
 }
 
 # find_tab sets TAB_ROLE and TAB_ROW. The role of a tab in Chrome is not verified, and
-# each miss costs a walk of the tree, so the last good role goes first.
+# each miss costs a walk of the tree, so the last good role goes first. A miss leaves
+# TAB_ROW empty, so no step reads the row of an older tab.
 find_tab() {
   local role rows=$OUT/ui-tab.txt
+  TAB_ROW=
   for role in $TAB_ROLE AXRadioButton AXTab; do
     if ui list --role "$role" --name "$1" > "$rows" 2>> "$LOG"; then
       TAB_ROLE=$role
@@ -754,9 +792,27 @@ find_tab() {
   return 1
 }
 
-# ui_absent is true only on a no-match answer, so a tool error does not count as gone.
+# ui_seen reads one select. It returns 0 for a match and 4 for a no match on a tree with
+# a window. A no match on a tree of DARK_NODES nodes or less, or with no count in the text
+# of uidrive, returns 6, because it read no window. Any other code is the code of ui.
+ui_seen() {
+  local err=$OUT/ui-seen.txt rc nodes
+  ui list "$@" > /dev/null 2> "$err"
+  rc=$?
+  cat "$err" >> "$LOG"
+  [ "$rc" = 4 ] || return "$rc"
+  nodes=$(sed -n 's/^uidrive: no match in \([0-9][0-9]*\) nodes$/\1/p' "$err")
+  if [ -z "$nodes" ] || [ "$nodes" -le "$DARK_NODES" ]; then
+    printf 'ui: a no match in %s nodes is no evidence\n' "${nodes:-an unknown count of}" >> "$LOG"
+    return 6
+  fi
+  return 4
+}
+
+# ui_absent is true only on a no match that read a window, so neither a tool error nor a
+# dark tree counts as gone.
 ui_absent() {
-  ui list "$@" > /dev/null 2>> "$LOG"
+  ui_seen "$@"
   [ "$?" = 4 ]
 }
 
@@ -1054,9 +1110,12 @@ step_UC13() {
   open_gate uc13-b
   wait_end "$f" 60
   want_code "$f" 3 no_browser browser_launch
+  want_unnamed "$f" 3
   want_code "$f" 5 no_browser
+  want_unnamed "$f" 5
   want_ok "$f" 7
   want_code "$f" 8 unknown_tab tab_open
+  want_named "$f" 8
   want_ok "$f" 9 10 11
   verdict UC13 "held=$(code_of "$f" 3) next=$(code_of "$f" 5) status=$(code_of "$f" 7) old_tab=$(code_of "$f" 8) tab_open=$(code_of "$f" 9)"
 }
@@ -1089,6 +1148,7 @@ EOF
   need "$(step_events "$f" 4) events in step 4, want 1" same "$(step_events "$f" 4)" 1
   need "$(file_events "$f") events in the run, want 1" same "$(file_events "$f")" 1
   want_code "$f" 4 debugger_detached
+  want_named "$f" 4
   want_ok "$f" 5 6
   verdict UC14 "events=$(file_events "$f") refused=$(code_of "$f" 4) next=$(code_of "$f" 5) reattach=$(code_of "$f" 6)"
 }
@@ -1572,7 +1632,7 @@ EOF
   ui windows > "$win_after" 2>> "$LOG"
   after=$(big_windows "$win_after")
   new_win=$(added_lines <(printf '%s\n' "$before") <(printf '%s\n' "$after"))
-  if split_view_shown; then split=yes; fi
+  split=$(split_view)
   if window_shows "LBA state"; then shown=yes; fi
   open_gate d2
   wait_end "$f" 60
@@ -1604,7 +1664,7 @@ EOF
   need "the pulled tab is gone from Chrome" find_tab "LBA state"
 
   need "no new window: $(word_count $before) before, $(word_count $after) after" differ "$new_win" ""
-  need "a split view" same "$split" no
+  need "a split view read: $split" same "$split" no
   need "no window shows the pulled tab" same "$shown" yes
   a_place=$(tap_tab snap "$a" | tail -n 1)
   b_place=$(tap_tab snap "$b" | tail -n 1)
@@ -1629,13 +1689,26 @@ EOF
   verdict PULLED-TAB "calls_in_hold=$in_hold left_at=$left group_same=$same_group pulled=$(code_of "$f" 11) minus1_adopt=$adopt windows=$(word_count $before)->$(word_count $after) new_window=${new_win:-none} split=$split a_window=$a_win a_group=$a_group b_window=$b_win $(read_counts "$a")"
 }
 
-# split_view_shown looks for the words that Chrome 156 adds to the tab title.
-split_view_shown() {
+# split_view looks for the words that Chrome 156 adds to the tab title. It prints yes for
+# a match, no when each read found none on a tree with a window, and unknown otherwise,
+# because a dark tree shows no split view either.
+split_view() {
   local word
   for word in "right view" "left view"; do
-    if ui list --contains "$word" > /dev/null 2>> "$LOG"; then return 0; fi
+    ui_seen --contains "$word"
+    case $? in
+      0)
+        printf 'yes\n'
+        return
+        ;;
+      4) ;;
+      *)
+        printf 'unknown\n'
+        return
+        ;;
+    esac
   done
-  return 1
+  printf 'no\n'
 }
 
 # read_counts sums what the tap saw for a tab. window_minus1 is a read with window -1.
@@ -1801,6 +1874,7 @@ EOF
   open_gate s2
   wait_step "$f" 5 10
   want_code "$f" 3 extension_asleep
+  want_named "$f" 3
   need "step 3 fix" [ -n "$(step_fix "$f" 3)" ]
   want_ok "$f" 5
   verdict HOST-STOP "pid=$HOST_PID parent=$SCRATCH_PID asleep=$(code_of "$f" 3) after_cont=$(code_of "$f" 5)"
@@ -1912,8 +1986,9 @@ EOF
 
 # === Run ===
 
+# STEP_LIVE is local here, so fail sees it in the step and no return can leave it set.
 run_step() {
-  local id=$1 fn=step_${1//-/_}
+  local id=$1 fn=step_${1//-/_} STEP_LIVE=1
   STEP_DONE=0
   WHY=
   if [ "$KEEP_PROBE" = 0 ] && ! ensure_chrome; then
@@ -1923,6 +1998,19 @@ run_step() {
   "$fn"
   if [ "$STEP_DONE" != 1 ]; then fail "$id" "the step ended with no verdict"; fi
   if [ "$KEEP_PROBE" = 0 ]; then probe_stop; fi
+}
+
+# run_steps runs each selected step. After a lock the live part stops, because each later
+# step would read a dark window. The teardown needs no screen, so it still runs.
+run_steps() {
+  local id
+  for id in "${SELECTED[@]}"; do
+    if [ "$LOCKED" = 1 ]; then
+      fail "$id" "not run, the screen locked"
+    else
+      run_step "$id"
+    fi
+  done
 }
 
 setup_failed() {
@@ -2095,7 +2183,6 @@ select_steps() {
 }
 
 main() {
-  local id
   if [ "${1:-}" = --only ]; then
     [ "$#" -ge 2 ] || usage
     select_steps "$2"
@@ -2127,9 +2214,7 @@ main() {
   trap 'exit 143' TERM
   trap 'exit 129' HUP
   if setup; then
-    for id in "${SELECTED[@]}"; do
-      run_step "$id"
-    done
+    run_steps
     teardown
   elif [ -n "$OUT" ]; then
     # The run failed before any step, so the home stays as evidence.

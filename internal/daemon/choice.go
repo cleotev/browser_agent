@@ -49,8 +49,9 @@ func (d *Daemon) view() view {
 	return v
 }
 
-// pick returns the link for a call, or its refusal. settle returns a mismatch as the
-// refusal.
+// pick returns the link for a call, or its refusal. A refusal can also return the
+// link that it names (see decide), so test the refusal first. settle returns a
+// mismatch as the refusal.
 func (d *Daemon) pick(ctx context.Context) (*link, *proto.Error) {
 	v, refusal := d.settle(ctx)
 	if refusal != nil {
@@ -90,7 +91,8 @@ func (d *Daemon) settle(ctx context.Context) (view, *proto.Error) {
 
 // decide applies the rules of spec 17.1 to v. The order is: a mismatch on any
 // link, the choice, the count of connected browsers, then the asleep mark. It
-// returns the link to use, or the refusal.
+// returns the link to use, or the refusal. The refusal of a chosen browser that is
+// asleep also returns its link, so the refusal can name it.
 func decide(v view, byDir, byID lookup, text refusals) (*link, *proto.Error) {
 	if v.mismatch != nil {
 		return nil, v.mismatch
@@ -115,7 +117,7 @@ func decide(v view, byDir, byID lookup, text refusals) (*link, *proto.Error) {
 		chosen = v.connected[0]
 	}
 	if chosen.asleep {
-		return nil, new(asleep())
+		return chosen.l, new(asleep())
 	}
 	return chosen.l, nil
 }

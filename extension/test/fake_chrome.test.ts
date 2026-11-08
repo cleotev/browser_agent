@@ -130,6 +130,36 @@ test("closeTab of a tab in no group fires only tabs.onRemoved", () => {
   assert.deepEqual(journal, [`tab.removed ${TAB}`]);
 });
 
+test("tabs.ungroup of the last tab shows -1, then the group, and the tab stays", async () => {
+  const { chrome, journal } = stripWith(TAB);
+  await chrome.tabs.ungroup(TAB);
+  assert.deepEqual(journal, [`tab.updated ${TAB} ${NO_GROUP}`, `group.removed ${GROUP}`]);
+  assert.deepEqual(await chrome.tabs.get(TAB), { id: TAB, groupId: NO_GROUP, windowId: WINDOW_A });
+  assert.deepEqual(chrome.tabs.ungroupCalls, [TAB]);
+});
+
+test("tabs.ungroup of one of two tabs keeps the group, and one in no group does nothing", async () => {
+  const { chrome, journal } = stripWith(TAB, OTHER_TAB);
+  await chrome.tabs.ungroup(TAB);
+  await chrome.tabs.ungroup(TAB);
+  assert.deepEqual(journal, [`tab.updated ${TAB} ${NO_GROUP}`]);
+  assert.deepEqual(await chrome.tabs.query({ groupId: GROUP }), [
+    { id: OTHER_TAB, groupId: GROUP, windowId: WINDOW_A },
+  ]);
+});
+
+test("tabs.ungroup and tabs.query reject a closed tab and failNext", async () => {
+  const { chrome } = stripWith(TAB);
+  const { tabs } = chrome;
+  tabs.failNext("ungroup", TAB_STRIP_TEXT);
+  await assert.rejects(tabs.ungroup(TAB), new Error(TAB_STRIP_TEXT));
+  tabs.failNext("query", "refused");
+  await assert.rejects(tabs.query({ groupId: GROUP }), /refused/);
+  tabs.closed.add(OTHER_TAB);
+  await assert.rejects(tabs.ungroup(OTHER_TAB), /No tab with id: 13\./);
+  assert.equal(tabs.state.get(TAB)?.groupId, GROUP);
+});
+
 test("tabs.get defaults to no group in the first window", async () => {
   assert.deepEqual(await fakeChrome().tabs.get(TAB), { id: TAB, groupId: NO_GROUP, windowId: WINDOW_A });
 });

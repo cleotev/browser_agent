@@ -5,6 +5,7 @@ package daemon
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"maps"
 	"os"
@@ -152,7 +153,7 @@ func TestAuditBadArgsBothLines(t *testing.T) {
 		t.Errorf("urls = %v, %v", start["url"], end["url"])
 	}
 	args, _ := start["args"].(map[string]any)
-	if args["tab_id"] != "x" {
+	if args["tab_id"] != "***" || args["url"] != "http://a/" {
 		t.Errorf("args = %v", start["args"])
 	}
 }
@@ -365,15 +366,7 @@ func TestAuditLongArgument(t *testing.T) {
 	args := fmt.Sprintf(`{"url":%q}`, long)
 	wantRefusal(t, mcpCall(t, cs, "tab_open", args), proto.CodeNoBrowser, proto.SourceBuiltin)
 
-	raw, err := os.ReadFile(auditPath(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for line := range bytes.Lines(raw) {
-		if len(line) >= 4096 {
-			t.Errorf("a line has %d bytes, want under %d", len(line), 4096)
-		}
-	}
+	wantLinesFit(t)
 	start, end := wantPair(t, "tab_open")
 	if start["truncated"] != true || end["truncated"] != true {
 		t.Errorf("truncated = %v, %v", start["truncated"], end["truncated"])
@@ -386,6 +379,181 @@ func TestAuditLongArgument(t *testing.T) {
 		t.Errorf("url = %v", end["url"])
 	}
 	wantEnd(t, end, proto.CodeNoBrowser, nil)
+}
+
+// wantLinesFit fails if a line of the log has 4096 bytes or more with its newline.
+func wantLinesFit(t *testing.T) {
+	t.Helper()
+	raw, err := os.ReadFile(auditPath(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for line := range bytes.Lines(raw) {
+		if len(line) >= 4096 {
+			t.Errorf("a line has %d bytes, want under %d", len(line), 4096)
+		}
+	}
+}
+
+// secretMark is in each value that the log must not hold.
+const secretMark = "SECRET"
+
+// wantNoSecret fails if the raw bytes of the log hold secretMark. It reads the file
+// and not the decoded lines, so an escape or a key cannot hide a value.
+func wantNoSecret(t *testing.T) {
+	t.Helper()
+	raw, err := os.ReadFile(auditPath(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(raw) == 0 {
+		t.Fatal("the log is empty, so the scan proves nothing")
+	}
+	if bytes.Contains(raw, []byte(secretMark)) {
+		t.Errorf("the log holds %s:\n%s", secretMark, raw)
+	}
+}
+
+// TestAuditNoSecretInFile has one route for each way that a value reaches a line.
+func TestAuditNoSecretInFile(t *testing.T) {
+	const tokenURL = "https://SECRETu:SECRETp@a/x?code=SECRETq#SECRETf"
+	longName := secretMark + strings.Repeat("x", 64) // Plain, and over 64 bytes.
+	for _, tt := range []struct {
+		name, tool, args string
+		wantTool         string
+		code             proto.ErrorCode
+		message          string // Part of the refusal, if the route depends on it.
+	}{
+		{name: "arg URL on tab_open", tool: "tab_open", args: `{"url":"` + tokenURL + `"}`, wantTool: "tab_open", code: proto.CodeNoBrowser},
+		{name: "arg URL on navigate", tool: "navigate", args: `{"tab_id":12,"url":"` + tokenURL + `"}`, wantTool: "navigate", code: proto.CodeNoBrowser},
+		{name: "unknown tool", tool: "no_such_tool", args: `{"text":"SECRET","url":"http://a/?x=SECRET"}`, wantTool: "no_such_tool", code: proto.CodeBadArgs},
+		{name: "extra url", tool: "page_text", args: `{"tab_id":12,"url":"http://SECRET/"}`, wantTool: "page_text", code: proto.CodeBadArgs},
+		{
+			name: "repeated key", tool: "navigate", args: `{"tab_id":12,"url":"http://a/?x=SECRET","url":"http://b/?x=SECRET"}`,
+			wantTool: "navigate", code: proto.CodeBadArgs, message: "appears more than once",
+		},
+		{name: "args a string", tool: "navigate", args: `"SECRET"`, wantTool: "navigate", code: proto.CodeBadArgs, message: "must be a JSON object"},
+		{name: "args an array", tool: "navigate", args: `["SECRET"]`, wantTool: "navigate", code: proto.CodeBadArgs, message: "must be a JSON object"},
+		{name: "tab_id a string", tool: "navigate", args: `{"tab_id":"SECRET","url":"http://a/"}`, wantTool: "navigate", code: proto.CodeBadArgs},
+		{name: "url an object", tool: "tab_open", args: `{"url":{"u":"SECRET"}}`, wantTool: "tab_open", code: proto.CodeBadArgs},
+		{name: "no scheme", tool: "tab_open", args: `{"url":"SECRET"}`, wantTool: "tab_open", code: proto.CodeBadArgs},
+		{name: "does not parse", tool: "tab_open", args: `{"url":"http://user:SECRET/ss@host/"}`, wantTool: "tab_open", code: proto.CodeBadArgs},
+		{name: "data URL", tool: "tab_open", args: `{"url":"data:text/plain,SECRET"}`, wantTool: "tab_open", code: proto.CodeBadArgs},
+		{name: "view-source URL", tool: "tab_open", args: `{"url":"view-source:https://SECRET:p@h/"}`, wantTool: "tab_open", code: proto.CodeNotAttachable},
+		{name: "chrome URL", tool: "tab_open", args: `{"url":"chrome://x/?t=SECRET"}`, wantTool: "tab_open", code: proto.CodeNotAttachable},
+		{name: "tool name with a space", tool: "SECRET name", args: `{}`, wantTool: maskMark, code: proto.CodeBadArgs},
+		{name: "long plain tool name", tool: longName, args: `{}`, wantTool: maskMark, code: proto.CodeBadArgs},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			_, cs := startMCPDaemon(t, daemonOpts{})
+			block := mcpCall(t, cs, tt.tool, tt.args)
+			wantRefusal(t, block, tt.code, proto.SourceBuiltin)
+			if message, _ := block["message"].(string); !strings.Contains(message, tt.message) {
+				t.Errorf("message = %q, want %q in it", message, tt.message)
+			}
+			wantPair(t, tt.wantTool)
+			wantNoSecret(t)
+		})
+	}
+
+	t.Run("redirect result", func(t *testing.T) {
+		h, cs := startMCPDaemon(t, daemonOpts{})
+		f := h.connect(t, "b1")
+		ch := mcpSend(t.Context(), cs, "navigate", goodNavigate)
+		f.sendPage(t, f.nextTool(t, "navigate").ID, "https://SECRETu:SECRETp@b/final?code=SECRETq#SECRETf", []string{"Page.navigate"})
+		wantSuccess(t, mcpBlock(t, ch))
+		wantPair(t, "navigate")
+		wantNoSecret(t)
+	})
+}
+
+// TestAuditMaskLeavesCall shows that the mask is only on the file: the browser and
+// the block get the raw URLs.
+func TestAuditMaskLeavesCall(t *testing.T) {
+	const (
+		argURL  = "https://u:p@a/x?code=SECRET#t"
+		pageURL = "https://u:p@b/final?code=SECRET#f"
+	)
+	h, cs := startMCPDaemon(t, daemonOpts{})
+	f := h.connect(t, "b1")
+	ch := mcpSend(t.Context(), cs, "navigate", `{"tab_id":12,"url":"`+argURL+`"}`)
+	req := f.nextTool(t, "navigate")
+	var sent struct {
+		URL string `json:"url"`
+	}
+	if err := json.Unmarshal(req.Args, &sent); err != nil {
+		t.Fatal(err)
+	}
+	if sent.URL != argURL {
+		t.Errorf("the browser got %q, want %q", sent.URL, argURL)
+	}
+	f.sendPage(t, req.ID, pageURL, []string{"Page.navigate"})
+	block := mcpBlock(t, ch)
+	wantSuccess(t, block)
+	page, _ := block["page"].(map[string]any)
+	if page["url"] != pageURL {
+		t.Errorf("page = %v, want the url %q", page, pageURL)
+	}
+
+	start, end := wantPair(t, "navigate")
+	const maskedArg, maskedPage = "https://***@a/x?code=***#***", "https://***@b/final?code=***#***"
+	if start["url"] != maskedArg {
+		t.Errorf("start url = %v, want %s", start["url"], maskedArg)
+	}
+	if end["url"] != maskedPage {
+		t.Errorf("end url = %v, want %s", end["url"], maskedPage)
+	}
+	args, _ := start["args"].(map[string]any)
+	if args["url"] != maskedArg || args["tab_id"] != float64(12) || len(args) != 2 {
+		t.Errorf("args = %v", start["args"])
+	}
+	wantNoSecret(t)
+}
+
+func TestAuditUnknownToolNoValue(t *testing.T) {
+	_, cs := startMCPDaemon(t, daemonOpts{})
+	wantRefusal(t, mcpCall(t, cs, "no_such_tool", `{"text":"SECRET","url":"http://a/?x=SECRET"}`), proto.CodeBadArgs, proto.SourceBuiltin)
+	start, end := wantPair(t, "no_such_tool")
+	if start["url"] != "" || end["url"] != "" {
+		t.Errorf("urls = %q, %q, want empty", start["url"], end["url"])
+	}
+	want := map[string]any{"text": maskMark, "url": maskMark}
+	if args, _ := start["args"].(map[string]any); !maps.Equal(args, want) {
+		t.Errorf("args = %v, want %v", start["args"], want)
+	}
+}
+
+func TestAuditLongURLMasked(t *testing.T) {
+	call := func(t *testing.T, url string) (start, end map[string]any) {
+		t.Helper()
+		_, cs := startMCPDaemon(t, daemonOpts{})
+		wantRefusal(t, mcpCall(t, cs, "tab_open", fmt.Sprintf(`{"url":%q}`, url)), proto.CodeNoBrowser, proto.SourceBuiltin)
+		wantNoSecret(t)
+		return wantPair(t, "tab_open")
+	}
+
+	t.Run("a long path is cut", func(t *testing.T) {
+		start, end := call(t, "http://a/"+strings.Repeat("x", 5000)+"?code=SECRET")
+		wantLinesFit(t)
+		if start["truncated"] != true || end["truncated"] != true {
+			t.Errorf("truncated = %v, %v", start["truncated"], end["truncated"])
+		}
+	})
+
+	// A cut before the mask would leave a prefix of the value and a truncated key.
+	t.Run("the mask comes before the cut", func(t *testing.T) {
+		start, end := call(t, "http://a/?code="+strings.Repeat("S", 8000))
+		const want = "http://a/?code=***"
+		if start["url"] != want || end["url"] != want {
+			t.Errorf("urls = %v, %v, want %s", start["url"], end["url"], want)
+		}
+		if args, _ := start["args"].(map[string]any); args["url"] != want {
+			t.Errorf("args = %v", start["args"])
+		}
+		if start["truncated"] != nil || end["truncated"] != nil {
+			t.Errorf("truncated = %v, %v, want no key", start["truncated"], end["truncated"])
+		}
+	})
 }
 
 // TestAuditCancelledCall has the end line after the client stopped waiting, so the
