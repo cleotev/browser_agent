@@ -193,7 +193,15 @@ case ${0##*/} in
         fi
         [ ! -e "$dir/typed-landed" ] || echo '[91] role=AXWebArea depth=9 AXTitle="LBA text"'
         ;;
+      guard) # The front pid comes late after an activate, never, or the read fails.
+        case $mode in
+          front-late) [ "$(next guard)" -ge 3 ] || exit 3 ;;
+          front-never) exit 3 ;;
+          guard-error) exit 1 ;;
+        esac
+        ;;
       key)
+        [ "$mode" != front-never ] || exit 3
         if [ "$3" = return ]; then
           request via-typed
           [ "$mode" = typed-no-return ] || : > "$dir/typed-landed"

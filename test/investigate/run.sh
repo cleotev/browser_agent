@@ -22,6 +22,9 @@
 # INV_HISTORY_WAIT
 #                The seconds that Chrome keeps running after the typed visit, so that it
 #                writes History.
+# INV_FRONT_TRIES
+#                The reads of the front guard after an activate, 0.1 s apart, before
+#                the key goes anyway.
 #
 # Bash 3.2: no associative arrays, and no empty arrays under set -u.
 
@@ -36,6 +39,7 @@ INV_HOST_WAIT=${INV_HOST_WAIT:-20}
 INV_QUIT_WAIT=${INV_QUIT_WAIT:-15}
 INV_SQLITE=${INV_SQLITE:-/usr/bin/sqlite3}
 INV_HISTORY_WAIT=${INV_HISTORY_WAIT:-12} # Above the 10 s commit of History, from general knowledge.
+INV_FRONT_TRIES=${INV_FRONT_TRIES:-30} # About 3 s, the fixed wait before #106.
 INV_ITEM= # The item of the step that runs.
 INV_STARTED=0
 INV_CLOSED=
@@ -246,15 +250,33 @@ inv_ui() {
   [ "$rc" = 0 ] || m1_fail "uidrive $1 exited with $rc"
 }
 
-# inv_key_front presses one key with Chrome in front, and returns the last code that is
-# not 0. The front pid changes after activate returns, and the front guard of each key
-# reads it, so the key waits CC2_SETTLE after the activate. uidrive sends the key only
-# to CC2_PID, the scratch Chrome, and its guards can refuse the key with exit 3.
+# inv_wait_front waits for the front pid after an activate, because it changes some time
+# after activate returns. It reads uidrive guard on CC2_PID every 0.1 s, and it ends at
+# the first read that passes, at a code other than 3, or after INV_FRONT_TRIES reads.
+# It never fails, and its code goes nowhere: the key comes next in any case, and the
+# guards of the key give the code. guard reads only the front pid, so the key-focus
+# check runs at the key. A refusal of guard has the same text as a refusal of a key.
+# So the log gets one line for the wait, with the last read, and no line for each read.
+inv_wait_front() {
+  local n=1 rc out
+  while :; do
+    rc=0
+    out=$(cc2_ui guard 2>&1) || rc=$?
+    [ "$rc" = 3 ] && [ "$n" -lt "$INV_FRONT_TRIES" ] || break
+    sleep 0.1
+    n=$((n + 1))
+  done
+  printf 'wait_front: %s reads of guard, last exit %s%s\n' "$n" "$rc" "${out:+: $out}" >> "$LBA_GATE_OUT/uidrive.log"
+}
+
+# inv_key_front presses one key with Chrome in front, and returns the last code of
+# activate or key that is not 0. uidrive sends the key only to CC2_PID, the scratch
+# Chrome, and its guards can still refuse it with exit 3, as at the limit of the wait.
 # test/gate/README.md has their rules under Key focus.
 inv_key_front() {
   local rc=0
   inv_ui_log activate || rc=$?
-  sleep "$CC2_SETTLE"
+  inv_wait_front
   inv_ui_log key "$1" || rc=$?
   return "$rc"
 }
@@ -691,7 +713,7 @@ inv_code_nav() {
 inv_nav_proof() {
   cc1_open
   inv_ui activate
-  sleep "$CC2_SETTLE"
+  inv_wait_front
   inv_ui key cmd+l
   inv_ui type "$(cc1_page 'text.html?via=typed')"
   inv_ui key return
