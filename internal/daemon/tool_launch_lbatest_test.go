@@ -78,6 +78,18 @@ func wideWindow(tm *timings) { tm.launchWait = time.Second }
 // noEndWindow proves an early return: the window itself never ends.
 func noEndWindow(tm *timings) { tm.launchWait = time.Hour }
 
+// endWindow ends the launch window of a daemon whose windowEnd is end. end has no
+// buffer, so the send returns only when an open window takes it. A call that ended
+// its window first leaves no taker, and the test fails at the deadline.
+func endWindow(t *testing.T, end chan<- time.Time) {
+	t.Helper()
+	select {
+	case end <- time.Now():
+	case <-time.After(deadline):
+		t.Fatalf("no open launch window took the end within %v", deadline)
+	}
+}
+
 // waitRuns waits until the fake has logged n runs.
 func (h *testDaemon) waitRuns(t *testing.T, n int) []fakechrome.Run {
 	t.Helper()
@@ -781,17 +793,19 @@ func TestLaunchProfileKeepsChoice(t *testing.T) {
 }
 
 // TestBindOfferAfterFullWindow is AC 18, for a browser that was there and for one
-// that comes in the window. t0 comes before the call, so the gap is at most the wait.
+// that comes in the window. The old and new browser subtests end the window by hand,
+// so the host of the new browser never races a clock (issue 95). While the window is
+// open, the flush shows no prompt, and the send of endWindow shows that the window
+// did not end first. The clock subtest keeps the real launchWait under test. Its
+// browser is there before the call, so no step of it races the window.
 func TestBindOfferAfterFullWindow(t *testing.T) {
-	const window = 400 * time.Millisecond
-	tune := func(tm *timings) { tm.launchWait = window }
-
-	t.Run("old browser", func(t *testing.T) {
+	t.Run("clock", func(t *testing.T) {
+		const window = 400 * time.Millisecond
 		opts := launchOpts(t, fakechrome.Exit(21), twoProfiles)
-		opts.tune = tune
+		opts.tune = func(tm *timings) { tm.launchWait = window }
 		h, cs := startMCPDaemon(t, opts)
 		f := h.connect(t, "b1")
-		t0 := time.Now()
+		t0 := time.Now() // t0 comes before the call, so the gap is at most the wait.
 		ch := mcpSend(t.Context(), cs, "browser_launch", workArgs)
 		f.showPrompt(t)
 		if took := time.Since(t0); took < window {
@@ -801,18 +815,32 @@ func TestBindOfferAfterFullWindow(t *testing.T) {
 		mcpBlock(t, ch)
 	})
 
+	t.Run("old browser", func(t *testing.T) {
+		opts := launchOpts(t, fakechrome.Exit(21), twoProfiles)
+		end := make(chan time.Time)
+		opts.tune = func(tm *timings) { tm.windowEnd = end }
+		h, cs := startMCPDaemon(t, opts)
+		f := h.connect(t, "b1")
+		ch := mcpSend(t.Context(), cs, "browser_launch", workArgs)
+		h.waitRuns(t, 1)
+		wantNoPrompt(t, h.flush(t, f))
+		endWindow(t, end)
+		f.showPrompt(t)
+		f.bindResult(t, "b1", proto.AnswerDeclined)
+		mcpBlock(t, ch)
+	})
+
 	t.Run("new browser", func(t *testing.T) {
 		opts := launchOpts(t, fakechrome.Hold, twoProfiles)
-		opts.tune = tune
+		end := make(chan time.Time)
+		opts.tune = func(tm *timings) { tm.windowEnd = end }
 		h, cs := startMCPDaemon(t, opts)
-		t0 := time.Now()
 		ch := mcpSend(t.Context(), cs, "browser_launch", workArgs)
 		h.waitRuns(t, 1)
 		f := h.connect(t, "b1")
+		wantNoPrompt(t, h.flush(t, f))
+		endWindow(t, end)
 		f.showPrompt(t)
-		if took := time.Since(t0); took < window {
-			t.Errorf("the prompt came after %v, want at least %v", took, window)
-		}
 		f.bindResult(t, "b1", proto.AnswerDeclined)
 		mcpBlock(t, ch)
 	})

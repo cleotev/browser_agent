@@ -256,10 +256,13 @@ func (d *Daemon) declinedFor(v view, dir string) bool {
 // prompt cannot be taken back when a second one comes, so the offer comes at the
 // end of the window (spec 7.7.3). started is read at the first new browser, because
 // the hand-off of a running Chrome exits at once. Each table change reads the
-// pairing file, outside the lock.
+// pairing file, outside the lock. A test ends the window through windowEnd, so
+// no step of the test races a clock.
 func (d *Daemon) launchWindow(ctx context.Context, t launchTarget, known map[string]bool, proc *launch.Process) launchEnd {
-	timer := time.NewTimer(d.t.launchWait)
-	defer timer.Stop()
+	end := d.t.windowEnd
+	if end == nil {
+		end = time.After(d.t.launchWait)
+	}
 	started, over := false, false
 	for {
 		v := d.view()
@@ -277,7 +280,7 @@ func (d *Daemon) launchWindow(ctx context.Context, t launchTarget, known map[str
 		}
 		select {
 		case <-v.changed:
-		case <-timer.C:
+		case <-end:
 			over = true
 		case <-ctx.Done():
 			return ended(failed(callCancelled()))
