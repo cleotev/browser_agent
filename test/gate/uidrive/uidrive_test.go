@@ -356,6 +356,7 @@ func TestKeyFocusParse(t *testing.T) {
 	}{
 		{"Chrome on top", with(rowChrome, rowTerminal), 0},
 		{"the cursor above", with(rowCursor, rowChrome), 0},
+		{"the Cursor window above", with(rowCursor+" cursor", rowChrome), 0},
 		{"a menu and a help tag of the pid above", with(rowMenu, "window 12 476 0 41 1016 260 22", rowChrome), 0},
 		{"a floating panel above", with(rowPanel, rowChrome), exitFocusGuard},
 		{"a panel in layer 0 above", with(rowPanelL0, rowChrome), exitFocusGuard},
@@ -390,6 +391,10 @@ func TestKeyFocusParse(t *testing.T) {
 		{"key-focus-parse", "476", "window 1 0 0 0 0 10 10"},
 		{"key-focus-parse", "476", "display 0 0 10"},
 		{"key-focus-parse", "476", "screen 0 0 10 10"},
+		{"key-focus-parse", "476", "window 1 476 0 0 0 10 10 nosuch"},
+		{"key-focus-parse", "476", "window 1 476 0 0 0 10 10 cursor extra"},
+		{"key-focus-parse", "476", "window 1 476 0 0 0 10 cursor"},
+		{"key-focus-parse", "476", "display 0 0 10 10 cursor"},
 	} {
 		if got := exitCode(t, bin, args...); got != exitUsage {
 			t.Errorf("%q: exit %d, want %d", args, got, exitUsage)
@@ -397,34 +402,41 @@ func TestKeyFocusParse(t *testing.T) {
 	}
 }
 
-// The click check passes the cursor at its point and refuses every other window of another
-// pid there, as before #110: any other layer above 0, the menu bar, and a window that covers
-// another display. click-point-parse has no path to input, so this runs the decision of every
-// click with no click. The point 410,820 is inside rowCursor and rowChrome.
+// The click check passes the Cursor window of WindowServer at its point and refuses every
+// other window of another pid there, as before #110: any other window in the cursor layer,
+// any other layer above 0, the menu bar, and a window that covers another display.
+// click-point-parse has no path to input, so this runs the decision of every click with no
+// click. The point 410,820 is inside rowCursor and rowChrome.
 func TestClickPointParse(t *testing.T) {
 	t.Parallel()
 	bin := buildUidrive(t)
 	normal := []string{rowDisplay, rowMenuBar, rowDock}
 	with := func(more ...string) string { return rows(slices.Concat(normal, more)...) }
 	const (
-		rowChromeFull = "window 13 476 0 0 0 1920 1080" // Reaches the menu bar.
-		rowSecond     = "display 1920 0 1280 800"
-		rowChrome2    = "window 14 476 0 2000 100 800 600" // On the second display.
+		rowCursorNamed = rowCursor + " cursor"
+		rowChromeFull  = "window 13 476 0 0 0 1920 1080" // Reaches the menu bar.
+		rowSecond      = "display 1920 0 1280 800"
+		rowChrome2     = "window 14 476 0 2000 100 800 600" // On the second display.
+		rowMirror      = "display 0 0 1280 800"             // Inside rowDisplay.
+		rowSmallPanel  = "window 33 900 3 0 0 1280 800"     // Covers rowMirror only.
 	)
 	for _, c := range []struct {
 		name, x, y, rows string
 		want             int
 	}{
 		{"Chrome on top", "410", "820", with(rowChrome, rowTerminal), 0},
-		{"the cursor at the point", "410", "820", with(rowCursor, rowChrome), 0},
+		{"the Cursor window at the point", "410", "820", with(rowCursorNamed, rowChrome), 0},
 		// G2 of #106: the click on Confirm of run 1 left the mouse at 115,215, and run 2
 		// refused there. The Cursor window and the scratch window have their live sizes.
-		{"the cursor left on the Confirm point", "115", "215", rows("display 0 0 2560 1440",
-			"window 96 176 2147483630 107 209 42 61", "window 5646 176 24 0 0 2560 30",
+		{"the Cursor window left on the Confirm point", "115", "215", rows("display 0 0 2560 1440",
+			"window 96 176 2147483630 107 209 42 61 cursor", "window 5646 176 24 0 0 2560 30",
 			"window 7163 476 0 22 52 1200 1276"), 0},
-		{"the cursor layer plus 1", "410", "820", with("window 4 176 2147483631 399 803 42 61", rowChrome), exitFocusGuard},
-		{"the cursor layer minus 1", "410", "820", with("window 5 176 2147483629 399 803 42 61", rowChrome), exitFocusGuard},
-		{"a panel under the cursor", "410", "820", with(rowCursor, "window 32 900 3 399 803 42 61", rowChrome), exitFocusGuard},
+		// Another window in that layer, such as StatusIndicator, a window of an app, or the
+		// Cursor window read with no Screen Recording, so with no name.
+		{"a window in the cursor layer with no Cursor name", "410", "820", with(rowCursor, rowChrome), exitFocusGuard},
+		{"the Cursor name in the cursor layer plus 1", "410", "820", with("window 4 176 2147483631 399 803 42 61 cursor", rowChrome), exitFocusGuard},
+		{"the Cursor name in the cursor layer minus 1", "410", "820", with("window 5 176 2147483629 399 803 42 61 cursor", rowChrome), exitFocusGuard},
+		{"a panel under the Cursor window", "410", "820", with(rowCursorNamed, "window 32 900 3 399 803 42 61", rowChrome), exitFocusGuard},
 		{"a floating panel at the point", "100", "900", with(rowPanel, rowChrome), exitFocusGuard},
 		{"a floating panel off the point", "410", "820", with(rowPanel, rowChrome), 0},
 		{"a panel in layer 0 on top", "100", "900", with(rowPanelL0, rowChrome), exitFocusGuard},
@@ -435,6 +447,8 @@ func TestClickPointParse(t *testing.T) {
 		{"the Dock with no display row", "410", "820", rows(rowDock, rowChrome), exitFocusGuard},
 		{"a window over the display of the point", "2050", "200", rows(rowDisplay, rowSecond, "window 48 900 3 1920 0 1280 800", rowChrome2), 0},
 		{"a window over another display that reaches the point", "2050", "200", rows(rowDisplay, rowSecond, "window 47 900 3 0 0 2100 1080", rowChrome2), exitFocusGuard},
+		{"a window over the smaller of two displays at the point", "410", "300", rows(rowDisplay, rowMirror, rowSmallPanel, rowChrome), exitFocusGuard},
+		{"a window over both displays at the point", "410", "300", rows(rowDisplay, rowMirror, "window 34 900 3 0 0 1920 1080", rowChrome), 0},
 		{"no window at the point", "1500", "1000", with(rowChrome), exitFocusGuard},
 		{"another pid on top in layer 0", "700", "400", with(rowTerminal, rowChrome), exitFocusGuard},
 	} {
@@ -442,10 +456,14 @@ func TestClickPointParse(t *testing.T) {
 			t.Errorf("%s: exit %d, want %d", c.name, got, c.want)
 		}
 	}
-	// The key check passes both windows that the click check refuses above, by design.
+	// The key check passes the windows that the click check refuses above by design: the menu
+	// bar, any window in the cursor layer, a window over another display, and a window over the
+	// smaller of two displays.
 	for _, keyRows := range []string{
 		with(rowChromeFull),
+		with(rowCursor, rowChrome),
 		rows(rowDisplay, rowSecond, "window 47 900 3 0 0 2100 1080", rowChrome2),
+		rows(rowDisplay, rowMirror, rowSmallPanel, rowChrome),
 	} {
 		if got := exitCode(t, bin, "key-focus-parse", "476", keyRows); got != 0 {
 			t.Errorf("key-focus-parse %q: exit %d, want 0", keyRows, got)

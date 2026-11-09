@@ -47,7 +47,9 @@ let usageText = """
       key-focus-parse <pid> <rows>
                                      apply the key-focus check to given rows, with no path to
                                      input: one line each, front to back, "window <id> <pid>
-                                     <layer> <x> <y> <w> <h>" or "display <x> <y> <w> <h>"
+                                     <layer> <x> <y> <w> <h>" or "display <x> <y> <w> <h>";
+                                     a last word "cursor" on a window row names it the
+                                     Cursor window of WindowServer
       click-point-parse <pid> <x> <y> <rows>
                                      apply the window check of click at screen point x,y to
                                      given rows as for key-focus-parse, with no path to input
@@ -368,12 +370,15 @@ func parseFrontPid(asn: String, info: String) -> pid_t? {
 }
 
 // The rows of key-focus-parse and click-point-parse. A bad line is a usage error, so it
-// never reads as no window.
+// never reads as no window. The last word cursor on a window row stands for the names that
+// windowList reads, so the row is the Cursor window of WindowServer.
 func parseWindowRows(_ text: String) -> ([WindowInfo], [CGRect]) {
     var windows = [WindowInfo]()
     var displays = [CGRect]()
     for line in text.split(separator: "\n") {
-        let words = line.split(separator: " ").map(String.init)
+        var words = line.split(separator: " ").map(String.init)
+        let isCursor = words.count == 9 && words[0] == "window" && words[8] == "cursor"
+        if isCursor { words.removeLast() }
         let numbers = words.dropFirst().compactMap { Int($0) }
         guard numbers.count == words.count - 1 else { usage("bad row: \(line)") }
         func rect(_ at: Int) -> CGRect {
@@ -384,7 +389,10 @@ func parseWindowRows(_ text: String) -> ([WindowInfo], [CGRect]) {
             guard numbers[0] > 0, numbers[1] > 0, let id = CGWindowID(exactly: numbers[0]),
                 let owner = pid_t(exactly: numbers[1])
             else { usage("bad row: \(line)") }
-            windows.append(WindowInfo(id: id, owner: owner, layer: numbers[2], bounds: rect(3), onScreen: true))
+            windows.append(
+                WindowInfo(
+                    id: id, owner: owner, layer: numbers[2], bounds: rect(3), onScreen: true,
+                    isCursor: isCursor))
         case ("display", 4):
             displays.append(rect(0))
         default:
@@ -409,10 +417,11 @@ func requireFront(_ pid: pid_t) {
 // can hold that focus while the front pid stays the same. No read that the live runs of
 // #73 tried shows key focus (test/gate/README.md, Key focus). A window with key focus is
 // on screen, so this refuses on any on-screen window of another pid above the top window
-// of the pid, in any layer, as checkedPoint does at the point of a click. A key window
-// under the top window, or off screen, does not show. A key by pid cannot land in another
-// process, so this guard is a second wall. With no window of the pid, as for cmd+n, only
-// the layers above 0 count.
+// of the pid, in any layer, as checkedPoint does at the point of a click. It passes the
+// windows of takesNoKey, and these include the menu bar and the whole cursor layer, which
+// checkedPoint refuses. A key window under the top window, or off screen, does not show.
+// A key by pid cannot land in another process, so this guard is a second wall. With no
+// window of the pid, as for cmd+n, only the layers above 0 count.
 func keyFocusFault(_ pid: pid_t, in all: [WindowInfo], displays: [CGRect]) -> String? {
     let top = all.firstIndex { $0.layer == 0 && $0.owner == pid }
     let above = all[..<(top ?? all.endIndex)].first {
@@ -426,20 +435,23 @@ let menuBarLayers = [CGWindowLevelKey.mainMenuWindow, .statusWindow].map { Int(C
 let cursorLayer = Int(CGWindowLevelForKey(.cursorWindow))
 let menuBarMaxHeight: CGFloat = 60
 
-// The rule that both guards share. The cursor, and a window above layer 0 that covers
-// one of the displays, such as the Dock on this macOS, sit above every app and take no
-// key and no click. The key guard gives all displays, and checkedPoint gives the display
-// at its point. The cursor sits on the point of a click when the mouse rests there, as
-// after an earlier click at the same point (#110).
+// The rule that both guards share. The cursor of WindowServer, and a window above layer 0
+// that covers one of the displays, such as the Dock on this macOS, sit above every app and
+// take no key and no click. The key guard gives all displays, and checkedPoint gives the
+// displays at its point as one rect. The cursor sits on the point of a click when the mouse rests
+// there, as after an earlier click at the same point (#110). A click has no second wall,
+// so only the window that the list names as the cursor passes.
 func passesAbove(_ window: WindowInfo, _ displays: [CGRect]) -> Bool {
-    window.layer == cursorLayer || (window.layer > 0 && displays.contains { window.bounds.contains($0) })
+    (window.layer == cursorLayer && window.isCursor)
+        || (window.layer > 0 && displays.contains { window.bounds.contains($0) })
 }
 
-// The menu bar and its items take no key focus either. checkedPoint does not pass them,
-// because a click at their point lands in them.
+// A key also passes the menu bar and its items, and any window in the cursor layer, such
+// as the recording indicator. checkedPoint passes neither, because a click at their point
+// can land in them, and a key by pid cannot.
 func takesNoKey(_ window: WindowInfo, _ displays: [CGRect]) -> Bool {
     let b = window.bounds
-    if passesAbove(window, displays) { return true }
+    if passesAbove(window, displays) || window.layer == cursorLayer { return true }
     return menuBarLayers.contains(window.layer) && b.height <= menuBarMaxHeight
         && displays.contains { $0.contains(b) && abs(b.minY - $0.minY) < 1 }
 }
@@ -626,6 +638,10 @@ struct WindowInfo {
     let layer: Int
     let bounds: CGRect
     let onScreen: Bool
+    // The window named Cursor of the owner named Window Server (read live on 2026-11-09).
+    // The window name needs Screen Recording, and with no name this stays false, so a
+    // click refuses.
+    var isCursor = false
 }
 
 func windowList(_ options: CGWindowListOption) -> [WindowInfo]? {
@@ -640,7 +656,9 @@ func windowList(_ options: CGWindowListOption) -> [WindowInfo]? {
         else { return nil }
         return WindowInfo(
             id: id, owner: owner, layer: layer, bounds: bounds,
-            onScreen: row[kCGWindowIsOnscreen as String] as? Bool ?? false)
+            onScreen: row[kCGWindowIsOnscreen as String] as? Bool ?? false,
+            isCursor: row[kCGWindowOwnerName as String] as? String == "Window Server"
+                && row[kCGWindowName as String] as? String == "Cursor")
     }
 }
 
@@ -718,7 +736,11 @@ func checkedPoint(
             Exit.focusGuard,
             "focus guard: top window at \(point.x),\(point.y) is window \(top.id), not the window of the match")
     }
-    let here = displays.filter { $0.contains(point) }
+    // All displays at the point, as one rect, so a window must cover each of them to pass.
+    // Two displays at one point mirror each other (from general knowledge), and a window
+    // that covers only the smaller one still refuses.
+    let atPoint = displays.filter { $0.contains(point) }
+    let here = atPoint.first.map { [atPoint.dropFirst().reduce($0) { $0.union($1) }] } ?? []
     let above = all.first {
         $0.layer > 0 && $0.owner != pid && $0.bounds.contains(point) && !passesAbove($0, here)
     }
