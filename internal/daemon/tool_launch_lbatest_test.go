@@ -80,14 +80,19 @@ func noEndWindow(tm *timings) { tm.launchWait = time.Hour }
 // window uses it, so a slow host cannot race a clock (issues 95 and 99).
 func windowByHand(opts *daemonOpts) chan<- time.Time {
 	end := make(chan time.Time)
+	addTune(opts, func(tm *timings) { tm.windowEnd = end })
+	return end
+}
+
+// addTune runs f after the tune that opts already has, so the earlier tune stays.
+func addTune(opts *daemonOpts, f func(*timings)) {
 	tune := opts.tune
 	opts.tune = func(tm *timings) {
 		if tune != nil {
 			tune(tm)
 		}
-		tm.windowEnd = end
+		f(tm)
 	}
-	return end
 }
 
 // endWindow ends the launch window of a daemon whose windowEnd is end. end has no
@@ -107,13 +112,7 @@ func endWindow(t *testing.T, end chan<- time.Time) {
 // has a buffer, because the window does not wait for a taker.
 func readByHand(opts *daemonOpts) <-chan struct{} {
 	read := make(chan struct{}, 1)
-	tune := opts.tune
-	opts.tune = func(tm *timings) {
-		if tune != nil {
-			tune(tm)
-		}
-		tm.startedRead = read
-	}
+	addTune(opts, func(tm *timings) { tm.startedRead = read })
 	return read
 }
 
