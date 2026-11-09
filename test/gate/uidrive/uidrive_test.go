@@ -397,6 +397,72 @@ func TestKeyFocusParse(t *testing.T) {
 	}
 }
 
+// The click check passes the cursor at its point and refuses every other window of another
+// pid there, as before #110: any other layer above 0, the menu bar, and a window that covers
+// another display. click-point-parse has no path to input, so this runs the decision of every
+// click with no click. The point 410,820 is inside rowCursor and rowChrome.
+func TestClickPointParse(t *testing.T) {
+	t.Parallel()
+	bin := buildUidrive(t)
+	normal := []string{rowDisplay, rowMenuBar, rowDock}
+	with := func(more ...string) string { return rows(slices.Concat(normal, more)...) }
+	const (
+		rowChromeFull = "window 13 476 0 0 0 1920 1080" // Reaches the menu bar.
+		rowSecond     = "display 1920 0 1280 800"
+		rowChrome2    = "window 14 476 0 2000 100 800 600" // On the second display.
+	)
+	for _, c := range []struct {
+		name, x, y, rows string
+		want             int
+	}{
+		{"Chrome on top", "410", "820", with(rowChrome, rowTerminal), 0},
+		{"the cursor at the point", "410", "820", with(rowCursor, rowChrome), 0},
+		{"the cursor layer plus 1", "410", "820", with("window 4 176 2147483631 399 803 42 61", rowChrome), exitFocusGuard},
+		{"the cursor layer minus 1", "410", "820", with("window 5 176 2147483629 399 803 42 61", rowChrome), exitFocusGuard},
+		{"a panel under the cursor", "410", "820", with(rowCursor, "window 32 900 3 399 803 42 61", rowChrome), exitFocusGuard},
+		{"a floating panel at the point", "100", "900", with(rowPanel, rowChrome), exitFocusGuard},
+		{"a floating panel off the point", "410", "820", with(rowPanel, rowChrome), 0},
+		{"a panel in layer 0 on top", "100", "900", with(rowPanelL0, rowChrome), exitFocusGuard},
+		{"a menu of the pid at the point", "300", "200", with(rowMenu, rowChrome), 0},
+		{"a system window over the display", "410", "820", with("window 46 176 2147483646 0 0 1920 1080", rowChrome), 0},
+		{"the menu bar at the point", "100", "10", with(rowChromeFull), exitFocusGuard},
+		{"a menu bar item at the point", "1510", "10", rows(rowDisplay, rowDock, "window 43 900 25 1500 0 30 30", rowChromeFull), exitFocusGuard},
+		{"the Dock with no display row", "410", "820", rows(rowDock, rowChrome), exitFocusGuard},
+		{"a window over the display of the point", "2050", "200", rows(rowDisplay, rowSecond, "window 48 900 3 1920 0 1280 800", rowChrome2), 0},
+		{"a window over another display that reaches the point", "2050", "200", rows(rowDisplay, rowSecond, "window 47 900 3 0 0 2100 1080", rowChrome2), exitFocusGuard},
+		{"no window at the point", "1500", "1000", with(rowChrome), exitFocusGuard},
+		{"another pid on top in layer 0", "700", "400", with(rowTerminal, rowChrome), exitFocusGuard},
+	} {
+		if got := exitCode(t, bin, "click-point-parse", "476", c.x, c.y, c.rows); got != c.want {
+			t.Errorf("%s: exit %d, want %d", c.name, got, c.want)
+		}
+	}
+	// The key check passes both windows that the click check refuses above, by design.
+	for _, keyRows := range []string{
+		with(rowChromeFull),
+		rows(rowDisplay, rowSecond, "window 47 900 3 0 0 2100 1080", rowChrome2),
+	} {
+		if got := exitCode(t, bin, "key-focus-parse", "476", keyRows); got != 0 {
+			t.Errorf("key-focus-parse %q: exit %d, want 0", keyRows, got)
+		}
+	}
+	for _, args := range [][]string{
+		{"click-point-parse"},
+		{"click-point-parse", "476"},
+		{"click-point-parse", "476", "410", "820"},
+		{"click-point-parse", "476", "410", "820", rowChrome, "extra"},
+		{"click-point-parse", "abc", "410", "820", rowChrome},
+		{"click-point-parse", "476", "x", "820", rowChrome},
+		{"click-point-parse", "476", "410", "nan", rowChrome},
+		{"click-point-parse", "476", "410", "inf", rowChrome},
+		{"click-point-parse", "476", "410", "820", "window 1 2 3"},
+	} {
+		if got := exitCode(t, bin, args...); got != exitUsage {
+			t.Errorf("%q: exit %d, want %d", args, got, exitUsage)
+		}
+	}
+}
+
 // The live query reads one of two ways, and neither may pass as pid 1.
 func TestFrontPrintsPidOrFailsClosed(t *testing.T) {
 	t.Parallel()

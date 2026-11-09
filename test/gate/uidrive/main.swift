@@ -48,6 +48,9 @@ let usageText = """
                                      apply the key-focus check to given rows, with no path to
                                      input: one line each, front to back, "window <id> <pid>
                                      <layer> <x> <y> <w> <h>" or "display <x> <y> <w> <h>"
+      click-point-parse <pid> <x> <y> <rows>
+                                     apply the window check of click at screen point x,y to
+                                     given rows as for key-focus-parse, with no path to input
 
     select:
       --role <AXRole>     exact role
@@ -180,6 +183,12 @@ func parsePoint(_ text: String) -> Double {
     guard let value = Double(text), value.isFinite, value >= 0 else {
         usage("bad window point: \(text)")
     }
+    return value
+}
+
+// A screen point can be negative on a display left of or above the main display.
+func parseScreenPoint(_ text: String) -> Double {
+    guard let value = Double(text), value.isFinite else { usage("bad screen point: \(text)") }
     return value
 }
 
@@ -358,7 +367,8 @@ func parseFrontPid(asn: String, info: String) -> pid_t? {
     return pid
 }
 
-// The rows of key-focus-parse. A bad line is a usage error, so it never reads as no window.
+// The rows of key-focus-parse and click-point-parse. A bad line is a usage error, so it
+// never reads as no window.
 func parseWindowRows(_ text: String) -> ([WindowInfo], [CGRect]) {
     var windows = [WindowInfo]()
     var displays = [CGRect]()
@@ -416,13 +426,20 @@ let menuBarLayers = [CGWindowLevelKey.mainMenuWindow, .statusWindow].map { Int(C
 let cursorLayer = Int(CGWindowLevelForKey(.cursorWindow))
 let menuBarMaxHeight: CGFloat = 60
 
-// The menu bar and its items, the cursor, and a window above layer 0 that covers a
-// display, such as the Dock on this macOS, sit above every app and take no key focus.
-// checkedPoint passes a covering window in the same way, at its point.
+// The rule that both guards share. The cursor, and a window above layer 0 that covers
+// one of the displays, such as the Dock on this macOS, sit above every app and take no
+// key and no click. The key guard gives all displays, and checkedPoint gives the display
+// at its point. The cursor sits on the point of a click when the mouse rests there, as
+// after an earlier click at the same point (#110).
+func passesAbove(_ window: WindowInfo, _ displays: [CGRect]) -> Bool {
+    window.layer == cursorLayer || (window.layer > 0 && displays.contains { window.bounds.contains($0) })
+}
+
+// The menu bar and its items take no key focus either. checkedPoint does not pass them,
+// because a click at their point lands in them.
 func takesNoKey(_ window: WindowInfo, _ displays: [CGRect]) -> Bool {
     let b = window.bounds
-    if window.layer == cursorLayer { return true }
-    if window.layer > 0 && displays.contains(where: { b.contains($0) }) { return true }
+    if passesAbove(window, displays) { return true }
     return menuBarLayers.contains(window.layer) && b.height <= menuBarMaxHeight
         && displays.contains { $0.contains(b) && abs(b.minY - $0.minY) < 1 }
 }
@@ -576,7 +593,9 @@ func postGuarded(_ pid: pid_t, _ input: Input) {
     case .click(let tool, let x, let y, let right):
         deliverClick(tool, clickTarget(pid, x, y), right: right)
     case .clickAt(let tool, let point, let window):
-        deliverClick(tool, checkedPoint(pid, point, in: onScreenWindows(), matchWindow: window), right: false)
+        let checked = checkedPoint(
+            pid, point, in: onScreenWindows(), displays: activeDisplays(), matchWindow: window)
+        deliverClick(tool, checked, right: false)
     case .drag(let tool, let from, let to, let holdMs):
         let start = clickTarget(pid, from.x, from.y)
         let end = clickTarget(pid, to.x, to.y)
@@ -647,13 +666,6 @@ func displayScale(_ bounds: CGRect) -> Double {
     return Double(mode.pixelWidth) / Double(mode.width)
 }
 
-// A system window that covers the whole display sits above every app and takes no
-// click, so it must not count as a window over the target.
-func coversDisplay(_ bounds: CGRect, at point: CGPoint) -> Bool {
-    guard let display = displayAt(point) else { return false }
-    return bounds.contains(CGDisplayBounds(display))
-}
-
 // Window points are relative to the pid's front window.
 func clickTarget(_ pid: pid_t, _ x: Double, _ y: Double) -> CGPoint {
     let all = onScreenWindows()
@@ -664,7 +676,8 @@ func clickTarget(_ pid: pid_t, _ x: Double, _ y: Double) -> CGPoint {
         die(Exit.error, "\(x),\(y) is outside window \(window.id)")
     }
     return checkedPoint(
-        pid, CGPoint(x: window.bounds.minX + x, y: window.bounds.minY + y), in: all)
+        pid, CGPoint(x: window.bounds.minX + x, y: window.bounds.minY + y), in: all,
+        displays: activeDisplays())
 }
 
 func onScreenWindows() -> [WindowInfo] {
@@ -682,13 +695,16 @@ func sameFrame(_ a: CGRect, _ b: CGRect) -> Bool {
 
 // checkedPoint takes a point in screen points. The point must show the pid in layer 0,
 // and no window of another pid may sit above it. Menus and pop-ups of the pid sit above
-// layer 0, and so do the full-screen system windows that would refuse every click, so
-// neither counts. With matchWindow, the top window must also have the frame of the
-// window that holds the match. A second window of the same pid can cover the match, and
-// the click would land in that window. A window list has no element to compare, so a
-// second window with the same frame passes.
+// layer 0, so they do not count, and passesAbove passes the cursor and the full-screen
+// system windows that would refuse every click. Only the display at the point counts
+// there, so a window that covers another display and reaches the point refuses. With
+// matchWindow, the top window must also have the frame of the window that holds the
+// match. A second window of the same pid can cover the match, and the click would land
+// in that window. A window list has no element to compare, so a second window with the
+// same frame passes.
 func checkedPoint(
-    _ pid: pid_t, _ screen: CGPoint, in all: [WindowInfo], matchWindow: CGRect? = nil
+    _ pid: pid_t, _ screen: CGPoint, in all: [WindowInfo], displays: [CGRect],
+    matchWindow: CGRect? = nil
 ) -> CGPoint {
     let point = CGPoint(x: screen.x.rounded(.down), y: screen.y.rounded(.down))
     guard let top = all.first(where: { $0.layer == 0 && $0.bounds.contains(point) }) else {
@@ -702,9 +718,9 @@ func checkedPoint(
             Exit.focusGuard,
             "focus guard: top window at \(point.x),\(point.y) is window \(top.id), not the window of the match")
     }
+    let here = displays.filter { $0.contains(point) }
     let above = all.first {
-        $0.layer > 0 && $0.owner != pid && $0.bounds.contains(point)
-            && !coversDisplay($0.bounds, at: point)
+        $0.layer > 0 && $0.owner != pid && $0.bounds.contains(point) && !passesAbove($0, here)
     }
     if let above {
         die(
@@ -1058,6 +1074,14 @@ if arguments.first == "key-focus-parse" {
     if let fault = keyFocusFault(parsePid(arguments[1]), in: windows, displays: displays) {
         die(Exit.focusGuard, fault)
     }
+    exit(0)
+}
+if arguments.first == "click-point-parse" {
+    if arguments.count != 5 { usage("wrong arguments for click-point-parse") }
+    let pid = parsePid(arguments[1])
+    let point = CGPoint(x: parseScreenPoint(arguments[2]), y: parseScreenPoint(arguments[3]))
+    let (windows, displays) = parseWindowRows(arguments[4])
+    _ = checkedPoint(pid, point, in: windows, displays: displays)
     exit(0)
 }
 run(parse(arguments))
