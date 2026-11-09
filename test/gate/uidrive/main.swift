@@ -47,7 +47,12 @@ let usageText = """
       key-focus-parse <pid> <rows>
                                      apply the key-focus check to given rows, with no path to
                                      input: one line each, front to back, "window <id> <pid>
-                                     <layer> <x> <y> <w> <h>" or "display <x> <y> <w> <h>"
+                                     <layer> <x> <y> <w> <h>" or "display <x> <y> <w> <h>";
+                                     a last word "cursor" on a window row names it the
+                                     Cursor window of WindowServer
+      click-point-parse <pid> <x> <y> <rows>
+                                     apply the window check of click at screen point x,y to
+                                     given rows as for key-focus-parse, with no path to input
 
     select:
       --role <AXRole>     exact role
@@ -180,6 +185,12 @@ func parsePoint(_ text: String) -> Double {
     guard let value = Double(text), value.isFinite, value >= 0 else {
         usage("bad window point: \(text)")
     }
+    return value
+}
+
+// A screen point can be negative on a display left of or above the main display.
+func parseScreenPoint(_ text: String) -> Double {
+    guard let value = Double(text), value.isFinite else { usage("bad screen point: \(text)") }
     return value
 }
 
@@ -358,12 +369,16 @@ func parseFrontPid(asn: String, info: String) -> pid_t? {
     return pid
 }
 
-// The rows of key-focus-parse. A bad line is a usage error, so it never reads as no window.
+// The rows of key-focus-parse and click-point-parse. A bad line is a usage error, so it
+// never reads as no window. The last word cursor on a window row stands for the names that
+// windowList reads, so the row is the Cursor window of WindowServer.
 func parseWindowRows(_ text: String) -> ([WindowInfo], [CGRect]) {
     var windows = [WindowInfo]()
     var displays = [CGRect]()
     for line in text.split(separator: "\n") {
-        let words = line.split(separator: " ").map(String.init)
+        var words = line.split(separator: " ").map(String.init)
+        let isCursor = words.first == "window" && words.last == "cursor"
+        if isCursor { words.removeLast() }
         let numbers = words.dropFirst().compactMap { Int($0) }
         guard numbers.count == words.count - 1 else { usage("bad row: \(line)") }
         func rect(_ at: Int) -> CGRect {
@@ -374,7 +389,10 @@ func parseWindowRows(_ text: String) -> ([WindowInfo], [CGRect]) {
             guard numbers[0] > 0, numbers[1] > 0, let id = CGWindowID(exactly: numbers[0]),
                 let owner = pid_t(exactly: numbers[1])
             else { usage("bad row: \(line)") }
-            windows.append(WindowInfo(id: id, owner: owner, layer: numbers[2], bounds: rect(3), onScreen: true))
+            windows.append(
+                WindowInfo(
+                    id: id, owner: owner, layer: numbers[2], bounds: rect(3), onScreen: true,
+                    isCursor: isCursor))
         case ("display", 4):
             displays.append(rect(0))
         default:
@@ -399,10 +417,11 @@ func requireFront(_ pid: pid_t) {
 // can hold that focus while the front pid stays the same. No read that the live runs of
 // #73 tried shows key focus (test/gate/README.md, Key focus). A window with key focus is
 // on screen, so this refuses on any on-screen window of another pid above the top window
-// of the pid, in any layer, as checkedPoint does at the point of a click. A key window
-// under the top window, or off screen, does not show. A key by pid cannot land in another
-// process, so this guard is a second wall. With no window of the pid, as for cmd+n, only
-// the layers above 0 count.
+// of the pid, in any layer, as checkedPoint does at the point of a click. It passes the
+// windows of takesNoKey, which are more than passesClick passes: the menu bar, and every
+// window in the cursor layer. A key window under the top window, or off screen, does not show.
+// A key by pid cannot land in another process, so this guard is a second wall. With no
+// window of the pid, as for cmd+n, only the layers above 0 count.
 func keyFocusFault(_ pid: pid_t, in all: [WindowInfo], displays: [CGRect]) -> String? {
     let top = all.firstIndex { $0.layer == 0 && $0.owner == pid }
     let above = all[..<(top ?? all.endIndex)].first {
@@ -576,7 +595,9 @@ func postGuarded(_ pid: pid_t, _ input: Input) {
     case .click(let tool, let x, let y, let right):
         deliverClick(tool, clickTarget(pid, x, y), right: right)
     case .clickAt(let tool, let point, let window):
-        deliverClick(tool, checkedPoint(pid, point, in: onScreenWindows(), matchWindow: window), right: false)
+        let checked = checkedPoint(
+            pid, point, in: onScreenWindows(), displays: activeDisplays(), matchWindow: window)
+        deliverClick(tool, checked, right: false)
     case .drag(let tool, let from, let to, let holdMs):
         let start = clickTarget(pid, from.x, from.y)
         let end = clickTarget(pid, to.x, to.y)
@@ -607,6 +628,10 @@ struct WindowInfo {
     let layer: Int
     let bounds: CGRect
     let onScreen: Bool
+    // The window named Cursor of the owner named Window Server (read live on 2026-11-09).
+    // The window name needs Screen Recording, and with no name this is false, so a click
+    // refuses.
+    let isCursor: Bool
 }
 
 func windowList(_ options: CGWindowListOption) -> [WindowInfo]? {
@@ -621,7 +646,9 @@ func windowList(_ options: CGWindowListOption) -> [WindowInfo]? {
         else { return nil }
         return WindowInfo(
             id: id, owner: owner, layer: layer, bounds: bounds,
-            onScreen: row[kCGWindowIsOnscreen as String] as? Bool ?? false)
+            onScreen: row[kCGWindowIsOnscreen as String] as? Bool ?? false,
+            isCursor: row[kCGWindowOwnerName as String] as? String == "Window Server"
+                && row[kCGWindowName as String] as? String == "Cursor")
     }
 }
 
@@ -647,13 +674,6 @@ func displayScale(_ bounds: CGRect) -> Double {
     return Double(mode.pixelWidth) / Double(mode.width)
 }
 
-// A system window that covers the whole display sits above every app and takes no
-// click, so it must not count as a window over the target.
-func coversDisplay(_ bounds: CGRect, at point: CGPoint) -> Bool {
-    guard let display = displayAt(point) else { return false }
-    return bounds.contains(CGDisplayBounds(display))
-}
-
 // Window points are relative to the pid's front window.
 func clickTarget(_ pid: pid_t, _ x: Double, _ y: Double) -> CGPoint {
     let all = onScreenWindows()
@@ -664,7 +684,8 @@ func clickTarget(_ pid: pid_t, _ x: Double, _ y: Double) -> CGPoint {
         die(Exit.error, "\(x),\(y) is outside window \(window.id)")
     }
     return checkedPoint(
-        pid, CGPoint(x: window.bounds.minX + x, y: window.bounds.minY + y), in: all)
+        pid, CGPoint(x: window.bounds.minX + x, y: window.bounds.minY + y), in: all,
+        displays: activeDisplays())
 }
 
 func onScreenWindows() -> [WindowInfo] {
@@ -682,13 +703,14 @@ func sameFrame(_ a: CGRect, _ b: CGRect) -> Bool {
 
 // checkedPoint takes a point in screen points. The point must show the pid in layer 0,
 // and no window of another pid may sit above it. Menus and pop-ups of the pid sit above
-// layer 0, and so do the full-screen system windows that would refuse every click, so
-// neither counts. With matchWindow, the top window must also have the frame of the
-// window that holds the match. A second window of the same pid can cover the match, and
-// the click would land in that window. A window list has no element to compare, so a
-// second window with the same frame passes.
+// layer 0, so they do not count. Two windows of another pid pass, see passesClick. With
+// matchWindow, the top window must also have the frame of the window that holds the
+// match. A second window of the same pid can cover the match, and the click would land
+// in that window. A window list has no element to compare, so a second window with the
+// same frame passes.
 func checkedPoint(
-    _ pid: pid_t, _ screen: CGPoint, in all: [WindowInfo], matchWindow: CGRect? = nil
+    _ pid: pid_t, _ screen: CGPoint, in all: [WindowInfo], displays: [CGRect],
+    matchWindow: CGRect? = nil
 ) -> CGPoint {
     let point = CGPoint(x: screen.x.rounded(.down), y: screen.y.rounded(.down))
     guard let top = all.first(where: { $0.layer == 0 && $0.bounds.contains(point) }) else {
@@ -702,9 +724,10 @@ func checkedPoint(
             Exit.focusGuard,
             "focus guard: top window at \(point.x),\(point.y) is window \(top.id), not the window of the match")
     }
+    let atPoint = displays.filter { $0.contains(point) }
     let above = all.first {
         $0.layer > 0 && $0.owner != pid && $0.bounds.contains(point)
-            && !coversDisplay($0.bounds, at: point)
+            && !passesClick($0, displaysAtPoint: atPoint)
     }
     if let above {
         die(
@@ -712,6 +735,18 @@ func checkedPoint(
             "focus guard: pid \(above.owner) has layer \(above.layer) over \(point.x),\(point.y)")
     }
     return point
+}
+
+// A click lands at a point of the screen, not in a pid, so it has no second wall as a key
+// has, and it passes fewer windows than takesNoKey. The Cursor window of WindowServer takes
+// no click. It is on screen at the mouse at some times only, so it can sit on a point that
+// an earlier click left the mouse on (#110). Every other window in its layer refuses, such
+// as StatusIndicator. A window that covers each display at the point, such as the Dock on
+// this macOS, would refuse every click. Two displays at one point mirror each other (from
+// general knowledge), so a window that covers only the smaller one refuses.
+func passesClick(_ window: WindowInfo, displaysAtPoint: [CGRect]) -> Bool {
+    (window.layer == cursorLayer && window.isCursor)
+        || (!displaysAtPoint.isEmpty && displaysAtPoint.allSatisfy { window.bounds.contains($0) })
 }
 
 // cliclick reads a bare negative number as relative to the mouse, so an absolute
@@ -1058,6 +1093,14 @@ if arguments.first == "key-focus-parse" {
     if let fault = keyFocusFault(parsePid(arguments[1]), in: windows, displays: displays) {
         die(Exit.focusGuard, fault)
     }
+    exit(0)
+}
+if arguments.first == "click-point-parse" {
+    if arguments.count != 5 { usage("wrong arguments for click-point-parse") }
+    let pid = parsePid(arguments[1])
+    let point = CGPoint(x: parseScreenPoint(arguments[2]), y: parseScreenPoint(arguments[3]))
+    let (windows, displays) = parseWindowRows(arguments[4])
+    _ = checkedPoint(pid, point, in: windows, displays: displays)
     exit(0)
 }
 run(parse(arguments))
