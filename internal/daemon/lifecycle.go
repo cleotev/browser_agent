@@ -41,12 +41,14 @@ type timings struct {
 	linkGrace   time.Duration // A tab-lost answer waits this long for its link to end.
 	serveWait   time.Duration // The cap on each wait during exit.
 
-	launchWait    time.Duration // browser_launch waits this long for a new browser.
-	progressEvery time.Duration // The gap between progress notes on an open prompt.
+	launchWait    time.Duration    // browser_launch waits this long for a new browser.
+	windowEnd     <-chan time.Time // If not nil, a receive on it ends that wait, and launchWait does not.
+	progressEvery time.Duration    // The gap between progress notes on an open prompt.
 }
 
 // defaultTimings returns the timings of a normal run. Spec 17.1 sets all of them but
-// serveWait and progressEvery, which are choices of this code.
+// serveWait and progressEvery, which are choices of this code, and windowEnd, which
+// only a test sets.
 func defaultTimings() timings {
 	return timings{
 		startWait:   2 * time.Second,
