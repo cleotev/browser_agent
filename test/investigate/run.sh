@@ -248,9 +248,12 @@ inv_ui() {
 
 # inv_key_front presses one key with Chrome in front, and returns the last code that is
 # not 0. The front pid changes after activate returns, and the guard of each key reads
-# it, so the key waits CC2_SETTLE after the activate. uidrive sends the key to the
-# Chrome pid only. It refuses the key with exit 3 unless that pid is in front with no
-# window of another pid above its top window (test/gate/README.md, Key focus).
+# it, so the key waits CC2_SETTLE after the activate. uidrive sends the key only to
+# CC2_PID, the scratch Chrome. It refuses the key with exit 3 unless that pid is in
+# front with no window of another pid above its top window in layer 0. With no window
+# of the pid, as for cmd+n, only the layers above 0 count. The menu bar, the cursor,
+# and a window above layer 0 that covers a display do not count (test/gate/README.md,
+# Key focus).
 inv_key_front() {
   local rc=0
   inv_ui_log activate || rc=$?
