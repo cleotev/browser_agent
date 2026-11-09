@@ -284,10 +284,11 @@ func TestTeardownDebugProcessSIGTERM(t *testing.T) {
 // noLockPid finds the pid in the error of a start whose lock did not come.
 var noLockPid = regexp.MustCompile(`no scratch lock for pid (\d+) after `)
 
-// The pid comes from the error of start, not from the log of the fake. The fake logs
-// its start only when its main runs. The first exec of a new binary took 100 to 200
-// ms on macOS (#96), so the SIGTERM at the end of the lock wait can stop the fake
-// before it logs. So the log can have no line, but it must not name another pid.
+// TestStartNoLockStopsChildExitsNonZero takes the pid from the error of start, not
+// from the log of the fake. The fake logs its start only when its main runs. The
+// first exec of a new binary took 100 to 200 ms on macOS (#96), so the SIGTERM at the
+// end of the lock wait can stop the fake before it logs. gatetest.Run warms the fake,
+// but the log can still have no line. It must not name another pid.
 func TestStartNoLockStopsChildExitsNonZero(t *testing.T) {
 	t.Parallel()
 	b := newBed(t, "nolock")

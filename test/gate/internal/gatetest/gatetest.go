@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 
@@ -28,7 +29,7 @@ const NoPrefsHome = NoChrome + "-prefs"
 // Run is the body of a TestMain. It points chromeEnv, uidriveEnv, and prefsHomeEnv at
 // paths with no file and clears the variables in unset and CFFIXED_USER_HOME, so no
 // test runs on the scratch run of the shell that called it. It builds the fake Chrome
-// and the scratch program, and then runs the tests.
+// and the scratch program, runs the fake once, and then runs the tests.
 func Run(m *testing.M, chromeEnv, uidriveEnv, prefsHomeEnv string, unset []string, fakeBin, scratchBin *string) int {
 	for name, value := range map[string]string{
 		chromeEnv:    NoChrome,
@@ -52,11 +53,28 @@ func Run(m *testing.M, chromeEnv, uidriveEnv, prefsHomeEnv string, unset []strin
 	if *fakeBin, err = repo.Build(dir, "./test/gate/scratch/cmd/fakechrome", "lbatest"); err == nil {
 		*scratchBin, err = repo.Build(dir, "./test/gate/scratch/cmd/scratch", "lbatest")
 	}
+	if err == nil {
+		err = warm(*fakeBin)
+	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
 	return m.Run()
+}
+
+// warm runs the new fake once and waits for it. On macOS the first exec of a new
+// binary took 100 to 200 ms to its main (#96), more than the lock wait of some
+// tests, and a later exec took 4 to 11 ms. In exit-early, with no log, the fake
+// writes nothing and exits 1.
+func warm(fakeBin string) error {
+	cmd := exec.Command(fakeBin)
+	cmd.Env = append(repo.EnvWithout("FAKECHROME_MODE", "FAKECHROME_LOG"), "FAKECHROME_MODE=exit-early")
+	var exit *exec.ExitError
+	if err := cmd.Run(); err != nil && !errors.As(err, &exit) {
+		return fmt.Errorf("warm the fake Chrome: %w", err)
+	}
+	return nil
 }
 
 // MakeEnv returns the environment of a child make or go. An outer make test leaks
