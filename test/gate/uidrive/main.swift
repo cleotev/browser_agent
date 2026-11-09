@@ -377,7 +377,7 @@ func parseWindowRows(_ text: String) -> ([WindowInfo], [CGRect]) {
     var displays = [CGRect]()
     for line in text.split(separator: "\n") {
         var words = line.split(separator: " ").map(String.init)
-        let isCursor = words.count == 9 && words[0] == "window" && words[8] == "cursor"
+        let isCursor = words.first == "window" && words.last == "cursor"
         if isCursor { words.removeLast() }
         let numbers = words.dropFirst().compactMap { Int($0) }
         guard numbers.count == words.count - 1 else { usage("bad row: \(line)") }
@@ -418,8 +418,8 @@ func requireFront(_ pid: pid_t) {
 // #73 tried shows key focus (test/gate/README.md, Key focus). A window with key focus is
 // on screen, so this refuses on any on-screen window of another pid above the top window
 // of the pid, in any layer, as checkedPoint does at the point of a click. It passes the
-// windows of takesNoKey, and these include the menu bar and the whole cursor layer, which
-// checkedPoint refuses. A key window under the top window, or off screen, does not show.
+// windows of takesNoKey, which are more than passesClick passes: the menu bar, and every
+// window in the cursor layer. A key window under the top window, or off screen, does not show.
 // A key by pid cannot land in another process, so this guard is a second wall. With no
 // window of the pid, as for cmd+n, only the layers above 0 count.
 func keyFocusFault(_ pid: pid_t, in all: [WindowInfo], displays: [CGRect]) -> String? {
@@ -435,23 +435,13 @@ let menuBarLayers = [CGWindowLevelKey.mainMenuWindow, .statusWindow].map { Int(C
 let cursorLayer = Int(CGWindowLevelForKey(.cursorWindow))
 let menuBarMaxHeight: CGFloat = 60
 
-// The rule that both guards share. The cursor of WindowServer, and a window above layer 0
-// that covers one of the displays, such as the Dock on this macOS, sit above every app and
-// take no key and no click. The key guard gives all displays, and checkedPoint gives the
-// displays at its point as one rect. The cursor sits on the point of a click when the mouse rests
-// there, as after an earlier click at the same point (#110). A click has no second wall,
-// so only the window that the list names as the cursor passes.
-func passesAbove(_ window: WindowInfo, _ displays: [CGRect]) -> Bool {
-    (window.layer == cursorLayer && window.isCursor)
-        || (window.layer > 0 && displays.contains { window.bounds.contains($0) })
-}
-
-// A key also passes the menu bar and its items, and any window in the cursor layer, such
-// as the recording indicator. checkedPoint passes neither, because a click at their point
-// can land in them, and a key by pid cannot.
+// The menu bar and its items, the cursor, and a window above layer 0 that covers a
+// display, such as the Dock on this macOS, sit above every app and take no key focus.
+// checkedPoint passes a covering window in the same way, at its point.
 func takesNoKey(_ window: WindowInfo, _ displays: [CGRect]) -> Bool {
     let b = window.bounds
-    if passesAbove(window, displays) || window.layer == cursorLayer { return true }
+    if window.layer == cursorLayer { return true }
+    if window.layer > 0 && displays.contains(where: { b.contains($0) }) { return true }
     return menuBarLayers.contains(window.layer) && b.height <= menuBarMaxHeight
         && displays.contains { $0.contains(b) && abs(b.minY - $0.minY) < 1 }
 }
@@ -639,9 +629,9 @@ struct WindowInfo {
     let bounds: CGRect
     let onScreen: Bool
     // The window named Cursor of the owner named Window Server (read live on 2026-11-09).
-    // The window name needs Screen Recording, and with no name this stays false, so a
-    // click refuses.
-    var isCursor = false
+    // The window name needs Screen Recording, and with no name this is false, so a click
+    // refuses.
+    let isCursor: Bool
 }
 
 func windowList(_ options: CGWindowListOption) -> [WindowInfo]? {
@@ -713,9 +703,7 @@ func sameFrame(_ a: CGRect, _ b: CGRect) -> Bool {
 
 // checkedPoint takes a point in screen points. The point must show the pid in layer 0,
 // and no window of another pid may sit above it. Menus and pop-ups of the pid sit above
-// layer 0, so they do not count, and passesAbove passes the cursor and the full-screen
-// system windows that would refuse every click. Only the display at the point counts
-// there, so a window that covers another display and reaches the point refuses. With
+// layer 0, so they do not count. Two windows of another pid pass, see passesClick. With
 // matchWindow, the top window must also have the frame of the window that holds the
 // match. A second window of the same pid can cover the match, and the click would land
 // in that window. A window list has no element to compare, so a second window with the
@@ -736,13 +724,10 @@ func checkedPoint(
             Exit.focusGuard,
             "focus guard: top window at \(point.x),\(point.y) is window \(top.id), not the window of the match")
     }
-    // All displays at the point, as one rect, so a window must cover each of them to pass.
-    // Two displays at one point mirror each other (from general knowledge), and a window
-    // that covers only the smaller one still refuses.
     let atPoint = displays.filter { $0.contains(point) }
-    let here = atPoint.first.map { [atPoint.dropFirst().reduce($0) { $0.union($1) }] } ?? []
     let above = all.first {
-        $0.layer > 0 && $0.owner != pid && $0.bounds.contains(point) && !passesAbove($0, here)
+        $0.layer > 0 && $0.owner != pid && $0.bounds.contains(point)
+            && !passesClick($0, displaysAtPoint: atPoint)
     }
     if let above {
         die(
@@ -750,6 +735,18 @@ func checkedPoint(
             "focus guard: pid \(above.owner) has layer \(above.layer) over \(point.x),\(point.y)")
     }
     return point
+}
+
+// A click lands at a point of the screen, not in a pid, so it has no second wall as a key
+// has, and it passes fewer windows than takesNoKey. The Cursor window of WindowServer takes
+// no click. It is on screen at the mouse at some times only, so it can sit on a point that
+// an earlier click left the mouse on (#110). Every other window in its layer refuses, such
+// as StatusIndicator. A window that covers each display at the point, such as the Dock on
+// this macOS, would refuse every click. Two displays at one point mirror each other (from
+// general knowledge), so a window that covers only the smaller one refuses.
+func passesClick(_ window: WindowInfo, displaysAtPoint: [CGRect]) -> Bool {
+    (window.layer == cursorLayer && window.isCursor)
+        || (!displaysAtPoint.isEmpty && displaysAtPoint.allSatisfy { window.bounds.contains($0) })
 }
 
 // cliclick reads a bare negative number as relative to the mouse, so an absolute

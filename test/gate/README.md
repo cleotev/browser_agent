@@ -419,7 +419,7 @@ A key is held for 30 ms, and `key` waits 20 ms before it exits. During the hold,
 
 ### Key focus
 
-A key goes to the window with key focus. A non-activating panel of another process can hold that focus while the front pid stays the same, so the front guard passes. So before each key, `uidrive` also reads the on-screen window list, front to back. It refuses with exit 3 if a window of another pid is above the top window of the pid in layer 0, in any layer, as `click` does at its point. It passes the menu bar and its items (layer 24 or 25, in the top 60 points of a display), any window in the cursor layer, and a window above layer 0 that covers a display, such as the Dock on this macOS. With no window of the pid, as for `cmd+n`, only the layers above 0 count. It reads no other process. The covering window and the `Cursor` window come from the rule that the click check shares, and the rest of the cursor layer and the menu bar pass a key only: see [Click point](#click-point).
+A key goes to the window with key focus. A non-activating panel of another process can hold that focus while the front pid stays the same, so the front guard passes. So before each key, `uidrive` also reads the on-screen window list, front to back. It refuses with exit 3 if a window of another pid is above the top window of the pid in layer 0, in any layer, as `click` does at its point. It passes the menu bar and its items (layer 24 or 25, in the top 60 points of a display), any window in the cursor layer, and a window above layer 0 that covers a display, such as the Dock on this macOS. With no window of the pid, as for `cmd+n`, only the layers above 0 count. It reads no other process. A click passes fewer windows: see [Click point](#click-point).
 
 **Shown by live runs (2026-11-07, runs 1, 2, 5, and 6 of #73).** A test panel of a separate process, non-activating, in layer 3 or in layer 0:
 
@@ -437,7 +437,7 @@ Not covered: a window with key focus under the top window of the pid or off scre
 
 ### Click point
 
-`click`, `click-on`, and `drag` read the on-screen window list before the button goes down. At each point, the top window in layer 0 must be a window of the pid, and for `click-on` it must have the frame of the window of the match. Then no window of another pid above layer 0 may hold the point, apart from two kinds that the key check passes by the same rule (`passesAbove` in `main.swift`):
+`click`, `click-on`, and `drag` read the on-screen window list before the button goes down. At each point, the top window in layer 0 must be a window of the pid, and for `click-on` it must have the frame of the window of the match. Then no window of another pid above layer 0 may hold the point, apart from two kinds (`passesClick` in `main.swift`):
 
 - The cursor: the window named `Cursor` of the owner named `Window Server`, in the layer `CGWindowLevelForKey(.cursorWindow)`, which is 2147483630 on this macOS. The window name needs Screen Recording. With no name, the window is not the cursor, and the click refuses. The two names were read live on 2026-11-09. That they stay the same in other macOS versions and languages is unverified, and a change makes the click refuse again.
 - A window above layer 0 that covers each display at the point, such as the Dock on this macOS.

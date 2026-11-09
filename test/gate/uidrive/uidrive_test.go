@@ -338,9 +338,25 @@ const (
 	rowPanel    = "window 30 900 3 40 871 220 88"
 	rowPanelL0  = "window 31 900 0 40 871 220 88"
 	rowMenu     = "window 11 476 101 285 133 192 366" // A context menu of the pid.
+
+	// The last word cursor marks the Cursor window of WindowServer (#110).
+	rowCursorNamed = rowCursor + " cursor"
+	rowMenuBarItem = "window 43 900 25 1500 0 30 30"
+	rowSystemFull  = "window 46 176 2147483646 0 0 1920 1080"
+	rowChromeFull  = "window 13 476 0 0 0 1920 1080" // Reaches the menu bar.
+	rowSecond      = "display 1920 0 1280 800"
+	rowChrome2     = "window 14 476 0 2000 100 800 600" // On the second display.
+	rowOverFirst   = "window 47 900 3 0 0 2100 1080"    // Covers rowDisplay, reaches rowChrome2.
+	rowMirror      = "display 0 0 1280 800"             // Inside rowDisplay.
+	rowSmallPanel  = "window 33 900 3 0 0 1280 800"     // Covers rowMirror only.
 )
 
 func rows(lines ...string) string { return strings.Join(lines, "\n") }
+
+// with puts the rows after the display, the menu bar, and the Dock.
+func with(more ...string) string {
+	return rows(slices.Concat([]string{rowDisplay, rowMenuBar, rowDock}, more)...)
+}
 
 // The check must refuse on any window of another pid above the top window of the pid,
 // and pass the menu bar, the Dock, the cursor, and windows below. key-focus-parse has no
@@ -348,15 +364,13 @@ func rows(lines ...string) string { return strings.Join(lines, "\n") }
 func TestKeyFocusParse(t *testing.T) {
 	t.Parallel()
 	bin := buildUidrive(t)
-	normal := []string{rowDisplay, rowMenuBar, rowDock}
-	with := func(more ...string) string { return rows(slices.Concat(normal, more)...) }
 	for _, c := range []struct {
 		name, rows string
 		want       int
 	}{
 		{"Chrome on top", with(rowChrome, rowTerminal), 0},
 		{"the cursor above", with(rowCursor, rowChrome), 0},
-		{"the Cursor window above", with(rowCursor+" cursor", rowChrome), 0},
+		{"the Cursor window above", with(rowCursorNamed, rowChrome), 0},
 		{"a menu and a help tag of the pid above", with(rowMenu, "window 12 476 0 41 1016 260 22", rowChrome), 0},
 		{"a floating panel above", with(rowPanel, rowChrome), exitFocusGuard},
 		{"a panel in layer 0 above", with(rowPanelL0, rowChrome), exitFocusGuard},
@@ -364,10 +378,13 @@ func TestKeyFocusParse(t *testing.T) {
 		{"a strip in layer 0 at the top", with("window 40 900 0 0 0 1920 30", rowChrome), exitFocusGuard},
 		{"a tall window in the menu layer", with("window 41 900 24 0 0 400 300", rowChrome), exitFocusGuard},
 		{"a menu bar item off the top", with("window 42 900 25 100 40 30 30", rowChrome), exitFocusGuard},
-		{"a menu bar item at the top", with("window 43 900 25 1500 0 30 30", rowChrome), 0},
+		{"a menu bar item at the top", with(rowMenuBarItem, rowChrome), 0},
 		{"a window of layer 0 over the display", with("window 44 900 0 0 0 1920 1080", rowChrome), exitFocusGuard},
-		{"a system window over the display", with("window 46 176 2147483646 0 0 1920 1080", rowChrome), 0},
-		{"a menu bar on a second display", rows(rowDisplay, "display 1920 0 1280 800", "window 45 176 24 1920 0 1280 30", rowChrome), 0},
+		{"a system window over the display", with(rowSystemFull, rowChrome), 0},
+		{"a menu bar on a second display", rows(rowDisplay, rowSecond, "window 45 176 24 1920 0 1280 30", rowChrome), 0},
+		// A click refuses these two: see TestClickPointParse.
+		{"a window over another display", rows(rowDisplay, rowSecond, rowOverFirst, rowChrome2), 0},
+		{"a window over the smaller of two displays", rows(rowDisplay, rowMirror, rowSmallPanel, rowChrome), 0},
 		{"a menu bar row with no display", rows(rowMenuBar, rowChrome), exitFocusGuard},
 		{"no window of the pid", with(rowTerminal), 0},
 		{"no window of the pid and a panel", with(rowPanel, rowTerminal), exitFocusGuard},
@@ -402,24 +419,16 @@ func TestKeyFocusParse(t *testing.T) {
 	}
 }
 
-// The click check passes the Cursor window of WindowServer at its point and refuses every
-// other window of another pid there, as before #110: any other window in the cursor layer,
-// any other layer above 0, the menu bar, and a window that covers another display.
-// click-point-parse has no path to input, so this runs the decision of every click with no
-// click. The point 410,820 is inside rowCursor and rowChrome.
+// The click check passes the Cursor window of WindowServer and a window that covers each
+// display at the point, and it refuses every other window of another pid there, as before
+// #110: any other window in the cursor layer, any other layer above 0, the menu bar, and a
+// window that covers another display or only the smaller of two. The key check passes all of
+// these but the other layers above 0, see TestKeyFocusParse. click-point-parse has no path to
+// input, so this runs the decision of every click with no click. The point 410,820 is inside
+// rowCursor and rowChrome.
 func TestClickPointParse(t *testing.T) {
 	t.Parallel()
 	bin := buildUidrive(t)
-	normal := []string{rowDisplay, rowMenuBar, rowDock}
-	with := func(more ...string) string { return rows(slices.Concat(normal, more)...) }
-	const (
-		rowCursorNamed = rowCursor + " cursor"
-		rowChromeFull  = "window 13 476 0 0 0 1920 1080" // Reaches the menu bar.
-		rowSecond      = "display 1920 0 1280 800"
-		rowChrome2     = "window 14 476 0 2000 100 800 600" // On the second display.
-		rowMirror      = "display 0 0 1280 800"             // Inside rowDisplay.
-		rowSmallPanel  = "window 33 900 3 0 0 1280 800"     // Covers rowMirror only.
-	)
 	for _, c := range []struct {
 		name, x, y, rows string
 		want             int
@@ -441,12 +450,12 @@ func TestClickPointParse(t *testing.T) {
 		{"a floating panel off the point", "410", "820", with(rowPanel, rowChrome), 0},
 		{"a panel in layer 0 on top", "100", "900", with(rowPanelL0, rowChrome), exitFocusGuard},
 		{"a menu of the pid at the point", "300", "200", with(rowMenu, rowChrome), 0},
-		{"a system window over the display", "410", "820", with("window 46 176 2147483646 0 0 1920 1080", rowChrome), 0},
+		{"a system window over the display", "410", "820", with(rowSystemFull, rowChrome), 0},
 		{"the menu bar at the point", "100", "10", with(rowChromeFull), exitFocusGuard},
-		{"a menu bar item at the point", "1510", "10", rows(rowDisplay, rowDock, "window 43 900 25 1500 0 30 30", rowChromeFull), exitFocusGuard},
+		{"a menu bar item at the point", "1510", "10", rows(rowDisplay, rowDock, rowMenuBarItem, rowChromeFull), exitFocusGuard},
 		{"the Dock with no display row", "410", "820", rows(rowDock, rowChrome), exitFocusGuard},
 		{"a window over the display of the point", "2050", "200", rows(rowDisplay, rowSecond, "window 48 900 3 1920 0 1280 800", rowChrome2), 0},
-		{"a window over another display that reaches the point", "2050", "200", rows(rowDisplay, rowSecond, "window 47 900 3 0 0 2100 1080", rowChrome2), exitFocusGuard},
+		{"a window over another display that reaches the point", "2050", "200", rows(rowDisplay, rowSecond, rowOverFirst, rowChrome2), exitFocusGuard},
 		{"a window over the smaller of two displays at the point", "410", "300", rows(rowDisplay, rowMirror, rowSmallPanel, rowChrome), exitFocusGuard},
 		{"a window over both displays at the point", "410", "300", rows(rowDisplay, rowMirror, "window 34 900 3 0 0 1920 1080", rowChrome), 0},
 		{"no window at the point", "1500", "1000", with(rowChrome), exitFocusGuard},
@@ -454,19 +463,6 @@ func TestClickPointParse(t *testing.T) {
 	} {
 		if got := exitCode(t, bin, "click-point-parse", "476", c.x, c.y, c.rows); got != c.want {
 			t.Errorf("%s: exit %d, want %d", c.name, got, c.want)
-		}
-	}
-	// The key check passes the windows that the click check refuses above by design: the menu
-	// bar, any window in the cursor layer, a window over another display, and a window over the
-	// smaller of two displays.
-	for _, keyRows := range []string{
-		with(rowChromeFull),
-		with(rowCursor, rowChrome),
-		rows(rowDisplay, rowSecond, "window 47 900 3 0 0 2100 1080", rowChrome2),
-		rows(rowDisplay, rowMirror, rowSmallPanel, rowChrome),
-	} {
-		if got := exitCode(t, bin, "key-focus-parse", "476", keyRows); got != 0 {
-			t.Errorf("key-focus-parse %q: exit %d, want 0", keyRows, got)
 		}
 	}
 	for _, args := range [][]string{
