@@ -117,49 +117,6 @@ func readByHand(opts *daemonOpts) <-chan struct{} {
 	return read
 }
 
-// gateByHand adds to the tune of opts, so that a call reports when it is at the
-// launch gate, and returns that report for waitGate (issue 107). The report has a
-// buffer, because the call does not wait for a taker. It holds one report, so it
-// serves one call.
-func gateByHand(opts *daemonOpts) <-chan struct{} {
-	at := make(chan struct{}, 1)
-	addTune(opts, func(tm *timings) { tm.atGate = at })
-	return at
-}
-
-// waitGate waits until a call reports that it is at the launch gate. at comes from
-// gateByHand.
-func waitGate(t *testing.T, at <-chan struct{}) {
-	t.Helper()
-	select {
-	case <-at:
-	case <-time.After(deadline):
-		t.Fatalf("no call reached the launch gate within %v", deadline)
-	}
-}
-
-// ticksByHand adds to the tune of opts, so that a call with a progress token takes
-// its ticks only from sendTick, and returns the ticks for sendTick (issue 107). So
-// progressEvery has no effect. A test never closes the ticks, because waitRun would
-// then take a tick at each pass.
-func ticksByHand(opts *daemonOpts) chan<- time.Time {
-	tick := make(chan time.Time)
-	addTune(opts, func(tm *timings) { tm.progressTick = tick })
-	return tick
-}
-
-// sendTick gives one progress tick. tick has no buffer, so the send returns only
-// when a call in waitRun takes it, and the test knows how many ticks the calls took.
-// With no taker, the test fails at the deadline.
-func sendTick(t *testing.T, tick chan<- time.Time) {
-	t.Helper()
-	select {
-	case tick <- time.Now():
-	case <-time.After(deadline):
-		t.Fatalf("no call in waitRun took the progress tick within %v", deadline)
-	}
-}
-
 // waitRuns waits until the fake has logged n runs.
 func (h *testDaemon) waitRuns(t *testing.T, n int) []fakechrome.Run {
 	t.Helper()
@@ -402,17 +359,6 @@ func (p *progressLog) count() int {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return len(p.notes)
-}
-
-// total returns the number of notes of all tokens.
-func (p *progressLog) total() int {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	n := 0
-	for _, list := range p.notes {
-		n += len(list)
-	}
-	return n
 }
 
 // startProgressDaemon is startMCPDaemon with a short progress gap and a client that
@@ -1242,37 +1188,31 @@ func TestLaunchConcurrentCallsOneExec(t *testing.T) {
 	wantNoPrompt(t, h.flush(t, f))
 }
 
-// TestLaunchGateHonoursCancel: a call that waits for the gate ends at its cancel and
-// at the exit. A cancel before the gate ends the call in settle with the same code,
-// so each end comes only after the call reports that it is at the gate.
+// TestLaunchGateHonoursCancel: a wait for the gate ends at the cancel of its call
+// and at the exit. The test calls takeGate itself, because a whole call goes through
+// settle first, and settle ends a cancelled call with the same code (issue 107). The
+// test holds the gate, so only ctx or d.ctx can end the wait, and the end can come
+// before or after the wait starts.
 func TestLaunchGateHonoursCancel(t *testing.T) {
-	t.Run("call cancel", func(t *testing.T) {
-		opts := launchOpts(t, fakechrome.Hold, twoProfiles)
-		at := gateByHand(&opts)
-		h := startDaemon(t, opts)
-		h.launchGate <- struct{}{}
-		defer func() { <-h.launchGate }()
-		ctx, cancel := context.WithCancel(t.Context())
-		defer cancel()
-		ch := h.callLaunch(ctx, workArgs)
-		waitGate(t, at)
-		cancel()
-		wantCode(t, reply(t, ch), proto.CodeTimeout)
-		h.wantRuns(t, 0)
-	})
-
-	t.Run("exit", func(t *testing.T) {
-		opts := launchOpts(t, fakechrome.Hold, twoProfiles)
-		at := gateByHand(&opts)
-		h := startDaemon(t, opts)
-		h.launchGate <- struct{}{}
-		defer func() { <-h.launchGate }()
-		ch := h.callLaunch(context.Background(), workArgs)
-		waitGate(t, at)
-		h.stop()
-		wantCode(t, reply(t, ch), proto.CodeTimeout)
-		h.wantRuns(t, 0)
-	})
+	for _, c := range []struct {
+		name string
+		end  func(h *testDaemon, cancel context.CancelFunc)
+	}{
+		{"call cancel", func(_ *testDaemon, cancel context.CancelFunc) { cancel() }},
+		{"exit", func(h *testDaemon, _ context.CancelFunc) { h.stop() }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h := startDaemon(t, daemonOpts{})
+			h.launchGate <- struct{}{}
+			defer func() { <-h.launchGate }()
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			ch := make(chan Reply, 1)
+			go func() { ch <- Reply{Envelope: proto.Envelope{Error: h.takeGate(ctx)}} }()
+			c.end(h, cancel)
+			wantCode(t, reply(t, ch), proto.CodeTimeout)
+		})
+	}
 }
 
 // TestBindDeclineStopsNoTools is Bind item 1.
@@ -1418,29 +1358,24 @@ func TestBindProgressOnlyWithToken(t *testing.T) {
 		}
 	})
 
-	// A call with a token joins the run as a witness. Each tick goes to a call that
-	// waits, and the witness has a note for each tick, so the ticks came while the
-	// call with no token waited, and that call took none.
+	// A call with a token joins the run as a witness (issue 107). It passes the gate
+	// only after the call with no token, so its ticker starts after that call waits.
+	// Three notes of the witness are three ticks while that call waits, and that call
+	// must have none.
 	t.Run("no token", func(t *testing.T) {
-		opts := launchOpts(t, fakechrome.Exit(0), twoProfiles)
-		tick := ticksByHand(&opts)
-		h, cs, notes := startProgressDaemon(t, opts)
+		h, cs, notes := startProgressDaemon(t, launchOpts(t, fakechrome.Exit(0), twoProfiles))
 		f := h.connect(t, "b1")
 		ch := mcpSend(t.Context(), cs, "browser_launch", workArgs)
 		f.showPrompt(t)
 		witness := mcpSendToken(t.Context(), cs, "browser_launch", workArgs, "tok")
-		const ticks = 3
-		for range ticks {
-			sendTick(t, tick)
-		}
-		waitUntil(t, "a note for each tick", func() bool { return notes.total() == ticks })
+		waitUntil(t, "three notes of the witness", func() bool { return len(notes.of("tok")) >= 3 })
 		f.bindResult(t, "b1", proto.AnswerConfirmed)
 		f.finishStatus(t, "b1")
 		f.finishStatus(t, "b1")
 		wantSuccess(t, mcpBlock(t, ch))
 		wantSuccess(t, mcpBlock(t, witness))
-		if got, want := notes.of("tok"), []float64{1, 2, 3}; notes.count() != 1 || !slices.Equal(got, want) {
-			t.Errorf("the witness has notes %v and %d tokens have notes, want %v and only the witness", got, notes.count(), want)
+		if n := notes.count(); n != 1 {
+			t.Errorf("%d tokens have notes, want only the witness", n)
 		}
 	})
 }

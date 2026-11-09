@@ -119,17 +119,8 @@ func (d *Daemon) prepareLaunch(ctx context.Context, want string) launchEnd {
 	return d.launchWindow(ctx, target, known, proc)
 }
 
-// takeGate waits for the launch gate. Only the end of the wait can refuse. A test
-// learns through atGate that the call is at the gate. Nothing between the report and
-// the wait reads ctx, so a test that ends the call after the report ends it here and
-// not in settle.
+// takeGate waits for the launch gate. Only the end of the wait can refuse.
 func (d *Daemon) takeGate(ctx context.Context) *proto.Error {
-	if d.t.atGate != nil {
-		select {
-		case d.t.atGate <- struct{}{}:
-		default: // The call does not wait for the test.
-		}
-	}
 	select {
 	case d.launchGate <- struct{}{}:
 		return nil
@@ -425,19 +416,15 @@ func (d *Daemon) writeBind(run *bindRun) *proto.Error {
 }
 
 // waitRun watches run until it ends. A cancelled call stops only its own wait, and
-// the run goes on. Progress goes out only if the client sent a token. A test gives
-// the ticks through progressTick, so it knows how many ticks a call took.
+// the run goes on. Progress goes out only if the client sent a token.
 func (d *Daemon) waitRun(ctx context.Context, end launchEnd, req *mcp.CallToolRequest) toolOutcome {
 	run := end.run
 	var tick <-chan time.Time
 	token := req.Params.GetProgressToken()
 	if token != nil {
-		tick = d.t.progressTick
-		if tick == nil {
-			ticker := time.NewTicker(d.t.progressEvery)
-			defer ticker.Stop()
-			tick = ticker.C
-		}
+		ticker := time.NewTicker(d.t.progressEvery)
+		defer ticker.Stop()
+		tick = ticker.C
 	}
 	for n := 1.0; ; n++ {
 		select {
