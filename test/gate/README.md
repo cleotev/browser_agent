@@ -419,7 +419,7 @@ A key is held for 30 ms, and `key` waits 20 ms before it exits. During the hold,
 
 ### Key focus
 
-A key goes to the window with key focus. A non-activating panel of another process can hold that focus while the front pid stays the same, so the front guard passes. So before each key, `uidrive` also reads the on-screen window list, front to back. It refuses with exit 3 if a window of another pid is above the top window of the pid in layer 0, in any layer, as `click` does at its point. It passes the menu bar and its items (layer 24 or 25, in the top 60 points of a display), the cursor, and a window above layer 0 that covers a display, such as the Dock on this macOS. With no window of the pid, as for `cmd+n`, only the layers above 0 count. It reads no other process.
+A key goes to the window with key focus. A non-activating panel of another process can hold that focus while the front pid stays the same, so the front guard passes. So before each key, `uidrive` also reads the on-screen window list, front to back. It refuses with exit 3 if a window of another pid is above the top window of the pid in layer 0, in any layer, as `click` does at its point. It passes the menu bar and its items (layer 24 or 25, in the top 60 points of a display), the cursor, and a window above layer 0 that covers a display, such as the Dock on this macOS. With no window of the pid, as for `cmd+n`, only the layers above 0 count. It reads no other process. The cursor and the covering window come from the rule that the click check shares: see [Click point](#click-point).
 
 **Shown by live runs (2026-11-07, runs 1, 2, 5, and 6 of #73).** A test panel of a separate process, non-activating, in layer 3 or in layer 0:
 
@@ -434,6 +434,24 @@ Not covered: a window with key focus under the top window of the pid or off scre
 **It fails closed.** Any window of another app above layer 0 refuses a key, also with no key focus: a notification banner, a volume overlay, or the floating window of a menu bar app. Such a refusal names the pid, the window, and the layer, and a new run passes once the window is gone. `preflight` does not run this check, so it shows only at a key. These cases are from general knowledge, and no run saw one.
 
 **After an activate (#106).** `activate` can return before the front pid changes, so a key right after it can get exit 3. G2 waits for `guard` between `activate` and `key`, with a limit and no fixed sleep: see `inv_wait_front` in `test/investigate/run.sh`. `guard` reads only the front pid and sends no input, so the key-focus check still runs at the key. At the limit the key goes, and its exit 3 gives a note (debugger-bar, oi5-wake) or blocks navigate-method.
+
+### Click point
+
+`click`, `click-on`, and `drag` read the on-screen window list before the button goes down. At each point, the top window in layer 0 must be a window of the pid, and for `click-on` it must have the frame of the window of the match. Then no window of another pid above layer 0 may hold the point, apart from two kinds that the key check passes by the same rule (`passesAbove` in `main.swift`):
+
+- The cursor: a window in the layer `CGWindowLevelForKey(.cursorWindow)`, which is 2147483630 on this macOS.
+- A window above layer 0 that covers the display of the point, such as the Dock on this macOS.
+
+The menu bar and its items still refuse a click, because a click at their point lands in them. A window that covers another display and reaches the point also refuses. The key check passes both. `click-point-parse` applies this check to given rows, and `TestClickPointParse` holds the cases. The layer is the only test for the cursor, so a window of an app in that layer would pass too. That an app can put a window there is from general knowledge, and no run saw one.
+
+**The cursor (#110).** WindowServer (pid 176) has a window named `Cursor` in the cursor layer, 42 by 61 points on this computer, with the hot spot about 8,6 points inside it. It is in the on-screen list only at some times. Live facts of 2026-11-09, Chrome 156.0.8078.80:
+
+- G2 runs 2 and 3 of #106 failed at INV-BIND with `focus guard: pid 176 has layer 2147483630 over 115.0,215.0`, at the try and at the retry after `activate`. The click-on of run 1 had left the mouse at that point, the center of Confirm, and each later prompt opened at the same point. All later items failed with `no_browser`, because no pairing came.
+- A read of the list with no Chrome showed the `Cursor` window on screen at 659,462, with the mouse at 666.8,468.0.
+- A probe moved the mouse to a click point in a scratch Chrome with `cliclick m:` and no click. The `Cursor` window was off screen at its old place, `CGCursorIsDrawnInFramebuffer` read 0, and the `click` of the old `uidrive` passed at that point. So a move alone does not put the window there.
+- The log of WindowServer has `Cursor disabled: failed set_cursor_surface` (category `com.apple.coreanimation:Cursor`) at 09:05:26 local time, 0.15 s after `Pointer movement started` from the trackpad, at 09:07:31 during run 1 of #106, and at 09:24:15 and 09:24:27 after a change of Space. Each run of #106 that failed came after such a line. That this state puts the window on screen is by timing, and unverified. What ends it is not known.
+- With the new check, G2 ran three times in a row, and each run passed with 39 `PASS` and 0 `FAIL` lines. A watcher read the window list every 250 ms and sent no input. In all three runs it saw the `Cursor` window off screen, and `CGCursorIsDrawnInFramebuffer` read 0 before and after each run. Runs 2 and 3 started with the mouse at 115,215, where the click on Confirm of the run before had left it. The log of WindowServer has no `Pointer movement started` between runs 2 and 3, and one between runs 1 and 2. So these runs show that G2 still passes with the new check. They do not show a click with the `Cursor` window over the point: `TestClickPointParse` holds that case, with the point of the failure and the live sizes of the two windows.
+- Two windows of pid 176 named `StatusIndicator`, in the cursor layer and 28 by 28 points, showed at the top right corner of the display during each window image, for 3 to 4 s. The recording indicator is the likely source (unverified). The menu bar is under them, so a click there still refuses.
 
 ## The G3 script
 

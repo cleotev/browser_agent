@@ -417,6 +417,11 @@ func TestClickPointParse(t *testing.T) {
 	}{
 		{"Chrome on top", "410", "820", with(rowChrome, rowTerminal), 0},
 		{"the cursor at the point", "410", "820", with(rowCursor, rowChrome), 0},
+		// G2 of #106: the click on Confirm of run 1 left the mouse at 115,215, and run 2
+		// refused there. The Cursor window and the scratch window have their live sizes.
+		{"the cursor left on the Confirm point", "115", "215", rows("display 0 0 2560 1440",
+			"window 96 176 2147483630 107 209 42 61", "window 5646 176 24 0 0 2560 30",
+			"window 7163 476 0 22 52 1200 1276"), 0},
 		{"the cursor layer plus 1", "410", "820", with("window 4 176 2147483631 399 803 42 61", rowChrome), exitFocusGuard},
 		{"the cursor layer minus 1", "410", "820", with("window 5 176 2147483629 399 803 42 61", rowChrome), exitFocusGuard},
 		{"a panel under the cursor", "410", "820", with(rowCursor, "window 32 900 3 399 803 42 61", rowChrome), exitFocusGuard},
