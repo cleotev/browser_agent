@@ -793,11 +793,11 @@ func TestLaunchProfileKeepsChoice(t *testing.T) {
 }
 
 // TestBindOfferAfterFullWindow is AC 18, for a browser that was there and for one
-// that comes in the window. The test ends the window by hand, so the host of the new
-// browser never races a clock (issue 95). While the window is open, the flush shows
-// no prompt, and the send of endWindow shows that the window did not end first.
-// The clock subtest keeps the real launchWait under test. Its browser is there
-// before the call, so no step of it races the window.
+// that comes in the window. The old and new browser subtests end the window by hand,
+// so the host of the new browser never races a clock (issue 95). While the window is
+// open, the flush shows no prompt, and the send of endWindow shows that the window
+// did not end first. The clock subtest keeps the real launchWait under test. Its
+// browser is there before the call, so no step of it races the window.
 func TestBindOfferAfterFullWindow(t *testing.T) {
 	t.Run("clock", func(t *testing.T) {
 		const window = 400 * time.Millisecond
