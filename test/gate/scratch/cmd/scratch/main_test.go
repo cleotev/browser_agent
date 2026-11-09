@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -280,6 +281,13 @@ func TestTeardownDebugProcessSIGTERM(t *testing.T) {
 	b.waitClean(t)
 }
 
+// noLockPid finds the pid in the error of a start whose lock did not come.
+var noLockPid = regexp.MustCompile(`no scratch lock for pid (\d+) after `)
+
+// The pid comes from the error of start, not from the log of the fake. The fake logs
+// its start only when its main runs. The first exec of a new binary took 100 to 200
+// ms on macOS (#96), so the SIGTERM at the end of the lock wait can stop the fake
+// before it logs. So the log can have no line, but it must not name another pid.
 func TestStartNoLockStopsChildExitsNonZero(t *testing.T) {
 	t.Parallel()
 	b := newBed(t, "nolock")
@@ -288,12 +296,19 @@ func TestStartNoLockStopsChildExitsNonZero(t *testing.T) {
 	if code != 1 || stdout != "" {
 		t.Fatalf("exit %d, stdout %q, stderr %q", code, stdout, stderr)
 	}
-	pids := b.chromePids(t)
-	if len(pids) != 1 {
-		t.Fatalf("pids = %v", pids)
+	m := noLockPid.FindStringSubmatch(stderr)
+	if m == nil {
+		t.Fatalf("stderr %q names no pid", stderr)
 	}
-	if !dead(pids[0]) {
-		t.Errorf("pid %d is alive", pids[0])
+	pid, err := strconv.Atoi(m[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pids := b.chromePids(t); len(pids) > 1 || len(pids) == 1 && pids[0] != pid {
+		t.Fatalf("pids = %v, want at most [%d]", pids, pid)
+	}
+	if !dead(pid) {
+		t.Errorf("pid %d is alive", pid)
 	}
 	if list := b.records(t); len(list) != 0 {
 		t.Errorf("records = %+v", list)
