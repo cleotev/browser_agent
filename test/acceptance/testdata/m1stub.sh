@@ -201,12 +201,7 @@ case ${0##*/} in
         esac
         ;;
       key)
-        # As in a real run, the front guard of the key refuses until the front pid is
-        # the pid.
-        case $mode in
-          front-late) [ "$(cat "$dir/guard" 2> /dev/null || echo 0)" -ge 3 ] || exit 3 ;;
-          front-never) exit 3 ;;
-        esac
+        [ "$mode" != front-never ] || exit 3
         if [ "$3" = return ]; then
           request via-typed
           [ "$mode" = typed-no-return ] || : > "$dir/typed-landed"

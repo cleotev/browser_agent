@@ -362,7 +362,7 @@ Every action names a pid. Nothing acts on an app name. A key goes to the named p
 | `press <pid> <select>` | Performs an action on one match through the Accessibility API. It needs no guard. Exit 0 gives no proof of a DOM event on a button of a web page: see [Press and click](#press-and-click). |
 | `windows <pid>` | Prints `id`, `x`, `y`, `w`, `h`, `scale`, `layer`, and `onscreen` for each window, front window first. |
 | `shot <pid> <png> [id]` | Captures one window of the pid. It never captures the full screen. It refuses a path that is a folder. |
-| `activate <pid>` | Brings the pid to the front through the Accessibility API. It needs no guard. |
+| `activate <pid>` | Brings the pid to the front through the Accessibility API. It needs no guard. It can return before the front pid changes, so G2 reads `guard` before the key that comes next: see [Key focus](#key-focus). |
 | `key <pid> <spec>` | Sends one key to the pid, such as `cmd+shift+g` or `return`. See [Key delivery](#key-delivery) and [Key focus](#key-focus). |
 | `type <pid> <text>` | Sends text to the pid, with the guards before each character. It refuses control characters. |
 | `click <pid> <x> <y> [--right]` | Clicks through `cliclick`. It refuses if a window of another pid is on top at that point, in any layer. A system window that covers the whole display does not count. |
@@ -432,7 +432,7 @@ Not covered: a window with key focus under the top window of the pid or off scre
 
 **It fails closed.** Any window of another app above layer 0 refuses a key, also with no key focus: a notification banner, a volume overlay, or the floating window of a menu bar app. Such a refusal names the pid, the window, and the layer, and a new run passes once the window is gone. `preflight` does not run this check, so it shows only at a key. These cases are from general knowledge, and no run saw one.
 
-**After an activate (#106).** `activate` returns before the front pid changes, and the front guard of the next key reads that pid. So G2 does not sleep a fixed time between `activate` and `key`. `inv_wait_front` in `test/investigate/run.sh` runs `guard` on the same pid every 0.1 s, and the key goes at the first read that passes, at a code other than 3, or after `INV_FRONT_TRIES` reads (30). At that limit the key still goes, so its guards refuse it with exit 3 while the front pid stays wrong. Then `inv_key_front` gives the code to its step, which writes a note (debugger-bar, oi5-wake), and `inv_nav_proof` ends navigate-method as blocked. `guard` reads only the front pid, so the key-focus check still runs at the key, and the wait does not wait for it. A read of `guard` sends no input. `uidrive.log` gets one `wait_front:` line for each wait, with the number of reads and the last read, because a refusal of `guard` has the same text as a refusal of a key. `TestInvestigateFrontRule` fails if a line other than the wait comes between an `activate` and its key in `run.sh`. G1 has its own wait: `cc2_click` in `m1_chrome.sh` sleeps `CC2_SETTLE` after its `activate`, before a second click.
+**After an activate (#106).** `activate` can return before the front pid changes, so a key right after it can get exit 3. G2 waits for `guard` between `activate` and `key`, with a limit and no fixed sleep: see `inv_wait_front` in `test/investigate/run.sh`. `guard` reads only the front pid and sends no input, so the key-focus check still runs at the key. At the limit the key goes, and its exit 3 gives a note (debugger-bar, oi5-wake) or blocks navigate-method.
 
 ## The G3 script
 

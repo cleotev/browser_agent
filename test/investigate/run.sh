@@ -39,7 +39,7 @@ INV_HOST_WAIT=${INV_HOST_WAIT:-20}
 INV_QUIT_WAIT=${INV_QUIT_WAIT:-15}
 INV_SQLITE=${INV_SQLITE:-/usr/bin/sqlite3}
 INV_HISTORY_WAIT=${INV_HISTORY_WAIT:-12} # Above the 10 s commit of History, from general knowledge.
-INV_FRONT_TRIES=${INV_FRONT_TRIES:-30} # Over 3 s, the fixed wait before #106.
+INV_FRONT_TRIES=${INV_FRONT_TRIES:-30} # About 3 s, the fixed wait before #106.
 INV_ITEM= # The item of the step that runs.
 INV_STARTED=0
 INV_CLOSED=
@@ -255,8 +255,8 @@ inv_ui() {
 # the first read that passes, at a code other than 3, or after INV_FRONT_TRIES reads.
 # It never fails, and its code goes nowhere: the key comes next in any case, and the
 # guards of the key give the code. guard reads only the front pid, so the key-focus
-# check runs at the key. A refusal of guard has the same text as a refusal of a key, so
-# the log gets one line for the wait, with the last read, and not a line for each read.
+# check runs at the key. A refusal of guard has the same text as a refusal of a key.
+# So the log gets one line for the wait, with the last read, and no line for each read.
 inv_wait_front() {
   local n=1 rc out
   while :; do
@@ -270,10 +270,9 @@ inv_wait_front() {
 }
 
 # inv_key_front presses one key with Chrome in front, and returns the last code of
-# activate or key that is not 0. inv_wait_front comes between the two, so the key goes
-# once the front guard passes, with a limit and no fixed sleep. uidrive sends the key
-# only to CC2_PID, the scratch Chrome, and its guards can still refuse it with exit 3,
-# as at the limit. test/gate/README.md has their rules under Key focus.
+# activate or key that is not 0. uidrive sends the key only to CC2_PID, the scratch
+# Chrome, and its guards can still refuse it with exit 3, as at the limit of the wait.
+# test/gate/README.md has their rules under Key focus.
 inv_key_front() {
   local rc=0
   inv_ui_log activate || rc=$?
