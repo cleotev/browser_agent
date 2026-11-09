@@ -1188,11 +1188,40 @@ func TestLaunchConcurrentCallsOneExec(t *testing.T) {
 	wantNoPrompt(t, h.flush(t, f))
 }
 
+// doneWatch is a context that closes asked at the first call of Done. A select
+// asks for Done before it blocks, so a cancel after asked comes while the select
+// waits, and a check of Err alone never closes asked.
+type doneWatch struct {
+	context.Context
+	once  sync.Once
+	asked chan struct{}
+}
+
+// watchDone returns ctx with a watch on its first call of Done.
+func watchDone(ctx context.Context) *doneWatch {
+	return &doneWatch{Context: ctx, asked: make(chan struct{})}
+}
+
+func (w *doneWatch) Done() <-chan struct{} {
+	w.once.Do(func() { close(w.asked) })
+	return w.Context.Done()
+}
+
+// waitAsked waits until the select of the call has asked for Done.
+func (w *doneWatch) waitAsked(t *testing.T) {
+	t.Helper()
+	select {
+	case <-w.asked:
+	case <-time.After(deadline):
+		t.Fatalf("the call did not wait on its context within %v", deadline)
+	}
+}
+
 // TestLaunchGateHonoursCancel: a wait for the gate ends at the cancel of its call
 // and at the exit. The test calls takeGate itself, because a whole call goes through
 // settle first, and settle ends a cancelled call with the same code (issue 107). The
-// test holds the gate, so only ctx or d.ctx can end the wait, and the end can come
-// before or after the wait starts.
+// test holds the gate, so only ctx or d.ctx can end the wait, and it ends the wait
+// only after the select of takeGate has asked for ctx.Done.
 func TestLaunchGateHonoursCancel(t *testing.T) {
 	for _, c := range []struct {
 		name string
@@ -1207,12 +1236,36 @@ func TestLaunchGateHonoursCancel(t *testing.T) {
 			defer func() { <-h.launchGate }()
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
+			w := watchDone(ctx)
 			ch := make(chan Reply, 1)
-			go func() { ch <- Reply{Envelope: proto.Envelope{Error: h.takeGate(ctx)}} }()
+			go func() { ch <- Reply{Envelope: proto.Envelope{Error: h.takeGate(w)}} }()
+			w.waitAsked(t)
 			c.end(h, cancel)
 			wantCode(t, reply(t, ch), proto.CodeTimeout)
 		})
 	}
+}
+
+// TestLaunchGateRefusalKeepsGate: a whole call that is refused at the gate runs no
+// Chrome and does not free the gate that another call holds. waitAsked makes the
+// gate the usual place of the cancel, but a cancel that settle takes passes too, so
+// the checks do not depend on the order.
+func TestLaunchGateRefusalKeepsGate(t *testing.T) {
+	h := startDaemon(t, launchOpts(t, fakechrome.Hold, twoProfiles))
+	h.launchGate <- struct{}{}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	w := watchDone(ctx)
+	ch := h.callLaunch(w, workArgs)
+	w.waitAsked(t)
+	cancel()
+	wantCode(t, reply(t, ch), proto.CodeTimeout)
+	select {
+	case <-h.launchGate:
+	default:
+		t.Error("the refused call freed a gate that it did not take")
+	}
+	h.wantRuns(t, 0)
 }
 
 // TestBindDeclineStopsNoTools is Bind item 1.
@@ -1359,9 +1412,9 @@ func TestBindProgressOnlyWithToken(t *testing.T) {
 	})
 
 	// A call with a token joins the run as a witness (issue 107). It passes the gate
-	// only after the call with no token, so its ticker starts after that call waits.
-	// Three notes of the witness are three ticks while that call waits, and that call
-	// must have none.
+	// only after the call with no token leaves it for waitRun, and the run ends only
+	// after the test confirms. So three notes of the witness are three ticks while the
+	// call with no token waits, and that call must have none.
 	t.Run("no token", func(t *testing.T) {
 		h, cs, notes := startProgressDaemon(t, launchOpts(t, fakechrome.Exit(0), twoProfiles))
 		f := h.connect(t, "b1")
