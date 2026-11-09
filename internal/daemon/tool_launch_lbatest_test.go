@@ -72,11 +72,50 @@ func launchOpts(t *testing.T, tail fakechrome.Tail, state string) daemonOpts {
 	}
 }
 
-// wideWindow gives a test the time to dial a host inside the window.
-func wideWindow(tm *timings) { tm.launchWait = time.Second }
-
 // noEndWindow proves an early return: the window itself never ends.
 func noEndWindow(tm *timings) { tm.launchWait = time.Hour }
+
+// windowByHand adds to the tune of opts, so that only endWindow ends a launch
+// window, and returns the end for endWindow. A test that dials a host inside the
+// window uses it, so a slow host cannot race a clock (issues 95 and 99).
+func windowByHand(opts *daemonOpts) chan<- time.Time {
+	end := make(chan time.Time)
+	addTune(opts, func(tm *timings) { tm.windowEnd = end })
+	return end
+}
+
+// addTune runs f after the tune that opts already has, so the earlier tune stays.
+func addTune(opts *daemonOpts, f func(*timings)) {
+	tune := opts.tune
+	opts.tune = func(tm *timings) {
+		if tune != nil {
+			tune(tm)
+		}
+		f(tm)
+	}
+}
+
+// endWindow ends the launch window of a daemon whose windowEnd is end. end has no
+// buffer, so the send returns only when an open window takes it. A call that ended
+// its window first leaves no taker, and the test fails at the deadline.
+func endWindow(t *testing.T, end chan<- time.Time) {
+	t.Helper()
+	select {
+	case end <- time.Now():
+	case <-time.After(deadline):
+		t.Fatalf("no open launch window took the end within %v", deadline)
+	}
+}
+
+// readByHand adds to the tune of opts, so that the launch window reports when
+// started becomes true, and returns that report for stopFake (issue 103). The report
+// has a buffer, because the window does not wait for a taker. It holds one report,
+// so it serves one call that runs Chrome.
+func readByHand(opts *daemonOpts) <-chan struct{} {
+	read := make(chan struct{}, 1)
+	addTune(opts, func(tm *timings) { tm.startedRead = read })
+	return read
+}
 
 // waitRuns waits until the fake has logged n runs.
 func (h *testDaemon) waitRuns(t *testing.T, n int) []fakechrome.Run {
@@ -139,11 +178,15 @@ func (h *testDaemon) waitExit(t *testing.T, i int) {
 	}
 }
 
-// stopFake ends an untilStop fake after the window has seen a hello, and waits for
-// the exit.
-func (h *testDaemon) stopFake(t *testing.T) {
+// stopFake ends an untilStop fake after read shows that the window has read started
+// at the hello, and waits for the exit. read comes from readByHand.
+func (h *testDaemon) stopFake(t *testing.T, read <-chan struct{}) {
 	t.Helper()
-	time.Sleep(50 * time.Millisecond) // The window wakes on its own goroutine.
+	select {
+	case <-read:
+	case <-time.After(deadline):
+		t.Fatalf("the launch window did not read started within %v", deadline)
+	}
 	if err := os.WriteFile(filepath.Join(chromeFolder(h.root), "stop"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -322,13 +365,7 @@ func (p *progressLog) count() int {
 // logs progress.
 func startProgressDaemon(t *testing.T, opts daemonOpts) (*testDaemon, *mcp.ClientSession, *progressLog) {
 	t.Helper()
-	tune := opts.tune
-	opts.tune = func(tm *timings) {
-		if tune != nil {
-			tune(tm)
-		}
-		tm.progressEvery = 5 * time.Millisecond
-	}
+	addTune(&opts, func(tm *timings) { tm.progressEvery = 5 * time.Millisecond })
 	h, transport := startMCPServer(t, opts)
 	notes := &progressLog{}
 	cs := connectClientWith(t, transport, "test-client", &mcp.ClientOptions{ProgressNotificationHandler: notes.add})
@@ -351,7 +388,7 @@ func TestChainProfileReachesChildPromptRecordStarted(t *testing.T) {
 	for _, value := range []string{"Profile 1", "Work"} {
 		t.Run(value, func(t *testing.T) {
 			opts := launchOpts(t, fakechrome.Hold, twoProfiles)
-			opts.tune = wideWindow
+			end := windowByHand(&opts)
 			h, cs := startMCPDaemon(t, opts)
 			args, err := json.Marshal(map[string]string{"profile": value})
 			if err != nil {
@@ -362,6 +399,7 @@ func TestChainProfileReachesChildPromptRecordStarted(t *testing.T) {
 			run := h.waitRuns(t, 1)[0]
 			wantArgs(t, run, "Profile 1")
 			f := h.connect(t, "b1")
+			endWindow(t, end)
 
 			prompt, shown := f.showPrompt(t)
 			if prompt.Client != h.client {
@@ -422,12 +460,13 @@ func TestChainProfileReachesChildPromptRecordStarted(t *testing.T) {
 // hello, and the call goes on. started is false.
 func TestUC6HandOffClosedProfile(t *testing.T) {
 	opts := launchOpts(t, fakechrome.Exit(21), twoProfiles)
-	opts.tune = wideWindow
+	end := windowByHand(&opts)
 	h, cs := startMCPDaemon(t, opts)
 	ch := mcpSend(t.Context(), cs, "browser_launch", workArgs)
 	h.waitRuns(t, 1)
 	h.waitExit(t, 0)
 	f := h.connect(t, "b1")
+	endWindow(t, end)
 	f.confirmBind(t, "b1")
 	wantStarted(t, mcpBlock(t, ch), false)
 }
@@ -522,12 +561,13 @@ func TestBindRepeatJoinsNoCount(t *testing.T) {
 // TestBindRepeatJoinsNoCount.
 func TestBindRepeatNoProfileJoinsWithTwoConnected(t *testing.T) {
 	opts := launchOpts(t, fakechrome.Exit(0), twoProfiles)
-	opts.tune = wideWindow
+	end := windowByHand(&opts)
 	h, cs, notes := startProgressDaemon(t, opts)
 	old := h.connect(t, "b1")
 	first := mcpSend(t.Context(), cs, "browser_launch", "")
 	h.waitRuns(t, 1)
 	fresh := h.connect(t, "b2")
+	endWindow(t, end)
 	if _, args := fresh.showPrompt(t); args.BrowserID != "b2" {
 		t.Errorf("prompt args %+v", args)
 	}
@@ -610,11 +650,12 @@ func TestLaunchFalseNotListed(t *testing.T) {
 // TestStartedFirstCallThenFalse is AC 8: Bind item 11. The repeat call skips exec.
 func TestStartedFirstCallThenFalse(t *testing.T) {
 	opts := launchOpts(t, fakechrome.Hold, twoProfiles)
-	opts.tune = wideWindow
+	end := windowByHand(&opts)
 	h, cs := startMCPDaemon(t, opts)
 	ch := mcpSend(t.Context(), cs, "browser_launch", workArgs)
 	h.waitRuns(t, 1)
 	f := h.connect(t, "b1")
+	endWindow(t, end)
 	f.confirmBind(t, "b1")
 	wantStarted(t, mcpBlock(t, ch), true)
 
@@ -628,12 +669,14 @@ func TestStartedFirstCallThenFalse(t *testing.T) {
 // Bind item 11 reads the process when the hello comes, so started stays true.
 func TestStartedReadAtHello(t *testing.T) {
 	opts := launchOpts(t, untilStop, twoProfiles)
-	opts.tune = wideWindow
+	end := windowByHand(&opts)
+	read := readByHand(&opts)
 	h, cs := startMCPDaemon(t, opts)
 	ch := mcpSend(t.Context(), cs, "browser_launch", workArgs)
 	h.waitRuns(t, 1)
 	f := h.connect(t, "b1")
-	h.stopFake(t)
+	h.stopFake(t, read)
+	endWindow(t, end) // After the exit, so a read at the end of the window gives false.
 	f.confirmBind(t, "b1")
 	wantStarted(t, mcpBlock(t, ch), true)
 }
@@ -643,11 +686,12 @@ func TestStartedReadAtHello(t *testing.T) {
 func TestStartedKeptAtLateRecord(t *testing.T) {
 	opts := launchOpts(t, untilStop, twoProfiles)
 	opts.tune = noEndWindow
+	read := readByHand(&opts) // After the tune, which it keeps.
 	h, cs := startMCPDaemon(t, opts)
 	ch := mcpSend(t.Context(), cs, "browser_launch", workArgs)
 	h.waitRuns(t, 1)
 	f := h.connect(t, "b1")
-	h.stopFake(t)
+	h.stopFake(t, read)
 	h.pair(t, "b1", "Work", "Profile 1")
 	h.SetChoice("") // A table change wakes the window.
 	f.finishStatus(t, "b1")
@@ -781,17 +825,19 @@ func TestLaunchProfileKeepsChoice(t *testing.T) {
 }
 
 // TestBindOfferAfterFullWindow is AC 18, for a browser that was there and for one
-// that comes in the window. t0 comes before the call, so the gap is at most the wait.
+// that comes in the window. The old and new browser subtests end the window by hand,
+// so the host of the new browser never races a clock (issue 95). While the window is
+// open, the flush shows no prompt, and the send of endWindow shows that the window
+// did not end first. The clock subtest keeps the real launchWait under test. Its
+// browser is there before the call, so no step of it races the window.
 func TestBindOfferAfterFullWindow(t *testing.T) {
-	const window = 400 * time.Millisecond
-	tune := func(tm *timings) { tm.launchWait = window }
-
-	t.Run("old browser", func(t *testing.T) {
+	t.Run("clock", func(t *testing.T) {
+		const window = 400 * time.Millisecond
 		opts := launchOpts(t, fakechrome.Exit(21), twoProfiles)
-		opts.tune = tune
+		opts.tune = func(tm *timings) { tm.launchWait = window }
 		h, cs := startMCPDaemon(t, opts)
 		f := h.connect(t, "b1")
-		t0 := time.Now()
+		t0 := time.Now() // t0 comes before the call, so the gap is at most the wait.
 		ch := mcpSend(t.Context(), cs, "browser_launch", workArgs)
 		f.showPrompt(t)
 		if took := time.Since(t0); took < window {
@@ -801,18 +847,30 @@ func TestBindOfferAfterFullWindow(t *testing.T) {
 		mcpBlock(t, ch)
 	})
 
+	t.Run("old browser", func(t *testing.T) {
+		opts := launchOpts(t, fakechrome.Exit(21), twoProfiles)
+		end := windowByHand(&opts)
+		h, cs := startMCPDaemon(t, opts)
+		f := h.connect(t, "b1")
+		ch := mcpSend(t.Context(), cs, "browser_launch", workArgs)
+		h.waitRuns(t, 1)
+		wantNoPrompt(t, h.flush(t, f))
+		endWindow(t, end)
+		f.showPrompt(t)
+		f.bindResult(t, "b1", proto.AnswerDeclined)
+		mcpBlock(t, ch)
+	})
+
 	t.Run("new browser", func(t *testing.T) {
 		opts := launchOpts(t, fakechrome.Hold, twoProfiles)
-		opts.tune = tune
+		end := windowByHand(&opts)
 		h, cs := startMCPDaemon(t, opts)
-		t0 := time.Now()
 		ch := mcpSend(t.Context(), cs, "browser_launch", workArgs)
 		h.waitRuns(t, 1)
 		f := h.connect(t, "b1")
+		wantNoPrompt(t, h.flush(t, f))
+		endWindow(t, end)
 		f.showPrompt(t)
-		if took := time.Since(t0); took < window {
-			t.Errorf("the prompt came after %v, want at least %v", took, window)
-		}
 		f.bindResult(t, "b1", proto.AnswerDeclined)
 		mcpBlock(t, ch)
 	})
@@ -985,12 +1043,13 @@ func TestLaunchNoHelloExtensionMissing(t *testing.T) {
 
 func TestLaunchNewIDPairedElsewhereNotCandidate(t *testing.T) {
 	opts := launchOpts(t, fakechrome.Exit(0), twoProfiles)
-	opts.tune = wideWindow
+	end := windowByHand(&opts)
 	h, cs := startMCPDaemon(t, opts)
 	h.pair(t, "b2", "Home", "Default")
 	ch := mcpSend(t.Context(), cs, "browser_launch", workArgs)
 	h.waitRuns(t, 1)
 	f := h.connect(t, "b2")
+	endWindow(t, end)
 	wantRefusal(t, mcpBlock(t, ch), proto.CodeExtensionMissing, proto.SourceBuiltin)
 	h.wantNoLines(t, f)
 }
@@ -998,12 +1057,13 @@ func TestLaunchNewIDPairedElsewhereNotCandidate(t *testing.T) {
 // TestLaunchSecondNewHelloAmbiguous is spec 7.7.3.
 func TestLaunchSecondNewHelloAmbiguous(t *testing.T) {
 	opts := launchOpts(t, fakechrome.Exit(0), twoProfiles)
-	opts.tune = wideWindow
+	end := windowByHand(&opts)
 	h, cs := startMCPDaemon(t, opts)
 	ch := mcpSend(t.Context(), cs, "browser_launch", workArgs)
 	h.waitRuns(t, 1)
 	f1 := h.connect(t, "b1")
 	f2 := h.connect(t, "b2")
+	endWindow(t, end)
 	wantRefusal(t, mcpBlock(t, ch), proto.CodeAmbiguousBrowser, proto.SourceBuiltin)
 	h.wantNoLines(t, f1, f2)
 	h.wantRecords(t)
@@ -1098,7 +1158,7 @@ func TestLaunchCancelledInWindowNoPrompt(t *testing.T) {
 // call that ran it.
 func TestLaunchConcurrentCallsOneExec(t *testing.T) {
 	opts := launchOpts(t, fakechrome.Hold, twoProfiles)
-	opts.tune = wideWindow
+	end := windowByHand(&opts)
 	h, cs := startMCPDaemon(t, opts)
 	const n = 5
 	var replies []<-chan mcpReply
@@ -1107,6 +1167,7 @@ func TestLaunchConcurrentCallsOneExec(t *testing.T) {
 	}
 	h.waitRuns(t, 1)
 	f := h.connect(t, "b1")
+	endWindow(t, end) // Only the call that ran the binary has a window.
 	f.showPrompt(t)
 	f.bindResult(t, "b1", proto.AnswerConfirmed)
 	for range n {
@@ -1219,17 +1280,20 @@ func TestBindLateConfirmKeepsNewerChoice(t *testing.T) {
 
 // TestBindSecondConfirmKeepsFirstChoice: two runs for two directories are open, and
 // both calls ask for their directory. The first confirm sets the choice, so the
-// second writes its record and leaves the calls on that choice (Bind item 1).
+// second writes its record and leaves the calls on that choice (Bind item 1). Each
+// call has its own window, and each takes one end.
 func TestBindSecondConfirmKeepsFirstChoice(t *testing.T) {
 	opts := launchOpts(t, fakechrome.Exit(0), twoProfiles)
-	opts.tune = wideWindow
+	end := windowByHand(&opts)
 	h, cs := startMCPDaemon(t, opts)
 	f1 := h.connect(t, "b1")
 	first := mcpSend(t.Context(), cs, "browser_launch", workArgs)
+	endWindow(t, end)
 	f1.showPrompt(t)
 	second := mcpSend(t.Context(), cs, "browser_launch", `{"profile":"Default"}`)
 	h.waitRuns(t, 2)
 	f2 := h.connect(t, "b2") // New in the window, so the call offers only this one.
+	endWindow(t, end)
 	if _, args := f2.showPrompt(t); args.BrowserID != "b2" || args.ProfileDirectory != "Default" {
 		t.Errorf("prompt args %+v", args)
 	}

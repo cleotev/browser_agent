@@ -247,8 +247,10 @@ inv_ui() {
 }
 
 # inv_key_front presses one key with Chrome in front, and returns the last code that is
-# not 0. The front pid changes after activate returns, and each key checks it, so each
-# key after an activate waits, as answerDialog of scratch does.
+# not 0. The front pid changes after activate returns, and the front guard of each key
+# reads it, so the key waits CC2_SETTLE after the activate. uidrive sends the key only
+# to CC2_PID, the scratch Chrome, and its guards can refuse the key with exit 3.
+# test/gate/README.md has their rules under Key focus.
 inv_key_front() {
   local rc=0
   inv_ui_log activate || rc=$?
