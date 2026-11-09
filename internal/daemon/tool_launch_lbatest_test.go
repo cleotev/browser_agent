@@ -139,7 +139,9 @@ func waitGate(t *testing.T, at <-chan struct{}) {
 }
 
 // ticksByHand adds to the tune of opts, so that a call with a progress token takes
-// its ticks only from sendTick, and returns the ticks for sendTick (issue 107).
+// its ticks only from sendTick, and returns the ticks for sendTick (issue 107). So
+// progressEvery has no effect. A test never closes the ticks, because waitRun would
+// then take a tick at each pass.
 func ticksByHand(opts *daemonOpts) chan<- time.Time {
 	tick := make(chan time.Time)
 	addTune(opts, func(tm *timings) { tm.progressTick = tick })
@@ -154,7 +156,7 @@ func sendTick(t *testing.T, tick chan<- time.Time) {
 	select {
 	case tick <- time.Now():
 	case <-time.After(deadline):
-		t.Fatalf("no call took the progress tick within %v", deadline)
+		t.Fatalf("no call in waitRun took the progress tick within %v", deadline)
 	}
 }
 
