@@ -24,6 +24,7 @@ test/investigate/run.sh --snippets <dir>     # writes each snippet to <dir>/<nam
 | `INV_QUIT_WAIT` | `15` | The seconds that Chrome has to end after the menu press. |
 | `INV_SQLITE` | `/usr/bin/sqlite3` | The `sqlite3` program. |
 | `INV_HISTORY_WAIT` | `12` | The seconds that Chrome keeps running after the typed visit, so that it writes `History`. The 10 s commit of `History` is from general knowledge, unverified. |
+| `INV_FRONT_TRIES` | `30` | The reads of `uidrive guard` after each `activate`, 0.1 s apart. The key goes at the first read that passes, or after the last read, and then its own guards decide. `test/gate/README.md`, "Key focus", has the wait. |
 
 A run leaves these files in `$LBA_GATE_OUT`:
 

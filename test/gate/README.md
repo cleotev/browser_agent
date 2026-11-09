@@ -432,6 +432,8 @@ Not covered: a window with key focus under the top window of the pid or off scre
 
 **It fails closed.** Any window of another app above layer 0 refuses a key, also with no key focus: a notification banner, a volume overlay, or the floating window of a menu bar app. Such a refusal names the pid, the window, and the layer, and a new run passes once the window is gone. `preflight` does not run this check, so it shows only at a key. These cases are from general knowledge, and no run saw one.
 
+**After an activate (#106).** `activate` returns before the front pid changes, and the front guard of the next key reads that pid. So G2 does not sleep a fixed time between `activate` and `key`. `inv_wait_front` in `test/investigate/run.sh` runs `guard` on the same pid every 0.1 s, and the key goes at the first read that passes, or after `INV_FRONT_TRIES` reads (30). At that limit the key still goes, so its guards refuse it with exit 3 and the step keeps its note. `guard` reads only the front pid, so the key-focus check still runs at the key. A read of `guard` sends no input. `TestInvestigateFrontRule` fails if a line other than the wait comes between an `activate` and its key in `run.sh`. G1 has its own wait: `cc2_click` in `m1_chrome.sh` sleeps `CC2_SETTLE` after its `activate`, before a second click.
+
 ## The G3 script
 
 `test/acceptance/m1_lifecycle.sh` runs the 15 live steps of gate G3 on a scratch Chrome, with no person. `make acceptance-lifecycle` runs it after `TestLifecycle`. The live part took 277 seconds with 15 steps on 2026-11-06.

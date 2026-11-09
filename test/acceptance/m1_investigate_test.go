@@ -46,7 +46,8 @@ var invScriptKeys = map[string][]string{"page-text-method": {"code", "winner"}, 
 
 // invCopy writes a tree with run.sh, its README, the frame, and the two source files
 // that name the methods, with the pairs applied. It returns the path of run.sh. A copy
-// takes sqlite3 from M1_BIN, and it has no wait, because a stub takes no time.
+// takes sqlite3 from M1_BIN, and it has no wait, because a stub takes no time. It
+// reads the front guard 3 times at most, so a stub that never passes costs 0.3 s.
 func invCopy(t *testing.T, readmePairs, scriptPairs []string) string {
 	t.Helper()
 	frame := cc2Copy(t)
@@ -63,6 +64,7 @@ func invCopy(t *testing.T, readmePairs, scriptPairs []string) string {
 		"INV_HISTORY_WAIT=${INV_HISTORY_WAIT:-12}", "INV_HISTORY_WAIT=${INV_HISTORY_WAIT:-0}",
 		"INV_HOST_WAIT=${INV_HOST_WAIT:-20}", "INV_HOST_WAIT=${INV_HOST_WAIT:-0}",
 		"INV_QUIT_WAIT=${INV_QUIT_WAIT:-15}", "INV_QUIT_WAIT=${INV_QUIT_WAIT:-0}",
+		invFrontTries(30), invFrontTries(3),
 	})...)
 	return filepath.Join(tree, "test", "investigate", "run.sh")
 }
@@ -1295,6 +1297,93 @@ func TestInvestigateWakeFallback(t *testing.T) {
 			t.Errorf("no adopt after the bad status: %q", r.log)
 		}
 	})
+}
+
+// invFrontTries is the line of run.sh that sets the reads of the front guard to n.
+func invFrontTries(n int) string { return fmt.Sprintf("INV_FRONT_TRIES=${INV_FRONT_TRIES:-%d}", n) }
+
+// The front pid changes some time after activate returns, so the key waits for the
+// front guard, with a limit and no fixed sleep (issue 106). At the limit the key still
+// goes, and its guards give the code and the note.
+func TestInvestigateKeyFront(t *testing.T) {
+	t.Parallel()
+	const pid = "1000001"
+	activate, guard, key := "uidrive activate "+pid, "uidrive guard "+pid, "uidrive key "+pid+" cmd+9"
+	note := "NOTE debugger-bar: the tab may stay in the back, uidrive exited with 3"
+	for _, tt := range []struct {
+		name, mode string
+		tries      int // 0 keeps the default of the copy.
+		guards     int
+		note       bool
+	}{
+		{name: "front at once", tries: 10, guards: 1},
+		{name: "front after three reads", mode: "front-late", tries: 10, guards: 3},
+		{name: "front never", mode: "front-never", guards: 3, note: true},
+		{name: "front never with more tries", mode: "front-never", tries: 5, guards: 5, note: true},
+		{name: "a guard that fails ends the wait", mode: "guard-error", tries: 10, guards: 1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			var pairs []string
+			if tt.tries != 0 {
+				pairs = []string{invFrontTries(30), invFrontTries(tt.tries)}
+			}
+			// A fixed sleep of CC2_SETTLE would take 30 s here.
+			body := fmt.Sprintf("LBA_GATE_OUT='%s'\nINV_ITEM=debugger-bar\nCC2_SETTLE=30\ncc2_take_pid %s\ninv_front_tab", t.TempDir(), pid)
+			dir := cc2Stubs(t, nil)
+			start := time.Now()
+			r := m1RunScript(t, "", invCopy(t, nil, slices.Concat(pairs, []string{`m1_main "$@"`, body})), dir, tt.mode, dir)
+			if took := time.Since(start); took > 15*time.Second {
+				t.Errorf("the key took %v, so a fixed sleep came back", took)
+			}
+			want := slices.Concat([]string{activate}, slices.Repeat([]string{guard}, tt.guards), []string{key})
+			if r.code != 0 || !slices.Equal(r.log, want) {
+				t.Errorf("exit %d, log %q, want %q\n%s", r.code, r.log, want, r.out)
+			}
+			if strings.Contains(r.out, note) != tt.note {
+				t.Errorf("note %t, want %t:\n%s", !tt.note, tt.note, r.out)
+			}
+		})
+	}
+	// A key that the guard still refuses at the limit blocks navigate-method with the
+	// note of before, and only the note of the tab marks debugger-bar.
+	t.Run("a full run with no front", func(t *testing.T) {
+		t.Parallel()
+		dir := invBed(t, nil)
+		r := invRun(t, dir, "front-never")
+		invWantBlocked(t, r, dir, "uidrive key exited with 3", "navigate-method")
+		if !strings.Contains(r.out, note) {
+			t.Errorf("no %q:\n%s", note, r.out)
+		}
+		invWantPidRule(t, r.log)
+	})
+}
+
+// TestInvestigateFrontRule pins what a stub run cannot show: no fixed sleep comes back
+// between an activate and its key (issue 106). Each activate of run.sh is followed by
+// the wait for the front guard, and then by the key.
+func TestInvestigateFrontRule(t *testing.T) {
+	var code []string
+	for line := range strings.Lines(cc2Read(t, invScript)) {
+		if s := strings.TrimSpace(line); s != "" && !strings.HasPrefix(s, "#") {
+			code = append(code, s)
+		}
+	}
+	activate, key := regexp.MustCompile(`\bactivate\b`), regexp.MustCompile(`\bkey\b`)
+	sites := 0
+	for i, line := range code {
+		if !activate.MatchString(line) {
+			continue
+		}
+		sites++
+		next := code[i+1 : min(i+3, len(code))]
+		if len(next) != 2 || next[0] != "inv_wait_front" || !key.MatchString(next[1]) {
+			t.Errorf("%q is followed by %q, want inv_wait_front and then the key", line, next)
+		}
+	}
+	if sites != 2 {
+		t.Errorf("%d activates, want the ones of inv_key_front and inv_nav_proof", sites)
+	}
 }
 
 func TestInvestigateQuitFallback(t *testing.T) {

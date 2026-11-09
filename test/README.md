@@ -546,8 +546,9 @@ make toolsize                                             # no Chrome, no swiftc
 | `INV_HOST_WAIT` | `20` | The seconds to wait for a host process, the end of a host, or a server line. |
 | `INV_QUIT_WAIT` | `15` | The seconds that Chrome has to end after the menu press. |
 | `INV_SQLITE` | `/usr/bin/sqlite3` | The `sqlite3` program. |
+| `INV_FRONT_TRIES` | `30` | The reads of the front guard after each `activate`, 0.1 s apart, before the key goes anyway. |
 
-The tests run a copy of `run.sh` in which both waits default to 0 and `sqlite3` comes from `M1_BIN`, so the stub answers.
+The tests run a copy of `run.sh` in which the waits default to 0, the reads of the front guard to 3, and `sqlite3` comes from `M1_BIN`, so the stub answers. `TestInvestigateKeyFront` runs the wait on the stub, and `TestInvestigateFrontRule` fails if a line other than the wait comes between an `activate` and its key.
 
 ## Run the tests
 
