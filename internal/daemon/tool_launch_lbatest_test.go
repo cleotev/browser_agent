@@ -75,12 +75,18 @@ func launchOpts(t *testing.T, tail fakechrome.Tail, state string) daemonOpts {
 // noEndWindow proves an early return: the window itself never ends.
 func noEndWindow(tm *timings) { tm.launchWait = time.Hour }
 
-// windowByHand replaces the tune of opts, so that only endWindow ends a launch
+// windowByHand adds to the tune of opts, so that only endWindow ends a launch
 // window, and returns the end for endWindow. A test that dials a host inside the
 // window uses it, so a slow host cannot race a clock (issues 95 and 99).
 func windowByHand(opts *daemonOpts) chan<- time.Time {
 	end := make(chan time.Time)
-	opts.tune = func(tm *timings) { tm.windowEnd = end }
+	tune := opts.tune
+	opts.tune = func(tm *timings) {
+		if tune != nil {
+			tune(tm)
+		}
+		tm.windowEnd = end
+	}
 	return end
 }
 
