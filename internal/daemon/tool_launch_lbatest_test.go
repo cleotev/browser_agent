@@ -796,7 +796,25 @@ func TestLaunchProfileKeepsChoice(t *testing.T) {
 // that comes in the window. The test ends the window by hand, so the host of the new
 // browser never races a clock (issue 95). While the window is open, the flush shows
 // no prompt, and the send of endWindow shows that the window did not end first.
+// The clock subtest keeps the real launchWait under test. Its browser is there
+// before the call, so no step of it races the window.
 func TestBindOfferAfterFullWindow(t *testing.T) {
+	t.Run("clock", func(t *testing.T) {
+		const window = 400 * time.Millisecond
+		opts := launchOpts(t, fakechrome.Exit(21), twoProfiles)
+		opts.tune = func(tm *timings) { tm.launchWait = window }
+		h, cs := startMCPDaemon(t, opts)
+		f := h.connect(t, "b1")
+		t0 := time.Now() // t0 comes before the call, so the gap is at most the wait.
+		ch := mcpSend(t.Context(), cs, "browser_launch", workArgs)
+		f.showPrompt(t)
+		if took := time.Since(t0); took < window {
+			t.Errorf("the prompt came after %v, want at least %v", took, window)
+		}
+		f.bindResult(t, "b1", proto.AnswerDeclined)
+		mcpBlock(t, ch)
+	})
+
 	t.Run("old browser", func(t *testing.T) {
 		opts := launchOpts(t, fakechrome.Exit(21), twoProfiles)
 		end := make(chan time.Time)
