@@ -80,14 +80,19 @@ func noEndWindow(tm *timings) { tm.launchWait = time.Hour }
 // window uses it, so a slow host cannot race a clock (issues 95 and 99).
 func windowByHand(opts *daemonOpts) chan<- time.Time {
 	end := make(chan time.Time)
+	addTune(opts, func(tm *timings) { tm.windowEnd = end })
+	return end
+}
+
+// addTune runs f after the tune that opts already has, so the earlier tune stays.
+func addTune(opts *daemonOpts, f func(*timings)) {
 	tune := opts.tune
 	opts.tune = func(tm *timings) {
 		if tune != nil {
 			tune(tm)
 		}
-		tm.windowEnd = end
+		f(tm)
 	}
-	return end
 }
 
 // endWindow ends the launch window of a daemon whose windowEnd is end. end has no
@@ -100,6 +105,16 @@ func endWindow(t *testing.T, end chan<- time.Time) {
 	case <-time.After(deadline):
 		t.Fatalf("no open launch window took the end within %v", deadline)
 	}
+}
+
+// readByHand adds to the tune of opts, so that the launch window reports when
+// started becomes true, and returns that report for stopFake (issue 103). The report
+// has a buffer, because the window does not wait for a taker. It holds one report,
+// so it serves one call that runs Chrome.
+func readByHand(opts *daemonOpts) <-chan struct{} {
+	read := make(chan struct{}, 1)
+	addTune(opts, func(tm *timings) { tm.startedRead = read })
+	return read
 }
 
 // waitRuns waits until the fake has logged n runs.
@@ -163,11 +178,15 @@ func (h *testDaemon) waitExit(t *testing.T, i int) {
 	}
 }
 
-// stopFake ends an untilStop fake after the window has seen a hello, and waits for
-// the exit.
-func (h *testDaemon) stopFake(t *testing.T) {
+// stopFake ends an untilStop fake after read shows that the window has read started
+// at the hello, and waits for the exit. read comes from readByHand.
+func (h *testDaemon) stopFake(t *testing.T, read <-chan struct{}) {
 	t.Helper()
-	time.Sleep(50 * time.Millisecond) // The window wakes on its own goroutine.
+	select {
+	case <-read:
+	case <-time.After(deadline):
+		t.Fatalf("the launch window did not read started within %v", deadline)
+	}
 	if err := os.WriteFile(filepath.Join(chromeFolder(h.root), "stop"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -346,13 +365,7 @@ func (p *progressLog) count() int {
 // logs progress.
 func startProgressDaemon(t *testing.T, opts daemonOpts) (*testDaemon, *mcp.ClientSession, *progressLog) {
 	t.Helper()
-	tune := opts.tune
-	opts.tune = func(tm *timings) {
-		if tune != nil {
-			tune(tm)
-		}
-		tm.progressEvery = 5 * time.Millisecond
-	}
+	addTune(&opts, func(tm *timings) { tm.progressEvery = 5 * time.Millisecond })
 	h, transport := startMCPServer(t, opts)
 	notes := &progressLog{}
 	cs := connectClientWith(t, transport, "test-client", &mcp.ClientOptions{ProgressNotificationHandler: notes.add})
@@ -657,11 +670,12 @@ func TestStartedFirstCallThenFalse(t *testing.T) {
 func TestStartedReadAtHello(t *testing.T) {
 	opts := launchOpts(t, untilStop, twoProfiles)
 	end := windowByHand(&opts)
+	read := readByHand(&opts)
 	h, cs := startMCPDaemon(t, opts)
 	ch := mcpSend(t.Context(), cs, "browser_launch", workArgs)
 	h.waitRuns(t, 1)
 	f := h.connect(t, "b1")
-	h.stopFake(t)
+	h.stopFake(t, read)
 	endWindow(t, end) // After the exit, so a read at the end of the window gives false.
 	f.confirmBind(t, "b1")
 	wantStarted(t, mcpBlock(t, ch), true)
@@ -672,11 +686,12 @@ func TestStartedReadAtHello(t *testing.T) {
 func TestStartedKeptAtLateRecord(t *testing.T) {
 	opts := launchOpts(t, untilStop, twoProfiles)
 	opts.tune = noEndWindow
+	read := readByHand(&opts) // After the tune, which it keeps.
 	h, cs := startMCPDaemon(t, opts)
 	ch := mcpSend(t.Context(), cs, "browser_launch", workArgs)
 	h.waitRuns(t, 1)
 	f := h.connect(t, "b1")
-	h.stopFake(t)
+	h.stopFake(t, read)
 	h.pair(t, "b1", "Work", "Profile 1")
 	h.SetChoice("") // A table change wakes the window.
 	f.finishStatus(t, "b1")
