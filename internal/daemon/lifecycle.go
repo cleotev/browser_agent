@@ -43,7 +43,7 @@ type timings struct {
 
 	launchWait    time.Duration    // browser_launch waits this long for a new browser.
 	windowEnd     <-chan time.Time // If not nil, a receive on it ends that wait, and launchWait does not.
-	startedRead   chan<- struct{}  // If not nil, the launch window sends on it when it reads started true, with no wait for a taker.
+	startedRead   chan<- struct{}  // If not nil, the launch window sends on it when started becomes true, with no wait for a taker.
 	progressEvery time.Duration    // The gap between progress notes on an open prompt.
 }
 

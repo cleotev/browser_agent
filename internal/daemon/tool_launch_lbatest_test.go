@@ -107,9 +107,10 @@ func endWindow(t *testing.T, end chan<- time.Time) {
 	}
 }
 
-// readByHand adds to the tune of opts, so that the launch window reports when it
-// reads started true, and returns that report for stopFake (issue 103). The report
-// has a buffer, because the window does not wait for a taker.
+// readByHand adds to the tune of opts, so that the launch window reports when
+// started becomes true, and returns that report for stopFake (issue 103). The report
+// has a buffer, because the window does not wait for a taker. It holds one report,
+// so it serves one call that runs Chrome.
 func readByHand(opts *daemonOpts) <-chan struct{} {
 	read := make(chan struct{}, 1)
 	addTune(opts, func(tm *timings) { tm.startedRead = read })
@@ -364,13 +365,7 @@ func (p *progressLog) count() int {
 // logs progress.
 func startProgressDaemon(t *testing.T, opts daemonOpts) (*testDaemon, *mcp.ClientSession, *progressLog) {
 	t.Helper()
-	tune := opts.tune
-	opts.tune = func(tm *timings) {
-		if tune != nil {
-			tune(tm)
-		}
-		tm.progressEvery = 5 * time.Millisecond
-	}
+	addTune(&opts, func(tm *timings) { tm.progressEvery = 5 * time.Millisecond })
 	h, transport := startMCPServer(t, opts)
 	notes := &progressLog{}
 	cs := connectClientWith(t, transport, "test-client", &mcp.ClientOptions{ProgressNotificationHandler: notes.add})
