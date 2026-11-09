@@ -255,16 +255,18 @@ inv_ui() {
 # the first read that passes, at a code other than 3, or after INV_FRONT_TRIES reads.
 # It never fails, and its code goes nowhere: the key comes next in any case, and the
 # guards of the key give the code. guard reads only the front pid, so the key-focus
-# check runs at the key.
+# check runs at the key. A refusal of guard has the same text as a refusal of a key, so
+# the log gets one line for the wait, with the last read, and not a line for each read.
 inv_wait_front() {
-  local n=1 rc
+  local n=1 rc out
   while :; do
     rc=0
-    inv_ui_log guard || rc=$?
-    [ "$rc" = 3 ] && [ "$n" -lt "$INV_FRONT_TRIES" ] || return 0
+    out=$(cc2_ui guard 2>&1) || rc=$?
+    [ "$rc" = 3 ] && [ "$n" -lt "$INV_FRONT_TRIES" ] || break
     sleep 0.1
     n=$((n + 1))
   done
+  printf 'wait_front: %s reads of guard, last exit %s%s\n' "$n" "$rc" "${out:+: $out}" >> "$LBA_GATE_OUT/uidrive.log"
 }
 
 # inv_key_front presses one key with Chrome in front, and returns the last code of
