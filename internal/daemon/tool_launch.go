@@ -257,7 +257,8 @@ func (d *Daemon) declinedFor(v view, dir string) bool {
 // end of the window (spec 7.7.3). started is read at the first new browser, because
 // the hand-off of a running Chrome exits at once. Each table change reads the
 // pairing file, outside the lock. A test ends the window through windowEnd, so
-// no step of the test races a clock.
+// no step of the test races a clock. A test learns through startedRead that started
+// is true, so it can end the process after that read and not after a guess.
 func (d *Daemon) launchWindow(ctx context.Context, t launchTarget, known map[string]bool, proc *launch.Process) launchEnd {
 	end := d.t.windowEnd
 	if end == nil {
@@ -271,6 +272,12 @@ func (d *Daemon) launchWindow(ctx context.Context, t launchTarget, known map[str
 		}
 		if !started && proc.Running() && d.newBrowser(v, known, t.dir) {
 			started = true
+			if d.t.startedRead != nil {
+				select {
+				case d.t.startedRead <- struct{}{}:
+				default: // The window does not wait for the test.
+				}
+			}
 		}
 		if outcome := d.chosenEnd(ctx, v, t, started); outcome != nil {
 			return ended(*outcome)

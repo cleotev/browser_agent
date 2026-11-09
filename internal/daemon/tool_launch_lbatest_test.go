@@ -102,6 +102,21 @@ func endWindow(t *testing.T, end chan<- time.Time) {
 	}
 }
 
+// readByHand adds to the tune of opts, so that the launch window reports when it
+// reads started true, and returns that report for stopFake (issue 103). The report
+// has a buffer, because the window does not wait for a taker.
+func readByHand(opts *daemonOpts) <-chan struct{} {
+	read := make(chan struct{}, 1)
+	tune := opts.tune
+	opts.tune = func(tm *timings) {
+		if tune != nil {
+			tune(tm)
+		}
+		tm.startedRead = read
+	}
+	return read
+}
+
 // waitRuns waits until the fake has logged n runs.
 func (h *testDaemon) waitRuns(t *testing.T, n int) []fakechrome.Run {
 	t.Helper()
@@ -163,11 +178,15 @@ func (h *testDaemon) waitExit(t *testing.T, i int) {
 	}
 }
 
-// stopFake ends an untilStop fake after the window has seen a hello, and waits for
-// the exit.
-func (h *testDaemon) stopFake(t *testing.T) {
+// stopFake ends an untilStop fake after read shows that the window has read started
+// at the hello, and waits for the exit. read comes from readByHand.
+func (h *testDaemon) stopFake(t *testing.T, read <-chan struct{}) {
 	t.Helper()
-	time.Sleep(50 * time.Millisecond) // The window wakes on its own goroutine.
+	select {
+	case <-read:
+	case <-time.After(deadline):
+		t.Fatalf("the launch window did not read started within %v", deadline)
+	}
 	if err := os.WriteFile(filepath.Join(chromeFolder(h.root), "stop"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -657,11 +676,12 @@ func TestStartedFirstCallThenFalse(t *testing.T) {
 func TestStartedReadAtHello(t *testing.T) {
 	opts := launchOpts(t, untilStop, twoProfiles)
 	end := windowByHand(&opts)
+	read := readByHand(&opts)
 	h, cs := startMCPDaemon(t, opts)
 	ch := mcpSend(t.Context(), cs, "browser_launch", workArgs)
 	h.waitRuns(t, 1)
 	f := h.connect(t, "b1")
-	h.stopFake(t)
+	h.stopFake(t, read)
 	endWindow(t, end) // After the exit, so a read at the end of the window gives false.
 	f.confirmBind(t, "b1")
 	wantStarted(t, mcpBlock(t, ch), true)
@@ -672,11 +692,12 @@ func TestStartedReadAtHello(t *testing.T) {
 func TestStartedKeptAtLateRecord(t *testing.T) {
 	opts := launchOpts(t, untilStop, twoProfiles)
 	opts.tune = noEndWindow
+	read := readByHand(&opts) // After the tune, which it keeps.
 	h, cs := startMCPDaemon(t, opts)
 	ch := mcpSend(t.Context(), cs, "browser_launch", workArgs)
 	h.waitRuns(t, 1)
 	f := h.connect(t, "b1")
-	h.stopFake(t)
+	h.stopFake(t, read)
 	h.pair(t, "b1", "Work", "Profile 1")
 	h.SetChoice("") // A table change wakes the window.
 	f.finishStatus(t, "b1")
