@@ -1330,11 +1330,17 @@ func lcScriptPath(t *testing.T) (string, string) {
 	return root, filepath.Join(root, "test", "acceptance", "m1_lifecycle.sh")
 }
 
-// lcScriptCode returns the lines of the script with no comment line. A function
-// starts at column 0 and ends at a } at column 0, which is the form of this script.
+// lcScriptCode returns the lines of the script with no comment line.
 func lcScriptCode(t *testing.T) []lcShellLine {
 	t.Helper()
 	_, path := lcScriptPath(t)
+	return lcShellCode(t, path)
+}
+
+// lcShellCode returns the lines of the script at path with no comment line. A function
+// starts at column 0 and ends at a } at column 0, which is the form of the gate scripts.
+func lcShellCode(t *testing.T, path string) []lcShellLine {
+	t.Helper()
 	var lines []lcShellLine
 	fn := ""
 	for line := range strings.Lines(cc2Read(t, path)) {

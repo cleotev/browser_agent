@@ -584,14 +584,8 @@ ui() {
 # uidrive activate returns when the front guard and the key-focus check of a key pass, or
 # at its limit with exit 3 (test/gate/README.md, Key focus), so no fixed sleep follows it.
 # Exit 3 is no failure here: the key, click, or drag that comes next has its own guards,
-# and a press needs none. Any other code, such as 1 for an AX error, goes back.
-ui_activate() {
-  local rc
-  ui activate >> "$LOG" 2>&1
-  rc=$?
-  [ "$rc" != 3 ] || rc=0
-  return "$rc"
-}
+# and a press needs none. Any other code, such as 1 for an AX error, fails.
+ui_activate() { ui activate >> "$LOG" 2>&1 || [ "$?" = 3 ]; }
 
 # screen_locked reads the lock of the session. check names no pid, so it is the one call of
 # the UI tool outside ui. A read that fails is no lock, so the step keeps its own text.

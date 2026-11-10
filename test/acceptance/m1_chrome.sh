@@ -244,8 +244,7 @@ cc2_ui() {
 # G2. uidrive activate returns when the front guard and the key-focus check of a key pass,
 # or at its limit with exit 3 (test/gate/README.md, Key focus), so no fixed sleep follows
 # it. Exit 3 is no failure here: the key or click that comes next has its own guards, and
-# they decide, as after the fixed wait before #113. Any other code, such as 1 for an AX
-# error, goes back to the caller.
+# they decide. Any other code, such as 1 for an AX error, goes back to the caller.
 cc2_activate() {
   local rc=0
   cc2_ui activate >> "$LBA_GATE_OUT/uidrive.log" 2>&1 || rc=$?

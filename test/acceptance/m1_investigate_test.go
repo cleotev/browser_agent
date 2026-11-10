@@ -1337,9 +1337,12 @@ func TestInvestigateKeyFront(t *testing.T) {
 			if want := []string{activate, key}; r.code != 0 || !slices.Equal(r.log, want) {
 				t.Errorf("exit %d, log %q, want %q\n%s", r.code, r.log, want, r.out)
 			}
-			note := "NOTE debugger-bar: the tab may stay in the back, uidrive exited with " + tt.code + "\n"
-			if got := strings.Contains(r.out, "NOTE debugger-bar"); got != (tt.code != "") || got && !strings.Contains(r.out, note) {
-				t.Errorf("want the note %q only for a code:\n%s", note, r.out)
+			if tt.code == "" {
+				if strings.Contains(r.out, "NOTE debugger-bar") {
+					t.Errorf("a note with no code:\n%s", r.out)
+				}
+			} else if note := "NOTE debugger-bar: the tab may stay in the back, uidrive exited with " + tt.code + "\n"; !strings.Contains(r.out, note) {
+				t.Errorf("no note %q:\n%s", note, r.out)
 			}
 		})
 	}
@@ -1374,67 +1377,60 @@ type activateRule struct {
 var (
 	// activateInput matches a line that sends a key, text, a click, or a drag.
 	activateInput = regexp.MustCompile(`(^|[\s"(])(key|type|click|click-on|drag|ui_click|cc2_click)(\s|$)`)
-	// activateVerb matches the verb activate outside quotes, so a message does not count.
-	activateVerb = regexp.MustCompile(`\bactivate\b`)
-	quoted       = regexp.MustCompile(`"[^"]*"|'[^']*'`)
-	sleepWord    = regexp.MustCompile(`\bsleep\b`)
+	// activateVerb matches the verb activate, on a line with activateQuoted taken out, so a
+	// message does not count.
+	activateVerb   = regexp.MustCompile(`\bactivate\b`)
+	activateQuoted = regexp.MustCompile(`"[^"]*"|'[^']*'`)
+	// activateSleep matches a fixed wait: sleep, CC2_SETTLE, or a helper that sleeps a fixed
+	// time.
+	activateSleep = regexp.MustCompile(`\b(sleep|CC2_SETTLE|cc2_settled|wait_no_bar)\b`)
 )
 
 // TestActivateNoSleepRule holds every activate of G1, G2, and G3 to the form of #113: only
 // the helper of its script runs uidrive activate, which waits for the front pid and the key
-// focus, and no sleep comes after a call of the helper before the next key, text, click, or
-// drag, or the end of its function. A poll such as wait_until is no fixed sleep. G2 takes
-// its helper from the frame of G1. The timed runs of TestInvestigateKeyFront show the
-// same for inv_key_front.
+// focus, and no fixed wait (activateSleep) comes after a call of the helper before the next
+// key, text, click, or drag, or the end of its function. A poll such as wait_until is no
+// fixed wait. G2 takes its helper from the frame of G1. The timed runs of
+// TestInvestigateKeyFront show the same for inv_key_front.
 func TestActivateNoSleepRule(t *testing.T) {
 	for _, r := range []activateRule{
 		{"m1_chrome.sh", "cc2_activate", `cc2_ui activate >> "$LBA_GATE_OUT/uidrive.log" 2>&1 || rc=$?`, 1},
 		{invScript, "cc2_activate", "", 2},
-		{"m1_lifecycle.sh", "ui_activate", `ui activate >> "$LOG" 2>&1`, 5},
+		{"m1_lifecycle.sh", "ui_activate", `ui_activate() { ui activate >> "$LOG" 2>&1 || [ "$?" = 3 ]; }`, 5},
 	} {
-		// Each code line, raw and trimmed. A function starts at column 0 and ends at a } at
-		// column 0, as lcScriptCode reads them.
-		var raws, code []string
-		for line := range strings.Lines(cc2Read(t, r.script)) {
-			if s := strings.TrimSpace(line); s != "" && !strings.HasPrefix(s, "#") {
-				raws = append(raws, strings.TrimRight(line, "\n"))
-				code = append(code, s)
-			}
-		}
-		calls, sites, fn := 0, 0, ""
-		for i, line := range code {
-			m := lcShellFunc.FindStringSubmatch(raws[i])
-			if m != nil {
-				fn = m[1]
-			}
+		code := lcShellCode(t, r.script)
+		calls, sites := 0, 0
+		for i, l := range code {
+			line := strings.TrimSpace(l.text)
+			bare := activateQuoted.ReplaceAllString(line, `""`)
 			switch {
-			case activateVerb.MatchString(quoted.ReplaceAllString(line, `""`)):
+			case activateVerb.MatchString(bare):
 				calls++
-				if fn != r.helper || line != r.call {
-					t.Errorf("%s: %q in %q, want only %q in %s", r.script, line, fn, r.call, r.helper)
+				if l.fn != r.helper || line != r.call {
+					t.Errorf("%s: %q in %q, want only %q in %s", r.script, line, l.fn, r.call, r.helper)
 				}
-			case fn == r.helper:
-				if sleepWord.MatchString(line) {
+			case l.fn == r.helper:
+				if activateSleep.MatchString(line) {
 					t.Errorf("%s: %s sleeps: %q", r.script, r.helper, line)
 				}
 			case strings.Contains(line, r.helper):
 				sites++
-				// A sleep can follow the call on its own line, as in "cc2_activate; sleep 1".
-				_, after, _ := strings.Cut(quoted.ReplaceAllString(line, `""`), r.helper)
-				if sleepWord.MatchString(after) {
-					t.Errorf("%s: %q in %s sleeps after the call", r.script, line, fn)
+				// A sleep can follow the call on the same line, as in "cc2_activate; sleep 1".
+				_, after, _ := strings.Cut(bare, r.helper)
+				if activateSleep.MatchString(after) {
+					t.Errorf("%s: %q in %s sleeps after the call", r.script, line, l.fn)
 				}
-				for j := i + 1; j < len(code) && raws[j] != "}"; j++ {
-					if sleepWord.MatchString(code[j]) {
-						t.Errorf("%s: %q in %s comes before %q", r.script, line, fn, code[j])
+				for _, next := range code[i+1:] {
+					if next.fn != l.fn {
+						break
 					}
-					if activateInput.MatchString(code[j]) {
+					if activateSleep.MatchString(next.text) {
+						t.Errorf("%s: %q in %s comes before %q", r.script, line, l.fn, strings.TrimSpace(next.text))
+					}
+					if activateInput.MatchString(strings.TrimSpace(next.text)) {
 						break
 					}
 				}
-			}
-			if raws[i] == "}" || m != nil && strings.HasSuffix(raws[i], "}") {
-				fn = ""
 			}
 		}
 		want := 1
