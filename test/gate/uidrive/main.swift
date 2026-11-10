@@ -50,8 +50,10 @@ let usageText = """
                                      <layer> <x> <y> <w> <h>" or "display <x> <y> <w> <h>";
                                      a last word "cursor" on a window row names it the
                                      Cursor window of WindowServer
-      click-point-parse <pid> <x> <y> <rows>
-                                     apply the window check of click at screen point x,y to
+      click-point-parse <pid> <x> <y> <rows> [<match>]
+                                     match: "<x> <y> <w> <h>", the window frame of a match
+                                     in screen points; apply the window check of click, or
+                                     with match that of click-on, at screen point x,y to
                                      given rows as for key-focus-parse, with no path to input
 
     select:
@@ -192,6 +194,17 @@ func parsePoint(_ text: String) -> Double {
 func parseScreenPoint(_ text: String) -> Double {
     guard let value = Double(text), value.isFinite else { usage("bad screen point: \(text)") }
     return value
+}
+
+// The match window of click-point-parse: "x y w h" in screen points, the frame that
+// click-on reads from AX, so a part can have a fraction. A negative size is refused,
+// because CGRect would read it as another frame (from general knowledge).
+func parseMatchFrame(_ text: String) -> CGRect {
+    let parts = text.split(separator: " ").map { Double($0) }
+    guard parts.count == 4, let x = parts[0], let y = parts[1], let w = parts[2], let h = parts[3],
+        [x, y, w, h].allSatisfy(\.isFinite), w >= 0, h >= 0
+    else { usage("bad match window: \(text)") }
+    return CGRect(x: x, y: y, width: w, height: h)
 }
 
 func parseSelector(_ args: ArraySlice<String>) -> Selector {
@@ -1096,11 +1109,12 @@ if arguments.first == "key-focus-parse" {
     exit(0)
 }
 if arguments.first == "click-point-parse" {
-    if arguments.count != 5 { usage("wrong arguments for click-point-parse") }
+    if !(5...6).contains(arguments.count) { usage("wrong arguments for click-point-parse") }
     let pid = parsePid(arguments[1])
     let point = CGPoint(x: parseScreenPoint(arguments[2]), y: parseScreenPoint(arguments[3]))
     let (windows, displays) = parseWindowRows(arguments[4])
-    _ = checkedPoint(pid, point, in: windows, displays: displays)
+    let match = arguments.count == 6 ? parseMatchFrame(arguments[5]) : nil
+    _ = checkedPoint(pid, point, in: windows, displays: displays, matchWindow: match)
     exit(0)
 }
 run(parse(arguments))

@@ -465,16 +465,58 @@ func TestClickPointParse(t *testing.T) {
 			t.Errorf("%s: exit %d, want %d", c.name, got, c.want)
 		}
 	}
+	// With a match window, as from click-on, the top window at the point must also have the
+	// frame of the window of the match, so a second window of the pid cannot take the click.
+	// sameFrame passes a difference of up to 1 point in each part, and each row here fails
+	// when sameFrame breaks (#114). The point 410,820 is inside rowChrome and rowChromeFull.
+	const chromeFrame = "22 52 1200 923" // The frame of rowChrome.
+	for _, c := range []struct {
+		name, rows, match string
+		want              int
+	}{
+		{"the frame of the match", with(rowChrome), chromeFrame, 0},
+		{"a frame within a fraction of a point", with(rowChrome), "22.5 51.5 1200.25 923.75", 0},
+		{"a frame 1 point off in each part", with(rowChrome), "23 51 1201 922", 0},
+		{"a second window of the pid on top", with(rowChromeFull, rowChrome), chromeFrame, exitFocusGuard},
+		{"the second window of the pid is the match", with(rowChromeFull, rowChrome), "0 0 1920 1080", 0},
+		{"x more than 1 point off", with(rowChrome), "23.5 52 1200 923", exitFocusGuard},
+		{"y more than 1 point off", with(rowChrome), "22 50.5 1200 923", exitFocusGuard},
+		{"the width more than 1 point off", with(rowChrome), "22 52 1201.5 923", exitFocusGuard},
+		{"the height more than 1 point off", with(rowChrome), "22 52 1200 921.5", exitFocusGuard},
+		// The match is compared with the top window in layer 0, not with the Cursor window over
+		// it, which a click still passes (#110).
+		{"the Cursor window over the match", with(rowCursorNamed, rowChrome), chromeFrame, 0},
+	} {
+		if got := exitCode(t, bin, "click-point-parse", "476", "410", "820", c.rows, c.match); got != c.want {
+			t.Errorf("%s: exit %d, want %d", c.name, got, c.want)
+		}
+	}
+	// A display left of the main display has negative screen points, so x and y of a match
+	// can be negative.
+	if got := exitCode(t, bin, "click-point-parse", "476", "-800", "400",
+		rows(rowDisplay, "display -1280 0 1280 800", "window 16 476 0 -1200 100 800 600"),
+		"-1200 100 800 600"); got != 0 {
+		t.Errorf("a match left of the main display: exit %d, want 0", got)
+	}
 	for _, args := range [][]string{
 		{"click-point-parse"},
 		{"click-point-parse", "476"},
 		{"click-point-parse", "476", "410", "820"},
-		{"click-point-parse", "476", "410", "820", rowChrome, "extra"},
+		{"click-point-parse", "476", "410", "820", rowChrome, chromeFrame, "extra"},
 		{"click-point-parse", "abc", "410", "820", rowChrome},
 		{"click-point-parse", "476", "x", "820", rowChrome},
 		{"click-point-parse", "476", "410", "nan", rowChrome},
 		{"click-point-parse", "476", "410", "inf", rowChrome},
 		{"click-point-parse", "476", "410", "820", "window 1 2 3"},
+		{"click-point-parse", "476", "410", "820", rowChrome, ""},
+		{"click-point-parse", "476", "410", "820", rowChrome, "22 52 1200"},
+		{"click-point-parse", "476", "410", "820", rowChrome, chromeFrame + " 1"},
+		{"click-point-parse", "476", "410", "820", rowChrome, "22 52 1200 x"},
+		{"click-point-parse", "476", "410", "820", rowChrome, "nan 52 1200 923"},
+		{"click-point-parse", "476", "410", "820", rowChrome, "22 inf 1200 923"},
+		{"click-point-parse", "476", "410", "820", rowChrome, "22 52 -1 923"},
+		{"click-point-parse", "476", "410", "820", rowChrome, "22 52 1200 -0.5"},
+		{"click-point-parse", "476", "1500", "1000", rowChrome, "x"}, // No window is at 1500,1000: a bad match is a usage error, not a refusal.
 	} {
 		if got := exitCode(t, bin, args...); got != exitUsage {
 			t.Errorf("%q: exit %d, want %d", args, got, exitUsage)
