@@ -51,9 +51,9 @@ let usageText = """
                                      a last word "cursor" on a window row names it the
                                      Cursor window of WindowServer
       click-point-parse <pid> <x> <y> <rows> [<match>]
-                                     apply the window check of click at screen point x,y, and
-                                     with match "<x> <y> <w> <h>" in screen points, the frame
-                                     of the window of a match, the check of click-on, to
+                                     apply the window check of click at screen point x,y, or
+                                     with match "<x> <y> <w> <h>", the frame of the window of
+                                     a match in screen points, the check of click-on, to
                                      given rows as for key-focus-parse, with no path to input
 
     select:

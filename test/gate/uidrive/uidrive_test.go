@@ -484,10 +484,20 @@ func TestClickPointParse(t *testing.T) {
 		{"y more than 1 point off", with(rowChrome), "22 50.5 1200 923", exitFocusGuard},
 		{"the width more than 1 point off", with(rowChrome), "22 52 1201.5 923", exitFocusGuard},
 		{"the height more than 1 point off", with(rowChrome), "22 52 1200 921.5", exitFocusGuard},
+		// The frame check comes before the check of the layers above 0, which still passes the
+		// Cursor window.
+		{"the Cursor window over the match", with(rowCursorNamed, rowChrome), chromeFrame, 0},
 	} {
 		if got := exitCode(t, bin, "click-point-parse", "476", "410", "820", c.rows, c.match); got != c.want {
 			t.Errorf("%s: exit %d, want %d", c.name, got, c.want)
 		}
+	}
+	// A display left of the main display has negative screen points, so x and y of a match
+	// can be negative.
+	if got := exitCode(t, bin, "click-point-parse", "476", "-800", "400",
+		rows(rowDisplay, "display -1280 0 1280 800", "window 16 476 0 -1200 100 800 600"),
+		"-1200 100 800 600"); got != 0 {
+		t.Errorf("a match left of the main display: exit %d, want 0", got)
 	}
 	for _, args := range [][]string{
 		{"click-point-parse"},
