@@ -354,7 +354,7 @@ func (p *progressLog) of(token string) []float64 {
 }
 
 // count returns the number of tokens with a note. A note proves that a call is in
-// waitRun, so it is the only signal of a join.
+// waitRun, so it is a signal of a join.
 func (p *progressLog) count() int {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -1411,15 +1411,23 @@ func TestBindProgressOnlyWithToken(t *testing.T) {
 		}
 	})
 
-	// A call with a token joins the run as a witness (issue 107). It passes the gate
-	// only after the call with no token leaves it for waitRun, and the run ends only
-	// after the test confirms. So three notes of the witness are three ticks while the
-	// call with no token waits, and that call must have none.
+	// A call with a token joins the run as a witness (issues 107 and 115). The gate
+	// alone gives no order here: the call with no token frees it before waitRun, so
+	// the witness could make its ticker first. So the test sends the witness only
+	// after tokenRead shows that the call with no token is past the place in waitRun
+	// where a ticker starts. Any ticker of that call then starts before the ticker of
+	// the witness, and three notes of the witness come after three gaps of that
+	// ticker. The run ends only after the test confirms, so the call with no token
+	// still waits then, and it must have no note.
 	t.Run("no token", func(t *testing.T) {
-		h, cs, notes := startProgressDaemon(t, launchOpts(t, fakechrome.Exit(0), twoProfiles))
+		opts := launchOpts(t, fakechrome.Exit(0), twoProfiles)
+		read := make(chan struct{}, 1) // Only the call with no token is in waitRun before the take.
+		addTune(&opts, func(tm *timings) { tm.tokenRead = read })
+		h, cs, notes := startProgressDaemon(t, opts)
 		f := h.connect(t, "b1")
 		ch := mcpSend(t.Context(), cs, "browser_launch", workArgs)
 		f.showPrompt(t)
+		waitChanged(t, read, "the ticker choice of the call with no token")
 		witness := mcpSendToken(t.Context(), cs, "browser_launch", workArgs, "tok")
 		waitUntil(t, "three notes of the witness", func() bool { return len(notes.of("tok")) >= 3 })
 		f.bindResult(t, "b1", proto.AnswerConfirmed)
