@@ -98,8 +98,10 @@ let dragFirstStep: CGFloat = 12
 let dragStepGap: useconds_t = 150_000
 let dragHoldSliceMs = 50
 let dragFrontCheckMs = 250
-// The wait of activate: about 3 s plus the reads, as the wait of #106 in G2. A read took
-// about 10 ms on 2026-11-10. Each lsappinfo call has frontReadLimit.
+// The wait of activate: about 3 s plus the reads, as the wait of #106 in G2. A read of the
+// front pid (two lsappinfo calls) took about 10 ms on 2026-11-10. Each lsappinfo call has
+// frontReadLimit, so 30 reads that hang end after about 2 minutes, and G3 ends its call
+// sooner (run_bounded 45). Every guard read is that slow then too.
 let activateReads = 30
 let activateGap: useconds_t = 100_000
 
@@ -484,11 +486,15 @@ func activeDisplays() -> [CGRect] {
 // The decision of the guards of a key on one read, in their order: the front pid, then the
 // key-focus check. postGuarded makes the same reads before a key and refuses on the same
 // faults, and a window list that it cannot read ends the key with exit 3. This is a fault
-// too, so the wait goes on.
-func keyReadFault(_ pid: pid_t, front: pid_t?, windows: [WindowInfo]?, displays: [CGRect]) -> String? {
+// too, so the wait goes on. As in postGuarded, the window list and the displays are read
+// only after the front pid passes.
+func keyReadFault(
+    _ pid: pid_t, front: pid_t?, windows: @autoclosure () -> [WindowInfo]?,
+    displays: @autoclosure () -> [CGRect]
+) -> String? {
     if let fault = frontFault(front: front, pid) { return fault }
-    guard let windows else { return "focus guard: no window list" }
-    return keyFocusFault(pid, in: windows, displays: displays)
+    guard let windows = windows() else { return "focus guard: no window list" }
+    return keyFocusFault(pid, in: windows, displays: displays())
 }
 
 // The front pid and the window order change some time after AXFrontmost returns (#106,
@@ -524,7 +530,7 @@ func parseFocusRead(_ text: String) -> (front: pid_t?, windows: [WindowInfo]?, d
     guard words.count == 2, words[0] == "front" else { usage("bad front line: \(lines[0])") }
     let front = words[1] == "unknown" ? nil : parsePid(words[1])
     let rest = lines.count == 2 ? String(lines[1]) : ""
-    if rest == "windows unknown" { return (front, nil, []) }
+    if rest.trimmingCharacters(in: .newlines) == "windows unknown" { return (front, nil, []) }
     let (windows, displays) = parseWindowRows(rest)
     return (front, windows, displays)
 }

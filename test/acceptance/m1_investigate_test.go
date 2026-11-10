@@ -1419,6 +1419,11 @@ func TestActivateNoSleepRule(t *testing.T) {
 				}
 			case strings.Contains(line, r.helper):
 				sites++
+				// A sleep can follow the call on its own line, as in "cc2_activate; sleep 1".
+				_, after, _ := strings.Cut(quoted.ReplaceAllString(line, `""`), r.helper)
+				if sleepWord.MatchString(after) {
+					t.Errorf("%s: %q in %s sleeps after the call", r.script, line, fn)
+				}
 				for j := i + 1; j < len(code) && raws[j] != "}"; j++ {
 					if sleepWord.MatchString(code[j]) {
 						t.Errorf("%s: %q in %s comes before %q", r.script, line, fn, code[j])

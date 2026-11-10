@@ -78,15 +78,8 @@ func buildUidrive(t *testing.T) string {
 
 func exitCode(t *testing.T, bin string, args ...string) int {
 	t.Helper()
-	err := exec.Command(bin, args...).Run()
-	if err == nil {
-		return 0
-	}
-	var exit *exec.ExitError
-	if !errors.As(err, &exit) {
-		t.Fatalf("run uidrive %q: %v", args, err)
-	}
-	return exit.ExitCode()
+	_, _, code := runOut(t, bin, args...)
+	return code
 }
 
 func TestGuardPidOneExitsThree(t *testing.T) {
@@ -564,6 +557,7 @@ func TestActivateParse(t *testing.T) {
 		{"the windows that take no key", []string{focusRead("476", with(rowCursor, rowCursorNamed, rowMenuBarItem, rowSystemFull, rowMenu, rowChrome))}, 1, ""},
 		{"no window of the pid, as for cmd+n", []string{focusRead("476", with(rowTerminal))}, 1, ""},
 		{"no window list, then a list", []string{focusRead("476", "windows unknown"), front}, 2, ""},
+		{"no window list and a newline, then a list", []string{focusRead("476", "windows unknown\n"), front}, 2, ""},
 		{"a pass at the last read", append(slices.Repeat([]string{panel}, limit-1), front), limit, ""},
 		{"the front never comes", []string{focusRead("999", with(rowChrome))}, 0, "front pid is 999, not 476"},
 		{"the front stays unknown", []string{focusRead("unknown", with(rowChrome))}, 0, "front unknown"},
