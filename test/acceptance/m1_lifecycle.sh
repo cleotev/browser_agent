@@ -580,6 +580,19 @@ ui() {
   run_bounded 45 "$UIDRIVE" "$verb" "$SCRATCH_PID" "$@"
 }
 
+# ui_activate brings Chrome to the front, and it is the one activate of the script.
+# uidrive activate returns when the front guard and the key-focus check of a key pass, or
+# at its limit with exit 3 (test/gate/README.md, Key focus), so no fixed sleep follows it.
+# Exit 3 is no failure here: the key, click, or drag that comes next has its own guards,
+# and a press needs none. Any other code, such as 1 for an AX error, goes back.
+ui_activate() {
+  local rc
+  ui activate >> "$LOG" 2>&1
+  rc=$?
+  [ "$rc" != 3 ] || rc=0
+  return "$rc"
+}
+
 # screen_locked reads the lock of the session. check names no pid, so it is the one call of
 # the UI tool outside ui. A read that fails is no lock, so the step keeps its own text.
 screen_locked() {
@@ -672,23 +685,25 @@ ui_press() { ui_act press "$@"; }
 
 # ui_click clicks one button of a web page. AXPress on such a button returns success
 # and fires no event (issue 58). A click goes through the focus guard. If the guard
-# refuses, Chrome comes forward once and the guard reads again. A match with no frame
-# yet exits 4, and a retry can end that.
+# refuses, Chrome comes forward once and the guard reads again, as soon as ui_activate
+# returns. A match with no frame yet exits 4, and a retry 1 s later can end that.
 ui_click() {
   local rc end=$((SECONDS + 10)) forward=0
   while :; do
     ui_act click-on "$@"
     rc=$?
     case $rc in
+      4)
+        [ "$SECONDS" -lt "$end" ] || return 4
+        sleep 1
+        ;;
       3)
         [ "$forward" = 0 ] || return 3
         forward=1
-        ui activate >> "$LOG" 2>&1 || return 1
+        ui_activate || return 1
         ;;
-      4) [ "$SECONDS" -lt "$end" ] || return 4 ;;
       *) return "$rc" ;;
     esac
-    sleep 1
   done
 }
 
@@ -770,7 +785,7 @@ ui_show_menu() {
   menu_has "$role" "$want" && return 0
   row=$(ui list "$@" 2>> "$LOG" | head -n 1)
   frame_center "$row" || return 1
-  ui activate >> "$LOG" 2>&1 || return 1
+  ui_activate || return 1
   window_box || return 1
   ui click "$((FRAME_X - WIN_X))" "$((FRAME_Y - WIN_Y))" --right >> "$LOG" 2>&1 || return 1
   menu_has "$role" "$want"
@@ -851,7 +866,7 @@ close_tab() {
   diag "close_tab: the context menu did not close $title"
   menu_close Close
   ui_press none --role "$TAB_ROLE" --name "$title" || return 1
-  ui activate >> "$LOG" 2>&1 || return 1
+  ui_activate || return 1
   wait_until 3 0.5 window_shows "$title" || return 1
   ui_press none --role AXWindow --name "$title" --action AXRaise || return 1
   ui_press "exact:Close Tab" --menu --role AXMenuItem --name "Close Tab"
@@ -1599,7 +1614,7 @@ EOF
   a=$(step_tab "$f" 1)
   b=$(step_tab "$f" 2)
   g1=$(step_group "$f" 5)
-  if ! ui activate >> "$LOG" 2>&1 || ! find_tab "LBA state" ||
+  if ! ui_activate || ! find_tab "LBA state" ||
     ! frame_center "$TAB_ROW" || ! window_box; then
     fail_ui PULLED-TAB "no frame for the tab LBA state: $TAB_ROW"
     return
@@ -1769,7 +1784,7 @@ wait_reload_rows() { wait_until "$1" 1 reload_rows; }
 
 open_extensions() {
   local rule
-  ui activate >> "$LOG" 2>&1 || return 1
+  ui_activate || return 1
   # "Extensions" has two rows in the menu bar, and which one opens the page is not
   # known. Only the Reload rows of the page prove a press.
   for rule in shallowest deepest; do

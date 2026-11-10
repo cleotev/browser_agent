@@ -46,8 +46,7 @@ var invScriptKeys = map[string][]string{"page-text-method": {"code", "winner"}, 
 
 // invCopy writes a tree with run.sh, its README, the frame, and the two source files
 // that name the methods, with the pairs applied. It returns the path of run.sh. A copy
-// takes sqlite3 from M1_BIN, and it has no wait and 3 reads of the front guard, because
-// a stub takes no time.
+// takes sqlite3 from M1_BIN, and it has no wait, because a stub takes no time.
 func invCopy(t *testing.T, readmePairs, scriptPairs []string) string {
 	t.Helper()
 	frame := cc2Copy(t)
@@ -64,7 +63,6 @@ func invCopy(t *testing.T, readmePairs, scriptPairs []string) string {
 		"INV_HISTORY_WAIT=${INV_HISTORY_WAIT:-12}", "INV_HISTORY_WAIT=${INV_HISTORY_WAIT:-0}",
 		"INV_HOST_WAIT=${INV_HOST_WAIT:-20}", "INV_HOST_WAIT=${INV_HOST_WAIT:-0}",
 		"INV_QUIT_WAIT=${INV_QUIT_WAIT:-15}", "INV_QUIT_WAIT=${INV_QUIT_WAIT:-0}",
-		"INV_FRONT_TRIES=${INV_FRONT_TRIES:-30}", "INV_FRONT_TRIES=${INV_FRONT_TRIES:-3}",
 	})...)
 	return filepath.Join(tree, "test", "investigate", "run.sh")
 }
@@ -1310,37 +1308,38 @@ func TestInvestigateWakeFallback(t *testing.T) {
 	})
 }
 
-// Issue 106: the key waits for the front guard, with a limit and no fixed sleep. At the
-// limit the key still goes, and its guards give the code and the note.
+// Issue 113: uidrive activate waits for the front pid and the key focus, so the key goes as
+// soon as it returns, with no fixed sleep and no read in between. At its limit activate
+// exits 3, and the key still goes, so the guards of the key give the code and the note as
+// after the wait of #106. An AX error keeps its code and the key still goes, as before.
 func TestInvestigateKeyFront(t *testing.T) {
 	t.Parallel()
 	const pid = "1000001"
-	activate, guard, key := "uidrive activate "+pid, "uidrive guard "+pid, "uidrive key "+pid+" cmd+9"
+	activate, key := "uidrive activate "+pid, "uidrive key "+pid+" cmd+9"
 	for _, tt := range []struct {
 		name, mode string
-		guards     int
+		code       string // The code in the note, or none.
 	}{
-		{"front at once", "", 1},
-		{"front after three reads", "front-late", 3},
-		{"front never", "front-never", 5},
-		{"a guard that fails ends the wait", "guard-error", 1},
+		{"front at once", "", ""},
+		{"the limit, and the key passes", "activate-limit", ""},
+		{"the limit, and the key guard refuses", "front-never", "3"},
+		{"an AX error", "activate-error", "1"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			// A fixed sleep of CC2_SETTLE would take 30 s here.
-			body := fmt.Sprintf("CC2_SETTLE=30\nINV_FRONT_TRIES=5\ncc2_take_pid %s\ninv_front_tab", pid)
+			body := fmt.Sprintf("CC2_SETTLE=30\ncc2_take_pid %s\ninv_front_tab", pid)
 			start := time.Now()
 			r, _ := invRunBody(t, "debugger-bar", tt.mode, true, nil, body)
 			if took := time.Since(start); took > 15*time.Second {
 				t.Errorf("the key took %v, so a fixed sleep came back", took)
 			}
-			want := slices.Concat([]string{activate}, slices.Repeat([]string{guard}, tt.guards), []string{key})
-			if r.code != 0 || !slices.Equal(r.log, want) {
+			if want := []string{activate, key}; r.code != 0 || !slices.Equal(r.log, want) {
 				t.Errorf("exit %d, log %q, want %q\n%s", r.code, r.log, want, r.out)
 			}
-			note := strings.Contains(r.out, "NOTE debugger-bar: the tab may stay in the back, uidrive exited with 3")
-			if want := tt.mode == "front-never"; note != want {
-				t.Errorf("note %t, want %t:\n%s", note, want, r.out)
+			note := "NOTE debugger-bar: the tab may stay in the back, uidrive exited with " + tt.code + "\n"
+			if got := strings.Contains(r.out, "NOTE debugger-bar"); got != (tt.code != "") || got && !strings.Contains(r.out, note) {
+				t.Errorf("want the note %q only for a code:\n%s", note, r.out)
 			}
 		})
 	}
@@ -1353,32 +1352,96 @@ func TestInvestigateKeyFront(t *testing.T) {
 		invWantBlocked(t, r, dir, "uidrive key exited with 3", "navigate-method")
 		invWantPidRule(t, r.log)
 	})
+	// An AX error at the activate of inv_nav_proof blocks navigate-method with its code, as
+	// inv_ui did before #113.
+	t.Run("a full run with an AX error", func(t *testing.T) {
+		t.Parallel()
+		dir := invBed(t, nil)
+		r := invRun(t, dir, "activate-error")
+		invWantBlocked(t, r, dir, "uidrive activate exited with 1", "navigate-method")
+		invWantPidRule(t, r.log)
+	})
 }
 
-// TestInvestigateFrontRule holds each activate of run.sh to the form of issue 106: the
-// wait for the front guard, and then the key. The timed run of TestInvestigateKeyFront
-// reaches only inv_key_front, and it shows no fixed sleep shorter than its limit.
-func TestInvestigateFrontRule(t *testing.T) {
-	var code []string
-	for line := range strings.Lines(cc2Read(t, invScript)) {
-		if s := strings.TrimSpace(line); s != "" && !strings.HasPrefix(s, "#") {
-			code = append(code, s)
+// activateRule is the form of each activate in one gate script (#113).
+type activateRule struct {
+	script string
+	helper string // The one function that runs uidrive activate.
+	call   string // The one line of the helper that runs it.
+	sites  int    // The calls of the helper.
+}
+
+var (
+	// activateInput matches a line that sends a key, text, a click, or a drag.
+	activateInput = regexp.MustCompile(`(^|[\s"(])(key|type|click|click-on|drag|ui_click|cc2_click)(\s|$)`)
+	// activateVerb matches the verb activate outside quotes, so a message does not count.
+	activateVerb = regexp.MustCompile(`\bactivate\b`)
+	quoted       = regexp.MustCompile(`"[^"]*"|'[^']*'`)
+	sleepWord    = regexp.MustCompile(`\bsleep\b`)
+)
+
+// TestActivateNoSleepRule holds every activate of G1, G2, and G3 to the form of #113: only
+// the helper of its script runs uidrive activate, which waits for the front pid and the key
+// focus, and no sleep comes after a call of the helper before the next key, text, click, or
+// drag, or the end of its function. A poll such as wait_until is no fixed sleep. G2 takes
+// its helper from the frame of G1. The timed runs of TestInvestigateKeyFront show the
+// same for inv_key_front.
+func TestActivateNoSleepRule(t *testing.T) {
+	for _, r := range []activateRule{
+		{"m1_chrome.sh", "cc2_activate", `cc2_ui activate >> "$LBA_GATE_OUT/uidrive.log" 2>&1 || rc=$?`, 1},
+		{invScript, "cc2_activate", "", 2},
+		{"m1_lifecycle.sh", "ui_activate", `ui activate >> "$LOG" 2>&1`, 5},
+	} {
+		// Each code line, raw and trimmed. A function starts at column 0 and ends at a } at
+		// column 0, as lcScriptCode reads them.
+		var raws, code []string
+		for line := range strings.Lines(cc2Read(t, r.script)) {
+			if s := strings.TrimSpace(line); s != "" && !strings.HasPrefix(s, "#") {
+				raws = append(raws, strings.TrimRight(line, "\n"))
+				code = append(code, s)
+			}
 		}
-	}
-	activate, key := regexp.MustCompile(`\bactivate\b`), regexp.MustCompile(`\bkey\b`)
-	sites := 0
-	for i, line := range code {
-		if !activate.MatchString(line) {
-			continue
+		calls, sites, fn := 0, 0, ""
+		for i, line := range code {
+			m := lcShellFunc.FindStringSubmatch(raws[i])
+			if m != nil {
+				fn = m[1]
+			}
+			switch {
+			case activateVerb.MatchString(quoted.ReplaceAllString(line, `""`)):
+				calls++
+				if fn != r.helper || line != r.call {
+					t.Errorf("%s: %q in %q, want only %q in %s", r.script, line, fn, r.call, r.helper)
+				}
+			case fn == r.helper:
+				if sleepWord.MatchString(line) {
+					t.Errorf("%s: %s sleeps: %q", r.script, r.helper, line)
+				}
+			case strings.Contains(line, r.helper):
+				sites++
+				for j := i + 1; j < len(code) && raws[j] != "}"; j++ {
+					if sleepWord.MatchString(code[j]) {
+						t.Errorf("%s: %q in %s comes before %q", r.script, line, fn, code[j])
+					}
+					if activateInput.MatchString(code[j]) {
+						break
+					}
+				}
+			}
+			if raws[i] == "}" || m != nil && strings.HasSuffix(raws[i], "}") {
+				fn = ""
+			}
 		}
-		sites++
-		next := code[i+1 : min(i+3, len(code))]
-		if len(next) != 2 || next[0] != "inv_wait_front" || !key.MatchString(next[1]) {
-			t.Errorf("%q is followed by %q, want inv_wait_front and then the key", line, next)
+		want := 1
+		if r.call == "" {
+			want = 0
 		}
-	}
-	if sites != 2 {
-		t.Errorf("%d activates, want the ones of inv_key_front and inv_nav_proof", sites)
+		if calls != want {
+			t.Errorf("%s: %d lines run uidrive activate, want %d", r.script, calls, want)
+		}
+		if sites != r.sites {
+			t.Errorf("%s: %d calls of %s, want %d", r.script, sites, r.helper, r.sites)
+		}
 	}
 }
 

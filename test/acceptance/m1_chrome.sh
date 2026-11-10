@@ -240,6 +240,19 @@ cc2_ui() {
   "$M1_BIN/uidrive" "$action" "$@"
 }
 
+# cc2_activate brings the scratch Chrome to the front, and it is the one activate of G1 and
+# G2. uidrive activate returns when the front guard and the key-focus check of a key pass,
+# or at its limit with exit 3 (test/gate/README.md, Key focus), so no fixed sleep follows
+# it. Exit 3 is no failure here: the key or click that comes next has its own guards, and
+# they decide, as after the fixed wait before #113. Any other code, such as 1 for an AX
+# error, goes back to the caller.
+cc2_activate() {
+  local rc=0
+  cc2_ui activate >> "$LBA_GATE_OUT/uidrive.log" 2>&1 || rc=$?
+  [ "$rc" != 3 ] || rc=0
+  return "$rc"
+}
+
 # cc2_find runs one uidrive action on a button, and returns the exit code of the
 # last try. It retries while no button shows, because the prompt opens only after the
 # 15-second window of the call.
@@ -296,13 +309,12 @@ cc2_press() {
 # open. A click goes through the focus guard. If the guard refuses, the usual cause is
 # another app in front, so the scratch Chrome comes forward once and the guard reads
 # again. A window of this Chrome over the match stays there, and the second refusal
-# fails the step.
+# fails the step. The second click comes as soon as cc2_activate returns.
 cc2_click() {
   local name=$1 rc=0
   cc2_act click-on "$name" || rc=$?
   if [ "$rc" = 3 ]; then
-    cc2_ui activate >> "$LBA_GATE_OUT/uidrive.log" 2>&1 || m1_fail "uidrive activate exited with $?"
-    sleep "$CC2_SETTLE"
+    cc2_activate || m1_fail "uidrive activate exited with $?"
     rc=0
     cc2_act click-on "$name" || rc=$?
   fi

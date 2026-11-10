@@ -1742,8 +1742,8 @@ func lcScriptLongLine(t *testing.T) {
 
 // lcClickRun runs ui_click on Reload with a stub uidrive and a stub scratch, and returns
 // the uidrive calls with the pid left out, and the exit code of ui_click. codes holds
-// the exit codes of each click-on.
-func lcClickRun(t *testing.T, codes []string, rows, realBefore string) ([]string, int) {
+// the exit codes of each click-on, and activate the exit code of activate.
+func lcClickRun(t *testing.T, codes []string, activate, rows, realBefore string) ([]string, int) {
 	t.Helper()
 	const pid = "1000001"
 	root := t.TempDir()
@@ -1758,10 +1758,12 @@ case $1 in
     code=$(sed -n "${n}p" "$STUB/codes")
     exit "${code:-0}"
     ;;
+  activate) exit "$(cat "$STUB/activate")" ;;
   list) cat "$STUB/rows" ;;
 esac
 `, 0o700)
 	lcWrite(t, filepath.Join(root, "codes"), strings.Join(codes, "\n")+"\n")
+	lcWrite(t, filepath.Join(root, "activate"), activate+"\n")
 	lcWrite(t, filepath.Join(root, "rows"), rows)
 	lcWrite(t, filepath.Join(root, "home", "gate", "real-before"), realBefore+"\n")
 	_, path := lcScriptPath(t)
@@ -1798,20 +1800,25 @@ func lcScriptClick(t *testing.T) {
 	for _, c := range []struct {
 		name, rows string
 		codes      []string
+		activate   string
 		code       int
 		calls      []string
 	}{
-		{"one match", deep, []string{"0"}, 0, []string{click}},
-		{"two matches take the deepest", deep, []string{"5", "0"}, 0, []string{click, list, click + " --index 1"}},
-		{"no row fits the rule", tie, []string{"5"}, 5, []string{click, list}},
-		{"focus comes back", deep, []string{"3", "0"}, 0, []string{click, "activate", click}},
-		{"focus stays away", deep, []string{"3", "3"}, 3, []string{click, "activate", click}},
-		{"no frame yet", deep, []string{"4", "0"}, 0, []string{click, click}},
-		{"other failure", deep, []string{"1"}, 1, []string{click}},
+		{"one match", deep, []string{"0"}, "0", 0, []string{click}},
+		{"two matches take the deepest", deep, []string{"5", "0"}, "0", 0, []string{click, list, click + " --index 1"}},
+		{"no row fits the rule", tie, []string{"5"}, "0", 5, []string{click, list}},
+		{"focus comes back", deep, []string{"3", "0"}, "0", 0, []string{click, "activate", click}},
+		{"focus stays away", deep, []string{"3", "3"}, "0", 3, []string{click, "activate", click}},
+		// At its limit activate exits 3, and the guards of the click decide (#113).
+		{"activate at its limit, and the click passes", deep, []string{"3", "0"}, "3", 0, []string{click, "activate", click}},
+		{"activate at its limit, and the click is refused", deep, []string{"3", "3"}, "3", 3, []string{click, "activate", click}},
+		{"activate fails", deep, []string{"3", "0"}, "1", 1, []string{click, "activate"}},
+		{"no frame yet", deep, []string{"4", "0"}, "0", 0, []string{click, click}},
+		{"other failure", deep, []string{"1"}, "0", 1, []string{click}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			calls, code := lcClickRun(t, c.codes, c.rows, "1")
+			calls, code := lcClickRun(t, c.codes, c.activate, c.rows, "1")
 			if code != c.code || !slices.Equal(calls, c.calls) {
 				t.Errorf("exit %d and calls %q, want %d and %q", code, calls, c.code, c.calls)
 			}
@@ -1819,7 +1826,7 @@ func lcScriptClick(t *testing.T) {
 	}
 	t.Run("a pid of the real Chrome", func(t *testing.T) {
 		t.Parallel()
-		if calls, code := lcClickRun(t, []string{"0"}, deep, "1000001"); code != 93 || calls != nil {
+		if calls, code := lcClickRun(t, []string{"0"}, "0", deep, "1000001"); code != 93 || calls != nil {
 			t.Errorf("exit %d and calls %q, want 93 and none", code, calls)
 		}
 	})
