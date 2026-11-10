@@ -416,7 +416,9 @@ func (d *Daemon) writeBind(run *bindRun) *proto.Error {
 }
 
 // waitRun watches run until it ends. A cancelled call stops only its own wait, and
-// the run goes on. Progress goes out only if the client sent a token.
+// the run goes on. Progress goes out only if the client sent a token. A test learns
+// through tokenRead that the call has its ticker or none, so it can start a second
+// call after that point and not after a guess (issue 115).
 func (d *Daemon) waitRun(ctx context.Context, end launchEnd, req *mcp.CallToolRequest) toolOutcome {
 	run := end.run
 	var tick <-chan time.Time
@@ -425,6 +427,12 @@ func (d *Daemon) waitRun(ctx context.Context, end launchEnd, req *mcp.CallToolRe
 		ticker := time.NewTicker(d.t.progressEvery)
 		defer ticker.Stop()
 		tick = ticker.C
+	}
+	if d.t.tokenRead != nil {
+		select {
+		case d.t.tokenRead <- struct{}{}:
+		default: // The wait does not wait for the test.
+		}
 	}
 	for n := 1.0; ; n++ {
 		select {
