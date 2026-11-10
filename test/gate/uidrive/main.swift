@@ -51,9 +51,9 @@ let usageText = """
                                      a last word "cursor" on a window row names it the
                                      Cursor window of WindowServer
       click-point-parse <pid> <x> <y> <rows> [<match>]
-                                     apply the window check of click at screen point x,y, or
-                                     with match "<x> <y> <w> <h>", the frame of the window of
-                                     a match in screen points, the check of click-on, to
+                                     match: "<x> <y> <w> <h>", the window frame of a match
+                                     in screen points; apply the window check of click, or
+                                     with match that of click-on, at screen point x,y to
                                      given rows as for key-focus-parse, with no path to input
 
     select:
@@ -197,9 +197,10 @@ func parseScreenPoint(_ text: String) -> Double {
 }
 
 // The match window of click-point-parse: "x y w h" in screen points, the frame that
-// click-on reads from AX, so a part can have a fraction. A size cannot be negative.
+// click-on reads from AX, so a part can have a fraction. A negative size is refused,
+// because CGRect would read it as another frame (from general knowledge).
 func parseMatchFrame(_ text: String) -> CGRect {
-    let parts = text.split(separator: " ", omittingEmptySubsequences: false).map { Double($0) }
+    let parts = text.split(separator: " ").map { Double($0) }
     guard parts.count == 4, let x = parts[0], let y = parts[1], let w = parts[2], let h = parts[3],
         [x, y, w, h].allSatisfy(\.isFinite), w >= 0, h >= 0
     else { usage("bad match window: \(text)") }

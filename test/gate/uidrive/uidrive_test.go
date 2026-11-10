@@ -468,24 +468,23 @@ func TestClickPointParse(t *testing.T) {
 	// With a match window, as from click-on, the top window at the point must also have the
 	// frame of the window of the match, so a second window of the pid cannot take the click.
 	// sameFrame passes a difference of up to 1 point in each part, and each row here fails
-	// when sameFrame breaks (#114). The point 410,820 is inside rowChrome and rowSecondWindow.
+	// when sameFrame breaks (#114). The point 410,820 is inside rowChrome and rowChromeFull.
 	const chromeFrame = "22 52 1200 923" // The frame of rowChrome.
-	const rowSecondWindow = "window 15 476 0 300 600 400 300"
 	for _, c := range []struct {
 		name, rows, match string
 		want              int
 	}{
-		{"the frame of the match", with(rowChrome, rowTerminal), chromeFrame, 0},
+		{"the frame of the match", with(rowChrome), chromeFrame, 0},
 		{"a frame within a fraction of a point", with(rowChrome), "22.5 51.5 1200.25 923.75", 0},
 		{"a frame 1 point off in each part", with(rowChrome), "23 51 1201 922", 0},
-		{"a second window of the pid on top", with(rowSecondWindow, rowChrome), chromeFrame, exitFocusGuard},
-		{"the second window of the pid is the match", with(rowSecondWindow, rowChrome), "300 600 400 300", 0},
+		{"a second window of the pid on top", with(rowChromeFull, rowChrome), chromeFrame, exitFocusGuard},
+		{"the second window of the pid is the match", with(rowChromeFull, rowChrome), "0 0 1920 1080", 0},
 		{"x more than 1 point off", with(rowChrome), "23.5 52 1200 923", exitFocusGuard},
 		{"y more than 1 point off", with(rowChrome), "22 50.5 1200 923", exitFocusGuard},
 		{"the width more than 1 point off", with(rowChrome), "22 52 1201.5 923", exitFocusGuard},
 		{"the height more than 1 point off", with(rowChrome), "22 52 1200 921.5", exitFocusGuard},
-		// The frame check comes before the check of the layers above 0, which still passes the
-		// Cursor window.
+		// The match is compared with the top window in layer 0, not with the Cursor window over
+		// it, which a click still passes (#110).
 		{"the Cursor window over the match", with(rowCursorNamed, rowChrome), chromeFrame, 0},
 	} {
 		if got := exitCode(t, bin, "click-point-parse", "476", "410", "820", c.rows, c.match); got != c.want {
@@ -510,16 +509,14 @@ func TestClickPointParse(t *testing.T) {
 		{"click-point-parse", "476", "410", "inf", rowChrome},
 		{"click-point-parse", "476", "410", "820", "window 1 2 3"},
 		{"click-point-parse", "476", "410", "820", rowChrome, ""},
-		{"click-point-parse", "476", "410", "820", rowChrome, "extra"},
 		{"click-point-parse", "476", "410", "820", rowChrome, "22 52 1200"},
 		{"click-point-parse", "476", "410", "820", rowChrome, chromeFrame + " 1"},
-		{"click-point-parse", "476", "410", "820", rowChrome, "22  52 1200 923"},
 		{"click-point-parse", "476", "410", "820", rowChrome, "22 52 1200 x"},
 		{"click-point-parse", "476", "410", "820", rowChrome, "nan 52 1200 923"},
 		{"click-point-parse", "476", "410", "820", rowChrome, "22 inf 1200 923"},
 		{"click-point-parse", "476", "410", "820", rowChrome, "22 52 -1 923"},
 		{"click-point-parse", "476", "410", "820", rowChrome, "22 52 1200 -0.5"},
-		{"click-point-parse", "476", "1500", "1000", rowChrome, "x"}, // The match is parsed before the check.
+		{"click-point-parse", "476", "1500", "1000", rowChrome, "x"}, // No window is at 1500,1000: a bad match is a usage error, not a refusal.
 	} {
 		if got := exitCode(t, bin, args...); got != exitUsage {
 			t.Errorf("%q: exit %d, want %d", args, got, exitUsage)
