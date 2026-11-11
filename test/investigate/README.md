@@ -24,7 +24,6 @@ test/investigate/run.sh --snippets <dir>     # writes each snippet to <dir>/<nam
 | `INV_QUIT_WAIT` | `15` | The seconds that Chrome has to end after the menu press. |
 | `INV_SQLITE` | `/usr/bin/sqlite3` | The `sqlite3` program. |
 | `INV_HISTORY_WAIT` | `12` | The seconds that Chrome keeps running after the typed visit, so that it writes `History`. The 10 s commit of `History` is from general knowledge, unverified. |
-| `INV_FRONT_TRIES` | `30` | The reads of `uidrive guard` after each `activate`, 0.1 s apart. The key goes at the first read that passes, or after the last read, and then its own guards decide. `test/gate/README.md`, "Key focus", has the wait. |
 
 A run leaves these files in `$LBA_GATE_OUT`:
 
@@ -296,6 +295,8 @@ With Chrome closed, run the launch command, and look for the host process and `h
 `browser_status` must give `no_browser`. `browser_launch` starts Chrome, and `cc2_adopt` takes its pid. `started: true` with no code means that `onStartup` was the wake.
 
 Fallback: `extension_missing` means that no port opened. The step then presses `cmd+n` and tries `browser_status` three times, then `cmd+t` the same way. `wake=none` blocks.
+
+Each key goes as soon as `uidrive activate` returns, and `activate` waits for the front pid and the key focus (`test/gate/README.md`, "Key focus"). Before #106, a fixed 3 s came between `activate` and the key, also for this new Chrome. That wait is not needed for the start of Chrome: `extension_missing` comes only at the end of the launch window of `browser_launch`, 15 s (`launchWait` in `internal/daemon/lifecycle.go`), so Chrome has run that long before the first key. That a Chrome in front acts on `cmd+n` at once is not read by any check (unverified). A key with no effect gives no hello, and then the next key or `wake=none` follows.
 
 Record: `oi5-wake` | 7.6.3, 12 | status_before=<code>; started=<bool>; hello=<yes|no>; host=<n>; wake=<onStartup|first-window|first-tab|none>
 

@@ -142,7 +142,7 @@ case ${0##*/} in
             ui-focus) exit 3 ;;
           esac
         fi
-        case "$mode $*" in 'focus-index '*'--index 0'*) exit 3 ;; esac
+        case "$mode $*" in 'focus-index'*'--index 0'*) exit 3 ;; esac
         n=$(next press)
         [ "$mode" != focus ] || exit 3
         [ "$mode" != five-twice ] || exit 5
@@ -193,11 +193,10 @@ case ${0##*/} in
         fi
         [ ! -e "$dir/typed-landed" ] || echo '[91] role=AXWebArea depth=9 AXTitle="LBA text"'
         ;;
-      guard) # The front pid comes late after an activate, never, or the read fails.
+      activate) # The wait of activate ends at its limit, or the AX call fails (#113).
         case $mode in
-          front-late) [ "$(next guard)" -ge 3 ] || exit 3 ;;
-          front-never) exit 3 ;;
-          guard-error) exit 1 ;;
+          front-never | activate-limit | focus-index-limit) exit 3 ;;
+          activate-error | focus-index-error) exit 1 ;;
         esac
         ;;
       key)

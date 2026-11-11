@@ -25,9 +25,10 @@ const lcStubPid = "1000001"
 // holds the tab of an open menu, groupmenu marks an open bubble of the group header, front
 // holds the tab in front, page marks the extensions page, dragged marks a drag that ended,
 // and windows.before and windows.after are the window lists. mode has the words that change
-// what a press does, and two more: dark makes each no match a walk of 2 nodes, as after the
-// lock of G3 on 2026-11-07, and locked makes check read a locked screen. Any other list
-// answers no match, and any other call exits 0.
+// what a press does, and four more: dark makes each no match a walk of 2 nodes, as after the
+// lock of G3 on 2026-11-07, locked makes check read a locked screen, and activate_limit and
+// activate_err make activate exit 3 at the limit of its wait or 1 for an AX error (#113).
+// Any other list answers no match, and any other call exits 0.
 const lcStubUI = `#!/bin/bash
 printf '%s\n' "$*" >> "$STUB/calls"
 has() { grep -qw "$1" "$STUB/mode" 2> /dev/null; }
@@ -46,7 +47,12 @@ shift 2
 args="$*"
 drop() { grep -vx "$1" "$STUB/tabs" > "$STUB/tabs.new"; mv "$STUB/tabs.new" "$STUB/tabs"; }
 case "$verb $args" in
-  activate* | shot*) exit 0 ;;
+  activate*)
+    has activate_limit && exit 3
+    has activate_err && exit 1
+    exit 0
+    ;;
+  shot*) exit 0 ;;
   key* | type*) has typed && touch "$STUB/page"; exit 0 ;;
   windows*)
     if [ -e "$STUB/dragged" ]; then cat "$STUB/windows.after"; else cat "$STUB/windows.before"; fi
@@ -276,6 +282,9 @@ func lcEffectCloseTab(t *testing.T) {
 		{"AXShowMenu gives an error and the menu opens", "show_err", "0", false},
 		{"the press gives an error after its effect", "press_err", "0", false},
 		{"a stale menu, and the menu bar closes it", "stale", "0", true},
+		// The menu bar route activates first. At its limit the presses still go (#113).
+		{"a stale menu, and activate ends at its limit", "stale activate_limit", "0", true},
+		{"a stale menu, and activate fails", "stale activate_err", "1", false},
 		{"a stale menu, and no route has an effect", "stale no_bar_item", "1", true},
 		{"a stale menu, and the tab does not come to the front", "stale noselect", "1", false},
 		{"the sheet of the last tab of a group", "sheet", "1", false},
@@ -362,6 +371,8 @@ func lcEffectExtensions(t *testing.T) {
 		{"the lower row opens the page", "menu_deep", "rc=0", false},
 		{"no row has an effect, and the address works", "typed", "rc=0", true},
 		{"no route has an effect", "", "rc=1", true},
+		{"activate ends at its limit", "menu_shallow activate_limit", "rc=0", false},
+		{"activate fails", "menu_shallow activate_err", "rc=1", false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -614,6 +625,11 @@ func lcEffectPulled(t *testing.T) {
 	}{
 		{"a tear-off", "shown", two, []string{get, rowA, rowB},
 			[]string{"PASS PULLED-TAB: ", "windows=1->2 new_window=9 split=no a_window=5 a_group=-1 b_window=3", "tabs_get=1 samples=0 window_minus1=0 group_minus1=1 adopt_case=0"}},
+		// At its limit activate exits 3, and the drag still goes with its own guards (#113).
+		{"a tear-off after activate ends at its limit", "shown activate_limit", two, []string{get, rowA, rowB},
+			[]string{"PASS PULLED-TAB: ", "windows=1->2 new_window=9"}},
+		{"activate fails", "shown activate_err", two, []string{get, rowA, rowB},
+			[]string{"FAIL PULLED-TAB: no frame for the tab LBA state"}},
 		{"a read with window -1 and a known group", "shown", two, []string{"tabs_get/seq=3/ms=50/tab=101/window=-1/group=7", rowA, rowB},
 			[]string{"PASS PULLED-TAB: ", "tabs_get=1 samples=0 window_minus1=1 group_minus1=0 adopt_case=1"}},
 		{"a split view with the same windows", "shown split", one, []string{get, "snap/seq=9/ms=100/tab=101/window=3/group=-1/split=4", rowB},

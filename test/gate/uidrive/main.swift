@@ -7,8 +7,9 @@
 // process above it.
 // Keys, clicks and drags reach the system through postGuarded only, and the guards
 // run before each key, click or drag. press and activate go to the pid through
-// the Accessibility API, so they need no guard. Usage is parsed in full before any
-// of this runs.
+// the Accessibility API, so they need no guard. activate then waits on the reads of
+// the guards of a key, and it sends no input. Usage is parsed in full before any of
+// this runs.
 import ApplicationServices
 import Foundation
 
@@ -31,7 +32,9 @@ let usageText = """
       press <pid> <select>           perform an action on one match
       windows <pid>                  print id, bounds and scale, front window first
       shot <pid> <png> [id]          capture one window of the pid to png
-      activate <pid>                 bring the pid to the front
+      activate <pid>                 bring the pid to the front, then read the front pid and the
+                                     key-focus check of a key every 0.1 s until both pass, at
+                                     most 30 reads; exit 3 at the limit
       key <pid> <spec>               send one key, such as cmd+shift+g or return, to the pid
       type <pid> <text>              send text to the pid, one guarded key at a time
       click <pid> <x> <y> [--right]  click at window points of the pid's front window
@@ -55,6 +58,11 @@ let usageText = """
                                      in screen points; apply the window check of click, or
                                      with match that of click-on, at screen point x,y to
                                      given rows as for key-focus-parse, with no path to input
+      activate-parse <pid> <read> [<read> ...]
+                                     apply the wait of activate to given reads, with no path to
+                                     input and no gap: each read is a line "front <pid>" or
+                                     "front unknown", then a line "windows unknown" or rows as
+                                     for key-focus-parse; the last read repeats to the limit
 
     select:
       --role <AXRole>     exact role
@@ -90,6 +98,10 @@ let dragFirstStep: CGFloat = 12
 let dragStepGap: useconds_t = 150_000
 let dragHoldSliceMs = 50
 let dragFrontCheckMs = 250
+// The wait of activate: about 3 s plus the reads, the 30 reads of INV_FRONT_TRIES of #106.
+// test/gate/README.md, Key focus, has the bounds.
+let activateReads = 30
+let activateGap: useconds_t = 100_000
 
 func die(_ code: Int32, _ message: String) -> Never {
     fputs("uidrive: \(message)\n", stderr)
@@ -467,6 +479,53 @@ func activeDisplays() -> [CGRect] {
     return ids.prefix(Int(count)).map { CGDisplayBounds($0) }
 }
 
+// MARK: - The wait of activate
+
+// The decision of the guards of a key on one read: the calls of the key path of postGuarded,
+// in its order, with its refusal texts. That path is not this function, so a change to one
+// needs the same change to the other. A window list that cannot be read ends a key with
+// exit 3, and here it is a fault, so the wait goes on. As in postGuarded, the window list
+// and the displays are read only after the front pid passes.
+func keyReadFault(
+    _ pid: pid_t, front: pid_t?, windows: @autoclosure () -> [WindowInfo]?,
+    displays: @autoclosure () -> [CGRect]
+) -> String? {
+    if let fault = frontFault(front: front, pid) { return fault }
+    guard let windows = windows() else { return noWindowListFault }
+    return keyFocusFault(pid, in: windows, displays: displays())
+}
+
+// The front pid and the window order change some time after AXFrontmost returns (#106,
+// #113). So activate reads until keyReadFault passes, with gap between reads and at most
+// activateReads reads. read gives the fault of read n. This is a wait and no guard: the
+// guards still run at each key, click and drag. At the limit it exits 3, a code that an AX
+// error (1) never has, so a caller can tell the two apart.
+func awaitKeyFocus(_ pid: pid_t, gap: useconds_t, since start: DispatchTime, _ read: (Int) -> String?) {
+    var n = 1
+    var fault = read(n)
+    while fault != nil && n < activateReads {
+        usleep(gap)
+        n += 1
+        fault = read(n)
+    }
+    let ms = (DispatchTime.now().uptimeNanoseconds - start.uptimeNanoseconds) / 1_000_000
+    if let fault { die(Exit.focusGuard, "activate: \(fault), after \(n) reads in \(ms) ms") }
+    print("activate \(pid): in front with key focus at read \(n), after \(ms) ms")
+}
+
+// One read of activate-parse: a line "front <pid>" or "front unknown", then a line
+// "windows unknown" or the rows of key-focus-parse. A bad line is a usage error.
+func parseFocusRead(_ text: String) -> (front: pid_t?, windows: [WindowInfo]?, displays: [CGRect]) {
+    let lines = text.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false)
+    let words = lines[0].split(separator: " ", omittingEmptySubsequences: false).map(String.init)
+    guard words.count == 2, words[0] == "front" else { usage("bad front line: \(lines[0])") }
+    let front = words[1] == "unknown" ? nil : parsePid(words[1])
+    let rest = lines.count == 2 ? String(lines[1]) : ""
+    if rest.trimmingCharacters(in: .newlines) == "windows unknown" { return (front, nil, []) }
+    let (windows, displays) = parseWindowRows(rest)
+    return (front, windows, displays)
+}
+
 enum Input {
     case key(down: CGEvent, up: CGEvent)
     case click(tool: String, x: Double, y: Double, right: Bool)
@@ -701,9 +760,12 @@ func clickTarget(_ pid: pid_t, _ x: Double, _ y: Double) -> CGPoint {
         displays: activeDisplays())
 }
 
+// The refusal of a guard, and a fault of the wait of activate, when the list cannot be read.
+let noWindowListFault = "focus guard: no window list"
+
 func onScreenWindows() -> [WindowInfo] {
     guard let all = windowList(.optionOnScreenOnly) else {
-        die(Exit.focusGuard, "focus guard: no window list")
+        die(Exit.focusGuard, noWindowListFault)
     }
     return all
 }
@@ -1070,9 +1132,14 @@ func run(_ command: Command) {
     case .shot(let pid, let png, let id):
         takeShot(pid, png, id)
     case .activate(let pid):
+        let start = DispatchTime.now()
         let status = AXUIElementSetAttributeValue(
             axApp(pid), kAXFrontmostAttribute as CFString, kCFBooleanTrue)
         if status != .success { die(Exit.error, "AXFrontmost failed: AXError \(status.rawValue)") }
+        awaitKeyFocus(pid, gap: activateGap, since: start) { _ in
+            keyReadFault(
+                pid, front: frontPid(), windows: windowList(.optionOnScreenOnly), displays: activeDisplays())
+        }
     case .key(let pid, let key):
         postGuarded(pid, keyEvents(code: key.code, flags: key.flags))
         usleep(keyGap)
@@ -1115,6 +1182,16 @@ if arguments.first == "click-point-parse" {
     let (windows, displays) = parseWindowRows(arguments[4])
     let match = arguments.count == 6 ? parseMatchFrame(arguments[5]) : nil
     _ = checkedPoint(pid, point, in: windows, displays: displays, matchWindow: match)
+    exit(0)
+}
+if arguments.first == "activate-parse" {
+    if arguments.count < 3 { usage("wrong arguments for activate-parse") }
+    let pid = parsePid(arguments[1])
+    let reads = arguments.dropFirst(2).map(parseFocusRead)
+    awaitKeyFocus(pid, gap: 0, since: DispatchTime.now()) { n in
+        let read = reads[min(n, reads.count) - 1]
+        return keyReadFault(pid, front: read.front, windows: read.windows, displays: read.displays)
+    }
     exit(0)
 }
 run(parse(arguments))
