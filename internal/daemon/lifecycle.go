@@ -45,11 +45,12 @@ type timings struct {
 	windowEnd     <-chan time.Time // If not nil, a receive on it ends that wait, and launchWait does not.
 	startedRead   chan<- struct{}  // If not nil, the launch window sends on it when started becomes true, with no wait for a taker.
 	progressEvery time.Duration    // The gap between progress notes on an open prompt.
+	tokenRead     chan<- struct{}  // If not nil, waitRun sends on it after it reads the token and makes its ticker or none, with no wait for a taker.
 }
 
 // defaultTimings returns the timings of a normal run. Spec 17.1 sets all of them but
-// serveWait and progressEvery, which are choices of this code, and windowEnd and
-// startedRead, which only a test sets.
+// serveWait and progressEvery, which are choices of this code, and windowEnd,
+// startedRead, and tokenRead, which only a test sets.
 func defaultTimings() timings {
 	return timings{
 		startWait:   2 * time.Second,

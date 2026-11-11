@@ -478,21 +478,27 @@ func m1WantListsRun(t *testing.T, out string, want int) {
 }
 
 // The guard stops the --index 0 try, because exit 5 comes before it reads the front
-// pid. The activate and the second try must still follow.
+// pid. The activate and the second try must still follow, also when activate ends at its
+// limit with exit 3 (#113): the guards of the second click decide.
 func TestM1ChromeStubFocusAfterManyMatches(t *testing.T) {
 	t.Parallel()
-	dir := cc2Stubs(t, cc2Canned())
-	r := cc2RunScript(t, cc2Copy(t), dir, "focus-index", dir)
-	if r.code != 0 {
-		t.Fatalf("exit %d\n%s", r.code, r.out)
-	}
-	ui := cc2UILines(r.log)
-	at := slices.IndexFunc(ui, func(line string) bool { return strings.HasPrefix(line, "uidrive activate") })
-	if at < 1 || at+1 >= len(ui) {
-		t.Fatalf("no activate between two tries: %q\n%s", ui, r.out)
-	}
-	if !strings.Contains(ui[at-1], "--index 0") || !strings.HasPrefix(ui[at+1], "uidrive click-on") {
-		t.Errorf("around the activate: %q", ui[at-1:at+2])
+	for _, mode := range []string{"focus-index", "focus-index-limit"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			dir := cc2Stubs(t, cc2Canned())
+			r := cc2RunScript(t, cc2Copy(t), dir, mode, dir)
+			if r.code != 0 {
+				t.Fatalf("exit %d\n%s", r.code, r.out)
+			}
+			ui := cc2UILines(r.log)
+			at := slices.IndexFunc(ui, func(line string) bool { return strings.HasPrefix(line, "uidrive activate") })
+			if at < 1 || at+1 >= len(ui) {
+				t.Fatalf("no activate between two tries: %q\n%s", ui, r.out)
+			}
+			if !strings.Contains(ui[at-1], "--index 0") || !strings.HasPrefix(ui[at+1], "uidrive click-on") {
+				t.Errorf("around the activate: %q", ui[at-1:at+2])
+			}
+		})
 	}
 }
 
@@ -505,6 +511,7 @@ func TestM1ChromeStubFailures(t *testing.T) {
 		{name: "ps with an extra flag", mode: "ps-flag", id: "T19", reason: "ps line"},
 		{name: "click-on exits 5 twice", mode: "five-twice", id: "T19", reason: "--index 0 exited with 5"},
 		{name: "focus guard", mode: "focus", id: "T19", reason: "click-on Confirm exited with 3"},
+		{name: "activate with an AX error", mode: "focus-index-error", id: "T19", reason: "uidrive activate exited with 1"},
 		{name: "probe exits with a fault", mode: "probe-exit", id: "T19", reason: "probe exited with 7, see "},
 		{name: "pid that is not a number", mode: "bad-adopt", id: "T19", reason: "no plain pid"},
 		{name: "other extension ID", mode: "other-id", id: "UC12", reason: "extension ID bbbb"},

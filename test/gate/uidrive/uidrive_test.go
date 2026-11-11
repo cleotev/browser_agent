@@ -78,15 +78,8 @@ func buildUidrive(t *testing.T) string {
 
 func exitCode(t *testing.T, bin string, args ...string) int {
 	t.Helper()
-	err := exec.Command(bin, args...).Run()
-	if err == nil {
-		return 0
-	}
-	var exit *exec.ExitError
-	if !errors.As(err, &exit) {
-		t.Fatalf("run uidrive %q: %v", args, err)
-	}
-	return exit.ExitCode()
+	_, _, code := runOut(t, bin, args...)
+	return code
 }
 
 func TestGuardPidOneExitsThree(t *testing.T) {
@@ -465,20 +458,151 @@ func TestClickPointParse(t *testing.T) {
 			t.Errorf("%s: exit %d, want %d", c.name, got, c.want)
 		}
 	}
+	// With a match window, as from click-on, the top window at the point must also have the
+	// frame of the window of the match, so a second window of the pid cannot take the click.
+	// sameFrame passes a difference of up to 1 point in each part, and each row here fails
+	// when sameFrame breaks (#114). The point 410,820 is inside rowChrome and rowChromeFull.
+	const chromeFrame = "22 52 1200 923" // The frame of rowChrome.
+	for _, c := range []struct {
+		name, rows, match string
+		want              int
+	}{
+		{"the frame of the match", with(rowChrome), chromeFrame, 0},
+		{"a frame within a fraction of a point", with(rowChrome), "22.5 51.5 1200.25 923.75", 0},
+		{"a frame 1 point off in each part", with(rowChrome), "23 51 1201 922", 0},
+		{"a second window of the pid on top", with(rowChromeFull, rowChrome), chromeFrame, exitFocusGuard},
+		{"the second window of the pid is the match", with(rowChromeFull, rowChrome), "0 0 1920 1080", 0},
+		{"x more than 1 point off", with(rowChrome), "23.5 52 1200 923", exitFocusGuard},
+		{"y more than 1 point off", with(rowChrome), "22 50.5 1200 923", exitFocusGuard},
+		{"the width more than 1 point off", with(rowChrome), "22 52 1201.5 923", exitFocusGuard},
+		{"the height more than 1 point off", with(rowChrome), "22 52 1200 921.5", exitFocusGuard},
+		// The match is compared with the top window in layer 0, not with the Cursor window over
+		// it, which a click still passes (#110).
+		{"the Cursor window over the match", with(rowCursorNamed, rowChrome), chromeFrame, 0},
+	} {
+		if got := exitCode(t, bin, "click-point-parse", "476", "410", "820", c.rows, c.match); got != c.want {
+			t.Errorf("%s: exit %d, want %d", c.name, got, c.want)
+		}
+	}
+	// A display left of the main display has negative screen points, so x and y of a match
+	// can be negative.
+	if got := exitCode(t, bin, "click-point-parse", "476", "-800", "400",
+		rows(rowDisplay, "display -1280 0 1280 800", "window 16 476 0 -1200 100 800 600"),
+		"-1200 100 800 600"); got != 0 {
+		t.Errorf("a match left of the main display: exit %d, want 0", got)
+	}
 	for _, args := range [][]string{
 		{"click-point-parse"},
 		{"click-point-parse", "476"},
 		{"click-point-parse", "476", "410", "820"},
-		{"click-point-parse", "476", "410", "820", rowChrome, "extra"},
+		{"click-point-parse", "476", "410", "820", rowChrome, chromeFrame, "extra"},
 		{"click-point-parse", "abc", "410", "820", rowChrome},
 		{"click-point-parse", "476", "x", "820", rowChrome},
 		{"click-point-parse", "476", "410", "nan", rowChrome},
 		{"click-point-parse", "476", "410", "inf", rowChrome},
 		{"click-point-parse", "476", "410", "820", "window 1 2 3"},
+		{"click-point-parse", "476", "410", "820", rowChrome, ""},
+		{"click-point-parse", "476", "410", "820", rowChrome, "22 52 1200"},
+		{"click-point-parse", "476", "410", "820", rowChrome, chromeFrame + " 1"},
+		{"click-point-parse", "476", "410", "820", rowChrome, "22 52 1200 x"},
+		{"click-point-parse", "476", "410", "820", rowChrome, "nan 52 1200 923"},
+		{"click-point-parse", "476", "410", "820", rowChrome, "22 inf 1200 923"},
+		{"click-point-parse", "476", "410", "820", rowChrome, "22 52 -1 923"},
+		{"click-point-parse", "476", "410", "820", rowChrome, "22 52 1200 -0.5"},
+		{"click-point-parse", "476", "1500", "1000", rowChrome, "x"}, // No window is at 1500,1000: a bad match is a usage error, not a refusal.
 	} {
 		if got := exitCode(t, bin, args...); got != exitUsage {
 			t.Errorf("%q: exit %d, want %d", args, got, exitUsage)
 		}
+	}
+}
+
+// runOut runs uidrive and returns its stdout, its stderr, and its exit code.
+func runOut(t *testing.T, bin string, args ...string) (string, string, int) {
+	t.Helper()
+	var stdout, stderr strings.Builder
+	cmd := exec.Command(bin, args...)
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := cmd.Run(); err != nil {
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) {
+			t.Fatalf("run uidrive %q: %v", args, err)
+		}
+	}
+	return stdout.String(), stderr.String(), cmd.ProcessState.ExitCode()
+}
+
+// focusRead is one read of activate-parse: the front pid, then the rows.
+func focusRead(front, rows string) string { return "front " + front + "\n" + rows }
+
+// The wait of activate (#113) ends at the first read where the front guard and the
+// key-focus check of a key both pass, and at the limit of 30 reads it exits 3 with the last
+// fault, which an AX error (exit 1) never gives. activate-parse runs that wait on given reads
+// with no gap and no path to input, so this holds the rule with no activate.
+func TestActivateParse(t *testing.T) {
+	t.Parallel()
+	bin := buildUidrive(t)
+	const limit = 30
+	front := focusRead("476", with(rowChrome, rowTerminal))
+	panel := focusRead("476", with(rowPanel, rowChrome))
+	for _, c := range []struct {
+		name  string
+		reads []string
+		read  int // The read that passes, or 0 for the limit.
+		fault string
+	}{
+		{"in front at once", []string{front}, 1, ""},
+		{"the front comes late", []string{focusRead("unknown", with(rowChrome)), focusRead("547", with(rowTerminal, rowChrome)), front}, 3, ""},
+		{"key focus comes late", []string{panel, panel, front}, 3, ""},
+		{"the windows that take no key", []string{focusRead("476", with(rowCursor, rowCursorNamed, rowMenuBarItem, rowSystemFull, rowMenu, rowChrome))}, 1, ""},
+		{"no window of the pid, as for cmd+n", []string{focusRead("476", with(rowTerminal))}, 1, ""},
+		{"no window list, then a list", []string{focusRead("476", "windows unknown"), front}, 2, ""},
+		{"no window list and a newline, then a list", []string{focusRead("476", "windows unknown\n"), front}, 2, ""},
+		{"a pass at the last read", append(slices.Repeat([]string{panel}, limit-1), front), limit, ""},
+		{"the front never comes", []string{focusRead("999", with(rowChrome))}, 0, "front pid is 999, not 476"},
+		{"the front stays unknown", []string{focusRead("unknown", with(rowChrome))}, 0, "front unknown"},
+		{"a panel stays above", []string{panel}, 0, "pid 900 has window 30 in layer 3 above pid 476"},
+		{"a panel in layer 0 stays above", []string{focusRead("476", with(rowPanelL0, rowChrome))}, 0, "pid 900 has window 31 in layer 0 above pid 476"},
+		{"no window list to the end", []string{focusRead("476", "windows unknown")}, 0, "no window list"},
+		{"a pass one read past the limit", append(slices.Repeat([]string{panel}, limit), front), 0, "pid 900 has window 30 in layer 3 above pid 476"},
+	} {
+		stdout, stderr, code := runOut(t, bin, slices.Concat([]string{"activate-parse", "476"}, c.reads)...)
+		if c.read > 0 {
+			want := fmt.Sprintf("activate 476: in front with key focus at read %d, after ", c.read)
+			if code != 0 || !strings.HasPrefix(stdout, want) || stderr != "" {
+				t.Errorf("%s: exit %d, stdout %q, stderr %q, want exit 0 and %q", c.name, code, stdout, stderr, want)
+			}
+			continue
+		}
+		want := fmt.Sprintf("uidrive: activate: focus guard: %s, after %d reads in ", c.fault, limit)
+		if code != exitFocusGuard || !strings.HasPrefix(stderr, want) || stdout != "" {
+			t.Errorf("%s: exit %d, stdout %q, stderr %q, want exit %d and %q", c.name, code, stdout, stderr, exitFocusGuard, want)
+		}
+	}
+	for _, args := range [][]string{
+		{"activate-parse"},
+		{"activate-parse", "476"},
+		{"activate-parse", "abc", front},
+		{"activate-parse", "476", ""},
+		{"activate-parse", "476", "fron 476"},
+		{"activate-parse", "476", "front"},
+		{"activate-parse", "476", "front  476"},
+		{"activate-parse", "476", "front 476 extra"},
+		{"activate-parse", "476", "front x"},
+		{"activate-parse", "476", "front 0"},
+		{"activate-parse", "476", "front 476\nwindows unknown\n" + rowChrome},
+		{"activate-parse", "476", "front 476\nwindow 1 2 3"},
+		{"activate-parse", "476", front, "front x"}, // All reads are parsed before the wait.
+		{"usage-check", "activate"},
+		{"usage-check", "activate", "x"},
+		{"usage-check", "activate", "1", "2"},
+	} {
+		if got := exitCode(t, bin, args...); got != exitUsage {
+			t.Errorf("%q: exit %d, want %d", args, got, exitUsage)
+		}
+	}
+	if got := exitCode(t, bin, "usage-check", "activate", "476"); got != 0 {
+		t.Errorf("usage-check activate 476: exit %d, want 0", got)
 	}
 }
 
