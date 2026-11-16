@@ -76,7 +76,7 @@ These rules come from the research and appear in spec sections 3, 5, and 6:
 
 ## Milestones and acceptance tests
 
-M1 skeleton, M2 core and safety, M3 client/model conformance, M4 P1 tools, M5 packaging for others, M6 relay. Acceptance tests T1 to T26 are in spec section 10, where T26 comes after T22. Each milestone lists the tests it must pass (section 13).
+M1 skeleton, M2 core and safety in two parts (M2.1 the hands on local test pages, then M2.2 safety; decision 2026-11-15), M3 client/model conformance, M4 P1 tools, M5 packaging for others, M6 relay. Acceptance tests T1 to T26 are in spec section 10, where T26 comes after T22. Each milestone lists the tests it must pass (section 13).
 
 ## Existing scripts (not part of LBA)
 
