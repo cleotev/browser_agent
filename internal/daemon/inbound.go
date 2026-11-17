@@ -58,7 +58,7 @@ func (d *Daemon) inbound(l *link, e proto.Envelope) {
 			// The host sends an event with no client to every daemon, so such a
 			// group_lost is not this client's. The MCP event needs a tab id.
 			if e.Client != "" && len(e.TabIDs) > 0 {
-				d.events.add(e)
+				d.events.add(l, e)
 			}
 		}
 	}

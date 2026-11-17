@@ -16,13 +16,17 @@ type eventQueue struct {
 	items []proto.Envelope
 }
 
-// add puts e at the end of the queue and blocks no tab. A group_lost goes here: its
-// tabs left the agent set, so a later call on one gets unknown_tab from the
-// extension (spec 17.3, Events, item 3).
-func (q *eventQueue) add(e proto.Envelope) {
+// add puts e at the end of the queue and frees its tabs from the blocked set of l.
+// A group_lost goes here: its tabs left the agent set, so a later call on one must
+// reach the extension and get unknown_tab, also after an earlier detach of the tab
+// (spec 17.3, Events, item 3).
+func (q *eventQueue) add(l *link, e proto.Envelope) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	q.items = append(q.items, e)
+	for _, tab := range e.TabIDs {
+		delete(l.blocked, tab)
+	}
 }
 
 // push adds e to the end of the queue, and its tabs to the blocked set of l. One

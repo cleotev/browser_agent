@@ -117,8 +117,9 @@ func maskArgs(def *toolDef, args json.RawMessage) json.RawMessage {
 }
 
 // maskValue returns the value of key on an audit line. A value stays only if the
-// table of def allows its field and it has the form of the field's kind, or of its
-// name on auditForms.
+// table of def allows its field and it has the form of its name on auditForms, or
+// else of the field's kind. The name comes first, so the limits of spec 17.3 hold
+// whatever kind a tool row gives the field.
 func maskValue(def *toolDef, key string, value []byte) json.RawMessage {
 	if def == nil {
 		return maskedValue
@@ -127,25 +128,24 @@ func maskValue(def *toolDef, key string, value []byte) json.RawMessage {
 	if i < 0 || !def.fields[i].log {
 		return maskedValue
 	}
+	if form, ok := auditForms[key]; ok {
+		if out, ok := form(value); ok {
+			return out
+		}
+		return maskedValue
+	}
 	switch f := def.fields[i]; f.kind {
 	case kindTabID, kindMaxChars:
 		if checkField(f, value, new(checkedArgs)) == nil {
 			return value
 		}
-		return maskedValue
 	case kindURL, kindHistoryURL:
 		if s, ok := jsonString(value); ok {
 			out, _ := proto.EncodeValue(maskURL(s)) // A string always encodes.
 			return out
 		}
-		return maskedValue
 	}
-	if form, ok := auditForms[key]; ok {
-		if out, ok := form(value); ok {
-			return out
-		}
-	}
-	return maskedValue // A text kind, or a later field, stays masked until a case names it.
+	return maskedValue // A text kind, or a later kind, stays masked until a case names it.
 }
 
 // auditForm returns the form of value that an audit line keeps, and reports false

@@ -2,7 +2,6 @@ package daemon
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"os"
 	"slices"
@@ -337,14 +336,12 @@ func cleanResult(raw json.RawMessage) (map[string]json.RawMessage, bool) {
 
 // takeImage removes data from the fields of a screenshot result and returns the PNG
 // that it encodes (D28). It reports false if data is not a base64 string of at
-// least one byte.
+// least one byte. encoding/json decodes a []byte from standard base64, so the PNG
+// comes out of the JSON string with no copy of the base64 text.
 func takeImage(fields map[string]json.RawMessage) ([]byte, bool) {
-	var data string
-	if json.Unmarshal(fields["data"], &data) != nil {
-		return nil, false
-	}
+	var image []byte
+	err := json.Unmarshal(fields["data"], &image)
 	delete(fields, "data")
-	image, err := base64.StdEncoding.DecodeString(data)
 	return image, err == nil && len(image) > 0
 }
 

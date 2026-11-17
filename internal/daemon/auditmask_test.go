@@ -447,4 +447,10 @@ func TestAuditFormsKeepOnlyTheirForm(t *testing.T) {
 			t.Errorf("%s is on the allow list", key)
 		}
 	}
+	// The form of the name wins over the kind of the row: max_items keeps its
+	// limit of 500 on a row with the kind of max_chars.
+	counted := &toolDef{name: "read_page", fields: []field{{name: "max_items", kind: kindMaxChars, log: true}}}
+	if got := maskArgs(counted, json.RawMessage(`{"max_items":501}`)); string(got) != `{"max_items":"***"}` {
+		t.Errorf("max_items 501 on a max_chars row: got %s", got)
+	}
 }
