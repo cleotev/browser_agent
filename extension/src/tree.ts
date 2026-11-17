@@ -16,7 +16,7 @@ export { staleRefError };
 
 export const TREE_METHOD = "Accessibility.getFullAXTree";
 export const REF_LIMIT = 999_999; // The ref pattern of the schema: ^e[1-9][0-9]{0,5}$.
-export const VALUE_LIMIT = 200; // Code points (spec 17.3, Results, item 1).
+const VALUE_LIMIT = 200; // Code points (spec 17.3, Results, item 1).
 const CANVAS_ITEMS = 5; // A canvas page has fewer interactive items (D31).
 
 // The roles of filter interactive (spec 17.3, Refs, item 6, D43). `Date` is in the
@@ -480,6 +480,17 @@ export function nodeOf(
     if (node !== undefined) return { role: text(node.role?.value), name: text(node.name?.value) };
   }
   return undefined;
+}
+
+// The row of a node of the stored tree, by its session and its backend node id.
+export function rowOf(tabId: number, sessionId: string | undefined, backendNodeId: number): Row | undefined {
+  return tableOf(tabId)?.rows.find((row) => row.backendNodeId === backendNodeId && row.sessionId === sessionId);
+}
+
+// A value of a row can be cut: it has VALUE_LIMIT code points. A string has at least as
+// many UTF-16 units as code points, so the length check comes first.
+export function mayBeCut(value: string): boolean {
+  return value.length >= VALUE_LIMIT && [...value].length >= VALUE_LIMIT;
 }
 
 // 0 before the first read of the tab.

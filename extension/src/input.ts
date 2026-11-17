@@ -58,9 +58,9 @@ export function buttonsDown(tabId: number): MouseButton[] {
   return [...(pointers.get(tabId)?.down ?? [])];
 }
 
-// The seam for drag (#134): drag sets it from its press to its release, so that Stop
-// also cancels the drag (spec 17.3, Stop, item 2, D16). A reset clears it.
-export function setDragging(tabId: number, dragging: boolean): void {
+// The drag state: dragTo sets it from its press to its end, so that Stop also cancels
+// the drag (spec 17.3, Stop, item 2, D16). A reset clears it.
+function setDragging(tabId: number, dragging: boolean): void {
   const pointer = dragging ? pointerOf(tabId) : pointers.get(tabId);
   if (pointer !== undefined) pointer.dragging = dragging;
 }

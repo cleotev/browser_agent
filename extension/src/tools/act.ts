@@ -10,21 +10,21 @@ import { withCall } from "../cdp.js";
 import { detachedError, isNoDialog, noDialogError, staleSessionError } from "../cdp_errors.js";
 import { dialogClosed, dialogOf, keepReply, raceDialog, takeReply } from "../dialog.js";
 import type { ToolCall, ToolHandler } from "../dispatch.js";
-import { ToolError, objectOf, text } from "../dispatch.js";
+import { ToolError, text } from "../dispatch.js";
 import { isLoopback, siteNotAllowedError } from "../guard.js";
 import type { MouseButton, Point } from "../input.js";
 import { clickAt, dragTo, modifierMask, wheelAt, wheelSteps } from "../input.js";
 import { commandsOf, keyOf, onMac, pressKey, pressText, typeText } from "../keys.js";
-import type { DomNode, NodeRef, Viewport } from "../locate.js";
-import { aimPoint, aimRef, attributeOf, describe, scrollRef, viewportOf } from "../locate.js";
+import type { NodeRef, Viewport } from "../locate.js";
+import { aimPoint, aimRef, attributeOf, collapse, describe, optionsOf, scrollRef, viewportOf } from "../locate.js";
 import { newTabOf } from "../new_tab.js";
 import type { ItemState, ProtocolError } from "../proto.js";
 import type { QuietResult } from "../quiet.js";
 import { quietMark, quietWait, withDialog } from "../quiet.js";
 import type { Shot } from "../tab_state.js";
-import { frameOf, frameSession, shotOf, stateOf } from "../tab_state.js";
+import { frameOf, frameSession, hasFrameSessions, shotOf } from "../tab_state.js";
 import { loadedPage } from "../tab_read.js";
-import { VALUE_LIMIT, nodeOf, pageItems, resolveRef, tableOf } from "../tree.js";
+import { mayBeCut, nodeOf, pageItems, resolveRef, rowOf, tableOf } from "../tree.js";
 
 export const DEFAULT_QUIET_MS = 1_500; // The daemon sends quiet_ms on every act (D18).
 export const ACT_ITEMS = 20; // At most, with page_changed (spec 17.3, Results, item 3).
@@ -37,8 +37,9 @@ export type ActBody = {
 
 export type ActStep = (session: CdpSession, call: ToolCall) => Promise<ActBody>;
 
-// The `method` of an act result (spec 17.3, Results, item 3).
-export type ActMethod = "fallback" | "keys" | "script";
+// The `method` of an act result (spec 17.3, Results, item 3). The I8 record confirms
+// type-ahead, so `script` never comes (the record of #134).
+type ActMethod = "fallback" | "keys";
 
 // The page point of a target, found inside focus emulation.
 export type Aim = (session: CdpSession) => Promise<Point>;
@@ -46,13 +47,21 @@ export type Aim = (session: CdpSession) => Promise<Point>;
 // A target after the checks that send nothing (aimOf). A ref has its node, role, and
 // states from the tree. `aim` runs inside focus emulation and gives the page point and
 // the node there: the ref node, or the node of the hit test of a point. `moved` is true
-// when the aim scrolled the page, and with `scroll` false a ref does not scroll.
+// when the aim scrolled the page.
 interface Target {
   ref?: string;
   role?: string;
   state: readonly ItemState[];
   node?: NodeRef;
-  aim(session: CdpSession, scroll?: boolean): Promise<{ at: Point; node: NodeRef; moved: boolean }>;
+  aim(session: CdpSession): Promise<{ at: Point; node: NodeRef; moved: boolean }>;
+}
+
+// A ref after the checks that send nothing: the ref, and the guard of its frame.
+interface RefTarget {
+  ref: string;
+  role: string;
+  state: readonly ItemState[];
+  node: NodeRef;
 }
 
 function disabledError(ref: string): ProtocolError {
@@ -116,24 +125,22 @@ export function cssPoint(tabId: number, point: unknown): Point {
 // the hit frame for a point. The daemon sends exactly one of ref and point.
 function targetOf(tabId: number, args: Record<string, unknown>): Target {
   if (typeof args.ref === "string") {
-    const ref = args.ref;
-    const target = resolveRef(tabId, ref);
-    guardFrame(tabId, target.frameId);
+    const target = refTarget(tabId, args.ref);
+    const { ref, node } = target;
     if (target.state.includes("disabled")) throw new ToolError(disabledError(ref));
-    const node = { sessionId: target.sessionId, backendNodeId: target.backendNodeId };
-    return {
-      ref,
-      role: target.role,
-      state: target.state,
-      node,
-      aim: async (session, scroll) => ({ ...(await aimRef(session, tabId, ref, node, scroll)), node }),
-    };
+    return { ...target, aim: async (session) => ({ ...(await aimRef(session, tabId, ref, node)), node }) };
   }
   const point = cssPoint(tabId, args.point);
   return {
     state: [],
     aim: async (session) => ({ at: point, node: await guardPoint(session, tabId, point), moved: false }),
   };
+}
+
+function refTarget(tabId: number, ref: string): RefTarget {
+  const target = resolveRef(tabId, ref);
+  guardFrame(tabId, target.frameId);
+  return { ref, role: target.role, state: target.state, node: { sessionId: target.sessionId, backendNodeId: target.backendNodeId } };
 }
 
 // A point in CSS pixels of the viewport: the viewport check, the hit test, and the
@@ -298,7 +305,8 @@ async function focusRef(session: CdpSession, tabId: number, target: Target): Pro
   await focusNode(session, tabId, (await target.aim(session)).node);
 }
 
-// DOM.focus in the session of the node.
+// DOM.focus goes to the session of the node, and the key events after it to the top
+// session (spec 17.3, Frames).
 async function focusNode(session: CdpSession, tabId: number, node: NodeRef): Promise<void> {
   await session.send(tabId, "DOM.focus", { backendNodeId: node.backendNodeId }, node.sessionId);
 }
@@ -341,19 +349,16 @@ const keyAction: ActStep = (session, call) => {
 // The wheel point of scroll by dx and dy: `point`, or the center of the viewport. It
 // gets the checks of a point target, so a wheel over a frame of another site is refused.
 async function wheelPoint(session: CdpSession, tabId: number, point: Point | undefined): Promise<Point> {
-  if (point !== undefined) {
-    await guardPoint(session, tabId, point);
-    return point;
-  }
   const view = await viewportOf(session, tabId);
-  const center = { x: Math.floor(view.width / 2), y: Math.floor(view.height / 2) };
-  await guardPoint(session, tabId, center, view);
-  return center;
+  const at = point ?? { x: Math.floor(view.width / 2), y: Math.floor(view.height / 2) };
+  await guardPoint(session, tabId, at, view);
+  return at;
 }
 
-// scroll (spec 18, item 8): with a ref, the wheel steps of #131 toward the node, then
-// DOM.scrollIntoViewIfNeeded after WHEEL_STEPS, with method fallback. A scroll does not
-// act on the node, so a disabled ref scrolls too. With dx and dy, wheel steps of at
+// scroll (spec 18, item 8): with a ref, the wheel steps of #131 toward the node, and
+// DOM.scrollIntoViewIfNeeded with method fallback after WHEEL_STEPS or when another node
+// is at its center (scrollRef). A scroll does not act on the node, so a disabled ref
+// scrolls too. With dx and dy, wheel steps of at
 // most WHEEL_DELTA px at the wheel point. A step can bring a frame of another site
 // under the point, and such a frame has its own session (the I3 record), so on a tab
 // with frame sessions each step gets the checks of the point again.
@@ -361,9 +366,7 @@ const scrollAction: ActStep = (session, call) => {
   const tabId = call.args.tab_id as number;
   const { ref } = call.args;
   if (typeof ref === "string") {
-    const target = resolveRef(tabId, ref);
-    guardFrame(tabId, target.frameId);
-    const node = { sessionId: target.sessionId, backendNodeId: target.backendNodeId };
+    const { node } = refTarget(tabId, ref);
     return actOn(session, call, async () => ((await scrollRef(session, tabId, ref, node)) ? "fallback" : undefined));
   }
   const point = call.args.point === undefined ? undefined : cssPoint(tabId, call.args.point);
@@ -372,48 +375,11 @@ const scrollAction: ActStep = (session, call) => {
   return actOn(session, call, async () => {
     const at = await wheelPoint(session, tabId, point);
     for (const [index, [deltaX, deltaY]] of wheelSteps(dx, dy).entries()) {
-      if (index > 0 && (stateOf(tabId)?.sessions.size ?? 0) > 0) await guardPoint(session, tabId, at);
+      if (index > 0 && hasFrameSessions(tabId)) await guardPoint(session, tabId, at);
       await wheelAt(session, tabId, at, deltaX, deltaY);
     }
   });
 };
-
-// An option of a <select>: its label and its value, as HTMLOptionElement gives them.
-interface SelectOption {
-  label: string;
-  value: string;
-}
-
-// The HTML white space of a label collapses to one space, with none at the ends. Other
-// white space, as a no-break space, stays.
-function collapse(value: string): string {
-  return value.replace(/[\t\n\f\r ]+/g, " ").replace(/^ | $/g, "");
-}
-
-function childrenOf(node: DomNode): DomNode[] {
-  return Array.isArray(node.children) ? node.children.map((child) => objectOf(child) as DomNode) : [];
-}
-
-// The text of the text nodes under a described node.
-function textOf(node: DomNode): string {
-  return text(node.nodeName) === "#text" ? text(node.nodeValue) : childrenOf(node).map(textOf).join("");
-}
-
-// The options of a described <select> in page order, also in an <optgroup>. The label
-// is the label attribute, else the text, and the value is the value attribute, else the
-// text (the HTML spec, from general knowledge).
-function optionsOf(select: DomNode): SelectOption[] {
-  const options: SelectOption[] = [];
-  for (const child of childrenOf(select)) {
-    if (text(child.nodeName).toUpperCase() !== "OPTION") {
-      options.push(...optionsOf(child));
-      continue;
-    }
-    const own = collapse(textOf(child));
-    options.push({ label: collapse(attributeOf(child, "label") ?? "") || own, value: attributeOf(child, "value") ?? own });
-  }
-  return options;
-}
 
 // A <select> option with a label or a value that is not on the list (spec 17.3, Select).
 function noOptionError(): ProtocolError {
@@ -450,17 +416,15 @@ function notChosenError(ref: string): ProtocolError {
 // longer in the tree, as after a navigation by its change handler, or a list box, which
 // has no value.
 function shownValue(tabId: number, node: NodeRef): string | undefined {
-  const row = tableOf(tabId)?.rows.find(
-    (entry) => entry.backendNodeId === node.backendNodeId && entry.sessionId === node.sessionId,
-  );
+  const row = rowOf(tabId, node.sessionId, node.backendNodeId);
   return row?.role === "combobox" ? (row.value ?? "") : undefined;
 }
 
-// A value of the tree shows a label. The tree cuts a value at VALUE_LIMIT code points
-// (spec 17.3, Results, item 1), so a value that long shows the start of the label.
+// A value of the tree shows a label. The tree cuts a value before its white space
+// collapses (spec 17.3, Results, item 1), so a cut value shows the start of the label.
 function showsLabel(value: string, label: string): boolean {
   const shown = collapse(value);
-  return [...value].length >= VALUE_LIMIT ? label.startsWith(shown) : shown === label;
+  return mayBeCut(value) ? label.startsWith(shown) : shown === label;
 }
 
 // select (spec 17.3, Select, D13, and the I8 record): the node must be a <select> with
@@ -472,13 +436,14 @@ function showsLabel(value: string, label: string): boolean {
 // show the label.
 const selectAction: ActStep = async (session, call) => {
   const tabId = call.args.tab_id as number;
-  const target = targetOf(tabId, call.args);
-  const ref = target.ref!; // select takes a ref only (the daemon checks it).
+  const target = targetOf(tabId, call.args); // select takes a ref only (the daemon checks it).
+  const ref = target.ref!;
   const node = target.node!;
   const wanted = text(call.args.option);
-  let label: string | undefined;
+  let label = "";
   const body = await actOn(session, call, async () => {
-    const described = await describe(session, tabId, node, true);
+    // The options are children of the <select>, so the read does not pierce.
+    const described = await describe(session, tabId, node, true, false);
     if (text(described.nodeName).toUpperCase() !== "SELECT") {
       throw new ToolError(wrongNodeError(ref, target.role, "not a select list", "select needs a <select> list."));
     }
@@ -491,12 +456,13 @@ const selectAction: ActStep = async (session, call) => {
     }
     await focusNode(session, tabId, node);
     label = option.label;
-    const shown = shownValue(tabId, node);
-    if (shown === undefined || !showsLabel(shown, label)) await pressText(session, tabId, label);
+    const before = shownValue(tabId, node);
+    if (before === undefined || !showsLabel(before, label)) await pressText(session, tabId, label);
     return "keys";
   });
-  const shown = label === undefined || body.result.dialog !== undefined ? undefined : shownValue(tabId, node);
-  if (shown !== undefined && !showsLabel(shown, label!)) throw new ToolError(notChosenError(ref));
+  // With no dialog, the steps ran to their end and set the label.
+  const after = body.result.dialog === undefined ? shownValue(tabId, node) : undefined;
+  if (after !== undefined && !showsLabel(after, label)) throw new ToolError(notChosenError(ref));
   return body;
 };
 
@@ -520,16 +486,14 @@ const dragAction: ActStep = (session, call) => {
   const from = targetOf(tabId, call.args);
   const to = targetOf(tabId, { ref: call.args.to_ref, point: call.args.to_point });
   return actOn(session, call, async () => {
-    let start = await from.aim(session);
+    let start = (await from.aim(session)).at;
     const end = await to.aim(session);
     if (end.moved) {
       if (from.ref === undefined) throw new ToolError(apartError());
-      start = await from.aim(session, false).catch((thrown: unknown) => {
-        // The only bad_args of the aim of a ref is the source out of view.
-        throw thrown instanceof ToolError && thrown.error.code === "bad_args" ? new ToolError(apartError()) : thrown;
-      });
+      const again = { scroll: false, hidden: apartError() };
+      start = (await aimRef(session, tabId, from.ref, from.node!, again)).at;
     }
-    await dragTo(session, tabId, start.at, end.at);
+    await dragTo(session, tabId, start, end.at);
   });
 };
 

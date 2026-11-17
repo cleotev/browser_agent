@@ -17,6 +17,7 @@ import {
   CLIENT,
   commands,
   type Env,
+  FIRST_ATTACH,
   FIRST_WINDOW,
   flush,
   groupLost,
@@ -1118,8 +1119,9 @@ test("a Cancel during the quiet wait ends the act with debugger_detached in unde
   assert.equal(responseTo(run.port, "click").error.code, "debugger_detached");
 });
 
-// --- A Stop during a press and a drag (#138; spec 17.3, Stop, item 2, D16, UC34). The
-// shortcut calls stop() (stop.test.ts has the three controls).
+// --- A Stop during a press (#138; spec 17.3, Stop, item 2, D16, UC34). The shortcut
+// calls stop() (stop.test.ts has the three controls). The Stop during a drag is with
+// the drag tests of #134.
 
 // What went out after `from` in the debugger log: the method of a command, or the op.
 function stepsAfter(run: Run, from: number) {
@@ -1154,19 +1156,6 @@ test("UC34 a Stop during a press sends mouseReleased at the pointer before the d
   assert.deepEqual(run.mods.input.buttonsDown(TAB), []);
   await advance(run, 200);
   assert.deepEqual(presses(run).map(({ type }) => type), ["mousePressed", "mouseReleased"], "the handler sends no second release");
-});
-
-test("UC34 a Stop during a drag sends mouseReleased, then Input.cancelDragging, before the detach", async (t) => {
-  const run = await bootAct(t, basePage(), { extra: ["Input.cancelDragging"] });
-  const from = await pressed(run);
-  run.mods.input.setDragging(TAB, true); // The seam that drag (#134) sets from its press to its release.
-
-  run.chrome.commands.press();
-  await flush();
-
-  assert.equal(responseTo(run.port, "click").error.code, "stopped");
-  assert.deepEqual(stepsAfter(run, from), [MOUSE, "Input.cancelDragging", FOCUS, "detach"]);
-  assert.equal(run.mods.input.isDragging(TAB), false);
 });
 
 test("a Stop with no button down sends no release and no Input.cancelDragging", async (t) => {
@@ -1713,21 +1702,19 @@ test("a point on a node that is not in the stored tree gives bad_args with no pa
 // --- scroll, select, and drag (#134; spec 17.3, Select, Drag, and CDP, and spec 18,
 // items 8 and 10, with the I7 and I8 records)
 
-// The rows of spec 17.3, CDP, with the commands of each attach and focus emulation.
-const ATTACH = ["Page.enable", "Target.setAutoAttach", FOCUS];
-const SCROLL_ROW = [MOUSE, "DOM.getBoxModel", "DOM.scrollIntoViewIfNeeded", "Page.getLayoutMetrics", TREE, ...ATTACH];
+// The rows of spec 17.3, CDP, with the commands of each attach and focus emulation. The
+// scroll row has the hit test of the record of #134.
+const ATTACH = [...FIRST_ATTACH, FOCUS];
+const SCROLL_ROW = [MOUSE, "DOM.getBoxModel", "DOM.scrollIntoViewIfNeeded", "Page.getLayoutMetrics", TREE, "DOM.getNodeForLocation", "DOM.describeNode", ...ATTACH];
 const SELECT_ROW = ["DOM.describeNode", FOCUS_NODE, KEY, TREE, ...ATTACH];
 const DRAG_ROW = [...CLICK_ROW, "Input.cancelDragging"];
-// The hit test of scroll: of the wheel point by dx and dy, for the guard of its frame,
-// and of the center of a ref after its scroll (the record of #134 adds it to the row).
-const HIT_TEST = ["DOM.getNodeForLocation", "DOM.describeNode"];
 
 function wheels(run: Run) {
   return run.mouse.filter(({ type }) => type === "mouseWheel").map((wheel: any) => [wheel.x, wheel.y, wheel.deltaX, wheel.deltaY]);
 }
 
 test("HOP UC13 scroll with dy 600 sends 5 mouseWheel events of 120 px at the center of the viewport, and no other mouse event", async (t) => {
-  const run = await bootAct(t, basePage(), { row: SCROLL_ROW, extra: HIT_TEST });
+  const run = await bootAct(t, basePage(), { row: SCROLL_ROW });
 
   const response = await act(run, "scroll", { action: "scroll", dy: 600 });
 
@@ -1740,7 +1727,7 @@ test("HOP UC13 scroll with dy 600 sends 5 mouseWheel events of 120 px at the cen
 });
 
 test("scroll with dx -300 and dy 250 at a point sends steps of at most 120 px on each axis, with the rest last, at the point", async (t) => {
-  const run = await bootAct(t, basePage(), { row: SCROLL_ROW, extra: HIT_TEST });
+  const run = await bootAct(t, basePage(), { row: SCROLL_ROW });
 
   const response = await act(run, "scroll", { action: "scroll", dx: -300, dy: 250, point: { x: 100, y: 200 } });
 
@@ -1753,7 +1740,7 @@ test("scroll with dx -300 and dy 250 at a point sends steps of at most 120 px on
 });
 
 test("scroll with a wheel point on an example.com frame gives site_not_allowed, and no wheel goes out", async (t) => {
-  const run = await bootAct(t, adPage(), { row: SCROLL_ROW, extra: HIT_TEST });
+  const run = await bootAct(t, adPage(), { row: SCROLL_ROW });
   await attachFrame(run, "s2", AD_URL);
 
   const response = await act(run, "ad", { action: "scroll", dy: 120, point: { x: 700, y: 150 } });
@@ -1763,7 +1750,7 @@ test("scroll with a wheel point on an example.com frame gives site_not_allowed, 
 });
 
 test("a wheel step that brings an example.com frame under the wheel point gives site_not_allowed, and no later step goes out", async (t) => {
-  const run = await bootAct(t, adPage(), { row: SCROLL_ROW, extra: HIT_TEST });
+  const run = await bootAct(t, adPage(), { row: SCROLL_ROW });
   await attachFrame(run, "s2", AD_URL);
 
   // The frame is at y 100 to 300, so after the first step of 120 px it is under (700, 50).
@@ -1797,7 +1784,7 @@ test("scroll with a ref brings it into view with wheel steps and no method, a re
   const page = basePage();
   page.docs.top.nodes[1].box = [100, 2000, 80, 40];
   page.trees.top = root(node("button", { name: "Press me", backend: 10, props: [prop("disabled", true)] }));
-  const run = await bootAct(t, page, { row: SCROLL_ROW, extra: HIT_TEST });
+  const run = await bootAct(t, page, { row: SCROLL_ROW });
   await read(run);
 
   const first = await act(run, "first", { action: "scroll", ref: "e1" });
@@ -1817,7 +1804,7 @@ test("scroll with a ref whose center is in view under another node, as in a scro
   const page = basePage();
   page.docs.top.nodes[1].box = [100, 2000, 80, 40];
   page.docs.top.nodes.push({ backend: 20, box: [0, 1500, 1000, 1000], name: "DIV" }); // Paints over the button.
-  const run = await bootAct(t, page, { row: SCROLL_ROW, extra: HIT_TEST });
+  const run = await bootAct(t, page, { row: SCROLL_ROW });
   await read(run);
 
   const response = await act(run, "scroll", { action: "scroll", ref: "e1" });
