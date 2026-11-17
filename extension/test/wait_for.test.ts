@@ -55,7 +55,8 @@ async function bootWait(t: TestContext, trees: Record<string, SessionTree>) {
   return env;
 }
 
-// One wait_for in flight. The daemon always forwards quiet_ms (D18).
+// One wait_for in flight. The daemon always forwards quiet_ms (D18), and wait_for does
+// not use it.
 async function startWait(env: Env, id: string, args: object, extra: object = {}) {
   env.port.deliver(request(id, "wait_for", { tab_id: TAB, quiet_ms: 1_500, ...args }, extra));
   await flush();
@@ -395,14 +396,36 @@ test("until idle with a frame event between two equal reads is not met until the
   assert.deepEqual(responseTo(env.port, "wait").result.result, { met: true, waited_ms: 600, generation: 1 });
 });
 
-test("until idle on a page that changes on each read returns met false at the quiet limit", async (t) => {
+test("until idle with quiet_ms 0 on a page that turns quiet at about 2000 ms returns met true then", async (t) => {
+  let count = 0;
+  // The node count changes on each read up to the read at 1800 ms, and then stays.
+  const env = await bootWait(t, {
+    top: () => root(...buttons(...Array.from({ length: Math.min(++count, 7) }, (_, index) => `B${index}`))),
+  });
+
+  await startWait(env, "wait", { until: "idle", quiet_ms: 0, timeout_ms: 5_000 });
+  for (let at = PAUSE; at <= 1_800; at += PAUSE) {
+    await tick(env, PAUSE);
+    assert.equal(answered(env, "wait"), false, `no answer at ${at} ms`);
+  }
+  await tick(env, PAUSE);
+
+  assert.deepEqual(responseTo(env.port, "wait").result.result, { met: true, waited_ms: 2_100, generation: 1 });
+  assert.equal(reads(env), 8);
+});
+
+test("until idle with quiet_ms 1500 on a page that never turns quiet returns met false at timeout_ms", async (t) => {
   const env = await bootWait(t, { top: growing() });
 
-  await startWait(env, "wait", { until: "idle", quiet_ms: 600 });
-  const response = await untilAnswered(env, "wait");
+  await startWait(env, "wait", { until: "idle", quiet_ms: 1_500, timeout_ms: 5_000 });
+  for (let at = PAUSE; at <= 4_800; at += PAUSE) {
+    await tick(env, PAUSE);
+    assert.equal(answered(env, "wait"), false, `no answer at ${at} ms`);
+  }
+  await tick(env, 200);
 
-  assert.deepEqual(response.result.result, { met: false, waited_ms: 600, generation: 1 });
-  assert.equal(reads(env), 2, "reads at 0 and 300 ms, and none at the limit");
+  assert.deepEqual(responseTo(env.port, "wait").result.result, { met: false, waited_ms: 5_000, generation: 1 });
+  assert.equal(reads(env), 17, "reads at 0 to 4800 ms, and none at the limit");
 });
 
 test("until idle stops at timeout_ms when it is below quiet_ms", async (t) => {

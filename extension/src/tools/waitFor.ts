@@ -3,8 +3,8 @@
 // Focus emulation is on around the wait (spec 17.3, Click, item 1). The flight registry
 // ends the call at once for a Stop (`stopped`) and a dialog (`dialog_open`), and the
 // poll then stops at its next send, which the ended call refuses. A tab close ends the
-// call with `unknown_tab` (UC36). The daemon checks `until`, `value`, and `timeout_ms`,
-// and it forwards `quiet_ms`.
+// call with `unknown_tab` (UC36). The daemon checks `until`, `value`, and `timeout_ms`.
+// It also forwards `quiet_ms`, which wait_for does not use.
 
 import { type CdpSession, withCall } from "../cdp.js";
 import { staleRefError, staleSessionError } from "../cdp_errors.js";
@@ -19,7 +19,6 @@ import type { RefTarget } from "../tree.js";
 import { commitTree, keptOf, resolveRef, statesOf } from "../tree.js";
 
 const DEFAULT_TIMEOUT_MS = 20_000;
-const DEFAULT_QUIET_MS = 1_500; // The daemon default (D18). The daemon always sends one.
 const BOX_METHOD = "DOM.getBoxModel";
 
 interface BoxReply {
@@ -74,25 +73,22 @@ function refCheck(session: CdpSession, tabId: number, target: RefTarget, loaderI
   };
 }
 
-// The check of `until`, with its limit. The ref resolves here, before focus emulation
-// (spec 17.3, Order in the extension). `idle` is the quiet rule with the quiet limit
-// (D18), and `timeout_ms` caps it as well.
-function conditionOf(call: ToolCall, session: CdpSession, tabId: number): { check: TreeCheck; limitMs: number } {
+// The check of `until`. The ref resolves here, before focus emulation (spec 17.3, Order
+// in the extension). `idle` is met by the quiet rule, and its limit is `timeout_ms`, as
+// for text and ref (UC19; decision of 2026-11-17, #132): the quiet limit of an action
+// would end a wait on a busy page at 1.5 s, and a quiet_ms of 0 would never meet it.
+function checkOf(call: ToolCall, session: CdpSession, tabId: number): TreeCheck {
   const value = text(call.args.value);
-  const timeoutMs = (call.args.timeout_ms as number | undefined) ?? DEFAULT_TIMEOUT_MS;
   switch (call.args.until) {
     case "text":
-      return { check: textCheck(value), limitMs: timeoutMs };
+      return textCheck(value);
     case "ref": {
       const target = resolveRef(tabId, value);
       const loaderId = loaderIn(stateOf(tabId)!, target.frameId); // resolveRef found the state.
-      return { check: refCheck(session, tabId, target, loaderId), limitMs: timeoutMs };
+      return refCheck(session, tabId, target, loaderId);
     }
-    default: {
-      // "idle"
-      const quietMs = (call.args.quiet_ms as number | undefined) ?? DEFAULT_QUIET_MS;
-      return { check: quietAfter(tabId), limitMs: Math.min(quietMs, timeoutMs) };
-    }
+    default: // "idle"
+      return quietAfter(tabId);
   }
 }
 
@@ -113,7 +109,8 @@ function untilClosed<T>(tabId: number, work: Promise<T>): Promise<T> {
 export const waitFor: ToolHandler = (call) =>
   withCall(call, async (session) => {
     const tabId = call.args.tab_id as number;
-    const { check, limitMs } = conditionOf(call, session, tabId);
+    const check = checkOf(call, session, tabId);
+    const limitMs = (call.args.timeout_ms as number | undefined) ?? DEFAULT_TIMEOUT_MS;
     const start = Date.now();
     const { polled, waited } = await untilClosed(
       tabId,
