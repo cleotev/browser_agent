@@ -1,7 +1,7 @@
 // The CDP state of each attached tab, in worker memory. A new link makes the state,
 // and resetTab drops it, so the next attach starts clean (spec 17.3, Reset). A leaf
-// module: cdp.ts writes it, and the tool handlers read it. Only screenshot writes,
-// its shot.
+// module: cdp.ts writes it, and the tool handlers read it. The one exception is the
+// shot, which screenshot writes through keepShot.
 
 // A frame session from Target.attachedToTarget (spec 17.3, Frames). `on` holds the
 // commands that are on in that session, and the send of cdp.ts reads it, so no
@@ -37,6 +37,9 @@ export interface TabState {
   sessions: Map<string, FrameSession>;
   frames: Map<string, FrameInfo>;
   frameEvents: number;
+  // The frame of the last Page.frameNavigated of the top session with no parent. The
+  // newest one counts, because an old entry of a top frame can stay in the frame map.
+  topFrameId?: string;
   shot?: Shot;
 }
 
@@ -76,14 +79,12 @@ export function frameOf(tabId: number, frameId: string): FrameInfo | undefined {
   return states.get(tabId)?.frames.get(frameId);
 }
 
-// The loader id of the top document: the frame of the top session with no parent.
-// It is absent until a Page.frameNavigated of the top frame since the attach, and the
-// attach starts a new state, so absent still names one document.
+// The loader id of the top document. It is absent until a Page.frameNavigated of the
+// top frame since the attach, and the attach starts a new state, so absent still names
+// one document.
 export function topLoaderId(tabId: number): string | undefined {
-  for (const frame of states.get(tabId)?.frames.values() ?? []) {
-    if (frame.parentId === undefined && frame.sessionId === undefined) return frame.loaderId;
-  }
-  return undefined;
+  const state = states.get(tabId);
+  return state?.topFrameId === undefined ? undefined : state.frames.get(state.topFrameId)?.loaderId;
 }
 
 // The shot goes only to the state of the link that took it. A tab that lost that link

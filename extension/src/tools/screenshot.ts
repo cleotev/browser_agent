@@ -61,9 +61,8 @@ export const screenshot: ToolHandler = (call) =>
     const linked = stateOf(tabId);
     const loaderId = topLoaderId(tabId);
     const view = viewportOf(await session.send<LayoutMetrics>(tabId, "Page.getLayoutMetrics"));
-    // The link of the capture. A new link since the loader id read drops the shot, because
-    // that id is of the old link; with no link before, the call attached, and absent holds.
-    const state = stateOf(tabId);
+    // With no link before, this call made the link, and its new state has no loader id yet.
+    const link = linked ?? stateOf(tabId);
     const scale = Math.min(1, maxWidth / view.width);
     const { data } = await session.send<{ data?: unknown }>(tabId, "Page.captureScreenshot", {
       format: "png",
@@ -74,6 +73,6 @@ export const screenshot: ToolHandler = (call) =>
     const width = Math.round(view.width * scale);
     const height = Math.round(view.height * scale);
     const page = await loadedPage(call.client, tabId);
-    if (linked === undefined || linked === state) keepShot(tabId, state, { scale, width, height, loaderId });
+    keepShot(tabId, link, { scale, width, height, loaderId });
     return { tab_id: tabId, page, result: { width, height, data } };
   });

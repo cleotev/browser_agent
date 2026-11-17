@@ -160,14 +160,8 @@ test("max_width at its bounds, and a CSS size that is not whole, give an image w
 
 test("a viewport with no size or no device width gives cdp_error before any capture, and keeps no shot", async (t) => {
   const { env, chrome, tabId } = await bootShot(t);
-  const { cssVisualViewport } = metrics(1600, 900, 2);
-  const views = [
-    metrics(0, 900, 2),
-    metrics(1600, 0, 2),
-    { cssVisualViewport },
-    { visualViewport: metrics(1600, 900, 2).visualViewport },
-    {},
-  ];
+  const { cssVisualViewport, visualViewport } = metrics(1600, 900, 2);
+  const views = [metrics(0, 900, 2), metrics(1600, 0, 2), { cssVisualViewport }, { visualViewport }, {}];
   for (const [index, view] of views.entries()) {
     setView(chrome, view);
     const response = await shoot(env, `shot-${index}`, { tab_id: tabId });
@@ -225,7 +219,23 @@ test("the shot holds for its document: a frame navigation keeps it, a top naviga
   assert.equal(shotOf(env, tabId), undefined, "a detach drops the shot");
 });
 
-test("a top navigation during the call leaves no shot for the new document", async (t) => {
+test("the newest top frame names the document, also when an old top frame stays in the frame map", async (t) => {
+  const { env, chrome, tabId } = await bootShot(t);
+  setView(chrome, metrics(1600, 900, 2));
+  await shoot(env, "attach", { tab_id: tabId });
+  navigated(env, tabId, { id: "TOP", loaderId: "L1" });
+  navigated(env, tabId, { id: "TOP-2", loaderId: "L2" });
+
+  await shoot(env, "shot", { tab_id: tabId });
+  assert.equal(env.mods.tabState.topLoaderId(tabId), "L2");
+  assert.equal(shotOf(env, tabId)?.loaderId, "L2");
+
+  navigated(env, tabId, { id: "TOP-2", loaderId: "L3" });
+  assert.equal(shotOf(env, tabId), undefined, "a navigation of the newest top frame drops the shot");
+});
+
+// The capture waits until `change` has run, then the call ends.
+async function duringCapture(t: TestContext, change: (env: Env, tabId: number) => void) {
   const { env, chrome, tabId } = await bootShot(t);
   setView(chrome, metrics(1600, 900, 2));
   const gate = Promise.withResolvers<void>();
@@ -234,36 +244,24 @@ test("a top navigation during the call leaves no shot for the new document", asy
     if (method === CAPTURE) await gate.promise;
     return real(target, method, params);
   };
-
   env.port.deliver(request("shot", "screenshot", { tab_id: tabId }));
   await flush();
-  navigated(env, tabId, { id: "TOP", loaderId: "L1" });
+  change(env, tabId);
   gate.resolve();
   await flush();
-
   assert.equal(responseTo(env.port, "shot").ok, true);
+  return { env, chrome, tabId };
+}
+
+test("a top navigation during the call leaves no shot for the new document", async (t) => {
+  const { env, tabId } = await duringCapture(t, (env, tabId) => navigated(env, tabId, { id: "TOP", loaderId: "L1" }));
   assert.equal(shotOf(env, tabId), undefined);
 });
 
 // Chrome rejects with "Debugger is not attached" and fires no onDetach, so the call
 // attaches again and retries the capture on a new link.
 test("a new link during the call keeps no shot, also with no loader id", async (t) => {
-  const { env, chrome, tabId } = await bootShot(t);
-  setView(chrome, metrics(1600, 900, 2));
-  const gate = Promise.withResolvers<void>();
-  const real = chrome.debugger.sendCommand;
-  chrome.debugger.sendCommand = async (target, method, params) => {
-    if (method === CAPTURE) await gate.promise;
-    return real(target, method, params);
-  };
-
-  env.port.deliver(request("shot", "screenshot", { tab_id: tabId }));
-  await flush();
-  chrome.debugger.attached.delete(tabId);
-  gate.resolve();
-  await flush();
-
-  assert.equal(responseTo(env.port, "shot").ok, true);
+  const { env, chrome, tabId } = await duringCapture(t, (env, tabId) => env.chrome.debugger.attached.delete(tabId));
   assert.equal(chrome.debugger.loggedTabs("attach").length, 2, "the retry attached again");
   assert.equal(shotOf(env, tabId), undefined);
 });
