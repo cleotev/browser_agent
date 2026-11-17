@@ -48,7 +48,38 @@ const COLOR_TOKENS = ["--lba-red", "--lba-muted"];
 const TOKEN_DEFINITION = new RegExp(`(?:${COLOR_TOKENS.join("|")})\\s*:[^;{}]+;`, "g");
 const TOKEN_USE = new RegExp(`^var\\((?:${COLOR_TOKENS.join("|")})\\)$`);
 
+// The declarations that the design of the side panel fixes, by rule selector: the M1
+// rules that the block "This browser" uses, and its own (spec 17.3, UI states B1 to B8).
+const DESIGN: [string, Record<string, string>][] = [
+  [".block", { "margin-bottom": "12px", "padding-bottom": "12px", "border-bottom": "1px solid CanvasText" }],
+  ["dl > div", { display: "grid", "grid-template-columns": "56px 1fr", gap: "8px" }],
+  ["dt", { "font-weight": "600" }],
+  [".buttons", { display: "flex", gap: "8px" }],
+  ["button", { padding: "4px 12px", background: "ButtonFace", border: "1px solid CanvasText" }],
+  ["button:disabled", { color: "var(--lba-muted)", "border-color": "var(--lba-muted)" }],
+  ["h2", { margin: "0 0 8px", "font-size": "13px", "font-weight": "600" }],
+  ["fieldset label", { display: "flex", gap: "8px", "min-height": "24px" }],
+  ['input[type="text"]', { padding: "4px 6px", border: "1px solid CanvasText" }],
+  // The padding keeps the box size, so the wider border shifts nothing.
+  ['input[aria-invalid="true"]', { padding: "3px 5px", border: "2px solid var(--lba-red)" }],
+  [".help", { color: "var(--lba-muted)" }],
+  [".error", { color: "var(--lba-red)", "font-weight": "600" }],
+];
+
 const read = (path: string) => readFileSync(join(EXT_DIR, path), "utf8");
+
+// The declarations of each rule, by its selector with the white space collapsed.
+function cssRules(css: string) {
+  const rules = new Map<string, Map<string, string>>();
+  for (const [, selector, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    const declarations = new Map<string, string>();
+    for (const [, property, value] of body.matchAll(/([\w-]+)\s*:\s*([^;]+);/g)) {
+      declarations.set(property, value.trim());
+    }
+    rules.set(selector.trim().replace(/\s+/g, " "), declarations);
+  }
+  return rules;
+}
 
 function sourceFiles() {
   const names = readdirSync(join(EXT_DIR, "src"), { recursive: true }) as string[];
@@ -171,6 +202,15 @@ test("the stylesheet uses system colors and the named tokens only", () => {
   assert.match(css, /--lba-muted: color-mix\(in srgb, CanvasText 65%, Canvas\);/);
   assert.deepEqual(badColors(css), []);
   for (const color of SYSTEM_COLORS) assert.ok(css.includes(color), color);
+});
+
+test("the stylesheet has the design values of the side panel", () => {
+  const rules = cssRules(read("lba.css"));
+  for (const [selector, declarations] of DESIGN) {
+    for (const [property, value] of Object.entries(declarations)) {
+      assert.equal(rules.get(selector)?.get(property), value, `${selector} { ${property} }`);
+    }
+  }
 });
 
 for (const [page] of PAGES) {

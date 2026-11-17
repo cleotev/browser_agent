@@ -195,6 +195,14 @@ test("B3 Change opens the form with the current profile and label", async (t) =>
   assert.equal(buttonOf(doc, "Save").disabled, false);
   assert.equal(fieldOf(doc).getAttribute("aria-invalid"), "false");
   assert.deepEqual(liveOf(doc).nodes, []);
+  assert.equal(find(blockOf(doc), "p", "1 to 40 characters.")?.className, "help");
+
+  const block = blockOf(doc);
+  const lives = [...new Set(allTags(block))]
+    .flatMap((tag) => findAll(block, tag))
+    .filter((element) => element.getAttribute("aria-live") !== null);
+  assert.equal(lives.length, 1, "one live container holds every message");
+  assert.equal(lives[0], liveOf(doc));
 });
 
 test("B3 Pick a profile opens the form with nothing chosen, no error, and Save disabled", async (t) => {
@@ -352,54 +360,105 @@ test("B8 an empty profile list shows the read failure and only Cancel", async (t
   assert.deepEqual(shown(doc), B2);
 });
 
-test("B8 from Change goes back to B1 on Cancel, and a hello with no list also gives B8", async (t) => {
-  const { doc } = await panelWith(t, {
-    clients: { [CLIENT]: pairedWith("Work", "Profile 1", { profiles: undefined }) },
-  });
-  await press(buttonOf(doc, "Change"));
-  assert.deepEqual(shown(doc), B8);
-  await press(buttonOf(doc, "Cancel"));
-  assert.deepEqual(shown(doc), B1);
-});
-
-test("B8 goes to B5 when the last client goes", async (t) => {
-  const { chrome, doc } = await panelWith(t, { clients: { [CLIENT]: clientWith({ profiles: [] }) } });
-  await press(buttonOf(doc, "Pick a profile"));
-  await chrome.storage.session.set({ gone: [CLIENT] });
-  await flush();
-  assert.deepEqual(shown(doc), B5);
-});
-
-const CANCEL_STATES: [string, (t: TestContext, doc: FakeDocument) => Promise<void>][] = [
-  ["B3", async () => {}],
-  ["B4", (_, doc) => typed(doc, "")],
-  [
-    "B7",
-    async (t, doc) => {
-      await typed(doc, "Work-2");
-      await press(buttonOf(doc, "Save"));
-      await later(t, SAVE_WAIT_MS);
-    },
-  ],
-];
-
-for (const [state, reach] of CANCEL_STATES) {
-  test(`Cancel from ${state} goes back to B1`, async (t) => {
-    const { doc } = await panelWith(t, PAIRED);
+for (const [what, profiles] of [
+  ["an empty list", []],
+  ["a hello with no list", undefined],
+] as const) {
+  test(`B8 from Change with ${what} goes back to B1 on Cancel`, async (t) => {
+    const { doc } = await panelWith(t, {
+      clients: { [CLIENT]: pairedWith("Work", "Profile 1", { profiles }) },
+    });
     await press(buttonOf(doc, "Change"));
-    await reach(t, doc);
+    assert.deepEqual(shown(doc), B8);
+    assert.deepEqual(inputsOf(doc), []);
     await press(buttonOf(doc, "Cancel"));
     assert.deepEqual(shown(doc), B1);
   });
 }
 
-test("Cancel from the form of B2 goes back to B2", async (t) => {
-  const { doc } = await panelWith(t, UNPAIRED);
-  await press(buttonOf(doc, "Pick a profile"));
-  await press(rowOf(doc, "Default — Person 1"));
-  await press(buttonOf(doc, "Cancel"));
-  assert.deepEqual(shown(doc), B2);
-});
+type Reach = (t: TestContext, doc: FakeDocument) => Promise<void>;
+
+// Each form state, reached from an open form, and its texts. The row click is a no-op
+// in a form from B1, where that radio is already checked.
+const FORM_STATES: [string, Reach, string[]][] = [
+  ["B3", (_, doc) => press(rowOf(doc, "Profile 1 — Work")), form()],
+  ["B4", (_, doc) => typed(doc, ""), form(LABEL_ERROR)],
+  [
+    "B6",
+    async (_, doc) => {
+      await press(rowOf(doc, "Profile 1 — Work"));
+      await typed(doc, "Work-2");
+      await press(buttonOf(doc, "Save"));
+    },
+    form(SAVING),
+  ],
+  [
+    "B7",
+    async (t, doc) => {
+      await press(rowOf(doc, "Profile 1 — Work"));
+      await typed(doc, "Work-2");
+      await press(buttonOf(doc, "Save"));
+      await later(t, SAVE_WAIT_MS);
+    },
+    form(SAVE_FAILED),
+  ],
+];
+
+// The two ways into the form: B1 Change and B2 Pick a profile.
+const STARTS: [string, object, string, string[]][] = [
+  ["B1", PAIRED, "Change", B1],
+  ["B2", UNPAIRED, "Pick a profile", B2],
+];
+
+for (const [start, session, opener, back] of STARTS) {
+  for (const [state, reach, texts] of FORM_STATES) {
+    if (state === "B6") continue; // Cancel is disabled in B6.
+    test(`Cancel from ${state} of a form from ${start} goes back to ${start}`, async (t) => {
+      const { doc } = await panelWith(t, session);
+      await press(buttonOf(doc, opener));
+      await reach(t, doc);
+      assert.deepEqual(shown(doc), texts);
+      await press(buttonOf(doc, "Cancel"));
+      assert.deepEqual(shown(doc), back);
+    });
+  }
+}
+
+// Every state goes to B5 when the last client goes, and a running wait ends with it.
+const ALL_STATES: [string, object, Reach, string[]][] = [
+  ["B1", PAIRED, async () => {}, B1],
+  ["B2", UNPAIRED, async () => {}, B2],
+  ...FORM_STATES.map(([state, reach, texts]): [string, object, Reach, string[]] => [
+    state,
+    PAIRED,
+    async (t, doc) => {
+      await press(buttonOf(doc, "Change"));
+      await reach(t, doc);
+    },
+    texts,
+  ]),
+  [
+    "B8",
+    { clients: { [CLIENT]: clientWith({ profiles: [] }) } },
+    (_, doc) => press(buttonOf(doc, "Pick a profile")),
+    B8,
+  ],
+];
+
+for (const [state, session, reach, texts] of ALL_STATES) {
+  test(`no live client gives B5 from ${state}`, async (t) => {
+    const { chrome, doc } = await panelWith(t, session);
+    await reach(t, doc);
+    assert.deepEqual(shown(doc), texts);
+
+    await chrome.storage.session.set({ gone: [CLIENT] });
+    await flush();
+    assert.deepEqual(shown(doc), B5);
+    assert.equal(buttonOf(doc, "Pick a profile").disabled, true);
+    await later(t, SAVE_WAIT_MS);
+    assert.deepEqual(shown(doc), B5);
+  });
+}
 
 test("D49 Save of a pick equal to the current record shows B1 at once and sends no bind_pick", async (t) => {
   const env = await bootPicker(t);
@@ -459,6 +518,22 @@ test("a hello with another label keeps B6", async (t) => {
   await chrome.storage.session.set({ clients: { [CLIENT]: pairedWith("Work-3", "Profile 1") } });
   await flush();
   assert.deepEqual(shown(doc), form(SAVING));
+});
+
+test("B6 a hello with the pick just before 5 seconds shows B1 and ends the wait", async (t) => {
+  const { chrome, doc } = await panelWith(t, PAIRED);
+  await press(buttonOf(doc, "Change"));
+  await typed(doc, "Work-2");
+  await press(buttonOf(doc, "Save"));
+  await later(t, SAVE_WAIT_MS - 1);
+  assert.deepEqual(shown(doc), form(SAVING));
+
+  await chrome.storage.session.set({ clients: { [CLIENT]: pairedWith("Work-2", "Profile 1") } });
+  await flush();
+  const saved = ["This browser", "Profile", "Profile 1", "Label", "Work-2", "Change"];
+  assert.deepEqual(shown(doc), saved);
+  await later(t, 1);
+  assert.deepEqual(shown(doc), saved);
 });
 
 test("a ring write and a hello of another client keep the form and its field", async (t) => {
