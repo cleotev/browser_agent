@@ -256,6 +256,18 @@ export async function pressKey(
   await sendInput(session, tabId, KEY_METHOD, { type: "keyUp", ...base });
 }
 
+// Key presses only, one for each character: from the table, with Shift for an
+// upper-case letter or a shifted symbol, and a character that is not in the table as
+// act key sends one (spec 17.3, Type and key, record item 8). The type-ahead of a
+// <select> reads only key presses (D13, the I8 record), and the select row of spec
+// 17.3, CDP, has no insertText.
+export async function pressText(session: CdpSession, tabId: number, value: string): Promise<void> {
+  for (const char of value) {
+    const found = CHARS.get(char);
+    await pressKey(session, tabId, found?.def ?? keyOf(char), found?.shift ? SHIFT : 0);
+  }
+}
+
 // The text of act type into the focused node: one key press for each character of the
 // table, with Shift for an upper-case letter or a shifted symbol, and Input.insertText
 // for each other character. Text over LONG_TEXT code points goes in one insertText.

@@ -75,6 +75,11 @@ export function frameSession(tabId: number, sessionId: string): FrameSession | u
   return states.get(tabId)?.sessions.get(sessionId);
 }
 
+// The tab has a frame session, as each frame of another site has (the I3 record).
+export function hasFrameSessions(tabId: number): boolean {
+  return (states.get(tabId)?.sessions.size ?? 0) > 0;
+}
+
 // The commands that are on in the top session, or in a frame session.
 export function enabledIn(tabId: number, sessionId?: string): Set<string> | undefined {
   const state = states.get(tabId);

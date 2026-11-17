@@ -4,7 +4,7 @@
 // the hook in worker.ts (spec 17.3, Reset), and Stop (#138) releases them with
 // `releaseAll`. Every input command goes out through `sendInput`, which races the
 // dialog of the tab (spec 17.3, Dialogs, item 3), and the key events and insertText of
-// #133 and the steps of #134 use it too.
+// #133 and the drag and wheel steps of #134 use it too.
 
 import type { CdpSession } from "./cdp.js";
 import { dialogOf, keepReply, raceDialog } from "./dialog.js";
@@ -15,6 +15,8 @@ export const CANCEL_DRAG_METHOD = "Input.cancelDragging";
 export const MOVE_STEPS = 5;
 export const MOVE_MS = 75; // The whole path of the moves.
 export const PRESS_MS = 60; // From mousePressed to mouseReleased, and between two pairs.
+export const DRAG_STEPS = 10; // The moves of a drag with the button down (the I7 record).
+export const WHEEL_DELTA = 120; // At most, on each axis, in one wheel step of scroll by dx and dy.
 
 export type MouseButton = "left" | "right" | "middle";
 
@@ -56,9 +58,9 @@ export function buttonsDown(tabId: number): MouseButton[] {
   return [...(pointers.get(tabId)?.down ?? [])];
 }
 
-// The seam for drag (#134): drag sets it from its press to its release, so that Stop
-// also cancels the drag (spec 17.3, Stop, item 2, D16). A reset clears it.
-export function setDragging(tabId: number, dragging: boolean): void {
+// The drag state: dragTo sets it from its press to its end, so that Stop also cancels
+// the drag (spec 17.3, Stop, item 2, D16). A reset clears it.
+function setDragging(tabId: number, dragging: boolean): void {
   const pointer = dragging ? pointerOf(tabId) : pointers.get(tabId);
   if (pointer !== undefined) pointer.dragging = dragging;
 }
@@ -141,17 +143,25 @@ export function releaseAll(send: RawSend): Promise<void>[] {
   return sent;
 }
 
-// MOVE_STEPS moves on a straight line from the last point, MOVE_MS in all, with the
-// buttons that are down and no button of the move itself (D12). The point moves with
-// each answered move, so a handler that a reset ended leaves no point behind.
-export async function moveTo(session: CdpSession, tabId: number, to: Point, modifiers = 0): Promise<void> {
+// `steps` moves on a straight line from the last point, MOVE_MS / MOVE_STEPS apart,
+// with the buttons that are down. A path has MOVE_STEPS moves and no button of the move
+// itself (D12), and a drag has DRAG_STEPS moves with the left button (the I7 record).
+// The point moves with each answered move, so a handler that a reset ended leaves no
+// point behind.
+export async function moveTo(
+  session: CdpSession,
+  tabId: number,
+  to: Point,
+  modifiers = 0,
+  { steps = MOVE_STEPS, button = "none" }: { steps?: number; button?: MouseButton | "none" } = {},
+): Promise<void> {
   const from = pointerAt(tabId);
-  for (let step = 1; step <= MOVE_STEPS; step++) {
+  for (let step = 1; step <= steps; step++) {
     const at = {
-      x: from.x + ((to.x - from.x) * step) / MOVE_STEPS,
-      y: from.y + ((to.y - from.y) * step) / MOVE_STEPS,
+      x: from.x + ((to.x - from.x) * step) / steps,
+      y: from.y + ((to.y - from.y) * step) / steps,
     };
-    await mouseEvent(session, tabId, { type: "mouseMoved", ...at, modifiers, button: "none", buttons: buttonMask(tabId) });
+    await mouseEvent(session, tabId, { type: "mouseMoved", ...at, modifiers, button, buttons: buttonMask(tabId) });
     pointerOf(tabId).at = at;
     await sleep(MOVE_MS / MOVE_STEPS);
   }
@@ -225,6 +235,23 @@ export async function clickAt(
   }
 }
 
+// A drag (spec 17.3, Drag, D15, and the I7 record): the path to `from`, a press of the
+// left button, DRAG_STEPS moves to `to` with the button down, and the release there.
+// The drag state is on from the turn of the press, so a Stop during the drag sends
+// Input.cancelDragging after its release (Stop, item 2, D16), and it goes off at the
+// end of the drag on every way out.
+export async function dragTo(session: CdpSession, tabId: number, from: Point, to: Point): Promise<void> {
+  await moveTo(session, tabId, from);
+  setDragging(tabId, true);
+  try {
+    await pressButton(session, tabId, "left", 1);
+    await moveTo(session, tabId, to, 0, { steps: DRAG_STEPS, button: "left" });
+    await releaseButton(session, tabId, "left", 1);
+  } finally {
+    setDragging(tabId, false);
+  }
+}
+
 // One wheel step at `at`, with no move before it. The next path starts at `at`, where
 // the wheel was.
 export async function wheelAt(
@@ -245,4 +272,18 @@ export async function wheelAt(
     deltaY,
   });
   pointerOf(tabId).at = at;
+}
+
+// The wheel steps of scroll by dx and dy (spec 18, item 8.1): at most WHEEL_DELTA px
+// on each axis, the rest in the last step, so dy 600 gives 5 steps of 120.
+export function wheelSteps(dx: number, dy: number): [deltaX: number, deltaY: number][] {
+  const part = (rest: number): number => Math.sign(rest) * Math.min(WHEEL_DELTA, Math.abs(rest));
+  const steps: [number, number][] = [];
+  for (let restX = dx, restY = dy; restX !== 0 || restY !== 0; ) {
+    const step: [number, number] = [part(restX), part(restY)];
+    steps.push(step);
+    restX -= step[0];
+    restY -= step[1];
+  }
+  return steps;
 }

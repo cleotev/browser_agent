@@ -222,7 +222,7 @@ function walk(unit: UnitTree, kept: Omit<Row, "ref">[]): void {
         backendNodeId: node.backendDOMNodeId!,
         ...place,
         state: statesOf(node),
-        ...(value === "" ? {} : { value: value.slice(0, advance(value, 0, VALUE_LIMIT)) }),
+        ...(value === "" ? {} : { value: cutValue(value) }),
         ...(typeof url === "string" ? { url } : {}),
       });
     }
@@ -480,6 +480,22 @@ export function nodeOf(
     if (node !== undefined) return { role: text(node.role?.value), name: text(node.name?.value) };
   }
   return undefined;
+}
+
+// The row of a node of the stored tree, by its session and its backend node id.
+export function rowOf(tabId: number, sessionId: string | undefined, backendNodeId: number): Row | undefined {
+  return tableOf(tabId)?.rows.find((row) => row.backendNodeId === backendNodeId && row.sessionId === sessionId);
+}
+
+// The value of a row: at most VALUE_LIMIT code points.
+export function cutValue(value: string): string {
+  return value.slice(0, advance(value, 0, VALUE_LIMIT));
+}
+
+// A value of a row can be cut: it has VALUE_LIMIT code points. A string has at least as
+// many UTF-16 units as code points, so the length check comes first.
+export function mayBeCut(value: string): boolean {
+  return value.length >= VALUE_LIMIT && [...value].length >= VALUE_LIMIT;
 }
 
 // 0 before the first read of the tab.

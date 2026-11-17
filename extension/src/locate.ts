@@ -62,6 +62,7 @@ export interface Place {
 export interface DomNode {
   backendNodeId?: unknown;
   nodeName?: unknown;
+  nodeValue?: unknown;
   attributes?: unknown;
   frameId?: unknown;
   children?: unknown;
@@ -198,15 +199,16 @@ export async function boxOf(session: CdpSession, tabId: number, node: NodeRef): 
   return (await boxModelOf(session, tabId, node))?.border ?? null;
 }
 
+// DOM.describeNode of a node, and with `subtree` of all its descendants, through shadow
+// roots and frames unless `pierce` is false.
 export async function describe(
   session: CdpSession,
   tabId: number,
   node: NodeRef,
   subtree = false,
+  pierce = subtree,
 ): Promise<DomNode> {
-  const params = subtree
-    ? { backendNodeId: node.backendNodeId, depth: -1, pierce: true }
-    : { backendNodeId: node.backendNodeId };
+  const params = subtree ? { backendNodeId: node.backendNodeId, depth: -1, pierce } : { backendNodeId: node.backendNodeId };
   const { node: described } = await session.send<{ node?: unknown }>(tabId, "DOM.describeNode", params, node.sessionId);
   return objectOf(described) as DomNode;
 }
@@ -244,6 +246,45 @@ export function attributeOf(node: DomNode, name: string): string | undefined {
     if (attributes[index] === name) return text(attributes[index + 1]);
   }
   return undefined;
+}
+
+// The children of a described node, without shadow roots.
+function childrenOf(node: DomNode): DomNode[] {
+  return Array.isArray(node.children) ? node.children.map((child) => objectOf(child) as DomNode) : [];
+}
+
+// The text of the text nodes under a described node.
+function textOf(node: DomNode): string {
+  return text(node.nodeName) === "#text" ? text(node.nodeValue) : childrenOf(node).map(textOf).join("");
+}
+
+// HTML white space collapses to one space, with none at the ends. Other white space, as
+// a no-break space, stays.
+export function collapse(value: string): string {
+  return value.replace(/[\t\n\f\r ]+/g, " ").replace(/^ | $/g, "");
+}
+
+// An option of a <select>: its label and its value, as HTMLOptionElement gives them.
+export interface SelectOption {
+  label: string;
+  value: string;
+}
+
+// The options of a described <select> in page order, also in an <optgroup>. The label
+// is the label attribute, else the text, and the value is the value attribute, else the
+// text, each with HTML white space collapsed except a value attribute (the HTML spec,
+// from general knowledge).
+export function optionsOf(select: DomNode): SelectOption[] {
+  const options: SelectOption[] = [];
+  for (const child of childrenOf(select)) {
+    if (text(child.nodeName).toUpperCase() !== "OPTION") {
+      options.push(...optionsOf(child));
+      continue;
+    }
+    const own = (): string => collapse(textOf(child));
+    options.push({ label: collapse(attributeOf(child, "label") ?? "") || own(), value: attributeOf(child, "value") ?? own() });
+  }
+  return options;
 }
 
 // The frame session of an out-of-process frame, by its frame id (the target id).
@@ -354,12 +395,11 @@ export async function scrollIntoView(
   let place = await placer.place(node);
   if (place === null) return { fallback: false, moved: false };
   let step = 0;
-  for (; !inside(place.center, place.area); step++) {
+  for (; !inView(place); step++) {
     if (step === WHEEL_STEPS) {
-      await session.send(tabId, "DOM.scrollIntoViewIfNeeded", { backendNodeId: node.backendNodeId }, node.sessionId);
+      await scrollFallback(session, tabId, node);
       const last = await placer.place(node);
-      const shown = last !== null && inside(last.center, last.area);
-      return { ...(shown ? { place: last } : {}), fallback: true, moved: true };
+      return { ...(last !== null && inView(last) ? { place: last } : {}), fallback: true, moved: true };
     }
     const { at, deltaX, deltaY } = wheelStep(place, placer.view);
     await wheelAt(session, tabId, at, deltaX, deltaY);
@@ -452,25 +492,97 @@ export async function hitTest(
   }
 }
 
-// A ref target of a mouse action: the box (an empty one sends no input), the scroll
-// into view, the checks of D44, and the hit test. It gives the page point of the input.
-export async function aimRef(session: CdpSession, tabId: number, ref: string, node: NodeRef): Promise<Point> {
+// The center of a place is in its visible area.
+function inView(place: Place): boolean {
+  return inside(place.center, place.area);
+}
+
+// The not-visible bad_args of a ref for a Chrome text of an empty box or of no node at a
+// point, from any step of `work` (spec 17.3, Click, record item 10).
+async function visible<T>(ref: string, work: () => Promise<T>): Promise<T> {
   try {
-    const placer = new Placer(session, tabId, await viewportOf(session, tabId));
-    const { place, moved } = await scrollIntoView(session, tabId, node, placer);
-    if (place === undefined) throw new ToolError(notVisibleError(ref));
-    await hitTest(session, tabId, place.center, node, moved ? undefined : placer.view);
-    return place.center;
+    return await work();
   } catch (thrown) {
     if (thrown instanceof ToolError && isNotVisible(thrown.error)) throw new ToolError(notVisibleError(ref));
     throw thrown;
   }
 }
 
+function scrollFallback(session: CdpSession, tabId: number, node: NodeRef): Promise<unknown> {
+  return session.send(tabId, "DOM.scrollIntoViewIfNeeded", { backendNodeId: node.backendNodeId }, node.sessionId);
+}
+
+// The box of a ref target and its scroll into view: an empty box sends no input, and a
+// center out of view after the scroll gives the not-visible bad_args (D44). With no
+// `scroll`, a center out of view gives `outOfView` at once, and an empty box the
+// not-visible bad_args. `view` is the viewport for the hit test: the one read before,
+// or none after a scroll.
+async function showRef(
+  session: CdpSession,
+  tabId: number,
+  ref: string,
+  node: NodeRef,
+  { scroll = true, outOfView = notVisibleError(ref) }: AimOptions,
+): Promise<{ place: Place; view?: Viewport; moved: boolean; fallback: boolean }> {
+  const placer = new Placer(session, tabId, await viewportOf(session, tabId));
+  if (!scroll) {
+    const place = await placer.place(node);
+    if (place === null) throw new ToolError(notVisibleError(ref));
+    if (!inView(place)) throw new ToolError(outOfView);
+    return { place, view: placer.view, moved: false, fallback: false };
+  }
+  const { place, moved, fallback } = await scrollIntoView(session, tabId, node, placer);
+  if (place === undefined) throw new ToolError(notVisibleError(ref));
+  return { place, ...(moved ? {} : { view: placer.view }), moved, fallback };
+}
+
+// With `scroll` false, a ref gets no scroll, and a center out of view gives `outOfView`.
+export interface AimOptions {
+  scroll?: boolean;
+  outOfView?: ProtocolError;
+}
+
+// A ref target of a mouse action: the box, the scroll into view, the checks of D44, and
+// the hit test. It gives the page point of the input, and whether a scroll went out.
+export function aimRef(
+  session: CdpSession,
+  tabId: number,
+  ref: string,
+  node: NodeRef,
+  options: AimOptions = {},
+): Promise<{ at: Point; moved: boolean }> {
+  return visible(ref, async () => {
+    const { place, view, moved } = await showRef(session, tabId, ref, node, options);
+    await hitTest(session, tabId, place.center, node, view);
+    return { at: place.center, moved };
+  });
+}
+
+// scroll with a ref (spec 18, items 8.2 and 8.3): the box and the scroll of aimRef. The
+// visible area is not cut by a scroll box (Click, record item 7), so a node that a
+// scroll box clips can have its center in view with another node there. The hit test
+// of the center finds that, and DOM.scrollIntoViewIfNeeded, which scrolls each box, runs
+// then. True when DOM.scrollIntoViewIfNeeded ran.
+export function scrollRef(session: CdpSession, tabId: number, ref: string, node: NodeRef): Promise<boolean> {
+  return visible(ref, async () => {
+    const { place, view, fallback } = await showRef(session, tabId, ref, node, {});
+    if (fallback) return true;
+    try {
+      await hitTest(session, tabId, place.center, node, view);
+      return false;
+    } catch (thrown) {
+      if (!(thrown instanceof ToolError && thrown.error.code === "covered")) throw thrown;
+    }
+    await scrollFallback(session, tabId, node);
+    return true;
+  });
+}
+
 // A point target in CSS pixels of the viewport: the viewport check, then the node at
-// the point through its frames, for the guard of its frame.
-export async function aimPoint(session: CdpSession, tabId: number, point: Point): Promise<NodeRef> {
-  const view = await viewportOf(session, tabId);
+// the point through its frames, for the guard of its frame. `view` is the top viewport,
+// read when absent.
+export async function aimPoint(session: CdpSession, tabId: number, point: Point, view?: Viewport): Promise<NodeRef> {
+  view ??= await viewportOf(session, tabId);
   if (!inside(point, viewRect(view))) throw new ToolError(outsideViewportError(view));
   try {
     return await hitTest(session, tabId, point, undefined, view);
