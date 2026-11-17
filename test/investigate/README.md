@@ -558,7 +558,7 @@ Record: `enable-column` | 18.1 | rows=<tool:cdp:enable,...>; unknown=<tools>; no
 
 Record the bytes of `tools/list` and the count method. Project the full P0 list from draft schemas. Rule R5 keeps the list under 3,000 tokens, so if the projection is 3,000 tokens or more, report it before M2.
 
-`investigate toolsize` needs no Chrome, and it makes its own root. The report is `evidence/toolsize.txt`. `over_budget=yes` starts at 3,000 tokens. It stays `verified`, and a `NOTE REPORT` line prints.
+`investigate toolsize` needs no Chrome, and it makes its own root. The report is `evidence/toolsize.txt`. It measures two lists, of `lba mcp` and of `lba mcp --screenshots`: `bytes` and `tokens` are of the default list, with the screenshots off, and the report has both. `over_budget=yes` starts at 3,000 tokens. It stays `verified`, and a `NOTE REPORT` line prints.
 
 Failure: a missing tool blocks this item only.
 

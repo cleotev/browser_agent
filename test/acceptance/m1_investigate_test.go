@@ -221,8 +221,10 @@ type invSet struct {
 var invGoodReports = map[string]string{
 	"toolsize": `method bytes/4 rounded up
 tool navigate bytes=400 tokens=100
-measured tools=7 bytes=4000 tokens=1000
-draft act bytes=800 tokens=200
+measured screenshot=off tools=11 bytes=4000 tokens=1000
+measured screenshot=on tools=12 bytes=5000 tokens=1250
+draft hand_over bytes=800 tokens=200
+draft_field act.field bytes=80 tokens=20
 projection screenshot=on tools=14 bytes=11000 tokens=2750 over_budget=false
 projection screenshot=off tools=13 bytes=10000 tokens=2500 over_budget=false
 `,
@@ -813,7 +815,7 @@ func TestInvestigateStubRun(t *testing.T) {
 		"last-active-profiles": {`last_used="Profile 1"`, `last_active_profiles=["Default","Profile 1"]`, `info_cache=["Default","Profile 1"]`},
 		"enable-column":        {"navigate:Page.getNavigationHistory+Page.navigate:none", "unknown=none", "note=browser_launch has no row in spec 18.1, a fixed fact and not a measure"},
 		"singleton-exit":       {"open_exit=0", "closed_exit=0", "nonzero=no"},
-		"tool-list-size":       {"bytes=4000", "tokens=1000", "projection_on=2750", "projection_off=2500", "over_budget=no"},
+		"tool-list-size":       {"bytes=4000; ", "tokens=1000; ", "projection_on=2750", "projection_off=2500", "over_budget=no"},
 	} {
 		invWantRecord(t, rows[id].record, want...)
 	}

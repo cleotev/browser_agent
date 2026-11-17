@@ -866,15 +866,16 @@ inv_report() {
 
 # The tool makes its own root, so this needs no Chrome and leaves the run alone.
 inv_tool_list_size() {
-  local report on off note
+  local report measured on off note
   report=$(inv_ev toolsize.txt)
   [ -x "$M1_BIN/investigate" ] || m1_fail "no tool $M1_BIN/investigate"
   "$M1_BIN/investigate" toolsize --lba "$M1_BIN/lba" --probe "$M1_BIN/probe" > "$report" 2> "$report.err" ||
     m1_fail "investigate toolsize: $(cat "$report.err")"
+  measured='measured screenshot=off' # The default list. The report has the other list too.
   on='projection screenshot=on'
   off='projection screenshot=off'
-  inv_set bytes "$(inv_report measured "$report" bytes)"
-  inv_set tokens "$(inv_report measured "$report" tokens)"
+  inv_set bytes "$(inv_report "$measured" "$report" bytes)"
+  inv_set tokens "$(inv_report "$measured" "$report" tokens)"
   inv_set method bytes/4
   inv_set projection_on "$(inv_report "$on" "$report" tokens)"
   inv_set projection_off "$(inv_report "$off" "$report" tokens)"
