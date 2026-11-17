@@ -4,10 +4,12 @@
 
 // A frame session from Target.attachedToTarget (spec 17.3, Frames). `on` holds the
 // commands that are on in that session, so none goes out twice (18.1, rule 3).
+// `parent` is the frame session that reported it, absent for the top session.
 export interface FrameSession {
   targetId: string;
   url: string;
   on: Set<string>;
+  parent?: string;
 }
 
 // One frame of the tab. `sessionId` is absent for a frame of the top session.

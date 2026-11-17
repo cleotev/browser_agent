@@ -5,7 +5,7 @@
 // Each attach turns on Page and auto-attach, and one router takes the events of the
 // tab and of its frame sessions (spec 17.3, Frames, Dialogs, and CDP).
 
-import { ToolError, timeoutError, unknownTabError } from "./dispatch.js";
+import { ToolError, objectOf, text, timeoutError, unknownTabError } from "./dispatch.js";
 import type { CallEvent, ToolCall } from "./dispatch.js";
 import { detachAccepted, detachedError, mapFailure, staleSessionError } from "./cdp_errors.js";
 import { dialogClosed, dialogOf, dialogOpened, raceDialog, resetDialog } from "./dialog.js";
@@ -70,6 +70,11 @@ const endHooks = new WeakMap<ToolCall, Set<() => void>>();
 // because they belong to no call.
 const current = new Map<number, ToolCall>();
 
+// The call that last turned focus emulation on for each tab. Only that call turns
+// it off, so the late off of a call past the limit cannot end the focus of the
+// next call on the tab.
+const focusHolders = new Map<number, ToolCall>();
+
 const resetHooks: ResetHook[] = [];
 
 function cut(tabId: number): void {
@@ -120,6 +125,7 @@ export function resetTab(tabId: number): void {
   dropState(tabId);
   resetDialog(tabId);
   current.delete(tabId);
+  focusHolders.delete(tabId);
   for (const hook of resetHooks) {
     try {
       hook(tabId);
@@ -177,6 +183,8 @@ async function firstCommands(
   record: (method: string) => void,
 ): Promise<void> {
   for (const [method, params] of ATTACH_COMMANDS) {
+    // A Cancel or a detach took the link: a command now would reach a newer session.
+    if (!held()) throw new ToolError(await lostError(tabId));
     record(method);
     try {
       await command(tabId, method, params);
@@ -241,6 +249,8 @@ export function attach(
 // The raw send of the off command: it goes out also after the call has its answer,
 // so a page never keeps the focus. A detach ends the emulation with the session.
 async function focusOff(call: ToolCall, tabId: number): Promise<void> {
+  if (focusHolders.get(tabId) !== call) return;
+  focusHolders.delete(tabId);
   if (!links.has(tabId)) return;
   listFor(call, FOCUS_METHOD);
   try {
@@ -299,7 +309,15 @@ function sessionFor(call: ToolCall): CdpSession {
   // limit, a Stop, a dialog). The extension does not wait for its reply while a
   // dialog is open, because the page may not answer then.
   const withFocus = async <T>(tabId: number, fn: () => Promise<T>): Promise<T> => {
-    await send(tabId, FOCUS_METHOD, { enabled: true });
+    focusHolders.set(tabId, call);
+    try {
+      await send(tabId, FOCUS_METHOD, { enabled: true });
+    } catch (thrown) {
+      if (focusHolders.get(tabId) === call) focusHolders.delete(tabId);
+      throw thrown;
+    }
+    // A reset in the send (a retry after "not attached") cleared the holder.
+    if (!focusHolders.has(tabId)) focusHolders.set(tabId, call);
     let off: Promise<void> | undefined;
     const turnOff = (): Promise<void> => (off ??= focusOff(call, tabId));
     const unhook = onEnd(call, () => void turnOff());
@@ -400,16 +418,6 @@ export async function detachAll(reason: TeardownReason): Promise<void> {
 
 // --- The event router
 
-function text(value: unknown): string {
-  return typeof value === "string" ? value : "";
-}
-
-function objectOf(value: unknown): Params {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-    ? (value as Params)
-    : {};
-}
-
 // Raw sends, because no call owns a frame session. The open call of the tab lists
 // them. A session that goes away meanwhile stops the setup, and its detach event
 // drops it.
@@ -432,24 +440,39 @@ async function setUpFrameSession(
 
 // An OOPIF target has the id of its frame (from general knowledge; item I3 of spec
 // 17.3 checks it). Other target types, as workers, stay out of the maps.
-function frameAttached(tabId: number, state: TabState, params: Params): void {
+function frameAttached(
+  tabId: number,
+  state: TabState,
+  params: Params,
+  parent: string | undefined,
+): void {
   const sessionId = text(params.sessionId);
   const info = objectOf(params.targetInfo);
   if (sessionId === "" || info.type !== "iframe" || state.sessions.has(sessionId)) return;
   const targetId = text(info.targetId);
   const url = text(info.url);
-  const session: FrameSession = { targetId, url, on: new Set() };
+  const session: FrameSession = { targetId, url, on: new Set(), parent };
   state.sessions.set(sessionId, session);
   state.frames.set(targetId, { url, parentId: state.frames.get(targetId)?.parentId, sessionId });
   void setUpFrameSession(tabId, sessionId, session);
 }
 
-function frameDetached(state: TabState, params: Params): void {
-  const sessionId = text(params.sessionId);
+// The child sessions go with their parent, because their own detach events come on
+// the parent session, which the router then no longer takes.
+function frameDetached(state: TabState, sessionId: string): void {
   if (!state.sessions.delete(sessionId)) return;
   for (const [frameId, frame] of state.frames) {
     if (frame.sessionId === sessionId) state.frames.delete(frameId);
   }
+  for (const [childId, child] of state.sessions) {
+    if (child.parent === sessionId) frameDetached(state, childId);
+  }
+}
+
+// A removed frame leaves the map, also the frames of an old document. A swap keeps
+// the entry, because Target.attachedToTarget takes it over for the new session.
+function frameRemoved(state: TabState, params: Params): void {
+  if (params.reason !== "swap") state.frames.delete(text(params.frameId));
 }
 
 function frameNavigated(state: TabState, params: Params, sessionId?: string): void {
@@ -490,10 +513,13 @@ export function handleEvent(
   const given = objectOf(params);
   switch (method) {
     case "Target.attachedToTarget":
-      frameAttached(tabId, state, given);
+      frameAttached(tabId, state, given, sessionId);
       return;
     case "Target.detachedFromTarget":
-      frameDetached(state, given);
+      frameDetached(state, text(given.sessionId));
+      return;
+    case "Page.frameDetached":
+      frameRemoved(state, given);
       return;
     case "Page.frameNavigated":
       frameNavigated(state, given, sessionId);

@@ -640,7 +640,7 @@ test("abort with nothing open does nothing", async (t) => {
   assert.deepEqual(env.port.posted.filter((frame) => frame.type === "response"), []);
 });
 
-test("the end time of the last act or navigate of a tab is kept, and other tools leave it", async (t) => {
+test("the end time of the last act or navigate that ran on a tab is kept, and other tools and refused calls leave it", async (t) => {
   const env = await bootCore(t, {
     act: async () => ({ result: {} }),
     navigate: async () => ({ result: {} }),
@@ -649,7 +649,12 @@ test("the end time of the last act or navigate of a tab is kept, and other tools
   const before = Date.now();
 
   await call(env, "read", "read_page", { filter: "all" });
-  assert.equal(env.mods.dispatch.lastActionEnd(TAB), undefined);
+  setUrl(env, TAB, "https://example.com/");
+  await call(env, "refused", "act", { action: "hover", ref: "e1" });
+  await call(env, "not-owned", "act", { action: "hover", ref: "e1", tab_id: 99 });
+  assert.equal(env.mods.dispatch.lastActionEnd(TAB), undefined, "a refused act ran nothing");
+  assert.equal(env.mods.dispatch.lastActionEnd(99), undefined);
+  setUrl(env, TAB, LOCAL_URL);
   await call(env, "act", "act", { action: "hover", ref: "e1" });
   const acted = env.mods.dispatch.lastActionEnd(TAB);
   await call(env, "nav", "navigate", { url: LOCAL_URL, tab_id: OTHER_TAB });
@@ -696,6 +701,71 @@ test("a tab that closes before the guard reads its url gives unknown_tab", async
   env.chrome.tabs.closed.add(TAB);
   const response = await call(env, "act", "act", { action: "click" });
   assert.equal(response.error.code, "unknown_tab");
+});
+
+// --- Review fixes
+
+test("the late off of a call past the limit does not end the focus of the next call", async (t) => {
+  const inner = Promise.withResolvers<void>();
+  const env = await bootCore(t, {
+    focus: (session) => session.withFocus(TAB, async () => {
+      await inner.promise;
+      return { result: {} };
+    }),
+  });
+  await attached(env);
+  const gate = Promise.withResolvers<void>();
+  const real = env.chrome.debugger.sendCommand;
+  let held = false;
+  env.chrome.debugger.sendCommand = async (target: any, method: string, params?: any) => {
+    const reply = real(target, method, params);
+    if (held || method !== FOCUS || params?.enabled !== true) return reply;
+    held = true;
+    await gate.promise;
+    return reply;
+  };
+
+  await deliver(env, "a", "focus");
+  await tick(env, LIMIT_MS);
+  assert.equal(responseTo(env.port, "a").error.code, "timeout");
+  await deliver(env, "b", "focus");
+  gate.resolve();
+  await flush();
+
+  assert.deepEqual(focusLog(env), [true, true], "the on of a is late, and b holds the focus");
+  inner.resolve();
+  await flush();
+  assert.equal(responseTo(env.port, "b").ok, true);
+  assert.deepEqual(focusLog(env), [true, true, false]);
+});
+
+test("a frame session that detaches takes its child sessions with it", async (t) => {
+  const env = await bootCore(t);
+  await attached(env);
+  env.chrome.debugger.attachFrame(TAB, "s1", { url: FRAME_URL });
+  env.chrome.debugger.attachFrame(TAB, "s2", { url: `${FRAME_URL}?inner` }, "s1");
+  await flush();
+
+  env.chrome.debugger.detachFrame(TAB, "s1");
+  await flush();
+
+  assert.equal(env.mods.tabState.frameSession(TAB, "s2"), undefined);
+  assert.equal(env.mods.tabState.frameOf(TAB, "S2"), undefined);
+});
+
+test("Page.frameDetached drops a removed frame from the map and keeps a swapped one", async (t) => {
+  const env = await bootCore(t);
+  await attached(env);
+  const { emit } = env.chrome.debugger;
+  for (const id of ["C1", "C2"]) {
+    emit(TAB, "Page.frameNavigated", { frame: { id, parentId: "TOP", loaderId: "L", url: LOCAL_URL } });
+  }
+
+  emit(TAB, "Page.frameDetached", { frameId: "C1", reason: "remove" });
+  emit(TAB, "Page.frameDetached", { frameId: "C2", reason: "swap" });
+
+  assert.equal(env.mods.tabState.frameOf(TAB, "C1"), undefined);
+  assert.equal(env.mods.tabState.frameOf(TAB, "C2").url, LOCAL_URL);
 });
 
 // --- Runtime (spec 18.1, rule 1)

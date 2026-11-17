@@ -90,9 +90,11 @@ interface Flight {
 }
 
 // One open request in the flight registry, from its arrival to its answer.
+// `ran` is true once the request passed the gate and reached its handler.
 interface OpenRequest {
   tabId: number | null;
   flight: Flight;
+  ran: boolean;
 }
 
 const tools = new Map<string, ToolHandler>();
@@ -227,11 +229,11 @@ function arm(respond: (answer: Answer) => void, timedOut: () => Answer): Flight 
   return { finish, finished: () => answered, done };
 }
 
-function text(value: unknown): string {
+export function text(value: unknown): string {
   return typeof value === "string" ? value : "";
 }
 
-function objectOf(value: unknown): Record<string, unknown> {
+export function objectOf(value: unknown): Record<string, unknown> {
   return isObject(value) ? value : {};
 }
 
@@ -330,6 +332,9 @@ async function gate(call: ToolCall, tabId: number): Promise<Answer | null> {
 }
 
 async function runTool(call: ToolCall, tabId: number | null, flight: Flight): Promise<void> {
+  // A request that an abort or a dialog ended while it waited on the chain reads
+  // no store and no tab.
+  if (flight.finished()) return;
   try {
     const refused = tabId === null ? null : await gate(call, tabId);
     if (refused !== null) {
@@ -337,6 +342,8 @@ async function runTool(call: ToolCall, tabId: number | null, flight: Flight): Pr
       return;
     }
     if (flight.finished()) return;
+    const open = openRequests.get(call);
+    if (open !== undefined) open.ran = true;
     const handler = tools.get(call.tool);
     if (handler === undefined) {
       flight.finish({
@@ -413,15 +420,18 @@ function handleRequest(frame: Record<string, unknown>, send: Send): void {
   emit({ phase: "start", call });
   const flight = arm(
     (answer) => {
+      // Only an act or a navigate that reached its handler can have opened a tab.
+      if (onTab !== null && openRequests.get(call)?.ran && ACTION_TOOLS.includes(call.tool)) {
+        actionEnds.set(onTab, Date.now());
+      }
       openRequests.delete(call);
-      if (onTab !== null && ACTION_TOOLS.includes(call.tool)) actionEnds.set(onTab, Date.now());
       const response = responseTo(id, client, withSentCdp(answer, call));
       emit({ phase: "end", call, response });
       send(response);
     },
     () => ({ error: timeoutError("tool", call.tool) }),
   );
-  openRequests.set(call, { tabId: onTab, flight });
+  openRequests.set(call, { tabId: onTab, flight, ran: false });
 
   const daemon = daemonVersion(frame, client);
   if (daemon !== PROTOCOL_VERSION) {
