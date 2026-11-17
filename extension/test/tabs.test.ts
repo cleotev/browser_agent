@@ -16,6 +16,7 @@ import {
   FIRST_WINDOW,
   flush,
   groupLost,
+  holdEnable,
   holdFirst,
   lostAfterBatch,
   listenerCounts,
@@ -179,8 +180,7 @@ test("a complete of about:blank before the update does not end the wait for the 
 
 test("tab_open with a url opens about:blank, and the attach sends Page.enable before tabs.update loads the url", async (t) => {
   const { env, chrome } = await bootTabs(t);
-  let reply!: () => void;
-  chrome.debugger.results.set("Page.enable", () => new Promise<void>((resolve) => (reply = resolve)));
+  const enable = holdEnable(chrome);
   send(env, "open", "tab_open", { url: SLOW_URL });
   await flush();
   const tabId = newestTab(env);
@@ -189,7 +189,7 @@ test("tab_open with a url opens about:blank, and the attach sends Page.enable be
   assert.deepEqual(chrome.debugger.loggedTabs("attach"), [tabId]);
   assert.deepEqual(chrome.debugger.sentTo().map(({ method }) => method), FIRST_ATTACH);
   assert.deepEqual(chrome.tabs.updateCalls, [], "no load before the reply of Page.enable");
-  reply();
+  enable.resolve();
   await flush();
   assert.deepEqual(chrome.tabs.updateCalls, [{ tabId, url: SLOW_URL }]);
   chrome.finishLoad(tabId, { title: TITLE });
@@ -199,6 +199,25 @@ test("tab_open with a url opens about:blank, and the attach sends Page.enable be
   assert.equal(response.result.tab_id, tabId);
   assert.deepEqual(response.result.page, { untrusted: true, url: SLOW_URL, title: TITLE });
   assert.deepEqual(response.cdp, FIRST_ATTACH, "the attach sent Page.enable once");
+});
+
+test("a Page.enable on about:blank with no reply in the limit does not stop tab_open, and its late reply drops the mark", async (t) => {
+  const { env, chrome } = await bootTabs(t);
+  const enable = holdEnable(chrome);
+  send(env, "open", "tab_open", { url: SLOW_URL });
+  await flush();
+  const tabId = newestTab(env);
+
+  await tick(env, env.mods.cdp.ENABLE_LIMIT_MS);
+  assert.deepEqual(chrome.tabs.updateCalls, [{ tabId, url: SLOW_URL }]);
+  assert.equal(env.mods.dialog.isMarked(tabId), true);
+  chrome.finishLoad(tabId, { title: TITLE });
+  await flush();
+  enable.resolve();
+  await flush();
+
+  assert.equal(responseTo(env.port, "open").result.tab_id, tabId);
+  assert.equal(env.mods.dialog.isMarked(tabId), false);
 });
 
 test("a dialog of the load ends the wait: tab_open returns the tab, and the next request gets dialog_open", async (t) => {

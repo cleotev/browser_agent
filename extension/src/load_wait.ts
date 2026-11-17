@@ -1,8 +1,7 @@
-// The wait for a page load. `navigate` must not read the status before its command,
-// because the read would see the old page's `complete`, so it arms and then starts,
-// and it reads only after the reply. `tab_open` learns the id only after
-// `tabs.create`, so it arms and then reads. The listeners go up first in both, so
-// that no event falls between the two steps.
+// The wait for a page load. `navigate` and `tab_open` with a url must not read the
+// status before their command, because the read would see the old page's `complete`,
+// so loadAfter arms and then starts, and it reads only after the reply. The listeners
+// go up first, so that no event falls between the two steps.
 
 import { tabFailure } from "./cdp_errors.js";
 import { CALL_LIMIT_MS, TIMEOUT_FIX, ToolError, unknownTabError } from "./dispatch.js";
@@ -48,8 +47,8 @@ export function waitForLoad(
       start().catch(fail);
       return;
     }
-    // This trusts `complete` with no pendingUrl check. That the status of a new tab
-    // already says loading here is from source, unverified.
+    // This trusts `complete` with no pendingUrl check. That the status already says
+    // loading after the reply of the command is from source, unverified.
     chrome.tabs.get(tabId).then(
       (tab) => {
         if (tab.status === "complete") end(resolve);
@@ -57,4 +56,15 @@ export function waitForLoad(
       (thrown: unknown) => fail(new ToolError(tabFailure(thrown, tabId, "the page load"))),
     );
   });
+}
+
+// A load that `start` begins. A complete can come before the reply, and the read after
+// the reply catches a complete of the old page: the reply means that the load has
+// started, so the status is the new page's (unverified).
+export async function loadAfter<T>(tabId: number, start: () => Promise<T>): Promise<T> {
+  let sent!: Promise<T>; // `start` runs in the executor, so this is set.
+  await waitForLoad(tabId, { start: () => (sent = start()) });
+  const value = await sent;
+  await waitForLoad(tabId);
+  return value;
 }

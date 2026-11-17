@@ -393,6 +393,15 @@ export async function withCall<T>(
   return { result, cdp: [...call.cdp] };
 }
 
+// The attach of the new tab of a tab_open with a url (D7), with its commands in the
+// list of the call. A mark does not refuse it: about:blank shows no dialog, so the load
+// goes on, and the late reply of Page.enable drops the mark (spec 17.3, Dialogs, item
+// 18).
+export async function attachFor(call: ToolCall, tabId: number): Promise<void> {
+  current.set(tabId, call);
+  await attach(call.client, tabId);
+}
+
 // The link goes first. If Chrome fires onDetach for this detach, which the docs do
 // not say, the listener then ignores it.
 export async function detachTab(tabId: number): Promise<void> {

@@ -3,14 +3,14 @@
 // owner check on a call with a `tab_id`, and tab_open has none, so it runs beside the
 // tab's calls and a tab_close can reach a tab that is still loading.
 
-import { withCall } from "../cdp.js";
+import { attachFor } from "../cdp.js";
 import { stripFailure, tabFailure, tabGone } from "../cdp_errors.js";
 import { raceDialog } from "../dialog.js";
 import type { ToolHandler } from "../dispatch.js";
 import { ToolError, unknownTabError } from "../dispatch.js";
 import { endGroup, joinGroup, stripCall } from "../group.js";
 import { dropTab, markClose, unmarkClose } from "../group_lost.js";
-import { waitForLoad } from "../load_wait.js";
+import { loadAfter } from "../load_wait.js";
 import { getGroups, getTabs } from "../store.js";
 import { type LiveTab, liveTabs, loadedPage, pageHeader } from "../tab_read.js";
 
@@ -60,37 +60,28 @@ async function joinTab(client: string, tabId: number, windowId: number): Promise
   if (!joined) throw new ToolError(unknownTabError(tabId));
 }
 
-// The load of the url in the tab, as navigate waits: armed before the update, and the
-// status read again after its reply, which means that the load has started.
-async function loadUrl(tabId: number, url: string): Promise<void> {
-  let sent!: Promise<unknown>; // `start` runs in the executor, so this is set.
-  const update = async (): Promise<void> => {
-    try {
-      await stripCall(() => chrome.tabs.update(tabId, { url }));
-    } catch (thrown) {
-      throw new ToolError(tabFailure(thrown, tabId, "the page load"));
-    }
-  };
-  await waitForLoad(tabId, { start: () => (sent = update()) });
-  await sent;
-  await waitForLoad(tabId);
+async function startLoad(tabId: number, url: string): Promise<void> {
+  try {
+    await stripCall(() => chrome.tabs.update(tabId, { url }));
+  } catch (thrown) {
+    throw new ToolError(tabFailure(thrown, tabId, "the page load"));
+  }
 }
 
 // The wait for about:blank is skipped, because whether `complete` fires for it is
 // unverified. A failed load ends as `complete` or as the limit (what an error page
 // reports is unverified), so a client that needs the error calls navigate. With a url,
 // the tab opens at about:blank and the attach turns Page on before the load, so that
-// Chrome reports a dialog of the load (D7, spec 17.3, Dialogs, item 9). The attach sends
-// Page.enable, and the send then sends nothing more (spec 18.1, rule 3). Such a dialog
-// ends the wait, and the next request on the tab returns dialog_open.
+// Chrome reports a dialog of the load (D7, spec 17.3, Dialogs, items 9 and 18). Such a
+// dialog ends the wait, and the next request on the tab returns dialog_open.
 export const tabOpen: ToolHandler = async (call) => {
   const { client, args } = call;
   const url = (args.url as string | undefined) ?? BLANK;
   const { id, tab } = await newTab(client, BLANK);
   await joinTab(client, id, tab.windowId);
   if (url !== BLANK) {
-    await withCall(call, (session) => session.send(id, "Page.enable"));
-    await raceDialog(id, loadUrl(id, url));
+    await attachFor(call, id);
+    await raceDialog(id, loadAfter(id, () => startLoad(id, url)));
   }
   return { result: { tab_id: id, page: await loadedPage(client, id, url), result: {} }, cdp: [...call.cdp] };
 };

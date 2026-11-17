@@ -13,6 +13,7 @@ import {
   FIRST_ATTACH,
   FIRST_WINDOW,
   flush,
+  holdEnable,
   NO_GROUP,
   never,
   refused,
@@ -107,14 +108,6 @@ function unreported(tabId: number) {
     fix: PERSON_FIX,
     source: "builtin",
   };
-}
-
-// A Page.enable that waits for `reply`, as Chrome's while a dialog that it does not
-// report is open (I2).
-function holdEnable(env: Env) {
-  const held = Promise.withResolvers<void>();
-  env.chrome.debugger.results.set("Page.enable", () => held.promise);
-  return held;
 }
 
 // A detach with a dialog open, as a Stop: the tab keeps the mark of item 7.
@@ -519,12 +512,7 @@ test("Page.javascriptDialogClosed clears the state, and requests run again", asy
 
 test("a detach clears the dialog state and keeps the mark, and a tab close drops the mark", async (t) => {
   const env = await bootCore(t);
-  await call(env, "first");
-  openDialog(env, "confirm", "Sure?");
-  await flush();
-
-  env.chrome.debugger.cancel();
-  await tick(env, env.mods.cdp.DETACH_BATCH_MS);
+  await detachWithDialog(env);
   assert.equal(env.mods.dialog.dialogOf(TAB), null);
   assert.deepEqual(env.mods.dialog.dialogMark(TAB), { type: "confirm", message: "Sure?" });
 
@@ -537,7 +525,7 @@ test("a detach clears the dialog state and keeps the mark, and a tab close drops
 
 test("a dialog that opened before Page.enable (no event, enable pending) gives dialog_open with the person fix at ENABLE_LIMIT_MS, then at once", async (t) => {
   const env = await bootCore(t);
-  holdEnable(env);
+  holdEnable(env.chrome);
   const { ENABLE_LIMIT_MS } = env.mods.cdp;
 
   await deliver(env, "first", "send");
@@ -558,7 +546,7 @@ test("a dialog that opened before Page.enable (no event, enable pending) gives d
 
 test("the late reply of Page.enable drops the mark, and requests run again with no second enable", async (t) => {
   const env = await bootCore(t);
-  const held = holdEnable(env);
+  const held = holdEnable(env.chrome);
   await deliver(env, "first", "send");
   await tick(env, env.mods.cdp.ENABLE_LIMIT_MS);
   assert.equal(responseTo(env.port, "first").error.code, "dialog_open");
@@ -576,7 +564,7 @@ test("the late reply of Page.enable drops the mark, and requests run again with 
 
 test("a late failure of Page.enable ends the link, so the mark does not stay for good", async (t) => {
   const env = await bootCore(t);
-  const held = holdEnable(env);
+  const held = holdEnable(env.chrome);
   await deliver(env, "first", "send");
   await tick(env, env.mods.cdp.ENABLE_LIMIT_MS);
   assert.equal(responseTo(env.port, "first").error.code, "dialog_open");
@@ -593,7 +581,7 @@ test("a late failure of Page.enable ends the link, so the mark does not stay for
 
 test("a tab that closes while its Page.enable waits keeps no mark", async (t) => {
   const env = await bootCore(t);
-  holdEnable(env);
+  holdEnable(env.chrome);
   await deliver(env, "first", "send");
 
   env.chrome.closeTab(TAB);
@@ -608,7 +596,7 @@ test("a tab with the mark of item 7 returns dialog_open with its dialog, also fo
   const env = await bootCore(t, { act: probe });
   await detachWithDialog(env);
   assert.deepEqual(env.mods.dialog.dialogMark(TAB), { type: "confirm", message: "Sure?" });
-  const held = holdEnable(env);
+  const held = holdEnable(env.chrome);
 
   await deliver(env, "resume", "send");
   await tick(env, env.mods.cdp.ENABLE_LIMIT_MS);
@@ -644,7 +632,7 @@ test("the mark of a detach goes when the next attach gets the reply of Page.enab
 test("a mark with no event keeps no dialog, and a mark of a detach keeps its dialog through an enable limit", async (t) => {
   const env = await bootCore(t);
   await detachWithDialog(env);
-  holdEnable(env);
+  holdEnable(env.chrome);
 
   await deliver(env, "resume", "send");
   await tick(env, env.mods.cdp.ENABLE_LIMIT_MS);

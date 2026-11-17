@@ -1216,6 +1216,14 @@ export function holdFirst(target: any, method: string) {
   return gate;
 }
 
+// A Page.enable that waits for `resolve`, as Chrome's while a dialog that it does not
+// report is open (spec 17.3, the I2 record).
+export function holdEnable(chrome: FakeChrome) {
+  const held = Promise.withResolvers<void>();
+  chrome.debugger.results.set("Page.enable", () => held.promise);
+  return held;
+}
+
 export function stubNavigator(t: TestContext, userAgentData: unknown) {
   const original = Object.getOwnPropertyDescriptor(globalThis, "navigator");
   Object.defineProperty(globalThis, "navigator", {
