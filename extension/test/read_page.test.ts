@@ -10,6 +10,7 @@ import { detachedError } from "../dist/cdp_errors.js";
 import { unknownTabError } from "../dist/dispatch.js";
 import { REF_LIMIT, refBase } from "../dist/tree.js";
 import {
+  buttons,
   FRAME_URL,
   node,
   PAGE_URL,
@@ -130,10 +131,6 @@ async function itemsOf(env: Env, id: string, args: object = {}) {
 
 function refsOf(items: { ref: string }[]) {
   return items.map((item) => item.ref);
-}
-
-function buttons(...names: string[]) {
-  return names.map((name) => node("button", { name }));
 }
 
 function navigated(env: Env, frame: object, sessionId?: string) {
@@ -530,6 +527,43 @@ test("frame ids stay across reads, and a new frame gets the next id", async (t) 
       ["Top", undefined],
       ["Two", "f2"],
       ["Three", "f3"],
+    ],
+  );
+});
+
+test("a frame keeps its id across a reset, and a closed tab forgets the ids", async (t) => {
+  const env = await bootRead(t);
+  useTrees(env, {
+    top: root(node("button", { name: "Top" })),
+    s1: rootAt(FRAME_URL, node("button", { name: "One" })),
+    s2: rootAt(FRAME_URL, node("button", { name: "Two" })),
+  });
+  await env.mods.cdp.attach(CLIENT, TAB);
+  await withFrame(env, "s1");
+  await withFrame(env, "s2");
+  await itemsOf(env, "first");
+
+  env.chrome.debugger.lose(TAB, "canceled_by_user");
+  await tick(env, env.mods.cdp.DETACH_BATCH_MS);
+  await env.mods.cdp.attach(CLIENT, TAB);
+  await withFrame(env, "s2"); // The same frame, S2, comes back first on the new link.
+  const afterReset = await itemsOf(env, "after-reset");
+
+  env.mods.tree.forgetTree(TAB);
+  const afterClose = await itemsOf(env, "after-close");
+
+  assert.deepEqual(
+    afterReset.map((item: any) => [item.name, item.frame]),
+    [
+      ["Top", undefined],
+      ["Two", "f2"],
+    ],
+  );
+  assert.deepEqual(
+    afterClose.map((item: any) => [item.name, item.frame]),
+    [
+      ["Top", undefined],
+      ["Two", "f1"],
     ],
   );
 });

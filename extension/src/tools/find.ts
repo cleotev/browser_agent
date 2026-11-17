@@ -1,7 +1,7 @@
 // find: the kept nodes whose name holds the query, in page order (spec 17.3, Results,
-// item 2). It searches the stored tree when no frame event came since its read, and
-// then sends no CDP command and does not attach. Else it reads the tree once. The
-// daemon checks `query` and `max_results`.
+// item 2). It searches the stored tree when freshTable holds it (spec 17.3, Refs,
+// record item 10), and then sends no CDP command and does not attach. Else it reads
+// the tree once. The daemon checks `query` and `max_results`.
 
 import { withCall } from "../cdp.js";
 import { detachedError } from "../cdp_errors.js";

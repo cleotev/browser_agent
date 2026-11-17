@@ -304,11 +304,14 @@ function sessionFor(call: ToolCall): CdpSession {
         if (enable) on?.add(method);
         return reply;
       } catch (thrown) {
+        const failure = mapFailure(thrown, tabId, method);
+        // A frame session that ends under its command is a gone frame, as an ad
+        // frame that reloads (spec 17.3, Reset). Which text Chrome gives then is not
+        // tested live. A detach of the whole tab still reaches the next send.
+        if (sessionId !== undefined && failure === "lost") throw new ToolError(staleSessionError());
         // The link stays for any other failure: Chrome rejects a command before
         // it fires onDetach, and onDetach ignores a tab with no link.
-        if (retried || mapFailure(thrown, tabId, method) !== "retry") {
-          throw await toolError(thrown, tabId, method);
-        }
+        if (retried || failure !== "retry") throw await toolError(thrown, tabId, method);
         if (links.get(tabId) === used) unlink(tabId);
       }
     }

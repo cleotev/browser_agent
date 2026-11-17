@@ -74,24 +74,29 @@ export async function quietWait(
 ): Promise<QuietResult> {
   const open = dialogOf(tabId);
   if (open !== null) return withDialog(tabId, open);
+  // One timer for the whole wait. Each race gets its own promise of the limit, because
+  // a race on one shared promise that stays pending would keep every read alive until
+  // the end of the wait (a reaction for each race).
   let expired = false;
-  let release!: (value: null) => void; // The executor runs at once, so this is set.
-  const limit = new Promise<null>((resolve) => {
-    release = resolve;
-  });
+  let wake: (() => void) | undefined;
   const timer = setTimeout(() => {
     expired = true;
-    release(null);
+    wake?.();
   }, limitMs);
+  const limit = (): Promise<null> =>
+    new Promise((resolve) => {
+      if (expired) resolve(null);
+      else wake = () => resolve(null);
+    });
   try {
     const first = await nextRead(session, tabId);
     if ("dialog" in first) return withDialog(tabId, first.dialog);
     let last = first.value;
     while (!expired) {
-      const slept = await raceDialog(tabId, Promise.race([sleep(QUIET_PERIOD_MS), limit]));
+      const slept = await raceDialog(tabId, Promise.race([sleep(QUIET_PERIOD_MS), limit()]));
       if ("dialog" in slept) return withDialog(tabId, slept.dialog);
       if (expired) break;
-      const next = await Promise.race([nextRead(session, tabId), limit]);
+      const next = await Promise.race([nextRead(session, tabId), limit()]);
       if (next === null) break; // The limit came first, and the last completed read counts.
       if ("dialog" in next) return withDialog(tabId, next.dialog);
       // The event count of `last` is from before its read, so this covers events during

@@ -6,7 +6,7 @@ import type { ToolHandler } from "../dispatch.js";
 import { ToolError } from "../dispatch.js";
 import { loadedPage } from "../tab_read.js";
 import type { Filter } from "../tree.js";
-import { commitTree, pageItems, readTree } from "../tree.js";
+import { commitTree, pageItems, readTree, staleRefError } from "../tree.js";
 
 const DEFAULT_MAX_ITEMS = 100;
 // `g<generation>:<offset>`, with no leading zero, because no call emits one.
@@ -47,12 +47,7 @@ export const readPage: ToolHandler = (call) =>
     const page = await loadedPage(call.client, tabId);
     const table = commitTree(tabId, read);
     if (cursor !== undefined && cursor.generation !== table.generation) {
-      throw new ToolError({
-        code: "stale_ref",
-        message: "The page changed since this cursor was made.",
-        fix: "Call read_page again.",
-        source: "builtin",
-      });
+      throw new ToolError({ ...staleRefError(), message: "The page changed since this cursor was made." });
     }
     const { items, moreCursor } = pageItems(table, filter, cursor?.offset ?? 0, maxItems);
     return {

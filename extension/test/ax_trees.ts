@@ -39,6 +39,10 @@ export function node(role: string, opts: Omit<Shape, "role"> = {}): Shape {
   return { role, ...opts };
 }
 
+export function buttons(...names: string[]): Shape[] {
+  return names.map((name) => node("button", { name }));
+}
+
 // A property, as `prop("checked", "mixed", "tristate")`. The type defaults to the
 // one of the capture for a boolean, a number, or a string.
 export function prop(name: string, value: unknown, type?: string): Prop {

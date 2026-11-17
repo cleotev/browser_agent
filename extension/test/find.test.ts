@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
 import { unknownTabError } from "../dist/dispatch.js";
-import { FRAME_URL, node, PAGE_URL, root, rootAt, type SessionTree, setTrees, TREE } from "./ax_trees.ts";
+import { buttons, FRAME_URL, node, PAGE_URL, root, rootAt, type SessionTree, setTrees, TREE } from "./ax_trees.ts";
 import {
   bootWorker,
   CLIENT,
@@ -49,10 +49,6 @@ function find(env: Env, id: string, query: string, args: object = {}) {
 
 function readPage(env: Env, id: string) {
   return call(env, id, "read_page", { filter: "all" });
-}
-
-function buttons(...names: string[]) {
-  return names.map((name) => node("button", { name }));
 }
 
 function names(response: any) {

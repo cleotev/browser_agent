@@ -1,8 +1,8 @@
 // The CDP state of each attached tab, in worker memory. A new link makes the state,
 // and resetTab drops it, so the next attach starts clean (spec 17.3, Reset). A leaf
 // module: cdp.ts writes it, and the tool handlers read it. The exceptions are the
-// shot, which screenshot writes through keepShot, and the stored tree and the frame
-// tags, which tree.ts writes (the tree through keepTree).
+// shot, which screenshot writes through keepShot, and the stored tree, which tree.ts
+// writes through keepTree.
 
 import type { RefTable } from "./tree.js"; // Type only, so no cycle at run time.
 
@@ -47,7 +47,6 @@ export interface TabState {
   topFrameId?: string;
   shot?: Shot;
   tree?: RefTable; // The stored tree of this link (spec 17.3, Refs).
-  frameTags: Map<string, string>; // CDP frame id to "fN", in the order of first sight.
 }
 
 const states = new Map<number, TabState>();
@@ -59,7 +58,6 @@ export function createState(tabId: number, client: string): TabState {
     sessions: new Map(),
     frames: new Map(),
     frameEvents: 0,
-    frameTags: new Map(),
   };
   states.set(tabId, state);
   return state;

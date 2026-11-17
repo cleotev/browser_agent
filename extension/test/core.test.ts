@@ -344,7 +344,9 @@ test("a command on a child session that detached gives stale_ref and sends nothi
   assert.equal(env.chrome.debugger.sentTo("s1").filter((entry) => entry.method === METHOD).length, 1);
 });
 
-for (const text of ["Session with given id not found.", "No session with given id"]) {
+// The last text is a frame that goes during its command; on the top session it means a
+// lost tab (cdp.test.ts).
+for (const text of ["Session with given id not found.", "No session with given id", "Detached while handling command."]) {
   test(`Chrome's text for a gone session gives stale_ref: ${text}`, async (t) => {
     const env = await bootCore(t, { frame: (session) => session.send(TAB, METHOD, {}, "s1") });
     await attached(env);

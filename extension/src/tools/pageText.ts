@@ -116,9 +116,9 @@ function offsetOf(cursor: string | undefined): number {
 // The cursor is the count of code points already returned (Unicode counts and not
 // UTF-16 units, so a page that changes between calls cannot put a cursor inside a
 // pair), and each call reads the tree again. So the worker keeps no state, and the
-// text can shift if the page
-// changes. `skipped_editable` is for the whole tree of this call and not for the slice,
-// so each page of a walk has it. The daemon checks the cap on `max_chars`.
+// text can shift if the page changes. `skipped_editable` is for the whole tree of
+// this call and not for the slice, so each page of a walk has it. The daemon checks
+// the cap on `max_chars`.
 export const pageText: ToolHandler = (call) =>
   withCall(call, async (session) => {
     const tabId = call.args.tab_id as number;

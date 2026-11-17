@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
 import { detachedError } from "../dist/cdp_errors.js";
-import { node, PAGE_URL, root, rootAt, type SessionTree, setTrees, TREE } from "./ax_trees.ts";
+import { buttons, node, PAGE_URL, root, rootAt, type SessionTree, setTrees, TREE } from "./ax_trees.ts";
 import {
   bootWorker,
   CLIENT,
@@ -58,10 +58,6 @@ async function quietWait(env: Env, limit = LIMIT, mark?: unknown) {
 
 function reads(env: Env) {
   return env.chrome.debugger.logged("sendCommand").filter((entry) => entry.method === TREE).length;
-}
-
-function buttons(...names: string[]) {
-  return names.map((name) => node("button", { name }));
 }
 
 function openDialog(env: Env) {

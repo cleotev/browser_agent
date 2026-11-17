@@ -5,12 +5,14 @@
 // another node. The table lives on the state of the link, so resetTab drops it.
 
 import type { CdpSession } from "./cdp.js";
-import { detachedError, staleSessionError } from "./cdp_errors.js";
+import { detachedError, staleRefError, staleSessionError } from "./cdp_errors.js";
 import { advance, text, ToolError } from "./dispatch.js";
-import type { ItemState, ProtocolError } from "./proto.js";
+import type { ItemState } from "./proto.js";
 import { ITEM_STATES } from "./proto.js";
 import type { TabState } from "./tab_state.js";
 import { keepTree, loaderIn, stateOf } from "./tab_state.js";
+
+export { staleRefError };
 
 export const TREE_METHOD = "Accessibility.getFullAXTree";
 export const REF_LIMIT = 999_999; // The ref pattern of the schema: ^e[1-9][0-9]{0,5}$.
@@ -100,8 +102,6 @@ export interface Row {
   url?: string;
 }
 
-type Place = Pick<Row, "sessionId" | "frameId" | "frame" | "loaderId">;
-
 // The nodes of one read, before the walk. The quiet wait compares only these, so it
 // walks only the read that it stores.
 export interface NodesRead {
@@ -117,15 +117,11 @@ export interface TreeRead extends NodesRead {
   canvas: boolean;
 }
 
-export interface RefTable {
+// The stored tree. Its units keep only what nodeOf reads.
+export interface RefTable extends Omit<TreeRead, "state" | "kept"> {
   generation: number;
-  url: string;
-  count: number;
-  events: number;
   rows: readonly Row[];
   byRef: ReadonlyMap<string, Row>;
-  units: readonly UnitTree[];
-  canvas: boolean;
 }
 
 export interface PageItem {
@@ -144,34 +140,15 @@ export interface PageMatch {
   frame?: string;
 }
 
-export interface RefTarget {
-  ref: string;
-  backendNodeId: number;
-  sessionId?: string;
-  frameId?: string;
-  frame?: string;
-  role: string;
-  name: string;
-  state: readonly ItemState[];
-}
+export type RefTarget = Omit<Row, "interactive" | "loaderId" | "value" | "url">;
 
-// For each tab while the worker runs: the last generation and the last ref number. A
-// reset keeps both, so an old ref or cursor never matches a later table, and a tab
-// close drops them (spec 17.3, Refs, record item 8).
+// For each tab while the worker runs: the last generation, the last ref number, and
+// the frame tags. A reset keeps them, so an old ref or cursor never matches a later
+// table and a frame keeps its tag while it exists, and a tab close drops them (spec
+// 17.3, Refs, items 5 and record item 8).
 const generations = new Map<number, number>();
 const lastRefs = new Map<number, number>();
-
-const STALE_REF: ProtocolError = {
-  code: "stale_ref",
-  message: "The page changed since this ref was read.",
-  fix: "Call read_page again.",
-  source: "builtin",
-};
-
-// The message names nothing from the page.
-export function staleRefError(): ProtocolError {
-  return { ...STALE_REF };
-}
+const frameTags = new Map<number, Map<string, string>>();
 
 // The value of a property, by name. `properties` is optional in the protocol, and a
 // list of another type counts as none.
@@ -201,15 +178,6 @@ function rootOf(nodes: readonly AXNode[]): AXNode | undefined {
   return nodes.find((node) => node.parentId === undefined);
 }
 
-function placeOf(unit: UnitTree): Place {
-  const place: Place = {};
-  if (unit.sessionId !== undefined) place.sessionId = unit.sessionId;
-  if (unit.frameId !== undefined) place.frameId = unit.frameId;
-  if (unit.frame !== undefined) place.frame = unit.frame;
-  if (unit.loaderId !== undefined) place.loaderId = unit.loaderId;
-  return place;
-}
-
 // The name and the value of the nearest ancestor that has one.
 interface Carrier {
   name: string;
@@ -224,20 +192,16 @@ function isKept(node: AXNode, role: string, name: string, carrier: Carrier | und
   return carrier === undefined || !(carrier.name.includes(own) || carrier.value.includes(own));
 }
 
-// The kept rule (spec 17.3, Refs, record item 7): a node is kept when it is not
-// ignored, has a backend node id, is not the root of its tree, and either has a role of
-// item 6 or has a name. A node with another role is left out when its trimmed name is
-// part of the name or the value of its nearest ancestor that has one, because Chrome
-// copies the text of a button, a link, or a heading into its name. The ancestor is not
-// ignored and not the root, and its value counts only for a value role, so the text of
-// a contenteditable stays. The walk is the one of page_text: `nodes` is not in page
-// order, so the child ids give it, on an explicit stack, into ignored nodes and past
-// missing children. `seen` keeps a malformed tree from looping. It stops at the cap.
+// The kept rule of spec 17.3, Refs, record item 7 is `isKept` and `carries`: Chrome
+// copies the text of a button, a link, or a heading into its name, so that text is
+// left out. The walk is the one of page_text: `nodes` is not in page order, so the
+// child ids give it, on an explicit stack, into ignored nodes and past missing
+// children. `seen` keeps a malformed tree from looping. It stops at the cap.
 function walk(unit: UnitTree, kept: Omit<Row, "ref">[]): void {
-  const root = rootOf(unit.nodes);
+  const { nodes, ...place } = unit; // A unit has no key with an undefined value.
+  const root = rootOf(nodes);
   if (root === undefined) return;
-  const byId = new Map(unit.nodes.map((node) => [node.nodeId, node]));
-  const place = placeOf(unit);
+  const byId = new Map(nodes.map((node) => [node.nodeId, node]));
   const seen = new Set<string>();
   const stack: { node: AXNode; carrier?: Carrier }[] = [{ node: root }];
   for (let entry = stack.pop(); entry !== undefined && kept.length < REF_LIMIT; entry = stack.pop()) {
@@ -271,34 +235,24 @@ function walk(unit: UnitTree, kept: Omit<Row, "ref">[]): void {
   }
 }
 
-// A session reads its own root with no parameters (I3). Only a frame that is not the
-// root of its session names itself, and no unit does that before #164.
-function paramsOf(state: TabState | undefined, unit: ReadUnit): { frameId: string } | undefined {
-  if (unit.frameId === undefined || state === undefined) return undefined;
-  const root = unit.sessionId === undefined ? state.topFrameId : state.sessions.get(unit.sessionId)?.frameId;
-  return unit.frameId === root ? undefined : { frameId: unit.frameId };
-}
-
-// No `enable`, as for page_text (spec 18.1). A reply with no `nodes` list is empty.
-async function nodesOf(
-  session: CdpSession,
-  tabId: number,
-  state: TabState | undefined,
-  unit: ReadUnit,
-): Promise<readonly AXNode[]> {
-  const { nodes } = await session.send<{ nodes?: unknown }>(tabId, TREE_METHOD, paramsOf(state, unit), unit.sessionId);
+// A session reads its own root with no parameters (I3), and no `enable`, as for
+// page_text (spec 18.1). A reply with no `nodes` list is empty.
+async function nodesOf(session: CdpSession, tabId: number, unit: ReadUnit): Promise<readonly AXNode[]> {
+  const { nodes } = await session.send<{ nodes?: unknown }>(tabId, TREE_METHOD, undefined, unit.sessionId);
   return Array.isArray(nodes) ? nodes : [];
 }
 
 // The frame sessions, each with its tag and its loader id before the read. A new frame
 // takes the next tag. Insertion order is first sight, and the sort by tag matters only
 // for a frame that moved to a new session.
-function frameUnits(state: TabState): Omit<UnitTree, "nodes">[] {
+function frameUnits(tabId: number, state: TabState): Omit<UnitTree, "nodes">[] {
+  const tags = frameTags.get(tabId) ?? new Map<string, string>();
+  frameTags.set(tabId, tags);
   const units = [...state.sessions].map(([sessionId, { frameId }]) => {
-    let frame = state.frameTags.get(frameId);
+    let frame = tags.get(frameId);
     if (frame === undefined) {
-      frame = `f${state.frameTags.size + 1}`;
-      state.frameTags.set(frameId, frame);
+      frame = `f${tags.size + 1}`;
+      tags.set(frameId, frame);
     }
     const loaderId = loaderIn(state, frameId);
     return { sessionId, frameId, frame, ...(loaderId === undefined ? {} : { loaderId }) };
@@ -307,52 +261,42 @@ function frameUnits(state: TabState): Omit<UnitTree, "nodes">[] {
   return units.sort((a, b) => tagNumber(a) - tagNumber(b));
 }
 
-// A frame session that is gone at its read is left out: the send refuses a session
-// that the tab no longer holds, and Chrome's text for a gone session maps to stale_ref
-// too. A frame that goes during its read, as an ad frame that reloads, can also end
-// the command with "Detached while handling command." (debugger_detached); which text
-// Chrome gives is not tested live. A detach of the whole tab still fails the call,
-// through the top read or the fence of commitTree. Any other failure fails the call.
-const GONE_FRAME = new Set<string>(["stale_ref", "debugger_detached"]);
-
+// A frame session that is gone at its read is left out: the send gives stale_ref for
+// it, also when the frame goes during the command (spec 17.3, Reset). A detach of the
+// whole tab still fails the call, through the top read or the fence of commitTree.
+// Any other failure fails the call.
 async function readFrame(
   session: CdpSession,
   tabId: number,
-  state: TabState,
   unit: Omit<UnitTree, "nodes">,
 ): Promise<UnitTree | undefined> {
   try {
-    return { ...unit, nodes: await nodesOf(session, tabId, state, unit) };
+    return { ...unit, nodes: await nodesOf(session, tabId, unit) };
   } catch (thrown) {
-    const gone = thrown instanceof ToolError && GONE_FRAME.has(thrown.error.code);
-    if (gone || (unit.sessionId !== undefined && !state.sessions.has(unit.sessionId))) return undefined;
+    if (thrown instanceof ToolError && thrown.error.code === "stale_ref") return undefined;
     throw thrown;
   }
 }
 
 function readFrames(session: CdpSession, tabId: number, state: TabState): Promise<(UnitTree | undefined)[]> {
-  return Promise.all(frameUnits(state).map((unit) => readFrame(session, tabId, state, unit)));
+  return Promise.all(frameUnits(tabId, state).map((unit) => readFrame(session, tabId, unit)));
 }
 
 // One read of the top document and of every frame session (spec 17.3, Refs, record
 // item 10). With a link, all sessions read at once. With none, the top read makes the
-// link (as in screenshot), and the frame sessions read after it. The state, the frame
-// event count, and the loader ids are taken before the sends, so a navigation during
-// the read leans toward stale_ref.
+// link (as in screenshot), and the frame sessions read after it. The frame event
+// count, the top loader id, and with a link the frame loader ids are taken before the
+// sends, so a navigation during the read leans toward stale_ref.
 export async function readNodes(session: CdpSession, tabId: number): Promise<NodesRead> {
   const before = stateOf(tabId);
   const events = before?.frameEvents ?? 0;
   const topLoader = before === undefined ? undefined : loaderIn(before);
-  let topNodes: readonly AXNode[];
-  let reads: (UnitTree | undefined)[];
-  let state = before;
-  if (before !== undefined) {
-    [topNodes, reads] = await Promise.all([nodesOf(session, tabId, before, {}), readFrames(session, tabId, before)]);
-  } else {
-    topNodes = await nodesOf(session, tabId, undefined, {});
-    state = stateOf(tabId);
-    reads = state === undefined ? [] : await readFrames(session, tabId, state);
-  }
+  const topRead = nodesOf(session, tabId, {});
+  if (before === undefined) await topRead;
+  const state = stateOf(tabId); // With a link, this is `before`, in the same turn.
+  const frameReads: Promise<(UnitTree | undefined)[]> =
+    state === undefined ? Promise.resolve([]) : readFrames(session, tabId, state);
+  const [topNodes, reads] = await Promise.all([topRead, frameReads]);
   const top: UnitTree = { ...(topLoader === undefined ? {} : { loaderId: topLoader }), nodes: topNodes };
   const units = [top, ...reads.filter((unit) => unit !== undefined)];
   const topRoot = rootOf(topNodes);
@@ -370,11 +314,13 @@ export async function readNodes(session: CdpSession, tabId: number): Promise<Nod
 export function keptOf(read: NodesRead): TreeRead {
   const kept: Omit<Row, "ref">[] = [];
   for (const unit of read.units) walk(unit, kept);
-  const interactive = kept.filter((row) => row.interactive).length;
-  const hasCanvas = read.units.some((unit) =>
-    unit.nodes.some((node) => !node.ignored && text(node.role?.value) === "Canvas"),
-  );
-  return { ...read, kept, canvas: hasCanvas && interactive < CANVAS_ITEMS };
+  let interactive = 0;
+  for (const row of kept) if (row.interactive) interactive++;
+  // Most pages have 5 or more interactive items, so few reads scan for a canvas.
+  const canvas =
+    interactive < CANVAS_ITEMS &&
+    read.units.some((unit) => unit.nodes.some((node) => !node.ignored && text(node.role?.value) === "Canvas"));
+  return { ...read, kept, canvas };
 }
 
 export async function readTree(session: CdpSession, tabId: number): Promise<TreeRead> {
@@ -409,6 +355,15 @@ function staying(old: RefTable | undefined, read: TreeRead): RefTable | undefine
   return same ? old : undefined;
 }
 
+// A stored unit keeps only what nodeOf reads, so a big page does not keep its whole
+// AX reply alive for the life of the link.
+function slim({ nodes, ...place }: UnitTree): UnitTree {
+  const kept = nodes.flatMap(({ nodeId, backendDOMNodeId, role, name }) =>
+    backendDOMNodeId === undefined ? [] : [{ nodeId, backendDOMNodeId, role, name }],
+  );
+  return { ...place, nodes: kept };
+}
+
 // The read becomes the stored tree of its link, in the turn of the call, and only
 // that link takes it (the fence of keepShot). A new generation numbers its rows from
 // the next free number, so a ref number is used once for each tab while the worker
@@ -418,19 +373,17 @@ function staying(old: RefTable | undefined, read: TreeRead): RefTable | undefine
 export function commitTree(tabId: number, read: TreeRead, force = false): RefTable {
   const old = force ? undefined : staying(read.state?.tree, read);
   const base = old === undefined ? refBase(lastRefs.get(tabId) ?? 0, read.kept.length) : 0;
-  const generation = old?.generation ?? (generations.get(tabId) ?? 0) + 1;
+  const generation = old?.generation ?? generationOf(tabId) + 1;
   const rows: Row[] = read.kept.map((row, index) => ({ ref: old?.rows[index].ref ?? `e${base + index + 1}`, ...row }));
+  const { state, kept, units, ...rest } = read;
   const table: RefTable = {
+    ...rest,
+    units: units.map(slim),
     generation,
-    url: read.url,
-    count: read.count,
-    events: read.events,
     rows,
     byRef: new Map(rows.map((row) => [row.ref, row])),
-    units: read.units,
-    canvas: read.canvas,
   };
-  if (!keepTree(tabId, read.state, table)) throw new ToolError(detachedError(tabId));
+  if (!keepTree(tabId, state, table)) throw new ToolError(detachedError(tabId));
   if (old === undefined) {
     generations.set(tabId, generation);
     lastRefs.set(tabId, base + rows.length);
@@ -469,30 +422,28 @@ export function pageItems(
   max: number,
 ): { items: PageItem[]; moreCursor?: string } {
   const rows = filter === "all" ? table.rows : table.rows.filter((row) => row.interactive);
-  const items = rows.slice(offset, offset + max).map((row) => ({
-    ref: row.ref,
-    role: row.role,
-    name: row.name,
-    ...(row.value === undefined ? {} : { value: row.value }),
-    ...(row.state.length === 0 ? {} : { state: [...row.state] }),
-    ...(row.frame === undefined ? {} : { frame: row.frame }),
+  const items = rows.slice(offset, offset + max).map(({ ref, role, name, value, state, frame }) => ({
+    ref,
+    role,
+    name,
+    ...(value === undefined ? {} : { value }),
+    ...(state.length === 0 ? {} : { state: [...state] }),
+    ...(frame === undefined ? {} : { frame }),
   }));
   const end = offset + max;
   return end < rows.length ? { items, moreCursor: `g${table.generation}:${end}` } : { items };
 }
 
-// A part of the name, in page order. toLowerCase is the whole case rule.
+// A part of the name, in page order. toLowerCase is the whole case rule. It stops at
+// `max`, so a find on a big stored tree reads only as far as it needs.
 export function findMatches(table: RefTable, query: string, max: number): PageMatch[] {
   const needle = query.toLowerCase();
-  return table.rows
-    .filter((row) => row.name.toLowerCase().includes(needle))
-    .slice(0, max)
-    .map((row) => ({
-      ref: row.ref,
-      role: row.role,
-      name: row.name,
-      ...(row.frame === undefined ? {} : { frame: row.frame }),
-    }));
+  const matches: PageMatch[] = [];
+  for (const { ref, role, name, frame } of table.rows) {
+    if (matches.length === max) break;
+    if (name.toLowerCase().includes(needle)) matches.push({ ref, role, name, ...(frame === undefined ? {} : { frame }) });
+  }
+  return matches;
 }
 
 // The session and the frame of a row are still the ones that it was read in.
@@ -511,16 +462,8 @@ export function resolveRef(tabId: number, ref: string): RefTarget {
   if (state === undefined || row === undefined) throw new ToolError(staleRefError());
   if (!inPlace(state, row)) throw new ToolError(staleSessionError());
   if (row.loaderId !== loaderIn(state, row.frameId)) throw new ToolError(staleRefError());
-  return {
-    ref: row.ref,
-    backendNodeId: row.backendNodeId,
-    ...(row.sessionId === undefined ? {} : { sessionId: row.sessionId }),
-    ...(row.frameId === undefined ? {} : { frameId: row.frameId }),
-    ...(row.frame === undefined ? {} : { frame: row.frame }),
-    role: row.role,
-    name: row.name,
-    state: row.state,
-  };
+  const { interactive, loaderId, value, url, ...target } = row; // A row has no undefined key.
+  return target;
 }
 
 // The role and the name of any node of the stored tree, kept or not, by its session
@@ -543,8 +486,9 @@ export function generationOf(tabId: number): number {
   return generations.get(tabId) ?? 0;
 }
 
-// A closed tab keeps no counter.
+// A closed tab keeps no counter and no frame tag.
 export function forgetTree(tabId: number): void {
   generations.delete(tabId);
   lastRefs.delete(tabId);
+  frameTags.delete(tabId);
 }

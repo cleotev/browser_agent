@@ -234,7 +234,7 @@ export function text(value: unknown): string {
 }
 
 // The index `count` code points after `start`. A cut here cannot split a surrogate
-// pair. page_text pages by it, and read_page cuts a value by it.
+// pair, so a cut text stays valid UTF-16.
 export function advance(value: string, start: number, count: number): number {
   let index = start;
   for (let left = count; left > 0 && index < value.length; left--) {
