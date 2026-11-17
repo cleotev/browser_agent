@@ -519,6 +519,16 @@ test("raceDialog gives the dialog of its tab, and drops its listener when the wo
   assert.deepEqual(await raced, { dialog: { type: "alert", message: "here" } });
 });
 
+test("raceDialog gives a dialog that is already open at once (#135)", async (t) => {
+  const env = await bootCore(t);
+  await attached(env);
+  openDialog(env, "confirm", "open");
+
+  const raced = await env.mods.dialog.raceDialog(TAB, Promise.reject(new Error("no one hears this")));
+
+  assert.deepEqual(raced, { dialog: { type: "confirm", message: "open" } });
+});
+
 // --- Focus emulation (spec 17.3, Click, item 1)
 
 function focusLog(env: Env) {

@@ -48,6 +48,12 @@ const NOT_VISIBLE = {
   fix: "Call read_page again.",
   source: "builtin",
 };
+const NO_DIALOG = {
+  code: "bad_args",
+  message: "No dialog is open.",
+  fix: "No dialog is open. Call read_page.",
+  source: "builtin",
+};
 const UNKNOWN_TAB = {
   code: "unknown_tab",
   message: `tab ${TAB} is not in this client's agent tab set`,
@@ -97,6 +103,7 @@ const ROWS: [string, unknown][] = [
   ["No node found for given backend id", STALE_REF],
   ["Could not compute box model.", NOT_VISIBLE],
   ["No node found at given location", NOT_VISIBLE],
+  ["No dialog is showing", NO_DIALOG],
   ["This page cannot be scripted due to an ExtensionsSettings policy.", POLICY_PAGE],
   [
     "Screenshot capture is restricted on this target.",

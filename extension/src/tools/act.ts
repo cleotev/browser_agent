@@ -2,11 +2,13 @@
 // wait, and Results, item 3). The gate of dispatch ran the owner check, the dialog
 // state, and the guard of the top page. Here come the ref, the guard of its frame,
 // focus emulation around the steps and the quiet wait, and the result. This build has
-// the mouse actions, and #133 to #135 add theirs to ACTIONS.
+// the mouse actions and dialog, and #133 and #134 add theirs to ACTIONS. A dialog ends
+// every action at once (spec 17.3, Dialogs).
 
 import type { CdpSession } from "../cdp.js";
 import { withCall } from "../cdp.js";
-import { detachedError, staleSessionError } from "../cdp_errors.js";
+import { detachedError, isNoDialog, noDialogError, staleSessionError } from "../cdp_errors.js";
+import { dialogClosed, dialogOf, keepReply, raceDialog, takeReply } from "../dialog.js";
 import type { ToolCall, ToolHandler } from "../dispatch.js";
 import { ToolError, text } from "../dispatch.js";
 import { isLoopback, siteNotAllowedError } from "../guard.js";
@@ -16,7 +18,7 @@ import { aimPoint, aimRef } from "../locate.js";
 import { newTabOf } from "../new_tab.js";
 import type { ProtocolError } from "../proto.js";
 import type { QuietResult } from "../quiet.js";
-import { quietMark, quietWait } from "../quiet.js";
+import { quietMark, quietWait, withDialog } from "../quiet.js";
 import type { Shot } from "../tab_state.js";
 import { frameOf, frameSession, shotOf } from "../tab_state.js";
 import { loadedPage } from "../tab_read.js";
@@ -56,10 +58,11 @@ function outsideImageError(shot: Shot): ProtocolError {
 }
 
 function noActionError(action: string): ProtocolError {
+  const names = Object.keys(ACTIONS);
   return {
     code: "cdp_error",
     message: `no handler for act action ${JSON.stringify(action)}`,
-    fix: "Use act with click, double_click, right_click, or hover.",
+    fix: `Use act with ${names.slice(0, -1).join(", ")}, or ${names.at(-1)}.`,
     source: "builtin",
   };
 }
@@ -140,18 +143,29 @@ export async function actResult(call: ToolCall, tabId: number, quiet: QuietResul
   };
 }
 
+function quietLimit(call: ToolCall): number {
+  return (call.args.quiet_ms as number | undefined) ?? DEFAULT_QUIET_MS;
+}
+
 // The shared steps of an action: focus emulation on, the mark of the quiet wait, the
 // tool steps, the quiet wait, and focus emulation off, also on a throw (spec 17.3,
-// Click, item 1, and Order in the extension). Then the result.
+// Click, item 1, and Order in the extension). Then the result. A dialog that opens at
+// any of them, also in a command that Chrome then does not answer, returns the act at
+// once with the dialog (spec 17.3, Dialogs, items 3 and 8). sendInput stops the input,
+// and a send after the answer is refused.
 export async function actOn(session: CdpSession, call: ToolCall, steps: () => Promise<void>): Promise<ActBody> {
   const tabId = call.args.tab_id as number;
-  const limit = (call.args.quiet_ms as number | undefined) ?? DEFAULT_QUIET_MS;
-  const quiet = await session.withFocus(tabId, async () => {
+  const limit = quietLimit(call);
+  // A dialog that opened after the gate of dispatch: no focus emulation goes out.
+  const shown = dialogOf(tabId);
+  if (shown !== null) return actResult(call, tabId, withDialog(tabId, shown));
+  const work = session.withFocus(tabId, async () => {
     const mark = quietMark(tabId); // In the turn before the first input.
     await steps();
     return quietWait(session, tabId, limit, mark);
   });
-  return actResult(call, tabId, quiet);
+  const raced = await raceDialog(tabId, work);
+  return actResult(call, tabId, "dialog" in raced ? withDialog(tabId, raced.dialog) : raced.value);
 }
 
 // click, double_click, right_click, and hover (spec 17.3, Click, item 4): the path to
@@ -168,11 +182,41 @@ function mouseAction(button: MouseButton, clicks: number): ActStep {
   };
 }
 
+// The answer to a JavaScript dialog (spec 17.3, Dialogs, item 5). No focus emulation,
+// because Page.handleJavaScriptDialog is a browser command (Click, item 1). Then the
+// input reply of the act that met the dialog, if one is out, and the quiet wait. A
+// dialog that Chrome did not report, as one open before Page.enable or at a detach (the
+// mark), has no state here and gets bad_args; #163 decides its answer.
+const answerDialog: ActStep = async (session, call) => {
+  const tabId = call.args.tab_id as number;
+  if (dialogOf(tabId) === null) throw new ToolError(noDialogError());
+  const mark = quietMark(tabId);
+  const reply = takeReply(tabId); // Before the answer, because the closed event drops it.
+  const prompt = typeof call.args.text === "string" ? { promptText: call.args.text } : {};
+  try {
+    await session.send(tabId, "Page.handleJavaScriptDialog", { accept: call.args.accept === true, ...prompt });
+  } catch (thrown) {
+    // Chrome has no dialog, as when the person answered it first: the state is stale.
+    if (thrown instanceof ToolError && isNoDialog(thrown.error)) dialogClosed(tabId);
+    // Any other failure leaves the dialog open, so the next act dialog waits for the reply.
+    else if (reply !== undefined && dialogOf(tabId) !== null) keepReply(tabId, reply);
+    throw thrown;
+  }
+  // The reply means that the dialog closed, and its closed event can come later.
+  dialogClosed(tabId);
+  // A page can open the next dialog before the reply of its input comes. A failure of
+  // the reply belongs to the act that sent it, and a detach meets the quiet wait too.
+  const raced = await raceDialog(tabId, Promise.resolve(reply).catch(() => undefined));
+  const quiet = "dialog" in raced ? withDialog(tabId, raced.dialog) : await quietWait(session, tabId, quietLimit(call), mark);
+  return actResult(call, tabId, quiet);
+};
+
 const ACTIONS: Record<string, ActStep> = {
   click: mouseAction("left", 1),
   double_click: mouseAction("left", 2),
   right_click: mouseAction("right", 1),
   hover: mouseAction("left", 0),
+  dialog: answerDialog,
 };
 
 export const act: ToolHandler = (call) =>

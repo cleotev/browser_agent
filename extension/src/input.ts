@@ -2,10 +2,12 @@
 // the buttons that are down, in worker memory. All mouse input goes to the top session
 // in page coordinates (spec 17.3, Frames). resetTab drops the state of a tab through
 // the hook in worker.ts (spec 17.3, Reset), and Stop (#138) reads `buttonsDown` to
-// release them. Every mouse event goes out through `mouseEvent`, so the dialog race of
-// #135 has one place.
+// release them. Every input command goes out through `sendInput`, which races the
+// dialog of the tab (spec 17.3, Dialogs, item 3), and the key events and insertText of
+// #133 and the steps of #134 use it too.
 
 import type { CdpSession } from "./cdp.js";
+import { dialogOf, keepReply, raceDialog } from "./dialog.js";
 
 export const MOUSE_METHOD = "Input.dispatchMouseEvent";
 // The first values of D12. M3 tunes them.
@@ -76,9 +78,31 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-// The one send of every mouse event, on the top session.
-export async function mouseEvent(session: CdpSession, tabId: number, params: object): Promise<void> {
-  await session.send(tabId, MOUSE_METHOD, params);
+// A dialog stopped the input of an action. The act that sent it has its answer from
+// the dialog signal already (tools/act.ts, actOn), so this only ends the steps.
+class DialogMet extends Error {}
+
+// With a dialog open, no input goes out. A press or a release checks this before it
+// changes the input state, so a button counts as down only when its press went out.
+function refuseOnDialog(tabId: number): void {
+  if (dialogOf(tabId) !== null) throw new DialogMet();
+}
+
+// The one send of every input command, on the top session. With a dialog open, no input
+// goes out. A dialog that opens while the reply is out ends the action, and the reply,
+// which Chrome holds until the dialog closes (I2), stays for act dialog. The input
+// state stays as it is, so Stop (#138) still releases a button that is down.
+export async function sendInput(session: CdpSession, tabId: number, method: string, params: object): Promise<void> {
+  refuseOnDialog(tabId);
+  const reply = session.send(tabId, method, params);
+  if ("dialog" in (await raceDialog(tabId, reply))) {
+    keepReply(tabId, reply);
+    throw new DialogMet();
+  }
+}
+
+export function mouseEvent(session: CdpSession, tabId: number, params: object): Promise<void> {
+  return sendInput(session, tabId, MOUSE_METHOD, params);
 }
 
 // MOVE_STEPS moves on a straight line from the last point, MOVE_MS in all, with the
@@ -106,6 +130,7 @@ export async function pressButton(
   clickCount: number,
   modifiers = 0,
 ): Promise<void> {
+  refuseOnDialog(tabId);
   pointerOf(tabId).down.add(button);
   await mouseEvent(session, tabId, {
     type: "mousePressed",
@@ -125,6 +150,7 @@ export async function releaseButton(
   clickCount: number,
   modifiers = 0,
 ): Promise<void> {
+  refuseOnDialog(tabId);
   pointers.get(tabId)?.down.delete(button);
   await mouseEvent(session, tabId, {
     type: "mouseReleased",

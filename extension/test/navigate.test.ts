@@ -637,6 +637,35 @@ test("a tab closed during the wait returns unknown_tab at once", async (t) => {
   }
 });
 
+// Spec 17.3, Dialogs, item 6 (#135): the router of #126 gives the answer, and the real
+// handler ends at the load with no second answer.
+test("a navigate that meets a beforeunload dialog gives dialog_open with the fix that names navigate", async (t) => {
+  const { env, chrome, tabId } = await bootNav(t);
+  setLoading(chrome, tabId);
+  await go(env, "nav", tabId, TARGET);
+  assert.equal(answered(env, "nav"), false);
+
+  const opening = { url: OLD_URL, message: "", type: "beforeunload", hasBrowserHandler: false };
+  chrome.debugger.emit(tabId, "Page.javascriptDialogOpening", opening);
+  await flush();
+
+  const response = responseTo(env.port, "nav");
+  assert.deepEqual(response.error, {
+    code: "dialog_open",
+    message: `A beforeunload dialog is open on tab ${tabId}.`,
+    fix: "Call act with action dialog, then call navigate again.",
+    source: "builtin",
+  });
+  assert.deepEqual(response.page, { untrusted: true, dialog: { type: "beforeunload", message: "" } });
+  assert.deepEqual(response.cdp, [NAVIGATE]);
+
+  // The person leaves the page.
+  chrome.debugger.emit(tabId, "Page.javascriptDialogClosed", { result: true, userInput: "" });
+  chrome.finishLoad(tabId, { url: TARGET, title: TITLE });
+  await flush();
+  assert.equal(responseTo(env.port, "nav").error.code, "dialog_open");
+});
+
 test("a tab_id outside the set returns unknown_tab and no attach is sent", async (t) => {
   const { env, chrome, baseline } = await bootNav(t);
   await sayHello(env, OTHER_NAME, OTHER_CLIENT);

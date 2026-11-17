@@ -1,5 +1,6 @@
 // act click, double_click, right_click, and hover (#131; spec 17.3, Guard, Order in the
-// extension, Click, Quiet wait, and Results, item 3), driven by the frames that reach
+// extension, Click, Quiet wait, and Results, item 3), and dialogs with act dialog (#135;
+// spec 17.3, Dialogs, and the I2 record), driven by the frames that reach
 // the worker, on the fake layout of fake_page.ts. bootWorker mocks setTimeout, and `act`
 // moves the fake clock in 5 ms steps until the answer, so the mouse path (5 moves over
 // 75 ms, a press, 60 ms, a release) and the quiet wait run on it. Each test checks at
@@ -28,6 +29,8 @@ import {
   validateResult,
 } from "./fake_chrome.ts";
 import { type FakeDoc, fakePage, type PageOptions } from "./fake_page.ts";
+import { chromeFailure } from "./support.ts";
+import { holdFirst } from "./fake_chrome.ts";
 
 const TAB = 12;
 const STEP = 5;
@@ -135,13 +138,18 @@ function deliver(run: Run, id: string, args: object) {
   run.port.deliver(request(id, "act", { tab_id: TAB, quiet_ms: 0, ...args }));
 }
 
+// The answer to `id`, with the clock moved until it comes.
+async function answerOf(run: Run, id: string, limit = 10_000) {
+  const start = run.clock.now;
+  while (!answered(run, id) && run.clock.now - start < limit) await advance(run, STEP);
+  return responseTo(run.port, id);
+}
+
 // One act, with the clock moved until it answers.
 async function act(run: Run, id: string, args: object, limit = 10_000) {
   deliver(run, id, args);
   await flush();
-  const start = run.clock.now;
-  while (!answered(run, id) && run.clock.now - start < limit) await advance(run, STEP);
-  return responseTo(run.port, id);
+  return answerOf(run, id, limit);
 }
 
 // An out-of-process frame of TAB, with its session.
@@ -518,7 +526,7 @@ test("a stale ref gives stale_ref before focus emulation, and an action of anoth
   assert.deepEqual(typed.error, {
     code: "cdp_error",
     message: 'no handler for act action "type"',
-    fix: "Use act with click, double_click, right_click, or hover.",
+    fix: "Use act with click, double_click, right_click, hover, or dialog.",
     source: "builtin",
   });
 });
@@ -752,6 +760,296 @@ test("with quiet_ms 600 and a node count that changes on each read, the act retu
   const release = presses(run).at(-1)!;
   assert.equal(run.clock.now - release.at, 600);
   assert.equal(response.result.result.page_changed, true);
+});
+
+// --- Dialogs (spec 17.3, Dialogs, D5 to D7, and the I2 record)
+
+const HANDLE = "Page.handleJavaScriptDialog";
+const NO_DIALOG = {
+  code: "bad_args",
+  message: "No dialog is open.",
+  fix: "No dialog is open. Call read_page.",
+  source: "builtin",
+};
+
+type Dialogs = {
+  open(type: string, message: string, defaultPrompt?: string): void;
+  release(): void; // The held mouseReleased replies come.
+};
+
+// JavaScript dialogs as in the I2 record: while a dialog is open, the tree reads and
+// focus emulation get no answer, and Page.handleJavaScriptDialog closes it and reports
+// Page.javascriptDialogClosed, or fails as Chrome does when no dialog shows. With
+// `holdRelease`, each mouseReleased reply waits for `release`, as the reply of the
+// input that opens a dialog waits until the dialog closes.
+function dialogs(run: Run, { holdRelease = false } = {}): Dialogs {
+  const { results } = run.chrome.debugger;
+  let shown = false;
+  const closes: (() => void)[] = [];
+  const releases: (() => void)[] = [];
+  const blockWhileShown = (method: string) => {
+    const base = results.get(method) as any;
+    results.set(method, async (target: any, params: any) => {
+      if (shown) await new Promise<void>((resolve) => closes.push(resolve));
+      return typeof base === "function" ? base(target, params) : base;
+    });
+  };
+  blockWhileShown(TREE);
+  blockWhileShown(FOCUS);
+  if (holdRelease) {
+    const base = results.get(MOUSE) as any;
+    results.set(MOUSE, async (target: any, params: any) => {
+      const reply = base(target, params);
+      if (params.type === "mouseReleased") await new Promise<void>((resolve) => releases.push(resolve));
+      return reply;
+    });
+  }
+  results.set(HANDLE, (_target: any, params: any) => {
+    if (!shown) throw chromeFailure("No dialog is showing", "json");
+    shown = false;
+    run.chrome.debugger.emit(TAB, "Page.javascriptDialogClosed", { result: params.accept, userInput: params.promptText ?? "" });
+    for (const resolve of closes.splice(0)) resolve();
+    return {};
+  });
+  return {
+    open(type, message, defaultPrompt = "") {
+      shown = true;
+      const params = { url: PAGE_URL, message, type, hasBrowserHandler: false, defaultPrompt };
+      run.chrome.debugger.emit(TAB, "Page.javascriptDialogOpening", params);
+    },
+    release() {
+      for (const resolve of releases.splice(0)) resolve();
+    },
+  };
+}
+
+// A click whose release is out, with the clock at the release.
+async function clickToRelease(run: Run, id: string, args: object = {}) {
+  deliver(run, id, { action: "click", ref: "e1", ...args });
+  await flush();
+  while (presses(run).length < 2) await advance(run, STEP);
+  return presses(run)[1];
+}
+
+test("HOP act dialog answers the prompt of a click: Page.handleJavaScriptDialog with accept and promptText and no Emulation command, then the kept release reply, then read_page works again", async (t) => {
+  const run = await bootAct(t, basePage(), { extra: [HANDLE] });
+  const dialog = dialogs(run, { holdRelease: true });
+  await read(run);
+  await clickToRelease(run, "click");
+  dialog.open("prompt", "Your name?", "ada");
+  await flush();
+  const click = responseTo(run.port, "click");
+  assert.equal(click.result.result.dialog, "prompt");
+  assert.deepEqual(click.result.page.dialog, { message: "Your name?", default_prompt: "ada" });
+  const before = sent(run).length;
+
+  deliver(run, "answer", { action: "dialog", accept: true, text: "ok" });
+  await flush();
+  assert.deepEqual(sent(run, HANDLE).map(({ params }) => params), [{ accept: true, promptText: "ok" }]);
+  assert.equal(run.mods.dialog.dialogOf(TAB), null, "the dialog state is clear");
+  await advance(run, 100);
+  assert.equal(answered(run, "answer"), false, "act dialog waits for the release reply of the click");
+
+  dialog.release();
+  const answer = await answerOf(run, "answer");
+
+  validateResult("act", answer.result);
+  assert.deepEqual(answer.result, {
+    tab_id: TAB,
+    page: { untrusted: true, url: PAGE_URL, title: "LBA click" },
+    result: { ok: true, page_changed: false, generation: 1 },
+  });
+  const methods = sent(run).slice(before).map(({ method }) => method);
+  assert.deepEqual(methods, [HANDLE, TREE], "the answer and the quiet wait, and no Emulation command");
+  await read(run);
+});
+
+test("a click whose mouseReleased reply never comes returns with dialog confirm when the confirm opens 50 ms later, in under 100 ms", async (t) => {
+  const run = await bootAct(t, basePage());
+  const dialog = dialogs(run, { holdRelease: true });
+  await read(run);
+  const release = await clickToRelease(run, "click");
+  await advance(run, 50);
+  assert.equal(answered(run, "click"), false, "the release reply waits");
+
+  dialog.open("confirm", "Delete the file?");
+  await flush(); // The fake clock does not move.
+
+  assert.equal(run.clock.now - release.at, 50);
+  const response = responseTo(run.port, "click");
+  validateResult("act", response.result);
+  assert.deepEqual(response.result, {
+    tab_id: TAB,
+    page: { untrusted: true, url: PAGE_URL, title: "LBA click", dialog: { message: "Delete the file?" } },
+    result: { ok: true, page_changed: false, generation: 1, dialog: "confirm" },
+  });
+  assert.deepEqual(
+    sent(run, FOCUS).map(({ params }) => params.enabled),
+    [true, false],
+    "the off command went out, and its reply, which the dialog holds, is not awaited",
+  );
+});
+
+test("a dialog after the second of the 5 moves ends the act at once, and no mousePressed goes out", async (t) => {
+  const run = await bootAct(t, basePage());
+  const dialog = dialogs(run);
+  await read(run);
+  deliver(run, "click", { action: "click", ref: "e1" });
+  await flush();
+  await advance(run, 20);
+  assert.equal(run.mouse.length, 2, "two moves out");
+
+  dialog.open("alert", "Hi");
+  await flush(); // The fake clock does not move.
+
+  const response = responseTo(run.port, "click");
+  assert.deepEqual(response.result.result, { ok: true, page_changed: false, generation: 1, dialog: "alert" });
+  await advance(run, 300);
+  assert.deepEqual(run.mouse.map(({ type }) => type), ["mouseMoved", "mouseMoved"], "the action sends no more input");
+});
+
+test("an alert 500 ms after the click, in the quiet wait, returns the act with dialog alert", async (t) => {
+  const page = basePage();
+  let count = 1;
+  page.trees.top = () => root(...buttons(...Array.from({ length: count++ }, (_, index) => `B${index}`)));
+  const run = await bootAct(t, page);
+  const dialog = dialogs(run);
+  await read(run);
+  deliver(run, "click", { action: "click", ref: "e1", quiet_ms: 1_500 });
+  await flush();
+  await advance(run, 500);
+  assert.equal(presses(run).length, 2);
+  assert.equal(answered(run, "click"), false, "the act is in its quiet wait");
+
+  dialog.open("alert", "Saved");
+  await flush(); // The fake clock does not move.
+
+  const response = responseTo(run.port, "click");
+  validateResult("act", response.result);
+  assert.deepEqual(response.result.result, { ok: true, page_changed: false, generation: 1, dialog: "alert" });
+  assert.deepEqual(response.result.page.dialog, { message: "Saved" });
+});
+
+test("a dialog in the pause after the press ends the act, no release goes out, and the button stays down for Stop", async (t) => {
+  const run = await bootAct(t, basePage());
+  const dialog = dialogs(run);
+  await read(run);
+  deliver(run, "click", { action: "click", ref: "e1" });
+  await flush();
+  while (presses(run).length < 1) await advance(run, STEP);
+
+  dialog.open("alert", "Hi"); // As from a timer that the mousedown handler set.
+  await flush();
+
+  assert.equal(responseTo(run.port, "click").result.result.dialog, "alert");
+  await advance(run, 100);
+  assert.deepEqual(presses(run).map(({ type }) => type), ["mousePressed"], "no release goes out");
+  assert.deepEqual(run.mods.input.buttonsDown(TAB), ["left"], "the button that went down stays down for Stop (#138)");
+});
+
+test("a dialog that opens after the dialog check of dispatch returns the act with the dialog, and no focus emulation goes out", async (t) => {
+  const run = await bootAct(t, basePage());
+  const dialog = dialogs(run);
+  await read(run);
+  const guard = holdFirst(run.chrome.tabs, "get"); // The read of the top page URL for the guard.
+  deliver(run, "click", { action: "click", ref: "e1" });
+  await flush();
+
+  dialog.open("alert", "Hi");
+  await flush();
+  assert.equal(answered(run, "click"), false, "the act waits for its guard");
+  guard.resolve();
+  await flush();
+
+  assert.deepEqual(responseTo(run.port, "click").result.result, { ok: true, page_changed: false, generation: 1, dialog: "alert" });
+  assert.deepEqual(sent(run, FOCUS), []);
+  assert.deepEqual(run.mouse, []);
+});
+
+test("a dialog during the aim of an act ends it at once with the dialog, and no input goes out", async (t) => {
+  const run = await bootAct(t, basePage());
+  const dialog = dialogs(run);
+  await read(run);
+  run.chrome.debugger.holdMethods.add("DOM.getBoxModel"); // As while a dialog is open.
+  deliver(run, "click", { action: "click", ref: "e1" });
+  await flush();
+  assert.equal(answered(run, "click"), false);
+
+  dialog.open("alert", "Hi");
+  await flush();
+
+  assert.equal(responseTo(run.port, "click").result.result.dialog, "alert");
+  assert.deepEqual(run.mouse, []);
+});
+
+test("act dialog with accept false and no text sends no promptText, and a dialog in its quiet wait returns that dialog", async (t) => {
+  const page = basePage();
+  let count = 1;
+  page.trees.top = () => root(...buttons(...Array.from({ length: count++ }, (_, index) => `B${index}`)));
+  const run = await bootAct(t, page, { extra: [HANDLE] });
+  const dialog = dialogs(run);
+  await read(run);
+  dialog.open("confirm", "Leave?"); // As from a timer of the page.
+  await flush();
+
+  deliver(run, "answer", { action: "dialog", accept: false, quiet_ms: 1_500 });
+  await flush();
+  await advance(run, 400);
+  assert.equal(answered(run, "answer"), false, "act dialog is in its quiet wait");
+  dialog.open("alert", "Next");
+  await flush();
+
+  assert.deepEqual(sent(run, HANDLE).map(({ params }) => params), [{ accept: false }]);
+  const answer = responseTo(run.port, "answer");
+  validateResult("act", answer.result);
+  assert.equal(answer.result.result.dialog, "alert");
+  assert.deepEqual(answer.result.page.dialog, { message: "Next" });
+  assert.deepEqual(sent(run, FOCUS), [], "act dialog sends no Emulation command");
+});
+
+test("a dialog that the person answers: Page.javascriptDialogClosed clears the state, and read_page works again", async (t) => {
+  const run = await bootAct(t, basePage());
+  await read(run);
+  const opening = { url: PAGE_URL, message: "Hi", type: "alert", hasBrowserHandler: false };
+  run.chrome.debugger.emit(TAB, "Page.javascriptDialogOpening", opening);
+  await flush();
+
+  const blocked = await call(run, "blocked", "read_page", { filter: "all" });
+  assert.deepEqual(blocked.error, {
+    code: "dialog_open",
+    message: `A alert dialog is open on tab ${TAB}.`,
+    fix: "Call act with action dialog.",
+    source: "builtin",
+  });
+  assert.deepEqual(blocked.page, { untrusted: true, dialog: { type: "alert", message: "Hi" } });
+
+  run.chrome.debugger.emit(TAB, "Page.javascriptDialogClosed", { result: true, userInput: "" });
+  await flush();
+
+  assert.equal(run.mods.dialog.dialogOf(TAB), null);
+  assert.equal((await call(run, "again", "read_page", { filter: "all" })).ok, true);
+});
+
+test("act dialog with no open dialog gives bad_args with the exact fix, and Chrome's No dialog is showing gives the same and clears the state", async (t) => {
+  const run = await bootAct(t, basePage(), { extra: [HANDLE] });
+  dialogs(run);
+  await read(run);
+
+  const none = await act(run, "none", { action: "dialog", accept: true });
+
+  assert.deepEqual(none.error, NO_DIALOG);
+  assert.deepEqual(sent(run, HANDLE), [], "no command with no dialog");
+
+  // A dialog that closed before the answer reached Chrome, as one the person answered.
+  const opening = { url: PAGE_URL, message: "Hi", type: "alert", hasBrowserHandler: false };
+  run.chrome.debugger.emit(TAB, "Page.javascriptDialogOpening", opening);
+  await flush();
+  const late = await act(run, "late", { action: "dialog", accept: true });
+
+  assert.deepEqual(late.error, NO_DIALOG);
+  assert.equal(sent(run, HANDLE).length, 1);
+  assert.equal(run.mods.dialog.dialogOf(TAB), null, "the state clears");
+  assert.equal((await call(run, "again", "read_page", { filter: "all" })).ok, true);
 });
 
 // --- A closed tab and a Cancel (UC34, UC36)

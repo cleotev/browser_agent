@@ -57,7 +57,8 @@ export function quietAfter(tabId: number): TreeCheck {
 }
 
 // A dialog ends the wait at once, and nothing is stored (spec 17.3, Dialogs, item 3).
-function withDialog(tabId: number, dialog: FailureDialog): QuietResult {
+// An act that a dialog ended in its steps gives the same.
+export function withDialog(tabId: number, dialog: FailureDialog): QuietResult {
   return { pageChanged: false, generation: generationOf(tabId), dialog };
 }
 
@@ -100,7 +101,7 @@ function changedSince(tabId: number, mark: QuietMark, last: NodesRead): boolean 
 // now. A later step races the limit, and no step starts after it. Each step and each
 // sleep race the dialog of the tab, because Chrome does not answer a tree read while
 // a dialog is open (I2). A dialog that is open at the start ends the poll at once,
-// because raceDialog does not see it.
+// with no read.
 export async function pollTree(
   session: CdpSession,
   tabId: number,
