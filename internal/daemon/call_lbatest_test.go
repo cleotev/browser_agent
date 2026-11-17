@@ -797,11 +797,8 @@ func TestStoppedSkipsHold(t *testing.T) {
 	h := startDaemon(t, daemonOpts{tune: func(tm *timings) { tm.linkGrace = time.Second }})
 	f := h.connect(t, "b1")
 	ch := callAsync(t.Context(), h.Daemon, "navigate", nil)
-	req := f.next(t, "the request")
-	answer := proto.NewResponseError(req.ID, stoppedError())
-	answer.CDP = []string{"Page.navigate"}
 	start := time.Now()
-	f.send(t, answer)
+	f.sendWithCDP(t, stoppedError())
 	wantCode(t, reply(t, ch), proto.CodeStopped)
 	if got := time.Since(start); got >= 100*time.Millisecond {
 		t.Errorf("the answer took %v, want under 100ms", got)

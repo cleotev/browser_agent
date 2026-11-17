@@ -15,8 +15,14 @@ import (
 // callStatus runs browser_status and answers on f with the fixture for browser id.
 func callStatus(t *testing.T, cs *mcp.ClientSession, f *fakeHost, id string) map[string]any {
 	t.Helper()
+	return callStatusWith(t, cs, f, id, nil)
+}
+
+// callStatusWith is callStatus with the keys of extra added to the inner result.
+func callStatusWith(t *testing.T, cs *mcp.ClientSession, f *fakeHost, id string, extra map[string]any) map[string]any {
+	t.Helper()
 	ch := mcpSend(t.Context(), cs, "browser_status", "")
-	f.sendStatus(t, f.nextTool(t, "browser_status").ID, id)
+	f.sendStatusWith(t, f.nextTool(t, "browser_status").ID, id, extra)
 	return mcpBlock(t, ch)
 }
 
@@ -143,9 +149,7 @@ func TestChainBrowserFieldsReachHeader(t *testing.T) {
 func TestBrowserStatusStopped(t *testing.T) {
 	h, cs := startMCPDaemon(t, daemonOpts{})
 	f := h.connect(t, "b1")
-	ch := mcpSend(t.Context(), cs, "browser_status", "")
-	f.sendStatusWith(t, f.nextTool(t, "browser_status").ID, "b1", map[string]any{"stopped": true})
-	block := mcpBlock(t, ch)
+	block := callStatusWith(t, cs, f, "b1", map[string]any{"stopped": true})
 	wantHeader(t, block)
 	if result := block["result"].(map[string]any); result["stopped"] != true {
 		t.Errorf("result = %v, want stopped true", result)

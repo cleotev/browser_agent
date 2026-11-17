@@ -758,12 +758,6 @@ func TestMCPStoppedNotCounted(t *testing.T) {
 	}
 }
 
-// sendGroupLost sends a group_lost of the client of h for tabs.
-func (f *fakeHost) sendGroupLost(t *testing.T, h *testDaemon, tabs ...int) {
-	t.Helper()
-	f.send(t, proto.Envelope{V: proto.ProtocolVersion, Type: proto.TypeEvent, Name: proto.EventGroupLost, Client: h.client, TabIDs: tabs})
-}
-
 // TestMCPGroupLost is spec 17.3 (Events, item 3) and T5: a group_lost of client A is
 // first in the events of the next result of A, once, with its tab_ids, and it is
 // not in a result of client B. The tab is not blocked: a later call on it reaches
@@ -778,9 +772,9 @@ func TestMCPGroupLost(t *testing.T) {
 	req := fA.nextTool(t, "tab_list")
 	// The host sends an event with no client to every daemon, and the MCP event needs
 	// a tab id, so neither of these reaches the result.
-	fA.send(t, proto.Envelope{V: proto.ProtocolVersion, Type: proto.TypeEvent, Name: proto.EventGroupLost, TabIDs: []int{14}})
-	fA.sendGroupLost(t, a)
-	fA.sendGroupLost(t, a, 12, 13)
+	fA.send(t, groupLostEvent("", 14))
+	fA.send(t, groupLostEvent(a.client))
+	fA.send(t, groupLostEvent(a.client, 12, 13))
 	fA.ok(t, req.ID)
 	events := eventsOf(mcpBlock(t, ch))
 	want := []any{map[string]any{"name": "group_lost", "tab_ids": []any{12.0, 13.0}}}

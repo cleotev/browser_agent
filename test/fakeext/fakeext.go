@@ -616,10 +616,7 @@ func (e *Ext) onRequest(l *link, req proto.Envelope) {
 // caller holds e.mu.
 func (e *Ext) respond(req proto.Envelope, a toolArgs, r Reply) proto.Envelope {
 	env := e.answer(req, a, r)
-	env.Masked = r.Masked
-	if env.Error != nil {
-		env.Page = r.Page
-	}
+	env.Page, env.Masked = r.Page, r.Masked // checkReply allows a page only with an error.
 	return env
 }
 

@@ -682,15 +682,11 @@ func TestForwardNoBrowser(t *testing.T) {
 func TestAuditMaskedEndLine(t *testing.T) {
 	d := bareDaemon(t, Config{})
 	path := openTestAudit(t, d)
-	secret, err := proto.Decode(fixtureFile(t, "response_error_use_type_secret.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
 	typed := okOutcome(t, `{"tab_id":12,"page":{"untrusted":true,"url":"http://127.0.0.1:8765/m2/type.html","title":"t"},`+
 		`"result":{"ok":true,"page_changed":false,"generation":4}}`)
 	typed.Reply.Envelope.Masked = new(true)
 	answers := []toolOutcome{
-		{Reply: Reply{Envelope: secret, Browser: someBrowser()}},
+		envelopeOutcome(t, "response_error_use_type_secret"),
 		typed,
 		okOutcome(t, `{}`),
 	}

@@ -1204,12 +1204,10 @@ func TestSpecAnswers(t *testing.T) {
 		}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			e := newExt(t, nil)
-			if err := e.SetTool("act", tt.reply); err != nil {
+			p := start(t, "")
+			if err := p.ext.SetTool("act", tt.reply); err != nil {
 				t.Fatal(err)
 			}
-			p := connect(t, e)
-			p.next()
 			tab := p.openTab(client)
 			p.request(client, "act", tabArgs(tab))
 			raw, env := p.frame()

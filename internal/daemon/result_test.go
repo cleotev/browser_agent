@@ -407,7 +407,7 @@ func TestRespondDrainsAndFillsRecord(t *testing.T) {
 	d.events.push(&link{}, detachEvent(12))
 	rec := &callRecord{Head: audit.Head{URL: "http://from-args/"}}
 	ctx := context.WithValue(t.Context(), recordKey{}, rec)
-	res := d.respond(ctx, failed(detached()))
+	res := d.respond(ctx, "navigate", failed(detached()))
 	if !res.IsError || len(res.Content) != 1 {
 		t.Fatalf("result = %+v", res)
 	}
@@ -428,7 +428,7 @@ func TestRespondKeepsEventsOfCancelledCall(t *testing.T) {
 	d.events.push(&link{}, detachEvent(12))
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	res := d.respond(ctx, failed(callCancelled()))
+	res := d.respond(ctx, "navigate", failed(callCancelled()))
 	v := checkBlock(t, []byte(res.Content[0].(*mcp.TextContent).Text))
 	if got := v["events"].([]any); len(got) != 0 {
 		t.Errorf("events = %v, want none", got)
@@ -518,7 +518,7 @@ func fixtureFile(t *testing.T, elem ...string) []byte {
 	return raw
 }
 
-// resultOutcome returns the success of the inner result fixture of tool.
+// resultOutcome returns the success of the inner result fixture name.
 func resultOutcome(t *testing.T, name string) toolOutcome {
 	t.Helper()
 	return okOutcome(t, string(fixtureFile(t, "results", name+".json")))
@@ -756,8 +756,7 @@ func TestRespondScreenshotImage(t *testing.T) {
 		t.Fatal(err)
 	}
 	d := bareDaemon(t, Config{})
-	ctx := context.WithValue(t.Context(), recordKey{}, &callRecord{Head: audit.Head{Tool: "screenshot"}})
-	res := d.respond(ctx, resultOutcome(t, "screenshot"))
+	res := d.respond(t.Context(), "screenshot", resultOutcome(t, "screenshot"))
 	if res.IsError || len(res.Content) != 2 {
 		t.Fatalf("result = %+v, want two blocks", res)
 	}
@@ -790,8 +789,7 @@ func TestRespondScreenshotImage(t *testing.T) {
 // Another tool keeps a data key in its result and gets no image block.
 func TestRespondImageOnlyForScreenshot(t *testing.T) {
 	d := bareDaemon(t, Config{})
-	ctx := context.WithValue(t.Context(), recordKey{}, &callRecord{Head: audit.Head{Tool: "page_text"}})
-	res := d.respond(ctx, resultOutcome(t, "screenshot"))
+	res := d.respond(t.Context(), "page_text", resultOutcome(t, "screenshot"))
 	if len(res.Content) != 1 || !strings.Contains(res.Content[0].(*mcp.TextContent).Text, `"data"`) {
 		t.Errorf("result = %+v", res)
 	}
@@ -828,7 +826,7 @@ func TestComposeMasked(t *testing.T) {
 	}
 	d := bareDaemon(t, Config{})
 	rec := &callRecord{}
-	d.respond(context.WithValue(t.Context(), recordKey{}, rec), ok)
+	d.respond(context.WithValue(t.Context(), recordKey{}, rec), "act", ok)
 	if !rec.Masked {
 		t.Error("respond did not copy masked to the record")
 	}
@@ -836,8 +834,8 @@ func TestComposeMasked(t *testing.T) {
 
 // A group_lost event in the block has only name and tab_ids, as the MCP fixture.
 func TestComposeGroupLostEvent(t *testing.T) {
-	event := proto.Envelope{V: proto.ProtocolVersion, Type: proto.TypeEvent, Name: proto.EventGroupLost,
-		Client: "4242", TabIDs: []int{12, 13}, Reason: proto.ReasonTargetClosed}
+	event := groupLostEvent("4242", 12, 13)
+	event.Reason = proto.ReasonTargetClosed
 	block, _ := compose(resultOutcome(t, "tab_list"), []proto.Envelope{event}, composeArgs{Tool: "tab_list", Host: "h"})
 	wantMCPFixture(t, checkBlock(t, block), "success_tab_list_group_lost")
 }

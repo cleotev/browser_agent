@@ -223,24 +223,13 @@ func pointForm(value []byte) (json.RawMessage, bool) {
 	if !ok || dup != nil || len(values) != 2 {
 		return nil, false
 	}
-	type point struct {
-		X float64 `json:"x"`
-		Y float64 `json:"y"`
-	}
-	var p point
-	for key, raw := range values {
-		n, err := strconv.ParseFloat(string(bytes.TrimSpace(raw)), 64)
+	p := make(map[string]float64, 2) // A map encodes its keys in order: x, then y.
+	for _, key := range []string{"x", "y"} {
+		n, err := strconv.ParseFloat(string(bytes.TrimSpace(values[key])), 64) // An absent key fails.
 		if err != nil || n < 0 || n > maxPoint {
 			return nil, false
 		}
-		switch key {
-		case "x":
-			p.X = n
-		case "y":
-			p.Y = n
-		default:
-			return nil, false
-		}
+		p[key] = n
 	}
 	return encodeIf(p, true)
 }
@@ -269,7 +258,7 @@ func modifiersForm(value []byte) (json.RawMessage, bool) {
 
 func booleanForm(value []byte) (json.RawMessage, bool) {
 	s := string(value)
-	return encodeIf(s == "true", s == "true" || s == "false")
+	return value, s == "true" || s == "false"
 }
 
 // encodeIf returns the JSON of v if ok.

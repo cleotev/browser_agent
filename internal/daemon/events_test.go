@@ -33,17 +33,17 @@ func TestPushAddsBlocked(t *testing.T) {
 	}
 }
 
-// groupLostEvent returns a group_lost event of client 4242 for tabs.
-func groupLostEvent(tabs ...int) proto.Envelope {
-	return proto.Envelope{V: proto.ProtocolVersion, Type: proto.TypeEvent, Name: proto.EventGroupLost, Client: "4242", TabIDs: tabs}
+// groupLostEvent returns a group_lost event of client for tabs.
+func groupLostEvent(client string, tabs ...int) proto.Envelope {
+	return proto.Envelope{V: proto.ProtocolVersion, Type: proto.TypeEvent, Name: proto.EventGroupLost, Client: client, TabIDs: tabs}
 }
 
-// TestAddDoesNotBlock is spec 17.3 (Events, item 3): the tabs of a group_lost do not
-// block later calls.
-func TestAddDoesNotBlock(t *testing.T) {
+// TestPushGroupLostDoesNotBlock is spec 17.3 (Events, item 3): the tabs of a
+// group_lost do not block later calls.
+func TestPushGroupLostDoesNotBlock(t *testing.T) {
 	var q eventQueue
 	l := &link{}
-	q.add(l, groupLostEvent(12, 13))
+	q.push(l, groupLostEvent("4242", 12, 13))
 	for _, tab := range []int{12, 13} {
 		if q.takeBlocked(l, tab) {
 			t.Errorf("tab %d is blocked", tab)
@@ -57,11 +57,11 @@ func TestAddDoesNotBlock(t *testing.T) {
 // A group_lost frees a tab that an earlier detach blocked, so the next call on it
 // reaches the extension and gets unknown_tab, not debugger_detached (spec 17.3,
 // Events, item 3).
-func TestAddFreesDetachedTab(t *testing.T) {
+func TestPushGroupLostFreesDetachedTab(t *testing.T) {
 	var q eventQueue
 	l := &link{}
 	q.push(l, detachEvent(12))
-	q.add(l, groupLostEvent(12))
+	q.push(l, groupLostEvent("4242", 12))
 	if q.takeBlocked(l, 12) {
 		t.Error("tab 12 is still blocked after group_lost")
 	}
@@ -70,12 +70,12 @@ func TestAddFreesDetachedTab(t *testing.T) {
 	}
 }
 
-// add and push share one queue, so the events keep their order of arrival.
-func TestAddKeepsOrderWithPush(t *testing.T) {
+// Both events go in one queue, so they keep their order of arrival.
+func TestPushKeepsOrderOfEvents(t *testing.T) {
 	var q eventQueue
 	l := &link{}
 	q.push(l, detachEvent(12))
-	q.add(l, groupLostEvent(13))
+	q.push(l, groupLostEvent("4242", 13))
 	got := q.Drain()
 	if len(got) != 2 || got[0].Name != proto.EventDebuggerDetached || got[1].Name != proto.EventGroupLost {
 		t.Errorf("drained %+v", got)

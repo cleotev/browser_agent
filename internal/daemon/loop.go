@@ -187,7 +187,7 @@ func (d *Daemon) breakLoop(next mcp.MethodHandler) mcp.MethodHandler {
 		rec := callFrom(ctx)
 		key := loopKey(call.Params.Name, rec.Args)
 		if d.loop.stopped(key) {
-			return d.respond(ctx, failed(repeatedFailure())), nil
+			return d.respond(ctx, "", failed(repeatedFailure())), nil
 		}
 
 		var res mcp.Result
@@ -195,7 +195,7 @@ func (d *Daemon) breakLoop(next mcp.MethodHandler) mcp.MethodHandler {
 		if _, known := d.tools[call.Params.Name]; known {
 			res, err = next(ctx, method, req)
 		} else {
-			res = d.respond(ctx, failed(unknownTool(d.toolNames())))
+			res = d.respond(ctx, "", failed(unknownTool(d.toolNames())))
 		}
 
 		cr, _ := res.(*mcp.CallToolResult)

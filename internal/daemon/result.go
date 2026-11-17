@@ -169,17 +169,18 @@ func failureHeader(b *Browser, host string) *browserHeader {
 	return new(browserHeaderOf(b, host))
 }
 
-// respond returns the MCP result of o: the text block, and for a screenshot one
-// image block after it (D28). It empties the event queue into the block, unless ctx
+// respond returns the MCP result of o, an outcome of tool: the text block, and for
+// a screenshot one image block after it (D28). tool is "" for a call that the daemon
+// refused before any handler. It empties the event queue into the block, unless ctx
 // ended, because the client drops that result and the events would be lost. It
 // fills the call record, so a handler does not.
-func (d *Daemon) respond(ctx context.Context, o toolOutcome) *mcp.CallToolResult {
+func (d *Daemon) respond(ctx context.Context, tool string, o toolOutcome) *mcp.CallToolResult {
 	var events []proto.Envelope
 	if ctx.Err() == nil {
 		events = d.events.Drain()
 	}
 	rec := callFrom(ctx)
-	block, sum := compose(o, events, composeArgs{Tool: rec.Tool, Host: hostName(), Screenshots: d.cfg.Settings.Screenshots})
+	block, sum := compose(o, events, composeArgs{Tool: tool, Host: hostName(), Screenshots: d.cfg.Settings.Screenshots})
 	rec.Code, rec.CDP, rec.Method, rec.Masked = sum.Code, sum.CDP, sum.Method, sum.Masked
 	if sum.URL != "" {
 		rec.URL = sum.URL
