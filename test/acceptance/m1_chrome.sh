@@ -252,14 +252,14 @@ cc2_activate() {
   return "$rc"
 }
 
-# cc2_find runs one uidrive action on a button, and returns the exit code of the
-# last try. It retries while no button shows, because the prompt opens only after the
-# 15-second window of the call.
+# cc2_find <action> <name> [role] runs one uidrive action on a control of role [role], by
+# default AXButton, and returns the exit code of the last try. It retries while no
+# control shows, because the prompt opens only after the 15-second window of the call.
 cc2_find() {
-  local action=$1 name=$2 rc end=$((SECONDS + 40))
+  local action=$1 name=$2 role=${3:-AXButton} rc end=$((SECONDS + 40))
   while :; do
     rc=0
-    cc2_ui "$action" --role AXButton --name "$name" || rc=$?
+    cc2_ui "$action" --role "$role" --name "$name" || rc=$?
     [ "$rc" = 4 ] || return "$rc"
     [ "$SECONDS" -lt "$end" ] || m1_fail "no $name button after 40 s, see $CC2_OUT"
     sleep 1
@@ -272,23 +272,23 @@ cc2_wait_button() {
   [ "$rc" = 0 ] || m1_fail "uidrive list $1 exited with $rc"
 }
 
-# cc2_act runs press or click-on on one button. After exit 5 it acts on --index 0
-# once, and the caller checks the outcome, so a wrong pick fails the step. Exit 5 comes
-# before the guard reads the front pid, so exit 3 can come from either try, and it goes
-# back to the caller.
+# cc2_act <action> <name> [role] runs press or click-on on one control of role [role], by
+# default AXButton. After exit 5 it acts on --index 0 once, and the caller checks the
+# outcome, so a wrong pick fails the step. Exit 5 comes before the guard reads the front
+# pid, so exit 3 can come from either try, and it goes back to the caller.
 cc2_act() {
-  local action=$1 name=$2 rc=0 list
-  cc2_find "$action" "$name" >> "$LBA_GATE_OUT/uidrive.log" || rc=$?
+  local action=$1 name=$2 role=${3:-AXButton} rc=0 list
+  cc2_find "$action" "$name" "$role" >> "$LBA_GATE_OUT/uidrive.log" || rc=$?
   case $rc in
     0) return 0 ;;
     5) ;;
     *) return "$rc" ;;
   esac
   list=$LBA_GATE_OUT/many-$name-$SECONDS.list
-  cc2_ui list --role AXButton --name "$name" > "$list" || true
+  cc2_ui list --role "$role" --name "$name" > "$list" || true
   printf 'NOTE more than one %s button, see %s\n' "$name" "$list"
   rc=0
-  cc2_ui "$action" --role AXButton --name "$name" --index 0 >> "$LBA_GATE_OUT/uidrive.log" || rc=$?
+  cc2_ui "$action" --role "$role" --name "$name" --index 0 >> "$LBA_GATE_OUT/uidrive.log" || rc=$?
   case $rc in
     0 | 3) return "$rc" ;;
     *) m1_fail "uidrive $action $name --index 0 exited with $rc" ;;
@@ -303,19 +303,21 @@ cc2_press() {
   [ "$rc" = 0 ] || m1_fail "uidrive press $1 exited with $rc"
 }
 
-# cc2_click clicks one button of the prompt page. AXPress on that button returns
-# success and fires no event in the page (issue 58), so a press would leave the prompt
-# open. A click goes through the focus guard. If the guard refuses, the usual cause is
-# another app in front, so the scratch Chrome comes forward once and the guard reads
-# again. A window of this Chrome over the match stays there, and the second refusal
-# fails the step. The second click comes as soon as cc2_activate returns.
+# cc2_click <name> [role] clicks one control of role [role], by default AXButton, such as
+# a button of the prompt page, or a radio or a field of the side panel. AXPress on a
+# button of the prompt page returns success and fires no event in the page (issue 58),
+# so a press would leave the prompt open. A click goes through the focus guard. If the
+# guard refuses, the usual cause is another app in front, so the scratch Chrome comes
+# forward once and the guard reads again. A window of this Chrome over the match stays
+# there, and the second refusal fails the step. The second click comes as soon as
+# cc2_activate returns.
 cc2_click() {
-  local name=$1 rc=0
-  cc2_act click-on "$name" || rc=$?
+  local name=$1 role=${2:-AXButton} rc=0
+  cc2_act click-on "$name" "$role" || rc=$?
   if [ "$rc" = 3 ]; then
     cc2_activate || m1_fail "uidrive activate exited with $?"
     rc=0
-    cc2_act click-on "$name" || rc=$?
+    cc2_act click-on "$name" "$role" || rc=$?
   fi
   [ "$rc" = 0 ] || m1_fail "uidrive click-on $name exited with $rc"
 }
@@ -776,13 +778,14 @@ m1_scratch_file() {
   M1_FILE=$LBA_TEST_CHROME_HOME/$M1_CHROME_DIR/$2
 }
 
-# cc1_pin pins the toolbar button, because a manifest with "action": {} can leave it
-# in the Extensions menu. The pref name and whether Chrome honours a hand edit are
-# from general knowledge, unverified, so a miss shows in cc1_action. Chrome is stopped
-# here. The path comes only from m1_scratch_file, which refuses any other home.
+# cc1_pin [profile] pins the toolbar button in the Preferences of one profile, by
+# default Default, because a manifest with "action": {} can leave it in the Extensions
+# menu. The pref name and whether Chrome honours a hand edit are from general
+# knowledge, unverified, so a miss shows in cc1_action. Chrome is stopped here. The path
+# comes only from m1_scratch_file, which refuses any other home.
 cc1_pin() {
   local prefs tmp
-  m1_scratch_file pin Default/Preferences
+  m1_scratch_file pin "${1:-Default}/Preferences"
   prefs=$M1_FILE
   tmp=$prefs.pin
   [ -f "$prefs" ] || m1_fail "pin: no file $prefs"
