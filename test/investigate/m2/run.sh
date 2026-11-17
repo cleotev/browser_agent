@@ -18,6 +18,8 @@
 #
 # M1_BIN     As in m1_chrome.sh.
 # INV2_POLL  The seconds between two reads of the server log for a request of a snippet.
+# INV2_ONLY  The ids of the items to run, split by spaces, for a rerun of some items.
+#            Each other item gets a failed row that says it did not run. Empty runs all.
 #
 # Bash 3.2: no associative arrays, and no empty arrays under set -u.
 
@@ -30,6 +32,7 @@ M1_NOTE_MAX=4000
 INV2_README=$M1_ROOT/test/investigate/m2/README.md
 INV2_SEAM=$M1_ROOT/test/investigate/m2/seam.js
 INV2_POLL=${INV2_POLL:-0.3}
+INV2_ONLY=${INV2_ONLY:-}
 INV2_ITEM= # The item of the step that runs.
 INV2_STARTED=0
 
@@ -177,7 +180,12 @@ m1_at_exit() {
   rows=$LBA_GATE_OUT/records-m2.rows
   file=$LBA_GATE_OUT/records-m2.md
   for id in $(inv2_ids); do
-    grep -qsF "| $id |" "$rows" || m1_row "$id" FAIL "the run stopped before this item"
+    grep -qsF "| $id |" "$rows" && continue
+    if inv2_skipped "$id"; then
+      m1_row "$id" FAIL "not run: INV2_ONLY is $INV2_ONLY"
+    else
+      m1_row "$id" FAIL "the run stopped before this item"
+    fi
   done
   {
     printf '| Date | Chrome | ID | Kind | Spec | Status | Record |\n|---|---|---|---|---|---|---|\n'
@@ -218,6 +226,7 @@ inv2_server() {
   mkdir -p -- "$pages"
   rsync -a "$M1_ROOT/test/pages/" "$pages/" || m1_fail "no copy of test/pages in $pages"
   mkdir -p -- "$pages/inv"
+  : > "$LBA_GATE_OUT/server.log" # The server appends, and a request of an earlier run must not count.
   "$M1_BIN/server" --addr 127.0.0.1:0 --pages "$pages" --log "$LBA_GATE_OUT/server.log" \
     < /dev/null > /dev/null 2> "$err" &
   CC2_SERVER_PID=$!
@@ -330,7 +339,8 @@ inv2_key() {
 }
 
 # inv2_cursor puts the cursor of the system over the page with one click at the bottom
-# middle of the front window, in window points. That is the body of each page here.
+# middle of the front window, in window points. That is the body of each page here. With
+# --right it is a right click, the control of the native menu of I1.
 inv2_cursor() {
   local rc=0 row w h
   cc2_activate || rc=$?
@@ -341,7 +351,7 @@ inv2_cursor() {
     inv2_answer "$1" rc "no window"
     return 0
   fi
-  [ "$rc" != 0 ] || inv2_ui click "$((w / 2))" "$((h - 60))" || rc=$?
+  [ "$rc" != 0 ] || inv2_ui click "$((w / 2))" "$((h - 60))" ${2:+"$2"} || rc=$?
   inv2_answer "$1" rc "$rc"
 }
 
@@ -361,10 +371,12 @@ inv2_windows() {
 # read of the item counts.
 inv2_action_menu() {
   local rc=0 item
+  # Each window has the button, and the window of the snippet is in front, so its match
+  # comes first in the list, as cc2_act takes it.
   inv2_ui press --role AXPopUpButton --name "Local Browser Agent" --action AXShowMenu || rc=$?
-  if [ "$rc" = 4 ]; then
+  if [ "$rc" = 5 ]; then
     rc=0
-    inv2_ui press --name "Local Browser Agent" --action AXShowMenu || rc=$?
+    inv2_ui press --role AXPopUpButton --name "Local Browser Agent" --action AXShowMenu --index 0 || rc=$?
   fi
   sleep 1
   item=$(inv2_seen "$1-menu" --role AXMenuItem --name "Stop agent")
@@ -388,6 +400,7 @@ inv2_act() {
     cmd-t) inv2_key "$key" cmd+t ;;
     stop-key) inv2_key "$key" ctrl+shift+s ;;
     cursor) inv2_cursor "$key" ;;
+    right-click) inv2_cursor "$key" --right ;;
     windows) inv2_windows "$key" ;;
     action-menu) inv2_action_menu "$key" ;;
     stop-item)
@@ -398,19 +411,24 @@ inv2_act() {
   esac
 }
 
-# inv2_serve answers each new request until the debug run $1 ends.
+# inv2_serve answers each new request of the item that runs until the debug run $1 ends.
+# It reads the state of the run before the log, so a request of the last moment gets one
+# more read. The log holds the requests of the earlier items too, and those get nothing.
 inv2_serve() {
-  local seen= key action
+  local seen= key action alive
   while :; do
+    alive=1
+    kill -0 "$1" 2> /dev/null || alive=0
     while read -r key action; do
       [ -n "$key" ] || continue
+      case $key in "$INV2_ITEM"-*) ;; *) continue ;; esac
       case " $seen " in *" $key "*) continue ;; esac
       seen="$seen $key"
       inv2_act "$key" "$action" < /dev/null
     done << EOF
 $(inv2_wants)
 EOF
-    kill -0 "$1" 2> /dev/null || return 0
+    [ "$alive" = 1 ] || return 0
     sleep "$INV2_POLL"
   done
 }
@@ -473,10 +491,18 @@ inv2_item() {
   m1_note "$(inv2_fields "$INV2_ITEM")"
 }
 
+# inv2_skipped is true for an item that INV2_ONLY leaves out.
+inv2_skipped() {
+  [ -n "$INV2_ONLY" ] || return 1
+  case " $INV2_ONLY " in *" $1 "*) return 1 ;; esac
+  return 0
+}
+
 inv2_steps() {
   local id
   [ "$M1_DRY" = 1 ] || inv2_start
   for id in $(inv2_ids); do
+    inv2_skipped "$id" && continue
     INV2_ITEM=$id
     m1_step "$id" "[$(inv2_field "$id" 2)] $(inv2_field "$id" 6)" inv2_item
   done

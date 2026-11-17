@@ -93,7 +93,7 @@ case ${0##*/} in
           [ "$mode" != bad-prefs ] || echo x > "$prefs/Preferences"
         fi
         ;;
-      start | adopt)
+      start | adopt | pid)
         pid=$((1000000 + $(next pids)))
         [ "$mode $1" != "bad-adopt adopt" ] || pid=12abc
         log "printed $pid"
@@ -123,6 +123,7 @@ case ${0##*/} in
             request via-tabs-update
             ;;
           bar-height) request bar-height ;;
+          *) request "inv2-$name" ;; # The requests of a snippet of test/investigate/m2.
         esac
         /usr/bin/jq -c -n --arg f "$7" --slurpfile v "$dir/canned/debug/$name.json" '{file: $f, value: $v[0], exception: null}'
         ;;

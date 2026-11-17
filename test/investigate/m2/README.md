@@ -51,13 +51,14 @@ A page in a flagged Chrome can differ from a normal Chrome, for example in `navi
 
 ## Shell help
 
-Some items need an act that only the system can do: a read of a native menu, a key, or the cursor over the page. A snippet asks for one act with a request `GET /204?page=inv&ev=want&id=<item>&n=<k>&v=<action>`, which the server logs. `run.sh` reads the log while the snippet runs, does the act with `uidrive` on the pid of `scratch pid` (the process that holds the lock of the scratch home, so never the user's Chrome), and answers with the file `pages/inv/<item>-<k>.json`, which the snippet reads. Every answer has `rc`. The acts are a fixed list, and any other name gets `rc=refused`:
+Some items need an act that only the system can do: a read of a native menu, a key, or the cursor over the page. A snippet asks for one act with a request `GET /204?page=inv&ev=want&id=<item>&n=<k>&v=<action>`, which the server logs. `run.sh` truncates the log before the server starts, and it reads only the requests of the item that runs, while its snippet runs. It does the act with `uidrive` on the pid of `scratch pid` (the process that holds the lock of the scratch home, so never the user's Chrome), and answers with the file `pages/inv/<item>-<k>.json`, which the snippet reads. Every answer has `rc`. The acts are a fixed list, and any other name gets `rc=refused`:
 
 | Action | What `run.sh` does | Answer |
 |---|---|---|
 | `menu-read` | `uidrive list --role AXMenu` | `menu`: `yes`, `no`, or `not measured: <why>` |
 | `escape` | activate, then `uidrive key escape` | `rc` |
 | `cursor` | activate, then a click at the bottom middle of the front window, so the cursor of the system is over the page | `rc` |
+| `right-click` | the same with a right click, the control of the native menu of I1 | `rc` |
 | `windows` | `uidrive windows` | `rows`, `above` (the rows above layer 0) |
 | `cmd-t` | activate, then `uidrive key cmd+t` | `rc` |
 | `stop-key` | activate, then `uidrive key ctrl+shift+s` | `rc` |
@@ -95,10 +96,17 @@ Each snippet returns `{ok:true, records:{<id>:{...}}, fails:{<id>:[...]}, detail
 
 ## Prelude
 
-`run.sh` passes this file before each snippet. It sets `globalThis.inv`. `events` keeps every CDP event of the run, and a check reads from a `mark`, so an old event never counts. `track` keeps a command that may never answer, so a check can look at it later. `spy` adds capture listeners on `window` of the page, which keep the type, `isTrusted`, the target id, `visibilityState`, and `hasFocus()` of each event, and `spyRead` takes them. `ask` is the shell help. `item` turns a throw or a late snippet into `{ok:false, error, log}`, below the limit of `scratch debug`.
+`run.sh` passes this file before each snippet. It first waits up to 15 s for `chrome.debugger` in the worker, because a debug run can attach before Chrome adds the extension API (seen live on Chrome 157.0.8103.79). It sets `globalThis.inv`. `events` keeps every CDP event of the run, and a check reads from a `mark`, so an old event never counts. `track` keeps a command that may never answer, so a check can look at it later. `spy` adds capture listeners on `window` of the page, which keep the type, `isTrusted`, the target id, `visibilityState`, and `hasFocus()` of each event, and `spyRead` takes them. `ask` is the shell help. `item` turns a throw or a late snippet into `{ok:false, error, log}`, below the limit of `scratch debug`.
 
 ```js snippet=prelude
-(() => {
+(async () => {
+  // A debug run can attach to the worker before Chrome adds the extension API to it: the
+  // first evaluate saw no chrome, and one 3 s later saw it (Chrome 157.0.8103.79). So the
+  // prelude waits for the API first.
+  for (const end = Date.now() + 15000; typeof chrome === "undefined" || chrome.debugger === undefined;) {
+    if (Date.now() > end) throw new Error("no chrome.debugger in the worker after 15 s");
+    await new Promise((done) => setTimeout(done, 100));
+  }
   const BASE = "__LBA_BASE__";
   const LOAD_MS = 20000;
   const BUTTONS = { none: 0, left: 1, right: 2, middle: 4 };
@@ -192,20 +200,14 @@ Each snippet returns `{ok:true, records:{<id>:{...}}, fails:{<id>:[...]}, detail
     if (wait) await waitLoaded(id);
     return id;
   };
+  // A close gets 5 s: a tab with a dialog that no session can answer may not close, and
+  // the end of the debug run ends its Chrome in any case.
   const closeWindow = async (windowId) => {
-    try {
-      await chrome.windows.remove(windowId);
-    } catch {
-      // It is gone.
-    }
+    await timed(chrome.windows.remove(windowId).catch(() => {}), 5000);
   };
   const closeTab = async (tabId) => {
-    await detach(tabId);
-    try {
-      await chrome.tabs.remove(tabId);
-    } catch {
-      // It is gone.
-    }
+    await timed(detach(tabId), 5000);
+    await timed(chrome.tabs.remove(tabId).catch(() => {}), 5000);
   };
 
   // The page side. Runtime.evaluate needs no Runtime.enable.
@@ -357,13 +359,13 @@ Decision D4 and its stop rule (spec 17.3, Click, item 1), UC24. Pages: `m2/click
 
 1. One window has `empty.html` in front. For each help, a new `click.html` tab opens in the back: `none` (no help), `b` (`Emulation.setFocusEmulationEnabled` on, the tab stays in the back), and `a` (`chrome.tabs.update` with `active: true`, then `Page.bringToFront`). The snippet clicks "Press me", clicks "Name", and types one key, with CDP input on the top session. The page spy keeps each event with `isTrusted` and `visibilityState`. The field value is the effect of the key.
 2. Two windows with `click.html`, then a third window with the same bounds over them: the active tab of a covered window. Help `none`, then help `b`.
-3. A window with `rightclick_plain.html` in front, which has no `contextmenu` handler. A CDP right click on "Right click me", then `menu-read`. While the menu is open, `Runtime.evaluate`, `Accessibility.getFullAXTree`, and `chrome.tabs.get` each get 5 s. Then `menu-read`, `escape`, and `menu-read`.
+3. A window with `rightclick_plain.html` in front, which has no `contextmenu` handler. A CDP right click on "Right click me", then `menu-read`. While the menu is open, `Runtime.evaluate`, `Accessibility.getFullAXTree`, and `chrome.tabs.get` each get 5 s. Then `menu-read`, `escape`, and `menu-read`. The control: `right-click` (a right click of the system on the page), then `menu-read` and `escape`, which shows that a native menu reads as `AXMenu`.
 
 A case text is `click:<yes|no>,key:<yes|no>,trusted:<yes|no>,events:<n>,vis_before:<state>,vis_events:<states>,replies:<move/press/release of the first click>`.
 
 Checks: under (b) the click and the key reach a tab in the back (`b_background`, the stop rule) and the active tab of a covered window. With a native menu open, CDP answers.
 
-Record: `I1` | D4 | none=<case>; b=<case>; a=<case>; covered_none=<case>; covered_b=<case>; b_background=<yes|no>; right_click=<replies>; contextmenu=<trusted|none>; menu=<yes|no|not measured: why>; cdp_menu=<eval, ax, tabs replies>; menu_after_cdp=<yes|no>; escape=<rc>; menu_after_escape=<yes|no>; source=debug Chrome only
+Record: `I1` | D4 | none=<case>; b=<case>; a=<case>; covered_none=<case>; covered_b=<case>; b_background=<yes|no>; right_click=<replies>; contextmenu=<trusted|none>; menu=<yes|no|not measured: why>; cdp_menu=<eval, ax, tabs replies>; menu_after_cdp=<yes|no>; escape=<rc>; menu_after_escape=<yes|no>; menu_control=<rc, menu>; source=debug Chrome only
 
 ```js snippet=i1
 (async () => {
@@ -449,7 +451,11 @@ Record: `I1` | D4 | none=<case>; b=<case>; a=<case>; covered_none=<case>; covere
       const menu3 = await inv.ask("I1", "menu-read");
       const menuSeen = (await inv.timed(inv.spyRead(m), 5000)).value ?? [];
       const context = menuSeen.filter((e) => e.type === "contextmenu");
-      detail.menu = { menu1, menu2, escape, menu3, menuSeen };
+      const control = await inv.ask("I1", "right-click");
+      await inv.sleep(800);
+      const menu4 = await inv.ask("I1", "menu-read");
+      if (menu4.menu === "yes") await inv.ask("I1", "escape");
+      detail.menu = { menu1, menu2, escape, menu3, menuSeen, control, menu4 };
 
       const reached = (c) => c.clicked === "yes" && c.typed === "yes";
       const record = {
@@ -466,6 +472,7 @@ Record: `I1` | D4 | none=<case>; b=<case>; a=<case>; covered_none=<case>; covere
         menu_after_cdp: inv.answer(menu2, "menu"),
         escape: String(escape.rc),
         menu_after_escape: inv.answer(menu3, "menu"),
+        menu_control: `rc ${control.rc}, menu=${inv.answer(menu4, "menu")}`,
         source: "debug Chrome only",
       };
       if (!reached(cases.b)) fails.push("D4: input does not reach a tab in the back under (b)");
@@ -479,16 +486,18 @@ Record: `I1` | D4 | none=<case>; b=<case>; a=<case>; covered_none=<case>; covere
 })();
 ```
 
-## `I2`: Dialogs
+## `I2`: Dialogs: replies, reports, frames, beforeunload, and Stop
 
 Decisions D6 and D7 (spec 17.3, Dialogs). Pages: `m2/dialog.html`, `m2/dialog_onload.html`, `m2/deferred_alert.html`, `m2/frame_top.html` with `m2/frame_inner.html` from `localhost`, `m2/click.html`, `m2/empty.html`.
 
 1. **Kinds.** `dialog.html` in front, with `Page.enable`. For Alert, Ask, and Prompt: a CDP click, with `mouseReleased` held open while the snippet waits for `Page.javascriptDialogOpening`. `reply` is `waits` when the release has no answer 1 s after the event. While the alert is open: `Emulation.setFocusEmulationEnabled` and `Accessibility.getFullAXTree` get 3 s each, and a click goes to a second tab of the same page process (`window.open` from the page with a user gesture, so it shares the browsing instance, with focus emulation on). Then `Page.handleJavaScriptDialog`, and the replies after it.
-2. **Before `Page.enable`.** `dialog_onload.html` opens, the alert shows at load, and then the snippet attaches and sends `Page.enable`.
-3. **A tab in the back.** `deferred_alert.html` in the back, with `Page.enable`; a script click on "Alert later". Does the event come, does the renderer still answer `Runtime.evaluate`, and did Chrome bring the tab to the front?
-4. **A frame from another site.** `frame_top.html`, `Page.enable` and `Target.setAutoAttach` on the top session, then `Page.enable` on the frame session. A CDP click on "Frame alert" in page coordinates. Which session reports the dialog, and does `Page.handleJavaScriptDialog` on that session close it? Then a `location.replace` in the frame: which session reports `Page.frameNavigated`?
-5. **`beforeunload`.** A CDP click on "Arm leave", then `Page.navigate`: does the dialog come? The control arms the page with a script click, with no user gesture.
+2. **A tab in the back.** `deferred_alert.html` in the back, with `Page.enable`; a script click on "Alert later". Does the event come, does the renderer still answer `Runtime.evaluate`, and did Chrome bring the tab to the front?
+3. **A frame from another site.** `frame_top.html`, `Page.enable` and `Target.setAutoAttach` on the top session, then `Page.enable` on the frame session. A CDP click on "Frame alert" in page coordinates. Which session reports the dialog, and does `Page.handleJavaScriptDialog` on that session close it? Then a `location.replace` in the frame: which session reports `Page.frameNavigated`?
+4. **`beforeunload`.** A CDP click on "Arm leave", then `Page.navigate`: does the dialog come? The control arms the page with a script click, with no user gesture.
+5. **Before `Page.enable`.** `dialog_onload.html` opens, the alert shows at load, and then the snippet attaches and sends `Page.enable`.
 6. **Stop and Resume.** A CDP click on Alert, then a detach (as Stop), an attach, and `Page.enable` (as Resume). Is the dialog reported again, and does `Page.handleJavaScriptDialog` close it?
+
+Parts 5 and 6 can leave a dialog that no session can answer, so they come last, and a close of a tab or a window gets 5 s. The `log` of the answer names the start of each part, so a late snippet shows where it stopped.
 
 A kind text is `event:<type|none>,reply:<waits|returned <ms>|...>,handle:<reply>,after_handle:<reply>`.
 
@@ -498,11 +507,12 @@ Record: `I2` | D6, D7 | alert=<kind>; confirm=<kind>; prompt=<kind>; open_dialog
 
 ```js snippet=i2
 (async () => {
-  return inv.item(230000, async () => {
+  return inv.item(230000, async (log) => {
     const fails = [];
     const detail = {};
     const windows = [];
     const record = {};
+    const step = (name) => log.push(`${name} at ${Date.now()}`);
     const isDialog = (tabId) => (e) => e.tab === tabId && e.method === "Page.javascriptDialogOpening";
     const sessionName = (e, frame) => (e.session === "" ? "top" : e.session === frame ? "frame" : "other");
     // pressAndHold sends move and press, and keeps the release open, so a dialog can block it.
@@ -516,10 +526,11 @@ Record: `I2` | D6, D7 | alert=<kind>; confirm=<kind>; prompt=<kind>; open_dialog
       windows.push(win.windowId);
 
       // 1. Kinds, commands while a dialog is open, and a tab of the same process.
+      step("kinds");
       const D = await inv.openTab(inv.page("dialog", "?i2=kinds"), { windowId: win.windowId });
       const d = inv.top(D);
       await inv.attach(D);
-      await inv.send(d, "Page.enable");
+      await inv.timed(inv.send(d, "Page.enable"), 3000);
       const fromSame = inv.created.length;
       const opened = await inv.evalIn(d, `window.open(location.origin + "/m2/click.html?i2=same", "_blank") ? "yes" : "no"`, { gesture: true });
       const same = await inv.waitCreated((tab) => tab.openerTabId === D, 5000, fromSame);
@@ -589,23 +600,12 @@ Record: `I2` | D6, D7 | alert=<kind>; confirm=<kind>; prompt=<kind>; open_dialog
         record[kind] = `event:${k.event},reply:${k.reply},handle:${k.handle ?? "none"},after_handle:${k.after_handle ?? "none"}`;
       }
 
-      // 2. A dialog that opened before Page.enable.
-      const E = await inv.openTab(inv.page("dialog_onload", "?i2=before"), { windowId: win.windowId, wait: false });
-      await inv.sleep(2500);
-      await inv.attach(E);
-      const fromE = inv.mark();
-      const enableE = await inv.timed(inv.send(inv.top(E), "Page.enable"), 3000);
-      const evE = await inv.waitEvent(isDialog(E), 3000, fromE);
-      const handleE = await inv.timed(inv.send(inv.top(E), "Page.handleJavaScriptDialog", { accept: true }), 3000);
-      record.before_enable = `${evE === null ? "not reported" : "reported"}, enable ${inv.brief(enableE)}, handle ${inv.brief(handleE)}`;
-      if (evE === null) fails.push("D7: a dialog that opened before Page.enable is not reported");
-      await inv.closeTab(E);
-
-      // 3. A tab in the back.
+      // 2. A tab in the back.
+      step("background");
       const B = await inv.openTab(inv.page("deferred_alert", "?i2=back"), { active: false, windowId: win.windowId });
       const b = inv.top(B);
       await inv.attach(B);
-      await inv.send(b, "Page.enable");
+      await inv.timed(inv.send(b, "Page.enable"), 3000);
       const fromB = inv.mark();
       await inv.evalIn(b, "document.getElementById('later-alert').click(), 'ok'");
       const evB = await inv.waitEvent(isDialog(B), 5000, fromB);
@@ -615,11 +615,12 @@ Record: `I2` | D6, D7 | alert=<kind>; confirm=<kind>; prompt=<kind>; open_dialog
       record.background = `event:${inv.yesNo(evB !== null)},renderer:${answersB.done ? "answers" : "blocked"},activated:${inv.yesNo(tabB.active)},handle:${inv.brief(handleB)}`;
       await inv.closeTab(B);
 
-      // 4. A frame from another site.
+      // 3. A frame from another site.
+      step("frame");
       const F = await inv.openTab(inv.page("frame_top", "?i2=frame"), { windowId: win.windowId });
       const f = inv.top(F);
       await inv.attach(F);
-      await inv.send(f, "Page.enable");
+      await inv.timed(inv.send(f, "Page.enable"), 3000);
       const fromF = inv.mark();
       await inv.send(f, "Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: false, flatten: true });
       const at = await inv.waitEvent((e) => e.tab === F && e.method === "Target.attachedToTarget", 3000, fromF);
@@ -630,7 +631,7 @@ Record: `I2` | D6, D7 | alert=<kind>; confirm=<kind>; prompt=<kind>; open_dialog
       } else {
         const frameSession = at.params.sessionId;
         const fs = inv.child(F, frameSession);
-        await inv.send(fs, "Page.enable");
+        await inv.timed(inv.send(fs, "Page.enable"), 3000);
         const off = await inv.frameOffset(f, "#frame");
         const button = await inv.center(fs, "#frame-alert");
         const fromD = inv.mark();
@@ -658,12 +659,13 @@ Record: `I2` | D6, D7 | alert=<kind>; confirm=<kind>; prompt=<kind>; open_dialog
       }
       await inv.closeTab(F);
 
-      // 5. beforeunload, from a CDP click and from a script click.
+      // 4. beforeunload, from a CDP click and from a script click.
+      step("beforeunload");
       const leave = async (query, armWith) => {
         const H = await inv.openTab(inv.page("dialog", query), { windowId: win.windowId });
         const h = inv.top(H);
         await inv.attach(H);
-        await inv.send(h, "Page.enable");
+        await inv.timed(inv.send(h, "Page.enable"), 3000);
         await armWith(h);
         await inv.sleep(300);
         const from = inv.mark();
@@ -681,11 +683,26 @@ Record: `I2` | D6, D7 | alert=<kind>; confirm=<kind>; prompt=<kind>; open_dialog
       const scriptClick = await leave("?i2=leave-script", (h) => inv.evalIn(h, "document.getElementById('arm').click(), 'ok'"));
       record.beforeunload = `cdp_click:${cdpClick}, script_click:${scriptClick}`;
 
+      // 5. A dialog that opened before Page.enable. This part and the next leave a dialog that no
+      // session can answer, so they come last.
+      step("before_enable");
+      const E = await inv.openTab(inv.page("dialog_onload", "?i2=before"), { windowId: win.windowId, wait: false });
+      await inv.sleep(2500);
+      await inv.attach(E);
+      const fromE = inv.mark();
+      const enableE = await inv.timed(inv.send(inv.top(E), "Page.enable"), 3000);
+      const evE = await inv.waitEvent(isDialog(E), 3000, fromE);
+      const handleE = await inv.timed(inv.send(inv.top(E), "Page.handleJavaScriptDialog", { accept: true }), 3000);
+      record.before_enable = `${evE === null ? "not reported" : "reported"}, enable ${inv.brief(enableE)}, handle ${inv.brief(handleE)}`;
+      if (evE === null) fails.push("D7: a dialog that opened before Page.enable is not reported");
+      await inv.closeTab(E);
+
       // 6. Stop and Resume.
+      step("stop_resume");
       const J = await inv.openTab(inv.page("dialog", "?i2=stop"), { windowId: win.windowId });
       const j = inv.top(J);
       await inv.attach(J);
-      await inv.send(j, "Page.enable");
+      await inv.timed(inv.send(j, "Page.enable"), 3000);
       const alertJ = await inv.center(j, "#alert");
       const fromJ = inv.mark();
       await pressAndHold(j, alertJ.x, alertJ.y);
@@ -860,7 +877,7 @@ Record: `I3` | D8 | auto_attach=<reply, targets>; oopif=<yes|no>; child_session=
 })();
 ```
 
-## `I4`: The point of `DOM.getNodeForLocation` on a scrolled page
+## `I4`: The point of DOM.getNodeForLocation on a scrolled page
 
 Decision D11 (spec 17.3, Click, item 3). Page: `m2/scrolled.html`, which scrolls to y 800 at load, so the centre of "Spot" is at (160, 220) in the viewport and (160, 1020) in the document.
 
@@ -926,7 +943,7 @@ Record: `I4` | D11 | scroll_y=<px>; rect_center=<x,y>; box_center=<x,y>; layout=
 })();
 ```
 
-## `I5`: `isTrusted` of CDP mouse and key events
+## `I5`: isTrusted of CDP mouse and key events
 
 UC10 and UC12. Page: `m2/click.html`, in front.
 
@@ -981,7 +998,7 @@ Record: `I5` | UC10, UC12 | events=<type:trusted/total, ...>; insert_text=<trust
 })();
 ```
 
-## `I6`: `DOM.describeNode` with no `DOM.enable`
+## `I6`: DOM.describeNode with no DOM.enable
 
 Spec section 6, item 5.5, and the password check of spec 17.3 (Type and key, item 1). Pages: `m2/click.html`, `m2/password_toggle.html`, `m2/keys.html`, `m2/frame_top.html`.
 
@@ -1153,7 +1170,7 @@ Record: `I7` | D15 | cursor=<rc, real click>; mouse_drag=<dragstart, drop, drage
 })();
 ```
 
-## `I8`: Type-ahead on a `<select>`
+## `I8`: Type-ahead on a select
 
 Decision D13 (spec 17.3, Select). Page: `m2/select.html`, in front.
 
@@ -1219,11 +1236,11 @@ Record: `I8` | D13 | cherry=<value, input, change, popup, ax value>; blood_orang
 })();
 ```
 
-## `I9`: macOS chords with `commands`
+## `I9`: macOS chords with commands
 
 Decision D14 (spec 17.3, Type and key, item 5). Page: `m2/keys.html`, in front.
 
-In "Notes": type `abc`, then Meta+A with `commands: ["selectAll"]` and a key `x`, then Meta+Z with `commands: ["undo"]`. The control: Meta+A with no `commands`, then a key `y`. In "Editor" (a `contenteditable`): type `hi`, then the select-all chord and a key `q`. In "Line": type `go`, then Enter with `text: "\r"`, which submits the form.
+In "Notes": type `abc`, then Meta+A with `commands: ["selectAll"]` and a key `x`, then Meta+Z with `commands: ["undo"]`. The control: a script puts the caret at the end (undo leaves the old text selected), then Meta+A with no `commands`, then a key `y`. In "Editor" (a `contenteditable`): type `hi`, then the select-all chord and a key `q`. In "Line": type `go`, then Enter with `text: "\r"`, which submits the form.
 
 Checks: select all and undo with `commands` edit the text, in the `textarea` and in the editable node.
 
@@ -1254,6 +1271,8 @@ Record: `I9` | D14 | typed=<value>; select_all=<value after x>; undo=<value>; no
       record.select_all = await read(area);
       await chord("z", "undo");
       record.undo = await read(area);
+      // Undo leaves the old text selected, so the control starts with a caret at the end.
+      await read("document.getElementById('area').setSelectionRange(3, 3), 'ok'");
       await chord("a");
       await inv.typeText(k, "y");
       record.no_commands = await read(area);
@@ -1429,7 +1448,7 @@ Record: `I11` | D25, T18 | copy=ext-inv; shortcut=<text|empty|no command>; key=<
 })();
 ```
 
-## `I12`: A page-visible trace of `Page.enable`, and the enable column
+## `I12`: A page-visible trace of Page.enable, and the enable column
 
 Decision D5 (spec 17.3, Dialogs, and spec 12.5). Page: `m2/click.html`.
 
