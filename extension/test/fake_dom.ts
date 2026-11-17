@@ -7,6 +7,7 @@ type Child = FakeElement | string;
 
 export class FakeElement {
   tag: string;
+  namespaceURI: string | null = null; // Set for an element of createElementNS, as an SVG icon.
   className = "";
   scrollTop = 0;
   nodes: Child[] = [];
@@ -104,6 +105,12 @@ export class FakeDocument {
 
   createElement(tag: string) {
     return new FakeElement(tag, this);
+  }
+
+  createElementNS(namespaceURI: string, tag: string) {
+    const element = new FakeElement(tag, this);
+    element.namespaceURI = namespaceURI;
+    return element;
   }
 }
 

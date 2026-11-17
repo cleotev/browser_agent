@@ -835,6 +835,12 @@ function fakeTabStrip(closePanel: (windowId: number) => void) {
   return strip;
 }
 
+type BadgeOp = "setBadgeText" | "setTitle" | "setBadgeBackgroundColor" | "setBadgeTextColor";
+type MenuItem = { title: string; contexts: string[] };
+
+export const STOP_COMMAND = "stop-agent";
+export const STOP_KEY = "⌃⇧S";
+
 type FakeChromeOptions = {
   storage?: { local?: Record<string, unknown>; session?: Record<string, unknown> };
   hostMissing?: string; // connectNative gives a port that then closes with this text.
@@ -862,6 +868,8 @@ export function fakeChrome(options: FakeChromeOptions = {}) {
       windowsOnRemoved: chrome.windows.onRemoved.listeners.length,
       onConnect: chrome.runtime.onConnect.listeners.length,
       onMessage: chrome.runtime.onMessage.listeners.length,
+      menuOnClicked: chrome.contextMenus.onClicked.listeners.length,
+      onCommand: chrome.commands.onCommand.listeners.length,
     };
   };
 
@@ -958,11 +966,24 @@ export function fakeChrome(options: FakeChromeOptions = {}) {
       }
     },
 
-    // The manifest's action is empty, so Chrome's tooltip is the extension name.
+    // The manifest's action is empty, so Chrome's tooltip is the extension name. The
+    // badge colors are null until the first set.
     action: {
       text: "",
       title: EXTENSION_NAME,
-      log: [] as { op: "setBadgeText" | "setTitle"; text?: string; title?: string; tabId?: number }[],
+      background: null as unknown,
+      textColor: null as unknown,
+      log: [] as { op: BadgeOp; text?: string; title?: string; color?: unknown; tabId?: number }[],
+      async setBadgeBackgroundColor(details: { color: unknown; tabId?: number }) {
+        chrome.action.log.push({ op: "setBadgeBackgroundColor", ...details });
+        await flush(1);
+        chrome.action.background = details.color;
+      },
+      async setBadgeTextColor(details: { color: unknown; tabId?: number }) {
+        chrome.action.log.push({ op: "setBadgeTextColor", ...details });
+        await flush(1);
+        chrome.action.textColor = details.color;
+      },
       async setBadgeText(details: { text: string; tabId?: number }) {
         chrome.action.log.push({ op: "setBadgeText", ...details });
         await flush(1);
@@ -982,6 +1003,61 @@ export function fakeChrome(options: FakeChromeOptions = {}) {
         return Promise.resolve();
       },
     },
+    // The items are on the fake chrome, so they outlive a restart of the worker, as in
+    // Chrome. A second create of one id fails in its callback through lastError (the
+    // text is from general knowledge).
+    contextMenus: {
+      items: new Map<string, MenuItem>(),
+      log: [] as ("removeAll" | "create" | "update")[],
+      onClicked: new FakeEvent(),
+      async removeAll() {
+        chrome.contextMenus.log.push("removeAll");
+        await flush(1);
+        chrome.contextMenus.items.clear();
+      },
+      create({ id, ...item }: MenuItem & { id: string }, callback?: () => void) {
+        chrome.contextMenus.log.push("create");
+        setImmediate(() => {
+          const duplicate = chrome.contextMenus.items.has(id);
+          if (!duplicate) chrome.contextMenus.items.set(id, structuredClone(item));
+          const message = `Cannot create item with duplicate id ${id}`;
+          chrome.runtime.lastError = duplicate ? { message } : undefined;
+          callback?.();
+          chrome.runtime.lastError = undefined;
+        });
+        return id;
+      },
+      async update(id: string, properties: Partial<MenuItem>) {
+        chrome.contextMenus.log.push("update");
+        await flush(1);
+        const item = chrome.contextMenus.items.get(id);
+        if (item === undefined) throw new Error(`Cannot find menu item with id ${id}`);
+        Object.assign(item, properties);
+      },
+      // A press of an item in the menu of the toolbar button.
+      click(menuItemId = STOP_COMMAND) {
+        chrome.contextMenus.onClicked.fire({ menuItemId, editable: false });
+      },
+    },
+    // The commands of the manifest with the shortcut that Chrome gave them (I11 of spec
+    // 17.3: ⌃⇧S). An empty shortcut is a command with no key (UC40).
+    commands: {
+      list: [{ name: STOP_COMMAND, description: "Stop agent", shortcut: STOP_KEY }],
+      failGets: 0,
+      onCommand: new FakeEvent(),
+      async getAll() {
+        await flush(1);
+        if (chrome.commands.failGets > 0) {
+          chrome.commands.failGets--;
+          throw new Error("commands read failed");
+        }
+        return structuredClone(chrome.commands.list);
+      },
+      // The person presses the shortcut.
+      press(command = STOP_COMMAND) {
+        chrome.commands.onCommand.fire(command, { id: 1 });
+      },
+    },
   };
   return chrome;
 }
@@ -994,6 +1070,7 @@ export type Modules = {
   input: any;
   native: any;
   quiet: any;
+  stop: any;
   store: any;
   tabState: any;
   tree: any;
@@ -1026,9 +1103,9 @@ let generation = 0;
 async function startGeneration(env: Env, { before, after, settle = true }: BootOptions = {}) {
   const gen = ++generation;
   const load = (name: string) => import(`${DIST_URL}${name}.js?gen=${gen}`);
-  const names = ["cdp", "dialog", "dispatch", "group", "input", "native", "quiet", "store", "tab_state", "tree"];
-  const [cdp, dialog, dispatch, group, input, native, quiet, store, tabState, tree] = await Promise.all(names.map(load));
-  env.mods = { cdp, dialog, dispatch, group, input, native, quiet, store, tabState, tree };
+  const names = ["cdp", "dialog", "dispatch", "group", "input", "native", "quiet", "stop", "store", "tab_state", "tree"];
+  const [cdp, dialog, dispatch, group, input, native, quiet, stop, store, tabState, tree] = await Promise.all(names.map(load));
+  env.mods = { cdp, dialog, dispatch, group, input, native, quiet, stop, store, tabState, tree };
   await before?.(env.mods);
   await load("worker");
   await after?.(env.mods);
@@ -1088,6 +1165,8 @@ export async function restart(env: Env) {
     env.chrome.windows.onRemoved,
     env.chrome.runtime.onConnect,
     env.chrome.runtime.onMessage,
+    env.chrome.contextMenus.onClicked,
+    env.chrome.commands.onCommand,
   ]) {
     event.dropWorkerListeners();
   }

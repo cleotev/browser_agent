@@ -110,7 +110,8 @@ test("a start that changes no storage still paints over a stale badge", async (t
   const chrome = fakeChrome({ storage: { session: { gone: [] } } });
   chrome.action.text = "ON";
   await bootWorker(t, { chrome });
-  assert.equal(chrome.storage.session.writes, 1, "a set with no change");
+  assert.equal(chrome.storage.session.writes, 2, "a set with no change, and the shortcut of Stop");
+  assert.equal(chrome.storage.session.data.shortcut, "⌃⇧S");
   assert.equal(chrome.action.text, "");
   assert.deepEqual(chrome.tabGroups.updateCalls, [], "no group to retitle");
 });
@@ -225,6 +226,8 @@ test("all listeners exist before any await", async (t) => {
     windowsOnRemoved: 1,
     onConnect: 1,
     onMessage: 1,
+    menuOnClicked: 1,
+    onCommand: 1,
   });
 });
 

@@ -807,6 +807,7 @@ test("a timeout keeps the cdp list of the call", async (t) => {
     },
   });
   env.port.deliver(request("r", "x"));
+  await flush(); // The stop check reads the store before the handler runs.
   await tick(env, LIMIT);
   const response = responseTo(env.port, "r");
   assert.equal(response.error.code, "timeout");

@@ -283,6 +283,49 @@ test("action keeps the text, the title, and a log with no added tabId", async ()
   ]);
 });
 
+test("action keeps the badge colors and logs them", async () => {
+  const { action } = fakeChrome();
+  assert.deepEqual([action.background, action.textColor], [null, null]);
+  await action.setBadgeBackgroundColor({ color: "#b3261e" });
+  await action.setBadgeTextColor({ color: [0, 0, 0, 0] });
+  assert.deepEqual([action.background, action.textColor], ["#b3261e", [0, 0, 0, 0]]);
+  assert.deepEqual(action.log.map(({ op }) => op), ["setBadgeBackgroundColor", "setBadgeTextColor"]);
+});
+
+test("contextMenus keeps its items, a second create of one id fails through lastError in its callback, and update needs the item", async () => {
+  const chrome = fakeChrome();
+  const { contextMenus } = chrome;
+  const seen: (string | undefined)[] = [];
+  const create = (title: string) =>
+    new Promise<void>((resolve) => {
+      contextMenus.create({ id: "a", title, contexts: ["action"] }, () => {
+        seen.push(chrome.runtime.lastError?.message);
+        resolve();
+      });
+    });
+  await create("A");
+  await create("B");
+  assert.deepEqual(seen, [undefined, "Cannot create item with duplicate id a"]);
+  assert.equal(chrome.runtime.lastError, undefined, "only while the callback runs");
+  await contextMenus.update("a", { title: "C" });
+  assert.deepEqual([...contextMenus.items], [["a", { title: "C", contexts: ["action"] }]]);
+  await assert.rejects(contextMenus.update("b", { title: "D" }), /Cannot find menu item with id b/);
+  await contextMenus.removeAll();
+  assert.equal(contextMenus.items.size, 0);
+  assert.deepEqual(contextMenus.log, ["create", "create", "update", "update", "removeAll"]);
+});
+
+test("commands gives a copy of its list with the shortcut of I11, and a failed read throws once", async () => {
+  const { commands } = fakeChrome();
+  const list = await commands.getAll();
+  assert.deepEqual(list, [{ name: "stop-agent", description: "Stop agent", shortcut: "⌃⇧S" }]);
+  list[0].shortcut = "";
+  assert.equal(commands.list[0].shortcut, "⌃⇧S", "a copy");
+  commands.failGets = 1;
+  await assert.rejects(commands.getAll(), /commands read failed/);
+  assert.equal((await commands.getAll()).length, 1);
+});
+
 function storageChanges(area: { onChanged: { addListener: (fn: (changes: any) => void) => void } }) {
   const fired: any[] = [];
   area.onChanged.addListener((changes) => fired.push(changes));

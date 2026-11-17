@@ -5,12 +5,21 @@ import { coalesced } from "./repaint.js";
 import type { BadgeInputs } from "./store.js";
 import { BADGE_KEYS, UNKNOWN_CLIENT, readBadgeInputs } from "./store.js";
 
+// The colors of STOP (spec 17.3, UI state D1). The other states keep the colors of
+// Chrome, as in M1: a color with alpha 0 gives them back (from general knowledge of
+// the Chromium badge, not tested live).
+const STOP_BACKGROUND = "#b3261e";
+const STOP_TEXT = "#ffffff";
+const CHROME_COLOR: [number, number, number, number] = [0, 0, 0, 0];
+
 // Object.keys gives pid keys in number order, so the oldest pid comes first.
 function liveClients({ sets, gone }: BadgeInputs): string[] {
   return Object.keys(sets).filter((client) => sets[client].length > 0 && !gone.includes(client));
 }
 
+// STOP wins over ?, and ? wins over ON (spec 17.3, Stop, item 6).
 export function badgeText(inputs: BadgeInputs): string {
+  if (inputs.stopped) return "STOP";
   if (Object.keys(inputs.prompts).length > 0) return "?";
   return liveClients(inputs).length > 0 ? "ON" : "";
 }
@@ -29,6 +38,8 @@ async function paint(): Promise<void> {
   const inputs = await readBadgeInputs();
   await Promise.all([
     chrome.action.setBadgeText({ text: badgeText(inputs) }),
+    chrome.action.setBadgeBackgroundColor({ color: inputs.stopped ? STOP_BACKGROUND : CHROME_COLOR }),
+    chrome.action.setBadgeTextColor({ color: inputs.stopped ? STOP_TEXT : CHROME_COLOR }),
     chrome.action.setTitle({ title: badgeTitle(inputs, chrome.runtime.getManifest().name) }),
   ]);
 }

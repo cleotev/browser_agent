@@ -1,8 +1,8 @@
 // The mouse of each tab (spec 17.3, Click, item 4, D12): the last pointer point and
 // the buttons that are down, in worker memory. All mouse input goes to the top session
 // in page coordinates (spec 17.3, Frames). resetTab drops the state of a tab through
-// the hook in worker.ts (spec 17.3, Reset), and Stop (#138) reads `buttonsDown` to
-// release them. Every input command goes out through `sendInput`, which races the
+// the hook in worker.ts (spec 17.3, Reset), and Stop (#138) releases them with
+// `releaseAll`. Every input command goes out through `sendInput`, which races the
 // dialog of the tab (spec 17.3, Dialogs, item 3), and the key events and insertText of
 // #133 and the steps of #134 use it too.
 
@@ -10,6 +10,7 @@ import type { CdpSession } from "./cdp.js";
 import { dialogOf, keepReply, raceDialog } from "./dialog.js";
 
 export const MOUSE_METHOD = "Input.dispatchMouseEvent";
+export const CANCEL_DRAG_METHOD = "Input.cancelDragging";
 // The first values of D12. M3 tunes them.
 export const MOVE_STEPS = 5;
 export const MOVE_MS = 75; // The whole path of the moves.
@@ -33,14 +34,18 @@ const START: Point = { x: 0, y: 0 };
 interface Pointer {
   at: Point;
   down: Set<MouseButton>;
+  dragging: boolean;
 }
+
+// A send on the link of a tab that no call owns, as the release of Stop (cdp.ts sendRaw).
+export type RawSend = (tabId: number, method: string, params?: object) => Promise<void>;
 
 const pointers = new Map<number, Pointer>();
 
 function pointerOf(tabId: number): Pointer {
   let pointer = pointers.get(tabId);
   if (pointer === undefined) {
-    pointer = { at: START, down: new Set() };
+    pointer = { at: START, down: new Set(), dragging: false };
     pointers.set(tabId, pointer);
   }
   return pointer;
@@ -49,6 +54,17 @@ function pointerOf(tabId: number): Pointer {
 // The buttons that are down on the tab, for the release of Stop (#138).
 export function buttonsDown(tabId: number): MouseButton[] {
   return [...(pointers.get(tabId)?.down ?? [])];
+}
+
+// The seam for drag (#134): drag sets it from its press to its release, so that Stop
+// also cancels the drag (spec 17.3, Stop, item 2, D16). A reset clears it.
+export function setDragging(tabId: number, dragging: boolean): void {
+  const pointer = dragging ? pointerOf(tabId) : pointers.get(tabId);
+  if (pointer !== undefined) pointer.dragging = dragging;
+}
+
+export function isDragging(tabId: number): boolean {
+  return pointers.get(tabId)?.dragging ?? false;
 }
 
 // The last pointer point of the tab, in page coordinates.
@@ -105,6 +121,26 @@ export function mouseEvent(session: CdpSession, tabId: number, params: object): 
   return sendInput(session, tabId, MOUSE_METHOD, params);
 }
 
+// The release of Stop (spec 17.3, Stop, item 2, D16): on each tab with a button down,
+// one mouseReleased for each such button at the last point, then Input.cancelDragging
+// during a drag. The buttons count as up from this turn, and the abort that follows
+// ends the call, so a handler that runs on sends no second release. No call owns these
+// sends, so they do not go through mouseEvent.
+export function releaseAll(send: RawSend): Promise<void>[] {
+  const sent: Promise<void>[] = [];
+  for (const [tabId, pointer] of pointers) {
+    for (const button of [...pointer.down]) {
+      pointer.down.delete(button);
+      const params = { type: "mouseReleased", ...pointer.at, modifiers: 0, button, buttons: buttonMask(tabId), clickCount: 1 };
+      sent.push(send(tabId, MOUSE_METHOD, params));
+    }
+    if (!pointer.dragging) continue;
+    pointer.dragging = false;
+    sent.push(send(tabId, CANCEL_DRAG_METHOD));
+  }
+  return sent;
+}
+
 // MOVE_STEPS moves on a straight line from the last point, MOVE_MS in all, with the
 // buttons that are down and no button of the move itself (D12). The point moves with
 // each answered move, so a handler that a reset ended leaves no point behind.
@@ -122,7 +158,9 @@ export async function moveTo(session: CdpSession, tabId: number, to: Point, modi
 }
 
 // The button counts as down from the turn the press goes out, so a Stop during the
-// press reply releases it.
+// press reply releases it. A press that fails for a reason other than a dialog holds no
+// button: Chrome refused it, the link is gone, or the call had ended (a Stop or the
+// limit) and it never went out.
 export async function pressButton(
   session: CdpSession,
   tabId: number,
@@ -131,15 +169,23 @@ export async function pressButton(
   modifiers = 0,
 ): Promise<void> {
   refuseOnDialog(tabId);
-  pointerOf(tabId).down.add(button);
-  await mouseEvent(session, tabId, {
-    type: "mousePressed",
-    ...pointerAt(tabId),
-    modifiers,
-    button,
-    buttons: buttonMask(tabId),
-    clickCount,
-  });
+  const pointer = pointerOf(tabId);
+  pointer.down.add(button);
+  try {
+    await mouseEvent(session, tabId, {
+      type: "mousePressed",
+      ...pointerAt(tabId),
+      modifiers,
+      button,
+      buttons: buttonMask(tabId),
+      clickCount,
+    });
+  } catch (thrown) {
+    // A press that met a dialog went out, and Chrome holds its reply until the dialog
+    // closes (I2), so the button stays down for Stop to release.
+    if (!(thrown instanceof DialogMet)) pointer.down.delete(button);
+    throw thrown;
+  }
 }
 
 // The button counts as up from the turn the release goes out.
