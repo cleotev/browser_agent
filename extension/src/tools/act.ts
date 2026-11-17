@@ -16,7 +16,7 @@ import type { MouseButton, Point } from "../input.js";
 import { clickAt, dragTo, modifierMask, wheelAt, wheelSteps } from "../input.js";
 import { commandsOf, keyOf, onMac, pressKey, pressText, typeText } from "../keys.js";
 import type { NodeRef, Viewport } from "../locate.js";
-import { aimPoint, aimRef, attributeOf, collapse, describe, optionsOf, scrollRef, viewportOf } from "../locate.js";
+import { WHEEL_PAUSE_MS, aimPoint, aimRef, attributeOf, collapse, describe, optionsOf, scrollRef, viewportOf } from "../locate.js";
 import { newTabOf } from "../new_tab.js";
 import type { ItemState, ProtocolError } from "../proto.js";
 import type { QuietResult } from "../quiet.js";
@@ -24,7 +24,7 @@ import { quietMark, quietWait, withDialog } from "../quiet.js";
 import type { Shot } from "../tab_state.js";
 import { frameOf, frameSession, hasFrameSessions, shotOf } from "../tab_state.js";
 import { loadedPage } from "../tab_read.js";
-import { mayBeCut, nodeOf, pageItems, resolveRef, rowOf, tableOf } from "../tree.js";
+import { cutValue, mayBeCut, nodeOf, pageItems, resolveRef, rowOf, tableOf } from "../tree.js";
 
 export const DEFAULT_QUIET_MS = 1_500; // The daemon sends quiet_ms on every act (D18).
 export const ACT_ITEMS = 20; // At most, with page_changed (spec 17.3, Results, item 3).
@@ -346,6 +346,10 @@ const keyAction: ActStep = (session, call) => {
   });
 };
 
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 // The wheel point of scroll by dx and dy: `point`, or the center of the viewport. It
 // gets the checks of a point target, so a wheel over a frame of another site is refused.
 async function wheelPoint(session: CdpSession, tabId: number, point: Point | undefined): Promise<Point> {
@@ -361,7 +365,8 @@ async function wheelPoint(session: CdpSession, tabId: number, point: Point | und
 // scrolls too. With dx and dy, wheel steps of at
 // most WHEEL_DELTA px at the wheel point. A step can bring a frame of another site
 // under the point, and such a frame has its own session (the I3 record), so on a tab
-// with frame sessions each step gets the checks of the point again.
+// with frame sessions each step gets the checks of the point again, WHEEL_PAUSE_MS after
+// the step before, so that its scroll shows in the hit test.
 const scrollAction: ActStep = (session, call) => {
   const tabId = call.args.tab_id as number;
   const { ref } = call.args;
@@ -375,7 +380,10 @@ const scrollAction: ActStep = (session, call) => {
   return actOn(session, call, async () => {
     const at = await wheelPoint(session, tabId, point);
     for (const [index, [deltaX, deltaY]] of wheelSteps(dx, dy).entries()) {
-      if (index > 0 && hasFrameSessions(tabId)) await guardPoint(session, tabId, at);
+      if (index > 0 && hasFrameSessions(tabId)) {
+        await sleep(WHEEL_PAUSE_MS);
+        await guardPoint(session, tabId, at);
+      }
       await wheelAt(session, tabId, at, deltaX, deltaY);
     }
   });
@@ -392,7 +400,9 @@ function noOptionError(): ProtocolError {
 }
 
 // An option that type-ahead cannot single out: it has no label, or another option has
-// the same label in any case, because type-ahead ignores case.
+// the same label in any case, because type-ahead ignores case, or the same first
+// code points that the tree keeps of a value, because the check of the tree could not
+// tell them apart.
 function untypableError(ref: string): ProtocolError {
   return {
     code: "bad_args",
@@ -450,8 +460,8 @@ const selectAction: ActStep = async (session, call) => {
     const options = optionsOf(described);
     const option = options.find((entry) => entry.label === wanted || entry.value === wanted);
     if (option === undefined) throw new ToolError(noOptionError());
-    const folded = option.label.toLowerCase();
-    if (folded === "" || options.some((other) => other !== option && other.label.toLowerCase() === folded)) {
+    const key = (entry: { label: string }): string => cutValue(entry.label.toLowerCase());
+    if (option.label === "" || options.some((other) => other !== option && key(other) === key(option))) {
       throw new ToolError(untypableError(ref));
     }
     await focusNode(session, tabId, node);
@@ -490,8 +500,7 @@ const dragAction: ActStep = (session, call) => {
     const end = await to.aim(session);
     if (end.moved) {
       if (from.ref === undefined) throw new ToolError(apartError());
-      const again = { scroll: false, hidden: apartError() };
-      start = (await aimRef(session, tabId, from.ref, from.node!, again)).at;
+      start = (await aimRef(session, tabId, from.ref, from.node!, { scroll: false, outOfView: apartError() })).at;
     }
     await dragTo(session, tabId, start, end.at);
   });

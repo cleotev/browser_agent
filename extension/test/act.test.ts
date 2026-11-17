@@ -1989,19 +1989,25 @@ test("select of the option that the tree shows already sends DOM.focus and no ke
   assert.equal(page.chosen, "Apple");
 });
 
-test("select refuses an option that type-ahead cannot single out: a label that another option has in another case, and no label", async (t) => {
+test("select refuses an option that type-ahead cannot single out: a label that another option has in another case, no label, and the same first 200 code points", async (t) => {
   const page = selectPage();
-  page.docs.top.nodes[3].kids!.push(90, 92);
+  const legal = "Terms ".repeat(40); // 240 code points, the same for both options up to their ends.
+  page.docs.top.nodes[3].kids!.push(90, 92, 93, 95);
   page.docs.top.nodes.push(
     { backend: 90, name: "OPTION", attrs: { value: "apple-2" }, kids: [91] },
     { backend: 91, name: "#text", text: "APPLE" },
     { backend: 92, name: "OPTION", attrs: { value: "none" } },
+    { backend: 93, name: "OPTION", attrs: { value: "terms-a" }, kids: [94] },
+    { backend: 94, name: "#text", text: `${legal}A` },
+    { backend: 95, name: "OPTION", attrs: { value: "terms-b" }, kids: [96] },
+    { backend: 96, name: "#text", text: `${legal}B` },
   );
   const run = await bootSelect(t, page);
   await read(run);
 
   const twin = await act(run, "twin", { action: "select", ref: "e2", option: "apple-2" });
   const empty = await act(run, "empty", { action: "select", ref: "e2", option: "none" });
+  const long = await act(run, "long", { action: "select", ref: "e2", option: "terms-b" });
 
   const untypable = {
     code: "bad_args",
@@ -2011,6 +2017,7 @@ test("select refuses an option that type-ahead cannot single out: a label that a
   };
   assert.deepEqual(twin.error, untypable);
   assert.deepEqual(empty.error, untypable);
+  assert.deepEqual(long.error, untypable);
   assert.deepEqual(sent(run, FOCUS_NODE), []);
   assert.deepEqual(keyInput(run), []);
 });
@@ -2193,6 +2200,27 @@ test("a drag whose ends are not in view together gives bad_args, and no press go
   assert.deepEqual(point.error, apart);
   assert.deepEqual(presses(run), []);
   assert.deepEqual(run.mouse.filter(({ type }) => type === "mouseMoved"), []);
+});
+
+test("a source that loses its box at the scroll for the target gives the not-visible bad_args, and no press goes out", async (t) => {
+  const page = dragPage();
+  page.docs.top.nodes[1].box = [100, 600, 80, 40];
+  page.docs.top.nodes[3].box = [500, 880, 200, 40];
+  const run = await bootAct(t, page, {
+    row: DRAG_ROW,
+    page: { onMouse: ({ type }) => void (type === "mouseWheel" && (page.docs.top.nodes[1].box = null)) },
+  });
+  await read(run);
+
+  const response = await act(run, "drag", { action: "drag", ref: "e1", to_ref: "e2" });
+
+  assert.deepEqual(response.error, {
+    code: "bad_args",
+    message: "e1 is not visible.",
+    fix: "e1 is not visible. Call read_page again.",
+    source: "builtin",
+  });
+  assert.deepEqual(presses(run), []);
 });
 
 test("the drag state is on from the press, a Cancel during the drag clears it, and the act ends with debugger_detached", async (t) => {

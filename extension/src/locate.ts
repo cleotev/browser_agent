@@ -249,7 +249,7 @@ export function attributeOf(node: DomNode, name: string): string | undefined {
 }
 
 // The children of a described node, without shadow roots.
-export function childrenOf(node: DomNode): DomNode[] {
+function childrenOf(node: DomNode): DomNode[] {
   return Array.isArray(node.children) ? node.children.map((child) => objectOf(child) as DomNode) : [];
 }
 
@@ -395,12 +395,11 @@ export async function scrollIntoView(
   let place = await placer.place(node);
   if (place === null) return { fallback: false, moved: false };
   let step = 0;
-  for (; !inside(place.center, place.area); step++) {
+  for (; !inView(place); step++) {
     if (step === WHEEL_STEPS) {
       await scrollFallback(session, tabId, node);
       const last = await placer.place(node);
-      const shown = last !== null && inside(last.center, last.area);
-      return { ...(shown ? { place: last } : {}), fallback: true, moved: true };
+      return { ...(last !== null && inView(last) ? { place: last } : {}), fallback: true, moved: true };
     }
     const { at, deltaX, deltaY } = wheelStep(place, placer.view);
     await wheelAt(session, tabId, at, deltaX, deltaY);
@@ -493,14 +492,18 @@ export async function hitTest(
   }
 }
 
-// `hidden` (the not-visible bad_args of a ref, by default) for a Chrome text of an empty
-// box or of no node at a point, from any step of `work` (spec 17.3, Click, record item
-// 10).
-async function visible<T>(hidden: ProtocolError, work: () => Promise<T>): Promise<T> {
+// The center of a place is in its visible area.
+function inView(place: Place): boolean {
+  return inside(place.center, place.area);
+}
+
+// The not-visible bad_args of a ref for a Chrome text of an empty box or of no node at a
+// point, from any step of `work` (spec 17.3, Click, record item 10).
+async function visible<T>(ref: string, work: () => Promise<T>): Promise<T> {
   try {
     return await work();
   } catch (thrown) {
-    if (thrown instanceof ToolError && isNotVisible(thrown.error)) throw new ToolError(hidden);
+    if (thrown instanceof ToolError && isNotVisible(thrown.error)) throw new ToolError(notVisibleError(ref));
     throw thrown;
   }
 }
@@ -510,40 +513,46 @@ function scrollFallback(session: CdpSession, tabId: number, node: NodeRef): Prom
 }
 
 // The box of a ref target and its scroll into view: an empty box sends no input, and a
-// center out of view after the scroll gives `hidden` (D44). With no `scroll`, a center
-// out of view gives it at once. `view` is the viewport for the hit test: the one read
-// before, or none after a scroll.
+// center out of view after the scroll gives the not-visible bad_args (D44). With no
+// `scroll`, a center out of view gives `outOfView` at once, and an empty box the
+// not-visible bad_args. `view` is the viewport for the hit test: the one read before,
+// or none after a scroll.
 async function showRef(
   session: CdpSession,
   tabId: number,
+  ref: string,
   node: NodeRef,
-  hidden: ProtocolError,
-  scroll: boolean,
+  { scroll = true, outOfView = notVisibleError(ref) }: AimOptions,
 ): Promise<{ place: Place; view?: Viewport; moved: boolean; fallback: boolean }> {
   const placer = new Placer(session, tabId, await viewportOf(session, tabId));
-  let shown: { place?: Place; moved: boolean; fallback: boolean };
-  if (scroll) shown = await scrollIntoView(session, tabId, node, placer);
-  else {
+  if (!scroll) {
     const place = await placer.place(node);
-    shown = { ...(place !== null && inside(place.center, place.area) ? { place } : {}), moved: false, fallback: false };
+    if (place === null) throw new ToolError(notVisibleError(ref));
+    if (!inView(place)) throw new ToolError(outOfView);
+    return { place, view: placer.view, moved: false, fallback: false };
   }
-  const { place, moved, fallback } = shown;
-  if (place === undefined) throw new ToolError(hidden);
+  const { place, moved, fallback } = await scrollIntoView(session, tabId, node, placer);
+  if (place === undefined) throw new ToolError(notVisibleError(ref));
   return { place, ...(moved ? {} : { view: placer.view }), moved, fallback };
 }
 
-// A ref target of a mouse action: the box, the scroll into view (none with `scroll`
-// false), the checks of D44, and the hit test. It gives the page point of the input,
-// and whether a scroll went out. A node out of view gives `hidden`.
+// With `scroll` false, a ref gets no scroll, and a center out of view gives `outOfView`.
+export interface AimOptions {
+  scroll?: boolean;
+  outOfView?: ProtocolError;
+}
+
+// A ref target of a mouse action: the box, the scroll into view, the checks of D44, and
+// the hit test. It gives the page point of the input, and whether a scroll went out.
 export function aimRef(
   session: CdpSession,
   tabId: number,
   ref: string,
   node: NodeRef,
-  { scroll = true, hidden = notVisibleError(ref) }: { scroll?: boolean; hidden?: ProtocolError } = {},
+  options: AimOptions = {},
 ): Promise<{ at: Point; moved: boolean }> {
-  return visible(hidden, async () => {
-    const { place, view, moved } = await showRef(session, tabId, node, hidden, scroll);
+  return visible(ref, async () => {
+    const { place, view, moved } = await showRef(session, tabId, ref, node, options);
     await hitTest(session, tabId, place.center, node, view);
     return { at: place.center, moved };
   });
@@ -555,9 +564,8 @@ export function aimRef(
 // of the center finds that, and DOM.scrollIntoViewIfNeeded, which scrolls each box, runs
 // then. True when DOM.scrollIntoViewIfNeeded ran.
 export function scrollRef(session: CdpSession, tabId: number, ref: string, node: NodeRef): Promise<boolean> {
-  const hidden = notVisibleError(ref);
-  return visible(hidden, async () => {
-    const { place, view, fallback } = await showRef(session, tabId, node, hidden, true);
+  return visible(ref, async () => {
+    const { place, view, fallback } = await showRef(session, tabId, ref, node, {});
     if (fallback) return true;
     try {
       await hitTest(session, tabId, place.center, node, view);
