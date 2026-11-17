@@ -297,9 +297,11 @@ export function browserPainter(doc: Document, area: HTMLElement): (view: Browser
       leave(); // B5 from any state.
       return;
     }
-    const pick = form?.phase === "saving" ? form.pick : null;
+    // A late hello after B7 still saves: the daemon lock waits up to 5 seconds too.
+    // An edit after B7 starts a new pick, so it no longer counts.
+    const pick = form !== null && form.phase !== "edit" ? form.pick : null;
     if (pick !== null && view.records.some((record) => samePick(record, pick))) {
-      leave(); // B6 to B1.
+      leave(); // B6 or B7 to B1.
       return;
     }
     if (mode === "status") paintStatus();

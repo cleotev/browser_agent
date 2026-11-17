@@ -363,6 +363,27 @@ func TestUpsertSamePairNewLabelWrites(t *testing.T) {
 	}
 }
 
+// TestConfirmKeepsStoredLabel shows spec 17.3 (Profile pick, item 10): a confirm
+// keeps the label of the stored record of its directory, read under the lock, also
+// for a new browser_id, and a directory with no record takes the label of r.
+func TestConfirmKeepsStoredLabel(t *testing.T) {
+	s := newStore(t)
+	upsert(t, s, recA, recB)
+	reinstall := Record{BrowserID: "id-c", Label: "Person 1", ProfileDirectory: recA.ProfileDirectory}
+	if err := s.Confirm(t.Context(), reinstall); err != nil {
+		t.Fatalf("Confirm: %v", err)
+	}
+	kept := reinstall
+	kept.Label = recA.Label
+	wantRecords(t, s, recB, kept)
+
+	fresh := Record{BrowserID: "id-d", Label: "Test", ProfileDirectory: "Profile 2"}
+	if err := s.Confirm(t.Context(), fresh); err != nil {
+		t.Fatalf("Confirm: %v", err)
+	}
+	wantRecords(t, s, recB, kept, fresh)
+}
+
 func TestUpsertFileMode(t *testing.T) {
 	t.Run("new file", func(t *testing.T) {
 		s := newStore(t)

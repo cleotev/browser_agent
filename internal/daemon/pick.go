@@ -1,7 +1,6 @@
 package daemon
 
 import (
-	"slices"
 	"unicode/utf8"
 
 	"github.com/cleotev/browser_agent/internal/launch"
@@ -67,7 +66,7 @@ func (d *Daemon) bindPick(l *link, e proto.Envelope) {
 		drop("no profile list")
 		return
 	}
-	if !slices.Contains(p.Directories(), dir) {
+	if !p.Has(dir) {
 		drop("profile_directory is not in the profile list")
 		return
 	}

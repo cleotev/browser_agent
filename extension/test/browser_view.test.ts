@@ -536,6 +536,28 @@ test("B6 a hello with the pick just before 5 seconds shows B1 and ends the wait"
   assert.deepEqual(shown(doc), saved);
 });
 
+test("B7 a hello with the pick after the wait shows B1, but not after an edit", async (t) => {
+  const { chrome, doc } = await panelWith(t, PAIRED);
+  await press(buttonOf(doc, "Change"));
+  await typed(doc, "Work-2");
+  await press(buttonOf(doc, "Save"));
+  await later(t, SAVE_WAIT_MS);
+  assert.deepEqual(shown(doc), form(SAVE_FAILED));
+
+  await chrome.storage.session.set({ clients: { [CLIENT]: pairedWith("Work-2", "Profile 1") } });
+  await flush();
+  assert.deepEqual(shown(doc), ["This browser", "Profile", "Profile 1", "Label", "Work-2", "Change"]);
+
+  await press(buttonOf(doc, "Change"));
+  await typed(doc, "Work-3");
+  await press(buttonOf(doc, "Save"));
+  await later(t, SAVE_WAIT_MS);
+  await typed(doc, "Work-4");
+  await chrome.storage.session.set({ clients: { [CLIENT]: pairedWith("Work-3", "Profile 1") } });
+  await flush();
+  assert.deepEqual(shown(doc), form(), "an edit after B7 keeps the form");
+});
+
 test("a ring write and a hello of another client keep the form and its field", async (t) => {
   const { chrome, doc } = await panelWith(t, PAIRED);
   await press(buttonOf(doc, "Change"));

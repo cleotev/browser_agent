@@ -108,6 +108,12 @@ func (p Profiles) Directories() []string {
 	return slices.Sorted(maps.Keys(p.names))
 }
 
+// Has reports whether dir is a key of info_cache.
+func (p Profiles) Has(dir string) bool {
+	_, ok := p.names[dir]
+	return ok
+}
+
 // Entry is one profile of Local State: its directory and its display name. The
 // name can be empty.
 type Entry struct{ Directory, Name string }

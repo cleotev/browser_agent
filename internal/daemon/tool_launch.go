@@ -404,15 +404,12 @@ func (d *Daemon) runBind(run *bindRun) {
 }
 
 // writeBind writes the record of a confirm. The repeat hello comes after the write,
-// because it reads the record. A stored record of the directory keeps its label, so
-// a confirm never replaces a label that the person picked (spec 17.3, Profile
-// pick). The label names the profile, so a reinstall keeps it too.
+// because it reads the record. Confirm keeps the label of a stored record of the
+// directory, read under the lock, so a confirm never replaces a label that the
+// person picked (spec 17.3, Profile pick). The label names the profile, so a
+// reinstall keeps it too.
 func (d *Daemon) writeBind(run *bindRun) *proto.Error {
-	label := run.label
-	if r, ok := d.byDirectory(run.dir); ok {
-		label = r.Label
-	}
-	err := d.store.Upsert(d.ctx, pairing.Record{BrowserID: run.id, Label: label, ProfileDirectory: run.dir})
+	err := d.store.Confirm(d.ctx, pairing.Record{BrowserID: run.id, Label: run.label, ProfileDirectory: run.dir})
 	if err != nil {
 		d.logf("pairing file: %v", err)
 		return new(pairingWriteFailed())
