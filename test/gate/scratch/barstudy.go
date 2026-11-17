@@ -271,7 +271,7 @@ func (s *study) start(n, owner int) error {
 func (s *study) observe(n, pid int) error {
 	h := s.h
 	started := h.clock.Now()
-	if err := h.waitLog(s.logs.port, "no attached line in the port log", "attached"); err != nil {
+	if _, err := h.waitAttached(s.logs.port); err != nil {
 		return err
 	}
 	// The order of the two bars can follow the time of the attach.

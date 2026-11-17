@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/cleotev/browser_agent/test/internal/repo"
 )
@@ -90,6 +91,46 @@ func (h *Harness) startStub(logs stubLogs, owner int) (int, error) {
 		return 0, fmt.Errorf("scratch: the lock does not name pid %d", pid)
 	}
 	return pid, nil
+}
+
+// attachedLine reports whether a worker line of the port log is "attached" or starts
+// with "attached ". A line that only holds the word, as an error text can, does not
+// count (#165).
+func attachedLine(data []byte) bool {
+	for _, body := range nativeFrames(data) {
+		var line workerLine
+		if json.Unmarshal(body, &line) == nil && (line.M == "attached" || strings.HasPrefix(line.M, "attached ")) {
+			return true
+		}
+	}
+	return false
+}
+
+// startLine returns the first worker line of the port log that names the start of the
+// run, or "no startup line".
+func startLine(data []byte) string {
+	for _, body := range nativeFrames(data) {
+		var line workerLine
+		if json.Unmarshal(body, &line) == nil && strings.HasPrefix(line.M, "startup") {
+			return line.M
+		}
+	}
+	return "no startup line"
+}
+
+// waitAttached polls the port log until it has the attached line, and returns the log
+// as it read it last.
+func (h *Harness) waitAttached(portLog string) ([]byte, error) {
+	var data []byte
+	err := h.poll(selfTestWait, "no attached line in the port log", func() (bool, error) {
+		read, err := os.ReadFile(portLog)
+		if err != nil {
+			return false, nil // Chrome starts the host when it is ready.
+		}
+		data = read
+		return attachedLine(data), nil
+	})
+	return data, err
 }
 
 // writeStubHost writes the registration file and the host script of the stub host.

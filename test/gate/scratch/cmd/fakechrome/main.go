@@ -300,7 +300,7 @@ func runHost(data string) {
 		body, _ := json.Marshal(map[string]string{"m": text})
 		_ = proto.WriteNative(stdin, body)
 	}
-	send("startup")
+	send("startup by onStartup")
 	send("attached")
 	for {
 		if _, err := os.Stat(filepath.Join(data, cancelFile)); err == nil {

@@ -68,6 +68,11 @@ func (h *Harness) selfTest(stubext, out string, w io.Writer) error {
 	}
 	pass("host log")
 
+	data, err := h.waitAttached(logs.port)
+	if err != nil {
+		return h.saveWindow(pid, "selftest-failure", err)
+	}
+	pass("attached: " + startLine(data)) // A pass removes the home, so this names the start.
 	if err := h.pressCancel(pid, logs.port, pass); err != nil {
 		return h.saveWindow(pid, "selftest-failure", err)
 	}
@@ -80,11 +85,9 @@ func (h *Harness) selfTest(stubext, out string, w io.Writer) error {
 }
 
 // pressCancel is the proof of the self-test: a press of Cancel on the real debugger
-// bar gives detach:canceled_by_user in the port log.
+// bar gives detach:canceled_by_user in the port log. The caller has seen the attached
+// line.
 func (h *Harness) pressCancel(pid int, portLog string, pass func(string)) error {
-	if err := h.waitLog(portLog, "no attached line in the port log", "attached"); err != nil {
-		return err
-	}
 	err := h.poll(selfTestWait, "no Cancel button", func() (bool, error) {
 		err := h.Driver.press(pid, "AXButton", "cancel")
 		if errors.Is(err, errNoMatch) {
