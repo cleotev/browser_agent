@@ -1,1 +1,1 @@
-{"v":1,"type":"event","name":"hello","from":"daemon","client":"<pid>","protocol_version":1,"client_name":"claude-code","client_path":"/path/to/claude","lists":{},"label":"Work","profile_directory":"Profile 1"}
+{"v":2,"type":"event","name":"hello","from":"daemon","client":"<pid>","protocol_version":2,"client_name":"claude-code","client_path":"/path/to/claude","lists":{},"label":"Work","profile_directory":"Profile 1"}

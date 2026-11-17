@@ -11,8 +11,8 @@ import (
 	"github.com/cleotev/browser_agent/internal/proto"
 )
 
-// permissionsNone is the only value of the permissions key in M1.
-const permissionsNone = "none (M1)"
+// permissionsLoopback is the only value of the permissions key in M2.1 (spec 17.3, Guard, item 4).
+const permissionsLoopback = "loopback only (M2.1)"
 
 // groupItem is the agent tabs of a client in one window.
 type groupItem struct {
@@ -69,7 +69,7 @@ func statusOutcome(reply Reply, started *bool) toolOutcome {
 		ProtocolVersion:  proto.ProtocolVersion,
 		ExtensionVersion: cmp.Or(s.ExtensionVersion, b.ExtensionVersion),
 		Group:            s.Group,
-		Permissions:      permissionsNone,
+		Permissions:      permissionsLoopback,
 		Started:          started,
 	})
 	return toolOutcome{Reply: reply, Result: result}

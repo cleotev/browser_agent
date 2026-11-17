@@ -15,6 +15,11 @@ export const FIXTURES_DIR = join(SCHEMA_DIR, "fixtures");
 export const MESSAGES = "messages.schema.json";
 export const MCP_RESULT = "mcp_result.schema.json";
 
+// The tools that have a result_<tool> entry in $defs.
+const RESULT_TOOLS = Object.keys(readMessages().$defs)
+  .filter((name) => name.startsWith("result_"))
+  .map((name) => name.slice("result_".length));
+
 // The routing table of schema/README.md.
 const ROUTES = new Map([
   ["valid", { schema: MESSAGES, valid: true, results: false }],
@@ -22,6 +27,7 @@ const ROUTES = new Map([
   ["valid/mcp", { schema: MCP_RESULT, valid: true, results: false }],
   ["invalid/mcp", { schema: MCP_RESULT, valid: false, results: false }],
   ["valid/results", { schema: MESSAGES, valid: true, results: true }],
+  ["invalid/results", { schema: MESSAGES, valid: false, results: true }],
 ]);
 
 export const FIXTURE_BUCKETS = [...ROUTES.keys()];
@@ -49,6 +55,17 @@ export function withTempDir<T>(check: (dir: string) => T, parent = tmpdir()): T 
   }
 }
 
+// resultTool returns the longest prefix of stem that is stem itself or ends
+// before an "_", and that is in tools. So results/act_select_script.json checks
+// against result_act. It returns "" if no prefix is a tool.
+export function resultTool(stem: string, tools: readonly string[] = RESULT_TOOLS): string {
+  for (let end = stem.length; end > 0; end--) {
+    if (end < stem.length && stem[end] !== "_") continue;
+    if (tools.includes(stem.slice(0, end))) return stem.slice(0, end);
+  }
+  return "";
+}
+
 // fixtureRule applies the routing table of schema/README.md to one path.
 export function fixtureRule(rel: string): FixtureCase {
   const slash = rel.lastIndexOf("/");
@@ -59,7 +76,12 @@ export function fixtureRule(rel: string): FixtureCase {
   }
   const route = ROUTES.get(bucket);
   if (!route) throw new Error(`fixture ${rel}: no rule for this directory`);
-  const def = route.results ? `result_${base.slice(0, -".json".length)}` : "";
+  let def = "";
+  if (route.results) {
+    const tool = resultTool(base.slice(0, -".json".length));
+    if (!tool) throw new Error(`fixture ${rel}: no rule for this name: no result_<tool> entry matches`);
+    def = `result_${tool}`;
+  }
   return { rel, bucket, schema: route.schema, def, valid: route.valid };
 }
 
@@ -93,8 +115,8 @@ export function loadValidators() {
   const messages = readMessages();
   const mcpResult = readJson(join(SCHEMA_DIR, MCP_RESULT));
   const ajv = new Ajv2020({ strict: true, schemas: [messages, mcpResult] });
-  // validatorFor throws on a def with no schema, so a results fixture of an
-  // unknown tool cannot pass.
+  // validatorFor throws on a def with no schema, so a route to a missing def
+  // cannot pass.
   const validatorFor = (c: FixtureCase) => {
     const id = c.schema === MESSAGES ? messages.$id : mcpResult.$id;
     const ref = c.def ? `${id}#/$defs/${c.def}` : id;

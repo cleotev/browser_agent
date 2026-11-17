@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { PROTOCOL_VERSION } from "../dist/proto.js";
 import {
   BIND_ARGS,
   bindPrompt,
@@ -61,7 +62,7 @@ async function bootOnPanel(t: any) {
 test("bind_prompt gets the generic ok response", async (t) => {
   const env = await bootWorker(t);
   assert.deepEqual(await bound(env), {
-    v: 1,
+    v: PROTOCOL_VERSION,
     type: "response",
     ok: true,
     id: "bind-1",

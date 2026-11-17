@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/url"
 	"os"
 	"path"
@@ -111,7 +112,7 @@ func TestComposeEmptyEventsNotNull(t *testing.T) {
 }
 
 func TestComposeEventsFirst(t *testing.T) {
-	events := []proto.Envelope{detachEvent(12), {Name: proto.EventGroupLost, Type: proto.TypeEvent}}
+	events := []proto.Envelope{detachEvent(12), {Name: proto.EventGroupLost, Type: proto.TypeEvent, Client: "4242", TabIDs: []int{12, 13}}}
 	navigate := `{"tab_id":12,"page":{"untrusted":true,"url":"http://a/","title":"t"},"result":{"status":"complete","method":"direct"}}`
 	for _, o := range []toolOutcome{okOutcome(t, navigate), failed(detached())} {
 		block, _ := compose(o, events, "h")
@@ -123,8 +124,8 @@ func TestComposeEventsFirst(t *testing.T) {
 		if first["name"] != "debugger_detached" || first["reason"] != "canceled_by_user" {
 			t.Errorf("first event = %v", first)
 		}
-		if second := got[1].(map[string]any); len(second) != 1 {
-			t.Errorf("group_lost = %v, want the name only", second)
+		if second := got[1].(map[string]any); len(second) != 2 || !reflect.DeepEqual(second["tab_ids"], []any{12.0, 13.0}) {
+			t.Errorf("group_lost = %v, want name and tab_ids", second)
 		}
 	}
 }
@@ -350,7 +351,7 @@ func TestComposeKeepsHTMLBytes(t *testing.T) {
 
 func TestComposeResultOverride(t *testing.T) {
 	o := okOutcome(t, `{"browser_id":"b"}`)
-	o.Result = json.RawMessage(`{"paired":true,"protocol_version":1,"extension_version":"0.1.0","group":[],"permissions":"none (M1)"}`)
+	o.Result = json.RawMessage(fmt.Sprintf(`{"paired":true,"protocol_version":%d,"extension_version":"0.1.0","group":[],"permissions":%q}`, proto.ProtocolVersion, permissionsLoopback))
 	block, sum := compose(o, nil, "h")
 	if sum.Code != "" {
 		t.Fatalf("failure: %s", block)
@@ -466,8 +467,8 @@ func daemonRefusals(t *testing.T, launch bool) []proto.Error {
 		callCancelled(),
 		detached(),
 		badResponse(),
-		*versionError(proto.FromHost, 2),
-		*versionError(proto.FromExtension, 2),
+		*versionError(proto.FromHost, proto.ProtocolVersion+1),
+		*versionError(proto.FromExtension, proto.ProtocolVersion+1),
 	}
 	if launch { // Only browser_launch can reach it, and its fix names that tool.
 		list = append(list, otherDirOpen("Work", "Profile 1"))

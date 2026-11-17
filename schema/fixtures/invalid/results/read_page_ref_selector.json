@@ -1,0 +1,5 @@
+{"tab_id": 12,
+ "page": {"untrusted": true, "url": "http://127.0.0.1:8765/m2/click.html", "title": "LBA click",
+          "items": [{"ref": "button.buy", "role": "button", "name": "Press me"},
+                    {"ref": "e2", "role": "textbox", "name": "Name", "value": "ada", "state": ["focused"], "frame": "f1"}]},
+ "result": {"generation": 4, "more_cursor": "g4:100"}}

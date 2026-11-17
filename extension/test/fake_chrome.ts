@@ -12,6 +12,7 @@ import type { TestContext } from "node:test";
 import { pathToFileURL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { RETRY_FIX, unknownTabError } from "../dist/dispatch.js";
+import { PROTOCOL_VERSION } from "../dist/proto.js";
 import { FakeDocument } from "./fake_dom.ts";
 import {
   chromeFailure,
@@ -1072,7 +1073,7 @@ export const bindResults = (port: FakePort) =>
   port.posted.filter((frame) => frame.name === "bind_result");
 
 export function bindResult(answer: string, browser_id = BROWSER, profile_directory = BIND_ARGS.profile_directory) {
-  return { v: 1, type: "event", name: "bind_result", browser_id, profile_directory, answer };
+  return { v: PROTOCOL_VERSION, type: "event", name: "bind_result", browser_id, profile_directory, answer };
 }
 
 export function clientGone(client = CLIENT) {

@@ -47,7 +47,7 @@ func TestBrowserStatusFields(t *testing.T) {
 	if len(result) != 5 {
 		t.Errorf("result = %v, want five keys", result)
 	}
-	if result["permissions"] != "none (M1)" {
+	if result["permissions"] != "loopback only (M2.1)" {
 		t.Errorf("permissions = %v", result["permissions"])
 	}
 	text, err := json.Marshal(block)

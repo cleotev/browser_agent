@@ -13,6 +13,7 @@
     { "$ref": "#/$defs/event_hello_extension" },
     { "$ref": "#/$defs/event_client_gone" },
     { "$ref": "#/$defs/event_bind_result" },
+    { "$ref": "#/$defs/event_bind_pick" },
     { "$ref": "#/$defs/event_debugger_detached" },
     { "$ref": "#/$defs/event_group_lost" },
     { "$ref": "#/$defs/event_captcha_detected" },
@@ -21,7 +22,11 @@
     { "$ref": "#/$defs/event_download_done" }
   ],
   "$defs": {
-    "version": { "type": "integer", "minimum": 1 },
+    "version": {
+      "description": "Spec 17.3 (Protocol): 2 on every link. 1 (M1) fails. A later value passes, so that a message of a later build reaches the version compare.",
+      "type": "integer",
+      "minimum": 2
+    },
     "id": { "type": "string", "minLength": 1 },
     "client": { "type": "string", "minLength": 1 },
     "client_name": { "type": "string", "minLength": 1 },
@@ -69,7 +74,8 @@
         "tab_hidden",
         "bind_declined",
         "navigate_failed",
-        "cdp_error"
+        "cdp_error",
+        "stopped"
       ]
     },
     "error_source": { "enum": ["builtin", "user", "organization"] },
@@ -86,6 +92,47 @@
       }
     },
     "detach_reason": { "enum": ["canceled_by_user", "target_closed"] },
+    "ref": { "type": "string", "pattern": "^e[1-9][0-9]{0,5}$" },
+    "frame_id": { "type": "string", "pattern": "^f[1-9][0-9]*$" },
+    "item_state": {
+      "type": "array",
+      "items": { "enum": ["checked", "pressed", "expanded", "selected", "disabled", "focused", "required", "readonly"] },
+      "uniqueItems": true
+    },
+    "page_item": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ref", "role", "name"],
+      "properties": {
+        "ref": { "$ref": "#/$defs/ref" },
+        "role": { "type": "string" },
+        "name": { "type": "string" },
+        "value": { "type": "string" },
+        "state": { "$ref": "#/$defs/item_state" },
+        "frame": { "$ref": "#/$defs/frame_id" }
+      }
+    },
+    "page_match": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ref", "role", "name"],
+      "properties": {
+        "ref": { "$ref": "#/$defs/ref" },
+        "role": { "type": "string" },
+        "name": { "type": "string" },
+        "frame": { "$ref": "#/$defs/frame_id" }
+      }
+    },
+    "dialog_type": { "enum": ["alert", "confirm", "prompt", "beforeunload"] },
+    "page_dialog": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["message"],
+      "properties": {
+        "message": { "type": "string" },
+        "default_prompt": { "type": "string" }
+      }
+    },
     "page": {
       "type": "object",
       "additionalProperties": false,
@@ -98,15 +145,75 @@
           "description": "Decision of 2026-11-06 (spec 17.1, Tool details, item 7): page_text skipped an editable area, so any text in it is left out. Absent otherwise. It holds no text and no count.",
           "const": true
         },
-        "text": { "type": "string" }
+        "text": { "type": "string" },
+        "items": {
+          "description": "Spec 17.3 (Results, items 1 and 3): the items of read_page, and of act with page_changed true.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/page_item" },
+          "maxItems": 500
+        },
+        "matches": {
+          "description": "Spec 17.3 (Results, item 2): the matches of find, in page order.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/page_match" }
+        },
+        "dialog": { "$ref": "#/$defs/page_dialog" }
       },
       "dependentRequired": { "skipped_editable": ["text"] }
     },
-    "page_with_text": {
+    "page_with_text": { "type": "object", "$ref": "#/$defs/page", "properties": { "text": true }, "required": ["text"] },
+    "page_with_items": { "type": "object", "$ref": "#/$defs/page", "properties": { "items": true }, "required": ["items"] },
+    "page_with_matches": { "type": "object", "$ref": "#/$defs/page", "properties": { "matches": true }, "required": ["matches"] },
+    "page_cover": {
       "type": "object",
-      "$ref": "#/$defs/page",
-      "required": ["text"]
+      "additionalProperties": false,
+      "required": ["role", "name"],
+      "properties": { "role": { "type": "string" }, "name": { "type": "string" } }
     },
+    "failure_dialog": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "message"],
+      "properties": {
+        "type": { "$ref": "#/$defs/dialog_type" },
+        "message": { "type": "string" },
+        "default_prompt": { "type": "string" }
+      }
+    },
+    "failure_page": {
+      "description": "Spec 17.3 (Failure page): page strings only, with exactly one of cover (covered) or dialog (dialog_open). No url, no title, no tab_id.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["untrusted"],
+      "properties": {
+        "untrusted": { "const": true },
+        "cover": { "$ref": "#/$defs/page_cover" },
+        "dialog": { "$ref": "#/$defs/failure_dialog" }
+      },
+      "oneOf": [
+        { "type": "object", "properties": { "cover": true }, "required": ["cover"] },
+        { "type": "object", "properties": { "dialog": true }, "required": ["dialog"] }
+      ]
+    },
+    "masked": {
+      "description": "Spec 17.3 (Envelope): act type only. Absent means false. The daemon writes it in the audit end line, not in the MCP result.",
+      "type": "boolean"
+    },
+    "label": { "type": "string", "minLength": 1, "maxLength": 40 },
+    "profile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["directory", "name"],
+      "properties": { "directory": { "type": "string" }, "name": { "type": "string" } }
+    },
+    "generation": { "type": "integer", "minimum": 0 },
+    "more_cursor": { "type": "string", "minLength": 1 },
+    "hint": {
+      "description": "Spec 17.3 (Results, item 7): a tool text that the daemon adds to the MCP result. The inner results refuse it.",
+      "type": "string",
+      "minLength": 1
+    },
+    "pixels": { "type": "integer", "minimum": 0 },
     "group_item": {
       "type": "object",
       "additionalProperties": false,
@@ -149,7 +256,8 @@
         "type": { "const": "response" },
         "ok": { "const": true },
         "result": { "type": "object" },
-        "cdp": { "$ref": "#/$defs/cdp" }
+        "cdp": { "$ref": "#/$defs/cdp" },
+        "masked": { "$ref": "#/$defs/masked" }
       }
     },
     "response_error": {
@@ -163,7 +271,9 @@
         "type": { "const": "response" },
         "ok": { "const": false },
         "error": { "$ref": "#/$defs/error" },
-        "cdp": { "$ref": "#/$defs/cdp" }
+        "page": { "$ref": "#/$defs/failure_page" },
+        "cdp": { "$ref": "#/$defs/cdp" },
+        "masked": { "$ref": "#/$defs/masked" }
       }
     },
     "control_ping": {
@@ -253,7 +363,12 @@
         "lists": { "type": "object" },
         "label": { "type": ["string", "null"] },
         "profile_directory": { "type": ["string", "null"] },
-        "paired": { "type": "boolean" }
+        "paired": { "type": "boolean" },
+        "profiles": {
+          "description": "Spec 17.3 (Profile pick, item 1): the profiles of Local State. A parse failure gives an empty list.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/profile" }
+        }
       },
       "dependentRequired": {
         "label": ["profile_directory", "paired"],
@@ -301,6 +416,20 @@
         "answer": { "enum": ["confirmed", "declined"] }
       }
     },
+    "event_bind_pick": {
+      "description": "Spec 17.3 (Profile pick, item 3): a pick in the side panel. It has no client, so the host sends it to every daemon.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["v", "type", "name", "browser_id", "profile_directory", "label"],
+      "properties": {
+        "v": { "$ref": "#/$defs/version" },
+        "type": { "const": "event" },
+        "name": { "const": "bind_pick" },
+        "browser_id": { "$ref": "#/$defs/browser_id" },
+        "profile_directory": { "type": "string" },
+        "label": { "$ref": "#/$defs/label" }
+      }
+    },
     "event_debugger_detached": {
       "type": "object",
       "additionalProperties": false,
@@ -317,12 +446,13 @@
     "event_group_lost": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["v", "type", "name"],
+      "required": ["v", "type", "name", "client", "tab_ids"],
       "properties": {
         "v": { "$ref": "#/$defs/version" },
         "client": { "$ref": "#/$defs/client" },
         "type": { "const": "event" },
-        "name": { "const": "group_lost" }
+        "name": { "const": "group_lost" },
+        "tab_ids": { "$ref": "#/$defs/tab_ids" }
       }
     },
     "event_captcha_detected": {
@@ -384,8 +514,9 @@
         "protocol_version": { "$ref": "#/$defs/version" },
         "extension_version": { "type": "string" },
         "group": { "$ref": "#/$defs/group" },
-        "permissions": { "const": "none (M1)" },
-        "started": { "type": "boolean" }
+        "permissions": { "const": "loopback only (M2.1)" },
+        "started": { "type": "boolean" },
+        "stopped": { "type": "boolean" }
       }
     },
     "fields_tab_open": {
@@ -425,14 +556,72 @@
       "required": ["status", "method"],
       "properties": {
         "status": { "const": "complete" },
-        "method": { "enum": ["direct", "history"] }
+        "method": { "enum": ["direct", "history", "link_click"] }
       }
     },
     "fields_page_text": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "more_cursor": { "type": "string", "minLength": 1 }
+        "more_cursor": { "$ref": "#/$defs/more_cursor" }
+      }
+    },
+    "fields_read_page": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["generation"],
+      "properties": {
+        "generation": { "$ref": "#/$defs/generation" },
+        "more_cursor": { "$ref": "#/$defs/more_cursor" },
+        "canvas": { "type": "boolean" },
+        "hint": { "$ref": "#/$defs/hint" }
+      }
+    },
+    "fields_find": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["generation"],
+      "properties": {
+        "generation": { "$ref": "#/$defs/generation" },
+        "hint": { "$ref": "#/$defs/hint" }
+      }
+    },
+    "fields_act": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ok", "page_changed", "generation"],
+      "properties": {
+        "ok": { "const": true },
+        "page_changed": { "type": "boolean" },
+        "generation": { "$ref": "#/$defs/generation" },
+        "more_cursor": { "$ref": "#/$defs/more_cursor" },
+        "method": { "enum": ["fallback", "keys", "script"] },
+        "new_tab": { "$ref": "#/$defs/tab_id" },
+        "dialog": { "$ref": "#/$defs/dialog_type" }
+      }
+    },
+    "fields_screenshot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["width", "height", "data"],
+      "properties": {
+        "width": { "$ref": "#/$defs/pixels" },
+        "height": { "$ref": "#/$defs/pixels" },
+        "data": {
+          "description": "A base64 PNG. The daemon moves it into one MCP image block after the JSON text block (spec 17.3, Results, item 4).",
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "fields_wait_for": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["met", "waited_ms", "generation"],
+      "properties": {
+        "met": { "type": "boolean" },
+        "waited_ms": { "type": "integer", "minimum": 0 },
+        "generation": { "$ref": "#/$defs/generation" }
       }
     },
 
@@ -446,7 +635,8 @@
         "os": { "type": "string" },
         "chrome_version": { "type": "string" },
         "extension_version": { "type": "string" },
-        "group": { "$ref": "#/$defs/group" }
+        "group": { "$ref": "#/$defs/group" },
+        "stopped": { "type": "boolean" }
       }
     },
     "result_browser_launch": {
@@ -508,6 +698,56 @@
         "tab_id": { "$ref": "#/$defs/tab_id" },
         "page": { "$ref": "#/$defs/page_with_text" },
         "result": { "$ref": "#/$defs/fields_page_text" }
+      }
+    },
+    "result_read_page": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tab_id", "page", "result"],
+      "properties": {
+        "tab_id": { "$ref": "#/$defs/tab_id" },
+        "page": { "$ref": "#/$defs/page_with_items" },
+        "result": { "type": "object", "$ref": "#/$defs/fields_read_page", "properties": { "hint": false } }
+      }
+    },
+    "result_find": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tab_id", "page", "result"],
+      "properties": {
+        "tab_id": { "$ref": "#/$defs/tab_id" },
+        "page": { "$ref": "#/$defs/page_with_matches" },
+        "result": { "type": "object", "$ref": "#/$defs/fields_find", "properties": { "hint": false } }
+      }
+    },
+    "result_act": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tab_id", "page", "result"],
+      "properties": {
+        "tab_id": { "$ref": "#/$defs/tab_id" },
+        "page": { "$ref": "#/$defs/page" },
+        "result": { "$ref": "#/$defs/fields_act" }
+      }
+    },
+    "result_screenshot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tab_id", "page", "result"],
+      "properties": {
+        "tab_id": { "$ref": "#/$defs/tab_id" },
+        "page": { "$ref": "#/$defs/page" },
+        "result": { "$ref": "#/$defs/fields_screenshot" }
+      }
+    },
+    "result_wait_for": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tab_id", "page", "result"],
+      "properties": {
+        "tab_id": { "$ref": "#/$defs/tab_id" },
+        "page": { "$ref": "#/$defs/page" },
+        "result": { "$ref": "#/$defs/fields_wait_for" }
       }
     }
   }

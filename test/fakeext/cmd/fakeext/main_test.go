@@ -24,8 +24,9 @@ const (
 	hostTool  = "host_started"
 
 	bindScript = `{"browser_id":"browser-a","controls":{"bind_prompt":[{"events":[{"name":"bind_result","browser_id":"$browser_id","answer":"confirmed"}]}]}}`
-	bindFrame  = `{"v":1,"id":"b1","client":"4242","type":"control","name":"bind_prompt","args":{"browser_id":"browser-a","label":"Work","profile_directory":"Profile 1","client_name":"claude-code","client_path":"/path"}}`
 )
+
+var bindFrame = fmt.Sprintf(`{"v":%d,"id":"b1","client":"4242","type":"control","name":"bind_prompt","args":{"browser_id":"browser-a","label":"Work","profile_directory":"Profile 1","client_name":"claude-code","client_path":"/path"}}`, proto.ProtocolVersion)
 
 var bin string
 
