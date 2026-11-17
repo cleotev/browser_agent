@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/cleotev/browser_agent/internal/proto"
@@ -37,6 +38,13 @@ type variantTable struct {
 	rows                  []variantRow
 }
 
+// maxActText and maxWaitValue are the character limits of act text and wait_for
+// value (spec 17.3, Tool inputs). The field rows and the row fixes both use them.
+const (
+	maxActText   = 10_000
+	maxWaitValue = 200
+)
+
 // refOrPoint is the target of most actions.
 var refOrPoint = choice{groups: [][]string{{"ref"}, {"point"}}, need: true}
 
@@ -57,7 +65,7 @@ var actVariants = variantTable{
 			choices:  []choice{refOrPoint},
 			required: []string{"text"},
 			rule:     textNotEmpty,
-			takes:    "tab_id, ref or point (only one), text (1 to 10000 characters), and optional quiet_ms",
+			takes:    "tab_id, ref or point (only one), text (1 to " + strconv.Itoa(maxActText) + " characters), and optional quiet_ms",
 		},
 		{
 			values:   []string{"key"},
@@ -101,7 +109,7 @@ var untilVariants = variantTable{
 	label:    "until ",
 	common:   []string{"tab_id", "until", "timeout_ms"},
 	rows: []variantRow{
-		{values: []string{"text"}, required: []string{"value"}, takes: "tab_id, value (1 to 200 characters), and optional timeout_ms"},
+		{values: []string{"text"}, required: []string{"value"}, takes: "tab_id, value (1 to " + strconv.Itoa(maxWaitValue) + " characters), and optional timeout_ms"},
 		{values: []string{"ref"}, required: []string{"value"}, rule: valueIsRef, takes: "tab_id, value (a ref such as e5), and optional timeout_ms"},
 		{values: []string{"idle"}, takes: "tab_id and optional timeout_ms"},
 	},

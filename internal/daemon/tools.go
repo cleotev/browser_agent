@@ -144,7 +144,7 @@ var toolTable = []toolDef{
 			{name: "action", kind: kindEnum, required: true, words: actVariants.values(), desc: "What to do. Each action takes its own fields.", log: true},
 			{name: "ref", kind: kindRef, desc: "Target: a ref from read_page or find.", log: true},
 			{name: "point", kind: kindPoint, desc: "Target: a point in the pixels of the last screenshot, else of the viewport.", log: true},
-			{name: "text", kind: kindText, high: 10_000, desc: "type: the text to enter. dialog: the answer to a prompt."},
+			{name: "text", kind: kindText, high: maxActText, desc: "type: the text to enter. dialog: the answer to a prompt."},
 			{name: "key", kind: kindKey, words: namedKeys, desc: "key: one character, or " + orWords(namedKeys) + ".", log: true},
 			{name: "modifiers", kind: kindEnumSet, words: modifierNames, desc: "Keys to hold during a click, hover, or key action.", log: true},
 			{name: "dx", kind: kindInteger, low: -100_000, high: 100_000, desc: "scroll: pixels to the right. Negative goes left.", log: true},
@@ -172,7 +172,7 @@ var toolTable = []toolDef{
 		fields: []field{
 			tabIDField,
 			{name: "until", kind: kindEnum, required: true, words: untilVariants.values(), desc: "What to wait for.", log: true},
-			{name: "value", kind: kindText, low: 1, high: 200, desc: "text: the text. ref: the ref. Not with idle."},
+			{name: "value", kind: kindText, low: 1, high: maxWaitValue, desc: "text: the text. ref: the ref. Not with idle."},
 			{name: "timeout_ms", kind: kindInteger, low: 100, high: 20_000, desc: "Limit on the wait, in ms. Default 20000.", log: true},
 		},
 	},
