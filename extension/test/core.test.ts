@@ -574,6 +574,35 @@ test("the late reply of Page.enable drops the mark, and requests run again with 
   assert.deepEqual(env.chrome.debugger.forbidden, [], "no Page.enable goes twice");
 });
 
+test("a late failure of Page.enable ends the link, so the mark does not stay for good", async (t) => {
+  const env = await bootCore(t);
+  const held = holdEnable(env);
+  await deliver(env, "first", "send");
+  await tick(env, env.mods.cdp.ENABLE_LIMIT_MS);
+  assert.equal(responseTo(env.port, "first").error.code, "dialog_open");
+
+  env.chrome.debugger.results.set("Page.enable", () => undefined);
+  held.reject(new Error("Page.enable refused"));
+  await flush();
+  const after = await call(env, "after");
+
+  assert.equal(after.ok, true, "a new attach answers, and its reply drops the mark");
+  assert.equal(env.mods.dialog.isMarked(TAB), false);
+  assert.deepEqual(env.chrome.debugger.loggedTabs("attach"), [TAB, TAB]);
+});
+
+test("a tab that closes while its Page.enable waits keeps no mark", async (t) => {
+  const env = await bootCore(t);
+  holdEnable(env);
+  await deliver(env, "first", "send");
+
+  env.chrome.closeTab(TAB);
+  await flush();
+  await tick(env, env.mods.cdp.ENABLE_LIMIT_MS);
+
+  assert.equal(env.mods.dialog.isMarked(TAB), false);
+});
+
 test("a tab with the mark of item 7 returns dialog_open with its dialog, also for act dialog, until a navigation closes the dialog and Page.enable answers", async (t) => {
   const { calls, probe } = recorder();
   const env = await bootCore(t, { act: probe });
@@ -622,6 +651,19 @@ test("a mark with no event keeps no dialog, and a mark of a detach keeps its dia
 
   assert.deepEqual(responseTo(env.port, "resume").error, dialogOpen(TAB, "confirm", PERSON_FIX));
   assert.deepEqual(env.mods.dialog.dialogMark(TAB), { type: "confirm", message: "Sure?" });
+});
+
+test("the signal takes the request at the dialog event, so a handler reply in the same turn does not answer first", async (t) => {
+  const reply = Promise.withResolvers<object>();
+  const env = await bootCore(t, { read_page: () => reply.promise });
+  await attached(env);
+  await deliver(env, "read", "read_page", { filter: "interactive" });
+
+  openDialog(env, "alert", "Hi");
+  reply.resolve({ ran: true }); // The tree read answered just before the dialog.
+  await flush();
+
+  assert.deepEqual(responseTo(env.port, "read").error, dialogOpen(TAB, "alert"));
 });
 
 test("on a page that is not local, dialog_open asks the person, from the gate and from the signal, and act dialog keeps site_not_allowed", async (t) => {

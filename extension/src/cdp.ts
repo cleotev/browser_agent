@@ -225,23 +225,28 @@ async function withinLimit(work: Promise<unknown>, ms: number): Promise<boolean>
 // A failure ends the link as a failed attach does, and a link that a Cancel took
 // is not detached again. A reply shows that no dialog blocks the page, so it drops the
 // mark, also when it comes after the limit. With no reply in time, the link stays and
-// the tab gets a mark. A later failure is a detach, which its own path handles.
+// the tab gets a mark. A later failure ends the link too, so that a refused command
+// does not leave a mark that no reply can drop; a detach already took the link.
 async function firstCommands(tabId: number, state: TabState, held: () => boolean): Promise<void> {
   const replied = turnOn(tabId, undefined, state.on).then(() => {
     if (stateOf(tabId) === state) dropDialogMark(tabId);
   });
+  const endLink = async (): Promise<void> => {
+    if (!held()) return;
+    unlink(tabId); // Before the detach, in case it fires onDetach.
+    await quietDetach(tabId);
+  };
   try {
     if (await withinLimit(replied, ENABLE_LIMIT_MS)) return;
   } catch (failure) {
     const { method, thrown } = failure as AttachFailure;
     const error = await toolError(thrown, tabId, method);
-    if (held()) {
-      unlink(tabId); // Before the detach, in case it fires onDetach.
-      await quietDetach(tabId);
-    }
+    await endLink();
     throw error;
   }
-  if (held()) markDialog(tabId);
+  if (!held() || stateOf(tabId) !== state) return; // A Cancel, or a closed tab.
+  markDialog(tabId);
+  replied.catch(() => endLink().catch(console.error));
 }
 
 // A client gone at either check gets no session (spec 17.1, Tabs and groups,

@@ -89,7 +89,8 @@ type Answer = ToolResult | { error: ProtocolError; page?: FailurePage; cdp?: str
 // because a handler that passed the limit cannot be cancelled. `done` settles at
 // the answer, whatever gave it: the handler, the limit, a dialog, or an abort.
 interface Flight {
-  finish(answer: Answer): void;
+  // A promise takes the flight at once, and its answer goes out when it settles.
+  finish(answer: Answer | Promise<Answer>): void;
   finished(): boolean;
   done: Promise<void>;
 }
@@ -223,12 +224,16 @@ function arm(respond: (answer: Answer) => void, timedOut: () => Answer): Flight 
   const done = new Promise<void>((resolve) => {
     settle = resolve;
   });
-  const finish = (answer: Answer): void => {
+  const finish = (answer: Answer | Promise<Answer>): void => {
     if (answered) return;
     answered = true;
     clearTimeout(timer);
-    respond(answer);
-    settle();
+    const send = (settled: Answer): void => {
+      respond(settled);
+      settle();
+    };
+    if (answer instanceof Promise) answer.then(send, (thrown: unknown) => send(thrownAnswer(thrown)));
+    else send(answer);
   };
   const timer = setTimeout(() => finish(timedOut()), CALL_LIMIT_MS);
   return { finish, finished: () => answered, done };
@@ -325,10 +330,16 @@ function dialogAnswer(call: ToolCall, tabId: number, dialog: FailureDialog | nul
 // act dialog passes the guard of the top page (spec 17.3, Guard, item 1), so act can
 // answer a dialog only on a local page. A tab that is gone is not local.
 async function onLocalPage(tabId: number): Promise<boolean> {
+  const url = await topUrl(tabId);
+  return url !== null && isLoopback(url);
+}
+
+// The URL of the top page, or null for a tab that is gone.
+async function topUrl(tabId: number): Promise<string | undefined | null> {
   try {
-    return isLoopback((await chrome.tabs.get(tabId)).url);
+    return (await chrome.tabs.get(tabId)).url;
   } catch {
-    return false;
+    return null;
   }
 }
 
@@ -356,12 +367,8 @@ async function owns(client: string, tabId: number): Promise<boolean> {
 // The top page of an act must be a local test page (spec 17.3, Guard, item 1). The
 // frame of the target is the act handler's check, because only it knows the ref.
 async function guardTop(tabId: number): Promise<Answer | null> {
-  let url: string | undefined;
-  try {
-    url = (await chrome.tabs.get(tabId)).url;
-  } catch {
-    return { error: unknownTabError(tabId) };
-  }
+  const url = await topUrl(tabId);
+  if (url === null) return { error: unknownTabError(tabId) };
   return isLoopback(url) ? null : { error: siteNotAllowedError() };
 }
 
@@ -418,10 +425,14 @@ export function abort(code: keyof typeof ABORT_ERRORS): void {
 // with action dialog, which answers it. Only requests of the client of the link
 // end, so a request of another client keeps its own owner check.
 export function endForDialog(tabId: number, client: string, dialog: FailureDialog): void {
-  for (const [call, { tabId: on, flight }] of [...openRequests]) {
-    if (on !== tabId || call.client !== client || call.tool === "act") continue;
-    reportedAnswer(call, tabId, dialog).then(flight.finish).catch(console.error);
-  }
+  const ending = [...openRequests].filter(
+    ([call, { tabId: on }]) => on === tabId && call.client === client && call.tool !== "act",
+  );
+  if (ending.length === 0) return;
+  // One read of the top page for all of them. Each flight is taken now, so that no
+  // answer of its handler comes first.
+  const local = onLocalPage(tabId);
+  for (const [call, { flight }] of ending) flight.finish(local.then((ok) => dialogAnswer(call, tabId, dialog, !ok)));
 }
 
 // The tools that a tab close (UC36) or a detach by Chrome (UC34) ends at once, also
