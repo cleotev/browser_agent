@@ -563,7 +563,7 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "more_cursor": { "type": "string", "minLength": 1 }
+        "more_cursor": { "$ref": "#/$defs/more_cursor" }
       }
     },
     "fields_read_page": {

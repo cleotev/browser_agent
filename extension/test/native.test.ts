@@ -489,7 +489,7 @@ test("after port loss and a new hello the old tab_id gets unknown_tab, and tab_o
 
 test("the fake port collects a frame that breaks the schema", async (t) => {
   const { chrome, port } = await bootWorker(t);
-  port.postMessage({ v: 1, type: "notify" });
+  port.postMessage({ v: PROTOCOL_VERSION, type: "notify" });
   assert.equal(chrome.badFrames.length, 1);
   chrome.badFrames.length = 0;
 });

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { PROTOCOL_VERSION } from "../dist/proto.js";
 import { RING_SIZE, hostOf, ringEnd, ringLost, ringStart } from "../dist/ring.js";
 import {
   bootWorker,
@@ -22,7 +23,7 @@ const LATER = 2_000;
 const call = (id: string, extra: object = {}) =>
   ({ id, client: CLIENT, tool: "navigate", args: {}, inner: false, cdp: [], ...extra }) as any;
 const ok = (id: string, result: object = {}) =>
-  ({ v: 1, type: "response", ok: true, id, result }) as any;
+  ({ v: PROTOCOL_VERSION, type: "response", ok: true, id, result }) as any;
 
 const entry = (id: string, extra: object = {}) => ({
   id,

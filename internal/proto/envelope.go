@@ -184,9 +184,18 @@ func (e Error) Error() string { return string(e.Code) + ": " + e.Message }
 // It holds page strings only, with exactly one of Cover and Dialog, and no url,
 // title, or tab_id.
 type FailurePage struct {
-	Untrusted bool           `json:"untrusted"`
+	Untrusted bool           `json:"untrusted"` // Always true on the wire: MarshalJSON sets it.
 	Cover     *PageCover     `json:"cover,omitempty"`
 	Dialog    *FailureDialog `json:"dialog,omitempty"`
+}
+
+// MarshalJSON writes untrusted as true in every case, because the schema has
+// the const true and page strings are never trusted (spec 6.12). A FailurePage
+// built with no Untrusted cannot reach the wire as trusted.
+func (p FailurePage) MarshalJSON() ([]byte, error) {
+	type plain FailurePage
+	p.Untrusted = true
+	return encodeJSON(plain(p))
 }
 
 // PageCover names the element that covers the target of a covered failure.

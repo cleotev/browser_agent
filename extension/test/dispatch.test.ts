@@ -434,7 +434,7 @@ test("garbage frames are ignored", async (t) => {
     [],
     {},
     { type: "notify" },
-    { v: 1, type: "event", name: "no_such_event", client: CLIENT },
+    { v: PROTOCOL_VERSION, type: "event", name: "no_such_event", client: CLIENT },
     readFixture("response_ok.json"),
     readFixture("response_error.json"),
     readFixture("event_hello_host.json"),

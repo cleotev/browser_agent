@@ -558,3 +558,16 @@ func TestEncodeValueRefusesAChannel(t *testing.T) {
 		t.Error("got no error for a value that does not encode")
 	}
 }
+
+// A FailurePage built with no Untrusted still reaches the wire as untrusted, and
+// its page strings keep their HTML bytes.
+func TestFailurePageAlwaysUntrusted(t *testing.T) {
+	e := NewResponseError("a", MustError(CodeCovered, "m", "f", SourceBuiltin))
+	e.Page = &FailurePage{Cover: &PageCover{Role: "dialog", Name: "a & <b>"}}
+	want := fmt.Sprintf(`{"v":%d,"id":"a","type":"response","ok":false,`+
+		`"error":{"code":"covered","message":"m","fix":"f","source":"builtin"},`+
+		`"page":{"untrusted":true,"cover":{"role":"dialog","name":"a & <b>"}}}`, ProtocolVersion)
+	if got := mustEncode(t, e); string(got) != want {
+		t.Errorf("got %s, want %s", got, want)
+	}
+}

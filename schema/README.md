@@ -128,6 +128,7 @@ The "no lost field" check is meaningful for `valid/*.json`. The files in `valid/
 11. `masked` is only on the response to an `act` with `action: type`.
 12. `canvas` is true only for a page with a canvas and fewer than 5 interactive items.
 13. A bind `label` is text only.
+14. All tools share one `page` def, so the schema takes `items`, `matches`, and `dialog` in the page of any tool. `items` is only in a `read_page` or an `act` result, `matches` only in a `find` result, and `dialog` only in an `act` result (spec 17.3, Results).
 
 For rule 1, check the raw bytes against the regex `^\s*\{\s*"events"\s*:`. This check applies to `valid/mcp/*.json`, and `checkProbeResults` in `cmd/lba/mcp_probe_test.go` applies it to probe output.
 
