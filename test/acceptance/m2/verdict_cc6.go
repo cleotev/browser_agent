@@ -8,7 +8,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 
 	"github.com/cleotev/browser_agent/internal/pairing"
@@ -17,7 +16,6 @@ import (
 // The CC6 verdict reads the evidence folder that test/acceptance/m2/cc6.sh writes in
 // $LBA_GATE_OUT/cc6, and testdata/cc6/<case> holds the same files:
 //
-//	pairing-before.json  the pairing file just before the first click; absent with no file
 //	pairing-after.json   the pairing file after the save wait; absent with no file
 //	pairing-after.mode   the text of /usr/bin/stat -f %Lp on it, such as 600, because git
 //	                     does not keep the mode 0600
@@ -28,11 +26,10 @@ const (
 	CC6Profile = "Profile 1"
 	CC6Label   = "LBA-LABEL-1"
 
-	CC6BeforeFile = "pairing-before.json"
-	CC6AfterFile  = "pairing-after.json"
-	CC6ModeFile   = "pairing-after.mode"
-	CC6ProbeFile  = "probe.out"
-	CC6PanelFile  = "panel.ax"
+	CC6AfterFile = "pairing-after.json"
+	CC6ModeFile  = "pairing-after.mode"
+	CC6ProbeFile = "probe.out"
+	CC6PanelFile = "panel.ax"
 
 	// cc6StatusStep is the step of the browser_status call after the pick in the
 	// probe list of cc6.sh: browser_status, a wait, browser_status, the last wait.
@@ -42,20 +39,17 @@ const (
 
 // CC6Facts is the evidence of one CC6 run.
 type CC6Facts struct {
-	Before, After []byte // nil: no file. A present empty file is a non-nil empty slice.
-	Mode          string // The stat text with no space around it. "" with no file.
-	Probe, Panel  []byte
+	After        []byte // nil: no file. A present empty file is a non-nil empty slice.
+	Mode         string // The stat text with no space around it. "" with no file.
+	Probe, Panel []byte
 }
 
 // ReadCC6Facts reads the evidence folder dir. A missing folder is an error. A missing
-// file gives a nil field, and any other read error is an error.
+// file gives a nil field, and any other read error, such as a file in place of dir, is
+// an error.
 func ReadCC6Facts(dir string) (CC6Facts, error) {
-	info, err := os.Stat(dir)
-	if err != nil {
+	if _, err := os.Stat(dir); err != nil {
 		return CC6Facts{}, err
-	}
-	if !info.IsDir() {
-		return CC6Facts{}, fmt.Errorf("%s is not a folder", dir)
 	}
 	var f CC6Facts
 	var mode []byte
@@ -63,8 +57,7 @@ func ReadCC6Facts(dir string) (CC6Facts, error) {
 		name string
 		data *[]byte
 	}{
-		{CC6BeforeFile, &f.Before}, {CC6AfterFile, &f.After}, {CC6ModeFile, &mode},
-		{CC6ProbeFile, &f.Probe}, {CC6PanelFile, &f.Panel},
+		{CC6AfterFile, &f.After}, {CC6ModeFile, &mode}, {CC6ProbeFile, &f.Probe}, {CC6PanelFile, &f.Panel},
 	} {
 		data, err := os.ReadFile(filepath.Join(dir, file.name))
 		switch {
@@ -72,8 +65,6 @@ func ReadCC6Facts(dir string) (CC6Facts, error) {
 			continue
 		case err != nil:
 			return CC6Facts{}, err
-		case data == nil:
-			data = []byte{}
 		}
 		*file.data = data
 	}
@@ -104,28 +95,12 @@ func CC6VerdictDir(dir string) string {
 // cc6OneLine keeps the verdict on one line, because the gate reads the last line.
 func cc6OneLine(s string) string { return strings.NewReplacer("\r", " ", "\n", " ").Replace(s) }
 
-// cc6JSON returns v as compact JSON, so a value in a reason holds no newline and shows
-// null for no value.
-func cc6JSON(v any) string {
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	if err := enc.Encode(v); err != nil {
-		return fmt.Sprintf("%q", fmt.Sprint(v))
-	}
-	return strings.TrimSuffix(buf.String(), "\n")
-}
-
-// cc6Raw returns a raw JSON value in compact form, and null for an absent value.
+// cc6Raw returns a raw JSON value, and null for an absent value.
 func cc6Raw(raw json.RawMessage) string {
 	if len(raw) == 0 {
 		return "null"
 	}
-	var buf bytes.Buffer
-	if json.Compact(&buf, raw) != nil {
-		return cc6JSON(string(raw))
-	}
-	return buf.String()
+	return string(raw)
 }
 
 // cc6Reasons returns the reasons of a CC6 FAIL: the pairing file first, then the
@@ -137,31 +112,20 @@ func (f CC6Facts) cc6Reasons() []string {
 }
 
 // cc6PairingReasons checks that the pick changed the pairing file, and that the file
-// holds exactly one 0600 record of Profile 1 with the label and a browser_id.
+// holds exactly one 0600 record of Profile 1 with the label and a browser_id. cc6.sh
+// removes the pairing file before the pick, so a file after the pick is the change.
 func (f CC6Facts) cc6PairingReasons(panel bool) []string {
+	if f.After == nil {
+		reason := "the pairing file did not change: no pairing file after the pick"
+		if panel {
+			reason += ", and the panel shows " + CC6Label
+		}
+		return []string{reason}
+	}
 	var reasons []string
 	add := func(format string, args ...any) { reasons = append(reasons, fmt.Sprintf(format, args...)) }
-	inPanel := ""
-	if panel {
-		inPanel = ", and the panel shows " + CC6Label
-	}
-	switch {
-	case f.Before == nil && f.After == nil:
-		add("the pairing file did not change: no file before or after the pick%s", inPanel)
-	case f.After == nil:
-		add("no pairing file after the pick")
-	case f.Before != nil && bytes.Equal(f.Before, f.After):
-		add("the pairing file did not change%s", inPanel)
-	}
-	if f.After == nil {
-		return reasons
-	}
-	if f.Mode == "" {
-		add("no mode of the pairing file")
-	} else if mode, err := strconv.ParseUint(f.Mode, 8, 32); err != nil {
-		add("pairing mode %s is not an octal mode", cc6JSON(f.Mode))
-	} else if mode != 0o600 {
-		add("pairing mode %04o, want 0600", mode)
+	if f.Mode != "600" {
+		add("pairing mode %q, want 600", f.Mode)
 	}
 	var records []pairing.Record
 	if err := json.Unmarshal(f.After, &records); err != nil {
@@ -177,10 +141,10 @@ func (f CC6Facts) cc6PairingReasons(panel bool) []string {
 		add("the record has an empty browser_id")
 	}
 	if r.ProfileDirectory != CC6Profile {
-		add("record profile_directory %s, want %s", cc6JSON(r.ProfileDirectory), cc6JSON(CC6Profile))
+		add("record profile_directory %q, want %q", r.ProfileDirectory, CC6Profile)
 	}
 	if r.Label != CC6Label {
-		add("record label %s, want %s", cc6JSON(r.Label), cc6JSON(CC6Label))
+		add("record label %q, want %q", r.Label, CC6Label)
 	}
 	return reasons
 }
@@ -189,12 +153,12 @@ func (f CC6Facts) cc6PairingReasons(panel bool) []string {
 // one JSON object a line (test/probe, stepLine): a call line has step, kind "call",
 // name, status, and for a result is_error and text, the first text block.
 type cc6Line struct {
-	Step    *int    `json:"step"`
-	Kind    string  `json:"kind"`
-	Name    string  `json:"name"`
-	Status  string  `json:"status"`
-	IsError *bool   `json:"is_error"`
-	Text    *string `json:"text"`
+	Step    int    `json:"step"`
+	Kind    string `json:"kind"`
+	Name    string `json:"name"`
+	Status  string `json:"status"`
+	IsError bool   `json:"is_error"`
+	Text    string `json:"text"`
 }
 
 // cc6StatusLine returns the last call line of step in probe. A line that does not
@@ -205,7 +169,7 @@ func cc6StatusLine(probe []byte, step int) (cc6Line, bool) {
 	ok := false
 	for _, raw := range bytes.Split(probe, []byte("\n")) {
 		var line cc6Line
-		if json.Unmarshal(raw, &line) != nil || line.Kind != "call" || line.Step == nil || *line.Step != step {
+		if json.Unmarshal(raw, &line) != nil || line.Kind != "call" || line.Step != step {
 			continue
 		}
 		found, ok = line, true
@@ -243,37 +207,33 @@ type cc6Block struct {
 // LBA-LABEL-1, while the file holds exactly one record with a non-empty browser_id and
 // those values, proves that this record's browser_id is the id of that browser.
 func (f CC6Facts) cc6StatusReasons(panel bool) []string {
-	at := fmt.Sprintf("step %d of the probe", cc6StatusStep)
+	at := fmt.Sprintf("%s at step %d", cc6StatusTool, cc6StatusStep)
 	line, ok := cc6StatusLine(f.Probe, cc6StatusStep)
 	switch {
 	case !ok:
-		return []string{fmt.Sprintf("no %s reply at %s", cc6StatusTool, at)}
+		return []string{at + ": no reply in the probe"}
 	case line.Name != cc6StatusTool:
-		return []string{fmt.Sprintf("%s is %s, want %s", at, cc6JSON(line.Name), cc6StatusTool)}
+		return []string{fmt.Sprintf("%s: the probe called %q", at, line.Name)}
 	case line.Status != "result":
-		return []string{fmt.Sprintf("%s at step %d: probe status %s", cc6StatusTool, cc6StatusStep, cc6JSON(line.Status))}
-	}
-	text := ""
-	if line.Text != nil {
-		text = *line.Text
+		return []string{fmt.Sprintf("%s: probe status %q", at, line.Status)}
 	}
 	var block cc6Block
-	if err := json.Unmarshal([]byte(text), &block); err != nil {
-		return []string{fmt.Sprintf("%s at step %d: text is not JSON: %v", cc6StatusTool, cc6StatusStep, err)}
+	if err := json.Unmarshal([]byte(line.Text), &block); err != nil {
+		return []string{fmt.Sprintf("%s: text is not JSON: %v", at, err)}
 	}
-	if code := cc6Raw(block.Code); code != "null" || (line.IsError != nil && *line.IsError) {
-		return []string{fmt.Sprintf("%s failed: code %s", cc6StatusTool, code)}
+	if code := cc6Raw(block.Code); code != "null" || line.IsError {
+		return []string{fmt.Sprintf("%s: failed with code %s", at, code)}
 	}
 	var reasons []string
 	if paired := cc6Raw(block.Result.Paired); paired != "true" {
 		reasons = append(reasons, fmt.Sprintf("%s result.paired %s, want true", cc6StatusTool, paired))
 	}
 	if !cc6IsString(block.Browser.Profile, CC6Profile) {
-		reasons = append(reasons, fmt.Sprintf("%s browser.profile %s, want %s",
-			cc6StatusTool, cc6Raw(block.Browser.Profile), cc6JSON(CC6Profile)))
+		reasons = append(reasons, fmt.Sprintf("%s browser.profile %s, want %q",
+			cc6StatusTool, cc6Raw(block.Browser.Profile), CC6Profile))
 	}
 	if !cc6IsString(block.Browser.Label, CC6Label) {
-		reason := fmt.Sprintf("%s browser.label %s, want %s", cc6StatusTool, cc6Raw(block.Browser.Label), cc6JSON(CC6Label))
+		reason := fmt.Sprintf("%s browser.label %s, want %q", cc6StatusTool, cc6Raw(block.Browser.Label), CC6Label)
 		if panel {
 			reason = "the label is only in the panel: " + reason
 		}

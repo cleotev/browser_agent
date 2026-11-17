@@ -7,9 +7,10 @@
 # --dry-run prints the prerequisites and each step, and touches no tool. A real run
 # starts Chrome, and make acceptance-chrome is the way to it.
 #
-# test/investigate/run.sh sources this file to use the frame, and it runs its own
-# section. A sourced copy runs no step. It can replace m1_at_exit and m1_row, and it
-# can set M1_SECTIONS, M1_SOFT, and M1_NOTE_MAX after the source.
+# test/investigate/run.sh, test/acceptance/m2/cc5.sh, and test/acceptance/m2/cc6.sh
+# source this file to use the frame, and each runs its own section. A sourced copy runs
+# no step. A sourcing script can replace m1_at_exit and m1_row, and it can set
+# M1_SECTIONS, M1_SOFT, and M1_NOTE_MAX after the source.
 #
 # M1_BIN    The folder of scratch, uidrive, lba, probe, and server. A real run needs
 #           it, and the script builds nothing. --dry-run does not.
@@ -264,7 +265,8 @@ cc2_kind() {
 
 # cc2_find <action> <name> [role] runs one uidrive action on a control of role [role], by
 # default AXButton, and returns the exit code of the last try. It retries while no
-# control shows, because the prompt opens only after the 15-second window of the call.
+# control shows, because the prompt opens only after the 15-second window of the call,
+# and a control of the side panel can show only some time after a click.
 cc2_find() {
   local action=$1 name=$2 role=${3:-AXButton} rc end=$((SECONDS + 40))
   while :; do
@@ -489,7 +491,8 @@ cc2_server_stop() {
 
 # m1_at_exit is the one EXIT trap of the main shell, and m1_main arms it. The script
 # that sources this file adds to it by replacing this function, not by a trap of its
-# own.
+# own. That script may arm m1_at_exit before m1_main, which arms it again, so an exit at
+# a prerequisite still runs the hook.
 m1_at_exit() { cc2_server_stop; }
 
 cc2_server() {

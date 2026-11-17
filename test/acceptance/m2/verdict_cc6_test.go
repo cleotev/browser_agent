@@ -3,6 +3,7 @@ package m2
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -10,14 +11,11 @@ import (
 	"testing"
 
 	"github.com/cleotev/browser_agent/internal/pairing"
+	"github.com/cleotev/browser_agent/internal/proto"
 )
 
-// The browser header values of the samples. The name stays on its own line, because
-// the scan of test/gate/static_test.go reads each line.
-const (
-	cc6ChromeName = "Google Chrome"
-	cc6OutDir     = "/var/folders/ab/cdefgh/T/lba-gate/out"
-)
+// cc6OutDir is the output folder of the wait lines of the samples.
+const cc6OutDir = "/var/folders/ab/cdefgh/T/lba-gate/out"
 
 // cc6Case returns the folder of one sample under testdata/cc6.
 func cc6Case(name string) string { return filepath.Join("testdata", "cc6", name) }
@@ -62,11 +60,11 @@ func cc6Wait(n int, file string) cc6Step {
 // (internal/daemon/result.go). A nil profile or label is null.
 func cc6Status(t *testing.T, paired bool, profile, label *string) string {
 	t.Helper()
-	browser := map[string]any{"label": label, "os": "macOS", "host": "mac", "profile": profile, "chrome_version": "1.2.3.4"}
-	browser["name"] = cc6ChromeName
 	return cc6Encode(t, map[string]any{
-		"events":  []any{},
-		"browser": browser,
+		"events": []any{},
+		"browser": map[string]any{
+			"name": "Google Chrome", "label": label, "os": "macOS", "host": "mac", "profile": profile, "chrome_version": "1.2.3.4",
+		},
 		"result": map[string]any{
 			"paired": paired, "protocol_version": 2, "extension_version": "0.1.0", "group": []any{},
 			"permissions": "loopback only (M2.1)",
@@ -114,9 +112,6 @@ func cc6Probe(t *testing.T, step3 ...cc6Step) []byte {
 // cc6Records returns a pairing file in the form of the pairing Store.
 func cc6Records(t *testing.T, records ...pairing.Record) []byte {
 	t.Helper()
-	if records == nil {
-		records = []pairing.Record{}
-	}
 	data, err := json.MarshalIndent(records, "", "  ")
 	if err != nil {
 		t.Fatal(err)
@@ -135,8 +130,8 @@ func TestCC6VerdictPass(t *testing.T) {
 		t.Errorf("pass: %q, want %q", got, CC6Pass)
 	}
 	f := cc6Load(t, "pass")
-	if f.Before != nil || f.Mode != "600" {
-		t.Errorf("pass: before %q, mode %q, want no file and 600", f.Before, f.Mode)
+	if f.Mode != "600" {
+		t.Errorf("pass: mode %q, want 600", f.Mode)
 	}
 	// The helpers of the tests below give a PASS too, so each mutation changes one fact.
 	f.After, f.Probe = cc6Records(t, cc6Record()), cc6Probe(t, cc6Call(3, cc6Good(t), false))
@@ -149,13 +144,9 @@ func TestCC6VerdictPass(t *testing.T) {
 func TestCC6VerdictIssueSamples(t *testing.T) {
 	t.Parallel()
 	got := CC6VerdictDir(cc6Case("no-change"))
-	if !strings.HasPrefix(got, "CC6 FAIL ") {
-		t.Errorf("no-change: %q, want a CC6 FAIL", got)
-	}
-	for _, want := range []string{"the pairing file did not change", "the panel shows " + CC6Label} {
-		if !strings.Contains(got, want) {
-			t.Errorf("no-change: %q, want %q", got, want)
-		}
+	want := "CC6 FAIL the pairing file did not change: no pairing file after the pick, and the panel shows " + CC6Label + "; "
+	if !strings.HasPrefix(got, want) {
+		t.Errorf("no-change: %q, want the start %q", got, want)
 	}
 	got = CC6VerdictDir(cc6Case("label-only-in-panel"))
 	if !strings.HasPrefix(got, "CC6 FAIL ") || !strings.Contains(got, "the label is only in the panel") {
@@ -169,6 +160,7 @@ func TestCC6VerdictIssueSamples(t *testing.T) {
 // Each mutation of the pass sample breaks one fact, so it must give exactly one reason.
 func TestCC6VerdictEachCheck(t *testing.T) {
 	t.Parallel()
+	pass := cc6Load(t, "pass")
 	// Each change holds its bytes, so no helper runs on the parent t in a subtest.
 	probe := func(step3 ...cc6Step) func(*CC6Facts) {
 		data := cc6Probe(t, step3...)
@@ -184,26 +176,33 @@ func TestCC6VerdictEachCheck(t *testing.T) {
 	status := func(paired bool, profile, label *string) func(*CC6Facts) {
 		return probe(cc6Call(3, cc6Status(t, paired, profile, label), false))
 	}
+	// noPanelLabel takes the label out of the panel after change.
+	noPanelLabel := func(change func(*CC6Facts)) func(*CC6Facts) {
+		return func(f *CC6Facts) {
+			change(f)
+			f.Panel = bytes.ReplaceAll(f.Panel, []byte(CC6Label), []byte("LBA-OTHER"))
+		}
+	}
 	failed := cc6Encode(t, map[string]any{
-		"events": []any{}, "code": "ambiguous_browser", "message": "two browsers", "fix": "Call browser_launch.",
-		"source": "builtin",
+		"events": []any{}, "code": proto.CodeAmbiguousBrowser, "message": "two browsers", "fix": "Call browser_launch.",
+		"source": proto.SourceBuiltin,
 	})
 	tabList := cc6Call(3, cc6Good(t), false)
 	tabList.Name = "tab_list"
 	noReply := cc6Step{Step: 3, Kind: "call", Name: cc6StatusTool, ID: new(3), Status: "no_reply", Detail: "timed out"}
 	labelNull := status(true, new(CC6Profile), nil)
+	const noFile = "the pairing file did not change: no pairing file after the pick"
 	for _, tc := range []struct {
 		name   string
 		change func(*CC6Facts)
 		want   string
 	}{
-		{"same bytes", func(f *CC6Facts) { f.Before = bytes.Clone(f.After) },
-			"the pairing file did not change, and the panel shows " + CC6Label},
-		{"a file before and none after", func(f *CC6Facts) { f.Before, f.After = f.After, nil },
-			"no pairing file after the pick"},
-		{"no mode", mode(""), "no mode of the pairing file"},
-		{"mode 6x0", mode("6x0"), `pairing mode "6x0" is not an octal mode`},
-		{"mode 644", mode("644"), "pairing mode 0644, want 0600"},
+		{"no file after the pick", after(nil), noFile + ", and the panel shows " + CC6Label},
+		{"no file after the pick, no label in the panel", noPanelLabel(after(nil)), noFile},
+		{"no mode", mode(""), `pairing mode "", want 600`},
+		{"mode 6x0", mode("6x0"), `pairing mode "6x0", want 600`},
+		{"mode 644", mode("644"), `pairing mode "644", want 600`},
+		{"an empty pairing file", after([]byte{}), "the pairing file is not a JSON list of records: "},
 		{"a cut file", after([]byte("[{")), "the pairing file is not a JSON list of records: "},
 		{"an object", after([]byte("{}")), "the pairing file is not a JSON list of records: "},
 		{"no record", after([]byte("[]")), "0 records, want 1"},
@@ -214,23 +213,23 @@ func TestCC6VerdictEachCheck(t *testing.T) {
 			`record profile_directory "Default", want "Profile 1"`},
 		{"record label Work", record(func(r *pairing.Record) { r.Label = "Work" }),
 			`record label "Work", want "LBA-LABEL-1"`},
-		{"no step 3", probe(), "no browser_status reply at step 3 of the probe"},
-		{"step 3 is tab_list", probe(tabList), `step 3 of the probe is "tab_list", want browser_status`},
+		{"an empty probe", func(f *CC6Facts) { f.Probe = []byte{} }, "browser_status at step 3: no reply in the probe"},
+		{"no step 3", probe(), "browser_status at step 3: no reply in the probe"},
+		{"step 3 is tab_list", probe(tabList), `browser_status at step 3: the probe called "tab_list"`},
 		{"no reply", probe(noReply), `browser_status at step 3: probe status "no_reply"`},
 		{"text oops", probe(cc6Call(3, "oops", false)), "browser_status at step 3: text is not JSON: "},
-		{"ambiguous_browser", probe(cc6Call(3, failed, true)), `browser_status failed: code "ambiguous_browser"`},
+		{"ambiguous_browser", probe(cc6Call(3, failed, true)),
+			fmt.Sprintf("browser_status at step 3: failed with code %q", proto.CodeAmbiguousBrowser)},
 		{"paired false", status(false, new(CC6Profile), new(CC6Label)), "browser_status result.paired false, want true"},
 		{"status profile Default", status(true, new("Default"), new(CC6Label)),
 			`browser_status browser.profile "Default", want "Profile 1"`},
 		{"status label null, the label in the panel", labelNull,
 			`the label is only in the panel: browser_status browser.label null, want "LBA-LABEL-1"`},
-		{"status label null, no label in the panel", func(f *CC6Facts) {
-			labelNull(f)
-			f.Panel = bytes.ReplaceAll(f.Panel, []byte(CC6Label), []byte("LBA-OTHER"))
-		}, `browser_status browser.label null, want "LBA-LABEL-1"`},
+		{"status label null, no label in the panel", noPanelLabel(labelNull),
+			`browser_status browser.label null, want "LBA-LABEL-1"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f := cc6Load(t, "pass")
+			f := pass
 			tc.change(&f)
 			reasons := f.cc6Reasons()
 			if len(reasons) != 1 || !strings.Contains(reasons[0], tc.want) {
@@ -239,7 +238,7 @@ func TestCC6VerdictEachCheck(t *testing.T) {
 			if got, want := CC6Verdict(f), "CC6 FAIL "+reasons[0]; got != want {
 				t.Errorf("verdict %q, want %q", got, want)
 			}
-			if !bytes.Contains(f.Panel, []byte(CC6Label)) && strings.Contains(reasons[0], "only in the panel") {
+			if !bytes.Contains(f.Panel, []byte(CC6Label)) && strings.Contains(reasons[0], "panel") {
 				t.Errorf("reason %q names the panel, which has no label", reasons[0])
 			}
 		})
@@ -248,14 +247,8 @@ func TestCC6VerdictEachCheck(t *testing.T) {
 
 func TestCC6VerdictBadInput(t *testing.T) {
 	t.Parallel()
-	f := cc6Load(t, "pass")
-	f.Probe = []byte{}
-	if got := CC6Verdict(f); !strings.Contains(got, "no browser_status reply at step 3") {
-		t.Errorf("empty probe: %q", got)
-	}
-
 	// A line that is not JSON can come before step 3, and only the last line can be cut.
-	f = cc6Load(t, "pass")
+	f := cc6Load(t, "pass")
 	at := bytes.Index(f.Probe, []byte(`{"step":3,`))
 	if at < 0 {
 		t.Fatal("the pass sample has no step 3 line")
@@ -265,12 +258,6 @@ func TestCC6VerdictBadInput(t *testing.T) {
 	f.Probe = slices.Concat(f.Probe[:at], []byte("not json\n{\"step\":\n"), f.Probe[at:], cut)
 	if got := CC6Verdict(f); got != CC6Pass {
 		t.Errorf("garbage and a cut last line: %q, want %q", got, CC6Pass)
-	}
-
-	f = cc6Load(t, "pass")
-	f.After = []byte{}
-	if got := CC6Verdict(f); !strings.Contains(got, "the pairing file is not a JSON list of records") {
-		t.Errorf("empty pairing file: %q", got)
 	}
 
 	// A value with a newline must not split the line that the gate reads.
@@ -316,12 +303,12 @@ func TestReadCC6Facts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if f.Before != nil || f.After != nil || f.Probe != nil || f.Panel != nil || f.Mode != "" {
+	if f.After != nil || f.Probe != nil || f.Panel != nil || f.Mode != "" {
 		t.Errorf("empty folder: %+v, want nil fields and no mode", f)
 	}
 
 	dir := t.TempDir()
-	for _, name := range []string{CC6BeforeFile, CC6AfterFile, CC6ModeFile, CC6ProbeFile, CC6PanelFile} {
+	for _, name := range []string{CC6AfterFile, CC6ModeFile, CC6ProbeFile, CC6PanelFile} {
 		if err := os.WriteFile(filepath.Join(dir, name), nil, 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -329,7 +316,7 @@ func TestReadCC6Facts(t *testing.T) {
 	if f, err = ReadCC6Facts(dir); err != nil {
 		t.Fatal(err)
 	}
-	for name, data := range map[string][]byte{CC6BeforeFile: f.Before, CC6AfterFile: f.After, CC6ProbeFile: f.Probe, CC6PanelFile: f.Panel} {
+	for name, data := range map[string][]byte{CC6AfterFile: f.After, CC6ProbeFile: f.Probe, CC6PanelFile: f.Panel} {
 		if data == nil || len(data) != 0 {
 			t.Errorf("%s: %q, want a non-nil empty slice", name, data)
 		}

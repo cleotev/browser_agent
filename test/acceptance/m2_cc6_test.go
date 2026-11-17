@@ -26,7 +26,7 @@ import (
 const cc6Script = "m2/cc6.sh"
 
 // cc6Flow is the run order of the parts of the CC6 step: the ids of CC6_FLOW.
-var cc6Flow = []string{"unpair", "pin", "chrome", "client", "before", "panel", "pick", "label", "save", "evidence", "status", "verdict"}
+var cc6Flow = []string{"unpair", "pin", "chrome", "client", "panel", "pick", "label", "save", "evidence", "status", "verdict"}
 
 // cc6AX is each uidrive list of a stub run: the form, the typed label, and state B1, so
 // no panel read misses.
@@ -271,14 +271,21 @@ func TestCC6DryRun(t *testing.T) {
 	}
 }
 
+// cc6Pairing is the pairing file of a good pick, as the daemon writes it.
+var cc6Pairing = filepath.Join("m2", "testdata", "cc6", "pass", m2.CC6AfterFile)
+
 // cc6Stubs returns the stubs of cc2Stubs with the real cc6verdict and the canned answers
 // of one run: a ready browser, the probe output of the client from the sample of
-// m2/testdata/cc6, and cc6AX for each panel read.
-func cc6Stubs(t *testing.T, verdict, sample string) string {
+// m2/testdata/cc6, and cc6AX for each panel read. With save, the click-on of Save writes
+// cc6Pairing, and with no save it writes nothing.
+func cc6Stubs(t *testing.T, verdict, sample string, save bool) string {
 	t.Helper()
 	dir := cc2Stubs(t, map[string][]string{"cc1-ready": {cc2Reply(1, cc1Status(t))}})
 	cc2Write(t, filepath.Join(dir, "canned", "cc6.lines"), cc2Read(t, filepath.Join("m2", "testdata", "cc6", sample, m2.CC6ProbeFile)), 0o600)
 	cc2Write(t, filepath.Join(dir, "canned", "ax"), cc6AX, 0o600)
+	if save {
+		cc2Write(t, filepath.Join(dir, "canned", "save-pairing.json"), cc2Read(t, cc6Pairing), 0o600)
+	}
 	cc2Write(t, filepath.Join(dir, "cc6verdict"), cc2Read(t, verdict), 0o700)
 	// In m1stub.sh, press number 1 exits 5 ([ "$n" != 1 ] || exit 5) and press number 3
 	// exits 4 ([ "$n" != 3 ] || exit 4). The CC6 controls have one match each and show at
@@ -315,34 +322,34 @@ func TestCC6StubRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	const noFile = "CC6 FAIL the pairing file did not change: no pairing file after the pick, and the panel shows " + m2.CC6Label + "; "
 	for _, c := range []struct {
-		name, mode string
-		sample     string   // The probe output of the client: a case of m2/testdata/cc6.
-		code       int      // The exit code.
-		last       []string // Each in the last line.
-		lines      []string // Each starts a line of the output.
-		absent     []string // None in the output.
-		stops      []string // Each stop, with @<home> after it.
-		kept       string   // The start of verdict.txt.
-		saved      bool     // The evidence holds the pairing file and its mode 600.
+		name   string
+		sample string   // The probe output of the client: a case of m2/testdata/cc6.
+		saved  bool     // Save writes the pairing file, and the evidence holds it and its mode 600.
+		code   int      // The exit code.
+		last   string   // The start of the last line, or the whole line with its \n.
+		lines  []string // Each starts a line of the output.
+		absent []string // None in the output.
+		stops  []string // Each stop, with @<home> after it.
+		kept   string   // The start of verdict.txt.
 	}{
 		{
-			name: "pass", sample: "pass", code: 0, last: []string{m2.CC6Pass}, lines: []string{"PASS CC6: "},
-			absent: []string{"FAIL ", "NOTE "}, stops: []string{"stop", "stop --pass"}, kept: m2.CC6Pass + "\n", saved: true,
+			name: "pass", sample: "pass", saved: true, code: 0, last: m2.CC6Pass + "\n", lines: []string{"PASS CC6: "},
+			absent: []string{"FAIL ", "NOTE "}, stops: []string{"stop", "stop --pass"}, kept: m2.CC6Pass + "\n",
 		},
 		// The failed step stops its Chrome once more, and END still runs.
 		{
-			name: "no save", mode: "no-save", sample: "no-change", code: 1,
-			last:  []string{"CC6 FAIL ", "the pairing file did not change", "the panel shows " + m2.CC6Label},
+			name: "no save", sample: "no-change", code: 1, last: noFile,
 			lines: []string{"FAIL CC6: ", "NOTE CC6: the pairing file did not change in 1 s\n", "FAIL run: 1 steps failed\n"},
-			stops: []string{"stop", "stop", "stop --pass"}, kept: "CC6 FAIL the pairing file did not change",
+			stops: []string{"stop", "stop", "stop --pass"}, kept: noFile,
 		},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			dir := cc6Stubs(t, verdict, c.sample)
+			dir := cc6Stubs(t, verdict, c.sample, c.saved)
 			out, home := filepath.Join(dir, "gate", "out"), filepath.Join(dir, "gate", "home")
-			r := m1RunScript(t, "", cc6Copy(t), dir, c.mode, dir)
+			r := m1RunScript(t, "", cc6Copy(t), dir, "", dir)
 			if r.code != c.code {
 				t.Fatalf("exit %d, want %d\n%s", r.code, c.code, r.out)
 			}
@@ -356,10 +363,8 @@ func TestCC6StubRun(t *testing.T) {
 			if len(lines) < 2 || lines[len(lines)-2] != "EVIDENCE "+out {
 				t.Errorf("no EVIDENCE %s before the claim line:\n%s", out, r.out)
 			}
-			for _, want := range c.last {
-				if !strings.Contains(last, want) {
-					t.Errorf("last line %q, want %q", last, want)
-				}
+			if !strings.HasPrefix(last+"\n", c.last) {
+				t.Errorf("last line %q, want the start %q", last, c.last)
 			}
 			for _, want := range append([]string{"PASS END: "}, c.lines...) {
 				if !strings.Contains("\n"+r.out, "\n"+want) {
@@ -448,17 +453,14 @@ func TestCC6StubRun(t *testing.T) {
 					t.Errorf("%s: %v", name, err)
 				}
 			}
-			if _, err := os.Stat(filepath.Join(ev, m2.CC6BeforeFile)); !errors.Is(err, fs.ErrNotExist) {
-				t.Errorf("%s: %v, want no file, because the run unpaired first", m2.CC6BeforeFile, err)
-			}
 			if kept := cc2Read(t, filepath.Join(ev, "verdict.txt")); !strings.HasPrefix(kept, c.kept) {
-				t.Errorf("verdict.txt %q, want %q", kept, c.kept)
+				t.Errorf("verdict.txt %q, want the start %q", kept, c.kept)
 			}
 			mode, err := os.ReadFile(filepath.Join(ev, m2.CC6ModeFile))
-			_, errAfter := os.Stat(filepath.Join(ev, m2.CC6AfterFile))
+			after, errAfter := os.ReadFile(filepath.Join(ev, m2.CC6AfterFile))
 			switch {
-			case c.saved && (err != nil || string(mode) != "600\n" || errAfter != nil):
-				t.Errorf("%s %q (%v), %s: %v, want the file and 600", m2.CC6ModeFile, mode, err, m2.CC6AfterFile, errAfter)
+			case c.saved && (err != nil || string(mode) != "600\n" || errAfter != nil || string(after) != cc2Read(t, cc6Pairing)):
+				t.Errorf("%s %q (%v), %s %q (%v), want 600 and the saved file", m2.CC6ModeFile, mode, err, m2.CC6AfterFile, after, errAfter)
 			case !c.saved && (!errors.Is(err, fs.ErrNotExist) || !errors.Is(errAfter, fs.ErrNotExist)):
 				t.Errorf("%s: %v, %s: %v, want no files", m2.CC6ModeFile, err, m2.CC6AfterFile, errAfter)
 			}

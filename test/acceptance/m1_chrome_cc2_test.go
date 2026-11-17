@@ -505,6 +505,27 @@ func TestM1ChromeStubFocusAfterManyMatches(t *testing.T) {
 	}
 }
 
+// cc2_click with a role keeps it on each try. By the stub, the first click-on exits 5, so
+// the list and the --index 0 try follow, and they and the note name the role.
+func TestM1ChromeClickRole(t *testing.T) {
+	t.Parallel()
+	dir, out := cc2Stubs(t, nil), t.TempDir()
+	script := m1Sourcing(t, "LBA_GATE_OUT=$1\ncc2_take_pid 1000001\ncc2_click X AXRadioButton")
+	r := m1RunScript(t, "", script, dir, "", dir, out)
+	want := []string{
+		"uidrive click-on 1000001 --role AXRadioButton --name X",
+		"uidrive list 1000001 --role AXRadioButton --name X",
+		"uidrive click-on 1000001 --role AXRadioButton --name X --index 0",
+	}
+	if r.code != 0 || !slices.Equal(r.log, want) {
+		t.Errorf("exit %d, log %q, want %q\n%s", r.code, r.log, want, r.out)
+	}
+	note := regexp.MustCompile(`(?m)^NOTE more than one X AXRadioButton, see ` + regexp.QuoteMeta(out) + `/many-X-[0-9]+\.list$`)
+	if !note.MatchString(r.out) {
+		t.Errorf("no NOTE that names AXRadioButton:\n%s", r.out)
+	}
+}
+
 func TestM1ChromeStubFailures(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct {

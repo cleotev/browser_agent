@@ -50,18 +50,17 @@ CC6_END_NOTE= # The note of the row END.
 
 # The one list of the CC6 step, in run order: id|what. Each id has a function cc6_<id>,
 # and the dry form prints each line as PLAN <id>: <what>.
-CC6_FLOW='unpair|Remove the pairing file, so the panel opens in state B2
-pin|Pin the toolbar button in Profile 1/Preferences while no Chrome runs
-chrome|scratch start --profile "Profile 1" with no flag, take its pid, and wait for its host
+CC6_FLOW="unpair|Remove the pairing file, so the panel opens in state B2 and a file after the pick is the change
+pin|Pin the toolbar button in $CC6_PROFILE/Preferences while no Chrome runs
+chrome|scratch start --profile \"$CC6_PROFILE\" with no flag, take its pid, and wait for its host
 client|Start one client (lba mcp --client-name cc6, no browser choice); its browser_status shows one browser, not paired
-before|Save the state of the pairing file before the pick
-panel|Press the toolbar button, and wait for the button "Pick a profile"
-pick|click-on "Pick a profile", save the form AX dump, click-on the radio "Profile 1"
-label|click-on the field "Label", then type LBA-LABEL-1
-save|click-on "Save", then poll for a change of the pairing file for up to CC6_SAVE_WAIT seconds
+panel|Press the toolbar button to open the panel
+pick|click-on \"Pick a profile\" once it shows, save the form AX dump, click-on the radio \"$CC6_PROFILE\"
+label|click-on the field \"Label\", then type $CC6_LABEL
+save|click-on \"Save\", then poll for the pairing file for up to CC6_SAVE_WAIT seconds
 evidence|Wait for state B1, save panel.ax and b1-bound.png, copy the pairing file and its mode
 status|The client calls browser_status, the probe ends, and Chrome stops by pid
-verdict|cc6verdict reads the evidence and gives CC6 PASS or CC6 FAIL <reason>'
+verdict|cc6verdict reads the evidence and gives CC6 PASS or CC6 FAIL <reason>"
 
 # cc6_ids prints the id of each line of CC6_FLOW. It reads a pipe and not a here-string,
 # as the header says.
@@ -94,17 +93,11 @@ cc6_client() {
     "browser_status before the pick (want one browser, not paired)"
 }
 
-cc6_before() {
-  [ ! -f "$CC6_FILE" ] || cp -- "$CC6_FILE" "$CC6_DIR/pairing-before.json"
-}
-
-cc6_panel() {
-  cc1_action cc6 cc6-open
-  cc2_wait_button "Pick a profile"
-}
+cc6_panel() { cc1_action cc6 cc6-open; }
 
 # The AX role and name of the radio and of the field are unverified, so the form dump
-# cc6-form-panel.ax is the evidence that fixes them after a first live run.
+# cc6-form-panel.ax is the evidence that fixes them after a first live run. cc2_click
+# waits for each control, so the first click needs no wait of its own.
 cc6_pick() {
   cc2_click "Pick a profile"
   cc1_panel_wait cc6-form 'Pick the profile of this browser'
@@ -122,20 +115,13 @@ cc6_label() {
   cc1_panel_wait cc6-typed "$CC6_LABEL"
 }
 
-# cc6_changed tells whether the pairing file exists and differs from its copy before the
-# pick. GNU cmp can come first in PATH.
-cc6_changed() {
-  [ -f "$CC6_FILE" ] || return 1
-  [ -f "$CC6_DIR/pairing-before.json" ] || return 0
-  ! /usr/bin/cmp -s "$CC6_DIR/pairing-before.json" "$CC6_FILE"
-}
-
-# A file that does not change is a note and not a failure here, because cc6verdict
-# names it with what the panel shows.
+# cc6_unpair removed the pairing file before the pick, so a file is the change. No file
+# is a note and not a failure here, because cc6verdict names it with what the panel
+# shows.
 cc6_save() {
   local n=0 tries=$((CC6_SAVE_WAIT * 5))
   cc2_click Save
-  until cc6_changed; do
+  until [ -f "$CC6_FILE" ]; do
     if [ "$n" -ge "$tries" ]; then
       printf 'NOTE CC6: the pairing file did not change in %s s\n' "$CC6_SAVE_WAIT"
       return 0
@@ -156,12 +142,12 @@ cc6_evidence() {
   fi
 }
 
-# cc6_reply waits for the line of probe step 3 with the wait of cc2_block, and leaves its
-# check to cc6verdict, so a failed call gets its reason there. cc2_probe_stop alone sends
-# TERM after CC2_STOP_TRIES, which can come before the call ends.
+# cc6_reply waits for the line of probe step 3 with the wait of cc2_step_line, and leaves
+# its check to cc6verdict, so a failed call gets its reason there. cc2_probe_stop alone
+# sends TERM after CC2_STOP_TRIES, which can come before the call ends.
 cc6_reply() {
   cc2_step_line "$LBA_GATE_OUT/cc6.out" 3 > /dev/null ||
-    printf 'NOTE CC6: no line of probe step 3 in cc6.out\n'
+    printf 'NOTE CC6: no reply to probe step 3 in cc6.out\n'
 }
 
 cc6_status() {
@@ -250,7 +236,8 @@ m1_at_exit() {
 }
 
 # cc6_say prints the evidence folder and the one CC6 line. A run with no CC6 row stopped
-# at a prerequisite or a missing function, and its FAIL line names the cause.
+# at a prerequisite or a missing function, and its FAIL line names the cause. Each note
+# is one line, because m1_scrub made it.
 cc6_say() {
   local reason=
   [ -z "${LBA_GATE_OUT:-}" ] || printf 'EVIDENCE %s\n' "$LBA_GATE_OUT"
@@ -269,13 +256,14 @@ cc6_say() {
   if [ -z "$reason" ]; then
     printf 'CC6 PASS\n'
   else
-    printf 'CC6 FAIL %s\n' "${reason//$'\n'/ }"
+    printf 'CC6 FAIL %s\n' "$reason"
   fi
 }
 
-# cc6_main arms cc6_say for a real run first, so a failed prerequisite still gives the
-# CC6 line. m1_main replaces that trap with m1_at_exit, which calls cc6_say, so a run
-# prints exactly one CC6 line.
+# cc6_main arms the hook m1_at_exit for a real run first, so a failed prerequisite before
+# m1_main arms it still gives the CC6 line. m1_main arms the same hook again, and its
+# cc2_server_stop does nothing before cc2_prepare starts the server, so a run prints
+# exactly one CC6 line.
 cc6_main() {
   local arg=${1:-}
   if [ "$#" -gt 1 ] || { [ "$#" = 1 ] && [ "$arg" != --dry-run ]; }; then
@@ -283,7 +271,7 @@ cc6_main() {
     exit 2
   fi
   [ "${GATE_DRY_RUN:-}" != 1 ] || arg=--dry-run
-  [ "$arg" = --dry-run ] || trap cc6_say EXIT
+  [ "$arg" = --dry-run ] || trap m1_at_exit EXIT
   m1_main "$arg"
 }
 

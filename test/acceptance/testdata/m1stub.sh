@@ -1,22 +1,32 @@
 #!/bin/bash
-# The one stub of the tests of m1_chrome.sh, test/investigate/run.sh, and
-# test/acceptance/m2/cc6.sh. The test copies it as scratch, uidrive, lba, probe, server,
-# and ps, and for run.sh also as pgrep, sqlite3, and investigate. It picks its part by
-# that name. Each call adds a line to $M1STUB_DIR/log. $M1STUB_MODE selects one failure.
-# Each pid is above the highest pid of macOS, so no process has it. A stub sends no
-# signal. The modes named ui-* act on the presses of row UC8 only, so one row fails and
-# row T1 stays good. A file under canned/ gives each answer of run.sh, and a request that
-# a real Chrome sends becomes a line of server.log when the call that causes it runs. The
-# file locked in $M1STUB_DIR makes uidrive check read a locked screen, with any mode.
+# The one stub of the tests of m1_chrome.sh, test/investigate/run.sh, and the chain
+# scripts in test/acceptance/m2. The test copies it as scratch, uidrive, lba, probe,
+# server, and ps, and for run.sh also as pgrep, sqlite3, and investigate. It picks its
+# part by that name. Each call adds a line to $M1STUB_DIR/log. $M1STUB_MODE selects one
+# failure. Each pid is above the highest pid of macOS, so no process has it. A stub sends
+# no signal. The modes named ui-* act on the presses of row UC8 only, so one row fails
+# and row T1 stays good. A file under canned/ gives a canned answer: the probe lines of
+# a list, the rows of uidrive list, the answers of scratch debug and investigate, the
+# pairing file that a click-on of Save writes (save-pairing.json), and each request that
+# a real Chrome sends, which becomes a line of server.log when the call that causes it
+# runs. The file locked in $M1STUB_DIR makes uidrive check read a locked screen, with
+# any mode.
 # setup writes the Preferences of the profile that --profile names, by default Default.
-# For cc6.sh, a click-on of Save writes the one record of a pick, as the daemon of a
-# real run does, and the mode no-save writes nothing, as when no client saved the pick.
 set -eu
 
 dir=$M1STUB_DIR
 mode=${M1STUB_MODE:-}
+pairing_file=${LBA_TEST_ROOT:-}/state/pairing.json # Set once scratch prepare has run.
 
 log() { printf '%s\n' "$*" >> "$dir/log"; }
+
+# save_pairing writes stdin as the pairing file with mode 600, as the daemon does when a
+# client saves a record.
+save_pairing() {
+  mkdir -p "${pairing_file%/*}"
+  cat > "$pairing_file"
+  chmod 600 "$pairing_file"
+}
 
 # next adds 1 to a counter file and prints it.
 next() {
@@ -158,23 +168,17 @@ case ${0##*/} in
             [ "$(next uc8-toggle)" != 3 ] || [ -e "$LBA_GATE_OUT/uc8.go" ] || log 'opened again before the call'
             ;;
         esac
-        # As in a real run, a press of a prompt button changes nothing (issue 58).
+        # Only a click-on writes a record. As in a real run, a press of a button of the
+        # page fires no event there, so it changes nothing (issue 58). Save writes nothing
+        # with no canned file, as when no client saved the pick.
         case $* in
           click-on*Confirm*)
-            file=$LBA_TEST_ROOT/state/pairing.json
             record='{"browser_id":"b","label":"Home","profile_directory":"Default"}'
-            [ ! -e "$file" ] || record="$record,$record"
-            mkdir -p "${file%/*}"
-            echo "[$record]" > "$file"
-            chmod 600 "$file"
+            [ ! -e "$pairing_file" ] || record="$record,$record"
+            echo "[$record]" | save_pairing
             ;;
           click-on*Save*)
-            if [ "$mode" != no-save ]; then
-              file=$LBA_TEST_ROOT/state/pairing.json
-              mkdir -p "${file%/*}"
-              echo '[{"browser_id":"b","label":"LBA-LABEL-1","profile_directory":"Profile 1"}]' > "$file"
-              chmod 600 "$file"
-            fi
+            [ ! -e "$dir/canned/save-pairing.json" ] || save_pairing < "$dir/canned/save-pairing.json"
             ;;
         esac
         ;;
