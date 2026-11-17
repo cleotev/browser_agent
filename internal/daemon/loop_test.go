@@ -194,6 +194,23 @@ func TestLoopFourthRefused(t *testing.T) {
 	}
 }
 
+// TestLoopActFourthRefused is UC25: a selector as ref gets bad_args three times,
+// and the fourth identical act gets repeated_failure.
+func TestLoopActFourthRefused(t *testing.T) {
+	d := bareDaemon(t, Config{})
+	h := fullChain(d)
+	const args = `{"action":"click","ref":"button.buy","tab_id":12}`
+	for i := range loopLimit {
+		block := callTool(t, h, t.Context(), "act", args)
+		if block["code"] != "bad_args" || block["fix"] != refFix {
+			t.Fatalf("call %d: %v", i, block)
+		}
+	}
+	if block := callTool(t, h, t.Context(), "act", args); block["code"] != "repeated_failure" {
+		t.Errorf("fourth call: %v", block)
+	}
+}
+
 func TestLoopBadArgsCount(t *testing.T) {
 	d := bareDaemon(t, Config{})
 	h := fullChain(d)
@@ -677,8 +694,8 @@ func TestForwardNoBrowser(t *testing.T) {
 
 // TestAuditMaskedEndLine reads the file that internal/audit writes (T10, UC26). After
 // an answer with masked true, the end line has masked true, on a failure and on a
-// success, and the start line of an act type has "text": "***". A stand-in act runs
-// through the real middleware, because the act row is #124's.
+// success, and the start line of an act type has "text": "***". The real act row
+// runs through the real middleware, with a stand-in handler for the browser.
 func TestAuditMaskedEndLine(t *testing.T) {
 	d := bareDaemon(t, Config{})
 	path := openTestAudit(t, d)
@@ -690,13 +707,11 @@ func TestAuditMaskedEndLine(t *testing.T) {
 		typed,
 		okOutcome(t, `{}`),
 	}
-	def := m21Def(true)
-	def.handler = func(*Daemon, context.Context, checkedArgs, *mcp.CallToolRequest) toolOutcome {
+	d.tools["act"].handler = func(*Daemon, context.Context, checkedArgs, *mcp.CallToolRequest) toolOutcome {
 		o := answers[0]
 		answers = answers[1:]
 		return o
 	}
-	d.tools["act"] = def
 	h := fullChain(d)
 	const args = `{"action":"type","ref":"e2","tab_id":12,"text":"hunter2"}`
 	if block := callTool(t, h, t.Context(), "act", args); block["code"] != string(proto.CodeUseTypeSecret) {

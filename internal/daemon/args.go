@@ -7,7 +7,6 @@ import (
 	"maps"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/cleotev/browser_agent/internal/proto"
@@ -40,9 +39,10 @@ func canonicalArgs(raw json.RawMessage) []byte {
 
 // checkArgs checks raw against def before anything leaves the daemon. It reports
 // the first failure in a fixed order: not an object, a duplicate key, an extra key
-// by sorted name, a missing key by table order, then a bad value by table order.
-// So one call always gives one text. A null value is bad for any field, because
-// the spec rule for null covers only the whole argument block.
+// by sorted name, a missing key by table order, a bad value by table order, then
+// the variant rule of the tool. So one call always gives one text. A null value is
+// bad for any field, because the spec rule for null covers only the whole argument
+// block.
 func checkArgs(def *toolDef, raw json.RawMessage) (checkedArgs, *proto.Error) {
 	values, dup, ok := topFields(raw)
 	switch {
@@ -53,20 +53,27 @@ func checkArgs(def *toolDef, raw json.RawMessage) (checkedArgs, *proto.Error) {
 	}
 	for _, key := range slices.Sorted(maps.Keys(values)) {
 		if !slices.ContainsFunc(def.fields, func(f field) bool { return f.name == key }) {
-			return checkedArgs{}, new(extraField(def, key))
+			return checkedArgs{}, new(extraField(def, key, values))
 		}
 	}
 	for _, f := range def.fields {
 		if _, ok := values[f.name]; f.required && !ok {
-			return checkedArgs{}, new(fieldRefusal(f.name+" is required", "Add "+f.name+": "+f.form+"."))
+			return checkedArgs{}, new(fieldRefusal(f.name+" is required", "Add "+f.name+": "+f.wants()+"."))
 		}
 	}
-	args := checkedArgs{Raw: canonicalArgs(raw)}
+	args := checkedArgs{Raw: canonicalArgs(raw), Quiet: def.quiet}
 	for _, f := range def.fields {
 		if value, ok := values[f.name]; ok {
 			if refusal := checkField(f, bytes.TrimSpace(value), &args); refusal != nil {
 				return checkedArgs{}, refusal
 			}
+		}
+	}
+	// The variant rule comes after the value checks, so a bad value of a field
+	// that the action does not use gets the value refusal first.
+	if def.variants != nil {
+		if refusal := def.variants.check(values); refusal != nil {
+			return checkedArgs{}, refusal
 		}
 	}
 	return args, nil
@@ -113,38 +120,20 @@ func topFields(raw json.RawMessage) (values map[string]json.RawMessage, dup *str
 // checkField checks the value of f and sets its slot in args.
 func checkField(f field, value []byte, args *checkedArgs) *proto.Error {
 	if string(value) == "null" && !f.required {
-		return new(fieldRefusal(f.name+" must not be null", "Remove "+f.name+", or set it to "+f.form+"."))
+		return new(f.refusal(true))
 	}
-	ok := false
+	if _, ok := f.value(value); !ok {
+		return new(f.refusal(false))
+	}
 	switch f.kind {
-	case kindTabID, kindMaxChars:
-		n, isNumber := wholeNumber(value)
-		low, high := f.kind.bounds()
-		ok = isNumber && low <= n && n <= high
-		if ok && f.kind == kindTabID {
-			args.TabID = &n
-		}
-	case kindText:
-		s, isString := jsonString(value)
-		ok = isString && s != ""
+	case kindTabID:
+		n, _ := integerValue(value, f.low, f.high)
+		args.TabID = &n
 	case kindURL, kindHistoryURL:
-		s, isString := jsonString(value)
-		ok = isString
-		if ok {
-			args.URL, args.History = &s, f.kind == kindHistoryURL
-		}
-	}
-	if !ok {
-		return new(fieldRefusal(f.name+" must be "+f.form, "Set "+f.name+" to "+f.form+"."))
+		s, _ := jsonString(value)
+		args.URL, args.History = &s, f.kind == kindHistoryURL
 	}
 	return nil
-}
-
-// wholeNumber reads a JSON number with digits only. ParseUint refuses a sign, also
-// on -0, and 1.0, 1e2, a quoted number, null, and overflow.
-func wholeNumber(value []byte) (int, bool) {
-	n, err := strconv.ParseUint(string(value), 10, 63)
-	return int(n), err == nil
 }
 
 // jsonString reads a JSON string. The first-byte check is needed, because
@@ -182,8 +171,9 @@ func notObject(def *toolDef) proto.Error {
 	return fieldRefusal("arguments must be a JSON object", fix)
 }
 
-// extraField returns the refusal of a key that def does not have.
-func extraField(def *toolDef, key string) proto.Error {
+// extraField returns the refusal of a key that def does not have. With a valid
+// selector value, the fix names the fields of its row (spec 17.3, Tool inputs).
+func extraField(def *toolDef, key string, values map[string]json.RawMessage) proto.Error {
 	message, remove := "unknown field with a long or unusual name", "Remove that field."
 	if plainKey.MatchString(key) {
 		message, remove = fmt.Sprintf("unknown field %q", key), fmt.Sprintf("Remove %q.", key)
@@ -191,6 +181,11 @@ func extraField(def *toolDef, key string) proto.Error {
 	fix := remove + " " + def.name + " takes no arguments."
 	if len(def.fields) > 0 {
 		fix = remove + " " + def.name + " takes only these fields: " + fieldNames(def) + "."
+	}
+	if def.variants != nil {
+		if row, s := def.variants.pick(values); row != nil {
+			fix = remove + " " + def.variants.fix(row, s)
+		}
 	}
 	return fieldRefusal(message, fix)
 }

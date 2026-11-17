@@ -170,7 +170,7 @@ func newDaemon(ctx context.Context, cfg Config, t timings) *Daemon {
 		t:          t,
 		client:     strconv.Itoa(os.Getpid()),
 		started:    time.Now(),
-		tools:      buildTools(cfg.Settings.Launch),
+		tools:      buildTools(cfg.Settings),
 		ctx:        dctx,
 		cancel:     cancel,
 		logs:       make(chan string, logBacklog),
