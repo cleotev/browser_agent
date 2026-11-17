@@ -348,9 +348,7 @@ func newFieldDraft(tool, property string, enum, schema json.RawMessage) (fieldDr
 	return f, nil
 }
 
-func (l toolList) has(name string) bool {
-	return slices.ContainsFunc(l.tools, func(t toolEntry) bool { return t.name == name })
-}
+func (l toolList) has(name string) bool { return l.sizeOf(name) >= 0 }
 
 // sizeOf returns the size of the first tool of that name, or -1.
 func (l toolList) sizeOf(name string) int {

@@ -124,6 +124,18 @@ func (vt *variantTable) values() []string {
 	return all
 }
 
+// takers returns the selector values of the rows that take the field name, in
+// table order.
+func (vt *variantTable) takers(name string) []string {
+	var all []string
+	for _, row := range vt.rows {
+		if slices.Contains(row.fields(), name) {
+			all = append(all, row.values...)
+		}
+	}
+	return all
+}
+
 // pick returns the row of the selector value in values, and that value. The row is
 // nil if the value is absent or not a value of the table.
 func (vt *variantTable) pick(values map[string]json.RawMessage) (*variantRow, string) {
@@ -150,15 +162,11 @@ func (row *variantRow) fields() []string {
 	return all
 }
 
-// unused refuses the first field, by sorted name, that the row of the selector
-// value does not use. It runs before the value checks, so a model removes such a
-// field before it fixes the value of it (spec 17.3: the fix names the fields of the
-// action). A selector value with no row passes here, and its value check refuses it.
-func (vt *variantTable) unused(values map[string]json.RawMessage) *proto.Error {
-	row, s := vt.pick(values)
-	if row == nil {
-		return nil
-	}
+// unused refuses the first field, by sorted name, that row does not use. row is the
+// row of the selector value s, and is not nil. It runs before the value checks, so
+// a model removes such a field before it fixes the value of it (spec 17.3: the fix
+// names the fields of the action).
+func (vt *variantTable) unused(values map[string]json.RawMessage, row *variantRow, s string) *proto.Error {
 	takes := slices.Concat(vt.common, row.fields())
 	for _, key := range slices.Sorted(maps.Keys(values)) {
 		if !slices.Contains(takes, key) {
@@ -168,11 +176,10 @@ func (vt *variantTable) unused(values map[string]json.RawMessage) *proto.Error {
 	return nil
 }
 
-// check applies the row of the selector value after unused and the field checks,
-// so each present field is one of the row and has its form: each choice, then the
-// required fields, then the value rule.
-func (vt *variantTable) check(values map[string]json.RawMessage) *proto.Error {
-	row, s := vt.pick(values)
+// check applies row, the row of the selector value s, after unused and the field
+// checks, so each present field is one of the row and has its form: each choice,
+// then the required fields, then the value rule. row is not nil.
+func (vt *variantTable) check(values map[string]json.RawMessage, row *variantRow, s string) *proto.Error {
 	subject, fix := vt.label+s, vt.fix(row, s)
 	has := func(name string) bool { _, ok := values[name]; return ok }
 	for _, c := range row.choices {

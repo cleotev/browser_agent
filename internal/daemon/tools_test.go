@@ -22,6 +22,11 @@ import (
 var allTools = []string{"act", "browser_launch", "browser_status", "find", "navigate", "page_text", "read_page",
 	"screenshot", "tab_close", "tab_list", "tab_open", "wait_for"}
 
+// toolsWithout returns allTools without names.
+func toolsWithout(names ...string) []string {
+	return slices.DeleteFunc(slices.Clone(allTools), func(n string) bool { return slices.Contains(names, n) })
+}
+
 func TestToolNames(t *testing.T) {
 	got := slices.Sorted(maps.Keys(buildTools(allOn)))
 	if !slices.Equal(got, allTools) {
@@ -168,17 +173,14 @@ func wantFieldSchema(t *testing.T, f field, p map[string]any) {
 // TestBuildToolsSettings is spec 17.3 (Screenshots) and the launch switch of M1:
 // 12 tools with both on, 11 with one off, and 10 with both off.
 func TestBuildToolsSettings(t *testing.T) {
-	drop := func(names ...string) []string {
-		return slices.DeleteFunc(slices.Clone(allTools), func(n string) bool { return slices.Contains(names, n) })
-	}
 	for _, tt := range []struct {
 		launch, screenshots bool
 		want                []string
 	}{
 		{true, true, allTools},
-		{true, false, drop("screenshot")},
-		{false, true, drop("browser_launch")},
-		{false, false, drop("browser_launch", "screenshot")},
+		{true, false, toolsWithout("screenshot")},
+		{false, true, toolsWithout("browser_launch")},
+		{false, false, toolsWithout("browser_launch", "screenshot")},
 	} {
 		got := slices.Sorted(maps.Keys(buildTools(config.Settings{Launch: tt.launch, Screenshots: tt.screenshots})))
 		if !slices.Equal(got, tt.want) {

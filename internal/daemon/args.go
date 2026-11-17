@@ -39,11 +39,10 @@ func canonicalArgs(raw json.RawMessage) []byte {
 
 // checkArgs checks raw against def before anything leaves the daemon. It reports
 // the first failure in a fixed order: not an object, a duplicate key, an extra key
-// by sorted name, a missing key by table order, a field that the action does not
-// use, a bad value by table order, then the rest of the variant rule of the tool.
-// So one call always gives one text. A null value is
-// bad for any field, because the spec rule for null covers only the whole argument
-// block.
+// by sorted name, a missing key by table order, a field that the selector value
+// does not use, a bad value by table order, then the rest of the variant rule of
+// the tool. So one call always gives one text. A null value is bad for any field,
+// because the spec rule for null covers only the whole argument block.
 func checkArgs(def *toolDef, raw json.RawMessage) (checkedArgs, *proto.Error) {
 	values, dup, ok := topFields(raw)
 	switch {
@@ -52,9 +51,17 @@ func checkArgs(def *toolDef, raw json.RawMessage) (checkedArgs, *proto.Error) {
 	case dup != nil:
 		return checkedArgs{}, new(repeatedField(*dup))
 	}
+	// row is nil for a tool with no variant table, and for a selector value that is
+	// absent or not a value of the table. The selector is a required enum of the row
+	// values, so its own checks refuse such a value before the variant rule.
+	var row *variantRow
+	var s string
+	if def.variants != nil {
+		row, s = def.variants.pick(values)
+	}
 	for _, key := range slices.Sorted(maps.Keys(values)) {
 		if !slices.ContainsFunc(def.fields, func(f field) bool { return f.name == key }) {
-			return checkedArgs{}, new(extraField(def, key, values))
+			return checkedArgs{}, new(extraField(def, key, row, s))
 		}
 	}
 	for _, f := range def.fields {
@@ -62,12 +69,12 @@ func checkArgs(def *toolDef, raw json.RawMessage) (checkedArgs, *proto.Error) {
 			return checkedArgs{}, new(fieldRefusal(f.name+" is required", "Add "+f.name+": "+f.wants()+"."))
 		}
 	}
-	if def.variants != nil {
-		if refusal := def.variants.unused(values); refusal != nil {
+	if row != nil {
+		if refusal := def.variants.unused(values, row, s); refusal != nil {
 			return checkedArgs{}, refusal
 		}
 	}
-	args := checkedArgs{Raw: canonicalArgs(raw), Quiet: def.quiet}
+	args := checkedArgs{Raw: canonicalArgs(raw)}
 	for _, f := range def.fields {
 		if value, ok := values[f.name]; ok {
 			if refusal := checkField(f, bytes.TrimSpace(value), &args); refusal != nil {
@@ -75,8 +82,8 @@ func checkArgs(def *toolDef, raw json.RawMessage) (checkedArgs, *proto.Error) {
 			}
 		}
 	}
-	if def.variants != nil {
-		if refusal := def.variants.check(values); refusal != nil {
+	if row != nil {
+		if refusal := def.variants.check(values, row, s); refusal != nil {
 			return checkedArgs{}, refusal
 		}
 	}
@@ -175,9 +182,10 @@ func notObject(def *toolDef) proto.Error {
 	return fieldRefusal("arguments must be a JSON object", fix)
 }
 
-// extraField returns the refusal of a key that def does not have. With a valid
-// selector value, the fix names the fields of its row (spec 17.3, Tool inputs).
-func extraField(def *toolDef, key string, values map[string]json.RawMessage) proto.Error {
+// extraField returns the refusal of a key that def does not have. row is the row of
+// the selector value s, or nil. With a row, the fix names the fields of that row
+// (spec 17.3, Tool inputs).
+func extraField(def *toolDef, key string, row *variantRow, s string) proto.Error {
 	message, remove := "unknown field with a long or unusual name", "Remove that field."
 	if plainKey.MatchString(key) {
 		message, remove = fmt.Sprintf("unknown field %q", key), fmt.Sprintf("Remove %q.", key)
@@ -186,10 +194,8 @@ func extraField(def *toolDef, key string, values map[string]json.RawMessage) pro
 	if len(def.fields) > 0 {
 		fix = remove + " " + def.name + " takes only these fields: " + fieldNames(def) + "."
 	}
-	if def.variants != nil {
-		if row, s := def.variants.pick(values); row != nil {
-			fix = remove + " " + def.variants.fix(row, s)
-		}
+	if row != nil {
+		fix = remove + " " + def.variants.fix(row, s)
 	}
 	return fieldRefusal(message, fix)
 }

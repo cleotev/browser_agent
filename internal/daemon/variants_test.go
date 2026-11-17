@@ -119,17 +119,9 @@ func TestActionTableRefusals(t *testing.T) {
 	}
 }
 
+// TestWaitForUntilRefusals keeps the good forms of until. Its refusals are rows of
+// variantCases, which TestActionTableRefusals runs with their exact texts.
 func TestWaitForUntilRefusals(t *testing.T) {
-	for _, tt := range variantCases {
-		if tt.tool != "wait_for" {
-			continue
-		}
-		_, refusal := checkArgs(toolNamed(t, "wait_for"), json.RawMessage(callArgs(tt.args)))
-		wantBadArgs(t, refusal)
-		if refusal.Message != tt.message || refusal.Fix != tt.fix {
-			t.Errorf("%s: got %q, fix %q", tt.name, refusal.Message, refusal.Fix)
-		}
-	}
 	for _, body := range []string{`"until":"idle"`, `"until":"text","value":"Saved"`, `"until":"ref","value":"e5"`, `"timeout_ms":100,"until":"idle"`} {
 		if _, refusal := checkArgs(toolNamed(t, "wait_for"), json.RawMessage(callArgs(body))); refusal != nil {
 			t.Errorf("%s: %v", body, refusal)
@@ -203,6 +195,19 @@ func TestVariantRowsMatchFields(t *testing.T) {
 	}
 }
 
+// TestModifiersText keeps the modifiers text, which takers derives from the action
+// table, byte for byte: make toolsize records the size of the tool list.
+func TestModifiersText(t *testing.T) {
+	def := toolNamed(t, "act")
+	i := slices.IndexFunc(def.fields, func(f field) bool { return f.name == "modifiers" })
+	if i < 0 {
+		t.Fatal("act has no modifiers field")
+	}
+	if want := "Keys to hold during a click, double_click, right_click, hover, or key."; def.fields[i].desc != want {
+		t.Errorf("modifiers desc = %q, want %q", def.fields[i].desc, want)
+	}
+}
+
 // TestActRefForms is spec 17.3, field rule 1: a ref of any other form gets the one
 // ref fix. The value of until ref gets it too, once it passes as text: a number, an
 // empty string, and null get the text refusal of value, because rule 1 names only
@@ -214,23 +219,15 @@ func TestActRefForms(t *testing.T) {
 			{"ref", `"action":"click","ref":` + value},
 			{"to_ref", `"action":"drag","ref":"e1","to_ref":` + value},
 		} {
-			_, refusal := checkArgs(toolNamed(t, "act"), json.RawMessage(callArgs(tt.body)))
-			wantBadArgs(t, refusal)
 			message := tt.name + " must be a ref such as e5 from read_page or find"
 			if value == `null` {
 				message = tt.name + " must not be null"
 			}
-			if refusal.Message != message || refusal.Fix != refFix {
-				t.Errorf("%s %s: got %q, fix %q", tt.name, value, refusal.Message, refusal.Fix)
-			}
+			wantRefusalText(t, "act", callArgs(tt.body), message, refFix)
 		}
 	}
 	for _, value := range strs {
-		_, refusal := checkArgs(toolNamed(t, "wait_for"), json.RawMessage(callArgs(`"until":"ref","value":`+value)))
-		wantBadArgs(t, refusal)
-		if refusal.Message != "value must be a ref such as e5 from read_page or find" || refusal.Fix != refFix {
-			t.Errorf("value %s: got %q, fix %q", value, refusal.Message, refusal.Fix)
-		}
+		wantRefusalText(t, "wait_for", callArgs(`"until":"ref","value":`+value), "value must be a ref such as e5 from read_page or find", refFix)
 	}
 	for _, value := range []string{`5`, `""`, `null`} {
 		_, refusal := checkArgs(toolNamed(t, "wait_for"), json.RawMessage(callArgs(`"until":"ref","value":`+value)))
@@ -250,11 +247,7 @@ func TestClipboardChord(t *testing.T) {
 		`"action":"key","key":"c","modifiers":["Meta","Shift"]`,
 		`"action":"key","key":"v","modifiers":["Shift","Meta"],"ref":"e1"`,
 	} {
-		_, refusal := checkArgs(toolNamed(t, "act"), json.RawMessage(callArgs(body)))
-		wantBadArgs(t, refusal)
-		if refusal.Message != "The clipboard is not in M2.1." || refusal.Fix != "Use act with action type to enter text." {
-			t.Errorf("%s: got %q, fix %q", body, refusal.Message, refusal.Fix)
-		}
+		wantRefusalText(t, "act", callArgs(body), "The clipboard is not in M2.1.", "Use act with action type to enter text.")
 	}
 	for _, body := range []string{
 		`"action":"key","key":"a","modifiers":["Meta"]`,
@@ -276,11 +269,7 @@ func TestM22ValuesRefused(t *testing.T) {
 			"Set action to one of click, double_click, right_click, hover, type, key, scroll, select, drag, dialog."},
 		{"wait_for", `"until":"user_done"`, "until must be one of text, ref, idle", "Set until to one of text, ref, idle."},
 	} {
-		_, refusal := checkArgs(toolNamed(t, tt.tool), json.RawMessage(callArgs(tt.body)))
-		wantBadArgs(t, refusal)
-		if refusal.Message != tt.message || refusal.Fix != tt.fix {
-			t.Errorf("%s: got %q, fix %q", tt.tool, refusal.Message, refusal.Fix)
-		}
+		wantRefusalText(t, tt.tool, callArgs(tt.body), tt.message, tt.fix)
 	}
 }
 
@@ -296,10 +285,6 @@ func TestExtraFieldOnActNamesActionFields(t *testing.T) {
 		{"act", `"selector":"#buy"`, all},
 		{"wait_for", `"selector":"#buy","until":"idle"`, `Remove "selector". ` + idleFix},
 	} {
-		_, refusal := checkArgs(toolNamed(t, tt.tool), json.RawMessage(callArgs(tt.body)))
-		wantBadArgs(t, refusal)
-		if refusal.Message != `unknown field "selector"` || refusal.Fix != tt.fix {
-			t.Errorf("%s: got %q, fix %q", tt.body, refusal.Message, refusal.Fix)
-		}
+		wantRefusalText(t, tt.tool, callArgs(tt.body), `unknown field "selector"`, tt.fix)
 	}
 }

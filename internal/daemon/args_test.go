@@ -35,6 +35,17 @@ func wantBadArgs(t *testing.T, refusal *proto.Error) {
 	}
 }
 
+// wantRefusalText fails the test unless checkArgs refuses raw for tool with
+// bad_args and exactly this message and fix.
+func wantRefusalText(t *testing.T, tool, raw, message, fix string) {
+	t.Helper()
+	_, refusal := checkArgs(toolNamed(t, tool), json.RawMessage(raw))
+	wantBadArgs(t, refusal)
+	if refusal.Message != message || refusal.Fix != fix {
+		t.Errorf("%s %.100s: got %q, fix %q\nwant %q, fix %q", tool, raw, refusal.Message, refusal.Fix, message, fix)
+	}
+}
+
 func TestCheckArgsEmptyForms(t *testing.T) {
 	for _, tool := range []string{"browser_status", "tab_list", "tab_open", "browser_launch"} {
 		for _, raw := range []string{"", " ", "{}", " { } ", "null", " null "} {
@@ -207,27 +218,19 @@ func TestCheckArgsM21Bounds(t *testing.T) {
 		{"read_page", ``, "filter", []string{`"all"`, `"interactive"`}, []string{`"some"`, `""`, `"All"`}},
 	}
 	for _, tt := range tests {
-		def := toolNamed(t, tt.tool)
-		raw := func(value string) json.RawMessage {
-			return json.RawMessage(`{` + tt.body + `"` + tt.field + `":` + value + `,"tab_id":12}`)
-		}
+		def, body := toolNamed(t, tt.tool), tt.body+`"`+tt.field+`":`
 		for _, value := range tt.pass {
-			if _, refusal := checkArgs(def, raw(value)); refusal != nil {
+			if _, refusal := checkArgs(def, json.RawMessage(callArgs(body+value))); refusal != nil {
 				t.Errorf("%s.%s %s: %v", tt.tool, tt.field, value, refusal)
 			}
 		}
 		for _, value := range tt.fail {
-			_, refusal := checkArgs(def, raw(value))
+			_, refusal := checkArgs(def, json.RawMessage(callArgs(body+value)))
 			wantBadArgs(t, refusal)
 			if !strings.HasPrefix(refusal.Message, tt.field+" must") || !strings.Contains(refusal.Fix, tt.field) {
 				t.Errorf("%s.%s %s: got %q, fix %q", tt.tool, tt.field, value, refusal.Message, refusal.Fix)
 			}
 		}
-	}
-	_, refusal := checkArgs(toolNamed(t, "act"), json.RawMessage(`{"action":"click","quiet_ms":10001,"ref":"e1","tab_id":12}`))
-	wantBadArgs(t, refusal)
-	if refusal.Message != "quiet_ms must be an integer from 0 to 10000" || refusal.Fix != "Set quiet_ms to an integer from 0 to 10000." {
-		t.Errorf("quiet_ms 10001: got %q, fix %q", refusal.Message, refusal.Fix)
 	}
 }
 
@@ -287,13 +290,11 @@ func TestCheckArgsM21EmptyForms(t *testing.T) {
 		{"act", `{"accept":"yes","action":"dialog","tab_id":12}`, "accept must be true or false", "Set accept to true or false."},
 		{"act", `{"action":"type","ref":"e1","tab_id":12,"text":` + strconv.Quote(strings.Repeat("a", 10001)) + `}`,
 			"text must be a string of at most 10000 characters", "Set text to a string of at most 10000 characters."},
+		{"act", `{"action":"click","quiet_ms":10001,"ref":"e1","tab_id":12}`,
+			"quiet_ms must be an integer from 0 to 10000", "Set quiet_ms to an integer from 0 to 10000."},
 	}
 	for _, tt := range tests {
-		_, refusal := checkArgs(toolNamed(t, tt.tool), json.RawMessage(tt.raw))
-		wantBadArgs(t, refusal)
-		if refusal.Message != tt.message || refusal.Fix != tt.fix {
-			t.Errorf("%s %.40s: got %q, fix %q", tt.tool, tt.raw, refusal.Message, refusal.Fix)
-		}
+		wantRefusalText(t, tt.tool, tt.raw, tt.message, tt.fix)
 	}
 }
 

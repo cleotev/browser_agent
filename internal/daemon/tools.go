@@ -20,27 +20,28 @@ const (
 )
 
 // toolDef is one tool. schema and handler are set by buildTools. variants, if set,
-// is the per-value rule of the tool. quiet is true if the tool forwards quiet_ms.
+// is the per-value rule of the tool. quiet is true if the tool forwards quiet_ms
+// (spec 17.3, field rule 7). enabled, if set, is the setting that turns the tool
+// on. nil is always on.
 type toolDef struct {
 	name     string
 	desc     string
 	fields   []field
 	variants *variantTable
 	quiet    bool
+	enabled  func(config.Settings) bool
 	schema   json.RawMessage
 	handler  toolHandler
 }
 
 // checkedArgs is the result of checkArgs. Raw is never nil. It is {} for a call
 // with no arguments. TabID and URL are nil if the call has no such field. History
-// is true if URL is of kindHistoryURL. Quiet is true if the tool forwards quiet_ms
-// (spec 17.3, field rule 7).
+// is true if URL is of kindHistoryURL.
 type checkedArgs struct {
 	Raw     json.RawMessage
 	TabID   *int
 	URL     *string
 	History bool
-	Quiet   bool
 }
 
 // toolOutcome is the end of a handler. Result, if set, replaces the inner result,
@@ -82,8 +83,9 @@ var cursorField = field{
 var toolTable = []toolDef{
 	{name: "browser_status", desc: "Show the browser, its profile, and the agent tab group."},
 	{
-		name: "browser_launch",
-		desc: "Start Chrome with a profile, and wait for the extension to connect.",
+		name:    "browser_launch",
+		desc:    "Start Chrome with a profile, and wait for the extension to connect.",
+		enabled: func(s config.Settings) bool { return s.Launch },
 		fields: []field{
 			{name: "profile", kind: kindText, low: 1, form: "a profile name that is not empty", desc: "Profile folder or display name."},
 		},
@@ -146,19 +148,20 @@ var toolTable = []toolDef{
 			{name: "point", kind: kindPoint, desc: "Target: a point in the pixels of the last screenshot, else of the viewport.", log: true},
 			{name: "text", kind: kindText, high: maxActText, desc: "type: the text to enter. dialog: the answer to a prompt."},
 			{name: "key", kind: kindKey, words: namedKeys, desc: "key: one character, or " + orWords(namedKeys) + ".", log: true},
-			{name: "modifiers", kind: kindEnumSet, words: modifierNames, desc: "Keys to hold during a click, double_click, right_click, hover, or key.", log: true},
+			{name: "modifiers", kind: kindEnumSet, words: modifierNames, desc: "Keys to hold during a " + orWords(actVariants.takers("modifiers")) + ".", log: true},
 			{name: "dx", kind: kindInteger, low: -100_000, high: 100_000, desc: "scroll: pixels to the right. Negative goes left.", log: true},
 			{name: "dy", kind: kindInteger, low: -100_000, high: 100_000, desc: "scroll: pixels down. Negative goes up.", log: true},
 			{name: "option", kind: kindText, low: 1, high: 500, desc: "select: the label or the value of the option."},
 			{name: "to_ref", kind: kindRef, desc: "drag: the end ref.", log: true},
 			{name: "to_point", kind: kindPoint, desc: "drag: the end point.", log: true},
 			{name: "accept", kind: kindBoolean, desc: "dialog: true to accept, false to dismiss.", log: true},
-			{name: "quiet_ms", kind: kindInteger, high: 10_000, desc: "Limit on the wait for a quiet page after the action, in ms.", log: true},
+			{name: "quiet_ms", kind: kindInteger, high: config.MaxQuietMS, desc: "Limit on the wait for a quiet page after the action, in ms.", log: true},
 		},
 	},
 	{
-		name: "screenshot",
-		desc: "Return an image of the visible part of a page.",
+		name:    "screenshot",
+		desc:    "Return an image of the visible part of a page.",
+		enabled: func(s config.Settings) bool { return s.Screenshots },
 		fields: []field{
 			tabIDField,
 			{name: "max_width", kind: kindInteger, low: 320, high: 2560, desc: "Limit on the image width. Default 1280.", log: true},
@@ -178,13 +181,13 @@ var toolTable = []toolDef{
 	},
 }
 
-// buildTools returns the tools of a daemon by name. Launch false leaves out
-// browser_launch, and Screenshots false leaves out screenshot (spec 17.3,
-// Screenshots).
+// buildTools returns the tools of a daemon by name. It leaves out a tool whose
+// setting in s is off: Launch false leaves out browser_launch, and Screenshots
+// false leaves out screenshot (spec 17.3, Screenshots).
 func buildTools(s config.Settings) map[string]*toolDef {
 	tools := make(map[string]*toolDef, len(toolTable))
 	for _, def := range toolTable {
-		if def.name == "browser_launch" && !s.Launch || def.name == "screenshot" && !s.Screenshots {
+		if def.enabled != nil && !def.enabled(s) {
 			continue
 		}
 		def.schema = inputSchema(def.fields)
@@ -249,10 +252,11 @@ func (d *Daemon) runTool(ctx context.Context, def *toolDef, req *mcp.CallToolReq
 // failed returns the outcome of a call that ends in the daemon.
 func failed(e proto.Error) toolOutcome { return toolOutcome{Reply: refused("", e)} }
 
-// forward is the default handler: it sends the call to the browser.
+// forward is the default handler: it sends the call to the browser. d.tools is
+// fixed after newDaemon, so it holds the row of each call that gets here.
 func (d *Daemon) forward(ctx context.Context, args checkedArgs, req *mcp.CallToolRequest) toolOutcome {
 	raw := args.Raw
-	if args.Quiet {
+	if d.tools[req.Params.Name].quiet {
 		raw = withQuietMS(raw, d.cfg.Settings.QuietMS) // Spec 17.3, field rule 7: the call value, else the setting.
 	}
 	if args.TabID != nil {
@@ -262,8 +266,9 @@ func (d *Daemon) forward(ctx context.Context, args checkedArgs, req *mcp.CallToo
 }
 
 // withQuietMS returns raw with quiet_ms set to ms, unless raw has it already. raw
-// is the object of checkArgs. The setting has the default of config.Load, so a
-// configured 0 stays 0. The keys stay sorted, and the other values keep their text.
+// is the object of checkArgs, so the decode gives a map, also for {}. The setting
+// has the default of config.Load, so a configured 0 stays 0. The keys stay sorted,
+// and the other values keep their text.
 func withQuietMS(raw json.RawMessage, ms int) json.RawMessage {
 	var values map[string]json.RawMessage
 	if json.Unmarshal(raw, &values) != nil {
@@ -271,9 +276,6 @@ func withQuietMS(raw json.RawMessage, ms int) json.RawMessage {
 	}
 	if _, ok := values["quiet_ms"]; ok {
 		return raw
-	}
-	if values == nil {
-		values = make(map[string]json.RawMessage, 1)
 	}
 	values["quiet_ms"] = json.RawMessage(strconv.Itoa(ms))
 	out, _ := proto.EncodeValue(values) // These values always encode.

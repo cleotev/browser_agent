@@ -413,17 +413,23 @@ func toolsSent(ext *fakeext.Ext) []string {
 	return tools
 }
 
-// sentArgs decodes the args of a request. A number keeps its text, so 1500 and
-// 1500.0 differ.
+// sentArgs decodes the args of a request with numberObject.
 func sentArgs(t *testing.T, req proto.Envelope) map[string]any {
 	t.Helper()
-	dec := json.NewDecoder(bytes.NewReader(req.Args))
+	return numberObject(t, req.Args)
+}
+
+// numberObject decodes a JSON object. A number keeps its text, so 1500 and 1500.0
+// differ.
+func numberObject(t *testing.T, raw []byte) map[string]any {
+	t.Helper()
+	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
-	var args map[string]any
-	if err := dec.Decode(&args); err != nil {
-		t.Fatalf("%s: args %s: %v", req.Tool, req.Args, err)
+	var object map[string]any
+	if err := dec.Decode(&object); err != nil {
+		t.Fatalf("decode %s: %v", raw, err)
 	}
-	return args
+	return object
 }
 
 // writeConfig writes the config file of lba mcp under root. The folder is 0700,
@@ -572,12 +578,7 @@ func TestChainM21ToolsReachEnvelope(t *testing.T) {
 	for i, c := range calls {
 		lines.wantOK(t, i+2)
 		req := reqs[i+1]
-		dec := json.NewDecoder(strings.NewReader(strings.ReplaceAll(c.args, `"$tab.tab_id"`, tab.String())))
-		dec.UseNumber()
-		var want map[string]any
-		if err := dec.Decode(&want); err != nil {
-			t.Fatal(err)
-		}
+		want := numberObject(t, []byte(strings.ReplaceAll(c.args, `"$tab.tab_id"`, tab.String())))
 		if c.quiet {
 			want["quiet_ms"] = json.Number("1500")
 		}
@@ -592,38 +593,41 @@ func TestChainM21ToolsReachEnvelope(t *testing.T) {
 
 // TestProbeQuietMSForwarded proves UC11 on the real binary: act forwards the
 // quiet_ms of the call, else the setting, which is the flag, else the config file,
-// else 1500. A configured 0 stays 0.
+// else 1500. A configured 0 stays 0. Each run starts a real host and daemon, so
+// this test leaves out the case with no config file, which gives 1500:
+// TestChainActArgsReachEnvelopeWithQuietMS and TestChainM21ToolsReachEnvelope prove
+// it.
 func TestProbeQuietMSForwarded(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
-		config string // The config file. "" means no file.
+		config string // The config file.
 		flags  []string
-		call   string // The quiet_ms field of the call, with its comma. "" means none.
-		want   string
+		acts   [][2]string // Per act: its quiet_ms field with the comma ("" means none), and the quiet_ms sent.
 	}{
-		{"default", "", nil, "", "1500"},
-		{"config", "quiet_ms = 700\n", nil, "", "700"},
-		{"config zero", "quiet_ms = 0\n", nil, "", "0"},
-		{"flag over config", "quiet_ms = 700\n", []string{"--quiet-ms", "300"}, "", "300"},
-		{"call over config", "quiet_ms = 700\n", nil, `,"quiet_ms":50`, "50"},
+		{"config", "quiet_ms = 700\n", nil, [][2]string{{"", "700"}, {`,"quiet_ms":50`, "50"}}},
+		{"config zero", "quiet_ms = 0\n", nil, [][2]string{{"", "0"}}},
+		{"flag over config", "quiet_ms = 700\n", []string{"--quiet-ms", "300"}, [][2]string{{"", "300"}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := newRoot(t)
-			if tc.config != "" {
-				writeConfig(t, root, tc.config)
-			}
+			writeConfig(t, root, tc.config)
 			ext := startExt(t, root, nil)
-			lines := runProbe(t, root, listOf(
-				`{"call":"tab_open","save":"tab"}`,
-				`{"call":"act","args":{"tab_id":"$tab.tab_id","action":"click","ref":"e1"`+tc.call+`}}`,
-			), tc.flags...)
-			lines.wantOK(t, 2)
-			reqs := requestsSent(ext)
-			if len(reqs) != 2 || reqs[1].Tool != "act" {
-				t.Fatalf("tools sent = %v, want tab_open and act", toolsSent(ext))
+			steps := []string{`{"call":"tab_open","save":"tab"}`}
+			for _, act := range tc.acts {
+				steps = append(steps, `{"call":"act","args":{"tab_id":"$tab.tab_id","action":"click","ref":"e1"`+act[0]+`}}`)
 			}
-			if got := sentArgs(t, reqs[1])["quiet_ms"]; got != json.Number(tc.want) {
-				t.Errorf("quiet_ms = %v, want %s, in %s", got, tc.want, reqs[1].Args)
+			lines := runProbe(t, root, listOf(steps...), tc.flags...)
+			reqs := requestsSent(ext)
+			if len(reqs) != len(steps) {
+				t.Fatalf("tools sent = %v, want tab_open and %d act", toolsSent(ext), len(tc.acts))
+			}
+			for i, act := range tc.acts {
+				lines.wantOK(t, i+2)
+				if req := reqs[i+1]; req.Tool != "act" {
+					t.Errorf("call %d: tool = %q, want act", i+2, req.Tool)
+				} else if got := sentArgs(t, req)["quiet_ms"]; got != json.Number(act[1]) {
+					t.Errorf("call %d: quiet_ms = %v, want %s, in %s", i+2, got, act[1], req.Args)
+				}
 			}
 		})
 	}

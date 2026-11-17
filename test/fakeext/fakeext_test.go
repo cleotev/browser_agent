@@ -517,19 +517,23 @@ func TestControlNoIDNoReply(t *testing.T) {
 func TestEachFixtureServed(t *testing.T) {
 	p := start(t, "")
 	tab := p.openTab(client)
-	args := map[string]string{
-		"browser_status": "{}",
-		"tab_list":       "{}",
-		"navigate":       fmt.Sprintf(`{"tab_id":%d,"url":"http://127.0.0.1:8765/text.html"}`, tab),
-		"page_text":      tabArgs(tab),
-		"tab_open":       "{}",
-		"tab_close":      tabArgs(tab),
-	}
-	for _, tool := range []string{"browser_status", "tab_list", "navigate", "page_text", "tab_open", "tab_close"} {
-		t.Run(tool, func(t *testing.T) {
-			env := p.call(client, tool, args[tool])
+	for _, step := range []struct{ tool, args string }{
+		{"browser_status", "{}"},
+		{"tab_list", "{}"},
+		{"navigate", fmt.Sprintf(`{"tab_id":%d,"url":"http://127.0.0.1:8765/text.html"}`, tab)},
+		{"page_text", tabArgs(tab)},
+		{"read_page", tabArgs(tab)},
+		{"find", fmt.Sprintf(`{"tab_id":%d,"query":"Press"}`, tab)},
+		{"act", fmt.Sprintf(`{"tab_id":%d,"action":"click","ref":"e1"}`, tab)},
+		{"screenshot", tabArgs(tab)},
+		{"wait_for", fmt.Sprintf(`{"tab_id":%d,"until":"idle"}`, tab)},
+		{"tab_open", "{}"},
+		{"tab_close", tabArgs(tab)},
+	} {
+		t.Run(step.tool, func(t *testing.T) {
+			env := p.call(client, step.tool, step.args)
 			okResult(t, env)
-			if err := validate(schemaFor(t, "result_"+tool), env.Result); err != nil {
+			if err := validate(schemaFor(t, "result_"+step.tool), env.Result); err != nil {
 				t.Errorf("result fails the schema: %v\n%s", err, env.Result)
 			}
 		})
@@ -537,7 +541,7 @@ func TestEachFixtureServed(t *testing.T) {
 }
 
 // The five tools of M2.1 answer from their fixtures, on the tab of the call and
-// with the url that the fake has for that tab.
+// with the url that the fake has for that tab. T-E14 checks their schema.
 func TestDefaultAnswersM21Tools(t *testing.T) {
 	p := start(t, "")
 	p.openTab(client)
@@ -553,11 +557,7 @@ func TestDefaultAnswersM21Tools(t *testing.T) {
 		{"screenshot", tabArgs(tab)},
 		{"wait_for", fmt.Sprintf(`{"tab_id":%d,"until":"idle"}`, tab)},
 	} {
-		env := p.call(client, step.tool, step.args)
-		got := okResult(t, env)
-		if err := validate(schemaFor(t, "result_"+step.tool), env.Result); err != nil {
-			t.Errorf("%s: result fails the schema: %v\n%s", step.tool, err, env.Result)
-		}
+		got := okResult(t, p.call(client, step.tool, step.args))
 		if id, _ := intOf(got["tab_id"]); id != tab {
 			t.Errorf("%s: tab_id = %v, want %d", step.tool, got["tab_id"], tab)
 		}

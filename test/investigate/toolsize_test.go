@@ -251,12 +251,11 @@ func TestToolsizeRealList(t *testing.T) {
 	if want := map[string]string{"off": "11", "on": "12"}; !maps.Equal(counts, want) {
 		t.Errorf("measured tools = %v, want %v", counts, want)
 	}
-	if got, want := slices.Sorted(maps.Keys(draftSizes)), []string{"hand_over", "tab_add"}; !slices.Equal(got, want) {
-		t.Errorf("drafts = %v, want %v", got, want)
+	if got := slices.Sorted(maps.Keys(draftSizes)); !slices.Equal(got, draftTools) {
+		t.Errorf("drafts = %v, want %v", got, draftTools)
 	}
-	want := []string{"act.action=type_secret", "act.field", "wait_for.until=user_done"}
-	if got := slices.Sorted(maps.Keys(fieldSizes)); !slices.Equal(got, want) {
-		t.Errorf("field drafts = %v, want %v", got, want)
+	if got := slices.Sorted(maps.Keys(fieldSizes)); !slices.Equal(got, draftFields) {
+		t.Errorf("field drafts = %v, want %v", got, draftFields)
 	}
 	added, fields := 0, 0
 	for _, size := range draftSizes {
@@ -639,6 +638,12 @@ var wantRequired = map[string][]string{
 	"hand_over": {"reason", "tab_id"},
 }
 
+// draftTools are the tools of the drafts file, sorted: the keys of wantProperties.
+var draftTools = slices.Sorted(maps.Keys(wantProperties))
+
+// draftFields are the labels of the field drafts in the drafts file, sorted.
+var draftFields = []string{"act.action=type_secret", "act.field", "wait_for.until=user_done"}
+
 func TestDraftsValid(t *testing.T) {
 	var file struct {
 		Note  string `json:"note"`
@@ -684,8 +689,8 @@ func TestDraftsValid(t *testing.T) {
 			t.Errorf("%s is an M2.1 tool", tool.Name)
 		}
 	}
-	if want := []string{"hand_over", "tab_add"}; !slices.Equal(names, want) {
-		t.Errorf("names = %v, want %v", names, want)
+	if !slices.Equal(names, draftTools) {
+		t.Errorf("names = %v, want %v", names, draftTools)
 	}
 
 	// Each field draft is of an M2.1 tool, and a new property has a description
@@ -704,9 +709,8 @@ func TestDraftsValid(t *testing.T) {
 			t.Errorf("%s: schema = %v, want a description and a type", f.label(), schema)
 		}
 	}
-	want := []string{"act.action=type_secret", "act.field", "wait_for.until=user_done"}
-	if got := slices.Sorted(maps.Keys(sizes)); !slices.Equal(got, want) || len(d.fields) != len(want) {
-		t.Errorf("field drafts = %v, want %v", got, want)
+	if got := slices.Sorted(maps.Keys(sizes)); !slices.Equal(got, draftFields) || len(d.fields) != len(draftFields) {
+		t.Errorf("field drafts = %v, want %v", got, draftFields)
 	}
 	// A value adds its quoted text and one comma.
 	for label, size := range map[string]int{"act.action=type_secret": 14, "wait_for.until=user_done": 12} {

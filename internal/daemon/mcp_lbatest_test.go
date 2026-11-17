@@ -154,7 +154,7 @@ func TestMCPInitializeAndList(t *testing.T) {
 		want     []string
 	}{
 		{"screenshots on", allOn, allTools},
-		{"screenshots off", settingsWithLaunch(), slices.DeleteFunc(slices.Clone(allTools), func(n string) bool { return n == "screenshot" })},
+		{"screenshots off", settingsWithLaunch(), toolsWithout("screenshot")},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			_, cs := startMCPDaemon(t, daemonOpts{settings: tt.settings})
@@ -203,11 +203,7 @@ func TestMCPInitializeAndList(t *testing.T) {
 // sendFixture answers the request id with the inner result fixture name.
 func (f *fakeHost) sendFixture(t *testing.T, id, name string) {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join(schemaDir, "fixtures", "valid", "results", name+".json"))
-	if err != nil {
-		t.Fatalf("fixture: %v", err)
-	}
-	e, err := proto.NewResponseOK(id, json.RawMessage(raw))
+	e, err := proto.NewResponseOK(id, json.RawMessage(fixtureFile(t, "results", name+".json")))
 	if err != nil {
 		t.Fatalf("response: %v", err)
 	}
@@ -944,12 +940,7 @@ func TestMCPGroupLost(t *testing.T) {
 		t.Errorf("second result of A has events: %v", got)
 	}
 
-	// read_page is #124's tool row, so this call goes in under the MCP layer, on the
-	// path of every tool with a tab_id.
-	done := make(chan Reply, 1)
-	go func() {
-		done <- a.callTab(t.Context(), 12, "read_page", map[string]any{"tab_id": 12, "filter": "interactive"})
-	}()
+	ch = mcpSend(t.Context(), csA, "read_page", `{"filter":"interactive","tab_id":12}`)
 	fA.refuse(t, "read_page", unknownTab())
-	wantCode(t, reply(t, done), proto.CodeUnknownTab)
+	wantRefusal(t, mcpBlock(t, ch), proto.CodeUnknownTab, proto.SourceBuiltin)
 }
