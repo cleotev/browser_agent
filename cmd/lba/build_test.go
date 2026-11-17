@@ -929,7 +929,7 @@ func TestMakeAcceptanceChrome(t *testing.T) {
 	const script = "test/acceptance/m1_chrome.sh"
 	label := "m1_chrome M1_BIN=$M1_BIN"
 	calls := func(bin string) []string {
-		return slices.Concat([]string{awakeCall, goBuildCall}, gateToolCalls(bin), []string{tagLbaCall(bin), gateProbeServerCall(bin)})
+		return slices.Concat([]string{awakeCall, goBuildCall}, gateToolCalls(bin), []string{tagLbaCall(bin), gateProbeServerCall(bin), gateVerdictCall(bin)})
 	}
 	t.Run("the tagged lba comes before the script", func(t *testing.T) {
 		b := newMakeBed(t, bedOptions{})
@@ -964,6 +964,11 @@ func gateProbeServerCall(bin string) string {
 	return "go CGO_ENABLED=0 build -o " + bin + "/ ./test/probe ./test/server"
 }
 
+// gateVerdictCall builds the verdict tools of the chain scripts.
+func gateVerdictCall(bin string) string {
+	return "go CGO_ENABLED=0 build -o " + bin + "/ ./test/acceptance/m2/cmd/..."
+}
+
 // investigateToolCall builds the investigate program.
 func investigateToolCall(bin string) string {
 	return "go CGO_ENABLED=0 build -o " + bin + "/investigate ./test/investigate"
@@ -982,6 +987,7 @@ func TestMakeInvestigate(t *testing.T) {
 			goBuildCall,
 			tagLbaCall(bin),
 			gateProbeServerCall(bin),
+			gateVerdictCall(bin),
 			investigateToolCall(bin),
 		})
 	}

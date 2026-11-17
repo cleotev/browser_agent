@@ -1399,6 +1399,7 @@ func TestActivateNoSleepRule(t *testing.T) {
 		{"m1_chrome.sh", "cc2_activate", `cc2_ui activate >> "$LBA_GATE_OUT/uidrive.log" 2>&1 || rc=$?`, 1},
 		{invScript, "cc2_activate", "", 2},
 		{"m1_lifecycle.sh", "ui_activate", `ui_activate() { ui activate >> "$LOG" 2>&1 || [ "$?" = 3 ]; }`, 5},
+		{"m2/cc5.sh", "cc2_activate", "", 1},
 	} {
 		code := lcShellCode(t, r.script)
 		calls, sites := 0, 0

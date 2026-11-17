@@ -58,8 +58,11 @@ gate-lba:
 	mkdir -p "$(GATE_BIN)"
 	go build -tags lbatest -o "$(GATE_BIN)/lba" ./cmd/lba
 
+# The verdict tools of the M2.1 chain scripts are in test/acceptance/m2/cmd, one for
+# each claim. A chain script builds nothing, so each tool must be in M1_BIN.
 gate-run-tools: build gate-tools gate-lba
 	go build -o "$(GATE_BIN)/" ./test/probe ./test/server
+	go build -o "$(GATE_BIN)/" ./test/acceptance/m2/cmd/...
 
 # G1. It starts a scratch Chrome, so it is not part of test. Run gate-preflight first.
 acceptance-chrome: gate-awake gate-run-tools
