@@ -20,7 +20,7 @@ import (
 // timing holds the waits of a Chrome run with a debug pipe.
 type timing struct {
 	Reply time.Duration // One CDP reply.
-	Ready time.Duration // chrome.developerPrivate or the worker target to appear.
+	Ready time.Duration // chrome.developerPrivate, the worker target, or chrome.debugger in the worker to appear.
 	Load  time.Duration // The result of the reload of the extension.
 	Close time.Duration // The exit after Browser.close.
 	Poll  time.Duration // Between two checks of a condition.
@@ -156,6 +156,24 @@ func (p *pipeRun) evalValue(limit time.Duration, session, expression string) (st
 		return "", nil
 	}
 	return text, nil
+}
+
+// apiProbe gives "object" once the worker has chrome.debugger. It does not throw with
+// no chrome: globalThis is always there, and ?. stops at a missing chrome (#165).
+const apiProbe = "typeof globalThis.chrome?.debugger"
+
+// waitValue evaluates expression in a session until it gives want, up to the Ready
+// limit. A failed call means not yet: it can land during a navigation, or before the
+// worker has its API. Only a closed pipe ends the wait early.
+func (p *pipeRun) waitValue(session, what, expression, want string) error {
+	t := p.h.timing
+	return p.h.poll(t.Ready, what, func() (bool, error) {
+		got, err := p.evalValue(t.Reply, session, expression)
+		if errors.Is(err, errCDPClosed) {
+			return false, err
+		}
+		return err == nil && got == want, nil
+	})
 }
 
 // poll runs check until it reports done, up to limit. A check error ends it.
@@ -333,7 +351,7 @@ func (p *pipeRun) install(ext, id string) error {
 // unpacked wrote to the preferences of the real Chrome, which test/gate/README.md
 // has under The real preferences file.
 func (p *pipeRun) loadUnpacked(ext, id string) error {
-	h, t := p.h, p.h.timing
+	t := p.h.timing
 	raw, err := p.cdp.Call(t.Reply, "", "Target.createTarget", map[string]any{"url": "chrome://extensions"})
 	if err != nil {
 		return err
@@ -348,14 +366,7 @@ func (p *pipeRun) loadUnpacked(ext, id string) error {
 	if err != nil {
 		return err
 	}
-	err = h.poll(t.Ready, "no chrome.developerPrivate on the extensions page", func() (bool, error) {
-		kind, err := p.evalValue(t.Reply, session, "typeof chrome.developerPrivate")
-		if errors.Is(err, errCDPClosed) {
-			return false, err
-		}
-		// A call can land during the navigation and fail. Only the limit ends that.
-		return err == nil && kind == "object", nil
-	})
+	err = p.waitValue(session, "no chrome.developerPrivate on the extensions page", "typeof chrome.developerPrivate", "object")
 	if err != nil {
 		return err
 	}
