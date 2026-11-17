@@ -1111,6 +1111,86 @@ test("a Cancel during the quiet wait ends the act with debugger_detached in unde
   assert.equal(responseTo(run.port, "click").error.code, "debugger_detached");
 });
 
+// --- A Stop during a press and a drag (#138; spec 17.3, Stop, item 2, D16, UC34). The
+// shortcut calls stop() (stop.test.ts has the three controls).
+
+// What went out after `from` in the debugger log: the method of a command, or the op.
+function stepsAfter(run: Run, from: number) {
+  return run.chrome.debugger.log.slice(from).map((entry) => (entry.op === "sendCommand" ? entry.method : entry.op));
+}
+
+// An act click with its button down: the press went at 75 ms, the release goes at 135.
+async function pressed(run: Run) {
+  await read(run);
+  deliver(run, "click", { action: "click", ref: "e1" });
+  await flush();
+  await advance(run, 80);
+  assert.deepEqual(run.mods.input.buttonsDown(TAB), ["left"], "pressed");
+  return run.chrome.debugger.log.length;
+}
+
+test("UC34 a Stop during a press sends mouseReleased at the pointer before the detach, the act ends with stopped, and no second release goes out", async (t) => {
+  const run = await bootAct(t, basePage());
+  const from = await pressed(run);
+
+  run.chrome.commands.press();
+  await flush(); // The fake clock does not move.
+
+  assert.equal(responseTo(run.port, "click").error.code, "stopped");
+  assert.deepEqual(stepsAfter(run, from), [MOUSE, FOCUS, "detach"], "the release, the focus off of the end, the detach");
+  const release = run.mouse.at(-1)!;
+  assert.deepEqual(
+    [release.type, release.button, release.buttons, pointOf(release)],
+    ["mouseReleased", "left", 0, { x: 140, y: 120 }],
+  );
+  assert.equal(run.chrome.debugger.attached.size, 0);
+  assert.deepEqual(run.mods.input.buttonsDown(TAB), []);
+  await advance(run, 200);
+  assert.deepEqual(presses(run).map(({ type }) => type), ["mousePressed", "mouseReleased"], "the handler sends no second release");
+});
+
+test("UC34 a Stop during a drag sends mouseReleased, then Input.cancelDragging, before the detach", async (t) => {
+  const run = await bootAct(t, basePage(), { extra: ["Input.cancelDragging"] });
+  const from = await pressed(run);
+  run.mods.input.setDragging(TAB, true); // The seam that drag (#134) sets from its press to its release.
+
+  run.chrome.commands.press();
+  await flush();
+
+  assert.equal(responseTo(run.port, "click").error.code, "stopped");
+  assert.deepEqual(stepsAfter(run, from), [MOUSE, "Input.cancelDragging", FOCUS, "detach"]);
+  assert.equal(run.mods.input.isDragging(TAB), false);
+});
+
+test("a Stop with no button down sends no release and no Input.cancelDragging", async (t) => {
+  const run = await bootAct(t, basePage());
+  await read(run);
+  await holdInQuietWait(run, "click");
+  const from = run.chrome.debugger.log.length;
+
+  run.chrome.commands.press();
+  await flush();
+
+  assert.equal(responseTo(run.port, "click").error.code, "stopped");
+  assert.deepEqual(stepsAfter(run, from), [FOCUS, "detach"]);
+});
+
+test("a release with no reply, as during a dialog (I2), holds the detach for at most 500 ms, and the act still ends with stopped at once", async (t) => {
+  const run = await bootAct(t, basePage());
+  await pressed(run);
+  run.chrome.debugger.holdMethods.add(MOUSE);
+
+  run.chrome.commands.press();
+  await flush();
+
+  assert.equal(responseTo(run.port, "click").error.code, "stopped");
+  assert.equal(run.chrome.debugger.attached.size, 1, "the detach waits for the release");
+  await tick(run, run.mods.stop.RELEASE_LIMIT_MS - 1);
+  assert.equal(run.chrome.debugger.attached.size, 1);
+  await tick(run, 1);
+  assert.equal(run.chrome.debugger.attached.size, 0);
+});
+
 // --- New tabs and popups (#136; spec 17.3, New tabs, D19, D20, D45). new_tab.test.ts
 // has the rule cases with a test act.
 

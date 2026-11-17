@@ -21,6 +21,8 @@ export const STORAGE_KEYS = {
   promptWindow: "prompt_window",
   callRing: "call_ring",
   popups: "popups",
+  stopped: "stopped",
+  shortcut: "shortcut",
 } as const;
 
 // What the badge reads, and so the keys whose change repaints it. The other keys
@@ -30,6 +32,7 @@ export const BADGE_KEYS = [
   STORAGE_KEYS.gone,
   STORAGE_KEYS.clients,
   STORAGE_KEYS.prompts,
+  STORAGE_KEYS.stopped,
 ] as const;
 
 // What the side panel reads, and so the keys whose change repaints it.
@@ -41,6 +44,8 @@ export const PANEL_KEYS = [
   STORAGE_KEYS.prompts,
   STORAGE_KEYS.callRing,
   STORAGE_KEYS.popups,
+  STORAGE_KEYS.stopped,
+  STORAGE_KEYS.shortcut,
 ] as const;
 
 // The panel names its window in the port name, because a side-panel context has
@@ -49,6 +54,15 @@ export const PANEL_PORT_PREFIX = "lba-panel:";
 
 // The name of a client with no record, as after a tab_open before the first hello.
 export const UNKNOWN_CLIENT = "unknown";
+
+// The toolbar menu item and the command of the kill switch (spec 17.3, Stop, item 1).
+export const STOP_COMMAND = "stop-agent";
+
+// The text of the stop-agent shortcut in a commands.getAll list, empty when it has no
+// key (spec 17.3, Stop, item 7).
+export function shortcutOf(commands: chrome.commands.Command[]): string {
+  return commands.find(({ name }) => name === STOP_COMMAND)?.shortcut ?? "";
+}
 
 export interface ClientRecord {
   client_name: string;
@@ -109,6 +123,17 @@ export interface PromptAnswerMessage {
   answer: EventBindResult["answer"];
 }
 
+// The stop state (spec 17.3, Stop, item 2): the time of the Stop. It holds for all
+// clients until Resume.
+export interface StopState {
+  at: number;
+}
+
+// A press of the Stop or the Resume button of the side panel, for the worker.
+export interface StopMessage {
+  type: "stop_agent" | "resume_agent";
+}
+
 // A pick of the side panel, for the worker to send as a bind_pick.
 export interface BindPickMessage {
   type: "bind_pick";
@@ -149,6 +174,7 @@ export interface BadgeInputs {
   gone: string[];
   clients: Clients;
   prompts: Prompts;
+  stopped: boolean;
 }
 
 interface SessionItems {
@@ -160,6 +186,8 @@ interface SessionItems {
   [STORAGE_KEYS.prompts]: Prompts;
   [STORAGE_KEYS.callRing]: CallEntry[];
   [STORAGE_KEYS.popups]: Popups;
+  [STORAGE_KEYS.stopped]: StopState;
+  [STORAGE_KEYS.shortcut]: string;
 }
 
 export type PanelInputs = Partial<Pick<SessionItems, (typeof PANEL_KEYS)[number]>>;
@@ -479,8 +507,9 @@ export function readBadgeInputs(): Promise<BadgeInputs> {
       gone = [],
       clients = {},
       prompts = {},
+      stopped,
     } = await readItems(...BADGE_KEYS);
-    return { sets, gone, clients, prompts };
+    return { sets, gone, clients, prompts, stopped: stopped !== undefined };
   });
 }
 
@@ -528,6 +557,31 @@ export async function isGone(client: string): Promise<boolean> {
 
 export function getGone(): Promise<string[]> {
   return enqueue(async () => (await readSession<string[]>(STORAGE_KEYS.gone)) ?? []);
+}
+
+export function getStopped(): Promise<StopState | null> {
+  return enqueue(async () => (await readSession<StopState>(STORAGE_KEYS.stopped)) ?? null);
+}
+
+// On the store chain, so a read after the write of a Stop sees it.
+export async function isStopped(): Promise<boolean> {
+  return (await getStopped()) !== null;
+}
+
+// A second Stop keeps the time of the first (spec 17.3, UI state A3).
+export function setStopped(at: number): Promise<void> {
+  return enqueue(async () => {
+    if ((await readSession<StopState>(STORAGE_KEYS.stopped)) !== undefined) return;
+    await chrome.storage.session.set({ [STORAGE_KEYS.stopped]: { at } });
+  });
+}
+
+export function clearStopped(): Promise<void> {
+  return enqueue(() => chrome.storage.session.remove(STORAGE_KEYS.stopped));
+}
+
+export function setShortcut(shortcut: string): Promise<void> {
+  return enqueue(() => chrome.storage.session.set({ [STORAGE_KEYS.shortcut]: shortcut }));
 }
 
 export function setHostError(message: string): Promise<void> {

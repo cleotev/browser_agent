@@ -243,7 +243,10 @@ test("B5 no live client shows the start note and a disabled Pick a profile", asy
     ...B5,
     "LBA",
     "No client is connected.",
-    "This build has no site permissions. Use test pages.",
+    "This build acts only on local test pages.",
+    "Stop agent",
+    "Stop ends all agent calls in this browser.",
+    "Shortcut: ⌃⇧S",
   ]);
   const pick = buttonOf(doc, "Pick a profile");
   assert.equal(pick.disabled, true);

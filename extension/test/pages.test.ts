@@ -11,15 +11,16 @@ const PAGES = [
   ["panel.html", "dist/panel.js"],
   ["prompt.html", "dist/prompt.js"],
 ];
-const PAGE_MODULES = ["panel", "prompt", "panel_view", "prompt_view", "browser_view", "repaint"];
+const PAGE_MODULES = ["panel", "prompt", "panel_view", "prompt_view", "browser_view", "stop_view", "repaint"];
 const PAGE_IMPORTS = [
   "./panel_view.js",
   "./prompt_view.js",
   "./browser_view.js",
+  "./stop_view.js",
   "./repaint.js",
   "./store.js",
 ];
-const STORE_VALUES = ["PANEL_KEYS", "PANEL_PORT_PREFIX", "STORAGE_KEYS", "labelOk", "liveIds"];
+const STORE_VALUES = ["PANEL_KEYS", "PANEL_PORT_PREFIX", "STORAGE_KEYS", "labelOk", "liveIds", "shortcutOf"];
 const PAGE_WRITES = [
   "innerHTML",
   "outerHTML",
@@ -43,8 +44,9 @@ const COLOR_PROPERTIES = [
 const LINE_WORD = /^(\d[\w.]*|solid)$/;
 const COLOR_FORM = /#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|color-mix)\(/gi;
 // The only colors outside the system colors. Each is defined once in :root and used
-// only through var() (spec 17.3, UI states B4 and B7).
-const COLOR_TOKENS = ["--lba-red", "--lba-muted"];
+// only through var() (spec 17.3, UI states B4 and B7, and A1 to A4: the Stop button
+// keeps its red and white in both schemes, and the warning has its own background).
+const COLOR_TOKENS = ["--lba-red", "--lba-muted", "--lba-stop", "--lba-on-stop", "--lba-warn"];
 const TOKEN_DEFINITION = new RegExp(`(?:${COLOR_TOKENS.join("|")})\\s*:[^;{}]+;`, "g");
 const TOKEN_USE = new RegExp(`^var\\((?:${COLOR_TOKENS.join("|")})\\)$`);
 
@@ -64,6 +66,24 @@ const DESIGN: [string, Record<string, string>][] = [
   ['input[aria-invalid="true"]', { padding: "3px 5px", border: "2px solid var(--lba-red)" }],
   [".help", { color: "var(--lba-muted)" }],
   [".error", { color: "var(--lba-red)", "font-weight": "600" }],
+  // The stop area (spec 17.3, UI states A1 to A4).
+  [".panel", { display: "flex", "flex-direction": "column", "min-height": "100vh" }],
+  [
+    ".stop-area",
+    {
+      display: "flex",
+      "flex-direction": "column",
+      gap: "8px",
+      "margin-top": "auto",
+      "padding-top": "12px",
+      "border-top": "1px solid CanvasText",
+    },
+  ],
+  [".stop, .resume", { width: "100%", height: "36px", "font-weight": "600" }],
+  [".stop", { background: "var(--lba-stop)", color: "var(--lba-on-stop)", border: "1px solid var(--lba-stop)" }],
+  [".notice", { display: "flex", "flex-direction": "column", gap: "4px", padding: "8px", border: "2px solid var(--lba-red)" }],
+  [".notice > :first-child", { "font-weight": "600" }],
+  [".warn", { padding: "8px", background: "var(--lba-warn)", border: "1px solid CanvasText" }],
 ];
 
 const read = (path: string) => readFileSync(join(EXT_DIR, path), "utf8");
@@ -200,6 +220,9 @@ test("the stylesheet uses system colors and the named tokens only", () => {
   assert.match(css, /:root\s*\{\s*color-scheme: light dark;/);
   assert.match(css, /--lba-red: light-dark\(#b3261e, #ff8a80\);/);
   assert.match(css, /--lba-muted: color-mix\(in srgb, CanvasText 65%, Canvas\);/);
+  assert.match(css, /--lba-stop: #b3261e;/);
+  assert.match(css, /--lba-on-stop: #ffffff;/);
+  assert.match(css, /--lba-warn: light-dark\(#fff4e5, #3d2a0f\);/);
   assert.deepEqual(badColors(css), []);
   for (const color of SYSTEM_COLORS) assert.ok(css.includes(color), color);
 });
@@ -228,7 +251,7 @@ test("a page imports only the store names that it reads and writes no storage", 
 test("loading the page modules touches no chrome and no document", async () => {
   assert.equal("chrome" in globalThis, false);
   assert.equal("document" in globalThis, false);
-  for (const name of ["store", "repaint", "prompt_view", "browser_view", "panel_view"]) {
+  for (const name of ["store", "repaint", "prompt_view", "browser_view", "stop_view", "panel_view"]) {
     await import(`../dist/${name}.js`);
   }
 });

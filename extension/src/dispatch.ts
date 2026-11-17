@@ -15,7 +15,7 @@ import type {
 } from "./proto.js";
 import { PROTOCOL_VERSION } from "./proto.js";
 import type { ClientUpdate } from "./store.js";
-import { getTabs, markGone, upsertClient } from "./store.js";
+import { getTabs, isStopped, markGone, upsertClient } from "./store.js";
 
 export const CALL_LIMIT_MS = 30_000;
 export const RETRY_FIX = "Call the tool again. If it fails again, tell the user.";
@@ -337,12 +337,18 @@ async function guardTop(tabId: number): Promise<Answer | null> {
   return isLoopback(url) ? null : { error: siteNotAllowedError() };
 }
 
+// The tools that still answer while the agent is stopped (spec 17.3, Stop, item 3).
+const STOP_FREE = ["browser_status", "tab_list"];
+
 // The steps before a handler, in the order of spec 17.3 (Order in the extension):
-// the owner check, the stop state (#138), the dialog state, and the guard. The ref
-// and the focus belong to the handler. `met` is a dialog that was open when the
-// request came, and the request answers with it also if the dialog closed since.
-async function gate(call: ToolCall, tabId: number, met: FailureDialog | null): Promise<Answer | null> {
-  if (!(await owns(call.client, tabId))) return { error: unknownTabError(tabId) };
+// the owner check, the stop state, the dialog state, and the guard. A request with no
+// tab, such as tab_open, meets the stop state only. The ref and the focus belong to the
+// handler. `met` is a dialog that was open when the request came, and the request
+// answers with it also if the dialog closed since.
+async function gate(call: ToolCall, tabId: number | null, met: FailureDialog | null): Promise<Answer | null> {
+  if (tabId !== null && !(await owns(call.client, tabId))) return { error: unknownTabError(tabId) };
+  if (!STOP_FREE.includes(call.tool) && (await isStopped())) return { error: stoppedError() };
+  if (tabId === null) return null;
   const dialog = met ?? dialogOf(tabId);
   if (dialog !== null && !isDialogAct(call)) return dialogAnswer(call, tabId, dialog);
   return call.tool === "act" ? guardTop(tabId) : null;
@@ -358,7 +364,7 @@ async function runTool(
   // no store and no tab.
   if (flight.finished()) return;
   try {
-    const refused = tabId === null ? null : await gate(call, tabId, met);
+    const refused = await gate(call, tabId, met);
     if (refused !== null) {
       flight.finish(refused);
       return;
