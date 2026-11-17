@@ -422,6 +422,14 @@ export function forgetActionEnd(tabId: number): void {
   actionEnds.delete(tabId);
 }
 
+// The open acts and navigates on the tab that reached their handler, for the new-tab
+// rule and `new_tab` (spec 17.3, New tabs).
+export function openActions(tabId: number): ToolCall[] {
+  return [...openRequests]
+    .filter(([call, open]) => open.tabId === tabId && open.ran && ACTION_TOOLS.includes(call.tool))
+    .map(([call]) => call);
+}
+
 function handleRequest(frame: Record<string, unknown>, send: Send): void {
   const id = text(frame.id);
   if (id === "") return; // No caller can match a response.

@@ -14,6 +14,7 @@ import {
   groupedTabOpen,
   NO_GROUP,
   NO_RECEIVER,
+  POPUP_URL,
   request,
   responseTo,
   restart,
@@ -163,6 +164,46 @@ test("tabs.ungroup and tabs.query reject a closed tab and failNext", async () =>
 
 test("tabs.get defaults to no group in the first window", async () => {
   assert.deepEqual(await fakeChrome().tabs.get(TAB), { id: TAB, groupId: NO_GROUP, windowId: WINDOW_A });
+});
+
+// The events of a new tab (I10): onCreated with the opener, and the navigation target.
+function openJournal() {
+  const chrome = fakeChrome();
+  const journal: string[] = [];
+  chrome.tabs.onCreated.addListener((tab: any) => journal.push(`created ${tab.id} opener ${tab.openerTabId}`));
+  chrome.webNavigation.onCreatedNavigationTarget.addListener(({ tabId, sourceTabId, url }: any) =>
+    journal.push(`target ${tabId} source ${sourceTabId} ${url}`),
+  );
+  chrome.tabs.state.set(TAB, { groupId: GROUP, windowId: WINDOW_A });
+  return { chrome, journal };
+}
+
+test("openFrom fires onCreated with the opener, then the navigation target, in the window of the opener", async () => {
+  const { chrome, journal } = openJournal();
+  const tab = chrome.openFrom(TAB, { groupId: GROUP });
+  assert.deepEqual(journal, [`created ${tab} opener ${TAB}`, `target ${tab} source ${TAB} ${POPUP_URL}`]);
+  assert.deepEqual(await chrome.tabs.get(tab), {
+    id: tab,
+    groupId: GROUP,
+    windowId: WINDOW_A,
+    status: "loading",
+    url: "",
+    pendingUrl: POPUP_URL,
+  });
+});
+
+test("openFrom with popup makes a focused popup window, and target and targetFirst change the events", async () => {
+  const { chrome, journal } = openJournal();
+  const popup = chrome.openFrom(TAB, { popup: true, targetFirst: true, source: OTHER_TAB });
+  const { windowId } = await chrome.tabs.get(popup);
+  assert.deepEqual(await chrome.windows.get(windowId), { id: windowId, type: "popup", focused: true });
+  assert.equal(chrome.windows.lastFocused, windowId);
+  const cmdT = chrome.openFrom(TAB, { target: false });
+  assert.deepEqual(journal, [
+    `target ${popup} source ${OTHER_TAB} ${POPUP_URL}`,
+    `created ${popup} opener ${TAB}`,
+    `created ${cmdT} opener ${TAB}`,
+  ]);
 });
 
 test("tabs.group creates a group in the given window and fires onUpdated", async () => {

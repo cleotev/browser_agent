@@ -16,9 +16,14 @@ import {
   type Env,
   FIRST_WINDOW,
   flush,
+  groupLost,
+  lostAfterBatch,
   NO_GROUP,
+  type OpenOptions,
   request,
   responseTo,
+  sayHello,
+  tabSets,
   tick,
   validateResult,
 } from "./fake_chrome.ts";
@@ -806,4 +811,83 @@ test("a Cancel during the quiet wait ends the act with debugger_detached in unde
   await flush(); // The fake clock does not move.
 
   assert.equal(responseTo(run.port, "click").error.code, "debugger_detached");
+});
+
+// --- New tabs and popups (#136; spec 17.3, New tabs, D19, D20, D45). new_tab.test.ts
+// has the rule cases with a test act.
+
+// bootOpener boots TAB for the client "hermes", and the release of each click opens a
+// tab from TAB with the events of Chrome (fake_chrome.ts openFrom). `open` runs at the
+// release, so it can name a group that the test made after the boot.
+async function bootOpener(t: TestContext, open: () => OpenOptions) {
+  const opened: number[] = [];
+  const onMouse = ({ type }: { type: string }) => {
+    if (type === "mouseReleased") opened.push(run.chrome.openFrom(TAB, open()));
+  };
+  const run = await bootAct(t, basePage(), { page: { onMouse } });
+  await sayHello(run, "hermes");
+  await read(run);
+  return { run, opened };
+}
+
+// A quiet limit above the 300 ms pause, as the daemon sends (D18), so the wait reads twice.
+const CLICK = { action: "click", ref: "e1", quiet_ms: 600 };
+
+test("HOP T22P a click that opens a window.open popup: the popup joins the set and gets a group with the client title in its own popup window, and the act result names it in new_tab", async (t) => {
+  const { run, opened } = await bootOpener(t, () => ({ popup: true }));
+
+  const response = await act(run, "click", CLICK);
+
+  assert.equal(response.ok, true, JSON.stringify(response.error));
+  assert.equal(opened.length, 1);
+  const [popup] = opened;
+  validateResult("act", response.result);
+  assert.deepEqual(response.result.result, { ok: true, page_changed: false, generation: 1, new_tab: popup });
+  assert.deepEqual(tabSets(run), { [CLIENT]: [TAB, popup] });
+  const { groupId, windowId } = run.chrome.tabs.state.get(popup)!;
+  assert.equal(run.chrome.windows.list.find(({ id }) => id === windowId)?.type, "popup", "the popup keeps its window");
+  assert.deepEqual(run.chrome.tabs.groupCalls, [{ tabIds: popup, createProperties: { windowId } }]);
+  const group = run.chrome.tabGroups.groups.get(groupId)!;
+  assert.deepEqual([group.title, group.windowId], ["agent · hermes", windowId]);
+  assert.deepEqual(run.chrome.storage.session.data.groups, { [CLIENT]: { [windowId]: groupId } });
+
+  // A login popup closes itself, and its group gives no group_lost (D47).
+  run.chrome.closeTab(popup, { isWindowClosing: true });
+  run.chrome.closeWindow(windowId);
+  assert.deepEqual(await lostAfterBatch(run), []);
+  assert.deepEqual(tabSets(run), { [CLIENT]: [TAB] });
+});
+
+test("UC18 a target=_blank tab that Chrome put in the group of the client gets no second tabs.group call, joins the set, and is new_tab", async (t) => {
+  let groupId = NO_GROUP;
+  const { run, opened } = await bootOpener(t, () => ({ groupId }));
+  assert.equal(await run.mods.group.joinGroup(CLIENT, TAB, FIRST_WINDOW), true);
+  groupId = run.chrome.tabs.state.get(TAB)!.groupId;
+  const groupCalls = run.chrome.tabs.groupCalls.length;
+
+  const response = await act(run, "click", CLICK);
+
+  assert.equal(response.ok, true, JSON.stringify(response.error));
+  const [tab] = opened;
+  assert.equal(response.result.result.new_tab, tab);
+  assert.equal(run.chrome.tabs.groupCalls.length, groupCalls, "no tabs.group call for the new tab");
+  assert.deepEqual(tabSets(run), { [CLIENT]: [TAB, tab] });
+  assert.equal(run.chrome.tabs.state.get(tab)!.groupId, groupId);
+
+  // The new tab has its place, so the group_lost of the group names it too (#127).
+  run.chrome.closeTab(tab);
+  run.chrome.closeTab(TAB);
+  run.chrome.debugger.closeTarget(TAB);
+  assert.deepEqual(await lostAfterBatch(run), [groupLost([tab, TAB])]);
+});
+
+test("an act that opens no tab has no new_tab, and a later act on the tab does not get the tab of an earlier one", async (t) => {
+  const { run, opened } = await bootOpener(t, () => ({ popup: true }));
+  const first = await act(run, "first", CLICK);
+  assert.equal(first.result.result.new_tab, opened[0]);
+
+  const second = await act(run, "second", { ...CLICK, action: "hover" });
+
+  assert.equal(second.ok, true, JSON.stringify(second.error));
+  assert.equal("new_tab" in second.result.result, false);
 });

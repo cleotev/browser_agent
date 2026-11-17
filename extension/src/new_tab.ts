@@ -1,0 +1,89 @@
+// New tabs and popups (spec 17.3, New tabs; D19, D20, D45, D46). A tab that an agent
+// click opens joins the agent tab set of that client, and the act result names it in
+// `new_tab`. Chrome gives two events for such a tab, in either order: tabs.onCreated
+// with `openerTabId`, and webNavigation.onCreatedNavigationTarget with `sourceTabId`.
+// A Cmd+T of the person with an agent tab in front gets that tab as its opener too,
+// but no navigation target (I10), so the rule needs both. The opener also needs an act
+// or a navigate that is open or ended less than FOLLOW_MS before, because a tab of the
+// person can have an agent tab as its opener. A tab with no opener is not followed
+// (spec 18, item 12). A followed tab can take the front, as for a person, and LBA does
+// not switch back (D46).
+
+import type { ToolCall } from "./dispatch.js";
+import { lastActionEnd, openActions } from "./dispatch.js";
+import { followTab } from "./group.js";
+import { ownerOf } from "./store.js";
+
+export const FOLLOW_MS = 10_000;
+export const PAIR_MS = 1_000;
+
+// What the events of one new tab said so far. `at` is the time of the first event.
+interface Seen {
+  at: number;
+  opener?: number;
+  source?: number;
+  url?: string;
+  timer: ReturnType<typeof setTimeout>;
+}
+
+type Said = Pick<Seen, "opener" | "source" | "url">;
+
+// By the id of the new tab. A worker stop drops it, and the sets with it.
+const seen = new Map<number, Seen>();
+// The first followed tab of each open act on the opener (spec 17.3, Results, item 3).
+// It settles once the tab is in the set, or with null.
+const newTabs = new WeakMap<ToolCall, Promise<number | null>>();
+
+// The first event waits PAIR_MS for the second, and the second decides.
+function meet(tabId: number, said: Said): void {
+  const first = seen.get(tabId);
+  if (first === undefined) {
+    const timer = setTimeout(() => seen.delete(tabId), PAIR_MS);
+    seen.set(tabId, { at: Date.now(), ...said, timer });
+    return;
+  }
+  clearTimeout(first.timer);
+  seen.delete(tabId);
+  follow(tabId, { ...first, ...said }).catch(console.error);
+}
+
+// The calls are read when the second event comes, at most PAIR_MS after the first.
+function acted(tabId: number, at: number): boolean {
+  const end = lastActionEnd(tabId);
+  return openActions(tabId).length > 0 || (end !== undefined && at - end < FOLLOW_MS);
+}
+
+// The source is checked as the opener is, so a pair of a person's tab and an agent tab
+// is not followed.
+async function follow(tabId: number, { at, opener, source, url = "" }: Seen): Promise<void> {
+  if (opener === undefined || source === undefined || !acted(opener, at)) return;
+  const [client, from] = await Promise.all([ownerOf(opener), ownerOf(source)]);
+  if (client === null || from !== client) return;
+  const joined = followTab(client, tabId, url).then(
+    (followed) => (followed ? tabId : null),
+    (thrown: unknown) => {
+      console.error(thrown);
+      return null;
+    },
+  );
+  for (const call of openActions(opener)) {
+    if (call.tool === "act" && !newTabs.has(call)) newTabs.set(call, joined);
+  }
+  await joined;
+}
+
+export function handleTabCreated(tab: chrome.tabs.Tab): void {
+  if (tab.id === undefined || tab.openerTabId === undefined) return;
+  meet(tab.id, { opener: tab.openerTabId });
+}
+
+export function handleNavigationTarget(
+  details: chrome.webNavigation.WebNavigationSourceCallbackDetails,
+): void {
+  meet(details.tabId, { source: details.sourceTabId, url: details.url });
+}
+
+// `new_tab` of an act: the first tab that came during the call, once it is in the set.
+export async function newTabOf(call: ToolCall): Promise<number | null> {
+  return (await newTabs.get(call)) ?? null;
+}

@@ -465,6 +465,16 @@ type GroupOptions = {
   groupId?: number;
   createProperties?: { windowId?: number };
 };
+export type OpenOptions = {
+  url?: string;
+  popup?: boolean;
+  groupId?: number;
+  source?: number;
+  target?: boolean;
+  targetFirst?: boolean;
+};
+
+export const POPUP_URL = "http://127.0.0.1:8765/m2/popup.html";
 
 // Every call takes one real turn of the loop, as on the fake debugger. The tabs
 // and groups are on the fake chrome, so they outlive a restart of the worker. A tab
@@ -613,6 +623,7 @@ function fakeTabStrip(closePanel: (windowId: number) => void) {
     onUpdated: new FakeEvent(),
     onDetached: new FakeEvent(),
     onAttached: new FakeEvent(),
+    onCreated: new FakeEvent(),
 
     async get(tabId: number) {
       tabs.gets++;
@@ -726,12 +737,46 @@ function fakeTabStrip(closePanel: (windowId: number) => void) {
   // These helpers replay the event orders in Chromium's source (from source, not
   // tested live). The tab model changes first, because the source runs each order
   // in one task.
+  const webNavigation = { onCreatedNavigationTarget: new FakeEvent() };
+
   return {
     tabs,
     tabGroups,
     windows,
+    webNavigation,
     closeWindow,
     closeTab,
+
+    // A tab that a page of `opener` opens, with the events of Chrome (I10): in a new
+    // window of type popup for `popup`, else in the window of the opener, and in the
+    // group `groupId` when Chrome put it there. onCreated carries `openerTabId`, and the
+    // navigation target names `source` (the opener by default). `target: false` fires
+    // no navigation target, as for a Cmd+T of the person, and `targetFirst` fires it
+    // first. It gives the id of the new tab.
+    openFrom(opener: number, options: OpenOptions = {}) {
+      const { url = POPUP_URL, popup = false, groupId = NO_GROUP, source = opener } = options;
+      let { windowId } = tabOf(opener);
+      if (popup) {
+        windowId = nextWindow++;
+        windows.list.push({ id: windowId, type: "popup", focused: true });
+        windows.lastFocused = windowId;
+      }
+      const { id } = addTab(windowId, url);
+      tabs.state.set(id, { ...tabOf(id), groupId });
+      const created = () => tabs.onCreated.fire({ id, ...tabOf(id), openerTabId: opener, active: true });
+      const target = () =>
+        webNavigation.onCreatedNavigationTarget.fire({
+          sourceTabId: source,
+          sourceFrameId: 0,
+          sourceProcessId: 1,
+          tabId: id,
+          url,
+          timeStamp: Date.now(),
+        });
+      const events = options.target === false ? [created] : options.targetFirst ? [target, created] : [created, target];
+      for (const fire of events) fire();
+      return id;
+    },
 
     // The load of a tab ends. `url` differs from `pendingUrl` after a redirect.
     finishLoad(tabId: number, { url, title }: { url?: string; title?: string } = {}) {
@@ -805,6 +850,8 @@ export function fakeChrome(options: FakeChromeOptions = {}) {
       onEvent: chrome.debugger.onEvent.listeners.length,
       tabsOnRemoved: chrome.tabs.onRemoved.listeners.length,
       tabsOnUpdated: chrome.tabs.onUpdated.listeners.length,
+      tabsOnCreated: chrome.tabs.onCreated.listeners.length,
+      navigationTarget: chrome.webNavigation.onCreatedNavigationTarget.listeners.length,
       groupOnRemoved: chrome.tabGroups.onRemoved.listeners.length,
       storageOnChanged: chrome.storage.session.onChanged.listeners.length,
       windowsOnRemoved: chrome.windows.onRemoved.listeners.length,
@@ -1029,6 +1076,8 @@ export async function restart(env: Env) {
     env.chrome.debugger.onEvent,
     env.chrome.tabs.onRemoved,
     env.chrome.tabs.onUpdated,
+    env.chrome.tabs.onCreated,
+    env.chrome.webNavigation.onCreatedNavigationTarget,
     env.chrome.tabGroups.onRemoved,
     env.chrome.storage.session.onChanged,
     env.chrome.windows.onRemoved,

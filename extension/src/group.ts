@@ -26,6 +26,7 @@ import {
   getGroups,
   ownerOf,
   readGroupInputs,
+  setPopupHost,
   takeTabSet,
 } from "./store.js";
 
@@ -57,6 +58,11 @@ function disconnectedTitle(name: string): string {
 // One chain for each client, so that two joins in one window make one group and a
 // retitle waits for a group that is being made.
 const chains = new Map<string, Promise<unknown>>();
+
+// The followed popups that stay in a set with no group (D20), so that reconcile keeps
+// them and a URL change reaches the panel. Chrome never gives a tab id again while it
+// runs, and a worker start clears the sets, so an id that left its set does no harm.
+const popupTabs = new Set<number>();
 
 export async function stripCall<T>(call: () => Promise<T>): Promise<T> {
   try {
@@ -148,9 +154,17 @@ export async function endGroup(client: string, tabId: number): Promise<boolean> 
   }
 }
 
-async function join(client: string, tabId: number, windowId: number): Promise<boolean> {
+// `current` is the group of the tab now. A tab that Chrome already put in the group of
+// the client gets no second group call (spec 17.3, New tabs).
+async function join(
+  client: string,
+  tabId: number,
+  windowId: number,
+  current: number = chrome.tabGroups.TAB_GROUP_ID_NONE,
+): Promise<boolean> {
   const existing = (await getGroups())[client]?.[windowId];
-  const known = existing !== undefined && (await joinKnownGroup(tabId, existing));
+  const known =
+    existing !== undefined && (existing === current || (await joinKnownGroup(tabId, existing)));
   const groupId = known ? existing : await makeGroup(client, tabId, windowId);
   if (await addTab(client, tabId, { windowId, groupId })) {
     placeTab(tabId, groupId);
@@ -176,6 +190,46 @@ export function joinGroup(client: string, tabId: number, windowId: number): Prom
       return await join(client, tabId, windowId);
     } catch (thrown) {
       throw new ToolError(tabFailure(thrown, tabId, "the tab group change"));
+    }
+  });
+}
+
+// The panel names a tab with no group by the host of its URL, or by the URL when it
+// has no host, as about:blank.
+function hostOf(url: string): string {
+  try {
+    return new URL(url).host || url;
+  } catch {
+    return url;
+  }
+}
+
+// A tab that an agent tab opened (spec 17.3, New tabs). It joins the group of the
+// client in the window of the tab, as a tab_open does, with the window and the group
+// that Chrome gives now. If Chrome refuses the group in a popup window, the tab stays
+// in the set with no group, and the panel lists it (D20). A popup with no group sends
+// no group_lost, as a popup group (D47). In a normal window a refused tab is not
+// followed. False means that the tab is in no set. A new tab has no URL until it
+// commits, so `url`, from the navigation target, stands in.
+export function followTab(client: string, tabId: number, url: string): Promise<boolean> {
+  return onChain(chains, client, async () => {
+    let tab: chrome.tabs.Tab;
+    try {
+      tab = await chrome.tabs.get(tabId);
+    } catch (thrown) {
+      logEndFailure(thrown);
+      return false;
+    }
+    try {
+      return await join(client, tabId, tab.windowId, tab.groupId);
+    } catch (thrown) {
+      if (tabGone(thrown) || !(await inPopup(tab.windowId))) {
+        logEndFailure(thrown);
+        return false;
+      }
+      console.error(thrown); // Not seen in I10, so the log keeps it.
+      popupTabs.add(tabId);
+      return addTab(client, tabId, { host: hostOf(tab.url || tab.pendingUrl || url) });
     }
   });
 }
@@ -209,6 +263,7 @@ async function reconcile(client: string, tabId: number): Promise<void> {
     movePlace(tabId, groupId);
     return;
   }
+  if (groupId === chrome.tabGroups.TAB_GROUP_ID_NONE && popupTabs.has(tabId)) return; // D20.
   // A -1 read in a drag (unverified) also gives a false group_lost here.
   if (groupId === chrome.tabGroups.TAB_GROUP_ID_NONE || ownedByOther(groups, client, groupId)) {
     await leave(tabId);
@@ -230,11 +285,15 @@ async function reconcile(client: string, tabId: number): Promise<void> {
 }
 
 // `groupId` in the event is -1 during a group move and before a close (from source,
-// not tested live), so it only says to look again.
+// not tested live), so it only says to look again. A tab with no group shows the host
+// of its URL in the panel.
 export async function handleTabUpdated(
   tabId: number,
-  changeInfo: { groupId?: number },
+  changeInfo: { groupId?: number; url?: string },
 ): Promise<void> {
+  if (changeInfo.url !== undefined && popupTabs.has(tabId)) {
+    setPopupHost(tabId, hostOf(changeInfo.url)).catch(console.error);
+  }
   if (changeInfo.groupId === undefined) return;
   try {
     const client = await ownerOf(tabId);

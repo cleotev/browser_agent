@@ -6,7 +6,8 @@ import { test } from "node:test";
 import { EXT_DIR, readJson, REPO_DIR, withTempDir } from "./support.ts";
 
 const BANNED_KEYS = ["web_accessible_resources", "externally_connectable", "content_scripts", "host_permissions"];
-const M1_PERMISSIONS = ["debugger", "nativeMessaging", "tabs", "tabGroups", "sidePanel", "storage", "alarms"];
+// M2.1 adds webNavigation for the new-tab rule (spec 17.3, New tabs, D45).
+const PERMISSIONS = ["debugger", "nativeMessaging", "tabs", "tabGroups", "sidePanel", "storage", "alarms", "webNavigation"];
 
 function bannedKeys(manifest: object) {
   return BANNED_KEYS.filter((key) => key in manifest);
@@ -57,8 +58,8 @@ test("manifest.json has no banned key", () => {
   assert.deepEqual(bannedKeys(manifest()), []);
 });
 
-test("manifest.json has the exact M1 permissions", () => {
-  assert.deepEqual(manifest().permissions, M1_PERMISSIONS);
+test("manifest.json has the exact M2.1 permissions", () => {
+  assert.deepEqual(manifest().permissions, PERMISSIONS);
 });
 
 test("manifest.json fields match the contract", () => {

@@ -22,7 +22,7 @@ import {
   restart,
   tick,
 } from "./fake_chrome.ts";
-import { allTags, type FakeDocument, find, findAll, textsOf } from "./fake_dom.ts";
+import { allTags, type FakeDocument, type FakeElement, find, findAll, textsOf } from "./fake_dom.ts";
 import { FIXTURES_DIR, readJson } from "./support.ts";
 
 const OTHER_CLIENT = "777";
@@ -133,6 +133,33 @@ test("renders not recorded for a null label", async (t) => {
     "0",
     STOP,
   ]);
+});
+
+test("D20 each agent tab with no group renders a Popup row with its host after Tabs, in the block of its client", async (t) => {
+  const { doc } = await panelWith(t, {
+    clients: HERMES,
+    tab_sets: { [CLIENT]: [12, 13], [OTHER_CLIENT]: [14] },
+    popups: { 13: "127.0.0.1:8765", 14: "localhost:9000", 99: "gone.example" },
+  });
+  assert.deepEqual(textsOf(doc.body), [
+    ...B2,
+    "Client",
+    "hermes",
+    "Path",
+    "/bin/hermes",
+    "Browser",
+    "Work",
+    "Tabs",
+    "2",
+    "Popup",
+    "127.0.0.1:8765",
+    STOP,
+  ]);
+  const block = findAll(doc.body, "dl").find((dl) => find(dl, "dt", "Popup") !== undefined)!;
+  const rowOf = (term: string) => block.nodes.find((row) => typeof row !== "string" && find(row, "dt", term));
+  assert.equal(block.className, "block", "the client block");
+  assert.deepEqual(textsOf(rowOf("Popup") as FakeElement), ["Popup", "127.0.0.1:8765"], "one dl > div row");
+  assert.equal((rowOf("Popup") as FakeElement).tag, "div");
 });
 
 test("renders client gone", async (t) => {
@@ -288,6 +315,8 @@ test("a title with img markup renders as text", async (t) => {
   const markup = (part: string) => `<img src=x onerror=${part}>`;
   const { doc } = await panelWith(t, {
     clients: { [CLIENT]: client(markup("name"), markup("path"), markup("label")) },
+    tab_sets: { [CLIENT]: [13] },
+    popups: { 13: markup("host") },
     prompts: {
       browser: panelPrompt({
         label: markup("prompt-label"),
@@ -314,6 +343,7 @@ test("a title with img markup renders as text", async (t) => {
   assert.ok(texts.includes(markup("site")));
   assert.ok(texts.includes(markup("code")));
   assert.ok(texts.includes(markup("waiter-path")));
+  assert.ok(texts.includes(markup("host")));
   assert.ok(
     texts.includes(
       `Record this browser as ${markup("prompt-label")} (${markup("directory")}) for ${markup("waiter")}?`,
