@@ -1,13 +1,16 @@
 #!/bin/bash
-# The one stub of the tests of m1_chrome.sh and test/investigate/run.sh. The test copies
-# it as scratch, uidrive, lba, probe, server, and ps, and for run.sh also as pgrep,
-# sqlite3, and investigate. It picks its part by that name. Each call adds a line to
-# $M1STUB_DIR/log. $M1STUB_MODE selects one failure. Each pid is above the highest pid
-# of macOS, so no process has it. A stub sends no signal. The modes named ui-* act on
-# the presses of row UC8 only, so one row fails and row T1 stays good. A file under
-# canned/ gives each answer of run.sh, and a request that a real Chrome sends becomes a
-# line of server.log when the call that causes it runs. The file locked in
-# $M1STUB_DIR makes uidrive check read a locked screen, with any mode.
+# The one stub of the tests of m1_chrome.sh, test/investigate/run.sh, and
+# test/acceptance/m2/cc6.sh. The test copies it as scratch, uidrive, lba, probe, server,
+# and ps, and for run.sh also as pgrep, sqlite3, and investigate. It picks its part by
+# that name. Each call adds a line to $M1STUB_DIR/log. $M1STUB_MODE selects one failure.
+# Each pid is above the highest pid of macOS, so no process has it. A stub sends no
+# signal. The modes named ui-* act on the presses of row UC8 only, so one row fails and
+# row T1 stays good. A file under canned/ gives each answer of run.sh, and a request that
+# a real Chrome sends becomes a line of server.log when the call that causes it runs. The
+# file locked in $M1STUB_DIR makes uidrive check read a locked screen, with any mode.
+# setup writes the Preferences of the profile that --profile names, by default Default.
+# For cc6.sh, a click-on of Save writes the one record of a pick, as the daemon of a
+# real run does, and the mode no-save writes nothing, as when no client saved the pick.
 set -eu
 
 dir=$M1STUB_DIR
@@ -72,7 +75,9 @@ case ${0##*/} in
         [ "$mode" != setup-fail ] || exit 1
         if [ "$mode" = other-id ] && [ "${3##*/}" = ext-b ]; then echo bbbb; else echo aaaa; fi
         if [ "$mode" != no-prefs ]; then
-          prefs="$LBA_TEST_CHROME_HOME/Library/Application Support/Google/Chrome/Default"
+          profile=Default
+          [ "${4:-}" != --profile ] || profile=$5
+          prefs="$LBA_TEST_CHROME_HOME/Library/Application Support/Google/Chrome/$profile"
           mkdir -p "$prefs"
           echo '{}' > "$prefs/Preferences"
           [ "$mode" != bad-prefs ] || echo x > "$prefs/Preferences"
@@ -162,6 +167,14 @@ case ${0##*/} in
             mkdir -p "${file%/*}"
             echo "[$record]" > "$file"
             chmod 600 "$file"
+            ;;
+          click-on*Save*)
+            if [ "$mode" != no-save ]; then
+              file=$LBA_TEST_ROOT/state/pairing.json
+              mkdir -p "${file%/*}"
+              echo '[{"browser_id":"b","label":"LBA-LABEL-1","profile_directory":"Profile 1"}]' > "$file"
+              chmod 600 "$file"
+            fi
             ;;
         esac
         ;;
