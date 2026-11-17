@@ -158,8 +158,9 @@ function propertyOf(node: AXNode, name: string): unknown {
   return properties.find((property) => property?.name === name)?.value?.value;
 }
 
-// `true` and "true" only, so `checked: "mixed"` is no state.
-function statesOf(node: AXNode): ItemState[] {
+// `true` and "true" only, so `checked: "mixed"` is no state. wait_for reads the state
+// of one node of a read with it.
+export function statesOf(node: AXNode): ItemState[] {
   return ITEM_STATES.filter((state) => {
     const value = propertyOf(node, state);
     return value === true || value === "true";

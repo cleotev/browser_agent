@@ -37,6 +37,8 @@ const DIST_URL = `${pathToFileURL(join(EXT_DIR, "dist")).href}/`;
 const MANIFEST = readJson(join(EXT_DIR, "manifest.json"));
 export const EXTENSION_NAME: string = MANIFEST.name;
 const TIMER_APIS = { apis: ["setTimeout"] } as const;
+// With `clock`, Date runs on the fake clock as well, for a time in a result (waited_ms).
+const CLOCK_APIS = { apis: ["setTimeout", "Date"] } as const;
 
 // The methods that no P0 tool may send (spec 18.1). bootWorker fails on one. Page is
 // on from each attach in M2.1 (spec 17.3, CDP), so Page.enable is not in the list.
@@ -949,6 +951,7 @@ export type Env = {
   t: TestContext;
   chrome: FakeChrome;
   mods: Modules;
+  clock: boolean; // Date is on the fake clock.
   readonly port: FakePort; // The newest port.
 };
 
@@ -957,6 +960,7 @@ type BootOptions = {
   before?: (mods: Modules) => void | Promise<void>; // Runs before worker.js evaluates.
   after?: (mods: Modules) => void | Promise<void>; // Runs next, and can replace a real tool.
   settle?: boolean; // False returns before the worker's first async work is done.
+  clock?: boolean; // Mock Date as well, from 0.
 };
 
 // flush lets the store chain and the fake storage finish. Each storage call takes
@@ -981,15 +985,16 @@ async function startGeneration(env: Env, { before, after, settle = true }: BootO
 
 // bootWorker starts a fresh worker with mock setTimeout. After the test it fails
 // on any posted frame that broke the schema and on any forbidden CDP method.
-function installChrome(t: TestContext, chrome: FakeChrome) {
+function installChrome(t: TestContext, chrome: FakeChrome, clock = false) {
   (globalThis as any).chrome = chrome;
-  t.mock.timers.enable(TIMER_APIS);
+  t.mock.timers.enable(clock ? CLOCK_APIS : TIMER_APIS);
   t.mock.method(console, "error", () => {}); // The source logs what these tests provoke.
 }
 
 export async function bootWorker(t: TestContext, options: BootOptions = {}): Promise<Env> {
   const chrome = options.chrome ?? fakeChrome();
-  installChrome(t, chrome);
+  const clock = options.clock === true;
+  installChrome(t, chrome, clock);
   t.after(async () => {
     await flush();
     assert.deepEqual(chrome.badFrames, []);
@@ -999,6 +1004,7 @@ export async function bootWorker(t: TestContext, options: BootOptions = {}): Pro
     t,
     chrome,
     mods: null as unknown as Modules,
+    clock,
     get port() {
       return chrome.ports.at(-1) as FakePort;
     },
@@ -1014,7 +1020,7 @@ export async function restart(env: Env) {
   await flush();
   for (const port of env.chrome.ports) port.closed = true;
   env.t.mock.timers.reset();
-  env.t.mock.timers.enable(TIMER_APIS);
+  env.t.mock.timers.enable(env.clock ? CLOCK_APIS : TIMER_APIS);
   for (const event of [
     env.chrome.runtime.onInstalled,
     env.chrome.runtime.onStartup,

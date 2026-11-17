@@ -301,7 +301,7 @@ function isDialogAct(call: ToolCall): boolean {
 // The page block carries the dialog, and the message only fixed text (spec 17.3,
 // Failure page). A navigate that meets a beforeunload dialog names navigate again
 // (spec 17.3, Dialogs, item 6).
-function dialogAnswer(call: ToolCall, tabId: number, dialog: FailureDialog): Answer {
+function dialogAnswer(call: ToolCall, tabId: number, dialog: FailureDialog): { error: ProtocolError; page: FailurePage } {
   const fix =
     call.tool === "navigate" && dialog.type === "beforeunload" ? NAVIGATE_DIALOG_FIX : DIALOG_FIX;
   return {
@@ -313,6 +313,12 @@ function dialogAnswer(call: ToolCall, tabId: number, dialog: FailureDialog): Ans
     },
     page: { untrusted: true, dialog },
   };
+}
+
+// The same answer from a handler that saw the dialog itself, as wait_for does.
+export function dialogOpenError(call: ToolCall, tabId: number, dialog: FailureDialog): ToolError {
+  const { error, page } = dialogAnswer(call, tabId, dialog);
+  return new ToolError(error, undefined, page);
 }
 
 async function owns(client: string, tabId: number): Promise<boolean> {
@@ -391,9 +397,9 @@ export function endForDialog(tabId: number, client: string, dialog: FailureDialo
 }
 
 // The tools that a tab close (UC36) or a detach by Chrome (UC34) ends at once, also
-// in a pause where no command is out (#131). A later send of the handler refuses,
-// because the call has its answer.
-const LOSS_TOOLS = ["act"];
+// in a pause where no command is out (#131, #132). A later send of the handler
+// refuses, because the call has its answer.
+const LOSS_TOOLS = ["act", "wait_for"];
 
 export function endForTab(tabId: number, error: ProtocolError): void {
   for (const [call, { tabId: on, flight }] of [...openRequests]) {

@@ -44,6 +44,7 @@ import { readPage } from "./tools/readPage.js";
 import { screenshot } from "./tools/screenshot.js";
 import { browserStatus } from "./tools/status.js";
 import { tabClose, tabList, tabOpen } from "./tools/tabs.js";
+import { waitFor } from "./tools/waitFor.js";
 import { forgetTree } from "./tree.js";
 
 registerTool("browser_status", browserStatus);
@@ -56,6 +57,7 @@ registerTool("screenshot", screenshot);
 registerTool("read_page", readPage);
 registerTool("find", find);
 registerTool("act", act);
+registerTool("wait_for", waitFor);
 registerControl("bind_prompt", handleBindPrompt);
 
 const wake = (): void => {
