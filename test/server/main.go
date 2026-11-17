@@ -1,6 +1,7 @@
-// Command server is the test page server. It serves test/pages and writes one
-// JSON line for each request as the request arrives, so a test can read what a
-// browser sent even if the client aborts.
+// Command server is the test page server. It serves test/pages on 127.0.0.1 and
+// [::1] with one port, so localhost reaches it whichever address the browser tries
+// first. It writes one JSON line for each request as the request arrives, so a
+// test can read what a browser sent even if the client aborts.
 package main
 
 import (
@@ -16,6 +17,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -25,6 +27,7 @@ import (
 
 const (
 	defaultAddr      = "127.0.0.1:8765"
+	defaultAddr6     = "[::1]"
 	defaultSlowDelay = 2 * time.Second
 )
 
@@ -36,10 +39,12 @@ type Options struct {
 }
 
 // logLine is one log record. The field order is the key order of the line. A nil
-// header field is an absent header, which encodes as null.
+// header field is an absent header, which encodes as null. A nil Host is an empty
+// Host.
 type logLine struct {
 	Time         string  `json:"time"`
 	Method       string  `json:"method"`
+	Host         *string `json:"host"`
 	Path         string  `json:"path"`
 	SecFetchUser *string `json:"sec_fetch_user"`
 	SecFetchSite *string `json:"sec_fetch_site"`
@@ -52,6 +57,15 @@ func firstHeader(r *http.Request, name string) *string {
 		return &v[0]
 	}
 	return nil
+}
+
+// requestHost returns the Host of r, or nil if it is empty. Go answers 400 to an
+// HTTP/1.1 request with no Host, so only an HTTP/1.0 request gives nil.
+func requestHost(r *http.Request) *string {
+	if r.Host == "" {
+		return nil
+	}
+	return &r.Host
 }
 
 // noStoreWriter sets Cache-Control again when the status goes out, because the
@@ -82,6 +96,7 @@ func newHandler(o Options) http.Handler {
 		_ = enc.Encode(logLine{
 			Time:         time.Now().UTC().Format(time.RFC3339),
 			Method:       r.Method,
+			Host:         requestHost(r),
 			Path:         r.URL.RequestURI(),
 			SecFetchUser: firstHeader(r, "Sec-Fetch-User"),
 			SecFetchSite: firstHeader(r, "Sec-Fetch-Site"),
@@ -112,9 +127,11 @@ func newHandler(o Options) http.Handler {
 	})
 }
 
-// config holds the parsed flags. An empty pages or log keeps its default.
+// config holds the parsed flags. An empty pages or log keeps its default. addr6
+// is the second listen host with no brackets, or empty for none.
 type config struct {
 	addr      string
+	addr6     string
 	pages     string
 	log       string
 	slowDelay time.Duration
@@ -123,15 +140,18 @@ type config struct {
 // parseFlags parses args and writes any error to stderr.
 func parseFlags(args []string, stderr io.Writer) (config, error) {
 	var c config
+	var raw6 string
 	fs := flag.NewFlagSet("server", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.StringVar(&c.addr, "addr", defaultAddr, "listen address")
+	fs.StringVar(&raw6, "addr6", defaultAddr6, "second listen host, an IP address with no port; it gets the port of --addr; empty for none")
 	fs.StringVar(&c.pages, "pages", "", "pages directory (default <root>/test/pages)")
 	fs.StringVar(&c.log, "log", "", "log file, opened with append and create (default stdout)")
 	fs.DurationVar(&c.slowDelay, "slow-delay", defaultSlowDelay, "delay of /slow.html")
 	if err := fs.Parse(args); err != nil {
 		return c, err
 	}
+	addr6, err6 := host6(raw6)
 	var err error
 	switch {
 	case fs.NArg() != 0:
@@ -139,12 +159,112 @@ func parseFlags(args []string, stderr io.Writer) (config, error) {
 	case c.slowDelay <= 0:
 		// Options reads 0 as the default, so 0 here would silently mean 2s.
 		err = fmt.Errorf("--slow-delay must be above 0, got %s", c.slowDelay)
+	case err6 != nil:
+		err = err6
+	case sameIP(c.addr, addr6):
+		// The second bind could never succeed, and port 0 would spin through every try.
+		err = fmt.Errorf("--addr6 must differ from the host of --addr, got %q", raw6)
 	}
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		fs.Usage()
 	}
+	c.addr6 = addr6
 	return c, err
+}
+
+// host6 checks the value of --addr6 and returns it with no brackets. The value has
+// a bracket at both ends or at neither. An empty value turns the second listener
+// off.
+func host6(v string) (string, error) {
+	if v == "" {
+		return "", nil
+	}
+	h := v
+	if strings.HasPrefix(h, "[") && strings.HasSuffix(h, "]") {
+		h = h[1 : len(h)-1]
+	}
+	if net.ParseIP(h) == nil {
+		return "", fmt.Errorf("--addr6 must be an IP address with no port, such as [::1], got %q", v)
+	}
+	return h, nil
+}
+
+// sameIP reports whether host is the IP host of addr. An addr that does not split
+// or has a name for a host never matches; the bind reports those.
+func sameIP(addr, host string) bool {
+	h, _, err := net.SplitHostPort(addr)
+	if err != nil || host == "" {
+		return false
+	}
+	ip := net.ParseIP(h)
+	return ip != nil && ip.Equal(net.ParseIP(host))
+}
+
+// listenFunc is the form of net.Listen, so a test can bind with no network.
+type listenFunc func(network, address string) (net.Listener, error)
+
+// maxBindTries is how many free ports bind tries before it gives up.
+const maxBindTries = 10
+
+// bind listens on addr, then on host6 with the port that addr got, so one port
+// serves both hosts. An empty host6 gives one listener. When addr asks for a free
+// port and that port is in use on host6, bind closes the first listener and tries
+// a new port, maxBindTries times in all. On an error, no listener stays open.
+func bind(listen listenFunc, addr, host6 string) ([]net.Listener, error) {
+	_, want, err := net.SplitHostPort(addr)
+	if err != nil {
+		return nil, err
+	}
+	free := want == "0" || want == ""
+	for try := 1; ; try++ {
+		ln, err := listen("tcp", addr)
+		if err != nil {
+			return nil, err
+		}
+		if host6 == "" {
+			return []net.Listener{ln}, nil
+		}
+		_, got, err := net.SplitHostPort(ln.Addr().String())
+		if err != nil {
+			_ = ln.Close()
+			return nil, err
+		}
+		ln6, err := listen("tcp", net.JoinHostPort(host6, got))
+		if err == nil {
+			return []net.Listener{ln, ln6}, nil
+		}
+		_ = ln.Close()
+		// The *net.OpError names the address of host6.
+		if !free || !errors.Is(err, syscall.EADDRINUSE) {
+			return nil, err
+		}
+		if try == maxBindTries {
+			return nil, fmt.Errorf("%w (tried %d free ports)", err, maxBindTries)
+		}
+	}
+}
+
+// serve serves srv on each listener until ctx ends. The first failure that is not
+// ErrServerClosed closes srv, so the other listeners stop too. serve returns that
+// failure, or nil, once every Serve has returned.
+func serve(ctx context.Context, srv *http.Server, lns []net.Listener) error {
+	// Close, not Shutdown: a held /slow.html must not delay the exit.
+	stop := context.AfterFunc(ctx, func() { _ = srv.Close() })
+	defer stop()
+	errs := make(chan error, len(lns))
+	for _, ln := range lns {
+		go func() { errs <- srv.Serve(ln) }()
+	}
+	var first error
+	for range lns {
+		if err := <-errs; first == nil && !errors.Is(err, http.ErrServerClosed) {
+			first = err
+			// A Serve that starts after Close returns at once and closes its listener.
+			_ = srv.Close()
+		}
+	}
+	return first
 }
 
 // resolvePages returns the pages directory to serve, and an error if it is not a
@@ -192,17 +312,17 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		defer f.Close()
 		logTo = f
 	}
-	ln, err := net.Listen("tcp", c.addr)
+	lns, err := bind(net.Listen, c.addr, c.addr6)
 	if err != nil {
 		return fail(err)
 	}
-	fmt.Fprintf(stderr, "listening on http://%s\n", ln.Addr())
+	// The lines come after both binds, so no line names a port that a retry gave up.
+	for _, ln := range lns {
+		fmt.Fprintf(stderr, "listening on http://%s\n", ln.Addr())
+	}
 
 	srv := &http.Server{Handler: newHandler(Options{Pages: pages, Log: logTo, SlowDelay: c.slowDelay})}
-	// Close, not Shutdown: a held /slow.html must not delay the exit.
-	stop := context.AfterFunc(ctx, func() { _ = srv.Close() })
-	defer stop()
-	if err := srv.Serve(ln); !errors.Is(err, http.ErrServerClosed) {
+	if err := serve(ctx, srv, lns); err != nil {
 		return fail(err)
 	}
 	return 0
