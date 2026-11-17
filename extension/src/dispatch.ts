@@ -397,9 +397,9 @@ export function endForDialog(tabId: number, client: string, dialog: FailureDialo
 }
 
 // The tools that a tab close (UC36) or a detach by Chrome (UC34) ends at once, also
-// in a pause where no command is out (#131). A later send of the handler refuses,
-// because the call has its answer.
-const LOSS_TOOLS = ["act"];
+// in a pause where no command is out (#131, #132). A later send of the handler
+// refuses, because the call has its answer.
+const LOSS_TOOLS = ["act", "wait_for"];
 
 export function endForTab(tabId: number, error: ProtocolError): void {
   for (const [call, { tabId: on, flight }] of [...openRequests]) {

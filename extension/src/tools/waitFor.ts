@@ -1,16 +1,17 @@
 // wait_for: read the tree every 300 ms until the condition holds, and return `met: true`
 // at once, or `met: false` at the limit (spec 17.3, Results, item 5, and section 16).
 // Focus emulation is on around the wait (spec 17.3, Click, item 1). The flight registry
-// ends the call at once for a Stop (`stopped`) and a dialog (`dialog_open`), and the
-// poll then stops at its next send, which the ended call refuses. A tab close ends the
-// call with `unknown_tab` (UC36). The daemon checks `until`, `value`, and `timeout_ms`.
+// ends the call at once for a Stop (`stopped`), a dialog (`dialog_open`), a tab close
+// (`unknown_tab`, UC36), and a detach by Chrome (`endForTab`), and the poll then stops
+// at its next send, which the ended call refuses. The daemon checks `until`, `value`,
+// and `timeout_ms`.
 // It also forwards `quiet_ms`, which wait_for does not use.
 
 import { type CdpSession, withCall } from "../cdp.js";
 import { staleRefError, staleSessionError } from "../cdp_errors.js";
 import type { ToolCall, ToolHandler } from "../dispatch.js";
 import { dialogOpenError, text, ToolError } from "../dispatch.js";
-import { onTabClosed } from "../load_wait.js";
+import { boxOf } from "../locate.js";
 import type { TreeCheck } from "../quiet.js";
 import { pollTree, quietAfter } from "../quiet.js";
 import { loadedPage } from "../tab_read.js";
@@ -19,12 +20,6 @@ import type { RefTarget } from "../tree.js";
 import { commitTree, keptOf, resolveRef, statesOf } from "../tree.js";
 
 const DEFAULT_TIMEOUT_MS = 20_000;
-const BOX_METHOD = "DOM.getBoxModel";
-
-interface BoxReply {
-  model?: { width?: unknown; height?: unknown };
-}
-
 // `text` is met by a name of a node that is not ignored, with case. The name of a
 // static text node is its text. The root of a document is left out, because its name
 // is the title, which is not text of the page (the result header has the title).
@@ -37,20 +32,14 @@ function textCheck(value: string): TreeCheck {
     );
 }
 
-// The box of a wait_for ref: a width and a height above 0. Chrome refuses the command
-// for a node with no layout box, and that counts as an empty box. A gone frame
-// session, a detach, and an ended call still fail. #131 owns the box of act; the
-// rollup can merge the two.
-async function waitBoxShown(session: CdpSession, tabId: number, target: RefTarget): Promise<boolean> {
+// The box of a wait_for ref: the border box of act (#131), with a width and a height
+// above 0. A node with no layout box has none. Any other refusal of the box read
+// counts as no box too (a review note of #132), so the wait goes on to its limit. A
+// node that is gone gives stale_ref (spec 17.3, Refs, item 2), and a gone frame
+// session, a detach, and an ended call still fail.
+async function boxShown(session: CdpSession, tabId: number, target: RefTarget): Promise<boolean> {
   try {
-    const { model } = await session.send<BoxReply>(
-      tabId,
-      BOX_METHOD,
-      { backendNodeId: target.backendNodeId },
-      target.sessionId,
-    );
-    const { width, height } = model ?? {};
-    return typeof width === "number" && width > 0 && typeof height === "number" && height > 0;
+    return (await boxOf(session, tabId, target)) !== null;
   } catch (thrown) {
     if (thrown instanceof ToolError && thrown.error.code === "cdp_error") return false;
     throw thrown;
@@ -69,7 +58,7 @@ function refCheck(session: CdpSession, tabId: number, target: RefTarget, loaderI
     if (unit.loaderId !== loaderId) throw new ToolError(staleRefError());
     const node = unit.nodes.find((each) => each.backendDOMNodeId === target.backendNodeId);
     if (node === undefined || node.ignored || statesOf(node).includes("disabled")) return false;
-    return waitBoxShown(session, tabId, target);
+    return boxShown(session, tabId, target);
   };
 }
 
@@ -92,18 +81,6 @@ function checkOf(call: ToolCall, session: CdpSession, tabId: number): TreeCheck 
   }
 }
 
-// A tab close ends the wait at once (UC36), as in the load wait. The work goes on
-// until its next send, which the ended call refuses.
-function untilClosed<T>(tabId: number, work: Promise<T>): Promise<T> {
-  return new Promise((resolve, reject) => {
-    const off = onTabClosed(tabId, (error) => {
-      off();
-      reject(error);
-    });
-    work.then(resolve, reject).finally(off);
-  });
-}
-
 // Only the tree of the result is stored, so a poll uses up no ref numbers (spec 17.3,
 // Refs, record item 8). If the tree changed, the generation goes up.
 export const waitFor: ToolHandler = (call) =>
@@ -112,13 +89,10 @@ export const waitFor: ToolHandler = (call) =>
     const check = checkOf(call, session, tabId);
     const limitMs = (call.args.timeout_ms as number | undefined) ?? DEFAULT_TIMEOUT_MS;
     const start = Date.now();
-    const { polled, waited } = await untilClosed(
-      tabId,
-      session.withFocus(tabId, async () => {
-        const polled = await pollTree(session, tabId, limitMs, check);
-        return { polled, waited: Math.max(0, Date.now() - start) }; // A clock set back gives 0.
-      }),
-    );
+    const { polled, waited } = await session.withFocus(tabId, async () => {
+      const polled = await pollTree(session, tabId, limitMs, check);
+      return { polled, waited: Math.max(0, Date.now() - start) }; // A clock set back gives 0.
+    });
     if ("dialog" in polled) throw dialogOpenError(call, tabId, polled.dialog);
     const page = await loadedPage(call.client, tabId);
     const table = commitTree(tabId, keptOf(polled.last));

@@ -5,6 +5,7 @@
 
 import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
+import { detachedError } from "../dist/cdp_errors.js";
 import { unknownTabError } from "../dist/dispatch.js";
 import { buttons, FRAME_URL, node, PAGE_URL, prop, root, rootAt, type SessionTree, setTrees, TREE } from "./ax_trees.ts";
 import {
@@ -34,8 +35,16 @@ const FOCUS = "Emulation.setFocusEmulationEnabled";
 const BOX = "DOM.getBoxModel";
 const NO_BOX_TEXT = "Could not compute box model.";
 const DIALOG = { type: "alert", message: "Hi" };
-const SHOWN = { model: { width: 80, height: 20 } };
-const EMPTY = { model: { width: 0, height: 20 } };
+const NO_NODE_TEXT = "No node found for given backend id";
+
+// A DOM.getBoxModel reply whose border box is `width` by `height` at (10, 10).
+function boxModel(width: number, height: number) {
+  const quad = [10, 10, 10 + width, 10, 10 + width, 10 + height, 10, 10 + height];
+  return { model: { content: quad, padding: quad, border: quad, margin: quad, width, height } };
+}
+
+const SHOWN = boxModel(80, 20);
+const EMPTY = boxModel(0, 20);
 const STALE_REF = {
   code: "stale_ref",
   message: "The page changed since this ref was read.",
@@ -273,6 +282,20 @@ test("until ref returns met true only after the box is not empty and the node is
     [{ backendNodeId: 31 }, { backendNodeId: 31 }, { backendNodeId: 31 }],
   );
   assert.deepEqual(response.cdp, [FOCUS, TREE, TREE, BOX, TREE, BOX, TREE, BOX, FOCUS]);
+});
+
+test("until ref counts another refusal of the box read as no box, and a gone node gives stale_ref", async (t) => {
+  const env = await bootWait(t, { top: later(false) });
+  await readPage(env, "read");
+  env.chrome.debugger.failMethod(BOX, "Some other refusal.");
+  env.chrome.debugger.failMethod(BOX, NO_NODE_TEXT);
+
+  await startWait(env, "wait", { until: "ref", value: "e1" });
+  assert.equal(answered(env, "wait"), false, "the refused box read is no box");
+  await tick(env, PAUSE);
+
+  assert.deepEqual(responseTo(env.port, "wait").error, STALE_REF);
+  assert.equal(sent(env, BOX).length, 2);
 });
 
 test("until ref sends no box read for a read that ends after the limit", async (t) => {
@@ -519,6 +542,18 @@ test("a tab close during a read returns unknown_tab at once", async (t) => {
   await flush();
 
   assert.deepEqual(responseTo(env.port, "wait").error, unknownTabError(TAB));
+});
+
+test("a detach by Chrome (a Cancel) between two reads returns debugger_detached at once", async (t) => {
+  const env = await bootWait(t, { top: later(true) });
+
+  await startWait(env, "wait", { until: "text", value: "LBA-NEVER" });
+  env.chrome.debugger.lose(TAB, "canceled_by_user");
+  await flush();
+
+  assert.deepEqual(responseTo(env.port, "wait").error, detachedError(TAB));
+  await tick(env, PAUSE);
+  assert.equal(reads(env), 1, "the next read is refused");
 });
 
 test("a dialog during the wait returns dialog_open at once, and the wait reads no more", async (t) => {
