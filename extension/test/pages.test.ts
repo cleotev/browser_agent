@@ -11,9 +11,15 @@ const PAGES = [
   ["panel.html", "dist/panel.js"],
   ["prompt.html", "dist/prompt.js"],
 ];
-const PAGE_MODULES = ["panel", "prompt", "panel_view", "prompt_view", "repaint"];
-const PAGE_IMPORTS = ["./panel_view.js", "./prompt_view.js", "./repaint.js", "./store.js"];
-const STORE_VALUES = ["PANEL_KEYS", "PANEL_PORT_PREFIX", "STORAGE_KEYS"];
+const PAGE_MODULES = ["panel", "prompt", "panel_view", "prompt_view", "browser_view", "repaint"];
+const PAGE_IMPORTS = [
+  "./panel_view.js",
+  "./prompt_view.js",
+  "./browser_view.js",
+  "./repaint.js",
+  "./store.js",
+];
+const STORE_VALUES = ["PANEL_KEYS", "PANEL_PORT_PREFIX", "STORAGE_KEYS", "labelOk"];
 const PAGE_WRITES = [
   "innerHTML",
   "outerHTML",
@@ -36,6 +42,11 @@ const COLOR_PROPERTIES = [
 ];
 const LINE_WORD = /^(\d[\w.]*|solid)$/;
 const COLOR_FORM = /#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|color-mix)\(/gi;
+// The only colors outside the system colors. Each is defined once in :root and used
+// only through var() (spec 17.3, UI states B4 and B7).
+const COLOR_TOKENS = ["--lba-red", "--lba-muted"];
+const TOKEN_DEFINITION = new RegExp(`(?:${COLOR_TOKENS.join("|")})\\s*:[^;{}]+;`, "g");
+const TOKEN_USE = new RegExp(`^var\\((?:${COLOR_TOKENS.join("|")})\\)$`);
 
 const read = (path: string) => readFileSync(join(EXT_DIR, path), "utf8");
 
@@ -59,12 +70,15 @@ function badMarkup(html: string) {
   return bad;
 }
 
+// A color form is allowed only inside the definition of a listed token.
 function badColors(css: string) {
-  const bad: string[] = css.match(COLOR_FORM) ?? [];
+  const bad: string[] = css.replace(TOKEN_DEFINITION, "").match(COLOR_FORM) ?? [];
   for (const [, property, value] of css.matchAll(/([\w-]+)\s*:\s*([^;{}]+)/g)) {
     if (!COLOR_PROPERTIES.includes(property)) continue;
     const words = value.trim().split(/\s+/);
-    bad.push(...words.filter((word) => !SYSTEM_COLORS.includes(word) && !LINE_WORD.test(word)));
+    const allowed = (word: string) =>
+      SYSTEM_COLORS.includes(word) || LINE_WORD.test(word) || TOKEN_USE.test(word);
+    bad.push(...words.filter((word) => !allowed(word)));
   }
   return bad;
 }
@@ -107,6 +121,17 @@ test("the scanners catch each bad form", () => {
   for (const value of BAD) assert.notDeepEqual(badColors(`a { color: ${value}; }`), [], value);
   assert.deepEqual(badColors("a { border: 1px solid red; }"), ["red"]);
   assert.deepEqual(badColors("a { color: CanvasText; border-bottom: 1px solid CanvasText; }"), []);
+  assert.deepEqual(
+    badColors(
+      ":root { --lba-red: light-dark(#b3261e, #ff8a80); } a { color: var(--lba-red); border: 2px solid var(--lba-red); }",
+    ),
+    [],
+  );
+  assert.deepEqual(badColors(":root { --other: #fff; }"), ["#fff"]);
+  assert.deepEqual(badColors("a { color: var(--other); }"), ["var(--other)"]);
+  // The form scan and the property scan each flag it.
+  assert.deepEqual(badColors("a { color: #b3261e; }"), ["#b3261e", "#b3261e"]);
+  assert.notDeepEqual(badColors("a { color: color-mix(in srgb, red 50%, blue); }"), []);
 
   assert.equal(bodyText("<body><p>Copy</p></body>"), "Copy");
   assert.equal(bodyText('<body>\n<script src="a.js"></script>\n</body>'), "");
@@ -139,9 +164,11 @@ test("each page loads its dist module and the local stylesheet", () => {
   }
 });
 
-test("the stylesheet uses system colors only", () => {
+test("the stylesheet uses system colors and the named tokens only", () => {
   const css = read("lba.css");
   assert.match(css, /:root\s*\{\s*color-scheme: light dark;/);
+  assert.match(css, /--lba-red: light-dark\(#b3261e, #ff8a80\);/);
+  assert.match(css, /--lba-muted: color-mix\(in srgb, CanvasText 65%, Canvas\);/);
   assert.deepEqual(badColors(css), []);
   for (const color of SYSTEM_COLORS) assert.ok(css.includes(color), color);
 });
@@ -161,7 +188,7 @@ test("a page imports only the store names that it reads and writes no storage", 
 test("loading the page modules touches no chrome and no document", async () => {
   assert.equal("chrome" in globalThis, false);
   assert.equal("document" in globalThis, false);
-  for (const name of ["store", "repaint", "prompt_view", "panel_view"]) {
+  for (const name of ["store", "repaint", "prompt_view", "browser_view", "panel_view"]) {
     await import(`../dist/${name}.js`);
   }
 });

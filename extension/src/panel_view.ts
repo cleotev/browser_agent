@@ -1,6 +1,8 @@
 // The side panel. It shows stored state and holds a port only to say that it is
 // open. A worker stop closes the port, so the panel connects again.
 
+import type { BrowserView } from "./browser_view.js";
+import { browserPainter, selectBrowser } from "./browser_view.js";
 import { renderPromptBlock, textElement } from "./prompt_view.js";
 import { paintOnChange } from "./repaint.js";
 import type { CallEntry, PanelInputs, PromptRecord } from "./store.js";
@@ -25,6 +27,7 @@ interface StatusView {
 interface PanelView extends StatusView {
   stopNote: boolean;
   prompts: [string, PromptRecord][];
+  browser: BrowserView;
   calls: CallEntry[];
 }
 
@@ -56,6 +59,7 @@ function selectPanel(inputs: PanelInputs, windowId: number | null): PanelView {
     prompts: Object.entries(prompts).filter(
       ([, record]) => record.surface === "panel" && record.panel_window_id === windowId,
     ),
+    browser: selectBrowser(inputs),
     clients: shown.map((id) => ({
       name: clients[id].client_name,
       path: clients[id].client_path,
@@ -146,14 +150,23 @@ function areaPainter<T>(area: HTMLElement, build: (value: T) => HTMLElement[]): 
   };
 }
 
+// The block "This browser" has its own area at the top of the status, because its
+// form keeps state that a repaint of the status must not rebuild.
 function panelPainter(doc: Document): (view: PanelView) => void {
   const area = (): HTMLElement => doc.createElement("div");
-  const [promptArea, statusArea, logArea, stopArea] = [area(), area(), area(), area()];
+  const [promptArea, browserArea, statusArea, logArea, stopArea] = [
+    area(),
+    area(),
+    area(),
+    area(),
+    area(),
+  ];
   logArea.className = "log";
-  doc.body.replaceChildren(promptArea, statusArea, logArea, stopArea);
+  doc.body.replaceChildren(promptArea, browserArea, statusArea, logArea, stopArea);
   const showPrompts = areaPainter(promptArea, (prompts: PanelView["prompts"]) =>
     prompts.map((open) => renderPromptBlock(doc, open)),
   );
+  const showBrowser = browserPainter(doc, browserArea);
   const showStatus = areaPainter(statusArea, (view: StatusView) => renderStatus(doc, view));
   const showLog = areaPainter(logArea, (calls: CallEntry[]) =>
     calls.length > 0 ? [callTable(doc, calls)] : [],
@@ -161,8 +174,9 @@ function panelPainter(doc: Document): (view: PanelView) => void {
   const showStop = areaPainter(stopArea, (stopNote: boolean) =>
     stopNote ? [textElement(doc, "p", STOP_TEXT)] : [],
   );
-  return ({ hostError, noClient, clients, prompts, calls, stopNote }) => {
+  return ({ hostError, noClient, clients, prompts, browser, calls, stopNote }) => {
     showPrompts(prompts);
+    showBrowser(browser);
     showStatus({ hostError, noClient, clients });
     showLog(calls);
     showStop(stopNote);

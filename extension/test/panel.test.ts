@@ -39,6 +39,17 @@ const PROMPT_TEXTS = [
   "Confirm",
   "Decline",
 ];
+const HOST_TEXT = "The LBA host is not set up. Run lba register, then restart Chrome.";
+// The block "This browser" comes first in the status: B2 with a live client and no
+// record, B5 with no live client (spec 17.3, Profile pick).
+const B2 = ["This browser", "Profile", "not recorded", "Pick a profile"];
+const B5 = [
+  "This browser",
+  "Profile",
+  "not recorded",
+  "Start an MCP client, then pick again.",
+  "Pick a profile",
+];
 
 const client = (client_name: string, client_path: string, label: string | null = null) => ({
   client_name,
@@ -87,17 +98,11 @@ function rows(doc: FakeDocument) {
 }
 
 test("renders host not connected", async (t) => {
-  assert.deepEqual(await shown(t, { host_error: HOST_ERROR }), [
-    "The LBA host is not set up. Run lba register, then restart Chrome.",
-  ]);
+  assert.deepEqual(await shown(t, { host_error: HOST_ERROR }), [...B5, HOST_TEXT]);
 });
 
 test("renders no client", async (t) => {
-  assert.deepEqual(await shown(t, {}), [
-    "LBA",
-    "No client is connected.",
-    "This build has no site permissions. Use test pages.",
-  ]);
+  assert.deepEqual(await shown(t, {}), [...B5, ...NO_CLIENT]);
 });
 
 test("renders client connected", async (t) => {
@@ -107,6 +112,7 @@ test("renders client connected", async (t) => {
     call_ring: [call("one")],
   });
   assert.deepEqual(textsOf(doc.body), [
+    ...B2,
     "Client",
     "hermes",
     "Path",
@@ -128,6 +134,7 @@ test("renders client connected", async (t) => {
 test("renders not recorded for a null label", async (t) => {
   const texts = await shown(t, { clients: { [CLIENT]: client("hermes", "/bin/hermes") } });
   assert.deepEqual(texts, [
+    ...B2,
     "Client",
     "hermes",
     "Path",
@@ -147,6 +154,7 @@ test("renders client gone", async (t) => {
     call_ring: [call("one")],
   });
   assert.deepEqual(textsOf(doc.body), [
+    ...B5,
     "Client",
     "hermes (exited)",
     "09:07:03",
@@ -159,13 +167,17 @@ test("renders client gone", async (t) => {
 
 test("a gone client with a set shows with no call", async (t) => {
   assert.deepEqual(await shown(t, { clients: HERMES, gone: [CLIENT], tab_sets: { [CLIENT]: [12] } }), [
+    ...B5,
     "Client",
     "hermes (exited)",
   ]);
 });
 
 test("a gone client with no set and no call does not render", async (t) => {
-  assert.deepEqual(await shown(t, { clients: HERMES, gone: [CLIENT], tab_sets: { [CLIENT]: [] } }), NO_CLIENT);
+  assert.deepEqual(await shown(t, { clients: HERMES, gone: [CLIENT], tab_sets: { [CLIENT]: [] } }), [
+    ...B5,
+    ...NO_CLIENT,
+  ]);
 });
 
 test("the call log stays after the client is gone", async (t) => {
@@ -192,6 +204,7 @@ test("renders the bind prompt", async (t) => {
     "This records a name. It does not start or stop the agent.",
     "Confirm",
     "Decline",
+    ...B5,
     ...NO_CLIENT,
   ]);
 });
@@ -201,7 +214,8 @@ test("renders two clients and each row has the client name", async (t) => {
     clients: { [CLIENT]: client("hermes", "/bin/hermes"), [OTHER_CLIENT]: client("codex", "/bin/codex") },
     call_ring: [call("a"), call("b", { client: OTHER_CLIENT, client_name: "codex" })],
   });
-  assert.deepEqual(findAll(doc.body, "dl").map((block) => textsOf(block).slice(0, 4)), [
+  const clientBlocks = findAll(doc.body, "dl").filter(({ className }) => className === "block");
+  assert.deepEqual(clientBlocks.map((block) => textsOf(block).slice(0, 4)), [
     ["Client", "codex", "Path", "/bin/codex"],
     ["Client", "hermes", "Path", "/bin/hermes"],
   ]);
@@ -238,8 +252,8 @@ test("a call with no site renders an empty cell", async (t) => {
 
 test("the host state hides when a client is live", async (t) => {
   const texts = await shown(t, { host_error: HOST_ERROR, clients: HERMES, gone: [] });
-  assert.equal(texts.includes("The LBA host is not set up. Run lba register, then restart Chrome."), false);
-  assert.equal(texts[0], "Client");
+  assert.equal(texts.includes(HOST_TEXT), false);
+  assert.equal(texts[B2.length], "Client");
 });
 
 test("the host state stays with a gone client and keeps its log", async (t) => {
@@ -249,11 +263,7 @@ test("the host state stays with a gone client and keeps its log", async (t) => {
     gone: [CLIENT],
     call_ring: [call("one")],
   });
-  assert.deepEqual(texts.slice(0, 3), [
-    "The LBA host is not set up. Run lba register, then restart Chrome.",
-    "Client",
-    "hermes (exited)",
-  ]);
+  assert.deepEqual(texts.slice(0, B5.length + 3), [...B5, HOST_TEXT, "Client", "hermes (exited)"]);
   assert.equal(texts.at(-1), "ok");
 });
 
@@ -263,10 +273,10 @@ test("the stop note needs a live client", async (t) => {
 });
 
 const PROMPT_STATES: [string, object, string[]][] = [
-  ["host not connected", { host_error: HOST_ERROR }, ["The LBA host is not set up. Run lba register, then restart Chrome."]],
-  ["no client", {}, NO_CLIENT],
-  ["client connected", { clients: HERMES }, ["Client"]],
-  ["client gone", { clients: HERMES, gone: [CLIENT], tab_sets: { [CLIENT]: [12] } }, ["Client"]],
+  ["host not connected", { host_error: HOST_ERROR }, [...B5, HOST_TEXT]],
+  ["no client", {}, [...B5, ...NO_CLIENT]],
+  ["client connected", { clients: HERMES }, [...B2, "Client"]],
+  ["client gone", { clients: HERMES, gone: [CLIENT], tab_sets: { [CLIENT]: [12] } }, [...B5, "Client"]],
 ];
 
 for (const [name, session, next] of PROMPT_STATES) {
@@ -278,12 +288,12 @@ for (const [name, session, next] of PROMPT_STATES) {
 
 test("a prompt for another window does not render", async (t) => {
   const prompts = { browser: panelPrompt({ panel_window_id: OTHER_WINDOW }) };
-  assert.deepEqual(await shown(t, { prompts }), NO_CLIENT);
+  assert.deepEqual(await shown(t, { prompts }), [...B5, ...NO_CLIENT]);
 });
 
 test("a window surface prompt renders in no panel", async (t) => {
   const prompts = { browser: panelPrompt({ surface: "window", panel_window_id: undefined }) };
-  assert.deepEqual(await shown(t, { prompts }), NO_CLIENT);
+  assert.deepEqual(await shown(t, { prompts }), [...B5, ...NO_CLIENT]);
 });
 
 test("a title with img markup renders as text", async (t) => {
@@ -305,7 +315,7 @@ test("a title with img markup renders as text", async (t) => {
 
   assert.equal(allTags(doc.body).includes("img"), false);
   assert.deepEqual(new Set(allTags(doc.body)), new Set([
-    "body", "section", "p", "div", "button", "dl", "dt", "dd", "table", "tr", "td",
+    "body", "section", "h2", "p", "div", "button", "dl", "dt", "dd", "table", "tr", "td",
   ]));
   const texts = textsOf(doc.body);
   assert.ok(texts.includes(markup("name")));
@@ -325,12 +335,12 @@ test("a title with img markup renders as text", async (t) => {
 
 test("the panel repaints on a storage change", async (t) => {
   const { chrome, doc } = await panelWith(t, {});
-  assert.deepEqual(textsOf(doc.body), NO_CLIENT);
+  assert.deepEqual(textsOf(doc.body), [...B5, ...NO_CLIENT]);
 
   await chrome.storage.session.set({ clients: HERMES });
   await flush();
 
-  assert.equal(textsOf(doc.body)[1], "hermes");
+  assert.ok(find(doc.body, "dd", "hermes"));
 });
 
 test("a ring change keeps the prompt buttons, so a press is not lost", async (t) => {
@@ -385,7 +395,7 @@ test("a burst of changes ends on the final state", async (t) => {
   const second = chrome.storage.session.set({ gone: [CLIENT], tab_sets: { [CLIENT]: [12] } });
   await Promise.all([first, second]);
   await flush();
-  assert.deepEqual(textsOf(doc.body), ["Client", "hermes (exited)"]);
+  assert.deepEqual(textsOf(doc.body), [...B5, "Client", "hermes (exited)"]);
 });
 
 test("the panel holds a port that names its window", async (t) => {
@@ -406,7 +416,7 @@ test("a getCurrent failure opens no port and shows no prompt", async (t) => {
 
   assert.deepEqual(chrome.pagePorts, []);
   assert.equal(textsOf(doc.body).includes("Confirm"), false);
-  assert.equal(textsOf(doc.body)[0], "Client");
+  assert.equal(textsOf(doc.body)[B2.length], "Client");
 });
 
 test("a disconnect with no worker reads the error and tries again", async (t) => {
@@ -484,7 +494,7 @@ test("UC42 an act click call shows as act click in the panel, with no args", asy
 test("the panel entry boots on document", async (t) => {
   const env = bootPage(t, fakeChrome());
   const { doc } = await openEntry(t, env, "panel");
-  assert.deepEqual(textsOf(doc.body), NO_CLIENT);
+  assert.deepEqual(textsOf(doc.body), [...B5, ...NO_CLIENT]);
 });
 
 test("T1 a navigate call shows in the panel as running, then ok", async (t) => {

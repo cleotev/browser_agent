@@ -54,7 +54,8 @@ export interface ClientRecord {
   label: string | null;
   profile_directory: string | null;
   paired: boolean;
-  profiles?: Profile[]; // The profiles of the last hello that had them (spec 17.3, Profile pick, item 1).
+  // The profiles of the last hello that had them (spec 17.3, Profile pick, item 1).
+  profiles?: Profile[];
 }
 
 export interface ClientUpdate {
