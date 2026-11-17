@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { PROTOCOL_VERSION } from "../dist/proto.js";
 import { REPO_DIR } from "./support.ts";
 import {
   bootWorker,
@@ -51,11 +52,11 @@ test("port open sends one hello with three fields", async (t) => {
   const { chrome, port } = await bootWorker(t);
   assert.equal(port.posted.length, 1);
   assert.deepEqual(port.posted[0], {
-    v: 1,
+    v: PROTOCOL_VERSION,
     type: "event",
     name: "hello",
     from: "extension",
-    protocol_version: 1,
+    protocol_version: PROTOCOL_VERSION,
     browser_id: chrome.storage.local.data.browser_id,
     extension_version: chrome.runtime.getManifest().version,
   });
@@ -335,7 +336,7 @@ test("a daemon hello on the new link takes the client off the gone list", async 
 test("sendEvent with no port returns false", async (t) => {
   const env = await bootWorker(t);
   const { port } = env;
-  const event = { name: "group_lost" };
+  const event = { name: "group_lost", client: CLIENT, tab_ids: [12] };
   assert.equal(env.mods.native.sendEvent(event), true);
   port.close();
   assert.equal(env.mods.native.sendEvent(event), false);

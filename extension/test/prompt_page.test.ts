@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
+import { PROTOCOL_VERSION } from "../dist/proto.js";
 import {
   bindPrompt,
   bindResult,
@@ -260,7 +261,7 @@ test("HOP bind_prompt control to bind_result frame through a Confirm click", asy
   env.port.deliver({ ...fixture, id: "hop", client: CLIENT, args });
   await flush();
   assert.deepEqual(responseTo(env.port, "hop"), {
-    v: 1,
+    v: PROTOCOL_VERSION,
     type: "response",
     ok: true,
     id: "hop",
@@ -283,7 +284,7 @@ test("HOP bind_prompt control to bind_result frame through a Confirm click", asy
 
   assert.deepEqual(results(env), [
     {
-      v: 1,
+      v: PROTOCOL_VERSION,
       type: "event",
       name: "bind_result",
       browser_id: "browser-hop",

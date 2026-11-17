@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
+import { PROTOCOL_VERSION } from "../dist/proto.js";
 import {
   bootWorker,
   CLIENT,
@@ -24,6 +25,7 @@ const LIMIT = 30_000;
 const NO_TAB_FIX = "Call tab_open to get a new tab.";
 const RETRY_FIX = "Call the tool again. If it fails again, tell the user.";
 const TIMEOUT_FIX = "Call the tool again. If it times out again, tell the user.";
+const OTHER = PROTOCOL_VERSION + 1; // The version of a later build.
 
 function unknownTab(tab: unknown) {
   return {
@@ -37,7 +39,7 @@ function unknownTab(tab: unknown) {
 function mismatch(daemon: number, side: string) {
   return {
     code: "protocol_mismatch",
-    message: `daemon protocol ${daemon}, extension protocol 1`,
+    message: `daemon protocol ${daemon}, extension protocol ${PROTOCOL_VERSION}`,
     fix: `Rebuild ${side}, then restart the client.`,
     source: "builtin",
   };
@@ -101,7 +103,7 @@ test("ping gets an answer with the same id", async (t) => {
   const env = await bootWorker(t);
   env.port.deliver(ping("ping-1"));
   assert.deepEqual(responseTo(env.port, "ping-1"), {
-    v: 1,
+    v: PROTOCOL_VERSION,
     type: "response",
     ok: true,
     id: "ping-1",
@@ -145,7 +147,7 @@ test("HOP bind_prompt args reach the handler, and the answer is generic", async 
   await flush();
   assert.deepEqual(calls, [{ id: "bind-1", client: "777", name: "bind_prompt", args: frame.args }]);
   assert.deepEqual(responseTo(env.port, "bind-1"), {
-    v: 1,
+    v: PROTOCOL_VERSION,
     type: "response",
     ok: true,
     id: "bind-1",
@@ -186,7 +188,7 @@ test("HOP response carries id, client, and cdp", async (t) => {
   env.port.deliver(request("bad-1", "bad"));
   await flush();
   assert.deepEqual(responseTo(env.port, "good-1"), {
-    v: 1,
+    v: PROTOCOL_VERSION,
     type: "response",
     ok: true,
     id: "good-1",
@@ -195,7 +197,7 @@ test("HOP response carries id, client, and cdp", async (t) => {
     cdp: ["Page.navigate"],
   });
   assert.deepEqual(responseTo(env.port, "bad-1"), {
-    v: 1,
+    v: PROTOCOL_VERSION,
     type: "response",
     ok: false,
     id: "bad-1",
@@ -265,17 +267,17 @@ test("tab_id table: a bad value gets unknown_tab, and null and absent skip the c
 
 test("request with a higher v returns protocol_mismatch with both versions", async (t) => {
   const { calls, env } = await bootRecording(t, "x");
-  env.port.deliver(request("r", "x", {}, { v: 2 }));
+  env.port.deliver(request("r", "x", {}, { v: OTHER }));
   await flush();
-  assert.deepEqual(responseTo(env.port, "r").error, mismatch(2, "the extension"));
+  assert.deepEqual(responseTo(env.port, "r").error, mismatch(OTHER, "the extension"));
   assert.equal(calls.length, 0);
 });
 
 test("request with a lower v names lba in the fix", async (t) => {
   const env = await bootWorker(t);
-  env.port.deliver(request("r", "x", {}, { v: 0 }));
+  env.port.deliver(request("r", "x", {}, { v: PROTOCOL_VERSION - 1 }));
   await flush();
-  assert.deepEqual(responseTo(env.port, "r").error, mismatch(0, "lba"));
+  assert.deepEqual(responseTo(env.port, "r").error, mismatch(PROTOCOL_VERSION - 1, "lba"));
 });
 
 test("a request with a non-number v counts as version 0", async (t) => {
@@ -287,10 +289,10 @@ test("a request with a non-number v counts as version 0", async (t) => {
 
 test("hello with another protocol_version and matching v refuses requests", async (t) => {
   const { calls, env } = await bootRecording(t, "x");
-  env.port.deliver(daemonHello({ protocol_version: 2 }));
+  env.port.deliver(daemonHello({ protocol_version: OTHER }));
   env.port.deliver(request("r", "x"));
   await flush();
-  assert.deepEqual(responseTo(env.port, "r").error, mismatch(2, "the extension"));
+  assert.deepEqual(responseTo(env.port, "r").error, mismatch(OTHER, "the extension"));
   assert.equal(calls.length, 0);
 
   env.port.deliver(request("other-client", "x", {}, { client: "777" }));
@@ -302,7 +304,7 @@ test("a repeat hello with the right version clears the mismatch", async (t) => {
   const env = await bootWorker(t, {
     before: ({ dispatch }) => dispatch.registerTool("x", okTool),
   });
-  env.port.deliver(daemonHello({ protocol_version: 2 }));
+  env.port.deliver(daemonHello({ protocol_version: OTHER }));
   env.port.deliver(daemonHello());
   env.port.deliver(request("r", "x"));
   await flush();
@@ -313,13 +315,13 @@ test("client_gone and link loss forget the hello version", async (t) => {
   const env = await bootWorker(t, {
     before: ({ dispatch }) => dispatch.registerTool("x", okTool),
   });
-  env.port.deliver(daemonHello({ protocol_version: 2 }));
+  env.port.deliver(daemonHello({ protocol_version: OTHER }));
   env.port.deliver(clientGone());
   env.port.deliver(request("after-gone", "x"));
   await flush();
   assert.equal(responseTo(env.port, "after-gone").ok, true);
 
-  env.port.deliver(daemonHello({ protocol_version: 2 }));
+  env.port.deliver(daemonHello({ protocol_version: OTHER }));
   env.port.deliver(request("before-loss", "x"));
   await flush();
   assert.equal(responseTo(env.port, "before-loss").ok, false);
@@ -332,27 +334,27 @@ test("client_gone and link loss forget the hello version", async (t) => {
 
 test("ping is answered under a mismatch", async (t) => {
   const env = await bootWorker(t);
-  env.port.deliver(daemonHello({ protocol_version: 2 }));
+  env.port.deliver(daemonHello({ protocol_version: OTHER }));
   env.port.deliver(ping("hello-mismatch"));
-  env.port.deliver(ping("v-mismatch", { v: 2 }));
+  env.port.deliver(ping("v-mismatch", { v: OTHER }));
   assert.equal(responseTo(env.port, "hello-mismatch").ok, true);
   assert.equal(responseTo(env.port, "v-mismatch").ok, true);
 });
 
 test("inner browser_status returns protocol_mismatch under a mismatch", async (t) => {
   const env = await bootWorker(t);
-  env.port.deliver(daemonHello({ protocol_version: 2 }));
+  env.port.deliver(daemonHello({ protocol_version: OTHER }));
   env.port.deliver(innerStatus("r"));
   await flush();
-  assert.deepEqual(responseTo(env.port, "r").error, mismatch(2, "the extension"));
+  assert.deepEqual(responseTo(env.port, "r").error, mismatch(OTHER, "the extension"));
 });
 
 test("a mismatch stays open and each call gets the error", async (t) => {
   const env = await bootWorker(t);
   for (const id of ["a", "b", "c"]) {
-    env.port.deliver(request(id, "x", {}, { v: 2 }));
+    env.port.deliver(request(id, "x", {}, { v: OTHER }));
     await tick(env, 1_000);
-    assert.deepEqual(responseTo(env.port, id).error, mismatch(2, "the extension"));
+    assert.deepEqual(responseTo(env.port, id).error, mismatch(OTHER, "the extension"));
   }
   assert.equal(env.chrome.ports.length, 1);
   assert.equal(env.port.closed, false);
@@ -907,7 +909,7 @@ test("onCall sees a refused call end", async (t) => {
   const env = await bootWorker(t, {
     before: ({ dispatch }) => dispatch.onCall((event: unknown) => void events.push(event)),
   });
-  env.port.deliver(request("r", "x", {}, { v: 2 }));
+  env.port.deliver(request("r", "x", {}, { v: OTHER }));
   await flush();
   assert.deepEqual(events.map((e) => e.phase), ["start", "end"]);
   assert.equal(events[1].response.error.code, "protocol_mismatch");

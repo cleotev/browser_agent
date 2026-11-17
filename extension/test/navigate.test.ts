@@ -823,14 +823,15 @@ test("no path sends Page.enable, and each sends only its own commands", async (t
   assert.deepEqual(responseTo(env.port, "back").cdp, [HISTORY, ENTRY]);
 });
 
-test("link_click never appears", async (t) => {
+test("the M1 navigate code sends no link_click yet", async (t) => {
   const { env, tabId } = await bootNav(t);
   await driveBoth(env, tabId);
   assert.equal(responseTo(env.port, "nav").result.result.method, "direct");
   assert.equal(responseTo(env.port, "back").result.result.method, "history");
   const fixture = readFixture("results/navigate.json");
   fixture.result.method = "link_click";
-  assert.throws(() => validateResult("navigate", fixture));
+  validateResult("navigate", fixture); // The schema accepts the method.
+  // The link_click issue changes this check when navigate starts to send the method.
   for (const file of ["nav_method.js", join("tools", "navigate.js")]) {
     assert.equal(readFileSync(join(EXT_DIR, "dist", file), "utf8").includes("link_click"), false);
   }
