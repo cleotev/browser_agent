@@ -5,7 +5,7 @@
 // Each attach turns on Page and auto-attach, and one router takes the events of the
 // tab and of its frame sessions (spec 17.3, Frames, Dialogs, and CDP).
 
-import { ToolError, objectOf, runHook, text, timeoutError, unknownTabError } from "./dispatch.js";
+import { ToolError, endForTab, objectOf, runHook, text, timeoutError, unknownTabError } from "./dispatch.js";
 import type { CallEvent, ToolCall } from "./dispatch.js";
 import { detachAccepted, detachedError, mapFailure, staleSessionError } from "./cdp_errors.js";
 import { dialogClosed, dialogOf, dialogOpened, raceDialog, resetDialog } from "./dialog.js";
@@ -391,6 +391,10 @@ export function handleDetach(
   const { tabId } = source;
   if (tabId === undefined || !unlink(tabId)) return;
   cut(tabId);
+  // An open act ends now, also in a pause of its quiet wait (UC34, UC36).
+  lostError(tabId)
+    .then((error) => endForTab(tabId, error))
+    .catch(console.error);
   pending.set(tabId, reason);
   timer ??= setTimeout(() => {
     flush().catch(console.error);

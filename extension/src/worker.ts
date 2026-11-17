@@ -2,19 +2,22 @@
 // worker only for listeners registered in the first turn, so nothing here awaits.
 
 import { handleStorageChange, refreshBadge } from "./badge.js";
-import { detachAll, handleDetach, handleEvent, resetTab, stampCall } from "./cdp.js";
+import { detachAll, handleDetach, handleEvent, onResetTab, resetTab, stampCall } from "./cdp.js";
 import { dropDialogMark, onDialogOpen } from "./dialog.js";
 import {
   endForDialog,
+  endForTab,
   forgetActionEnd,
   onCall,
   onClientGone,
   onClientUpdate,
   registerControl,
   registerTool,
+  unknownTabError,
 } from "./dispatch.js";
 import { dropClient, handleTabUpdated, orphanGroups, retitleGroups } from "./group.js";
 import { dropTab, forgetLosses } from "./group_lost.js";
+import { dropInput } from "./input.js";
 import {
   ALARM_PERIOD_MINUTES,
   RETRY_ALARM,
@@ -33,6 +36,7 @@ import {
 } from "./prompt_router.js";
 import { markCallsLost, recordCall } from "./ring.js";
 import { forgetGroup } from "./store.js";
+import { act } from "./tools/act.js";
 import { find } from "./tools/find.js";
 import { navigate } from "./tools/navigate.js";
 import { pageText } from "./tools/pageText.js";
@@ -51,6 +55,7 @@ registerTool("page_text", pageText);
 registerTool("screenshot", screenshot);
 registerTool("read_page", readPage);
 registerTool("find", find);
+registerTool("act", act);
 registerControl("bind_prompt", handleBindPrompt);
 
 const wake = (): void => {
@@ -77,11 +82,14 @@ onClientGone(dropClient);
 onClientGone(withdrawClient);
 onClientUpdate(retitleGroups);
 onDialogOpen(endForDialog);
+onResetTab(dropInput);
 chrome.debugger.onDetach.addListener(handleDetach);
 chrome.debugger.onEvent.addListener(handleEvent);
 // A tab close is a detach path, and the tab keeps no dialog mark (spec 17.3, Reset)
-// and no generation or ref number (spec 17.3, Refs, record item 8).
+// and no generation or ref number (spec 17.3, Refs, record item 8). An open act of
+// the tab ends with unknown_tab at once (UC36).
 chrome.tabs.onRemoved.addListener((tabId) => {
+  endForTab(tabId, unknownTabError(tabId));
   resetTab(tabId);
   dropDialogMark(tabId);
   forgetActionEnd(tabId);
