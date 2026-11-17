@@ -1,6 +1,7 @@
 // The CDP state of each attached tab, in worker memory. A new link makes the state,
 // and resetTab drops it, so the next attach starts clean (spec 17.3, Reset). A leaf
-// module: cdp.ts writes it, and the tool handlers read it.
+// module: cdp.ts writes it, and the tool handlers read it. The one exception is the
+// shot, which screenshot writes through keepShot.
 
 // A frame session from Target.attachedToTarget (spec 17.3, Frames). `on` holds the
 // commands that are on in that session, and the send of cdp.ts reads it, so no
@@ -20,12 +21,26 @@ export interface FrameInfo {
   sessionId?: string;
 }
 
+// The last screenshot of the tab, for the point rule of D42 (spec 17.3, Tool inputs,
+// field rule 2). `scale` is s, the image pixels for each CSS pixel, and `width` and
+// `height` are the image size. `loaderId` is the top document's at the screenshot.
+export interface Shot {
+  scale: number;
+  width: number;
+  height: number;
+  loaderId?: string;
+}
+
 export interface TabState {
   client: string; // The client whose call made the link.
   on: Set<string>; // The commands that are on in the top session.
   sessions: Map<string, FrameSession>;
   frames: Map<string, FrameInfo>;
   frameEvents: number;
+  // The frame of the last Page.frameNavigated of the top session with no parent. The
+  // newest one counts, because an old entry of a top frame can stay in the frame map.
+  topFrameId?: string;
+  shot?: Shot;
 }
 
 const states = new Map<number, TabState>();
@@ -62,6 +77,26 @@ export function enabledIn(tabId: number, sessionId?: string): Set<string> | unde
 
 export function frameOf(tabId: number, frameId: string): FrameInfo | undefined {
   return states.get(tabId)?.frames.get(frameId);
+}
+
+// The loader id of the top document. It is absent until a Page.frameNavigated of the
+// top frame since the attach, and the attach starts a new state, so absent still names
+// one document.
+export function topLoaderId(tabId: number): string | undefined {
+  const state = states.get(tabId);
+  return state?.topFrameId === undefined ? undefined : state.frames.get(state.topFrameId)?.loaderId;
+}
+
+// The shot goes only to the state of the link that took it. A tab that lost that link
+// during the call keeps nothing, also when a newer link has a new state.
+export function keepShot(tabId: number, state: TabState | undefined, shot: Shot): void {
+  if (state !== undefined && states.get(tabId) === state) state.shot = shot;
+}
+
+// The last screenshot of the tab, only while its document is the top document.
+export function shotOf(tabId: number): Shot | undefined {
+  const shot = states.get(tabId)?.shot;
+  return shot !== undefined && shot.loaderId === topLoaderId(tabId) ? shot : undefined;
 }
 
 // The count of Page.frameNavigated, Page.frameStartedLoading, and Page.loadEventFired
