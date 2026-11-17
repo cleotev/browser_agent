@@ -1,7 +1,13 @@
 // Worker state in chrome.storage. The worker's memory is only a cache, because
 // Chrome can stop the worker at any time. Only the worker writes here.
 
-import type { ActAction, ControlBindPrompt, EventBindResult, EventHelloDaemon } from "./proto.js";
+import type {
+  ActAction,
+  ControlBindPrompt,
+  EventBindResult,
+  EventHelloDaemon,
+  Profile,
+} from "./proto.js";
 
 export const STORAGE_KEYS = {
   browserId: "browser_id",
@@ -48,6 +54,7 @@ export interface ClientRecord {
   label: string | null;
   profile_directory: string | null;
   paired: boolean;
+  profiles?: Profile[]; // The profiles of the last hello that had them (spec 17.3, Profile pick, item 1).
 }
 
 export interface ClientUpdate {
@@ -63,7 +70,7 @@ export interface HostError {
 
 export type HelloFields = Pick<
   EventHelloDaemon,
-  "client_name" | "client_path" | "label" | "profile_directory" | "paired"
+  "client_name" | "client_path" | "label" | "profile_directory" | "paired" | "profiles"
 >;
 
 // Client, then window id, then group id.
@@ -91,6 +98,22 @@ export interface PromptAnswerMessage {
   type: "prompt_answer";
   browser_id: string;
   answer: EventBindResult["answer"];
+}
+
+// A pick of the side panel, for the worker to send as a bind_pick.
+export interface BindPickMessage {
+  type: "bind_pick";
+  profile_directory: string;
+  label: string;
+}
+
+const LABEL_MAX = 40; // $defs/label maxLength in schema/messages.schema.json.
+
+// The label rule of the pick (spec 17.3, Profile pick, item 2), in code points, as
+// the schema maxLength and the daemon count them.
+export function labelOk(label: string): boolean {
+  const length = [...label].length;
+  return length >= 1 && length <= LABEL_MAX;
 }
 
 // `action` is only on an act (spec 17.3, UI state C1). An entry still holds no args.
@@ -191,10 +214,24 @@ export function updateRing(
   });
 }
 
+// Frames are not checked against the schema here, so an entry that is not a
+// directory and a name drops out and cannot break the panel. A value that is not a
+// list is no list.
+function profilesOf(value: unknown): Profile[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  return value.flatMap((entry: unknown) => {
+    const { directory, name } = (entry ?? {}) as Partial<Record<keyof Profile, unknown>>;
+    return typeof directory === "string" && typeof name === "string" ? [{ directory, name }] : [];
+  });
+}
+
+// A list in the hello replaces the stored one, also an empty list, and a hello with
+// no list keeps it, as with the label.
 export function upsertClient(client: string, hello: HelloFields): Promise<ClientUpdate> {
   return enqueue(async () => {
     const { clients = {}, gone = [] } = await readItems(STORAGE_KEYS.clients, STORAGE_KEYS.gone);
     const previous = clients[client] ?? null;
+    const profiles = profilesOf(hello.profiles) ?? previous?.profiles;
     const record: ClientRecord = {
       client_name: hello.client_name,
       client_path: hello.client_path,
@@ -204,6 +241,7 @@ export function upsertClient(client: string, hello: HelloFields): Promise<Client
           ? (previous?.profile_directory ?? null)
           : hello.profile_directory,
       paired: hello.paired ?? previous?.paired ?? false,
+      ...(profiles === undefined ? {} : { profiles }),
     };
     await chrome.storage.session.set({
       [STORAGE_KEYS.clients]: { ...clients, [client]: record },
@@ -215,6 +253,14 @@ export function upsertClient(client: string, hello: HelloFields): Promise<Client
 
 export function getClients(): Promise<Record<string, ClientRecord>> {
   return enqueue(async () => (await readSession<Clients>(STORAGE_KEYS.clients)) ?? {});
+}
+
+// Whether a daemon can hear a pick: a client that is not gone.
+export function hasLiveClient(): Promise<boolean> {
+  return enqueue(async () => {
+    const { clients = {}, gone = [] } = await readItems(STORAGE_KEYS.clients, STORAGE_KEYS.gone);
+    return Object.keys(clients).some((id) => !gone.includes(id));
+  });
 }
 
 // The gone check and the write share one step, so a client_gone cannot land
