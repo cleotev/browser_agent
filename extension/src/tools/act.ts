@@ -320,8 +320,8 @@ const keyAction: ActStep = (session, call) => {
 // The answer to a JavaScript dialog (spec 17.3, Dialogs, item 5). No focus emulation,
 // because Page.handleJavaScriptDialog is a browser command (Click, item 1). Then the
 // input reply of the act that met the dialog, if one is out, and the quiet wait. A
-// dialog that Chrome did not report, as one open before Page.enable or at a detach (the
-// mark), has no state here and gets bad_args; #163 decides its answer.
+// dialog that Chrome did not report, as one open before Page.enable or at a detach, is
+// a mark, and withCall returns dialog_open for it before this step (items 7 and 9).
 const answerDialog: ActStep = async (session, call) => {
   const tabId = call.args.tab_id as number;
   if (dialogOf(tabId) === null) throw new ToolError(noDialogError());

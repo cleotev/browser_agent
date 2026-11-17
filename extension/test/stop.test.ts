@@ -19,6 +19,7 @@ import {
   fakeChrome,
   FIRST_WINDOW,
   flush,
+  holdEnable,
   never,
   NO_GROUP,
   openPanel,
@@ -284,4 +285,46 @@ test("another menu item and another command do nothing", async (t) => {
   await flush();
   assert.equal("stopped" in env.chrome.storage.session.data, false);
   assert.equal(env.chrome.action.text, "ON");
+});
+
+// --- A dialog open at a Stop (#163; spec 17.3, Dialogs, item 7)
+
+test("a dialog open at a Stop: no request attaches while stopped, and after Resume each request gets dialog_open with the person fix until Page.enable answers", async (t) => {
+  const env = await bootStop(t);
+  const read = (id: string) => env.port.deliver(request(id, "read_page", { tab_id: TAB, filter: "all" }));
+  read("before");
+  await flush();
+  assert.equal(responseTo(env.port, "before").ok, true);
+  const opening = { url: PAGE_URL, message: "Sure?", type: "confirm", hasBrowserHandler: false };
+  env.chrome.debugger.emit(TAB, "Page.javascriptDialogOpening", opening);
+  await flush();
+
+  await pressShortcut(env);
+  read("stopped");
+  await flush();
+  assert.deepEqual(responseTo(env.port, "stopped").error, STOPPED);
+  assert.deepEqual(env.mods.dialog.dialogMark(TAB), { type: "confirm", message: "Sure?" });
+  assert.deepEqual(env.chrome.debugger.loggedTabs("attach"), [TAB], "no attach while stopped");
+
+  env.chrome.contextMenus.click(); // Resume.
+  await flush();
+  const enable = holdEnable(env.chrome); // Chrome does not report the dialog (I2).
+  read("resumed");
+  await flush();
+  await tick(env, env.mods.cdp.ENABLE_LIMIT_MS);
+  const resumed = responseTo(env.port, "resumed");
+  assert.deepEqual(resumed.error, {
+    code: "dialog_open",
+    message: `A confirm dialog is open on tab ${TAB}.`,
+    fix: "Ask the user to answer the dialog in Chrome, then call again.",
+    source: "builtin",
+  });
+  assert.deepEqual(resumed.page, { untrusted: true, dialog: { type: "confirm", message: "Sure?" } });
+
+  enable.resolve(); // The person answered the dialog.
+  await flush();
+  read("after");
+  await flush();
+  assert.equal(responseTo(env.port, "after").ok, true);
+  assert.equal(env.mods.dialog.dialogMark(TAB), null);
 });

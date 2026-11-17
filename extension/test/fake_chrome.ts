@@ -480,7 +480,7 @@ export const POPUP_URL = "http://127.0.0.1:8765/m2/popup.html";
 // and groups are on the fake chrome, so they outlive a restart of the worker. A tab
 // with no entry in `state` is in no group, in the first window.
 function fakeTabStrip(closePanel: (windowId: number) => void) {
-  const tabFailures = callFailures<"group" | "ungroup" | "query" | "get" | "create" | "remove">();
+  const tabFailures = callFailures<"group" | "ungroup" | "query" | "get" | "create" | "update" | "remove">();
   const groupFailures = callFailures<"get" | "update" | "query">();
   const windowFailures = callFailures<WindowOp>();
   let nextGroup = 100;
@@ -617,6 +617,7 @@ function fakeTabStrip(closePanel: (windowId: number) => void) {
     groupCalls: [] as GroupOptions[],
     ungroupCalls: [] as number[],
     createCalls: [] as { windowId?: number; url?: string; active?: boolean }[],
+    updateCalls: [] as { tabId: number; url?: string }[],
     removeCalls: [] as number[],
     failNext: tabFailures.failNext,
     onRemoved: new FakeEvent(),
@@ -642,6 +643,18 @@ function fakeTabStrip(closePanel: (windowId: number) => void) {
         throw new Error(`No window with id: ${windowId}.`);
       }
       return addTab(windowId, url);
+    },
+
+    // A url starts a load, as Chrome does: the tab is loading until finishLoad.
+    async update(tabId: number, properties: { url?: string }) {
+      tabs.updateCalls.push({ tabId, ...structuredClone(properties) });
+      await flush(1);
+      tabFailures.check("update");
+      if (tabs.closed.has(tabId)) throw new Error(`No tab with id: ${tabId}.`);
+      const tab = { ...tabOf(tabId), status: "loading", pendingUrl: properties.url };
+      tabs.state.set(tabId, tab);
+      tabs.onUpdated.fire(tabId, { status: "loading" }, { id: tabId, ...tab });
+      return { id: tabId, ...tab };
     },
 
     async remove(tabId: number) {
@@ -1280,6 +1293,14 @@ export function holdFirst(target: any, method: string) {
     return real(...args);
   };
   return gate;
+}
+
+// A Page.enable that waits for `resolve`, as Chrome's while a dialog that it does not
+// report is open (spec 17.3, the I2 record).
+export function holdEnable(chrome: FakeChrome) {
+  const held = Promise.withResolvers<void>();
+  chrome.debugger.results.set("Page.enable", () => held.promise);
+  return held;
 }
 
 export function stubNavigator(t: TestContext, userAgentData: unknown) {

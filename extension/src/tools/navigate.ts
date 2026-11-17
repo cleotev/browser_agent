@@ -5,7 +5,7 @@
 import { type CdpSession, withCall } from "../cdp.js";
 import type { ToolHandler } from "../dispatch.js";
 import { ToolError } from "../dispatch.js";
-import { waitForLoad } from "../load_wait.js";
+import { loadAfter, waitForLoad } from "../load_wait.js";
 import { goTo, type Method } from "../nav_method.js";
 import { loadedPage } from "../tab_read.js";
 
@@ -27,16 +27,10 @@ async function settle(tabId: number): Promise<void> {
   }
 }
 
-// A complete can come before the reply, and the reply can carry errorText. The read
-// after the reply catches a complete of the old page: the reply means that the
-// navigation has started, so the status is the new page's (unverified).
+// The reply can carry errorText.
 async function load(session: CdpSession, tabId: number, target: string): Promise<Method> {
-  let sent!: Promise<Method>; // `start` runs in the executor, so this is set.
   try {
-    await waitForLoad(tabId, { start: () => (sent = goTo(session, tabId, target)) });
-    const method = await sent;
-    await waitForLoad(tabId);
-    return method;
+    return await loadAfter(tabId, () => goTo(session, tabId, target));
   } catch (thrown) {
     if (codeOf(thrown) === "navigate_failed") await settle(tabId);
     throw thrown;
