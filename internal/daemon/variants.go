@@ -150,19 +150,31 @@ func (row *variantRow) fields() []string {
 	return all
 }
 
-// check applies the row of the selector value after the field checks, so each
-// present value has its form: an unused field, then each choice, then the required
-// fields, then the value rule.
+// unused refuses the first field, by sorted name, that the row of the selector
+// value does not use. It runs before the value checks, so a model removes such a
+// field before it fixes the value of it (spec 17.3: the fix names the fields of the
+// action). A selector value with no row passes here, and its value check refuses it.
+func (vt *variantTable) unused(values map[string]json.RawMessage) *proto.Error {
+	row, s := vt.pick(values)
+	if row == nil {
+		return nil
+	}
+	takes := slices.Concat(vt.common, row.fields())
+	for _, key := range slices.Sorted(maps.Keys(values)) {
+		if !slices.Contains(takes, key) {
+			return new(fieldRefusal(vt.label+s+" does not use "+key, vt.fix(row, s)))
+		}
+	}
+	return nil
+}
+
+// check applies the row of the selector value after unused and the field checks,
+// so each present field is one of the row and has its form: each choice, then the
+// required fields, then the value rule.
 func (vt *variantTable) check(values map[string]json.RawMessage) *proto.Error {
 	row, s := vt.pick(values)
 	subject, fix := vt.label+s, vt.fix(row, s)
 	has := func(name string) bool { _, ok := values[name]; return ok }
-	takes := slices.Concat(vt.common, row.fields())
-	for _, key := range slices.Sorted(maps.Keys(values)) {
-		if !slices.Contains(takes, key) {
-			return new(fieldRefusal(subject+" does not use "+key, fix))
-		}
-	}
 	for _, c := range row.choices {
 		var present []string // The first present field of each group.
 		for _, g := range c.groups {

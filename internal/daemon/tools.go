@@ -146,7 +146,7 @@ var toolTable = []toolDef{
 			{name: "point", kind: kindPoint, desc: "Target: a point in the pixels of the last screenshot, else of the viewport.", log: true},
 			{name: "text", kind: kindText, high: maxActText, desc: "type: the text to enter. dialog: the answer to a prompt."},
 			{name: "key", kind: kindKey, words: namedKeys, desc: "key: one character, or " + orWords(namedKeys) + ".", log: true},
-			{name: "modifiers", kind: kindEnumSet, words: modifierNames, desc: "Keys to hold during a click, hover, or key action.", log: true},
+			{name: "modifiers", kind: kindEnumSet, words: modifierNames, desc: "Keys to hold during a click, double_click, right_click, hover, or key.", log: true},
 			{name: "dx", kind: kindInteger, low: -100_000, high: 100_000, desc: "scroll: pixels to the right. Negative goes left.", log: true},
 			{name: "dy", kind: kindInteger, low: -100_000, high: 100_000, desc: "scroll: pixels down. Negative goes up.", log: true},
 			{name: "option", kind: kindText, low: 1, high: 500, desc: "select: the label or the value of the option."},

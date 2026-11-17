@@ -39,8 +39,9 @@ func canonicalArgs(raw json.RawMessage) []byte {
 
 // checkArgs checks raw against def before anything leaves the daemon. It reports
 // the first failure in a fixed order: not an object, a duplicate key, an extra key
-// by sorted name, a missing key by table order, a bad value by table order, then
-// the variant rule of the tool. So one call always gives one text. A null value is
+// by sorted name, a missing key by table order, a field that the action does not
+// use, a bad value by table order, then the rest of the variant rule of the tool.
+// So one call always gives one text. A null value is
 // bad for any field, because the spec rule for null covers only the whole argument
 // block.
 func checkArgs(def *toolDef, raw json.RawMessage) (checkedArgs, *proto.Error) {
@@ -61,6 +62,11 @@ func checkArgs(def *toolDef, raw json.RawMessage) (checkedArgs, *proto.Error) {
 			return checkedArgs{}, new(fieldRefusal(f.name+" is required", "Add "+f.name+": "+f.wants()+"."))
 		}
 	}
+	if def.variants != nil {
+		if refusal := def.variants.unused(values); refusal != nil {
+			return checkedArgs{}, refusal
+		}
+	}
 	args := checkedArgs{Raw: canonicalArgs(raw), Quiet: def.quiet}
 	for _, f := range def.fields {
 		if value, ok := values[f.name]; ok {
@@ -69,8 +75,6 @@ func checkArgs(def *toolDef, raw json.RawMessage) (checkedArgs, *proto.Error) {
 			}
 		}
 	}
-	// The variant rule comes after the value checks, so a bad value of a field
-	// that the action does not use gets the value refusal first.
 	if def.variants != nil {
 		if refusal := def.variants.check(values); refusal != nil {
 			return checkedArgs{}, refusal

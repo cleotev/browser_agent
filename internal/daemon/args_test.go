@@ -162,10 +162,14 @@ func TestCheckArgsOrderIsFixed(t *testing.T) {
 		{"navigate", `{"z":1,"a":1}`, `"a"`},
 		{"navigate", `{"tab_id":"x"}`, "url is required"},
 		{"navigate", `{"url":5,"tab_id":"x"}`, "tab_id must be"},
-		// A bad value comes before the variant rule, also for a field that the
-		// action does not use.
-		{"act", `{"action":"click","ref":"button.buy","tab_id":12,"text":"x"}`, "ref must be"},
-		{"act", `{"action":"click","ref":"e1","tab_id":12,"text":5}`, "text must be"},
+		// A field that the action does not use comes before a bad value, also its
+		// own. The rest of the variant rule comes after the values.
+		{"act", `{"action":"click","ref":"button.buy","tab_id":12,"text":"x"}`, "click does not use text"},
+		{"act", `{"action":"click","ref":"e1","tab_id":12,"text":5}`, "click does not use text"},
+		{"act", `{"action":"click","ref":"button.buy","tab_id":12}`, "ref must be"},
+		{"act", `{"action":"click","ref":"button.buy","point":{"x":1,"y":2},"tab_id":12}`, "ref must be"},
+		{"act", `{"action":"click","tab_id":12,"to_ref":"#buy"}`, "click does not use to_ref"},
+		{"act", `{"action":"type_secret","ref":"e1","tab_id":12,"text":5}`, "action must be"},
 		{"act", `{"action":"click","ref":"e1","tab_id":12,"text":"x"}`, "click does not use text"},
 		{"act", `{"action":"click","tab_id":12,"text":"x"}`, "click does not use text"},
 		{"act", `{"action":"type_secret","x":1}`, `"x"`},
