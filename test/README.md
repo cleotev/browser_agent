@@ -8,8 +8,8 @@ The issue numbers are the planned users, from the plan of #5.
 
 | Path | What it is | Planned users |
 |---|---|---|
-| `test/server` | Page server. It logs one JSON line for each request. | #17 (`/204`), #20 (header log), #21, #22, #23, gate scripts |
-| `test/pages` | Fixed test pages for `test/server`. | The same as `test/server` |
+| `test/server` | Page server on `127.0.0.1` and `[::1]` with one port, so `localhost` reaches it. It logs one JSON line for each request, with the `Host`. | #17 (`/204`), #20 (header log), #21, #22, #23, gate scripts. M2.1: #123, #139 to #146 |
+| `test/pages` | Fixed test pages for `test/server`. `m2/` holds the M2.1 pages. | The same as `test/server` |
 | `test/probe` | MCP client on raw JSON lines. It runs a call list and prints what the server did. | #11, #21, #22, #23, gate scripts |
 | `test/fakeserver` | Stub MCP server that misbehaves on command. | The tests of `test/probe` |
 | `test/fakeext` | Library. A scripted fake extension on the native messaging link. | #7, #16, #17, #19, #21, #23 |
@@ -61,23 +61,39 @@ done
 | Flag | Default | Meaning |
 |---|---|---|
 | `--addr` | `127.0.0.1:8765` | Listen address. `127.0.0.1:0` picks a free port. |
+| `--addr6` | `[::1]` | Second listen host: an IP address with no port. `[::1]` and `::1` are the same. It gets the port of `--addr`. `""` turns it off. |
 | `--pages` | `<root>/test/pages` | Pages directory. |
 | `--log` | stdout | Log file, opened with append and create. |
 | `--slow-delay` | `2s` | Delay of `/slow.html`. It must be above 0. |
 
+**Two listeners.** The server binds `--addr` first, then `--addr6` on the port that `--addr` got. One port serves both hosts, so `localhost:P` reaches the server whichever address the browser tries first. When `--addr` asks for a free port (port 0, or an empty port) and that port is taken on the second host, the server closes the first listener and picks a new port, 10 tries in all. A fixed port, a failed bind of `--addr`, or any error other than "address in use" stops after the first try. A failed start keeps no listener open. `--addr6` must differ from the host of `--addr`, so `--addr [::1]:P` needs another `--addr6`, such as `""`.
+
 | Exit code | Meaning |
 |---|---|
 | 0 | SIGINT or SIGTERM ended the server. |
-| 1 | A bind, pages, log file, or serve failure. |
-| 2 | A bad flag, a stray argument, or a `--slow-delay` at or below 0. |
+| 1 | A failed bind of either address, or a pages, log file, or serve failure. |
+| 2 | A bad flag, a stray argument, a `--slow-delay` at or below 0, a bad `--addr6`, or an `--addr6` equal to the host of `--addr`. |
 
-After the bind, the server writes one line to stderr, so a test can read the port:
+A failure writes one line to stderr. Exit 2 adds the usage. For example:
+
+```
+server: listen tcp [::1]:8765: bind: address already in use
+--addr6 must be an IP address with no port, such as [::1], got "localhost"
+--addr6 must differ from the host of --addr, got "[::1]"
+```
+
+After the 10th failed try, the bind line ends with ` (tried 10 free ports)`.
+
+After both binds, the server writes one line for each listener to stderr, so a test can read the port:
 
 ```
 listening on http://127.0.0.1:8765
+listening on http://[::1]:8765
 ```
 
-**Log.** The server writes one JSON line for each request as the request arrives, before any delay. So a line exists even if the client aborts. The key order is fixed. `path` includes the query. `time` is RFC 3339 UTC in seconds. An absent header is `null`, and its key is always present.
+The first line names `--addr`. Scripts parse it, so its form stays fixed. The second line comes only when `--addr6` is not empty. Both lines come after both binds, so a failed bind prints no listening line, and no line names a port that a retry gave up.
+
+**Log.** The server writes one JSON line for each request as the request arrives, before any delay. So a line exists even if the client aborts. The key order is fixed: `time`, `method`, `host`, `path`, `sec_fetch_user`, `sec_fetch_site`, `referer`. `path` includes the query. `time` is RFC 3339 UTC in seconds. `host` is the `Host` of the request as the client sent it, such as `127.0.0.1:P`, `localhost:P`, or `[::1]:P`. It is `null` only for an HTTP/1.0 request with no `Host`, because Go answers 400 to an HTTP/1.1 request with no `Host`. An absent header is `null`, and its key is always present.
 
 This command, with the server running:
 
@@ -90,7 +106,7 @@ curl -H 'Sec-Fetch-User: ?1' -H 'Sec-Fetch-Site: none' \
 gives this log line:
 
 ```json
-{"time":"2026-11-05T07:29:54Z","method":"GET","path":"/text.html?x=1","sec_fetch_user":"?1","sec_fetch_site":"none","referer":"http://127.0.0.1:8765/state.html"}
+{"time":"2026-11-05T07:29:54Z","method":"GET","host":"127.0.0.1:8765","path":"/text.html?x=1","sec_fetch_user":"?1","sec_fetch_site":"none","referer":"http://127.0.0.1:8765/state.html"}
 ```
 
 **Routes.**
@@ -163,6 +179,119 @@ All pages declare UTF-8.
 | `<div contenteditable="true" role="textbox">` | `LBA-DROP-CE-ROLE` | No |
 
 **Real Chrome behaviour of the pages belongs to gates G1, G2, and G3** (`docs/M1_PROJECT_PLAN.md`). That covers the AX text of `hidden.html`, real `Sec-Fetch-*` values, and `webdriver: false`. The tests here read the files through the server and prove none of this.
+
+### `test/pages/m2`
+
+The M2.1 pages. Open a page as `http://127.0.0.1:P/m2/<file>`. Each page reports what it sees with one `fetch` to `/204` for each report, so a gate reads the page from the server log, as with M1 `viewport.html`. All m2 pages declare UTF-8, and their text is ASCII.
+
+**Report form.** Every m2 page starts its one script with the same `report` function, with its own `page`. A report is one `fetch("/204?" + query, {keepalive: true})`. The path starts at the root, so the report goes to the host of the page or frame that sent it, and the log `host` names that host. `keepalive` keeps a report that a click sends just before the page unloads.
+
+| Key | Value |
+|---|---|
+| `page` | The file stem, such as `click`. |
+| `ev` | The report name. An event report takes the event type, such as `click`. |
+| `id` | The `id` of the event target. It is empty if the target has none. |
+| `trusted` | `isTrusted` of the event, `true` or `false`. |
+| `button`, `buttons` | `button` and `buttons` of the event. |
+| `x`, `y` | `clientX` and `clientY` of the event. |
+| `key` | `key` of the event. |
+| `mods` | The modifier keys held, from `alt`, `ctrl`, `meta`, `shift` in that order, joined with commas. It is empty with none. |
+| `v` | A value, such as a field value, a dialog answer, a scroll position, or a count. |
+| `opener` | Only on `nav_target`. `true` if `window.opener` is not null, else `false`. |
+| `n` | The number of the report within one page load, from 1, in the order the page sends them. |
+
+The keys come in the order of the table, and a key that does not apply is left out. An event report carries `id` and `trusted`. An event with `buttons`, such as a mouse, pointer, or drag event, adds `button`, `buttons`, `x`, and `y`. A key event adds `key` and `mods`. A state report passes no event, so it has no `id` or `trusted`, and it carries at most `v` (and `opener` on `nav_target`): `load`, the window scroll position, the dialog reports, the T17 counts, and `added`, `ready`, `shown`, `armed`, and `opener`. Every page reports `load`. A page or frame numbers its own reports, and a reload starts `n` from 1 again.
+
+**Reading a report.** Parse `path` as a URL query and compare keys. Do not match a substring of the line. `ev=change&v=banana` in an issue means that those keys have those values, and other keys can sit between them. So it matches this path:
+
+```
+/204?page=select&ev=change&id=fruit&trusted=true&v=banana&n=3
+```
+
+Values are form-encoded: `+` for a space and `%2C` for a comma, so `mods=alt%2Cshift`. Each report is its own fetch, so the log order can differ from the event order. `n` gives the order within one page load.
+
+**Pages.** Each page has the title `LBA <stem>`. The Reports column leaves out a `load` with no `v`.
+
+| Page | Title | Ids | Reports |
+|---|---|---|---|
+| `m2/click.html` | `LBA click` | `press` (button "Press me"), `name` (field "Name"), `password` (password field "Password"), `code` (read-only field "Code", value `LBA-CODE-1`), `link` (link "Next page" to `nav_target.html?via=click`) | `mousemove`, `mousedown`, `mouseup`, `click`, `dblclick`, `contextmenu` (the page stops the menu), `keydown`, `keyup`, and `input` with `v` the field value. |
+| `m2/rightclick_plain.html` | `LBA rightclick_plain` | `plain` (button "Right click me") | `mousedown`, `mouseup`. The file does not name `contextmenu`, so the page does not stop the menu. |
+| `m2/cover.html` | `LBA cover` | `buy` (button "Buy"), `cover` (a fixed `role="dialog"` named "Cookie banner" over the whole viewport) | `mousedown`, `mouseup`, `click`. A hit at Buy gives `id=cover`. |
+| `m2/offscreen.html` | `LBA offscreen` | `box` (a scroll box), `box-end` (button "Box end" at the end of the box), `far` (button "Far button" far down the page) | `mousedown`, `mouseup`, `click`, and `scroll` (see below). |
+| `m2/scrolled.html` | `LBA scrolled` | `spot` (button "Spot") | `load` with `v` the `scrollY` after the page scrolls to y 800; `mousedown`, `mouseup`, `click`. |
+| `m2/select.html` | `LBA select` | `fruit` (select "Fruit", with the options `apple` Apple, `banana` Banana, `blood-orange` Blood orange, `cherry` Cherry, in that order) | `input` and `change` with `v` the option value. |
+| `m2/drag.html` | `LBA drag` | `box` ("Box"), `item` (draggable "Drag item"), `zone` ("Drop zone") | `mousedown`, `mouseup`, `mousemove` only while a button is down, `dragstart` (it sets `text/plain` to `item`), and `drop` on the zone, which gives `ev=drop&id=zone`. |
+| `m2/dialog.html` | `LBA dialog` | `alert` (button "Alert"), `ask` ("Ask"), `prompt` ("Prompt"), `arm` ("Arm leave") | `click`, in the capture phase, so its report is sent before the dialog opens. Alert shows `alert("LBA-ALERT-1")`, then reports `alert`. Ask shows `confirm("LBA-CONFIRM-1")`, then reports `confirm` with `v` `true` or `false`. Prompt shows `prompt("LBA-PROMPT-ASK")` with the default text `LBA-PROMPT-DEFAULT`, then reports `prompt` with `v` the text, or `v=null` on Cancel. Arm leave adds a `beforeunload` handler that calls `preventDefault`, then reports `armed`. |
+| `m2/deferred_alert.html` | `LBA deferred_alert` | `later-alert` (button "Alert later") | `click`. 500 ms after the click, `alert("LBA-DEFERRED-1")`, then `alert`. |
+| `m2/dialog_onload.html` | `LBA dialog_onload` | None | `load`, then `alert("LBA-ONLOAD-1")`, then `alert`. |
+| `m2/frame_top.html` | `LBA frame_top` | `frame` (iframe "Inner frame", no `src`) | `keydown`, `keyup`. The page has no field, so a key that misses the frame shows here. The script loads `frame_inner.html` from `localhost` into the frame. |
+| `m2/frame_inner.html` | `LBA frame_inner` | `frame-name` (field "Frame name"), `frame-alert` (button "Frame alert") | `mousedown`, `mouseup`, `click`, `keydown`, `keyup`, and `input` with `v`. Frame alert shows `alert("LBA-FRAME-ALERT-1")`, then reports `alert`. |
+| `m2/frame_same.html` | `LBA frame_same` | `frame` (iframe "Same frame", `src="frame_inner.html"`) | `keydown`, `keyup`. |
+| `m2/frame_nested.html` | `LBA frame_nested` | `frame` (iframe "Middle frame", no `src`) | `keydown`, `keyup`. The script loads `frame_nested_mid.html` from `localhost` into the frame. |
+| `m2/frame_nested_mid.html` | `LBA frame_nested_mid` | `frame` (iframe "Inner frame", no `src`) | `keydown`, `keyup`. The script loads `frame_inner.html` from `[::1]` into the frame. |
+| `m2/frame_foreign.html` | `LBA frame_foreign` | `frame` (iframe "Foreign frame", `src="https://example.com/"`) | `load` only. |
+| `m2/shadow.html` | `LBA shadow` | `open-host` with `open-button` ("Open button") in an open shadow root; `closed-host` with `closed-button` ("Closed button") in a closed one; `slot-host` (an `<lba-slot>`) with `slot-button`, whose label "Slotted label" comes in through a `<slot>` | `mousedown`, `mouseup`, `click`. The roots are declarative (`<template shadowrootmode>`), so no script builds them. The listeners are on `document`, where the target of an event from a shadow root is its host, so `id` is the host id. The two `div` hosts are `inline-block`, so each fits its button, and a host id means a hit on the button. |
+| `m2/blank.html` | `LBA blank` | `blank` (link "New tab", `target="_blank"`, to `nav_target.html?via=blank`), `blank-opener` (link "New tab with opener", also `rel="opener"`, to `nav_target.html?via=blank-opener`) | `click`. |
+| `m2/nav_target.html` | `LBA nav_target` | None. The text is `LBA-NAV-TARGET`. | `load` with `v` the `via` query (empty with none), and `opener`. |
+| `m2/popup_open.html` | `LBA popup_open` | `open` (button "Open popup") | `click`. The button opens `popup.html` with `window.open` (name `lba`, 480x360). `opener` when the message `lba-popup` comes from the same origin. |
+| `m2/popup.html` | `LBA popup` | None. The text is `LBA-POPUP`. | `load` with `v` `true` if `window.opener` is not null, else `false`. With an opener, the page posts `lba-popup` to it. |
+| `m2/keys.html` | `LBA keys` | `area` (textarea "Notes"), `editor` (contenteditable with `role="textbox"`, named "Editor"), `form` with `line` (field "Line") | `keydown`, `keyup`, `input` with `v` the value, or the text of `editor`, and `submit` with `id=form` and `v` the value of `line`. The page stops the submit. The form has one field and no submit button, so Enter in `line` submits it. |
+| `m2/canvas.html` | `LBA canvas` | `canvas` (1200x800, with a drawn "Target" square), `done` (button "Done") | `mousedown`, `mouseup`, `click`, with `x` and `y`. `done` is the one interactive item. |
+| `m2/long.html` | `LBA long` | `b1` to `b250` (buttons "Button 1" to "Button 250", one per line) | `click`, from one listener on `document`. |
+| `m2/timer.html` | `LBA timer` | `start` (button "Start"), and later `added` (button "Added") | `click`. 2 s after load, the page adds the button `added` and reports `added`. |
+| `m2/delayed.html` | `LBA delayed` | `later-text` (an empty paragraph), `later` (button "Later", disabled) | `click`. 3 s after load, `later-text` shows `LBA-LATER`, `later` is enabled, and the page reports `ready`. |
+| `m2/t17.html` | `LBA t17` | `press` (button "Press me") | See below. |
+| `m2/buttons.html` | `LBA buttons` | `pad` (a 400x300 area, "Press and move here"), `hold` (button "Hold me") | `pointermove`, whose `buttons` shows the held buttons, `mousedown`, `mouseup`. |
+| `m2/nav.html` | `LBA nav` | `plain` (link "Plain link"), `nav-blank` (link "New tab link", `target="_blank"`), `covered` (link "Covered link"), `link-cover` (a fixed band over `covered`) | `click`. The links go to `nav_target.html?via=plain`, `?via=nav-blank`, and `?via=covered`. |
+| `m2/empty.html` | `LBA empty` | None. The text is `LBA-EMPTY: this page has text and no interactive item.` | `load` only. |
+| `m2/password_toggle.html` | `LBA password_toggle` | `password` (password field "Password"), `show` (button "Show") | `click`, and `input` with `v`. Show changes the field type to `text` and reports `shown`. |
+
+**Frames.** `frame_top`, `frame_nested`, and `frame_nested_mid` have an iframe with no `src`. The script of the parent loads the child with `frames[0].location.replace(...)`, on the port of the parent, so the parent's DOM does not change. Opened on `127.0.0.1`, the frame pages give these frames:
+
+| Page | Frame | Frame in that frame |
+|---|---|---|
+| `frame_top` on `127.0.0.1` | `frame_inner` on `localhost` | None |
+| `frame_nested` on `127.0.0.1` | `frame_nested_mid` on `localhost` | `frame_inner` on `[::1]` |
+| `frame_same` | `frame_inner` on the same origin, from its `src` | None |
+| `frame_foreign` | `https://example.com/`, from its `src` | None |
+
+Each frame reports to `/204` on its own host, so the log `host` tells the frames apart.
+
+**Points and positions.** In CSS pixels, from the top left of the document. A fixed element is placed in the viewport.
+
+| Page | Element | Where |
+|---|---|---|
+| `scrolled` | `#spot` | The box is (100,1000)-(220,1040), with the centre at (160,1020). At load the page scrolls to y 800, so the centre is at (160,220) in the viewport. `history.scrollRestoration` is `manual`, so a reload does not keep an old position. |
+| `offscreen` | `#box` | 300x150 with a 1 px border and `overflow: auto`. A 1000 px spacer comes before `#box-end`, so `#box-end` starts out of view. |
+| `offscreen` | `#far` | Absolute at (40,3000). |
+| `canvas` | `#canvas` | The body has margin 0, so the 1200x800 canvas is at (0,0). The target square is (500,300)-(700,500), with the centre at (600,400) and the label "Target". |
+| `cover` | `#buy`, `#cover` | `#buy` is absolute at (40,200). `#cover` is fixed over the whole viewport (`inset: 0`, z-index 10), so a hit at Buy lands on `#cover` and gives `id=cover`. |
+| `nav` | `#covered`, `#link-cover` | `#covered` is absolute at (40,240). `#link-cover` is fixed, full width, from y 200 to y 300 (z-index 10), so a hit at the link lands on `#link-cover`. |
+| `drag` | `#box` | Absolute at (400,40), 80x80. After a mousedown on the box, each mousemove with a button down puts the centre of the box at the pointer, until the mouseup. |
+
+**Scroll reports of `offscreen`.** The window reports `ev=scroll&v=<scrollY>`, a state report. The box reports `ev=scroll&id=box&v=<scrollTop>`, an event report with `trusted`. Values are whole pixels. A scroll event of a source with no timer running reports at once and starts a 150 ms timer. The scroll events of that source while the timer runs send nothing. When the timer fires, the source reports again, with the value at that moment. So the last report of a scroll has the final position.
+
+**`m2/t17.html?ext=<extension id>`.** The page of test T17. It reports:
+
+- At load: `load`, then `resources` with `v` the count of resource timing entries, not counting its own `/204` reports and the extension probe. Any other `chrome-extension:` entry counts. Then `manifest`: `v=noid` with no `ext` in the URL, else `ok` or `failed`, from a fetch of `chrome-extension://<ext>/manifest.json`. 1 s after load, `message`: `v=reply` if a window message other than its own probe (`lba-t17-probe`) arrived after load, else `v=none`.
+- On a click of "Press me" (`#press`): `click`, then `resources`, then `mutations` with `v` the count of DOM mutation records since load. The mutation observer starts at load, so the nodes that the parser adds do not count.
+
+**Pages that write to the DOM.** Only these pages may change their DOM. The list and the reasons are `domWriters` in `test/server/m2pages_test.go`:
+
+| Page | Reason |
+|---|---|
+| `timer` | Adds a button 2 s after load (UC11). |
+| `delayed` | Shows LBA-LATER and enables #later after 3 s (UC19). |
+| `dialog` | Named in criterion 4 of #122; it writes nothing in this design. |
+| `dialog_onload` | Named in criterion 4 of #122; it writes nothing in this design. |
+| `password_toggle` | Changes the field type to text (I6). |
+| `drag` | The box follows the drag (UC15). |
+
+The script of every other m2 page has no DOM write. No m2 page has an inline `on*=` handler. The only resource that is not on loopback is the `https://example.com/` frame of `frame_foreign`: no page has `<img>`, `<link>`, `<object>`, `<embed>`, `url(`, or `@import`, only the iframes of `frame_same` and `frame_foreign` have a `src`, and every `fetch` goes to `/204?`, except the extension probe of `t17`.
+
+**`m2/long.html`** has the title `LBA long`, the same as M1 `long.html`, so find its tab by URL, not by title. No generator for `m2/long.html` is committed.
+
+**What the tests pin.** `test/server/m2pages_test.go` reads each page through the server. It pins the start of each file up to the title, the one plain script as the last element of the body, the report function, the ids in page order, the markup and listener lines of the table above, and the DOM-write rules. It also checks that this file names each page as `m2/<file>`, so a new page needs a row here. The tests run no page. Real Chrome behaviour of the m2 pages is shown only live, in #123 and gate G1 of M2.1.
 
 ## `test/probe`
 

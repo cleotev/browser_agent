@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>LBA nav</title>
+</head>
+<body>
+<p><a id="plain" href="nav_target.html?via=plain">Plain link</a></p>
+<p><a id="nav-blank" href="nav_target.html?via=nav-blank" target="_blank">New tab link</a></p>
+<a id="covered" href="nav_target.html?via=covered" style="position: absolute; left: 40px; top: 240px;">Covered link</a>
+<div id="link-cover" style="position: fixed; left: 0; top: 200px; width: 100%; height: 100px; z-index: 10; background: rgba(0, 0, 0, 0.4);"></div>
+<script>
+var seq = 0;
+function report(ev, e, v, more) {
+  var q = {page: "nav", ev: ev};
+  if (e) {
+    q.id = (e.target && e.target.id) || "";
+    q.trusted = String(e.isTrusted);
+    if ("buttons" in e) {
+      q.button = e.button;
+      q.buttons = e.buttons;
+      q.x = e.clientX;
+      q.y = e.clientY;
+    }
+    if ("key" in e) {
+      q.key = e.key;
+      q.mods = [e.altKey && "alt", e.ctrlKey && "ctrl", e.metaKey && "meta", e.shiftKey && "shift"].filter(Boolean).join(",");
+    }
+  }
+  if (v !== undefined) {
+    q.v = v;
+  }
+  for (var k in more) {
+    q[k] = more[k];
+  }
+  q.n = ++seq;
+  var query = new URLSearchParams(q);
+  fetch("/204?" + query, {keepalive: true});
+}
+window.addEventListener("load", function () { report("load"); });
+document.addEventListener("click", function (e) { report("click", e); });
+</script>
+</body>
+</html>
