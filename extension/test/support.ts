@@ -115,8 +115,8 @@ export function loadValidators() {
   const messages = readMessages();
   const mcpResult = readJson(join(SCHEMA_DIR, MCP_RESULT));
   const ajv = new Ajv2020({ strict: true, schemas: [messages, mcpResult] });
-  // validatorFor throws on a def with no schema, so a results fixture of an
-  // unknown tool cannot pass.
+  // validatorFor throws on a def with no schema, so a route to a missing def
+  // cannot pass.
   const validatorFor = (c: FixtureCase) => {
     const id = c.schema === MESSAGES ? messages.$id : mcpResult.$id;
     const ref = c.def ? `${id}#/$defs/${c.def}` : id;

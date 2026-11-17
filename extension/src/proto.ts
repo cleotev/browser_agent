@@ -66,8 +66,8 @@ export type EventName = (typeof EVENT_NAMES)[number];
 export const CONTROL_NAMES = ["ping", "set_tab_mode", "bind_prompt"] as const;
 export type ControlName = (typeof CONTROL_NAMES)[number];
 
-// `v` is an integer of 2 or more on the wire (the schema refuses 1, the M1 wire),
-// so that a message from a later build can reach the version compare.
+// `v` is `number`, not the literal 2: the schema takes any integer of 2 or more,
+// so that a message from a later build reaches the version compare.
 interface Base {
   v: number;
   client?: string;

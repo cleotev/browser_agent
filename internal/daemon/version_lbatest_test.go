@@ -21,7 +21,7 @@ func extensionMismatch() proto.Error {
 		"Rebuild the daemon.", proto.SourceBuiltin)
 }
 
-// mismatchText is the message of a call after side sent a hello of otherVersion.
+// mismatchText is the message of a call after the named side sent a hello with otherVersion.
 func mismatchText(side string) string {
 	return fmt.Sprintf("protocol mismatch: the %s has version %d, the daemon has version %d", side, otherVersion, proto.ProtocolVersion)
 }

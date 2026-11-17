@@ -12,6 +12,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/google/jsonschema-go/jsonschema"
@@ -55,11 +56,10 @@ func resultTool(stem string, tools []string) string {
 }
 
 // schemaResultTools returns the tools that have a result_<tool> entry in $defs.
-func schemaResultTools(t *testing.T) []string {
-	t.Helper()
+func schemaResultTools() ([]string, error) {
 	s, err := readSchema(messagesSchema)
 	if err != nil {
-		t.Fatal(err)
+		return nil, err
 	}
 	var tools []string
 	for _, name := range slices.Sorted(maps.Keys(s.Defs)) {
@@ -68,10 +68,20 @@ func schemaResultTools(t *testing.T) []string {
 		}
 	}
 	if len(tools) == 0 {
-		t.Fatal("no result_<tool> entry in $defs")
+		return nil, fmt.Errorf("no result_<tool> entry in $defs")
 	}
-	return tools
+	return tools, nil
 }
+
+// fixtureTree is the routed fixture tree. The files do not change during a run,
+// so the tree is read once. Callers must not change the slice.
+var fixtureTree = sync.OnceValues(func() ([]fixtureCase, []error) {
+	tools, err := schemaResultTools()
+	if err != nil {
+		return nil, []error{err}
+	}
+	return walkFixtures(fixturesDir, tools)
+})
 
 // fixtureRule applies the routing table of schema/README.md to one path. tools
 // are the names that a results fixture can check against.
@@ -177,6 +187,31 @@ func validateRaw(t *testing.T, rs *jsonschema.Resolved, raw []byte) error {
 	return rs.Validate(decodeAny(t, raw))
 }
 
+// wantValid fails the test unless raw passes rs when valid is true and fails it
+// when valid is false.
+func wantValid(t *testing.T, rs *jsonschema.Resolved, raw []byte, valid bool) {
+	t.Helper()
+	err := validateRaw(t, rs, raw)
+	if valid && err != nil {
+		t.Errorf("want pass: %v", err)
+	}
+	if !valid && err == nil {
+		t.Error("passed, want a validation failure")
+	}
+}
+
+// schemaCache resolves each pair of schema file and $defs entry once.
+type schemaCache map[[2]string]*jsonschema.Resolved
+
+func (c schemaCache) get(t *testing.T, file, def string) *jsonschema.Resolved {
+	t.Helper()
+	key := [2]string{file, def}
+	if c[key] == nil {
+		c[key] = resolveSchema(t, file, def)
+	}
+	return c[key]
+}
+
 func readFixture(t *testing.T, rel string) []byte {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join(fixturesDir, filepath.FromSlash(rel)))
@@ -187,29 +222,17 @@ func readFixture(t *testing.T, rel string) []byte {
 }
 
 func TestFixtures(t *testing.T) {
-	cases, errs := walkFixtures(fixturesDir, schemaResultTools(t))
+	cases, errs := fixtureTree()
 	for _, err := range errs {
 		t.Error(err)
 	}
 	if len(cases) == 0 {
 		t.Fatal("no fixtures found")
 	}
-	resolved := map[[2]string]*jsonschema.Resolved{}
+	resolved := schemaCache{}
 	for _, c := range cases {
 		t.Run(c.Rel, func(t *testing.T) {
-			key := [2]string{c.Schema, c.Def}
-			rs := resolved[key]
-			if rs == nil {
-				rs = resolveSchema(t, c.Schema, c.Def)
-				resolved[key] = rs
-			}
-			err := validateRaw(t, rs, readFixture(t, c.Rel))
-			if c.Valid && err != nil {
-				t.Errorf("want pass: %v", err)
-			}
-			if !c.Valid && err == nil {
-				t.Error("passed, want a validation failure")
-			}
+			wantValid(t, resolved.get(t, c.Schema, c.Def), readFixture(t, c.Rel), c.Valid)
 		})
 	}
 	t.Logf("ran %d fixtures", len(cases))
@@ -575,25 +598,14 @@ func TestSchemaLimits(t *testing.T) {
 		{"v current", "event_group_lost", groupLost(ProtocolVersion), true},
 		{"v later", "event_group_lost", groupLost(ProtocolVersion + 1), true},
 	}
-	resolved := map[string]*jsonschema.Resolved{}
+	resolved := schemaCache{}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			rs := resolved[tt.def]
-			if rs == nil {
-				rs = resolveSchema(t, messagesSchema, tt.def)
-				resolved[tt.def] = rs
-			}
 			raw, err := json.Marshal(tt.doc)
 			if err != nil {
 				t.Fatal(err)
 			}
-			err = validateRaw(t, rs, raw)
-			if tt.valid && err != nil {
-				t.Errorf("want pass: %v", err)
-			}
-			if !tt.valid && err == nil {
-				t.Error("passed, want a validation failure")
-			}
+			wantValid(t, resolved.get(t, messagesSchema, tt.def), raw, tt.valid)
 		})
 	}
 }

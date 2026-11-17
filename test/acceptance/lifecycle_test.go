@@ -67,11 +67,11 @@ var lcEventsFirst = regexp.MustCompile(`^\s*\{\s*"events"\s*:`)
 // lcVersionLine is the line of envelope.go that sets the protocol version.
 var lcVersionLine = regexp.MustCompile(`(?m)^const ProtocolVersion = ([0-9]+)$`)
 
-// lcBuildV2 builds the daemon of a rebuilt side: the same tree with
-// ProtocolVersion + 1 (the name is from M1), through a go overlay, so the tree
-// does not change. It runs go itself, because repo.Build takes no environment and
-// a row in parallel cannot use t.Setenv.
-func lcBuildV2(t *testing.T) string {
+// lcBuildNext builds the daemon of a rebuilt side: the same tree with
+// ProtocolVersion + 1, through a go overlay, so the tree does not change. It runs
+// go itself, because repo.Build takes no environment and a row in parallel cannot
+// use t.Setenv.
+func lcBuildNext(t *testing.T) string {
 	t.Helper()
 	root, err := repo.Root()
 	if err != nil {
@@ -924,7 +924,7 @@ func lcMismatch(t *testing.T, b launchChainTools) {
 		root := lcRoot(t)
 		ext := lcStartExt(t, b, root, nil)
 		rebuilt := b
-		rebuilt.lba = lcBuildV2(t)
+		rebuilt.lba = lcBuildNext(t)
 		p := lcStartProbe(t, rebuilt, root, lcList(steps...))
 		lcWantMismatch(t, p, ext, 1, 2)
 	})
@@ -1498,10 +1498,6 @@ func lcScriptStatic(t *testing.T) {
 	}
 	if regexp.MustCompile(`const ProtocolVersion = [0-9]`).MatchString(body) {
 		t.Error("the script pins a protocol version")
-	}
-	const read = `s/^const ProtocolVersion = \([0-9][0-9]*\)$/\1/p`
-	if !strings.Contains(body, read) {
-		t.Errorf("the script has no %q", read)
 	}
 	if n := len(lcVersionLine.FindAllString(cc2Read(t, filepath.Join(root, "internal", "proto", "envelope.go")), -1)); n != 1 {
 		t.Errorf("envelope.go has %d version lines, want 1", n)

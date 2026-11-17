@@ -29,6 +29,8 @@ const (
 	frameWait = 10 * time.Second
 	client    = "4242"
 	other     = "4343"
+	// otherVersion is a protocol version that this build does not speak.
+	otherVersion = proto.ProtocolVersion + 1
 )
 
 func repoPath(t *testing.T, elem ...string) string {
@@ -359,22 +361,22 @@ func TestNoHello(t *testing.T) {
 
 // T-E4
 func TestOtherVersionHello(t *testing.T) {
-	other := proto.ProtocolVersion + 1
-	p := connect(t, newExt(t, parse(t, fmt.Sprintf(`{"protocol_version":%d}`, other))))
+	p := connect(t, newExt(t, parse(t, fmt.Sprintf(`{"protocol_version":%d}`, otherVersion))))
 	env := p.next()
-	if env.V != other || env.ProtocolVersion != other {
-		t.Errorf("v = %d, protocol_version = %d, want %d", env.V, env.ProtocolVersion, other)
+	if env.V != otherVersion || env.ProtocolVersion != otherVersion {
+		t.Errorf("v = %d, protocol_version = %d, want %d", env.V, env.ProtocolVersion, otherVersion)
 	}
 }
 
 // T-E5
 func TestVersionMismatchHasBothNumbers(t *testing.T) {
-	other := proto.ProtocolVersion + 1
-	p := start(t, fmt.Sprintf(`{"protocol_version":%d,"tools":{"navigate":[{"hold":true},{}]}}`, other))
+	p := start(t, fmt.Sprintf(`{"protocol_version":%d,"tools":{"navigate":[{"hold":true},{}]}}`, otherVersion))
 
-	env := p.call(client, "navigate", `{"tab_id":12}`) // The current version: the script reply stays.
+	// v is ProtocolVersion, not the script's, so the mismatch answers and the held
+	// reply stays queued.
+	env := p.call(client, "navigate", `{"tab_id":12}`)
 	wantCode(t, env, proto.CodeProtocolMismatch)
-	for _, want := range []string{fmt.Sprint(proto.ProtocolVersion), fmt.Sprint(other)} {
+	for _, want := range []string{fmt.Sprint(proto.ProtocolVersion), fmt.Sprint(otherVersion)} {
 		if !strings.Contains(env.Error.Message, want) {
 			t.Errorf("message %q does not have %s", env.Error.Message, want)
 		}
@@ -382,7 +384,7 @@ func TestVersionMismatchHasBothNumbers(t *testing.T) {
 	if !strings.Contains(env.Error.Fix, "lba") {
 		t.Errorf("fix %q does not name the older side", env.Error.Fix)
 	}
-	if env.V != other || env.Client != client {
+	if env.V != otherVersion || env.Client != client {
 		t.Errorf("v = %d, client = %q", env.V, env.Client)
 	}
 

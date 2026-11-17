@@ -69,7 +69,7 @@ OUT=
 LOG=
 GATES=
 LBA=
-LBA_V2=
+LBA_NEXT=
 # The protocol version of this tree and the next one, which the rebuilt side of UC17
 # has. build_tools reads them from envelope.go, so a bump needs no edit here.
 PROTO_CUR=
@@ -1485,7 +1485,7 @@ step_UC17() {
   cat > "$OUT/uc17.calls.json" <<EOF
 [{"call":"browser_status"},{"call":"tab_list"}]
 EOF
-  probe_once uc17 "$LBA_V2"
+  probe_once uc17 "$LBA_NEXT"
   message=$(step_message "$f" 1)
   want_code "$f" 1 protocol_mismatch
   want_code "$f" 2 protocol_mismatch
@@ -2051,7 +2051,7 @@ copy_extension() {
 build_extension() { (cd extension && ./node_modules/.bin/tsc -p .); }
 
 build_tools() {
-  local dir=$OUT/v2 env=$REPO/internal/proto/envelope.go
+  local dir=$OUT/next env=$REPO/internal/proto/envelope.go
   CGO_ENABLED=0 go build -tags lbatest -o "$LBA" ./cmd/lba || return 1
   CGO_ENABLED=0 go build -o "$PROBE" ./test/probe || return 1
   CGO_ENABLED=0 go build -o "$SERVER" ./test/server || return 1
@@ -2065,7 +2065,7 @@ build_tools() {
   sed "s/^const ProtocolVersion = $PROTO_CUR\$/const ProtocolVersion = $PROTO_NEXT/" "$env" > "$dir/envelope.go" || return 1
   grep -qx "const ProtocolVersion = $PROTO_NEXT" "$dir/envelope.go" || return 1
   printf '{"Replace":{"%s":"%s"}}\n' "$env" "$dir/envelope.go" > "$dir/overlay.json"
-  CGO_ENABLED=0 go build -overlay "$dir/overlay.json" -tags lbatest -o "$LBA_V2" ./cmd/lba
+  CGO_ENABLED=0 go build -overlay "$dir/overlay.json" -tags lbatest -o "$LBA_NEXT" ./cmd/lba
 }
 
 start_server() {
@@ -2101,11 +2101,11 @@ setup() {
   GATES=$OUT/gates.$$
   mkdir -p "$GATES"
   LBA=$OUT/lba
-  LBA_V2=$OUT/lba-v2
+  LBA_NEXT=$OUT/lba-next
   PROBE=$OUT/probe
   SERVER=$OUT/server
   setup_do "no repository" cd "$REPO" || return 1
-  setup_do "the build of lba, probe, server, or lba-v2" build_tools || return 1
+  setup_do "the build of lba, probe, server, or lba-next" build_tools || return 1
   setup_do tsc build_extension || return 1
   setup_do "the copy of the extension" copy_extension || return 1
   id=$("$GATE_BIN/scratch" setup --ext "$LBA_TEST_CHROME_HOME/gate/ext") || {

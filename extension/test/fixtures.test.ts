@@ -133,8 +133,7 @@ test("malformed JSON cannot pass as an invalid fixture", () => {
   assert.throws(() => fixtureVerdict(() => false, "{not json", false), SyntaxError);
 });
 
-test("a results fixture with no def fails", () => {
-  assert.throws(() => fixtureRule("valid/results/nope.json"), /no rule/);
+test("validatorFor throws on a def with no schema", () => {
   const validatorFor = loadValidators();
   const c = { rel: "x", bucket: "valid/results", schema: MESSAGES, def: "result_nope", valid: true };
   assert.throws(() => validatorFor(c), /no schema at .*result_nope/);

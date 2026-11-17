@@ -13,9 +13,10 @@ import (
 	"strings"
 )
 
-// ProtocolVersion is the current value of v and protocol_version: 2 from M2.1
-// (spec 17.3, Protocol). A side with another value refuses each call with
-// protocol_mismatch.
+// ProtocolVersion is the current value of v and protocol_version (spec 17.3,
+// Protocol). A side with another value refuses each call with protocol_mismatch.
+// Keep the line as it is: lifecycle_test.go and m1_lifecycle.sh read it with a
+// regex.
 const ProtocolVersion = 2
 
 // Values of Envelope.Type.
@@ -234,7 +235,7 @@ type Envelope struct {
 	Error  *Error          `json:"error,omitempty"`
 	Page   *FailurePage    `json:"page,omitempty"`   // A failed response only (spec 17.3, Failure page).
 	CDP    []string        `json:"cdp,omitzero"`     // [] stays [].
-	Masked *bool           `json:"masked,omitempty"` // act type only. false stays false.
+	Masked *bool           `json:"masked,omitempty"` // Only on the response to an act with action type. Absent means false.
 
 	Name string `json:"name,omitempty"`
 

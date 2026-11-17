@@ -1,6 +1,6 @@
 # Schemas and fixtures
 
-This folder holds the wire contract of M1 and M2.1 (protocol 2). Go (#2) and TypeScript (#4) read these files in place. This schema pair is the only copy, so the two sides cannot drift. The source is spec sections 17, 17.1, and 17.3.
+This folder holds the wire contract of protocol 2: the M1 forms of spec 17.1 with the M2.1 changes of spec 17.3. Go (#2) and TypeScript (#4) read these files in place. This schema pair is the only copy, so the two sides cannot drift. The source is spec sections 17, 17.1, and 17.3.
 
 | File | Content |
 |---|---|
@@ -88,7 +88,7 @@ Traps:
 - Import `ajv/dist/2020.js` with the `.js`. Without it, ESM gives `ERR_MODULE_NOT_FOUND`.
 - Do not call `compile` on a listed schema. Use `getSchema`. `compile` on a fresh parse of a listed schema throws `schema with key or id "..." already exists`.
 - `strict: true` throws at compile time on a `required` with no `type: "object"` beside it. Keep `type: "object"` on each form.
-- A `required` key beside a `$ref` must also be in `properties` of the same object, as in `"properties": {"items": true}`. Ajv inlines a `$ref` only when its target has no `$ref`, and `page` now has some. Without the key in `properties`, strict mode throws `strict mode: required property "matches" is not defined at ".../messages.schema.json#" (strictRequired)`.
+- A `required` key beside a `$ref` must also be in `properties` of the same object, as in `"properties": {"items": true}`. Ajv inlines a `$ref` only when its target has no `$ref`, and `page` has `$ref`s in `items`, `matches`, and `dialog`. Without the key in `properties`, strict mode throws `strict mode: required property "matches" is not defined at ".../messages.schema.json#" (strictRequired)`.
 - A `oneOf` branch that uses `required` declares the key in its own `properties`, as in `failure_page`. A bare `{"required": ["cover"]}` branch throws `strictRequired`.
 - `"properties": {"hint": false}` beside a `$ref` refuses a key that the target allows. Both validators apply it, so `result_read_page` and `result_find` refuse `hint`.
 
@@ -165,7 +165,7 @@ No envelope carries `results/browser_launch.json`. It is the value that #19 hand
 
 ## Versions
 
-`v` and `protocol_version` are integers of 2 or more. The current value is 2 (spec 17.3, Protocol). The M1 value 1 fails (`invalid/v1.json`). A later value passes, so that a message of a later build reaches the version compare, and the fakes play a later build with `ProtocolVersion + 1`. Every valid fixture holds the current value (`TestValidFixturesUseProtocolVersion`). The M1 fixture `valid/event_hello_extension_other_version.json` is gone, because its value 2 is now current.
+`v` and `protocol_version` are integers of 2 or more. The current value is 2 (spec 17.3, Protocol). The M1 value 1 fails (`invalid/v1.json`). A later value passes, so that a message of a later build reaches the version compare, and the fakes play a later build with `ProtocolVersion + 1`. Every valid fixture holds the current value (`TestValidFixturesUseProtocolVersion`).
 
 ## M2.1 (protocol 2)
 

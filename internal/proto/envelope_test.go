@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -14,7 +15,7 @@ import (
 // fixturesIn returns the fixtures of the named buckets.
 func fixturesIn(t *testing.T, buckets ...string) []fixtureCase {
 	t.Helper()
-	all, errs := walkFixtures(fixturesDir, schemaResultTools(t))
+	all, errs := fixtureTree()
 	if len(errs) > 0 {
 		t.Fatal(errs)
 	}
@@ -134,24 +135,25 @@ func TestEnvelopeRoundTripValidFixtures(t *testing.T) {
 
 func TestEnvelopeRoundTripEdgeValues(t *testing.T) {
 	root := resolveSchema(t, messagesSchema, "")
+	// $V stands for ProtocolVersion, so a version bump needs no edit here.
 	tests := []struct{ name, raw string }{
-		{"tab_id 0", `{"v":2,"type":"event","name":"user_done","tab_id":0}`},
-		{"host_pid 0", `{"v":2,"type":"event","name":"hello","from":"host","protocol_version":2,"host_pid":0}`},
-		{"client_path empty", `{"v":2,"type":"event","name":"hello","from":"daemon","protocol_version":2,` +
+		{"tab_id 0", `{"v":$V,"type":"event","name":"user_done","tab_id":0}`},
+		{"host_pid 0", `{"v":$V,"type":"event","name":"hello","from":"host","protocol_version":$V,"host_pid":0}`},
+		{"client_path empty", `{"v":$V,"type":"event","name":"hello","from":"daemon","protocol_version":$V,` +
 			`"client_name":"c","client_path":"","lists":{}}`},
-		{"extension_version empty", `{"v":2,"type":"event","name":"hello","from":"extension","protocol_version":2,` +
+		{"extension_version empty", `{"v":$V,"type":"event","name":"hello","from":"extension","protocol_version":$V,` +
 			`"browser_id":"b","extension_version":""}`},
-		{"cdp empty", `{"v":2,"id":"a","type":"response","ok":true,"result":{},"cdp":[]}`},
-		{"inner false", `{"v":2,"id":"a","type":"request","tool":"act","args":{},"inner":false}`},
-		{"label null", `{"v":2,"type":"event","name":"hello","from":"daemon","protocol_version":2,` +
+		{"cdp empty", `{"v":$V,"id":"a","type":"response","ok":true,"result":{},"cdp":[]}`},
+		{"inner false", `{"v":$V,"id":"a","type":"request","tool":"act","args":{},"inner":false}`},
+		{"label null", `{"v":$V,"type":"event","name":"hello","from":"daemon","protocol_version":$V,` +
 			`"client_name":"c","client_path":"/p","lists":{},"label":null,"profile_directory":null,"paired":false}`},
-		{"masked false", `{"v":2,"id":"a","type":"response","ok":true,"result":{},"masked":false}`},
-		{"profiles empty", `{"v":2,"type":"event","name":"hello","from":"daemon","protocol_version":2,` +
+		{"masked false", `{"v":$V,"id":"a","type":"response","ok":true,"result":{},"masked":false}`},
+		{"profiles empty", `{"v":$V,"type":"event","name":"hello","from":"daemon","protocol_version":$V,` +
 			`"client_name":"c","client_path":"/p","lists":{},"profiles":[]}`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			raw := []byte(tt.raw)
+			raw := []byte(strings.ReplaceAll(tt.raw, "$V", strconv.Itoa(ProtocolVersion)))
 			if err := validateRaw(t, root, raw); err != nil {
 				t.Fatalf("case is not schema-valid: %v", err)
 			}

@@ -282,14 +282,5 @@ test("HOP bind_prompt control to bind_result frame through a Confirm click", asy
   button(doc.body, "Confirm").click();
   await flush();
 
-  assert.deepEqual(results(env), [
-    {
-      v: PROTOCOL_VERSION,
-      type: "event",
-      name: "bind_result",
-      browser_id: "browser-hop",
-      profile_directory: "Profile 7",
-      answer: "confirmed",
-    },
-  ]);
+  assert.deepEqual(results(env), [bindResult("confirmed", args.browser_id, args.profile_directory)]);
 });
