@@ -119,7 +119,8 @@ function listFor(call: ToolCall | undefined, method: string): void {
   if (call !== undefined && !ended.has(call)) call.cdp.push(method);
 }
 
-// The ref table (#129) and the input state (#131) add their hooks here.
+// The input state (#131) adds its hook here. The ref table needs none, because it
+// lives on the state of the link, which resetTab drops.
 export function onResetTab(hook: ResetHook): void {
   resetHooks.push(hook);
 }
@@ -430,7 +431,7 @@ function frameAttached(
   const info = objectOf(params.targetInfo);
   if (sessionId === "" || info.type !== "iframe" || state.sessions.has(sessionId)) return;
   const targetId = text(info.targetId);
-  const session: FrameSession = { on: new Set(), parent };
+  const session: FrameSession = { on: new Set(), parent, frameId: targetId };
   state.sessions.set(sessionId, session);
   const parentId = state.frames.get(targetId)?.parentId;
   state.frames.set(targetId, { url: text(info.url), parentId, sessionId });

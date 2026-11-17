@@ -288,6 +288,8 @@ function fakeDebugger() {
     frames: new Map<string, number>(), // Frame session id to its tab.
     log: [] as LogEntry[],
     forbidden: [] as string[],
+    // The reply of each method: a value, or a function of the target and the params
+    // that gives the value or a promise of it. Each reply is a copy.
     results: new Map<string, unknown>(),
     extraTargets: [] as { attached: boolean; tabId?: number }[],
     attachGate: null as Promise<void> | null,
@@ -353,7 +355,8 @@ function fakeDebugger() {
       if (sessionId !== undefined && debug.frames.get(sessionId) !== tabId) {
         throw chromeFailure(SESSION_GONE_TEXT, "json");
       }
-      return structuredClone(debug.results.get(method));
+      const canned = debug.results.get(method);
+      return structuredClone(typeof canned === "function" ? await canned(target, params) : canned);
     },
 
     // An event of the tab, or of one of its frame sessions.
@@ -935,8 +938,10 @@ export type Modules = {
   dispatch: any;
   group: any;
   native: any;
+  quiet: any;
   store: any;
   tabState: any;
+  tree: any;
 };
 
 export type Env = {
@@ -964,9 +969,9 @@ let generation = 0;
 async function startGeneration(env: Env, { before, after, settle = true }: BootOptions = {}) {
   const gen = ++generation;
   const load = (name: string) => import(`${DIST_URL}${name}.js?gen=${gen}`);
-  const names = ["cdp", "dialog", "dispatch", "group", "native", "store", "tab_state"];
-  const [cdp, dialog, dispatch, group, native, store, tabState] = await Promise.all(names.map(load));
-  env.mods = { cdp, dialog, dispatch, group, native, store, tabState };
+  const names = ["cdp", "dialog", "dispatch", "group", "native", "quiet", "store", "tab_state", "tree"];
+  const [cdp, dialog, dispatch, group, native, quiet, store, tabState, tree] = await Promise.all(names.map(load));
+  env.mods = { cdp, dialog, dispatch, group, native, quiet, store, tabState, tree };
   await before?.(env.mods);
   await load("worker");
   await after?.(env.mods);
