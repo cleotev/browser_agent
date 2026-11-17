@@ -211,6 +211,25 @@ test("tabGroups.get rejects an unknown id and failNext", async () => {
   assert.equal((await tabGroups.get(GROUP)).id, GROUP);
 });
 
+test("tabGroups.query gives every group, rejects a filter, and takes failNext", async () => {
+  const { tabGroups } = stripWith().chrome;
+  const other = { id: 8, title: "mine", color: "red", windowId: WINDOW_B };
+  tabGroups.groups.set(other.id, other);
+
+  const found = await tabGroups.query({});
+  assert.deepEqual(found, [
+    { id: GROUP, title: "agent", color: "blue", windowId: WINDOW_A },
+    other,
+  ]);
+  found[1].title = "changed";
+  assert.equal(other.title, "mine", "the result is a copy");
+
+  await assert.rejects(tabGroups.query({ title: "agent" }), assert.AssertionError);
+  tabGroups.failNext("query", "refused");
+  await assert.rejects(tabGroups.query({}), /refused/);
+  assert.equal((await tabGroups.query({})).length, 2);
+});
+
 test("action keeps the text, the title, and a log with no added tabId", async () => {
   const { action } = fakeChrome();
   assert.deepEqual([action.text, action.title], ["", EXTENSION_NAME]);

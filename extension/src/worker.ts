@@ -13,7 +13,8 @@ import {
   registerControl,
   registerTool,
 } from "./dispatch.js";
-import { dropClient, handleTabUpdated, retitleGroups } from "./group.js";
+import { dropClient, handleTabUpdated, orphanGroups, retitleGroups } from "./group.js";
+import { dropTab, forgetLosses } from "./group_lost.js";
 import {
   ALARM_PERIOD_MINUTES,
   RETRY_ALARM,
@@ -31,7 +32,7 @@ import {
   withdrawClient,
 } from "./prompt_router.js";
 import { markCallsLost, recordCall } from "./ring.js";
-import { forgetGroup, removeTab } from "./store.js";
+import { forgetGroup } from "./store.js";
 import { navigate } from "./tools/navigate.js";
 import { pageText } from "./tools/pageText.js";
 import { browserStatus } from "./tools/status.js";
@@ -63,6 +64,8 @@ onCall(stampCall);
 onCall(recordCall);
 onTeardown(detachAll);
 onTeardown(markCallsLost);
+onTeardown(orphanGroups);
+onTeardown(forgetLosses);
 onClientGone(dropClient);
 onClientGone(withdrawClient);
 onClientUpdate(retitleGroups);
@@ -74,7 +77,7 @@ chrome.tabs.onRemoved.addListener((tabId) => {
   resetTab(tabId);
   dropDialogMark(tabId);
   forgetActionEnd(tabId);
-  removeTab(tabId).catch(console.error);
+  dropTab(tabId).catch(console.error);
 });
 chrome.tabs.onUpdated.addListener(handleTabUpdated);
 chrome.tabGroups.onRemoved.addListener((group) => {

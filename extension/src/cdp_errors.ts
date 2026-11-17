@@ -154,6 +154,16 @@ export function tabGone(thrown: unknown): boolean {
   return chromeText(thrown).includes("No tab with id");
 }
 
+// Chrome's texts for a gone group and a gone window (verified 2026-11-17 by a string
+// search of the Chrome 157.0.8103.79 framework binary).
+export function groupGone(thrown: unknown): boolean {
+  return chromeText(thrown).includes("No group with id");
+}
+
+export function windowGone(thrown: unknown): boolean {
+  return chromeText(thrown).includes("No window with id");
+}
+
 // For a call with no tab id yet, as tabs.create.
 export function stripFailure(thrown: unknown, label: string): ProtocolError {
   return tabStripBusy(thrown) ? tabStripError() : refused(label);

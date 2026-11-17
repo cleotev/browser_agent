@@ -12,6 +12,7 @@ import type { TestContext } from "node:test";
 import { pathToFileURL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { RETRY_FIX, unknownTabError } from "../dist/dispatch.js";
+import { LOST_BATCH_MS } from "../dist/group_lost.js";
 import { PROTOCOL_VERSION } from "../dist/proto.js";
 import { FakeDocument } from "./fake_dom.ts";
 import {
@@ -465,7 +466,7 @@ type GroupOptions = {
 // with no entry in `state` is in no group, in the first window.
 function fakeTabStrip(closePanel: (windowId: number) => void) {
   const tabFailures = callFailures<"group" | "ungroup" | "query" | "get" | "create" | "remove">();
-  const groupFailures = callFailures<"get" | "update">();
+  const groupFailures = callFailures<"get" | "update" | "query">();
   const windowFailures = callFailures<WindowOp>();
   let nextGroup = 100;
   let nextWindow = 100;
@@ -702,6 +703,13 @@ function fakeTabStrip(closePanel: (windowId: number) => void) {
       await flush(1);
       groupFailures.check("update");
       return { ...Object.assign(groupOf(groupId), properties) };
+    },
+
+    // Only the empty filter, the one that the extension uses.
+    async query(queryInfo: object) {
+      assert.deepEqual(queryInfo, {});
+      await groupFailures.enter("query");
+      return [...tabGroups.groups.values()].map((group) => ({ ...group }));
     },
   };
 
@@ -1204,6 +1212,21 @@ export function refused(what: string) {
 
 export function hellos(port: FakePort) {
   return port.posted.filter((frame) => frame.type === "event" && frame.name === "hello");
+}
+
+export function groupLostEvents(port: FakePort) {
+  return port.posted.filter((frame) => frame.type === "event" && frame.name === "group_lost");
+}
+
+export function groupLost(tab_ids: number[], client = CLIENT) {
+  return { v: PROTOCOL_VERSION, type: "event", name: "group_lost", client, tab_ids };
+}
+
+// The removals end first, so that the window of the batch runs from them.
+export async function lostAfterBatch(env: Env) {
+  await flush();
+  await tick(env, LOST_BATCH_MS);
+  return groupLostEvents(env.port);
 }
 
 export async function sayHello(env: Env, client_name: string, client = CLIENT) {

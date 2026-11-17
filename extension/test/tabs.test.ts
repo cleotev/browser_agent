@@ -14,7 +14,9 @@ import {
   errorsLogged,
   FIRST_WINDOW,
   flush,
+  groupLost,
   holdFirst,
+  lostAfterBatch,
   listenerCounts,
   NO_GROUP,
   openBlank,
@@ -427,6 +429,10 @@ test("joinGroup false gives unknown_tab and leaves the tab", async (t) => {
   assert.deepEqual(error, unknownTabError(tabId));
   assert.equal(chrome.tabs.closed.has(tabId), false);
   assert.deepEqual(tabSets(env), {});
+  assert.deepEqual(chrome.tabs.ungroupCalls, [tabId], "a gone client leaves no group");
+  assert.equal(chrome.tabs.state.get(tabId)!.groupId, NO_GROUP);
+  const titles = [...chrome.tabGroups.groups.values()].map(({ title }) => title);
+  assert.equal(titles.includes(`agent · ${NAME}`), false);
 });
 
 test("joinGroup throw closes the tab and rethrows", async (t) => {
@@ -500,6 +506,7 @@ test("tab_close on a tab already gone gives unknown_tab and clears the set", asy
   assert.deepEqual(tabSets(env), {});
   assert.deepEqual(chrome.tabs.ungroupCalls, []);
   assert.equal(errorsLogged().length, logged);
+  assert.deepEqual(await lostAfterBatch(env), []);
 });
 
 test("tab_close ungroups the last tab of its group before the remove", async (t) => {
@@ -628,6 +635,10 @@ test("a drag through both ungroups and both removes gives the drag error and kee
   assert.equal(chrome.tabs.state.get(tabId)!.groupId, groupId);
   assert.deepEqual(tabSets(env)[CLIENT], [tabId]);
   assert.equal(errorsLogged().length, logged);
+
+  // The close failed and the tab stays, so a later close by the person is a loss.
+  chrome.closeTab(tabId);
+  assert.deepEqual(await lostAfterBatch(env), [groupLost([tabId])]);
 });
 
 test("an ungroup, then a busy strip on both removes, leaves the tab in no group and no set", async (t) => {
@@ -644,6 +655,63 @@ test("an ungroup, then a busy strip on both removes, leaves the tab in no group 
   assert.equal(chrome.tabs.closed.has(tabId), false);
   assert.equal(chrome.tabs.state.get(tabId)!.groupId, NO_GROUP);
   assert.deepEqual(tabSets(env), {});
+  assert.deepEqual(await lostAfterBatch(env), [], "the agent took the tab out");
+});
+
+test("tab_close of the last tab of a group gives no group_lost", async (t) => {
+  const { env, chrome } = await bootTabs(t);
+  const tabId = await openBlank(env, "open");
+
+  const { result } = await call(env, "close", "tab_close", { tab_id: tabId });
+
+  assert.deepEqual(result, { tab_id: tabId, result: { ok: true } });
+  assert.deepEqual(chrome.tabs.ungroupCalls, [tabId]);
+  assert.deepEqual(await lostAfterBatch(env), []);
+});
+
+test("tab_close of one tab of two gives no group_lost, and the person's close of the other gives one", async (t) => {
+  const { env, chrome } = await bootTabs(t);
+  const first = await openBlank(env, "open-1");
+  const second = await openBlank(env, "open-2");
+
+  await call(env, "close", "tab_close", { tab_id: first });
+  assert.deepEqual(chrome.tabs.ungroupCalls, []);
+  assert.deepEqual(await lostAfterBatch(env), []);
+
+  chrome.closeTab(second);
+  assert.deepEqual(await lostAfterBatch(env), [groupLost([second])]);
+});
+
+// The ungroup worked, so reconcile takes the tab out after the answer. The mark must
+// still be there then.
+test("a refused remove after the ungroup gives no group_lost", async (t) => {
+  const { env, chrome } = await bootTabs(t);
+  const tabId = await openBlank(env, "open");
+  chrome.tabs.failNext("remove", "refused");
+  const gate = Promise.withResolvers<void>();
+  const { get, ungroup } = chrome.tabs;
+  let armed = false;
+  chrome.tabs.ungroup = async (id: number) => {
+    await ungroup(id);
+    armed = true;
+  };
+  chrome.tabs.get = async (id: number) => {
+    if (armed) {
+      armed = false;
+      await gate.promise; // The read of reconcile waits for the answer.
+    }
+    return get(id);
+  };
+
+  const { error } = await call(env, "close", "tab_close", { tab_id: tabId });
+  assert.deepEqual(error, refused("the tab close"));
+  assert.deepEqual(tabSets(env)[CLIENT], [tabId], "reconcile has not run yet");
+  gate.resolve();
+
+  assert.deepEqual(await lostAfterBatch(env), []);
+  assert.deepEqual(tabSets(env), {});
+  assert.equal(chrome.tabs.state.get(tabId)!.groupId, NO_GROUP);
+  assert.equal(chrome.tabs.closed.has(tabId), false);
 });
 
 // --- tab_list

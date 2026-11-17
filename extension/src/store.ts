@@ -267,22 +267,29 @@ export async function ownerOf(tabId: number): Promise<string | null> {
   return ownerIn(await getTabSets(), tabId);
 }
 
-// One step, so that a hello cannot land between the read and the drop.
-export function takeTabSet(client: string): Promise<number[]> {
+export interface TakenSet {
+  tabs: number[];
+  groupIds: number[];
+}
+
+// One step, so that a hello cannot land between the read and the drop. The group ids
+// go out too, because the client's groups get the orphan title (spec 17.3, Orphans).
+export function takeTabSet(client: string): Promise<TakenSet> {
   return enqueue(async () => {
     const { tab_sets: sets = {}, groups = {} } = await readItems(
       STORAGE_KEYS.tabSets,
       STORAGE_KEYS.groups,
     );
     const tabs = sets[client];
-    if (tabs === undefined && groups[client] === undefined) return [];
+    const windows = groups[client];
+    if (tabs === undefined && windows === undefined) return { tabs: [], groupIds: [] };
     delete sets[client];
     delete groups[client];
     await chrome.storage.session.set({
       [STORAGE_KEYS.tabSets]: sets,
       [STORAGE_KEYS.groups]: groups,
     });
-    return tabs ?? [];
+    return { tabs: tabs ?? [], groupIds: Object.values(windows ?? {}) };
   });
 }
 
@@ -291,6 +298,25 @@ export function clearTabSets(): Promise<void> {
   return enqueue(() =>
     chrome.storage.session.remove([STORAGE_KEYS.tabSets, STORAGE_KEYS.groups]),
   );
+}
+
+export interface GroupInputs {
+  groups: Groups;
+  clients: Clients;
+  sets: TabSets;
+}
+
+// One get, so that a teardown reads the groups of each client in one step before the
+// clear.
+export function readGroupInputs(): Promise<GroupInputs> {
+  return enqueue(async () => {
+    const {
+      groups = {},
+      clients = {},
+      tab_sets: sets = {},
+    } = await readItems(STORAGE_KEYS.groups, STORAGE_KEYS.clients, STORAGE_KEYS.tabSets);
+    return { groups, clients, sets };
+  });
 }
 
 export function getGroups(): Promise<Groups> {
