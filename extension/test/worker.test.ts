@@ -117,6 +117,7 @@ test("a start that changes no storage still paints over a stale badge", async (t
 
 // --- The orphan title at a start (spec 17.3, Orphans)
 
+const STRIP_RETRY_MS = 500;
 const HERMES = { client_name: "hermes", client_path: "/bin/hermes", label: null, profile_directory: null, paired: false };
 
 function addGroups(chrome: FakeChrome, groups: { id: number; title: string; color: string }[]) {
@@ -180,7 +181,7 @@ test("a busy strip at worker start retries once, and connect waits for it", asyn
 
   const env = await bootWorker(t, { chrome });
   assert.equal(chrome.connects.length, 0, "connect waits for the hook");
-  await tick(env, 500);
+  await tick(env, STRIP_RETRY_MS);
 
   assert.equal(chrome.tabGroups.groups.get(900)!.title, "disconnected · X");
   assert.equal(chrome.connects.length, 1);

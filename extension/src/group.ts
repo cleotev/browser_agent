@@ -6,13 +6,13 @@ import { detachTab } from "./cdp.js";
 import { groupGone, tabFailure, tabGone, tabStripBusy, windowGone } from "./cdp_errors.js";
 import { ToolError, onChain } from "./dispatch.js";
 import {
-  copyPlaces,
   dropTab,
   forgetClient,
   movePlace,
   notePopupGroup,
   placeTab,
   placesOf,
+  takePlaces,
 } from "./group_lost.js";
 import type { TeardownReason } from "./native.js";
 import type { ClientRecord, ClientUpdate, Groups } from "./store.js";
@@ -24,8 +24,8 @@ import {
   forgetGroup,
   getClients,
   getGroups,
-  getTabSets,
   ownerOf,
+  readGroupInputs,
   takeTabSet,
 } from "./store.js";
 
@@ -43,7 +43,6 @@ export const COLORS: readonly `${chrome.tabGroups.Color}`[] = [
 const STRIP_RETRY_MS = 500;
 
 const TITLE_PREFIX = "agent · ";
-const DISCONNECTED_PREFIX = "disconnected · ";
 
 // The name stays first after the prefix, because Chrome cuts the end of a title.
 function titleOf(name: string): string {
@@ -52,7 +51,7 @@ function titleOf(name: string): string {
 
 // The title of a group that no agent controls (spec 17.3, Orphans).
 function disconnectedTitle(name: string): string {
-  return `${DISCONNECTED_PREFIX}${name}`;
+  return `disconnected · ${name}`;
 }
 
 // One chain for each client, so that two joins in one window make one group and a
@@ -96,8 +95,8 @@ function logEndFailure(thrown: unknown): void {
 }
 
 // A login popup often closes itself, so a group there gives no group_lost (D47). The
-// type is read before the group, because the window can be gone when its last tab is.
-// A failed read counts as a normal window, so that a loss is still told (R7). A gone
+// read goes out with the group call, because the window can be gone when its last tab
+// is. A failed read counts as a normal window, so that a loss is still told (R7). A gone
 // window is not logged, because the group call that follows fails on its gone tab.
 async function inPopup(windowId: number): Promise<boolean> {
   try {
@@ -112,11 +111,11 @@ async function inPopup(windowId: number): Promise<boolean> {
 // failed. A close of the one tab of a window keeps a saved group, so the new group
 // ends first (spec 17.1, Tabs and groups, item 9).
 async function makeGroup(client: string, tabId: number, windowId: number): Promise<number> {
-  const popup = await inPopup(windowId);
+  const popup = inPopup(windowId); // It never rejects.
   const groupId = await stripCall(() =>
     chrome.tabs.group({ tabIds: tabId, createProperties: { windowId } }),
   );
-  if (popup) notePopupGroup(groupId);
+  if (await popup) notePopupGroup(groupId);
   try {
     const title = await clientTitle(client);
     const color = COLORS[(await colorIndex(client)) % COLORS.length];
@@ -134,8 +133,7 @@ async function makeGroup(client: string, tabId: number, windowId: number): Promi
 // that the user moved to a group of the user's own, before reconcile took it out of
 // the set, never deletes that group. The ungroup fires onUpdated, and reconcile then
 // detaches the tab and takes it out of the set. It never throws, because a saved
-// group that stays must not block the close. True when the ungroup ran, so reconcile
-// takes the tab out of the set.
+// group that stays must not block the close. It returns true when the ungroup ran.
 export async function endGroup(client: string, tabId: number): Promise<boolean> {
   try {
     const { groupId, windowId } = await chrome.tabs.get(tabId);
@@ -251,18 +249,10 @@ function logRetitleFailure(thrown: unknown): void {
   if (!groupGone(thrown)) console.error(thrown);
 }
 
-// Together, so that a drag costs one retry delay and not one for each. A title-only
-// update keeps the color.
-async function retitleEach(titles: Iterable<[number, string]>): Promise<void> {
-  await Promise.all(
-    [...titles].map(([groupId, title]) =>
-      stripCall(() => chrome.tabGroups.update(groupId, { title })).catch(logRetitleFailure),
-    ),
-  );
-}
-
-function retitleAll(groupIds: Iterable<number>, title: string): Promise<void> {
-  return retitleEach([...groupIds].map((groupId): [number, string] => [groupId, title]));
+// Callers run these together, so that a busy strip costs one retry delay and not one
+// for each. A title-only update keeps the color.
+function retitle(groupId: number, title: string): Promise<unknown> {
+  return stripCall(() => chrome.tabGroups.update(groupId, { title })).catch(logRetitleFailure);
 }
 
 // The take and the name read go on the store chain in this turn, so a hello that
@@ -277,7 +267,7 @@ export async function dropClient(client: string): Promise<void> {
   const title = disconnectedTitle(nameOf(clients, client));
   await Promise.all([
     ...tabs.map((tabId) => detachTab(tabId)),
-    retitleAll(new Set([...groupIds, ...placed]), title),
+    ...[...new Set([...groupIds, ...placed])].map((groupId) => retitle(groupId, title)),
   ]);
 }
 
@@ -285,7 +275,8 @@ export async function retitleGroups({ client, previous, record }: ClientUpdate):
   if (previous?.client_name === record.client_name) return;
   const title = titleOf(record.client_name);
   await onChain(chains, client, async () => {
-    await retitleAll(Object.values((await getGroups())[client] ?? {}), title);
+    const ids = Object.values((await getGroups())[client] ?? {});
+    await Promise.all(ids.map((groupId) => retitle(groupId, title)));
   });
 }
 
@@ -301,16 +292,14 @@ async function queryGroups(): Promise<chrome.tabGroups.TabGroup[]> {
 }
 
 // Each client goes gone in a teardown, so each group in the store is an orphan (spec
-// 17.3, Orphans). The reads go on the store chain before the first await, because the
-// clear is next. It writes no storage. A stop keeps the clients.
+// 17.3, Orphans). The read goes on the store chain before the first await, because the
+// clear is next. It writes no storage.
 export async function orphanGroups(reason: TeardownReason): Promise<void> {
-  if (reason === "stop") return;
-  // Before the first await, because forgetLosses clears the places in this turn.
-  const placed = copyPlaces();
-  const stored = Promise.all([getGroups(), getClients(), getTabSets()]);
-  const found: Promise<chrome.tabGroups.TabGroup[]> =
-    reason === "worker_start" ? queryGroups() : Promise.resolve([]);
-  const [[groups, clients, sets], all] = await Promise.all([stored, found]);
+  const placed = takePlaces();
+  const [{ groups, clients, sets }, all] = await Promise.all([
+    readGroupInputs(),
+    reason === "worker_start" ? queryGroups() : [],
+  ]);
   // By group id, so that no group changes twice and the stored name wins.
   const titles = new Map<number, string>();
   for (const client of new Set([...Object.keys(groups), ...Object.keys(sets)])) {
@@ -322,5 +311,5 @@ export async function orphanGroups(reason: TeardownReason): Promise<void> {
     if (titles.has(id) || !title.startsWith(TITLE_PREFIX)) continue;
     titles.set(id, disconnectedTitle(title.slice(TITLE_PREFIX.length)));
   }
-  await retitleEach(titles);
+  await Promise.all([...titles].map(([groupId, title]) => retitle(groupId, title)));
 }

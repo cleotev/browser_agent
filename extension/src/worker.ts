@@ -64,7 +64,6 @@ onCall(stampCall);
 onCall(recordCall);
 onTeardown(detachAll);
 onTeardown(markCallsLost);
-// In this order: orphanGroups copies the places in the turn that forgetLosses clears them.
 onTeardown(orphanGroups);
 onTeardown(forgetLosses);
 onClientGone(dropClient);

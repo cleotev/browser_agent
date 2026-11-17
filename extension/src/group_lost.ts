@@ -3,26 +3,25 @@
 // worker keeps the group of each set tab, counts the one removal that takes a tab out
 // of the set, and after a short window sends one event for each group of a client
 // that has no set tab left. Each worker start clears the sets, so this state is in
-// memory, as `links` in cdp.ts.
-// Known limits (from reasoning, not tested): if a read in a drag shows -1 (unverified,
-// spec 17.1, Tabs and groups, item 3), reconcile counts the tab as left, and the event
-// is false. A group whose tabs leave over more than the window gives one event with
-// only the later tabs.
+// memory, as `links` in cdp.ts. Known limit (from reasoning, not tested): a group
+// whose tabs leave over more than the window gives one event with only the later tabs.
 
 import { sendEvent } from "./native.js";
-import type { OutboundEvent, TeardownReason } from "./native.js";
 import { getTabSets, removeTab } from "./store.js";
 
 export const LOST_BATCH_MS = 100;
-
-type LostEvent = Extract<OutboundEvent, { name: "group_lost" }>;
 
 // The group of each set tab. The removal needs it, because Chrome deletes the group
 // before tabs.onRemoved, and a pulled tab already shows its new window.
 const places = new Map<number, number>();
 // A login popup often closes itself, so its group gives no event (D47).
 const popupGroups = new Set<number>();
-// The tabs of a tab_close in flight. The agent's own close gives no event.
+// The tabs of a tab_close in flight. The agent's own close gives no event. The removal
+// that takes the tab out of the set uses the mark up. After its ungroup, tab_close
+// keeps the mark, because reconcile can take the tab out after the call ends. Known
+// limits (from reasoning, not tested): a remove that never ends, or a failed reconcile
+// read after the ungroup when the remove fails too, keeps the mark, and a later close
+// of that tab by the person then gives no group_lost.
 const closing = new Set<number>();
 // The removals that wait for the flush, by client and group.
 const pending = new Map<string, { client: string; groupId: number; tabIds: number[] }>();
@@ -84,17 +83,13 @@ async function flush(): Promise<void> {
   pending.clear();
   for (const { client, groupId, tabIds } of batch) {
     if ((sets[client] ?? []).some((id) => places.get(id) === groupId)) continue;
-    const event: LostEvent = { name: "group_lost", client, tab_ids: tabIds };
-    sendEvent(event); // False means no port: drop it.
+    sendEvent({ name: "group_lost", client, tab_ids: tabIds }); // False means no port: drop it.
   }
 }
 
 // The groups that hold these tabs. A group that left the `groups` key, as a second
 // group in one window after a move, is still a group of the client (spec 17.3, Orphans).
-export function placesOf(
-  tabIds: Iterable<number>,
-  from: ReadonlyMap<number, number> = places,
-): number[] {
+export function placesOf(tabIds: Iterable<number>, from: ReadonlyMap<number, number>): number[] {
   const ids: number[] = [];
   for (const tabId of tabIds) {
     const groupId = from.get(tabId);
@@ -103,15 +98,18 @@ export function placesOf(
   return ids;
 }
 
-// A copy, for a teardown hook that reads the places after forgetLosses clears them.
-export function copyPlaces(): ReadonlyMap<number, number> {
-  return new Map(places);
+// A teardown clears the sets with no removal, so the places go too. The caller gets
+// them, to find the groups of the tabs.
+export function takePlaces(): ReadonlyMap<number, number> {
+  const taken = new Map(places);
+  places.clear();
+  return taken;
 }
 
 // client_gone took the set, so its places, marks, and waiting removals go too. The
 // client is gone, so an event would reach no daemon. It gives the groups of the tabs.
 export function forgetClient(client: string, tabIds: number[]): number[] {
-  const groupIds = placesOf(tabIds);
+  const groupIds = placesOf(tabIds, places);
   for (const tabId of tabIds) {
     places.delete(tabId);
     closing.delete(tabId);
@@ -122,11 +120,9 @@ export function forgetClient(client: string, tabIds: number[]): number[] {
   return groupIds;
 }
 
-// A teardown clears the sets with no removal, and the port is gone. A stop keeps the
-// sets (spec 17.3, Stop).
-export function forgetLosses(reason: TeardownReason): void {
-  if (reason === "stop") return;
-  places.clear();
+// A teardown clears the sets with no removal, and the port is gone. orphanGroups takes
+// the places.
+export function forgetLosses(): void {
   popupGroups.clear();
   closing.clear();
   pending.clear();

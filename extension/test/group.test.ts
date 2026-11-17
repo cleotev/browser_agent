@@ -5,7 +5,6 @@
 import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
 import { LOST_BATCH_MS } from "../dist/group_lost.js";
-import { PROTOCOL_VERSION } from "../dist/proto.js";
 import {
   bootWorker,
   CLIENT,
@@ -24,8 +23,10 @@ import {
   tick,
   FIRST_WINDOW,
   errorsLogged,
+  groupLost,
   groupLostEvents,
   holdFirst,
+  lostAfterBatch,
   restart,
 } from "./fake_chrome.ts";
 import { TAB_STRIP_TEXT } from "./support.ts";
@@ -114,17 +115,6 @@ function dragInto(chrome: FakeChrome, tabId: number, groupId: number, windowId =
   chrome.tabs.onUpdated.fire(tabId, { groupId });
 }
 
-// The removals end first, so that the window of the batch runs from them.
-async function lost(env: Env) {
-  await flush();
-  await tick(env, LOST_BATCH_MS);
-  return groupLostEvents(env.port);
-}
-
-function lostEvent(tab_ids: number[], client = CLIENT) {
-  return { v: PROTOCOL_VERSION, type: "event", name: "group_lost", client, tab_ids };
-}
-
 const GONE_TITLE = `disconnected · ${NAME}`;
 
 // --- Acceptance criteria
@@ -196,7 +186,7 @@ test("client_gone detaches and drops only that client", async (t) => {
   assert.equal(env.chrome.tabs.closed.size, 0);
   assert.equal(env.chrome.tabGroups.groups.size, 2, "the tabs keep their groups");
   const after = [mine, theirs].map((tab) => groupRecord(env.chrome, tab));
-  assert.deepEqual(after.map(({ title }) => title), [`disconnected · ${NAME}`, `agent · ${OTHER_NAME}`]);
+  assert.deepEqual(after.map(({ title }) => title), [GONE_TITLE, `agent · ${OTHER_NAME}`]);
   assert.deepEqual(after.map(({ color }) => color), colors);
 });
 
@@ -294,7 +284,7 @@ test("a group move keeps the tabs in the set", async (t) => {
       assert.deepEqual(chrome.debugger.loggedTabs("detach"), []);
       assert.deepEqual([...chrome.debugger.attached], [first]);
       assert.deepEqual(session(env).groups[CLIENT], { [WINDOW_B]: group });
-      assert.deepEqual(await lost(env), [], "a move gives no group_lost");
+      assert.deepEqual(await lostAfterBatch(env), [], "a move gives no group_lost");
     });
   }
 });
@@ -473,7 +463,7 @@ test("tabs.onRemoved of an unknown tab changes nothing", async (t) => {
 
   assert.equal(env.chrome.storage.session.writes, writes);
   assert.deepEqual(await env.mods.store.getTabs(CLIENT), [tab]);
-  assert.deepEqual(await lost(env), []);
+  assert.deepEqual(await lostAfterBatch(env), []);
 });
 
 test("tabGroups.onRemoved of an unknown id writes nothing", async (t) => {
@@ -943,7 +933,7 @@ test("HOP tabs.onRemoved with windowId and isWindowClosing reaches the port as o
       assert.deepEqual(groupLostEvents(env.port), [], "the window of the batch is open");
 
       await tick(env, LOST_BATCH_MS);
-      assert.deepEqual(groupLostEvents(env.port), [lostEvent([first, second])]);
+      assert.deepEqual(groupLostEvents(env.port), [groupLost([first, second])]);
     });
   }
 });
@@ -998,7 +988,7 @@ test("the person's close of a group of two gives one group_lost with both tab id
   env.chrome.closeTab(first);
   env.chrome.closeTab(second);
 
-  assert.deepEqual(await lost(env), [lostEvent([first, second])]);
+  assert.deepEqual(await lostAfterBatch(env), [groupLost([first, second])]);
   assert.deepEqual(await env.mods.store.getTabSets(), {});
 });
 
@@ -1008,7 +998,7 @@ test("an ungroup of the last tab by the person gives one group_lost, and the tab
 
   await env.chrome.tabs.ungroup(tab);
 
-  assert.deepEqual(await lost(env), [lostEvent([tab])]);
+  assert.deepEqual(await lostAfterBatch(env), [groupLost([tab])]);
   assert.equal(env.chrome.tabs.closed.has(tab), false);
   assert.deepEqual(await env.mods.store.getTabSets(), {});
 });
@@ -1019,10 +1009,10 @@ test("a close of one tab of a group of two gives no group_lost, and the later cl
   const second = await open(env, "open-2");
 
   env.chrome.closeTab(first);
-  assert.deepEqual(await lost(env), []);
+  assert.deepEqual(await lostAfterBatch(env), []);
 
   env.chrome.closeTab(second);
-  assert.deepEqual(await lost(env), [lostEvent([second])]);
+  assert.deepEqual(await lostAfterBatch(env), [groupLost([second])]);
 });
 
 test("a close with no removeInfo still gives group_lost", async (t) => {
@@ -1031,7 +1021,7 @@ test("a close with no removeInfo still gives group_lost", async (t) => {
 
   env.chrome.closeTab(tab, null);
 
-  assert.deepEqual(await lost(env), [lostEvent([tab])]);
+  assert.deepEqual(await lostAfterBatch(env), [groupLost([tab])]);
 });
 
 test("a port loss gives each group disconnected · <name> and queries no groups", async (t) => {
@@ -1096,7 +1086,7 @@ test("a new daemon with the same name gets a new group and does not adopt the di
 
   assert.deepEqual(await env.mods.store.getTabSets(), {});
   assert.equal(orphan.title, GONE_TITLE);
-  assert.deepEqual(await lost(env), [lostEvent([fresh], OTHER_CLIENT)]);
+  assert.deepEqual(await lostAfterBatch(env), [groupLost([fresh], OTHER_CLIENT)]);
 });
 
 test("a client named disconnected gets agent · disconnected, and after client_gone disconnected · disconnected", async (t) => {
@@ -1153,7 +1143,7 @@ test("a popup window that closes itself gives no group_lost", async (t) => {
       env.chrome.closeTab(tab, { isWindowClosing });
       env.chrome.closeWindow(POPUP_WINDOW);
 
-      assert.deepEqual(await lost(env), []);
+      assert.deepEqual(await lostAfterBatch(env), []);
       assert.deepEqual(await env.mods.store.getTabSets(), {});
       env.port.deliver(request("after", "act", { tab_id: tab }));
       await flush();
@@ -1172,7 +1162,7 @@ test("a popup group and a normal group closed in one window of time: only the no
   env.chrome.closeWindow(POPUP_WINDOW);
   env.chrome.closeTab(normal);
 
-  assert.deepEqual(await lost(env), [lostEvent([normal])]);
+  assert.deepEqual(await lostAfterBatch(env), [groupLost([normal])]);
 });
 
 test("a client_gone during the join of a new group leaves no agent · title, and the tab is ungrouped and open", async (t) => {
@@ -1192,7 +1182,7 @@ test("a client_gone during the join of a new group leaves no agent · title, and
   assert.deepEqual(env.chrome.tabs.ungroupCalls, [LATE_TAB]);
   assert.equal(groupOf(env.chrome, LATE_TAB), NO_GROUP);
   assert.equal(env.chrome.tabs.closed.has(LATE_TAB), false);
-  assert.deepEqual(await lost(env), []);
+  assert.deepEqual(await lostAfterBatch(env), []);
 });
 
 test("a client_gone during a join into a known group ungroups the tab, and the group shows disconnected", async (t) => {
@@ -1223,7 +1213,7 @@ test("a pulled tab of a group of two gives no group_lost", async (t) => {
 
   env.chrome.pullTab(first);
 
-  assert.deepEqual(await lost(env), []);
+  assert.deepEqual(await lostAfterBatch(env), []);
   assert.deepEqual(await env.mods.store.getTabs(CLIENT), [SECOND_TAB]);
 });
 
@@ -1234,7 +1224,7 @@ test("a drag of the last tab into a group of the user gives one group_lost", asy
 
   dragInto(env.chrome, tab, USER_GROUP);
 
-  assert.deepEqual(await lost(env), [lostEvent([tab])]);
+  assert.deepEqual(await lostAfterBatch(env), [groupLost([tab])]);
 });
 
 test("a drag of the last tab into a group of another client gives one group_lost", async (t) => {
@@ -1245,7 +1235,7 @@ test("a drag of the last tab into a group of another client gives one group_lost
 
   dragInto(env.chrome, mine, groupOf(env.chrome, theirs));
 
-  assert.deepEqual(await lost(env), [lostEvent([mine])]);
+  assert.deepEqual(await lostAfterBatch(env), [groupLost([mine])]);
   assert.deepEqual(await env.mods.store.getTabSets(), { [OTHER_CLIENT]: [theirs] });
 });
 
@@ -1263,11 +1253,11 @@ test("removals inside the window give one event, and a close of another group gi
   await tick(env, LOST_BATCH_MS / 2 - 1);
   assert.deepEqual(groupLostEvents(env.port), []);
   await tick(env, 1);
-  assert.deepEqual(groupLostEvents(env.port), [lostEvent([first, second])]);
+  assert.deepEqual(groupLostEvents(env.port), [groupLost([first, second])]);
   assert.deepEqual(await env.mods.store.getTabs(CLIENT), [other], "the group of window B stays");
 
   env.chrome.closeTab(other);
-  assert.deepEqual(await lost(env), [lostEvent([first, second]), lostEvent([other])]);
+  assert.deepEqual(await lostAfterBatch(env), [groupLost([first, second]), groupLost([other])]);
 });
 
 test("a window close with groups of two clients gives one group_lost for each client", async (t) => {
@@ -1279,7 +1269,7 @@ test("a window close with groups of two clients gives one group_lost for each cl
   for (const tab of [mine, theirs]) env.chrome.closeTab(tab, { isWindowClosing: true });
   env.chrome.closeWindow(WINDOW_A);
 
-  assert.deepEqual(await lost(env), [lostEvent([mine]), lostEvent([theirs], OTHER_CLIENT)]);
+  assert.deepEqual(await lostAfterBatch(env), [groupLost([mine]), groupLost([theirs], OTHER_CLIENT)]);
 });
 
 test("a group close just before client_gone sends no group_lost for that client", async (t) => {
@@ -1289,7 +1279,7 @@ test("a group close just before client_gone sends no group_lost for that client"
   env.chrome.closeTab(tab);
   env.port.deliver(clientGone());
 
-  assert.deepEqual(await lost(env), []);
+  assert.deepEqual(await lostAfterBatch(env), []);
 });
 
 test("a group close just before a port loss sends nothing, also on the next port", async (t) => {
@@ -1300,7 +1290,7 @@ test("a group close just before a port loss sends nothing, also on the next port
   env.chrome.closeTab(tab);
   await flush();
   old.close();
-  await lost(env);
+  await lostAfterBatch(env);
   await tick(env, 1_000); // The retry opens the next port.
 
   assert.notEqual(env.port, old);
@@ -1316,7 +1306,7 @@ test("a failed window read counts as a normal window and is logged", async (t) =
 
   env.chrome.closeTab(tab);
 
-  assert.deepEqual(await lost(env), [lostEvent([tab])], "a loss is still told");
+  assert.deepEqual(await lostAfterBatch(env), [groupLost([tab])], "a loss is still told");
 });
 
 test("a read of a gone window is not logged", async (t) => {

@@ -83,11 +83,7 @@ async function removeOwnTab(tabId: number): Promise<void> {
 // does on a page with `beforeunload` is unverified. A hang ends at the dispatch limit,
 // and the set is then true: the tab is in it, or it was the last tab of its group and
 // is in no group and no set. The mark keeps this close from giving group_lost (spec
-// 17.3, Events, item 2). After an ungroup, reconcile takes the tab out of the set and
-// the mark with it, also when the remove fails. Else no removal of this close can come
-// after the end, so the close drops the mark. Known limits (from reasoning, not tested):
-// a remove that never ends, or a failed reconcile read after the ungroup when the remove
-// fails too, keeps the mark, and a later close of that tab then gives no group_lost.
+// 17.3, Events, item 2). With no ungroup, no removal of this close comes after the end.
 export const tabClose: ToolHandler = async ({ client, args }) => {
   const tabId = args.tab_id as number;
   markClose(tabId);

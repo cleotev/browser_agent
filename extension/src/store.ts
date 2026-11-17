@@ -300,6 +300,25 @@ export function clearTabSets(): Promise<void> {
   );
 }
 
+export interface GroupInputs {
+  groups: Groups;
+  clients: Clients;
+  sets: TabSets;
+}
+
+// One get, so that a teardown reads the groups of each client in one step before the
+// clear.
+export function readGroupInputs(): Promise<GroupInputs> {
+  return enqueue(async () => {
+    const {
+      groups = {},
+      clients = {},
+      tab_sets: sets = {},
+    } = await readItems(STORAGE_KEYS.groups, STORAGE_KEYS.clients, STORAGE_KEYS.tabSets);
+    return { groups, clients, sets };
+  });
+}
+
 export function getGroups(): Promise<Groups> {
   return enqueue(async () => (await readSession<Groups>(STORAGE_KEYS.groups)) ?? {});
 }
