@@ -39,12 +39,12 @@ var perf = new PerformanceObserver(function (list) { seen = seen.concat(list.get
 perf.observe({type: "resource", buffered: true});
 var mutations = 0;
 var reply = false;
+var ext = new URLSearchParams(location.search).get("ext");
 function resources() {
   seen = seen.concat(perf.takeRecords());
-  return seen.filter(function (r) { return !r.name.startsWith(location.origin + "/204?") && !r.name.startsWith("chrome-extension:"); }).length;
+  return seen.filter(function (r) { return !r.name.startsWith(location.origin + "/204?") && r.name !== "chrome-extension://" + ext + "/manifest.json"; }).length;
 }
 function probeManifest() {
-  var ext = new URLSearchParams(location.search).get("ext");
   if (!ext) {
     report("manifest", null, "noid");
     return;

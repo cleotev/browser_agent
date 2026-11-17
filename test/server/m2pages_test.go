@@ -147,13 +147,13 @@ func interactive(html string) int {
 }
 
 // domWriteRules find script code that changes the DOM. RE2 has no lookahead, so
-// "=[^=]" tells an assignment from a comparison.
+// "=[^=]" tells an assignment, compound ones too, from a comparison.
 var domWriteRules = []struct {
 	name string
 	re   *regexp.Regexp
 }{
-	{"property write", regexp.MustCompile(`\.(innerHTML|outerHTML|textContent|innerText|outerText|nodeValue|data|value|disabled|type|src|href|hidden|checked|selected|selectedIndex)\s*[+-]?=[^=]`)},
-	{"node call", regexp.MustCompile(`\.(appendChild|append|prepend|insertBefore|insertAdjacentHTML|insertAdjacentElement|insertAdjacentText|replaceChild|replaceChildren|replaceWith|removeChild|remove|setAttribute|setAttributeNS|removeAttribute|toggleAttribute|createElement|createElementNS|createTextNode|attachShadow|execCommand|setHTMLUnsafe)\s*\(`)},
+	{"property write", regexp.MustCompile(`\.(innerHTML|outerHTML|textContent|innerText|outerText|nodeValue|data|value|disabled|type|src|href|hidden|checked|selected|selectedIndex|open|title|placeholder|contentEditable)\s*[-+*/%&|^?]*=[^=]`)},
+	{"node call", regexp.MustCompile(`\.(appendChild|append|prepend|insertBefore|insertAdjacentHTML|insertAdjacentElement|insertAdjacentText|replaceChild|replaceChildren|replaceWith|before|after|removeChild|remove|showModal|show|setAttribute|setAttributeNS|removeAttribute|toggleAttribute|createElement|createElementNS|createTextNode|attachShadow|execCommand|setHTMLUnsafe)\s*\(`)},
 	{"class, style, or dataset", regexp.MustCompile(`\.(classList|className|style|dataset)\b`)},
 	{"document write", regexp.MustCompile(`\bdocument\.(write|writeln|open)\s*\(`)},
 	{"title write", regexp.MustCompile(`\bdocument\.title\s*=[^=]`)},
@@ -427,6 +427,8 @@ var m2Pages = map[string]m2Spec{
 		snippets: append(listens("mousedown", "mouseup", "click"),
 			`<div id="open-host"><template shadowrootmode="open"><button id="open-button" type="button">Open button</button></template></div>`,
 			`<div id="closed-host"><template shadowrootmode="closed"><button id="closed-button" type="button">Closed button</button></template></div>`,
+			// The hosts fit their buttons, so a report with a host id means a hit on the button.
+			"#open-host, #closed-host { display: inline-block; }",
 			`<lba-slot id="slot-host"><template shadowrootmode="open"><button id="slot-button" type="button"><slot></slot></button></template>Slotted label</lba-slot>`,
 			loadLine,
 		),
@@ -551,7 +553,9 @@ var m2Pages = map[string]m2Spec{
 			`var perf = new PerformanceObserver(function (list) { seen = seen.concat(list.getEntries()); });`,
 			`perf.observe({type: "resource", buffered: true});`,
 			`seen = seen.concat(perf.takeRecords());`,
-			`return seen.filter(function (r) { return !r.name.startsWith(location.origin + "/204?") && !r.name.startsWith("chrome-extension:"); }).length;`,
+			// Only the probe itself is left out, so a resource that the extension
+			// puts in the page still counts.
+			`return seen.filter(function (r) { return !r.name.startsWith(location.origin + "/204?") && r.name !== "chrome-extension://" + ext + "/manifest.json"; }).length;`,
 			`new MutationObserver(function (records) { mutations += records.length; }).observe(document, {subtree: true, childList: true, attributes: true, characterData: true});`,
 			`var ext = new URLSearchParams(location.search).get("ext");`,
 			"  if (!ext) {\n    report(\"manifest\", null, \"noid\");\n    return;\n  }\n",
@@ -659,8 +663,7 @@ func TestM2Pages(t *testing.T) {
 				}
 			}
 			for _, m := range getByIDRE.FindAllStringSubmatch(script, -1) {
-				// timer creates the button "added".
-				if !strings.Contains(html, `id="`+m[1]+`"`) && !(stem == "timer" && m[1] == "added") {
+				if !strings.Contains(html, `id="`+m[1]+`"`) {
 					t.Errorf("getElementById(%q) names no id of the page", m[1])
 				}
 			}
@@ -844,6 +847,13 @@ func TestDOMWriteDetector(t *testing.T) {
 		{"property write", `box.checked = true;`},
 		{"property write", `o.selected = true;`},
 		{"property write", `s.selectedIndex -= 1;`},
+		{"property write", `d.open = true;`},
+		{"property write", `el.title = "x";`},
+		{"property write", `el.placeholder = "x";`},
+		{"property write", `el.contentEditable = "true";`},
+		{"property write", `el.textContent ||= "x";`},
+		{"property write", `el.value ??= "x";`},
+		{"property write", `s.selectedIndex *= 2;`},
 		{"node call", `p.appendChild(a);`},
 		{"node call", `p.append(a);`},
 		{"node call", `p.prepend(a);`},
@@ -854,6 +864,10 @@ func TestDOMWriteDetector(t *testing.T) {
 		{"node call", `p.replaceChild(a, b);`},
 		{"node call", `p.replaceChildren();`},
 		{"node call", `el.replaceWith(a);`},
+		{"node call", `el.before(a);`},
+		{"node call", `el.after(a);`},
+		{"node call", `d.showModal();`},
+		{"node call", `d.show();`},
 		{"node call", `p.removeChild(a);`},
 		{"node call", `el.remove();`},
 		{"node call", `el.setAttribute("x", "y");`},
@@ -901,6 +915,8 @@ func TestDOMWriteDetector(t *testing.T) {
 		`if (e.data === "lba-popup") {}`,
 		`if (e.data !== "lba-t17-probe") {}`,
 		`if (el.value == "x") {}`,
+		`if (el.value != "x" && el.value <= 3) {}`,
+		`var t = el.title || el.value && 1;`,
 		`var v = e.target.value;`,
 		`var t = e.target.textContent;`,
 		`e.returnValue = "";`,
