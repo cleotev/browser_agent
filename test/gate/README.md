@@ -23,9 +23,9 @@ make gate-tools       # builds uidrive and scratch
 make gate-preflight   # the same, then scratch preflight
 ```
 
-Both write only to `test/gate/bin`, which git ignores. `GATE_BIN=<dir>` on the make line moves that folder. `make gate-tools` needs `swiftc`. The four live targets, `gate-preflight`, `acceptance-chrome`, `investigate`, and `acceptance-lifecycle`, first hold the display awake until their make ends. See [Display hold](#display-hold).
+Both write only to `test/gate/bin`, which git ignores. `GATE_BIN=<dir>` on the make line moves that folder. `make gate-tools` needs `swiftc`. The five live targets, `gate-preflight`, `acceptance-chrome`, `investigate`, `investigate-m2`, and `acceptance-lifecycle`, first hold the display awake until their make ends. See [Display hold](#display-hold).
 
-Gate step G2 is the M1 investigation kit, and `make investigate` runs it after the preflight. `test/investigate/README.md` has the run guide.
+Gate step G2 is the M1 investigation kit, and `make investigate` runs it after the preflight. `test/investigate/README.md` has the run guide. `make investigate-m2` runs the M2.1 investigation of spec 17.3 (#123) the same way, and `test/investigate/m2/README.md` has its guide.
 
 ## Usage
 
@@ -80,7 +80,7 @@ Only one Chrome holds a scratch folder. `start`, `setup`, and `debug` refuse a l
 | `LBA_GATE_CHROME` | The Chrome to run. The default is the path of the real Chrome. The tests set it to a path with no file. |
 | `LBA_GATE_UIDRIVE` | The `uidrive` to run. The default is the file beside `scratch`. |
 | `LBA_GATE_PREFS_HOME` | The home whose `Library/Preferences` the `NOTE` lines of `preflight` take the file times from. The default is the real home, from `user.Current()`. The tests set it to a path with no file. |
-| `GATE_DRY_RUN` | The value `1` makes a dry `preflight`. `make investigate` then also passes `--dry-run` to `run.sh`, so a dry preflight never leads to a real run. |
+| `GATE_DRY_RUN` | The value `1` makes a dry `preflight`. `make investigate` and `make investigate-m2` then also pass `--dry-run` to their `run.sh`, so a dry preflight never leads to a real run. |
 
 ## File layout
 
@@ -298,7 +298,7 @@ Everything else is for the subagent.
 
 A live gate needs an unlocked screen for its whole run. On G3 of 57e5d05 (2026-11-07, #91), `pmset -g log` has `Display is turned off` at 13:21:06, with `displaysleep 10` in `pmset -g`. The screen locked, each later walk saw 2 nodes, each window image failed, and 7 of 15 steps failed. No code of the harness held the display awake, and G3 read the lock only at its start.
 
-The four live targets have the phony target `gate-awake` first. A target runs its recipe once for each make, so this runs once. It runs `test/gate/awake.sh` with the pid of make, which is the parent of the recipe shell. The script starts `/usr/bin/caffeinate -d -i -w <pid>` with no stdio, checks that it still runs 0.2 s later, and prints `HOLD display awake: caffeinate pid <C> ends with pid <P>`. So one hold covers the builds and the run, also the builds between the preflight and `run.sh` in `make investigate`. If caffeinate does not start, the target fails before any Chrome. A dry run holds too. The hold ends with its make, and `make acceptance-chrome` has no dry run: `m1_chrome.sh` reads no `GATE_DRY_RUN`.
+The five live targets have the phony target `gate-awake` first. A target runs its recipe once for each make, so this runs once. It runs `test/gate/awake.sh` with the pid of make, which is the parent of the recipe shell. The script starts `/usr/bin/caffeinate -d -i -w <pid>` with no stdio, checks that it still runs 0.2 s later, and prints `HOLD display awake: caffeinate pid <C> ends with pid <P>`. So one hold covers the builds and the run, also the builds between the preflight and `run.sh` in `make investigate`. If caffeinate does not start, the target fails before any Chrome. A dry run holds too. The hold ends with its make, and `make acceptance-chrome` has no dry run: `m1_chrome.sh` reads no `GATE_DRY_RUN`.
 
 caffeinate(8) has no flag for the screen saver or for the lock. `-d` keeps the display from its idle sleep, `-i` keeps the system from its idle sleep, `-s` keeps the system awake on AC power only, and `-u` declares the user active, turns a display on, and lasts 5 s by default. `-w` is ignored when caffeinate runs a utility, so the hold runs none. The gate uses `-d` and `-i`.
 

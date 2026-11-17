@@ -130,16 +130,18 @@ func cc2RunScript(t *testing.T, script, dir, mode, bin string, args ...string) c
 
 // m1RunScript runs the named sections on the stubs in dir. Empty sections leave
 // M1_SECTIONS out, so the script uses its default. An outer LBA value must not leak
-// in, nor an outer GATE_DRY_RUN, which makes a chain script dry. CC2_PID is set to
+// in, nor an outer GATE_DRY_RUN, which makes a chain script dry, nor an INV2_ONLY or
+// INV2_POLL of the M2.1 kit, whose poll gets a short wait here. CC2_PID is set to
 // prove that the script does not take it from the environment.
 // HOME is a path that holds no temp dir. A stub needs no time to settle, it ignores
 // the end of its probe, and it has its toolbar button and its panel at once or never.
 func m1RunScript(t *testing.T, sections, script, dir, mode, bin string, args ...string) cc2ScriptRun {
 	t.Helper()
 	cmd := exec.Command("/bin/bash", append([]string{script}, args...)...)
-	cmd.Env = append(repo.EnvWithout("PATH", "HOME", "LBA_HOME", "LBA_TEST_ROOT", "LBA_TEST_CHROME_HOME", "LBA_GATE_OUT", "M1_BIN", "M1_CHROME_PLIST", "M1_SECTIONS", "M1_SETTLE", "M1_STOP_TRIES", "M1_READY_TRIES", "M1_BUTTON_WAIT", "M1_PANEL_TRIES", "M1_PANEL_POLL", "CC2_PID", "GATE_DRY_RUN"),
+	cmd.Env = append(repo.EnvWithout("PATH", "HOME", "LBA_HOME", "LBA_TEST_ROOT", "LBA_TEST_CHROME_HOME", "LBA_GATE_OUT", "M1_BIN", "M1_CHROME_PLIST", "M1_SECTIONS", "M1_SETTLE", "M1_STOP_TRIES", "M1_READY_TRIES", "M1_BUTTON_WAIT", "M1_PANEL_TRIES", "M1_PANEL_POLL", "CC2_PID", "GATE_DRY_RUN", "INV2_ONLY", "INV2_POLL"),
 		"PATH="+dir+":/usr/bin:/bin", "HOME=/var/empty", "M1_BIN="+bin, "M1_CHROME_PLIST="+filepath.Join(dir, "Info.plist"),
-		"M1_SETTLE=0", "M1_STOP_TRIES=1", "M1_READY_TRIES=1", "M1_BUTTON_WAIT=0", "M1_PANEL_TRIES=1", "M1_PANEL_POLL=0", "M1STUB_DIR="+dir, "M1STUB_MODE="+mode, "CC2_PID=1")
+		"M1_SETTLE=0", "M1_STOP_TRIES=1", "M1_READY_TRIES=1", "M1_BUTTON_WAIT=0", "M1_PANEL_TRIES=1", "M1_PANEL_POLL=0", "M1STUB_DIR="+dir, "M1STUB_MODE="+mode, "CC2_PID=1",
+		"INV2_POLL=0.05")
 	if sections != "" {
 		cmd.Env = append(cmd.Env, "M1_SECTIONS="+sections)
 	}

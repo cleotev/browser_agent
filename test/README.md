@@ -17,9 +17,12 @@ The issue numbers are the planned users, from the plan of #5.
 | `test/fakechrome` | Library. Writes a shell script that stands in for the Chrome binary, and reads what each run logged. | #19, #22 |
 | `test/internal/repo` | `Root` finds the repository root. `Build` builds a program. | `test/server`, `test/fakeext`, the tests of `test/probe`, `test/gate`, and `test/acceptance` |
 | `test/acceptance` | Chain tests, tag `lbatest`, and `m1_chrome.sh`, the gate script of G1. Its `--dry-run` prints the prerequisites and each step, and starts nothing. A real run needs `M1_BIN`, the tool folder. `make acceptance-chrome` builds the tools and runs it. | #21, #22, #23 |
-| `test/acceptance/testdata/m1stub.sh` | The one stub of the tests of `m1_chrome.sh` and `run.sh`. The tests copy it as `scratch`, `uidrive`, `lba`, `probe`, `server`, and `ps`, and for `run.sh` also as `pgrep`, `sqlite3`, and `investigate`. It picks its part by that name. | The tests of `test/acceptance` |
+| `test/acceptance/testdata/m1stub.sh` | The one stub of the tests of `m1_chrome.sh` and `run.sh`. The tests copy it as `scratch`, `uidrive`, `lba`, `probe`, `server`, and `ps`, and for `run.sh` also as `pgrep`, `sqlite3`, and `investigate`. It picks its part by that name. A `scratch debug` of an m2 snippet adds the canned requests `canned/inv2-<snippet>` to the server log, and `scratch pid` prints a pid as `start` does. | The tests of `test/acceptance` |
 | `test/investigate/run.sh` | The gate script of G2, the section `inv` of the frame in `m1_chrome.sh`. Its `--dry-run` prints the prerequisites and each step, checks the README, and starts nothing. `make investigate` builds the tools and runs it. | #20 |
 | `test/investigate/README.md` | The run guide, the 23 items, the record form, and the snippets of G2. `run.sh` reads it. | #20 |
+| `test/investigate/m2/run.sh` | The M2.1 investigation of spec 17.3 (I1 to I12), the section `inv2` of the frame in `m1_chrome.sh`. Each item runs one snippet in a `scratch debug` Chrome, on a test copy of the extension. Its `--dry-run` prints the prerequisites and each step, checks the README, and starts nothing. `make investigate-m2` runs the preflight, builds the tools, and runs it. | #123 |
+| `test/investigate/m2/README.md` | The run guide, the 12 items, the record form, the shell help, and the snippets of the M2.1 investigation. `run.sh` reads it. | #123 |
+| `test/investigate/m2/seam.js` | The test-only seam of the test copy: the menu item `stop-agent` for I11. `run.sh` puts it first in the worker of the copy, never in `extension/`. | `test/investigate/m2/run.sh` |
 | `test/investigate` | The `investigate` program. `toolsize` measures the tool list of a tagged `lba`, and `enable` reads an audit log. Neither needs Chrome. `make toolsize` builds what it needs and runs the first one. | `test/investigate/run.sh` |
 | `test/gate/scratch` | Library, tag `lbatest`. It starts, records, and stops a scratch Chrome. | `test/gate/scratch/cmd/scratch` |
 | `test/gate/scratch/cmd/scratch` | The `scratch` program of the gate runs. | #20, #21, #22, #23, gate scripts |
@@ -655,6 +658,8 @@ To run single steps live, use `--only`. `test/gate/README.md` has the command.
 ## `test/investigate`
 
 The M1 investigation kit of gate G2. `test/investigate/README.md` has the run guide. A real run starts scratch Chromes, so `make investigate` is the only way to it. It runs `gate-preflight`, builds the tools, and then runs `run.sh`. With `GATE_DRY_RUN=1`, the preflight is dry, and `run.sh` gets `--dry-run`.
+
+`test/investigate/m2` is the M2.1 investigation kit of #123, with the same frame. `test/investigate/m2/README.md` has the run guide, and `make investigate-m2` is the only way to a real run. `GATE_DRY_RUN=1 make investigate-m2` holds the display, runs a dry preflight, and gives `run.sh` its `--dry-run`, so it starts no Chrome. `INV2_ONLY="I3 I7"` reruns some items.
 
 ```sh
 make toolsize                                             # no Chrome, no swiftc
