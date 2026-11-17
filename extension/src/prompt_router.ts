@@ -1,7 +1,8 @@
 // The worker side of the bind prompt and of the profile pick. The record in storage
 // is the prompt and the pages only show it, so a worker stop loses nothing (spec
 // 17.1, Bind). Only the map of panel ports is in memory, and a panel rebuilds it
-// when it reconnects.
+// when it reconnects. The pick keeps no worker state: the panel owns its wait (spec
+// 17.3, Profile pick, item 12).
 
 import type { ControlCall } from "./dispatch.js";
 import { ToolError, onChain } from "./dispatch.js";

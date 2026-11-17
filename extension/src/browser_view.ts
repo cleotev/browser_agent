@@ -3,9 +3,9 @@
 // keeps its own state, so a repaint of stored state never rebuilds a field that the
 // person edits. All page and client strings go through textContent or a text node.
 
-import { button, RECORD_NOTE, textElement } from "./prompt_view.js";
+import { button, RECORD_NOTE, termRow, textElement } from "./prompt_view.js";
 import type { Profile } from "./proto.js";
-import type { BindPickMessage, PanelInputs } from "./store.js";
+import type { BindPickMessage, Clients } from "./store.js";
 import { labelOk } from "./store.js";
 
 const TITLE = "This browser";
@@ -37,27 +37,23 @@ export interface ProfilePick {
 }
 
 export interface BrowserView {
-  connected: boolean; // A client that is not gone.
-  record: ProfilePick | null; // The current record.
-  records: ProfilePick[]; // The record of each live paired client, in key order.
+  connected: boolean; // At least one client is not gone.
+  // The record of each live paired client, in key order. The first is the current one.
+  records: ProfilePick[];
   profiles: Profile[]; // The union by directory over live clients.
 }
-
-const byCodeUnit = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
 const samePick = (a: ProfilePick, b: ProfilePick): boolean =>
   a.profile_directory === b.profile_directory && a.label === b.label;
 
 // All daemons read one pairing file, so hellos that disagree last only until each
 // daemon that took a pick has sent its new hello. Until then the first live paired
-// client in key order wins. The first name of a directory wins in the list.
-export function selectBrowser({ clients = {}, gone = [] }: PanelInputs): BrowserView {
-  const live = Object.keys(clients)
-    .filter((id) => !gone.includes(id))
-    .sort();
+// client in key order wins. The first name of a directory wins in the list. live
+// holds the ids that liveIds in store.ts gives.
+export function selectBrowser(clients: Clients, live: string[]): BrowserView {
   const records: ProfilePick[] = [];
   const names = new Map<string, string>();
-  for (const id of live) {
+  for (const id of live.toSorted()) {
     const { paired, label, profile_directory, profiles = [] } = clients[id];
     if (paired && typeof label === "string" && typeof profile_directory === "string") {
       records.push({ profile_directory, label });
@@ -66,10 +62,9 @@ export function selectBrowser({ clients = {}, gone = [] }: PanelInputs): Browser
       if (!names.has(directory)) names.set(directory, name);
     }
   }
-  const directories = [...names.keys()].sort(byCodeUnit);
+  const directories = [...names.keys()].sort();
   return {
     connected: live.length > 0,
-    record: records[0] ?? null,
     records,
     profiles: directories.map((directory) => ({ directory, name: names.get(directory) ?? "" })),
   };
@@ -78,12 +73,6 @@ export function selectBrowser({ clients = {}, gone = [] }: PanelInputs): Browser
 // An empty display name gives the directory alone, with no dash.
 function profileText({ directory, name }: Profile): string {
   return name === "" ? directory : `${directory} — ${name}`;
-}
-
-function row(doc: Document, term: string, value: string): HTMLElement {
-  const element = doc.createElement("div");
-  element.append(textElement(doc, "dt", term), textElement(doc, "dd", value));
-  return element;
 }
 
 function buttonRow(doc: Document, ...buttons: HTMLButtonElement[]): HTMLElement {
@@ -100,7 +89,10 @@ function block(doc: Document, ...children: HTMLElement[]): HTMLElement {
   return element;
 }
 
-type StatusContent = Pick<BrowserView, "connected" | "record">;
+interface StatusContent {
+  connected: boolean;
+  record: ProfilePick | null;
+}
 
 // B1 with a record, B2 with none, B5 with no live client.
 function statusBlock(doc: Document, content: StatusContent, open: () => void): HTMLElement {
@@ -108,10 +100,10 @@ function statusBlock(doc: Document, content: StatusContent, open: () => void): H
   const title = textElement(doc, "h2", TITLE);
   const rows = doc.createElement("dl");
   if (connected && record !== null) {
-    rows.append(row(doc, PROFILE, record.profile_directory), row(doc, LABEL, record.label));
+    rows.append(termRow(doc, PROFILE, record.profile_directory), termRow(doc, LABEL, record.label));
     return block(doc, title, rows, buttonRow(doc, button(doc, CHANGE, open)));
   }
-  rows.append(row(doc, PROFILE, NOT_RECORDED));
+  rows.append(termRow(doc, PROFILE, NOT_RECORDED));
   const pick = button(doc, PICK, open);
   pick.disabled = !connected;
   const note = connected ? [] : [textElement(doc, "p", NO_DAEMON)];
@@ -125,7 +117,7 @@ interface Form {
   label: string;
   touched: boolean; // The label field had an input event since the form opened.
   phase: Phase;
-  pick: ProfilePick | null; // The pick of the running or failed save.
+  pick: ProfilePick | null; // The pick of the running or failed save. An edit clears it.
   timer: ReturnType<typeof setTimeout> | undefined;
   radios: HTMLInputElement[];
   input: HTMLInputElement;
@@ -145,26 +137,49 @@ function sync(doc: Document, form: Form): void {
   form.input.setAttribute("aria-invalid", fieldError ? "true" : "false");
   form.save.disabled = saving || form.dir === null || !labelOk(form.label);
   for (const control of [...form.radios, form.input, form.cancel]) control.disabled = saving;
-  const [text, className] = fieldError
-    ? [LABEL_ERROR, "error"]
-    : saving
-      ? [SAVING, ""]
-      : form.phase === "failed"
-        ? [SAVE_FAILED, "error"]
-        : ["", ""];
+  let [text, className] = ["", ""];
+  if (fieldError) [text, className] = [LABEL_ERROR, "error"];
+  else if (saving) text = SAVING;
+  else if (form.phase === "failed") [text, className] = [SAVE_FAILED, "error"];
   if (text === form.message) return;
   form.message = text;
   form.live.replaceChildren(...(text === "" ? [] : [textElement(doc, "p", text, className)]));
 }
 
+// The radio group of the form, one radio for each profile of list. The radio of dir
+// is checked. onPick gets the directory of a radio that the person checks.
+function profileFieldset(
+  doc: Document,
+  list: Profile[],
+  dir: string | null,
+  onPick: (directory: string) => void,
+): { fieldset: HTMLFieldSetElement; radios: HTMLInputElement[] } {
+  const fieldset = doc.createElement("fieldset");
+  fieldset.append(textElement(doc, "legend", PROFILE));
+  const radios = list.map((profile) => {
+    const radio = doc.createElement("input");
+    radio.type = "radio";
+    radio.name = PROFILE_GROUP;
+    radio.checked = profile.directory === dir;
+    radio.addEventListener("change", () => onPick(profile.directory));
+    const choice = doc.createElement("label");
+    choice.append(radio, profileText(profile)); // A string becomes a text node.
+    fieldset.append(choice);
+    return radio;
+  });
+  return { fieldset, radios };
+}
+
 export function browserPainter(doc: Document, area: HTMLElement): (view: BrowserView) => void {
-  let latest: BrowserView = { connected: false, record: null, records: [], profiles: [] };
-  let mode: "status" | "no_list" | "form" = "status";
+  let latest: BrowserView = { connected: false, records: [], profiles: [] };
+  let atStatus = true; // B1, B2, or B5 shows, not B8 or the form.
   let shown: string | undefined; // The content of the status block on show.
   let form: Form | null = null;
 
+  const current = (): ProfilePick | null => latest.records[0] ?? null;
+
   function paintStatus(): void {
-    const content: StatusContent = { connected: latest.connected, record: latest.record };
+    const content: StatusContent = { connected: latest.connected, record: current() };
     const next = JSON.stringify(content);
     if (next === shown) return;
     shown = next;
@@ -175,7 +190,7 @@ export function browserPainter(doc: Document, area: HTMLElement): (view: Browser
   function leave(): void {
     if (form !== null) clearTimeout(form.timer);
     form = null;
-    mode = "status";
+    atStatus = true;
     shown = undefined;
     paintStatus();
   }
@@ -183,12 +198,11 @@ export function browserPainter(doc: Document, area: HTMLElement): (view: Browser
   // B8 comes only from this click, and stays until Cancel or B5.
   function open(): void {
     if (latest.profiles.length === 0) showNoList();
-    else showForm(latest.record);
+    else showForm(current());
   }
 
   function showNoList(): void {
-    mode = "no_list";
-    shown = undefined;
+    atStatus = false;
     area.replaceChildren(
       block(
         doc,
@@ -223,26 +237,20 @@ export function browserPainter(doc: Document, area: HTMLElement): (view: Browser
       live: doc.createElement("div"),
       message: "",
     };
+    // An edit ends a failure and starts a new pick, so a late hello of the old pick
+    // no longer counts.
     const edited = (): void => {
-      if (opened.phase === "failed") opened.phase = "edit";
+      if (opened.phase === "failed") {
+        opened.phase = "edit";
+        opened.pick = null;
+      }
       sync(doc, opened);
     };
-    const fieldset = doc.createElement("fieldset");
-    fieldset.append(textElement(doc, "legend", PROFILE));
-    for (const profile of list) {
-      const radio = doc.createElement("input");
-      radio.type = "radio";
-      radio.name = PROFILE_GROUP;
-      radio.checked = profile.directory === dir;
-      radio.addEventListener("change", () => {
-        opened.dir = profile.directory;
-        edited();
-      });
-      const choice = doc.createElement("label");
-      choice.append(radio, profileText(profile)); // A string becomes a text node.
-      fieldset.append(choice);
-      opened.radios.push(radio);
-    }
+    const { fieldset, radios } = profileFieldset(doc, list, dir, (directory) => {
+      opened.dir = directory;
+      edited();
+    });
+    opened.radios = radios;
     input.addEventListener("input", () => {
       opened.label = input.value;
       opened.touched = true;
@@ -265,45 +273,44 @@ export function browserPainter(doc: Document, area: HTMLElement): (view: Browser
       ),
     );
     form = opened;
-    mode = "form";
-    shown = undefined;
+    atStatus = false;
     sync(doc, opened);
   }
 
   // A pick equal to the current record gets no new hello, so it shows B1 at once and
   // sends nothing (D49). Else B6 until a hello brings the pick, and B7 after the wait.
-  function save(current: Form): void {
-    if (current.dir === null) return; // Save is disabled with no profile.
-    const pick: ProfilePick = { profile_directory: current.dir, label: current.label };
-    if (latest.record !== null && samePick(latest.record, pick)) {
+  // Save is disabled during a wait, and a failed wait has fired, so no timer runs here.
+  function save(opened: Form): void {
+    if (opened.dir === null) return; // Save is disabled with no profile.
+    const pick: ProfilePick = { profile_directory: opened.dir, label: opened.label };
+    const record = current();
+    if (record !== null && samePick(record, pick)) {
       leave();
       return;
     }
     const message: BindPickMessage = { type: "bind_pick", ...pick };
     chrome.runtime.sendMessage(message).catch(console.error);
-    clearTimeout(current.timer);
-    current.pick = pick;
-    current.phase = "saving";
-    current.timer = setTimeout(() => {
-      current.phase = "failed";
-      sync(doc, current);
+    opened.pick = pick;
+    opened.phase = "saving";
+    opened.timer = setTimeout(() => {
+      opened.phase = "failed";
+      sync(doc, opened);
     }, SAVE_WAIT_MS);
-    sync(doc, current);
+    sync(doc, opened);
   }
 
   return (view) => {
     latest = view;
-    if (mode !== "status" && !view.connected) {
+    if (!atStatus && !view.connected) {
       leave(); // B5 from any state.
       return;
     }
     // A late hello after B7 still saves: the daemon lock waits up to 5 seconds too.
-    // An edit after B7 starts a new pick, so it no longer counts.
-    const pick = form !== null && form.phase !== "edit" ? form.pick : null;
+    const pick = form?.pick ?? null;
     if (pick !== null && view.records.some((record) => samePick(record, pick))) {
       leave(); // B6 or B7 to B1.
       return;
     }
-    if (mode === "status") paintStatus();
+    if (atStatus) paintStatus();
   };
 }

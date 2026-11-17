@@ -3,10 +3,10 @@
 
 import type { BrowserView } from "./browser_view.js";
 import { browserPainter, selectBrowser } from "./browser_view.js";
-import { renderPromptBlock, textElement } from "./prompt_view.js";
+import { renderPromptBlock, termRow, textElement } from "./prompt_view.js";
 import { paintOnChange } from "./repaint.js";
 import type { CallEntry, PanelInputs, PromptRecord } from "./store.js";
-import { PANEL_KEYS, PANEL_PORT_PREFIX } from "./store.js";
+import { PANEL_KEYS, PANEL_PORT_PREFIX, liveIds } from "./store.js";
 
 const RECONNECT_MS = 1_000;
 
@@ -46,10 +46,10 @@ function selectPanel(inputs: PanelInputs, windowId: number | null): PanelView {
     call_ring: ring = [],
   } = inputs;
   const tabCount = (id: string): number => sets[id]?.length ?? 0;
-  const isLive = (id: string): boolean => !gone.includes(id);
+  const live = liveIds(clients, gone);
+  const isLive = (id: string): boolean => live.includes(id);
   const hasTrace = (id: string): boolean =>
     tabCount(id) > 0 || ring.some(({ client }) => client === id);
-  const live = Object.keys(clients).filter(isLive);
   const shown = Object.keys(clients).filter((id) => isLive(id) || hasTrace(id));
   const hostError = inputs.host_error !== undefined && live.length === 0;
   return {
@@ -59,7 +59,7 @@ function selectPanel(inputs: PanelInputs, windowId: number | null): PanelView {
     prompts: Object.entries(prompts).filter(
       ([, record]) => record.surface === "panel" && record.panel_window_id === windowId,
     ),
-    browser: selectBrowser(inputs),
+    browser: selectBrowser(clients, live),
     clients: shown.map((id) => ({
       name: clients[id].client_name,
       path: clients[id].client_path,
@@ -71,24 +71,18 @@ function selectPanel(inputs: PanelInputs, windowId: number | null): PanelView {
   };
 }
 
-function clientRow(doc: Document, term: string, value: string): HTMLElement {
-  const row = doc.createElement("div");
-  row.append(textElement(doc, "dt", term), textElement(doc, "dd", value));
-  return row;
-}
-
 function clientBlock(doc: Document, client: ClientView): HTMLElement {
   const block = doc.createElement("dl");
   block.className = "block";
   if (client.exited) {
-    block.append(clientRow(doc, "Client", `${client.name} (exited)`));
+    block.append(termRow(doc, "Client", `${client.name} (exited)`));
     return block;
   }
   block.append(
-    clientRow(doc, "Client", client.name),
-    clientRow(doc, "Path", client.path),
-    clientRow(doc, "Browser", client.label ?? "not recorded"),
-    clientRow(doc, "Tabs", String(client.tabs)),
+    termRow(doc, "Client", client.name),
+    termRow(doc, "Path", client.path),
+    termRow(doc, "Browser", client.label ?? "not recorded"),
+    termRow(doc, "Tabs", String(client.tabs)),
   );
   return block;
 }

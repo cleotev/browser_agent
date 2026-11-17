@@ -19,7 +19,7 @@ const PAGE_IMPORTS = [
   "./repaint.js",
   "./store.js",
 ];
-const STORE_VALUES = ["PANEL_KEYS", "PANEL_PORT_PREFIX", "STORAGE_KEYS", "labelOk"];
+const STORE_VALUES = ["PANEL_KEYS", "PANEL_PORT_PREFIX", "STORAGE_KEYS", "labelOk", "liveIds"];
 const PAGE_WRITES = [
   "innerHTML",
   "outerHTML",

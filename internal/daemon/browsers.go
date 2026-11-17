@@ -23,10 +23,9 @@ type link struct {
 	queue      chan sealed   // Only writeLoop reads it.
 	done       chan struct{} // Closed once by closeLink.
 
-	// helloMu guards lastHello and helloSent. It may take Daemon.mu, never the
-	// reverse.
+	// helloMu guards lastHello. It may take Daemon.mu, never the reverse.
 	helloMu   sync.Mutex
-	lastHello helloFields
+	lastHello string // The sealed bytes of the last hello sent. "" before the first.
 
 	// Guarded by eventQueue.mu, so a call cannot see the event and not the block.
 	// That lock may be taken under Daemon.mu, and it takes no other lock.

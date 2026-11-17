@@ -8,8 +8,7 @@ import (
 	"github.com/cleotev/browser_agent/internal/proto"
 )
 
-// helloFields is the content of a daemon hello. It is comparable, so a repeat
-// hello goes out only when the content changes.
+// helloFields is the content of a daemon hello.
 type helloFields struct {
 	name     string
 	path     string
@@ -17,13 +16,16 @@ type helloFields struct {
 	label    string
 	dir      string
 	paired   bool
-	profiles string // The JSON of the list, so the struct stays comparable and a changed list sends a new hello.
+	profiles []proto.Profile // Goes out on every form.
 }
 
 // sendHello sends the daemon hello on l if the host has said hello and the content
-// is new. It holds helloMu across the send, so two workers cannot send one content
-// twice or put an old content last. It ends when the send does: at l.done or
-// d.ctx at the latest. It reads the pairing file and Local State.
+// is new. The sealed bytes are the content: an envelope has no id or time, and a
+// struct encodes its fields in one order, so the same content seals the same. A
+// changed profile list sends a new hello. It holds helloMu across the send, so two
+// workers cannot send one content twice or put an old content last. It ends when
+// the send does: at l.done or d.ctx at the latest. It reads the pairing file and
+// Local State.
 func (d *Daemon) sendHello(l *link) {
 	l.helloMu.Lock()
 	defer l.helloMu.Unlock()
@@ -35,27 +37,24 @@ func (d *Daemon) sendHello(l *link) {
 		return
 	}
 	b := d.browserOf(l)
-	list := profileList()
-	key, _ := json.Marshal(list) // A list of strings always encodes.
-	f := helloFields{
+	m, err := d.seal(helloEnvelope(helloFields{
 		name:     d.cfg.Identity.Name(),
 		path:     d.cfg.Identity.Path(),
 		known:    b.ID != "",
 		label:    b.Label,
 		dir:      b.ProfileDirectory,
 		paired:   b.Paired,
-		profiles: string(key),
-	}
-	if l.lastHello == f {
-		return
-	}
-	m, err := d.seal(helloEnvelope(f, list))
+		profiles: profileList(),
+	}))
 	if err != nil {
 		d.logf("link %d: hello: %v", l.seq, err)
 		return
 	}
+	if string(m.raw) == l.lastHello {
+		return
+	}
 	if l.enqueue(d.ctx, m) {
-		l.lastHello = f
+		l.lastHello = string(m.raw)
 	}
 }
 
@@ -70,15 +69,15 @@ func profileList() []proto.Profile {
 	entries := p.Entries()
 	list := make([]proto.Profile, len(entries))
 	for i, e := range entries {
-		list[i] = proto.Profile{Directory: e.Directory, Name: e.Name}
+		list[i] = proto.Profile(e)
 	}
 	return list
 }
 
-// helloEnvelope returns the hello of f with this profile list on every form. The
-// schema needs label, profile_directory, and paired all together or not at all. An
-// unpaired browser has null for the first two.
-func helloEnvelope(f helloFields, profiles []proto.Profile) proto.Envelope {
+// helloEnvelope returns the hello of f. The schema needs label, profile_directory,
+// and paired all together or not at all. An unpaired browser has null for the
+// first two.
+func helloEnvelope(f helloFields) proto.Envelope {
 	e := proto.Envelope{
 		V:               proto.ProtocolVersion,
 		Type:            proto.TypeEvent,
@@ -88,7 +87,7 @@ func helloEnvelope(f helloFields, profiles []proto.Profile) proto.Envelope {
 		ClientName:      f.name,
 		ClientPath:      &f.path,
 		Lists:           json.RawMessage("{}"),
-		Profiles:        profiles,
+		Profiles:        f.profiles,
 	}
 	if f.known {
 		e.Label = pairedText(f.label, f.paired)

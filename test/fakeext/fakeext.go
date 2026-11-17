@@ -257,8 +257,9 @@ func (e *Ext) Send(client string, event json.RawMessage) error {
 }
 
 // eventFrame builds one event. tag gives the event the key client if it has none,
-// except a bind_pick, which the schema allows no client. A group_lost also takes its tabs out of the set of its client, as the extension
-// does when the person closes the group, so a later call on them gets unknown_tab.
+// except a bind_pick, which the schema allows no client. A group_lost also takes
+// its tabs out of the set of its client, as the extension does when the person
+// closes the group, so a later call on them gets unknown_tab.
 func (e *Ext) eventFrame(client string, raw json.RawMessage, tag bool) ([]byte, error) {
 	fields, err := decodeObject(raw)
 	if err != nil {

@@ -256,11 +256,16 @@ export function getClients(): Promise<Record<string, ClientRecord>> {
   return enqueue(async () => (await readSession<Clients>(STORAGE_KEYS.clients)) ?? {});
 }
 
+// The live clients: each client that is not gone, in the key order of clients.
+export function liveIds(clients: Clients, gone: string[]): string[] {
+  return Object.keys(clients).filter((id) => !gone.includes(id));
+}
+
 // Whether a daemon can hear a pick: a client that is not gone.
 export function hasLiveClient(): Promise<boolean> {
   return enqueue(async () => {
     const { clients = {}, gone = [] } = await readItems(STORAGE_KEYS.clients, STORAGE_KEYS.gone);
-    return Object.keys(clients).some((id) => !gone.includes(id));
+    return liveIds(clients, gone).length > 0;
   });
 }
 

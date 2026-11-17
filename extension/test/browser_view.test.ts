@@ -5,21 +5,23 @@ import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
 import { PROTOCOL_VERSION } from "../dist/proto.js";
 import {
+  B2,
+  B5,
   bindPicks,
-  bootPage,
-  bootWorker,
+  bootPicker,
   BROWSER,
   CLIENT,
   daemonHello,
   type Env,
-  fakeChrome,
   flush,
   openPanel,
+  panelWith,
   readFixture,
   tick,
 } from "./fake_chrome.ts";
 import {
   allTags,
+  elements,
   type FakeDocument,
   type FakeElement,
   find,
@@ -36,14 +38,6 @@ const PROFILES = [
 const FAMILY = "👨‍👩‍👧"; // 5 code points, 8 UTF-16 units.
 
 const B1 = ["This browser", "Profile", "Profile 1", "Label", "Work", "Change"];
-const B2 = ["This browser", "Profile", "not recorded", "Pick a profile"];
-const B5 = [
-  "This browser",
-  "Profile",
-  "not recorded",
-  "Start an MCP client, then pick again.",
-  "Pick a profile",
-];
 const B8 = ["Pick the profile of this browser", "LBA could not read the profile list.", "Cancel"];
 const FORM = [
   "Pick the profile of this browser",
@@ -82,11 +76,6 @@ const pairedWith = (label: string, profile_directory: string, extra: object = {}
 
 const PAIRED = { clients: { [CLIENT]: pairedWith("Work", "Profile 1") } };
 const UNPAIRED = { clients: { [CLIENT]: clientWith() } };
-
-async function panelWith(t: TestContext, session: object) {
-  const env = bootPage(t, fakeChrome({ storage: { session } }));
-  return { ...env, doc: await openPanel(env) };
-}
 
 // The block is the section whose first child is a heading.
 function blockOf(doc: FakeDocument): FakeElement {
@@ -157,10 +146,6 @@ async function later(t: TestContext, ms: number) {
   await flush();
 }
 
-async function bootPicker(t: TestContext): Promise<Env> {
-  return bootWorker(t, { chrome: fakeChrome({ storage: { local: { browser_id: BROWSER } } }) });
-}
-
 async function hello(env: Env, extra: object) {
   env.port.deliver({ ...daemonHello(), profiles: PROFILES, ...extra });
   await flush();
@@ -197,10 +182,7 @@ test("B3 Change opens the form with the current profile and label", async (t) =>
   assert.deepEqual(liveOf(doc).nodes, []);
   assert.equal(find(blockOf(doc), "p", "1 to 40 characters.")?.className, "help");
 
-  const block = blockOf(doc);
-  const lives = [...new Set(allTags(block))]
-    .flatMap((tag) => findAll(block, tag))
-    .filter((element) => element.getAttribute("aria-live") !== null);
+  const lives = elements(blockOf(doc)).filter((element) => element.getAttribute("aria-live") !== null);
   assert.equal(lives.length, 1, "one live container holds every message");
   assert.equal(lives[0], liveOf(doc));
 });

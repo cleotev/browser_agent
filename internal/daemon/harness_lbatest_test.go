@@ -139,6 +139,16 @@ func socketPath(t *testing.T) string {
 	return p
 }
 
+// pairingPath returns the pairing file of the current root.
+func pairingPath(t *testing.T) string {
+	t.Helper()
+	p, err := paths.PairingPath()
+	if err != nil {
+		t.Fatalf("pairing path: %v", err)
+	}
+	return p
+}
+
 // fileGone reports whether path does not exist.
 func fileGone(t *testing.T, path string) bool {
 	t.Helper()

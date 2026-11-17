@@ -7,6 +7,7 @@ import {
   bindPrompt,
   bindResult,
   bindResults,
+  bootPicker,
   bootWorker,
   BROWSER,
   CLIENT,
@@ -727,10 +728,6 @@ test("an answer after a restart goes through", async (t) => {
 });
 
 const PICK = { type: "bind_pick", profile_directory: "Profile 1", label: "Work-2" };
-
-async function bootPicker(t: any) {
-  return bootWorker(t, { chrome: fakeChrome({ storage: { local: { browser_id: BROWSER } } }) });
-}
 
 async function picked(env: Env, message: unknown) {
   await env.chrome.runtime.sendMessage(message);

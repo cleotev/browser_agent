@@ -35,6 +35,13 @@ export function button(doc: Document, text: string, onClick: () => void): HTMLBu
   return element;
 }
 
+// One row of a dl: a div that holds the term and its value.
+export function termRow(doc: Document, term: string, value: string): HTMLElement {
+  const element = doc.createElement("div");
+  element.append(textElement(doc, "dt", term), textElement(doc, "dd", value));
+  return element;
+}
+
 function promptText({ label, profile_directory, waiters }: PromptRecord): string {
   return `Record this browser as ${label} (${profile_directory}) for ${waiters[0].client_name}?`;
 }

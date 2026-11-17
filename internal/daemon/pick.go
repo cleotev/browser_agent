@@ -23,21 +23,16 @@ func labelFits(label string) bool {
 func (d *Daemon) onBindPick(l *link, e proto.Envelope) {
 	d.spawn(func() {
 		d.bindPick(l, e)
-		if d.t.pickDone != nil {
-			select {
-			case d.t.pickDone <- struct{}{}:
-			default: // The handler does not wait for the test.
-			}
-		}
+		notify(d.t.pickDone)
 	})
 }
 
 // bindPick checks a pick and writes its record (spec 17.3, Profile pick, item 4).
 // The pick counts as the bind confirm of 17.1 (Bind), so it ends a decline of that
 // browser for this daemon. A pick that fails a check writes nothing and sends no
-// hello, and the panel shows its save failure (UI state B7). Rule R5: no field of
-// the event is trusted, because Decode runs no schema check. A log line names no
-// value of the event.
+// hello, and the panel shows its save failure (UI state B7). No field of the event
+// is trusted, because Decode runs no schema check. A log line names no value of
+// the event.
 func (d *Daemon) bindPick(l *link, e proto.Envelope) {
 	drop := func(reason string) { d.logf("link %d: bind_pick dropped: %s", l.seq, reason) }
 	d.mu.Lock()

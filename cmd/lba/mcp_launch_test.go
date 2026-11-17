@@ -28,7 +28,7 @@ const oneProfile = `{"profile":{"last_used":"Default","info_cache":{"Default":{"
 func launchRoot(t *testing.T) string {
 	t.Helper()
 	root := newRoot(t)
-	writeLocalState(t, root)
+	writeLocalState(t, root, oneProfile)
 	fakechrome.Write(t, chromePath(root), fakechrome.Hold)
 	return root
 }
@@ -36,10 +36,10 @@ func launchRoot(t *testing.T) string {
 // chromePath returns the path of the fake under root.
 func chromePath(root string) string { return filepath.Join(root, "bin", "chrome") }
 
-// writeLocalState writes Chrome's profile data under root.
-func writeLocalState(t *testing.T, root string) {
+// writeLocalState writes Chrome's profile data body under root.
+func writeLocalState(t *testing.T, root, body string) {
 	t.Helper()
-	writeFile(t, filepath.Join(root, "chrome", "Local State"), oneProfile, 0o600)
+	writeFile(t, filepath.Join(root, "chrome", "Local State"), body, 0o600)
 }
 
 // launchList leaves one browser_launch open, and pauses until file exists.
@@ -137,7 +137,7 @@ func TestLaunchChildUmaskAndHome(t *testing.T) {
 // names the path, and it shows that the lbatest binary stays in the root.
 func TestLaunchNoFakeIsLaunchFailed(t *testing.T) {
 	root := newRoot(t)
-	writeLocalState(t, root)
+	writeLocalState(t, root, oneProfile)
 	p := startProbe(t, root, listOf(`{"call":"browser_launch","args":{"profile":"Default"}}`))
 	lines, end := p.finish()
 	if end.ExitCode != 0 || end.Signal != "" {

@@ -18,11 +18,12 @@ export class FakeElement {
   name = "";
   id = "";
   htmlFor = "";
-  ownerDocument: FakeDocument | null = null;
+  ownerDocument: FakeDocument;
   #listeners = new Map<string, Listener[]>();
   #attributes = new Map<string, string>();
 
-  constructor(tag: string, ownerDocument: FakeDocument | null = null) {
+  // Not a parameter property: node strips types only, and has no transform for one.
+  constructor(tag: string, ownerDocument: FakeDocument) {
     this.tag = tag;
     this.ownerDocument = ownerDocument;
   }
@@ -70,12 +71,14 @@ export class FakeElement {
 
   // As in Chrome: a disabled control takes no click, a label passes its click on to
   // its control, and a radio checks itself and unchecks the others of its name
-  // before the click listeners run, then fires input and change if it changed.
+  // before the click listeners run, then fires input and change if it changed. The
+  // radio group and the htmlFor target come from the attached tree only, so an
+  // element that a repaint dropped is never found.
   click() {
     if (this.disabled) return;
     if (this.tag === "input" && this.type === "radio") {
       const changed = !this.checked;
-      for (const other of this.ownerDocument?.elements ?? []) {
+      for (const other of elements(this.ownerDocument.body)) {
         if (other !== this && other.type === "radio" && other.name === this.name) other.checked = false;
       }
       this.checked = true;
@@ -91,19 +94,16 @@ export class FakeElement {
   }
 
   #control(): FakeElement | undefined {
-    if (this.htmlFor !== "") return this.ownerDocument?.elements.find(({ id }) => id === this.htmlFor);
+    if (this.htmlFor !== "") return elements(this.ownerDocument.body).find(({ id }) => id === this.htmlFor);
     return elements(this).find(({ tag }) => tag === "input");
   }
 }
 
 export class FakeDocument {
-  elements: FakeElement[] = []; // Every element made here, for the radio groups.
   body = new FakeElement("body", this);
 
   createElement(tag: string) {
-    const element = new FakeElement(tag, this);
-    this.elements.push(element);
-    return element;
+    return new FakeElement(tag, this);
   }
 }
 
@@ -115,7 +115,8 @@ export function typeInto(input: FakeElement, value: string) {
   input.fire("input");
 }
 
-function elements(root: FakeElement): FakeElement[] {
+// root and every element below it, in page order.
+export function elements(root: FakeElement): FakeElement[] {
   const below = root.nodes.filter((node) => typeof node !== "string");
   return [root, ...below.flatMap(elements)];
 }

@@ -631,6 +631,7 @@ test("the fake DOM form controls", () => {
     }
     const row = doc.createElement("label");
     row.append(input, directory);
+    doc.body.append(row);
     return { input, row };
   };
   const first = radio("group", "Default");
@@ -647,14 +648,19 @@ test("the fake DOM form controls", () => {
   assert.deepEqual(events.slice(4), ["Profile 1 click", "Profile 1 input", "Profile 1 change"]);
   assert.deepEqual([first.input.checked, second.input.checked, elsewhere.input.checked], [false, true, true]);
 
+  // After a cancel and a reopen, the dropped field of the old form has the same id.
+  const dropped = doc.createElement("input");
+  dropped.id = "lba-label";
   const labelled = doc.createElement("label");
   labelled.htmlFor = "lba-label";
   const target = doc.createElement("input");
   target.id = "lba-label";
-  let reached = 0;
-  target.addEventListener("click", () => reached++);
+  doc.body.append(labelled, target);
+  const reached = { target: 0, dropped: 0 };
+  target.addEventListener("click", () => reached.target++);
+  dropped.addEventListener("click", () => reached.dropped++);
   labelled.click();
-  assert.equal(reached, 1, "a label with htmlFor clicks its control");
+  assert.deepEqual(reached, { target: 1, dropped: 0 }, "a label with htmlFor clicks its attached control");
 
   const button = doc.createElement("button");
   let clicks = 0;

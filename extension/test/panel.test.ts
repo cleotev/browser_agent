@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
 import {
+  B2,
+  B5,
   bootPage,
   bootWorker,
   CLIENT,
@@ -13,6 +15,7 @@ import {
   NO_GROUP,
   openEntry,
   openPanel,
+  panelWith,
   readFixture,
   request,
   responseTo,
@@ -40,16 +43,6 @@ const PROMPT_TEXTS = [
   "Decline",
 ];
 const HOST_TEXT = "The LBA host is not set up. Run lba register, then restart Chrome.";
-// The block "This browser" comes first in the status: B2 with a live client and no
-// record, B5 with no live client (spec 17.3, Profile pick).
-const B2 = ["This browser", "Profile", "not recorded", "Pick a profile"];
-const B5 = [
-  "This browser",
-  "Profile",
-  "not recorded",
-  "Start an MCP client, then pick again.",
-  "Pick a profile",
-];
 
 const client = (client_name: string, client_path: string, label: string | null = null) => ({
   client_name,
@@ -82,11 +75,6 @@ const panelPrompt = (extra: object = {}) => ({
 });
 
 const HERMES = { [CLIENT]: client("hermes", "/bin/hermes", "Work") };
-
-async function panelWith(t: TestContext, session: object) {
-  const env = bootPage(t, fakeChrome({ storage: { session } }));
-  return { ...env, doc: await openPanel(env) };
-}
 
 async function shown(t: TestContext, session: object) {
   return textsOf((await panelWith(t, session)).doc.body);

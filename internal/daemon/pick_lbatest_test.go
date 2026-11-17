@@ -9,7 +9,6 @@ import (
 	"strings"
 	"syscall"
 	"testing"
-	"time"
 
 	"github.com/cleotev/browser_agent/internal/pairing"
 	"github.com/cleotev/browser_agent/internal/paths"
@@ -50,36 +49,6 @@ func (f *fakeHost) pickRaw(t *testing.T, id string, dir, label json.RawMessage) 
 		BrowserID: id, ProfileDirectory: dir, Label: label})
 }
 
-// waitPick waits until the handler of one pick has ended.
-func waitPick(t *testing.T, done <-chan struct{}) {
-	t.Helper()
-	select {
-	case <-done:
-	case <-time.After(deadline):
-		t.Fatalf("no bind_pick handler ended within %v", deadline)
-	}
-}
-
-// wantNoHello proves that a pick that has ended sent no hello and wrote nothing
-// that a hello shows. The synchronous sendHello sends the content of the file now,
-// so a changed file gives a line before the sentinel, whichever of it and the
-// handler's own SendHello runs last.
-func (h *testDaemon) wantNoHello(t *testing.T, f *fakeHost) {
-	t.Helper()
-	h.sendHello(f.l)
-	h.wantNoLines(t, f)
-}
-
-// pairingPath returns the pairing file of the current root.
-func pairingPath(t *testing.T) string {
-	t.Helper()
-	p, err := paths.PairingPath()
-	if err != nil {
-		t.Fatalf("pairing path: %v", err)
-	}
-	return p
-}
-
 // wantPickHello reads the hello of a good pick and checks its record fields.
 func (f *fakeHost) wantPickHello(t *testing.T, label, dir string) proto.Envelope {
 	t.Helper()
@@ -105,7 +74,7 @@ func TestBindPickUnknownDirectoryWritesNothing(t *testing.T) {
 	h := startDaemon(t, opts)
 	f := h.connect(t, "b1")
 	f.pick(t, "b1", "Profile 9", "Work-2")
-	waitPick(t, done)
+	waitChanged(t, done, "the bind_pick handler")
 	if !fileGone(t, pairingPath(t)) {
 		t.Error("the pick wrote a pairing file")
 	}
@@ -132,7 +101,7 @@ func TestBindPickSameRecordWritesNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.pick(t, "b1", "Profile 1", "Work-2")
-	waitPick(t, done)
+	waitChanged(t, done, "the bind_pick handler")
 	after, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
@@ -195,7 +164,7 @@ func TestBindPickLabelLength(t *testing.T) {
 			h := startDaemon(t, opts)
 			f := h.connect(t, "b1")
 			f.pickRaw(t, "b1", pairedText("Profile 1", true), tt.label)
-			waitPick(t, done)
+			waitChanged(t, done, "the bind_pick handler")
 			if !fileGone(t, pairingPath(t)) {
 				t.Error("the pick wrote a pairing file")
 			}
@@ -230,7 +199,7 @@ func TestBindPickWrongBrowserWritesNothing(t *testing.T) {
 			h := startDaemon(t, opts)
 			f := h.connect(t, "b1")
 			f.pick(t, tt.id, "Profile 1", "Work-2")
-			waitPick(t, done)
+			waitChanged(t, done, "the bind_pick handler")
 			if !fileGone(t, pairingPath(t)) {
 				t.Error("the pick wrote a pairing file")
 			}
@@ -249,7 +218,7 @@ func TestBindPickBeforeBrowserKnown(t *testing.T) {
 	f.nextHello(t, "the daemon hello")
 	f.nextStatus(t) // Not answered, so the link has no browser_id.
 	f.pick(t, "b1", "Profile 1", "Work-2")
-	waitPick(t, done)
+	waitChanged(t, done, "the bind_pick handler")
 	h.wantRecords(t, pickRecord)
 }
 
@@ -280,7 +249,7 @@ func TestBindPickDropLogsNoValue(t *testing.T) {
 				f.nextStatus(t) // Not answered, so the link has no browser_id.
 			}
 			f.pick(t, tt.id, tt.dir, tt.label)
-			waitPick(t, done)
+			waitChanged(t, done, "the bind_pick handler")
 			if !fileGone(t, pairingPath(t)) {
 				t.Error("the pick wrote a pairing file")
 			}
@@ -302,7 +271,7 @@ func TestBindPickNoLocalStateWritesNothing(t *testing.T) {
 	h := startDaemon(t, opts)
 	f := h.connect(t, "b1")
 	f.pick(t, "b1", "Profile 1", "Work-2")
-	waitPick(t, done)
+	waitChanged(t, done, "the bind_pick handler")
 	if !fileGone(t, pairingPath(t)) {
 		t.Error("the pick wrote a pairing file")
 	}
@@ -317,7 +286,7 @@ func TestBindPickWriteFailure(t *testing.T) {
 	f := h.connect(t, "b1")
 	corruptPairing(t)
 	f.pick(t, "b1", "Profile 1", "Work-2")
-	waitPick(t, done)
+	waitChanged(t, done, "the bind_pick handler")
 	if got, err := os.ReadFile(pairingPath(t)); err != nil || string(got) != "not json" {
 		t.Errorf("pairing file %q, %v", got, err)
 	}
@@ -364,7 +333,7 @@ func TestBindPickClearsDecline(t *testing.T) {
 	}
 
 	f.pick(t, "b1", "Profile 9", "Work-2")
-	waitPick(t, done)
+	waitChanged(t, done, "the bind_pick handler")
 	if !declined() {
 		t.Error("a dropped pick ended the decline")
 	}

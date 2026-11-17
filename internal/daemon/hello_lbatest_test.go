@@ -40,6 +40,17 @@ func wantPairing(t *testing.T, e proto.Envelope, label, dir string, paired bool)
 	}
 }
 
+// wantNoHello proves that f has the last hello content: no hello is left to send.
+// The synchronous sendHello sends the content of now, so new content gives a line
+// before the flush sentinel. After a pick that has ended, a changed file gives that
+// line whichever of this and the handler's own SendHello runs last, so the pick
+// sent no hello and wrote nothing that a hello shows.
+func (h *testDaemon) wantNoHello(t *testing.T, f *fakeHost) {
+	t.Helper()
+	h.sendHello(f.l)
+	h.wantNoLines(t, f)
+}
+
 // TestNoHelloBeforeHostHello shows the status as the first line. greet sends a
 // hello before the status, so any hello would come first.
 func TestNoHelloBeforeHostHello(t *testing.T) {
@@ -115,8 +126,7 @@ func TestHelloNewProfileListSendsHello(t *testing.T) {
 	e := f.nextHello(t, "the hello with the new list")
 	wantProfiles(t, e, threeList)
 	wantPairing(t, e, "null", "null", false)
-	h.sendHello(f.l)
-	h.wantNoLines(t, f)
+	h.wantNoHello(t, f)
 }
 
 func TestRepeatHelloOnlyOnChange(t *testing.T) {
@@ -125,8 +135,7 @@ func TestRepeatHelloOnlyOnChange(t *testing.T) {
 	f.extHello(t, "b1", proto.ProtocolVersion)
 	f.answerStatus(t, "b1")
 	h.waitStatus(t, f)
-	h.sendHello(f.l) // Same content as the worker of the answer, so it is last.
-	h.wantNoLines(t, f)
+	h.wantNoHello(t, f) // Same content as the worker of the answer, so it is last.
 }
 
 func TestSendHelloAfterNameChange(t *testing.T) {
@@ -141,15 +150,13 @@ func TestSendHelloAfterNameChange(t *testing.T) {
 		t.Errorf("name %q", e.ClientName)
 	}
 	wantPairing(t, e, "null", "null", false)
-	h.sendHello(f.l)
-	h.wantNoLines(t, f)
+	h.wantNoHello(t, f)
 }
 
 func TestSendHelloAfterNewPairing(t *testing.T) {
 	h := startDaemon(t, daemonOpts{})
 	f := h.connect(t, "b1")
-	h.sendHello(f.l)
-	h.wantNoLines(t, f)
+	h.wantNoHello(t, f)
 	h.pair(t, "b1", "Work", "Profile 1")
 	h.SendHello()
 	wantPairing(t, f.nextHello(t, "the paired form"), `"Work"`, `"Profile 1"`, true)

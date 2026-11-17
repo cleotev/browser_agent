@@ -26,7 +26,7 @@ const pickProfiles = `{"profile":{"last_used":"Default","info_cache":{"Default":
 // label ends the test.
 func TestUC30ProfilePickChain(t *testing.T) {
 	root := newRoot(t)
-	writeFile(t, filepath.Join(root, "chrome", "Local State"), pickProfiles, 0o600)
+	writeLocalState(t, root, pickProfiles)
 	ext := startExt(t, root, &fakeext.Script{BrowserID: "pick-browser"})
 	file := filepath.Join(root, "go")
 	p := startProbe(t, root, listOf(fmt.Sprintf(`{"wait_file":%q}`, file), `{"call":"browser_status"}`))

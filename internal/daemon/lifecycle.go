@@ -66,6 +66,18 @@ func defaultTimings() timings {
 	}
 }
 
+// notify sends on ch if ch is not nil and has a taker or a free slot. It is for
+// the test channels of timings: the daemon does not wait for the test.
+func notify(ch chan<- struct{}) {
+	if ch == nil {
+		return
+	}
+	select {
+	case ch <- struct{}{}:
+	default:
+	}
+}
+
 // Daemon is one lba mcp process: one socket, the host links on it, and the table
 // of browsers. Its methods are safe for concurrent use.
 //
