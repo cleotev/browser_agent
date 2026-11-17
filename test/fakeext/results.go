@@ -23,7 +23,12 @@ const groupID = 7
 
 // fixtureTools are the tools with a default answer. browser_launch is not one
 // of them, so results/browser_launch.json is never loaded.
-var fixtureTools = []string{"browser_status", "tab_open", "tab_close", "tab_list", "navigate", "page_text"}
+var fixtureTools = []string{"browser_status", "tab_open", "tab_close", "tab_list", "navigate", "page_text",
+	"read_page", "find", "act", "screenshot", "wait_for"}
+
+// pageTools read or act on the page of one tab and leave its header as it is. A
+// default answer of one has the tab_id of the call and the url of that tab.
+var pageTools = []string{"page_text", "read_page", "find", "act", "screenshot", "wait_for"}
 
 func defaultResultsDir() (string, error) {
 	root, err := repo.Root()
@@ -170,8 +175,14 @@ func setPageURL(m map[string]any, url string) {
 
 // substitute applies the per-tool table to a fixture. The caller holds e.mu.
 func (e *Ext) substitute(tool, client string, a toolArgs, m map[string]any) {
-	if a.tab != nil && (tool == "navigate" || tool == "page_text" || tool == "tab_close") {
+	onPage := slices.Contains(pageTools, tool)
+	if a.tab != nil && (tool == "navigate" || tool == "tab_close" || onPage) {
 		m["tab_id"] = *a.tab
+	}
+	if a.tab != nil && onPage {
+		if p, ok := e.pages[tabKey{client, *a.tab}]; ok {
+			setPageURL(m, p.url)
+		}
 	}
 	switch tool {
 	case "browser_status":
@@ -185,12 +196,6 @@ func (e *Ext) substitute(tool, client string, a toolArgs, m map[string]any) {
 	case "navigate":
 		if a.url != "" {
 			setPageURL(m, a.url)
-		}
-	case "page_text":
-		if a.tab != nil {
-			if p, ok := e.pages[tabKey{client, *a.tab}]; ok {
-				setPageURL(m, p.url)
-			}
 		}
 	case "tab_list":
 		tabs := []any{}

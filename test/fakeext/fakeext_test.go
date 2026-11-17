@@ -31,6 +31,8 @@ const (
 	other     = "4343"
 	// otherVersion is a protocol version that this build does not speak.
 	otherVersion = proto.ProtocolVersion + 1
+	// unscriptedTool is a tool of the spec with no default answer in the fake.
+	unscriptedTool = "hand_over"
 )
 
 func repoPath(t *testing.T, elem ...string) string {
@@ -534,6 +536,44 @@ func TestEachFixtureServed(t *testing.T) {
 	}
 }
 
+// The five tools of M2.1 answer from their fixtures, on the tab of the call and
+// with the url that the fake has for that tab.
+func TestDefaultAnswersM21Tools(t *testing.T) {
+	p := start(t, "")
+	p.openTab(client)
+	const url = "http://127.0.0.1:8765/hidden.html"
+	tab, ok := intOf(okResult(t, p.call(client, "tab_open", fmt.Sprintf(`{"url":%q}`, url)))["tab_id"])
+	if !ok || tab == firstTabID {
+		t.Fatalf("tab_id = %d, %v, want an id that is not the one of the fixtures", tab, ok)
+	}
+	for _, step := range []struct{ tool, args string }{
+		{"read_page", tabArgs(tab)},
+		{"find", fmt.Sprintf(`{"tab_id":%d,"query":"Press"}`, tab)},
+		{"act", fmt.Sprintf(`{"tab_id":%d,"action":"click","ref":"e1"}`, tab)},
+		{"screenshot", tabArgs(tab)},
+		{"wait_for", fmt.Sprintf(`{"tab_id":%d,"until":"idle"}`, tab)},
+	} {
+		env := p.call(client, step.tool, step.args)
+		got := okResult(t, env)
+		if err := validate(schemaFor(t, "result_"+step.tool), env.Result); err != nil {
+			t.Errorf("%s: result fails the schema: %v\n%s", step.tool, err, env.Result)
+		}
+		if id, _ := intOf(got["tab_id"]); id != tab {
+			t.Errorf("%s: tab_id = %v, want %d", step.tool, got["tab_id"], tab)
+		}
+		if header, _ := pageOf(got); header.url != url {
+			t.Errorf("%s: page.url = %q, want %q", step.tool, header.url, url)
+		}
+		raw, err := loadFixture(resultsDir(t), step.tool)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := mustObject(raw)["result"]; !reflect.DeepEqual(got["result"], want) {
+			t.Errorf("%s: result = %v, want %v", step.tool, got["result"], want)
+		}
+	}
+}
+
 // T-E15
 func TestInnerBrowserStatus(t *testing.T) {
 	p := start(t, `{"browser_id":"browser-a"}`)
@@ -566,7 +606,7 @@ func TestCDPAbsentByDefault(t *testing.T) {
 	if raw, _ := p.frame(); strings.Contains(string(raw), `"cdp"`) {
 		t.Errorf("frame has cdp: %s", raw)
 	}
-	p.request(client, "act", "{}")
+	p.request(client, unscriptedTool, "{}")
 	if raw, _ := p.frame(); strings.Contains(string(raw), `"cdp"`) {
 		t.Errorf("frame has cdp: %s", raw)
 	}
@@ -695,9 +735,9 @@ func TestResponseCopiesClient(t *testing.T) {
 // T-E25
 func TestUnscriptedTool(t *testing.T) {
 	p := start(t, "")
-	id := p.request(client, "act", "{}")
+	id := p.request(client, unscriptedTool, "{}")
 	wantCode(t, p.reply(id), proto.CodeCDPError)
-	got := countRecords(p.ext.Records(), func(r Record) bool { return r.Env.ID == id && r.Env.Tool == "act" })
+	got := countRecords(p.ext.Records(), func(r Record) bool { return r.Env.ID == id && r.Env.Tool == unscriptedTool })
 	if got != 1 {
 		t.Errorf("records = %d, want 1", got)
 	}
@@ -1150,7 +1190,7 @@ func TestAllFramesMatchSchema(t *testing.T) {
 		{"tab_open", `{"url":"http://127.0.0.1:8765/slow.html"}`},
 		{"tab_close", tabArgs(tab)},
 		{"tab_close", tabArgs(tab)}, // unknown_tab
-		{"act", "{}"},               // cdp_error
+		{unscriptedTool, "{}"},      // cdp_error
 		{"browser_launch", "{}"},    // cdp_error
 	} {
 		p.request(client, step.tool, step.args)
