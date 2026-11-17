@@ -2,8 +2,10 @@
 // worker only for listeners registered in the first turn, so nothing here awaits.
 
 import { handleStorageChange, refreshBadge } from "./badge.js";
-import { detachAll, handleDetach, stampCall } from "./cdp.js";
+import { detachAll, handleDetach, handleEvent, resetTab, stampCall } from "./cdp.js";
+import { dropDialogMark, onDialogOpen } from "./dialog.js";
 import {
+  endForDialog,
   onCall,
   onClientGone,
   onClientUpdate,
@@ -63,8 +65,13 @@ onTeardown(markCallsLost);
 onClientGone(dropClient);
 onClientGone(withdrawClient);
 onClientUpdate(retitleGroups);
+onDialogOpen(endForDialog);
 chrome.debugger.onDetach.addListener(handleDetach);
+chrome.debugger.onEvent.addListener(handleEvent);
+// A tab close is a detach path, and the tab keeps no dialog mark (spec 17.3, Reset).
 chrome.tabs.onRemoved.addListener((tabId) => {
+  resetTab(tabId);
+  dropDialogMark(tabId);
   removeTab(tabId).catch(console.error);
 });
 chrome.tabs.onUpdated.addListener(handleTabUpdated);

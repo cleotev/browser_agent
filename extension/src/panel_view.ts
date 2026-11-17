@@ -89,11 +89,16 @@ function clientBlock(doc: Document, client: ClientView): HTMLElement {
   return block;
 }
 
+// The tool cell of an act names the action, as "act click" (UI state C1).
+function toolCell(entry: CallEntry): string {
+  return entry.action === undefined ? entry.tool : `${entry.tool} ${entry.action}`;
+}
+
 function callRow(doc: Document, entry: CallEntry): HTMLElement {
   const cells = [
     new Date(entry.started_at).toTimeString().slice(0, 8),
     entry.client_name,
-    entry.tool,
+    toolCell(entry),
     entry.site,
     entry.code ?? entry.status,
   ];

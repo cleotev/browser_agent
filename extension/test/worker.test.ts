@@ -139,6 +139,7 @@ test("all listeners exist before any await", async (t) => {
     onStartup: 1,
     onAlarm: 1,
     onDetach: 1,
+    onEvent: 1,
     tabsOnRemoved: 1,
     tabsOnUpdated: 1,
     groupOnRemoved: 1,

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { type TestContext, test } from "node:test";
 import { DETACHED_TEXT, EXT_DIR, notAttachedText } from "./support.ts";
 import {
+  AUTO_ATTACH,
   bootWorker,
   CLIENT,
   clientGone,
@@ -14,6 +15,7 @@ import {
   type FakeChrome,
   type FakePort,
   fireAlarm,
+  FIRST_ATTACH,
   flush,
   FORBIDDEN_METHODS,
   hellos,
@@ -132,6 +134,18 @@ function loggedTabs(env: Env, op: DebuggerOp) {
   return env.chrome.debugger.loggedTabs(op);
 }
 
+// The commands that a probe sent, without the commands of each attach.
+function probeCommands(env: Env) {
+  return logged(env, "sendCommand").filter((entry) => !FIRST_ATTACH.includes(entry.method!));
+}
+
+function firstAttachLog(tabId: number) {
+  return [
+    { op: "sendCommand", tabId, method: "Page.enable", params: undefined },
+    { op: "sendCommand", tabId, method: "Target.setAutoAttach", params: AUTO_ATTACH },
+  ];
+}
+
 // --- Chain
 
 test("HOP a send reaches sendCommand, and the result and the method reach the response", async (t) => {
@@ -144,11 +158,12 @@ test("HOP a send reaches sendCommand, and the result and the method reach the re
   const response = await call(env, "hop", "tree");
 
   assert.deepEqual(logged(env, "sendCommand"), [
+    ...firstAttachLog(TAB),
     { op: "sendCommand", tabId: TAB, method: METHOD, params: { depth: 1 } },
   ]);
   assert.equal(response.ok, true);
   assert.deepEqual(response.result, tree);
-  assert.deepEqual(response.cdp, [METHOD]);
+  assert.deepEqual(response.cdp, [...FIRST_ATTACH, METHOD]);
 });
 
 test("HOP a Cancel reaches the native port as a debugger_detached frame", async (t) => {
@@ -170,7 +185,7 @@ test("the first send attaches with version 1.3 and later sends do not attach", a
   await call(env, "one");
   await call(env, "two");
   assert.deepEqual(logged(env, "attach"), [{ op: "attach", tabId: TAB, version: "1.3" }]);
-  assert.equal(logged(env, "sendCommand").length, 2);
+  assert.equal(probeCommands(env).length, 2);
 });
 
 test("each sent command appears once in the list, in order", async (t) => {
@@ -185,19 +200,20 @@ test("each sent command appears once in the list, in order", async (t) => {
   });
   const response = await call(env, "many", "many");
   assert.deepEqual(response.cdp, [
+    ...FIRST_ATTACH,
     "DOM.getDocument",
     "DOM.getBoxModel",
     "DOM.getDocument",
     "Input.dispatchMouseEvent",
   ]);
-  assert.equal(logged(env, "sendCommand").length, 4);
+  assert.equal(probeCommands(env).length, 4);
 });
 
 test("chrome.debugger.attach is not in the list", async (t) => {
   const env = await bootCdp(t);
   const response = await call(env, "first");
   assert.equal(logged(env, "attach").length, 1);
-  assert.deepEqual(response.cdp, [METHOD]);
+  assert.deepEqual(response.cdp, [...FIRST_ATTACH, METHOD]);
 });
 
 test("withCall returns the result and the list", async (t) => {
@@ -207,13 +223,13 @@ test("withCall returns the result and the list", async (t) => {
     await session.send(TAB, METHOD);
     return "the result";
   });
-  assert.deepEqual(out, { result: "the result", cdp: [METHOD] });
+  assert.deepEqual(out, { result: "the result", cdp: [...FIRST_ATTACH, METHOD] });
 
   out.cdp.push("changed");
-  assert.deepEqual(given.cdp, [METHOD], "the returned list is a copy");
+  assert.deepEqual(given.cdp, [...FIRST_ATTACH, METHOD], "the returned list is a copy");
 });
 
-test("two concurrent first calls attach once and each list holds only its own commands", async (t) => {
+test("two concurrent first calls attach once, and the list of the call that made the link holds the commands of the attach", async (t) => {
   const env = await bootCdp(t);
   const gate = holdAttach(env);
   const one = env.mods.cdp.withCall(directCall("one"), async (session: Session) => {
@@ -229,7 +245,7 @@ test("two concurrent first calls attach once and each list holds only its own co
   assert.equal(logged(env, "sendCommand").length, 0, "no command before the attach lands");
 
   gate.resolve();
-  assert.deepEqual(await one, { result: 1, cdp: ["DOM.getDocument"] });
+  assert.deepEqual(await one, { result: 1, cdp: [...FIRST_ATTACH, "DOM.getDocument"] });
   assert.deepEqual(await two, { result: 2, cdp: ["DOM.getBoxModel"] });
   assert.equal(logged(env, "attach").length, 1);
 });
@@ -276,7 +292,7 @@ test("a failed shared attach fails both calls and the next call attaches again",
   assert.equal(logged(env, "attach").length, 1);
 
   const next = await env.mods.cdp.withCall(directCall("three"), sendOne);
-  assert.deepEqual(next.cdp, [METHOD]);
+  assert.deepEqual(next.cdp, [...FIRST_ATTACH, METHOD]);
   assert.equal(logged(env, "attach").length, 2);
 });
 
@@ -291,7 +307,7 @@ test("a throw after two sends keeps both in the response", async (t) => {
   const response = await call(env, "breaks", "breaks");
   assert.equal(response.ok, false);
   assert.equal(response.error.message, "no box");
-  assert.deepEqual(response.cdp, ["DOM.getDocument", "DOM.getBoxModel"]);
+  assert.deepEqual(response.cdp, [...FIRST_ATTACH, "DOM.getDocument", "DOM.getBoxModel"]);
 });
 
 test("a handler past the limit keeps what it sent in the timeout response", async (t) => {
@@ -306,7 +322,7 @@ test("a handler past the limit keeps what it sent in the timeout response", asyn
   await tick(env, LIMIT_MS);
   const response = responseTo(env.port, "hangs");
   assert.equal(response.error.code, "timeout");
-  assert.deepEqual(response.cdp, [METHOD]);
+  assert.deepEqual(response.cdp, [...FIRST_ATTACH, METHOD]);
 });
 
 test("a handler past the limit sends no command after its response", async (t) => {
@@ -329,13 +345,13 @@ test("a handler past the limit sends no command after its response", async (t) =
   await tick(env, LIMIT_MS);
   const response = responseTo(env.port, "twice");
   assert.equal(response.error.code, "timeout");
-  assert.deepEqual(response.cdp, [METHOD]);
+  assert.deepEqual(response.cdp, [...FIRST_ATTACH, METHOD]);
 
   go.resolve();
   await flush();
 
-  assert.equal(logged(env, "sendCommand").length, 1);
-  assert.deepEqual(given.cdp, [METHOD], "the late send adds nothing to the list");
+  assert.equal(probeCommands(env).length, 1);
+  assert.deepEqual(given.cdp, [...FIRST_ATTACH, METHOD], "the late send adds nothing to the list");
   assert.equal(late.error.code, "timeout");
 });
 
@@ -347,7 +363,7 @@ test("a retry that passes the limit sends nothing", async (t) => {
   env.port.deliver(request("retry", "send", { tab_id: TAB }));
   await flush();
   assert.equal(logged(env, "attach").length, 2, "the retry attach is in flight");
-  assert.equal(logged(env, "sendCommand").length, 1);
+  assert.equal(probeCommands(env).length, 1);
 
   await tick(env, LIMIT_MS);
   const response = responseTo(env.port, "retry");
@@ -356,7 +372,8 @@ test("a retry that passes the limit sends nothing", async (t) => {
   gate.resolve();
   await flush();
 
-  assert.equal(logged(env, "sendCommand").length, 1);
+  // The attach still sends its own commands, because the link stays for the next call.
+  assert.equal(probeCommands(env).length, 1);
 });
 
 test("a first send past the limit does not attach", async (t) => {
@@ -391,16 +408,16 @@ test("a command just before the limit still goes out", async (t) => {
 
   const response = responseTo(env.port, "twice");
   assert.equal(response.ok, true);
-  assert.deepEqual(response.cdp, [METHOD, METHOD]);
-  assert.equal(logged(env, "sendCommand").length, 2);
+  assert.deepEqual(response.cdp, [...FIRST_ATTACH, METHOD, METHOD]);
+  assert.equal(probeCommands(env).length, 2);
 });
 
 test("a failed command stays in the list", async (t) => {
   const env = await bootCdp(t);
-  env.chrome.debugger.failNext("sendCommand", "No node with given id");
+  env.chrome.debugger.failMethod(METHOD, "No node with given id");
   const response = await call(env, "fails");
   assert.equal(response.error.code, "cdp_error");
-  assert.deepEqual(response.cdp, [METHOD]);
+  assert.deepEqual(response.cdp, [...FIRST_ATTACH, METHOD]);
 });
 
 test("Debugger is not attached gives one attach and one retry, and the list holds the method once", async (t) => {
@@ -413,23 +430,24 @@ test("Debugger is not attached gives one attach and one retry, and the list hold
 
   assert.equal(response.ok, true);
   assert.deepEqual(response.result, { nodes: [] });
-  assert.deepEqual(response.cdp, [METHOD]);
+  // The new link sends the commands of the attach again (spec 17.3, Reset).
+  assert.deepEqual(response.cdp, [METHOD, ...FIRST_ATTACH]);
   assert.deepEqual(loggedTabs(env, "attach"), [TAB, TAB]);
-  assert.equal(logged(env, "sendCommand").length, 2);
+  assert.equal(probeCommands(env).length, 2);
 });
 
 test("a second Debugger is not attached ends with debugger_detached and no third send", async (t) => {
   const env = await bootCdp(t);
   await attached(env, TAB);
   env.chrome.debugger.attached.delete(TAB);
-  env.chrome.debugger.failNext("sendCommand", notAttachedText(TAB));
-  env.chrome.debugger.failNext("sendCommand", notAttachedText(TAB));
+  env.chrome.debugger.failMethod(METHOD, notAttachedText(TAB));
+  env.chrome.debugger.failMethod(METHOD, notAttachedText(TAB));
 
   const response = await call(env, "stale");
 
   assert.deepEqual(response.error, detached(TAB));
-  assert.deepEqual(response.cdp, [METHOD]);
-  assert.equal(logged(env, "sendCommand").length, 2);
+  assert.deepEqual(response.cdp, [METHOD, ...FIRST_ATTACH]);
+  assert.equal(probeCommands(env).length, 2);
   assert.equal(logged(env, "attach").length, 2);
 });
 
@@ -443,7 +461,7 @@ test("a retry whose attach fails returns the attach error", async (t) => {
 
   assert.deepEqual(response.error, RESTRICTED_PAGE);
   assert.deepEqual(response.cdp, [METHOD]);
-  assert.equal(logged(env, "sendCommand").length, 1);
+  assert.equal(probeCommands(env).length, 1);
 });
 
 test("two calls on a stale link attach once", async (t) => {
@@ -456,26 +474,27 @@ test("two calls on a stale link attach once", async (t) => {
     env.mods.cdp.withCall(directCall("two"), sendOne),
   ]);
 
-  assert.deepEqual(out.map(({ cdp }) => cdp), [[METHOD], [METHOD]]);
+  // The call that made the new link lists its commands.
+  assert.deepEqual(out.map(({ cdp }) => cdp), [[METHOD, ...FIRST_ATTACH], [METHOD]]);
   assert.equal(logged(env, "attach").length, 2, "the first attach and one for both retries");
 });
 
 test("Detached while handling command with a live tab gives debugger_detached", async (t) => {
   const env = await bootCdp(t);
-  env.chrome.debugger.failNext("sendCommand", DETACHED_TEXT);
+  env.chrome.debugger.failMethod(METHOD, DETACHED_TEXT);
   const response = await call(env, "cut");
   assert.deepEqual(response.error, detached(TAB));
-  assert.deepEqual(response.cdp, [METHOD]);
-  assert.equal(logged(env, "sendCommand").length, 1, "this row does not retry");
+  assert.deepEqual(response.cdp, [...FIRST_ATTACH, METHOD]);
+  assert.equal(probeCommands(env).length, 1, "this row does not retry");
 });
 
 test("Detached while handling command with a gone tab gives unknown_tab", async (t) => {
   const env = await bootCdp(t);
   env.chrome.tabs.closed.add(TAB);
-  env.chrome.debugger.failNext("sendCommand", DETACHED_TEXT);
+  env.chrome.debugger.failMethod(METHOD, DETACHED_TEXT);
   const response = await call(env, "cut");
   assert.deepEqual(response.error, unknownTab(TAB));
-  assert.deepEqual(response.cdp, [METHOD]);
+  assert.deepEqual(response.cdp, [...FIRST_ATTACH, METHOD]);
 });
 
 test("a rejection that lands before onDetach still gives the event", async (t) => {
@@ -498,7 +517,7 @@ test("a rejection that lands before onDetach still gives the event", async (t) =
 for (const form of ["plain", "json"] as const) {
   test(`an unmapped failure carries no Chrome text in the response, ${form} form`, async (t) => {
     const env = await bootCdp(t);
-    env.chrome.debugger.failNext("sendCommand", PAGE_TEXT, form);
+    env.chrome.debugger.failMethod(METHOD, PAGE_TEXT, form);
     const response = await call(env, "unmapped");
     assert.deepEqual(response.error, {
       code: "cdp_error",
@@ -543,7 +562,7 @@ test("a Cancel during a call refuses the retry and sends no attach", async (t) =
 
   assert.deepEqual(responseTo(env.port, "cut").error, detached(TAB));
   assert.equal(logged(env, "attach").length, 1);
-  assert.equal(logged(env, "sendCommand").length, 1);
+  assert.equal(probeCommands(env).length, 1);
 });
 
 test("a Cancel during a call refuses a first-use attach after the flush", async (t) => {
@@ -567,7 +586,7 @@ test("a Cancel during a call refuses a first-use attach after the flush", async 
   const response = responseTo(env.port, "late");
   assert.deepEqual(response.error, detached(TAB));
   assert.equal(logged(env, "attach").length, 1);
-  assert.equal(logged(env, "sendCommand").length, 0);
+  assert.equal(probeCommands(env).length, 0);
 });
 
 test("a live target_closed during a call refuses the retry", async (t) => {
@@ -605,7 +624,7 @@ test("a call that waits on the tab chain through a Cancel gets debugger_detached
 
   assert.deepEqual(responseTo(env.port, "queued").error, detached(TAB));
   assert.equal(logged(env, "attach").length, 1);
-  assert.equal(logged(env, "sendCommand").length, 0);
+  assert.equal(probeCommands(env).length, 0);
 });
 
 test("a call in the 100 ms window gets debugger_detached and no attach", async (t) => {
@@ -617,7 +636,7 @@ test("a call in the 100 ms window gets debugger_detached and no attach", async (
 
   assert.deepEqual(response.error, detached(TAB));
   assert.equal(logged(env, "attach").length, 1);
-  assert.equal(logged(env, "sendCommand").length, 0);
+  assert.equal(probeCommands(env).length, 0);
   await tick(env, BATCH_MS);
   assert.equal(detachEvents(env.port).length, 1, "the event still goes out");
 });
@@ -649,7 +668,7 @@ test("a new call after the flush attaches again", async (t) => {
   const response = await call(env, "after");
 
   assert.equal(response.ok, true);
-  assert.deepEqual(response.cdp, [METHOD]);
+  assert.deepEqual(response.cdp, [...FIRST_ATTACH, METHOD]);
   assert.equal(logged(env, "attach").length, 2);
   assert.ok(env.chrome.debugger.attached.has(TAB));
 });
@@ -670,7 +689,9 @@ test("an onDetach during the retry attach detaches and refuses", async (t) => {
   assert.deepEqual(responseTo(env.port, "retry").error, detached(TAB));
   assert.equal(env.chrome.debugger.attached.has(TAB), false);
   assert.deepEqual(loggedTabs(env, "detach"), [TAB]);
-  assert.equal(logged(env, "sendCommand").length, 1, "no command goes out on that attach");
+  // The two commands of the first attach, then the probe, and nothing on the retry.
+  assert.equal(logged(env, "sendCommand").length, 3, "no command goes out on that attach");
+  assert.equal(probeCommands(env).length, 1);
 });
 
 // --- Detach events

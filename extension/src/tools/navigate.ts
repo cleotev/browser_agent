@@ -1,5 +1,6 @@
 // navigate: go to a url, back, or forward in an agent tab. `chrome.tabs.onUpdated`
-// gives the load status, so the Page domain stays off (spec 18.1).
+// gives the load status. Page is on from the attach for the dialog and frame events
+// (spec 17.3, CDP), and navigate reads no Page event.
 
 import { type CdpSession, withCall } from "../cdp.js";
 import type { ToolHandler } from "../dispatch.js";

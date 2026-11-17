@@ -6,6 +6,7 @@ import { test } from "node:test";
 import {
   bootWorker,
   CLIENT,
+  SESSION_GONE_TEXT,
   connectPanel,
   EXTENSION_ORIGIN,
   fakeChrome,
@@ -256,10 +257,11 @@ test("remove of an absent key fires nothing", async () => {
   assert.deepEqual(fired, []);
 });
 
-test("restart leaves only the new worker's listener on the seven new lists", async (t) => {
+test("restart leaves only the new worker's listener on the eight new lists", async (t) => {
   const env = await bootWorker(t);
   const { chrome } = env;
   const events = [
+    chrome.debugger.onEvent,
     chrome.tabs.onRemoved,
     chrome.tabs.onUpdated,
     chrome.tabGroups.onRemoved,
@@ -270,7 +272,83 @@ test("restart leaves only the new worker's listener on the seven new lists", asy
   ];
   for (const event of events) event.addListener(() => {});
   await restart(env);
-  assert.deepEqual(events.map((event) => event.listeners.length), [1, 1, 1, 1, 1, 1, 1]);
+  assert.deepEqual(events.map((event) => event.listeners.length), [1, 1, 1, 1, 1, 1, 1, 1]);
+});
+
+// --- The debugger: frame sessions and events (spec 17.3, Frames)
+
+test("sendCommand logs a sessionId only for a frame session, and a gone session rejects with Chrome's JSON text", async () => {
+  const chrome = fakeChrome();
+  const debug = chrome.debugger;
+  await debug.attach({ tabId: TAB }, "1.3");
+  debug.attachFrame(TAB, "s1", { url: "http://localhost:1/" });
+
+  await debug.sendCommand({ tabId: TAB }, "Page.enable");
+  await debug.sendCommand({ tabId: TAB, sessionId: "s1" }, "Page.enable");
+  await assert.rejects(debug.sendCommand({ tabId: TAB, sessionId: "s2" }, "Page.enable"), {
+    message: JSON.stringify({ code: -32000, message: SESSION_GONE_TEXT }),
+  });
+  await assert.rejects(debug.sendCommand({ tabId: OTHER_TAB, sessionId: "s1" }, "Page.enable"));
+
+  assert.deepEqual(debug.logged("sendCommand").slice(0, 2), [
+    { op: "sendCommand", tabId: TAB, method: "Page.enable", params: undefined },
+    { op: "sendCommand", tabId: TAB, sessionId: "s1", method: "Page.enable", params: undefined },
+  ]);
+  assert.deepEqual(debug.sentTo("s1").map((entry) => entry.tabId), [TAB, OTHER_TAB], "a refused command is logged too");
+});
+
+test("a detach, a lose, and detachFrame drop the frame sessions of their tab", async () => {
+  const chrome = fakeChrome();
+  const debug = chrome.debugger;
+  await debug.attach({ tabId: TAB }, "1.3");
+  await debug.attach({ tabId: OTHER_TAB }, "1.3");
+  debug.attachFrame(TAB, "s1", {});
+  debug.attachFrame(TAB, "s2", {});
+  debug.attachFrame(OTHER_TAB, "s3", {});
+
+  debug.detachFrame(TAB, "s2");
+  assert.deepEqual([...debug.frames.keys()], ["s1", "s3"]);
+  await debug.detach({ tabId: TAB });
+  assert.deepEqual([...debug.frames.keys()], ["s3"]);
+  debug.lose(OTHER_TAB, "canceled_by_user");
+  assert.deepEqual([...debug.frames.keys()], []);
+});
+
+test("emit, attachFrame, and detachFrame fire onEvent with the source and a copy of the params", () => {
+  const chrome = fakeChrome();
+  const fired: unknown[][] = [];
+  chrome.debugger.onEvent.addListener((...args: unknown[]) => fired.push(args));
+  const params = { frameId: "F" };
+
+  chrome.debugger.emit(TAB, "Page.frameStartedLoading", params);
+  chrome.debugger.attachFrame(TAB, "s1", { url: "u" }, "s0");
+  chrome.debugger.detachFrame(TAB, "s1");
+
+  assert.deepEqual(fired, [
+    [{ tabId: TAB }, "Page.frameStartedLoading", { frameId: "F" }],
+    [
+      { tabId: TAB, sessionId: "s0" },
+      "Target.attachedToTarget",
+      { sessionId: "s1", targetInfo: { targetId: "S1", type: "iframe", url: "u" }, waitingForDebugger: false },
+    ],
+    [{ tabId: TAB }, "Target.detachedFromTarget", { sessionId: "s1", targetId: "S1" }],
+  ]);
+  assert.notEqual(fired[0][2], params);
+});
+
+test("failMethod fails the next command of its method only, and holdMethods holds only its methods", async () => {
+  const chrome = fakeChrome();
+  const debug = chrome.debugger;
+  await debug.attach({ tabId: TAB }, "1.3");
+  debug.failMethod("B", "hunter2");
+  debug.holdMethods.add("C");
+
+  await debug.sendCommand({ tabId: TAB }, "A");
+  await assert.rejects(debug.sendCommand({ tabId: TAB }, "B"), { message: "hunter2" });
+  await debug.sendCommand({ tabId: TAB }, "B");
+  const held = debug.sendCommand({ tabId: TAB }, "C");
+  debug.rejectInFlight(TAB);
+  await assert.rejects(held);
 });
 
 const PANEL_FILTER = { contextTypes: ["SIDE_PANEL"] };

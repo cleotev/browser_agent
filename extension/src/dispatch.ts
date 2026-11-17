@@ -1,10 +1,14 @@
 // The one consumer table for frames from the host. The native port hands every
 // frame here, and each request or control with an id gets exactly one response.
 
+import { dialogOf } from "./dialog.js";
+import { isLoopback, siteNotAllowedError } from "./guard.js";
 import type {
   ControlName,
   Envelope,
   EventHelloDaemon,
+  FailureDialog,
+  FailurePage,
   ProtocolError,
   ResponseError,
   ResponseOk,
@@ -16,6 +20,11 @@ import { getTabs, markGone, upsertClient } from "./store.js";
 export const CALL_LIMIT_MS = 30_000;
 export const RETRY_FIX = "Call the tool again. If it fails again, tell the user.";
 export const TIMEOUT_FIX = "Call the tool again. If it times out again, tell the user.";
+export const DIALOG_FIX = "Call act with action dialog.";
+export const NAVIGATE_DIALOG_FIX = "Call act with action dialog, then call navigate again.";
+
+// The tools whose end time the new-tab rule reads (spec 17.3, New tabs).
+const ACTION_TOOLS = ["act", "navigate"];
 
 export type Send = (frame: Envelope) => boolean;
 
@@ -54,25 +63,36 @@ export type CallEvent =
 
 export type CallObserver = (event: CallEvent) => void;
 
+// `page` holds page strings of a failure only, as the cover or the dialog (spec
+// 17.3, Failure page).
 export class ToolError extends Error {
   error: ProtocolError;
   cdp?: string[];
+  page?: FailurePage;
 
-  constructor(error: ProtocolError, cdp?: string[]) {
+  constructor(error: ProtocolError, cdp?: string[], page?: FailurePage) {
     super(error.message);
     this.error = error;
     this.cdp = cdp;
+    this.page = page;
   }
 }
 
-type Answer = ToolResult | { error: ProtocolError; cdp?: string[] };
+type Answer = ToolResult | { error: ProtocolError; page?: FailurePage; cdp?: string[] };
 
 // One call in flight. `finish` answers once, and anything after that is dropped,
-// because a handler that passed the limit cannot be cancelled.
+// because a handler that passed the limit cannot be cancelled. `done` settles at
+// the answer, whatever gave it: the handler, the limit, a dialog, or an abort.
 interface Flight {
   finish(answer: Answer): void;
   finished(): boolean;
-  limit: Promise<void>;
+  done: Promise<void>;
+}
+
+// One open request in the flight registry, from its arrival to its answer.
+interface OpenRequest {
+  tabId: number | null;
+  flight: Flight;
 }
 
 const tools = new Map<string, ToolHandler>();
@@ -84,6 +104,8 @@ const observers: CallObserver[] = [];
 // A hello version belongs to a link, and the daemon sends hello on every link.
 const helloVersions = new Map<string, number>();
 const tabChains = new Map<number, Promise<unknown>>();
+const openRequests = new Map<ToolCall, OpenRequest>();
+const actionEnds = new Map<number, number>();
 
 export function registerTool(name: string, handler: ToolHandler): void {
   tools.set(name, handler);
@@ -146,8 +168,19 @@ export function timeoutError(kind: "tool" | "control", name: string): ProtocolEr
   };
 }
 
+export function stoppedError(): ProtocolError {
+  return {
+    code: "stopped",
+    message: "The user stopped the agent.",
+    fix: "The user stopped the agent. Wait until the user resumes it in the side panel.",
+    source: "builtin",
+  };
+}
+
+const ABORT_ERRORS = { stopped: stoppedError } as const;
+
 function thrownAnswer(thrown: unknown): Answer {
-  if (thrown instanceof ToolError) return { error: thrown.error, cdp: thrown.cdp };
+  if (thrown instanceof ToolError) return { error: thrown.error, page: thrown.page, cdp: thrown.cdp };
   const message = thrown instanceof Error ? thrown.message : String(thrown);
   return {
     error: {
@@ -167,9 +200,9 @@ function responseTo(id: string, client: string, answer: Answer): ResponseOk | Re
     ...(client === "" ? {} : { client }),
   };
   const cdp = answer.cdp === undefined ? {} : { cdp: answer.cdp };
-  return "error" in answer
-    ? { ...head, ok: false, error: answer.error, ...cdp }
-    : { ...head, ok: true, result: answer.result, ...cdp };
+  if (!("error" in answer)) return { ...head, ok: true, result: answer.result, ...cdp };
+  const page = answer.page === undefined ? {} : { page: answer.page };
+  return { ...head, ok: false, error: answer.error, ...page, ...cdp };
 }
 
 function withSentCdp(answer: Answer, call: ToolCall): Answer {
@@ -178,21 +211,20 @@ function withSentCdp(answer: Answer, call: ToolCall): Answer {
 }
 
 function arm(respond: (answer: Answer) => void, timedOut: () => Answer): Flight {
-  let done = false;
-  let timer: ReturnType<typeof setTimeout>;
+  let answered = false;
+  let settle!: () => void; // The executor runs at once, so this is set.
+  const done = new Promise<void>((resolve) => {
+    settle = resolve;
+  });
   const finish = (answer: Answer): void => {
-    if (done) return;
-    done = true;
+    if (answered) return;
+    answered = true;
     clearTimeout(timer);
     respond(answer);
+    settle();
   };
-  const limit = new Promise<void>((resolve) => {
-    timer = setTimeout(() => {
-      finish(timedOut());
-      resolve();
-    }, CALL_LIMIT_MS);
-  });
-  return { finish, finished: () => done, limit };
+  const timer = setTimeout(() => finish(timedOut()), CALL_LIMIT_MS);
+  return { finish, finished: () => answered, done };
 }
 
 function text(value: unknown): string {
@@ -250,10 +282,58 @@ export function onChain<K, T>(
   return run;
 }
 
+function isDialogAct(call: ToolCall): boolean {
+  return call.tool === "act" && call.args.action === "dialog";
+}
+
+// The page block carries the dialog, and the message only fixed text (spec 17.3,
+// Failure page). A navigate that meets a beforeunload dialog names navigate again
+// (spec 17.3, Dialogs, item 6).
+function dialogAnswer(call: ToolCall, tabId: number, dialog: FailureDialog): Answer {
+  const fix =
+    call.tool === "navigate" && dialog.type === "beforeunload" ? NAVIGATE_DIALOG_FIX : DIALOG_FIX;
+  return {
+    error: {
+      code: "dialog_open",
+      message: `A ${dialog.type} dialog is open on tab ${tabId}.`,
+      fix,
+      source: "builtin",
+    },
+    page: { untrusted: true, dialog },
+  };
+}
+
+async function owns(client: string, tabId: number): Promise<boolean> {
+  return (await getTabs(client)).includes(tabId);
+}
+
+// The top page of an act must be a local test page (spec 17.3, Guard, item 1). The
+// frame of the target is the act handler's check, because only it knows the ref.
+async function guardTop(tabId: number): Promise<Answer | null> {
+  let url: string | undefined;
+  try {
+    url = (await chrome.tabs.get(tabId)).url;
+  } catch {
+    return { error: unknownTabError(tabId) };
+  }
+  return isLoopback(url) ? null : { error: siteNotAllowedError() };
+}
+
+// The steps before a handler, in the order of spec 17.3 (Order in the extension):
+// the owner check, the stop state (#138), the dialog state, and the guard. The ref
+// and the focus belong to the handler.
+async function gate(call: ToolCall, tabId: number): Promise<Answer | null> {
+  if (!(await owns(call.client, tabId))) return { error: unknownTabError(tabId) };
+  const dialog = dialogOf(tabId);
+  if (dialog !== null && !isDialogAct(call)) return dialogAnswer(call, tabId, dialog);
+  return call.tool === "act" ? guardTop(tabId) : null;
+}
+
 async function runTool(call: ToolCall, tabId: number | null, flight: Flight): Promise<void> {
   try {
-    if (tabId !== null && !(await getTabs(call.client)).includes(tabId)) {
-      flight.finish({ error: unknownTabError(tabId) });
+    const refused = tabId === null ? null : await gate(call, tabId);
+    if (refused !== null) {
+      flight.finish(refused);
       return;
     }
     if (flight.finished()) return;
@@ -270,6 +350,50 @@ async function runTool(call: ToolCall, tabId: number | null, flight: Flight): Pr
   }
 }
 
+// A request that meets an open dialog does not wait behind the chain (spec 17.3,
+// Dialogs, item 4). The owner check still comes first, so that only the owner sees
+// the dialog text.
+async function refuseForDialog(
+  call: ToolCall,
+  tabId: number,
+  flight: Flight,
+  dialog: FailureDialog,
+): Promise<void> {
+  try {
+    const owner = await owns(call.client, tabId);
+    flight.finish(owner ? dialogAnswer(call, tabId, dialog) : { error: unknownTabError(tabId) });
+  } catch (thrown) {
+    flight.finish(thrownAnswer(thrown));
+  }
+}
+
+// Every open request, also one with no tab such as tab_open, ends at once with the
+// error of `code`. A handler that runs on cannot add to the answer.
+export function abort(code: keyof typeof ABORT_ERRORS): void {
+  for (const { flight } of [...openRequests.values()]) flight.finish({ error: ABORT_ERRORS[code]() });
+}
+
+// The dialog signal (spec 17.3, Dialogs, item 8): each open request of the tab ends
+// with dialog_open, except an act, which races the signal itself (#135), and act
+// with action dialog, which answers it. Only requests of the client of the link
+// end, so a request of another client keeps its own owner check.
+export function endForDialog(tabId: number, client: string, dialog: FailureDialog): void {
+  for (const [call, { tabId: on, flight }] of [...openRequests]) {
+    if (on !== tabId || call.client !== client || call.tool === "act") continue;
+    flight.finish(dialogAnswer(call, tabId, dialog));
+  }
+}
+
+export function openCalls(tabId: number): ToolCall[] {
+  return [...openRequests].filter(([, open]) => open.tabId === tabId).map(([call]) => call);
+}
+
+// The time at the answer of the last act or navigate on the tab, for the new-tab
+// rule (spec 17.3, New tabs).
+export function lastActionEnd(tabId: number): number | undefined {
+  return actionEnds.get(tabId);
+}
+
 function handleRequest(frame: Record<string, unknown>, send: Send): void {
   const id = text(frame.id);
   if (id === "") return; // No caller can match a response.
@@ -283,16 +407,21 @@ function handleRequest(frame: Record<string, unknown>, send: Send): void {
     inner: frame.inner === true,
     cdp: [],
   };
+  const tabId = args.tab_id ?? null;
+  const onTab = isInteger(tabId) ? tabId : null;
 
   emit({ phase: "start", call });
   const flight = arm(
     (answer) => {
+      openRequests.delete(call);
+      if (onTab !== null && ACTION_TOOLS.includes(call.tool)) actionEnds.set(onTab, Date.now());
       const response = responseTo(id, client, withSentCdp(answer, call));
       emit({ phase: "end", call, response });
       send(response);
     },
     () => ({ error: timeoutError("tool", call.tool) }),
   );
+  openRequests.set(call, { tabId: onTab, flight });
 
   const daemon = daemonVersion(frame, client);
   if (daemon !== PROTOCOL_VERSION) {
@@ -300,16 +429,22 @@ function handleRequest(frame: Record<string, unknown>, send: Send): void {
     return;
   }
 
-  const tabId = args.tab_id ?? null;
   if (tabId === null) {
     void runTool(call, null, flight);
-  } else if (isInteger(tabId)) {
-    // The race lets the chain move on from a hung handler.
-    void onChain(tabChains, tabId, () =>
-      Promise.race([runTool(call, tabId, flight), flight.limit]),
-    );
-  } else {
+    return;
+  }
+  if (!isInteger(tabId)) {
     flight.finish({ error: unknownTabError(tabId) }); // It cannot key a chain.
+    return;
+  }
+  const dialog = dialogOf(tabId);
+  if (isDialogAct(call)) {
+    void runTool(call, tabId, flight); // Off the chain, so it does not wait behind the act (D6).
+  } else if (dialog !== null) {
+    void refuseForDialog(call, tabId, flight, dialog);
+  } else {
+    // The race lets the chain move on from a hung or an ended handler.
+    void onChain(tabChains, tabId, () => Promise.race([runTool(call, tabId, flight), flight.done]));
   }
 }
 

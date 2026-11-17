@@ -15,6 +15,7 @@ import {
   commands,
   type Env,
   type FakeChrome,
+  FIRST_ATTACH,
   FIRST_WINDOW,
   flush,
   holdFirst,
@@ -67,11 +68,17 @@ async function settledTab(env: Env, id: string): Promise<number> {
   return tabId;
 }
 
-// The tab starts settled, so a test proves that the old `complete` is not used.
-async function bootNav(t: TestContext) {
+// The tab starts settled, so a test proves that the old `complete` is not used. It
+// starts attached too, as after an earlier call, so the lists hold only the commands
+// of navigate. The first commands of an attach have their own test below.
+async function bootNav(t: TestContext, { attached = true } = {}) {
   const env = await bootWorker(t);
   await sayHello(env, NAME);
   const tabId = await settledTab(env, "open");
+  if (attached) {
+    await env.mods.cdp.attach(CLIENT, tabId);
+    env.chrome.debugger.log.length = 0;
+  }
   const baseline = listenerCounts(env);
   t.after(() => ended(env, baseline));
   return { env, chrome: env.chrome, tabId, baseline };
@@ -623,7 +630,7 @@ test("a tab closed during the wait returns unknown_tab at once", async (t) => {
     await flush();
 
     assert.deepEqual(responseTo(env.port, url).error, unknownTabError(tabId));
-    assert.deepEqual(responseTo(env.port, url).cdp, cdp);
+    assert.deepEqual(responseTo(env.port, url).cdp, [...FIRST_ATTACH, ...cdp]); // A new tab.
     await tick(env, env.mods.cdp.DETACH_BATCH_MS);
     assert.deepEqual(env.port.posted.filter((frame) => frame.name === "debugger_detached"), []);
     ended(env, baseline);
@@ -649,7 +656,7 @@ test("a tab_id outside the set returns unknown_tab and no attach is sent", async
 });
 
 test("an attach failure is mapped through the session", async (t) => {
-  const { env, chrome, tabId, baseline } = await bootNav(t);
+  const { env, chrome, tabId, baseline } = await bootNav(t, { attached: false });
   setLoading(chrome, tabId); // A settle would hold the answer.
   const rows = [
     ["Host access is restricted by policy.", "policy_restricted", "organization"],
@@ -815,11 +822,13 @@ test("two navigates on one tab do not overlap", async (t) => {
   assert.deepEqual(responseTo(env.port, "two").cdp, [NAVIGATE]);
 });
 
-test("no path sends Page.enable, and each sends only its own commands", async (t) => {
-  const { env, chrome, tabId } = await bootNav(t);
+// Spec 17.3, CDP: the first call on a tab also sends Page.enable and auto-attach, and
+// each later call sends only its own commands.
+test("only the first call sends the commands of the attach, and each sends only its own commands", async (t) => {
+  const { env, chrome, tabId } = await bootNav(t, { attached: false });
   await driveBoth(env, tabId);
-  assert.deepEqual(commands(chrome), [NAVIGATE, HISTORY, ENTRY]);
-  assert.deepEqual(responseTo(env.port, "nav").cdp, [NAVIGATE]);
+  assert.deepEqual(commands(chrome), [...FIRST_ATTACH, NAVIGATE, HISTORY, ENTRY]);
+  assert.deepEqual(responseTo(env.port, "nav").cdp, [...FIRST_ATTACH, NAVIGATE]);
   assert.deepEqual(responseTo(env.port, "back").cdp, [HISTORY, ENTRY]);
 });
 
@@ -865,7 +874,7 @@ test("a tab close with any removeInfo gives the same unknown_tab at once", async
     const fired = info === null ? [tabId] : [tabId, { windowId: FIRST_WINDOW, ...info }];
     assert.deepEqual(seen, [fired]);
     assert.deepEqual(responseTo(env.port, id).error, unknownTabError(tabId));
-    assert.deepEqual(responseTo(env.port, id).cdp, [NAVIGATE]);
+    assert.deepEqual(responseTo(env.port, id).cdp, [...FIRST_ATTACH, NAVIGATE]); // A new tab.
     ended(env, baseline);
   }
 });

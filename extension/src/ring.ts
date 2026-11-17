@@ -8,6 +8,26 @@ import { UNKNOWN_CLIENT, updateRing } from "./store.js";
 
 export const RING_SIZE = 200;
 
+// The actions of act (spec 17.3, Tool inputs). The daemon checks the args, and the
+// ring keeps only a listed value, so a panel cell never shows other text.
+export const ACT_ACTIONS = [
+  "click",
+  "double_click",
+  "right_click",
+  "hover",
+  "type",
+  "key",
+  "scroll",
+  "select",
+  "drag",
+  "dialog",
+] as const;
+export type ActAction = (typeof ACT_ACTIONS)[number];
+
+function actionOf({ tool, args }: ToolCall): ActAction | undefined {
+  return tool === "act" ? ACT_ACTIONS.find((listed) => listed === args.action) : undefined;
+}
+
 export function hostOf(url: unknown): string {
   if (typeof url !== "string") return "";
   try {
@@ -30,11 +50,13 @@ export function ringStart(
   clients: Clients,
   now: number,
 ): CallEntry[] {
+  const action = actionOf(call);
   const entry: CallEntry = {
     id: call.id,
     client: call.client,
     client_name: clients[call.client]?.client_name ?? UNKNOWN_CLIENT,
     tool: call.tool,
+    ...(action === undefined ? {} : { action }),
     site: hostOf(call.args.url),
     started_at: now,
     ended_at: null,

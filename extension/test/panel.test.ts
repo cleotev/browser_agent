@@ -10,6 +10,7 @@ import {
   fakeChrome,
   FIRST_WINDOW,
   flush,
+  NO_GROUP,
   openEntry,
   openPanel,
   readFixture,
@@ -437,6 +438,47 @@ test("the panel reconnects 1 second after a disconnect", async (t) => {
   await tick(env, 2_000);
   assert.equal(env.chrome.windows.createCalls.length, 0, "the prompt stays on the panel");
   assert.ok(find(doc.body, "button", "Confirm"));
+});
+
+test("C1 an act row shows act and its action in the tool cell, and other rows the tool", async (t) => {
+  const { doc } = await panelWith(t, {
+    clients: HERMES,
+    call_ring: [
+      call("nav", { tool: "navigate", site: "127.0.0.1:8765" }),
+      call("click", { tool: "act", action: "click", site: "127.0.0.1:8765" }),
+      call("typed", { tool: "act", action: "type", site: "", status: "error", code: "use_type_secret" }),
+      call("dialog", { tool: "act", action: "dialog", site: "", status: "running", ended_at: null }),
+    ],
+  });
+  assert.deepEqual(rows(doc).map(([, ...rest]) => rest), [
+    ["hermes", "act dialog", "", "running"],
+    ["hermes", "act type", "", "use_type_secret"],
+    ["hermes", "act click", "127.0.0.1:8765", "ok"],
+    ["hermes", "navigate", "127.0.0.1:8765", "ok"],
+  ]);
+});
+
+test("UC42 an act click call shows as act click in the panel, with no args", async (t) => {
+  const gate = Promise.withResolvers<{ result: object }>();
+  const env = await bootWorker(t, {
+    after: ({ dispatch }) => dispatch.registerTool("act", () => gate.promise),
+  });
+  env.port.deliver(daemonHello({ client_name: "hermes" }));
+  await flush();
+  await env.mods.store.addTab(CLIENT, 12);
+  env.chrome.tabs.state.set(12, { groupId: NO_GROUP, windowId: FIRST_WINDOW, url: "http://127.0.0.1:8765/" });
+  const doc = await openPanel(env);
+  const cells = () => rows(doc).map(([, ...rest]) => rest);
+
+  env.port.deliver(request("r", "act", { tab_id: 12, action: "click", ref: "e17" }));
+  await flush();
+  assert.deepEqual(cells(), [["hermes", "act click", "", "running"]]);
+
+  gate.resolve({ result: {} });
+  await flush();
+  assert.equal(responseTo(env.port, "r").ok, true);
+  assert.deepEqual(cells(), [["hermes", "act click", "", "ok"]]);
+  assert.equal(textsOf(doc.body).join(" ").includes("e17"), false);
 });
 
 test("the panel entry boots on document", async (t) => {
