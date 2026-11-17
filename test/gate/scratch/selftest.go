@@ -141,16 +141,27 @@ func (h *Harness) saveWindow(pid int, name string, failure error) error {
 
 // waitLog polls a log until it has every text.
 func (h *Harness) waitLog(path, what string, texts ...string) error {
-	return h.poll(selfTestWait, what, func() (bool, error) {
-		data, err := os.ReadFile(path)
+	_, err := h.waitLogFor(path, what, func(data []byte) bool {
+		for _, text := range texts {
+			if !bytes.Contains(data, []byte(text)) {
+				return false
+			}
+		}
+		return true
+	})
+	return err
+}
+
+// waitLogFor polls a log until match takes it, and returns the log as it read it last.
+func (h *Harness) waitLogFor(path, what string, match func([]byte) bool) ([]byte, error) {
+	var data []byte
+	err := h.poll(selfTestWait, what, func() (bool, error) {
+		read, err := os.ReadFile(path)
 		if err != nil {
 			return false, nil // Chrome starts the host when it is ready.
 		}
-		for _, text := range texts {
-			if !bytes.Contains(data, []byte(text)) {
-				return false, nil
-			}
-		}
-		return true, nil
+		data = read
+		return match(data), nil
 	})
+	return data, err
 }

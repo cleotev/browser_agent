@@ -208,7 +208,8 @@ func TestDebugNoAPI(t *testing.T) {
 	o.Files = []string{snippet(t, "a.js", "1")}
 	var out bytes.Buffer
 	err := b.Debug(o, &out)
-	if err == nil || !strings.Contains(err.Error(), "no chrome.debugger in the worker of abc") {
+	if err == nil || !strings.Contains(err.Error(), "no chrome.debugger in the worker of abc") ||
+		!strings.Contains(err.Error(), `last answer: "undefined"`) {
 		t.Fatalf("err = %v", err)
 	}
 	if out.Len() != 0 {

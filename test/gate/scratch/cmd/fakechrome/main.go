@@ -219,7 +219,9 @@ func serve(mode string, closed chan<- struct{}) {
 				fail(msg.ID, "Inspected target navigated or closed")
 				continue
 			}
-			if strings.Contains(msg.Params.Expression, "globalThis.chrome?.debugger") {
+			// The probe of scratch debug, by its exact text, so a snippet that holds it is
+			// still a snippet.
+			if msg.Params.Expression == "typeof globalThis.chrome?.debugger" {
 				probes++
 				if mode == "api-close" {
 					out.Close()

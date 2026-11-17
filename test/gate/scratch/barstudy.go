@@ -3,7 +3,6 @@
 package scratch
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,8 +12,6 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
-
-	"github.com/cleotev/browser_agent/internal/proto"
 )
 
 // The bar study shows what Chrome does with the debugger bar while another bar is
@@ -116,26 +113,6 @@ func (s barState) String() string {
 	yes := map[bool]string{true: "yes", false: "no"}
 	return fmt.Sprintf("other=%s debugger=%s cancel=%s group=%s",
 		barsText(s.other()), shown[s.debugger()], yes[s.cancel()], yes[s.group])
-}
-
-// nativeFrames returns the JSON bodies of a log of native messages. A cut frame at
-// the end is left out.
-func nativeFrames(data []byte) [][]byte {
-	var frames [][]byte
-	r := bytes.NewReader(data)
-	for {
-		body, err := proto.ReadNative(r)
-		if err != nil {
-			return frames
-		}
-		frames = append(frames, body)
-	}
-}
-
-// workerLine is one message of the study worker.
-type workerLine struct {
-	M string `json:"m"`
-	T int64  `json:"t"`
 }
 
 // study is one bar study in progress.

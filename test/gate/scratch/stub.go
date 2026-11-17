@@ -3,12 +3,15 @@
 package scratch
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
+	"github.com/cleotev/browser_agent/internal/proto"
 	"github.com/cleotev/browser_agent/test/internal/repo"
 )
 
@@ -93,26 +96,53 @@ func (h *Harness) startStub(logs stubLogs, owner int) (int, error) {
 	return pid, nil
 }
 
+// nativeFrames returns the JSON bodies of a log of native messages. A cut frame at
+// the end is left out.
+func nativeFrames(data []byte) [][]byte {
+	var frames [][]byte
+	r := bytes.NewReader(data)
+	for {
+		body, err := proto.ReadNative(r)
+		if err != nil {
+			return frames
+		}
+		frames = append(frames, body)
+	}
+}
+
+// workerLine is one message of a harness worker. Only the bar study worker sends T.
+type workerLine struct {
+	M string `json:"m"`
+	T int64  `json:"t"`
+}
+
+// workerMessages returns the m of each worker line of a port log that parses.
+func workerMessages(data []byte) []string {
+	var list []string
+	for _, body := range nativeFrames(data) {
+		var line workerLine
+		if json.Unmarshal(body, &line) == nil {
+			list = append(list, line.M)
+		}
+	}
+	return list
+}
+
 // attachedLine reports whether a worker line of the port log is "attached" or starts
 // with "attached ". A line that only holds the word, as an error text can, does not
 // count (#165).
 func attachedLine(data []byte) bool {
-	for _, body := range nativeFrames(data) {
-		var line workerLine
-		if json.Unmarshal(body, &line) == nil && (line.M == "attached" || strings.HasPrefix(line.M, "attached ")) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(workerMessages(data), func(m string) bool {
+		return m == "attached" || strings.HasPrefix(m, "attached ")
+	})
 }
 
 // startLine returns the first worker line of the port log that names the start of the
 // run, or "no startup line".
 func startLine(data []byte) string {
-	for _, body := range nativeFrames(data) {
-		var line workerLine
-		if json.Unmarshal(body, &line) == nil && strings.HasPrefix(line.M, "startup") {
-			return line.M
+	for _, m := range workerMessages(data) {
+		if strings.HasPrefix(m, "startup") {
+			return m
 		}
 	}
 	return "no startup line"
@@ -121,16 +151,7 @@ func startLine(data []byte) string {
 // waitAttached polls the port log until it has the attached line, and returns the log
 // as it read it last.
 func (h *Harness) waitAttached(portLog string) ([]byte, error) {
-	var data []byte
-	err := h.poll(selfTestWait, "no attached line in the port log", func() (bool, error) {
-		read, err := os.ReadFile(portLog)
-		if err != nil {
-			return false, nil // Chrome starts the host when it is ready.
-		}
-		data = read
-		return attachedLine(data), nil
-	})
-	return data, err
+	return h.waitLogFor(portLog, "no attached line in the port log", attachedLine)
 }
 
 // writeStubHost writes the registration file and the host script of the stub host.
