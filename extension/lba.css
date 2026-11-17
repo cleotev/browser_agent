@@ -2,6 +2,9 @@
   color-scheme: light dark;
   --lba-red: light-dark(#b3261e, #ff8a80);
   --lba-muted: color-mix(in srgb, CanvasText 65%, Canvas);
+  --lba-stop: #b3261e;
+  --lba-on-stop: #ffffff;
+  --lba-warn: light-dark(#fff4e5, #3d2a0f);
 }
 
 body {
@@ -138,4 +141,63 @@ table {
 td {
   padding: 2px 8px 2px 0;
   vertical-align: top;
+}
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  min-height: 100vh;
+}
+
+.stop-area {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: auto;
+  padding-top: 12px;
+  border-top: 1px solid CanvasText;
+}
+
+.stop-area p {
+  margin: 0;
+}
+
+.stop,
+.resume {
+  box-sizing: border-box;
+  width: 100%;
+  height: 36px;
+  font-weight: 600;
+}
+
+.stop {
+  background: var(--lba-stop);
+  color: var(--lba-on-stop);
+  border: 1px solid var(--lba-stop);
+}
+
+.notice {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px;
+  border: 2px solid var(--lba-red);
+}
+
+.notice > :first-child {
+  font-weight: 600;
+}
+
+.warn {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px;
+  background: var(--lba-warn);
+  border: 1px solid CanvasText;
+}
+
+.warn svg {
+  flex: none;
 }

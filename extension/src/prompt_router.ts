@@ -228,6 +228,18 @@ export function handleWindowRemoved(windowId: number): Promise<void> {
   });
 }
 
+// Stop closes every open prompt as a decline (spec 17.3, Stop, item 2). With no port
+// the send fails and the record still goes, because nothing shows it now.
+export function declineAll(): Promise<void> {
+  return inOrder(async () => {
+    const prompts = await getPrompts();
+    const declined = Object.keys(prompts);
+    if (declined.length === 0) return;
+    for (const browser_id of declined) sendAnswer(browser_id, prompts[browser_id], "declined");
+    await closeWindowIfDone(await removePrompts(declined));
+  });
+}
+
 function panelWindow(name: string): number | null {
   if (!name.startsWith(PANEL_PORT_PREFIX)) return null;
   const id = name.slice(PANEL_PORT_PREFIX.length);
@@ -295,8 +307,8 @@ async function sendPick({ profile_directory, label }: BindPickMessage): Promise<
   sendEvent({ name: "bind_pick", browser_id, profile_directory, label });
 }
 
-// The one onMessage listener of the worker: a prompt answer or a profile pick. It
-// returns nothing, because a sendMessage waits on a listener that returns true.
+// The onMessage handler of the prompts: a prompt answer or a profile pick. It returns
+// nothing, because a sendMessage waits on a listener that returns true.
 export function handlePromptMessage(message: unknown): void {
   if (isAnswer(message)) inOrder(() => answerPrompt(message)).catch(console.error);
   else if (isPick(message)) sendPick(message).catch(console.error);

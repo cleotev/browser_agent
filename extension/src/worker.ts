@@ -36,6 +36,7 @@ import {
   withdrawClient,
 } from "./prompt_router.js";
 import { markCallsLost, recordCall } from "./ring.js";
+import { handleCommand, handleMenuClick, handleStopMessage, startKillSwitch } from "./stop.js";
 import { forgetGroup } from "./store.js";
 import { act } from "./tools/act.js";
 import { find } from "./tools/find.js";
@@ -110,10 +111,19 @@ chrome.windows.onRemoved.addListener((windowId) => {
   handleWindowRemoved(windowId).catch(console.error);
 });
 chrome.runtime.onConnect.addListener(handlePanelConnect);
-chrome.runtime.onMessage.addListener(handlePromptMessage);
+// One listener: a prompt answer, a profile pick, or a Stop or Resume of the panel. It
+// returns nothing, because a sendMessage waits on a listener that returns true.
+chrome.runtime.onMessage.addListener((message: unknown) => {
+  handlePromptMessage(message);
+  handleStopMessage(message);
+});
+// The other two controls of the kill switch (spec 17.3, Stop, item 1).
+chrome.contextMenus.onClicked.addListener(handleMenuClick);
+chrome.commands.onCommand.addListener(handleCommand);
 chrome.storage.session.onChanged.addListener(handleStorageChange);
 
 // After the link start, because a teardown that changes nothing fires no onChanged,
 // and a stale badge can outlive a worker.
 startLink().catch(console.error).then(refreshBadge);
 recheckPrompts().catch(console.error);
+startKillSwitch();

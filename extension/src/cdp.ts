@@ -5,7 +5,17 @@
 // Each attach turns on Page and auto-attach, and one router takes the events of the
 // tab and of its frame sessions (spec 17.3, Frames, Dialogs, and CDP).
 
-import { ToolError, endForTab, markedError, objectOf, runHook, text, timeoutError, unknownTabError } from "./dispatch.js";
+import {
+  ToolError,
+  endForTab,
+  markedError,
+  objectOf,
+  runHook,
+  stoppedError,
+  text,
+  timeoutError,
+  unknownTabError,
+} from "./dispatch.js";
 import type { CallEvent, ToolCall } from "./dispatch.js";
 import { detachAccepted, detachedError, mapFailure, staleSessionError } from "./cdp_errors.js";
 import {
@@ -21,7 +31,7 @@ import { sendEvent } from "./native.js";
 import type { OutboundEvent, TeardownReason } from "./native.js";
 import type { DetachReason, FailureDialog, ProtocolError } from "./proto.js";
 import { DIALOG_TYPES } from "./proto.js";
-import { isGone, ownerOf } from "./store.js";
+import { isGone, isStopped, ownerOf } from "./store.js";
 import type { FrameSession, TabState } from "./tab_state.js";
 import { createState, dropState, enabledIn, frameSession, stateOf } from "./tab_state.js";
 
@@ -260,6 +270,9 @@ async function open(
   held: () => boolean,
 ): Promise<void> {
   if (await isGone(client)) throw new ToolError(unknownTabError(tabId));
+  // No path attaches while the agent is stopped, so the debugger bar stays away until
+  // Resume (spec 17.3, Stop, item 2). A Stop after this read takes the link (detachAll).
+  if (await isStopped()) throw new ToolError(stoppedError());
   try {
     await chrome.debugger.attach({ tabId }, CDP_VERSION);
   } catch (thrown) {
@@ -400,6 +413,15 @@ export async function withCall<T>(
 export async function attachFor(call: ToolCall, tabId: number): Promise<void> {
   current.set(tabId, call);
   await attach(call.client, tabId);
+}
+
+// A command that no handler sends, on the link of the tab, as the release of Stop. A
+// tab with no link gets nothing. It goes into the list of the call that last sent on
+// the tab, if that call has no answer yet.
+export async function sendRaw(tabId: number, method: string, params?: object): Promise<void> {
+  if (!links.has(tabId)) return;
+  listFor(current.get(tabId), method);
+  await command(tabId, method, params);
 }
 
 // The link goes first. If Chrome fires onDetach for this detach, which the docs do
