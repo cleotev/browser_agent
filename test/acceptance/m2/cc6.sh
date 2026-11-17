@@ -14,9 +14,8 @@
 # there: the pid rule, the lock read, the stop of a failed step, and the END step. A
 # failed CC6 step stops its Chrome, and END still runs.
 #
-# M1_BIN         As in m1_chrome.sh. A real run also takes cc6verdict from this folder,
-#                and the script builds nothing. The build line:
-#                go build -tags lbatest -o "$M1_BIN/cc6verdict" ./test/acceptance/m2/cmd/cc6verdict
+# M1_BIN         As in m1_chrome.sh. It also needs cc6verdict, which make gate-run-tools
+#                builds, and the script builds nothing.
 # CC6_SAVE_WAIT  The seconds to wait for a change of the pairing file after Save, by
 #                default 12: the 5 s save wait of the panel, the 5 s lock limit of
 #                Upsert, and 2 s more. The tests lower it.
@@ -40,6 +39,8 @@ M1_NOTE_MAX=800
 CC6_PROFILE='Profile 1'
 CC6_LABEL=LBA-LABEL-1
 CC6_SAVE_WAIT=${CC6_SAVE_WAIT:-12}
+# The make target that builds each tool under test/acceptance/m2/cmd into GATE_BIN.
+CC6_TOOLS='make gate-run-tools'
 CC6_DIR=      # The evidence folder of cc6verdict.
 CC6_FILE=     # The pairing file of the scratch root.
 CC6_RESULT=   # PASS or FAIL of the row CC6, from m1_row.
@@ -217,15 +218,14 @@ cc6_steps() {
 }
 
 cc6_prereqs() {
-  printf 'PREREQ tool cc6verdict: in M1_BIN, built by go build -tags lbatest -o "$M1_BIN/cc6verdict" ./test/acceptance/m2/cmd/cc6verdict\n'
+  printf 'PREREQ tool cc6verdict: in M1_BIN, from %s\n' "$CC6_TOOLS"
   printf 'PREREQ profiles: scratch setup prepares Default and Profile 1, and CC6 runs Profile 1\n'
   case $CC6_SAVE_WAIT in
     # A leading 0 reads as octal in $(( )), so 08 would stop cc6_save.
     '' | *[!0-9]* | 0?*) m1_fail "CC6_SAVE_WAIT is '$CC6_SAVE_WAIT', want whole seconds" ;;
   esac
   if [ "$M1_DRY" = 0 ] && [ -n "$M1_BIN" ]; then
-    [ -x "$M1_BIN/cc6verdict" ] ||
-      m1_fail "no tool $M1_BIN/cc6verdict: go build -tags lbatest -o \"\$M1_BIN/cc6verdict\" ./test/acceptance/m2/cmd/cc6verdict"
+    [ -x "$M1_BIN/cc6verdict" ] || m1_fail "no tool $M1_BIN/cc6verdict: run $CC6_TOOLS"
   fi
 }
 

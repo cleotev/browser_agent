@@ -246,7 +246,9 @@ func TestM1ChromeScriptRule(t *testing.T) {
 // ASCII lines. A new reader must change the count here.
 func TestGateNoRawJQOnProbeOutput(t *testing.T) {
 	raw := regexp.MustCompile(`jq\b[^|]*\s(-[a-zA-Z]*R\b|--raw-input\b)`)
-	for file, want := range map[string]int{"m1_chrome.sh": 0, "m1_lifecycle.sh": 0, filepath.Join("..", "investigate", "run.sh"): 2} {
+	for file, want := range map[string]int{
+		"m1_chrome.sh": 0, "m1_lifecycle.sh": 0, filepath.Join("..", "investigate", "run.sh"): 2, filepath.Join("m2", "cc6.sh"): 0,
+	} {
 		got := 0
 		for _, line := range strings.Split(strings.ReplaceAll(cc2Read(t, file), "\\\n", " "), "\n") {
 			if !strings.HasPrefix(strings.TrimSpace(line), "#") && raw.MatchString(line) {

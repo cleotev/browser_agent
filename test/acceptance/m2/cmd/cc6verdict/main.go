@@ -1,15 +1,11 @@
-//go:build lbatest
-
-// Command cc6verdict prints the CC6 verdict of one evidence folder, the folder cc6 that
-// test/acceptance/m2/cc6.sh writes under LBA_GATE_OUT. Only a build with the tag
-// lbatest has it. The gate script takes it from M1_BIN and builds nothing:
+// Command cc6verdict prints the verdict of chain claim CC6 from the evidence folder cc6
+// that test/acceptance/m2/cc6.sh saves under LBA_GATE_OUT. The script builds nothing, so
+// make gate-run-tools builds this tool into M1_BIN.
 //
-//	go build -tags lbatest -o "$M1_BIN/cc6verdict" ./test/acceptance/m2/cmd/cc6verdict
+//	cc6verdict <evidence folder>
 //
-// Usage: cc6verdict <evidence folder>
-//
-// It prints one line, CC6 PASS or CC6 FAIL <reasons>. Exit codes: 0 on CC6 PASS, 1 on
-// CC6 FAIL, 2 on bad usage.
+// It prints one line, CC6 PASS or CC6 FAIL <reasons>, and exits 0 for PASS and 1 for
+// FAIL. Bad usage prints no line and exits 2.
 package main
 
 import (

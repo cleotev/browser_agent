@@ -1,5 +1,3 @@
-//go:build lbatest
-
 package main
 
 import (

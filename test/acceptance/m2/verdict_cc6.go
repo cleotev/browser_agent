@@ -1,5 +1,3 @@
-//go:build lbatest
-
 package m2
 
 import (

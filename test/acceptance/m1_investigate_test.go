@@ -1400,6 +1400,7 @@ func TestActivateNoSleepRule(t *testing.T) {
 		{invScript, "cc2_activate", "", 2},
 		{"m1_lifecycle.sh", "ui_activate", `ui_activate() { ui activate >> "$LOG" 2>&1 || [ "$?" = 3 ]; }`, 5},
 		{"m2/cc5.sh", "cc2_activate", "", 1},
+		{"m2/cc6.sh", "cc2_activate", "", 1},
 	} {
 		code := lcShellCode(t, r.script)
 		calls, sites := 0, 0
