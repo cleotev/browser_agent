@@ -59,7 +59,7 @@ export interface Place {
 }
 
 // What a DOM.describeNode reply holds of a node (the CDP docs).
-interface DomNode {
+export interface DomNode {
   backendNodeId?: unknown;
   nodeName?: unknown;
   attributes?: unknown;
@@ -198,7 +198,7 @@ export async function boxOf(session: CdpSession, tabId: number, node: NodeRef): 
   return (await boxModelOf(session, tabId, node))?.border ?? null;
 }
 
-async function describe(
+export async function describe(
   session: CdpSession,
   tabId: number,
   node: NodeRef,
@@ -237,7 +237,7 @@ function descendants(root: DomNode): Set<number> {
 }
 
 // An attribute of a described element. `attributes` is a flat list of names and values.
-function attributeOf(node: DomNode, name: string): string | undefined {
+export function attributeOf(node: DomNode, name: string): string | undefined {
   const { attributes } = node;
   if (!Array.isArray(attributes)) return undefined;
   for (let index = 0; index + 1 < attributes.length; index += 2) {

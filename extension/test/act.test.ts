@@ -519,14 +519,14 @@ test("a stale ref gives stale_ref before focus emulation, and an action of anoth
   const run = await bootAct(t, basePage());
 
   const stale = await act(run, "stale", { action: "click", ref: "e9" });
-  const typed = await act(run, "typed", { action: "type", ref: "e1", text: "hi" });
+  const scrolled = await act(run, "scrolled", { action: "scroll", ref: "e1" });
 
   assert.equal(stale.error.code, "stale_ref");
   assert.deepEqual(sent(run), []);
-  assert.deepEqual(typed.error, {
+  assert.deepEqual(scrolled.error, {
     code: "cdp_error",
-    message: 'no handler for act action "type"',
-    fix: "Use act with click, double_click, right_click, hover, or dialog.",
+    message: 'no handler for act action "scroll"',
+    fix: "Use act with click, double_click, right_click, hover, type, key, or dialog.",
     source: "builtin",
   });
 });
@@ -1202,4 +1202,367 @@ test("a tab that is not followed leaves new_tab to the next tab that the act ope
   const [person, popup] = opened;
   assert.deepEqual(tabSets(run), { [CLIENT]: [TAB, popup] });
   assert.equal(response.result.result.new_tab, popup, `not ${person}`);
+});
+
+// --- type and key (#133; spec 17.3, Type and key, the I6 and I9 records, and section
+// 18.1, the act type row). The key commands come from the US layout table of keys.ts.
+
+import { stubNavigator } from "./fake_chrome.ts";
+
+const KEY = "Input.dispatchKeyEvent";
+const INSERT = "Input.insertText";
+const FOCUS_NODE = "DOM.focus";
+const TYPE_ROW = [FOCUS_NODE, KEY, INSERT]; // The click row and these (spec 18.1).
+const USE_TYPE_SECRET = {
+  code: "use_type_secret",
+  message: "The target is a password field.",
+  fix: "This is a password field. Ask the user to type the password.",
+  source: "builtin",
+};
+
+// basePage with the field "Name" (e2), an <input> with `attrs` at (100, 300), 200 by
+// 30, and the editor "Notes" (e3), a <div> with contenteditable at (100, 400). `props`
+// are the AX properties of "Name".
+function fieldPage(attrs: Record<string, string> = {}, props?: ReturnType<typeof prop>[]): Page {
+  const page = basePage();
+  page.docs.top.nodes.push(
+    { backend: 30, box: [100, 300, 200, 30], name: "INPUT", attrs },
+    { backend: 40, box: [100, 400, 300, 100], name: "DIV", attrs: { contenteditable: "true" } },
+  );
+  page.trees.top = root(
+    node("button", { name: "Press me", backend: 10 }),
+    node("textbox", { name: "Name", backend: 30, ...(props === undefined ? {} : { props }) }),
+    node("textbox", { name: "Notes", backend: 40 }),
+  );
+  return page;
+}
+
+function bootType(t: TestContext, page: Page, extra: string[] = []) {
+  return bootAct(t, page, { extra: [...TYPE_ROW, ...extra] });
+}
+
+// The key events and insertText commands of the run, in order, with their session.
+function keyInput(run: Run) {
+  return sent(run).filter(({ method }) => method === KEY || method === INSERT);
+}
+
+// The keyDown and the keyUp of one key of the table with no Meta and no Control.
+function pressOf(key: string, code: string, windowsVirtualKeyCode: number, modifiers = 0, text = key) {
+  const base = { key, code, windowsVirtualKeyCode, modifiers };
+  return [
+    { type: "keyDown", ...base, text, unmodifiedText: text },
+    { type: "keyUp", ...base },
+  ];
+}
+
+test("HOP UC12 type LBA-TYPED-1 on a text field sends DOM.focus, then 11 keyDown and 11 keyUp from the table on the top session, with Shift on the capitals", async (t) => {
+  const run = await bootType(t, fieldPage({ type: "text" }));
+  await read(run);
+
+  const response = await act(run, "typed", { action: "type", ref: "e2", text: "LBA-TYPED-1" });
+
+  assert.equal(response.ok, true, JSON.stringify(response.error));
+  validateResult("act", response.result);
+  assert.deepEqual(response.result.result, { ok: true, page_changed: false, generation: 1 });
+  assert.equal("masked" in response, false, "masked is absent for a text field");
+  assert.deepEqual(sent(run, FOCUS_NODE).map(({ sessionId, params }) => ({ sessionId, params })), [
+    { sessionId: undefined, params: { backendNodeId: 30 } },
+  ]);
+  const input = keyInput(run);
+  assert.equal(input.every(({ method, sessionId }) => method === KEY && sessionId === undefined), true, "key events only, on the top session");
+  assert.deepEqual(input.map(({ params }) => params), [
+    ...pressOf("L", "KeyL", 76, 8),
+    ...pressOf("B", "KeyB", 66, 8),
+    ...pressOf("A", "KeyA", 65, 8),
+    ...pressOf("-", "Minus", 189),
+    ...pressOf("T", "KeyT", 84, 8),
+    ...pressOf("Y", "KeyY", 89, 8),
+    ...pressOf("P", "KeyP", 80, 8),
+    ...pressOf("E", "KeyE", 69, 8),
+    ...pressOf("D", "KeyD", 68, 8),
+    ...pressOf("-", "Minus", 189),
+    ...pressOf("1", "Digit1", 49),
+  ]);
+  const methods = sent(run).map(({ method }) => method);
+  assert.ok(methods.indexOf("DOM.describeNode") < methods.indexOf(FOCUS_NODE), "the field check before the focus");
+  assert.ok(methods.indexOf(FOCUS_NODE) < methods.indexOf(KEY), "the focus before the first key");
+});
+
+test("type a\\nb sends Enter with text \\r for the \\n, and é goes with Input.insertText", async (t) => {
+  const run = await bootType(t, fieldPage());
+  await read(run);
+
+  const response = await act(run, "typed", { action: "type", ref: "e3", text: "a\nbé" });
+
+  assert.equal(response.ok, true, JSON.stringify(response.error));
+  assert.deepEqual(keyInput(run).map(({ method, params }) => ({ method, params })), [
+    ...pressOf("a", "KeyA", 65).map((params) => ({ method: KEY, params })),
+    ...pressOf("Enter", "Enter", 13, 0, "\r").map((params) => ({ method: KEY, params })),
+    ...pressOf("b", "KeyB", 66).map((params) => ({ method: KEY, params })),
+    { method: INSERT, params: { text: "é" } },
+  ]);
+});
+
+test("type with 201 characters sends one Input.insertText and no keyDown, and 200 characters go as keys", async (t) => {
+  const run = await bootType(t, fieldPage());
+  await read(run);
+  const long = "x".repeat(201);
+
+  const response = await act(run, "long", { action: "type", ref: "e2", text: long });
+
+  assert.equal(response.ok, true, JSON.stringify(response.error));
+  assert.deepEqual(keyInput(run).map(({ method, params }) => ({ method, params })), [{ method: INSERT, params: { text: long } }]);
+
+  const edge = await act(run, "edge", { action: "type", ref: "e2", text: "x".repeat(200) });
+
+  assert.equal(edge.ok, true, JSON.stringify(edge.error));
+  assert.equal(sent(run, INSERT).length, 1, "no second insertText");
+  assert.equal(sent(run, KEY).filter(({ params }) => params.type === "keyDown").length, 200);
+});
+
+test("focus emulation is on from before the first key event to after the last read of the quiet wait", async (t) => {
+  const run = await bootType(t, fieldPage());
+  await read(run);
+  const before = sent(run).length;
+
+  await act(run, "typed", { action: "type", ref: "e2", text: "hi", quiet_ms: 600 });
+
+  const methods = sent(run).slice(before).map(({ method }) => method);
+  assert.equal(methods[0], FOCUS, "the first command of the act");
+  assert.equal(methods.at(-1), FOCUS, "the last command of the act");
+  assert.ok(methods.lastIndexOf(KEY) < methods.lastIndexOf(TREE), "the quiet wait reads after the last key");
+  assert.deepEqual(
+    sent(run, FOCUS).map(({ params }) => params.enabled),
+    [true, false],
+  );
+});
+
+const READ_ONLY: [string, () => Page][] = [
+  ["the tree", () => fieldPage({}, [prop("readonly", true)])],
+  ["the DOM attribute", () => fieldPage({ readonly: "" })],
+];
+
+for (const [name, page] of READ_ONLY) {
+  test(`UC37 a field that is read only by ${name} gives bad_args with the exact fix, and no key event`, async (t) => {
+    const run = await bootType(t, page());
+    await read(run);
+
+    const response = await act(run, "typed", { action: "type", ref: "e2", text: "hi" });
+
+    assert.deepEqual(response.error, {
+      code: "bad_args",
+      message: "e2 is read only.",
+      fix: "e2 is read only. Call find to get another field.",
+      source: "builtin",
+    });
+    assert.deepEqual(keyInput(run), []);
+    assert.deepEqual(sent(run, FOCUS_NODE), []);
+  });
+}
+
+const PASSWORDS: [string, (run: Run) => Promise<object>][] = [
+  ["type password", async () => ({ ref: "e2" })],
+  ["type PASSWORD as a script wrote it", async (run) => ((run.docs.top.nodes[3].attrs = { type: "PASSWORD" }), { ref: "e2" })],
+  ["a type that a script changed to password after the read", async (run) => ((run.docs.top.nodes[3].attrs = { type: "password" }), { ref: "e2" })],
+  ["a point on a password field", async (run) => ((run.docs.top.nodes[3].attrs = { type: "password" }), { point: { x: 200, y: 315 } })],
+];
+
+for (const [name, target] of PASSWORDS) {
+  test(`UC26 a password field (${name}) gives use_type_secret with the exact fix, masked true, and no key event`, async (t) => {
+    const run = await bootType(t, fieldPage({ type: name === "type password" ? "password" : "text" }));
+    await read(run);
+
+    const response = await act(run, "secret", { action: "type", text: "hunter2", ...(await target(run)) });
+
+    assert.deepEqual(response.error, USE_TYPE_SECRET);
+    assert.equal(response.masked, true);
+    assert.deepEqual(keyInput(run), []);
+    assert.deepEqual(sent(run, FOCUS_NODE), []);
+    assert.deepEqual(presses(run), [], "a point is not clicked");
+    assert.equal(JSON.stringify(sent(run)).includes("hunter2"), false, "the text is in no command");
+  });
+}
+
+test("UC37 a button gives bad_args that names button and find, for a ref and for a point, and a contenteditable node takes the text", async (t) => {
+  const run = await bootType(t, fieldPage());
+  await read(run);
+
+  const byRef = await act(run, "button", { action: "type", ref: "e1", text: "hi" });
+  const byPoint = await act(run, "point", { action: "type", point: { x: 140, y: 120 }, text: "hi" });
+
+  assert.deepEqual(byRef.error, {
+    code: "bad_args",
+    message: "e1 is a button.",
+    fix: "e1 is a button. type needs a textbox. Call find to get one.",
+    source: "builtin",
+  });
+  assert.deepEqual(byPoint.error, {
+    code: "bad_args",
+    message: "The node at the point is a button.",
+    fix: "The node at the point is a button. type needs a textbox. Call find to get one.",
+    source: "builtin",
+  });
+  assert.deepEqual(keyInput(run), []);
+  assert.deepEqual(presses(run), []);
+
+  const editor = await act(run, "editor", { action: "type", ref: "e3", text: "hi" });
+
+  assert.equal(editor.ok, true, JSON.stringify(editor.error));
+  assert.deepEqual(sent(run, FOCUS_NODE).map(({ params }) => params), [{ backendNodeId: 40 }]);
+  assert.deepEqual(keyInput(run).map(({ params }) => params), [...pressOf("h", "KeyH", 72), ...pressOf("i", "KeyI", 73)]);
+});
+
+test("type with a point clicks the point, and the keys go to the focused node with no DOM.focus", async (t) => {
+  const run = await bootType(t, fieldPage());
+
+  const response = await act(run, "point", { action: "type", point: { x: 200, y: 315 }, text: "ok" });
+
+  assert.equal(response.ok, true, JSON.stringify(response.error));
+  assert.deepEqual(presses(run).map(pointOf), [
+    { x: 200, y: 315 },
+    { x: 200, y: 315 },
+  ]);
+  assert.deepEqual(sent(run, FOCUS_NODE), []);
+  const methods = sent(run).map(({ method }) => method);
+  assert.ok(methods.lastIndexOf(MOUSE) < methods.indexOf(KEY), "the click before the keys");
+  assert.equal(sent(run, KEY).length, 4);
+});
+
+test("HOP a field in a frame gets DOM.describeNode and DOM.focus in the frame session, and its key events go to the top session", async (t) => {
+  const page = framePage();
+  page.docs.s1.nodes.push({ backend: 61, box: [50, 100, 200, 30], name: "INPUT" });
+  page.trees.s1 = rootAt(FRAME_URL, node("button", { name: "In frame", backend: 60 }), node("textbox", { name: "Frame name", backend: 61 }));
+  const run = await bootType(t, page);
+  await attachFrame(run, "s1", FRAME_URL);
+  const items = (await read(run)).result.page.items;
+  assert.deepEqual(items[2], { ref: "e3", role: "textbox", name: "Frame name", frame: "f1" });
+
+  const response = await act(run, "typed", { action: "type", ref: "e3", text: "ok" });
+
+  assert.equal(response.ok, true, JSON.stringify(response.error));
+  assert.deepEqual(
+    sent(run).filter(({ method, params }) => (method === "DOM.describeNode" || method === FOCUS_NODE) && params.backendNodeId === 61).map(({ method, sessionId }) => ({ method, sessionId })),
+    [
+      { method: "DOM.describeNode", sessionId: "s1" },
+      { method: FOCUS_NODE, sessionId: "s1" },
+    ],
+  );
+  assert.equal(sent(run, KEY).length, 4);
+  assert.deepEqual(sent(run, KEY).filter(({ sessionId }) => sessionId !== undefined), [], "no key event on the frame session");
+});
+
+test("a dialog that the first keyDown opens ends the type with the dialog, and no more key goes out", async (t) => {
+  const run = await bootType(t, fieldPage());
+  const dialog = dialogs(run);
+  run.chrome.debugger.results.set(KEY, () => {
+    if (sent(run, KEY).length === 1) dialog.open("alert", "LBA-ALERT-1");
+    return {};
+  });
+  await read(run);
+
+  const response = await act(run, "typed", { action: "type", ref: "e2", text: "abc" });
+
+  assert.equal(response.ok, true, JSON.stringify(response.error));
+  assert.equal(response.result.result.dialog, "alert");
+  assert.deepEqual(sent(run, KEY).map(({ params }) => params.type), ["keyDown"]);
+});
+
+test("HOP UC12 key a with Meta on macOS sends commands selectAll and no text, and no key event has copy, cut, or paste", async (t) => {
+  stubNavigator(t, { platform: "macOS" });
+  const run = await bootType(t, fieldPage());
+  await read(run);
+
+  const response = await act(run, "all", { action: "key", ref: "e2", key: "a", modifiers: ["Meta"] });
+  // The daemon refuses these chords (field rule 5). The extension sends no clipboard
+  // command for them either.
+  for (const key of ["c", "x", "v", "C"]) await act(run, `clip-${key}`, { action: "key", key, modifiers: ["Meta"] });
+  await act(run, "undo", { action: "key", key: "z", modifiers: ["Meta"] });
+  await act(run, "word", { action: "key", key: "ArrowLeft", modifiers: ["Alt", "Shift"] });
+
+  assert.equal(response.ok, true, JSON.stringify(response.error));
+  const downs = sent(run, KEY).filter(({ params }) => params.type === "keyDown").map(({ params }) => params);
+  assert.deepEqual(downs[0], { type: "keyDown", key: "a", code: "KeyA", windowsVirtualKeyCode: 65, modifiers: 4, commands: ["selectAll"] });
+  assert.deepEqual(
+    downs.map(({ commands }) => commands),
+    [["selectAll"], undefined, undefined, undefined, undefined, ["undo"], ["moveWordLeftAndModifySelection"]],
+  );
+  for (const { commands } of sent(run, KEY).map(({ params }) => params)) {
+    for (const banned of ["copy", "cut", "paste"]) assert.equal(commands?.includes(banned) ?? false, false);
+  }
+});
+
+test("key with Meta sends no commands when the platform is not macOS", async (t) => {
+  stubNavigator(t, { platform: "Windows" });
+  const run = await bootType(t, fieldPage());
+
+  const response = await act(run, "all", { action: "key", key: "a", modifiers: ["Meta"] });
+
+  assert.equal(response.ok, true, JSON.stringify(response.error));
+  assert.equal(sent(run, KEY).some(({ params }) => "commands" in params), false);
+});
+
+test("UC12 key Enter with no target goes to the focused node with text \\r, key a has text a, Space has a space, and key a with Meta or Control has no text", async (t) => {
+  const run = await bootType(t, fieldPage());
+
+  for (const [id, args] of [
+    ["enter", { key: "Enter" }],
+    ["a", { key: "a" }],
+    ["space", { key: "Space" }],
+    ["tab", { key: "Tab", modifiers: ["Shift"] }],
+    ["meta", { key: "a", modifiers: ["Meta"] }],
+    ["control", { key: "a", modifiers: ["Control"] }],
+  ] as const) {
+    const response = await act(run, id, { action: "key", ...args });
+    assert.equal(response.ok, true, JSON.stringify(response.error));
+  }
+
+  assert.deepEqual(sent(run, FOCUS_NODE), [], "no target, no focus");
+  assert.deepEqual(run.mouse, [], "no target, no click");
+  assert.deepEqual(
+    sent(run, KEY).map(({ params }) => params),
+    [
+      ...pressOf("Enter", "Enter", 13, 0, "\r"),
+      ...pressOf("a", "KeyA", 65),
+      ...pressOf(" ", "Space", 32),
+      { type: "keyDown", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9, modifiers: 8 },
+      { type: "keyUp", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9, modifiers: 8 },
+      { type: "keyDown", key: "a", code: "KeyA", windowsVirtualKeyCode: 65, modifiers: 4 },
+      { type: "keyUp", key: "a", code: "KeyA", windowsVirtualKeyCode: 65, modifiers: 4 },
+      { type: "keyDown", key: "a", code: "KeyA", windowsVirtualKeyCode: 65, modifiers: 2 },
+      { type: "keyUp", key: "a", code: "KeyA", windowsVirtualKeyCode: 65, modifiers: 2 },
+    ],
+  );
+});
+
+test("key with a ref focuses it first, and key with a point clicks it first with no modifiers", async (t) => {
+  const run = await bootType(t, fieldPage());
+  await read(run);
+
+  const byRef = await act(run, "ref", { action: "key", ref: "e2", key: "Backspace" });
+  const byPoint = await act(run, "point", { action: "key", point: { x: 200, y: 315 }, key: "é", modifiers: ["Shift"] });
+
+  assert.equal(byRef.ok, true, JSON.stringify(byRef.error));
+  assert.equal(byPoint.ok, true, JSON.stringify(byPoint.error));
+  assert.deepEqual(sent(run, FOCUS_NODE).map(({ params }) => params), [{ backendNodeId: 30 }]);
+  assert.deepEqual(presses(run).map(({ modifiers }) => modifiers), [0, 0]);
+  assert.deepEqual(sent(run, KEY).map(({ params }) => params), [
+    { type: "keyDown", key: "Backspace", code: "Backspace", windowsVirtualKeyCode: 8, modifiers: 0 },
+    { type: "keyUp", key: "Backspace", code: "Backspace", windowsVirtualKeyCode: 8, modifiers: 0 },
+    ...pressOf("é", "", 0, 8),
+  ]);
+});
+
+test("a point on a node that is not in the stored tree gives bad_args with no page text in the fix", async (t) => {
+  const run = await bootType(t, fieldPage());
+  await read(run);
+
+  const response = await act(run, "span", { action: "type", point: { x: 110, y: 110 }, text: "hi" });
+
+  assert.deepEqual(response.error, {
+    code: "bad_args",
+    message: "The node at the point is not a text field.",
+    fix: "The node at the point is not a text field. type needs a textbox. Call find to get one.",
+    source: "builtin",
+  });
+  assert.deepEqual(keyInput(run), []);
 });
