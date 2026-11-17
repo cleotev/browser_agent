@@ -10,10 +10,10 @@ import { withCall } from "../cdp.js";
 import { detachedError, isNoDialog, noDialogError, staleSessionError } from "../cdp_errors.js";
 import { dialogClosed, dialogOf, keepReply, raceDialog, takeReply } from "../dialog.js";
 import type { ToolCall, ToolHandler } from "../dispatch.js";
-import { ToolError, advance, objectOf, text } from "../dispatch.js";
+import { ToolError, objectOf, text } from "../dispatch.js";
 import { isLoopback, siteNotAllowedError } from "../guard.js";
 import type { MouseButton, Point } from "../input.js";
-import { clickAt, dragTo, modifierMask, wheelBy } from "../input.js";
+import { clickAt, dragTo, modifierMask, wheelAt, wheelSteps } from "../input.js";
 import { commandsOf, keyOf, onMac, pressKey, pressText, typeText } from "../keys.js";
 import type { DomNode, NodeRef, Viewport } from "../locate.js";
 import { aimPoint, aimRef, attributeOf, describe, scrollRef, viewportOf } from "../locate.js";
@@ -22,7 +22,7 @@ import type { ItemState, ProtocolError } from "../proto.js";
 import type { QuietResult } from "../quiet.js";
 import { quietMark, quietWait, withDialog } from "../quiet.js";
 import type { Shot } from "../tab_state.js";
-import { frameOf, frameSession, shotOf } from "../tab_state.js";
+import { frameOf, frameSession, shotOf, stateOf } from "../tab_state.js";
 import { loadedPage } from "../tab_read.js";
 import { VALUE_LIMIT, nodeOf, pageItems, resolveRef, tableOf } from "../tree.js";
 
@@ -46,13 +46,13 @@ export type Aim = (session: CdpSession) => Promise<Point>;
 // A target after the checks that send nothing (aimOf). A ref has its node, role, and
 // states from the tree. `aim` runs inside focus emulation and gives the page point and
 // the node there: the ref node, or the node of the hit test of a point. `moved` is true
-// when the aim scrolled the page.
+// when the aim scrolled the page, and with `scroll` false a ref does not scroll.
 interface Target {
   ref?: string;
   role?: string;
   state: readonly ItemState[];
   node?: NodeRef;
-  aim(session: CdpSession): Promise<{ at: Point; node: NodeRef; moved: boolean }>;
+  aim(session: CdpSession, scroll?: boolean): Promise<{ at: Point; node: NodeRef; moved: boolean }>;
 }
 
 function disabledError(ref: string): ProtocolError {
@@ -126,7 +126,7 @@ function targetOf(tabId: number, args: Record<string, unknown>): Target {
       role: target.role,
       state: target.state,
       node,
-      aim: async (session) => ({ ...(await aimRef(session, tabId, ref, node)), node }),
+      aim: async (session, scroll) => ({ ...(await aimRef(session, tabId, ref, node, scroll)), node }),
     };
   }
   const point = cssPoint(tabId, args.point);
@@ -341,16 +341,22 @@ const keyAction: ActStep = (session, call) => {
 // The wheel point of scroll by dx and dy: `point`, or the center of the viewport. It
 // gets the checks of a point target, so a wheel over a frame of another site is refused.
 async function wheelPoint(session: CdpSession, tabId: number, point: Point | undefined): Promise<Point> {
-  const view = point === undefined ? await viewportOf(session, tabId) : undefined;
-  const at = point ?? { x: Math.floor(view!.width / 2), y: Math.floor(view!.height / 2) };
-  await guardPoint(session, tabId, at, view);
-  return at;
+  if (point !== undefined) {
+    await guardPoint(session, tabId, point);
+    return point;
+  }
+  const view = await viewportOf(session, tabId);
+  const center = { x: Math.floor(view.width / 2), y: Math.floor(view.height / 2) };
+  await guardPoint(session, tabId, center, view);
+  return center;
 }
 
 // scroll (spec 18, item 8): with a ref, the wheel steps of #131 toward the node, then
 // DOM.scrollIntoViewIfNeeded after WHEEL_STEPS, with method fallback. A scroll does not
 // act on the node, so a disabled ref scrolls too. With dx and dy, wheel steps of at
-// most WHEEL_DELTA px at the wheel point.
+// most WHEEL_DELTA px at the wheel point. A step can bring a frame of another site
+// under the point, and such a frame has its own session (the I3 record), so on a tab
+// with frame sessions each step gets the checks of the point again.
 const scrollAction: ActStep = (session, call) => {
   const tabId = call.args.tab_id as number;
   const { ref } = call.args;
@@ -364,7 +370,11 @@ const scrollAction: ActStep = (session, call) => {
   const dx = (call.args.dx as number | undefined) ?? 0;
   const dy = (call.args.dy as number | undefined) ?? 0;
   return actOn(session, call, async () => {
-    await wheelBy(session, tabId, await wheelPoint(session, tabId, point), dx, dy);
+    const at = await wheelPoint(session, tabId, point);
+    for (const [index, [deltaX, deltaY]] of wheelSteps(dx, dy).entries()) {
+      if (index > 0 && (stateOf(tabId)?.sessions.size ?? 0) > 0) await guardPoint(session, tabId, at);
+      await wheelAt(session, tabId, at, deltaX, deltaY);
+    }
   });
 };
 
@@ -374,9 +384,10 @@ interface SelectOption {
   value: string;
 }
 
-// The HTML whitespace of a label collapses to one space, with none at the ends.
+// The HTML white space of a label collapses to one space, with none at the ends. Other
+// white space, as a no-break space, stays.
 function collapse(value: string): string {
-  return value.replace(/[\t\n\f\r ]+/g, " ").trim();
+  return value.replace(/[\t\n\f\r ]+/g, " ").replace(/^ | $/g, "");
 }
 
 function childrenOf(node: DomNode): DomNode[] {
@@ -414,6 +425,17 @@ function noOptionError(): ProtocolError {
   };
 }
 
+// An option that type-ahead cannot single out: it has no label, or another option has
+// the same label in any case, because type-ahead ignores case.
+function untypableError(ref: string): ProtocolError {
+  return {
+    code: "bad_args",
+    message: "Type-ahead cannot choose that option.",
+    fix: `That option of ${ref} has no label, or another option has the same label. Tell the user.`,
+    source: "builtin",
+  };
+}
+
 // The tree shows another value after the type-ahead.
 function notChosenError(ref: string): ProtocolError {
   return {
@@ -424,21 +446,29 @@ function notChosenError(ref: string): ProtocolError {
   };
 }
 
-// The stored tree shows `label` as the value of the <select> (spec 17.3, Select). A node
-// that is no longer in the tree, as after a navigation by its change handler, and a
-// list box, which has no value, are not checked.
-function shows(tabId: number, node: NodeRef, label: string): boolean {
+// The value of the <select> in the stored tree, or undefined for a node that is no
+// longer in the tree, as after a navigation by its change handler, or a list box, which
+// has no value.
+function shownValue(tabId: number, node: NodeRef): string | undefined {
   const row = tableOf(tabId)?.rows.find(
     (entry) => entry.backendNodeId === node.backendNodeId && entry.sessionId === node.sessionId,
   );
-  if (row?.role !== "combobox") return true;
-  return collapse(row.value ?? "") === collapse(label.slice(0, advance(label, 0, VALUE_LIMIT)));
+  return row?.role === "combobox" ? (row.value ?? "") : undefined;
+}
+
+// A value of the tree shows a label. The tree cuts a value at VALUE_LIMIT code points
+// (spec 17.3, Results, item 1), so a value that long shows the start of the label.
+function showsLabel(value: string, label: string): boolean {
+  const shown = collapse(value);
+  return [...value].length >= VALUE_LIMIT ? label.startsWith(shown) : shown === label;
 }
 
 // select (spec 17.3, Select, D13, and the I8 record): the node must be a <select> with
-// an option of that label or value. Then DOM.focus in the session of the node, and a
-// key press for each character of the label on the top session (type-ahead). The row
-// of select has no box, scroll, or hit test. After the quiet wait, the stored tree must
+// an option of that label or value, which type-ahead can single out. Then DOM.focus in
+// the session of the node, and a key press for each character of the label on the top
+// session (type-ahead), unless the tree shows that option already: type-ahead moves
+// off the current option at the first key, as for a one-letter label. The row of
+// select has no box, scroll, or hit test. After the quiet wait, the stored tree must
 // show the label.
 const selectAction: ActStep = async (session, call) => {
   const tabId = call.args.tab_id as number;
@@ -452,16 +482,21 @@ const selectAction: ActStep = async (session, call) => {
     if (text(described.nodeName).toUpperCase() !== "SELECT") {
       throw new ToolError(wrongNodeError(ref, target.role, "not a select list", "select needs a <select> list."));
     }
-    const option = optionsOf(described).find((entry) => entry.label === wanted || entry.value === wanted);
+    const options = optionsOf(described);
+    const option = options.find((entry) => entry.label === wanted || entry.value === wanted);
     if (option === undefined) throw new ToolError(noOptionError());
+    const folded = option.label.toLowerCase();
+    if (folded === "" || options.some((other) => other !== option && other.label.toLowerCase() === folded)) {
+      throw new ToolError(untypableError(ref));
+    }
     await focusNode(session, tabId, node);
     label = option.label;
-    await pressText(session, tabId, label);
+    const shown = shownValue(tabId, node);
+    if (shown === undefined || !showsLabel(shown, label)) await pressText(session, tabId, label);
     return "keys";
   });
-  if (label !== undefined && body.result.dialog === undefined && !shows(tabId, node, label)) {
-    throw new ToolError(notChosenError(ref));
-  }
+  const shown = label === undefined || body.result.dialog !== undefined ? undefined : shownValue(tabId, node);
+  if (shown !== undefined && !showsLabel(shown, label!)) throw new ToolError(notChosenError(ref));
   return body;
 };
 
@@ -475,11 +510,11 @@ function apartError(): ProtocolError {
   };
 }
 
-// drag (spec 17.3, Drag, D15, and the I7 record): both ends get the box, the scroll,
-// and the hit test before any input (#131). A scroll for the target moves the source,
-// so the source is aimed again then, and it must not need a scroll of its own. Then the
-// path to the source, the press, the moves with the button down, and the release at
-// the target.
+// drag (spec 17.3, Drag, D15, and the I7 record): both ends get the checks of a target
+// and the box, the scroll, and the hit test before any input (#131). A scroll for the
+// target moves the source, so the source is aimed again then, with no scroll of its
+// own, so the page does not move back. Then the path to the source, the press, the
+// moves with the button down, and the release at the target.
 const dragAction: ActStep = (session, call) => {
   const tabId = call.args.tab_id as number;
   const from = targetOf(tabId, call.args);
@@ -489,8 +524,10 @@ const dragAction: ActStep = (session, call) => {
     const end = await to.aim(session);
     if (end.moved) {
       if (from.ref === undefined) throw new ToolError(apartError());
-      start = await from.aim(session);
-      if (start.moved) throw new ToolError(apartError());
+      start = await from.aim(session, false).catch((thrown: unknown) => {
+        // The only bad_args of the aim of a ref is the source out of view.
+        throw thrown instanceof ToolError && thrown.error.code === "bad_args" ? new ToolError(apartError()) : thrown;
+      });
     }
     await dragTo(session, tabId, start.at, end.at);
   });

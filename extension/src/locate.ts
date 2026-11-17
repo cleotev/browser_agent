@@ -465,34 +465,65 @@ async function visible<T>(ref: string, work: () => Promise<T>): Promise<T> {
 }
 
 // The box of a ref target and its scroll into view: an empty box sends no input, and a
-// center out of view after the scroll gives the not-visible bad_args (D44). `view` is
-// the top viewport before the scroll.
+// center out of view after the scroll gives the not-visible bad_args (D44). With no
+// `scroll`, a center out of view gives it at once. `view` is the top viewport before
+// the scroll.
 async function showRef(
   session: CdpSession,
   tabId: number,
   ref: string,
   node: NodeRef,
+  scroll = true,
 ): Promise<{ place: Place; view: Viewport; moved: boolean; fallback: boolean }> {
   const placer = new Placer(session, tabId, await viewportOf(session, tabId));
-  const { place, moved, fallback } = await scrollIntoView(session, tabId, node, placer);
+  const { place, moved, fallback } = scroll
+    ? await scrollIntoView(session, tabId, node, placer)
+    : { ...(await inViewOf(placer, node)), moved: false, fallback: false };
   if (place === undefined) throw new ToolError(notVisibleError(ref));
   return { place, view: placer.view, moved, fallback };
 }
 
-// A ref target of a mouse action: the box, the scroll into view, the checks of D44, and
-// the hit test. It gives the page point of the input, and whether a scroll went out.
-export function aimRef(session: CdpSession, tabId: number, ref: string, node: NodeRef): Promise<{ at: Point; moved: boolean }> {
+// The place of a node whose center is in view now, with no scroll.
+async function inViewOf(placer: Placer, node: NodeRef): Promise<{ place?: Place }> {
+  const place = await placer.place(node);
+  return place !== null && inside(place.center, place.area) ? { place } : {};
+}
+
+// A ref target of a mouse action: the box, the scroll into view (none with `scroll`
+// false), the checks of D44, and the hit test. It gives the page point of the input,
+// and whether a scroll went out. Its only bad_args is the not-visible one.
+export function aimRef(
+  session: CdpSession,
+  tabId: number,
+  ref: string,
+  node: NodeRef,
+  scroll = true,
+): Promise<{ at: Point; moved: boolean }> {
   return visible(ref, async () => {
-    const { place, view, moved } = await showRef(session, tabId, ref, node);
+    const { place, view, moved } = await showRef(session, tabId, ref, node, scroll);
     await hitTest(session, tabId, place.center, node, moved ? undefined : view);
     return { at: place.center, moved };
   });
 }
 
-// scroll with a ref (spec 18, items 8.2 and 8.3): the box and the scroll of aimRef, with
-// no hit test, because no click follows. True when DOM.scrollIntoViewIfNeeded ran.
-export async function scrollRef(session: CdpSession, tabId: number, ref: string, node: NodeRef): Promise<boolean> {
-  return (await visible(ref, () => showRef(session, tabId, ref, node))).fallback;
+// scroll with a ref (spec 18, items 8.2 and 8.3): the box and the scroll of aimRef. The
+// visible area is not cut by a scroll box (Click, record item 7), so a node that a
+// scroll box clips can have its center in view with another node there. The hit test
+// of the center finds that, and DOM.scrollIntoViewIfNeeded, which scrolls each box, runs
+// then. True when DOM.scrollIntoViewIfNeeded ran.
+export function scrollRef(session: CdpSession, tabId: number, ref: string, node: NodeRef): Promise<boolean> {
+  return visible(ref, async () => {
+    const { place, view, moved, fallback } = await showRef(session, tabId, ref, node);
+    if (fallback) return true;
+    try {
+      await hitTest(session, tabId, place.center, node, moved ? undefined : view);
+      return false;
+    } catch (thrown) {
+      if (!(thrown instanceof ToolError && thrown.error.code === "covered")) throw thrown;
+    }
+    await session.send(tabId, "DOM.scrollIntoViewIfNeeded", { backendNodeId: node.backendNodeId }, node.sessionId);
+    return true;
+  });
 }
 
 // A point target in CSS pixels of the viewport: the viewport check, then the node at

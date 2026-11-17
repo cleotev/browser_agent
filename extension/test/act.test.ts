@@ -1718,16 +1718,16 @@ const ATTACH = ["Page.enable", "Target.setAutoAttach", FOCUS];
 const SCROLL_ROW = [MOUSE, "DOM.getBoxModel", "DOM.scrollIntoViewIfNeeded", "Page.getLayoutMetrics", TREE, ...ATTACH];
 const SELECT_ROW = ["DOM.describeNode", FOCUS_NODE, KEY, TREE, ...ATTACH];
 const DRAG_ROW = [...CLICK_ROW, "Input.cancelDragging"];
-// The hit test of the wheel point of scroll by dx and dy, for the guard of its frame
-// (the record of #134 adds it to the scroll row).
-const WHEEL_POINT = ["DOM.getNodeForLocation", "DOM.describeNode"];
+// The hit test of scroll: of the wheel point by dx and dy, for the guard of its frame,
+// and of the center of a ref after its scroll (the record of #134 adds it to the row).
+const HIT_TEST = ["DOM.getNodeForLocation", "DOM.describeNode"];
 
 function wheels(run: Run) {
   return run.mouse.filter(({ type }) => type === "mouseWheel").map((wheel: any) => [wheel.x, wheel.y, wheel.deltaX, wheel.deltaY]);
 }
 
 test("HOP UC13 scroll with dy 600 sends 5 mouseWheel events of 120 px at the center of the viewport, and no other mouse event", async (t) => {
-  const run = await bootAct(t, basePage(), { row: SCROLL_ROW, extra: WHEEL_POINT });
+  const run = await bootAct(t, basePage(), { row: SCROLL_ROW, extra: HIT_TEST });
 
   const response = await act(run, "scroll", { action: "scroll", dy: 600 });
 
@@ -1740,7 +1740,7 @@ test("HOP UC13 scroll with dy 600 sends 5 mouseWheel events of 120 px at the cen
 });
 
 test("scroll with dx -300 and dy 250 at a point sends steps of at most 120 px on each axis, with the rest last, at the point", async (t) => {
-  const run = await bootAct(t, basePage(), { row: SCROLL_ROW, extra: WHEEL_POINT });
+  const run = await bootAct(t, basePage(), { row: SCROLL_ROW, extra: HIT_TEST });
 
   const response = await act(run, "scroll", { action: "scroll", dx: -300, dy: 250, point: { x: 100, y: 200 } });
 
@@ -1753,13 +1753,25 @@ test("scroll with dx -300 and dy 250 at a point sends steps of at most 120 px on
 });
 
 test("scroll with a wheel point on an example.com frame gives site_not_allowed, and no wheel goes out", async (t) => {
-  const run = await bootAct(t, adPage(), { row: SCROLL_ROW, extra: WHEEL_POINT });
+  const run = await bootAct(t, adPage(), { row: SCROLL_ROW, extra: HIT_TEST });
   await attachFrame(run, "s2", AD_URL);
 
   const response = await act(run, "ad", { action: "scroll", dy: 120, point: { x: 700, y: 150 } });
 
   assert.deepEqual(response.error, GUARD);
   assert.deepEqual(sent(run, MOUSE), []);
+});
+
+test("a wheel step that brings an example.com frame under the wheel point gives site_not_allowed, and no later step goes out", async (t) => {
+  const run = await bootAct(t, adPage(), { row: SCROLL_ROW, extra: HIT_TEST });
+  await attachFrame(run, "s2", AD_URL);
+
+  // The frame is at y 100 to 300, so after the first step of 120 px it is under (700, 50).
+  const response = await act(run, "ad", { action: "scroll", dy: 360, point: { x: 700, y: 50 } });
+
+  assert.deepEqual(response.error, GUARD);
+  assert.deepEqual(wheels(run), [[700, 50, 0, 120]]);
+  assert.equal(sent(run, "DOM.getNodeForLocation").at(-1)?.sessionId, "s2");
 });
 
 test("HOP UC13 scroll with a ref that stays off screen sends 10 wheel steps, then DOM.scrollIntoViewIfNeeded, and the result has method fallback", async (t) => {
@@ -1785,7 +1797,7 @@ test("scroll with a ref brings it into view with wheel steps and no method, a re
   const page = basePage();
   page.docs.top.nodes[1].box = [100, 2000, 80, 40];
   page.trees.top = root(node("button", { name: "Press me", backend: 10, props: [prop("disabled", true)] }));
-  const run = await bootAct(t, page, { row: SCROLL_ROW });
+  const run = await bootAct(t, page, { row: SCROLL_ROW, extra: HIT_TEST });
   await read(run);
 
   const first = await act(run, "first", { action: "scroll", ref: "e1" });
@@ -1799,6 +1811,23 @@ test("scroll with a ref brings it into view with wheel steps and no method, a re
     [140, 699, 0, 700],
   ]);
   assert.deepEqual(sent(run, "DOM.scrollIntoViewIfNeeded"), []);
+});
+
+test("scroll with a ref whose center is in view under another node, as in a scroll box that clips it, runs DOM.scrollIntoViewIfNeeded with method fallback", async (t) => {
+  const page = basePage();
+  page.docs.top.nodes[1].box = [100, 2000, 80, 40];
+  page.docs.top.nodes.push({ backend: 20, box: [0, 1500, 1000, 1000], name: "DIV" }); // Paints over the button.
+  const run = await bootAct(t, page, { row: SCROLL_ROW, extra: HIT_TEST });
+  await read(run);
+
+  const response = await act(run, "scroll", { action: "scroll", ref: "e1" });
+
+  assert.equal(response.ok, true, JSON.stringify(response.error));
+  assert.equal(response.result.result.method, "fallback");
+  assert.equal(wheels(run).length, 2, "the wheel steps brought the center into the viewport");
+  const methods = sent(run).map(({ method }) => method);
+  assert.deepEqual(sent(run, "DOM.scrollIntoViewIfNeeded").map(({ params }) => params), [{ backendNodeId: 10 }]);
+  assert.ok(methods.indexOf("DOM.scrollIntoViewIfNeeded") > methods.lastIndexOf("DOM.getNodeForLocation"), "after the hit test");
 });
 
 test("scroll with a ref that has no box gives the not-visible bad_args, and no wheel goes out", async (t) => {
@@ -1928,6 +1957,96 @@ test("UC14 select Blood orange sends the key events of the whole label, with its
     [..."Cherry"],
     "the label attribute, not the text",
   );
+});
+
+test("HOP select on a <select> in a frame sends DOM.describeNode and DOM.focus in the frame session, and the keys go to the top session", async (t) => {
+  const page = framePage() as SelectPage;
+  page.chosen = "Apple";
+  page.docs.s1.nodes.push(
+    { backend: 65, box: [50, 100, 200, 30], name: "SELECT", kids: [66, 68] },
+    { backend: 66, name: "OPTION", attrs: { value: "apple" }, kids: [67] },
+    { backend: 67, name: "#text", text: "Apple" },
+    { backend: 68, name: "OPTION", attrs: { value: "banana" }, kids: [69] },
+    { backend: 69, name: "#text", text: "Banana" },
+  );
+  page.trees.s1 = () =>
+    rootAt(FRAME_URL, node("button", { name: "In frame", backend: 60 }), node("combobox", { name: "Fruit", backend: 65, value: page.chosen }));
+  const run = await bootSelect(t, page);
+  await attachFrame(run, "s1", FRAME_URL);
+  assert.deepEqual((await read(run)).result.page.items[2], { ref: "e3", role: "combobox", name: "Fruit", value: "Apple", frame: "f1" });
+
+  const response = await act(run, "select", { action: "select", ref: "e3", option: "Banana" });
+
+  assert.equal(response.ok, true, JSON.stringify(response.error));
+  assert.equal(response.result.result.method, "keys");
+  assert.equal(page.chosen, "Banana");
+  assert.deepEqual(sent(run, "DOM.describeNode").map(({ sessionId }) => sessionId), ["s1"]);
+  assert.deepEqual(sent(run, FOCUS_NODE).map(({ sessionId, params }) => ({ sessionId, params })), [
+    { sessionId: "s1", params: { backendNodeId: 65 } },
+  ]);
+  assert.equal(keyDowns(run).length, 6);
+  assert.ok(keyInput(run).every(({ sessionId }) => sessionId === undefined), "the keys go to the top session");
+});
+
+test("select of the option that the tree shows already sends DOM.focus and no key, because type-ahead moves off it at the first key", async (t) => {
+  const page = selectPage();
+  const run = await bootSelect(t, page);
+  await read(run);
+
+  const response = await act(run, "apple", { action: "select", ref: "e2", option: "apple" });
+
+  assert.equal(response.ok, true, JSON.stringify(response.error));
+  assert.equal(response.result.result.method, "keys");
+  assert.equal(sent(run, FOCUS_NODE).length, 1);
+  assert.deepEqual(keyInput(run), []);
+  assert.equal(page.chosen, "Apple");
+});
+
+test("select refuses an option that type-ahead cannot single out: a label that another option has in another case, and no label", async (t) => {
+  const page = selectPage();
+  page.docs.top.nodes[3].kids!.push(90, 92);
+  page.docs.top.nodes.push(
+    { backend: 90, name: "OPTION", attrs: { value: "apple-2" }, kids: [91] },
+    { backend: 91, name: "#text", text: "APPLE" },
+    { backend: 92, name: "OPTION", attrs: { value: "none" } },
+  );
+  const run = await bootSelect(t, page);
+  await read(run);
+
+  const twin = await act(run, "twin", { action: "select", ref: "e2", option: "apple-2" });
+  const empty = await act(run, "empty", { action: "select", ref: "e2", option: "none" });
+
+  const untypable = {
+    code: "bad_args",
+    message: "Type-ahead cannot choose that option.",
+    fix: "That option of e2 has no label, or another option has the same label. Tell the user.",
+    source: "builtin",
+  };
+  assert.deepEqual(twin.error, untypable);
+  assert.deepEqual(empty.error, untypable);
+  assert.deepEqual(sent(run, FOCUS_NODE), []);
+  assert.deepEqual(keyInput(run), []);
+});
+
+test("a label over 200 code points matches the value of the tree, which is cut at 200 code points before its white space collapses", async (t) => {
+  const page = selectPage();
+  const tail = "a".repeat(300);
+  page.docs.top.nodes[3].kids!.push(90);
+  page.docs.top.nodes.push(
+    { backend: 90, name: "OPTION", attrs: { value: "long" }, kids: [91] },
+    { backend: 91, name: "#text", text: `Long   ${tail}` },
+  );
+  const run = await bootSelect(t, page);
+  run.chrome.debugger.results.set(KEY, () => {
+    page.chosen = `Long   ${tail}`; // The tree keeps the white space of the text.
+    return {};
+  });
+  await read(run);
+
+  const response = await act(run, "long", { action: "select", ref: "e2", option: "long" });
+
+  assert.equal(response.ok, true, JSON.stringify(response.error));
+  assert.equal(keyDowns(run).length, 305, "the collapsed label");
 });
 
 test("UC37 select on a button gives bad_args that names button and find, and no key goes out", async (t) => {
@@ -2072,6 +2191,8 @@ test("a drag whose ends are not in view together gives bad_args, and no press go
   await read(run);
 
   const ref = await act(run, "ref", { action: "drag", ref: "e1", to_ref: "e2" });
+  const scrolled = wheels(run);
+  run.docs.top.scrollY = 0;
   const point = await act(run, "point", { action: "drag", point: { x: 140, y: 120 }, to_ref: "e2" });
 
   const apart = {
@@ -2081,6 +2202,7 @@ test("a drag whose ends are not in view together gives bad_args, and no press go
     source: "builtin",
   };
   assert.deepEqual(ref.error, apart);
+  assert.deepEqual(scrolled, Array(2).fill([600, 699, 0, 700]), "the scroll for the target, and none back to the source");
   assert.deepEqual(point.error, apart);
   assert.deepEqual(presses(run), []);
   assert.deepEqual(run.mouse.filter(({ type }) => type === "mouseMoved"), []);

@@ -274,15 +274,16 @@ export async function wheelAt(
   pointerOf(tabId).at = at;
 }
 
-// scroll by dx and dy (spec 18, item 8.1): wheel steps at `at` of at most WHEEL_DELTA
-// px on each axis, the rest in the last step, so dy 600 gives 5 steps of 120.
-export async function wheelBy(session: CdpSession, tabId: number, at: Point, dx: number, dy: number): Promise<void> {
+// The wheel steps of scroll by dx and dy (spec 18, item 8.1): at most WHEEL_DELTA px
+// on each axis, the rest in the last step, so dy 600 gives 5 steps of 120.
+export function wheelSteps(dx: number, dy: number): [deltaX: number, deltaY: number][] {
   const part = (rest: number): number => Math.sign(rest) * Math.min(WHEEL_DELTA, Math.abs(rest));
+  const steps: [number, number][] = [];
   for (let restX = dx, restY = dy; restX !== 0 || restY !== 0; ) {
-    const stepX = part(restX);
-    const stepY = part(restY);
-    await wheelAt(session, tabId, at, stepX, stepY);
-    restX -= stepX;
-    restY -= stepY;
+    const step: [number, number] = [part(restX), part(restY)];
+    steps.push(step);
+    restX -= step[0];
+    restY -= step[1];
   }
+  return steps;
 }
