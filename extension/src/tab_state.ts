@@ -86,10 +86,10 @@ export function topLoaderId(tabId: number): string | undefined {
   return undefined;
 }
 
-// A tab with no state lost its link during the call, and keeps nothing.
-export function keepShot(tabId: number, shot: Shot): void {
-  const state = states.get(tabId);
-  if (state !== undefined) state.shot = shot;
+// The shot goes only to the state of the link that took it. A tab that lost that link
+// during the call keeps nothing, also when a newer link has a new state.
+export function keepShot(tabId: number, state: TabState | undefined, shot: Shot): void {
+  if (state !== undefined && states.get(tabId) === state) state.shot = shot;
 }
 
 // The last screenshot of the tab, only while its document is the top document.

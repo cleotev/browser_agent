@@ -245,6 +245,29 @@ test("a top navigation during the call leaves no shot for the new document", asy
   assert.equal(shotOf(env, tabId), undefined);
 });
 
+// Chrome rejects with "Debugger is not attached" and fires no onDetach, so the call
+// attaches again and retries the capture on a new link.
+test("a new link during the call keeps no shot, also with no loader id", async (t) => {
+  const { env, chrome, tabId } = await bootShot(t);
+  setView(chrome, metrics(1600, 900, 2));
+  const gate = Promise.withResolvers<void>();
+  const real = chrome.debugger.sendCommand;
+  chrome.debugger.sendCommand = async (target, method, params) => {
+    if (method === CAPTURE) await gate.promise;
+    return real(target, method, params);
+  };
+
+  env.port.deliver(request("shot", "screenshot", { tab_id: tabId }));
+  await flush();
+  chrome.debugger.attached.delete(tabId);
+  gate.resolve();
+  await flush();
+
+  assert.equal(responseTo(env.port, "shot").ok, true);
+  assert.equal(chrome.debugger.loggedTabs("attach").length, 2, "the retry attached again");
+  assert.equal(shotOf(env, tabId), undefined);
+});
+
 // --- The source
 
 test("no file of the extension names captureVisibleTab", () => {

@@ -6,7 +6,7 @@
 import { withCall } from "../cdp.js";
 import type { ToolHandler } from "../dispatch.js";
 import { RETRY_FIX, ToolError } from "../dispatch.js";
-import { keepShot, topLoaderId } from "../tab_state.js";
+import { keepShot, stateOf, topLoaderId } from "../tab_state.js";
 import { loadedPage } from "../tab_read.js";
 
 const DEFAULT_MAX_WIDTH = 1280;
@@ -58,8 +58,12 @@ export const screenshot: ToolHandler = (call) =>
     const maxWidth = (call.args.max_width as number | undefined) ?? DEFAULT_MAX_WIDTH;
     // Before the first command: a navigation during the call stamps the shot with the
     // old document, and the new document then has no shot (D42).
+    const linked = stateOf(tabId);
     const loaderId = topLoaderId(tabId);
     const view = viewportOf(await session.send<LayoutMetrics>(tabId, "Page.getLayoutMetrics"));
+    // The link of the capture. A new link since the loader id read drops the shot, because
+    // that id is of the old link; with no link before, the call attached, and absent holds.
+    const state = stateOf(tabId);
     const scale = Math.min(1, maxWidth / view.width);
     const { data } = await session.send<{ data?: unknown }>(tabId, "Page.captureScreenshot", {
       format: "png",
@@ -70,6 +74,6 @@ export const screenshot: ToolHandler = (call) =>
     const width = Math.round(view.width * scale);
     const height = Math.round(view.height * scale);
     const page = await loadedPage(call.client, tabId);
-    keepShot(tabId, { scale, width, height, loaderId });
+    if (linked === undefined || linked === state) keepShot(tabId, state, { scale, width, height, loaderId });
     return { tab_id: tabId, page, result: { width, height, data } };
   });
