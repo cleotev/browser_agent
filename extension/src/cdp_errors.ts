@@ -46,10 +46,23 @@ const RESTRICTED_PAGE: ProtocolError = {
   source: "builtin",
 };
 
+// A command on a frame session that is gone (spec 17.3, Reset).
+const STALE_SESSION: ProtocolError = {
+  code: "stale_ref",
+  message: "The frame of this ref is gone.",
+  fix: "Call read_page again.",
+  source: "builtin",
+};
+
 // Chrome fills in the `*` of its texts, so a row is a substring and not the whole
 // text (verified 2026-11-05 by a string search of the Chrome 156.0.8078.80
-// framework binary).
+// framework binary). The two session rows are in the Chrome 157.0.8103.79 binary
+// (string search, 2026-11-16): devtools_session.cc answers a message for an unknown
+// session, and target_handler.cc answers a Target command. Which one
+// chrome.debugger gives for a gone `sessionId` is from source, not tested live.
 const ROWS: ReadonlyArray<readonly [string, Failure | typeof unknownTabError]> = [
+  ["Session with given id not found.", STALE_SESSION],
+  ["No session with given id", STALE_SESSION],
   ["Host access is restricted by policy.", POLICY_BLOCKS_PAGE],
   ["This page cannot be scripted due to an ExtensionsSettings policy.", POLICY_BLOCKS_PAGE],
   ["Screenshot capture is restricted by policy.", POLICY_BLOCKS_SCREENSHOTS],
@@ -104,6 +117,10 @@ export function mapFailure(thrown: unknown, tabId: number, label: string): Failu
 // ended first, and the detach wanted exactly that end.
 export function detachAccepted(thrown: unknown): boolean {
   return chromeText(thrown).includes("not attached");
+}
+
+export function staleSessionError(): ProtocolError {
+  return { ...STALE_SESSION };
 }
 
 export function detachedError(tabId: number): ProtocolError {

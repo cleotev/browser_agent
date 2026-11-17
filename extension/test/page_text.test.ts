@@ -18,6 +18,7 @@ import {
   commands,
   type Env,
   type FakeChrome,
+  FIRST_ATTACH,
   flush,
   openBlank,
   readFixture,
@@ -205,10 +206,12 @@ test("HOP page_text with only tab_id, max_chars and cursor: page.text, untrusted
 
   for (const response of [first, second, last]) {
     assert.equal(response.ok, true);
-    assert.deepEqual(response.cdp, [TREE]);
     validateResult("page_text", response.result);
   }
-  assert.deepEqual(chrome.debugger.loggedTabs("sendCommand"), [tabId, tabId, tabId]);
+  assert.deepEqual(first.cdp, [...FIRST_ATTACH, TREE]);
+  assert.deepEqual(second.cdp, [TREE]);
+  assert.deepEqual(last.cdp, [TREE]);
+  assert.deepEqual(chrome.debugger.loggedTabs("sendCommand"), Array(5).fill(tabId));
 });
 
 // --- Acceptance criteria
@@ -311,16 +314,23 @@ test("a tab_id outside the set gives unknown_tab and no attach", async (t) => {
   assert.deepEqual(chrome.debugger.logged("sendCommand"), []);
 });
 
-test("the only CDP command is Accessibility.getFullAXTree", async (t) => {
+// The first call on a tab also sends the commands of the attach (spec 17.3, CDP).
+test("the only CDP command is Accessibility.getFullAXTree, after the first commands of the attach", async (t) => {
   const { env, chrome, tabId } = await bootText(t);
   setTree(chrome, FIXTURE);
 
   const response = await read(env, "read", { tab_id: tabId, max_chars: 5 });
+  const again = await read(env, "again", { tab_id: tabId, max_chars: 5 });
 
-  assert.deepEqual(chrome.debugger.logged("sendCommand"), [
-    { op: "sendCommand", tabId, method: TREE, params: undefined },
-  ]);
-  assert.deepEqual(response.cdp, [TREE]);
+  assert.deepEqual(commands(chrome), [...FIRST_ATTACH, TREE, TREE]);
+  assert.deepEqual(chrome.debugger.logged("sendCommand").at(-1), {
+    op: "sendCommand",
+    tabId,
+    method: TREE,
+    params: undefined,
+  });
+  assert.deepEqual(response.cdp, [...FIRST_ATTACH, TREE]);
+  assert.deepEqual(again.cdp, [TREE]);
   assert.equal(chrome.debugger.logged("attach").length, 1);
 });
 
@@ -452,7 +462,7 @@ for (const [page, want] of [
 
     assert.equal(response.result.page.text, want);
     assert.doesNotMatch(JSON.stringify(response), /LBA-DROP/);
-    assert.deepEqual(response.cdp, [TREE]);
+    assert.deepEqual(response.cdp, [...FIRST_ATTACH, TREE]);
   });
 }
 
@@ -916,7 +926,7 @@ test("each call reads the tree again", async (t) => {
   const second = await read(env, "second", { tab_id: tabId, max_chars: 2, cursor });
 
   assert.equal(second.result.page.text, "CD");
-  assert.deepEqual(commands(chrome), [TREE, TREE]);
+  assert.deepEqual(commands(chrome), [...FIRST_ATTACH, TREE, TREE]);
 });
 
 // A worker start clears the tab sets (spec 17.1, Keep-alive and link loss), so the
@@ -995,12 +1005,12 @@ test("a tree for text.html gives the schema fixture", async (t) => {
 
 test("Chrome refusing the read gives cdp_error, the fixed text, and the cdp list", async (t) => {
   const { env, chrome, tabId } = await bootText(t);
-  chrome.debugger.failNext("sendCommand", "hunter2");
+  chrome.debugger.failMethod(TREE, "hunter2");
 
   const response = await read(env, "read", { tab_id: tabId });
 
   assert.deepEqual(response.error, refused(TREE));
-  assert.deepEqual(response.cdp, [TREE]);
+  assert.deepEqual(response.cdp, [...FIRST_ATTACH, TREE]);
   assert.doesNotMatch(JSON.stringify(response), /hunter2/);
 });
 
@@ -1017,7 +1027,7 @@ test("an attach refusal gives not_attachable", async (t) => {
 
 test("a detach during the read gives debugger_detached", async (t) => {
   const { env, chrome, tabId } = await bootText(t);
-  chrome.debugger.holdCommands = true;
+  chrome.debugger.holdMethods.add(TREE);
 
   env.port.deliver(request("read", "page_text", { tab_id: tabId }));
   await flush();
@@ -1028,7 +1038,7 @@ test("a detach during the read gives debugger_detached", async (t) => {
 
   const response = responseTo(env.port, "read");
   assert.deepEqual(response.error, detachedError(tabId));
-  assert.deepEqual(response.cdp, [TREE]);
+  assert.deepEqual(response.cdp, [...FIRST_ATTACH, TREE]);
 });
 
 test("a failed tab read after the tree keeps the cdp list", async (t) => {
@@ -1038,19 +1048,21 @@ test("a failed tab read after the tree keeps the cdp list", async (t) => {
     { id: "failed", text: "hunter2", error: refused("the tab read") },
   ];
 
-  for (const { id, text: failure, error } of rows) {
+  const lists = [[...FIRST_ATTACH, TREE], [TREE]]; // The first call attaches.
+
+  for (const [index, { id, text: failure, error }] of rows.entries()) {
     chrome.tabs.failNext("get", failure);
 
     const response = await read(env, id, { tab_id: tabId });
 
     assert.deepEqual(response.error, error, id);
-    assert.deepEqual(response.cdp, [TREE], id);
+    assert.deepEqual(response.cdp, lists[index], id);
   }
 });
 
 test("a tab closed during the read gives unknown_tab", async (t) => {
   const { env, chrome, tabId } = await bootText(t);
-  chrome.debugger.holdCommands = true;
+  chrome.debugger.holdMethods.add(TREE);
   env.port.deliver(request("read", "page_text", { tab_id: tabId }));
   await flush();
   assert.equal(answered(env, "read"), false);
@@ -1061,5 +1073,5 @@ test("a tab closed during the read gives unknown_tab", async (t) => {
 
   const response = responseTo(env.port, "read");
   assert.deepEqual(response.error, unknownTabError(tabId));
-  assert.deepEqual(response.cdp, [TREE]);
+  assert.deepEqual(response.cdp, [...FIRST_ATTACH, TREE]);
 });

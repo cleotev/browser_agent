@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { PROTOCOL_VERSION } from "../dist/proto.js";
+import { ACT_ACTIONS } from "../dist/proto.js";
 import { RING_SIZE, hostOf, ringEnd, ringLost, ringStart } from "../dist/ring.js";
 import {
   bootWorker,
@@ -55,6 +56,39 @@ test("hostOf gives only the host for each url form", () => {
 test("hostOf gives empty text for a non-string, a bad url, and about:blank", () => {
   for (const url of [undefined, null, 7, {}, "", "not a url", "about:blank"]) {
     assert.equal(hostOf(url), "", String(url));
+  }
+});
+
+// UI state C1: an act entry names its action, and still holds no args.
+test("ringStart gives an act the action of its args, one of the ten values", () => {
+  assert.deepEqual([...ACT_ACTIONS], [
+    "click",
+    "double_click",
+    "right_click",
+    "hover",
+    "type",
+    "key",
+    "scroll",
+    "select",
+    "drag",
+    "dialog",
+  ]);
+  for (const action of ACT_ACTIONS) {
+    const [entry] = ringStart([], call("a", { tool: "act", args: { action } }), {}, NOW);
+    assert.equal(entry.action, action);
+  }
+});
+
+test("ringStart gives no action for an unlisted value, a missing one, or another tool", () => {
+  const rows = [
+    call("a", { tool: "act", args: { action: "type_secret" } }),
+    call("b", { tool: "act", args: { action: 5 } }),
+    call("c", { tool: "act", args: {} }),
+    call("d", { tool: "navigate", args: { action: "click" } }),
+  ];
+  for (const given of rows) {
+    const [entry] = ringStart([], given, {}, NOW);
+    assert.equal("action" in entry, false, given.id);
   }
 });
 
@@ -169,6 +203,32 @@ test("an entry holds the host and no args, path, or query", async (t) => {
     "tool",
   ]);
   for (const part of ["private", "hidden", "part", "typed"]) {
+    assert.equal(JSON.stringify(ringOf(env)).includes(part), false, part);
+  }
+});
+
+test("an act click entry has action click and no args", async (t) => {
+  const env = await bootTool(t, "act", never);
+  const args = { tab_id: 12, action: "click", ref: "e17", modifiers: ["Shift"], quiet_ms: 900 };
+  env.port.deliver(request("r", "act", args));
+  await flush();
+
+  const [entry] = ringOf(env);
+  assert.equal(entry.tool, "act");
+  assert.equal(entry.action, "click");
+  assert.deepEqual(Object.keys(entry).sort(), [
+    "action",
+    "client",
+    "client_name",
+    "code",
+    "ended_at",
+    "id",
+    "site",
+    "started_at",
+    "status",
+    "tool",
+  ]);
+  for (const part of ["e17", "Shift", "900"]) {
     assert.equal(JSON.stringify(ringOf(env)).includes(part), false, part);
   }
 });

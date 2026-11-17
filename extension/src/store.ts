@@ -1,7 +1,7 @@
 // Worker state in chrome.storage. The worker's memory is only a cache, because
 // Chrome can stop the worker at any time. Only the worker writes here.
 
-import type { ControlBindPrompt, EventBindResult, EventHelloDaemon } from "./proto.js";
+import type { ActAction, ControlBindPrompt, EventBindResult, EventHelloDaemon } from "./proto.js";
 
 export const STORAGE_KEYS = {
   browserId: "browser_id",
@@ -93,11 +93,13 @@ export interface PromptAnswerMessage {
   answer: EventBindResult["answer"];
 }
 
+// `action` is only on an act (spec 17.3, UI state C1). An entry still holds no args.
 export interface CallEntry {
   id: string;
   client: string;
   client_name: string;
   tool: string;
+  action?: ActAction;
   site: string;
   started_at: number;
   ended_at: number | null;

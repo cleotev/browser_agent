@@ -37,8 +37,16 @@ const MANIFEST = readJson(join(EXT_DIR, "manifest.json"));
 export const EXTENSION_NAME: string = MANIFEST.name;
 const TIMER_APIS = { apis: ["setTimeout"] } as const;
 
-// The methods that no P0 tool may send (spec 18.1). bootWorker fails on one.
-export const FORBIDDEN_METHODS = ["Runtime.enable", "Page.enable", "DOMSnapshot.disable"];
+// The methods that no P0 tool may send (spec 18.1). bootWorker fails on one. Page is
+// on from each attach in M2.1 (spec 17.3, CDP), so Page.enable is not in the list.
+export const FORBIDDEN_METHODS = ["Runtime.enable", "DOMSnapshot.disable"];
+
+// The commands of each attach, in order (spec 17.3, Frames and CDP).
+export const FIRST_ATTACH = ["Page.enable", "Target.setAutoAttach"];
+export const AUTO_ATTACH = { autoAttach: true, waitForDebuggerOnStart: false, flatten: true };
+
+// Chrome's text for a message to a gone frame session (devtools_session.cc).
+export const SESSION_GONE_TEXT = "Session with given id not found.";
 
 
 registerHooks({
@@ -246,24 +254,53 @@ class FakeArea {
 
 export type DebuggerOp = "attach" | "detach" | "sendCommand" | "getTargets";
 
+type DebuggerTarget = { tabId: number; sessionId?: string };
+type LogEntry = {
+  op: DebuggerOp;
+  tabId?: number;
+  sessionId?: string;
+  version?: string;
+  method?: string;
+  params?: any;
+};
+
 // Every call takes one real turn of the loop, as a call into Chrome does. The
-// sessions are on the fake chrome, so they outlive a restart of the worker.
+// sessions are on the fake chrome, so they outlive a restart of the worker. A
+// frame session belongs to one tab and goes with its detach.
 function fakeDebugger() {
   const failures = callFailures<DebuggerOp>();
   const inFlight: { tabId: number; reject: (e: Error) => void }[] = [];
 
+  const dropFrames = (tabId: number) => {
+    for (const [sessionId, owner] of debug.frames) {
+      if (owner === tabId) debug.frames.delete(sessionId);
+    }
+  };
+
+  const methodFailures = callFailures<string>();
+  // The enables of each session since the last attach of its tab, by "tab/session".
+  const enabled = new Map<string, Set<string>>();
+  const sessionKey = (tabId: number, sessionId?: string) => `${tabId}/${sessionId ?? ""}`;
+
   const debug = {
     attached: new Set<number>(),
-    log: [] as { op: DebuggerOp; tabId?: number; version?: string; method?: string; params?: any }[],
+    frames: new Map<string, number>(), // Frame session id to its tab.
+    log: [] as LogEntry[],
     forbidden: [] as string[],
     results: new Map<string, unknown>(),
     extraTargets: [] as { attached: boolean; tabId?: number }[],
     attachGate: null as Promise<void> | null,
     holdCommands: false,
+    holdMethods: new Set<string>(), // Commands of these methods wait like holdCommands.
     ownDetachFires: false, // Chromium's source says false. Tests run true as well.
     onDetach: new FakeEvent(),
+    onEvent: new FakeEvent(),
 
     failNext: failures.failNext,
+
+    // The next command of `method` fails, whatever comes before it, as the first
+    // commands of an attach.
+    failMethod: methodFailures.failNext,
 
     logged(op: DebuggerOp) {
       return debug.log.filter((entry) => entry.op === op);
@@ -281,24 +318,67 @@ function fakeDebugger() {
         throw new Error(`Another debugger is already attached to the tab with id: ${tabId}.`);
       }
       debug.attached.add(tabId);
+      for (const key of enabled.keys()) {
+        if (key.startsWith(`${tabId}/`)) enabled.delete(key);
+      }
     },
 
     async detach({ tabId }: { tabId: number }) {
       debug.log.push({ op: "detach", tabId });
       await failures.enter("detach");
       if (!debug.attached.delete(tabId)) throw new Error(notAttachedText(tabId));
+      dropFrames(tabId);
       if (debug.ownDetachFires) debug.onDetach.fire({ tabId }, "target_closed");
     },
 
-    async sendCommand({ tabId }: { tabId: number }, method: string, params?: object) {
-      debug.log.push({ op: "sendCommand", tabId, method, params });
+    // The log has `sessionId` only for a frame session, so a top-session entry
+    // keeps the M1 form.
+    async sendCommand({ tabId, sessionId }: DebuggerTarget, method: string, params?: object) {
+      const target = sessionId === undefined ? { tabId } : { tabId, sessionId };
+      debug.log.push({ op: "sendCommand", ...target, method, params });
       if (FORBIDDEN_METHODS.includes(method)) debug.forbidden.push(method);
-      if (debug.holdCommands) {
+      // Spec 18.1, rule 3: no domain is turned on twice in one session of an attach.
+      if (method.endsWith(".enable")) {
+        const on = enabled.get(sessionKey(tabId, sessionId)) ?? new Set<string>();
+        if (on.has(method)) debug.forbidden.push(`a second ${method}`);
+        enabled.set(sessionKey(tabId, sessionId), on.add(method));
+      }
+      if (debug.holdCommands || debug.holdMethods.has(method)) {
         await new Promise<void>((_, reject) => inFlight.push({ tabId, reject }));
       }
       await failures.enter("sendCommand");
+      methodFailures.check(method);
       if (!debug.attached.has(tabId)) throw new Error(notAttachedText(tabId));
+      if (sessionId !== undefined && debug.frames.get(sessionId) !== tabId) {
+        throw chromeFailure(SESSION_GONE_TEXT, "json");
+      }
       return structuredClone(debug.results.get(method));
+    },
+
+    // An event of the tab, or of one of its frame sessions.
+    emit(tabId: number, method: string, params: object = {}, sessionId?: string) {
+      const source = sessionId === undefined ? { tabId } : { tabId, sessionId };
+      debug.onEvent.fire(source, method, structuredClone(params));
+    },
+
+    // Chrome attaches a frame from another site under auto-attach. `parent` is the
+    // session that reports it, absent for the top session.
+    attachFrame(tabId: number, sessionId: string, targetInfo: object, parent?: string) {
+      debug.frames.set(sessionId, tabId);
+      const info = { targetId: sessionId.toUpperCase(), type: "iframe", url: "", ...targetInfo };
+      const params = { sessionId, targetInfo: info, waitingForDebugger: false };
+      debug.emit(tabId, "Target.attachedToTarget", params, parent);
+    },
+
+    detachFrame(tabId: number, sessionId: string, parent?: string) {
+      debug.frames.delete(sessionId);
+      const params = { sessionId, targetId: sessionId.toUpperCase() };
+      debug.emit(tabId, "Target.detachedFromTarget", params, parent);
+    },
+
+    // The commands sent to one session: the top one with no sessionId.
+    sentTo(sessionId?: string) {
+      return debug.logged("sendCommand").filter((entry) => entry.sessionId === sessionId);
     },
 
     async getTargets() {
@@ -319,6 +399,7 @@ function fakeDebugger() {
     lose(tabId: number, reason: string, text = DETACHED_TEXT) {
       debug.rejectInFlight(tabId, text);
       debug.attached.delete(tabId);
+      dropFrames(tabId);
       debug.onDetach.fire({ tabId }, reason);
     },
 
@@ -708,6 +789,7 @@ export function fakeChrome(options: FakeChromeOptions = {}) {
       onStartup: chrome.runtime.onStartup.listeners.length,
       onAlarm: chrome.alarms.onAlarm.listeners.length,
       onDetach: chrome.debugger.onDetach.listeners.length,
+      onEvent: chrome.debugger.onEvent.listeners.length,
       tabsOnRemoved: chrome.tabs.onRemoved.listeners.length,
       tabsOnUpdated: chrome.tabs.onUpdated.listeners.length,
       groupOnRemoved: chrome.tabGroups.onRemoved.listeners.length,
@@ -841,10 +923,12 @@ export function fakeChrome(options: FakeChromeOptions = {}) {
 
 export type Modules = {
   cdp: any;
+  dialog: any;
   dispatch: any;
   group: any;
   native: any;
   store: any;
+  tabState: any;
 };
 
 export type Env = {
@@ -872,9 +956,9 @@ let generation = 0;
 async function startGeneration(env: Env, { before, after, settle = true }: BootOptions = {}) {
   const gen = ++generation;
   const load = (name: string) => import(`${DIST_URL}${name}.js?gen=${gen}`);
-  const names = ["cdp", "dispatch", "group", "native", "store"];
-  const [cdp, dispatch, group, native, store] = await Promise.all(names.map(load));
-  env.mods = { cdp, dispatch, group, native, store };
+  const names = ["cdp", "dialog", "dispatch", "group", "native", "store", "tab_state"];
+  const [cdp, dialog, dispatch, group, native, store, tabState] = await Promise.all(names.map(load));
+  env.mods = { cdp, dialog, dispatch, group, native, store, tabState };
   await before?.(env.mods);
   await load("worker");
   await after?.(env.mods);
@@ -922,6 +1006,7 @@ export async function restart(env: Env) {
     env.chrome.runtime.onStartup,
     env.chrome.alarms.onAlarm,
     env.chrome.debugger.onDetach,
+    env.chrome.debugger.onEvent,
     env.chrome.tabs.onRemoved,
     env.chrome.tabs.onUpdated,
     env.chrome.tabGroups.onRemoved,
