@@ -301,7 +301,7 @@ function isDialogAct(call: ToolCall): boolean {
 // The page block carries the dialog, and the message only fixed text (spec 17.3,
 // Failure page). A navigate that meets a beforeunload dialog names navigate again
 // (spec 17.3, Dialogs, item 6).
-function dialogAnswer(call: ToolCall, tabId: number, dialog: FailureDialog): Answer {
+function dialogAnswer(call: ToolCall, tabId: number, dialog: FailureDialog): { error: ProtocolError; page: FailurePage } {
   const fix =
     call.tool === "navigate" && dialog.type === "beforeunload" ? NAVIGATE_DIALOG_FIX : DIALOG_FIX;
   return {
@@ -313,6 +313,12 @@ function dialogAnswer(call: ToolCall, tabId: number, dialog: FailureDialog): Ans
     },
     page: { untrusted: true, dialog },
   };
+}
+
+// The same answer from a handler that saw the dialog itself, as wait_for does.
+export function dialogOpenError(call: ToolCall, tabId: number, dialog: FailureDialog): ToolError {
+  const { error, page } = dialogAnswer(call, tabId, dialog);
+  return new ToolError(error, undefined, page);
 }
 
 async function owns(client: string, tabId: number): Promise<boolean> {

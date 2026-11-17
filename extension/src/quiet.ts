@@ -2,7 +2,8 @@
 // 300 ms until two reads in a row have the same node count and no frame event came
 // since the first of them, or until the quiet limit. The last tree becomes the stored
 // tree, so the act items and the next find need no other read. The limit is a
-// setTimeout deadline, so read time counts against it.
+// setTimeout deadline, so read time counts against it. wait_for polls the tree with
+// the same loop and its own check (spec 17.3, Results, item 5).
 
 import type { CdpSession } from "./cdp.js";
 import type { Raced } from "./dialog.js";
@@ -28,10 +29,31 @@ export interface QuietResult {
   dialog?: FailureDialog;
 }
 
+// A check of a read, with the read before it (none for the first read). A throw ends
+// the poll with that error.
+export type TreeCheck = (next: NodesRead, last: NodesRead | undefined) => boolean | Promise<boolean>;
+
+// The end of a poll: the last completed read, and whether its check held. A dialog
+// ends the poll with no read.
+export type Polled = { last: NodesRead; met: boolean } | { dialog: FailureDialog };
+
+interface Step {
+  read: NodesRead;
+  met: boolean;
+}
+
 // Synchronous, so a caller takes it in the turn before its first input.
 export function quietMark(tabId: number): QuietMark {
   const state = stateOf(tabId);
   return { state, table: state?.tree, events: state?.frameEvents ?? 0 };
+}
+
+// The quiet rule: the same node count as the read before, and no frame event since
+// the read before began. The event count of `last` is from before its read, so this
+// covers events during both reads and between them.
+export function quietAfter(tabId: number): TreeCheck {
+  return (next, last) =>
+    last !== undefined && next.count === last.count && frameEventCount(tabId) === last.events;
 }
 
 // A dialog ends the wait at once, and nothing is stored (spec 17.3, Dialogs, item 3).
@@ -39,9 +61,13 @@ function withDialog(tabId: number, dialog: FailureDialog): QuietResult {
   return { pageChanged: false, generation: generationOf(tabId), dialog };
 }
 
-// A read that the limit or a dialog left behind can still fail, with no one to hear it.
-function nextRead(session: CdpSession, tabId: number): Promise<Raced<NodesRead>> {
-  const work = raceDialog(tabId, readNodes(session, tabId));
+// A read and its check. A step that the limit or a dialog left behind can still fail,
+// with no one to hear it.
+function nextStep(session: CdpSession, tabId: number, check: TreeCheck, last?: NodesRead): Promise<Raced<Step>> {
+  const work = raceDialog(
+    tabId,
+    readNodes(session, tabId).then(async (read) => ({ read, met: await check(read, last) })),
+  );
   work.catch(() => {});
   return work;
 }
@@ -62,21 +88,23 @@ function changedSince(tabId: number, mark: QuietMark, last: NodesRead): boolean 
   );
 }
 
-// The first read always completes, because it is the page after the action. A later
-// read races the limit, and no read starts after it. Each read and each sleep race the
-// dialog of the tab, because Chrome does not answer a tree read while a dialog is open
-// (I2). `page_changed` is true each time the generation goes up.
-export async function quietWait(
+// Read the tree every 300 ms until `check` holds or until the limit, and store
+// nothing. The first read and its check always complete, because they are the page
+// now. A later step races the limit, and no step starts after it. Each step and each
+// sleep race the dialog of the tab, because Chrome does not answer a tree read while
+// a dialog is open (I2). A dialog that is open at the start ends the poll at once,
+// because raceDialog does not see it.
+export async function pollTree(
   session: CdpSession,
   tabId: number,
   limitMs: number,
-  mark: QuietMark = quietMark(tabId),
-): Promise<QuietResult> {
+  check: TreeCheck,
+): Promise<Polled> {
   const open = dialogOf(tabId);
-  if (open !== null) return withDialog(tabId, open);
-  // One timer for the whole wait. Each race gets its own promise of the limit, because
-  // a race on one shared promise that stays pending would keep every read alive until
-  // the end of the wait (a reaction for each race).
+  if (open !== null) return { dialog: open };
+  // One timer for the whole poll. Each race gets its own promise of the limit, because
+  // a race on one shared promise that stays pending would keep every step alive until
+  // the end of the poll (a reaction for each race).
   let expired = false;
   let wake: (() => void) | undefined;
   const timer = setTimeout(() => {
@@ -89,26 +117,36 @@ export async function quietWait(
       else wake = () => resolve(null);
     });
   try {
-    const first = await nextRead(session, tabId);
-    if ("dialog" in first) return withDialog(tabId, first.dialog);
-    let last = first.value;
-    while (!expired) {
+    const first = await nextStep(session, tabId, check);
+    if ("dialog" in first) return first;
+    let { read: last, met } = first.value;
+    while (!met && !expired) {
       const slept = await raceDialog(tabId, Promise.race([sleep(QUIET_PERIOD_MS), limit()]));
-      if ("dialog" in slept) return withDialog(tabId, slept.dialog);
+      if ("dialog" in slept) return slept;
       if (expired) break;
-      const next = await Promise.race([nextRead(session, tabId), limit()]);
+      const next = await Promise.race([nextStep(session, tabId, check, last), limit()]);
       if (next === null) break; // The limit came first, and the last completed read counts.
-      if ("dialog" in next) return withDialog(tabId, next.dialog);
-      // The event count of `last` is from before its read, so this covers events during
-      // both reads and between them.
-      const quiet = next.value.count === last.count && frameEventCount(tabId) === last.events;
-      last = next.value;
-      if (quiet) break;
+      if ("dialog" in next) return next;
+      ({ read: last, met } = next.value);
     }
-    const before = generationOf(tabId);
-    const table = commitTree(tabId, keptOf(last), changedSince(tabId, mark, last));
-    return { pageChanged: table.generation !== before, generation: table.generation };
+    return { last, met };
   } finally {
     clearTimeout(timer);
   }
+}
+
+// The poll with the quiet rule. `page_changed` is true each time the generation goes
+// up.
+export async function quietWait(
+  session: CdpSession,
+  tabId: number,
+  limitMs: number,
+  mark: QuietMark = quietMark(tabId),
+): Promise<QuietResult> {
+  const polled = await pollTree(session, tabId, limitMs, quietAfter(tabId));
+  if ("dialog" in polled) return withDialog(tabId, polled.dialog);
+  const { last } = polled;
+  const before = generationOf(tabId);
+  const table = commitTree(tabId, keptOf(last), changedSince(tabId, mark, last));
+  return { pageChanged: table.generation !== before, generation: table.generation };
 }
