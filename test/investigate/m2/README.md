@@ -20,6 +20,7 @@ test/investigate/m2/run.sh --snippets <dir>       # writes each snippet to <dir>
 |---|---|---|
 | `M1_BIN` | none | The folder of `scratch`, `uidrive`, `lba`, `probe`, and `server`. A real run needs it. |
 | `INV2_POLL` | `0.3` | The seconds between two reads of the server log for a request of a snippet. |
+| `INV2_ONLY` | empty | The ids of the items to run, split by spaces, such as `I3 I7`. Each other item gets a failed row that says it did not run. An id that names no item fails the run before any step. A run clears the records and the evidence of the run before it. |
 
 A run leaves these files in `$LBA_GATE_OUT`:
 
@@ -78,7 +79,7 @@ The columns of `records-m2.md`:
 - `Status` is `verified` when the snippet ran and each default check of the item holds, and `failed` when a check does not hold or the step was blocked.
 - `Record` is `k=v; k=v`. The fields come from the `Record:` line. A failed check adds `FAIL=<checks, split by " / ">` and `owner=<issue>`, and prints `NOTE FAIL <id>: ...`. The exit code does not change for a failed check: the run measured it, and the orchestrator files the defect.
 - A blocked step (a throw, `ok:false`, or no result line) has `BLOCKED: <reason>. <fields so far>`, and the run exits 1 at the end.
-- A value that the run could not measure prints `not measured: <reason>`.
+- A value that the run could not measure prints `not measured: <reason>`. A key of the record line that the snippet left out prints `not measured: the snippet gave no value`.
 
 **The stop rule of D4.** If I1 shows that input does not reach a background tab under option (b), the row has `b_background=no` and `D4_STOP=yes`, and the run prints `NOTE D4-STOP`. The plan then stops and asks the person (spec 17.3, Click, item 1).
 
@@ -1511,9 +1512,13 @@ Record: `I12` | D5, 18.1 | before=<snapshot>; after_page_enable=<snapshot>; afte
       record.after_page_enable = `${text(s1)} (Page.enable ${inv.brief(pageEnable)})`;
       record.after_runtime_enable = `${text(s2)} (Runtime.enable ${inv.brief(runtimeEnable)})`;
       const changed = ["props", "webdriver", "vis", "focus", "entries"].filter((key) => s1[key] !== s0b[key]);
-      if (s1.hits > s0b.hits) changed.unshift("hits");
+      // A detector that counted calls before Page.enable already sees a client, so a new
+      // call after it says nothing about Page.enable.
+      const drift = s0b.hits > s0.hits;
+      if (!drift && s1.hits > s0b.hits) changed.unshift("hits");
       record.page_enable_trace = changed.length === 0 ? "no" : `yes: ${changed.join(",")}`;
-      record.control = s2.hits > s1.hits ? `the detector sees Runtime.enable (${s2.hits - s1.hits} getter calls)` : "the detector saw no client in this Chrome, so no trace is weak evidence";
+      if (drift) record.control = `not measured: the detector counted ${s0b.hits - s0.hits} getter calls before Page.enable`;
+      else record.control = s2.hits > s1.hits ? `the detector sees Runtime.enable (${s2.hits - s1.hits} getter calls)` : "the detector saw no client in this Chrome, so no trace is weak evidence";
       if (changed.length > 0) fails.push(`D5: Page.enable leaves a trace that a page can see: ${changed.join(", ")}`);
       detail.snapshots = { s0, s0b, s1, s2 };
 

@@ -451,6 +451,32 @@ func TestInvestigateM2FailedCheck(t *testing.T) {
 	}
 }
 
+// A key of the record line that the snippet leaves out says not measured, so the row
+// keeps each field of the README.
+func TestInvestigateM2MissingKey(t *testing.T) {
+	t.Parallel()
+	dir := inv2Bed(t, func(results map[string]map[string]any) {
+		delete(results["i3"]["records"].(map[string]any)["I3"].(map[string]any), "nested_click")
+	}, nil)
+	if r := inv2Run(t, dir, ""); r.code != 0 {
+		t.Fatalf("exit %d\n%s", r.code, r.out)
+	}
+	rows := inv2Want(t, dir)
+	if !strings.HasSuffix(rows["I3"].record, "; nested_click=not measured: the snippet gave no value") {
+		t.Errorf("I3 record %q", rows["I3"].record)
+	}
+}
+
+// An INV2_ONLY id that names no item stops the run before any step, also a dry one.
+func TestInvestigateM2OnlyUnknown(t *testing.T) {
+	t.Parallel()
+	script := inv2Copy(t, nil, []string{"INV2_ONLY=${INV2_ONLY:-}", "INV2_ONLY='I3 i7'"})
+	r := m1RunScript(t, "", script, cc2Stubs(t, nil), "", "", "--dry-run")
+	if r.code != 1 || !strings.Contains(r.out, "FAIL prereq: INV2_ONLY names no item i7") || strings.Contains(r.out, "STEP ") {
+		t.Errorf("exit %d\n%s", r.code, r.out)
+	}
+}
+
 // The stop rule of D4: b_background=no adds D4_STOP and a NOTE, and the failed check
 // keeps its owner.
 func TestInvestigateM2StopRule(t *testing.T) {
@@ -548,7 +574,7 @@ func TestInvestigateM2ShellHelp(t *testing.T) {
 		"i1": {
 			inv2WantLine("I1", "1", "menu-read"), inv2WantLine("I1", "1", "menu-read"),
 			inv2WantLine("I1", "2", "escape"), inv2WantLine("I1", "3", "rm-rf"),
-			inv2WantLine("I1;x", "4", "escape"),
+			inv2WantLine("I1;x", "4", "escape"), inv2WantLine("I1", "5/../x", "escape"),
 		},
 	})
 	r := inv2Run(t, dir, "")
@@ -571,6 +597,9 @@ func TestInvestigateM2ShellHelp(t *testing.T) {
 	}
 	if len(files) != 3 {
 		t.Errorf("%d answer files, want 3", len(files))
+	}
+	if _, err := os.Stat(filepath.Join(answers, "..", "x.json")); !os.IsNotExist(err) {
+		t.Errorf("a key with a path wrote an answer outside inv/: %v", err)
 	}
 	if pids := inv2WantPidRule(t, r.log); len(pids) == 0 {
 		t.Errorf("no pid from scratch pid: %q", r.log)

@@ -66,6 +66,13 @@ inv2_fences() { sed -n 's/^```js snippet=//p' "$INV2_README"; }
 # inv2_spec prints the Spec column of item $1, from its one record line.
 inv2_spec() { awk -F ' [|] ' -v p="Record: \`$1\`" '$1 == p { print $2 }' "$INV2_README"; }
 
+# inv2_keys prints the keys of the record line of item $1, one on each line.
+inv2_keys() {
+  awk -F ' [|] ' -v p="Record: \`$1\`" '
+    $1 == p { n = split($3, f, "; "); for (i = 1; i <= n; i++) { sub(/=.*/, "", f[i]); print f[i] } }
+  ' "$INV2_README"
+}
+
 # inv2_count counts the README lines that start with $1.
 inv2_count() { awk -v p="$1" 'index($0, p) == 1 { n++ } END { print n + 0 }' "$INV2_README"; }
 
@@ -122,6 +129,11 @@ inv2_prereqs() {
   printf 'PREREQ network: https://example.com/ for the frame of frame_foreign, which no item reads\n'
   [ -f "$INV2_SEAM" ] || m1_fail "no file $INV2_SEAM"
   inv2_check_readme
+  # A wrong id would skip every item, and the run would pass with no item run.
+  local id
+  for id in $INV2_ONLY; do
+    inv2_ids | grep -qxF -- "$id" || m1_fail "INV2_ONLY names no item $id"
+  done
 }
 
 # inv2_snippets writes each fence of the README to its own file.
@@ -442,7 +454,8 @@ inv2_debug() {
   m1_scratch debug --timeout "$limit" --profile Default "$dir/prelude.js" "$dir/$name.js" \
     > "$lines" 2> "$lines.err" &
   bg=$!
-  inv2_serve "$bg"
+  # Only a debug+ui item asks for shell help, and a test holds the kind to the snippet.
+  [ "$(inv2_field "$INV2_ITEM" 2)" != debug+ui ] || inv2_serve "$bg"
   wait "$bg" || rc=$?
   why=$(/usr/bin/jq -r 'select(.exception != null) | .exception' "$lines" 2> /dev/null | head -n 1)
   [ -z "$why" ] || m1_fail "snippet $name threw: $why"
@@ -454,15 +467,19 @@ inv2_debug() {
   printf '%s\n' "$line" | /usr/bin/jq -c .value > "$(inv2_ev "$name.result")"
 }
 
-# inv2_take adds the record of the item from its result. A failed check is a finding, not
-# a failure: the row keeps it with FAIL and the owner, and the status file makes the row
-# failed.
+# inv2_take adds the record of the item from its result. A key of the record line that the
+# snippet left out says not measured, so a row never loses a field. A failed check is a
+# finding, not a failure: the row keeps it with FAIL and the owner, and the status file
+# makes the row failed.
 inv2_take() {
-  local result=$1 fails owner
+  local result=$1 fails owner keys
   /usr/bin/jq -e --arg id "$INV2_ITEM" '.records[$id] | type == "object"' "$result" > /dev/null 2>&1 ||
     m1_fail "no record for $INV2_ITEM in ${result##*/}"
-  /usr/bin/jq -j --arg id "$INV2_ITEM" \
-    '.records[$id] | to_entries[] | "\(.key)=\(.value | if . == null then "not measured: the snippet gave null" elif type == "string" then . else tojson end); "' \
+  keys=$(inv2_keys "$INV2_ITEM" | /usr/bin/jq -R -s -c 'split("\n") | map(select(. != ""))')
+  /usr/bin/jq -j --arg id "$INV2_ITEM" --argjson keys "$keys" '
+    .records[$id] as $r
+    | ($r | to_entries[] | "\(.key)=\(.value | if . == null then "not measured: the snippet gave null" elif type == "string" then . else tojson end); "),
+      ($keys[] | select(. as $k | $r | has($k) | not) | "\(.)=not measured: the snippet gave no value; ")' \
     "$result" >> "$(inv2_ev "$INV2_ITEM.fields")"
   fails=$(/usr/bin/jq -r --arg id "$INV2_ITEM" '(.fails // {})[$id] // [] | join(" / ")' "$result")
   [ -n "$fails" ] || return 0
