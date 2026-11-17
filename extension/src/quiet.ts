@@ -10,8 +10,8 @@ import { dialogOf, raceDialog } from "./dialog.js";
 import type { FailureDialog } from "./proto.js";
 import type { TabState } from "./tab_state.js";
 import { frameEventCount, stateOf } from "./tab_state.js";
-import type { RefTable, TreeRead } from "./tree.js";
-import { commitTree, generationOf, readTree } from "./tree.js";
+import type { NodesRead, RefTable } from "./tree.js";
+import { commitTree, generationOf, keptOf, readNodes } from "./tree.js";
 
 export const QUIET_PERIOD_MS = 300;
 
@@ -40,8 +40,8 @@ function withDialog(tabId: number, dialog: FailureDialog): QuietResult {
 }
 
 // A read that the limit or a dialog left behind can still fail, with no one to hear it.
-function nextRead(session: CdpSession, tabId: number): Promise<Raced<TreeRead>> {
-  const work = raceDialog(tabId, readTree(session, tabId));
+function nextRead(session: CdpSession, tabId: number): Promise<Raced<NodesRead>> {
+  const work = raceDialog(tabId, readNodes(session, tabId));
   work.catch(() => {});
   return work;
 }
@@ -51,7 +51,7 @@ function sleep(ms: number): Promise<void> {
 }
 
 // The page changed since the mark: the generation must go up, also for the same tree.
-function changedSince(tabId: number, mark: QuietMark, last: TreeRead): boolean {
+function changedSince(tabId: number, mark: QuietMark, last: NodesRead): boolean {
   const { table } = mark;
   return (
     table === undefined ||
@@ -101,7 +101,7 @@ export async function quietWait(
       if (quiet) break;
     }
     const before = generationOf(tabId);
-    const table = commitTree(tabId, last, changedSince(tabId, mark, last));
+    const table = commitTree(tabId, keptOf(last), changedSince(tabId, mark, last));
     return { pageChanged: table.generation !== before, generation: table.generation };
   } finally {
     clearTimeout(timer);

@@ -40,7 +40,7 @@ import {
   tick,
   validateResult,
 } from "./fake_chrome.ts";
-import { EXT_DIR, MESSAGES, readJson, SCHEMA_DIR } from "./support.ts";
+import { DETACHED_TEXT, EXT_DIR, MESSAGES, readJson, SCHEMA_DIR } from "./support.ts";
 
 const NAME = "hermes";
 const TAB = 12;
@@ -552,6 +552,24 @@ test("a frame session that is gone at its read is left out, and the call answers
   assert.deepEqual(response.result.page.items, [{ ref: "e1", role: "button", name: "Top" }]);
   assert.deepEqual(response.cdp, [TREE, TREE]);
   assert.equal(env.chrome.debugger.sentTo("s1").filter((entry) => entry.method === TREE).length, 1);
+});
+
+test("a frame read that Chrome ends with Detached while handling command is left out, and the call answers", async (t) => {
+  const env = await bootRead(t);
+  useTrees(env, {
+    top: root(node("button", { name: "Top" })),
+    s1: () => {
+      throw new Error(DETACHED_TEXT); // The frame went during its read.
+    },
+  });
+  await env.mods.cdp.attach(CLIENT, TAB);
+  await withFrame(env);
+
+  const response = await readPage(env, "read");
+
+  assert.equal(response.ok, true, JSON.stringify(response.error));
+  assert.deepEqual(response.result.page.items, [{ ref: "e1", role: "button", name: "Top" }]);
+  assert.deepEqual(response.cdp, [TREE, TREE]);
 });
 
 test("a frame session detached before the read is not read", async (t) => {

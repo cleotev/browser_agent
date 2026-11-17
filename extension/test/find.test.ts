@@ -163,6 +163,28 @@ test("after a frame event, or after a reset, find reads the tree once", async (t
   assert.deepEqual(names(last), ["Pay", "Pay later"]);
 });
 
+test("after a frame session attaches or detaches, find reads the tree once", async (t) => {
+  const env = await bootFind(t, {
+    top: root(...buttons("Pay")),
+    s1: rootAt(FRAME_URL, ...buttons("Pay in frame")),
+  });
+  await readPage(env, "read");
+
+  env.chrome.debugger.attachFrame(TAB, "s1", { url: FRAME_URL });
+  await flush();
+  const attached = await find(env, "attached", "pay");
+  env.chrome.debugger.detachFrame(TAB, "s1");
+  await flush();
+  const detached = await find(env, "detached", "pay");
+  const again = await find(env, "again", "pay");
+
+  assert.deepEqual(attached.cdp, [TREE, TREE]);
+  assert.deepEqual(names(attached), ["Pay", "Pay in frame"]);
+  assert.deepEqual(detached.cdp, [TREE]);
+  assert.deepEqual(names(detached), ["Pay"]);
+  assert.deepEqual(again.cdp, []);
+});
+
 test("find gives the refs of read_page for the same nodes, and its refs resolve", async (t) => {
   const env = await bootFind(t, {
     top: root(node("StaticText", { name: "Pay with card" }), ...buttons("Cancel", "Pay now")),

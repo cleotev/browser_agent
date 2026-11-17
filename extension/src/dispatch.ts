@@ -233,6 +233,16 @@ export function text(value: unknown): string {
   return typeof value === "string" ? value : "";
 }
 
+// The index `count` code points after `start`. A cut here cannot split a surrogate
+// pair. page_text pages by it, and read_page cuts a value by it.
+export function advance(value: string, start: number, count: number): number {
+  let index = start;
+  for (let left = count; left > 0 && index < value.length; left--) {
+    index += value.codePointAt(index)! > 0xffff ? 2 : 1;
+  }
+  return index;
+}
+
 export function objectOf(value: unknown): Record<string, unknown> {
   return isObject(value) ? value : {};
 }
