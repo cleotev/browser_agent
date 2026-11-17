@@ -1,8 +1,8 @@
 // The mouse of each tab (spec 17.3, Click, item 4, D12): the last pointer point and
 // the buttons that are down, in worker memory. All mouse input goes to the top session
 // in page coordinates (spec 17.3, Frames). resetTab drops the state of a tab through
-// the hook in worker.ts (spec 17.3, Reset), and Stop (#138) reads `buttonsDown` to
-// release them. Every input command goes out through `sendInput`, which races the
+// the hook in worker.ts (spec 17.3, Reset), and Stop (#138) releases them with
+// `releaseAll`. Every input command goes out through `sendInput`, which races the
 // dialog of the tab (spec 17.3, Dialogs, item 3), and the key events and insertText of
 // #133 and the steps of #134 use it too.
 
@@ -158,8 +158,9 @@ export async function moveTo(session: CdpSession, tabId: number, to: Point, modi
 }
 
 // The button counts as down from the turn the press goes out, so a Stop during the
-// press reply releases it. A press that fails holds no button: Chrome refused it, the
-// link is gone, or the call had ended (a Stop or the limit) and it never went out.
+// press reply releases it. A press that fails for a reason other than a dialog holds no
+// button: Chrome refused it, the link is gone, or the call had ended (a Stop or the
+// limit) and it never went out.
 export async function pressButton(
   session: CdpSession,
   tabId: number,
@@ -180,8 +181,8 @@ export async function pressButton(
       clickCount,
     });
   } catch (thrown) {
-    // A press that met a dialog went out, and Chrome holds it until the dialog closes
-    // (I2), so Stop still releases it. Any other failure holds no button.
+    // A press that met a dialog went out, and Chrome holds its reply until the dialog
+    // closes (I2), so the button stays down for Stop to release.
     if (!(thrown instanceof DialogMet)) pointer.down.delete(button);
     throw thrown;
   }
