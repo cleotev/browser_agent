@@ -94,6 +94,16 @@ A snippet is a fence of the form ```` ```js snippet=<name> ````. `run.sh` checks
 
 Each snippet returns `{ok:true, records:{<id>:{...}}, fails:{<id>:[...]}, detail:{...}}`, and it closes its windows in `finally`. A `fails` entry names a default of spec 17.3 that the run did not confirm.
 
+## Live runs
+
+**2026-11-17, Chrome 157.0.8103.79, beside the real Chrome.** The run of record was `make investigate-m2` on commit 4071b4f: the preflight passed, 10 rows `verified`, 2 rows `failed` (I2 and I3, issues #163 and #164), `END` passed, and make exited 0. The pid of the real Chrome was the same before and after each run. Spec 17.3, "Investigation records", has the facts. Earlier runs of that day fixed the kit:
+
+- The preflight self-test failed 2 of 4 times with an empty port log: the stub worker got no `runtime.onStartup` (#165). A new preflight passed.
+- In a debug Chrome after the first one of a home, the first evaluate in the worker saw no `chrome`, and an evaluate 3 s later saw it. So the prelude waits for `chrome.debugger` (#165 has the harness side).
+- The shell help first read the whole server log, so a later item replayed the requests of an earlier one. Now `run.sh` truncates the log and reads only the requests of the item that runs.
+- I2 hung on a close of a tab whose dialog no session could answer. Now that part runs last, and each close has a limit of 5 s.
+- The toolbar button of I11 shows once in each window, so a press by name gave two matches. Now the press takes the first match, the window of the snippet.
+
 ## Prelude
 
 `run.sh` passes this file before each snippet. It first waits up to 15 s for `chrome.debugger` in the worker, because a debug run can attach before Chrome adds the extension API (seen live on Chrome 157.0.8103.79). It sets `globalThis.inv`. `events` keeps every CDP event of the run, and a check reads from a `mark`, so an old event never counts. `track` keeps a command that may never answer, so a check can look at it later. `spy` adds capture listeners on `window` of the page, which keep the type, `isTrusted`, the target id, `visibilityState`, and `hasFocus()` of each event, and `spyRead` takes them. `ask` is the shell help. `item` turns a throw or a late snippet into `{ok:false, error, log}`, below the limit of `scratch debug`.
