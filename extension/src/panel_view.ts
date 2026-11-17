@@ -15,6 +15,7 @@ interface ClientView {
   path: string;
   label: string | null;
   tabs: number;
+  popups: string[]; // The host of each tab with no group (spec 17.3, New tabs, D20).
   exited: boolean;
 }
 
@@ -44,8 +45,11 @@ function selectPanel(inputs: PanelInputs, windowId: number | null): PanelView {
     gone = [],
     prompts = {},
     call_ring: ring = [],
+    popups = {},
   } = inputs;
   const tabCount = (id: string): number => sets[id]?.length ?? 0;
+  const hostsOf = (id: string): string[] =>
+    (sets[id] ?? []).flatMap((tabId) => (tabId in popups ? [popups[tabId]] : []));
   const live = liveIds(clients, gone);
   const isLive = (id: string): boolean => live.includes(id);
   const hasTrace = (id: string): boolean =>
@@ -65,6 +69,7 @@ function selectPanel(inputs: PanelInputs, windowId: number | null): PanelView {
       path: clients[id].client_path,
       label: clients[id].label,
       tabs: tabCount(id),
+      popups: hostsOf(id),
       exited: !isLive(id),
     })),
     calls: runningFirst(ring),
@@ -83,6 +88,7 @@ function clientBlock(doc: Document, client: ClientView): HTMLElement {
     termRow(doc, "Path", client.path),
     termRow(doc, "Browser", client.label ?? "not recorded"),
     termRow(doc, "Tabs", String(client.tabs)),
+    ...client.popups.map((host) => termRow(doc, "Popup", host)),
   );
   return block;
 }

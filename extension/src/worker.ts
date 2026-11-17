@@ -26,6 +26,7 @@ import {
   onTeardown,
   startLink,
 } from "./native.js";
+import { handleNavigationTarget, handleTabCreated } from "./new_tab.js";
 import {
   handleBindPrompt,
   handlePanelConnect,
@@ -99,6 +100,9 @@ chrome.tabs.onRemoved.addListener((tabId) => {
   dropTab(tabId).catch(console.error);
 });
 chrome.tabs.onUpdated.addListener(handleTabUpdated);
+// A tab that an agent tab opens (spec 17.3, New tabs).
+chrome.tabs.onCreated.addListener(handleTabCreated);
+chrome.webNavigation.onCreatedNavigationTarget.addListener(handleNavigationTarget);
 chrome.tabGroups.onRemoved.addListener((group) => {
   forgetGroup(group.id).catch(console.error);
 });
