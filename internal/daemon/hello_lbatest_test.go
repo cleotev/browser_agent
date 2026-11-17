@@ -3,12 +3,31 @@
 package daemon
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/cleotev/browser_agent/internal/proto"
 )
+
+// threeProfiles is twoProfiles with a third profile that has no name.
+const threeProfiles = `{"profile":{"info_cache":{"Default":{"name":"Home"},"Profile 1":{"name":"Work"},"Profile 2":{}}}}`
+
+// The profile lists of twoProfiles and threeProfiles, sorted by directory.
+var (
+	twoList   = []proto.Profile{{Directory: "Default", Name: "Home"}, {Directory: "Profile 1", Name: "Work"}}
+	threeList = append(slices.Clone(twoList), proto.Profile{Directory: "Profile 2", Name: ""})
+)
+
+// wantProfiles fails unless e has exactly this profile list. An empty want needs
+// the key with [], not an absent key.
+func wantProfiles(t *testing.T, e proto.Envelope, want []proto.Profile) {
+	t.Helper()
+	if e.Profiles == nil || !slices.Equal(e.Profiles, want) {
+		t.Errorf("profiles %+v (nil %v), want %+v", e.Profiles, e.Profiles == nil, want)
+	}
+}
 
 // wantPairing fails unless e carries these exact JSON values.
 func wantPairing(t *testing.T, e proto.Envelope, label, dir string, paired bool) {
@@ -19,6 +38,17 @@ func wantPairing(t *testing.T, e proto.Envelope, label, dir string, paired bool)
 	if e.Paired == nil || *e.Paired != paired {
 		t.Errorf("paired %v, want %v", e.Paired, paired)
 	}
+}
+
+// wantNoHello proves that f has the last hello content: no hello is left to send.
+// The synchronous sendHello sends the content of now, so new content gives a line
+// before the flush sentinel. After a pick that has ended, a changed file gives that
+// line whichever of this and the handler's own SendHello runs last, so the pick
+// sent no hello and wrote nothing that a hello shows.
+func (h *testDaemon) wantNoHello(t *testing.T, f *fakeHost) {
+	t.Helper()
+	h.sendHello(f.l)
+	h.wantNoLines(t, f)
 }
 
 // TestNoHelloBeforeHostHello shows the status as the first line. greet sends a
@@ -47,13 +77,56 @@ func TestHelloForms(t *testing.T) {
 	if first.Label != nil || first.ProfileDirectory != nil || first.Paired != nil {
 		t.Errorf("the first form has pairing fields: %+v", first)
 	}
+	wantProfiles(t, first, nil) // The test root has no Local State.
 
 	f.answerStatus(t, "b1")
-	wantPairing(t, f.nextHello(t, "the unpaired form"), "null", "null", false)
+	unpaired := f.nextHello(t, "the unpaired form")
+	wantPairing(t, unpaired, "null", "null", false)
+	wantProfiles(t, unpaired, nil)
 
 	h.pair(t, "b1", "Work", "Profile 1")
 	h.SendHello()
-	wantPairing(t, f.nextHello(t, "the paired form"), `"Work"`, `"Profile 1"`, true)
+	paired := f.nextHello(t, "the paired form")
+	wantPairing(t, paired, `"Work"`, `"Profile 1"`, true)
+	wantProfiles(t, paired, nil)
+}
+
+// TestHelloProfilesFromLocalState is AC 1 of issue 128: each hello lists the
+// profiles of Local State (spec 17.3, Profile pick, item 1).
+func TestHelloProfilesFromLocalState(t *testing.T) {
+	h := startDaemon(t, daemonOpts{before: func(string) { writeLocalState(t, twoProfiles) }})
+	f := h.dial(t)
+	f.hello(t, proto.ProtocolVersion)
+	wantProfiles(t, f.nextHello(t, "the first form"), twoList)
+	f.answerStatus(t, "b1")
+	wantProfiles(t, f.nextHello(t, "the repeat hello"), twoList)
+}
+
+// TestHelloProfilesParseFailure: a Local State that does not parse gives [] on
+// every form.
+func TestHelloProfilesParseFailure(t *testing.T) {
+	h := startDaemon(t, daemonOpts{before: func(string) { writeLocalState(t, "{") }})
+	f := h.dial(t)
+	f.hello(t, proto.ProtocolVersion)
+	wantProfiles(t, f.nextHello(t, "the first form"), nil)
+	f.answerStatus(t, "b1")
+	wantProfiles(t, f.nextHello(t, "the unpaired form"), nil)
+	h.pair(t, "b1", "Work", "Profile 1")
+	h.SendHello()
+	wantProfiles(t, f.nextHello(t, "the paired form"), nil)
+}
+
+// TestHelloNewProfileListSendsHello: a changed list is new content, so a repeat
+// hello goes out, and the same list again sends nothing.
+func TestHelloNewProfileListSendsHello(t *testing.T) {
+	h := startDaemon(t, daemonOpts{})
+	f := h.connect(t, "b1")
+	writeLocalState(t, threeProfiles)
+	h.SendHello()
+	e := f.nextHello(t, "the hello with the new list")
+	wantProfiles(t, e, threeList)
+	wantPairing(t, e, "null", "null", false)
+	h.wantNoHello(t, f)
 }
 
 func TestRepeatHelloOnlyOnChange(t *testing.T) {
@@ -62,8 +135,7 @@ func TestRepeatHelloOnlyOnChange(t *testing.T) {
 	f.extHello(t, "b1", proto.ProtocolVersion)
 	f.answerStatus(t, "b1")
 	h.waitStatus(t, f)
-	h.sendHello(f.l) // Same content as the worker of the answer, so it is last.
-	h.wantNoLines(t, f)
+	h.wantNoHello(t, f) // Same content as the worker of the answer, so it is last.
 }
 
 func TestSendHelloAfterNameChange(t *testing.T) {
@@ -78,15 +150,13 @@ func TestSendHelloAfterNameChange(t *testing.T) {
 		t.Errorf("name %q", e.ClientName)
 	}
 	wantPairing(t, e, "null", "null", false)
-	h.sendHello(f.l)
-	h.wantNoLines(t, f)
+	h.wantNoHello(t, f)
 }
 
 func TestSendHelloAfterNewPairing(t *testing.T) {
 	h := startDaemon(t, daemonOpts{})
 	f := h.connect(t, "b1")
-	h.sendHello(f.l)
-	h.wantNoLines(t, f)
+	h.wantNoHello(t, f)
 	h.pair(t, "b1", "Work", "Profile 1")
 	h.SendHello()
 	wantPairing(t, f.nextHello(t, "the paired form"), `"Work"`, `"Profile 1"`, true)

@@ -10,10 +10,30 @@ export class FakeElement {
   className = "";
   scrollTop = 0;
   nodes: Child[] = [];
+  // The form control fields that the pages set as properties.
+  value = "";
+  checked = false;
+  disabled = false;
+  type = "";
+  name = "";
+  id = "";
+  htmlFor = "";
+  ownerDocument: FakeDocument;
   #listeners = new Map<string, Listener[]>();
+  #attributes = new Map<string, string>();
 
-  constructor(tag: string) {
+  // Not a parameter property: node strips types only, and has no transform for one.
+  constructor(tag: string, ownerDocument: FakeDocument) {
     this.tag = tag;
+    this.ownerDocument = ownerDocument;
+  }
+
+  setAttribute(name: string, value: string) {
+    this.#attributes.set(name, String(value));
+  }
+
+  getAttribute(name: string): string | null {
+    return this.#attributes.get(name) ?? null;
   }
 
   get textContent(): string {
@@ -44,20 +64,59 @@ export class FakeElement {
     this.#listeners.set(type, [...(this.#listeners.get(type) ?? []), listener]);
   }
 
+  // Runs the listeners of one event type.
+  fire(type: string) {
+    for (const listener of this.#listeners.get(type) ?? []) listener({ target: this });
+  }
+
+  // As in Chrome: a disabled control takes no click, a label passes its click on to
+  // its control, and a radio checks itself and unchecks the others of its name
+  // before the click listeners run, then fires input and change if it changed. The
+  // radio group and the htmlFor target come from the attached tree only, so an
+  // element that a repaint dropped is never found.
   click() {
-    for (const listener of this.#listeners.get("click") ?? []) listener({ target: this });
+    if (this.disabled) return;
+    if (this.tag === "input" && this.type === "radio") {
+      const changed = !this.checked;
+      for (const other of elements(this.ownerDocument.body)) {
+        if (other !== this && other.type === "radio" && other.name === this.name) other.checked = false;
+      }
+      this.checked = true;
+      this.fire("click");
+      if (changed) {
+        this.fire("input");
+        this.fire("change");
+      }
+      return;
+    }
+    this.fire("click");
+    if (this.tag === "label") this.#control()?.click();
+  }
+
+  #control(): FakeElement | undefined {
+    if (this.htmlFor !== "") return elements(this.ownerDocument.body).find(({ id }) => id === this.htmlFor);
+    return elements(this).find(({ tag }) => tag === "input");
   }
 }
 
 export class FakeDocument {
-  body = new FakeElement("body");
+  body = new FakeElement("body", this);
 
   createElement(tag: string) {
-    return new FakeElement(tag);
+    return new FakeElement(tag, this);
   }
 }
 
-function elements(root: FakeElement): FakeElement[] {
+// What a person's typing does: a new value, then one input event. A disabled field
+// takes no typing.
+export function typeInto(input: FakeElement, value: string) {
+  if (input.disabled) return;
+  input.value = value;
+  input.fire("input");
+}
+
+// root and every element below it, in page order.
+export function elements(root: FakeElement): FakeElement[] {
   const below = root.nodes.filter((node) => typeof node !== "string");
   return [root, ...below.flatMap(elements)];
 }

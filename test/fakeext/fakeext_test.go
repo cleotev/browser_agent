@@ -973,6 +973,34 @@ func TestEventPlaceholders(t *testing.T) {
 	}
 }
 
+// TestSendBindPickHasNoClient shows that a bind_pick sent for a client gets no
+// client key, because the schema forbids it and the host sends an event with no
+// client to every daemon (spec 17.3, Profile pick, item 3). p.frame checks each
+// frame against the schema.
+func TestSendBindPickHasNoClient(t *testing.T) {
+	p := start(t, `{"browser_id":"browser-a"}`)
+	if err := p.ext.Send(client, json.RawMessage(`{"name":"bind_pick","browser_id":"$browser_id","profile_directory":"Profile 1","label":"Work-2"}`)); err != nil {
+		t.Fatal(err)
+	}
+	raw, ev := p.frame()
+	fields, err := decodeObject(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := fields["client"]; ok {
+		t.Errorf("bind_pick has a client key: %s", raw)
+	}
+	if ev.Name != proto.EventBindPick || ev.BrowserID != "browser-a" {
+		t.Errorf("bind_pick = %s", raw)
+	}
+	if err := p.ext.Send(client, json.RawMessage(`{"name":"group_lost","tab_ids":[12]}`)); err != nil {
+		t.Fatal(err)
+	}
+	if ev := p.next(); ev.Name != proto.EventGroupLost || ev.Client != client {
+		t.Errorf("group_lost = %+v, want client %s", ev, client)
+	}
+}
+
 // tab_ids [] fails the schema, so an event with no tabs must not go out.
 func TestScriptEventWithNoTabsNotSent(t *testing.T) {
 	p := start(t, `{"tools":{"tab_list":[{"events":[{"name":"debugger_detached","client":"$client","tab_ids":"$tabs","reason":"target_closed"}]}]}}`)

@@ -1,5 +1,7 @@
 :root {
   color-scheme: light dark;
+  --lba-red: light-dark(#b3261e, #ff8a80);
+  --lba-muted: color-mix(in srgb, CanvasText 65%, Canvas);
 }
 
 body {
@@ -14,6 +16,12 @@ body {
 h1 {
   margin: 0 0 8px;
   font-size: 16px;
+}
+
+h2 {
+  margin: 0 0 8px;
+  font-size: 13px;
+  font-weight: 600;
 }
 
 p,
@@ -56,6 +64,60 @@ button {
   color: CanvasText;
   border: 1px solid CanvasText;
   font: inherit;
+}
+
+button:disabled {
+  color: var(--lba-muted);
+  border-color: var(--lba-muted);
+}
+
+fieldset {
+  margin: 0 0 8px;
+  padding: 0;
+  border: 0;
+}
+
+legend {
+  padding: 0;
+  font-weight: 600;
+}
+
+fieldset label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 24px;
+}
+
+.field {
+  display: block;
+  margin-bottom: 4px;
+  font-weight: 600;
+}
+
+input[type="text"] {
+  box-sizing: border-box;
+  width: 100%;
+  margin: 0 0 4px;
+  padding: 4px 6px;
+  background: Canvas;
+  color: CanvasText;
+  border: 1px solid CanvasText;
+  font: inherit;
+}
+
+input[aria-invalid="true"] {
+  padding: 3px 5px;
+  border: 2px solid var(--lba-red);
+}
+
+.help {
+  color: var(--lba-muted);
+}
+
+.error {
+  color: var(--lba-red);
+  font-weight: 600;
 }
 
 .log:empty {

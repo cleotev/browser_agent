@@ -1,16 +1,27 @@
-// The worker side of the bind prompt. The record in storage is the prompt and the
-// pages only show it, so a worker stop loses nothing (spec 17.1, Bind). Only the
-// map of panel ports is in memory, and a panel rebuilds it when it reconnects.
+// The worker side of the bind prompt and of the profile pick. The record in storage
+// is the prompt and the pages only show it, so a worker stop loses nothing (spec
+// 17.1, Bind). Only the map of panel ports is in memory, and a panel rebuilds it
+// when it reconnects. The pick keeps no worker state: the panel owns its wait (spec
+// 17.3, Profile pick, item 12).
 
 import type { ControlCall } from "./dispatch.js";
 import { ToolError, onChain } from "./dispatch.js";
 import { sendEvent } from "./native.js";
 import type { ControlBindPrompt } from "./proto.js";
-import type { PromptAnswerMessage, PromptRecord, PromptWaiter, Prompts } from "./store.js";
+import type {
+  BindPickMessage,
+  PromptAnswerMessage,
+  PromptRecord,
+  PromptWaiter,
+  Prompts,
+} from "./store.js";
 import {
   PANEL_PORT_PREFIX,
+  ensureBrowserId,
   getPromptWindow,
   getPrompts,
+  hasLiveClient,
+  labelOk,
   setPromptWindow,
   updatePrompts,
 } from "./store.js";
@@ -264,9 +275,31 @@ function isAnswer(message: unknown): message is PromptAnswerMessage {
   );
 }
 
-// It returns nothing, because a sendMessage waits on a listener that returns true.
+function isPick(message: unknown): message is BindPickMessage {
+  const { type, profile_directory, label } = (message ?? {}) as Partial<BindPickMessage>;
+  return (
+    type === "bind_pick" &&
+    typeof profile_directory === "string" &&
+    profile_directory !== "" &&
+    typeof label === "string" &&
+    labelOk(label)
+  );
+}
+
+// With no live client no daemon reads the pick, so nothing goes out (spec 17.3,
+// Profile pick, item 5). The event names only the three fields, so a message key
+// such as client never reaches the host.
+async function sendPick({ profile_directory, label }: BindPickMessage): Promise<void> {
+  if (!(await hasLiveClient())) return;
+  const browser_id = await ensureBrowserId();
+  sendEvent({ name: "bind_pick", browser_id, profile_directory, label });
+}
+
+// The one onMessage listener of the worker: a prompt answer or a profile pick. It
+// returns nothing, because a sendMessage waits on a listener that returns true.
 export function handlePromptMessage(message: unknown): void {
   if (isAnswer(message)) inOrder(() => answerPrompt(message)).catch(console.error);
+  else if (isPick(message)) sendPick(message).catch(console.error);
 }
 
 function afterGrace(step: () => Promise<void>): void {

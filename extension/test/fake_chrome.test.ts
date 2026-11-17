@@ -21,7 +21,7 @@ import {
   EXTENSION_NAME,
   FIRST_WINDOW,
 } from "./fake_chrome.ts";
-import { allTags, FakeDocument, find, findAll, textsOf } from "./fake_dom.ts";
+import { allTags, FakeDocument, find, findAll, textsOf, typeInto } from "./fake_dom.ts";
 import { chromeFailure, TAB_STRIP_TEXT } from "./support.ts";
 
 const WINDOW_A = FIRST_WINDOW;
@@ -602,6 +602,77 @@ test("click runs each listener", () => {
   button.addEventListener("click", () => clicks++);
   button.click();
   assert.equal(clicks, 2);
+});
+
+test("the fake DOM form controls", () => {
+  const doc = new FakeDocument();
+  const field = doc.createElement("input");
+  assert.deepEqual([field.value, field.checked, field.disabled], ["", false, false]);
+  assert.equal(field.ownerDocument, doc);
+  assert.equal(field.getAttribute("aria-invalid"), null);
+  field.setAttribute("aria-invalid", "true");
+  assert.equal(field.getAttribute("aria-invalid"), "true");
+
+  const typed: string[] = [];
+  field.addEventListener("input", ({ target }) => void typed.push(target.value));
+  typeInto(field, "Work");
+  assert.deepEqual(typed, ["Work"]);
+  field.disabled = true;
+  typeInto(field, "Home");
+  assert.equal(field.value, "Work", "a disabled field takes no typing");
+
+  const events: string[] = [];
+  const radio = (name: string, directory: string) => {
+    const input = doc.createElement("input");
+    input.type = "radio";
+    input.name = name;
+    for (const type of ["click", "input", "change"]) {
+      input.addEventListener(type, () => void events.push(`${directory} ${type}`));
+    }
+    const row = doc.createElement("label");
+    row.append(input, directory);
+    doc.body.append(row);
+    return { input, row };
+  };
+  const first = radio("group", "Default");
+  const second = radio("group", "Profile 1");
+  const elsewhere = radio("other", "Profile 2");
+  elsewhere.input.checked = true;
+
+  first.input.click();
+  assert.deepEqual(events, ["Default click", "Default input", "Default change"]);
+  first.input.click();
+  assert.deepEqual(events.slice(3), ["Default click"], "a checked radio fires no change");
+
+  second.row.click();
+  assert.deepEqual(events.slice(4), ["Profile 1 click", "Profile 1 input", "Profile 1 change"]);
+  assert.deepEqual([first.input.checked, second.input.checked, elsewhere.input.checked], [false, true, true]);
+
+  // After a cancel and a reopen, the dropped field of the old form has the same id.
+  const dropped = doc.createElement("input");
+  dropped.id = "lba-label";
+  const labelled = doc.createElement("label");
+  labelled.htmlFor = "lba-label";
+  const target = doc.createElement("input");
+  target.id = "lba-label";
+  doc.body.append(labelled, target);
+  const reached = { target: 0, dropped: 0 };
+  target.addEventListener("click", () => reached.target++);
+  dropped.addEventListener("click", () => reached.dropped++);
+  labelled.click();
+  assert.deepEqual(reached, { target: 1, dropped: 0 }, "a label with htmlFor clicks its attached control");
+
+  const button = doc.createElement("button");
+  let clicks = 0;
+  button.addEventListener("click", () => clicks++);
+  button.disabled = true;
+  button.click();
+  assert.equal(clicks, 0);
+  second.input.disabled = true;
+  first.row.click();
+  assert.equal(first.input.checked, true, "a label of an enabled radio still works");
+  second.row.click();
+  assert.equal(second.input.checked, false, "a disabled radio takes no click");
 });
 
 test("groupedTabOpen gives the tab on true and unknown_tab on false", async (t) => {

@@ -1067,6 +1067,23 @@ export async function openPanel({ chrome }: PageEnv, windowId = FIRST_WINDOW) {
   return doc;
 }
 
+// panelWith opens the panel with no worker, on session storage seeded with session.
+export async function panelWith(t: TestContext, session: object) {
+  const env = bootPage(t, fakeChrome({ storage: { session } }));
+  return { ...env, doc: await openPanel(env) };
+}
+
+// The block "This browser" comes first in the status: B2 with a live client and no
+// record, B5 with no live client (spec 17.3, Profile pick).
+export const B2 = ["This browser", "Profile", "not recorded", "Pick a profile"];
+export const B5 = [
+  "This browser",
+  "Profile",
+  "not recorded",
+  "Start an MCP client, then pick again.",
+  "Pick a profile",
+];
+
 export async function openPromptPage({ chrome }: PageEnv) {
   const page = { doc: new FakeDocument(), closes: 0 };
   const close = () => void page.closes++;
@@ -1164,6 +1181,14 @@ export function bindPrompt(id: string, client = CLIENT, args: object = {}) {
 
 export const bindResults = (port: FakePort) =>
   port.posted.filter((frame) => frame.name === "bind_result");
+
+export const bindPicks = (port: FakePort) =>
+  port.posted.filter((frame) => frame.name === "bind_pick");
+
+// bootPicker boots the worker with a stored browser_id, so a bind_pick carries BROWSER.
+export function bootPicker(t: TestContext): Promise<Env> {
+  return bootWorker(t, { chrome: fakeChrome({ storage: { local: { browser_id: BROWSER } } }) });
+}
 
 export function bindResult(answer: string, browser_id = BROWSER, profile_directory = BIND_ARGS.profile_directory) {
   return { v: PROTOCOL_VERSION, type: "event", name: "bind_result", browser_id, profile_directory, answer };

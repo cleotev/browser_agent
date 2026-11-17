@@ -138,11 +138,25 @@ func (s *Store) find(match func(Record) bool) (Record, bool, error) {
 
 // Upsert writes r under the lock and keeps one record for each browser_id and one
 // for each directory. It drops every older record that has the id or the directory
-// of r. The same pair is no change and no write, even with a new label. It returns
-// ErrEmpty with nothing written. It returns the errors of Read, and a corrupt file
-// stays as it is. If the lock is held, it returns ErrLockBusy at the time limit, or
-// the error of ctx. A free lock ignores ctx, so a confirm at exit keeps its record.
+// of r. The same record, with the same label, is no change and no write. A new
+// label for the same pair is a change, and r replaces that record (spec 17.3,
+// Profile pick, item 4). It returns ErrEmpty with nothing written. It returns the
+// errors of Read, and a corrupt file stays as it is. If the lock is held, it
+// returns ErrLockBusy at the time limit, or the error of ctx. A free lock ignores
+// ctx, so a confirm at exit keeps its record.
 func (s *Store) Upsert(ctx context.Context, r Record) error {
+	return s.upsert(ctx, r, false)
+}
+
+// Confirm is Upsert for the confirm of a bind prompt: a stored record of the
+// directory of r keeps its label, so a confirm never replaces a label that the
+// person picked (spec 17.3, Profile pick, item 10). The stored label is read under
+// the lock, so a pick that lands just before the confirm is not lost.
+func (s *Store) Confirm(ctx context.Context, r Record) error {
+	return s.upsert(ctx, r, true)
+}
+
+func (s *Store) upsert(ctx context.Context, r Record, keepLabel bool) error {
 	if r.BrowserID == "" || r.ProfileDirectory == "" {
 		return ErrEmpty
 	}
@@ -155,12 +169,18 @@ func (s *Store) Upsert(ctx context.Context, r Record) error {
 	if err != nil {
 		return err
 	}
+	if keepLabel {
+		sameDir := func(old Record) bool { return old.ProfileDirectory == r.ProfileDirectory }
+		if i := slices.IndexFunc(list, sameDir); i >= 0 {
+			r.Label = list[i].Label
+		}
+	}
 	kept := make([]Record, 0, len(list)+1)
 	for _, old := range list {
-		sameID, sameDir := old.BrowserID == r.BrowserID, old.ProfileDirectory == r.ProfileDirectory
-		if sameID && sameDir {
+		if old == r { // Read keeps one record per id and per directory.
 			return nil
 		}
+		sameID, sameDir := old.BrowserID == r.BrowserID, old.ProfileDirectory == r.ProfileDirectory
 		if !sameID && !sameDir {
 			kept = append(kept, old)
 		}

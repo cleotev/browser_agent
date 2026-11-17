@@ -1,10 +1,12 @@
 // The side panel. It shows stored state and holds a port only to say that it is
 // open. A worker stop closes the port, so the panel connects again.
 
-import { renderPromptBlock, textElement } from "./prompt_view.js";
+import type { BrowserView } from "./browser_view.js";
+import { browserPainter, selectBrowser } from "./browser_view.js";
+import { renderPromptBlock, termRow, textElement } from "./prompt_view.js";
 import { paintOnChange } from "./repaint.js";
 import type { CallEntry, PanelInputs, PromptRecord } from "./store.js";
-import { PANEL_KEYS, PANEL_PORT_PREFIX } from "./store.js";
+import { PANEL_KEYS, PANEL_PORT_PREFIX, liveIds } from "./store.js";
 
 const RECONNECT_MS = 1_000;
 
@@ -25,6 +27,7 @@ interface StatusView {
 interface PanelView extends StatusView {
   stopNote: boolean;
   prompts: [string, PromptRecord][];
+  browser: BrowserView;
   calls: CallEntry[];
 }
 
@@ -43,10 +46,10 @@ function selectPanel(inputs: PanelInputs, windowId: number | null): PanelView {
     call_ring: ring = [],
   } = inputs;
   const tabCount = (id: string): number => sets[id]?.length ?? 0;
-  const isLive = (id: string): boolean => !gone.includes(id);
+  const live = liveIds(clients, gone);
+  const isLive = (id: string): boolean => live.includes(id);
   const hasTrace = (id: string): boolean =>
     tabCount(id) > 0 || ring.some(({ client }) => client === id);
-  const live = Object.keys(clients).filter(isLive);
   const shown = Object.keys(clients).filter((id) => isLive(id) || hasTrace(id));
   const hostError = inputs.host_error !== undefined && live.length === 0;
   return {
@@ -56,6 +59,7 @@ function selectPanel(inputs: PanelInputs, windowId: number | null): PanelView {
     prompts: Object.entries(prompts).filter(
       ([, record]) => record.surface === "panel" && record.panel_window_id === windowId,
     ),
+    browser: selectBrowser(clients, live),
     clients: shown.map((id) => ({
       name: clients[id].client_name,
       path: clients[id].client_path,
@@ -67,24 +71,18 @@ function selectPanel(inputs: PanelInputs, windowId: number | null): PanelView {
   };
 }
 
-function clientRow(doc: Document, term: string, value: string): HTMLElement {
-  const row = doc.createElement("div");
-  row.append(textElement(doc, "dt", term), textElement(doc, "dd", value));
-  return row;
-}
-
 function clientBlock(doc: Document, client: ClientView): HTMLElement {
   const block = doc.createElement("dl");
   block.className = "block";
   if (client.exited) {
-    block.append(clientRow(doc, "Client", `${client.name} (exited)`));
+    block.append(termRow(doc, "Client", `${client.name} (exited)`));
     return block;
   }
   block.append(
-    clientRow(doc, "Client", client.name),
-    clientRow(doc, "Path", client.path),
-    clientRow(doc, "Browser", client.label ?? "not recorded"),
-    clientRow(doc, "Tabs", String(client.tabs)),
+    termRow(doc, "Client", client.name),
+    termRow(doc, "Path", client.path),
+    termRow(doc, "Browser", client.label ?? "not recorded"),
+    termRow(doc, "Tabs", String(client.tabs)),
   );
   return block;
 }
@@ -146,14 +144,23 @@ function areaPainter<T>(area: HTMLElement, build: (value: T) => HTMLElement[]): 
   };
 }
 
+// The block "This browser" has its own area at the top of the status, because its
+// form keeps state that a repaint of the status must not rebuild.
 function panelPainter(doc: Document): (view: PanelView) => void {
   const area = (): HTMLElement => doc.createElement("div");
-  const [promptArea, statusArea, logArea, stopArea] = [area(), area(), area(), area()];
+  const [promptArea, browserArea, statusArea, logArea, stopArea] = [
+    area(),
+    area(),
+    area(),
+    area(),
+    area(),
+  ];
   logArea.className = "log";
-  doc.body.replaceChildren(promptArea, statusArea, logArea, stopArea);
+  doc.body.replaceChildren(promptArea, browserArea, statusArea, logArea, stopArea);
   const showPrompts = areaPainter(promptArea, (prompts: PanelView["prompts"]) =>
     prompts.map((open) => renderPromptBlock(doc, open)),
   );
+  const showBrowser = browserPainter(doc, browserArea);
   const showStatus = areaPainter(statusArea, (view: StatusView) => renderStatus(doc, view));
   const showLog = areaPainter(logArea, (calls: CallEntry[]) =>
     calls.length > 0 ? [callTable(doc, calls)] : [],
@@ -161,8 +168,9 @@ function panelPainter(doc: Document): (view: PanelView) => void {
   const showStop = areaPainter(stopArea, (stopNote: boolean) =>
     stopNote ? [textElement(doc, "p", STOP_TEXT)] : [],
   );
-  return ({ hostError, noClient, clients, prompts, calls, stopNote }) => {
+  return ({ hostError, noClient, clients, prompts, browser, calls, stopNote }) => {
     showPrompts(prompts);
+    showBrowser(browser);
     showStatus({ hostError, noClient, clients });
     showLog(calls);
     showStop(stopNote);

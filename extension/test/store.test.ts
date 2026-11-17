@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { labelOk } from "../dist/store.js";
 import {
   bootWorker,
   CLIENT,
   clientGone,
   daemonHello,
   flush,
+  readFixture,
   request,
   responseTo,
   tabOpenTool,
@@ -162,6 +164,51 @@ test("lists is not stored", async (t) => {
   const record = env.chrome.storage.session.data.clients[CLIENT];
   assert.equal("lists" in record, false);
   assert.equal(JSON.stringify(env.chrome.storage.session.data).includes("a.example"), false);
+});
+
+test("a daemon hello stores its profiles, a hello with none keeps them, and [] replaces them", async (t) => {
+  const env = await bootWorker(t);
+  const stored = () => env.chrome.storage.session.data.clients[CLIENT];
+  const withProfiles = readFixture("event_hello_daemon_profiles.json");
+
+  env.port.deliver({ ...withProfiles, client: CLIENT });
+  await flush();
+  assert.deepEqual(stored().profiles, withProfiles.profiles);
+
+  env.port.deliver(daemonHello());
+  await flush();
+  assert.deepEqual(stored().profiles, withProfiles.profiles);
+
+  env.port.deliver({ ...readFixture("event_hello_daemon_profiles_empty.json"), client: CLIENT });
+  await flush();
+  assert.deepEqual(stored().profiles, []);
+});
+
+test("a profiles entry that is not a directory and a name is dropped", async (t) => {
+  const env = await bootWorker(t);
+  const profiles = [
+    { directory: "A", name: "a" },
+    { directory: 7, name: "x" },
+    "y",
+    null,
+    { directory: "B" },
+  ];
+  env.port.deliver(daemonHello({ profiles }));
+  await flush();
+  assert.deepEqual(env.chrome.storage.session.data.clients[CLIENT].profiles, [
+    { directory: "A", name: "a" },
+  ]);
+});
+
+test("labelOk counts code points", () => {
+  const family = "👨‍👩‍👧"; // 5 code points, 8 UTF-16 units.
+  assert.equal(labelOk(""), false);
+  assert.equal(labelOk("x"), true);
+  assert.equal(labelOk("a".repeat(40)), true);
+  assert.equal(labelOk("a".repeat(41)), false);
+  assert.equal(labelOk(family.repeat(8)), true);
+  assert.equal(family.repeat(8).length, 64);
+  assert.equal(labelOk(`${family.repeat(8)}a`), false);
 });
 
 test("gone, then hello, then not gone", async (t) => {

@@ -3,16 +3,20 @@ import { test } from "node:test";
 import { PROTOCOL_VERSION } from "../dist/proto.js";
 import {
   BIND_ARGS,
+  bindPicks,
   bindPrompt,
   bindResult,
   bindResults,
+  bootPicker,
   bootWorker,
   BROWSER,
   CLIENT,
   clientGone,
   connectPanel,
+  daemonHello,
   type Env,
   EXTENSION_ORIGIN,
+  fakeChrome,
   type FakeChrome,
   flush,
   FIRST_WINDOW,
@@ -721,4 +725,63 @@ test("an answer after a restart goes through", async (t) => {
   await answered(env.chrome, "confirmed");
   assert.deepEqual(bindResults(env.port), [bindResult("confirmed")]);
   assert.deepEqual(data(env).prompts, {});
+});
+
+const PICK = { type: "bind_pick", profile_directory: "Profile 1", label: "Work-2" };
+
+async function picked(env: Env, message: unknown) {
+  await env.chrome.runtime.sendMessage(message);
+  await flush();
+}
+
+test("a bind_pick message sends one bind_pick with the stored browser_id and no client", async (t) => {
+  const env = await bootPicker(t);
+  env.port.deliver(daemonHello());
+  await flush();
+
+  await picked(env, { ...PICK, client: CLIENT });
+
+  assert.deepEqual(bindPicks(env.port), [
+    {
+      v: PROTOCOL_VERSION,
+      type: "event",
+      name: "bind_pick",
+      browser_id: BROWSER,
+      profile_directory: "Profile 1",
+      label: "Work-2",
+    },
+  ]);
+});
+
+test("a bind_pick with no live client sends nothing", async (t) => {
+  const env = await bootPicker(t);
+  await picked(env, PICK);
+  assert.deepEqual(bindPicks(env.port), []);
+
+  env.port.deliver(daemonHello());
+  await flush();
+  env.port.deliver(clientGone());
+  await flush();
+  await picked(env, PICK);
+  assert.deepEqual(bindPicks(env.port), []);
+});
+
+const BAD_PICKS: unknown[] = [
+  { type: "bind_pick", label: "Work-2" },
+  { ...PICK, profile_directory: "" },
+  { ...PICK, profile_directory: 7 },
+  { ...PICK, label: "" },
+  { ...PICK, label: "a".repeat(41) },
+  { ...PICK, label: 7 },
+  { profile_directory: "Profile 1", label: "Work-2" },
+];
+
+test("malformed bind_pick messages send nothing", async (t) => {
+  const env = await bootPicker(t);
+  env.port.deliver(daemonHello());
+  await flush();
+  const { writes } = env.chrome.storage.session;
+  for (const message of BAD_PICKS) await picked(env, message);
+  assert.deepEqual(bindPicks(env.port), []);
+  assert.equal(env.chrome.storage.session.writes, writes);
 });

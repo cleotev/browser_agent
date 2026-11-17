@@ -46,11 +46,12 @@ type timings struct {
 	startedRead   chan<- struct{}  // If not nil, the launch window sends on it when started becomes true, with no wait for a taker.
 	progressEvery time.Duration    // The gap between progress notes on an open prompt.
 	tokenRead     chan<- struct{}  // If not nil, waitRun sends on it after it reads the token and makes its ticker or none, with no wait for a taker.
+	pickDone      chan<- struct{}  // If not nil, the handler of each bind_pick sends on it when it ends, with no wait for a taker.
 }
 
 // defaultTimings returns the timings of a normal run. Spec 17.1 sets all of them but
 // serveWait and progressEvery, which are choices of this code, and windowEnd,
-// startedRead, and tokenRead, which only a test sets.
+// startedRead, tokenRead, and pickDone, which only a test sets.
 func defaultTimings() timings {
 	return timings{
 		startWait:   2 * time.Second,
@@ -62,6 +63,18 @@ func defaultTimings() timings {
 
 		launchWait:    15 * time.Second,
 		progressEvery: 5 * time.Second,
+	}
+}
+
+// notify sends on ch if ch is not nil and has a taker or a free slot. It is for
+// the test channels of timings: the daemon does not wait for the test.
+func notify(ch chan<- struct{}) {
+	if ch == nil {
+		return
+	}
+	select {
+	case ch <- struct{}{}:
+	default:
 	}
 }
 
