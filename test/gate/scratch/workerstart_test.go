@@ -3,7 +3,6 @@
 package scratch
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"net/url"
@@ -14,8 +13,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/cleotev/browser_agent/internal/proto"
 )
 
 // startDriver runs a worker of the harness under node with a fake chrome. Its
@@ -103,6 +100,8 @@ func TestWorkerStartRules(t *testing.T) {
 	if err := os.WriteFile(driver, []byte(startDriver), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// The error text holds the word attached, so the old byte search of the log would
+	// have taken it as the attached line.
 	const attachError = "Another debugger is already attached to the tab with id: 7."
 	cases := []struct {
 		name        string
@@ -124,12 +123,12 @@ func TestWorkerStartRules(t *testing.T) {
 		worker := filepath.Join(repoPath(t, rel), "worker.js")
 		for _, c := range cases {
 			t.Run(filepath.Base(rel)+"/"+c.name, func(t *testing.T) {
+				t.Parallel() // Each run is its own node process.
 				r := runWorker(t, node, driver, worker, c.attachError, c.steps...)
 				if !slices.Equal(r.LoadTimers, []int{2000}) {
 					t.Errorf("timers at load = %v, want [2000]", r.LoadTimers)
 				}
-				var starts, runErrors []string
-				var data []byte
+				var starts, runErrors, bodies []string
 				for _, m := range r.Said {
 					if strings.HasPrefix(m, "startup") {
 						starts = append(starts, m)
@@ -141,8 +140,9 @@ func TestWorkerStartRules(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					data = proto.AppendNative(data, body)
+					bodies = append(bodies, string(body))
 				}
+				data := nativeLog(bodies...)
 				if !slices.Equal(starts, c.starts) {
 					t.Errorf("start lines = %q, want %q", starts, c.starts)
 				}
@@ -160,10 +160,6 @@ func TestWorkerStartRules(t *testing.T) {
 				}
 				if len(runErrors) != 1 || !strings.Contains(runErrors[0], c.attachError) {
 					t.Errorf("run errors %q, want one with %q", runErrors, c.attachError)
-				}
-				// The old match, a byte search for the word, would have passed this log.
-				if !bytes.Contains(data, []byte("attached")) {
-					t.Errorf("no word attached in %q", r.Said)
 				}
 			})
 		}

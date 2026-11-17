@@ -32,25 +32,6 @@ func debugBed(t *testing.T, mode string) (*realBed, DebugOptions) {
 	return b, DebugOptions{ExtID: "abc", Owner: os.Getpid(), Timeout: 3 * time.Second}
 }
 
-// evaluates returns the Runtime.evaluate calls in a fake Chrome log.
-func evaluates(list []gatetest.Entry) []gatetest.Entry {
-	var calls []gatetest.Entry
-	for _, e := range list {
-		if e.Event == "cdp" && e.Method == "Runtime.evaluate" {
-			calls = append(calls, e)
-		}
-	}
-	return calls
-}
-
-func exprs(calls []gatetest.Entry) []string {
-	var list []string
-	for _, e := range calls {
-		list = append(list, e.Expr)
-	}
-	return list
-}
-
 // checkLines checks a line for each file whose value is its source text, which is
 // what the fake Chrome gives.
 func checkLines(t *testing.T, out string, files, sources []string) {
@@ -74,18 +55,6 @@ func checkLines(t *testing.T, out string, files, sources []string) {
 	}
 }
 
-// checkChromeGone checks that the run started one Chrome and that it is dead.
-func checkChromeGone(t *testing.T, b *realBed, list []gatetest.Entry) {
-	t.Helper()
-	pids := gatetest.StartedPids(list)
-	if len(pids) != 1 {
-		t.Fatalf("pids = %v", pids)
-	}
-	if _, alive := b.procs.Info(pids[0]); alive {
-		t.Errorf("pid %d is alive", pids[0])
-	}
-}
-
 func TestDebugEvaluatesEachFile(t *testing.T) {
 	b, o := debugBed(t, "ok")
 	o.Files = []string{snippet(t, "a.js", "chrome.runtime.id"), snippet(t, "b.js", "1 + 1")}
@@ -102,8 +71,8 @@ func TestDebugEvaluatesEachFile(t *testing.T) {
 	}
 	// The probe runs first, in the session of the files.
 	calls := evaluates(list)
-	if len(calls) == 0 || calls[0].Expr != apiProbe {
-		t.Errorf("evaluates = %q, want the probe first", exprs(calls))
+	if got, want := exprs(calls), []string{apiProbe, "chrome.runtime.id", "1 + 1"}; !slices.Equal(got, want) {
+		t.Errorf("evaluates = %q, want %q", got, want)
 	}
 	for _, e := range calls {
 		if e.Session != "session-worker-1" {
@@ -174,13 +143,7 @@ func TestDebugNoWorker(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "no worker target") {
 		t.Fatalf("err = %v", err)
 	}
-	pids := gatetest.StartedPids(gatetest.ReadLog(t, b.log))
-	if len(pids) != 1 {
-		t.Fatalf("pids = %v", pids)
-	}
-	if _, alive := b.procs.Info(pids[0]); alive {
-		t.Errorf("pid %d is alive", pids[0])
-	}
+	checkChromeGone(t, b, gatetest.ReadLog(t, b.log))
 }
 
 // Chrome can take the attach before the worker has its API (#165). A failed probe
@@ -216,14 +179,9 @@ func TestDebugNoAPI(t *testing.T) {
 		t.Errorf("output = %q", out.String())
 	}
 	list := gatetest.ReadLog(t, b.log)
-	calls := evaluates(list)
-	if len(calls) == 0 {
-		t.Error("no probe")
-	}
-	for _, e := range calls {
-		if e.Expr != apiProbe {
-			t.Errorf("evaluated %q", e.Expr)
-		}
+	got := exprs(evaluates(list))
+	if len(got) == 0 || slices.ContainsFunc(got, func(e string) bool { return e != apiProbe }) {
+		t.Errorf("evaluates = %q, want only probes", got)
 	}
 	checkChromeGone(t, b, list)
 }

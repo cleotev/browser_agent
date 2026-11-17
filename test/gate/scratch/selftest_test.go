@@ -12,7 +12,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cleotev/browser_agent/internal/proto"
 	"github.com/cleotev/browser_agent/test/gate/internal/gatetest"
 )
 
@@ -179,15 +178,6 @@ func TestSelfTestFailedSaveKeepsFailure(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "press failed") || !strings.Contains(err.Error(), "no .png: no window") {
 		t.Fatalf("err = %v", err)
 	}
-}
-
-// nativeLog writes each body as the stub host logs it: a native frame for each message.
-func nativeLog(bodies ...string) []byte {
-	var data []byte
-	for _, body := range bodies {
-		data = proto.AppendNative(data, []byte(body))
-	}
-	return data
 }
 
 // Only a worker line that is the attached line counts, not a line that holds the word.

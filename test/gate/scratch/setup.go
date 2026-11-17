@@ -164,19 +164,19 @@ const apiProbe = "typeof globalThis.chrome?.debugger"
 
 // waitValue evaluates expression in a session until it gives want, up to the Ready
 // limit. A failed call means not yet: it can land during a navigation, or before the
-// worker has its API. Only a closed pipe or an ended client ends the wait early. Each
-// call has at most the time that is left, so one late reply cannot stretch the wait,
-// and an error at the limit names the last answer.
+// worker has its API. Only an ended client, by a closed pipe or a bad message, ends
+// the wait early. Each call has the time that is left, but at least one poll step, so
+// a late reply cannot stretch the wait by more than that. An error at the limit names
+// the last answer.
 func (p *pipeRun) waitValue(session, what, expression, want string) error {
 	h, t := p.h, p.h.timing
 	deadline := h.clock.Now().Add(t.Ready)
-	last, ended := "no answer", false
+	var last string
 	err := h.poll(t.Ready, what, func() (bool, error) {
 		limit := min(t.Reply, max(deadline.Sub(h.clock.Now()), t.Poll))
 		got, err := p.evalValue(limit, session, expression)
 		if err != nil {
-			if errors.Is(err, errCDPClosed) || p.cdp.failed() {
-				ended = true
+			if p.cdp.failed() {
 				return false, err
 			}
 			last = err.Error()
@@ -185,10 +185,10 @@ func (p *pipeRun) waitValue(session, what, expression, want string) error {
 		last = fmt.Sprintf("%q", got)
 		return got == want, nil
 	})
-	if err != nil && !ended {
-		return fmt.Errorf("%w; last answer: %s", err, last)
+	if err == nil || p.cdp.failed() {
+		return err
 	}
-	return err
+	return fmt.Errorf("%w; last answer: %s", err, last)
 }
 
 // poll runs check until it reports done, up to limit. A check error ends it.

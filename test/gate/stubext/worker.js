@@ -11,11 +11,11 @@ async function run() {
   say('attached');
 }
 
-// One run for each worker. On Chrome 157.0.8103.79 the worker started and got no
-// runtime.onStartup in 2 of 4 self-tests (#165), as run 3 of the bar study did on
-// Chrome 156, so a timer starts the run too, as in test/gate/barstudy/worker.js. Only
-// the load of the setup run is an install, and that run must not attach. A start that
-// Chrome reports as an update still gets the timer.
+// One run for each worker. Chrome 157.0.8103.79 sent no runtime.onStartup in 2 of 4
+// self-tests (#165). Run 3 of the bar study had the same fault on Chrome 156. So a
+// timer starts the run too, as in test/gate/barstudy/worker.js. Only the load of the
+// setup run is an install, and that run must not attach. A start that Chrome reports
+// as an update still gets the timer.
 let begun = false;
 let installed = false;
 function begin(by) {
