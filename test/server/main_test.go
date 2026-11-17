@@ -161,23 +161,33 @@ func TestLogShowsThreeHeaders(t *testing.T) { // T-S1
 	}
 }
 
-// HTTP/1.0 may leave out Host. Go answers 400 to an HTTP/1.1 request with no Host,
-// so this is the only way to get a null host.
-func TestLogHostNullForHTTP10(t *testing.T) {
-	base, sink := startServer(t, Options{})
-	conn, err := net.DialTimeout("tcp", baseURL(t, base).Host, waitLimit)
+// rawGet sends request as it is on a new connection to addr, so no client code
+// cleans it first, and returns all the server sends until it closes the connection.
+func rawGet(t *testing.T, addr, request string) []byte {
+	t.Helper()
+	conn, err := net.DialTimeout("tcp", addr, waitLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	fmt.Fprint(conn, "GET /text.html HTTP/1.0\r\n\r\n")
+	if _, err := io.WriteString(conn, request); err != nil {
+		t.Fatalf("%q: %v", request, err)
+	}
 	if err := conn.SetReadDeadline(time.Now().Add(waitLimit)); err != nil {
 		t.Fatal(err)
 	}
 	raw, err := io.ReadAll(conn)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("%q: %v", request, err)
 	}
+	return raw
+}
+
+// HTTP/1.0 may leave out Host. Go answers 400 to an HTTP/1.1 request with no Host,
+// so this is the only way to get a null host.
+func TestLogHostNullForHTTP10(t *testing.T) {
+	base, sink := startServer(t, Options{})
+	raw := rawGet(t, baseURL(t, base).Host, "GET /text.html HTTP/1.0\r\n\r\n")
 	if !bytes.HasPrefix(raw, []byte("HTTP/1.0 200 ")) {
 		t.Errorf("response starts %q", raw[:min(len(raw), 40)])
 	}
@@ -382,10 +392,7 @@ func TestPathEscapeRefused(t *testing.T) { // T-S11
 		t.Fatal(err)
 	}
 	base, _ := startServer(t, Options{Pages: pages})
-	u, err := url.Parse(base)
-	if err != nil {
-		t.Fatal(err)
-	}
+	host := baseURL(t, base).Host
 	for _, target := range []string{
 		"/../secret.txt",
 		"/%2e%2e/secret.txt",
@@ -394,20 +401,7 @@ func TestPathEscapeRefused(t *testing.T) { // T-S11
 		"/a/../../secret.txt",
 		`/..\secret.txt`,
 	} {
-		// A raw connection, so no client code cleans the path first.
-		conn, err := net.DialTimeout("tcp", u.Host, waitLimit)
-		if err != nil {
-			t.Fatal(err)
-		}
-		fmt.Fprintf(conn, "GET %s HTTP/1.1\r\nHost: %s\r\nConnection: close\r\n\r\n", target, u.Host)
-		if err := conn.SetReadDeadline(time.Now().Add(waitLimit)); err != nil {
-			t.Fatal(err)
-		}
-		raw, err := io.ReadAll(conn)
-		conn.Close()
-		if err != nil {
-			t.Fatalf("%s: %v", target, err)
-		}
+		raw := rawGet(t, host, fmt.Sprintf("GET %s HTTP/1.1\r\nHost: %s\r\nConnection: close\r\n\r\n", target, host))
 		if bytes.Contains(raw, []byte(secret)) || bytes.HasPrefix(raw, []byte("HTTP/1.1 200")) {
 			t.Errorf("%s: got %q", target, raw)
 		}
@@ -580,28 +574,29 @@ func TestRunLogFileOpenFails(t *testing.T) {
 }
 
 func TestRunBadFlag(t *testing.T) { // T-S14
-	for _, args := range [][]string{
-		{"--no-such-flag"},
-		{"--slow-delay", "soon"},
-		{"--slow-delay", "0"},
-		{"--slow-delay", "-1s"},
-		{"stray"},
-		{"--addr6", "[::1]:80"},
-		{"--addr6", "localhost"},
-		{"--addr6", "::1]"},
-		{"--addr6", "127.0.0.1"}, // The host of --addr.
+	// Each want is the error line, which the usage does not repeat.
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"--no-such-flag"}, "flag provided but not defined: -no-such-flag"},
+		{[]string{"--slow-delay", "soon"}, `invalid value "soon" for flag -slow-delay: parse error`},
+		{[]string{"--slow-delay", "0"}, "--slow-delay must be above 0, got 0s"},
+		{[]string{"--slow-delay", "-1s"}, "--slow-delay must be above 0, got -1s"},
+		{[]string{"stray"}, `unexpected argument "stray"`},
+		{[]string{"--addr6", "[::1]:80"}, `--addr6 must be an IP address with no port, such as [::1], got "[::1]:80"`},
+		{[]string{"--addr6", "localhost"}, `--addr6 must be an IP address with no port, such as [::1], got "localhost"`},
+		{[]string{"--addr6", "::1]"}, `--addr6 must be an IP address with no port, such as [::1], got "::1]"`},
+		// The host of --addr.
+		{[]string{"--addr6", "127.0.0.1"}, `--addr6 must differ from the host of --addr, got "127.0.0.1"`},
 	} {
 		var stderr bytes.Buffer
-		code := run(t.Context(), append([]string{"--addr", "127.0.0.1:0"}, args...), io.Discard, &stderr)
+		code := run(t.Context(), append([]string{"--addr", "127.0.0.1:0"}, tc.args...), io.Discard, &stderr)
 		if code != 2 {
-			t.Errorf("%q: exit %d", args, code)
+			t.Errorf("%q: exit %d", tc.args, code)
 		}
-		if stderr.Len() == 0 {
-			t.Errorf("%q: nothing on stderr", args)
-		}
-		// The usage names the flag -addr6, so only the error says --addr6.
-		if args[0] == "--addr6" && !strings.Contains(stderr.String(), "--addr6 must ") {
-			t.Errorf("%q: stderr %q does not name --addr6", args, stderr.String())
+		if !strings.Contains(stderr.String(), tc.want+"\n") {
+			t.Errorf("%q: stderr %q does not hold %s", tc.args, stderr.String(), tc.want)
 		}
 	}
 }
@@ -724,19 +719,9 @@ func TestRunHandsOnReport(t *testing.T) {
 	if line.Host == nil || *line.Host != host {
 		t.Errorf("line %q, want host %s", lines[0], host)
 	}
-	// The path is the request as sent, so the key order stays.
+	// The path is the request as sent, so every key and the key order stay.
 	if line.Path != target {
 		t.Errorf("path %q, want %q", line.Path, target)
-	}
-	u, err := url.Parse(line.Path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	q := u.Query()
-	for k, v := range map[string]string{"page": "frame_inner", "ev": "input", "id": "frame-name", "trusted": "true", "v": "LBA-FRAME-1"} {
-		if got := q.Get(k); got != v {
-			t.Errorf("%s=%q, want %q", k, got, v)
-		}
 	}
 }
 

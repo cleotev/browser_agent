@@ -151,8 +151,8 @@ func parseFlags(args []string, stderr io.Writer) (config, error) {
 	if err := fs.Parse(args); err != nil {
 		return c, err
 	}
-	addr6, err6 := host6(raw6)
-	var err error
+	var err, err6 error
+	c.addr6, err6 = host6(raw6)
 	switch {
 	case fs.NArg() != 0:
 		err = fmt.Errorf("unexpected argument %q", fs.Arg(0))
@@ -161,7 +161,7 @@ func parseFlags(args []string, stderr io.Writer) (config, error) {
 		err = fmt.Errorf("--slow-delay must be above 0, got %s", c.slowDelay)
 	case err6 != nil:
 		err = err6
-	case sameIP(c.addr, addr6):
+	case sameIP(c.addr, c.addr6):
 		// The second bind could never succeed, and port 0 would spin through every try.
 		err = fmt.Errorf("--addr6 must differ from the host of --addr, got %q", raw6)
 	}
@@ -169,7 +169,6 @@ func parseFlags(args []string, stderr io.Writer) (config, error) {
 		fmt.Fprintln(stderr, err)
 		fs.Usage()
 	}
-	c.addr6 = addr6
 	return c, err
 }
 
@@ -191,10 +190,11 @@ func host6(v string) (string, error) {
 }
 
 // sameIP reports whether host is the IP host of addr. An addr that does not split
-// or has a name for a host never matches; the bind reports those.
+// or has a name for a host never matches; the bind reports those. An empty host is
+// no IP, so it never matches either.
 func sameIP(addr, host string) bool {
 	h, _, err := net.SplitHostPort(addr)
-	if err != nil || host == "" {
+	if err != nil {
 		return false
 	}
 	ip := net.ParseIP(h)
@@ -207,11 +207,12 @@ type listenFunc func(network, address string) (net.Listener, error)
 // maxBindTries is how many free ports bind tries before it gives up.
 const maxBindTries = 10
 
-// bind listens on addr, then on host6 with the port that addr got, so one port
-// serves both hosts. An empty host6 gives one listener. When addr asks for a free
-// port and that port is in use on host6, bind closes the first listener and tries
-// a new port, maxBindTries times in all. On an error, no listener stays open.
-func bind(listen listenFunc, addr, host6 string) ([]net.Listener, error) {
+// bind listens on addr, then on the host second with the port that addr got, so
+// one port serves both hosts. An empty second gives one listener. When addr asks
+// for a free port and that port is in use on second, bind closes the first
+// listener and tries a new port, maxBindTries times in all. On an error, no
+// listener stays open.
+func bind(listen listenFunc, addr, second string) ([]net.Listener, error) {
 	_, want, err := net.SplitHostPort(addr)
 	if err != nil {
 		return nil, err
@@ -222,7 +223,7 @@ func bind(listen listenFunc, addr, host6 string) ([]net.Listener, error) {
 		if err != nil {
 			return nil, err
 		}
-		if host6 == "" {
+		if second == "" {
 			return []net.Listener{ln}, nil
 		}
 		_, got, err := net.SplitHostPort(ln.Addr().String())
@@ -230,12 +231,12 @@ func bind(listen listenFunc, addr, host6 string) ([]net.Listener, error) {
 			_ = ln.Close()
 			return nil, err
 		}
-		ln6, err := listen("tcp", net.JoinHostPort(host6, got))
+		ln6, err := listen("tcp", net.JoinHostPort(second, got))
 		if err == nil {
 			return []net.Listener{ln, ln6}, nil
 		}
 		_ = ln.Close()
-		// The *net.OpError names the address of host6.
+		// The *net.OpError names the address on the second host.
 		if !free || !errors.Is(err, syscall.EADDRINUSE) {
 			return nil, err
 		}

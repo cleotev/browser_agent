@@ -92,9 +92,9 @@ func m2Stems() []string {
 	return slices.Sorted(maps.Keys(m2Pages))
 }
 
-// scriptOf checks the skeleton (rule 1, except the stem in the title) and that the
-// page has one plain script as the last element of the body (rule 2). It returns
-// the text of that script.
+// scriptOf checks the skeleton, except the stem in the title, and that the page has
+// one plain script as the last element of the body. It returns the text of that
+// script.
 func scriptOf(t *testing.T, html string) string {
 	t.Helper()
 	if head := m2Head[:strings.Index(m2Head, "%s")]; !strings.HasPrefix(html, head) {
@@ -120,7 +120,8 @@ func scriptOf(t *testing.T, html string) string {
 	return html[start+len("<script>\n") : len(html)-len(m2Tail)]
 }
 
-// listens returns the listener line of rule 9 for each event type.
+// listens returns, for each event type, the one-line document listener that reports
+// the event under its own type.
 func listens(types ...string) []string {
 	lines := make([]string, len(types))
 	for i, typ := range types {
@@ -176,13 +177,20 @@ func domWrites(script string) []string {
 var inlineHandlerRE = regexp.MustCompile(`(?i)<[a-z][a-z0-9-]*\b[^>]*\son[a-z]+\s*=`)
 
 var (
-	m2IDRE       = regexp.MustCompile(`\sid="([^"]*)"`)
+	// m2IDRE finds an id attribute. HTML also reads an attribute that follows a
+	// quoted value or a slash with no space between, so those count too.
+	m2IDRE       = regexp.MustCompile(`[\s"'/]id="([^"]*)"`)
 	getByIDRE    = regexp.MustCompile(`getElementById\("([^"]*)"\)`)
 	listenerRE   = regexp.MustCompile(`addEventListener\("([a-z]+)", function \(e\) \{ report\("([a-z]+)"`)
-	pageKeyRE    = regexp.MustCompile(`page: "([^"]*)"`)
 	m2HeadRestRE = regexp.MustCompile(`^(<style>\n[^<]*</style>\n)?$`)
-	iframeRE     = regexp.MustCompile(`<iframe\b[^>]*>`)
+	formRE       = regexp.MustCompile(`(?s)<form\b.*?</form>`)
+	readmeM2RE   = regexp.MustCompile("`m2/([^`]*\\.html)`")
 )
+
+// pinnedTokens are counted in each m2 page. A page holds each token as often as its
+// report function and its snippets together do, so a listener, fetch, src, frame
+// load, or iframe that its spec does not pin fails.
+var pinnedTokens = []string{"addEventListener(", "fetch(", "src=", "location.replace(", "<iframe"}
 
 // m2Spec pins one page. ids lists every id="..." of the page in page order. Each
 // snippet must be in the page as it is.
@@ -194,34 +202,13 @@ type m2Spec struct {
 
 // The frames of frame_top and frame_nested_mid load frame_inner.html. The script
 // cannot write a src attribute, so it replaces the location of the empty frame.
+// pinnedTokens holds frame_top, frame_nested, and frame_nested_mid to one iframe, no
+// src, and one replace.
 const (
 	innerOnLocalhost = `frames[0].location.replace("http://localhost:" + location.port + "/m2/frame_inner.html");`
 	midOnLocalhost   = `frames[0].location.replace("http://localhost:" + location.port + "/m2/frame_nested_mid.html");`
 	innerOnIPv6      = `frames[0].location.replace("http://[::1]:" + location.port + "/m2/frame_inner.html");`
 )
-
-// frameCheck checks a page whose script loads its one frame: the iframe has no src,
-// and the script runs replace once, as line.
-func frameCheck(line string) func(*testing.T, string) {
-	return func(t *testing.T, html string) {
-		t.Helper()
-		tags := iframeRE.FindAllString(html, -1)
-		if len(tags) != 1 || strings.Contains(tags[0], "src=") {
-			t.Errorf("want one iframe with no src, got %q", tags)
-		}
-		if n := strings.Count(html, "location.replace("); n != 1 || !strings.Contains(html, line) {
-			t.Errorf("%d replace calls, want one: %s", n, line)
-		}
-	}
-}
-
-// loadOnly checks that a page has no listener but the load listener.
-func loadOnly(t *testing.T, html string) {
-	t.Helper()
-	if n := strings.Count(html, "addEventListener("); n != 1 {
-		t.Errorf("%d listeners, want only the load listener", n)
-	}
-}
 
 func longIDs() []string {
 	ids := make([]string, 250)
@@ -363,7 +350,6 @@ var m2Pages = map[string]m2Spec{
 			`<p>LBA-ONLOAD: this page shows an alert when it loads.</p>`,
 			`window.addEventListener("load", function () { report("load"); alert("LBA-ONLOAD-1"); report("alert"); });`,
 		},
-		check: loadOnly,
 	},
 	"frame_top": {
 		ids: []string{"frame"},
@@ -373,7 +359,6 @@ var m2Pages = map[string]m2Spec{
 			loadLine,
 		),
 		check: func(t *testing.T, html string) {
-			frameCheck(innerOnLocalhost)(t, html)
 			if strings.Contains(html, "<input") {
 				t.Error("the top page has an input field")
 			}
@@ -403,7 +388,6 @@ var m2Pages = map[string]m2Spec{
 			midOnLocalhost,
 			loadLine,
 		),
-		check: frameCheck(midOnLocalhost),
 	},
 	"frame_nested_mid": {
 		ids: []string{"frame"},
@@ -412,7 +396,6 @@ var m2Pages = map[string]m2Spec{
 			innerOnIPv6,
 			loadLine,
 		),
-		check: frameCheck(innerOnIPv6),
 	},
 	"frame_foreign": {
 		ids: []string{"frame"},
@@ -420,7 +403,6 @@ var m2Pages = map[string]m2Spec{
 			`<iframe id="frame" title="Foreign frame" src="https://example.com/" width="700" height="400"></iframe>`,
 			loadLine,
 		},
-		check: loadOnly,
 	},
 	"shadow": {
 		ids: []string{"open-host", "open-button", "closed-host", "closed-button", "slot-host", "slot-button"},
@@ -485,7 +467,7 @@ var m2Pages = map[string]m2Spec{
 		),
 		check: func(t *testing.T, html string) {
 			// With one field and no submit button, Enter submits the form.
-			form := regexp.MustCompile(`(?s)<form\b.*?</form>`).FindAllString(html, -1)
+			form := formRE.FindAllString(html, -1)
 			if len(form) != 1 || strings.Count(form[0], "<input") != 1 || strings.Contains(form[0], "<button") || strings.Contains(form[0], "submit") {
 				t.Errorf("want one form with one input and no submit button, got %q", form)
 			}
@@ -523,9 +505,6 @@ var m2Pages = map[string]m2Spec{
 			}
 			if !strings.Contains(html, "<body>\n"+lines.String()+"<script>\n") {
 				t.Error("the body is not the 250 button lines, one per line, b1 to b250")
-			}
-			if n := strings.Count(html, "addEventListener("); n != 2 {
-				t.Errorf("%d listeners, want load and one delegated click listener", n)
 			}
 		},
 	},
@@ -600,7 +579,6 @@ var m2Pages = map[string]m2Spec{
 			loadLine,
 		},
 		check: func(t *testing.T, html string) {
-			loadOnly(t, html)
 			if n := interactive(html); n != 0 {
 				t.Errorf("%d interactive items, want 0", n)
 			}
@@ -618,14 +596,33 @@ var m2Pages = map[string]m2Spec{
 	},
 }
 
-// domWriters are the only pages whose script may change the DOM, each with its reason.
-var domWriters = map[string]string{
-	"timer":           "adds a button 2 s after load (UC11)",
-	"delayed":         "shows LBA-LATER and enables #later after 3 s (UC19)",
-	"dialog":          "named in criterion 4 of #122; it writes nothing in this design",
-	"dialog_onload":   "named in criterion 4 of #122; it writes nothing in this design",
-	"password_toggle": "changes the field type to text (I6)",
-	"drag":            "the box follows the drag (UC15)",
+// domWriter is the reason a page may change the DOM, and writes is what domWrites
+// finds in its script, so a page that adds a write of another rule fails too.
+type domWriter struct {
+	reason string
+	writes []string
+}
+
+// domWriters are the only pages whose script may change the DOM.
+var domWriters = map[string]domWriter{
+	"timer": {
+		reason: "adds a button 2 s after load (UC11)",
+		writes: []string{"property write: .type = ", "node call: .createElement("},
+	},
+	"delayed": {
+		reason: "shows LBA-LATER and enables #later after 3 s (UC19)",
+		writes: []string{"property write: .textContent = "},
+	},
+	"dialog":        {reason: "named in criterion 4 of #122; it writes nothing in this design"},
+	"dialog_onload": {reason: "named in criterion 4 of #122; it writes nothing in this design"},
+	"password_toggle": {
+		reason: "changes the field type to text (I6)",
+		writes: []string{"property write: .type = "},
+	},
+	"drag": {
+		reason: "the box follows the drag (UC15)",
+		writes: []string{"class, style, or dataset: .style"},
+	},
 }
 
 func TestM2Pages(t *testing.T) {
@@ -645,17 +642,17 @@ func TestM2Pages(t *testing.T) {
 				t.Error(`the script has no report("load"`)
 			}
 
+			// With no id twice in the spec, a page that has an id twice fails the
+			// comparison of the id lists.
+			if s := slices.Sorted(slices.Values(spec.ids)); len(slices.Compact(s)) != len(spec.ids) {
+				t.Errorf("the spec lists an id twice: %q", spec.ids)
+			}
 			var ids []string
 			for _, m := range m2IDRE.FindAllStringSubmatch(html, -1) {
 				ids = append(ids, m[1])
 			}
 			if !slices.Equal(ids, spec.ids) {
 				t.Errorf("ids %q, want %q", ids, spec.ids)
-			}
-			for _, id := range spec.ids {
-				if n := strings.Count(html, `id="`+id+`"`); n != 1 {
-					t.Errorf(`id="%s" appears %d times`, id, n)
-				}
 			}
 			for _, s := range spec.snippets {
 				if !strings.Contains(html, s) {
@@ -673,18 +670,19 @@ func TestM2Pages(t *testing.T) {
 				}
 			}
 
-			// Rule 4: no outside resource. Rule 5: ASCII.
-			for _, bad := range []string{"<img", "<link", "<object", "<embed", "url(", "@import"} {
-				if strings.Contains(strings.ToLower(html), bad) {
-					t.Errorf("page holds %s", bad)
+			pinned := fmt.Sprintf(reportFunc, stem) + strings.Join(spec.snippets, "\n")
+			for _, tok := range pinnedTokens {
+				if got, want := strings.Count(html, tok), strings.Count(pinned, tok); got != want {
+					t.Errorf("%s appears %d times, want %d as in the report function and the snippets", tok, got, want)
 				}
 			}
-			wantSrc := 0
-			if stem == "frame_same" || stem == "frame_foreign" {
-				wantSrc = 1
-			}
-			if n := strings.Count(html, "src="); n != wantSrc {
-				t.Errorf("%d src attributes, want %d", n, wantSrc)
+
+			// No outside resource, and ASCII only.
+			lower := strings.ToLower(html)
+			for _, bad := range []string{"<img", "<link", "<object", "<embed", "url(", "@import"} {
+				if strings.Contains(lower, bad) {
+					t.Errorf("page holds %s", bad)
+				}
 			}
 			for i := 0; i < len(html); i++ {
 				if html[i] >= utf8.RuneSelf {
@@ -712,19 +710,6 @@ func TestM2PagesMatchDirectory(t *testing.T) {
 	}
 }
 
-func TestM2PagesDeclareUTF8(t *testing.T) {
-	for _, name := range m2Files(t) {
-		html := page(t, "/m2/"+name)
-		// The HTML standard wants the declaration in the first 1,024 bytes.
-		if i := strings.Index(html, `<meta charset="utf-8">`); i < 0 || i > 1024 {
-			t.Errorf("%s: meta charset at %d", name, i)
-		}
-		if !utf8.ValidString(html) {
-			t.Errorf("%s: not valid UTF-8", name)
-		}
-	}
-}
-
 func TestM2PagesInReadme(t *testing.T) {
 	root, err := repo.Root()
 	if err != nil {
@@ -741,51 +726,41 @@ func TestM2PagesInReadme(t *testing.T) {
 			t.Errorf("test/README.md does not name `m2/%s`", f)
 		}
 	}
-	for _, m := range regexp.MustCompile("`m2/([^`]*\\.html)`").FindAllStringSubmatch(readme, -1) {
+	for _, m := range readmeM2RE.FindAllStringSubmatch(readme, -1) {
 		if !slices.Contains(files, m[1]) {
 			t.Errorf("test/README.md names `m2/%s`, which does not exist", m[1])
 		}
 	}
 }
 
+// The report function holds the page key, so its key is the stem, and the page has
+// no other.
 func TestM2ReportFunction(t *testing.T) {
 	for _, stem := range m2Stems() {
 		t.Run(stem, func(t *testing.T) {
-			script := scriptOf(t, m2Page(t, stem))
+			html := m2Page(t, stem)
+			script := scriptOf(t, html)
 			if !strings.HasPrefix(script, fmt.Sprintf(reportFunc, stem)) {
 				t.Error("the script does not start with the report function")
 			}
 			if n := strings.Count(script, "function report("); n != 1 {
 				t.Errorf("%d report functions", n)
 			}
+			if n := strings.Count(html, `page: "`); n != 1 {
+				t.Errorf("%d page keys, want 1", n)
+			}
 		})
 	}
 }
 
-func TestM2PageKeyIsStem(t *testing.T) {
-	for _, stem := range m2Stems() {
-		keys := pageKeyRE.FindAllStringSubmatch(m2Page(t, stem), -1)
-		if len(keys) != 1 || keys[0][1] != stem {
-			t.Errorf("%s: page keys %q, want one %q", stem, keys, stem)
-		}
-	}
-}
-
 // Reports go to /204 on the root of the page's own host, so the log host is the host
-// of the frame that sent the report.
+// of the frame that sent the report. pinnedTokens in TestM2Pages holds each page to
+// the fetch of its report function and, on t17, the extension probe.
 func TestM2ReportsUseRoot204(t *testing.T) {
-	fetchRE := regexp.MustCompile(`fetch\(`)
 	for _, stem := range m2Stems() {
 		html := m2Page(t, stem)
 		if n := strings.Count(html, "204?"); n < 1 || n != strings.Count(html, `"/204?`) {
 			t.Errorf(`%s: 204? appears %d times, "/204? %d times`, stem, n, strings.Count(html, `"/204?`))
-		}
-		for _, at := range fetchRE.FindAllStringIndex(html, -1) {
-			rest := html[at[0]:]
-			ok := strings.HasPrefix(rest, `fetch("/204?"`) || stem == "t17" && strings.HasPrefix(rest, `fetch("chrome-extension://"`)
-			if !ok {
-				t.Errorf("%s: %.40s", stem, rest)
-			}
 		}
 		for _, other := range []string{"sendBeacon", "XMLHttpRequest", "WebSocket", "EventSource"} {
 			if strings.Contains(html, other) {
@@ -796,18 +771,17 @@ func TestM2ReportsUseRoot204(t *testing.T) {
 }
 
 func TestM2OnlyAllowedPagesWriteDOM(t *testing.T) {
-	for stem, why := range domWriters {
-		if _, ok := m2Pages[stem]; !ok || why == "" {
+	for stem, w := range domWriters {
+		if _, ok := m2Pages[stem]; !ok || w.reason == "" {
 			t.Errorf("domWriters: %s is not a page or has no reason", stem)
 		}
 	}
 	for _, stem := range m2Stems() {
-		if _, ok := domWriters[stem]; ok {
-			continue
-		}
 		t.Run(stem, func(t *testing.T) {
-			if hits := domWrites(scriptOf(t, m2Page(t, stem))); len(hits) > 0 {
-				t.Errorf("the script writes to the DOM: %q", hits)
+			// A page that is not in domWriters may write nothing.
+			got, want := domWrites(scriptOf(t, m2Page(t, stem))), domWriters[stem].writes
+			if !slices.Equal(got, want) {
+				t.Errorf("the script writes to the DOM: %q, want %q", got, want)
 			}
 		})
 	}
@@ -824,10 +798,10 @@ func TestM2NoInlineHandlers(t *testing.T) {
 // The detector must find each API it names, or TestM2OnlyAllowedPagesWriteDOM
 // proves nothing.
 func TestDOMWriteDetector(t *testing.T) {
-	for _, stem := range []string{"timer", "delayed", "password_toggle", "drag"} {
-		if hits := domWrites(scriptOf(t, m2Page(t, stem))); len(hits) == 0 {
-			t.Errorf("%s: no DOM write found", stem)
-		}
+	// TestM2OnlyAllowedPagesWriteDOM compares each page with its writes, so an
+	// entry with writes shows that the detector fires on a real page.
+	if !slices.ContainsFunc(slices.Collect(maps.Values(domWriters)), func(w domWriter) bool { return len(w.writes) > 0 }) {
+		t.Error("no domWriters entry has a write")
 	}
 
 	for _, tc := range []struct{ rule, code string }{
