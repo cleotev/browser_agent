@@ -319,7 +319,7 @@ func TestUpsertDropsBothConflicts(t *testing.T) {
 	wantRecords(t, s, next)
 }
 
-func TestUpsertSamePairNoWrite(t *testing.T) {
+func TestUpsertSamePairSameLabelNoWrite(t *testing.T) {
 	s := newStore(t)
 	upsert(t, s, recA)
 	before := readBytes(t, s.path)
@@ -327,9 +327,7 @@ func TestUpsertSamePairNoWrite(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stat: %v", err)
 	}
-	relabeled := recA
-	relabeled.Label = "New label"
-	upsert(t, s, relabeled)
+	upsert(t, s, recA)
 	if got := readBytes(t, s.path); !bytes.Equal(got, before) {
 		t.Errorf("file changed:\n%s", got)
 	}
@@ -339,6 +337,29 @@ func TestUpsertSamePairNoWrite(t *testing.T) {
 	}
 	if !os.SameFile(beforeInfo, afterInfo) { // A rename gives a new file.
 		t.Error("file was replaced")
+	}
+}
+
+// TestUpsertSamePairNewLabelWrites shows spec 17.3 (Profile pick, item 4): a new
+// label is a change, so the record is replaced and moves to the end of the list.
+func TestUpsertSamePairNewLabelWrites(t *testing.T) {
+	s := newStore(t)
+	upsert(t, s, recA, recB)
+	beforeInfo, err := os.Stat(s.path)
+	if err != nil {
+		t.Fatalf("stat: %v", err)
+	}
+	relabeled := recA
+	relabeled.Label = "New label"
+	upsert(t, s, relabeled)
+	wantRecords(t, s, recB, relabeled)
+	wantMode(t, s.path, 0o600)
+	afterInfo, err := os.Stat(s.path)
+	if err != nil {
+		t.Fatalf("stat: %v", err)
+	}
+	if os.SameFile(beforeInfo, afterInfo) { // A rename gives a new file.
+		t.Error("file was not replaced")
 	}
 }
 

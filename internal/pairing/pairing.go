@@ -138,8 +138,9 @@ func (s *Store) find(match func(Record) bool) (Record, bool, error) {
 
 // Upsert writes r under the lock and keeps one record for each browser_id and one
 // for each directory. It drops every older record that has the id or the directory
-// of r. The same pair is no change and no write, even with a new label. It returns
-// ErrEmpty with nothing written. It returns the errors of Read, and a corrupt file
+// of r. The same record, with the same label, is no change and no write. A new
+// label for the same pair is a change, and r replaces that record (spec 17.3,
+// Profile pick, item 4). It returns ErrEmpty with nothing written. It returns the errors of Read, and a corrupt file
 // stays as it is. If the lock is held, it returns ErrLockBusy at the time limit, or
 // the error of ctx. A free lock ignores ctx, so a confirm at exit keeps its record.
 func (s *Store) Upsert(ctx context.Context, r Record) error {
@@ -157,10 +158,10 @@ func (s *Store) Upsert(ctx context.Context, r Record) error {
 	}
 	kept := make([]Record, 0, len(list)+1)
 	for _, old := range list {
-		sameID, sameDir := old.BrowserID == r.BrowserID, old.ProfileDirectory == r.ProfileDirectory
-		if sameID && sameDir {
+		if old == r { // Read keeps one record per id and per directory.
 			return nil
 		}
+		sameID, sameDir := old.BrowserID == r.BrowserID, old.ProfileDirectory == r.ProfileDirectory
 		if !sameID && !sameDir {
 			kept = append(kept, old)
 		}
