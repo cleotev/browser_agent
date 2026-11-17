@@ -62,11 +62,18 @@ function withDialog(tabId: number, dialog: FailureDialog): QuietResult {
 }
 
 // A read and its check. A step that the limit or a dialog left behind can still fail,
-// with no one to hear it.
-function nextStep(session: CdpSession, tabId: number, check: TreeCheck, last?: NodesRead): Promise<Raced<Step>> {
+// with no one to hear it. A later step that the limit left behind skips its check, so
+// a check that sends (the box of `ref`) sends nothing after the limit.
+function nextStep(
+  session: CdpSession,
+  tabId: number,
+  check: TreeCheck,
+  last?: NodesRead,
+  expired: () => boolean = () => false,
+): Promise<Raced<Step>> {
   const work = raceDialog(
     tabId,
-    readNodes(session, tabId).then(async (read) => ({ read, met: await check(read, last) })),
+    readNodes(session, tabId).then(async (read) => ({ read, met: !expired() && (await check(read, last)) })),
   );
   work.catch(() => {});
   return work;
@@ -124,7 +131,7 @@ export async function pollTree(
       const slept = await raceDialog(tabId, Promise.race([sleep(QUIET_PERIOD_MS), limit()]));
       if ("dialog" in slept) return slept;
       if (expired) break;
-      const next = await Promise.race([nextStep(session, tabId, check, last), limit()]);
+      const next = await Promise.race([nextStep(session, tabId, check, last, () => expired), limit()]);
       if (next === null) break; // The limit came first, and the last completed read counts.
       if ("dialog" in next) return next;
       ({ read: last, met } = next.value);

@@ -15,6 +15,7 @@ import {
   FIRST_ATTACH,
   FIRST_WINDOW,
   flush,
+  holdFirst,
   listenerCounts,
   NO_GROUP,
   request,
@@ -262,6 +263,36 @@ test("until ref returns met true only after the box is not empty and the node is
     [{ backendNodeId: 31 }, { backendNodeId: 31 }, { backendNodeId: 31 }],
   );
   assert.deepEqual(response.cdp, [FOCUS, TREE, TREE, BOX, TREE, BOX, TREE, BOX, FOCUS]);
+});
+
+test("until ref sends no box read for a read that ends after the limit", async (t) => {
+  const trees: Record<string, SessionTree> = { top: later(true) };
+  const env = await bootWait(t, trees);
+  await readPage(env, "read");
+  const held = Promise.withResolvers<void>();
+  let count = 0;
+  trees.top = async () => {
+    if (++count === 1) return later(true);
+    await held.promise;
+    return later(false);
+  };
+  boxes(env, SHOWN);
+
+  await startWait(env, "wait", { until: "ref", value: "e1", timeout_ms: 400 });
+  await tick(env, PAUSE);
+  assert.equal(reads(env), 3, "the second read of the wait is out");
+  const tabRead = holdFirst(env.chrome.tabs, "get");
+  await tick(env, 100);
+  assert.equal(answered(env, "wait"), false, "the answer waits on the tab read");
+  held.resolve();
+  await flush();
+  tabRead.resolve();
+  await flush();
+
+  const response = responseTo(env.port, "wait");
+  assert.deepEqual(response.result.result, { met: false, waited_ms: 400, generation: 1 });
+  assert.deepEqual(sent(env, BOX), [], "the read that ended after the limit checks nothing");
+  assert.deepEqual(response.cdp, [FOCUS, TREE, TREE, FOCUS]);
 });
 
 test("until ref of a stale ref returns stale_ref before focus emulation, and sends nothing", async (t) => {
