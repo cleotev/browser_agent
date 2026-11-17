@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>LBA scrolled</title>
+</head>
+<body>
+<div style="height: 3000px;"></div>
+<button id="spot" type="button" style="position: absolute; left: 100px; top: 1000px; width: 120px; height: 40px;">Spot</button>
+<script>
+var seq = 0;
+function report(ev, e, v, more) {
+  var q = {page: "scrolled", ev: ev};
+  if (e) {
+    q.id = (e.target && e.target.id) || "";
+    q.trusted = String(e.isTrusted);
+    if ("buttons" in e) {
+      q.button = e.button;
+      q.buttons = e.buttons;
+      q.x = e.clientX;
+      q.y = e.clientY;
+    }
+    if ("key" in e) {
+      q.key = e.key;
+      q.mods = [e.altKey && "alt", e.ctrlKey && "ctrl", e.metaKey && "meta", e.shiftKey && "shift"].filter(Boolean).join(",");
+    }
+  }
+  if (v !== undefined) {
+    q.v = v;
+  }
+  for (var k in more) {
+    q[k] = more[k];
+  }
+  q.n = ++seq;
+  var query = new URLSearchParams(q);
+  fetch("/204?" + query, {keepalive: true});
+}
+history.scrollRestoration = "manual";
+window.addEventListener("load", function () { scrollTo(0, 800); report("load", null, Math.round(window.scrollY)); });
+document.addEventListener("mousedown", function (e) { report("mousedown", e); });
+document.addEventListener("mouseup", function (e) { report("mouseup", e); });
+document.addEventListener("click", function (e) { report("click", e); });
+</script>
+</body>
+</html>

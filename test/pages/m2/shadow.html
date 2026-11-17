@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>LBA shadow</title>
+</head>
+<body>
+<div id="open-host"><template shadowrootmode="open"><button id="open-button" type="button">Open button</button></template></div>
+<div id="closed-host"><template shadowrootmode="closed"><button id="closed-button" type="button">Closed button</button></template></div>
+<lba-slot id="slot-host"><template shadowrootmode="open"><button id="slot-button" type="button"><slot></slot></button></template>Slotted label</lba-slot>
+<script>
+var seq = 0;
+function report(ev, e, v, more) {
+  var q = {page: "shadow", ev: ev};
+  if (e) {
+    q.id = (e.target && e.target.id) || "";
+    q.trusted = String(e.isTrusted);
+    if ("buttons" in e) {
+      q.button = e.button;
+      q.buttons = e.buttons;
+      q.x = e.clientX;
+      q.y = e.clientY;
+    }
+    if ("key" in e) {
+      q.key = e.key;
+      q.mods = [e.altKey && "alt", e.ctrlKey && "ctrl", e.metaKey && "meta", e.shiftKey && "shift"].filter(Boolean).join(",");
+    }
+  }
+  if (v !== undefined) {
+    q.v = v;
+  }
+  for (var k in more) {
+    q[k] = more[k];
+  }
+  q.n = ++seq;
+  var query = new URLSearchParams(q);
+  fetch("/204?" + query, {keepalive: true});
+}
+window.addEventListener("load", function () { report("load"); });
+document.addEventListener("mousedown", function (e) { report("mousedown", e); });
+document.addEventListener("mouseup", function (e) { report("mouseup", e); });
+document.addEventListener("click", function (e) { report("click", e); });
+</script>
+</body>
+</html>
