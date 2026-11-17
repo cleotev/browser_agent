@@ -61,12 +61,12 @@ func cc5Stubs(t *testing.T, verdict string) string {
 }
 
 // cc5GateDry returns a wrapper that runs the script with GATE_DRY_RUN=1 in its
-// environment and no argument. m1RunScript drops an outer GATE_DRY_RUN, so this is the
-// way to its checks.
-func cc5GateDry(t *testing.T, script string) string {
+// environment and the shell words args, such as two single quotes for one empty argument. m1RunScript
+// drops an outer GATE_DRY_RUN, so this is the way to its checks.
+func cc5GateDry(t *testing.T, script, args string) string {
 	t.Helper()
 	wrapper := filepath.Join(t.TempDir(), "gate-dry.sh")
-	cc2Write(t, wrapper, fmt.Sprintf("GATE_DRY_RUN=1 exec /bin/bash '%s'\n", script), 0o700)
+	cc2Write(t, wrapper, fmt.Sprintf("GATE_DRY_RUN=1 exec /bin/bash '%s' %s\n", script, args), 0o700)
 	return wrapper
 }
 
@@ -214,17 +214,20 @@ func TestCC5DryRun(t *testing.T) {
 	}
 }
 
-// GATE_DRY_RUN=1 with no argument is the same dry run. An outer GATE_DRY_RUN reaches no
-// other test, because m1RunScript drops it.
+// GATE_DRY_RUN=1 with no argument, or with one empty argument, which m1_main reads as a
+// real run, is the same dry run. An outer GATE_DRY_RUN reaches no other test, because
+// m1RunScript drops it.
 func TestCC5GateDryRun(t *testing.T) {
 	t.Parallel()
 	script, dir := cc5Copy(t), cc5Stubs(t, "")
 	want := m1RunScript(t, "", script, dir, "", dir, "--dry-run")
-	r := m1RunScript(t, "", cc5GateDry(t, script), dir, "", dir)
-	if r.code != 0 || r.out != want.out || r.log != nil {
-		t.Errorf("exit %d, log %q, output\n%s\nwant\n%s", r.code, r.log, r.out, want.out)
+	for _, args := range []string{"", "''"} {
+		r := m1RunScript(t, "", cc5GateDry(t, script, args), dir, "", dir)
+		if r.code != 0 || r.out != want.out || r.log != nil {
+			t.Errorf("args %s: exit %d, log %q, output\n%s\nwant\n%s", args, r.code, r.log, r.out, want.out)
+		}
+		cc5WantDry(t, r.out)
 	}
-	cc5WantDry(t, r.out)
 }
 
 // TestCC5StubRun runs the real path of the script on the stubs: the PASS run, the right

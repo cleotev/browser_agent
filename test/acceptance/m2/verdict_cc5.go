@@ -247,8 +247,8 @@ type cc5Out struct {
 	end   *cc5OutLine
 }
 
-// cc5ReadOut reads the probe output. The line of a step is its first call line that is
-// not a wait. A line that does not parse is skipped: only the last line can be cut.
+// cc5ReadOut reads the probe output. The line of a step is its first call line, and a
+// wait has kind wait. A line that does not parse is skipped: only the last line can be cut.
 func cc5ReadOut(out []byte) cc5Out {
 	o := cc5Out{steps: map[int]cc5OutLine{}}
 	for raw := range bytes.Lines(out) {
@@ -259,7 +259,7 @@ func cc5ReadOut(out []byte) cc5Out {
 		switch {
 		case l.Kind == "end" && o.end == nil:
 			o.end = &l
-		case l.Kind == "call" && l.Status != "waiting":
+		case l.Kind == "call":
 			if _, seen := o.steps[l.Step]; !seen {
 				o.steps[l.Step] = l
 			}

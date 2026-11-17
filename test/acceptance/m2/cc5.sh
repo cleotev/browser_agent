@@ -24,8 +24,9 @@
 # The lists show <port> and <out> for the values of a run, and a real run adds the last
 # wait of cc2_probe to each. Bad usage exits 2 with no CC5 line.
 #
-# make acceptance-m2-lifecycle runs it as a step of G2. A run by hand needs the hold of
-# the display (test/gate/README.md, Display hold), and then:
+# make acceptance-m2-lifecycle (#146, not in the tree yet) will run it as a step of G2.
+# Until then, a run by hand needs the hold of the display (test/gate/README.md, Display
+# hold), and then:
 #   make gate-preflight gate-run-tools
 #   M1_BIN=$PWD/test/gate/bin test/acceptance/m2/cc5.sh
 #
@@ -47,7 +48,10 @@ CC5_ITEM="Close group" # Its title also shows the shortcut, so this is a prefix.
 # The tests lower these two by text, so each keeps its exact form.
 CC5_POLL=0.5
 CC5_BATCH_WAIT=1 # Past LOST_BATCH_MS of extension/src/group_lost.ts and the relay.
-CC5_TRIES=20     # 10 s for the route and for each read of a title.
+# 20 tries, CC5_POLL apart, for the route and for each read of a title. Each uidrive read
+# waits 1.5 s before its walk, and a try of cc5_a_gone can make five reads, so this is no
+# fixed time: a check can take 40 s, and the route up to about 150 s.
+CC5_TRIES=20
 CC5_END_TRIES=30 # 15 s, above the 5 s exit wait of the probe.
 CC5_STEP=        # PASS or FAIL of step CC5, and its reason.
 CC5_WHY=
@@ -107,10 +111,11 @@ cc5_prereqs() {
 cc5_open() { printf '{"call":"tab_open","args":{"url":"%s"},"timeout":"30s"}' "$(cc1_page "$1")"; }
 
 # The calls of A: two tabs, so the check of the ids also catches one event for each tab.
-# The wait holds A until its group is closed. The tab_list has no args, the minimal
-# payload of the claim.
+# The wait holds A until its group is closed. Its limit is above the read of B and the
+# whole route (see CC5_TRIES), and a failed step ends the wait with cc2_probe_stop. The
+# tab_list has no args, the minimal payload of the claim.
 cc5_list_a() {
-  printf '%s,%s,{"wait_file":"%s","timeout":"120s"},%s' \
+  printf '%s,%s,{"wait_file":"%s","timeout":"300s"},%s' \
     "$(cc5_open state.html)" "$(cc5_open hidden.html)" "$LBA_GATE_OUT/cc5-a.go" "$CC1_LIST"
 }
 
@@ -326,12 +331,13 @@ cc5_steps() {
 }
 
 # cc5_main turns GATE_DRY_RUN=1 into --dry-run. A real run arms cc5_line first, so a stop
-# before m1_main arms m1_at_exit still ends with the CC5 line.
+# before m1_main arms m1_at_exit still ends with the CC5 line. An empty first argument is
+# a real run in m1_main, so it counts as no argument here too.
 cc5_main() {
-  if [ "$#" = 0 ] && [ "${GATE_DRY_RUN:-}" = 1 ]; then
+  if [ -z "${1:-}" ] && [ "${GATE_DRY_RUN:-}" = 1 ]; then
     set -- --dry-run
   fi
-  [ "$#" != 0 ] || trap cc5_line EXIT
+  [ -n "${1:-}" ] || trap cc5_line EXIT
   m1_main "$@"
 }
 
