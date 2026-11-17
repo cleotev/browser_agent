@@ -805,6 +805,23 @@ func TestBindReinstallReplacesRecord(t *testing.T) {
 	h.wantRecords(t, pairing.Record{BrowserID: "new", Label: "Mine", ProfileDirectory: "Profile 1"})
 }
 
+// TestBindConfirmKeepsStoredLabel: a pick writes a label while the prompt is open,
+// and the confirm keeps it. With no rule the confirm writes the display name Work,
+// because a new label is a change (spec 17.3, Profile pick).
+func TestBindConfirmKeepsStoredLabel(t *testing.T) {
+	h, cs := startMCPDaemon(t, launchOpts(t, fakechrome.Exit(0), twoProfiles))
+	f := h.connect(t, "b1")
+	ch := mcpSend(t.Context(), cs, "browser_launch", workArgs)
+	if _, args := f.showPrompt(t); args.Label != "Work" {
+		t.Errorf("prompt args %+v", args)
+	}
+	h.pair(t, "b1", "Picked", "Profile 1")
+	f.bindResult(t, "b1", proto.AnswerConfirmed)
+	f.finishStatus(t, "b1")
+	wantSuccess(t, mcpBlock(t, ch))
+	h.wantRecords(t, pairing.Record{BrowserID: "b1", Label: "Picked", ProfileDirectory: "Profile 1"})
+}
+
 // TestLaunchProfileKeepsChoice is AC 17.
 func TestLaunchProfileKeepsChoice(t *testing.T) {
 	h, cs := startMCPDaemon(t, launchOpts(t, fakechrome.Hold, twoProfiles))
