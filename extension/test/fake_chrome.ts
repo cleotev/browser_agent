@@ -277,7 +277,10 @@ function fakeDebugger() {
     }
   };
 
-  const methodFailures = new Map<string, Error[]>();
+  const methodFailures = callFailures<string>();
+  // The enables of each session since the last attach of its tab, by "tab/session".
+  const enabled = new Map<string, Set<string>>();
+  const sessionKey = (tabId: number, sessionId?: string) => `${tabId}/${sessionId ?? ""}`;
 
   const debug = {
     attached: new Set<number>(),
@@ -297,9 +300,7 @@ function fakeDebugger() {
 
     // The next command of `method` fails, whatever comes before it, as the first
     // commands of an attach.
-    failMethod(method: string, text: string, form: "plain" | "json" = "plain") {
-      methodFailures.set(method, [...(methodFailures.get(method) ?? []), chromeFailure(text, form)]);
-    },
+    failMethod: methodFailures.failNext,
 
     logged(op: DebuggerOp) {
       return debug.log.filter((entry) => entry.op === op);
@@ -317,6 +318,9 @@ function fakeDebugger() {
         throw new Error(`Another debugger is already attached to the tab with id: ${tabId}.`);
       }
       debug.attached.add(tabId);
+      for (const key of enabled.keys()) {
+        if (key.startsWith(`${tabId}/`)) enabled.delete(key);
+      }
     },
 
     async detach({ tabId }: { tabId: number }) {
@@ -333,12 +337,17 @@ function fakeDebugger() {
       const target = sessionId === undefined ? { tabId } : { tabId, sessionId };
       debug.log.push({ op: "sendCommand", ...target, method, params });
       if (FORBIDDEN_METHODS.includes(method)) debug.forbidden.push(method);
+      // Spec 18.1, rule 3: no domain is turned on twice in one session of an attach.
+      if (method.endsWith(".enable")) {
+        const on = enabled.get(sessionKey(tabId, sessionId)) ?? new Set<string>();
+        if (on.has(method)) debug.forbidden.push(`a second ${method}`);
+        enabled.set(sessionKey(tabId, sessionId), on.add(method));
+      }
       if (debug.holdCommands || debug.holdMethods.has(method)) {
         await new Promise<void>((_, reject) => inFlight.push({ tabId, reject }));
       }
       await failures.enter("sendCommand");
-      const failure = methodFailures.get(method)?.shift();
-      if (failure !== undefined) throw failure;
+      methodFailures.check(method);
       if (!debug.attached.has(tabId)) throw new Error(notAttachedText(tabId));
       if (sessionId !== undefined && debug.frames.get(sessionId) !== tabId) {
         throw chromeFailure(SESSION_GONE_TEXT, "json");

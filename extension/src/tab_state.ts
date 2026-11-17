@@ -3,11 +3,10 @@
 // module: cdp.ts writes it, and the tool handlers read it.
 
 // A frame session from Target.attachedToTarget (spec 17.3, Frames). `on` holds the
-// commands that are on in that session, so none goes out twice (18.1, rule 3).
-// `parent` is the frame session that reported it, absent for the top session.
+// commands that are on in that session, and the send of cdp.ts reads it, so no
+// enable goes twice (18.1, rule 3). `parent` is the frame session that reported it,
+// absent when the top session reported it. The url is in the frame map.
 export interface FrameSession {
-  targetId: string;
-  url: string;
   on: Set<string>;
   parent?: string;
 }
@@ -53,6 +52,12 @@ export function dropState(tabId: number): void {
 
 export function frameSession(tabId: number, sessionId: string): FrameSession | undefined {
   return states.get(tabId)?.sessions.get(sessionId);
+}
+
+// The commands that are on in the top session, or in a frame session.
+export function enabledIn(tabId: number, sessionId?: string): Set<string> | undefined {
+  const state = states.get(tabId);
+  return sessionId === undefined ? state?.on : state?.sessions.get(sessionId)?.on;
 }
 
 export function frameOf(tabId: number, frameId: string): FrameInfo | undefined {

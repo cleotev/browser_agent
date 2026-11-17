@@ -286,7 +286,7 @@ test("sendCommand logs a sessionId only for a frame session, and a gone session 
   await debug.sendCommand({ tabId: TAB }, "Page.enable");
   await debug.sendCommand({ tabId: TAB, sessionId: "s1" }, "Page.enable");
   await assert.rejects(debug.sendCommand({ tabId: TAB, sessionId: "s2" }, "Page.enable"), {
-    message: JSON.stringify({ code: -32000, message: SESSION_GONE_TEXT }),
+    message: chromeFailure(SESSION_GONE_TEXT, "json").message,
   });
   await assert.rejects(debug.sendCommand({ tabId: OTHER_TAB, sessionId: "s1" }, "Page.enable"));
 
@@ -334,6 +334,24 @@ test("emit, attachFrame, and detachFrame fire onEvent with the source and a copy
     [{ tabId: TAB }, "Target.detachedFromTarget", { sessionId: "s1", targetId: "S1" }],
   ]);
   assert.notEqual(fired[0][2], params);
+});
+
+test("a second enable of one session in one attach is collected, and a new attach starts again", async () => {
+  const chrome = fakeChrome();
+  const debug = chrome.debugger;
+  await debug.attach({ tabId: TAB }, "1.3");
+  debug.attachFrame(TAB, "s1", {});
+
+  await debug.sendCommand({ tabId: TAB }, "Page.enable");
+  await debug.sendCommand({ tabId: TAB, sessionId: "s1" }, "Page.enable");
+  assert.deepEqual(debug.forbidden, []);
+  await debug.sendCommand({ tabId: TAB }, "Page.enable");
+  assert.deepEqual(debug.forbidden, ["a second Page.enable"]);
+
+  await debug.detach({ tabId: TAB });
+  await debug.attach({ tabId: TAB }, "1.3");
+  await debug.sendCommand({ tabId: TAB }, "Page.enable");
+  assert.deepEqual(debug.forbidden, ["a second Page.enable"]);
 });
 
 test("failMethod fails the next command of its method only, and holdMethods holds only its methods", async () => {

@@ -229,7 +229,8 @@ test("withCall returns the result and the list", async (t) => {
   assert.deepEqual(given.cdp, [...FIRST_ATTACH, METHOD], "the returned list is a copy");
 });
 
-test("two concurrent first calls attach once, and the list of the call that made the link holds the commands of the attach", async (t) => {
+// The commands of the attach go into the list of the call that last sent on the tab.
+test("two concurrent first calls attach once, and the list of the later call holds the commands of the attach", async (t) => {
   const env = await bootCdp(t);
   const gate = holdAttach(env);
   const one = env.mods.cdp.withCall(directCall("one"), async (session: Session) => {
@@ -245,8 +246,8 @@ test("two concurrent first calls attach once, and the list of the call that made
   assert.equal(logged(env, "sendCommand").length, 0, "no command before the attach lands");
 
   gate.resolve();
-  assert.deepEqual(await one, { result: 1, cdp: [...FIRST_ATTACH, "DOM.getDocument"] });
-  assert.deepEqual(await two, { result: 2, cdp: ["DOM.getBoxModel"] });
+  assert.deepEqual(await one, { result: 1, cdp: ["DOM.getDocument"] });
+  assert.deepEqual(await two, { result: 2, cdp: [...FIRST_ATTACH, "DOM.getBoxModel"] });
   assert.equal(logged(env, "attach").length, 1);
 });
 
@@ -474,8 +475,8 @@ test("two calls on a stale link attach once", async (t) => {
     env.mods.cdp.withCall(directCall("two"), sendOne),
   ]);
 
-  // The call that made the new link lists its commands.
-  assert.deepEqual(out.map(({ cdp }) => cdp), [[METHOD, ...FIRST_ATTACH], [METHOD]]);
+  // The call that last sent on the tab lists the commands of the new link.
+  assert.deepEqual(out.map(({ cdp }) => cdp), [[METHOD], [METHOD, ...FIRST_ATTACH]]);
   assert.equal(logged(env, "attach").length, 2, "the first attach and one for both retries");
 });
 

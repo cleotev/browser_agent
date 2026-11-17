@@ -20,8 +20,8 @@ import { getTabs, markGone, upsertClient } from "./store.js";
 export const CALL_LIMIT_MS = 30_000;
 export const RETRY_FIX = "Call the tool again. If it fails again, tell the user.";
 export const TIMEOUT_FIX = "Call the tool again. If it times out again, tell the user.";
-export const DIALOG_FIX = "Call act with action dialog.";
-export const NAVIGATE_DIALOG_FIX = "Call act with action dialog, then call navigate again.";
+const DIALOG_FIX = "Call act with action dialog.";
+const NAVIGATE_DIALOG_FIX = "Call act with action dialog, then call navigate again.";
 
 // The tools whose end time the new-tab rule reads (spec 17.3, New tabs).
 const ACTION_TOOLS = ["act", "navigate"];
@@ -63,8 +63,8 @@ export type CallEvent =
 
 export type CallObserver = (event: CallEvent) => void;
 
-// `page` holds page strings of a failure only, as the cover or the dialog (spec
-// 17.3, Failure page).
+// `page` holds page strings of a failure only, as the cover of `covered` (#131) or
+// the dialog of `dialog_open` (#135) (spec 17.3, Failure page).
 export class ToolError extends Error {
   error: ProtocolError;
   cdp?: string[];
@@ -249,7 +249,7 @@ function versionOf(value: unknown): number {
   return typeof value === "number" ? value : 0;
 }
 
-function runHook<A>(hook: (arg: A) => void | Promise<void>, arg: A): void {
+export function runHook<A>(hook: (arg: A) => void | Promise<void>, arg: A): void {
   try {
     Promise.resolve(hook(arg)).catch(console.error);
   } catch (thrown) {
@@ -323,20 +323,26 @@ async function guardTop(tabId: number): Promise<Answer | null> {
 
 // The steps before a handler, in the order of spec 17.3 (Order in the extension):
 // the owner check, the stop state (#138), the dialog state, and the guard. The ref
-// and the focus belong to the handler.
-async function gate(call: ToolCall, tabId: number): Promise<Answer | null> {
+// and the focus belong to the handler. `met` is a dialog that was open when the
+// request came, and the request answers with it also if the dialog closed since.
+async function gate(call: ToolCall, tabId: number, met: FailureDialog | null): Promise<Answer | null> {
   if (!(await owns(call.client, tabId))) return { error: unknownTabError(tabId) };
-  const dialog = dialogOf(tabId);
+  const dialog = met ?? dialogOf(tabId);
   if (dialog !== null && !isDialogAct(call)) return dialogAnswer(call, tabId, dialog);
   return call.tool === "act" ? guardTop(tabId) : null;
 }
 
-async function runTool(call: ToolCall, tabId: number | null, flight: Flight): Promise<void> {
+async function runTool(
+  call: ToolCall,
+  tabId: number | null,
+  flight: Flight,
+  met: FailureDialog | null = null,
+): Promise<void> {
   // A request that an abort or a dialog ended while it waited on the chain reads
   // no store and no tab.
   if (flight.finished()) return;
   try {
-    const refused = tabId === null ? null : await gate(call, tabId);
+    const refused = tabId === null ? null : await gate(call, tabId, met);
     if (refused !== null) {
       flight.finish(refused);
       return;
@@ -352,23 +358,6 @@ async function runTool(call: ToolCall, tabId: number | null, flight: Flight): Pr
       return;
     }
     flight.finish(await handler(call));
-  } catch (thrown) {
-    flight.finish(thrownAnswer(thrown));
-  }
-}
-
-// A request that meets an open dialog does not wait behind the chain (spec 17.3,
-// Dialogs, item 4). The owner check still comes first, so that only the owner sees
-// the dialog text.
-async function refuseForDialog(
-  call: ToolCall,
-  tabId: number,
-  flight: Flight,
-  dialog: FailureDialog,
-): Promise<void> {
-  try {
-    const owner = await owns(call.client, tabId);
-    flight.finish(owner ? dialogAnswer(call, tabId, dialog) : { error: unknownTabError(tabId) });
   } catch (thrown) {
     flight.finish(thrownAnswer(thrown));
   }
@@ -399,6 +388,11 @@ export function openCalls(tabId: number): ToolCall[] {
 // rule (spec 17.3, New tabs).
 export function lastActionEnd(tabId: number): number | undefined {
   return actionEnds.get(tabId);
+}
+
+// A closed tab opens no tab.
+export function forgetActionEnd(tabId: number): void {
+  actionEnds.delete(tabId);
 }
 
 function handleRequest(frame: Record<string, unknown>, send: Send): void {
@@ -447,11 +441,11 @@ function handleRequest(frame: Record<string, unknown>, send: Send): void {
     flight.finish({ error: unknownTabError(tabId) }); // It cannot key a chain.
     return;
   }
+  // Off the chain: act dialog, so that it does not wait behind the act (D6), and a
+  // request that meets an open dialog (spec 17.3, Dialogs, item 4).
   const dialog = dialogOf(tabId);
-  if (isDialogAct(call)) {
-    void runTool(call, tabId, flight); // Off the chain, so it does not wait behind the act (D6).
-  } else if (dialog !== null) {
-    void refuseForDialog(call, tabId, flight, dialog);
+  if (isDialogAct(call) || dialog !== null) {
+    void runTool(call, tabId, flight, dialog);
   } else {
     // The race lets the chain move on from a hung or an ended handler.
     void onChain(tabChains, tabId, () => Promise.race([runTool(call, tabId, flight), flight.done]));

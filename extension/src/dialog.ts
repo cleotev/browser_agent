@@ -5,7 +5,7 @@
 
 import type { FailureDialog } from "./proto.js";
 
-export type DialogListener = (tabId: number, client: string, dialog: FailureDialog) => void;
+type DialogListener = (tabId: number, client: string, dialog: FailureDialog) => void;
 
 const open = new Map<number, FailureDialog>();
 // A dialog that was open at a detach (spec 17.3, Dialogs, item 7). #135 decides

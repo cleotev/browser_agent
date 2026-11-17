@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { PROTOCOL_VERSION } from "../dist/proto.js";
-import { ACT_ACTIONS, RING_SIZE, hostOf, ringEnd, ringLost, ringStart } from "../dist/ring.js";
+import { ACT_ACTIONS } from "../dist/proto.js";
+import { RING_SIZE, hostOf, ringEnd, ringLost, ringStart } from "../dist/ring.js";
 import {
   bootWorker,
   CLIENT,

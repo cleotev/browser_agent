@@ -3,8 +3,6 @@
 // and the guard. The tools here are probes, because the M2.1 handlers come later.
 
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
 import { type TestContext, test } from "node:test";
 import {
   AUTO_ATTACH,
@@ -15,15 +13,14 @@ import {
   FIRST_ATTACH,
   FIRST_WINDOW,
   flush,
-  FORBIDDEN_METHODS,
   NO_GROUP,
   never,
+  refused,
   request,
   responseTo,
   answered,
   tick,
 } from "./fake_chrome.ts";
-import { EXT_DIR } from "./support.ts";
 
 const TAB = 12;
 const OTHER_TAB = 13;
@@ -169,12 +166,21 @@ test("the first call on a tab sends Page.enable and Target.setAutoAttach once, a
   assert.deepEqual(env.mods.tabState.stateOf(TAB).on, new Set(FIRST_ATTACH));
 });
 
+test("a Page.enable on a session where Page is on is not sent and not listed", async (t) => {
+  const env = await bootCore(t, { enable: (session) => session.send(TAB, "Page.enable") });
+
+  const response = await call(env, "enable", "enable");
+
+  assert.equal(response.ok, true);
+  assert.deepEqual(response.cdp, FIRST_ATTACH);
+  assert.equal(sent(env, "Page.enable").length, 1);
+});
+
 const DETACH_PATHS: [string, (env: Env) => Promise<void>][] = [
   [
     "a Cancel (canceled_by_user)",
     async (env) => {
-      env.chrome.debugger.onDetach.fire({ tabId: TAB }, "canceled_by_user");
-      env.chrome.debugger.attached.delete(TAB);
+      env.chrome.debugger.lose(TAB, "canceled_by_user");
       await tick(env, env.mods.cdp.DETACH_BATCH_MS);
     },
   ],
@@ -204,12 +210,7 @@ test("a failed first command fails the call, detaches, and the next call attache
 
   const failed = await call(env, "failed");
 
-  assert.deepEqual(failed.error, {
-    code: "cdp_error",
-    message: "Chrome refused Target.setAutoAttach.",
-    fix: "Call the tool again. If it fails again, tell the user.",
-    source: "builtin",
-  });
+  assert.deepEqual(failed.error, refused("Target.setAutoAttach"));
   assert.deepEqual(failed.cdp, FIRST_ATTACH);
   assert.equal(env.chrome.debugger.attached.has(TAB), false);
   assert.equal(env.mods.tabState.stateOf(TAB), undefined);
@@ -246,9 +247,7 @@ test("Target.attachedToTarget of type iframe adds a child session and its url, a
     { op: "sendCommand", tabId: TAB, sessionId: "s1", method: "Page.enable", params: undefined },
     { op: "sendCommand", tabId: TAB, sessionId: "s1", method: "Target.setAutoAttach", params: AUTO_ATTACH },
   ]);
-  const session = env.mods.tabState.frameSession(TAB, "s1");
-  assert.equal(session.url, FRAME_URL);
-  assert.deepEqual(session.on, new Set(FIRST_ATTACH));
+  assert.deepEqual(env.mods.tabState.frameSession(TAB, "s1"), { on: new Set(FIRST_ATTACH), parent: undefined });
   assert.deepEqual(env.mods.tabState.frameOf(TAB, "S1"), {
     url: FRAME_URL,
     parentId: undefined,
@@ -569,14 +568,18 @@ test("a call that ends by abort still sends focus off", async (t) => {
   assert.deepEqual(focusLog(env), [true, false]);
 });
 
-// The off reply never comes here, so a wait for it would hold the act to the limit.
-function holdFocusOff(env: Env) {
+// The first focus command with `enabled` gets its reply only when `until` settles.
+// The command is in the log at once.
+function holdFocus(env: Env, enabled: boolean, until: Promise<unknown>) {
   const real = env.chrome.debugger.sendCommand;
+  let held = false;
   env.chrome.debugger.sendCommand = async (target: any, method: string, params?: any) => {
     const reply = real(target, method, params);
-    if (method !== FOCUS || params?.enabled !== false) return reply;
+    if (held || method !== FOCUS || params?.enabled !== enabled) return reply;
+    held = true;
     reply.catch(() => {});
-    return never();
+    await until;
+    return reply;
   };
 }
 
@@ -589,7 +592,7 @@ test("the off reply is not awaited while a dialog is open", async (t) => {
       }),
   });
   await attached(env);
-  holdFocusOff(env);
+  holdFocus(env, false, never()); // A wait for the off reply would hold the act.
 
   const response = await call(env, "act", "act", { action: "click" });
 
@@ -602,7 +605,7 @@ test("a dialog that opens while the off reply is out ends the wait", async (t) =
     act: (session) => session.withFocus(TAB, async () => ({ result: { ok: true } })),
   });
   await attached(env);
-  holdFocusOff(env);
+  holdFocus(env, false, never()); // A wait for the off reply would hold the act.
 
   await deliver(env, "act", "act", { action: "click" });
   assert.equal(answered(env, "act"), false, "the act waits for the off reply");
@@ -703,7 +706,7 @@ test("a tab that closes before the guard reads its url gives unknown_tab", async
   assert.equal(response.error.code, "unknown_tab");
 });
 
-// --- Review fixes
+// --- The focus holder, nested frame sessions, and removed frames
 
 test("the late off of a call past the limit does not end the focus of the next call", async (t) => {
   const inner = Promise.withResolvers<void>();
@@ -715,15 +718,7 @@ test("the late off of a call past the limit does not end the focus of the next c
   });
   await attached(env);
   const gate = Promise.withResolvers<void>();
-  const real = env.chrome.debugger.sendCommand;
-  let held = false;
-  env.chrome.debugger.sendCommand = async (target: any, method: string, params?: any) => {
-    const reply = real(target, method, params);
-    if (held || method !== FOCUS || params?.enabled !== true) return reply;
-    held = true;
-    await gate.promise;
-    return reply;
-  };
+  holdFocus(env, true, gate.promise);
 
   await deliver(env, "a", "focus");
   await tick(env, LIMIT_MS);
@@ -766,21 +761,4 @@ test("Page.frameDetached drops a removed frame from the map and keeps a swapped 
 
   assert.equal(env.mods.tabState.frameOf(TAB, "C1"), undefined);
   assert.equal(env.mods.tabState.frameOf(TAB, "C2").url, LOCAL_URL);
-});
-
-// --- Runtime (spec 18.1, rule 1)
-
-function sourceFiles(dir: string): string[] {
-  return readdirSync(dir, { recursive: true, encoding: "utf8" })
-    .filter((file) => file.endsWith(".ts"))
-    .map((file) => join(dir, file));
-}
-
-test("no code path sends Runtime.enable: no source file names it, and every worker test fails on it", () => {
-  const files = sourceFiles(join(EXT_DIR, "src"));
-  assert.ok(files.length > 10, "the scan found the sources");
-  for (const file of files) {
-    assert.equal(readFileSync(file, "utf8").includes("Runtime.enable"), false, file);
-  }
-  assert.ok(FORBIDDEN_METHODS.includes("Runtime.enable"));
 });

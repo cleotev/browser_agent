@@ -18,7 +18,8 @@ export const ALARM_PERIOD_MINUTES = 0.5;
 export const RETRY_DELAY_MS = 1_000;
 export const HOOK_LIMIT_MS = 2_000;
 
-// `stop` is the Stop of the person (spec 17.3, Stop), which calls detachAll itself.
+// `stop` is the Stop of the person (spec 17.3, Stop). The stop of #138 calls
+// detachAll with it, and runTeardown never passes it.
 export type TeardownReason = "worker_start" | "port_lost" | "stop";
 export type TeardownHook = (reason: TeardownReason) => void | Promise<void>;
 

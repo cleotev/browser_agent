@@ -1,8 +1,7 @@
 // Worker state in chrome.storage. The worker's memory is only a cache, because
 // Chrome can stop the worker at any time. Only the worker writes here.
 
-import type { ControlBindPrompt, EventBindResult, EventHelloDaemon } from "./proto.js";
-import type { ActAction } from "./ring.js";
+import type { ActAction, ControlBindPrompt, EventBindResult, EventHelloDaemon } from "./proto.js";
 
 export const STORAGE_KEYS = {
   browserId: "browser_id",

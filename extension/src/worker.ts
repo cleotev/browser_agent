@@ -6,6 +6,7 @@ import { detachAll, handleDetach, handleEvent, resetTab, stampCall } from "./cdp
 import { dropDialogMark, onDialogOpen } from "./dialog.js";
 import {
   endForDialog,
+  forgetActionEnd,
   onCall,
   onClientGone,
   onClientUpdate,
@@ -72,6 +73,7 @@ chrome.debugger.onEvent.addListener(handleEvent);
 chrome.tabs.onRemoved.addListener((tabId) => {
   resetTab(tabId);
   dropDialogMark(tabId);
+  forgetActionEnd(tabId);
   removeTab(tabId).catch(console.error);
 });
 chrome.tabs.onUpdated.addListener(handleTabUpdated);
