@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cleotev/browser_agent/internal/proto"
 	"github.com/cleotev/browser_agent/test/gate/internal/gatetest"
 )
 
@@ -228,6 +229,47 @@ func cdpMethods(list []gatetest.Entry) []string {
 		}
 	}
 	return methods
+}
+
+// evaluates returns the Runtime.evaluate calls in a fake Chrome log.
+func evaluates(list []gatetest.Entry) []gatetest.Entry {
+	var calls []gatetest.Entry
+	for _, e := range list {
+		if e.Event == "cdp" && e.Method == "Runtime.evaluate" {
+			calls = append(calls, e)
+		}
+	}
+	return calls
+}
+
+// exprs returns the expression of each call.
+func exprs(calls []gatetest.Entry) []string {
+	var list []string
+	for _, e := range calls {
+		list = append(list, e.Expr)
+	}
+	return list
+}
+
+// nativeLog writes each body as the stub host logs it: a native frame for each message.
+func nativeLog(bodies ...string) []byte {
+	var data []byte
+	for _, body := range bodies {
+		data = proto.AppendNative(data, []byte(body))
+	}
+	return data
+}
+
+// checkChromeGone checks that the run started one Chrome and that it is dead.
+func checkChromeGone(t *testing.T, b *realBed, list []gatetest.Entry) {
+	t.Helper()
+	pids := gatetest.StartedPids(list)
+	if len(pids) != 1 {
+		t.Fatalf("pids = %v", pids)
+	}
+	if _, alive := b.procs.Info(pids[0]); alive {
+		t.Errorf("pid %d is alive", pids[0])
+	}
 }
 
 // waitDeadPid polls until a real pid is dead.

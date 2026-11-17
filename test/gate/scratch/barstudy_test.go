@@ -229,8 +229,8 @@ func TestBarStudyPass(t *testing.T) {
 		" after-close other=none debugger=shown cancel=yes group=yes\n", "SHOWN ",
 		"PASS Cancel press\n", "PASS detach:canceled_by_user\n", " after-cancel other=", "PREFS 0 ",
 		"START 1 pid=", "ATTACHED ",
-		" restart1 other=", "PREFS 1 ", `WORKER 0 {"m":"startup"}` + "\n", `WORKER 0 {"m":"attached"}` + "\n",
-		`WORKER 1 {"m":"startup"}` + "\n",
+		" restart1 other=", "PREFS 1 ", `WORKER 0 {"m":"startup by onStartup"}` + "\n", `WORKER 0 {"m":"attached"}` + "\n",
+		`WORKER 1 {"m":"startup by onStartup"}` + "\n",
 		"PASS real pids unchanged\n",
 	} {
 		if !strings.Contains(text, want) {
