@@ -388,6 +388,23 @@ test("HOP a hit on an <iframe> repeats the hit test in the frame session, and th
   assert.deepEqual(sent(run, MOUSE).filter((entry) => entry.sessionId !== undefined), []);
 });
 
+test("the owner of a frame is found among the <iframe> nodes of the stored tree, past one that left the page", async (t) => {
+  const page = framePage();
+  page.trees.top = root(node("Iframe", { backend: 49 }), node("button", { name: "Press me", backend: 10 }), node("Iframe", { backend: 50 }));
+  const run = await bootAct(t, page);
+  await attachFrame(run, "s1", FRAME_URL);
+  await read(run);
+
+  const response = await act(run, "click", { action: "click", ref: "e2" });
+
+  assert.equal(response.ok, true, JSON.stringify(response.error));
+  assert.deepEqual(
+    sent(run, "DOM.describeNode").slice(0, 2).map(({ params }) => params),
+    [{ backendNodeId: 49 }, { backendNodeId: 50 }],
+  );
+  assert.deepEqual(pointOf(presses(run)[0]), { x: 310, y: 265 });
+});
+
 test("a point on an <iframe> hits the node in the frame session", async (t) => {
   const run = await bootAct(t, framePage());
   await attachFrame(run, "s1", FRAME_URL);

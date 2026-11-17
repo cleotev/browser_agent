@@ -6,7 +6,7 @@
 // type (#133), scroll and drag (#134), and link_click (#137) use the parts they need.
 
 import type { CdpSession } from "./cdp.js";
-import { isNotVisible, staleSessionError } from "./cdp_errors.js";
+import { isNotVisible, staleRefError, staleSessionError } from "./cdp_errors.js";
 import { RETRY_FIX, ToolError, objectOf, text } from "./dispatch.js";
 import type { Point } from "./input.js";
 import { wheelAt } from "./input.js";
@@ -20,6 +20,8 @@ const MAX_FRAME_DEPTH = 10; // Frames in frames, as a guard against a loop.
 // The Chrome role of an <iframe> node in the AX tree (the Chrome 156 capture of
 // test/fixtures/ax_contenteditable.json).
 const IFRAME_ROLE = "Iframe";
+// The message of a backend node id with no node, not of a gone frame session.
+const STALE_NODE = staleRefError().message;
 
 export interface Rect {
   x: number;
@@ -277,7 +279,14 @@ export class Placer {
     const kept = this.owners.get(frameId);
     if (kept !== undefined) return kept;
     for (const backendNodeId of iframesIn(this.tabId, parent)) {
-      const described = await describe(this.session, this.tabId, { sessionId: parent, backendNodeId });
+      let described: DomNode;
+      try {
+        described = await describe(this.session, this.tabId, { sessionId: parent, backendNodeId });
+      } catch (thrown) {
+        // Another <iframe> of the stored tree that left the page.
+        if (thrown instanceof ToolError && thrown.error.code === "stale_ref" && thrown.error.message === STALE_NODE) continue;
+        throw thrown;
+      }
       if (text(described.frameId) !== frameId) continue;
       this.owners.set(frameId, backendNodeId);
       return backendNodeId;
