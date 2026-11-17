@@ -967,6 +967,29 @@ test("HOP client_gone reaches the group title as disconnected · <name>, with th
   assert.equal(groupOf(env.chrome, tab), group.id);
 });
 
+// As after tabGroups.onRemoved of a group move, before the reconcile adopts the id, or
+// a second group of the client in one window: the store names no group, a set tab is in it.
+for (const end of ["client_gone", "a port loss"] as const) {
+  test(`${end} retitles a group of a set tab that the groups key no longer names`, async (t) => {
+    const env = await bootGroups(t);
+    const tab = await open(env, "open");
+    const group = groupRecord(env.chrome, tab);
+    await env.mods.store.forgetGroup(group.id);
+    assert.deepEqual(await env.mods.store.getGroups(), {});
+
+    if (end === "client_gone") env.port.deliver(clientGone());
+    else env.port.close();
+    await flush();
+
+    assert.equal(group.title, GONE_TITLE);
+    assert.equal(
+      env.chrome.tabGroups.updateCalls.filter(({ groupId }) => groupId === group.id).length,
+      2,
+      "the make and one retitle",
+    );
+  });
+}
+
 test("the person's close of a group of two gives one group_lost with both tab ids and the client", async (t) => {
   const env = await bootGroups(t);
   const first = await open(env, "open-1");

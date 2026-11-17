@@ -75,25 +75,43 @@ function noteRemoval(client: string, tabId: number): void {
 
 // The read waits for the removals already on the store chain, so the tabs of one
 // close go in one event. The batch is taken after the read, so that a removal during
-// the read joins it. A group with a set tab left is not lost.
+// the read joins it. A group with a set tab left is not lost. The timer clears first,
+// as in cdp.ts, so that a teardown during the read cannot lose the handle of a new one.
 async function flush(): Promise<void> {
-  try {
-    const sets = await getTabSets();
-    const batch = [...pending.values()];
-    pending.clear();
-    for (const { client, groupId, tabIds } of batch) {
-      if ((sets[client] ?? []).some((id) => places.get(id) === groupId)) continue;
-      const event: LostEvent = { name: "group_lost", client, tab_ids: tabIds };
-      sendEvent(event); // False means no port: drop it.
-    }
-  } finally {
-    timer = null;
+  timer = null;
+  const sets = await getTabSets();
+  const batch = [...pending.values()];
+  pending.clear();
+  for (const { client, groupId, tabIds } of batch) {
+    if ((sets[client] ?? []).some((id) => places.get(id) === groupId)) continue;
+    const event: LostEvent = { name: "group_lost", client, tab_ids: tabIds };
+    sendEvent(event); // False means no port: drop it.
   }
 }
 
+// The groups that hold these tabs. A group that left the `groups` key, as a second
+// group in one window after a move, is still a group of the client (spec 17.3, Orphans).
+export function placesOf(
+  tabIds: Iterable<number>,
+  from: ReadonlyMap<number, number> = places,
+): number[] {
+  const ids: number[] = [];
+  for (const tabId of tabIds) {
+    const groupId = from.get(tabId);
+    if (groupId !== undefined) ids.push(groupId);
+  }
+  return ids;
+}
+
+// A copy, for a teardown hook that reads the places after forgetLosses clears them.
+export function copyPlaces(): ReadonlyMap<number, number> {
+  return new Map(places);
+}
+
 // client_gone took the set, so its places, marks, and waiting removals go too. The
-// client is gone, so an event would reach no daemon.
-export function forgetClient(client: string, tabIds: number[]): void {
+// client is gone, so an event would reach no daemon. It gives the groups of the tabs.
+export function forgetClient(client: string, tabIds: number[]): number[] {
+  const groupIds = placesOf(tabIds);
   for (const tabId of tabIds) {
     places.delete(tabId);
     closing.delete(tabId);
@@ -101,6 +119,7 @@ export function forgetClient(client: string, tabIds: number[]): void {
   for (const [key, entry] of pending) {
     if (entry.client === client) pending.delete(key);
   }
+  return groupIds;
 }
 
 // A teardown clears the sets with no removal, and the port is gone. A stop keeps the

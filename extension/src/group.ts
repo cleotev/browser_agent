@@ -5,9 +5,17 @@
 import { detachTab } from "./cdp.js";
 import { groupGone, tabFailure, tabGone, tabStripBusy, windowGone } from "./cdp_errors.js";
 import { ToolError, onChain } from "./dispatch.js";
-import { dropTab, forgetClient, movePlace, notePopupGroup, placeTab } from "./group_lost.js";
+import {
+  copyPlaces,
+  dropTab,
+  forgetClient,
+  movePlace,
+  notePopupGroup,
+  placeTab,
+  placesOf,
+} from "./group_lost.js";
 import type { TeardownReason } from "./native.js";
-import type { ClientUpdate, Groups } from "./store.js";
+import type { ClientRecord, ClientUpdate, Groups } from "./store.js";
 import {
   UNKNOWN_CLIENT,
   addTab,
@@ -16,6 +24,7 @@ import {
   forgetGroup,
   getClients,
   getGroups,
+  getTabSets,
   ownerOf,
   takeTabSet,
 } from "./store.js";
@@ -60,9 +69,12 @@ export async function stripCall<T>(call: () => Promise<T>): Promise<T> {
   return call();
 }
 
+function nameOf(clients: Record<string, ClientRecord>, client: string): string {
+  return clients[client]?.client_name ?? UNKNOWN_CLIENT;
+}
+
 async function clientTitle(client: string): Promise<string> {
-  const clients = await getClients();
-  return titleOf(clients[client]?.client_name ?? UNKNOWN_CLIENT);
+  return titleOf(nameOf(await getClients(), client));
 }
 
 // A stale id must not block a window, so any failure that is not about the tab or
@@ -241,12 +253,16 @@ function logRetitleFailure(thrown: unknown): void {
 
 // Together, so that a drag costs one retry delay and not one for each. A title-only
 // update keeps the color.
-async function retitleAll(titles: Iterable<[number, string]>): Promise<void> {
+async function retitleEach(titles: Iterable<[number, string]>): Promise<void> {
   await Promise.all(
     [...titles].map(([groupId, title]) =>
       stripCall(() => chrome.tabGroups.update(groupId, { title })).catch(logRetitleFailure),
     ),
   );
+}
+
+function retitleAll(groupIds: Iterable<number>, title: string): Promise<void> {
+  return retitleEach([...groupIds].map((groupId): [number, string] => [groupId, title]));
 }
 
 // The take and the name read go on the store chain in this turn, so a hello that
@@ -257,11 +273,11 @@ async function retitleAll(titles: Iterable<[number, string]>): Promise<void> {
 // rename already in flight can land after this title.
 export async function dropClient(client: string): Promise<void> {
   const [{ tabs, groupIds }, clients] = await Promise.all([takeTabSet(client), getClients()]);
-  forgetClient(client, tabs);
-  const title = disconnectedTitle(clients[client]?.client_name ?? UNKNOWN_CLIENT);
+  const placed = forgetClient(client, tabs);
+  const title = disconnectedTitle(nameOf(clients, client));
   await Promise.all([
     ...tabs.map((tabId) => detachTab(tabId)),
-    retitleAll(groupIds.map((groupId): [number, string] => [groupId, title])),
+    retitleAll(new Set([...groupIds, ...placed]), title),
   ]);
 }
 
@@ -269,8 +285,7 @@ export async function retitleGroups({ client, previous, record }: ClientUpdate):
   if (previous?.client_name === record.client_name) return;
   const title = titleOf(record.client_name);
   await onChain(chains, client, async () => {
-    const ids = Object.values((await getGroups())[client] ?? {});
-    await retitleAll(ids.map((groupId): [number, string] => [groupId, title]));
+    await retitleAll(Object.values((await getGroups())[client] ?? {}), title);
   });
 }
 
@@ -290,19 +305,22 @@ async function queryGroups(): Promise<chrome.tabGroups.TabGroup[]> {
 // clear is next. It writes no storage. A stop keeps the clients.
 export async function orphanGroups(reason: TeardownReason): Promise<void> {
   if (reason === "stop") return;
-  const stored = Promise.all([getGroups(), getClients()]);
+  // Before the first await, because forgetLosses clears the places in this turn.
+  const placed = copyPlaces();
+  const stored = Promise.all([getGroups(), getClients(), getTabSets()]);
   const found: Promise<chrome.tabGroups.TabGroup[]> =
     reason === "worker_start" ? queryGroups() : Promise.resolve([]);
-  const [[groups, clients], all] = await Promise.all([stored, found]);
+  const [[groups, clients, sets], all] = await Promise.all([stored, found]);
   // By group id, so that no group changes twice and the stored name wins.
   const titles = new Map<number, string>();
-  for (const [client, windows] of Object.entries(groups)) {
-    const title = disconnectedTitle(clients[client]?.client_name ?? UNKNOWN_CLIENT);
-    for (const groupId of Object.values(windows)) titles.set(groupId, title);
+  for (const client of new Set([...Object.keys(groups), ...Object.keys(sets)])) {
+    const title = disconnectedTitle(nameOf(clients, client));
+    const ids = [...Object.values(groups[client] ?? {}), ...placesOf(sets[client] ?? [], placed)];
+    for (const groupId of ids) titles.set(groupId, title);
   }
   for (const { id, title = "" } of all) {
     if (titles.has(id) || !title.startsWith(TITLE_PREFIX)) continue;
     titles.set(id, disconnectedTitle(title.slice(TITLE_PREFIX.length)));
   }
-  await retitleAll(titles);
+  await retitleEach(titles);
 }
