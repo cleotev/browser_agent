@@ -4,7 +4,7 @@ EXT_PRESENT := $(wildcard extension/package.json)
 EXT_STAMP := extension/node_modules/.stamp
 
 .PHONY: build test vet gate-tools gate-awake gate-preflight gate-lba gate-run-tools \
-	acceptance-chrome acceptance-lifecycle investigate-tool investigate toolsize
+	acceptance-chrome acceptance-lifecycle investigate-tool investigate investigate-m2 toolsize
 
 # Each target installs through a sub-make and runs tsc, so two targets under -j
 # would empty node_modules and write dist/ under each other.
@@ -88,6 +88,12 @@ investigate-tool:
 # does.
 investigate: gate-awake gate-preflight gate-run-tools investigate-tool
 	M1_BIN="$(GATE_BIN)" test/investigate/run.sh $(if $(filter 1,$(GATE_DRY_RUN)),--dry-run)
+
+# The M2.1 investigation of spec 17.3 (#123). It starts scratch Chromes, so it is not part
+# of test. It reads GATE_DRY_RUN as investigate does, so a dry preflight never leads to a
+# real run.
+investigate-m2: gate-awake gate-preflight gate-run-tools
+	M1_BIN="$(GATE_BIN)" test/investigate/m2/run.sh $(if $(filter 1,$(GATE_DRY_RUN)),--dry-run)
 
 # No Chrome and no swiftc.
 toolsize: investigate-tool gate-lba
