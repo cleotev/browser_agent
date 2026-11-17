@@ -25,6 +25,7 @@ import {
 } from "./fake_chrome.ts";
 import { type FakeDoc, fakePage, type PageOptions } from "./fake_page.ts";
 import { chromeFailure } from "./support.ts";
+import { holdFirst } from "./fake_chrome.ts";
 
 const TAB = 12;
 const STEP = 5;
@@ -922,6 +923,42 @@ test("an alert 500 ms after the click, in the quiet wait, returns the act with d
   validateResult("act", response.result);
   assert.deepEqual(response.result.result, { ok: true, page_changed: false, generation: 1, dialog: "alert" });
   assert.deepEqual(response.result.page.dialog, { message: "Saved" });
+});
+
+test("a dialog in the pause after the press ends the act, no release goes out, and the button stays down for Stop", async (t) => {
+  const run = await bootAct(t, basePage());
+  const dialog = dialogs(run);
+  await read(run);
+  deliver(run, "click", { action: "click", ref: "e1" });
+  await flush();
+  while (presses(run).length < 1) await advance(run, STEP);
+
+  dialog.open("alert", "Hi"); // As from a timer that the mousedown handler set.
+  await flush();
+
+  assert.equal(responseTo(run.port, "click").result.result.dialog, "alert");
+  await advance(run, 100);
+  assert.deepEqual(presses(run).map(({ type }) => type), ["mousePressed"], "no release goes out");
+  assert.deepEqual(run.mods.input.buttonsDown(TAB), ["left"], "the button that went down stays down for Stop (#138)");
+});
+
+test("a dialog that opens after the dialog check of dispatch returns the act with the dialog, and no focus emulation goes out", async (t) => {
+  const run = await bootAct(t, basePage());
+  const dialog = dialogs(run);
+  await read(run);
+  const guard = holdFirst(run.chrome.tabs, "get"); // The read of the top page URL for the guard.
+  deliver(run, "click", { action: "click", ref: "e1" });
+  await flush();
+
+  dialog.open("alert", "Hi");
+  await flush();
+  assert.equal(answered(run, "click"), false, "the act waits for its guard");
+  guard.resolve();
+  await flush();
+
+  assert.deepEqual(responseTo(run.port, "click").result.result, { ok: true, page_changed: false, generation: 1, dialog: "alert" });
+  assert.deepEqual(sent(run, FOCUS), []);
+  assert.deepEqual(run.mouse, []);
 });
 
 test("a dialog during the aim of an act ends it at once with the dialog, and no input goes out", async (t) => {

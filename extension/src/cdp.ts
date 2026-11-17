@@ -8,7 +8,7 @@
 import { ToolError, endForTab, objectOf, runHook, text, timeoutError, unknownTabError } from "./dispatch.js";
 import type { CallEvent, ToolCall } from "./dispatch.js";
 import { detachAccepted, detachedError, mapFailure, staleSessionError } from "./cdp_errors.js";
-import { dialogClosed, dialogOf, dialogOpened, raceDialog, resetDialog } from "./dialog.js";
+import { dialogClosed, dialogOpened, raceDialog, resetDialog } from "./dialog.js";
 import { sendEvent } from "./native.js";
 import type { OutboundEvent, TeardownReason } from "./native.js";
 import type { DetachReason, FailureDialog, ProtocolError } from "./proto.js";
@@ -333,7 +333,7 @@ function sessionFor(call: ToolCall): CdpSession {
       return await fn();
     } finally {
       const sent = focusOff(call, tabId);
-      if (dialogOf(tabId) === null) await raceDialog(tabId, sent);
+      await raceDialog(tabId, sent); // At once while a dialog is open.
     }
   };
   return { send, withFocus };

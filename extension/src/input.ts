@@ -82,12 +82,18 @@ function sleep(ms: number): Promise<void> {
 // the dialog signal already (tools/act.ts, actOn), so this only ends the steps.
 class DialogMet extends Error {}
 
+// With a dialog open, no input goes out. A press or a release checks this before it
+// changes the input state, so a button counts as down only when its press went out.
+function refuseOnDialog(tabId: number): void {
+  if (dialogOf(tabId) !== null) throw new DialogMet();
+}
+
 // The one send of every input command, on the top session. With a dialog open, no input
 // goes out. A dialog that opens while the reply is out ends the action, and the reply,
 // which Chrome holds until the dialog closes (I2), stays for act dialog. The input
 // state stays as it is, so Stop (#138) still releases a button that is down.
 export async function sendInput(session: CdpSession, tabId: number, method: string, params: object): Promise<void> {
-  if (dialogOf(tabId) !== null) throw new DialogMet();
+  refuseOnDialog(tabId);
   const reply = session.send(tabId, method, params);
   if ("dialog" in (await raceDialog(tabId, reply))) {
     keepReply(tabId, reply);
@@ -124,6 +130,7 @@ export async function pressButton(
   clickCount: number,
   modifiers = 0,
 ): Promise<void> {
+  refuseOnDialog(tabId);
   pointerOf(tabId).down.add(button);
   await mouseEvent(session, tabId, {
     type: "mousePressed",
@@ -143,6 +150,7 @@ export async function releaseButton(
   clickCount: number,
   modifiers = 0,
 ): Promise<void> {
+  refuseOnDialog(tabId);
   pointers.get(tabId)?.down.delete(button);
   await mouseEvent(session, tabId, {
     type: "mouseReleased",

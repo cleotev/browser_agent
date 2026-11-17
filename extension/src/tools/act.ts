@@ -8,7 +8,7 @@
 import type { CdpSession } from "../cdp.js";
 import { withCall } from "../cdp.js";
 import { detachedError, isNoDialog, noDialogError, staleSessionError } from "../cdp_errors.js";
-import { dialogClosed, dialogOf, raceDialog, takeReply } from "../dialog.js";
+import { dialogClosed, dialogOf, keepReply, raceDialog, takeReply } from "../dialog.js";
 import type { ToolCall, ToolHandler } from "../dispatch.js";
 import { ToolError, text } from "../dispatch.js";
 import { isLoopback, siteNotAllowedError } from "../guard.js";
@@ -152,6 +152,9 @@ function quietLimit(call: ToolCall): number {
 export async function actOn(session: CdpSession, call: ToolCall, steps: () => Promise<void>): Promise<ActBody> {
   const tabId = call.args.tab_id as number;
   const limit = quietLimit(call);
+  // A dialog that opened after the gate of dispatch: no focus emulation goes out.
+  const shown = dialogOf(tabId);
+  if (shown !== null) return actResult(call, tabId, withDialog(tabId, shown));
   const work = session.withFocus(tabId, async () => {
     const mark = quietMark(tabId); // In the turn before the first input.
     await steps();
@@ -191,6 +194,8 @@ const answerDialog: ActStep = async (session, call) => {
   } catch (thrown) {
     // Chrome has no dialog, as when the person answered it first: the state is stale.
     if (thrown instanceof ToolError && isNoDialog(thrown.error)) dialogClosed(tabId);
+    // Any other failure leaves the dialog open, so the next act dialog waits for the reply.
+    else if (reply !== undefined && dialogOf(tabId) !== null) keepReply(tabId, reply);
     throw thrown;
   }
   // The reply means that the dialog closed, and its closed event can come later.
