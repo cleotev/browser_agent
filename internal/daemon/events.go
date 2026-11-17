@@ -16,8 +16,18 @@ type eventQueue struct {
 	items []proto.Envelope
 }
 
+// add puts e at the end of the queue and blocks no tab. A group_lost goes here: its
+// tabs left the agent set, so a later call on one gets unknown_tab from the
+// extension (spec 17.3, Events, item 3).
+func (q *eventQueue) add(e proto.Envelope) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.items = append(q.items, e)
+}
+
 // push adds e to the end of the queue, and its tabs to the blocked set of l. One
-// lock covers both, so a call cannot see the event and not the block.
+// lock covers both, so a call cannot see the event and not the block. Only
+// debugger_detached blocks its tabs.
 func (q *eventQueue) push(l *link, e proto.Envelope) {
 	q.mu.Lock()
 	defer q.mu.Unlock()

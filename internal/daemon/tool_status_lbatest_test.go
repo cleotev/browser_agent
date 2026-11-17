@@ -136,3 +136,21 @@ func TestChainBrowserFieldsReachHeader(t *testing.T) {
 	f.answer(t, "tab_list")
 	wantHeader(t, mcpBlock(t, ch))
 }
+
+// TestBrowserStatusStopped is spec 17.3 (Stop, item 3) on the fake link: an inner
+// browser_status with stopped true gives result.stopped true, and the block passes
+// the schema (blockOf checks it). With no key, the result has no stopped.
+func TestBrowserStatusStopped(t *testing.T) {
+	h, cs := startMCPDaemon(t, daemonOpts{})
+	f := h.connect(t, "b1")
+	ch := mcpSend(t.Context(), cs, "browser_status", "")
+	f.sendStatusWith(t, f.nextTool(t, "browser_status").ID, "b1", map[string]any{"stopped": true})
+	block := mcpBlock(t, ch)
+	wantHeader(t, block)
+	if result := block["result"].(map[string]any); result["stopped"] != true {
+		t.Errorf("result = %v, want stopped true", result)
+	}
+	if result := callStatus(t, cs, f, "b1")["result"].(map[string]any); result["stopped"] != nil {
+		t.Errorf("result = %v, want no stopped", result)
+	}
+}

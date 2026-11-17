@@ -280,3 +280,58 @@ func (e *Ext) fixtureResult(tool, client string, a toolArgs, raw, patch []byte) 
 	merged, _ := mergePatch(m, mustObject(patch)).(map[string]any)
 	return merged
 }
+
+// The answers of spec 17.3 that a test can give with SetTool or in a Script.
+
+// Covered returns the covered failure of a click on a ref under another element.
+// The failure page names the cover (spec 17.3, Click, item 2).
+func Covered(role, name string) Reply {
+	return Reply{
+		Error: new(proto.MustError(proto.CodeCovered, "Another element covers the target.",
+			"Another element covers the target. Scroll, close the cover, or call read_page again.", proto.SourceBuiltin)),
+		Page: &proto.FailurePage{Untrusted: true, Cover: &proto.PageCover{Role: role, Name: name}},
+	}
+}
+
+// DialogOpen returns the dialog_open failure of a request on a tab with an open
+// dialog. The failure page holds the dialog (spec 17.3, Dialogs, item 4). A nil
+// defaultPrompt leaves that key out.
+func DialogOpen(dialogType, message string, defaultPrompt *string) Reply {
+	return Reply{
+		Error: new(proto.MustError(proto.CodeDialogOpen, "A dialog is open on this tab.",
+			"Call act with action dialog.", proto.SourceBuiltin)),
+		Page: &proto.FailurePage{Untrusted: true, Dialog: &proto.FailureDialog{
+			Type: dialogType, Message: message, DefaultPrompt: defaultPrompt,
+		}},
+	}
+}
+
+// Stopped returns the failure of a request while the user has stopped the agent
+// (spec 17.3, Stop, item 3).
+func Stopped() Reply {
+	return Reply{Error: new(proto.MustError(proto.CodeStopped, "The user stopped the agent.",
+		"The user stopped the agent. Wait until the user resumes it in the side panel.", proto.SourceBuiltin))}
+}
+
+// MaskedType returns the answer of act type on a password field: use_type_secret,
+// with masked true, because the call had text that the audit line must not show
+// (spec 17.3, Type and key, item 1).
+func MaskedType() Reply {
+	return Reply{
+		Error: new(proto.MustError(proto.CodeUseTypeSecret, "The target is a password field.",
+			"This is a password field. Ask the user to type the password.", proto.SourceBuiltin)),
+		Masked: new(true),
+	}
+}
+
+// GroupLost returns a group_lost event for Send or for the events of a Reply. With
+// no ids it names every tab of the client. Its client is the client of the call or
+// of Send.
+func GroupLost(ids ...int) json.RawMessage {
+	tabs := any("$tabs")
+	if len(ids) > 0 {
+		tabs = ids
+	}
+	raw, _ := json.Marshal(map[string]any{"name": proto.EventGroupLost, "client": "$client", "tab_ids": tabs}) // These values always encode.
+	return raw
+}

@@ -2,8 +2,10 @@ package daemon
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 
@@ -14,6 +16,18 @@ import (
 
 // retryFix is the fix of a call that can pass on a second try.
 const retryFix = "Call the tool again. If it fails again, ask the user to check Chrome."
+
+// The hints of spec 17.3 (Results, item 7). They are tool texts, so they go in
+// result and not in page.
+const (
+	hintCanvasOn  = "This page draws on a canvas. Use screenshot, then act with a point."
+	hintCanvasOff = "This page draws on a canvas. Screenshots are off. The user can set screenshots = true in the config."
+	hintNoItems   = "The page has no interactive items. Call page_text, or call wait_for with until idle, then read again."
+	hintNoMatch   = "No match. Call read_page with filter all."
+)
+
+// dialogTypes are the values of the type of a dialog_open page.
+var dialogTypes = []string{proto.DialogAlert, proto.DialogConfirm, proto.DialogPrompt, proto.DialogBeforeUnload}
 
 // modelEvent is the part of an event that the model sees.
 type modelEvent struct {
@@ -35,13 +49,43 @@ type browserHeader struct {
 
 // pageBlock is the only place for strings that a page controls. SkippedEditable comes
 // before Text, because a model reads it before a long text. A false value is left out,
-// and a value of another type fails the decode, so it cannot carry text.
+// and a value of another type fails the decode, so it cannot carry text. An empty
+// Items or Matches stays [], because an empty read is an answer (UC38).
 type pageBlock struct {
-	Untrusted       bool    `json:"untrusted"`
-	URL             string  `json:"url"`
-	Title           string  `json:"title"`
-	SkippedEditable bool    `json:"skipped_editable,omitempty"`
-	Text            *string `json:"text,omitempty"`
+	Untrusted       bool        `json:"untrusted"`
+	URL             string      `json:"url"`
+	Title           string      `json:"title"`
+	SkippedEditable bool        `json:"skipped_editable,omitempty"`
+	Text            *string     `json:"text,omitempty"`
+	Items           []pageItem  `json:"items,omitzero"`
+	Matches         []pageMatch `json:"matches,omitzero"`
+	Dialog          *pageDialog `json:"dialog,omitempty"`
+}
+
+// pageItem is one item of read_page, or of an act that changed the page (spec 17.3,
+// Results, item 1). Frame is absent for the top frame.
+type pageItem struct {
+	Ref   string   `json:"ref"`
+	Role  string   `json:"role"`
+	Name  string   `json:"name"`
+	Value *string  `json:"value,omitempty"`
+	State []string `json:"state,omitzero"`
+	Frame string   `json:"frame,omitempty"`
+}
+
+// pageMatch is one match of find, in page order (spec 17.3, Results, item 2).
+type pageMatch struct {
+	Ref   string `json:"ref"`
+	Role  string `json:"role"`
+	Name  string `json:"name"`
+	Frame string `json:"frame,omitempty"`
+}
+
+// pageDialog is the dialog that an act opened (spec 17.3, Dialogs, item 3). Its type
+// is a tool field, so it is in result.
+type pageDialog struct {
+	Message       string  `json:"message"`
+	DefaultPrompt *string `json:"default_prompt,omitempty"`
 }
 
 // successBlock is the text block of a success. Events is the first field, because
@@ -57,30 +101,45 @@ type successBlock struct {
 // failureBlock is the text block of a failure. Events is the first field. Browser is
 // the last field, so the code form keeps its start, and it is absent if the daemon
 // does not know the browser (spec 17.1, Failure form). A failure stays small, so it
-// has no tab_id and no page.
+// has no tab_id, and its page holds only the cover or the dialog (spec 17.3, Failure
+// page).
 type failureBlock struct {
-	Events  []modelEvent      `json:"events"`
-	Code    proto.ErrorCode   `json:"code"`
-	Message string            `json:"message"`
-	Fix     string            `json:"fix"`
-	Source  proto.ErrorSource `json:"source"`
-	Browser *browserHeader    `json:"browser,omitempty"`
+	Events  []modelEvent       `json:"events"`
+	Code    proto.ErrorCode    `json:"code"`
+	Message string             `json:"message"`
+	Fix     string             `json:"fix"`
+	Source  proto.ErrorSource  `json:"source"`
+	Page    *proto.FailurePage `json:"page,omitempty"`
+	Browser *browserHeader     `json:"browser,omitempty"`
 }
 
 // innerResult is the part of a successful Reply that the block uses. browser_id,
 // the flat browser_status fields, and cdp have no field here, so they cannot pass.
+// image is the PNG that readSuccess took out of a screenshot result.
 type innerResult struct {
 	TabID  *int            `json:"tab_id"`
 	Page   *pageBlock      `json:"page"`
 	Result json.RawMessage `json:"result"`
+	image  []byte
 }
 
-// composed is what the call record needs from a result.
+// composeArgs is what compose needs besides the outcome. Tool selects the hint and
+// the image block, and Screenshots selects the canvas hint.
+type composeArgs struct {
+	Tool        string
+	Host        string
+	Screenshots bool
+}
+
+// composed is what the call record and the MCP result need from a result. Image is
+// the PNG of a screenshot, for the image block after the text block.
 type composed struct {
 	Code   proto.ErrorCode
 	CDP    []string
 	Method string
 	URL    string
+	Masked bool
+	Image  []byte
 }
 
 // hostName is the host key of the browser header.
@@ -111,33 +170,40 @@ func failureHeader(b *Browser, host string) *browserHeader {
 	return new(browserHeaderOf(b, host))
 }
 
-// respond returns the MCP result of o. It empties the event queue into the block,
-// unless ctx ended, because the client drops that result and the events would be
-// lost. It fills the call record, so a handler does not.
+// respond returns the MCP result of o: the text block, and for a screenshot one
+// image block after it (D28). It empties the event queue into the block, unless ctx
+// ended, because the client drops that result and the events would be lost. It
+// fills the call record, so a handler does not.
 func (d *Daemon) respond(ctx context.Context, o toolOutcome) *mcp.CallToolResult {
 	var events []proto.Envelope
 	if ctx.Err() == nil {
 		events = d.events.Drain()
 	}
-	block, sum := compose(o, events, hostName())
 	rec := callFrom(ctx)
-	rec.Code, rec.CDP, rec.Method = sum.Code, sum.CDP, sum.Method
+	block, sum := compose(o, events, composeArgs{Tool: rec.Tool, Host: hostName(), Screenshots: d.cfg.Settings.Screenshots})
+	rec.Code, rec.CDP, rec.Method, rec.Masked = sum.Code, sum.CDP, sum.Method, sum.Masked
 	if sum.URL != "" {
 		rec.URL = sum.URL
 	}
-	return &mcp.CallToolResult{
-		Content: []mcp.Content{&mcp.TextContent{Text: string(block)}},
-		IsError: sum.Code != "",
+	content := []mcp.Content{&mcp.TextContent{Text: string(block)}}
+	if sum.Image != nil {
+		// The SDK encodes Data as base64, so it holds the PNG bytes.
+		content = append(content, &mcp.ImageContent{Data: sum.Image, MIMEType: "image/png"})
 	}
+	return &mcp.CallToolResult{Content: content, IsError: sum.Code != ""}
 }
 
 // compose returns the text block of o. sum.Code is set only for a failure. A Reply
-// that breaks the wire contract becomes cdp_error.
-func compose(o toolOutcome, events []proto.Envelope, host string) ([]byte, composed) {
+// that breaks the wire contract becomes cdp_error. Masked comes from the reply on
+// every path, because a refused type still had text that the audit line must not
+// show (D29).
+func compose(o toolOutcome, events []proto.Envelope, v composeArgs) ([]byte, composed) {
 	var sum composed
 	list := modelEvents(events)
-	sum.CDP = o.Reply.Envelope.CDP
-	inner, refusal := readReply(o)
+	env := o.Reply.Envelope
+	sum.CDP = env.CDP
+	sum.Masked = env.Masked != nil && *env.Masked
+	inner, refusal, page := readReply(o, v)
 	var value any
 	if refusal != nil {
 		sum.Code = refusal.Code
@@ -147,16 +213,18 @@ func compose(o toolOutcome, events []proto.Envelope, host string) ([]byte, compo
 			Message: refusal.Message,
 			Fix:     refusal.Fix,
 			Source:  refusal.Source,
-			Browser: failureHeader(o.Reply.Browser, host),
+			Page:    page,
+			Browser: failureHeader(o.Reply.Browser, v.Host),
 		}
 	} else {
 		sum.Method = resultMethod(inner.Result)
 		if inner.Page != nil {
 			sum.URL = inner.Page.URL
 		}
+		sum.Image = inner.image
 		value = successBlock{
 			Events:  list,
-			Browser: browserHeaderOf(o.Reply.Browser, host),
+			Browser: browserHeaderOf(o.Reply.Browser, v.Host),
 			TabID:   inner.TabID,
 			Page:    inner.Page,
 			Result:  inner.Result,
@@ -170,35 +238,50 @@ func compose(o toolOutcome, events []proto.Envelope, host string) ([]byte, compo
 }
 
 // readReply returns the checked inner result of o, or the refusal that goes to the
-// model.
-func readReply(o toolOutcome) (innerResult, *proto.Error) {
+// model with its page.
+func readReply(o toolOutcome, v composeArgs) (innerResult, *proto.Error, *proto.FailurePage) {
 	env := o.Reply.Envelope
 	if env.OK != nil && !*env.OK {
-		if e := readFailure(env); e != nil {
-			return innerResult{}, e
+		if e, ok := readFailure(env); ok {
+			return innerResult{}, &e, env.Page
 		}
-	} else if inner, ok := readSuccess(o); ok {
-		return inner, nil
+	} else if inner, ok := readSuccess(o, v); ok {
+		return inner, nil, nil
 	}
-	return innerResult{}, new(badResponse())
+	return innerResult{}, new(badResponse()), nil
 }
 
 // readFailure returns the error of a failed reply, which passes as it is if it has
-// all its fields. It returns nil if it does not.
-func readFailure(env proto.Envelope) *proto.Error {
+// all its fields and its page, if any, fits the code. It reports false if not.
+func readFailure(env proto.Envelope) (proto.Error, bool) {
 	if env.Error == nil {
-		return nil
+		return proto.Error{}, false
 	}
 	e, err := proto.NewError(env.Error.Code, env.Error.Message, env.Error.Fix, env.Error.Source)
-	if err != nil {
-		return nil
+	if err != nil || (env.Page != nil && !goodFailurePage(e.Code, *env.Page)) {
+		return proto.Error{}, false
 	}
-	return &e
+	return e, true
+}
+
+// goodFailurePage reports whether p can go with a failure of code (spec 17.3,
+// Failure page): untrusted, with a cover for covered or a dialog for dialog_open,
+// and never both.
+func goodFailurePage(code proto.ErrorCode, p proto.FailurePage) bool {
+	switch {
+	case !p.Untrusted:
+		return false
+	case p.Cover != nil && p.Dialog == nil:
+		return code == proto.CodeCovered
+	case p.Dialog != nil && p.Cover == nil:
+		return code == proto.CodeDialogOpen && slices.Contains(dialogTypes, p.Dialog.Type)
+	}
+	return false
 }
 
 // readSuccess returns the checked inner result of o. It reports false if o breaks
 // the wire contract.
-func readSuccess(o toolOutcome) (innerResult, bool) {
+func readSuccess(o toolOutcome, v composeArgs) (innerResult, bool) {
 	env := o.Reply.Envelope
 	if env.OK == nil || o.Reply.Browser == nil {
 		return innerResult{}, false
@@ -219,28 +302,74 @@ func readSuccess(o toolOutcome) (innerResult, bool) {
 	if o.Result != nil {
 		inner.Result = o.Result
 	}
-	result, ok := cleanResult(inner.Result)
+	fields, ok := cleanResult(inner.Result)
 	if !ok {
 		return innerResult{}, false
 	}
-	inner.Result = result
+	if v.Tool == "screenshot" {
+		if inner.image, ok = takeImage(fields); !ok {
+			return innerResult{}, false
+		}
+	}
+	if hint := hintOf(v, fields, inner.Page); hint != "" {
+		fields["hint"], _ = proto.EncodeValue(hint) // A string always encodes.
+	}
+	inner.Result, _ = proto.EncodeValue(fields) // These values always encode.
 	return inner, true
 }
 
-// cleanResult removes the keys that the model must not see. Absent and null give
-// {}. It reports false if raw is not an object.
-func cleanResult(raw json.RawMessage) (json.RawMessage, bool) {
+// cleanResult returns the keys of raw that the model may see. Absent and null give
+// no keys. It reports false if raw is not an object. masked goes only to the audit
+// line (D29), and hint is a key of the daemon, so the browser cannot set either.
+func cleanResult(raw json.RawMessage) (map[string]json.RawMessage, bool) {
 	var fields map[string]json.RawMessage
 	if len(raw) > 0 && json.Unmarshal(raw, &fields) != nil {
 		return nil, false
 	}
 	if fields == nil {
-		return json.RawMessage("{}"), true
+		fields = map[string]json.RawMessage{}
 	}
-	delete(fields, "cdp")
-	delete(fields, "browser_id")
-	out, _ := proto.EncodeValue(fields) // These values always encode.
-	return out, true
+	for _, key := range []string{"cdp", "browser_id", "masked", "hint"} {
+		delete(fields, key)
+	}
+	return fields, true
+}
+
+// takeImage removes data from the fields of a screenshot result and returns the PNG
+// that it encodes (D28). It reports false if data is not a base64 string of at
+// least one byte.
+func takeImage(fields map[string]json.RawMessage) ([]byte, bool) {
+	var data string
+	if json.Unmarshal(fields["data"], &data) != nil {
+		return nil, false
+	}
+	delete(fields, "data")
+	image, err := base64.StdEncoding.DecodeString(data)
+	return image, err == nil && len(image) > 0
+}
+
+// hintOf returns the hint of a result (spec 17.3, Results, item 7), or "". The
+// canvas hint wins over the empty-read hint, because a canvas page with no items
+// needs a screenshot or a point, not a second read.
+func hintOf(v composeArgs, fields map[string]json.RawMessage, page *pageBlock) string {
+	switch v.Tool {
+	case "read_page":
+		var canvas bool
+		_ = json.Unmarshal(fields["canvas"], &canvas) // A canvas of another type is no canvas.
+		switch {
+		case canvas && v.Screenshots:
+			return hintCanvasOn
+		case canvas:
+			return hintCanvasOff
+		case page == nil || len(page.Items) == 0:
+			return hintNoItems
+		}
+	case "find":
+		if page == nil || len(page.Matches) == 0 {
+			return hintNoMatch
+		}
+	}
+	return ""
 }
 
 // resultMethod returns the method key of a clean result, or "".
@@ -253,11 +382,16 @@ func resultMethod(raw json.RawMessage) string {
 }
 
 // modelEvents returns the events for the block. It is never nil, because the
-// schema needs an array.
+// schema needs an array. Only debugger_detached has a reason: the MCP group_lost
+// has name and tab_ids (spec 17.3, Events, item 3).
 func modelEvents(events []proto.Envelope) []modelEvent {
 	list := make([]modelEvent, 0, len(events))
 	for _, e := range events {
-		list = append(list, modelEvent{Name: e.Name, TabIDs: e.TabIDs, Reason: e.Reason})
+		m := modelEvent{Name: e.Name, TabIDs: e.TabIDs}
+		if e.Name == proto.EventDebuggerDetached {
+			m.Reason = e.Reason
+		}
+		list = append(list, m)
 	}
 	return list
 }

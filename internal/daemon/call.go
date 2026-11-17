@@ -221,6 +221,8 @@ func (d *Daemon) roundTrip(ctx context.Context, l *link, id string, m sealed) (p
 // the port is inferred (spec 17.1, Keep-alive and link loss). A wrong tab id gets
 // unknown_tab from the owner check of the extension, before any CDP, so it is not
 // one. tab_open sends no CDP, and it gets that code only for the tab that it opened.
+// stopped is not one either: Stop answers at once and the link stays, so the daemon
+// returns it with no hold (spec 17.3, Stop, item 2).
 func tabLost(tool string, e proto.Envelope) bool {
 	if e.Error == nil {
 		return false
