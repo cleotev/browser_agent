@@ -739,7 +739,7 @@ function fakeTabStrip(closePanel: (windowId: number) => void) {
   // in one task.
   const webNavigation = { onCreatedNavigationTarget: new FakeEvent() };
 
-  return {
+  const strip = {
     tabs,
     tabGroups,
     windows,
@@ -764,18 +764,22 @@ function fakeTabStrip(closePanel: (windowId: number) => void) {
       const { id } = addTab(windowId, url);
       tabs.state.set(id, { ...tabOf(id), groupId });
       const created = () => tabs.onCreated.fire({ id, ...tabOf(id), openerTabId: opener, active: true });
-      const target = () =>
-        webNavigation.onCreatedNavigationTarget.fire({
-          sourceTabId: source,
-          sourceFrameId: 0,
-          sourceProcessId: 1,
-          tabId: id,
-          url,
-          timeStamp: Date.now(),
-        });
+      const target = () => strip.fireTarget(source, id, url);
       const events = options.target === false ? [created] : options.targetFirst ? [target, created] : [created, target];
       for (const fire of events) fire();
       return id;
+    },
+
+    // The navigation target alone, as Chrome fires it for a tab that a page opens.
+    fireTarget(sourceTabId: number, tabId: number, url = POPUP_URL) {
+      webNavigation.onCreatedNavigationTarget.fire({
+        sourceTabId,
+        sourceFrameId: 0,
+        sourceProcessId: 1,
+        tabId,
+        url,
+        timeStamp: Date.now(),
+      });
     },
 
     // The load of a tab ends. `url` differs from `pendingUrl` after a redirect.
@@ -828,6 +832,7 @@ function fakeTabStrip(closePanel: (windowId: number) => void) {
       tabs.onAttached.fire(tabId, { newWindowId: windowId });
     },
   };
+  return strip;
 }
 
 type FakeChromeOptions = {

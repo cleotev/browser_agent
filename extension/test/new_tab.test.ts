@@ -17,7 +17,6 @@ import {
   lostAfterBatch,
   NO_GROUP,
   openBlank,
-  POPUP_URL,
   request,
   responseTo,
   sayHello,
@@ -64,17 +63,6 @@ async function start({ env, agent }: Run, id: string, tool = "act") {
 function personTab(env: Env) {
   env.chrome.tabs.state.set(PERSON_TAB, { groupId: NO_GROUP, windowId: FIRST_WINDOW, url: PAGE });
   return PERSON_TAB;
-}
-
-function fireTarget(env: Env, sourceTabId: number, tabId: number) {
-  env.chrome.webNavigation.onCreatedNavigationTarget.fire({
-    sourceTabId,
-    sourceFrameId: 0,
-    sourceProcessId: 1,
-    tabId,
-    url: POPUP_URL,
-    timeStamp: Date.now(),
-  });
 }
 
 function followed(env: Env, tabId: number) {
@@ -154,7 +142,7 @@ test("a tab with an agent tab as its opener and no navigation target (Cmd+T) is 
   await flush();
   assert.equal(followed(env, tab), false, "no decision before the target");
   await tick(env, PAIR_MS);
-  fireTarget(env, agent, tab); // Too late: it waits for an onCreated that came before.
+  env.chrome.fireTarget(agent, tab); // Too late: it waits for an onCreated that came before.
   await flush();
   await tick(env, PAIR_MS);
 
@@ -171,7 +159,7 @@ test("the two events in either order, up to 1 second apart, follow the tab", asy
   await flush();
   const second = env.chrome.openFrom(agent, { target: false });
   await tick(env, PAIR_MS - 100);
-  fireTarget(env, agent, second);
+  env.chrome.fireTarget(agent, second);
   await flush();
 
   assert.equal(followed(env, first), true);
@@ -203,7 +191,7 @@ test("a tab with no opener is not followed", async (t) => {
   env.chrome.tabs.state.set(tab, { groupId: NO_GROUP, windowId: FIRST_WINDOW });
 
   env.chrome.tabs.onCreated.fire({ id: tab, groupId: NO_GROUP, windowId: FIRST_WINDOW });
-  fireTarget(env, agent, tab);
+  env.chrome.fireTarget(agent, tab);
   await flush();
   await tick(env, PAIR_MS);
 

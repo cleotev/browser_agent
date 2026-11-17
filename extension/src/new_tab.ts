@@ -44,7 +44,7 @@ function meet(tabId: number, said: Said): void {
   }
   clearTimeout(first.timer);
   seen.delete(tabId);
-  follow(tabId, { ...first, ...said }).catch(console.error);
+  follow(tabId, { ...first, ...said });
 }
 
 // The calls are read when the second event comes, at most PAIR_MS after the first.
@@ -69,7 +69,7 @@ async function decide(
 // The open acts are read in the turn of the decision, before the owner reads, so an
 // act that answers during those reads still waits for the join. A tab that is not
 // followed leaves `new_tab` to the next tab of the act.
-async function follow(tabId: number, { at, opener, source, url = "" }: Seen): Promise<void> {
+function follow(tabId: number, { at, opener, source, url = "" }: Seen): void {
   if (opener === undefined || source === undefined || !acted(opener, at)) return;
   const joined = decide(tabId, opener, source, url).catch((thrown: unknown) => {
     console.error(thrown);
@@ -80,7 +80,6 @@ async function follow(tabId: number, { at, opener, source, url = "" }: Seen): Pr
     const before = newTabs.get(call);
     newTabs.set(call, before === undefined ? joined : before.then((tab) => tab ?? joined));
   }
-  await joined;
 }
 
 export function handleTabCreated(tab: chrome.tabs.Tab): void {
@@ -94,7 +93,7 @@ export function handleNavigationTarget(
   meet(details.tabId, { source: details.sourceTabId, url: details.url });
 }
 
-// `new_tab` of an act: the first tab that came during the call, once it is in the set.
+// `new_tab` of an act: the first tab that came during the call and joined the set.
 export async function newTabOf(call: ToolCall): Promise<number | null> {
   return (await newTabs.get(call)) ?? null;
 }
