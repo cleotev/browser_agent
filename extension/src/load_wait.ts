@@ -22,6 +22,16 @@ function loadTimeout(limitMs: number): ToolError {
   });
 }
 
+// A tab close fails a wait with unknown_tab (UC36). It returns the removal of the
+// listener.
+export function onTabClosed(tabId: number, fail: (error: ToolError) => void): () => void {
+  const removed = (id: number): void => {
+    if (id === tabId) fail(new ToolError(unknownTabError(tabId)));
+  };
+  chrome.tabs.onRemoved.addListener(removed);
+  return () => chrome.tabs.onRemoved.removeListener(removed);
+}
+
 export function waitForLoad(
   tabId: number,
   { limitMs = CALL_LIMIT_MS, start }: LoadWait = {},
@@ -30,19 +40,16 @@ export function waitForLoad(
     const end = (settle: () => void): void => {
       clearTimeout(timer);
       chrome.tabs.onUpdated.removeListener(updated);
-      chrome.tabs.onRemoved.removeListener(removed);
+      offClosed();
       settle();
     };
     const fail = (thrown: unknown): void => end(() => reject(thrown));
     const updated = (id: number, change: { status?: string }): void => {
       if (id === tabId && change.status === "complete") end(resolve);
     };
-    const removed = (id: number): void => {
-      if (id === tabId) fail(new ToolError(unknownTabError(tabId)));
-    };
     const timer = setTimeout(() => fail(loadTimeout(limitMs)), limitMs);
     chrome.tabs.onUpdated.addListener(updated);
-    chrome.tabs.onRemoved.addListener(removed);
+    const offClosed = onTabClosed(tabId, fail);
 
     if (start !== undefined) {
       start().catch(fail);

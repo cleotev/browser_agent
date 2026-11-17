@@ -189,6 +189,15 @@ test("until text does not match an ignored node", async (t) => {
   assert.equal(response.result.result.met, false);
 });
 
+test("until text does not match the title, the name of the root", async (t) => {
+  const env = await bootWait(t, { top: root(...buttons("A")) }); // The root is named "LBA page".
+
+  await startWait(env, "wait", { until: "text", value: "LBA page", timeout_ms: 300 });
+  const response = await untilAnswered(env, "wait");
+
+  assert.equal(response.result.result.met, false);
+});
+
 test("until text in a frame session is met", async (t) => {
   const env = await bootWait(t, { top: root(...buttons("A")), s1: rootAt(FRAME_URL, ...buttons("In the frame")) });
   await env.mods.cdp.attach(CLIENT, TAB);

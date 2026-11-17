@@ -9,13 +9,14 @@
 import { type CdpSession, withCall } from "../cdp.js";
 import { staleRefError, staleSessionError } from "../cdp_errors.js";
 import type { ToolCall, ToolHandler } from "../dispatch.js";
-import { dialogOpenError, text, ToolError, unknownTabError } from "../dispatch.js";
+import { dialogOpenError, text, ToolError } from "../dispatch.js";
+import { onTabClosed } from "../load_wait.js";
 import type { TreeCheck } from "../quiet.js";
 import { pollTree, quietAfter } from "../quiet.js";
 import { loadedPage } from "../tab_read.js";
 import { loaderIn, stateOf } from "../tab_state.js";
 import type { RefTarget } from "../tree.js";
-import { commitTree, keptOf, resolveRef } from "../tree.js";
+import { commitTree, keptOf, resolveRef, statesOf } from "../tree.js";
 
 const DEFAULT_TIMEOUT_MS = 20_000;
 const DEFAULT_QUIET_MS = 1_500; // The daemon default (D18). The daemon always sends one.
@@ -26,10 +27,15 @@ interface BoxReply {
 }
 
 // `text` is met by a name of a node that is not ignored, with case. The name of a
-// static text node is its text.
+// static text node is its text. The root of a document is left out, because its name
+// is the title, which is not text of the page (the result header has the title).
 function textCheck(value: string): TreeCheck {
   return (read) =>
-    read.units.some((unit) => unit.nodes.some((node) => !node.ignored && text(node.name?.value).includes(value)));
+    read.units.some((unit) =>
+      unit.nodes.some(
+        (node) => node.parentId !== undefined && !node.ignored && text(node.name?.value).includes(value),
+      ),
+    );
 }
 
 // The box of a wait_for ref: a width and a height above 0. Chrome refuses the command
@@ -62,8 +68,9 @@ function refCheck(session: CdpSession, tabId: number, target: RefTarget, loaderI
     const unit = read.units.find((each) => each.sessionId === target.sessionId);
     if (unit === undefined) throw new ToolError(staleSessionError());
     if (unit.loaderId !== loaderId) throw new ToolError(staleRefError());
-    const row = keptOf({ ...read, units: [unit] }).kept.find((each) => each.backendNodeId === target.backendNodeId);
-    return row !== undefined && !row.state.includes("disabled") && waitBoxShown(session, tabId, target);
+    const node = unit.nodes.find((each) => each.backendDOMNodeId === target.backendNodeId);
+    if (node === undefined || node.ignored || statesOf(node).includes("disabled")) return false;
+    return waitBoxShown(session, tabId, target);
   };
 }
 
@@ -93,14 +100,11 @@ function conditionOf(call: ToolCall, session: CdpSession, tabId: number): { chec
 // until its next send, which the ended call refuses.
 function untilClosed<T>(tabId: number, work: Promise<T>): Promise<T> {
   return new Promise((resolve, reject) => {
-    const end = (): void => chrome.tabs.onRemoved.removeListener(removed);
-    const removed = (id: number): void => {
-      if (id !== tabId) return;
-      end();
-      reject(new ToolError(unknownTabError(tabId)));
-    };
-    chrome.tabs.onRemoved.addListener(removed);
-    work.then(resolve, reject).finally(end);
+    const off = onTabClosed(tabId, (error) => {
+      off();
+      reject(error);
+    });
+    work.then(resolve, reject).finally(off);
   });
 }
 
