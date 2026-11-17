@@ -255,6 +255,8 @@ func (e *Ext) Send(client string, event json.RawMessage) error {
 }
 
 // eventFrame builds one event. tag gives the event the key client if it has none.
+// A group_lost also takes its tabs out of the set of its client, as the extension
+// does when the person closes the group, so a later call on them gets unknown_tab.
 func (e *Ext) eventFrame(client string, raw json.RawMessage, tag bool) ([]byte, error) {
 	fields, err := decodeObject(raw)
 	if err != nil {
@@ -295,6 +297,9 @@ func (e *Ext) eventFrame(client string, raw json.RawMessage, tag bool) ([]byte, 
 	env, err := proto.Decode(merged)
 	if err != nil {
 		return nil, fmt.Errorf("fakeext: event: %w", err)
+	}
+	if env.Name == proto.EventGroupLost && env.Client != "" && len(env.TabIDs) > 0 {
+		e.DropTabs(env.Client, env.TabIDs...)
 	}
 	return proto.Encode(env)
 }
@@ -607,8 +612,16 @@ func (e *Ext) onRequest(l *link, req proto.Envelope) {
 	e.deliver(l, a.tab, req.Client, r, resp)
 }
 
-// respond builds the response of one tool call. The caller holds e.mu.
+// respond builds the response of one tool call, with the page and masked of r. The
+// caller holds e.mu.
 func (e *Ext) respond(req proto.Envelope, a toolArgs, r Reply) proto.Envelope {
+	env := e.answer(req, a, r)
+	env.Page, env.Masked = r.Page, r.Masked // checkReply allows a page only with an error.
+	return env
+}
+
+// answer builds the result or the error of one tool call. The caller holds e.mu.
+func (e *Ext) answer(req proto.Envelope, a toolArgs, r Reply) proto.Envelope {
 	if r.Error != nil {
 		return e.failed(req, *r.Error, r.CDP)
 	}

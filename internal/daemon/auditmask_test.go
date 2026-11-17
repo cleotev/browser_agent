@@ -357,3 +357,100 @@ func TestLoopKeyReadsRawArgs(t *testing.T) {
 		})
 	}
 }
+
+// m21Fields are the fields of the M2.1 tools that spec 17.3 (Tool inputs) names. The
+// tool rows are #124's, so these tests use stand-in tables with these names.
+var m21Fields = []string{"tab_id", "action", "filter", "until", "ref", "to_ref", "point", "to_point", "dx", "dy",
+	"key", "modifiers", "accept", "max_items", "max_results", "max_width", "timeout_ms", "quiet_ms",
+	"text", "option", "value", "query", "cursor"}
+
+// m21Def returns a stand-in tool with every field of m21Fields. log sets the log flag
+// of each field but tab_id, which keeps its M1 kind.
+func m21Def(log bool) *toolDef {
+	def := &toolDef{name: "act"}
+	for _, name := range m21Fields {
+		f := field{name: name, kind: kindText, log: log}
+		if name == "tab_id" {
+			f = tabIDField
+		}
+		def.fields = append(def.fields, f)
+	}
+	return def
+}
+
+// TestMaskArgsAllowList is spec 17.3 (Audit): the start line of an act keeps action,
+// ref, point, key, and modifiers, and has *** for text, option, value, query, and
+// cursor, even when their table row allows them.
+func TestMaskArgsAllowList(t *testing.T) {
+	const args = `{"action":"type","cursor":"g4:100","key":"Enter","modifiers":["Shift","Meta"],"option":"Blood orange",` +
+		`"point":{"x":10,"y":20.5},"query":"Pay","ref":"e5","tab_id":12,"text":"hunter2","value":"hunter2"}`
+	const want = `{"action":"type","cursor":"***","key":"Enter","modifiers":["Shift","Meta"],"option":"***",` +
+		`"point":{"x":10,"y":20.5},"query":"***","ref":"e5","tab_id":12,"text":"***","value":"***"}`
+	if got := maskArgs(m21Def(true), json.RawMessage(args)); string(got) != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+	const masked = `{"action":"***","cursor":"***","key":"***","modifiers":"***","option":"***",` +
+		`"point":"***","query":"***","ref":"***","tab_id":12,"text":"***","value":"***"}`
+	if got := maskArgs(m21Def(false), json.RawMessage(args)); string(got) != masked {
+		t.Errorf("no log: got %s", got)
+	}
+	if got := maskArgs(nil, json.RawMessage(args)); bytes.Contains(got, []byte("Enter")) || bytes.Contains(got, []byte("e5")) {
+		t.Errorf("unknown tool: got %s", got)
+	}
+}
+
+// TestAuditFormsKeepOnlyTheirForm checks each name of spec 17.3 (Audit) with a value
+// of its form and with values that are not. A kept value is canonical.
+func TestAuditFormsKeepOnlyTheirForm(t *testing.T) {
+	def := m21Def(true)
+	for _, tt := range []struct {
+		key    string
+		kept   map[string]string // Value to its form on the line.
+		masked []string
+	}{
+		{"action", map[string]string{`"click"`: `"click"`, `"dialog"`: `"dialog"`},
+			[]string{`"type_secret"`, `"hunter2"`, `"Click"`, `1`, `null`}},
+		{"filter", map[string]string{`"interactive"`: `"interactive"`, `"all"`: `"all"`}, []string{`"some"`, `true`}},
+		{"until", map[string]string{`"idle"`: `"idle"`, `"text"`: `"text"`}, []string{`"user_done"`, `"x"`}},
+		{"ref", map[string]string{`"e1"`: `"e1"`, `"e999999"`: `"e999999"`}, []string{`"e0"`, `"e1234567"`, `"E1"`, `5`, `"#id"`}},
+		{"to_ref", map[string]string{`"e12"`: `"e12"`}, []string{`"e01"`}},
+		{"point", map[string]string{`{ "y" : 2, "x" : 1 }`: `{"x":1,"y":2}`, `{"x":0,"y":100000}`: `{"x":0,"y":100000}`},
+			[]string{`{"x":1}`, `{"x":1,"y":2,"z":3}`, `{"x":-1,"y":2}`, `{"x":100001,"y":2}`, `{"x":"1","y":2}`, `[1,2]`, `{"x":1,"x":2}`}},
+		{"to_point", map[string]string{`{"x":3.5,"y":4}`: `{"x":3.5,"y":4}`}, []string{`{"x":null,"y":4}`}},
+		{"dx", map[string]string{`-100000`: `-100000`, `0`: `0`, `100000`: `100000`}, []string{`100001`, `1.5`, `1e2`, `"5"`}},
+		{"dy", map[string]string{`-5`: `-5`}, []string{`-100001`}},
+		{"key", map[string]string{`"a"`: `"a"`, `"é"`: `"é"`, `"PageDown"`: `"PageDown"`},
+			[]string{`"ab"`, `""`, `"\n"`, `"enter"`, `"F1"`, `5`}},
+		{"modifiers", map[string]string{`["Alt","Shift"]`: `["Alt","Shift"]`, `[]`: `[]`},
+			[]string{`["Alt","Alt"]`, `["Cmd"]`, `"Shift"`, `null`, `[1]`}},
+		{"accept", map[string]string{`true`: `true`, `false`: `false`}, []string{`"true"`, `1`, `null`}},
+		{"max_items", map[string]string{`1`: `1`, `500`: `500`}, []string{`0`, `501`}},
+		{"max_results", map[string]string{`20`: `20`}, []string{`21`}},
+		{"max_width", map[string]string{`320`: `320`, `2560`: `2560`}, []string{`319`, `2561`}},
+		{"timeout_ms", map[string]string{`100`: `100`, `20000`: `20000`}, []string{`99`, `20001`}},
+		{"quiet_ms", map[string]string{`0`: `0`, `10000`: `10000`}, []string{`-1`, `10001`}},
+	} {
+		line := func(value string) string { return `{"` + tt.key + `":` + value + `}` }
+		for value, form := range tt.kept {
+			if got := maskArgs(def, json.RawMessage(line(value))); string(got) != line(form) {
+				t.Errorf("%s %s: got %s, want %s", tt.key, value, got, line(form))
+			}
+		}
+		for _, value := range tt.masked {
+			if got := maskArgs(def, json.RawMessage(line(value))); string(got) != line(`"***"`) {
+				t.Errorf("%s %s: got %s, want it masked", tt.key, value, got)
+			}
+		}
+	}
+	for _, key := range []string{"text", "option", "value", "query", "cursor"} {
+		if _, ok := auditForms[key]; ok {
+			t.Errorf("%s is on the allow list", key)
+		}
+	}
+	// The form of the name wins over the kind of the row: max_items keeps its
+	// limit of 500 on a row with the kind of max_chars.
+	counted := &toolDef{name: "read_page", fields: []field{{name: "max_items", kind: kindMaxChars, log: true}}}
+	if got := maskArgs(counted, json.RawMessage(`{"max_items":501}`)); string(got) != `{"max_items":"***"}` {
+		t.Errorf("max_items 501 on a max_chars row: got %s", got)
+	}
+}

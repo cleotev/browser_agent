@@ -9,15 +9,18 @@ import (
 // eventQueue holds the events for the next tool call. Its lock also guards the
 // blocked set of each link. The queue has no bound: events come from user actions,
 // and the next call that is not cancelled empties the queue. A blocked tab stays
-// until a call on its link names it, or the link ends. It is safe for concurrent
-// use.
+// until a call on its link names it, a group_lost names it, or the link ends. It is
+// safe for concurrent use.
 type eventQueue struct {
 	mu    sync.Mutex
 	items []proto.Envelope
 }
 
-// push adds e to the end of the queue, and its tabs to the blocked set of l. One
-// lock covers both, so a call cannot see the event and not the block.
+// push adds e to the end of the queue and applies it to the blocked set of l. One
+// lock covers both, so a call cannot see the event and not its effect. A
+// debugger_detached blocks its tabs. A group_lost frees them: they left the agent
+// set, so a later call on one must reach the extension and get unknown_tab, also
+// after an earlier detach (spec 17.3, Events, item 3).
 func (q *eventQueue) push(l *link, e proto.Envelope) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
@@ -26,7 +29,12 @@ func (q *eventQueue) push(l *link, e proto.Envelope) {
 		l.blocked = make(map[int]struct{})
 	}
 	for _, tab := range e.TabIDs {
-		l.blocked[tab] = struct{}{}
+		switch e.Name {
+		case proto.EventDebuggerDetached:
+			l.blocked[tab] = struct{}{}
+		case proto.EventGroupLost:
+			delete(l.blocked, tab)
+		}
 	}
 }
 

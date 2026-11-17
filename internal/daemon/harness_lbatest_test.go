@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"os"
 	"os/exec"
@@ -532,6 +533,12 @@ func (f *fakeHost) nextStatus(t *testing.T) proto.Envelope {
 // is the shared fixture, so these tests read the shape the extension sends.
 func (f *fakeHost) sendStatus(t *testing.T, reqID, id string) {
 	t.Helper()
+	f.sendStatusWith(t, reqID, id, nil)
+}
+
+// sendStatusWith is sendStatus with the keys of extra added to the result.
+func (f *fakeHost) sendStatusWith(t *testing.T, reqID, id string, extra map[string]any) {
+	t.Helper()
 	raw, err := os.ReadFile(filepath.Join(schemaDir, "fixtures", "valid", "results", "browser_status.json"))
 	if err != nil {
 		t.Fatalf("fixture: %v", err)
@@ -541,6 +548,7 @@ func (f *fakeHost) sendStatus(t *testing.T, reqID, id string) {
 		t.Fatalf("fixture: %v", err)
 	}
 	result["browser_id"] = id
+	maps.Copy(result, extra)
 	e, err := proto.NewResponseOK(reqID, result)
 	if err != nil {
 		t.Fatalf("response: %v", err)

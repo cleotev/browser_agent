@@ -208,7 +208,7 @@ func (d *Daemon) toolNames() []string { return slices.Sorted(maps.Keys(d.tools))
 // a Go error becomes a protocol error.
 func (d *Daemon) invoke(def *toolDef) mcp.ToolHandler {
 	return func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		return d.respond(ctx, d.runTool(ctx, def, req)), nil
+		return d.respond(ctx, def.name, d.runTool(ctx, def, req)), nil
 	}
 }
 

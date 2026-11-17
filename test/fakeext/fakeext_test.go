@@ -1130,11 +1130,11 @@ func TestAllFramesMatchSchema(t *testing.T) {
 		"navigate":[{"cdp":["Page.navigate"]},{"cdp":["Page.navigate"],"error":{"code":"navigate_failed","message":"m","fix":"f","source":"builtin"}}],
 		"page_text":[{"cdp":["Accessibility.getFullAXTree"],"patch":{"page":{"text":""}},"events":[
 			{"name":"debugger_detached","client":"$client","tab_ids":"$tabs","reason":"canceled_by_user"},
-			{"name":"group_lost","client":"$client","tab_ids":"$tabs"},
 			{"name":"captcha_detected","tab_id":"$tab"},
 			{"name":"user_done","tab_id":"$tab"},
 			{"name":"download_pending","client":"$client","tab_id":"$tab"},
-			{"name":"download_done","client":"$client","tab_id":"$tab","answer":"allowed"}
+			{"name":"download_done","client":"$client","tab_id":"$tab","answer":"allowed"},
+			{"name":"group_lost","client":"$client","tab_ids":"$tabs"}
 		]}]},
 		"controls":{"bind_prompt":[{"events":[{"name":"bind_result","browser_id":"$browser_id","answer":"confirmed"}]}]}}`)))
 	frames := 0
@@ -1174,4 +1174,85 @@ func TestAllFramesMatchSchema(t *testing.T) {
 	p.sendEnv(req)
 	wantCode(t, read(), proto.CodeProtocolMismatch)
 	t.Logf("%d frames checked", frames)
+}
+
+// The answers of spec 17.3 reach the wire with their page and masked. frame checks
+// each one against the schema.
+func TestSpecAnswers(t *testing.T) {
+	prompt := "ada"
+	for _, tt := range []struct {
+		name  string
+		reply Reply
+		code  proto.ErrorCode
+		want  func(proto.Envelope) bool
+	}{
+		{"covered", Covered("dialog", "Cookie banner"), proto.CodeCovered, func(e proto.Envelope) bool {
+			return e.Page != nil && e.Page.Dialog == nil && e.Page.Cover != nil &&
+				*e.Page.Cover == proto.PageCover{Role: "dialog", Name: "Cookie banner"} && e.Masked == nil
+		}},
+		{"dialog_open", DialogOpen(proto.DialogPrompt, "Your name?", &prompt), proto.CodeDialogOpen, func(e proto.Envelope) bool {
+			d := e.Page.Dialog
+			return e.Page.Cover == nil && d != nil && d.Type == proto.DialogPrompt && d.Message == "Your name?" &&
+				d.DefaultPrompt != nil && *d.DefaultPrompt == prompt
+		}},
+		{"stopped", Stopped(), proto.CodeStopped, func(e proto.Envelope) bool {
+			return e.Page == nil && e.Masked == nil && e.Error.Message == "The user stopped the agent." &&
+				e.Error.Fix == "The user stopped the agent. Wait until the user resumes it in the side panel."
+		}},
+		{"masked type", MaskedType(), proto.CodeUseTypeSecret, func(e proto.Envelope) bool {
+			return e.Page == nil && e.Masked != nil && *e.Masked
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			p := start(t, "")
+			if err := p.ext.SetTool("act", tt.reply); err != nil {
+				t.Fatal(err)
+			}
+			tab := p.openTab(client)
+			p.request(client, "act", tabArgs(tab))
+			raw, env := p.frame()
+			wantCode(t, env, tt.code)
+			if !tt.want(env) {
+				t.Errorf("response = %s", raw)
+			}
+		})
+	}
+	t.Run("masked on a success", func(t *testing.T) {
+		p := start(t, `{"tools":{"navigate":[{"masked":false}]}}`)
+		tab := p.openTab(client)
+		if env := p.call(client, "navigate", tabArgs(tab)); env.Masked == nil || *env.Masked {
+			t.Errorf("masked = %v, want false", env.Masked)
+		}
+	})
+}
+
+// GroupLost names the tabs of the client, and the fake takes them out of its set,
+// as the extension does, so a later call on one gets unknown_tab.
+func TestGroupLostDropsTabs(t *testing.T) {
+	p := start(t, "")
+	a, b := p.openTab(client), p.openTab(client)
+	o := p.openTab(other)
+	if err := p.ext.Send(client, GroupLost(a)); err != nil {
+		t.Fatal(err)
+	}
+	if ev := p.next(); ev.Name != proto.EventGroupLost || ev.Client != client || !slices.Equal(ev.TabIDs, []int{a}) {
+		t.Errorf("group_lost = %+v", ev)
+	}
+	if got := p.ext.Tabs(client); !slices.Equal(got, []int{b}) {
+		t.Errorf("tabs = %v, want [%d]", got, b)
+	}
+	wantCode(t, p.call(client, "navigate", tabArgs(a)), proto.CodeUnknownTab)
+
+	if err := p.ext.Send(client, GroupLost()); err != nil {
+		t.Fatal(err)
+	}
+	if ev := p.next(); !slices.Equal(ev.TabIDs, []int{b}) {
+		t.Errorf("group_lost with no ids = %+v, want [%d]", ev, b)
+	}
+	if got := p.ext.Tabs(client); len(got) != 0 {
+		t.Errorf("tabs = %v, want none", got)
+	}
+	if got := p.ext.Tabs(other); !slices.Equal(got, []int{o}) {
+		t.Errorf("tabs of the other client = %v", got)
+	}
 }

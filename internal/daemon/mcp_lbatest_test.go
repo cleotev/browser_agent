@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -740,4 +741,65 @@ func TestConcurrentCalls(t *testing.T) {
 	if events != 2*n {
 		t.Errorf("%d events reached the client or the queue, want %d", events, 2*n)
 	}
+}
+
+// TestMCPStoppedNotCounted is spec 17.3 (Stop, item 5): four identical calls that
+// each get stopped give four stopped, and the loop breaker refuses none.
+func TestMCPStoppedNotCounted(t *testing.T) {
+	h, cs := startMCPDaemon(t, daemonOpts{})
+	f := h.connect(t, "b1")
+	for i := range loopLimit + 1 {
+		ch := mcpSend(t.Context(), cs, "navigate", goodNavigate)
+		f.refuse(t, "navigate", stoppedError())
+		block := mcpBlock(t, ch)
+		if block["code"] != string(proto.CodeStopped) || block["fix"] != stoppedError().Fix {
+			t.Fatalf("call %d: %v", i+1, block)
+		}
+	}
+}
+
+// TestMCPGroupLost is spec 17.3 (Events, item 3) and T5: a group_lost of client A is
+// first in the events of the next result of A, once, with its tab_ids, and it is
+// not in a result of client B. The tab is not blocked: a later call on it reaches
+// the extension and gets its unknown_tab.
+func TestMCPGroupLost(t *testing.T) {
+	a, csA := startMCPDaemon(t, daemonOpts{})
+	fA := a.connect(t, "b1")
+	b, csB := startMCPDaemon(t, daemonOpts{})
+	fB := b.connect(t, "b1")
+
+	ch := mcpSend(t.Context(), csA, "tab_list", "")
+	req := fA.nextTool(t, "tab_list")
+	// The host sends an event with no client to every daemon, and the MCP event needs
+	// a tab id, so neither of these reaches the result.
+	fA.send(t, groupLostEvent("", 14))
+	fA.send(t, groupLostEvent(a.client))
+	fA.send(t, groupLostEvent(a.client, 12, 13))
+	fA.ok(t, req.ID)
+	events := eventsOf(mcpBlock(t, ch))
+	want := []any{map[string]any{"name": "group_lost", "tab_ids": []any{12.0, 13.0}}}
+	if !reflect.DeepEqual(events, want) {
+		t.Errorf("events of A = %v, want %v", events, want)
+	}
+
+	ch = mcpSend(t.Context(), csB, "tab_list", "")
+	fB.answer(t, "tab_list")
+	if got := eventsOf(mcpBlock(t, ch)); len(got) != 0 {
+		t.Errorf("events of B = %v, want none", got)
+	}
+
+	ch = mcpSend(t.Context(), csA, "tab_list", "")
+	fA.answer(t, "tab_list")
+	if got := eventsOf(mcpBlock(t, ch)); len(got) != 0 {
+		t.Errorf("second result of A has events: %v", got)
+	}
+
+	// read_page is #124's tool row, so this call goes in under the MCP layer, on the
+	// path of every tool with a tab_id.
+	done := make(chan Reply, 1)
+	go func() {
+		done <- a.callTab(t.Context(), 12, "read_page", map[string]any{"tab_id": 12, "filter": "interactive"})
+	}()
+	fA.refuse(t, "read_page", unknownTab())
+	wantCode(t, reply(t, done), proto.CodeUnknownTab)
 }
