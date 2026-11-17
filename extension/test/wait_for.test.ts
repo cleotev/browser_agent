@@ -607,3 +607,18 @@ test("a dialog that the registry leaves to the handler still ends the wait with 
   assert.equal(response.error.fix, "Call act with action dialog.");
   assert.deepEqual(response.page, { untrusted: true, dialog: DIALOG });
 });
+
+test("on a page that is not local, the dialog_open of the handler asks the person (#163)", async (t) => {
+  const env = await bootWait(t, { top: later(true) });
+  env.chrome.tabs.state.set(TAB, { groupId: NO_GROUP, windowId: FIRST_WINDOW, url: "https://example.com/", title: TITLE });
+  await env.mods.cdp.attach(OTHER, TAB); // The registry leaves the request to the poll, as above.
+
+  await startWait(env, "wait", { until: "text", value: "LBA-NEVER" });
+  openDialog(env);
+  await flush();
+
+  const response = responseTo(env.port, "wait");
+  assert.equal(response.error.code, "dialog_open");
+  assert.equal(response.error.fix, "Ask the user to answer the dialog in Chrome, then call again.");
+  assert.deepEqual(response.page, { untrusted: true, dialog: DIALOG });
+});

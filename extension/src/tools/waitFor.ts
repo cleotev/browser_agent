@@ -93,7 +93,7 @@ export const waitFor: ToolHandler = (call) =>
       const polled = await pollTree(session, tabId, limitMs, check);
       return { polled, waited: Math.max(0, Date.now() - start) }; // A clock set back gives 0.
     });
-    if ("dialog" in polled) throw dialogOpenError(call, tabId, polled.dialog);
+    if ("dialog" in polled) throw await dialogOpenError(call, tabId, polled.dialog);
     const page = await loadedPage(call.client, tabId);
     const table = commitTree(tabId, keptOf(polled.last));
     return { tab_id: tabId, page, result: { met: polled.met, waited_ms: waited, generation: table.generation } };

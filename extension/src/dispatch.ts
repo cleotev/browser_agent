@@ -1,7 +1,7 @@
 // The one consumer table for frames from the host. The native port hands every
 // frame here, and each request or control with an id gets exactly one response.
 
-import { dialogOf } from "./dialog.js";
+import { dialogMark, dialogOf } from "./dialog.js";
 import { isLoopback, siteNotAllowedError } from "./guard.js";
 import type {
   ControlName,
@@ -22,6 +22,8 @@ export const RETRY_FIX = "Call the tool again. If it fails again, tell the user.
 export const TIMEOUT_FIX = "Call the tool again. If it times out again, tell the user.";
 const DIALOG_FIX = "Call act with action dialog.";
 const NAVIGATE_DIALOG_FIX = "Call act with action dialog, then call navigate again.";
+const PERSON_DIALOG_FIX = "Ask the user to answer the dialog in Chrome, then call again.";
+const PERSON_NAVIGATE_FIX = "Ask the user to answer the dialog in Chrome, then call navigate again.";
 
 // The tools whose end time the new-tab rule reads (spec 17.3, New tabs).
 const ACTION_TOOLS = ["act", "navigate"];
@@ -301,26 +303,49 @@ function isDialogAct(call: ToolCall): boolean {
   return call.tool === "act" && call.args.action === "dialog";
 }
 
+type DialogFailure = { error: ProtocolError; page?: FailurePage };
+
 // The page block carries the dialog, and the message only fixed text (spec 17.3,
 // Failure page). A navigate that meets a beforeunload dialog names navigate again
-// (spec 17.3, Dialogs, item 6).
-function dialogAnswer(call: ToolCall, tabId: number, dialog: FailureDialog): { error: ProtocolError; page: FailurePage } {
-  const fix =
-    call.tool === "navigate" && dialog.type === "beforeunload" ? NAVIGATE_DIALOG_FIX : DIALOG_FIX;
-  return {
-    error: {
-      code: "dialog_open",
-      message: `A ${dialog.type} dialog is open on tab ${tabId}.`,
-      fix,
-      source: "builtin",
-    },
-    page: { untrusted: true, dialog },
-  };
+// (spec 17.3, Dialogs, item 6). With `person`, the fix asks the person, because act
+// dialog cannot answer: the dialog of a mark, which Chrome does not report (items 7
+// and 9), or a dialog on a page that is not local, where the guard refuses act (item
+// 4). A mark with no event has no type and no message, so it has no page block.
+function dialogAnswer(call: ToolCall, tabId: number, dialog: FailureDialog | null, person: boolean): DialogFailure {
+  const again = call.tool === "navigate" && dialog?.type === "beforeunload";
+  const fix = person ? (again ? PERSON_NAVIGATE_FIX : PERSON_DIALOG_FIX) : again ? NAVIGATE_DIALOG_FIX : DIALOG_FIX;
+  const message =
+    dialog === null
+      ? `Tab ${tabId} does not answer, so a dialog that Chrome did not report may be open.`
+      : `A ${dialog.type} dialog is open on tab ${tabId}.`;
+  const error: ProtocolError = { code: "dialog_open", message, fix, source: "builtin" };
+  return dialog === null ? { error } : { error, page: { untrusted: true, dialog } };
+}
+
+// act dialog passes the guard of the top page (spec 17.3, Guard, item 1), so act can
+// answer a dialog only on a local page. A tab that is gone is not local.
+async function onLocalPage(tabId: number): Promise<boolean> {
+  try {
+    return isLoopback((await chrome.tabs.get(tabId)).url);
+  } catch {
+    return false;
+  }
+}
+
+// The answer for a dialog that Chrome reported.
+async function reportedAnswer(call: ToolCall, tabId: number, dialog: FailureDialog): Promise<DialogFailure> {
+  return dialogAnswer(call, tabId, dialog, !(await onLocalPage(tabId)));
 }
 
 // The same answer from a handler that saw the dialog itself, as wait_for does.
-export function dialogOpenError(call: ToolCall, tabId: number, dialog: FailureDialog): ToolError {
-  const { error, page } = dialogAnswer(call, tabId, dialog);
+export async function dialogOpenError(call: ToolCall, tabId: number, dialog: FailureDialog): Promise<ToolError> {
+  const { error, page } = await reportedAnswer(call, tabId, dialog);
+  return new ToolError(error, undefined, page);
+}
+
+// The answer for a tab with a mark, which only the person can answer.
+export function markedError(call: ToolCall, tabId: number): ToolError {
+  const { error, page } = dialogAnswer(call, tabId, dialogMark(tabId), true);
   return new ToolError(error, undefined, page);
 }
 
@@ -347,7 +372,7 @@ async function guardTop(tabId: number): Promise<Answer | null> {
 async function gate(call: ToolCall, tabId: number, met: FailureDialog | null): Promise<Answer | null> {
   if (!(await owns(call.client, tabId))) return { error: unknownTabError(tabId) };
   const dialog = met ?? dialogOf(tabId);
-  if (dialog !== null && !isDialogAct(call)) return dialogAnswer(call, tabId, dialog);
+  if (dialog !== null && !isDialogAct(call)) return reportedAnswer(call, tabId, dialog);
   return call.tool === "act" ? guardTop(tabId) : null;
 }
 
@@ -395,7 +420,7 @@ export function abort(code: keyof typeof ABORT_ERRORS): void {
 export function endForDialog(tabId: number, client: string, dialog: FailureDialog): void {
   for (const [call, { tabId: on, flight }] of [...openRequests]) {
     if (on !== tabId || call.client !== client || call.tool === "act") continue;
-    flight.finish(dialogAnswer(call, tabId, dialog));
+    reportedAnswer(call, tabId, dialog).then(flight.finish).catch(console.error);
   }
 }
 

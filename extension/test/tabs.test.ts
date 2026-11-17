@@ -12,6 +12,7 @@ import {
   clientGone,
   type Env,
   errorsLogged,
+  FIRST_ATTACH,
   FIRST_WINDOW,
   flush,
   groupLost,
@@ -157,20 +158,80 @@ test("tab_open waits for the slow page and returns the final url and title", asy
   assert.deepEqual(result.result, {});
 });
 
-test("complete before arm still answers", async (t) => {
+test("a complete of about:blank before the update does not end the wait for the url", async (t) => {
   const { env, chrome } = await bootTabs(t);
   const gate = holdFirst(chrome.tabs, "group");
   send(env, "open", "tab_open", { url: SLOW_URL });
   await flush();
   const tabId = newestTab(env);
 
-  chrome.finishLoad(tabId, { title: TITLE });
-  await flush();
-  assert.equal(answered(env, "open"), false);
+  chrome.finishLoad(tabId);
   gate.resolve();
   await flush();
+  assert.equal(answered(env, "open"), false);
+  chrome.finishLoad(tabId, { title: TITLE });
+  await flush();
 
-  assert.equal(responseTo(env.port, "open").result.page.title, TITLE);
+  assert.deepEqual(responseTo(env.port, "open").result.page, { untrusted: true, url: SLOW_URL, title: TITLE });
+});
+
+// --- D7 (spec 17.3, Dialogs, item 9): Page is on before the load
+
+test("tab_open with a url opens about:blank, and the attach sends Page.enable before tabs.update loads the url", async (t) => {
+  const { env, chrome } = await bootTabs(t);
+  let reply!: () => void;
+  chrome.debugger.results.set("Page.enable", () => new Promise<void>((resolve) => (reply = resolve)));
+  send(env, "open", "tab_open", { url: SLOW_URL });
+  await flush();
+  const tabId = newestTab(env);
+
+  assert.deepEqual(chrome.tabs.createCalls.map(({ url }) => url), ["about:blank"]);
+  assert.deepEqual(chrome.debugger.loggedTabs("attach"), [tabId]);
+  assert.deepEqual(chrome.debugger.sentTo().map(({ method }) => method), FIRST_ATTACH);
+  assert.deepEqual(chrome.tabs.updateCalls, [], "no load before the reply of Page.enable");
+  reply();
+  await flush();
+  assert.deepEqual(chrome.tabs.updateCalls, [{ tabId, url: SLOW_URL }]);
+  chrome.finishLoad(tabId, { title: TITLE });
+  await flush();
+
+  const response = responseTo(env.port, "open");
+  assert.equal(response.result.tab_id, tabId);
+  assert.deepEqual(response.result.page, { untrusted: true, url: SLOW_URL, title: TITLE });
+  assert.deepEqual(response.cdp, FIRST_ATTACH, "the attach sent Page.enable once");
+});
+
+test("a dialog of the load ends the wait: tab_open returns the tab, and the next request gets dialog_open", async (t) => {
+  const { env, chrome, navigated } = await bootTabs(t);
+  const tabId = await startSlow(env, "open");
+  chrome.tabs.state.set(tabId, { ...chrome.tabs.state.get(tabId)!, url: SLOW_URL }); // The page committed.
+
+  const params = { url: SLOW_URL, message: "LBA-ONLOAD-1", type: "alert", hasBrowserHandler: false };
+  chrome.debugger.emit(tabId, "Page.javascriptDialogOpening", params);
+  await flush();
+  const opened = responseTo(env.port, "open");
+  const next = await call(env, "nav", "navigate", { tab_id: tabId, url: FINAL_URL });
+
+  assert.equal(opened.result.tab_id, tabId);
+  assert.deepEqual(opened.cdp, FIRST_ATTACH);
+  assert.deepEqual(next.error, {
+    code: "dialog_open",
+    message: `A alert dialog is open on tab ${tabId}.`,
+    fix: "Call act with action dialog.",
+    source: "builtin",
+  });
+  assert.deepEqual(next.page, { untrusted: true, dialog: { type: "alert", message: "LBA-ONLOAD-1" } });
+  assert.deepEqual(navigated, []);
+});
+
+test("a failed tabs.update gives cdp_error with fixed text, and the tab stays in the set", async (t) => {
+  const { env, chrome } = await bootTabs(t);
+  chrome.tabs.failNext("update", "hunter2");
+
+  const { error } = await call(env, "open", "tab_open", { url: SLOW_URL });
+
+  assert.deepEqual(error, refused("the page load"));
+  assert.deepEqual(tabSets(env)[CLIENT], [newestTab(env)]);
 });
 
 test("pendingUrl is the url while the tab has none", async (t) => {
@@ -752,12 +813,10 @@ test("tab_list skips a closed tab and logs nothing", async (t) => {
   assert.equal(errorsLogged().length, logged);
 });
 
-test("all three send no CDP", async (t) => {
+test("tab_open with no url, tab_list, and tab_close send no CDP", async (t) => {
   const { env, chrome } = await bootTabs(t);
   const sent = chrome.debugger.log.length; // The worker start asks for its targets.
-  const tabId = await startSlow(env, "open");
-  chrome.finishLoad(tabId);
-  await flush();
+  const tabId = await openBlank(env, "open");
   const list = await call(env, "list", "tab_list");
   const close = await call(env, "close", "tab_close", { tab_id: tabId });
 

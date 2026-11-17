@@ -5,10 +5,18 @@
 // Each attach turns on Page and auto-attach, and one router takes the events of the
 // tab and of its frame sessions (spec 17.3, Frames, Dialogs, and CDP).
 
-import { ToolError, endForTab, objectOf, runHook, text, timeoutError, unknownTabError } from "./dispatch.js";
+import { ToolError, endForTab, markedError, objectOf, runHook, text, timeoutError, unknownTabError } from "./dispatch.js";
 import type { CallEvent, ToolCall } from "./dispatch.js";
 import { detachAccepted, detachedError, mapFailure, staleSessionError } from "./cdp_errors.js";
-import { dialogClosed, dialogOpened, raceDialog, resetDialog } from "./dialog.js";
+import {
+  dialogClosed,
+  dialogOpened,
+  dropDialogMark,
+  isMarked,
+  markDialog,
+  raceDialog,
+  resetDialog,
+} from "./dialog.js";
 import { sendEvent } from "./native.js";
 import type { OutboundEvent, TeardownReason } from "./native.js";
 import type { DetachReason, FailureDialog, ProtocolError } from "./proto.js";
@@ -19,6 +27,10 @@ import { createState, dropState, enabledIn, frameSession, stateOf } from "./tab_
 
 const CDP_VERSION = "1.3";
 export const DETACH_BATCH_MS = 100;
+// Chrome does not answer the Page.enable of an attach while a dialog that it does not
+// report is open (the I2 record, which waited 3 s). After this limit the tab has a mark
+// (spec 17.3, Dialogs, items 7 and 9).
+export const ENABLE_LIMIT_MS = 3_000;
 const FOCUS_METHOD = "Emulation.setFocusEmulationEnabled";
 
 // The commands of each attach, to the top session and to each frame session. Both
@@ -197,11 +209,29 @@ async function turnOn(tabId: number, sessionId: string | undefined, on: Set<stri
   );
 }
 
-// A failure ends the link as a failed attach does, and a link that a Cancel took
-// is not detached again.
-async function firstCommands(tabId: number, state: TabState, held: () => boolean): Promise<void> {
+// True when `work` ends within `ms`. A failure of `work` in that time throws.
+async function withinLimit(work: Promise<unknown>, ms: number): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const limit = new Promise<false>((resolve) => {
+    timer = setTimeout(() => resolve(false), ms);
+  });
   try {
-    await turnOn(tabId, undefined, state.on);
+    return await Promise.race([work.then(() => true), limit]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// A failure ends the link as a failed attach does, and a link that a Cancel took
+// is not detached again. A reply shows that no dialog blocks the page, so it drops the
+// mark, also when it comes after the limit. With no reply in time, the link stays and
+// the tab gets a mark. A later failure is a detach, which its own path handles.
+async function firstCommands(tabId: number, state: TabState, held: () => boolean): Promise<void> {
+  const replied = turnOn(tabId, undefined, state.on).then(() => {
+    if (stateOf(tabId) === state) dropDialogMark(tabId);
+  });
+  try {
+    if (await withinLimit(replied, ENABLE_LIMIT_MS)) return;
   } catch (failure) {
     const { method, thrown } = failure as AttachFailure;
     const error = await toolError(thrown, tabId, method);
@@ -211,6 +241,7 @@ async function firstCommands(tabId: number, state: TabState, held: () => boolean
     }
     throw error;
   }
+  if (held()) markDialog(tabId);
 }
 
 // A client gone at either check gets no session (spec 17.1, Tabs and groups,
@@ -266,7 +297,8 @@ async function focusOff(call: ToolCall, tabId: number): Promise<void> {
   }
 }
 
-function sessionFor(call: ToolCall): CdpSession {
+// `ready` attaches, and refuses a tab with a mark (spec 17.3, Dialogs, items 7 and 9).
+function sessionFor(call: ToolCall): CdpSession & { ready(tabId: number): Promise<void> } {
   const since = arrivals.get(call) ?? detaches;
   const refuseEnded = (): void => {
     if (ended.has(call)) throw new ToolError(timeoutError("tool", call.tool));
@@ -277,6 +309,7 @@ function sessionFor(call: ToolCall): CdpSession {
     if (isCut(tabId, since)) throw new ToolError(await lostError(tabId));
     current.set(tabId, call);
     await attach(call.client, tabId);
+    if (isMarked(tabId)) throw markedError(call, tabId);
     if (sessionId !== undefined && frameSession(tabId, sessionId) === undefined) {
       throw new ToolError(staleSessionError());
     }
@@ -336,17 +369,22 @@ function sessionFor(call: ToolCall): CdpSession {
       await raceDialog(tabId, sent); // At once while a dialog is open.
     }
   };
-  return { send, withFocus };
+  return { send, withFocus, ready };
 }
 
 // The list comes from `call.cdp`, because a handler past the limit can overlap
 // the next call on its tab. A throw needs no handling here: `call.cdp` keeps what
 // was sent, and dispatch copies it into the response.
+// A tab with a mark attaches before the handler, so that the mark comes before the
+// ref and the steps, as the dialog state does (spec 17.3, Order in the extension).
 export async function withCall<T>(
   call: ToolCall,
   fn: (session: CdpSession) => Promise<T>,
 ): Promise<{ result: T; cdp: string[] }> {
-  const result = await fn(sessionFor(call));
+  const session = sessionFor(call);
+  const tabId = call.args.tab_id;
+  if (typeof tabId === "number" && isMarked(tabId)) await session.ready(tabId);
+  const result = await fn(session);
   return { result, cdp: [...call.cdp] };
 }
 

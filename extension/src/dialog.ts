@@ -8,10 +8,11 @@ import type { FailureDialog } from "./proto.js";
 type DialogListener = (tabId: number, client: string, dialog: FailureDialog) => void;
 
 const open = new Map<number, FailureDialog>();
-// A dialog that was open at a detach (spec 17.3, Dialogs, item 7). The I2 record
-// shows that Chrome does not report it again, and #163 makes a request then return
-// dialog_open.
-const marks = new Map<number, FailureDialog>();
+// A dialog that Chrome does not report (spec 17.3, Dialogs, items 7 and 9, the I2
+// record): the dialog that was open at a detach, or null for one that kept the
+// Page.enable of an attach from answering. A request on the tab returns dialog_open
+// until the reply of a Page.enable shows that it is gone.
+const marks = new Map<number, FailureDialog | null>();
 // The input reply that was out when a dialog opened (spec 17.3, Dialogs, item 5).
 // act dialog waits for it after the answer.
 const replies = new Map<number, Promise<unknown>>();
@@ -23,6 +24,15 @@ export function dialogOf(tabId: number): FailureDialog | null {
 
 export function dialogMark(tabId: number): FailureDialog | null {
   return marks.get(tabId) ?? null;
+}
+
+export function isMarked(tabId: number): boolean {
+  return marks.has(tabId);
+}
+
+// A Page.enable with no reply in time: a mark of a detach keeps its dialog.
+export function markDialog(tabId: number): void {
+  if (!marks.has(tabId)) marks.set(tabId, null);
 }
 
 // `client` is the owner of the link that reported the dialog, so that a listener
@@ -64,7 +74,7 @@ export function takeReply(tabId: number): Promise<unknown> | undefined {
   return reply;
 }
 
-// A closed tab keeps nothing.
+// A closed tab keeps nothing, and a Page.enable reply shows that the dialog is gone.
 export function dropDialogMark(tabId: number): void {
   marks.delete(tabId);
 }

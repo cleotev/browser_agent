@@ -31,6 +31,8 @@ const LIMIT_MS = 30_000;
 const LOCAL_URL = "http://127.0.0.1:8765/m2/click.html";
 const FRAME_URL = "http://localhost:8766/m2/frame.html";
 const DIALOG_FIX = "Call act with action dialog.";
+const PERSON_FIX = "Ask the user to answer the dialog in Chrome, then call again.";
+const OTHER_SITE = "https://example.com/";
 
 type Session = {
   send(tabId: number, method: string, params?: object, sessionId?: string): Promise<any>;
@@ -95,6 +97,33 @@ function dialogOpen(tabId: number, type: string, fix = DIALOG_FIX) {
     fix,
     source: "builtin",
   };
+}
+
+// The dialog_open of a mark with no event: no type and no message (#163).
+function unreported(tabId: number) {
+  return {
+    code: "dialog_open",
+    message: `Tab ${tabId} does not answer, so a dialog that Chrome did not report may be open.`,
+    fix: PERSON_FIX,
+    source: "builtin",
+  };
+}
+
+// A Page.enable that waits for `reply`, as Chrome's while a dialog that it does not
+// report is open (I2).
+function holdEnable(env: Env) {
+  const held = Promise.withResolvers<void>();
+  env.chrome.debugger.results.set("Page.enable", () => held.promise);
+  return held;
+}
+
+// A detach with a dialog open, as a Stop: the tab keeps the mark of item 7.
+async function detachWithDialog(env: Env) {
+  await call(env, "first");
+  openDialog(env, "confirm", "Sure?");
+  await flush();
+  env.chrome.debugger.cancel();
+  await tick(env, env.mods.cdp.DETACH_BATCH_MS);
 }
 
 function stopped() {
@@ -502,6 +531,119 @@ test("a detach clears the dialog state and keeps the mark, and a tab close drops
   env.chrome.closeTab(TAB);
   await flush();
   assert.equal(env.mods.dialog.dialogMark(TAB), null);
+});
+
+// --- Dialogs that Chrome does not report (#163, spec 17.3, Dialogs, items 7 and 9)
+
+test("a dialog that opened before Page.enable (no event, enable pending) gives dialog_open with the person fix at ENABLE_LIMIT_MS, then at once", async (t) => {
+  const env = await bootCore(t);
+  holdEnable(env);
+  const { ENABLE_LIMIT_MS } = env.mods.cdp;
+
+  await deliver(env, "first", "send");
+  await tick(env, ENABLE_LIMIT_MS - 1);
+  assert.equal(answered(env, "first"), false);
+  await tick(env, 1);
+  const first = responseTo(env.port, "first");
+  const again = await call(env, "again");
+
+  assert.deepEqual(first.error, unreported(TAB));
+  assert.equal("page" in first, false, "no event: no type and no message");
+  assert.deepEqual(first.cdp, FIRST_ATTACH);
+  assert.deepEqual(again.error, unreported(TAB), "the link stays, so the next request answers at once");
+  assert.equal(again.cdp, undefined, "no command and no second attach");
+  assert.deepEqual(sent(env, METHOD), [], "no command reaches the blocked page");
+  assert.deepEqual(env.chrome.debugger.loggedTabs("attach"), [TAB]);
+});
+
+test("the late reply of Page.enable drops the mark, and requests run again with no second enable", async (t) => {
+  const env = await bootCore(t);
+  const held = holdEnable(env);
+  await deliver(env, "first", "send");
+  await tick(env, env.mods.cdp.ENABLE_LIMIT_MS);
+  assert.equal(responseTo(env.port, "first").error.code, "dialog_open");
+  assert.equal(env.mods.dialog.isMarked(TAB), true);
+
+  held.resolve(); // The person answered the dialog.
+  await flush();
+  const after = await call(env, "after");
+
+  assert.equal(env.mods.dialog.isMarked(TAB), false);
+  assert.equal(after.ok, true);
+  assert.deepEqual(after.cdp, [METHOD]);
+  assert.deepEqual(env.chrome.debugger.forbidden, [], "no Page.enable goes twice");
+});
+
+test("a tab with the mark of item 7 returns dialog_open with its dialog, also for act dialog, until a navigation closes the dialog and Page.enable answers", async (t) => {
+  const { calls, probe } = recorder();
+  const env = await bootCore(t, { act: probe });
+  await detachWithDialog(env);
+  assert.deepEqual(env.mods.dialog.dialogMark(TAB), { type: "confirm", message: "Sure?" });
+  const held = holdEnable(env);
+
+  await deliver(env, "resume", "send");
+  await tick(env, env.mods.cdp.ENABLE_LIMIT_MS);
+  const resumed = responseTo(env.port, "resume");
+  const answer = await call(env, "answer", "act", { action: "dialog", accept: true });
+  const click = await call(env, "click", "act", { action: "click", ref: "e1" });
+
+  for (const response of [resumed, answer, click]) {
+    assert.deepEqual(response.error, dialogOpen(TAB, "confirm", PERSON_FIX));
+    assert.deepEqual(response.page, { untrusted: true, dialog: { type: "confirm", message: "Sure?" } });
+  }
+  assert.deepEqual(calls, [], "no handler step runs: the mark comes before the ref");
+
+  held.resolve(); // A navigation closed the dialog, and Chrome answers.
+  await flush();
+  const after = await call(env, "after");
+
+  assert.equal(after.ok, true);
+  assert.equal(env.mods.dialog.dialogMark(TAB), null);
+});
+
+test("the mark of a detach goes when the next attach gets the reply of Page.enable in time", async (t) => {
+  const env = await bootCore(t);
+  await detachWithDialog(env); // The person answers the dialog during the Stop.
+
+  const after = await call(env, "after");
+
+  assert.equal(after.ok, true);
+  assert.deepEqual(after.cdp, [...FIRST_ATTACH, METHOD]);
+  assert.equal(env.mods.dialog.isMarked(TAB), false);
+});
+
+test("a mark with no event keeps no dialog, and a mark of a detach keeps its dialog through an enable limit", async (t) => {
+  const env = await bootCore(t);
+  await detachWithDialog(env);
+  holdEnable(env);
+
+  await deliver(env, "resume", "send");
+  await tick(env, env.mods.cdp.ENABLE_LIMIT_MS);
+
+  assert.deepEqual(responseTo(env.port, "resume").error, dialogOpen(TAB, "confirm", PERSON_FIX));
+  assert.deepEqual(env.mods.dialog.dialogMark(TAB), { type: "confirm", message: "Sure?" });
+});
+
+test("on a page that is not local, dialog_open asks the person, from the gate and from the signal, and act dialog keeps site_not_allowed", async (t) => {
+  const { calls, probe } = recorder();
+  const env = await bootCore(t, { read_page: () => never(), navigate: () => never(), act: probe });
+  setUrl(env, TAB, OTHER_SITE);
+  await attached(env);
+  await deliver(env, "read", "read_page", { filter: "interactive" });
+  await deliver(env, "nav", "navigate", { url: OTHER_SITE });
+
+  openDialog(env, "beforeunload", "");
+  await flush();
+  const gated = await call(env, "send");
+  const answer = await call(env, "answer", "act", { action: "dialog", accept: true });
+
+  assert.deepEqual(responseTo(env.port, "read").error, dialogOpen(TAB, "beforeunload", PERSON_FIX));
+  const navigateFix = "Ask the user to answer the dialog in Chrome, then call navigate again.";
+  assert.deepEqual(responseTo(env.port, "nav").error, dialogOpen(TAB, "beforeunload", navigateFix));
+  assert.deepEqual(gated.error, dialogOpen(TAB, "beforeunload", PERSON_FIX));
+  assert.deepEqual(gated.page, { untrusted: true, dialog: { type: "beforeunload", message: "" } });
+  assert.equal(answer.error.code, "site_not_allowed", "the guard stays (spec 17.3, Guard, item 1)");
+  assert.deepEqual(calls, []);
 });
 
 test("raceDialog gives the dialog of its tab, and drops its listener when the work ends", async (t) => {
