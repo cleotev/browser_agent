@@ -203,7 +203,7 @@ func TestChainHop(t *testing.T) {
 		a := ds[0]
 		a.send(t, "!exit")
 		a.reap(t)
-		sameJSON(t, h.frame(t), fmt.Sprintf(`{"v":1,"type":"event","name":"client_gone","client":%q}`, a.client))
+		sameJSON(t, h.frame(t), fmt.Sprintf(`{"v":%d,"type":"event","name":"client_gone","client":%q}`, proto.ProtocolVersion, a.client))
 	})
 }
 

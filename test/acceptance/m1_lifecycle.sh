@@ -32,7 +32,6 @@
 set -uo pipefail
 
 EXT_ID=agmbedgicndepfbaimjnlidgbflgijio
-PROTO_LINE='const ProtocolVersion = 1'
 ADDR=127.0.0.1:8765
 BASE=http://$ADDR
 HOST_SETTLE=3 # A new host needs this time to link to each daemon.
@@ -71,6 +70,10 @@ LOG=
 GATES=
 LBA=
 LBA_V2=
+# The protocol version of this tree and the next one, which the rebuilt side of UC17
+# has. build_tools reads them from envelope.go, so a bump needs no edit here.
+PROTO_CUR=
+PROTO_NEXT=
 PROBE=
 SERVER=
 PASSED=0
@@ -1486,21 +1489,20 @@ EOF
   message=$(step_message "$f" 1)
   want_code "$f" 1 protocol_mismatch
   want_code "$f" 2 protocol_mismatch
-  if has_both_numbers "$message"; then numbers=1,2; fi
-  need "the message lacks both numbers: $message" same "$numbers" 1,2
+  if has_both_numbers "$message" "$PROTO_CUR" "$PROTO_NEXT"; then numbers=$PROTO_CUR,$PROTO_NEXT; fi
+  need "the message lacks both numbers: $message" same "$numbers" "$PROTO_CUR,$PROTO_NEXT"
   verdict UC17 "code=$(code_of "$f" 1) numbers=$numbers"
 }
 
-has_both_numbers() {
+# has_number is true when the text has the number with no digit beside it.
+has_number() {
   case " $1 " in
-    *[!0-9]1[!0-9]*) ;;
-    *) return 1 ;;
-  esac
-  case " $1 " in
-    *[!0-9]2[!0-9]*) return 0 ;;
+    *[!0-9]"$2"[!0-9]*) return 0 ;;
   esac
   return 1
 }
+
+has_both_numbers() { has_number "$1" "$2" && has_number "$1" "$3"; }
 
 # uc20 runs one client end. The badge comes from the tap, which reads
 # chrome.action.getBadgeText in the worker. AX cannot reach it: the action is unpinned
@@ -2056,9 +2058,12 @@ build_tools() {
   # A build with no tag ignores the scratch variables, so it could reach the real
   # Chrome. Only a tagged build holds this name.
   grep -aq LBA_TEST_CHROME_HOME "$LBA" || return 1
+  PROTO_CUR=$(sed -n 's/^const ProtocolVersion = \([0-9][0-9]*\)$/\1/p' "$env")
+  case $PROTO_CUR in '' | *[!0-9]*) return 1 ;; esac
+  PROTO_NEXT=$((PROTO_CUR + 1))
   mkdir -p "$dir" || return 1
-  sed "s/^$PROTO_LINE\$/const ProtocolVersion = 2/" "$env" > "$dir/envelope.go" || return 1
-  grep -qx 'const ProtocolVersion = 2' "$dir/envelope.go" || return 1
+  sed "s/^const ProtocolVersion = $PROTO_CUR\$/const ProtocolVersion = $PROTO_NEXT/" "$env" > "$dir/envelope.go" || return 1
+  grep -qx "const ProtocolVersion = $PROTO_NEXT" "$dir/envelope.go" || return 1
   printf '{"Replace":{"%s":"%s"}}\n' "$env" "$dir/envelope.go" > "$dir/overlay.json"
   CGO_ENABLED=0 go build -overlay "$dir/overlay.json" -tags lbatest -o "$LBA_V2" ./cmd/lba
 }

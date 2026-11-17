@@ -359,20 +359,22 @@ func TestNoHello(t *testing.T) {
 
 // T-E4
 func TestOtherVersionHello(t *testing.T) {
-	p := connect(t, newExt(t, parse(t, `{"protocol_version":2}`)))
+	other := proto.ProtocolVersion + 1
+	p := connect(t, newExt(t, parse(t, fmt.Sprintf(`{"protocol_version":%d}`, other))))
 	env := p.next()
-	if env.V != 2 || env.ProtocolVersion != 2 {
-		t.Errorf("v = %d, protocol_version = %d, want 2", env.V, env.ProtocolVersion)
+	if env.V != other || env.ProtocolVersion != other {
+		t.Errorf("v = %d, protocol_version = %d, want %d", env.V, env.ProtocolVersion, other)
 	}
 }
 
 // T-E5
 func TestVersionMismatchHasBothNumbers(t *testing.T) {
-	p := start(t, `{"protocol_version":2,"tools":{"navigate":[{"hold":true},{}]}}`)
+	other := proto.ProtocolVersion + 1
+	p := start(t, fmt.Sprintf(`{"protocol_version":%d,"tools":{"navigate":[{"hold":true},{}]}}`, other))
 
-	env := p.call(client, "navigate", `{"tab_id":12}`) // v 1: the script reply stays.
+	env := p.call(client, "navigate", `{"tab_id":12}`) // The current version: the script reply stays.
 	wantCode(t, env, proto.CodeProtocolMismatch)
-	for _, want := range []string{"1", "2"} {
+	for _, want := range []string{fmt.Sprint(proto.ProtocolVersion), fmt.Sprint(other)} {
 		if !strings.Contains(env.Error.Message, want) {
 			t.Errorf("message %q does not have %s", env.Error.Message, want)
 		}
@@ -380,7 +382,7 @@ func TestVersionMismatchHasBothNumbers(t *testing.T) {
 	if !strings.Contains(env.Error.Fix, "lba") {
 		t.Errorf("fix %q does not name the older side", env.Error.Fix)
 	}
-	if env.V != 2 || env.Client != client {
+	if env.V != other || env.Client != client {
 		t.Errorf("v = %d, client = %q", env.V, env.Client)
 	}
 
@@ -388,7 +390,7 @@ func TestVersionMismatchHasBothNumbers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	req.V = 3
+	req.V = proto.ProtocolVersion + 2
 	p.sendEnv(req)
 	env = p.reply(req.ID)
 	wantCode(t, env, proto.CodeProtocolMismatch)
@@ -403,8 +405,8 @@ func TestVersionMismatchHasBothNumbers(t *testing.T) {
 // T-E6
 func TestDaemonHelloRecordedNoAnswer(t *testing.T) {
 	p := start(t, "")
-	hello := `{"v":1,"type":"event","name":"hello","from":"daemon","client":"4242","protocol_version":1,"client_name":"claude-code","client_path":"/path","lists":{}}`
-	repeat := `{"v":1,"type":"event","name":"hello","from":"daemon","client":"4242","protocol_version":1,"client_name":"claude-code","client_path":"/path","lists":{},"label":"Work","profile_directory":"Profile 1","paired":true}`
+	hello := fmt.Sprintf(`{"v":%[1]d,"type":"event","name":"hello","from":"daemon","client":"4242","protocol_version":%[1]d,"client_name":"claude-code","client_path":"/path","lists":{}}`, proto.ProtocolVersion)
+	repeat := fmt.Sprintf(`{"v":%[1]d,"type":"event","name":"hello","from":"daemon","client":"4242","protocol_version":%[1]d,"client_name":"claude-code","client_path":"/path","lists":{},"label":"Work","profile_directory":"Profile 1","paired":true}`, proto.ProtocolVersion)
 	p.sendText(hello)
 	p.sendText(repeat)
 	p.barrier()
@@ -452,7 +454,7 @@ func TestPingStopsThenResumes(t *testing.T) {
 func TestBindPromptRecordedAndEventSent(t *testing.T) {
 	p := start(t, `{"browser_id":"browser-a","controls":{"bind_prompt":[{"events":[{"name":"bind_result","browser_id":"$browser_id","answer":"confirmed"}]}]}}`)
 	id := p.id()
-	p.sendText(fmt.Sprintf(`{"v":1,"id":%q,"client":"4242","type":"control","name":"bind_prompt","args":{"browser_id":"browser-a","label":"Work","profile_directory":"Profile 1","client_name":"claude-code","client_path":"/path"}}`, id))
+	p.sendText(fmt.Sprintf(`{"v":%d,"id":%q,"client":"4242","type":"control","name":"bind_prompt","args":{"browser_id":"browser-a","label":"Work","profile_directory":"Profile 1","client_name":"claude-code","client_path":"/path"}}`, proto.ProtocolVersion, id))
 	okResult(t, p.reply(id))
 	ev := p.next()
 	if ev.Type != proto.TypeEvent || ev.Name != proto.EventBindResult || ev.BrowserID != "browser-a" || ev.Answer != proto.AnswerConfirmed {
@@ -475,7 +477,7 @@ func TestBindPromptRecordedAndEventSent(t *testing.T) {
 func TestSetTabModeDefault(t *testing.T) {
 	p := start(t, "")
 	id := p.id()
-	p.sendText(fmt.Sprintf(`{"v":1,"id":%q,"client":"4242","type":"control","name":"set_tab_mode","args":{"tab_id":12,"mode":"ask_each"}}`, id))
+	p.sendText(fmt.Sprintf(`{"v":%d,"id":%q,"client":"4242","type":"control","name":"set_tab_mode","args":{"tab_id":12,"mode":"ask_each"}}`, proto.ProtocolVersion, id))
 	okResult(t, p.reply(id))
 }
 
@@ -498,8 +500,8 @@ func TestUnknownControl(t *testing.T) {
 // T-E13
 func TestControlNoIDNoReply(t *testing.T) {
 	p := start(t, "")
-	p.sendText(`{"v":1,"client":"4242","type":"control","name":"ping"}`)
-	p.sendText(`{"v":1,"client":"4242","type":"request","tool":"tab_list","args":{}}`)
+	p.sendText(fmt.Sprintf(`{"v":%d,"client":"4242","type":"control","name":"ping"}`, proto.ProtocolVersion))
+	p.sendText(fmt.Sprintf(`{"v":%d,"client":"4242","type":"request","tool":"tab_list","args":{}}`, proto.ProtocolVersion))
 	p.barrier()
 	got := countRecords(p.ext.Records(), func(r Record) bool { return r.Env.ID == "" })
 	if got != 2 {
@@ -534,7 +536,7 @@ func TestEachFixtureServed(t *testing.T) {
 func TestInnerBrowserStatus(t *testing.T) {
 	p := start(t, `{"browser_id":"browser-a"}`)
 	id := p.id()
-	p.sendText(fmt.Sprintf(`{"v":1,"id":%q,"client":"4242","type":"request","tool":"browser_status","args":{},"inner":true}`, id))
+	p.sendText(fmt.Sprintf(`{"v":%d,"id":%q,"client":"4242","type":"request","tool":"browser_status","args":{},"inner":true}`, proto.ProtocolVersion, id))
 	result := okResult(t, p.reply(id))
 	for key, want := range map[string]string{"browser_id": "browser-a", "name": "Google Chrome", "os": "macOS", "chrome_version": "156.0.8078.80"} {
 		if result[key] != want {
@@ -638,7 +640,7 @@ func TestEmptyTextPatch(t *testing.T) {
 func TestDelayKeepsOrder(t *testing.T) {
 	t.Run("one tab", func(t *testing.T) {
 		const delay = 50 * time.Millisecond
-		p := start(t, `{"tools":{"navigate":[{"delay":"50ms","events":[{"name":"group_lost"}]},{}]}}`)
+		p := start(t, `{"tools":{"navigate":[{"delay":"50ms","events":[{"name":"group_lost","client":"$client","tab_ids":"$tabs"}]},{}]}}`)
 		tab := p.openTab(client)
 		begin := time.Now()
 		first := p.request(client, "navigate", tabArgs(tab))
@@ -781,7 +783,7 @@ func TestLinkCloseClearsTabsKeepsRecords(t *testing.T) {
 func TestClientGoneDropsOnlyThatSet(t *testing.T) {
 	p := start(t, "")
 	gone, kept := p.openTab(client), p.openTab(other)
-	p.sendText(`{"v":1,"type":"event","name":"client_gone","client":"4242"}`)
+	p.sendText(fmt.Sprintf(`{"v":%d,"type":"event","name":"client_gone","client":"4242"}`, proto.ProtocolVersion))
 	p.barrier()
 	if got := p.ext.Tabs(client); len(got) != 0 {
 		t.Errorf("gone client Tabs = %v", got)
@@ -909,13 +911,13 @@ func TestEventPlaceholders(t *testing.T) {
 		t.Errorf("bind_result = %+v", ev)
 	}
 
-	if err := p.ext.Send(client, json.RawMessage(`{"name":"group_lost"}`)); err != nil {
+	if err := p.ext.Send(client, json.RawMessage(`{"name":"group_lost","tab_ids":[12]}`)); err != nil {
 		t.Fatal(err)
 	}
 	if ev = p.next(); ev.Name != proto.EventGroupLost || ev.Client != client {
 		t.Errorf("Send = %+v", ev)
 	}
-	if err := p.ext.Send("", json.RawMessage(`{"name":"group_lost"}`)); err != nil {
+	if err := p.ext.Send("", json.RawMessage(`{"name":"bind_pick","browser_id":"$browser_id","profile_directory":"Profile 1","label":"Work"}`)); err != nil {
 		t.Fatal(err)
 	}
 	if ev = p.next(); ev.Client != "" {
@@ -942,7 +944,7 @@ func TestScriptEventWithNoTabsNotSent(t *testing.T) {
 // T-E36
 func TestSendNoLink(t *testing.T) {
 	e := newExt(t, nil)
-	if err := e.Send(client, json.RawMessage(`{"name":"group_lost"}`)); !errors.Is(err, ErrNoLink) {
+	if err := e.Send(client, json.RawMessage(`{"name":"group_lost","tab_ids":[12]}`)); !errors.Is(err, ErrNoLink) {
 		t.Errorf("err = %v", err)
 	}
 }
@@ -956,7 +958,7 @@ func TestConcurrentSendNoInterleave(t *testing.T) {
 	for s := range senders {
 		wg.Go(func() {
 			for range each {
-				if err := p.ext.Send(sender(s), json.RawMessage(`{"name":"group_lost"}`)); err != nil {
+				if err := p.ext.Send(sender(s), json.RawMessage(`{"name":"group_lost","tab_ids":[12]}`)); err != nil {
 					t.Error(err)
 				}
 			}
@@ -1118,7 +1120,7 @@ func TestLargeInlineResult(t *testing.T) {
 // T-E47
 func TestAllFramesMatchSchema(t *testing.T) {
 	rs := schemaFor(t, "")
-	if err := validate(rs, []byte(`{"type":"event","name":"group_lost"}`)); err == nil {
+	if err := validate(rs, []byte(`{"type":"event","name":"group_lost","client":"4242","tab_ids":[12]}`)); err == nil {
 		t.Fatal("the validator took a frame with no v")
 	}
 
@@ -1126,7 +1128,7 @@ func TestAllFramesMatchSchema(t *testing.T) {
 		"navigate":[{"cdp":["Page.navigate"]},{"cdp":["Page.navigate"],"error":{"code":"navigate_failed","message":"m","fix":"f","source":"builtin"}}],
 		"page_text":[{"cdp":["Accessibility.getFullAXTree"],"patch":{"page":{"text":""}},"events":[
 			{"name":"debugger_detached","client":"$client","tab_ids":"$tabs","reason":"canceled_by_user"},
-			{"name":"group_lost"},
+			{"name":"group_lost","client":"$client","tab_ids":"$tabs"},
 			{"name":"captcha_detected","tab_id":"$tab"},
 			{"name":"user_done","tab_id":"$tab"},
 			{"name":"download_pending","client":"$client","tab_id":"$tab"},

@@ -49,7 +49,7 @@ func TestStatusOutcomeFields(t *testing.T) {
 				"protocol_version":  float64(proto.ProtocolVersion),
 				"extension_version": "0.1.0",
 				"group":             tt.group,
-				"permissions":       "none (M1)",
+				"permissions":       "loopback only (M2.1)",
 			}
 			if got := statusBlock(t, tt.inner, tt.b, nil)["result"]; !reflect.DeepEqual(got, want) {
 				t.Errorf("result = %v, want %v", got, want)

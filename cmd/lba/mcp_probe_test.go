@@ -725,7 +725,7 @@ func TestProbeBrowserStatus(t *testing.T) {
 			"protocol_version":  float64(proto.ProtocolVersion),
 			"extension_version": "0.1.0",
 			"group":             group,
-			"permissions":       "none (M1)",
+			"permissions":       "loopback only (M2.1)",
 		}
 		if got := block["result"]; !reflect.DeepEqual(got, wantResult) {
 			t.Errorf("step %d: result = %v, want %v", step, got, wantResult)

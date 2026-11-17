@@ -64,10 +64,13 @@ var (
 
 var lcEventsFirst = regexp.MustCompile(`^\s*\{\s*"events"\s*:`)
 
-// lcBuildV2 builds the daemon of a rebuilt side: the same tree with the next
-// protocol version, through a go overlay, so the tree does not change. It runs go
-// itself, because repo.Build takes no environment and a row in parallel cannot use
-// t.Setenv.
+// lcVersionLine is the line of envelope.go that sets the protocol version.
+var lcVersionLine = regexp.MustCompile(`(?m)^const ProtocolVersion = ([0-9]+)$`)
+
+// lcBuildV2 builds the daemon of a rebuilt side: the same tree with
+// ProtocolVersion + 1 (the name is from M1), through a go overlay, so the tree
+// does not change. It runs go itself, because repo.Build takes no environment and
+// a row in parallel cannot use t.Setenv.
 func lcBuildV2(t *testing.T) string {
 	t.Helper()
 	root, err := repo.Root()
@@ -79,13 +82,13 @@ func lcBuildV2(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const one, two = "const ProtocolVersion = 1\n", "const ProtocolVersion = 2\n"
-	if !bytes.Contains(data, []byte(one)) {
-		t.Fatalf("%s has no line %q", src, one)
+	lines := lcVersionLine.FindAllSubmatch(data, -1)
+	if len(lines) != 1 || string(lines[0][1]) != strconv.Itoa(proto.ProtocolVersion) {
+		t.Fatalf("%s has %d version lines, want one that sets %d", src, len(lines), proto.ProtocolVersion)
 	}
 	dir := t.TempDir()
 	patched := filepath.Join(dir, "envelope.go")
-	lcWrite(t, patched, string(bytes.Replace(data, []byte(one), []byte(two), 1)))
+	lcWrite(t, patched, string(lcVersionLine.ReplaceAll(data, []byte(fmt.Sprintf("const ProtocolVersion = %d", proto.ProtocolVersion+1)))))
 	replace, err := json.Marshal(map[string]map[string]string{"Replace": {src: patched}})
 	if err != nil {
 		t.Fatal(err)
@@ -875,9 +878,9 @@ func lcWantMismatch(t *testing.T, p *lcProbe, ext *lcExt, steps ...int) {
 	for _, n := range steps {
 		block := lcWantCode(t, p.waitStep(n), proto.CodeProtocolMismatch)
 		message, _ := block["message"].(string)
-		for _, number := range []string{`\b1\b`, `\b2\b`} {
-			if !regexp.MustCompile(number).MatchString(message) {
-				t.Errorf("step %d: message %q does not match %s", n, message, number)
+		for _, number := range []int{proto.ProtocolVersion, proto.ProtocolVersion + 1} {
+			if !regexp.MustCompile(fmt.Sprintf(`\b%d\b`, number)).MatchString(message) {
+				t.Errorf("step %d: message %q does not have %d", n, message, number)
 			}
 		}
 	}
@@ -891,7 +894,7 @@ func lcWantMismatch(t *testing.T, p *lcProbe, ext *lcExt, steps ...int) {
 // looks like no_browser, one number, or one order that misses it.
 func lcMismatch(t *testing.T, b launchChainTools) {
 	steps := []string{launchChainStatus, `{"call":"tab_list"}`}
-	newer := &fakeext.Script{ProtocolVersion: 2}
+	newer := &fakeext.Script{ProtocolVersion: proto.ProtocolVersion + 1}
 
 	t.Run("daemon_first", func(t *testing.T) {
 		t.Parallel()
@@ -1493,12 +1496,15 @@ func lcScriptStatic(t *testing.T) {
 	if !strings.Contains(body, "\nEXT_ID="+install.ExtensionID+"\n") {
 		t.Errorf("no EXT_ID=%s line", install.ExtensionID)
 	}
-	const version = "const ProtocolVersion = 1"
-	if !strings.Contains(body, version) {
-		t.Errorf("the script has no %q", version)
+	if regexp.MustCompile(`const ProtocolVersion = [0-9]`).MatchString(body) {
+		t.Error("the script pins a protocol version")
 	}
-	if !strings.Contains(cc2Read(t, filepath.Join(root, "internal", "proto", "envelope.go")), "\n"+version+"\n") {
-		t.Errorf("envelope.go has no line %q", version)
+	const read = `s/^const ProtocolVersion = \([0-9][0-9]*\)$/\1/p`
+	if !strings.Contains(body, read) {
+		t.Errorf("the script has no %q", read)
+	}
+	if n := len(lcVersionLine.FindAllString(cc2Read(t, filepath.Join(root, "internal", "proto", "envelope.go")), -1)); n != 1 {
+		t.Errorf("envelope.go has %d version lines, want 1", n)
 	}
 	for _, id := range lcSteps {
 		fn := "\nstep_" + strings.ReplaceAll(id, "-", "_") + "() {"

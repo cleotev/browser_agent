@@ -46,7 +46,7 @@ const (
 	readChromeOS      = "macOS"
 	readChromeVersion = "156.0.8078.80"
 	readExtVersion    = "0.1.0"
-	readPermissions   = "none (M1)"
+	readPermissions   = "loopback only (M2.1)"
 
 	readOpen    = `{"call":"tab_open","args":{},"save":"tab"}`
 	readTabList = `{"call":"tab_list"}`
