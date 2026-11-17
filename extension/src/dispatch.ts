@@ -422,6 +422,19 @@ export function forgetActionEnd(tabId: number): void {
   actionEnds.delete(tabId);
 }
 
+// The open acts and navigates on the tab that reached their handler, for the new-tab
+// rule and `new_tab` (spec 17.3, New tabs).
+export function openActions(tabId: number): ToolCall[] {
+  return [...openRequests]
+    .filter(([call, open]) => open.tabId === tabId && ranAction(call, open))
+    .map(([call]) => call);
+}
+
+// Only an act or a navigate that reached its handler can have opened a tab.
+function ranAction(call: ToolCall, open: OpenRequest | undefined): boolean {
+  return open?.ran === true && ACTION_TOOLS.includes(call.tool);
+}
+
 function handleRequest(frame: Record<string, unknown>, send: Send): void {
   const id = text(frame.id);
   if (id === "") return; // No caller can match a response.
@@ -441,8 +454,7 @@ function handleRequest(frame: Record<string, unknown>, send: Send): void {
   emit({ phase: "start", call });
   const flight = arm(
     (answer) => {
-      // Only an act or a navigate that reached its handler can have opened a tab.
-      if (onTab !== null && openRequests.get(call)?.ran && ACTION_TOOLS.includes(call.tool)) {
+      if (onTab !== null && ranAction(call, openRequests.get(call))) {
         actionEnds.set(onTab, Date.now());
       }
       openRequests.delete(call);

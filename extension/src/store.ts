@@ -20,6 +20,7 @@ export const STORAGE_KEYS = {
   prompts: "prompts",
   promptWindow: "prompt_window",
   callRing: "call_ring",
+  popups: "popups",
 } as const;
 
 // What the badge reads, and so the keys whose change repaints it. The other keys
@@ -39,6 +40,7 @@ export const PANEL_KEYS = [
   STORAGE_KEYS.hostError,
   STORAGE_KEYS.prompts,
   STORAGE_KEYS.callRing,
+  STORAGE_KEYS.popups,
 ] as const;
 
 // The panel names its window in the port name, because a side-panel context has
@@ -80,6 +82,12 @@ export type Groups = Record<string, Record<string, number>>;
 interface TabPlace {
   windowId: number;
   groupId: number;
+}
+
+// A tab with no group: a popup where Chrome refused the group (spec 17.3, New tabs,
+// D20). The panel lists it by the host of its URL.
+interface PopupPlace {
+  host: string;
 }
 
 type BindArgs = ControlBindPrompt["args"];
@@ -133,6 +141,7 @@ export interface CallEntry {
 
 export type Clients = Record<string, ClientRecord>;
 type TabSets = Record<string, number[]>;
+type Popups = Record<string, string>; // The host of each tab with no group, by tab id.
 export type Prompts = Record<string, PromptRecord>; // By browser id.
 
 export interface BadgeInputs {
@@ -150,6 +159,7 @@ interface SessionItems {
   [STORAGE_KEYS.groups]: Groups;
   [STORAGE_KEYS.prompts]: Prompts;
   [STORAGE_KEYS.callRing]: CallEntry[];
+  [STORAGE_KEYS.popups]: Popups;
 }
 
 export type PanelInputs = Partial<Pick<SessionItems, (typeof PANEL_KEYS)[number]>>;
@@ -271,21 +281,34 @@ export function hasLiveClient(): Promise<boolean> {
 
 // The gone check and the write share one step, so a client_gone cannot land
 // between them (spec 17.1, Tabs and groups, item 7). `place` shares it too, so a
-// group id never outlives its set. A tab already in the set still writes `place`.
-export function addTab(client: string, tabId: number, place?: TabPlace): Promise<boolean> {
+// group id or a host never outlives its set. A tab already in the set still writes
+// `place`.
+export function addTab(
+  client: string,
+  tabId: number,
+  place?: TabPlace | PopupPlace,
+): Promise<boolean> {
   return enqueue(async () => {
     const {
       gone = [],
       tab_sets: sets = {},
       groups = {},
-    } = await readItems(STORAGE_KEYS.gone, STORAGE_KEYS.tabSets, STORAGE_KEYS.groups);
+      popups = {},
+    } = await readItems(
+      STORAGE_KEYS.gone,
+      STORAGE_KEYS.tabSets,
+      STORAGE_KEYS.groups,
+      STORAGE_KEYS.popups,
+    );
     if (gone.includes(client)) return false;
     const tabs = sets[client] ?? [];
     const items: Partial<SessionItems> = {};
     if (!tabs.includes(tabId)) {
       items[STORAGE_KEYS.tabSets] = { ...sets, [client]: [...tabs, tabId] };
     }
-    if (place !== undefined) {
+    if (place !== undefined && "host" in place) {
+      items[STORAGE_KEYS.popups] = { ...popups, [tabId]: place.host };
+    } else if (place !== undefined) {
       const windows = { ...groups[client], [place.windowId]: place.groupId };
       items[STORAGE_KEYS.groups] = { ...groups, [client]: windows };
     }
@@ -294,16 +317,38 @@ export function addTab(client: string, tabId: number, place?: TabPlace): Promise
   });
 }
 
+// The hosts of the tabs that leave the sets, or null when none has one.
+function withoutHosts(popups: Popups, tabIds: number[]): Popups | null {
+  const left = Object.entries(popups).filter(([tabId]) => !tabIds.includes(Number(tabId)));
+  return left.length === Object.keys(popups).length ? null : Object.fromEntries(left);
+}
+
 export function removeTab(tabId: number): Promise<string | null> {
   return enqueue(async () => {
-    const sets = (await readSession<TabSets>(STORAGE_KEYS.tabSets)) ?? {};
+    const { tab_sets: sets = {}, popups = {} } = await readItems(
+      STORAGE_KEYS.tabSets,
+      STORAGE_KEYS.popups,
+    );
     const owner = ownerIn(sets, tabId);
     if (owner === null) return null;
     const tabs = sets[owner].filter((id) => id !== tabId);
     if (tabs.length > 0) sets[owner] = tabs;
     else delete sets[owner];
-    await chrome.storage.session.set({ [STORAGE_KEYS.tabSets]: sets });
+    const hosts = withoutHosts(popups, [tabId]);
+    await chrome.storage.session.set({
+      [STORAGE_KEYS.tabSets]: sets,
+      ...(hosts === null ? {} : { [STORAGE_KEYS.popups]: hosts }),
+    });
     return owner;
+  });
+}
+
+// A URL change of a tab with no group. It writes only a host that is still stored.
+export function setPopupHost(tabId: number, host: string): Promise<void> {
+  return enqueue(async () => {
+    const popups = (await readSession<Popups>(STORAGE_KEYS.popups)) ?? {};
+    if (!(tabId in popups) || popups[tabId] === host) return;
+    await chrome.storage.session.set({ [STORAGE_KEYS.popups]: { ...popups, [tabId]: host } });
   });
 }
 
@@ -328,27 +373,34 @@ export interface TakenSet {
 // go out too, because the client's groups get the orphan title (spec 17.3, Orphans).
 export function takeTabSet(client: string): Promise<TakenSet> {
   return enqueue(async () => {
-    const { tab_sets: sets = {}, groups = {} } = await readItems(
-      STORAGE_KEYS.tabSets,
-      STORAGE_KEYS.groups,
-    );
+    const {
+      tab_sets: sets = {},
+      groups = {},
+      popups = {},
+    } = await readItems(STORAGE_KEYS.tabSets, STORAGE_KEYS.groups, STORAGE_KEYS.popups);
     const tabs = sets[client];
     const windows = groups[client];
     if (tabs === undefined && windows === undefined) return { tabs: [], groupIds: [] };
     delete sets[client];
     delete groups[client];
+    const hosts = withoutHosts(popups, tabs ?? []);
     await chrome.storage.session.set({
       [STORAGE_KEYS.tabSets]: sets,
       [STORAGE_KEYS.groups]: groups,
+      ...(hosts === null ? {} : { [STORAGE_KEYS.popups]: hosts }),
     });
     return { tabs: tabs ?? [], groupIds: Object.values(windows ?? {}) };
   });
 }
 
-// A group is only the form of the set, so its ids go with the sets.
+// A group and a host are only the form of the set, so they go with the sets.
 export function clearTabSets(): Promise<void> {
   return enqueue(() =>
-    chrome.storage.session.remove([STORAGE_KEYS.tabSets, STORAGE_KEYS.groups]),
+    chrome.storage.session.remove([
+      STORAGE_KEYS.tabSets,
+      STORAGE_KEYS.groups,
+      STORAGE_KEYS.popups,
+    ]),
   );
 }
 

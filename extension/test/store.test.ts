@@ -438,6 +438,48 @@ test("clearTabSets removes groups and keeps client_colors", async (t) => {
   assert.deepEqual(data.client_colors, [CLIENT]);
 });
 
+// A tab with no group (spec 17.3, New tabs, D20) keeps its host only while it is in a set.
+test("addTab with a host lists the tab in popups and writes no group, and each way out of a set drops the host", async (t) => {
+  const { chrome, mods } = await bootWorker(t);
+  const { store } = mods;
+  const { data } = chrome.storage.session;
+  await store.addTab(CLIENT, 12, { host: "127.0.0.1:8765" });
+  await store.addTab(CLIENT, 13, { host: "localhost:9000" });
+  await store.addTab("777", 14, { host: "[::1]:8765" });
+  assert.deepEqual(await store.getTabSets(), { [CLIENT]: [12, 13], 777: [14] });
+  assert.deepEqual(await store.getGroups(), {});
+  assert.deepEqual(data.popups, { 12: "127.0.0.1:8765", 13: "localhost:9000", 14: "[::1]:8765" });
+
+  assert.equal(await store.removeTab(12), CLIENT);
+  assert.deepEqual(data.popups, { 13: "localhost:9000", 14: "[::1]:8765" });
+  assert.deepEqual((await store.takeTabSet(CLIENT)).tabs, [13]);
+  assert.deepEqual(data.popups, { 14: "[::1]:8765" });
+  await store.clearTabSets();
+  assert.equal("popups" in chrome.storage.session.data, false);
+});
+
+test("removeTab of a grouped tab leaves the hosts of others alone", async (t) => {
+  const { chrome, mods } = await bootWorker(t);
+  const { store } = mods;
+  await store.addTab(CLIENT, 12, PLACE);
+  await store.addTab(CLIENT, 13, { host: "127.0.0.1:8765" });
+  await store.removeTab(12);
+  assert.deepEqual(chrome.storage.session.data.popups, { 13: "127.0.0.1:8765" });
+});
+
+test("setPopupHost changes a stored host, and writes nothing for a tab with no host or the same host", async (t) => {
+  const { chrome, mods } = await bootWorker(t);
+  const { store } = mods;
+  await store.addTab(CLIENT, 13, { host: "127.0.0.1:8765" });
+  await store.setPopupHost(13, "localhost:9000");
+  assert.deepEqual(chrome.storage.session.data.popups, { 13: "localhost:9000" });
+  const { writes } = chrome.storage.session;
+  await store.setPopupHost(13, "localhost:9000");
+  await store.setPopupHost(12, "other.example");
+  assert.equal(chrome.storage.session.writes, writes);
+  assert.deepEqual(chrome.storage.session.data.popups, { 13: "localhost:9000" });
+});
+
 test("colorIndex follows arrival and not the number order of pids", async (t) => {
   const { mods } = await bootWorker(t);
   const { store } = mods;

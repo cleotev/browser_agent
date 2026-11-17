@@ -13,6 +13,7 @@ import { isLoopback, siteNotAllowedError } from "../guard.js";
 import type { MouseButton, Point } from "../input.js";
 import { clickAt, modifierMask } from "../input.js";
 import { aimPoint, aimRef } from "../locate.js";
+import { newTabOf } from "../new_tab.js";
 import type { ProtocolError } from "../proto.js";
 import type { QuietResult } from "../quiet.js";
 import { quietMark, quietWait } from "../quiet.js";
@@ -112,11 +113,13 @@ export function aimOf(tabId: number, args: Record<string, unknown>): Aim {
 
 // Spec 17.3, Results, item 3. With page_changed, the page block holds at most
 // ACT_ITEMS interactive items of the new generation and `more_cursor` past them. A
-// dialog that ended the quiet wait gives `dialog` and the page dialog.
+// dialog that ended the quiet wait gives `dialog` and the page dialog. A tab that the
+// action opened gives `new_tab` (spec 17.3, New tabs).
 export async function actResult(call: ToolCall, tabId: number, quiet: QuietResult): Promise<ActBody> {
   const table = quiet.pageChanged ? tableOf(tabId) : undefined;
   if (quiet.pageChanged && table === undefined) throw new ToolError(detachedError(tabId));
   const listed = table === undefined ? undefined : pageItems(table, "interactive", 0, ACT_ITEMS);
+  const newTab = await newTabOf(call);
   const header = await loadedPage(call.client, tabId);
   const { dialog } = quiet;
   const pageDialog =
@@ -131,6 +134,7 @@ export async function actResult(call: ToolCall, tabId: number, quiet: QuietResul
       page_changed: quiet.pageChanged,
       generation: quiet.generation,
       ...(listed?.moreCursor === undefined ? {} : { more_cursor: listed.moreCursor }),
+      ...(newTab === null ? {} : { new_tab: newTab }),
       ...(dialog === undefined ? {} : { dialog: dialog.type }),
     },
   };
