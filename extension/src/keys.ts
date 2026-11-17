@@ -211,12 +211,6 @@ const CHORD_ORDER: readonly (readonly [string, number])[] = [
   ["Meta", META],
 ];
 
-// The key of a character of act type, with the Shift of an upper-case letter or a
-// shifted symbol, or undefined for a character that goes with insertText.
-export function charKey(char: string): { def: KeyDef; shift: boolean } | undefined {
-  return CHARS.get(char);
-}
-
 // The key of act key: a key name of field rule 4, or one printable character. The
 // daemon checks the name. A character that is not in the table has no code.
 export function keyOf(name: string): KeyDef {
@@ -269,7 +263,7 @@ export async function typeText(session: CdpSession, tabId: number, value: string
   const chars = [...value];
   if (chars.length > LONG_TEXT) return sendInput(session, tabId, INSERT_METHOD, { text: value });
   for (const char of chars) {
-    const found = charKey(char);
+    const found = CHARS.get(char);
     if (found === undefined) await sendInput(session, tabId, INSERT_METHOD, { text: char });
     else await pressKey(session, tabId, found.def, found.shift ? SHIFT : 0);
   }

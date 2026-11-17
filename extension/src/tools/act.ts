@@ -51,9 +51,6 @@ interface Target {
   aim(session: CdpSession): Promise<{ at: Point; node: NodeRef }>;
 }
 
-// The input types of a text field (spec 17.3, Type and key, item 2). "" is no type.
-const TEXT_TYPES = new Set(["", "text", "search", "email", "url", "tel", "number"]);
-
 function disabledError(ref: string): ProtocolError {
   return {
     code: "bad_args",
@@ -248,6 +245,9 @@ function readOnlyError(name: string): ProtocolError {
     source: "builtin",
   };
 }
+
+// The input types of a text field (spec 17.3, Type and key, item 2). "" is no type.
+const TEXT_TYPES = new Set(["", "text", "search", "email", "url", "tel", "number"]);
 
 // The checks of a type target before any key (spec 17.3, Type and key, items 1 to 3,
 // and Click, item 5). DOM.describeNode needs no DOM.enable, and gives the `type` as
