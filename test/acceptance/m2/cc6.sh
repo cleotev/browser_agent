@@ -155,25 +155,12 @@ cc6_evidence() {
   fi
 }
 
-# cc6_reply waits for the line of probe step 3, as cc2_block does, and leaves its check
-# to cc6verdict, so a failed call gets its reason there. cc2_probe_stop alone sends TERM
-# after CC2_STOP_TRIES, which can come before the call ends. A probe that has gone
-# writes no more, so the file gets one more read and the wait ends.
+# cc6_reply waits for the line of probe step 3 with the wait of cc2_block, and leaves its
+# check to cc6verdict, so a failed call gets its reason there. cc2_probe_stop alone sends
+# TERM after CC2_STOP_TRIES, which can come before the call ends.
 cc6_reply() {
-  local out=$LBA_GATE_OUT/cc6.out line gone=0 end=$((SECONDS + 70))
-  while :; do
-    line=$(/usr/bin/jq -c 'select(.kind == "call" and .step == 3)' "$out" 2> /dev/null) || true
-    [ -z "$line" ] || return 0
-    if [ "$gone" = 1 ] || [ "$SECONDS" -ge "$end" ]; then
-      printf 'NOTE CC6: no line of probe step 3 in cc6.out\n'
-      return 0
-    fi
-    if cc2_probe_gone "$out"; then
-      gone=1
-    else
-      sleep 0.1
-    fi
-  done
+  cc2_step_line "$LBA_GATE_OUT/cc6.out" 3 > /dev/null ||
+    printf 'NOTE CC6: no line of probe step 3 in cc6.out\n'
 }
 
 cc6_status() {
@@ -233,7 +220,8 @@ cc6_prereqs() {
   printf 'PREREQ tool cc6verdict: in M1_BIN, built by go build -tags lbatest -o "$M1_BIN/cc6verdict" ./test/acceptance/m2/cmd/cc6verdict\n'
   printf 'PREREQ profiles: scratch setup prepares Default and Profile 1, and CC6 runs Profile 1\n'
   case $CC6_SAVE_WAIT in
-    '' | *[!0-9]*) m1_fail "CC6_SAVE_WAIT is '$CC6_SAVE_WAIT', want whole seconds" ;;
+    # A leading 0 reads as octal in $(( )), so 08 would stop cc6_save.
+    '' | *[!0-9]* | 0?*) m1_fail "CC6_SAVE_WAIT is '$CC6_SAVE_WAIT', want whole seconds" ;;
   esac
   if [ "$M1_DRY" = 0 ] && [ -n "$M1_BIN" ]; then
     [ -x "$M1_BIN/cc6verdict" ] ||

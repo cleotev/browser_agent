@@ -252,6 +252,16 @@ cc2_activate() {
   return "$rc"
 }
 
+# cc2_kind names a control of one AX role in a message: "button" for AXButton, as the M1
+# messages say, or else the role, so a missing radio or field is not called a button.
+cc2_kind() {
+  if [ "$1" = AXButton ]; then
+    printf 'button'
+  else
+    printf '%s' "$1"
+  fi
+}
+
 # cc2_find <action> <name> [role] runs one uidrive action on a control of role [role], by
 # default AXButton, and returns the exit code of the last try. It retries while no
 # control shows, because the prompt opens only after the 15-second window of the call.
@@ -261,7 +271,7 @@ cc2_find() {
     rc=0
     cc2_ui "$action" --role "$role" --name "$name" || rc=$?
     [ "$rc" = 4 ] || return "$rc"
-    [ "$SECONDS" -lt "$end" ] || m1_fail "no $name button after 40 s, see $CC2_OUT"
+    [ "$SECONDS" -lt "$end" ] || m1_fail "no $name $(cc2_kind "$role") after 40 s, see $CC2_OUT"
     sleep 1
   done
 }
@@ -286,7 +296,7 @@ cc2_act() {
   esac
   list=$LBA_GATE_OUT/many-$name-$SECONDS.list
   cc2_ui list --role "$role" --name "$name" > "$list" || true
-  printf 'NOTE more than one %s button, see %s\n' "$name" "$list"
+  printf 'NOTE more than one %s %s, see %s\n' "$name" "$(cc2_kind "$role")" "$list"
   rc=0
   cc2_ui "$action" --role "$role" --name "$name" --index 0 >> "$LBA_GATE_OUT/uidrive.log" || rc=$?
   case $rc in
@@ -398,27 +408,44 @@ cc2_probe_gone() {
   return 0
 }
 
-# cc2_block prints the block of one list step, counted from 1. It waits, because the
-# probe runs in the background. 70 s is above the 60 s limit of a call. A probe that
-# has gone writes no more, so the file gets one more read and the wait ends.
+# cc2_step_line <file> <step> prints the probe line of one list step, counted from 1. It
+# waits, because the probe runs in the background. 70 s is above the 60 s limit of a
+# call. A probe that has gone writes no more, so the file gets one more read and the
+# wait ends. It returns 1 when no line comes in 70 s, and 2 when the probe has ended
+# with no line, and leaves the failure to the caller.
 #
 # This is a stream parse and not jq -R. jq -R reads a line in parts, and a multi-byte
 # character on the edge of a part becomes U+FFFD (issue 61, seen at 6 KB). The probe
 # prints one JSON object per line, so only the last line can be a part. There, jq stops
 # after the lines before it and fails, so its exit code and its message mean nothing.
-cc2_block() {
-  local step=$1 line gone=0 end=$((SECONDS + 70))
+cc2_step_line() {
+  local out=$1 step=$2 line gone=0 end=$((SECONDS + 70))
   while :; do
-    line=$(/usr/bin/jq -c --argjson s "$step" 'select(.kind == "call" and .step == $s)' "$CC2_OUT" 2> /dev/null) || true
-    [ -z "$line" ] || break
-    [ "$gone" = 0 ] || m1_fail "no reply to probe step $step in $CC2_OUT, and the probe has ended"
-    [ "$SECONDS" -lt "$end" ] || m1_fail "no reply to probe step $step in $CC2_OUT"
-    if cc2_probe_gone "$CC2_OUT"; then
+    line=$(/usr/bin/jq -c --argjson s "$step" 'select(.kind == "call" and .step == $s)' "$out" 2> /dev/null) || true
+    if [ -n "$line" ]; then
+      printf '%s\n' "$line"
+      return 0
+    fi
+    [ "$gone" = 0 ] || return 2
+    [ "$SECONDS" -lt "$end" ] || return 1
+    if cc2_probe_gone "$out"; then
       gone=1
     else
       sleep 0.1
     fi
   done
+}
+
+# cc2_block prints the block of one list step, counted from 1, and fails the step when
+# the line does not come or the call has no result.
+cc2_block() {
+  local step=$1 line rc=0
+  line=$(cc2_step_line "$CC2_OUT" "$step") || rc=$?
+  case $rc in
+    0) ;;
+    2) m1_fail "no reply to probe step $step in $CC2_OUT, and the probe has ended" ;;
+    *) m1_fail "no reply to probe step $step in $CC2_OUT" ;;
+  esac
   printf '%s\n' "$line" | /usr/bin/jq -e -c 'select(.status == "result") | .text | fromjson' ||
     m1_fail "probe step $step: $line"
 }
