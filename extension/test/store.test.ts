@@ -256,7 +256,7 @@ test("takeTabSet returns the set and changes only that client", async (t) => {
   await store.addTab("2", 22, { windowId: 1, groupId: 8 });
   const writes = chrome.storage.session.writes;
 
-  assert.deepEqual(await store.takeTabSet("1"), [11, 12]);
+  assert.deepEqual(await store.takeTabSet("1"), { tabs: [11, 12], groupIds: [GROUP] });
 
   assert.equal(chrome.storage.session.writes, writes + 1);
   assert.deepEqual(await store.getTabSets(), { 2: [22] });
@@ -267,14 +267,14 @@ test("takeTabSet of an empty client writes nothing", async (t) => {
   const { chrome, mods } = await bootWorker(t);
   await mods.store.addTab("2", 22);
   const writes = chrome.storage.session.writes;
-  assert.deepEqual(await mods.store.takeTabSet("1"), []);
+  assert.deepEqual(await mods.store.takeTabSet("1"), { tabs: [], groupIds: [] });
   assert.equal(chrome.storage.session.writes, writes);
 });
 
 test("takeTabSet with only a group entry drops it and returns no tabs", async (t) => {
   const { chrome, mods } = await bootWorker(t);
   await mods.store.updateSession("groups", () => ({ 1: { 1: GROUP } }));
-  assert.deepEqual(await mods.store.takeTabSet("1"), []);
+  assert.deepEqual(await mods.store.takeTabSet("1"), { tabs: [], groupIds: [GROUP] });
   assert.deepEqual(chrome.storage.session.data.groups, {});
 });
 

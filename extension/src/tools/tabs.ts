@@ -7,8 +7,9 @@ import { stripFailure, tabFailure, tabGone } from "../cdp_errors.js";
 import type { ToolHandler } from "../dispatch.js";
 import { ToolError, unknownTabError } from "../dispatch.js";
 import { endGroup, joinGroup, stripCall } from "../group.js";
+import { dropTab, markClose, unmarkClose } from "../group_lost.js";
 import { waitForLoad } from "../load_wait.js";
-import { getGroups, getTabs, removeTab } from "../store.js";
+import { getGroups, getTabs } from "../store.js";
 import { type LiveTab, liveTabs, loadedPage, pageHeader } from "../tab_read.js";
 
 const BLANK = "about:blank";
@@ -68,20 +69,35 @@ export const tabOpen: ToolHandler = async ({ client, args }) => {
   return { result: { tab_id: id, page: await loadedPage(client, id, url), result: {} }, cdp: [] };
 };
 
-// The group ends first, so that Chrome keeps no saved group of it. What `tabs.remove`
-// does on a page with `beforeunload` is unverified. A hang ends at the dispatch limit,
-// and the set is then true: the tab is in it, or it was the last tab of its group and
-// is in no group and no set.
-export const tabClose: ToolHandler = async ({ client, args }) => {
-  const tabId = args.tab_id as number;
-  await endGroup(client, tabId);
+async function removeOwnTab(tabId: number): Promise<void> {
   try {
     await stripCall(() => chrome.tabs.remove(tabId));
   } catch (thrown) {
-    if (tabGone(thrown)) await removeTab(tabId);
+    if (tabGone(thrown)) await dropTab(tabId);
     throw new ToolError(tabFailure(thrown, tabId, "the tab close"));
   }
-  await removeTab(tabId);
+  await dropTab(tabId);
+}
+
+// The group ends first, so that Chrome keeps no saved group of it. What `tabs.remove`
+// does on a page with `beforeunload` is unverified. A hang ends at the dispatch limit,
+// and the set is then true: the tab is in it, or it was the last tab of its group and
+// is in no group and no set. The mark keeps this close from giving group_lost (spec
+// 17.3, Events, item 2). After an ungroup, reconcile takes the tab out of the set and
+// the mark with it, also when the remove fails. Else no removal of this close can come
+// after the end, so the close drops the mark. Known limits (from reasoning, not tested):
+// a remove that never ends, or a failed reconcile read after the ungroup when the remove
+// fails too, keeps the mark, and a later close of that tab then gives no group_lost.
+export const tabClose: ToolHandler = async ({ client, args }) => {
+  const tabId = args.tab_id as number;
+  markClose(tabId);
+  let ungrouped = false;
+  try {
+    ungrouped = await endGroup(client, tabId);
+    await removeOwnTab(tabId);
+  } finally {
+    if (!ungrouped) unmarkClose(tabId);
+  }
   return { result: { tab_id: tabId, result: { ok: true } }, cdp: [] };
 };
 

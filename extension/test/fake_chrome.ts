@@ -465,7 +465,7 @@ type GroupOptions = {
 // with no entry in `state` is in no group, in the first window.
 function fakeTabStrip(closePanel: (windowId: number) => void) {
   const tabFailures = callFailures<"group" | "ungroup" | "query" | "get" | "create" | "remove">();
-  const groupFailures = callFailures<"get" | "update">();
+  const groupFailures = callFailures<"get" | "update" | "query">();
   const windowFailures = callFailures<WindowOp>();
   let nextGroup = 100;
   let nextWindow = 100;
@@ -702,6 +702,13 @@ function fakeTabStrip(closePanel: (windowId: number) => void) {
       await flush(1);
       groupFailures.check("update");
       return { ...Object.assign(groupOf(groupId), properties) };
+    },
+
+    // Only the empty filter, the one that the extension uses.
+    async query(queryInfo: object) {
+      assert.deepEqual(queryInfo, {});
+      await groupFailures.enter("query");
+      return [...tabGroups.groups.values()].map((group) => ({ ...group }));
     },
   };
 
@@ -1204,6 +1211,10 @@ export function refused(what: string) {
 
 export function hellos(port: FakePort) {
   return port.posted.filter((frame) => frame.type === "event" && frame.name === "hello");
+}
+
+export function groupLostEvents(port: FakePort) {
+  return port.posted.filter((frame) => frame.type === "event" && frame.name === "group_lost");
 }
 
 export async function sayHello(env: Env, client_name: string, client = CLIENT) {

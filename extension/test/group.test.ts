@@ -46,6 +46,7 @@ type Session = { send(tabId: number, method: string): Promise<unknown> };
 // record.
 async function bootGroups(t: TestContext, { hello = true } = {}) {
   const chrome = fakeChrome();
+  chrome.windows.addNormal(WINDOW_B); // A new group reads the type of its window.
   const env = await bootWorker(t, {
     chrome,
     after: ({ cdp, dispatch, group }) => {
@@ -162,6 +163,7 @@ test("client_gone detaches and drops only that client", async (t) => {
   await probe(env, mine);
   await probe(env, theirs, OTHER_CLIENT);
   const kept = session(env).groups[OTHER_CLIENT];
+  const colors = [mine, theirs].map((tab) => groupRecord(env.chrome, tab).color);
 
   env.port.deliver(clientGone());
   await flush();
@@ -171,7 +173,10 @@ test("client_gone detaches and drops only that client", async (t) => {
   assert.deepEqual(env.chrome.debugger.loggedTabs("detach"), [mine]);
   assert.deepEqual([...env.chrome.debugger.attached], [theirs]);
   assert.equal(env.chrome.tabs.closed.size, 0);
-  assert.equal(env.chrome.tabGroups.groups.size, 2, "no group changes");
+  assert.equal(env.chrome.tabGroups.groups.size, 2, "the tabs keep their groups");
+  const after = [mine, theirs].map((tab) => groupRecord(env.chrome, tab));
+  assert.deepEqual(after.map(({ title }) => title), [`disconnected · ${NAME}`, `agent · ${OTHER_NAME}`]);
+  assert.deepEqual(after.map(({ color }) => color), colors);
 });
 
 test("two clients get two groups with different colors", async (t) => {
