@@ -7,8 +7,6 @@
 package m2
 
 import (
-	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -82,11 +80,11 @@ func CC5Line(reasons []string) string {
 // once, with the tabs that the tab_open calls before it gave. It returns those tabs,
 // sorted, and the reasons for a FAIL.
 func CC5LostReasons(listA, outA []byte) (closed []int, reasons []string) {
-	list, err := cc5ReadList(listA)
+	list, err := readList(listA)
 	if err != nil {
 		return nil, []string{"the list of A cannot be read: " + err.Error()}
 	}
-	at := slices.IndexFunc(list, func(e cc5Entry) bool { return e.call() == "tab_list" })
+	at := slices.IndexFunc(list, func(e listEntry) bool { return e.call() == "tab_list" })
 	if at < 0 {
 		return nil, []string{"no tab_list call in the list of A"}
 	}
@@ -94,7 +92,7 @@ func CC5LostReasons(listA, outA []byte) (closed []int, reasons []string) {
 	if _, ok := list[at]["args"]; ok {
 		reasons = append(reasons, "the tab_list call of A has args")
 	}
-	out := cc5ReadOut(outA)
+	out := readProbeOut(outA)
 	opens := 0
 	for i, e := range list[:at] {
 		if e.call() != "tab_open" {
@@ -116,7 +114,7 @@ func CC5LostReasons(listA, outA []byte) (closed []int, reasons []string) {
 	whole := opens > 0 && len(closed) == opens
 
 	step := at + 1
-	block, why := out.result(step)
+	block, why := cc5Result(out, step)
 	if why != "" {
 		return closed, append(reasons, fmt.Sprintf("no result of the tab_list of A at step %d: %s", step, why))
 	}
@@ -153,7 +151,7 @@ func CC5LostReasons(listA, outA []byte) (closed []int, reasons []string) {
 // tab_open is still in the strip. It returns the reasons for a FAIL.
 func CC5OrphanReasons(listB, outB, before, after, tab []byte, nameB string) []string {
 	var reasons []string
-	out := cc5ReadOut(outB)
+	out := readProbeOut(outB)
 	title, why := cc5TitleB(listB, out)
 	if why != "" {
 		reasons = append(reasons, why)
@@ -186,12 +184,12 @@ func CC5OrphanReasons(listB, outB, before, after, tab []byte, nameB string) []st
 }
 
 // cc5TitleB returns the page title of the first tab_open of B, or why it has none.
-func cc5TitleB(listB []byte, out cc5Out) (string, string) {
-	list, err := cc5ReadList(listB)
+func cc5TitleB(listB []byte, out probeOut) (string, string) {
+	list, err := readList(listB)
 	if err != nil {
 		return "", "the list of B cannot be read: " + err.Error()
 	}
-	at := slices.IndexFunc(list, func(e cc5Entry) bool { return e.call() == "tab_open" })
+	at := slices.IndexFunc(list, func(e listEntry) bool { return e.call() == "tab_open" })
 	if at < 0 {
 		return "", "no tab_open call in the list of B"
 	}
@@ -203,8 +201,8 @@ func cc5TitleB(listB []byte, out cc5Out) (string, string) {
 }
 
 // cc5Open returns the block of a tab_open step, or why it gave no tab. who is A or B.
-func cc5Open(out cc5Out, who string, step int) (cc5Block, string) {
-	block, why := out.result(step)
+func cc5Open(out probeOut, who string, step int) (cc5Block, string) {
+	block, why := cc5Result(out, step)
 	if why == "" && block.Code != "" {
 		why = block.Code
 	}
@@ -215,60 +213,6 @@ func cc5Open(out cc5Out, who string, step int) (cc5Block, string) {
 		return cc5Block{}, fmt.Sprintf("tab_open of %s at step %d has no tab_id", who, step)
 	}
 	return block, ""
-}
-
-// cc5Entry is one entry of a call list. A map keeps the difference between no args
-// and empty args.
-type cc5Entry map[string]json.RawMessage
-
-// call returns the tool of a call entry. A wait has none.
-func (e cc5Entry) call() string {
-	var name string
-	_ = json.Unmarshal(e["call"], &name)
-	return name
-}
-
-func cc5ReadList(list []byte) ([]cc5Entry, error) {
-	var entries []cc5Entry
-	err := json.Unmarshal(list, &entries)
-	return entries, err
-}
-
-// cc5OutLine is one line of the probe output.
-type cc5OutLine struct {
-	Step     int     `json:"step"`
-	Kind     string  `json:"kind"`
-	Status   string  `json:"status"`
-	Text     *string `json:"text"`
-	ExitCode int     `json:"exit_code"`
-	Signal   string  `json:"signal"`
-}
-
-// cc5Out is the probe output of one client: the line of each call step, and the end line.
-type cc5Out struct {
-	steps map[int]cc5OutLine
-	end   *cc5OutLine
-}
-
-// cc5ReadOut reads the probe output. The line of a step is its first call line, and a
-// wait has kind wait. A line that does not parse is skipped: only the last line can be cut.
-func cc5ReadOut(out []byte) cc5Out {
-	o := cc5Out{steps: map[int]cc5OutLine{}}
-	for raw := range bytes.Lines(out) {
-		var l cc5OutLine
-		if json.Unmarshal(raw, &l) != nil {
-			continue
-		}
-		switch {
-		case l.Kind == "end" && o.end == nil:
-			o.end = &l
-		case l.Kind == "call":
-			if _, seen := o.steps[l.Step]; !seen {
-				o.steps[l.Step] = l
-			}
-		}
-	}
-	return o
 }
 
 // cc5Event is one event of a result block.
@@ -288,19 +232,11 @@ type cc5Block struct {
 	} `json:"page"`
 }
 
-// result returns the block of one step. The string is empty for a result, else what
-// the step has: no line, the status of its line, or a block that cannot be read.
-func (o cc5Out) result(step int) (cc5Block, string) {
-	l, ok := o.steps[step]
-	switch {
-	case !ok:
-		return cc5Block{}, "no line"
-	case l.Status != "result" || l.Text == nil:
-		return cc5Block{}, "status " + l.Status
-	}
+// cc5Result returns the block of one step, or why it has none (probeOut.block).
+func cc5Result(o probeOut, step int) (cc5Block, string) {
 	var block cc5Block
-	if json.Unmarshal([]byte(*l.Text), &block) != nil {
-		return cc5Block{}, "a block that cannot be read"
+	if why := o.block(step, &block); why != "" {
+		return cc5Block{}, why
 	}
 	return block, ""
 }
