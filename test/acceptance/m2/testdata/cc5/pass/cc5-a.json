@@ -1,0 +1,1 @@
+[{"call":"tab_open","args":{"url":"http://127.0.0.1:43210/state.html"},"timeout":"30s"},{"call":"tab_open","args":{"url":"http://127.0.0.1:43210/hidden.html"},"timeout":"30s"},{"wait_file":"/gate/out/cc5-a.go","timeout":"120s"},{"call":"tab_list","timeout":"30s"},{"wait_file":"/gate/out/cc5-a.done","timeout":"180s"}]
