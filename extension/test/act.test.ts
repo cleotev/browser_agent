@@ -1,10 +1,12 @@
 // act click, double_click, right_click, and hover (#131; spec 17.3, Guard, Order in the
-// extension, Click, Quiet wait, and Results, item 3), and dialogs with act dialog (#135;
-// spec 17.3, Dialogs, and the I2 record), driven by the frames that reach
-// the worker, on the fake layout of fake_page.ts. bootWorker mocks setTimeout, and `act`
-// moves the fake clock in 5 ms steps until the answer, so the mouse path (5 moves over
-// 75 ms, a press, 60 ms, a release) and the quiet wait run on it. Each test checks at
-// its end that every command is in the click row of spec 17.3, CDP.
+// extension, Click, Quiet wait, and Results, item 3), dialogs with act dialog (#135;
+// spec 17.3, Dialogs, and the I2 record), type and key (#133), and scroll, select, and
+// drag (#134; spec 17.3, Select and Drag, and spec 18, item 8), driven by the frames
+// that reach the worker, on the fake layout of fake_page.ts. bootWorker mocks
+// setTimeout, and `act` moves the fake clock in 5 ms steps until the answer, so the
+// mouse path (5 moves over 75 ms, a press, 60 ms, a release) and the quiet wait run on
+// it. Each test checks at its end that every command is in the row of its action in
+// spec 17.3, CDP.
 
 import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
@@ -87,9 +89,14 @@ function basePage(): Page {
   };
 }
 
-// bootAct starts a worker that owns TAB on a loopback page with the fake layout. `extra`
-// lists the commands that a test sends besides the click row.
-async function bootAct(t: TestContext, page: Page, options: { url?: string; extra?: string[]; page?: PageOptions } = {}) {
+// bootAct starts a worker that owns TAB on a loopback page with the fake layout. `row`
+// is the row of spec 17.3, CDP, of the action (the click row by default), and `extra`
+// lists the commands that a test sends besides it.
+async function bootAct(
+  t: TestContext,
+  page: Page,
+  options: { url?: string; extra?: string[]; page?: PageOptions; row?: Iterable<string> } = {},
+) {
   const env = await bootWorker(t);
   const run = env as Run;
   run.clock = { now: 0 };
@@ -108,8 +115,8 @@ async function bootAct(t: TestContext, page: Page, options: { url?: string; extr
     },
   });
   t.after(() => {
-    const allowed = new Set([...CLICK_ROW, ...(options.extra ?? [])]);
-    assert.deepEqual(commands(env.chrome).filter((method) => !allowed.has(method)), [], "each command is in the click row");
+    const allowed = new Set([...(options.row ?? CLICK_ROW), ...(options.extra ?? [])]);
+    assert.deepEqual(commands(env.chrome).filter((method) => !allowed.has(method)), [], "each command is in the row of the action");
   });
   return run;
 }
@@ -515,18 +522,18 @@ test("focus emulation goes off also on an error", async (t) => {
   assert.ok(sent(run).findIndex((entry) => entry.method === FOCUS && !entry.params.enabled) > sent(run).findIndex((entry) => entry.method === "DOM.getNodeForLocation"));
 });
 
-test("a stale ref gives stale_ref before focus emulation, and an action of another issue has no handler yet", async (t) => {
+test("a stale ref gives stale_ref before focus emulation, and an action that is not in M2.1 has no handler", async (t) => {
   const run = await bootAct(t, basePage());
 
   const stale = await act(run, "stale", { action: "click", ref: "e9" });
-  const scrolled = await act(run, "scrolled", { action: "scroll", ref: "e1" });
+  const secret = await act(run, "secret", { action: "type_secret", ref: "e1" });
 
   assert.equal(stale.error.code, "stale_ref");
   assert.deepEqual(sent(run), []);
-  assert.deepEqual(scrolled.error, {
+  assert.deepEqual(secret.error, {
     code: "cdp_error",
-    message: 'no handler for act action "scroll"',
-    fix: "Use act with click, double_click, right_click, hover, type, key, or dialog.",
+    message: 'no handler for act action "type_secret"',
+    fix: "Use act with click, double_click, right_click, hover, type, key, scroll, select, drag, or dialog.",
     source: "builtin",
   });
 });
@@ -1701,4 +1708,443 @@ test("a point on a node that is not in the stored tree gives bad_args with no pa
     source: "builtin",
   });
   assert.deepEqual(keyInput(run), []);
+});
+
+// --- scroll, select, and drag (#134; spec 17.3, Select, Drag, and CDP, and spec 18,
+// items 8 and 10, with the I7 and I8 records)
+
+// The rows of spec 17.3, CDP, with the commands of each attach and focus emulation.
+const ATTACH = ["Page.enable", "Target.setAutoAttach", FOCUS];
+const SCROLL_ROW = [MOUSE, "DOM.getBoxModel", "DOM.scrollIntoViewIfNeeded", "Page.getLayoutMetrics", TREE, ...ATTACH];
+const SELECT_ROW = ["DOM.describeNode", FOCUS_NODE, KEY, TREE, ...ATTACH];
+const DRAG_ROW = [...CLICK_ROW, "Input.cancelDragging"];
+// The hit test of the wheel point of scroll by dx and dy, for the guard of its frame
+// (the record of #134 adds it to the scroll row).
+const WHEEL_POINT = ["DOM.getNodeForLocation", "DOM.describeNode"];
+
+function wheels(run: Run) {
+  return run.mouse.filter(({ type }) => type === "mouseWheel").map((wheel: any) => [wheel.x, wheel.y, wheel.deltaX, wheel.deltaY]);
+}
+
+test("HOP UC13 scroll with dy 600 sends 5 mouseWheel events of 120 px at the center of the viewport, and no other mouse event", async (t) => {
+  const run = await bootAct(t, basePage(), { row: SCROLL_ROW, extra: WHEEL_POINT });
+
+  const response = await act(run, "scroll", { action: "scroll", dy: 600 });
+
+  assert.equal(response.ok, true, JSON.stringify(response.error));
+  assert.deepEqual(wheels(run), Array(5).fill([500, 350, 0, 120]));
+  assert.equal(run.mouse.length, 5, "no move, press, or release");
+  assert.equal(run.docs.top.scrollY, 600);
+  assert.equal(response.result.result.method, undefined);
+  assert.deepEqual(sent(run, "DOM.getNodeForLocation").map(({ params }) => params), [{ x: 500, y: 350 }], "the wheel point is hit tested");
+});
+
+test("scroll with dx -300 and dy 250 at a point sends steps of at most 120 px on each axis, with the rest last, at the point", async (t) => {
+  const run = await bootAct(t, basePage(), { row: SCROLL_ROW, extra: WHEEL_POINT });
+
+  const response = await act(run, "scroll", { action: "scroll", dx: -300, dy: 250, point: { x: 100, y: 200 } });
+
+  assert.equal(response.ok, true, JSON.stringify(response.error));
+  assert.deepEqual(wheels(run), [
+    [100, 200, -120, 120],
+    [100, 200, -120, 120],
+    [100, 200, -60, 10],
+  ]);
+});
+
+test("scroll with a wheel point on an example.com frame gives site_not_allowed, and no wheel goes out", async (t) => {
+  const run = await bootAct(t, adPage(), { row: SCROLL_ROW, extra: WHEEL_POINT });
+  await attachFrame(run, "s2", AD_URL);
+
+  const response = await act(run, "ad", { action: "scroll", dy: 120, point: { x: 700, y: 150 } });
+
+  assert.deepEqual(response.error, GUARD);
+  assert.deepEqual(sent(run, MOUSE), []);
+});
+
+test("HOP UC13 scroll with a ref that stays off screen sends 10 wheel steps, then DOM.scrollIntoViewIfNeeded, and the result has method fallback", async (t) => {
+  const page = basePage();
+  page.docs.top.nodes[1].box = [100, 2000, 80, 40];
+  page.docs.top.nodes[2].box = [104, 2004, 20, 20];
+  const run = await bootAct(t, page, { row: SCROLL_ROW, page: { wheel: false } });
+  await read(run);
+
+  const response = await act(run, "scroll", { action: "scroll", ref: "e1" });
+
+  assert.equal(response.ok, true, JSON.stringify(response.error));
+  assert.equal(response.result.result.method, "fallback");
+  assert.deepEqual(wheels(run), Array(10).fill([140, 699, 0, 700]));
+  const methods = sent(run).map(({ method }) => method);
+  assert.deepEqual(sent(run, "DOM.scrollIntoViewIfNeeded").map(({ params }) => params), [{ backendNodeId: 10 }]);
+  assert.ok(methods.indexOf("DOM.scrollIntoViewIfNeeded") > methods.lastIndexOf(MOUSE), "the fallback comes after the 10th step");
+  assert.equal(run.docs.top.scrollY, 1670, "the fallback brought the node into view");
+  assert.equal(run.mouse.length, 10, "no move, press, or release");
+});
+
+test("scroll with a ref brings it into view with wheel steps and no method, a ref in view sends nothing, and a disabled ref scrolls too", async (t) => {
+  const page = basePage();
+  page.docs.top.nodes[1].box = [100, 2000, 80, 40];
+  page.trees.top = root(node("button", { name: "Press me", backend: 10, props: [prop("disabled", true)] }));
+  const run = await bootAct(t, page, { row: SCROLL_ROW });
+  await read(run);
+
+  const first = await act(run, "first", { action: "scroll", ref: "e1" });
+  const again = await act(run, "again", { action: "scroll", ref: "e1" });
+
+  assert.equal(first.ok, true, JSON.stringify(first.error));
+  assert.equal(again.ok, true, JSON.stringify(again.error));
+  assert.equal(first.result.result.method, undefined);
+  assert.deepEqual(wheels(run), [
+    [140, 699, 0, 700],
+    [140, 699, 0, 700],
+  ]);
+  assert.deepEqual(sent(run, "DOM.scrollIntoViewIfNeeded"), []);
+});
+
+test("scroll with a ref that has no box gives the not-visible bad_args, and no wheel goes out", async (t) => {
+  const page = basePage();
+  page.docs.top.nodes[1].box = null;
+  const run = await bootAct(t, page, { row: SCROLL_ROW });
+  await read(run);
+
+  const response = await act(run, "scroll", { action: "scroll", ref: "e1" });
+
+  assert.deepEqual(response.error, {
+    code: "bad_args",
+    message: "e1 is not visible.",
+    fix: "e1 is not visible. Call read_page again.",
+    source: "builtin",
+  });
+  assert.deepEqual(run.mouse, []);
+});
+
+// The options of m2/select.html, by value and label.
+const FRUIT = [
+  { value: "apple", label: "Apple" },
+  { value: "banana", label: "Banana" },
+  { value: "blood-orange", label: "Blood orange" },
+  { value: "cherry", label: "Cherry" },
+];
+
+type SelectPage = Page & { chosen: string };
+
+// basePage with the list "Fruit" (e2): a <select> at (100, 300) with the options of
+// FRUIT, "Banana" with white space around its text, "Blood orange" in an <optgroup>,
+// and "Cherry" by its label attribute over the text "Red cherry". The tree shows the
+// label of the chosen option as the value of the combobox, "Apple" at first.
+function selectPage(): SelectPage {
+  const page = basePage() as SelectPage;
+  page.chosen = "Apple";
+  page.docs.top.nodes.push(
+    { backend: 80, box: [100, 300, 200, 30], name: "SELECT", kids: [81, 83, 85, 88] },
+    { backend: 81, name: "OPTION", attrs: { value: "apple" }, kids: [82] },
+    { backend: 82, name: "#text", text: "Apple" },
+    { backend: 83, name: "OPTION", attrs: { value: "banana" }, kids: [84] },
+    { backend: 84, name: "#text", text: "\n  Banana  " },
+    { backend: 85, name: "OPTGROUP", attrs: { label: "Citrus" }, kids: [86] },
+    { backend: 86, name: "OPTION", attrs: { value: "blood-orange" }, kids: [87] },
+    { backend: 87, name: "#text", text: "Blood orange" },
+    { backend: 88, name: "OPTION", attrs: { value: "cherry", label: "Cherry" }, kids: [89] },
+    { backend: 89, name: "#text", text: "Red cherry" },
+  );
+  page.trees.top = () =>
+    root(node("button", { name: "Press me", backend: 10 }), node("combobox", { name: "Fruit", backend: 80, value: page.chosen }));
+  return page;
+}
+
+// A fake type-ahead: each keyDown with text adds to the typed text, and the first option
+// whose label starts with it, in any case, is chosen (the I8 record). DOM.focus starts
+// a new text here, as the type-ahead pause of Chrome (about 1 s, from general knowledge)
+// does between two acts of a model.
+async function bootSelect(t: TestContext, page = selectPage()) {
+  const run = await bootAct(t, page, { row: SELECT_ROW });
+  const { results } = run.chrome.debugger;
+  const focus = results.get(FOCUS_NODE) as any;
+  let typed = "";
+  results.set(FOCUS_NODE, (target: any, params: any) => {
+    typed = "";
+    return focus(target, params);
+  });
+  results.set(KEY, (_target: any, params: any) => {
+    if (params.type !== "keyDown" || params.text === undefined) return {};
+    typed += params.text;
+    const found = FRUIT.find(({ label }) => label.toLowerCase().startsWith(typed.toLowerCase()));
+    if (found !== undefined) page.chosen = found.label;
+    return {};
+  });
+  return run;
+}
+
+function keyDowns(run: Run) {
+  return keyInput(run).filter(({ params }) => params.type === "keyDown");
+}
+
+test("HOP UC14 select Banana sends DOM.focus on the <select>, then a keyDown and a keyUp for each character of Banana on the top session, and the result has method keys", async (t) => {
+  const page = selectPage();
+  const run = await bootSelect(t, page);
+  await read(run);
+
+  const response = await act(run, "select", { action: "select", ref: "e2", option: "Banana" });
+
+  assert.equal(response.ok, true, JSON.stringify(response.error));
+  assert.equal(response.result.result.method, "keys");
+  assert.equal(page.chosen, "Banana");
+  assert.deepEqual(sent(run, FOCUS_NODE).map(({ sessionId, params }) => ({ sessionId, params })), [
+    { sessionId: undefined, params: { backendNodeId: 80 } },
+  ]);
+  assert.deepEqual(keyInput(run).map(({ params }) => params), [
+    ...pressOf("B", "KeyB", 66, 8),
+    ...pressOf("a", "KeyA", 65),
+    ...pressOf("n", "KeyN", 78),
+    ...pressOf("a", "KeyA", 65),
+    ...pressOf("n", "KeyN", 78),
+    ...pressOf("a", "KeyA", 65),
+  ]);
+  assert.ok(keyInput(run).every(({ sessionId }) => sessionId === undefined), "the keys go to the top session");
+  const methods = sent(run).map(({ method }) => method);
+  assert.ok(methods.indexOf("DOM.describeNode") < methods.indexOf(FOCUS_NODE));
+  assert.ok(methods.indexOf(FOCUS_NODE) < methods.indexOf(KEY));
+  assert.deepEqual(run.mouse, [], "no mouse event, box, or hit test");
+});
+
+test("UC14 select Blood orange sends the key events of the whole label, with its space, and the value of an option types its label", async (t) => {
+  const page = selectPage();
+  const run = await bootSelect(t, page);
+  await read(run);
+
+  const blood = await act(run, "blood", { action: "select", ref: "e2", option: "Blood orange" });
+  const typed = keyDowns(run).map(({ params }) => params.key);
+  const space = keyDowns(run)[5].params;
+  const before = keyInput(run).length;
+  const cherry = await act(run, "cherry", { action: "select", ref: "e2", option: "cherry" });
+
+  assert.equal(blood.ok, true, JSON.stringify(blood.error));
+  assert.deepEqual(typed, [..."Blood orange"]);
+  assert.deepEqual(space, { type: "keyDown", key: " ", code: "Space", windowsVirtualKeyCode: 32, modifiers: 0, text: " ", unmodifiedText: " " });
+  assert.equal(blood.result.result.method, "keys");
+  assert.equal(cherry.ok, true, JSON.stringify(cherry.error));
+  assert.deepEqual(
+    keyInput(run).slice(before).filter(({ params }) => params.type === "keyDown").map(({ params }) => params.key),
+    [..."Cherry"],
+    "the label attribute, not the text",
+  );
+});
+
+test("UC37 select on a button gives bad_args that names button and find, and no key goes out", async (t) => {
+  const run = await bootSelect(t);
+  await read(run);
+
+  const response = await act(run, "button", { action: "select", ref: "e1", option: "Banana" });
+
+  assert.deepEqual(response.error, {
+    code: "bad_args",
+    message: "e1 is a button.",
+    fix: "e1 is a button. select needs a <select> list. Call find to get one.",
+    source: "builtin",
+  });
+  assert.deepEqual(sent(run, FOCUS_NODE), []);
+  assert.deepEqual(keyInput(run), []);
+});
+
+test("select with an option that no label or value matches gives bad_args with the exact fix, and no key goes out", async (t) => {
+  const run = await bootSelect(t);
+  await read(run);
+
+  const response = await act(run, "kiwi", { action: "select", ref: "e2", option: "Kiwi" });
+
+  assert.deepEqual(response.error, {
+    code: "bad_args",
+    message: "No option has that label.",
+    fix: "No option has that label. Call read_page with filter all.",
+    source: "builtin",
+  });
+  assert.deepEqual(sent(run, FOCUS_NODE), []);
+  assert.deepEqual(keyInput(run), []);
+});
+
+test("a select whose tree shows another option after the keys gives bad_args", async (t) => {
+  const run = await bootSelect(t);
+  run.chrome.debugger.results.set(KEY, () => ({})); // The type-ahead chooses nothing.
+  await read(run);
+
+  const response = await act(run, "select", { action: "select", ref: "e2", option: "Banana" });
+
+  assert.deepEqual(response.error, {
+    code: "bad_args",
+    message: "e2 shows another option.",
+    fix: "e2 did not take that option. Call read_page with filter all.",
+    source: "builtin",
+  });
+  assert.equal(keyDowns(run).length, 6, "the keys went out");
+});
+
+// basePage with the drop zone "Drop zone" (e2), a <div> at (500, 400), 200 by 100, so
+// its center is (600, 450).
+function dragPage(): Page {
+  const page = basePage();
+  page.docs.top.nodes.push({ backend: 90, box: [500, 400, 200, 100], name: "DIV" });
+  page.trees.top = root(node("button", { name: "Press me", backend: 10 }), node("generic", { name: "Drop zone", backend: 90 }));
+  return page;
+}
+
+function mouseSteps(run: Run) {
+  return run.mouse.map(({ type, button, buttons, x, y }) => [type, button, buttons, x, y]);
+}
+
+test("HOP UC15 drag from a ref to a ref hit tests both ends, then sends the path, a press, 10 moves with button left and buttons 1, and a release at the target", async (t) => {
+  const run = await bootAct(t, dragPage(), { row: DRAG_ROW });
+  await read(run);
+
+  const response = await act(run, "drag", { action: "drag", ref: "e1", to_ref: "e2" });
+
+  assert.equal(response.ok, true, JSON.stringify(response.error));
+  const path = [1, 2, 3, 4, 5].map((step) => ["mouseMoved", "none", 0, 28 * step, 24 * step]);
+  const drag = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((step) => ["mouseMoved", "left", 1, 140 + 46 * step, 120 + 33 * step]);
+  assert.deepEqual(mouseSteps(run), [
+    ...path,
+    ["mousePressed", "left", 1, 140, 120],
+    ...drag,
+    ["mouseReleased", "left", 0, 600, 450],
+  ]);
+  const moves = run.mouse.slice(6, 16).map(({ at }) => at);
+  assert.deepEqual(moves.slice(1).map((at, index) => at - moves[index]), Array(9).fill(15), "15 ms apart");
+  const methods = sent(run).map(({ method }) => method);
+  assert.deepEqual(sent(run, "DOM.getNodeForLocation").map(({ params }) => params), [
+    { x: 140, y: 120 },
+    { x: 600, y: 450 },
+  ]);
+  assert.ok(methods.lastIndexOf("DOM.getNodeForLocation") < methods.indexOf(MOUSE), "both hit tests come before any input");
+  assert.equal(run.mods.input.isDragging(TAB), false);
+  assert.deepEqual(run.mods.input.buttonsDown(TAB), []);
+});
+
+test("drag from a point to a to_point presses at the point and releases at the to_point", async (t) => {
+  const run = await bootAct(t, dragPage(), { row: DRAG_ROW });
+
+  const response = await act(run, "drag", { action: "drag", point: { x: 140, y: 120 }, to_point: { x: 600, y: 450 } });
+
+  assert.equal(response.ok, true, JSON.stringify(response.error));
+  assert.deepEqual(presses(run).map(pointOf), [
+    { x: 140, y: 120 },
+    { x: 600, y: 450 },
+  ]);
+  assert.deepEqual(sent(run, "DOM.getNodeForLocation").map(({ params }) => params), [
+    { x: 140, y: 120 },
+    { x: 600, y: 450 },
+  ]);
+});
+
+test("drag onto a covered target gives covered, and no mouse event goes out", async (t) => {
+  const page = dragPage();
+  page.docs.top.nodes.push({ backend: 95, box: [450, 350, 300, 200], name: "DIV" });
+  const run = await bootAct(t, page, { row: DRAG_ROW });
+  await read(run);
+
+  const response = await act(run, "drag", { action: "drag", ref: "e1", to_ref: "e2" });
+
+  assert.equal(response.error.code, "covered");
+  assert.deepEqual(run.mouse, []);
+  assert.equal(run.mods.input.isDragging(TAB), false);
+});
+
+test("a scroll for the target of a drag aims the source again, and the press goes to its new place", async (t) => {
+  const page = dragPage();
+  page.docs.top.nodes[1].box = [100, 600, 80, 40]; // Center (140, 620).
+  page.docs.top.nodes[2].box = [104, 604, 20, 20];
+  page.docs.top.nodes[3].box = [500, 880, 200, 40]; // Center (600, 900), under the viewport.
+  const run = await bootAct(t, page, { row: DRAG_ROW });
+  await read(run);
+
+  const response = await act(run, "drag", { action: "drag", ref: "e1", to_ref: "e2" });
+
+  assert.equal(response.ok, true, JSON.stringify(response.error));
+  assert.deepEqual(wheels(run), [[600, 699, 0, 550]]);
+  assert.deepEqual(presses(run).map(pointOf), [
+    { x: 140, y: 70 },
+    { x: 600, y: 350 },
+  ]);
+});
+
+test("a drag whose ends are not in view together gives bad_args, and no press goes out", async (t) => {
+  const page = dragPage();
+  page.docs.top.nodes[3].box = [500, 1880, 200, 40]; // Center (600, 1900).
+  const run = await bootAct(t, page, { row: DRAG_ROW });
+  await read(run);
+
+  const ref = await act(run, "ref", { action: "drag", ref: "e1", to_ref: "e2" });
+  const point = await act(run, "point", { action: "drag", point: { x: 140, y: 120 }, to_ref: "e2" });
+
+  const apart = {
+    code: "bad_args",
+    message: "The two ends of the drag are not in view together.",
+    fix: "The two ends of the drag are not in view together. Drag to a target that is in view with the source.",
+    source: "builtin",
+  };
+  assert.deepEqual(ref.error, apart);
+  assert.deepEqual(point.error, apart);
+  assert.deepEqual(presses(run), []);
+  assert.deepEqual(run.mouse.filter(({ type }) => type === "mouseMoved"), []);
+});
+
+test("the drag state is on from the press, a Cancel during the drag clears it, and the act ends with debugger_detached", async (t) => {
+  const run = await bootAct(t, dragPage(), { row: DRAG_ROW });
+  await read(run);
+  const { isDragging } = run.mods.input;
+
+  deliver(run, "drag", { action: "drag", ref: "e1", to_ref: "e2" });
+  await flush();
+  await advance(run, 60); // The path to the source.
+  assert.equal(isDragging(TAB), false, "not before the press");
+  await advance(run, 50); // The press at 75 ms, then two moves.
+  assert.equal(isDragging(TAB), true);
+  run.chrome.debugger.lose(TAB, "canceled_by_user");
+  await flush();
+
+  assert.equal(responseTo(run.port, "drag").error.code, "debugger_detached");
+  assert.equal(isDragging(TAB), false);
+  await advance(run, 200);
+  assert.equal(isDragging(TAB), false, "the ended handler leaves no drag state");
+});
+
+test("a dialog during the moves of a drag ends the act with the dialog, and the drag state goes off with the button still down", async (t) => {
+  const run = await bootAct(t, dragPage(), { row: DRAG_ROW });
+  const dialog = dialogs(run);
+  await read(run);
+  const { results } = run.chrome.debugger;
+  const base = results.get(MOUSE) as any;
+  let moves = 0;
+  results.set(MOUSE, (target: any, params: any) => {
+    if (params.type === "mouseMoved" && params.buttons === 1 && ++moves === 3) dialog.open("alert", "Hi");
+    return base(target, params);
+  });
+
+  const response = await act(run, "drag", { action: "drag", ref: "e1", to_ref: "e2" });
+
+  assert.equal(response.result.result.dialog, "alert");
+  assert.equal(run.mouse.filter(({ type, buttons }) => type === "mouseMoved" && buttons === 1).length, 3, "no move after the dialog");
+  assert.equal(run.mods.input.isDragging(TAB), false);
+  assert.deepEqual(run.mods.input.buttonsDown(TAB), ["left"], "Stop still releases it");
+});
+
+test("UC34 a Stop during an act drag sends mouseReleased, then Input.cancelDragging, before the detach, and the drag ends with stopped", async (t) => {
+  const run = await bootAct(t, dragPage(), { row: DRAG_ROW });
+  await read(run);
+  deliver(run, "drag", { action: "drag", ref: "e1", to_ref: "e2" });
+  await flush();
+  await advance(run, 110); // The press at 75 ms, then two moves.
+  assert.equal(run.mods.input.isDragging(TAB), true);
+  const from = run.chrome.debugger.log.length;
+  const pointer = run.mods.input.pointerAt(TAB);
+
+  run.chrome.commands.press();
+  await flush();
+
+  assert.equal(responseTo(run.port, "drag").error.code, "stopped");
+  assert.deepEqual(stepsAfter(run, from), [MOUSE, "Input.cancelDragging", FOCUS, "detach"]);
+  const release = run.mouse.at(-1)!;
+  assert.deepEqual([release.type, release.button, release.buttons, pointOf(release)], ["mouseReleased", "left", 0, pointer]);
+  assert.equal(run.mods.input.isDragging(TAB), false);
+  const sentBefore = run.mouse.length;
+  await advance(run, 200);
+  assert.equal(run.mouse.length, sentBefore, "the handler sends no more input");
 });

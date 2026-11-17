@@ -62,6 +62,7 @@ export interface Place {
 export interface DomNode {
   backendNodeId?: unknown;
   nodeName?: unknown;
+  nodeValue?: unknown;
   attributes?: unknown;
   frameId?: unknown;
   children?: unknown;
@@ -452,25 +453,53 @@ export async function hitTest(
   }
 }
 
-// A ref target of a mouse action: the box (an empty one sends no input), the scroll
-// into view, the checks of D44, and the hit test. It gives the page point of the input.
-export async function aimRef(session: CdpSession, tabId: number, ref: string, node: NodeRef): Promise<Point> {
+// The not-visible bad_args of a ref for a Chrome text of an empty box or of no node at
+// a point, from any step of `work` (spec 17.3, Click, record item 10).
+async function visible<T>(ref: string, work: () => Promise<T>): Promise<T> {
   try {
-    const placer = new Placer(session, tabId, await viewportOf(session, tabId));
-    const { place, moved } = await scrollIntoView(session, tabId, node, placer);
-    if (place === undefined) throw new ToolError(notVisibleError(ref));
-    await hitTest(session, tabId, place.center, node, moved ? undefined : placer.view);
-    return place.center;
+    return await work();
   } catch (thrown) {
     if (thrown instanceof ToolError && isNotVisible(thrown.error)) throw new ToolError(notVisibleError(ref));
     throw thrown;
   }
 }
 
+// The box of a ref target and its scroll into view: an empty box sends no input, and a
+// center out of view after the scroll gives the not-visible bad_args (D44). `view` is
+// the top viewport before the scroll.
+async function showRef(
+  session: CdpSession,
+  tabId: number,
+  ref: string,
+  node: NodeRef,
+): Promise<{ place: Place; view: Viewport; moved: boolean; fallback: boolean }> {
+  const placer = new Placer(session, tabId, await viewportOf(session, tabId));
+  const { place, moved, fallback } = await scrollIntoView(session, tabId, node, placer);
+  if (place === undefined) throw new ToolError(notVisibleError(ref));
+  return { place, view: placer.view, moved, fallback };
+}
+
+// A ref target of a mouse action: the box, the scroll into view, the checks of D44, and
+// the hit test. It gives the page point of the input, and whether a scroll went out.
+export function aimRef(session: CdpSession, tabId: number, ref: string, node: NodeRef): Promise<{ at: Point; moved: boolean }> {
+  return visible(ref, async () => {
+    const { place, view, moved } = await showRef(session, tabId, ref, node);
+    await hitTest(session, tabId, place.center, node, moved ? undefined : view);
+    return { at: place.center, moved };
+  });
+}
+
+// scroll with a ref (spec 18, items 8.2 and 8.3): the box and the scroll of aimRef, with
+// no hit test, because no click follows. True when DOM.scrollIntoViewIfNeeded ran.
+export async function scrollRef(session: CdpSession, tabId: number, ref: string, node: NodeRef): Promise<boolean> {
+  return (await visible(ref, () => showRef(session, tabId, ref, node))).fallback;
+}
+
 // A point target in CSS pixels of the viewport: the viewport check, then the node at
-// the point through its frames, for the guard of its frame.
-export async function aimPoint(session: CdpSession, tabId: number, point: Point): Promise<NodeRef> {
-  const view = await viewportOf(session, tabId);
+// the point through its frames, for the guard of its frame. `view` is the top viewport,
+// read when absent.
+export async function aimPoint(session: CdpSession, tabId: number, point: Point, view?: Viewport): Promise<NodeRef> {
+  view ??= await viewportOf(session, tabId);
   if (!inside(point, viewRect(view))) throw new ToolError(outsideViewportError(view));
   try {
     return await hitTest(session, tabId, point, undefined, view);

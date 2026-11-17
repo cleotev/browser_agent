@@ -16,7 +16,7 @@ export { staleRefError };
 
 export const TREE_METHOD = "Accessibility.getFullAXTree";
 export const REF_LIMIT = 999_999; // The ref pattern of the schema: ^e[1-9][0-9]{0,5}$.
-const VALUE_LIMIT = 200; // Code points (spec 17.3, Results, item 1).
+export const VALUE_LIMIT = 200; // Code points (spec 17.3, Results, item 1).
 const CANVAS_ITEMS = 5; // A canvas page has fewer interactive items (D31).
 
 // The roles of filter interactive (spec 17.3, Refs, item 6, D43). `Date` is in the
