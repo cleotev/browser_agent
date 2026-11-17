@@ -68,16 +68,16 @@ test("each row of the table reaches its consumer", async (t) => {
   const seen: unknown[] = [];
   const env = await bootWorker(t, {
     before: ({ dispatch }) => {
-      dispatch.registerTool("act", async (call: any) => {
-        seen.push(["tool", call.tool]);
-        return { result: {} };
-      });
       dispatch.registerControl("set_tab_mode", (call: any) => void seen.push(["control", call.name]));
       dispatch.onClientGone((client: string) => void seen.push(["client_gone", client]));
       dispatch.onClientUpdate((update: any) => void seen.push(["client_update", update.client]));
     },
   });
-  // Replaces the real one.
+  // These replace the real ones.
+  env.mods.dispatch.registerTool("act", async (call: any) => {
+    seen.push(["tool", call.tool]);
+    return { result: {} };
+  });
   env.mods.dispatch.registerControl("bind_prompt", (call: any) => void seen.push(["control", call.name]));
   const rows = [
     { fixture: "request_act.json", consumer: [["tool", "act"]] },

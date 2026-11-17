@@ -58,15 +58,30 @@ const STALE_SESSION: ProtocolError = {
 // The message names nothing from the page.
 const STALE_REF: ProtocolError = { ...STALE_SESSION, message: "The page changed since this ref was read." };
 
+// A node with no layout box, or a point with no node (spec 17.3, Click, item 5). The
+// act handler gives the fix with the ref (#131).
+const NOT_VISIBLE: ProtocolError = {
+  code: "bad_args",
+  message: "The target is not visible.",
+  fix: "Call read_page again.",
+  source: "builtin",
+};
+
 // Chrome fills in the `*` of its texts, so a row is a substring and not the whole
 // text (verified 2026-11-05 by a string search of the Chrome 156.0.8078.80
 // framework binary). The two session rows are in the Chrome 157.0.8103.79 binary
 // (string search, 2026-11-16): devtools_session.cc answers a message for an unknown
 // session, and target_handler.cc answers a Target command. Which one
 // chrome.debugger gives for a gone `sessionId` is from source, not tested live.
+// The three DOM rows are from the Chromium source (inspector_dom_agent.cc), not
+// tested live: a backend node id with no node, DOM.getBoxModel of a node with no
+// layout, and DOM.getNodeForLocation at a point with no node.
 const ROWS: ReadonlyArray<readonly [string, Failure | typeof unknownTabError]> = [
   ["Session with given id not found.", STALE_SESSION],
   ["No session with given id", STALE_SESSION],
+  ["No node found for given backend id", STALE_REF],
+  ["Could not compute box model.", NOT_VISIBLE],
+  ["No node found at given location", NOT_VISIBLE],
   ["Host access is restricted by policy.", POLICY_BLOCKS_PAGE],
   ["This page cannot be scripted due to an ExtensionsSettings policy.", POLICY_BLOCKS_PAGE],
   ["Screenshot capture is restricted by policy.", POLICY_BLOCKS_SCREENSHOTS],
@@ -129,6 +144,11 @@ export function staleSessionError(): ProtocolError {
 
 export function staleRefError(): ProtocolError {
   return { ...STALE_REF };
+}
+
+// The not-visible failure of a DOM command, which the act handler names with its ref.
+export function isNotVisible(error: ProtocolError): boolean {
+  return error.code === NOT_VISIBLE.code && error.message === NOT_VISIBLE.message;
 }
 
 export function detachedError(tabId: number): ProtocolError {

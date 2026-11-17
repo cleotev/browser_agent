@@ -1,0 +1,176 @@
+// The mouse of each tab (spec 17.3, Click, item 4, D12): the last pointer point and
+// the buttons that are down, in worker memory. All mouse input goes to the top session
+// in page coordinates (spec 17.3, Frames). resetTab drops the state of a tab through
+// the hook in worker.ts (spec 17.3, Reset), and Stop (#138) reads `buttonsDown` to
+// release them. Every mouse event goes out through `mouseEvent`, so the dialog race of
+// #135 has one place.
+
+import type { CdpSession } from "./cdp.js";
+
+export const MOUSE_METHOD = "Input.dispatchMouseEvent";
+// The first values of D12. M3 tunes them.
+export const MOVE_STEPS = 5;
+export const MOVE_MS = 75; // The whole path of the moves.
+export const PRESS_MS = 60; // From mousePressed to mouseReleased, and between two pairs.
+
+export type MouseButton = "left" | "right" | "middle";
+
+export interface Point {
+  x: number;
+  y: number;
+}
+
+// The CDP bits of MouseEvent.buttons and of the modifiers (the CDP docs).
+const BUTTON_BITS: Record<MouseButton, number> = { left: 1, right: 2, middle: 4 };
+const MODIFIER_BITS: Record<string, number> = { Alt: 1, Control: 2, Meta: 4, Shift: 8 };
+
+// With no move yet, the path starts at the top left corner of the viewport, as in
+// Puppeteer and Playwright (from general knowledge).
+const START: Point = { x: 0, y: 0 };
+
+interface Pointer {
+  at: Point;
+  down: Set<MouseButton>;
+}
+
+const pointers = new Map<number, Pointer>();
+
+function pointerOf(tabId: number): Pointer {
+  let pointer = pointers.get(tabId);
+  if (pointer === undefined) {
+    pointer = { at: START, down: new Set() };
+    pointers.set(tabId, pointer);
+  }
+  return pointer;
+}
+
+// The buttons that are down on the tab, for the release of Stop (#138).
+export function buttonsDown(tabId: number): MouseButton[] {
+  return [...(pointers.get(tabId)?.down ?? [])];
+}
+
+// The last pointer point of the tab, in page coordinates.
+export function pointerAt(tabId: number): Point {
+  return pointers.get(tabId)?.at ?? START;
+}
+
+// The reset hook (spec 17.3, Reset).
+export function dropInput(tabId: number): void {
+  pointers.delete(tabId);
+}
+
+// The daemon checks that `modifiers` is a list of distinct names of these four.
+export function modifierMask(modifiers: unknown): number {
+  if (!Array.isArray(modifiers)) return 0;
+  return modifiers.reduce((mask: number, name: unknown) => mask | (MODIFIER_BITS[String(name)] ?? 0), 0);
+}
+
+// The CDP mask of the buttons that are down on the tab.
+function buttonMask(tabId: number): number {
+  let mask = 0;
+  for (const button of pointers.get(tabId)?.down ?? []) mask |= BUTTON_BITS[button];
+  return mask;
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+// The one send of every mouse event, on the top session.
+export async function mouseEvent(session: CdpSession, tabId: number, params: object): Promise<void> {
+  await session.send(tabId, MOUSE_METHOD, params);
+}
+
+// MOVE_STEPS moves on a straight line from the last point, MOVE_MS in all, with the
+// buttons that are down and no button of the move itself (D12). The point moves with
+// each answered move, so a handler that a reset ended leaves no point behind.
+export async function moveTo(session: CdpSession, tabId: number, to: Point, modifiers = 0): Promise<void> {
+  const from = pointerAt(tabId);
+  for (let step = 1; step <= MOVE_STEPS; step++) {
+    const at = {
+      x: from.x + ((to.x - from.x) * step) / MOVE_STEPS,
+      y: from.y + ((to.y - from.y) * step) / MOVE_STEPS,
+    };
+    await mouseEvent(session, tabId, { type: "mouseMoved", ...at, modifiers, button: "none", buttons: buttonMask(tabId) });
+    pointerOf(tabId).at = at;
+    await sleep(MOVE_MS / MOVE_STEPS);
+  }
+}
+
+// The button counts as down from the turn the press goes out, so a Stop during the
+// press reply releases it.
+export async function pressButton(
+  session: CdpSession,
+  tabId: number,
+  button: MouseButton,
+  clickCount: number,
+  modifiers = 0,
+): Promise<void> {
+  pointerOf(tabId).down.add(button);
+  await mouseEvent(session, tabId, {
+    type: "mousePressed",
+    ...pointerAt(tabId),
+    modifiers,
+    button,
+    buttons: buttonMask(tabId),
+    clickCount,
+  });
+}
+
+// The button counts as up from the turn the release goes out.
+export async function releaseButton(
+  session: CdpSession,
+  tabId: number,
+  button: MouseButton,
+  clickCount: number,
+  modifiers = 0,
+): Promise<void> {
+  pointers.get(tabId)?.down.delete(button);
+  await mouseEvent(session, tabId, {
+    type: "mouseReleased",
+    ...pointerAt(tabId),
+    modifiers,
+    button,
+    buttons: buttonMask(tabId),
+    clickCount,
+  });
+}
+
+// The path to `at`, then `clicks` pairs of press and release with clickCount 1, 2, ...
+// PRESS_MS apart. 0 clicks is a hover.
+export async function clickAt(
+  session: CdpSession,
+  tabId: number,
+  at: Point,
+  { button = "left", clicks = 1, modifiers = 0 }: { button?: MouseButton; clicks?: number; modifiers?: number } = {},
+): Promise<void> {
+  await moveTo(session, tabId, at, modifiers);
+  for (let count = 1; count <= clicks; count++) {
+    if (count > 1) await sleep(PRESS_MS);
+    await pressButton(session, tabId, button, count, modifiers);
+    await sleep(PRESS_MS);
+    await releaseButton(session, tabId, button, count, modifiers);
+  }
+}
+
+// One wheel step at `at`, with no move before it. The next path starts at `at`, where
+// the wheel was.
+export async function wheelAt(
+  session: CdpSession,
+  tabId: number,
+  at: Point,
+  deltaX: number,
+  deltaY: number,
+  modifiers = 0,
+): Promise<void> {
+  await mouseEvent(session, tabId, {
+    type: "mouseWheel",
+    ...at,
+    modifiers,
+    button: "none",
+    buttons: buttonMask(tabId),
+    deltaX,
+    deltaY,
+  });
+  pointerOf(tabId).at = at;
+}

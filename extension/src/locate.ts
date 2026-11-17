@@ -1,0 +1,472 @@
+// Where a target is on the page, and whether a click there reaches it (spec 17.3,
+// Click, items 2, 3, and 5, and section 18, items 4 and 8). A node's box comes from its
+// own session, in the viewport of that session. The mouse goes to the top session in
+// page coordinates, so a node of a frame session adds the offset of the content box of
+// each frame above it (spec 17.3, Frames). act uses all of it, and wait_for (#132),
+// type (#133), scroll and drag (#134), and link_click (#137) use the parts they need.
+
+import type { CdpSession } from "./cdp.js";
+import { isNotVisible, staleSessionError } from "./cdp_errors.js";
+import { RETRY_FIX, ToolError, objectOf, text } from "./dispatch.js";
+import type { Point } from "./input.js";
+import { wheelAt } from "./input.js";
+import type { PageCover, ProtocolError } from "./proto.js";
+import { frameSession, stateOf } from "./tab_state.js";
+import { nodeOf, tableOf } from "./tree.js";
+
+export const WHEEL_STEPS = 10; // Then DOM.scrollIntoViewIfNeeded (spec 18, item 8.3).
+export const WHEEL_PAUSE_MS = 50; // So the scroll of a step shows in the next box.
+const MAX_FRAME_DEPTH = 10; // Frames in frames, as a guard against a loop.
+// The Chrome role of an <iframe> node in the AX tree (the Chrome 156 capture of
+// test/fixtures/ax_contenteditable.json).
+const IFRAME_ROLE = "Iframe";
+
+export interface Rect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+// A node of one session of the tab: the top session has no sessionId.
+export interface NodeRef {
+  sessionId?: string;
+  backendNodeId: number;
+}
+
+// The layout viewport of a session in CSS pixels (Page.getLayoutMetrics,
+// cssLayoutViewport): its scroll offset in the document, and its size.
+export interface Viewport {
+  pageX: number;
+  pageY: number;
+  width: number;
+  height: number;
+}
+
+// The border box and the content box of a node, in the viewport of its session.
+export interface BoxModel {
+  border: Rect;
+  content: Rect;
+}
+
+// The center of a node's border box and the visible part of its session (the top
+// viewport, cut by each frame above the node), both in page coordinates.
+export interface Place {
+  center: Point;
+  area: Rect;
+}
+
+// What a DOM.describeNode reply holds of a node (the CDP docs).
+interface DomNode {
+  backendNodeId?: unknown;
+  nodeName?: unknown;
+  attributes?: unknown;
+  frameId?: unknown;
+  children?: unknown;
+  shadowRoots?: unknown;
+  contentDocument?: unknown;
+  pseudoElements?: unknown;
+  templateContent?: unknown;
+}
+
+const isNumber = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
+
+const ORIGIN: Point = { x: 0, y: 0 };
+
+export function coveredError(): ProtocolError {
+  return {
+    code: "covered",
+    message: "Another element covers the target.",
+    fix: "Another element covers the target. Scroll, close the cover, or call read_page again.",
+    source: "builtin",
+  };
+}
+
+// The fix of spec 17.3, Click, item 5, for an empty box and for a center that the
+// scroll did not bring into view.
+export function notVisibleError(ref: string): ProtocolError {
+  return {
+    code: "bad_args",
+    message: `${ref} is not visible.`,
+    fix: `${ref} is not visible. Call read_page again.`,
+    source: "builtin",
+  };
+}
+
+// A point outside the viewport (spec 17.3, Tool inputs, field rule 2).
+export function outsideViewportError(view: Viewport): ProtocolError {
+  return {
+    code: "bad_args",
+    message: "The point is outside the viewport.",
+    fix: `Use a point inside the viewport of ${Math.floor(view.width)} by ${Math.floor(view.height)} CSS pixels.`,
+    source: "builtin",
+  };
+}
+
+// The messages are fixed, as for every cdp_error (spec 17.1, MCP result).
+function noAnswer(what: string): ToolError {
+  return new ToolError({
+    code: "cdp_error",
+    message: `Chrome gave no ${what} for the act.`,
+    fix: RETRY_FIX,
+    source: "builtin",
+  });
+}
+
+const noLayout = (): ToolError => noAnswer("viewport size");
+const noHit = (): ToolError => noAnswer("node at the point");
+
+export function inside(point: Point, rect: Rect): boolean {
+  return point.x >= rect.x && point.x < rect.x + rect.width && point.y >= rect.y && point.y < rect.y + rect.height;
+}
+
+function viewRect(view: Viewport): Rect {
+  return { x: 0, y: 0, width: view.width, height: view.height };
+}
+
+function intersect(a: Rect, b: Rect): Rect {
+  const x = Math.max(a.x, b.x);
+  const y = Math.max(a.y, b.y);
+  const width = Math.max(0, Math.min(a.x + a.width, b.x + b.width) - x);
+  const height = Math.max(0, Math.min(a.y + a.height, b.y + b.height) - y);
+  return { x, y, width, height };
+}
+
+function centerOf(rect: Rect): Point {
+  return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+}
+
+function clamp(value: number, low: number, high: number): number {
+  return Math.min(Math.max(value, low), Math.max(low, high));
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+// The bounding rect of a CDP quad (four x, y pairs), or null for another value.
+function rectOf(quad: unknown): Rect | null {
+  if (!Array.isArray(quad) || quad.length !== 8 || !quad.every(isNumber)) return null;
+  const xs = [quad[0], quad[2], quad[4], quad[6]];
+  const ys = [quad[1], quad[3], quad[5], quad[7]];
+  const x = Math.min(...xs);
+  const y = Math.min(...ys);
+  return { x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y };
+}
+
+export async function viewportOf(session: CdpSession, tabId: number, sessionId?: string): Promise<Viewport> {
+  const { cssLayoutViewport } = await session.send<{ cssLayoutViewport?: unknown }>(
+    tabId,
+    "Page.getLayoutMetrics",
+    undefined,
+    sessionId,
+  );
+  const { pageX, pageY, clientWidth, clientHeight } = objectOf(cssLayoutViewport);
+  if (!isNumber(pageX) || !isNumber(pageY) || !isNumber(clientWidth) || !isNumber(clientHeight)) throw noLayout();
+  return { pageX, pageY, width: clientWidth, height: clientHeight };
+}
+
+// The one function of D11: a point in the viewport of a session to the point of
+// DOM.getNodeForLocation, which takes document coordinates, so the scroll offset of
+// the layout viewport adds (the I4 record). The command takes integers.
+export function hitPoint(point: Point, view: Viewport): Point {
+  return { x: Math.round(point.x + view.pageX), y: Math.round(point.y + view.pageY) };
+}
+
+// The boxes of a node, or null for a node with no box: no layout ("Could not compute
+// box model.") or an empty border box (spec 17.3, Click, item 5). A node that is gone
+// gives stale_ref (spec 17.3, Refs, item 2).
+export async function boxModelOf(session: CdpSession, tabId: number, node: NodeRef): Promise<BoxModel | null> {
+  let reply: { model?: unknown };
+  try {
+    reply = await session.send(tabId, "DOM.getBoxModel", { backendNodeId: node.backendNodeId }, node.sessionId);
+  } catch (thrown) {
+    if (thrown instanceof ToolError && isNotVisible(thrown.error)) return null;
+    throw thrown;
+  }
+  const model = objectOf(reply.model);
+  const border = rectOf(model.border);
+  const content = rectOf(model.content);
+  if (border === null || content === null || border.width <= 0 || border.height <= 0) return null;
+  return { border, content };
+}
+
+// The border box of a node, or null for no box, as for the `ref` check of wait_for.
+export async function boxOf(session: CdpSession, tabId: number, node: NodeRef): Promise<Rect | null> {
+  return (await boxModelOf(session, tabId, node))?.border ?? null;
+}
+
+async function describe(
+  session: CdpSession,
+  tabId: number,
+  node: NodeRef,
+  subtree = false,
+): Promise<DomNode> {
+  const params = subtree
+    ? { backendNodeId: node.backendNodeId, depth: -1, pierce: true }
+    : { backendNodeId: node.backendNodeId };
+  const { node: described } = await session.send<{ node?: unknown }>(tabId, "DOM.describeNode", params, node.sessionId);
+  return objectOf(described) as DomNode;
+}
+
+// The backend node ids under a described node: children, shadow roots, the documents of
+// frames in the same process, pseudo elements, and template content. Not the node itself.
+function descendants(root: DomNode): Set<number> {
+  const ids = new Set<number>();
+  const stack: unknown[] = [];
+  const push = (value: unknown): void => {
+    if (Array.isArray(value)) stack.push(...value);
+    else if (value !== undefined) stack.push(value);
+  };
+  const expand = (node: DomNode): void => {
+    push(node.children);
+    push(node.shadowRoots);
+    push(node.contentDocument);
+    push(node.pseudoElements);
+    push(node.templateContent);
+  };
+  expand(root);
+  for (let next = stack.pop(); next !== undefined; next = stack.pop()) {
+    const node = objectOf(next) as DomNode;
+    if (isNumber(node.backendNodeId)) ids.add(node.backendNodeId);
+    expand(node);
+  }
+  return ids;
+}
+
+// An attribute of a described element. `attributes` is a flat list of names and values.
+function attributeOf(node: DomNode, name: string): string | undefined {
+  const { attributes } = node;
+  if (!Array.isArray(attributes)) return undefined;
+  for (let index = 0; index + 1 < attributes.length; index += 2) {
+    if (attributes[index] === name) return text(attributes[index + 1]);
+  }
+  return undefined;
+}
+
+// The frame session of an out-of-process frame, by its frame id (the target id).
+function sessionOfFrame(tabId: number, frameId: string): string | undefined {
+  for (const [sessionId, frame] of stateOf(tabId)?.sessions ?? []) {
+    if (frame.frameId === frameId) return sessionId;
+  }
+  return undefined;
+}
+
+// The <iframe> nodes of a session in the stored tree, in page order.
+function iframesIn(tabId: number, sessionId: string | undefined): number[] {
+  const unit = tableOf(tabId)?.units.find((entry) => entry.sessionId === sessionId);
+  return (unit?.nodes ?? [])
+    .filter((node) => text(node.role?.value) === IFRAME_ROLE && isNumber(node.backendDOMNodeId))
+    .map((node) => node.backendDOMNodeId!);
+}
+
+// The page place of nodes. The owner of each frame is the `Iframe` node of the stored
+// tree of its parent session whose DOM.describeNode gives the id of the frame (the CDP
+// docs, from general knowledge for a frame from another site). An owner stays for the
+// act, and its box is read again at each place, because a scroll moves the frames.
+export class Placer {
+  private readonly owners = new Map<string, number>();
+
+  constructor(
+    private readonly session: CdpSession,
+    private readonly tabId: number,
+    readonly view: Viewport,
+  ) {}
+
+  private async ownerOf(parent: string | undefined, frameId: string): Promise<number> {
+    const kept = this.owners.get(frameId);
+    if (kept !== undefined) return kept;
+    for (const backendNodeId of iframesIn(this.tabId, parent)) {
+      const described = await describe(this.session, this.tabId, { sessionId: parent, backendNodeId });
+      if (text(described.frameId) !== frameId) continue;
+      this.owners.set(frameId, backendNodeId);
+      return backendNodeId;
+    }
+    throw new ToolError(staleSessionError()); // The frame of the ref is not on the page.
+  }
+
+  // The offset and the visible area of a session, or null when a frame above it has no
+  // box. A frame session that the tab no longer has gives stale_ref.
+  private async frame(sessionId: string | undefined, depth = 0): Promise<{ offset: Point; area: Rect } | null> {
+    if (sessionId === undefined) return { offset: ORIGIN, area: viewRect(this.view) };
+    const frame = frameSession(this.tabId, sessionId);
+    if (frame === undefined || depth >= MAX_FRAME_DEPTH) throw new ToolError(staleSessionError());
+    const parent = await this.frame(frame.parent, depth + 1);
+    if (parent === null) return null;
+    const owner = await this.ownerOf(frame.parent, frame.frameId);
+    const model = await boxModelOf(this.session, this.tabId, { sessionId: frame.parent, backendNodeId: owner });
+    if (model === null) return null;
+    const { content } = model;
+    const offset = { x: parent.offset.x + content.x, y: parent.offset.y + content.y };
+    const area = intersect(parent.area, { ...offset, width: content.width, height: content.height });
+    return { offset, area };
+  }
+
+  // The place of a node, or null when it or a frame above it has no box.
+  async place(node: NodeRef): Promise<Place | null> {
+    const box = await boxOf(this.session, this.tabId, node);
+    if (box === null) return null;
+    const frame = await this.frame(node.sessionId);
+    if (frame === null) return null;
+    const center = centerOf(box);
+    return { center: { x: frame.offset.x + center.x, y: frame.offset.y + center.y }, area: frame.area };
+  }
+}
+
+// One wheel step: at the point of the visible area nearest the center, by the distance
+// from the center of that area, at most one viewport on each axis. An axis that is in
+// view does not scroll. A frame that is out of view scrolls the top page first.
+function wheelStep(place: Place, view: Viewport): { at: Point; deltaX: number; deltaY: number } {
+  const open = place.area.width > 0 && place.area.height > 0;
+  const area = open ? place.area : viewRect(view);
+  const delta = (center: number, start: number, size: number, cap: number): number =>
+    center >= start && center < start + size ? 0 : Math.round(clamp(center - (start + size / 2), -cap, cap));
+  return {
+    at: {
+      x: clamp(place.center.x, area.x, area.x + area.width - 1),
+      y: clamp(place.center.y, area.y, area.y + area.height - 1),
+    },
+    deltaX: delta(place.center.x, area.x, area.width, view.width),
+    deltaY: delta(place.center.y, area.y, area.height, view.height),
+  };
+}
+
+// Spec 18, items 8.2 and 8.3: wheel steps toward a node whose center is out of view,
+// with its place after each step, then DOM.scrollIntoViewIfNeeded after WHEEL_STEPS.
+// `place` is absent when the node has no box, which sends no input, or when its center
+// is still out of view. `fallback` is true when the fallback ran, and `moved` when any
+// scroll went out.
+export async function scrollIntoView(
+  session: CdpSession,
+  tabId: number,
+  node: NodeRef,
+  placer: Placer,
+): Promise<{ place?: Place; fallback: boolean; moved: boolean }> {
+  let place = await placer.place(node);
+  if (place === null) return { fallback: false, moved: false };
+  let step = 0;
+  for (; !inside(place.center, place.area); step++) {
+    if (step === WHEEL_STEPS) {
+      await session.send(tabId, "DOM.scrollIntoViewIfNeeded", { backendNodeId: node.backendNodeId }, node.sessionId);
+      const last = await placer.place(node);
+      const shown = last !== null && inside(last.center, last.area);
+      return { ...(shown ? { place: last } : {}), fallback: true, moved: true };
+    }
+    const { at, deltaX, deltaY } = wheelStep(place, placer.view);
+    await wheelAt(session, tabId, at, deltaX, deltaY);
+    await sleep(WHEEL_PAUSE_MS);
+    place = await placer.place(node);
+    if (place === null) return { fallback: false, moved: true };
+  }
+  return { place, fallback: false, moved: step > 0 };
+}
+
+// The cover of `covered`: the role and the name from the stored tree, else the node
+// name, for a node that came after the last read (spec 17.3, Failure page).
+function coverOf(tabId: number, hit: NodeRef, described: DomNode): PageCover {
+  return nodeOf(tabId, hit.sessionId, hit.backendNodeId) ?? { role: text(described.nodeName).toLowerCase(), name: "" };
+}
+
+// D10: the hit node is the target, a descendant of it, or a <label> of it (by `for`, or
+// by holding it). The subtree of the target is read once for the hit test.
+class Reach {
+  private subtree?: { root: DomNode; ids: Set<number> };
+
+  constructor(
+    private readonly session: CdpSession,
+    private readonly tabId: number,
+    readonly target: NodeRef,
+  ) {}
+
+  private async targetTree(): Promise<{ root: DomNode; ids: Set<number> }> {
+    if (this.subtree === undefined) {
+      const root = await describe(this.session, this.tabId, this.target, true);
+      this.subtree = { root, ids: descendants(root) };
+    }
+    return this.subtree;
+  }
+
+  async under(hit: NodeRef): Promise<boolean> {
+    if (hit.backendNodeId === this.target.backendNodeId) return true;
+    return (await this.targetTree()).ids.has(hit.backendNodeId);
+  }
+
+  async labels(hit: NodeRef, described: DomNode): Promise<boolean> {
+    if (text(described.nodeName).toUpperCase() !== "LABEL") return false;
+    const id = attributeOf((await this.targetTree()).root, "id");
+    if (id !== undefined && id !== "" && attributeOf(described, "for") === id) return true;
+    const label = await describe(this.session, this.tabId, hit, true);
+    return descendants(label).has(this.target.backendNodeId);
+  }
+}
+
+// The node at a page point (D10, D11, and the I3 and I4 records). A hit on the owner of
+// an out-of-process frame repeats the hit test in that frame session, at the point in
+// the frame. With a target, the walk ends at the target when the hit is the target, a
+// descendant of it, or a <label> of it, in the session of the target, and any other
+// node gives `covered` with the cover in the failure page, before any input. With no
+// target, it gives the node at the point. `view` is the top viewport, read when absent.
+export async function hitTest(
+  session: CdpSession,
+  tabId: number,
+  page: Point,
+  target?: NodeRef,
+  view?: Viewport,
+): Promise<NodeRef> {
+  const reach = target === undefined ? undefined : new Reach(session, tabId, target);
+  let sessionId: string | undefined;
+  let local = page;
+  let viewport = view ?? (await viewportOf(session, tabId));
+  for (let depth = 0; ; depth++) {
+    const { backendNodeId } = await session.send<{ backendNodeId?: unknown }>(
+      tabId,
+      "DOM.getNodeForLocation",
+      hitPoint(local, viewport),
+      sessionId,
+    );
+    if (!isNumber(backendNodeId)) throw noHit();
+    const hit: NodeRef = sessionId === undefined ? { backendNodeId } : { sessionId, backendNodeId };
+    const home = reach !== undefined && reach.target.sessionId === sessionId;
+    if (home && (await reach.under(hit))) return reach.target;
+    const described = await describe(session, tabId, hit);
+    if (home && (await reach.labels(hit, described))) return reach.target;
+    const frameId = text(described.frameId);
+    const child = frameId === "" ? undefined : sessionOfFrame(tabId, frameId);
+    const owner = child === undefined || depth >= MAX_FRAME_DEPTH ? null : await boxModelOf(session, tabId, hit);
+    if (child === undefined || owner === null) {
+      if (reach === undefined) return hit;
+      throw new ToolError(coveredError(), undefined, { untrusted: true, cover: coverOf(tabId, hit, described) });
+    }
+    local = { x: local.x - owner.content.x, y: local.y - owner.content.y };
+    sessionId = child;
+    viewport = await viewportOf(session, tabId, sessionId);
+  }
+}
+
+// A ref target of a mouse action: the box (an empty one sends no input), the scroll
+// into view, the checks of D44, and the hit test. It gives the page point of the input.
+export async function aimRef(session: CdpSession, tabId: number, ref: string, node: NodeRef): Promise<Point> {
+  try {
+    const placer = new Placer(session, tabId, await viewportOf(session, tabId));
+    const { place, moved } = await scrollIntoView(session, tabId, node, placer);
+    if (place === undefined) throw new ToolError(notVisibleError(ref));
+    await hitTest(session, tabId, place.center, node, moved ? undefined : placer.view);
+    return place.center;
+  } catch (thrown) {
+    if (thrown instanceof ToolError && isNotVisible(thrown.error)) throw new ToolError(notVisibleError(ref));
+    throw thrown;
+  }
+}
+
+// A point target in CSS pixels of the viewport: the viewport check, then the node at
+// the point through its frames, for the guard of its frame.
+export async function aimPoint(session: CdpSession, tabId: number, point: Point): Promise<NodeRef> {
+  const view = await viewportOf(session, tabId);
+  if (!inside(point, viewRect(view))) throw new ToolError(outsideViewportError(view));
+  try {
+    return await hitTest(session, tabId, point, undefined, view);
+  } catch (thrown) {
+    if (thrown instanceof ToolError && isNotVisible(thrown.error)) throw new ToolError(outsideViewportError(view));
+    throw thrown;
+  }
+}
