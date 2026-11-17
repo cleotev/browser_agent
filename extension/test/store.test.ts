@@ -278,6 +278,17 @@ test("takeTabSet with only a group entry drops it and returns no tabs", async (t
   assert.deepEqual(chrome.storage.session.data.groups, {});
 });
 
+test("takeTabSet returns the group id of each window of the client", async (t) => {
+  const { mods } = await bootWorker(t);
+  const { store } = mods;
+  await store.addTab("1", 11, PLACE);
+  await store.addTab("1", 12, { windowId: 2, groupId: 9 });
+  await store.addTab("2", 22, { windowId: 2, groupId: 8 });
+
+  assert.deepEqual(await store.takeTabSet("1"), { tabs: [11, 12], groupIds: [GROUP, 9] });
+  assert.deepEqual(await store.getGroups(), { 2: { 2: 8 } });
+});
+
 test("addTab with a place writes the set and the group in one write", async (t) => {
   const { chrome, mods } = await bootWorker(t);
   const writes = chrome.storage.session.writes;

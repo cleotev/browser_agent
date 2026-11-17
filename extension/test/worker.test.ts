@@ -7,14 +7,16 @@ import {
   CLIENT,
   clientGone,
   daemonHello,
+  errorsLogged,
   fakeChrome,
+  type FakeChrome,
   flush,
   hellos,
   restart,
   tick,
   EXTENSION_NAME,
 } from "./fake_chrome.ts";
-import { EXT_DIR } from "./support.ts";
+import { EXT_DIR, TAB_STRIP_TEXT } from "./support.ts";
 
 test("browser_id survives a module restart", async (t) => {
   const env = await bootWorker(t);
@@ -110,6 +112,79 @@ test("a start that changes no storage still paints over a stale badge", async (t
   await bootWorker(t, { chrome });
   assert.equal(chrome.storage.session.writes, 1, "a set with no change");
   assert.equal(chrome.action.text, "");
+  assert.deepEqual(chrome.tabGroups.updateCalls, [], "no group to retitle");
+});
+
+// --- The orphan title at a start (spec 17.3, Orphans)
+
+const HERMES = { client_name: "hermes", client_path: "/bin/hermes", label: null, profile_directory: null, paired: false };
+
+function addGroups(chrome: FakeChrome, groups: { id: number; title: string; color: string }[]) {
+  for (const group of groups) chrome.tabGroups.groups.set(group.id, { ...group, windowId: 1 });
+}
+
+test("at worker start a group titled agent · X that the store does not know gets disconnected · X, and other titles stay", async (t) => {
+  const chrome = fakeChrome();
+  addGroups(chrome, [
+    { id: 900, title: "agent · X", color: "red" },
+    { id: 901, title: "my list", color: "blue" },
+    { id: 902, title: "disconnected · Y", color: "green" },
+  ]);
+
+  await bootWorker(t, { chrome });
+
+  assert.deepEqual(chrome.tabGroups.updateCalls, [
+    { groupId: 900, properties: { title: "disconnected · X" } },
+  ]);
+  const groups = [...chrome.tabGroups.groups.values()];
+  assert.deepEqual(
+    groups.map(({ title, color }) => [title, color]),
+    [
+      ["disconnected · X", "red"],
+      ["my list", "blue"],
+      ["disconnected · Y", "green"],
+    ],
+  );
+  assert.deepEqual(errorsLogged(), []);
+});
+
+test("at worker start a stored group gets the stored name once, also when the query finds it", async (t) => {
+  const chrome = fakeChrome({
+    storage: { session: { groups: { [CLIENT]: { 1: 900 } }, clients: { [CLIENT]: HERMES } } },
+  });
+  addGroups(chrome, [{ id: 900, title: "agent · old", color: "red" }]);
+
+  await bootWorker(t, { chrome });
+
+  assert.deepEqual(chrome.tabGroups.updateCalls, [
+    { groupId: 900, properties: { title: "disconnected · hermes" } },
+  ]);
+  assert.equal("groups" in chrome.storage.session.data, false, "the clear still runs");
+});
+
+test("a failed tabGroups.query at worker start is logged, and the stored groups still change", async (t) => {
+  const chrome = fakeChrome({ storage: { session: { groups: { [CLIENT]: { 1: 900 } } } } });
+  addGroups(chrome, [{ id: 900, title: "agent · old", color: "red" }]);
+  chrome.tabGroups.failNext("query", "refused");
+
+  await bootWorker(t, { chrome });
+
+  assert.equal(chrome.tabGroups.groups.get(900)!.title, "disconnected · unknown");
+  assert.equal(errorsLogged().length, 1);
+});
+
+test("a busy strip at worker start retries once, and connect waits for it", async (t) => {
+  const chrome = fakeChrome();
+  addGroups(chrome, [{ id: 900, title: "agent · X", color: "red" }]);
+  chrome.tabGroups.failNext("update", TAB_STRIP_TEXT);
+
+  const env = await bootWorker(t, { chrome });
+  assert.equal(chrome.connects.length, 0, "connect waits for the hook");
+  await tick(env, 500);
+
+  assert.equal(chrome.tabGroups.groups.get(900)!.title, "disconnected · X");
+  assert.equal(chrome.connects.length, 1);
+  assert.deepEqual(errorsLogged(), []);
 });
 
 test("a retry timer of a stopped worker does not run after a restart", async (t) => {

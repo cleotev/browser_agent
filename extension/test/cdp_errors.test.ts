@@ -4,11 +4,13 @@ import {
   chromeText,
   detachAccepted,
   detachedError,
+  groupGone,
   mapFailure,
   tabFailure,
   tabGone,
   tabStripBusy,
   tabStripError,
+  windowGone,
 } from "../dist/cdp_errors.js";
 import { chromeFailure, DETACHED_TEXT, notAttachedText, TAB_STRIP_TEXT } from "./support.ts";
 
@@ -180,6 +182,24 @@ test("tabGone matches Chrome's text in both forms and no other", () => {
   for (const [, make] of FORMS) {
     assert.equal(tabGone(make(`No tab with id: ${TAB}.`)), true);
     assert.equal(tabGone(make("No group with id: 9.")), false);
+  }
+});
+
+test("groupGone matches Chrome's text in both forms and no other", () => {
+  for (const [, make] of FORMS) {
+    assert.equal(groupGone(make("No group with id: 9.")), true);
+    for (const text of [`No tab with id: ${TAB}.`, "No window with id: 2.", TAB_STRIP_TEXT]) {
+      assert.equal(groupGone(make(text)), false, text);
+    }
+  }
+});
+
+test("windowGone matches Chrome's text in both forms and no other", () => {
+  for (const [, make] of FORMS) {
+    assert.equal(windowGone(make("No window with id: 2.")), true);
+    for (const text of [`No tab with id: ${TAB}.`, "No group with id: 9.", TAB_STRIP_TEXT]) {
+      assert.equal(windowGone(make(text)), false, text);
+    }
   }
 });
 

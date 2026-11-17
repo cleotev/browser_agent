@@ -4,6 +4,8 @@
 
 import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
+import { LOST_BATCH_MS } from "../dist/group_lost.js";
+import { PROTOCOL_VERSION } from "../dist/proto.js";
 import {
   bootWorker,
   CLIENT,
@@ -22,7 +24,9 @@ import {
   tick,
   FIRST_WINDOW,
   errorsLogged,
+  groupLostEvents,
   holdFirst,
+  restart,
 } from "./fake_chrome.ts";
 import { TAB_STRIP_TEXT } from "./support.ts";
 
@@ -36,6 +40,8 @@ const FIRST_TAB = 11;
 const SECOND_TAB = 12;
 const WINDOW_B_TAB = 31;
 const LATE_TAB = 41;
+const POPUP_WINDOW = 3;
+const POPUP_TAB = 51;
 const USER_GROUP = 500;
 const STRIP_RETRY_MS = 500;
 const METHOD = "Accessibility.getFullAXTree";
@@ -47,11 +53,13 @@ type Session = { send(tabId: number, method: string): Promise<unknown> };
 async function bootGroups(t: TestContext, { hello = true } = {}) {
   const chrome = fakeChrome();
   chrome.windows.addNormal(WINDOW_B); // A new group reads the type of its window.
+  chrome.windows.list.push({ id: POPUP_WINDOW, type: "popup", focused: false });
   const env = await bootWorker(t, {
     chrome,
     after: ({ cdp, dispatch, group }) => {
       dispatch.registerTool("tab_open", groupedTabOpen(group, chrome, FIRST_TAB));
       dispatch.registerTool("tab_open_b", groupedTabOpen(group, chrome, WINDOW_B_TAB, WINDOW_B));
+      dispatch.registerTool("tab_open_p", groupedTabOpen(group, chrome, POPUP_TAB, POPUP_WINDOW));
       dispatch.registerTool("act", okTool);
       dispatch.registerTool("probe", (call: any) =>
         cdp.withCall(call, async (session: Session) => {
@@ -105,6 +113,19 @@ function dragInto(chrome: FakeChrome, tabId: number, groupId: number, windowId =
   chrome.tabs.state.set(tabId, { groupId, windowId });
   chrome.tabs.onUpdated.fire(tabId, { groupId });
 }
+
+// The removals end first, so that the window of the batch runs from them.
+async function lost(env: Env) {
+  await flush();
+  await tick(env, LOST_BATCH_MS);
+  return groupLostEvents(env.port);
+}
+
+function lostEvent(tab_ids: number[], client = CLIENT) {
+  return { v: PROTOCOL_VERSION, type: "event", name: "group_lost", client, tab_ids };
+}
+
+const GONE_TITLE = `disconnected · ${NAME}`;
 
 // --- Acceptance criteria
 
@@ -273,6 +294,7 @@ test("a group move keeps the tabs in the set", async (t) => {
       assert.deepEqual(chrome.debugger.loggedTabs("detach"), []);
       assert.deepEqual([...chrome.debugger.attached], [first]);
       assert.deepEqual(session(env).groups[CLIENT], { [WINDOW_B]: group });
+      assert.deepEqual(await lost(env), [], "a move gives no group_lost");
     });
   }
 });
@@ -451,6 +473,7 @@ test("tabs.onRemoved of an unknown tab changes nothing", async (t) => {
 
   assert.equal(env.chrome.storage.session.writes, writes);
   assert.deepEqual(await env.mods.store.getTabs(CLIENT), [tab]);
+  assert.deepEqual(await lost(env), []);
 });
 
 test("tabGroups.onRemoved of an unknown id writes nothing", async (t) => {
@@ -686,6 +709,9 @@ test("joinGroup for a gone client detaches, returns false, and writes nothing", 
   assert.equal(env.chrome.debugger.attached.size, 0);
   assert.equal("tab_sets" in session(env), false);
   assert.equal("groups" in session(env), false);
+  assert.deepEqual(env.chrome.tabs.ungroupCalls, [FIRST_TAB], "the new group ends with the tab");
+  assert.equal(groupOf(env.chrome, FIRST_TAB), NO_GROUP);
+  assert.equal(env.chrome.tabGroups.groups.size, 0);
 });
 
 // --- Boundaries and races
@@ -895,4 +921,425 @@ test("a retitle during a create updates the new group", async (t) => {
 
   const { title } = groupRecord(env.chrome, FIRST_TAB);
   assert.equal(title, `agent · ${OTHER_NAME}`);
+});
+
+// --- group_lost and the orphan title (spec 17.3, Events and Orphans)
+
+test("HOP tabs.onRemoved with windowId and isWindowClosing reaches the port as one group_lost frame", async (t) => {
+  for (const isWindowClosing of [false, true]) {
+    await t.test(`isWindowClosing ${isWindowClosing}`, async (st) => {
+      const env = await bootGroups(st);
+      const { tabs } = env.chrome;
+      const first = await open(env, "open-1");
+      const second = await open(env, "open-2");
+
+      // Only the removal event, with no hint before it.
+      for (const tabId of [first, second]) {
+        tabs.state.delete(tabId);
+        tabs.closed.add(tabId);
+        tabs.onRemoved.fire(tabId, { windowId: WINDOW_A, isWindowClosing });
+      }
+      await flush();
+      assert.deepEqual(groupLostEvents(env.port), [], "the window of the batch is open");
+
+      await tick(env, LOST_BATCH_MS);
+      assert.deepEqual(groupLostEvents(env.port), [lostEvent([first, second])]);
+    });
+  }
+});
+
+test("HOP client_gone reaches the group title as disconnected · <name>, with the same color and the tabs open", async (t) => {
+  const env = await bootGroups(t);
+  const tab = await open(env, "open");
+  const group = groupRecord(env.chrome, tab);
+  const { color } = group;
+
+  env.port.deliver(clientGone());
+  await flush();
+
+  assert.deepEqual(env.chrome.tabGroups.updateCalls.at(-1), {
+    groupId: group.id,
+    properties: { title: GONE_TITLE },
+  });
+  assert.equal(group.title, GONE_TITLE);
+  assert.equal(group.color, color);
+  assert.equal(env.chrome.tabs.closed.has(tab), false);
+  assert.equal(groupOf(env.chrome, tab), group.id);
+});
+
+test("the person's close of a group of two gives one group_lost with both tab ids and the client", async (t) => {
+  const env = await bootGroups(t);
+  const first = await open(env, "open-1");
+  const second = await open(env, "open-2");
+
+  env.chrome.closeTab(first);
+  env.chrome.closeTab(second);
+
+  assert.deepEqual(await lost(env), [lostEvent([first, second])]);
+  assert.deepEqual(await env.mods.store.getTabSets(), {});
+});
+
+test("an ungroup of the last tab by the person gives one group_lost, and the tab stays open", async (t) => {
+  const env = await bootGroups(t);
+  const tab = await open(env, "open");
+
+  await env.chrome.tabs.ungroup(tab);
+
+  assert.deepEqual(await lost(env), [lostEvent([tab])]);
+  assert.equal(env.chrome.tabs.closed.has(tab), false);
+  assert.deepEqual(await env.mods.store.getTabSets(), {});
+});
+
+test("a close of one tab of a group of two gives no group_lost, and the later close of the other gives one with only that tab", async (t) => {
+  const env = await bootGroups(t);
+  const first = await open(env, "open-1");
+  const second = await open(env, "open-2");
+
+  env.chrome.closeTab(first);
+  assert.deepEqual(await lost(env), []);
+
+  env.chrome.closeTab(second);
+  assert.deepEqual(await lost(env), [lostEvent([second])]);
+});
+
+test("a close with no removeInfo still gives group_lost", async (t) => {
+  const env = await bootGroups(t);
+  const tab = await open(env, "open");
+
+  env.chrome.closeTab(tab, null);
+
+  assert.deepEqual(await lost(env), [lostEvent([tab])]);
+});
+
+test("a port loss gives each group disconnected · <name> and queries no groups", async (t) => {
+  const env = await bootGroups(t);
+  await sayHello(env, OTHER_NAME, OTHER_CLIENT);
+  const mine = await open(env, "open-1");
+  const theirs = await open(env, "open-2", OTHER_CLIENT);
+  const colors = [mine, theirs].map((tab) => groupRecord(env.chrome, tab).color);
+  let queries = 0;
+  const query = env.chrome.tabGroups.query;
+  env.chrome.tabGroups.query = async (queryInfo: object) => {
+    queries++;
+    return query(queryInfo);
+  };
+
+  env.port.close();
+  await flush();
+
+  const after = [mine, theirs].map((tab) => groupRecord(env.chrome, tab));
+  assert.deepEqual(
+    after.map(({ title }) => title),
+    [GONE_TITLE, `disconnected · ${OTHER_NAME}`],
+  );
+  assert.deepEqual(after.map(({ color }) => color), colors);
+  assert.equal(queries, 0);
+  assert.equal(env.chrome.tabs.closed.size, 0);
+  assert.deepEqual(errorsLogged(), []);
+});
+
+test("a worker start gives each stored group disconnected · <name> once", async (t) => {
+  const env = await bootGroups(t);
+  const tab = await open(env, "open");
+  const group = groupRecord(env.chrome, tab);
+  const before = env.chrome.tabGroups.updateCalls.length;
+
+  await restart(env);
+
+  assert.deepEqual(env.chrome.tabGroups.updateCalls.slice(before), [
+    { groupId: group.id, properties: { title: GONE_TITLE } },
+  ]);
+  assert.equal(group.title, GONE_TITLE);
+  assert.equal(env.chrome.tabs.closed.has(tab), false);
+});
+
+test("a new daemon with the same name gets a new group and does not adopt the disconnected group", async (t) => {
+  const env = await bootGroups(t);
+  const old = await open(env, "open-1");
+  const orphan = groupRecord(env.chrome, old);
+  env.port.deliver(clientGone());
+  await flush();
+  assert.equal(orphan.title, GONE_TITLE);
+
+  await sayHello(env, NAME, OTHER_CLIENT);
+  const fresh = await open(env, "open-2", OTHER_CLIENT);
+  const made = groupRecord(env.chrome, fresh);
+  assert.notEqual(made.id, orphan.id);
+  assert.equal(made.title, TITLE);
+
+  // The person drags the new tab into the orphan group: its title is not this client's.
+  dragInto(env.chrome, fresh, orphan.id);
+  await flush();
+
+  assert.deepEqual(await env.mods.store.getTabSets(), {});
+  assert.equal(orphan.title, GONE_TITLE);
+  assert.deepEqual(await lost(env), [lostEvent([fresh], OTHER_CLIENT)]);
+});
+
+test("a client named disconnected gets agent · disconnected, and after client_gone disconnected · disconnected", async (t) => {
+  const env = await bootGroups(t, { hello: false });
+  await sayHello(env, "disconnected");
+  const tab = await open(env, "open");
+  const group = groupRecord(env.chrome, tab);
+  assert.equal(group.title, "agent · disconnected");
+
+  env.port.deliver(clientGone());
+  await flush();
+
+  assert.equal(group.title, "disconnected · disconnected");
+});
+
+test("a hello after client_gone does not change the disconnected title", async (t) => {
+  const env = await bootGroups(t);
+  const tab = await open(env, "open");
+  env.port.deliver(clientGone());
+  await flush();
+
+  await sayHello(env, OTHER_NAME);
+
+  assert.equal(groupRecord(env.chrome, tab).title, GONE_TITLE);
+});
+
+test("client_gone with no client record gives disconnected · unknown", async (t) => {
+  const env = await bootGroups(t, { hello: false });
+  const tab = await open(env, "open");
+
+  env.port.deliver(clientGone());
+  await flush();
+
+  assert.equal(groupRecord(env.chrome, tab).title, "disconnected · unknown");
+});
+
+test("client_gone with an empty set updates no group", async (t) => {
+  const env = await bootGroups(t);
+  const before = env.chrome.tabGroups.updateCalls.length;
+
+  env.port.deliver(clientGone());
+  await flush();
+
+  assert.equal(env.chrome.tabGroups.updateCalls.length, before);
+});
+
+test("a popup window that closes itself gives no group_lost", async (t) => {
+  for (const isWindowClosing of [false, true]) {
+    await t.test(`isWindowClosing ${isWindowClosing}`, async (st) => {
+      const env = await bootGroups(st);
+      const tab = await open(env, "open-p", CLIENT, "tab_open_p");
+      assert.equal(groupRecord(env.chrome, tab).windowId, POPUP_WINDOW);
+
+      env.chrome.closeTab(tab, { isWindowClosing });
+      env.chrome.closeWindow(POPUP_WINDOW);
+
+      assert.deepEqual(await lost(env), []);
+      assert.deepEqual(await env.mods.store.getTabSets(), {});
+      env.port.deliver(request("after", "act", { tab_id: tab }));
+      await flush();
+      assert.equal(responseTo(env.port, "after").error.code, "unknown_tab");
+      assert.deepEqual(errorsLogged(), []);
+    });
+  }
+});
+
+test("a popup group and a normal group closed in one window of time: only the normal group gives group_lost", async (t) => {
+  const env = await bootGroups(t);
+  const normal = await open(env, "open-1");
+  const popup = await open(env, "open-p", CLIENT, "tab_open_p");
+
+  env.chrome.closeTab(popup, { isWindowClosing: true });
+  env.chrome.closeWindow(POPUP_WINDOW);
+  env.chrome.closeTab(normal);
+
+  assert.deepEqual(await lost(env), [lostEvent([normal])]);
+});
+
+test("a client_gone during the join of a new group leaves no agent · title, and the tab is ungrouped and open", async (t) => {
+  const env = await bootGroups(t);
+  const gate = holdFirst(env.chrome.tabs, "group");
+  env.port.deliver(request("late", "late_open"));
+  await flush();
+
+  env.port.deliver(clientGone());
+  await flush();
+  gate.resolve();
+  await flush();
+
+  assert.equal(responseTo(env.port, "late").result.joined, false);
+  const titles = [...env.chrome.tabGroups.groups.values()].map(({ title }) => title);
+  assert.equal(titles.includes(TITLE), false);
+  assert.deepEqual(env.chrome.tabs.ungroupCalls, [LATE_TAB]);
+  assert.equal(groupOf(env.chrome, LATE_TAB), NO_GROUP);
+  assert.equal(env.chrome.tabs.closed.has(LATE_TAB), false);
+  assert.deepEqual(await lost(env), []);
+});
+
+test("a client_gone during a join into a known group ungroups the tab, and the group shows disconnected", async (t) => {
+  const env = await bootGroups(t);
+  const first = await open(env, "open");
+  const group = groupRecord(env.chrome, first);
+  const gate = holdFirst(env.chrome.tabs, "group");
+  env.port.deliver(request("late", "late_open"));
+  await flush();
+
+  env.port.deliver(clientGone());
+  await flush();
+  gate.resolve();
+  await flush();
+
+  assert.equal(responseTo(env.port, "late").result.joined, false);
+  assert.equal(group.title, GONE_TITLE);
+  assert.deepEqual(env.chrome.tabs.ungroupCalls, [LATE_TAB]);
+  assert.equal(groupOf(env.chrome, LATE_TAB), NO_GROUP);
+  assert.equal(groupOf(env.chrome, first), group.id);
+  assert.equal(env.chrome.tabs.closed.has(LATE_TAB), false);
+});
+
+test("a pulled tab of a group of two gives no group_lost", async (t) => {
+  const env = await bootGroups(t);
+  const first = await open(env, "open-1");
+  await open(env, "open-2");
+
+  env.chrome.pullTab(first);
+
+  assert.deepEqual(await lost(env), []);
+  assert.deepEqual(await env.mods.store.getTabs(CLIENT), [SECOND_TAB]);
+});
+
+test("a drag of the last tab into a group of the user gives one group_lost", async (t) => {
+  const env = await bootGroups(t);
+  const tab = await open(env, "open");
+  addGroup(env.chrome, "my list");
+
+  dragInto(env.chrome, tab, USER_GROUP);
+
+  assert.deepEqual(await lost(env), [lostEvent([tab])]);
+});
+
+test("a drag of the last tab into a group of another client gives one group_lost", async (t) => {
+  const env = await bootGroups(t);
+  await sayHello(env, OTHER_NAME, OTHER_CLIENT);
+  const mine = await open(env, "open-1");
+  const theirs = await open(env, "open-2", OTHER_CLIENT);
+
+  dragInto(env.chrome, mine, groupOf(env.chrome, theirs));
+
+  assert.deepEqual(await lost(env), [lostEvent([mine])]);
+  assert.deepEqual(await env.mods.store.getTabSets(), { [OTHER_CLIENT]: [theirs] });
+});
+
+test("removals inside the window give one event, and a close of another group gives its own", async (t) => {
+  const env = await bootGroups(t);
+  const first = await open(env, "open-1");
+  const second = await open(env, "open-2");
+  const other = await open(env, "open-b", CLIENT, "tab_open_b");
+
+  env.chrome.closeTab(first);
+  await flush();
+  await tick(env, LOST_BATCH_MS / 2);
+  env.chrome.closeTab(second);
+  await flush();
+  await tick(env, LOST_BATCH_MS / 2 - 1);
+  assert.deepEqual(groupLostEvents(env.port), []);
+  await tick(env, 1);
+  assert.deepEqual(groupLostEvents(env.port), [lostEvent([first, second])]);
+  assert.deepEqual(await env.mods.store.getTabs(CLIENT), [other], "the group of window B stays");
+
+  env.chrome.closeTab(other);
+  assert.deepEqual(await lost(env), [lostEvent([first, second]), lostEvent([other])]);
+});
+
+test("a window close with groups of two clients gives one group_lost for each client", async (t) => {
+  const env = await bootGroups(t);
+  await sayHello(env, OTHER_NAME, OTHER_CLIENT);
+  const mine = await open(env, "open-1");
+  const theirs = await open(env, "open-2", OTHER_CLIENT);
+
+  for (const tab of [mine, theirs]) env.chrome.closeTab(tab, { isWindowClosing: true });
+  env.chrome.closeWindow(WINDOW_A);
+
+  assert.deepEqual(await lost(env), [lostEvent([mine]), lostEvent([theirs], OTHER_CLIENT)]);
+});
+
+test("a group close just before client_gone sends no group_lost for that client", async (t) => {
+  const env = await bootGroups(t);
+  const tab = await open(env, "open");
+
+  env.chrome.closeTab(tab);
+  env.port.deliver(clientGone());
+
+  assert.deepEqual(await lost(env), []);
+});
+
+test("a group close just before a port loss sends nothing, also on the next port", async (t) => {
+  const env = await bootGroups(t);
+  const tab = await open(env, "open");
+  const old = env.port;
+
+  env.chrome.closeTab(tab);
+  await flush();
+  old.close();
+  await lost(env);
+  await tick(env, 1_000); // The retry opens the next port.
+
+  assert.notEqual(env.port, old);
+  assert.deepEqual(groupLostEvents(old), []);
+  assert.deepEqual(groupLostEvents(env.port), []);
+});
+
+test("a failed window read counts as a normal window and is logged", async (t) => {
+  const env = await bootGroups(t);
+  env.chrome.windows.failNext("get", "refused");
+  const tab = await open(env, "open-p", CLIENT, "tab_open_p");
+  assert.equal(errorsLogged().length, 1);
+
+  env.chrome.closeTab(tab);
+
+  assert.deepEqual(await lost(env), [lostEvent([tab])], "a loss is still told");
+});
+
+test("a read of a gone window is not logged", async (t) => {
+  const env = await bootGroups(t);
+  env.chrome.windows.list = env.chrome.windows.list.filter(({ id }) => id !== WINDOW_B);
+
+  await open(env, "open-b", CLIENT, "tab_open_b");
+
+  assert.deepEqual(errorsLogged(), []);
+});
+
+test("a client_gone retitle retries a busy strip once", async (t) => {
+  const env = await bootGroups(t);
+  const tab = await open(env, "open");
+  env.chrome.tabGroups.failNext("update", TAB_STRIP_TEXT);
+
+  env.port.deliver(clientGone());
+  await flush();
+  assert.equal(groupRecord(env.chrome, tab).title, TITLE);
+  await tick(env, STRIP_RETRY_MS);
+
+  assert.equal(groupRecord(env.chrome, tab).title, GONE_TITLE);
+  assert.deepEqual(errorsLogged(), []);
+});
+
+test("a group that is gone before client_gone logs nothing", async (t) => {
+  const env = await bootGroups(t);
+  const tab = await open(env, "open");
+  env.chrome.tabGroups.groups.delete(groupOf(env.chrome, tab)); // No event came yet.
+
+  env.port.deliver(clientGone());
+  await flush();
+
+  assert.deepEqual(errorsLogged(), []);
+});
+
+test("a refused retitle is logged, and the other groups still change", async (t) => {
+  const env = await bootGroups(t);
+  const first = await open(env, "open-1");
+  const other = await open(env, "open-b", CLIENT, "tab_open_b");
+  env.chrome.tabGroups.failNext("update", "refused");
+
+  env.port.deliver(clientGone());
+  await flush();
+
+  const titles = [first, other].map((tab) => groupRecord(env.chrome, tab).title);
+  assert.deepEqual(titles.toSorted(), [TITLE, GONE_TITLE].toSorted());
+  assert.equal(errorsLogged().length, 1);
 });
