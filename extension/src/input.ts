@@ -158,7 +158,8 @@ export async function moveTo(session: CdpSession, tabId: number, to: Point, modi
 }
 
 // The button counts as down from the turn the press goes out, so a Stop during the
-// press reply releases it.
+// press reply releases it. A press that fails holds no button: Chrome refused it, the
+// link is gone, or the call had ended (a Stop or the limit) and it never went out.
 export async function pressButton(
   session: CdpSession,
   tabId: number,
@@ -167,15 +168,23 @@ export async function pressButton(
   modifiers = 0,
 ): Promise<void> {
   refuseOnDialog(tabId);
-  pointerOf(tabId).down.add(button);
-  await mouseEvent(session, tabId, {
-    type: "mousePressed",
-    ...pointerAt(tabId),
-    modifiers,
-    button,
-    buttons: buttonMask(tabId),
-    clickCount,
-  });
+  const pointer = pointerOf(tabId);
+  pointer.down.add(button);
+  try {
+    await mouseEvent(session, tabId, {
+      type: "mousePressed",
+      ...pointerAt(tabId),
+      modifiers,
+      button,
+      buttons: buttonMask(tabId),
+      clickCount,
+    });
+  } catch (thrown) {
+    // A press that met a dialog went out, and Chrome holds it until the dialog closes
+    // (I2), so Stop still releases it. Any other failure holds no button.
+    if (!(thrown instanceof DialogMet)) pointer.down.delete(button);
+    throw thrown;
+  }
 }
 
 // The button counts as up from the turn the release goes out.

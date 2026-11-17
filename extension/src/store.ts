@@ -559,13 +559,9 @@ export function getGone(): Promise<string[]> {
   return enqueue(async () => (await readSession<string[]>(STORAGE_KEYS.gone)) ?? []);
 }
 
-export function getStopped(): Promise<StopState | null> {
-  return enqueue(async () => (await readSession<StopState>(STORAGE_KEYS.stopped)) ?? null);
-}
-
 // On the store chain, so a read after the write of a Stop sees it.
-export async function isStopped(): Promise<boolean> {
-  return (await getStopped()) !== null;
+export function isStopped(): Promise<boolean> {
+  return enqueue(async () => (await readSession<StopState>(STORAGE_KEYS.stopped)) !== undefined);
 }
 
 // A second Stop keeps the time of the first (spec 17.3, UI state A3).

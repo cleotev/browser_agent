@@ -1,8 +1,8 @@
 // The kill switch (spec 17.3, Stop; D16, D23 to D25). Three controls call stop(): the
 // Stop button of the side panel (a message), the toolbar menu item, and the command.
 // None needs the side panel or the debugger bar. The stop state is the session key
-// `stopped`, for all clients, so it outlives a worker stop: dispatch refuses each
-// request and cdp.ts refuses each attach while it is set.
+// `stopped`, for all clients, so it outlives a worker stop. While it is set, dispatch
+// refuses each request but browser_status and tab_list, and cdp.ts refuses each attach.
 
 import { detachAll, sendRaw } from "./cdp.js";
 import { abort, onChain } from "./dispatch.js";
@@ -11,8 +11,8 @@ import { declineAll } from "./prompt_router.js";
 import type { StopMessage } from "./store.js";
 import { STOP_COMMAND, clearStopped, isStopped, setShortcut, setStopped, shortcutOf } from "./store.js";
 
-export const STOP_TITLE = "Stop agent";
-export const RESUME_TITLE = "Resume agent";
+const STOP_TITLE = "Stop agent";
+const RESUME_TITLE = "Resume agent";
 // A release can get no reply while a dialog is open (spec 17.3, I2), so the detach
 // waits for the releases this long at most.
 export const RELEASE_LIMIT_MS = 500;
@@ -44,15 +44,15 @@ function settled(sends: Promise<void>[], limitMs: number): Promise<void> {
 
 // Spec 17.3, Stop, item 2. The key goes first, so a request either is open at the
 // abort or reads the key. The release goes out before any answer, and the detach waits
-// for it. A failed write still stops what runs now.
+// for it. A failed write still stops what runs now. The decline runs on the chain of
+// the prompts, so a slow prompt step cannot hold this chain.
 async function stopStep(): Promise<void> {
   await setStopped(Date.now()).catch(console.error);
   const released = releaseAll(sendRaw);
   abort("stopped");
-  const declined = declineAll().catch(console.error);
+  declineAll().catch(console.error);
   await settled(released, RELEASE_LIMIT_MS);
   await detachAll("stop");
-  await declined;
   await setTitle(RESUME_TITLE);
 }
 

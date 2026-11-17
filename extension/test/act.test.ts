@@ -1175,6 +1175,62 @@ test("a Stop with no button down sends no release and no Input.cancelDragging", 
   assert.deepEqual(stepsAfter(run, from), [FOCUS, "detach"]);
 });
 
+test("a Stop in the pause before the press leaves no button down for the next act after Resume", async (t) => {
+  const run = await bootAct(t, basePage());
+  await read(run);
+  deliver(run, "click", { action: "click", ref: "e1" });
+  await flush();
+  await advance(run, 65); // The last move went at 60 ms, and the press goes at 75.
+  assert.equal(presses(run).length, 0);
+
+  run.chrome.commands.press();
+  await flush();
+  await advance(run, 100); // The ended handler reaches its press.
+
+  assert.equal(responseTo(run.port, "click").error.code, "stopped");
+  assert.equal(presses(run).length, 0, "no press goes out");
+  assert.deepEqual(run.mods.input.buttonsDown(TAB), [], "an ended press holds no button");
+  run.chrome.contextMenus.click(); // Resume.
+  await flush();
+  const [{ ref }] = (await read(run)).result.page.items; // The detach dropped the refs.
+  const moves = run.mouse.length;
+  const again = await act(run, "again", { action: "click", ref });
+  assert.equal(again.ok, true, JSON.stringify(again.error));
+  assert.deepEqual(
+    run.mouse.slice(moves).filter(({ type }) => type === "mouseMoved").map(({ buttons }) => buttons),
+    [0, 0, 0, 0, 0],
+    "the moves of the next act hold no button",
+  );
+});
+
+test("a Stop after a press that opened a dialog still releases the button before the detach", async (t) => {
+  const run = await bootAct(t, basePage());
+  const dialog = dialogs(run);
+  await read(run);
+  const { results } = run.chrome.debugger;
+  const base = results.get(MOUSE) as any;
+  results.set(MOUSE, async (target: any, params: any) => {
+    const reply = base(target, params);
+    if (params.type !== "mousePressed") return reply;
+    dialog.open("alert", "Hi"); // The mousedown handler opens it, and Chrome holds the press reply (I2).
+    return new Promise(() => {});
+  });
+  deliver(run, "click", { action: "click", ref: "e1" });
+  await flush();
+  await advance(run, 80);
+  assert.equal(responseTo(run.port, "click").result.result.dialog, "alert");
+  assert.deepEqual(run.mods.input.buttonsDown(TAB), ["left"], "the press went out, so the button is down");
+  const from = run.chrome.debugger.log.length;
+
+  run.chrome.commands.press();
+  await flush();
+
+  const steps = run.chrome.debugger.log.slice(from);
+  const release = steps.findIndex((entry) => entry.method === MOUSE && entry.params.type === "mouseReleased");
+  assert.ok(release !== -1 && release < steps.findIndex((entry) => entry.op === "detach"), JSON.stringify(steps));
+  assert.deepEqual(run.mods.input.buttonsDown(TAB), []);
+});
+
 test("a release with no reply, as during a dialog (I2), holds the detach for at most 500 ms, and the act still ends with stopped at once", async (t) => {
   const run = await bootAct(t, basePage());
   await pressed(run);
