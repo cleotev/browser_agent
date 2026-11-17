@@ -31,6 +31,7 @@ const (
 )
 
 func TestChainGroupLost(t *testing.T) {
+	t.Parallel()
 	b := launchChainBuild(t)
 	t.Run("delivery", func(t *testing.T) {
 		t.Parallel()

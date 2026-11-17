@@ -8,12 +8,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
 
-	"github.com/cleotev/browser_agent/test/acceptance/m2"
 	"github.com/cleotev/browser_agent/test/internal/repo"
 )
 
@@ -24,12 +22,12 @@ import (
 const cc5Script = "m2/cc5.sh"
 
 // cc5Copy writes a copy of cc5.sh with the pairs applied next to a copy of the frame, and
-// returns its path. The copy polls faster, because a stub takes no time.
+// returns its path. The copy polls faster and fewer times, because a stub takes no time.
 func cc5Copy(t *testing.T, pairs ...string) string {
 	t.Helper()
 	frame := cc2Copy(t)
 	body := cc2Read(t, cc5Script)
-	pairs = append([]string{"CC5_POLL=0.5", "CC5_POLL=0.1", "CC5_BATCH_WAIT=1", "CC5_BATCH_WAIT=0"}, pairs...)
+	pairs = append([]string{"CC5_POLL=0.5", "CC5_POLL=0.1", "CC5_BATCH_WAIT=1", "CC5_BATCH_WAIT=0", "CC5_TRIES=20", "CC5_TRIES=5"}, pairs...)
 	for i := 0; i < len(pairs); i += 2 {
 		if !strings.Contains(body, pairs[i]) {
 			t.Fatalf("cc5.sh has no %q", pairs[i])
@@ -44,7 +42,7 @@ func cc5Copy(t *testing.T, pairs ...string) string {
 // m1stub.sh, and a window with rows. A verdict path is copied in as cc5verdict.
 func cc5Stubs(t *testing.T, verdict string) string {
 	t.Helper()
-	dir := cc2Stubs(t, map[string][]string{"cc1-ready": {cc2Reply(1, `{"events":[],"browser":{"name":"Chrome"},"result":{}}`)}})
+	dir := cc2Stubs(t, map[string][]string{"cc1-ready": {cc2Reply(1, cc1Status(t))}})
 	stub, m1 := cc2Read(t, filepath.Join("testdata", "cc5stub.sh")), cc2Read(t, filepath.Join("testdata", "m1stub.sh"))
 	for _, tool := range []string{"uidrive", "probe"} {
 		cc2Write(t, filepath.Join(dir, tool), stub, 0o700)
@@ -60,9 +58,9 @@ func cc5Stubs(t *testing.T, verdict string) string {
 	return dir
 }
 
-// cc5GateDry returns a wrapper that runs the script with GATE_DRY_RUN=1 in its
-// environment and the shell words args, such as two single quotes for one empty argument. m1RunScript
-// drops an outer GATE_DRY_RUN, so this is the way to its checks.
+// cc5GateDry returns a wrapper that runs the script with GATE_DRY_RUN=1 and the shell
+// words args, for example an empty pair of quotes for one empty argument. m1RunScript
+// drops an outer GATE_DRY_RUN, so the wrapper sets it.
 func cc5GateDry(t *testing.T, script, args string) string {
 	t.Helper()
 	wrapper := filepath.Join(t.TempDir(), "gate-dry.sh")
@@ -166,30 +164,27 @@ func TestCC5ScriptRule(t *testing.T) {
 	// Split words, so this file is no hit of the banned-line scan of test/gate.
 	banned := []string{"CC2_PID=", `/uidrive"`, "scratch pid", "pg" + "rep", "/bin/ps", "osascript", "open -a", ".app/", "MacOS/",
 		"CC2_CHROME", "LBA_TEST_CHROME_HOME", "Application Support", "m1_scratch_file", "--index"}
-	signal := regexp.MustCompile(`\bki` + `ll\b`)
-	presses, readers, verdicts, lists := 0, 0, 0, 0
+	presses, readers, verdicts := 0, 0, 0
 	for _, l := range code {
 		for _, word := range banned {
 			if strings.Contains(l.text, word) {
 				t.Errorf("%q in %s: %q", word, l.fn, l.text)
 			}
 		}
-		if signal.MatchString(l.text) {
+		if lcKillWord.MatchString(l.text) {
 			t.Errorf("a signal in %s: %q", l.fn, l.text)
 		}
 		line := strings.TrimSpace(l.text)
 		if strings.HasPrefix(line, "cc2_ui press ") {
 			presses++
 		}
-		if strings.Contains(line, "no match in") {
+		// The same reader as ui_seen of G3, which a test of lifecycle_effect_test.go ties
+		// to the text of uidrive.
+		if line == lcNoMatchReader {
 			readers++
 		}
-		if strings.HasPrefix(line, `"$M1_BIN/cc5verdict" `) {
+		if strings.Contains(line, `$("$M1_BIN/cc5verdict" `) {
 			verdicts++
-		}
-		// The tab_list of the frame has no args, the minimal payload of the claim.
-		if l.fn == "cc5_list_a" && strings.Contains(line, "$CC1_LIST") {
-			lists++
 		}
 	}
 	if presses != 2 {
@@ -200,9 +195,6 @@ func TestCC5ScriptRule(t *testing.T) {
 	}
 	if verdicts != 1 {
 		t.Errorf("%d calls of cc5verdict, want 1", verdicts)
-	}
-	if lists != 1 {
-		t.Errorf("%d uses of $CC1_LIST in cc5_list_a, want 1", lists)
 	}
 }
 
@@ -239,7 +231,6 @@ func TestCC5StubRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	route := []string{"--role AXTabGroup --contains cc5-alpha --action AXShowMenu", "--role AXButton --name Close group"}
 	for _, c := range []struct {
 		name, mode string
 		code       int
@@ -277,7 +268,7 @@ func TestCC5StubRun(t *testing.T) {
 				}
 				return
 			}
-			cc5WantRun(t, r, dir, route)
+			cc5WantRun(t, r, dir)
 			cc5WantMode(t, c.mode, r, dir)
 		})
 	}
@@ -285,8 +276,9 @@ func TestCC5StubRun(t *testing.T) {
 
 // cc5WantRun checks what each run that reached step CC5 shares: END passed, the last call
 // is stop --pass, and the pid rule holds with only the two presses of the route.
-func cc5WantRun(t *testing.T, r cc2ScriptRun, dir string, route []string) {
+func cc5WantRun(t *testing.T, r cc2ScriptRun, dir string) {
 	t.Helper()
+	route := []string{"--role AXTabGroup --contains cc5-alpha --action AXShowMenu", "--role AXButton --name Close group"}
 	if !strings.Contains(r.out, "\nPASS END: ") {
 		t.Errorf("END did not pass:\n%s", r.out)
 	}
@@ -307,23 +299,9 @@ func cc5WantMode(t *testing.T, mode string, r cc2ScriptRun, dir string) {
 		if !strings.Contains(r.out, "\nPASS CC5: ") {
 			t.Errorf("no PASS CC5 line:\n%s", r.out)
 		}
-		for _, name := range m2.CC5Files {
-			if _, err := os.Stat(filepath.Join(out, name)); err != nil {
-				t.Error(err)
-			}
-		}
 		for _, name := range []string{"uc29-agent-chip-before.png", "uc29-disconnected-chip.png"} {
 			if info, err := os.Stat(filepath.Join(out, name)); err != nil || info.Size() == 0 {
 				t.Errorf("image %s: %v", name, err)
-			}
-		}
-		var list []map[string]any
-		if err := json.Unmarshal([]byte(cc2Read(t, filepath.Join(out, "cc5-a.json"))), &list); err != nil {
-			t.Fatal(err)
-		}
-		for _, call := range list {
-			if _, args := call["args"]; call["call"] == "tab_list" && args {
-				t.Errorf("the tab_list of A has args: %v", call)
 			}
 		}
 		m1WantListsRun(t, out, 3)

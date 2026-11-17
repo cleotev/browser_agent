@@ -214,7 +214,7 @@ func TestCC5Line(t *testing.T) {
 // A missing file names its base name only, and the reads of the content do not run.
 func TestCC5VerdictMissingFile(t *testing.T) {
 	dir := t.TempDir()
-	for _, name := range CC5Files {
+	for _, name := range cc5Files {
 		if name == cc5Tab {
 			continue
 		}

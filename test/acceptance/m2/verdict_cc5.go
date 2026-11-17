@@ -17,6 +17,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/cleotev/browser_agent/internal/proto"
 )
 
 // The evidence files of cc5.sh in its output folder. cc5.sh writes them under these
@@ -31,15 +33,13 @@ const (
 	cc5Tab    = "cc5-b-tab.ax"    // The tab of B after B exits.
 )
 
-// CC5Files are the evidence files that CC5Verdict reads.
-var CC5Files = []string{cc5ListA, cc5OutA, cc5ListB, cc5OutB, cc5Before, cc5After, cc5Tab}
+// cc5Files are the evidence files that CC5Verdict reads.
+var cc5Files = []string{cc5ListA, cc5OutA, cc5ListB, cc5OutB, cc5Before, cc5After, cc5Tab}
 
 // The group titles of spec 17.3 (Orphans). The dot is U+00B7, as in extension/src/group.ts.
 const (
 	cc5Agent        = "agent · "
 	cc5Disconnected = "disconnected · "
-	cc5GroupLost    = "group_lost"
-	cc5Unread       = "a block that cannot be read"
 )
 
 // cc5Row matches a row of uidrive list. Other lines, such as a message, are no row.
@@ -51,7 +51,7 @@ var cc5Row = regexp.MustCompile(`^\[[0-9]+\] role=`)
 func CC5Verdict(dir, nameB string) (string, bool) {
 	files := map[string][]byte{}
 	var reasons []string
-	for _, name := range CC5Files {
+	for _, name := range cc5Files {
 		data, err := os.ReadFile(filepath.Join(dir, name))
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
@@ -117,10 +117,7 @@ func CC5LostReasons(listA, outA []byte) (closed []int, reasons []string) {
 
 	step := at + 1
 	block, why := out.result(step)
-	switch {
-	case why == cc5Unread:
-		return closed, append(reasons, fmt.Sprintf("the tab_list of A at step %d gave %s", step, why))
-	case why != "":
+	if why != "" {
 		return closed, append(reasons, fmt.Sprintf("no result of the tab_list of A at step %d: %s", step, why))
 	}
 	// A failure also carries events, so the checks of the events still run.
@@ -134,13 +131,19 @@ func CC5LostReasons(listA, outA []byte) (closed []int, reasons []string) {
 	if len(events) == 0 {
 		return closed, append(reasons, "the tab_list of A returned events: []")
 	}
-	if events[0].Name != cc5GroupLost {
-		reasons = append(reasons, fmt.Sprintf("events[0] of the tab_list of A is %s, want %s", events[0].Name, cc5GroupLost))
+	if events[0].Name != proto.EventGroupLost {
+		reasons = append(reasons, fmt.Sprintf("events[0] of the tab_list of A is %s, want %s", events[0].Name, proto.EventGroupLost))
 	} else if ids := slices.Sorted(slices.Values(events[0].TabIDs)); whole && !slices.Equal(ids, closed) {
 		reasons = append(reasons, fmt.Sprintf("events[0].tab_ids of A are %v, want the closed tabs %v", ids, closed))
 	}
-	if n := len(slices.DeleteFunc(slices.Clone(events), func(e cc5Event) bool { return e.Name != cc5GroupLost })); n > 1 {
-		reasons = append(reasons, fmt.Sprintf("%s %d times in the tab_list result of A", cc5GroupLost, n))
+	n := 0
+	for _, e := range events {
+		if e.Name == proto.EventGroupLost {
+			n++
+		}
+	}
+	if n > 1 {
+		reasons = append(reasons, fmt.Sprintf("%s %d times in the tab_list result of A", proto.EventGroupLost, n))
 	}
 	return closed, reasons
 }
@@ -221,7 +224,7 @@ type cc5Entry map[string]json.RawMessage
 // call returns the tool of a call entry. A wait has none.
 func (e cc5Entry) call() string {
 	var name string
-	_ = json.Unmarshal(e["call"], &name) // A wait has no call key.
+	_ = json.Unmarshal(e["call"], &name)
 	return name
 }
 
@@ -286,7 +289,7 @@ type cc5Block struct {
 }
 
 // result returns the block of one step. The string is empty for a result, else what
-// the step has: no line, the status of its line, or cc5Unread.
+// the step has: no line, the status of its line, or a block that cannot be read.
 func (o cc5Out) result(step int) (cc5Block, string) {
 	l, ok := o.steps[step]
 	switch {
@@ -297,7 +300,7 @@ func (o cc5Out) result(step int) (cc5Block, string) {
 	}
 	var block cc5Block
 	if json.Unmarshal([]byte(*l.Text), &block) != nil {
-		return cc5Block{}, cc5Unread
+		return cc5Block{}, "a block that cannot be read"
 	}
 	return block, ""
 }

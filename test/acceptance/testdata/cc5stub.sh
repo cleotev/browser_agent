@@ -120,7 +120,6 @@ client() {
         fi
         step_line "$step" tab_list "{\"events\":$events,\"result\":{\"tabs\":[]}}"
         ;;
-      *) step_line "$step" "${rest%% *}" '{"events":[],"result":{}}' ;;
     esac
   done < "$steps"
   [ "$name" = cc5-a ] || : > "$dir/cc5-b-gone"

@@ -52,8 +52,7 @@ CC5_BATCH_WAIT=1 # Past LOST_BATCH_MS of extension/src/group_lost.ts and the rel
 # waits 1.5 s before its walk, and a try of cc5_a_gone can make five reads, so this is no
 # fixed time: a check can take 40 s, and the route up to about 150 s.
 CC5_TRIES=20
-CC5_END_TRIES=30 # 15 s, above the 5 s exit wait of the probe.
-CC5_STEP=        # PASS or FAIL of step CC5, and its reason.
+CC5_STEP= # PASS or FAIL of step CC5, and its reason.
 CC5_WHY=
 CC5_END= # PASS or FAIL of END, and its reason.
 CC5_END_WHY=
@@ -67,9 +66,7 @@ CC5_WIN_Y=
 cc5_line() {
   if [ "$CC5_STEP" = PASS ] && [ "$CC5_END" = PASS ]; then
     printf 'CC5 PASS\n'
-  elif [ "$CC5_STEP" = FAIL ]; then
-    printf 'CC5 FAIL %s\n' "$CC5_WHY"
-  elif [ -z "$CC5_STEP" ]; then
+  elif [ "$CC5_STEP" != PASS ]; then
     printf 'CC5 FAIL %s\n' "${CC5_WHY:-the run stopped before step CC5, see the FAIL line above}"
   else
     printf 'CC5 FAIL END: %s\n' "${CC5_END_WHY:-it did not run}"
@@ -112,8 +109,9 @@ cc5_open() { printf '{"call":"tab_open","args":{"url":"%s"},"timeout":"30s"}' "$
 
 # The calls of A: two tabs, so the check of the ids also catches one event for each tab.
 # The wait holds A until its group is closed. Its limit is above the read of B and the
-# whole route (see CC5_TRIES), and a failed step ends the wait with cc2_probe_stop. The
-# tab_list has no args, the minimal payload of the claim.
+# whole route (see CC5_TRIES). After a failed step, cc2_probe_stop ends A with a TERM
+# when its wait for the .done file runs out. The tab_list has no args, the minimal
+# payload of the claim.
 cc5_list_a() {
   printf '%s,%s,{"wait_file":"%s","timeout":"300s"},%s' \
     "$(cc5_open state.html)" "$(cc5_open hidden.html)" "$LBA_GATE_OUT/cc5-a.go" "$CC1_LIST"
@@ -248,26 +246,13 @@ cc5_read_header() { cc5_until cc5_header_has "$1" "$LBA_GATE_OUT/$2.ax" "$3" || 
 # cc5_read_tab <title> <file> reads a tab of the strip in each role, and keeps the last
 # read. It never fails, as cc5_read_header.
 cc5_read_tab() {
-  local role
-  for role in AXRadioButton AXTab; do
-    if cc2_ui list --role "$role" --name "$1" > "$LBA_GATE_OUT/$2.ax" 2>> "$LBA_GATE_OUT/uidrive.log"; then
-      return 0
-    fi
-  done
-  return 0
+  local file=$LBA_GATE_OUT/$2.ax log=$LBA_GATE_OUT/uidrive.log
+  cc2_ui list --role AXRadioButton --name "$1" > "$file" 2>> "$log" ||
+    cc2_ui list --role AXTab --name "$1" > "$file" 2>> "$log" || true
 }
 
-# cc5_end <name> releases the last wait of a probe, so the probe closes the stdin of lba
-# mcp, and waits for the end line.
-cc5_end() {
-  local n=1
-  : > "$LBA_GATE_OUT/$1.done"
-  until grep -q '^{"kind":"end"' "$LBA_GATE_OUT/$1.out"; do
-    [ "$n" -lt "$CC5_END_TRIES" ] || m1_fail "no end line of $1 after its stdin close, see $1.out"
-    n=$((n + 1))
-    sleep "$CC5_POLL"
-  done
-}
+# cc5_ended <name> is true once the probe printed its end line.
+cc5_ended() { grep -q '^{"kind":"end"' "$LBA_GATE_OUT/$1.out"; }
 
 # cc5_evidence <name> saves what uidrive sees when the route fails. It is best effort.
 cc5_evidence() {
@@ -288,8 +273,8 @@ cc5_note() {
   printf 'Images: uc29-disconnected-chip.png shows the chip of B with disconnected · %s, in the color of uc29-agent-chip-before.png, and no group of A.' "$CC5_B"
 }
 
-# The step. A ends before B, so both probes end before cc1_close and get no TERM. The
-# output folder outlives a run, so the files of an earlier run go first.
+# The step. Both probes end before cc1_close, so they get no TERM. The output folder
+# outlives a run, so the files of an earlier run go first.
 cc5_run() {
   local out=$LBA_GATE_OUT line rc=0
   rm -f -- "$out"/cc5-* "$out"/uc29-*.png
@@ -309,15 +294,19 @@ cc5_run() {
   sleep "$CC5_BATCH_WAIT"
   : > "$out/cc5-a.go"
   cc1_block cc5-a 4 > /dev/null
-  cc5_end cc5-a
-  cc5_end cc5-b
+  # The release of the last wait of each list (the .done file of cc2_probe) ends it, and
+  # the probe closes the stdin of lba mcp: for B, this is the exit of the claim. The poll
+  # of CC5_TRIES is above the 5 s exit wait of the probe.
+  : > "$out/cc5-a.done"
+  : > "$out/cc5-b.done"
+  cc5_until cc5_ended cc5-a && cc5_until cc5_ended cc5-b ||
+    m1_fail "no end line of a probe after its stdin close, see cc5-a.out and cc5-b.out"
   cc5_read_header "$CC5_B" cc5-b-after "disconnected · $CC5_B"
   cc5_read_tab "LBA text" cc5-b-tab
   cc1_dump cc5-window
   cc1_shot uc29-disconnected-chip
   cc1_close
-  "$M1_BIN/cc5verdict" "$out" "$CC5_B" > "$out/cc5-verdict.txt" 2> "$out/cc5-verdict.err" || rc=$?
-  line=$(cat -- "$out/cc5-verdict.txt")
+  line=$("$M1_BIN/cc5verdict" "$out" "$CC5_B" 2> "$out/cc5-verdict.err") || rc=$?
   case $rc in
     0) m1_note "$(cc5_note)" ;;
     1) m1_fail "${line#CC5 FAIL }" ;;
