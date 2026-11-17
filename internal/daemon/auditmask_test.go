@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/cleotev/browser_agent/internal/audit"
+	"github.com/cleotev/browser_agent/internal/config"
 )
 
 func TestMaskURL(t *testing.T) {
@@ -129,7 +130,7 @@ func TestMaskURL(t *testing.T) {
 }
 
 func TestMaskArgsEachTool(t *testing.T) {
-	tools := buildTools(true)
+	tools := buildTools(allOn)
 	for _, tt := range []struct{ tool, args, want string }{
 		{"browser_status", `{}`, `{}`},
 		{"browser_status", `{"x":"S"}`, `{"x":"***"}`},
@@ -145,7 +146,12 @@ func TestMaskArgsEachTool(t *testing.T) {
 		{"navigate", `{"tab_id":12,"url":"hunter2"}`, `{"tab_id":12,"url":"***"}`},
 		{"page_text", `{"cursor":"100","max_chars":50,"tab_id":12}`, `{"cursor":"***","max_chars":50,"tab_id":12}`},
 		{"page_text", `{"tab_id":12,"url":"http://a/"}`, `{"tab_id":12,"url":"***"}`},
-		{"act", `{"action":"type","ref":"e1","tab_id":12,"text":"hunter2"}`, `{"action":"***","ref":"***","tab_id":"***","text":"***"}`},
+		{"act", `{"action":"type","ref":"e1","tab_id":12,"text":"hunter2"}`, `{"action":"type","ref":"e1","tab_id":12,"text":"***"}`},
+		{"act", `{"action":"type_secret","ref":"button.buy","tab_id":12}`, `{"action":"***","ref":"***","tab_id":12}`},
+		{"read_page", `{"cursor":"g4:100","filter":"all","max_items":50,"tab_id":12}`, `{"cursor":"***","filter":"all","max_items":50,"tab_id":12}`},
+		{"find", `{"max_results":5,"query":"Pay","tab_id":12}`, `{"max_results":5,"query":"***","tab_id":12}`},
+		{"screenshot", `{"max_width":800,"tab_id":12}`, `{"max_width":800,"tab_id":12}`},
+		{"wait_for", `{"tab_id":12,"timeout_ms":500,"until":"text","value":"Saved"}`, `{"tab_id":12,"timeout_ms":500,"until":"text","value":"***"}`},
 	} {
 		if got := maskArgs(tools[tt.tool], json.RawMessage(tt.args)); string(got) != tt.want {
 			t.Errorf("%s %s: got %s, want %s", tt.tool, tt.args, got, tt.want)
@@ -154,7 +160,7 @@ func TestMaskArgsEachTool(t *testing.T) {
 }
 
 func TestMaskArgsNotObject(t *testing.T) {
-	for _, def := range []*toolDef{nil, buildTools(true)["tab_open"]} {
+	for _, def := range []*toolDef{nil, buildTools(allOn)["tab_open"]} {
 		for _, args := range []string{`[1]`, `"x"`, `5`, `true`, `{"a":1,"a":2}`, `{"a":`} {
 			if got := maskArgs(def, json.RawMessage(args)); string(got) != `"***"` {
 				t.Errorf("%s: got %s", args, got)
@@ -180,14 +186,14 @@ func TestMaskArgsKeyForm(t *testing.T) {
 		`{"":1}`:                `{"***":"***"}`,
 		`{"tab_id ":1,"url":2}`: `{"***":"***","url":"***"}`,
 	} {
-		if got := maskArgs(buildTools(true)["navigate"], json.RawMessage(args)); string(got) != want {
+		if got := maskArgs(buildTools(allOn)["navigate"], json.RawMessage(args)); string(got) != want {
 			t.Errorf("%q: got %s, want %s", args, got, want)
 		}
 	}
 }
 
 func TestMaskArgsBounds(t *testing.T) {
-	tools := buildTools(true)
+	tools := buildTools(allOn)
 	for _, tt := range []struct {
 		tool, key string
 		kept      []string
@@ -219,7 +225,7 @@ func TestMaskArgsBounds(t *testing.T) {
 }
 
 func TestMaskArgsLaunchOff(t *testing.T) {
-	got := maskArgs(buildTools(false)["browser_launch"], json.RawMessage(`{"profile":"Work"}`))
+	got := maskArgs(buildTools(config.Settings{})["browser_launch"], json.RawMessage(`{"profile":"Work"}`))
 	if string(got) != `{"profile":"***"}` {
 		t.Errorf("got %s", got)
 	}
@@ -238,7 +244,9 @@ func TestLogAllowList(t *testing.T) {
 		rows = append(rows, fmt.Sprintf("%s:%v", def.name, allowed))
 	}
 	slices.Sort(rows)
-	const want = "browser_launch:[] browser_status:[] navigate:[tab_id url] page_text:[tab_id max_chars] tab_close:[tab_id] tab_list:[] tab_open:[url]"
+	const want = "act:[tab_id action ref point key modifiers dx dy to_ref to_point accept quiet_ms] browser_launch:[] browser_status:[] " +
+		"find:[tab_id max_results] navigate:[tab_id url] page_text:[tab_id max_chars] read_page:[tab_id filter max_items] " +
+		"screenshot:[tab_id max_width] tab_close:[tab_id] tab_list:[] tab_open:[url] wait_for:[tab_id until timeout_ms]"
 	if got := strings.Join(rows, " "); got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
@@ -326,6 +334,7 @@ func TestLoopKeyReadsRawArgs(t *testing.T) {
 		{"cursor", "page_text", `{"cursor":"1","tab_id":1}`, `{"cursor":"2","tab_id":1}`},
 		{"bad tab id", "navigate", `{"tab_id":"a","url":"http://a/"}`, `{"tab_id":"b","url":"http://a/"}`},
 		{"unknown tool", "no_such_tool", `{"x":"a"}`, `{"x":"b"}`},
+		{"act text", "act", `{"action":"type","ref":"e1","tab_id":1,"text":"a"}`, `{"action":"type","ref":"e1","tab_id":1,"text":"b"}`},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			d := bareDaemon(t, Config{})
@@ -358,40 +367,34 @@ func TestLoopKeyReadsRawArgs(t *testing.T) {
 	}
 }
 
-// m21Fields are the fields of the M2.1 tools that spec 17.3 (Tool inputs) names. The
-// tool rows are #124's, so these tests use stand-in tables with these names.
-var m21Fields = []string{"tab_id", "action", "filter", "until", "ref", "to_ref", "point", "to_point", "dx", "dy",
-	"key", "modifiers", "accept", "max_items", "max_results", "max_width", "timeout_ms", "quiet_ms",
-	"text", "option", "value", "query", "cursor"}
-
-// m21Def returns a stand-in tool with every field of m21Fields. log sets the log flag
-// of each field but tab_id, which keeps its M1 kind.
-func m21Def(log bool) *toolDef {
-	def := &toolDef{name: "act"}
-	for _, name := range m21Fields {
-		f := field{name: name, kind: kindText, log: log}
-		if name == "tab_id" {
-			f = tabIDField
-		}
-		def.fields = append(def.fields, f)
-	}
-	return def
-}
-
-// TestMaskArgsAllowList is spec 17.3 (Audit): the start line of an act keeps action,
-// ref, point, key, and modifiers, and has *** for text, option, value, query, and
-// cursor, even when their table row allows them.
+// TestMaskArgsAllowList is spec 17.3 (Audit): the start line of each tool keeps the
+// fields of the allow list, and has *** for text, option, value, query, and cursor.
 func TestMaskArgsAllowList(t *testing.T) {
-	const args = `{"action":"type","cursor":"g4:100","key":"Enter","modifiers":["Shift","Meta"],"option":"Blood orange",` +
-		`"point":{"x":10,"y":20.5},"query":"Pay","ref":"e5","tab_id":12,"text":"hunter2","value":"hunter2"}`
-	const want = `{"action":"type","cursor":"***","key":"Enter","modifiers":["Shift","Meta"],"option":"***",` +
-		`"point":{"x":10,"y":20.5},"query":"***","ref":"e5","tab_id":12,"text":"***","value":"***"}`
-	if got := maskArgs(m21Def(true), json.RawMessage(args)); string(got) != want {
-		t.Errorf("got  %s\nwant %s", got, want)
+	tools := buildTools(allOn)
+	for _, tt := range []struct{ tool, args, want string }{
+		{"act", `{"action":"key","key":"Enter","modifiers":["Shift","Meta"],"point":{"x":10,"y":20.5},"quiet_ms":0,"tab_id":12}`,
+			`{"action":"key","key":"Enter","modifiers":["Shift","Meta"],"point":{"x":10,"y":20.5},"quiet_ms":0,"tab_id":12}`},
+		{"act", `{"action":"type","ref":"e5","tab_id":12,"text":"hunter2"}`, `{"action":"type","ref":"e5","tab_id":12,"text":"***"}`},
+		{"act", `{"action":"select","option":"Blood orange","ref":"e5","tab_id":12}`, `{"action":"select","option":"***","ref":"e5","tab_id":12}`},
+		{"act", `{"accept":true,"action":"dialog","tab_id":12,"text":"hunter2"}`, `{"accept":true,"action":"dialog","tab_id":12,"text":"***"}`},
+		{"act", `{"action":"scroll","dx":-5,"dy":10,"tab_id":12}`, `{"action":"scroll","dx":-5,"dy":10,"tab_id":12}`},
+		{"act", `{"action":"drag","ref":"e1","tab_id":12,"to_point":{"x":3.5,"y":4}}`, `{"action":"drag","ref":"e1","tab_id":12,"to_point":{"x":3.5,"y":4}}`},
+		{"find", `{"query":"Pay","tab_id":12}`, `{"query":"***","tab_id":12}`},
+		{"read_page", `{"cursor":"g4:100","filter":"interactive","tab_id":12}`, `{"cursor":"***","filter":"interactive","tab_id":12}`},
+		{"wait_for", `{"tab_id":12,"until":"ref","value":"e5"}`, `{"tab_id":12,"until":"ref","value":"***"}`},
+	} {
+		if got := maskArgs(tools[tt.tool], json.RawMessage(tt.args)); string(got) != tt.want {
+			t.Errorf("%s: got  %s\nwant %s", tt.tool, got, tt.want)
+		}
 	}
-	const masked = `{"action":"***","cursor":"***","key":"***","modifiers":"***","option":"***",` +
-		`"point":"***","query":"***","ref":"***","tab_id":12,"text":"***","value":"***"}`
-	if got := maskArgs(m21Def(false), json.RawMessage(args)); string(got) != masked {
+	// With log false on every field but tab_id, only tab_id stays.
+	off := *tools["act"]
+	off.fields = slices.Clone(off.fields)
+	for i := range off.fields {
+		off.fields[i].log = off.fields[i].name == "tab_id"
+	}
+	const args = `{"action":"key","key":"Enter","modifiers":["Meta"],"ref":"e5","tab_id":12}`
+	if got := maskArgs(&off, json.RawMessage(args)); string(got) != `{"action":"***","key":"***","modifiers":"***","ref":"***","tab_id":12}` {
 		t.Errorf("no log: got %s", got)
 	}
 	if got := maskArgs(nil, json.RawMessage(args)); bytes.Contains(got, []byte("Enter")) || bytes.Contains(got, []byte("e5")) {
@@ -399,58 +402,80 @@ func TestMaskArgsAllowList(t *testing.T) {
 	}
 }
 
-// TestAuditFormsKeepOnlyTheirForm checks each name of spec 17.3 (Audit) with a value
-// of its form and with values that are not. A kept value is canonical.
+// TestAuditFormsKeepOnlyTheirForm checks each name of spec 17.3 (Audit), on the row
+// of a real tool, with a value of its form and with values that are not. A kept
+// value is canonical.
 func TestAuditFormsKeepOnlyTheirForm(t *testing.T) {
-	def := m21Def(true)
+	tools := buildTools(allOn)
 	for _, tt := range []struct {
-		key    string
-		kept   map[string]string // Value to its form on the line.
-		masked []string
+		tool, key string
+		kept      map[string]string // Value to its form on the line.
+		masked    []string
 	}{
-		{"action", map[string]string{`"click"`: `"click"`, `"dialog"`: `"dialog"`},
+		{"act", "action", map[string]string{`"click"`: `"click"`, `"dialog"`: `"dialog"`},
 			[]string{`"type_secret"`, `"hunter2"`, `"Click"`, `1`, `null`}},
-		{"filter", map[string]string{`"interactive"`: `"interactive"`, `"all"`: `"all"`}, []string{`"some"`, `true`}},
-		{"until", map[string]string{`"idle"`: `"idle"`, `"text"`: `"text"`}, []string{`"user_done"`, `"x"`}},
-		{"ref", map[string]string{`"e1"`: `"e1"`, `"e999999"`: `"e999999"`}, []string{`"e0"`, `"e1234567"`, `"E1"`, `5`, `"#id"`}},
-		{"to_ref", map[string]string{`"e12"`: `"e12"`}, []string{`"e01"`}},
-		{"point", map[string]string{`{ "y" : 2, "x" : 1 }`: `{"x":1,"y":2}`, `{"x":0,"y":100000}`: `{"x":0,"y":100000}`},
+		{"read_page", "filter", map[string]string{`"interactive"`: `"interactive"`, `"all"`: `"all"`}, []string{`"some"`, `true`}},
+		{"wait_for", "until", map[string]string{`"idle"`: `"idle"`, `"text"`: `"text"`}, []string{`"user_done"`, `"x"`}},
+		{"act", "ref", map[string]string{`"e1"`: `"e1"`, `"e999999"`: `"e999999"`}, []string{`"e0"`, `"e1234567"`, `"E1"`, `5`, `"#id"`}},
+		{"act", "to_ref", map[string]string{`"e12"`: `"e12"`}, []string{`"e01"`}},
+		{"act", "point", map[string]string{`{ "y" : 2, "x" : 1 }`: `{"x":1,"y":2}`, `{"x":0,"y":100000}`: `{"x":0,"y":100000}`},
 			[]string{`{"x":1}`, `{"x":1,"y":2,"z":3}`, `{"x":-1,"y":2}`, `{"x":100001,"y":2}`, `{"x":"1","y":2}`, `[1,2]`, `{"x":1,"x":2}`}},
-		{"to_point", map[string]string{`{"x":3.5,"y":4}`: `{"x":3.5,"y":4}`}, []string{`{"x":null,"y":4}`}},
-		{"dx", map[string]string{`-100000`: `-100000`, `0`: `0`, `100000`: `100000`}, []string{`100001`, `1.5`, `1e2`, `"5"`}},
-		{"dy", map[string]string{`-5`: `-5`}, []string{`-100001`}},
-		{"key", map[string]string{`"a"`: `"a"`, `"é"`: `"é"`, `"PageDown"`: `"PageDown"`},
+		{"act", "to_point", map[string]string{`{"x":3.5,"y":4}`: `{"x":3.5,"y":4}`}, []string{`{"x":null,"y":4}`}},
+		{"act", "dx", map[string]string{`-100000`: `-100000`, `0`: `0`, `-0`: `0`, `100000`: `100000`}, []string{`100001`, `1.5`, `1e2`, `"5"`}},
+		{"act", "dy", map[string]string{`-5`: `-5`}, []string{`-100001`}},
+		{"act", "key", map[string]string{`"a"`: `"a"`, `"é"`: `"é"`, `"PageDown"`: `"PageDown"`},
 			[]string{`"ab"`, `""`, `"\n"`, `"enter"`, `"F1"`, `5`}},
-		{"modifiers", map[string]string{`["Alt","Shift"]`: `["Alt","Shift"]`, `[]`: `[]`},
+		{"act", "modifiers", map[string]string{`["Alt","Shift"]`: `["Alt","Shift"]`, `[]`: `[]`},
 			[]string{`["Alt","Alt"]`, `["Cmd"]`, `"Shift"`, `null`, `[1]`}},
-		{"accept", map[string]string{`true`: `true`, `false`: `false`}, []string{`"true"`, `1`, `null`}},
-		{"max_items", map[string]string{`1`: `1`, `500`: `500`}, []string{`0`, `501`}},
-		{"max_results", map[string]string{`20`: `20`}, []string{`21`}},
-		{"max_width", map[string]string{`320`: `320`, `2560`: `2560`}, []string{`319`, `2561`}},
-		{"timeout_ms", map[string]string{`100`: `100`, `20000`: `20000`}, []string{`99`, `20001`}},
-		{"quiet_ms", map[string]string{`0`: `0`, `10000`: `10000`}, []string{`-1`, `10001`}},
+		{"act", "accept", map[string]string{`true`: `true`, `false`: `false`}, []string{`"true"`, `1`, `null`}},
+		{"act", "quiet_ms", map[string]string{`0`: `0`, `10000`: `10000`}, []string{`-1`, `-0`, `10001`}},
+		{"read_page", "max_items", map[string]string{`1`: `1`, `500`: `500`}, []string{`0`, `501`}},
+		{"find", "max_results", map[string]string{`20`: `20`}, []string{`21`}},
+		{"screenshot", "max_width", map[string]string{`320`: `320`, `2560`: `2560`}, []string{`319`, `2561`}},
+		{"wait_for", "timeout_ms", map[string]string{`100`: `100`, `20000`: `20000`}, []string{`99`, `20001`}},
 	} {
+		def := tools[tt.tool]
 		line := func(value string) string { return `{"` + tt.key + `":` + value + `}` }
 		for value, form := range tt.kept {
 			if got := maskArgs(def, json.RawMessage(line(value))); string(got) != line(form) {
-				t.Errorf("%s %s: got %s, want %s", tt.key, value, got, line(form))
+				t.Errorf("%s.%s %s: got %s, want %s", tt.tool, tt.key, value, got, line(form))
 			}
 		}
 		for _, value := range tt.masked {
 			if got := maskArgs(def, json.RawMessage(line(value))); string(got) != line(`"***"`) {
-				t.Errorf("%s %s: got %s, want it masked", tt.key, value, got)
+				t.Errorf("%s.%s %s: got %s, want it masked", tt.tool, tt.key, value, got)
 			}
 		}
 	}
-	for _, key := range []string{"text", "option", "value", "query", "cursor"} {
-		if _, ok := auditForms[key]; ok {
-			t.Errorf("%s is on the allow list", key)
+}
+
+// auditSamples are values of each kind, of the form and not. TestAuditFormEqualsCheck
+// and TestSchemaAgreesWithCheck run each field of the table on all of them.
+var auditSamples = []string{
+	`0`, `-0`, `1`, `-1`, `5`, `1.5`, `1e2`, `20`, `21`, `99`, `100`, `319`, `320`, `500`, `501`, `2560`, `2561`,
+	`10000`, `10001`, `20000`, `20001`, `100000`, `100001`, `-100000`, `-100001`, `9007199254740991`, `9007199254740992`,
+	`""`, `"5"`, `"a"`, `"é"`, `"ab"`, `"Enter"`, `"enter"`, `"F1"`, `"e0"`, `"e1"`, `"e01"`, `"E1"`, `"e999999"`, `"e1234567"`,
+	`"button.buy"`, `"click"`, `"type_secret"`, `"all"`, `"some"`, `"idle"`, `"user_done"`, `"http://a/"`, `"back"`,
+	`true`, `false`, `"true"`, `null`, `[]`, `["Alt","Shift"]`, `["Alt","Alt"]`, `["Cmd"]`, `[1]`, `[1,2]`,
+	`{}`, `{"x":1,"y":2}`, `{"x":1.5,"y":2.5}`, `{"x":100001,"y":2}`, `{"x":-1,"y":2}`, `{"x":1}`, `{"x":1,"y":2,"z":3}`, `{"x":"1","y":2}`,
+}
+
+// TestAuditFormEqualsCheck: for each field on the allow list, the log keeps a value
+// exactly when the check passes it. A URL is the exception: the log keeps any
+// string, masked.
+func TestAuditFormEqualsCheck(t *testing.T) {
+	for _, def := range buildTools(allOn) {
+		for _, f := range def.fields {
+			if !f.log || f.kind == kindURL || f.kind == kindHistoryURL {
+				continue
+			}
+			for _, value := range auditSamples {
+				kept := !bytes.Equal(maskValue(def, f.name, []byte(value)), maskedValue)
+				passed := checkField(f, []byte(value), new(checkedArgs)) == nil
+				if kept != passed {
+					t.Errorf("%s.%s %s: kept %v, check passed %v", def.name, f.name, value, kept, passed)
+				}
+			}
 		}
-	}
-	// The form of the name wins over the kind of the row: max_items keeps its
-	// limit of 500 on a row with the kind of max_chars.
-	counted := &toolDef{name: "read_page", fields: []field{{name: "max_items", kind: kindMaxChars, log: true}}}
-	if got := maskArgs(counted, json.RawMessage(`{"max_items":501}`)); string(got) != `{"max_items":"***"}` {
-		t.Errorf("max_items 501 on a max_chars row: got %s", got)
 	}
 }

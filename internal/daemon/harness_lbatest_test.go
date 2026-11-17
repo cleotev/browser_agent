@@ -539,12 +539,8 @@ func (f *fakeHost) sendStatus(t *testing.T, reqID, id string) {
 // sendStatusWith is sendStatus with the keys of extra added to the result.
 func (f *fakeHost) sendStatusWith(t *testing.T, reqID, id string, extra map[string]any) {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join(schemaDir, "fixtures", "valid", "results", "browser_status.json"))
-	if err != nil {
-		t.Fatalf("fixture: %v", err)
-	}
 	var result map[string]any
-	if err := json.Unmarshal(raw, &result); err != nil {
+	if err := json.Unmarshal(fixtureFile(t, "results", "browser_status.json"), &result); err != nil {
 		t.Fatalf("fixture: %v", err)
 	}
 	result["browser_id"] = id

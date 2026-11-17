@@ -20,6 +20,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/cleotev/browser_agent/internal/audit"
+	"github.com/cleotev/browser_agent/internal/config"
 	"github.com/cleotev/browser_agent/internal/pairing"
 	"github.com/cleotev/browser_agent/internal/proto"
 )
@@ -474,15 +475,26 @@ func daemonRefusals(t *testing.T, launch bool) []proto.Error {
 	if launch { // Only browser_launch can reach it, and its fix names that tool.
 		list = append(list, otherDirOpen("Work", "Profile 1"))
 	}
-	raws := []string{`5`, `{"a":1,"a":2}`, `{"x":1}`, `{}`, `{"tab_id":"x","url":5,"max_chars":0,"cursor":"","profile":""}`,
-		`{"tab_id":1,"url":null,"max_chars":null,"cursor":null,"profile":null}`}
-	for _, def := range buildTools(launch) {
+	raws := []string{`5`, `{"a":1,"a":2}`, `{"x":1}`, `{}`, `{"tab_id":1}`, `{"tab_id":"x","url":5,"max_chars":0,"cursor":"","profile":""}`,
+		`{"tab_id":1,"url":null,"max_chars":null,"cursor":null,"profile":null}`,
+		`{"action":"click","tab_id":1,"x":1}`, `{"tab_id":1,"until":"text","x":1}`}
+	for _, def := range buildTools(config.Settings{Launch: launch, Screenshots: true}) {
 		for _, raw := range raws {
 			if _, refusal := checkArgs(def, json.RawMessage(raw)); refusal != nil {
 				list = append(list, *refusal)
 			}
 		}
+		for _, f := range def.fields { // The bad value and the null of each field.
+			list = append(list, f.refusal(false), f.refusal(true))
+		}
 	}
+	for _, c := range variantCases {
+		if _, refusal := checkArgs(toolNamed(t, c.tool), json.RawMessage(callArgs(c.args))); refusal != nil {
+			list = append(list, *refusal)
+		}
+	}
+	_, chord := checkArgs(toolNamed(t, "act"), json.RawMessage(`{"action":"key","key":"c","modifiers":["Meta"],"tab_id":1}`))
+	list = append(list, *chord)
 	for _, u := range []string{"", "data:x", "chrome://x", "about:x", "http://", "ftp://a/"} {
 		for _, history := range []bool{false, true} {
 			list = append(list, *checkURL(u, history))

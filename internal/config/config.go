@@ -21,10 +21,12 @@ import (
 	"github.com/cleotev/browser_agent/internal/paths"
 )
 
-const (
-	defaultQuietMS = 1500
-	maxQuietMS     = 10000
-)
+const defaultQuietMS = 1500
+
+// MaxQuietMS is the cap of quiet_ms from every source (spec 17.1, Config): a flag,
+// the config file, and a call. The quiet_ms row of act uses it as its upper bound
+// (spec 17.3, Tool inputs).
+const MaxQuietMS = 10000
 
 // A line of the file. Every line that skipRE and lineRE accept is valid TOML with
 // the same value. controls is all the control characters but the tab, for a
@@ -63,7 +65,7 @@ func Load(args []string, stderr io.Writer) (Settings, error) {
 	flags := flag.NewFlagSet("lba mcp", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	profile := flags.String("profile", "", "Chrome profile folder (default: no choice)")
-	quietMS := flags.Int("quiet-ms", 0, fmt.Sprintf("quiet limit in ms, 0 to %d (default: %d)", maxQuietMS, defaultQuietMS))
+	quietMS := flags.Int("quiet-ms", 0, fmt.Sprintf("quiet limit in ms, 0 to %d (default: %d)", MaxQuietMS, defaultQuietMS))
 	screenshots := flags.Bool("screenshots", false, "turn screenshots on (default: off)")
 	clientName := flags.String("client-name", "", "client name (default: the name the client reports)")
 
@@ -102,7 +104,7 @@ func Load(args []string, stderr io.Writer) (Settings, error) {
 }
 
 // CapQuietMS applies the cap of 10000. The caller checks for a negative value.
-func CapQuietMS(ms int) int { return min(ms, maxQuietMS) }
+func CapQuietMS(ms int) int { return min(ms, MaxQuietMS) }
 
 // usageError prints the text to stderr and returns it as an error.
 func usageError(stderr io.Writer, format string, args ...any) error {

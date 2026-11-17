@@ -17,6 +17,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/cleotev/browser_agent/internal/config"
 	"github.com/cleotev/browser_agent/internal/proto"
 )
 
@@ -143,46 +144,191 @@ func navigateFailed() proto.Error {
 		"Check the URL, or ask the user.", proto.SourceBuiltin)
 }
 
+// TestMCPInitializeAndList: 12 tools with screenshots on, and 11 with them off
+// (spec 17.3, Screenshots). Each daemon runs in its own subtest, because each needs
+// its own root.
 func TestMCPInitializeAndList(t *testing.T) {
-	_, cs := startMCPDaemon(t, daemonOpts{settings: settingsWithLaunch()})
-	init := cs.InitializeResult()
-	if init.Instructions != instructions {
-		t.Errorf("instructions = %q", init.Instructions)
+	for _, tt := range []struct {
+		name     string
+		settings config.Settings
+		want     []string
+	}{
+		{"screenshots on", allOn, allTools},
+		{"screenshots off", settingsWithLaunch(), toolsWithout("screenshot")},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			_, cs := startMCPDaemon(t, daemonOpts{settings: tt.settings})
+			init := cs.InitializeResult()
+			if init.Instructions != instructions {
+				t.Errorf("instructions = %q", init.Instructions)
+			}
+			spec, err := os.ReadFile(filepath.Join("..", "..", "BROWSER_AGENT_SPEC.md"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Contains(spec, []byte(instructions)) {
+				t.Error("the instructions are not the text of the spec")
+			}
+			if init.ServerInfo.Name != "lba" || init.ServerInfo.Version != serverVersion {
+				t.Errorf("server info = %+v", init.ServerInfo)
+			}
+			if init.Capabilities.Logging != nil {
+				t.Errorf("capabilities have logging: %+v", init.Capabilities)
+			}
+			if init.Capabilities.Tools == nil || init.Capabilities.Tools.ListChanged {
+				t.Errorf("tools capability = %+v", init.Capabilities.Tools)
+			}
+			list, err := cs.ListTools(t.Context(), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var names []string
+			for _, tool := range list.Tools {
+				names = append(names, tool.Name)
+				if tool.OutputSchema != nil {
+					t.Errorf("%s has an outputSchema", tool.Name)
+				}
+				if tool.InputSchema == nil {
+					t.Errorf("%s has no inputSchema", tool.Name)
+				}
+			}
+			slices.Sort(names)
+			if !slices.Equal(names, tt.want) {
+				t.Errorf("tools = %v, want %v", names, tt.want)
+			}
+		})
 	}
-	spec, err := os.ReadFile(filepath.Join("..", "..", "BROWSER_AGENT_SPEC.md"))
+}
+
+// sendFixture answers the request id with the inner result fixture name.
+func (f *fakeHost) sendFixture(t *testing.T, id, name string) {
+	t.Helper()
+	e, err := proto.NewResponseOK(id, json.RawMessage(fixtureFile(t, "results", name+".json")))
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("response: %v", err)
 	}
-	if !bytes.Contains(spec, []byte(instructions)) {
-		t.Error("the instructions are not the text of the spec")
-	}
-	if init.ServerInfo.Name != "lba" || init.ServerInfo.Version != serverVersion {
-		t.Errorf("server info = %+v", init.ServerInfo)
-	}
-	if init.Capabilities.Logging != nil {
-		t.Errorf("capabilities have logging: %+v", init.Capabilities)
-	}
-	if init.Capabilities.Tools == nil || init.Capabilities.Tools.ListChanged {
-		t.Errorf("tools capability = %+v", init.Capabilities.Tools)
-	}
-	list, err := cs.ListTools(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var names []string
-	for _, tool := range list.Tools {
-		names = append(names, tool.Name)
-		if tool.OutputSchema != nil {
-			t.Errorf("%s has an outputSchema", tool.Name)
+	f.send(t, e)
+}
+
+// TestMCPActRefNoEnvelope is UC25 and spec 17.3, field rule 1, from the SDK client
+// to the socket: each ref that is not e<n> gets the ref fix, and no line reaches the
+// host. A good act then reaches the host, so the link was live.
+func TestMCPActRefNoEnvelope(t *testing.T) {
+	h, cs := startMCPDaemon(t, daemonOpts{})
+	f := h.connect(t, "b1")
+	for _, ref := range []string{`"5"`, `5`, `"button.buy"`, `"text=Export"`} {
+		block := mcpCall(t, cs, "act", `{"action":"click","ref":`+ref+`,"tab_id":12}`)
+		wantRefusal(t, block, proto.CodeBadArgs, proto.SourceBuiltin)
+		if block["fix"] != refFix || block["message"] != "ref must be a ref such as e5 from read_page or find" {
+			t.Errorf("ref %s: %v", ref, block)
 		}
-		if tool.InputSchema == nil {
-			t.Errorf("%s has no inputSchema", tool.Name)
+		h.wantNoLines(t, f)
+	}
+	ch := mcpSend(t.Context(), cs, "act", `{"action":"click","ref":"e1","tab_id":12}`)
+	f.sendFixture(t, f.nextTool(t, "act").ID, "act")
+	wantSuccess(t, mcpBlock(t, ch))
+}
+
+// TestMCPActFourthRefused is UC25: the fourth identical malformed act gets
+// repeated_failure, and no call reaches the host.
+func TestMCPActFourthRefused(t *testing.T) {
+	h, cs := startMCPDaemon(t, daemonOpts{})
+	f := h.connect(t, "b1")
+	const args = `{"action":"click","ref":"text=Export","tab_id":12}`
+	for range loopLimit {
+		wantRefusal(t, mcpCall(t, cs, "act", args), proto.CodeBadArgs, proto.SourceBuiltin)
+	}
+	block := mcpCall(t, cs, "act", args)
+	wantRefusal(t, block, proto.CodeRepeatedFailure, proto.SourceBuiltin)
+	h.wantNoLines(t, f)
+}
+
+// TestMCPForwardQuietMS is spec 17.3, field rule 7, at the host: act, navigate, and
+// wait_for carry quiet_ms, the call value else the setting, and the other tools
+// carry the call args as they are. A setting of 0 stays 0.
+func TestMCPForwardQuietMS(t *testing.T) {
+	for _, tt := range []struct {
+		quiet int
+		calls [][3]string // Tool, call args, and the args at the host.
+	}{
+		{700, [][3]string{
+			{"act", `{"action":"click","ref":"e1","tab_id":12}`, `{"action":"click","quiet_ms":700,"ref":"e1","tab_id":12}`},
+			{"act", `{"action":"click","quiet_ms":250,"ref":"e1","tab_id":12}`, `{"action":"click","quiet_ms":250,"ref":"e1","tab_id":12}`},
+			{"act", `{"action":"click","quiet_ms":0,"ref":"e1","tab_id":12}`, `{"action":"click","quiet_ms":0,"ref":"e1","tab_id":12}`},
+			{"navigate", `{"tab_id":12,"url":"http://a/"}`, `{"quiet_ms":700,"tab_id":12,"url":"http://a/"}`},
+			{"wait_for", `{"tab_id":12,"until":"idle"}`, `{"quiet_ms":700,"tab_id":12,"until":"idle"}`},
+			{"read_page", `{"filter":"all","tab_id":12}`, `{"filter":"all","tab_id":12}`},
+			{"screenshot", `{"max_width":800,"tab_id":12}`, `{"max_width":800,"tab_id":12}`},
+		}},
+		{0, [][3]string{
+			{"act", `{"action":"click","ref":"e1","tab_id":12}`, `{"action":"click","quiet_ms":0,"ref":"e1","tab_id":12}`},
+		}},
+	} {
+		t.Run(fmt.Sprint(tt.quiet), func(t *testing.T) {
+			h, cs := startMCPDaemon(t, daemonOpts{settings: config.Settings{QuietMS: tt.quiet, Screenshots: true}})
+			f := h.connect(t, "b1")
+			for _, c := range tt.calls {
+				ch := mcpSend(t.Context(), cs, c[0], c[1])
+				req := f.nextTool(t, c[0])
+				if string(req.Args) != c[2] {
+					t.Errorf("%s %s: the host got %s, want %s", c[0], c[1], req.Args, c[2])
+				}
+				f.sendFixture(t, req.ID, c[0])
+				if r := mcpWait(t, ch); r.err != nil || r.res.IsError { // A screenshot has two blocks.
+					t.Errorf("%s: result = %+v, %v", c[0], r.res, r.err)
+				}
+			}
+		})
+	}
+}
+
+// TestMCPQuietMSCap is UC11: quiet_ms over 10000 gets bad_args, and no line reaches
+// the host.
+func TestMCPQuietMSCap(t *testing.T) {
+	h, cs := startMCPDaemon(t, daemonOpts{})
+	f := h.connect(t, "b1")
+	block := mcpCall(t, cs, "act", `{"action":"click","quiet_ms":10001,"ref":"e1","tab_id":12}`)
+	wantRefusal(t, block, proto.CodeBadArgs, proto.SourceBuiltin)
+	if block["fix"] != "Set quiet_ms to an integer from 0 to 10000." {
+		t.Errorf("block = %v", block)
+	}
+	h.wantNoLines(t, f)
+}
+
+// TestMCPScreenshotSwitch is UC21: with screenshots off, screenshot is an unknown
+// tool and no line reaches the host. With them on, a call reaches the host with the
+// call args, and the answer gives a text block and an image block.
+func TestMCPScreenshotSwitch(t *testing.T) {
+	t.Run("off", func(t *testing.T) {
+		h, cs := startMCPDaemon(t, daemonOpts{})
+		f := h.connect(t, "b1")
+		block := mcpCall(t, cs, "screenshot", `{"tab_id":12}`)
+		wantRefusal(t, block, proto.CodeBadArgs, proto.SourceBuiltin)
+		if block["message"] != "unknown tool" || strings.Contains(block["fix"].(string), "screenshot") {
+			t.Errorf("block = %v", block)
 		}
-	}
-	slices.Sort(names)
-	if !slices.Equal(names, allTools) {
-		t.Errorf("tools = %v, want %v", names, allTools)
-	}
+		h.wantNoLines(t, f)
+	})
+	t.Run("on", func(t *testing.T) {
+		h, cs := startMCPDaemon(t, daemonOpts{settings: config.Settings{Screenshots: true}})
+		f := h.connect(t, "b1")
+		ch := mcpSend(t.Context(), cs, "screenshot", `{"max_width":800,"tab_id":12}`)
+		req := f.nextTool(t, "screenshot")
+		if string(req.Args) != `{"max_width":800,"tab_id":12}` {
+			t.Errorf("the host got %s", req.Args)
+		}
+		f.sendFixture(t, req.ID, "screenshot")
+		r := mcpWait(t, ch)
+		if r.err != nil || r.res.IsError || len(r.res.Content) != 2 {
+			t.Fatalf("result = %+v, %v", r.res, r.err)
+		}
+		if text, ok := r.res.Content[0].(*mcp.TextContent); !ok || strings.Contains(text.Text, `"data"`) {
+			t.Errorf("content[0] = %+v", r.res.Content[0])
+		}
+		if img, ok := r.res.Content[1].(*mcp.ImageContent); !ok || img.MIMEType != "image/png" || len(img.Data) == 0 {
+			t.Errorf("content[1] = %+v", r.res.Content[1])
+		}
+	})
 }
 
 func TestMCPBadArgsNoEnvelope(t *testing.T) {
@@ -794,12 +940,7 @@ func TestMCPGroupLost(t *testing.T) {
 		t.Errorf("second result of A has events: %v", got)
 	}
 
-	// read_page is #124's tool row, so this call goes in under the MCP layer, on the
-	// path of every tool with a tab_id.
-	done := make(chan Reply, 1)
-	go func() {
-		done <- a.callTab(t.Context(), 12, "read_page", map[string]any{"tab_id": 12, "filter": "interactive"})
-	}()
+	ch = mcpSend(t.Context(), csA, "read_page", `{"filter":"interactive","tab_id":12}`)
 	fA.refuse(t, "read_page", unknownTab())
-	wantCode(t, reply(t, done), proto.CodeUnknownTab)
+	wantRefusal(t, mcpBlock(t, ch), proto.CodeUnknownTab, proto.SourceBuiltin)
 }
