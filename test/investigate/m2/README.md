@@ -87,7 +87,7 @@ The form of a record line in this file is `` Record: `<id>` | <spec> | <k=<what>
 
 ## Snippets
 
-A snippet is a fence of the form ```` ```js snippet=<name> ````. `run.sh` checks these rules before any step, also in a dry run:
+A snippet is a fence of the form ```` ```js snippet=<name> ````. `run.sh` checks the first two rules before any step, also in a dry run, and `TestInvestigateM2Snippets` checks the third with `node --check`:
 
 - Each item has one section and one record line, and each snippet of the list has one fence, and each fence has a user.
 - The first code line starts `(async () => {` or `(() => {`, and the last line is `})();`. No line starts with `return` at the first column.
@@ -104,6 +104,8 @@ Each snippet returns `{ok:true, records:{<id>:{...}}, fails:{<id>:[...]}, detail
 - The shell help first read the whole server log, so a later item replayed the requests of an earlier one. Now `run.sh` truncates the log and reads only the requests of the item that runs.
 - I2 hung on a close of a tab whose dialog no session could answer. Now that part runs last, and each close has a limit of 5 s.
 - The toolbar button of I11 shows once in each window, so a press by name gave two matches. Now the press takes the first match, the window of the snippet.
+
+After the run of record, the code review of #123 changed the kit and one snippet, with no effect on the rows of that run: an `INV2_ONLY` id that names no item stops the run, a key of a record line that a snippet leaves out prints `not measured`, only a `debug+ui` item reads the server log, and I12 counts getter calls as a trace only when none came between its two snapshots before `Page.enable` (the run had 0 calls in each snapshot).
 
 ## Prelude
 
@@ -1463,7 +1465,7 @@ Record: `I11` | D25, T18 | copy=ext-inv; shortcut=<text|empty|no command>; key=<
 
 Decision D5 (spec 17.3, Dialogs, and spec 12.5). Page: `m2/click.html`.
 
-1. The page gets a detector by `Runtime.evaluate`: every 100 ms it logs an `Error` with a `stack` getter through `console.debug`, a known test for a client that reads the console, and it counts the calls of the getter. A snapshot also reads the count of window properties, `navigator.webdriver`, `visibilityState`, `hasFocus()`, and the count of performance entries. A snapshot before, one after `Page.enable`, and, as the positive control, one after `Runtime.enable`, which the product never sends. If the control gives no getter call, the detector cannot see a client in this Chrome, and the row says so.
+1. The page gets a detector by `Runtime.evaluate`: every 100 ms it logs an `Error` with a `stack` getter through `console.debug`, a known test for a client that reads the console, and it counts the calls of the getter. A snapshot also reads the count of window properties, `navigator.webdriver`, `visibilityState`, `hasFocus()`, and the count of performance entries. Two snapshots before, one after `Page.enable`, and, as the positive control, one after `Runtime.enable`, which the product never sends. Getter calls count as a trace of `Page.enable` only when none came between the two snapshots before it. If the control gives no getter call, the detector cannot see a client in this Chrome, and the row says so.
 2. The enable column of spec 18.1: on a new tab with no `enable` of any domain, each command of the M2.1 rows of 18.1 once, with its reply.
 
 Checks: `Page.enable` changes no value of the snapshot.

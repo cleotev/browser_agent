@@ -56,8 +56,8 @@ func inv2Items(t *testing.T) []inv2Item {
 }
 
 // inv2Copy writes a tree with run.sh, its README and seam, the frame, a built extension,
-// and one test page, with the pairs applied. It returns the path of run.sh. The poll has
-// no wait, because a stub takes no time.
+// and one test page, with the pairs applied. It returns the path of run.sh. m1RunScript
+// sets a short INV2_POLL, because a stub takes no time.
 func inv2Copy(t *testing.T, readmePairs, scriptPairs []string) string {
 	t.Helper()
 	frame := cc2Copy(t)
@@ -68,9 +68,7 @@ func inv2Copy(t *testing.T, readmePairs, scriptPairs []string) string {
 	}
 	copyFile(inv2Readme, "test/investigate/m2/README.md", readmePairs...)
 	copyFile(inv2Seam, "test/investigate/m2/seam.js")
-	copyFile(inv2Script, "test/investigate/m2/run.sh", slices.Concat(scriptPairs, []string{
-		"INV2_POLL=${INV2_POLL:-0.3}", "INV2_POLL=${INV2_POLL:-0}",
-	})...)
+	copyFile(inv2Script, "test/investigate/m2/run.sh", scriptPairs...)
 	cc2Write(t, filepath.Join(tree, "test", "pages", "m2", "empty.html"), "<!doctype html>\n", 0o600)
 	return filepath.Join(tree, "test", "investigate", "m2", "run.sh")
 }
@@ -97,7 +95,8 @@ func inv2Results(t *testing.T) map[string]map[string]any {
 }
 
 // inv2Bed returns the stubs of a good run, with change applied to the answers. lines
-// are canned server log lines, by snippet name, that the debug stub adds when it runs.
+// are canned server log lines, by snippet name, that the debug stub adds when it runs
+// (canned/debug/<name>.requests).
 func inv2Bed(t *testing.T, change func(map[string]map[string]any), lines map[string][]string) string {
 	t.Helper()
 	dir := cc2Stubs(t, nil)
@@ -113,7 +112,7 @@ func inv2Bed(t *testing.T, change func(map[string]map[string]any), lines map[str
 		cc2Write(t, filepath.Join(dir, "canned", "debug", name+".json"), string(data), 0o600)
 	}
 	for name, list := range lines {
-		cc2Write(t, filepath.Join(dir, "canned", "inv2-"+name), strings.Join(list, "\n")+"\n", 0o600)
+		cc2Write(t, filepath.Join(dir, "canned", "debug", name+".requests"), strings.Join(list, "\n")+"\n", 0o600)
 	}
 	cc2Write(t, filepath.Join(dir, "canned", "ax"), "[3] role=AXMenu depth=2\n", 0o600)
 	return dir
@@ -195,6 +194,23 @@ func TestInvestigateM2Syntax(t *testing.T) {
 	}
 	if mode := info.Mode().Perm(); mode != 0o755 {
 		t.Errorf("mode %o, want 755", mode)
+	}
+}
+
+// TestInvestigateM2ScriptRule pins what a run cannot show: the kit reaches Chrome only
+// through the frame, and its one other way to a pid is scratch pid, for a debug Chrome.
+func TestInvestigateM2ScriptRule(t *testing.T) {
+	script := cc2Read(t, inv2Script)
+	for _, banned := range []string{"CC2_PID=", `/uidrive"`, "pg" + "rep", "/bin/ps", "osascript", "open -a", ".app/", "MacOS/", "kill -9", "kill -KILL"} {
+		if strings.Contains(script, banned) {
+			t.Errorf("the script has %q", banned)
+		}
+	}
+	if n := strings.Count(script, "m1_scratch pid"); n != 1 {
+		t.Errorf("%d calls of scratch pid, want the one in inv2_pid", n)
+	}
+	if n := strings.Count(script, `cc2_take_pid "`); n != 1 {
+		t.Errorf("%d calls of cc2_take_pid, want the one in inv2_pid", n)
 	}
 }
 
@@ -384,8 +400,11 @@ func TestInvestigateM2StubRun(t *testing.T) {
 		t.Errorf("%d debug runs, want %d: %q", len(debugs), len(inv2IDs), debugs)
 	}
 	for i, item := range inv2Items(t) {
-		if i < len(debugs) && !strings.Contains(debugs[i], "--timeout "+item.limit+"s --profile Default ") ||
-			i < len(debugs) && !strings.HasSuffix(debugs[i], "/snippets/"+item.snippet+".js @"+filepath.Join(dir, "gate", "home")) {
+		if i >= len(debugs) {
+			break
+		}
+		if !strings.Contains(debugs[i], "--timeout "+item.limit+"s --profile Default ") ||
+			!strings.HasSuffix(debugs[i], "/snippets/"+item.snippet+".js @"+filepath.Join(dir, "gate", "home")) {
 			t.Errorf("debug run %d: %q", i, debugs[i])
 		}
 	}
@@ -393,16 +412,14 @@ func TestInvestigateM2StubRun(t *testing.T) {
 	if !strings.Contains(snippet, `const BASE = "http://127.0.0.1:43210";`) || strings.Contains(snippet, "__LBA_BASE__") {
 		t.Errorf("the token is not filled:\n%s", snippet)
 	}
+	inv2WantTestCopy(t, dir)
 }
 
-// The test copy holds the seam first in the worker, the command, and the permissions,
-// and the page copy has the folder of the answers.
-func TestInvestigateM2TestCopy(t *testing.T) {
-	t.Parallel()
-	dir := inv2Bed(t, nil, nil)
-	if r := inv2Run(t, dir, ""); r.code != 0 {
-		t.Fatalf("exit %d\n%s", r.code, r.out)
-	}
+// inv2WantTestCopy checks what the prepare of a run wrote: the seam first in the worker of
+// the test copy, the command and the permissions, and a page copy with the folder of the
+// answers.
+func inv2WantTestCopy(t *testing.T, dir string) {
+	t.Helper()
 	copyDir := filepath.Join(dir, invOut, "ext-inv")
 	if worker := cc2Read(t, filepath.Join(copyDir, "dist", "worker.js")); !strings.HasPrefix(worker, "import \"./inv_seam.js\";\n") {
 		t.Errorf("worker %q", worker)
@@ -559,11 +576,7 @@ func inv2WantPidRule(t *testing.T, log []string) map[string]bool {
 
 // inv2WantLine returns one server log line of a request of a snippet.
 func inv2WantLine(id, n, action string) string {
-	line, err := json.Marshal(map[string]any{"time": "t", "method": "GET", "host": "127.0.0.1:43210", "path": "/204?page=inv&ev=want&id=" + id + "&n=" + n + "&v=" + action})
-	if err != nil {
-		panic(err)
-	}
-	return string(line)
+	return invLine("/204?page=inv&ev=want&id="+id+"&n="+n+"&v="+action, nil, nil, nil)
 }
 
 // The shell help reads each request once, acts on the pid of scratch pid, and writes one

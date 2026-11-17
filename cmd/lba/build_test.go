@@ -969,66 +969,6 @@ func gateVerdictCall(bin string) string {
 	return "go CGO_ENABLED=0 build -o " + bin + "/ ./test/acceptance/m2/cmd/..."
 }
 
-// The M2.1 kit (#123) needs no investigate tool. Like the test above, this runs no real
-// tool, and an outer GATE_DRY_RUN=1 must not turn the real case into a dry one.
-func TestMakeInvestigateM2(t *testing.T) {
-	const (
-		script   = "test/investigate/m2/run.sh"
-		scriptIs = "m2 run.sh M1_BIN=$M1_BIN"
-	)
-	t.Setenv("GATE_DRY_RUN", "")
-	tools := func(bin string) []string {
-		return slices.Concat(preflightCalls(bin), []string{goBuildCall, tagLbaCall(bin), gateProbeServerCall(bin), gateVerdictCall(bin)})
-	}
-	bed := func(t *testing.T, fail stubFail) *makeBed {
-		b := newMakeBed(t, bedOptions{})
-		writeStub(t, b.path(script), scriptIs, fail, "")
-		return b
-	}
-	t.Run("preflight, tools, script", func(t *testing.T) {
-		b := bed(t, stubFail{})
-		if out, err := b.make(t, "investigate-m2", "GATE_BIN="+b.bin); err != nil {
-			t.Fatalf("make: %v\n%s", err, out)
-		}
-		b.wantCalls(t, append(tools(b.bin), "m2 run.sh M1_BIN="+b.bin)...)
-	})
-	t.Run("a failed preflight stops before the script", func(t *testing.T) {
-		b := bed(t, stubFail{})
-		writeStub(t, filepath.Join(b.bin, "scratch"), "scratch", stubFail{"preflight", 4}, "")
-		b.wantFails(t, "investigate-m2", 4, "GATE_BIN="+b.bin)
-		b.wantCalls(t, preflightCalls(b.bin)...)
-	})
-	t.Run("a failed script fails make", func(t *testing.T) {
-		b := bed(t, stubFail{"", 3})
-		b.wantFails(t, "investigate-m2", 3, "GATE_BIN="+b.bin)
-		b.wantCalls(t, append(tools(b.bin), "m2 run.sh M1_BIN="+b.bin)...)
-	})
-	for _, tc := range []struct {
-		name, env, line  string
-		wantDry, wantArg string
-	}{
-		{"dry in the environment", "1", "", "1", "--dry-run"},
-		{"dry on the make line", "", "GATE_DRY_RUN=1", "1", "--dry-run"},
-		{"another value is a real run", "true", "", "true", ""},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Setenv("GATE_DRY_RUN", tc.env)
-			b := bed(t, stubFail{})
-			writeStub(t, filepath.Join(b.bin, "scratch"), "scratch dry=$GATE_DRY_RUN", stubFail{}, "")
-			args := []string{"investigate-m2", "GATE_BIN=" + b.bin}
-			if tc.line != "" {
-				args = append(args, tc.line)
-			}
-			if out, err := b.make(t, args...); err != nil {
-				t.Fatalf("make: %v\n%s", err, out)
-			}
-			want := tools(b.bin)
-			want[3] = "scratch dry=" + tc.wantDry + " preflight"
-			b.wantCalls(t, append(want, strings.TrimSpace("m2 run.sh M1_BIN="+b.bin+" "+tc.wantArg))...)
-		})
-	}
-}
-
 // investigateToolCall builds the investigate program.
 func investigateToolCall(bin string) string {
 	return "go CGO_ENABLED=0 build -o " + bin + "/investigate ./test/investigate"
@@ -1115,6 +1055,75 @@ func TestMakeInvestigate(t *testing.T) {
 			want := tools(b.bin)
 			want[3] = "scratch dry=" + tc.wantDry + " preflight"
 			b.wantCalls(t, append(want, strings.TrimSpace("run.sh M1_BIN="+b.bin+" "+tc.wantArg))...)
+		})
+	}
+}
+
+// The M2.1 kit (#123), as the test above with no investigate tool: stubs only, so the
+// target starts no browser, and an outer GATE_DRY_RUN=1 must not make the real case dry.
+func TestMakeInvestigateM2(t *testing.T) {
+	const (
+		script   = "test/investigate/m2/run.sh"
+		scriptIs = "m2 run.sh M1_BIN=$M1_BIN"
+	)
+	t.Setenv("GATE_DRY_RUN", "")
+	tools := func(bin string) []string {
+		return slices.Concat(preflightCalls(bin), []string{goBuildCall, tagLbaCall(bin), gateProbeServerCall(bin), gateVerdictCall(bin)})
+	}
+	bed := func(t *testing.T, fail stubFail) *makeBed {
+		b := newMakeBed(t, bedOptions{})
+		writeStub(t, b.path(script), scriptIs, fail, "")
+		return b
+	}
+	for _, tc := range []struct {
+		name string
+		args []string
+	}{
+		{"preflight, tools, script", nil},
+		{"the order holds under -j", []string{"-j2"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := bed(t, stubFail{})
+			args := append([]string{"investigate-m2", "GATE_BIN=" + b.bin}, tc.args...)
+			if out, err := b.make(t, args...); err != nil {
+				t.Fatalf("make: %v\n%s", err, out)
+			}
+			b.wantCalls(t, append(tools(b.bin), "m2 run.sh M1_BIN="+b.bin)...)
+		})
+	}
+	t.Run("a failed preflight stops before the script", func(t *testing.T) {
+		b := bed(t, stubFail{})
+		writeStub(t, filepath.Join(b.bin, "scratch"), "scratch", stubFail{"preflight", 4}, "")
+		b.wantFails(t, "investigate-m2", 4, "GATE_BIN="+b.bin)
+		b.wantCalls(t, preflightCalls(b.bin)...)
+	})
+	t.Run("a failed script fails make", func(t *testing.T) {
+		b := bed(t, stubFail{"", 3})
+		b.wantFails(t, "investigate-m2", 3, "GATE_BIN="+b.bin)
+		b.wantCalls(t, append(tools(b.bin), "m2 run.sh M1_BIN="+b.bin)...)
+	})
+	for _, tc := range []struct {
+		name, env, line  string
+		wantDry, wantArg string
+	}{
+		{"dry in the environment", "1", "", "1", "--dry-run"},
+		{"dry on the make line", "", "GATE_DRY_RUN=1", "1", "--dry-run"},
+		{"another value is a real run", "true", "", "true", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("GATE_DRY_RUN", tc.env)
+			b := bed(t, stubFail{})
+			writeStub(t, filepath.Join(b.bin, "scratch"), "scratch dry=$GATE_DRY_RUN", stubFail{}, "")
+			args := []string{"investigate-m2", "GATE_BIN=" + b.bin}
+			if tc.line != "" {
+				args = append(args, tc.line)
+			}
+			if out, err := b.make(t, args...); err != nil {
+				t.Fatalf("make: %v\n%s", err, out)
+			}
+			want := tools(b.bin)
+			want[3] = "scratch dry=" + tc.wantDry + " preflight"
+			b.wantCalls(t, append(want, strings.TrimSpace("m2 run.sh M1_BIN="+b.bin+" "+tc.wantArg))...)
 		})
 	}
 }

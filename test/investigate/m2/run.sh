@@ -96,7 +96,7 @@ inv2_shape() {
 
 # inv2_check_readme lists every fault at once, so one run shows them all.
 inv2_check_readme() {
-  local faults= ids id n name fences
+  local faults= ids id n name fences names
   [ -f "$INV2_README" ] || m1_fail "no file $INV2_README"
   ids=$(inv2_ids)
   for id in $ids; do
@@ -109,13 +109,14 @@ inv2_check_readme() {
     printf '%s\n' "$ids" | grep -qxF -- "$id" || faults="$faults; record line with unknown id $id"
   done
   fences=$(inv2_fences)
-  for name in prelude $(inv2_column 3 | sort -u); do
+  names=$(inv2_column 3)
+  for name in prelude $names; do
     n=$(printf '%s\n' "$fences" | grep -cx -- "$name" || true)
     [ "$n" != 0 ] || faults="$faults; no fence for snippet $name"
     [ "$n" -le 1 ] || faults="$faults; $n fences for snippet $name"
   done
   for name in $fences; do
-    { printf 'prelude\n'; inv2_column 3; } | grep -qxF -- "$name" || faults="$faults; fence $name has no user"
+    printf 'prelude\n%s\n' "$names" | grep -qxF -- "$name" || faults="$faults; fence $name has no user"
   done
   for name in $(inv2_shape); do
     faults="$faults; fence $name breaks the shape rule"
@@ -126,7 +127,6 @@ inv2_check_readme() {
 inv2_prereqs() {
   printf 'PREREQ tool rsync: for the test copy of the extension\n'
   printf 'PREREQ seam: %s, for the test copy\n' "$INV2_SEAM"
-  printf 'PREREQ network: https://example.com/ for the frame of frame_foreign, which no item reads\n'
   [ -f "$INV2_SEAM" ] || m1_fail "no file $INV2_SEAM"
   inv2_check_readme
   # A wrong id would skip every item, and the run would pass with no item run.
@@ -187,8 +187,7 @@ m1_row() {
 m1_at_exit() {
   local id rows file
   cc2_server_stop
-  [ -d "${LBA_GATE_OUT:-}" ] || return 0
-  [ "$INV2_STARTED" = 1 ] || return 0
+  [ "$INV2_STARTED" = 1 ] || return 0 # inv2_start made the evidence folder first.
   rows=$LBA_GATE_OUT/records-m2.rows
   file=$LBA_GATE_OUT/records-m2.md
   for id in $(inv2_ids); do
@@ -229,25 +228,16 @@ inv2_copy() {
   mv -f -- "$tmp" "$dest/manifest.json"
 }
 
-# inv2_server serves a copy of test/pages, so the shell help can add its answers in inv/
-# with no write to the repository. It parses the first listening line: the second is the
-# listener on [::1], on the same port.
+# inv2_server serves a copy of test/pages through the server of the frame, so the shell
+# help can add its answers in inv/ with no write to the repository.
 inv2_server() {
-  local err=$LBA_GATE_OUT/server.err pages=$LBA_GATE_OUT/pages n=0
+  local pages=$LBA_GATE_OUT/pages
   rm -rf -- "$pages"
   mkdir -p -- "$pages"
   rsync -a "$M1_ROOT/test/pages/" "$pages/" || m1_fail "no copy of test/pages in $pages"
   mkdir -p -- "$pages/inv"
   : > "$LBA_GATE_OUT/server.log" # The server appends, and a request of an earlier run must not count.
-  "$M1_BIN/server" --addr 127.0.0.1:0 --pages "$pages" --log "$LBA_GATE_OUT/server.log" \
-    < /dev/null > /dev/null 2> "$err" &
-  CC2_SERVER_PID=$!
-  while [ -z "$CC2_PORT" ]; do
-    [ "$n" -lt 100 ] || m1_fail "no port in $err"
-    sleep 0.1
-    n=$((n + 1))
-    CC2_PORT=$(sed -n 's|^listening on http://127\.0\.0\.1:\([0-9][0-9]*\)$|\1|p' "$err" | head -n 1)
-  done
+  cc2_server "$pages"
 }
 
 # cc2_prepare replaces the prepare of the frame: one setup of the test copy, the pin of
@@ -306,8 +296,9 @@ inv2_answer() {
 }
 
 # inv2_pid takes the pid of the debug Chrome from scratch pid: the process that holds the
-# lock of the scratch home, so never the user's Chrome. cc2_take_pid stays the one place
-# that sets CC2_PID.
+# lock of the scratch home, so never the user's Chrome. A debug Chrome has no start or
+# adopt of the frame, which keeps scratch pid out of its own steps (TestM1ChromeScriptRule),
+# so this is its source here. cc2_take_pid stays the one place that sets CC2_PID.
 inv2_pid() {
   local out
   out=$(m1_scratch pid 2> /dev/null) || return 1
@@ -384,24 +375,18 @@ inv2_windows() {
 inv2_action_menu() {
   local rc=0 item
   # Each window has the button, and the window of the snippet is in front, so its match
-  # comes first in the list, as cc2_act takes it.
-  inv2_ui press --role AXPopUpButton --name "Local Browser Agent" --action AXShowMenu || rc=$?
-  if [ "$rc" = 5 ]; then
-    rc=0
-    inv2_ui press --role AXPopUpButton --name "Local Browser Agent" --action AXShowMenu --index 0 || rc=$?
-  fi
+  # comes first in the list, as cc2_act takes it after more than one match.
+  inv2_ui press --role AXPopUpButton --name "Local Browser Agent" --action AXShowMenu --index 0 || rc=$?
   sleep 1
   item=$(inv2_seen "$1-menu" --role AXMenuItem --name "Stop agent")
   [ "$item" = yes ] || cc1_save_ax "evidence/$1-no-item" || true
   inv2_answer "$1" rc "$rc" item "$item"
 }
 
-# inv2_act does one request. The key and the action come from the server log, so both are
-# checked, and an unknown action gets rc=refused.
+# inv2_act does one request. inv2_serve checked the key, and an unknown action gets
+# rc=refused.
 inv2_act() {
   local key=$1 action=$2 rc=0
-  case $key in I[0-9]*-[0-9]*) ;; *) return 0 ;; esac
-  case $key in *[!A-Za-z0-9-]*) return 0 ;; esac
   if ! inv2_pid; then
     inv2_answer "$key" rc "no pid"
     return 0
@@ -426,6 +411,7 @@ inv2_act() {
 # inv2_serve answers each new request of the item that runs until the debug run $1 ends.
 # It reads the state of the run before the log, so a request of the last moment gets one
 # more read. The log holds the requests of the earlier items too, and those get nothing.
+# The key names the answer file, so it is <item>-<digits> and nothing else.
 inv2_serve() {
   local seen= key action alive
   while :; do
@@ -434,6 +420,7 @@ inv2_serve() {
     while read -r key action; do
       [ -n "$key" ] || continue
       case $key in "$INV2_ITEM"-*) ;; *) continue ;; esac
+      case ${key#"$INV2_ITEM"-} in '' | *[!0-9]*) continue ;; esac
       case " $seen " in *" $key "*) continue ;; esac
       seen="$seen $key"
       inv2_act "$key" "$action" < /dev/null

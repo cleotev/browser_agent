@@ -7,10 +7,10 @@
 # --dry-run prints the prerequisites and each step, and touches no tool. A real run
 # starts Chrome, and make acceptance-chrome is the way to it.
 #
-# test/investigate/run.sh, test/acceptance/m2/cc5.sh, and test/acceptance/m2/cc6.sh
-# source this file to use the frame, and each runs its own section. A sourced copy runs
-# no step. A sourcing script can replace m1_at_exit and m1_row, and it can set
-# M1_SECTIONS, M1_SOFT, and M1_NOTE_MAX after the source.
+# test/investigate/run.sh, test/investigate/m2/run.sh, test/acceptance/m2/cc5.sh, and
+# test/acceptance/m2/cc6.sh source this file to use the frame, and each runs its own
+# section. A sourced copy runs no step. A sourcing script can replace m1_at_exit, m1_row,
+# and cc2_prepare, and it can set M1_SECTIONS, M1_SOFT, and M1_NOTE_MAX after the source.
 #
 # M1_BIN    The folder of scratch, uidrive, lba, probe, and server. A real run needs
 #           it, and the script builds nothing. --dry-run does not.
@@ -495,9 +495,10 @@ cc2_server_stop() {
 # a prerequisite still runs the hook.
 m1_at_exit() { cc2_server_stop; }
 
+# cc2_server serves test/pages, or the folder $1, which the M2.1 kit uses for a copy.
 cc2_server() {
   local err=$LBA_GATE_OUT/server.err n=0
-  "$M1_BIN/server" --addr 127.0.0.1:0 --pages "$M1_ROOT/test/pages" --log "$LBA_GATE_OUT/server.log" \
+  "$M1_BIN/server" --addr 127.0.0.1:0 --pages "${1:-$M1_ROOT/test/pages}" --log "$LBA_GATE_OUT/server.log" \
     < /dev/null > /dev/null 2> "$err" &
   CC2_SERVER_PID=$!
   while [ -z "$CC2_PORT" ]; do

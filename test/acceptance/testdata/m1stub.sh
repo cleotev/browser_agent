@@ -1,6 +1,6 @@
 #!/bin/bash
-# The one stub of the tests of m1_chrome.sh, test/investigate/run.sh, and the chain
-# scripts in test/acceptance/m2. The test copies it as scratch, uidrive, lba, probe,
+# The one stub of the tests of m1_chrome.sh, test/investigate/run.sh,
+# test/investigate/m2/run.sh, and the chain scripts in test/acceptance/m2. The test copies it as scratch, uidrive, lba, probe,
 # server, and ps, and for run.sh also as pgrep, sqlite3, and investigate. It picks its
 # part by that name. Each call adds a line to $M1STUB_DIR/log. $M1STUB_MODE selects one
 # failure. Each pid is above the highest pid of macOS, so no process has it. A stub sends
@@ -123,7 +123,7 @@ case ${0##*/} in
             request via-tabs-update
             ;;
           bar-height) request bar-height ;;
-          *) request "inv2-$name" ;; # The requests of a snippet of test/investigate/m2.
+          *) request "debug/$name.requests" ;; # Any other snippet, such as one of test/investigate/m2.
         esac
         /usr/bin/jq -c -n --arg f "$7" --slurpfile v "$dir/canned/debug/$name.json" '{file: $f, value: $v[0], exception: null}'
         ;;
