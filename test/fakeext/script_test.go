@@ -98,7 +98,7 @@ func TestSetChecksMatchParse(t *testing.T) {
 	if err := e.SetTool("navigate", Reply{Fixture: "browser_launch"}); err == nil {
 		t.Error("SetTool took the browser_launch fixture")
 	}
-	if err := e.SetTool("act", Reply{}); err == nil {
+	if err := e.SetTool("no_such_tool", Reply{}); err == nil {
 		t.Error("SetTool took a tool with no fixture and no answer")
 	}
 	if err := e.SetControl("ping", Reply{Patch: json.RawMessage(`{}`)}); err == nil {
