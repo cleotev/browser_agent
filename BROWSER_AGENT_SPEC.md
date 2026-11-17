@@ -1140,8 +1140,8 @@ Implementation (decision of 2026-11-17, PR for #136). Both listeners are registe
 | `act` click, double click, right click, hover | `DOM.getBoxModel`, `DOM.getNodeForLocation`, `DOM.describeNode`, `DOM.scrollIntoViewIfNeeded` (fallback), `Page.getLayoutMetrics`, `Input.dispatchMouseEvent`, `Accessibility.getFullAXTree` (quiet wait) |
 | `act` type, key | The click commands, `DOM.focus`, `Input.dispatchKeyEvent`, `Input.insertText` |
 | `act` scroll | `Input.dispatchMouseEvent` (`mouseWheel`), `DOM.getBoxModel`, `DOM.scrollIntoViewIfNeeded` (fallback), `Page.getLayoutMetrics`, `Accessibility.getFullAXTree`; `DOM.getNodeForLocation` and `DOM.describeNode` for the wheel point and the owner of a frame (record of #134) |
-| `act` select | `DOM.describeNode`, `DOM.focus`, `Input.dispatchKeyEvent`, `Accessibility.getFullAXTree`; fallback `DOM.resolveNode` and `Runtime.callFunctionOn` |
-| `act` drag | The click commands, `Input.cancelDragging` (stop); `Input.setInterceptDrags` and `Input.dispatchDragEvent` only after the investigation |
+| `act` select | `DOM.describeNode`, `DOM.focus`, `Input.dispatchKeyEvent`, `Accessibility.getFullAXTree`; no fallback, so no `DOM.resolveNode` and no `Runtime.callFunctionOn` (record of #134) |
+| `act` drag | The click commands, `Input.cancelDragging` (stop); no `Input.setInterceptDrags` and no `Input.dispatchDragEvent` (record of #134) |
 | `act` dialog | `Page.handleJavaScriptDialog`, `Accessibility.getFullAXTree` |
 | `screenshot` | `Page.getLayoutMetrics`, `Page.captureScreenshot` |
 | `wait_for` | `Accessibility.getFullAXTree`, `DOM.getBoxModel` (`ref`) |

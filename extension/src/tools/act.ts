@@ -295,7 +295,11 @@ async function checkField(session: CdpSession, call: ToolCall, target: Target, n
 // The focus of a ref target: the box, the scroll, and the hit test, then DOM.focus in
 // the session of the node. Key events go to the top session (spec 17.3, Frames).
 async function focusRef(session: CdpSession, tabId: number, target: Target): Promise<void> {
-  const { node } = await target.aim(session);
+  await focusNode(session, tabId, (await target.aim(session)).node);
+}
+
+// DOM.focus in the session of the node.
+async function focusNode(session: CdpSession, tabId: number, node: NodeRef): Promise<void> {
   await session.send(tabId, "DOM.focus", { backendNodeId: node.backendNodeId }, node.sessionId);
 }
 
@@ -450,7 +454,7 @@ const selectAction: ActStep = async (session, call) => {
     }
     const option = optionsOf(described).find((entry) => entry.label === wanted || entry.value === wanted);
     if (option === undefined) throw new ToolError(noOptionError());
-    await session.send(tabId, "DOM.focus", { backendNodeId: node.backendNodeId }, node.sessionId);
+    await focusNode(session, tabId, node);
     label = option.label;
     await pressText(session, tabId, label);
     return "keys";
