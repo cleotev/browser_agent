@@ -93,6 +93,13 @@ export function fakePage(chrome: FakeChrome, docs: Record<string, FakeDoc>, opti
     return { node: describe(doc, nodeOf(doc, backendNodeId), depth) };
   });
 
+  // The node must be in the document of the session (#133: a frame node gets its focus
+  // in the frame session).
+  results.set("DOM.focus", ({ sessionId }: any, { backendNodeId }: any) => {
+    nodeOf(docOf(sessionId), backendNodeId);
+    return {};
+  });
+
   results.set("DOM.scrollIntoViewIfNeeded", ({ sessionId }: any, { backendNodeId }: any) => {
     const doc = docOf(sessionId);
     const { box } = nodeOf(doc, backendNodeId);

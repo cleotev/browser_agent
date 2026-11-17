@@ -37,6 +37,9 @@ export interface ToolCall {
   // Handlers add each CDP command as they send it. A response with no list of
   // its own carries this one, so a throw or the time limit keeps what was sent.
   cdp: string[];
+  // act type sets it when its target is a password field, and the response carries
+  // it on every path (spec 17.3, Envelope, and Type and key, item 1).
+  masked?: boolean;
 }
 
 export interface ToolResult {
@@ -459,6 +462,7 @@ function handleRequest(frame: Record<string, unknown>, send: Send): void {
       }
       openRequests.delete(call);
       const response = responseTo(id, client, withSentCdp(answer, call));
+      if (call.masked === true) response.masked = true;
       emit({ phase: "end", call, response });
       send(response);
     },
