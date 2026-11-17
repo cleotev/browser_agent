@@ -151,7 +151,7 @@ func TestBannedLine(t *testing.T) {
 		{"press <pid> --menu --name " + strings.ToUpper(quitWord[:1]) + quitWord[1:], false},
 		{"Stop Chrome only by pid. Never signal or " + quitWord + " a program by its name.", false},
 		{`tell application "Finder"`, false},
-		{"- PROMPT-" + strings.ToUpper(quitWord) + ": `prompt" + quitWord + ".after` had pid 40306 with the process name of Chrome.", false},
+		{"- PROMPT-" + strings.ToUpper(quitWord) + ": `prompt" + quitWord + ".after` had pid 40306 with the exact process name of Chrome.", false},
 	} {
 		t.Run(tc.line, func(t *testing.T) {
 			if got := bannedLine(tc.line) != ""; got != tc.banned {
