@@ -228,8 +228,16 @@ export function followTab(client: string, tabId: number, url: string): Promise<b
         return false;
       }
       console.error(thrown); // Not seen in I10, so the log keeps it.
+      // The URL is read again after the mark, because a URL change during the join
+      // found no mark, and one after the mark finds the host written. Reconcile looks
+      // again after the write, as after a join, for a tab that closed in the meantime.
       popupTabs.add(tabId);
-      return addTab(client, tabId, { host: hostOf(tab.url || tab.pendingUrl || url) });
+      const now = await chrome.tabs.get(tabId).catch(() => tab);
+      if (!(await addTab(client, tabId, { host: hostOf(now.url || now.pendingUrl || url) }))) {
+        return false;
+      }
+      await reconcile(client, tabId);
+      return true;
     }
   });
 }

@@ -256,6 +256,22 @@ test("D20 a refused group in a popup keeps the tab in the set with no group: tab
   assert.deepEqual(env.chrome.storage.session.data.popups, {});
 });
 
+test("D20 a popup that closes while Chrome refuses its group does not stay in the set", async (t) => {
+  const run = await bootNewTabs(t);
+  const { env, agent } = run;
+  await start(run, "act");
+  env.chrome.tabs.group = async ({ tabIds }: { tabIds: number }) => {
+    env.chrome.closeTab(tabIds);
+    throw new Error(REFUSED);
+  };
+
+  const popup = env.chrome.openFrom(agent, { popup: true });
+  await flush();
+
+  assert.equal(followed(env, popup), false);
+  assert.deepEqual(env.chrome.storage.session.data.popups, {});
+});
+
 test("a refused group in a normal window does not follow the tab", async (t) => {
   const run = await bootNewTabs(t);
   const { env, agent } = run;

@@ -31,7 +31,7 @@ type Said = Pick<Seen, "opener" | "source" | "url">;
 // By the id of the new tab. A worker stop drops it, and the sets with it.
 const seen = new Map<number, Seen>();
 // The first followed tab of each open act on the opener (spec 17.3, Results, item 3).
-// It settles once the tab is in the set, or with null.
+// It settles once a tab is in the set, or with null when none joined.
 const newTabs = new WeakMap<ToolCall, Promise<number | null>>();
 
 // The first event waits PAIR_MS for the second, and the second decides.
@@ -55,19 +55,30 @@ function acted(tabId: number, at: number): boolean {
 
 // The source is checked as the opener is, so a pair of a person's tab and an agent tab
 // is not followed.
+async function decide(
+  tabId: number,
+  opener: number,
+  source: number,
+  url: string,
+): Promise<number | null> {
+  const [client, from] = await Promise.all([ownerOf(opener), ownerOf(source)]);
+  if (client === null || from !== client) return null;
+  return (await followTab(client, tabId, url)) ? tabId : null;
+}
+
+// The open acts are read in the turn of the decision, before the owner reads, so an
+// act that answers during those reads still waits for the join. A tab that is not
+// followed leaves `new_tab` to the next tab of the act.
 async function follow(tabId: number, { at, opener, source, url = "" }: Seen): Promise<void> {
   if (opener === undefined || source === undefined || !acted(opener, at)) return;
-  const [client, from] = await Promise.all([ownerOf(opener), ownerOf(source)]);
-  if (client === null || from !== client) return;
-  const joined = followTab(client, tabId, url).then(
-    (followed) => (followed ? tabId : null),
-    (thrown: unknown) => {
-      console.error(thrown);
-      return null;
-    },
-  );
+  const joined = decide(tabId, opener, source, url).catch((thrown: unknown) => {
+    console.error(thrown);
+    return null;
+  });
   for (const call of openActions(opener)) {
-    if (call.tool === "act" && !newTabs.has(call)) newTabs.set(call, joined);
+    if (call.tool !== "act") continue;
+    const before = newTabs.get(call);
+    newTabs.set(call, before === undefined ? joined : before.then((tab) => tab ?? joined));
   }
   await joined;
 }

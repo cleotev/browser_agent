@@ -817,12 +817,14 @@ test("a Cancel during the quiet wait ends the act with debugger_detached in unde
 // has the rule cases with a test act.
 
 // bootOpener boots TAB for the client "hermes", and the release of each click opens a
-// tab from TAB with the events of Chrome (fake_chrome.ts openFrom). `open` runs at the
-// release, so it can name a group that the test made after the boot.
-async function bootOpener(t: TestContext, open: () => OpenOptions) {
+// tab from TAB with the events of Chrome (fake_chrome.ts openFrom), one for each
+// options that `open` gives. `open` runs at the release, so it can name a group that
+// the test made after the boot.
+async function bootOpener(t: TestContext, open: () => OpenOptions | OpenOptions[]) {
   const opened: number[] = [];
   const onMouse = ({ type }: { type: string }) => {
-    if (type === "mouseReleased") opened.push(run.chrome.openFrom(TAB, open()));
+    if (type !== "mouseReleased") return;
+    for (const options of [open()].flat()) opened.push(run.chrome.openFrom(TAB, options));
   };
   const run = await bootAct(t, basePage(), { page: { onMouse } });
   await sayHello(run, "hermes");
@@ -890,4 +892,16 @@ test("an act that opens no tab has no new_tab, and a later act on the tab does n
 
   assert.equal(second.ok, true, JSON.stringify(second.error));
   assert.equal("new_tab" in second.result.result, false);
+});
+
+test("a tab that is not followed leaves new_tab to the next tab that the act opens", async (t) => {
+  const PERSON_TAB = 77;
+  const { run, opened } = await bootOpener(t, () => [{ popup: true, source: PERSON_TAB }, { popup: true }]);
+
+  const response = await act(run, "click", CLICK);
+
+  assert.equal(response.ok, true, JSON.stringify(response.error));
+  const [person, popup] = opened;
+  assert.deepEqual(tabSets(run), { [CLIENT]: [TAB, popup] });
+  assert.equal(response.result.result.new_tab, popup, `not ${person}`);
 });
