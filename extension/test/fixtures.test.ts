@@ -5,6 +5,7 @@ import { test } from "node:test";
 import {
   CONTROL_NAMES,
   DETACH_REASONS,
+  DIALOG_TYPES,
   ERROR_CODES,
   ERROR_SOURCES,
   EVENT_NAMES,
@@ -21,6 +22,7 @@ import {
   MCP_RESULT,
   MESSAGES,
   readJson,
+  resultTool,
   sameSet,
   schemaEnum,
   walkFixtures,
@@ -44,6 +46,9 @@ test("fixtureRule routes each bucket", () => {
     ["valid/mcp/a.json", "valid/mcp", MCP_RESULT, "", true],
     ["invalid/mcp/a.json", "invalid/mcp", MCP_RESULT, "", false],
     ["valid/results/navigate.json", "valid/results", MESSAGES, "result_navigate", true],
+    ["valid/results/read_page.json", "valid/results", MESSAGES, "result_read_page", true],
+    ["valid/results/act_select_script.json", "valid/results", MESSAGES, "result_act", true],
+    ["invalid/results/read_page_ref_number.json", "invalid/results", MESSAGES, "result_read_page", false],
   ] as const;
   for (const [rel, bucket, schema, def, valid] of rows) {
     assert.deepEqual(fixtureRule(rel), { rel, bucket, schema, def, valid });
@@ -51,8 +56,32 @@ test("fixtureRule routes each bucket", () => {
 });
 
 test("fixtureRule rejects a path with no rule", () => {
-  for (const rel of ["valid/x.txt", "other/x.json", "invalid/results/x.json", "valid/mcp/sub/x.json"]) {
+  const rels = [
+    "valid/x.txt",
+    "other/x.json",
+    "invalid/results/x.json",
+    "valid/mcp/sub/x.json",
+    "valid/results/actx.json",
+    "valid/results/nope.json",
+    "valid/results/sub/act.json",
+  ];
+  for (const rel of rels) {
     assert.throws(() => fixtureRule(rel), /no rule/, rel);
+  }
+});
+
+test("resultTool takes the longest prefix at an _ boundary", () => {
+  const rows = [
+    ["act", ["act"], "act"],
+    ["act_dialog", ["act"], "act"],
+    ["act_select_script", ["act", "act_select"], "act_select"],
+    ["read_page", ["read", "read_page"], "read_page"],
+    ["actx", ["act"], ""],
+    ["nope", ["act"], ""],
+    ["_act", ["act"], ""],
+  ] as const;
+  for (const [stem, tools, want] of rows) {
+    assert.equal(resultTool(stem, tools), want, stem);
   }
 });
 
@@ -105,8 +134,10 @@ test("malformed JSON cannot pass as an invalid fixture", () => {
 });
 
 test("a results fixture with no def fails", () => {
+  assert.throws(() => fixtureRule("valid/results/nope.json"), /no rule/);
   const validatorFor = loadValidators();
-  assert.throws(() => validatorFor(fixtureRule("valid/results/nope.json")), /no schema at .*result_nope/);
+  const c = { rel: "x", bucket: "valid/results", schema: MESSAGES, def: "result_nope", valid: true };
+  assert.throws(() => validatorFor(c), /no schema at .*result_nope/);
 });
 
 test("extension/ holds no copy of the schema", () => {
@@ -130,6 +161,10 @@ test("ERROR_SOURCES equals the schema enum in order", () => {
 
 test("DETACH_REASONS equals the schema enum", () => {
   sameSet("detach reasons", schemaEnum("detach_reason"), DETACH_REASONS);
+});
+
+test("DIALOG_TYPES equals the schema enum", () => {
+  sameSet("dialog types", schemaEnum("dialog_type"), DIALOG_TYPES);
 });
 
 test("EVENT_NAMES match the event forms", () => {

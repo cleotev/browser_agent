@@ -17,6 +17,16 @@ import (
 // allTools are the seven names of spec 17.1, sorted.
 var allTools = []string{"browser_launch", "browser_status", "navigate", "page_text", "tab_close", "tab_list", "tab_open"}
 
+// m21Tools are the tools of spec 17.3. They have result fixtures before the
+// daemon has their rows. #124 adds the rows and moves them into allTools.
+var m21Tools = []string{"act", "find", "read_page", "screenshot", "wait_for"}
+
+// namesTool reports whether a results fixture stem is a tool of tools or a
+// variant of one, such as act_dialog.
+func namesTool(stem string, tools []string) bool {
+	return slices.ContainsFunc(tools, func(tool string) bool { return stem == tool || strings.HasPrefix(stem, tool+"_") })
+}
+
 func TestToolNames(t *testing.T) {
 	got := slices.Sorted(maps.Keys(buildTools(true)))
 	if !slices.Equal(got, allTools) {
@@ -30,9 +40,35 @@ func TestToolNames(t *testing.T) {
 	for _, f := range files {
 		stems = append(stems, strings.TrimSuffix(filepath.Base(f), ".json"))
 	}
-	slices.Sort(stems)
-	if !slices.Equal(stems, allTools) {
-		t.Errorf("result fixtures = %v, want %v", stems, allTools)
+	known := slices.Concat(allTools, m21Tools)
+	for _, name := range known {
+		if !slices.Contains(stems, name) {
+			t.Errorf("no results/%s.json", name)
+		}
+	}
+	for _, stem := range stems {
+		if !namesTool(stem, known) {
+			t.Errorf("results/%s.json names no tool of %v", stem, known)
+		}
+	}
+}
+
+func TestNamesTool(t *testing.T) {
+	tools := slices.Concat(allTools, m21Tools)
+	tests := []struct {
+		stem string
+		want bool
+	}{
+		{"act", true},
+		{"act_dialog", true},
+		{"read_page", true},
+		{"actx", false},
+		{"tab", false},
+	}
+	for _, tt := range tests {
+		if got := namesTool(tt.stem, tools); got != tt.want {
+			t.Errorf("namesTool(%q) = %v, want %v", tt.stem, got, tt.want)
+		}
 	}
 }
 

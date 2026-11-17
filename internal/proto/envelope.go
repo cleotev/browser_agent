@@ -13,8 +13,10 @@ import (
 	"strings"
 )
 
-// ProtocolVersion is the current value of v and protocol_version.
-const ProtocolVersion = 1
+// ProtocolVersion is the current value of v and protocol_version: 2 from M2.1
+// (spec 17.3, Protocol). A side with another value refuses each call with
+// protocol_mismatch.
+const ProtocolVersion = 2
 
 // Values of Envelope.Type.
 const (
@@ -29,6 +31,7 @@ const (
 	EventHello            = "hello"
 	EventClientGone       = "client_gone"
 	EventBindResult       = "bind_result"
+	EventBindPick         = "bind_pick"
 	EventDebuggerDetached = "debugger_detached"
 	EventGroupLost        = "group_lost"
 	EventCaptchaDetected  = "captcha_detected"
@@ -55,6 +58,14 @@ const (
 const (
 	ReasonCanceledByUser = "canceled_by_user"
 	ReasonTargetClosed   = "target_closed"
+)
+
+// Values of the dialog type: FailureDialog.Type and the dialog of an act result.
+const (
+	DialogAlert        = "alert"
+	DialogConfirm      = "confirm"
+	DialogPrompt       = "prompt"
+	DialogBeforeUnload = "beforeunload"
 )
 
 // Values of Envelope.Answer. AnswerDeclined serves bind_result and download_done.
@@ -101,6 +112,7 @@ const (
 	CodeBindDeclined            ErrorCode = "bind_declined"
 	CodeNavigateFailed          ErrorCode = "navigate_failed"
 	CodeCDPError                ErrorCode = "cdp_error"
+	CodeStopped                 ErrorCode = "stopped"
 )
 
 // ErrorSource is a value of Error.Source. It names the origin of a rule.
@@ -146,6 +158,7 @@ var errorCodes = []ErrorCode{
 	CodeBindDeclined,
 	CodeNavigateFailed,
 	CodeCDPError,
+	CodeStopped,
 }
 
 var errorSources = []ErrorSource{SourceBuiltin, SourceUser, SourceOrganization}
@@ -167,6 +180,34 @@ type Error struct {
 // Error returns "<code>: <message>".
 func (e Error) Error() string { return string(e.Code) + ": " + e.Message }
 
+// FailurePage is the page block of a failed response (spec 17.3, Failure page).
+// It holds page strings only, with exactly one of Cover and Dialog, and no url,
+// title, or tab_id.
+type FailurePage struct {
+	Untrusted bool           `json:"untrusted"`
+	Cover     *PageCover     `json:"cover,omitempty"`
+	Dialog    *FailureDialog `json:"dialog,omitempty"`
+}
+
+// PageCover names the element that covers the target of a covered failure.
+type PageCover struct {
+	Role string `json:"role"`
+	Name string `json:"name"`
+}
+
+// FailureDialog is the open dialog of a dialog_open failure.
+type FailureDialog struct {
+	Type          string  `json:"type"`
+	Message       string  `json:"message"`
+	DefaultPrompt *string `json:"default_prompt,omitempty"` // "" is valid.
+}
+
+// Profile is one profile of Local State in the daemon hello (spec 17.3, Profile pick).
+type Profile struct {
+	Directory string `json:"directory"`
+	Name      string `json:"name"`
+}
+
 // Envelope is one message of any form on the inner links. Pointers and raw
 // values keep absent and zero distinct where the schema allows both.
 type Envelope struct {
@@ -182,7 +223,9 @@ type Envelope struct {
 	OK     *bool           `json:"ok,omitempty"`
 	Result json.RawMessage `json:"result,omitempty"`
 	Error  *Error          `json:"error,omitempty"`
-	CDP    []string        `json:"cdp,omitzero"` // [] stays [].
+	Page   *FailurePage    `json:"page,omitempty"`   // A failed response only (spec 17.3, Failure page).
+	CDP    []string        `json:"cdp,omitzero"`     // [] stays [].
+	Masked *bool           `json:"masked,omitempty"` // act type only. false stays false.
 
 	Name string `json:"name,omitempty"`
 
@@ -195,6 +238,7 @@ type Envelope struct {
 	Label            json.RawMessage `json:"label,omitempty"`             // Absent, null, or a string.
 	ProfileDirectory json.RawMessage `json:"profile_directory,omitempty"` // Absent, null, or a string.
 	Paired           *bool           `json:"paired,omitempty"`
+	Profiles         []Profile       `json:"profiles,omitzero"` // [] stays [].
 	BrowserID        string          `json:"browser_id,omitempty"`
 	ExtensionVersion *string         `json:"extension_version,omitempty"` // "" is valid.
 

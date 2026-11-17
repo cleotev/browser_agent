@@ -28,7 +28,7 @@ var (
 )
 
 // fixtureBuckets lists the directories of the routing table in schema/README.md.
-var fixtureBuckets = []string{"valid", "invalid", "valid/mcp", "invalid/mcp", "valid/results"}
+var fixtureBuckets = []string{"valid", "invalid", "valid/mcp", "invalid/mcp", "valid/results", "invalid/results"}
 
 // fixtureCase is one fixture and the schema that its path selects.
 type fixtureCase struct {
@@ -39,11 +39,46 @@ type fixtureCase struct {
 	Valid  bool
 }
 
-// fixtureRule applies the routing table of schema/README.md to one path.
-func fixtureRule(rel string) (fixtureCase, error) {
+// resultTool returns the longest prefix of stem that is stem itself or ends
+// before an "_", and that is in tools. So results/act_select_script.json checks
+// against result_act. It returns "" if no prefix is a tool.
+func resultTool(stem string, tools []string) string {
+	for end := len(stem); end > 0; end-- {
+		if end < len(stem) && stem[end] != '_' {
+			continue
+		}
+		if slices.Contains(tools, stem[:end]) {
+			return stem[:end]
+		}
+	}
+	return ""
+}
+
+// schemaResultTools returns the tools that have a result_<tool> entry in $defs.
+func schemaResultTools(t *testing.T) []string {
+	t.Helper()
+	s, err := readSchema(messagesSchema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tools []string
+	for _, name := range slices.Sorted(maps.Keys(s.Defs)) {
+		if tool, ok := strings.CutPrefix(name, "result_"); ok {
+			tools = append(tools, tool)
+		}
+	}
+	if len(tools) == 0 {
+		t.Fatal("no result_<tool> entry in $defs")
+	}
+	return tools
+}
+
+// fixtureRule applies the routing table of schema/README.md to one path. tools
+// are the names that a results fixture can check against.
+func fixtureRule(rel string, tools []string) (fixtureCase, error) {
 	dir, base := path.Split(rel)
 	bucket := strings.TrimSuffix(dir, "/")
-	tool, isJSON := strings.CutSuffix(base, ".json")
+	stem, isJSON := strings.CutSuffix(base, ".json")
 	if !isJSON {
 		return fixtureCase{}, fmt.Errorf("fixture %s: no rule for this file", rel)
 	}
@@ -57,8 +92,12 @@ func fixtureRule(rel string) (fixtureCase, error) {
 		c.Schema, c.Valid = mcpSchema, true
 	case "invalid/mcp":
 		c.Schema = mcpSchema
-	case "valid/results":
-		c.Schema, c.Def, c.Valid = messagesSchema, "result_"+tool, true
+	case "valid/results", "invalid/results":
+		tool := resultTool(stem, tools)
+		if tool == "" {
+			return fixtureCase{}, fmt.Errorf("fixture %s: no rule for this name: no result_<tool> entry matches", rel)
+		}
+		c.Schema, c.Def, c.Valid = messagesSchema, "result_"+tool, bucket == "valid/results"
 	default:
 		return fixtureCase{}, fmt.Errorf("fixture %s: no rule for this directory", rel)
 	}
@@ -67,7 +106,7 @@ func fixtureRule(rel string) (fixtureCase, error) {
 
 // walkFixtures routes every file under root. It skips names that start with a
 // dot and returns one error for each other file with no rule.
-func walkFixtures(root string) ([]fixtureCase, []error) {
+func walkFixtures(root string, tools []string) ([]fixtureCase, []error) {
 	var cases []fixtureCase
 	var errs []error
 	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
@@ -87,7 +126,7 @@ func walkFixtures(root string) ([]fixtureCase, []error) {
 		if err != nil {
 			return err
 		}
-		c, err := fixtureRule(filepath.ToSlash(rel))
+		c, err := fixtureRule(filepath.ToSlash(rel), tools)
 		if err != nil {
 			errs = append(errs, err)
 			return nil
@@ -148,7 +187,7 @@ func readFixture(t *testing.T, rel string) []byte {
 }
 
 func TestFixtures(t *testing.T) {
-	cases, errs := walkFixtures(fixturesDir)
+	cases, errs := walkFixtures(fixturesDir, schemaResultTools(t))
 	for _, err := range errs {
 		t.Error(err)
 	}
@@ -183,6 +222,7 @@ func TestFixtureBucketsNotEmpty(t *testing.T) {
 }
 
 func TestFixtureRule(t *testing.T) {
+	tools := []string{"navigate", "read_page", "act", "tab_open"}
 	tests := []struct {
 		rel  string
 		want fixtureCase
@@ -195,18 +235,58 @@ func TestFixtureRule(t *testing.T) {
 			Rel: "valid/results/navigate.json", Bucket: "valid/results", Schema: messagesSchema,
 			Def: "result_navigate", Valid: true,
 		}},
+		{"valid/results/read_page.json", fixtureCase{
+			Rel: "valid/results/read_page.json", Bucket: "valid/results", Schema: messagesSchema,
+			Def: "result_read_page", Valid: true,
+		}},
+		{"valid/results/act_select_script.json", fixtureCase{
+			Rel: "valid/results/act_select_script.json", Bucket: "valid/results", Schema: messagesSchema,
+			Def: "result_act", Valid: true,
+		}},
+		{"valid/results/navigate_link_click.json", fixtureCase{
+			Rel: "valid/results/navigate_link_click.json", Bucket: "valid/results", Schema: messagesSchema,
+			Def: "result_navigate", Valid: true,
+		}},
+		{"invalid/results/read_page_ref_number.json", fixtureCase{
+			Rel: "invalid/results/read_page_ref_number.json", Bucket: "invalid/results", Schema: messagesSchema,
+			Def: "result_read_page",
+		}},
 	}
 	for _, tt := range tests {
-		got, err := fixtureRule(tt.rel)
+		got, err := fixtureRule(tt.rel, tools)
 		if err != nil {
 			t.Errorf("%s: %v", tt.rel, err)
 		} else if got != tt.want {
 			t.Errorf("%s: got %+v, want %+v", tt.rel, got, tt.want)
 		}
 	}
-	for _, rel := range []string{"valid/x.txt", "other/x.json", "invalid/results/x.json", "valid/mcp/sub/x.json"} {
-		if got, err := fixtureRule(rel); err == nil {
+	for _, rel := range []string{
+		"valid/x.txt", "other/x.json", "invalid/results/x.json", "valid/results/actx.json",
+		"valid/results/nope.json", "valid/mcp/sub/x.json", "valid/results/sub/act.json",
+	} {
+		if got, err := fixtureRule(rel, tools); err == nil {
 			t.Errorf("%s: got %+v, want an error", rel, got)
+		}
+	}
+}
+
+func TestResultTool(t *testing.T) {
+	tests := []struct {
+		stem  string
+		tools []string
+		want  string
+	}{
+		{"act", []string{"act"}, "act"},
+		{"act_dialog", []string{"act"}, "act"},
+		{"act_select_script", []string{"act", "act_select"}, "act_select"},
+		{"read_page", []string{"read", "read_page"}, "read_page"},
+		{"actx", []string{"act"}, ""},
+		{"nope", []string{"act"}, ""},
+		{"_act", []string{"act"}, ""},
+	}
+	for _, tt := range tests {
+		if got := resultTool(tt.stem, tt.tools); got != tt.want {
+			t.Errorf("resultTool(%q, %v) = %q, want %q", tt.stem, tt.tools, got, tt.want)
 		}
 	}
 }
@@ -224,7 +304,7 @@ func TestWalkFixturesFailsOnUnknownPath(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	cases, errs := walkFixtures(root)
+	cases, errs := walkFixtures(root, nil)
 	if len(cases) != 1 || cases[0].Rel != "valid/ok.json" {
 		t.Errorf("cases = %+v, want only valid/ok.json", cases)
 	}
@@ -349,8 +429,14 @@ func TestErrorSourcesMatchSchema(t *testing.T) {
 
 func TestEventNamesMatchSchema(t *testing.T) {
 	sameSet(t, "event names", formConsts(t, TypeEvent, "name"), []string{
-		EventHello, EventClientGone, EventBindResult, EventDebuggerDetached, EventGroupLost,
+		EventHello, EventClientGone, EventBindResult, EventBindPick, EventDebuggerDetached, EventGroupLost,
 		EventCaptchaDetected, EventUserDone, EventDownloadPending, EventDownloadDone,
+	})
+}
+
+func TestDialogTypesMatchSchema(t *testing.T) {
+	sameSet(t, "dialog types", schemaEnum(t, "dialog_type"), []string{
+		DialogAlert, DialogConfirm, DialogPrompt, DialogBeforeUnload,
 	})
 }
 
@@ -400,5 +486,114 @@ func TestProtocolVersionMatchesFixture(t *testing.T) {
 	e := mustDecode(t, readFixture(t, "valid/event_hello_host.json"))
 	if e.V != ProtocolVersion || e.ProtocolVersion != ProtocolVersion {
 		t.Errorf("v = %d, protocol_version = %d, want %d", e.V, e.ProtocolVersion, ProtocolVersion)
+	}
+}
+
+// Every valid fixture holds the current version, so that no fixture names an
+// older wire (schema/README.md, Versions).
+func TestValidFixturesUseProtocolVersion(t *testing.T) {
+	for _, c := range fixturesIn(t, "valid") {
+		e := mustDecode(t, readFixture(t, c.Rel))
+		if e.V != ProtocolVersion {
+			t.Errorf("%s: v = %d, want %d", c.Rel, e.V, ProtocolVersion)
+		}
+		if e.Type == TypeEvent && e.Name == EventHello && e.ProtocolVersion != ProtocolVersion {
+			t.Errorf("%s: protocol_version = %d, want %d", c.Rel, e.ProtocolVersion, ProtocolVersion)
+		}
+	}
+	var found int
+	for _, c := range fixturesIn(t, "valid/mcp") {
+		result, _ := decodeObject(t, readFixture(t, c.Rel))["result"].(map[string]any)
+		v, ok := result["protocol_version"]
+		if !ok {
+			continue
+		}
+		found++
+		if v != float64(ProtocolVersion) {
+			t.Errorf("%s: result.protocol_version = %v, want %d", c.Rel, v, ProtocolVersion)
+		}
+	}
+	if found == 0 {
+		t.Error("no valid/mcp fixture has result.protocol_version")
+	}
+}
+
+// TestSchemaLimits checks the edges of the limits that spec 17.3 sets on refs,
+// frames, states, items, labels, and v.
+func TestSchemaLimits(t *testing.T) {
+	item := func(key string, value any) map[string]any {
+		m := map[string]any{"ref": "e1", "role": "button", "name": "Press me"}
+		m[key] = value
+		return m
+	}
+	page := func(n int) map[string]any {
+		items := make([]any, n)
+		for i := range items {
+			items[i] = item("ref", fmt.Sprintf("e%d", i+1))
+		}
+		return map[string]any{
+			"untrusted": true, "url": "http://127.0.0.1:8765/m2/click.html", "title": "LBA click", "items": items,
+		}
+	}
+	bindPick := func(label string) map[string]any {
+		return map[string]any{
+			"v": ProtocolVersion, "type": TypeEvent, "name": EventBindPick,
+			"browser_id": "<uuid>", "profile_directory": "Profile 1", "label": label,
+		}
+	}
+	groupLost := func(v int) map[string]any {
+		return map[string]any{"v": v, "type": TypeEvent, "name": EventGroupLost, "client": "<pid>", "tab_ids": []int{12, 13}}
+	}
+	const smile = "\U0001F600"
+	tests := []struct {
+		name  string
+		def   string
+		doc   any
+		valid bool
+	}{
+		{"ref e0", "page_item", item("ref", "e0"), false},
+		{"ref e1", "page_item", item("ref", "e1"), true},
+		{"ref e999999", "page_item", item("ref", "e999999"), true},
+		{"ref e1000000", "page_item", item("ref", "e1000000"), false},
+		{"ref e01", "page_item", item("ref", "e01"), false},
+		{"ref number", "page_item", item("ref", 5), false},
+		{"ref selector", "page_item", item("ref", "button.buy"), false},
+		{"frame f0", "page_item", item("frame", "f0"), false},
+		{"frame f1", "page_item", item("frame", "f1"), true},
+		{"frame f12", "page_item", item("frame", "f12"), true},
+		{"state repeated", "page_item", item("state", []string{"focused", "focused"}), false},
+		{"state hidden", "page_item", item("state", []string{"hidden"}), false},
+		{"items 500", "page", page(500), true},
+		{"items 501", "page", page(501), false},
+		{"label empty", "event_bind_pick", bindPick(""), false},
+		{"label 1", "event_bind_pick", bindPick("a"), true},
+		{"label 40", "event_bind_pick", bindPick(strings.Repeat("a", 40)), true},
+		{"label 41", "event_bind_pick", bindPick(strings.Repeat("a", 41)), false},
+		{"label 40 emoji", "event_bind_pick", bindPick(strings.Repeat(smile, 40)), true},
+		{"label 41 emoji", "event_bind_pick", bindPick(strings.Repeat(smile, 41)), false},
+		{"v 1", "event_group_lost", groupLost(1), false},
+		{"v current", "event_group_lost", groupLost(ProtocolVersion), true},
+		{"v later", "event_group_lost", groupLost(ProtocolVersion + 1), true},
+	}
+	resolved := map[string]*jsonschema.Resolved{}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rs := resolved[tt.def]
+			if rs == nil {
+				rs = resolveSchema(t, messagesSchema, tt.def)
+				resolved[tt.def] = rs
+			}
+			raw, err := json.Marshal(tt.doc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = validateRaw(t, rs, raw)
+			if tt.valid && err != nil {
+				t.Errorf("want pass: %v", err)
+			}
+			if !tt.valid && err == nil {
+				t.Error("passed, want a validation failure")
+			}
+		})
 	}
 }

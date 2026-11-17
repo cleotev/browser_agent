@@ -14,7 +14,7 @@ import (
 // fixturesIn returns the fixtures of the named buckets.
 func fixturesIn(t *testing.T, buckets ...string) []fixtureCase {
 	t.Helper()
-	all, errs := walkFixtures(fixturesDir)
+	all, errs := walkFixtures(fixturesDir, schemaResultTools(t))
 	if len(errs) > 0 {
 		t.Fatal(errs)
 	}
@@ -135,16 +135,19 @@ func TestEnvelopeRoundTripValidFixtures(t *testing.T) {
 func TestEnvelopeRoundTripEdgeValues(t *testing.T) {
 	root := resolveSchema(t, messagesSchema, "")
 	tests := []struct{ name, raw string }{
-		{"tab_id 0", `{"v":1,"type":"event","name":"user_done","tab_id":0}`},
-		{"host_pid 0", `{"v":1,"type":"event","name":"hello","from":"host","protocol_version":1,"host_pid":0}`},
-		{"client_path empty", `{"v":1,"type":"event","name":"hello","from":"daemon","protocol_version":1,` +
+		{"tab_id 0", `{"v":2,"type":"event","name":"user_done","tab_id":0}`},
+		{"host_pid 0", `{"v":2,"type":"event","name":"hello","from":"host","protocol_version":2,"host_pid":0}`},
+		{"client_path empty", `{"v":2,"type":"event","name":"hello","from":"daemon","protocol_version":2,` +
 			`"client_name":"c","client_path":"","lists":{}}`},
-		{"extension_version empty", `{"v":1,"type":"event","name":"hello","from":"extension","protocol_version":1,` +
+		{"extension_version empty", `{"v":2,"type":"event","name":"hello","from":"extension","protocol_version":2,` +
 			`"browser_id":"b","extension_version":""}`},
-		{"cdp empty", `{"v":1,"id":"a","type":"response","ok":true,"result":{},"cdp":[]}`},
-		{"inner false", `{"v":1,"id":"a","type":"request","tool":"act","args":{},"inner":false}`},
-		{"label null", `{"v":1,"type":"event","name":"hello","from":"daemon","protocol_version":1,` +
+		{"cdp empty", `{"v":2,"id":"a","type":"response","ok":true,"result":{},"cdp":[]}`},
+		{"inner false", `{"v":2,"id":"a","type":"request","tool":"act","args":{},"inner":false}`},
+		{"label null", `{"v":2,"type":"event","name":"hello","from":"daemon","protocol_version":2,` +
 			`"client_name":"c","client_path":"/p","lists":{},"label":null,"profile_directory":null,"paired":false}`},
+		{"masked false", `{"v":2,"id":"a","type":"response","ok":true,"result":{},"masked":false}`},
+		{"profiles empty", `{"v":2,"type":"event","name":"hello","from":"daemon","protocol_version":2,` +
+			`"client_name":"c","client_path":"/p","lists":{},"profiles":[]}`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -1,1 +1,1 @@
-{"events":[],"browser":{"name":"Google Chrome","label":"Work","os":"macOS","host":"cleo-mac","profile":"Profile 1","chrome_version":"156.0.8078.80"},"result":{"paired":true,"protocol_version":1,"extension_version":"0.1.0","group":[{"id":7,"tab_ids":[12]}],"permissions":"none (M1)"}}
+{"events":[],"browser":{"name":"Google Chrome","label":"Work","os":"macOS","host":"cleo-mac","profile":"Profile 1","chrome_version":"156.0.8078.80"},"result":{"paired":true,"protocol_version":2,"extension_version":"0.1.0","group":[{"id":7,"tab_ids":[12]}],"permissions":"loopback only (M2.1)"}}
