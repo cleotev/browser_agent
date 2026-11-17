@@ -67,6 +67,16 @@ const NOT_VISIBLE: ProtocolError = {
   source: "builtin",
 };
 
+// act dialog with no dialog open (spec 17.3, Dialogs, item 5). Chrome says "No dialog
+// is showing" to Page.handleJavaScriptDialog with none (verified 2026-11-17, Chrome
+// 157.0.8103.79, investigation I2 and I12), as when the person answered it first.
+const NO_DIALOG: ProtocolError = {
+  code: "bad_args",
+  message: "No dialog is open.",
+  fix: "No dialog is open. Call read_page.",
+  source: "builtin",
+};
+
 // Chrome fills in the `*` of its texts, so a row is a substring and not the whole
 // text (verified 2026-11-05 by a string search of the Chrome 156.0.8078.80
 // framework binary). The two session rows are in the Chrome 157.0.8103.79 binary
@@ -82,6 +92,7 @@ const ROWS: ReadonlyArray<readonly [string, Failure | typeof unknownTabError]> =
   ["No node found for given backend id", STALE_REF],
   ["Could not compute box model.", NOT_VISIBLE],
   ["No node found at given location", NOT_VISIBLE],
+  ["No dialog is showing", NO_DIALOG],
   ["Host access is restricted by policy.", POLICY_BLOCKS_PAGE],
   ["This page cannot be scripted due to an ExtensionsSettings policy.", POLICY_BLOCKS_PAGE],
   ["Screenshot capture is restricted by policy.", POLICY_BLOCKS_SCREENSHOTS],
@@ -149,6 +160,14 @@ export function staleRefError(): ProtocolError {
 // The not-visible failure of a DOM command, which the act handler names with its ref.
 export function isNotVisible(error: ProtocolError): boolean {
   return error.code === NOT_VISIBLE.code && error.message === NOT_VISIBLE.message;
+}
+
+export function noDialogError(): ProtocolError {
+  return { ...NO_DIALOG };
+}
+
+export function isNoDialog(error: ProtocolError): boolean {
+  return error.code === NO_DIALOG.code && error.message === NO_DIALOG.message;
 }
 
 export function detachedError(tabId: number): ProtocolError {
