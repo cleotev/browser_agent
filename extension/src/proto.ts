@@ -64,6 +64,20 @@ export const ACT_ACTIONS = [
 ] as const;
 export type ActAction = (typeof ACT_ACTIONS)[number];
 
+// The states of a page item (spec 17.3, Results, item 1). The order is the output
+// order of `state`, and a test pins it to the schema enum.
+export const ITEM_STATES = [
+  "checked",
+  "pressed",
+  "expanded",
+  "selected",
+  "disabled",
+  "focused",
+  "required",
+  "readonly",
+] as const;
+export type ItemState = (typeof ITEM_STATES)[number];
+
 export const EVENT_NAMES = [
   "hello",
   "client_gone",

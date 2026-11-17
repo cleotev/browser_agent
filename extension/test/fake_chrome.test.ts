@@ -388,6 +388,45 @@ test("failMethod fails the next command of its method only, and holdMethods hold
   await assert.rejects(held);
 });
 
+test("a function result answers each session and each call, and may wait", async () => {
+  const chrome = fakeChrome();
+  const debug = chrome.debugger;
+  await debug.attach({ tabId: TAB }, "1.3");
+  debug.attachFrame(TAB, "s1", {});
+  const gate = Promise.withResolvers<void>();
+  const seen: unknown[] = [];
+  let calls = 0;
+  const reply = { nodes: [] as string[] };
+  debug.results.set("A", (target: unknown, params: unknown) => {
+    seen.push([target, params]);
+    calls++;
+    if (calls === 3) return gate.promise.then(() => ({ call: calls }));
+    reply.nodes.push(`call ${calls}`);
+    return reply;
+  });
+  debug.results.set("B", { plain: true });
+
+  const top = await debug.sendCommand({ tabId: TAB }, "A", { depth: 1 });
+  const frame = await debug.sendCommand({ tabId: TAB, sessionId: "s1" }, "A");
+  const held = debug.sendCommand({ tabId: TAB }, "A");
+  let settled = false;
+  void held.then(() => (settled = true));
+  await flush();
+  assert.equal(settled, false);
+  gate.resolve();
+
+  assert.deepEqual(await held, { call: 3 });
+  assert.deepEqual(top, { nodes: ["call 1"] });
+  assert.deepEqual(frame, { nodes: ["call 1", "call 2"] });
+  assert.notEqual(frame, reply, "each reply is a copy");
+  assert.deepEqual(await debug.sendCommand({ tabId: TAB }, "B"), { plain: true });
+  assert.deepEqual(seen, [
+    [{ tabId: TAB }, { depth: 1 }],
+    [{ tabId: TAB, sessionId: "s1" }, undefined],
+    [{ tabId: TAB }, undefined],
+  ]);
+});
+
 const PANEL_FILTER = { contextTypes: ["SIDE_PANEL"] };
 
 function removals(chrome: ReturnType<typeof fakeChrome>) {

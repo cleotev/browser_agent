@@ -33,11 +33,14 @@ import {
 } from "./prompt_router.js";
 import { markCallsLost, recordCall } from "./ring.js";
 import { forgetGroup } from "./store.js";
+import { find } from "./tools/find.js";
 import { navigate } from "./tools/navigate.js";
 import { pageText } from "./tools/pageText.js";
+import { readPage } from "./tools/readPage.js";
 import { screenshot } from "./tools/screenshot.js";
 import { browserStatus } from "./tools/status.js";
 import { tabClose, tabList, tabOpen } from "./tools/tabs.js";
+import { forgetTree } from "./tree.js";
 
 registerTool("browser_status", browserStatus);
 registerTool("tab_open", tabOpen);
@@ -46,6 +49,8 @@ registerTool("tab_list", tabList);
 registerTool("navigate", navigate);
 registerTool("page_text", pageText);
 registerTool("screenshot", screenshot);
+registerTool("read_page", readPage);
+registerTool("find", find);
 registerControl("bind_prompt", handleBindPrompt);
 
 const wake = (): void => {
@@ -74,11 +79,13 @@ onClientUpdate(retitleGroups);
 onDialogOpen(endForDialog);
 chrome.debugger.onDetach.addListener(handleDetach);
 chrome.debugger.onEvent.addListener(handleEvent);
-// A tab close is a detach path, and the tab keeps no dialog mark (spec 17.3, Reset).
+// A tab close is a detach path, and the tab keeps no dialog mark (spec 17.3, Reset)
+// and no generation or ref number (spec 17.3, Refs, record item 8).
 chrome.tabs.onRemoved.addListener((tabId) => {
   resetTab(tabId);
   dropDialogMark(tabId);
   forgetActionEnd(tabId);
+  forgetTree(tabId);
   dropTab(tabId).catch(console.error);
 });
 chrome.tabs.onUpdated.addListener(handleTabUpdated);

@@ -9,6 +9,7 @@ import {
   ERROR_CODES,
   ERROR_SOURCES,
   EVENT_NAMES,
+  ITEM_STATES,
   PROTOCOL_VERSION,
 } from "../dist/proto.js";
 import {
@@ -24,6 +25,7 @@ import {
   readJson,
   resultTool,
   sameSet,
+  SCHEMA_DIR,
   schemaEnum,
   walkFixtures,
   withTempDir,
@@ -164,6 +166,11 @@ test("DETACH_REASONS equals the schema enum", () => {
 
 test("DIALOG_TYPES equals the schema enum", () => {
   sameSet("dialog types", schemaEnum("dialog_type"), DIALOG_TYPES);
+});
+
+test("ITEM_STATES equals the schema enum in order", () => {
+  const states = readJson(join(SCHEMA_DIR, MESSAGES)).$defs.item_state.items.enum;
+  assert.deepEqual([...ITEM_STATES], states);
 });
 
 test("EVENT_NAMES match the event forms", () => {

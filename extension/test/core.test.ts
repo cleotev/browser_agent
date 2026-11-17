@@ -247,7 +247,11 @@ test("Target.attachedToTarget of type iframe adds a child session and its url, a
     { op: "sendCommand", tabId: TAB, sessionId: "s1", method: "Page.enable", params: undefined },
     { op: "sendCommand", tabId: TAB, sessionId: "s1", method: "Target.setAutoAttach", params: AUTO_ATTACH },
   ]);
-  assert.deepEqual(env.mods.tabState.frameSession(TAB, "s1"), { on: new Set(FIRST_ATTACH), parent: undefined });
+  assert.deepEqual(env.mods.tabState.frameSession(TAB, "s1"), {
+    on: new Set(FIRST_ATTACH),
+    parent: undefined,
+    frameId: "S1",
+  });
   assert.deepEqual(env.mods.tabState.frameOf(TAB, "S1"), {
     url: FRAME_URL,
     parentId: undefined,
@@ -267,6 +271,8 @@ test("a nested frame attaches through its parent session, and a repeated event s
   assert.equal(env.chrome.debugger.sentTo("s1").length, 2);
   assert.equal(env.chrome.debugger.sentTo("s2").length, 2);
   assert.equal(env.mods.tabState.frameOf(TAB, "S2").url, `${FRAME_URL}?inner`);
+  assert.equal(env.mods.tabState.frameSession(TAB, "s2").frameId, "S2");
+  assert.equal(env.mods.tabState.frameSession(TAB, "s2").parent, "s1");
 });
 
 test("a target that is not an iframe, an unknown parent session, and a tab with no link change nothing", async (t) => {
@@ -338,7 +344,9 @@ test("a command on a child session that detached gives stale_ref and sends nothi
   assert.equal(env.chrome.debugger.sentTo("s1").filter((entry) => entry.method === METHOD).length, 1);
 });
 
-for (const text of ["Session with given id not found.", "No session with given id"]) {
+// The last text is a frame that goes during its command; on the top session it means a
+// lost tab (cdp.test.ts).
+for (const text of ["Session with given id not found.", "No session with given id", "Detached while handling command."]) {
   test(`Chrome's text for a gone session gives stale_ref: ${text}`, async (t) => {
     const env = await bootCore(t, { frame: (session) => session.send(TAB, METHOD, {}, "s1") });
     await attached(env);

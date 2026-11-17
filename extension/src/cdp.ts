@@ -119,7 +119,8 @@ function listFor(call: ToolCall | undefined, method: string): void {
   if (call !== undefined && !ended.has(call)) call.cdp.push(method);
 }
 
-// The ref table (#129) and the input state (#131) add their hooks here.
+// The input state (#131) adds its hook here. The ref table needs none, because it
+// lives on the state of the link, which resetTab drops.
 export function onResetTab(hook: ResetHook): void {
   resetHooks.push(hook);
 }
@@ -303,11 +304,14 @@ function sessionFor(call: ToolCall): CdpSession {
         if (enable) on?.add(method);
         return reply;
       } catch (thrown) {
+        const failure = mapFailure(thrown, tabId, method);
+        // A frame session that ends under its command is a gone frame, as an ad
+        // frame that reloads (spec 17.3, Reset). Which text Chrome gives then is not
+        // tested live. A detach of the whole tab still reaches the next send.
+        if (sessionId !== undefined && failure === "lost") throw new ToolError(staleSessionError());
         // The link stays for any other failure: Chrome rejects a command before
         // it fires onDetach, and onDetach ignores a tab with no link.
-        if (retried || mapFailure(thrown, tabId, method) !== "retry") {
-          throw await toolError(thrown, tabId, method);
-        }
+        if (retried || failure !== "retry") throw await toolError(thrown, tabId, method);
         if (links.get(tabId) === used) unlink(tabId);
       }
     }
@@ -430,7 +434,7 @@ function frameAttached(
   const info = objectOf(params.targetInfo);
   if (sessionId === "" || info.type !== "iframe" || state.sessions.has(sessionId)) return;
   const targetId = text(info.targetId);
-  const session: FrameSession = { on: new Set(), parent };
+  const session: FrameSession = { on: new Set(), parent, frameId: targetId };
   state.sessions.set(sessionId, session);
   const parentId = state.frames.get(targetId)?.parentId;
   state.frames.set(targetId, { url: text(info.url), parentId, sessionId });

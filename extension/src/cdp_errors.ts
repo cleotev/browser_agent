@@ -54,6 +54,10 @@ const STALE_SESSION: ProtocolError = {
   source: "builtin",
 };
 
+// A ref or a cursor of an older table or document (spec 17.3, Refs, items 2 and 3).
+// The message names nothing from the page.
+const STALE_REF: ProtocolError = { ...STALE_SESSION, message: "The page changed since this ref was read." };
+
 // Chrome fills in the `*` of its texts, so a row is a substring and not the whole
 // text (verified 2026-11-05 by a string search of the Chrome 156.0.8078.80
 // framework binary). The two session rows are in the Chrome 157.0.8103.79 binary
@@ -121,6 +125,10 @@ export function detachAccepted(thrown: unknown): boolean {
 
 export function staleSessionError(): ProtocolError {
   return { ...STALE_SESSION };
+}
+
+export function staleRefError(): ProtocolError {
+  return { ...STALE_REF };
 }
 
 export function detachedError(tabId: number): ProtocolError {

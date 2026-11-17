@@ -1,15 +1,20 @@
 // The CDP state of each attached tab, in worker memory. A new link makes the state,
 // and resetTab drops it, so the next attach starts clean (spec 17.3, Reset). A leaf
-// module: cdp.ts writes it, and the tool handlers read it. The one exception is the
-// shot, which screenshot writes through keepShot.
+// module: cdp.ts writes it, and the tool handlers read it. The exceptions are the
+// shot, which screenshot writes through keepShot, and the stored tree, which tree.ts
+// writes through keepTree.
+
+import type { RefTable } from "./tree.js"; // Type only, so no cycle at run time.
 
 // A frame session from Target.attachedToTarget (spec 17.3, Frames). `on` holds the
 // commands that are on in that session, and the send of cdp.ts reads it, so no
 // enable goes twice (18.1, rule 3). `parent` is the frame session that reported it,
-// absent when the top session reported it. The url is in the frame map.
+// absent when the top session reported it. The url is in the frame map. `frameId` is
+// the target id, which is the id of the frame of an OOPIF.
 export interface FrameSession {
   on: Set<string>;
   parent?: string;
+  frameId: string;
 }
 
 // One frame of the tab. `sessionId` is absent for a frame of the top session.
@@ -41,6 +46,7 @@ export interface TabState {
   // newest one counts, because an old entry of a top frame can stay in the frame map.
   topFrameId?: string;
   shot?: Shot;
+  tree?: RefTable; // The stored tree of this link (spec 17.3, Refs).
 }
 
 const states = new Map<number, TabState>();
@@ -79,18 +85,30 @@ export function frameOf(tabId: number, frameId: string): FrameInfo | undefined {
   return states.get(tabId)?.frames.get(frameId);
 }
 
-// The loader id of the top document. It is absent until a Page.frameNavigated of the
-// top frame since the attach, and the attach starts a new state, so absent still names
-// one document.
+// The loader id of a frame, or of the top document with no `frameId`. It is absent
+// until a Page.frameNavigated of that frame since the attach, and the attach starts a
+// new state, so absent still names one document.
+export function loaderIn(state: TabState, frameId?: string): string | undefined {
+  const id = frameId ?? state.topFrameId;
+  return id === undefined ? undefined : state.frames.get(id)?.loaderId;
+}
+
 export function topLoaderId(tabId: number): string | undefined {
   const state = states.get(tabId);
-  return state?.topFrameId === undefined ? undefined : state.frames.get(state.topFrameId)?.loaderId;
+  return state === undefined ? undefined : loaderIn(state);
 }
 
 // The shot goes only to the state of the link that took it. A tab that lost that link
 // during the call keeps nothing, also when a newer link has a new state.
 export function keepShot(tabId: number, state: TabState | undefined, shot: Shot): void {
   if (state !== undefined && states.get(tabId) === state) state.shot = shot;
+}
+
+// The same rule for the stored tree. False means that the link is gone.
+export function keepTree(tabId: number, state: TabState | undefined, tree: RefTable): boolean {
+  if (state === undefined || states.get(tabId) !== state) return false;
+  state.tree = tree;
+  return true;
 }
 
 // The last screenshot of the tab, only while its document is the top document.

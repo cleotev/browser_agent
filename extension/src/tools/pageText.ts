@@ -4,7 +4,7 @@
 
 import { type CdpSession, withCall } from "../cdp.js";
 import type { ToolHandler } from "../dispatch.js";
-import { ToolError } from "../dispatch.js";
+import { advance, ToolError } from "../dispatch.js";
 import { loadedPage } from "../tab_read.js";
 
 const DEFAULT_MAX_CHARS = 20_000;
@@ -100,17 +100,6 @@ async function readText(session: CdpSession, tabId: number): Promise<{ text: str
   return { text: names.join("\n"), skippedEditable };
 }
 
-// The index `count` code points after `start`. A cut here cannot split a surrogate
-// pair. Unicode counts and not UTF-16 units, so a page that changes between calls
-// cannot put a cursor inside a pair.
-function advance(text: string, start: number, count: number): number {
-  let index = start;
-  for (let left = count; left > 0 && index < text.length; left--) {
-    index += text.codePointAt(index)! > 0xffff ? 2 : 1;
-  }
-  return index;
-}
-
 // The error text repeats no value, because a model can copy a cursor from a page.
 function offsetOf(cursor: string | undefined): number {
   if (cursor === undefined) return 0;
@@ -124,10 +113,12 @@ function offsetOf(cursor: string | undefined): number {
   });
 }
 
-// The cursor is the count of code points already returned, and each call reads the
-// tree again. So the worker keeps no state, and the text can shift if the page
-// changes. `skipped_editable` is for the whole tree of this call and not for the slice,
-// so each page of a walk has it. The daemon checks the cap on `max_chars`.
+// The cursor is the count of code points already returned (Unicode counts and not
+// UTF-16 units, so a page that changes between calls cannot put a cursor inside a
+// pair), and each call reads the tree again. So the worker keeps no state, and the
+// text can shift if the page changes. `skipped_editable` is for the whole tree of
+// this call and not for the slice, so each page of a walk has it. The daemon checks
+// the cap on `max_chars`.
 export const pageText: ToolHandler = (call) =>
   withCall(call, async (session) => {
     const tabId = call.args.tab_id as number;
