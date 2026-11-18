@@ -53,10 +53,19 @@ type pipeRun struct {
 	cdp   *cdpClient
 }
 
+// sameKeyFlag makes a flagged run use the key of a normal start for the hashes of the
+// tracked preferences. With no flag, Chrome 158 resets the extensions of the setup run
+// at the next start. test/gate/README.md, "Chrome 158 and the tracked preferences"
+// (#196), has the live runs. Chrome keeps only the last --disable-features of an argv
+// (from general knowledge, unverified), so put any other feature to disable in this
+// one flag.
+const sameKeyFlag = "--disable-features=KeychainKeyProviderUserDataDirProtection"
+
 // pipeArgs returns the argv of a flagged run. These flags stay in test code. The
 // lba binary never uses them.
 func pipeArgs(data, profile string) []string {
-	args := []string{"--user-data-dir=" + data, "--remote-debugging-pipe", "--enable-unsafe-extension-debugging"}
+	args := []string{"--user-data-dir=" + data, "--remote-debugging-pipe", "--enable-unsafe-extension-debugging",
+		sameKeyFlag}
 	if profile != "" {
 		args = append(args, "--profile-directory="+profile)
 	}

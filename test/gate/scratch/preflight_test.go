@@ -23,9 +23,11 @@ func TestVersionRule(t *testing.T) {
 		{"156.0.0.0", true, false},
 		{"156.0.8078.79", true, false},
 		{"156.0.8078.80", true, false},
-		{"156.0.8078.81", true, true},
-		{"156.1.0.0", true, true},
-		{"157.0.0.0", true, true},
+		{"157.0.8103.79", true, false},
+		{"158.0.8127.36", true, false},
+		{"158.0.8127.37", true, true},
+		{"158.1.0.0", true, true},
+		{"159.0.0.0", true, true},
 		{"", false, false},
 		{"garbage", false, false},
 		{"156.0.8078", false, false},
@@ -171,11 +173,11 @@ func TestPreflightOldChrome(t *testing.T) {
 
 func TestPreflightNewerChromeNotes(t *testing.T) {
 	o, out, _ := preflightBed(t)
-	o.Chrome, _ = gatetest.FakeApp(t, "157.0.0.0")
+	o.Chrome, _ = gatetest.FakeApp(t, "159.0.0.0")
 	if err := Preflight(o); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), "PASS Chrome version: 157.0.0.0, newer than the tested") {
+	if !strings.Contains(out.String(), "PASS Chrome version: 159.0.0.0, newer than the tested 158.0.8127.36") {
 		t.Errorf("output = %q", out.String())
 	}
 }

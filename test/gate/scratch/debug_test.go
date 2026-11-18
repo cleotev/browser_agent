@@ -79,8 +79,11 @@ func TestDebugEvaluatesEachFile(t *testing.T) {
 			t.Errorf("%q ran in session %q", e.Expr, e.Session)
 		}
 	}
-	if !slices.Contains(list[0].Argv, "--remote-debugging-pipe") {
-		t.Errorf("argv = %q", list[0].Argv)
+	// A debug run writes the profile too, so it keeps the key of a normal start (#196).
+	for _, flag := range []string{"--remote-debugging-pipe", sameKeyWant} {
+		if !slices.Contains(list[0].Argv, flag) {
+			t.Errorf("argv = %q, want %s", list[0].Argv, flag)
+		}
 	}
 	if records, err := ReadRecords(b.l); err != nil || len(records) != 0 {
 		t.Errorf("records = %+v, %v", records, err)

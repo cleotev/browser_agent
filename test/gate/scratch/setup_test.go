@@ -49,7 +49,7 @@ func TestSetupHappyPathSequence(t *testing.T) {
 	}
 	list := gatetest.ReadLog(t, b.log)
 	wantArgv := []string{"--user-data-dir=" + b.l.Data(), "--remote-debugging-pipe",
-		"--enable-unsafe-extension-debugging", "about:blank"}
+		"--enable-unsafe-extension-debugging", sameKeyWant, "about:blank"}
 	if !slices.Equal(list[0].Argv, wantArgv) {
 		t.Errorf("argv = %q, want %q", list[0].Argv, wantArgv)
 	}
@@ -93,10 +93,15 @@ func TestSetupProfileFlag(t *testing.T) {
 		t.Fatal(err)
 	}
 	argv := gatetest.ReadLog(t, b.log)[0].Argv
-	if !slices.Contains(argv, "--profile-directory=Profile 3") {
-		t.Errorf("argv = %q", argv)
+	for _, flag := range []string{"--profile-directory=Profile 3", sameKeyWant} {
+		if !slices.Contains(argv, flag) {
+			t.Errorf("argv = %q, want %s", argv, flag)
+		}
 	}
 }
+
+// sameKeyWant is sameKeyFlag written out, so a change of the constant fails here (#196).
+const sameKeyWant = "--disable-features=KeychainKeyProviderUserDataDirProtection"
 
 // cdpEntry returns the one CDP entry of a method.
 func cdpEntry(t *testing.T, list []gatetest.Entry, method string) gatetest.Entry {
