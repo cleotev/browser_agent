@@ -200,9 +200,10 @@ type cc7Event struct {
 	Name string `json:"name"`
 }
 
-// cc7GroupItem is one group item of browser_status.
+// cc7GroupItem is one group item of browser_status. The daemon writes a null id for a
+// group with no id (groupItem in internal/daemon), which is no id to compare.
 type cc7GroupItem struct {
-	ID     int   `json:"id"`
+	ID     *int  `json:"id"`
 	TabIDs []int `json:"tab_ids"`
 }
 
@@ -244,13 +245,16 @@ func cc7Opened(l callList, save, what string, reasons *[]string) int {
 }
 
 // cc7GroupOf returns the id of the group of a browser_status block that holds tab, or
-// -1, and the ids of all its groups.
+// -1, and the ids of all its groups. A group with a null id counts in neither.
 func cc7GroupOf(b cc7Block, tab int) (int, []int) {
 	id, ids := -1, []int{}
 	for _, g := range b.Result.Group {
-		ids = append(ids, g.ID)
+		if g.ID == nil {
+			continue
+		}
+		ids = append(ids, *g.ID)
 		if slices.Contains(g.TabIDs, tab) {
-			id = g.ID
+			id = *g.ID
 		}
 	}
 	return id, ids
@@ -436,11 +440,11 @@ func cc7Within(p *cc7Part, tool string, n int, what, answer string, limit int) [
 // cc7Group judges a group close (T5, UC2). The tab_list after it starts with group_lost
 // (the check of CC5), and the next tab_open gets a group with a new id.
 func cc7Group(p *cc7Part) []string {
-	_, reasons := lostReasons(p.files[cc7Calls], p.files[cc7Out], p.client)
 	l, why := p.list(cc7Calls, cc7Out)
 	if why != "" {
-		return append(reasons, why)
+		return []string{why}
 	}
+	_, reasons := lostReasons(p.files[cc7Calls], p.files[cc7Out], p.client)
 	before, okBefore := cc7Step(l, cc7Status, "the browser_status before the close", &reasons)
 	tab := cc7Opened(l, cc7Open, "the tab_open after the close", &reasons)
 	after, okAfter := cc7Step(l, cc7After, "the browser_status after the tab_open", &reasons)
@@ -564,19 +568,29 @@ func cc7Orphan(p *cc7Part, what string) []string {
 // cc7Titles checks that the header of the client read agent in the before file and
 // disconnected, and not agent, in the after file.
 func cc7Titles(p *cc7Part, before, after, what string) []string {
-	agent, gone := cc5Agent+p.client, cc5Disconnected+p.client
+	agent := cc5Agent + p.client
 	var reasons []string
 	// With no live title first, a read after says nothing of the retitle.
 	if !cc5Header(p.files[before], agent) {
 		reasons = append(reasons, fmt.Sprintf("no header %s in %s, so the reads are no evidence", agent, before))
 	}
-	switch {
-	case cc5Header(p.files[after], agent):
-		reasons = append(reasons, fmt.Sprintf("the group of %s still reads %s after %s", p.client, agent, what))
-	case !cc5Header(p.files[after], gone):
-		reasons = append(reasons, fmt.Sprintf("no header %s after %s", gone, what))
+	if why := cc7Retitled(p, after, what); why != "" {
+		reasons = append(reasons, why)
 	}
 	return reasons
+}
+
+// cc7Retitled checks that the header of the client reads disconnected, and not agent, in
+// a read after what. It returns why not, or "".
+func cc7Retitled(p *cc7Part, file, what string) string {
+	agent, gone := cc5Agent+p.client, cc5Disconnected+p.client
+	switch {
+	case cc5Header(p.files[file], agent):
+		return fmt.Sprintf("the group of %s still reads %s after %s", p.client, agent, what)
+	case !cc5Header(p.files[file], gone):
+		return fmt.Sprintf("no header %s after %s", gone, what)
+	}
+	return ""
 }
 
 // cc7Client judges a client exit and a new daemon with the same name (UC29). The group of
@@ -615,11 +629,8 @@ func cc7Client(p *cc7Part) []string {
 		p.fact("group %d, then %d", g1, g2)
 	}
 	agent, gone := cc5Agent+p.client, cc5Disconnected+p.client
-	switch {
-	case cc5Header(p.files[cc7GoneAX], agent):
-		add("the group of the first daemon still reads %s after its exit", agent)
-	case !cc5Header(p.files[cc7GoneAX], gone):
-		add("no header %s after the exit of the first daemon", gone)
+	if why := cc7Retitled(p, cc7GoneAX, "the exit of the first daemon"); why != "" {
+		add("%s", why)
 	}
 	if !cc5Header(p.files[cc7AfterAX], agent) || !cc5Header(p.files[cc7AfterAX], gone) {
 		add("%s does not have both a header %s for the new daemon and %s for the first", cc7AfterAX, agent, gone)

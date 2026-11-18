@@ -13,7 +13,8 @@
 # The state files in $M1STUB_DIR: cc7-menu (the menu of the toolbar button is open),
 # cc7-stopped (the agent is stopped, which browser_status of the probe cc7-stop reads),
 # cc7-bubble (the bubble of a group header is open), cc7-closed (the group of cc7-group
-# left the strip), cc7-dragged, cc7-ext (chrome://extensions shows), cc7-host (the pid of
+# left the strip), cc7-dragged, cc7-windows (the count of key cmd+n), cc7-ext
+# (chrome://extensions shows), cc7-host (the pid of
 # the host), cc7-chrome (the pid of the Chrome that pgrep was asked about), and
 # cc7-reads-<client> (the count of the header reads of a client).
 set -eu
@@ -76,7 +77,15 @@ tree() {
   echo '[6] role=AXButton depth=13 AXTitle="Inspect"'
 }
 
+# windows lists the windows front first: one more for each key cmd+n, then the window
+# of the drag, then the first window.
 windows() {
+  local n=0
+  [ ! -e "$dir/cc7-windows" ] || n=$(cat "$dir/cc7-windows")
+  while [ "$n" -gt 0 ]; do
+    echo "id=$((20 + n)) x=100 y=125 w=1000 h=700 scale=2 layer=0 onscreen=true"
+    n=$((n - 1))
+  done
   [ ! -e "$dir/cc7-dragged" ] || echo 'id=12 x=300 y=225 w=1200 h=800 scale=2 layer=0 onscreen=true'
   echo 'id=7 x=0 y=25 w=1200 h=800 scale=2 layer=0 onscreen=true'
   echo 'id=9 x=1100 y=0 w=90 h=20 scale=2 layer=3 onscreen=true'
@@ -130,8 +139,9 @@ ui() {
       echo 'released'
       : > "$dir/cc7-dragged"
       ;;
-    'key cmd+n' | 'key return' | 'type chrome://'*) ;;
-    'press --role AXButton --name Stop --index 1') ;; # The Stop after the scope of aaaa.
+    'key cmd+n') next cc7-windows > /dev/null ;;
+    'key return' | 'type chrome://'*) ;;
+    'click-on --role AXButton --name Stop --index 1') ;; # The Stop after the scope of aaaa.
     'press --menu --role AXMenuItem --name Extensions') exit 5 ;;
     'list --menu --role AXMenuItem --name Extensions')
       echo '[0] role=AXMenuItem depth=2 AXTitle="Extensions"'

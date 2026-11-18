@@ -70,10 +70,12 @@
 #           4 probe: read_page on the old tab (unknown_tab).
 #   worker  1 probe: tab_open m2/buttons.html, find "Hold me". uidrive: list the header.
 #           2 uidrive: activate, key cmd+n (a new window, so no key reaches a tab of an
-#             agent), type chrome://serviceworker-internals, key return. Then list the
+#             agent), windows until the new window is in front, activate, type
+#             chrome://serviceworker-internals, key return. Then list the
 #             whole tree until a Stop button follows the row of the scope
-#             chrome-extension://<id>/, and press --role AXButton --name Stop --index <n>
-#             of that button. The session store stays.
+#             chrome-extension://<id>/, and click-on --role AXButton --name Stop --index
+#             <n> of that button (a web page, where a press fires no event). The session
+#             store stays.
 #           3 browser_status until a new host links (the alarm wakes the worker in 30 s at
 #             most). uidrive: list the header until it reads disconnected · .
 #           4 probe: act click on the ref of the old worker (unknown_tab, and no input
@@ -236,10 +238,8 @@ cc7_prereqs() {
 
 cc7_open() { printf '{"call":"tab_open","args":{"url":"%s"},"timeout":"40s","save":"%s"}' "$(cc1_page "$1")" "${2:-tab}"; }
 
-# cc7_call <tool> <args after tab_id> <save> prints one call on the tab of the list.
-cc7_call() { printf '{"call":"%s","args":{"tab_id":"$tab.tab_id",%s},"timeout":"40s","save":"%s"}' "$1" "$2" "$3"; }
-
-cc7_read() { cc7_call read_page '"filter":"interactive"' "$1"; }
+# cc7_read <save> prints a read_page of the interactive items, by cc4_call of cc4.sh.
+cc7_read() { cc4_call read_page '"filter":"interactive"' "$1"; }
 
 # cc7_plain <tool> <save> prints a call with no args, the minimal payload of tab_list.
 cc7_plain() { printf '{"call":"%s","timeout":"40s","save":"%s"}' "$1" "$2"; }
@@ -251,13 +251,13 @@ cc7_list() {
   local d=$2
   case $1 in
     cancel)
-      printf '%s,%s,%s,%s,%s,%s' "$(cc7_open "$CC7_PAGE")" "$(cc7_read read)" "$(cc7_call act "$CC7_PAD" click)" \
-        "$(cc7_wait "$d/go")" "$(cc7_call act "$CC7_PAD" after)" "$(cc7_read next)"
+      printf '%s,%s,%s,%s,%s,%s' "$(cc7_open "$CC7_PAGE")" "$(cc7_read read)" "$(cc4_call act "$CC7_PAD" click)" \
+        "$(cc7_wait "$d/go")" "$(cc4_call act "$CC7_PAD" after)" "$(cc7_read next)"
       ;;
     resume)
-      printf '%s,%s,%s,%s,%s,%s,%s,%s' "$(cc7_open m2/dialog.html)" "$(cc7_call find '"query":"Ask"' ask)" \
-        "$(cc7_call act '"action":"click","ref":"$ask.page.matches.0.ref"' click)" "$(cc7_wait "$d/go")" \
-        "$(cc7_read read)" "$(cc7_call act '"action":"dialog","accept":true' answer)" "$(cc7_wait "$d/answered")" "$(cc7_read next)"
+      printf '%s,%s,%s,%s,%s,%s,%s,%s' "$(cc7_open m2/dialog.html)" "$(cc4_call find '"query":"Ask"' ask)" \
+        "$(cc4_call act '"action":"click","ref":"$ask.page.matches.0.ref"' click)" "$(cc7_wait "$d/go")" \
+        "$(cc7_read read)" "$(cc4_call act '"action":"dialog","accept":true' answer)" "$(cc7_wait "$d/answered")" "$(cc7_read next)"
       ;;
     group)
       printf '%s,%s,%s,%s,%s,%s,%s' "$(cc7_open state.html)" "$(cc7_open hidden.html tab2)" "$(cc7_plain browser_status status)" \
@@ -266,8 +266,8 @@ cc7_list() {
     drag) printf '%s,%s,%s,%s' "$(cc7_open m2/empty.html)" "$(cc7_plain tab_list list)" "$(cc7_wait "$d/go")" "$(cc7_plain tab_list moved)" ;;
     host) printf '%s,%s,%s,%s' "$(cc7_open text.html)" "$(cc7_read read)" "$(cc7_wait "$d/go")" "$(cc7_read old)" ;;
     worker)
-      printf '%s,%s,%s,%s' "$(cc7_open "$CC7_PAGE")" "$(cc7_call find '"query":"Hold me"' hold)" "$(cc7_wait "$d/go")" \
-        "$(cc7_call act '"action":"click","ref":"$hold.page.matches.0.ref"' old)"
+      printf '%s,%s,%s,%s' "$(cc7_open "$CC7_PAGE")" "$(cc4_call find '"query":"Hold me"' hold)" "$(cc7_wait "$d/go")" \
+        "$(cc4_call act '"action":"click","ref":"$hold.page.matches.0.ref"' old)"
       ;;
     client) printf '%s,%s' "$(cc7_open text.html)" "$(cc7_plain browser_status status)" ;;
     reload) printf '%s,%s,%s' "$(cc7_open text.html)" "$(cc7_wait "$d/go")" "$(cc7_plain tab_list list)" ;;
@@ -385,12 +385,27 @@ cc7_pick_press() {
   cc2_ui press "$@" --index "$index" >> "$LBA_GATE_OUT/uidrive.log" 2>&1
 }
 
+# cc7_front_window prints the id of the front window of the scratch Chrome, which uidrive
+# windows lists first, or nothing.
+cc7_front_window() {
+  local line
+  line=$(cc2_ui windows 2>> "$LBA_GATE_OUT/uidrive.log" | grep -m 1 'layer=0 onscreen=true') || return 0
+  printf '%s\n' "${line%% *}"
+}
+
+# cc7_window_moved <id> is true once the front window is another one than id.
+cc7_window_moved() { [ "$(cc7_front_window)" != "$1" ]; }
+
 # cc7_new_window <address> opens the address in a new window of the scratch Chrome, so
-# no key reaches a tab of an agent.
+# no key reaches a tab of an agent. The keys of the address wait until the new window is
+# in front, because uidrive guards the pid and not the window.
 cc7_new_window() {
-  local log=$LBA_GATE_OUT/uidrive.log
+  local log=$LBA_GATE_OUT/uidrive.log front
   cc4_front
+  front=$(cc7_front_window)
   cc2_ui key cmd+n >> "$log" 2>&1 || m1_fail "uidrive key cmd+n exited with $?"
+  cc7_until "$CC7_TRIES" cc7_window_moved "$front" || m1_fail "no new window in front after cmd+n"
+  cc4_front
   cc2_ui type "$1" >> "$log" 2>&1 || m1_fail "uidrive type $1 exited with $?"
   cc2_ui key return >> "$log" 2>&1 || m1_fail "uidrive key return exited with $?"
 }
@@ -519,14 +534,21 @@ cc7_sw_index() {
 
 # cc7_sw_stop stops the worker of the extension on chrome://serviceworker-internals. That
 # the page has a Stop button for each running worker after its scope is general
-# knowledge, not verified: sw.ax keeps the page for G2.
+# knowledge, not verified: sw.ax keeps the page for G2. The button is on a web page, where
+# a press fires no event (test/gate/README.md, Press and click), so this is a click-on,
+# and a refused guard brings the scratch Chrome forward once, as in cc7_ext_reload.
 cc7_sw_stop() {
-  local index rc=0
+  local index rc=0 log=$LBA_GATE_OUT/uidrive.log
   cc7_new_window "$CC7_SW_PAGE"
   index=$(cc7_until "$CC7_TRIES" cc7_sw_index "$1/sw.ax") ||
     m1_fail "no Stop button after the scope of the extension on $CC7_SW_PAGE, see sw.ax"
-  cc2_ui press --role AXButton --name Stop --index "$index" >> "$LBA_GATE_OUT/uidrive.log" 2>&1 || rc=$?
-  [ "$rc" = 0 ] || m1_fail "uidrive press Stop --index $index exited with $rc"
+  cc2_ui click-on --role AXButton --name Stop --index "$index" >> "$log" 2>&1 || rc=$?
+  if [ "$rc" = 3 ]; then
+    cc4_front
+    rc=0
+    cc2_ui click-on --role AXButton --name Stop --index "$index" >> "$log" 2>&1 || rc=$?
+  fi
+  [ "$rc" = 0 ] || m1_fail "uidrive click-on Stop --index $index exited with $rc"
 }
 
 # cc7_worker: a worker restart that keeps the session store, and the act on a ref of the
@@ -560,7 +582,9 @@ cc7_client() {
   cc2_probe "$first" "$(cc7_list client "$d")" --client-name "$name"
   cc7_reply "$first" 2
   : > "$LBA_GATE_OUT/$first.done"
-  cc7_until "$CC7_TRIES" cc5_ended "$first" || m1_fail "no end line of $first after its stdin close"
+  # cc5_until polls as long as cc5.sh does for the same end, above the 5 s exit wait of
+  # the probe.
+  cc5_until cc5_ended "$first" || m1_fail "no end line of $first after its stdin close"
   cc7_header "$name" "$d/gone.ax" "disconnected · $name"
   cc2_probe "$second" "$(cc7_list client "$d")" --client-name "$name"
   cc7_reply "$second" 2
