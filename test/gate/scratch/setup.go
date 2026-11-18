@@ -53,10 +53,20 @@ type pipeRun struct {
 	cdp   *cdpClient
 }
 
+// sameKeyFlag makes a flagged run encrypt the hashes of the tracked preferences with
+// the key of a normal start. With --user-data-dir, Chrome 158 uses a key bound to the
+// data folder (prefix v11), and a normal start uses the default key (prefix v10). The
+// normal start cannot check the v11 hashes, so it resets each tracked preference that
+// has a value: the extensions of the setup run and developer mode. test/gate/README.md
+// has the live runs under Chrome 158 and the tracked preferences (#196). An older
+// Chrome ignores a feature name that it does not know (from general knowledge).
+const sameKeyFlag = "--disable-features=KeychainKeyProviderUserDataDirProtection"
+
 // pipeArgs returns the argv of a flagged run. These flags stay in test code. The
 // lba binary never uses them.
 func pipeArgs(data, profile string) []string {
-	args := []string{"--user-data-dir=" + data, "--remote-debugging-pipe", "--enable-unsafe-extension-debugging"}
+	args := []string{"--user-data-dir=" + data, "--remote-debugging-pipe", "--enable-unsafe-extension-debugging",
+		sameKeyFlag}
 	if profile != "" {
 		args = append(args, "--profile-directory="+profile)
 	}

@@ -37,7 +37,7 @@ func TestMain(m *testing.M) {
 }
 
 // testedVersion passes the version check with no note.
-const testedVersion = "156.0.8078.80"
+const testedVersion = "158.0.8127.36"
 
 // bed is one prepared scratch run for the real program.
 type bed struct {
