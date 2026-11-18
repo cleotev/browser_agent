@@ -94,11 +94,16 @@ function noActionError(action: string): ProtocolError {
   };
 }
 
-// The guard of the frame of a target (spec 17.3, Guard, item 1). A frame with no url
-// in the frame map is not a local test page.
+// A frame is a local test page: its url in the frame map is on a loopback host. A frame
+// with no url there is not.
+function localFrame(tabId: number, frameId: string): boolean {
+  return isLoopback(frameOf(tabId, frameId)?.url);
+}
+
+// The guard of the frame of a target (spec 17.3, Guard, item 1).
 export function guardFrame(tabId: number, frameId: string | undefined): void {
   if (frameId === undefined) return; // The top page passed the gate of dispatch.
-  if (!isLoopback(frameOf(tabId, frameId)?.url)) throw new ToolError(siteNotAllowedError());
+  if (!localFrame(tabId, frameId)) throw new ToolError(siteNotAllowedError());
 }
 
 // The guard of the frame of a node of a session: the top session has no frame.
@@ -377,7 +382,7 @@ function focusUnknownError(): ProtocolError {
 // gives focusUnknownError.
 async function guardFocus(session: CdpSession, tabId: number): Promise<void> {
   const sessions = stateOf(tabId)?.sessions.values() ?? [];
-  if ([...sessions].every(({ frameId }) => isLoopback(frameOf(tabId, frameId)?.url))) return;
+  if ([...sessions].every(({ frameId }) => localFrame(tabId, frameId))) return;
   const { units } = await readNodes(session, tabId);
   let unit: UnitTree | undefined = units[0];
   // A frame owner leads to another unit, so the walk has at most one step for each.

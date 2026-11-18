@@ -482,9 +482,14 @@ export function nodeOf(
   return undefined;
 }
 
-// The row of a node of the stored tree, by its session and its backend node id.
+// The row of a node of the stored tree, by its session and its backend node id, if the
+// row is of the current document: a new loader id means a new document, whose backend
+// node ids can repeat (as in resolveRef).
 export function rowOf(tabId: number, sessionId: string | undefined, backendNodeId: number): Row | undefined {
-  return tableOf(tabId)?.rows.find((row) => row.backendNodeId === backendNodeId && row.sessionId === sessionId);
+  const state = stateOf(tabId);
+  const row = state?.tree?.rows.find((entry) => entry.backendNodeId === backendNodeId && entry.sessionId === sessionId);
+  if (state === undefined || row === undefined) return undefined;
+  return inPlace(state, row) && row.loaderId === loaderIn(state, row.frameId) ? row : undefined;
 }
 
 // The value of a row: at most VALUE_LIMIT code points.
