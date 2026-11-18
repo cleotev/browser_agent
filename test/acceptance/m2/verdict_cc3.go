@@ -89,9 +89,9 @@ func CC3Verdict(dir string) (line string, pass bool, facts string) {
 }
 
 // cc3Run is the evidence of one run, read: the call list and the probe output by save
-// name, as for a client of CC4, the server log, and the rows of windows.ax.
+// name, the server log, and the rows of windows.ax.
 type cc3Run struct {
-	cc4List
+	callList
 	log  []byte
 	rows []cc4Row
 }
@@ -130,11 +130,11 @@ type cc3Block struct {
 // cc3Reasons returns the reasons of a CC3 FAIL from the evidence files, in the order of
 // the claim, and the facts of the tabs. No reasons is CC3 PASS.
 func cc3Reasons(files map[string][]byte) (reasons []string, facts string) {
-	list, err := cc4ReadList(files[CC3CallsFile], files[CC3ProbeFile])
+	list, err := readCallList(files[CC3CallsFile], files[CC3ProbeFile])
 	if err != nil {
 		return []string{"the call list cannot be read: " + err.Error()}, ""
 	}
-	r := cc3Run{cc4List: list, log: files[CC3ServerFile], rows: cc4Rows(files[CC3WindowsFile])}
+	r := cc3Run{callList: list, log: files[CC3ServerFile], rows: cc4Rows(files[CC3WindowsFile])}
 	add := func(format string, args ...any) { reasons = append(reasons, fmt.Sprintf(format, args...)) }
 	keep := func(why string) {
 		if why != "" {
@@ -237,12 +237,8 @@ func (r cc3Run) port() (string, string) {
 // as the name of the step.
 func (r cc3Run) answered(save, what string) (cc3Block, string) {
 	var b cc3Block
-	step, ok := r.steps[save]
-	if !ok {
-		return b, what + ": no step " + save + " in the call list"
-	}
-	if why := r.out.block(step, &b); why != "" {
-		return cc3Block{}, fmt.Sprintf("%s: %s at step %d", what, why, step)
+	if why := r.block(save, &b); why != "" {
+		return cc3Block{}, what + ": " + why
 	}
 	if b.Code != "" {
 		return b, what + " ended with " + b.Code
