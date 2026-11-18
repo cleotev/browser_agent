@@ -1,6 +1,6 @@
 # Developer setup
 
-These steps set up a development copy of the LBA extension in Chrome. The first release is macOS arm64 and Google Chrome only. They also register the program and add the MCP client entry. Do the sections in order, through "MCP client entry". The last section is only for a move or a removal.
+These steps set up a development copy of the LBA extension in Chrome. The first release is macOS arm64 and Google Chrome only. They also register the program and add the MCP client entry. Do the sections in order, through "MCP client entry". The sections after it are for later use: the config file, Stop and Resume, the faults of the M2.1 tools, a new build, and a move or a removal.
 
 ## Extension ID
 
@@ -10,10 +10,10 @@ Extension ID: `agmbedgicndepfbaimjnlidgbflgijio`
 
 ## Clone
 
-The repository is private, so you need a GitHub account with access. The work for M1 is on the branch `m1`.
+The repository is private, so you need a GitHub account with access. The work for M2.1 is on the branch `m2.1`.
 
 ```sh
-git clone --branch m1 https://github.com/cleotev/browser_agent.git
+git clone --branch m2.1 https://github.com/cleotev/browser_agent.git
 cd browser_agent
 ```
 
@@ -30,6 +30,8 @@ make build
 Git ignores `extension/dist/`, so build before you load the extension. The manifest points to `dist/worker.js`, and Chrome cannot start the worker if this file is missing.
 
 `make build` writes the program `lba` in the repository root. Git ignores this file too. The first build needs the network, because Go gets its modules and `npm ci` gets the packages of the extension.
+
+If an older build of LBA already runs on this computer, also do "After a new build" after `make build`.
 
 Chrome must be version 125 or later (`minimum_chrome_version` in the manifest). Only `make gate-tools` and the gate targets that depend on it need `swiftc`. The build and the load steps do not. `swiftc` comes with the Xcode Command Line Tools (from general knowledge).
 
@@ -122,12 +124,21 @@ claude mcp add --scope user lba -- "$PWD/lba" mcp
 
 The command form comes from `claude mcp add --help` (verified 2026-11-05). No run of this entry with `lba` is recorded yet.
 
-To check the entry, start a new client session, open Chrome in one profile that has the extension, and ask the client to call `browser_status`. The result has a `browser` key (`name`, `label`, `os`, `host`, `profile`, `chrome_version`) and a `result` key (`paired`, `protocol_version`, `extension_version`, `group`, `permissions`), and `label` and `profile` are `null` for an unpaired browser. An unpaired browser still runs the tools. `paired` stays `false` until you confirm the prompt that `browser_launch` opens (spec section 17.1, Bind).
+To check the entry, start a new client session, open Chrome in one profile that has the extension, and ask the client to call `browser_status`. The result has a `browser` key (`name`, `label`, `os`, `host`, `profile`, `chrome_version`) and a `result` key (`paired`, `protocol_version`, `extension_version`, `group`, `permissions`), and `label` and `profile` are `null` for an unpaired browser. In M2.1, `protocol_version` is 2, and `permissions` is `"loopback only (M2.1)"`. While the agent is stopped, `result` also has `stopped: true` (see "Stop and Resume"). An unpaired browser still runs the tools.
+
+Two actions bind a browser and set `paired` to `true`. One is a confirm of the prompt that `browser_launch` opens (spec section 17.1, Bind). The other is a profile pick in the side panel, which counts as the confirm (spec section 17.3, Profile pick, item 4):
+
+1. Click the LBA icon in the toolbar to open the side panel.
+2. In the block "This browser", click "Pick a profile". If a profile is already recorded, click "Change".
+3. Select the profile of this browser, and type a label of 1 to 40 characters.
+4. Click "Save".
+
+`browser_status` then shows the label in `label`. A pick needs a running MCP client. With no client, the button is off, and the panel shows "Start an MCP client, then pick again."
 
 - `no_browser`: no connected browser. Check that Chrome is open in a profile that has the extension, and that you did "Register the program" and "Restart Chrome".
 - `ambiguous_browser`: two connected browsers and no choice. Follow the `fix` text. With two unpaired browsers, it says to close the windows of the other profile.
 
-M1 has seven tools: `browser_status`, `browser_launch`, `tab_open`, `tab_close`, `tab_list`, `navigate`, and `page_text`.
+M2.1 has twelve tools. Seven come from M1: `browser_status`, `browser_launch`, `tab_open`, `tab_close`, `tab_list`, `navigate`, and `page_text`. Five are new: `read_page`, `find`, `act`, `wait_for`, and `screenshot`. `screenshot` is in the tool list only with screenshots on, and `browser_launch` only with `launch` on, which is the default (see "Config file"). So the default list has eleven tools.
 
 ### Hermes
 
@@ -148,6 +159,60 @@ mcp_servers:
 - Leave the built-in `browser` toolset out of the `-t` list. It owns `browser_navigate`, `browser_click`, `browser_snapshot`, and `browser_type`, and Hermes drops an MCP tool whose name a built-in toolset owns. Whether a built-in name matches `browser_status` or `browser_launch` is unverified (spec section 11).
 - If no server shows, run `hermes mcp test lba` first. The Hermes venv needs the `mcp` Python SDK.
 - `/reload-mcp` reloads the entry. `tools.tool_search.enabled: off` sends every tool eagerly.
+
+## Config file
+
+`lba mcp` reads the file `~/.config/lba/config` when it starts. With `LBA_HOME` set, the file is `$LBA_HOME/config`. `LBA_HOME` must be an absolute path. A missing file is normal. Each line is a key, `=`, and a value: `true`, `false`, an integer, or a double-quoted string. Blank lines and `#` comments are allowed. A bad line or an unknown key gives one warning on stderr, and the other lines still apply.
+
+| Key | Flag of `lba mcp` | Default | Meaning |
+|---|---|---|---|
+| `screenshots` | `--screenshots` | `false` | `true` adds the tool `screenshot` to the tool list. |
+| `quiet_ms` | `--quiet-ms` | `1500` | The limit, in ms, of the wait for a quiet page after `act`, `navigate`, and `wait_for`. 0 to 10,000. A larger value becomes 10,000, with a warning. |
+| `launch` | none | `true` | `false` removes `browser_launch` from the tool list. |
+| `profile` | `--profile` | no choice | A profile folder, such as `Default`. With a choice, only the browser whose pairing record has that folder counts (spec section 17.1, Browser choice). |
+
+The order is: the `quiet_ms` of an `act` call, then the flag, then the file, then the default. For example, this line turns on screenshots for each new `lba mcp`:
+
+```
+screenshots = true
+```
+
+To turn on screenshots for one client only, put `--screenshots` after `mcp` in its entry. For Claude Code, that is `claude mcp add --scope user lba -- "$PWD/lba" mcp --screenshots` (inferred from the form of the command in "MCP client entry", unverified). A running `lba mcp` keeps its values, so start a new client session after a change.
+
+## Stop and Resume
+
+Stop ends all agent calls in this browser at once, for every client (spec 17.3, Stop). The menu item and the shortcut work with the side panel closed. Three controls stop the agent:
+
+- The button "Stop agent" in the side panel. Click the LBA icon in the toolbar to open the panel.
+- The item "Stop agent" in the menu of the LBA toolbar icon. Right-click the pinned icon to open the menu (from general knowledge).
+- The shortcut of the command `stop-agent`. The manifest suggests Control+Shift+S on macOS (`MacCtrl+Shift+S`) and Alt+Shift+S on other systems. In the investigation of spec 17.3, Chrome 157.0.8103.79 gave the command the key `⌃⇧S` on a scratch profile (item I11).
+
+While the agent is stopped:
+
+- The toolbar badge shows `STOP` on red.
+- Each tool call returns `stopped`. `browser_status` and `tab_list` still answer, and `browser_status` has `stopped: true` in `result`.
+- The side panel shows "The agent is stopped." and the button "Resume agent". The menu item reads "Resume agent".
+
+To resume, click "Resume agent" in the side panel or in the menu of the toolbar icon. The shortcut only stops. The next call attaches the debugger again.
+
+The panel shows the key of the shortcut. With no key, it shows "Shortcut: none" and the text "The stop shortcut has no key. Set one in chrome://extensions/shortcuts." Chrome gives no key when another extension already has the suggested key (from general knowledge; row UC40 of gate G2 of M2.1 checks it). To set a key, open `chrome://extensions/shortcuts`, find Local Browser Agent, and give a key to "Stop agent" (from general knowledge). The panel reads the key again each time that it opens.
+
+## Faults of the M2.1 tools
+
+Each failure has a `fix` text. Follow it. M2.1 returns two codes that M1 did not return:
+
+- `site_not_allowed`: `act` was called on a page that is not a local test page. The loopback guard of M2.1 lets `act` run only when the top page and the frame of the target are on `localhost`, `127.0.0.1`, or `[::1]`, on any port (spec 17.3, Guard). The message is "act works only on local test pages in M2.1.", and the fix is "M2.1 acts only on local test pages." To fix it, use a page of the test server `test/server` on a loopback host (`test/README.md` lists the pages). The read tools work on every site. M2.2 removes the guard.
+- `stopped`: the person stopped the agent. The message is "The user stopped the agent.", and the fix is "The user stopped the agent. Wait until the user resumes it in the side panel." To fix it, click "Resume agent" in the side panel or in the menu of the toolbar icon (see "Stop and Resume").
+
+## After a new build
+
+Do these steps after each `make build` of a new version, for example the first build of M2.1 on a computer that ran M1:
+
+1. Open `chrome://extensions` in each profile that has the extension, and click Reload on the card of Local Browser Agent. Chrome then runs the new `extension/dist/`.
+2. Restart Chrome, as in "Restart Chrome". Chrome then starts the native host from the new `lba`.
+3. Start a new session of each MCP client. The client then starts the new `lba mcp`.
+
+The protocol version of M2.1 is 2, and that of M1 is 1. The daemon `lba mcp` checks the version of the native host and of the extension, and the extension checks the version of the daemon. Until all three have the new build, each tool call returns `protocol_mismatch`, and the message has both numbers (spec section 17.1, Protocol mismatch). Follow its `fix` text. A new `make build` in this folder keeps the path of `lba`, so it needs no new `./lba register`.
 
 ## After a move, or to remove LBA
 
