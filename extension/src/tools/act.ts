@@ -16,15 +16,16 @@ import type { MouseButton, Point } from "../input.js";
 import { clickAt, dragTo, modifierMask, wheelAt, wheelSteps } from "../input.js";
 import { commandsOf, keyOf, onMac, pressKey, pressText, typeText } from "../keys.js";
 import type { NodeRef, Viewport } from "../locate.js";
-import { WHEEL_PAUSE_MS, aimPoint, aimRef, attributeOf, collapse, describe, optionsOf, scrollRef, viewportOf } from "../locate.js";
+import { WHEEL_PAUSE_MS, aimPoint, aimRef, attributeOf, attributesOf, collapse, describe, optionsOf, scrollRef, viewportOf } from "../locate.js";
 import { newTabOf } from "../new_tab.js";
 import type { ItemState, ProtocolError } from "../proto.js";
 import type { QuietResult } from "../quiet.js";
 import { quietMark, quietWait, withDialog } from "../quiet.js";
 import type { Shot } from "../tab_state.js";
-import { frameOf, frameSession, hasFrameSessions, shotOf } from "../tab_state.js";
+import { frameOf, frameSession, hasFrameSessions, shotOf, stateOf } from "../tab_state.js";
 import { loadedPage } from "../tab_read.js";
-import { cutValue, mayBeCut, nodeOf, pageItems, resolveRef, rowOf, tableOf } from "../tree.js";
+import type { AXNode, UnitTree } from "../tree.js";
+import { cutValue, hasState, mayBeCut, nodeOf, pageItems, readNodes, resolveRef, rowOf, tableOf } from "../tree.js";
 
 export const DEFAULT_QUIET_MS = 1_500; // The daemon sends quiet_ms on every act (D18).
 export const ACT_ITEMS = 20; // At most, with page_changed (spec 17.3, Results, item 3).
@@ -45,13 +46,13 @@ type ActMethod = "fallback" | "keys";
 export type Aim = (session: CdpSession) => Promise<Point>;
 
 // A target after the checks that send nothing (aimOf). A ref has its node, role, and
-// states from the tree. `aim` runs inside focus emulation and gives the page point and
-// the node there: the ref node, or the node of the hit test of a point. `moved` is true
-// when the aim scrolled the page.
+// states from the tree, and a point has none of them. `aim` runs inside focus emulation
+// and gives the page point and the node there: the ref node, or the node of the hit
+// test of a point. `moved` is true when the aim scrolled the page.
 interface Target {
   ref?: string;
   role?: string;
-  state: readonly ItemState[];
+  state?: readonly ItemState[];
   node?: NodeRef;
   aim(session: CdpSession): Promise<{ at: Point; node: NodeRef; moved: boolean }>;
 }
@@ -93,11 +94,16 @@ function noActionError(action: string): ProtocolError {
   };
 }
 
-// The guard of the frame of a target (spec 17.3, Guard, item 1). A frame with no url
-// in the frame map is not a local test page.
+// A frame is a local test page: its url in the frame map is on a loopback host. A frame
+// with no url there is not.
+function localFrame(tabId: number, frameId: string): boolean {
+  return isLoopback(frameOf(tabId, frameId)?.url);
+}
+
+// The guard of the frame of a target (spec 17.3, Guard, item 1).
 export function guardFrame(tabId: number, frameId: string | undefined): void {
   if (frameId === undefined) return; // The top page passed the gate of dispatch.
-  if (!isLoopback(frameOf(tabId, frameId)?.url)) throw new ToolError(siteNotAllowedError());
+  if (!localFrame(tabId, frameId)) throw new ToolError(siteNotAllowedError());
 }
 
 // The guard of the frame of a node of a session: the top session has no frame.
@@ -119,20 +125,20 @@ export function cssPoint(tabId: number, point: unknown): Point {
 }
 
 // The target of an action (spec 17.3, Order in the extension). The ref, the guard of
-// its frame, and the disabled check (D44) come now, before focus emulation; the point
-// rule of D42 too. `aim` finds the page point inside the focus: the box, the scroll,
-// and the hit test for a ref, and the viewport check, the hit test, and the guard of
-// the hit frame for a point. The daemon sends exactly one of ref and point.
-function targetOf(tabId: number, args: Record<string, unknown>): Target {
+// its frame, and the disabled check (D44) come now, before focus emulation, unless
+// `checkDisabled` is false because the caller runs it later; the point rule of D42 too.
+// `aim` finds the page point inside the focus: the box, the scroll, and the hit test
+// for a ref, and the viewport check, the hit test, and the guard of the hit frame for a
+// point. The daemon sends exactly one of ref and point.
+function targetOf(tabId: number, args: Record<string, unknown>, { checkDisabled = true } = {}): Target {
   if (typeof args.ref === "string") {
     const target = refTarget(tabId, args.ref);
     const { ref, node } = target;
-    if (target.state.includes("disabled")) throw new ToolError(disabledError(ref));
+    if (checkDisabled && target.state.includes("disabled")) throw new ToolError(disabledError(ref));
     return { ...target, aim: async (session) => ({ ...(await aimRef(session, tabId, ref, node)), node }) };
   }
   const point = cssPoint(tabId, args.point);
   return {
-    state: [],
     aim: async (session) => ({ at: point, node: await guardPoint(session, tabId, point), moved: false }),
   };
 }
@@ -270,31 +276,57 @@ function readOnlyError(name: string): ProtocolError {
   };
 }
 
-// The input types of a text field (spec 17.3, Type and key, item 2). "" is no type.
-const TEXT_TYPES = new Set(["", "text", "search", "email", "url", "tel", "number"]);
+// The input types of HTML that are not a text field (spec 17.3, Type and key, item 2,
+// and the record of #175). An INPUT with another type, also one that HTML does not
+// know, as `datetime`, is a text box (the HTML rule).
+const NOT_TEXT_TYPES = new Set([
+  "hidden",
+  "password",
+  "checkbox",
+  "radio",
+  "file",
+  "submit",
+  "image",
+  "reset",
+  "button",
+  "range",
+  "color",
+  "date",
+  "month",
+  "week",
+  "time",
+  "datetime-local",
+]);
 
 // The checks of a type target before any key (spec 17.3, Type and key, items 1 to 3,
 // and Click, item 5). DOM.describeNode needs no DOM.enable, and gives the `type` as
-// the page wrote it, so the password check ignores case (the I6 record). A password
-// field sets `masked` on the response, so the audit line says that the text was for
-// one. A text field is a text INPUT, a TEXTAREA, or a node with contenteditable. A
-// field is read only by the tree state of the ref or by the DOM attribute.
+// the page wrote it, so the password check ignores case (the I6 record). Each `type`
+// pair counts, because a namespaced one can come first (the record of #175). A
+// password field sets `masked` on the response, so the audit line says that the text
+// was for one. A point has the tree state of its hit node, as a ref has its own. A
+// text field is a text INPUT, a TEXTAREA, or a node with contenteditable. A field is
+// disabled or read only by the tree state, and a text INPUT or a TEXTAREA also by its
+// DOM attribute.
 async function checkField(session: CdpSession, call: ToolCall, target: Target, node: NodeRef): Promise<void> {
   const tabId = call.args.tab_id as number;
   const described = await describe(session, tabId, node);
   const tag = text(described.nodeName).toUpperCase();
-  const type = (attributeOf(described, "type") ?? "").toLowerCase();
-  if (tag === "INPUT" && type === "password") {
+  const types = attributesOf(described, "type").map((type) => type.toLowerCase());
+  if (tag === "INPUT" && types.includes("password")) {
     call.masked = true;
     throw new ToolError(useTypeSecretError());
   }
-  const formField = (tag === "INPUT" && TEXT_TYPES.has(type)) || tag === "TEXTAREA";
+  const state = target.state ?? rowOf(tabId, node.sessionId, node.backendNodeId)?.state ?? [];
+  const formField = (tag === "INPUT" && !types.some((type) => NOT_TEXT_TYPES.has(type))) || tag === "TEXTAREA";
+  if (state.includes("disabled") || (formField && attributeOf(described, "disabled") !== undefined)) {
+    throw new ToolError(disabledError(nameOf(target)));
+  }
   const editable = attributeOf(described, "contenteditable")?.toLowerCase();
   if (!formField && (editable === undefined || editable === "false")) {
     const role = target.role ?? nodeOf(tabId, node.sessionId, node.backendNodeId)?.role;
     throw new ToolError(wrongNodeError(nameOf(target), role, "not a text field", "type needs a textbox."));
   }
-  if (target.state.includes("readonly") || (formField && attributeOf(described, "readonly") !== undefined)) {
+  if (state.includes("readonly") || (formField && attributeOf(described, "readonly") !== undefined)) {
     throw new ToolError(readOnlyError(nameOf(target)));
   }
 }
@@ -312,11 +344,13 @@ async function focusNode(session: CdpSession, tabId: number, node: NodeRef): Pro
 }
 
 // type (spec 17.3, Type and key, items 1 to 4): the checks of the node, then a ref
-// gets DOM.focus, and a point is clicked, and the text goes to the focused node.
+// gets DOM.focus, and a point is clicked, and the text goes to the focused node. The
+// disabled check is in checkField, after the password check, so a disabled password
+// field also gives use_type_secret (the record of #175).
 const typeAction: ActStep = (session, call) => {
   const tabId = call.args.tab_id as number;
   const value = text(call.args.text);
-  const target = targetOf(tabId, call.args);
+  const target = targetOf(tabId, call.args, { checkDisabled: false });
   return actOn(session, call, async () => {
     if (target.node !== undefined) {
       await checkField(session, call, target, target.node);
@@ -330,9 +364,54 @@ const typeAction: ActStep = (session, call) => {
   });
 };
 
+// The focused node of a key with no target is not known (the record of #175).
+function focusUnknownError(): ProtocolError {
+  return {
+    code: "bad_args",
+    message: "LBA cannot find the focused node.",
+    fix: "LBA cannot find the focused node. Use key with a ref or a point.",
+    source: "builtin",
+  };
+}
+
+// The frames that the focused nodes of a unit own, other than its root: no frame when
+// the focus is on a node of the document itself.
+async function focusedFrames(session: CdpSession, tabId: number, sessionId: string | undefined, focused: AXNode[]): Promise<string[]> {
+  const frames: string[] = [];
+  for (const { parentId, backendDOMNodeId } of focused) {
+    if (parentId === undefined || backendDOMNodeId === undefined) continue;
+    const frameId = text((await describe(session, tabId, { sessionId, backendNodeId: backendDOMNodeId })).frameId);
+    if (frameId !== "") frames.push(frameId);
+  }
+  return frames;
+}
+
+// The guard of the frame of the focused node, before the first key event of key
+// (spec 17.3, Guard, item 1): key events on the top session go to the frame that has
+// the focus (the I3 record), also after the DOM.focus of a ref that owns a frame. A
+// frame of another site has a frame session (I3), so with each frame session on a
+// loopback host, nothing goes out. Else the walk from the top tree to the focused frame
+// is the one of the record of #175, item 11.
+async function guardFocus(session: CdpSession, tabId: number): Promise<void> {
+  const sessions = stateOf(tabId)?.sessions.values() ?? [];
+  if ([...sessions].every(({ frameId }) => localFrame(tabId, frameId))) return;
+  const { units } = await readNodes(session, tabId);
+  let unit: UnitTree | undefined = units[0];
+  // A frame owner leads to another unit, so the walk has at most one step for each.
+  for (let step = 0; unit !== undefined && step < units.length; step++) {
+    const focused = unit.nodes.filter((node) => hasState(node, "focused"));
+    const frames = await focusedFrames(session, tabId, unit.sessionId, focused);
+    for (const frameId of frames) guardFrame(tabId, frameId);
+    if (frames.length === 0 && focused.length > 0) return;
+    if (frames.length !== 1) break;
+    unit = units.find((entry) => entry.frameId === frames[0]);
+  }
+  throw new ToolError(focusUnknownError());
+}
+
 // key (spec 17.3, Type and key, item 5): a ref gets the focus, a point is clicked, and
-// with no target the key goes to the focused node. On macOS the keyDown has the editing
-// command of the chord.
+// the key goes to the focused node, after the guard of its frame. On macOS the keyDown
+// has the editing command of the chord.
 const keyAction: ActStep = (session, call) => {
   const tabId = call.args.tab_id as number;
   const modifiers = modifierMask(call.args.modifiers);
@@ -342,6 +421,7 @@ const keyAction: ActStep = (session, call) => {
   return actOn(session, call, async () => {
     if (target?.node !== undefined) await focusRef(session, tabId, target);
     else if (target !== undefined) await clickAt(session, tabId, (await target.aim(session)).at);
+    await guardFocus(session, tabId);
     await pressKey(session, tabId, key, modifiers, commands);
   });
 };

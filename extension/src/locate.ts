@@ -238,14 +238,22 @@ function descendants(root: DomNode): Set<number> {
   return ids;
 }
 
-// An attribute of a described element. `attributes` is a flat list of names and values.
-export function attributeOf(node: DomNode, name: string): string | undefined {
+// Every value of an attribute of a described element. `attributes` is a flat list of
+// names and values, and an attribute with a namespace and no prefix comes under its
+// plain name, so a name can come twice (the record of #175).
+export function attributesOf(node: DomNode, name: string): string[] {
   const { attributes } = node;
-  if (!Array.isArray(attributes)) return undefined;
+  if (!Array.isArray(attributes)) return [];
+  const values: string[] = [];
   for (let index = 0; index + 1 < attributes.length; index += 2) {
-    if (attributes[index] === name) return text(attributes[index + 1]);
+    if (attributes[index] === name) values.push(text(attributes[index + 1]));
   }
-  return undefined;
+  return values;
+}
+
+// The first value of an attribute of a described element.
+export function attributeOf(node: DomNode, name: string): string | undefined {
+  return attributesOf(node, name)[0];
 }
 
 // The children of a described node, without shadow roots.
