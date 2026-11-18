@@ -3,11 +3,13 @@
 // since the first of them, or until the quiet limit. The last tree becomes the stored
 // tree, so the act items and the next find need no other read. The limit is a
 // setTimeout deadline, so read time counts against it. wait_for polls the tree with
-// the same loop and its own check (spec 17.3, Results, item 5).
+// the same loop and its own check (spec 17.3, Results, item 5). runSteps puts focus
+// emulation and the wait around the steps of an act and of a link_click navigate.
 
 import type { CdpSession } from "./cdp.js";
 import type { Raced } from "./dialog.js";
 import { dialogOf, raceDialog } from "./dialog.js";
+import type { ToolCall } from "./dispatch.js";
 import type { FailureDialog } from "./proto.js";
 import type { TabState } from "./tab_state.js";
 import { frameEventCount, stateOf } from "./tab_state.js";
@@ -15,6 +17,7 @@ import type { NodesRead, RefTable } from "./tree.js";
 import { commitTree, generationOf, keptOf, readNodes } from "./tree.js";
 
 export const QUIET_PERIOD_MS = 300;
+const DEFAULT_QUIET_MS = 1_500; // The daemon sends quiet_ms on every act and navigate (D18).
 
 // The page before the action.
 export interface QuietMark {
@@ -157,4 +160,41 @@ export async function quietWait(
   const before = generationOf(tabId);
   const table = commitTree(tabId, keptOf(last), changedSince(tabId, mark, last));
   return { pageChanged: table.generation !== before, generation: table.generation };
+}
+
+// The quiet limit of a call: its quiet_ms (spec 17.3, field rule 7).
+export function quietLimit(call: ToolCall): number {
+  return (call.args.quiet_ms as number | undefined) ?? DEFAULT_QUIET_MS;
+}
+
+// The end of runSteps: the quiet wait, or the dialog that ended the steps, and the
+// method that the steps name.
+interface Stepped<M> {
+  quiet: QuietResult;
+  method: M | undefined;
+}
+
+// The shared steps of an act and of a link_click navigate: focus emulation on, the mark
+// of the quiet wait, the tool steps, the quiet wait with the quiet_ms of the call, and
+// focus emulation off, also on a throw (spec 17.3, Click, item 1, and Order in the
+// extension). A dialog that opens at any of them, also in a command that Chrome then
+// does not answer, ends them at once with the dialog in `quiet` (spec 17.3, Dialogs,
+// items 3 and 8). sendInput stops the input, and a send after the answer is refused.
+export async function runSteps<M>(
+  session: CdpSession,
+  call: ToolCall,
+  steps: () => Promise<M | void>,
+): Promise<Stepped<M>> {
+  const tabId = call.args.tab_id as number;
+  const limit = quietLimit(call);
+  // A dialog that opened after the gate of dispatch: no focus emulation goes out.
+  const shown = dialogOf(tabId);
+  if (shown !== null) return { quiet: withDialog(tabId, shown), method: undefined };
+  const work = session.withFocus(tabId, async () => {
+    const mark = quietMark(tabId); // In the turn before the first input.
+    const method = (await steps()) ?? undefined;
+    return { quiet: await quietWait(session, tabId, limit, mark), method };
+  });
+  const raced = await raceDialog(tabId, work);
+  return "dialog" in raced ? { quiet: withDialog(tabId, raced.dialog), method: undefined } : raced.value;
 }

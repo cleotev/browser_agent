@@ -96,8 +96,9 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-// A dialog stopped the input of an action. The act that sent it has its answer from
-// the dialog signal already (tools/act.ts, actOn), so this only ends the steps.
+// A dialog stopped the input of an action. The act or the link_click navigate that sent
+// it has its answer from the dialog signal already (quiet.ts, runSteps), so this only
+// ends the steps.
 class DialogMet extends Error {}
 
 // With a dialog open, no input goes out. A press or a release checks this before it
