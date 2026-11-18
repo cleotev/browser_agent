@@ -295,6 +295,7 @@ func TestCC4PressTry(t *testing.T) {
 		new       *string
 		step      int // Else the line of this step of drag.out becomes line.
 		line      string
+		key       bool // The try sent the Stop.
 		outcome   cc4Outcome
 		want      string
 	}{
@@ -320,6 +321,8 @@ func TestCC4PressTry(t *testing.T) {
 		{name: "no to_point", file: cc4DragList, old: `"to_point"`, new: ptr(`"to_ref"`), outcome: cc4TryFail, want: "the drag has no to_point"},
 		{name: "script failed", file: cc4FailFile, new: ptr("no mousedown report of the drag on m2/buttons.html\n"), outcome: cc4TryMissed,
 			want: "the script: no mousedown report"},
+		{name: "script failed after the Stop", file: cc4FailFile, new: ptr("uidrive press Resume agent exited with 4\n"), key: true,
+			outcome: cc4TryFail, want: "the script: uidrive press Resume agent exited with 4, after the Stop"},
 		{name: "no server log", file: cc4ServerFile, new: nil, outcome: cc4TryFail, want: "no file server.log"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -334,6 +337,9 @@ func TestCC4PressTry(t *testing.T) {
 					t.Fatal(err)
 				}
 				cc4Edit(t, dir, cc4DragOut, "", ptr(string(swapStep(t, out, c.step, c.line))))
+			}
+			if c.key {
+				cc4Edit(t, dir, cc4KeyFile, "", ptr(""))
 			}
 			outcome, why := cc4PressTry(dir)
 			if outcome != c.outcome || !strings.Contains(why, c.want) || c.want == "" {

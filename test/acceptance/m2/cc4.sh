@@ -156,8 +156,8 @@ m1_at_exit() {
 
 cc4_dir() { printf '%s/cc4' "${LBA_GATE_OUT:?}"; }
 
-# cc4_line <id> prints the line of one id from the verdict file of its step. A step that
-# ran wrote its folder new, so a file of an earlier run is never read. A step that ran
+# cc4_line <id> prints the line of one id from the verdict file of its step. cc4_steps
+# removes the folder cc4 first, so a file of an earlier run is never read. A step that ran
 # and stopped before its verdict gives its own note.
 cc4_line() {
   local id=$1 step result why tag line=
@@ -524,10 +524,21 @@ cc4_noseed() {
   cc4_profile noseed "$CC4_NOSEED"
 }
 
-# cc4_down <log> <bytes> waits for the mousedown report of the drag.
+# cc4_downs <log> prints the count of mousedown reports of buttons.html in the log, 0 for
+# no log. The page puts page and ev first in each report (test/README.md).
+cc4_downs() {
+  if [ -f "$1" ]; then
+    grep -cF 'page=buttons&ev=mousedown' "$1" || true
+  else
+    printf '0\n'
+  fi
+}
+
+# cc4_down <log> <count> waits for one more mousedown report than count. The press of a
+# drag lasts about 150 ms, so each poll is one process and no more.
 cc4_down() {
   local n=0
-  until cc4_since "$1" "$2" | grep -F 'page=buttons' | grep -qF 'ev=mousedown'; do
+  until [ "$(cc4_downs "$1")" -gt "$2" ]; do
     [ "$n" -lt "$CC4_DOWN_TRIES" ] || return 1
     n=$((n + 1))
     sleep 0.01
@@ -535,20 +546,26 @@ cc4_down() {
 }
 
 # cc4_try <try folder> <n> is one try of UC34: a drag, and the shortcut as soon as the
-# page reports the press of the drag. The menu resumes, so the next try can run.
+# page reports the press of the drag. The menu resumes, so the next try can run. key.txt
+# marks that the Stop went out: a failure after it ends the tries, because the agent can
+# stay stopped, and a failure before it lets the next try run.
 cc4_try() {
-  local d=$1 name=cc4-press-$2 log=$LBA_GATE_OUT/server.log at
+  local d=$1 name=cc4-press-$2 log=$LBA_GATE_OUT/server.log at downs
   cc2_probe "$name" "$(cc4_press_list "$d/go")" --client-name "$CC4_PRESS"
   cc1_want_once "$name" 1 '(.tab_id|type) == "number"' "tab_open of $CC4_PAGE"
   at=$(cc4_size "$log")
+  downs=$(cc4_downs "$log")
   cc2_activate || m1_fail "uidrive activate exited with $?"
   : > "$d/go"
-  cc4_down "$log" "$at" || m1_fail "no mousedown report of the drag on $CC4_PAGE"
+  cc4_down "$log" "$downs" || m1_fail "no mousedown report of the drag on $CC4_PAGE"
   cc2_ui key "$CC4_KEY" >> "$LBA_GATE_OUT/uidrive.log" 2>&1 || m1_fail "uidrive key exited with $?"
+  : > "$d/key.txt"
   cc4_reply "$name" 3
-  cc4_since "$log" "$at" > "$d/server.log"
   cc4_resume "$d" menu
   cc4_stop
+  # The stopped answer does not wait for the fetch of the page that reports the release,
+  # so the log is read after Resume, when that report has reached the server.
+  cc4_since "$log" "$at" > "$d/server.log"
   cc4_keep "$d" "$name" drag
 }
 
@@ -575,6 +592,10 @@ cc4_uc34() {
 
 cc4_steps() {
   [ "$M1_DRY" = 0 ] || cc4_calls
+  # The output folder outlives a run, and a step that does not reach its own rm (a lock,
+  # or a failed setup of the profile with no seed) must not leave cc4_line a verdict of
+  # an earlier run.
+  [ "$M1_DRY" = 1 ] || rm -rf -- "$(cc4_dir)"
   m1_step CC4-seed "Each of the three stop controls ends two open waits with stopped, holds the next call, and Resume lets it go on, on Default with the seed" cc4_seed
   m1_step CC4-noseed "The same on $CC4_NOSEED with no seed, after the bind prompt in its own window with the panel closed (T18)" cc4_noseed
   m1_step UC34 "A Stop during the press of a drag on $CC4_PAGE leaves no button down" cc4_uc34

@@ -48,6 +48,7 @@ const (
 	cc4DragList   = "drag.json"
 	cc4DragOut    = "drag.out"
 	cc4ServerFile = "server.log" // The lines that the try added to the log of the test server.
+	cc4KeyFile    = "key.txt"    // The try sent the Stop.
 
 	// cc4StopMS is the limit of the claim: each open wait_for returns stopped less than
 	// this many ms after the end of the press.
@@ -474,6 +475,10 @@ func CC4PressLine(dir string) (line string, code int, note string) {
 // release of a pass came.
 func cc4PressTry(dir string) (cc4Outcome, string) {
 	if why, failed := cc4Failed(dir); failed {
+		// After the Stop the agent can stay stopped, so a later try would show nothing.
+		if _, err := os.Stat(filepath.Join(dir, cc4KeyFile)); err == nil {
+			return cc4TryFail, why + ", after the Stop"
+		}
 		return cc4TryMissed, why
 	}
 	files, reasons := readEvidence(dir, []string{cc4DragList, cc4DragOut, cc4ServerFile})

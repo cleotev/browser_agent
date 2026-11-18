@@ -321,7 +321,7 @@ func cc4WantRun(t *testing.T, r cc2ScriptRun, dir string) {
 	})
 	part := []string{"--role AXMenuItem --name Stop agent", "--role AXMenuItem --name Resume agent", "--role AXMenuItem --name Resume agent",
 		"--role AXButton --name Stop agent", "--role AXButton --name Resume agent"}
-	if want := slices.Concat(part, part); !slices.Equal(stops[:min(len(stops), len(want))], want) {
+	if want := slices.Concat(part, part); len(stops) < len(want) || !slices.Equal(stops[:len(want)], want) {
 		t.Errorf("the Stop and Resume presses %q, want %q first", stops, want)
 	}
 	keys := slices.DeleteFunc(slices.Clone(r.log), func(line string) bool { return !strings.HasPrefix(line, "uidrive key ") })
