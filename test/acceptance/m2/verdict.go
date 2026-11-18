@@ -109,6 +109,14 @@ func (l callList) args(save string) listEntry {
 	return args
 }
 
+// answerOf names the answer of a block by its code: the code, or a result for none.
+func answerOf(code string) string {
+	if code == "" {
+		return "a result"
+	}
+	return code
+}
+
 // probeLine is one line of the probe output (test/probe: stepLine and endLine).
 type probeLine struct {
 	Step     int     `json:"step"`

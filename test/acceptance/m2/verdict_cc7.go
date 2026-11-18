@@ -30,20 +30,16 @@ import (
 // and to the log of the test server, a .ax file the rows of a uidrive list of the group
 // headers, and a windows file the rows of uidrive windows. A part that the script could
 // not finish has fail.txt with its reason (cc4Failed), and the verdict reads nothing else
-// of it. Each name here starts with CC7 or cc7, because each chain adds its own file.
+// of it. The names of this file start with CC7 or cc7. It reads with the shared readers
+// of verdict.go and with readers of CC4 and CC5 (cc4Failed, cc4Rows, cc4MouseReports,
+// cc5Header, cc5Open, lostReasons, stdinExit).
 
-// CC7Parts are the parts in the order of the claim: a Cancel, a Stop and Resume with a
-// confirm open, a group close, a group drag, a port loss, a worker restart, a client
-// exit, and an extension reload. The client of a part is CC7Prefix and its name, and both
-// daemons of the part client have that name.
-var CC7Parts = []string{"cancel", "resume", "group", "drag", "host", "worker", "client", "reload"}
-
-const CC7Prefix = "cc7-"
-
-// The evidence files of a part folder.
+// The evidence files of a part folder. A probe has <stem>.json, its call list, and
+// <stem>.out, its output.
 const (
-	cc7Calls     = "probe.json"
-	cc7Out       = "probe.out"
+	cc7Probe     = "probe"  // The one probe of each part but client.
+	cc7First     = "first"  // The first daemon of part client.
+	cc7Second    = "second" // The new daemon of part client.
 	cc7Audit     = "audit.jsonl"
 	cc7Server    = "server.log"
 	cc7BeforeAX  = "before.ax"          // The header of the group of the client before the part.
@@ -51,33 +47,59 @@ const (
 	cc7GoneAX    = "gone.ax"            // The header of the first daemon of part client after its exit.
 	cc7WinBefore = "windows-before.txt" // uidrive windows before the drag.
 	cc7WinAfter  = "windows-after.txt"
-	cc7First     = "first" // The two daemons of part client: first.json, first.out, ...
-	cc7Second    = "second"
 )
 
-// CC7Files are the evidence files of each part.
-var CC7Files = map[string][]string{
-	"cancel": {cc7Calls, cc7Out, cc7Audit},
-	"resume": {cc7Calls, cc7Out, cc7Audit, cc7Server},
-	"group":  {cc7Calls, cc7Out, cc7Audit},
-	"drag":   {cc7Calls, cc7Out, cc7Audit, cc7WinBefore, cc7WinAfter},
-	"host":   {cc7Calls, cc7Out, cc7Audit, cc7BeforeAX, cc7AfterAX},
-	"worker": {cc7Calls, cc7Out, cc7Audit, cc7Server, cc7BeforeAX, cc7AfterAX},
-	"client": {cc7First + ".json", cc7First + ".out", cc7Second + ".json", cc7Second + ".out", cc7Audit, cc7GoneAX, cc7AfterAX},
-	"reload": {cc7Calls, cc7Out, cc7Audit, cc7BeforeAX, cc7AfterAX},
+// cc7Lists returns the evidence files of the probes with these stems, and the audit lines.
+func cc7Lists(stems ...string) []string {
+	var files []string
+	for _, stem := range stems {
+		files = append(files, stem+".json", stem+".out")
+	}
+	return append(files, cc7Audit)
+}
+
+// cc7Parts are the parts in the order of the claim: a Cancel, a Stop and Resume with a
+// confirm open, a group close, a group drag, a port loss, a worker restart, a client exit,
+// and an extension reload. Each has its evidence files and its judge, which returns the
+// reasons for a FAIL and adds its facts. The client of a part is cc7-<part>, and both
+// daemons of part client have that name.
+var cc7Parts = []struct {
+	name  string
+	files []string
+	judge func(*cc7Part) []string
+}{
+	{"cancel", cc7Lists(cc7Probe), cc7Cancel},
+	{"resume", append(cc7Lists(cc7Probe), cc7Server), cc7Resume},
+	{"group", cc7Lists(cc7Probe), cc7Group},
+	{"drag", append(cc7Lists(cc7Probe), cc7WinBefore, cc7WinAfter), cc7Drag},
+	{"host", append(cc7Lists(cc7Probe), cc7BeforeAX, cc7AfterAX), cc7Host},
+	{"worker", append(cc7Lists(cc7Probe), cc7Server, cc7BeforeAX, cc7AfterAX), cc7Worker},
+	{"client", append(cc7Lists(cc7First, cc7Second), cc7GoneAX, cc7AfterAX), cc7Client},
+	{"reload", append(cc7Lists(cc7Probe), cc7BeforeAX, cc7AfterAX), cc7Reload},
+}
+
+// CC7Parts are the names of the parts in order, and CC7Files the evidence files of each.
+var CC7Parts, CC7Files = cc7Names()
+
+func cc7Names() ([]string, map[string][]string) {
+	var names []string
+	files := map[string][]string{}
+	for _, part := range cc7Parts {
+		names = append(names, part.name)
+		files[part.name] = part.files
+	}
+	return names, files
 }
 
 // The save names of the call lists of cc7.sh. The verdict finds each step by its name.
 const (
 	cc7Tab    = "tab"    // The tab_open of the part.
-	cc7Tab2   = "tab2"   // The second tab_open of part group.
-	cc7Read   = "read"   // read_page: the attach of part cancel, the read after Resume.
+	cc7Read   = "read"   // read_page after Resume.
 	cc7Click  = "click"  // act click: the attach of part cancel, the click on Ask of part resume.
 	cc7After  = "after"  // The act after the Cancel, and the browser_status after the tab_open of part group.
 	cc7Next   = "next"   // The read_page after the refusal of part cancel, and after the answer of part resume.
 	cc7Answer = "answer" // act dialog after Resume.
 	cc7Status = "status" // browser_status: the group ids of a daemon.
-	cc7Lost   = "lost"   // tab_list after the group close.
 	cc7Open   = "open"   // tab_open after the group close.
 	cc7List   = "list"   // tab_list before the drag.
 	cc7Moved  = "moved"  // tab_list after the drag.
@@ -96,7 +118,8 @@ const (
 	// cc7EnableLimitMS is ENABLE_LIMIT_MS of extension/src/cdp.ts. A test pins the two.
 	cc7EnableLimitMS = 3_000
 	// cc7AskFix is the fix of a tab with the mark of a dialog that was open at a detach
-	// (spec 17.3, Dialogs, item 7): act dialog cannot answer it.
+	// (spec 17.3, Dialogs, item 7): act dialog cannot answer it. A test pins it to
+	// extension/src/dispatch.ts.
 	cc7AskFix = "Ask the user to answer the dialog in Chrome, then call again."
 	// cc7Confirm is the report of dialog.html for an accepted confirm.
 	cc7Confirm = "page=dialog&ev=confirm&v=true"
@@ -113,9 +136,9 @@ var cc7FirstAttach = []string{"Page.enable", "Target.setAutoAttach"}
 // part, in order. notes are the facts that G2 records.
 func CC7Lines(dir string) (lines, notes []string, pass bool) {
 	pass = true
-	for _, part := range CC7Parts {
-		id := "CC7-" + part
-		reasons, facts := cc7PartReasons(filepath.Join(dir, part), part)
+	for _, part := range cc7Parts {
+		id := "CC7-" + part.name
+		reasons, facts := cc7PartReasons(filepath.Join(dir, part.name), part.name, part.files, part.judge)
 		lines = append(lines, claimLine(id, reasons))
 		pass = pass && len(reasons) == 0
 		if len(facts) > 0 {
@@ -133,38 +156,26 @@ type cc7Part struct {
 	facts  []string
 }
 
-// cc7Judges judge each part. Each returns the reasons for a FAIL, and adds its facts.
-var cc7Judges = map[string]func(*cc7Part) []string{
-	"cancel": cc7Cancel,
-	"resume": cc7Resume,
-	"group":  cc7Group,
-	"drag":   cc7Drag,
-	"host":   cc7Host,
-	"worker": cc7Worker,
-	"client": cc7Client,
-	"reload": cc7Reload,
-}
-
 // cc7PartReasons judges one part folder: its own checks, then the time of each call.
-func cc7PartReasons(dir, part string) (reasons, facts []string) {
+func cc7PartReasons(dir, name string, names []string, judge func(*cc7Part) []string) (reasons, facts []string) {
 	if why, failed := cc4Failed(dir); failed {
 		return []string{why}, nil
 	}
-	files, reasons := readEvidence(dir, CC7Files[part])
+	files, reasons := readEvidence(dir, names)
 	if len(reasons) > 0 {
 		return reasons, nil
 	}
-	p := &cc7Part{files: files, audit: readAudit(files[cc7Audit]), client: CC7Prefix + part}
-	reasons = cc7Judges[part](p)
+	p := &cc7Part{files: files, audit: readAudit(files[cc7Audit]), client: "cc7-" + name}
+	reasons = judge(p)
 	return append(reasons, cc7TimeReasons(p.audit, p.client)...), p.facts
 }
 
-// list reads the call list and the probe output of the files <name>.json and the probe
-// output name, or returns why it cannot.
-func (p *cc7Part) list(calls, out string) (callList, string) {
-	l, err := readCallList(p.files[calls], p.files[out])
+// list reads the call list and the output of the probe with a stem, or returns why it
+// cannot.
+func (p *cc7Part) list(stem string) (callList, string) {
+	l, err := readCallList(p.files[stem+".json"], p.files[stem+".out"])
 	if err != nil {
-		return l, fmt.Sprintf("the call list %s cannot be read: %v", calls, err)
+		return l, fmt.Sprintf("the call list %s.json cannot be read: %v", stem, err)
 	}
 	return l, ""
 }
@@ -174,12 +185,37 @@ func (p *cc7Part) fact(format string, args ...any) {
 	p.facts = append(p.facts, fmt.Sprintf(format, args...))
 }
 
+// agent and gone are the live and the orphan title of the group of the client (spec
+// 17.3, Orphans).
+func (p *cc7Part) agent() string { return cc5Agent + p.client }
+func (p *cc7Part) gone() string  { return cc5Disconnected + p.client }
+
+// before checks that the header of the client read agent before the part. With no live
+// title first, a read after says nothing of the retitle.
+func (p *cc7Part) before() []string {
+	if cc5Header(p.files[cc7BeforeAX], p.agent()) {
+		return nil
+	}
+	return []string{fmt.Sprintf("no header %s in %s, so the reads are no evidence", p.agent(), cc7BeforeAX)}
+}
+
+// retitled checks that the header of the client reads disconnected, and not agent, in a
+// read after what. It returns why not, or "".
+func (p *cc7Part) retitled(file, what string) string {
+	switch {
+	case cc5Header(p.files[file], p.agent()):
+		return fmt.Sprintf("the group of %s still reads %s after %s", p.client, p.agent(), what)
+	case !cc5Header(p.files[file], p.gone()):
+		return fmt.Sprintf("no header %s after %s", p.gone(), what)
+	}
+	return ""
+}
+
 // cc7Block is the part of a text block that the verdict reads.
 type cc7Block struct {
-	Events []cc7Event `json:"events"`
+	Events []cc5Event `json:"events"`
 	Code   string     `json:"code"`
 	Fix    string     `json:"fix"`
-	TabID  *int       `json:"tab_id"`
 	Page   struct {
 		Items  []json.RawMessage `json:"items"`
 		Dialog *struct {
@@ -195,24 +231,11 @@ type cc7Block struct {
 	} `json:"result"`
 }
 
-// cc7Event is one event of a block.
-type cc7Event struct {
-	Name string `json:"name"`
-}
-
 // cc7GroupItem is one group item of browser_status. The daemon writes a null id for a
 // group with no id (groupItem in internal/daemon), which is no id to compare.
 type cc7GroupItem struct {
 	ID     *int  `json:"id"`
 	TabIDs []int `json:"tab_ids"`
-}
-
-// answer names the answer of a block: its code, or a result.
-func (b cc7Block) answer() string {
-	if b.Code == "" {
-		return "a result"
-	}
-	return b.Code
 }
 
 // items reports whether the block is a result with page items.
@@ -228,36 +251,36 @@ func cc7Step(l callList, save, what string, reasons *[]string) (cc7Block, bool) 
 	return b, true
 }
 
-// cc7Opened checks a tab_open step and returns its tab id, or -1.
-func cc7Opened(l callList, save, what string, reasons *[]string) int {
-	b, ok := cc7Step(l, save, what, reasons)
-	switch {
-	case !ok:
+// cc7Opened checks the tab_open step of who with a save name (cc5Open), and returns its
+// tab id, or -1.
+func cc7Opened(l callList, save, who string, reasons *[]string) int {
+	b, why := cc5Open(l.out, who, l.steps[save])
+	if why != "" {
+		*reasons = append(*reasons, why)
 		return -1
-	case b.Code != "":
-		*reasons = append(*reasons, what+" failed with "+b.Code)
-	case b.TabID == nil:
-		*reasons = append(*reasons, what+" has no tab_id")
-	default:
-		return *b.TabID
 	}
-	return -1
+	return *b.TabID
 }
 
-// cc7GroupOf returns the id of the group of a browser_status block that holds tab, or
-// -1, and the ids of all its groups. A group with a null id counts in neither.
-func cc7GroupOf(b cc7Block, tab int) (int, []int) {
-	id, ids := -1, []int{}
+// cc7GroupIDs returns the ids of the groups of a browser_status block. A null id is none.
+func cc7GroupIDs(b cc7Block) []int {
+	ids := []int{}
 	for _, g := range b.Result.Group {
-		if g.ID == nil {
-			continue
-		}
-		ids = append(ids, *g.ID)
-		if slices.Contains(g.TabIDs, tab) {
-			id = *g.ID
+		if g.ID != nil {
+			ids = append(ids, *g.ID)
 		}
 	}
-	return id, ids
+	return ids
+}
+
+// cc7GroupOf returns the id of the group of a browser_status block that holds tab, or -1.
+func cc7GroupOf(b cc7Block, tab int) int {
+	for _, g := range b.Result.Group {
+		if g.ID != nil && slices.Contains(g.TabIDs, tab) {
+			return *g.ID
+		}
+	}
+	return -1
 }
 
 // cc7Count returns how many events of name the call steps of a list have, in all.
@@ -318,7 +341,7 @@ func cc7TimeReasons(audit []auditCall, client string) []string {
 // debugger_detached, the part has that event once, and the call after the refusal
 // attaches again with the first-attach commands and returns items.
 func cc7Cancel(p *cc7Part) []string {
-	l, why := p.list(cc7Calls, cc7Out)
+	l, why := p.list(cc7Probe)
 	if why != "" {
 		return []string{why}
 	}
@@ -328,13 +351,13 @@ func cc7Cancel(p *cc7Part) []string {
 		add("the click that attaches failed with %s", b.Code)
 	}
 	if b, ok := cc7Step(l, cc7After, "the act after the Cancel", &reasons); ok && b.Code != string(proto.CodeDebuggerDetached) {
-		add("the act after the Cancel returned %s, want %s", b.answer(), proto.CodeDebuggerDetached)
+		add("the act after the Cancel returned %s, want %s", answerOf(b.Code), proto.CodeDebuggerDetached)
 	}
 	if n := cc7Count(l, proto.EventDebuggerDetached); n != 1 {
 		add("the calls of the part have %s %d times, want once after the Cancel", proto.EventDebuggerDetached, n)
 	}
 	if b, ok := cc7Step(l, cc7Next, "the read_page after the refusal", &reasons); ok && !b.items() {
-		add("the read_page after the refusal returned %s with no items, want items", b.answer())
+		add("the read_page after the refusal returned %s with no items, want items", answerOf(b.Code))
 	}
 	return append(reasons, cc7Reattach(p)...)
 }
@@ -356,21 +379,13 @@ func cc7Reattach(p *cc7Part) []string {
 	if next.End == nil {
 		return nil // cc7TimeReasons names a call with no end.
 	}
-	var missing []string
-	for _, method := range cc7FirstAttach {
-		if !slices.Contains(next.End.CDP, method) {
-			missing = append(missing, method)
-		}
-	}
 	p.fact("cdp of the %s after the refusal: %v", next.Tool, next.End.CDP)
-	switch len(missing) {
-	case 0:
+	missing := slices.DeleteFunc(slices.Clone(cc7FirstAttach), func(m string) bool { return slices.Contains(next.End.CDP, m) })
+	if len(missing) == 0 {
 		return nil
-	case len(cc7FirstAttach):
-		return []string{fmt.Sprintf("the %s after the refusal has neither %s in its cdp list %v, so it did not attach again",
-			next.Tool, strings.Join(cc7FirstAttach, " nor "), next.End.CDP)}
 	}
-	return []string{fmt.Sprintf("the %s after the refusal has no %s in its cdp list %v", next.Tool, strings.Join(missing, ", "), next.End.CDP)}
+	return []string{fmt.Sprintf("the %s after the refusal has no %s in its cdp list %v, so it did not attach again in full",
+		next.Tool, strings.Join(missing, ", "), next.End.CDP)}
 }
 
 // cc7Resume judges a Stop with a confirm open, then Resume (UC33, UC34). The read_page
@@ -379,14 +394,14 @@ func cc7Reattach(p *cc7Part) []string {
 // and the script answers the confirm as the person would. Either way the page reports the
 // accepted confirm, and the read after it returns items.
 func cc7Resume(p *cc7Part) []string {
-	l, why := p.list(cc7Calls, cc7Out)
+	l, why := p.list(cc7Probe)
 	if why != "" {
 		return []string{why}
 	}
 	var reasons []string
 	add := func(format string, args ...any) { reasons = append(reasons, fmt.Sprintf(format, args...)) }
 	if b, ok := cc7Step(l, cc7Click, "the click on Ask", &reasons); ok && (b.Code != "" || b.Result.Dialog != "confirm") {
-		add("the click on Ask returned %s with dialog %q, want the confirm open before the Stop", b.answer(), b.Result.Dialog)
+		add("the click on Ask returned %s with dialog %q, want the confirm open before the Stop", answerOf(b.Code), b.Result.Dialog)
 	}
 	if b, ok := cc7Step(l, cc7Read, "the read_page after Resume", &reasons); ok {
 		limit := cc7ResumeMS
@@ -395,9 +410,9 @@ func cc7Resume(p *cc7Part) []string {
 		case b.Code == string(proto.CodeDialogOpen) && (b.Page.Dialog == nil || b.Page.Dialog.Type == "confirm"):
 			limit += cc7EnableLimitMS
 		default:
-			add("the read_page after Resume returned %s, want %s with the confirm, or items", b.answer(), proto.CodeDialogOpen)
+			add("the read_page after Resume returned %s, want %s with the confirm, or items", answerOf(b.Code), proto.CodeDialogOpen)
 		}
-		reasons = append(reasons, cc7Within(p, "read_page", 0, "the read_page after Resume", b.answer(), limit)...)
+		reasons = append(reasons, cc7Within(p, "read_page", 0, "the read_page after Resume", answerOf(b.Code), limit)...)
 	}
 	if b, ok := cc7Step(l, cc7Answer, "the act dialog after Resume", &reasons); ok {
 		switch {
@@ -408,14 +423,14 @@ func cc7Resume(p *cc7Part) []string {
 			reasons = append(reasons, cc7Within(p, "act", 1, "the act dialog after Resume", b.Code, cc7ResumeMS)...)
 		default:
 			add("the act dialog after Resume returned %s with the fix %q, want a result, or %s with the fix %q",
-				b.answer(), b.Fix, proto.CodeDialogOpen, cc7AskFix)
+				answerOf(b.Code), b.Fix, proto.CodeDialogOpen, cc7AskFix)
 		}
 	}
 	if !reported(readReports(p.files[cc7Server]), cc7Confirm) {
 		add("the server log has no %s, so the confirm got no answer", cc7Confirm)
 	}
 	if b, ok := cc7Step(l, cc7Next, "the read_page after the answer", &reasons); ok && !b.items() {
-		add("the read_page after the answer returned %s with no items, want items", b.answer())
+		add("the read_page after the answer returned %s with no items, want items", answerOf(b.Code))
 	}
 	return reasons
 }
@@ -440,22 +455,22 @@ func cc7Within(p *cc7Part, tool string, n int, what, answer string, limit int) [
 // cc7Group judges a group close (T5, UC2). The tab_list after it starts with group_lost
 // (the check of CC5), and the next tab_open gets a group with a new id.
 func cc7Group(p *cc7Part) []string {
-	l, why := p.list(cc7Calls, cc7Out)
+	l, why := p.list(cc7Probe)
 	if why != "" {
 		return []string{why}
 	}
-	_, reasons := lostReasons(p.files[cc7Calls], p.files[cc7Out], p.client)
+	_, reasons := lostReasons(p.files[cc7Probe+".json"], p.files[cc7Probe+".out"], p.client)
 	before, okBefore := cc7Step(l, cc7Status, "the browser_status before the close", &reasons)
-	tab := cc7Opened(l, cc7Open, "the tab_open after the close", &reasons)
+	tab := cc7Opened(l, cc7Open, p.client, &reasons)
 	after, okAfter := cc7Step(l, cc7After, "the browser_status after the tab_open", &reasons)
-	_, old := cc7GroupOf(before, -1)
+	old := cc7GroupIDs(before)
 	if okBefore && len(old) == 0 {
 		reasons = append(reasons, "the browser_status before the close lists no group, so a new id says nothing")
 	}
 	if !okAfter || tab < 0 || len(old) == 0 {
 		return reasons
 	}
-	id, _ := cc7GroupOf(after, tab)
+	id := cc7GroupOf(after, tab)
 	p.fact("group %v, then %d", old, id)
 	switch {
 	case id < 0:
@@ -470,7 +485,7 @@ func cc7Group(p *cc7Part) []string {
 // group_lost and the same tabs. The windows prove the move, so no event is no evidence
 // unless a window came.
 func cc7Drag(p *cc7Part) []string {
-	l, why := p.list(cc7Calls, cc7Out)
+	l, why := p.list(cc7Probe)
 	if why != "" {
 		return []string{why}
 	}
@@ -484,7 +499,7 @@ func cc7Drag(p *cc7Part) []string {
 	before, ok1 := cc7Step(l, cc7List, "the tab_list before the drag", &reasons)
 	after, ok2 := cc7Step(l, cc7Moved, "the tab_list after the drag", &reasons)
 	if ok1 && (before.Code != "" || len(before.Result.Tabs) == 0) {
-		add("the tab_list before the drag returned %s with no tabs, so a list after it says nothing", before.answer())
+		add("the tab_list before the drag returned %s with no tabs, so a list after it says nothing", answerOf(before.Code))
 	}
 	if !ok2 {
 		return reasons
@@ -541,9 +556,9 @@ func cc7Host(p *cc7Part) []string { return cc7Orphan(p, "the port loss") }
 // the act on a ref of the old worker gives unknown_tab, and no input reached the page.
 func cc7Worker(p *cc7Part) []string {
 	reasons := cc7Orphan(p, "the worker restart")
-	for _, r := range readReports(p.files[cc7Server]) {
-		if r.Get("page") == "buttons" && (r.Get("ev") == "mousedown" || r.Get("ev") == "mouseup") {
-			reasons = append(reasons, "buttons.html reported "+r.Get("ev")+" after the worker restart, so the act reached a node")
+	for _, r := range cc4MouseReports(p.files[cc7Server]) {
+		if r.ev == "mousedown" || r.ev == "mouseup" {
+			reasons = append(reasons, "buttons.html reported "+r.ev+" after the worker restart, so the act reached a node")
 			break
 		}
 	}
@@ -553,44 +568,20 @@ func cc7Worker(p *cc7Part) []string {
 // cc7Orphan checks the call on the old tab after an end of control, and the header of the
 // group of the client before and after it.
 func cc7Orphan(p *cc7Part, what string) []string {
-	l, why := p.list(cc7Calls, cc7Out)
+	l, why := p.list(cc7Probe)
 	if why != "" {
 		return []string{why}
 	}
 	var reasons []string
-	cc7Opened(l, cc7Tab, "the tab_open before "+what, &reasons)
+	cc7Opened(l, cc7Tab, p.client, &reasons)
 	if b, ok := cc7Step(l, cc7Old, "the call on the old tab after "+what, &reasons); ok && b.Code != string(proto.CodeUnknownTab) {
-		reasons = append(reasons, fmt.Sprintf("the call on the old tab after %s returned %s, want %s", what, b.answer(), proto.CodeUnknownTab))
+		reasons = append(reasons, fmt.Sprintf("the call on the old tab after %s returned %s, want %s", what, answerOf(b.Code), proto.CodeUnknownTab))
 	}
-	return append(reasons, cc7Titles(p, cc7BeforeAX, cc7AfterAX, what)...)
-}
-
-// cc7Titles checks that the header of the client read agent in the before file and
-// disconnected, and not agent, in the after file.
-func cc7Titles(p *cc7Part, before, after, what string) []string {
-	agent := cc5Agent + p.client
-	var reasons []string
-	// With no live title first, a read after says nothing of the retitle.
-	if !cc5Header(p.files[before], agent) {
-		reasons = append(reasons, fmt.Sprintf("no header %s in %s, so the reads are no evidence", agent, before))
-	}
-	if why := cc7Retitled(p, after, what); why != "" {
+	reasons = append(reasons, p.before()...)
+	if why := p.retitled(cc7AfterAX, what); why != "" {
 		reasons = append(reasons, why)
 	}
 	return reasons
-}
-
-// cc7Retitled checks that the header of the client reads disconnected, and not agent, in
-// a read after what. It returns why not, or "".
-func cc7Retitled(p *cc7Part, file, what string) string {
-	agent, gone := cc5Agent+p.client, cc5Disconnected+p.client
-	switch {
-	case cc5Header(p.files[file], agent):
-		return fmt.Sprintf("the group of %s still reads %s after %s", p.client, agent, what)
-	case !cc5Header(p.files[file], gone):
-		return fmt.Sprintf("no header %s after %s", gone, what)
-	}
-	return ""
 }
 
 // cc7Client judges a client exit and a new daemon with the same name (UC29). The group of
@@ -599,41 +590,36 @@ func cc7Retitled(p *cc7Part, file, what string) string {
 func cc7Client(p *cc7Part) []string {
 	var reasons []string
 	add := func(format string, args ...any) { reasons = append(reasons, fmt.Sprintf(format, args...)) }
-	first, why := p.list(cc7First+".json", cc7First+".out")
+	first, why := p.list(cc7First)
 	if why != "" {
 		return []string{why}
 	}
-	second, why := p.list(cc7Second+".json", cc7Second+".out")
+	second, why := p.list(cc7Second)
 	if why != "" {
 		return []string{why}
 	}
-	tab1 := cc7Opened(first, cc7Tab, "the tab_open of the first daemon", &reasons)
+	tab1 := cc7Opened(first, cc7Tab, "the first daemon", &reasons)
 	b1, ok1 := cc7Step(first, cc7Status, "the browser_status of the first daemon", &reasons)
-	switch end := first.out.end; {
-	case end == nil:
-		add("no end line of the first daemon")
-	case end.ExitCode != 0 || end.Signal != "":
-		add("the first daemon ended with exit %d and signal %q, want exit 0 from its stdin close", end.ExitCode, end.Signal)
-	}
-	tab2 := cc7Opened(second, cc7Tab, "the tab_open of the new daemon", &reasons)
-	b2, ok2 := cc7Step(second, cc7Status, "the browser_status of the new daemon", &reasons)
-	g1, _ := cc7GroupOf(b1, tab1)
-	g2, _ := cc7GroupOf(b2, tab2)
-	switch {
-	case !ok1 || !ok2 || tab1 < 0 || tab2 < 0:
-	case g1 < 0 || g2 < 0:
-		add("no group of a tab: group %d of tab %d, then group %d of tab %d", g1, tab1, g2, tab2)
-	case g1 == g2:
-		add("the new daemon got group %d of the first, want a new group", g2)
-	default:
-		p.fact("group %d, then %d", g1, g2)
-	}
-	agent, gone := cc5Agent+p.client, cc5Disconnected+p.client
-	if why := cc7Retitled(p, cc7GoneAX, "the exit of the first daemon"); why != "" {
+	if why := stdinExit(first.out, "the first daemon"); why != "" {
 		add("%s", why)
 	}
-	if !cc5Header(p.files[cc7AfterAX], agent) || !cc5Header(p.files[cc7AfterAX], gone) {
-		add("%s does not have both a header %s for the new daemon and %s for the first", cc7AfterAX, agent, gone)
+	tab2 := cc7Opened(second, cc7Tab, "the new daemon", &reasons)
+	b2, ok2 := cc7Step(second, cc7Status, "the browser_status of the new daemon", &reasons)
+	if ok1 && ok2 && tab1 >= 0 && tab2 >= 0 {
+		switch g1, g2 := cc7GroupOf(b1, tab1), cc7GroupOf(b2, tab2); {
+		case g1 < 0 || g2 < 0:
+			add("no group of a tab: group %d of tab %d, then group %d of tab %d", g1, tab1, g2, tab2)
+		case g1 == g2:
+			add("the new daemon got group %d of the first, want a new group", g2)
+		default:
+			p.fact("group %d, then %d", g1, g2)
+		}
+	}
+	if why := p.retitled(cc7GoneAX, "the exit of the first daemon"); why != "" {
+		add("%s", why)
+	}
+	if !cc5Header(p.files[cc7AfterAX], p.agent()) || !cc5Header(p.files[cc7AfterAX], p.gone()) {
+		add("%s does not have both a header %s for the new daemon and %s for the first", cc7AfterAX, p.agent(), p.gone())
 	}
 	return reasons
 }
@@ -641,11 +627,7 @@ func cc7Client(p *cc7Part) []string {
 // cc7Reload judges an extension reload. The read comes before any call after the reload,
 // so no client has a tab in the new worker, and a title agent · <name> has no live client.
 func cc7Reload(p *cc7Part) []string {
-	var reasons []string
-	agent, gone := cc5Agent+p.client, cc5Disconnected+p.client
-	if !cc5Header(p.files[cc7BeforeAX], agent) {
-		reasons = append(reasons, fmt.Sprintf("no header %s in %s, so the reads are no evidence", agent, cc7BeforeAX))
-	}
+	reasons := p.before()
 	for _, r := range cc4Rows(p.files[cc7AfterAX]) {
 		if r.role != "AXTabGroup" {
 			continue
@@ -656,8 +638,8 @@ func cc7Reload(p *cc7Part) []string {
 			}
 		}
 	}
-	if !cc5Header(p.files[cc7AfterAX], gone) {
-		reasons = append(reasons, fmt.Sprintf("no header %s after the reload", gone))
+	if !cc5Header(p.files[cc7AfterAX], p.gone()) {
+		reasons = append(reasons, fmt.Sprintf("no header %s after the reload", p.gone()))
 	}
 	return reasons
 }

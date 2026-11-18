@@ -141,15 +141,8 @@ func CC5OrphanReasons(listB, outB, before, after, tab []byte, nameB string) []st
 	if why != "" {
 		reasons = append(reasons, why)
 	}
-	switch end := out.end; {
-	case end == nil:
-		reasons = append(reasons, "no end line of B")
-	case end.ExitCode != 0 || end.Signal != "":
-		ended := fmt.Sprintf("exit %d", end.ExitCode)
-		if end.Signal != "" {
-			ended += " and signal " + end.Signal
-		}
-		reasons = append(reasons, "B ended with "+ended+", want exit 0 from its stdin close")
+	if why := stdinExit(out, "B"); why != "" {
+		reasons = append(reasons, why)
 	}
 	agent, gone := cc5Agent+nameB, cc5Disconnected+nameB
 	// With no live title first, a read after the exit says nothing of the retitle.
@@ -166,6 +159,22 @@ func CC5OrphanReasons(listB, outB, before, after, tab []byte, nameB string) []st
 		reasons = append(reasons, "the tab "+title+" of B is not in the strip after B exited")
 	}
 	return reasons
+}
+
+// stdinExit returns why the probe of who did not end with exit 0 from its stdin close,
+// or "". CC7 checks the exit of its first daemon with it.
+func stdinExit(out probeOut, who string) string {
+	switch end := out.end; {
+	case end == nil:
+		return "no end line of " + who
+	case end.ExitCode != 0 || end.Signal != "":
+		ended := fmt.Sprintf("exit %d", end.ExitCode)
+		if end.Signal != "" {
+			ended += " and signal " + end.Signal
+		}
+		return who + " ended with " + ended + ", want exit 0 from its stdin close"
+	}
+	return ""
 }
 
 // cc5TitleB returns the page title of the first tab_open of B, or why it has none.

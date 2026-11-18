@@ -48,6 +48,23 @@ func claimLines(out, id string) []string {
 	return lines
 }
 
+// chainClaims returns the claim lines of a run of a chain script, which must be the last
+// lines, one for each id in order.
+func chainClaims(t *testing.T, out string, ids []string) []string {
+	t.Helper()
+	lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
+	if len(lines) < len(ids) {
+		t.Fatalf("%d lines, want the %d claim lines last:\n%s", len(lines), len(ids), out)
+	}
+	claims := lines[len(lines)-len(ids):]
+	for i, id := range ids {
+		if !strings.HasPrefix(claims[i], id+" PASS") && !strings.HasPrefix(claims[i], id+" FAIL ") || len(claimLines(out, id)) != 1 {
+			t.Fatalf("claim line %d is %q, want one line of %s:\n%s", i, claims[i], id, out)
+		}
+	}
+	return claims
+}
+
 // cc5Copy writes a copy of cc5.sh with the pairs applied, as chainCopy. The copy polls
 // faster and fewer times, because a stub takes no time.
 func cc5Copy(t *testing.T, pairs ...string) string {

@@ -196,21 +196,10 @@ func TestCC4DryRun(t *testing.T) {
 	}
 }
 
-// cc4Claims returns the claim lines of a run, which must be the last lines, one for each
-// id in order.
+// cc4Claims returns the claim lines of a run, the last lines, one for each id in order.
 func cc4Claims(t *testing.T, out string) []string {
 	t.Helper()
-	lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
-	if len(lines) < len(cc4IDs) {
-		t.Fatalf("%d lines, want the %d claim lines last:\n%s", len(lines), len(cc4IDs), out)
-	}
-	claims := lines[len(lines)-len(cc4IDs):]
-	for i, id := range cc4IDs {
-		if !strings.HasPrefix(claims[i], id+" PASS") && !strings.HasPrefix(claims[i], id+" FAIL ") || len(claimLines(out, id)) != 1 {
-			t.Fatalf("claim line %d is %q, want one line of %s:\n%s", i, claims[i], id, out)
-		}
-	}
-	return claims
+	return chainClaims(t, out, cc4IDs)
 }
 
 // TestCC4StubRun runs the real path of the script on the stubs with the real cc4verdict:

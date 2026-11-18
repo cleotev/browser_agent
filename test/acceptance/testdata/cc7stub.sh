@@ -14,9 +14,9 @@
 # cc7-stopped (the agent is stopped, which browser_status of the probe cc7-stop reads),
 # cc7-bubble (the bubble of a group header is open), cc7-closed (the group of cc7-group
 # left the strip), cc7-dragged, cc7-windows (the count of key cmd+n), cc7-ext
-# (chrome://extensions shows), cc7-host (the pid of
-# the host), cc7-chrome (the pid of the Chrome that pgrep was asked about), and
-# cc7-reads-<client> (the count of the header reads of a client).
+# (chrome://extensions shows), cc7-host (the pid of the host), cc7-chrome (the pid of the
+# Chrome that pgrep was asked about), and cc7-reads-<client> (the count of the header
+# reads of a client).
 set -eu
 
 dir=$M1STUB_DIR
@@ -142,7 +142,6 @@ ui() {
     'key cmd+n') next cc7-windows > /dev/null ;;
     'key return' | 'type chrome://'*) ;;
     'click-on --role AXButton --name Stop --index 1') ;; # The Stop after the scope of aaaa.
-    'press --menu --role AXMenuItem --name Extensions') exit 5 ;;
     'list --menu --role AXMenuItem --name Extensions')
       echo '[0] role=AXMenuItem depth=2 AXTitle="Extensions"'
       echo '[1] role=AXMenuItem depth=4 AXTitle="Extensions"'

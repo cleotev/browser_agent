@@ -158,11 +158,10 @@ CC7_PAGE=m2/buttons.html
 CC7_PAD='"action":"click","point":{"x":60,"y":60}' # The pad of buttons.html, 400 by 300 at 8,8.
 CC7_SW_PAGE=chrome://serviceworker-internals
 CC7_EXT_PAGE=chrome://extensions
-# The tests lower these by text, so each keeps its exact form.
-CC7_POLL=0.5
+# The tests lower these by text, so each keeps its exact form. Each other poll is cc5_until
+# of cc5.sh, with CC5_TRIES and CC5_POLL.
 CC7_BATCH_WAIT=1  # Past the batch of a detach (100 ms) or a group loss (100 ms), and the relay.
 CC7_HOST_TRIES=30 # browser_status tries for a new host, each about 2 s: the alarm period is 30 s.
-CC7_TRIES=12      # CC7_POLL apart, plus the walk of each uidrive read.
 CC7_HOLD=1000     # The hold of the drag of a group header, in ms.
 CC7_STEP= # PASS or FAIL of step CC7, and its reason.
 CC7_WHY=
@@ -277,29 +276,19 @@ cc7_list() {
 # cc7_calls prints the calls of each probe in a dry run. The local reaches cc1_page by
 # dynamic scope, as in cc5_calls. Part client has two probes with one client name.
 cc7_calls() {
-  local CC2_PORT='<port>' part
+  local CC2_PORT='<port>' part daemon
   for part in $CC7_PARTS; do
-    if [ "$part" = client ]; then
-      printf 'CALLS cc7-client-first: lba mcp --client-name cc7-client: [%s]\n' "$(cc7_list client '')"
-      printf 'CALLS cc7-client-second: lba mcp --client-name cc7-client: [%s]\n' "$(cc7_list client '')"
-    else
+    if [ "$part" != client ]; then
       printf 'CALLS cc7-%s: lba mcp --client-name cc7-%s: [%s]\n' "$part" "$part" "$(cc7_list "$part" "<cc7>/$part")"
+      continue
     fi
+    for daemon in first second; do
+      printf 'CALLS cc7-client-%s: lba mcp --client-name cc7-client: [%s]\n' "$daemon" "$(cc7_list client '')"
+    done
   done
 }
 
 # === The helpers ===
-
-# cc7_until <tries> <command...> runs a check up to tries times, CC7_POLL seconds apart.
-cc7_until() {
-  local tries=$1 n=1
-  shift
-  until "$@"; do
-    [ "$n" -lt "$tries" ] || return 1
-    n=$((n + 1))
-    sleep "$CC7_POLL"
-  done
-}
 
 # cc7_probe <part folder> <part> starts the probe of a part, with the client cc7-<part>.
 cc7_probe() {
@@ -312,17 +301,17 @@ cc7_reply() {
   cc2_step_line "$LBA_GATE_OUT/$1.out" "$2" > /dev/null || m1_fail "no line of step $2 in $1.out"
 }
 
+# cc7_audit prints the audit log of the daemons. The part keeps only the lines after its
+# size at the start (cc4_since), because the log outlives a part.
+cc7_audit() { printf '%s/state/audit.jsonl' "$LBA_TEST_ROOT"; }
+
 # cc7_end <part folder> <probe> <audit size> ends the probes of a part, and keeps the list,
 # the output, and the audit lines of the part.
 cc7_end() {
   cc4_stop
   cc4_keep "$1" "$2" probe
-  cc4_since "$LBA_TEST_ROOT/state/audit.jsonl" "$3" > "$1/audit.jsonl"
+  cc4_since "$(cc7_audit)" "$3" > "$1/audit.jsonl"
 }
-
-# cc7_header <client> <file> <text> reads the header of the group of a client into file
-# until it has text. It never fails, because the verdict judges the last read.
-cc7_header() { cc7_until "$CC7_TRIES" cc5_header_has "$@" || true; }
 
 # cc7_ready waits for a new host with browser_status, as cc1_ready waits for the first,
 # and then for its link to each daemon.
@@ -373,16 +362,18 @@ cc7_pick() {
     END { if (rows == 0 || ties != 1) exit 1; print pick }' "$2"
 }
 
-# cc7_pick_press <rule> <select...> presses one match, and after exit 5 the row of the
-# rule. With no fit it presses nothing and returns 5.
-cc7_pick_press() {
-  local rule=$1 rc=0 rows=$LBA_GATE_OUT/cc7-rows.txt index
-  shift
-  cc2_ui press "$@" >> "$LBA_GATE_OUT/uidrive.log" 2>&1 || rc=$?
-  [ "$rc" = 5 ] || return "$rc"
-  cc2_ui list "$@" > "$rows" 2>> "$LBA_GATE_OUT/uidrive.log" || return 1
-  index=$(cc7_pick "$rule" "$rows") || return 5
-  cc2_ui press "$@" --index "$index" >> "$LBA_GATE_OUT/uidrive.log" 2>&1
+# cc7_click_on <name> <index> clicks one button of a web page, where a press fires no
+# event (test/gate/README.md, Press and click). A refused guard brings the scratch Chrome
+# forward once, as cc2_click does, which takes no index.
+cc7_click_on() {
+  local rc=0 log=$LBA_GATE_OUT/uidrive.log
+  cc2_ui click-on --role AXButton --name "$1" --index "$2" >> "$log" 2>&1 || rc=$?
+  if [ "$rc" = 3 ]; then
+    cc4_front
+    rc=0
+    cc2_ui click-on --role AXButton --name "$1" --index "$2" >> "$log" 2>&1 || rc=$?
+  fi
+  [ "$rc" = 0 ] || m1_fail "uidrive click-on $1 --index $2 exited with $rc"
 }
 
 # cc7_front_window prints the id of the front window of the scratch Chrome, which uidrive
@@ -404,7 +395,7 @@ cc7_new_window() {
   cc4_front
   front=$(cc7_front_window)
   cc2_ui key cmd+n >> "$log" 2>&1 || m1_fail "uidrive key cmd+n exited with $?"
-  cc7_until "$CC7_TRIES" cc7_window_moved "$front" || m1_fail "no new window in front after cmd+n"
+  cc5_until cc7_window_moved "$front" || m1_fail "no new window in front after cmd+n"
   cc4_front
   cc2_ui type "$1" >> "$log" 2>&1 || m1_fail "uidrive type $1 exited with $?"
   cc2_ui key return >> "$log" 2>&1 || m1_fail "uidrive key return exited with $?"
@@ -416,7 +407,7 @@ cc7_new_window() {
 # cc7_cancel: a Cancel on the bar, the act after it, and the re-attach of the next call.
 cc7_cancel() {
   local d=$1 name=cc7-cancel at
-  at=$(cc4_size "$LBA_TEST_ROOT/state/audit.jsonl")
+  at=$(cc4_size "$(cc7_audit)")
   cc7_probe "$d" cancel
   cc7_reply "$name" 3
   cc2_press cancel
@@ -440,16 +431,16 @@ cc7_stop_is() {
 # The person answers the confirm when act dialog cannot (Dialogs, item 7).
 cc7_resume() {
   local d=$1 name=cc7-resume at log=$LBA_GATE_OUT/server.log logged code
-  at=$(cc4_size "$LBA_TEST_ROOT/state/audit.jsonl")
+  at=$(cc4_size "$(cc7_audit)")
   logged=$(cc4_size "$log")
   cc7_probe "$d" resume
   cc7_reply "$name" 3
   cc4_menu "$d" "$name"
   cc4_item "Stop agent"
-  cc7_until "$CC7_TRIES" cc7_stop_is true || m1_fail "browser_status does not read stopped: true after the Stop"
+  cc5_until cc7_stop_is true || m1_fail "browser_status does not read stopped: true after the Stop"
   cc4_menu "$d" "$name"
   cc4_item "Resume agent"
-  cc7_until "$CC7_TRIES" cc7_stop_is false || m1_fail "browser_status still reads stopped: true after Resume"
+  cc5_until cc7_stop_is false || m1_fail "browser_status still reads stopped: true after Resume"
   : > "$d/go"
   cc7_reply "$name" 6
   code=$(cc1_field "$name" 6 '.code // empty')
@@ -461,13 +452,14 @@ cc7_resume() {
   cc4_since "$log" "$logged" > "$d/server.log"
 }
 
-# cc7_group: the header route of cc5.sh closes the group, which finds the group by CC5_A.
+# cc7_group: the header route of cc5.sh closes the group. Its proof reads the tabs LBA state
+# and LBA hidden, the pages of this list.
 cc7_group() {
-  local d=$1 name=cc7-group at CC5_A=cc7-group
-  at=$(cc4_size "$LBA_TEST_ROOT/state/audit.jsonl")
+  local d=$1 name=cc7-group at
+  at=$(cc4_size "$(cc7_audit)")
   cc7_probe "$d" group
   cc7_reply "$name" 3
-  cc5_close_group || {
+  cc5_close_group "$name" || {
     cc5_evidence cc7-group-route
     m1_fail "the header route did not close the group of $name: a tab or the header is still in the strip, see cc7-group-route.ax"
   }
@@ -481,19 +473,18 @@ cc7_group() {
 # window, in window points, as the pulled tab of m1_lifecycle.sh. The windows before and
 # after show whether a window came.
 cc7_drag() {
-  local d=$1 name=cc7-drag at row line log=$LBA_GATE_OUT/uidrive.log w h
-  at=$(cc4_size "$LBA_TEST_ROOT/state/audit.jsonl")
+  local d=$1 name=cc7-drag at row line log=$LBA_GATE_OUT/uidrive.log x y
+  at=$(cc4_size "$(cc7_audit)")
   cc7_probe "$d" drag
   cc7_reply "$name" 2
   cc4_front
-  cc5_window_box || m1_fail "no front window in uidrive windows"
-  cp -- "$LBA_GATE_OUT/cc5-windows.txt" "$d/windows-before.txt"
+  cc2_ui windows > "$d/windows-before.txt" 2>> "$log" || m1_fail "uidrive windows exited with $?"
+  line=$(grep -m 1 'layer=0 onscreen=true' "$d/windows-before.txt") || m1_fail "no front window in uidrive windows"
   row=$(cc2_ui list --role AXTabGroup --contains "$name" 2>> "$log" | head -n 1) || true
   cc5_center "$row" || m1_fail "no frame of the header of $name: $row"
-  line=$(grep -m 1 'layer=0 onscreen=true' "$d/windows-before.txt")
-  w=$(cc5_word "$line" w)
-  h=$(cc5_word "$line" h)
-  cc2_ui drag "$((CC5_X - CC5_WIN_X))" "$((CC5_Y - CC5_WIN_Y))" "$((w / 2))" "$((h / 2))" --hold "$CC7_HOLD" >> "$log" 2>&1 ||
+  x=$((CC5_X - $(cc5_word "$line" x)))
+  y=$((CC5_Y - $(cc5_word "$line" y)))
+  cc2_ui drag "$x" "$y" "$(($(cc5_word "$line" w) / 2))" "$(($(cc5_word "$line" h) / 2))" --hold "$CC7_HOLD" >> "$log" 2>&1 ||
     m1_fail "uidrive drag exited with $?"
   sleep "$CC7_BATCH_WAIT"
   cc2_ui windows > "$d/windows-after.txt" 2>> "$log" || m1_fail "uidrive windows exited with $?"
@@ -505,13 +496,13 @@ cc7_drag() {
 # cc7_host: a port loss with Chrome up, by the TERM of the proved host.
 cc7_host() {
   local d=$1 name=cc7-host at
-  at=$(cc4_size "$LBA_TEST_ROOT/state/audit.jsonl")
+  at=$(cc4_size "$(cc7_audit)")
   cc7_probe "$d" host
   cc7_reply "$name" 2
-  cc7_header "$name" "$d/before.ax" "agent · $name"
+  cc5_read_header "$name" cc7/host/before "agent · $name"
   cc7_term
   cc7_ready
-  cc7_header "$name" "$d/after.ax" "disconnected · $name"
+  cc5_read_header "$name" cc7/host/after "disconnected · $name"
   : > "$d/go"
   cc4_reply "$name" 4
   cc7_end "$d" "$name" "$at"
@@ -534,35 +525,27 @@ cc7_sw_index() {
 
 # cc7_sw_stop stops the worker of the extension on chrome://serviceworker-internals. That
 # the page has a Stop button for each running worker after its scope is general
-# knowledge, not verified: sw.ax keeps the page for G2. The button is on a web page, where
-# a press fires no event (test/gate/README.md, Press and click), so this is a click-on,
-# and a refused guard brings the scratch Chrome forward once, as in cc7_ext_reload.
+# knowledge, not verified: sw.ax keeps the page for G2.
 cc7_sw_stop() {
-  local index rc=0 log=$LBA_GATE_OUT/uidrive.log
+  local index
   cc7_new_window "$CC7_SW_PAGE"
-  index=$(cc7_until "$CC7_TRIES" cc7_sw_index "$1/sw.ax") ||
+  index=$(cc5_until cc7_sw_index "$1/sw.ax") ||
     m1_fail "no Stop button after the scope of the extension on $CC7_SW_PAGE, see sw.ax"
-  cc2_ui click-on --role AXButton --name Stop --index "$index" >> "$log" 2>&1 || rc=$?
-  if [ "$rc" = 3 ]; then
-    cc4_front
-    rc=0
-    cc2_ui click-on --role AXButton --name Stop --index "$index" >> "$log" 2>&1 || rc=$?
-  fi
-  [ "$rc" = 0 ] || m1_fail "uidrive click-on Stop --index $index exited with $rc"
+  cc7_click_on Stop "$index"
 }
 
 # cc7_worker: a worker restart that keeps the session store, and the act on a ref of the
 # old worker.
 cc7_worker() {
   local d=$1 name=cc7-worker at log=$LBA_GATE_OUT/server.log logged
-  at=$(cc4_size "$LBA_TEST_ROOT/state/audit.jsonl")
+  at=$(cc4_size "$(cc7_audit)")
   logged=$(cc4_size "$log")
   cc7_probe "$d" worker
   cc7_reply "$name" 2
-  cc7_header "$name" "$d/before.ax" "agent · $name"
+  cc5_read_header "$name" cc7/worker/before "agent · $name"
   cc7_sw_stop "$d"
   cc7_ready
-  cc7_header "$name" "$d/after.ax" "disconnected · $name"
+  cc5_read_header "$name" cc7/worker/after "disconnected · $name"
   : > "$d/go"
   cc4_reply "$name" 4
   cc7_end "$d" "$name" "$at"
@@ -578,57 +561,53 @@ cc7_both() { cc5_header_has "$1" "$2" "agent · $1" && grep -qF -- "disconnected
 # tab.
 cc7_client() {
   local d=$1 name=cc7-client first=cc7-client-first second=cc7-client-second at
-  at=$(cc4_size "$LBA_TEST_ROOT/state/audit.jsonl")
+  at=$(cc4_size "$(cc7_audit)")
   cc2_probe "$first" "$(cc7_list client "$d")" --client-name "$name"
   cc7_reply "$first" 2
   : > "$LBA_GATE_OUT/$first.done"
   # cc5_until polls as long as cc5.sh does for the same end, above the 5 s exit wait of
   # the probe.
   cc5_until cc5_ended "$first" || m1_fail "no end line of $first after its stdin close"
-  cc7_header "$name" "$d/gone.ax" "disconnected · $name"
+  cc5_read_header "$name" cc7/client/gone "disconnected · $name"
   cc2_probe "$second" "$(cc7_list client "$d")" --client-name "$name"
   cc7_reply "$second" 2
-  cc7_until "$CC7_TRIES" cc7_both "$name" "$d/after.ax" || true
+  cc5_until cc7_both "$name" "$d/after.ax" || true
   cc4_stop
   cc4_keep "$d" "$first" first
   cc4_keep "$d" "$second" second
-  cc4_since "$LBA_TEST_ROOT/state/audit.jsonl" "$at" > "$d/audit.jsonl"
+  cc4_since "$(cc7_audit)" "$at" > "$d/audit.jsonl"
 }
 
-# cc7_reload_rows is true when the page shows two or more Reload buttons with one of
-# greatest depth: the toolbar has a Reload too, and a second window ties with its own.
-cc7_reload_rows() {
+# cc7_reload_index prints the index of the Reload button of the page: the one of greatest
+# depth of two or more rows, because the toolbar has a Reload too, and a second window
+# ties with its own.
+cc7_reload_index() {
   local rows=$LBA_GATE_OUT/cc7-reload-rows.txt
   cc2_ui list --role AXButton --name Reload > "$rows" 2>> "$LBA_GATE_OUT/uidrive.log" || return 1
-  [ "$(grep -c '^\[' "$rows")" -ge 2 ] && cc7_pick deepest "$rows" > /dev/null
+  [ "$(grep -c '^\[' "$rows")" -ge 2 ] && cc7_pick deepest "$rows"
 }
 
 # cc7_ext_reload reloads the extension on chrome://extensions, by the route of
-# m1_lifecycle.sh: the menu item first, which has two rows in the menu bar, then the
-# typed address.
+# m1_lifecycle.sh: the menu item Extensions first, which has two rows in the menu bar, the
+# shallowest and then the deepest, then the typed address.
 cc7_ext_reload() {
-  local rule index rc=0 rows=$LBA_GATE_OUT/cc7-reload-rows.txt shown=0
+  local rule index= items=$LBA_GATE_OUT/cc7-menu-rows.txt pick
   cc4_front
-  for rule in shallowest deepest; do
-    cc7_pick_press "$rule" --menu --role AXMenuItem --name Extensions || true
-    if cc7_until "$CC7_TRIES" cc7_reload_rows; then
-      shown=1
-      break
-    fi
-  done
-  if [ "$shown" = 0 ]; then
+  if cc2_ui list --menu --role AXMenuItem --name Extensions > "$items" 2>> "$LBA_GATE_OUT/uidrive.log"; then
+    for rule in shallowest deepest; do
+      pick=$(cc7_pick "$rule" "$items") || continue
+      cc2_ui press --menu --role AXMenuItem --name Extensions --index "$pick" >> "$LBA_GATE_OUT/uidrive.log" 2>&1 || continue
+      if index=$(cc5_until cc7_reload_index); then
+        break
+      fi
+    done
+  fi
+  if [ -z "$index" ]; then
     printf 'NOTE cc7 reload: the menu route failed, typing the address\n'
     cc7_new_window "$CC7_EXT_PAGE"
-    cc7_until "$CC7_TRIES" cc7_reload_rows || m1_fail "no route reached $CC7_EXT_PAGE"
+    index=$(cc5_until cc7_reload_index) || m1_fail "no route reached $CC7_EXT_PAGE"
   fi
-  index=$(cc7_pick deepest "$rows")
-  cc2_ui click-on --role AXButton --name Reload --index "$index" >> "$LBA_GATE_OUT/uidrive.log" 2>&1 || rc=$?
-  if [ "$rc" = 3 ]; then
-    cc4_front
-    rc=0
-    cc2_ui click-on --role AXButton --name Reload --index "$index" >> "$LBA_GATE_OUT/uidrive.log" 2>&1 || rc=$?
-  fi
-  [ "$rc" = 0 ] || m1_fail "uidrive click-on Reload --index $index exited with $rc"
+  cc7_click_on Reload "$index"
 }
 
 # cc7_headers <file> <text> reads every group header into file, and is true when it has
@@ -642,13 +621,13 @@ cc7_headers() {
 # before any call after it.
 cc7_reload() {
   local d=$1 name=cc7-reload at
-  at=$(cc4_size "$LBA_TEST_ROOT/state/audit.jsonl")
+  at=$(cc4_size "$(cc7_audit)")
   cc7_probe "$d" reload
   cc7_reply "$name" 1
-  cc7_header "$name" "$d/before.ax" "agent · $name"
+  cc5_read_header "$name" cc7/reload/before "agent · $name"
   cc7_ext_reload
   cc7_ready
-  cc7_until "$CC7_TRIES" cc7_headers "$d/after.ax" "disconnected · $name" || true
+  cc5_until cc7_headers "$d/after.ax" "disconnected · $name" || true
   : > "$d/go"
   cc4_reply "$name" 3
   cc7_end "$d" "$name" "$at"

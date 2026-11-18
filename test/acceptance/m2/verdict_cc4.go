@@ -151,12 +151,7 @@ type cc4Block struct {
 }
 
 // answer names the answer of a block: its code, or a result.
-func (b cc4Block) answer() string {
-	if b.Code == "" {
-		return "a result"
-	}
-	return b.Code
-}
+func (b cc4Block) answer() string { return answerOf(b.Code) }
 
 // cc4Result returns the block of the step with a save name, or why it has none.
 func cc4Result(l callList, save string) (cc4Block, string) {

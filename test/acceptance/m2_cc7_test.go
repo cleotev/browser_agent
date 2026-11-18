@@ -31,16 +31,26 @@ func cc7IDs() []string {
 	return append(ids, "CC7")
 }
 
-// cc7Probes are the probes of a run: one for each part, and two for part client.
-var cc7Probes = []string{"cc7-cancel", "cc7-resume", "cc7-group", "cc7-drag", "cc7-host", "cc7-worker", "cc7-client-first", "cc7-client-second", "cc7-reload"}
+// cc7Saves are the save names of the list of each probe of a run, one probe for each part
+// and two for part client. A wait has none.
+var cc7Saves = map[string][]any{
+	"cc7-cancel":        {"tab", "read", "click", nil, "after", "next"},
+	"cc7-resume":        {"tab", "ask", "click", nil, "read", "answer", nil, "next"},
+	"cc7-group":         {"tab", "tab2", "status", nil, "lost", "open", "after"},
+	"cc7-drag":          {"tab", "list", nil, "moved"},
+	"cc7-host":          {"tab", "read", nil, "old"},
+	"cc7-worker":        {"tab", "hold", nil, "old"},
+	"cc7-client-first":  {"tab", "status"},
+	"cc7-client-second": {"tab", "status"},
+	"cc7-reload":        {"tab", nil, "list"},
+}
 
 // cc7Copy writes a copy of cc7.sh with the pairs applied, as chainCopy, and beside it the
 // cc4.sh and cc5.sh that it sources. The copies poll faster and fewer times, because a stub
 // takes no time.
 func cc7Copy(t *testing.T, pairs ...string) string {
 	t.Helper()
-	path := chainCopy(t, cc7Script, append([]string{"CC7_POLL=0.5", "CC7_POLL=0.05", "CC7_BATCH_WAIT=1 ", "CC7_BATCH_WAIT=0 ",
-		"CC7_HOST_TRIES=30 ", "CC7_HOST_TRIES=2 ", "CC7_TRIES=12 ", "CC7_TRIES=3 "}, pairs...)...)
+	path := chainCopy(t, cc7Script, append([]string{"CC7_BATCH_WAIT=1 ", "CC7_BATCH_WAIT=0 ", "CC7_HOST_TRIES=30 ", "CC7_HOST_TRIES=2 "}, pairs...)...)
 	cc2Write(t, filepath.Join(filepath.Dir(path), "cc4.sh"), cc2Read(t, cc4Script), 0o700)
 	cc5 := strings.NewReplacer("CC5_POLL=0.5", "CC5_POLL=0.05", "CC5_TRIES=20", "CC5_TRIES=3").Replace(cc2Read(t, cc5Script))
 	cc2Write(t, filepath.Join(filepath.Dir(path), "cc5.sh"), cc5, 0o700)
@@ -57,6 +67,8 @@ func cc7Stubs(t *testing.T, verdict string) string {
 	stub, m1 := cc2Read(t, filepath.Join("testdata", "cc7stub.sh")), cc2Read(t, filepath.Join("testdata", "m1stub.sh"))
 	for _, tool := range []string{"uidrive", "probe", "pgrep", "ps"} {
 		cc2Write(t, filepath.Join(dir, tool), stub, 0o700)
+	}
+	for _, tool := range []string{"uidrive", "probe", "ps"} { // What cc7stub.sh passes on.
 		cc2Write(t, filepath.Join(dir, "m1", tool), m1, 0o700)
 	}
 	if err := os.CopyFS(filepath.Join(dir, "canned", "cc7"), os.DirFS(filepath.Join("m2", "testdata", "cc7"))); err != nil {
@@ -173,19 +185,8 @@ func cc7WantDry(t *testing.T, out string) {
 			t.Errorf("a dry run printed %q", lines)
 		}
 	}
-	saves := map[string][]any{
-		"cc7-cancel":        {"tab", "read", "click", nil, "after", "next"},
-		"cc7-resume":        {"tab", "ask", "click", nil, "read", "answer", nil, "next"},
-		"cc7-group":         {"tab", "tab2", "status", nil, "lost", "open", "after"},
-		"cc7-drag":          {"tab", "list", nil, "moved"},
-		"cc7-host":          {"tab", "read", nil, "old"},
-		"cc7-worker":        {"tab", "hold", nil, "old"},
-		"cc7-client-first":  {"tab", "status"},
-		"cc7-client-second": {"tab", "status"},
-		"cc7-reload":        {"tab", nil, "list"},
-	}
 	lists := t.TempDir()
-	for _, name := range cc7Probes {
+	for name, saves := range cc7Saves {
 		calls := cc5Calls(t, out, name)
 		line := out[strings.Index(out, "\nCALLS "+name+": "):]
 		list := strings.ReplaceAll(line[strings.Index(line, "["):strings.Index(line, "]\n")+1], "<port>", "43210")
@@ -194,8 +195,8 @@ func cc7WantDry(t *testing.T, out string) {
 		for _, c := range calls {
 			got = append(got, c["save"])
 		}
-		if !slices.Equal(got, saves[name]) {
-			t.Errorf("the saves of %s are %v, want %v", name, got, saves[name])
+		if !slices.Equal(got, saves) {
+			t.Errorf("the saves of %s are %v, want %v", name, got, saves)
 		}
 		for _, c := range calls {
 			args, _ := c["args"].(map[string]any)
@@ -207,7 +208,7 @@ func cc7WantDry(t *testing.T, out string) {
 			}
 		}
 	}
-	m1WantListsRun(t, lists, len(cc7Probes))
+	m1WantListsRun(t, lists, len(cc7Saves))
 }
 
 // TestCC7DryRun runs --dry-run with and without M1_BIN, and GATE_DRY_RUN=1 with no argument
@@ -239,24 +240,6 @@ func TestCC7DryRun(t *testing.T) {
 	}
 }
 
-// cc7Claims returns the claim lines of a run, which must be the last lines, one for each id
-// in order.
-func cc7Claims(t *testing.T, out string) []string {
-	t.Helper()
-	ids := cc7IDs()
-	lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
-	if len(lines) < len(ids) {
-		t.Fatalf("%d lines, want the %d claim lines last:\n%s", len(lines), len(ids), out)
-	}
-	claims := lines[len(lines)-len(ids):]
-	for i, id := range ids {
-		if !strings.HasPrefix(claims[i], id+" PASS") && !strings.HasPrefix(claims[i], id+" FAIL ") || len(claimLines(out, id)) != 1 {
-			t.Fatalf("claim line %d is %q, want one line of %s:\n%s", i, claims[i], id, out)
-		}
-	}
-	return claims
-}
-
 // TestCC7StubRun runs the real path of the script on the stubs with the real cc7verdict:
 // the PASS run, the four broken cases of the claim (no re-attach after the Cancel, a call
 // that hangs to the limit, no dialog after Resume, and a group that keeps agent · after
@@ -268,26 +251,19 @@ func TestCC7StubRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, c := range []struct {
-		mode, part string // part fails with want; "" passes.
-		want       string
-		noVerdict  bool
+		name, mode, part string // part fails with want; "" passes.
+		want             string
+		noVerdict        bool
 	}{
-		{},
-		{mode: "cancel-no-reattach", part: "cancel", want: "has neither Page.enable nor Target.setAutoAttach"},
-		{mode: "hang", part: "resume", want: "the read_page of cc7-resume took 30012 ms, want less than 30000"},
-		{mode: "no-dialog", part: "resume", want: "the server log has no page=dialog&ev=confirm&v=true"},
-		{mode: "reload-agent", part: "reload", want: "keeps the title agent · with no live client"},
-		{mode: "host-agent", part: "host", want: "still reads agent · cc7-host after the port loss"},
-		{noVerdict: true},
+		{name: "pass"},
+		{name: "cancel-no-reattach", mode: "cancel-no-reattach", part: "cancel", want: "has no Page.enable, Target.setAutoAttach in its cdp list"},
+		{name: "hang", mode: "hang", part: "resume", want: "the read_page of cc7-resume took 30012 ms, want less than 30000"},
+		{name: "no-dialog", mode: "no-dialog", part: "resume", want: "the server log has no page=dialog&ev=confirm&v=true"},
+		{name: "reload-agent", mode: "reload-agent", part: "reload", want: "keeps the title agent · with no live client"},
+		{name: "host-agent", mode: "host-agent", part: "host", want: "still reads agent · cc7-host after the port loss"},
+		{name: "no verdict tool", noVerdict: true},
 	} {
-		name := c.mode
-		switch {
-		case c.noVerdict:
-			name = "no verdict tool"
-		case name == "":
-			name = "pass"
-		}
-		t.Run(name, func(t *testing.T) {
+		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			tool := verdict
 			if c.noVerdict {
@@ -295,7 +271,7 @@ func TestCC7StubRun(t *testing.T) {
 			}
 			dir := cc7Stubs(t, tool)
 			r := m1RunScript(t, "", cc7Copy(t), dir, c.mode, dir)
-			claims := cc7Claims(t, r.out)
+			claims := chainClaims(t, r.out, cc7IDs())
 			if c.noVerdict {
 				for i, id := range cc7IDs() {
 					if !strings.HasPrefix(claims[i], id+" FAIL ") {
@@ -378,7 +354,7 @@ func cc7WantRun(t *testing.T, r cc2ScriptRun, dir, mode string) {
 		"--role AXButton --name OK",
 		"--role AXTabGroup --contains cc7-group --action AXShowMenu", "--role AXButton --name Close group",
 		"--role AXButton --name Stop --index 1",
-		"--menu --role AXMenuItem --name Extensions", "--menu --role AXMenuItem --name Extensions --index 0",
+		"--menu --role AXMenuItem --name Extensions --index 0",
 		"--role AXButton --name Reload --index 1",
 	}
 	if mode == "no-dialog" { // act dialog found no mark, so the person answered nothing.
