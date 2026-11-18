@@ -1,2 +1,0 @@
-{"event":"start","ts":1763400000.3,"id":"t4-2","client":"g1-t4","client_path":"/gate/bin/probe","tool":"navigate","url":"","args":{"tab_id":1,"url":"http://127.0.0.1:43210/m2/click.html?via=t4"}}
-{"event":"end","ts":1763400000.4,"id":"t4-2","client":"g1-t4","client_path":"/gate/bin/probe","tool":"navigate","url":"","ms":120,"code":"ambiguous_browser","method":"","masked":false,"cdp":[]}

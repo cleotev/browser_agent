@@ -57,6 +57,26 @@ M1_FILE= # The path of the last m1_scratch_file.
 
 m1_scratch() { "$M1_BIN/scratch" "$@"; }
 
+# m1_size prints the size of a file in bytes, 0 for no file. m1_since <file> <bytes> prints
+# the part of a file after its first bytes. The audit log and the server log outlive a
+# step, so a script keeps only the lines that a step added. m1_audit_file is the audit log
+# of the daemons of the run. The M2.1 gate scripts use them, and the chain scripts still
+# have their own copies.
+m1_size() {
+  if [ -f "$1" ]; then
+    wc -c < "$1" | tr -d ' '
+  else
+    printf '0\n'
+  fi
+}
+
+m1_since() {
+  [ -f "$1" ] || return 0
+  tail -c "+$(($2 + 1))" -- "$1"
+}
+
+m1_audit_file() { printf '%s/state/audit.jsonl' "${LBA_TEST_ROOT:?}"; }
+
 # m1_scrub prints its text as one line for a row, which must stay one row. The table
 # gets committed, so fixed words replace the home path and the host name. This comes
 # before the cut, which could leave a part of either.

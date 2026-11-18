@@ -1,1 +1,0 @@
-[{"call":"tab_open","args":{"url":"http://127.0.0.1:43210/m2/offscreen.html"},"timeout":"40s","save":"tab"},{"call":"read_page","args":{"tab_id":"$tab.tab_id","filter":"interactive"},"timeout":"40s","save":"read"},{"call":"act","args":{"tab_id":"$tab.tab_id","action":"click","ref":"$read.page.items.1.ref"},"timeout":"40s","save":"far"}]

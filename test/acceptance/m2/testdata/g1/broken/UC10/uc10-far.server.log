@@ -1,6 +1,0 @@
-{"time":"2026-11-17T12:00:00Z","method":"GET","host":"127.0.0.1:43210","path":"/204?page=offscreen&ev=scroll&v=2400&n=2","sec_fetch_user":null,"sec_fetch_site":"same-origin","referer":null}
-{"time":"2026-11-17T12:00:00Z","method":"GET","host":"127.0.0.1:43210","path":"/204?page=offscreen&ev=scroll&v=2770&n=3","sec_fetch_user":null,"sec_fetch_site":"same-origin","referer":null}
-{"time":"2026-11-17T12:00:00Z","method":"GET","host":"127.0.0.1:43210","path":"/204?page=offscreen&ev=mousemove&id=far&trusted=true&button=0&buttons=0&x=80&y=240&n=4","sec_fetch_user":null,"sec_fetch_site":"same-origin","referer":null}
-{"time":"2026-11-17T12:00:00Z","method":"GET","host":"127.0.0.1:43210","path":"/204?page=offscreen&ev=mousedown&id=far&trusted=true&button=0&buttons=0&x=80&y=240&n=5","sec_fetch_user":null,"sec_fetch_site":"same-origin","referer":null}
-{"time":"2026-11-17T12:00:00Z","method":"GET","host":"127.0.0.1:43210","path":"/204?page=offscreen&ev=mouseup&id=far&trusted=true&button=0&buttons=0&x=80&y=240&n=6","sec_fetch_user":null,"sec_fetch_site":"same-origin","referer":null}
-{"time":"2026-11-17T12:00:00Z","method":"GET","host":"127.0.0.1:43210","path":"/204?page=offscreen&ev=click&id=far&trusted=true&button=0&buttons=0&x=80&y=240&n=7","sec_fetch_user":null,"sec_fetch_site":"same-origin","referer":null}

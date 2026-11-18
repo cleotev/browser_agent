@@ -45,8 +45,11 @@ func claimLine(id string, reasons []string) string {
 	if len(reasons) == 0 {
 		return id + " PASS"
 	}
-	return id + " FAIL " + strings.NewReplacer("\r", " ", "\n", " ").Replace(strings.Join(reasons, "; "))
+	return id + " FAIL " + oneLine(strings.Join(reasons, "; "))
 }
+
+// oneLine puts a text on one line.
+func oneLine(s string) string { return strings.NewReplacer("\r", " ", "\n", " ").Replace(s) }
 
 // listEntry is one entry of a call list. A map keeps the difference between no args
 // and empty args.
@@ -117,12 +120,15 @@ func answerOf(code string) string {
 	return code
 }
 
-// probeLine is one line of the probe output (test/probe: stepLine and endLine).
+// probeLine is one line of the probe output (test/probe: stepLine and endLine). Raw is the
+// whole reply of a call or a method step.
 type probeLine struct {
 	Step     int     `json:"step"`
 	Kind     string  `json:"kind"`
+	Name     string  `json:"name"`
 	Status   string  `json:"status"`
 	Text     *string `json:"text"`
+	Raw      string  `json:"raw"`
 	ExitCode int     `json:"exit_code"`
 	Signal   string  `json:"signal"`
 }
@@ -134,8 +140,8 @@ type probeOut struct {
 	end   *probeLine
 }
 
-// readProbeOut reads the probe output. The line of a step is its first call line, and
-// a wait has kind wait.
+// readProbeOut reads the probe output. The line of a step is its first call or method
+// line, and a wait has kind wait.
 func readProbeOut(out []byte) probeOut {
 	o := probeOut{steps: map[int]probeLine{}}
 	for raw := range bytes.Lines(out) {
@@ -146,7 +152,7 @@ func readProbeOut(out []byte) probeOut {
 		switch {
 		case l.Kind == "end" && o.end == nil:
 			o.end = &l
-		case l.Kind == "call":
+		case l.Kind == "call" || l.Kind == "method":
 			if _, seen := o.steps[l.Step]; !seen {
 				o.steps[l.Step] = l
 			}

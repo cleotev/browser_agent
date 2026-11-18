@@ -1,1 +1,0 @@
-[{"wait_file":"/gate/out/g1/t4.go","timeout":"30s"},{"call":"navigate","args":{"tab_id":1,"url":"http://127.0.0.1:43210/m2/click.html?via=t4"},"timeout":"40s","save":"nav"},{"wait_file":"/gate/out/g1/t4.done","timeout":"180s"}]

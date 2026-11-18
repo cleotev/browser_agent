@@ -324,11 +324,9 @@ case ${0##*/} in
   go)
     log "go $*"
     cat "$dir/canned/go.txt"
-    [ "$mode" != go-fail ] || exit 1
     ;;
   curl)
     log "curl $*"
-    [ "$mode" != curl-fail ] || exit 6
     cat "$dir/canned/curl.html"
     ;;
 esac

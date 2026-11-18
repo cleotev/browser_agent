@@ -1130,9 +1130,10 @@ func TestMakeInvestigateM2(t *testing.T) {
 
 // The M2.1 gates of #146, as the tests above: stubs only, so the targets start no browser.
 // G1 runs the preflight, the tools of the chains, and investigate for row UC32. G2 runs
-// after G1, so it holds the display and builds the tools with no preflight. An outer
-// GATE_DRY_RUN=1 must not make a real case dry, and each dry case gives the script
-// --dry-run.
+// after G1, so it holds the display and builds the tools with no preflight. A dry make
+// line gives the script --dry-run, and another value of GATE_DRY_RUN is a real run.
+// TestMakeInvestigateM2 has the -j2 order and the dry value in the environment, which the
+// same recipe text gives here.
 func TestMakeAcceptanceM2(t *testing.T) {
 	t.Setenv("GATE_DRY_RUN", "")
 	for _, target := range []struct {
@@ -1154,14 +1155,12 @@ func TestMakeAcceptanceM2(t *testing.T) {
 			return b
 		}
 		t.Run(target.name, func(t *testing.T) {
-			for _, args := range [][]string{nil, {"-j2"}} {
-				b := bed(t, stubFail{})
-				if out, err := b.make(t, append([]string{target.name, "GATE_BIN=" + b.bin}, args...)...); err != nil {
-					t.Fatalf("make %v: %v\n%s", args, err, out)
-				}
-				b.wantCalls(t, append(target.tools(b.bin), run+b.bin)...)
+			b := bed(t, stubFail{})
+			if out, err := b.make(t, target.name, "GATE_BIN="+b.bin); err != nil {
+				t.Fatalf("make: %v\n%s", err, out)
 			}
-			b := bed(t, stubFail{"", 3})
+			b.wantCalls(t, append(target.tools(b.bin), run+b.bin)...)
+			b = bed(t, stubFail{"", 3})
 			b.wantFails(t, target.name, 3, "GATE_BIN="+b.bin)
 			b.wantCalls(t, append(target.tools(b.bin), run+b.bin)...)
 			if target.preflight {
@@ -1171,7 +1170,6 @@ func TestMakeAcceptanceM2(t *testing.T) {
 				b.wantCalls(t, preflightCalls(b.bin)...)
 			}
 			for _, tc := range []struct{ env, line, wantDry, wantArg string }{
-				{"1", "", "1", "--dry-run"},
 				{"", "GATE_DRY_RUN=1", "1", "--dry-run"},
 				{"true", "", "true", ""},
 			} {

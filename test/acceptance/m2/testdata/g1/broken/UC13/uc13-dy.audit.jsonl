@@ -1,4 +1,0 @@
-{"event":"start","ts":1763400009.7,"id":"uc13-dy-1","client":"g1-uc13-dy","client_path":"/gate/bin/probe","tool":"tab_open","url":"","args":{"url":"http://127.0.0.1:43210/m2/offscreen.html"}}
-{"event":"end","ts":1763400009.8,"id":"uc13-dy-1","client":"g1-uc13-dy","client_path":"/gate/bin/probe","tool":"tab_open","url":"","ms":120,"code":"ok","method":"","masked":false,"cdp":["Page.enable","Target.setAutoAttach"]}
-{"event":"start","ts":1763400009.9,"id":"uc13-dy-2","client":"g1-uc13-dy","client_path":"/gate/bin/probe","tool":"act","url":"","args":{"tab_id":12,"action":"scroll","dy":600}}
-{"event":"end","ts":1763400010.0,"id":"uc13-dy-2","client":"g1-uc13-dy","client_path":"/gate/bin/probe","tool":"act","url":"","ms":120,"code":"ok","method":"","masked":false,"cdp":["Emulation.setFocusEmulationEnabled","Page.getLayoutMetrics","DOM.getNodeForLocation","DOM.describeNode","Input.dispatchMouseEvent","Accessibility.getFullAXTree"]}

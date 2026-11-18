@@ -1,6 +1,0 @@
-{"event":"start","ts":1763400016.5,"id":"uc21-1","client":"g1-uc21","client_path":"/gate/bin/probe","tool":"tab_open","url":"","args":{"url":"http://127.0.0.1:43210/m2/click.html"}}
-{"event":"end","ts":1763400016.6,"id":"uc21-1","client":"g1-uc21","client_path":"/gate/bin/probe","tool":"tab_open","url":"","ms":120,"code":"ok","method":"","masked":false,"cdp":["Page.enable","Target.setAutoAttach"]}
-{"event":"start","ts":1763400016.7,"id":"uc21-3","client":"g1-uc21","client_path":"/gate/bin/probe","tool":"screenshot","url":"","args":{"tab_id":12,"max_width":640}}
-{"event":"end","ts":1763400016.8,"id":"uc21-3","client":"g1-uc21","client_path":"/gate/bin/probe","tool":"screenshot","url":"","ms":120,"code":"ok","method":"","masked":false,"cdp":["Page.getLayoutMetrics","Page.captureScreenshot"]}
-{"event":"start","ts":1763400016.9,"id":"uc21-4","client":"g1-uc21","client_path":"/gate/bin/probe","tool":"act","url":"","args":{"tab_id":12,"action":"click","point":{"x":22,"y":13}}}
-{"event":"end","ts":1763400017.0,"id":"uc21-4","client":"g1-uc21","client_path":"/gate/bin/probe","tool":"act","url":"","ms":120,"code":"ok","method":"","masked":false,"cdp":["Emulation.setFocusEmulationEnabled","DOM.getBoxModel","Page.getLayoutMetrics","DOM.getNodeForLocation","DOM.describeNode","Input.dispatchMouseEvent","Accessibility.getFullAXTree"]}

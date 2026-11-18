@@ -58,8 +58,6 @@
 #
 # M1_BIN    As in m1_chrome.sh. It also needs m2verdict and the verdict tools of the
 #           chains, from make gate-run-tools, and investigate, from make investigate-tool.
-# M2_CHAINS The folder of the chain scripts, by default test/acceptance/m2. The tests point
-#           it at stub chain scripts.
 #
 # This is the section g1 of the frame in test/acceptance/m1_chrome.sh, so all safety code
 # stays there: the one uidrive caller, the pid rule, soft failures, END, and the lock read.
@@ -73,11 +71,14 @@ set -eu
 M1_SECTIONS=g1
 M1_NOTE_MAX=800
 
-M2_CHAINS=${M2_CHAINS:-$M1_ROOT/test/acceptance/m2}
 M2_DIR=        # The evidence folder of the rows, $LBA_GATE_OUT/g1 or g2.
 M2_AUDIT_AT=0  # The size of the audit log before the first row.
+M2_AT_AUDIT=0  # The sizes of the audit log and the server log before a part, from m2_mark.
+M2_AT_LOG=0
 M2_AWAIT=      # The reports that a part waits for, set by a row with local.
-# The tests lower these two by text, so each keeps its exact form.
+# The tests rewrite these three by text, so each keeps its exact form: they point M2_CHAINS
+# at stub chain scripts and poll faster.
+M2_CHAINS=$M1_ROOT/test/acceptance/m2
 M2_POLL=0.5
 M2_TRIES=20 # M2_POLL apart: about 10 s for the last reports of a part.
 G1_POINT='<point>' # The point of UC21, which its first part measures.
@@ -108,7 +109,7 @@ m2_start() {
   M2_DIR=${LBA_GATE_OUT:?}/$1
   rm -rf -- "$M2_DIR"
   mkdir -- "$M2_DIR"
-  M2_AUDIT_AT=$(m2_size "$(m2_audit_file)")
+  M2_AUDIT_AT=$(m1_size "$(m1_audit_file)")
   m2_table "$2"
 }
 
@@ -124,30 +125,12 @@ m2_need() {
 
 # === The parts ===
 
-m2_audit_file() { printf '%s/state/audit.jsonl' "${LBA_TEST_ROOT:?}"; }
-
-# m2_size prints the size of a file in bytes, 0 for no file.
-m2_size() {
-  if [ -f "$1" ]; then
-    wc -c < "$1" | tr -d ' '
-  else
-    printf '0\n'
-  fi
-}
-
-# m2_since <file> <bytes> prints the part of a file after its first bytes: the lines that
-# a part added. The logs outlive a part, so a line of an earlier part is no evidence.
-m2_since() {
-  [ -f "$1" ] || return 0
-  tail -c "+$(($2 + 1))" -- "$1"
-}
-
 # m2_settled <bytes> reports whether the server log has stopped and holds each report of
 # M2_AWAIT since the size <bytes>. A page sends each report with a fetch of its own, so a
 # report can reach the log after the call that caused it.
 m2_settled() {
   local since want
-  since=$(m2_since "$LBA_GATE_OUT/server.log" "$1")
+  since=$(m1_since "$LBA_GATE_OUT/server.log" "$1")
   for want in $M2_AWAIT; do
     printf '%s\n' "$since" | grep -qF -- "$want" || return 1
   done
@@ -159,7 +142,7 @@ m2_settled() {
 m2_settle() {
   local n=0 size before=-1
   while [ "$n" -lt "$M2_TRIES" ]; do
-    size=$(m2_size "$LBA_GATE_OUT/server.log")
+    size=$(m1_size "$LBA_GATE_OUT/server.log")
     if [ "$size" = "$before" ] && m2_settled "$1"; then
       return 0
     fi
@@ -170,12 +153,19 @@ m2_settle() {
   printf 'NOTE the server log did not settle after %s polls\n' "$M2_TRIES"
 }
 
-# m2_keep <part> <audit bytes> <log bytes> keeps the lines that a part added to the audit
-# log and to the server log, after the reports of the part settle.
+# m2_mark takes the sizes of the audit log and the server log before a part. Each step
+# runs in a subshell of m1_step, so a mark never reaches another step.
+m2_mark() {
+  M2_AT_AUDIT=$(m1_size "$(m1_audit_file)")
+  M2_AT_LOG=$(m1_size "$LBA_GATE_OUT/server.log")
+}
+
+# m2_keep <part> keeps the lines that a part added to the audit log and to the server log
+# since m2_mark, after the reports of the part settle.
 m2_keep() {
-  m2_settle "$3"
-  m2_since "$(m2_audit_file)" "$2" > "$M2_DIR/$1.audit.jsonl"
-  m2_since "$LBA_GATE_OUT/server.log" "$3" > "$M2_DIR/$1.server.log"
+  m2_settle "$M2_AT_LOG"
+  m1_since "$(m1_audit_file)" "$M2_AT_AUDIT" > "$M2_DIR/$1.audit.jsonl"
+  m1_since "$LBA_GATE_OUT/server.log" "$M2_AT_LOG" > "$M2_DIR/$1.server.log"
 }
 
 # m2_probe <part> <client> <list> [flags...] runs one probe in the foreground on lba mcp
@@ -184,15 +174,14 @@ m2_keep() {
 # failed probe is a note, and the verdict names the step that has no reply. --calls stays
 # first, because the stub reads the name of the list from it.
 m2_probe() {
-  local part=$1 client=$2 list=$3 rc=0 at_audit at_log
+  local part=$1 client=$2 list=$3 rc=0
   shift 3
-  at_audit=$(m2_size "$(m2_audit_file)")
-  at_log=$(m2_size "$LBA_GATE_OUT/server.log")
+  m2_mark
   printf '[%s]\n' "$list" > "$M2_DIR/$part.json"
   "$M1_BIN/probe" --calls "$M2_DIR/$part.json" -- "$M1_BIN/lba" mcp --client-name "$client" "$@" \
     < /dev/null > "$M2_DIR/$part.out" 2> "$M2_DIR/$part.err" || rc=$?
   [ "$rc" = 0 ] || printf 'NOTE %s: the probe exited with %s, see %s\n' "$part" "$rc" "$M2_DIR/$part.out"
-  m2_keep "$part" "$at_audit" "$at_log"
+  m2_keep "$part"
 }
 
 # m2_verdict <id> <evidence> ends a step with the line of m2verdict. The note of a PASS has
@@ -205,21 +194,6 @@ m2_verdict() {
     "1:$id FAIL "*) m1_fail "${line#"$id FAIL "}. Evidence: ${M2_DIR##*/}/$2" ;;
     *) m1_fail "m2verdict exited with $rc: $line $(cat -- "$err")" ;;
   esac
-}
-
-# m2_now prints the time in ms on the clock of the ts of the audit lines.
-m2_now() { "$M1_BIN/m2verdict" --now; }
-
-# m2_until_start <tool> <client> waits up to 30 s for the start line of a call in the audit
-# log, so the call is open in the daemon before a step acts on it.
-m2_until_start() {
-  local n=0 file
-  file=$(m2_audit_file)
-  until grep -F "\"client\":\"$2\"" "$file" 2> /dev/null | grep -F '"event":"start"' | grep -qF "\"tool\":\"$1\""; do
-    [ "$n" -lt 60 ] || return 1
-    n=$((n + 1))
-    sleep 0.5
-  done
 }
 
 # === The calls ===
@@ -420,12 +394,16 @@ g1_run() {
   m2_probe "$1" "g1-$1" "$(g1_list "$1")" $(g1_flags "$1")
 }
 
-# g1_row <id> <evidence> <part...> runs the parts of a row on one Chrome of Default, then
-# its verdict. Each row owns its Chrome, so a failed one hides no later one.
+# g1_row <id> <part...> runs the parts of a row on one Chrome of Default, then its verdict,
+# which names the files of each part. Each row owns its Chrome, so a failed one hides no
+# later one.
 g1_row() {
-  local id=$1 evidence=$2
-  shift 2
+  local id=$1 part evidence=
+  shift
   g1_row_parts "$@"
+  for part in "$@"; do
+    evidence="${evidence:+$evidence, }$part.*"
+  done
   m2_verdict "$id" "$evidence"
 }
 
@@ -434,7 +412,6 @@ g1_row() {
 # T4 (UC1): the route of UC18 of M1. A Decline leaves Profile 1 unpaired and connected, so
 # a new daemon sees two browsers. The navigate then has no choice.
 g1_t4() {
-  local at_audit at_log
   cc2_unpair
   cc2_start Default
   cc2_settled g1/t4-decline '{"call":"browser_launch","args":{"profile":"Profile 1"},"timeout":"60s"}' --client-name g1-t4-decline
@@ -442,40 +419,40 @@ g1_t4() {
   cc2_want_step 2 '.code == "bind_declined"' "Decline of Profile 1"
   cc2_no_record
   cc2_probe_end
-  at_audit=$(m2_size "$(m2_audit_file)")
-  at_log=$(m2_size "$LBA_GATE_OUT/server.log")
-  cc2_settled g1/t4 "$(g1_list t4)" --client-name g1-t4
+  m2_mark
+  # shellcheck disable=SC2046
+  cc2_settled g1/t4 "$(g1_list t4)" $(g1_flags t4) --client-name g1-t4
   cc2_step_line "$CC2_OUT" 2 > /dev/null || m1_fail "no reply to the navigate, see $CC2_OUT"
   cc2_probe_end
-  m2_keep t4 "$at_audit" "$at_log"
+  m2_keep t4
   m1_scratch stop
   m2_verdict T4 't4.*'
 }
 
 g1_t17() {
   local M2_AWAIT='ev=mutations ev=message'
-  g1_row T17 't17.*' t17
+  g1_row T17 t17
 }
 
-g1_uc8() { g1_row UC8 'uc8.*' uc8; }
-g1_uc9() { g1_row UC9 'uc9.*' uc9; }
-g1_uc10() { g1_row UC10 'uc10-hover.*, uc10-clicks.*, uc10-far.*' uc10-hover uc10-clicks uc10-far; }
-g1_uc11() { g1_row UC11 'uc11.*' uc11; }
+g1_uc8() { g1_row UC8 uc8; }
+g1_uc9() { g1_row UC9 uc9; }
+g1_uc10() { g1_row UC10 uc10-hover uc10-clicks uc10-far; }
+g1_uc11() { g1_row UC11 uc11; }
 g1_uc12() {
   local M2_AWAIT='ev=submit'
-  g1_row UC12 'uc12.*' uc12
+  g1_row UC12 uc12
 }
-g1_uc13() { g1_row UC13 'uc13-dy.*, uc13-ref.*' uc13-dy uc13-ref; }
-g1_uc14() { g1_row UC14 'uc14.*' uc14; }
-g1_uc15() { g1_row UC15 'uc15.*' uc15; }
-g1_uc19() { g1_row UC19 'uc19.*' uc19; }
-g1_uc20() { g1_row UC20 'uc20.*' uc20; }
-g1_uc22() { g1_row UC22 'uc22.*' uc22; }
-g1_uc23() { g1_row UC23 'uc23.*' uc23; }
-g1_uc24() { g1_row UC24 'uc24.*' uc24; }
-g1_uc27() { g1_row UC27 'uc27.*' uc27; }
-g1_uc37() { g1_row UC37 'uc37.*' uc37; }
-g1_uc38() { g1_row UC38 'uc38.*' uc38; }
+g1_uc13() { g1_row UC13 uc13-dy uc13-ref; }
+g1_uc14() { g1_row UC14 uc14; }
+g1_uc15() { g1_row UC15 uc15; }
+g1_uc19() { g1_row UC19 uc19; }
+g1_uc20() { g1_row UC20 uc20; }
+g1_uc22() { g1_row UC22 uc22; }
+g1_uc23() { g1_row UC23 uc23; }
+g1_uc24() { g1_row UC24 uc24; }
+g1_uc27() { g1_row UC27 uc27; }
+g1_uc37() { g1_row UC37 uc37; }
+g1_uc38() { g1_row UC38 uc38; }
 
 # UC21: the first part measures the centre of Press me and the CSS width of the view, so
 # the point of the second part is in the pixels of its screenshot of max_width 640.
@@ -503,24 +480,23 @@ g1_uc39() {
   local G1_HREF
   G1_HREF=$(g1_href) || m1_fail "no answer from https://example.com/ to curl: UC39 needs the network"
   [ -n "$G1_HREF" ] || m1_fail "no link in https://example.com/"
-  g1_row UC39 'uc39.*' uc39
+  g1_row UC39 uc39
 }
 
 # UC42: the client stays while the panel is read. The navigate away takes the typed text
 # off the page, so only the panel could show it.
 g1_uc42() {
-  local at_audit at_log
   cc1_pin
   cc1_open
-  at_audit=$(m2_size "$(m2_audit_file)")
-  at_log=$(m2_size "$LBA_GATE_OUT/server.log")
-  cc2_probe g1/uc42 "$(g1_list uc42)" --profile Default --client-name g1-uc42
+  m2_mark
+  # shellcheck disable=SC2046
+  cc2_probe g1/uc42 "$(g1_list uc42)" $(g1_flags uc42) --client-name g1-uc42
   cc2_step_line "$CC2_OUT" 6 > /dev/null || m1_fail "no reply to the navigate of uc42, see $CC2_OUT"
   cc1_action g1-uc42 g1/uc42
   cc1_panel_wait g1/uc42 'AXValue="act type"'
   cc1_shot a1-ready
   cc1_close
-  m2_keep uc42 "$at_audit" "$at_log"
+  m2_keep uc42
   m2_verdict UC42 'uc42.*, uc42-panel.ax. Image for the second subagent: a1-ready.png (A1 Ready, step UC42)'
 }
 
@@ -544,8 +520,8 @@ g1_uc32() {
 # the run.
 g1_t20() {
   g1_row_parts t20
-  m2_since "$(m2_audit_file)" "$M2_AUDIT_AT" > "$M2_DIR/t20-run.audit.jsonl"
-  m2_verdict T20 't20.*, t20-run.audit.jsonl'
+  g1_run_audit
+  m2_verdict T20 't20.*, run.audit.jsonl'
 }
 
 # g1_row_parts <part...> runs parts on one Chrome of Default with no verdict.
@@ -560,10 +536,14 @@ g1_row_parts() {
 
 g1_uc31() { m2_verdict UC31 '*.out'; }
 
-# T10: after all rows, before END removes the root.
+# g1_run_audit keeps every line of the audit log of the rows of the run.
+g1_run_audit() { m1_since "$(m1_audit_file)" "$M2_AUDIT_AT" > "$M2_DIR/run.audit.jsonl"; }
+
+# T10: after all rows, before END removes the root. It takes the run audit again, so it
+# does not rest on the step T20.
 g1_t10() {
-  m2_since "$(m2_audit_file)" "$M2_AUDIT_AT" > "$M2_DIR/t10-run.audit.jsonl"
-  m2_verdict T10 t10-run.audit.jsonl
+  g1_run_audit
+  m2_verdict T10 run.audit.jsonl
 }
 
 g1_prereqs() {
@@ -622,16 +602,13 @@ g1_steps() {
 # CCn PASS or CCn FAIL <reason>. Its lines go to $LBA_GATE_OUT/<name>.log, and to the output
 # with two spaces before each. GATE_DRY_RUN is cleared, so a real run stays real.
 m2_chain() {
-  local name=$1 id log line rc evidence=
+  local name=$1 id log line rc=0 evidence=
   id=$(printf '%s' "$name" | tr '[:lower:]' '[:upper:]')
   log=$LBA_GATE_OUT/$name.log
-  rm -f -- "$log" "$log.rc"
-  {
-    rc=0
-    GATE_DRY_RUN='' "$M2_CHAINS/$name.sh" 2>&1 || rc=$?
-    printf '%s\n' "$rc" > "$log.rc"
-  } | tee -- "$log" | while IFS= read -r line; do printf '  %s\n' "$line"; done
-  rc=$(cat -- "$log.rc" 2> /dev/null) || rc=none
+  (
+    set -o pipefail
+    GATE_DRY_RUN='' "$M2_CHAINS/$name.sh" 2>&1 | tee -- "$log" | while IFS= read -r line; do printf '  %s\n' "$line"; done
+  ) || rc=$?
   line=$(tail -n 1 -- "$log")
   # cc5.sh keeps its files in $LBA_GATE_OUT itself, so only a folder that exists is named.
   [ ! -d "$LBA_GATE_OUT/$name" ] || evidence=". Evidence: $name/"

@@ -1,1 +1,0 @@
-[{"call":"tab_open","args":{"url":"http://127.0.0.1:43210/m2/empty.html"},"timeout":"40s","save":"tab"},{"call":"wait_for","args":{"tab_id":"$tab.tab_id","until":"text","value":"LBA-NEVER-T10","timeout_ms":20000},"timeout":"40s","no_wait":true},{"wait_file":"/gate/out/g2/t10-kill.go","timeout":"60s"}]

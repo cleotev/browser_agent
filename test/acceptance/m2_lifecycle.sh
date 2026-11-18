@@ -13,7 +13,7 @@
 #   UC36      uidrive closes the agent group, and so its one tab, while wait_for runs: the
 #             call ends with unknown_tab less than 2 s after the press of Close group. The
 #             route is the group route of cc5.sh (the UC15-GROUP route of G3). Each press
-#             is stamped with m2verdict --now, the clock of the ts of the audit lines.
+#             is stamped with cc4verdict --now, the clock of the ts of the audit lines.
 #   UC40      scratch setup --ext test/gate/keystub first, then the LBA copy, in Profile 2.
 #             keystub claims MacCtrl+Shift+S, so stop-agent of LBA gets no key, and the
 #             panel shows the A2 warning (an AX read). Image a2-warning.png.
@@ -31,15 +31,19 @@
 # A dry run (--dry-run, or GATE_DRY_RUN=1 with no argument) prints the PREREQ lines, the
 # CALLS line of each probe, the SETUP line of UC40, and the STEP lines, and runs no tool.
 #
-# M1_BIN, M2_CHAINS  As in m2_chrome.sh.
+# M1_BIN    As in m2_chrome.sh.
 #
-# This is the section g2 of the frame in test/acceptance/m1_chrome.sh. It takes the group
-# route of cc5.sh and the m2_ helpers of m2_chrome.sh, which source the frame, so all
-# safety code stays there. It sends no signal: the probe kills its own child. Bash 3.2:
-# this script uses no arrays.
+# This is the section g2 of the frame in test/acceptance/m1_chrome.sh. It takes the clock
+# and the audit read of cc4.sh, the group route of cc5.sh, and the m2_ helpers of
+# m2_chrome.sh, which source the frame, so all safety code stays there. It sends no
+# signal: the probe kills its own child. Bash 3.2: this script uses no arrays.
 
 set -eu
 
+# m2_chrome.sh comes last: it sources the frame again, which gives back the m1_at_exit of
+# the frame in place of the claim lines of cc4.sh and cc5.sh, and then it sets the m1_row
+# of the M2.1 table. Its own top level only sets values of G1.
+. "$(dirname "${BASH_SOURCE[0]}")/m2/cc4.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/m2/cc5.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/m2_chrome.sh"
 
@@ -49,6 +53,7 @@ M1_NOTE_MAX=800
 G2_KEYSTUB=test/gate/keystub # A stub extension whose commands key claims MacCtrl+Shift+S.
 G2_PROFILE='Profile 2'       # A profile of its own, so keystub comes first there.
 G2_PARTS='uc36 uc40 t10-kill'
+G2_START_TRIES=60 # M2_POLL apart: about 30 s for the start line of a wait_for.
 
 # g2_list <part> prints the calls of one part. The save names are the names of
 # verdict_rows.go. The wait of T10-kill sends and goes on, so the kill after the next step
@@ -88,26 +93,36 @@ g2_calls() {
     "$G2_KEYSTUB" "$G2_PROFILE" "$G2_PROFILE"
 }
 
+# g2_until_wait <client> waits for the start line of the wait_for of a client in the audit
+# log since m2_mark, so the call is open in the daemon before the step acts on it.
+g2_until_wait() {
+  local n=0
+  until cc4_started "$(m1_audit_file)" "$M2_AT_AUDIT" "$1"; do
+    [ "$n" -lt "$G2_START_TRIES" ] || m1_fail "no start line of the wait_for of $1 in the audit log"
+    n=$((n + 1))
+    sleep "$M2_POLL"
+  done
+}
+
 # g2_gone is the proof of the route of UC36: the tab and the header left the strip.
 g2_gone() { cc5_tab_absent "LBA empty" && cc5_absent --role AXTabGroup --contains g2-uc36; }
 
 # UC36: the press of Close group is stamped before and after, so the verdict reads the end
 # of the wait against the moment of the close.
 g2_uc36() {
-  local at_audit at_log before after rc=0
+  local before after rc=0
   cc1_open
-  at_audit=$(m2_size "$(m2_audit_file)")
-  at_log=$(m2_size "$LBA_GATE_OUT/server.log")
+  m2_mark
   # shellcheck disable=SC2046
   cc2_probe g2/uc36 "$(g2_list uc36)" $(g2_flags uc36) --client-name g2-uc36
-  m2_until_start wait_for g2-uc36 || m1_fail "no start line of the wait_for of g2-uc36 in the audit log"
+  g2_until_wait g2-uc36
   cc5_show_menu g2-uc36 || {
     cc5_evidence g2/uc36-route
     m1_fail "the bubble of the group g2-uc36 did not open ($CC5_ROUTE), see g2/uc36-route.ax"
   }
-  before=$(m2_now)
+  before=$(cc4_now)
   cc2_ui press --role AXButton --name "$CC5_ITEM" >> "$LBA_GATE_OUT/uidrive.log" 2>&1 || rc=$?
-  after=$(m2_now)
+  after=$(cc4_now)
   printf 'before %s\nafter %s\n' "$before" "$after" > "$M2_DIR/uc36.stamps"
   [ "$rc" = 0 ] || printf 'NOTE UC36: the press of %s exited with %s\n' "$CC5_ITEM" "$rc"
   cc5_until g2_gone || {
@@ -116,7 +131,7 @@ g2_uc36() {
   }
   cc2_step_line "$CC2_OUT" 2 > /dev/null || m1_fail "no reply to the wait_for, see $CC2_OUT"
   cc1_close
-  m2_keep uc36 "$at_audit" "$at_log"
+  m2_keep uc36
   m2_verdict UC36 'uc36.*'
 }
 
@@ -144,11 +159,10 @@ g2_uc40() {
 # the wait_for before it lets the probe reach its kill. CC2_PROBES holds it, so a failed
 # step stops it.
 g2_t10_kill() {
-  local part=t10-kill pid at_audit at_log rc=0
+  local part=t10-kill pid rc=0
   rm -f -- "$M2_DIR/$part.go"
   cc1_open
-  at_audit=$(m2_size "$(m2_audit_file)")
-  at_log=$(m2_size "$LBA_GATE_OUT/server.log")
+  m2_mark
   printf '[%s]\n' "$(g2_list "$part")" > "$M2_DIR/$part.json"
   # shellcheck disable=SC2046
   "$M1_BIN/probe" --calls "$M2_DIR/$part.json" --kill-after 3 -- "$M1_BIN/lba" mcp --client-name g2-t10-kill $(g2_flags "$part") \
@@ -156,13 +170,13 @@ g2_t10_kill() {
   pid=$!
   CC2_PROBES="$CC2_PROBES $pid:g2/$part"
   trap cc2_probe_stop EXIT
-  m2_until_start wait_for g2-t10-kill || m1_fail "no start line of the wait_for of g2-t10-kill in the audit log"
+  g2_until_wait g2-t10-kill
   : > "$M2_DIR/$part.go"
   wait "$pid" || rc=$?
   CC2_PROBES=${CC2_PROBES% "$pid:g2/$part"}
   [ "$rc" = 0 ] || printf 'NOTE T10-kill: the probe exited with %s, see %s\n' "$rc" "$M2_DIR/$part.out"
   cc1_close
-  m2_keep "$part" "$at_audit" "$at_log"
+  m2_keep "$part"
   m2_verdict T10-kill 't10-kill.*'
 }
 

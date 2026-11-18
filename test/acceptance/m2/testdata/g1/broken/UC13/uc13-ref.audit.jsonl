@@ -1,8 +1,0 @@
-{"event":"start","ts":1763400010.1,"id":"uc13-ref-1","client":"g1-uc13-ref","client_path":"/gate/bin/probe","tool":"tab_open","url":"","args":{"url":"http://127.0.0.1:43210/m2/offscreen.html"}}
-{"event":"end","ts":1763400010.2,"id":"uc13-ref-1","client":"g1-uc13-ref","client_path":"/gate/bin/probe","tool":"tab_open","url":"","ms":120,"code":"ok","method":"","masked":false,"cdp":["Page.enable","Target.setAutoAttach"]}
-{"event":"start","ts":1763400010.3,"id":"uc13-ref-2","client":"g1-uc13-ref","client_path":"/gate/bin/probe","tool":"read_page","url":"","args":{"tab_id":12,"filter":"interactive"}}
-{"event":"end","ts":1763400010.4,"id":"uc13-ref-2","client":"g1-uc13-ref","client_path":"/gate/bin/probe","tool":"read_page","url":"","ms":120,"code":"ok","method":"","masked":false,"cdp":["Accessibility.getFullAXTree"]}
-{"event":"start","ts":1763400010.5,"id":"uc13-ref-3","client":"g1-uc13-ref","client_path":"/gate/bin/probe","tool":"act","url":"","args":{"tab_id":12,"action":"scroll","ref":"e2"}}
-{"event":"end","ts":1763400010.6,"id":"uc13-ref-3","client":"g1-uc13-ref","client_path":"/gate/bin/probe","tool":"act","url":"","ms":120,"code":"ok","method":"","masked":false,"cdp":["Emulation.setFocusEmulationEnabled","Page.getLayoutMetrics","DOM.getNodeForLocation","DOM.describeNode","Input.dispatchMouseEvent","Accessibility.getFullAXTree"]}
-{"event":"start","ts":1763400010.7,"id":"uc13-ref-4","client":"g1-uc13-ref","client_path":"/gate/bin/probe","tool":"screenshot","url":"","args":{"tab_id":12,"max_width":2560}}
-{"event":"end","ts":1763400010.8,"id":"uc13-ref-4","client":"g1-uc13-ref","client_path":"/gate/bin/probe","tool":"screenshot","url":"","ms":120,"code":"ok","method":"","masked":false,"cdp":["Page.getLayoutMetrics","Page.captureScreenshot"]}

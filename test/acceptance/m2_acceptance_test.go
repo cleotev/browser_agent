@@ -44,24 +44,31 @@ var (
 	m2Background = []string{"t4", "uc42", "uc36", "uc40"}
 )
 
-// m2Tree writes a copy of both scripts next to a copy of the frame and of cc5.sh, with the
-// pairs applied to the script that holds each old string, and returns the folder of the
-// scripts. The copies poll faster, because a stub takes no time, and run the chain
-// scripts of the folder chains.
+// m2Tree writes a copy of both scripts next to a copy of the frame, cc4.sh, and cc5.sh, with
+// the pairs applied to each, and returns the folder of the scripts. Each old string of the
+// pairs must be in one of the files. The copies poll faster, because a stub takes no time,
+// and run the chain scripts of the folder chains.
 func m2Tree(t *testing.T, chains string, pairs ...string) string {
 	t.Helper()
 	dir := filepath.Dir(cc2Copy(t))
 	all := append([]string{
 		"M2_POLL=0.5", "M2_POLL=0.01", "M2_TRIES=20", "M2_TRIES=3",
-		"M2_CHAINS=${M2_CHAINS:-$M1_ROOT/test/acceptance/m2}", "M2_CHAINS=" + chains,
+		"M2_CHAINS=$M1_ROOT/test/acceptance/m2", "M2_CHAINS=" + chains,
 		"CC5_POLL=0.5", "CC5_POLL=0.05", "CC5_TRIES=20", "CC5_TRIES=4",
 	}, pairs...)
-	for _, file := range []string{m2Chrome, m2Lifecycle, cc5Script} {
+	used := make([]bool, len(all))
+	for _, file := range []string{m2Chrome, m2Lifecycle, cc4Script, cc5Script} {
 		body := cc2Read(t, file)
 		for i := 0; i < len(all); i += 2 {
+			used[i] = used[i] || strings.Contains(body, all[i])
 			body = strings.ReplaceAll(body, all[i], all[i+1])
 		}
 		cc2Write(t, filepath.Join(dir, file), body, 0o700)
+	}
+	for i := 0; i < len(all); i += 2 {
+		if !used[i] {
+			t.Fatalf("no script has %q", all[i])
+		}
 	}
 	cc2Write(t, filepath.Join(dir, "..", "gate", "keystub", "manifest.json"), "{}\n", 0o600)
 	return dir
@@ -84,12 +91,24 @@ func m2ChainStubs(t *testing.T, lines map[string]string) string {
 	return dir
 }
 
-// m2Stubs returns the stubs of cc2Stubs with the tools of the gate scripts, the real
-// m2verdict, and the canned answers of one sample folder: the probe output of each part,
+// m2Tools builds the real m2verdict, and cc4verdict for the clock of G2, into one folder.
+func m2Tools(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	for _, pkg := range []string{"./test/acceptance/m2/cmd/m2verdict", "./test/acceptance/m2/cmd/cc4verdict"} {
+		if _, err := repo.Build(dir, pkg); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+// m2Stubs returns the stubs of cc2Stubs with the tools of the gate scripts, the tools of
+// m2Tools, and the canned answers of one sample folder: the probe output of each part,
 // the lines that it adds to the server log and to the audit log, and the outputs of go,
 // investigate, curl, and the full uidrive list. The press counter starts past the quirks
 // of the M1 presses.
-func m2Stubs(t *testing.T, samples string, parts []string, files map[string]string) string {
+func m2Stubs(t *testing.T, tools, samples string, parts []string, files map[string]string) string {
 	t.Helper()
 	dir := cc2Stubs(t, map[string][]string{
 		"cc1-ready": {cc2Reply(1, cc1Status(t))},
@@ -99,11 +118,11 @@ func m2Stubs(t *testing.T, samples string, parts []string, files map[string]stri
 	for _, tool := range []string{"go", "curl", "investigate"} {
 		cc2Write(t, filepath.Join(dir, tool), stub, 0o700)
 	}
-	for _, tool := range []string{"cc1verdict", "cc2verdict", "cc3verdict", "cc4verdict", "cc5verdict", "cc6verdict", "cc7verdict"} {
+	for _, tool := range []string{"cc1verdict", "cc2verdict", "cc3verdict", "cc5verdict", "cc6verdict", "cc7verdict"} {
 		cc2Write(t, filepath.Join(dir, tool), "#!/bin/sh\nexit 9\n", 0o700)
 	}
-	if _, err := repo.Build(dir, "./test/acceptance/m2/cmd/m2verdict"); err != nil {
-		t.Fatal(err)
+	for _, tool := range []string{"m2verdict", "cc4verdict"} {
+		cc2Write(t, filepath.Join(dir, tool), cc2Read(t, filepath.Join(tools, tool)), 0o700)
 	}
 	for _, part := range parts {
 		for ext, canned := range map[string]string{m2.PartOut: ".lines", m2.PartServer: ".requests", m2.PartAudit: ".audit"} {
@@ -138,17 +157,6 @@ func m2NoFirst(t *testing.T, path string) string {
 	return rest
 }
 
-// m2Lines returns the lines of an output that start with a prefix.
-func m2Lines(out, prefix string) []string {
-	var lines []string
-	for line := range strings.Lines(out) {
-		if strings.HasPrefix(line, prefix) {
-			lines = append(lines, strings.TrimSuffix(line, "\n"))
-		}
-	}
-	return lines
-}
-
 // m2KillWord is the kill command, and not a name such as T10-kill or --kill-after.
 var m2KillWord = regexp.MustCompile(`(^|[^-\w])kill\s`)
 
@@ -176,7 +184,9 @@ func TestM2ScriptsRule(t *testing.T) {
 		uidrive  int // The calls of cc2_ui: the press of Close group in UC36.
 	}{
 		{m2Chrome, []string{"m2_", "g1_"}, []string{`. "$(dirname "${BASH_SOURCE[0]}")/m1_chrome.sh"`}, 0},
-		{m2Lifecycle, []string{"g2_"}, []string{`. "$(dirname "${BASH_SOURCE[0]}")/m2/cc5.sh"`, `. "$(dirname "${BASH_SOURCE[0]}")/m2_chrome.sh"`}, 1},
+		{m2Lifecycle, []string{"g2_"}, []string{`. "$(dirname "${BASH_SOURCE[0]}")/m2/cc4.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/m2/cc5.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/m2_chrome.sh"`}, 1},
 	} {
 		info, err := os.Stat(s.script)
 		if err != nil {
@@ -246,10 +256,10 @@ func m2WantDry(t *testing.T, out string, steps []string, parts int) {
 			t.Errorf("step %d = %q, want %s", i, got[i], id)
 		}
 	}
-	if calls := m2Lines(out, "CALLS "); len(calls) != parts {
+	if calls := claimLines(out, "CALLS"); len(calls) != parts {
 		t.Errorf("%d CALLS lines, want %d", len(calls), parts)
 	}
-	if n := len(m2Lines(out, "PASS ")) + len(m2Lines(out, "FAIL ")); n != 0 {
+	if n := len(claimLines(out, "PASS")) + len(claimLines(out, "FAIL")); n != 0 {
 		t.Errorf("a dry run printed %d PASS or FAIL lines", n)
 	}
 }
@@ -301,7 +311,7 @@ func TestM2DryRunUC40Setup(t *testing.T) {
 	stubs := cc2Stubs(t, nil)
 	r := m1WantDryRun(t, "", filepath.Join(dir, m2Lifecycle), stubs, "", m2G2Steps)
 	want := `SETUP UC40: scratch setup --ext test/gate/keystub --profile "Profile 2", then scratch setup --ext <ext-a> --profile "Profile 2"`
-	if lines := m2Lines(r.out, "SETUP "); !slices.Equal(lines, []string{want}) {
+	if lines := claimLines(r.out, "SETUP"); !slices.Equal(lines, []string{want}) {
 		t.Errorf("SETUP lines %q, want %q", lines, want)
 	}
 	if !strings.Contains(r.out, "\nSTEP UC40: scratch setup --ext test/gate/keystub first, then LBA: ") {
@@ -317,7 +327,7 @@ func m2DryLists(t *testing.T, out string) map[string][]json.RawMessage {
 	lists := map[string][]json.RawMessage{}
 	marks := strings.NewReplacer("<port>", "43210", "<ext>", "aaaa", "<href>", "https://iana.org/domains/example",
 		"<point>", `{"x":22,"y":13}`, "<g2>", "/gate/out/g2")
-	for _, line := range m2Lines(out, "CALLS ") {
+	for _, line := range claimLines(out, "CALLS") {
 		name := line[len("CALLS "):strings.Index(line, ":")]
 		var list []json.RawMessage
 		if err := json.Unmarshal([]byte(marks.Replace(line[strings.Index(line, "["):])), &list); err != nil {
@@ -436,6 +446,12 @@ func m2Table(t *testing.T, dir, heading string) [][]string {
 // evidence, the chains after END, and the lists of the evidence equal the samples.
 func m2WantRun(t *testing.T, r cc2ScriptRun, dir, heading string, steps, failed []string, samples string, parts []string) {
 	t.Helper()
+	switch {
+	case len(failed) == 0 && r.code != 0:
+		t.Fatalf("exit %d, want 0:\n%s", r.code, r.out)
+	case len(failed) > 0 && (r.code != 1 || !strings.HasSuffix(r.out, fmt.Sprintf("FAIL run: %d steps failed\n", len(failed)))):
+		t.Fatalf("exit %d, want 1 and FAIL run: %d steps failed:\n%s", r.code, len(failed), r.out)
+	}
 	rows := m2Table(t, dir, heading)
 	if len(rows) != len(steps) {
 		t.Fatalf("%d table rows, want %d:\n%v\n%s", len(rows), len(steps), rows, r.out)
@@ -445,7 +461,7 @@ func m2WantRun(t *testing.T, r cc2ScriptRun, dir, heading string, steps, failed 
 		if slices.Contains(failed, id) {
 			result = "FAIL"
 		}
-		if n := len(m2Lines(r.out, result+" "+id+": ")); n != 1 {
+		if n := len(claimLines(r.out, result+" "+id+":")); n != 1 {
 			t.Errorf("%d lines %s %s, want 1:\n%s", n, result, id, r.out)
 		}
 		row := rows[i]
@@ -487,6 +503,7 @@ func TestM2ChromeStubRun(t *testing.T) {
 	t.Parallel()
 	pass := filepath.Join(m2G1Samples, "pass")
 	parts := m2Parts(t, pass)
+	tools := m2Tools(t)
 	files := map[string]string{
 		"ax": m2NoFirst(t, filepath.Join(pass, "uc42-panel.ax")), "go.txt": cc2Read(t, filepath.Join(pass, "uc25.txt")),
 		"toolsize.txt": cc2Read(t, filepath.Join(pass, "uc32.txt")), "curl.html": cc2Read(t, filepath.Join(pass, "example.html")),
@@ -502,24 +519,18 @@ func TestM2ChromeStubRun(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			dir := m2Stubs(t, pass, parts, files)
-			if c.broken != "" {
-				for _, part := range m2Parts(t, filepath.Join(m2G1Samples, "broken", c.broken)) {
-					cc2Write(t, filepath.Join(dir, "canned", part+".requests"), cc2Read(t, filepath.Join(m2G1Samples, "broken", c.broken, part+m2.PartServer)), 0o600)
+			dir := m2Stubs(t, tools, pass, parts, files)
+			if c.broken != "" { // The broken case of UC23 changes only the server log of its part.
+				logs, err := filepath.Glob(filepath.Join(m2G1Samples, "broken", c.broken, "*"+m2.PartServer))
+				if err != nil || len(logs) == 0 {
+					t.Fatalf("no server log in broken/%s: %v", c.broken, err)
+				}
+				for _, log := range logs {
+					cc2Write(t, filepath.Join(dir, "canned", strings.TrimSuffix(filepath.Base(log), m2.PartServer)+".requests"), cc2Read(t, log), 0o600)
 				}
 			}
 			script := filepath.Join(m2Tree(t, m2ChainStubs(t, c.chains)), m2Chrome)
 			r := m1RunScript(t, "", script, dir, "", dir)
-			want := 0
-			if len(c.failed) > 0 {
-				want = 1
-			}
-			if r.code != want {
-				t.Fatalf("exit %d, want %d:\n%s", r.code, want, r.out)
-			}
-			if len(c.failed) > 0 && !strings.HasSuffix(r.out, fmt.Sprintf("FAIL run: %d steps failed\n", len(c.failed))) {
-				t.Errorf("no FAIL run line:\n%s", r.out)
-			}
 			m2WantRun(t, r, dir, "G1: `make acceptance-m2`", m2G1Steps, c.failed, pass, parts)
 			if !strings.Contains(r.out, "\nPASS UC42: the panel has the rows act click and act type; no typed text in the window; image a1-ready.png. Evidence: g1/uc42.*, uc42-panel.ax. Image for the second subagent: a1-ready.png (A1 Ready, step UC42)\n") {
 				t.Errorf("no PASS UC42 line with its image:\n%s", r.out)
@@ -536,10 +547,10 @@ func TestM2ChromeStubRun(t *testing.T) {
 // m2G2Stubs returns the stubs of a G2 run: g2stub.sh as uidrive in front of m1stub.sh. The
 // probe of UC36 adds the start line of its wait to the audit log, and the press of Close
 // group adds the end line, as the extension does at the close.
-func m2G2Stubs(t *testing.T) string {
+func m2G2Stubs(t *testing.T, tools string) string {
 	t.Helper()
 	pass := filepath.Join(m2G2Samples, "pass")
-	dir := m2Stubs(t, pass, m2Parts(t, pass), map[string]string{"ax": m2NoFirst(t, filepath.Join(pass, "uc40-panel.ax"))})
+	dir := m2Stubs(t, tools, pass, m2Parts(t, pass), map[string]string{"ax": m2NoFirst(t, filepath.Join(pass, "uc40-panel.ax"))})
 	cc2Write(t, filepath.Join(dir, "m1", "uidrive"), cc2Read(t, filepath.Join("testdata", "m1stub.sh")), 0o700)
 	cc2Write(t, filepath.Join(dir, "uidrive"), cc2Read(t, filepath.Join("testdata", "g2stub.sh")), 0o700)
 	var starts []string
@@ -557,6 +568,7 @@ func m2G2Stubs(t *testing.T) string {
 func TestM2LifecycleStubRun(t *testing.T) {
 	t.Parallel()
 	pass := filepath.Join(m2G2Samples, "pass")
+	tools := m2Tools(t)
 	for _, c := range []struct {
 		name, mode string
 		failed     []string
@@ -566,16 +578,9 @@ func TestM2LifecycleStubRun(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			dir := m2G2Stubs(t)
+			dir := m2G2Stubs(t, tools)
 			script := filepath.Join(m2Tree(t, m2ChainStubs(t, nil)), m2Lifecycle)
 			r := m1RunScript(t, "", script, dir, c.mode, dir)
-			want := 0
-			if len(c.failed) > 0 {
-				want = 1
-			}
-			if r.code != want {
-				t.Fatalf("exit %d, want %d:\n%s", r.code, want, r.out)
-			}
 			m2WantRun(t, r, dir, "G2: `make acceptance-m2-lifecycle`", m2G2Steps, c.failed, pass, m2Parts(t, pass))
 			setups := slices.DeleteFunc(slices.Clone(r.log), func(l string) bool { return !strings.HasPrefix(l, "scratch setup ") })
 			if len(setups) != 4 || !strings.HasPrefix(setups[2], "scratch setup --ext "+filepath.Dir(filepath.Dir(script))+"/gate/keystub --profile Profile 2 ") ||

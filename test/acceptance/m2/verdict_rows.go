@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 )
@@ -30,7 +29,7 @@ import (
 // Some rows have files of their own, named in their check: the output of a command
 // (uc25.txt, uc32.txt), a uidrive list of the window (uc42-panel.ax, uc40-panel.ax), the
 // press times of a uidrive route (uc36.stamps), or the audit lines of the whole run
-// (t20-run.audit.jsonl, t10-run.audit.jsonl). testdata/g1 and testdata/g2 hold the same
+// (run.audit.jsonl). testdata/g1 and testdata/g2 hold the same
 // files: pass has the parts of a run in which every row passes, and broken/<ID> has the
 // broken case of one row. The tool m2verdict prints the line of one row, RowLine.
 const (
@@ -39,9 +38,9 @@ const (
 	PartServer = ".server.log"
 	PartAudit  = ".audit.jsonl"
 
-	// The page strings that the rows type. No test page holds them, so a panel or a log
-	// that shows one shows the text of the call.
-	UC42Text = "LBA-PANEL-TEXT-1"
+	// The text that UC42 types. No test page holds it, so a window that shows it after
+	// the navigate away shows the text of the call.
+	uc42Text = "LBA-PANEL-TEXT-1"
 
 	// The texts of the spec that the rows compare whole. internal/daemon/result.go has
 	// the hints, extension/src/guard.ts the guard, and extension/src/stop_view.ts the
@@ -56,20 +55,12 @@ const (
 	noKeyText     = "The stop shortcut has no key. Set one in chrome://extensions/shortcuts."
 	noKeyLine     = "Shortcut: none"
 
-	// UC21ShotWidth is the max_width of the screenshot of UC21, and the scale of its point.
-	UC21ShotWidth = 640
+	// The max_width of the screenshot of UC21, and the scale of its point.
+	uc21ShotWidth = 640
 	// The far button of m2/offscreen.html is absolute at y 3000 (test/README.md).
 	farTop = 3000
 	// Each number of make toolsize stays under this budget (rule R5).
 	toolBudget = 3000
-)
-
-// G1Rows and G2Rows are the rows with a verdict, in the order of their script. Each
-// script also runs steps with no verdict of this file: BIND, END, and the chains.
-var (
-	G1Rows = []string{"T4", "T17", "UC8", "UC9", "UC10", "UC11", "UC12", "UC13", "UC14", "UC15", "UC19", "UC20",
-		"UC21", "UC22", "UC23", "UC24", "UC27", "UC37", "UC38", "UC39", "UC42", "UC25", "UC32", "T20", "UC31", "T10"}
-	G2Rows = []string{"UC36", "UC40", "T10-kill"}
 )
 
 // UC25Tests are the scripted Go tests of #124 that UC25 runs, with no Chrome.
@@ -78,32 +69,53 @@ var UC25Tests = []string{
 	"TestM22ValuesRefused", "TestMCPActFourthRefused", "TestLoopActFourthRefused",
 }
 
-// rowChecks maps each row to its check. A check returns the facts of a PASS and adds a
-// reason to the evidence for each failure.
-var rowChecks = map[string]func(*rowEvidence) []string{
-	"T4": rowT4, "T17": rowT17, "UC8": rowUC8, "UC9": rowUC9, "UC10": rowUC10, "UC11": rowUC11,
-	"UC12": rowUC12, "UC13": rowUC13, "UC14": rowUC14, "UC15": rowUC15, "UC19": rowUC19, "UC20": rowUC20,
-	"UC21": rowUC21, "UC22": rowUC22, "UC23": rowUC23, "UC24": rowUC24, "UC27": rowUC27, "UC37": rowUC37,
-	"UC38": rowUC38, "UC39": rowUC39, "UC42": rowUC42, "UC25": rowUC25, "UC32": rowUC32, "T20": rowT20,
-	"UC31": rowUC31, "T10": rowT10, "UC36": rowUC36, "UC40": rowUC40, "T10-kill": rowT10Kill,
+// rowTable holds each row with a verdict, in the order of its script, and its check. A
+// check returns the facts of a PASS and adds a reason to the evidence for each failure.
+// Each script also runs steps with no verdict here: BIND, END, and the chains.
+var rowTable = []rowDef{
+	{"T4", false, rowT4}, {"T17", false, rowT17}, {"UC8", false, rowUC8}, {"UC9", false, rowUC9},
+	{"UC10", false, rowUC10}, {"UC11", false, rowUC11}, {"UC12", false, rowUC12}, {"UC13", false, rowUC13},
+	{"UC14", false, rowUC14}, {"UC15", false, rowUC15}, {"UC19", false, rowUC19}, {"UC20", false, rowUC20},
+	{"UC21", false, rowUC21}, {"UC22", false, rowUC22}, {"UC23", false, rowUC23}, {"UC24", false, rowUC24},
+	{"UC27", false, rowUC27}, {"UC37", false, rowUC37}, {"UC38", false, rowUC38}, {"UC39", false, rowUC39},
+	{"UC42", false, rowUC42}, {"UC25", false, rowUC25}, {"UC32", false, rowUC32}, {"T20", false, rowT20},
+	{"UC31", false, rowUC31}, {"T10", false, rowT10},
+	{"UC36", true, rowUC36}, {"UC40", true, rowUC40}, {"T10-kill", true, rowT10Kill},
+}
+
+type rowDef struct {
+	id    string
+	g2    bool // A row of m2_lifecycle.sh, else of m2_chrome.sh.
+	check func(*rowEvidence) []string
+}
+
+// G1Rows and G2Rows are the ids of the rows of each script, in order.
+var G1Rows, G2Rows = rowIDs(false), rowIDs(true)
+
+func rowIDs(g2 bool) []string {
+	var ids []string
+	for _, r := range rowTable {
+		if r.g2 == g2 {
+			ids = append(ids, r.id)
+		}
+	}
+	return ids
 }
 
 // RowLine judges one row on the folder dir. It returns "<id> PASS <facts>" or "<id> FAIL
 // <reasons>", one line, and whether it passed. known is false for an id with no check.
 func RowLine(id, dir string) (line string, pass, known bool) {
-	check, known := rowChecks[id]
-	if !known {
+	at := slices.IndexFunc(rowTable, func(r rowDef) bool { return r.id == id })
+	if at < 0 {
 		return "", false, false
 	}
 	e := &rowEvidence{dir: dir}
-	facts := check(e)
+	facts := rowTable[at].check(e)
 	if len(e.reasons) > 0 {
 		return claimLine(id, e.reasons), false, true
 	}
 	return oneLine(id + " PASS " + strings.Join(facts, "; ")), true, true
 }
-
-func oneLine(s string) string { return strings.NewReplacer("\r", " ", "\n", " ").Replace(s) }
 
 // count prints a number with the singular or the plural of its noun.
 func count(n int, one, many string) string {
@@ -142,7 +154,7 @@ func (e *rowEvidence) calls(part string) (rowCalls, bool) {
 		e.fail("the call list %s does not parse", part+PartCalls)
 		return rowCalls{}, false
 	}
-	return rowCalls{part: part, list: l, out: out}, true
+	return rowCalls{e: e, part: part, list: l}, true
 }
 
 // reports reads the /204 reports of one part.
@@ -151,31 +163,33 @@ func (e *rowEvidence) reports(part string) ([]url.Values, bool) {
 	return readReports(log), ok
 }
 
-// audit reads the audit lines of one part, or of a file of the row.
-func (e *rowEvidence) audit(name string) ([]auditCall, bool) {
-	log, ok := e.file(name)
+// audit reads the audit lines of one part: the lines that its probe added, or every line
+// of the run for the part run.
+func (e *rowEvidence) audit(part string) ([]auditCall, bool) {
+	log, ok := e.file(part + PartAudit)
 	return readAudit(log), ok
 }
 
-// rowCalls is the call list and the probe output of one part.
+// rowCalls is the call list and the probe output of one part. Its reads add their
+// reasons to the evidence of the row.
 type rowCalls struct {
+	e    *rowEvidence
 	part string
 	list callList
-	out  []byte
 }
 
 // block reads the text block of the step with a save name. A step with no result adds
 // a reason and gives false.
-func (c rowCalls) block(e *rowEvidence, save string) (rowBlock, bool) {
+func (c rowCalls) block(save string) (rowBlock, bool) {
 	var b rowBlock
 	if why := c.list.block(save, &b); why != "" {
-		e.fail("%s: step %s has %s", c.part, save, why)
+		c.e.fail("%s: step %s has %s", c.part, save, why)
 		return b, false
 	}
 	return b, true
 }
 
-// result reads the block of a step that item has judged already, so it adds no reason.
+// result reads the block of a step that target has judged already, so it adds no reason.
 func (c rowCalls) result(save string) rowBlock {
 	var b rowBlock
 	c.list.block(save, &b)
@@ -183,70 +197,66 @@ func (c rowCalls) result(save string) rowBlock {
 }
 
 // ok reads a block that must be a result with no code.
-func (c rowCalls) ok(e *rowEvidence, save string) (rowBlock, bool) {
-	b, ok := c.block(e, save)
+func (c rowCalls) ok(save string) (rowBlock, bool) {
+	b, ok := c.block(save)
 	if ok && b.Code != "" {
-		e.fail("%s: step %s gave %s, want a result", c.part, save, b.Code)
+		c.e.fail("%s: step %s gave %s, want a result", c.part, save, b.Code)
 		return b, false
 	}
 	return b, ok
 }
 
 // act reads an act block that must be a result with ok: true.
-func (c rowCalls) act(e *rowEvidence, save string) (rowBlock, bool) {
-	b, ok := c.ok(e, save)
+func (c rowCalls) act(save string) (rowBlock, bool) {
+	b, ok := c.ok(save)
 	if ok && !b.Result.OK {
-		e.fail("%s: act %s has no ok: true", c.part, save)
+		c.e.fail("%s: act %s has no ok: true", c.part, save)
 		return b, false
 	}
 	return b, ok
 }
 
-// item checks that the item at index i of the read with a save name has the name that
-// the act after it expects, and returns it. The script takes the ref by index.
-func (c rowCalls) item(e *rowEvidence, save string, i int, name string) (rowItem, bool) {
-	b, ok := c.ok(e, save)
+// target checks that the step with a save name, an act or a wait_for, takes the ref of
+// an item with the name, and returns that item. The script takes the ref of an item of a
+// read_page by its index, $<read>.page.items.<n>.ref, in the ref or the value of the
+// call, and target reads the read and the index from the call itself, so the list of a
+// script and its verdict cannot drift.
+func (c rowCalls) target(save, name string) (rowItem, bool) {
+	args := c.list.args(save)
+	path := args.text("ref")
+	if path == "" {
+		path = args.text("value")
+	}
+	read, i, ok := cc1ItemPath(path)
+	if !ok {
+		c.e.fail("%s: step %s takes %q, want the ref of an item of a read_page", c.part, save, path)
+		return rowItem{}, false
+	}
+	b, ok := c.ok(read)
 	if !ok {
 		return rowItem{}, false
 	}
 	items := b.items()
-	if i >= len(items) {
-		e.fail("%s: read %s has %d items, so no item %d (%s)", c.part, save, len(items), i, name)
+	switch {
+	case i >= len(items):
+		c.e.fail("%s: read %s has %d items, so no item %d (%s) for step %s", c.part, read, len(items), i, name, save)
 		return rowItem{}, false
-	}
-	if items[i].Name != name {
-		e.fail("%s: item %d of read %s is %q, want %q", c.part, i, save, items[i].Name, name)
+	case items[i].Name != name:
+		c.e.fail("%s: item %d of read %s is %q, want %q for step %s", c.part, i, read, items[i].Name, name, save)
 		return items[i], false
 	}
 	return items[i], true
 }
 
-// rawLine is the part of a probe line that the image and the tool list need: the whole
-// reply of a call or a method step.
-type rawLine struct {
-	Step   int    `json:"step"`
-	Kind   string `json:"kind"`
-	Status string `json:"status"`
-	Raw    string `json:"raw"`
-}
-
-// raw returns the reply of the step with a save name, from its first line with a result.
+// raw returns the reply of the step with a save name: the whole reply line that the probe
+// kept, which an image or a tool list needs.
 func (c rowCalls) raw(save string) (string, bool) {
-	step, ok := c.list.steps[save]
-	if !ok {
-		return "", false
-	}
-	for line := range bytes.Lines(c.out) {
-		var l rawLine
-		if json.Unmarshal(line, &l) == nil && l.Step == step && l.Status == "result" && (l.Kind == "call" || l.Kind == "method") {
-			return l.Raw, true
-		}
-	}
-	return "", false
+	l, ok := c.list.out.steps[c.list.steps[save]]
+	return l.Raw, ok && l.Status == "result"
 }
 
 // toolNames reads the tool names of a tools/list step.
-func (c rowCalls) toolNames(e *rowEvidence, save string) ([]string, bool) {
+func (c rowCalls) toolNames(save string) ([]string, bool) {
 	raw, ok := c.raw(save)
 	var reply struct {
 		Result struct {
@@ -256,7 +266,7 @@ func (c rowCalls) toolNames(e *rowEvidence, save string) ([]string, bool) {
 		} `json:"result"`
 	}
 	if !ok || json.Unmarshal([]byte(raw), &reply) != nil {
-		e.fail("%s: no tools/list reply at step %s", c.part, save)
+		c.e.fail("%s: no tools/list reply at step %s", c.part, save)
 		return nil, false
 	}
 	var names []string
@@ -267,7 +277,7 @@ func (c rowCalls) toolNames(e *rowEvidence, save string) ([]string, bool) {
 }
 
 // image reads the PNG of the image block of a screenshot step, and returns its size.
-func (c rowCalls) image(e *rowEvidence, save string) (width, height int, ok bool) {
+func (c rowCalls) image(save string) (width, height int, ok bool) {
 	raw, ok := c.raw(save)
 	var reply struct {
 		Result struct {
@@ -279,7 +289,7 @@ func (c rowCalls) image(e *rowEvidence, save string) (width, height int, ok bool
 		} `json:"result"`
 	}
 	if !ok || json.Unmarshal([]byte(raw), &reply) != nil {
-		e.fail("%s: no reply of the screenshot at step %s", c.part, save)
+		c.e.fail("%s: no reply of the screenshot at step %s", c.part, save)
 		return 0, 0, false
 	}
 	for _, block := range reply.Result.Content {
@@ -288,24 +298,23 @@ func (c rowCalls) image(e *rowEvidence, save string) (width, height int, ok bool
 		}
 		data, err := base64.StdEncoding.DecodeString(block.Data)
 		if err != nil {
-			e.fail("%s: the image of step %s is not base64", c.part, save)
+			c.e.fail("%s: the image of step %s is not base64", c.part, save)
 			return 0, 0, false
 		}
 		config, err := png.DecodeConfig(bytes.NewReader(data))
 		if err != nil {
-			e.fail("%s: the image of step %s is not a PNG", c.part, save)
+			c.e.fail("%s: the image of step %s is not a PNG", c.part, save)
 			return 0, 0, false
 		}
 		return config.Width, config.Height, true
 	}
-	e.fail("%s: the screenshot of step %s has no image block", c.part, save)
+	c.e.fail("%s: the screenshot of step %s has no image block", c.part, save)
 	return 0, 0, false
 }
 
 // rowItem is one item of page.items or page.matches.
 type rowItem struct {
 	Ref   string   `json:"ref"`
-	Role  string   `json:"role"`
 	Name  string   `json:"name"`
 	State []string `json:"state"`
 	Frame string   `json:"frame"`
@@ -324,7 +333,6 @@ type rowBlock struct {
 		Items     *[]rowItem `json:"items"`
 		Matches   *[]rowItem `json:"matches"`
 		Cover     *struct {
-			Role string `json:"role"`
 			Name string `json:"name"`
 		} `json:"cover"`
 	} `json:"page"`
@@ -487,14 +495,19 @@ func inputCommands(c auditCall) []string {
 	return out
 }
 
-// noInput fails each call that has no end line or that sent an Input command.
-func noInput(e *rowEvidence, part, what string, calls []auditCall) {
+// noInput fails unless the audit lines of a part have want calls of the tool, each with
+// an end line and no Input command.
+func noInput(e *rowEvidence, part string, audit []auditCall, tool string, want int) {
+	calls := auditOf(audit, tool, "")
+	if len(calls) != want {
+		e.fail("%d %s calls in the audit, want %d", len(calls), tool, want)
+	}
 	for _, c := range calls {
 		switch cmds := inputCommands(c); {
 		case c.End == nil:
-			e.fail("%s: the %s has no end line", part, what)
+			e.fail("%s: the %s has no end line", part, tool)
 		case len(cmds) > 0:
-			e.fail("%s: the end line of the %s has %s", part, what, strings.Join(cmds, ", "))
+			e.fail("%s: the end line of the %s has %s", part, tool, strings.Join(cmds, ", "))
 		}
 	}
 }
@@ -508,7 +521,7 @@ func rowT4(e *rowEvidence) []string {
 	if !ok {
 		return nil
 	}
-	if b, ok := c.block(e, "nav"); ok && b.Code != "ambiguous_browser" {
+	if b, ok := c.block("nav"); ok && b.Code != "ambiguous_browser" {
 		e.fail("navigate with two browsers and no choice gave %s, want ambiguous_browser", answerOf(b.Code))
 	}
 	if log, ok := e.file("t4" + PartServer); ok && len(bytes.TrimSpace(log)) > 0 {
@@ -524,11 +537,11 @@ func rowT17(e *rowEvidence) []string {
 	if !ok || !okLog {
 		return nil
 	}
-	c.item(e, "read", 0, "Press me")
-	if b, ok := c.ok(e, "find"); ok && !slices.ContainsFunc(b.matches(), func(m rowItem) bool { return m.Name == "Press me" }) {
+	c.target("press", "Press me")
+	if b, ok := c.ok("find"); ok && !slices.ContainsFunc(b.matches(), func(m rowItem) bool { return m.Name == "Press me" }) {
 		e.fail("find Press gave no match Press me")
 	}
-	c.act(e, "press")
+	c.act("press")
 	reports = matching(reports, "page=t17")
 	if len(matching(reports, "ev=click&id=press&trusted=true")) == 0 {
 		e.fail("no trusted click of press: the act did not reach the page, so its counts say nothing")
@@ -571,10 +584,10 @@ func rowUC8(e *rowEvidence) []string {
 	if !ok {
 		return nil
 	}
-	first, ok1 := c.ok(e, "all1")
-	rest, ok2 := c.ok(e, "all2")
-	frame, ok3 := c.ok(e, "frame")
-	canvas, ok4 := c.ok(e, "canvas")
+	first, ok1 := c.ok("all1")
+	rest, ok2 := c.ok("all2")
+	frame, ok3 := c.ok("frame")
+	canvas, ok4 := c.ok("canvas")
 	if !ok1 || !ok2 || !ok3 || !ok4 {
 		return nil
 	}
@@ -619,11 +632,11 @@ func rowUC8(e *rowEvidence) []string {
 // UC9: find answers from the stored tree with no CDP command.
 func rowUC9(e *rowEvidence) []string {
 	c, ok := e.calls("uc9")
-	calls, okAudit := e.audit("uc9" + PartAudit)
+	calls, okAudit := e.audit("uc9")
 	if !ok || !okAudit {
 		return nil
 	}
-	b, ok := c.ok(e, "find")
+	b, ok := c.ok("find")
 	if !ok {
 		return nil
 	}
@@ -660,25 +673,25 @@ func rowUC10(e *rowEvidence) []string {
 	if !ok1 || !ok2 || !ok3 || !ok4 || !ok5 || !ok6 {
 		return nil
 	}
-	hover.item(e, "read", 0, "Press me")
-	hover.act(e, "hover")
+	hover.target("hover", "Press me")
+	hover.act("hover")
 	if len(matching(hoverLog, "ev=mousemove&id=press&trusted=true")) == 0 {
 		e.fail("the hover gave no trusted mousemove on press")
 	}
 	if down := eventsOf(hoverLog, "mousedown", "mouseup", "click"); len(down) > 0 {
 		e.fail("the hover gave %s", strings.Join(down, ", "))
 	}
-	clicks.item(e, "read", 0, "Press me")
-	clicks.act(e, "double")
-	clicks.act(e, "right")
+	clicks.target("double", "Press me")
+	clicks.act("double")
+	clicks.act("right")
 	if len(matching(clickLog, "ev=dblclick&id=press&trusted=true")) == 0 {
 		e.fail("no trusted dblclick of press")
 	}
 	if len(matching(clickLog, "ev=contextmenu&id=press&button=2&trusted=true")) == 0 {
 		e.fail("no trusted contextmenu with button 2 of press")
 	}
-	far.item(e, "read", 1, "Far button")
-	far.act(e, "far")
+	far.target("far", "Far button")
+	far.act("far")
 	click, ok := last(farLog, "ev=click&id=far&trusted=true")
 	if !ok {
 		e.fail("no trusted click of far")
@@ -697,20 +710,20 @@ func rowUC10(e *rowEvidence) []string {
 // UC11: the act result, the old refs of the same read, a page change, and quiet_ms.
 func rowUC11(e *rowEvidence) []string {
 	c, ok := e.calls("uc11")
-	calls, okAudit := e.audit("uc11" + PartAudit)
+	calls, okAudit := e.audit("uc11")
 	if !ok || !okAudit {
 		return nil
 	}
-	c.item(e, "read", 0, "Press me")
+	c.target("first", "Press me")
 	read := c.result("read")
 	for _, save := range []string{"first", "again"} {
-		if b, ok := c.act(e, save); ok && (b.changed() != "false" || b.Result.Generation != read.Result.Generation) {
+		if b, ok := c.act(save); ok && (b.changed() != "false" || b.Result.Generation != read.Result.Generation) {
 			e.fail("act %s gave page_changed %s and generation %d, want false and %d", save, b.changed(), b.Result.Generation, read.Result.Generation)
 		}
 	}
-	c.item(e, "navread", 0, "Plain link")
+	c.target("link", "Plain link")
 	navRead := c.result("navread")
-	link, okLink := c.act(e, "link")
+	link, okLink := c.act("link")
 	if okLink {
 		if link.changed() != "true" || link.Result.Generation != navRead.Result.Generation+1 {
 			e.fail("the click of Plain link gave page_changed %s and generation %d, want true and %d", link.changed(), link.Result.Generation, navRead.Result.Generation+1)
@@ -722,8 +735,8 @@ func rowUC11(e *rowEvidence) []string {
 			e.fail("the click of Plain link ended on %q", link.Page.URL)
 		}
 	}
-	c.item(e, "timerread", 0, "Start")
-	c.act(e, "timer")
+	c.target("timer", "Start")
+	c.act("timer")
 	clicks := auditOf(calls, "act", "click")
 	var timer *auditCall
 	if i := slices.IndexFunc(clicks, func(a auditCall) bool { return string(a.args["quiet_ms"]) == "500" }); i >= 0 {
@@ -750,15 +763,11 @@ func rowUC12(e *rowEvidence) []string {
 	if !ok || !okLog {
 		return nil
 	}
-	for _, read := range []struct {
-		save string
-		at   int
-		name string
-	}{{"r1", 0, "Notes"}, {"r2", 0, "Notes"}, {"r3", 0, "Notes"}, {"r4", 2, "Line"}, {"r5", 2, "Line"}} {
-		c.item(e, read.save, read.at, read.name)
+	for _, t := range [][2]string{{"abc", "Notes"}, {"selall", "Notes"}, {"x", "Notes"}, {"long", "Line"}, {"enter", "Line"}} {
+		c.target(t[0], t[1])
 	}
 	for _, save := range []string{"abc", "selall", "x", "long", "enter"} {
-		c.act(e, save)
+		c.act(save)
 	}
 	if area, ok := last(reports, "page=keys&ev=input&id=area"); !ok || area.Get("v") != "x" {
 		e.fail("the last input of Notes has v=%s, want x", area.Get("v"))
@@ -787,14 +796,14 @@ func rowUC13(e *rowEvidence) []string {
 	if !ok1 || !ok2 || !ok3 || !ok4 {
 		return nil
 	}
-	dy.act(e, "scroll")
+	dy.act("scroll")
 	first := lastScroll(e, dyLog, "the scroll by dy")
 	if first >= 0 && first < 600 {
 		e.fail("the scroll by dy 600 ended at scrollY %d, want 600 or more", first)
 	}
-	ref.item(e, "read", 1, "Far button")
-	ref.act(e, "scroll")
-	shot, okShot := ref.ok(e, "shot")
+	ref.target("scroll", "Far button")
+	ref.act("scroll")
+	shot, okShot := ref.ok("shot")
 	y := lastScroll(e, refLog, "the scroll by ref")
 	if okShot && y >= 0 && (y > farTop || farTop >= y+shot.Result.Height) {
 		e.fail("the far button at y %d is out of the view from scrollY %d with a height of %d", farTop, y, shot.Result.Height)
@@ -826,10 +835,10 @@ func rowUC14(e *rowEvidence) []string {
 	if !ok || !okLog {
 		return nil
 	}
-	c.item(e, "r1", 0, "Fruit")
-	c.item(e, "r2", 0, "Fruit")
+	c.target("banana", "Fruit")
+	c.target("blood", "Fruit")
 	for _, s := range []struct{ save, value string }{{"banana", "banana"}, {"blood", "blood-orange"}} {
-		if b, ok := c.act(e, s.save); ok && b.Result.Method != "keys" {
+		if b, ok := c.act(s.save); ok && b.Result.Method != "keys" {
 			e.fail("select %s gave method %q, want keys (the I8 record)", s.value, b.Result.Method)
 		}
 		if len(matching(reports, "ev=change&id=fruit&v="+s.value)) == 0 {
@@ -846,8 +855,8 @@ func rowUC15(e *rowEvidence) []string {
 	if !ok || !okLog {
 		return nil
 	}
-	c.act(e, "box")
-	c.act(e, "item")
+	c.act("box")
+	c.act("item")
 	if len(matching(reports, "ev=mousedown&id=box&trusted=true")) == 0 {
 		e.fail("no trusted mousedown on the box")
 	}
@@ -873,7 +882,7 @@ func rowUC19(e *rowEvidence) []string {
 		return nil
 	}
 	wait := func(save, met string, low, high int) int {
-		b, ok := c.ok(e, save)
+		b, ok := c.ok(save)
 		if !ok {
 			return -1
 		}
@@ -885,7 +894,7 @@ func rowUC19(e *rowEvidence) []string {
 	text := wait("text", "true", 2500, 4500)
 	wait("idle", "true", 0, 20000)
 	short := wait("short", "false", 1000, 1500)
-	if it, ok := c.item(e, "read2", 0, "Later"); ok && !slices.Contains(it.State, "disabled") {
+	if it, ok := c.target("ref", "Later"); ok && !slices.Contains(it.State, "disabled") {
 		e.fail("the Later button has the state %v, want disabled", it.State)
 	}
 	ref := wait("ref", "true", 1500, 4500)
@@ -903,8 +912,8 @@ func rowUC20(e *rowEvidence) []string {
 	for _, n := range []struct{ read, save, via, method string }{
 		{"r1", "plain", "plain", "link_click"}, {"r2", "covered", "covered", "direct"}, {"r3", "blank", "nav-blank", "direct"},
 	} {
-		c.ok(e, n.read)
-		if b, ok := c.ok(e, n.save); ok && (b.Result.Method != n.method || !strings.HasSuffix(b.Page.URL, "/m2/nav_target.html?via="+n.via)) {
+		c.ok(n.read)
+		if b, ok := c.ok(n.save); ok && (b.Result.Method != n.method || !strings.HasSuffix(b.Page.URL, "/m2/nav_target.html?via="+n.via)) {
 			e.fail("navigate to the %s link gave method %q on %q, want %s on via=%s", n.save, b.Result.Method, b.Page.URL, n.method, n.via)
 		}
 		if got := loads(log, "/m2/nav_target.html?via="+n.via); got != 1 {
@@ -915,7 +924,7 @@ func rowUC20(e *rowEvidence) []string {
 }
 
 // UC21Point returns the point of the click of UC21, in the pixels of a screenshot with
-// max_width UC21ShotWidth: the centre of Press me in CSS pixels, from the last trusted
+// max_width uc21ShotWidth: the centre of Press me in CSS pixels, from the last trusted
 // mousemove of the hover of the part uc21-measure, times the scale of that screenshot.
 // The screenshot of that part has max_width 2560, so its width is the CSS width of the
 // viewport.
@@ -925,7 +934,7 @@ func UC21Point(dir string) (string, error) {
 	if len(e.reasons) > 0 {
 		return "", fmt.Errorf("%s", strings.Join(e.reasons, "; "))
 	}
-	s := math.Min(1, float64(UC21ShotWidth)/float64(width))
+	s := math.Min(1, float64(uc21ShotWidth)/float64(width))
 	return fmt.Sprintf(`{"x":%d,"y":%d}`, int(math.Round(x*s)), int(math.Round(y*s))), nil
 }
 
@@ -936,9 +945,9 @@ func uc21Center(e *rowEvidence) (x, y float64, width int) {
 	if !ok || !okLog {
 		return 0, 0, 0
 	}
-	c.item(e, "read", 0, "Press me")
-	c.act(e, "hover")
-	full, okFull := c.ok(e, "full")
+	c.target("hover", "Press me")
+	c.act("hover")
+	full, okFull := c.ok("full")
 	move, okMove := last(reports, "ev=mousemove&id=press&trusted=true")
 	x, okX := number(move, "x")
 	y, okY := number(move, "y")
@@ -961,18 +970,18 @@ func rowUC21(e *rowEvidence) []string {
 	if !ok1 || !ok2 || !ok3 || len(e.reasons) > 0 {
 		return nil
 	}
-	if names, ok := c.toolNames(e, "tools"); ok && !slices.Contains(names, "screenshot") {
+	if names, ok := c.toolNames("tools"); ok && !slices.Contains(names, "screenshot") {
 		e.fail("tools/list with --screenshots has no screenshot")
 	}
-	if names, ok := off.toolNames(e, "tools"); ok && slices.Contains(names, "screenshot") {
+	if names, ok := off.toolNames("tools"); ok && slices.Contains(names, "screenshot") {
 		e.fail("tools/list with screenshots off has screenshot")
 	}
-	shot, ok := c.ok(e, "shot")
-	w, h, okImage := c.image(e, "shot")
-	if ok && okImage && (w > UC21ShotWidth || w != shot.Result.Width || h != shot.Result.Height) {
-		e.fail("the image is %dx%d and the result says %dx%d, want one size at most %d wide", w, h, shot.Result.Width, shot.Result.Height, UC21ShotWidth)
+	shot, ok := c.ok("shot")
+	w, h, okImage := c.image("shot")
+	if ok && okImage && (w > uc21ShotWidth || w != shot.Result.Width || h != shot.Result.Height) {
+		e.fail("the image is %dx%d and the result says %dx%d, want one size at most %d wide", w, h, shot.Result.Width, shot.Result.Height, uc21ShotWidth)
 	}
-	c.act(e, "click")
+	c.act("click")
 	click, ok := last(reports, "ev=click&id=press&trusted=true")
 	if !ok {
 		e.fail("no trusted click of press at the point")
@@ -980,8 +989,9 @@ func rowUC21(e *rowEvidence) []string {
 	}
 	x, _ := number(click, "x")
 	y, _ := number(click, "y")
-	// A point in image pixels comes back to CSS pixels within half a pixel of the image.
-	if limit := 1 + float64(cssWidth)/UC21ShotWidth; math.Abs(x-cx) > limit || math.Abs(y-cy) > limit {
+	// The point is rounded to a whole image pixel, which is cssWidth/640 CSS pixels, and the
+	// page reports whole CSS pixels, so the click may miss the centre by that and one more.
+	if limit := 1 + float64(cssWidth)/uc21ShotWidth; math.Abs(x-cx) > limit || math.Abs(y-cy) > limit {
 		e.fail("the click landed at %g,%g, want the centre of Press me at %g,%g", x, y, cx, cy)
 	}
 	return []string{fmt.Sprintf("an image of %dx%d", w, h), fmt.Sprintf("the point gave a trusted click of press at %g,%g, centre %g,%g", x, y, cx, cy),
@@ -991,20 +1001,16 @@ func rowUC21(e *rowEvidence) []string {
 // UC22: an old ref after a navigation gives stale_ref and no input.
 func rowUC22(e *rowEvidence) []string {
 	c, ok := e.calls("uc22")
-	calls, okAudit := e.audit("uc22" + PartAudit)
+	calls, okAudit := e.audit("uc22")
 	if !ok || !okAudit {
 		return nil
 	}
-	c.item(e, "read", 0, "Press me")
-	c.ok(e, "nav")
-	if b, ok := c.block(e, "stale"); ok && (b.Code != "stale_ref" || b.Fix != staleFix) {
+	c.target("stale", "Press me")
+	c.ok("nav")
+	if b, ok := c.block("stale"); ok && (b.Code != "stale_ref" || b.Fix != staleFix) {
 		e.fail("the act with the old ref gave %s with the fix %q, want stale_ref with %q", answerOf(b.Code), b.Fix, staleFix)
 	}
-	acts := auditOf(calls, "act", "")
-	if len(acts) != 1 {
-		e.fail("%d act calls in the audit, want 1", len(acts))
-	}
-	noInput(e, "uc22", "act", acts)
+	noInput(e, "uc22", calls, "act", 1)
 	return []string{"the old ref gave stale_ref with the fix " + staleFix, "no Input command"}
 }
 
@@ -1015,8 +1021,8 @@ func rowUC23(e *rowEvidence) []string {
 	if !ok || !okLog {
 		return nil
 	}
-	c.item(e, "read", 0, "Buy")
-	if b, ok := c.block(e, "buy"); ok {
+	c.target("buy", "Buy")
+	if b, ok := c.block("buy"); ok {
 		if b.Code != "covered" || b.Page.Cover == nil || b.Page.Cover.Name != "Cookie banner" || !b.Page.Untrusted {
 			e.fail("the click of Buy gave %s with the page %+v, want covered with the cover Cookie banner, untrusted", answerOf(b.Code), b.Page.Cover)
 		}
@@ -1034,13 +1040,13 @@ func rowUC24(e *rowEvidence) []string {
 	if !ok || !okLog {
 		return nil
 	}
-	tab, ok1 := c.ok(e, "tab")
-	other, ok2 := c.ok(e, "other")
+	tab, ok1 := c.ok("tab")
+	other, ok2 := c.ok("other")
 	if ok1 && ok2 && tab.TabID == other.TabID {
 		e.fail("both tab_open calls gave tab %d", tab.TabID)
 	}
-	c.item(e, "read", 0, "Press me")
-	c.act(e, "press")
+	c.target("press", "Press me")
+	c.act("press")
 	if len(matching(reports, "ev=click&id=press&trusted=true")) == 0 {
 		e.fail("no trusted click of press in the tab that is not in front")
 	}
@@ -1050,26 +1056,22 @@ func rowUC24(e *rowEvidence) []string {
 // UC27: the guard on a page and on a frame that are not loopback.
 func rowUC27(e *rowEvidence) []string {
 	c, ok := e.calls("uc27")
-	calls, okAudit := e.audit("uc27" + PartAudit)
+	calls, okAudit := e.audit("uc27")
 	if !ok || !okAudit {
 		return nil
 	}
-	if b, ok := c.ok(e, "exread"); ok && (len(b.items()) == 0 || !b.Page.Untrusted) {
+	if b, ok := c.ok("exread"); ok && (len(b.items()) == 0 || !b.Page.Untrusted) {
 		e.fail("read_page of https://example.com/ gave %d items, untrusted %t, want items", len(b.items()), b.Page.Untrusted)
 	}
-	if b, ok := c.ok(e, "ffread"); ok && (len(b.items()) == 0 || b.items()[0].Frame == "") {
+	if b, ok := c.ok("ffread"); ok && (len(b.items()) == 0 || b.items()[0].Frame == "") {
 		e.fail("read_page of frame_foreign.html has no item of the frame first")
 	}
 	for _, save := range []string{"exact", "ffact"} {
-		if b, ok := c.block(e, save); ok && (b.Code != "site_not_allowed" || b.Source != "builtin" || b.Message != guardMessage || b.Fix != guardFix) {
+		if b, ok := c.block(save); ok && (b.Code != "site_not_allowed" || b.Source != "builtin" || b.Message != guardMessage || b.Fix != guardFix) {
 			e.fail("act %s gave %s, source %q, fix %q, want site_not_allowed, builtin, %q", save, answerOf(b.Code), b.Source, b.Fix, guardFix)
 		}
 	}
-	acts := auditOf(calls, "act", "")
-	if len(acts) != 2 {
-		e.fail("%d act calls in the audit, want 2", len(acts))
-	}
-	noInput(e, "uc27", "act", acts)
+	noInput(e, "uc27", calls, "act", 2)
 	return []string{"act on https://example.com/ and on its frame gave site_not_allowed, builtin, with the fix", "no Input command", "read_page gave items there"}
 }
 
@@ -1080,13 +1082,13 @@ func rowUC37(e *rowEvidence) []string {
 	if !ok || !okLog {
 		return nil
 	}
-	c.item(e, "r1", 0, "Press me")
-	c.item(e, "r2", 1, "Name")
+	c.target("type", "Press me")
+	c.target("select", "Name")
 	for _, s := range []struct {
 		save  string
 		words []string
 	}{{"type", []string{"button", "find"}}, {"select", []string{"textbox"}}} {
-		b, ok := c.block(e, s.save)
+		b, ok := c.block(s.save)
 		if !ok {
 			continue
 		}
@@ -1107,10 +1109,10 @@ func rowUC38(e *rowEvidence) []string {
 	if !ok {
 		return nil
 	}
-	if b, ok := c.ok(e, "read"); ok && (b.Page.Items == nil || len(b.items()) > 0 || b.Result.Hint != hintNoItems) {
+	if b, ok := c.ok("read"); ok && (b.Page.Items == nil || len(b.items()) > 0 || b.Result.Hint != hintNoItems) {
 		e.fail("read_page of empty.html gave %d items and the hint %q, want items [] and %q", len(b.items()), b.Result.Hint, hintNoItems)
 	}
-	if b, ok := c.ok(e, "find"); ok && (b.Page.Matches == nil || len(b.matches()) > 0 || b.Result.Hint != hintNoMatch) {
+	if b, ok := c.ok("find"); ok && (b.Page.Matches == nil || len(b.matches()) > 0 || b.Result.Hint != hintNoMatch) {
 		e.fail("find zzz gave %d matches and the hint %q, want matches [] and %q", len(b.matches()), b.Result.Hint, hintNoMatch)
 	}
 	return []string{"items [] with the hint", "matches [] with the hint"}
@@ -1119,20 +1121,16 @@ func rowUC38(e *rowEvidence) []string {
 // UC39: navigate to the href of a link of a page that is not loopback uses direct.
 func rowUC39(e *rowEvidence) []string {
 	c, ok := e.calls("uc39")
-	calls, okAudit := e.audit("uc39" + PartAudit)
+	calls, okAudit := e.audit("uc39")
 	if !ok || !okAudit {
 		return nil
 	}
-	c.ok(e, "read")
+	c.ok("read")
 	href := c.list.args("nav").text("url")
-	if b, ok := c.ok(e, "nav"); ok && b.Result.Method != "direct" {
+	if b, ok := c.ok("nav"); ok && b.Result.Method != "direct" {
 		e.fail("navigate to %s gave method %q, want direct", href, b.Result.Method)
 	}
-	navs := auditOf(calls, "navigate", "")
-	if len(navs) != 1 {
-		e.fail("%d navigate calls in the audit, want 1", len(navs))
-	}
-	noInput(e, "uc39", "navigate", navs)
+	noInput(e, "uc39", calls, "navigate", 1)
 	return []string{"navigate to " + href + " gave method direct", "no Input command"}
 }
 
@@ -1144,14 +1142,12 @@ func rowUC42(e *rowEvidence) []string {
 		return nil
 	}
 	for _, save := range []string{"click", "type"} {
-		c.act(e, save)
+		c.act(save)
 	}
-	c.ok(e, "away")
-	rows := bytes.Count(ax, []byte("\n["))
-	if bytes.HasPrefix(ax, []byte("[")) {
-		rows++
-	}
-	if rows <= 2 {
+	c.ok("away")
+	// cc1_dump refuses such a dump when it writes it (CC1_DARK_ROWS), so this only guards
+	// a file that came another way.
+	if rows := len(cc5Rows(ax)); rows <= 2 {
 		e.fail("uc42-panel.ax has %d rows, a tree with no window", rows)
 		return nil
 	}
@@ -1160,8 +1156,8 @@ func rowUC42(e *rowEvidence) []string {
 			e.fail("no row %s in the panel", row)
 		}
 	}
-	if bytes.Contains(ax, []byte(UC42Text)) {
-		e.fail("the window shows the typed text %s", UC42Text)
+	if bytes.Contains(ax, []byte(uc42Text)) {
+		e.fail("the window shows the typed text %s", uc42Text)
 	}
 	return []string{"the panel has the rows act click and act type", "no typed text in the window", "image a1-ready.png"}
 }
@@ -1174,15 +1170,18 @@ func rowUC25(e *rowEvidence) []string {
 	}
 	text := string(out)
 	for _, name := range UC25Tests {
-		if !strings.Contains(text, "\n--- PASS: "+name+" (") && !strings.HasPrefix(text, "--- PASS: "+name+" (") {
+		if !strings.Contains("\n"+text, "\n--- PASS: "+name+" (") {
 			e.fail("no --- PASS: %s", name)
 		}
 	}
-	if strings.Contains(text, "--- FAIL: ") || !regexp.MustCompile(`(?m)^ok\s`).MatchString(text) {
+	if strings.Contains(text, "--- FAIL: ") || !goTestOK.MatchString(text) {
 		e.fail("go test did not pass, see uc25.txt")
 	}
 	return []string{fmt.Sprintf("%d tests of #124 passed: %s", len(UC25Tests), strings.Join(UC25Tests, ", "))}
 }
+
+// goTestOK is the line of go test for a package that passed.
+var goTestOK = regexp.MustCompile(`(?m)^ok\s`)
 
 var toolsizeLine = regexp.MustCompile(`(?m)^(measured|projection) screenshot=(on|off) tools=(\d+) bytes=\d+ tokens=(\d+)( over_budget=(true|false))?$`)
 
@@ -1221,6 +1220,7 @@ var t20Accepted = []string{"Page.enable", "Target.setAutoAttach", "Emulation.set
 var (
 	t20Click = []string{"DOM.getBoxModel", "DOM.getNodeForLocation", "DOM.describeNode", "DOM.scrollIntoViewIfNeeded",
 		"Page.getLayoutMetrics", "Input.dispatchMouseEvent", "Accessibility.getFullAXTree"}
+	t20Keys = append(slices.Clone(t20Click), "DOM.focus", "Input.dispatchKeyEvent", "Input.insertText")
 	t20Rows = map[string][]string{
 		"read_page":        {"Accessibility.getFullAXTree"},
 		"find":             {"Accessibility.getFullAXTree"},
@@ -1229,8 +1229,8 @@ var (
 		"act double_click": t20Click,
 		"act right_click":  t20Click,
 		"act hover":        t20Click,
-		"act type":         append(slices.Clone(t20Click), "DOM.focus", "Input.dispatchKeyEvent", "Input.insertText"),
-		"act key":          append(slices.Clone(t20Click), "DOM.focus", "Input.dispatchKeyEvent", "Input.insertText"),
+		"act type":         t20Keys,
+		"act key":          t20Keys,
 		"act scroll":       t20Click,
 		"act select":       {"DOM.describeNode", "DOM.focus", "Input.dispatchKeyEvent", "Accessibility.getFullAXTree"},
 		"act drag":         append(slices.Clone(t20Click), "Input.cancelDragging"),
@@ -1244,8 +1244,8 @@ var (
 		"browser_status":   {},
 		"browser_launch":   {},
 	}
-	// T20Client is the client of the T20 list, which runs each tool and action once.
-	T20Client = "g1-t20"
+	// The client of the T20 list, which runs each tool and action once.
+	t20Client = "g1-t20"
 	t20Cover  = []string{"read_page", "find", "screenshot", "wait_for", "navigate", "act click", "act double_click",
 		"act right_click", "act hover", "act type", "act key", "act scroll", "act select", "act drag", "act dialog"}
 )
@@ -1258,10 +1258,10 @@ func rowOf(c auditCall) string {
 	return c.Tool
 }
 
-// T20Reasons checks the end lines of an audit log against the command rows: each
+// t20Reasons checks the end lines of an audit log against the command rows: each
 // command is in the row of its call or accepted, no call sends Runtime.enable, and no
 // call sends another .enable than Page.enable.
-func T20Reasons(calls []auditCall) []string {
+func t20Reasons(calls []auditCall) []string {
 	var reasons []string
 	for _, c := range calls {
 		if c.End == nil {
@@ -1289,11 +1289,11 @@ func T20Reasons(calls []auditCall) []string {
 
 // T20 (UC6): each tool and action once, and each end line of the run in its row.
 func rowT20(e *rowEvidence) []string {
-	calls, ok := e.audit("t20-run.audit.jsonl")
+	calls, ok := e.audit("run")
 	if !ok {
 		return nil
 	}
-	e.reasons = append(e.reasons, T20Reasons(calls)...)
+	e.reasons = append(e.reasons, t20Reasons(calls)...)
 	seen := map[string]bool{}
 	link := false
 	ends := 0
@@ -1302,21 +1302,21 @@ func rowT20(e *rowEvidence) []string {
 			continue
 		}
 		ends++
-		if c.Client == T20Client {
+		if c.Client == t20Client {
 			seen[rowOf(c)] = true
 			link = link || c.Tool == "navigate" && c.End.Method == "link_click"
 		}
 	}
 	for _, row := range t20Cover {
 		if !seen[row] {
-			e.fail("the client %s has no end line of %s", T20Client, row)
+			e.fail("the client %s has no end line of %s", t20Client, row)
 		}
 	}
 	if !link {
-		e.fail("the client %s has no navigate with method link_click", T20Client)
+		e.fail("the client %s has no navigate with method link_click", t20Client)
 	}
 	return []string{fmt.Sprintf("%d end lines, each command in its row, no Runtime.enable and no other .enable than Page", ends),
-		fmt.Sprintf("%s ran each of %d tools and actions, and a link_click", T20Client, len(t20Cover))}
+		fmt.Sprintf("%s ran each of %d tools and actions, and a link_click", t20Client, len(t20Cover))}
 }
 
 // The keys of a result block outside its page, and the keys of the result of each
@@ -1344,7 +1344,6 @@ func rowUC31(e *rowEvidence) []string {
 		e.fail("no probe output in the folder")
 		return nil
 	}
-	sort.Strings(names)
 	blocks := 0
 	for _, name := range names {
 		data, err := os.ReadFile(name)
@@ -1353,13 +1352,7 @@ func rowUC31(e *rowEvidence) []string {
 			continue
 		}
 		for line := range bytes.Lines(data) {
-			var l struct {
-				Step   int     `json:"step"`
-				Kind   string  `json:"kind"`
-				Name   string  `json:"name"`
-				Status string  `json:"status"`
-				Text   *string `json:"text"`
-			}
+			var l probeLine
 			if json.Unmarshal(line, &l) != nil || l.Kind != "call" || l.Status != "result" || l.Text == nil {
 				continue
 			}
@@ -1421,7 +1414,7 @@ func uc31Reasons(tool string, block map[string]json.RawMessage) []string {
 // T10 (UC4): each call of the run has a start and an end line, and the password type is
 // masked.
 func rowT10(e *rowEvidence) []string {
-	calls, ok := e.audit("t10-run.audit.jsonl")
+	calls, ok := e.audit("run")
 	if !ok {
 		return nil
 	}
@@ -1480,12 +1473,12 @@ func readStamps(e *rowEvidence) (before, after int64, ok bool) {
 // UC36: a tab closed during wait_for ends the call with unknown_tab at once.
 func rowUC36(e *rowEvidence) []string {
 	c, ok := e.calls("uc36")
-	calls, okAudit := e.audit("uc36" + PartAudit)
+	calls, okAudit := e.audit("uc36")
 	before, after, okStamps := readStamps(e)
 	if !ok || !okAudit || !okStamps {
 		return nil
 	}
-	if b, ok := c.block(e, "wait"); ok && b.Code != "unknown_tab" {
+	if b, ok := c.block("wait"); ok && b.Code != "unknown_tab" {
 		e.fail("wait_for during the close gave %s, met %s after %d ms, want unknown_tab", answerOf(b.Code), b.met(), b.Result.WaitedMS)
 	}
 	waits := auditOf(calls, "wait_for", "")
@@ -1519,7 +1512,7 @@ func rowUC40(e *rowEvidence) []string {
 
 // T10-kill (UC4): a daemon killed during wait_for leaves a start line with no end line.
 func rowT10Kill(e *rowEvidence) []string {
-	calls, ok := e.audit("t10-kill" + PartAudit)
+	calls, ok := e.audit("t10-kill")
 	out, okOut := e.file("t10-kill" + PartOut)
 	if !ok || !okOut {
 		return nil

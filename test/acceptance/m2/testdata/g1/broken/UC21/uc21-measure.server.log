@@ -1,2 +1,0 @@
-{"time":"2026-11-17T12:00:00Z","method":"GET","host":"127.0.0.1:43210","path":"/204?page=click&ev=mousemove&id=&trusted=true&button=0&buttons=0&x=20&y=12&n=2","sec_fetch_user":null,"sec_fetch_site":"same-origin","referer":null}
-{"time":"2026-11-17T12:00:00Z","method":"GET","host":"127.0.0.1:43210","path":"/204?page=click&ev=mousemove&id=press&trusted=true&button=0&buttons=0&x=43&y=26&n=3","sec_fetch_user":null,"sec_fetch_site":"same-origin","referer":null}

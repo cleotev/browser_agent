@@ -1,1 +1,0 @@
-[{"call":"tab_open","args":{"url":"https://example.com/"},"timeout":"40s","save":"tab"},{"call":"read_page","args":{"tab_id":"$tab.tab_id","filter":"interactive"},"timeout":"40s","save":"read"},{"call":"navigate","args":{"tab_id":"$tab.tab_id","url":"https://iana.org/domains/example"},"timeout":"40s","save":"nav"}]

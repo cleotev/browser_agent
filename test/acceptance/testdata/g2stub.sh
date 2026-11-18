@@ -30,42 +30,34 @@ end_wait() {
     "$ts" "$id" >> "$audit"
 }
 
-# ui models the reads and presses of the route of UC36. The pid follows the verb.
-ui() {
-  case "$1 ${*:3}" in
-    'press --role AXTabGroup --contains g2-uc36 --action AXShowMenu')
-      : > "$dir/g2-menu"
-      log "uidrive $*"
-      echo 'uidrive: AXError -25204' >&2 # As on G3: the bubble opens all the same.
-      exit 1
-      ;;
-    'list --role AXButton --name Close group')
-      [ -e "$dir/g2-menu" ] || miss
-      echo '[0] role=AXButton depth=7 AXTitle="Close group ⌃⌘W"'
-      ;;
-    'press --role AXButton --name Close group')
-      log "uidrive $*"
-      [ -e "$dir/g2-menu" ] || miss
-      rm -f "$dir/g2-menu"
-      [ "$mode" = g2-route-fails ] && return 0
-      : > "$dir/g2-closed"
-      end_wait
-      ;;
-    'list --role AXTabGroup --contains g2-uc36')
-      [ ! -e "$dir/g2-closed" ] || miss
-      echo '[0] role=AXTabGroup depth=5 AXDescription=" group agent · g2-uc36 - 1 Tab" frame=10,20,30,40'
-      ;;
-    'list --role AXRadioButton --name LBA empty' | 'list --role AXTab --name LBA empty')
-      [ ! -e "$dir/g2-closed" ] || miss
-      echo '[0] role=AXRadioButton depth=6 AXTitle="LBA empty" frame=50,20,200,30'
-      ;;
-    *) exec "$dir/m1/uidrive" "$@" ;;
-  esac
-}
-
-case "$1 $#" in
-  'list 2') exec "$dir/m1/uidrive" "$@" ;; # A full list of the window.
-  'press '* | 'list '*) ;;
+# The reads and presses of the route of UC36. The pid follows the verb, and each other call,
+# such as a full list (list <pid>), goes to m1stub.sh.
+case "$1 ${*:3}" in
+  'press --role AXTabGroup --contains g2-uc36 --action AXShowMenu')
+    : > "$dir/g2-menu"
+    log "uidrive $*"
+    echo 'uidrive: AXError -25204' >&2 # As on G3: the bubble opens all the same.
+    exit 1
+    ;;
+  'list --role AXButton --name Close group')
+    [ -e "$dir/g2-menu" ] || miss
+    echo '[0] role=AXButton depth=7 AXTitle="Close group ⌃⌘W"'
+    ;;
+  'press --role AXButton --name Close group')
+    log "uidrive $*"
+    [ -e "$dir/g2-menu" ] || miss
+    rm -f "$dir/g2-menu"
+    [ "$mode" != g2-route-fails ] || exit 0
+    : > "$dir/g2-closed"
+    end_wait
+    ;;
+  'list --role AXTabGroup --contains g2-uc36')
+    [ ! -e "$dir/g2-closed" ] || miss
+    echo '[0] role=AXTabGroup depth=5 AXDescription=" group agent · g2-uc36 - 1 Tab" frame=10,20,30,40'
+    ;;
+  'list --role AXRadioButton --name LBA empty' | 'list --role AXTab --name LBA empty')
+    [ ! -e "$dir/g2-closed" ] || miss
+    echo '[0] role=AXRadioButton depth=6 AXTitle="LBA empty" frame=50,20,200,30'
+    ;;
   *) exec "$dir/m1/uidrive" "$@" ;;
 esac
-ui "$@"

@@ -1,7 +1,6 @@
 package m2
 
 import (
-	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -59,7 +58,7 @@ func TestRowLineBroken(t *testing.T) {
 		{"UC37", "UC37", "the page got keydown of press"},
 		{"UC38", "UC38", "uc38: step read gave cdp_error, want a result"},
 		{"UC39", "UC39", "uc39: the end line of the navigate has Input.dispatchMouseEvent"},
-		{"UC42", "UC42", "the window shows the typed text " + UC42Text},
+		{"UC42", "UC42", "the window shows the typed text " + uc42Text},
 		{"UC25", "UC25", "no --- PASS: TestActRefForms"},
 		{"UC32", "UC32", "measured on is 3100 tokens, want under 3000"},
 		{"T20", "T20", "act click sent Runtime.enable"},
@@ -79,8 +78,7 @@ func TestRowLineBroken(t *testing.T) {
 		if slices.Contains(G2Rows, c.id) {
 			set = "g2"
 		}
-		dir := filepath.Join("testdata", set, "broken", c.sample)
-		line, pass, known := RowLine(c.id, dir)
+		line, pass, known := RowLine(c.id, brokenDir(t, set, c.sample))
 		if !known || pass || !strings.HasPrefix(line, c.id+" FAIL ") || !strings.Contains(line, c.reason) {
 			t.Errorf("%s on %s: line %q, want a FAIL with %q", c.id, c.sample, line, c.reason)
 		}
@@ -90,6 +88,29 @@ func TestRowLineBroken(t *testing.T) {
 			t.Errorf("row %s has no broken sample", id)
 		}
 	}
+}
+
+// brokenDir returns a folder with the files of a good run of a script and the files of one
+// broken case over them: each broken case holds only the files that it changes.
+func brokenDir(t *testing.T, set, sample string) string {
+	t.Helper()
+	dir := t.TempDir()
+	for _, from := range []string{filepath.Join("testdata", set, "pass"), filepath.Join("testdata", set, "broken", sample)} {
+		entries, err := os.ReadDir(from)
+		if err != nil || len(entries) == 0 {
+			t.Fatalf("no files in %s: %v", from, err)
+		}
+		for _, entry := range entries {
+			data, err := os.ReadFile(filepath.Join(from, entry.Name()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, entry.Name()), data, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	return dir
 }
 
 // TestT20Enables is the check of #146 for T20 on two plain end lines: Runtime.enable and
@@ -113,17 +134,17 @@ func TestT20Enables(t *testing.T) {
 		{"no row", line("d", "act", "fly", `[]`), []string{"no command row for act fly"}},
 		{"no end", `{"event":"start","ts":1,"id":"e","client":"c","client_path":"/p","tool":"act","url":"","args":{"action":"click"}}` + "\n", nil},
 	} {
-		if got := T20Reasons(readAudit([]byte(c.log))); !slices.Equal(got, c.want) {
+		if got := t20Reasons(readAudit([]byte(c.log))); !slices.Equal(got, c.want) {
 			t.Errorf("%s: reasons %q, want %q", c.name, got, c.want)
 		}
 	}
 }
 
-// Each row of a script has a check, and each check is a row of a script.
-func TestRowsHaveChecks(t *testing.T) {
+// Each row has one id, and a step with no verdict, such as BIND, is not a row.
+func TestRowIDs(t *testing.T) {
 	rows := slices.Concat(G1Rows, G2Rows)
-	if got, want := slices.Sorted(maps.Keys(rowChecks)), slices.Sorted(slices.Values(rows)); !slices.Equal(got, want) {
-		t.Errorf("checks %v, want the rows %v", got, want)
+	if len(rows) != len(rowTable) || len(slices.Compact(slices.Sorted(slices.Values(rows)))) != len(rows) {
+		t.Errorf("rows %v, want each id of rowTable once", rows)
 	}
 	if line, pass, known := RowLine("BIND", g1Pass); known || pass || line != "" {
 		t.Errorf("BIND has a check: %q", line)
@@ -170,7 +191,7 @@ func TestRowTextsMatchTheProduct(t *testing.T) {
 	for file, texts := range map[string][]string{
 		"internal/daemon/result.go":   {hintNoItems, hintNoMatch, hintCanvasOff, hintCanvasOn},
 		"extension/src/guard.ts":      {guardMessage, guardFix},
-		"extension/src/stop_view.ts":  {noKeyText, "Shortcut: none"},
+		"extension/src/stop_view.ts":  {noKeyText, noKeyLine},
 		"extension/src/cdp_errors.ts": {staleFix},
 	} {
 		body := read(file)
