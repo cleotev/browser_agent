@@ -164,15 +164,19 @@ func TestDebugWaitsForAPI(t *testing.T) {
 }
 
 // The wait has the limit of the search, so a long snippet limit must not stretch it.
+// Each probe has the time that is left, but at least one poll step, so the probe at
+// the limit has one step. Under load a 10 ms step ended that probe before the fake
+// answered, and the last answer was the timeout (#179). So the step is the whole
+// limit here.
 func TestDebugNoAPI(t *testing.T) {
 	b, o := debugBed(t, "no-api")
-	b.timing.Ready = 100 * time.Millisecond
+	b.timing.Ready = time.Second
+	b.timing.Poll = time.Second
 	o.Timeout = time.Hour
 	o.Files = []string{snippet(t, "a.js", "1")}
 	var out bytes.Buffer
 	err := b.Debug(o, &out)
-	if err == nil || !strings.Contains(err.Error(), "no chrome.debugger in the worker of abc") ||
-		!strings.Contains(err.Error(), `last answer: "undefined"`) {
+	if err == nil || !strings.HasSuffix(err.Error(), `no chrome.debugger in the worker of abc after 1s; last answer: "undefined"`) {
 		t.Fatalf("err = %v", err)
 	}
 	if out.Len() != 0 {
