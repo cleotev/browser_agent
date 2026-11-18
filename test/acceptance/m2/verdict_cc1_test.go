@@ -28,17 +28,13 @@ func cc1Sample(t *testing.T, sample string) map[string][]byte {
 	return files
 }
 
-// The blocks that the rows put in place of a step.
-const (
-	cc1Browser = `"browser":{"name":"Google Chrome","label":null,"os":"macOS","host":"[host]","profile":null,"chrome_version":"157.0.0.0"}`
-	cc1Acted   = `{"events":[],` + cc1Browser + `,"tab_id":12,"page":{"untrusted":true,"url":"http://127.0.0.1:43210/m2/click.html","title":"LBA click"},` +
-		`"result":{"ok":true,"page_changed":false,"generation":1}}`
-)
+// The blocks that the rows put in place of a step: a success of act on click.html, and
+// the failure block of verdict_cc2_test.go.
+const cc1Acted = `{"events":[],` + cc2Browser + `,"tab_id":12,"page":{"untrusted":true,"url":"http://127.0.0.1:43210/m2/click.html","title":"LBA click"},` +
+	`"result":{"ok":true,"page_changed":false,"generation":1}}`
 
 // cc1Failure returns a failure block with a code.
-func cc1Failure(code string) string {
-	return `{"events":[],"code":"` + code + `","message":"...","fix":"...","source":"builtin",` + cc1Browser + `}`
-}
+func cc1Failure(code string) string { return cc2Failure(code, "...", "") }
 
 func TestCC1VerdictSamples(t *testing.T) {
 	for _, c := range []struct{ sample, want string }{
@@ -65,7 +61,7 @@ func TestCC1VerdictSamples(t *testing.T) {
 
 func TestCC1Reasons(t *testing.T) {
 	const (
-		pressRef    = `"ref":"$read.page.items.0.ref"`
+		pressRef    = `"ref":"$read_press.page.items.0.ref"`
 		nameRef     = `"ref":"$read_name.page.items.1.ref"`
 		passwordRef = `"ref":"$read_password.page.items.2.ref"`
 		chordRef    = `"ref":"$read_chord.page.items.1.ref"`
@@ -92,17 +88,17 @@ func TestCC1Reasons(t *testing.T) {
 			want: `the click on Press me takes the ref "e1", want $<save>.page.items.<n>.ref of a read_page`},
 		{name: "click ref of the tab_open", file: CC1CallsFile, old: pressRef, new: `"ref":"$tab.page.items.0.ref"`,
 			want: `the click on Press me takes the ref "$tab.page.items.0.ref"`},
-		{name: "click ref of a find", file: CC1CallsFile, old: pressRef, new: `"ref":"$read.page.matches.0.ref"`,
+		{name: "click ref of a find", file: CC1CallsFile, old: pressRef, new: `"ref":"$read_press.page.matches.0.ref"`,
 			want: "want $<save>.page.items.<n>.ref of a read_page"},
-		{name: "click ref escaped", file: CC1CallsFile, old: pressRef, new: `"ref":"$$read.page.items.0.ref"`,
+		{name: "click ref escaped", file: CC1CallsFile, old: pressRef, new: `"ref":"$$read_press.page.items.0.ref"`,
 			want: "want $<save>.page.items.<n>.ref of a read_page"},
-		{name: "click ref with no index", file: CC1CallsFile, old: pressRef, new: `"ref":"$read.page.items.x.ref"`,
+		{name: "click ref with no index", file: CC1CallsFile, old: pressRef, new: `"ref":"$read_press.page.items.x.ref"`,
 			want: "the click on Press me takes the ref"},
-		{name: "click on item 1", file: CC1CallsFile, old: pressRef, new: `"ref":"$read.page.items.1.ref"`,
+		{name: "click on item 1", file: CC1CallsFile, old: pressRef, new: `"ref":"$read_press.page.items.1.ref"`,
 			want: `item 1 of the read_page before the click on Press me is "Name", want Press me`},
-		{name: "click on item -1", file: CC1CallsFile, old: pressRef, new: `"ref":"$read.page.items.-1.ref"`,
+		{name: "click on item -1", file: CC1CallsFile, old: pressRef, new: `"ref":"$read_press.page.items.-1.ref"`,
 			want: "has 5 items, so no item -1"},
-		{name: "click on item 9", file: CC1CallsFile, old: pressRef, new: `"ref":"$read.page.items.9.ref"`,
+		{name: "click on item 9", file: CC1CallsFile, old: pressRef, new: `"ref":"$read_press.page.items.9.ref"`,
 			want: "the read_page before the click on Press me has 5 items, so no item 9"},
 		{name: "read before the click failed", step: 2, line: callLine(2, "read_page", cc1Failure("timeout")),
 			want: "the read_page before the click on Press me failed with timeout"},
@@ -150,8 +146,8 @@ func TestCC1Reasons(t *testing.T) {
 			want: `the keydown keys "BA-TYPED-1LBA-CHORD-1L"`},
 		{name: "two keydowns swapped in n", file: CC1ServerFile, old: `key=B&mods=shift&n=13"`, new: `key=B&mods=shift&n=17"`,
 			want: `the keydown keys "LAB-TYPED-1LBA-CHORD-1"`},
-		// The type in Name sends the keys and no chord: the chord keydown with no meta
-		// counts as a key of Name, and the chord did not reach the page.
+		// The chord: a keydown of a with meta and other mods is not the chord, and the
+		// verdict does not need the keyup of the chord.
 		{name: "chord keydown with meta among other mods", file: CC1ServerFile, old: "keydown&id=name&trusted=true&key=a&mods=meta",
 			new: "keydown&id=name&trusted=true&key=a&mods=ctrl,meta", want: "the server log has no keydown of a with mods meta in Name"},
 		{name: "chord keyup dropped", file: CC1ServerFile, drop: "keyup&id=name&trusted=true&key=a&mods=meta"},
@@ -190,10 +186,10 @@ func TestCC1Reasons(t *testing.T) {
 		{name: "audit of another ref", file: CC1AuditFile, old: `"ref":"e8"`, new: `"ref":"e3"`, want: "no audit line of the type in Password (e8)"},
 		// The chord and the type after it.
 		{name: "chord with Control", file: CC1CallsFile, old: `"modifiers":["Meta"]`, new: `"modifiers":["Control"]`,
-			want: `the chord sends act`},
+			want: `the chord in Name sends act`},
 		{name: "chord with Meta and Shift", file: CC1CallsFile, old: `"modifiers":["Meta"]`, new: `"modifiers":["Meta","Shift"]`,
 			want: `want act key a with the modifiers ["Meta"]`},
-		{name: "chord with another key", file: CC1CallsFile, old: `"key":"a"`, new: `"key":"b"`, want: "the chord sends act"},
+		{name: "chord with another key", file: CC1CallsFile, old: `"key":"a"`, new: `"key":"b"`, want: "the chord in Name sends act"},
 		{name: "chord modifiers with spaces", file: CC1CallsFile, old: `"modifiers":["Meta"]`, new: `"modifiers":[ "Meta" ]`},
 		{name: "chord modifiers not a list", file: CC1CallsFile, old: `"modifiers":["Meta"]`, new: `"modifiers":"Meta"`,
 			want: `want act key a with the modifiers ["Meta"]`},

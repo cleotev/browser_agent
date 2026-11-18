@@ -37,7 +37,7 @@ func TestCC1ScriptSyntax(t *testing.T) {
 }
 
 // TestCC1ScriptRule pins what a run cannot show. The frame owns the pid, uidrive, and
-// each path of the scratch Chrome, and CC1 needs no window, so the script has no way to
+// each path of the scratch Chrome, and CC1 needs no window, so the script must not use
 // any of them. Its own functions start with inp, so it replaces no cc1 or cc2 function
 // of the frame, and only m1_row and m1_at_exit, the two hooks of the frame.
 func TestCC1ScriptRule(t *testing.T) {
@@ -121,7 +121,7 @@ func inpWantDry(t *testing.T, out string) {
 		}
 		return calls[at]["args"].(map[string]any)
 	}
-	if a := args("press"); len(a) != 3 || a["action"] != "click" || a["ref"] != "$read.page.items.0.ref" || a["tab_id"] == nil {
+	if a := args("press"); len(a) != 3 || a["action"] != "click" || a["ref"] != "$read_press.page.items.0.ref" || a["tab_id"] == nil {
 		t.Errorf("the click sends %v, want only tab_id, action, and a ref of read_page", a)
 	}
 	if a := args("chord"); a["action"] != "key" || a["key"] != "a" || !slices.Equal(a["modifiers"].([]any), []any{"Meta"}) {
@@ -232,7 +232,7 @@ func TestCC1StubRun(t *testing.T) {
 			}
 			// The wait for the reports of the last type ends at once when they are in
 			// the log, and only the sample with no input of LBA-CHORD-1 misses them.
-			if missed := strings.Contains(r.out, "\nNOTE CC1: no reports of the last type "); missed != (c.sample == "no-chord") {
+			if missed := strings.Contains(r.out, "\nNOTE CC1: no input of LBA-CHORD-1 and its last keyup in the server log "); missed != (c.sample == "no-chord") {
 				t.Errorf("a missed wait %t, want %t\n%s", missed, c.sample == "no-chord", r.out)
 			}
 			if !strings.Contains(r.out, "\nPASS END: ") {
@@ -274,7 +274,7 @@ func inpWantRun(t *testing.T, r cc2ScriptRun, dir string, pass bool) {
 	if !slices.Equal(probes, wantProbes) {
 		t.Errorf("probes:\n%q\nwant:\n%q", probes, wantProbes)
 	}
-	if pass && !strings.Contains(r.out, "\nPASS CC1: The click on Press me gave trusted mousedown, mouseup, and click, ") {
+	if pass && !strings.Contains(r.out, "\nPASS CC1: The click on Press me gave trusted mousedown, mouseup, and click. ") {
 		t.Errorf("no PASS CC1 line:\n%s", r.out)
 	}
 }

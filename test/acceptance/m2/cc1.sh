@@ -22,13 +22,13 @@
 # returns use_type_secret. Its audit end line has masked: true, and its start line has
 # "text": "***". The chord returns ok: true, and the server log has
 # ev=input&id=name&v=LBA-CHORD-1, so Meta+A selected all of LBA-TYPED-1. No test page
-# reports a selection, so the value is the evidence. That the extension finds macOS
-# (navigator.userAgentData.platform) is not tested live, and G1 decides it.
+# reports a selection, so the value is the evidence. The extension finds macOS from
+# navigator.userAgentData.platform. No test checks this live; G1 shows it.
 # Broken looks like: act returns ok: true, and the server log has no event, or an event
 # with trusted=false. Or the password field gets a key event.
 #
-# A real run prints the lines of the frame (PREREQ, PASS or FAIL for CC1 and END), and
-# last one line, CC1 PASS or CC1 FAIL <reason>. It exits 0 only with CC1 PASS, which
+# A real run prints the lines of the frame (PREREQ, PASS or FAIL for CC1 and END, NOTE),
+# and last one line, CC1 PASS or CC1 FAIL <reason>. It exits 0 only with CC1 PASS, which
 # needs CC1 and END to pass: END is the proof that the real Chrome stayed untouched. A
 # run that stops before step CC1 prints FAIL prereq, then CC1 FAIL. The tool cc1verdict
 # judges the evidence folder $LBA_GATE_OUT/cc1: the call list, the probe output, and the
@@ -66,8 +66,9 @@ INP_STEP=            # PASS or FAIL of step CC1, and its reason.
 INP_WHY=
 INP_END= # PASS or FAIL of END, and its reason.
 INP_END_WHY=
+# The tests lower these two by text, so each keeps its exact form.
 INP_POLL=0.25
-INP_TRIES=40 # INP_POLL apart: about 10 s for the reports of the last type.
+INP_TRIES=40 # INP_POLL apart: about 10 s for the last reports of the run.
 
 # inp_line prints the one line of the claim. CC1 PASS needs END too.
 inp_line() {
@@ -112,35 +113,33 @@ inp_prereqs() {
 }
 
 # === The calls ===
-# Each step that cc1verdict judges has a save name, the names of verdict_cc1.go, and the
-# verdict finds the step by it. A read_page saves the result whose item the act after it
-# takes, and the verdict checks the name of that item. 40 s is above the 35 s wait of
-# the daemon, so a timeout comes back as a block.
+# Each act takes the ref of one item of the read_page just before it, and the verdict
+# checks the name of that item. The verdict finds each act by its save name, the names
+# of verdict_cc1.go. 40 s is above the 35 s wait of the daemon, so a timeout comes back
+# as a block.
 
 # inp_call <tool> <args after tab_id> <save> prints one call on the tab of the list.
 inp_call() {
   printf '{"call":"%s","args":{"tab_id":"$tab.tab_id",%s},"timeout":"40s","save":"%s"}' "$1" "$2" "$3"
 }
 
-inp_read() { inp_call read_page '"filter":"interactive"' "$1"; }
-
-# inp_ref <read save> <item> prints the ref of one item of a read_page. click.html has
-# the items Press me, Name, Password, Code, and Next page, in this order.
-inp_ref() { printf '"ref":"$%s.page.items.%s.ref"' "$1" "$2"; }
-
-# inp_type <read save> <item> <text> <save> types a text into one item of a read_page.
-inp_type() { inp_call act "\"action\":\"type\",$(inp_ref "$1" "$2"),\"text\":\"$3\"" "$4"; }
+# inp_act <save> <item> <args> prints a read_page saved as read_<save>, then an act with
+# the args and the ref of one item of that read. click.html has the items Press me,
+# Name, Password, Code, and Next page, in this order.
+inp_act() {
+  printf ',%s,%s' "$(inp_call read_page '"filter":"interactive"' "read_$1")" \
+    "$(inp_call act "$3,\"ref\":\"\$read_$1.page.items.$2.ref\"" "$1")"
+}
 
 # inp_list prints the calls of the client. The click sends only tab_id, action, and ref,
 # the minimal payload of the claim.
 inp_list() {
   printf '{"call":"tab_open","args":{"url":"%s"},"timeout":"40s","save":"tab"}' "$(cc1_page m2/click.html)"
-  printf ',%s' \
-    "$(inp_read read)" "$(inp_call act "\"action\":\"click\",$(inp_ref read 0)" press)" \
-    "$(inp_read read_name)" "$(inp_type read_name 1 LBA-TYPED-1 name)" \
-    "$(inp_read read_password)" "$(inp_type read_password 2 x password)" \
-    "$(inp_read read_chord)" "$(inp_call act "\"action\":\"key\",$(inp_ref read_chord 1),\"key\":\"a\",\"modifiers\":[\"Meta\"]" chord)" \
-    "$(inp_read read_replace)" "$(inp_type read_replace 1 LBA-CHORD-1 replace)"
+  inp_act press 0 '"action":"click"'
+  inp_act name 1 '"action":"type","text":"LBA-TYPED-1"'
+  inp_act password 2 '"action":"type","text":"x"'
+  inp_act chord 1 '"action":"key","key":"a","modifiers":["Meta"]'
+  inp_act replace 1 '"action":"type","text":"LBA-CHORD-1"'
 }
 
 # inp_calls prints the calls of the client in a dry run. The local reaches cc1_page by
@@ -169,9 +168,11 @@ inp_since() {
   tail -c "+$(($2 + 1))" -- "$1"
 }
 
-# inp_settled <log> <bytes> reports whether the lines that the run added have the
-# reports of the last type: its input of LBA-CHORD-1, and the keyup of its last key,
-# the second keyup of 1 in Name.
+# inp_settled <log> <bytes> reports whether the lines that the run added have the last
+# reports of the run: the input of LBA-CHORD-1 and the keyup of its last key. The input
+# comes before that keyup, but each report has its own fetch, so they can arrive in
+# any order. LBA-TYPED-1 also ends with 1, so the last keyup is the second keyup of 1
+# in Name.
 inp_settled() {
   local since
   since=$(inp_since "$1" "$2")
@@ -179,15 +180,15 @@ inp_settled() {
     [ "$(printf '%s\n' "$since" | grep -F 'ev=keyup&id=name&' | grep -cF '&key=1&mods=&')" -ge 2 ]
 }
 
-# inp_settle <log> <bytes> waits for the reports of the last type. The page sends each
+# inp_settle <log> <bytes> waits for the last reports of the run. The page sends each
 # report with a fetch of its own, so the act can return before its reports reach the
-# log. This is a sync point and no check: the verdict parses the log. A miss is a note,
-# and the verdict names it.
+# log. This is a sync point, not a check: the verdict parses the log. A miss is a note,
+# and the verdict names what is missing.
 inp_settle() {
   local n=0
   until inp_settled "$1" "$2"; do
     if [ "$n" -ge "$INP_TRIES" ]; then
-      printf 'NOTE CC1: no reports of the last type in the server log after %s polls\n' "$INP_TRIES"
+      printf 'NOTE CC1: no input of LBA-CHORD-1 and its last keyup in the server log after %s polls\n' "$INP_TRIES"
       return 0
     fi
     n=$((n + 1))
@@ -203,6 +204,12 @@ inp_probe() {
   "$M1_BIN/probe" --calls "$INP_DIR/calls.json" -- "$M1_BIN/lba" mcp --client-name "$INP_CLIENT" \
     < /dev/null > "$INP_DIR/probe.out" 2> "$INP_DIR/probe.err" || rc=$?
   [ "$rc" = 0 ] || printf 'NOTE CC1: the probe exited with %s, see %s\n' "$rc" "$INP_DIR/probe.out"
+}
+
+# inp_note prints the note of a PASS.
+inp_note() {
+  printf 'The click on Press me gave trusted mousedown, mouseup, and click. The type in Name gave trusted keys and the input LBA-TYPED-1. '
+  printf 'The type in Password returned use_type_secret with no event and a masked audit. After Meta+A, the type of LBA-CHORD-1 replaced the whole value. Evidence: %s.' "$INP_DIR"
 }
 
 # The step. The output folder outlives a run, so the evidence of an earlier run goes
@@ -223,7 +230,7 @@ inp_run() {
   m1_scratch stop
   line=$("$M1_BIN/cc1verdict" "$INP_DIR" 2> "$INP_DIR/verdict.err") || rc=$?
   case "$rc:$line" in
-    '0:CC1 PASS') m1_note "The click on Press me gave trusted mousedown, mouseup, and click, the type in Name gave trusted keys and the input LBA-TYPED-1, the type in Password returned use_type_secret with no event and a masked audit, and after Meta+A the type of LBA-CHORD-1 replaced the whole value. Evidence: $INP_DIR." ;;
+    '0:CC1 PASS') m1_note "$(inp_note)" ;;
     '1:CC1 FAIL '*) m1_fail "${line#CC1 FAIL }" ;;
     *) m1_fail "cc1verdict exited with $rc: $line $(cat -- "$INP_DIR/verdict.err")" ;;
   esac

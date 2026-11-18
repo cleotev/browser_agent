@@ -36,38 +36,22 @@ const (
 	cc1Chorded = "LBA-CHORD-1" // The text of the type after the chord, in place of cc1Typed.
 )
 
-// The save names of the steps that the verdict judges. cc1.sh gives each of these steps
-// its name in the save key of the call list, and the verdict finds the step by it, so
-// the two cannot drift. Each act takes its ref from the items of the read_page before
-// it, because a type that changes the page makes the refs of an earlier read stale.
-const (
-	cc1Read         = "read"  // read_page before the click.
-	cc1Press        = "press" // The click, the minimal payload: tab_id, action, ref.
-	cc1ReadName     = "read_name"
-	cc1Name         = "name" // type LBA-TYPED-1 in Name.
-	cc1ReadPassword = "read_password"
-	cc1Password     = "password" // type x in Password.
-	cc1ReadChord    = "read_chord"
-	cc1Chord        = "chord" // key a with Meta in Name.
-	cc1ReadReplace  = "read_replace"
-	cc1Replace      = "replace" // type LBA-CHORD-1 in Name.
-)
-
 // cc1Files are the evidence files that CC1Verdict reads.
 var cc1Files = []string{CC1CallsFile, CC1ProbeFile, CC1AuditFile, CC1ServerFile}
 
 // cc1Target is one act of the list: its save name, what the reasons call it, the name
 // of its item in the read_page before it, and the id of that node on
-// test/pages/m2/click.html.
+// test/pages/m2/click.html. cc1.sh gives each act its save name in the call list, and
+// the verdict finds the act by it, so the two cannot drift. The verdict finds the
+// read_page of an act by the ref path of the act.
 type cc1Target struct{ save, what, name, id string }
 
 var (
-	cc1Button   = cc1Target{cc1Press, "the click on Press me", "Press me", "press"}
-	cc1NameBox  = cc1Target{cc1Name, "the type in Name", "Name", "name"}
-	cc1Secret   = cc1Target{cc1Password, "the type in Password", "Password", "password"}
-	cc1ChordBox = cc1Target{cc1Chord, "the chord in Name", "Name", "name"}
-	cc1Retyped  = cc1Target{cc1Replace, "the type after the chord", "Name", "name"}
-	cc1Pressed  = []string{"mousedown", "mouseup", "click"} // The events of the click.
+	cc1Button   = cc1Target{"press", "the click on Press me", "Press me", "press"} // The minimal payload: tab_id, action, ref.
+	cc1NameBox  = cc1Target{"name", "the type in Name", "Name", "name"}            // type LBA-TYPED-1.
+	cc1Secret   = cc1Target{"password", "the type in Password", "Password", "password"}
+	cc1ChordBox = cc1Target{"chord", "the chord in Name", "Name", "name"}          // key a with ["Meta"].
+	cc1Retyped  = cc1Target{"replace", "the type after the chord", "Name", "name"} // type LBA-CHORD-1.
 )
 
 // CC1Verdict reads the evidence folder dir and returns the one line of the claim and
@@ -111,15 +95,26 @@ func cc1Reasons(files map[string][]byte) []string {
 		}
 	}
 
+	// ref checks that an act takes its ref from read_page and returns the ref, and acted
+	// also checks that the act succeeded. The server log shows what reached the page.
+	ref := func(t cc1Target) string {
+		ref, why := cc1Ref(l, t)
+		keep(why)
+		return ref
+	}
+	acted := func(t cc1Target) {
+		ref(t)
+		keep(cc1Done(l, t))
+	}
+
 	// The click: a ref from read_page, the minimal payload, a success, and the three
-	// trusted events of the button. Each event report carries id and trusted, so no
-	// report with trusted other than true is the trusted half of each event.
-	_, why := cc1Ref(l, cc1Button)
-	keep(why)
-	keep(cc1Payload(l))
-	keep(cc1Done(l, cc1Button))
+	// events of the button.
+	acted(cc1Button)
+	keep(cc1Sends(l, cc1Button, "act with only tab_id, action click, and ref", func(args listEntry) bool {
+		return slices.Equal(slices.Sorted(maps.Keys(args)), []string{"action", "ref", "tab_id"}) && args.text("action") == "click"
+	}))
 	var missing []string
-	for _, ev := range cc1Pressed {
+	for _, ev := range []string{"mousedown", "mouseup", "click"} {
 		if !reported(reports, "page=click&ev="+ev+"&id="+cc1Button.id) {
 			missing = append(missing, ev)
 		}
@@ -127,6 +122,8 @@ func cc1Reasons(files map[string][]byte) []string {
 	if len(missing) > 0 {
 		add("the server log has no %s from page=click for the button id %s", strings.Join(missing, ", "), cc1Button.id)
 	}
+	// Each event report carries id and trusted. When no event report has trusted other
+	// than true, each event of the run is trusted: the click and the keys.
 	if untrusted := cc1Untrusted(reports); len(untrusted) > 0 {
 		add("the server log has events with trusted other than true: %s", strings.Join(untrusted, ", "))
 	}
@@ -134,9 +131,7 @@ func cc1Reasons(files map[string][]byte) []string {
 	// The type in Name: one keydown and one keyup for each character, in the order of
 	// the page, and the input of the whole text. The type after the chord adds the keys
 	// of its own text.
-	_, why = cc1Ref(l, cc1NameBox)
-	keep(why)
-	keep(cc1Done(l, cc1NameBox))
+	acted(cc1NameBox)
 	down, up := cc1Keys(reports, "keydown", cc1NameBox.id), cc1Keys(reports, "keyup", cc1NameBox.id)
 	if want := cc1Typed + cc1Chorded; down != want || up != want {
 		add("the key events of the Name field (id %s) with no meta have the keydown keys %q and the keyup keys %q, want %s then %s in each",
@@ -151,8 +146,7 @@ func cc1Reasons(files map[string][]byte) []string {
 	if events := cc1Events(reports, cc1Secret.id); len(events) > 0 {
 		add("the server log has events of the password field (id %s): %s", cc1Secret.id, strings.Join(events, ", "))
 	}
-	ref, why := cc1Ref(l, cc1Secret)
-	keep(why)
+	secret := ref(cc1Secret)
 	var b cc1Block
 	switch why := l.block(cc1Secret.save, &b); {
 	case why != "":
@@ -160,20 +154,20 @@ func cc1Reasons(files map[string][]byte) []string {
 	case b.Code != string(proto.CodeUseTypeSecret):
 		add("%s returned %s, want %s", cc1Secret.what, answerOf(b.Code), proto.CodeUseTypeSecret)
 	}
-	if ref != "" {
-		keep(cc1Masked(readAudit(files[CC1AuditFile]), ref))
+	if secret != "" {
+		keep(cc1Masked(readAudit(files[CC1AuditFile]), secret))
 	}
 
 	// The chord (spec 17.3, Type and key, record item 9): Meta+A on Name succeeds, and
 	// the type after it leaves only its own text, so the chord selected all of
 	// LBA-TYPED-1. No test page reports a selection, so the value is the evidence.
-	for _, t := range []cc1Target{cc1ChordBox, cc1Retyped} {
-		_, why = cc1Ref(l, t)
-		keep(why)
-	}
-	keep(cc1ChordKeys(l))
-	keep(cc1Done(l, cc1ChordBox))
-	keep(cc1Done(l, cc1Retyped))
+	acted(cc1ChordBox)
+	keep(cc1Sends(l, cc1ChordBox, `act key a with the modifiers ["Meta"]`, func(args listEntry) bool {
+		var mods []string
+		return args.text("action") == "key" && args.text("key") == "a" &&
+			json.Unmarshal(args["modifiers"], &mods) == nil && slices.Equal(mods, []string{"Meta"})
+	}))
+	acted(cc1Retyped)
 	if !reported(reports, "page=click&ev=keydown&id="+cc1ChordBox.id+"&key=a&mods=meta") {
 		add("the server log has no keydown of a with mods meta in Name, so the chord did not reach the page")
 	}
@@ -222,31 +216,15 @@ func cc1ItemPath(path string) (string, int, bool) {
 	return parts[0], n, err == nil
 }
 
-// cc1Payload checks the minimal payload of the claim: the click sends tab_id, action
-// click, and ref, and nothing else.
-func cc1Payload(l callList) string {
-	step, ok := l.steps[cc1Press]
-	if !ok {
-		return "" // cc1Done names the missing step.
+// cc1Sends checks the list entry of an act: the tool act and the args that ok accepts.
+// A step that is not in the list gives no reason here, because cc1Done names it.
+func cc1Sends(l callList, t cc1Target, want string, ok func(listEntry) bool) string {
+	step, found := l.steps[t.save]
+	if !found {
+		return ""
 	}
-	e, args := l.entries[step-1], l.args(cc1Press)
-	if e.call() != "act" || !slices.Equal(slices.Sorted(maps.Keys(args)), []string{"action", "ref", "tab_id"}) || args.text("action") != "click" {
-		return fmt.Sprintf("the click on Press me sends %s %s, want act with only tab_id, action click, and ref", e.call(), e["args"])
-	}
-	return ""
-}
-
-// cc1ChordKeys checks the chord of the list: act key a with the modifiers [Meta].
-func cc1ChordKeys(l callList) string {
-	step, ok := l.steps[cc1Chord]
-	if !ok {
-		return "" // cc1Done names the missing step.
-	}
-	e, args := l.entries[step-1], l.args(cc1Chord)
-	var mods []string
-	if e.call() != "act" || args.text("action") != "key" || args.text("key") != "a" ||
-		json.Unmarshal(args["modifiers"], &mods) != nil || !slices.Equal(mods, []string{"Meta"}) {
-		return fmt.Sprintf("the chord sends %s %s, want act key a with the modifiers [\"Meta\"]", e.call(), e["args"])
+	if e := l.entries[step-1]; e.call() != "act" || !ok(l.args(t.save)) {
+		return fmt.Sprintf("%s sends %s %s, want %s", t.what, e.call(), e["args"], want)
 	}
 	return ""
 }
@@ -275,13 +253,13 @@ func cc1Masked(audit []auditCall, ref string) string {
 	})
 	switch {
 	case i < 0:
-		return "no audit line of the type in Password (" + ref + ")"
+		return fmt.Sprintf("no audit line of %s (%s)", cc1Secret.what, ref)
 	case audit[i].arg("text") != "***":
-		return fmt.Sprintf("the audit start line of the type in Password has the text %q, want ***", audit[i].arg("text"))
+		return fmt.Sprintf("the audit start line of %s has the text %q, want ***", cc1Secret.what, audit[i].arg("text"))
 	case audit[i].End == nil:
-		return "no audit end line of the type in Password"
+		return "no audit end line of " + cc1Secret.what
 	case !audit[i].End.Masked:
-		return "the audit end line of the type in Password has masked false, want true"
+		return fmt.Sprintf("the audit end line of %s has masked false, want true", cc1Secret.what)
 	}
 	return ""
 }
@@ -304,7 +282,7 @@ func cc1Untrusted(reports []url.Values) []string {
 func cc1Events(reports []url.Values, id string) []string {
 	var events []string
 	for _, r := range reports {
-		if r.Get("page") == "click" && r.Has("id") && r.Get("id") == id && !slices.Contains(events, r.Get("ev")) {
+		if r.Get("page") == "click" && r.Get("id") == id && !slices.Contains(events, r.Get("ev")) {
 			events = append(events, r.Get("ev"))
 		}
 	}
@@ -313,14 +291,14 @@ func cc1Events(reports []url.Values, id string) []string {
 
 // cc1Keys returns the keys of the reports of one key event type and id, in the order of
 // n, joined. The log has the order in which the requests arrived, and the page numbers
-// its reports. A report with meta in its mods is the chord, and it is left out: the
-// chord is judged by the value after it, and that macOS gives the page the keyup of a
-// key pressed with Meta is from general knowledge, not tested live.
+// its reports. A report with meta in its mods is from the chord, so it is left out.
+// The verdict judges the chord by the value after it. Whether macOS sends the page the
+// keyup of a key pressed with Meta is not tested live.
 func cc1Keys(reports []url.Values, ev, id string) string {
 	var keyed []url.Values
 	for _, r := range reports {
 		meta := slices.Contains(strings.Split(r.Get("mods"), ","), "meta")
-		if r.Get("page") == "click" && r.Get("ev") == ev && r.Has("id") && r.Get("id") == id && !meta {
+		if r.Get("page") == "click" && r.Get("ev") == ev && r.Get("id") == id && !meta {
 			keyed = append(keyed, r)
 		}
 	}
