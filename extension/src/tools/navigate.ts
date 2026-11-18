@@ -12,15 +12,15 @@ import { loadAfter, waitForLoad } from "../load_wait.js";
 import { type DomNode, aimRef, attributeOf, describe } from "../locate.js";
 import { goTo, type Link, linkTo, type Method, sameUrl } from "../nav_method.js";
 import { newTabOf } from "../new_tab.js";
+import { runSteps } from "../quiet.js";
 import { loadedPage, readTab } from "../tab_read.js";
-import { runSteps } from "./act.js";
 
 const SETTLE_MS = 5_000;
 
 // The codes of a click that did not go out: a cover at the center of the link, a link
 // with no box or out of view after the scroll, and a link that left the page (spec
-// 17.3, Click, items 2 and 5, and Refs, item 2). The aim of the click gives them, before
-// any input.
+// 17.3, Click, items 2 and 5, and Refs, item 2). The target check and the aim give them,
+// before any input.
 const MISSED = new Set(["covered", "bad_args", "stale_ref"]);
 
 // The `target` values that load in the tab of a link of the top document. HTML keywords
@@ -70,41 +70,31 @@ function missedClick(thrown: unknown): never {
   throw MISSED.has(codeOf(thrown) ?? "") ? new Missed() : thrown;
 }
 
-// The value of `work`, or undefined for a click that did not go out.
-async function unlessMissed<T>(work: Promise<T>): Promise<T | undefined> {
-  try {
-    return await work;
-  } catch (thrown) {
-    if (thrown instanceof Missed) return undefined;
-    throw thrown;
-  }
+// A Missed click sends the call on to direct.
+function directOnMissed(thrown: unknown): false {
+  if (thrown instanceof Missed) return false;
+  throw thrown;
 }
 
 // The link_click path (spec 18, item 9.2, and 17.3, Order in the extension, and its
 // record of #137). The target check sends no input. Then focus emulation, the click
-// steps of #131 (the box, the scroll, the hit test, the path, the press, and the
-// release), and the quiet wait. True when the tab then shows the target, after its
-// load, so `status` stays complete. False sends the call on to direct: a target that
-// loads elsewhere, a click that did not go out, a tab that the click opened (spec 17.3,
-// New tabs), or another URL after the wait. A dialog ends the call with dialog_open
-// (spec 17.3, Dialogs, item 8), and nothing loads after it.
+// steps of #131, and the quiet wait. True when the tab then shows the target, after its
+// load, so `status` stays complete. False, or a Missed click, sends the call on to
+// direct: a target that loads elsewhere, a click that did not go out, a tab that the
+// click opened (spec 17.3, New tabs), or another URL after the wait. A dialog ends the
+// call with dialog_open (spec 17.3, Dialogs, item 8), and nothing loads after it.
 async function clickLink(session: CdpSession, call: ToolCall, link: Link, target: string): Promise<boolean> {
   const tabId = call.args.tab_id as number;
-  const described = await unlessMissed(describe(session, tabId, link.node).catch(missedClick));
-  if (described === undefined || !staysInTab(described)) return false;
-  const raced = await unlessMissed(
-    runSteps(session, call, async () => {
-      const { at } = await aimRef(session, tabId, link.ref, link.node).catch(missedClick);
-      await clickAt(session, tabId, at);
-    }),
-  );
-  if (raced === undefined) return false;
-  const dialog = "dialog" in raced ? raced.dialog : raced.value.quiet.dialog;
-  if (dialog !== undefined) throw await dialogOpenError(call, tabId, dialog);
+  if (!staysInTab(await describe(session, tabId, link.node).catch(missedClick))) return false;
+  const { quiet } = await runSteps(session, call, async () => {
+    const { at } = await aimRef(session, tabId, link.ref, link.node).catch(missedClick);
+    await clickAt(session, tabId, at);
+  });
+  if (quiet.dialog !== undefined) throw await dialogOpenError(call, tabId, quiet.dialog);
   if ((await newTabOf(call)) !== null) return false;
   const tab = await readTab(tabId);
   if (!sameUrl(tab.pendingUrl || tab.url, target)) return false;
-  await waitForLoad(tabId);
+  if (tab.status !== "complete") await waitForLoad(tabId);
   return true;
 }
 
@@ -113,7 +103,7 @@ export const navigate: ToolHandler = (call) =>
     const tabId = call.args.tab_id as number;
     const target = call.args.url as string;
     const link = await linkTo(tabId, target);
-    const clicked = link !== undefined && (await clickLink(session, call, link, target));
+    const clicked = link !== undefined && (await clickLink(session, call, link, target).catch(directOnMissed));
     const method = clicked ? "link_click" : await load(session, tabId, target);
     const page = await loadedPage(call.client, tabId, method === "direct" ? target : undefined);
     return { tab_id: tabId, page, result: { status: "complete", method } };

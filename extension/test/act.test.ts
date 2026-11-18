@@ -3071,17 +3071,18 @@ function land(run: Run, page: Page, url: string) {
   page.trees.top = rootAt(url, node("StaticText", { name: "LBA-NAV-TARGET" }));
 }
 
+// A navigate, as the daemon sends it, up to the release of its click.
+async function navigateToRelease(run: Run, id: string, url: string, quiet_ms = 600) {
+  run.port.deliver(request(id, "navigate", { tab_id: TAB, url, quiet_ms }));
+  await flush();
+  while (presses(run).length < 2) await advance(run, STEP);
+}
+
 // One navigate, with the clock moved until it answers.
 async function go(run: Run, id: string, url: string, quiet_ms = 600) {
   run.port.deliver(request(id, "navigate", { tab_id: TAB, url, quiet_ms }));
   await flush();
   return answerOf(run, id);
-}
-
-function methodsFrom(run: Run, from: number) {
-  return sent(run)
-    .slice(from)
-    .map(({ method }) => method);
 }
 
 function loads(run: Run) {
@@ -3185,21 +3186,25 @@ test("the target=_blank link of nav.html gives method direct with no Input comma
 
   assert.equal(response.ok, true, JSON.stringify(response.error));
   assert.deepEqual(response.result.result, { status: "complete", method: "direct" });
-  assert.deepEqual(methodsFrom(run, from), ["DOM.describeNode", NAVIGATE]);
+  assert.deepEqual(commands(run.chrome).slice(from), ["DOM.describeNode", NAVIGATE]);
   assert.deepEqual(sent(run, "DOM.describeNode").at(-1)?.params, { backendNodeId: 12 });
   assert.deepEqual(run.mouse, []);
   assert.deepEqual(loads(run), [{ url: BLANK_URL, transitionType: "typed" }]);
 });
 
-for (const target of ["_BLANK", "side"]) {
-  test(`a link with target ${target} gives method direct with no Input command`, async (t) => {
-    const run = await bootLink(t, navPage({ target }));
+for (const [label, attrs] of [
+  ["target _BLANK", { target: "_BLANK" }],
+  ["target side", { target: "side" }],
+  ["a download attribute, so the file is not saved twice,", { download: "" }],
+] as const) {
+  test(`a link with ${label} gives method direct with no Input command`, async (t) => {
+    const run = await bootLink(t, navPage(attrs));
     const from = sent(run).length;
 
     const response = await go(run, "nav", PLAIN_URL);
 
     assert.deepEqual(response.result.result, { status: "complete", method: "direct" });
-    assert.deepEqual(methodsFrom(run, from), ["DOM.describeNode", NAVIGATE]);
+    assert.deepEqual(commands(run.chrome).slice(from), ["DOM.describeNode", NAVIGATE]);
     assert.deepEqual(run.mouse, []);
   });
 }
@@ -3232,9 +3237,7 @@ test("a link click whose page is still loading the target after the quiet wait w
     }),
   });
 
-  run.port.deliver(request("nav", "navigate", { tab_id: TAB, url: PLAIN_URL, quiet_ms: 600 }));
-  await flush();
-  while (presses(run).length < 2) await advance(run, STEP);
+  await navigateToRelease(run, "nav", PLAIN_URL);
   await advance(run, 1_000);
   assert.equal(answered(run, "nav"), false, "the load is not complete");
   run.chrome.finishLoad(TAB, { title: TARGET_TITLE });
@@ -3259,7 +3262,7 @@ test("HOP UC39 on an example.com page with a matching link, navigate sends no In
   assert.equal(response.ok, true, JSON.stringify(response.error));
   validateResult("navigate", response.result);
   assert.deepEqual(response.result.result, { status: "complete", method: "direct" });
-  assert.deepEqual(methodsFrom(run, from), [NAVIGATE]);
+  assert.deepEqual(commands(run.chrome).slice(from), [NAVIGATE]);
   assert.deepEqual(run.mouse, []);
   assert.deepEqual(loads(run), [{ url: NEXT, transitionType: "typed" }]);
 });
@@ -3313,11 +3316,11 @@ test("a stored link of an older document, a url with no stored link, and back gi
   assert.equal(old.result.result.method, "direct");
   assert.equal(none.result.result.method, "direct");
   assert.equal(back.result.result.method, "history");
-  assert.deepEqual(methodsFrom(run, from), [NAVIGATE, NAVIGATE, "Page.getNavigationHistory", "Page.navigateToHistoryEntry"]);
+  assert.deepEqual(commands(run.chrome).slice(from), [NAVIGATE, NAVIGATE, "Page.getNavigationHistory", "Page.navigateToHistoryEntry"]);
 });
 
 test("a link in a same-process frame loads its frame, so navigate to its href gives method direct with no DOM command", async (t) => {
-  const FRAME_LINK = "http://127.0.0.1:8765/m2/nav_target.html?via=frame";
+  const FRAME_LINK = viaUrl("frame");
   const run = await bootLink(t, samePage(rootAt(SAME_URL, link("In frame", 76, FRAME_LINK))), { url: PAGE_URL });
   await sameFrame(run);
   await advance(run, STEP); // A new id for the second read.
@@ -3328,7 +3331,7 @@ test("a link in a same-process frame loads its frame, so navigate to its href gi
   const response = await go(run, "nav", FRAME_LINK);
 
   assert.deepEqual(response.result.result, { status: "complete", method: "direct" });
-  assert.deepEqual(methodsFrom(run, from), [NAVIGATE]);
+  assert.deepEqual(commands(run.chrome).slice(from), [NAVIGATE]);
 });
 
 test("a dialog that the link click opens ends navigate with dialog_open, focus emulation goes off, and no Page.navigate goes out", async (t) => {
@@ -3351,9 +3354,7 @@ test("a dialog that the link click opens ends navigate with dialog_open, focus e
 
 test("a Stop during the link_click wait ends navigate with stopped, and no Page.navigate goes out after it", async (t) => {
   const run = await bootLink(t);
-  run.port.deliver(request("nav", "navigate", { tab_id: TAB, url: PLAIN_URL, quiet_ms: 1_500 }));
-  await flush();
-  while (presses(run).length < 2) await advance(run, STEP);
+  await navigateToRelease(run, "nav", PLAIN_URL, 1_500);
 
   run.chrome.commands.press();
   await flush();
@@ -3361,17 +3362,6 @@ test("a Stop during the link_click wait ends navigate with stopped, and no Page.
 
   assert.equal(responseTo(run.port, "nav").error.code, "stopped");
   assert.deepEqual(loads(run), []);
-});
-
-test("a link with a download attribute gives method direct with no Input command, so the file is not saved twice", async (t) => {
-  const run = await bootLink(t, navPage({ download: "" }));
-  const from = sent(run).length;
-
-  const response = await go(run, "nav", PLAIN_URL);
-
-  assert.deepEqual(response.result.result, { status: "complete", method: "direct" });
-  assert.deepEqual(methodsFrom(run, from), ["DOM.describeNode", NAVIGATE]);
-  assert.deepEqual(run.mouse, []);
 });
 
 test("a link to the page url itself gives method direct with no DOM command, because the url check could not see a click that loads nothing", async (t) => {
@@ -3383,7 +3373,7 @@ test("a link to the page url itself gives method direct with no DOM command, bec
   const response = await go(run, "nav", NAV_URL);
 
   assert.deepEqual(response.result.result, { status: "complete", method: "direct" });
-  assert.deepEqual(methodsFrom(run, from), [NAVIGATE]);
+  assert.deepEqual(commands(run.chrome).slice(from), [NAVIGATE]);
 });
 
 test("a stale_ref of the quiet wait after the press fails navigate, and the target does not load a second time", async (t) => {
