@@ -24,8 +24,8 @@
 # The lists show <port> and <out> for the values of a run, and a real run adds the last
 # wait of cc2_probe to each. Bad usage exits 2 with no CC5 line.
 #
-# make acceptance-m2-lifecycle (#146, not in the tree yet) will run it as a step of G2.
-# Until then, a run by hand needs the hold of the display (test/gate/README.md, Display
+# make acceptance-m2-lifecycle runs it as a step of G2, after the rows of m2_lifecycle.sh.
+# A run of this chain alone needs the hold of the display (test/gate/README.md, Display
 # hold), and then:
 #   make gate-preflight gate-run-tools
 #   M1_BIN=$PWD/test/gate/bin test/acceptance/m2/cc5.sh

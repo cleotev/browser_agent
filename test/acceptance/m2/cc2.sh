@@ -32,8 +32,8 @@
 # The list shows <port> for the port of the test server. Bad usage exits 2 with no CC2
 # line.
 #
-# make acceptance-m2 (#146, not in the tree yet) will run it as a step of G1. Until then,
-# a run by hand needs the hold of the display (test/gate/README.md, Display hold), and
+# make acceptance-m2 runs it as a step of G1, after the rows of m2_chrome.sh. A run of
+# this chain alone needs the hold of the display (test/gate/README.md, Display hold), and
 # then:
 #   make gate-preflight gate-run-tools
 #   M1_BIN=$PWD/test/gate/bin test/acceptance/m2/cc2.sh

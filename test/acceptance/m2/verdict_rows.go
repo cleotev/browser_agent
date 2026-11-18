@@ -105,6 +105,14 @@ func RowLine(id, dir string) (line string, pass, known bool) {
 
 func oneLine(s string) string { return strings.NewReplacer("\r", " ", "\n", " ").Replace(s) }
 
+// count prints a number with the singular or the plural of its noun.
+func count(n int, one, many string) string {
+	if n == 1 {
+		return "1 " + one
+	}
+	return fmt.Sprintf("%d %s", n, many)
+}
+
 // rowEvidence reads the files of one row and keeps the reasons of a FAIL.
 type rowEvidence struct {
 	dir     string
@@ -628,7 +636,7 @@ func rowUC9(e *rowEvidence) []string {
 	case finds[0].End.CDP == nil || len(finds[0].End.CDP) > 0:
 		e.fail("the end line of find has cdp %v, want []", finds[0].End.CDP)
 	}
-	return []string{fmt.Sprintf("find gave %d matches with refs", len(m)), "its end line has cdp []"}
+	return []string{"find gave " + count(len(m), "match", "matches") + " with refs", "its end line has cdp []"}
 }
 
 var refPattern = regexp.MustCompile(`^e[1-9][0-9]{0,5}$`)
@@ -1434,7 +1442,8 @@ func rowT10(e *rowEvidence) []string {
 	if secrets == 0 {
 		e.fail("no act type with use_type_secret: the run typed into no password field")
 	}
-	return []string{fmt.Sprintf("%d calls, each with a start and an end line", len(calls)), fmt.Sprintf("%d password types with masked: true and text ***", secrets)}
+	return []string{count(len(calls), "call", "calls") + ", each with a start and an end line",
+		count(secrets, "password type", "password types") + " with masked: true and text ***"}
 }
 
 // === G2 rows ===
@@ -1481,7 +1490,7 @@ func rowUC36(e *rowEvidence) []string {
 	if end < before || end > after+2000 {
 		e.fail("wait_for ended %d ms after the press of the close, want less than 2000 ms after it", end-after)
 	}
-	return []string{fmt.Sprintf("wait_for ended with unknown_tab %d ms after the press of the close", max(0, end-after))}
+	return []string{fmt.Sprintf("wait_for ended with unknown_tab %d ms after the start of the press of %s, which took %d ms", end-before, "Close group", after-before)}
 }
 
 // UC40: with the shortcut taken by keystub, the panel shows the A2 warning.

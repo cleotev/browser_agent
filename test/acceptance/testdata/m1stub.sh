@@ -1,7 +1,9 @@
 #!/bin/bash
 # The one stub of the tests of m1_chrome.sh, test/investigate/run.sh,
-# test/investigate/m2/run.sh, and the chain scripts in test/acceptance/m2. The test copies it as scratch, uidrive, lba, probe,
-# server, and ps, and for run.sh also as pgrep, sqlite3, and investigate. It picks its
+# test/investigate/m2/run.sh, the chain scripts in test/acceptance/m2, and the M2.1 gate
+# scripts m2_chrome.sh and m2_lifecycle.sh. The test copies it as scratch, uidrive, lba, probe,
+# server, and ps, for run.sh also as pgrep, sqlite3, and investigate, and for the gate
+# scripts also as go and curl, which print canned/go.txt and canned/curl.html. It picks its
 # part by that name. Each call adds a line to $M1STUB_DIR/log. $M1STUB_MODE selects one
 # failure. Each pid is above the highest pid of macOS, so no process has it. A stub sends
 # no signal. The modes named ui-* act on the presses of row UC8 only, so one row fails
@@ -84,7 +86,11 @@ case ${0##*/} in
         ;;
       setup)
         [ "$mode" != setup-fail ] || exit 1
-        if [ "$mode" = other-id ] && [ "${3##*/}" = ext-b ]; then echo bbbb; else echo aaaa; fi
+        case "$mode ${3##*/}" in
+          'other-id ext-b') echo bbbb ;;
+          *' keystub') echo kkkk ;; # The key stub of UC40 has its own key.
+          *) echo aaaa ;;
+        esac
         if [ "$mode" != no-prefs ]; then
           profile=Default
           [ "${4:-}" != --profile ] || profile=$5
@@ -314,5 +320,15 @@ case ${0##*/} in
     log "investigate $*"
     [ "$mode" != "$1-fail" ] || { echo "investigate $1: it failed" >&2; exit 1; }
     cat "$dir/canned/$1.txt"
+    ;;
+  go)
+    log "go $*"
+    cat "$dir/canned/go.txt"
+    [ "$mode" != go-fail ] || exit 1
+    ;;
+  curl)
+    log "curl $*"
+    [ "$mode" != curl-fail ] || exit 6
+    cat "$dir/canned/curl.html"
     ;;
 esac
