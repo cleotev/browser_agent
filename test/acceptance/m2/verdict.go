@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"net/url"
+	"strings"
 
 	"github.com/cleotev/browser_agent/internal/audit"
 )
@@ -12,6 +13,15 @@ import (
 // output of a probe, the log of the test server, and the audit log of the daemon. A
 // line that does not parse is skipped in each, because only the last line of a file
 // that a process still writes can be cut. Each chain adds its own verdict_ccN.go.
+
+// claimLine returns "<id> PASS" with no reasons, else "<id> FAIL" and the reasons split
+// by "; ". It is always one line, because the gate reads the last line.
+func claimLine(id string, reasons []string) string {
+	if len(reasons) == 0 {
+		return id + " PASS"
+	}
+	return id + " FAIL " + strings.NewReplacer("\r", " ", "\n", " ").Replace(strings.Join(reasons, "; "))
+}
 
 // listEntry is one entry of a call list. A map keeps the difference between no args
 // and empty args.
@@ -125,18 +135,15 @@ func reported(reports []url.Values, pairs ...string) bool {
 // start line, and its end line once the call ended.
 type auditCall struct {
 	ID, Client, Tool string
-	Args             json.RawMessage // Masked values are the string "***".
+	args             listEntry // nil when the daemon masked the args whole.
 	Ended            bool
 	MS               int64
 	Code             string
 }
 
-// arg returns the string value of one argument, or "" for none.
-func (c auditCall) arg(name string) string {
-	var args map[string]json.RawMessage
-	_ = json.Unmarshal(c.Args, &args)
-	return listEntry(args).text(name)
-}
+// arg returns the string value of one argument, or "" for none. A masked value is the
+// string "***".
+func (c auditCall) arg(name string) string { return c.args.text(name) }
 
 // readAudit returns the calls of an audit log in the order of their start lines. An
 // end line with no start line is skipped.
@@ -158,8 +165,10 @@ func readAudit(log []byte) []auditCall {
 		}
 		switch l.Event {
 		case audit.EventStart:
+			var args listEntry
+			_ = json.Unmarshal(l.Args, &args)
 			at[l.ID] = len(calls)
-			calls = append(calls, auditCall{ID: l.ID, Client: l.Client, Tool: l.Tool, Args: l.Args})
+			calls = append(calls, auditCall{ID: l.ID, Client: l.Client, Tool: l.Tool, args: args})
 		case audit.EventEnd:
 			if i, ok := at[l.ID]; ok {
 				calls[i].Ended, calls[i].MS, calls[i].Code = true, l.MS, l.Code

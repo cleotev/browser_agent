@@ -38,9 +38,14 @@ const (
 	cc2Answered = `{"events":[],` + cc2Browser + `,"tab_id":12,` + cc2Page + `,"result":{"ok":true,"page_changed":false,"generation":1}}`
 )
 
-// cc2Failure returns a failure block with a code and a fix.
-func cc2Failure(code, fix string) string {
-	return `{"events":[],"code":"` + code + `","message":"...","fix":"` + fix + `","source":"builtin",` + cc2Browser + `}`
+// cc2Failure returns a failure block with a code and a fix. A dialog type adds the
+// failure page of dialog_open.
+func cc2Failure(code, fix, dialog string) string {
+	page := ""
+	if dialog != "" {
+		page = `"page":{"untrusted":true,"dialog":{"type":"` + dialog + `","message":""}},`
+	}
+	return `{"events":[],"code":"` + code + `","message":"...","fix":"` + fix + `","source":"builtin",` + page + cc2Browser + `}`
 }
 
 // cc2Clicked returns the block of a click that opened a dialog.
@@ -96,20 +101,24 @@ func TestCC2Reasons(t *testing.T) {
 			want: "no audit line of the click on Ask"},
 		{name: "audit of another ref", file: CC2AuditFile, old: askRef, new: `"ref":"e9"`, want: "no audit line of the click on Ask"},
 		{name: "no audit end line", file: CC2AuditFile, drop: clickEnd, want: "no audit end line of the click on Ask"},
-		{name: "find of Ask with no match", step: 2, line: cc5CallLine(2, "find", `{"events":[],"page":{"matches":[]},"result":{"generation":1}}`),
+		{name: "find of Ask with no match", step: 2, line: callLine(2, "find", `{"events":[],"page":{"matches":[]},"result":{"generation":1}}`),
 			want: "no ref from the find of Ask"},
-		{name: "click with no dialog", step: 3, line: cc5CallLine(3, "act", cc2Answered), want: `the click on Ask returned dialog ""`},
-		{name: "click with another message", step: 3, line: cc5CallLine(3, "act", cc2Clicked("confirm", "LBA-CONFIRM-2")),
+		{name: "click with no dialog", step: 3, line: callLine(3, "act", cc2Answered), want: `the click on Ask returned dialog ""`},
+		{name: "click with another message", step: 3, line: callLine(3, "act", cc2Clicked("confirm", "LBA-CONFIRM-2")),
 			want: `with page.dialog.message "LBA-CONFIRM-2", want confirm with LBA-CONFIRM-1`},
 		{name: "click with no line", step: 3, want: "the click on Ask: no line at step 3"},
 		{name: "click with no reply", step: 3, line: `{"step":3,"kind":"call","name":"act","id":4,"status":"no_reply","detail":"timed out"}`,
 			want: "the click on Ask: status no_reply at step 3"},
-		{name: "click block that is not JSON", step: 3, line: cc5CallLine(3, "act", "not json"), want: "a block that cannot be read at step 3"},
+		{name: "click block that is not JSON", step: 3, line: callLine(3, "act", "not json"), want: "a block that cannot be read at step 3"},
 		// The read_page between the click and the answer.
-		{name: "read before with a result", step: 4, line: cc5CallLine(4, "read_page", cc2Answered),
+		{name: "read before with a result", step: 4, line: callLine(4, "read_page", cc2Answered),
 			want: "the read_page before the answer returned a result, want dialog_open"},
-		{name: "read before with a timeout", step: 4, line: cc5CallLine(4, "read_page", cc2Failure("timeout", "")),
+		{name: "read before with a timeout", step: 4, line: callLine(4, "read_page", cc2Failure("timeout", "", "")),
 			want: "returned timeout, want dialog_open"},
+		// A mark with no dialog, which Chrome did not report, gives dialog_open with no page.
+		{name: "read before on a mark", step: 4, line: callLine(4, "read_page",
+			cc2Failure("dialog_open", "Ask the user to answer the dialog in Chrome, then call again.", "")),
+			want: `the read_page before the answer returned dialog_open with dialog "", want confirm`},
 		// The answer: the minimal payload, and a success.
 		{name: "answer with text", file: CC2CallsFile, old: `"dialog","accept":true},"timeout":"40s","save":"ask_answer"`,
 			new: `"dialog","accept":true,"text":""},"timeout":"40s","save":"ask_answer"`, want: "the answer to the confirm sends act"},
@@ -117,17 +126,21 @@ func TestCC2Reasons(t *testing.T) {
 			new: `"dialog","accept":true,"quiet_ms":0},"timeout":"40s","save":"ask_answer"`, want: "want act with only tab_id, action dialog, and accept true"},
 		{name: "answer with accept false", file: CC2CallsFile, old: `"dialog","accept":true},"timeout":"40s","save":"ask_answer"`,
 			new: `"dialog","accept":false},"timeout":"40s","save":"ask_answer"`, want: "the answer to the confirm sends"},
-		{name: "answer failed", step: 5, line: cc5CallLine(5, "act", cc2Failure("bad_args", "No dialog is open. Call read_page.")),
+		{name: "answer failed", step: 5, line: callLine(5, "act", cc2Failure("bad_args", "No dialog is open. Call read_page.", "")),
 			want: "the answer to the confirm failed with bad_args"},
 		{name: "no answer in the list", file: CC2CallsFile, old: `"save":"ask_answer"`, new: `"save":"answer"`,
 			want: "the answer to the confirm: no step ask_answer in the call list"},
 		// The read_page after the answer.
-		{name: "read after with a timeout", step: 6, line: cc5CallLine(6, "read_page", cc2Failure("timeout", "")),
+		{name: "read after with a timeout", step: 6, line: callLine(6, "read_page", cc2Failure("timeout", "", "")),
 			want: "the read_page after the answer failed with timeout"},
 		// Prompt and Alert.
-		{name: "prompt click with an alert", step: 8, line: cc5CallLine(8, "act", cc2Clicked("alert", "LBA-PROMPT-ASK")),
+		{name: "prompt click with an alert", step: 8, line: callLine(8, "act", cc2Clicked("alert", "LBA-PROMPT-ASK")),
 			want: `the click on Prompt returned dialog "alert"`},
-		{name: "alert click failed", step: 11, line: cc5CallLine(11, "act", cc2Failure("covered", "")), want: "the click on Alert ended with covered"},
+		{name: "prompt answer failed", step: 9, line: callLine(9, "act", cc2Failure("timeout", "", "")),
+			want: "the answer to the prompt failed with timeout"},
+		{name: "no alert answer in the list", file: CC2CallsFile, old: `"save":"alert_answer"`, new: `"save":"answer"`,
+			want: "the answer to the alert: no step alert_answer in the call list"},
+		{name: "alert click failed", step: 11, line: callLine(11, "act", cc2Failure("covered", "", "")), want: "the click on Alert ended with covered"},
 		// The server log.
 		{name: "confirm answered false", file: CC2ServerFile, old: "ev=confirm&v=true", new: "ev=confirm&v=false",
 			want: "the server log has no page=dialog&ev=confirm&v=true"},
@@ -140,12 +153,14 @@ func TestCC2Reasons(t *testing.T) {
 			want: "the server log has no page=dialog&ev=prompt&v=LBA-PROMPT-1"},
 		{name: "no alert", file: CC2ServerFile, old: "ev=alert&", new: "ev=shown&", want: "the server log has no page=dialog&ev=alert"},
 		// The navigate after Arm leave.
-		{name: "navigate went on", step: 15, line: cc5CallLine(15, "navigate", cc2Answered),
+		{name: "navigate went on", step: 15, line: callLine(15, "navigate", cc2Answered),
 			want: "the navigate after Arm leave returned a result, want dialog_open"},
-		{name: "navigate with the act fix", step: 15, line: cc5CallLine(15, "navigate", cc2Failure("dialog_open", "Call act with action dialog.")),
+		{name: "navigate on the confirm", step: 15, line: callLine(15, "navigate", cc2Failure("dialog_open", CC2NavigateFix, "confirm")),
+			want: `returned dialog_open with dialog "confirm", want beforeunload`},
+		{name: "navigate with the act fix", step: 15, line: callLine(15, "navigate", cc2Failure("dialog_open", "Call act with action dialog.", "beforeunload")),
 			want: `has the fix "Call act with action dialog."`},
 		{name: "navigate with the person fix", step: 15,
-			line: cc5CallLine(15, "navigate", cc2Failure("dialog_open", "Ask the user to answer the dialog in Chrome, then call navigate again.")),
+			line: callLine(15, "navigate", cc2Failure("dialog_open", "Ask the user to answer the dialog in Chrome, then call navigate again.", "beforeunload")),
 			want: "want \"" + CC2NavigateFix + "\""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -168,9 +183,9 @@ func TestCC2Reasons(t *testing.T) {
 				}
 				files[c.file] = bytes.ReplaceAll(files[c.file], []byte(c.old), []byte(c.new))
 			default:
-				files[CC2ProbeFile] = cc5SwapStep(t, files[CC2ProbeFile], c.step, c.line)
+				files[CC2ProbeFile] = swapStep(t, files[CC2ProbeFile], c.step, c.line)
 			}
-			cc5WantOne(t, cc2Reasons(files), c.want)
+			wantOneReason(t, cc2Reasons(files), c.want)
 		})
 	}
 }

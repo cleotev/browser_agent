@@ -2,7 +2,6 @@ package m2
 
 import (
 	"bytes"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -26,60 +25,9 @@ func cc5Sample(t *testing.T, sample, name string) []byte {
 	return data
 }
 
-// cc5CallLine returns the probe line of one call step with its text block.
-func cc5CallLine(step int, tool, block string) string {
-	line, err := json.Marshal(map[string]any{"step": step, "kind": "call", "name": tool, "id": step + 1,
-		"status": "result", "is_error": strings.Contains(block, `"code"`), "text": block})
-	if err != nil {
-		panic(err)
-	}
-	return string(line)
-}
-
 // cc5ListBlock returns a tab_list block of A with these events.
 func cc5ListBlock(events string) string {
 	return `{"events":` + events + `,"result":{"tabs":[]}}`
-}
-
-// cc5SwapStep returns out with the line of one call step replaced by line. An empty line
-// drops the step.
-func cc5SwapStep(t *testing.T, out []byte, step int, line string) []byte {
-	t.Helper()
-	var b bytes.Buffer
-	found := false
-	for raw := range bytes.Lines(out) {
-		var l struct {
-			Step int    `json:"step"`
-			Kind string `json:"kind"`
-		}
-		if json.Unmarshal(raw, &l) == nil && l.Kind == "call" && l.Step == step {
-			found = true
-			if line != "" {
-				b.WriteString(line + "\n")
-			}
-			continue
-		}
-		b.Write(raw)
-	}
-	if !found {
-		t.Fatalf("no line of step %d", step)
-	}
-	return b.Bytes()
-}
-
-// cc5WantOne fails unless there is exactly one reason and it has want. An empty want
-// is a PASS.
-func cc5WantOne(t *testing.T, reasons []string, want string) {
-	t.Helper()
-	if want == "" {
-		if len(reasons) != 0 {
-			t.Errorf("reasons %q, want none", reasons)
-		}
-		return
-	}
-	if len(reasons) != 1 || !strings.Contains(reasons[0], want) {
-		t.Errorf("reasons %q, want one with %q", reasons, want)
-	}
 }
 
 func TestCC5VerdictSamples(t *testing.T) {
@@ -119,24 +67,24 @@ func TestCC5LostReasons(t *testing.T) {
 		line     string
 		want     string
 	}{
-		{name: "tab_ids in another order", step: 4, line: cc5CallLine(4, "tab_list", cc5ListBlock(`[`+lost(`[13,12]`)+`]`))},
+		{name: "tab_ids in another order", step: 4, line: callLine(4, "tab_list", cc5ListBlock(`[`+lost(`[13,12]`)+`]`))},
 		{name: "tab_list with args", old: tabList, new: `{"call":"tab_list","args":{},"timeout":"30s"}`, want: "has args"},
 		{name: "no tab_list call", old: `"call":"tab_list"`, new: `"call":"page_text"`, want: "no tab_list call"},
 		{name: "no tab_open before the tab_list", old: `"call":"tab_open"`, new: `"call":"navigate"`, want: "no tab_open"},
-		{name: "tab_open error", step: 1, line: cc5CallLine(1, "tab_open", `{"events":[],"code":"no_browser"}`), want: "tab_open of A at step 1"},
-		{name: "tab_open with no tab_id", step: 2, line: cc5CallLine(2, "tab_open", `{"events":[],"result":{}}`), want: "no tab_id"},
+		{name: "tab_open error", step: 1, line: callLine(1, "tab_open", `{"events":[],"code":"no_browser"}`), want: "tab_open of A at step 1"},
+		{name: "tab_open with no tab_id", step: 2, line: callLine(2, "tab_open", `{"events":[],"result":{}}`), want: "no tab_id"},
 		{name: "no line for the tab_list", step: 4, want: "no result of the tab_list"},
-		{name: "tab_list failure", step: 4, line: cc5CallLine(4, "tab_list", `{"events":[`+lost(`[12,13]`)+`],"code":"no_browser"}`),
+		{name: "tab_list failure", step: 4, line: callLine(4, "tab_list", `{"events":[`+lost(`[12,13]`)+`],"code":"no_browser"}`),
 			want: "failed with no_browser"},
-		{name: "no events key", step: 4, line: cc5CallLine(4, "tab_list", `{"result":{"tabs":[]}}`), want: "no events key"},
-		{name: "no events", step: 4, line: cc5CallLine(4, "tab_list", cc5ListBlock(`[]`)), want: "events: []"},
-		{name: "debugger_detached first", step: 4, line: cc5CallLine(4, "tab_list",
+		{name: "no events key", step: 4, line: callLine(4, "tab_list", `{"result":{"tabs":[]}}`), want: "no events key"},
+		{name: "no events", step: 4, line: callLine(4, "tab_list", cc5ListBlock(`[]`)), want: "events: []"},
+		{name: "debugger_detached first", step: 4, line: callLine(4, "tab_list",
 			cc5ListBlock(`[{"name":"debugger_detached","tab_ids":[12],"reason":"canceled_by_user"},`+lost(`[12,13]`)+`]`)), want: "events[0]"},
-		{name: "one tab of two", step: 4, line: cc5CallLine(4, "tab_list", cc5ListBlock(`[`+lost(`[12]`)+`]`)), want: "tab_ids"},
-		{name: "a tab too many", step: 4, line: cc5CallLine(4, "tab_list", cc5ListBlock(`[`+lost(`[12,13,99]`)+`]`)), want: "tab_ids"},
-		{name: "two group_lost", step: 4, line: cc5CallLine(4, "tab_list", cc5ListBlock(`[`+lost(`[12,13]`)+`,`+lost(`[12,13]`)+`]`)),
+		{name: "one tab of two", step: 4, line: callLine(4, "tab_list", cc5ListBlock(`[`+lost(`[12]`)+`]`)), want: "tab_ids"},
+		{name: "a tab too many", step: 4, line: callLine(4, "tab_list", cc5ListBlock(`[`+lost(`[12,13,99]`)+`]`)), want: "tab_ids"},
+		{name: "two group_lost", step: 4, line: callLine(4, "tab_list", cc5ListBlock(`[`+lost(`[12,13]`)+`,`+lost(`[12,13]`)+`]`)),
 			want: "2 times"},
-		{name: "block that is not JSON", step: 4, line: cc5CallLine(4, "tab_list", "not json"), want: "cannot be read"},
+		{name: "block that is not JSON", step: 4, line: callLine(4, "tab_list", "not json"), want: "cannot be read"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			l, o := list, out
@@ -147,10 +95,10 @@ func TestCC5LostReasons(t *testing.T) {
 				l = bytes.ReplaceAll(l, []byte(c.old), []byte(c.new))
 			}
 			if c.step != 0 {
-				o = cc5SwapStep(t, o, c.step, c.line)
+				o = swapStep(t, o, c.step, c.line)
 			}
 			_, reasons := CC5LostReasons(l, o)
-			cc5WantOne(t, reasons, c.want)
+			wantOneReason(t, reasons, c.want)
 		})
 	}
 }
@@ -190,7 +138,7 @@ func TestCC5OrphanReasons(t *testing.T) {
 			default:
 				files[c.file] = bytes.Replace(text, []byte(c.old), []byte(c.new), 1)
 			}
-			cc5WantOne(t, CC5OrphanReasons(files[cc5ListB], files[cc5OutB], files[cc5Before], files[cc5After], files[cc5Tab], cc5NameB), c.want)
+			wantOneReason(t, CC5OrphanReasons(files[cc5ListB], files[cc5OutB], files[cc5Before], files[cc5After], files[cc5Tab], cc5NameB), c.want)
 		})
 	}
 }

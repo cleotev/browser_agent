@@ -1,10 +1,65 @@
 package m2
 
 import (
+	"bytes"
+	"encoding/json"
+	"strings"
 	"testing"
 )
 
-// The tests of the shared readers of verdict.go. The verdicts test them on samples too.
+// The tests of the shared readers of verdict.go, and the helpers that the tests of the
+// verdicts share. The verdicts test the readers on samples too.
+
+// callLine returns the probe line of one call step with its text block.
+func callLine(step int, tool, block string) string {
+	line, err := json.Marshal(map[string]any{"step": step, "kind": "call", "name": tool, "id": step + 1,
+		"status": "result", "is_error": strings.Contains(block, `"code"`), "text": block})
+	if err != nil {
+		panic(err)
+	}
+	return string(line)
+}
+
+// swapStep returns out with the line of one call step replaced by line. An empty line
+// drops the step.
+func swapStep(t *testing.T, out []byte, step int, line string) []byte {
+	t.Helper()
+	var b bytes.Buffer
+	found := false
+	for raw := range bytes.Lines(out) {
+		var l struct {
+			Step int    `json:"step"`
+			Kind string `json:"kind"`
+		}
+		if json.Unmarshal(raw, &l) == nil && l.Kind == "call" && l.Step == step {
+			found = true
+			if line != "" {
+				b.WriteString(line + "\n")
+			}
+			continue
+		}
+		b.Write(raw)
+	}
+	if !found {
+		t.Fatalf("no line of step %d", step)
+	}
+	return b.Bytes()
+}
+
+// wantOneReason fails unless there is exactly one reason and it has want. An empty want
+// is a PASS.
+func wantOneReason(t *testing.T, reasons []string, want string) {
+	t.Helper()
+	if want == "" {
+		if len(reasons) != 0 {
+			t.Errorf("reasons %q, want none", reasons)
+		}
+		return
+	}
+	if len(reasons) != 1 || !strings.Contains(reasons[0], want) {
+		t.Errorf("reasons %q, want one with %q", reasons, want)
+	}
+}
 
 func TestReadReports(t *testing.T) {
 	log := []byte(`{"time":"t","method":"GET","host":"127.0.0.1:1","path":"/m2/dialog.html?page=dialog&ev=confirm&v=true"}

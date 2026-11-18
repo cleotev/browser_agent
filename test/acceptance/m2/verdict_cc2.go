@@ -46,25 +46,31 @@ const (
 // its name in the save key of the call list, and the verdict finds the step by it, so
 // the two cannot drift. The finds also save the result that the click after them reads.
 const (
-	cc2AskFind     = "ask"
-	cc2AskClick    = "ask_click"
-	cc2AskRead     = "ask_read"   // read_page between the click and the answer.
-	cc2AskAnswer   = "ask_answer" // The minimal payload: tab_id, action, accept.
-	cc2AskAfter    = "ask_after"  // read_page after the answer.
-	cc2PromptClick = "prompt_click"
-	cc2AlertClick  = "alert_click"
-	cc2Leave       = "leave" // navigate to nav_target.html after Arm leave.
+	cc2AskFind      = "ask"
+	cc2AskClick     = "ask_click"
+	cc2AskRead      = "ask_read"   // read_page between the click and the answer.
+	cc2AskAnswer    = "ask_answer" // The minimal payload: tab_id, action, accept.
+	cc2AskAfter     = "ask_after"  // read_page after the answer.
+	cc2PromptClick  = "prompt_click"
+	cc2PromptAnswer = "prompt_answer"
+	cc2AlertClick   = "alert_click"
+	cc2AlertAnswer  = "alert_answer"
+	cc2Leave        = "leave" // navigate to nav_target.html after Arm leave.
 )
 
 // cc2Files are the evidence files that CC2Verdict reads.
 var cc2Files = []string{CC2CallsFile, CC2ProbeFile, CC2AuditFile, CC2ServerFile}
 
-// cc2Clicks are the clicks that open a dialog: the save name, the button, and the type
-// and message of the dialog, the fixed strings of test/pages/m2/dialog.html.
-var cc2Clicks = []struct{ save, button, dialog, message string }{
-	{cc2AskClick, "Ask", "confirm", "LBA-CONFIRM-1"},
-	{cc2PromptClick, "Prompt", "prompt", "LBA-PROMPT-ASK"},
-	{cc2AlertClick, "Alert", "alert", "LBA-ALERT-1"},
+// cc2Click is a click that opens a dialog and the answer to it: the save names, the
+// button, and the type and message of the dialog, the fixed strings of
+// test/pages/m2/dialog.html.
+type cc2Click struct{ save, answer, button, dialog, message string }
+
+// cc2Clicks are the clicks of the list, Ask first.
+var cc2Clicks = []cc2Click{
+	{cc2AskClick, cc2AskAnswer, "Ask", "confirm", "LBA-CONFIRM-1"},
+	{cc2PromptClick, cc2PromptAnswer, "Prompt", "prompt", "LBA-PROMPT-ASK"},
+	{cc2AlertClick, cc2AlertAnswer, "Alert", "alert", "LBA-ALERT-1"},
 }
 
 // cc2Reports are the reports of dialog.html that the answers must cause, as key and
@@ -99,12 +105,7 @@ func CC2Verdict(dir string) (string, bool) {
 
 // CC2Line returns CC2 PASS with no reasons, else CC2 FAIL and the reasons. It is always
 // one line.
-func CC2Line(reasons []string) string {
-	if len(reasons) == 0 {
-		return CC2Pass
-	}
-	return "CC2 FAIL " + strings.NewReplacer("\r", " ", "\n", " ").Replace(strings.Join(reasons, "; "))
-}
+func CC2Line(reasons []string) string { return claimLine("CC2", reasons) }
 
 // cc2Run is the evidence of one run, read.
 type cc2Run struct {
@@ -116,7 +117,8 @@ type cc2Run struct {
 }
 
 // cc2Block is the part of a text block that the verdict reads. A success of act has
-// result.dialog and page.dialog.message; a failure has code, fix, and page.dialog.type.
+// result.dialog and page.dialog.message; a dialog_open has code, fix, and page.dialog
+// with type and message.
 type cc2Block struct {
 	Code string `json:"code"`
 	Fix  string `json:"fix"`
@@ -125,6 +127,7 @@ type cc2Block struct {
 			Ref string `json:"ref"`
 		} `json:"matches"`
 		Dialog struct {
+			Type    string `json:"type"`
 			Message string `json:"message"`
 		} `json:"dialog"`
 	} `json:"page"`
@@ -148,39 +151,26 @@ func CC2Reasons(calls, probe, auditLog, serverLog []byte) []string {
 	}
 	var reasons []string
 	add := func(format string, args ...any) { reasons = append(reasons, fmt.Sprintf(format, args...)) }
-
-	for _, c := range cc2Clicks {
-		b, why := r.result(c.save)
-		switch {
-		case why != "":
-			add("the click on %s: %s", c.button, why)
-		case b.Code != "":
-			add("the click on %s ended with %s", c.button, b.Code)
-		case b.Result.Dialog != c.dialog || b.Page.Dialog.Message != c.message:
-			add("the click on %s returned dialog %q with page.dialog.message %q, want %s with %s",
-				c.button, b.Result.Dialog, b.Page.Dialog.Message, c.dialog, c.message)
-		case c.save == cc2AskClick:
-			if why := r.clickTime(); why != "" {
-				add("%s", why)
-			}
+	keep := func(why string) {
+		if why != "" {
+			reasons = append(reasons, why)
 		}
 	}
 
+	// The confirm first, then the read while it is open, the answer, and the read after
+	// it, then Prompt and Alert. A dialog_open must name the dialog of the claim, because
+	// a mark with no dialog also gives dialog_open (spec 17.3, Dialogs, item 16).
+	keep(r.click(cc2Clicks[0]))
 	switch b, why := r.result(cc2AskRead); {
 	case why != "":
 		add("the read_page before the answer: %s", why)
 	case b.Code != string(proto.CodeDialogOpen):
 		add("the read_page before the answer returned %s, want %s", cc2Code(b), proto.CodeDialogOpen)
+	case b.Page.Dialog.Type != "confirm":
+		add("the read_page before the answer returned %s with dialog %q, want confirm", proto.CodeDialogOpen, b.Page.Dialog.Type)
 	}
-	if why := r.payload(); why != "" {
-		add("%s", why)
-	}
-	switch b, why := r.result(cc2AskAnswer); {
-	case why != "":
-		add("the answer to the confirm: %s", why)
-	case b.Code != "":
-		add("the answer to the confirm failed with %s", b.Code)
-	}
+	keep(r.payload())
+	keep(r.answered(cc2Clicks[0]))
 	switch b, why := r.result(cc2AskAfter); {
 	case why != "":
 		add("the read_page after the answer: %s", why)
@@ -188,6 +178,10 @@ func CC2Reasons(calls, probe, auditLog, serverLog []byte) []string {
 		add("%s stays after the answer: the read_page after it returned it", proto.CodeDialogOpen)
 	case b.Code != "":
 		add("the read_page after the answer failed with %s", b.Code)
+	}
+	for _, c := range cc2Clicks[1:] {
+		keep(r.click(c))
+		keep(r.answered(c))
 	}
 
 	for _, pairs := range cc2Reports {
@@ -201,6 +195,8 @@ func CC2Reasons(calls, probe, auditLog, serverLog []byte) []string {
 		add("the navigate after Arm leave: %s", why)
 	case b.Code != string(proto.CodeDialogOpen):
 		add("the navigate after Arm leave returned %s, want %s", cc2Code(b), proto.CodeDialogOpen)
+	case b.Page.Dialog.Type != "beforeunload":
+		add("the navigate after Arm leave returned %s with dialog %q, want beforeunload", proto.CodeDialogOpen, b.Page.Dialog.Type)
 	case b.Fix != CC2NavigateFix:
 		add("the navigate after Arm leave has the fix %q, want %q", b.Fix, CC2NavigateFix)
 	}
@@ -218,6 +214,36 @@ func (r cc2Run) result(save string) (cc2Block, string) {
 		return cc2Block{}, fmt.Sprintf("%s at step %d", why, step)
 	}
 	return b, ""
+}
+
+// click checks one click that opens a dialog, and the time of the click on Ask. It
+// returns why it fails, or "".
+func (r cc2Run) click(c cc2Click) string {
+	b, why := r.result(c.save)
+	switch {
+	case why != "":
+		return fmt.Sprintf("the click on %s: %s", c.button, why)
+	case b.Code != "":
+		return fmt.Sprintf("the click on %s ended with %s", c.button, b.Code)
+	case b.Result.Dialog != c.dialog || b.Page.Dialog.Message != c.message:
+		return fmt.Sprintf("the click on %s returned dialog %q with page.dialog.message %q, want %s with %s",
+			c.button, b.Result.Dialog, b.Page.Dialog.Message, c.dialog, c.message)
+	case c.save == cc2AskClick:
+		return r.clickTime()
+	}
+	return ""
+}
+
+// answered checks that the answer to the dialog of a click succeeded. The server log
+// shows what reached the page.
+func (r cc2Run) answered(c cc2Click) string {
+	switch b, why := r.result(c.answer); {
+	case why != "":
+		return fmt.Sprintf("the answer to the %s: %s", c.dialog, why)
+	case b.Code != "":
+		return fmt.Sprintf("the answer to the %s failed with %s", c.dialog, b.Code)
+	}
+	return ""
 }
 
 // clickTime checks the time of the click on Ask in the audit log: the call of this

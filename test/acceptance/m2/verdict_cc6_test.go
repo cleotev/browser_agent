@@ -276,8 +276,8 @@ func TestCC6VerdictBadInput(t *testing.T) {
 		}
 	}
 	// An error text with a line break stays on one line too.
-	if got := cc6OneLine("CC6 FAIL a\nb\r"); got != "CC6 FAIL a b " {
-		t.Errorf("cc6OneLine: %q", got)
+	if got := claimLine("CC6", []string{"a\nb\r"}); got != "CC6 FAIL a b " {
+		t.Errorf("claimLine: %q", got)
 	}
 }
 

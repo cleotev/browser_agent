@@ -75,11 +75,7 @@ func ReadCC6Facts(dir string) (CC6Facts, error) {
 // CC6Verdict returns CC6 PASS, or CC6 FAIL and the reasons split by "; ". It is always
 // one line.
 func CC6Verdict(f CC6Facts) string {
-	reasons := f.cc6Reasons()
-	if len(reasons) == 0 {
-		return CC6Pass
-	}
-	return cc6OneLine("CC6 FAIL " + strings.Join(reasons, "; "))
+	return claimLine("CC6", f.cc6Reasons())
 }
 
 // CC6VerdictDir returns the verdict of the evidence folder dir. A read error is a
@@ -87,13 +83,10 @@ func CC6Verdict(f CC6Facts) string {
 func CC6VerdictDir(dir string) string {
 	f, err := ReadCC6Facts(dir)
 	if err != nil {
-		return cc6OneLine("CC6 FAIL " + err.Error())
+		return claimLine("CC6", []string{err.Error()})
 	}
 	return CC6Verdict(f)
 }
-
-// cc6OneLine keeps the verdict on one line, because the gate reads the last line.
-func cc6OneLine(s string) string { return strings.NewReplacer("\r", " ", "\n", " ").Replace(s) }
 
 // cc6Raw returns a raw JSON value, and null for an absent value.
 func cc6Raw(raw json.RawMessage) string {

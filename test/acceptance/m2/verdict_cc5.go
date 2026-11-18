@@ -69,12 +69,7 @@ func CC5Verdict(dir, nameB string) (string, bool) {
 
 // CC5Line returns CC5 PASS with no reasons, else CC5 FAIL and the reasons. It is always
 // one line.
-func CC5Line(reasons []string) string {
-	if len(reasons) == 0 {
-		return "CC5 PASS"
-	}
-	return "CC5 FAIL " + strings.NewReplacer("\r", " ", "\n", " ").Replace(strings.Join(reasons, "; "))
-}
+func CC5Line(reasons []string) string { return claimLine("CC5", reasons) }
 
 // CC5LostReasons checks the half of A: the first tab_list of A has group_lost first,
 // once, with the tabs that the tab_open calls before it gave. It returns those tabs,
