@@ -30,8 +30,9 @@ type Said = Pick<Seen, "opener" | "source" | "url">;
 
 // By the id of the new tab. A worker stop drops it, and the sets with it.
 const seen = new Map<number, Seen>();
-// The first followed tab of each open act on the opener (spec 17.3, Results, item 3).
-// It settles once a tab is in the set, or with null when none joined.
+// The first followed tab of each open act or navigate on the opener (spec 17.3, Results,
+// item 3, and the link_click record of #137). It settles once a tab is in the set, or
+// with null when none joined.
 const newTabs = new WeakMap<ToolCall, Promise<number | null>>();
 
 // The first event waits PAIR_MS for the second, and the second decides.
@@ -66,9 +67,9 @@ async function decide(
   return (await followTab(client, tabId, url)) ? tabId : null;
 }
 
-// The open acts are read in the turn of the decision, before the owner reads, so an
-// act that answers during those reads still waits for the join. A tab that is not
-// followed leaves `new_tab` to the next tab of the act.
+// The open acts and navigates are read in the turn of the decision, before the owner
+// reads, so a call that answers during those reads still waits for the join. A tab that
+// is not followed leaves `new_tab` to the next tab of the call.
 function follow(tabId: number, { at, opener, source, url = "" }: Seen): void {
   if (opener === undefined || source === undefined || !acted(opener, at)) return;
   const joined = decide(tabId, opener, source, url).catch((thrown: unknown) => {
@@ -76,7 +77,6 @@ function follow(tabId: number, { at, opener, source, url = "" }: Seen): void {
     return null;
   });
   for (const call of openActions(opener)) {
-    if (call.tool !== "act") continue;
     const before = newTabs.get(call);
     newTabs.set(call, before === undefined ? joined : before.then((tab) => tab ?? joined));
   }
@@ -93,7 +93,8 @@ export function handleNavigationTarget(
   meet(details.tabId, { source: details.sourceTabId, url: details.url });
 }
 
-// `new_tab` of an act: the first tab that came during the call and joined the set.
+// `new_tab` of an act, and the new tab of a link_click navigate: the first tab that came
+// during the call and joined the set.
 export async function newTabOf(call: ToolCall): Promise<number | null> {
   return (await newTabs.get(call)) ?? null;
 }

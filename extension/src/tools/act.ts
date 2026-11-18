@@ -8,6 +8,7 @@
 import type { CdpSession } from "../cdp.js";
 import { withCall } from "../cdp.js";
 import { detachedError, isNoDialog, noDialogError, staleSessionError } from "../cdp_errors.js";
+import type { Raced } from "../dialog.js";
 import { dialogClosed, dialogOf, keepReply, raceDialog, takeReply } from "../dialog.js";
 import type { ToolCall, ToolHandler } from "../dispatch.js";
 import { ToolError, text } from "../dispatch.js";
@@ -197,29 +198,45 @@ function quietLimit(call: ToolCall): number {
   return (call.args.quiet_ms as number | undefined) ?? DEFAULT_QUIET_MS;
 }
 
-// The shared steps of an action: focus emulation on, the mark of the quiet wait, the
-// tool steps, the quiet wait, and focus emulation off, also on a throw (spec 17.3,
-// Click, item 1, and Order in the extension). Then the result. A dialog that opens at
-// any of them, also in a command that Chrome then does not answer, returns the act at
-// once with the dialog (spec 17.3, Dialogs, items 3 and 8). sendInput stops the input,
-// and a send after the answer is refused. Steps that end can name the method of the
-// result.
+// The end of the steps of runSteps: the quiet wait, and the method that the steps name.
+export interface Stepped {
+  quiet: QuietResult;
+  method: ActMethod | undefined;
+}
+
+// The shared steps of an action and of a link_click navigate: focus emulation on, the
+// mark of the quiet wait, the tool steps, the quiet wait with the quiet_ms of the call,
+// and focus emulation off, also on a throw (spec 17.3, Click, item 1, and Order in the
+// extension). A dialog that opens at any of them, also in a command that Chrome then
+// does not answer, ends them at once with the dialog (spec 17.3, Dialogs, items 3 and
+// 8). sendInput stops the input, and a send after the answer is refused. Steps that end
+// can name the method of the result.
+export async function runSteps(
+  session: CdpSession,
+  call: ToolCall,
+  steps: () => Promise<ActMethod | void>,
+): Promise<Raced<Stepped>> {
+  const tabId = call.args.tab_id as number;
+  const limit = quietLimit(call);
+  // A dialog that opened after the gate of dispatch: no focus emulation goes out.
+  const shown = dialogOf(tabId);
+  if (shown !== null) return { dialog: shown };
+  const work = session.withFocus(tabId, async () => {
+    const mark = quietMark(tabId); // In the turn before the first input.
+    const method = (await steps()) ?? undefined;
+    return { quiet: await quietWait(session, tabId, limit, mark), method };
+  });
+  return raceDialog(tabId, work);
+}
+
+// runSteps, then the result. A dialog returns the act at once with the dialog.
 export async function actOn(
   session: CdpSession,
   call: ToolCall,
   steps: () => Promise<ActMethod | void>,
 ): Promise<ActBody> {
   const tabId = call.args.tab_id as number;
-  const limit = quietLimit(call);
-  // A dialog that opened after the gate of dispatch: no focus emulation goes out.
-  const shown = dialogOf(tabId);
-  if (shown !== null) return actResult(call, tabId, withDialog(tabId, shown));
-  const work = session.withFocus(tabId, async () => {
-    const mark = quietMark(tabId); // In the turn before the first input.
-    const method = (await steps()) ?? undefined;
-    return { quiet: await quietWait(session, tabId, limit, mark), method };
-  });
-  const raced = await raceDialog(tabId, work);
+  const raced = await runSteps(session, call, steps);
   if ("dialog" in raced) return actResult(call, tabId, withDialog(tabId, raced.dialog));
   return actResult(call, tabId, raced.value.quiet, raced.value.method);
 }

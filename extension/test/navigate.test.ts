@@ -2,8 +2,6 @@
 // a tab to `loading` on a command, so each test sets the state that it needs.
 
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { type TestContext, test } from "node:test";
 import { detachedError } from "../dist/cdp_errors.js";
 import { CALL_LIMIT_MS, unknownTabError } from "../dist/dispatch.js";
@@ -31,7 +29,6 @@ import {
   tick,
   validateResult,
 } from "./fake_chrome.ts";
-import { EXT_DIR } from "./support.ts";
 
 const NAME = "hermes";
 const OTHER_CLIENT = "777";
@@ -861,18 +858,18 @@ test("only the first call sends the commands of the attach, and each sends only 
   assert.deepEqual(responseTo(env.port, "back").cdp, [HISTORY, ENTRY]);
 });
 
-test("the M1 navigate code sends no link_click yet", async (t) => {
-  const { env, tabId } = await bootNav(t);
+// The link_click path (#137) matches links of the stored tree only, and act.test.ts has
+// its cases. With no stored tree, a loopback page goes direct with the M1 commands.
+test("with no stored tree, navigate on a loopback page sends only the M1 commands, and the schema accepts link_click", async (t) => {
+  const { env, chrome, tabId } = await bootNav(t);
+  assert.equal(new URL(OLD_URL).hostname, "127.0.0.1");
   await driveBoth(env, tabId);
   assert.equal(responseTo(env.port, "nav").result.result.method, "direct");
   assert.equal(responseTo(env.port, "back").result.result.method, "history");
+  assert.deepEqual(commands(chrome), [NAVIGATE, HISTORY, ENTRY]);
   const fixture = readFixture("results/navigate.json");
   fixture.result.method = "link_click";
-  validateResult("navigate", fixture); // The schema accepts the method.
-  // The link_click issue changes this check when navigate starts to send the method.
-  for (const file of ["nav_method.js", join("tools", "navigate.js")]) {
-    assert.equal(readFileSync(join(EXT_DIR, "dist", file), "utf8").includes("link_click"), false);
-  }
+  validateResult("navigate", fixture);
 });
 
 // --- Tab close, detach, and port close orders. The daemon holds a tab-lost answer for its link

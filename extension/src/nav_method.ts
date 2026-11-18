@@ -1,12 +1,23 @@
 // The one place that picks the CDP commands of `navigate` (spec 17.1, Tool details,
 // item 6). G2 can replace the body of `navigateDirect` with nothing else changing.
-// The URL check is `checkURL` in the daemon, so this file has none.
+// The URL check is `checkURL` in the daemon, so this file has none. `linkTo` picks the
+// link_click path before direct (spec 18, item 9.2), and tools/navigate.ts clicks.
 
 import type { CdpSession } from "./cdp.js";
 import { ToolError } from "./dispatch.js";
+import { isLoopback } from "./guard.js";
+import type { NodeRef } from "./locate.js";
+import { readTab } from "./tab_read.js";
+import { rowOf, tableOf } from "./tree.js";
 
-export type Method = "direct" | "history";
+export type Method = "direct" | "history" | "link_click";
 type HistoryWord = "back" | "forward";
+
+// A link of the stored tree that the link_click path clicks.
+export interface Link {
+  ref: string;
+  node: NodeRef;
+}
 
 // `errorText` is from the spec. The shape of the history reply is from general
 // knowledge, unverified.
@@ -67,6 +78,39 @@ async function navigateHistory(
   if (entry === undefined) throw noEntry(word);
   await session.send(tabId, "Page.navigateToHistoryEntry", { entryId: entry.id });
   return "history";
+}
+
+// A URL as the URL parser writes it (the host in lower case, "/" for a bare origin), or
+// undefined for one that does not parse, as "back".
+function hrefOf(url: string | undefined): string | undefined {
+  if (url === undefined) return undefined;
+  try {
+    return new URL(url).href;
+  } catch {
+    return undefined;
+  }
+}
+
+// Two URLs are the same after the URL parser. One that does not parse matches none.
+export function sameUrl(url: string | undefined, target: string): boolean {
+  const href = hrefOf(url);
+  return href !== undefined && href === hrefOf(target);
+}
+
+// The link of the link_click path (spec 18, item 9.2, and 17.3, Guard, item 2): the first
+// link of the top document in the stored tree whose `url` property is the target, if
+// its row is of the current document (the loader check of rowOf) and the top page is on
+// a loopback host. A link in a frame loads its frame, so only the top document counts.
+// With no such row, nothing is read, so navigate sends what M1 sent.
+export async function linkTo(tabId: number, target: string): Promise<Link | undefined> {
+  const href = hrefOf(target);
+  if (href === undefined) return undefined;
+  const row = tableOf(tabId)?.rows.find(
+    (entry) => entry.role === "link" && entry.sessionId === undefined && entry.frameId === undefined && hrefOf(entry.url) === href,
+  );
+  if (row === undefined || rowOf(tabId, undefined, row.backendNodeId) === undefined) return undefined;
+  if (!isLoopback((await readTab(tabId)).url)) return undefined;
+  return { ref: row.ref, node: { backendNodeId: row.backendNodeId } };
 }
 
 export function goTo(session: CdpSession, tabId: number, target: string): Promise<Method> {
