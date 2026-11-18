@@ -52,9 +52,9 @@ const VALUE_ROLES = new Set<string>(["textbox", "searchbox", "combobox", "spinbu
 
 export type Filter = "interactive" | "all";
 
-// One read of Accessibility.getFullAXTree: the top session with no fields, or a frame
-// session. A unit with a `frameId` that is not the root of its session is a
-// same-process frame, which #164 adds; it reads with the `frameId` parameter.
+// One read of Accessibility.getFullAXTree: the top session with no fields, a frame
+// session, or a same-process frame (#164), which has a `frameId` that is not the root
+// of its session and reads with the `frameId` parameter in that session.
 export interface ReadUnit {
   sessionId?: string;
   frameId?: string;
@@ -238,63 +238,103 @@ function walk(unit: UnitTree, kept: Omit<Row, "ref">[]): void {
   }
 }
 
-// A session reads its own root with no parameters (I3), and no `enable`, as for
+// A session reads its own root with no parameters (I3), and a same-process frame reads
+// with its `frameId` in the session of its process (#164), with no `enable`, as for
 // page_text (spec 18.1). A reply with no `nodes` list is empty.
-async function nodesOf(session: CdpSession, tabId: number, unit: ReadUnit): Promise<readonly AXNode[]> {
-  const { nodes } = await session.send<{ nodes?: unknown }>(tabId, TREE_METHOD, undefined, unit.sessionId);
+async function nodesOf(
+  session: CdpSession,
+  tabId: number,
+  sessionId?: string,
+  params?: { frameId: string },
+): Promise<readonly AXNode[]> {
+  const { nodes } = await session.send<{ nodes?: unknown }>(tabId, TREE_METHOD, params, sessionId);
   return Array.isArray(nodes) ? nodes : [];
 }
 
-// The frame sessions, each with its tag and its loader id before the read. A new frame
-// takes the next tag. Insertion order is first sight, and the sort by tag matters only
-// for a frame that moved to a new session.
-function frameUnits(tabId: number, state: TabState): Omit<UnitTree, "nodes">[] {
+// A frame that a read covers besides the top document. `local` marks a same-process
+// frame.
+interface FrameOfTab {
+  sessionId?: string;
+  frameId: string;
+  local: boolean;
+}
+
+// The frames of a read besides the top document: each frame session, then each
+// same-process frame (#164). That is a frame of the frame map with a parent, in a
+// session that the tab holds, that is not the root of a frame session, so a frame
+// session wins when both name a frame. Page.frameNavigated puts a frame in the map,
+// so a frame with no navigation since the attach of its session is not read, a known
+// limit (spec 17.3, Frames, record of #164).
+function framesOf(state: TabState): FrameOfTab[] {
+  const roots = new Set([...state.sessions.values()].map(({ frameId }) => frameId));
+  const frames: FrameOfTab[] = [...state.sessions].map(([sessionId, { frameId }]) => ({ sessionId, frameId, local: false }));
+  for (const [frameId, { parentId, sessionId }] of state.frames) {
+    if (parentId === undefined || roots.has(frameId)) continue;
+    if (sessionId !== undefined && !state.sessions.has(sessionId)) continue;
+    frames.push({ ...(sessionId === undefined ? {} : { sessionId }), frameId, local: true });
+  }
+  return frames;
+}
+
+// A frame to read: its unit, and the `frameId` parameter of a same-process frame.
+interface Planned {
+  unit: Omit<UnitTree, "nodes">;
+  params?: { frameId: string };
+}
+
+// The frames, each with its tag and its loader id before the read. A new frame takes
+// the next tag. Insertion order is first sight, and the sort by tag matters for a
+// frame that moved to a new session and for a same-process frame seen before a frame
+// session.
+function frameUnits(tabId: number, state: TabState): Planned[] {
   const tags = frameTags.get(tabId) ?? new Map<string, string>();
   frameTags.set(tabId, tags);
-  const units = [...state.sessions].map(([sessionId, { frameId }]) => {
-    let frame = tags.get(frameId);
+  const planned = framesOf(state).map(({ local, ...place }): Planned => {
+    let frame = tags.get(place.frameId);
     if (frame === undefined) {
       frame = `f${tags.size + 1}`;
-      tags.set(frameId, frame);
+      tags.set(place.frameId, frame);
     }
-    const loaderId = loaderIn(state, frameId);
-    return { sessionId, frameId, frame, ...(loaderId === undefined ? {} : { loaderId }) };
+    const loaderId = loaderIn(state, place.frameId);
+    const unit = { ...place, frame, ...(loaderId === undefined ? {} : { loaderId }) };
+    return local ? { unit, params: { frameId: place.frameId } } : { unit };
   });
-  const tagNumber = (unit: { frame: string }): number => Number(unit.frame.slice(1));
-  return units.sort((a, b) => tagNumber(a) - tagNumber(b));
+  const tagNumber = ({ unit }: Planned): number => Number(unit.frame!.slice(1));
+  return planned.sort((a, b) => tagNumber(a) - tagNumber(b));
 }
 
 // A frame session that is gone at its read is left out: the send gives stale_ref for
-// it, also when the frame goes during the command (spec 17.3, Reset). A detach of the
-// whole tab still fails the call, through the top read or the fence of commitTree.
-// Any other failure fails the call.
-async function readFrame(
-  session: CdpSession,
-  tabId: number,
-  unit: Omit<UnitTree, "nodes">,
-): Promise<UnitTree | undefined> {
+// it, also when the frame goes during the command (spec 17.3, Reset). A same-process
+// frame is left out also when Chrome refuses its read (cdp_error), because the frame
+// map can hold a frame that left the page or its process meanwhile (Chrome says
+// "Frame with the given frameId is not found.", from general knowledge, not tested
+// live). A detach of the whole tab still fails the call, through the top read or the
+// fence of commitTree. Any other failure fails the call.
+async function readFrame(session: CdpSession, tabId: number, { unit, params }: Planned): Promise<UnitTree | undefined> {
   try {
-    return { ...unit, nodes: await nodesOf(session, tabId, unit) };
+    return { ...unit, nodes: await nodesOf(session, tabId, unit.sessionId, params) };
   } catch (thrown) {
-    if (thrown instanceof ToolError && thrown.error.code === "stale_ref") return undefined;
+    if (!(thrown instanceof ToolError)) throw thrown;
+    const { code } = thrown.error;
+    if (code === "stale_ref" || (params !== undefined && code === "cdp_error")) return undefined;
     throw thrown;
   }
 }
 
 function readFrames(session: CdpSession, tabId: number, state: TabState): Promise<(UnitTree | undefined)[]> {
-  return Promise.all(frameUnits(tabId, state).map((unit) => readFrame(session, tabId, unit)));
+  return Promise.all(frameUnits(tabId, state).map((planned) => readFrame(session, tabId, planned)));
 }
 
-// One read of the top document and of every frame session (spec 17.3, Refs, record
-// item 10). With a link, all sessions read at once. With none, the top read makes the
-// link (as in screenshot), and the frame sessions read after it. The frame event
-// count, the top loader id, and with a link the frame loader ids are taken before the
-// sends, so a navigation during the read leans toward stale_ref.
+// One read of the top document, of every frame session, and of every same-process
+// frame (spec 17.3, Refs, record item 10). With a link, all of them read at once. With
+// none, the top read makes the link (as in screenshot), and the frames read after it.
+// The frame event count, the top loader id, and with a link the frame loader ids are
+// taken before the sends, so a navigation during the read leans toward stale_ref.
 export async function readNodes(session: CdpSession, tabId: number): Promise<NodesRead> {
   const before = stateOf(tabId);
   const events = before?.frameEvents ?? 0;
   const topLoader = before === undefined ? undefined : loaderIn(before);
-  const topRead = nodesOf(session, tabId, {});
+  const topRead = nodesOf(session, tabId);
   if (before === undefined) await topRead;
   const state = stateOf(tabId); // With a link, this is `before`, in the same turn.
   const frameReads: Promise<(UnitTree | undefined)[]> =
@@ -399,21 +439,23 @@ export function tableOf(tabId: number): RefTable | undefined {
   return stateOf(tabId)?.tree;
 }
 
-// The frame sessions of the read are the ones that the tab holds now. An OOPIF that
-// attached or detached since the read counts as no frame event, and the stored tree
-// would miss its items or hold stale ones.
-function sameSessions(state: TabState, table: RefTable): boolean {
-  const read = table.units.flatMap((unit) => (unit.sessionId === undefined ? [] : [unit.sessionId]));
-  return read.length === state.sessions.size && read.every((sessionId) => state.sessions.has(sessionId));
+// The frames of the read are the ones that the tab has now. An OOPIF that attached or
+// detached, or a same-process frame that left the page (Page.frameDetached), since the
+// read counts as no frame event, and the stored tree would miss its items or hold
+// stale ones. A frame that the read left out reads again.
+function sameFrames(state: TabState, table: RefTable): boolean {
+  const key = ({ sessionId, frameId }: { sessionId?: string; frameId?: string }): string => `${sessionId ?? ""} ${frameId}`;
+  const read = new Set(table.units.flatMap((unit) => (unit.frameId === undefined ? [] : [key(unit)])));
+  const now = framesOf(state);
+  return read.size === now.length && now.every((frame) => read.has(key(frame)));
 }
 
-// The stored tree, if no frame event came and no frame session came or went since its
-// read.
+// The stored tree, if no frame event came and no frame came or went since its read.
 export function freshTable(tabId: number): RefTable | undefined {
   const state = stateOf(tabId);
   const table = state?.tree;
   if (state === undefined || table === undefined) return undefined;
-  return table.events === state.frameEvents && sameSessions(state, table) ? table : undefined;
+  return table.events === state.frameEvents && sameFrames(state, table) ? table : undefined;
 }
 
 // filter interactive shows the rows of item 6 with the refs of filter all, so its refs
@@ -449,10 +491,13 @@ export function findMatches(table: RefTable, query: string, max: number): PageMa
   return matches;
 }
 
-// The session and the frame of a row are still the ones that it was read in.
+// The session and the frame of a row are still the ones that it was read in. A frame
+// that left the frame map is gone, also a same-process frame of the top session.
 function inPlace(state: TabState, row: Row): boolean {
   if (row.sessionId !== undefined && !state.sessions.has(row.sessionId)) return false;
-  return row.frameId === undefined || state.frames.get(row.frameId)?.sessionId === row.sessionId;
+  if (row.frameId === undefined) return true;
+  const frame = state.frames.get(row.frameId);
+  return frame !== undefined && frame.sessionId === row.sessionId;
 }
 
 // A ref of the stored tree of the current link, or stale_ref (spec 17.3, Refs, item 2).

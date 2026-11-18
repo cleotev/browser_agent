@@ -648,6 +648,200 @@ test("a failed top read fails the call, and a frame read that Chrome refuses for
   assert.equal(env.mods.tree.tableOf(TAB), undefined, "no read was stored");
 });
 
+// --- Same-process frames (#164; spec 17.3, Refs, record item 10, and Frames, the record
+// of #164). The frame map gives each one, from Page.frameNavigated with a parent, and
+// it reads with its frameId in the session of its process.
+
+const SAME_PAGE_URL = "http://127.0.0.1:8765/m2/frame_same.html";
+const SAME_URL = "http://127.0.0.1:8765/m2/frame_inner.html";
+// Chrome's text for an unknown frameId (Chromium inspector_accessibility_agent.cc, from
+// general knowledge).
+const NO_FRAME_TEXT = "Frame with the given frameId is not found.";
+
+// m2/frame_same.html: the <iframe> "Same frame" of frame_inner.html, a frame of the top
+// process, with the field "Frame name" and the button "Frame alert". The top session
+// answers its own tree with no params, and the tree of a frame for its frameId.
+function sameTrees(frames: Record<string, SessionTree> = {}): SessionTree {
+  const top = root(node("heading", { name: "Same page", backend: 5 }), node("Iframe", { name: "Same frame", backend: 6 }));
+  const same = rootAt(SAME_URL, node("textbox", { name: "Frame name", backend: 31 }), node("button", { name: "Frame alert", backend: 32 }));
+  const all: Record<string, SessionTree> = { SAME: same, ...frames };
+  return (params: any) => {
+    const tree = params?.frameId === undefined ? top : all[params.frameId];
+    if (tree === undefined) throw new Error(NO_FRAME_TEXT);
+    return typeof tree === "function" ? tree(params) : tree;
+  };
+}
+
+function sameFrame(env: Env, id = "SAME", loaderId = "L2", parentId = "TOP", sessionId?: string) {
+  navigated(env, { id, parentId, loaderId, url: SAME_URL }, sessionId);
+}
+
+function treeParams(env: Env) {
+  return treeSends(env).map((entry) => [entry.sessionId, entry.params]);
+}
+
+test("HOP read_page on m2/frame_same.html lists \"Frame name\" of the same-process frame with frame f1 after the top items, read with its frameId in the top session, and resolveRef gives its frame", async (t) => {
+  const env = await bootRead(t);
+  useTrees(env, { top: sameTrees() });
+  await env.mods.cdp.attach(CLIENT, TAB);
+  navigated(env, { id: "TOP", loaderId: "L1", url: SAME_PAGE_URL });
+  sameFrame(env);
+
+  const response = await readPage(env, "read", { filter: "interactive" });
+
+  assert.equal(response.ok, true, JSON.stringify(response.error));
+  assert.deepEqual(response.result.page.items, [
+    { ref: "e1", role: "heading", name: "Same page" },
+    { ref: "e3", role: "textbox", name: "Frame name", frame: "f1" },
+    { ref: "e4", role: "button", name: "Frame alert", frame: "f1" },
+  ]);
+  validateResult("read_page", response.result);
+  assert.deepEqual(response.cdp, [TREE, TREE]);
+  assert.deepEqual(treeParams(env), [
+    [undefined, undefined],
+    [undefined, { frameId: "SAME" }],
+  ]);
+  assert.deepEqual(resolve(env, "e3"), {
+    ref: "e3",
+    backendNodeId: 31,
+    frameId: "SAME",
+    frame: "f1",
+    role: "textbox",
+    name: "Frame name",
+    state: [],
+  });
+
+  sameFrame(env, "SAME", "L3"); // The frame loads a new document.
+
+  assert.deepEqual(refError(env, "e3"), STALE_REF);
+  assert.equal(resolve(env, "e1").backendNodeId, 5);
+});
+
+test("a same-process frame in a frame session reads with its frameId in that session, after the frame session, and the root of the session reads with no params", async (t) => {
+  const env = await bootRead(t);
+  useTrees(env, {
+    top: root(node("button", { name: "Top" })),
+    s1: (params: any) =>
+      params?.frameId === "INNER"
+        ? rootAt(`${FRAME_URL}?inner`, node("button", { name: "Inner", backend: 41 }))
+        : rootAt(FRAME_URL, node("button", { name: "Outer", backend: 40 })),
+  });
+  await env.mods.cdp.attach(CLIENT, TAB);
+  await withFrame(env);
+  navigated(env, { id: "S1", parentId: "TOP", loaderId: "L2" }, "s1");
+  navigated(env, { id: "INNER", parentId: "S1", loaderId: "L3", url: `${FRAME_URL}?inner` }, "s1");
+
+  const items = await itemsOf(env, "read");
+
+  assert.deepEqual(items, [
+    { ref: "e1", role: "button", name: "Top" },
+    { ref: "e2", role: "button", name: "Outer", frame: "f1" },
+    { ref: "e3", role: "button", name: "Inner", frame: "f2" },
+  ]);
+  assert.deepEqual(treeParams(env), [
+    [undefined, undefined],
+    ["s1", undefined],
+    ["s1", { frameId: "INNER" }],
+  ]);
+  assert.deepEqual(resolve(env, "e3").sessionId, "s1");
+  assert.deepEqual(resolve(env, "e3").frameId, "INNER");
+});
+
+test("nested same-process frames each read with their own frameId, in the order of their frame ids", async (t) => {
+  const env = await bootRead(t);
+  useTrees(env, { top: sameTrees({ DEEP: rootAt(SAME_URL, node("button", { name: "Deep", backend: 51 })) }) });
+  await env.mods.cdp.attach(CLIENT, TAB);
+  sameFrame(env);
+  sameFrame(env, "DEEP", "L4", "SAME");
+
+  const items = await itemsOf(env, "read", { filter: "interactive" });
+
+  assert.deepEqual(
+    items.map((item: any) => [item.name, item.frame]),
+    [
+      ["Same page", undefined],
+      ["Frame name", "f1"],
+      ["Frame alert", "f1"],
+      ["Deep", "f2"],
+    ],
+  );
+  assert.deepEqual(treeParams(env).slice(1), [
+    [undefined, { frameId: "SAME" }],
+    [undefined, { frameId: "DEEP" }],
+  ]);
+});
+
+test("a same-process frame whose read Chrome refuses is left out, and the call answers", async (t) => {
+  const env = await bootRead(t);
+  useTrees(env, { top: sameTrees() });
+  await env.mods.cdp.attach(CLIENT, TAB);
+  sameFrame(env, "GONE"); // Not in the tree answers: Chrome gives NO_FRAME_TEXT.
+
+  const response = await readPage(env, "read", { filter: "interactive" });
+
+  assert.equal(response.ok, true, JSON.stringify(response.error));
+  assert.deepEqual(response.result.page.items, [{ ref: "e1", role: "heading", name: "Same page" }]);
+  assert.deepEqual(response.cdp, [TREE, TREE]);
+  assert.doesNotMatch(JSON.stringify(response), /frameId is not found/);
+});
+
+test("a same-process frame that left the page is not read, and its ref gives the frame-gone stale_ref", async (t) => {
+  const env = await bootRead(t);
+  useTrees(env, { top: sameTrees() });
+  await env.mods.cdp.attach(CLIENT, TAB);
+  sameFrame(env);
+  await itemsOf(env, "first");
+
+  env.chrome.debugger.emit(TAB, "Page.frameDetached", { frameId: "SAME", reason: "remove" });
+
+  assert.deepEqual(refError(env, "e3"), FRAME_GONE);
+  const second = await readPage(env, "second", { filter: "interactive" });
+  assert.deepEqual(second.result.page.items, [{ ref: "e5", role: "heading", name: "Same page" }]);
+  assert.deepEqual(second.cdp, [TREE]);
+});
+
+test("a frame that the frame map puts in the top process while its frame session stays reads once, in its session", async (t) => {
+  const env = await bootRead(t);
+  useTrees(env, {
+    top: sameTrees({ S1: rootAt(FRAME_URL, node("button", { name: "Twice" })) }),
+    s1: rootAt(FRAME_URL, node("textbox", { name: "Name" })),
+  });
+  await env.mods.cdp.attach(CLIENT, TAB);
+  await withFrame(env);
+  navigated(env, { id: "S1", parentId: "TOP", loaderId: "L2" }); // In the top session.
+
+  const items = await itemsOf(env, "read", { filter: "interactive" });
+
+  assert.deepEqual(items.map((item: any) => [item.name, item.frame]), [
+    ["Same page", undefined],
+    ["Name", "f1"],
+  ]);
+  assert.deepEqual(treeParams(env), [
+    [undefined, undefined],
+    ["s1", undefined],
+  ]);
+});
+
+test("the root frame of the top session and of a frame session never read with a frameId", async (t) => {
+  const env = await bootRead(t);
+  useTrees(env, {
+    top: root(node("button", { name: "Top" })),
+    s1: rootAt(FRAME_URL, node("button", { name: "Frame" })),
+  });
+  await env.mods.cdp.attach(CLIENT, TAB);
+  await withFrame(env);
+  navigated(env, { id: "TOP", loaderId: "L1" });
+  navigated(env, { id: "TOP-OLD", loaderId: "L0" }); // An old entry of a top frame.
+  navigated(env, { id: "S1", parentId: "TOP", loaderId: "L2" }, "s1");
+
+  await itemsOf(env, "read");
+
+  assert.deepEqual(treeParams(env), [
+    [undefined, undefined],
+    ["s1", undefined],
+  ]);
+});
+
 // --- Generation (spec 17.3, Refs, item 1, and record items 8 and 9)
 
 test("two reads of the same tree give the same generation and the same refs", async (t) => {

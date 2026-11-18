@@ -10,7 +10,7 @@
 
 import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
-import { FRAME_URL, PAGE_URL, buttons, node, prop, root, rootAt, type SessionTree, setTrees, TREE } from "./ax_trees.ts";
+import { FRAME_URL, PAGE_URL, buttons, node, prop, root, rootAt, type SessionTree, setTrees, type Shape, TREE } from "./ax_trees.ts";
 import {
   answered,
   bootWorker,
@@ -382,6 +382,84 @@ test("a hit on a <label> of another node gives covered", async (t) => {
   assert.deepEqual(sent(run, MOUSE), []);
 });
 
+// m2/shadow.html (#164, the I3 record): the button "Slotted label" (e2, backend 92) at
+// (100, 300), 120 by 30, in the open shadow root (91) of the host <lba-slot> (90). Its
+// <slot> (94) holds the text node "Slotted label" (93), a child of the host, so
+// DOM.getNodeForLocation at its center gives the host, the parent of the hit text: the
+// host comes after the button, so it paints over it in the fake.
+function slotPage(): Page {
+  const page = basePage();
+  page.docs.top.nodes.push(
+    { backend: 92, box: [100, 300, 120, 30], name: "BUTTON", attrs: { id: "slot-button" }, kids: [94] },
+    { backend: 94, name: "SLOT", slotted: [93] },
+    { backend: 93, name: "#text", text: "Slotted label" },
+    { backend: 91, name: "#document-fragment", kids: [92] },
+    { backend: 90, box: [100, 300, 120, 30], name: "LBA-SLOT", attrs: { id: "slot-host" }, kids: [93], shadow: 91 },
+  );
+  page.trees.top = root(node("button", { name: "Press me", backend: 10 }), node("button", { name: "Slotted label", backend: 92 }));
+  return page;
+}
+
+function describes(run: Run) {
+  return sent(run, "DOM.describeNode").map(({ params }) => params);
+}
+
+test("HOP the slotted button of m2/shadow.html: a hit on the host of its slotted text gives no covered, and the click goes to the center of the button", async (t) => {
+  const run = await bootAct(t, slotPage());
+  await read(run);
+
+  const response = await act(run, "click", { action: "click", ref: "e2" });
+
+  assert.equal(response.ok, true, JSON.stringify(response.error));
+  assert.deepEqual(pointOf(presses(run)[0]), { x: 160, y: 315 });
+  assert.deepEqual(sent(run, "DOM.getNodeForLocation").map(({ params }) => params), [{ x: 160, y: 315 }]);
+  assert.deepEqual(
+    describes(run),
+    [{ backendNodeId: 92, depth: -1, pierce: true }, { backendNodeId: 90 }],
+    "the subtree of the target and the hit, whose children come at depth 1; a slotted text node needs no describe",
+  );
+});
+
+test("a hit on a node inside an element that a <slot> of the target holds gives no covered, after one describe of that element", async (t) => {
+  const page = slotPage();
+  const host = page.docs.top.nodes.find((entry) => entry.backend === 90)!;
+  host.kids = [95];
+  page.docs.top.nodes.find((entry) => entry.backend === 94)!.slotted = [95];
+  page.docs.top.nodes.push(
+    { backend: 95, name: "SPAN", attrs: { slot: "" }, kids: [96] },
+    { backend: 96, box: [120, 305, 80, 20], name: "B" },
+  );
+  const run = await bootAct(t, page);
+  await read(run);
+
+  const response = await act(run, "click", { action: "click", ref: "e2" });
+
+  assert.equal(response.ok, true, JSON.stringify(response.error));
+  assert.deepEqual(pointOf(presses(run)[0]), { x: 160, y: 315 });
+  assert.deepEqual(describes(run), [
+    { backendNodeId: 92, depth: -1, pierce: true },
+    { backendNodeId: 96 },
+    { backendNodeId: 95, depth: -1, pierce: true },
+  ]);
+});
+
+test("a hit on a host whose text a <slot> outside the target holds gives covered, with the host as the cover", async (t) => {
+  const page = slotPage();
+  // The shadow root holds the button, with an empty <slot>, and a cover <div> (97) whose
+  // <slot> (98) holds the text of the host.
+  page.docs.top.nodes.find((entry) => entry.backend === 91)!.kids = [92, 97];
+  page.docs.top.nodes.find((entry) => entry.backend === 94)!.slotted = [];
+  page.docs.top.nodes.push({ backend: 97, name: "DIV", kids: [98] }, { backend: 98, name: "SLOT", slotted: [93] });
+  const run = await bootAct(t, page);
+  await read(run);
+
+  const response = await act(run, "covered", { action: "click", ref: "e2" });
+
+  assert.deepEqual(response.error, COVERED);
+  assert.deepEqual(response.page, { untrusted: true, cover: { role: "lba-slot", name: "" } });
+  assert.deepEqual(sent(run, MOUSE), []);
+});
+
 // --- Frames (spec 17.3, Frames, and the I3 record)
 
 // An out-of-process frame s1 at FRAME_URL: its <iframe> (backend 50) at (200, 200) with a
@@ -450,6 +528,86 @@ test("a point on an <iframe> hits the node in the frame session", async (t) => {
     params: { x: 100, y: 55 },
   });
   assert.deepEqual(pointOf(presses(run)[0]), { x: 310, y: 265 });
+});
+
+// A frame of the top process (#164) at SAME_URL: its <iframe> (backend 75) at (200, 350),
+// and in it the button "In same" (76) at (250, 400), 100 by 30. DOM.getBoxModel of a
+// node of a same-process frame gives the top viewport (from general knowledge), so its
+// fake box is in top coordinates, and the hit test of the top session reaches it. The
+// top session answers the tree of the frame for its frameId.
+const SAME_URL = "http://127.0.0.1:8765/m2/frame_inner.html";
+function samePage(frame = rootAt(SAME_URL, node("button", { name: "In same", backend: 76 }))): Page {
+  const page = basePage();
+  page.docs.top.nodes.push(
+    { backend: 75, box: [200, 350, 400, 200], content: [210, 360, 380, 180], name: "IFRAME", frameId: "SAME" },
+    { backend: 76, box: [250, 400, 100, 30], name: "BUTTON" },
+  );
+  const top = root(node("button", { name: "Press me", backend: 10 }), node("Iframe", { backend: 75 }));
+  page.trees.top = (params: any) => (params?.frameId === "SAME" ? frame : top);
+  return page;
+}
+
+// The Page.frameNavigated of the same-process frame, which puts it in the frame map.
+async function sameFrame(run: Run, url = SAME_URL) {
+  await run.mods.cdp.attach(CLIENT, TAB);
+  run.chrome.debugger.emit(TAB, "Page.frameNavigated", { frame: { id: "SAME", parentId: "TOP", loaderId: "L2", url }, type: "Navigation" });
+  await flush();
+}
+
+test("HOP a click on a ref of a same-process frame aims at its box in the top session with no frame offset, and the hit test of the top session reaches it", async (t) => {
+  const run = await bootAct(t, samePage());
+  await sameFrame(run);
+  const items = (await read(run)).result.page.items;
+  assert.deepEqual(items[1], { ref: "e2", role: "button", name: "In same", frame: "f1" });
+
+  const response = await act(run, "click", { action: "click", ref: "e2" });
+
+  assert.equal(response.ok, true, JSON.stringify(response.error));
+  assert.deepEqual(new Set(sent(run, "DOM.getBoxModel").map(({ sessionId, params }) => [sessionId, params.backendNodeId].join())), new Set([",76"]));
+  assert.deepEqual(sent(run, "DOM.getNodeForLocation").map(({ sessionId, params }) => ({ sessionId, params })), [
+    { sessionId: undefined, params: { x: 300, y: 415 } },
+  ]);
+  assert.deepEqual(describes(run), [], "no owner and no cover check");
+  assert.deepEqual(presses(run).map(pointOf), [
+    { x: 300, y: 415 },
+    { x: 300, y: 415 },
+  ]);
+});
+
+test("a ref in a same-process frame that is not on a loopback host gives site_not_allowed, and no Input command is sent", async (t) => {
+  const run = await bootAct(t, samePage());
+  await sameFrame(run, AD_URL);
+  await read(run);
+
+  const response = await act(run, "same", { action: "click", ref: "e2" });
+
+  assert.deepEqual(response.error, GUARD);
+  assert.deepEqual(sent(run, MOUSE), []);
+});
+
+test("an out-of-process frame inside a same-process frame finds its owner in the tree of that frame, and the click goes to the page point", async (t) => {
+  // The <iframe> (77) of s1 at FRAME_URL in the same-process frame, at (220, 370) with its
+  // content at (230, 380), and in it the button "Deep" (60) at (20, 30), 100 by 30, so
+  // its center is (70, 45) in s1 and (300, 425) on the page.
+  const page = samePage(rootAt(SAME_URL, node("Iframe", { backend: 77 })));
+  page.docs.top.nodes.push({ backend: 77, box: [220, 370, 300, 150], content: [230, 380, 280, 130], name: "IFRAME", frameId: "S1" });
+  page.docs.s1 = { width: 280, height: 130, nodes: [{ backend: 60, box: [20, 30, 100, 30], name: "BUTTON" }] };
+  page.trees.s1 = rootAt(FRAME_URL, node("button", { name: "Deep", backend: 60 }));
+  const run = await bootAct(t, page);
+  await sameFrame(run);
+  await attachFrame(run, "s1", FRAME_URL);
+  const items = (await read(run)).result.page.items;
+  assert.deepEqual(items[1], { ref: "e2", role: "button", name: "Deep", frame: "f1" });
+
+  const response = await act(run, "click", { action: "click", ref: "e2" });
+
+  assert.equal(response.ok, true, JSON.stringify(response.error));
+  assert.deepEqual(describes(run).slice(0, 2), [{ backendNodeId: 75 }, { backendNodeId: 77 }], "the owner is in the unit of the same-process frame");
+  assert.deepEqual(sent(run, "DOM.getNodeForLocation").map(({ sessionId, params }) => ({ sessionId, params })), [
+    { sessionId: undefined, params: { x: 300, y: 425 } },
+    { sessionId: "s1", params: { x: 70, y: 45 } },
+  ]);
+  assert.deepEqual(pointOf(presses(run)[0]), { x: 300, y: 425 });
 });
 
 // --- The guard (spec 17.3, Guard, item 1)
@@ -2011,18 +2169,51 @@ test("key with no target and a focused node before the focused <iframe> of examp
   assert.deepEqual(sent(run, KEY), []);
 });
 
+// A focused <iframe> (56) of a frame of the top process, SAME, at PAGE_URL, which has a
+// tree of its own (#164) once Page.frameNavigated puts it in the frame map. With no
+// `frame`, Chrome refuses the read of that tree.
+function focusSame(run: Run, frame?: Shape) {
+  run.docs.top.nodes.push({ backend: 56, box: [600, 400, 300, 200], name: "IFRAME", frameId: "SAME" });
+  const top = root(node("button", { name: "Press me", backend: 10 }), node("Iframe", { backend: 55 }), node("Iframe", { backend: 56, ...FOCUSED }));
+  run.trees.top = (params: any) => {
+    if (params?.frameId !== "SAME") return top;
+    if (frame === undefined) throw new Error("Frame with the given frameId is not found.");
+    return frame;
+  };
+  run.chrome.debugger.emit(TAB, "Page.frameNavigated", { frame: { id: "SAME", parentId: "TOP", loaderId: "L9", url: PAGE_URL } });
+}
+
 const UNKNOWN_FOCUS: [string, (run: Run) => void][] = [
   ["no focused node", () => {}],
-  [
-    // A loopback frame of the top process has no tree of its own until #164.
-    "a focused frame with no session",
-    (run) => {
-      run.docs.top.nodes.push({ backend: 56, box: [600, 400, 300, 200], name: "IFRAME", frameId: "SAME" });
-      run.trees.top = root(node("button", { name: "Press me", backend: 10 }), node("Iframe", { backend: 55 }), node("Iframe", { backend: 56, ...FOCUSED }));
-      run.chrome.debugger.emit(TAB, "Page.frameNavigated", { frame: { id: "SAME", parentId: "TOP", loaderId: "L9", url: PAGE_URL } });
-    },
-  ],
+  // A same-process frame whose read Chrome refuses is left out, so it has no tree of its
+  // own (spec 17.3, Type and key, item 11).
+  ["a focused frame of the top process whose tree Chrome refuses", (run) => focusSame(run)],
 ];
+
+test("key with no target walks into a focused same-process frame and its focused field, then sends the key, with an example.com frame on the page", async (t) => {
+  const run = await bootType(t, focusPage());
+  await attachFrame(run, "s2", AD_URL);
+  focusSame(run, rootAt(PAGE_URL, node("textbox", { name: "Same field", backend: 57, ...FOCUSED })));
+  run.docs.top.nodes.push({ backend: 57, box: [610, 410, 100, 30], name: "INPUT" });
+  await flush();
+
+  const response = await act(run, "enter", { action: "key", key: "Enter" });
+
+  assert.equal(response.ok, true, JSON.stringify(response.error));
+  assert.deepEqual(sent(run, "DOM.describeNode").map(({ sessionId, params }) => ({ sessionId, params })), [
+    { sessionId: undefined, params: { backendNodeId: 56 } },
+    { sessionId: undefined, params: { backendNodeId: 57 } },
+  ]);
+  assert.deepEqual(
+    sent(run, TREE).map(({ sessionId, params }) => ({ sessionId, params })).slice(-3),
+    [
+      { sessionId: undefined, params: undefined },
+      { sessionId: "s2", params: undefined },
+      { sessionId: undefined, params: { frameId: "SAME" } },
+    ],
+  );
+  assert.deepEqual(sent(run, KEY).map(({ params }) => params), pressOf("Enter", "Enter", 13, 0, "\r"));
+});
 
 for (const [name, change] of UNKNOWN_FOCUS) {
   test(`key with no target and ${name}, with an example.com frame on the page, gives bad_args with the exact fix, and no key event`, async (t) => {

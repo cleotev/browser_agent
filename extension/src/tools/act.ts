@@ -391,7 +391,8 @@ async function focusedFrames(session: CdpSession, tabId: number, sessionId: stri
 // the focus (the I3 record), also after the DOM.focus of a ref that owns a frame. A
 // frame of another site has a frame session (I3), so with each frame session on a
 // loopback host, nothing goes out. Else the walk from the top tree to the focused frame
-// is the one of the record of #175, item 11.
+// is the one of the record of #175, item 11. A same-process frame is a unit of the read
+// of its own (#164), so the walk goes on into it too.
 async function guardFocus(session: CdpSession, tabId: number): Promise<void> {
   const sessions = stateOf(tabId)?.sessions.values() ?? [];
   if ([...sessions].every(({ frameId }) => localFrame(tabId, frameId))) return;

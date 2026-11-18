@@ -48,12 +48,13 @@ async function boxShown(session: CdpSession, tabId: number, target: RefTarget): 
 
 // `ref` is met when the node of the ref is in the read, not `disabled`, and has a box.
 // The node is the same backend node id in the same session and document, also when
-// the tree changed around it. A read with no unit for its session, or with a new
-// document there, can never show it again, so the wait ends with stale_ref (spec
-// 17.3, Refs, item 2).
+// the tree changed around it. A read with no unit for its session and frame (a
+// same-process frame shares the session of its process, #164), or with a new document
+// there, can never show it again, so the wait ends with stale_ref (spec 17.3, Refs,
+// item 2).
 function refCheck(session: CdpSession, tabId: number, target: RefTarget, loaderId?: string): TreeCheck {
   return async (read) => {
-    const unit = read.units.find((each) => each.sessionId === target.sessionId);
+    const unit = read.units.find((each) => each.sessionId === target.sessionId && each.frameId === target.frameId);
     if (unit === undefined) throw new ToolError(staleSessionError());
     if (unit.loaderId !== loaderId) throw new ToolError(staleRefError());
     const node = unit.nodes.find((each) => each.backendDOMNodeId === target.backendNodeId);

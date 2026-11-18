@@ -181,6 +181,41 @@ test("after a frame session attaches or detaches, find reads the tree once", asy
   assert.deepEqual(again.cdp, []);
 });
 
+// A frame of the top process at FRAME_URL (#164): the frame map gives it, and it reads
+// with its frameId in the top session.
+function sameProcess(top: SessionTree, frame: SessionTree): SessionTree {
+  return (params: any) => (params?.frameId === "SAME" ? frame : top);
+}
+
+function frameNavigated(env: Env, id: string, loaderId: string) {
+  env.chrome.debugger.emit(TAB, "Page.frameNavigated", { frame: { id, parentId: "TOP", loaderId, url: FRAME_URL }, type: "Navigation" });
+}
+
+test("a match in a same-process frame has its frame id, and after that frame leaves the page find reads the tree once", async (t) => {
+  const env = await bootFind(t, {
+    top: sameProcess(root(...buttons("Pay")), rootAt(FRAME_URL, node("textbox", { name: "Pay amount" }))),
+  });
+  await env.mods.cdp.attach(CLIENT, TAB);
+  frameNavigated(env, "SAME", "L2");
+
+  const first = await find(env, "first", "pay");
+  assert.equal(env.mods.tree.resolveRef(TAB, "e2").frameId, "SAME");
+  const again = await find(env, "again", "pay");
+  env.chrome.debugger.emit(TAB, "Page.frameDetached", { frameId: "SAME", reason: "remove" });
+  const removed = await find(env, "removed", "pay");
+  const last = await find(env, "last", "pay");
+
+  assert.deepEqual(first.result.page.matches, [
+    { ref: "e1", role: "button", name: "Pay" },
+    { ref: "e2", role: "textbox", name: "Pay amount", frame: "f1" },
+  ]);
+  assert.deepEqual(first.cdp, [TREE, TREE]);
+  assert.deepEqual(again.cdp, []);
+  assert.deepEqual(removed.cdp, [TREE], "no frame event came, and the frame left the frame map");
+  assert.deepEqual(names(removed), ["Pay"]);
+  assert.deepEqual(last.cdp, []);
+});
+
 test("find gives the refs of read_page for the same nodes, and its refs resolve", async (t) => {
   const env = await bootFind(t, {
     top: root(node("StaticText", { name: "Pay with card" }), ...buttons("Cancel", "Pay now")),

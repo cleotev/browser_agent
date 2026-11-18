@@ -392,6 +392,52 @@ test("until ref in a frame session reads the box in that session", async (t) => 
   );
 });
 
+// A frame of the top process (#164): the frame map gives it, and it reads with its
+// frameId in the top session. The top document has a node with the backend id of the
+// frame node too, so a read of the wrong unit cannot meet the wait.
+test("until ref and until text in a same-process frame are met, and the box is read in the top session", async (t) => {
+  const env = await bootWait(t, {
+    top: (params: any) =>
+      params?.frameId === "SAME"
+        ? rootAt(FRAME_URL, node("button", { name: "Same go", backend: 21 }))
+        : root(node("button", { name: "A", backend: 21, props: [prop("disabled", true)] })),
+  });
+  await env.mods.cdp.attach(CLIENT, TAB);
+  navigated(env, { id: "TOP", loaderId: "L1" });
+  navigated(env, { id: "SAME", parentId: "TOP", loaderId: "L2", url: FRAME_URL });
+  const read = await readPage(env, "read");
+  assert.deepEqual(read.page.items[1], { ref: "e2", role: "button", name: "Same go", frame: "f1" });
+  boxes(env, SHOWN);
+
+  await startWait(env, "ref", { until: "ref", value: "e2" });
+  await startWait(env, "text", { until: "text", value: "Same go" });
+
+  const ref = responseTo(env.port, "ref");
+  assert.equal(ref.ok, true, JSON.stringify(ref.error));
+  assert.equal(ref.result.result.met, true);
+  assert.deepEqual(
+    sent(env, BOX).map(({ sessionId, params }) => ({ sessionId, params })),
+    [{ sessionId: undefined, params: { backendNodeId: 21 } }],
+  );
+  assert.equal(responseTo(env.port, "text").result.result.met, true);
+});
+
+test("until ref in a same-process frame returns stale_ref when that frame loads a new document", async (t) => {
+  const env = await bootWait(t, {
+    top: (params: any) => (params?.frameId === "SAME" ? rootAt(FRAME_URL, node("button", { name: "Same go", backend: 21 })) : root(...buttons("A"))),
+  });
+  await env.mods.cdp.attach(CLIENT, TAB);
+  navigated(env, { id: "SAME", parentId: "TOP", loaderId: "L2", url: FRAME_URL });
+  await readPage(env, "read");
+  boxes(env, EMPTY);
+
+  await startWait(env, "wait", { until: "ref", value: "e2" });
+  navigated(env, { id: "SAME", parentId: "TOP", loaderId: "L3", url: FRAME_URL });
+  const response = await untilAnswered(env, "wait");
+
+  assert.deepEqual(response.error, STALE_REF);
+});
+
 // --- idle
 
 test("until idle returns met true after two equal node counts", async (t) => {
