@@ -26,7 +26,7 @@ make gate-preflight   # the same, then scratch preflight
 
 Both write only to `test/gate/bin`, which git ignores. `GATE_BIN=<dir>` on the make line moves that folder. `make gate-tools` needs `swiftc`. The seven live targets, `gate-preflight`, `acceptance-chrome`, `investigate`, `investigate-m2`, `acceptance-lifecycle`, `acceptance-m2`, and `acceptance-m2-lifecycle`, first hold the display awake until their make ends. See [Display hold](#display-hold).
 
-Gate step G2 of M1 is the M1 investigation kit, and `make investigate` runs it after the preflight. `test/investigate/README.md` has the run guide. `make investigate-m2` runs the M2.1 investigation of spec 17.3 (#123) the same way, and `test/investigate/m2/README.md` has its guide. The gates of M2.1 have their own targets (#146). G1 of M2.1 is `make acceptance-m2`, which runs the preflight first, then builds the tools and runs `test/acceptance/m2_chrome.sh`. G2 of M2.1 is `make acceptance-m2-lifecycle`, which builds the tools and runs `test/acceptance/m2_lifecycle.sh` with no preflight. Run it after G1. `test/acceptance/M2.1.md` is the record form of both.
+Gate step G2 of M1 is the M1 investigation kit, and `make investigate` runs it after the preflight. `test/investigate/README.md` has the run guide. `make investigate-m2` runs the M2.1 investigation of spec 17.3 (#123) the same way, and `test/investigate/m2/README.md` has its guide. The gates of M2.1 have their own targets (#146): G1 of M2.1 is `make acceptance-m2`, and G2 of M2.1 is `make acceptance-m2-lifecycle`, which runs after G1. `test/README.md` has what each one runs, and `test/acceptance/M2.1.md` is the record form of both.
 
 ## Usage
 
