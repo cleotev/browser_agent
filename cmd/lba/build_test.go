@@ -1128,6 +1128,73 @@ func TestMakeInvestigateM2(t *testing.T) {
 	}
 }
 
+// The M2.1 gates of #146, as the tests above: stubs only, so the targets start no browser.
+// G1 runs the preflight, the tools of the chains, and investigate for row UC32. G2 runs
+// after G1, so it holds the display and builds the tools with no preflight. An outer
+// GATE_DRY_RUN=1 must not make a real case dry, and each dry case gives the script
+// --dry-run.
+func TestMakeAcceptanceM2(t *testing.T) {
+	t.Setenv("GATE_DRY_RUN", "")
+	for _, target := range []struct {
+		name, script, label string
+		tools               func(bin string) []string
+		preflight           bool
+	}{
+		{"acceptance-m2", "test/acceptance/m2_chrome.sh", "m2_chrome M1_BIN=$M1_BIN", func(bin string) []string {
+			return slices.Concat(preflightCalls(bin), []string{goBuildCall, tagLbaCall(bin), gateProbeServerCall(bin), gateVerdictCall(bin), investigateToolCall(bin)})
+		}, true},
+		{"acceptance-m2-lifecycle", "test/acceptance/m2_lifecycle.sh", "m2_lifecycle M1_BIN=$M1_BIN", func(bin string) []string {
+			return slices.Concat([]string{awakeCall, goBuildCall}, gateToolCalls(bin), []string{tagLbaCall(bin), gateProbeServerCall(bin), gateVerdictCall(bin)})
+		}, false},
+	} {
+		run := strings.Fields(target.label)[0] + " M1_BIN="
+		bed := func(t *testing.T, fail stubFail) *makeBed {
+			b := newMakeBed(t, bedOptions{})
+			writeStub(t, b.path(target.script), target.label, fail, "")
+			return b
+		}
+		t.Run(target.name, func(t *testing.T) {
+			for _, args := range [][]string{nil, {"-j2"}} {
+				b := bed(t, stubFail{})
+				if out, err := b.make(t, append([]string{target.name, "GATE_BIN=" + b.bin}, args...)...); err != nil {
+					t.Fatalf("make %v: %v\n%s", args, err, out)
+				}
+				b.wantCalls(t, append(target.tools(b.bin), run+b.bin)...)
+			}
+			b := bed(t, stubFail{"", 3})
+			b.wantFails(t, target.name, 3, "GATE_BIN="+b.bin)
+			b.wantCalls(t, append(target.tools(b.bin), run+b.bin)...)
+			if target.preflight {
+				b := bed(t, stubFail{})
+				writeStub(t, filepath.Join(b.bin, "scratch"), "scratch", stubFail{"preflight", 4}, "")
+				b.wantFails(t, target.name, 4, "GATE_BIN="+b.bin)
+				b.wantCalls(t, preflightCalls(b.bin)...)
+			}
+			for _, tc := range []struct{ env, line, wantDry, wantArg string }{
+				{"1", "", "1", "--dry-run"},
+				{"", "GATE_DRY_RUN=1", "1", "--dry-run"},
+				{"true", "", "true", ""},
+			} {
+				t.Setenv("GATE_DRY_RUN", tc.env)
+				b := bed(t, stubFail{})
+				writeStub(t, filepath.Join(b.bin, "scratch"), "scratch dry=$GATE_DRY_RUN", stubFail{}, "")
+				args := []string{target.name, "GATE_BIN=" + b.bin}
+				if tc.line != "" {
+					args = append(args, tc.line)
+				}
+				if out, err := b.make(t, args...); err != nil {
+					t.Fatalf("make %v: %v\n%s", args, err, out)
+				}
+				want := target.tools(b.bin)
+				if target.preflight {
+					want[slices.Index(want, "scratch preflight")] = "scratch dry=" + tc.wantDry + " preflight"
+				}
+				b.wantCalls(t, append(want, strings.TrimSpace(run+b.bin+" "+tc.wantArg))...)
+			}
+		})
+	}
+}
+
 // The calls are exact, so this also shows that no swiftc, no scratch, and no npm run:
 // the target works where the gate tools cannot.
 func TestMakeToolsize(t *testing.T) {

@@ -10,6 +10,7 @@ These tools let a gate subagent drive a real scratch Chrome and its native windo
 | `test/gate/internal/gatetest` | What the test packages share: `TestMain` setup, the fake Chrome log, and a fake app bundle. |
 | `test/gate/uidrive` | The `uidrive` program in Swift. It reads and drives the window of one pid. |
 | `test/gate/stubext` | Stub extension for the self-test. It connects to the host `lba.gate.stub`, never to `lba`. Its worker starts its run on `runtime.onStartup` or on a timer, as the bar study worker does. See [Preflight](#preflight). |
+| `test/gate/keystub` | Stub extension of row UC40 of G2 of M2.1 (#146). Its `commands` key claims `MacCtrl+Shift+S`, the key that `stop-agent` of LBA suggests, so an LBA set up after it in one profile gets no key. `m2_lifecycle.sh` sets it up first. |
 | `test/gate/awake.sh` | Holds the display awake while one pid lives. `make` runs it for each live gate target. See [Display hold](#display-hold). |
 | `test/gate/static_test.go` | Static checks of the tree and the release binary. |
 | `test/gate/awake_test.go` | The test of the display hold, on a fake run. |
@@ -23,7 +24,7 @@ make gate-tools       # builds uidrive and scratch
 make gate-preflight   # the same, then scratch preflight
 ```
 
-Both write only to `test/gate/bin`, which git ignores. `GATE_BIN=<dir>` on the make line moves that folder. `make gate-tools` needs `swiftc`. The five live targets, `gate-preflight`, `acceptance-chrome`, `investigate`, `investigate-m2`, and `acceptance-lifecycle`, first hold the display awake until their make ends. See [Display hold](#display-hold).
+Both write only to `test/gate/bin`, which git ignores. `GATE_BIN=<dir>` on the make line moves that folder. `make gate-tools` needs `swiftc`. The seven live targets, `gate-preflight`, `acceptance-chrome`, `investigate`, `investigate-m2`, `acceptance-lifecycle`, `acceptance-m2`, and `acceptance-m2-lifecycle`, first hold the display awake until their make ends. See [Display hold](#display-hold).
 
 Gate step G2 is the M1 investigation kit, and `make investigate` runs it after the preflight. `test/investigate/README.md` has the run guide. `make investigate-m2` runs the M2.1 investigation of spec 17.3 (#123) the same way, and `test/investigate/m2/README.md` has its guide.
 
