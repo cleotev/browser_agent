@@ -53,15 +53,12 @@ type pipeRun struct {
 	cdp   *cdpClient
 }
 
-// sameKeyFlag makes a flagged run encrypt the hashes of the tracked preferences with
-// the key of a normal start. With --user-data-dir, Chrome 158 uses a key bound to the
-// data folder (prefix v11), and a normal start uses the default key (prefix v10). The
-// normal start cannot check the v11 hashes, so it resets each tracked preference that
-// has a value: the extensions of the setup run and developer mode. test/gate/README.md
-// has the live runs under Chrome 158 and the tracked preferences (#196). An older
-// Chrome ignores a feature name that it does not know (from general knowledge).
-// Chrome keeps only the last --disable-features of an argv (from general knowledge,
-// unverified), so put any other feature to disable in this one flag.
+// sameKeyFlag makes a flagged run use the key of a normal start for the hashes of the
+// tracked preferences. With no flag, Chrome 158 resets the extensions of the setup run
+// at the next start. test/gate/README.md, "Chrome 158 and the tracked preferences"
+// (#196), has the live runs. Chrome keeps only the last --disable-features of an argv
+// (from general knowledge, unverified), so put any other feature to disable in this
+// one flag.
 const sameKeyFlag = "--disable-features=KeychainKeyProviderUserDataDirProtection"
 
 // pipeArgs returns the argv of a flagged run. These flags stay in test code. The

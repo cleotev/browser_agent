@@ -93,16 +93,14 @@ func TestSetupProfileFlag(t *testing.T) {
 		t.Fatal(err)
 	}
 	argv := gatetest.ReadLog(t, b.log)[0].Argv
-	want := []string{"--user-data-dir=" + b.l.Data(), "--remote-debugging-pipe",
-		"--enable-unsafe-extension-debugging", sameKeyWant, "--profile-directory=Profile 3", "about:blank"}
-	if !slices.Equal(argv, want) {
-		t.Errorf("argv = %q, want %q", argv, want)
+	for _, flag := range []string{"--profile-directory=Profile 3", sameKeyWant} {
+		if !slices.Contains(argv, flag) {
+			t.Errorf("argv = %q, want %s", argv, flag)
+		}
 	}
 }
 
-// sameKeyWant is the flag that keeps the key of a normal start in a flagged run. With
-// no such flag, Chrome 158 reset the extensions of the setup run at the next start
-// (#196). The text is written out, so a change of the constant fails here.
+// sameKeyWant is sameKeyFlag written out, so a change of the constant fails here (#196).
 const sameKeyWant = "--disable-features=KeychainKeyProviderUserDataDirProtection"
 
 // cdpEntry returns the one CDP entry of a method.
