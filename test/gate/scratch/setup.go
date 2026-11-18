@@ -60,6 +60,8 @@ type pipeRun struct {
 // has a value: the extensions of the setup run and developer mode. test/gate/README.md
 // has the live runs under Chrome 158 and the tracked preferences (#196). An older
 // Chrome ignores a feature name that it does not know (from general knowledge).
+// Chrome keeps only the last --disable-features of an argv (from general knowledge,
+// unverified), so put any other feature to disable in this one flag.
 const sameKeyFlag = "--disable-features=KeychainKeyProviderUserDataDirProtection"
 
 // pipeArgs returns the argv of a flagged run. These flags stay in test code. The

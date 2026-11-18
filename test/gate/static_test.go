@@ -43,6 +43,7 @@ const seamString = "LBA_TEST_CHROME_HOME"
 // harnessStrings must stay out of a release lba.
 var harnessStrings = []string{
 	"CFFIXED_USER_HOME", "--remote-debugging", "--enable-unsafe-extension-debugging", seamString,
+	"KeychainKeyProviderUserDataDirProtection", // The key flag of a flagged run (#196).
 }
 
 // bannedLine reports why a line can stop a program by name, or returns "".
