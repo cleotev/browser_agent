@@ -499,6 +499,9 @@ m1_at_exit() { cc2_server_stop; }
 # cc2_server serves test/pages, or the folder $1, which the M2.1 kit uses for a copy.
 cc2_server() {
   local err=$LBA_GATE_OUT/server.err n=0
+  # The redirect runs in the child, and a loaded child can open the file after the
+  # first read. That read would find no file, or the port of an earlier run (#179).
+  : > "$err"
   "$M1_BIN/server" --addr 127.0.0.1:0 --pages "${1:-$M1_ROOT/test/pages}" --log "$LBA_GATE_OUT/server.log" \
     < /dev/null > /dev/null 2> "$err" &
   CC2_SERVER_PID=$!
