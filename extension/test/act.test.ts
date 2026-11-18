@@ -31,7 +31,7 @@ import {
   tick,
   validateResult,
 } from "./fake_chrome.ts";
-import { type FakeDoc, fakePage, type PageOptions } from "./fake_page.ts";
+import { type FakeDoc, type FakeNode, fakePage, type PageOptions } from "./fake_page.ts";
 import { chromeFailure } from "./support.ts";
 import { holdFirst } from "./fake_chrome.ts";
 
@@ -308,10 +308,13 @@ test("a hit on another node gives covered with page.cover from the stored tree, 
   assert.deepEqual(response.error, COVERED);
   assert.deepEqual(response.page, { untrusted: true, cover: { role: "dialog", name: "Promo" } });
   // The scroll-box rule (Click, record item 13): the node is in view, so nothing scrolls,
-  // and the cover of the first hit stands with no second hit test.
+  // and the second hit test finds the same cover.
   assert.deepEqual(sent(run, "DOM.scrollIntoViewIfNeeded").map(({ params }) => params), [{ backendNodeId: 10 }]);
   assert.equal(run.docs.top.scrollY ?? 0, 0);
-  assert.equal(sent(run, "DOM.getNodeForLocation").length, 1);
+  assert.deepEqual(sent(run, "DOM.getNodeForLocation").map(({ params }) => params), [
+    { x: 140, y: 120 },
+    { x: 140, y: 120 },
+  ]);
   assert.deepEqual(run.mouse, []);
   assert.deepEqual(sent(run, MOUSE), []);
 });
@@ -615,9 +618,16 @@ test("a center still outside the viewport after the scroll gives bad_args, and n
 // bottom of the box, 160), and the page back to 0, so the center is then (49, 140).
 function boxPage(page = basePage()): Page {
   const [, button, span] = page.docs.top.nodes;
-  Object.assign(button, { box: [9, 1009, 80, 40], scroller: 40 });
-  Object.assign(span, { box: [13, 1013, 20, 20], scroller: 40 });
-  page.docs.top.nodes.splice(1, 0, { backend: 40, box: [8, 8, 302, 152], name: "DIV" });
+  button.box = [9, 1009, 80, 40];
+  span.box = [13, 1013, 20, 20];
+  return clipIn(page, 40, button, span);
+}
+
+// The scroll box `backend` at (8, 8), 302 by 152, clips `nodes`. It goes before them in
+// the node list, so they paint over it.
+function clipIn(page: Page, backend: number, ...nodes: FakeNode[]): Page {
+  for (const clipped of nodes) clipped.scroller = backend;
+  page.docs.top.nodes.splice(1, 0, { backend, box: [8, 8, 302, 152], name: "DIV" });
   return page;
 }
 
@@ -1602,9 +1612,9 @@ test("HOP UC12 type LBA-TYPED-1 on a text field sends DOM.focus, then 11 keyDown
 // the box as far as it goes, 879 px, and the page back to 0, so the center is (109, 145).
 test("type on a ref that a scroll box clips runs DOM.scrollIntoViewIfNeeded after the hit test misses, then focuses the field, with no covered", async (t) => {
   const page = fieldPage({ type: "text" });
-  page.docs.top.nodes[3].box = [9, 1009, 200, 30];
-  page.docs.top.nodes[3].scroller = 50;
-  page.docs.top.nodes.splice(1, 0, { backend: 50, box: [8, 8, 302, 152], name: "DIV" });
+  const field = page.docs.top.nodes[3];
+  field.box = [9, 1009, 200, 30];
+  clipIn(page, 50, field);
   const run = await bootType(t, page);
   await read(run);
 
@@ -2675,7 +2685,7 @@ test("a source that a cover hides at the scroll for the target gives covered, wi
   page.docs.top.nodes[1].box = [100, 600, 80, 40];
   page.docs.top.nodes[2].box = [104, 604, 20, 20];
   page.docs.top.nodes[3].box = [500, 880, 200, 40];
-  const cover = { backend: 95, box: [0, 550, 1000, 100] as [number, number, number, number], name: "DIV" };
+  const cover: FakeNode = { backend: 95, box: [0, 550, 1000, 100], name: "DIV" };
   const run = await bootAct(t, page, {
     row: DRAG_ROW,
     page: { onMouse: ({ type }) => void (type === "mouseWheel" && page.docs.top.nodes.push(cover)) },

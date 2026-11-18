@@ -118,16 +118,18 @@ export function fakePage(chrome: FakeChrome, docs: Record<string, FakeDoc>, opti
     return {};
   });
 
-  // The largest scrollTop of a scroll box: the bottom of the lowest node that it clips.
+  // The largest scrollTop of a scroll box: how far the lowest node that it clips ends
+  // below the bottom of the box.
   const maxScrollTop = (doc: FakeDoc, scroller: FakeNode): number => {
     const [, top, , height] = scroller.box!;
     const bottoms = doc.nodes.filter((node) => node.scroller === scroller.backend && node.box).map(({ box }) => box![1] + box![3]);
     return Math.max(0, ...bottoms.map((bottom) => bottom - top - height));
   };
 
-  // If needed, as Chrome: a node that its scroll box does not hold goes to the middle of
-  // the box, as far as the box scrolls, then a node that the viewport does not hold goes
-  // to its center.
+  // If needed: a node that its scroll box does not hold goes to the middle of the box, as
+  // far as the box scrolls, then a node that the viewport does not hold goes to its
+  // center. Chrome aligns a node that is partly in view to the nearest edge instead; the
+  // fake does not have that case.
   results.set("DOM.scrollIntoViewIfNeeded", ({ sessionId }: any, { backendNodeId }: any) => {
     const doc = docOf(sessionId);
     const node = nodeOf(doc, backendNodeId);
