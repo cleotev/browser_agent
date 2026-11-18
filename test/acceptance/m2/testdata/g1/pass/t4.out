@@ -1,0 +1,6 @@
+{"step":1,"kind":"wait","name":"/gate/out/g1/t4.go","status":"waiting","detail":"/gate/out/g1/t4.go"}
+{"step":1,"kind":"wait","name":"/gate/out/g1/t4.go","status":"resumed","detail":"/gate/out/g1/t4.go"}
+{"step":2,"kind":"call","name":"navigate","id":3,"status":"result","is_error":true,"text":"{\"events\":[],\"code\":\"ambiguous_browser\",\"message\":\"Two browsers are connected and the call names none.\",\"fix\":\"Call browser_status, then pass browser.\",\"source\":\"builtin\"}"}
+{"step":3,"kind":"wait","name":"/gate/out/g1/t4.done","status":"waiting","detail":"/gate/out/g1/t4.done"}
+{"step":3,"kind":"wait","name":"/gate/out/g1/t4.done","status":"resumed","detail":"/gate/out/g1/t4.done"}
+{"kind":"end","steps":3,"answered":3,"missing":0,"exit_code":0}

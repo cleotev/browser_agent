@@ -1,0 +1,5 @@
+method bytes/4 rounded up
+measured screenshot=off tools=11 bytes=6483 tokens=1621
+measured screenshot=on tools=12 bytes=6899 tokens=1725
+projection screenshot=off tools=13 bytes=7172 tokens=1793 over_budget=false
+projection screenshot=on tools=14 bytes=7588 tokens=1897 over_budget=false

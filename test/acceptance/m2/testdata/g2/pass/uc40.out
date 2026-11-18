@@ -1,0 +1,4 @@
+{"step":1,"kind":"call","name":"browser_status","id":2,"status":"result","is_error":false,"text":"{\"events\":[],\"browser\":{\"name\":\"Google Chrome\",\"os\":\"macOS\",\"host\":\"gatehost\",\"profile\":\"Default\",\"label\":\"Home\",\"chrome_version\":\"157.0.8103.79\"},\"result\":{\"paired\":true,\"protocol_version\":2,\"extension_version\":\"0.1.0\",\"group\":[],\"permissions\":\"loopback only (M2.1)\",\"stopped\":false}}"}
+{"step":2,"kind":"wait","name":"/gate/out/g2/uc40.done","status":"waiting","detail":"/gate/out/g2/uc40.done"}
+{"step":2,"kind":"wait","name":"/gate/out/g2/uc40.done","status":"resumed","detail":"/gate/out/g2/uc40.done"}
+{"kind":"end","steps":2,"answered":2,"missing":0,"exit_code":0}

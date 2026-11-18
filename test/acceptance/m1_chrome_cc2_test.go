@@ -251,7 +251,7 @@ func TestGateNoRawJQOnProbeOutput(t *testing.T) {
 	for file, want := range map[string]int{
 		"m1_chrome.sh": 0, "m1_lifecycle.sh": 0, filepath.Join("..", "investigate", "run.sh"): 2,
 		filepath.Join("m2", "cc2.sh"): 0, filepath.Join("m2", "cc6.sh"): 0,
-		filepath.Join("m2", "cc1.sh"): 0,
+		filepath.Join("m2", "cc1.sh"): 0, "m2_chrome.sh": 0, "m2_lifecycle.sh": 0,
 	} {
 		got := 0
 		for _, line := range strings.Split(strings.ReplaceAll(cc2Read(t, file), "\\\n", " "), "\n") {

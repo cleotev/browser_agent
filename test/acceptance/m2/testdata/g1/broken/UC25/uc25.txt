@@ -1,0 +1,9 @@
+=== RUN   TestActionTableRefusals
+--- PASS: TestActionTableRefusals (0.01s)
+--- FAIL: TestActRefForms (0.01s)
+--- PASS: TestM22ValuesRefused (0.01s)
+--- PASS: TestLoopActFourthRefused (0.01s)
+--- PASS: TestMCPActRefNoEnvelope (0.01s)
+--- PASS: TestMCPActFourthRefused (0.01s)
+FAIL
+FAIL  	github.com/cleotev/browser_agent/internal/daemon	1.234s

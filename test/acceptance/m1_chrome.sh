@@ -7,9 +7,10 @@
 # --dry-run prints the prerequisites and each step, and touches no tool. A real run
 # starts Chrome, and make acceptance-chrome is the way to it.
 #
-# test/investigate/run.sh, test/investigate/m2/run.sh, and the chain scripts
-# test/acceptance/m2/cc*.sh source this file to use the frame, and each runs its own
-# section. A sourced copy runs no step. A sourcing script can replace m1_at_exit,
+# test/investigate/run.sh, test/investigate/m2/run.sh, the chain scripts
+# test/acceptance/m2/cc*.sh, and the M2.1 gate scripts test/acceptance/m2_chrome.sh and
+# m2_lifecycle.sh source this file to use the frame, and each runs its own section. A
+# sourced copy runs no step. A sourcing script can replace m1_at_exit,
 # m1_row, and cc2_prepare, and it can set M1_SECTIONS, M1_SOFT, and M1_NOTE_MAX after
 # the source.
 #
@@ -22,8 +23,11 @@
 #           The sections to run, in order. Each name has a <name>_steps function. A
 #           test of one section names only that section, so a new section does not
 #           change it. A section can also have a <name>_prereqs function, which
-#           prints its own PREREQ lines in both modes. The default holds every
-#           section, CC2 first, because CC1 needs what its launch and bind prove.
+#           prints its own PREREQ lines in both modes, and a <name>_after function,
+#           which runs its steps after END in both modes: test/acceptance/m2_chrome.sh
+#           and m2_lifecycle.sh run there the chain scripts, which each make their own
+#           scratch run. The default holds every section, CC2 first, because CC1 needs
+#           what its launch and bind prove.
 # M1_SETTLE, M1_STOP_TRIES, M1_READY_TRIES, M1_BUTTON_WAIT, M1_PANEL_TRIES, M1_PANEL_POLL
 #           The wait for a host link, in seconds, the tries of 0.2 s for a probe to
 #           end, the tries of one browser_status for the first host link, the
@@ -52,6 +56,26 @@ M1_CHROME_DIR='Library/Application Support/Google/Chrome'
 M1_FILE= # The path of the last m1_scratch_file.
 
 m1_scratch() { "$M1_BIN/scratch" "$@"; }
+
+# m1_size prints the size of a file in bytes, 0 for no file. m1_since <file> <bytes> prints
+# the part of a file after its first bytes. The audit log and the server log outlive a
+# step, so a script keeps only the lines that a step added. m1_audit_file is the audit log
+# of the daemons of the run. The M2.1 gate scripts use them, and the chain scripts still
+# have their own copies.
+m1_size() {
+  if [ -f "$1" ]; then
+    wc -c < "$1" | tr -d ' '
+  else
+    printf '0\n'
+  fi
+}
+
+m1_since() {
+  [ -f "$1" ] || return 0
+  tail -c "+$(($2 + 1))" -- "$1"
+}
+
+m1_audit_file() { printf '%s/state/audit.jsonl' "${LBA_TEST_ROOT:?}"; }
 
 # m1_scrub prints its text as one line for a row, which must stay one row. The table
 # gets committed, so fixed words replace the home path and the host name. This comes
@@ -1377,6 +1401,11 @@ m1_main() {
     "${section}_steps"
   done
   m1_step END "scratch stop --pass shows that the real Chrome stayed untouched" m1_end
+  for section in $M1_SECTIONS; do
+    if declare -F "${section}_after" > /dev/null; then
+      "${section}_after"
+    fi
+  done
   if [ "$M1_FAILED" != 0 ]; then
     printf 'FAIL run: %s steps failed\n' "$M1_FAILED"
     exit 1
