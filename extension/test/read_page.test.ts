@@ -822,6 +822,40 @@ test("a frame that the frame map puts in the top process while its frame session
   ]);
 });
 
+test("a new top document drops the same-process frames of the old one, also under an old top frame id, and a navigated frame drops the frames under it", async (t) => {
+  const env = await bootRead(t);
+  useTrees(env, {
+    top: sameTrees({
+      DEEP: rootAt(SAME_URL, node("button", { name: "Deep", backend: 51 })),
+      NEXT: rootAt(SAME_URL, node("button", { name: "Next", backend: 52 })),
+    }),
+  });
+  await env.mods.cdp.attach(CLIENT, TAB);
+  navigated(env, { id: "TOP", loaderId: "L1" });
+  sameFrame(env);
+  sameFrame(env, "DEEP", "L4", "SAME");
+
+  sameFrame(env, "SAME", "L5"); // SAME loads a new document: DEEP was in the old one.
+  const afterFrame = await itemsOf(env, "after-frame", { filter: "interactive" });
+  navigated(env, { id: "TOP-2", loaderId: "L6" }); // A new top document, with a new frame id.
+  const afterTop = await itemsOf(env, "after-top", { filter: "interactive" });
+  sameFrame(env, "NEXT", "L7", "TOP-2");
+  const afterNext = await itemsOf(env, "after-next", { filter: "interactive" });
+
+  assert.deepEqual(afterFrame.map((item: any) => item.name), ["Same page", "Frame name", "Frame alert"]);
+  assert.deepEqual(afterTop.map((item: any) => item.name), ["Same page"]);
+  assert.deepEqual(afterNext.map((item: any) => [item.name, item.frame]), [
+    ["Same page", undefined],
+    ["Next", "f2"],
+  ]);
+  assert.equal(env.mods.tabState.frameOf(TAB, "DEEP"), undefined);
+  assert.deepEqual(
+    treeParams(env).filter(([, params]) => params !== undefined),
+    [[undefined, { frameId: "SAME" }], [undefined, { frameId: "NEXT" }]],
+    "no read of a frame of an old document",
+  );
+});
+
 test("the root frame of the top session and of a frame session never read with a frameId", async (t) => {
   const env = await bootRead(t);
   useTrees(env, {

@@ -422,6 +422,32 @@ test("until ref and until text in a same-process frame are met, and the box is r
   assert.equal(responseTo(env.port, "text").result.result.met, true);
 });
 
+test("until ref in a same-process frame reads again after a read that Chrome refuses for that frame, and is met", async (t) => {
+  let refuse = false;
+  const env = await bootWait(t, {
+    top: (params: any) => {
+      if (params?.frameId !== "SAME") return root(...buttons("A"));
+      if (refuse) {
+        refuse = false;
+        throw new Error("Frame with the given frameId is not found.");
+      }
+      return rootAt(FRAME_URL, node("button", { name: "Same go", backend: 21 }));
+    },
+  });
+  await env.mods.cdp.attach(CLIENT, TAB);
+  navigated(env, { id: "SAME", parentId: "TOP", loaderId: "L2", url: FRAME_URL });
+  await readPage(env, "read");
+  boxes(env, SHOWN);
+  refuse = true;
+
+  await startWait(env, "wait", { until: "ref", value: "e2" });
+  const response = await untilAnswered(env, "wait");
+
+  assert.equal(response.ok, true, JSON.stringify(response.error));
+  assert.equal(response.result.result.met, true);
+  assert.equal(response.result.result.waited_ms, 300, "met by the second read");
+});
+
 test("until ref in a same-process frame returns stale_ref when that frame loads a new document", async (t) => {
   const env = await bootWait(t, {
     top: (params: any) => (params?.frameId === "SAME" ? rootAt(FRAME_URL, node("button", { name: "Same go", backend: 21 })) : root(...buttons("A"))),

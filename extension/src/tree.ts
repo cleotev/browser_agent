@@ -493,11 +493,17 @@ export function findMatches(table: RefTable, query: string, max: number): PageMa
 
 // The session and the frame of a row are still the ones that it was read in. A frame
 // that left the frame map is gone, also a same-process frame of the top session.
-function inPlace(state: TabState, row: Row): boolean {
+function inPlace(state: TabState, row: Pick<Row, "sessionId" | "frameId">): boolean {
   if (row.sessionId !== undefined && !state.sessions.has(row.sessionId)) return false;
   if (row.frameId === undefined) return true;
   const frame = state.frames.get(row.frameId);
   return frame !== undefined && frame.sessionId === row.sessionId;
+}
+
+// The frame of a ref is still in place, for a wait that reads the tree again.
+export function framePresent(tabId: number, target: Pick<Row, "sessionId" | "frameId">): boolean {
+  const state = stateOf(tabId);
+  return state !== undefined && inPlace(state, target);
 }
 
 // A ref of the stored tree of the current link, or stale_ref (spec 17.3, Refs, item 2).

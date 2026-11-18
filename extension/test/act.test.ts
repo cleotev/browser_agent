@@ -530,6 +530,27 @@ test("a point on an <iframe> hits the node in the frame session", async (t) => {
   assert.deepEqual(pointOf(presses(run)[0]), { x: 310, y: 265 });
 });
 
+test("a hit on a host with one text node in a <slot> of the target and one in a <slot> of a cover gives covered", async (t) => {
+  const page = slotPage();
+  // The host holds "Slotted label" (93), which the <slot> of the button holds, and "Ad"
+  // (99), which the <slot> (98) of a cover <div> (97) in the same shadow root holds.
+  page.docs.top.nodes.find((entry) => entry.backend === 91)!.kids = [92, 97];
+  page.docs.top.nodes.find((entry) => entry.backend === 90)!.kids = [93, 99];
+  page.docs.top.nodes.push(
+    { backend: 97, name: "DIV", kids: [98] },
+    { backend: 98, name: "SLOT", attrs: { name: "ad" }, slotted: [99] },
+    { backend: 99, name: "#text", text: "Ad" },
+  );
+  const run = await bootAct(t, page);
+  await read(run);
+
+  const response = await act(run, "covered", { action: "click", ref: "e2" });
+
+  assert.deepEqual(response.error, COVERED);
+  assert.deepEqual(response.page.cover, { role: "lba-slot", name: "" });
+  assert.deepEqual(sent(run, MOUSE), []);
+});
+
 // A frame of the top process (#164) at SAME_URL: its <iframe> (backend 75) at (200, 350),
 // and in it the button "In same" (76) at (250, 400), 100 by 30. DOM.getBoxModel of a
 // node of a same-process frame gives the top viewport (from general knowledge), so its

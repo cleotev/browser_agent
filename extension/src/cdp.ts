@@ -543,11 +543,34 @@ function frameRemoved(state: TabState, params: Params): void {
   if (params.reason !== "swap") state.frames.delete(text(params.frameId));
 }
 
+// A navigation replaces the document of a frame, so the frames of its session under it
+// leave the map (#164), as Puppeteer drops the child frames of a navigated frame (from
+// general knowledge). A new top document drops every frame of the top session with a
+// parent, also under an old top frame id. The frames of the new document come back
+// with their own Page.frameNavigated, and frame sessions go with their detach events.
+// So a frame of an old document whose Page.frameDetached never came, as after a
+// navigation to another process, is not read again.
+function dropUnder(state: TabState, id: string, sessionId: string | undefined, top: boolean): void {
+  const under = new Set([id]);
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const [frameId, frame] of state.frames) {
+      if (under.has(frameId) || frame.sessionId !== sessionId || frame.parentId === undefined) continue;
+      if (!top && !under.has(frame.parentId)) continue;
+      under.add(frameId);
+      grew = true;
+    }
+  }
+  under.delete(id);
+  for (const frameId of under) state.frames.delete(frameId);
+}
+
 function frameNavigated(state: TabState, params: Params, sessionId?: string): void {
   const frame = objectOf(params.frame);
   const id = text(frame.id);
   if (id === "") return;
   const parentId = text(frame.parentId) || undefined;
+  dropUnder(state, id, sessionId, sessionId === undefined && parentId === undefined);
   state.frames.set(id, {
     url: text(frame.url),
     loaderId: text(frame.loaderId) || undefined,

@@ -243,16 +243,21 @@ function nodesUnder(root: DomNode): DomNode[] {
   return nodes;
 }
 
-// The backend node ids under a described node.
-function descendants(root: DomNode): Set<number> {
+// The backend node ids of described nodes.
+function idsOf(nodes: DomNode[]): Set<number> {
   const ids = new Set<number>();
-  for (const { backendNodeId } of nodesUnder(root)) if (isNumber(backendNodeId)) ids.add(backendNodeId);
+  for (const { backendNodeId } of nodes) if (isNumber(backendNodeId)) ids.add(backendNodeId);
   return ids;
 }
 
-// The nodes that the <slot> elements of a described subtree hold, the root included.
-function slottedIn(root: DomNode): DomNode[] {
-  return [root, ...nodesUnder(root)].flatMap(({ distributedNodes }) =>
+// The backend node ids under a described node.
+function descendants(root: DomNode): Set<number> {
+  return idsOf(nodesUnder(root));
+}
+
+// The nodes that the <slot> elements among described nodes hold.
+function slottedIn(nodes: DomNode[]): DomNode[] {
+  return nodes.flatMap(({ distributedNodes }) =>
     Array.isArray(distributedNodes) ? distributedNodes.map((entry) => objectOf(entry) as DomNode) : [],
   );
 }
@@ -449,7 +454,7 @@ function coverOf(tabId: number, hit: NodeRef, described: DomNode): PageCover {
 // by holding it), or in the flat tree of the target (#164). The subtree of the target
 // is read once for the hit test.
 class Reach {
-  private subtree?: { root: DomNode; ids: Set<number> };
+  private subtree?: { root: DomNode; nodes: DomNode[]; ids: Set<number> };
   private flat?: { ids: Set<number>; texts: Set<number> };
 
   constructor(
@@ -458,10 +463,11 @@ class Reach {
     readonly target: NodeRef,
   ) {}
 
-  private async targetTree(): Promise<{ root: DomNode; ids: Set<number> }> {
+  private async targetTree(): Promise<{ root: DomNode; nodes: DomNode[]; ids: Set<number> }> {
     if (this.subtree === undefined) {
       const root = await describe(this.session, this.tabId, this.target, true);
-      this.subtree = { root, ids: descendants(root) };
+      const nodes = nodesUnder(root);
+      this.subtree = { root, nodes, ids: idsOf(nodes) };
     }
     return this.subtree;
   }
@@ -486,10 +492,10 @@ class Reach {
   // the page is not in it.
   private async flatTree(): Promise<{ ids: Set<number>; texts: Set<number> }> {
     if (this.flat !== undefined) return this.flat;
-    const { root, ids: own } = await this.targetTree();
+    const { root, nodes, ids: own } = await this.targetTree();
     const ids = new Set(own);
     const texts = new Set<number>();
-    for (let slotted = slottedIn(root); slotted.length > 0; ) {
+    for (let slotted = slottedIn([root, ...nodes]); slotted.length > 0; ) {
       const elements: number[] = [];
       for (const { backendNodeId, nodeType } of slotted) {
         if (!isNumber(backendNodeId) || ids.has(backendNodeId)) continue;
@@ -501,8 +507,9 @@ class Reach {
       slotted = [];
       for (const subtree of subtrees) {
         if (subtree === undefined) continue;
-        for (const id of descendants(subtree)) ids.add(id);
-        slotted.push(...slottedIn(subtree));
+        const under = nodesUnder(subtree);
+        for (const id of idsOf(under)) ids.add(id);
+        slotted.push(...slottedIn([subtree, ...under]));
       }
     }
     this.flat = { ids, texts };
@@ -518,16 +525,19 @@ class Reach {
     }
   }
 
-  // A hit in the flat tree of the target, or the host of a text node that a <slot> of it
+  // A hit in the flat tree of the target, or a host whose text nodes a <slot> of it
   // holds: DOM.getNodeForLocation gives the parent of a hit text node (Chromium
   // `inspector_dom_agent.cc`, from general knowledge), and the parent of a slotted text
-  // node is its host, as for the slot button of m2/shadow.html (the I3 record). The
+  // node is its host, as for the slot button of m2/shadow.html (the I3 record). Each
+  // text node of the host must be in the flat tree, because the hit can be a text node
+  // that a <slot> outside the target holds, as in a cover of the same shadow root. The
   // children of the hit come with its DOM.describeNode, whose depth is 1 by default
-  // (the CDP docs).
+  // (the CDP docs), with no text node of white space only.
   async slotted(hit: NodeRef, described: DomNode): Promise<boolean> {
     const { ids, texts } = await this.flatTree();
     if (ids.has(hit.backendNodeId)) return true;
-    return childrenOf(described).some(({ backendNodeId }) => isNumber(backendNodeId) && texts.has(backendNodeId));
+    const own = childrenOf(described).filter(({ nodeType }) => nodeType === TEXT_NODE);
+    return own.length > 0 && own.every(({ backendNodeId }) => isNumber(backendNodeId) && texts.has(backendNodeId));
   }
 }
 
