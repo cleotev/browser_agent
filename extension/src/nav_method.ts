@@ -101,7 +101,9 @@ export function sameUrl(url: string | undefined, target: string): boolean {
 // link of the top document in the stored tree whose `url` property is the target, if
 // its row is of the current document (the loader check of rowOf) and the top page is on
 // a loopback host. A link in a frame loads its frame, so only the top document counts.
-// With no such row, nothing is read, so navigate sends what M1 sent.
+// A target that is the page URL already goes direct, because the URL check after the
+// click could not tell a click that loaded nothing. With no such row, nothing is read,
+// so navigate sends what M1 sent.
 export async function linkTo(tabId: number, target: string): Promise<Link | undefined> {
   const href = hrefOf(target);
   if (href === undefined) return undefined;
@@ -109,7 +111,8 @@ export async function linkTo(tabId: number, target: string): Promise<Link | unde
     (entry) => entry.role === "link" && entry.sessionId === undefined && entry.frameId === undefined && hrefOf(entry.url) === href,
   );
   if (row === undefined || rowOf(tabId, undefined, row.backendNodeId) === undefined) return undefined;
-  if (!isLoopback((await readTab(tabId)).url)) return undefined;
+  const { url } = await readTab(tabId);
+  if (!isLoopback(url) || sameUrl(url, target)) return undefined;
   return { ref: row.ref, node: { backendNodeId: row.backendNodeId } };
 }
 

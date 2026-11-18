@@ -3022,9 +3022,9 @@ function link(name: string, backend: number, url: string): Shape {
 }
 
 // The links of m2/nav.html: "Plain link" (e1) at (8, 16), 70 by 18, so its center is
-// (43, 25), with `target` when given; "New tab link" (e2) with target=_blank; and
+// (43, 25), with the attributes `attrs`; "New tab link" (e2) with target=_blank; and
 // "Covered link" (e3) at (40, 240), under the band link-cover (0, 200, 1000 by 100).
-function navPage(target?: string): Page {
+function navPage(attrs: Record<string, string> = {}): Page {
   return {
     docs: {
       top: {
@@ -3032,7 +3032,7 @@ function navPage(target?: string): Page {
         height: 700,
         nodes: [
           { backend: 2, box: [0, 0, 1000, 700], name: "BODY" },
-          { backend: 10, box: [8, 16, 70, 18], name: "A", attrs: target === undefined ? {} : { target } },
+          { backend: 10, box: [8, 16, 70, 18], name: "A", attrs },
           { backend: 12, box: [8, 50, 100, 18], name: "A", attrs: { target: "_blank" } },
           { backend: 14, box: [40, 240, 90, 18], name: "A" },
           { backend: 16, box: [0, 200, 1000, 100], name: "DIV" },
@@ -3123,7 +3123,7 @@ test("HOP UC20 navigate to the href of a link of a loopback page clicks it with 
 
 for (const target of ["", "_self", "_TOP", "_parent"]) {
   test(`a link with target ${JSON.stringify(target)} loads in its tab, so navigate clicks it with method link_click`, async (t) => {
-    const page = navPage(target);
+    const page = navPage({ target });
     const run: Run = await bootLink(t, page, { onMouse: onRelease(() => land(run, page, PLAIN_URL)) });
 
     const response = await go(run, "nav", PLAIN_URL);
@@ -3193,7 +3193,7 @@ test("the target=_blank link of nav.html gives method direct with no Input comma
 
 for (const target of ["_BLANK", "side"]) {
   test(`a link with target ${target} gives method direct with no Input command`, async (t) => {
-    const run = await bootLink(t, navPage(target));
+    const run = await bootLink(t, navPage({ target }));
     const from = sent(run).length;
 
     const response = await go(run, "nav", PLAIN_URL);
@@ -3360,5 +3360,45 @@ test("a Stop during the link_click wait ends navigate with stopped, and no Page.
   await advance(run, 2_000);
 
   assert.equal(responseTo(run.port, "nav").error.code, "stopped");
+  assert.deepEqual(loads(run), []);
+});
+
+test("a link with a download attribute gives method direct with no Input command, so the file is not saved twice", async (t) => {
+  const run = await bootLink(t, navPage({ download: "" }));
+  const from = sent(run).length;
+
+  const response = await go(run, "nav", PLAIN_URL);
+
+  assert.deepEqual(response.result.result, { status: "complete", method: "direct" });
+  assert.deepEqual(methodsFrom(run, from), ["DOM.describeNode", NAVIGATE]);
+  assert.deepEqual(run.mouse, []);
+});
+
+test("a link to the page url itself gives method direct with no DOM command, because the url check could not see a click that loads nothing", async (t) => {
+  const page = navPage();
+  page.trees.top = rootAt(NAV_URL, link("Again", 10, NAV_URL));
+  const run = await bootLink(t, page);
+  const from = sent(run).length;
+
+  const response = await go(run, "nav", NAV_URL);
+
+  assert.deepEqual(response.result.result, { status: "complete", method: "direct" });
+  assert.deepEqual(methodsFrom(run, from), [NAVIGATE]);
+});
+
+test("a stale_ref of the quiet wait after the press fails navigate, and the target does not load a second time", async (t) => {
+  const page = navPage();
+  const run: Run = await bootLink(t, page, {
+    onMouse: onRelease(() => {
+      run.chrome.debugger.results.set(TREE, () => {
+        throw chromeFailure("No node found for given backend id", "json");
+      });
+    }),
+  });
+
+  const response = await go(run, "nav", PLAIN_URL);
+
+  assert.equal(response.error.code, "stale_ref");
+  assert.equal(presses(run).length, 2, "the click went out");
   assert.deepEqual(loads(run), []);
 });

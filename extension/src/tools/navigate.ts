@@ -55,8 +55,19 @@ async function load(session: CdpSession, tabId: number, target: string): Promise
   }
 }
 
+// A link whose click loads its url in the tab: a `target` of IN_TAB, and no `download`
+// attribute, because that click saves the file and loads no page, so a fallback would
+// save it twice.
 function staysInTab(link: DomNode): boolean {
-  return IN_TAB.has((attributeOf(link, "target") ?? "").toLowerCase());
+  return IN_TAB.has((attributeOf(link, "target") ?? "").toLowerCase()) && attributeOf(link, "download") === undefined;
+}
+
+// A click that did not go out. Only the target check and the aim throw it, so a code of
+// MISSED after the press (the quiet wait) fails the call and loads nothing again.
+class Missed extends Error {}
+
+function missedClick(thrown: unknown): never {
+  throw MISSED.has(codeOf(thrown) ?? "") ? new Missed() : thrown;
 }
 
 // The value of `work`, or undefined for a click that did not go out.
@@ -64,7 +75,7 @@ async function unlessMissed<T>(work: Promise<T>): Promise<T | undefined> {
   try {
     return await work;
   } catch (thrown) {
-    if (MISSED.has(codeOf(thrown) ?? "")) return undefined;
+    if (thrown instanceof Missed) return undefined;
     throw thrown;
   }
 }
@@ -79,11 +90,12 @@ async function unlessMissed<T>(work: Promise<T>): Promise<T | undefined> {
 // (spec 17.3, Dialogs, item 8), and nothing loads after it.
 async function clickLink(session: CdpSession, call: ToolCall, link: Link, target: string): Promise<boolean> {
   const tabId = call.args.tab_id as number;
-  const described = await unlessMissed(describe(session, tabId, link.node));
+  const described = await unlessMissed(describe(session, tabId, link.node).catch(missedClick));
   if (described === undefined || !staysInTab(described)) return false;
   const raced = await unlessMissed(
     runSteps(session, call, async () => {
-      await clickAt(session, tabId, (await aimRef(session, tabId, link.ref, link.node)).at);
+      const { at } = await aimRef(session, tabId, link.ref, link.node).catch(missedClick);
+      await clickAt(session, tabId, at);
     }),
   );
   if (raced === undefined) return false;
