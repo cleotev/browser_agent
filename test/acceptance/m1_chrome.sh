@@ -502,6 +502,7 @@ cc2_server() {
   # The redirect runs in the child, and a loaded child can open the file after the
   # first read. That read would find no file, or the port of an earlier run (#179).
   : > "$err"
+  CC2_PORT=
   "$M1_BIN/server" --addr 127.0.0.1:0 --pages "${1:-$M1_ROOT/test/pages}" --log "$LBA_GATE_OUT/server.log" \
     < /dev/null > /dev/null 2> "$err" &
   CC2_SERVER_PID=$!
