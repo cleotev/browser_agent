@@ -15,6 +15,7 @@ export type FakeNode = {
   content?: Box; // The content box, else the box.
   name?: string; // The node name, "DIV" by default.
   attrs?: Record<string, string>;
+  attrList?: string[]; // The flat attribute list in place of attrs, as two pairs with one name.
   text?: string; // The nodeValue of a text node (name "#text").
   kids?: number[]; // Child backend ids, for describeNode with depth -1.
   frameId?: string; // A frame owner.
@@ -64,7 +65,7 @@ export function fakePage(chrome: FakeChrome, docs: Record<string, FakeDoc>, opti
     backendNodeId: node.backend,
     nodeName: node.name ?? "DIV",
     ...(node.text === undefined ? {} : { nodeValue: node.text }),
-    attributes: Object.entries(node.attrs ?? {}).flat(),
+    attributes: node.attrList ?? Object.entries(node.attrs ?? {}).flat(),
     ...(node.frameId === undefined ? {} : { frameId: node.frameId }),
     ...(depth === 0 || node.kids === undefined
       ? {}

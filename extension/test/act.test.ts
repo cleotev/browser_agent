@@ -1497,6 +1497,12 @@ const PASSWORDS: [string, (run: Run) => Promise<object>][] = [
   ["type PASSWORD as a script wrote it", async (run) => ((run.docs.top.nodes[3].attrs = { type: "PASSWORD" }), { ref: "e2" })],
   ["a type that a script changed to password after the read", async (run) => ((run.docs.top.nodes[3].attrs = { type: "password" }), { ref: "e2" })],
   ["a point on a password field", async (run) => ((run.docs.top.nodes[3].attrs = { type: "password" }), { point: { x: 200, y: 315 } })],
+  // A namespaced `type` with no prefix comes under the plain name (the record of #175).
+  ["a namespaced type text before type password", async (run) => ((run.docs.top.nodes[3].attrList = ["type", "text", "type", "password"]), { ref: "e2" })],
+  [
+    "type PASSWORD before a namespaced type text, at a point",
+    async (run) => ((run.docs.top.nodes[3].attrList = ["type", "PASSWORD", "type", "text"]), { point: { x: 200, y: 315 } }),
+  ],
 ];
 
 for (const [name, target] of PASSWORDS) {
@@ -1694,6 +1700,210 @@ test("a point on a node that is not in the stored tree gives bad_args with no pa
     code: "bad_args",
     message: "The node at the point is not a text field.",
     fix: "The node at the point is not a text field. type needs a textbox. Call find to get one.",
+    source: "builtin",
+  });
+  assert.deepEqual(keyInput(run), []);
+});
+
+// --- The fixes of the review of PR #173 (#175; spec 17.3, Type and key, the record of
+// #175): the guard of the focused frame for key with no target, the D44 checks of a
+// point, and an INPUT type that HTML does not know. The namespaced `type` is in
+// PASSWORDS.
+
+const FOCUSED = { props: [prop("focused", true)] };
+const FOCUS_UNKNOWN = {
+  code: "bad_args",
+  message: "LBA cannot find the focused node.",
+  fix: "LBA cannot find the focused node. Use key with a ref or a point.",
+  source: "builtin",
+};
+
+// adPage with the AX state `focused` on the top button, on the top document, on the
+// <iframe> of example.com and the button "Ad" in it, or on no node.
+function focusPage(focus: "button" | "root" | "frame" | "none"): Page {
+  const page = adPage();
+  const on = (where: typeof focus) => (focus === where ? FOCUSED : {});
+  const top = root(node("button", { name: "Press me", backend: 10, ...on("button") }), node("Iframe", { backend: 55, ...on("frame") }));
+  page.trees.top = focus === "root" ? { ...top, props: [...top.props!, ...FOCUSED.props] } : top;
+  page.trees.s2 = rootAt(AD_URL, node("button", { name: "Ad", backend: 70, ...on("frame") }));
+  return page;
+}
+
+test("HOP key with no target after a Tab that moved the focus into an example.com frame gives site_not_allowed, and no key event goes out", async (t) => {
+  const run = await bootType(t, focusPage("button"));
+  await attachFrame(run, "s2", AD_URL);
+  await read(run);
+  const tab = await act(run, "tab", { action: "key", ref: "e1", key: "Tab" });
+  assert.equal(tab.ok, true, JSON.stringify(tab.error));
+  Object.assign(run.trees, focusPage("frame").trees); // The Tab moved the focus to "Ad".
+  const keys = sent(run, KEY).length;
+
+  const response = await act(run, "enter", { action: "key", key: "Enter" });
+
+  assert.deepEqual(response.error, GUARD);
+  assert.equal(sent(run, KEY).length, keys, "no key event after the Tab");
+  assert.deepEqual(sent(run, "DOM.describeNode").at(-1)?.params, { backendNodeId: 55 }, "the focused <iframe> names the frame");
+});
+
+for (const focus of ["button", "root"] as const) {
+  test(`key with no target and the focus on the top ${focus === "root" ? "document" : "button"} reads the tree, then sends the key, with an example.com frame on the page`, async (t) => {
+    const run = await bootType(t, focusPage(focus));
+    await attachFrame(run, "s2", AD_URL);
+    const before = sent(run).length;
+
+    const response = await act(run, "enter", { action: "key", key: "Enter" });
+
+    assert.equal(response.ok, true, JSON.stringify(response.error));
+    const methods = sent(run).slice(before).map(({ method }) => method);
+    assert.ok(methods.indexOf(TREE) < methods.indexOf(KEY), "the tree read before the key");
+    assert.deepEqual(sent(run, KEY).map(({ params }) => params), pressOf("Enter", "Enter", 13, 0, "\r"));
+  });
+}
+
+test("key with no target and the focus in an example.com frame inside a localhost frame gives site_not_allowed after the guard of each frame", async (t) => {
+  const page = framePage();
+  page.docs.s1.nodes.push({ backend: 65, box: [0, 100, 300, 150], name: "IFRAME", frameId: "S3" });
+  page.trees.top = root(node("button", { name: "Press me", backend: 10 }), node("Iframe", { backend: 50, ...FOCUSED }));
+  page.trees.s1 = rootAt(FRAME_URL, node("button", { name: "In frame", backend: 60 }), node("Iframe", { backend: 65, ...FOCUSED }));
+  page.trees.s3 = rootAt(AD_URL, node("button", { name: "Ad", backend: 80, ...FOCUSED }));
+  const run = await bootType(t, page);
+  await attachFrame(run, "s1", FRAME_URL);
+  run.chrome.debugger.attachFrame(TAB, "s3", { url: AD_URL }, "s1");
+  await flush();
+
+  const response = await act(run, "enter", { action: "key", key: "Enter" });
+
+  assert.deepEqual(response.error, GUARD);
+  assert.deepEqual(sent(run, KEY), []);
+  assert.deepEqual(sent(run, "DOM.describeNode").map(({ sessionId, params }) => ({ sessionId, params })), [
+    { sessionId: undefined, params: { backendNodeId: 50 } },
+    { sessionId: "s1", params: { backendNodeId: 65 } },
+  ]);
+});
+
+const UNKNOWN_FOCUS: [string, (run: Run) => void][] = [
+  ["no focused node", () => {}],
+  [
+    // A loopback frame of the top process has no tree of its own until #164.
+    "a focused frame with no session",
+    (run) => {
+      run.docs.top.nodes.push({ backend: 56, box: [600, 400, 300, 200], name: "IFRAME", frameId: "SAME" });
+      run.trees.top = root(node("button", { name: "Press me", backend: 10 }), node("Iframe", { backend: 55 }), node("Iframe", { backend: 56, ...FOCUSED }));
+      run.chrome.debugger.emit(TAB, "Page.frameNavigated", { frame: { id: "SAME", parentId: "TOP", loaderId: "L9", url: PAGE_URL } });
+    },
+  ],
+];
+
+for (const [name, change] of UNKNOWN_FOCUS) {
+  test(`key with no target and ${name}, with an example.com frame on the page, gives bad_args with the exact fix, and no key event`, async (t) => {
+    const run = await bootType(t, focusPage("none"));
+    await attachFrame(run, "s2", AD_URL);
+    change(run);
+    await flush();
+
+    const response = await act(run, "enter", { action: "key", key: "Enter" });
+
+    assert.deepEqual(response.error, FOCUS_UNKNOWN);
+    assert.deepEqual(sent(run, KEY), []);
+  });
+}
+
+test("key with no target on a tab whose frame sessions are all on loopback hosts reads no tree and describes no node before the key", async (t) => {
+  const run = await bootType(t, framePage());
+  await attachFrame(run, "s1", FRAME_URL);
+  const before = sent(run).length;
+
+  const response = await act(run, "enter", { action: "key", key: "Enter" });
+
+  assert.equal(response.ok, true, JSON.stringify(response.error));
+  const methods = sent(run).slice(before).map(({ method }) => method);
+  assert.deepEqual(methods.slice(0, methods.indexOf(KEY)), [FOCUS], "focus emulation, then the key");
+});
+
+// The field "Name" in a <fieldset disabled>, with no disabled attribute of its own. The
+// tree marks it disabled, as Chrome does (from general knowledge).
+function fieldsetPage(): Page {
+  const page = fieldPage();
+  page.docs.top.nodes.splice(3, 0, { backend: 29, box: [90, 290, 300, 50], name: "FIELDSET", attrs: { disabled: "" }, kids: [30] });
+  page.trees.top = root(
+    node("button", { name: "Press me", backend: 10 }),
+    node("group", { backend: 29, kids: [node("textbox", { name: "Name", backend: 30, props: [prop("disabled", true)] })] }),
+    node("textbox", { name: "Notes", backend: 40 }),
+  );
+  return page;
+}
+
+// type with a point on "Name": the tree state of the hit node, or for a node that came
+// after the last read (no read), its DOM attribute (D44).
+const DISABLED_FIX = "Call wait_for with until ref, then act again.";
+const POINT_CHECKS: [string, () => Page, boolean, string, string][] = [
+  ["a field that the tree marks disabled", () => fieldPage({}, [prop("disabled", true)]), true, "disabled", DISABLED_FIX],
+  ["a field in a disabled fieldset", fieldsetPage, true, "disabled", DISABLED_FIX],
+  ["a field with the disabled attribute that came after the last read", () => fieldPage({ disabled: "" }), false, "disabled", DISABLED_FIX],
+  ["a field that the tree marks read only", () => fieldPage({}, [prop("readonly", true)]), true, "read only", "Call find to get another field."],
+];
+
+for (const [name, page, readFirst, state, fix] of POINT_CHECKS) {
+  test(`D44 type with a point on ${name} gives bad_args with the exact fix, and no click and no key event`, async (t) => {
+    const run = await bootType(t, page());
+    if (readFirst) await read(run);
+
+    const response = await act(run, "point", { action: "type", point: { x: 200, y: 315 }, text: "hi" });
+
+    assert.deepEqual(response.error, {
+      code: "bad_args",
+      message: `The node at the point is ${state}.`,
+      fix: `The node at the point is ${state}. ${fix}`,
+      source: "builtin",
+    });
+    assert.deepEqual(presses(run), []);
+    assert.deepEqual(keyInput(run), []);
+  });
+}
+
+test("D44 type with a ref on a field with the disabled attribute that the tree does not show gives the disabled bad_args, and no key event", async (t) => {
+  const run = await bootType(t, fieldPage());
+  await read(run);
+  run.docs.top.nodes[3].attrs = { disabled: "" };
+
+  const response = await act(run, "ref", { action: "type", ref: "e2", text: "hi" });
+
+  assert.deepEqual(response.error, {
+    code: "bad_args",
+    message: "e2 is disabled.",
+    fix: "e2 is disabled. Call wait_for with until ref, then act again.",
+    source: "builtin",
+  });
+  assert.deepEqual(keyInput(run), []);
+  assert.deepEqual(sent(run, FOCUS_NODE), []);
+});
+
+test("type on an INPUT with a type that HTML does not know (datetime, TXT) types the text into it", async (t) => {
+  const run = await bootType(t, fieldPage({ type: "datetime" }));
+  await read(run);
+
+  const datetime = await act(run, "datetime", { action: "type", ref: "e2", text: "ok" });
+  run.docs.top.nodes[3].attrs = { type: "TXT" };
+  const txt = await act(run, "txt", { action: "type", ref: "e2", text: "ok" });
+
+  assert.equal(datetime.ok, true, JSON.stringify(datetime.error));
+  assert.equal(txt.ok, true, JSON.stringify(txt.error));
+  const ok = [...pressOf("o", "KeyO", 79), ...pressOf("k", "KeyK", 75)];
+  assert.deepEqual(keyInput(run).map(({ params }) => params), [...ok, ...ok]);
+});
+
+test("type on an INPUT of type checkbox gives bad_args that names checkbox and find, and no key event", async (t) => {
+  const page = fieldPage({ type: "checkbox" });
+  page.trees.top = root(node("button", { name: "Press me", backend: 10 }), node("checkbox", { name: "Name", backend: 30 }), node("textbox", { name: "Notes", backend: 40 }));
+  const run = await bootType(t, page);
+  await read(run);
+
+  const response = await act(run, "box", { action: "type", ref: "e2", text: "hi" });
+
+  assert.deepEqual(response.error, {
+    code: "bad_args",
+    message: "e2 is a checkbox.",
+    fix: "e2 is a checkbox. type needs a textbox. Call find to get one.",
     source: "builtin",
   });
   assert.deepEqual(keyInput(run), []);
