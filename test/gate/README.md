@@ -26,7 +26,7 @@ make gate-preflight   # the same, then scratch preflight
 
 Both write only to `test/gate/bin`, which git ignores. `GATE_BIN=<dir>` on the make line moves that folder. `make gate-tools` needs `swiftc`. The seven live targets, `gate-preflight`, `acceptance-chrome`, `investigate`, `investigate-m2`, `acceptance-lifecycle`, `acceptance-m2`, and `acceptance-m2-lifecycle`, first hold the display awake until their make ends. See [Display hold](#display-hold).
 
-Gate step G2 is the M1 investigation kit, and `make investigate` runs it after the preflight. `test/investigate/README.md` has the run guide. `make investigate-m2` runs the M2.1 investigation of spec 17.3 (#123) the same way, and `test/investigate/m2/README.md` has its guide.
+Gate step G2 of M1 is the M1 investigation kit, and `make investigate` runs it after the preflight. `test/investigate/README.md` has the run guide. `make investigate-m2` runs the M2.1 investigation of spec 17.3 (#123) the same way, and `test/investigate/m2/README.md` has its guide. The gates of M2.1 have their own targets (#146). G1 of M2.1 is `make acceptance-m2`, which runs the preflight first, then builds the tools and runs `test/acceptance/m2_chrome.sh`. G2 of M2.1 is `make acceptance-m2-lifecycle`, which builds the tools and runs `test/acceptance/m2_lifecycle.sh` with no preflight. Run it after G1. `test/acceptance/M2.1.md` is the record form of both.
 
 ## Usage
 
@@ -83,7 +83,7 @@ Only one Chrome holds a scratch folder. `start`, `setup`, and `debug` refuse a l
 | `LBA_GATE_CHROME` | The Chrome to run. The default is the path of the real Chrome. The tests set it to a path with no file. |
 | `LBA_GATE_UIDRIVE` | The `uidrive` to run. The default is the file beside `scratch`. |
 | `LBA_GATE_PREFS_HOME` | The home whose `Library/Preferences` the `NOTE` lines of `preflight` take the file times from. The default is the real home, from `user.Current()`. The tests set it to a path with no file. |
-| `GATE_DRY_RUN` | The value `1` makes a dry `preflight`. `make investigate` and `make investigate-m2` then also pass `--dry-run` to their `run.sh`, so a dry preflight never leads to a real run. |
+| `GATE_DRY_RUN` | The value `1` makes a dry `preflight`. `make investigate` and `make investigate-m2` then also pass `--dry-run` to their `run.sh`, and `make acceptance-m2` passes it to `m2_chrome.sh`, so a dry preflight never leads to a real run. `make acceptance-lifecycle` and `make acceptance-m2-lifecycle` do not run `gate-preflight`, and with this value they pass `--dry-run` to `m1_lifecycle.sh` and `m2_lifecycle.sh`. |
 
 ## File layout
 
@@ -303,7 +303,7 @@ Everything else is for the subagent.
 
 A live gate needs an unlocked screen for its whole run. On G3 of 57e5d05 (2026-11-07, #91), `pmset -g log` has `Display is turned off` at 13:21:06, with `displaysleep 10` in `pmset -g`. The screen locked, each later walk saw 2 nodes, each window image failed, and 7 of 15 steps failed. No code of the harness held the display awake, and G3 read the lock only at its start.
 
-The five live targets have the phony target `gate-awake` first. A target runs its recipe once for each make, so this runs once. It runs `test/gate/awake.sh` with the pid of make, which is the parent of the recipe shell. The script starts `/usr/bin/caffeinate -d -i -w <pid>` with no stdio, checks that it still runs 0.2 s later, and prints `HOLD display awake: caffeinate pid <C> ends with pid <P>`. So one hold covers the builds and the run, also the builds between the preflight and `run.sh` in `make investigate`. If caffeinate does not start, the target fails before any Chrome. A dry run holds too. The hold ends with its make, and `make acceptance-chrome` has no dry run: `m1_chrome.sh` reads no `GATE_DRY_RUN`.
+The seven live targets of [Build](#build) have the phony target `gate-awake` first. A target runs its recipe once for each make, so this runs once. It runs `test/gate/awake.sh` with the pid of make, which is the parent of the recipe shell. The script starts `/usr/bin/caffeinate -d -i -w <pid>` with no stdio, checks that it still runs 0.2 s later, and prints `HOLD display awake: caffeinate pid <C> ends with pid <P>`. So one hold covers the builds and the run, also the builds between the preflight and the script in `make investigate`, `make investigate-m2`, and `make acceptance-m2`. If caffeinate does not start, the target fails before any Chrome. A dry run holds too. The hold ends with its make, and `make acceptance-chrome` has no dry run: `m1_chrome.sh` reads no `GATE_DRY_RUN`.
 
 caffeinate(8) has no flag for the screen saver or for the lock. `-d` keeps the display from its idle sleep, `-i` keeps the system from its idle sleep, `-s` keeps the system awake on AC power only, and `-u` declares the user active, turns a display on, and lasts 5 s by default. `-w` is ignored when caffeinate runs a utility, so the hold runs none. The gate uses `-d` and `-i`.
 
