@@ -1,0 +1,5 @@
+{"step":1,"kind":"call","name":"tab_open","id":2,"status":"result","is_error":false,"text":"{\"events\":[],\"browser\":{\"name\":\"Google Chrome\",\"os\":\"macOS\",\"host\":\"gatehost\",\"profile\":\"Default\",\"label\":\"Home\",\"chrome_version\":\"157.0.8103.79\"},\"tab_id\":12,\"page\":{\"untrusted\":true,\"url\":\"http://127.0.0.1:43210/m2/empty.html\",\"title\":\"LBA empty\"},\"result\":{}}"}
+{"step":2,"kind":"call","name":"wait_for","id":3,"status":"result","is_error":true,"text":"{\"events\":[],\"code\":\"unknown_tab\",\"message\":\"Tab 12 is not a tab of this client.\",\"fix\":\"Call tab_list, or tab_open for a new tab.\",\"source\":\"builtin\"}"}
+{"step":3,"kind":"wait","name":"/gate/out/g2/uc36.done","status":"waiting","detail":"/gate/out/g2/uc36.done"}
+{"step":3,"kind":"wait","name":"/gate/out/g2/uc36.done","status":"resumed","detail":"/gate/out/g2/uc36.done"}
+{"kind":"end","steps":3,"answered":3,"missing":0,"exit_code":0}

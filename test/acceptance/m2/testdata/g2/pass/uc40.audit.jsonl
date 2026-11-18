@@ -1,0 +1,2 @@
+{"event":"start","ts":1763400030.7,"id":"uc40-1","client":"g2-uc40","client_path":"/gate/bin/probe","tool":"browser_status","url":"","args":{}}
+{"event":"end","ts":1763400030.8,"id":"uc40-1","client":"g2-uc40","client_path":"/gate/bin/probe","tool":"browser_status","url":"","ms":120,"code":"ok","method":"","masked":false,"cdp":[]}

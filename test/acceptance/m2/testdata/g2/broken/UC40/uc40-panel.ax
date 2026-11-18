@@ -1,0 +1,6 @@
+[0] role=AXButton depth=9
+[1] role=AXWindow depth=1 AXTitle="New Tab - Google Chrome"
+[2] role=AXWebArea depth=12 AXTitle="Local Browser Agent"
+[3] role=AXButton depth=14 AXTitle="Stop agent"
+[4] role=AXStaticText depth=14 AXValue="Shortcut: ⌃⇧S"
+[6] role=AXStaticText depth=16 AXValue="g2-uc40"

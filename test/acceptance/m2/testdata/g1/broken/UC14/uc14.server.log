@@ -1,0 +1,4 @@
+{"time":"2026-11-17T12:00:00Z","method":"GET","host":"127.0.0.1:43210","path":"/204?page=select&ev=input&id=fruit&trusted=true&v=banana&n=2","sec_fetch_user":null,"sec_fetch_site":"same-origin","referer":null}
+{"time":"2026-11-17T12:00:00Z","method":"GET","host":"127.0.0.1:43210","path":"/204?page=select&ev=input&id=fruit&trusted=true&v=banana&n=3","sec_fetch_user":null,"sec_fetch_site":"same-origin","referer":null}
+{"time":"2026-11-17T12:00:00Z","method":"GET","host":"127.0.0.1:43210","path":"/204?page=select&ev=input&id=fruit&trusted=true&v=blood-orange&n=4","sec_fetch_user":null,"sec_fetch_site":"same-origin","referer":null}
+{"time":"2026-11-17T12:00:00Z","method":"GET","host":"127.0.0.1:43210","path":"/204?page=select&ev=change&id=fruit&trusted=true&v=blood-orange&n=5","sec_fetch_user":null,"sec_fetch_site":"same-origin","referer":null}

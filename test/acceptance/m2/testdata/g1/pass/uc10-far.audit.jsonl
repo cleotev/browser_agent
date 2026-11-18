@@ -1,0 +1,6 @@
+{"event":"start","ts":1763400004.9,"id":"uc10-far-1","client":"g1-uc10-far","client_path":"/gate/bin/probe","tool":"tab_open","url":"","args":{"url":"http://127.0.0.1:43210/m2/offscreen.html"}}
+{"event":"end","ts":1763400005.0,"id":"uc10-far-1","client":"g1-uc10-far","client_path":"/gate/bin/probe","tool":"tab_open","url":"","ms":120,"code":"ok","method":"","masked":false,"cdp":["Page.enable","Target.setAutoAttach"]}
+{"event":"start","ts":1763400005.1,"id":"uc10-far-2","client":"g1-uc10-far","client_path":"/gate/bin/probe","tool":"read_page","url":"","args":{"tab_id":12,"filter":"interactive"}}
+{"event":"end","ts":1763400005.2,"id":"uc10-far-2","client":"g1-uc10-far","client_path":"/gate/bin/probe","tool":"read_page","url":"","ms":120,"code":"ok","method":"","masked":false,"cdp":["Accessibility.getFullAXTree"]}
+{"event":"start","ts":1763400005.3,"id":"uc10-far-3","client":"g1-uc10-far","client_path":"/gate/bin/probe","tool":"act","url":"","args":{"tab_id":12,"action":"click","ref":"e2"}}
+{"event":"end","ts":1763400005.4,"id":"uc10-far-3","client":"g1-uc10-far","client_path":"/gate/bin/probe","tool":"act","url":"","ms":120,"code":"ok","method":"","masked":false,"cdp":["Emulation.setFocusEmulationEnabled","DOM.getBoxModel","Page.getLayoutMetrics","DOM.getNodeForLocation","DOM.describeNode","Input.dispatchMouseEvent","Accessibility.getFullAXTree"]}

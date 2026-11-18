@@ -1,0 +1,6 @@
+{"time":"2026-11-17T12:00:00Z","method":"GET","host":"127.0.0.1:43210","path":"/m2/nav.html","sec_fetch_user":null,"sec_fetch_site":"same-origin","referer":null}
+{"time":"2026-11-17T12:00:00Z","method":"GET","host":"127.0.0.1:43210","path":"/m2/nav_target.html?via=plain","sec_fetch_user":null,"sec_fetch_site":"same-origin","referer":null}
+{"time":"2026-11-17T12:00:00Z","method":"GET","host":"127.0.0.1:43210","path":"/m2/nav.html","sec_fetch_user":null,"sec_fetch_site":"same-origin","referer":null}
+{"time":"2026-11-17T12:00:00Z","method":"GET","host":"127.0.0.1:43210","path":"/m2/nav_target.html?via=covered","sec_fetch_user":null,"sec_fetch_site":"same-origin","referer":null}
+{"time":"2026-11-17T12:00:00Z","method":"GET","host":"127.0.0.1:43210","path":"/m2/nav.html","sec_fetch_user":null,"sec_fetch_site":"same-origin","referer":null}
+{"time":"2026-11-17T12:00:00Z","method":"GET","host":"127.0.0.1:43210","path":"/m2/nav_target.html?via=nav-blank","sec_fetch_user":null,"sec_fetch_site":"same-origin","referer":null}
