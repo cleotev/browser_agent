@@ -214,7 +214,7 @@ func TestCC1StubRun(t *testing.T) {
 			out, root := filepath.Join(dir, "gate", "out"), filepath.Join(dir, "gate", "root")
 			cc2Write(t, filepath.Join(root, "state", "audit.jsonl"), earlierAudit, 0o600)
 			cc2Write(t, filepath.Join(out, "server.log"), earlierLog, 0o600)
-			r := m1RunScript(t, "", chainCopy(t, inpScript), dir, "", dir)
+			r := m1RunScript(t, "", chainCopy(t, inpScript, "INP_POLL=0.25", "INP_POLL=0.01", "INP_TRIES=40", "INP_TRIES=3"), dir, "", dir)
 			lines := strings.Split(strings.TrimSuffix(r.out, "\n"), "\n")
 			last := lines[len(lines)-1]
 			if claims := claimLines(r.out, "CC1"); r.code != c.code || len(claims) != 1 || claims[0] != last {
@@ -229,6 +229,11 @@ func TestCC1StubRun(t *testing.T) {
 			}
 			if last != c.last {
 				t.Errorf("last line %q, want %q", last, c.last)
+			}
+			// The wait for the reports of the last type ends at once when they are in
+			// the log, and only the sample with no input of LBA-CHORD-1 misses them.
+			if missed := strings.Contains(r.out, "\nNOTE CC1: no reports of the last type "); missed != (c.sample == "no-chord") {
+				t.Errorf("a missed wait %t, want %t\n%s", missed, c.sample == "no-chord", r.out)
 			}
 			if !strings.Contains(r.out, "\nPASS END: ") {
 				t.Errorf("END did not pass:\n%s", r.out)

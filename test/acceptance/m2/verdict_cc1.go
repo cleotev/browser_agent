@@ -1,6 +1,7 @@
 package m2
 
 import (
+	"encoding/json"
 	"fmt"
 	"maps"
 	"net/url"
@@ -242,7 +243,9 @@ func cc1ChordKeys(l callList) string {
 		return "" // cc1Done names the missing step.
 	}
 	e, args := l.entries[step-1], l.args(cc1Chord)
-	if e.call() != "act" || args.text("action") != "key" || args.text("key") != "a" || string(args["modifiers"]) != `["Meta"]` {
+	var mods []string
+	if e.call() != "act" || args.text("action") != "key" || args.text("key") != "a" ||
+		json.Unmarshal(args["modifiers"], &mods) != nil || !slices.Equal(mods, []string{"Meta"}) {
 		return fmt.Sprintf("the chord sends %s %s, want act key a with the modifiers [\"Meta\"]", e.call(), e["args"])
 	}
 	return ""

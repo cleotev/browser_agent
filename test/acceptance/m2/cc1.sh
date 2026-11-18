@@ -66,6 +66,8 @@ INP_STEP=            # PASS or FAIL of step CC1, and its reason.
 INP_WHY=
 INP_END= # PASS or FAIL of END, and its reason.
 INP_END_WHY=
+INP_POLL=0.25
+INP_TRIES=40 # INP_POLL apart: about 10 s for the reports of the last type.
 
 # inp_line prints the one line of the claim. CC1 PASS needs END too.
 inp_line() {
@@ -167,6 +169,32 @@ inp_since() {
   tail -c "+$(($2 + 1))" -- "$1"
 }
 
+# inp_settled <log> <bytes> reports whether the lines that the run added have the
+# reports of the last type: its input of LBA-CHORD-1, and the keyup of its last key,
+# the second keyup of 1 in Name.
+inp_settled() {
+  local since
+  since=$(inp_since "$1" "$2")
+  printf '%s\n' "$since" | grep -F 'ev=input&id=name&' | grep -qF '&v=LBA-CHORD-1&' &&
+    [ "$(printf '%s\n' "$since" | grep -F 'ev=keyup&id=name&' | grep -cF '&key=1&mods=&')" -ge 2 ]
+}
+
+# inp_settle <log> <bytes> waits for the reports of the last type. The page sends each
+# report with a fetch of its own, so the act can return before its reports reach the
+# log. This is a sync point and no check: the verdict parses the log. A miss is a note,
+# and the verdict names it.
+inp_settle() {
+  local n=0
+  until inp_settled "$1" "$2"; do
+    if [ "$n" -ge "$INP_TRIES" ]; then
+      printf 'NOTE CC1: no reports of the last type in the server log after %s polls\n' "$INP_TRIES"
+      return 0
+    fi
+    n=$((n + 1))
+    sleep "$INP_POLL"
+  done
+}
+
 # inp_probe runs the calls in the foreground. Each call has its own limit, so the probe
 # ends. A failed probe is a note, and cc1verdict names the step that has no reply.
 inp_probe() {
@@ -189,6 +217,7 @@ inp_run() {
   at_audit=$(inp_size "$audit")
   at_log=$(inp_size "$log")
   inp_probe
+  inp_settle "$log" "$at_log"
   inp_since "$audit" "$at_audit" > "$INP_DIR/audit.jsonl"
   inp_since "$log" "$at_log" > "$INP_DIR/server.log"
   m1_scratch stop
