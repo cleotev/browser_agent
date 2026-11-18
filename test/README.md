@@ -16,14 +16,14 @@ The issue numbers are the planned users, from the plan of #5.
 | `test/fakeext/cmd/fakeext` | The same fake extension as a program. | #22 |
 | `test/fakechrome` | Library. Writes a shell script that stands in for the Chrome binary, and reads what each run logged. | #19, #22 |
 | `test/internal/repo` | `Root` finds the repository root. `Build` builds a program. | `test/server`, `test/fakeext`, the tests of `test/probe`, `test/gate`, and `test/acceptance` |
-| `test/acceptance` | Chain tests, tag `lbatest`, and `m1_chrome.sh`, the gate script of G1. Its `--dry-run` prints the prerequisites and each step, and starts nothing. A real run needs `M1_BIN`, the tool folder. `make acceptance-chrome` builds the tools and runs it. | #21, #22, #23 |
-| `test/acceptance/testdata/m1stub.sh` | The one stub of the tests of `m1_chrome.sh` and `run.sh`. The tests copy it as `scratch`, `uidrive`, `lba`, `probe`, `server`, and `ps`, for `run.sh` also as `pgrep`, `sqlite3`, and `investigate`, and for `m2_chrome.sh` also as `go`, `curl`, and `investigate`. It picks its part by that name. A `scratch debug` of an m2 snippet adds the canned requests `canned/inv2-<snippet>` to the server log, and `scratch pid` prints a pid as `start` does. | The tests of `test/acceptance` |
-| `test/investigate/run.sh` | The gate script of G2, the section `inv` of the frame in `m1_chrome.sh`. Its `--dry-run` prints the prerequisites and each step, checks the README, and starts nothing. `make investigate` builds the tools and runs it. | #20 |
+| `test/acceptance` | Chain tests, tag `lbatest`, and `m1_chrome.sh`, the gate script of G1 of M1. Its `--dry-run` prints the prerequisites and each step, and starts nothing. A real run needs `M1_BIN`, the tool folder. `make acceptance-chrome` builds the tools and runs it. | #21, #22, #23 |
+| `test/acceptance/testdata/m1stub.sh` | The one stub of the tests of `m1_chrome.sh`, `test/investigate/run.sh`, `test/investigate/m2/run.sh`, the chain scripts in `test/acceptance/m2`, and the M2.1 gate scripts `m2_chrome.sh` and `m2_lifecycle.sh`. The tests copy it as `scratch`, `uidrive`, `lba`, `probe`, `server`, and `ps`, for `test/investigate/run.sh` also as `pgrep`, `sqlite3`, and `investigate`, and for the M2.1 gate scripts also as `go`, `curl`, and `investigate`. It picks its part by that name. A file under `canned/` gives a canned answer: `<list>.lines` the probe lines of a list, `<list>.requests` its lines of `server.log`, `<list>.audit` its lines of the audit log, `ax` the rows of `uidrive list`, `debug/<snippet>.json` the value of a `scratch debug` and `debug/<snippet>.requests` its requests, `<verb>.txt` the answer of `investigate`, `save-pairing.json` the pairing file that a click-on of Save writes, and `go.txt` and `curl.html` the output of `go` and `curl`. Some steps of `test/investigate/run.sh` have request files of their own, such as `via-typed` and `bar-height`. `scratch pid` prints a pid as `start` does. | The tests of `test/acceptance` |
+| `test/investigate/run.sh` | The gate script of G2 of M1, the section `inv` of the frame in `m1_chrome.sh`. Its `--dry-run` prints the prerequisites and each step, checks the README, and starts nothing. `make investigate` builds the tools and runs it. | #20 |
 | `test/investigate/README.md` | The run guide, the 23 items, the record form, and the snippets of G2. `run.sh` reads it. | #20 |
 | `test/investigate/m2/run.sh` | The M2.1 investigation of spec 17.3 (I1 to I12), the section `inv2` of the frame in `m1_chrome.sh`. Each item runs one snippet in a `scratch debug` Chrome, on a test copy of the extension. Its `--dry-run` prints the prerequisites and each step, checks the README, and starts nothing. `make investigate-m2` runs the preflight, builds the tools, and runs it. | #123 |
 | `test/investigate/m2/README.md` | The run guide, the 12 items, the record form, the shell help, and the snippets of the M2.1 investigation. `run.sh` reads it. | #123 |
 | `test/investigate/m2/seam.js` | The test-only seam of the test copy: the menu item `stop-agent` for I11. `run.sh` puts it first in the worker of the copy, never in `extension/`. | `test/investigate/m2/run.sh` |
-| `test/investigate` | The `investigate` program. `toolsize` measures the tool list of a tagged `lba`, and `enable` reads an audit log. Neither needs Chrome. `make toolsize` builds what it needs and runs the first one. | `test/investigate/run.sh` |
+| `test/investigate` | The `investigate` program. `toolsize` measures the two tool lists of a tagged `lba`, with the screenshots off and on, and `enable` reads an audit log. Neither needs Chrome. `make toolsize` builds what it needs and runs the first one. | `test/investigate/run.sh`, row UC32 of `m2_chrome.sh` |
 | `test/gate/scratch` | Library, tag `lbatest`. It starts, records, and stops a scratch Chrome. | `test/gate/scratch/cmd/scratch` |
 | `test/gate/scratch/cmd/scratch` | The `scratch` program of the gate runs. | #20, #21, #22, #23, gate scripts |
 | `test/gate/scratch/cmd/fakechrome` | Fake Chrome for the tests of `scratch`. | The tests of `test/gate/scratch` |
@@ -31,7 +31,12 @@ The issue numbers are the planned users, from the plan of #5.
 | `test/gate/stubext` | Stub extension of the `preflight` self-test. | `scratch preflight` |
 | `test/gate/keystub` | Stub extension that claims the stop key of LBA, for row UC40. | `test/acceptance/m2_lifecycle.sh` |
 | `test/acceptance/m2_chrome.sh`, `m2_lifecycle.sh` | The M2.1 gate scripts of G1 and G2 (#146): the rows of the epic, each judged by `m2verdict` (`test/acceptance/m2/verdict_rows.go`), then the chain scripts. Their `--dry-run` lists the rows and the calls. `make acceptance-m2` and `make acceptance-m2-lifecycle` run them, and `test/acceptance/M2.1.md` is the record form. `testdata/g2stub.sh` models the route of UC36 for the stub runs. | #146, gates G1 and G2 of M2.1 |
-| `test/acceptance/m1_lifecycle.sh` | The gate script of G3. Its `--dry-run` lists the steps. `make acceptance-lifecycle` runs it. | #23, gate G3 |
+| `test/acceptance/m2/cc1.sh` to `cc7.sh` | The M2.1 chain scripts, one for each chain claim: CC1 real input (#139), CC2 dialogs (#140), CC3 frames and new tabs (#141), CC4 the kill switch with T18 and UC34 (#142), CC5 group loss and orphans (#143), CC6 the profile pick (#144), and CC7 lifecycle and teardown (#145). Each drives a real scratch Chrome in its own scratch run. Each `--dry-run` prints the prerequisites and the steps, and starts nothing. `make acceptance-m2` runs CC1, CC2, CC3, and CC6 after the rows of G1, and `make acceptance-m2-lifecycle` runs CC4, CC5, and CC7 after the rows of G2. | #139 to #146, gates G1 and G2 of M2.1 |
+| `test/acceptance/m2/cmd/cc1verdict` to `cc7verdict` | One verdict tool for each chain script. Each reads the evidence of its script and prints its lines, `<id> PASS` or `<id> FAIL <reason>`. It exits 0 when each line passes, 1 when one fails, and 2 on bad usage, with no line. `cc4verdict` takes `seed`, `noseed`, or `uc34` and a folder, and `uc34` exits 3 while no try shows a Stop during a press. `cc4verdict --now` prints the time in ms since the epoch, which is the clock of the `ts` of the audit lines. `cc5verdict` also takes the name of client B. `cc7verdict` prints one line for each part. A chain script builds nothing, so `make gate-run-tools` builds these tools into `GATE_BIN`. | The chain scripts |
+| `test/acceptance/m2/cmd/m2verdict` | The verdict of one row of G1 or G2 of M2.1. `m2verdict <id> <dir>` prints `<id> PASS <facts>` or `<id> FAIL <reasons>`, and `m2verdict point <dir>` prints the point of the click of UC21. `<dir>` is `$LBA_GATE_OUT/g1` or `$LBA_GATE_OUT/g2`. | `m2_chrome.sh`, `m2_lifecycle.sh` |
+| `test/acceptance/m2` | Package `m2`, with no build tag: the readers that the verdicts share (`verdict.go`), the verdicts of the chains (`verdict_cc1.go` to `verdict_cc7.go`), and the verdicts of the rows (`verdict_rows.go`), with their tests. `testdata/cc1` to `cc7`, `g1`, and `g2` hold the PASS and FAIL samples of each verdict. | The verdict tools, the tests of `test/acceptance` |
+| `test/acceptance/testdata/cc4stub.sh`, `cc5stub.sh`, `cc7stub.sh` | The stubs of the stub runs of `cc4.sh`, `cc5.sh`, and `cc7.sh` (`m2_cc4_test.go`, `m2_cc5_test.go`, `m2_cc7_test.go`). The test puts `m1stub.sh` in `m1/` in `$M1STUB_DIR`, and each other call goes there. Each stub models what `m1stub.sh` cannot: the stop state, the toolbar menu, and the panel for CC4; the tab strip and two clients for CC5; and for CC7 the samples of `m2/testdata/cc7`, the routes of `cc7.sh`, and a host. A stub sends no signal. | The tests of `test/acceptance` |
+| `test/acceptance/m1_lifecycle.sh` | The gate script of G3 of M1. Its `--dry-run` lists the steps. `make acceptance-lifecycle` runs it. | #23, gate G3 of M1 |
 
 `test/gate/README.md` has the gate harness. `test/investigate/README.md` has the investigation kit.
 
@@ -39,7 +44,7 @@ The issue numbers are the planned users, from the plan of #5.
 
 **A child is a built binary, never `go run`.** SIGKILL would hit the `go run` wrapper and not the child.
 
-**Never build into the tree.** Use a temp dir or `repo.Build`. The exceptions are `make gate-tools`, `make acceptance-chrome`, `make toolsize`, and `make investigate`, which write their tools only to the gitignored `test/gate/bin`. This builds all four programs for the examples below:
+**Never build into the tree.** Use a temp dir or `repo.Build`. The exceptions are `make gate-tools`, `make toolsize`, and the live gate targets (`make gate-preflight`, `make acceptance-chrome`, `make investigate`, `make acceptance-lifecycle`, `make investigate-m2`, `make acceptance-m2`, and `make acceptance-m2-lifecycle`), which write their tools only to the gitignored `test/gate/bin`. The targets that run `gate-run-tools` also run `make build`, which writes the gitignored `lba` and `extension/dist/`. This builds all four programs for the examples below:
 
 ```sh
 BIN=$(mktemp -d)
@@ -183,7 +188,7 @@ All pages declare UTF-8.
 | `<div contenteditable="true">` | `LBA-DROP-CE-PLAIN` | No |
 | `<div contenteditable="true" role="textbox">` | `LBA-DROP-CE-ROLE` | No |
 
-**Real Chrome behaviour of the pages belongs to gates G1, G2, and G3** (`docs/M1_PROJECT_PLAN.md`). That covers the AX text of `hidden.html`, real `Sec-Fetch-*` values, and `webdriver: false`. The tests here read the files through the server and prove none of this.
+**Real Chrome behaviour of the pages belongs to gates G1, G2, and G3 of M1** (`docs/M1_PROJECT_PLAN.md`). That covers the AX text of `hidden.html`, real `Sec-Fetch-*` values, and `webdriver: false`. The tests here read the files through the server and prove none of this.
 
 ### `test/pages/m2`
 
@@ -451,7 +456,7 @@ An unknown tool gets `-32602`, and so do args that `slow`, `die`, or `big` canno
 
 ## `test/fakeext`
 
-A scripted stand-in for the LBA extension on the native messaging link. It answers from `schema/fixtures/valid/results` and from a script. The extension of spec 17.1 owns the real behaviour. This fake copies only what the tests need.
+A scripted stand-in for the LBA extension on the native messaging link. It answers from `schema/fixtures/valid/results` and from a script. The extension of spec 17.1 and 17.3 owns the real behaviour. This fake copies only what the tests need.
 
 ### Library
 
@@ -467,12 +472,14 @@ ext, err := fakeext.New(fakeext.Config{Script: script})
 | `Serve(ctx, r, w)` | Runs one link on any pair of pipes. |
 | `ServeHost(ctx, path, args...)` | Starts the host as Chrome does and serves its stdin and stdout. No args means `DefaultOrigin`. |
 | `CloseLink()` | Ends the open link, as when Chrome closes the port, and returns when the state is clear. |
-| `Send(client, event)` | Sends one event. It returns `ErrNoLink` if no link is open. |
+| `Send(client, event)` | Sends one event. A `bind_pick` gets no `client` key, because it goes to every daemon (spec 17.3, Profile pick, item 3). It returns `ErrNoLink` if no link is open. |
 | `SetTool(name, replies...)`, `SetControl(name, replies...)` | Replace a reply queue, with the parse rules of a script. No replies restores the default answer, not the script. |
 | `Records()` | A copy of all frames from the peer. |
 | `Wait(ctx, match)` | Returns the first record, old or new, that `match` accepts. |
 | `Tabs(client)` | The client's tab set, oldest first. |
 | `DropTabs(client, ids...)` | Removes tabs with no message on the link, as when the user takes a tab back. No ids removes all of the client's tabs. |
+| `Covered(role, name)`, `DialogOpen(type, message, defaultPrompt)`, `Stopped()`, `MaskedType()` | Replies with the failures of spec 17.3, for `SetTool` or the `tools` of a `Script`: `covered` with the cover in `page`, `dialog_open` with the dialog in `page` (a nil `defaultPrompt` leaves that key out), `stopped`, and `use_type_secret` with `masked: true`. |
+| `GroupLost(ids...)` | A `group_lost` event for `Send` or for the `events` of a reply. Its `client` is `$client`. No ids gives `$tabs`, every tab of the client. |
 
 `Serve` and `ServeHost` return nil when the peer closes, ctx ends, or `CloseLink` runs. A broken frame stream returns an error that wraps `proto.ErrFrameTooLarge` or `io.ErrUnexpectedEOF`. A second link returns `ErrLinkOpen`. At the end of a link, `Serve` clears all tab sets and closes `r` and `w` if they are closers.
 
@@ -543,6 +550,8 @@ Reply keys:
 | `result` | The full inline result, a JSON object. No substitution runs. |
 | `patch` | An RFC 7386 merge patch on the fixture, after the substitutions. `null` deletes a key. Not on a control. |
 | `error` | An error object with `code`, `message`, `fix`, `source`. |
+| `page` | The failure page of spec 17.3, with `untrusted` and `cover` or `dialog`. Only with `error`. Not on a control. |
+| `masked` | `masked` of the response, for `act` `type` (spec 17.3, Envelope). Not on a control. |
 | `cdp` | The `cdp` list of the response. With no key, the response has no `cdp`. |
 | `delay` | A Go duration before the send. |
 | `hold` | Send no response. The `delay` and `events` of the reply still run. |
@@ -556,6 +565,8 @@ A script is refused for:
 - `browser_launch` as a tool or a fixture, in any case. Its fixture is never loaded or sent.
 - A tool or fixture name that is not a plain name.
 - `fixture` or `patch` on a control.
+- `page` with no `error`.
+- `page` or `masked` on a control.
 - `result` with `error`, `patch` or `fixture` with `result` or `error`, or `hold` with `result` or `error`.
 - `result` or `patch` that is not a JSON object.
 - An `error` that `proto.NewError` refuses.
@@ -573,7 +584,7 @@ A top-level event value that is exactly one of these strings is replaced when th
 | `$tab` | The client's newest tab. |
 | `$tabs` | An array of the client's tabs. |
 
-Each event gets `v` if it has none, and `type` is set to `event`. If a placeholder has no value, a scripted event goes to stderr as an error and is not sent, and `Send` returns the error. A scripted event gets no `client` key by itself. `Send` adds one if `client` is not empty and the event has none.
+Each event gets `v` if it has none, and `type` is set to `event`. If a placeholder has no value, a scripted event goes to stderr as an error and is not sent, and `Send` returns the error. A scripted event gets no `client` key by itself. `Send` adds one if `client` is not empty and the event has none, except to a `bind_pick`.
 
 ### Request order
 
@@ -596,6 +607,7 @@ A delay does not stop the read loop, so a `ping` gets its answer during a slow c
 | `tab_open` | Fixture, with the next tab id, and `page.url` from `args.url` if it is set. |
 | `navigate` | Fixture, with `tab_id` from args, and `page.url` from `args.url` if it is set. It stores the page header for the tab. |
 | `page_text` | Fixture, with `tab_id` from args, and `page.url` from the stored header. The title and text stay as in the fixture unless a `patch` changes them. |
+| `read_page`, `find`, `act`, `screenshot`, `wait_for` | Fixture, with `tab_id` from args, and `page.url` from the stored header, as for `page_text`. |
 | `tab_close` | Fixture, with `tab_id` from args. |
 | `tab_list` | Built from the client's set and the stored headers. |
 | Any other tool | `cdp_error`, and the frame is recorded. `browser_launch` is one of these. |
@@ -621,6 +633,7 @@ Each client has one tab set, keyed by the envelope's `client`.
 - Tab ids count up and are not reused while the `Ext` lives, also across links.
 - One client's tab is `unknown_tab` for another client, so clients stay apart.
 - `client_gone` drops one client's set.
+- A `group_lost` event with a `client` and `tab_ids`, from a script or from `Send`, drops those tabs from the set of that client, as the extension does when the person closes the group. A later call on such a tab gets `unknown_tab`.
 - The end of a link clears all sets. An old id then gets `unknown_tab`. Records stay.
 
 ## `test/fakechrome`
@@ -657,9 +670,22 @@ To run single steps live, use `--only`. `test/gate/README.md` has the command.
 
 `test/gate/README.md` has the output lines of the script and what the live runs have shown.
 
+## `test/acceptance/m2_chrome.sh` and `m2_lifecycle.sh`
+
+```sh
+make acceptance-m2                            # G1 of M2.1 on scratch Chromes
+GATE_DRY_RUN=1 make acceptance-m2             # a dry preflight, then the step list, and no Chrome
+make acceptance-m2-lifecycle                  # G2 of M2.1, after G1
+GATE_DRY_RUN=1 make acceptance-m2-lifecycle   # the step list, and no Chrome
+```
+
+`make acceptance-m2` runs `gate-preflight`, builds the tools with `gate-run-tools` and `investigate-tool`, and then runs `m2_chrome.sh`. `make acceptance-m2-lifecycle` runs no preflight. It builds the tools and runs `m2_lifecycle.sh`. Each row runs its calls on its own scratch Chrome, and `m2verdict` judges each row from `$LBA_GATE_OUT/g1` or `$LBA_GATE_OUT/g2`. After the rows and `END`, G1 runs the chain scripts CC1, CC2, CC3, and CC6, and G2 runs CC4, CC5, and CC7, each with its own scratch run. Each script writes its table to `$LBA_GATE_OUT/M2.1.md`, and `test/acceptance/M2.1.md` is the record form. The rows UC27 and UC39 of G1 open `https://example.com/`, so G1 needs the network. Each target holds the display awake until make ends (`test/gate/README.md`, "Display hold").
+
+`m2_acceptance_test.go` runs both scripts with no Chrome, on `testdata/m1stub.sh` and `testdata/g2stub.sh`, with the real `m2verdict` and the samples of `m2/testdata/g1` and `g2`. Each `m2_ccN_test.go` runs its chain script with no Chrome: its syntax and rules, its dry forms, and its real path on the stubs.
+
 ## `test/investigate`
 
-The M1 investigation kit of gate G2. `test/investigate/README.md` has the run guide. A real run starts scratch Chromes, so `make investigate` is the only way to it. It runs `gate-preflight`, builds the tools, and then runs `run.sh`. With `GATE_DRY_RUN=1`, the preflight is dry, and `run.sh` gets `--dry-run`.
+The M1 investigation kit of gate G2 of M1. `test/investigate/README.md` has the run guide. A real run starts scratch Chromes, so `make investigate` is the only way to it. It runs `gate-preflight`, builds the tools, and then runs `run.sh`. With `GATE_DRY_RUN=1`, the preflight is dry, and `run.sh` gets `--dry-run`.
 
 `test/investigate/m2` is the M2.1 investigation kit of #123, with the same frame. `test/investigate/m2/README.md` has the run guide, and `make investigate-m2` is the only way to a real run. `GATE_DRY_RUN=1 make investigate-m2` holds the display, runs a dry preflight, and gives `run.sh` its `--dry-run`, so it starts no Chrome. `INV2_ONLY="I3 I7"` reruns some items.
 
@@ -669,7 +695,7 @@ make toolsize                                             # no Chrome, no swiftc
 "$BIN/investigate" enable <audit.jsonl>
 ```
 
-`toolsize` reads the tool list of `lba` through `probe`, with its own temporary root. It refuses an `lba` with no tag before it runs it, because that build ignores the root and uses the real socket and audit folders. The token count is bytes/4 rounded up. `over_budget` is true at 3,000 tokens and above, because rule R5 keeps the list under 3,000. `enable` prints one line for each M1 tool.
+`toolsize` reads two tool lists of `lba` through `probe`, of `lba mcp` and of `lba mcp --screenshots`, with its own temporary root. It refuses an `lba` with no tag before it runs it, because that build ignores the root and uses the real socket and audit folders. It fails unless the list with the screenshots on has the twelve tools of M2.1, and the default list has the same tools but `screenshot`. Each tool of the default list must have the same size in both lists. It adds the drafts of `test/investigate/drafts.json`, the P0 tools and fields that M2.1 does not have, to each list for the projection of the full P0 list. The token count is bytes/4 rounded up. `over_budget` is true at 3,000 tokens and above, because rule R5 keeps the list under 3,000. The record of spec 17.3 (2026-11-17, `make toolsize` on 26f9893) has 1,621 tokens with the screenshots off and 1,725 with them on, and projections of 1,793 and 1,897 tokens. Row UC32 of G1 of M2.1 (`make acceptance-m2`) measures them again on the gate commit. `enable` prints one line for each M1 tool. Row T20 of G1 of M2.1 does not use `enable`: `m2verdict` checks the commands of each end line in the audit log of its run against the command rows of spec 17.3, CDP, and of spec 18.1 for the M1 tools.
 
 | Exit code | Meaning |
 |---|---|
@@ -696,6 +722,6 @@ go test -race ./test/...
 
 `T-xx` tags in test comments refer to the plan on the pull request for issue #5, where it is posted as a comment.
 
-The packages under `test/gate` and `test/acceptance` have the tag `lbatest`, so these runs skip them. Add `-tags lbatest` for them.
+The packages under `test/gate`, and the package `test/acceptance`, have the tag `lbatest`, so these runs skip them. Add `-tags lbatest` for them. `test/acceptance/m2` and its verdict tools have no tag, so these runs include them.
 
 `make test` and `make vet` cover the same packages with the rest of the repository, and `make test` runs `test/gate` and `test/acceptance` with the tag. The tests need no Chrome. They build child binaries into temp dirs, and `git status --short` must show no binary after a run.
