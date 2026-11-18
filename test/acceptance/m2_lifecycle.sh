@@ -9,6 +9,7 @@
 # The rows, in order, each with its own scratch Chrome. The tool m2verdict judges each row
 # from the folder $LBA_GATE_OUT/g2 (test/acceptance/m2/verdict_rows.go):
 #
+#   BIND      one record for Default, for the rows that name a profile (as in G1)
 #   UC36      uidrive closes the agent group, and so its one tab, while wait_for runs: the
 #             call ends with unknown_tab less than 2 s after the press of Close group. The
 #             route is the group route of cc5.sh (the UC15-GROUP route of G3). Each press
@@ -178,6 +179,10 @@ g2_steps() {
   else
     m2_start g2 'G2: `make acceptance-m2-lifecycle`'
   fi
+  # The END of G1 removed the scratch root, so this run has no record, and UC36 and
+  # T10-kill name the profile Default.
+  M1_SOFT=0
+  m1_step BIND "A record exists for the rows that name a profile" cc1_bind
   M1_SOFT=1 # Each row owns its Chrome, so a failed one hides no later one.
   m1_step UC36 "uidrive closes the tab during wait_for, and the call ends with unknown_tab in less than 2 s" g2_uc36
   m1_step UC40 "scratch setup --ext $G2_KEYSTUB first, then LBA: the panel shows the A2 warning with no shortcut key" g2_uc40

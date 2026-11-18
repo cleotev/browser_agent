@@ -175,6 +175,13 @@ func (c rowCalls) block(e *rowEvidence, save string) (rowBlock, bool) {
 	return b, true
 }
 
+// result reads the block of a step that item has judged already, so it adds no reason.
+func (c rowCalls) result(save string) rowBlock {
+	var b rowBlock
+	c.list.block(save, &b)
+	return b
+}
+
 // ok reads a block that must be a result with no code.
 func (c rowCalls) ok(e *rowEvidence, save string) (rowBlock, bool) {
 	b, ok := c.block(e, save)
@@ -695,14 +702,14 @@ func rowUC11(e *rowEvidence) []string {
 		return nil
 	}
 	c.item(e, "read", 0, "Press me")
-	read, _ := c.ok(e, "read")
+	read := c.result("read")
 	for _, save := range []string{"first", "again"} {
 		if b, ok := c.act(e, save); ok && (b.changed() != "false" || b.Result.Generation != read.Result.Generation) {
 			e.fail("act %s gave page_changed %s and generation %d, want false and %d", save, b.changed(), b.Result.Generation, read.Result.Generation)
 		}
 	}
 	c.item(e, "navread", 0, "Plain link")
-	navRead, _ := c.ok(e, "navread")
+	navRead := c.result("navread")
 	link, okLink := c.act(e, "link")
 	if okLink {
 		if link.changed() != "true" || link.Result.Generation != navRead.Result.Generation+1 {
@@ -1487,7 +1494,10 @@ func rowUC36(e *rowEvidence) []string {
 		return nil
 	}
 	end := int64(math.Round(waits[0].End.TS * 1000))
-	if end < before || end > after+2000 {
+	switch {
+	case end < before:
+		e.fail("wait_for ended %d ms before the press of the close, want less than 2000 ms after it", before-end)
+	case end > after+2000:
 		e.fail("wait_for ended %d ms after the press of the close, want less than 2000 ms after it", end-after)
 	}
 	return []string{fmt.Sprintf("wait_for ended with unknown_tab %d ms after the start of the press of %s, which took %d ms", end-before, "Close group", after-before)}

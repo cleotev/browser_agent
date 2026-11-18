@@ -38,7 +38,7 @@ var (
 	m2G1Steps = []string{"T4", "BIND", "T17", "UC8", "UC9", "UC10", "UC11", "UC12", "UC13", "UC14", "UC15", "UC19", "UC20",
 		"UC21", "UC22", "UC23", "UC24", "UC27", "UC37", "UC38", "UC39", "UC42", "UC25", "UC32", "T20", "UC31", "T10",
 		"END", "CC1", "CC2", "CC3", "CC6"}
-	m2G2Steps = []string{"UC36", "UC40", "T10-kill", "END", "CC4", "CC5", "CC7"}
+	m2G2Steps = []string{"BIND", "UC36", "UC40", "T10-kill", "END", "CC4", "CC5", "CC7"}
 	// The parts of each script that a probe runs in the background, through cc2_probe:
 	// their lists hold the waits of the frame.
 	m2Background = []string{"t4", "uc42", "uc36", "uc40"}

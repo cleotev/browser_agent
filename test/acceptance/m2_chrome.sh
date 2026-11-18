@@ -423,13 +423,9 @@ g1_run() {
 # g1_row <id> <evidence> <part...> runs the parts of a row on one Chrome of Default, then
 # its verdict. Each row owns its Chrome, so a failed one hides no later one.
 g1_row() {
-  local id=$1 evidence=$2 part
+  local id=$1 evidence=$2
   shift 2
-  cc1_open
-  for part in "$@"; do
-    g1_run "$part"
-  done
-  cc1_close
+  g1_row_parts "$@"
   m2_verdict "$id" "$evidence"
 }
 
@@ -499,7 +495,7 @@ g1_uc21() {
 g1_href() {
   local page
   page=$(curl -fsSL --max-time 20 https://example.com/) || return 1
-  printf '%s\n' "$page" | sed -n 's/.*<a href="\([^"]*\)".*/\1/p' | head -n 1
+  printf '%s\n' "$page" | grep -o '<a href="[^"]*"' | head -n 1 | cut -d '"' -f 2
 }
 
 # UC39: the href comes from the page itself, so the navigate is to the href of its link.
@@ -626,7 +622,7 @@ g1_steps() {
 # CCn PASS or CCn FAIL <reason>. Its lines go to $LBA_GATE_OUT/<name>.log, and to the output
 # with two spaces before each. GATE_DRY_RUN is cleared, so a real run stays real.
 m2_chain() {
-  local name=$1 id log line rc
+  local name=$1 id log line rc evidence=
   id=$(printf '%s' "$name" | tr '[:lower:]' '[:upper:]')
   log=$LBA_GATE_OUT/$name.log
   rm -f -- "$log" "$log.rc"
@@ -637,8 +633,10 @@ m2_chain() {
   } | tee -- "$log" | while IFS= read -r line; do printf '  %s\n' "$line"; done
   rc=$(cat -- "$log.rc" 2> /dev/null) || rc=none
   line=$(tail -n 1 -- "$log")
+  # cc5.sh keeps its files in $LBA_GATE_OUT itself, so only a folder that exists is named.
+  [ ! -d "$LBA_GATE_OUT/$name" ] || evidence=". Evidence: $name/"
   case "$rc:$line" in
-    "0:$id PASS") m1_note "$line. Lines: $name.log. Evidence: $name/" ;;
+    "0:$id PASS") m1_note "$line. Lines: $name.log$evidence" ;;
     *":$id FAIL "*) m1_fail "${line#"$id FAIL "}. Lines: $name.log" ;;
     *) m1_fail "$name.sh exited with $rc and the last line: $line. Lines: $name.log" ;;
   esac
