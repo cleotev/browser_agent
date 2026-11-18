@@ -44,7 +44,7 @@ The issue numbers are the planned users, from the plan of #5.
 
 **A child is a built binary, never `go run`.** SIGKILL would hit the `go run` wrapper and not the child.
 
-**Never build into the tree.** Use a temp dir or `repo.Build`. The exceptions are `make gate-tools`, `make toolsize`, and the live gate targets (`make gate-preflight`, `make acceptance-chrome`, `make investigate`, `make acceptance-lifecycle`, `make investigate-m2`, `make acceptance-m2`, and `make acceptance-m2-lifecycle`), which write their tools only to the gitignored `test/gate/bin`. The targets that run `gate-run-tools` also run `make build`, which writes the gitignored `lba` and `extension/dist/`. This builds all four programs for the examples below:
+**Never build into the tree.** Use a temp dir or `repo.Build`. The exceptions are `make gate-tools`, `make toolsize`, and the live gate targets (`make gate-preflight`, `make acceptance-chrome`, `make investigate`, `make acceptance-lifecycle`, `make investigate-m2`, `make acceptance-m2`, and `make acceptance-m2-lifecycle`), which write their tools only to the gitignored `test/gate/bin`. The targets that run `gate-run-tools` also run `make build`, which writes the gitignored `lba`, `extension/node_modules/`, and `extension/dist/`. `make acceptance-lifecycle` also writes the last two: it installs the packages, and `m1_lifecycle.sh` runs `tsc`. This builds all four programs for the examples below:
 
 ```sh
 BIN=$(mktemp -d)

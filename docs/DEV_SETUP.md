@@ -126,6 +126,9 @@ The command form comes from `claude mcp add --help` (verified 2026-11-05). No ru
 
 To check the entry, start a new client session, open Chrome in one profile that has the extension, and ask the client to call `browser_status`. The result has a `browser` key (`name`, `label`, `os`, `host`, `profile`, `chrome_version`) and a `result` key (`paired`, `protocol_version`, `extension_version`, `group`, `permissions`), and `label` and `profile` are `null` for an unpaired browser. In M2.1, `protocol_version` is 2, and `permissions` is `"loopback only (M2.1)"`. While the agent is stopped, `result` also has `stopped: true` (see "Stop and Resume"). An unpaired browser still runs the tools.
 
+- `no_browser`: no connected browser. Check that Chrome is open in a profile that has the extension, and that you did "Register the program" and "Restart Chrome".
+- `ambiguous_browser`: two connected browsers and no choice. Follow the `fix` text. With two unpaired browsers, it says to close the windows of the other profile.
+
 Two actions bind a browser and set `paired` to `true`. One is a confirm of the prompt that `browser_launch` opens (spec section 17.1, Bind). The other is a profile pick in the side panel, which counts as the confirm (spec section 17.3, Profile pick, item 4):
 
 1. Click the LBA icon in the toolbar to open the side panel.
@@ -134,9 +137,6 @@ Two actions bind a browser and set `paired` to `true`. One is a confirm of the p
 4. Click "Save".
 
 `browser_status` then shows the label in `label`. A pick needs a running MCP client. With no client, the button is off, and the panel shows "Start an MCP client, then pick again."
-
-- `no_browser`: no connected browser. Check that Chrome is open in a profile that has the extension, and that you did "Register the program" and "Restart Chrome".
-- `ambiguous_browser`: two connected browsers and no choice. Follow the `fix` text. With two unpaired browsers, it says to close the windows of the other profile.
 
 M2.1 has twelve tools. Seven come from M1: `browser_status`, `browser_launch`, `tab_open`, `tab_close`, `tab_list`, `navigate`, and `page_text`. Five are new: `read_page`, `find`, `act`, `wait_for`, and `screenshot`. `screenshot` is in the tool list only with screenshots on, and `browser_launch` only with `launch` on, which is the default (see "Config file"). So the default list has eleven tools.
 
@@ -171,13 +171,15 @@ mcp_servers:
 | `launch` | none | `true` | `false` removes `browser_launch` from the tool list. |
 | `profile` | `--profile` | no choice | A profile folder, such as `Default`. With a choice, only the browser whose pairing record has that folder counts (spec section 17.1, Browser choice). |
 
+The file also takes the key `secrets_file`, a double-quoted path. M2.1 reads it and does not use it yet.
+
 The order is: the `quiet_ms` of an `act` call, then the flag, then the file, then the default. For example, this line turns on screenshots for each new `lba mcp`:
 
 ```
 screenshots = true
 ```
 
-To turn on screenshots for one client only, put `--screenshots` after `mcp` in its entry. For Claude Code, that is `claude mcp add --scope user lba -- "$PWD/lba" mcp --screenshots` (inferred from the form of the command in "MCP client entry", unverified). A running `lba mcp` keeps its values, so start a new client session after a change.
+To turn on screenshots for one client only, put `--screenshots` after `mcp` in its entry. For Claude Code, the entry `lba` of "MCP client entry" exists already, so remove it first with `claude mcp remove --scope user lba`, then add it again with `claude mcp add --scope user lba -- "$PWD/lba" mcp --screenshots` (inferred from the form of the command in "MCP client entry", and that `add` refuses a name that exists is from general knowledge, unverified). A running `lba mcp` keeps its values, so start a new client session after a change.
 
 ## Stop and Resume
 
@@ -199,7 +201,7 @@ The panel shows the key of the shortcut. With no key, it shows "Shortcut: none" 
 
 ## Faults of the M2.1 tools
 
-Each failure has a `fix` text. Follow it. M2.1 returns two codes that M1 did not return:
+Each failure has a `fix` text. Follow it. M2.1 returns codes that M1 did not return, such as `stale_ref`, `covered`, `dialog_open`, and `use_type_secret`. The client follows their `fix` text. Two of these codes need the person at this computer:
 
 - `site_not_allowed`: `act` was called on a page that is not a local test page. The loopback guard of M2.1 lets `act` run only when the top page and the frame of the target are on `localhost`, `127.0.0.1`, or `[::1]`, on any port (spec 17.3, Guard). The message is "act works only on local test pages in M2.1.", and the fix is "M2.1 acts only on local test pages." To fix it, use a page of the test server `test/server` on a loopback host (`test/README.md` lists the pages). The read tools work on every site. M2.2 removes the guard.
 - `stopped`: the person stopped the agent. The message is "The user stopped the agent.", and the fix is "The user stopped the agent. Wait until the user resumes it in the side panel." To fix it, click "Resume agent" in the side panel or in the menu of the toolbar icon (see "Stop and Resume").
