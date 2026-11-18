@@ -1,7 +1,6 @@
 package m2
 
 import (
-	"encoding/json"
 	"fmt"
 	"maps"
 	"net/url"
@@ -89,13 +88,12 @@ func CC3Verdict(dir string) (line string, pass bool, facts string) {
 	return claimLine("CC3", reasons), len(reasons) == 0, facts
 }
 
-// cc3Run is the evidence of one run, read.
+// cc3Run is the evidence of one run, read: the call list and the probe output by save
+// name, as for a client of CC4, the server log, and the rows of windows.ax.
 type cc3Run struct {
-	list  []listEntry
-	steps map[string]int // Step numbers, from 1, by save name.
-	out   probeOut
-	log   []byte
-	rows  []cc4Row
+	cc4List
+	log  []byte
+	rows []cc4Row
 }
 
 // cc3Group is one item of the group of browser_status: one window of the client.
@@ -132,17 +130,11 @@ type cc3Block struct {
 // cc3Reasons returns the reasons of a CC3 FAIL from the evidence files, in the order of
 // the claim, and the facts of the tabs. No reasons is CC3 PASS.
 func cc3Reasons(files map[string][]byte) (reasons []string, facts string) {
-	list, err := readList(files[CC3CallsFile])
+	list, err := cc4ReadList(files[CC3CallsFile], files[CC3ProbeFile])
 	if err != nil {
 		return []string{"the call list cannot be read: " + err.Error()}, ""
 	}
-	r := cc3Run{list: list, steps: map[string]int{}, out: readProbeOut(files[CC3ProbeFile]),
-		log: files[CC3ServerFile], rows: cc4Rows(files[CC3WindowsFile])}
-	for i, e := range list {
-		if save := e.text("save"); save != "" {
-			r.steps[save] = i + 1
-		}
-	}
+	r := cc3Run{cc4List: list, log: files[CC3ServerFile], rows: cc4Rows(files[CC3WindowsFile])}
 	add := func(format string, args ...any) { reasons = append(reasons, fmt.Sprintf(format, args...)) }
 	keep := func(why string) {
 		if why != "" {
@@ -227,28 +219,13 @@ func cc3Reasons(files map[string][]byte) (reasons []string, facts string) {
 	return reasons, facts
 }
 
-// result returns the block of the step with a save name, or why it has none.
-func (r cc3Run) result(save string) (cc3Block, string) {
-	step, ok := r.steps[save]
-	if !ok {
-		return cc3Block{}, "no step " + save + " in the call list"
-	}
-	var b cc3Block
-	if why := r.out.block(step, &b); why != "" {
-		return cc3Block{}, fmt.Sprintf("%s at step %d", why, step)
-	}
-	return b, ""
-}
-
 // port returns the port of the test server: the port of the URL of the tab_open of the
 // first tab. The hosts of the reports carry it.
 func (r cc3Run) port() (string, string) {
-	step, ok := r.steps[cc3Tab]
-	if !ok {
-		return "", "no step " + cc3Tab + " in the call list"
+	if _, ok := r.steps[cc3Tab]; !ok {
+		return "", "" // answered names the missing step.
 	}
-	var args listEntry
-	_ = json.Unmarshal(r.list[step-1]["args"], &args)
+	args := r.args(cc3Tab)
 	u, err := url.Parse(args.text("url"))
 	if err != nil || u.Port() == "" {
 		return "", fmt.Sprintf("the tab_open of the call list has the url %q, want one with the port of the test server", args.text("url"))
@@ -259,11 +236,15 @@ func (r cc3Run) port() (string, string) {
 // answered returns the block of a step that succeeded, or why it did not, with what
 // as the name of the step.
 func (r cc3Run) answered(save, what string) (cc3Block, string) {
-	b, why := r.result(save)
-	switch {
-	case why != "":
-		return b, what + ": " + why
-	case b.Code != "":
+	var b cc3Block
+	step, ok := r.steps[save]
+	if !ok {
+		return b, what + ": no step " + save + " in the call list"
+	}
+	if why := r.out.block(step, &b); why != "" {
+		return cc3Block{}, fmt.Sprintf("%s: %s at step %d", what, why, step)
+	}
+	if b.Code != "" {
 		return b, what + " ended with " + b.Code
 	}
 	return b, ""
@@ -287,9 +268,7 @@ func (r cc3Run) payload(a cc3Act) string {
 	if !ok {
 		return "" // answered names the missing step.
 	}
-	e := r.list[step-1]
-	var args listEntry
-	_ = json.Unmarshal(e["args"], &args)
+	e, args := r.entries[step-1], r.args(a.save)
 	if e.call() != "act" || !slices.Equal(slices.Sorted(maps.Keys(args)), a.keys) || args.text("action") != a.action ||
 		a.action == "type" && args.text("text") != cc3Text {
 		return fmt.Sprintf("%s sends %s %s, want act with only %v", a.what, e.call(), e["args"], a.keys)
@@ -352,7 +331,7 @@ func (r cc3Run) windows(popup, link bool) []string {
 // or -1. The role of a tab in the strip is AXRadioButton or AXTab (G3).
 func (r cc3Run) tabWindow(title string) int {
 	i := slices.IndexFunc(r.rows, func(row cc4Row) bool {
-		return (row.role == "AXRadioButton" || row.role == "AXTab") && cc3Titled(row, title)
+		return (row.role == "AXRadioButton" || row.role == "AXTab") && row.titled(title)
 	})
 	if i < 0 {
 		return -1
@@ -367,15 +346,16 @@ func (r cc3Run) popupWindow() int {
 	if w := r.tabWindow(cc3PopupTitle); w >= 0 {
 		return w
 	}
-	return slices.IndexFunc(r.rows, func(row cc4Row) bool { return row.role == "AXWindow" && cc3Titled(row, cc3PopupTitle) })
+	return slices.IndexFunc(r.rows, func(row cc4Row) bool { return row.role == "AXWindow" && row.titled(cc3PopupTitle) })
 }
 
-// cc3Titled reports whether a row shows a page title: a text that is the title, or that
+// titled reports whether a row shows a page title: a text that is the title, or that
 // starts with the title and a space, in any case, as "LBA blank - Part of group ...". So
-// "LBA popup" does not match the title LBA popup_open.
-func cc3Titled(row cc4Row, title string) bool {
-	return slices.ContainsFunc(row.texts(), func(t string) bool {
-		t, title := strings.ToLower(t), strings.ToLower(title)
+// "LBA popup" does not match the title LBA popup_open, as a prefix of named would.
+func (r cc4Row) titled(title string) bool {
+	title = strings.ToLower(title)
+	return slices.ContainsFunc(r.texts(), func(t string) bool {
+		t = strings.ToLower(t)
 		return t == title || strings.HasPrefix(t, title+" ")
 	})
 }

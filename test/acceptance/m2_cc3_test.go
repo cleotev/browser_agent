@@ -76,7 +76,7 @@ func TestCC3ScriptRule(t *testing.T) {
 	verdicts := 0
 	for _, l := range lcShellCode(t, cc3Script) {
 		for _, word := range []string{
-			`/uidrive"`, "CC2_PID=", "scratch pid", "pg" + "rep", "/bin/ps", "osascript", "open -a", ".app/", "MacOS/",
+			"cc2_ui", `/uidrive"`, "CC2_PID=", "scratch pid", "pg" + "rep", "/bin/ps", "osascript", "open -a", ".app/", "MacOS/",
 			"CC2_CHROME", "LBA_TEST_CHROME_HOME", "Application Support", "m1_scratch_file",
 			"--remote-debugging", "--enable-automation", "--load-extension", "--headless", "--user-data-dir",
 			"<<", "mapfile", "readarray", "declare -A",
@@ -115,9 +115,9 @@ func cc3SampleList(t *testing.T, out string) string {
 // cc3WantDry checks the parts of a dry run that m1WantDryRun does not: the tool line,
 // the call list, and no claim line. The calls are those of the samples of the verdict,
 // but for the last wait that cc2_probe adds, so the verdict finds each of its steps by
-// its save name. The two steps that the script waits for are the popup click and
-// browser_status, and the type and both clicks send the minimal payload of the claim.
-// The real probe takes the list.
+// its save name, and it judges the minimal payload of the type and the clicks there.
+// The two steps that the script waits for are the popup click and browser_status. The
+// real probe takes the list.
 func cc3WantDry(t *testing.T, out string) {
 	t.Helper()
 	if !strings.Contains(out, "\nPREREQ tool cc3verdict: in M1_BIN, from make gate-run-tools\n") {
@@ -149,25 +149,6 @@ func cc3WantDry(t *testing.T, out string) {
 		if !strings.Contains(script, "\n"+def+"="+strconv.Itoa(steps[save])+" ") {
 			t.Errorf("%s is not step %d, the step of %s in the list", def, steps[save], save)
 		}
-	}
-	if steps["status"] != len(calls) || calls[steps["popup_click"]]["wait_file"] != "<out>/cc3/popup.go" {
-		t.Errorf("browser_status at step %d of %d, and step %d after the popup click is %v, want the last call and the wait on popup.go",
-			steps["status"], len(calls), steps["popup_click"]+1, calls[steps["popup_click"]])
-	}
-	for save, keys := range map[string][]string{
-		"frame_type": {"action", "ref", "tab_id", "text"}, "popup_click": {"action", "ref", "tab_id"}, "link_click": {"action", "ref", "tab_id"},
-	} {
-		args, _ := calls[steps[save]-1]["args"].(map[string]any)
-		var got []string
-		for k := range args {
-			got = append(got, k)
-		}
-		if slices.Sort(got); !slices.Equal(got, keys) {
-			t.Errorf("%s sends %v, want only %v", save, args, keys)
-		}
-	}
-	if args, _ := calls[steps["frame_type"]-1]["args"].(map[string]any); args["text"] != "LBA-FRAME-1" {
-		t.Errorf("the type sends %v, want the text LBA-FRAME-1", args)
 	}
 	lists := t.TempDir()
 	cc2Write(t, filepath.Join(lists, "calls.json"), cc3SampleList(t, lists), 0o600)
@@ -345,24 +326,5 @@ func cc3WantEvidence(t *testing.T, dir, sample string) {
 	// The stub prints one button row before the canned tree.
 	if got, want := cc2Read(t, filepath.Join(ev, m2.CC3WindowsFile)), "[0] role=AXButton depth=9\n"+cc2Read(t, filepath.Join(cc3Samples, sample, m2.CC3WindowsFile)); got != want {
 		t.Errorf("%s:\n%s\nwant:\n%s", m2.CC3WindowsFile, got, want)
-	}
-}
-
-// A step that fails before the release of popup.go still releases it in its EXIT trap,
-// so a live probe does not sit out its 120 s wait before its stop.
-func TestCC3StubRelease(t *testing.T) {
-	t.Parallel()
-	dir := cc3Stubs(t, "", "pass")
-	cc2Write(t, filepath.Join(dir, "cc3verdict"), "#!/bin/sh\nexit 9\n", 0o700) // The step fails before it.
-	r := m1RunScript(t, "", cc3Copy(t, "  cc1_shot cc3-popup-group\n", "  m1_fail \"no image\"\n"), dir, "", dir)
-	if claims := claimLines(r.out, "CC3"); r.code != 1 || !slices.Equal(claims, []string{"CC3 FAIL no image"}) {
-		t.Fatalf("exit %d, claim lines %q, want 1 and CC3 FAIL no image\n%s", r.code, claims, r.out)
-	}
-	if _, err := os.Stat(filepath.Join(dir, "gate", "out", "cc3", "popup.go")); err != nil {
-		t.Errorf("the trap did not release popup.go: %v", err)
-	}
-	home := " @" + filepath.Join(dir, "gate", "home")
-	if _, stops, _ := m1WantPidRule(t, r.log); !slices.Equal(stops, []string{"stop" + home, "stop --pass" + home}) {
-		t.Errorf("stops %q, want the stop of the failed step and stop --pass", stops)
 	}
 }

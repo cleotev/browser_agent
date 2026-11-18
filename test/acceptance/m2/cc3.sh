@@ -48,8 +48,8 @@
 #   focus (I10). The second subagent judges it for T22P: the popup in a window of its
 #   own.
 #
-# A real run prints the lines of the frame (PREREQ, PASS or FAIL for CC3 and END), and
-# last one line, CC3 PASS or CC3 FAIL <reason>. It exits 0 only with CC3 PASS, which
+# A real run prints the lines of the frame (PREREQ, PASS or FAIL for CC3 and END, NOTE),
+# and last one line, CC3 PASS or CC3 FAIL <reason>. It exits 0 only with CC3 PASS, which
 # needs CC3 and END to pass: END is the proof that the real Chrome stayed untouched. A
 # run that stops before step CC3 prints FAIL prereq, then CC3 FAIL. The tool cc3verdict
 # judges the evidence folder $LBA_GATE_OUT/cc3: the call list, the probe output, the
@@ -195,25 +195,16 @@ cc3_since() {
 }
 
 # cc3_reply <step> waits for the line of one step. The probe prints a line for each call
-# by its limit, also no_reply, so the wait ends unless the probe ended. No line is a note,
-# and the verdict names the step.
+# by its limit, also no_reply, so each wait ends with a line unless the probe ended. No
+# line is a note, and the verdict names the step.
 cc3_reply() {
-  local n=1 rc
-  while :; do
+  local n=0 rc=1
+  while [ "$rc" = 1 ] && [ "$n" -lt "$CC3_REPLY_TRIES" ]; do
     rc=0
     cc2_step_line "$LBA_GATE_OUT/$CC3_CLIENT.out" "$1" > /dev/null || rc=$?
-    [ "$rc" = 1 ] && [ "$n" -lt "$CC3_REPLY_TRIES" ] || break
     n=$((n + 1))
   done
   [ "$rc" = 0 ] || printf 'NOTE CC3: no line of step %s in %s.out\n' "$1" "$CC3_CLIENT"
-}
-
-# cc3_release is the EXIT trap of the step in place of the one of cc2_probe. A step that
-# fails before the release of popup.go would leave the probe in that wait, so it gets the
-# file before cc2_probe_stop releases the last wait.
-cc3_release() {
-  : > "$CC3_DIR/popup.go"
-  cc2_probe_stop
 }
 
 # cc3_opener <log> <bytes> waits for the opener report of popup_open.html in the lines
@@ -259,7 +250,6 @@ cc3_run() {
   cc1_ready
   at=$(cc3_size "$log")
   cc2_probe "$CC3_CLIENT" "$(cc3_list)" --client-name "$CC3_CLIENT"
-  trap cc3_release EXIT
   cc3_reply "$CC3_POPUP_STEP"
   cc3_opener "$log" "$at"
   cc1_shot cc3-popup-group

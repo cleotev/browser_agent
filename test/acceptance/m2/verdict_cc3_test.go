@@ -2,6 +2,7 @@ package m2
 
 import (
 	"bytes"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,36 +17,28 @@ import (
 // cc3Sample reads the four files of a sample folder.
 func cc3Sample(t *testing.T, sample string) map[string][]byte {
 	t.Helper()
-	files := map[string][]byte{}
-	for _, name := range cc3Files {
-		data, err := os.ReadFile(filepath.Join("testdata", "cc3", sample, name))
-		if err != nil {
-			t.Fatal(err)
-		}
-		files[name] = data
+	files, reasons := readEvidence(filepath.Join("testdata", "cc3", sample), cc3Files)
+	if len(reasons) != 0 {
+		t.Fatal(reasons)
 	}
 	return files
 }
 
-// The blocks that the rows put in place of a step.
-const (
-	cc3Browser = `"browser":{"name":"Google Chrome","label":null,"os":"macOS","host":"[host]","profile":null,"chrome_version":"157.0.0.0"}`
-	cc3TopPage = `"page":{"untrusted":true,"url":"http://127.0.0.1:43210/m2/frame_top.html","title":"LBA frame_top"`
-)
+// The page of the blocks that the rows put in place of a step. The rows take cc2Browser
+// and cc2Failure of the CC2 test for the rest.
+const cc3TopPage = `"page":{"untrusted":true,"url":"http://127.0.0.1:43210/m2/frame_top.html","title":"LBA frame_top"`
 
-// cc3Failure returns a failure block with a code.
-func cc3Failure(code string) string {
-	return `{"events":[],"code":"` + code + `","message":"...","fix":"...","source":"builtin",` + cc3Browser + `}`
-}
+// cc3Failure returns a failure block with a code and no failure page.
+func cc3Failure(code string) string { return cc2Failure(code, "...", "") }
 
 // cc3Read returns the block of a read_page of frame_top.html with the items.
 func cc3Read(items string) string {
-	return `{"events":[],` + cc3Browser + `,"tab_id":12,` + cc3TopPage + `,"items":[` + items + `]},"result":{"generation":1}}`
+	return `{"events":[],` + cc2Browser + `,"tab_id":12,` + cc3TopPage + `,"items":[` + items + `]},"result":{"generation":1}}`
 }
 
 // cc3Clicked returns the block of a click with the result fields.
 func cc3Clicked(result string) string {
-	return `{"events":[],` + cc3Browser + `,"tab_id":12,"page":{"untrusted":true,"url":"http://127.0.0.1:43210/m2/blank.html","title":"LBA blank"},"result":{"ok":true,"page_changed":false,"generation":3` + result + `}}`
+	return `{"events":[],` + cc2Browser + `,"tab_id":12,"page":{"untrusted":true,"url":"http://127.0.0.1:43210/m2/blank.html","title":"LBA blank"},"result":{"ok":true,"page_changed":false,"generation":3` + result + `}}`
 }
 
 func TestCC3VerdictSamples(t *testing.T) {
@@ -84,6 +77,7 @@ func TestCC3Reasons(t *testing.T) {
 		popupWin = `[11] role=AXWindow depth=1 AXTitle="LBA popup"`
 	)
 	frameItem := `{"ref":"e1","role":"textbox","name":"Frame name","frame":"f1"}`
+	pass := cc3Sample(t, "pass") // Each row changes its own copy: ReplaceAll and swapStep make new slices.
 	for _, c := range []struct {
 		name     string
 		file     string // The file that the row changes: each old becomes new.
@@ -167,10 +161,15 @@ func TestCC3Reasons(t *testing.T) {
 		{name: "tab_list failed", step: 12, line: callLine(12, "tab_list", cc3Failure("stopped")), want: "the tab_list ended with stopped"},
 		{name: "no status line", step: 13, want: "the browser_status: no line at step 13"},
 		{name: "no first tab", step: 1, want: "the tab_open of frame_top.html: no line at step 1"},
+		{name: "new tab in another window", file: CC3WindowsFile, old: "[1] role=AXWindow depth=1 ",
+			new: `[16] role=AXWindow depth=1 AXTitle="LBA nav_target" frame=0,0,800,600
+[17] role=AXTabGroup depth=5 AXTitle=" group agent · cc3-frames - 1 Tab" frame=10,30,120,30
+[18] role=AXRadioButton depth=6 AXTitle="LBA nav_target" frame=140,30,200,30
+[1] role=AXWindow depth=1 `, want: "the tab LBA nav_target is not in the window of the first tab in windows.ax"},
 		{name: "first tab failed", step: 1, line: callLine(1, "tab_open", cc3Failure("timeout")), want: "the tab_open of frame_top.html ended with timeout"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			files := cc3Sample(t, "pass")
+			files := maps.Clone(pass)
 			switch {
 			case c.file != "":
 				if !bytes.Contains(files[c.file], []byte(c.old)) {
@@ -184,24 +183,6 @@ func TestCC3Reasons(t *testing.T) {
 			wantOneReason(t, reasons, c.want)
 		})
 	}
-}
-
-// The tab of the link in a strip of another window fails, as Chrome would show a new tab
-// that left the window of its opener.
-func TestCC3NewTabWindow(t *testing.T) {
-	files := cc3Sample(t, "pass")
-	ax := string(files[CC3WindowsFile])
-	link := `[6] role=AXRadioButton depth=6 AXTitle="LBA nav_target" AXDescription="LBA nav_target - Part of group agent · cc3-frames"`
-	other := `[16] role=AXWindow depth=1 AXTitle="LBA nav_target" frame=0,0,800,600
-[17] role=AXTabGroup depth=5 AXTitle=" group agent · cc3-frames - 1 Tab" frame=10,30,120,30
-[18] role=AXRadioButton depth=6 AXTitle="LBA nav_target" frame=140,30,200,30
-`
-	if !strings.Contains(ax, link) {
-		t.Fatalf("no %q", link)
-	}
-	files[CC3WindowsFile] = []byte(strings.Replace(ax, link, `[6] role=AXRadioButton depth=6 AXTitle="LBA other"`, 1) + other)
-	reasons, _ := cc3Reasons(files)
-	wantOneReason(t, reasons, "the tab LBA nav_target is not in the window of the first tab in windows.ax")
 }
 
 // A tab that the click named counts in each read, and a click with no new_tab leaves the
