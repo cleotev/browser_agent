@@ -611,7 +611,8 @@ test("a center still outside the viewport after the scroll gives bad_args, and n
 // (backend 40) at (8, 8), 302 by 152, holds 1000 px, then the button at (9, 1009), 80 by
 // 40, so its center (49, 1029) is under the viewport and out of the box. The wheel step
 // brings the center into the viewport, where the page under the box is. The fallback
-// scrolls the box by 945 px and the page back to 0, so the center is then (49, 84).
+// scrolls the box as far as it goes, 889 px (the bottom of the button, 1049, less the
+// bottom of the box, 160), and the page back to 0, so the center is then (49, 140).
 function boxPage(page = basePage()): Page {
   const [, button, span] = page.docs.top.nodes;
   Object.assign(button, { box: [9, 1009, 80, 40], scroller: 40 });
@@ -632,17 +633,17 @@ test("UC10 a click on a ref that a scroll box clips, as #box-end, runs DOM.scrol
     sent(run, "DOM.getNodeForLocation").map(({ params }) => params),
     [
       { x: 49, y: 1029 },
-      { x: 49, y: 84 },
+      { x: 49, y: 140 },
     ],
     "a miss on the page under the box, then the button at its new place",
   );
   const methods = sent(run).map(({ method }) => method);
   assert.deepEqual(sent(run, "DOM.scrollIntoViewIfNeeded").map(({ params }) => params), [{ backendNodeId: 10 }]);
   assert.ok(methods.indexOf("DOM.scrollIntoViewIfNeeded") > methods.indexOf("DOM.getNodeForLocation"), "after the first hit test");
-  assert.equal(run.docs.top.nodes[1].scrollTop, 945, "the scroll box scrolled");
+  assert.equal(run.docs.top.nodes[1].scrollTop, 889, "the scroll box scrolled");
   assert.deepEqual(presses(run).map(pointOf), [
-    { x: 49, y: 84 },
-    { x: 49, y: 84 },
+    { x: 49, y: 140 },
+    { x: 49, y: 140 },
   ]);
   assert.deepEqual(response.result.result, { ok: true, page_changed: false, generation: 1 }, "no method");
 });
@@ -657,7 +658,7 @@ test("UC10 hover on a ref that a scroll box clips gets the same rule: the moves 
   assert.deepEqual(sent(run, "DOM.scrollIntoViewIfNeeded").map(({ params }) => params), [{ backendNodeId: 10 }]);
   const moves = run.mouse.filter(({ type }) => type === "mouseMoved");
   assert.equal(moves.length, 5);
-  assert.deepEqual(pointOf(moves.at(-1)!), { x: 49, y: 84 });
+  assert.deepEqual(pointOf(moves.at(-1)!), { x: 49, y: 140 });
   assert.deepEqual(presses(run), []);
 });
 
@@ -673,8 +674,25 @@ test("a ref that a scroll box clips and whose new place is under a cover gives c
   assert.deepEqual(response.error, COVERED);
   assert.deepEqual(response.page, { untrusted: true, cover: { role: "banner", name: "Cookies" } });
   assert.deepEqual(sent(run, "DOM.scrollIntoViewIfNeeded").map(({ params }) => params), [{ backendNodeId: 10 }]);
-  assert.deepEqual(sent(run, "DOM.getNodeForLocation").at(-1)?.params, { x: 49, y: 84 }, "the hit test of the new place");
+  assert.deepEqual(sent(run, "DOM.getNodeForLocation").at(-1)?.params, { x: 49, y: 140 }, "the hit test of the new place");
   assert.deepEqual(run.mouse.map(({ type }) => type), ["mouseWheel"]);
+});
+
+test("a hit on another node after the fallback of the 10 wheel steps gives covered at once, with no second DOM.scrollIntoViewIfNeeded", async (t) => {
+  const page = basePage();
+  page.docs.top.nodes[1].box = [100, 2000, 80, 40];
+  page.docs.top.nodes[2].box = [104, 2004, 20, 20];
+  page.docs.top.nodes.push({ backend: 20, box: [0, 1900, 1000, 300], name: "DIV" }); // Over the button.
+  const run = await bootAct(t, page, { page: { wheel: false } });
+  await read(run);
+
+  const response = await act(run, "covered", { action: "click", ref: "e1" });
+
+  assert.deepEqual(response.error, COVERED);
+  assert.equal(wheels(run).length, 10);
+  assert.deepEqual(sent(run, "DOM.scrollIntoViewIfNeeded").map(({ params }) => params), [{ backendNodeId: 10 }]);
+  assert.deepEqual(sent(run, "DOM.getNodeForLocation").map(({ params }) => params), [{ x: 140, y: 2020 }]);
+  assert.deepEqual(presses(run), []);
 });
 
 // --- The action checks (spec 17.3, Click, item 5, D44)
@@ -1577,6 +1595,26 @@ test("HOP UC12 type LBA-TYPED-1 on a text field sends DOM.focus, then 11 keyDown
   const methods = sent(run).map(({ method }) => method);
   assert.ok(methods.indexOf("DOM.describeNode") < methods.indexOf(FOCUS_NODE), "the field check before the focus");
   assert.ok(methods.indexOf(FOCUS_NODE) < methods.indexOf(KEY), "the focus before the first key");
+});
+
+// The scroll-box rule holds for type with a ref (spec 17.3, Click, record item 13): the
+// field "Name" at the end of a scroll box (backend 50), as boxPage. The fallback scrolls
+// the box as far as it goes, 879 px, and the page back to 0, so the center is (109, 145).
+test("type on a ref that a scroll box clips runs DOM.scrollIntoViewIfNeeded after the hit test misses, then focuses the field, with no covered", async (t) => {
+  const page = fieldPage({ type: "text" });
+  page.docs.top.nodes[3].box = [9, 1009, 200, 30];
+  page.docs.top.nodes[3].scroller = 50;
+  page.docs.top.nodes.splice(1, 0, { backend: 50, box: [8, 8, 302, 152], name: "DIV" });
+  const run = await bootType(t, page);
+  await read(run);
+
+  const response = await act(run, "typed", { action: "type", ref: "e2", text: "a" });
+
+  assert.equal(response.ok, true, JSON.stringify(response.error));
+  assert.deepEqual(sent(run, "DOM.scrollIntoViewIfNeeded").map(({ params }) => params), [{ backendNodeId: 30 }]);
+  assert.deepEqual(sent(run, "DOM.getNodeForLocation").at(-1)?.params, { x: 109, y: 145 }, "the hit test of the new place");
+  assert.deepEqual(sent(run, FOCUS_NODE).map(({ params }) => params), [{ backendNodeId: 30 }]);
+  assert.deepEqual(keyInput(run).map(({ params }) => params), pressOf("a", "KeyA", 65));
 });
 
 test("type a\\nb sends Enter with text \\r for the \\n, and é goes with Input.insertText", async (t) => {
@@ -2632,6 +2670,27 @@ test("a source that loses its box at the scroll for the target gives the not-vis
   assert.deepEqual(presses(run), []);
 });
 
+test("a source that a cover hides at the scroll for the target gives covered, with no DOM.scrollIntoViewIfNeeded, because the source gets no scroll then", async (t) => {
+  const page = dragPage();
+  page.docs.top.nodes[1].box = [100, 600, 80, 40];
+  page.docs.top.nodes[2].box = [104, 604, 20, 20];
+  page.docs.top.nodes[3].box = [500, 880, 200, 40];
+  const cover = { backend: 95, box: [0, 550, 1000, 100] as [number, number, number, number], name: "DIV" };
+  const run = await bootAct(t, page, {
+    row: DRAG_ROW,
+    page: { onMouse: ({ type }) => void (type === "mouseWheel" && page.docs.top.nodes.push(cover)) },
+  });
+  await read(run);
+
+  const response = await act(run, "drag", { action: "drag", ref: "e1", to_ref: "e2" });
+
+  assert.deepEqual(response.error, COVERED);
+  assert.deepEqual(wheels(run), [[600, 699, 0, 550]]);
+  assert.deepEqual(sent(run, "DOM.getNodeForLocation").at(-1)?.params, { x: 140, y: 620 }, "the source aimed again");
+  assert.deepEqual(sent(run, "DOM.scrollIntoViewIfNeeded"), []);
+  assert.deepEqual(presses(run), []);
+});
+
 test("drag gets the scroll-box rule at each end: a to_ref and then a ref that a scroll box clips get DOM.scrollIntoViewIfNeeded, and the drag goes between the new places", async (t) => {
   const run = await bootAct(t, boxPage(dragPage()), { row: DRAG_ROW });
   await read(run);
@@ -2647,13 +2706,13 @@ test("drag gets the scroll-box rule at each end: a to_ref and then a ref that a 
     wheels: [[49, 699, 0, 679]],
     presses: [
       { x: 600, y: 450 },
-      { x: 49, y: 84 },
+      { x: 49, y: 140 },
     ],
   });
   assert.equal(out.ok, true, JSON.stringify(out.error));
   assert.deepEqual(wheels(run), [[49, 699, 0, 679]]);
   assert.deepEqual(presses(run).map(pointOf), [
-    { x: 49, y: 84 },
+    { x: 49, y: 140 },
     { x: 600, y: 450 },
   ]);
   assert.deepEqual(sent(run, "DOM.scrollIntoViewIfNeeded").map(({ params }) => params), [{ backendNodeId: 10 }, { backendNodeId: 10 }]);

@@ -405,8 +405,7 @@ export async function scrollIntoView(
   let step = 0;
   for (; !inView(place); step++) {
     if (step === WHEEL_STEPS) {
-      await scrollFallback(session, tabId, node);
-      const last = await placer.place(node);
+      const last = await placeAfterFallback(session, tabId, node, placer);
       return { ...(last !== null && inView(last) ? { place: last } : {}), fallback: true, moved: true };
     }
     const { at, deltaX, deltaY } = wheelStep(place, placer.view);
@@ -524,13 +523,21 @@ function scrollFallback(session: CdpSession, tabId: number, node: NodeRef): Prom
   return session.send(tabId, "DOM.scrollIntoViewIfNeeded", { backendNodeId: node.backendNodeId }, node.sessionId);
 }
 
-// A ref target after its scroll into view. `view` is the viewport for the hit test: the
-// one read before, or none after a scroll. `fallback` is true when
+// DOM.scrollIntoViewIfNeeded, then the place of the node WHEEL_PAUSE_MS later, as after
+// a wheel step, so that a scroll that Chrome makes later, as of the page above an
+// out-of-process frame, shows in the box (spec 17.3, Click, record item 13, from
+// reasoning).
+async function placeAfterFallback(session: CdpSession, tabId: number, node: NodeRef, placer: Placer): Promise<Place | null> {
+  await scrollFallback(session, tabId, node);
+  await sleep(WHEEL_PAUSE_MS);
+  return placer.place(node);
+}
+
+// A ref target after its scroll into view. `fallback` is true when
 // DOM.scrollIntoViewIfNeeded ran after the wheel steps.
 interface Shown {
   place: Place;
   placer: Placer;
-  view?: Viewport;
   moved: boolean;
   fallback: boolean;
 }
@@ -551,20 +558,21 @@ async function showRef(
     const place = await placer.place(node);
     if (place === null) throw new ToolError(notVisibleError(ref));
     if (!inView(place)) throw new ToolError(outOfView);
-    return { place, placer, view: placer.view, moved: false, fallback: false };
+    return { place, placer, moved: false, fallback: false };
   }
   const { place, moved, fallback } = await scrollIntoView(session, tabId, node, placer);
   if (place === undefined) throw new ToolError(notVisibleError(ref));
-  return { place, placer, ...(moved ? {} : { view: placer.view }), moved, fallback };
+  return { place, placer, moved, fallback };
 }
 
 // The hit test of the center of a shown ref (spec 17.3, Click, record items 7 and 13).
 // The visible area is not cut by a scroll box, so the center of a node that a scroll box
 // clips can be in the viewport with another node there, as #box-end of
-// m2/offscreen.html. So a hit on another node runs DOM.scrollIntoViewIfNeeded once,
-// which scrolls each box that clips the node, unless it ran after the wheel steps or the
-// ref gets no scroll. It gives the `covered` error of that hit, or undefined when the
-// hit test reaches the node.
+// m2/offscreen.html. So a hit on another node gives its `covered` error for one
+// DOM.scrollIntoViewIfNeeded, which scrolls each box that clips the node, unless that
+// ran after the wheel steps or the ref gets no scroll: then the `covered` is thrown. It
+// gives undefined when the hit test reaches the node. The hit test takes the viewport
+// read before, or none after a scroll.
 async function hitShown(
   session: CdpSession,
   tabId: number,
@@ -573,11 +581,10 @@ async function hitShown(
   scroll: boolean,
 ): Promise<ToolError | undefined> {
   try {
-    await hitTest(session, tabId, shown.place.center, node, shown.view);
+    await hitTest(session, tabId, shown.place.center, node, shown.moved ? undefined : shown.placer.view);
     return undefined;
   } catch (thrown) {
     if (!(thrown instanceof ToolError) || thrown.error.code !== "covered" || shown.fallback || !scroll) throw thrown;
-    await scrollFallback(session, tabId, node);
     return thrown;
   }
 }
@@ -605,7 +612,7 @@ export function aimRef(
     const shown = await showRef(session, tabId, ref, node, options);
     const covered = await hitShown(session, tabId, node, shown, options.scroll ?? true);
     if (covered === undefined) return { at: shown.place.center, moved: shown.moved };
-    const place = await shown.placer.place(node);
+    const place = await placeAfterFallback(session, tabId, node, shown.placer);
     if (place !== null && samePoint(place.center, shown.place.center)) throw covered;
     if (place === null || !inView(place)) throw new ToolError(notVisibleError(ref));
     await hitTest(session, tabId, place.center, node);
@@ -620,7 +627,10 @@ export function aimRef(
 export function scrollRef(session: CdpSession, tabId: number, ref: string, node: NodeRef): Promise<boolean> {
   return visible(ref, async () => {
     const shown = await showRef(session, tabId, ref, node, {});
-    return shown.fallback || (await hitShown(session, tabId, node, shown, true)) !== undefined;
+    if (shown.fallback) return true;
+    if ((await hitShown(session, tabId, node, shown, true)) === undefined) return false;
+    await scrollFallback(session, tabId, node);
+    return true;
   });
 }
 

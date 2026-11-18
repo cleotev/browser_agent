@@ -118,8 +118,16 @@ export function fakePage(chrome: FakeChrome, docs: Record<string, FakeDoc>, opti
     return {};
   });
 
+  // The largest scrollTop of a scroll box: the bottom of the lowest node that it clips.
+  const maxScrollTop = (doc: FakeDoc, scroller: FakeNode): number => {
+    const [, top, , height] = scroller.box!;
+    const bottoms = doc.nodes.filter((node) => node.scroller === scroller.backend && node.box).map(({ box }) => box![1] + box![3]);
+    return Math.max(0, ...bottoms.map((bottom) => bottom - top - height));
+  };
+
   // If needed, as Chrome: a node that its scroll box does not hold goes to the middle of
-  // the box, then a node that the viewport does not hold goes to its center.
+  // the box, as far as the box scrolls, then a node that the viewport does not hold goes
+  // to its center.
   results.set("DOM.scrollIntoViewIfNeeded", ({ sessionId }: any, { backendNodeId }: any) => {
     const doc = docOf(sessionId);
     const node = nodeOf(doc, backendNodeId);
@@ -127,7 +135,10 @@ export function fakePage(chrome: FakeChrome, docs: Record<string, FakeDoc>, opti
     if (node.scroller !== undefined) {
       const scroller = nodeOf(doc, node.scroller);
       const inBox = scrolled(doc, node, node.box);
-      if (!holds(scroller.box!, inBox)) scroller.scrollTop = Math.max(0, (scroller.scrollTop ?? 0) + middle(inBox) - middle(scroller.box!));
+      if (!holds(scroller.box!, inBox)) {
+        const wanted = (scroller.scrollTop ?? 0) + middle(inBox) - middle(scroller.box!);
+        scroller.scrollTop = Math.max(0, Math.min(wanted, maxScrollTop(doc, scroller)));
+      }
     }
     const box = scrolled(doc, node, node.box);
     if (!holds([0, 0, doc.width, doc.height], view(doc, box))) {
