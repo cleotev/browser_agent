@@ -11,12 +11,15 @@ import { unknownTabError } from "../dist/dispatch.js";
 import { REF_LIMIT, refBase } from "../dist/tree.js";
 import {
   buttons,
+  byFrame,
   FRAME_URL,
+  NO_FRAME_TEXT,
   node,
   PAGE_URL,
   prop,
   root,
   rootAt,
+  SAME_URL,
   type SessionTree,
   setTrees,
   TREE,
@@ -653,10 +656,6 @@ test("a failed top read fails the call, and a frame read that Chrome refuses for
 // it reads with its frameId in the session of its process.
 
 const SAME_PAGE_URL = "http://127.0.0.1:8765/m2/frame_same.html";
-const SAME_URL = "http://127.0.0.1:8765/m2/frame_inner.html";
-// Chrome's text for an unknown frameId (Chromium inspector_accessibility_agent.cc, from
-// general knowledge).
-const NO_FRAME_TEXT = "Frame with the given frameId is not found.";
 
 // m2/frame_same.html: the <iframe> "Same frame" of frame_inner.html, a frame of the top
 // process, with the field "Frame name" and the button "Frame alert". The top session
@@ -664,12 +663,7 @@ const NO_FRAME_TEXT = "Frame with the given frameId is not found.";
 function sameTrees(frames: Record<string, SessionTree> = {}): SessionTree {
   const top = root(node("heading", { name: "Same page", backend: 5 }), node("Iframe", { name: "Same frame", backend: 6 }));
   const same = rootAt(SAME_URL, node("textbox", { name: "Frame name", backend: 31 }), node("button", { name: "Frame alert", backend: 32 }));
-  const all: Record<string, SessionTree> = { SAME: same, ...frames };
-  return (params: any) => {
-    const tree = params?.frameId === undefined ? top : all[params.frameId];
-    if (tree === undefined) throw new Error(NO_FRAME_TEXT);
-    return typeof tree === "function" ? tree(params) : tree;
-  };
+  return byFrame(top, { SAME: same, ...frames });
 }
 
 function sameFrame(env: Env, id = "SAME", loaderId = "L2", parentId = "TOP", sessionId?: string) {
@@ -721,10 +715,9 @@ test("a same-process frame in a frame session reads with its frameId in that ses
   const env = await bootRead(t);
   useTrees(env, {
     top: root(node("button", { name: "Top" })),
-    s1: (params: any) =>
-      params?.frameId === "INNER"
-        ? rootAt(`${FRAME_URL}?inner`, node("button", { name: "Inner", backend: 41 }))
-        : rootAt(FRAME_URL, node("button", { name: "Outer", backend: 40 })),
+    s1: byFrame(rootAt(FRAME_URL, node("button", { name: "Outer", backend: 40 })), {
+      INNER: rootAt(`${FRAME_URL}?inner`, node("button", { name: "Inner", backend: 41 })),
+    }),
   });
   await env.mods.cdp.attach(CLIENT, TAB);
   await withFrame(env);
@@ -782,7 +775,7 @@ test("a same-process frame whose read Chrome refuses is left out, and the call a
   assert.equal(response.ok, true, JSON.stringify(response.error));
   assert.deepEqual(response.result.page.items, [{ ref: "e1", role: "heading", name: "Same page" }]);
   assert.deepEqual(response.cdp, [TREE, TREE]);
-  assert.doesNotMatch(JSON.stringify(response), /frameId is not found/);
+  assert.doesNotMatch(JSON.stringify(response), new RegExp(NO_FRAME_TEXT));
 });
 
 test("a same-process frame that left the page is not read, and its ref gives the frame-gone stale_ref", async (t) => {

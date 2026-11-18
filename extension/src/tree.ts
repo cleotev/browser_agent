@@ -252,77 +252,74 @@ async function nodesOf(
 }
 
 // A frame that a read covers besides the top document. `local` marks a same-process
-// frame.
-interface FrameOfTab {
-  sessionId?: string;
+// frame, which reads with its `frameId`.
+interface FrameOfTab extends ReadUnit {
   frameId: string;
   local: boolean;
 }
 
 // The frames of a read besides the top document: each frame session, then each
-// same-process frame (#164). That is a frame of the frame map with a parent, in a
-// session that the tab holds, that is not the root of a frame session, so a frame
-// session wins when both name a frame. Page.frameNavigated puts a frame in the map,
-// so a frame with no navigation since the attach of its session is not read, a known
-// limit (spec 17.3, Frames, record of #164).
+// same-process frame (#164). That is a frame of the frame map with a parent that is not
+// the root of a frame session, so a frame session wins when both name a frame. The
+// frames of a frame session leave the map with it (cdp.ts). Page.frameNavigated puts a
+// frame in the map, so a frame with no navigation since the attach of its session is
+// not read, a known limit (spec 17.3, Frames, record of #164).
 function framesOf(state: TabState): FrameOfTab[] {
   const roots = new Set([...state.sessions.values()].map(({ frameId }) => frameId));
   const frames: FrameOfTab[] = [...state.sessions].map(([sessionId, { frameId }]) => ({ sessionId, frameId, local: false }));
   for (const [frameId, { parentId, sessionId }] of state.frames) {
     if (parentId === undefined || roots.has(frameId)) continue;
-    if (sessionId !== undefined && !state.sessions.has(sessionId)) continue;
     frames.push({ ...(sessionId === undefined ? {} : { sessionId }), frameId, local: true });
   }
   return frames;
 }
 
-// A frame to read: its unit, and the `frameId` parameter of a same-process frame.
-interface Planned {
-  unit: Omit<UnitTree, "nodes">;
-  params?: { frameId: string };
-}
+type PlannedFrame = FrameOfTab & { frame: string; loaderId?: string };
 
 // The frames, each with its tag and its loader id before the read. A new frame takes
 // the next tag. Insertion order is first sight, and the sort by tag matters for a
 // frame that moved to a new session and for a same-process frame seen before a frame
 // session.
-function frameUnits(tabId: number, state: TabState): Planned[] {
+function frameUnits(tabId: number, state: TabState): PlannedFrame[] {
   const tags = frameTags.get(tabId) ?? new Map<string, string>();
   frameTags.set(tabId, tags);
-  const planned = framesOf(state).map(({ local, ...place }): Planned => {
+  const planned = framesOf(state).map((place) => {
     let frame = tags.get(place.frameId);
     if (frame === undefined) {
       frame = `f${tags.size + 1}`;
       tags.set(place.frameId, frame);
     }
     const loaderId = loaderIn(state, place.frameId);
-    const unit = { ...place, frame, ...(loaderId === undefined ? {} : { loaderId }) };
-    return local ? { unit, params: { frameId: place.frameId } } : { unit };
+    return { ...place, frame, ...(loaderId === undefined ? {} : { loaderId }) };
   });
-  const tagNumber = ({ unit }: Planned): number => Number(unit.frame!.slice(1));
+  const tagNumber = ({ frame }: PlannedFrame): number => Number(frame.slice(1));
   return planned.sort((a, b) => tagNumber(a) - tagNumber(b));
 }
 
 // A frame session that is gone at its read is left out: the send gives stale_ref for
 // it, also when the frame goes during the command (spec 17.3, Reset). A same-process
 // frame is left out also when Chrome refuses its read (cdp_error), because the frame
-// map can hold a frame that left the page or its process meanwhile (Chrome says
-// "Frame with the given frameId is not found.", from general knowledge, not tested
-// live). A detach of the whole tab still fails the call, through the top read or the
-// fence of commitTree. Any other failure fails the call.
-async function readFrame(session: CdpSession, tabId: number, { unit, params }: Planned): Promise<UnitTree | undefined> {
+// map can hold a frame that left the page or its process meanwhile, and that must not
+// fail the read. Chrome's text for it ("Frame with the given frameId is not found.") is
+// from general knowledge, not tested live, so no row of cdp_errors.ts maps it. A detach
+// of the whole tab still fails the call, through the top read or the fence of
+// commitTree. Any other failure fails the call.
+async function readFrame(
+  session: CdpSession,
+  tabId: number,
+  { local, ...unit }: PlannedFrame,
+): Promise<UnitTree | undefined> {
   try {
-    return { ...unit, nodes: await nodesOf(session, tabId, unit.sessionId, params) };
+    return { ...unit, nodes: await nodesOf(session, tabId, unit.sessionId, local ? { frameId: unit.frameId } : undefined) };
   } catch (thrown) {
-    if (!(thrown instanceof ToolError)) throw thrown;
-    const { code } = thrown.error;
-    if (code === "stale_ref" || (params !== undefined && code === "cdp_error")) return undefined;
+    const code = thrown instanceof ToolError ? thrown.error.code : undefined;
+    if (code === "stale_ref" || (local && code === "cdp_error")) return undefined;
     throw thrown;
   }
 }
 
 function readFrames(session: CdpSession, tabId: number, state: TabState): Promise<(UnitTree | undefined)[]> {
-  return Promise.all(frameUnits(tabId, state).map((planned) => readFrame(session, tabId, planned)));
+  return Promise.all(frameUnits(tabId, state).map((frame) => readFrame(session, tabId, frame)));
 }
 
 // One read of the top document, of every frame session, and of every same-process

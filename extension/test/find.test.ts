@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
 import { unknownTabError } from "../dist/dispatch.js";
-import { buttons, FRAME_URL, node, PAGE_URL, root, rootAt, type SessionTree, setTrees, TREE } from "./ax_trees.ts";
+import { buttons, byFrame, FRAME_URL, node, PAGE_URL, root, rootAt, SAME_URL, type SessionTree, setTrees, TREE } from "./ax_trees.ts";
 import {
   bootWorker,
   CLIENT,
@@ -181,22 +181,18 @@ test("after a frame session attaches or detaches, find reads the tree once", asy
   assert.deepEqual(again.cdp, []);
 });
 
-// A frame of the top process at FRAME_URL (#164): the frame map gives it, and it reads
-// with its frameId in the top session.
-function sameProcess(top: SessionTree, frame: SessionTree): SessionTree {
-  return (params: any) => (params?.frameId === "SAME" ? frame : top);
-}
-
-function frameNavigated(env: Env, id: string, loaderId: string) {
-  env.chrome.debugger.emit(TAB, "Page.frameNavigated", { frame: { id, parentId: "TOP", loaderId, url: FRAME_URL }, type: "Navigation" });
+// A frame of the top process (#164): the frame map gives it, and it reads with its
+// frameId in the top session.
+function sameFrame(env: Env) {
+  env.chrome.debugger.emit(TAB, "Page.frameNavigated", { frame: { id: "SAME", parentId: "TOP", loaderId: "L2", url: SAME_URL }, type: "Navigation" });
 }
 
 test("a match in a same-process frame has its frame id, and after that frame leaves the page find reads the tree once", async (t) => {
   const env = await bootFind(t, {
-    top: sameProcess(root(...buttons("Pay")), rootAt(FRAME_URL, node("textbox", { name: "Pay amount" }))),
+    top: byFrame(root(...buttons("Pay")), { SAME: rootAt(SAME_URL, node("textbox", { name: "Pay amount" })) }),
   });
   await env.mods.cdp.attach(CLIENT, TAB);
-  frameNavigated(env, "SAME", "L2");
+  sameFrame(env);
 
   const first = await find(env, "first", "pay");
   assert.equal(env.mods.tree.resolveRef(TAB, "e2").frameId, "SAME");

@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
 import { detachedError } from "../dist/cdp_errors.js";
 import { unknownTabError } from "../dist/dispatch.js";
-import { buttons, FRAME_URL, node, PAGE_URL, prop, root, rootAt, type SessionTree, setTrees, TREE } from "./ax_trees.ts";
+import { buttons, byFrame, FRAME_URL, NO_FRAME_TEXT, node, PAGE_URL, prop, root, rootAt, type SessionTree, setTrees, TREE } from "./ax_trees.ts";
 import {
   answered,
   bootWorker,
@@ -397,10 +397,9 @@ test("until ref in a frame session reads the box in that session", async (t) => 
 // frame node too, so a read of the wrong unit cannot meet the wait.
 test("until ref and until text in a same-process frame are met, and the box is read in the top session", async (t) => {
   const env = await bootWait(t, {
-    top: (params: any) =>
-      params?.frameId === "SAME"
-        ? rootAt(FRAME_URL, node("button", { name: "Same go", backend: 21 }))
-        : root(node("button", { name: "A", backend: 21, props: [prop("disabled", true)] })),
+    top: byFrame(root(node("button", { name: "A", backend: 21, props: [prop("disabled", true)] })), {
+      SAME: rootAt(FRAME_URL, node("button", { name: "Same go", backend: 21 })),
+    }),
   });
   await env.mods.cdp.attach(CLIENT, TAB);
   navigated(env, { id: "TOP", loaderId: "L1" });
@@ -425,14 +424,15 @@ test("until ref and until text in a same-process frame are met, and the box is r
 test("until ref in a same-process frame reads again after a read that Chrome refuses for that frame, and is met", async (t) => {
   let refuse = false;
   const env = await bootWait(t, {
-    top: (params: any) => {
-      if (params?.frameId !== "SAME") return root(...buttons("A"));
-      if (refuse) {
-        refuse = false;
-        throw new Error("Frame with the given frameId is not found.");
-      }
-      return rootAt(FRAME_URL, node("button", { name: "Same go", backend: 21 }));
-    },
+    top: byFrame(root(...buttons("A")), {
+      SAME: () => {
+        if (refuse) {
+          refuse = false;
+          throw new Error(NO_FRAME_TEXT);
+        }
+        return rootAt(FRAME_URL, node("button", { name: "Same go", backend: 21 }));
+      },
+    }),
   });
   await env.mods.cdp.attach(CLIENT, TAB);
   navigated(env, { id: "SAME", parentId: "TOP", loaderId: "L2", url: FRAME_URL });
@@ -450,7 +450,7 @@ test("until ref in a same-process frame reads again after a read that Chrome ref
 
 test("until ref in a same-process frame returns stale_ref when that frame loads a new document", async (t) => {
   const env = await bootWait(t, {
-    top: (params: any) => (params?.frameId === "SAME" ? rootAt(FRAME_URL, node("button", { name: "Same go", backend: 21 })) : root(...buttons("A"))),
+    top: byFrame(root(...buttons("A")), { SAME: rootAt(FRAME_URL, node("button", { name: "Same go", backend: 21 })) }),
   });
   await env.mods.cdp.attach(CLIENT, TAB);
   navigated(env, { id: "SAME", parentId: "TOP", loaderId: "L2", url: FRAME_URL });

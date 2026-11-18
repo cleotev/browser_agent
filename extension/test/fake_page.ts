@@ -1,8 +1,9 @@
 // A fake layout of the documents of one tab for the act tests (#131): the boxes, the
-// scroll offset, and the hit map of each session, scroll boxes (#180),
-// DOM.describeNode with shadow roots and slots (#164), and the wheel. The name has no .test suffix, so the test glob skips
-// this file. Boxes are in document coordinates, and a later node paints over an earlier
-// one. The Chrome texts of the failures are those of cdp_errors.ts.
+// scroll offset, and the hit map of each session, scroll boxes (#180), DOM.describeNode
+// with shadow roots and slots (#164), and the wheel. The name has no .test suffix, so
+// the test glob skips this file. Boxes are in document coordinates, and a later node
+// paints over an earlier one. The Chrome texts of the failures are those of
+// cdp_errors.ts.
 
 import type { FakeChrome } from "./fake_chrome.ts";
 import { chromeFailure } from "./support.ts";
@@ -75,14 +76,11 @@ export function fakePage(chrome: FakeChrome, docs: Record<string, FakeDoc>, opti
     doc.scrollX = Math.max(0, Math.min(x, (doc.docWidth ?? doc.width) - doc.width));
     doc.scrollY = Math.max(0, Math.min(y, (doc.docHeight ?? doc.height) - doc.height));
   };
-  const nodeType = (node: FakeNode) => (node.name === "#text" ? 3 : node.name === "#document-fragment" ? 11 : 1);
-  const backendNode = (node: FakeNode) => ({ nodeType: nodeType(node), nodeName: node.name ?? "DIV", backendNodeId: node.backend });
+  const backendNode = (node: FakeNode) => ({ backendNodeId: node.backend, nodeName: node.name ?? "DIV" });
   // The children (and a shadow root) to `depth`, as Chrome gives them: depth 1 by
   // default (the CDP docs), -1 for all.
   const describe = (doc: FakeDoc, node: FakeNode, depth: number): object => ({
-    backendNodeId: node.backend,
-    nodeType: nodeType(node),
-    nodeName: node.name ?? "DIV",
+    ...backendNode(node),
     ...(node.text === undefined ? {} : { nodeValue: node.text }),
     attributes: node.attrList ?? Object.entries(node.attrs ?? {}).flat(),
     ...(node.frameId === undefined ? {} : { frameId: node.frameId }),

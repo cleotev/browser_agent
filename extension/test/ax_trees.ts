@@ -10,6 +10,11 @@ import type { FakeChrome } from "./fake_chrome.ts";
 export const TREE = "Accessibility.getFullAXTree";
 export const PAGE_URL = "http://127.0.0.1:8765/m2/click.html";
 export const FRAME_URL = "http://localhost:8766/m2/frame.html";
+// The frame of m2/frame_same.html, in the process of its page (#164).
+export const SAME_URL = "http://127.0.0.1:8765/m2/frame_inner.html";
+// Chrome's text for a frameId that the session does not have (Chromium
+// inspector_accessibility_agent.cc, from general knowledge).
+export const NO_FRAME_TEXT = "Frame with the given frameId is not found.";
 
 export type Prop = { name: string; value: { type: string; value: unknown } };
 
@@ -100,4 +105,15 @@ export function setTrees(chrome: FakeChrome, trees: Record<string, SessionTree>)
     const tree = trees[target.sessionId ?? "top"];
     return replyOf(typeof tree === "function" ? await tree(params) : tree);
   });
+}
+
+// The tree of a session with same-process frames (#164): `top` for a read with no
+// frameId, and the tree of each frame by its frameId. Chrome refuses an unknown one.
+export function byFrame(top: SessionTree, frames: Record<string, SessionTree> = {}): SessionTree {
+  return (params: unknown) => {
+    const frameId = (params as { frameId?: string } | undefined)?.frameId;
+    const tree = frameId === undefined ? top : frames[frameId];
+    if (tree === undefined) throw new Error(NO_FRAME_TEXT);
+    return typeof tree === "function" ? tree(params) : tree;
+  };
 }

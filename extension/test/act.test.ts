@@ -10,7 +10,7 @@
 
 import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
-import { FRAME_URL, PAGE_URL, buttons, node, prop, root, rootAt, type SessionTree, setTrees, type Shape, TREE } from "./ax_trees.ts";
+import { buttons, byFrame, FRAME_URL, node, PAGE_URL, prop, root, rootAt, SAME_URL, type SessionTree, setTrees, type Shape, TREE } from "./ax_trees.ts";
 import {
   answered,
   bootWorker,
@@ -404,6 +404,11 @@ function describes(run: Run) {
   return sent(run, "DOM.describeNode").map(({ params }) => params);
 }
 
+// A node of the top document of a page, by its backend id.
+function nodeAt(page: Page, backend: number): FakeNode {
+  return page.docs.top.nodes.find((entry) => entry.backend === backend)!;
+}
+
 test("HOP the slotted button of m2/shadow.html: a hit on the host of its slotted text gives no covered, and the click goes to the center of the button", async (t) => {
   const run = await bootAct(t, slotPage());
   await read(run);
@@ -420,11 +425,10 @@ test("HOP the slotted button of m2/shadow.html: a hit on the host of its slotted
   );
 });
 
-test("a hit on a node inside an element that a <slot> of the target holds gives no covered, after one describe of that element", async (t) => {
+test("a hit on a node inside an element that a <slot> of the target holds gives no covered, after one describe of that element and none of the hit", async (t) => {
   const page = slotPage();
-  const host = page.docs.top.nodes.find((entry) => entry.backend === 90)!;
-  host.kids = [95];
-  page.docs.top.nodes.find((entry) => entry.backend === 94)!.slotted = [95];
+  nodeAt(page, 90).kids = [95];
+  nodeAt(page, 94).slotted = [95];
   page.docs.top.nodes.push(
     { backend: 95, name: "SPAN", attrs: { slot: "" }, kids: [96] },
     { backend: 96, box: [120, 305, 80, 20], name: "B" },
@@ -438,7 +442,6 @@ test("a hit on a node inside an element that a <slot> of the target holds gives 
   assert.deepEqual(pointOf(presses(run)[0]), { x: 160, y: 315 });
   assert.deepEqual(describes(run), [
     { backendNodeId: 92, depth: -1, pierce: true },
-    { backendNodeId: 96 },
     { backendNodeId: 95, depth: -1, pierce: true },
   ]);
 });
@@ -447,8 +450,8 @@ test("a hit on a host whose text a <slot> outside the target holds gives covered
   const page = slotPage();
   // The shadow root holds the button, with an empty <slot>, and a cover <div> (97) whose
   // <slot> (98) holds the text of the host.
-  page.docs.top.nodes.find((entry) => entry.backend === 91)!.kids = [92, 97];
-  page.docs.top.nodes.find((entry) => entry.backend === 94)!.slotted = [];
+  nodeAt(page, 91).kids = [92, 97];
+  nodeAt(page, 94).slotted = [];
   page.docs.top.nodes.push({ backend: 97, name: "DIV", kids: [98] }, { backend: 98, name: "SLOT", slotted: [93] });
   const run = await bootAct(t, page);
   await read(run);
@@ -534,8 +537,8 @@ test("a hit on a host with one text node in a <slot> of the target and one in a 
   const page = slotPage();
   // The host holds "Slotted label" (93), which the <slot> of the button holds, and "Ad"
   // (99), which the <slot> (98) of a cover <div> (97) in the same shadow root holds.
-  page.docs.top.nodes.find((entry) => entry.backend === 91)!.kids = [92, 97];
-  page.docs.top.nodes.find((entry) => entry.backend === 90)!.kids = [93, 99];
+  nodeAt(page, 91).kids = [92, 97];
+  nodeAt(page, 90).kids = [93, 99];
   page.docs.top.nodes.push(
     { backend: 97, name: "DIV", kids: [98] },
     { backend: 98, name: "SLOT", attrs: { name: "ad" }, slotted: [99] },
@@ -556,7 +559,6 @@ test("a hit on a host with one text node in a <slot> of the target and one in a 
 // node of a same-process frame gives the top viewport (from general knowledge), so its
 // fake box is in top coordinates, and the hit test of the top session reaches it. The
 // top session answers the tree of the frame for its frameId.
-const SAME_URL = "http://127.0.0.1:8765/m2/frame_inner.html";
 function samePage(frame = rootAt(SAME_URL, node("button", { name: "In same", backend: 76 }))): Page {
   const page = basePage();
   page.docs.top.nodes.push(
@@ -564,7 +566,7 @@ function samePage(frame = rootAt(SAME_URL, node("button", { name: "In same", bac
     { backend: 76, box: [250, 400, 100, 30], name: "BUTTON" },
   );
   const top = root(node("button", { name: "Press me", backend: 10 }), node("Iframe", { backend: 75 }));
-  page.trees.top = (params: any) => (params?.frameId === "SAME" ? frame : top);
+  page.trees.top = byFrame(top, { SAME: frame });
   return page;
 }
 
@@ -2196,11 +2198,7 @@ test("key with no target and a focused node before the focused <iframe> of examp
 function focusSame(run: Run, frame?: Shape) {
   run.docs.top.nodes.push({ backend: 56, box: [600, 400, 300, 200], name: "IFRAME", frameId: "SAME" });
   const top = root(node("button", { name: "Press me", backend: 10 }), node("Iframe", { backend: 55 }), node("Iframe", { backend: 56, ...FOCUSED }));
-  run.trees.top = (params: any) => {
-    if (params?.frameId !== "SAME") return top;
-    if (frame === undefined) throw new Error("Frame with the given frameId is not found.");
-    return frame;
-  };
+  run.trees.top = byFrame(top, frame === undefined ? {} : { SAME: frame });
   run.chrome.debugger.emit(TAB, "Page.frameNavigated", { frame: { id: "SAME", parentId: "TOP", loaderId: "L9", url: PAGE_URL } });
 }
 

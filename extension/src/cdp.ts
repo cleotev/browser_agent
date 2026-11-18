@@ -551,18 +551,12 @@ function frameRemoved(state: TabState, params: Params): void {
 // So a frame of an old document whose Page.frameDetached never came, as after a
 // navigation to another process, is not read again.
 function dropUnder(state: TabState, id: string, sessionId: string | undefined, top: boolean): void {
-  const under = new Set([id]);
-  for (let grew = true; grew; ) {
-    grew = false;
-    for (const [frameId, frame] of state.frames) {
-      if (under.has(frameId) || frame.sessionId !== sessionId || frame.parentId === undefined) continue;
-      if (!top && !under.has(frame.parentId)) continue;
-      under.add(frameId);
-      grew = true;
-    }
+  for (const [frameId, frame] of state.frames) {
+    if (frameId === id || frame.sessionId !== sessionId || frame.parentId === undefined) continue;
+    if (!top && frame.parentId !== id) continue;
+    state.frames.delete(frameId);
+    if (!top) dropUnder(state, frameId, sessionId, false);
   }
-  under.delete(id);
-  for (const frameId of under) state.frames.delete(frameId);
 }
 
 function frameNavigated(state: TabState, params: Params, sessionId?: string): void {
@@ -570,14 +564,15 @@ function frameNavigated(state: TabState, params: Params, sessionId?: string): vo
   const id = text(frame.id);
   if (id === "") return;
   const parentId = text(frame.parentId) || undefined;
-  dropUnder(state, id, sessionId, sessionId === undefined && parentId === undefined);
+  const top = sessionId === undefined && parentId === undefined;
+  dropUnder(state, id, sessionId, top);
   state.frames.set(id, {
     url: text(frame.url),
     loaderId: text(frame.loaderId) || undefined,
     parentId,
     sessionId,
   });
-  if (sessionId === undefined && parentId === undefined) state.topFrameId = id;
+  if (top) state.topFrameId = id;
 }
 
 // The type values of CDP are the four of the contract. Another value still blocks
