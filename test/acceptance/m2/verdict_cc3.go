@@ -1,0 +1,357 @@
+package m2
+
+import (
+	"fmt"
+	"maps"
+	"net/url"
+	"slices"
+	"strings"
+)
+
+// The verdict of chain claim CC3: an act reaches a field in a frame from another site,
+// and a popup and a target=_blank tab that an act opens join the agent tab set (UC17,
+// UC7, UC18, and T22P, the popup case of T22). cc3.sh writes the evidence folder
+// $LBA_GATE_OUT/cc3, and testdata/cc3/<case> holds the same files:
+//
+//	calls.json   the call list of the client, as the probe read it
+//	probe.out    the probe output of the client
+//	server.log   the lines that the run added to the log of the test server
+//	windows.ax   the whole AX tree (uidrive list) after the last call, while the client
+//	             still runs, so its groups still read agent · <client>
+//
+// tab_list has no window (spec 17.1), so two reads stand for the windows. browser_status
+// has one group item for each window of the client (extension/src/tools/status.ts). In
+// windows.ax, the window of a tab is the AXWindow row that holds its tab row, and the
+// popup, whose window has no tab strip, has the AXWindow with its title.
+const (
+	CC3Pass   = "CC3 PASS"
+	CC3Client = "cc3-frames" // The client name of cc3.sh.
+
+	CC3CallsFile   = "calls.json"
+	CC3ProbeFile   = "probe.out"
+	CC3ServerFile  = "server.log"
+	CC3WindowsFile = "windows.ax"
+
+	// The fixed strings of test/pages/m2 (test/README.md). The text is the minimal
+	// payload of the type, and f1 is the frame id of the one frame of frame_top.html
+	// (spec 17.3, Refs, item 5).
+	cc3Text  = "LBA-FRAME-1"
+	cc3Field = "Frame name"
+	cc3Frame = "f1"
+	// The reports that the claim needs. The frame has the host localhost, and the first
+	// tab the host 127.0.0.1, each with the port of the run. Only the first tab shows
+	// popup_open.html, so its opener report comes from the first tab.
+	cc3Typed  = "page=frame_inner&ev=input&id=frame-name&v=" + cc3Text
+	cc3Opener = "page=popup_open&ev=opener"
+	// The titles of the pages, which name the tabs in the AX tree: the first tab after
+	// its last navigate, the popup, and the tab of the link.
+	cc3FirstTitle = "LBA blank"
+	cc3PopupTitle = "LBA popup"
+	cc3LinkTitle  = "LBA nav_target"
+)
+
+// The save names of the steps that the verdict judges. cc3.sh gives each of these steps
+// its name in the save key of the call list, and the verdict finds the step by it.
+const (
+	cc3Tab        = "tab"         // tab_open of frame_top.html: the first tab.
+	cc3FrameRead  = "frame_read"  // read_page of frame_top.html.
+	cc3FrameType  = "frame_type"  // act type into Frame name.
+	cc3PopupClick = "popup_click" // act click on Open popup of popup_open.html.
+	cc3LinkClick  = "link_click"  // act click on New tab of blank.html.
+	cc3Tabs       = "tabs"        // tab_list after both clicks.
+	cc3Status     = "status"      // browser_status after tab_list.
+)
+
+// cc3Files are the evidence files that CC3Verdict reads.
+var cc3Files = []string{CC3CallsFile, CC3ProbeFile, CC3ServerFile, CC3WindowsFile}
+
+// cc3Act is one act of the list: its save name, its action, its name in a reason, and
+// the keys of its minimal payload.
+type cc3Act struct {
+	save, action, what string
+	keys               []string
+}
+
+var (
+	cc3TypeAct  = cc3Act{cc3FrameType, "type", "the type into " + cc3Field, []string{"action", "ref", "tab_id", "text"}}
+	cc3PopupAct = cc3Act{cc3PopupClick, "click", "the click on Open popup", []string{"action", "ref", "tab_id"}}
+	cc3LinkAct  = cc3Act{cc3LinkClick, "click", "the click on New tab", []string{"action", "ref", "tab_id"}}
+)
+
+// CC3Verdict reads the evidence folder dir and returns the one line of the claim,
+// whether it passed, and the tabs and groups that it judged, or "" when it read none.
+func CC3Verdict(dir string) (line string, pass bool, facts string) {
+	files, reasons := readEvidence(dir, cc3Files)
+	if len(reasons) == 0 {
+		reasons, facts = cc3Reasons(files)
+	}
+	return claimLine("CC3", reasons), len(reasons) == 0, facts
+}
+
+// cc3Run is the evidence of one run, read: the call list and the probe output by save
+// name, the server log, and the rows of windows.ax.
+type cc3Run struct {
+	callList
+	log  []byte
+	rows []cc4Row
+}
+
+// cc3Group is one item of the group of browser_status: one window of the client.
+type cc3Group struct {
+	ID     int   `json:"id"`
+	TabIDs []int `json:"tab_ids"`
+}
+
+// cc3Listed is one tab of tab_list.
+type cc3Listed struct {
+	TabID int `json:"tab_id"`
+}
+
+// cc3Item is one item of read_page.
+type cc3Item struct {
+	Name  string `json:"name"`
+	Frame string `json:"frame"`
+}
+
+// cc3Block is the part of a text block that the verdict reads.
+type cc3Block struct {
+	Code  string `json:"code"`
+	TabID int    `json:"tab_id"`
+	Page  struct {
+		Items []cc3Item `json:"items"`
+	} `json:"page"`
+	Result struct {
+		NewTab *int        `json:"new_tab"`
+		Tabs   []cc3Listed `json:"tabs"`
+		Group  []cc3Group  `json:"group"`
+	} `json:"result"`
+}
+
+// cc3Reasons returns the reasons of a CC3 FAIL from the evidence files, in the order of
+// the claim, and the facts of the tabs. No reasons is CC3 PASS.
+func cc3Reasons(files map[string][]byte) (reasons []string, facts string) {
+	list, err := readCallList(files[CC3CallsFile], files[CC3ProbeFile])
+	if err != nil {
+		return []string{"the call list cannot be read: " + err.Error()}, ""
+	}
+	r := cc3Run{callList: list, log: files[CC3ServerFile], rows: cc4Rows(files[CC3WindowsFile])}
+	add := func(format string, args ...any) { reasons = append(reasons, fmt.Sprintf(format, args...)) }
+	keep := func(why string) {
+		if why != "" {
+			reasons = append(reasons, why)
+		}
+	}
+	port, why := r.port()
+	keep(why)
+
+	// The frame: the item of the field, the type with its payload, and the report.
+	if b, why := r.answered(cc3FrameRead, "the read_page of frame_top.html"); why != "" {
+		keep(why)
+	} else {
+		i := slices.IndexFunc(b.Page.Items, func(it cc3Item) bool { return it.Name == cc3Field })
+		switch {
+		case i < 0:
+			add("the read_page of frame_top.html has no item %s", cc3Field)
+		case b.Page.Items[i].Frame != cc3Frame:
+			add("the read_page item %s has frame %q, want %s", cc3Field, b.Page.Items[i].Frame, cc3Frame)
+		}
+	}
+	for _, a := range []cc3Act{cc3TypeAct, cc3PopupAct, cc3LinkAct} {
+		keep(r.payload(a))
+	}
+	if _, why := r.answered(cc3TypeAct.save, cc3TypeAct.what); why != "" {
+		keep(why)
+	} else if port != "" {
+		keep(r.typed(port))
+	}
+
+	// The popup and the new tab: new_tab, the opener, tab_list, browser_status, and the
+	// windows. A tab that its click did not name is left out of the reads after it.
+	first, firstWhy := r.answered(cc3Tab, "the tab_open of frame_top.html")
+	keep(firstWhy)
+	popup, popupWhy := r.newTab(cc3PopupAct)
+	keep(popupWhy)
+	if popupWhy == "" && port != "" && !reported(readReportsAt(r.log, "127.0.0.1:"+port), cc3Opener) {
+		add("the server log has no %s from 127.0.0.1:%s: the opener message did not reach the first tab", cc3Opener, port)
+	}
+	link, linkWhy := r.newTab(cc3LinkAct)
+	keep(linkWhy)
+	listed, tabsWhy := r.answered(cc3Tabs, "the tab_list")
+	keep(tabsWhy)
+	status, groupsWhy := r.answered(cc3Status, "the browser_status")
+	keep(groupsWhy)
+	groups := status.Result.Group
+	inList := func(id int) bool {
+		return slices.ContainsFunc(listed.Result.Tabs, func(t cc3Listed) bool { return t.TabID == id })
+	}
+	if popupWhy == "" && tabsWhy == "" && !inList(popup) {
+		add("tab_list has no tab %d, the new_tab of the click on Open popup", popup)
+	}
+	if linkWhy == "" && tabsWhy == "" && !inList(link) {
+		add("tab_list has no tab %d, the new_tab of the click on New tab", link)
+	}
+	if firstWhy == "" && groupsWhy == "" {
+		at := slices.IndexFunc(groups, func(g cc3Group) bool { return slices.Contains(g.TabIDs, first.TabID) })
+		own := slices.IndexFunc(groups, func(g cc3Group) bool { return slices.Contains(g.TabIDs, popup) })
+		switch {
+		case popupWhy != "" || own < 0: // A popup with no group is the D20 fallback, and windows.ax shows its window.
+		case own == at:
+			add("browser_status puts the popup %d in the group of the window of the first tab %d", popup, first.TabID)
+		case len(groups[own].TabIDs) != 1:
+			add("browser_status puts the popup %d in a group with the tabs %v, want a window of its own", popup, groups[own].TabIDs)
+		}
+		if linkWhy == "" && (at < 0 || !slices.Contains(groups[at].TabIDs, link)) {
+			add("browser_status has no group with the first tab %d and the new tab %d", first.TabID, link)
+		}
+	}
+	reasons = append(reasons, r.windows(popupWhy == "", linkWhy == "")...)
+
+	if firstWhy == "" && popupWhy == "" && linkWhy == "" {
+		facts = fmt.Sprintf("first tab %d, popup %d, new tab %d", first.TabID, popup, link)
+		if groupsWhy == "" {
+			var items []string
+			for _, g := range groups {
+				items = append(items, fmt.Sprintf("%d with tabs %v", g.ID, g.TabIDs))
+			}
+			facts += ", browser_status groups " + strings.Join(items, ", ")
+		}
+	}
+	return reasons, facts
+}
+
+// port returns the port of the test server: the port of the URL of the tab_open of the
+// first tab. The hosts of the reports carry it.
+func (r cc3Run) port() (string, string) {
+	if _, ok := r.steps[cc3Tab]; !ok {
+		return "", "" // answered names the missing step.
+	}
+	args := r.args(cc3Tab)
+	u, err := url.Parse(args.text("url"))
+	if err != nil || u.Port() == "" {
+		return "", fmt.Sprintf("the tab_open of the call list has the url %q, want one with the port of the test server", args.text("url"))
+	}
+	return u.Port(), ""
+}
+
+// answered returns the block of a step that succeeded, or why it did not, with what
+// as the name of the step.
+func (r cc3Run) answered(save, what string) (cc3Block, string) {
+	var b cc3Block
+	if why := r.block(save, &b); why != "" {
+		return cc3Block{}, what + ": " + why
+	}
+	if b.Code != "" {
+		return b, what + " ended with " + b.Code
+	}
+	return b, ""
+}
+
+// newTab returns the new_tab of a click, or why it has none.
+func (r cc3Run) newTab(a cc3Act) (int, string) {
+	b, why := r.answered(a.save, a.what)
+	switch {
+	case why != "":
+		return 0, why
+	case b.Result.NewTab == nil:
+		return 0, a.what + " has no new_tab"
+	}
+	return *b.Result.NewTab, ""
+}
+
+// payload checks the minimal payload of an act: its action, and no keys but its own.
+func (r cc3Run) payload(a cc3Act) string {
+	step, ok := r.steps[a.save]
+	if !ok {
+		return "" // answered names the missing step.
+	}
+	e, args := r.entries[step-1], r.args(a.save)
+	if e.call() != "act" || !slices.Equal(slices.Sorted(maps.Keys(args)), a.keys) || args.text("action") != a.action ||
+		a.action == "type" && args.text("text") != cc3Text {
+		return fmt.Sprintf("%s sends %s %s, want act with only %v", a.what, e.call(), e["args"], a.keys)
+	}
+	return ""
+}
+
+// typed checks the report of the type: the input event of the field of the frame, from
+// the host of the frame. A key or the text in a report of the top page means that the
+// keys reached the top document. frame_top.html has no field, so today the text shows
+// there only as keydown reports; the check of the value keeps the case of the claim if
+// the page ever reports one.
+func (r cc3Run) typed(port string) string {
+	host := "localhost:" + port
+	inner := reported(readReportsAt(r.log, host), cc3Typed)
+	all := readReports(r.log)
+	top := reported(all, "page=frame_top&ev=keydown") || reported(all, "page=frame_top&v="+cc3Text)
+	switch {
+	case inner && top:
+		return "the keys of the type reached page=frame_top too"
+	case top:
+		return fmt.Sprintf("the text reached page=frame_top and not the frame: the server log has no %s from %s", cc3Typed, host)
+	case !inner:
+		return fmt.Sprintf("the server log has no %s from %s", cc3Typed, host)
+	}
+	return ""
+}
+
+// windows checks the windows in the AX tree: the popup is not in the window of the first
+// tab, and the new tab is. A part runs only for a tab that its click named.
+func (r cc3Run) windows(popup, link bool) []string {
+	if !popup && !link {
+		return nil
+	}
+	first := r.tabWindow(cc3FirstTitle)
+	if first < 0 {
+		return []string{fmt.Sprintf("%s has no tab %s in a window, so no window of the first tab", CC3WindowsFile, cc3FirstTitle)}
+	}
+	var whys []string
+	if popup {
+		switch w := r.popupWindow(); {
+		case w < 0:
+			whys = append(whys, fmt.Sprintf("%s has no window %s", CC3WindowsFile, cc3PopupTitle))
+		case w == first:
+			whys = append(whys, fmt.Sprintf("the popup %s is in the window of the first tab in %s", cc3PopupTitle, CC3WindowsFile))
+		}
+	}
+	if link {
+		switch w := r.tabWindow(cc3LinkTitle); {
+		case w < 0:
+			whys = append(whys, fmt.Sprintf("%s has no tab %s in a window", CC3WindowsFile, cc3LinkTitle))
+		case w != first:
+			whys = append(whys, fmt.Sprintf("the tab %s is not in the window of the first tab in %s", cc3LinkTitle, CC3WindowsFile))
+		}
+	}
+	return whys
+}
+
+// tabWindow returns the row of the window that holds the first tab row with the title,
+// or -1. The role of a tab in the strip is AXRadioButton or AXTab (G3).
+func (r cc3Run) tabWindow(title string) int {
+	i := slices.IndexFunc(r.rows, func(row cc4Row) bool {
+		return (row.role == "AXRadioButton" || row.role == "AXTab") && row.titled(title)
+	})
+	if i < 0 {
+		return -1
+	}
+	return cc4WindowAt(r.rows, i)
+}
+
+// popupWindow returns the row of the window of the popup: the window of a tab row with
+// its title, if Chrome put it in a strip, else the AXWindow with its title, or -1. That
+// Chrome names the window of a popup by its page title is unverified.
+func (r cc3Run) popupWindow() int {
+	if w := r.tabWindow(cc3PopupTitle); w >= 0 {
+		return w
+	}
+	return slices.IndexFunc(r.rows, func(row cc4Row) bool { return row.role == "AXWindow" && row.titled(cc3PopupTitle) })
+}
+
+// titled reports whether a row shows a page title: a text that is the title, or that
+// starts with the title and a space, in any case, as "LBA blank - Part of group ...". So
+// "LBA popup" does not match the title LBA popup_open, as a prefix of named would.
+func (r cc4Row) titled(title string) bool {
+	title = strings.ToLower(title)
+	return slices.ContainsFunc(r.texts(), func(t string) bool {
+		t = strings.ToLower(t)
+		return t == title || strings.HasPrefix(t, title+" ")
+	})
+}
