@@ -9,8 +9,9 @@
 # a list, the rows of uidrive list, the answers of scratch debug and investigate, the
 # pairing file that a click-on of Save writes (save-pairing.json), and each request that
 # a real Chrome sends, which becomes a line of server.log when the call that causes it
-# runs. The file locked in $M1STUB_DIR makes uidrive check read a locked screen, with
-# any mode.
+# runs. A list can also have <list>.requests for server.log and <list>.audit for the
+# audit log of the daemon. The file locked in $M1STUB_DIR makes uidrive check read a
+# locked screen, with any mode.
 # setup writes the Preferences of the profile that --profile names, by default Default.
 set -eu
 
@@ -267,6 +268,11 @@ case ${0##*/} in
       bar) request bar ;;
       nav-proof) request via-page-navigate-proof ;;
     esac
+    request "$list.requests"
+    if [ -e "$dir/canned/$list.audit" ]; then
+      mkdir -p "$LBA_TEST_ROOT/state"
+      cat "$dir/canned/$list.audit" >> "$LBA_TEST_ROOT/state/audit.jsonl"
+    fi
     [ "$mode" != "probe-exit-$list" ] || exit 7
     cat "$dir/canned/$list.lines"
     case "$mode $list" in
