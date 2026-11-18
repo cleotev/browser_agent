@@ -1,0 +1,6 @@
+{"step":0,"kind":"initialize","id":1,"status":"result","raw":"..."}
+{"step":1,"kind":"call","name":"browser_status","id":2,"status":"result","is_error":false,"text":"{\"events\":[],\"browser\":{\"name\":\"Google Chrome\",\"label\":null,\"os\":\"macOS\",\"host\":\"[host]\",\"profile\":\"Default\",\"chrome_version\":\"157.0.0.0\"},\"result\":{\"paired\":false,\"protocol_version\":2,\"extension_version\":\"0.1.0\",\"group\":[],\"permissions\":\"loopback only (M2.1)\",\"stopped\":false}}"}
+{"step":2,"kind":"call","name":"browser_launch","id":3,"status":"result","is_error":false,"text":"{\"events\":[],\"browser\":{\"name\":\"Google Chrome\",\"label\":null,\"os\":\"macOS\",\"host\":\"[host]\",\"profile\":\"Default\",\"chrome_version\":\"157.0.0.0\"},\"result\":{\"paired\":true,\"started\":false}}"}
+{"step":3,"kind":"wait","name":"/gate/out/cc4-seed-bind.done","status":"waiting","detail":"/gate/out/cc4-seed-bind.done"}
+{"step":3,"kind":"wait","name":"/gate/out/cc4-seed-bind.done","status":"resumed","detail":"/gate/out/cc4-seed-bind.done"}
+{"kind":"end","steps":3,"answered":3,"missing":0,"exit_code":0}
