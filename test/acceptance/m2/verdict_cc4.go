@@ -312,24 +312,33 @@ func cc4HasPanel(ax []byte) bool {
 	return bytes.Contains(bytes.ToLower(ax), []byte(cc4PanelOpen))
 }
 
-// cc4WindowOf returns the title of the window that holds row i: the nearest row before
-// it with a smaller depth on each step up, as the walk of uidrive is depth first.
+// cc4WindowOf returns the title of the window that holds row i.
 func cc4WindowOf(rows []cc4Row, i int) (string, bool) {
+	j := cc4WindowAt(rows, i)
+	if j < 0 {
+		return "", false
+	}
+	if m := cc4AXTitle.FindStringSubmatch(rows[j].line); m != nil {
+		return m[1], true
+	}
+	return "", true
+}
+
+// cc4WindowAt returns the index of the window row that holds row i, or -1: the nearest
+// row before it with a smaller depth on each step up, as the walk of uidrive is depth
+// first.
+func cc4WindowAt(rows []cc4Row, i int) int {
 	limit := rows[i].depth
 	for j := i - 1; j >= 0; j-- {
 		if rows[j].depth >= limit {
 			continue
 		}
 		if rows[j].role == "AXWindow" {
-			title := ""
-			if m := cc4AXTitle.FindStringSubmatch(rows[j].line); m != nil {
-				title = m[1]
-			}
-			return title, true
+			return j
 		}
 		limit = rows[j].depth
 	}
-	return "", false
+	return -1
 }
 
 // cc4T18Reasons judges T18 from the cc4 folder dir: on each profile, the bind prompt

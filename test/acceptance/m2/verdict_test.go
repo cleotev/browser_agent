@@ -160,3 +160,27 @@ func TestProbeOutBlock(t *testing.T) {
 		t.Errorf("end %+v", out.end)
 	}
 }
+
+func TestReadReportsAt(t *testing.T) {
+	log := []byte(`{"time":"t","method":"GET","host":"127.0.0.1:1","path":"/204?page=frame_top&ev=load&n=1"}
+{"time":"t","method":"GET","host":"localhost:1","path":"/204?page=frame_inner&ev=load&n=1"}
+{"time":"t","method":"GET","path":"/204?page=other&ev=load&n=1"}
+{"time":"t","method":"GET","host":"localhost:2","path":"/204?page=frame_inner&ev=input&n=2"}`)
+	for _, c := range []struct {
+		host string
+		want []string // The page of each report, in order.
+	}{
+		{"", []string{"frame_top", "frame_inner", "other", "frame_inner"}},
+		{"localhost:1", []string{"frame_inner"}}, // The port is part of the host.
+		{"127.0.0.1:1", []string{"frame_top"}},
+		{"[::1]:1", nil},
+	} {
+		var got []string
+		for _, r := range readReportsAt(log, c.host) {
+			got = append(got, r.Get("page"))
+		}
+		if strings.Join(got, ",") != strings.Join(c.want, ",") {
+			t.Errorf("host %q: pages %q, want %q", c.host, got, c.want)
+		}
+	}
+}

@@ -174,13 +174,19 @@ func (o probeOut) block(step int, v any) string {
 // readReports returns the query of each /204 request in a log of the test server, in
 // order. A test page sends one such request for each event (test/README.md), and the
 // query is parsed as a URL query, never searched as a substring.
-func readReports(log []byte) []url.Values {
+func readReports(log []byte) []url.Values { return readReportsAt(log, "") }
+
+// readReportsAt is readReports for the requests that reached one host, the log key host
+// (host:port), so a frame on localhost:P is told apart from its parent on 127.0.0.1:P.
+// An empty host takes every request.
+func readReportsAt(log []byte, host string) []url.Values {
 	var reports []url.Values
 	for raw := range bytes.Lines(log) {
 		var l struct {
+			Host string `json:"host"`
 			Path string `json:"path"`
 		}
-		if json.Unmarshal(raw, &l) != nil {
+		if json.Unmarshal(raw, &l) != nil || host != "" && l.Host != host {
 			continue
 		}
 		if u, err := url.Parse(l.Path); err == nil && u.Path == "/204" {
