@@ -1250,7 +1250,6 @@ test("a release with no reply, as during a dialog (I2), holds the detach for at 
 // press 30 ms before the limit, so the release would go 30 ms past it. Chrome refuses
 // each later press.
 async function limitInPressPause(run: Run) {
-  await read(run);
   const { results } = run.chrome.debugger;
   const base = results.get(MOUSE) as any;
   let answerPress = () => {};
@@ -1263,10 +1262,7 @@ async function limitInPressPause(run: Run) {
       answerPress = () => resolve(reply);
     });
   });
-  deliver(run, "click", { action: "click", ref: "e1" });
-  await flush();
-  await advance(run, 80);
-  assert.equal(presses(run).length, 1, "pressed");
+  await pressed(run); // The clock is at 80 ms.
   await tick(run, run.mods.dispatch.CALL_LIMIT_MS - 80 - 30);
   answerPress();
   await flush();
@@ -1322,10 +1318,9 @@ test("UC34 a Cancel in the release wait of a Stop still sends its debugger_detac
   await tick(run, run.mods.cdp.DETACH_BATCH_MS);
 
   const detached = run.port.posted.filter((frame) => frame.type === "event" && frame.name === "debugger_detached");
-  assert.deepEqual(
-    detached.map(({ client, tab_ids, reason }) => ({ client, tab_ids, reason })),
-    [{ client: CLIENT, tab_ids: [TAB], reason: "canceled_by_user" }],
-  );
+  assert.deepEqual(detached, [
+    { v: 2, type: "event", name: "debugger_detached", client: CLIENT, tab_ids: [TAB], reason: "canceled_by_user" },
+  ]);
   assert.deepEqual(run.chrome.debugger.loggedTabs("detach"), [], "Stop found no link to detach");
 });
 

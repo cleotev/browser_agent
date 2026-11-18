@@ -167,68 +167,64 @@ export async function moveTo(
   }
 }
 
-// The button counts as down from the turn the press goes out, so a Stop during the
-// press reply releases it. A press that fails for a reason other than a dialog holds no
-// button: Chrome refused it, the link is gone, or the call had ended (a Stop or the
-// limit) and it never went out. A button that was down before the press stays down: an
-// earlier call left it down, or a handler past the limit overlaps the next call.
-export async function pressButton(
+function setButton(pointer: Pointer, button: MouseButton, down: boolean): void {
+  if (down) pointer.down.add(button);
+  else pointer.down.delete(button);
+}
+
+// A press or a release changes the state of its button from the turn it goes out, so a
+// Stop during the reply releases a pressed button and sends no second release. When the
+// send fails for a reason other than a dialog, the button gets back the state it had
+// before: the call had ended (a Stop or the limit) and the event never went out, or
+// Chrome refused it. So a failed press does not lift a button that an earlier call left
+// down, and a failed release leaves the button down for Stop. An event that met a dialog
+// went out, and Chrome holds its reply until the dialog closes (I2). After a reset, the
+// old state goes to the pointer that the reset dropped, so it changes nothing.
+async function buttonEvent(
   session: CdpSession,
   tabId: number,
+  type: "mousePressed" | "mouseReleased",
   button: MouseButton,
   clickCount: number,
-  modifiers = 0,
+  modifiers: number,
 ): Promise<void> {
   refuseOnDialog(tabId);
   const pointer = pointerOf(tabId);
-  const held = pointer.down.has(button);
-  pointer.down.add(button);
+  const wasDown = pointer.down.has(button);
+  setButton(pointer, button, type === "mousePressed");
   try {
     await mouseEvent(session, tabId, {
-      type: "mousePressed",
-      ...pointerAt(tabId),
+      type,
+      ...pointer.at,
       modifiers,
       button,
       buttons: buttonMask(tabId),
       clickCount,
     });
   } catch (thrown) {
-    // A press that met a dialog went out, and Chrome holds its reply until the dialog
-    // closes (I2), so the button stays down for Stop to release.
-    if (!held && !(thrown instanceof DialogMet)) pointer.down.delete(button);
+    if (!(thrown instanceof DialogMet)) setButton(pointer, button, wasDown);
     throw thrown;
   }
 }
 
-// The button counts as up from the turn the release goes out, so a Stop during the
-// release reply sends no second release. A release that fails for a reason other than
-// a dialog leaves the button down for Stop: the call had ended (the limit) and it never
-// went out, Chrome refused it, or the link is gone and the reset dropped the state. A
-// button that a Stop released first stays up.
-export async function releaseButton(
+export function pressButton(
   session: CdpSession,
   tabId: number,
   button: MouseButton,
   clickCount: number,
   modifiers = 0,
 ): Promise<void> {
-  refuseOnDialog(tabId);
-  const pointer = pointers.get(tabId);
-  const held = pointer?.down.delete(button) ?? false;
-  try {
-    await mouseEvent(session, tabId, {
-      type: "mouseReleased",
-      ...pointerAt(tabId),
-      modifiers,
-      button,
-      buttons: buttonMask(tabId),
-      clickCount,
-    });
-  } catch (thrown) {
-    // A release that met a dialog went out, as a press does (pressButton).
-    if (held && !(thrown instanceof DialogMet)) pointer?.down.add(button);
-    throw thrown;
-  }
+  return buttonEvent(session, tabId, "mousePressed", button, clickCount, modifiers);
+}
+
+export function releaseButton(
+  session: CdpSession,
+  tabId: number,
+  button: MouseButton,
+  clickCount: number,
+  modifiers = 0,
+): Promise<void> {
+  return buttonEvent(session, tabId, "mouseReleased", button, clickCount, modifiers);
 }
 
 // The path to `at`, then `clicks` pairs of press and release with clickCount 1, 2, ...

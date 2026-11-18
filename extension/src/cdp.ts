@@ -480,8 +480,8 @@ export function handleDetach(
 // and link loss). `attached` also covers a DevTools session on a user tab, and the
 // detach is then expected to say "not attached" (from general knowledge, unverified).
 // A Stop keeps the port, so the detaches that Chrome gave before it or in its release
-// wait still go out at the flush (spec 17.1, Debugger bar and detach). Its own detaches
-// add none: their links go first, so handleDetach ignores them (Stop, item 2).
+// wait still go out at the flush (spec 17.1, Debugger bar and detach; 17.3, Stop). Its
+// own detaches unlink first, so they add none.
 export async function detachAll(reason: TeardownReason): Promise<void> {
   const tabs = new Set(links.keys());
   tabs.forEach(cut);
