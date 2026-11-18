@@ -1228,20 +1228,101 @@ test("a Stop after a press that opened a dialog still releases the button before
   assert.deepEqual(run.mods.input.buttonsDown(TAB), []);
 });
 
-test("a release with no reply, as during a dialog (I2), holds the detach for at most 500 ms, and the act still ends with stopped at once", async (t) => {
+test("a release with no reply, as during a dialog (I2), holds the detach for at most 500 ms, the act still ends with stopped at once, and the refused release of the handler leaves the button up", async (t) => {
   const run = await bootAct(t, basePage());
   await pressed(run);
   run.chrome.debugger.holdMethods.add(MOUSE);
+  const { PRESS_MS, buttonsDown } = run.mods.input;
 
   run.chrome.commands.press();
   await flush();
 
   assert.equal(responseTo(run.port, "click").error.code, "stopped");
   assert.equal(run.chrome.debugger.attached.size, 1, "the detach waits for the release");
-  await tick(run, run.mods.stop.RELEASE_LIMIT_MS - 1);
+  await tick(run, PRESS_MS); // The ended handler reaches its release, and the session refuses it.
+  assert.deepEqual(buttonsDown(TAB), [], "the button that Stop released does not come back");
+  await tick(run, run.mods.stop.RELEASE_LIMIT_MS - PRESS_MS - 1);
   assert.equal(run.chrome.debugger.attached.size, 1);
   await tick(run, 1);
   assert.equal(run.chrome.debugger.attached.size, 0);
+});
+
+// An act click that the limit ends in the pause after its press: the page answers the
+// press 30 ms before the limit, so the release would go 30 ms past it. Chrome refuses
+// each later press.
+async function limitInPressPause(run: Run) {
+  const { results } = run.chrome.debugger;
+  const base = results.get(MOUSE) as any;
+  let answerPress = () => {};
+  let pressCount = 0;
+  results.set(MOUSE, (target: any, params: any) => {
+    if (params.type !== "mousePressed") return base(target, params);
+    if (pressCount++ > 0) throw new Error("Input refused");
+    const reply = base(target, params);
+    return new Promise((resolve) => {
+      answerPress = () => resolve(reply);
+    });
+  });
+  await pressed(run); // The clock is at 80 ms.
+  await tick(run, run.mods.dispatch.CALL_LIMIT_MS - 80 - 30);
+  answerPress();
+  await flush();
+  await advance(run, 100);
+  assert.equal(responseTo(run.port, "click").error.code, "timeout");
+}
+
+test("UC34 the limit in the pause after the press ends the click with no release, the button stays down, and a later Stop releases it before the detach", async (t) => {
+  const run = await bootAct(t, basePage());
+  await limitInPressPause(run);
+
+  assert.deepEqual(presses(run).map(({ type }) => type), ["mousePressed"], "the ended call sends no release");
+  assert.deepEqual(run.mods.input.buttonsDown(TAB), ["left"], "the button whose release never went out stays down");
+  const from = run.chrome.debugger.log.length;
+
+  run.chrome.commands.press();
+  await flush();
+
+  assert.deepEqual(stepsAfter(run, from), [MOUSE, "detach"], "the release of Stop, then the detach");
+  const release = run.mouse.at(-1)!;
+  assert.deepEqual(
+    [release.type, release.button, release.buttons, pointOf(release)],
+    ["mouseReleased", "left", 0, { x: 140, y: 120 }],
+  );
+  assert.deepEqual(run.mods.input.buttonsDown(TAB), []);
+});
+
+test("UC34 a refused press on a button that is still down leaves it down, so a later Stop releases it", async (t) => {
+  const run = await bootAct(t, basePage());
+  await limitInPressPause(run);
+
+  const again = await act(run, "again", { action: "click", ref: "e1" });
+
+  assert.equal(again.ok, false);
+  assert.deepEqual(run.mods.input.buttonsDown(TAB), ["left"], "the press did not put the button down, so its failure does not lift it");
+  run.chrome.commands.press();
+  await flush();
+  assert.deepEqual(presses(run).map(({ type }) => type), ["mousePressed", "mouseReleased"], "the release of Stop");
+  assert.deepEqual(run.mods.input.buttonsDown(TAB), []);
+});
+
+test("UC34 a Cancel in the release wait of a Stop still sends its debugger_detached at the flush", async (t) => {
+  const run = await bootAct(t, basePage());
+  await pressed(run);
+  run.chrome.debugger.holdMethods.add(MOUSE);
+  run.chrome.commands.press();
+  await flush();
+  assert.equal(run.chrome.debugger.attached.size, 1, "the detach waits for the release");
+
+  run.chrome.debugger.cancel(); // The person clicks Cancel on the debugger bar.
+  await flush(); // The release fails, and the Stop goes on to its detach before the flush.
+  assert.equal(run.chrome.contextMenus.items.get("stop-agent")?.title, "Resume agent", "the Stop has ended");
+  await tick(run, run.mods.cdp.DETACH_BATCH_MS);
+
+  const detached = run.port.posted.filter((frame) => frame.type === "event" && frame.name === "debugger_detached");
+  assert.deepEqual(detached, [
+    { v: 2, type: "event", name: "debugger_detached", client: CLIENT, tab_ids: [TAB], reason: "canceled_by_user" },
+  ]);
+  assert.deepEqual(run.chrome.debugger.loggedTabs("detach"), [], "Stop found no link to detach");
 });
 
 // --- New tabs and popups (#136; spec 17.3, New tabs, D19, D20, D45). new_tab.test.ts

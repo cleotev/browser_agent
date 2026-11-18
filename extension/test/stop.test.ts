@@ -140,6 +140,26 @@ test("a Stop sends no debugger_detached, also when Chrome fires onDetach for the
   assert.deepEqual(detachedEvents(env), []);
 });
 
+test("UC34 a Cancel less than 100 ms before a Stop still sends its debugger_detached at the flush, and the detach of Stop sends none", async (t) => {
+  const env = await bootStop(t);
+  env.chrome.debugger.ownDetachFires = true;
+  waitOn(env, "a", TAB);
+  waitOn(env, "b", OTHER_TAB, OTHER);
+  await flush();
+
+  env.chrome.debugger.lose(TAB, "canceled_by_user"); // The person cancels on one tab.
+  await tick(env, env.mods.cdp.DETACH_BATCH_MS - 1);
+  await pressShortcut(env);
+  assert.deepEqual(env.chrome.debugger.loggedTabs("detach"), [OTHER_TAB], "Stop detaches the tab it still had");
+  await tick(env, 1);
+
+  assert.deepEqual(detachedEvents(env), [
+    { v: 2, type: "event", name: "debugger_detached", client: CLIENT, tab_ids: [TAB], reason: "canceled_by_user" },
+  ]);
+  await tick(env, env.mods.cdp.DETACH_BATCH_MS);
+  assert.equal(detachedEvents(env).length, 1, "one event, and none for the tab of the other client");
+});
+
 // --- While stopped (spec 17.3, Stop, items 2 and 3)
 
 test("a tab_open in flight at Stop returns stopped, and while the key is set no request and no direct attach calls chrome.debugger.attach", async (t) => {
