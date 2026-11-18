@@ -1,8 +1,8 @@
 // A fake layout of the documents of one tab for the act tests (#131): the boxes, the
-// scroll offset, and the hit map of each session, DOM.describeNode, and the wheel. The
-// name has no .test suffix, so the test glob skips this file. Boxes are in document
-// coordinates, and a later node paints over an earlier one. The Chrome texts of the
-// failures are those of cdp_errors.ts.
+// scroll offset, and the hit map of each session, scroll boxes (#180),
+// DOM.describeNode, and the wheel. The name has no .test suffix, so the test glob skips
+// this file. Boxes are in document coordinates, and a later node paints over an earlier
+// one. The Chrome texts of the failures are those of cdp_errors.ts.
 
 import type { FakeChrome } from "./fake_chrome.ts";
 import { chromeFailure } from "./support.ts";
@@ -19,6 +19,10 @@ export type FakeNode = {
   text?: string; // The nodeValue of a text node (name "#text").
   kids?: number[]; // Child backend ids, for describeNode with depth -1.
   frameId?: string; // A frame owner.
+  // The backend of the scroll box that clips the node: the scrollTop of that box moves
+  // the node up, and a hit needs a point in the box too.
+  scroller?: number;
+  scrollTop?: number; // The scroll offset of a scroll box.
 };
 
 export type FakeDoc = {
@@ -57,6 +61,14 @@ export function fakePage(chrome: FakeChrome, docs: Record<string, FakeDoc>, opti
     return node;
   };
   const view = (doc: FakeDoc, [x, y, width, height]: Box): Box => [x - (doc.scrollX ?? 0), y - (doc.scrollY ?? 0), width, height];
+  // A box of a node moved by the scroll of its scroll box, in document coordinates.
+  const scrolled = (doc: FakeDoc, node: FakeNode, [x, y, width, height]: Box): Box => {
+    const top = node.scroller === undefined ? 0 : (nodeOf(doc, node.scroller).scrollTop ?? 0);
+    return [x, y - top, width, height];
+  };
+  const contains = ([x, y, width, height]: Box, px: number, py: number) => px >= x && px < x + width && py >= y && py < y + height;
+  const holds = ([x, y, width, height]: Box, [ix, iy, iw, ih]: Box) => ix >= x && iy >= y && ix + iw <= x + width && iy + ih <= y + height;
+  const middle = ([, y, , height]: Box) => y + height / 2;
   const scrollTo = (doc: FakeDoc, x: number, y: number) => {
     doc.scrollX = Math.max(0, Math.min(x, (doc.docWidth ?? doc.width) - doc.width));
     doc.scrollY = Math.max(0, Math.min(y, (doc.docHeight ?? doc.height) - doc.height));
@@ -77,15 +89,18 @@ export function fakePage(chrome: FakeChrome, docs: Record<string, FakeDoc>, opti
     const doc = docOf(sessionId);
     const node = nodeOf(doc, backendNodeId);
     if (!node.box) throw chromeFailure("Could not compute box model.", "json");
-    const border = view(doc, node.box);
-    const content = view(doc, node.content ?? node.box);
+    const border = view(doc, scrolled(doc, node, node.box));
+    const content = view(doc, scrolled(doc, node, node.content ?? node.box));
     return { model: { content: quad(content), padding: quad(border), border: quad(border), margin: quad(border), width: border[2], height: border[3] } };
   });
 
   results.set("DOM.getNodeForLocation", ({ sessionId }: any, { x, y }: any) => {
     const doc = docOf(sessionId);
     const hit = doc.nodes.findLast(
-      ({ box }) => box && x >= box[0] && x < box[0] + box[2] && y >= box[1] && y < box[1] + box[3],
+      (node) =>
+        node.box &&
+        contains(scrolled(doc, node, node.box), x, y) &&
+        (node.scroller === undefined || contains(nodeOf(doc, node.scroller).box!, x, y)),
     );
     if (hit === undefined) throw chromeFailure("No node found at given location", "json");
     return { backendNodeId: hit.backend, frameId: "FRAME" };
@@ -103,10 +118,34 @@ export function fakePage(chrome: FakeChrome, docs: Record<string, FakeDoc>, opti
     return {};
   });
 
+  // The largest scrollTop of a scroll box: how far the lowest node that it clips ends
+  // below the bottom of the box.
+  const maxScrollTop = (doc: FakeDoc, scroller: FakeNode): number => {
+    const [, top, , height] = scroller.box!;
+    const bottoms = doc.nodes.filter((node) => node.scroller === scroller.backend && node.box).map(({ box }) => box![1] + box![3]);
+    return Math.max(0, ...bottoms.map((bottom) => bottom - top - height));
+  };
+
+  // If needed: a node that its scroll box does not hold goes to the middle of the box, as
+  // far as the box scrolls, then a node that the viewport does not hold goes to its
+  // center. Chrome aligns a node that is partly in view to the nearest edge instead; the
+  // fake does not have that case.
   results.set("DOM.scrollIntoViewIfNeeded", ({ sessionId }: any, { backendNodeId }: any) => {
     const doc = docOf(sessionId);
-    const { box } = nodeOf(doc, backendNodeId);
-    if (box) scrollTo(doc, box[0] + box[2] / 2 - doc.width / 2, box[1] + box[3] / 2 - doc.height / 2);
+    const node = nodeOf(doc, backendNodeId);
+    if (!node.box) return {};
+    if (node.scroller !== undefined) {
+      const scroller = nodeOf(doc, node.scroller);
+      const inBox = scrolled(doc, node, node.box);
+      if (!holds(scroller.box!, inBox)) {
+        const wanted = (scroller.scrollTop ?? 0) + middle(inBox) - middle(scroller.box!);
+        scroller.scrollTop = Math.max(0, Math.min(wanted, maxScrollTop(doc, scroller)));
+      }
+    }
+    const box = scrolled(doc, node, node.box);
+    if (!holds([0, 0, doc.width, doc.height], view(doc, box))) {
+      scrollTo(doc, box[0] + box[2] / 2 - doc.width / 2, box[1] + box[3] / 2 - doc.height / 2);
+    }
     return {};
   });
 
