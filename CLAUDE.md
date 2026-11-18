@@ -4,9 +4,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## State of the project
 
-This repository holds the M1 skeleton of LBA (Local Browser Agent): the Go program `lba`, the Chrome extension, the shared schema, and their tests (`cmd/`, `internal/`, `extension/`, `schema/`, `test/`). It has a build system and a test suite, and no linter. The work for M1 is on the branch `m1` (GitHub project P9). Only M1 is built. M1 has the seven tools in `internal/daemon/tools.go`. The other tools and features in the spec belong to later milestones and do not exist yet. Do not assume them.
+This repository holds LBA (Local Browser Agent) through M2.1, the hands: the Go program `lba`, the Chrome extension, the shared schema, and their tests (`cmd/`, `internal/`, `extension/`, `schema/`, `test/`). It has a build system and a test suite, and no linter. M1 (GitHub project P9) is merged into `main`. The work for M2.1 is on the branch `m2.1` (GitHub project P11). M2.1 has the twelve tools of `toolTable` in `internal/daemon/tools.go`: the seven of M1, and `read_page`, `find`, `act`, `wait_for`, and `screenshot`. `screenshot` is in the tool list only with screenshots on, and `browser_launch` only with `launch` on, which is the default (`internal/config/config.go`). The loopback guard of M2.1 lets `act` run only when the top page and the frame of the target are on `localhost`, `127.0.0.1`, or `[::1]`. Else `act` returns `site_not_allowed` (`extension/src/guard.ts`, spec 17.3, Guard). M2.2, safety, is the next part: site permissions, protected actions, `type_secret`, `hand_over`, and the removal of the guard (spec section 13, item 2). The other tools and features in the spec belong to later milestones and do not exist yet. Do not assume them.
 
-`BROWSER_AGENT_SPEC.md` is the source of truth (draft 0.3, 2026-10-27, with the M1 contract of 2026-11-04 in section 17.1). Read it before you make a design or code change. `SPEC_SUMMARY.html` is a stale summary of draft 0.1; do not treat it as current. Update it when a decision changes. It records dated decisions, and it marks facts as "verified", "unverified", or "from general knowledge". Keep that distinction when you edit it.
+`BROWSER_AGENT_SPEC.md` is the source of truth (draft 0.3, 2026-10-27, with the M1 contract of 2026-11-04 in section 17.1 and the M2.1 contract of 2026-11-16 in section 17.3). Read it before you make a design or code change. `SPEC_SUMMARY.html` is a stale summary of draft 0.1; do not treat it as current. Update it when a decision changes. It records dated decisions, and it marks facts as "verified", "unverified", or "from general knowledge". Keep that distinction when you edit it.
 
 The spec cites a `REPORT.md` (Hermes tests) that is not in this directory.
 
@@ -25,15 +25,18 @@ make vet     # go vet, with and without the tag lbatest
 `make test` starts no Chrome. The gate runs are not part of it. One tagged test runs `make gate-tools` into a temporary folder when `swiftc` is on the PATH, which can take some minutes. The gate targets:
 
 ```sh
-make gate-tools            # builds uidrive and scratch in test/gate/bin; needs swiftc
-make gate-preflight        # gate-tools, then the checks and a self-test on a scratch Chrome
-make acceptance-chrome     # G1, on a scratch Chrome; run gate-preflight first
-make investigate           # G2, on scratch Chromes
-make acceptance-lifecycle  # G3: the fake side, then the live script
-make toolsize              # measures the tool list; no Chrome and no swiftc
+make gate-tools               # builds uidrive and scratch in test/gate/bin; needs swiftc
+make gate-preflight           # gate-tools, then the checks and a self-test on a scratch Chrome
+make acceptance-chrome        # G1 of M1, on a scratch Chrome; run gate-preflight first
+make investigate              # G2 of M1, on scratch Chromes
+make acceptance-lifecycle     # G3 of M1: the fake side, then the live script
+make investigate-m2           # the M2.1 investigation of spec 17.3, on scratch Chromes
+make acceptance-m2            # G1 of M2.1: the rows of m2_chrome.sh, then CC1, CC2, CC3, CC6
+make acceptance-m2-lifecycle  # G2 of M2.1, after G1: the rows of m2_lifecycle.sh, then CC4, CC5, CC7
+make toolsize                 # measures the tool lists, screenshots off and on; no Chrome and no swiftc
 ```
 
-`GATE_DRY_RUN=1` with `make gate-preflight`, `make investigate`, or `make acceptance-lifecycle` starts no Chrome. `test/README.md` and `test/gate/README.md` have the details.
+`make investigate`, `make investigate-m2`, and `make acceptance-m2` run `gate-preflight` before their script. `GATE_DRY_RUN=1` with `make gate-preflight`, `make investigate`, `make acceptance-lifecycle`, `make investigate-m2`, `make acceptance-m2`, or `make acceptance-m2-lifecycle` starts no Chrome. `test/acceptance/M2.1.md` is the record form of G1 and G2 of M2.1. `test/README.md` and `test/gate/README.md` have the details.
 
 ## What LBA is
 
@@ -71,7 +74,7 @@ These rules come from the research and appear in spec sections 3, 5, and 6:
 - R7: Report tab-group loss as a `group_lost` event on the next call.
 - R8: Leave no mark in the web page. No banner, overlay, content script, or DOM change. Show agent state in the tab-group label, toolbar badge, and side panel only. The manifest has no `web_accessible_resources` or `externally_connectable`. Test T17 checks this. The side panel must be closable: the kill switch (menu item and shortcut) and permission prompts (extension window) work without it (T18). Spec 12.5 lists the traces a site can still see.
 - R9: `browser_launch` runs the Chrome binary with `--profile-directory` only. Never add `--remote-debugging-*`, `--enable-automation`, `--load-extension`, `--headless`, or `--user-data-dir`. Only an explicit `browser_launch` call starts Chrome (T3, T19).
-- CDP domains: each tool may use only the domains in spec section 18.1. No P0 tool sends `Runtime.enable`. Turn a domain off when the call ends (T20).
+- CDP domains: each tool may use only the domains in spec section 18.1. No P0 tool sends `Runtime.enable`. A tool turns off the domains that it turned on when the call ends, unless its row says otherwise. Each attach sends `Page.enable` and `Target.setAutoAttach`, and both stay on while the debugger is attached. `Emulation.setFocusEmulationEnabled` is on only inside a call (spec 18.1, rule 2, and 17.3, CDP; T20).
 - The agent works only in its own tab group. Page text is untrusted data, not instructions. Credentials come from `~/.config/lba/accounts.md` (the hellollm `## site` / `- **Key:** value` format, mode 0600) through `act` `type_secret`. The model never sees the value, and the site must match (spec 6.5). Page content is marked untrusted and scanned (spec 6.12). A CAPTCHA or another step for the person goes through `hand_over` and a side-panel alert (spec 6.11). LBA has no CAPTCHA solver. Do not hide the Chrome debugger bar.
 
 ## Milestones and acceptance tests
