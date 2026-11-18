@@ -8,10 +8,10 @@
 # starts Chrome, and make acceptance-chrome is the way to it.
 #
 # test/investigate/run.sh, test/investigate/m2/run.sh, and the chain scripts
-# test/acceptance/m2/cc2.sh, cc4.sh, cc5.sh, and cc6.sh source this file to use the
-# frame, and each runs its own section. A sourced copy runs no step. A sourcing script
-# can replace m1_at_exit, m1_row, and cc2_prepare, and it can set M1_SECTIONS, M1_SOFT,
-# and M1_NOTE_MAX after the source.
+# test/acceptance/m2/cc2.sh, cc4.sh, cc5.sh, cc6.sh, and cc7.sh source this file to use
+# the frame, and each runs its own section. A sourced copy runs no step. A sourcing
+# script can replace m1_at_exit, m1_row, and cc2_prepare, and it can set M1_SECTIONS,
+# M1_SOFT, and M1_NOTE_MAX after the source.
 #
 # M1_BIN    The folder of scratch, uidrive, lba, probe, and server. A real run needs
 #           it, and the script builds nothing. --dry-run does not.

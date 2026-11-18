@@ -36,7 +36,7 @@
 # code stays there: the one uidrive caller, the pid rule, soft failures, END, and the
 # lock read. Bash 3.2: this script uses no arrays.
 
-. "$(dirname "$0")/../m1_chrome.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/../m1_chrome.sh"
 
 M1_SECTIONS=cc5
 M1_SOFT=1 # A failed CC5 stops its own Chrome, and END still runs.
@@ -330,4 +330,4 @@ cc5_main() {
   m1_main "$@"
 }
 
-cc5_main "$@"
+[ "${BASH_SOURCE[0]}" != "$0" ] || cc5_main "$@"

@@ -1,0 +1,9 @@
+{"step":0,"kind":"initialize","id":1,"status":"result","raw":"..."}
+{"step":1,"kind":"call","name":"tab_open","id":2,"status":"result","is_error":false,"text":"{\"events\":[],\"browser\":{\"name\":\"Google Chrome\",\"label\":null,\"os\":\"macOS\",\"host\":\"[host]\",\"profile\":null,\"chrome_version\":\"157.0.0.0\"},\"tab_id\":35,\"page\":{\"untrusted\":true,\"url\":\"http://127.0.0.1:43210/m2/empty.html\",\"title\":\"LBA empty\"},\"result\":{}}"}
+{"step":2,"kind":"call","name":"tab_list","id":3,"status":"result","is_error":false,"text":"{\"events\":[],\"browser\":{\"name\":\"Google Chrome\",\"label\":null,\"os\":\"macOS\",\"host\":\"[host]\",\"profile\":null,\"chrome_version\":\"157.0.0.0\"},\"result\":{\"tabs\":[{\"tab_id\":35,\"page\":{\"untrusted\":true,\"url\":\"http://127.0.0.1:43210/m2/empty.html\",\"title\":\"LBA empty\"}}]}}"}
+{"step":3,"kind":"wait","name":"/gate/out/cc7/drag/go","status":"waiting","detail":"/gate/out/cc7/drag/go"}
+{"step":3,"kind":"wait","name":"/gate/out/cc7/drag/go","status":"resumed","detail":"/gate/out/cc7/drag/go"}
+{"step":4,"kind":"call","name":"tab_list","id":5,"status":"result","is_error":false,"text":"{\"events\":[{\"name\":\"group_lost\",\"tab_ids\":[35]}],\"browser\":{\"name\":\"Google Chrome\",\"label\":null,\"os\":\"macOS\",\"host\":\"[host]\",\"profile\":null,\"chrome_version\":\"157.0.0.0\"},\"result\":{\"tabs\":[]}}"}
+{"step":5,"kind":"wait","name":"/gate/out/cc7-drag.done","status":"waiting","detail":"/gate/out/cc7-drag.done"}
+{"step":5,"kind":"wait","name":"/gate/out/cc7-drag.done","status":"resumed","detail":"/gate/out/cc7-drag.done"}
+{"kind":"end","steps":5,"answered":5,"missing":0,"exit_code":0}

@@ -1,0 +1,4 @@
+{"time":"2026-11-17T10:00:00Z","method":"GET","host":"127.0.0.1:43210","path":"/m2/dialog.html","sec_fetch_user":null,"sec_fetch_site":"same-origin","referer":null}
+{"time":"2026-11-17T10:00:00Z","method":"GET","host":"127.0.0.1:43210","path":"/204?page=dialog&ev=load&n=1","sec_fetch_user":null,"sec_fetch_site":"same-origin","referer":null}
+{"time":"2026-11-17T10:00:00Z","method":"GET","host":"127.0.0.1:43210","path":"/204?page=dialog&ev=click&id=ask&trusted=true&button=0&buttons=0&x=30&y=59&n=2","sec_fetch_user":null,"sec_fetch_site":"same-origin","referer":null}
+{"time":"2026-11-17T10:00:00Z","method":"GET","host":"127.0.0.1:43210","path":"/204?page=dialog&ev=confirm&v=true&n=3","sec_fetch_user":null,"sec_fetch_site":"same-origin","referer":null}
