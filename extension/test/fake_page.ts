@@ -1,8 +1,9 @@
 // A fake layout of the documents of one tab for the act tests (#131): the boxes, the
-// scroll offset, and the hit map of each session, scroll boxes (#180),
-// DOM.describeNode, and the wheel. The name has no .test suffix, so the test glob skips
-// this file. Boxes are in document coordinates, and a later node paints over an earlier
-// one. The Chrome texts of the failures are those of cdp_errors.ts.
+// scroll offset, and the hit map of each session, scroll boxes (#180), DOM.describeNode
+// with shadow roots and slots (#164), and the wheel. The name has no .test suffix, so
+// the test glob skips this file. Boxes are in document coordinates, and a later node
+// paints over an earlier one. The Chrome texts of the failures are those of
+// cdp_errors.ts.
 
 import type { FakeChrome } from "./fake_chrome.ts";
 import { chromeFailure } from "./support.ts";
@@ -17,7 +18,9 @@ export type FakeNode = {
   attrs?: Record<string, string>;
   attrList?: string[]; // The flat attribute list in place of attrs, for a list that names one attribute twice.
   text?: string; // The nodeValue of a text node (name "#text").
-  kids?: number[]; // Child backend ids, for describeNode with depth -1.
+  kids?: number[]; // Child backend ids, for describeNode with a depth.
+  shadow?: number; // The backend id of the shadow root of a host (a node named "#document-fragment").
+  slotted?: number[]; // The backend ids that a SLOT holds (`distributedNodes`).
   frameId?: string; // A frame owner.
   // The backend of the scroll box that clips the node: the scrollTop of that box moves
   // the node up, and a hit needs a point in the box too.
@@ -73,15 +76,19 @@ export function fakePage(chrome: FakeChrome, docs: Record<string, FakeDoc>, opti
     doc.scrollX = Math.max(0, Math.min(x, (doc.docWidth ?? doc.width) - doc.width));
     doc.scrollY = Math.max(0, Math.min(y, (doc.docHeight ?? doc.height) - doc.height));
   };
+  const backendNode = (node: FakeNode) => ({ backendNodeId: node.backend, nodeName: node.name ?? "DIV" });
+  // The children (and a shadow root) to `depth`, as Chrome gives them: depth 1 by
+  // default (the CDP docs), -1 for all.
   const describe = (doc: FakeDoc, node: FakeNode, depth: number): object => ({
-    backendNodeId: node.backend,
-    nodeName: node.name ?? "DIV",
+    ...backendNode(node),
     ...(node.text === undefined ? {} : { nodeValue: node.text }),
     attributes: node.attrList ?? Object.entries(node.attrs ?? {}).flat(),
     ...(node.frameId === undefined ? {} : { frameId: node.frameId }),
+    ...(node.slotted === undefined ? {} : { distributedNodes: node.slotted.map((id) => backendNode(nodeOf(doc, id))) }),
     ...(depth === 0 || node.kids === undefined
       ? {}
       : { children: node.kids.map((kid) => describe(doc, nodeOf(doc, kid), depth - 1)) }),
+    ...(depth === 0 || node.shadow === undefined ? {} : { shadowRoots: [describe(doc, nodeOf(doc, node.shadow), depth - 1)] }),
   });
   const results = chrome.debugger.results;
 
@@ -106,7 +113,7 @@ export function fakePage(chrome: FakeChrome, docs: Record<string, FakeDoc>, opti
     return { backendNodeId: hit.backend, frameId: "FRAME" };
   });
 
-  results.set("DOM.describeNode", ({ sessionId }: any, { backendNodeId, depth = 0 }: any) => {
+  results.set("DOM.describeNode", ({ sessionId }: any, { backendNodeId, depth = 1 }: any) => {
     const doc = docOf(sessionId);
     return { node: describe(doc, nodeOf(doc, backendNodeId), depth) };
   });

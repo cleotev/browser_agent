@@ -58,11 +58,14 @@ export interface Place {
   area: Rect;
 }
 
-// What a DOM.describeNode reply holds of a node (the CDP docs).
+// What a DOM.describeNode reply holds of a node (the CDP docs). `distributedNodes` lists
+// the nodes that a <slot> holds, each as a BackendNode with its backendNodeId and its
+// nodeName.
 export interface DomNode {
   backendNodeId?: unknown;
   nodeName?: unknown;
   nodeValue?: unknown;
+  distributedNodes?: unknown;
   attributes?: unknown;
   frameId?: unknown;
   children?: unknown;
@@ -213,10 +216,10 @@ export async function describe(
   return objectOf(described) as DomNode;
 }
 
-// The backend node ids under a described node: children, shadow roots, the documents of
-// frames in the same process, pseudo elements, and template content. Not the node itself.
-function descendants(root: DomNode): Set<number> {
-  const ids = new Set<number>();
+// The nodes under a described node: children, shadow roots, the documents of frames in
+// the same process, pseudo elements, and template content. Not the node itself.
+function nodesUnder(root: DomNode): DomNode[] {
+  const nodes: DomNode[] = [];
   const stack: unknown[] = [];
   const push = (value: unknown): void => {
     if (Array.isArray(value)) stack.push(...value);
@@ -232,10 +235,53 @@ function descendants(root: DomNode): Set<number> {
   expand(root);
   for (let next = stack.pop(); next !== undefined; next = stack.pop()) {
     const node = objectOf(next) as DomNode;
-    if (isNumber(node.backendNodeId)) ids.add(node.backendNodeId);
+    nodes.push(node);
     expand(node);
   }
-  return ids;
+  return nodes;
+}
+
+// A list of described nodes from a reply field, or none.
+function nodesIn(value: unknown): DomNode[] {
+  return Array.isArray(value) ? value.map((entry) => objectOf(entry) as DomNode) : [];
+}
+
+// One walk of a described subtree: the backend node ids under its root, and the nodes
+// that each <slot> of it holds, the root included.
+function scan(root: DomNode): { ids: Set<number>; slotted: DomNode[] } {
+  const ids = new Set<number>();
+  const slotted = nodesIn(root.distributedNodes);
+  for (const { backendNodeId, distributedNodes } of nodesUnder(root)) {
+    if (isNumber(backendNodeId)) ids.add(backendNodeId);
+    slotted.push(...nodesIn(distributedNodes));
+  }
+  return { ids, slotted };
+}
+
+// The backend node ids under a described node.
+function descendants(root: DomNode): Set<number> {
+  return scan(root).ids;
+}
+
+function isText(node: DomNode): boolean {
+  return text(node.nodeName) === "#text";
+}
+
+// DOM.describeNode of a node, or undefined for a node that left the page. A gone frame
+// session still fails.
+async function describeIfThere(
+  session: CdpSession,
+  tabId: number,
+  node: NodeRef,
+  subtree = false,
+): Promise<DomNode | undefined> {
+  try {
+    return await describe(session, tabId, node, subtree);
+  } catch (thrown) {
+    const gone = thrown instanceof ToolError && thrown.error.code === "stale_ref" && thrown.error.message === STALE_NODE;
+    if (gone) return undefined;
+    throw thrown;
+  }
 }
 
 // Every value of an attribute of a described element. `attributes` is a flat list of
@@ -258,12 +304,12 @@ export function attributeOf(node: DomNode, name: string): string | undefined {
 
 // The children of a described node, without shadow roots.
 function childrenOf(node: DomNode): DomNode[] {
-  return Array.isArray(node.children) ? node.children.map((child) => objectOf(child) as DomNode) : [];
+  return nodesIn(node.children);
 }
 
 // The text of the text nodes under a described node.
 function textOf(node: DomNode): string {
-  return text(node.nodeName) === "#text" ? text(node.nodeValue) : childrenOf(node).map(textOf).join("");
+  return isText(node) ? text(node.nodeValue) : childrenOf(node).map(textOf).join("");
 }
 
 // HTML white space collapses to one space, with none at the ends. Other white space, as
@@ -303,12 +349,16 @@ function sessionOfFrame(tabId: number, frameId: string): string | undefined {
   return undefined;
 }
 
-// The <iframe> nodes of a session in the stored tree, in page order.
+// The <iframe> nodes of a session in the stored tree, in page order: of its document
+// and of each same-process frame in it (#164), where the owner of a frame of another
+// site can be.
 function iframesIn(tabId: number, sessionId: string | undefined): number[] {
-  const unit = tableOf(tabId)?.units.find((entry) => entry.sessionId === sessionId);
-  return (unit?.nodes ?? [])
-    .filter((node) => text(node.role?.value) === IFRAME_ROLE && isNumber(node.backendDOMNodeId))
-    .map((node) => node.backendDOMNodeId!);
+  const units = tableOf(tabId)?.units.filter((entry) => entry.sessionId === sessionId) ?? [];
+  return units.flatMap((unit) =>
+    unit.nodes
+      .filter((node) => text(node.role?.value) === IFRAME_ROLE && isNumber(node.backendDOMNodeId))
+      .map((node) => node.backendDOMNodeId!),
+  );
 }
 
 // The page place of nodes. The owner of each frame is the `Iframe` node of the stored
@@ -328,15 +378,9 @@ export class Placer {
     const kept = this.owners.get(frameId);
     if (kept !== undefined) return kept;
     for (const backendNodeId of iframesIn(this.tabId, parent)) {
-      let described: DomNode;
-      try {
-        described = await describe(this.session, this.tabId, { sessionId: parent, backendNodeId });
-      } catch (thrown) {
-        // Another <iframe> of the stored tree that left the page.
-        if (thrown instanceof ToolError && thrown.error.code === "stale_ref" && thrown.error.message === STALE_NODE) continue;
-        throw thrown;
-      }
-      if (text(described.frameId) !== frameId) continue;
+      // Another <iframe> of the stored tree can have left the page.
+      const described = await describeIfThere(this.session, this.tabId, { sessionId: parent, backendNodeId });
+      if (described === undefined || text(described.frameId) !== frameId) continue;
       this.owners.set(frameId, backendNodeId);
       return backendNodeId;
     }
@@ -422,10 +466,14 @@ function coverOf(tabId: number, hit: NodeRef, described: DomNode): PageCover {
   return nodeOf(tabId, hit.sessionId, hit.backendNodeId) ?? { role: text(described.nodeName).toLowerCase(), name: "" };
 }
 
-// D10: the hit node is the target, a descendant of it, or a <label> of it (by `for`, or
-// by holding it). The subtree of the target is read once for the hit test.
+// D10: the hit node is the target, a node of its flat tree, or a <label> of it (by
+// `for`, or by holding it). The flat tree (the composed tree of the DOM spec, #164) is
+// the subtree of the target, and each node that a <slot> there holds with its subtree,
+// through a <slot> that a slot holds. The subtree of the target is read once for the
+// hit test, and each slotted element once.
 class Reach {
-  private subtree?: { root: DomNode; ids: Set<number> };
+  private subtree?: { root: DomNode; ids: Set<number>; slotted: DomNode[] };
+  private flat?: { ids: Set<number>; texts: Set<number> };
 
   constructor(
     private readonly session: CdpSession,
@@ -433,17 +481,48 @@ class Reach {
     readonly target: NodeRef,
   ) {}
 
-  private async targetTree(): Promise<{ root: DomNode; ids: Set<number> }> {
+  private async targetTree(): Promise<{ root: DomNode; ids: Set<number>; slotted: DomNode[] }> {
     if (this.subtree === undefined) {
       const root = await describe(this.session, this.tabId, this.target, true);
-      this.subtree = { root, ids: descendants(root) };
+      this.subtree = { root, ...scan(root) };
     }
     return this.subtree;
   }
 
+  // `texts` are the text nodes that a <slot> of the flat tree holds. A target with no
+  // slot sends no other command. A slotted node that left the page is not in it.
+  private async flatTree(): Promise<{ ids: Set<number>; texts: Set<number> }> {
+    if (this.flat !== undefined) return this.flat;
+    const { ids: own, slotted: first } = await this.targetTree();
+    const ids = first.length === 0 ? own : new Set(own);
+    const texts = new Set<number>();
+    for (let slotted = first; slotted.length > 0; ) {
+      const elements: number[] = [];
+      for (const node of slotted) {
+        const { backendNodeId } = node;
+        if (!isNumber(backendNodeId) || ids.has(backendNodeId)) continue;
+        ids.add(backendNodeId);
+        if (isText(node)) texts.add(backendNodeId);
+        else elements.push(backendNodeId);
+      }
+      const subtrees = await Promise.all(
+        elements.map((backendNodeId) => describeIfThere(this.session, this.tabId, { ...this.target, backendNodeId }, true)),
+      );
+      slotted = [];
+      for (const subtree of subtrees) {
+        if (subtree === undefined) continue;
+        const found = scan(subtree);
+        for (const id of found.ids) ids.add(id);
+        slotted.push(...found.slotted);
+      }
+    }
+    this.flat = { ids, texts };
+    return this.flat;
+  }
+
   async under(hit: NodeRef): Promise<boolean> {
     if (hit.backendNodeId === this.target.backendNodeId) return true;
-    return (await this.targetTree()).ids.has(hit.backendNodeId);
+    return (await this.flatTree()).ids.has(hit.backendNodeId);
   }
 
   async labels(hit: NodeRef, described: DomNode): Promise<boolean> {
@@ -453,14 +532,29 @@ class Reach {
     const label = await describe(this.session, this.tabId, hit, true);
     return descendants(label).has(this.target.backendNodeId);
   }
+
+  // A host whose text nodes a <slot> of the flat tree holds, each of them:
+  // DOM.getNodeForLocation gives the parent of a hit text node (Chromium
+  // `inspector_dom_agent.cc`, from general knowledge), and the parent of a slotted text
+  // node is its host, as for the slot button of m2/shadow.html (the I3 record). A text
+  // node that a <slot> outside the target holds can be the hit too, as in a cover of
+  // the same shadow root, so a host with one is a cover. The children of the hit come
+  // with its DOM.describeNode, whose depth is 1 by default (the CDP docs), with no text
+  // node of white space only.
+  async hostsText(described: DomNode): Promise<boolean> {
+    const own = childrenOf(described).filter(isText);
+    if (own.length === 0) return false;
+    const { texts } = await this.flatTree();
+    return own.every(({ backendNodeId }) => isNumber(backendNodeId) && texts.has(backendNodeId));
+  }
 }
 
 // The node at a page point (D10, D11, and the I3 and I4 records). A hit on the owner of
 // an out-of-process frame repeats the hit test in that frame session, at the point in
-// the frame. With a target, the walk ends at the target when the hit is the target, a
-// descendant of it, or a <label> of it, in the session of the target, and any other
-// node gives `covered` with the cover in the failure page, before any input. With no
-// target, it gives the node at the point. `view` is the top viewport, read when absent.
+// the frame. With a target, the walk ends at the target when Reach takes the hit, in
+// the session of the target, and any other node gives `covered` with the cover in the
+// failure page, before any input. With no target, it gives the node at the point.
+// `view` is the top viewport, read when absent.
 export async function hitTest(
   session: CdpSession,
   tabId: number,
@@ -484,7 +578,7 @@ export async function hitTest(
     const home = reach !== undefined && reach.target.sessionId === sessionId;
     if (home && (await reach.under(hit))) return reach.target;
     const described = await describe(session, tabId, hit);
-    if (home && (await reach.labels(hit, described))) return reach.target;
+    if (home && ((await reach.labels(hit, described)) || (await reach.hostsText(described)))) return reach.target;
     const frameId = text(described.frameId);
     const child = frameId === "" ? undefined : sessionOfFrame(tabId, frameId);
     const owner = child === undefined || depth >= MAX_FRAME_DEPTH ? null : await boxModelOf(session, tabId, hit);
