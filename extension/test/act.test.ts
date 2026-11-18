@@ -1246,15 +1246,19 @@ test("a release with no reply, as during a dialog (I2), holds the detach for at 
   assert.equal(run.chrome.debugger.attached.size, 0);
 });
 
-test("UC34 the limit in the pause after the press ends the click with no release, the button stays down, and a later Stop releases it before the detach", async (t) => {
-  const run = await bootAct(t, basePage());
+// An act click that the limit ends in the pause after its press: the page answers the
+// press 30 ms before the limit, so the release would go 30 ms past it. Chrome refuses
+// each later press.
+async function limitInPressPause(run: Run) {
   await read(run);
   const { results } = run.chrome.debugger;
   const base = results.get(MOUSE) as any;
   let answerPress = () => {};
+  let pressCount = 0;
   results.set(MOUSE, (target: any, params: any) => {
+    if (params.type !== "mousePressed") return base(target, params);
+    if (pressCount++ > 0) throw new Error("Input refused");
     const reply = base(target, params);
-    if (params.type !== "mousePressed") return reply;
     return new Promise((resolve) => {
       answerPress = () => resolve(reply);
     });
@@ -1264,11 +1268,16 @@ test("UC34 the limit in the pause after the press ends the click with no release
   await advance(run, 80);
   assert.equal(presses(run).length, 1, "pressed");
   await tick(run, run.mods.dispatch.CALL_LIMIT_MS - 80 - 30);
-  answerPress(); // The 60 ms pause now ends 30 ms past the limit.
+  answerPress();
   await flush();
   await advance(run, 100);
-
   assert.equal(responseTo(run.port, "click").error.code, "timeout");
+}
+
+test("UC34 the limit in the pause after the press ends the click with no release, the button stays down, and a later Stop releases it before the detach", async (t) => {
+  const run = await bootAct(t, basePage());
+  await limitInPressPause(run);
+
   assert.deepEqual(presses(run).map(({ type }) => type), ["mousePressed"], "the ended call sends no release");
   assert.deepEqual(run.mods.input.buttonsDown(TAB), ["left"], "the button whose release never went out stays down");
   const from = run.chrome.debugger.log.length;
@@ -1282,6 +1291,20 @@ test("UC34 the limit in the pause after the press ends the click with no release
     [release.type, release.button, release.buttons, pointOf(release)],
     ["mouseReleased", "left", 0, { x: 140, y: 120 }],
   );
+  assert.deepEqual(run.mods.input.buttonsDown(TAB), []);
+});
+
+test("UC34 a refused press on a button that is still down leaves it down, so a later Stop releases it", async (t) => {
+  const run = await bootAct(t, basePage());
+  await limitInPressPause(run);
+
+  const again = await act(run, "again", { action: "click", ref: "e1" });
+
+  assert.equal(again.ok, false);
+  assert.deepEqual(run.mods.input.buttonsDown(TAB), ["left"], "the press did not put the button down, so its failure does not lift it");
+  run.chrome.commands.press();
+  await flush();
+  assert.deepEqual(presses(run).map(({ type }) => type), ["mousePressed", "mouseReleased"], "the release of Stop");
   assert.deepEqual(run.mods.input.buttonsDown(TAB), []);
 });
 
