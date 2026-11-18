@@ -15,7 +15,7 @@ export type FakeNode = {
   content?: Box; // The content box, else the box.
   name?: string; // The node name, "DIV" by default.
   attrs?: Record<string, string>;
-  attrList?: string[]; // The flat attribute list in place of attrs, as two pairs with one name.
+  attrList?: string[]; // The flat attribute list in place of attrs, for a list that names one attribute twice.
   text?: string; // The nodeValue of a text node (name "#text").
   kids?: number[]; // Child backend ids, for describeNode with depth -1.
   frameId?: string; // A frame owner.

@@ -158,13 +158,15 @@ function propertyOf(node: AXNode, name: string): unknown {
   return properties.find((property) => property?.name === name)?.value?.value;
 }
 
-// `true` and "true" only, so `checked: "mixed"` is no state. wait_for reads the state
-// of one node of a read with it.
+// `true` and "true" only, so `checked: "mixed"` is no state.
+export function hasState(node: AXNode, state: ItemState): boolean {
+  const value = propertyOf(node, state);
+  return value === true || value === "true";
+}
+
+// wait_for reads the state of one node of a read with it.
 export function statesOf(node: AXNode): ItemState[] {
-  return ITEM_STATES.filter((state) => {
-    const value = propertyOf(node, state);
-    return value === true || value === "true";
-  });
+  return ITEM_STATES.filter((state) => hasState(node, state));
 }
 
 // Only a field role has a value. A spinbutton gives a number.

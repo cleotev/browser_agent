@@ -25,7 +25,7 @@ import type { Shot } from "../tab_state.js";
 import { frameOf, frameSession, hasFrameSessions, shotOf, stateOf } from "../tab_state.js";
 import { loadedPage } from "../tab_read.js";
 import type { AXNode, UnitTree } from "../tree.js";
-import { cutValue, mayBeCut, nodeOf, pageItems, readNodes, resolveRef, rowOf, statesOf, tableOf } from "../tree.js";
+import { cutValue, hasState, mayBeCut, nodeOf, pageItems, readNodes, resolveRef, rowOf, tableOf } from "../tree.js";
 
 export const DEFAULT_QUIET_MS = 1_500; // The daemon sends quiet_ms on every act (D18).
 export const ACT_ITEMS = 20; // At most, with page_changed (spec 17.3, Results, item 3).
@@ -46,13 +46,13 @@ type ActMethod = "fallback" | "keys";
 export type Aim = (session: CdpSession) => Promise<Point>;
 
 // A target after the checks that send nothing (aimOf). A ref has its node, role, and
-// states from the tree. `aim` runs inside focus emulation and gives the page point and
-// the node there: the ref node, or the node of the hit test of a point. `moved` is true
-// when the aim scrolled the page.
+// states from the tree, and a point has none of them. `aim` runs inside focus emulation
+// and gives the page point and the node there: the ref node, or the node of the hit
+// test of a point. `moved` is true when the aim scrolled the page.
 interface Target {
   ref?: string;
   role?: string;
-  state: readonly ItemState[];
+  state?: readonly ItemState[];
   node?: NodeRef;
   aim(session: CdpSession): Promise<{ at: Point; node: NodeRef; moved: boolean }>;
 }
@@ -125,21 +125,20 @@ export function cssPoint(tabId: number, point: unknown): Point {
 }
 
 // The target of an action (spec 17.3, Order in the extension). The ref, the guard of
-// its frame, and the disabled check (D44) come now, before focus emulation; the point
-// rule of D42 too. `aim` finds the page point inside the focus: the box, the scroll,
-// and the hit test for a ref, and the viewport check, the hit test, and the guard of
-// the hit frame for a point. The daemon sends exactly one of ref and point. With
-// `disabled` false, the caller runs the disabled check later.
-function targetOf(tabId: number, args: Record<string, unknown>, disabled = true): Target {
+// its frame, and the disabled check (D44) come now, before focus emulation, unless
+// `checkDisabled` is false because the caller runs it later; the point rule of D42 too.
+// `aim` finds the page point inside the focus: the box, the scroll, and the hit test
+// for a ref, and the viewport check, the hit test, and the guard of the hit frame for a
+// point. The daemon sends exactly one of ref and point.
+function targetOf(tabId: number, args: Record<string, unknown>, { checkDisabled = true } = {}): Target {
   if (typeof args.ref === "string") {
     const target = refTarget(tabId, args.ref);
     const { ref, node } = target;
-    if (disabled && target.state.includes("disabled")) throw new ToolError(disabledError(ref));
+    if (checkDisabled && target.state.includes("disabled")) throw new ToolError(disabledError(ref));
     return { ...target, aim: async (session) => ({ ...(await aimRef(session, tabId, ref, node)), node }) };
   }
   const point = cssPoint(tabId, args.point);
   return {
-    state: [],
     aim: async (session) => ({ at: point, node: await guardPoint(session, tabId, point), moved: false }),
   };
 }
@@ -306,7 +305,8 @@ const NOT_TEXT_TYPES = new Set([
 // password field sets `masked` on the response, so the audit line says that the text
 // was for one. A point has the tree state of its hit node, as a ref has its own. A
 // text field is a text INPUT, a TEXTAREA, or a node with contenteditable. A field is
-// disabled or read only by the tree state or by the DOM attribute.
+// disabled or read only by the tree state, and a text INPUT or a TEXTAREA also by its
+// DOM attribute.
 async function checkField(session: CdpSession, call: ToolCall, target: Target, node: NodeRef): Promise<void> {
   const tabId = call.args.tab_id as number;
   const described = await describe(session, tabId, node);
@@ -316,7 +316,7 @@ async function checkField(session: CdpSession, call: ToolCall, target: Target, n
     call.masked = true;
     throw new ToolError(useTypeSecretError());
   }
-  const state = target.node === undefined ? (rowOf(tabId, node.sessionId, node.backendNodeId)?.state ?? []) : target.state;
+  const state = target.state ?? rowOf(tabId, node.sessionId, node.backendNodeId)?.state ?? [];
   const formField = (tag === "INPUT" && !types.some((type) => NOT_TEXT_TYPES.has(type))) || tag === "TEXTAREA";
   if (state.includes("disabled") || (formField && attributeOf(described, "disabled") !== undefined)) {
     throw new ToolError(disabledError(nameOf(target)));
@@ -350,7 +350,7 @@ async function focusNode(session: CdpSession, tabId: number, node: NodeRef): Pro
 const typeAction: ActStep = (session, call) => {
   const tabId = call.args.tab_id as number;
   const value = text(call.args.text);
-  const target = targetOf(tabId, call.args, false);
+  const target = targetOf(tabId, call.args, { checkDisabled: false });
   return actOn(session, call, async () => {
     if (target.node !== undefined) {
       await checkField(session, call, target, target.node);
@@ -376,26 +376,22 @@ function focusUnknownError(): ProtocolError {
 
 // The frames that the focused nodes of a unit own, other than its root: no frame when
 // the focus is on a node of the document itself.
-async function focusedFrames(session: CdpSession, tabId: number, unit: UnitTree, focused: AXNode[]): Promise<string[]> {
+async function focusedFrames(session: CdpSession, tabId: number, sessionId: string | undefined, focused: AXNode[]): Promise<string[]> {
   const frames: string[] = [];
   for (const { parentId, backendDOMNodeId } of focused) {
     if (parentId === undefined || backendDOMNodeId === undefined) continue;
-    const frameId = text((await describe(session, tabId, { sessionId: unit.sessionId, backendNodeId: backendDOMNodeId })).frameId);
+    const frameId = text((await describe(session, tabId, { sessionId, backendNodeId: backendDOMNodeId })).frameId);
     if (frameId !== "") frames.push(frameId);
   }
   return frames;
 }
 
 // The guard of the frame of the focused node, before the first key event of key
-// (spec 17.3, Guard, item 1, and the record of #175): key events on the top session go
-// to the frame that has the focus (the I3 record), also after the DOM.focus of a ref
-// that owns a frame. A frame of another site has a frame session (I3), so with each
-// frame session on a loopback host, every frame is local, and nothing goes out. Else
-// the walk starts at the tree of the top document: each focused node that is not the
-// root gets DOM.describeNode, and the frame that one of them owns has the focus. That
-// frame gets the guard, and the walk goes on in its tree. A unit with focused nodes
-// that own no frame has the focus. No focused node, two focused frames, or a frame
-// with no tree of its own gives focusUnknownError.
+// (spec 17.3, Guard, item 1): key events on the top session go to the frame that has
+// the focus (the I3 record), also after the DOM.focus of a ref that owns a frame. A
+// frame of another site has a frame session (I3), so with each frame session on a
+// loopback host, nothing goes out. Else the walk from the top tree to the focused frame
+// is the one of the record of #175, item 11.
 async function guardFocus(session: CdpSession, tabId: number): Promise<void> {
   const sessions = stateOf(tabId)?.sessions.values() ?? [];
   if ([...sessions].every(({ frameId }) => localFrame(tabId, frameId))) return;
@@ -403,8 +399,8 @@ async function guardFocus(session: CdpSession, tabId: number): Promise<void> {
   let unit: UnitTree | undefined = units[0];
   // A frame owner leads to another unit, so the walk has at most one step for each.
   for (let step = 0; unit !== undefined && step < units.length; step++) {
-    const focused = unit.nodes.filter((node) => statesOf(node).includes("focused"));
-    const frames = await focusedFrames(session, tabId, unit, focused);
+    const focused = unit.nodes.filter((node) => hasState(node, "focused"));
+    const frames = await focusedFrames(session, tabId, unit.sessionId, focused);
     for (const frameId of frames) guardFrame(tabId, frameId);
     if (frames.length === 0 && focused.length > 0) return;
     if (frames.length !== 1) break;
