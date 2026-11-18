@@ -347,3 +347,22 @@ func cc3WantEvidence(t *testing.T, dir, sample string) {
 		t.Errorf("%s:\n%s\nwant:\n%s", m2.CC3WindowsFile, got, want)
 	}
 }
+
+// A step that fails before the release of popup.go still releases it in its EXIT trap,
+// so a live probe does not sit out its 120 s wait before its stop.
+func TestCC3StubRelease(t *testing.T) {
+	t.Parallel()
+	dir := cc3Stubs(t, "", "pass")
+	cc2Write(t, filepath.Join(dir, "cc3verdict"), "#!/bin/sh\nexit 9\n", 0o700) // The step fails before it.
+	r := m1RunScript(t, "", cc3Copy(t, "  cc1_shot cc3-popup-group\n", "  m1_fail \"no image\"\n"), dir, "", dir)
+	if claims := claimLines(r.out, "CC3"); r.code != 1 || !slices.Equal(claims, []string{"CC3 FAIL no image"}) {
+		t.Fatalf("exit %d, claim lines %q, want 1 and CC3 FAIL no image\n%s", r.code, claims, r.out)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "gate", "out", "cc3", "popup.go")); err != nil {
+		t.Errorf("the trap did not release popup.go: %v", err)
+	}
+	home := " @" + filepath.Join(dir, "gate", "home")
+	if _, stops, _ := m1WantPidRule(t, r.log); !slices.Equal(stops, []string{"stop" + home, "stop --pass" + home}) {
+		t.Errorf("stops %q, want the stop of the failed step and stop --pass", stops)
+	}
+}

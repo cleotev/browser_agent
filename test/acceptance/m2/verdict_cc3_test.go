@@ -136,18 +136,24 @@ func TestCC3Reasons(t *testing.T) {
 			want: "the opener message did not reach the first tab"},
 		{name: "popup in the group of the first tab", file: CC3ProbeFile, old: `\"tab_ids\":[12,14]},{\"id\":9,\"tab_ids\":[13]}`,
 			new: `\"tab_ids\":[12,14,13]}`, want: "browser_status puts the popup 13 in the group of the window of the first tab 12"},
+		{name: "popup in a group with another tab", file: CC3ProbeFile, old: `\"tab_ids\":[13]}`, new: `\"tab_ids\":[13,15]}`,
+			want: "browser_status puts the popup 13 in a group with the tabs [13 15], want a window of its own"},
 		{name: "popup with no group", file: CC3ProbeFile, old: `,{\"id\":9,\"tab_ids\":[13]}`, new: ``}, // The D20 fallback.
 		{name: "popup as a tab of the first window", file: CC3WindowsFile, old: linkRow,
 			new: linkRow + "\n" + `[6] role=AXRadioButton depth=6 AXTitle="LBA popup"`, want: "the popup LBA popup is in the window of the first tab"},
 		{name: "no popup window", file: CC3WindowsFile, old: popupWin, new: `[11] role=AXWindow depth=1 AXTitle="Untitled"`,
 			want: "windows.ax has no window LBA popup"},
+		{name: "only a window of popup_open", file: CC3WindowsFile, old: popupWin, new: `[11] role=AXWindow depth=1 AXTitle="LBA popup_open"`,
+			want: "windows.ax has no window LBA popup"},
+		{name: "popup window with a suffix", file: CC3WindowsFile, old: popupWin, new: `[11] role=AXWindow depth=1 AXTitle="lba popup - Google Chrome"`},
 		// The new tab: new_tab, tab_list, its group, and its window.
 		{name: "link click with no new_tab", step: 11, line: callLine(11, "act", cc3Clicked("")),
 			want: "the click on New tab has no new_tab"},
 		{name: "new tab not in tab_list", file: CC3ProbeFile, old: `,{\"tab_id\":14,`, new: `,{\"tab_id\":15,`,
 			want: "tab_list has no tab 14, the new_tab of the click on New tab"},
 		{name: "new tab in another group", file: CC3ProbeFile, old: `\"tab_ids\":[12,14]},{\"id\":9,\"tab_ids\":[13]}`,
-			new: `\"tab_ids\":[12]},{\"id\":9,\"tab_ids\":[13,14]}`, want: "browser_status has no group with the first tab 12 and the new tab 14"},
+			new:  `\"tab_ids\":[12]},{\"id\":9,\"tab_ids\":[13]},{\"id\":11,\"tab_ids\":[14]}`,
+			want: "browser_status has no group with the first tab 12 and the new tab 14"},
 		{name: "first tab in no group", file: CC3ProbeFile, old: `\"tab_ids\":[12,14]}`, new: `\"tab_ids\":[11]}`,
 			want: "browser_status has no group with the first tab 12 and the new tab 14"},
 		{name: "no tab row of the new tab", file: CC3WindowsFile, old: linkRow + " ", new: `[6] role=AXRadioButton depth=6 AXTitle="LBA other" `,
@@ -208,6 +214,15 @@ func TestCC3ReasonsOneClick(t *testing.T) {
 	if facts != "" {
 		t.Errorf("facts %q with no popup, want none", facts)
 	}
+}
+
+// A popup click that failed opens no popup, so the missing opener report is no second
+// reason.
+func TestCC3ReasonsPopupFailed(t *testing.T) {
+	files := cc3Sample(t, "no-opener")
+	files[CC3ProbeFile] = swapStep(t, files[CC3ProbeFile], 7, callLine(7, "act", cc3Failure("covered")))
+	reasons, _ := cc3Reasons(files)
+	wantOneReason(t, reasons, "the click on Open popup ended with covered")
 }
 
 // A list that does not parse is one reason, and the other reads do not run.

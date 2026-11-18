@@ -179,7 +179,7 @@ func cc3Reasons(files map[string][]byte) (reasons []string, facts string) {
 	keep(firstWhy)
 	popup, popupWhy := r.newTab(cc3PopupAct)
 	keep(popupWhy)
-	if port != "" && !reported(readReportsAt(r.log, "127.0.0.1:"+port), cc3Opener) {
+	if popupWhy == "" && port != "" && !reported(readReportsAt(r.log, "127.0.0.1:"+port), cc3Opener) {
 		add("the server log has no %s from 127.0.0.1:%s: the opener message did not reach the first tab", cc3Opener, port)
 	}
 	link, linkWhy := r.newTab(cc3LinkAct)
@@ -200,8 +200,13 @@ func cc3Reasons(files map[string][]byte) (reasons []string, facts string) {
 	}
 	if firstWhy == "" && groupsWhy == "" {
 		at := slices.IndexFunc(groups, func(g cc3Group) bool { return slices.Contains(g.TabIDs, first.TabID) })
-		if popupWhy == "" && at >= 0 && slices.Contains(groups[at].TabIDs, popup) {
+		own := slices.IndexFunc(groups, func(g cc3Group) bool { return slices.Contains(g.TabIDs, popup) })
+		switch {
+		case popupWhy != "" || own < 0: // A popup with no group is the D20 fallback, and windows.ax shows its window.
+		case own == at:
 			add("browser_status puts the popup %d in the group of the window of the first tab %d", popup, first.TabID)
+		case len(groups[own].TabIDs) != 1:
+			add("browser_status puts the popup %d in a group with the tabs %v, want a window of its own", popup, groups[own].TabIDs)
 		}
 		if linkWhy == "" && (at < 0 || !slices.Contains(groups[at].TabIDs, link)) {
 			add("browser_status has no group with the first tab %d and the new tab %d", first.TabID, link)
@@ -210,11 +215,14 @@ func cc3Reasons(files map[string][]byte) (reasons []string, facts string) {
 	reasons = append(reasons, r.windows(popupWhy == "", linkWhy == "")...)
 
 	if firstWhy == "" && popupWhy == "" && linkWhy == "" {
-		var items []string
-		for _, g := range groups {
-			items = append(items, fmt.Sprintf("%d with tabs %v", g.ID, g.TabIDs))
+		facts = fmt.Sprintf("first tab %d, popup %d, new tab %d", first.TabID, popup, link)
+		if groupsWhy == "" {
+			var items []string
+			for _, g := range groups {
+				items = append(items, fmt.Sprintf("%d with tabs %v", g.ID, g.TabIDs))
+			}
+			facts += ", browser_status groups " + strings.Join(items, ", ")
 		}
-		facts = fmt.Sprintf("first tab %d, popup %d, new tab %d, browser_status groups %s", first.TabID, popup, link, strings.Join(items, ", "))
 	}
 	return reasons, facts
 }
@@ -291,7 +299,9 @@ func (r cc3Run) payload(a cc3Act) string {
 
 // typed checks the report of the type: the input event of the field of the frame, from
 // the host of the frame. A key or the text in a report of the top page means that the
-// keys reached the top document.
+// keys reached the top document. frame_top.html has no field, so today the text shows
+// there only as keydown reports; the check of the value keeps the case of the claim if
+// the page ever reports one.
 func (r cc3Run) typed(port string) string {
 	host := "localhost:" + port
 	inner := reported(readReportsAt(r.log, host), cc3Typed)
@@ -342,7 +352,7 @@ func (r cc3Run) windows(popup, link bool) []string {
 // or -1. The role of a tab in the strip is AXRadioButton or AXTab (G3).
 func (r cc3Run) tabWindow(title string) int {
 	i := slices.IndexFunc(r.rows, func(row cc4Row) bool {
-		return (row.role == "AXRadioButton" || row.role == "AXTab") && row.named(title)
+		return (row.role == "AXRadioButton" || row.role == "AXTab") && cc3Titled(row, title)
 	})
 	if i < 0 {
 		return -1
@@ -357,5 +367,15 @@ func (r cc3Run) popupWindow() int {
 	if w := r.tabWindow(cc3PopupTitle); w >= 0 {
 		return w
 	}
-	return slices.IndexFunc(r.rows, func(row cc4Row) bool { return row.role == "AXWindow" && row.named(cc3PopupTitle) })
+	return slices.IndexFunc(r.rows, func(row cc4Row) bool { return row.role == "AXWindow" && cc3Titled(row, cc3PopupTitle) })
+}
+
+// cc3Titled reports whether a row shows a page title: a text that is the title, or that
+// starts with the title and a space, in any case, as "LBA blank - Part of group ...". So
+// "LBA popup" does not match the title LBA popup_open.
+func cc3Titled(row cc4Row, title string) bool {
+	return slices.ContainsFunc(row.texts(), func(t string) bool {
+		t, title := strings.ToLower(t), strings.ToLower(title)
+		return t == title || strings.HasPrefix(t, title+" ")
+	})
 }

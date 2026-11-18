@@ -86,6 +86,9 @@ CC3_LAST_STEP=13      # browser_status, the last call before the wait of cc2_pro
 # The tests lower these two by text, so each keeps its exact form.
 CC3_POLL=0.25
 CC3_TRIES=40 # CC3_POLL apart: about 10 s for the opener report.
+# The waits of cc2_step_line, 70 s each, for one step: 350 s is above the 7 calls of 40 s
+# before the popup click, so the image never comes before the click has its line.
+CC3_REPLY_TRIES=5
 CC3_DIR=     # The evidence folder of cc3verdict.
 CC3_STEP=    # PASS or FAIL of step CC3, and its reason.
 CC3_WHY=
@@ -191,11 +194,26 @@ cc3_since() {
   tail -c "+$(($2 + 1))" -- "$1"
 }
 
-# cc3_reply <step> waits for the line of one step. No line is a note, and the verdict
-# names the step.
+# cc3_reply <step> waits for the line of one step. The probe prints a line for each call
+# by its limit, also no_reply, so the wait ends unless the probe ended. No line is a note,
+# and the verdict names the step.
 cc3_reply() {
-  cc2_step_line "$LBA_GATE_OUT/$CC3_CLIENT.out" "$1" > /dev/null ||
-    printf 'NOTE CC3: no line of step %s in %s.out\n' "$1" "$CC3_CLIENT"
+  local n=1 rc
+  while :; do
+    rc=0
+    cc2_step_line "$LBA_GATE_OUT/$CC3_CLIENT.out" "$1" > /dev/null || rc=$?
+    [ "$rc" = 1 ] && [ "$n" -lt "$CC3_REPLY_TRIES" ] || break
+    n=$((n + 1))
+  done
+  [ "$rc" = 0 ] || printf 'NOTE CC3: no line of step %s in %s.out\n' "$1" "$CC3_CLIENT"
+}
+
+# cc3_release is the EXIT trap of the step in place of the one of cc2_probe. A step that
+# fails before the release of popup.go would leave the probe in that wait, so it gets the
+# file before cc2_probe_stop releases the last wait.
+cc3_release() {
+  : > "$CC3_DIR/popup.go"
+  cc2_probe_stop
 }
 
 # cc3_opener <log> <bytes> waits for the opener report of popup_open.html in the lines
@@ -241,6 +259,7 @@ cc3_run() {
   cc1_ready
   at=$(cc3_size "$log")
   cc2_probe "$CC3_CLIENT" "$(cc3_list)" --client-name "$CC3_CLIENT"
+  trap cc3_release EXIT
   cc3_reply "$CC3_POPUP_STEP"
   cc3_opener "$log" "$at"
   cc1_shot cc3-popup-group
