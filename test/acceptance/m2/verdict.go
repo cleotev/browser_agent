@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"net/url"
 	"os"
@@ -65,6 +66,55 @@ func readList(list []byte) ([]listEntry, error) {
 	var entries []listEntry
 	err := json.Unmarshal(list, &entries)
 	return entries, err
+}
+
+// callList is the call list and the probe output of one client, with the step of each
+// save name, so a verdict finds a step by its save name and cannot drift from the list.
+type callList struct {
+	entries []listEntry
+	steps   map[string]int // Step numbers, from 1, by save name.
+	out     probeOut
+}
+
+func readCallList(list, out []byte) (callList, error) {
+	entries, err := readList(list)
+	l := callList{entries: entries, steps: map[string]int{}, out: readProbeOut(out)}
+	for i, e := range entries {
+		if save := e.text("save"); save != "" {
+			l.steps[save] = i + 1
+		}
+	}
+	return l, err
+}
+
+// block reads the text block of the step with a save name into v. It returns "" for a
+// result, else why the step has none (probeOut.block, with the step number).
+func (l callList) block(save string, v any) string {
+	step, ok := l.steps[save]
+	if !ok {
+		return "no step " + save + " in the call list"
+	}
+	if why := l.out.block(step, v); why != "" {
+		return fmt.Sprintf("%s at step %d", why, step)
+	}
+	return ""
+}
+
+// args returns the arguments of the step with a save name.
+func (l callList) args(save string) listEntry {
+	var args listEntry
+	if step, ok := l.steps[save]; ok {
+		_ = json.Unmarshal(l.entries[step-1]["args"], &args)
+	}
+	return args
+}
+
+// answerOf names the answer of a block by its code: the code, or a result for none.
+func answerOf(code string) string {
+	if code == "" {
+		return "a result"
+	}
+	return code
 }
 
 // probeLine is one line of the probe output (test/probe: stepLine and endLine).

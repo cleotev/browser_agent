@@ -36,7 +36,7 @@
 # code stays there: the one uidrive caller, the pid rule, soft failures, END, and the
 # lock read. Bash 3.2: this script uses no arrays.
 
-. "$(dirname "$0")/../m1_chrome.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/../m1_chrome.sh"
 
 M1_SECTIONS=cc5
 M1_SOFT=1 # A failed CC5 stops its own Chrome, and END still runs.
@@ -147,9 +147,10 @@ cc5_absent() {
 # The role of a tab in the strip is unverified, so a tab is gone only in both roles.
 cc5_tab_absent() { cc5_absent --role AXRadioButton --name "$1" && cc5_absent --role AXTab --name "$1"; }
 
-# cc5_a_gone is the proof of the route: both tabs of A and its header left the strip.
+# cc5_a_gone <name> is the proof of the route: both tabs of A and the header of the client
+# left the strip. CC7 closes its own group with the same two pages.
 cc5_a_gone() {
-  cc5_tab_absent "LBA state" && cc5_tab_absent "LBA hidden" && cc5_absent --role AXTabGroup --contains "$CC5_A"
+  cc5_tab_absent "LBA state" && cc5_tab_absent "LBA hidden" && cc5_absent --role AXTabGroup --contains "$1"
 }
 
 # cc5_until <command...> runs a check up to CC5_TRIES times, CC5_POLL seconds apart.
@@ -216,18 +217,18 @@ cc5_show_menu() {
   cc5_menu_has
 }
 
-# cc5_close_group closes the group of A by its header. The exit of the press proves
-# nothing either way, so the proof is that the tabs and the header of A left the strip.
+# cc5_close_group <name> closes the group of a client by its header. The exit of the press
+# proves nothing either way, so the proof is that the tabs and the header left the strip.
 # One close for each tab is no route: at the last close the tab stays, with the sheet
 # "Close Tab and Delete Group?". Two items get no press, which is the rule of G3.
 cc5_close_group() {
   local rc=0
-  cc5_show_menu "$CC5_A" || return 1
+  cc5_show_menu "$1" || return 1
   cc2_ui press --role AXButton --name "$CC5_ITEM" >> "$LBA_GATE_OUT/uidrive.log" 2>&1 || rc=$?
   if [ "$rc" = 5 ]; then
     cc2_ui list --role AXButton --name "$CC5_ITEM" >> "$LBA_GATE_OUT/uidrive.log" 2>&1 || true
   fi
-  cc5_until cc5_a_gone
+  cc5_until cc5_a_gone "$1"
 }
 
 # === The reads ===
@@ -287,7 +288,7 @@ cc5_run() {
   cc1_want_once cc5-b 1 '(.tab_id|type) == "number" and .page.title == "LBA text"' "tab_open text.html of B"
   cc5_read_header "$CC5_B" cc5-b-before "agent · $CC5_B"
   cc1_shot uc29-agent-chip-before
-  cc5_close_group || {
+  cc5_close_group "$CC5_A" || {
     cc5_evidence cc5-route-fail
     m1_fail "the header route did not close the group of $CC5_A: a tab or the header is still in the strip, see cc5-route-fail.ax"
   }
@@ -330,4 +331,4 @@ cc5_main() {
   m1_main "$@"
 }
 
-cc5_main "$@"
+[ "${BASH_SOURCE[0]}" != "$0" ] || cc5_main "$@"

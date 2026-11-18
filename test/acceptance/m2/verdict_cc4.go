@@ -151,51 +151,15 @@ type cc4Block struct {
 }
 
 // answer names the answer of a block: its code, or a result.
-func (b cc4Block) answer() string {
-	if b.Code == "" {
-		return "a result"
-	}
-	return b.Code
-}
+func (b cc4Block) answer() string { return answerOf(b.Code) }
 
-// cc4List is the call list and the probe output of one client.
-type cc4List struct {
-	entries []listEntry
-	steps   map[string]int // Step numbers, from 1, by save name.
-	out     probeOut
-}
-
-func cc4ReadList(list, out []byte) (cc4List, error) {
-	entries, err := readList(list)
-	l := cc4List{entries: entries, steps: map[string]int{}, out: readProbeOut(out)}
-	for i, e := range entries {
-		if save := e.text("save"); save != "" {
-			l.steps[save] = i + 1
-		}
-	}
-	return l, err
-}
-
-// result returns the block of the step with a save name, or why it has none.
-func (l cc4List) result(save string) (cc4Block, string) {
-	step, ok := l.steps[save]
-	if !ok {
-		return cc4Block{}, "no step " + save + " in the call list"
-	}
+// cc4Result returns the block of the step with a save name, or why it has none.
+func cc4Result(l callList, save string) (cc4Block, string) {
 	var b cc4Block
-	if why := l.out.block(step, &b); why != "" {
-		return cc4Block{}, fmt.Sprintf("%s at step %d", why, step)
+	if why := l.block(save, &b); why != "" {
+		return cc4Block{}, why
 	}
 	return b, ""
-}
-
-// args returns the arguments of the step with a save name.
-func (l cc4List) args(save string) listEntry {
-	var args listEntry
-	if step, ok := l.steps[save]; ok {
-		_ = json.Unmarshal(l.entries[step-1]["args"], &args)
-	}
-	return args
 }
 
 // cc4ControlReasons judges one control part. seeded is the profile with the seed, where
@@ -214,7 +178,7 @@ func cc4ControlReasons(dir string, seeded bool) (reasons, facts []string) {
 	}
 	audit := readAudit(files[cc4AuditFile])
 	for _, c := range []struct{ file, name string }{{"a", CC4ClientA}, {"b", CC4ClientB}} {
-		l, err := cc4ReadList(files[c.file+".json"], files[c.file+".out"])
+		l, err := readCallList(files[c.file+".json"], files[c.file+".out"])
 		if err != nil {
 			reasons = append(reasons, fmt.Sprintf("the call list of %s cannot be read: %v", c.name, err))
 			continue
@@ -241,7 +205,7 @@ func cc4ControlReasons(dir string, seeded bool) (reasons, facts []string) {
 // than cc4StopMS after the press, the read_page before Resume is held, and the read_page
 // after Resume has items. A zero press is no time of press.txt. fact is the ms of
 // the stopped answer after the end of the press, below 0 for an answer during the press.
-func cc4ClientReasons(name string, l cc4List, audit []auditCall, press cc4Press) (reasons []string, fact string) {
+func cc4ClientReasons(name string, l callList, audit []auditCall, press cc4Press) (reasons []string, fact string) {
 	add := func(format string, args ...any) { reasons = append(reasons, fmt.Sprintf(format, args...)) }
 	// The minimal payload of the claim. result names a missing step.
 	if step, ok := l.steps[cc4Wait]; ok {
@@ -251,7 +215,7 @@ func cc4ClientReasons(name string, l cc4List, audit []auditCall, press cc4Press)
 			add("the wait_for of %s sends %s, want only tab_id, until text, and value %s", name, raw, cc4Never)
 		}
 	}
-	switch b, why := l.result(cc4Wait); {
+	switch b, why := cc4Result(l, cc4Wait); {
 	case why != "":
 		add("the wait_for of %s: %s", name, why)
 	case b.Code == "" && b.Result.Met != nil && !*b.Result.Met:
@@ -266,7 +230,7 @@ func cc4ClientReasons(name string, l cc4List, audit []auditCall, press cc4Press)
 			fact = fmt.Sprintf("%s %d ms", name, ms)
 		}
 	}
-	switch b, why := l.result(cc4Held); {
+	switch b, why := cc4Result(l, cc4Held); {
 	case why != "":
 		add("the read_page of %s before Resume: %s", name, why)
 	case len(b.Page.Items) > 0:
@@ -274,7 +238,7 @@ func cc4ClientReasons(name string, l cc4List, audit []auditCall, press cc4Press)
 	case b.Code != string(proto.CodeStopped):
 		add("the read_page of %s before Resume returned %s, want %s", name, b.answer(), proto.CodeStopped)
 	}
-	switch b, why := l.result(cc4Resumed); {
+	switch b, why := cc4Result(l, cc4Resumed); {
 	case why != "":
 		add("the read_page of %s after Resume: %s", name, why)
 	case b.Code != "" || len(b.Page.Items) == 0:
@@ -489,11 +453,11 @@ func cc4PressTry(dir string) (cc4Outcome, string) {
 	if len(reasons) > 0 {
 		return cc4TryFail, strings.Join(reasons, ", ")
 	}
-	l, err := cc4ReadList(files[cc4DragList], files[cc4DragOut])
+	l, err := readCallList(files[cc4DragList], files[cc4DragOut])
 	if err != nil {
 		return cc4TryFail, "the call list cannot be read: " + err.Error()
 	}
-	switch b, why := l.result(cc4Drag); {
+	switch b, why := cc4Result(l, cc4Drag); {
 	case why != "":
 		return cc4TryFail, "the drag: " + why + ", so it did not end at the Stop"
 	case b.Code == "":

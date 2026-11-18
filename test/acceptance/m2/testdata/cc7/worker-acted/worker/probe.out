@@ -1,0 +1,9 @@
+{"step":0,"kind":"initialize","id":1,"status":"result","raw":"..."}
+{"step":1,"kind":"call","name":"tab_open","id":2,"status":"result","is_error":false,"text":"{\"events\":[],\"browser\":{\"name\":\"Google Chrome\",\"label\":null,\"os\":\"macOS\",\"host\":\"[host]\",\"profile\":null,\"chrome_version\":\"157.0.0.0\"},\"tab_id\":39,\"page\":{\"untrusted\":true,\"url\":\"http://127.0.0.1:43210/m2/buttons.html\",\"title\":\"LBA buttons\"},\"result\":{}}"}
+{"step":2,"kind":"call","name":"find","id":3,"status":"result","is_error":false,"text":"{\"events\":[],\"browser\":{\"name\":\"Google Chrome\",\"label\":null,\"os\":\"macOS\",\"host\":\"[host]\",\"profile\":null,\"chrome_version\":\"157.0.0.0\"},\"tab_id\":39,\"page\":{\"untrusted\":true,\"url\":\"http://127.0.0.1:43210/m2/buttons.html\",\"title\":\"LBA buttons\",\"matches\":[{\"ref\":\"e1\",\"role\":\"button\",\"name\":\"Hold me\"}]},\"result\":{\"generation\":1}}"}
+{"step":3,"kind":"wait","name":"/gate/out/cc7/worker/go","status":"waiting","detail":"/gate/out/cc7/worker/go"}
+{"step":3,"kind":"wait","name":"/gate/out/cc7/worker/go","status":"resumed","detail":"/gate/out/cc7/worker/go"}
+{"step":4,"kind":"call","name":"act","id":5,"status":"result","is_error":false,"text":"{\"events\":[],\"browser\":{\"name\":\"Google Chrome\",\"label\":null,\"os\":\"macOS\",\"host\":\"[host]\",\"profile\":null,\"chrome_version\":\"157.0.0.0\"},\"tab_id\":39,\"page\":{\"untrusted\":true,\"url\":\"http://127.0.0.1:43210/m2/buttons.html\",\"title\":\"LBA buttons\"},\"result\":{\"ok\":true,\"page_changed\":false,\"generation\":1}}"}
+{"step":5,"kind":"wait","name":"/gate/out/cc7-worker.done","status":"waiting","detail":"/gate/out/cc7-worker.done"}
+{"step":5,"kind":"wait","name":"/gate/out/cc7-worker.done","status":"resumed","detail":"/gate/out/cc7-worker.done"}
+{"kind":"end","steps":5,"answered":5,"missing":0,"exit_code":0}

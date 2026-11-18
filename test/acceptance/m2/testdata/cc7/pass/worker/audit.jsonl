@@ -1,0 +1,6 @@
+{"event":"start","ts":1794909605.579,"id":"A5R000000000000000000000001","client":"cc7-worker","client_path":"/gate/bin/probe","tool":"tab_open","url":"http://127.0.0.1:43210/m2/buttons.html","args":{"url":"http://127.0.0.1:43210/m2/buttons.html"}}
+{"event":"end","ts":1794909605.699,"id":"A5R000000000000000000000001","client":"cc7-worker","client_path":"/gate/bin/probe","tool":"tab_open","url":"http://127.0.0.1:43210/m2/buttons.html","ms":120,"code":"ok","method":"","masked":false,"cdp":["Page.enable","Target.setAutoAttach"]}
+{"event":"start","ts":1794909605.701,"id":"A5R000000000000000000000002","client":"cc7-worker","client_path":"/gate/bin/probe","tool":"find","url":"","args":{"tab_id":39,"query":"Hold me"}}
+{"event":"end","ts":1794909605.821,"id":"A5R000000000000000000000002","client":"cc7-worker","client_path":"/gate/bin/probe","tool":"find","url":"","ms":120,"code":"ok","method":"","masked":false,"cdp":["Accessibility.getFullAXTree"]}
+{"event":"start","ts":1794909605.823,"id":"A5R000000000000000000000004","client":"cc7-worker","client_path":"/gate/bin/probe","tool":"act","url":"","args":{"tab_id":39,"action":"click","ref":"e1"}}
+{"event":"end","ts":1794909605.825,"id":"A5R000000000000000000000004","client":"cc7-worker","client_path":"/gate/bin/probe","tool":"act","url":"","ms":2,"code":"unknown_tab","method":"","masked":false,"cdp":[]}

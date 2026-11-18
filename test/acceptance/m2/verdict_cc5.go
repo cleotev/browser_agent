@@ -60,26 +60,31 @@ func CC5Line(reasons []string) string { return claimLine("CC5", reasons) }
 // once, with the tabs that the tab_open calls before it gave. It returns those tabs,
 // sorted, and the reasons for a FAIL.
 func CC5LostReasons(listA, outA []byte) (closed []int, reasons []string) {
-	list, err := readList(listA)
+	return lostReasons(listA, outA, "A")
+}
+
+// lostReasons is CC5LostReasons for the client who. CC7 checks its group close with it.
+func lostReasons(list, out []byte, who string) (closed []int, reasons []string) {
+	entries, err := readList(list)
 	if err != nil {
-		return nil, []string{"the list of A cannot be read: " + err.Error()}
+		return nil, []string{"the list of " + who + " cannot be read: " + err.Error()}
 	}
-	at := slices.IndexFunc(list, func(e listEntry) bool { return e.call() == "tab_list" })
+	at := slices.IndexFunc(entries, func(e listEntry) bool { return e.call() == "tab_list" })
 	if at < 0 {
-		return nil, []string{"no tab_list call in the list of A"}
+		return nil, []string{"no tab_list call in the list of " + who}
 	}
 	// The claim is the minimal payload: tab_list with no args.
-	if _, ok := list[at]["args"]; ok {
-		reasons = append(reasons, "the tab_list call of A has args")
+	if _, ok := entries[at]["args"]; ok {
+		reasons = append(reasons, "the tab_list call of "+who+" has args")
 	}
-	out := readProbeOut(outA)
+	probe := readProbeOut(out)
 	opens := 0
-	for i, e := range list[:at] {
+	for i, e := range entries[:at] {
 		if e.call() != "tab_open" {
 			continue
 		}
 		opens++
-		block, why := cc5Open(out, "A", i+1)
+		block, why := cc5Open(probe, who, i+1)
 		if why != "" {
 			reasons = append(reasons, why)
 			continue
@@ -87,32 +92,32 @@ func CC5LostReasons(listA, outA []byte) (closed []int, reasons []string) {
 		closed = append(closed, *block.TabID)
 	}
 	if opens == 0 {
-		reasons = append(reasons, "no tab_open call of A before its tab_list")
+		reasons = append(reasons, "no tab_open call of "+who+" before its tab_list")
 	}
 	slices.Sort(closed)
 	// The ids say something only when each tab_open gave a tab.
 	whole := opens > 0 && len(closed) == opens
 
 	step := at + 1
-	block, why := cc5Result(out, step)
+	block, why := cc5Result(probe, step)
 	if why != "" {
-		return closed, append(reasons, fmt.Sprintf("no result of the tab_list of A at step %d: %s", step, why))
+		return closed, append(reasons, fmt.Sprintf("no result of the tab_list of %s at step %d: %s", who, step, why))
 	}
 	// A failure also carries events, so the checks of the events still run.
 	if block.Code != "" {
-		reasons = append(reasons, "the tab_list of A failed with "+block.Code)
+		reasons = append(reasons, "the tab_list of "+who+" failed with "+block.Code)
 	}
 	if block.Events == nil {
-		return closed, append(reasons, "the tab_list result of A has no events key")
+		return closed, append(reasons, "the tab_list result of "+who+" has no events key")
 	}
 	events := *block.Events
 	if len(events) == 0 {
-		return closed, append(reasons, "the tab_list of A returned events: []")
+		return closed, append(reasons, "the tab_list of "+who+" returned events: []")
 	}
 	if events[0].Name != proto.EventGroupLost {
-		reasons = append(reasons, fmt.Sprintf("events[0] of the tab_list of A is %s, want %s", events[0].Name, proto.EventGroupLost))
+		reasons = append(reasons, fmt.Sprintf("events[0] of the tab_list of %s is %s, want %s", who, events[0].Name, proto.EventGroupLost))
 	} else if ids := slices.Sorted(slices.Values(events[0].TabIDs)); whole && !slices.Equal(ids, closed) {
-		reasons = append(reasons, fmt.Sprintf("events[0].tab_ids of A are %v, want the closed tabs %v", ids, closed))
+		reasons = append(reasons, fmt.Sprintf("events[0].tab_ids of %s are %v, want the closed tabs %v", who, ids, closed))
 	}
 	n := 0
 	for _, e := range events {
@@ -121,7 +126,7 @@ func CC5LostReasons(listA, outA []byte) (closed []int, reasons []string) {
 		}
 	}
 	if n > 1 {
-		reasons = append(reasons, fmt.Sprintf("%s %d times in the tab_list result of A", proto.EventGroupLost, n))
+		reasons = append(reasons, fmt.Sprintf("%s %d times in the tab_list result of %s", proto.EventGroupLost, n, who))
 	}
 	return closed, reasons
 }
@@ -136,15 +141,8 @@ func CC5OrphanReasons(listB, outB, before, after, tab []byte, nameB string) []st
 	if why != "" {
 		reasons = append(reasons, why)
 	}
-	switch end := out.end; {
-	case end == nil:
-		reasons = append(reasons, "no end line of B")
-	case end.ExitCode != 0 || end.Signal != "":
-		ended := fmt.Sprintf("exit %d", end.ExitCode)
-		if end.Signal != "" {
-			ended += " and signal " + end.Signal
-		}
-		reasons = append(reasons, "B ended with "+ended+", want exit 0 from its stdin close")
+	if why := stdinExit(out, "B"); why != "" {
+		reasons = append(reasons, why)
 	}
 	agent, gone := cc5Agent+nameB, cc5Disconnected+nameB
 	// With no live title first, a read after the exit says nothing of the retitle.
@@ -161,6 +159,22 @@ func CC5OrphanReasons(listB, outB, before, after, tab []byte, nameB string) []st
 		reasons = append(reasons, "the tab "+title+" of B is not in the strip after B exited")
 	}
 	return reasons
+}
+
+// stdinExit returns why the probe of who did not end with exit 0 from its stdin close,
+// or "". CC7 checks the exit of its first daemon with it.
+func stdinExit(out probeOut, who string) string {
+	switch end := out.end; {
+	case end == nil:
+		return "no end line of " + who
+	case end.ExitCode != 0 || end.Signal != "":
+		ended := fmt.Sprintf("exit %d", end.ExitCode)
+		if end.Signal != "" {
+			ended += " and signal " + end.Signal
+		}
+		return who + " ended with " + ended + ", want exit 0 from its stdin close"
+	}
+	return ""
 }
 
 // cc5TitleB returns the page title of the first tab_open of B, or why it has none.
@@ -180,7 +194,7 @@ func cc5TitleB(listB []byte, out probeOut) (string, string) {
 	return block.Page.Title, why
 }
 
-// cc5Open returns the block of a tab_open step, or why it gave no tab. who is A or B.
+// cc5Open returns the block of a tab_open step, or why it gave no tab. who names the client.
 func cc5Open(out probeOut, who string, step int) (cc5Block, string) {
 	block, why := cc5Result(out, step)
 	if why == "" && block.Code != "" {
