@@ -164,9 +164,10 @@ func TestDebugWaitsForAPI(t *testing.T) {
 }
 
 // The wait has the limit of the search, so a long snippet limit must not stretch it.
-// A probe has at least one poll step, and the last one has no more, so the step is
-// the whole limit here: under load a 10 ms step ended the last probe before the fake
-// answered, and the last answer was that timeout (#179).
+// Each probe has the time that is left, but at least one poll step, so the probe at
+// the limit has one step. Under load a 10 ms step ended that probe before the fake
+// answered, and the last answer was the timeout (#179). So the step is the whole
+// limit here.
 func TestDebugNoAPI(t *testing.T) {
 	b, o := debugBed(t, "no-api")
 	b.timing.Ready = time.Second
