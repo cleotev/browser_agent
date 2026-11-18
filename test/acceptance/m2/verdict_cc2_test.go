@@ -26,11 +26,6 @@ func cc2Sample(t *testing.T, sample string) map[string][]byte {
 	return files
 }
 
-// cc2Reasons runs CC2Reasons on the files of a sample.
-func cc2Reasons(files map[string][]byte) []string {
-	return CC2Reasons(files[CC2CallsFile], files[CC2ProbeFile], files[CC2AuditFile], files[CC2ServerFile])
-}
-
 // The blocks that the rows put in place of a step.
 const (
 	cc2Browser  = `"browser":{"name":"Google Chrome","label":null,"os":"macOS","host":"[host]","profile":null,"chrome_version":"157.0.0.0"}`
@@ -62,7 +57,7 @@ func TestCC2VerdictSamples(t *testing.T) {
 		{"no-report", "no page=dialog&ev=confirm&v=true"},
 	} {
 		t.Run(c.sample, func(t *testing.T) {
-			line, pass := CC2Verdict(filepath.Join("testdata", "cc2", c.sample))
+			line, pass, _ := CC2Verdict(filepath.Join("testdata", "cc2", c.sample))
 			if c.want == "" {
 				if line != CC2Pass || !pass {
 					t.Errorf("line %q, pass %t, want %s", line, pass, CC2Pass)
@@ -81,6 +76,7 @@ func TestCC2Reasons(t *testing.T) {
 	const (
 		clickEnd = `"tool":"act","url":"","ms":412,`
 		askRef   = `"ref":"e2"`
+		answer   = `"dialog","accept":true},"timeout":"40s","save":"ask_answer"`
 	)
 	const confirmed = `"path":"/204?page=dialog&ev=confirm&v=true&n=3"`
 	for _, c := range []struct {
@@ -120,11 +116,11 @@ func TestCC2Reasons(t *testing.T) {
 			cc2Failure("dialog_open", "Ask the user to answer the dialog in Chrome, then call again.", "")),
 			want: `the read_page before the answer returned dialog_open with dialog "", want confirm`},
 		// The answer: the minimal payload, and a success.
-		{name: "answer with text", file: CC2CallsFile, old: `"dialog","accept":true},"timeout":"40s","save":"ask_answer"`,
+		{name: "answer with text", file: CC2CallsFile, old: answer,
 			new: `"dialog","accept":true,"text":""},"timeout":"40s","save":"ask_answer"`, want: "the answer to the confirm sends act"},
-		{name: "answer with quiet_ms", file: CC2CallsFile, old: `"dialog","accept":true},"timeout":"40s","save":"ask_answer"`,
+		{name: "answer with quiet_ms", file: CC2CallsFile, old: answer,
 			new: `"dialog","accept":true,"quiet_ms":0},"timeout":"40s","save":"ask_answer"`, want: "want act with only tab_id, action dialog, and accept true"},
-		{name: "answer with accept false", file: CC2CallsFile, old: `"dialog","accept":true},"timeout":"40s","save":"ask_answer"`,
+		{name: "answer with accept false", file: CC2CallsFile, old: answer,
 			new: `"dialog","accept":false},"timeout":"40s","save":"ask_answer"`, want: "the answer to the confirm sends"},
 		{name: "answer failed", step: 5, line: callLine(5, "act", cc2Failure("bad_args", "No dialog is open. Call read_page.", "")),
 			want: "the answer to the confirm failed with bad_args"},
@@ -155,13 +151,13 @@ func TestCC2Reasons(t *testing.T) {
 		// The navigate after Arm leave.
 		{name: "navigate went on", step: 15, line: callLine(15, "navigate", cc2Answered),
 			want: "the navigate after Arm leave returned a result, want dialog_open"},
-		{name: "navigate on the confirm", step: 15, line: callLine(15, "navigate", cc2Failure("dialog_open", CC2NavigateFix, "confirm")),
+		{name: "navigate on the confirm", step: 15, line: callLine(15, "navigate", cc2Failure("dialog_open", cc2NavigateFix, "confirm")),
 			want: `returned dialog_open with dialog "confirm", want beforeunload`},
 		{name: "navigate with the act fix", step: 15, line: callLine(15, "navigate", cc2Failure("dialog_open", "Call act with action dialog.", "beforeunload")),
 			want: `has the fix "Call act with action dialog."`},
 		{name: "navigate with the person fix", step: 15,
 			line: callLine(15, "navigate", cc2Failure("dialog_open", "Ask the user to answer the dialog in Chrome, then call navigate again.", "beforeunload")),
-			want: "want \"" + CC2NavigateFix + "\""},
+			want: "want \"" + cc2NavigateFix + "\""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			files := cc2Sample(t, "pass")
@@ -185,8 +181,28 @@ func TestCC2Reasons(t *testing.T) {
 			default:
 				files[CC2ProbeFile] = swapStep(t, files[CC2ProbeFile], c.step, c.line)
 			}
-			wantOneReason(t, cc2Reasons(files), c.want)
+			reasons, _ := cc2Reasons(files)
+			wantOneReason(t, reasons, c.want)
 		})
+	}
+}
+
+// cc2Reasons returns the ms of the click on Ask that it judged, also for a slow click.
+func TestCC2ClickMS(t *testing.T) {
+	for _, c := range []struct {
+		sample   string
+		old, new string
+		want     int64
+	}{
+		{"pass", "", "", 412},
+		{"pass", `"ms":412,`, `"ms":2500,`, 2500},
+		{"click-timeout", "", "", -1},
+	} {
+		files := cc2Sample(t, c.sample)
+		files[CC2AuditFile] = bytes.Replace(files[CC2AuditFile], []byte(c.old), []byte(c.new), 1)
+		if _, ms := cc2Reasons(files); ms != c.want {
+			t.Errorf("%s with %q: ms %d, want %d", c.sample, c.new, ms, c.want)
+		}
 	}
 }
 
@@ -194,25 +210,9 @@ func TestCC2Reasons(t *testing.T) {
 func TestCC2ReasonsBadList(t *testing.T) {
 	files := cc2Sample(t, "pass")
 	files[CC2CallsFile] = []byte("[{")
-	reasons := cc2Reasons(files)
-	if len(reasons) != 1 || !strings.HasPrefix(reasons[0], "the call list cannot be read: ") {
-		t.Errorf("reasons %q", reasons)
-	}
-}
-
-func TestCC2Line(t *testing.T) {
-	for _, c := range []struct {
-		reasons []string
-		want    string
-	}{
-		{nil, "CC2 PASS"},
-		{[]string{"one"}, "CC2 FAIL one"},
-		{[]string{"one", "two"}, "CC2 FAIL one; two"},
-		{[]string{"one\ntwo\r\nthree"}, "CC2 FAIL one two  three"},
-	} {
-		if got := CC2Line(c.reasons); got != c.want {
-			t.Errorf("CC2Line(%q) = %q, want %q", c.reasons, got, c.want)
-		}
+	reasons, ms := cc2Reasons(files)
+	if len(reasons) != 1 || !strings.HasPrefix(reasons[0], "the call list cannot be read: ") || ms != -1 {
+		t.Errorf("reasons %q, ms %d", reasons, ms)
 	}
 }
 
@@ -227,7 +227,7 @@ func TestCC2VerdictMissingFile(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if line, pass := CC2Verdict(dir); line != "CC2 FAIL no file audit.jsonl" || pass {
-		t.Errorf("line %q, pass %t", line, pass)
+	if line, pass, ms := CC2Verdict(dir); line != "CC2 FAIL no file audit.jsonl" || pass || ms != -1 {
+		t.Errorf("line %q, pass %t, ms %d", line, pass, ms)
 	}
 }

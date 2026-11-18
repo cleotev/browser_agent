@@ -39,28 +39,7 @@ const cc6AX = `[1] role=AXStaticText depth=16 AXValue="Pick the profile of this 
 // returns its path. The copy waits 1 s for the pairing file, because a stub takes no time.
 func cc6Copy(t *testing.T, pairs ...string) string {
 	t.Helper()
-	frame := cc2Copy(t)
-	body := cc2Read(t, cc6Script)
-	pairs = append([]string{"CC6_SAVE_WAIT=${CC6_SAVE_WAIT:-12}", "CC6_SAVE_WAIT=1"}, pairs...)
-	for i := 0; i < len(pairs); i += 2 {
-		if !strings.Contains(body, pairs[i]) {
-			t.Fatalf("cc6.sh has no %q", pairs[i])
-		}
-	}
-	path := filepath.Join(filepath.Dir(frame), "m2", "cc6.sh")
-	cc2Write(t, path, strings.NewReplacer(pairs...).Replace(body), 0o700)
-	return path
-}
-
-// cc6Lines returns the claim lines of an output.
-func cc6Lines(out string) []string {
-	var lines []string
-	for line := range strings.Lines(out) {
-		if strings.HasPrefix(line, "CC6 ") {
-			lines = append(lines, strings.TrimSuffix(line, "\n"))
-		}
-	}
-	return lines
+	return chainCopy(t, cc6Script, append([]string{"CC6_SAVE_WAIT=${CC6_SAVE_WAIT:-12}", "CC6_SAVE_WAIT=1"}, pairs...)...)
 }
 
 func TestCC6ScriptSyntax(t *testing.T) {
@@ -148,7 +127,7 @@ func cc6WantDry(t *testing.T, out string) {
 			t.Errorf("no %q:\n%s", want, out)
 		}
 	}
-	if lines := cc6Lines(out); len(lines) != 0 {
+	if lines := claimLines(out, "CC6"); len(lines) != 0 {
 		t.Errorf("a dry run printed %q", lines)
 	}
 	if m := lcPersonWord.FindString(out); m != "" {
@@ -234,7 +213,7 @@ func TestCC6DryRun(t *testing.T) {
 	// (c) Bad usage.
 	for _, extra := range [][]string{nil, {"GATE_DRY_RUN=1"}} {
 		stdout, stderr, code := cc6From(t, cwd, "exec /bin/bash '"+script+"' --bogus", env(dir, extra...))
-		if code != 2 || !strings.HasPrefix(stderr, "usage: ") || len(cc6Lines(stdout)) != 0 {
+		if code != 2 || !strings.HasPrefix(stderr, "usage: ") || len(claimLines(stdout, "CC6")) != 0 {
 			t.Errorf("--bogus with %q: exit %d, stderr %q\n%s", extra, code, stderr, stdout)
 		}
 	}
@@ -247,7 +226,7 @@ func TestCC6DryRun(t *testing.T) {
 		{"0", dir, "FAIL prereq: no tool " + dir + "/cc6verdict: run make gate-run-tools\n"},
 	} {
 		stdout, stderr, code := cc6From(t, cwd, direct, env(c.bin, "GATE_DRY_RUN="+c.value))
-		lines := cc6Lines(stdout)
+		lines := claimLines(stdout, "CC6")
 		if code != 1 || stderr != "" || !strings.Contains(stdout, "\n"+c.fail) || len(lines) != 1 ||
 			!strings.HasPrefix(lines[0], "CC6 FAIL ") || !strings.HasSuffix(stdout, "\n"+lines[0]+"\n") {
 			t.Errorf("GATE_DRY_RUN=%s, M1_BIN %q: exit %d, stderr %q\n%s", c.value, c.bin, code, stderr, stdout)
@@ -357,7 +336,7 @@ func TestCC6StubRun(t *testing.T) {
 			// One claim line, and it is the last line, after the evidence folder.
 			lines := strings.Split(strings.TrimSuffix(r.out, "\n"), "\n")
 			last := lines[len(lines)-1]
-			if claims := cc6Lines(r.out); len(claims) != 1 || claims[0] != last {
+			if claims := claimLines(r.out, "CC6"); len(claims) != 1 || claims[0] != last {
 				t.Errorf("claim lines %q, want one, the last line:\n%s", claims, r.out)
 			}
 			if len(lines) < 2 || lines[len(lines)-2] != "EVIDENCE "+out {

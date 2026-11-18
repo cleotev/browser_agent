@@ -176,17 +176,11 @@ dlg_probe() {
   [ "$rc" = 0 ] || printf 'NOTE CC2: the probe exited with %s, see %s\n' "$rc" "$DLG_DIR/probe.out"
 }
 
-# dlg_note prints the note of a PASS: the ms of the end line of the first act click of
-# the client, the click on Ask in dlg_list. cc2verdict judged that call by the ref of
-# the find, and the dry-run test pins the list. It runs in $( ), so a failed read prints
-# less.
+# dlg_note prints the note of a PASS. The time of the click comes from the stderr of
+# cc2verdict, so the note shows the call that the verdict judged.
 dlg_note() {
-  local ms
-  ms=$(/usr/bin/jq -rs --arg c "$DLG_CLIENT" \
-    '(map(select(.event == "start" and .client == $c and .tool == "act" and .args.action? == "click")) | first | .id) as $id
-      | map(select(.event == "end" and .id == $id)) | first | .ms // empty' \
-    "$DLG_DIR/audit.jsonl" 2> /dev/null) || ms=
-  printf 'The click on Ask returned the confirm LBA-CONFIRM-1 in %s ms, and read_page before the answer gave dialog_open. ' "${ms:-unread}"
+  printf 'The click on Ask returned the confirm LBA-CONFIRM-1; cc2verdict: %s. The read_page before the answer gave dialog_open. ' \
+    "$(cat -- "$DLG_DIR/verdict.err")"
   printf 'The server log has ev=confirm&v=true, ev=prompt&v=LBA-PROMPT-1, and ev=alert. The navigate after Arm leave gave dialog_open with its fix. Evidence: %s.' "$DLG_DIR"
 }
 

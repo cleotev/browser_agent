@@ -7,11 +7,7 @@
 package m2
 
 import (
-	"errors"
 	"fmt"
-	"io/fs"
-	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -45,20 +41,9 @@ var cc5Row = regexp.MustCompile(`^\[[0-9]+\] role=`)
 
 // CC5Verdict reads the evidence in dir and returns the one line of the claim, and
 // whether it passed. nameB is the client name of B. A missing file gives its base name
-// only, because the line can reach a committed table.
+// only (readEvidence).
 func CC5Verdict(dir, nameB string) (string, bool) {
-	files := map[string][]byte{}
-	var reasons []string
-	for _, name := range cc5Files {
-		data, err := os.ReadFile(filepath.Join(dir, name))
-		switch {
-		case errors.Is(err, fs.ErrNotExist):
-			reasons = append(reasons, "no file "+name)
-		case err != nil:
-			reasons = append(reasons, "cannot read the file "+name)
-		}
-		files[name] = data
-	}
+	files, reasons := readEvidence(dir, cc5Files)
 	if len(reasons) == 0 {
 		_, reasons = CC5LostReasons(files[cc5ListA], files[cc5OutA])
 		reasons = append(reasons, CC5OrphanReasons(files[cc5ListB], files[cc5OutB],

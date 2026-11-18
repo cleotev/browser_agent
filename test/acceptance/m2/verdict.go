@@ -3,16 +3,40 @@ package m2
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/cleotev/browser_agent/internal/audit"
 )
 
-// The readers that the verdicts of the chain scripts share: the call list and the
-// output of a probe, the log of the test server, and the audit log of the daemon. A
-// line that does not parse is skipped in each, because only the last line of a file
-// that a process still writes can be cut. Each chain adds its own verdict_ccN.go.
+// The readers that the verdicts of the chain scripts share: the evidence files, the
+// call list and the output of a probe, the log of the test server, and the audit log of
+// the daemon. A line that does not parse is skipped in each, because only the last line
+// of a file that a process still writes can be cut. Each chain adds its own
+// verdict_ccN.go.
+
+// readEvidence reads the evidence files of a verdict from dir. A file that is missing
+// or that cannot be read gives a reason with its base name only, because the line of
+// the claim can reach a committed table.
+func readEvidence(dir string, names []string) (map[string][]byte, []string) {
+	files := map[string][]byte{}
+	var reasons []string
+	for _, name := range names {
+		data, err := os.ReadFile(filepath.Join(dir, name))
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			reasons = append(reasons, "no file "+name)
+		case err != nil:
+			reasons = append(reasons, "cannot read the file "+name)
+		}
+		files[name] = data
+	}
+	return files, reasons
+}
 
 // claimLine returns "<id> PASS" with no reasons, else "<id> FAIL" and the reasons split
 // by "; ". It is always one line, because the gate reads the last line.
@@ -116,13 +140,17 @@ func readReports(log []byte) []url.Values {
 	return reports
 }
 
-// reported reports whether one report has each key and value of pairs, which go key,
-// value, key, value.
-func reported(reports []url.Values, pairs ...string) bool {
+// reported reports whether one report has each key and value of query, in any order
+// and with any other keys.
+func reported(reports []url.Values, query string) bool {
+	want, err := url.ParseQuery(query)
+	if err != nil {
+		return false
+	}
 	for _, r := range reports {
 		match := true
-		for i := 0; i+1 < len(pairs) && match; i += 2 {
-			match = r.Has(pairs[i]) && r.Get(pairs[i]) == pairs[i+1]
+		for key := range want {
+			match = match && r.Has(key) && r.Get(key) == want.Get(key)
 		}
 		if match {
 			return true
@@ -131,14 +159,12 @@ func reported(reports []url.Values, pairs ...string) bool {
 	return false
 }
 
-// auditCall is one tools/call of the audit log of the daemon (internal/audit): its
-// start line, and its end line once the call ended.
+// auditCall is one tools/call of the audit log of the daemon, in the types of
+// internal/audit: its start line, and its end line once the call ended.
 type auditCall struct {
-	ID, Client, Tool string
-	args             listEntry // nil when the daemon masked the args whole.
-	Ended            bool
-	MS               int64
-	Code             string
+	audit.Start
+	End  *audit.End // nil until the call ended.
+	args listEntry  // nil when the daemon masked the args whole.
 }
 
 // arg returns the string value of one argument, or "" for none. A masked value is the
@@ -151,27 +177,23 @@ func readAudit(log []byte) []auditCall {
 	var calls []auditCall
 	at := map[string]int{}
 	for raw := range bytes.Lines(log) {
-		var l struct {
-			Event  string          `json:"event"`
-			ID     string          `json:"id"`
-			Client string          `json:"client"`
-			Tool   string          `json:"tool"`
-			Args   json.RawMessage `json:"args"`
-			MS     int64           `json:"ms"`
-			Code   string          `json:"code"`
-		}
-		if json.Unmarshal(raw, &l) != nil {
+		var head audit.Head
+		if json.Unmarshal(raw, &head) != nil {
 			continue
 		}
-		switch l.Event {
+		switch head.Event {
 		case audit.EventStart:
-			var args listEntry
-			_ = json.Unmarshal(l.Args, &args)
-			at[l.ID] = len(calls)
-			calls = append(calls, auditCall{ID: l.ID, Client: l.Client, Tool: l.Tool, args: args})
+			var c auditCall
+			if json.Unmarshal(raw, &c.Start) != nil {
+				continue
+			}
+			_ = json.Unmarshal(c.Args, &c.args)
+			at[head.ID] = len(calls)
+			calls = append(calls, c)
 		case audit.EventEnd:
-			if i, ok := at[l.ID]; ok {
-				calls[i].Ended, calls[i].MS, calls[i].Code = true, l.MS, l.Code
+			end := new(audit.End)
+			if i, ok := at[head.ID]; ok && json.Unmarshal(raw, end) == nil {
+				calls[i].End = end
 			}
 		}
 	}

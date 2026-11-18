@@ -26,38 +26,11 @@ const dlgScript = "m2/cc2.sh"
 // on port 43210, the port of the samples, so a stub run writes their calls.json.
 var dlgSamples = filepath.Join("m2", "testdata", "cc2")
 
-// dlgCopy writes a copy of cc2.sh with the pairs applied next to a copy of the frame,
-// and returns its path.
-func dlgCopy(t *testing.T, pairs ...string) string {
-	t.Helper()
-	frame := cc2Copy(t)
-	body := cc2Read(t, dlgScript)
-	for i := 0; i < len(pairs); i += 2 {
-		if !strings.Contains(body, pairs[i]) {
-			t.Fatalf("cc2.sh has no %q", pairs[i])
-		}
-	}
-	path := filepath.Join(filepath.Dir(frame), "m2", "cc2.sh")
-	cc2Write(t, path, strings.NewReplacer(pairs...).Replace(body), 0o700)
-	return path
-}
-
-// dlgLines returns the claim lines of an output.
-func dlgLines(out string) []string {
-	var lines []string
-	for line := range strings.Lines(out) {
-		if strings.HasPrefix(line, "CC2 ") {
-			lines = append(lines, strings.TrimSuffix(line, "\n"))
-		}
-	}
-	return lines
-}
-
 func TestCC2ScriptSyntax(t *testing.T) {
 	if out, err := exec.Command("/bin/bash", "-n", dlgScript).CombinedOutput(); err != nil {
 		t.Errorf("bash -n: %v\n%s", err, out)
 	}
-	broken := dlgCopy(t, "dlg_steps() {", "dlg_steps() { if")
+	broken := chainCopy(t, dlgScript, "dlg_steps() {", "dlg_steps() { if")
 	if out, err := exec.Command("/bin/bash", "-n", broken).CombinedOutput(); err == nil {
 		t.Errorf("bash -n passed a broken copy:\n%s", out)
 	}
@@ -128,7 +101,7 @@ func dlgWantDry(t *testing.T, out string) {
 	if !strings.Contains(out, "\nPREREQ tool cc2verdict: in M1_BIN, from make gate-run-tools\n") {
 		t.Errorf("no PREREQ line for cc2verdict:\n%s", out)
 	}
-	if lines := dlgLines(out); len(lines) != 0 {
+	if lines := claimLines(out, "CC2"); len(lines) != 0 {
 		t.Errorf("a dry run printed %q", lines)
 	}
 	if !strings.Contains(out, "\nCALLS "+m2.CC2Client+": lba mcp --client-name "+m2.CC2Client+": [") {
@@ -157,14 +130,11 @@ func dlgWantDry(t *testing.T, out string) {
 // the same lines and runs no stub, so it starts no Chrome. Bad usage prints no claim line.
 func TestCC2DryRun(t *testing.T) {
 	t.Parallel()
-	script, dir := dlgCopy(t), cc2Stubs(t, nil)
-	want := ""
-	for _, bin := range []string{"", dir} {
-		r := m1WantDryRun(t, "", script, dir, bin, []string{"CC2", "END"})
-		dlgWantDry(t, r.out)
-		if want == "" {
-			want = r.out
-		}
+	script, dir := chainCopy(t, dlgScript), cc2Stubs(t, nil)
+	want := m1WantDryRun(t, "", script, dir, "", []string{"CC2", "END"}).out
+	dlgWantDry(t, want)
+	if r := m1WantDryRun(t, "", script, dir, dir, []string{"CC2", "END"}); r.out != want {
+		t.Errorf("M1_BIN set: output\n%s\nwant\n%s", r.out, want)
 	}
 	for _, args := range []string{"", "''"} {
 		r := m1RunScript(t, "", cc5GateDry(t, script, args), dir, "", dir)
@@ -173,7 +143,7 @@ func TestCC2DryRun(t *testing.T) {
 		}
 	}
 	r := m1RunScript(t, "", script, dir, "", dir, "--bogus")
-	if r.code != 2 || len(dlgLines(r.out)) != 0 || r.log != nil || !strings.Contains(r.out, "usage: ") {
+	if r.code != 2 || len(claimLines(r.out, "CC2")) != 0 || r.log != nil || !strings.Contains(r.out, "usage: ") {
 		t.Errorf("--bogus: exit %d, log %q\n%s", r.code, r.log, r.out)
 	}
 }
@@ -231,10 +201,10 @@ func TestCC2StubRun(t *testing.T) {
 			out, root := filepath.Join(dir, "gate", "out"), filepath.Join(dir, "gate", "root")
 			cc2Write(t, filepath.Join(root, "state", "audit.jsonl"), earlierAudit, 0o600)
 			cc2Write(t, filepath.Join(out, "server.log"), earlierLog, 0o600)
-			r := m1RunScript(t, "", dlgCopy(t), dir, "", dir)
+			r := m1RunScript(t, "", chainCopy(t, dlgScript), dir, "", dir)
 			lines := strings.Split(strings.TrimSuffix(r.out, "\n"), "\n")
 			last := lines[len(lines)-1]
-			if claims := dlgLines(r.out); r.code != c.code || len(claims) != 1 || claims[0] != last {
+			if claims := claimLines(r.out, "CC2"); r.code != c.code || len(claims) != 1 || claims[0] != last {
 				t.Fatalf("exit %d, claim lines %q, want %d and one claim line last\n%s", r.code, claims, c.code, r.out)
 			}
 			if c.noVerdict {
@@ -286,7 +256,7 @@ func dlgWantRun(t *testing.T, r cc2ScriptRun, dir string, pass bool) {
 	if !slices.Equal(probes, wantProbes) {
 		t.Errorf("probes:\n%q\nwant:\n%q", probes, wantProbes)
 	}
-	if pass && !strings.Contains(r.out, "\nPASS CC2: The click on Ask returned the confirm LBA-CONFIRM-1 in 412 ms, ") {
+	if pass && !strings.Contains(r.out, "\nPASS CC2: The click on Ask returned the confirm LBA-CONFIRM-1; cc2verdict: the click on Ask took 412 ms. ") {
 		t.Errorf("no PASS CC2 line with the time of the click:\n%s", r.out)
 	}
 }

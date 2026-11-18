@@ -21,21 +21,38 @@ import (
 
 const cc5Script = "m2/cc5.sh"
 
-// cc5Copy writes a copy of cc5.sh with the pairs applied next to a copy of the frame, and
-// returns its path. The copy polls faster and fewer times, because a stub takes no time.
-func cc5Copy(t *testing.T, pairs ...string) string {
+// chainCopy writes a copy of a chain script of m2 with the pairs applied next to a copy
+// of the frame, and returns its path. Each old string of the pairs must be in the script.
+func chainCopy(t *testing.T, script string, pairs ...string) string {
 	t.Helper()
 	frame := cc2Copy(t)
-	body := cc2Read(t, cc5Script)
-	pairs = append([]string{"CC5_POLL=0.5", "CC5_POLL=0.1", "CC5_BATCH_WAIT=1", "CC5_BATCH_WAIT=0", "CC5_TRIES=20", "CC5_TRIES=5"}, pairs...)
+	body := cc2Read(t, script)
 	for i := 0; i < len(pairs); i += 2 {
 		if !strings.Contains(body, pairs[i]) {
-			t.Fatalf("cc5.sh has no %q", pairs[i])
+			t.Fatalf("%s has no %q", script, pairs[i])
 		}
 	}
-	path := filepath.Join(filepath.Dir(frame), "m2", "cc5.sh")
+	path := filepath.Join(filepath.Dir(frame), "m2", filepath.Base(script))
 	cc2Write(t, path, strings.NewReplacer(pairs...).Replace(body), 0o700)
 	return path
+}
+
+// claimLines returns the lines of an output that start with the claim id and a space.
+func claimLines(out, id string) []string {
+	var lines []string
+	for line := range strings.Lines(out) {
+		if strings.HasPrefix(line, id+" ") {
+			lines = append(lines, strings.TrimSuffix(line, "\n"))
+		}
+	}
+	return lines
+}
+
+// cc5Copy writes a copy of cc5.sh with the pairs applied, as chainCopy. The copy polls
+// faster and fewer times, because a stub takes no time.
+func cc5Copy(t *testing.T, pairs ...string) string {
+	t.Helper()
+	return chainCopy(t, cc5Script, append([]string{"CC5_POLL=0.5", "CC5_POLL=0.1", "CC5_BATCH_WAIT=1", "CC5_BATCH_WAIT=0", "CC5_TRIES=20", "CC5_TRIES=5"}, pairs...)...)
 }
 
 // cc5Stubs returns the stubs of cc2Stubs with cc5stub.sh as uidrive and probe in front of
@@ -66,17 +83,6 @@ func cc5GateDry(t *testing.T, script, args string) string {
 	wrapper := filepath.Join(t.TempDir(), "gate-dry.sh")
 	cc2Write(t, wrapper, fmt.Sprintf("GATE_DRY_RUN=1 exec /bin/bash '%s' %s\n", script, args), 0o700)
 	return wrapper
-}
-
-// cc5Lines returns the claim lines of an output.
-func cc5Lines(out string) []string {
-	var lines []string
-	for line := range strings.Lines(out) {
-		if strings.HasPrefix(line, "CC5 ") {
-			lines = append(lines, strings.TrimSuffix(line, "\n"))
-		}
-	}
-	return lines
 }
 
 // cc5Calls returns the calls of one CALLS line of a dry run. The list starts at the first [.
@@ -130,7 +136,7 @@ func cc5WantDry(t *testing.T, out string) {
 	if !strings.Contains(out, "\nPREREQ tool cc5verdict: ") {
 		t.Errorf("no PREREQ line for cc5verdict:\n%s", out)
 	}
-	if lines := cc5Lines(out); len(lines) != 0 {
+	if lines := claimLines(out, "CC5"); len(lines) != 0 {
 		t.Errorf("a dry run printed %q", lines)
 	}
 }
@@ -259,7 +265,7 @@ func TestCC5StubRun(t *testing.T) {
 			if r.code != c.code || !strings.HasPrefix(last, "CC5 ") || !strings.Contains(last, c.want) {
 				t.Fatalf("exit %d, last line %q, want %d and %q\n%s", r.code, last, c.code, c.want, r.out)
 			}
-			if got := cc5Lines(r.out); len(got) != 1 {
+			if got := claimLines(r.out, "CC5"); len(got) != 1 {
 				t.Errorf("claim lines %q, want one", got)
 			}
 			if c.noVerdict {

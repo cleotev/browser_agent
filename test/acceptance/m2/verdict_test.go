@@ -73,23 +73,24 @@ not json
 		t.Fatalf("reports %v, want 2", reports)
 	}
 	for _, c := range []struct {
-		pairs []string
+		query string
 		want  bool
 	}{
-		{[]string{"page", "dialog", "ev", "prompt", "v", "LBA PROMPT"}, true}, // The query is decoded.
-		{[]string{"ev", "prompt", "page", "dialog"}, true},                    // In any order.
-		{[]string{"page", "dialog", "ev", "confirm"}, false},                  // Only in a page path.
-		{[]string{"page", "nav_target", "v", ""}, true},                       // An empty value is a value.
-		{[]string{"page", "dialog", "v", ""}, false},                          // An absent key is not empty.
-		{[]string{"page", "dialog", "ev", "load"}, false},                     // Two reports do not make one.
-		{nil, true},
+		{"page=dialog&ev=prompt&v=LBA%20PROMPT", true}, // The query is decoded.
+		{"ev=prompt&page=dialog", true},                // In any order.
+		{"page=dialog&ev=confirm", false},              // Only in a page path.
+		{"page=nav_target&v=", true},                   // An empty value is a value.
+		{"page=dialog&v=", false},                      // An absent key is not empty.
+		{"page=dialog&ev=load", false},                 // Two reports do not make one.
+		{"page=dialog&ev=%zz", false},                  // A query that does not parse.
+		{"", true},
 	} {
-		if got := reported(reports, c.pairs...); got != c.want {
-			t.Errorf("reported %q = %t, want %t", c.pairs, got, c.want)
+		if got := reported(reports, c.query); got != c.want {
+			t.Errorf("reported %q = %t, want %t", c.query, got, c.want)
 		}
 	}
-	if reported(nil) {
-		t.Error("no report matched no pairs")
+	if reported(nil, "") {
+		t.Error("no report matched an empty query")
 	}
 }
 
@@ -106,15 +107,31 @@ func TestReadAudit(t *testing.T) {
 		t.Fatalf("calls %+v, want A, B, and C", calls)
 	}
 	a, b, c := calls[0], calls[1], calls[2]
-	if a.ID != "A" || !a.Ended || a.MS != 412 || a.Code != "ok" || a.arg("action") != "click" || a.arg("ref") != "e2" || a.arg("tab_id") != "" {
+	if a.ID != "A" || a.End == nil || a.End.MS != 412 || a.End.Code != "ok" || a.arg("action") != "click" || a.arg("ref") != "e2" || a.arg("tab_id") != "" {
 		t.Errorf("A: %+v", a)
 	}
 	// Args that the daemon masked whole have no fields.
-	if b.ID != "B" || b.Ended || b.arg("action") != "" {
+	if b.ID != "B" || b.End != nil || b.arg("action") != "" {
 		t.Errorf("B: %+v", b)
 	}
-	if c.ID != "C" || c.Client != "d" || c.Tool != "find" || c.Ended || c.arg("query") != "***" {
+	if c.ID != "C" || c.Client != "d" || c.Tool != "find" || c.End != nil || c.arg("query") != "***" {
 		t.Errorf("C: %+v", c)
+	}
+}
+
+func TestClaimLine(t *testing.T) {
+	for _, c := range []struct {
+		reasons []string
+		want    string
+	}{
+		{nil, "CC2 PASS"},
+		{[]string{"one"}, "CC2 FAIL one"},
+		{[]string{"one", "two"}, "CC2 FAIL one; two"},
+		{[]string{"one\ntwo\r\nthree"}, "CC2 FAIL one two  three"},
+	} {
+		if got := claimLine("CC2", c.reasons); got != c.want {
+			t.Errorf("claimLine(%q) = %q, want %q", c.reasons, got, c.want)
+		}
 	}
 }
 
