@@ -142,7 +142,7 @@ blocked='{"events":[],"code":"stopped","message":"The user stopped the agent.","
 # client runs the list of a client of cc4.sh. A wait_for holds until the agent stops, and
 # each other answer reads the stop state when it comes.
 client() {
-  local name=$1 who tab=12 step=0 kind save id page items
+  local name=$1 who tab=12 step=0 kind save id page items ms code block late
   case $name in
     *-a) who=cc4-alpha ;;
     *-b) who=cc4-bravo tab=13 ;;
@@ -167,13 +167,12 @@ client() {
       wait_for)
         audit "{\"event\":\"start\",\"ts\":$(now),\"id\":\"$id\",\"client\":\"$who\",\"client_path\":\"/gate/bin/probe\",\"tool\":\"wait_for\",\"url\":\"\",\"args\":{\"tab_id\":$tab,\"until\":\"text\",\"value\":\"LBA-NEVER\"}}"
         until_file "$dir/cc4-stopped"
+        ms=3000 code=stopped block=$blocked
         if [ "$mode:$who" = cc4-met-false:cc4-bravo ]; then
-          audit "{\"event\":\"end\",\"ts\":$(now),\"id\":\"$id\",\"client\":\"$who\",\"client_path\":\"/gate/bin/probe\",\"tool\":\"wait_for\",\"url\":\"\",\"ms\":20000,\"code\":\"ok\",\"method\":\"\",\"masked\":false,\"cdp\":[]}"
-          step_line "$step" wait_for "{\"events\":[],\"tab_id\":$tab,\"page\":$page},\"result\":{\"met\":false,\"waited_ms\":20000,\"generation\":1}}"
-        else
-          audit "{\"event\":\"end\",\"ts\":$(now),\"id\":\"$id\",\"client\":\"$who\",\"client_path\":\"/gate/bin/probe\",\"tool\":\"wait_for\",\"url\":\"\",\"ms\":3000,\"code\":\"stopped\",\"method\":\"\",\"masked\":false,\"cdp\":[]}"
-          step_line "$step" wait_for "$blocked"
+          ms=20000 code=ok block="{\"events\":[],\"tab_id\":$tab,\"page\":$page},\"result\":{\"met\":false,\"waited_ms\":20000,\"generation\":1}}"
         fi
+        audit "{\"event\":\"end\",\"ts\":$(now),\"id\":\"$id\",\"client\":\"$who\",\"client_path\":\"/gate/bin/probe\",\"tool\":\"wait_for\",\"url\":\"\",\"ms\":$ms,\"code\":\"$code\",\"method\":\"\",\"masked\":false,\"cdp\":[]}"
+        step_line "$step" wait_for "$block"
         ;;
       read_page)
         if stopped && { [ "$save" = resumed ] || [ "$mode" != cc4-attach ]; }; then
@@ -186,12 +185,14 @@ client() {
         report pointermove 0 60 60 2
         report mousedown 1 60 60 3
         report pointermove 1 88 78 4
-        if [ "$mode:$name" = cc4-press-late:cc4-press-1 ]; then
+        late=0
+        [ "$mode:$name" != cc4-press-late:cc4-press-1 ] || late=1
+        if [ "$late" = 1 ]; then
           report pointermove 1 340 240 5
           report mouseup 0 340 240 6
         fi
         until_file "$dir/cc4-stopped"
-        if [ "$mode:$name" != cc4-press-late:cc4-press-1 ] && [ "$mode" != cc4-press-stays ]; then
+        if [ "$late" = 0 ] && [ "$mode" != cc4-press-stays ]; then
           report mouseup 0 88 78 5
         fi
         step_line "$step" act "$blocked"

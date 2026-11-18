@@ -25,16 +25,17 @@ import (
 //	  bind/              the bind prompt: prompt.ax (the whole AX tree) and bind.out
 //	  menu/ key/ panel/  one control each: a.json, a.out, b.json, b.out (the two
 //	                     clients), audit.jsonl, press.txt, before.ax, bar.ax, badge.ax
-//	uc34/try-<n>/        one try of a Stop during a drag: drag.json, drag.out, server.log
+//	uc34/try-<n>/        one try of a Stop during a drag: drag.json, drag.out, server.log,
+//	                     and key.txt once the try sent the Stop
 //
 // A part that the script could not finish has fail.txt with its reason, and the verdict
-// reads nothing else of that part.
+// reads nothing else of that part but key.txt of a try.
 const (
 	CC4ClientA     = "cc4-alpha" // The two clients of each control part.
 	CC4ClientB     = "cc4-bravo"
 	CC4Seed        = "seed"
 	CC4NoSeed      = "noseed"
-	CC4Press       = "uc34"
+	CC4UC34        = "uc34"
 	CC4PressMissed = 3 // The exit of cc4verdict uc34 while no try is conclusive.
 
 	cc4FailFile   = "fail.txt"
@@ -43,8 +44,8 @@ const (
 	cc4BeforeFile = "before.ax"   // The whole AX tree while both waits are open.
 	cc4BarFile    = "bar.ax"      // The whole AX tree after the Stop and the bar time.
 	cc4BadgeFile  = "badge.ax"    // uidrive read of the toolbar button while stopped.
-	cc4PromptFile = "prompt.ax"   // The whole AX tree while the bind prompt shows.
-	cc4BindFile   = "bind.out"    // The probe output of the bind client.
+	CC4PromptFile = "prompt.ax"   // The whole AX tree while the bind prompt shows.
+	CC4BindFile   = "bind.out"    // The probe output of the bind client.
 	cc4DragList   = "drag.json"
 	cc4DragOut    = "drag.out"
 	cc4ServerFile = "server.log" // The lines that the try added to the log of the test server.
@@ -75,7 +76,8 @@ const (
 	cc4Drag    = "drag"    // act drag on buttons.html.
 )
 
-var cc4ControlFiles = []string{"a.json", "a.out", "b.json", "b.out", cc4AuditFile, cc4PressFile, cc4BeforeFile, cc4BarFile, cc4BadgeFile}
+// CC4ControlFiles are the evidence files of a control part.
+var CC4ControlFiles = []string{"a.json", "a.out", "b.json", "b.out", cc4AuditFile, cc4PressFile, cc4BeforeFile, cc4BarFile, cc4BadgeFile}
 
 var (
 	cc4AXRow     = regexp.MustCompile(`^\[[0-9]+\] role=(\S+) depth=([0-9]+)`)
@@ -148,7 +150,7 @@ type cc4Block struct {
 	} `json:"result"`
 }
 
-// cc4Answer names the answer of a block: its code, or a result.
+// answer names the answer of a block: its code, or a result.
 func (b cc4Block) answer() string {
 	if b.Code == "" {
 		return "a result"
@@ -202,13 +204,13 @@ func cc4ControlReasons(dir string, seeded bool) (reasons, facts []string) {
 	if why, failed := cc4Failed(dir); failed {
 		return []string{why}, nil
 	}
-	files, reasons := readEvidence(dir, cc4ControlFiles)
+	files, reasons := readEvidence(dir, CC4ControlFiles)
 	if len(reasons) > 0 {
 		return reasons, nil
 	}
 	press, why := cc4ReadPress(files[cc4PressFile])
 	if why != "" {
-		reasons = append(reasons, why)
+		reasons = append(reasons, why) // press stays zero, so no client gets a time.
 	}
 	audit := readAudit(files[cc4AuditFile])
 	for _, c := range []struct{ file, name string }{{"a", CC4ClientA}, {"b", CC4ClientB}} {
@@ -217,7 +219,7 @@ func cc4ControlReasons(dir string, seeded bool) (reasons, facts []string) {
 			reasons = append(reasons, fmt.Sprintf("the call list of %s cannot be read: %v", c.name, err))
 			continue
 		}
-		r, fact := cc4ClientReasons(c.name, l, audit, press, why == "")
+		r, fact := cc4ClientReasons(c.name, l, audit, press)
 		reasons = append(reasons, r...)
 		if fact != "" {
 			facts = append(facts, fact)
@@ -237,15 +239,17 @@ func cc4ControlReasons(dir string, seeded bool) (reasons, facts []string) {
 
 // cc4ClientReasons judges the calls of one client: the wait_for ends with stopped less
 // than cc4StopMS after the press, the read_page before Resume is held, and the read_page
-// after Resume has items. timed is false when press.txt gave no time. fact is the ms of
+// after Resume has items. A zero press is no time of press.txt. fact is the ms of
 // the stopped answer after the end of the press, below 0 for an answer during the press.
-func cc4ClientReasons(name string, l cc4List, audit []auditCall, press cc4Press, timed bool) (reasons []string, fact string) {
+func cc4ClientReasons(name string, l cc4List, audit []auditCall, press cc4Press) (reasons []string, fact string) {
 	add := func(format string, args ...any) { reasons = append(reasons, fmt.Sprintf(format, args...)) }
 	// The minimal payload of the claim. result names a missing step.
-	args := l.args(cc4Wait)
-	if _, ok := l.steps[cc4Wait]; ok && (!slices.Equal(slices.Sorted(maps.Keys(args)), []string{"tab_id", "until", "value"}) ||
-		args.text("until") != "text" || args.text("value") != cc4Never) {
-		add("the wait_for of %s sends %s, want only tab_id, until text, and value %s", name, mustJSON(args), cc4Never)
+	if step, ok := l.steps[cc4Wait]; ok {
+		raw := l.entries[step-1]["args"]
+		if args := l.args(cc4Wait); !slices.Equal(slices.Sorted(maps.Keys(args)), []string{"tab_id", "until", "value"}) ||
+			args.text("until") != "text" || args.text("value") != cc4Never {
+			add("the wait_for of %s sends %s, want only tab_id, until text, and value %s", name, raw, cc4Never)
+		}
 	}
 	switch b, why := l.result(cc4Wait); {
 	case why != "":
@@ -254,7 +258,7 @@ func cc4ClientReasons(name string, l cc4List, audit []auditCall, press cc4Press,
 		add("the wait_for of %s returned met: false, so the Stop did not end it", name)
 	case b.Code != string(proto.CodeStopped):
 		add("the wait_for of %s returned %s, want %s", name, b.answer(), proto.CodeStopped)
-	case timed:
+	case press.start > 0:
 		ms, why := cc4StopTime(name, audit, press)
 		if why != "" {
 			add("%s", why)
@@ -399,22 +403,22 @@ func cc4BindReasons(dir string) []string {
 	if why, failed := cc4Failed(dir); failed {
 		return []string{"the bind " + strings.TrimPrefix(why, "the ")}
 	}
-	files, reasons := readEvidence(dir, []string{cc4PromptFile, cc4BindFile})
+	files, reasons := readEvidence(dir, []string{CC4PromptFile, CC4BindFile})
 	if len(reasons) > 0 {
 		return reasons
 	}
-	rows := cc4Rows(files[cc4PromptFile])
+	rows := cc4Rows(files[CC4PromptFile])
 	i := slices.IndexFunc(rows, func(r cc4Row) bool { return r.role == "AXButton" && r.named("Confirm") })
 	if i < 0 {
 		reasons = append(reasons, "no Confirm button of the bind prompt in prompt.ax")
 	} else if title, ok := cc4WindowOf(rows, i); !ok || title != cc4PromptTitle {
 		reasons = append(reasons, fmt.Sprintf("the Confirm of the bind prompt is in the window %q, want the extension window %q", title, cc4PromptTitle))
 	}
-	if cc4HasPanel(files[cc4PromptFile]) {
+	if cc4HasPanel(files[CC4PromptFile]) {
 		reasons = append(reasons, "the side panel was open at the bind prompt")
 	}
 	var b cc4Block
-	switch why := readProbeOut(files[cc4BindFile]).block(cc4LaunchStep, &b); {
+	switch why := readProbeOut(files[CC4BindFile]).block(cc4LaunchStep, &b); {
 	case why != "":
 		reasons = append(reasons, fmt.Sprintf("the browser_launch of the bind: %s at step %d", why, cc4LaunchStep))
 	case b.Result.Paired == nil || !*b.Result.Paired:
@@ -428,7 +432,7 @@ type cc4Outcome int
 
 const (
 	cc4TryPass   cc4Outcome = iota
-	cc4TryFail              // The product failed: no stopped, a hang, or a button down.
+	cc4TryFail              // The try failed: the product, the script after the Stop, or no evidence.
 	cc4TryMissed            // The Stop did not come during the press, so the try shows nothing.
 )
 
@@ -437,7 +441,7 @@ const (
 // try is conclusive, so the script can try again. A failed try fails UC34 whatever the
 // other tries show. note says where the release of a passed try came, for G2.
 func CC4PressLine(dir string) (line string, code int, note string) {
-	tries, _ := filepath.Glob(filepath.Join(dir, CC4Press, "try-*"))
+	tries, _ := filepath.Glob(filepath.Join(dir, CC4UC34, "try-*"))
 	number := func(path string) int {
 		n, _ := strconv.Atoi(strings.TrimPrefix(filepath.Base(path), "try-"))
 		return n
@@ -511,7 +515,8 @@ func cc4PressTry(dir string) (cc4Outcome, string) {
 	if up < 0 {
 		return cc4TryFail, "no report after the press shows the button up, so the button stays pressed after the Stop"
 	}
-	switch r := rest[up]; {
+	r := rest[up]
+	switch {
 	case r.buttons != "0":
 		return cc4TryFail, fmt.Sprintf("the next report after the press has buttons=%s, want 0", r.buttons)
 	case r.ev != "mouseup":
@@ -522,7 +527,6 @@ func cc4PressTry(dir string) (cc4Outcome, string) {
 	if i := slices.IndexFunc(rest[up+1:], func(r cc4Report) bool { return r.buttons != "0" }); i >= 0 {
 		return cc4TryFail, fmt.Sprintf("report n=%d has buttons=%s after the release, so a button is down again", rest[up+1+i].n, rest[up+1+i].buttons)
 	}
-	r := rest[up]
 	return cc4TryPass, fmt.Sprintf("the mouseup with buttons=0 came at %g,%g, before the end point %g,%g", r.x, r.y, to.X, to.Y)
 }
 
@@ -549,12 +553,4 @@ func cc4MouseReports(log []byte) []cc4Report {
 	}
 	slices.SortStableFunc(reports, func(a, b cc4Report) int { return a.n - b.n })
 	return reports
-}
-
-func mustJSON(v any) string {
-	data, err := json.Marshal(v)
-	if err != nil {
-		return "?"
-	}
-	return string(data)
 }

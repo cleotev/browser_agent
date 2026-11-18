@@ -43,7 +43,7 @@ func run(args []string, stdout, stderr io.Writer, now func() time.Time) int {
 			return 1
 		}
 		return 0
-	case len(args) == 2 && args[0] == m2.CC4Press:
+	case len(args) == 2 && args[0] == m2.CC4UC34:
 		line, code, note := m2.CC4PressLine(args[1])
 		fmt.Fprintln(stdout, line)
 		if note != "" {

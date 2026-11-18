@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/cleotev/browser_agent/test/acceptance/m2"
 )
 
 // cc4Folder writes a cc4 folder: the press sample of UC34 as try-1, and with the seed
@@ -16,26 +18,13 @@ func cc4Folder(t *testing.T, press string, seed bool) string {
 	dir := t.TempDir()
 	samples := filepath.Join("..", "..", "testdata", "cc4")
 	copyDir := func(src, dst string) {
-		entries, err := os.ReadDir(src)
-		if err != nil {
+		if err := os.CopyFS(dst, os.DirFS(src)); err != nil {
 			t.Fatal(err)
-		}
-		if err := os.MkdirAll(dst, 0o700); err != nil {
-			t.Fatal(err)
-		}
-		for _, e := range entries {
-			data, err := os.ReadFile(filepath.Join(src, e.Name()))
-			if err == nil {
-				err = os.WriteFile(filepath.Join(dst, e.Name()), data, 0o600)
-			}
-			if err != nil {
-				t.Fatal(err)
-			}
 		}
 	}
 	copyDir(filepath.Join(samples, "press", press), filepath.Join(dir, "uc34", "try-1"))
 	if seed {
-		for _, control := range []string{"menu", "key", "panel"} {
+		for _, control := range m2.CC4Controls {
 			copyDir(filepath.Join(samples, "control", "pass"), filepath.Join(dir, "seed", control))
 		}
 	}

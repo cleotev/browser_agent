@@ -223,7 +223,6 @@ func TestCC4StubRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	controls := cc4IDs[:6]
 	for _, c := range []struct {
 		name, mode string
 		code       int
@@ -231,9 +230,9 @@ func TestCC4StubRun(t *testing.T) {
 		noVerdict  bool
 	}{
 		{name: "pass"},
-		{name: "met false", mode: "cc4-met-false", code: 1, fail: cc4Fails(controls, "the wait_for of cc4-bravo returned met: false",
-			"T18", "CC4-menu-seed failed", "CC4", strings.Join(controls, ", ")+" failed")},
-		{name: "attach before resume", mode: "cc4-attach", code: 1, fail: cc4Fails(controls, "the read_page of cc4-alpha before Resume returned items",
+		{name: "met false", mode: "cc4-met-false", code: 1, fail: cc4Fails("the wait_for of cc4-bravo returned met: false",
+			"T18", "CC4-menu-seed failed", "CC4", strings.Join(cc4IDs[:6], ", ")+" failed")},
+		{name: "attach before resume", mode: "cc4-attach", code: 1, fail: cc4Fails("the read_page of cc4-alpha before Resume returned items",
 			"T18", "CC4-key-noseed failed", "CC4", "failed")},
 		{name: "bar not held", mode: "cc4-noseed-bar", code: 1,
 			fail: map[string]string{"T18": "the debugger bar showed before the menu press on the profile with no seed"}},
@@ -277,10 +276,11 @@ func TestCC4StubRun(t *testing.T) {
 	}
 }
 
-// cc4Fails returns the FAIL text of each control id, and the pairs that follow.
-func cc4Fails(controls []string, why string, pairs ...string) map[string]string {
+// cc4Fails returns the FAIL text of each control id, the first six of cc4IDs, and the
+// pairs that follow.
+func cc4Fails(why string, pairs ...string) map[string]string {
 	fail := map[string]string{}
-	for _, id := range controls {
+	for _, id := range cc4IDs[:6] {
 		fail[id] = why
 	}
 	for i := 0; i < len(pairs); i += 2 {
@@ -337,13 +337,13 @@ func cc4WantMode(t *testing.T, mode, dir string) {
 	out := filepath.Join(dir, "gate", "out")
 	ev := filepath.Join(out, "cc4")
 	for _, tag := range []string{"seed", "noseed"} {
-		for _, name := range []string{"prompt.ax", "bind.out"} {
+		for _, name := range []string{m2.CC4PromptFile, m2.CC4BindFile} {
 			if _, err := os.Stat(filepath.Join(ev, tag, "bind", name)); err != nil {
 				t.Error(err)
 			}
 		}
 		for _, control := range m2.CC4Controls {
-			for _, name := range []string{"a.json", "a.out", "b.json", "b.out", "audit.jsonl", "press.txt", "before.ax", "bar.ax", "badge.ax"} {
+			for _, name := range m2.CC4ControlFiles {
 				if _, err := os.Stat(filepath.Join(ev, tag, control, name)); err != nil {
 					t.Error(err)
 				}

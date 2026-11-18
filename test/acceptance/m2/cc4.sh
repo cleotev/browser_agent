@@ -101,49 +101,47 @@ CC4_A=cc4-alpha     # m2.CC4ClientA: the verdict finds its audit lines by this n
 CC4_B=cc4-bravo     # m2.CC4ClientB
 CC4_BIND=cc4-bind   # The client of the bind prompt.
 CC4_PRESS=cc4-press # The client of the drag of UC34.
-CC4_NOSEED='Profile 2'
+CC4_NOSEED_PROFILE='Profile 2'
 CC4_PAGE=m2/buttons.html
 CC4_KEY=ctrl+shift+s # The shortcut stop-agent, MacCtrl+Shift+S.
 CC4_CONTROLS='menu key panel'
-CC4_IDS='CC4-menu-seed CC4-key-seed CC4-panel-seed CC4-menu-noseed CC4-key-noseed CC4-panel-noseed'
-# The tests lower these by text, so each keeps its exact form.
+# The tests lower these three by text, so each keeps its exact form.
 CC4_POLL=0.25
-CC4_TRIES=60      # CC4_POLL apart: the audit start lines of both waits.
-CC4_SETTLE=1      # After both start lines, so that each request is open at the press.
-CC4_BAR_WAIT=7    # The debugger bar stays 5 s after the last detach (spec 17.1).
-CC4_DOWN_TRIES=500 # 0.01 s apart: the mousedown report of a drag.
+CC4_SETTLE=1   # After both start lines, so each request is open and the bar shows in before.ax.
+CC4_BAR_WAIT=7 # From the end of the press: the debugger bar stays 5 s after the last detach (spec 17.1).
+CC4_TRIES=60   # CC4_POLL apart: the audit start lines of both waits.
+CC4_DOWN_TRIES=4000 # About 10 s of polls with no sleep: the mousedown report of a drag.
 CC4_PRESS_TRIES=4
-CC4_TAG=  # seed, noseed, or uc34: the step that runs.
-CC4_LIVE= # The client whose tab the step opens, so the tooltip names it: A, or the client of UC34.
+CC4_TAG= # seed, noseed, or uc34: the step that runs.
 # PASS or FAIL of each step, and its note, from m1_row.
-CC4_SEED=
-CC4_SEED_WHY=
-CC4_NOSEED_ROW=
-CC4_NOSEED_WHY=
-CC4_UC34=
-CC4_UC34_WHY=
-CC4_END=
-CC4_END_WHY=
+CC4_ROW_SEED=
+CC4_WHY_SEED=
+CC4_ROW_NOSEED=
+CC4_WHY_NOSEED=
+CC4_ROW_UC34=
+CC4_WHY_UC34=
+CC4_ROW_END=
+CC4_WHY_END=
 
 # m1_row replaces the row of the frame, and m1_step is its only caller. It keeps the
 # results for cc4_say and writes no M1.md, because C17 owns the table of M2.1.
 m1_row() {
   case $1 in
     CC4-seed)
-      CC4_SEED=$2
-      CC4_SEED_WHY=$3
+      CC4_ROW_SEED=$2
+      CC4_WHY_SEED=$3
       ;;
     CC4-noseed)
-      CC4_NOSEED_ROW=$2
-      CC4_NOSEED_WHY=$3
+      CC4_ROW_NOSEED=$2
+      CC4_WHY_NOSEED=$3
       ;;
     UC34)
-      CC4_UC34=$2
-      CC4_UC34_WHY=$3
+      CC4_ROW_UC34=$2
+      CC4_WHY_UC34=$3
       ;;
     END)
-      CC4_END=$2
-      CC4_END_WHY=$3
+      CC4_ROW_END=$2
+      CC4_WHY_END=$3
       ;;
   esac
 }
@@ -158,13 +156,14 @@ cc4_dir() { printf '%s/cc4' "${LBA_GATE_OUT:?}"; }
 
 # cc4_line <id> prints the line of one id from the verdict file of its step. cc4_steps
 # removes the folder cc4 first, so a file of an earlier run is never read. A step that ran
-# and stopped before its verdict gives its own note.
+# and stopped before its verdict gives its own note. A run that stopped before cc4_steps
+# has no step result, so no file is read.
 cc4_line() {
   local id=$1 step result why tag line=
   case $id in
-    *-seed) step=CC4-seed result=$CC4_SEED why=$CC4_SEED_WHY tag=seed ;;
-    UC34) step=UC34 result=$CC4_UC34 why=$CC4_UC34_WHY tag=uc34 ;;
-    *) step=CC4-noseed result=$CC4_NOSEED_ROW why=$CC4_NOSEED_WHY tag=noseed ;;
+    *-seed) step=CC4-seed result=$CC4_ROW_SEED why=$CC4_WHY_SEED tag=seed ;;
+    *-noseed | T18) step=CC4-noseed result=$CC4_ROW_NOSEED why=$CC4_WHY_NOSEED tag=noseed ;;
+    UC34) step=UC34 result=$CC4_ROW_UC34 why=$CC4_WHY_UC34 tag=uc34 ;;
   esac
   [ -z "$result" ] || line=$(grep -m 1 "^$id " "$(cc4_dir)/$tag/verdict.txt" 2> /dev/null) || line=
   if [ -n "$line" ]; then
@@ -187,12 +186,15 @@ cc4_end_line() {
 
 # cc4_say prints the claim lines: each control line, then T18, UC34, and CC4.
 cc4_say() {
-  local id line failed= end=
-  [ "$CC4_END" = PASS ] || end="END: ${CC4_END_WHY:-it did not run}"
-  for id in $CC4_IDS; do
-    line=$(cc4_line "$id")
-    printf '%s\n' "$line"
-    [ "$line" = "$id PASS" ] || failed="$failed${failed:+, }$id"
+  local tag ctl id line failed= end=
+  [ "$CC4_ROW_END" = PASS ] || end="END: ${CC4_WHY_END:-it did not run}"
+  for tag in seed noseed; do
+    for ctl in $CC4_CONTROLS; do
+      id=CC4-$ctl-$tag
+      line=$(cc4_line "$id")
+      printf '%s\n' "$line"
+      [ "$line" = "$id PASS" ] || failed="$failed${failed:+, }$id"
+    done
   done
   cc4_end_line "$(cc4_line T18)" "$end"
   cc4_end_line "$(cc4_line UC34)" "$end"
@@ -205,7 +207,7 @@ cc4_say() {
 # before any Chrome starts.
 cc4_prereqs() {
   printf 'PREREQ tool cc4verdict: in M1_BIN, from make gate-run-tools\n'
-  printf 'PREREQ profiles: Default with the seed of scratch setup, and %s, which step CC4-noseed sets up with --no-seed\n' "$CC4_NOSEED"
+  printf 'PREREQ profiles: Default with the seed of scratch setup, and %s, which step CC4-noseed sets up with --no-seed\n' "$CC4_NOSEED_PROFILE"
   [ "$M1_DRY" = 1 ] || [ -z "$M1_BIN" ] || [ -x "$M1_BIN/cc4verdict" ] ||
     m1_fail "no tool $M1_BIN/cc4verdict: run make gate-run-tools"
 }
@@ -267,34 +269,35 @@ cc4_since() {
 # cc4_now prints the time of this computer in ms, the clock of the audit ts.
 cc4_now() { "$M1_BIN/cc4verdict" --now; }
 
-# cc4_toolbar <verb> [args...] runs one uidrive verb on the toolbar button. Its AX name is
-# the tooltip: the lines of the clients with a tab, or the extension name with none
-# (badge.ts), so it tries both forms, the client of the step first. Each window has the
-# button, and the front window comes first, so it takes the first match. It waits up to
-# CC1_BUTTON_WAIT for one, and returns the exit code of uidrive, or 4 for no button.
+# cc4_toolbar <client> <verb> [args...] runs one uidrive verb on the toolbar button. Its AX
+# name is the tooltip: the lines of the clients with a tab, or the extension name with
+# none (badge.ts), so it tries the client first, unless it is empty, and then the
+# extension name. Each window has the button, and the front window comes first, so it
+# takes the first match. It waits up to CC1_BUTTON_WAIT for one, and returns the exit
+# code of uidrive, or 4 for no button.
 cc4_toolbar() {
-  local verb=$1 n rc end=$((SECONDS + CC1_BUTTON_WAIT))
-  shift
+  local client=$1 verb=$2 rc end=$((SECONDS + CC1_BUTTON_WAIT))
+  shift 2
   while :; do
-    for n in 1 2; do
+    if [ -n "$client" ]; then
       rc=0
-      case $n in
-        1) cc2_ui "$verb" --role AXPopUpButton --contains "$CC4_LIVE:" --index 0 "$@" || rc=$? ;;
-        2) cc2_ui "$verb" --role AXPopUpButton --name "Local Browser Agent" --index 0 "$@" || rc=$? ;;
-      esac
+      cc2_ui "$verb" --role AXPopUpButton --contains "$client:" --index 0 "$@" || rc=$?
       [ "$rc" = 4 ] || return "$rc"
-    done
+    fi
+    rc=0
+    cc2_ui "$verb" --role AXPopUpButton --name "Local Browser Agent" --index 0 "$@" || rc=$?
+    [ "$rc" = 4 ] || return "$rc"
     [ "$SECONDS" -lt "$end" ] || return 4
     sleep 1
   done
 }
 
-# cc4_menu <part folder> opens the menu of the toolbar button. AXShowMenu can exit 1 with
-# AXError -25204 and open the menu all the same (G3), so exit 1 goes on, and the press of
-# the item is the proof. menu.txt keeps each exit for G2.
+# cc4_menu <part folder> <client> opens the menu of the toolbar button. AXShowMenu can exit
+# 1 with AXError -25204 and open the menu all the same (G3), so exit 1 goes on, and the
+# press of the item is the proof. menu.txt keeps each exit for G2.
 cc4_menu() {
   local rc=0
-  cc4_toolbar press --action AXShowMenu >> "$LBA_GATE_OUT/uidrive.log" 2>&1 || rc=$?
+  cc4_toolbar "$2" press --action AXShowMenu >> "$LBA_GATE_OUT/uidrive.log" 2>&1 || rc=$?
   printf 'AXShowMenu exited %s\n' "$rc" >> "$1/menu.txt"
   case $rc in
     0 | 1) ;;
@@ -309,21 +312,22 @@ cc4_item() {
   [ "$rc" = 0 ] || m1_fail "uidrive press $1 exited with $rc"
 }
 
-# cc4_key sends the shortcut to the scratch Chrome. The key has its own guards, so a
-# refused activate goes on (cc2_activate).
-cc4_key() {
-  local rc=0
-  cc2_activate || m1_fail "uidrive activate exited with $?"
-  cc2_ui key "$CC4_KEY" >> "$LBA_GATE_OUT/uidrive.log" 2>&1 || rc=$?
-  [ "$rc" = 0 ] || m1_fail "uidrive key exited with $rc"
-}
+# cc4_front brings the scratch Chrome to the front before a key. The key has its own
+# guards, so a refused activate goes on (cc2_activate).
+cc4_front() { cc2_activate || m1_fail "uidrive activate exited with $?"; }
+
+# cc4_key sends the shortcut to the scratch Chrome, which cc4_front brought to the front.
+cc4_key() { cc2_ui key "$CC4_KEY" >> "$LBA_GATE_OUT/uidrive.log" 2>&1 || m1_fail "uidrive key exited with $?"; }
 
 # cc4_press <part folder> <control> presses one kill control, and writes the start and
-# the end of the press in press.txt. The menu opens before the start, because only the
-# press of its item stops.
+# the end of the press in press.txt. The menu opens, and the key's Chrome comes to the
+# front, before the start, because only the press of the item or the key stops.
 cc4_press() {
   local start
-  [ "$2" != menu ] || cc4_menu "$1"
+  case $2 in
+    menu) cc4_menu "$1" "$CC4_A" ;;
+    key) cc4_front ;;
+  esac
   start=$(cc4_now)
   case $2 in
     menu) cc4_item "Stop agent" ;;
@@ -333,14 +337,14 @@ cc4_press() {
   printf '%s %s\n' "$start" "$(cc4_now)" > "$1/press.txt"
 }
 
-# cc4_resume <part folder> <control>: the panel part resumes in the panel, and the others
-# in the menu, so the panel stays closed. The shortcut only stops.
+# cc4_resume <part folder> <control> <client>: the panel part resumes in the panel, and the
+# others in the menu, so the panel stays closed. The shortcut only stops.
 cc4_resume() {
   if [ "$2" = panel ]; then
     cc2_click "Resume agent"
     return 0
   fi
-  cc4_menu "$1"
+  cc4_menu "$1" "$3"
   cc4_item "Resume agent"
 }
 
@@ -441,13 +445,14 @@ cc4_shot_name() {
 
 # cc4_control <part folder> <control> runs the claim with one control. The panel part
 # opens the panel before the clients start, so no client has a tab then. The bar time
-# runs from the end of the press, and the bar read comes after the read_page of each
-# client, so a call that attached again shows its bar.
+# runs from the end of the press, the badge read and the image fill part of it, and the
+# bar read comes after the read_page of each client, so a call that attached again shows
+# its bar.
 cc4_control() {
-  local d=$1 ctl=$2 a=cc4-$CC4_TAG-$2-a b=cc4-$CC4_TAG-$2-b audit=$LBA_TEST_ROOT/state/audit.jsonl at rc=0
+  local d=$1 ctl=$2 a=cc4-$CC4_TAG-$2-a b=cc4-$CC4_TAG-$2-b audit=$LBA_TEST_ROOT/state/audit.jsonl at pressed rc=0
   at=$(cc4_size "$audit")
   if [ "$ctl" = panel ]; then
-    cc4_toolbar press >> "$LBA_GATE_OUT/uidrive.log" 2>&1 || rc=$?
+    cc4_toolbar "" press >> "$LBA_GATE_OUT/uidrive.log" 2>&1 || rc=$?
     [ "$rc" = 0 ] || m1_fail "uidrive press of the toolbar button exited with $rc"
     cc2_wait_button "Stop agent"
   fi
@@ -458,15 +463,17 @@ cc4_control() {
   cc4_open_waits "$audit" "$at"
   cc4_dump "$d" before
   cc4_press "$d" "$ctl"
-  sleep "$CC4_BAR_WAIT"
+  pressed=$SECONDS
   cc4_reply "$a" 3
   cc4_reply "$b" 3
-  cc4_dump "$d" bar
   rc=0
-  cc4_toolbar read > "$d/badge.ax" 2>> "$LBA_GATE_OUT/uidrive.log" || rc=$?
+  cc4_toolbar "$CC4_A" read > "$d/badge.ax" 2>> "$LBA_GATE_OUT/uidrive.log" || rc=$?
   [ "$rc" = 0 ] || printf 'NOTE %s %s: uidrive read of the toolbar button exited with %s\n' "$CC4_TAG" "$ctl" "$rc"
   cc1_shot "$(cc4_shot_name "$ctl")"
-  cc4_resume "$d" "$ctl"
+  # SECONDS counts whole seconds, so this waits CC4_BAR_WAIT - 1 s at least.
+  while [ $((SECONDS - pressed)) -lt "$CC4_BAR_WAIT" ]; do sleep 0.2; done
+  cc4_dump "$d" bar
+  cc4_resume "$d" "$ctl" "$CC4_A"
   : > "$d/a.go"
   : > "$d/b.go"
   cc4_reply "$a" 5
@@ -477,27 +484,25 @@ cc4_control() {
   cc4_since "$audit" "$at" > "$d/audit.jsonl"
 }
 
-# cc4_judge <part> <verdict file> runs cc4verdict on the folder cc4, with its lines in
-# the file and its facts in the .err file beside it. It returns the exit of cc4verdict.
-cc4_judge() { "$M1_BIN/cc4verdict" "$1" "$(cc4_dir)" > "$2" 2> "${2%.txt}.err"; }
+# cc4_judge <part> <step folder> runs cc4verdict on the folder cc4, with its lines in
+# verdict.txt of the step folder and its facts in verdict.err. It returns the exit of
+# cc4verdict.
+cc4_judge() { "$M1_BIN/cc4verdict" "$1" "$(cc4_dir)" > "$2/verdict.txt" 2> "$2/verdict.err"; }
 
-# cc4_end_step <exit of cc4verdict> <verdict file> ends a step by its verdict.
+# cc4_end_step <exit of cc4verdict> <step folder> ends a step by its verdict.
 cc4_end_step() {
   case $1 in
-    0) m1_note "cc4verdict: $(tr '\n' ' ' < "${2%.txt}.err")Evidence: $(dirname "$2")." ;;
-    1 | 3) m1_fail "$(grep -v ' PASS$' "$2" | tr '\n' ' ')" ;;
-    *) m1_fail "cc4verdict exited with $1: $(cat -- "$2" "${2%.txt}.err")" ;;
+    0) m1_note "cc4verdict: $(tr '\n' ' ' < "$2/verdict.err")Evidence: $2." ;;
+    1 | 3) m1_fail "$(grep -v ' PASS$' "$2/verdict.txt" | tr '\n' ' ')" ;;
+    *) m1_fail "cc4verdict exited with $1: $(cat -- "$2/verdict.txt" "$2/verdict.err")" ;;
   esac
 }
 
-# cc4_profile <tag> <profile> runs the parts of one profile on one Chrome. Its folder
-# goes first, so no file of an earlier run can stand as evidence of this one.
+# cc4_profile <tag> <profile> runs the parts of one profile on one Chrome.
 cc4_profile() {
   local dir ctl rc=0
   CC4_TAG=$1
-  CC4_LIVE=$CC4_A
   dir=$(cc4_dir)/$1
-  rm -rf -- "$dir"
   mkdir -p -- "$dir"
   cc2_unpair
   cc1_pin "$2"
@@ -508,8 +513,8 @@ cc4_profile() {
     cc4_part "$dir" "$ctl" cc4_control "$ctl"
   done
   m1_scratch stop
-  cc4_judge "$1" "$dir/verdict.txt" || rc=$?
-  cc4_end_step "$rc" "$dir/verdict.txt"
+  cc4_judge "$1" "$dir" || rc=$?
+  cc4_end_step "$rc" "$dir"
 }
 
 cc4_seed() { cc4_profile seed Default; }
@@ -518,10 +523,10 @@ cc4_seed() { cc4_profile seed Default; }
 # other runs, because the step before stopped its Chrome.
 cc4_noseed() {
   local id
-  id=$(m1_scratch setup --ext "$LBA_GATE_OUT/ext-a" --profile "$CC4_NOSEED" --no-seed) ||
-    m1_fail "scratch setup --no-seed failed for $CC4_NOSEED"
-  [ "$id" = "$CC2_EXT_ID" ] || m1_fail "extension ID $id in $CC4_NOSEED, want $CC2_EXT_ID"
-  cc4_profile noseed "$CC4_NOSEED"
+  id=$(m1_scratch setup --ext "$LBA_GATE_OUT/ext-a" --profile "$CC4_NOSEED_PROFILE" --no-seed) ||
+    m1_fail "scratch setup --no-seed failed for $CC4_NOSEED_PROFILE"
+  [ "$id" = "$CC2_EXT_ID" ] || m1_fail "extension ID $id in $CC4_NOSEED_PROFILE, want $CC2_EXT_ID"
+  cc4_profile noseed "$CC4_NOSEED_PROFILE"
 }
 
 # cc4_downs <log> prints the count of mousedown reports of buttons.html in the log, 0 for
@@ -535,13 +540,13 @@ cc4_downs() {
 }
 
 # cc4_down <log> <count> waits for one more mousedown report than count. The press of a
-# drag lasts about 150 ms, so each poll is one process and no more.
+# drag lasts about 150 ms, so each poll runs one grep, not a pipeline, and no sleep, which
+# alone costs about 18 ms.
 cc4_down() {
   local n=0
   until [ "$(cc4_downs "$1")" -gt "$2" ]; do
     [ "$n" -lt "$CC4_DOWN_TRIES" ] || return 1
     n=$((n + 1))
-    sleep 0.01
   done
 }
 
@@ -555,13 +560,13 @@ cc4_try() {
   cc1_want_once "$name" 1 '(.tab_id|type) == "number"' "tab_open of $CC4_PAGE"
   at=$(cc4_size "$log")
   downs=$(cc4_downs "$log")
-  cc2_activate || m1_fail "uidrive activate exited with $?"
+  cc4_front
   : > "$d/go"
   cc4_down "$log" "$downs" || m1_fail "no mousedown report of the drag on $CC4_PAGE"
-  cc2_ui key "$CC4_KEY" >> "$LBA_GATE_OUT/uidrive.log" 2>&1 || m1_fail "uidrive key exited with $?"
+  cc4_key
   : > "$d/key.txt"
   cc4_reply "$name" 3
-  cc4_resume "$d" menu
+  cc4_resume "$d" menu "$CC4_PRESS"
   cc4_stop
   # The stopped answer does not wait for the fetch of the page that reports the release,
   # so the log is read after Resume, when that report has reached the server.
@@ -573,9 +578,7 @@ cc4_try() {
 cc4_uc34() {
   local dir n=1 rc=3
   CC4_TAG=uc34
-  CC4_LIVE=$CC4_PRESS
   dir=$(cc4_dir)/uc34
-  rm -rf -- "$dir"
   mkdir -p -- "$dir"
   cc1_pin Default
   cc2_start Default
@@ -583,21 +586,23 @@ cc4_uc34() {
   while [ "$rc" = 3 ] && [ "$n" -le "$CC4_PRESS_TRIES" ]; do
     cc4_part "$dir" "try-$n" cc4_try "$n"
     rc=0
-    cc4_judge uc34 "$dir/verdict.txt" || rc=$?
+    cc4_judge uc34 "$dir" || rc=$?
     n=$((n + 1))
   done
   m1_scratch stop
-  cc4_end_step "$rc" "$dir/verdict.txt"
+  cc4_end_step "$rc" "$dir"
 }
 
+# cc4_steps runs the three steps. The output folder outlives a run, so the folder cc4 goes
+# before the first step, and cc4_line never reads a verdict of an earlier run.
 cc4_steps() {
-  [ "$M1_DRY" = 0 ] || cc4_calls
-  # The output folder outlives a run, and a step that does not reach its own rm (a lock,
-  # or a failed setup of the profile with no seed) must not leave cc4_line a verdict of
-  # an earlier run.
-  [ "$M1_DRY" = 1 ] || rm -rf -- "$(cc4_dir)"
+  if [ "$M1_DRY" = 1 ]; then
+    cc4_calls
+  else
+    rm -rf -- "$(cc4_dir)"
+  fi
   m1_step CC4-seed "Each of the three stop controls ends two open waits with stopped, holds the next call, and Resume lets it go on, on Default with the seed" cc4_seed
-  m1_step CC4-noseed "The same on $CC4_NOSEED with no seed, after the bind prompt in its own window with the panel closed (T18)" cc4_noseed
+  m1_step CC4-noseed "The same on $CC4_NOSEED_PROFILE with no seed, after the bind prompt in its own window with the panel closed (T18)" cc4_noseed
   m1_step UC34 "A Stop during the press of a drag on $CC4_PAGE leaves no button down" cc4_uc34
 }
 
