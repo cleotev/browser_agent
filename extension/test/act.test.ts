@@ -1781,6 +1781,32 @@ test("key with no target and the focus in an example.com frame inside a localhos
   ]);
 });
 
+test("key with a ref on an <iframe> of example.com gives site_not_allowed after the DOM.focus, and no key event goes out", async (t) => {
+  const page = focusPage("frame");
+  page.trees.top = root(node("button", { name: "Press me", backend: 10 }), node("Iframe", { name: "Ad frame", backend: 55, ...FOCUSED }));
+  const run = await bootType(t, page);
+  await attachFrame(run, "s2", AD_URL);
+  assert.equal((await read(run)).result.page.items[1].name, "Ad frame");
+
+  const response = await act(run, "frame", { action: "key", ref: "e2", key: "Enter" });
+
+  assert.deepEqual(response.error, GUARD);
+  assert.deepEqual(sent(run, FOCUS_NODE).map(({ params }) => params), [{ backendNodeId: 55 }], "the focus moved into the frame");
+  assert.deepEqual(sent(run, KEY), []);
+});
+
+test("key with no target and a focused node before the focused <iframe> of example.com in one tree gives site_not_allowed", async (t) => {
+  const page = focusPage("frame");
+  page.trees.top = root(node("button", { name: "Press me", backend: 10, ...FOCUSED }), node("Iframe", { backend: 55, ...FOCUSED }));
+  const run = await bootType(t, page);
+  await attachFrame(run, "s2", AD_URL);
+
+  const response = await act(run, "enter", { action: "key", key: "Enter" });
+
+  assert.deepEqual(response.error, GUARD);
+  assert.deepEqual(sent(run, KEY), []);
+});
+
 const UNKNOWN_FOCUS: [string, (run: Run) => void][] = [
   ["no focused node", () => {}],
   [
@@ -1860,6 +1886,34 @@ for (const [name, page, readFirst, state, fix] of POINT_CHECKS) {
     assert.deepEqual(keyInput(run), []);
   });
 }
+
+test("UC26 type with a ref on a password field that the tree marks disabled gives use_type_secret with masked true, and no key event", async (t) => {
+  const run = await bootType(t, fieldPage({ type: "password" }, [prop("disabled", true)]));
+  await read(run);
+
+  const response = await act(run, "secret", { action: "type", ref: "e2", text: "hunter2" });
+
+  assert.deepEqual(response.error, USE_TYPE_SECRET);
+  assert.equal(response.masked, true);
+  assert.deepEqual(keyInput(run), []);
+  assert.equal(JSON.stringify(sent(run)).includes("hunter2"), false, "the text is in no command");
+});
+
+test("D44 type with a ref that the tree marks disabled gives the disabled bad_args, and no DOM.focus and no key event", async (t) => {
+  const run = await bootType(t, fieldPage({}, [prop("disabled", true)]));
+  await read(run);
+
+  const response = await act(run, "ref", { action: "type", ref: "e2", text: "hi" });
+
+  assert.deepEqual(response.error, {
+    code: "bad_args",
+    message: "e2 is disabled.",
+    fix: "e2 is disabled. Call wait_for with until ref, then act again.",
+    source: "builtin",
+  });
+  assert.deepEqual(keyInput(run), []);
+  assert.deepEqual(sent(run, FOCUS_NODE), []);
+});
 
 test("D44 type with a ref on a field with the disabled attribute that the tree does not show gives the disabled bad_args, and no key event", async (t) => {
   const run = await bootType(t, fieldPage());

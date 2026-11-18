@@ -24,7 +24,7 @@ import { quietMark, quietWait, withDialog } from "../quiet.js";
 import type { Shot } from "../tab_state.js";
 import { frameOf, frameSession, hasFrameSessions, shotOf, stateOf } from "../tab_state.js";
 import { loadedPage } from "../tab_read.js";
-import type { UnitTree } from "../tree.js";
+import type { AXNode, UnitTree } from "../tree.js";
 import { cutValue, mayBeCut, nodeOf, pageItems, readNodes, resolveRef, rowOf, statesOf, tableOf } from "../tree.js";
 
 export const DEFAULT_QUIET_MS = 1_500; // The daemon sends quiet_ms on every act (D18).
@@ -128,12 +128,13 @@ export function cssPoint(tabId: number, point: unknown): Point {
 // its frame, and the disabled check (D44) come now, before focus emulation; the point
 // rule of D42 too. `aim` finds the page point inside the focus: the box, the scroll,
 // and the hit test for a ref, and the viewport check, the hit test, and the guard of
-// the hit frame for a point. The daemon sends exactly one of ref and point.
-function targetOf(tabId: number, args: Record<string, unknown>): Target {
+// the hit frame for a point. The daemon sends exactly one of ref and point. With
+// `disabled` false, the caller runs the disabled check later.
+function targetOf(tabId: number, args: Record<string, unknown>, disabled = true): Target {
   if (typeof args.ref === "string") {
     const target = refTarget(tabId, args.ref);
     const { ref, node } = target;
-    if (target.state.includes("disabled")) throw new ToolError(disabledError(ref));
+    if (disabled && target.state.includes("disabled")) throw new ToolError(disabledError(ref));
     return { ...target, aim: async (session) => ({ ...(await aimRef(session, tabId, ref, node)), node }) };
   }
   const point = cssPoint(tabId, args.point);
@@ -343,11 +344,13 @@ async function focusNode(session: CdpSession, tabId: number, node: NodeRef): Pro
 }
 
 // type (spec 17.3, Type and key, items 1 to 4): the checks of the node, then a ref
-// gets DOM.focus, and a point is clicked, and the text goes to the focused node.
+// gets DOM.focus, and a point is clicked, and the text goes to the focused node. The
+// disabled check is in checkField, after the password check, so a disabled password
+// field also gives use_type_secret (the record of #175).
 const typeAction: ActStep = (session, call) => {
   const tabId = call.args.tab_id as number;
   const value = text(call.args.text);
-  const target = targetOf(tabId, call.args);
+  const target = targetOf(tabId, call.args, false);
   return actOn(session, call, async () => {
     if (target.node !== undefined) {
       await checkField(session, call, target, target.node);
@@ -371,15 +374,28 @@ function focusUnknownError(): ProtocolError {
   };
 }
 
-// The guard of the frame of the focused node, the target of a key with no target
+// The frames that the focused nodes of a unit own, other than its root: no frame when
+// the focus is on a node of the document itself.
+async function focusedFrames(session: CdpSession, tabId: number, unit: UnitTree, focused: AXNode[]): Promise<string[]> {
+  const frames: string[] = [];
+  for (const { parentId, backendDOMNodeId } of focused) {
+    if (parentId === undefined || backendDOMNodeId === undefined) continue;
+    const frameId = text((await describe(session, tabId, { sessionId: unit.sessionId, backendNodeId: backendDOMNodeId })).frameId);
+    if (frameId !== "") frames.push(frameId);
+  }
+  return frames;
+}
+
+// The guard of the frame of the focused node, before the first key event of key
 // (spec 17.3, Guard, item 1, and the record of #175): key events on the top session go
-// to the frame that has the focus (the I3 record). A frame of another site has a frame
-// session (I3), so with each frame session on a loopback host, every frame is local,
-// and nothing goes out. Else the walk starts at the tree of the top document: a focused
-// node that is not the root and owns a frame names the frame of the focus, which gets
-// the guard, and the walk goes on in its tree. A focused node of the document, or its
-// focused root, ends the walk. No focused node, or a frame with no tree of its own,
-// gives focusUnknownError.
+// to the frame that has the focus (the I3 record), also after the DOM.focus of a ref
+// that owns a frame. A frame of another site has a frame session (I3), so with each
+// frame session on a loopback host, every frame is local, and nothing goes out. Else
+// the walk starts at the tree of the top document: each focused node that is not the
+// root gets DOM.describeNode, and the frame that one of them owns has the focus. That
+// frame gets the guard, and the walk goes on in its tree. A unit with focused nodes
+// that own no frame has the focus. No focused node, two focused frames, or a frame
+// with no tree of its own gives focusUnknownError.
 async function guardFocus(session: CdpSession, tabId: number): Promise<void> {
   const sessions = stateOf(tabId)?.sessions.values() ?? [];
   if ([...sessions].every(({ frameId }) => localFrame(tabId, frameId))) return;
@@ -388,23 +404,18 @@ async function guardFocus(session: CdpSession, tabId: number): Promise<void> {
   // A frame owner leads to another unit, so the walk has at most one step for each.
   for (let step = 0; unit !== undefined && step < units.length; step++) {
     const focused = unit.nodes.filter((node) => statesOf(node).includes("focused"));
-    const inner = focused.find((node) => node.parentId !== undefined && node.backendDOMNodeId !== undefined);
-    if (inner === undefined) {
-      if (focused.length > 0) return;
-      break;
-    }
-    const node = { sessionId: unit.sessionId, backendNodeId: inner.backendDOMNodeId! };
-    const frameId = text((await describe(session, tabId, node)).frameId);
-    if (frameId === "") return;
-    guardFrame(tabId, frameId);
-    unit = units.find((entry) => entry.frameId === frameId);
+    const frames = await focusedFrames(session, tabId, unit, focused);
+    for (const frameId of frames) guardFrame(tabId, frameId);
+    if (frames.length === 0 && focused.length > 0) return;
+    if (frames.length !== 1) break;
+    unit = units.find((entry) => entry.frameId === frames[0]);
   }
   throw new ToolError(focusUnknownError());
 }
 
 // key (spec 17.3, Type and key, item 5): a ref gets the focus, a point is clicked, and
-// with no target the key goes to the focused node, after the guard of its frame. On
-// macOS the keyDown has the editing command of the chord.
+// the key goes to the focused node, after the guard of its frame. On macOS the keyDown
+// has the editing command of the chord.
 const keyAction: ActStep = (session, call) => {
   const tabId = call.args.tab_id as number;
   const modifiers = modifierMask(call.args.modifiers);
@@ -412,9 +423,9 @@ const keyAction: ActStep = (session, call) => {
   const commands = onMac() ? commandsOf(key.code, modifiers) : [];
   const target = call.args.ref === undefined && call.args.point === undefined ? undefined : targetOf(tabId, call.args);
   return actOn(session, call, async () => {
-    if (target === undefined) await guardFocus(session, tabId);
-    else if (target.node !== undefined) await focusRef(session, tabId, target);
-    else await clickAt(session, tabId, (await target.aim(session)).at);
+    if (target?.node !== undefined) await focusRef(session, tabId, target);
+    else if (target !== undefined) await clickAt(session, tabId, (await target.aim(session)).at);
+    await guardFocus(session, tabId);
     await pressKey(session, tabId, key, modifiers, commands);
   });
 };
