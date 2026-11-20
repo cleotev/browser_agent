@@ -525,6 +525,21 @@ function frameAttached(
   turnOn(tabId, sessionId, session.on).catch(() => {});
 }
 
+// A frame that attaches before its first navigation commits has an empty
+// `targetInfo.url` at Target.attachedToTarget, and its session sends no
+// Page.frameNavigated for that commit, because its Page.enable comes after it. The
+// session that auto-attached the target then reports the url with this event, with no
+// Target.setDiscoverTargets (the record of #201). Only the frame of a held frame session
+// takes it, so a same-process frame keeps the url of its Page.frameNavigated.
+function frameChanged(state: TabState, params: Params): void {
+  const info = objectOf(params.targetInfo);
+  const targetId = text(info.targetId);
+  const frame = state.frames.get(targetId);
+  if (info.type !== "iframe" || frame?.sessionId === undefined) return;
+  if (state.sessions.get(frame.sessionId)?.frameId !== targetId) return;
+  state.frames.set(targetId, { ...frame, url: text(info.url) });
+}
+
 // The child sessions go with their parent, because their own detach events come on
 // the parent session, which the router then no longer takes.
 function frameDetached(state: TabState, sessionId: string): void {
@@ -603,6 +618,9 @@ export function handleEvent(
       return;
     case "Target.detachedFromTarget":
       frameDetached(state, text(given.sessionId));
+      return;
+    case "Target.targetInfoChanged":
+      frameChanged(state, given);
       return;
     case "Page.frameDetached":
       frameRemoved(state, given);

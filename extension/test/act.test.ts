@@ -1978,6 +1978,43 @@ test("HOP a field in a frame gets DOM.describeNode and DOM.focus in the frame se
   assert.deepEqual(sent(run, KEY).filter(({ sessionId }) => sessionId !== undefined), [], "no key event on the frame session");
 });
 
+// The frame of framePage with the field "Frame name" (e3), attached as in the live run of
+// #201 (gate step G1, CC3, Chrome 158.0.8127.36): before its first navigation committed,
+// so Target.attachedToTarget has an empty url and its session sends no
+// Page.frameNavigated. The top session then reports `url` with Target.targetInfoChanged.
+async function lateFieldFrame(t: TestContext, url: string) {
+  const page = framePage();
+  page.docs.s1.nodes.push({ backend: 61, box: [50, 100, 200, 30], name: "INPUT" });
+  page.trees.s1 = rootAt(FRAME_URL, node("button", { name: "In frame", backend: 60 }), node("textbox", { name: "Frame name", backend: 61 }));
+  const run = await bootType(t, page);
+  await attachFrame(run, "s1", "");
+  run.chrome.debugger.emit(TAB, "Target.targetInfoChanged", { targetInfo: { targetId: "S1", type: "iframe", url, title: "", attached: true } });
+  await flush();
+  assert.deepEqual((await read(run)).result.page.items[2], { ref: "e3", role: "textbox", name: "Frame name", frame: "f1" });
+  return run;
+}
+
+test("HOP UC17 a frame that attached with an empty url takes the url of Target.targetInfoChanged, so type passes the guard of its frame and the keys go out", async (t) => {
+  const run = await lateFieldFrame(t, FRAME_URL);
+
+  const response = await act(run, "typed", { action: "type", ref: "e3", text: "ok" });
+
+  assert.equal(response.ok, true, JSON.stringify(response.error));
+  assert.deepEqual(sent(run, FOCUS_NODE).map(({ sessionId, params }) => ({ sessionId, params })), [{ sessionId: "s1", params: { backendNodeId: 61 } }]);
+  assert.equal(sent(run, KEY).length, 4);
+});
+
+test("a frame that Target.targetInfoChanged puts on example.com gives site_not_allowed, and no Input command is sent", async (t) => {
+  const run = await lateFieldFrame(t, AD_URL);
+
+  const response = await act(run, "typed", { action: "type", ref: "e3", text: "ok" });
+
+  assert.deepEqual(response.error, GUARD);
+  assert.deepEqual(sent(run, FOCUS), [], "the guard comes before focus emulation");
+  assert.deepEqual(sent(run, FOCUS_NODE), []);
+  assert.deepEqual(sent(run).filter(({ method }) => method.startsWith("Input.")), []);
+});
+
 test("a dialog that the first keyDown opens ends the type with the dialog, and no more key goes out", async (t) => {
   const run = await bootType(t, fieldPage());
   const dialog = dialogs(run);

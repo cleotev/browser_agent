@@ -342,6 +342,47 @@ test("frame events of the top and of each child session count, and frameNavigate
   });
 });
 
+// The live case of #201 (gate step G1, CC3, Chrome 158.0.8127.36): the frame attached
+// before its first navigation committed, with an empty url, its session sent no
+// Page.frameNavigated, and the top session reported the url 7 ms later.
+test("Target.targetInfoChanged of type iframe writes the url of the frame of a held frame session, and is no frame event", async (t) => {
+  const env = await bootCore(t);
+  await attached(env);
+  const { emit } = env.chrome.debugger;
+  emit(TAB, "Page.frameNavigated", { frame: { id: "S1", parentId: "TOP", loaderId: "L0", url: "about:blank" } });
+  env.chrome.debugger.attachFrame(TAB, "s1", { url: "" });
+  env.chrome.debugger.attachFrame(TAB, "s2", { url: FRAME_URL }, "s1");
+  await flush();
+  assert.deepEqual(env.mods.tabState.frameOf(TAB, "S1"), { url: "", parentId: "TOP", sessionId: "s1" });
+  const before = env.mods.tabState.frameEventCount(TAB);
+
+  emit(TAB, "Target.targetInfoChanged", { targetInfo: { targetId: "S1", type: "iframe", url: FRAME_URL, title: "", attached: true } });
+  emit(TAB, "Target.targetInfoChanged", { targetInfo: { targetId: "S2", type: "iframe", url: OTHER_SITE, attached: true } }, "s1");
+
+  assert.deepEqual(env.mods.tabState.frameOf(TAB, "S1"), { url: FRAME_URL, parentId: "TOP", sessionId: "s1" });
+  assert.equal(env.mods.tabState.frameOf(TAB, "S2").url, OTHER_SITE, "a nested frame takes the url from its parent session");
+  assert.equal(env.mods.tabState.frameEventCount(TAB), before);
+});
+
+test("Target.targetInfoChanged changes nothing for another type, a frame with no frame session, an unknown target or session, or a tab with no link", async (t) => {
+  const env = await bootCore(t);
+  await attached(env);
+  const { emit } = env.chrome.debugger;
+  emit(TAB, "Page.frameNavigated", { frame: { id: "SAME", parentId: "TOP", loaderId: "L1", url: LOCAL_URL } });
+  env.chrome.debugger.attachFrame(TAB, "s1", { url: "" });
+  await flush();
+  const before = structuredClone([...env.mods.tabState.stateOf(TAB).frames]);
+
+  emit(TAB, "Target.targetInfoChanged", { targetInfo: { targetId: "S1", type: "page", url: FRAME_URL } });
+  emit(TAB, "Target.targetInfoChanged", { targetInfo: { targetId: "SAME", type: "iframe", url: OTHER_SITE } });
+  emit(TAB, "Target.targetInfoChanged", { targetInfo: { targetId: "S9", type: "iframe", url: FRAME_URL } });
+  emit(TAB, "Target.targetInfoChanged", { targetInfo: { targetId: "S1", type: "iframe", url: FRAME_URL } }, "unknown-session");
+  emit(OTHER_TAB, "Target.targetInfoChanged", { targetInfo: { targetId: "S1", type: "iframe", url: FRAME_URL } });
+
+  assert.deepEqual([...env.mods.tabState.stateOf(TAB).frames], before);
+  assert.equal(env.mods.tabState.stateOf(OTHER_TAB), undefined);
+});
+
 const STALE = {
   code: "stale_ref",
   message: "The frame of this ref is gone.",

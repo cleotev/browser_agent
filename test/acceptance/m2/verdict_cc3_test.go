@@ -71,7 +71,7 @@ func TestCC3Reasons(t *testing.T) {
 	const (
 		typed    = "ev=input&id=frame-name&trusted=true&v=LBA-FRAME-1&n=5"
 		opener   = `"path":"/204?page=popup_open&ev=opener&n=3"`
-		typeArgs = `"action":"type","ref":"$frame_find.page.matches.0.ref","text":"LBA-FRAME-1"}`
+		typeArgs = `"action":"type","ref":"$frame_find.page.matches.1.ref","text":"LBA-FRAME-1"}`
 		firstRow = `[5] role=AXRadioButton depth=6 AXTitle="LBA blank" AXDescription="LBA blank - Part of group agent · cc3-frames"`
 		linkRow  = `[6] role=AXRadioButton depth=6 AXTitle="LBA nav_target" AXDescription="LBA nav_target - Part of group agent · cc3-frames"`
 		popupWin = `[11] role=AXWindow depth=1 AXTitle="LBA popup"`
