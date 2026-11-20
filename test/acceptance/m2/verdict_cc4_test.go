@@ -123,7 +123,8 @@ func TestCC4ControlReasons(t *testing.T) {
 			want: "the read_page of cc4-bravo after Resume returned stopped with no items, want items"},
 		{name: "resumed read empty", step: 5, line: callLine(5, "read_page", cc4NoItems), want: "after Resume returned a result with no items"},
 		{name: "resumed read with no line", step: 5, want: "the read_page of cc4-bravo after Resume: no line at step 5"},
-		// The AX reads: the bar before and after the Stop, and the badge.
+		// The AX reads: the bar before and after the Stop. The badge is in the images, so
+		// the verdict reads no badge.ax (the sample has the form of Chrome 158, no STOP).
 		{name: "bar stays", file: cc4BarFile, old: "\n[4]", new: new("\n" + cc4CancelAX + "\n[4]"),
 			want: "the debugger bar is still there after the Stop"},
 		{name: "a cancel button by its description", file: cc4BarFile, old: "\n[4]", new: new("\n[6] role=AXButton depth=9 AXDescription=\"cancel\"\n[4]"),
@@ -132,9 +133,8 @@ func TestCC4ControlReasons(t *testing.T) {
 		{name: "no bar before on the seed", file: cc4BeforeFile, old: cc4CancelAX + "\n", new: new(""),
 			want: "no debugger bar in before.ax on the profile with the seed"},
 		{name: "no bar before with no seed", file: cc4BeforeFile, old: cc4CancelAX + "\n", new: new(""), noSeed: true},
-		{name: "badge with no STOP", file: cc4BadgeFile, old: ` AXDescription="STOP"`, new: new(""),
-			want: "the AX read of the toolbar button has no STOP"},
-		{name: "badge STOPPED is no STOP", file: cc4BadgeFile, old: `"STOP"`, new: new(`"STOPPED"`), want: "has no STOP"},
+		{name: "no badge.ax", file: "badge.ax", new: nil},
+		{name: "an empty badge.ax", file: "badge.ax", new: new("")},
 		// A part that the script could not finish, and a missing file.
 		{name: "the script failed", file: cc4FailFile, new: new("uidrive key exited with 3\n"), want: "the script: uidrive key exited with 3"},
 		{name: "no bar file", file: cc4BarFile, new: nil, want: "no file bar.ax"},
@@ -188,7 +188,18 @@ func TestCC4T18Reasons(t *testing.T) {
 		{name: "pass"},
 		// The bind prompt: in its own window, with the panel closed, and a Confirm that pairs.
 		{name: "prompt in the browser window", part: "noseed/bind", file: CC4PromptFile, old: `depth=1 AXTitle="LBA"`, new: new(`depth=1 AXTitle="LBA buttons"`),
-			want: `noseed: the Confirm of the bind prompt is in the window "LBA buttons", want the extension window "LBA"`},
+			want: `noseed: the Confirm of the bind prompt is in the window "LBA buttons", want the extension window "LBA" or "LBA - <profile name>"`},
+		// Chrome 158 adds the profile name to the title of the prompt window (G2, 2026-11-20).
+		{name: "prompt with the profile name of Default", part: "seed/bind", file: CC4PromptFile, old: `depth=1 AXTitle="LBA"`, new: new(`depth=1 AXTitle="LBA - Your Chrome"`)},
+		{name: "prompt with the profile name of Profile 2", part: "noseed/bind", file: CC4PromptFile, old: `depth=1 AXTitle="LBA"`, new: new(`depth=1 AXTitle="LBA - Person 2"`)},
+		{name: "a browser tab titled LBA", part: "noseed/bind", file: CC4PromptFile, old: `depth=1 AXTitle="LBA"`, new: new(`depth=1 AXTitle="LBA - Google Chrome - Person 2"`),
+			want: `noseed: the Confirm of the bind prompt is in the window "LBA - Google Chrome - Person 2", want`},
+		{name: "a browser tab titled LBA with one profile", part: "seed/bind", file: CC4PromptFile, old: `depth=1 AXTitle="LBA"`, new: new(`depth=1 AXTitle="LBA - Google Chrome"`),
+			want: `seed: the Confirm of the bind prompt is in the window "LBA - Google Chrome", want`},
+		{name: "another window with a profile name", part: "noseed/bind", file: CC4PromptFile, old: `depth=1 AXTitle="LBA"`, new: new(`depth=1 AXTitle="LBA buttons - Person 2"`),
+			want: `noseed: the Confirm of the bind prompt is in the window "LBA buttons - Person 2", want`},
+		{name: "an empty profile name", part: "noseed/bind", file: CC4PromptFile, old: `depth=1 AXTitle="LBA"`, new: new(`depth=1 AXTitle="LBA - "`),
+			want: `noseed: the Confirm of the bind prompt is in the window "LBA - ", want`},
 		{name: "prompt in the side panel", part: "seed/bind", file: CC4PromptFile, old: "[6] role=AXWindow depth=1 AXTitle=\"New Tab\"\n",
 			new: new("[6] role=AXWindow depth=1 AXTitle=\"New Tab\"\n" + cc4PanelAX), want: "seed: the side panel was open at the bind prompt"},
 		{name: "no Confirm", part: "seed/bind", file: CC4PromptFile, old: `[4] role=AXButton depth=6 AXTitle="Confirm" frame=600,400,80,30` + "\n",
@@ -239,7 +250,7 @@ func TestCC4ProfileLines(t *testing.T) {
 	}
 	// A run that stopped before a part has no folder of it.
 	lines, _, pass = CC4ProfileLines(t.TempDir(), CC4Seed)
-	if pass || lines[0] != "CC4-menu-seed FAIL no file a.json; no file a.out; no file b.json; no file b.out; no file audit.jsonl; no file press.txt; no file before.ax; no file bar.ax; no file badge.ax" {
+	if pass || lines[0] != "CC4-menu-seed FAIL no file a.json; no file a.out; no file b.json; no file b.out; no file audit.jsonl; no file press.txt; no file before.ax; no file bar.ax" {
 		t.Errorf("no folder: lines %q, pass %t", lines, pass)
 	}
 }

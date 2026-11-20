@@ -14,8 +14,8 @@
 # "Stop agent"), the shortcut (key ctrl+shift+s), or the panel button "Stop agent"
 # (click-on), one per part.
 # Exit: both open waits return stopped less than 1 s after the press. The debugger bar
-# is gone and the toolbar button reads STOP (AX reads). The next read_page returns
-# stopped. After Resume, read_page returns items.
+# is gone (AX reads), and the toolbar button shows STOP (the image of the part, for the
+# image judge). The next read_page returns stopped. After Resume, read_page returns items.
 # Broken looks like: the wait runs to 20 s and returns met: false, or the next call
 # attaches again before Resume.
 #
@@ -31,7 +31,8 @@
 # closed, an AX read of the prompt, and Confirm. The panel part comes last, because it
 # opens the side panel. A part that fails writes fail.txt in its folder, and the next part
 # runs. The menu and key parts resume with the menu item "Resume agent", and the panel
-# part with the panel button "Resume agent". A part that fails after its Stop and before
+# part with the panel button "Resume agent", and each waits until browser_status no
+# longer reads stopped before its next call. A part that fails after its Stop and before
 # its Resume leaves the agent stopped, so the parts after it fail at their tab_open, and
 # the first fail.txt names the cause.
 #
@@ -54,10 +55,16 @@
 #   fires the command, and AXShowMenu on the pinned toolbar button opens the menu with
 #   "Stop agent", whose press fires. menu.txt of each menu part has the exit of each
 #   AXShowMenu: G3 saw exit 1 (AXError -25204) with the menu open all the same.
-# - That Chrome puts the badge text in the AX text of the toolbar button is unverified.
-#   badge.ax and the image cc4-<profile>-<control>-stopped.png of each part decide it.
-# - The AXWindow title of the window of the bind prompt is the title of prompt.html, LBA,
-#   unverified. prompt.ax and t18-prompt-<profile>.png decide it.
+# - The badge text is not in the AX text of the toolbar button (verified on G2,
+#   2026-11-20, Chrome 158.0.8127.36: its AXTitle and AXDescription hold only the lines of
+#   the clients). So the image cc4-<profile>-<control>-stopped.png of each part proves
+#   STOP, for the image judge (test/acceptance/M2.1.md, Window images). badge.ax stays as
+#   a record, and the verdict does not read it.
+# - Chrome adds the profile name to the AXWindow title of the window of the bind prompt
+#   (verified on G2, 2026-11-20, Chrome 158.0.8127.36): "LBA - Your Chrome" on Default
+#   and "LBA - Person 2" on Profile 2. Its web area has the title of prompt.html, LBA, and
+#   a browser window reads "<page> - Google Chrome - <profile>". The verdict takes LBA
+#   alone or with that suffix. prompt.ax and t18-prompt-<profile>.png are the records.
 # - The AX role of a tab in the strip is AXRadioButton or AXTab (G3); this script reads
 #   whole trees, and the dumps show which one Chrome used.
 # - The badge colors [0, 0, 0, 0] of the other states give back the colors of Chrome
@@ -105,10 +112,11 @@ CC4_NOSEED_PROFILE='Profile 2'
 CC4_PAGE=m2/buttons.html
 CC4_KEY=ctrl+shift+s # The shortcut stop-agent, MacCtrl+Shift+S.
 CC4_CONTROLS='menu key panel'
-# The tests lower these three by text, so each keeps its exact form.
+# The tests lower these four by text, so each keeps its exact form.
 CC4_POLL=0.25
 CC4_SETTLE=1   # After both start lines, so each request is open and the bar shows in before.ax.
 CC4_BAR_WAIT=7 # From the end of the press: the debugger bar stays 5 s after the last detach (spec 17.1).
+CC4_RESUME_TRIES=20 # CC4_POLL apart: the browser_status reads after a Resume, each a new daemon.
 CC4_TRIES=60   # CC4_POLL apart: the audit start lines of both waits.
 CC4_DOWN_TRIES=4000 # About 10 s of polls with no sleep: the mousedown report of a drag.
 CC4_PRESS_TRIES=4
@@ -337,15 +345,40 @@ cc4_press() {
   printf '%s %s\n' "$start" "$(cc4_now)" > "$1/press.txt"
 }
 
+# cc4_stop_is <probe> <true|false> is true when browser_status reads the stop state as want
+# (spec 17.3, Stop, item 3): the signal that a press of a kill control took effect. cc7.sh
+# uses it too, with its own probe name.
+cc4_stop_is() {
+  local block
+  cc1_once "$1" "$CC2_STATUS"
+  block=$(cc1_block "$1" 1) || return 1
+  printf '%s\n' "$block" | /usr/bin/jq -e --argjson want "$2" '(.result.stopped // false) == $want' > /dev/null
+}
+
+# cc4_resumed waits until browser_status no longer reads stopped, up to CC4_RESUME_TRIES
+# reads CC4_POLL apart. The press of Resume returns before the worker clears the stop
+# state: on G2 (2026-11-20, Chrome 158.0.8127.36) a read_page right after the press still
+# returned stopped, and a call 0.4 s later did not.
+cc4_resumed() {
+  local n=1
+  until cc4_stop_is cc4-stop false; do
+    [ "$n" -lt "$CC4_RESUME_TRIES" ] || m1_fail "browser_status still reads stopped: true after Resume"
+    n=$((n + 1))
+    sleep "$CC4_POLL"
+  done
+}
+
 # cc4_resume <part folder> <control> <client>: the panel part resumes in the panel, and the
-# others in the menu, so the panel stays closed. The shortcut only stops.
+# others in the menu, so the panel stays closed. The shortcut only stops. It returns once
+# the Resume took effect, so the next call of the part does not meet the stop.
 cc4_resume() {
   if [ "$2" = panel ]; then
     cc2_click "Resume agent"
-    return 0
+  else
+    cc4_menu "$1" "$3"
+    cc4_item "Resume agent"
   fi
-  cc4_menu "$1" "$3"
-  cc4_item "Resume agent"
+  cc4_resumed
 }
 
 # cc4_dump <part folder> <name> saves the whole tree as <name>.ax in the part folder. A
@@ -402,8 +435,8 @@ cc4_open_waits() {
 # writes fail.txt there. A failed part stops its probes by their trap, and the next part
 # runs.
 cc4_part() {
-  local d=$1/$2 fn=$3 rc
-  shift 3
+  local d=$1/$2 part=$2 fn=$3 rc
+  shift 3 # Now $2 is an argument of the part or unset (set -u), so the NOTE line reads part.
   mkdir -p -- "$d"
   set +e
   (
@@ -415,7 +448,7 @@ cc4_part() {
   set -e
   [ "$rc" = 0 ] && return 0
   [ -s "$d/fail.txt" ] || printf 'the part exited with %s\n' "$rc" > "$d/fail.txt"
-  printf 'NOTE %s %s: %s\n' "$CC4_TAG" "$2" "$(cat -- "$d/fail.txt")"
+  printf 'NOTE %s %s: %s\n' "$CC4_TAG" "$part" "$(cat -- "$d/fail.txt")"
 }
 
 # cc4_bind <part folder> <profile> is the bind prompt of T18. browser_status first holds

@@ -1,1 +1,1 @@
-role=AXPopUpButton depth=5 AXTitle="cc4-alpha: /gate/bin/probe\ncc4-bravo: /gate/bin/probe" AXDescription="STOP" frame=900,60,28,28
+role=AXPopUpButton depth=9 AXTitle="cc4-alpha: /gate/bin/probe\ncc4-bravo: /gate/bin/probe" AXDescription="cc4-alpha: /gate/bin/probe\ncc4-bravo: /gate/bin/probe" frame=1078,120,34,34

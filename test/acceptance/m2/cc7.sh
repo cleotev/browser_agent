@@ -417,18 +417,10 @@ cc7_cancel() {
   cc7_end "$d" "$name" "$at"
 }
 
-# cc7_stop_is <true|false> is true when browser_status reads the stop state as want (spec
-# 17.3, Stop, item 3): the signal that a press of the menu took effect, so the menu opens
-# again only when its item has the new title.
-cc7_stop_is() {
-  local block
-  cc1_once cc7-stop "$CC2_STATUS"
-  block=$(cc1_block cc7-stop 1) || return 1
-  printf '%s\n' "$block" | /usr/bin/jq -e --argjson want "$1" '(.result.stopped // false) == $want' > /dev/null
-}
-
 # cc7_resume: a Stop by the menu with the confirm open, Resume, the read and the answer.
-# The person answers the confirm when act dialog cannot (Dialogs, item 7).
+# The person answers the confirm when act dialog cannot (Dialogs, item 7). cc4_stop_is
+# waits for each press of the menu to take effect, so the menu opens again only when its
+# item has the new title.
 cc7_resume() {
   local d=$1 name=cc7-resume at log=$LBA_GATE_OUT/server.log logged code
   at=$(cc4_size "$(cc7_audit)")
@@ -437,10 +429,10 @@ cc7_resume() {
   cc7_reply "$name" 3
   cc4_menu "$d" "$name"
   cc4_item "Stop agent"
-  cc5_until cc7_stop_is true || m1_fail "browser_status does not read stopped: true after the Stop"
+  cc5_until cc4_stop_is cc7-stop true || m1_fail "browser_status does not read stopped: true after the Stop"
   cc4_menu "$d" "$name"
   cc4_item "Resume agent"
-  cc5_until cc7_stop_is false || m1_fail "browser_status still reads stopped: true after Resume"
+  cc5_until cc4_stop_is cc7-stop false || m1_fail "browser_status still reads stopped: true after Resume"
   : > "$d/go"
   cc7_reply "$name" 6
   code=$(cc1_field "$name" 6 '.code // empty')

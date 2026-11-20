@@ -405,7 +405,8 @@ func TestM2RecordForm(t *testing.T) {
 			t.Errorf("%s: rows %v, want %v", table.heading, ids, table.steps)
 		}
 	}
-	for _, image := range []string{"a1-ready.png", "cc3-popup-group.png", "b1-bound.png", "a2-warning.png", "a3-stopped.png", "uc29-disconnected-chip.png"} {
+	for _, image := range []string{"a1-ready.png", "cc3-popup-group.png", "b1-bound.png", "a2-warning.png", "a3-stopped.png", "uc29-disconnected-chip.png",
+		"cc4-seed-menu-stopped.png", "cc4-seed-key-stopped.png", "cc4-noseed-menu-stopped.png", "cc4-noseed-key-stopped.png", "cc4-noseed-panel-stopped.png"} {
 		if !strings.Contains(text, "`"+image+"`") {
 			t.Errorf("the record form has no image %s", image)
 		}

@@ -25,11 +25,12 @@ const cc4Script = "m2/cc4.sh"
 var cc4IDs = []string{"CC4-menu-seed", "CC4-key-seed", "CC4-panel-seed", "CC4-menu-noseed", "CC4-key-noseed", "CC4-panel-noseed", "T18", "UC34", "CC4"}
 
 // cc4Copy writes a copy of cc4.sh with the pairs applied, as chainCopy. The copy waits
-// for no bar and polls faster, because a stub takes no time.
+// for no bar, polls faster, and reads browser_status 3 times at most after a Resume,
+// because a stub takes no time.
 func cc4Copy(t *testing.T, pairs ...string) string {
 	t.Helper()
 	return chainCopy(t, cc4Script, append([]string{"CC4_POLL=0.25", "CC4_POLL=0.05", "CC4_SETTLE=1 ", "CC4_SETTLE=0 ",
-		"CC4_BAR_WAIT=7 ", "CC4_BAR_WAIT=0 "}, pairs...)...)
+		"CC4_BAR_WAIT=7 ", "CC4_BAR_WAIT=0 ", "CC4_RESUME_TRIES=20 ", "CC4_RESUME_TRIES=3 "}, pairs...)...)
 }
 
 // cc4Stubs returns the stubs of cc2Stubs with cc4stub.sh as scratch, uidrive, and probe in
@@ -126,6 +127,50 @@ func TestCC4ScriptRule(t *testing.T) {
 	}
 }
 
+// TestCC4Part runs cc4_part in one shell with set -eu, as a step runs its parts (#203): a
+// part that fails by m1_fail, then one that exits with no reason and no argument after its
+// function (the form of cc7.sh), then one that passes. Each failed part prints its NOTE
+// line from its fail.txt, and the next part runs. The NOTE line once read $2 after shift
+// 3, so set -u ended the step at the first failed part.
+func TestCC4Part(t *testing.T) {
+	t.Parallel()
+	script, err := filepath.Abs(cc4Script)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	shell := `set -eu
+. "$1"
+CC4_TAG=seed
+cc4_t_fails() { m1_fail "uidrive press of the part ${1##*/} exited with $2"; }
+cc4_t_exits() { return 3; }
+cc4_t_runs() { : > "$1/ran"; }
+cc4_part "$2" menu cc4_t_fails 4
+cc4_part "$2" key cc4_t_exits
+cc4_part "$2" panel cc4_t_runs
+echo 'the step goes on'
+`
+	out, err := exec.Command("/bin/bash", "-c", shell, "cc4-part", script, dir).CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	want := "NOTE seed menu: uidrive press of the part menu exited with 4\nNOTE seed key: the part exited with 3\nthe step goes on\n"
+	if string(out) != want {
+		t.Errorf("output\n%s\nwant\n%s", out, want)
+	}
+	for part, want := range map[string]string{"menu": "uidrive press of the part menu exited with 4", "key": "the part exited with 3"} {
+		if got := strings.TrimSpace(cc2Read(t, filepath.Join(dir, part, "fail.txt"))); got != want {
+			t.Errorf("%s/fail.txt %q, want %q", part, got, want)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "panel", "ran")); err != nil {
+		t.Errorf("the part after the failed ones did not run: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "panel", "fail.txt")); err == nil {
+		t.Error("the part that passed has a fail.txt")
+	}
+}
+
 // cc4WantDry checks the parts of a dry run that m1WantDryRun does not: the tool line, the
 // calls of each client, the minimal payload of the waits, and no claim line. The real
 // probe takes each list.
@@ -205,7 +250,9 @@ func cc4Claims(t *testing.T, out string) []string {
 // TestCC4StubRun runs the real path of the script on the stubs with the real cc4verdict:
 // the PASS run, the two broken cases of the claim, a profile with no seed where the bar
 // is not held back, a drag that releases before the Stop and then a good try, a release
-// that never comes, and a missing verdict tool.
+// that never comes, a Resume that takes effect only after the press returns (as on G2)
+// and one that never does, and a missing verdict tool. The stubs read as Chrome 158: no
+// badge text in AX, and the profile name in the title of the prompt window.
 func TestCC4StubRun(t *testing.T) {
 	t.Parallel()
 	verdict, err := repo.Build(t.TempDir(), "./test/acceptance/m2/cmd/cc4verdict")
@@ -216,9 +263,11 @@ func TestCC4StubRun(t *testing.T) {
 		name, mode string
 		code       int
 		fail       map[string]string // The FAIL lines, by id, with a text that each has.
+		note       string            // A line of the output.
+		reads      int               // The browser_status reads of cc4-stop for each Resume press.
 		noVerdict  bool
 	}{
-		{name: "pass"},
+		{name: "pass", reads: 1},
 		{name: "met false", mode: "cc4-met-false", code: 1, fail: cc4Fails("the wait_for of cc4-bravo returned met: false",
 			"T18", "CC4-menu-seed failed", "CC4", strings.Join(cc4IDs[:6], ", ")+" failed")},
 		{name: "attach before resume", mode: "cc4-attach", code: 1, fail: cc4Fails("the read_page of cc4-alpha before Resume returned items",
@@ -228,6 +277,14 @@ func TestCC4StubRun(t *testing.T) {
 		{name: "press late", mode: "cc4-press-late"},
 		{name: "press stays", mode: "cc4-press-stays", code: 1,
 			fail: map[string]string{"UC34": "UC34 FAIL try-1: no report after the press shows the button up"}},
+		// The script waits for each Resume, so the read after it gets items.
+		{name: "resume late", mode: "cc4-resume-late", reads: 2},
+		// The first Resume never takes effect: its part fails at the limit of the wait with a
+		// NOTE line, and the next parts run. The key part finds the agent still stopped.
+		{name: "resume never", mode: "cc4-resume-never", code: 1, note: "NOTE seed menu: browser_status still reads stopped: true after Resume",
+			fail: map[string]string{"CC4-menu-seed": "the script: browser_status still reads stopped: true after Resume",
+				"CC4-key-seed": "the wait_for of cc4-alpha ended", "T18": "CC4-menu-seed failed; CC4-key-seed failed",
+				"CC4": "CC4-menu-seed, CC4-key-seed failed"}},
 		{name: "no verdict tool", code: 1, noVerdict: true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -259,10 +316,30 @@ func TestCC4StubRun(t *testing.T) {
 					t.Errorf("line %q, want %s with %q", claims[i], map[bool]string{false: "PASS", true: "FAIL"}[failed], want)
 				}
 			}
+			if c.note != "" && !strings.Contains(r.out, "\n"+c.note+"\n") {
+				t.Errorf("no line %q:\n%s", c.note, r.out)
+			}
+			if c.reads != 0 {
+				reads, resumes := cc4Count(r.log, "/cc4-stop.json "), cc4Count(r.log, "Resume agent")
+				if resumes == 0 || reads != c.reads*resumes {
+					t.Errorf("%d reads of cc4-stop for %d Resume presses, want %d each", reads, resumes, c.reads)
+				}
+			}
 			cc4WantRun(t, r, dir)
 			cc4WantMode(t, c.mode, dir)
 		})
 	}
+}
+
+// cc4Count returns the count of the lines of a stub log that have the text.
+func cc4Count(log []string, text string) int {
+	n := 0
+	for _, line := range log {
+		if strings.Contains(line, text) {
+			n++
+		}
+	}
+	return n
 }
 
 // cc4Fails returns the FAIL text of each control id, the first six of cc4IDs, and the
@@ -332,8 +409,12 @@ func cc4WantMode(t *testing.T, mode, dir string) {
 			}
 		}
 		for _, control := range m2.CC4Controls {
+			part := filepath.Join(ev, tag, control)
+			if _, err := os.Stat(filepath.Join(part, "fail.txt")); err == nil {
+				continue // A part that the script could not finish keeps only its reason.
+			}
 			for _, name := range m2.CC4ControlFiles {
-				if _, err := os.Stat(filepath.Join(ev, tag, control, name)); err != nil {
+				if _, err := os.Stat(filepath.Join(part, name)); err != nil {
 					t.Error(err)
 				}
 			}
