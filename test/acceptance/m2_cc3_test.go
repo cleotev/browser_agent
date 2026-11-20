@@ -3,7 +3,6 @@
 package acceptance
 
 import (
-	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -145,7 +144,6 @@ func cc3WantDry(t *testing.T, out string) {
 			steps[save] = i + 1
 		}
 	}
-	cc3WantTextbox(t, calls)
 	script := cc2Read(t, cc3Script)
 	for save, def := range map[string]string{"popup_click": "CC3_POPUP_STEP", "status": "CC3_LAST_STEP"} {
 		if !strings.Contains(script, "\n"+def+"="+strconv.Itoa(steps[save])+" ") {
@@ -155,69 +153,6 @@ func cc3WantDry(t *testing.T, out string) {
 	lists := t.TempDir()
 	cc2Write(t, filepath.Join(lists, "calls.json"), cc3SampleList(t, lists), 0o600)
 	m1WantListsRun(t, lists, 1)
-}
-
-// cc3WantTextbox walks the ref of the type through the find of the pass sample, which
-// has the matches of G1 on Chrome 158.0.8127.36 (#201): the StaticText of the label
-// first, then the textbox. The type must take the textbox, not the label text.
-func cc3WantTextbox(t *testing.T, calls []map[string]any) {
-	t.Helper()
-	stepOf := func(save string) int {
-		return slices.IndexFunc(calls, func(c map[string]any) bool { return c["save"] == save }) + 1
-	}
-	step := stepOf("frame_type")
-	if step == 0 {
-		t.Fatal("no step frame_type in the calls")
-	}
-	args, _ := calls[step-1]["args"].(map[string]any)
-	ref, _ := args["ref"].(string)
-	path := strings.Split(strings.TrimPrefix(ref, "$"), ".")
-	if len(path) < 3 || path[len(path)-1] != "ref" || stepOf(path[0]) == 0 {
-		t.Fatalf("the type takes the ref %q, want $<save of a find>...ref", ref)
-	}
-	var value any = cc3SampleBlock(t, stepOf(path[0]))
-	for _, key := range path[1 : len(path)-1] {
-		switch v := value.(type) {
-		case map[string]any:
-			value = v[key]
-		case []any:
-			i, err := strconv.Atoi(key)
-			if err != nil || i < 0 || i >= len(v) {
-				t.Fatalf("the ref %q has no index %q in the sample", ref, key)
-			}
-			value = v[i]
-		default:
-			t.Fatalf("the ref %q walks past a value at %q in the sample", ref, key)
-		}
-	}
-	if item, _ := value.(map[string]any); item["role"] != "textbox" || item["name"] != "Frame name" {
-		t.Errorf("the type takes %q, the item %v of the sample, want the textbox Frame name", ref, value)
-	}
-}
-
-// cc3SampleBlock returns the text block of a step in the probe output of the pass sample.
-func cc3SampleBlock(t *testing.T, step int) map[string]any {
-	t.Helper()
-	for line := range strings.Lines(cc2Read(t, filepath.Join(cc3Samples, "pass", m2.CC3ProbeFile))) {
-		var l struct {
-			Step int    `json:"step"`
-			Kind string `json:"kind"`
-			Text string `json:"text"`
-		}
-		if err := json.Unmarshal([]byte(line), &l); err != nil {
-			t.Fatal(err)
-		}
-		if l.Step != step || l.Kind != "call" {
-			continue
-		}
-		var block map[string]any
-		if err := json.Unmarshal([]byte(l.Text), &block); err != nil {
-			t.Fatalf("step %d of the pass sample: %v", step, err)
-		}
-		return block
-	}
-	t.Fatalf("no call line of step %d in the pass sample", step)
-	return nil
 }
 
 // TestCC3DryRun runs --dry-run with and without M1_BIN, and GATE_DRY_RUN=1 with no

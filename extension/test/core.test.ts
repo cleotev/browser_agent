@@ -371,10 +371,13 @@ test("Target.targetInfoChanged changes nothing for another type, a frame with no
   emit(TAB, "Page.frameNavigated", { frame: { id: "SAME", parentId: "TOP", loaderId: "L1", url: LOCAL_URL } });
   env.chrome.debugger.attachFrame(TAB, "s1", { url: "" });
   await flush();
+  // A same-process frame in the frame session s1: it has the session, but is not its root.
+  emit(TAB, "Page.frameNavigated", { frame: { id: "IN_S1", parentId: "S1", loaderId: "L2", url: FRAME_URL } }, "s1");
   const before = structuredClone([...env.mods.tabState.stateOf(TAB).frames]);
 
   emit(TAB, "Target.targetInfoChanged", { targetInfo: { targetId: "S1", type: "page", url: FRAME_URL } });
   emit(TAB, "Target.targetInfoChanged", { targetInfo: { targetId: "SAME", type: "iframe", url: OTHER_SITE } });
+  emit(TAB, "Target.targetInfoChanged", { targetInfo: { targetId: "IN_S1", type: "iframe", url: OTHER_SITE } }, "s1");
   emit(TAB, "Target.targetInfoChanged", { targetInfo: { targetId: "S9", type: "iframe", url: FRAME_URL } });
   emit(TAB, "Target.targetInfoChanged", { targetInfo: { targetId: "S1", type: "iframe", url: FRAME_URL } }, "unknown-session");
   emit(OTHER_TAB, "Target.targetInfoChanged", { targetInfo: { targetId: "S1", type: "iframe", url: FRAME_URL } });

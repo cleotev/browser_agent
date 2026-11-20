@@ -155,15 +155,16 @@ cc3_click() { cc3_call act "\"action\":\"click\",\"ref\":\"\$$1.page.matches.0.r
 
 # cc3_list prints the calls of the client, all on the first tab. Step CC3_POPUP_STEP is
 # the popup click, and the wait for popup.go after it holds the navigate to blank.html.
-# The type takes match 1 of Frame name, the textbox: match 0 is the StaticText of its
-# label, which comes first in the tree (G1, 2026-11-20, Chrome 158.0.8127.36, #201). The
-# first match of New tab is the link New tab, which has no rel=opener (I10 followed both
-# links). tab_list has no args, and browser_status, step CC3_LAST_STEP, comes last.
+# The type takes item 0 of the interactive read, the textbox Frame name, by its index, as
+# the rows of m2_chrome.sh do, and cc3verdict checks that item. A find of Frame name also
+# matches the StaticText of its label, first (G1, 2026-11-20, Chrome 158.0.8127.36, #201).
+# The first match of New tab is the link New tab, which has no rel=opener (I10 followed
+# both links). tab_list has no args, and browser_status, step CC3_LAST_STEP, comes last.
 cc3_list() {
   printf '{"call":"tab_open","args":{"url":"%s"},"timeout":"40s","save":"tab"}' "$(cc1_page m2/frame_top.html)"
   printf ',%s' \
     "$(cc3_call read_page '"filter":"interactive"' frame_read)" "$(cc3_find 'Frame name' frame_find)" \
-    "$(cc3_call act '"action":"type","ref":"$frame_find.page.matches.1.ref","text":"LBA-FRAME-1"' frame_type)" \
+    "$(cc3_call act '"action":"type","ref":"$frame_read.page.items.0.ref","text":"LBA-FRAME-1"' frame_type)" \
     "$(cc3_nav m2/popup_open.html popup_nav)" "$(cc3_find 'Open popup' popup_find)" "$(cc3_click popup_find popup_click)" \
     "{\"wait_file\":\"$LBA_GATE_OUT/cc3/popup.go\",\"timeout\":\"120s\"}" \
     "$(cc3_nav m2/blank.html link_nav)" "$(cc3_find 'New tab' link_find)" "$(cc3_click link_find link_click)" \
