@@ -8,9 +8,8 @@
 # $M1STUB_MODE selects one case, and m1stub.sh has none of these names:
 #   cc4-met-false    the wait_for of cc4-bravo ends with met: false, the broken case
 #   cc4-attach       the read_page before Resume returns items, the other broken case
-#   cc4-noseed-bar   the debugger bar shows on Profile 2 too, so nothing holds it back
 #   cc4-varseed      the home has a variations seed before the steps, so the start of
-#                    Profile 2 applies it
+#                    Profile 2 applies it and nothing holds the debugger bar back
 #   cc4-press-late   the first drag of UC34 releases at its end point before the Stop
 #   cc4-press-stays  no release reaches buttons.html after the Stop
 #   cc4-resume-never the Resume in the panel on Default (the last part of CC4-seed) never
@@ -24,11 +23,11 @@
 # Profile 2), cc4-varseed (the home has a variations seed: a normal start of this home
 # ran, or the mode cc4-varseed set it at prepare), cc4-applied (this Chrome applies the
 # variations seed, so the bar of the session restore does not show; spec 12.1, Chrome
-# 158), and live-<client> (the client has a tab). The flagged setups do not change
-# cc4-varseed or cc4-applied. scratch stop ends them all but cc4-varseed and the live
-# files, as a new Chrome would. A stub sends no signal. The tree has the form of Chrome
-# 158 (G2, 2026-11-20): the profile name in the title of each window. A tool call while
-# stopped returns stopped, as the extension does.
+# 158), and live-<client> (the client has a tab). The flagged setups fetch no variations
+# seed (spec 12.1). scratch stop ends them all but cc4-varseed and the live files, as a
+# new Chrome would. A stub sends no signal. The tree has the form of Chrome 158 (G2,
+# 2026-11-20): the profile name in the title of each window. A tool call while stopped
+# returns stopped, as the extension does.
 set -eu
 
 dir=$M1STUB_DIR
@@ -88,13 +87,14 @@ toolbar() {
 }
 
 # tree prints a whole read of the window: the debugger bar while an agent call is
-# attached on a profile with the seed, or on any profile of a Chrome that applies the
-# variations seed, the side panel when it is open, and the window of the bind prompt.
+# attached, the side panel when it is open, and the window of the bind prompt. On Profile
+# 2 the bar of the session restore holds the debugger bar back, unless this Chrome
+# applies the variations seed.
 tree() {
   echo '[0] role=AXApplication depth=0 AXTitle="Google Chrome"'
   echo "[1] role=AXWindow depth=1 AXTitle=\"New Tab - Google Chrome - $(profile)\""
   echo '[2] role=AXPopUpButton depth=5 AXTitle="cc4-alpha: /gate/bin/probe" frame=900,60,28,28'
-  if ! stopped && { [ ! -e "$dir/cc4-noseed" ] || [ -e "$dir/cc4-applied" ] || [ "$mode" = cc4-noseed-bar ]; }; then
+  if ! stopped && { [ ! -e "$dir/cc4-noseed" ] || [ -e "$dir/cc4-applied" ]; }; then
     echo '[3] role=AXButton depth=9 AXTitle="Cancel" frame=1178,153,60,24'
   fi
   [ ! -e "$dir/cc4-panel" ] || echo '[4] role=AXButton depth=8 AXDescription="Close Side Panel"'
@@ -250,7 +250,10 @@ client() {
 case ${0##*/} in
   scratch)
     case $1 in
-      prepare) [ "$mode" != cc4-varseed ] || : > "$dir/cc4-varseed" ;;
+      prepare)
+        rm -f "$dir/cc4-varseed" # A real prepare makes a clean home.
+        [ "$mode" != cc4-varseed ] || : > "$dir/cc4-varseed"
+        ;;
       start)
         # The first normal start of the home fetches the variations seed, and each later
         # start applies it.

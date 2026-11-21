@@ -240,20 +240,16 @@ func TestCC4PromptWindow(t *testing.T) {
 	}
 }
 
-// TestCC4ProfileLines checks that seed prints T18 and noseed does not: cc4.sh runs
-// CC4-seed last, so the verdict of seed reads the folders of both profiles.
+// TestCC4ProfileLines checks that each profile gives only its three control lines. T18
+// has a step of its own (TestCC4T18Line).
 func TestCC4ProfileLines(t *testing.T) {
 	dir := cc4Run(t)
 	lines, notes, pass := CC4ProfileLines(dir, CC4Seed)
-	if want := []string{"CC4-menu-seed PASS", "CC4-key-seed PASS", "CC4-panel-seed PASS", "T18 PASS"}; strings.Join(lines, "\n") != strings.Join(want, "\n") || !pass {
+	if want := []string{"CC4-menu-seed PASS", "CC4-key-seed PASS", "CC4-panel-seed PASS"}; strings.Join(lines, "\n") != strings.Join(want, "\n") || !pass {
 		t.Errorf("seed: lines %q, pass %t, want %q", lines, pass, want)
 	}
 	if len(notes) != 3 || notes[0] != "CC4-menu-seed: cc4-alpha 162 ms, cc4-bravo 190 ms" {
 		t.Errorf("seed: notes %q", notes)
-	}
-	lines, _, pass = CC4ProfileLines(dir, CC4NoSeed)
-	if want := []string{"CC4-menu-noseed PASS", "CC4-key-noseed PASS", "CC4-panel-noseed PASS"}; strings.Join(lines, "\n") != strings.Join(want, "\n") || !pass {
-		t.Errorf("noseed: lines %q, pass %t, want %q", lines, pass, want)
 	}
 	cc4Copy(t, filepath.Join("control", "late-stop"), filepath.Join(dir, CC4NoSeed, "menu"))
 	cc4Edit(t, filepath.Join(dir, CC4NoSeed, "menu"), cc4BeforeFile, cc4CancelAX+"\n", new(""))
@@ -263,15 +259,25 @@ func TestCC4ProfileLines(t *testing.T) {
 	if strings.Join(lines, "\n") != strings.Join(want, "\n") || pass {
 		t.Errorf("noseed: lines\n%s\npass %t, want\n%s", strings.Join(lines, "\n"), pass, strings.Join(want, "\n"))
 	}
-	lines, _, pass = CC4ProfileLines(dir, CC4Seed)
-	want = []string{"CC4-menu-seed PASS", "CC4-key-seed PASS", "CC4-panel-seed PASS", "T18 FAIL CC4-menu-noseed failed"}
-	if strings.Join(lines, "\n") != strings.Join(want, "\n") || pass {
-		t.Errorf("seed after a failed noseed part: lines\n%s\npass %t, want\n%s", strings.Join(lines, "\n"), pass, strings.Join(want, "\n"))
-	}
 	// A run that stopped before a part has no folder of it.
 	lines, _, pass = CC4ProfileLines(t.TempDir(), CC4Seed)
 	if pass || lines[0] != "CC4-menu-seed FAIL no file a.json; no file a.out; no file b.json; no file b.out; no file audit.jsonl; no file press.txt; no file before.ax; no file bar.ax" {
 		t.Errorf("no folder: lines %q, pass %t", lines, pass)
+	}
+}
+
+// TestCC4T18Line checks the line of the step T18 on a whole run, and on the same run with
+// a failed part on the profile with no seed. TestCC4T18Reasons has each reason.
+func TestCC4T18Line(t *testing.T) {
+	dir := cc4Run(t)
+	if line, pass := CC4T18Line(dir); line != "T18 PASS" || !pass {
+		t.Errorf("a whole run: line %q, pass %t, want T18 PASS", line, pass)
+	}
+	part := filepath.Join(dir, CC4NoSeed, "menu")
+	cc4Copy(t, filepath.Join("control", "late-stop"), part)
+	cc4Edit(t, part, cc4BeforeFile, cc4CancelAX+"\n", new(""))
+	if line, pass := CC4T18Line(dir); !strings.HasPrefix(line, "T18 FAIL ") || !strings.Contains(line, "CC4-menu-noseed failed") || pass {
+		t.Errorf("a failed part: line %q, pass %t, want T18 FAIL with CC4-menu-noseed failed", line, pass)
 	}
 }
 

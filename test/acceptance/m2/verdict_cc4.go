@@ -38,12 +38,9 @@ const (
 	CC4ClientB     = "cc4-bravo"
 	CC4Seed        = "seed"
 	CC4NoSeed      = "noseed"
+	CC4T18         = "t18"
 	CC4UC34        = "uc34"
 	CC4PressMissed = 3 // The exit of cc4verdict uc34 while no try is conclusive.
-
-	// cc4T18Tag is the profile step that runs last (cc4_steps in cc4.sh). T18 reads the
-	// folders of both profiles, so the verdict of this step prints T18.
-	cc4T18Tag = CC4Seed
 
 	cc4FailFile   = "fail.txt"
 	cc4PressFile  = "press.txt"   // "<start ms> <end ms>" of the press, by cc4verdict --now.
@@ -94,9 +91,8 @@ var (
 )
 
 // CC4ProfileLines judges the parts of one profile folder of the cc4 folder dir: one
-// line CC4-<control>-<tag> for each control, and for seed, the last profile step of a
-// run, the line T18 too. notes are the facts that G2 records, such as the ms of each
-// stopped answer.
+// line CC4-<control>-<tag> for each control. notes are the facts that G2 records, such
+// as the ms of each stopped answer.
 func CC4ProfileLines(dir, tag string) (lines, notes []string, pass bool) {
 	pass = true
 	for _, control := range CC4Controls {
@@ -108,12 +104,14 @@ func CC4ProfileLines(dir, tag string) (lines, notes []string, pass bool) {
 			notes = append(notes, id+": "+strings.Join(facts, ", "))
 		}
 	}
-	if tag == cc4T18Tag {
-		reasons := cc4T18Reasons(dir)
-		lines = append(lines, claimLine("T18", reasons))
-		pass = pass && len(reasons) == 0
-	}
 	return lines, notes, pass
+}
+
+// CC4T18Line judges T18 from the folders of both profiles in the cc4 folder dir, and
+// reports whether it passes.
+func CC4T18Line(dir string) (line string, pass bool) {
+	reasons := cc4T18Reasons(dir)
+	return claimLine("T18", reasons), len(reasons) == 0
 }
 
 // cc4Failed reads fail.txt of a part: the reason of a part that the script could not
