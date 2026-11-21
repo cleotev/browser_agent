@@ -95,13 +95,14 @@ function basePage(): Page {
 
 // bootAct starts a worker that owns TAB on a loopback page with the fake layout. `row`
 // is the row of spec 17.3, CDP, of the action (the click row by default), and `extra`
-// lists the commands that a test sends besides it.
+// lists the commands that a test sends besides it. With `clock`, Date is on the fake
+// clock too, from 0, as run.clock.now.
 async function bootAct(
   t: TestContext,
   page: Page,
-  options: { url?: string; extra?: string[]; page?: PageOptions; row?: Iterable<string> } = {},
+  options: { url?: string; extra?: string[]; page?: PageOptions; row?: Iterable<string>; clock?: boolean } = {},
 ) {
-  const env = await bootWorker(t);
+  const env = await bootWorker(t, { clock: options.clock });
   const run = env as Run;
   run.clock = { now: 0 };
   run.mouse = [];
@@ -2572,7 +2573,8 @@ const FRUIT = [
   { value: "cherry", label: "Cherry" },
 ];
 
-type SelectPage = Page & { chosen: string };
+// `pressed` has the clock time of each key press (a keyDown with text).
+type SelectPage = Page & { chosen: string; pressed: number[] };
 
 // basePage with the list "Fruit" (e2): a <select> at (100, 300) with the options of
 // FRUIT, "Banana" with white space around its text, "Blood orange" in an <optgroup>,
@@ -2581,6 +2583,7 @@ type SelectPage = Page & { chosen: string };
 function selectPage(): SelectPage {
   const page = basePage() as SelectPage;
   page.chosen = "Apple";
+  page.pressed = [];
   page.docs.top.nodes.push(
     { backend: 80, box: [100, 300, 200, 30], name: "SELECT", kids: [81, 83, 85, 88] },
     { backend: 81, name: "OPTION", attrs: { value: "apple" }, kids: [82] },
@@ -2598,21 +2601,24 @@ function selectPage(): SelectPage {
   return page;
 }
 
-// A fake type-ahead: each keyDown with text adds to the typed text, and the first option
-// whose label starts with it, in any case, is chosen (the I8 record). DOM.focus starts
-// a new text here, as the type-ahead pause of Chrome (about 1 s, from general knowledge)
-// does between two acts of a model.
+// The type-ahead pause of Chrome: a key press more than this after the one before starts
+// a new text (the record of #199).
+const CHROME_PAUSE_MS = 1000;
+
+// A fake type-ahead, on the fake clock: each keyDown with text adds to the typed text, and
+// the first option whose label starts with it, in any case, is chosen (the I8 record).
+// As in Chrome, only a pause of more than CHROME_PAUSE_MS since the last key press
+// starts a new text, and DOM.focus on the focused <select> does not (the record of
+// #199).
 async function bootSelect(t: TestContext, page = selectPage()) {
-  const run = await bootAct(t, page, { row: SELECT_ROW });
+  const run = await bootAct(t, page, { row: SELECT_ROW, clock: true });
   const { results } = run.chrome.debugger;
-  const focus = results.get(FOCUS_NODE) as any;
   let typed = "";
-  results.set(FOCUS_NODE, (target: any, params: any) => {
-    typed = "";
-    return focus(target, params);
-  });
   results.set(KEY, (_target: any, params: any) => {
     if (params.type !== "keyDown" || params.text === undefined) return {};
+    const now = Date.now();
+    if (page.pressed.length === 0 || now - page.pressed.at(-1)! > CHROME_PAUSE_MS) typed = "";
+    page.pressed.push(now);
     typed += params.text;
     const found = FRUIT.find(({ label }) => label.toLowerCase().startsWith(typed.toLowerCase()));
     if (found !== undefined) page.chosen = found.label;
@@ -2676,9 +2682,91 @@ test("UC14 select Blood orange sends the key events of the whole label, with its
   );
 });
 
+test("HOP UC14 two selects with no time between them choose Banana, then Blood orange, because the second waits out the type-ahead pause since the last key press (#199)", async (t) => {
+  const page = selectPage();
+  const run = await bootSelect(t, page);
+  const { TYPE_AHEAD_MS } = run.mods.keys;
+  await read(run);
+
+  const banana = await act(run, "banana", { action: "select", ref: "e2", option: "Banana" });
+  assert.equal(page.chosen, "Banana");
+  const lastBanana = page.pressed.at(-1)!;
+  const next = run.clock.now;
+  const before = sent(run).length;
+  const blood = await act(run, "blood", { action: "select", ref: "e2", option: "Blood orange" });
+
+  assert.equal(banana.ok, true, JSON.stringify(banana.error));
+  assert.equal(blood.ok, true, JSON.stringify(blood.error));
+  assert.equal(blood.result.result.method, "keys");
+  assert.equal(page.chosen, "Blood orange");
+  assert.ok(next - lastBanana < CHROME_PAUSE_MS, "the second act comes inside the pause of Chrome");
+  assert.equal(page.pressed.length, 6 + 12);
+  assert.equal(page.pressed[6] - lastBanana, TYPE_AHEAD_MS, "the first key of the second act");
+  assert.ok(TYPE_AHEAD_MS > CHROME_PAUSE_MS);
+  assert.deepEqual(
+    [...new Set(sent(run).slice(before).map(({ method }) => method))],
+    [FOCUS, "DOM.describeNode", FOCUS_NODE, KEY, TREE],
+    "the wait sends no command",
+  );
+});
+
+test("a select after a key press of act key on the tab waits out the pause, and the key press of an act key with Meta does not count", async (t) => {
+  const page = selectPage();
+  const run = await bootSelect(t, page);
+  const { TYPE_AHEAD_MS } = run.mods.keys;
+  await read(run);
+
+  const meta = await act(run, "meta", { action: "key", key: "a", modifiers: ["Meta"] });
+  const plain = run.clock.now;
+  const cherry = await act(run, "cherry", { action: "select", ref: "e2", option: "Cherry" });
+  assert.equal(page.pressed[0], plain, "a key with Meta types nothing, so the select sends at once");
+  const z = await act(run, "z", { action: "key", key: "z" });
+  const pressedZ = page.pressed.at(-1)!;
+  const banana = await act(run, "banana", { action: "select", ref: "e2", option: "Banana" });
+
+  for (const response of [meta, cherry, z, banana]) assert.equal(response.ok, true, JSON.stringify(response.error));
+  assert.equal(page.pressed.length, 6 + 1 + 6);
+  assert.equal(page.pressed[7] - pressedZ, TYPE_AHEAD_MS);
+  assert.equal(page.chosen, "Banana", "the keys did not continue the text z");
+});
+
+test("a first select of a tab, and a select after the pause, send the keys at once", async (t) => {
+  const page = selectPage();
+  const run = await bootSelect(t, page);
+  const { TYPE_AHEAD_MS, typeAheadLeft } = run.mods.keys;
+  await read(run);
+
+  const first = run.clock.now;
+  const banana = await act(run, "banana", { action: "select", ref: "e2", option: "Banana" });
+  assert.equal(typeAheadLeft(TAB), TYPE_AHEAD_MS - (run.clock.now - page.pressed.at(-1)!));
+  await advance(run, TYPE_AHEAD_MS);
+  assert.equal(typeAheadLeft(TAB), 0);
+  const later = run.clock.now;
+  const cherry = await act(run, "cherry", { action: "select", ref: "e2", option: "Cherry" });
+
+  assert.equal(banana.ok, true, JSON.stringify(banana.error));
+  assert.equal(cherry.ok, true, JSON.stringify(cherry.error));
+  assert.equal(page.pressed[0], first);
+  assert.equal(page.pressed[6], later);
+  assert.equal(page.chosen, "Cherry");
+});
+
+test("the reset of a tab drops the time of its last key press", async (t) => {
+  const page = selectPage();
+  const run = await bootSelect(t, page);
+  await read(run);
+
+  await act(run, "banana", { action: "select", ref: "e2", option: "Banana" });
+  assert.ok(run.mods.keys.typeAheadLeft(TAB) > 0);
+  run.mods.cdp.resetTab(TAB);
+
+  assert.equal(run.mods.keys.typeAheadLeft(TAB), 0);
+});
+
 test("HOP select on a <select> in a frame sends DOM.describeNode and DOM.focus in the frame session, and the keys go to the top session", async (t) => {
   const page = framePage() as SelectPage;
   page.chosen = "Apple";
+  page.pressed = [];
   page.docs.s1.nodes.push(
     { backend: 65, box: [50, 100, 200, 30], name: "SELECT", kids: [66, 68] },
     { backend: 66, name: "OPTION", attrs: { value: "apple" }, kids: [67] },

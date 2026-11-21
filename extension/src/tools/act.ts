@@ -14,7 +14,7 @@ import { ToolError, text } from "../dispatch.js";
 import { isLoopback, siteNotAllowedError } from "../guard.js";
 import type { MouseButton, Point } from "../input.js";
 import { clickAt, dragTo, modifierMask, wheelAt, wheelSteps } from "../input.js";
-import { commandsOf, keyOf, onMac, pressKey, pressText, typeText } from "../keys.js";
+import { commandsOf, keyOf, onMac, pressKey, pressText, typeAheadLeft, typeText } from "../keys.js";
 import type { NodeRef, Viewport } from "../locate.js";
 import { WHEEL_PAUSE_MS, aimPoint, aimRef, attributeOf, attributesOf, collapse, describe, optionsOf, scrollRef, viewportOf } from "../locate.js";
 import { newTabOf } from "../new_tab.js";
@@ -501,9 +501,11 @@ function showsLabel(value: string, label: string): boolean {
 // an option of that label or value, which type-ahead can single out. Then DOM.focus in
 // the session of the node, and a key press for each character of the label on the top
 // session (type-ahead), unless the tree shows that option already: type-ahead moves
-// off the current option at the first key, as for a one-letter label. The row of
-// select has no box, scroll, or hit test. After the quiet wait, the stored tree must
-// show the label.
+// off the current option at the first key, as for a one-letter label. Before the focus
+// of a select that types, the type-ahead pause since the last key press on the tab runs
+// out, so the keys start a new text and do not continue the text of an act just before
+// (the record of #199). The row of select has no box, scroll, or hit test. After the
+// quiet wait, the stored tree must show the label.
 const selectAction: ActStep = async (session, call) => {
   const tabId = call.args.tab_id as number;
   const target = targetOf(tabId, call.args); // select takes a ref only (the daemon checks it).
@@ -524,10 +526,13 @@ const selectAction: ActStep = async (session, call) => {
     if (option.label === "" || options.some((other) => other !== option && key(other) === key(option))) {
       throw new ToolError(untypableError(ref));
     }
-    await focusNode(session, tabId, node);
     label = option.label;
     const before = shownValue(tabId, node);
-    if (before === undefined || !showsLabel(before, label)) await pressText(session, tabId, label);
+    const typed = before === undefined || !showsLabel(before, label);
+    const left = typed ? typeAheadLeft(tabId) : 0;
+    if (left > 0) await sleep(left);
+    await focusNode(session, tabId, node);
+    if (typed) await pressText(session, tabId, label);
     return "keys";
   });
   // With no dialog, the steps ran to their end and set the label.

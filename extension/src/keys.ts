@@ -19,6 +19,10 @@ import { sendInput } from "./input.js";
 export const KEY_METHOD = "Input.dispatchKeyEvent";
 export const INSERT_METHOD = "Input.insertText";
 export const LONG_TEXT = 200; // Code points. Longer text goes in one insertText (D12).
+// The type-ahead of a <select> starts a new text after a pause of more than 1 s between
+// two key presses, and this is that pause with a margin (spec 17.3, Select, the record
+// of #199).
+export const TYPE_AHEAD_MS = 1100;
 
 // The CDP modifier bits (the CDP docs), as modifierMask in input.ts gives them.
 const ALT = 1;
@@ -235,9 +239,25 @@ export function onMac(): boolean {
   return nav?.userAgentData?.platform === "macOS";
 }
 
+// The time of the last key press that LBA sent to each tab, for the type-ahead pause.
+const pressedAt = new Map<number, number>();
+
+// The reset hook (spec 17.3, Reset): the input state of the tab.
+export function dropKeys(tabId: number): void {
+  pressedAt.delete(tabId);
+}
+
+// The ms of the type-ahead pause that are left on the tab since its last key press: 0
+// when none came in the pause.
+export function typeAheadLeft(tabId: number): number {
+  const at = pressedAt.get(tabId);
+  return at === undefined ? 0 : Math.max(0, at + TYPE_AHEAD_MS - Date.now());
+}
+
 // One keyDown and one keyUp on the top session. A key with text also sets `text` and
 // `unmodifiedText`, except with Meta or Control, because Blink makes a key press only
-// from a keyDown with text (spec 17.3, Type and key, item 5).
+// from a keyDown with text (spec 17.3, Type and key, item 5). The reply of such a
+// keyDown sets the time of the last key press of the tab.
 export async function pressKey(
   session: CdpSession,
   tabId: number,
@@ -253,6 +273,7 @@ export async function pressKey(
     ...(typed ? { text: def.text, unmodifiedText: def.text } : {}),
     ...(commands.length === 0 ? {} : { commands }),
   });
+  if (typed) pressedAt.set(tabId, Date.now());
   await sendInput(session, tabId, KEY_METHOD, { type: "keyUp", ...base });
 }
 
