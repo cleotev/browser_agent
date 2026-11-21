@@ -640,8 +640,8 @@ cc4_uc34() {
 }
 
 # cc4_steps runs the three steps: CC4-noseed, CC4-seed, and UC34. CC4-noseed comes first,
-# because on Chrome 158 only a start with no variations seed applied shows the bar of the
-# session restore, and the first normal start of the home is one (spec 12.1, item 3). The
+# because on Chrome 158 the bar of the session restore showed only at the first normal
+# start of a home, the one start with no variations seed applied (spec 12.1, item 3). The
 # output folder outlives a run, so the folder cc4 goes before the first step, and
 # cc4_line never reads a verdict of an earlier run.
 cc4_steps() {
