@@ -65,7 +65,7 @@ func TestRowLineBroken(t *testing.T) {
 		{"UC38", "UC38", "uc38: step read gave cdp_error, want a result"},
 		{"UC39", "UC39", "uc39: the end line of the navigate has Input.dispatchMouseEvent"},
 		{"UC39", "UC39-nolink", `read_page of https://example.com/ has no link "Learn more", the link of G1_HREF`},
-		{"UC39", "UC39-href", `navigate went to "https://iana.org/domains/example", want ` + uc39Href},
+		{"UC39", "UC39-href", `navigate went to "https://iana.org/domains/example", want ` + UC39Href},
 		{"UC42", "UC42", "the window shows the typed text " + uc42Text},
 		{"UC25", "UC25", "no --- PASS: TestActRefForms"},
 		{"UC32", "UC32", "measured on is 3100 tokens, want under 3000"},

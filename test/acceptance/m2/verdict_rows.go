@@ -41,11 +41,10 @@ const (
 	// The text that UC42 types. No test page holds it, so a window that shows it after
 	// the navigate away shows the text of the call.
 	uc42Text = "LBA-PANEL-TEXT-1"
-	// The link of https://example.com/ (the live page, 2026-11-21, from its script /s.js)
-	// and its href, which is G1_HREF of m2_chrome.sh. No tool result gives an href, so UC39
-	// checks the name of the link and that the navigate goes to this href.
+	// The link of https://example.com/ that UC39 needs, and its href, G1_HREF of
+	// m2_chrome.sh. No tool result gives an href, so the row checks the name (#200).
 	uc39Link = "Learn more"
-	uc39Href = "https://iana.org/help/example-domains"
+	UC39Href = "https://iana.org/help/example-domains"
 
 	// The texts of the spec that the rows compare whole. internal/daemon/result.go has
 	// the hints, extension/src/guard.ts the guard, and extension/src/stop_view.ts the
@@ -1214,8 +1213,8 @@ func rowUC39(e *rowEvidence) []string {
 		e.fail("read_page of https://example.com/ has no link %q, the link of G1_HREF", uc39Link)
 	}
 	href := c.list.args("nav").text("url")
-	if href != uc39Href {
-		e.fail("navigate went to %q, want %s, the href of the link %q", href, uc39Href, uc39Link)
+	if href != UC39Href {
+		e.fail("navigate went to %q, want %s, the href of the link %q", href, UC39Href, uc39Link)
 	}
 	if b, ok := c.ok("nav"); ok && b.Result.Method != "direct" {
 		e.fail("navigate to %s gave method %q, want direct", href, b.Result.Method)
