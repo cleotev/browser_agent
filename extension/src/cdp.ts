@@ -525,17 +525,20 @@ function frameAttached(
   turnOn(tabId, sessionId, session.on).catch(() => {});
 }
 
-// A frame that attaches before its first navigation commits has an empty
-// `targetInfo.url` at Target.attachedToTarget, and its session sends no
-// Page.frameNavigated for that commit, because its Page.enable comes after it. The
-// session that auto-attached the target then reports the url with this event, with no
-// Target.setDiscoverTargets (the record of #201). Only the frame of a held frame session
-// takes it, so a same-process frame keeps the url of its Page.frameNavigated.
+// The url of the root of a frame session has two writers: this event, from the session
+// that auto-attached the target, and Page.frameNavigated of the frame session, which
+// also gives the loaderId. A frame that attaches before its first navigation commits has
+// an empty `targetInfo.url` at Target.attachedToTarget and no Page.frameNavigated for that
+// commit, because its Page.enable comes after it, so only this event gives its url. The
+// record of #201 shows it from the top session, with no Target.setDiscoverTargets; from a
+// frame session for a nested frame is not tested live. A same-process frame is no target,
+// so it keeps the url of its Page.frameNavigated.
 function frameChanged(state: TabState, params: Params): void {
   const info = objectOf(params.targetInfo);
+  if (info.type !== "iframe") return;
   const targetId = text(info.targetId);
   const frame = state.frames.get(targetId);
-  if (info.type !== "iframe" || frame?.sessionId === undefined) return;
+  if (frame?.sessionId === undefined) return;
   if (state.sessions.get(frame.sessionId)?.frameId !== targetId) return;
   state.frames.set(targetId, { ...frame, url: text(info.url) });
 }

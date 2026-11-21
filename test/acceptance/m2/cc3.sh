@@ -9,7 +9,7 @@
 # Claim: an act reaches a field in a frame from another site, and a popup that an act
 # opens joins the agent tab set and keeps its opener.
 # Entry: read_page on m2/frame_top.html, then act {"tab_id": T, "action": "type", "ref":
-# <Frame name>, "text": "LBA-FRAME-1"}, the minimal payload, on the field of the
+# <read item 0, Frame name>, "text": "LBA-FRAME-1"}, the minimal payload, on the field of the
 # localhost frame. Then act click on Open popup of m2/popup_open.html, and act click on the
 # target=_blank link New tab of m2/blank.html, each in the first tab.
 # Exit: the read_page item Frame name has frame f1. The server log has
@@ -34,9 +34,9 @@
 # - The follow rule (#136): webNavigation.onCreatedNavigationTarget from an agent tab, plus
 #   an open or recent (< 10 s) act or navigate on the opener. The two events wait up to
 #   1 s for each other. I10 saw each new tab active, with the focus on its window.
-# - Not verified live (#131): Page.getLayoutMetrics in an out-of-process frame session (if
-#   it fails, the type into the frame gives cdp_error), and the frameId of
-#   DOM.describeNode for the owner of a cross-site frame.
+# - Shown live (#201, 2026-11-20, Chrome 158.0.8127.36): the type into the frame answered
+#   ok, and its aim sends Page.getLayoutMetrics in the out-of-process frame session and
+#   reads the frameId of DOM.describeNode for the owner of the cross-site frame (#131).
 # - Not tested live (#175): the AX state focused on an <iframe> owner. The type here takes
 #   a ref, so it does not walk the focus; a key with no target would.
 # - Known limit (#164): a same-process frame that loaded before the attach of its session
@@ -139,7 +139,8 @@ cc3_prereqs() {
 
 # === The calls ===
 # Each step that cc3verdict judges has a save name, the names of verdict_cc3.go, and the
-# verdict finds the step by it. A find saves the result whose ref the act after it takes.
+# verdict finds the step by it. A read or a find saves the result whose ref the act after
+# it takes.
 # 40 s is above the 35 s wait of the daemon, so a timeout comes back as a block.
 
 # cc3_call <tool> <args after tab_id> <save> prints one call on the first tab.
@@ -156,10 +157,11 @@ cc3_click() { cc3_call act "\"action\":\"click\",\"ref\":\"\$$1.page.matches.0.r
 # cc3_list prints the calls of the client, all on the first tab. Step CC3_POPUP_STEP is
 # the popup click, and the wait for popup.go after it holds the navigate to blank.html.
 # The type takes item 0 of the interactive read, the textbox Frame name, by its index, as
-# the rows of m2_chrome.sh do, and cc3verdict checks that item. A find of Frame name also
-# matches the StaticText of its label, first (G1, 2026-11-20, Chrome 158.0.8127.36, #201).
-# The first match of New tab is the link New tab, which has no rel=opener (I10 followed
-# both links). tab_list has no args, and browser_status, step CC3_LAST_STEP, comes last.
+# the rows of m2_chrome.sh do, and cc3verdict checks that item: match 0 of the find of
+# Frame name is the StaticText of its label (#201). That find stays, unjudged, so the step
+# numbers hold for #202. The first match of New tab is the link New tab, which has no
+# rel=opener (I10 followed both links). tab_list has no args, and browser_status, step
+# CC3_LAST_STEP, comes last.
 cc3_list() {
   printf '{"call":"tab_open","args":{"url":"%s"},"timeout":"40s","save":"tab"}' "$(cc1_page m2/frame_top.html)"
   printf ',%s' \

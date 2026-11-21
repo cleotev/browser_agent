@@ -360,7 +360,7 @@ test("Target.targetInfoChanged of type iframe writes the url of the frame of a h
   emit(TAB, "Target.targetInfoChanged", { targetInfo: { targetId: "S2", type: "iframe", url: OTHER_SITE, attached: true } }, "s1");
 
   assert.deepEqual(env.mods.tabState.frameOf(TAB, "S1"), { url: FRAME_URL, parentId: "TOP", sessionId: "s1" });
-  assert.equal(env.mods.tabState.frameOf(TAB, "S2").url, OTHER_SITE, "a nested frame takes the url from its parent session");
+  assert.equal(env.mods.tabState.frameOf(TAB, "S2").url, OTHER_SITE, "the event of a frame session writes the url of its child frame session");
   assert.equal(env.mods.tabState.frameEventCount(TAB), before);
 });
 

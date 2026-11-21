@@ -1955,14 +1955,22 @@ test("type with a point clicks the point, and the keys go to the focused node wi
   assert.equal(sent(run, KEY).length, 4);
 });
 
-test("HOP a field in a frame gets DOM.describeNode and DOM.focus in the frame session, and its key events go to the top session", async (t) => {
+// framePage with the field "Frame name" (e3, backend 61) in the frame s1.
+function fieldFramePage(): Page {
   const page = framePage();
   page.docs.s1.nodes.push({ backend: 61, box: [50, 100, 200, 30], name: "INPUT" });
   page.trees.s1 = rootAt(FRAME_URL, node("button", { name: "In frame", backend: 60 }), node("textbox", { name: "Frame name", backend: 61 }));
-  const run = await bootType(t, page);
+  return page;
+}
+
+async function readFieldFrame(run: Run) {
+  assert.deepEqual((await read(run)).result.page.items[2], { ref: "e3", role: "textbox", name: "Frame name", frame: "f1" });
+}
+
+test("HOP a field in a frame gets DOM.describeNode and DOM.focus in the frame session, and its key events go to the top session", async (t) => {
+  const run = await bootType(t, fieldFramePage());
   await attachFrame(run, "s1", FRAME_URL);
-  const items = (await read(run)).result.page.items;
-  assert.deepEqual(items[2], { ref: "e3", role: "textbox", name: "Frame name", frame: "f1" });
+  await readFieldFrame(run);
 
   const response = await act(run, "typed", { action: "type", ref: "e3", text: "ok" });
 
@@ -1978,19 +1986,16 @@ test("HOP a field in a frame gets DOM.describeNode and DOM.focus in the frame se
   assert.deepEqual(sent(run, KEY).filter(({ sessionId }) => sessionId !== undefined), [], "no key event on the frame session");
 });
 
-// The frame of framePage with the field "Frame name" (e3), attached as in the live run of
-// #201 (gate step G1, CC3, Chrome 158.0.8127.36): before its first navigation committed,
-// so Target.attachedToTarget has an empty url and its session sends no
-// Page.frameNavigated. The top session then reports `url` with Target.targetInfoChanged.
+// fieldFramePage with s1 attached as in the live run of #201 (gate step G1, CC3, Chrome
+// 158.0.8127.36): before its first navigation committed, so Target.attachedToTarget has
+// an empty url and its session sends no Page.frameNavigated. The top session then
+// reports `url` with Target.targetInfoChanged.
 async function lateFieldFrame(t: TestContext, url: string) {
-  const page = framePage();
-  page.docs.s1.nodes.push({ backend: 61, box: [50, 100, 200, 30], name: "INPUT" });
-  page.trees.s1 = rootAt(FRAME_URL, node("button", { name: "In frame", backend: 60 }), node("textbox", { name: "Frame name", backend: 61 }));
-  const run = await bootType(t, page);
+  const run = await bootType(t, fieldFramePage());
   await attachFrame(run, "s1", "");
   run.chrome.debugger.emit(TAB, "Target.targetInfoChanged", { targetInfo: { targetId: "S1", type: "iframe", url, title: "", attached: true } });
   await flush();
-  assert.deepEqual((await read(run)).result.page.items[2], { ref: "e3", role: "textbox", name: "Frame name", frame: "f1" });
+  await readFieldFrame(run);
   return run;
 }
 

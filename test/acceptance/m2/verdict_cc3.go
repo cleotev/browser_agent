@@ -109,7 +109,6 @@ type cc3Listed struct {
 
 // cc3Item is one item of read_page.
 type cc3Item struct {
-	Role  string `json:"role"`
 	Name  string `json:"name"`
 	Frame string `json:"frame"`
 }
@@ -155,8 +154,9 @@ func cc3Reasons(files map[string][]byte) (reasons []string, facts string) {
 			add("the read_page of frame_top.html has no item %s", cc3Field)
 		case b.Page.Items[i].Frame != cc3Frame:
 			add("the read_page item %s has frame %q, want %s", cc3Field, b.Page.Items[i].Frame, cc3Frame)
-		default:
-			keep(r.typeRef(b))
+		default: // The type takes the item Frame name of a read by its index (cc1Ref), not a find match.
+			_, why := cc1Ref(r.callList, cc1Target{save: cc3FrameType, what: cc3TypeAct.what, name: cc3Field})
+			keep(why)
 		}
 	}
 	for _, a := range []cc3Act{cc3TypeAct, cc3PopupAct, cc3LinkAct} {
@@ -247,28 +247,6 @@ func (r cc3Run) answered(save, what string) (cc3Block, string) {
 		return b, what + " ended with " + b.Code
 	}
 	return b, ""
-}
-
-// typeRef checks the ref of the type: an item of the read_page of frame_top.html by its
-// index, $frame_read.page.items.<n>.ref (cc1ItemPath), and that item is the textbox
-// Frame name. A find of Frame name also matches the StaticText of its label, which comes
-// first (G1, Chrome 158.0.8127.36, #201), so a type into a match can reach the label.
-func (r cc3Run) typeRef(read cc3Block) string {
-	if _, ok := r.steps[cc3FrameType]; !ok {
-		return "" // answered names the missing step.
-	}
-	path := r.args(cc3FrameType).text("ref")
-	save, n, ok := cc1ItemPath(path)
-	switch {
-	case !ok || save != cc3FrameRead:
-		return fmt.Sprintf("%s takes the ref %q, want $%s.page.items.<n>.ref", cc3TypeAct.what, path, cc3FrameRead)
-	case n < 0 || n >= len(read.Page.Items):
-		return fmt.Sprintf("the read_page of frame_top.html has %d items, so %s has no item %d", len(read.Page.Items), cc3TypeAct.what, n)
-	case read.Page.Items[n].Role != "textbox" || read.Page.Items[n].Name != cc3Field:
-		it := read.Page.Items[n]
-		return fmt.Sprintf("%s takes item %d of the read_page of frame_top.html, %s %q, want the textbox %s", cc3TypeAct.what, n, it.Role, it.Name, cc3Field)
-	}
-	return ""
 }
 
 // newTab returns the new_tab of a click, or why it has none.
