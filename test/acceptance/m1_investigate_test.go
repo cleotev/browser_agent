@@ -1401,7 +1401,7 @@ func TestActivateNoSleepRule(t *testing.T) {
 		{"m1_lifecycle.sh", "ui_activate", `ui_activate() { ui activate >> "$LOG" 2>&1 || [ "$?" = 3 ]; }`, 5},
 		{"m2/cc5.sh", "cc2_activate", "", 1},
 		{"m2/cc6.sh", "cc2_activate", "", 1},
-		{"m2/cc7.sh", "cc4_front", "", 5}, // cc4_front of cc4.sh runs cc2_activate.
+		{"m2/cc7.sh", "cc4_front", "", 6}, // cc4_front of cc4.sh runs cc2_activate.
 	} {
 		code := lcShellCode(t, r.script)
 		calls, sites := 0, 0

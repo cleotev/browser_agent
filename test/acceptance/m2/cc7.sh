@@ -47,8 +47,11 @@
 #           3 uidrive: the same with "Resume agent", and browser_status until it reads
 #             no stopped.
 #           4 probe: read_page, then act dialog {"accept": true}.
-#           5 uidrive, only when act dialog returned dialog_open: press --role AXButton
-#             --name OK, the answer of the person (spec 17.3, Dialogs, item 7).
+#           5 uidrive, only when act dialog returned dialog_open: activate, then press the
+#             tab LBA dialog in the strip (AXRadioButton, or AXTab) and list --role AXButton
+#             --name OK until OK shows, then press OK, the answer of the person (spec 17.3,
+#             Dialogs, item 7). With no OK, the part saves no-ok.ax, no-ok.windows, and
+#             no-ok.png in its folder, and fails.
 #           6 probe: read_page (items, once the dialog is gone).
 #   group   1 probe: tab_open state.html and hidden.html, browser_status (the group id).
 #           2 uidrive: the header route of cc5.sh: press --role AXTabGroup --contains
@@ -75,8 +78,9 @@
 #             chrome://serviceworker-internals, key return. Then list the
 #             whole tree until a Stop button follows the row of the scope
 #             chrome-extension://<id>/, and click-on --role AXButton --name Stop --index
-#             <n> of that button (a web page, where a press fires no event). The session
-#             store stays.
+#             <n> of that button (a web page, where a press fires no event). n counts from
+#             0, so it is 0 when that button is the first Stop of the tree, as on Chrome
+#             158. The session store stays.
 #           3 browser_status until a new host links (the alarm wakes the worker in 30 s at
 #             most). uidrive: list the header until it reads disconnected · .
 #           4 probe: act click on the ref of the old worker (unknown_tab, and no input
@@ -106,8 +110,11 @@
 #   verdict allows 2 s more than that limit for its dialog_open, and 2 s for items.
 # - act dialog after Resume returns dialog_open with "Ask the user to answer the dialog in
 #   Chrome, then call again." (Dialogs, item 7: Chrome does not report the dialog again),
-#   so the script answers the confirm as the person would. If Chrome does report it, act
-#   dialog answers, and the script presses nothing.
+#   so the script answers the confirm as the person would. The person brings the tab to
+#   the front first: tab_open opens a tab in the back (17.1, Tool details, item 2), and
+#   Chrome 158 shows the confirm only while its tab is in front (test/gate/README.md, The
+#   confirm of an agent tab on Chrome 158). If Chrome does report it, act dialog answers,
+#   and the script presses nothing.
 # - The Cancel comes while the bar of the click shows: an AX press walks for about 1.5 s,
 #   and a click lasts about 100 ms. The act after it is the call of the Exit.
 #
@@ -117,9 +124,10 @@
 #   or AXTab (G3); the route of cc5.sh reads both.
 # - menu.txt of part resume has the exit of each AXShowMenu (G3 saw exit 1 with the menu
 #   open all the same). The note of a passed run names the branch of act dialog.
-# - The OK button of the confirm, the Stop button of chrome://serviceworker-internals, and
-#   the tear-off of a group by its header are unverified: sw.ax and the windows files
-#   decide them.
+# - The OK button of the confirm, once its tab is in front, and the Stop button of the
+#   extension on chrome://serviceworker-internals are verified by a live check (2026-11-21,
+#   Chrome 158.0.8127.36, #206). The tear-off of a group by its header is unverified: the
+#   windows files decide it.
 #
 # Output: the lines of the frame (PREREQ, PASS, FAIL, NOTE), then one line for each part,
 # CC7-<part> PASS or FAIL <reason>, and last CC7 PASS or FAIL <reason>. CC7 needs the eight
@@ -159,6 +167,7 @@ CC7_PAGE=m2/buttons.html
 CC7_PAD='"action":"click","point":{"x":60,"y":60}' # The pad of buttons.html, 400 by 300 at 8,8.
 CC7_SW_PAGE=chrome://serviceworker-internals
 CC7_EXT_PAGE=chrome://extensions
+CC7_CONFIRM_TAB='LBA dialog' # The title of m2/dialog.html, so the start of the name of its tab in the strip.
 # The tests lower these by text, so each keeps its exact form. Each other poll is cc5_until
 # of cc5.sh, with CC5_TRIES and CC5_POLL.
 CC7_BATCH_WAIT=1  # Past the batch of a detach (100 ms) or a group loss (100 ms), and the relay.
@@ -166,6 +175,7 @@ CC7_HOST_TRIES=30 # browser_status tries for a new host, each about 2 s: the ala
 CC7_HOLD=1000     # The hold of the drag of a group header, in ms.
 CC7_STEP= # PASS or FAIL of step CC7, and its reason.
 CC7_WHY=
+CC7_TAB_RC= # The exit of the last press of the tab of the confirm.
 CC7_END= # PASS or FAIL of END, and its reason.
 CC7_END_WHY=
 
@@ -402,6 +412,40 @@ cc7_new_window() {
   cc2_ui key return >> "$log" 2>&1 || m1_fail "uidrive key return exited with $?"
 }
 
+# cc7_press_tab <title> presses the tab with that title in the strip, by AXPress, as each
+# control of Chrome's own window. The role of a tab is AXRadioButton or AXTab (G3), so
+# AXTab comes only after a no match. CC7_TAB_RC keeps the exit of the last press.
+cc7_press_tab() {
+  local role
+  for role in AXRadioButton AXTab; do
+    CC7_TAB_RC=0
+    cc2_ui press --role "$role" --name "$1" >> "$LBA_GATE_OUT/uidrive.log" 2>&1 || CC7_TAB_RC=$?
+    [ "$CC7_TAB_RC" = 4 ] || break
+  done
+  [ "$CC7_TAB_RC" = 0 ]
+}
+
+# cc7_ok_shows presses the tab of the confirm, and is true once the OK button of the
+# confirm shows. Each try presses again. The exit of a press proves nothing, and a press
+# on the tab in front changes nothing, so OK is the proof, also after a failed press.
+cc7_ok_shows() {
+  cc7_press_tab "$CC7_CONFIRM_TAB" || true
+  cc2_ui list --role AXButton --name OK > /dev/null 2>> "$LBA_GATE_OUT/uidrive.log"
+}
+
+# cc7_answer answers the confirm as the person would (Dialogs, item 7). Chrome 158 shows
+# the confirm only while its tab is in front, and the live check that showed it ran with
+# the scratch Chrome in front, so that Chrome comes to the front first. With no OK, the
+# part fails, and its folder keeps the whole tree, the windows, and an image.
+cc7_answer() {
+  cc4_front
+  cc5_until cc7_ok_shows || {
+    cc5_evidence cc7/resume/no-ok
+    m1_fail "no OK button of the confirm after $CC5_TRIES tries, the last press of the tab $CC7_CONFIRM_TAB exited $CC7_TAB_RC: see cc7/resume/no-ok.ax"
+  }
+  cc2_press OK
+}
+
 # === The parts ===
 # Each runs in cc4_part with its folder first. A route that cannot act fails the part.
 
@@ -419,9 +463,10 @@ cc7_cancel() {
 }
 
 # cc7_resume: a Stop by the menu with the confirm open, Resume, the read and the answer.
-# The person answers the confirm when act dialog cannot (Dialogs, item 7). The script
-# waits for each press of the menu to take effect (cc4_stop_is, cc4_resumed), so the menu
-# opens again only when its item has the new title.
+# The person answers the confirm when act dialog cannot (Dialogs, item 7), and brings its
+# tab to the front first (cc7_answer). The script waits for each press of the menu to take
+# effect (cc4_stop_is, cc4_resumed), so the menu opens again only when its item has the
+# new title.
 cc7_resume() {
   local d=$1 name=cc7-resume at log=$LBA_GATE_OUT/server.log logged code
   at=$(cc4_size "$(cc7_audit)")
@@ -437,7 +482,7 @@ cc7_resume() {
   : > "$d/go"
   cc7_reply "$name" 6
   code=$(cc1_field "$name" 6 '.code // empty')
-  [ "$code" != '"dialog_open"' ] || cc2_press OK
+  [ "$code" != '"dialog_open"' ] || cc7_answer
   : > "$d/answered"
   cc4_reply "$name" 8
   cc7_end "$d" "$name" "$at"
@@ -503,12 +548,14 @@ cc7_host() {
 
 # cc7_sw_index <file> saves the whole tree in file, and prints the index of the first Stop
 # button after the row that names the scope of the extension, counted among the Stop
-# buttons as uidrive list --role AXButton --name Stop counts them (a prefix in any case).
+# buttons from 0, as uidrive list --role AXButton --name Stop counts them (a prefix in any
+# case). n + 0 prints 0 for the first Stop of the tree: an empty index made uidrive exit 2
+# (#206).
 cc7_sw_index() {
   cc2_ui list > "$1" 2>> "$LBA_GATE_OUT/uidrive.log" || return 1
   awk -v scope="chrome-extension://$CC2_EXT_ID/" '
     / role=AXButton / && /AX(Title|Description|Value|Help)="[Ss][Tt][Oo][Pp]/ {
-      if (seen) { print n; found = 1; exit }
+      if (seen) { print n + 0; found = 1; exit }
       n++
       next
     }
@@ -516,9 +563,10 @@ cc7_sw_index() {
     END { exit !found }' "$1"
 }
 
-# cc7_sw_stop stops the worker of the extension on chrome://serviceworker-internals. That
-# the page has a Stop button for each running worker after its scope is general
-# knowledge, not verified: sw.ax keeps the page for G2.
+# cc7_sw_stop stops the worker of the extension on chrome://serviceworker-internals. On
+# Chrome 158 the Stop after the scope of the extension was the first Stop of the tree, and
+# its click stopped the worker (live check of 2026-11-21, #206). That the page has a Stop
+# for each running worker is general knowledge, not verified: sw.ax keeps the page for G2.
 cc7_sw_stop() {
   local index
   cc7_new_window "$CC7_SW_PAGE"

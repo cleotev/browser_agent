@@ -10,13 +10,16 @@
 # the TERM of cc7.sh ends. Each other call goes to m1stub.sh, which logs it. A call that
 # this stub models adds its own line to $M1STUB_DIR/log.
 # $M1STUB_MODE names a FAIL sample of testdata/cc7, whose files replace those of pass.
+# Two modes have no sample folder: no-ok (the OK button of the confirm never shows), and
+# sw-other-first (on chrome://serviceworker-internals, another worker and its Stop come
+# first).
 # The state files in $M1STUB_DIR: cc7-menu (the menu of the toolbar button is open),
 # cc7-stopped (the agent is stopped, which browser_status of the probe cc7-stop reads),
-# cc7-bubble (the bubble of a group header is open), cc7-closed (the group of cc7-group
-# left the strip), cc7-dragged, cc7-windows (the count of key cmd+n), cc7-ext
-# (chrome://extensions shows), cc7-host (the pid of the host), cc7-chrome (the pid of the
-# Chrome that pgrep was asked about), and cc7-reads-<client> (the count of the header
-# reads of a client).
+# cc7-front (the tab of the confirm is in front), cc7-bubble (the bubble of a group header
+# is open), cc7-closed (the group of cc7-group left the strip), cc7-dragged, cc7-windows
+# (the count of key cmd+n), cc7-ext (chrome://extensions shows), cc7-host (the pid of the
+# host), cc7-chrome (the pid of the Chrome that pgrep was asked about), and
+# cc7-reads-<client> (the count of the header reads of a client).
 set -eu
 
 dir=$M1STUB_DIR
@@ -64,17 +67,20 @@ header() {
   esac
 }
 
-# tree prints a whole read of the window on chrome://serviceworker-internals: the Stop of
-# another worker first, then the scope of the extension (ID aaaa, from m1stub.sh setup) and
-# its Stop.
+# tree prints a whole read of the window on chrome://serviceworker-internals, which is
+# also the tree that mode no-ok saves. As on Chrome 158, the scope of the extension (ID
+# aaaa, from m1stub.sh setup) and its Stop come first, so its Stop has index 0, then
+# another worker and its Stop. In mode sw-other-first the other worker comes first.
 tree() {
+  local first=aaaa second=bbbb
+  [ "$mode" != sw-other-first ] || { first=bbbb second=aaaa; }
   echo '[0] role=AXApplication depth=0 AXTitle="Google Chrome"'
   echo '[1] role=AXWindow depth=1 AXTitle="Service Worker Internals"'
-  echo '[2] role=AXStaticText depth=12 AXValue="Scope: chrome-extension://bbbb/"'
+  echo "[2] role=AXStaticText depth=12 AXValue=\"Scope: chrome-extension://$first/\""
   echo '[3] role=AXButton depth=13 AXTitle="Stop"'
-  echo '[4] role=AXStaticText depth=12 AXValue="Scope: chrome-extension://aaaa/"'
-  echo '[5] role=AXButton depth=13 AXTitle="Stop"'
-  echo '[6] role=AXButton depth=13 AXTitle="Inspect"'
+  echo '[4] role=AXButton depth=13 AXTitle="Inspect"'
+  echo "[5] role=AXStaticText depth=12 AXValue=\"Scope: chrome-extension://$second/\""
+  echo '[6] role=AXButton depth=13 AXTitle="Stop"'
 }
 
 # windows lists the windows front first: one more for each key cmd+n, then the window
@@ -94,11 +100,17 @@ windows() {
 # ui models the presses and reads of cc7.sh, and of the routes of cc4.sh and cc5.sh that it
 # runs. The pid follows the verb.
 ui() {
-  local verb=$1 args
+  local verb=$1 args index want=0
   shift 2
   args="$*"
   case "$verb $args" in
-    'press --role AXButton --name cancel' | 'press --role AXButton --name OK') ;;
+    'press --role AXButton --name cancel') ;;
+    # As on Chrome 158, the confirm shows only once its tab is in front.
+    'press --role AXRadioButton --name LBA dialog') : > "$dir/cc7-front" ;;
+    'list --role AXButton --name OK' | 'press --role AXButton --name OK')
+      [ -e "$dir/cc7-front" ] && [ "$mode" != no-ok ] || miss
+      [ "$verb" != list ] || echo '[0] role=AXButton depth=7 AXTitle="OK" AXDescription="OK"'
+      ;;
     'press --role AXPopUpButton '*'--action AXShowMenu')
       : > "$dir/cc7-menu"
       shown
@@ -148,7 +160,16 @@ ui() {
       ;;
     'key cmd+n') next cc7-windows > /dev/null ;;
     'key return' | 'type chrome://'*) ;;
-    'click-on --role AXButton --name Stop --index 1') ;; # The Stop after the scope of aaaa.
+    # The Stop after the scope of aaaa. An empty index exits 2, as the real tool did (#206).
+    'click-on --role AXButton --name Stop --index '*)
+      index=${args##*--index }
+      [ -n "$index" ] || {
+        echo 'uidrive: --index needs a value' >&2
+        exit 2
+      }
+      [ "$mode" != sw-other-first ] || want=1
+      [ "$index" = "$want" ] || miss
+      ;;
     'list --menu --role AXMenuItem --name Extensions')
       echo '[0] role=AXMenuItem depth=2 AXTitle="Extensions"'
       echo '[1] role=AXMenuItem depth=4 AXTitle="Extensions"'
