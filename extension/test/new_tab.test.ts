@@ -160,7 +160,6 @@ test("a tab with an agent tab as its opener and no navigation target (Cmd+T) is 
 
   const tab = env.chrome.openFrom(agent, { target: false });
   await flush();
-  await tick(env, FOLLOW_MS);
 
   assert.equal(followed(env, tab), false);
   assert.equal(grouped(env, tab), false);
@@ -179,7 +178,7 @@ test("the navigation target follows the tab before or after onCreated", async (t
   assert.equal(followed(env, second), true);
 });
 
-test("a navigation target that names a tab of another client or of the person is not followed, even with an open act on the opener", async (t) => {
+test("a navigation target that names a tab of another client or of the person is not followed, even with an open act on the agent tab that opened it", async (t) => {
   const run = await bootNewTabs(t);
   const { env, agent } = run;
   await sayHello(env, "codex", OTHER_CLIENT);

@@ -52,6 +52,8 @@ const (
 	// The label of the group of the client (spec 17.1, Tabs and groups), which T22 wants
 	// on the popup. A popup window has no tab strip, so no image shows it (#202).
 	cc3Label = "agent · " + CC3Client
+	// The text that Chrome gives the popup in that group (popupLabeled).
+	cc3PopupLabel = cc3PopupTitle + " - Part of group " + cc3Label
 )
 
 // The save names of the steps that the verdict judges. cc3.sh gives each of these steps
@@ -320,7 +322,7 @@ func (r cc3Run) windows(popup, link bool) []string {
 			whys = append(whys, fmt.Sprintf("the popup %s is in the window of the first tab in %s", cc3PopupTitle, CC3WindowsFile))
 		case !r.popupLabeled(w):
 			whys = append(whys, fmt.Sprintf("%s has no window or tab %q: the popup shows no label of the group of the client",
-				CC3WindowsFile, cc3PopupTitle+" - Part of group "+cc3Label))
+				CC3WindowsFile, cc3PopupLabel))
 		}
 	}
 	if link {
@@ -347,8 +349,9 @@ func (r cc3Run) tabWindow(title string) int {
 }
 
 // popupWindow returns the row of the window of the popup: the window of a tab row with
-// its title, if Chrome put it in a strip, else the AXWindow with its title, or -1. That
-// Chrome names the window of a popup by its page title is unverified.
+// its title, if Chrome put it in a strip, else the AXWindow with its title, or -1. Chrome
+// names the window of a popup by its page title (shown live, G1 and #201, 2026-11-20,
+// Chrome 158.0.8127.36).
 func (r cc3Run) popupWindow() int {
 	if w := r.tabWindow(cc3PopupTitle); w >= 0 {
 		return w
@@ -363,7 +366,7 @@ func (r cc3Run) popupWindow() int {
 // Chrome 158.0.8127.36). So a group whose title only starts with the label, as
 // agent · cc3-frames2, does not count.
 func (r cc3Run) popupLabeled(w int) bool {
-	want := strings.ToLower(cc3PopupTitle + " - Part of group " + cc3Label)
+	want := strings.ToLower(cc3PopupLabel)
 	labeled := func(row cc4Row) bool {
 		return slices.ContainsFunc(row.texts(), func(t string) bool {
 			t = strings.ToLower(t)
