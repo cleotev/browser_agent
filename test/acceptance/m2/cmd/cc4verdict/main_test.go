@@ -48,7 +48,9 @@ func TestCC4VerdictRun(t *testing.T) {
 		{"seed", []string{"seed", pass}, 0, []string{"CC4-menu-seed PASS", "CC4-key-seed PASS", "CC4-panel-seed PASS"},
 			"CC4-menu-seed: cc4-alpha 162 ms, cc4-bravo 190 ms\nCC4-key-seed: cc4-alpha 162 ms, cc4-bravo 190 ms\nCC4-panel-seed: cc4-alpha 162 ms, cc4-bravo 190 ms\n"},
 		{"noseed with no parts", []string{"noseed", pass}, 1,
-			[]string{"CC4-menu-noseed FAIL no file a.json", "CC4-key-noseed FAIL ", "CC4-panel-noseed FAIL ", "T18 FAIL seed: no file prompt.ax; seed: no file bind.out; noseed: no file prompt.ax"}, ""},
+			[]string{"CC4-menu-noseed FAIL no file a.json", "CC4-key-noseed FAIL ", "CC4-panel-noseed FAIL "}, ""},
+		// TestCC4T18Line in package m2 has the PASS of T18.
+		{"t18 with no bind and no noseed parts", []string{"t18", pass}, 1, []string{"T18 FAIL "}, ""},
 		{"uc34", []string{"uc34", pass}, 0, []string{"UC34 PASS"}, "try-1: the mouseup with buttons=0 came at 116,96, before the end point 340,240\n"},
 		{"uc34 missed", []string{"uc34", missed}, 3, []string{"UC34 FAIL no Stop came during the press of a drag in 1 tries"}, ""},
 		{"now", []string{"--now"}, 0, []string{"1794909610350"}, ""},

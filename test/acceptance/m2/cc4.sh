@@ -19,12 +19,17 @@
 # Broken looks like: the wait runs to 20 s and returns met: false, or the next call
 # attaches again before Resume.
 #
-# Steps, each with its own Chrome:
-#   CC4-seed    Default, which scratch setup seeds, so the debugger bar shows.
+# Steps, in this order, each but T18 with its own Chrome:
 #   CC4-noseed  Profile 2, which this step sets up with scratch setup --no-seed, so the
-#               bar of the session restore holds the debugger bar back (spec 12.1). One
-#               Chrome start for all parts, because the bar shows only at the first
-#               starts of a profile.
+#               bar of the session restore holds the debugger bar back (spec 12.1). It
+#               runs first, because its start must be the first normal start of the
+#               home: on Chrome 158 a later start applies the variations seed that a
+#               normal start fetched, and shows no bar of the session restore (spec 12.1,
+#               item 3, verified 2026-11-21, #210). One Chrome start for all parts,
+#               because the bar shows only at that start.
+#   CC4-seed    Default, which scratch setup seeds, so the debugger bar shows.
+#   T18         the verdict of T18, which reads the folders of both profile steps, so
+#               it comes after them. It starts no Chrome.
 #   UC34        a Stop during the press of a drag on m2/buttons.html leaves no button down.
 # A profile step runs the part bind, then the parts menu, key, and panel. The part bind is
 # the bind prompt of T18: browser_launch on the unpaired browser while the side panel is
@@ -74,10 +79,11 @@
 #
 # Output: the lines of the frame (PREREQ, PASS, FAIL, NOTE), then one line for each
 # control and profile, CC4-<menu|key|panel>-<seed|noseed> PASS or FAIL <reason>, then
-# T18, UC34, and last CC4, each PASS or FAIL <reason>. CC4 needs the six control lines,
-# and T18, UC34, and CC4 each need END, the proof that the real Chrome stayed untouched.
-# The run exits 0 only when every line passes. The tool cc4verdict judges the folder
-# $LBA_GATE_OUT/cc4, and the images there are for the image judge.
+# T18, UC34, and last CC4, each PASS or FAIL <reason>. The seed lines come first, whatever
+# the order of the steps. CC4 needs the six control lines, and T18, UC34, and CC4 each
+# need END, the proof that the real Chrome stayed untouched. The run exits 0 only when
+# every line passes. The tool cc4verdict judges the folder $LBA_GATE_OUT/cc4, and the
+# images there are for the image judge.
 #
 # A dry run (--dry-run, or GATE_DRY_RUN=1 with no argument) prints the PREREQ lines, the
 # CALLS line of each client, and the STEP lines. It runs no tool and prints no claim line.
@@ -123,12 +129,14 @@ CC4_TRIES=60   # CC4_POLL apart: the audit start lines of both waits.
 CC4_RESUME_TRIES=6
 CC4_DOWN_TRIES=4000 # About 10 s of polls with no sleep: the mousedown report of a drag.
 CC4_PRESS_TRIES=4
-CC4_TAG= # seed, noseed, or uc34: the step that runs.
+CC4_TAG= # seed, noseed, t18, or uc34: the step that runs.
 # PASS or FAIL of each step, and its note, from m1_row.
 CC4_ROW_SEED=
 CC4_WHY_SEED=
 CC4_ROW_NOSEED=
 CC4_WHY_NOSEED=
+CC4_ROW_T18=
+CC4_WHY_T18=
 CC4_ROW_UC34=
 CC4_WHY_UC34=
 CC4_ROW_END=
@@ -145,6 +153,10 @@ m1_row() {
     CC4-noseed)
       CC4_ROW_NOSEED=$2
       CC4_WHY_NOSEED=$3
+      ;;
+    T18)
+      CC4_ROW_T18=$2
+      CC4_WHY_T18=$3
       ;;
     UC34)
       CC4_ROW_UC34=$2
@@ -173,7 +185,8 @@ cc4_line() {
   local id=$1 step result why tag line=
   case $id in
     *-seed) step=CC4-seed result=$CC4_ROW_SEED why=$CC4_WHY_SEED tag=seed ;;
-    *-noseed | T18) step=CC4-noseed result=$CC4_ROW_NOSEED why=$CC4_WHY_NOSEED tag=noseed ;;
+    *-noseed) step=CC4-noseed result=$CC4_ROW_NOSEED why=$CC4_WHY_NOSEED tag=noseed ;;
+    T18) step=T18 result=$CC4_ROW_T18 why=$CC4_WHY_T18 tag=t18 ;;
     UC34) step=UC34 result=$CC4_ROW_UC34 why=$CC4_WHY_UC34 tag=uc34 ;;
   esac
   [ -z "$result" ] || line=$(grep -m 1 "^$id " "$(cc4_dir)/$tag/verdict.txt" 2> /dev/null) || line=
@@ -557,14 +570,25 @@ cc4_profile() {
 
 cc4_seed() { cc4_profile seed Default; }
 
-# cc4_noseed sets up the profile with no seed. scratch setup ends its own Chrome, and no
-# other runs, because the step before stopped its Chrome.
+# cc4_noseed sets up the profile with no seed. scratch setup ends its own Chrome. It is
+# the first step, so only flagged setup runs came before its start (see the header).
 cc4_noseed() {
   local id
   id=$(m1_scratch setup --ext "$LBA_GATE_OUT/ext-a" --profile "$CC4_NOSEED_PROFILE" --no-seed) ||
     m1_fail "scratch setup --no-seed failed for $CC4_NOSEED_PROFILE"
   [ "$id" = "$CC2_EXT_ID" ] || m1_fail "extension ID $id in $CC4_NOSEED_PROFILE, want $CC2_EXT_ID"
   cc4_profile noseed "$CC4_NOSEED_PROFILE"
+}
+
+# cc4_t18 judges T18 from the folders of both profile steps, with its verdict file in the
+# folder t18. It starts no Chrome.
+cc4_t18() {
+  local dir rc=0
+  CC4_TAG=t18
+  dir=$(cc4_dir)/t18
+  mkdir -p -- "$dir"
+  cc4_judge t18 "$dir" || rc=$?
+  cc4_end_step "$rc" "$dir"
 }
 
 # cc4_downs <log> prints the count of mousedown reports of buttons.html in the log, 0 for
@@ -631,16 +655,18 @@ cc4_uc34() {
   cc4_end_step "$rc" "$dir"
 }
 
-# cc4_steps runs the three steps. The output folder outlives a run, so the folder cc4 goes
-# before the first step, and cc4_line never reads a verdict of an earlier run.
+# cc4_steps runs the steps in the order of the header, which says why. The output folder
+# outlives a run, so the folder cc4 goes before the first step, and cc4_line never reads
+# a verdict of an earlier run.
 cc4_steps() {
   if [ "$M1_DRY" = 1 ]; then
     cc4_calls
   else
     rm -rf -- "$(cc4_dir)"
   fi
-  m1_step CC4-seed "Each of the three stop controls ends two open waits with stopped, holds the next call, and Resume lets it go on, on Default with the seed" cc4_seed
-  m1_step CC4-noseed "The same on $CC4_NOSEED_PROFILE with no seed, after the bind prompt in its own window with the panel closed (T18)" cc4_noseed
+  m1_step CC4-noseed "Each of the three stop controls ends two open waits with stopped, holds the next call, and Resume lets it go on, on $CC4_NOSEED_PROFILE with no seed at the first normal start of the home, while the bar of the session restore holds the debugger bar back, after the bind prompt in its own window with the panel closed (T18)" cc4_noseed
+  m1_step CC4-seed "The same on Default with the seed, where the debugger bar shows" cc4_seed
+  m1_step T18 "Judged from the folders of both profile steps, with no Chrome: the bind prompt in its own window with the panel closed, each control part on both profiles, and on $CC4_NOSEED_PROFILE no debugger bar before each press" cc4_t18
   m1_step UC34 "A Stop during the press of a drag on $CC4_PAGE leaves no button down" cc4_uc34
 }
 

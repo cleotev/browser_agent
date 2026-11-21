@@ -21,7 +21,7 @@ import (
 
 const cc4Script = "m2/cc4.sh"
 
-// cc4IDs are the claim lines of a run, in order.
+// cc4IDs are the claim lines in the order of cc4_say, not the order of the steps.
 var cc4IDs = []string{"CC4-menu-seed", "CC4-key-seed", "CC4-panel-seed", "CC4-menu-noseed", "CC4-key-noseed", "CC4-panel-noseed", "T18", "UC34", "CC4"}
 
 // cc4Copy writes a copy of cc4.sh with the pairs applied, as chainCopy. The copy waits
@@ -217,7 +217,7 @@ func cc4WantDry(t *testing.T, out string) {
 func TestCC4DryRun(t *testing.T) {
 	t.Parallel()
 	script, dir := cc4Copy(t), cc4Stubs(t, "")
-	steps := []string{"CC4-seed", "CC4-noseed", "UC34", "END"}
+	steps := []string{"CC4-noseed", "CC4-seed", "T18", "UC34", "END"}
 	want := m1WantDryRun(t, "", script, dir, "", steps).out
 	cc4WantDry(t, want)
 	if r := m1WantDryRun(t, "", script, dir, dir, steps); r.out != want {
@@ -248,9 +248,12 @@ func cc4Claims(t *testing.T, out string) []string {
 
 // TestCC4StubRun runs the real path of the script on the stubs with the real cc4verdict:
 // the PASS run, the two broken cases of the claim, a profile with no seed where the bar
-// is not held back, a drag that releases before the Stop and then a good try, a release
-// that never comes, a Resume that never takes effect, and a missing verdict tool. In each
-// run a Resume takes effect only after two reads of browser_status, as on G2.
+// is not held back because the home has a variations seed before the steps, a drag that
+// releases before the Stop and then a good try, a release that never comes, a Resume that
+// never takes effect, and a missing verdict tool. In each run a Resume takes effect only
+// after two reads of browser_status, as on G2. The stub applies the variations seed at
+// each start after the first normal start of the home, as Chrome 158 does (spec 12.1), so
+// the PASS run fails when CC4-seed runs first.
 func TestCC4StubRun(t *testing.T) {
 	t.Parallel()
 	verdict, err := repo.Build(t.TempDir(), "./test/acceptance/m2/cmd/cc4verdict")
@@ -270,8 +273,8 @@ func TestCC4StubRun(t *testing.T) {
 			"T18", "CC4-menu-seed failed", "CC4", strings.Join(cc4IDs[:6], ", ")+" failed")},
 		{name: "attach before resume", mode: "cc4-attach", code: 1, fail: cc4Fails("the read_page of cc4-alpha before Resume returned items",
 			"T18", "CC4-key-noseed failed", "CC4", "failed")},
-		{name: "bar not held", mode: "cc4-noseed-bar", code: 1,
-			fail: map[string]string{"T18": "the debugger bar showed before the menu press on the profile with no seed"}},
+		{name: "bar not held", mode: "cc4-varseed", code: 1,
+			fail: map[string]string{"T18": "the debugger bar showed before the menu press on the profile with no seed, so nothing held it back"}},
 		{name: "press late", mode: "cc4-press-late"},
 		{name: "press stays", mode: "cc4-press-stays", code: 1,
 			fail: map[string]string{"UC34": "UC34 FAIL try-1: no report after the press shows the button up"}},
@@ -352,8 +355,10 @@ func cc4Fails(why string, pairs ...string) map[string]string {
 }
 
 // cc4WantRun checks what each run that reached the steps shares: END passed, the pid
-// rule holds, three Chromes ran, one setup with no seed made Profile 2, and the presses
-// of the three controls and of Resume came in the order of the parts.
+// rule holds, three Chromes ran, and the presses of the three controls and of Resume came
+// in the order of the parts. In the log, the one setup with no seed makes Profile 2, and
+// the start of Profile 2 comes next, before the starts of Default, so it is the first
+// normal start of the home and applies no variations seed (spec 12.1).
 func cc4WantRun(t *testing.T, r cc2ScriptRun, dir string) {
 	t.Helper()
 	if !strings.Contains(r.out, "\nPASS END: ") {
@@ -363,20 +368,20 @@ func cc4WantRun(t *testing.T, r cc2ScriptRun, dir string) {
 		t.Errorf("last call %q, want stop --pass", last)
 	}
 	pids, _, presses := m1WantPidRule(t, r.log)
-	var starts, setups []string
+	// A setup with no seed by its profile, and a start by the first word of its profile.
+	var order []string
 	for _, line := range r.log {
 		switch {
 		case strings.HasPrefix(line, "scratch start "):
-			starts = append(starts, strings.Join(strings.Fields(line)[1:4], " "))
-		case strings.HasPrefix(line, "scratch setup ") && strings.Contains(line, "--no-seed"):
-			setups = append(setups, line)
+			order = append(order, strings.Join(strings.Fields(line)[1:4], " "))
+		case strings.HasPrefix(line, "scratch setup ") && strings.Contains(line, " --no-seed"):
+			_, profile, _ := strings.Cut(line, " --profile ")
+			profile, _, _ = strings.Cut(profile, " --no-seed")
+			order = append(order, "setup --no-seed "+profile)
 		}
 	}
-	if want := []string{"start --profile Default", "start --profile Profile", "start --profile Default"}; len(pids) != 3 || !slices.Equal(starts, want) {
-		t.Errorf("pids %v and starts %q, want %q", pids, starts, want)
-	}
-	if len(setups) != 1 || !strings.Contains(setups[0], "--profile Profile 2 --no-seed") {
-		t.Errorf("setups with no seed %q, want one of Profile 2", setups)
+	if want := []string{"setup --no-seed Profile 2", "start --profile Profile", "start --profile Default", "start --profile Default"}; len(pids) != 3 || !slices.Equal(order, want) {
+		t.Errorf("pids %v, and the setups with no seed and the starts %q, want %q", pids, order, want)
 	}
 	stops := slices.DeleteFunc(slices.Clone(presses), func(p string) bool {
 		return !strings.Contains(p, "Stop agent") && !strings.Contains(p, "Resume agent")
@@ -392,14 +397,17 @@ func cc4WantRun(t *testing.T, r cc2ScriptRun, dir string) {
 	}
 }
 
-// cc4WantMode checks the evidence of one mode: the folders that cc4verdict judged, and
-// the images for the image judge (cc4_shot_name in cc4.sh). Of a part whose line the mode
-// fails with "the script:", the test checks only fail.txt. Each part takes its image
-// before its Resume, so each image is there.
+// cc4WantMode checks the evidence of one mode: the folders that cc4verdict judged, the
+// folder of the step T18 with its line, and the images for the image judge (cc4_shot_name
+// in cc4.sh). Of a part whose line the mode fails with "the script:", the test checks
+// only fail.txt. Each part takes its image before its Resume, so each image is there.
 func cc4WantMode(t *testing.T, mode, dir string, fail map[string]string) {
 	t.Helper()
 	out := filepath.Join(dir, "gate", "out")
 	ev := filepath.Join(out, "cc4")
+	if line := cc2Read(t, filepath.Join(ev, m2.CC4T18, "verdict.txt")); !strings.HasPrefix(line, "T18 ") || strings.Count(line, "\n") != 1 {
+		t.Errorf("t18/verdict.txt %q, want the one line T18", line)
+	}
 	var images []string
 	for _, tag := range []string{"seed", "noseed"} {
 		images = append(images, "t18-prompt-"+tag+".png")
