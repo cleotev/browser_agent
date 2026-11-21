@@ -1412,7 +1412,7 @@ Decisions D24 and D25, and the T18 gate (spec 17.3, Stop, item 1). Page: `m2/emp
 
 1. `chrome.commands.getAll()` gives the shortcut that Chrome gave `stop-agent` on the scratch profile, where no other extension asked for it.
 2. `stop-key`: `uidrive` sends Control+Shift+S to the scratch Chrome. Does `chrome.commands.onCommand` fire? The product then stops the agent.
-3. `uidrive press --action AXShowMenu` on the toolbar button (pinned by `run.sh`), and a read of the item by the title of the stop state after the key. A fired command stopped the agent, so the snippet asks for `action-menu-stopped` ("Resume agent") and then `resume-item`. With no command it asks for `action-menu` ("Stop agent") and then `stop-item`. `title` is the title that it read. Does `chrome.contextMenus.onClicked` fire? A press of "Resume agent" resumes the agent (D24).
+3. `uidrive press --action AXShowMenu` on the toolbar button (pinned by `run.sh`), and a read of the item by the title of the stop state after the key. A fired command stopped the agent, so the snippet asks for `action-menu-stopped` ("Resume agent") and then `resume-item`. With no command it asks for `action-menu` ("Stop agent") and then `stop-item`. `title` is the title that it reads for, also when `item=no`. Does `chrome.contextMenus.onClicked` fire? A press of "Resume agent" resumes the agent (D24).
 
 Checks: the shortcut is set, the key fires the command, and the menu item shows with the title of the stop state and fires.
 

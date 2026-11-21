@@ -71,11 +71,12 @@ request() {
 }
 
 # menu_rows prints the rows of canned/menu with the role and the name of the select in
-# the call $1, the last flags of the call. A name matches as in uidrive: in any case and
-# in any part of the text. With no row it prints the error of uidrive and returns 4.
+# the call $1. A name matches as in uidrive: in any case and in any part of the text.
+# With no row it prints the error of uidrive and returns 4.
 menu_rows() {
   local role=${1##*--role } name=${1##*--name }
   role=${role%% *}
+  name=${name%% --*}
   grep -F "role=$role " "$dir/canned/menu" | grep -iF -- "$name" && return 0
   echo "uidrive: no match in $(grep -c '^\[' "$dir/canned/menu") nodes" >&2
   return 4
@@ -212,6 +213,8 @@ case ${0##*/} in
         esac
         ;;
       list)
+        # A canned toolbar menu is open: a select of its items reads it by name, and a
+        # full list gives its rows.
         if [ -e "$dir/canned/menu" ]; then
           case $* in
             *'--role AXMenuItem --name '*)
@@ -219,6 +222,10 @@ case ${0##*/} in
               exit 0
               ;;
           esac
+          if [ "$#" = 2 ]; then
+            cat "$dir/canned/menu"
+            exit 0
+          fi
         fi
         # A dark tree, as when the screen locked on G3 of 2026-11-07: the application
         # and its menu bar. A full list gives one row, and a select finds no match.

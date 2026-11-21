@@ -408,7 +408,7 @@ func inv2WantTestCopy(t *testing.T, dir string) {
 	t.Helper()
 	copyDir := filepath.Join(dir, invOut, "ext-inv")
 	if worker := cc2Read(t, filepath.Join(copyDir, "dist", "worker.js")); worker != "" {
-		t.Errorf("worker %q, want that of the extension", worker)
+		t.Errorf("worker %q, want the empty worker of the fixture extension", worker)
 	}
 	if _, err := os.Stat(filepath.Join(copyDir, "dist", "inv_seam.js")); !os.IsNotExist(err) {
 		t.Errorf("a seam in the test copy: %v", err)
@@ -669,13 +669,13 @@ func TestInvestigateM2StopMenu(t *testing.T) {
 			t.Errorf("%s = %s, want %s", name, got, want)
 		}
 	}
-	// Only a read with no item saves the whole tree as evidence.
+	// Only a read with no item saves the whole tree as evidence, and that tree has the menu.
 	evidence := filepath.Join(dir, invOut, "evidence")
 	if _, err := os.Stat(filepath.Join(evidence, "I11-1-no-item.ax")); !os.IsNotExist(err) {
 		t.Errorf("a found item saved the tree: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(evidence, "I11-3-no-item.ax")); err != nil {
-		t.Errorf("a missing item saved no tree: %v", err)
+	if tree := cc2Read(t, filepath.Join(evidence, "I11-3-no-item.ax")); tree != inv2StopMenu {
+		t.Errorf("the tree of a missing item is %q, want the menu", tree)
 	}
 	var items []string
 	for _, line := range r.log {
@@ -689,6 +689,27 @@ func TestInvestigateM2StopMenu(t *testing.T) {
 	}
 }
 
+// The titles that run.sh reads and presses are those of the product (extension/src/stop.ts),
+// and the snippet of I11 records the same two, so a change of a title in the product
+// cannot leave the kit on the old one, as before #207.
+func TestInvestigateM2StopTitles(t *testing.T) {
+	t.Parallel()
+	product, script := cc2Read(t, "../../extension/src/stop.ts"), cc2Read(t, inv2Script)
+	fence := invFences(t, cc2Read(t, inv2Readme))["i11"]
+	for _, pair := range [][2]string{{"STOP_TITLE", "INV2_STOP_TITLE"}, {"RESUME_TITLE", "INV2_RESUME_TITLE"}} {
+		m := regexp.MustCompile(`(?m)^const ` + pair[0] + ` = "([^"]+)";$`).FindStringSubmatch(product)
+		if m == nil {
+			t.Fatalf("stop.ts has no %s", pair[0])
+		}
+		if want := pair[1] + "=\"" + m[1] + "\"\n"; !strings.Contains(script, "\n"+want) {
+			t.Errorf("run.sh has no %q", want)
+		}
+		if !strings.Contains(fence, `"`+m[1]+`"`) {
+			t.Errorf("snippet i11 has no %q", m[1])
+		}
+	}
+}
+
 // Each act that a snippet asks for is one that run.sh does, under the id of the item of
 // the snippet, and the table of the README (Shell help) lists the acts of run.sh.
 func TestInvestigateM2AskedActs(t *testing.T) {
@@ -696,8 +717,8 @@ func TestInvestigateM2AskedActs(t *testing.T) {
 	_, body, _ := strings.Cut(script, "\ninv2_act() {\n")
 	body, _, _ = strings.Cut(body, "\n}\n")
 	var acts []string
-	for _, m := range regexp.MustCompile(`(?m)^    ([a-z][a-z-]*)\) `).FindAllStringSubmatch(body, -1) {
-		acts = append(acts, m[1])
+	for _, m := range regexp.MustCompile(`(?m)^    ([a-z][a-z-]*(?: \| [a-z][a-z-]*)*)\) `).FindAllStringSubmatch(body, -1) {
+		acts = append(acts, strings.Split(m[1], " | ")...)
 	}
 	if len(acts) == 0 {
 		t.Fatal("no act in inv2_act")
