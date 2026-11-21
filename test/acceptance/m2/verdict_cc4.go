@@ -58,12 +58,9 @@ const (
 	cc4StopMS = 1000
 	// cc4Never is the text that the waits wait for. No test page has it.
 	cc4Never = "LBA-NEVER"
-	// cc4PromptTitle is the title of extension/prompt.html. The AXWindow title of the
-	// window of the bind prompt is this title and the profile name: "LBA - Your Chrome" on
-	// Default and "LBA - Person 2" on Profile 2 (verified on G2, 2026-11-20, Chrome
-	// 158.0.8127.36). A browser window reads "<page> - Google Chrome - <profile>".
+	// cc4PromptTitle is the title of extension/prompt.html.
 	cc4PromptTitle = "LBA"
-	// cc4BrowserTitle is the part of the title of a browser window after its page title.
+	// cc4BrowserTitle follows the page title in the title of a browser window.
 	cc4BrowserTitle = " - Google Chrome"
 	// cc4LaunchStep is the browser_launch of the bind list, after a browser_status.
 	cc4LaunchStep = 2
@@ -374,12 +371,16 @@ func cc4T18Reasons(dir string) []string {
 }
 
 // cc4PromptWindow reports whether a window title is that of the window of the bind
-// prompt: the title of prompt.html, alone or with " - <profile name>". A browser window
-// has " - Google Chrome" in its title, so one with a tab titled LBA, or "LBA - ...", is no
-// prompt window.
+// prompt: the title of prompt.html, alone or with " - <profile name>". Chrome 158 adds
+// the profile name: "LBA - Your Chrome" on Default and "LBA - Person 2" on Profile 2
+// (verified on G2, 2026-11-20, Chrome 158.0.8127.36). A browser window reads
+// "<page> - Google Chrome - <profile>", so one with a tab titled LBA is no prompt window.
 func cc4PromptWindow(title string) bool {
+	if title == cc4PromptTitle {
+		return true
+	}
 	profile, found := strings.CutPrefix(title, cc4PromptTitle+" - ")
-	return title == cc4PromptTitle || found && strings.TrimSpace(profile) != "" && !strings.Contains(title, cc4BrowserTitle)
+	return found && strings.TrimSpace(profile) != "" && !strings.Contains(title, cc4BrowserTitle)
 }
 
 // cc4BindReasons judges the bind part of one profile.

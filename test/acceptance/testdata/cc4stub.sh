@@ -11,18 +11,18 @@
 #   cc4-noseed-bar   the debugger bar shows on Profile 2 too, so nothing holds it back
 #   cc4-press-late   the first drag of UC34 releases at its end point before the Stop
 #   cc4-press-stays  no release reaches buttons.html after the Stop
-#   cc4-resume-late  each Resume takes effect only after two browser_status reads, as on
-#                    G2: the first gets no_browser, and the second still reads stopped
-#   cc4-resume-never the first Resume in the panel (seed, the last part) never takes effect
-# The state files in $M1STUB_DIR: cc4-stopped (the agent is stopped, which browser_status
-# of the probe cc4-stop reads), cc4-resuming (a Resume that has not taken effect yet, with
-# the answer of the next read),
-# cc4-menu (the menu of the toolbar button is open), cc4-panel (the side panel is open),
-# cc4-noseed (the Chrome runs Profile 2), live-<client> (the client has a tab), and
-# cc4-ignored (cc4-resume-never kept a Resume from taking effect). scratch stop ends them
-# all but the live files and cc4-ignored, as a new Chrome would. A stub sends no signal.
-# The tree has the form of Chrome 158 (G2, 2026-11-20): the profile name in the title of
-# each window. A tool call while stopped returns stopped, as the extension does.
+#   cc4-resume-never the Resume in the panel on Default (the last part of CC4-seed) never
+#                    takes effect
+# Each Resume takes effect only after two browser_status reads: the first gets no_browser
+# (a case of this stub), and the second still reads stopped, as G2 saw a call right after
+# the press still get stopped. The state files in $M1STUB_DIR: cc4-stopped (the agent is
+# stopped, which browser_status of the probe cc4-stop reads), cc4-resuming (a Resume that
+# has not taken effect yet, with the answer of the next read), cc4-menu (the menu of the
+# toolbar button is open), cc4-panel (the side panel is open), cc4-noseed (the Chrome runs
+# Profile 2), and live-<client> (the client has a tab). scratch stop ends them all but the
+# live files, as a new Chrome would. A stub sends no signal. The tree has the form of
+# Chrome 158 (G2, 2026-11-20): the profile name in the title of each window. A tool call
+# while stopped returns stopped, as the extension does.
 set -eu
 
 dir=$M1STUB_DIR
@@ -42,35 +42,31 @@ stopped() { [ -e "$dir/cc4-stopped" ]; }
 profile() { if [ -e "$dir/cc4-noseed" ]; then echo 'Person 2'; else echo 'Your Chrome'; fi; }
 
 # resume <menu|panel> is the press of a Resume control. The worker clears the stop state
-# after the press returns, so cc4-resume-late leaves it to the next browser_status.
+# after the press returns, so the clear waits for the next two browser_status reads.
 resume() {
   case "$mode:$1" in
-    cc4-resume-late:*) echo error > "$dir/cc4-resuming" ;;
-    cc4-resume-never:panel)
-      if [ -e "$dir/cc4-ignored" ]; then rm -f "$dir/cc4-stopped"; else : > "$dir/cc4-ignored"; fi
-      ;;
-    *) rm -f "$dir/cc4-stopped" ;;
+    cc4-resume-never:panel) [ -e "$dir/cc4-noseed" ] || return 0 ;;
   esac
+  echo error > "$dir/cc4-resuming"
 }
 
-# stop_status prints the probe lines of a browser_status that reads the stop state. A
-# Resume that waits answers no_browser first, then stopped, and takes effect after that.
+end_line() { printf '{"kind":"end","steps":%s,"answered":%s,"missing":0,"exit_code":0}\n' "$1" "$1"; }
+
+# stop_status prints the probe lines of a browser_status that reads the stop state, and
+# moves a waiting Resume on by one read.
 stop_status() {
   local text='{"events":[],"result":{}}' late=
+  ! stopped || text='{"events":[],"result":{"stopped":true}}'
   [ ! -e "$dir/cc4-resuming" ] || late=$(cat "$dir/cc4-resuming")
   case $late in
     error)
       text='{"events":[],"code":"no_browser","message":"No browser is connected.","source":"builtin"}'
       echo stopped > "$dir/cc4-resuming"
       ;;
-    stopped)
-      text='{"events":[],"result":{"stopped":true}}'
-      rm -f "$dir/cc4-resuming" "$dir/cc4-stopped"
-      ;;
-    *) ! stopped || text='{"events":[],"result":{"stopped":true}}' ;;
+    stopped) rm -f "$dir/cc4-resuming" "$dir/cc4-stopped" ;;
   esac
   step_line 1 browser_status "$text"
-  echo '{"kind":"end","steps":1,"answered":1,"missing":0,"exit_code":0}'
+  end_line 1
 }
 
 # toolbar <select...> is true when the select finds the toolbar button: its AX name lists
@@ -242,7 +238,7 @@ client() {
     esac
   done < "$dir/$name.steps"
   rm -f "$dir/live-$who"
-  printf '{"kind":"end","steps":%s,"answered":%s,"missing":0,"exit_code":0}\n' "$step" "$step"
+  end_line "$step"
 }
 
 case ${0##*/} in

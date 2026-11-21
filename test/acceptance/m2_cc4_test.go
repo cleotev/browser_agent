@@ -25,12 +25,11 @@ const cc4Script = "m2/cc4.sh"
 var cc4IDs = []string{"CC4-menu-seed", "CC4-key-seed", "CC4-panel-seed", "CC4-menu-noseed", "CC4-key-noseed", "CC4-panel-noseed", "T18", "UC34", "CC4"}
 
 // cc4Copy writes a copy of cc4.sh with the pairs applied, as chainCopy. The copy waits
-// for no bar, polls faster, and reads browser_status 3 times at most after a Resume,
-// because a stub takes no time.
+// for no bar and polls faster, because a stub takes no time.
 func cc4Copy(t *testing.T, pairs ...string) string {
 	t.Helper()
 	return chainCopy(t, cc4Script, append([]string{"CC4_POLL=0.25", "CC4_POLL=0.05", "CC4_SETTLE=1 ", "CC4_SETTLE=0 ",
-		"CC4_BAR_WAIT=7 ", "CC4_BAR_WAIT=0 ", "CC4_RESUME_TRIES=20 ", "CC4_RESUME_TRIES=3 "}, pairs...)...)
+		"CC4_BAR_WAIT=7 ", "CC4_BAR_WAIT=0 "}, pairs...)...)
 }
 
 // cc4Stubs returns the stubs of cc2Stubs with cc4stub.sh as scratch, uidrive, and probe in
@@ -250,9 +249,8 @@ func cc4Claims(t *testing.T, out string) []string {
 // TestCC4StubRun runs the real path of the script on the stubs with the real cc4verdict:
 // the PASS run, the two broken cases of the claim, a profile with no seed where the bar
 // is not held back, a drag that releases before the Stop and then a good try, a release
-// that never comes, a Resume that takes effect only after the press returns (as on G2)
-// and one that never does, and a missing verdict tool. The stubs read as Chrome 158: the
-// profile name in the title of the prompt window.
+// that never comes, a Resume that never takes effect, and a missing verdict tool. In each
+// run a Resume takes effect only after two reads of browser_status, as on G2.
 func TestCC4StubRun(t *testing.T) {
 	t.Parallel()
 	verdict, err := repo.Build(t.TempDir(), "./test/acceptance/m2/cmd/cc4verdict")
@@ -264,10 +262,10 @@ func TestCC4StubRun(t *testing.T) {
 		code       int
 		fail       map[string]string // The FAIL lines, by id, with a text that each has.
 		note       string            // A line of the output.
-		reads      int               // The browser_status reads of cc4-stop for each Resume press.
+		reads      int               // The browser_status reads of cc4-stop for each Resume press, if not 0.
 		noVerdict  bool
 	}{
-		{name: "pass", reads: 1},
+		{name: "pass", reads: 3, note: "NOTE seed: Resume took effect at browser_status read 3"},
 		{name: "met false", mode: "cc4-met-false", code: 1, fail: cc4Fails("the wait_for of cc4-bravo returned met: false",
 			"T18", "CC4-menu-seed failed", "CC4", strings.Join(cc4IDs[:6], ", ")+" failed")},
 		{name: "attach before resume", mode: "cc4-attach", code: 1, fail: cc4Fails("the read_page of cc4-alpha before Resume returned items",
@@ -277,13 +275,11 @@ func TestCC4StubRun(t *testing.T) {
 		{name: "press late", mode: "cc4-press-late"},
 		{name: "press stays", mode: "cc4-press-stays", code: 1,
 			fail: map[string]string{"UC34": "UC34 FAIL try-1: no report after the press shows the button up"}},
-		// The script waits for each Resume, through a read that fails and one that still reads
-		// stopped, so the read after it gets items.
-		{name: "resume late", mode: "cc4-resume-late", reads: 3, note: "NOTE seed: Resume took effect at browser_status read 3"},
 		// The Resume of the last part on Default never takes effect: the part fails at the
 		// limit of the wait with a NOTE line, and the next step starts its own Chrome.
-		{name: "resume never", mode: "cc4-resume-never", code: 1, note: "NOTE seed panel: browser_status still reads stopped: true after Resume",
-			fail: map[string]string{"CC4-panel-seed": "the script: browser_status still reads stopped: true after Resume",
+		{name: "resume never", mode: "cc4-resume-never", code: 1,
+			note: "NOTE seed panel: browser_status did not read the agent as resumed after Resume, see cc4-stop.out",
+			fail: map[string]string{"CC4-panel-seed": "the script: browser_status did not read the agent as resumed after Resume",
 				"T18": "CC4-panel-seed failed", "CC4": "CC4-panel-seed failed"}},
 		{name: "no verdict tool", code: 1, noVerdict: true},
 	} {
@@ -397,22 +393,29 @@ func cc4WantRun(t *testing.T, r cc2ScriptRun, dir string) {
 }
 
 // cc4WantMode checks the evidence of one mode: the folders that cc4verdict judged, and
-// the images for the image judge. A part whose line the mode fails with "the script:" has
-// only fail.txt, and no image.
+// the images for the image judge (cc4_shot_name in cc4.sh). Of a part whose line the mode
+// fails with "the script:", the test checks only fail.txt. Each part takes its image
+// before its Resume, so each image is there.
 func cc4WantMode(t *testing.T, mode, dir string, fail map[string]string) {
 	t.Helper()
 	out := filepath.Join(dir, "gate", "out")
 	ev := filepath.Join(out, "cc4")
-	scripted := func(id string) bool { return strings.HasPrefix(fail[id], "the script:") }
+	var images []string
 	for _, tag := range []string{"seed", "noseed"} {
+		images = append(images, "t18-prompt-"+tag+".png")
 		for _, name := range []string{m2.CC4PromptFile, m2.CC4BindFile} {
 			if _, err := os.Stat(filepath.Join(ev, tag, "bind", name)); err != nil {
 				t.Error(err)
 			}
 		}
 		for _, control := range m2.CC4Controls {
+			image := "cc4-" + tag + "-" + control + "-stopped.png"
+			if tag+control == "seedpanel" {
+				image = "a3-stopped.png"
+			}
+			images = append(images, image)
 			files := m2.CC4ControlFiles
-			if scripted("CC4-" + control + "-" + tag) {
+			if strings.HasPrefix(fail["CC4-"+control+"-"+tag], "the script:") {
 				files = []string{"fail.txt"}
 			}
 			for _, name := range files {
@@ -422,11 +425,7 @@ func cc4WantMode(t *testing.T, mode, dir string, fail map[string]string) {
 			}
 		}
 	}
-	for name, id := range map[string]string{"t18-prompt-seed.png": "", "t18-prompt-noseed.png": "", "a3-stopped.png": "CC4-panel-seed",
-		"cc4-noseed-panel-stopped.png": "CC4-panel-noseed", "cc4-seed-key-stopped.png": "CC4-key-seed"} {
-		if scripted(id) {
-			continue
-		}
+	for _, name := range images {
 		if info, err := os.Stat(filepath.Join(out, name)); err != nil || info.Size() == 0 {
 			t.Errorf("image %s: %v", name, err)
 		}

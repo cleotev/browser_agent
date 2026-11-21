@@ -418,9 +418,9 @@ cc7_cancel() {
 }
 
 # cc7_resume: a Stop by the menu with the confirm open, Resume, the read and the answer.
-# The person answers the confirm when act dialog cannot (Dialogs, item 7). cc4_stop_is
-# waits for each press of the menu to take effect, so the menu opens again only when its
-# item has the new title.
+# The person answers the confirm when act dialog cannot (Dialogs, item 7). The script
+# waits for each press of the menu to take effect (cc4_stop_is, cc4_resumed), so the menu
+# opens again only when its item has the new title.
 cc7_resume() {
   local d=$1 name=cc7-resume at log=$LBA_GATE_OUT/server.log logged code
   at=$(cc4_size "$(cc7_audit)")
@@ -432,7 +432,7 @@ cc7_resume() {
   cc5_until cc4_stop_is cc7-stop true || m1_fail "browser_status does not read stopped: true after the Stop"
   cc4_menu "$d" "$name"
   cc4_item "Resume agent"
-  cc5_until cc4_stop_is cc7-stop false || m1_fail "browser_status still reads stopped: true after Resume"
+  cc4_resumed cc7-stop
   : > "$d/go"
   cc7_reply "$name" 6
   code=$(cc1_field "$name" 6 '.code // empty')

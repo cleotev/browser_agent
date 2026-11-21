@@ -186,19 +186,8 @@ func TestCC4T18Reasons(t *testing.T) {
 		// The bind prompt: in its own window, with the panel closed, and a Confirm that pairs.
 		{name: "prompt in the browser window", part: "noseed/bind", file: CC4PromptFile, old: `depth=1 AXTitle="LBA"`, new: new(`depth=1 AXTitle="LBA buttons"`),
 			want: `noseed: the Confirm of the bind prompt is in the window "LBA buttons", want the extension window "LBA" or "LBA - <profile name>"`},
-		// Chrome 158 adds the profile name to the title of the prompt window (G2, 2026-11-20).
-		{name: "prompt with the profile name of Default", part: "seed/bind", file: CC4PromptFile, old: `depth=1 AXTitle="LBA"`, new: new(`depth=1 AXTitle="LBA - Your Chrome"`)},
-		{name: "prompt with the profile name of Profile 2", part: "noseed/bind", file: CC4PromptFile, old: `depth=1 AXTitle="LBA"`, new: new(`depth=1 AXTitle="LBA - Person 2"`)},
-		{name: "a browser tab titled LBA", part: "noseed/bind", file: CC4PromptFile, old: `depth=1 AXTitle="LBA"`, new: new(`depth=1 AXTitle="LBA - Google Chrome - Person 2"`),
-			want: `noseed: the Confirm of the bind prompt is in the window "LBA - Google Chrome - Person 2", want`},
-		{name: "a browser tab with the title LBA - Bind", part: "noseed/bind", file: CC4PromptFile, old: `depth=1 AXTitle="LBA"`, new: new(`depth=1 AXTitle="LBA - Bind - Google Chrome - Person 2"`),
-			want: `noseed: the Confirm of the bind prompt is in the window "LBA - Bind - Google Chrome - Person 2", want`},
-		{name: "a browser tab titled LBA with one profile", part: "seed/bind", file: CC4PromptFile, old: `depth=1 AXTitle="LBA"`, new: new(`depth=1 AXTitle="LBA - Google Chrome"`),
-			want: `seed: the Confirm of the bind prompt is in the window "LBA - Google Chrome", want`},
-		{name: "another window with a profile name", part: "noseed/bind", file: CC4PromptFile, old: `depth=1 AXTitle="LBA"`, new: new(`depth=1 AXTitle="LBA buttons - Person 2"`),
-			want: `noseed: the Confirm of the bind prompt is in the window "LBA buttons - Person 2", want`},
-		{name: "an empty profile name", part: "noseed/bind", file: CC4PromptFile, old: `depth=1 AXTitle="LBA"`, new: new(`depth=1 AXTitle="LBA - "`),
-			want: `noseed: the Confirm of the bind prompt is in the window "LBA - ", want`},
+		// The live form of Chrome 158 (TestCC4PromptWindow has the other titles).
+		{name: "prompt with the profile name", part: "noseed/bind", file: CC4PromptFile, old: `depth=1 AXTitle="LBA"`, new: new(`depth=1 AXTitle="LBA - Person 2"`)},
 		{name: "prompt in the side panel", part: "seed/bind", file: CC4PromptFile, old: "[6] role=AXWindow depth=1 AXTitle=\"New Tab\"\n",
 			new: new("[6] role=AXWindow depth=1 AXTitle=\"New Tab\"\n" + cc4PanelAX), want: "seed: the side panel was open at the bind prompt"},
 		{name: "no Confirm", part: "seed/bind", file: CC4PromptFile, old: `[4] role=AXButton depth=6 AXTitle="Confirm" frame=600,400,80,30` + "\n",
@@ -227,6 +216,27 @@ func TestCC4T18Reasons(t *testing.T) {
 			}
 			wantOneReason(t, cc4T18Reasons(dir), c.want)
 		})
+	}
+}
+
+// TestCC4PromptWindow covers the titles of the window of the bind prompt: Chrome 158 adds
+// the profile name (G2, 2026-11-20), and a browser window has " - Google Chrome".
+func TestCC4PromptWindow(t *testing.T) {
+	for title, want := range map[string]bool{
+		"LBA":                                   true,
+		"LBA - Your Chrome":                     true,
+		"LBA - Person 2":                        true,
+		"LBA buttons":                           false,
+		"LBA buttons - Person 2":                false,
+		"LBA - ":                                false,
+		"LBA - Google Chrome":                   false,
+		"LBA - Google Chrome - Person 2":        false,
+		"LBA - Bind - Google Chrome - Person 2": false,
+		"":                                      false,
+	} {
+		if got := cc4PromptWindow(title); got != want {
+			t.Errorf("cc4PromptWindow(%q) = %t, want %t", title, got, want)
+		}
 	}
 }
 
