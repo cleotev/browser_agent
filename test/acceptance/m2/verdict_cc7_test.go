@@ -226,6 +226,34 @@ func TestCC7Reasons(t *testing.T) {
 	}
 }
 
+// On Chrome 158 a group header is an AXTabGroup with a copy inside it, with the same
+// AXTitle and AXDescription (test/gate/README.md, The group header on Chrome 158). The
+// reload part reads the pair as one header, so an agent pair gives one reason, not four.
+func TestCC7ReloadOneReasonPerHeader(t *testing.T) {
+	// row is the one header row of the samples, and pair the outer row and its copy.
+	row := func(title string) string {
+		return `[7] role=AXTabGroup depth=5 AXDescription=" group ` + title + ` - 1 Tab" frame=1010,40,120,28`
+	}
+	pair := func(title string) string {
+		text := `" group ` + title + ` - 1 Tab, •  LBA text - Expanded"`
+		return `[7] role=AXTabGroup depth=9 AXTitle=` + text + ` AXDescription=` + text + ` frame=321,52,144,41` + "\n" +
+			`[8] role=AXTabGroup depth=10 AXTitle=` + text + ` AXDescription=` + text + ` frame=337,62,112,20`
+	}
+	dir := cc7Sample(t, "pass")
+	cc7Edit(t, dir, "reload", cc7AfterAX, cc7Replace(row("disconnected · cc7-reload"), pair("disconnected · cc7-reload")))
+	cc7WantLines(t, dir, "")
+
+	dir = cc7Sample(t, "reload-agent")
+	cc7Edit(t, dir, "reload", cc7AfterAX, cc7Replace(row("agent · cc7-reload"), pair("agent · cc7-reload")))
+	cc7WantLines(t, dir, "reload",
+		`the group "group agent · cc7-reload - 1 Tab, •  LBA text - Expanded" keeps the title agent · with no live client after the reload`,
+		"no header disconnected · cc7-reload after the reload")
+	lines, _, _ := CC7Lines(dir)
+	if line := lines[slices.Index(CC7Parts, "reload")]; strings.Count(line, "keeps the title") != 1 {
+		t.Errorf("line %q has %d reasons keeps the title, want 1", line, strings.Count(line, "keeps the title"))
+	}
+}
+
 func TestCC7BigWindows(t *testing.T) {
 	rows := "id=1 x=0 y=0 w=800 h=600 scale=2 layer=0 onscreen=true\n" +
 		"id=2 x=0 y=0 w=800 h=199 scale=2 layer=0 onscreen=true\n" + // A popup or a hover card.

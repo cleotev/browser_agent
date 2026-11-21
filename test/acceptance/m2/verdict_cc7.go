@@ -626,15 +626,23 @@ func cc7Client(p *cc7Part) []string {
 
 // cc7Reload judges an extension reload. The read comes before any call after the reload,
 // so no client has a tab in the new worker, and a title agent · <name> has no live client.
+// It gives one reason for each distinct text. On Chrome 158 a header has a copy inside it
+// with the same texts, and its AXTitle is its AXDescription, so one group has its title
+// four times.
 func cc7Reload(p *cc7Part) []string {
 	reasons := p.before()
+	seen := map[string]bool{}
 	for _, r := range cc4Rows(p.files[cc7AfterAX]) {
 		if r.role != "AXTabGroup" {
 			continue
 		}
 		for _, text := range r.texts() {
-			if strings.Contains(text, cc5Agent) {
-				reasons = append(reasons, fmt.Sprintf("the group %q keeps the title %swith no live client after the reload", strings.TrimSpace(text), cc5Agent))
+			if !strings.Contains(text, cc5Agent) {
+				continue
+			}
+			if text = strings.TrimSpace(text); !seen[text] {
+				seen[text] = true
+				reasons = append(reasons, fmt.Sprintf("the group %q keeps the title %swith no live client after the reload", text, cc5Agent))
 			}
 		}
 	}
