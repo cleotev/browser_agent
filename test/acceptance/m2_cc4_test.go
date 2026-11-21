@@ -21,7 +21,8 @@ import (
 
 const cc4Script = "m2/cc4.sh"
 
-// cc4IDs are the claim lines of a run, in order.
+// cc4IDs are the claim lines of a run, in order. It is the order of the claim lines
+// (cc4_say in cc4.sh), not the order of the steps: CC4-noseed runs before CC4-seed.
 var cc4IDs = []string{"CC4-menu-seed", "CC4-key-seed", "CC4-panel-seed", "CC4-menu-noseed", "CC4-key-noseed", "CC4-panel-noseed", "T18", "UC34", "CC4"}
 
 // cc4Copy writes a copy of cc4.sh with the pairs applied, as chainCopy. The copy waits
@@ -217,7 +218,7 @@ func cc4WantDry(t *testing.T, out string) {
 func TestCC4DryRun(t *testing.T) {
 	t.Parallel()
 	script, dir := cc4Copy(t), cc4Stubs(t, "")
-	steps := []string{"CC4-seed", "CC4-noseed", "UC34", "END"}
+	steps := []string{"CC4-noseed", "CC4-seed", "UC34", "END"}
 	want := m1WantDryRun(t, "", script, dir, "", steps).out
 	cc4WantDry(t, want)
 	if r := m1WantDryRun(t, "", script, dir, dir, steps); r.out != want {
@@ -248,9 +249,12 @@ func cc4Claims(t *testing.T, out string) []string {
 
 // TestCC4StubRun runs the real path of the script on the stubs with the real cc4verdict:
 // the PASS run, the two broken cases of the claim, a profile with no seed where the bar
-// is not held back, a drag that releases before the Stop and then a good try, a release
-// that never comes, a Resume that never takes effect, and a missing verdict tool. In each
-// run a Resume takes effect only after two reads of browser_status, as on G2.
+// is not held back, a home with a variations seed before the steps, a drag that releases
+// before the Stop and then a good try, a release that never comes, a Resume that never
+// takes effect, and a missing verdict tool. In each run a Resume takes effect only after
+// two reads of browser_status, as on G2. The stub applies the variations seed at each
+// start after the first normal start of the home, as Chrome 158 does (spec 12.1), so the
+// PASS run fails when CC4-seed runs first.
 func TestCC4StubRun(t *testing.T) {
 	t.Parallel()
 	verdict, err := repo.Build(t.TempDir(), "./test/acceptance/m2/cmd/cc4verdict")
@@ -272,6 +276,8 @@ func TestCC4StubRun(t *testing.T) {
 			"T18", "CC4-key-noseed failed", "CC4", "failed")},
 		{name: "bar not held", mode: "cc4-noseed-bar", code: 1,
 			fail: map[string]string{"T18": "the debugger bar showed before the menu press on the profile with no seed"}},
+		{name: "variations seed in the home", mode: "cc4-varseed", code: 1,
+			fail: map[string]string{"T18": "the debugger bar showed before the menu press on the profile with no seed, so nothing held it back"}},
 		{name: "press late", mode: "cc4-press-late"},
 		{name: "press stays", mode: "cc4-press-stays", code: 1,
 			fail: map[string]string{"UC34": "UC34 FAIL try-1: no report after the press shows the button up"}},
@@ -352,8 +358,10 @@ func cc4Fails(why string, pairs ...string) map[string]string {
 }
 
 // cc4WantRun checks what each run that reached the steps shares: END passed, the pid
-// rule holds, three Chromes ran, one setup with no seed made Profile 2, and the presses
-// of the three controls and of Resume came in the order of the parts.
+// rule holds, three Chromes ran with Profile 2 first, one setup with no seed made Profile
+// 2 before the first start, and the presses of the three controls and of Resume came in
+// the order of the parts. The start of Profile 2 must be the first normal start of the
+// home, so that it applies no variations seed (spec 12.1).
 func cc4WantRun(t *testing.T, r cc2ScriptRun, dir string) {
 	t.Helper()
 	if !strings.Contains(r.out, "\nPASS END: ") {
@@ -364,19 +372,27 @@ func cc4WantRun(t *testing.T, r cc2ScriptRun, dir string) {
 	}
 	pids, _, presses := m1WantPidRule(t, r.log)
 	var starts, setups []string
-	for _, line := range r.log {
+	firstStart, noSeedSetup := -1, -1
+	for i, line := range r.log {
 		switch {
 		case strings.HasPrefix(line, "scratch start "):
 			starts = append(starts, strings.Join(strings.Fields(line)[1:4], " "))
+			if firstStart < 0 {
+				firstStart = i
+			}
 		case strings.HasPrefix(line, "scratch setup ") && strings.Contains(line, "--no-seed"):
 			setups = append(setups, line)
+			noSeedSetup = i
 		}
 	}
-	if want := []string{"start --profile Default", "start --profile Profile", "start --profile Default"}; len(pids) != 3 || !slices.Equal(starts, want) {
+	if want := []string{"start --profile Profile", "start --profile Default", "start --profile Default"}; len(pids) != 3 || !slices.Equal(starts, want) {
 		t.Errorf("pids %v and starts %q, want %q", pids, starts, want)
 	}
 	if len(setups) != 1 || !strings.Contains(setups[0], "--profile Profile 2 --no-seed") {
 		t.Errorf("setups with no seed %q, want one of Profile 2", setups)
+	}
+	if noSeedSetup < 0 || firstStart < 0 || noSeedSetup > firstStart {
+		t.Errorf("the setup with no seed at log line %d and the first start at line %d, want the setup first", noSeedSetup, firstStart)
 	}
 	stops := slices.DeleteFunc(slices.Clone(presses), func(p string) bool {
 		return !strings.Contains(p, "Stop agent") && !strings.Contains(p, "Resume agent")

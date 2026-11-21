@@ -240,22 +240,33 @@ func TestCC4PromptWindow(t *testing.T) {
 	}
 }
 
+// TestCC4ProfileLines checks that seed prints T18 and noseed does not: cc4.sh runs
+// CC4-seed last, so the verdict of seed reads the folders of both profiles.
 func TestCC4ProfileLines(t *testing.T) {
 	dir := cc4Run(t)
 	lines, notes, pass := CC4ProfileLines(dir, CC4Seed)
-	if want := []string{"CC4-menu-seed PASS", "CC4-key-seed PASS", "CC4-panel-seed PASS"}; strings.Join(lines, "\n") != strings.Join(want, "\n") || !pass {
+	if want := []string{"CC4-menu-seed PASS", "CC4-key-seed PASS", "CC4-panel-seed PASS", "T18 PASS"}; strings.Join(lines, "\n") != strings.Join(want, "\n") || !pass {
 		t.Errorf("seed: lines %q, pass %t, want %q", lines, pass, want)
 	}
 	if len(notes) != 3 || notes[0] != "CC4-menu-seed: cc4-alpha 162 ms, cc4-bravo 190 ms" {
 		t.Errorf("seed: notes %q", notes)
 	}
+	lines, _, pass = CC4ProfileLines(dir, CC4NoSeed)
+	if want := []string{"CC4-menu-noseed PASS", "CC4-key-noseed PASS", "CC4-panel-noseed PASS"}; strings.Join(lines, "\n") != strings.Join(want, "\n") || !pass {
+		t.Errorf("noseed: lines %q, pass %t, want %q", lines, pass, want)
+	}
 	cc4Copy(t, filepath.Join("control", "late-stop"), filepath.Join(dir, CC4NoSeed, "menu"))
 	cc4Edit(t, filepath.Join(dir, CC4NoSeed, "menu"), cc4BeforeFile, cc4CancelAX+"\n", new(""))
 	lines, _, pass = CC4ProfileLines(dir, CC4NoSeed)
 	want := []string{"CC4-menu-noseed FAIL the wait_for of cc4-bravo returned stopped 1400 ms after the press, want less than 1000",
-		"CC4-key-noseed PASS", "CC4-panel-noseed PASS", "T18 FAIL CC4-menu-noseed failed"}
+		"CC4-key-noseed PASS", "CC4-panel-noseed PASS"}
 	if strings.Join(lines, "\n") != strings.Join(want, "\n") || pass {
 		t.Errorf("noseed: lines\n%s\npass %t, want\n%s", strings.Join(lines, "\n"), pass, strings.Join(want, "\n"))
+	}
+	lines, _, pass = CC4ProfileLines(dir, CC4Seed)
+	want = []string{"CC4-menu-seed PASS", "CC4-key-seed PASS", "CC4-panel-seed PASS", "T18 FAIL CC4-menu-noseed failed"}
+	if strings.Join(lines, "\n") != strings.Join(want, "\n") || pass {
+		t.Errorf("seed after a failed noseed part: lines\n%s\npass %t, want\n%s", strings.Join(lines, "\n"), pass, strings.Join(want, "\n"))
 	}
 	// A run that stopped before a part has no folder of it.
 	lines, _, pass = CC4ProfileLines(t.TempDir(), CC4Seed)
