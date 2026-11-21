@@ -9,7 +9,7 @@
 [8] role=AXTextField depth=7 AXTitle="Address and search bar" AXValue="127.0.0.1:43210/m2/nav_target.html?via=blank" frame=200,70,600,30
 [9] role=AXWebArea depth=9 AXTitle="LBA nav_target" frame=0,110,1200,715
 [10] role=AXStaticText depth=11 AXValue="LBA-NAV-TARGET" frame=8,118,140,18
-[11] role=AXWindow depth=1 AXTitle="LBA popup" frame=300,200,480,428
+[11] role=AXWindow depth=1 AXTitle="LBA popup - Part of group agent · cc3-frames - Google Chrome - Your Chrome" frame=300,200,480,428
 [12] role=AXGroup depth=2 frame=300,200,480,428
 [13] role=AXTextField depth=5 AXTitle="Address and search bar" AXValue="127.0.0.1:43210/m2/popup.html" frame=310,210,460,30
 [14] role=AXWebArea depth=7 AXTitle="LBA popup" frame=300,268,480,360

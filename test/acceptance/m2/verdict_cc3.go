@@ -22,7 +22,8 @@ import (
 // tab_list has no window (spec 17.1), so two reads stand for the windows. browser_status
 // has one group item for each window of the client (extension/src/tools/status.ts). In
 // windows.ax, the window of a tab is the AXWindow row that holds its tab row, and the
-// popup, whose window has no tab strip, has the AXWindow with its title.
+// popup, whose window has no tab strip, has the AXWindow with its title. That title also
+// holds the label of its group, which the image of the popup cannot show (#202).
 const (
 	CC3Pass   = "CC3 PASS"
 	CC3Client = "cc3-frames" // The client name of cc3.sh.
@@ -48,6 +49,9 @@ const (
 	cc3FirstTitle = "LBA blank"
 	cc3PopupTitle = "LBA popup"
 	cc3LinkTitle  = "LBA nav_target"
+	// The label of the group of the client (spec 17.1, Tabs and groups), which T22 wants
+	// on the popup. A popup window has no tab strip, so no image shows it (#202).
+	cc3Label = "agent · " + CC3Client
 )
 
 // The save names of the steps that the verdict judges. cc3.sh gives each of these steps
@@ -197,7 +201,7 @@ func cc3Reasons(files map[string][]byte) (reasons []string, facts string) {
 		at := slices.IndexFunc(groups, func(g cc3Group) bool { return slices.Contains(g.TabIDs, first.TabID) })
 		own := slices.IndexFunc(groups, func(g cc3Group) bool { return slices.Contains(g.TabIDs, popup) })
 		switch {
-		case popupWhy != "" || own < 0: // A popup with no group is the D20 fallback, and windows.ax shows its window.
+		case popupWhy != "" || own < 0: // A popup with no group is the D20 fallback: windows.ax then has no label, and windows names that.
 		case own == at:
 			add("browser_status puts the popup %d in the group of the window of the first tab %d", popup, first.TabID)
 		case len(groups[own].TabIDs) != 1:
@@ -297,7 +301,8 @@ func (r cc3Run) typed(port string) string {
 }
 
 // windows checks the windows in the AX tree: the popup is not in the window of the first
-// tab, and the new tab is. A part runs only for a tab that its click named.
+// tab and shows the label of the group of the client, and the new tab is in the window of
+// the first tab. A part runs only for a tab that its click named.
 func (r cc3Run) windows(popup, link bool) []string {
 	if !popup && !link {
 		return nil
@@ -313,6 +318,9 @@ func (r cc3Run) windows(popup, link bool) []string {
 			whys = append(whys, fmt.Sprintf("%s has no window %s", CC3WindowsFile, cc3PopupTitle))
 		case w == first:
 			whys = append(whys, fmt.Sprintf("the popup %s is in the window of the first tab in %s", cc3PopupTitle, CC3WindowsFile))
+		case !r.popupLabeled(w):
+			whys = append(whys, fmt.Sprintf("%s has no window or tab %q: the popup shows no label of the group of the client",
+				CC3WindowsFile, cc3PopupTitle+" - Part of group "+cc3Label))
 		}
 	}
 	if link {
@@ -346,6 +354,29 @@ func (r cc3Run) popupWindow() int {
 		return w
 	}
 	return slices.IndexFunc(r.rows, func(row cc4Row) bool { return row.role == "AXWindow" && row.titled(cc3PopupTitle) })
+}
+
+// popupLabeled reports whether the window w of the popup names the group of the client:
+// its AXWindow row, or a tab row of the popup in it if Chrome put the popup in a strip.
+// Chrome gives each in a group the text "<page title> - Part of group <group title>", and
+// a window adds " - Google Chrome - <profile>" (windows.ax of G1 and #201, 2026-11-20,
+// Chrome 158.0.8127.36). So a group whose title only starts with the label, as
+// agent · cc3-frames2, does not count.
+func (r cc3Run) popupLabeled(w int) bool {
+	want := strings.ToLower(cc3PopupTitle + " - Part of group " + cc3Label)
+	labeled := func(row cc4Row) bool {
+		return slices.ContainsFunc(row.texts(), func(t string) bool {
+			t = strings.ToLower(t)
+			return t == want || strings.HasPrefix(t, want+" - ")
+		})
+	}
+	for i, row := range r.rows {
+		tab := (row.role == "AXRadioButton" || row.role == "AXTab") && cc4WindowAt(r.rows, i) == w
+		if (i == w || tab) && labeled(row) {
+			return true
+		}
+	}
+	return false
 }
 
 // titled reports whether a row shows a page title: a text that is the title, or that

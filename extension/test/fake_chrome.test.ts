@@ -192,6 +192,13 @@ test("openFrom fires onCreated with the opener, then the navigation target, in t
   });
 });
 
+test("openFrom with an opener fires onCreated with that opener, and the navigation target and the window of the tab that opened it (#202)", async () => {
+  const { chrome, journal } = openJournal();
+  const tab = chrome.openFrom(TAB, { opener: OTHER_TAB });
+  assert.deepEqual(journal, [`created ${tab} opener ${OTHER_TAB}`, `target ${tab} source ${TAB} ${POPUP_URL}`]);
+  assert.equal((await chrome.tabs.get(tab)).windowId, WINDOW_A);
+});
+
 test("openFrom with popup makes a focused popup window, and target and targetFirst change the events", async () => {
   const { chrome, journal } = openJournal();
   const popup = chrome.openFrom(TAB, { popup: true, targetFirst: true, source: OTHER_TAB });
