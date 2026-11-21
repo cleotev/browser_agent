@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -45,6 +46,13 @@ var cc7Saves = map[string][]any{
 	"cc7-reload":        {"tab", nil, "list"},
 }
 
+// cc7Tries is CC5_TRIES in the copy of cc5.sh, so the tries of each poll of cc5_until.
+const cc7Tries = 3
+
+// cc7NoOK is the reason of part resume when the OK button of the confirm never shows: the
+// stub took each press of the tab.
+var cc7NoOK = "no OK button of the confirm after " + strconv.Itoa(cc7Tries) + " tries, the last press of the tab LBA dialog exited 0: see cc7/resume/no-ok.ax"
+
 // cc7Copy writes a copy of cc7.sh with the pairs applied, as chainCopy, and beside it the
 // cc4.sh and cc5.sh that it sources. The copies poll faster and fewer times, because a stub
 // takes no time.
@@ -52,7 +60,7 @@ func cc7Copy(t *testing.T, pairs ...string) string {
 	t.Helper()
 	path := chainCopy(t, cc7Script, append([]string{"CC7_BATCH_WAIT=1 ", "CC7_BATCH_WAIT=0 ", "CC7_HOST_TRIES=30 ", "CC7_HOST_TRIES=2 "}, pairs...)...)
 	cc2Write(t, filepath.Join(filepath.Dir(path), "cc4.sh"), cc2Read(t, cc4Script), 0o700)
-	cc5 := strings.NewReplacer("CC5_POLL=0.5", "CC5_POLL=0.05", "CC5_TRIES=20", "CC5_TRIES=3").Replace(cc2Read(t, cc5Script))
+	cc5 := strings.NewReplacer("CC5_POLL=0.5", "CC5_POLL=0.05", "CC5_TRIES=20", "CC5_TRIES="+strconv.Itoa(cc7Tries)).Replace(cc2Read(t, cc5Script))
 	cc2Write(t, filepath.Join(filepath.Dir(path), "cc5.sh"), cc5, 0o700)
 	return path
 }
@@ -241,9 +249,10 @@ func TestCC7DryRun(t *testing.T) {
 }
 
 // TestCC7StubRun runs the real path of the script on the stubs with the real cc7verdict:
-// the PASS run, the four broken cases of the claim (no re-attach after the Cancel, a call
-// that hangs to the limit, no dialog after Resume, and a group that keeps agent · after
-// the reload), a port loss that keeps the live title, and a missing verdict tool.
+// the PASS run, a PASS run with the Stop of another worker first, the four broken cases of
+// the claim (no re-attach after the Cancel, a call that hangs to the limit, no dialog after
+// Resume, and a group that keeps agent · after the reload), a port loss that keeps the
+// live title, a confirm with no OK button, and a missing verdict tool.
 func TestCC7StubRun(t *testing.T) {
 	t.Parallel()
 	verdict, err := repo.Build(t.TempDir(), "./test/acceptance/m2/cmd/cc7verdict")
@@ -256,11 +265,13 @@ func TestCC7StubRun(t *testing.T) {
 		noVerdict        bool
 	}{
 		{name: "pass"},
+		{name: "another worker first", mode: "sw-other-first"},
 		{name: "cancel-no-reattach", mode: "cancel-no-reattach", part: "cancel", want: "has no Page.enable, Target.setAutoAttach in its cdp list"},
 		{name: "hang", mode: "hang", part: "resume", want: "the read_page of cc7-resume took 30012 ms, want less than 30000"},
 		{name: "no-dialog", mode: "no-dialog", part: "resume", want: "the server log has no page=dialog&ev=confirm&v=true"},
 		{name: "reload-agent", mode: "reload-agent", part: "reload", want: "keeps the title agent · with no live client"},
 		{name: "host-agent", mode: "host-agent", part: "host", want: "still reads agent · cc7-host after the port loss"},
+		{name: "no OK button", mode: "no-ok", part: "resume", want: cc7NoOK},
 		{name: "no verdict tool", noVerdict: true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -311,7 +322,8 @@ func TestCC7StubRun(t *testing.T) {
 
 // cc7WantRun checks what each run that reached the step shares: END passed, the pid rule
 // holds, one Chrome ran, the host got its TERM, the routes pressed what the flow plan
-// names, the person's answer came only for a mark, and each part kept its files.
+// names, the person's answer came only for a mark and after an activate, and each part
+// kept its files. Only mode no-ok saves the evidence of cc7WantNoOK.
 func cc7WantRun(t *testing.T, r cc2ScriptRun, dir, mode string) {
 	t.Helper()
 	if !strings.Contains(r.out, "\nPASS END: ") {
@@ -347,25 +359,47 @@ func cc7WantRun(t *testing.T, r cc2ScriptRun, dir, mode string) {
 	if want := []string{"agent", "status", "agent", "status"}; !slices.Equal(order, want) {
 		t.Errorf("the Stop, Resume, and status reads come as %q, want %q", order, want)
 	}
-	want := []string{
+	// The person brings the tab of the confirm to the front, then presses OK. With no OK,
+	// each try presses the tab again, and nothing presses OK.
+	tab := "--role AXRadioButton --name LBA dialog"
+	answer := []string{tab, "--role AXButton --name OK"}
+	stop := "--role AXButton --name Stop --index 0" // The first Stop of the tree, as on Chrome 158.
+	switch mode {
+	case "no-dialog": // act dialog found no mark, so the person answered nothing.
+		answer = nil
+	case "no-ok":
+		answer = slices.Repeat([]string{tab}, cc7Tries)
+	case "sw-other-first":
+		stop = "--role AXButton --name Stop --index 1"
+	}
+	want := slices.Concat([]string{
 		"--role AXButton --name cancel",
 		"--role AXPopUpButton --contains cc7-resume: --index 0 --action AXShowMenu", "--role AXMenuItem --name Stop agent",
 		"--role AXPopUpButton --contains cc7-resume: --index 0 --action AXShowMenu", "--role AXMenuItem --name Resume agent",
-		"--role AXButton --name OK",
+	}, answer, []string{
 		"--role AXTabGroup --contains cc7-group --outer --action AXShowMenu", "--role AXButton --name Close group",
-		"--role AXButton --name Stop --index 1",
+		stop,
 		"--menu --role AXMenuItem --name Extensions --index 0",
 		"--role AXButton --name Reload --index 1",
-	}
-	if mode == "no-dialog" { // act dialog found no mark, so the person answered nothing.
-		want = slices.DeleteFunc(want, func(p string) bool { return p == "--role AXButton --name OK" })
-	}
+	})
 	if !slices.Equal(presses, want) {
 		t.Errorf("presses\n%q\nwant\n%q", presses, want)
 	}
+	// The scratch Chrome comes to the front right before the first press of the tab.
+	ui := cc2UILines(r.log)
+	at := slices.IndexFunc(ui, func(line string) bool {
+		return strings.HasPrefix(line, "uidrive press ") && strings.HasSuffix(line, " "+tab)
+	})
+	if answer != nil && (at < 1 || !strings.HasPrefix(ui[at-1], "uidrive activate ")) {
+		t.Errorf("no activate right before the press of the tab:\n%q", ui)
+	}
 	ev := filepath.Join(dir, "gate", "out", "cc7")
 	for _, part := range m2.CC7Parts {
-		for _, name := range m2.CC7Files[part] {
+		files := m2.CC7Files[part]
+		if mode == "no-ok" && part == "resume" { // The part failed before it kept its probe.
+			files = []string{"fail.txt", "menu.txt", "no-ok.ax", "no-ok.windows", "no-ok.png"}
+		}
+		for _, name := range files {
 			if _, err := os.Stat(filepath.Join(ev, part, name)); err != nil {
 				t.Error(err)
 			}
@@ -375,5 +409,40 @@ func cc7WantRun(t *testing.T, r cc2ScriptRun, dir, mode string) {
 		if _, err := os.Stat(filepath.Join(ev, name)); err != nil {
 			t.Error(err)
 		}
+	}
+	saved, err := filepath.Glob(filepath.Join(ev, "resume", "no-ok.*"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mode != "no-ok" {
+		if len(saved) != 0 {
+			t.Errorf("mode %q saved %q", mode, saved)
+		}
+		return
+	}
+	cc7WantNoOK(t, ui, ev)
+}
+
+// cc7WantNoOK checks the evidence of a confirm with no OK button: no-ok.ax holds the whole
+// window, and after the last read of OK the script read the whole tree, the windows, and
+// the image, in that order. The claim line of the case checks that the reason names it.
+func cc7WantNoOK(t *testing.T, ui []string, ev string) {
+	t.Helper()
+	if tree := cc2Read(t, filepath.Join(ev, "resume", "no-ok.ax")); !strings.Contains(tree, "role=AXWindow ") {
+		t.Errorf("no-ok.ax has no window, want the whole tree:\n%s", tree)
+	}
+	at := -1
+	for i, line := range ui {
+		if strings.HasPrefix(line, "uidrive list ") && strings.HasSuffix(line, " --role AXButton --name OK") {
+			at = i
+		}
+	}
+	if at < 0 || at+3 >= len(ui) {
+		t.Fatalf("no read of OK with three calls after it: %q", ui)
+	}
+	pid := strings.Fields(ui[at])[2]
+	want := []string{"uidrive list " + pid, "uidrive windows " + pid, "uidrive shot " + pid + " " + filepath.Join(ev, "resume", "no-ok.png")}
+	if got := ui[at+1 : at+4]; !slices.Equal(got, want) {
+		t.Errorf("after the last read of OK: %q, want %q", got, want)
 	}
 }
