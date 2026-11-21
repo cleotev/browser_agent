@@ -41,6 +41,10 @@ const (
 	// The text that UC42 types. No test page holds it, so a window that shows it after
 	// the navigate away shows the text of the call.
 	uc42Text = "LBA-PANEL-TEXT-1"
+	// The link of https://example.com/ that UC39 needs, and its href, G1_HREF of
+	// m2_chrome.sh. No tool result gives an href, so the row checks the name (#200).
+	uc39Link = "Learn more"
+	UC39Href = "https://iana.org/help/example-domains"
 
 	// The texts of the spec that the rows compare whole. internal/daemon/result.go has
 	// the hints, extension/src/guard.ts the guard, and extension/src/stop_view.ts the
@@ -315,6 +319,7 @@ func (c rowCalls) image(save string) (width, height int, ok bool) {
 // rowItem is one item of page.items or page.matches.
 type rowItem struct {
 	Ref   string   `json:"ref"`
+	Role  string   `json:"role"`
 	Name  string   `json:"name"`
 	State []string `json:"state"`
 	Frame string   `json:"frame"`
@@ -1196,20 +1201,26 @@ func rowUC38(e *rowEvidence) []string {
 	return []string{"items [] with the hint", "matches [] with the hint"}
 }
 
-// UC39: navigate to the href of a link of a page that is not loopback uses direct.
+// UC39: navigate to the href of a link of a page that is not loopback uses direct. The
+// read must have that link, so the stored tree has a link to match.
 func rowUC39(e *rowEvidence) []string {
 	c, ok := e.calls("uc39")
 	calls, okAudit := e.audit("uc39")
 	if !ok || !okAudit {
 		return nil
 	}
-	c.ok("read")
+	if b, ok := c.ok("read"); ok && !slices.ContainsFunc(b.items(), func(i rowItem) bool { return i.Role == "link" && i.Name == uc39Link }) {
+		e.fail("read_page of https://example.com/ has no link %q, the link of G1_HREF", uc39Link)
+	}
 	href := c.list.args("nav").text("url")
+	if href != UC39Href {
+		e.fail("navigate went to %q, want %s, the href of the link %q", href, UC39Href, uc39Link)
+	}
 	if b, ok := c.ok("nav"); ok && b.Result.Method != "direct" {
 		e.fail("navigate to %s gave method %q, want direct", href, b.Result.Method)
 	}
 	noInput(e, "uc39", calls, "navigate", 1)
-	return []string{"navigate to " + href + " gave method direct", "no Input command"}
+	return []string{"the read has the link " + uc39Link, "navigate to its href " + href + " gave method direct", "no Input command"}
 }
 
 // UC42: the panel log shows act click and act type with no typed text.
