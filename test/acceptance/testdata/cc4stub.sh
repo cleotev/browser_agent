@@ -21,13 +21,14 @@
 # stopped, which browser_status of the probe cc4-stop reads), cc4-resuming (a Resume that
 # has not taken effect yet, with the answer of the next read), cc4-menu (the menu of the
 # toolbar button is open), cc4-panel (the side panel is open), cc4-noseed (the Chrome runs
-# Profile 2), cc4-varseed (a normal start of this home ran, so the home has a variations
-# seed), cc4-applied (this Chrome applies the variations seed, so the bar of the session
-# restore does not show; spec 12.1, Chrome 158), and live-<client> (the client has a
-# tab). The flagged setups do not change cc4-varseed or cc4-applied. scratch stop ends
-# them all but cc4-varseed and the live files, as a new Chrome would. A stub sends no
-# signal. The tree has the form of Chrome 158 (G2, 2026-11-20): the profile name in the
-# title of each window. A tool call while stopped returns stopped, as the extension does.
+# Profile 2), cc4-varseed (the home has a variations seed: a normal start of this home
+# ran, or the mode cc4-varseed set it at prepare), cc4-applied (this Chrome applies the
+# variations seed, so the bar of the session restore does not show; spec 12.1, Chrome
+# 158), and live-<client> (the client has a tab). The flagged setups do not change
+# cc4-varseed or cc4-applied. scratch stop ends them all but cc4-varseed and the live
+# files, as a new Chrome would. A stub sends no signal. The tree has the form of Chrome
+# 158 (G2, 2026-11-20): the profile name in the title of each window. A tool call while
+# stopped returns stopped, as the extension does.
 set -eu
 
 dir=$M1STUB_DIR
