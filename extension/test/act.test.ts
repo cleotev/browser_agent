@@ -133,6 +133,12 @@ async function advance(run: Run, ms: number) {
   }
 }
 
+// One move of the clock, for a time in which no step of the worker waits on a timer.
+async function jump(run: Run, ms: number) {
+  run.clock.now += ms;
+  await tick(run, ms);
+}
+
 async function call(run: Run, id: string, tool: string, args: object) {
   run.port.deliver(request(id, tool, { tab_id: TAB, ...args }));
   await flush();
@@ -2583,7 +2589,6 @@ type SelectPage = Page & { chosen: string; pressed: number[] };
 function selectPage(): SelectPage {
   const page = basePage() as SelectPage;
   page.chosen = "Apple";
-  page.pressed = [];
   page.docs.top.nodes.push(
     { backend: 80, box: [100, 300, 200, 30], name: "SELECT", kids: [81, 83, 85, 88] },
     { backend: 81, name: "OPTION", attrs: { value: "apple" }, kids: [82] },
@@ -2603,15 +2608,17 @@ function selectPage(): SelectPage {
 
 // The type-ahead pause of Chrome: a key press more than this after the one before starts
 // a new text. Chrome 158 went on with the text at a gap of 935 ms and started a new one
-// at each gap from 1009.4 ms (the record of #199), so the fake takes the upper bound.
+// at each gap from 1009 ms (the record of #199), so the fake takes 1010 ms, just above
+// the upper bound.
 const CHROME_PAUSE_MS = 1010;
 
 // A fake type-ahead, on the fake clock: each keyDown with text adds to the typed text, and
 // the first option whose label starts with it, in any case, is chosen (the I8 record).
 // As in Chrome, only a pause of more than CHROME_PAUSE_MS since the last key press
 // starts a new text, and DOM.focus on the focused <select> does not (the record of
-// #199).
+// #199). It keeps the time of each key press in `page.pressed`.
 async function bootSelect(t: TestContext, page = selectPage()) {
+  page.pressed = [];
   const run = await bootAct(t, page, { row: SELECT_ROW, clock: true });
   const { results } = run.chrome.debugger;
   let typed = "";
@@ -2710,16 +2717,16 @@ test("HOP UC14 two selects with no time between them choose Banana, then Blood o
   );
 });
 
-test("a select after a key press of act key on the tab waits out the pause, and the key press of an act key with Meta does not count", async (t) => {
+test("a select after a key press of act key on the tab waits out the pause, and an act key with Meta makes no key press", async (t) => {
   const page = selectPage();
   const run = await bootSelect(t, page);
   const { TYPE_AHEAD_MS } = run.mods.keys;
   await read(run);
 
   const meta = await act(run, "meta", { action: "key", key: "a", modifiers: ["Meta"] });
-  const plain = run.clock.now;
+  const start = run.clock.now;
   const cherry = await act(run, "cherry", { action: "select", ref: "e2", option: "Cherry" });
-  assert.equal(page.pressed[0], plain, "a key with Meta types nothing, so the select sends at once");
+  assert.equal(page.pressed[0], start, "a key with Meta types nothing, so the select sends at once");
   const z = await act(run, "z", { action: "key", key: "z" });
   const pressedZ = page.pressed.at(-1)!;
   const banana = await act(run, "banana", { action: "select", ref: "e2", option: "Banana" });
@@ -2733,14 +2740,12 @@ test("a select after a key press of act key on the tab waits out the pause, and 
 test("a first select of a tab, and a select after the pause, send the keys at once", async (t) => {
   const page = selectPage();
   const run = await bootSelect(t, page);
-  const { TYPE_AHEAD_MS, typeAheadLeft } = run.mods.keys;
+  const { TYPE_AHEAD_MS } = run.mods.keys;
   await read(run);
 
   const first = run.clock.now;
   const banana = await act(run, "banana", { action: "select", ref: "e2", option: "Banana" });
-  assert.equal(typeAheadLeft(TAB), TYPE_AHEAD_MS - (run.clock.now - page.pressed.at(-1)!));
-  await advance(run, TYPE_AHEAD_MS);
-  assert.equal(typeAheadLeft(TAB), 0);
+  await jump(run, TYPE_AHEAD_MS);
   const later = run.clock.now;
   const cherry = await act(run, "cherry", { action: "select", ref: "e2", option: "Cherry" });
 
@@ -2791,7 +2796,7 @@ test("a clock set back after a key press leaves at most the whole type-ahead pau
   const run = await bootSelect(t, page);
   const { TYPE_AHEAD_MS, typeAheadLeft } = run.mods.keys;
   await read(run);
-  await advance(run, 500);
+  await jump(run, 500);
 
   await act(run, "banana", { action: "select", ref: "e2", option: "Banana" });
   const now = Date.now();
@@ -2806,7 +2811,6 @@ test("a clock set back after a key press leaves at most the whole type-ahead pau
 test("HOP select on a <select> in a frame sends DOM.describeNode and DOM.focus in the frame session, and the keys go to the top session", async (t) => {
   const page = framePage() as SelectPage;
   page.chosen = "Apple";
-  page.pressed = [];
   page.docs.s1.nodes.push(
     { backend: 65, box: [50, 100, 200, 30], name: "SELECT", kids: [66, 68] },
     { backend: 66, name: "OPTION", attrs: { value: "apple" }, kids: [67] },

@@ -502,10 +502,11 @@ function showsLabel(value: string, label: string): boolean {
 // the session of the node, and a key press for each character of the label on the top
 // session (type-ahead), unless the tree shows that option already: type-ahead moves
 // off the current option at the first key, as for a one-letter label. Before the focus
-// of a select that types, the type-ahead pause since the last key press on the tab runs
-// out, so the keys start a new text and do not continue the text of an act just before
-// (the record of #199). The row of select has no box, scroll, or hit test. After the
-// quiet wait, the stored tree must show the label.
+// of a select that types, it waits for the rest of the type-ahead pause since the last
+// key press on the tab, so the keys start a new text and do not continue the text of an
+// act just before (the record of #199). The wait comes before the focus, so the page
+// cannot move the focus between the focus and the keys. The row of select has no box,
+// scroll, or hit test. After the quiet wait, the stored tree must show the label.
 const selectAction: ActStep = async (session, call) => {
   const tabId = call.args.tab_id as number;
   const target = targetOf(tabId, call.args); // select takes a ref only (the daemon checks it).
@@ -528,11 +529,11 @@ const selectAction: ActStep = async (session, call) => {
     }
     label = option.label;
     const before = shownValue(tabId, node);
-    const typed = before === undefined || !showsLabel(before, label);
-    const left = typed ? typeAheadLeft(tabId) : 0;
+    const types = before === undefined || !showsLabel(before, label);
+    const left = types ? typeAheadLeft(tabId) : 0;
     if (left > 0) await sleep(left);
     await focusNode(session, tabId, node);
-    if (typed) await pressText(session, tabId, label);
+    if (types) await pressText(session, tabId, label);
     return "keys";
   });
   // With no dialog, the steps ran to their end and set the label.

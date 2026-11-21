@@ -242,7 +242,7 @@ export function onMac(): boolean {
 // The time of the last key press that LBA sent to each tab, for the type-ahead pause.
 const pressedAt = new Map<number, number>();
 
-// The reset hook (spec 17.3, Reset): the input state of the tab.
+// The reset hook (spec 17.3, Reset): drops the time of the last key press of the tab.
 export function dropKeys(tabId: number): void {
   pressedAt.delete(tabId);
 }
@@ -251,7 +251,9 @@ export function dropKeys(tabId: number): void {
 // when none came in the pause. A clock set back gives at most the whole pause.
 export function typeAheadLeft(tabId: number): number {
   const at = pressedAt.get(tabId);
-  return at === undefined ? 0 : Math.min(TYPE_AHEAD_MS, Math.max(0, at + TYPE_AHEAD_MS - Date.now()));
+  if (at === undefined) return 0;
+  const since = Date.now() - at;
+  return since < 0 ? TYPE_AHEAD_MS : Math.max(0, TYPE_AHEAD_MS - since);
 }
 
 // One keyDown and one keyUp on the top session. A key with text also sets `text` and
