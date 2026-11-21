@@ -69,12 +69,13 @@ func TestCC3VerdictSamples(t *testing.T) {
 
 func TestCC3Reasons(t *testing.T) {
 	const (
-		typed    = "ev=input&id=frame-name&trusted=true&v=LBA-FRAME-1&n=5"
-		opener   = `"path":"/204?page=popup_open&ev=opener&n=3"`
-		typeArgs = `"action":"type","ref":"$frame_read.page.items.0.ref","text":"LBA-FRAME-1"}`
-		firstRow = `[5] role=AXRadioButton depth=6 AXTitle="LBA blank" AXDescription="LBA blank - Part of group agent · cc3-frames"`
-		linkRow  = `[6] role=AXRadioButton depth=6 AXTitle="LBA nav_target" AXDescription="LBA nav_target - Part of group agent · cc3-frames"`
-		popupWin = `[11] role=AXWindow depth=1 AXTitle="LBA popup"`
+		typed      = "ev=input&id=frame-name&trusted=true&v=LBA-FRAME-1&n=5"
+		opener     = `"path":"/204?page=popup_open&ev=opener&n=3"`
+		typeArgs   = `"action":"type","ref":"$frame_read.page.items.0.ref","text":"LBA-FRAME-1"}`
+		firstRow   = `[5] role=AXRadioButton depth=6 AXTitle="LBA blank" AXDescription="LBA blank - Part of group agent · cc3-frames"`
+		linkRow    = `[6] role=AXRadioButton depth=6 AXTitle="LBA nav_target" AXDescription="LBA nav_target - Part of group agent · cc3-frames"`
+		popupWin   = `[11] role=AXWindow depth=1 AXTitle="LBA popup - Part of group agent · cc3-frames - Google Chrome - Your Chrome"`
+		popupGroup = `,{\"id\":9,\"tab_ids\":[13]}`
 	)
 	frameItem := `{"ref":"e1","role":"textbox","name":"Frame name","frame":"f1"}`
 	pass := cc3Sample(t, "pass") // Each row changes its own copy: ReplaceAll and swapStep make new slices.
@@ -137,14 +138,29 @@ func TestCC3Reasons(t *testing.T) {
 			new: `\"tab_ids\":[12,14,13]}`, want: "browser_status puts the popup 13 in the group of the window of the first tab 12"},
 		{name: "popup in a group with another tab", file: CC3ProbeFile, old: `\"tab_ids\":[13]}`, new: `\"tab_ids\":[13,15]}`,
 			want: "browser_status puts the popup 13 in a group with the tabs [13 15], want a window of its own"},
-		{name: "popup with no group", file: CC3ProbeFile, old: `,{\"id\":9,\"tab_ids\":[13]}`, new: ``}, // The D20 fallback.
+		{name: "popup with no group in browser_status", file: CC3ProbeFile, old: popupGroup, new: ``,
+			want: "browser_status has no group for the popup 13: T22 wants a group with the label of the client in its window"},
 		{name: "popup as a tab of the first window", file: CC3WindowsFile, old: linkRow,
 			new: linkRow + "\n" + `[6] role=AXRadioButton depth=6 AXTitle="LBA popup"`, want: "the popup LBA popup is in the window of the first tab"},
 		{name: "no popup window", file: CC3WindowsFile, old: popupWin, new: `[11] role=AXWindow depth=1 AXTitle="Untitled"`,
 			want: "windows.ax has no window LBA popup"},
 		{name: "only a window of popup_open", file: CC3WindowsFile, old: popupWin, new: `[11] role=AXWindow depth=1 AXTitle="LBA popup_open"`,
 			want: "windows.ax has no window LBA popup"},
-		{name: "popup window with a suffix", file: CC3WindowsFile, old: popupWin, new: `[11] role=AXWindow depth=1 AXTitle="lba popup - Google Chrome"`},
+		{name: "popup window in another case", file: CC3WindowsFile, old: popupWin, new: `[11] role=AXWindow depth=1 AXTitle="lba popup - part of group agent · cc3-frames"`},
+		// The label of the group of the popup: only the AX title shows it (#202).
+		{name: "popup window with no group label", file: CC3WindowsFile, old: popupWin, new: `[11] role=AXWindow depth=1 AXTitle="LBA popup - Google Chrome - Your Chrome"`,
+			want: `windows.ax has no window or tab "LBA popup - Part of group agent · cc3-frames": the popup shows no label of the group of the client`},
+		{name: "popup in a group of another client", file: CC3WindowsFile, old: "agent · cc3-frames - Google", new: "agent · cc3-frames2 - Google",
+			want: "the popup shows no label of the group of the client"},
+		{name: "popup in a disconnected group", file: CC3WindowsFile, old: "group agent · cc3-frames - Google", new: "group disconnected · cc3-frames - Google",
+			want: "the popup shows no label of the group of the client"},
+		{name: "label only on another window with the popup title", file: CC3WindowsFile, old: popupWin,
+			new: `[11] role=AXWindow depth=1 AXTitle="LBA popup"
+[19] role=AXWindow depth=1 AXTitle="LBA popup - Part of group agent · cc3-frames - Google Chrome"`,
+			want: "the popup shows no label of the group of the client"},
+		{name: "popup as a tab with the label in a window of its own", file: CC3WindowsFile, old: popupWin,
+			new: `[11] role=AXWindow depth=1 AXTitle="LBA popup"
+[19] role=AXRadioButton depth=6 AXTitle="LBA popup - Part of group agent · cc3-frames - Memory usage - 16.5 MB"`},
 		// The new tab: new_tab, tab_list, its group, and its window.
 		{name: "link click with no new_tab", step: 11, line: callLine(11, "act", cc3Clicked("")),
 			want: "the click on New tab has no new_tab"},
@@ -200,6 +216,21 @@ func TestCC3ReasonsOneClick(t *testing.T) {
 	if facts != "" {
 		t.Errorf("facts %q with no popup, want none", facts)
 	}
+}
+
+// The D20 fallback (spec 17.3, New tabs): Chrome refused the group in the popup window,
+// so browser_status has no group for it and its AX title names none. That is one reason,
+// from browser_status, and the label check does not add a second (#202).
+func TestCC3ReasonsD20(t *testing.T) {
+	files := cc3Sample(t, "pass")
+	for name, cut := range map[string]string{CC3ProbeFile: `,{\"id\":9,\"tab_ids\":[13]}`, CC3WindowsFile: " - Part of group agent · cc3-frames"} {
+		if !bytes.Contains(files[name], []byte(cut)) {
+			t.Fatalf("%s has no %q", name, cut)
+		}
+		files[name] = bytes.ReplaceAll(files[name], []byte(cut), nil)
+	}
+	reasons, _ := cc3Reasons(files)
+	wantOneReason(t, reasons, "browser_status has no group for the popup 13")
 }
 
 // A popup click that failed opens no popup, so the missing opener report is no second

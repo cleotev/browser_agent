@@ -51,6 +51,10 @@ export const AUTO_ATTACH = { autoAttach: true, waitForDebuggerOnStart: false, fl
 // Chrome's text for a message to a gone frame session (devtools_session.cc).
 export const SESSION_GONE_TEXT = "Session with given id not found.";
 
+// A refusal of chrome.tabs.group in a window (D20). The text is from general knowledge;
+// I10 saw no refusal.
+export const GROUP_REFUSED = "Grouping is not supported by tabs in this window.";
+
 
 registerHooks({
   resolve(specifier, context, nextResolve) {
@@ -469,9 +473,9 @@ export type OpenOptions = {
   url?: string;
   popup?: boolean;
   groupId?: number;
+  opener?: number;
   source?: number;
   target?: boolean;
-  targetFirst?: boolean;
 };
 
 export const POPUP_URL = "http://127.0.0.1:8765/m2/popup.html";
@@ -760,15 +764,15 @@ function fakeTabStrip(closePanel: (windowId: number) => void) {
     closeWindow,
     closeTab,
 
-    // A tab that a page of `opener` opens, with the events of Chrome (I10): in a new
-    // window of type popup for `popup`, else in the window of the opener, and in the
-    // group `groupId` when Chrome put it there. onCreated carries `openerTabId`, and the
-    // navigation target names `source` (the opener by default). `target: false` fires
-    // no navigation target, as for a Cmd+T of the person, and `targetFirst` fires it
-    // first. It gives the id of the new tab.
-    openFrom(opener: number, options: OpenOptions = {}) {
-      const { url = POPUP_URL, popup = false, groupId = NO_GROUP, source = opener } = options;
-      let { windowId } = tabOf(opener);
+    // A tab that a page of `from` opens, with the events of Chrome (I10): in a new
+    // window of type popup for `popup`, else in the window of `from`, and in the group
+    // `groupId` when Chrome put it there. onCreated carries `opener` as `openerTabId`, and
+    // the navigation target names `source`, both `from` by default (the opener of a
+    // target=_blank tab: spec 17.3, New tabs, the record of #202). `target: false` fires no
+    // navigation target, as for a Cmd+T of the person. It gives the id of the new tab.
+    openFrom(from: number, options: OpenOptions = {}) {
+      const { url = POPUP_URL, popup = false, groupId = NO_GROUP, opener = from, source = from, target = true } = options;
+      let { windowId } = tabOf(from);
       if (popup) {
         windowId = nextWindow++;
         windows.list.push({ id: windowId, type: "popup", focused: true });
@@ -776,10 +780,8 @@ function fakeTabStrip(closePanel: (windowId: number) => void) {
       }
       const { id } = addTab(windowId, url);
       tabs.state.set(id, { ...tabOf(id), groupId });
-      const created = () => tabs.onCreated.fire({ id, ...tabOf(id), openerTabId: opener, active: true });
-      const target = () => strip.fireTarget(source, id, url);
-      const events = options.target === false ? [created] : options.targetFirst ? [target, created] : [created, target];
-      for (const fire of events) fire();
+      tabs.onCreated.fire({ id, ...tabOf(id), openerTabId: opener, active: true });
+      if (target) strip.fireTarget(source, id, url);
       return id;
     },
 
@@ -874,7 +876,6 @@ export function fakeChrome(options: FakeChromeOptions = {}) {
       onEvent: chrome.debugger.onEvent.listeners.length,
       tabsOnRemoved: chrome.tabs.onRemoved.listeners.length,
       tabsOnUpdated: chrome.tabs.onUpdated.listeners.length,
-      tabsOnCreated: chrome.tabs.onCreated.listeners.length,
       navigationTarget: chrome.webNavigation.onCreatedNavigationTarget.listeners.length,
       groupOnRemoved: chrome.tabGroups.onRemoved.listeners.length,
       storageOnChanged: chrome.storage.session.onChanged.listeners.length,
@@ -1171,7 +1172,6 @@ export async function restart(env: Env) {
     env.chrome.debugger.onEvent,
     env.chrome.tabs.onRemoved,
     env.chrome.tabs.onUpdated,
-    env.chrome.tabs.onCreated,
     env.chrome.webNavigation.onCreatedNavigationTarget,
     env.chrome.tabGroups.onRemoved,
     env.chrome.storage.session.onChanged,

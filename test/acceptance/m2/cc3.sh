@@ -15,9 +15,9 @@
 # Exit: the read_page item Frame name has frame f1. The server log has
 # page=frame_inner&ev=input&id=frame-name&v=LBA-FRAME-1 from the host localhost:<port>.
 # The popup click result has new_tab N, tab_list lists N, and N is in a window of its
-# own. The server log has page=popup_open&ev=opener from the first tab. The link click
-# result has new_tab N2, tab_list lists N2, and N2 is in the agent group of the window of
-# the first tab.
+# own, whose AX title names the group agent · cc3-frames. The server log has
+# page=popup_open&ev=opener from the first tab. The link click result has new_tab N2,
+# tab_list lists N2, and N2 is in the agent group of the window of the first tab.
 # Broken looks like: the text reaches the top page or nothing. Or the popup or the new
 # tab is not in tab_list. Or the opener message does not arrive.
 #
@@ -31,9 +31,13 @@
 # window of the client, and from windows.ax.
 #
 # Notes for G1 (record them):
-# - The follow rule (#136): webNavigation.onCreatedNavigationTarget from an agent tab, plus
-#   an open or recent (< 10 s) act or navigate on the opener. The two events wait up to
-#   1 s for each other. I10 saw each new tab active, with the focus on its window.
+# - The follow rule (#136, #202): webNavigation.onCreatedNavigationTarget whose source is an
+#   agent tab, plus an open or recent (< 10 s) act or navigate on that source. I10 saw each
+#   new tab active, with the focus on its window.
+# - Shown live (#202, 2026-11-20, Chrome 158.0.8127.36): the openerTabId of the tab of the
+#   target=_blank link is the active tab of the window (the start tab of the scratch
+#   Chrome), not the agent tab in the back, and Chrome puts the tab after that opener, in
+#   the agent group. The navigation target names the agent tab as its source.
 # - Shown live (#201, 2026-11-20, Chrome 158.0.8127.36): the type into the frame answered
 #   ok, and its aim sends Page.getLayoutMetrics in the out-of-process frame session and
 #   reads the frameId of DOM.describeNode for the owner of the cross-site frame (#131).
@@ -41,12 +45,15 @@
 #   a ref, so it does not walk the focus; a key with no target would.
 # - Known limit (#164): a same-process frame that loaded before the attach of its session
 #   is not read. frame_top.html has a cross-site frame, which has its own session.
-# - Unverified: the AXWindow title of a popup window is its page title, LBA popup, and a
-#   tab row has the title of its page. windows.ax shows what Chrome gave.
+# - Shown live (G1 and #201, 2026-11-20, Chrome 158.0.8127.36): the AXWindow title of the
+#   popup window is "LBA popup - Part of group agent · cc3-frames - Google Chrome - <profile>",
+#   and a tab row in a group reads "<page title> - Part of group agent · cc3-frames". The
+#   popup window has no tab strip, so cc3verdict proves the group label of the popup from
+#   that title in windows.ax (#202).
 # - The image cc3-popup-group.png is the front window of the scratch Chrome after the
 #   popup click and the opener report, which is the popup window when the popup took the
 #   focus (I10). The second subagent judges it for T22P: the popup in a window of its
-#   own.
+#   own. It cannot show the group, so its criterion does not name it.
 #
 # A real run prints the lines of the frame (PREREQ, PASS or FAIL for CC3 and END, NOTE),
 # and last one line, CC3 PASS or CC3 FAIL <reason>. It exits 0 only with CC3 PASS, which
@@ -239,7 +246,7 @@ cc3_stop() {
 # note shows the tabs that the verdict judged.
 cc3_note() {
   printf 'The type reached Frame name of the localhost frame f1. cc3verdict: %s. ' "$(cat -- "$CC3_DIR/verdict.err")"
-  printf 'The popup and the new tab are in tab_list, the popup in a window of its own, and the opener report arrived. '
+  printf 'The popup and the new tab are in tab_list, the popup in a window of its own whose AX title names the group %s, and the opener report arrived. ' "agent · $CC3_CLIENT"
   printf 'Image for the second subagent: cc3-popup-group.png. Evidence: %s.' "$CC3_DIR"
 }
 

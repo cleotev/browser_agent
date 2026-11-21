@@ -22,7 +22,8 @@ import (
 // tab_list has no window (spec 17.1), so two reads stand for the windows. browser_status
 // has one group item for each window of the client (extension/src/tools/status.ts). In
 // windows.ax, the window of a tab is the AXWindow row that holds its tab row, and the
-// popup, whose window has no tab strip, has the AXWindow with its title.
+// popup, whose window has no tab strip, has the AXWindow with its title. That title also
+// holds the label of its group, which the image of the popup cannot show (#202).
 const (
 	CC3Pass   = "CC3 PASS"
 	CC3Client = "cc3-frames" // The client name of cc3.sh.
@@ -48,6 +49,11 @@ const (
 	cc3FirstTitle = "LBA blank"
 	cc3PopupTitle = "LBA popup"
 	cc3LinkTitle  = "LBA nav_target"
+	// The text that Chrome gives the window of the popup, or its tab row, in the group of
+	// the client, which T22 wants: "<page title> - Part of group <group title>", and a
+	// window adds " - Google Chrome - <profile>" (windows.ax of G1 and #201, 2026-11-20,
+	// Chrome 158.0.8127.36). A popup window has no tab strip, so no image shows it (#202).
+	cc3PopupLabel = cc3PopupTitle + " - Part of group " + cc5Agent + CC3Client
 )
 
 // The save names of the steps that the verdict judges. cc3.sh gives each of these steps
@@ -193,11 +199,17 @@ func cc3Reasons(files map[string][]byte) (reasons []string, facts string) {
 	if linkWhy == "" && tabsWhy == "" && !inList(link) {
 		add("tab_list has no tab %d, the new_tab of the click on New tab", link)
 	}
+	// The popup is in the set, or no read says it is not. A popup out of the set has no
+	// group and no label either, so those reads add no second reason.
+	grouped := popupWhy == "" && (tabsWhy != "" || inList(popup))
 	if firstWhy == "" && groupsWhy == "" {
 		at := slices.IndexFunc(groups, func(g cc3Group) bool { return slices.Contains(g.TabIDs, first.TabID) })
 		own := slices.IndexFunc(groups, func(g cc3Group) bool { return slices.Contains(g.TabIDs, popup) })
 		switch {
-		case popupWhy != "" || own < 0: // A popup with no group is the D20 fallback, and windows.ax shows its window.
+		case !grouped: // newTab or tab_list named it.
+		case own < 0: // The D20 fallback, or a lost group: T22 wants the group.
+			grouped = false
+			add("browser_status has no group for the popup %d: T22 wants a group with the label of the client in its window", popup)
 		case own == at:
 			add("browser_status puts the popup %d in the group of the window of the first tab %d", popup, first.TabID)
 		case len(groups[own].TabIDs) != 1:
@@ -207,7 +219,7 @@ func cc3Reasons(files map[string][]byte) (reasons []string, facts string) {
 			add("browser_status has no group with the first tab %d and the new tab %d", first.TabID, link)
 		}
 	}
-	reasons = append(reasons, r.windows(popupWhy == "", linkWhy == "")...)
+	reasons = append(reasons, r.windows(popupWhy == "", grouped, linkWhy == "")...)
 
 	if firstWhy == "" && popupWhy == "" && linkWhy == "" {
 		facts = fmt.Sprintf("first tab %d, popup %d, new tab %d", first.TabID, popup, link)
@@ -297,8 +309,10 @@ func (r cc3Run) typed(port string) string {
 }
 
 // windows checks the windows in the AX tree: the popup is not in the window of the first
-// tab, and the new tab is. A part runs only for a tab that its click named.
-func (r cc3Run) windows(popup, link bool) []string {
+// tab and shows the label of the group of the client, and the new tab is in the window of
+// the first tab. A part runs only for a tab that its click named, and the label only for a
+// popup that browser_status did not already fail for its group.
+func (r cc3Run) windows(popup, grouped, link bool) []string {
 	if !popup && !link {
 		return nil
 	}
@@ -313,6 +327,9 @@ func (r cc3Run) windows(popup, link bool) []string {
 			whys = append(whys, fmt.Sprintf("%s has no window %s", CC3WindowsFile, cc3PopupTitle))
 		case w == first:
 			whys = append(whys, fmt.Sprintf("the popup %s is in the window of the first tab in %s", cc3PopupTitle, CC3WindowsFile))
+		case grouped && !r.rows[w].titled(cc3PopupLabel) && r.tabWindow(cc3PopupLabel) != w:
+			whys = append(whys, fmt.Sprintf("%s has no window or tab %q: the popup shows no label of the group of the client",
+				CC3WindowsFile, cc3PopupLabel))
 		}
 	}
 	if link {
@@ -339,8 +356,9 @@ func (r cc3Run) tabWindow(title string) int {
 }
 
 // popupWindow returns the row of the window of the popup: the window of a tab row with
-// its title, if Chrome put it in a strip, else the AXWindow with its title, or -1. That
-// Chrome names the window of a popup by its page title is unverified.
+// its title, if Chrome put it in a strip, else the AXWindow with its title, or -1. Chrome
+// names the window of a popup by its page title (shown live, G1 and #201, 2026-11-20,
+// Chrome 158.0.8127.36).
 func (r cc3Run) popupWindow() int {
 	if w := r.tabWindow(cc3PopupTitle); w >= 0 {
 		return w
@@ -350,7 +368,8 @@ func (r cc3Run) popupWindow() int {
 
 // titled reports whether a row shows a page title: a text that is the title, or that
 // starts with the title and a space, in any case, as "LBA blank - Part of group ...". So
-// "LBA popup" does not match the title LBA popup_open, as a prefix of named would.
+// "LBA popup" does not match the title LBA popup_open, as a prefix of named would, and the
+// label cc3PopupLabel does not match a group agent · cc3-frames2.
 func (r cc4Row) titled(title string) bool {
 	title = strings.ToLower(title)
 	return slices.ContainsFunc(r.texts(), func(t string) bool {
