@@ -322,7 +322,8 @@ func TestCC7StubRun(t *testing.T) {
 
 // cc7WantRun checks what each run that reached the step shares: END passed, the pid rule
 // holds, one Chrome ran, the host got its TERM, the routes pressed what the flow plan
-// names, the person's answer came only for a mark, and each part kept its files.
+// names, the person's answer came only for a mark and after an activate, and each part
+// kept its files. Only mode no-ok saves the evidence of cc7WantNoOK.
 func cc7WantRun(t *testing.T, r cc2ScriptRun, dir, mode string) {
 	t.Helper()
 	if !strings.Contains(r.out, "\nPASS END: ") {
@@ -362,14 +363,13 @@ func cc7WantRun(t *testing.T, r cc2ScriptRun, dir, mode string) {
 	// each try presses the tab again, and nothing presses OK.
 	tab := "--role AXRadioButton --name LBA dialog"
 	answer := []string{tab, "--role AXButton --name OK"}
+	stop := "--role AXButton --name Stop --index 0" // The first Stop of the tree, as on Chrome 158.
 	switch mode {
 	case "no-dialog": // act dialog found no mark, so the person answered nothing.
 		answer = nil
 	case "no-ok":
 		answer = slices.Repeat([]string{tab}, cc7Tries)
-	}
-	stop := "--role AXButton --name Stop --index 0" // The first Stop of the tree, as on Chrome 158.
-	if mode == "sw-other-first" {
+	case "sw-other-first":
 		stop = "--role AXButton --name Stop --index 1"
 	}
 	want := slices.Concat([]string{
@@ -387,7 +387,9 @@ func cc7WantRun(t *testing.T, r cc2ScriptRun, dir, mode string) {
 	}
 	// The scratch Chrome comes to the front right before the first press of the tab.
 	ui := cc2UILines(r.log)
-	at := slices.IndexFunc(ui, func(line string) bool { return strings.HasPrefix(line, "uidrive press ") && strings.HasSuffix(line, " "+tab) })
+	at := slices.IndexFunc(ui, func(line string) bool {
+		return strings.HasPrefix(line, "uidrive press ") && strings.HasSuffix(line, " "+tab)
+	})
 	if answer != nil && (at < 1 || !strings.HasPrefix(ui[at-1], "uidrive activate ")) {
 		t.Errorf("no activate right before the press of the tab:\n%q", ui)
 	}
@@ -418,17 +420,14 @@ func cc7WantRun(t *testing.T, r cc2ScriptRun, dir, mode string) {
 		}
 		return
 	}
-	cc7WantNoOK(t, r.out, ui, ev)
+	cc7WantNoOK(t, ui, ev)
 }
 
-// cc7WantNoOK checks the evidence of a confirm with no OK button: the reason names the
-// tree, which holds the whole window, and after the last read of OK the script read the
-// whole tree, the windows, and the image, in that order.
-func cc7WantNoOK(t *testing.T, out string, ui []string, ev string) {
+// cc7WantNoOK checks the evidence of a confirm with no OK button: no-ok.ax holds the whole
+// window, and after the last read of OK the script read the whole tree, the windows, and
+// the image, in that order. The claim line of the case checks that the reason names it.
+func cc7WantNoOK(t *testing.T, ui []string, ev string) {
 	t.Helper()
-	if !strings.Contains(out, "see cc7/resume/no-ok.ax") {
-		t.Errorf("the output does not name no-ok.ax:\n%s", out)
-	}
 	if tree := cc2Read(t, filepath.Join(ev, "resume", "no-ok.ax")); !strings.Contains(tree, "role=AXWindow ") {
 		t.Errorf("no-ok.ax has no window, want the whole tree:\n%s", tree)
 	}

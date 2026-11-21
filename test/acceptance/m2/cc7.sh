@@ -78,9 +78,8 @@
 #             chrome://serviceworker-internals, key return. Then list the
 #             whole tree until a Stop button follows the row of the scope
 #             chrome-extension://<id>/, and click-on --role AXButton --name Stop --index
-#             <n> of that button (a web page, where a press fires no event). n counts from
-#             0, so it is 0 when that button is the first Stop of the tree, as on Chrome
-#             158. The session store stays.
+#             <n> of that button (a web page, where a press fires no event). The session
+#             store stays.
 #           3 browser_status until a new host links (the alarm wakes the worker in 30 s at
 #             most). uidrive: list the header until it reads disconnected · .
 #           4 probe: act click on the ref of the old worker (unknown_tab, and no input
@@ -412,24 +411,19 @@ cc7_new_window() {
   cc2_ui key return >> "$log" 2>&1 || m1_fail "uidrive key return exited with $?"
 }
 
-# cc7_press_tab <title> presses the tab with that title in the strip, by AXPress, as each
-# control of Chrome's own window. The role of a tab is AXRadioButton or AXTab (G3), so
-# AXTab comes only after a no match. CC7_TAB_RC keeps the exit of the last press.
-cc7_press_tab() {
+# cc7_ok_shows presses the tab of the confirm in the strip, by AXPress, as each control of
+# Chrome's own window, and is true once the OK button of the confirm shows. The role of a
+# tab is AXRadioButton or AXTab (G3), so AXTab comes only after a no match. Each try
+# presses again: the exit of a press proves nothing, and a press on the tab in front
+# changes nothing, so OK is the proof. CC7_TAB_RC keeps the exit of the last press for
+# the reason of a failure.
+cc7_ok_shows() {
   local role
   for role in AXRadioButton AXTab; do
     CC7_TAB_RC=0
-    cc2_ui press --role "$role" --name "$1" >> "$LBA_GATE_OUT/uidrive.log" 2>&1 || CC7_TAB_RC=$?
+    cc2_ui press --role "$role" --name "$CC7_CONFIRM_TAB" >> "$LBA_GATE_OUT/uidrive.log" 2>&1 || CC7_TAB_RC=$?
     [ "$CC7_TAB_RC" = 4 ] || break
   done
-  [ "$CC7_TAB_RC" = 0 ]
-}
-
-# cc7_ok_shows presses the tab of the confirm, and is true once the OK button of the
-# confirm shows. Each try presses again. The exit of a press proves nothing, and a press
-# on the tab in front changes nothing, so OK is the proof, also after a failed press.
-cc7_ok_shows() {
-  cc7_press_tab "$CC7_CONFIRM_TAB" || true
   cc2_ui list --role AXButton --name OK > /dev/null 2>> "$LBA_GATE_OUT/uidrive.log"
 }
 
@@ -463,10 +457,9 @@ cc7_cancel() {
 }
 
 # cc7_resume: a Stop by the menu with the confirm open, Resume, the read and the answer.
-# The person answers the confirm when act dialog cannot (Dialogs, item 7), and brings its
-# tab to the front first (cc7_answer). The script waits for each press of the menu to take
-# effect (cc4_stop_is, cc4_resumed), so the menu opens again only when its item has the
-# new title.
+# The person answers the confirm when act dialog cannot (Dialogs, item 7). The script
+# waits for each press of the menu to take effect (cc4_stop_is, cc4_resumed), so the menu
+# opens again only when its item has the new title.
 cc7_resume() {
   local d=$1 name=cc7-resume at log=$LBA_GATE_OUT/server.log logged code
   at=$(cc4_size "$(cc7_audit)")
