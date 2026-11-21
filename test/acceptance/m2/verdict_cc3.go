@@ -144,7 +144,7 @@ func cc3Reasons(files map[string][]byte) (reasons []string, facts string) {
 	port, why := r.port()
 	keep(why)
 
-	// The frame: the item of the field, the type with its payload, and the report.
+	// The frame: the item of the field, the ref and the payload of the type, and the report.
 	if b, why := r.answered(cc3FrameRead, "the read_page of frame_top.html"); why != "" {
 		keep(why)
 	} else {
@@ -154,6 +154,9 @@ func cc3Reasons(files map[string][]byte) (reasons []string, facts string) {
 			add("the read_page of frame_top.html has no item %s", cc3Field)
 		case b.Page.Items[i].Frame != cc3Frame:
 			add("the read_page item %s has frame %q, want %s", cc3Field, b.Page.Items[i].Frame, cc3Frame)
+		default: // The type takes the item Frame name of a read by its index (cc1Ref), not a find match.
+			_, why := cc1Ref(r.callList, cc1Target{save: cc3FrameType, what: cc3TypeAct.what, name: cc3Field})
+			keep(why)
 		}
 	}
 	for _, a := range []cc3Act{cc3TypeAct, cc3PopupAct, cc3LinkAct} {

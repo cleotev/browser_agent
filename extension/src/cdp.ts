@@ -525,6 +525,24 @@ function frameAttached(
   turnOn(tabId, sessionId, session.on).catch(() => {});
 }
 
+// The url of the root of a frame session has two writers: this event, from the session
+// that auto-attached the target, and Page.frameNavigated of the frame session, which
+// also gives the loaderId. A frame that attaches before its first navigation commits has
+// an empty `targetInfo.url` at Target.attachedToTarget and no Page.frameNavigated for that
+// commit, because its Page.enable comes after it, so only this event gives its url. The
+// record of #201 shows it from the top session, with no Target.setDiscoverTargets; from a
+// frame session for a nested frame is not tested live. A same-process frame is no target,
+// so it keeps the url of its Page.frameNavigated.
+function frameChanged(state: TabState, params: Params): void {
+  const info = objectOf(params.targetInfo);
+  if (info.type !== "iframe") return;
+  const targetId = text(info.targetId);
+  const frame = state.frames.get(targetId);
+  if (frame?.sessionId === undefined) return;
+  if (state.sessions.get(frame.sessionId)?.frameId !== targetId) return;
+  state.frames.set(targetId, { ...frame, url: text(info.url) });
+}
+
 // The child sessions go with their parent, because their own detach events come on
 // the parent session, which the router then no longer takes.
 function frameDetached(state: TabState, sessionId: string): void {
@@ -603,6 +621,9 @@ export function handleEvent(
       return;
     case "Target.detachedFromTarget":
       frameDetached(state, text(given.sessionId));
+      return;
+    case "Target.targetInfoChanged":
+      frameChanged(state, given);
       return;
     case "Page.frameDetached":
       frameRemoved(state, given);

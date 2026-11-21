@@ -71,7 +71,7 @@ func TestCC3Reasons(t *testing.T) {
 	const (
 		typed    = "ev=input&id=frame-name&trusted=true&v=LBA-FRAME-1&n=5"
 		opener   = `"path":"/204?page=popup_open&ev=opener&n=3"`
-		typeArgs = `"action":"type","ref":"$frame_find.page.matches.0.ref","text":"LBA-FRAME-1"}`
+		typeArgs = `"action":"type","ref":"$frame_read.page.items.0.ref","text":"LBA-FRAME-1"}`
 		firstRow = `[5] role=AXRadioButton depth=6 AXTitle="LBA blank" AXDescription="LBA blank - Part of group agent · cc3-frames"`
 		linkRow  = `[6] role=AXRadioButton depth=6 AXTitle="LBA nav_target" AXDescription="LBA nav_target - Part of group agent · cc3-frames"`
 		popupWin = `[11] role=AXWindow depth=1 AXTitle="LBA popup"`
@@ -101,6 +101,11 @@ func TestCC3Reasons(t *testing.T) {
 			want: "the type into Frame name sends act"},
 		{name: "type with other text", file: CC3CallsFile, old: typeArgs, new: strings.Replace(typeArgs, "LBA-FRAME-1", "LBA-FRAME-2", 1),
 			want: "want act with only [action ref tab_id text]"},
+		// A find of Frame name gives the StaticText of its label first (G1, #201).
+		{name: "type into a find match", file: CC3CallsFile, old: typeArgs, new: strings.Replace(typeArgs, "$frame_read.page.items.0", "$frame_find.page.matches.0", 1),
+			want: `the type into Frame name takes the ref "$frame_find.page.matches.0.ref", want $<save>.page.items.<n>.ref of a read_page`},
+		{name: "type into the button", file: CC3CallsFile, old: typeArgs, new: strings.Replace(typeArgs, "items.0", "items.1", 1),
+			want: `item 1 of the read_page before the type into Frame name is "Frame alert", want Frame name`},
 		{name: "type failed", step: 4, line: callLine(4, "act", cc3Failure("site_not_allowed")),
 			want: "the type into Frame name ended with site_not_allowed"},
 		{name: "type with no line", step: 4, want: "the type into Frame name: no line at step 4"},
