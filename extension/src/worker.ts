@@ -18,6 +18,7 @@ import {
 import { dropClient, handleTabUpdated, orphanGroups, retitleGroups } from "./group.js";
 import { dropTab, forgetLosses } from "./group_lost.js";
 import { dropInput } from "./input.js";
+import { dropKeys } from "./keys.js";
 import {
   ALARM_PERIOD_MINUTES,
   RETRY_ALARM,
@@ -87,6 +88,7 @@ onClientGone(withdrawClient);
 onClientUpdate(retitleGroups);
 onDialogOpen(endForDialog);
 onResetTab(dropInput);
+onResetTab(dropKeys);
 chrome.debugger.onDetach.addListener(handleDetach);
 chrome.debugger.onEvent.addListener(handleEvent);
 // A tab close is a detach path, and the tab keeps no dialog mark (spec 17.3, Reset)

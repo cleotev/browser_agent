@@ -19,6 +19,10 @@ import { sendInput } from "./input.js";
 export const KEY_METHOD = "Input.dispatchKeyEvent";
 export const INSERT_METHOD = "Input.insertText";
 export const LONG_TEXT = 200; // Code points. Longer text goes in one insertText (D12).
+// The type-ahead of a <select> starts a new text after a pause of about 1 s between two
+// key presses (between 935 and 1009 ms on Chrome 158), and this is that pause with a
+// margin (spec 17.3, Select, the record of #199).
+export const TYPE_AHEAD_MS = 1100;
 
 // The CDP modifier bits (the CDP docs), as modifierMask in input.ts gives them.
 const ALT = 1;
@@ -235,9 +239,28 @@ export function onMac(): boolean {
   return nav?.userAgentData?.platform === "macOS";
 }
 
+// The time of the last key press that LBA sent to each tab, for the type-ahead pause.
+const pressedAt = new Map<number, number>();
+
+// The reset hook (spec 17.3, Reset): drops the time of the last key press of the tab.
+export function dropKeys(tabId: number): void {
+  pressedAt.delete(tabId);
+}
+
+// The ms of the type-ahead pause that are left on the tab since its last key press: 0
+// when none came in the pause. A clock set back gives at most the whole pause.
+export function typeAheadLeft(tabId: number): number {
+  const at = pressedAt.get(tabId);
+  if (at === undefined) return 0;
+  const since = Date.now() - at;
+  return since < 0 ? TYPE_AHEAD_MS : Math.max(0, TYPE_AHEAD_MS - since);
+}
+
 // One keyDown and one keyUp on the top session. A key with text also sets `text` and
 // `unmodifiedText`, except with Meta or Control, because Blink makes a key press only
-// from a keyDown with text (spec 17.3, Type and key, item 5).
+// from a keyDown with text (spec 17.3, Type and key, item 5). The end of such a keyDown
+// sets the time of the last key press of the tab, also when it throws: a dialog that
+// opened while it was out ends the send after the page took the key.
 export async function pressKey(
   session: CdpSession,
   tabId: number,
@@ -247,12 +270,16 @@ export async function pressKey(
 ): Promise<void> {
   const base = { key: def.key, code: def.code, windowsVirtualKeyCode: def.keyCode, modifiers };
   const typed = def.text !== undefined && (modifiers & (META | CONTROL)) === 0;
-  await sendInput(session, tabId, KEY_METHOD, {
-    type: "keyDown",
-    ...base,
-    ...(typed ? { text: def.text, unmodifiedText: def.text } : {}),
-    ...(commands.length === 0 ? {} : { commands }),
-  });
+  try {
+    await sendInput(session, tabId, KEY_METHOD, {
+      type: "keyDown",
+      ...base,
+      ...(typed ? { text: def.text, unmodifiedText: def.text } : {}),
+      ...(commands.length === 0 ? {} : { commands }),
+    });
+  } finally {
+    if (typed) pressedAt.set(tabId, Date.now());
+  }
   await sendInput(session, tabId, KEY_METHOD, { type: "keyUp", ...base });
 }
 

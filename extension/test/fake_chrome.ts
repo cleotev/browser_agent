@@ -1082,6 +1082,7 @@ export type Modules = {
   dispatch: any;
   group: any;
   input: any;
+  keys: any;
   native: any;
   quiet: any;
   stop: any;
@@ -1117,9 +1118,9 @@ let generation = 0;
 async function startGeneration(env: Env, { before, after, settle = true }: BootOptions = {}) {
   const gen = ++generation;
   const load = (name: string) => import(`${DIST_URL}${name}.js?gen=${gen}`);
-  const names = ["cdp", "dialog", "dispatch", "group", "input", "native", "quiet", "stop", "store", "tab_state", "tree"];
-  const [cdp, dialog, dispatch, group, input, native, quiet, stop, store, tabState, tree] = await Promise.all(names.map(load));
-  env.mods = { cdp, dialog, dispatch, group, input, native, quiet, stop, store, tabState, tree };
+  const names = ["cdp", "dialog", "dispatch", "group", "input", "keys", "native", "quiet", "stop", "store", "tab_state", "tree"];
+  const [cdp, dialog, dispatch, group, input, keys, native, quiet, stop, store, tabState, tree] = await Promise.all(names.map(load));
+  env.mods = { cdp, dialog, dispatch, group, input, keys, native, quiet, stop, store, tabState, tree };
   await before?.(env.mods);
   await load("worker");
   await after?.(env.mods);
