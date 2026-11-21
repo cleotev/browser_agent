@@ -534,10 +534,9 @@ var m2Pages = map[string]m2Spec{
 			`seen = seen.concat(perf.takeRecords());`,
 			// Only the reports and one entry each of the page's own loads are left
 			// out, so a resource that the extension puts in the page still counts
-			// (#198). TestT17Resources runs this rule.
+			// (#198). TestT17Resources in t17_test.go runs the rule.
 			`var own = [["fetch", "chrome-extension://" + ext + "/manifest.json"], ["other", location.origin + "/favicon.ico"]];`,
 			`var counted = seen.filter(function (r) { return !r.name.startsWith(location.origin + "/204?"); });`,
-			"  own.forEach(function (o) {\n    var i = counted.findIndex(function (r) { return r.initiatorType === o[0] && r.name === o[1]; });\n    if (i >= 0) {\n      left.push(entry(counted.splice(i, 1)[0]));\n    }\n  });\n",
 			`report("resources", null, counted.length, {entries: JSON.stringify(counted.map(entry)), own: JSON.stringify(left)});`,
 			`return r.initiatorType + " " + r.name + " " + r.startTime.toFixed(1);`,
 			`new MutationObserver(function (records) { mutations += records.length; }).observe(document, {subtree: true, childList: true, attributes: true, characterData: true});`,

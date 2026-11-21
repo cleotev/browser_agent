@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,14 +12,16 @@ import (
 )
 
 // t17Driver runs the script of m2/t17.html in node with fakes of the page APIs that it
-// uses. It fires load, then adds the entries of argv[3] to the resource timeline, fails
-// the probe fetch as Chrome does, and fires the click. It prints the decoded query of
-// each /204 report as a JSON list.
+// uses. argv[3] is {"early": [...], "late": [...]}, entries as [type, name, startTime].
+// It adds the early entries to the resource timeline, fires load, adds the late entries,
+// fails the probe fetch as Chrome does, and fires the click. It prints the decoded query
+// of each /204 report as a JSON list.
 const t17Driver = `import { readFileSync } from "node:fs";
 import vm from "node:vm";
 
 const script = readFileSync(process.argv[2], "utf8");
-const added = JSON.parse(process.argv[3]);
+const { early, late } = JSON.parse(process.argv[3]);
+const entries = (list) => list.map(([initiatorType, name, startTime]) => ({ initiatorType, name, startTime }));
 let failProbe = null;
 const timeline = [];
 const reports = [];
@@ -43,8 +46,9 @@ const page = {
 };
 vm.createContext(page);
 vm.runInContext(script, page);
+timeline.push(...entries(early));
 on.load();
-timeline.push(...added.map(([initiatorType, name, startTime]) => ({ initiatorType, name, startTime })));
+timeline.push(...entries(late));
 failProbe(new TypeError("Failed to fetch"));
 await new Promise((done) => setImmediate(done));
 press.listeners.click({ target: press, isTrusted: true, button: 0, buttons: 0, clientX: 1, clientY: 1 });
@@ -73,30 +77,33 @@ func TestT17Resources(t *testing.T) {
 		manifest = "chrome-extension://abc/manifest.json"
 	)
 	icon := []any{"other", favicon, 26.9}
+	iconLeft := []string{"other " + favicon + " 26.9"}
 	for _, c := range []struct {
 		name          string
-		added         [][]any
+		early, late   [][]any // entries before load and after it
 		counted, left []string
 	}{
-		// The live run of #198 on Chrome 158: the failed probe adds no entry.
-		{"the favicon fetch of Chrome", [][]any{icon}, nil, []string{"other " + favicon + " 26.9"}},
-		{"the probe entry", [][]any{{"fetch", manifest, 16.3}}, nil, []string{"fetch " + manifest + " 16.3"}},
-		{"both", [][]any{{"fetch", manifest, 16.3}, icon}, nil, []string{"fetch " + manifest + " 16.3", "other " + favicon + " 26.9"}},
-		{"no entry", nil, nil, nil},
-		{"a second favicon entry counts", [][]any{icon, {"other", favicon, 900}}, []string{"other " + favicon + " 900.0"}, []string{"other " + favicon + " 26.9"}},
-		{"a fetch of the favicon counts", [][]any{{"fetch", favicon, 900}}, []string{"fetch " + favicon + " 900.0"}, nil},
-		{"a favicon of another origin counts", [][]any{{"other", "http://localhost:1/favicon.ico", 26.9}}, []string{"other http://localhost:1/favicon.ico 26.9"}, nil},
-		{"the probe under another URL counts", [][]any{{"fetch", "chrome-extension://invalid/", 16.3}}, []string{"fetch chrome-extension://invalid/ 16.3"}, nil},
-		{"another extension URL counts", [][]any{{"script", "chrome-extension://abc/x.js", 30}}, []string{"script chrome-extension://abc/x.js 30.0"}, nil},
-		{"the reports do not count", [][]any{{"fetch", "http://127.0.0.1:1/204?page=t17&ev=load&n=1", 16.1}}, nil, nil},
+		// The live runs of #198 on Chrome 158: the failed probe adds no entry, and the
+		// favicon entry comes after the report at load.
+		{"the favicon fetch of Chrome", nil, [][]any{icon}, nil, iconLeft},
+		{"the favicon fetch of Chrome before load", [][]any{icon}, nil, nil, iconLeft},
+		{"the probe entry", nil, [][]any{{"fetch", manifest, 16.3}}, nil, []string{"fetch " + manifest + " 16.3"}},
+		{"both", nil, [][]any{{"fetch", manifest, 16.3}, icon}, nil, []string{"fetch " + manifest + " 16.3", "other " + favicon + " 26.9"}},
+		{"no entry", nil, nil, nil, nil},
+		{"a second favicon entry counts", nil, [][]any{icon, {"other", favicon, 900}}, []string{"other " + favicon + " 900.0"}, iconLeft},
+		{"a fetch of the favicon counts", nil, [][]any{{"fetch", favicon, 900}}, []string{"fetch " + favicon + " 900.0"}, nil},
+		{"a favicon of another origin counts", nil, [][]any{{"other", "http://localhost:1/favicon.ico", 26.9}}, []string{"other http://localhost:1/favicon.ico 26.9"}, nil},
+		{"the probe under another URL counts", nil, [][]any{{"fetch", "chrome-extension://invalid/", 16.3}}, []string{"fetch chrome-extension://invalid/ 16.3"}, nil},
+		{"another extension URL counts", nil, [][]any{{"script", "chrome-extension://abc/x.js", 30}}, []string{"script chrome-extension://abc/x.js 30.0"}, nil},
+		{"the reports do not count", nil, [][]any{{"fetch", "http://127.0.0.1:1/204?page=t17&ev=load&n=1", 16.1}}, nil, nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			added, err := json.Marshal(append([][]any{}, c.added...))
+			timeline, err := json.Marshal(map[string][][]any{"early": append([][]any{}, c.early...), "late": append([][]any{}, c.late...)})
 			if err != nil {
 				t.Fatal(err)
 			}
 			// Only stdout is the JSON, because node can print a warning on stderr.
-			out, err := exec.Command(node, driver, script, string(added)).Output()
+			out, err := exec.Command(node, driver, script, string(timeline)).Output()
 			if err != nil {
 				var exit *exec.ExitError
 				if errors.As(err, &exit) {
@@ -114,8 +121,12 @@ func TestT17Resources(t *testing.T) {
 					got = append(got, r)
 				}
 			}
+			atLoad := []string{}
+			if c.early != nil {
+				atLoad = c.left
+			}
 			want := []map[string]string{
-				{"ev": "resources", "v": "0", "entries": "[]", "own": "[]"},
+				{"ev": "resources", "v": "0", "entries": "[]", "own": jsonList(t, atLoad)},
 				{"ev": "manifest", "v": "failed"},
 				{"ev": "resources", "v": strconv.Itoa(len(c.counted)), "entries": jsonList(t, c.counted), "own": jsonList(t, c.left)},
 			}
@@ -123,10 +134,11 @@ func TestT17Resources(t *testing.T) {
 				t.Fatalf("reports %v, want the resources at load, the manifest, and the resources after the click", reports)
 			}
 			for i, w := range want {
-				for key, value := range w {
-					if got[i][key] != value {
-						t.Errorf("report %d (%s): %s=%q, want %q", i, w["ev"], key, got[i][key], value)
-					}
+				// Each report has exactly these keys, and page and n.
+				w = maps.Clone(w)
+				w["page"], w["n"] = "t17", got[i]["n"]
+				if !maps.Equal(got[i], w) {
+					t.Errorf("report %d: %v, want %v", i, got[i], w)
 				}
 			}
 		})

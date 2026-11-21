@@ -43,6 +43,8 @@ func TestRowLineBroken(t *testing.T) {
 		{"T17", "T17-entry", `the resources count changed: 0, 1; the entries: [] then ["other http://127.0.0.1:43210/favicon.ico 900.4"]`},
 		{"T17", "T17-old", "the resources report n=2 has no list of entries"},
 		{"T17", "T17-length", "the resources report n=6 counts 0 and lists 1 entries"},
+		{"T17", "T17-own", `the resources report n=6 left out "script chrome-extension://agmbedgicndepfbaimjnlidgbflgijio/x.js 30.0", which is not the probe or the icon fetch of Chrome`},
+		{"T17", "T17-icon", `the resources report n=6 left out "other http://127.0.0.1:43210/favicon.ico 11.7", but the server log has no GET /favicon.ico before the click report`},
 		{"UC8", "UC8", `the first read has more_cursor "", want "g1:100"`},
 		{"UC9", "UC9", "the end line of find has cdp [Accessibility.getFullAXTree], want []"},
 		{"UC10", "UC10", "the hover gave mousedown of press"},
