@@ -45,10 +45,11 @@ export function readJson(path: string) {
 }
 
 // The declarations of each rule, by its selector with the white space collapsed. It
-// reads no comment, so lba.css has none.
+// drops comments first, so a comment does not become part of the next selector.
 export function cssRules(css: string) {
   const rules = new Map<string, Map<string, string>>();
-  for (const [, selector, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+  const plain = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  for (const [, selector, body] of plain.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
     const declarations = new Map<string, string>();
     for (const [, property, value] of body.matchAll(/([\w-]+)\s*:\s*([^;]+);/g)) {
       declarations.set(property, value.trim());
