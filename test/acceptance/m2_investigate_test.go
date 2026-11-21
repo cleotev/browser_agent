@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -21,7 +22,6 @@ import (
 const (
 	inv2Script = "../investigate/m2/run.sh"
 	inv2Readme = "../investigate/m2/README.md"
-	inv2Seam   = "../investigate/m2/seam.js"
 )
 
 // inv2IDs is the run order of the items, and inv2Owners the issue that owns the
@@ -55,7 +55,7 @@ func inv2Items(t *testing.T) []inv2Item {
 	return items
 }
 
-// inv2Copy writes a tree with run.sh, its README and seam, the frame, a built extension,
+// inv2Copy writes a tree with run.sh and its README, the frame, a built extension,
 // and one test page, with the pairs applied. It returns the path of run.sh. m1RunScript
 // sets a short INV2_POLL, because a stub takes no time.
 func inv2Copy(t *testing.T, readmePairs, scriptPairs []string) string {
@@ -67,7 +67,6 @@ func inv2Copy(t *testing.T, readmePairs, scriptPairs []string) string {
 		cc2Write(t, filepath.Join(tree, to), body, 0o700)
 	}
 	copyFile(inv2Readme, "test/investigate/m2/README.md", readmePairs...)
-	copyFile(inv2Seam, "test/investigate/m2/seam.js")
 	copyFile(inv2Script, "test/investigate/m2/run.sh", scriptPairs...)
 	cc2Write(t, filepath.Join(tree, "test", "pages", "m2", "empty.html"), "<!doctype html>\n", 0o600)
 	return filepath.Join(tree, "test", "investigate", "m2", "run.sh")
@@ -221,10 +220,8 @@ func TestInvestigateM2DryRun(t *testing.T) {
 	dir := inv2Bed(t, nil, nil)
 	for _, bin := range []string{"", dir} {
 		r := m1WantDryRun(t, "", script, dir, bin, append(slices.Clone(inv2IDs), "END"))
-		for _, want := range []string{"PREREQ tool rsync: ", "PREREQ seam: "} {
-			if !strings.Contains(r.out, want) {
-				t.Errorf("no %q:\n%s", want, r.out)
-			}
+		if !strings.Contains(r.out, "PREREQ tool rsync: ") {
+			t.Errorf("no rsync prerequisite:\n%s", r.out)
 		}
 		if strings.Contains(r.out, "RECORDS") {
 			t.Errorf("a dry run has no records:\n%s", r.out)
@@ -264,17 +261,6 @@ func TestInvestigateM2ReadmeFaults(t *testing.T) {
 			}
 		})
 	}
-	t.Run("no seam", func(t *testing.T) {
-		t.Parallel()
-		script := inv2Copy(t, nil, nil)
-		if err := os.Remove(filepath.Join(filepath.Dir(script), "seam.js")); err != nil {
-			t.Fatal(err)
-		}
-		r := m1RunScript(t, "", script, cc2Stubs(t, nil), "", "", "--dry-run")
-		if r.code != 1 || !strings.Contains(r.out, "FAIL prereq: no file ") {
-			t.Errorf("exit %d\n%s", r.code, r.out)
-		}
-	})
 }
 
 // The README and the list of run.sh agree: one section with the title, one record line
@@ -415,33 +401,22 @@ func TestInvestigateM2StubRun(t *testing.T) {
 	inv2WantTestCopy(t, dir)
 }
 
-// inv2WantTestCopy checks what the prepare of a run wrote: the seam first in the worker of
-// the test copy, the command and the permissions, and a page copy with the folder of the
-// answers.
+// inv2WantTestCopy checks what the prepare of a run wrote: a test copy whose manifest
+// adds only the server to that of the extension, the worker of the extension, and a page
+// copy with the folder of the answers.
 func inv2WantTestCopy(t *testing.T, dir string) {
 	t.Helper()
 	copyDir := filepath.Join(dir, invOut, "ext-inv")
-	if worker := cc2Read(t, filepath.Join(copyDir, "dist", "worker.js")); !strings.HasPrefix(worker, "import \"./inv_seam.js\";\n") {
-		t.Errorf("worker %q", worker)
+	if worker := cc2Read(t, filepath.Join(copyDir, "dist", "worker.js")); worker != "" {
+		t.Errorf("worker %q, want the empty worker of the fixture extension", worker)
 	}
-	if seam := cc2Read(t, filepath.Join(copyDir, "dist", "inv_seam.js")); seam != cc2Read(t, inv2Seam) {
-		t.Errorf("seam %q", seam)
-	}
-	var manifest struct {
-		Version     string   `json:"version"`
-		Permissions []string `json:"permissions"`
-		Hosts       []string `json:"host_permissions"`
-		Commands    map[string]struct {
-			Key map[string]string `json:"suggested_key"`
-		} `json:"commands"`
-	}
+	var manifest map[string]any
 	if err := json.Unmarshal([]byte(cc2Read(t, filepath.Join(copyDir, "manifest.json"))), &manifest); err != nil {
 		t.Fatal(err)
 	}
-	if manifest.Version != "0.1.0" || !slices.Contains(manifest.Permissions, "contextMenus") || !slices.Contains(manifest.Permissions, "webNavigation") ||
-		!slices.Equal(manifest.Hosts, []string{"http://127.0.0.1/*", "http://localhost/*"}) ||
-		manifest.Commands["stop-agent"].Key["mac"] != "MacCtrl+Shift+S" || manifest.Commands["stop-agent"].Key["default"] != "Alt+Shift+S" {
-		t.Errorf("manifest %+v", manifest)
+	want := map[string]any{"version": "0.1.0", "host_permissions": []any{"http://127.0.0.1/*", "http://localhost/*"}}
+	if !reflect.DeepEqual(manifest, want) {
+		t.Errorf("manifest %v, want %v", manifest, want)
 	}
 	if info, err := os.Stat(filepath.Join(dir, invOut, "pages", "inv")); err != nil || !info.IsDir() {
 		t.Errorf("no folder pages/inv: %v", err)
@@ -594,16 +569,11 @@ func TestInvestigateM2ShellHelp(t *testing.T) {
 	if r.code != 0 {
 		t.Fatalf("exit %d\n%s", r.code, r.out)
 	}
-	answers := filepath.Join(dir, invOut, "pages", "inv")
-	for name, want := range map[string]string{
+	answers := inv2WantAnswers(t, dir, map[string]string{
 		"I1-1.json": `{"rc":"0","menu":"yes"}`,
 		"I1-2.json": `{"rc":"0"}`,
 		"I1-3.json": `{"rc":"refused"}`,
-	} {
-		if got := strings.TrimSpace(cc2Read(t, filepath.Join(answers, name))); got != want {
-			t.Errorf("%s = %s, want %s", name, got, want)
-		}
-	}
+	})
 	files, err := os.ReadDir(answers)
 	if err != nil {
 		t.Fatal(err)
@@ -628,5 +598,164 @@ func TestInvestigateM2ShellHelp(t *testing.T) {
 	}
 	if lists != 1 || keys != 1 {
 		t.Errorf("%d menu reads and %d escape keys, want 1 each: %q", lists, keys, r.log)
+	}
+}
+
+// inv2StopMenu is the toolbar menu that the INV rerun of 2026-11-20 read after the stop
+// key (Chrome 158.0.8127.36, evidence I11-2-no-item.ax, rows 0 to 20): the item of the
+// product has the title of the stopped agent (D24).
+const inv2StopMenu = `[0] role=AXApplication depth=0 AXTitle="Chrome"
+[1] role=AXWindow depth=1 frame=874,120,297,378
+[2] role=AXGroup depth=2 frame=874,120,297,378
+[3] role=AXGroup depth=3 frame=874,132,297,354
+[4] role=AXMenu depth=4 frame=874,132,297,354
+[5] role=AXMenuItem depth=5 AXTitle="Local Browser Agent" AXDescription="Local Browser Agent" frame=874,132,297,28
+[6] role=AXMenuItem depth=5 frame=874,160,297,17
+[7] role=AXMenuItem depth=5 AXTitle="Resume agent" AXDescription="Resume agent" frame=874,177,297,28
+[8] role=AXMenuItem depth=5 frame=874,205,297,17
+[9] role=AXMenuItem depth=5 AXTitle="This Can Read and Change Site Data" AXDescription="This Can Read and Change Site Data" frame=874,222,297,28
+[10] role=AXMenu depth=6 frame=874,222,0,0
+[11] role=AXMenuItem depth=5 frame=874,250,297,17
+[12] role=AXMenuItem depth=5 AXTitle="Remove from Chrome" AXDescription="Remove from Chrome" frame=874,267,297,28
+[13] role=AXMenuItem depth=5 AXTitle="Unpin" AXDescription="Unpin" frame=874,295,297,28
+[14] role=AXMenuItem depth=5 frame=874,323,297,17
+[15] role=AXMenuItem depth=5 AXTitle="Open Side Panel" AXDescription="Open Side Panel" frame=874,340,297,28
+[16] role=AXMenuItem depth=5 frame=874,368,297,17
+[17] role=AXMenuItem depth=5 AXTitle="Manage Extension" AXDescription="Manage Extension" frame=874,385,297,28
+[18] role=AXMenuItem depth=5 AXTitle="View Web Permissions" AXDescription="View Web Permissions" frame=874,413,297,28
+[19] role=AXMenuItem depth=5 frame=874,441,297,17
+[20] role=AXMenuItem depth=5 AXTitle="Inspect Popup" AXDescription="Inspect Popup" frame=874,458,297,28
+`
+
+// inv2WantAnswers checks the answer files of the shell help in a run of dir, by name,
+// and returns their folder.
+func inv2WantAnswers(t *testing.T, dir string, want map[string]string) string {
+	t.Helper()
+	answers := filepath.Join(dir, invOut, "pages", "inv")
+	for name, text := range want {
+		if got := strings.TrimSpace(cc2Read(t, filepath.Join(answers, name))); got != text {
+			t.Errorf("%s = %s, want %s", name, got, text)
+		}
+	}
+	return answers
+}
+
+// The kill-switch acts of I11 read and press the item by the title of the stop state
+// (D24, #207). On the menu of Chrome 158 after the stop key, the acts of a stopped agent
+// find and press "Resume agent". Those of a running agent find no "Stop agent": the
+// kit read that title after the stop key before #207.
+func TestInvestigateM2StopMenu(t *testing.T) {
+	t.Parallel()
+	dir := inv2Bed(t, nil, map[string][]string{
+		"i11": {
+			inv2WantLine("I11", "1", "action-menu-stopped"), inv2WantLine("I11", "2", "resume-item"),
+			inv2WantLine("I11", "3", "action-menu"), inv2WantLine("I11", "4", "stop-item"),
+		},
+	})
+	cc2Write(t, filepath.Join(dir, "canned", "menu"), inv2StopMenu, 0o600)
+	r := inv2Run(t, dir, "")
+	if r.code != 0 {
+		t.Fatalf("exit %d\n%s", r.code, r.out)
+	}
+	inv2WantAnswers(t, dir, map[string]string{
+		"I11-1.json": `{"rc":"0","item":"yes"}`,
+		"I11-2.json": `{"rc":"0"}`,
+		"I11-3.json": `{"rc":"0","item":"no"}`,
+		"I11-4.json": `{"rc":"4"}`,
+	})
+	// Only a read with no item saves the whole tree as evidence, and that tree has the menu.
+	evidence := filepath.Join(dir, invOut, "evidence")
+	if _, err := os.Stat(filepath.Join(evidence, "I11-1-no-item.ax")); !os.IsNotExist(err) {
+		t.Errorf("a found item saved the tree: %v", err)
+	}
+	if tree := cc2Read(t, filepath.Join(evidence, "I11-3-no-item.ax")); tree != inv2StopMenu {
+		t.Errorf("the tree of a missing item is %q, want the menu", tree)
+	}
+	var items []string
+	for _, line := range cc2UILines(r.log) {
+		// uidrive <verb> <pid> <select>
+		if f := strings.Fields(line); len(f) > 4 && f[3] == "--role" && f[4] == "AXMenuItem" {
+			items = append(items, f[1]+" "+strings.Join(f[5:], " "))
+		}
+	}
+	if want := []string{"list --name Resume agent", "press --name Resume agent", "list --name Stop agent", "press --name Stop agent"}; !slices.Equal(items, want) {
+		t.Errorf("item calls %q, want %q", items, want)
+	}
+}
+
+// The titles that run.sh reads and presses are those of the product (extension/src/stop.ts),
+// and the snippet of I11 records the same two, so a change of a title in the product
+// cannot leave the kit on the old one, as before #207.
+func TestInvestigateM2StopTitles(t *testing.T) {
+	t.Parallel()
+	product, script := cc2Read(t, "../../extension/src/stop.ts"), cc2Read(t, inv2Script)
+	fence := invFences(t, cc2Read(t, inv2Readme))["i11"]
+	for _, pair := range [][2]string{{"STOP_TITLE", "INV2_STOP_TITLE"}, {"RESUME_TITLE", "INV2_RESUME_TITLE"}} {
+		m := regexp.MustCompile(`(?m)^const ` + pair[0] + ` = "([^"]+)";$`).FindStringSubmatch(product)
+		if m == nil {
+			t.Fatalf("stop.ts has no %s", pair[0])
+		}
+		if want := pair[1] + "=\"" + m[1] + "\"\n"; !strings.Contains(script, "\n"+want) {
+			t.Errorf("run.sh has no %q", want)
+		}
+		if !strings.Contains(fence, `"`+m[1]+`"`) {
+			t.Errorf("snippet i11 has no %q", m[1])
+		}
+	}
+}
+
+// The acts of run.sh are those that the snippets ask for, each under the id of the item
+// of its snippet, and those of the table of the README (Shell help).
+func TestInvestigateM2AskedActs(t *testing.T) {
+	text := cc2Read(t, inv2Readme)
+	arm := regexp.MustCompile(`^    ([a-z][a-z-]*(?: \| [a-z][a-z-]*)*)\) `)
+	var acts []string
+	for _, line := range lcShellCode(t, inv2Script) {
+		if m := arm.FindStringSubmatch(line.text); line.fn == "inv2_act" && m != nil {
+			acts = append(acts, strings.Split(m[1], " | ")...)
+		}
+	}
+	if len(acts) == 0 {
+		t.Fatal("no act in inv2_act")
+	}
+	fences := invFences(t, text)
+	ask := regexp.MustCompile(`inv\.ask\("([^"]*)", ([^)]*)\)`)
+	literal := regexp.MustCompile(`"([^"]*)"`)
+	asked := map[string]bool{}
+	for _, item := range inv2Items(t) {
+		for _, m := range ask.FindAllStringSubmatch(fences[item.snippet], -1) {
+			if m[1] != item.id {
+				t.Errorf("%s: snippet %s asks as %s", item.id, item.snippet, m[1])
+			}
+			names := literal.FindAllStringSubmatch(m[2], -1)
+			if len(names) == 0 {
+				t.Errorf("%s: %s names no act", item.id, m[0])
+			}
+			for _, name := range names {
+				asked[name[1]] = true
+				if !slices.Contains(acts, name[1]) {
+					t.Errorf("%s: %s asks for %s, which run.sh does not do", item.id, m[0], name[1])
+				}
+			}
+		}
+	}
+	for _, act := range acts {
+		if !asked[act] {
+			t.Errorf("no snippet asks for the act %s", act)
+		}
+	}
+	_, table, _ := strings.Cut(text, "\n| Action | What `run.sh` does | Answer |\n")
+	var rows []string
+	for line := range strings.Lines(table) {
+		cells := m2Cells(strings.TrimSuffix(line, "\n"))
+		if cells == nil {
+			break
+		}
+		if name := strings.Trim(cells[0], "`"); !strings.HasPrefix(name, "---") {
+			rows = append(rows, name)
+		}
+	}
+	if !slices.Equal(slices.Sorted(slices.Values(rows)), slices.Sorted(slices.Values(acts))) {
+		t.Errorf("README acts %q, run.sh acts %q", rows, acts)
 	}
 }

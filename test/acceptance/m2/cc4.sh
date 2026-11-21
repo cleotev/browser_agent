@@ -74,8 +74,6 @@
 #   whole trees, and the dumps show which one Chrome used.
 # - The badge colors [0, 0, 0, 0] of the other states give back the colors of Chrome
 #   (general knowledge, not live-tested). a3-stopped.png is the panel in state A3.
-# - test/investigate/m2/seam.js also creates the menu item stop-agent, so an I11 rerun on
-#   the same copy may log one "duplicate id" error. It is harmless.
 #
 # Output: the lines of the frame (PREREQ, PASS, FAIL, NOTE), then one line for each
 # control and profile, CC4-<menu|key|panel>-<seed|noseed> PASS or FAIL <reason>, then

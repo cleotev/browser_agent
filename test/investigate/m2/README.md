@@ -43,12 +43,9 @@ A page in a flagged Chrome can differ from a normal Chrome, for example in `navi
 
 ## The test copy
 
-`run.sh` makes `ext-inv` from the built extension, as `tap_install` of G3 does, and changes only the copy:
+`run.sh` makes `ext-inv` from the built extension, as `tap_install` of G3 does, and changes only the copy: it adds `host_permissions` for `http://127.0.0.1/*` and `http://localhost/*` to the manifest, so the worker can read the answers of the shell help. `extension/` has none of this.
 
-- `commands.stop-agent` with `suggested_key` `{"default": "Alt+Shift+S", "mac": "MacCtrl+Shift+S"}` (spec 17.3, Stop, item 1), for I11.
-- The permissions `contextMenus` (I11) and `webNavigation` (I10, decision D45).
-- `host_permissions` for `http://127.0.0.1/*` and `http://localhost/*`, so the worker can read the answers of the shell help.
-- `seam.js` of this folder as the first import of `dist/worker.js`. It makes the menu item `stop-agent` ("Stop agent", `contexts: ["action"]`) at each worker start. `extension/` has none of this.
+The product has all else that I10 and I11 use (`extension/manifest.json`, `extension/src/stop.ts`): the permissions, the command `stop-agent`, and its toolbar menu item. So the copy adds nothing more, and the items measure the product.
 
 ## Shell help
 
@@ -63,8 +60,10 @@ Some items need an act that only the system can do: a read of a native menu, a k
 | `windows` | `uidrive windows` | `rows`, `above` (the rows above layer 0) |
 | `cmd-t` | activate, then `uidrive key cmd+t` | `rc` |
 | `stop-key` | activate, then `uidrive key ctrl+shift+s` | `rc` |
-| `action-menu` | `uidrive press --action AXShowMenu` on the toolbar button, then a read of the item "Stop agent" | `rc`, `item` |
+| `action-menu` | `uidrive press --action AXShowMenu` on the toolbar button, then a read of the item "Stop agent", the title while the agent runs | `rc`, `item` |
+| `action-menu-stopped` | the same, with the item "Resume agent", the title while the agent is stopped | `rc`, `item` |
 | `stop-item` | `uidrive press --role AXMenuItem --name "Stop agent"` | `rc` |
+| `resume-item` | `uidrive press --role AXMenuItem --name "Resume agent"` | `rc` |
 
 ## Record form
 
@@ -105,7 +104,9 @@ Each snippet returns `{ok:true, records:{<id>:{...}}, fails:{<id>:[...]}, detail
 - I2 hung on a close of a tab whose dialog no session could answer. Now that part runs last, and each close has a limit of 5 s.
 - The toolbar button of I11 shows once in each window, so a press by name gave two matches. Now the press takes the first match, the window of the snippet.
 
-After the run of record, the code review of #123 changed the kit and one snippet, with no effect on the rows of that run: an `INV2_ONLY` id that names no item stops the run, a key of a record line that a snippet leaves out prints `not measured`, only a `debug+ui` item reads the server log, and I12 counts getter calls as a trace only when none came between its two snapshots before `Page.enable` (the run had 0 calls in each snapshot).
+After that run of record, the code review of #123 changed the kit and one snippet, with no effect on the rows of that run: an `INV2_ONLY` id that names no item stops the run, a key of a record line that a snippet leaves out prints `not measured`, only a `debug+ui` item reads the server log, and I12 counts getter calls as a trace only when none came between its two snapshots before `Page.enable` (the run had 0 calls in each snapshot).
+
+**2026-11-20 and 2026-11-21, Chrome 158.0.8127.36.** The INV rerun at the gate on 8ae148f gave I11 `failed` with `item=no`, a fault of the kit, and the I11 rerun of #207 gave I11 `verified`. The I11 section has the facts.
 
 ## Prelude
 
@@ -1407,15 +1408,21 @@ Record: `I10` | D19, D20, D45 | blank=<opener, nav_target, group, active, focuse
 
 ## `I11`: The stop-agent shortcut and the toolbar menu
 
-Decision D25 and the T18 gate (spec 17.3, Stop, item 1). Page: `m2/empty.html`. Runs on the test copy (`ext-inv`, see above), whose `seam.js` makes the menu item.
+Decisions D24 and D25, and the T18 gate (spec 17.3, Stop, item 1). Page: `m2/empty.html`. Runs on the test copy (`ext-inv`, see above). The product makes the menu item `stop-agent` at each worker start, and its title follows the stop state (D24): "Stop agent" while the agent runs, and "Resume agent" while it is stopped.
 
 1. `chrome.commands.getAll()` gives the shortcut that Chrome gave `stop-agent` on the scratch profile, where no other extension asked for it.
-2. `stop-key`: `uidrive` sends Control+Shift+S to the scratch Chrome. Does `chrome.commands.onCommand` fire?
-3. `action-menu`: `uidrive press --action AXShowMenu` on the toolbar button (pinned by `run.sh`). Is "Stop agent" in the menu? Then `stop-item` presses it. Does `chrome.contextMenus.onClicked` fire?
+2. `stop-key`: `uidrive` sends Control+Shift+S to the scratch Chrome. Does `chrome.commands.onCommand` fire? The product then stops the agent.
+3. `uidrive press --action AXShowMenu` on the toolbar button (pinned by `run.sh`), and a read of the item by the title of the stop state after the key. A fired command stopped the agent, so the snippet asks for `action-menu-stopped` ("Resume agent") and then `resume-item`. With no command it asks for `action-menu` ("Stop agent") and then `stop-item`. `title` is the title that it reads for, also when `item=no`. Does `chrome.contextMenus.onClicked` fire? A press of "Resume agent" resumes the agent (D24).
 
-Checks: the shortcut is set, the key fires the command, and the menu item shows and fires.
+Checks: the shortcut is set, the key fires the command, and the menu item shows with the title of the stop state and fires.
 
-Record: `I11` | D25, T18 | copy=ext-inv; shortcut=<text|empty|no command>; key=<rc>; command=<fired|none>; menu=<rc>; item=<yes|no>; item_press=<rc>; menu_click=<fired|none>
+Record: `I11` | D24, D25, T18 | copy=ext-inv; shortcut=<text|empty|no command>; key=<rc>; command=<fired|none>; title=<Stop agent|Resume agent>; menu=<rc>; item=<yes|no>; item_press=<rc>; menu_click=<fired|none>
+
+Live facts:
+
+- 2026-11-17, Chrome 157.0.8103.79, kit 4071b4f (before #138): the row was `verified`. The seam of the test copy made the item, with the title "Stop agent" in each state.
+- 2026-11-20, Chrome 158.0.8127.36, the INV rerun at the gate on 8ae148f: the row was `failed` with `item=no`. The shortcut was `⌃⇧S`, the key fired the command, and `AXShowMenu` opened the menu (rc 0). The menu had the items "Local Browser Agent", "Resume agent", "This Can Read and Change Site Data", "Remove from Chrome", "Unpin", "Open Side Panel", "Manage Extension", "View Web Permissions", and "Inspect Popup", and no "Stop agent". The cause was in the kit, not in Chrome: since #138 the product owns the item, the stop key changed its title to "Resume agent" (D24), and the kit read "Stop agent". The press and `contextMenus.onClicked` were not measured (#207).
+- 2026-11-21, Chrome 158.0.8127.36, the run of record of #207: `INV2_ONLY="I11" make investigate-m2` on b06add9, beside the real Chrome. The preflight passed, and the row was `verified`: `shortcut=⌃⇧S; key=0; command=fired; title=Resume agent; menu=0; item=yes; item_press=0; menu_click=fired`. After the key, `AXShowMenu` opened the menu, the read found one item "Resume agent" (an AXMenuItem), and `AXPress` on it fired `chrome.contextMenus.onClicked` with `stop-agent`. `END` passed: the pids of the real Chrome were the same before and after the run.
 
 ```js snippet=i11
 (async () => {
@@ -1439,11 +1446,15 @@ Record: `I11` | D25, T18 | copy=ext-inv; shortcut=<text|empty|no command>; key=<
       record.key = String(key.rc);
       record.command = fired.includes("stop-agent") ? "fired" : "none";
       if (record.command !== "fired") fails.push("T18: the stop-agent command does not fire on the key from uidrive");
-      const menu = await inv.ask("I11", "action-menu");
+      // The item has the title of the stop state (D24): the key stopped the agent if the
+      // command fired.
+      const stopped = record.command === "fired";
+      record.title = stopped ? "Resume agent" : "Stop agent";
+      const menu = await inv.ask("I11", stopped ? "action-menu-stopped" : "action-menu");
       record.menu = String(menu.rc);
       record.item = inv.answer(menu, "item");
       if (menu.item === "yes") {
-        const press = await inv.ask("I11", "stop-item");
+        const press = await inv.ask("I11", stopped ? "resume-item" : "stop-item");
         record.item_press = String(press.rc);
         await inv.sleep(1500);
       } else {
@@ -1451,8 +1462,8 @@ Record: `I11` | D25, T18 | copy=ext-inv; shortcut=<text|empty|no command>; key=<
         await inv.ask("I11", "escape");
       }
       record.menu_click = clicks.includes("stop-agent") ? "fired" : "none";
-      if (menu.item !== "yes") fails.push("T18: the toolbar menu from AXShowMenu has no Stop agent item");
-      else if (record.menu_click !== "fired") fails.push("T18: a press of Stop agent in the toolbar menu does not fire contextMenus.onClicked");
+      if (menu.item !== "yes") fails.push(`T18: the toolbar menu from AXShowMenu has no ${record.title} item`);
+      else if (record.menu_click !== "fired") fails.push(`T18: a press of ${record.title} in the toolbar menu does not fire contextMenus.onClicked`);
       return inv.done("I11", record, fails);
     } finally {
       for (const id of windows) await inv.closeWindow(id);

@@ -7,12 +7,12 @@
 # failure. Each pid is above the highest pid of macOS, so no process has it. A stub sends
 # no signal. The modes named ui-* act on the presses of row UC8 only, so one row fails
 # and row T1 stays good. A file under canned/ gives a canned answer: the probe lines of
-# a list, the rows of uidrive list, the answers of scratch debug and investigate, the
-# pairing file that a click-on of Save writes (save-pairing.json), and each request that
-# a real Chrome sends, which becomes a line of server.log when the call that causes it
-# runs. A list can also have <list>.requests for server.log and <list>.audit for the
-# audit log of the daemon. The file locked in $M1STUB_DIR makes uidrive check read a
-# locked screen, with any mode.
+# a list, the rows of uidrive list, the rows of an open toolbar menu (menu), the answers
+# of scratch debug and investigate, the pairing file that a click-on of Save writes
+# (save-pairing.json), and each request that a real Chrome sends, which becomes a line of
+# server.log when the call that causes it runs. A list can also have <list>.requests for
+# server.log and <list>.audit for the audit log of the daemon. The file locked in
+# $M1STUB_DIR makes uidrive check read a locked screen, with any mode.
 # setup writes the Preferences of the profile that --profile names, by default Default.
 set -eu
 
@@ -67,6 +67,17 @@ uc8_rows() {
 # request adds the canned lines of $1 to the log of the test server.
 request() {
   [ ! -e "$dir/canned/$1" ] || cat "$dir/canned/$1" >> "$LBA_GATE_OUT/server.log"
+}
+
+# menu_rows prints the items of canned/menu with the name of the select in the call $1.
+# A name matches as in uidrive: in any case and in any part of the text. With no row it
+# prints the error of uidrive and returns 4.
+menu_rows() {
+  local name=${1##*--name }
+  name=${name%% --*}
+  grep -F 'role=AXMenuItem ' "$dir/canned/menu" | grep -iF -- "$name" && return 0
+  echo "uidrive: no match in $(grep -c '^\[' "$dir/canned/menu") nodes" >&2
+  return 4
 }
 
 case ${0##*/} in
@@ -149,6 +160,26 @@ case ${0##*/} in
     ;;
   uidrive)
     log "uidrive $*"
+    # A canned toolbar menu (canned/menu) is open. AXShowMenu opens it, a full list gives
+    # its rows, and a select or a press of an item needs a row with its name. These calls
+    # skip the modes and the press counters below.
+    if [ -e "$dir/canned/menu" ]; then
+      case $* in
+        'press '*'--action AXShowMenu'*) exit 0 ;;
+        'press '*'--role AXMenuItem --name '*)
+          menu_rows "$*" > /dev/null
+          exit
+          ;;
+        'list '*'--role AXMenuItem --name '*)
+          menu_rows "$*"
+          exit
+          ;;
+      esac
+      if [ "$1 $#" = "list 2" ]; then
+        cat "$dir/canned/menu"
+        exit 0
+      fi
+    fi
     case $1 in
       check) # The file locked stands for a locked screen.
         if [ -e "$dir/locked" ]; then echo screen_locked=true; else echo screen_locked=false; fi

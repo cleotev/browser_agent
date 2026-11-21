@@ -30,7 +30,6 @@ M1_SOFT=1 # A blocked item must not stop the others.
 M1_NOTE_MAX=4000
 
 INV2_README=$M1_ROOT/test/investigate/m2/README.md
-INV2_SEAM=$M1_ROOT/test/investigate/m2/seam.js
 INV2_POLL=${INV2_POLL:-0.3}
 INV2_ONLY=${INV2_ONLY:-}
 INV2_ITEM= # The item of the step that runs.
@@ -126,8 +125,6 @@ inv2_check_readme() {
 
 inv2_prereqs() {
   printf 'PREREQ tool rsync: for the test copy of the extension\n'
-  printf 'PREREQ seam: %s, for the test copy\n' "$INV2_SEAM"
-  [ -f "$INV2_SEAM" ] || m1_fail "no file $INV2_SEAM"
   inv2_check_readme
   # A wrong id would skip every item, and the run would pass with no item run.
   local id
@@ -211,21 +208,14 @@ m1_at_exit() {
   printf 'RECORDS %s\n' "$file"
 }
 
-# inv2_copy makes the test copy of README.md, "The test copy": the seam goes first in the
-# worker, and the manifest gets the stop-agent command, two permissions, and the server.
+# inv2_copy makes the test copy of README.md, "The test copy": the manifest gets the
+# server, so the worker can read the answers of the shell help. The product has the
+# command, the menu item, and the permissions of I10 and I11 (#136, #138), so the copy
+# adds none of them, and I11 measures those of the product.
 inv2_copy() {
-  local dest=$1 tmp
-  cp -- "$INV2_SEAM" "$dest/dist/inv_seam.js" || return 1
-  tmp=$dest/dist/worker.js.inv
-  { printf 'import "./inv_seam.js";\n' && cat "$dest/dist/worker.js"; } > "$tmp" || return 1
-  mv -f -- "$tmp" "$dest/dist/worker.js" || return 1
-  tmp=$dest/manifest.json.inv
-  /usr/bin/jq '
-    .permissions = ((.permissions // []) + ["contextMenus", "webNavigation"] | unique)
-    | .host_permissions = ["http://127.0.0.1/*", "http://localhost/*"]
-    | .commands = {"stop-agent": {"suggested_key": {"default": "Alt+Shift+S", "mac": "MacCtrl+Shift+S"}, "description": "Stop agent"}}
-  ' "$dest/manifest.json" > "$tmp" || return 1
-  mv -f -- "$tmp" "$dest/manifest.json"
+  local tmp=$1/manifest.json.inv
+  /usr/bin/jq '.host_permissions = ["http://127.0.0.1/*", "http://localhost/*"]' "$1/manifest.json" > "$tmp" || return 1
+  mv -f -- "$tmp" "$1/manifest.json"
 }
 
 # inv2_server serves a copy of test/pages through the server of the frame, so the shell
@@ -369,24 +359,38 @@ inv2_windows() {
   inv2_answer "$1" rc "$rc" rows "$rows" above "$above"
 }
 
-# inv2_action_menu opens the menu of the toolbar button. AXShowMenu prints AXError -25204
-# and the menu opens all the same (test/gate/README.md, "A press is no proof"), so only a
-# read of the item counts.
+# The titles of the kill-switch item of the toolbar menu (spec 17.3, Stop, item 1, and
+# D24): the product makes the item at each worker start with the title of the stop
+# state, and Stop and Resume change it (extension/src/stop.ts). The Chrome 158 rerun of
+# 2026-11-20 read "Resume agent" after the stop key (#207).
+INV2_STOP_TITLE="Stop agent"
+INV2_RESUME_TITLE="Resume agent"
+
+# inv2_action_menu opens the menu of the toolbar button and reads the item with title $2.
+# AXShowMenu prints AXError -25204 and the menu opens all the same (test/gate/README.md,
+# "A press is no proof"), so only a read of the item counts.
 inv2_action_menu() {
   local rc=0 item
   # Each window has the button, and the window of the snippet is in front, so its match
   # comes first in the list, as cc2_act takes it after more than one match.
   inv2_ui press --role AXPopUpButton --name "Local Browser Agent" --action AXShowMenu --index 0 || rc=$?
   sleep 1
-  item=$(inv2_seen "$1-menu" --role AXMenuItem --name "Stop agent")
+  item=$(inv2_seen "$1-menu" --role AXMenuItem --name "$2")
   [ "$item" = yes ] || cc1_save_ax "evidence/$1-no-item" || true
   inv2_answer "$1" rc "$rc" item "$item"
+}
+
+# inv2_item_press presses the item with title $2 of the open menu.
+inv2_item_press() {
+  local rc=0
+  inv2_ui press --role AXMenuItem --name "$2" || rc=$?
+  inv2_answer "$1" rc "$rc"
 }
 
 # inv2_act does one request. inv2_serve checked the key, and an unknown action gets
 # rc=refused.
 inv2_act() {
-  local key=$1 action=$2 rc=0
+  local key=$1 action=$2
   if ! inv2_pid; then
     inv2_answer "$key" rc "no pid"
     return 0
@@ -399,11 +403,10 @@ inv2_act() {
     cursor) inv2_cursor "$key" ;;
     right-click) inv2_cursor "$key" --right ;;
     windows) inv2_windows "$key" ;;
-    action-menu) inv2_action_menu "$key" ;;
-    stop-item)
-      inv2_ui press --role AXMenuItem --name "Stop agent" || rc=$?
-      inv2_answer "$key" rc "$rc"
-      ;;
+    action-menu) inv2_action_menu "$key" "$INV2_STOP_TITLE" ;;
+    action-menu-stopped) inv2_action_menu "$key" "$INV2_RESUME_TITLE" ;;
+    stop-item) inv2_item_press "$key" "$INV2_STOP_TITLE" ;;
+    resume-item) inv2_item_press "$key" "$INV2_RESUME_TITLE" ;;
     *) inv2_answer "$key" rc refused ;;
   esac
 }
