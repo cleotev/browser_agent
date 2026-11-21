@@ -547,13 +547,18 @@ func rowT17(e *rowEvidence) []string {
 		e.fail("no trusted click of press: the act did not reach the page, so its counts say nothing")
 	}
 	resources := matching(reports, "ev=resources")
+	listed := true
 	for _, r := range resources {
-		t17Entries(e, r)
+		listed = t17Listed(e, r) && listed
 	}
 	if len(resources) < 2 {
 		e.fail("%d resources reports, want one at load and one after the click", len(resources))
 	} else if v := resources[0].Get("v"); slices.ContainsFunc(resources, func(r url.Values) bool { return r.Get("v") != v }) {
-		e.fail("the resources count changed: %s; the entries: %s", strings.Join(values(resources, "v"), ", "), strings.Join(values(resources, "entries"), " then "))
+		reason := "the resources count changed: " + strings.Join(values(resources, "v"), ", ")
+		if listed {
+			reason += "; the entries: " + strings.Join(values(resources, "entries"), " then ")
+		}
+		e.fail("%s", reason)
 	}
 	for _, want := range []struct{ ev, good string }{{"mutations", "0"}, {"manifest", "failed"}, {"message", "none"}} {
 		found := matching(reports, "ev="+want.ev)
@@ -573,17 +578,21 @@ func rowT17(e *rowEvidence) []string {
 	return []string{"mutations 0", "resources " + n + " before and after the click, the probe entry left out: " + probe, "manifest failed", "message none"}
 }
 
-// t17Entries reads the list of a resources report of t17.html: a JSON list with one
+// t17Listed checks the list of a resources report of t17.html: a JSON list with one
 // "<initiatorType> <name> <startTime>" for each entry that the count counts. A report
 // with no list, as from the page before #198, or with a list of another length than the
-// count, adds a reason, since its count names nothing.
-func t17Entries(e *rowEvidence, r url.Values) {
+// count, adds a reason, since its count names nothing. It reports whether the report
+// has a list.
+func t17Listed(e *rowEvidence, r url.Values) bool {
 	var list []string
 	if err := json.Unmarshal([]byte(r.Get("entries")), &list); err != nil {
 		e.fail("the resources report n=%s has no list of entries", r.Get("n"))
-	} else if strconv.Itoa(len(list)) != r.Get("v") {
+		return false
+	}
+	if strconv.Itoa(len(list)) != r.Get("v") {
 		e.fail("the resources report n=%s counts %s and lists %d entries", r.Get("n"), r.Get("v"), len(list))
 	}
+	return true
 }
 
 func values(reports []url.Values, key string) []string {

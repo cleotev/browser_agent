@@ -208,9 +208,11 @@ The M2.1 pages. Open a page as `http://127.0.0.1:P/m2/<file>`. Each page reports
 | `mods` | The modifier keys held, from `alt`, `ctrl`, `meta`, `shift` in that order, joined with commas. It is empty with none. |
 | `v` | A value, such as a field value, a dialog answer, a scroll position, or a count. |
 | `opener` | Only on `nav_target`. `true` if `window.opener` is not null, else `false`. |
+| `entries`, `probe` | Only on the `resources` reports of `t17`. See below. |
+| `from`, `to` | Only on the `manifest` report of `t17`. See below. |
 | `n` | The number of the report within one page load, from 1, in the order the page sends them. |
 
-The keys come in the order of the table, and a key that does not apply is left out. An event report carries `id` and `trusted`. An event with `buttons`, such as a mouse, pointer, or drag event, adds `button`, `buttons`, `x`, and `y`. A key event adds `key` and `mods`. A state report passes no event, so it has no `id` or `trusted`, and it carries at most `v` (and `opener` on `nav_target`): `load`, the window scroll position, the dialog reports, the T17 counts, and `added`, `ready`, `shown`, `armed`, and `opener`. Every page reports `load`. A page or frame numbers its own reports, and a reload starts `n` from 1 again.
+The keys come in the order of the table, and a key that does not apply is left out. An event report carries `id` and `trusted`. An event with `buttons`, such as a mouse, pointer, or drag event, adds `button`, `buttons`, `x`, and `y`. A key event adds `key` and `mods`. A state report passes no event, so it has no `id` or `trusted`, and it carries at most `v` (and `opener` on `nav_target`, and the keys of the T17 reports on `t17`): `load`, the window scroll position, the dialog reports, the T17 counts, and `added`, `ready`, `shown`, `armed`, and `opener`. Every page reports `load`. A page or frame numbers its own reports, and a reload starts `n` from 1 again.
 
 **Reading a report.** Parse `path` as a URL query and compare keys. Do not match a substring of the line. `ev=change&v=banana` in an issue means that those keys have those values, and other keys can sit between them. So it matches this path:
 
@@ -283,8 +285,10 @@ Each frame reports to `/204` on its own host, so the log `host` tells the frames
 
 **`m2/t17.html?ext=<extension id>`.** The page of test T17. It reports:
 
-- At load: `load`, then `resources` with `v` the count of resource timing entries, not counting its own `/204` reports and the extension probe. Any other `chrome-extension:` entry counts. Then `manifest`: `v=noid` with no `ext` in the URL, else `ok` or `failed`, from a fetch of `chrome-extension://<ext>/manifest.json`. 1 s after load, `message`: `v=reply` if a window message other than its own probe (`lba-t17-probe`) arrived after load, else `v=none`.
+- At load: `load`, then `resources`, then `manifest`: `v=noid` with no `ext` in the URL, else `ok` or `failed`, from a fetch of `chrome-extension://<ext>/manifest.json` (the probe). With a fetch, `from` and `to` are the `performance.now()` times in ms of the start of the probe and of its end, with one decimal. 1 s after load, `message`: `v=reply` if a window message other than its own probe (`lba-t17-probe`) arrived after load, else `v=none`.
 - On a click of "Press me" (`#press`): `click`, then `resources`, then `mutations` with `v` the count of DOM mutation records since load. The mutation observer starts at load, so the nodes that the parser adds do not count.
+
+**The `resources` report of `t17`.** `v` is the count of the resource timing entries of the page, not counting its own `/204` reports and the entry of the probe. `entries` is a JSON list of the counted entries, each as `<initiatorType> <name> <startTime>`, with the time in ms with one decimal. `probe` is the entry that the page left out as the entry of its probe, in the same form, or `none`. The entry of the probe is the first entry of type `fetch` whose name is the probe URL or `chrome-extension://invalid/`, the URL that Chrome can put in place of a blocked extension URL (from general knowledge; no live run has shown it yet), and whose `startTime` is from the start of the probe to its end. Only one entry is left out, so a second one counts, and so does any other `chrome-extension:` entry, an entry of another type, and an entry that started before or after the probe. The page before #198 left out every entry under the probe URL and nothing more, and it reported the count only. `TestT17Resources` in `test/server/t17_test.go` runs the rule on a fake timeline.
 
 **Pages that write to the DOM.** Only these pages may change their DOM. The list and the reasons are `domWriters` in `test/server/m2pages_test.go`:
 
