@@ -37,7 +37,7 @@
 #   UC27   act on https://example.com/ and on its frame in frame_foreign.html: site_not_allowed
 #   UC37   type on a button and select on a textbox: bad_args with the role
 #   UC38   an empty read_page and a find with no match: empty lists with a hint
-#   UC39   navigate on https://example.com/ to the href of its link: direct
+#   UC39   navigate on https://example.com/ to the href of its link Learn more: direct
 #   UC42   the panel log after act click and act type, with no typed text. Image a1-ready.png
 #   UC25   the scripted Go tests of #124 (go test, no Chrome)
 #   UC32   investigate toolsize, with and without the screenshots (no Chrome)
@@ -52,9 +52,14 @@
 # the form of test/acceptance/M1.md. The run exits 1 when a row fails. The rows on
 # https://example.com/ need the network, as T1 of M1 does.
 #
+# UC39 (changed 2026-11-21, #200): the href is fixed in G1_HREF, because the HTML of
+# https://example.com/ has no <a> now (its script /s.js adds the link), and no tool result
+# gives an href. The verdict checks that the live read has the link Learn more.
+# test/README.md has the record.
+#
 # A dry run (--dry-run, or GATE_DRY_RUN=1 with no argument) prints the PREREQ lines, the
 # CALLS line of each probe, and the STEP lines, and runs no tool. The lists show <port>,
-# <ext>, <href>, and <point> for the values of a run.
+# <ext>, and <point> for the values of a run.
 #
 # M1_BIN    As in m1_chrome.sh. It also needs m2verdict and the verdict tools of the
 #           chains, from make gate-run-tools, and investigate, from make investigate-tool.
@@ -82,7 +87,8 @@ M2_CHAINS=$M1_ROOT/test/acceptance/m2
 M2_POLL=0.5
 M2_TRIES=20 # M2_POLL apart: about 10 s for the last reports of a part.
 G1_POINT='<point>' # The point of UC21, which its first part measures.
-G1_HREF='<href>'   # The href of the link of https://example.com/, for UC39.
+# The href of the link Learn more of https://example.com/, for UC39: m2.UC39Href.
+G1_HREF='https://iana.org/help/example-domains'
 # The scripted tests of UC25: m2.UC25Tests.
 G1_UC25='TestActionTableRefusals|TestActRefForms|TestMCPActRefNoEnvelope|TestM22ValuesRefused|TestMCPActFourthRefused|TestLoopActFourthRefused'
 # The parts of the rows with a probe, in the order of the run. The client of a part is
@@ -453,6 +459,7 @@ g1_uc24() { g1_row UC24 uc24; }
 g1_uc27() { g1_row UC27 uc27; }
 g1_uc37() { g1_row UC37 uc37; }
 g1_uc38() { g1_row UC38 uc38; }
+g1_uc39() { g1_row UC39 uc39; }
 
 # UC21: the first part measures the centre of Press me and the CSS width of the view, so
 # the point of the second part is in the pixels of its screenshot of max_width 640.
@@ -465,22 +472,6 @@ g1_uc21() {
   g1_run uc21-off
   cc1_close
   m2_verdict UC21 'uc21-measure.*, uc21.*, uc21-off.*'
-}
-
-# g1_href prints the href of the first link of https://example.com/. curl comes from PATH,
-# so a stub can stand in for it.
-g1_href() {
-  local page
-  page=$(curl -fsSL --max-time 20 https://example.com/) || return 1
-  printf '%s\n' "$page" | grep -o '<a href="[^"]*"' | head -n 1 | cut -d '"' -f 2
-}
-
-# UC39: the href comes from the page itself, so the navigate is to the href of its link.
-g1_uc39() {
-  local G1_HREF
-  G1_HREF=$(g1_href) || m1_fail "no answer from https://example.com/ to curl: UC39 needs the network"
-  [ -n "$G1_HREF" ] || m1_fail "no link in https://example.com/"
-  g1_row UC39 uc39
 }
 
 # UC42: the client stays while the panel is read. The navigate away takes the typed text
@@ -549,7 +540,7 @@ g1_t10() {
 g1_prereqs() {
   printf 'PREREQ tools m2verdict, cc1verdict, cc2verdict, cc3verdict, cc6verdict, and investigate: in M1_BIN, from make gate-run-tools and make investigate-tool\n'
   printf 'PREREQ go: UC25 runs go test on internal/daemon\n'
-  printf 'PREREQ network: https://example.com/ for UC27 and UC39, and curl for the href of its link\n'
+  printf 'PREREQ network: https://example.com/ for UC27 and UC39\n'
   m2_need m2verdict cc1verdict cc2verdict cc3verdict cc6verdict investigate
   [ "$M1_DRY" = 1 ] || [ -z "$M1_BIN" ] || command -v go > /dev/null || m1_fail "no go in PATH: UC25 needs it"
 }

@@ -3,8 +3,7 @@
 # test/investigate/m2/run.sh, the chain scripts in test/acceptance/m2, and the M2.1 gate
 # scripts m2_chrome.sh and m2_lifecycle.sh. The test copies it as scratch, uidrive, lba, probe,
 # server, and ps, for run.sh also as pgrep, sqlite3, and investigate, and for the gate
-# scripts also as go and curl, which print canned/go.txt and canned/curl.html. It picks its
-# part by that name. Each call adds a line to $M1STUB_DIR/log. $M1STUB_MODE selects one
+# scripts also as go, which prints canned/go.txt. It picks its part by that name. Each call adds a line to $M1STUB_DIR/log. $M1STUB_MODE selects one
 # failure. Each pid is above the highest pid of macOS, so no process has it. A stub sends
 # no signal. The modes named ui-* act on the presses of row UC8 only, so one row fails
 # and row T1 stays good. A file under canned/ gives a canned answer: the probe lines of
@@ -360,9 +359,5 @@ case ${0##*/} in
   go)
     log "go $*"
     cat "$dir/canned/go.txt"
-    ;;
-  curl)
-    log "curl $*"
-    cat "$dir/canned/curl.html"
     ;;
 esac

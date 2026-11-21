@@ -106,7 +106,7 @@ func m2Tools(t *testing.T) string {
 // m2Stubs returns the stubs of cc2Stubs with the tools of the gate scripts, the tools of
 // m2Tools, and the canned answers of one sample folder: the probe output of each part,
 // the lines that it adds to the server log and to the audit log, and the outputs of go,
-// investigate, curl, and the full uidrive list. The press counter starts past the quirks
+// investigate, and the full uidrive list. The press counter starts past the quirks
 // of the M1 presses.
 func m2Stubs(t *testing.T, tools, samples string, parts []string, files map[string]string) string {
 	t.Helper()
@@ -115,7 +115,7 @@ func m2Stubs(t *testing.T, tools, samples string, parts []string, files map[stri
 		"cc1-bind":  {cc2Reply(2, cc2Launch("Default", false))},
 	})
 	stub := cc2Read(t, filepath.Join("testdata", "m1stub.sh"))
-	for _, tool := range []string{"go", "curl", "investigate"} {
+	for _, tool := range []string{"go", "investigate"} {
 		cc2Write(t, filepath.Join(dir, tool), stub, 0o700)
 	}
 	for _, tool := range []string{"cc1verdict", "cc2verdict", "cc3verdict", "cc5verdict", "cc6verdict", "cc7verdict"} {
@@ -175,7 +175,8 @@ func TestM2ScriptsSyntax(t *testing.T) {
 // TestM2ScriptsRule pins what a run cannot show. The frame owns the pid, uidrive, each
 // path of the scratch Chrome, and END, so neither script may use them in its own way, and
 // neither sends a signal: the probe kills its own child in T10-kill. Each function has
-// the prefix of its script, or is a hook of the frame.
+// the prefix of its script, or is a hook of the frame. No script uses curl, and G1_HREF
+// is the href that the verdict of UC39 wants (#200).
 func TestM2ScriptsRule(t *testing.T) {
 	for _, s := range []struct {
 		script   string
@@ -211,6 +212,7 @@ func TestM2ScriptsRule(t *testing.T) {
 				"CC2_CHROME", "LBA_TEST_CHROME_HOME", "Application Support", "m1_scratch_file",
 				"--remote-debugging", "--enable-automation", "--load-extension", "--headless", "--user-data-dir",
 				"<<", "mapfile", "readarray", "declare -A",
+				"curl",
 			} {
 				if strings.Contains(l.text, word) {
 					t.Errorf("%s: %q in %s: %q", s.script, word, l.fn, l.text)
@@ -233,13 +235,17 @@ func TestM2ScriptsRule(t *testing.T) {
 			}
 		}
 	}
-	// Each verdict call goes through m2_verdict, and the tests of UC25 are those of m2.
+	// Each verdict call goes through m2_verdict, and the tests of UC25 and the href of UC39
+	// are those of m2.
 	text := cc2Read(t, m2Chrome)
 	if n := strings.Count(text, `"$M1_BIN/m2verdict" "$id"`); n != 1 {
 		t.Errorf("%d row calls of m2verdict, want the one in m2_verdict", n)
 	}
 	if !strings.Contains(text, "\nG1_UC25='"+strings.Join(m2.UC25Tests, "|")+"'\n") {
 		t.Errorf("G1_UC25 is not the list m2.UC25Tests %v", m2.UC25Tests)
+	}
+	if !strings.Contains(text, "\nG1_HREF='"+m2.UC39Href+"'\n") {
+		t.Errorf("G1_HREF is not m2.UC39Href %s", m2.UC39Href)
 	}
 }
 
@@ -320,13 +326,12 @@ func TestM2DryRunUC40Setup(t *testing.T) {
 }
 
 // m2DryLists returns the lists of the CALLS lines of a dry run with the values of a stub
-// run in place of the marks: the port of the stub server, its extension ID, the href of
-// the canned page, the point of the samples, and the evidence folder of G2.
+// run in place of the marks: the port of the stub server, its extension ID, the point of
+// the samples, and the evidence folder of G2.
 func m2DryLists(t *testing.T, out string) map[string][]json.RawMessage {
 	t.Helper()
 	lists := map[string][]json.RawMessage{}
-	marks := strings.NewReplacer("<port>", "43210", "<ext>", "aaaa", "<href>", "https://iana.org/domains/example",
-		"<point>", `{"x":22,"y":13}`, "<g2>", "/gate/out/g2")
+	marks := strings.NewReplacer("<port>", "43210", "<ext>", "aaaa", "<point>", `{"x":22,"y":13}`, "<g2>", "/gate/out/g2")
 	for _, line := range claimLines(out, "CALLS") {
 		name := line[len("CALLS "):strings.Index(line, ":")]
 		var list []json.RawMessage
@@ -507,7 +512,7 @@ func TestM2ChromeStubRun(t *testing.T) {
 	tools := m2Tools(t)
 	files := map[string]string{
 		"ax": m2NoFirst(t, filepath.Join(pass, "uc42-panel.ax")), "go.txt": cc2Read(t, filepath.Join(pass, "uc25.txt")),
-		"toolsize.txt": cc2Read(t, filepath.Join(pass, "uc32.txt")), "curl.html": cc2Read(t, filepath.Join(pass, "example.html")),
+		"toolsize.txt": cc2Read(t, filepath.Join(pass, "uc32.txt")),
 	}
 	for _, c := range []struct {
 		name   string
