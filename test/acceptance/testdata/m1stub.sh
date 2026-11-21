@@ -69,14 +69,13 @@ request() {
   [ ! -e "$dir/canned/$1" ] || cat "$dir/canned/$1" >> "$LBA_GATE_OUT/server.log"
 }
 
-# menu_rows prints the rows of canned/menu with the role and the name of the select in
-# the call $1. A name matches as in uidrive: in any case and in any part of the text.
-# With no row it prints the error of uidrive and returns 4.
+# menu_rows prints the items of canned/menu with the name of the select in the call $1.
+# A name matches as in uidrive: in any case and in any part of the text. With no row it
+# prints the error of uidrive and returns 4.
 menu_rows() {
-  local role=${1##*--role } name=${1##*--name }
-  role=${role%% *}
+  local name=${1##*--name }
   name=${name%% --*}
-  grep -F "role=$role " "$dir/canned/menu" | grep -iF -- "$name" && return 0
+  grep -F 'role=AXMenuItem ' "$dir/canned/menu" | grep -iF -- "$name" && return 0
   echo "uidrive: no match in $(grep -c '^\[' "$dir/canned/menu") nodes" >&2
   return 4
 }
@@ -161,21 +160,31 @@ case ${0##*/} in
     ;;
   uidrive)
     log "uidrive $*"
+    # A canned toolbar menu (canned/menu) is open. AXShowMenu opens it, a full list gives
+    # its rows, and a select or a press of an item needs a row with its name. These calls
+    # skip the modes and the press counters below.
+    if [ -e "$dir/canned/menu" ]; then
+      case $* in
+        'press '*'--action AXShowMenu'*) exit 0 ;;
+        'press '*'--role AXMenuItem --name '*)
+          menu_rows "$*" > /dev/null
+          exit
+          ;;
+        'list '*'--role AXMenuItem --name '*)
+          menu_rows "$*"
+          exit
+          ;;
+      esac
+      if [ "$1 $#" = "list 2" ]; then
+        cat "$dir/canned/menu"
+        exit 0
+      fi
+    fi
     case $1 in
       check) # The file locked stands for a locked screen.
         if [ -e "$dir/locked" ]; then echo screen_locked=true; else echo screen_locked=false; fi
         ;;
       press | click-on)
-        # A canned toolbar menu: AXShowMenu opens it, and the press of an item needs a row.
-        if [ -e "$dir/canned/menu" ]; then
-          case $* in
-            *'--action AXShowMenu'*) exit 0 ;;
-            *'--role AXMenuItem --name '*)
-              menu_rows "$*" > /dev/null || exit $?
-              exit 0
-              ;;
-          esac
-        fi
         case "$mode $*" in 'quit-fail '*Quit*) exit 1 ;; esac
         case $* in *Cancel*) : > "$dir/cancel-pressed" ;; esac
         case $* in *cc1-ui:*) : > "$dir/uc8-press" ;; esac
@@ -212,20 +221,6 @@ case ${0##*/} in
         esac
         ;;
       list)
-        # A canned toolbar menu is open: a select of its items reads it by name, and a
-        # full list gives its rows.
-        if [ -e "$dir/canned/menu" ]; then
-          case $* in
-            *'--role AXMenuItem --name '*)
-              menu_rows "$*" || exit $?
-              exit 0
-              ;;
-          esac
-          if [ "$#" = 2 ]; then
-            cat "$dir/canned/menu"
-            exit 0
-          fi
-        fi
         # A dark tree, as when the screen locked on G3 of 2026-11-07: the application
         # and its menu bar. A full list gives one row, and a select finds no match.
         if [ "$mode" = dark ]; then

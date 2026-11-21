@@ -74,10 +74,6 @@
 #   whole trees, and the dumps show which one Chrome used.
 # - The badge colors [0, 0, 0, 0] of the other states give back the colors of Chrome
 #   (general knowledge, not live-tested). a3-stopped.png is the panel in state A3.
-# - Only the product makes the menu item stop-agent: each worker start removes all items
-#   first (extension/src/stop.ts), and since #207 the I11 kit adds no item of its own. So
-#   no copy makes the id twice, and no "duplicate id" error comes from it (read from the
-#   code).
 #
 # Output: the lines of the frame (PREREQ, PASS, FAIL, NOTE), then one line for each
 # control and profile, CC4-<menu|key|panel>-<seed|noseed> PASS or FAIL <reason>, then

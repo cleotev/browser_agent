@@ -45,7 +45,7 @@ A page in a flagged Chrome can differ from a normal Chrome, for example in `navi
 
 `run.sh` makes `ext-inv` from the built extension, as `tap_install` of G3 does, and changes only the copy: it adds `host_permissions` for `http://127.0.0.1/*` and `http://localhost/*` to the manifest, so the worker can read the answers of the shell help. `extension/` has none of this.
 
-The product has all else that I10 and I11 use, so the copy adds nothing more, and the items measure the product: the permissions `contextMenus` and `webNavigation` (decision D45), the command `stop-agent` with `suggested_key` `{"default": "Alt+Shift+S", "mac": "MacCtrl+Shift+S"}`, and the toolbar menu item `stop-agent` that the worker makes at each start (spec 17.3, Stop, item 1; #136 and #138). Until #207 the copy also added the command, the two permissions, and a seam (`seam.js`) that made its own item "Stop agent". The item of the product replaced it, and the seam is gone.
+The product has all else that I10 and I11 use (`extension/manifest.json`, `extension/src/stop.ts`): the permissions, the command `stop-agent`, and its toolbar menu item. So the copy adds nothing more, and the items measure the product.
 
 ## Shell help
 
