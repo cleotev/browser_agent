@@ -320,13 +320,12 @@ func TestM2DryRunUC40Setup(t *testing.T) {
 }
 
 // m2DryLists returns the lists of the CALLS lines of a dry run with the values of a stub
-// run in place of the marks: the port of the stub server, its extension ID, the href of
-// the canned page, the point of the samples, and the evidence folder of G2.
+// run in place of the marks: the port of the stub server, its extension ID, the point of
+// the samples, and the evidence folder of G2.
 func m2DryLists(t *testing.T, out string) map[string][]json.RawMessage {
 	t.Helper()
 	lists := map[string][]json.RawMessage{}
-	marks := strings.NewReplacer("<port>", "43210", "<ext>", "aaaa", "<href>", "https://iana.org/domains/example",
-		"<point>", `{"x":22,"y":13}`, "<g2>", "/gate/out/g2")
+	marks := strings.NewReplacer("<port>", "43210", "<ext>", "aaaa", "<point>", `{"x":22,"y":13}`, "<g2>", "/gate/out/g2")
 	for _, line := range claimLines(out, "CALLS") {
 		name := line[len("CALLS "):strings.Index(line, ":")]
 		var list []json.RawMessage
@@ -499,7 +498,8 @@ func m2WantRun(t *testing.T, r cc2ScriptRun, dir, heading string, steps, failed 
 
 // TestM2ChromeStubRun runs the real path of m2_chrome.sh on the stubs: each row passes on
 // the samples of a good run, then one row fails on its broken sample and one chain fails,
-// and both runs go on to the last step.
+// and both runs go on to the last step. The curl stub gives the HTML of
+// https://example.com/ of 2026-11-20, which has no <a> (#200): UC39 passes with no curl.
 func TestM2ChromeStubRun(t *testing.T) {
 	t.Parallel()
 	pass := filepath.Join(m2G1Samples, "pass")
@@ -539,6 +539,9 @@ func TestM2ChromeStubRun(t *testing.T) {
 			for _, line := range r.log {
 				if strings.HasPrefix(line, "go ") && line != "go test -count=1 -tags lbatest -v -run ^("+strings.Join(m2.UC25Tests, "|")+")$ ./internal/daemon/" {
 					t.Errorf("go call %q", line)
+				}
+				if strings.HasPrefix(line, "curl ") {
+					t.Errorf("curl call %q: UC39 has a fixed href", line)
 				}
 			}
 		})
