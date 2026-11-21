@@ -104,7 +104,9 @@ Each snippet returns `{ok:true, records:{<id>:{...}}, fails:{<id>:[...]}, detail
 - I2 hung on a close of a tab whose dialog no session could answer. Now that part runs last, and each close has a limit of 5 s.
 - The toolbar button of I11 shows once in each window, so a press by name gave two matches. Now the press takes the first match, the window of the snippet.
 
-After the run of record, the code review of #123 changed the kit and one snippet, with no effect on the rows of that run: an `INV2_ONLY` id that names no item stops the run, a key of a record line that a snippet leaves out prints `not measured`, only a `debug+ui` item reads the server log, and I12 counts getter calls as a trace only when none came between its two snapshots before `Page.enable` (the run had 0 calls in each snapshot).
+After that run of record, the code review of #123 changed the kit and one snippet, with no effect on the rows of that run: an `INV2_ONLY` id that names no item stops the run, a key of a record line that a snippet leaves out prints `not measured`, only a `debug+ui` item reads the server log, and I12 counts getter calls as a trace only when none came between its two snapshots before `Page.enable` (the run had 0 calls in each snapshot).
+
+**2026-11-20 and 2026-11-21, Chrome 158.0.8127.36.** The INV rerun at the gate on 8ae148f gave I11 `failed` with `item=no`, a fault of the kit, and the I11 rerun of #207 gave I11 `verified`. The I11 section has the facts.
 
 ## Prelude
 
@@ -1420,6 +1422,7 @@ Live facts:
 
 - 2026-11-17, Chrome 157.0.8103.79, kit 4071b4f (before #138): the row was `verified`. The seam of the test copy made the item, with the title "Stop agent" in each state.
 - 2026-11-20, Chrome 158.0.8127.36, the INV rerun at the gate on 8ae148f: the row was `failed` with `item=no`. The shortcut was `⌃⇧S`, the key fired the command, and `AXShowMenu` opened the menu (rc 0). The menu had the items "Local Browser Agent", "Resume agent", "This Can Read and Change Site Data", "Remove from Chrome", "Unpin", "Open Side Panel", "Manage Extension", "View Web Permissions", and "Inspect Popup", and no "Stop agent". The cause was in the kit, not in Chrome: since #138 the product owns the item, the stop key changed its title to "Resume agent" (D24), and the kit read "Stop agent". The press and `contextMenus.onClicked` were not measured (#207).
+- 2026-11-21, Chrome 158.0.8127.36, the run of record of #207: `INV2_ONLY="I11" make investigate-m2` on b06add9, beside the real Chrome. The preflight passed, and the row was `verified`: `shortcut=⌃⇧S; key=0; command=fired; title=Resume agent; menu=0; item=yes; item_press=0; menu_click=fired`. After the key, `AXShowMenu` opened the menu, the read found one item "Resume agent" (an AXMenuItem), and `AXPress` on it fired `chrome.contextMenus.onClicked` with `stop-agent`. `END` passed: the pids of the real Chrome were the same before and after the run.
 
 ```js snippet=i11
 (async () => {
