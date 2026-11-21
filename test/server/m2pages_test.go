@@ -532,9 +532,10 @@ var m2Pages = map[string]m2Spec{
 			`var perf = new PerformanceObserver(function (list) { seen = seen.concat(list.getEntries()); });`,
 			`perf.observe({type: "resource", buffered: true});`,
 			`seen = seen.concat(perf.takeRecords());`,
-			// Only the reports and one entry each of the page's own loads are left
-			// out, so a resource that the extension puts in the page still counts
-			// (#198). TestT17Resources in t17_test.go runs the rule.
+			// Only the reports, one entry of the probe, and one entry of the icon
+			// fetch of Chrome are left out, so a resource that the extension puts in
+			// the page still counts (#198). TestT17Resources in t17_test.go runs the
+			// rule.
 			`var own = [["fetch", "chrome-extension://" + ext + "/manifest.json"], ["other", location.origin + "/favicon.ico"]];`,
 			`var counted = seen.filter(function (r) { return !r.name.startsWith(location.origin + "/204?"); });`,
 			`report("resources", null, counted.length, {entries: JSON.stringify(counted.map(entry)), own: JSON.stringify(left)});`,

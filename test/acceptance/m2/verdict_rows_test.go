@@ -41,7 +41,7 @@ func TestRowLineBroken(t *testing.T) {
 		{"T4", "T4", "navigate with two browsers and no choice gave a result, want ambiguous_browser"},
 		{"T17", "T17", "ev=mutations&v=1, want v=0"},
 		{"T17", "T17-entry", `the resources count changed: 0, 1; the entries: [] then ["other http://127.0.0.1:43210/favicon.ico 900.4"]`},
-		{"T17", "T17-old", "the resources report n=2 has no list of entries"},
+		{"T17", "T17-old", "the resources report n=2 has no entries list"},
 		{"T17", "T17-length", "the resources report n=6 counts 0 and lists 1 entries"},
 		{"T17", "T17-own", `the resources report n=6 left out "script chrome-extension://agmbedgicndepfbaimjnlidgbflgijio/x.js 30.0", which is not the probe or the icon fetch of Chrome`},
 		{"T17", "T17-icon", `the resources report n=6 left out "other http://127.0.0.1:43210/favicon.ico 11.7", but the server log has no GET /favicon.ico before the click report`},

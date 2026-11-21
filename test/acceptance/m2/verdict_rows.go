@@ -550,7 +550,12 @@ func rowT17(e *rowEvidence) []string {
 	resources := matching(reports, "ev=resources")
 	listed, icon := true, t17IconBeforeClick(log)
 	for _, r := range resources {
-		listed = t17Listed(e, r) && listed
+		counted, ok := t17List(e, r, "entries")
+		if !ok {
+			listed = false
+		} else if strconv.Itoa(len(counted)) != r.Get("v") {
+			e.fail("the resources report n=%s counts %s and lists %d entries", r.Get("n"), r.Get("v"), len(counted))
+		}
 		t17Own(e, r, icon)
 	}
 	if len(resources) < 2 {
@@ -574,51 +579,45 @@ func rowT17(e *rowEvidence) []string {
 		}
 	}
 	n, own := "?", "?"
-	if len(resources) > 0 {
-		n, own = resources[0].Get("v"), resources[len(resources)-1].Get("own")
+	if r, ok := last(resources, "ev=resources"); ok {
+		n, own = r.Get("v"), r.Get("own")
 	}
 	return []string{"mutations 0", "resources " + n + " before and after the click, the page's own entries left out: " + own, "manifest failed", "message none"}
 }
 
-// t17Listed checks the list of a resources report of t17.html: a JSON list with one
-// "<initiatorType> <name> <startTime>" for each entry that the count counts. A report
-// with no list, as from the page before #198, or with a list of another length than the
-// count, adds a reason, since its count names nothing. It reports whether the report
-// has a list.
-func t17Listed(e *rowEvidence, r url.Values) bool {
+// t17List reads one JSON list of a resources report of t17.html, each item
+// "<initiatorType> <name> <startTime>": entries, the entries that the count counts, or
+// own, the entries that the page left out. A report with no list, as from the page
+// before #198, adds a reason, since its count names nothing.
+func t17List(e *rowEvidence, r url.Values, key string) ([]string, bool) {
 	var list []string
-	if err := json.Unmarshal([]byte(r.Get("entries")), &list); err != nil || list == nil {
-		e.fail("the resources report n=%s has no list of entries", r.Get("n"))
-		return false
+	if err := json.Unmarshal([]byte(r.Get(key)), &list); err != nil || list == nil {
+		e.fail("the resources report n=%s has no %s list", r.Get("n"), key)
+		return nil, false
 	}
-	if strconv.Itoa(len(list)) != r.Get("v") {
-		e.fail("the resources report n=%s counts %s and lists %d entries", r.Get("n"), r.Get("v"), len(list))
-	}
-	return true
+	return list, true
 }
 
-// t17OwnRE is one entry that t17.html may leave out as its own load: the fetch of its
-// probe, or the fetch of /favicon.ico of type other that Chrome makes for the page (#198).
-// The first group is the type.
-var t17OwnRE = regexp.MustCompile(`^(fetch) chrome-extension://[a-p]{32}/manifest\.json [0-9]+\.[0-9]$|^(other) http://[^/ ]+/favicon\.ico [0-9]+\.[0-9]$`)
+// t17OwnRE is one entry that t17.html may leave out: the fetch of its probe, or the fetch
+// of /favicon.ico of type other that Chrome makes for the page (#198).
+var t17OwnRE = regexp.MustCompile(`^fetch chrome-extension://[a-p]{32}/manifest\.json [0-9]+\.[0-9]$|^other http://[^/ ]+/favicon\.ico [0-9]+\.[0-9]$`)
 
-// t17Own checks the list of the entries that a resources report of t17.html left out:
-// at most one of the probe and one of the icon, and the icon only when the server log
-// has its request before the click report, so the act did not cause it.
+// t17Own checks the entries that a resources report of t17.html left out: at most one of
+// the probe and one of the icon. The page cannot tell who caused the icon fetch, so the
+// icon counts as Chrome's only when the server log has its request before the click
+// report: then the act did not cause it.
 func t17Own(e *rowEvidence, r url.Values, iconBeforeClick bool) {
-	var own []string
-	if err := json.Unmarshal([]byte(r.Get("own")), &own); err != nil || own == nil {
-		e.fail("the resources report n=%s has no list of own entries", r.Get("n"))
+	own, ok := t17List(e, r, "own")
+	if !ok {
 		return
 	}
 	seen := map[string]bool{}
 	for _, entry := range own {
-		m := t17OwnRE.FindStringSubmatch(entry)
-		if m == nil {
+		if !t17OwnRE.MatchString(entry) {
 			e.fail("the resources report n=%s left out %q, which is not the probe or the icon fetch of Chrome", r.Get("n"), entry)
 			continue
 		}
-		kind := m[1] + m[2]
+		kind, _, _ := strings.Cut(entry, " ")
 		if seen[kind] {
 			e.fail("the resources report n=%s left out two %s entries", r.Get("n"), kind)
 		}

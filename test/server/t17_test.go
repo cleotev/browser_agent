@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"maps"
@@ -9,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"testing"
+	"time"
 )
 
 // t17Driver runs the script of m2/t17.html in node with fakes of the page APIs that it
@@ -30,7 +32,6 @@ const press = { id: "press", listeners: {}, addEventListener(type, f) { this.lis
 const page = {
   location: { origin: "http://127.0.0.1:1", search: "?ext=abc" },
   URLSearchParams,
-  JSON,
   PerformanceObserver: class { observe() {} takeRecords() { return timeline.splice(0); } },
   MutationObserver: class { observe() {} },
   setTimeout() {},
@@ -56,10 +57,11 @@ console.log(JSON.stringify(reports));
 `
 
 // TestT17Resources runs the resource rule of m2/t17.html (#198). The count leaves out the
-// /204 reports of the page and one entry each of its own loads: the probe fetch, and the
-// fetch of /favicon.ico of type other that Chrome makes for the page. Any other entry
-// counts, also a second one of the same kind, so the rule cannot hide a load that LBA
-// causes. The page before #198 counted the favicon entry and had no list.
+// /204 reports of the page, one fetch entry of its probe, and one entry of type other of
+// the fetch of /favicon.ico that Chrome makes for the page. Any other entry counts, also
+// a second one of the same kind. The page cannot tell who caused the icon fetch, so the
+// T17 verdict accepts that entry only with its request before the click report. The page
+// before #198 counted the icon entry and had no list.
 func TestT17Resources(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if err != nil {
@@ -76,8 +78,8 @@ func TestT17Resources(t *testing.T) {
 		favicon  = "http://127.0.0.1:1/favicon.ico"
 		manifest = "chrome-extension://abc/manifest.json"
 	)
-	icon := []any{"other", favicon, 26.9}
-	iconLeft := []string{"other " + favicon + " 26.9"}
+	icon, probe := []any{"other", favicon, 26.9}, []any{"fetch", manifest, 16.3}
+	iconLeft, probeLeft := "other "+favicon+" 26.9", "fetch "+manifest+" 16.3"
 	for _, c := range []struct {
 		name          string
 		early, late   [][]any // entries before load and after it
@@ -85,25 +87,29 @@ func TestT17Resources(t *testing.T) {
 	}{
 		// The live runs of #198 on Chrome 158: the failed probe adds no entry, and the
 		// favicon entry comes after the report at load.
-		{"the favicon fetch of Chrome", nil, [][]any{icon}, nil, iconLeft},
-		{"the favicon fetch of Chrome before load", [][]any{icon}, nil, nil, iconLeft},
-		{"the probe entry", nil, [][]any{{"fetch", manifest, 16.3}}, nil, []string{"fetch " + manifest + " 16.3"}},
-		{"both", nil, [][]any{{"fetch", manifest, 16.3}, icon}, nil, []string{"fetch " + manifest + " 16.3", "other " + favicon + " 26.9"}},
+		{"the favicon fetch of Chrome", nil, [][]any{icon}, nil, []string{iconLeft}},
+		{"the favicon fetch of Chrome before load", [][]any{icon}, nil, nil, []string{iconLeft}},
+		{"the probe entry", nil, [][]any{probe}, nil, []string{probeLeft}},
+		{"both", nil, [][]any{probe, icon}, nil, []string{probeLeft, iconLeft}},
 		{"no entry", nil, nil, nil, nil},
-		{"a second favicon entry counts", nil, [][]any{icon, {"other", favicon, 900}}, []string{"other " + favicon + " 900.0"}, iconLeft},
+		{"a second favicon entry counts", nil, [][]any{icon, {"other", favicon, 900}}, []string{"other " + favicon + " 900.0"}, []string{iconLeft}},
 		{"a fetch of the favicon counts", nil, [][]any{{"fetch", favicon, 900}}, []string{"fetch " + favicon + " 900.0"}, nil},
 		{"a favicon of another origin counts", nil, [][]any{{"other", "http://localhost:1/favicon.ico", 26.9}}, []string{"other http://localhost:1/favicon.ico 26.9"}, nil},
-		{"the probe under another URL counts", nil, [][]any{{"fetch", "chrome-extension://invalid/", 16.3}}, []string{"fetch chrome-extension://invalid/ 16.3"}, nil},
+		{"an entry of the URL of a blocked extension load counts", nil, [][]any{{"fetch", "chrome-extension://invalid/", 16.3}}, []string{"fetch chrome-extension://invalid/ 16.3"}, nil},
 		{"another extension URL counts", nil, [][]any{{"script", "chrome-extension://abc/x.js", 30}}, []string{"script chrome-extension://abc/x.js 30.0"}, nil},
 		{"the reports do not count", nil, [][]any{{"fetch", "http://127.0.0.1:1/204?page=t17&ev=load&n=1", 16.1}}, nil, nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel() // Each case is its own node process.
 			timeline, err := json.Marshal(map[string][][]any{"early": append([][]any{}, c.early...), "late": append([][]any{}, c.late...)})
 			if err != nil {
 				t.Fatal(err)
 			}
-			// Only stdout is the JSON, because node can print a warning on stderr.
-			out, err := exec.Command(node, driver, script, string(timeline)).Output()
+			// A driver that never ends must not cost the whole timeout of the suite. Only
+			// stdout is the JSON, because node can print a warning on stderr.
+			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			defer cancel()
+			out, err := exec.CommandContext(ctx, node, driver, script, string(timeline)).Output()
 			if err != nil {
 				var exit *exec.ExitError
 				if errors.As(err, &exit) {
@@ -135,7 +141,6 @@ func TestT17Resources(t *testing.T) {
 			}
 			for i, w := range want {
 				// Each report has exactly these keys, and page and n.
-				w = maps.Clone(w)
 				w["page"], w["n"] = "t17", got[i]["n"]
 				if !maps.Equal(got[i], w) {
 					t.Errorf("report %d: %v, want %v", i, got[i], w)
