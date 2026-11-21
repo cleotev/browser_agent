@@ -123,8 +123,7 @@ func TestCC4ControlReasons(t *testing.T) {
 			want: "the read_page of cc4-bravo after Resume returned stopped with no items, want items"},
 		{name: "resumed read empty", step: 5, line: callLine(5, "read_page", cc4NoItems), want: "after Resume returned a result with no items"},
 		{name: "resumed read with no line", step: 5, want: "the read_page of cc4-bravo after Resume: no line at step 5"},
-		// The AX reads: the bar before and after the Stop. The badge is in the images, so
-		// the verdict reads no badge.ax (the sample has the form of Chrome 158, no STOP).
+		// The AX reads: the bar before and after the Stop. The badge is in the images only.
 		{name: "bar stays", file: cc4BarFile, old: "\n[4]", new: new("\n" + cc4CancelAX + "\n[4]"),
 			want: "the debugger bar is still there after the Stop"},
 		{name: "a cancel button by its description", file: cc4BarFile, old: "\n[4]", new: new("\n[6] role=AXButton depth=9 AXDescription=\"cancel\"\n[4]"),
@@ -133,8 +132,6 @@ func TestCC4ControlReasons(t *testing.T) {
 		{name: "no bar before on the seed", file: cc4BeforeFile, old: cc4CancelAX + "\n", new: new(""),
 			want: "no debugger bar in before.ax on the profile with the seed"},
 		{name: "no bar before with no seed", file: cc4BeforeFile, old: cc4CancelAX + "\n", new: new(""), noSeed: true},
-		{name: "no badge.ax", file: "badge.ax", new: nil},
-		{name: "an empty badge.ax", file: "badge.ax", new: new("")},
 		// A part that the script could not finish, and a missing file.
 		{name: "the script failed", file: cc4FailFile, new: new("uidrive key exited with 3\n"), want: "the script: uidrive key exited with 3"},
 		{name: "no bar file", file: cc4BarFile, new: nil, want: "no file bar.ax"},
@@ -194,6 +191,8 @@ func TestCC4T18Reasons(t *testing.T) {
 		{name: "prompt with the profile name of Profile 2", part: "noseed/bind", file: CC4PromptFile, old: `depth=1 AXTitle="LBA"`, new: new(`depth=1 AXTitle="LBA - Person 2"`)},
 		{name: "a browser tab titled LBA", part: "noseed/bind", file: CC4PromptFile, old: `depth=1 AXTitle="LBA"`, new: new(`depth=1 AXTitle="LBA - Google Chrome - Person 2"`),
 			want: `noseed: the Confirm of the bind prompt is in the window "LBA - Google Chrome - Person 2", want`},
+		{name: "a browser tab with the title LBA - Bind", part: "noseed/bind", file: CC4PromptFile, old: `depth=1 AXTitle="LBA"`, new: new(`depth=1 AXTitle="LBA - Bind - Google Chrome - Person 2"`),
+			want: `noseed: the Confirm of the bind prompt is in the window "LBA - Bind - Google Chrome - Person 2", want`},
 		{name: "a browser tab titled LBA with one profile", part: "seed/bind", file: CC4PromptFile, old: `depth=1 AXTitle="LBA"`, new: new(`depth=1 AXTitle="LBA - Google Chrome"`),
 			want: `seed: the Confirm of the bind prompt is in the window "LBA - Google Chrome", want`},
 		{name: "another window with a profile name", part: "noseed/bind", file: CC4PromptFile, old: `depth=1 AXTitle="LBA"`, new: new(`depth=1 AXTitle="LBA buttons - Person 2"`),

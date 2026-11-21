@@ -57,9 +57,9 @@
 #   AXShowMenu: G3 saw exit 1 (AXError -25204) with the menu open all the same.
 # - The badge text is not in the AX text of the toolbar button (verified on G2,
 #   2026-11-20, Chrome 158.0.8127.36: its AXTitle and AXDescription hold only the lines of
-#   the clients). So the image cc4-<profile>-<control>-stopped.png of each part proves
-#   STOP, for the image judge (test/acceptance/M2.1.md, Window images). badge.ax stays as
-#   a record, and the verdict does not read it.
+#   the clients). So the script reads no AX text of the button, and the image
+#   cc4-<profile>-<control>-stopped.png (a3-stopped.png for the panel part on Default)
+#   proves STOP, for the image judge (test/acceptance/M2.1.md, Window images).
 # - Chrome adds the profile name to the AXWindow title of the window of the bind prompt
 #   (verified on G2, 2026-11-20, Chrome 158.0.8127.36): "LBA - Your Chrome" on Default
 #   and "LBA - Person 2" on Profile 2. Its web area has the title of prompt.html, LBA, and
@@ -347,18 +347,23 @@ cc4_press() {
 
 # cc4_stop_is <probe> <true|false> is true when browser_status reads the stop state as want
 # (spec 17.3, Stop, item 3): the signal that a press of a kill control took effect. cc7.sh
-# uses it too, with its own probe name.
+# uses it too, with its own probe name. A read with no result, or with an error code such
+# as no_browser, is no answer, so the caller reads again. It reads the line itself and not
+# with cc1_block, whose m1_fail would write fail.txt of the part on a read that the next
+# read can make good.
 cc4_stop_is() {
-  local block
+  local line
   cc1_once "$1" "$CC2_STATUS"
-  block=$(cc1_block "$1" 1) || return 1
-  printf '%s\n' "$block" | /usr/bin/jq -e --argjson want "$2" '(.result.stopped // false) == $want' > /dev/null
+  line=$(cc2_step_line "$LBA_GATE_OUT/$1.out" 1) || return 1
+  printf '%s\n' "$line" | /usr/bin/jq -e --argjson want "$2" \
+    'select(.status == "result") | .text | fromjson | .code == null and (.result.stopped // false) == $want' > /dev/null
 }
 
 # cc4_resumed waits until browser_status no longer reads stopped, up to CC4_RESUME_TRIES
 # reads CC4_POLL apart. The press of Resume returns before the worker clears the stop
 # state: on G2 (2026-11-20, Chrome 158.0.8127.36) a read_page right after the press still
-# returned stopped, and a call 0.4 s later did not.
+# returned stopped, and a call 0.4 s later did not. A Resume that needs more than one read
+# gets a NOTE line, so G2 records the wait.
 cc4_resumed() {
   local n=1
   until cc4_stop_is cc4-stop false; do
@@ -366,6 +371,7 @@ cc4_resumed() {
     n=$((n + 1))
     sleep "$CC4_POLL"
   done
+  [ "$n" = 1 ] || printf 'NOTE %s: Resume took effect at browser_status read %s\n' "$CC4_TAG" "$n"
 }
 
 # cc4_resume <part folder> <control> <client>: the panel part resumes in the panel, and the
@@ -478,9 +484,8 @@ cc4_shot_name() {
 
 # cc4_control <part folder> <control> runs the claim with one control. The panel part
 # opens the panel before the clients start, so no client has a tab then. The bar time
-# runs from the end of the press, the badge read and the image fill part of it, and the
-# bar read comes after the read_page of each client, so a call that attached again shows
-# its bar.
+# runs from the end of the press, the image fills part of it, and the bar read comes
+# after the read_page of each client, so a call that attached again shows its bar.
 cc4_control() {
   local d=$1 ctl=$2 a=cc4-$CC4_TAG-$2-a b=cc4-$CC4_TAG-$2-b audit=$LBA_TEST_ROOT/state/audit.jsonl at pressed rc=0
   at=$(cc4_size "$audit")
@@ -499,9 +504,6 @@ cc4_control() {
   pressed=$SECONDS
   cc4_reply "$a" 3
   cc4_reply "$b" 3
-  rc=0
-  cc4_toolbar "$CC4_A" read > "$d/badge.ax" 2>> "$LBA_GATE_OUT/uidrive.log" || rc=$?
-  [ "$rc" = 0 ] || printf 'NOTE %s %s: uidrive read of the toolbar button exited with %s\n' "$CC4_TAG" "$ctl" "$rc"
   cc1_shot "$(cc4_shot_name "$ctl")"
   # SECONDS counts whole seconds, so this waits CC4_BAR_WAIT - 1 s at least.
   while [ $((SECONDS - pressed)) -lt "$CC4_BAR_WAIT" ]; do sleep 0.2; done

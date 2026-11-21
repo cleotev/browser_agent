@@ -29,10 +29,9 @@ import (
 //	                     and key.txt once the try sent the Stop
 //
 // A part that the script could not finish has fail.txt with its reason, and the verdict
-// reads nothing else of that part but key.txt of a try. A control part also keeps
-// badge.ax, the AX read of the toolbar button while stopped, as a record only: Chrome
-// 158 puts no badge text in it (G2, 2026-11-20), so the image
-// cc4-<profile>-<control>-stopped.png proves STOP for the image judge
+// reads nothing else of that part but key.txt of a try. Chrome 158 puts no badge text in
+// the AX text of the toolbar button (G2, 2026-11-20), so the verdict has no check of the
+// badge: the image of each control part proves STOP for the image judge
 // (test/acceptance/M2.1.md, Window images).
 const (
 	CC4ClientA     = "cc4-alpha" // The two clients of each control part.
@@ -64,8 +63,8 @@ const (
 	// Default and "LBA - Person 2" on Profile 2 (verified on G2, 2026-11-20, Chrome
 	// 158.0.8127.36). A browser window reads "<page> - Google Chrome - <profile>".
 	cc4PromptTitle = "LBA"
-	// cc4BrowserTitle starts the suffix of the title of a browser window.
-	cc4BrowserTitle = "Google Chrome"
+	// cc4BrowserTitle is the part of the title of a browser window after its page title.
+	cc4BrowserTitle = " - Google Chrome"
 	// cc4LaunchStep is the browser_launch of the bind list, after a browser_status.
 	cc4LaunchStep = 2
 )
@@ -376,10 +375,11 @@ func cc4T18Reasons(dir string) []string {
 
 // cc4PromptWindow reports whether a window title is that of the window of the bind
 // prompt: the title of prompt.html, alone or with " - <profile name>". A browser window
-// with a tab titled LBA has " - Google Chrome" first, so it is no prompt window.
+// has " - Google Chrome" in its title, so one with a tab titled LBA, or "LBA - ...", is no
+// prompt window.
 func cc4PromptWindow(title string) bool {
 	profile, found := strings.CutPrefix(title, cc4PromptTitle+" - ")
-	return title == cc4PromptTitle || found && strings.TrimSpace(profile) != "" && !strings.HasPrefix(profile, cc4BrowserTitle)
+	return title == cc4PromptTitle || found && strings.TrimSpace(profile) != "" && !strings.Contains(title, cc4BrowserTitle)
 }
 
 // cc4BindReasons judges the bind part of one profile.

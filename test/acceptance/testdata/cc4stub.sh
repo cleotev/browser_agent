@@ -11,16 +11,18 @@
 #   cc4-noseed-bar   the debugger bar shows on Profile 2 too, so nothing holds it back
 #   cc4-press-late   the first drag of UC34 releases at its end point before the Stop
 #   cc4-press-stays  no release reaches buttons.html after the Stop
-#   cc4-resume-late  each Resume takes effect only after one browser_status, as on G2
-#   cc4-resume-never the first Resume of the run never takes effect
+#   cc4-resume-late  each Resume takes effect only after two browser_status reads, as on
+#                    G2: the first gets no_browser, and the second still reads stopped
+#   cc4-resume-never the first Resume in the panel (seed, the last part) never takes effect
 # The state files in $M1STUB_DIR: cc4-stopped (the agent is stopped, which browser_status
-# of the probe cc4-stop reads), cc4-resuming (a Resume that has not taken effect yet),
+# of the probe cc4-stop reads), cc4-resuming (a Resume that has not taken effect yet, with
+# the answer of the next read),
 # cc4-menu (the menu of the toolbar button is open), cc4-panel (the side panel is open),
 # cc4-noseed (the Chrome runs Profile 2), live-<client> (the client has a tab), and
 # cc4-ignored (cc4-resume-never kept a Resume from taking effect). scratch stop ends them
 # all but the live files and cc4-ignored, as a new Chrome would. A stub sends no signal.
-# The AX reads have the form of Chrome 158 (G2, 2026-11-20): no badge text in the toolbar
-# button, and the profile name in the title of the prompt window.
+# The tree has the form of Chrome 158 (G2, 2026-11-20): the profile name in the title of
+# each window. A tool call while stopped returns stopped, as the extension does.
 set -eu
 
 dir=$M1STUB_DIR
@@ -39,12 +41,12 @@ stopped() { [ -e "$dir/cc4-stopped" ]; }
 # profile prints the name that Chrome adds to the title of a window.
 profile() { if [ -e "$dir/cc4-noseed" ]; then echo 'Person 2'; else echo 'Your Chrome'; fi; }
 
-# resume is the press of a Resume control. The worker clears the stop state after the
-# press returns, so cc4-resume-late leaves it to the next browser_status.
+# resume <menu|panel> is the press of a Resume control. The worker clears the stop state
+# after the press returns, so cc4-resume-late leaves it to the next browser_status.
 resume() {
-  case $mode in
-    cc4-resume-late) : > "$dir/cc4-resuming" ;;
-    cc4-resume-never)
+  case "$mode:$1" in
+    cc4-resume-late:*) echo error > "$dir/cc4-resuming" ;;
+    cc4-resume-never:panel)
       if [ -e "$dir/cc4-ignored" ]; then rm -f "$dir/cc4-stopped"; else : > "$dir/cc4-ignored"; fi
       ;;
     *) rm -f "$dir/cc4-stopped" ;;
@@ -52,13 +54,22 @@ resume() {
 }
 
 # stop_status prints the probe lines of a browser_status that reads the stop state. A
-# Resume that waits takes effect after this read.
+# Resume that waits answers no_browser first, then stopped, and takes effect after that.
 stop_status() {
-  local result='{}'
-  ! stopped || result='{"stopped":true}'
-  [ ! -e "$dir/cc4-resuming" ] || rm -f "$dir/cc4-resuming" "$dir/cc4-stopped"
-  /usr/bin/jq -c -n --arg t "{\"events\":[],\"result\":$result}" \
-    '{step: 1, kind: "call", name: "browser_status", id: 2, status: "result", is_error: false, text: $t}'
+  local text='{"events":[],"result":{}}' late=
+  [ ! -e "$dir/cc4-resuming" ] || late=$(cat "$dir/cc4-resuming")
+  case $late in
+    error)
+      text='{"events":[],"code":"no_browser","message":"No browser is connected.","source":"builtin"}'
+      echo stopped > "$dir/cc4-resuming"
+      ;;
+    stopped)
+      text='{"events":[],"result":{"stopped":true}}'
+      rm -f "$dir/cc4-resuming" "$dir/cc4-stopped"
+      ;;
+    *) ! stopped || text='{"events":[],"result":{"stopped":true}}' ;;
+  esac
+  step_line 1 browser_status "$text"
   echo '{"kind":"end","steps":1,"answered":1,"missing":0,"exit_code":0}'
 }
 
@@ -108,14 +119,10 @@ ui() {
       if [ -e "$dir/cc4-panel" ]; then rm -f "$dir/cc4-panel"; else : > "$dir/cc4-panel"; fi
       echo 'AXPress role=AXPopUpButton depth=5'
       ;;
-    'read --role AXPopUpButton '*) # The tooltip only, in either state.
-      toolbar "$args" || miss
-      echo 'role=AXPopUpButton depth=5 AXTitle="cc4-alpha: /gate/bin/probe" AXDescription="cc4-alpha: /gate/bin/probe"'
-      ;;
     'press --role AXMenuItem --name Stop agent' | 'press --role AXMenuItem --name Resume agent')
       [ -e "$dir/cc4-menu" ] || miss
       rm -f "$dir/cc4-menu"
-      case $args in *Stop*) : > "$dir/cc4-stopped" ;; *) resume ;; esac
+      case $args in *Stop*) : > "$dir/cc4-stopped" ;; *) resume menu ;; esac
       echo "AXPress role=AXMenuItem depth=3 AXTitle=\"${args#*--name }\""
       ;;
     'list --role AXButton --name Stop agent' | 'click-on --role AXButton --name Stop agent')
@@ -125,7 +132,7 @@ ui() {
       ;;
     'click-on --role AXButton --name Resume agent')
       [ -e "$dir/cc4-panel" ] && stopped || miss
-      resume
+      resume panel
       echo 'click-on role=AXButton depth=12 AXTitle="Resume agent"'
       ;;
     'key ctrl+shift+s') : > "$dir/cc4-stopped" ;;
@@ -177,6 +184,8 @@ client() {
     *-b) who=cc4-bravo tab=13 ;;
     *) who=cc4-press ;;
   esac
+  # A client that cc4.sh stops by its pid has no tab after it, as its daemon is gone.
+  trap 'rm -f -- "$dir/live-$who"; exit 143' TERM
   id="$name-$$"
   page="{\"untrusted\":true,\"url\":\"http://127.0.0.1:43210/m2/buttons.html\",\"title\":\"LBA buttons\""
   items="{\"events\":[],\"tab_id\":$tab,\"page\":$page,\"items\":[{\"ref\":\"e1\",\"role\":\"button\",\"name\":\"Hold me\"}]},\"result\":{\"generation\":1}}"
@@ -190,8 +199,12 @@ client() {
         wait_line "$step" "$save" resumed
         ;;
       tab_open)
-        : > "$dir/live-$who"
-        step_line "$step" tab_open "{\"events\":[],\"tab_id\":$tab,\"page\":$page},\"result\":{}}"
+        if stopped; then
+          step_line "$step" tab_open "$blocked"
+        else
+          : > "$dir/live-$who"
+          step_line "$step" tab_open "{\"events\":[],\"tab_id\":$tab,\"page\":$page},\"result\":{}}"
+        fi
         ;;
       wait_for)
         audit "{\"event\":\"start\",\"ts\":$(now),\"id\":\"$id\",\"client\":\"$who\",\"client_path\":\"/gate/bin/probe\",\"tool\":\"wait_for\",\"url\":\"\",\"args\":{\"tab_id\":$tab,\"until\":\"text\",\"value\":\"LBA-NEVER\"}}"
@@ -249,7 +262,7 @@ case ${0##*/} in
         tree
         exit 0
         ;;
-      'press '* | 'read '* | 'key '* | 'list '* | 'click-on '*) ;;
+      'press '* | 'key '* | 'list '* | 'click-on '*) ;;
       *) exec "$dir/m1/uidrive" "$@" ;;
     esac
     case "$*" in

@@ -251,8 +251,8 @@ func cc4Claims(t *testing.T, out string) []string {
 // the PASS run, the two broken cases of the claim, a profile with no seed where the bar
 // is not held back, a drag that releases before the Stop and then a good try, a release
 // that never comes, a Resume that takes effect only after the press returns (as on G2)
-// and one that never does, and a missing verdict tool. The stubs read as Chrome 158: no
-// badge text in AX, and the profile name in the title of the prompt window.
+// and one that never does, and a missing verdict tool. The stubs read as Chrome 158: the
+// profile name in the title of the prompt window.
 func TestCC4StubRun(t *testing.T) {
 	t.Parallel()
 	verdict, err := repo.Build(t.TempDir(), "./test/acceptance/m2/cmd/cc4verdict")
@@ -277,14 +277,14 @@ func TestCC4StubRun(t *testing.T) {
 		{name: "press late", mode: "cc4-press-late"},
 		{name: "press stays", mode: "cc4-press-stays", code: 1,
 			fail: map[string]string{"UC34": "UC34 FAIL try-1: no report after the press shows the button up"}},
-		// The script waits for each Resume, so the read after it gets items.
-		{name: "resume late", mode: "cc4-resume-late", reads: 2},
-		// The first Resume never takes effect: its part fails at the limit of the wait with a
-		// NOTE line, and the next parts run. The key part finds the agent still stopped.
-		{name: "resume never", mode: "cc4-resume-never", code: 1, note: "NOTE seed menu: browser_status still reads stopped: true after Resume",
-			fail: map[string]string{"CC4-menu-seed": "the script: browser_status still reads stopped: true after Resume",
-				"CC4-key-seed": "the wait_for of cc4-alpha ended", "T18": "CC4-menu-seed failed; CC4-key-seed failed",
-				"CC4": "CC4-menu-seed, CC4-key-seed failed"}},
+		// The script waits for each Resume, through a read that fails and one that still reads
+		// stopped, so the read after it gets items.
+		{name: "resume late", mode: "cc4-resume-late", reads: 3, note: "NOTE seed: Resume took effect at browser_status read 3"},
+		// The Resume of the last part on Default never takes effect: the part fails at the
+		// limit of the wait with a NOTE line, and the next step starts its own Chrome.
+		{name: "resume never", mode: "cc4-resume-never", code: 1, note: "NOTE seed panel: browser_status still reads stopped: true after Resume",
+			fail: map[string]string{"CC4-panel-seed": "the script: browser_status still reads stopped: true after Resume",
+				"T18": "CC4-panel-seed failed", "CC4": "CC4-panel-seed failed"}},
 		{name: "no verdict tool", code: 1, noVerdict: true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -326,7 +326,7 @@ func TestCC4StubRun(t *testing.T) {
 				}
 			}
 			cc4WantRun(t, r, dir)
-			cc4WantMode(t, c.mode, dir)
+			cc4WantMode(t, c.mode, dir, c.fail)
 		})
 	}
 }
@@ -397,11 +397,13 @@ func cc4WantRun(t *testing.T, r cc2ScriptRun, dir string) {
 }
 
 // cc4WantMode checks the evidence of one mode: the folders that cc4verdict judged, and
-// the images for the image judge.
-func cc4WantMode(t *testing.T, mode, dir string) {
+// the images for the image judge. A part whose line the mode fails with "the script:" has
+// only fail.txt, and no image.
+func cc4WantMode(t *testing.T, mode, dir string, fail map[string]string) {
 	t.Helper()
 	out := filepath.Join(dir, "gate", "out")
 	ev := filepath.Join(out, "cc4")
+	scripted := func(id string) bool { return strings.HasPrefix(fail[id], "the script:") }
 	for _, tag := range []string{"seed", "noseed"} {
 		for _, name := range []string{m2.CC4PromptFile, m2.CC4BindFile} {
 			if _, err := os.Stat(filepath.Join(ev, tag, "bind", name)); err != nil {
@@ -409,18 +411,22 @@ func cc4WantMode(t *testing.T, mode, dir string) {
 			}
 		}
 		for _, control := range m2.CC4Controls {
-			part := filepath.Join(ev, tag, control)
-			if _, err := os.Stat(filepath.Join(part, "fail.txt")); err == nil {
-				continue // A part that the script could not finish keeps only its reason.
+			files := m2.CC4ControlFiles
+			if scripted("CC4-" + control + "-" + tag) {
+				files = []string{"fail.txt"}
 			}
-			for _, name := range m2.CC4ControlFiles {
-				if _, err := os.Stat(filepath.Join(part, name)); err != nil {
+			for _, name := range files {
+				if _, err := os.Stat(filepath.Join(ev, tag, control, name)); err != nil {
 					t.Error(err)
 				}
 			}
 		}
 	}
-	for _, name := range []string{"t18-prompt-seed.png", "t18-prompt-noseed.png", "a3-stopped.png", "cc4-noseed-panel-stopped.png", "cc4-seed-key-stopped.png"} {
+	for name, id := range map[string]string{"t18-prompt-seed.png": "", "t18-prompt-noseed.png": "", "a3-stopped.png": "CC4-panel-seed",
+		"cc4-noseed-panel-stopped.png": "CC4-panel-noseed", "cc4-seed-key-stopped.png": "CC4-key-seed"} {
+		if scripted(id) {
+			continue
+		}
 		if info, err := os.Stat(filepath.Join(out, name)); err != nil || info.Size() == 0 {
 			t.Errorf("image %s: %v", name, err)
 		}
