@@ -532,9 +532,14 @@ var m2Pages = map[string]m2Spec{
 			`var perf = new PerformanceObserver(function (list) { seen = seen.concat(list.getEntries()); });`,
 			`perf.observe({type: "resource", buffered: true});`,
 			`seen = seen.concat(perf.takeRecords());`,
-			// Only the probe itself is left out, so a resource that the extension
-			// puts in the page still counts.
-			`return seen.filter(function (r) { return !r.name.startsWith(location.origin + "/204?") && r.name !== "chrome-extension://" + ext + "/manifest.json"; }).length;`,
+			// Only the reports, one entry of the probe, and one entry of the icon
+			// fetch of Chrome are left out, so a resource that the extension puts in
+			// the page still counts (#198). TestT17Resources in t17_test.go runs the
+			// rule.
+			`var own = [["fetch", "chrome-extension://" + ext + "/manifest.json"], ["other", location.origin + "/favicon.ico"]];`,
+			`var counted = seen.filter(function (r) { return !r.name.startsWith(location.origin + "/204?"); });`,
+			`report("resources", null, counted.length, {entries: JSON.stringify(counted.map(entry)), own: JSON.stringify(left)});`,
+			`return r.initiatorType + " " + r.name + " " + r.startTime.toFixed(1);`,
 			`new MutationObserver(function (records) { mutations += records.length; }).observe(document, {subtree: true, childList: true, attributes: true, characterData: true});`,
 			`var ext = new URLSearchParams(location.search).get("ext");`,
 			"  if (!ext) {\n    report(\"manifest\", null, \"noid\");\n    return;\n  }\n",
@@ -542,9 +547,9 @@ var m2Pages = map[string]m2Spec{
 			`window.addEventListener("message", function (e) { if (e.data !== "lba-t17-probe") { reply = true; } });`,
 			`window.postMessage("lba-t17-probe", location.origin);`,
 			`setTimeout(function () { report("message", null, reply ? "reply" : "none"); }, 1000);`,
-			"  report(\"load\");\n  report(\"resources\", null, resources());\n",
+			"  report(\"load\");\n  resources();\n  probeManifest();\n",
 			`window.addEventListener("load", loaded);`,
-			`document.getElementById("press").addEventListener("click", function (e) { report("click", e); report("resources", null, resources()); report("mutations", null, mutations); });`,
+			`document.getElementById("press").addEventListener("click", function (e) { report("click", e); resources(); report("mutations", null, mutations); });`,
 		},
 		check: func(t *testing.T, html string) {
 			// The observer starts at load, so nodes the parser inserts after the

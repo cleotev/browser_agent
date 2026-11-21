@@ -533,10 +533,11 @@ func rowT4(e *rowEvidence) []string {
 // T17 (UC3): read_page, find, and an act click leave no trace that t17.html can see.
 func rowT17(e *rowEvidence) []string {
 	c, ok := e.calls("t17")
-	reports, okLog := e.reports("t17")
+	log, okLog := e.file("t17" + PartServer)
 	if !ok || !okLog {
 		return nil
 	}
+	reports := readReports(log)
 	c.target("press", "Press me")
 	if b, ok := c.ok("find"); ok && !slices.ContainsFunc(b.matches(), func(m rowItem) bool { return m.Name == "Press me" }) {
 		e.fail("find Press gave no match Press me")
@@ -547,10 +548,24 @@ func rowT17(e *rowEvidence) []string {
 		e.fail("no trusted click of press: the act did not reach the page, so its counts say nothing")
 	}
 	resources := matching(reports, "ev=resources")
+	listed, icon := true, t17IconBeforeClick(log)
+	for _, r := range resources {
+		counted, ok := t17List(e, r, "entries")
+		if !ok {
+			listed = false
+		} else if strconv.Itoa(len(counted)) != r.Get("v") {
+			e.fail("the resources report n=%s counts %s and lists %d entries", r.Get("n"), r.Get("v"), len(counted))
+		}
+		t17Own(e, r, icon)
+	}
 	if len(resources) < 2 {
 		e.fail("%d resources reports, want one at load and one after the click", len(resources))
 	} else if v := resources[0].Get("v"); slices.ContainsFunc(resources, func(r url.Values) bool { return r.Get("v") != v }) {
-		e.fail("the resources count changed: %s", strings.Join(values(resources, "v"), ", "))
+		reason := "the resources count changed: " + strings.Join(values(resources, "v"), ", ")
+		if listed {
+			reason += "; the entries: " + strings.Join(values(resources, "entries"), " then ")
+		}
+		e.fail("%s", reason)
 	}
 	for _, want := range []struct{ ev, good string }{{"mutations", "0"}, {"manifest", "failed"}, {"message", "none"}} {
 		found := matching(reports, "ev="+want.ev)
@@ -563,11 +578,74 @@ func rowT17(e *rowEvidence) []string {
 			}
 		}
 	}
-	n := "?"
-	if len(resources) > 0 {
-		n = resources[0].Get("v")
+	n, own := "?", "?"
+	if r, ok := last(resources, "ev=resources"); ok {
+		n, own = r.Get("v"), r.Get("own")
 	}
-	return []string{"mutations 0", "resources " + n + " before and after the click", "manifest failed", "message none"}
+	return []string{"mutations 0", "resources " + n + " before and after the click, the page's own entries left out: " + own, "manifest failed", "message none"}
+}
+
+// t17List reads one JSON list of a resources report of t17.html, each item
+// "<initiatorType> <name> <startTime>": entries, the entries that the count counts, or
+// own, the entries that the page left out. A report with no list, as from the page
+// before #198, adds a reason, since its count names nothing.
+func t17List(e *rowEvidence, r url.Values, key string) ([]string, bool) {
+	var list []string
+	if err := json.Unmarshal([]byte(r.Get(key)), &list); err != nil || list == nil {
+		e.fail("the resources report n=%s has no %s list", r.Get("n"), key)
+		return nil, false
+	}
+	return list, true
+}
+
+// t17OwnRE is one entry that t17.html may leave out: the fetch of its probe, or the fetch
+// of /favicon.ico of type other that Chrome makes for the page (#198).
+var t17OwnRE = regexp.MustCompile(`^fetch chrome-extension://[a-p]{32}/manifest\.json [0-9]+\.[0-9]$|^other http://[^/ ]+/favicon\.ico [0-9]+\.[0-9]$`)
+
+// t17Own checks the entries that a resources report of t17.html left out: at most one of
+// the probe and one of the icon. The page cannot tell who caused the icon fetch, so the
+// icon counts as Chrome's only when the server log has its request before the click
+// report: then the act did not cause it.
+func t17Own(e *rowEvidence, r url.Values, iconBeforeClick bool) {
+	own, ok := t17List(e, r, "own")
+	if !ok {
+		return
+	}
+	seen := map[string]bool{}
+	for _, entry := range own {
+		if !t17OwnRE.MatchString(entry) {
+			e.fail("the resources report n=%s left out %q, which is not the probe or the icon fetch of Chrome", r.Get("n"), entry)
+			continue
+		}
+		kind, _, _ := strings.Cut(entry, " ")
+		if seen[kind] {
+			e.fail("the resources report n=%s left out two %s entries", r.Get("n"), kind)
+		}
+		seen[kind] = true
+		if kind == "other" && !iconBeforeClick {
+			e.fail("the resources report n=%s left out %q, but the server log has no GET /favicon.ico before the click report", r.Get("n"), entry)
+		}
+	}
+}
+
+// t17IconBeforeClick reports whether the server log has a request for /favicon.ico before
+// the click report of t17.html.
+func t17IconBeforeClick(log []byte) bool {
+	for raw := range bytes.Lines(log) {
+		var l struct {
+			Path string `json:"path"`
+		}
+		if json.Unmarshal(raw, &l) != nil {
+			continue
+		}
+		if l.Path == "/favicon.ico" {
+			return true
+		}
+		if u, err := url.Parse(l.Path); err == nil && u.Path == "/204" && reported([]url.Values{u.Query()}, "page=t17&ev=click") {
+			return false
+		}
+	}
+	return false
 }
 
 func values(reports []url.Values, key string) []string {
