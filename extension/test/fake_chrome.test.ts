@@ -178,7 +178,7 @@ function openJournal() {
   return { chrome, journal };
 }
 
-test("openFrom fires onCreated with the opener, then the navigation target, in the window of the opener", async () => {
+test("openFrom fires onCreated with the opener, then the navigation target, in the window of the tab that opened it", async () => {
   const { chrome, journal } = openJournal();
   const tab = chrome.openFrom(TAB, { groupId: GROUP });
   assert.deepEqual(journal, [`created ${tab} opener ${TAB}`, `target ${tab} source ${TAB} ${POPUP_URL}`]);
@@ -199,16 +199,16 @@ test("openFrom with an opener fires onCreated with that opener, and the navigati
   assert.equal((await chrome.tabs.get(tab)).windowId, WINDOW_A);
 });
 
-test("openFrom with popup makes a focused popup window, and target and targetFirst change the events", async () => {
+test("openFrom with popup makes a focused popup window, and source and target change the events", async () => {
   const { chrome, journal } = openJournal();
-  const popup = chrome.openFrom(TAB, { popup: true, targetFirst: true, source: OTHER_TAB });
+  const popup = chrome.openFrom(TAB, { popup: true, source: OTHER_TAB });
   const { windowId } = await chrome.tabs.get(popup);
   assert.deepEqual(await chrome.windows.get(windowId), { id: windowId, type: "popup", focused: true });
   assert.equal(chrome.windows.lastFocused, windowId);
   const cmdT = chrome.openFrom(TAB, { target: false });
   assert.deepEqual(journal, [
-    `target ${popup} source ${OTHER_TAB} ${POPUP_URL}`,
     `created ${popup} opener ${TAB}`,
+    `target ${popup} source ${OTHER_TAB} ${POPUP_URL}`,
     `created ${cmdT} opener ${TAB}`,
   ]);
 });

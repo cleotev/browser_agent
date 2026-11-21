@@ -14,6 +14,7 @@ import {
   errorsLogged,
   FIRST_WINDOW,
   flush,
+  GROUP_REFUSED,
   lostAfterBatch,
   NO_GROUP,
   openBlank,
@@ -27,8 +28,6 @@ import {
 const PAGE = "http://127.0.0.1:8765/m2/popup_open.html";
 const OTHER_CLIENT = "777";
 const PERSON_TAB = 77;
-// The text of a refusal is from general knowledge; I10 saw no refusal.
-const REFUSED = "Grouping is not supported by tabs in this window.";
 
 type Run = { env: Env; agent: number; end: () => Promise<void> };
 
@@ -46,7 +45,7 @@ async function bootNewTabs(t: TestContext): Promise<Run> {
   });
   await sayHello(env, "hermes");
   const agent = await openBlank(env, "open-agent");
-  env.chrome.tabs.state.set(agent, { ...env.chrome.tabs.state.get(agent)!, url: PAGE }); // The act guard.
+  onPage(env, agent);
   const end = async () => {
     held.shift()!();
     await flush();
@@ -54,8 +53,13 @@ async function bootNewTabs(t: TestContext): Promise<Run> {
   return { env, agent, end };
 }
 
-async function start({ env, agent }: Run, id: string, tool = "act") {
-  env.port.deliver(request(id, tool, { tab_id: agent, action: "click", ref: "e1" }));
+// The act guard passes on a local page.
+function onPage(env: Env, tabId: number) {
+  env.chrome.tabs.state.set(tabId, { ...env.chrome.tabs.state.get(tabId)!, url: PAGE });
+}
+
+async function start({ env, agent }: Run, id: string, tool = "act", tabId = agent, client = CLIENT) {
+  env.port.deliver(request(id, tool, { tab_id: tabId, action: "click", ref: "e1" }, { client }));
   await flush();
 }
 
@@ -65,8 +69,8 @@ function personTab(env: Env) {
   return PERSON_TAB;
 }
 
-function followed(env: Env, tabId: number) {
-  return (tabSets(env)[CLIENT] ?? []).includes(tabId);
+function followed(env: Env, tabId: number, client = CLIENT) {
+  return (tabSets(env)[client] ?? []).includes(tabId);
 }
 
 function grouped(env: Env, tabId: number) {
@@ -121,16 +125,13 @@ test("a tab 11 seconds after the last act on its source is not followed, and one
   assert.equal(followed(env, soon), true);
 });
 
-// The event case of the G1 run (the record of #202, Chrome 158.0.8127.36): the agent tab
-// is in the back, so onCreated names the active tab of the person as the opener, and
-// Chrome puts the new tab in the agent group. The rule of #136 read the opener and did
-// not follow it.
+// The event case of the G1 run (spec 17.3, New tabs, the record of #202). act.test.ts has
+// it with the real act and new_tab.
 test("UC18 a target=_blank tab whose openerTabId is the active tab of the person is followed by the source of its navigation target, and keeps the agent group with no second group call", async (t) => {
   const run = await bootNewTabs(t);
   const { env, agent } = run;
   const { groupId } = env.chrome.tabs.state.get(agent)!; // tab_open grouped it.
   assert.notEqual(groupId, NO_GROUP);
-  const groupCalls = env.chrome.tabs.groupCalls.length;
   await start(run, "act");
 
   const tab = env.chrome.openFrom(agent, { opener: personTab(env), groupId });
@@ -138,7 +139,7 @@ test("UC18 a target=_blank tab whose openerTabId is the active tab of the person
 
   assert.equal(followed(env, tab), true);
   assert.equal(env.chrome.tabs.state.get(tab)!.groupId, groupId);
-  assert.equal(env.chrome.tabs.groupCalls.length, groupCalls, "no tabs.group call for the new tab");
+  assert.equal(grouped(env, tab), false, "no tabs.group call for the new tab");
 });
 
 test("a tab that a tab of the person opens is not followed, also during an act", async (t) => {
@@ -153,7 +154,9 @@ test("a tab that a tab of the person opens is not followed, also during an act",
   assert.equal(grouped(env, tab), false);
 });
 
-test("a tab with an agent tab as its opener and no navigation target (Cmd+T) is not followed", async (t) => {
+// A guard: onCreated alone, as for a Cmd+T of the person with the agent tab in front (I10),
+// follows nothing.
+test("a tab with no navigation target (Cmd+T) is not followed", async (t) => {
   const run = await bootNewTabs(t);
   const { env, agent } = run;
   await start(run, "act");
@@ -165,20 +168,7 @@ test("a tab with an agent tab as its opener and no navigation target (Cmd+T) is 
   assert.equal(grouped(env, tab), false);
 });
 
-test("the navigation target follows the tab before or after onCreated", async (t) => {
-  const run = await bootNewTabs(t);
-  const { env, agent } = run;
-  await start(run, "act");
-
-  const first = env.chrome.openFrom(agent, { targetFirst: true });
-  const second = env.chrome.openFrom(agent);
-  await flush();
-
-  assert.equal(followed(env, first), true);
-  assert.equal(followed(env, second), true);
-});
-
-test("a navigation target that names a tab of another client or of the person is not followed, even with an open act on the agent tab that opened it", async (t) => {
+test("a navigation target whose source is a tab of the person, or an agent tab of another client with no act, is not followed during an act on the agent tab", async (t) => {
   const run = await bootNewTabs(t);
   const { env, agent } = run;
   await sayHello(env, "codex", OTHER_CLIENT);
@@ -191,7 +181,7 @@ test("a navigation target that names a tab of another client or of the person is
 
   for (const tab of [fromOther, fromPerson]) {
     assert.equal(followed(env, tab), false);
-    assert.equal((tabSets(env)[OTHER_CLIENT] ?? []).includes(tab), false);
+    assert.equal(followed(env, tab, OTHER_CLIENT), false);
   }
 });
 
@@ -200,30 +190,15 @@ test("a tab whose source is an agent tab of another client with an open act join
   const { env, agent } = run;
   await sayHello(env, "codex", OTHER_CLIENT);
   const other = await openBlank(env, "open-other", OTHER_CLIENT);
-  env.chrome.tabs.state.set(other, { ...env.chrome.tabs.state.get(other)!, url: PAGE }); // The act guard.
+  onPage(env, other);
   await start(run, "act");
-  env.port.deliver(request("act-other", "act", { tab_id: other, action: "click", ref: "e1" }, { client: OTHER_CLIENT }));
-  await flush();
+  await start(run, "act-other", "act", other, OTHER_CLIENT);
 
   const tab = env.chrome.openFrom(other, { opener: agent });
   await flush();
 
-  assert.equal((tabSets(env)[OTHER_CLIENT] ?? []).includes(tab), true);
+  assert.equal(followed(env, tab, OTHER_CLIENT), true);
   assert.equal(followed(env, tab), false);
-});
-
-test("a tab with no openerTabId is followed when its navigation target names the agent tab (#202)", async (t) => {
-  const run = await bootNewTabs(t);
-  const { env, agent } = run;
-  await start(run, "act");
-  const tab = 4242;
-  env.chrome.tabs.state.set(tab, { groupId: NO_GROUP, windowId: FIRST_WINDOW });
-
-  env.chrome.tabs.onCreated.fire({ id: tab, groupId: NO_GROUP, windowId: FIRST_WINDOW });
-  env.chrome.fireTarget(agent, tab);
-  await flush();
-
-  assert.equal(followed(env, tab), true);
 });
 
 test("a tab that closes before its join is not followed, and nothing is logged", async (t) => {
@@ -245,7 +220,7 @@ test("D20 a refused group in a popup keeps the tab in the set with no group: tab
   const run = await bootNewTabs(t);
   const { env, agent } = run;
   await start(run, "act");
-  env.chrome.tabs.failNext("group", REFUSED);
+  env.chrome.tabs.failNext("group", GROUP_REFUSED);
 
   const popup = env.chrome.openFrom(agent, { popup: true });
   await flush();
@@ -253,7 +228,7 @@ test("D20 a refused group in a popup keeps the tab in the set with no group: tab
   assert.equal(followed(env, popup), true);
   assert.equal(env.chrome.tabs.state.get(popup)!.groupId, NO_GROUP);
   assert.deepEqual(env.chrome.storage.session.data.popups, { [popup]: "127.0.0.1:8765" });
-  assert.deepEqual(errorsLogged().map(({ message }: Error) => message), [REFUSED]);
+  assert.deepEqual(errorsLogged().map(({ message }: Error) => message), [GROUP_REFUSED]);
   env.port.deliver(request("list", "tab_list"));
   await flush();
   const listed = responseTo(env.port, "list").result.result.tabs;
@@ -278,7 +253,7 @@ test("D20 a popup that closes while Chrome refuses its group does not stay in th
   await start(run, "act");
   env.chrome.tabs.group = async ({ tabIds }: { tabIds: number }) => {
     env.chrome.closeTab(tabIds);
-    throw new Error(REFUSED);
+    throw new Error(GROUP_REFUSED);
   };
 
   const popup = env.chrome.openFrom(agent, { popup: true });
@@ -292,8 +267,8 @@ test("a refused group in a normal window does not follow the tab", async (t) => 
   const run = await bootNewTabs(t);
   const { env, agent } = run;
   await start(run, "act");
-  env.chrome.tabs.failNext("group", REFUSED); // The join of the known group.
-  env.chrome.tabs.failNext("group", REFUSED); // The new group.
+  env.chrome.tabs.failNext("group", GROUP_REFUSED); // The join of the known group.
+  env.chrome.tabs.failNext("group", GROUP_REFUSED); // The new group.
 
   const tab = env.chrome.openFrom(agent);
   await flush();

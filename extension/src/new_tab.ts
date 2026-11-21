@@ -21,11 +21,6 @@ export const FOLLOW_MS = 10_000;
 // with null when none joined.
 const newTabs = new WeakMap<ToolCall, Promise<number | null>>();
 
-function acted(tabId: number): boolean {
-  const end = lastActionEnd(tabId);
-  return openActions(tabId).length > 0 || (end !== undefined && Date.now() - end < FOLLOW_MS);
-}
-
 async function decide(tabId: number, source: number, url: string): Promise<number | null> {
   const client = await ownerOf(source);
   if (client === null) return null;
@@ -34,18 +29,19 @@ async function decide(tabId: number, source: number, url: string): Promise<numbe
 
 // The open acts and navigates are read in the turn of the event, before the owner read,
 // so a call that answers during that read still waits for the join. A tab that is not
-// followed leaves `new_tab` to the next tab of the call. A new tab has no URL until it
-// commits, so the URL of the navigation target stands in (D20).
+// followed leaves `new_tab` to the next tab of the call.
 export function handleNavigationTarget(
   details: chrome.webNavigation.WebNavigationSourceCallbackDetails,
 ): void {
   const { tabId, sourceTabId: source, url } = details;
-  if (!acted(source)) return;
+  const calls = openActions(source);
+  const end = lastActionEnd(source);
+  if (calls.length === 0 && (end === undefined || Date.now() - end >= FOLLOW_MS)) return;
   const joined = decide(tabId, source, url).catch((thrown: unknown) => {
     console.error(thrown);
     return null;
   });
-  for (const call of openActions(source)) {
+  for (const call of calls) {
     const before = newTabs.get(call);
     newTabs.set(call, before === undefined ? joined : before.then((tab) => tab ?? joined));
   }

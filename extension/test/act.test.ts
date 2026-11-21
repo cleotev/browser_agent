@@ -22,6 +22,7 @@ import {
   FIRST_ATTACH,
   FIRST_WINDOW,
   flush,
+  GROUP_REFUSED,
   groupLost,
   lostAfterBatch,
   NO_GROUP,
@@ -1634,6 +1635,7 @@ async function bootOpener(t: TestContext, open: () => OpenOptions | OpenOptions[
 
 // A quiet limit above the 300 ms pause, as the daemon sends (D18), so the wait reads twice.
 const CLICK = { action: "click", ref: "e1", quiet_ms: 600 };
+const PERSON_TAB = 77; // A tab of the person, in no set.
 
 test("HOP T22P a click that opens a window.open popup: the popup joins the set and gets a group with the client title in its own popup window, and the act result names it in new_tab", async (t) => {
   const { run, opened } = await bootOpener(t, () => ({ popup: true }));
@@ -1664,7 +1666,6 @@ test("HOP T22P a click that opens a window.open popup: the popup joins the set a
 // in the back, so onCreated names the active tab of the person as the opener, and only
 // the navigation target names the agent tab.
 test("UC18 a target=_blank tab that Chrome put in the group of the client, with the active tab of the person as its opener, gets no second tabs.group call, joins the set, and is new_tab", async (t) => {
-  const PERSON_TAB = 77;
   let groupId = NO_GROUP;
   const { run, opened } = await bootOpener(t, () => ({ groupId, opener: PERSON_TAB }));
   assert.equal(await run.mods.group.joinGroup(CLIENT, TAB, FIRST_WINDOW), true);
@@ -1699,7 +1700,6 @@ test("an act that opens no tab has no new_tab, and a later act on the tab does n
 });
 
 test("a tab that is not followed leaves new_tab to the next tab that the act opens", async (t) => {
-  const PERSON_TAB = 77;
   const { run, opened } = await bootOpener(t, () => [{ popup: true, source: PERSON_TAB }, { popup: true }]);
 
   const response = await act(run, "click", CLICK);
@@ -1713,9 +1713,8 @@ test("a tab that is not followed leaves new_tab to the next tab that the act ope
 // A tab that the rule takes but whose join fails in a normal window is in no set, so the
 // new_tab of the act waits for the next tab that joins (spec 17.3, New tabs).
 test("a tab whose join fails leaves new_tab to the next tab that the act opens", async (t) => {
-  const REFUSED = "Grouping is not supported by tabs in this window."; // From general knowledge.
   const { run, opened } = await bootOpener(t, () => [{}, { popup: true }]);
-  run.chrome.tabs.failNext("group", REFUSED);
+  run.chrome.tabs.failNext("group", GROUP_REFUSED);
 
   const response = await act(run, "click", CLICK);
 
@@ -1723,7 +1722,7 @@ test("a tab whose join fails leaves new_tab to the next tab that the act opens",
   const [refused, popup] = opened;
   assert.deepEqual(tabSets(run), { [CLIENT]: [TAB, popup] });
   assert.equal(response.result.result.new_tab, popup, `not ${refused}`);
-  assert.deepEqual(errorsLogged().map(({ message }: Error) => message), [REFUSED]);
+  assert.deepEqual(errorsLogged().map(({ message }: Error) => message), [GROUP_REFUSED]);
 });
 
 // --- type and key (#133; spec 17.3, Type and key, the I6 and I9 records, and section

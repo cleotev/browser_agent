@@ -16,9 +16,8 @@
 # page=frame_inner&ev=input&id=frame-name&v=LBA-FRAME-1 from the host localhost:<port>.
 # The popup click result has new_tab N, tab_list lists N, and N is in a window of its
 # own, whose AX title names the group agent · cc3-frames. The server log has
-# page=popup_open&ev=opener from the first tab. The link click
-# result has new_tab N2, tab_list lists N2, and N2 is in the agent group of the window of
-# the first tab.
+# page=popup_open&ev=opener from the first tab. The link click result has new_tab N2,
+# tab_list lists N2, and N2 is in the agent group of the window of the first tab.
 # Broken looks like: the text reaches the top page or nothing. Or the popup or the new
 # tab is not in tab_list. Or the opener message does not arrive.
 #
