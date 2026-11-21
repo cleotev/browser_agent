@@ -8,12 +8,12 @@
 # failure. Each pid is above the highest pid of macOS, so no process has it. A stub sends
 # no signal. The modes named ui-* act on the presses of row UC8 only, so one row fails
 # and row T1 stays good. A file under canned/ gives a canned answer: the probe lines of
-# a list, the rows of uidrive list, the answers of scratch debug and investigate, the
-# pairing file that a click-on of Save writes (save-pairing.json), and each request that
-# a real Chrome sends, which becomes a line of server.log when the call that causes it
-# runs. A list can also have <list>.requests for server.log and <list>.audit for the
-# audit log of the daemon. The file locked in $M1STUB_DIR makes uidrive check read a
-# locked screen, with any mode.
+# a list, the rows of uidrive list, the rows of an open toolbar menu (menu), the answers
+# of scratch debug and investigate, the pairing file that a click-on of Save writes
+# (save-pairing.json), and each request that a real Chrome sends, which becomes a line of
+# server.log when the call that causes it runs. A list can also have <list>.requests for
+# server.log and <list>.audit for the audit log of the daemon. The file locked in
+# $M1STUB_DIR makes uidrive check read a locked screen, with any mode.
 # setup writes the Preferences of the profile that --profile names, by default Default.
 set -eu
 
@@ -68,6 +68,17 @@ uc8_rows() {
 # request adds the canned lines of $1 to the log of the test server.
 request() {
   [ ! -e "$dir/canned/$1" ] || cat "$dir/canned/$1" >> "$LBA_GATE_OUT/server.log"
+}
+
+# menu_rows prints the rows of canned/menu with the role and the name of the select in
+# the call $1, the last flags of the call. A name matches as in uidrive: in any case and
+# in any part of the text. With no row it prints the error of uidrive and returns 4.
+menu_rows() {
+  local role=${1##*--role } name=${1##*--name }
+  role=${role%% *}
+  grep -F "role=$role " "$dir/canned/menu" | grep -iF -- "$name" && return 0
+  echo "uidrive: no match in $(grep -c '^\[' "$dir/canned/menu") nodes" >&2
+  return 4
 }
 
 case ${0##*/} in
@@ -155,6 +166,16 @@ case ${0##*/} in
         if [ -e "$dir/locked" ]; then echo screen_locked=true; else echo screen_locked=false; fi
         ;;
       press | click-on)
+        # A canned toolbar menu: AXShowMenu opens it, and the press of an item needs a row.
+        if [ -e "$dir/canned/menu" ]; then
+          case $* in
+            *'--action AXShowMenu'*) exit 0 ;;
+            *'--role AXMenuItem --name '*)
+              menu_rows "$*" > /dev/null || exit $?
+              exit 0
+              ;;
+          esac
+        fi
         case "$mode $*" in 'quit-fail '*Quit*) exit 1 ;; esac
         case $* in *Cancel*) : > "$dir/cancel-pressed" ;; esac
         case $* in *cc1-ui:*) : > "$dir/uc8-press" ;; esac
@@ -191,6 +212,14 @@ case ${0##*/} in
         esac
         ;;
       list)
+        if [ -e "$dir/canned/menu" ]; then
+          case $* in
+            *'--role AXMenuItem --name '*)
+              menu_rows "$*" || exit $?
+              exit 0
+              ;;
+          esac
+        fi
         # A dark tree, as when the screen locked on G3 of 2026-11-07: the application
         # and its menu bar. A full list gives one row, and a select finds no match.
         if [ "$mode" = dark ]; then
