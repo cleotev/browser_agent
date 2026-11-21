@@ -73,8 +73,8 @@ let usageText = """
       --name <prefix>     case-insensitive prefix of AXTitle, AXDescription, AXValue, AXHelp
       --contains <text>   case-insensitive part of the same four attributes
       --menu              search the menu bar, not the windows; not for click-on
-      --outer             skip a match inside another match: on Chrome 158 a tab-group
-                          header is two nested nodes with one title
+      --outer             skip a match inside another match with the same texts: on
+                          Chrome 158 a tab-group header is two nested nodes with one title
       --index <n>         take match n, counted from 0 in the order list prints
       --action <AXName>   press only, default AXPress
     read, press and click-on need --role, --name or --contains.
@@ -1005,23 +1005,26 @@ func search(_ pid: pid_t, _ selector: Selector) -> [Match<AXUIElement>] {
 }
 
 // walkTree returns the matches of a select in walk order. With --outer, a match inside
-// another match does not count. On Chrome 158 each tab-group header is an AXTabGroup with
-// a second AXTabGroup inside it, with the same title, so a press of the header would
-// otherwise stop with 2 matches (#205). Two headers side by side still give 2 matches.
+// another match with the same texts does not count: a copy. On Chrome 158 each tab-group
+// header is an AXTabGroup with a second AXTabGroup inside it, with the same title, so a
+// press of the header would otherwise stop with 2 matches (#205). Two headers side by
+// side, or a match inside a match with other texts, still give 2 matches, so the rule never
+// picks between two controls.
 func walkTree<Node: Hashable>(_ root: Node, _ selector: Selector, _ reads: TreeReads<Node>) -> [Match<Node>] {
     var matches = [Match<Node>]()
     var nodes = 0
     // The tree can hold a cycle. A window of a test app on this macOS read as the
     // application itself, so the application was its own child.
     var seen = Set<Node>()
-    func walk(_ element: Node, _ depth: Int, _ parentWindow: Node?, _ inMatch: Bool) {
+    // outerTexts are the texts of the nearest match that holds the node.
+    func walk(_ element: Node, _ depth: Int, _ parentWindow: Node?, _ outerTexts: [String]?) {
         if !seen.insert(element).inserted { return }
         nodes += 1
         if depth > maxWalkDepth || nodes > maxWalkNodes { return }
         let role = reads.role(element)
         if role == "AXMenuBar" && !selector.menu { return }
         let window = role == "AXWindow" || role == "AXSheet" ? element : parentWindow
-        var matched = false
+        var holder = outerTexts
         if selector.role == nil || selector.role == role {
             let texts = reads.texts(element)
             let named = selector.name.map { needle in
@@ -1030,19 +1033,22 @@ func walkTree<Node: Hashable>(_ root: Node, _ selector: Selector, _ reads: TreeR
             let holds = selector.contains.map { needle in
                 texts.contains { $0.text.lowercased().contains(needle) }
             }
-            matched = (named ?? true) && (holds ?? true)
-            if matched && !(selector.outer && inMatch) {
-                matches.append(
-                    Match(
-                        element: element, role: role, depth: depth, texts: texts,
-                        frame: reads.frame(element), window: window))
+            let key = texts.map { "\($0.name)=\($0.text)" }
+            if (named ?? true) && (holds ?? true) {
+                if !(selector.outer && key == outerTexts) {
+                    matches.append(
+                        Match(
+                            element: element, role: role, depth: depth, texts: texts,
+                            frame: reads.frame(element), window: window))
+                }
+                holder = key
             }
         }
         for child in reads.children(element) {
-            walk(child, depth + 1, window, inMatch || matched)
+            walk(child, depth + 1, window, holder)
         }
     }
-    walk(root, 0, nil, false)
+    walk(root, 0, nil, nil)
     if nodes > maxWalkNodes {
         fputs("uidrive: walk stopped at \(maxWalkNodes) nodes\n", stderr)
         // Exit 4 is the proof that a tab or the bar is gone, and this walk did not see it all.

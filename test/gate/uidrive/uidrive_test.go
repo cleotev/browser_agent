@@ -211,7 +211,8 @@ const (
 // test/acceptance/m2/cc5.sh and close_group of test/acceptance/m1_lifecycle.sh). With
 // --outer it takes the outer node on Chrome 158 and the one node on Chrome 157. The old
 // select, with no --outer, stopped with exit 5 on Chrome 158 (#205). Two headers side by
-// side still exit 5, so --outer never picks between two groups.
+// side, or a header inside another match with other texts, still exit 5, so --outer drops
+// only a copy and never picks between two controls.
 func TestTreeParse(t *testing.T) {
 	t.Parallel()
 	bin := buildUidrive(t)
@@ -221,6 +222,9 @@ func TestTreeParse(t *testing.T) {
 		return fmt.Sprintf("AXShowMenu role=AXTabGroup depth=%s AXTitle=%q\n", depth, headerTitle)
 	}
 	apart := tree158 + "3 AXGroup\n" + headerOuter + headerInner
+	// A strip whose own title names the client holds the header, which is no copy of it.
+	named := strings.Replace(tree158, "3 AXTabGroup\n", "3 AXTabGroup tabs of cc5-alpha\n", 1)
+	copies := stripTop + headerOuter + headerInner + "6 AXTabGroup " + headerTitle + "\n" + stripTabs
 	for _, c := range []struct {
 		name, tree string
 		args       []string
@@ -232,6 +236,8 @@ func TestTreeParse(t *testing.T) {
 		{"the old select on Chrome 158", tree158, slices.Concat(header, []string{"--action", "AXShowMenu"}), 5, "", "uidrive: 2 matches, use --index"},
 		{"the old select on Chrome 157", tree157, slices.Concat(header, []string{"--action", "AXShowMenu"}), 0, pressed("4"), ""},
 		{"two headers side by side", apart, press, 5, "", "uidrive: 2 matches, use --index"},
+		{"a header inside a match with other texts", named, press, 5, "", "uidrive: 2 matches, use --index"},
+		{"a copy inside a copy", copies, press, 0, pressed("4"), ""},
 		{"an index after the rule", apart, slices.Concat(press, []string{"--index", "1"}), 0, pressed("4"), ""},
 		{"the inner node by index", tree158, slices.Concat(header, []string{"--index", "1", "--action", "AXShowMenu"}), 0, pressed("5"), ""},
 		// The strip holds the header, but it has no title, so it is no match of the select.

@@ -198,9 +198,13 @@ func TestCC5ScriptRule(t *testing.T) {
 			t.Errorf("a signal in %s: %q", l.fn, l.text)
 		}
 		line := strings.TrimSpace(l.text)
-		// The header press goes through cc5_header, which adds --outer (#205).
+		// The header press goes through cc5_header, which adds --outer (#205). Its verb
+		// is a word of the call, so a call with another verb would hide an input here.
 		if strings.HasPrefix(line, "cc2_ui press ") || strings.HasPrefix(line, "cc5_header press ") {
 			presses++
+		}
+		if strings.HasPrefix(line, "cc5_header ") && !strings.HasPrefix(line, "cc5_header press ") && !strings.HasPrefix(line, "cc5_header list ") {
+			t.Errorf("cc5_header with a verb other than press or list in %s: %q", l.fn, l.text)
 		}
 		// The same reader as ui_seen of G3, which a test of lifecycle_effect_test.go ties
 		// to the text of uidrive.

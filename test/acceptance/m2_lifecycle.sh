@@ -129,7 +129,7 @@ g2_uc36() {
   [ "$rc" = 0 ] || printf 'NOTE UC36: the press of %s exited with %s\n' "$CC5_ITEM" "$rc"
   cc5_until g2_gone || {
     cc5_evidence g2/uc36-route
-    m1_fail "the tab LBA empty stayed in the strip after $CC5_ITEM, see g2/uc36-route.ax"
+    m1_fail "the tab LBA empty stayed in the strip after $CC5_ITEM ($CC5_ROUTE), see g2/uc36-route.ax"
   }
   cc2_step_line "$CC2_OUT" 2 > /dev/null || m1_fail "no reply to the wait_for, see $CC2_OUT"
   cc1_close

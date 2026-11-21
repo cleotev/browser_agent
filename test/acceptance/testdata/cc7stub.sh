@@ -130,11 +130,15 @@ ui() {
       [ ! -e "$dir/cc7-closed" ] || miss
       echo "[0] role=AXRadioButton depth=6 AXTitle=\"${args##*--name }\""
       ;;
-    'list --role AXTabGroup --contains cc7-group')
+    # A header select with no --outer lists the outer node and the node inside it, as on
+    # Chrome 158 (#205).
+    'list --role AXTabGroup --contains cc7-group' | 'list --role AXTabGroup --contains cc7-group --outer')
       [ ! -e "$dir/cc7-closed" ] || miss
       echo '[0] role=AXTabGroup depth=5 AXDescription=" group agent · cc7-group - 2 Tabs" frame=410,40,120,28'
+      [ "${args% --outer}" != "$args" ] ||
+        echo '[1] role=AXTabGroup depth=6 AXDescription=" group agent · cc7-group - 2 Tabs" frame=414,44,112,20'
       ;;
-    'list --role AXTabGroup --contains cc7-drag')
+    'list --role AXTabGroup --contains cc7-drag --outer')
       echo '[0] role=AXTabGroup depth=5 AXDescription=" group agent · cc7-drag - 1 Tab" frame=410,40,120,28'
       ;;
     'list --role AXTabGroup --contains '*) header "${args##*--contains }" ;;

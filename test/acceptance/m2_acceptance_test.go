@@ -578,7 +578,7 @@ func TestM2LifecycleStubRun(t *testing.T) {
 	}{
 		{name: "pass"},
 		{name: "a close with no effect", mode: "g2-route-fails", failed: []string{"UC36"},
-			fail: "FAIL UC36: the tab LBA empty stayed in the strip after Close group"},
+			fail: "FAIL UC36: the tab LBA empty stayed in the strip after Close group (AXShowMenu exited 1)"},
 		// The reason names the exit of the press, so it is never empty (#205).
 		{name: "two headers", mode: "g2-press-many", failed: []string{"UC36"},
 			fail: "FAIL UC36: the bubble of the group g2-uc36 did not open (AXShowMenu exited 5)"},
