@@ -28,9 +28,9 @@ const lcStubPid = "1000001"
 // what a press does, and four more: dark makes each no match a walk of 2 nodes, as after the
 // lock of G3 on 2026-11-07, locked makes check read a locked screen, and activate_limit and
 // activate_err make activate exit 3 at the limit of its wait or 1 for an AX error (#113).
-// Any other list answers no match, and any other call exits 0. The group header is two
-// nested AXTabGroup nodes with one title, as on Chrome 158 (#205): a header select with no
-// --outer lists both, and its press exits 5.
+// Any other list answers no match, and any other call exits 0. The group header has a copy
+// inside it, as on Chrome 158 (test/gate/README.md): a header select with no --outer lists
+// both, and its press exits 5.
 const lcStubUI = `#!/bin/bash
 printf '%s\n' "$*" >> "$STUB/calls"
 has() { grep -qw "$1" "$STUB/mode" 2> /dev/null; }
@@ -332,13 +332,8 @@ func lcEffectCloseGroup(t *testing.T) {
 			t.Parallel()
 			s := lcStub{mode: c.mode, tabs: []string{"LBA text", "LBA hidden"}}
 			stdout, _ := s.run(t, `close_group; printf 'rc=%s\n' "$?"; cat "$STUB/calls"`)
-			if !strings.Contains(stdout, c.want+"\n") {
-				t.Errorf("want %q:\n%s", c.want, stdout)
-			}
-			// The press of the header takes the outer node, as cc5_header of m2/cc5.sh does.
-			if press := "press " + lcStubPid + " --role AXTabGroup --contains lba-uc15 --outer --action AXShowMenu\n"; !strings.Contains(stdout, press) {
-				t.Errorf("no call %q:\n%s", press, stdout)
-			}
+			// The press of the header adds --outer, as cc5_header of m2/cc5.sh does.
+			lcWantAll(t, stdout, []string{c.want + "\n", "press " + lcStubPid + " --role AXTabGroup --contains lba-uc15 --outer --action AXShowMenu\n"})
 		})
 	}
 }

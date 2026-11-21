@@ -252,8 +252,8 @@ func TestCC5GateDryRun(t *testing.T) {
 
 // TestCC5StubRun runs the real path of the script on the stubs: the PASS run, the right
 // click of the route, the two broken cases of the claim, three routes with no proof, and a
-// missing verdict tool. Each run ends with one CC5 line. Each stub header is two nested
-// nodes, as on Chrome 158 (#205), so only the outer press passes.
+// missing verdict tool. Each run ends with one CC5 line. Each stub header has a copy
+// inside it, as on Chrome 158, so only a press with --outer passes.
 func TestCC5StubRun(t *testing.T) {
 	t.Parallel()
 	verdict, err := repo.Build(t.TempDir(), "./test/acceptance/m2/cmd/cc5verdict")
@@ -272,7 +272,7 @@ func TestCC5StubRun(t *testing.T) {
 		{name: "title stays", mode: "cc5-title-stays", code: 1, want: "agent · cc5-bravo"},
 		{name: "route fails", mode: "cc5-route-fails", code: 1, want: "header route did not close the group of cc5-alpha (AXShowMenu exited 1)"},
 		// A press that stops names its exit, so the reason is never empty (#205).
-		{name: "two headers", mode: "cc5-press-many", code: 1, want: "header route did not close the group of cc5-alpha (AXShowMenu exited 5)"},
+		{name: "the header press exits 5", mode: "cc5-press-many", code: 1, want: "header route did not close the group of cc5-alpha (AXShowMenu exited 5)"},
 		// A closed strip read in 2 nodes does not count as gone.
 		{name: "dark tree", mode: "cc5-dark", code: 1, want: "header route"},
 		{name: "no verdict tool", code: 1, want: "CC5 FAIL no tool ", noVerdict: true},

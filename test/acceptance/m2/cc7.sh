@@ -52,9 +52,9 @@
 #           6 probe: read_page (items, once the dialog is gone).
 #   group   1 probe: tab_open state.html and hidden.html, browser_status (the group id).
 #           2 uidrive: the header route of cc5.sh: press --role AXTabGroup --contains
-#             cc7-group --outer --action AXShowMenu (cc5_header, #205), or a right
-#             click at its centre, then press the AXButton "Close group", until both tabs
-#             and the header left the strip.
+#             cc7-group --outer --action AXShowMenu (cc5_header), or a right click at its
+#             centre, then press the AXButton "Close group", until both tabs and the header
+#             left the strip.
 #           3 probe: tab_list (group_lost first), tab_open text.html, browser_status.
 #   drag    1 probe: tab_open m2/empty.html, tab_list.
 #           2 uidrive: activate, windows (saved), list --role AXTabGroup --contains

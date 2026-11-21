@@ -6,11 +6,10 @@
 # the group, as Chrome does, and the extension then ends the open wait_for of the client
 # with unknown_tab: the stub writes that end line to the audit log at the press, with the
 # time of the press. $M1STUB_MODE g2-route-fails gives a press with no effect, and
-# g2-press-many two headers of g2-uc36 side by side, so the press of the header exits 5.
-# The header is two nested AXTabGroup nodes with one title, as on Chrome 158 (#205), so a
-# header select with no --outer lists both, and its press exits 5. The state files in
-# $M1STUB_DIR: g2-menu (the bubble is open) and g2-closed (the group is closed). A stub
-# sends no signal.
+# g2-press-many a press of the header that exits 5, as for two groups of one name. The
+# header has a copy inside it, as on Chrome 158 (test/gate/README.md), so a header select
+# with no --outer lists both, and its press exits 5. The state files in $M1STUB_DIR:
+# g2-menu (the bubble is open) and g2-closed (the group is closed). A stub sends no signal.
 set -eu
 
 dir=$M1STUB_DIR
@@ -24,24 +23,8 @@ miss() {
   exit 4
 }
 
-HEADER=' group agent · g2-uc36 - 1 Tab'
-
-# header_outer prints the outer node of the header, and header the node inside it too.
-header_outer() { echo "[0] role=AXTabGroup depth=5 AXDescription=\"$HEADER\" frame=10,20,30,40"; }
-header() {
-  header_outer
-  echo "[1] role=AXTabGroup depth=6 AXDescription=\"$HEADER\" frame=14,25,22,30"
-}
-
-# headers_apart prints two headers of g2-uc36 side by side, as two groups would show.
-headers_apart() {
-  header_outer
-  echo "[1] role=AXTabGroup depth=5 AXDescription=\"$HEADER\" frame=210,20,30,40"
-}
-
-# many prints the rows of a select with two matches to stderr, and exits 5 as uidrive does.
+# many exits 5, as uidrive does for a select with two matches.
 many() {
-  "$@" >&2
   echo 'uidrive: 2 matches, use --index' >&2
   exit 5
 }
@@ -60,11 +43,11 @@ end_wait() {
 case "$1 ${*:3}" in
   'press --role AXTabGroup --contains g2-uc36 --action AXShowMenu')
     log "uidrive $*"
-    many header
+    many
     ;;
   'press --role AXTabGroup --contains g2-uc36 --outer --action AXShowMenu')
     log "uidrive $*"
-    [ "$mode" != g2-press-many ] || many headers_apart
+    [ "$mode" != g2-press-many ] || many
     : > "$dir/g2-menu"
     echo 'uidrive: AXError -25204' >&2 # As on G3: the bubble opens all the same.
     exit 1
@@ -83,11 +66,8 @@ case "$1 ${*:3}" in
     ;;
   'list --role AXTabGroup --contains g2-uc36')
     [ ! -e "$dir/g2-closed" ] || miss
-    header
-    ;;
-  'list --role AXTabGroup --contains g2-uc36 --outer')
-    [ ! -e "$dir/g2-closed" ] || miss
-    header_outer
+    echo '[0] role=AXTabGroup depth=5 AXDescription=" group agent · g2-uc36 - 1 Tab" frame=10,20,30,40'
+    echo '[1] role=AXTabGroup depth=6 AXDescription=" group agent · g2-uc36 - 1 Tab" frame=14,25,22,30'
     ;;
   'list --role AXRadioButton --name LBA empty' | 'list --role AXTab --name LBA empty')
     [ ! -e "$dir/g2-closed" ] || miss

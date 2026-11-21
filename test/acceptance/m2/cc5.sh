@@ -8,9 +8,8 @@
 # Claim: the client learns of a group that the person closed, and the person sees the
 # group of an exited client as disconnected.
 # Entry: uidrive closes the agent group of client A (the UC15-GROUP route of G3). A calls
-# tab_list {}. Client B closes its stdin. On Chrome 158 a group header is two nested
-# AXTabGroup nodes with one title, so the press takes the outer one (cc5_header, #205;
-# test/gate/README.md, The group header on Chrome 158).
+# tab_list {}. Client B closes its stdin. The press of the header adds --outer
+# (cc5_header; test/gate/README.md, The group header on Chrome 158).
 # Exit: the tab_list result of A has events[0] group_lost with the closed tab_ids. The
 # group title of B reads disconnected · <name of B> (an AX read), and its tab is still
 # open. Broken looks like events: [], or the title of B stays agent · <name of B>.
@@ -197,11 +196,10 @@ cc5_window_box() {
 }
 
 # cc5_header <verb> <name> [flag...] runs one uidrive verb on the header of the group of a
-# client. On Chrome 158 the header is an AXTabGroup with a second AXTabGroup inside it, with
-# the same title (G2 of 2026-11-20, #205), so a press with no more than this select stopped
-# with 2 matches. --outer takes the outer node. On Chrome 156 and 157 the header was one
-# node, and --outer changes nothing there. Two headers side by side still give exit 5.
-# UC36 of m2_lifecycle.sh and CC7 of cc7.sh reach it through cc5_show_menu.
+# client. On Chrome 158 a press with no --outer stops with 2 matches, because the header
+# has a copy inside it (test/gate/README.md, The group header on Chrome 158). UC36 of
+# m2_lifecycle.sh reaches it through cc5_show_menu, and cc7.sh through cc5_close_group and
+# cc7_drag.
 cc5_header() {
   local verb=$1 name=$2
   shift 2
@@ -234,9 +232,8 @@ cc5_show_menu() {
   cc5_center "$row" || cc5_stopped "no frame in the header row" || return
   cc2_activate || cc5_stopped "uidrive activate exited $?" || return
   cc5_window_box || cc5_stopped "no front window" || return
-  rc=0
-  cc2_ui click "$((CC5_X - CC5_WIN_X))" "$((CC5_Y - CC5_WIN_Y))" --right >> "$log" 2>&1 || rc=$?
-  [ "$rc" = 0 ] || cc5_stopped "uidrive click exited $rc" || return
+  cc2_ui click "$((CC5_X - CC5_WIN_X))" "$((CC5_Y - CC5_WIN_Y))" --right >> "$log" 2>&1 ||
+    cc5_stopped "uidrive click exited $?" || return
   cc5_menu_has || cc5_stopped "no $CC5_ITEM after it"
 }
 

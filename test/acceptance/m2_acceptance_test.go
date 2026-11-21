@@ -566,7 +566,7 @@ func m2G2Stubs(t *testing.T, tools string) string {
 
 // TestM2LifecycleStubRun runs the real path of m2_lifecycle.sh on the stubs: each row
 // passes, then the route of UC36 fails in two ways and the run goes on to the chains. The
-// stub header is two nested nodes, as on Chrome 158, so the pass needs the outer press.
+// stub header has a copy inside it, as on Chrome 158, so the pass needs --outer.
 func TestM2LifecycleStubRun(t *testing.T) {
 	t.Parallel()
 	pass := filepath.Join(m2G2Samples, "pass")
@@ -580,7 +580,7 @@ func TestM2LifecycleStubRun(t *testing.T) {
 		{name: "a close with no effect", mode: "g2-route-fails", failed: []string{"UC36"},
 			fail: "FAIL UC36: the tab LBA empty stayed in the strip after Close group (AXShowMenu exited 1)"},
 		// The reason names the exit of the press, so it is never empty (#205).
-		{name: "two headers", mode: "g2-press-many", failed: []string{"UC36"},
+		{name: "the header press exits 5", mode: "g2-press-many", failed: []string{"UC36"},
 			fail: "FAIL UC36: the bubble of the group g2-uc36 did not open (AXShowMenu exited 5)"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
