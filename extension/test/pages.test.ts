@@ -52,7 +52,8 @@ const TOKEN_USE = new RegExp(`^var\\((?:${COLOR_TOKENS.join("|")})\\)$`);
 
 // The declarations that the design of the side panel fixes, by rule selector: the M1
 // rules that the block "This browser" uses, and its own (spec 17.3, UI states B1 to B8).
-const DESIGN: [string, Record<string, string>][] = [
+// A value undefined means that the rule must not set the property.
+const DESIGN: [string, Record<string, string | undefined>][] = [
   [".block", { "margin-bottom": "12px", "padding-bottom": "12px", "border-bottom": "1px solid CanvasText" }],
   ["dl > div", { display: "grid", "grid-template-columns": "56px 1fr", gap: "8px" }],
   ["dt", { "font-weight": "600" }],
@@ -66,15 +67,23 @@ const DESIGN: [string, Record<string, string>][] = [
   ['input[aria-invalid="true"]', { padding: "3px 5px", border: "2px solid var(--lba-red)" }],
   [".help", { color: "var(--lba-muted)" }],
   [".error", { color: "var(--lba-red)", "font-weight": "600" }],
-  // The stop area (spec 17.3, UI states A1 to A4).
-  [".panel", { display: "flex", "flex-direction": "column", "min-height": "100vh" }],
+  // The stop area (spec 17.3, UI states A1 to A4, and the decision of 2026-11-20, #204:
+  // it stays in view at the bottom). A min-height lets the body grow past the panel, so
+  // the stop area leaves the view. A sticky or fixed stop area covers content that keeps
+  // a visible frame, so a gate click on that content can press Stop.
+  [
+    ".panel",
+    { display: "flex", "flex-direction": "column", "box-sizing": "border-box", height: "100vh", "min-height": undefined },
+  ],
+  [".scroll-area", { flex: "1", "min-height": "0", "overflow-y": "auto" }],
   [
     ".stop-area",
     {
+      position: undefined,
+      flex: "none",
       display: "flex",
       "flex-direction": "column",
       gap: "8px",
-      "margin-top": "auto",
       "padding-top": "12px",
       "border-top": "1px solid CanvasText",
     },
@@ -88,10 +97,12 @@ const DESIGN: [string, Record<string, string>][] = [
 
 const read = (path: string) => readFileSync(join(EXT_DIR, path), "utf8");
 
-// The declarations of each rule, by its selector with the white space collapsed.
+// The declarations of each rule, by its selector with the white space collapsed. It
+// drops comments first, so a comment does not become part of the next selector.
 function cssRules(css: string) {
   const rules = new Map<string, Map<string, string>>();
-  for (const [, selector, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+  const plain = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  for (const [, selector, body] of plain.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
     const declarations = new Map<string, string>();
     for (const [, property, value] of body.matchAll(/([\w-]+)\s*:\s*([^;]+);/g)) {
       declarations.set(property, value.trim());

@@ -152,20 +152,25 @@ function areaPainter<T>(area: HTMLElement, build: (value: T) => HTMLElement[]): 
 
 // The block "This browser" has its own area at the top of the status, because its
 // form keeps state that a repaint of the status must not rebuild. The stop area is the
-// last, in every state, and the body is a column that puts it at the bottom.
+// last, outside the scroll area that holds the other four, so it stays in view in every
+// state (spec 17.3, Stop, decision of 2026-11-20, #204). The scroll area is made once,
+// so a repaint keeps its place.
 function panelPainter(doc: Document): (view: PanelView) => void {
   const area = (): HTMLElement => doc.createElement("div");
-  const [promptArea, browserArea, statusArea, logArea, stopArea] = [
+  const [scrollArea, promptArea, browserArea, statusArea, logArea, stopArea] = [
+    area(),
     area(),
     area(),
     area(),
     area(),
     area(),
   ];
+  scrollArea.className = "scroll-area";
   logArea.className = "log";
   stopArea.className = "stop-area";
+  scrollArea.replaceChildren(promptArea, browserArea, statusArea, logArea);
   doc.body.className = "panel";
-  doc.body.replaceChildren(promptArea, browserArea, statusArea, logArea, stopArea);
+  doc.body.replaceChildren(scrollArea, stopArea);
   const showPrompts = areaPainter(promptArea, (prompts: PanelView["prompts"]) =>
     prompts.map((open) => renderPromptBlock(doc, open)),
   );
