@@ -547,10 +547,13 @@ func rowT17(e *rowEvidence) []string {
 		e.fail("no trusted click of press: the act did not reach the page, so its counts say nothing")
 	}
 	resources := matching(reports, "ev=resources")
+	for _, r := range resources {
+		t17Entries(e, r)
+	}
 	if len(resources) < 2 {
 		e.fail("%d resources reports, want one at load and one after the click", len(resources))
 	} else if v := resources[0].Get("v"); slices.ContainsFunc(resources, func(r url.Values) bool { return r.Get("v") != v }) {
-		e.fail("the resources count changed: %s", strings.Join(values(resources, "v"), ", "))
+		e.fail("the resources count changed: %s; the entries: %s", strings.Join(values(resources, "v"), ", "), strings.Join(values(resources, "entries"), " then "))
 	}
 	for _, want := range []struct{ ev, good string }{{"mutations", "0"}, {"manifest", "failed"}, {"message", "none"}} {
 		found := matching(reports, "ev="+want.ev)
@@ -563,11 +566,24 @@ func rowT17(e *rowEvidence) []string {
 			}
 		}
 	}
-	n := "?"
+	n, probe := "?", "?"
 	if len(resources) > 0 {
-		n = resources[0].Get("v")
+		n, probe = resources[0].Get("v"), resources[len(resources)-1].Get("probe")
 	}
-	return []string{"mutations 0", "resources " + n + " before and after the click", "manifest failed", "message none"}
+	return []string{"mutations 0", "resources " + n + " before and after the click, the probe entry left out: " + probe, "manifest failed", "message none"}
+}
+
+// t17Entries reads the list of a resources report of t17.html: a JSON list with one
+// "<initiatorType> <name> <startTime>" for each entry that the count counts. A report
+// with no list, as from the page before #198, or with a list of another length than the
+// count, adds a reason, since its count names nothing.
+func t17Entries(e *rowEvidence, r url.Values) {
+	var list []string
+	if err := json.Unmarshal([]byte(r.Get("entries")), &list); err != nil {
+		e.fail("the resources report n=%s has no list of entries", r.Get("n"))
+	} else if strconv.Itoa(len(list)) != r.Get("v") {
+		e.fail("the resources report n=%s counts %s and lists %d entries", r.Get("n"), r.Get("v"), len(list))
+	}
 }
 
 func values(reports []url.Values, key string) []string {
