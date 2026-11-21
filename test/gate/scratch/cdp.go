@@ -92,6 +92,14 @@ func (c *cdpClient) fail(err error) {
 	}
 }
 
+// failed reports whether the client has ended: the pipe closed or a message did not
+// parse. Every later call then fails at once.
+func (c *cdpClient) failed() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.failure != nil
+}
+
 // cdpCall is one CDP call in flight.
 type cdpCall struct {
 	method string

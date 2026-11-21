@@ -232,8 +232,10 @@ func (e *Ext) DropTabs(client string, ids ...int) {
 
 // Send sends one event on the open link. It adds v if event has none, sets type,
 // and replaces the placeholders of the script for client. If client is not empty
-// and event has no client key, the event gets client as its key. An event with no
-// client goes to every daemon. It returns ErrNoLink if no link is open.
+// and event has no client key, the event gets client as its key. A bind_pick never
+// gets the key, because it goes to every daemon (spec 17.3, Profile pick, item 3).
+// An event with no client goes to every daemon. It returns ErrNoLink if no link is
+// open.
 func (e *Ext) Send(client string, event json.RawMessage) error {
 	e.mu.Lock()
 	l := e.cur
@@ -254,7 +256,10 @@ func (e *Ext) Send(client string, event json.RawMessage) error {
 	return nil
 }
 
-// eventFrame builds one event. tag gives the event the key client if it has none.
+// eventFrame builds one event. tag gives the event the key client if it has none,
+// except a bind_pick, which the schema allows no client. A group_lost also takes
+// its tabs out of the set of its client, as the extension does when the person
+// closes the group, so a later call on them gets unknown_tab.
 func (e *Ext) eventFrame(client string, raw json.RawMessage, tag bool) ([]byte, error) {
 	fields, err := decodeObject(raw)
 	if err != nil {
@@ -281,7 +286,7 @@ func (e *Ext) eventFrame(client string, raw json.RawMessage, tag bool) ([]byte, 
 			return nil, fmt.Errorf("fakeext: event %v: client %q has no value for %v", fields["name"], client, value)
 		}
 	}
-	if _, ok := fields["client"]; !ok && tag && client != "" {
+	if _, ok := fields["client"]; !ok && tag && client != "" && fields["name"] != proto.EventBindPick {
 		fields["client"] = client
 	}
 	if _, ok := fields["v"]; !ok {
@@ -295,6 +300,9 @@ func (e *Ext) eventFrame(client string, raw json.RawMessage, tag bool) ([]byte, 
 	env, err := proto.Decode(merged)
 	if err != nil {
 		return nil, fmt.Errorf("fakeext: event: %w", err)
+	}
+	if env.Name == proto.EventGroupLost && env.Client != "" && len(env.TabIDs) > 0 {
+		e.DropTabs(env.Client, env.TabIDs...)
 	}
 	return proto.Encode(env)
 }
@@ -607,8 +615,16 @@ func (e *Ext) onRequest(l *link, req proto.Envelope) {
 	e.deliver(l, a.tab, req.Client, r, resp)
 }
 
-// respond builds the response of one tool call. The caller holds e.mu.
+// respond builds the response of one tool call, with the page and masked of r. The
+// caller holds e.mu.
 func (e *Ext) respond(req proto.Envelope, a toolArgs, r Reply) proto.Envelope {
+	env := e.answer(req, a, r)
+	env.Page, env.Masked = r.Page, r.Masked // checkReply allows a page only with an error.
+	return env
+}
+
+// answer builds the result or the error of one tool call. The caller holds e.mu.
+func (e *Ext) answer(req proto.Envelope, a toolArgs, r Reply) proto.Envelope {
 	if r.Error != nil {
 		return e.failed(req, *r.Error, r.CDP)
 	}

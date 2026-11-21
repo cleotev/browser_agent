@@ -1,10 +1,14 @@
 // The side panel. It shows stored state and holds a port only to say that it is
 // open. A worker stop closes the port, so the panel connects again.
 
-import { renderPromptBlock, textElement } from "./prompt_view.js";
+import type { BrowserView } from "./browser_view.js";
+import { browserPainter, selectBrowser } from "./browser_view.js";
+import { renderPromptBlock, termRow, textElement } from "./prompt_view.js";
 import { paintOnChange } from "./repaint.js";
+import type { StopView } from "./stop_view.js";
+import { readShortcut, renderStopArea, selectStop } from "./stop_view.js";
 import type { CallEntry, PanelInputs, PromptRecord } from "./store.js";
-import { PANEL_KEYS, PANEL_PORT_PREFIX } from "./store.js";
+import { PANEL_KEYS, PANEL_PORT_PREFIX, STORAGE_KEYS, liveIds } from "./store.js";
 
 const RECONNECT_MS = 1_000;
 
@@ -13,6 +17,7 @@ interface ClientView {
   path: string;
   label: string | null;
   tabs: number;
+  popups: string[]; // The host of each tab with no group (spec 17.3, New tabs, D20).
   exited: boolean;
 }
 
@@ -23,8 +28,9 @@ interface StatusView {
 }
 
 interface PanelView extends StatusView {
-  stopNote: boolean;
+  stop: StopView;
   prompts: [string, PromptRecord][];
+  browser: BrowserView;
   calls: CallEntry[];
 }
 
@@ -34,66 +40,71 @@ function runningFirst(ring: CallEntry[]): CallEntry[] {
   return [...newest.filter(running), ...newest.filter((entry) => !running(entry))];
 }
 
-function selectPanel(inputs: PanelInputs, windowId: number | null): PanelView {
+function selectPanel(inputs: PanelInputs, windowId: number | null, shortcut: string): PanelView {
   const {
     clients = {},
     tab_sets: sets = {},
     gone = [],
     prompts = {},
     call_ring: ring = [],
+    popups = {},
   } = inputs;
   const tabCount = (id: string): number => sets[id]?.length ?? 0;
-  const isLive = (id: string): boolean => !gone.includes(id);
+  const hostsOf = (id: string): string[] =>
+    (sets[id] ?? []).flatMap((tabId) => (tabId in popups ? [popups[tabId]] : []));
+  const live = liveIds(clients, gone);
+  const isLive = (id: string): boolean => live.includes(id);
   const hasTrace = (id: string): boolean =>
     tabCount(id) > 0 || ring.some(({ client }) => client === id);
-  const live = Object.keys(clients).filter(isLive);
   const shown = Object.keys(clients).filter((id) => isLive(id) || hasTrace(id));
   const hostError = inputs.host_error !== undefined && live.length === 0;
   return {
     hostError,
     noClient: !hostError && shown.length === 0 && ring.length === 0,
-    stopNote: live.length > 0,
+    stop: selectStop(inputs, shortcut),
     prompts: Object.entries(prompts).filter(
       ([, record]) => record.surface === "panel" && record.panel_window_id === windowId,
     ),
+    browser: selectBrowser(clients, live),
     clients: shown.map((id) => ({
       name: clients[id].client_name,
       path: clients[id].client_path,
       label: clients[id].label,
       tabs: tabCount(id),
+      popups: hostsOf(id),
       exited: !isLive(id),
     })),
     calls: runningFirst(ring),
   };
 }
 
-function clientRow(doc: Document, term: string, value: string): HTMLElement {
-  const row = doc.createElement("div");
-  row.append(textElement(doc, "dt", term), textElement(doc, "dd", value));
-  return row;
-}
-
 function clientBlock(doc: Document, client: ClientView): HTMLElement {
   const block = doc.createElement("dl");
   block.className = "block";
   if (client.exited) {
-    block.append(clientRow(doc, "Client", `${client.name} (exited)`));
+    block.append(termRow(doc, "Client", `${client.name} (exited)`));
     return block;
   }
   block.append(
-    clientRow(doc, "Client", client.name),
-    clientRow(doc, "Path", client.path),
-    clientRow(doc, "Browser", client.label ?? "not recorded"),
-    clientRow(doc, "Tabs", String(client.tabs)),
+    termRow(doc, "Client", client.name),
+    termRow(doc, "Path", client.path),
+    termRow(doc, "Browser", client.label ?? "not recorded"),
+    termRow(doc, "Tabs", String(client.tabs)),
+    ...client.popups.map((host) => termRow(doc, "Popup", host)),
   );
   return block;
+}
+
+// The tool cell of an act names the action, as "act click" (UI state C1).
+function toolCell(entry: CallEntry): string {
+  return entry.action === undefined ? entry.tool : `${entry.tool} ${entry.action}`;
 }
 
 function callRow(doc: Document, entry: CallEntry): HTMLElement {
   const cells = [
     new Date(entry.started_at).toTimeString().slice(0, 8),
     entry.client_name,
-    entry.tool,
+    toolCell(entry),
     entry.site,
     entry.code ?? entry.status,
   ];
@@ -112,13 +123,11 @@ function noClientNote(doc: Document): HTMLElement[] {
   return [
     textElement(doc, "h1", "LBA"),
     textElement(doc, "p", "No client is connected."),
-    textElement(doc, "p", "This build has no site permissions. Use test pages."),
+    textElement(doc, "p", "This build acts only on local test pages."),
   ];
 }
 
 const HOST_TEXT = "The LBA host is not set up. Run lba register, then restart Chrome.";
-const STOP_TEXT =
-  "To stop: quit the client or quit Chrome. Closing the tab group ends only these tabs.";
 
 function renderStatus(doc: Document, view: StatusView): HTMLElement[] {
   return [
@@ -141,26 +150,42 @@ function areaPainter<T>(area: HTMLElement, build: (value: T) => HTMLElement[]): 
   };
 }
 
+// The block "This browser" has its own area at the top of the status, because its
+// form keeps state that a repaint of the status must not rebuild. The stop area is the
+// last, outside the scroll area that holds the other four, so it stays in view in every
+// state (spec 17.3, Stop, decision of 2026-11-20, #204). The scroll area is made once,
+// so a repaint keeps its place.
 function panelPainter(doc: Document): (view: PanelView) => void {
   const area = (): HTMLElement => doc.createElement("div");
-  const [promptArea, statusArea, logArea, stopArea] = [area(), area(), area(), area()];
+  const [scrollArea, promptArea, browserArea, statusArea, logArea, stopArea] = [
+    area(),
+    area(),
+    area(),
+    area(),
+    area(),
+    area(),
+  ];
+  scrollArea.className = "scroll-area";
   logArea.className = "log";
-  doc.body.replaceChildren(promptArea, statusArea, logArea, stopArea);
+  stopArea.className = "stop-area";
+  scrollArea.replaceChildren(promptArea, browserArea, statusArea, logArea);
+  doc.body.className = "panel";
+  doc.body.replaceChildren(scrollArea, stopArea);
   const showPrompts = areaPainter(promptArea, (prompts: PanelView["prompts"]) =>
     prompts.map((open) => renderPromptBlock(doc, open)),
   );
+  const showBrowser = browserPainter(doc, browserArea);
   const showStatus = areaPainter(statusArea, (view: StatusView) => renderStatus(doc, view));
   const showLog = areaPainter(logArea, (calls: CallEntry[]) =>
     calls.length > 0 ? [callTable(doc, calls)] : [],
   );
-  const showStop = areaPainter(stopArea, (stopNote: boolean) =>
-    stopNote ? [textElement(doc, "p", STOP_TEXT)] : [],
-  );
-  return ({ hostError, noClient, clients, prompts, calls, stopNote }) => {
+  const showStop = areaPainter(stopArea, (view: StopView) => renderStopArea(doc, view));
+  return ({ hostError, noClient, clients, prompts, browser, calls, stop }) => {
     showPrompts(prompts);
+    showBrowser(browser);
     showStatus({ hostError, noClient, clients });
     showLog(calls);
-    showStop(stopNote);
+    showStop(stop);
   };
 }
 
@@ -182,12 +207,19 @@ async function currentWindow(): Promise<number | null> {
 }
 
 // With no window id the panel holds no port, because a prompt could not show here.
+// The panel reads the shortcut at its open, and the read of a later worker start, in
+// the key `shortcut`, replaces it (spec 17.3, Stop, item 7). The listener comes before
+// the paint listener, so the paint of that change reads the key.
 export async function bootPanel(doc: Document): Promise<void> {
-  const windowId = await currentWindow();
+  const [windowId, opened] = await Promise.all([currentWindow(), readShortcut()]);
+  let shortcut = opened;
   const show = panelPainter(doc);
+  chrome.storage.session.onChanged.addListener((changes) => {
+    if (STORAGE_KEYS.shortcut in changes) shortcut = null;
+  });
   await paintOnChange(PANEL_KEYS, async () => {
     const inputs = (await chrome.storage.session.get([...PANEL_KEYS])) as PanelInputs;
-    show(selectPanel(inputs, windowId));
+    show(selectPanel(inputs, windowId, shortcut ?? inputs.shortcut ?? ""));
   });
   if (windowId !== null) holdPort(windowId);
 }

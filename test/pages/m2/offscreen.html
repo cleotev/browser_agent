@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>LBA offscreen</title>
+</head>
+<body>
+<div id="box" style="width: 300px; height: 150px; overflow: auto; border: 1px solid;"><div style="height: 1000px;"></div><button id="box-end" type="button">Box end</button></div>
+<button id="far" type="button" style="position: absolute; left: 40px; top: 3000px;">Far button</button>
+<script>
+var seq = 0;
+function report(ev, e, v, more) {
+  var q = {page: "offscreen", ev: ev};
+  if (e) {
+    q.id = (e.target && e.target.id) || "";
+    q.trusted = String(e.isTrusted);
+    if ("buttons" in e) {
+      q.button = e.button;
+      q.buttons = e.buttons;
+      q.x = e.clientX;
+      q.y = e.clientY;
+    }
+    if ("key" in e) {
+      q.key = e.key;
+      q.mods = [e.altKey && "alt", e.ctrlKey && "ctrl", e.metaKey && "meta", e.shiftKey && "shift"].filter(Boolean).join(",");
+    }
+  }
+  if (v !== undefined) {
+    q.v = v;
+  }
+  for (var k in more) {
+    q[k] = more[k];
+  }
+  q.n = ++seq;
+  var query = new URLSearchParams(q);
+  fetch("/204?" + query, {keepalive: true});
+}
+var waiting = {};
+function scrollReport(e) {
+  if (e.target === document) {
+    report("scroll", null, Math.round(window.scrollY));
+  } else {
+    report("scroll", e, Math.round(e.target.scrollTop));
+  }
+}
+function scrollSeen(e) {
+  var source = e.target === document ? "window" : e.target.id;
+  if (!waiting[source]) {
+    scrollReport(e);
+    waiting[source] = setTimeout(function () { waiting[source] = 0; scrollReport(e); }, 150);
+  }
+}
+window.addEventListener("load", function () { report("load"); });
+document.addEventListener("mousedown", function (e) { report("mousedown", e); });
+document.addEventListener("mouseup", function (e) { report("mouseup", e); });
+document.addEventListener("click", function (e) { report("click", e); });
+document.addEventListener("scroll", function (e) { scrollSeen(e); }, true);
+</script>
+</body>
+</html>

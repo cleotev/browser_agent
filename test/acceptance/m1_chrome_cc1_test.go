@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/cleotev/browser_agent/internal/audit"
+	"github.com/cleotev/browser_agent/internal/proto"
 	"github.com/cleotev/browser_agent/test/internal/repo"
 )
 
@@ -104,7 +105,7 @@ func cc1Status(t *testing.T, groups ...map[string]any) string {
 		groups = []map[string]any{}
 	}
 	return cc1Block(t, map[string]any{"result": map[string]any{
-		"paired": true, "protocol_version": 1, "extension_version": "0.1.0", "group": groups, "permissions": readPermissions,
+		"paired": true, "protocol_version": proto.ProtocolVersion, "extension_version": "0.1.0", "group": groups, "permissions": readPermissions,
 	}})
 }
 

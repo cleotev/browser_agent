@@ -113,7 +113,7 @@ func maskArgs(def *toolDef, args json.RawMessage) json.RawMessage {
 }
 
 // maskValue returns the value of key on an audit line. A value stays only if the
-// table of def allows its field and it has the form of the field's kind.
+// table of def allows its field, and then in the form of its kind (field.audit).
 func maskValue(def *toolDef, key string, value []byte) json.RawMessage {
 	if def == nil {
 		return maskedValue
@@ -122,18 +122,7 @@ func maskValue(def *toolDef, key string, value []byte) json.RawMessage {
 	if i < 0 || !def.fields[i].log {
 		return maskedValue
 	}
-	switch f := def.fields[i]; f.kind {
-	case kindTabID, kindMaxChars:
-		if checkField(f, value, new(checkedArgs)) == nil {
-			return value
-		}
-	case kindURL, kindHistoryURL:
-		if s, ok := jsonString(value); ok {
-			out, _ := proto.EncodeValue(maskURL(s)) // A string always encodes.
-			return out
-		}
-	}
-	return maskedValue // A text kind, or a later kind, stays masked until a case names it.
+	return def.fields[i].audit(value)
 }
 
 // headURL returns the url argument only for a tool whose table allows a URL field.

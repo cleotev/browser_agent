@@ -46,10 +46,53 @@ const RESTRICTED_PAGE: ProtocolError = {
   source: "builtin",
 };
 
+// A command on a frame session that is gone (spec 17.3, Reset).
+const STALE_SESSION: ProtocolError = {
+  code: "stale_ref",
+  message: "The frame of this ref is gone.",
+  fix: "Call read_page again.",
+  source: "builtin",
+};
+
+// A ref or a cursor of an older table or document (spec 17.3, Refs, items 2 and 3).
+// The message names nothing from the page.
+const STALE_REF: ProtocolError = { ...STALE_SESSION, message: "The page changed since this ref was read." };
+
+// A node with no layout box, or a point with no node (spec 17.3, Click, item 5). The
+// act handler gives the fix with the ref (#131).
+const NOT_VISIBLE: ProtocolError = {
+  code: "bad_args",
+  message: "The target is not visible.",
+  fix: "Call read_page again.",
+  source: "builtin",
+};
+
+// act dialog with no dialog open (spec 17.3, Dialogs, item 5). Chrome says "No dialog
+// is showing" to Page.handleJavaScriptDialog with none (verified 2026-11-17, Chrome
+// 157.0.8103.79, investigation I2 and I12), as when the person answered it first.
+const NO_DIALOG: ProtocolError = {
+  code: "bad_args",
+  message: "No dialog is open.",
+  fix: "No dialog is open. Call read_page.",
+  source: "builtin",
+};
+
 // Chrome fills in the `*` of its texts, so a row is a substring and not the whole
 // text (verified 2026-11-05 by a string search of the Chrome 156.0.8078.80
-// framework binary).
+// framework binary). The two session rows are in the Chrome 157.0.8103.79 binary
+// (string search, 2026-11-16): devtools_session.cc answers a message for an unknown
+// session, and target_handler.cc answers a Target command. Which one
+// chrome.debugger gives for a gone `sessionId` is from source, not tested live.
+// The three DOM rows are from the Chromium source (inspector_dom_agent.cc), not
+// tested live: a backend node id with no node, DOM.getBoxModel of a node with no
+// layout, and DOM.getNodeForLocation at a point with no node.
 const ROWS: ReadonlyArray<readonly [string, Failure | typeof unknownTabError]> = [
+  ["Session with given id not found.", STALE_SESSION],
+  ["No session with given id", STALE_SESSION],
+  ["No node found for given backend id", STALE_REF],
+  ["Could not compute box model.", NOT_VISIBLE],
+  ["No node found at given location", NOT_VISIBLE],
+  ["No dialog is showing", NO_DIALOG],
   ["Host access is restricted by policy.", POLICY_BLOCKS_PAGE],
   ["This page cannot be scripted due to an ExtensionsSettings policy.", POLICY_BLOCKS_PAGE],
   ["Screenshot capture is restricted by policy.", POLICY_BLOCKS_SCREENSHOTS],
@@ -106,6 +149,27 @@ export function detachAccepted(thrown: unknown): boolean {
   return chromeText(thrown).includes("not attached");
 }
 
+export function staleSessionError(): ProtocolError {
+  return { ...STALE_SESSION };
+}
+
+export function staleRefError(): ProtocolError {
+  return { ...STALE_REF };
+}
+
+// The not-visible failure of a DOM command, which the act handler names with its ref.
+export function isNotVisible(error: ProtocolError): boolean {
+  return error.code === NOT_VISIBLE.code && error.message === NOT_VISIBLE.message;
+}
+
+export function noDialogError(): ProtocolError {
+  return { ...NO_DIALOG };
+}
+
+export function isNoDialog(error: ProtocolError): boolean {
+  return error.code === NO_DIALOG.code && error.message === NO_DIALOG.message;
+}
+
 export function detachedError(tabId: number): ProtocolError {
   return {
     code: "debugger_detached",
@@ -135,6 +199,16 @@ export function tabStripError(): ProtocolError {
 
 export function tabGone(thrown: unknown): boolean {
   return chromeText(thrown).includes("No tab with id");
+}
+
+// Chrome's texts for a gone group and a gone window (verified 2026-11-17 by a string
+// search of the Chrome 157.0.8103.79 framework binary).
+export function groupGone(thrown: unknown): boolean {
+  return chromeText(thrown).includes("No group with id");
+}
+
+export function windowGone(thrown: unknown): boolean {
+  return chromeText(thrown).includes("No window with id");
 }
 
 // For a call with no tab id yet, as tabs.create.

@@ -33,10 +33,11 @@ type snippetLine struct {
 	Exception *string         `json:"exception"`
 }
 
-// Debug runs a flagged Chrome, attaches to the worker target, and evaluates each
-// file with one JSON line on out. The pipe fds die with the process, so one Debug
-// is one session, and it takes the whole list of files. It reads the files first,
-// so a bad path starts no Chrome. It returns errSnippetThrew after all files ran.
+// Debug runs a flagged Chrome, attaches to the worker target, waits until the worker
+// has chrome.debugger, and evaluates each file with one JSON line on out. The pipe
+// fds die with the process, so one Debug is one session, and it takes the whole list
+// of files. It reads the files first, so a bad path starts no Chrome. It returns
+// errSnippetThrew after all files ran.
 func (h *Harness) Debug(o DebugOptions, out io.Writer) error {
 	id := o.ExtID
 	if id == "" {
@@ -80,6 +81,10 @@ func (p *pipeRun) runSnippets(o DebugOptions, id string, sources []string, out i
 	}
 	session, err := p.attach(p.h.timing.Reply, target)
 	if err != nil {
+		return false, err
+	}
+	// Chrome can take the attach before it adds the extension API to the worker (#165).
+	if err := p.waitValue(session, "no chrome.debugger in the worker of "+id, apiProbe, "object"); err != nil {
 		return false, err
 	}
 	for i, file := range o.Files {

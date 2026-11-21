@@ -6,6 +6,7 @@ import { test } from "node:test";
 import {
   bootWorker,
   CLIENT,
+  SESSION_GONE_TEXT,
   connectPanel,
   EXTENSION_ORIGIN,
   fakeChrome,
@@ -13,6 +14,7 @@ import {
   groupedTabOpen,
   NO_GROUP,
   NO_RECEIVER,
+  POPUP_URL,
   request,
   responseTo,
   restart,
@@ -20,7 +22,7 @@ import {
   EXTENSION_NAME,
   FIRST_WINDOW,
 } from "./fake_chrome.ts";
-import { allTags, FakeDocument, find, findAll, textsOf } from "./fake_dom.ts";
+import { allTags, FakeDocument, find, findAll, textsOf, typeInto } from "./fake_dom.ts";
 import { chromeFailure, TAB_STRIP_TEXT } from "./support.ts";
 
 const WINDOW_A = FIRST_WINDOW;
@@ -164,6 +166,53 @@ test("tabs.get defaults to no group in the first window", async () => {
   assert.deepEqual(await fakeChrome().tabs.get(TAB), { id: TAB, groupId: NO_GROUP, windowId: WINDOW_A });
 });
 
+// The events of a new tab (I10): onCreated with the opener, and the navigation target.
+function openJournal() {
+  const chrome = fakeChrome();
+  const journal: string[] = [];
+  chrome.tabs.onCreated.addListener((tab: any) => journal.push(`created ${tab.id} opener ${tab.openerTabId}`));
+  chrome.webNavigation.onCreatedNavigationTarget.addListener(({ tabId, sourceTabId, url }: any) =>
+    journal.push(`target ${tabId} source ${sourceTabId} ${url}`),
+  );
+  chrome.tabs.state.set(TAB, { groupId: GROUP, windowId: WINDOW_A });
+  return { chrome, journal };
+}
+
+test("openFrom fires onCreated with the opener, then the navigation target, in the window of the tab that opened it", async () => {
+  const { chrome, journal } = openJournal();
+  const tab = chrome.openFrom(TAB, { groupId: GROUP });
+  assert.deepEqual(journal, [`created ${tab} opener ${TAB}`, `target ${tab} source ${TAB} ${POPUP_URL}`]);
+  assert.deepEqual(await chrome.tabs.get(tab), {
+    id: tab,
+    groupId: GROUP,
+    windowId: WINDOW_A,
+    status: "loading",
+    url: "",
+    pendingUrl: POPUP_URL,
+  });
+});
+
+test("openFrom with an opener fires onCreated with that opener, and the navigation target and the window of the tab that opened it (#202)", async () => {
+  const { chrome, journal } = openJournal();
+  const tab = chrome.openFrom(TAB, { opener: OTHER_TAB });
+  assert.deepEqual(journal, [`created ${tab} opener ${OTHER_TAB}`, `target ${tab} source ${TAB} ${POPUP_URL}`]);
+  assert.equal((await chrome.tabs.get(tab)).windowId, WINDOW_A);
+});
+
+test("openFrom with popup makes a focused popup window, and source and target change the events", async () => {
+  const { chrome, journal } = openJournal();
+  const popup = chrome.openFrom(TAB, { popup: true, source: OTHER_TAB });
+  const { windowId } = await chrome.tabs.get(popup);
+  assert.deepEqual(await chrome.windows.get(windowId), { id: windowId, type: "popup", focused: true });
+  assert.equal(chrome.windows.lastFocused, windowId);
+  const cmdT = chrome.openFrom(TAB, { target: false });
+  assert.deepEqual(journal, [
+    `created ${popup} opener ${TAB}`,
+    `target ${popup} source ${OTHER_TAB} ${POPUP_URL}`,
+    `created ${cmdT} opener ${TAB}`,
+  ]);
+});
+
 test("tabs.group creates a group in the given window and fires onUpdated", async () => {
   const { chrome, journal } = stripWith();
   const id = await chrome.tabs.group({ tabIds: TAB, createProperties: { windowId: WINDOW_B } });
@@ -210,6 +259,25 @@ test("tabGroups.get rejects an unknown id and failNext", async () => {
   assert.equal((await tabGroups.get(GROUP)).id, GROUP);
 });
 
+test("tabGroups.query gives every group, rejects a filter, and takes failNext", async () => {
+  const { tabGroups } = stripWith().chrome;
+  const other = { id: 8, title: "mine", color: "red", windowId: WINDOW_B };
+  tabGroups.groups.set(other.id, other);
+
+  const found = await tabGroups.query({});
+  assert.deepEqual(found, [
+    { id: GROUP, title: "agent", color: "blue", windowId: WINDOW_A },
+    other,
+  ]);
+  found[1].title = "changed";
+  assert.equal(other.title, "mine", "the result is a copy");
+
+  await assert.rejects(tabGroups.query({ title: "agent" }), assert.AssertionError);
+  tabGroups.failNext("query", "refused");
+  await assert.rejects(tabGroups.query({}), /refused/);
+  assert.equal((await tabGroups.query({})).length, 2);
+});
+
 test("action keeps the text, the title, and a log with no added tabId", async () => {
   const { action } = fakeChrome();
   assert.deepEqual([action.text, action.title], ["", EXTENSION_NAME]);
@@ -220,6 +288,49 @@ test("action keeps the text, the title, and a log with no added tabId", async ()
     { op: "setBadgeText", text: "ON" },
     { op: "setTitle", title: "x" },
   ]);
+});
+
+test("action keeps the badge colors and logs them", async () => {
+  const { action } = fakeChrome();
+  assert.deepEqual([action.background, action.textColor], [null, null]);
+  await action.setBadgeBackgroundColor({ color: "#b3261e" });
+  await action.setBadgeTextColor({ color: [0, 0, 0, 0] });
+  assert.deepEqual([action.background, action.textColor], ["#b3261e", [0, 0, 0, 0]]);
+  assert.deepEqual(action.log.map(({ op }) => op), ["setBadgeBackgroundColor", "setBadgeTextColor"]);
+});
+
+test("contextMenus keeps its items, a second create of one id fails through lastError in its callback, and update needs the item", async () => {
+  const chrome = fakeChrome();
+  const { contextMenus } = chrome;
+  const seen: (string | undefined)[] = [];
+  const create = (title: string) =>
+    new Promise<void>((resolve) => {
+      contextMenus.create({ id: "a", title, contexts: ["action"] }, () => {
+        seen.push(chrome.runtime.lastError?.message);
+        resolve();
+      });
+    });
+  await create("A");
+  await create("B");
+  assert.deepEqual(seen, [undefined, "Cannot create item with duplicate id a"]);
+  assert.equal(chrome.runtime.lastError, undefined, "only while the callback runs");
+  await contextMenus.update("a", { title: "C" });
+  assert.deepEqual([...contextMenus.items], [["a", { title: "C", contexts: ["action"] }]]);
+  await assert.rejects(contextMenus.update("b", { title: "D" }), /Cannot find menu item with id b/);
+  await contextMenus.removeAll();
+  assert.equal(contextMenus.items.size, 0);
+  assert.deepEqual(contextMenus.log, ["create", "create", "update", "update", "removeAll"]);
+});
+
+test("commands gives a copy of its list with the shortcut of I11, and a failed read throws once", async () => {
+  const { commands } = fakeChrome();
+  const list = await commands.getAll();
+  assert.deepEqual(list, [{ name: "stop-agent", description: "Stop agent", shortcut: "⌃⇧S" }]);
+  list[0].shortcut = "";
+  assert.equal(commands.list[0].shortcut, "⌃⇧S", "a copy");
+  commands.failGets = 1;
+  await assert.rejects(commands.getAll(), /commands read failed/);
+  assert.equal((await commands.getAll()).length, 1);
 });
 
 function storageChanges(area: { onChanged: { addListener: (fn: (changes: any) => void) => void } }) {
@@ -256,10 +367,11 @@ test("remove of an absent key fires nothing", async () => {
   assert.deepEqual(fired, []);
 });
 
-test("restart leaves only the new worker's listener on the seven new lists", async (t) => {
+test("restart leaves only the new worker's listener on the eight new lists", async (t) => {
   const env = await bootWorker(t);
   const { chrome } = env;
   const events = [
+    chrome.debugger.onEvent,
     chrome.tabs.onRemoved,
     chrome.tabs.onUpdated,
     chrome.tabGroups.onRemoved,
@@ -270,7 +382,140 @@ test("restart leaves only the new worker's listener on the seven new lists", asy
   ];
   for (const event of events) event.addListener(() => {});
   await restart(env);
-  assert.deepEqual(events.map((event) => event.listeners.length), [1, 1, 1, 1, 1, 1, 1]);
+  assert.deepEqual(events.map((event) => event.listeners.length), [1, 1, 1, 1, 1, 1, 1, 1]);
+});
+
+// --- The debugger: frame sessions and events (spec 17.3, Frames)
+
+test("sendCommand logs a sessionId only for a frame session, and a gone session rejects with Chrome's JSON text", async () => {
+  const chrome = fakeChrome();
+  const debug = chrome.debugger;
+  await debug.attach({ tabId: TAB }, "1.3");
+  debug.attachFrame(TAB, "s1", { url: "http://localhost:1/" });
+
+  await debug.sendCommand({ tabId: TAB }, "Page.enable");
+  await debug.sendCommand({ tabId: TAB, sessionId: "s1" }, "Page.enable");
+  await assert.rejects(debug.sendCommand({ tabId: TAB, sessionId: "s2" }, "Page.enable"), {
+    message: chromeFailure(SESSION_GONE_TEXT, "json").message,
+  });
+  await assert.rejects(debug.sendCommand({ tabId: OTHER_TAB, sessionId: "s1" }, "Page.enable"));
+
+  assert.deepEqual(debug.logged("sendCommand").slice(0, 2), [
+    { op: "sendCommand", tabId: TAB, method: "Page.enable", params: undefined },
+    { op: "sendCommand", tabId: TAB, sessionId: "s1", method: "Page.enable", params: undefined },
+  ]);
+  assert.deepEqual(debug.sentTo("s1").map((entry) => entry.tabId), [TAB, OTHER_TAB], "a refused command is logged too");
+});
+
+test("a detach, a lose, and detachFrame drop the frame sessions of their tab", async () => {
+  const chrome = fakeChrome();
+  const debug = chrome.debugger;
+  await debug.attach({ tabId: TAB }, "1.3");
+  await debug.attach({ tabId: OTHER_TAB }, "1.3");
+  debug.attachFrame(TAB, "s1", {});
+  debug.attachFrame(TAB, "s2", {});
+  debug.attachFrame(OTHER_TAB, "s3", {});
+
+  debug.detachFrame(TAB, "s2");
+  assert.deepEqual([...debug.frames.keys()], ["s1", "s3"]);
+  await debug.detach({ tabId: TAB });
+  assert.deepEqual([...debug.frames.keys()], ["s3"]);
+  debug.lose(OTHER_TAB, "canceled_by_user");
+  assert.deepEqual([...debug.frames.keys()], []);
+});
+
+test("emit, attachFrame, and detachFrame fire onEvent with the source and a copy of the params", () => {
+  const chrome = fakeChrome();
+  const fired: unknown[][] = [];
+  chrome.debugger.onEvent.addListener((...args: unknown[]) => fired.push(args));
+  const params = { frameId: "F" };
+
+  chrome.debugger.emit(TAB, "Page.frameStartedLoading", params);
+  chrome.debugger.attachFrame(TAB, "s1", { url: "u" }, "s0");
+  chrome.debugger.detachFrame(TAB, "s1");
+
+  assert.deepEqual(fired, [
+    [{ tabId: TAB }, "Page.frameStartedLoading", { frameId: "F" }],
+    [
+      { tabId: TAB, sessionId: "s0" },
+      "Target.attachedToTarget",
+      { sessionId: "s1", targetInfo: { targetId: "S1", type: "iframe", url: "u" }, waitingForDebugger: false },
+    ],
+    [{ tabId: TAB }, "Target.detachedFromTarget", { sessionId: "s1", targetId: "S1" }],
+  ]);
+  assert.notEqual(fired[0][2], params);
+});
+
+test("a second enable of one session in one attach is collected, and a new attach starts again", async () => {
+  const chrome = fakeChrome();
+  const debug = chrome.debugger;
+  await debug.attach({ tabId: TAB }, "1.3");
+  debug.attachFrame(TAB, "s1", {});
+
+  await debug.sendCommand({ tabId: TAB }, "Page.enable");
+  await debug.sendCommand({ tabId: TAB, sessionId: "s1" }, "Page.enable");
+  assert.deepEqual(debug.forbidden, []);
+  await debug.sendCommand({ tabId: TAB }, "Page.enable");
+  assert.deepEqual(debug.forbidden, ["a second Page.enable"]);
+
+  await debug.detach({ tabId: TAB });
+  await debug.attach({ tabId: TAB }, "1.3");
+  await debug.sendCommand({ tabId: TAB }, "Page.enable");
+  assert.deepEqual(debug.forbidden, ["a second Page.enable"]);
+});
+
+test("failMethod fails the next command of its method only, and holdMethods holds only its methods", async () => {
+  const chrome = fakeChrome();
+  const debug = chrome.debugger;
+  await debug.attach({ tabId: TAB }, "1.3");
+  debug.failMethod("B", "hunter2");
+  debug.holdMethods.add("C");
+
+  await debug.sendCommand({ tabId: TAB }, "A");
+  await assert.rejects(debug.sendCommand({ tabId: TAB }, "B"), { message: "hunter2" });
+  await debug.sendCommand({ tabId: TAB }, "B");
+  const held = debug.sendCommand({ tabId: TAB }, "C");
+  debug.rejectInFlight(TAB);
+  await assert.rejects(held);
+});
+
+test("a function result answers each session and each call, and may wait", async () => {
+  const chrome = fakeChrome();
+  const debug = chrome.debugger;
+  await debug.attach({ tabId: TAB }, "1.3");
+  debug.attachFrame(TAB, "s1", {});
+  const gate = Promise.withResolvers<void>();
+  const seen: unknown[] = [];
+  let calls = 0;
+  const reply = { nodes: [] as string[] };
+  debug.results.set("A", (target: unknown, params: unknown) => {
+    seen.push([target, params]);
+    calls++;
+    if (calls === 3) return gate.promise.then(() => ({ call: calls }));
+    reply.nodes.push(`call ${calls}`);
+    return reply;
+  });
+  debug.results.set("B", { plain: true });
+
+  const top = await debug.sendCommand({ tabId: TAB }, "A", { depth: 1 });
+  const frame = await debug.sendCommand({ tabId: TAB, sessionId: "s1" }, "A");
+  const held = debug.sendCommand({ tabId: TAB }, "A");
+  let settled = false;
+  void held.then(() => (settled = true));
+  await flush();
+  assert.equal(settled, false);
+  gate.resolve();
+
+  assert.deepEqual(await held, { call: 3 });
+  assert.deepEqual(top, { nodes: ["call 1"] });
+  assert.deepEqual(frame, { nodes: ["call 1", "call 2"] });
+  assert.notEqual(frame, reply, "each reply is a copy");
+  assert.deepEqual(await debug.sendCommand({ tabId: TAB }, "B"), { plain: true });
+  assert.deepEqual(seen, [
+    [{ tabId: TAB }, { depth: 1 }],
+    [{ tabId: TAB, sessionId: "s1" }, undefined],
+    [{ tabId: TAB }, undefined],
+  ]);
 });
 
 const PANEL_FILTER = { contextTypes: ["SIDE_PANEL"] };
@@ -487,6 +732,77 @@ test("click runs each listener", () => {
   button.addEventListener("click", () => clicks++);
   button.click();
   assert.equal(clicks, 2);
+});
+
+test("the fake DOM form controls", () => {
+  const doc = new FakeDocument();
+  const field = doc.createElement("input");
+  assert.deepEqual([field.value, field.checked, field.disabled], ["", false, false]);
+  assert.equal(field.ownerDocument, doc);
+  assert.equal(field.getAttribute("aria-invalid"), null);
+  field.setAttribute("aria-invalid", "true");
+  assert.equal(field.getAttribute("aria-invalid"), "true");
+
+  const typed: string[] = [];
+  field.addEventListener("input", ({ target }) => void typed.push(target.value));
+  typeInto(field, "Work");
+  assert.deepEqual(typed, ["Work"]);
+  field.disabled = true;
+  typeInto(field, "Home");
+  assert.equal(field.value, "Work", "a disabled field takes no typing");
+
+  const events: string[] = [];
+  const radio = (name: string, directory: string) => {
+    const input = doc.createElement("input");
+    input.type = "radio";
+    input.name = name;
+    for (const type of ["click", "input", "change"]) {
+      input.addEventListener(type, () => void events.push(`${directory} ${type}`));
+    }
+    const row = doc.createElement("label");
+    row.append(input, directory);
+    doc.body.append(row);
+    return { input, row };
+  };
+  const first = radio("group", "Default");
+  const second = radio("group", "Profile 1");
+  const elsewhere = radio("other", "Profile 2");
+  elsewhere.input.checked = true;
+
+  first.input.click();
+  assert.deepEqual(events, ["Default click", "Default input", "Default change"]);
+  first.input.click();
+  assert.deepEqual(events.slice(3), ["Default click"], "a checked radio fires no change");
+
+  second.row.click();
+  assert.deepEqual(events.slice(4), ["Profile 1 click", "Profile 1 input", "Profile 1 change"]);
+  assert.deepEqual([first.input.checked, second.input.checked, elsewhere.input.checked], [false, true, true]);
+
+  // After a cancel and a reopen, the dropped field of the old form has the same id.
+  const dropped = doc.createElement("input");
+  dropped.id = "lba-label";
+  const labelled = doc.createElement("label");
+  labelled.htmlFor = "lba-label";
+  const target = doc.createElement("input");
+  target.id = "lba-label";
+  doc.body.append(labelled, target);
+  const reached = { target: 0, dropped: 0 };
+  target.addEventListener("click", () => reached.target++);
+  dropped.addEventListener("click", () => reached.dropped++);
+  labelled.click();
+  assert.deepEqual(reached, { target: 1, dropped: 0 }, "a label with htmlFor clicks its attached control");
+
+  const button = doc.createElement("button");
+  let clicks = 0;
+  button.addEventListener("click", () => clicks++);
+  button.disabled = true;
+  button.click();
+  assert.equal(clicks, 0);
+  second.input.disabled = true;
+  first.row.click();
+  assert.equal(first.input.checked, true, "a label of an enabled radio still works");
+  second.row.click();
+  assert.equal(second.input.checked, false, "a disabled radio takes no click");
 });
 
 test("groupedTabOpen gives the tab on true and unknown_tab on false", async (t) => {

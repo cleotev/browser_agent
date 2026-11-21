@@ -1,0 +1,1 @@
+{"events":[],"code":"stopped","message":"The user stopped the agent.","fix":"The user stopped the agent. Wait until the user resumes it in the side panel.","source":"builtin","browser":{"name":"Google Chrome","label":"Work","os":"macOS","host":"cleo-mac","profile":"Profile 1","chrome_version":"156.0.8078.80"}}

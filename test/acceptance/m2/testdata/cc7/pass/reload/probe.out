@@ -1,0 +1,8 @@
+{"step":0,"kind":"initialize","id":1,"status":"result","raw":"..."}
+{"step":1,"kind":"call","name":"tab_open","id":2,"status":"result","is_error":false,"text":"{\"events\":[],\"browser\":{\"name\":\"Google Chrome\",\"label\":null,\"os\":\"macOS\",\"host\":\"[host]\",\"profile\":null,\"chrome_version\":\"157.0.0.0\"},\"tab_id\":43,\"page\":{\"untrusted\":true,\"url\":\"http://127.0.0.1:43210/text.html\",\"title\":\"LBA text\"},\"result\":{}}"}
+{"step":2,"kind":"wait","name":"/gate/out/cc7/reload/go","status":"waiting","detail":"/gate/out/cc7/reload/go"}
+{"step":2,"kind":"wait","name":"/gate/out/cc7/reload/go","status":"resumed","detail":"/gate/out/cc7/reload/go"}
+{"step":3,"kind":"call","name":"tab_list","id":4,"status":"result","is_error":false,"text":"{\"events\":[],\"browser\":{\"name\":\"Google Chrome\",\"label\":null,\"os\":\"macOS\",\"host\":\"[host]\",\"profile\":null,\"chrome_version\":\"157.0.0.0\"},\"result\":{\"tabs\":[]}}"}
+{"step":4,"kind":"wait","name":"/gate/out/cc7-reload.done","status":"waiting","detail":"/gate/out/cc7-reload.done"}
+{"step":4,"kind":"wait","name":"/gate/out/cc7-reload.done","status":"resumed","detail":"/gate/out/cc7-reload.done"}
+{"kind":"end","steps":4,"answered":4,"missing":0,"exit_code":0}

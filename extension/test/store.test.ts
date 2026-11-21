@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { labelOk } from "../dist/store.js";
 import {
   bootWorker,
   CLIENT,
   clientGone,
   daemonHello,
   flush,
+  readFixture,
   request,
   responseTo,
   tabOpenTool,
@@ -164,6 +166,51 @@ test("lists is not stored", async (t) => {
   assert.equal(JSON.stringify(env.chrome.storage.session.data).includes("a.example"), false);
 });
 
+test("a daemon hello stores its profiles, a hello with none keeps them, and [] replaces them", async (t) => {
+  const env = await bootWorker(t);
+  const stored = () => env.chrome.storage.session.data.clients[CLIENT];
+  const withProfiles = readFixture("event_hello_daemon_profiles.json");
+
+  env.port.deliver({ ...withProfiles, client: CLIENT });
+  await flush();
+  assert.deepEqual(stored().profiles, withProfiles.profiles);
+
+  env.port.deliver(daemonHello());
+  await flush();
+  assert.deepEqual(stored().profiles, withProfiles.profiles);
+
+  env.port.deliver({ ...readFixture("event_hello_daemon_profiles_empty.json"), client: CLIENT });
+  await flush();
+  assert.deepEqual(stored().profiles, []);
+});
+
+test("a profiles entry that is not a directory and a name is dropped", async (t) => {
+  const env = await bootWorker(t);
+  const profiles = [
+    { directory: "A", name: "a" },
+    { directory: 7, name: "x" },
+    "y",
+    null,
+    { directory: "B" },
+  ];
+  env.port.deliver(daemonHello({ profiles }));
+  await flush();
+  assert.deepEqual(env.chrome.storage.session.data.clients[CLIENT].profiles, [
+    { directory: "A", name: "a" },
+  ]);
+});
+
+test("labelOk counts code points", () => {
+  const family = "👨‍👩‍👧"; // 5 code points, 8 UTF-16 units.
+  assert.equal(labelOk(""), false);
+  assert.equal(labelOk("x"), true);
+  assert.equal(labelOk("a".repeat(40)), true);
+  assert.equal(labelOk("a".repeat(41)), false);
+  assert.equal(labelOk(family.repeat(8)), true);
+  assert.equal(family.repeat(8).length, 64);
+  assert.equal(labelOk(`${family.repeat(8)}a`), false);
+});
+
 test("gone, then hello, then not gone", async (t) => {
   const env = await bootWorker(t);
   const session = env.chrome.storage.session;
@@ -256,7 +303,7 @@ test("takeTabSet returns the set and changes only that client", async (t) => {
   await store.addTab("2", 22, { windowId: 1, groupId: 8 });
   const writes = chrome.storage.session.writes;
 
-  assert.deepEqual(await store.takeTabSet("1"), [11, 12]);
+  assert.deepEqual(await store.takeTabSet("1"), { tabs: [11, 12], groupIds: [GROUP] });
 
   assert.equal(chrome.storage.session.writes, writes + 1);
   assert.deepEqual(await store.getTabSets(), { 2: [22] });
@@ -267,15 +314,26 @@ test("takeTabSet of an empty client writes nothing", async (t) => {
   const { chrome, mods } = await bootWorker(t);
   await mods.store.addTab("2", 22);
   const writes = chrome.storage.session.writes;
-  assert.deepEqual(await mods.store.takeTabSet("1"), []);
+  assert.deepEqual(await mods.store.takeTabSet("1"), { tabs: [], groupIds: [] });
   assert.equal(chrome.storage.session.writes, writes);
 });
 
 test("takeTabSet with only a group entry drops it and returns no tabs", async (t) => {
   const { chrome, mods } = await bootWorker(t);
   await mods.store.updateSession("groups", () => ({ 1: { 1: GROUP } }));
-  assert.deepEqual(await mods.store.takeTabSet("1"), []);
+  assert.deepEqual(await mods.store.takeTabSet("1"), { tabs: [], groupIds: [GROUP] });
   assert.deepEqual(chrome.storage.session.data.groups, {});
+});
+
+test("takeTabSet returns the group id of each window of the client", async (t) => {
+  const { mods } = await bootWorker(t);
+  const { store } = mods;
+  await store.addTab("1", 11, PLACE);
+  await store.addTab("1", 12, { windowId: 2, groupId: 9 });
+  await store.addTab("2", 22, { windowId: 2, groupId: 8 });
+
+  assert.deepEqual(await store.takeTabSet("1"), { tabs: [11, 12], groupIds: [GROUP, 9] });
+  assert.deepEqual(await store.getGroups(), { 2: { 2: 8 } });
 });
 
 test("addTab with a place writes the set and the group in one write", async (t) => {
@@ -380,6 +438,48 @@ test("clearTabSets removes groups and keeps client_colors", async (t) => {
   assert.deepEqual(data.client_colors, [CLIENT]);
 });
 
+// A tab with no group (spec 17.3, New tabs, D20) keeps its host only while it is in a set.
+test("addTab with a host lists the tab in popups and writes no group, and each way out of a set drops the host", async (t) => {
+  const { chrome, mods } = await bootWorker(t);
+  const { store } = mods;
+  const { data } = chrome.storage.session;
+  await store.addTab(CLIENT, 12, { host: "127.0.0.1:8765" });
+  await store.addTab(CLIENT, 13, { host: "localhost:9000" });
+  await store.addTab("777", 14, { host: "[::1]:8765" });
+  assert.deepEqual(await store.getTabSets(), { [CLIENT]: [12, 13], 777: [14] });
+  assert.deepEqual(await store.getGroups(), {});
+  assert.deepEqual(data.popups, { 12: "127.0.0.1:8765", 13: "localhost:9000", 14: "[::1]:8765" });
+
+  assert.equal(await store.removeTab(12), CLIENT);
+  assert.deepEqual(data.popups, { 13: "localhost:9000", 14: "[::1]:8765" });
+  assert.deepEqual((await store.takeTabSet(CLIENT)).tabs, [13]);
+  assert.deepEqual(data.popups, { 14: "[::1]:8765" });
+  await store.clearTabSets();
+  assert.equal("popups" in chrome.storage.session.data, false);
+});
+
+test("removeTab of a grouped tab leaves the hosts of others alone", async (t) => {
+  const { chrome, mods } = await bootWorker(t);
+  const { store } = mods;
+  await store.addTab(CLIENT, 12, PLACE);
+  await store.addTab(CLIENT, 13, { host: "127.0.0.1:8765" });
+  await store.removeTab(12);
+  assert.deepEqual(chrome.storage.session.data.popups, { 13: "127.0.0.1:8765" });
+});
+
+test("setPopupHost changes a stored host, and writes nothing for a tab with no host or the same host", async (t) => {
+  const { chrome, mods } = await bootWorker(t);
+  const { store } = mods;
+  await store.addTab(CLIENT, 13, { host: "127.0.0.1:8765" });
+  await store.setPopupHost(13, "localhost:9000");
+  assert.deepEqual(chrome.storage.session.data.popups, { 13: "localhost:9000" });
+  const { writes } = chrome.storage.session;
+  await store.setPopupHost(13, "localhost:9000");
+  await store.setPopupHost(12, "other.example");
+  assert.equal(chrome.storage.session.writes, writes);
+  assert.deepEqual(chrome.storage.session.data.popups, { 13: "localhost:9000" });
+});
+
 test("colorIndex follows arrival and not the number order of pids", async (t) => {
   const { mods } = await bootWorker(t);
   const { store } = mods;
@@ -410,6 +510,7 @@ test("readBadgeInputs gives empty defaults", async (t) => {
     gone: [],
     clients: {},
     prompts: {},
+    stopped: false,
   });
 });
 

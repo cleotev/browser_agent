@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"os"
 	"os/exec"
@@ -134,6 +135,16 @@ func socketPath(t *testing.T) string {
 	p, err := paths.SocketPath(os.Getpid())
 	if err != nil {
 		t.Fatalf("socket path: %v", err)
+	}
+	return p
+}
+
+// pairingPath returns the pairing file of the current root.
+func pairingPath(t *testing.T) string {
+	t.Helper()
+	p, err := paths.PairingPath()
+	if err != nil {
+		t.Fatalf("pairing path: %v", err)
 	}
 	return p
 }
@@ -532,15 +543,18 @@ func (f *fakeHost) nextStatus(t *testing.T) proto.Envelope {
 // is the shared fixture, so these tests read the shape the extension sends.
 func (f *fakeHost) sendStatus(t *testing.T, reqID, id string) {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join(schemaDir, "fixtures", "valid", "results", "browser_status.json"))
-	if err != nil {
-		t.Fatalf("fixture: %v", err)
-	}
+	f.sendStatusWith(t, reqID, id, nil)
+}
+
+// sendStatusWith is sendStatus with the keys of extra added to the result.
+func (f *fakeHost) sendStatusWith(t *testing.T, reqID, id string, extra map[string]any) {
+	t.Helper()
 	var result map[string]any
-	if err := json.Unmarshal(raw, &result); err != nil {
+	if err := json.Unmarshal(fixtureFile(t, "results", "browser_status.json"), &result); err != nil {
 		t.Fatalf("fixture: %v", err)
 	}
 	result["browser_id"] = id
+	maps.Copy(result, extra)
 	e, err := proto.NewResponseOK(reqID, result)
 	if err != nil {
 		t.Fatalf("response: %v", err)

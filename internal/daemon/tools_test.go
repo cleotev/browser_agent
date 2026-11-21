@@ -4,21 +4,31 @@ import (
 	"context"
 	"encoding/json"
 	"maps"
+	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/cleotev/browser_agent/internal/config"
 	"github.com/cleotev/browser_agent/internal/proto"
 )
 
-// allTools are the seven names of spec 17.1, sorted.
-var allTools = []string{"browser_launch", "browser_status", "navigate", "page_text", "tab_close", "tab_list", "tab_open"}
+// allTools are the seven names of spec 17.1 and the five of spec 17.3, sorted.
+var allTools = []string{"act", "browser_launch", "browser_status", "find", "navigate", "page_text", "read_page",
+	"screenshot", "tab_close", "tab_list", "tab_open", "wait_for"}
+
+// toolsWithout returns allTools without names.
+func toolsWithout(names ...string) []string {
+	return slices.DeleteFunc(slices.Clone(allTools), func(n string) bool { return slices.Contains(names, n) })
+}
 
 func TestToolNames(t *testing.T) {
-	got := slices.Sorted(maps.Keys(buildTools(true)))
+	got := slices.Sorted(maps.Keys(buildTools(allOn)))
 	if !slices.Equal(got, allTools) {
 		t.Errorf("tools = %v, want %v", got, allTools)
 	}
@@ -30,9 +40,32 @@ func TestToolNames(t *testing.T) {
 	for _, f := range files {
 		stems = append(stems, strings.TrimSuffix(filepath.Base(f), ".json"))
 	}
-	slices.Sort(stems)
-	if !slices.Equal(stems, allTools) {
-		t.Errorf("result fixtures = %v, want %v", stems, allTools)
+	for _, name := range allTools {
+		if !slices.Contains(stems, name) {
+			t.Errorf("no results/%s.json", name)
+		}
+	}
+	// The fixture runners of internal/proto fail a results file with no
+	// result_<tool> def, so equal sets keep each results file on a known tool.
+	data, err := os.ReadFile(filepath.Join(schemaDir, "messages.schema.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var schema struct {
+		Defs map[string]json.RawMessage `json:"$defs"`
+	}
+	if err := json.Unmarshal(data, &schema); err != nil {
+		t.Fatal(err)
+	}
+	var defs []string
+	for name := range schema.Defs {
+		if tool, ok := strings.CutPrefix(name, "result_"); ok {
+			defs = append(defs, tool)
+		}
+	}
+	slices.Sort(defs)
+	if !slices.Equal(defs, allTools) {
+		t.Errorf("result defs of the schema = %v, want %v", defs, allTools)
 	}
 }
 
@@ -48,7 +81,7 @@ func TestTabToolsUseForward(t *testing.T) {
 }
 
 func TestToolSchemas(t *testing.T) {
-	for name, def := range buildTools(true) {
+	for name, def := range buildTools(allOn) {
 		t.Run(name, func(t *testing.T) {
 			var s map[string]any
 			if err := json.Unmarshal(def.schema, &s); err != nil {
@@ -72,11 +105,12 @@ func TestToolSchemas(t *testing.T) {
 				p, ok := props[f.name].(map[string]any)
 				if !ok {
 					t.Errorf("field %s is not in properties", f.name)
+					continue
 				}
-				low, high := f.kind.bounds()
-				if p["type"] == "integer" && (p["minimum"] != float64(low) || p["maximum"] != float64(high)) {
-					t.Errorf("field %s has bounds %v to %v, want %d to %d", f.name, p["minimum"], p["maximum"], low, high)
+				if p["description"] != f.desc {
+					t.Errorf("field %s has description %v", f.name, p["description"])
 				}
+				wantFieldSchema(t, f, p)
 				if f.required {
 					required = append(required, f.name)
 				}
@@ -92,20 +126,73 @@ func TestToolSchemas(t *testing.T) {
 	}
 }
 
-func TestLaunchFalseDropsTool(t *testing.T) {
-	tools := buildTools(false)
-	if len(tools) != 6 {
-		t.Errorf("got %d tools, want 6", len(tools))
+// wantFieldSchema fails unless p, the decoded schema of f, has the type and the
+// bounds of the kind and parameters of f.
+func wantFieldSchema(t *testing.T, f field, p map[string]any) {
+	t.Helper()
+	words := func(v any) []string {
+		var out []string
+		for _, w := range v.([]any) {
+			out = append(out, w.(string))
+		}
+		return out
 	}
-	if _, ok := tools["browser_launch"]; ok {
-		t.Error("browser_launch is in the tools with launch false")
+	bad := false
+	switch f.kind {
+	case kindTabID, kindInteger:
+		bad = p["type"] != "integer" || p["minimum"] != float64(f.low) || p["maximum"] != float64(f.high)
+	case kindText:
+		_, hasMin := p["minLength"]
+		_, hasMax := p["maxLength"]
+		bad = p["type"] != "string" || hasMin != (f.low > 0) || hasMax != (f.high > 0) ||
+			(hasMin && p["minLength"] != float64(f.low)) || (hasMax && p["maxLength"] != float64(f.high))
+	case kindEnum:
+		bad = p["type"] != "string" || !slices.Equal(words(p["enum"]), f.words)
+	case kindEnumSet:
+		items, _ := p["items"].(map[string]any)
+		bad = p["type"] != "array" || p["uniqueItems"] != true || items["type"] != "string" || !slices.Equal(words(items["enum"]), f.words)
+	case kindRef:
+		bad = p["type"] != "string" || p["pattern"] != refPattern.String()
+	case kindPoint:
+		props, _ := p["properties"].(map[string]any)
+		number := map[string]any{"type": "number", "minimum": 0.0, "maximum": float64(maxPoint)}
+		bad = p["type"] != "object" || p["additionalProperties"] != false || !reflect.DeepEqual(p["required"], []any{"x", "y"}) ||
+			!reflect.DeepEqual(props, map[string]any{"x": number, "y": number})
+	case kindKey:
+		bad = p["type"] != "string" || p["minLength"] != 1.0
+	case kindBoolean:
+		bad = p["type"] != "boolean"
+	case kindURL, kindHistoryURL:
+		bad = p["type"] != "string" || len(p) != 2
+	}
+	if bad {
+		t.Errorf("field %s has schema %v", f.name, p)
+	}
+}
+
+// TestBuildToolsSettings is spec 17.3 (Screenshots) and the launch switch of M1:
+// 12 tools with both on, 11 with one off, and 10 with both off.
+func TestBuildToolsSettings(t *testing.T) {
+	for _, tt := range []struct {
+		launch, screenshots bool
+		want                []string
+	}{
+		{true, true, allTools},
+		{true, false, toolsWithout("screenshot")},
+		{false, true, toolsWithout("browser_launch")},
+		{false, false, toolsWithout("browser_launch", "screenshot")},
+	} {
+		got := slices.Sorted(maps.Keys(buildTools(config.Settings{Launch: tt.launch, Screenshots: tt.screenshots})))
+		if !slices.Equal(got, tt.want) {
+			t.Errorf("launch %v, screenshots %v: tools = %v, want %v", tt.launch, tt.screenshots, got, tt.want)
+		}
 	}
 }
 
 // TestToolListUnder3000Tokens uses the estimate of 4 characters for each token.
 func TestToolListUnder3000Tokens(t *testing.T) {
 	var list []map[string]any
-	for name, def := range buildTools(true) {
+	for name, def := range buildTools(allOn) {
 		list = append(list, map[string]any{"name": name, "description": def.desc, "inputSchema": def.schema})
 	}
 	raw, err := proto.EncodeValue(list)
@@ -117,6 +204,82 @@ func TestToolListUnder3000Tokens(t *testing.T) {
 	}
 }
 
+// TestQuietTools is spec 17.3, field rule 7: act, navigate, and wait_for forward
+// quiet_ms, and only act takes it in a call.
+func TestQuietTools(t *testing.T) {
+	var quiet, takes []string
+	for _, def := range toolTable {
+		if def.quiet {
+			quiet = append(quiet, def.name)
+		}
+		if slices.ContainsFunc(def.fields, func(f field) bool { return f.name == "quiet_ms" }) {
+			takes = append(takes, def.name)
+		}
+	}
+	slices.Sort(quiet)
+	if !slices.Equal(quiet, []string{"act", "navigate", "wait_for"}) {
+		t.Errorf("quiet tools = %v", quiet)
+	}
+	if !slices.Equal(takes, []string{"act"}) {
+		t.Errorf("tools with a quiet_ms field = %v", takes)
+	}
+}
+
+func TestWithQuietMS(t *testing.T) {
+	for _, tt := range []struct {
+		raw  string
+		ms   int
+		want string
+	}{
+		{`{}`, 1500, `{"quiet_ms":1500}`},
+		{`{"tab_id":1}`, 0, `{"quiet_ms":0,"tab_id":1}`},
+		{`{"action":"click","quiet_ms":250,"ref":"e1","tab_id":1}`, 700, `{"action":"click","quiet_ms":250,"ref":"e1","tab_id":1}`},
+		{`{"quiet_ms":0,"tab_id":1}`, 700, `{"quiet_ms":0,"tab_id":1}`},
+		{`{"tab_id":9007199254740991,"url":"http://a/?x=<1>&y=2"}`, 700, `{"quiet_ms":700,"tab_id":9007199254740991,"url":"http://a/?x=<1>&y=2"}`},
+		{`{"point":{"x":1.50,"y":2},"tab_id":1}`, 1, `{"point":{"x":1.50,"y":2},"quiet_ms":1,"tab_id":1}`},
+	} {
+		if got := withQuietMS(json.RawMessage(tt.raw), tt.ms); string(got) != tt.want {
+			t.Errorf("withQuietMS(%s, %d) = %s, want %s", tt.raw, tt.ms, got, tt.want)
+		}
+	}
+}
+
+// TestSchemaAgreesWithCheck runs each field of the table on the samples: a value
+// that the check passes passes the schema. The schema refuses exactly what the
+// check refuses, apart from what a schema cannot say: a key name, and the integer
+// forms -0 and 1e2.
+func TestSchemaAgreesWithCheck(t *testing.T) {
+	for _, def := range buildTools(allOn) {
+		for _, f := range def.fields {
+			raw, err := proto.EncodeValue(f.schema())
+			if err != nil {
+				t.Fatal(err)
+			}
+			var s jsonschema.Schema
+			if err := json.Unmarshal(raw, &s); err != nil {
+				t.Fatal(err)
+			}
+			rs, err := s.Resolve(nil)
+			if err != nil {
+				t.Fatalf("%s.%s: %v", def.name, f.name, err)
+			}
+			for _, value := range auditSamples {
+				var v any
+				if err := json.Unmarshal([]byte(value), &v); err != nil {
+					t.Fatal(err)
+				}
+				schemaOK := rs.Validate(v) == nil
+				checkOK := checkField(f, []byte(value), new(checkedArgs)) == nil
+				integer := f.kind == kindTabID || f.kind == kindInteger
+				exact := f.kind != kindKey && !(integer && (value == "-0" || value == "1e2"))
+				if checkOK && !schemaOK || exact && checkOK != schemaOK {
+					t.Errorf("%s.%s %s: check %v, schema %v", def.name, f.name, value, checkOK, schemaOK)
+				}
+			}
+		}
+	}
+}
+
 func TestOverrideEntryWins(t *testing.T) {
 	called := false
 	toolOverrides["tab_list"] = func(*Daemon, context.Context, checkedArgs, *mcp.CallToolRequest) toolOutcome {
@@ -124,7 +287,7 @@ func TestOverrideEntryWins(t *testing.T) {
 		return toolOutcome{}
 	}
 	t.Cleanup(func() { delete(toolOverrides, "tab_list") })
-	buildTools(true)["tab_list"].handler(nil, context.Background(), checkedArgs{}, nil)
+	buildTools(allOn)["tab_list"].handler(nil, context.Background(), checkedArgs{}, nil)
 	if !called {
 		t.Error("the override did not run")
 	}

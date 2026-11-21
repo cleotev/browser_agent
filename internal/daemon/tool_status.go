@@ -11,8 +11,8 @@ import (
 	"github.com/cleotev/browser_agent/internal/proto"
 )
 
-// permissionsNone is the only value of the permissions key in M1.
-const permissionsNone = "none (M1)"
+// permissionsLoopback is the only value of the permissions key in M2.1 (spec 17.3, Guard, item 4).
+const permissionsLoopback = "loopback only (M2.1)"
 
 // groupItem is the agent tabs of a client in one window.
 type groupItem struct {
@@ -29,13 +29,15 @@ type statusFields struct {
 	Group            []groupItem `json:"group"`
 	Permissions      string      `json:"permissions"`
 	Started          *bool       `json:"started,omitempty"`
+	Stopped          *bool       `json:"stopped,omitempty"`
 }
 
 // statusReply is the inner browser_status result. group is apart from statusResult,
 // so a bad group cannot change the table.
 type statusReply struct {
 	statusResult
-	Group []groupItem `json:"group"`
+	Group   []groupItem `json:"group"`
+	Stopped *bool       `json:"stopped"` // Set while the user has stopped the agent (spec 17.3, Stop, item 3).
 }
 
 func init() { toolOverrides["browser_status"] = (*Daemon).browserStatus }
@@ -44,7 +46,8 @@ func (d *Daemon) browserStatus(ctx context.Context, args checkedArgs, _ *mcp.Cal
 	return statusOutcome(d.Call(ctx, "browser_status", args.Raw), nil)
 }
 
-// statusOutcome composes a browser_status reply. A nil started leaves that key out.
+// statusOutcome composes a browser_status reply. A nil started leaves that key out,
+// and so does a reply with no stopped.
 // The outer answer can be newer than the table, because a failed inner status
 // leaves the table empty, so its header fields win. A reply that failed or that
 // compose would refuse passes as it is.
@@ -69,8 +72,9 @@ func statusOutcome(reply Reply, started *bool) toolOutcome {
 		ProtocolVersion:  proto.ProtocolVersion,
 		ExtensionVersion: cmp.Or(s.ExtensionVersion, b.ExtensionVersion),
 		Group:            s.Group,
-		Permissions:      permissionsNone,
+		Permissions:      permissionsLoopback,
 		Started:          started,
+		Stopped:          s.Stopped,
 	})
 	return toolOutcome{Reply: reply, Result: result}
 }

@@ -1,0 +1,2 @@
+{"event":"start","ts":1763400000.1,"id":"t4-decline-2","client":"g1-t4-decline","client_path":"/gate/bin/probe","tool":"browser_launch","url":"","args":{"profile":"Profile 1"}}
+{"event":"end","ts":1763400000.2,"id":"t4-decline-2","client":"g1-t4-decline","client_path":"/gate/bin/probe","tool":"browser_launch","url":"","ms":120,"code":"bind_declined","method":"","masked":false,"cdp":[]}

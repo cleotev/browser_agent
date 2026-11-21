@@ -1,0 +1,1 @@
+[{"call":"tab_open","args":{"url":"http://127.0.0.1:43210/m2/click.html"},"timeout":"40s","save":"tab"},{"method":"tools/list","timeout":"30s","save":"tools"},{"call":"screenshot","args":{"tab_id":"$tab.tab_id","max_width":640},"timeout":"40s","save":"shot"},{"call":"act","args":{"tab_id":"$tab.tab_id","action":"click","point":{"x":22,"y":13}},"timeout":"40s","save":"click"}]

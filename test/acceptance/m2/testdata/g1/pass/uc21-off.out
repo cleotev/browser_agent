@@ -1,0 +1,2 @@
+{"step":1,"kind":"method","name":"tools/list","id":2,"status":"result","raw":"{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"tools\":[{\"name\":\"browser_launch\"},{\"name\":\"browser_status\"},{\"name\":\"tab_open\"},{\"name\":\"tab_close\"},{\"name\":\"tab_list\"},{\"name\":\"navigate\"},{\"name\":\"page_text\"},{\"name\":\"read_page\"},{\"name\":\"find\"},{\"name\":\"act\"},{\"name\":\"wait_for\"}]}}"}
+{"kind":"end","steps":1,"answered":1,"missing":0,"exit_code":0}

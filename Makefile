@@ -4,7 +4,8 @@ EXT_PRESENT := $(wildcard extension/package.json)
 EXT_STAMP := extension/node_modules/.stamp
 
 .PHONY: build test vet gate-tools gate-awake gate-preflight gate-lba gate-run-tools \
-	acceptance-chrome acceptance-lifecycle investigate-tool investigate toolsize
+	acceptance-chrome acceptance-lifecycle investigate-tool investigate investigate-m2 toolsize \
+	acceptance-m2 acceptance-m2-lifecycle
 
 # Each target installs through a sub-make and runs tsc, so two targets under -j
 # would empty node_modules and write dist/ under each other.
@@ -58,8 +59,11 @@ gate-lba:
 	mkdir -p "$(GATE_BIN)"
 	go build -tags lbatest -o "$(GATE_BIN)/lba" ./cmd/lba
 
+# The verdict tools of the M2.1 chain scripts are in test/acceptance/m2/cmd, one for
+# each claim. A chain script builds nothing, so each tool must be in M1_BIN.
 gate-run-tools: build gate-tools gate-lba
 	go build -o "$(GATE_BIN)/" ./test/probe ./test/server
+	go build -o "$(GATE_BIN)/" ./test/acceptance/m2/cmd/...
 
 # G1. It starts a scratch Chrome, so it is not part of test. Run gate-preflight first.
 acceptance-chrome: gate-awake gate-run-tools
@@ -85,6 +89,24 @@ investigate-tool:
 # does.
 investigate: gate-awake gate-preflight gate-run-tools investigate-tool
 	M1_BIN="$(GATE_BIN)" test/investigate/run.sh $(if $(filter 1,$(GATE_DRY_RUN)),--dry-run)
+
+# The M2.1 investigation of spec 17.3 (#123). It starts scratch Chromes, so it is not part
+# of test. It reads GATE_DRY_RUN as investigate does, so a dry preflight never leads to a
+# real run.
+investigate-m2: gate-awake gate-preflight gate-run-tools
+	M1_BIN="$(GATE_BIN)" test/investigate/m2/run.sh $(if $(filter 1,$(GATE_DRY_RUN)),--dry-run)
+
+# G1 of M2.1 (#146): the rows of m2_chrome.sh, then the chain scripts CC1, CC2, CC3, and
+# CC6. It starts scratch Chromes, so it is not part of test. The preflight comes first
+# after the hold. Row UC32 runs investigate toolsize. It reads GATE_DRY_RUN as investigate
+# does, so a dry preflight never leads to a real run.
+acceptance-m2: gate-awake gate-preflight gate-run-tools investigate-tool
+	M1_BIN="$(GATE_BIN)" test/acceptance/m2_chrome.sh $(if $(filter 1,$(GATE_DRY_RUN)),--dry-run)
+
+# G2 of M2.1 (#146), after G1: the rows of m2_lifecycle.sh, then the chain scripts CC4,
+# CC5, and CC7. It starts scratch Chromes, so it is not part of test.
+acceptance-m2-lifecycle: gate-awake gate-run-tools
+	M1_BIN="$(GATE_BIN)" test/acceptance/m2_lifecycle.sh $(if $(filter 1,$(GATE_DRY_RUN)),--dry-run)
 
 # No Chrome and no swiftc.
 toolsize: investigate-tool gate-lba

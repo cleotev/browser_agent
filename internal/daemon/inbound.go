@@ -34,8 +34,9 @@ func (d *Daemon) readLoop(l *link) {
 }
 
 // inbound routes one message from a host. It never blocks, so a slow call cannot
-// hold the read loop. Messages it does not name are ignored, group_lost among
-// them until M2.
+// hold the read loop. Messages it does not name are ignored. The host sends an
+// event with a client only to that client's socket, and one with no client, such
+// as bind_pick, to every daemon.
 func (d *Daemon) inbound(l *link, e proto.Envelope) {
 	switch e.Type {
 	case proto.TypeResponse:
@@ -51,8 +52,16 @@ func (d *Daemon) inbound(l *link, e proto.Envelope) {
 			}
 		case proto.EventBindResult:
 			d.onBindResult(e)
+		case proto.EventBindPick:
+			d.onBindPick(l, e)
 		case proto.EventDebuggerDetached:
 			d.events.push(l, e)
+		case proto.EventGroupLost:
+			// One with no client names no client of this daemon, and the MCP event
+			// needs a tab id.
+			if e.Client != "" && len(e.TabIDs) > 0 {
+				d.events.push(l, e)
+			}
 		}
 	}
 }

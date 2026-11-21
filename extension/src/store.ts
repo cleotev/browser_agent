@@ -1,7 +1,13 @@
 // Worker state in chrome.storage. The worker's memory is only a cache, because
 // Chrome can stop the worker at any time. Only the worker writes here.
 
-import type { ControlBindPrompt, EventBindResult, EventHelloDaemon } from "./proto.js";
+import type {
+  ActAction,
+  ControlBindPrompt,
+  EventBindResult,
+  EventHelloDaemon,
+  Profile,
+} from "./proto.js";
 
 export const STORAGE_KEYS = {
   browserId: "browser_id",
@@ -14,6 +20,9 @@ export const STORAGE_KEYS = {
   prompts: "prompts",
   promptWindow: "prompt_window",
   callRing: "call_ring",
+  popups: "popups",
+  stopped: "stopped",
+  shortcut: "shortcut",
 } as const;
 
 // What the badge reads, and so the keys whose change repaints it. The other keys
@@ -23,6 +32,7 @@ export const BADGE_KEYS = [
   STORAGE_KEYS.gone,
   STORAGE_KEYS.clients,
   STORAGE_KEYS.prompts,
+  STORAGE_KEYS.stopped,
 ] as const;
 
 // What the side panel reads, and so the keys whose change repaints it.
@@ -33,6 +43,9 @@ export const PANEL_KEYS = [
   STORAGE_KEYS.hostError,
   STORAGE_KEYS.prompts,
   STORAGE_KEYS.callRing,
+  STORAGE_KEYS.popups,
+  STORAGE_KEYS.stopped,
+  STORAGE_KEYS.shortcut,
 ] as const;
 
 // The panel names its window in the port name, because a side-panel context has
@@ -42,12 +55,23 @@ export const PANEL_PORT_PREFIX = "lba-panel:";
 // The name of a client with no record, as after a tab_open before the first hello.
 export const UNKNOWN_CLIENT = "unknown";
 
+// The toolbar menu item and the command of the kill switch (spec 17.3, Stop, item 1).
+export const STOP_COMMAND = "stop-agent";
+
+// The text of the stop-agent shortcut in a commands.getAll list, empty when it has no
+// key (spec 17.3, Stop, item 7).
+export function shortcutOf(commands: chrome.commands.Command[]): string {
+  return commands.find(({ name }) => name === STOP_COMMAND)?.shortcut ?? "";
+}
+
 export interface ClientRecord {
   client_name: string;
   client_path: string;
   label: string | null;
   profile_directory: string | null;
   paired: boolean;
+  // The profiles of the last hello that had them (spec 17.3, Profile pick, item 1).
+  profiles?: Profile[];
 }
 
 export interface ClientUpdate {
@@ -63,7 +87,7 @@ export interface HostError {
 
 export type HelloFields = Pick<
   EventHelloDaemon,
-  "client_name" | "client_path" | "label" | "profile_directory" | "paired"
+  "client_name" | "client_path" | "label" | "profile_directory" | "paired" | "profiles"
 >;
 
 // Client, then window id, then group id.
@@ -72,6 +96,12 @@ export type Groups = Record<string, Record<string, number>>;
 interface TabPlace {
   windowId: number;
   groupId: number;
+}
+
+// A tab with no group: a popup where Chrome refused the group (spec 17.3, New tabs,
+// D20). The panel lists it by the host of its URL.
+interface PopupPlace {
+  host: string;
 }
 
 type BindArgs = ControlBindPrompt["args"];
@@ -93,11 +123,40 @@ export interface PromptAnswerMessage {
   answer: EventBindResult["answer"];
 }
 
+// The stop state (spec 17.3, Stop, item 2): the time of the Stop. It holds for all
+// clients until Resume.
+export interface StopState {
+  at: number;
+}
+
+// A press of the Stop or the Resume button of the side panel, for the worker.
+export interface StopMessage {
+  type: "stop_agent" | "resume_agent";
+}
+
+// A pick of the side panel, for the worker to send as a bind_pick.
+export interface BindPickMessage {
+  type: "bind_pick";
+  profile_directory: string;
+  label: string;
+}
+
+const LABEL_MAX = 40; // $defs/label maxLength in schema/messages.schema.json.
+
+// The label rule of the pick (spec 17.3, Profile pick, item 2), in code points, as
+// the schema maxLength and the daemon count them.
+export function labelOk(label: string): boolean {
+  const length = [...label].length;
+  return length >= 1 && length <= LABEL_MAX;
+}
+
+// `action` is only on an act (spec 17.3, UI state C1). An entry still holds no args.
 export interface CallEntry {
   id: string;
   client: string;
   client_name: string;
   tool: string;
+  action?: ActAction;
   site: string;
   started_at: number;
   ended_at: number | null;
@@ -107,6 +166,7 @@ export interface CallEntry {
 
 export type Clients = Record<string, ClientRecord>;
 type TabSets = Record<string, number[]>;
+type Popups = Record<string, string>; // The host of each tab with no group, by tab id.
 export type Prompts = Record<string, PromptRecord>; // By browser id.
 
 export interface BadgeInputs {
@@ -114,6 +174,7 @@ export interface BadgeInputs {
   gone: string[];
   clients: Clients;
   prompts: Prompts;
+  stopped: boolean;
 }
 
 interface SessionItems {
@@ -124,6 +185,9 @@ interface SessionItems {
   [STORAGE_KEYS.groups]: Groups;
   [STORAGE_KEYS.prompts]: Prompts;
   [STORAGE_KEYS.callRing]: CallEntry[];
+  [STORAGE_KEYS.popups]: Popups;
+  [STORAGE_KEYS.stopped]: StopState;
+  [STORAGE_KEYS.shortcut]: string;
 }
 
 export type PanelInputs = Partial<Pick<SessionItems, (typeof PANEL_KEYS)[number]>>;
@@ -189,10 +253,24 @@ export function updateRing(
   });
 }
 
+// Frames are not checked against the schema here, so an entry that is not a
+// directory and a name drops out and cannot break the panel. A value that is not a
+// list is no list.
+function profilesOf(value: unknown): Profile[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  return value.flatMap((entry: unknown) => {
+    const { directory, name } = (entry ?? {}) as Partial<Record<keyof Profile, unknown>>;
+    return typeof directory === "string" && typeof name === "string" ? [{ directory, name }] : [];
+  });
+}
+
+// A list in the hello replaces the stored one, also an empty list, and a hello with
+// no list keeps it, as with the label.
 export function upsertClient(client: string, hello: HelloFields): Promise<ClientUpdate> {
   return enqueue(async () => {
     const { clients = {}, gone = [] } = await readItems(STORAGE_KEYS.clients, STORAGE_KEYS.gone);
     const previous = clients[client] ?? null;
+    const profiles = profilesOf(hello.profiles) ?? previous?.profiles;
     const record: ClientRecord = {
       client_name: hello.client_name,
       client_path: hello.client_path,
@@ -202,6 +280,7 @@ export function upsertClient(client: string, hello: HelloFields): Promise<Client
           ? (previous?.profile_directory ?? null)
           : hello.profile_directory,
       paired: hello.paired ?? previous?.paired ?? false,
+      ...(profiles === undefined ? {} : { profiles }),
     };
     await chrome.storage.session.set({
       [STORAGE_KEYS.clients]: { ...clients, [client]: record },
@@ -215,23 +294,49 @@ export function getClients(): Promise<Record<string, ClientRecord>> {
   return enqueue(async () => (await readSession<Clients>(STORAGE_KEYS.clients)) ?? {});
 }
 
+// The live clients: each client that is not gone, in the key order of clients.
+export function liveIds(clients: Clients, gone: string[]): string[] {
+  return Object.keys(clients).filter((id) => !gone.includes(id));
+}
+
+// Whether a daemon can hear a pick: a client that is not gone.
+export function hasLiveClient(): Promise<boolean> {
+  return enqueue(async () => {
+    const { clients = {}, gone = [] } = await readItems(STORAGE_KEYS.clients, STORAGE_KEYS.gone);
+    return liveIds(clients, gone).length > 0;
+  });
+}
+
 // The gone check and the write share one step, so a client_gone cannot land
 // between them (spec 17.1, Tabs and groups, item 7). `place` shares it too, so a
-// group id never outlives its set. A tab already in the set still writes `place`.
-export function addTab(client: string, tabId: number, place?: TabPlace): Promise<boolean> {
+// group id or a host never outlives its set. A tab already in the set still writes
+// `place`.
+export function addTab(
+  client: string,
+  tabId: number,
+  place?: TabPlace | PopupPlace,
+): Promise<boolean> {
   return enqueue(async () => {
     const {
       gone = [],
       tab_sets: sets = {},
       groups = {},
-    } = await readItems(STORAGE_KEYS.gone, STORAGE_KEYS.tabSets, STORAGE_KEYS.groups);
+      popups = {},
+    } = await readItems(
+      STORAGE_KEYS.gone,
+      STORAGE_KEYS.tabSets,
+      STORAGE_KEYS.groups,
+      STORAGE_KEYS.popups,
+    );
     if (gone.includes(client)) return false;
     const tabs = sets[client] ?? [];
     const items: Partial<SessionItems> = {};
     if (!tabs.includes(tabId)) {
       items[STORAGE_KEYS.tabSets] = { ...sets, [client]: [...tabs, tabId] };
     }
-    if (place !== undefined) {
+    if (place !== undefined && "host" in place) {
+      items[STORAGE_KEYS.popups] = { ...popups, [tabId]: place.host };
+    } else if (place !== undefined) {
       const windows = { ...groups[client], [place.windowId]: place.groupId };
       items[STORAGE_KEYS.groups] = { ...groups, [client]: windows };
     }
@@ -240,16 +345,38 @@ export function addTab(client: string, tabId: number, place?: TabPlace): Promise
   });
 }
 
+// The hosts of the tabs that leave the sets, or null when none has one.
+function withoutHosts(popups: Popups, tabIds: number[]): Popups | null {
+  const left = Object.entries(popups).filter(([tabId]) => !tabIds.includes(Number(tabId)));
+  return left.length === Object.keys(popups).length ? null : Object.fromEntries(left);
+}
+
 export function removeTab(tabId: number): Promise<string | null> {
   return enqueue(async () => {
-    const sets = (await readSession<TabSets>(STORAGE_KEYS.tabSets)) ?? {};
+    const { tab_sets: sets = {}, popups = {} } = await readItems(
+      STORAGE_KEYS.tabSets,
+      STORAGE_KEYS.popups,
+    );
     const owner = ownerIn(sets, tabId);
     if (owner === null) return null;
     const tabs = sets[owner].filter((id) => id !== tabId);
     if (tabs.length > 0) sets[owner] = tabs;
     else delete sets[owner];
-    await chrome.storage.session.set({ [STORAGE_KEYS.tabSets]: sets });
+    const hosts = withoutHosts(popups, [tabId]);
+    await chrome.storage.session.set({
+      [STORAGE_KEYS.tabSets]: sets,
+      ...(hosts === null ? {} : { [STORAGE_KEYS.popups]: hosts }),
+    });
     return owner;
+  });
+}
+
+// A URL change of a tab with no group. It writes only a host that is still stored.
+export function setPopupHost(tabId: number, host: string): Promise<void> {
+  return enqueue(async () => {
+    const popups = (await readSession<Popups>(STORAGE_KEYS.popups)) ?? {};
+    if (!(tabId in popups) || popups[tabId] === host) return;
+    await chrome.storage.session.set({ [STORAGE_KEYS.popups]: { ...popups, [tabId]: host } });
   });
 }
 
@@ -265,30 +392,63 @@ export async function ownerOf(tabId: number): Promise<string | null> {
   return ownerIn(await getTabSets(), tabId);
 }
 
-// One step, so that a hello cannot land between the read and the drop.
-export function takeTabSet(client: string): Promise<number[]> {
+export interface TakenSet {
+  tabs: number[];
+  groupIds: number[];
+}
+
+// One step, so that a hello cannot land between the read and the drop. The group ids
+// go out too, because the client's groups get the orphan title (spec 17.3, Orphans).
+export function takeTabSet(client: string): Promise<TakenSet> {
   return enqueue(async () => {
-    const { tab_sets: sets = {}, groups = {} } = await readItems(
-      STORAGE_KEYS.tabSets,
-      STORAGE_KEYS.groups,
-    );
+    const {
+      tab_sets: sets = {},
+      groups = {},
+      popups = {},
+    } = await readItems(STORAGE_KEYS.tabSets, STORAGE_KEYS.groups, STORAGE_KEYS.popups);
     const tabs = sets[client];
-    if (tabs === undefined && groups[client] === undefined) return [];
+    const windows = groups[client];
+    if (tabs === undefined && windows === undefined) return { tabs: [], groupIds: [] };
     delete sets[client];
     delete groups[client];
+    const hosts = withoutHosts(popups, tabs ?? []);
     await chrome.storage.session.set({
       [STORAGE_KEYS.tabSets]: sets,
       [STORAGE_KEYS.groups]: groups,
+      ...(hosts === null ? {} : { [STORAGE_KEYS.popups]: hosts }),
     });
-    return tabs ?? [];
+    return { tabs: tabs ?? [], groupIds: Object.values(windows ?? {}) };
   });
 }
 
-// A group is only the form of the set, so its ids go with the sets.
+// A group and a host are only the form of the set, so they go with the sets.
 export function clearTabSets(): Promise<void> {
   return enqueue(() =>
-    chrome.storage.session.remove([STORAGE_KEYS.tabSets, STORAGE_KEYS.groups]),
+    chrome.storage.session.remove([
+      STORAGE_KEYS.tabSets,
+      STORAGE_KEYS.groups,
+      STORAGE_KEYS.popups,
+    ]),
   );
+}
+
+export interface GroupInputs {
+  groups: Groups;
+  clients: Clients;
+  sets: TabSets;
+}
+
+// One get, so that a teardown reads the groups of each client in one step before the
+// clear.
+export function readGroupInputs(): Promise<GroupInputs> {
+  return enqueue(async () => {
+    const {
+      groups = {},
+      clients = {},
+      tab_sets: sets = {},
+    } = await readItems(STORAGE_KEYS.groups, STORAGE_KEYS.clients, STORAGE_KEYS.tabSets);
+    return { groups, clients, sets };
+  });
 }
 
 export function getGroups(): Promise<Groups> {
@@ -347,8 +507,9 @@ export function readBadgeInputs(): Promise<BadgeInputs> {
       gone = [],
       clients = {},
       prompts = {},
+      stopped,
     } = await readItems(...BADGE_KEYS);
-    return { sets, gone, clients, prompts };
+    return { sets, gone, clients, prompts, stopped: stopped !== undefined };
   });
 }
 
@@ -396,6 +557,27 @@ export async function isGone(client: string): Promise<boolean> {
 
 export function getGone(): Promise<string[]> {
   return enqueue(async () => (await readSession<string[]>(STORAGE_KEYS.gone)) ?? []);
+}
+
+// On the store chain, so a read after the write of a Stop sees it.
+export function isStopped(): Promise<boolean> {
+  return enqueue(async () => (await readSession<StopState>(STORAGE_KEYS.stopped)) !== undefined);
+}
+
+// A second Stop keeps the time of the first (spec 17.3, UI state A3).
+export function setStopped(at: number): Promise<void> {
+  return enqueue(async () => {
+    if ((await readSession<StopState>(STORAGE_KEYS.stopped)) !== undefined) return;
+    await chrome.storage.session.set({ [STORAGE_KEYS.stopped]: { at } });
+  });
+}
+
+export function clearStopped(): Promise<void> {
+  return enqueue(() => chrome.storage.session.remove(STORAGE_KEYS.stopped));
+}
+
+export function setShortcut(shortcut: string): Promise<void> {
+  return enqueue(() => chrome.storage.session.set({ [STORAGE_KEYS.shortcut]: shortcut }));
 }
 
 export function setHostError(message: string): Promise<void> {

@@ -1,0 +1,6 @@
+{"event":"start","ts":1794909604.965,"id":"A3G000000000000000000000001","client":"cc7-drag","client_path":"/gate/bin/probe","tool":"tab_open","url":"http://127.0.0.1:43210/m2/empty.html","args":{"url":"http://127.0.0.1:43210/m2/empty.html"}}
+{"event":"end","ts":1794909605.085,"id":"A3G000000000000000000000001","client":"cc7-drag","client_path":"/gate/bin/probe","tool":"tab_open","url":"http://127.0.0.1:43210/m2/empty.html","ms":120,"code":"ok","method":"","masked":false,"cdp":["Page.enable","Target.setAutoAttach"]}
+{"event":"start","ts":1794909605.087,"id":"A3G000000000000000000000002","client":"cc7-drag","client_path":"/gate/bin/probe","tool":"tab_list","url":"","args":{}}
+{"event":"end","ts":1794909605.207,"id":"A3G000000000000000000000002","client":"cc7-drag","client_path":"/gate/bin/probe","tool":"tab_list","url":"","ms":120,"code":"ok","method":"","masked":false,"cdp":[]}
+{"event":"start","ts":1794909605.209,"id":"A3G000000000000000000000004","client":"cc7-drag","client_path":"/gate/bin/probe","tool":"tab_list","url":"","args":{}}
+{"event":"end","ts":1794909605.329,"id":"A3G000000000000000000000004","client":"cc7-drag","client_path":"/gate/bin/probe","tool":"tab_list","url":"","ms":120,"code":"ok","method":"","masked":false,"cdp":[]}

@@ -26,9 +26,19 @@ export function textElement<K extends keyof HTMLElementTagNameMap>(
   return element;
 }
 
-function button(doc: Document, text: string, onClick: () => void): HTMLButtonElement {
+// The note of the bind prompt and of the pick form, one string so the two cannot drift.
+export const RECORD_NOTE = "This records a name. It does not start or stop the agent.";
+
+export function button(doc: Document, text: string, onClick: () => void): HTMLButtonElement {
   const element = textElement(doc, "button", text);
   element.addEventListener("click", onClick);
+  return element;
+}
+
+// One row of a dl: a div that holds the term and its value.
+export function termRow(doc: Document, term: string, value: string): HTMLElement {
+  const element = doc.createElement("div");
+  element.append(textElement(doc, "dt", term), textElement(doc, "dd", value));
   return element;
 }
 
@@ -48,7 +58,7 @@ export function renderPromptBlock(doc: Document, [browser_id, record]: OpenPromp
   block.append(
     textElement(doc, "p", promptText(record)),
     textElement(doc, "p", record.waiters[0].client_path, "path"),
-    textElement(doc, "p", "This records a name. It does not start or stop the agent."),
+    textElement(doc, "p", RECORD_NOTE),
     buttons,
   );
   return block;

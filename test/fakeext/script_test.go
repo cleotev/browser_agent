@@ -77,6 +77,10 @@ func TestParseScriptRejects(t *testing.T) {
 		{"bad delay on a control", `{"controls":{"ping":[{"delay":"soon"}]}}`},
 		{"event no name", `{"tools":{"navigate":[{"events":[{"client":"$client"}]}]}}`},
 		{"event not an object", `{"controls":{"ping":[{"events":[3]}]}}`},
+		{"page with no error", `{"tools":{"act":[{"page":{"untrusted":true,"cover":{"role":"r","name":"n"}}}]}}`},
+		{"page with a result", `{"tools":{"act":[{"result":{},"page":{"untrusted":true,"cover":{"role":"r","name":"n"}}}]}}`},
+		{"page on a control", `{"controls":{"ping":[{"error":` + goodError + `,"page":{"untrusted":true,"cover":{"role":"r","name":"n"}}}]}}`},
+		{"masked on a control", `{"controls":{"ping":[{"masked":true}]}}`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -98,7 +102,7 @@ func TestSetChecksMatchParse(t *testing.T) {
 	if err := e.SetTool("navigate", Reply{Fixture: "browser_launch"}); err == nil {
 		t.Error("SetTool took the browser_launch fixture")
 	}
-	if err := e.SetTool("act", Reply{}); err == nil {
+	if err := e.SetTool("no_such_tool", Reply{}); err == nil {
 		t.Error("SetTool took a tool with no fixture and no answer")
 	}
 	if err := e.SetControl("ping", Reply{Patch: json.RawMessage(`{}`)}); err == nil {

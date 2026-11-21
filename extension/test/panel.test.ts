@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
+import { RING_SIZE } from "../dist/ring.js";
 import {
+  B2,
+  B5,
   bootPage,
   bootWorker,
   CLIENT,
@@ -10,26 +13,35 @@ import {
   fakeChrome,
   FIRST_WINDOW,
   flush,
+  NO_GROUP,
   openEntry,
   openPanel,
+  panelWith,
   readFixture,
   request,
   responseTo,
   restart,
   tick,
 } from "./fake_chrome.ts";
-import { allTags, type FakeDocument, find, findAll, textsOf } from "./fake_dom.ts";
+import { allTags, type FakeDocument, type FakeElement, find, findAll, textsOf } from "./fake_dom.ts";
 import { FIXTURES_DIR, readJson } from "./support.ts";
 
 const OTHER_CLIENT = "777";
 const OTHER_WINDOW = 2;
 const STARTED = new Date(2026, 10, 5, 9, 7, 3).getTime();
 const HOST_ERROR = { message: "Specified native messaging host not found.", at: 1 };
-const STOP = "To stop: quit the client or quit Chrome. Closing the tab group ends only these tabs.";
-const NO_CLIENT = [
-  "LBA",
-  "No client is connected.",
-  "This build has no site permissions. Use test pages.",
+const NO_CLIENT = ["LBA", "No client is connected.", "This build acts only on local test pages."];
+// The stop area (spec 17.3, UI states A1 to A4) is the last area of the panel in every
+// state. A4 is the no-client state with the area as A1.
+const A1 = ["Stop agent", "Stop ends all agent calls in this browser.", "Shortcut: ⌃⇧S"];
+const NO_KEY = "The stop shortcut has no key. Set one in chrome://extensions/shortcuts.";
+const A2 = ["Stop agent", "Stop ends all agent calls in this browser.", "Shortcut: none", NO_KEY];
+const A3 = [
+  "The agent is stopped.",
+  "Calls return stopped until you resume.",
+  "Stopped at 09:07:03",
+  "Resume agent",
+  "Shortcut: ⌃⇧S (stops only)",
 ];
 const PROMPT_TEXTS = [
   "Record this browser as Work (Profile 1) for hermes?",
@@ -38,6 +50,7 @@ const PROMPT_TEXTS = [
   "Confirm",
   "Decline",
 ];
+const HOST_TEXT = "The LBA host is not set up. Run lba register, then restart Chrome.";
 
 const client = (client_name: string, client_path: string, label: string | null = null) => ({
   client_name,
@@ -71,11 +84,6 @@ const panelPrompt = (extra: object = {}) => ({
 
 const HERMES = { [CLIENT]: client("hermes", "/bin/hermes", "Work") };
 
-async function panelWith(t: TestContext, session: object) {
-  const env = bootPage(t, fakeChrome({ storage: { session } }));
-  return { ...env, doc: await openPanel(env) };
-}
-
 async function shown(t: TestContext, session: object) {
   return textsOf((await panelWith(t, session)).doc.body);
 }
@@ -86,17 +94,11 @@ function rows(doc: FakeDocument) {
 }
 
 test("renders host not connected", async (t) => {
-  assert.deepEqual(await shown(t, { host_error: HOST_ERROR }), [
-    "The LBA host is not set up. Run lba register, then restart Chrome.",
-  ]);
+  assert.deepEqual(await shown(t, { host_error: HOST_ERROR }), [...B5, HOST_TEXT, ...A1]);
 });
 
-test("renders no client", async (t) => {
-  assert.deepEqual(await shown(t, {}), [
-    "LBA",
-    "No client is connected.",
-    "This build has no site permissions. Use test pages.",
-  ]);
+test("A4 renders no client with the M2.1 line and the stop area as A1", async (t) => {
+  assert.deepEqual(await shown(t, {}), [...B5, ...NO_CLIENT, ...A1]);
 });
 
 test("renders client connected", async (t) => {
@@ -106,6 +108,7 @@ test("renders client connected", async (t) => {
     call_ring: [call("one")],
   });
   assert.deepEqual(textsOf(doc.body), [
+    ...B2,
     "Client",
     "hermes",
     "Path",
@@ -119,7 +122,7 @@ test("renders client connected", async (t) => {
     "navigate",
     "a.example",
     "ok",
-    "To stop: quit the client or quit Chrome. Closing the tab group ends only these tabs.",
+    ...A1,
   ]);
   assert.deepEqual(rows(doc), [["09:07:03", "hermes", "navigate", "a.example", "ok"]]);
 });
@@ -127,6 +130,7 @@ test("renders client connected", async (t) => {
 test("renders not recorded for a null label", async (t) => {
   const texts = await shown(t, { clients: { [CLIENT]: client("hermes", "/bin/hermes") } });
   assert.deepEqual(texts, [
+    ...B2,
     "Client",
     "hermes",
     "Path",
@@ -135,8 +139,35 @@ test("renders not recorded for a null label", async (t) => {
     "not recorded",
     "Tabs",
     "0",
-    STOP,
+    ...A1,
   ]);
+});
+
+test("D20 each agent tab with no group renders a Popup row with its host after Tabs, in the block of its client", async (t) => {
+  const { doc } = await panelWith(t, {
+    clients: HERMES,
+    tab_sets: { [CLIENT]: [12, 13], [OTHER_CLIENT]: [14] },
+    popups: { 13: "127.0.0.1:8765", 14: "localhost:9000", 99: "gone.example" },
+  });
+  assert.deepEqual(textsOf(doc.body), [
+    ...B2,
+    "Client",
+    "hermes",
+    "Path",
+    "/bin/hermes",
+    "Browser",
+    "Work",
+    "Tabs",
+    "2",
+    "Popup",
+    "127.0.0.1:8765",
+    ...A1,
+  ]);
+  const block = findAll(doc.body, "dl").find((dl) => find(dl, "dt", "Popup") !== undefined)!;
+  const rowOf = (term: string) => block.nodes.find((row) => typeof row !== "string" && find(row, "dt", term));
+  assert.equal(block.className, "block", "the client block");
+  assert.deepEqual(textsOf(rowOf("Popup") as FakeElement), ["Popup", "127.0.0.1:8765"], "one dl > div row");
+  assert.equal((rowOf("Popup") as FakeElement).tag, "div");
 });
 
 test("renders client gone", async (t) => {
@@ -146,6 +177,7 @@ test("renders client gone", async (t) => {
     call_ring: [call("one")],
   });
   assert.deepEqual(textsOf(doc.body), [
+    ...B5,
     "Client",
     "hermes (exited)",
     "09:07:03",
@@ -153,18 +185,25 @@ test("renders client gone", async (t) => {
     "navigate",
     "a.example",
     "ok",
+    ...A1,
   ]);
 });
 
 test("a gone client with a set shows with no call", async (t) => {
   assert.deepEqual(await shown(t, { clients: HERMES, gone: [CLIENT], tab_sets: { [CLIENT]: [12] } }), [
+    ...B5,
     "Client",
     "hermes (exited)",
+    ...A1,
   ]);
 });
 
 test("a gone client with no set and no call does not render", async (t) => {
-  assert.deepEqual(await shown(t, { clients: HERMES, gone: [CLIENT], tab_sets: { [CLIENT]: [] } }), NO_CLIENT);
+  assert.deepEqual(await shown(t, { clients: HERMES, gone: [CLIENT], tab_sets: { [CLIENT]: [] } }), [
+    ...B5,
+    ...NO_CLIENT,
+    ...A1,
+  ]);
 });
 
 test("the call log stays after the client is gone", async (t) => {
@@ -181,7 +220,7 @@ test("the call log stays after the client is gone", async (t) => {
 
   assert.equal(rows(doc).length, 1);
   assert.ok(find(doc.body, "dd", "hermes (exited)"));
-  assert.equal(find(doc.body, "p", STOP), undefined);
+  assert.ok(find(doc.body, "button", "Stop agent"), "the stop area stays");
 });
 
 test("renders the bind prompt", async (t) => {
@@ -191,7 +230,9 @@ test("renders the bind prompt", async (t) => {
     "This records a name. It does not start or stop the agent.",
     "Confirm",
     "Decline",
+    ...B5,
     ...NO_CLIENT,
+    ...A1,
   ]);
 });
 
@@ -200,7 +241,7 @@ test("renders two clients and each row has the client name", async (t) => {
     clients: { [CLIENT]: client("hermes", "/bin/hermes"), [OTHER_CLIENT]: client("codex", "/bin/codex") },
     call_ring: [call("a"), call("b", { client: OTHER_CLIENT, client_name: "codex" })],
   });
-  assert.deepEqual(findAll(doc.body, "dl").map((block) => textsOf(block).slice(0, 4)), [
+  assert.deepEqual(clientBlocks(doc.body).map((block) => textsOf(block).slice(0, 4)), [
     ["Client", "codex", "Path", "/bin/codex"],
     ["Client", "hermes", "Path", "/bin/hermes"],
   ]);
@@ -237,8 +278,8 @@ test("a call with no site renders an empty cell", async (t) => {
 
 test("the host state hides when a client is live", async (t) => {
   const texts = await shown(t, { host_error: HOST_ERROR, clients: HERMES, gone: [] });
-  assert.equal(texts.includes("The LBA host is not set up. Run lba register, then restart Chrome."), false);
-  assert.equal(texts[0], "Client");
+  assert.equal(texts.includes(HOST_TEXT), false);
+  assert.equal(texts[B2.length], "Client");
 });
 
 test("the host state stays with a gone client and keeps its log", async (t) => {
@@ -248,24 +289,23 @@ test("the host state stays with a gone client and keeps its log", async (t) => {
     gone: [CLIENT],
     call_ring: [call("one")],
   });
-  assert.deepEqual(texts.slice(0, 3), [
-    "The LBA host is not set up. Run lba register, then restart Chrome.",
-    "Client",
-    "hermes (exited)",
-  ]);
-  assert.equal(texts.at(-1), "ok");
+  assert.deepEqual(texts.slice(0, B5.length + 3), [...B5, HOST_TEXT, "Client", "hermes (exited)"]);
+  assert.deepEqual(texts.slice(-A1.length - 1), ["ok", ...A1]);
 });
 
-test("the stop note needs a live client", async (t) => {
-  const texts = await shown(t, { clients: HERMES, gone: [CLIENT], call_ring: [call("one")] });
-  assert.equal(texts.includes(STOP), false);
+test("the stop area needs no live client, and it is the last area", async (t) => {
+  const { doc } = await panelWith(t, { clients: HERMES, gone: [CLIENT], call_ring: [call("one")] });
+  const last = doc.body.nodes.at(-1) as FakeElement;
+  assert.equal(last.className, "stop-area");
+  assert.deepEqual(textsOf(last), A1);
+  assert.equal(doc.body.className, "panel", "the body is the column that puts the area at the bottom");
 });
 
 const PROMPT_STATES: [string, object, string[]][] = [
-  ["host not connected", { host_error: HOST_ERROR }, ["The LBA host is not set up. Run lba register, then restart Chrome."]],
-  ["no client", {}, NO_CLIENT],
-  ["client connected", { clients: HERMES }, ["Client"]],
-  ["client gone", { clients: HERMES, gone: [CLIENT], tab_sets: { [CLIENT]: [12] } }, ["Client"]],
+  ["host not connected", { host_error: HOST_ERROR }, [...B5, HOST_TEXT]],
+  ["no client", {}, [...B5, ...NO_CLIENT]],
+  ["client connected", { clients: HERMES }, [...B2, "Client"]],
+  ["client gone", { clients: HERMES, gone: [CLIENT], tab_sets: { [CLIENT]: [12] } }, [...B5, "Client"]],
 ];
 
 for (const [name, session, next] of PROMPT_STATES) {
@@ -277,18 +317,20 @@ for (const [name, session, next] of PROMPT_STATES) {
 
 test("a prompt for another window does not render", async (t) => {
   const prompts = { browser: panelPrompt({ panel_window_id: OTHER_WINDOW }) };
-  assert.deepEqual(await shown(t, { prompts }), NO_CLIENT);
+  assert.deepEqual(await shown(t, { prompts }), [...B5, ...NO_CLIENT, ...A1]);
 });
 
 test("a window surface prompt renders in no panel", async (t) => {
   const prompts = { browser: panelPrompt({ surface: "window", panel_window_id: undefined }) };
-  assert.deepEqual(await shown(t, { prompts }), NO_CLIENT);
+  assert.deepEqual(await shown(t, { prompts }), [...B5, ...NO_CLIENT, ...A1]);
 });
 
 test("a title with img markup renders as text", async (t) => {
   const markup = (part: string) => `<img src=x onerror=${part}>`;
   const { doc } = await panelWith(t, {
     clients: { [CLIENT]: client(markup("name"), markup("path"), markup("label")) },
+    tab_sets: { [CLIENT]: [13] },
+    popups: { 13: markup("host") },
     prompts: {
       browser: panelPrompt({
         label: markup("prompt-label"),
@@ -304,7 +346,7 @@ test("a title with img markup renders as text", async (t) => {
 
   assert.equal(allTags(doc.body).includes("img"), false);
   assert.deepEqual(new Set(allTags(doc.body)), new Set([
-    "body", "section", "p", "div", "button", "dl", "dt", "dd", "table", "tr", "td",
+    "body", "section", "h2", "p", "div", "button", "dl", "dt", "dd", "table", "tr", "td",
   ]));
   const texts = textsOf(doc.body);
   assert.ok(texts.includes(markup("name")));
@@ -315,6 +357,7 @@ test("a title with img markup renders as text", async (t) => {
   assert.ok(texts.includes(markup("site")));
   assert.ok(texts.includes(markup("code")));
   assert.ok(texts.includes(markup("waiter-path")));
+  assert.ok(texts.includes(markup("host")));
   assert.ok(
     texts.includes(
       `Record this browser as ${markup("prompt-label")} (${markup("directory")}) for ${markup("waiter")}?`,
@@ -324,12 +367,12 @@ test("a title with img markup renders as text", async (t) => {
 
 test("the panel repaints on a storage change", async (t) => {
   const { chrome, doc } = await panelWith(t, {});
-  assert.deepEqual(textsOf(doc.body), NO_CLIENT);
+  assert.deepEqual(textsOf(doc.body), [...B5, ...NO_CLIENT, ...A1]);
 
   await chrome.storage.session.set({ clients: HERMES });
   await flush();
 
-  assert.equal(textsOf(doc.body)[1], "hermes");
+  assert.ok(find(doc.body, "dd", "hermes"));
 });
 
 test("a ring change keeps the prompt buttons, so a press is not lost", async (t) => {
@@ -384,7 +427,7 @@ test("a burst of changes ends on the final state", async (t) => {
   const second = chrome.storage.session.set({ gone: [CLIENT], tab_sets: { [CLIENT]: [12] } });
   await Promise.all([first, second]);
   await flush();
-  assert.deepEqual(textsOf(doc.body), ["Client", "hermes (exited)"]);
+  assert.deepEqual(textsOf(doc.body), [...B5, "Client", "hermes (exited)", ...A1]);
 });
 
 test("the panel holds a port that names its window", async (t) => {
@@ -405,7 +448,7 @@ test("a getCurrent failure opens no port and shows no prompt", async (t) => {
 
   assert.deepEqual(chrome.pagePorts, []);
   assert.equal(textsOf(doc.body).includes("Confirm"), false);
-  assert.equal(textsOf(doc.body)[0], "Client");
+  assert.equal(textsOf(doc.body)[B2.length], "Client");
 });
 
 test("a disconnect with no worker reads the error and tries again", async (t) => {
@@ -439,10 +482,51 @@ test("the panel reconnects 1 second after a disconnect", async (t) => {
   assert.ok(find(doc.body, "button", "Confirm"));
 });
 
+test("C1 an act row shows act and its action in the tool cell, and other rows the tool", async (t) => {
+  const { doc } = await panelWith(t, {
+    clients: HERMES,
+    call_ring: [
+      call("nav", { tool: "navigate", site: "127.0.0.1:8765" }),
+      call("click", { tool: "act", action: "click", site: "127.0.0.1:8765" }),
+      call("typed", { tool: "act", action: "type", site: "", status: "error", code: "use_type_secret" }),
+      call("dialog", { tool: "act", action: "dialog", site: "", status: "running", ended_at: null }),
+    ],
+  });
+  assert.deepEqual(rows(doc).map(([, ...rest]) => rest), [
+    ["hermes", "act dialog", "", "running"],
+    ["hermes", "act type", "", "use_type_secret"],
+    ["hermes", "act click", "127.0.0.1:8765", "ok"],
+    ["hermes", "navigate", "127.0.0.1:8765", "ok"],
+  ]);
+});
+
+test("UC42 an act click call shows as act click in the panel, with no args", async (t) => {
+  const gate = Promise.withResolvers<{ result: object }>();
+  const env = await bootWorker(t, {
+    after: ({ dispatch }) => dispatch.registerTool("act", () => gate.promise),
+  });
+  env.port.deliver(daemonHello({ client_name: "hermes" }));
+  await flush();
+  await env.mods.store.addTab(CLIENT, 12);
+  env.chrome.tabs.state.set(12, { groupId: NO_GROUP, windowId: FIRST_WINDOW, url: "http://127.0.0.1:8765/" });
+  const doc = await openPanel(env);
+  const cells = () => rows(doc).map(([, ...rest]) => rest);
+
+  env.port.deliver(request("r", "act", { tab_id: 12, action: "click", ref: "e17" }));
+  await flush();
+  assert.deepEqual(cells(), [["hermes", "act click", "", "running"]]);
+
+  gate.resolve({ result: {} });
+  await flush();
+  assert.equal(responseTo(env.port, "r").ok, true);
+  assert.deepEqual(cells(), [["hermes", "act click", "", "ok"]]);
+  assert.equal(textsOf(doc.body).join(" ").includes("e17"), false);
+});
+
 test("the panel entry boots on document", async (t) => {
   const env = bootPage(t, fakeChrome());
   const { doc } = await openEntry(t, env, "panel");
-  assert.deepEqual(textsOf(doc.body), NO_CLIENT);
+  assert.deepEqual(textsOf(doc.body), [...B5, ...NO_CLIENT, ...A1]);
 });
 
 test("T1 a navigate call shows in the panel as running, then ok", async (t) => {
@@ -466,4 +550,200 @@ test("T1 a navigate call shows in the panel as running, then ok", async (t) => {
   await flush();
   assert.equal(responseTo(env.port, "r").ok, true);
   assert.deepEqual(cells(), [["hermes", "navigate", site, "ok"]]);
+});
+
+// --- The stop area (#138; spec 17.3, Stop, UI states A1 to A4)
+
+function stopArea(doc: FakeDocument) {
+  return doc.body.nodes.at(-1) as FakeElement;
+}
+
+function classed(root: FakeElement, tag: string, className: string) {
+  return findAll(root, tag).find((element) => element.className === className);
+}
+
+test("A1 a running agent shows the wide Stop button, its note, and the shortcut that Chrome gave", async (t) => {
+  const { doc } = await panelWith(t, { clients: HERMES, tab_sets: { [CLIENT]: [12] } });
+  const area = stopArea(doc);
+  assert.equal(area.className, "stop-area");
+  assert.deepEqual(textsOf(area), A1);
+  assert.equal(classed(area, "button", "stop")?.textContent, "Stop agent");
+});
+
+test("A2 UC40 an empty stop-agent shortcut from commands.getAll shows Shortcut: none and the exact warning with a hidden 16 px icon", async (t) => {
+  const chrome = fakeChrome({ storage: { session: { clients: HERMES } } });
+  chrome.commands.list[0].shortcut = "";
+  const doc = await openPanel(bootPage(t, chrome));
+
+  const area = stopArea(doc);
+  assert.deepEqual(textsOf(area), A2);
+  const warning = classed(area, "div", "warn")!;
+  assert.deepEqual(textsOf(warning), [NO_KEY]);
+  const icon = warning.nodes[0] as FakeElement;
+  assert.equal(icon.tag, "svg");
+  assert.equal(icon.namespaceURI, "http://www.w3.org/2000/svg");
+  assert.deepEqual(
+    ["aria-hidden", "width", "height", "fill", "stroke"].map((name) => icon.getAttribute(name)),
+    ["true", "16", "16", "none", "currentColor"],
+  );
+});
+
+test("A3 a stopped agent shows the notice with the time of the Stop, the Resume button, and the shortcut that only stops", async (t) => {
+  const { doc } = await panelWith(t, { clients: HERMES, stopped: { at: STARTED } });
+  const area = stopArea(doc);
+  assert.deepEqual(textsOf(area), A3);
+  assert.deepEqual(textsOf(classed(area, "div", "notice")!), A3.slice(0, 3));
+  assert.equal(classed(area, "button", "resume")?.textContent, "Resume agent");
+  assert.equal(find(area, "button", "Stop agent"), undefined);
+});
+
+test("A3 with no key shows Shortcut: none and the warning", async (t) => {
+  const chrome = fakeChrome({ storage: { session: { stopped: { at: STARTED } } } });
+  chrome.commands.list[0].shortcut = "";
+  const doc = await openPanel(bootPage(t, chrome));
+  assertLayout(doc, [...A3.slice(0, 4), "Shortcut: none", NO_KEY]);
+});
+
+test("A4 the Stop button shows also with no client", async (t) => {
+  const { doc } = await panelWith(t, {});
+  assert.deepEqual(textsOf(doc.body).slice(-NO_CLIENT.length - A1.length), [...NO_CLIENT, ...A1]);
+  assert.ok(classed(stopArea(doc), "button", "stop"));
+});
+
+test("the Stop and the Resume button send their message to the worker, and the panel follows the stored state", async (t) => {
+  const { chrome, doc } = await panelWith(t, { clients: HERMES });
+  const sent: unknown[] = [];
+  chrome.runtime.onMessage.addListener((message: unknown) => sent.push(message));
+
+  find(doc.body, "button", "Stop agent")!.click();
+  await flush();
+  assert.deepEqual(sent, [{ type: "stop_agent" }]);
+  assert.deepEqual(textsOf(stopArea(doc)), A1, "the worker owns the state");
+
+  await chrome.storage.session.set({ stopped: { at: STARTED } });
+  await flush();
+  assert.deepEqual(textsOf(stopArea(doc)), A3);
+  find(doc.body, "button", "Resume agent")!.click();
+  await flush();
+  assert.deepEqual(sent, [{ type: "stop_agent" }, { type: "resume_agent" }]);
+
+  await chrome.storage.session.remove("stopped");
+  await flush();
+  assert.deepEqual(textsOf(stopArea(doc)), A1);
+});
+
+test("the read of the panel open wins over an older stored shortcut, and a later worker read replaces it", async (t) => {
+  const { chrome, doc } = await panelWith(t, { clients: HERMES, shortcut: "⌥⇧S" });
+  assert.deepEqual(textsOf(stopArea(doc)), A1);
+
+  await chrome.storage.session.set({ shortcut: "" });
+  await flush();
+
+  assert.deepEqual(textsOf(stopArea(doc)), A2);
+});
+
+test("with no read of its own, the panel shows the stored shortcut", async (t) => {
+  const chrome = fakeChrome({ storage: { session: { clients: HERMES, shortcut: "⌥⇧S" } } });
+  chrome.commands.failGets = 1;
+  const doc = await openPanel(bootPage(t, chrome));
+  assert.equal(textsOf(stopArea(doc)).at(-1), "Shortcut: ⌥⇧S");
+});
+
+// --- The stop area stays in view (#204; spec 17.3, Stop, decision of 2026-11-20)
+
+function scrollArea(doc: FakeDocument) {
+  return doc.body.nodes[0] as FakeElement;
+}
+
+function clientBlocks(root: FakeElement) {
+  return findAll(root, "dl").filter(({ className }) => className === "block");
+}
+
+// The body holds the scroll area, with the other four areas, and then the stop area,
+// so no Stop or Resume button is in the part that scrolls.
+function assertLayout(doc: FakeDocument, stopTexts: string[]) {
+  assert.equal(doc.body.className, "panel");
+  assert.deepEqual(doc.body.nodes.map((node) => (node as FakeElement).className), ["scroll-area", "stop-area"]);
+  const areas = scrollArea(doc).nodes as FakeElement[];
+  assert.equal(areas.length, 4);
+  assert.equal(areas[3].className, "log");
+  assert.deepEqual(textsOf(stopArea(doc)), stopTexts);
+  assert.equal(find(scrollArea(doc), "button", "Stop agent"), undefined);
+  assert.equal(find(scrollArea(doc), "button", "Resume agent"), undefined);
+}
+
+// As in the G2 run that found #204: many client blocks, most of them exited, and a full
+// ring. Each client has calls in the ring, so each exited client shows.
+function manyClients(blocks: number, exited: number) {
+  const ids = Array.from({ length: blocks }, (_, i) => String(1000 + i));
+  return {
+    clients: Object.fromEntries(ids.map((id, i) => [id, client(`client-${i}`, `/bin/client-${i}`)])),
+    gone: ids.slice(0, exited),
+    call_ring: Array.from({ length: RING_SIZE }, (_, i) =>
+      call(`call-${i}`, { client: ids[i % blocks], client_name: `client-${i % blocks}` }),
+    ),
+    tab_sets: { [ids[blocks - 1]]: [12] },
+    prompts: { browser: panelPrompt() },
+  };
+}
+
+const exitedCount = (root: FakeElement) =>
+  clientBlocks(root).filter((block) => textsOf(block)[1].endsWith(" (exited)")).length;
+
+// Issue #204 names 6 client blocks with 5 exited, and a full log.
+test("#204 with 6 client blocks, 5 exited, a full ring, and a prompt, the stop area is outside the scroll area, in A1 and then A3", async (t) => {
+  const { chrome, doc } = await panelWith(t, manyClients(6, 5));
+  assertLayout(doc, A1);
+  const [promptArea, browserArea, statusArea, logArea] = scrollArea(doc).nodes as FakeElement[];
+  assert.deepEqual(textsOf(promptArea), PROMPT_TEXTS);
+  assert.deepEqual(textsOf(browserArea), B2);
+  assert.equal(clientBlocks(statusArea).length, 6);
+  assert.equal(exitedCount(statusArea), 5);
+  assert.equal(findAll(logArea, "tr").length, RING_SIZE);
+
+  await chrome.storage.session.set({ stopped: { at: STARTED } });
+  await flush();
+
+  assertLayout(doc, A3);
+});
+
+const LAYOUT_STATES: [string, object, string[]][] = [
+  ["A4 no client and no ring", {}, A1],
+  ["host not connected", { host_error: HOST_ERROR }, A1],
+  ["one client and one call", { clients: HERMES, call_ring: [call("one")] }, A1],
+  ["A3 stopped with no client", { stopped: { at: STARTED } }, A3],
+];
+
+for (const [name, session, stopTexts] of LAYOUT_STATES) {
+  test(`#204 the body holds the scroll area, then the stop area, in the state ${name}`, async (t) => {
+    const { doc } = await panelWith(t, session);
+    assertLayout(doc, stopTexts);
+  });
+}
+
+test("#204 a repaint keeps the scroll area and the stop area", async (t) => {
+  const session = manyClients(8, 6);
+  const { chrome, doc } = await panelWith(t, session);
+  const [scroller, stop] = doc.body.nodes;
+
+  const ids = Object.keys(session.clients);
+  const last = ids.at(-1)!;
+  const running = call("next", {
+    client: last,
+    client_name: session.clients[last].client_name,
+    status: "running",
+    ended_at: null,
+  });
+  await chrome.storage.session.set({
+    call_ring: [...session.call_ring.slice(1), running],
+    gone: ids.slice(0, 7),
+    stopped: { at: STARTED },
+  });
+  await flush();
+
+  assert.equal(doc.body.nodes[0], scroller);
+  assert.equal(doc.body.nodes[1], stop);
+  assertLayout(doc, A3);
+  assert.equal(exitedCount(scrollArea(doc)), 7, "the status repainted");
+  assert.equal(rows(doc)[0].at(-1), "running", "the log repainted");
 });

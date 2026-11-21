@@ -107,3 +107,24 @@ func (p Profiles) LastUsed() (string, bool) {
 func (p Profiles) Directories() []string {
 	return slices.Sorted(maps.Keys(p.names))
 }
+
+// Has reports whether dir is a key of info_cache.
+func (p Profiles) Has(dir string) bool {
+	_, ok := p.names[dir]
+	return ok
+}
+
+// Entry is one profile of Local State: its directory and its display name. The
+// name can be empty.
+type Entry struct{ Directory, Name string }
+
+// Entries returns every profile, sorted by directory. Each name is the raw display
+// name, with no fallback to the directory (Label has that rule).
+func (p Profiles) Entries() []Entry {
+	dirs := p.Directories()
+	entries := make([]Entry, len(dirs))
+	for i, dir := range dirs {
+		entries[i] = Entry{Directory: dir, Name: p.names[dir]}
+	}
+	return entries
+}

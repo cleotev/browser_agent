@@ -1,0 +1,1 @@
+[{"call":"tab_open","args":{"url":"http://127.0.0.1:43210/text.html"},"timeout":"30s"},{"wait_file":"/gate/out/cc5-b.done","timeout":"180s"}]

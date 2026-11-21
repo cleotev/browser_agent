@@ -1,0 +1,4 @@
+{"events": [], "code": "covered", "message": "Another element covers the target.",
+ "fix": "Another element covers the target. Scroll, close the cover, or call read_page again.", "source": "builtin",
+ "page": {"untrusted": true, "cover": {"role": "dialog", "name": "Cookie banner"}},
+ "browser": {"name": "Google Chrome", "label": "Work", "os": "macOS", "host": "cleo-mac", "profile": "Profile 1", "chrome_version": "157.0.8103.78"}}

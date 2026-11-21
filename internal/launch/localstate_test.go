@@ -141,6 +141,22 @@ func TestLastUsed(t *testing.T) {
 	}
 }
 
+func TestEntries(t *testing.T) {
+	p := mustProfiles(t, `{"profile": {"info_cache": {
+		"Profile 2": {"name": "Test"},
+		"Default": {"name": "Home"},
+		"Profile 1": {}
+	}}}`)
+	want := []Entry{
+		{Directory: "Default", Name: "Home"},
+		{Directory: "Profile 1", Name: ""}, // An entry with no name keeps the raw name.
+		{Directory: "Profile 2", Name: "Test"},
+	}
+	if got := p.Entries(); !slices.Equal(got, want) {
+		t.Errorf("Entries() = %q, want %q", got, want)
+	}
+}
+
 func TestLabel(t *testing.T) {
 	p := mustProfiles(t, `{"profile": {"info_cache": {"Default": {"name": "Home"}, "Profile 1": {}}}}`)
 	for dir, want := range map[string]string{

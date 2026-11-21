@@ -272,12 +272,7 @@ func (d *Daemon) launchWindow(ctx context.Context, t launchTarget, known map[str
 		}
 		if !started && proc.Running() && d.newBrowser(v, known, t.dir) {
 			started = true
-			if d.t.startedRead != nil {
-				select {
-				case d.t.startedRead <- struct{}{}:
-				default: // The window does not wait for the test.
-				}
-			}
+			notify(d.t.startedRead)
 		}
 		if outcome := d.chosenEnd(ctx, v, t, started); outcome != nil {
 			return ended(*outcome)
@@ -404,9 +399,9 @@ func (d *Daemon) runBind(run *bindRun) {
 }
 
 // writeBind writes the record of a confirm. The repeat hello comes after the write,
-// because it reads the record.
+// because it reads the record. Store.Confirm keeps a stored label (see its doc).
 func (d *Daemon) writeBind(run *bindRun) *proto.Error {
-	err := d.store.Upsert(d.ctx, pairing.Record{BrowserID: run.id, Label: run.label, ProfileDirectory: run.dir})
+	err := d.store.Confirm(d.ctx, pairing.Record{BrowserID: run.id, Label: run.label, ProfileDirectory: run.dir})
 	if err != nil {
 		d.logf("pairing file: %v", err)
 		return new(pairingWriteFailed())
@@ -428,12 +423,7 @@ func (d *Daemon) waitRun(ctx context.Context, end launchEnd, req *mcp.CallToolRe
 		defer ticker.Stop()
 		tick = ticker.C
 	}
-	if d.t.tokenRead != nil {
-		select {
-		case d.t.tokenRead <- struct{}{}:
-		default: // The wait does not wait for the test.
-		}
-	}
+	notify(d.t.tokenRead)
 	for n := 1.0; ; n++ {
 		select {
 		case <-run.done:

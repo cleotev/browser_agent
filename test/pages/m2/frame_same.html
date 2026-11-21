@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>LBA frame_same</title>
+</head>
+<body>
+<iframe id="frame" title="Same frame" src="frame_inner.html" width="600" height="200"></iframe>
+<script>
+var seq = 0;
+function report(ev, e, v, more) {
+  var q = {page: "frame_same", ev: ev};
+  if (e) {
+    q.id = (e.target && e.target.id) || "";
+    q.trusted = String(e.isTrusted);
+    if ("buttons" in e) {
+      q.button = e.button;
+      q.buttons = e.buttons;
+      q.x = e.clientX;
+      q.y = e.clientY;
+    }
+    if ("key" in e) {
+      q.key = e.key;
+      q.mods = [e.altKey && "alt", e.ctrlKey && "ctrl", e.metaKey && "meta", e.shiftKey && "shift"].filter(Boolean).join(",");
+    }
+  }
+  if (v !== undefined) {
+    q.v = v;
+  }
+  for (var k in more) {
+    q[k] = more[k];
+  }
+  q.n = ++seq;
+  var query = new URLSearchParams(q);
+  fetch("/204?" + query, {keepalive: true});
+}
+window.addEventListener("load", function () { report("load"); });
+document.addEventListener("keydown", function (e) { report("keydown", e); });
+document.addEventListener("keyup", function (e) { report("keyup", e); });
+</script>
+</body>
+</html>

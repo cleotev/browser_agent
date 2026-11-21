@@ -1,0 +1,14 @@
+[0] role=AXWindow depth=1 AXTitle="New Tab" frame=0,38,1280,762
+[1] role=AXGroup depth=2 frame=0,38,1280,762
+[2] role=AXTabGroup depth=5 frame=0,38,1280,40
+[3] role=AXRadioButton depth=6 AXTitle="New Tab" AXValue="1" frame=80,44,240,34
+[4] role=AXButton depth=8 AXDescription="Local Browser Agent" frame=1180,86,28,28
+[5] role=AXButton depth=9 AXTitle="Close Side Panel" frame=1244,124,28,28
+[6] role=AXWebArea depth=12 AXTitle="Local Browser Agent" frame=960,156,320,644
+[7] role=AXHeading depth=15 AXTitle="This browser" frame=976,172,288,24
+[8] role=AXStaticText depth=16 AXValue="This browser" frame=976,172,112,24
+[9] role=AXStaticText depth=17 AXValue="Profile" frame=976,204,56,18
+[10] role=AXStaticText depth=17 AXValue="Profile 1" frame=1060,204,68,18
+[11] role=AXStaticText depth=17 AXValue="Label" frame=976,228,40,18
+[12] role=AXStaticText depth=17 AXValue="LBA-LABEL-1" frame=1060,228,96,18
+[13] role=AXButton depth=16 AXTitle="Change" frame=976,260,72,28

@@ -4,11 +4,13 @@ This kit answers the 23 open items of M1 on a scratch Chrome, with no person (sp
 
 Each item below has one section, one `Record:` line, and one run step in `run.sh`. The code is the source of truth. If this file and the code differ, fix this file.
 
-**Status: unverified.** Nothing here has met a real Chrome. The AX names, the event orders, the transition numbers, and the claim that a host is a direct child of Chrome come from general knowledge or from source. G2 is the first run.
+**Status before the first run: unverified.** Before G2 ran, nothing here met a real Chrome. The AX names, the event orders, the transition numbers, and the claim that a host is a direct child of Chrome came from general knowledge or from source. Gate step G2 of M1 first ran this kit on 2026-11-06, on commit 9ba7f8d and Chrome 156.0.8078.80, and spec 17.2 has its records. It ran again on 2026-11-07, on commit 56424be (spec 17.2), and on 2026-11-15, on commit aa8c3dd and Chrome 157.0.8103.78 (`test/acceptance/M1.md`).
 
 ## Run
 
 `make investigate` is the only way to a real run. It builds the tools and runs the preflight first. It starts real scratch Chromes beside the user's Chrome, so do not run `run.sh` by hand with no flag.
+
+This kit is gate step G2 of M1. M2.1 has three make targets of its own. `make investigate-m2` runs the M2.1 investigation of spec 17.3 (#123), and `test/investigate/m2/README.md` is its run guide. `make acceptance-m2` runs gate step G1 of M2.1, and `make acceptance-m2-lifecycle` runs gate step G2 of M2.1 after G1. `test/README.md` and `test/gate/README.md` have their details.
 
 These two forms touch no tool, and each needs no `M1_BIN`:
 
@@ -91,7 +93,7 @@ Each snippet returns `{ok:true, records:{<id>:{...}}, detail:{...}}`, and it clo
 
 ## Prelude
 
-`run.sh` passes this file before each snippet. It sets `globalThis.inv`. `textNames`, `isEditable`, `NOT_EDITABLE`, `TEXT_ROLE`, and `FIELD_ROLES` are copies of `extension/src/tools/pageText.ts`, and two tests compare the role set and the walk. `go` is `Page.navigate` in the typed form of `extension/src/nav_method.ts`, and `errorText` gives the text of a throw. `HIDDEN_DROP` and `FIELDS_DROP` are the one list of `DROP` markers of the snippets. `item` turns a throw or a late snippet into `{ok:false, error, log}`, below the limit of `scratch debug`.
+`run.sh` passes this file before each snippet. `scratch debug` waits until the worker has `chrome.debugger` before it evaluates this file (#165), so the prelude has no wait of its own. It sets `globalThis.inv`. `textNames`, `isEditable`, `NOT_EDITABLE`, `TEXT_ROLE`, and `FIELD_ROLES` are copies of `extension/src/tools/pageText.ts`, and two tests compare the role set and the walk. `go` is `Page.navigate` in the typed form of `extension/src/nav_method.ts`, and `errorText` gives the text of a throw. `HIDDEN_DROP` and `FIELDS_DROP` are the one list of `DROP` markers of the snippets. `item` turns a throw or a late snippet into `{ok:false, error, log}`, below the limit of `scratch debug`.
 
 ```js snippet=prelude
 (() => {
@@ -550,6 +552,8 @@ Read the command log for each M1 tool. One list runs each tool with the client n
 
 `note` is a fixed text of the kit, not a measure. In `rows`, a `+` joins the commands of one tool. `cdp: null` on an end line counts as unknown, never as no command.
 
+`investigate enable` has a row for each M1 tool only. If the log has end lines of other tools, one line `other calls=<n>` counts them. Row T20 of G1 of M2.1 (`make acceptance-m2`) checks the commands of each tool, with `m2verdict`. Its client runs `read_page`, `find`, `screenshot`, `wait_for`, a `navigate` with the method `link_click`, and each action of `act`. Then `m2verdict` reads each end line of the audit log of the run. Each command must be in the command row of its tool or action (spec 17.3, CDP, and spec 18.1 for the M1 tools), or be `Page.enable`, `Target.setAutoAttach`, or `Emulation.setFocusEmulationEnabled`, which T20 accepts in any row. No call may send `Runtime.enable`, or another `.enable` than `Page.enable`.
+
 Failure: an M1 tool with only `unknown` lines blocks.
 
 Record: `enable-column` | 18.1 | rows=<tool:cdp:enable,...>; unknown=<tools>; note=<a fixed text: browser_launch has no row in spec 18.1>; file=evidence/enable.txt
@@ -558,7 +562,9 @@ Record: `enable-column` | 18.1 | rows=<tool:cdp:enable,...>; unknown=<tools>; no
 
 Record the bytes of `tools/list` and the count method. Project the full P0 list from draft schemas. Rule R5 keeps the list under 3,000 tokens, so if the projection is 3,000 tokens or more, report it before M2.
 
-`investigate toolsize` needs no Chrome, and it makes its own root. The report is `evidence/toolsize.txt`. `over_budget=yes` starts at 3,000 tokens. It stays `verified`, and a `NOTE REPORT` line prints.
+`investigate toolsize` needs no Chrome, and it makes its own root. The report is `evidence/toolsize.txt`. It measures two lists, of `lba mcp` and of `lba mcp --screenshots`: `bytes` and `tokens` are of the default list, with the screenshots off, and the report has both. `over_budget=yes` starts at 3,000 tokens. It stays `verified`, and a `NOTE REPORT` line prints.
+
+Row UC32 of G1 of M2.1 (`make acceptance-m2`) runs `investigate toolsize` again, on the `lba` that the gate run builds, and `m2verdict` reads the report. The row fails if `investigate toolsize` exits with a code that is not 0. It also fails if a `measured` or `projection` line, with the screenshots off or on, is missing or has 3,000 tokens or more, and on a `REPORT before M2` line.
 
 Failure: a missing tool blocks this item only.
 

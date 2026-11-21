@@ -1,0 +1,8 @@
+[0] role=AXApplication depth=0 AXTitle="Google Chrome"
+[1] role=AXWindow depth=1 AXTitle="LBA"
+[2] role=AXWebArea depth=4 AXTitle="LBA"
+[3] role=AXStaticText depth=6 AXValue="Pair this browser?"
+[4] role=AXButton depth=6 AXTitle="Confirm" frame=600,400,80,30
+[5] role=AXButton depth=6 AXTitle="Decline" frame=700,400,80,30
+[6] role=AXWindow depth=1 AXTitle="New Tab"
+[7] role=AXPopUpButton depth=5 AXTitle="Local Browser Agent" frame=900,60,28,28

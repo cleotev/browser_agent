@@ -1,0 +1,1 @@
+[{"call":"browser_status","timeout":"30s","save":"status"},{"wait_file":"/gate/out/g2/uc40.done","timeout":"180s"}]

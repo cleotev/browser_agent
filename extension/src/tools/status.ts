@@ -2,7 +2,7 @@
 // (spec 17.1, Late daemon), so it must answer even when the browser data fails.
 
 import type { ToolHandler } from "../dispatch.js";
-import { ensureBrowserId, getGroups, getTabs } from "../store.js";
+import { ensureBrowserId, getGroups, getTabs, isStopped } from "../store.js";
 import { liveTabs } from "../tab_read.js";
 
 export interface BrandVersion {
@@ -72,12 +72,24 @@ async function readGroup(client: string): Promise<GroupItem[]> {
   }
 }
 
+// A failed read counts as running, so the answer still comes.
+async function readStopped(): Promise<boolean> {
+  try {
+    return await isStopped();
+  } catch (thrown) {
+    console.error(thrown);
+    return false;
+  }
+}
+
+// `stopped: true` while the user has stopped the agent (spec 17.3, Stop, item 3).
 export const browserStatus: ToolHandler = async (call) => {
   const data = (navigator as Navigator & { userAgentData?: UserAgentData }).userAgentData;
-  const [brands, browserId, group] = await Promise.all([
+  const [brands, browserId, group, stopped] = await Promise.all([
     readBrands(data),
     ensureBrowserId(),
     readGroup(call.client),
+    readStopped(),
   ]);
   const browser = pickBrowser(brands);
   return {
@@ -88,6 +100,7 @@ export const browserStatus: ToolHandler = async (call) => {
       chrome_version: browser.version,
       extension_version: chrome.runtime.getManifest().version,
       group,
+      ...(stopped ? { stopped: true } : {}),
     },
     cdp: [],
   };

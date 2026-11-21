@@ -29,7 +29,7 @@ const CLIENTS = {
   [CLIENT]: record("hermes", "/bin/hermes"),
   [OTHER_CLIENT]: record("codex", ""),
 };
-const NONE = { sets: {}, gone: [], clients: CLIENTS, prompts: {} };
+const NONE = { sets: {}, gone: [], clients: CLIENTS, prompts: {}, stopped: false };
 
 const TEXTS: [string, object, string][] = [
   ["no client", NONE, ""],
@@ -38,6 +38,9 @@ const TEXTS: [string, object, string][] = [
   ["a gone client", { ...NONE, sets: { [CLIENT]: [TAB] }, gone: [CLIENT] }, ""],
   ["a prompt", { ...NONE, prompts: PROMPT }, "?"],
   ["a prompt and a tab", { ...NONE, sets: { [CLIENT]: [TAB] }, prompts: PROMPT }, "?"],
+  // STOP wins over ?, and ? wins over ON (spec 17.3, Stop, item 6).
+  ["the stop", { ...NONE, stopped: true }, "STOP"],
+  ["the stop, a prompt, and a tab", { ...NONE, sets: { [CLIENT]: [TAB] }, prompts: PROMPT, stopped: true }, "STOP"],
 ];
 
 for (const [name, inputs, want] of TEXTS) {

@@ -2,11 +2,17 @@
 // never the path, the query, or the args.
 
 import type { CallEvent, ToolCall } from "./dispatch.js";
-import type { ResponseError, ResponseOk } from "./proto.js";
+import type { ActAction, ResponseError, ResponseOk } from "./proto.js";
+import { ACT_ACTIONS } from "./proto.js";
 import type { CallEntry, Clients } from "./store.js";
 import { UNKNOWN_CLIENT, updateRing } from "./store.js";
 
 export const RING_SIZE = 200;
+
+// The ring keeps only a listed action, so a panel cell never shows other text.
+function actionOf({ tool, args }: ToolCall): ActAction | undefined {
+  return tool === "act" ? ACT_ACTIONS.find((listed) => listed === args.action) : undefined;
+}
 
 export function hostOf(url: unknown): string {
   if (typeof url !== "string") return "";
@@ -30,11 +36,13 @@ export function ringStart(
   clients: Clients,
   now: number,
 ): CallEntry[] {
+  const action = actionOf(call);
   const entry: CallEntry = {
     id: call.id,
     client: call.client,
     client_name: clients[call.client]?.client_name ?? UNKNOWN_CLIENT,
     tool: call.tool,
+    ...(action === undefined ? {} : { action }),
     site: hostOf(call.args.url),
     started_at: now,
     ended_at: null,

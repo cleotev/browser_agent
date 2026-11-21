@@ -3,6 +3,7 @@
 package daemon
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -16,8 +17,13 @@ const otherVersion = proto.ProtocolVersion + 1
 // extensionMismatch is the error that a newer extension answers with.
 func extensionMismatch() proto.Error {
 	return proto.MustError(proto.CodeProtocolMismatch,
-		"protocol mismatch: the extension has version 2, the request has version 1",
+		fmt.Sprintf("protocol mismatch: the extension has version %d, the request has version %d", otherVersion, proto.ProtocolVersion),
 		"Rebuild the daemon.", proto.SourceBuiltin)
+}
+
+// mismatchText is the message of a call after the named side sent a hello with otherVersion.
+func mismatchText(side string) string {
+	return fmt.Sprintf("protocol mismatch: the %s has version %d, the daemon has version %d", side, otherVersion, proto.ProtocolVersion)
 }
 
 // mismatchAnswer answers a request with the error of a newer extension.
@@ -64,7 +70,7 @@ func TestVersionMismatchBothNumbers(t *testing.T) {
 		f := h.dial(t)
 		f.hello(t, otherVersion)
 		h.waitMismatch(t, f)
-		h.wantMismatch(t, "protocol mismatch: the host has version 2, the daemon has version 1")
+		h.wantMismatch(t, mismatchText("host"))
 	})
 	t.Run("extension", func(t *testing.T) {
 		h := startDaemon(t, daemonOpts{})
@@ -72,7 +78,7 @@ func TestVersionMismatchBothNumbers(t *testing.T) {
 		f.hello(t, proto.ProtocolVersion)
 		f.extHello(t, "b1", otherVersion)
 		h.waitMismatch(t, f)
-		h.wantMismatch(t, "protocol mismatch: the extension has version 2, the daemon has version 1")
+		h.wantMismatch(t, mismatchText("extension"))
 	})
 	t.Run("extension-found", func(t *testing.T) {
 		h := startDaemon(t, daemonOpts{})
@@ -126,7 +132,7 @@ func TestMismatchKeepsLinkOpen(t *testing.T) {
 	f := h.dial(t)
 	f.hello(t, otherVersion)
 	h.waitMismatch(t, f)
-	h.wantMismatch(t, "protocol mismatch: the host has version 2, the daemon has version 1")
+	h.wantMismatch(t, mismatchText("host"))
 	if n := len(h.openLinks()); n != 1 {
 		t.Fatalf("%d links, want 1", n)
 	}

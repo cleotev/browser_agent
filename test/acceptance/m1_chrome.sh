@@ -7,9 +7,12 @@
 # --dry-run prints the prerequisites and each step, and touches no tool. A real run
 # starts Chrome, and make acceptance-chrome is the way to it.
 #
-# test/investigate/run.sh sources this file to use the frame, and it runs its own
-# section. A sourced copy runs no step. It can replace m1_at_exit and m1_row, and it
-# can set M1_SECTIONS, M1_SOFT, and M1_NOTE_MAX after the source.
+# test/investigate/run.sh, test/investigate/m2/run.sh, the chain scripts
+# test/acceptance/m2/cc*.sh, and the M2.1 gate scripts test/acceptance/m2_chrome.sh and
+# m2_lifecycle.sh source this file to use the frame, and each runs its own section. A
+# sourced copy runs no step. A sourcing script can replace m1_at_exit,
+# m1_row, and cc2_prepare, and it can set M1_SECTIONS, M1_SOFT, and M1_NOTE_MAX after
+# the source.
 #
 # M1_BIN    The folder of scratch, uidrive, lba, probe, and server. A real run needs
 #           it, and the script builds nothing. --dry-run does not.
@@ -20,8 +23,11 @@
 #           The sections to run, in order. Each name has a <name>_steps function. A
 #           test of one section names only that section, so a new section does not
 #           change it. A section can also have a <name>_prereqs function, which
-#           prints its own PREREQ lines in both modes. The default holds every
-#           section, CC2 first, because CC1 needs what its launch and bind prove.
+#           prints its own PREREQ lines in both modes, and a <name>_after function,
+#           which runs its steps after END in both modes: test/acceptance/m2_chrome.sh
+#           and m2_lifecycle.sh run there the chain scripts, which each make their own
+#           scratch run. The default holds every section, CC2 first, because CC1 needs
+#           what its launch and bind prove.
 # M1_SETTLE, M1_STOP_TRIES, M1_READY_TRIES, M1_BUTTON_WAIT, M1_PANEL_TRIES, M1_PANEL_POLL
 #           The wait for a host link, in seconds, the tries of 0.2 s for a probe to
 #           end, the tries of one browser_status for the first host link, the
@@ -50,6 +56,26 @@ M1_CHROME_DIR='Library/Application Support/Google/Chrome'
 M1_FILE= # The path of the last m1_scratch_file.
 
 m1_scratch() { "$M1_BIN/scratch" "$@"; }
+
+# m1_size prints the size of a file in bytes, 0 for no file. m1_since <file> <bytes> prints
+# the part of a file after its first bytes. The audit log and the server log outlive a
+# step, so a script keeps only the lines that a step added. m1_audit_file is the audit log
+# of the daemons of the run. The M2.1 gate scripts use them, and the chain scripts still
+# have their own copies.
+m1_size() {
+  if [ -f "$1" ]; then
+    wc -c < "$1" | tr -d ' '
+  else
+    printf '0\n'
+  fi
+}
+
+m1_since() {
+  [ -f "$1" ] || return 0
+  tail -c "+$(($2 + 1))" -- "$1"
+}
+
+m1_audit_file() { printf '%s/state/audit.jsonl' "${LBA_TEST_ROOT:?}"; }
 
 # m1_scrub prints its text as one line for a row, which must stay one row. The table
 # gets committed, so fixed words replace the home path and the host name. This comes
@@ -252,16 +278,27 @@ cc2_activate() {
   return "$rc"
 }
 
-# cc2_find runs one uidrive action on a button, and returns the exit code of the
-# last try. It retries while no button shows, because the prompt opens only after the
-# 15-second window of the call.
+# cc2_kind names a control of one AX role in a message: "button" for AXButton, as the M1
+# messages say, or else the role, so a missing radio or field is not called a button.
+cc2_kind() {
+  if [ "$1" = AXButton ]; then
+    printf 'button'
+  else
+    printf '%s' "$1"
+  fi
+}
+
+# cc2_find <action> <name> [role] runs one uidrive action on a control of role [role], by
+# default AXButton, and returns the exit code of the last try. It retries while no
+# control shows, because the prompt opens only after the 15-second window of the call,
+# and a control of the side panel can show only some time after a click.
 cc2_find() {
-  local action=$1 name=$2 rc end=$((SECONDS + 40))
+  local action=$1 name=$2 role=${3:-AXButton} rc end=$((SECONDS + 40))
   while :; do
     rc=0
-    cc2_ui "$action" --role AXButton --name "$name" || rc=$?
+    cc2_ui "$action" --role "$role" --name "$name" || rc=$?
     [ "$rc" = 4 ] || return "$rc"
-    [ "$SECONDS" -lt "$end" ] || m1_fail "no $name button after 40 s, see $CC2_OUT"
+    [ "$SECONDS" -lt "$end" ] || m1_fail "no $name $(cc2_kind "$role") after 40 s, see $CC2_OUT"
     sleep 1
   done
 }
@@ -272,23 +309,23 @@ cc2_wait_button() {
   [ "$rc" = 0 ] || m1_fail "uidrive list $1 exited with $rc"
 }
 
-# cc2_act runs press or click-on on one button. After exit 5 it acts on --index 0
-# once, and the caller checks the outcome, so a wrong pick fails the step. Exit 5 comes
-# before the guard reads the front pid, so exit 3 can come from either try, and it goes
-# back to the caller.
+# cc2_act <action> <name> [role] runs press or click-on on one control of role [role], by
+# default AXButton. After exit 5 it acts on --index 0 once, and the caller checks the
+# outcome, so a wrong pick fails the step. Exit 5 comes before the guard reads the front
+# pid, so exit 3 can come from either try, and it goes back to the caller.
 cc2_act() {
-  local action=$1 name=$2 rc=0 list
-  cc2_find "$action" "$name" >> "$LBA_GATE_OUT/uidrive.log" || rc=$?
+  local action=$1 name=$2 role=${3:-AXButton} rc=0 list
+  cc2_find "$action" "$name" "$role" >> "$LBA_GATE_OUT/uidrive.log" || rc=$?
   case $rc in
     0) return 0 ;;
     5) ;;
     *) return "$rc" ;;
   esac
   list=$LBA_GATE_OUT/many-$name-$SECONDS.list
-  cc2_ui list --role AXButton --name "$name" > "$list" || true
-  printf 'NOTE more than one %s button, see %s\n' "$name" "$list"
+  cc2_ui list --role "$role" --name "$name" > "$list" || true
+  printf 'NOTE more than one %s %s, see %s\n' "$name" "$(cc2_kind "$role")" "$list"
   rc=0
-  cc2_ui "$action" --role AXButton --name "$name" --index 0 >> "$LBA_GATE_OUT/uidrive.log" || rc=$?
+  cc2_ui "$action" --role "$role" --name "$name" --index 0 >> "$LBA_GATE_OUT/uidrive.log" || rc=$?
   case $rc in
     0 | 3) return "$rc" ;;
     *) m1_fail "uidrive $action $name --index 0 exited with $rc" ;;
@@ -303,19 +340,21 @@ cc2_press() {
   [ "$rc" = 0 ] || m1_fail "uidrive press $1 exited with $rc"
 }
 
-# cc2_click clicks one button of the prompt page. AXPress on that button returns
-# success and fires no event in the page (issue 58), so a press would leave the prompt
-# open. A click goes through the focus guard. If the guard refuses, the usual cause is
-# another app in front, so the scratch Chrome comes forward once and the guard reads
-# again. A window of this Chrome over the match stays there, and the second refusal
-# fails the step. The second click comes as soon as cc2_activate returns.
+# cc2_click <name> [role] clicks one control of role [role], by default AXButton, such as
+# a button of the prompt page, or a radio or a field of the side panel. AXPress on a
+# button of the prompt page returns success and fires no event in the page (issue 58),
+# so a press would leave the prompt open. A click goes through the focus guard. If the
+# guard refuses, the usual cause is another app in front, so the scratch Chrome comes
+# forward once and the guard reads again. A window of this Chrome over the match stays
+# there, and the second refusal fails the step. The second click comes as soon as
+# cc2_activate returns.
 cc2_click() {
-  local name=$1 rc=0
-  cc2_act click-on "$name" || rc=$?
+  local name=$1 role=${2:-AXButton} rc=0
+  cc2_act click-on "$name" "$role" || rc=$?
   if [ "$rc" = 3 ]; then
     cc2_activate || m1_fail "uidrive activate exited with $?"
     rc=0
-    cc2_act click-on "$name" || rc=$?
+    cc2_act click-on "$name" "$role" || rc=$?
   fi
   [ "$rc" = 0 ] || m1_fail "uidrive click-on $name exited with $rc"
 }
@@ -396,27 +435,44 @@ cc2_probe_gone() {
   return 0
 }
 
-# cc2_block prints the block of one list step, counted from 1. It waits, because the
-# probe runs in the background. 70 s is above the 60 s limit of a call. A probe that
-# has gone writes no more, so the file gets one more read and the wait ends.
+# cc2_step_line <file> <step> prints the probe line of one list step, counted from 1. It
+# waits, because the probe runs in the background. 70 s is above the 60 s limit of a
+# call. A probe that has gone writes no more, so the file gets one more read and the
+# wait ends. It returns 1 when no line comes in 70 s, and 2 when the probe has ended
+# with no line, and leaves the failure to the caller.
 #
 # This is a stream parse and not jq -R. jq -R reads a line in parts, and a multi-byte
 # character on the edge of a part becomes U+FFFD (issue 61, seen at 6 KB). The probe
 # prints one JSON object per line, so only the last line can be a part. There, jq stops
 # after the lines before it and fails, so its exit code and its message mean nothing.
-cc2_block() {
-  local step=$1 line gone=0 end=$((SECONDS + 70))
+cc2_step_line() {
+  local out=$1 step=$2 line gone=0 end=$((SECONDS + 70))
   while :; do
-    line=$(/usr/bin/jq -c --argjson s "$step" 'select(.kind == "call" and .step == $s)' "$CC2_OUT" 2> /dev/null) || true
-    [ -z "$line" ] || break
-    [ "$gone" = 0 ] || m1_fail "no reply to probe step $step in $CC2_OUT, and the probe has ended"
-    [ "$SECONDS" -lt "$end" ] || m1_fail "no reply to probe step $step in $CC2_OUT"
-    if cc2_probe_gone "$CC2_OUT"; then
+    line=$(/usr/bin/jq -c --argjson s "$step" 'select(.kind == "call" and .step == $s)' "$out" 2> /dev/null) || true
+    if [ -n "$line" ]; then
+      printf '%s\n' "$line"
+      return 0
+    fi
+    [ "$gone" = 0 ] || return 2
+    [ "$SECONDS" -lt "$end" ] || return 1
+    if cc2_probe_gone "$out"; then
       gone=1
     else
       sleep 0.1
     fi
   done
+}
+
+# cc2_block prints the block of one list step, counted from 1, and fails the step when
+# the line does not come or the call has no result.
+cc2_block() {
+  local step=$1 line rc=0
+  line=$(cc2_step_line "$CC2_OUT" "$step") || rc=$?
+  case $rc in
+    0) ;;
+    2) m1_fail "no reply to probe step $step in $CC2_OUT, and the probe has ended" ;;
+    *) m1_fail "no reply to probe step $step in $CC2_OUT" ;;
+  esac
   printf '%s\n' "$line" | /usr/bin/jq -e -c 'select(.status == "result") | .text | fromjson' ||
     m1_fail "probe step $step: $line"
 }
@@ -460,12 +516,18 @@ cc2_server_stop() {
 
 # m1_at_exit is the one EXIT trap of the main shell, and m1_main arms it. The script
 # that sources this file adds to it by replacing this function, not by a trap of its
-# own.
+# own. That script may arm m1_at_exit before m1_main, which arms it again, so an exit at
+# a prerequisite still runs the hook.
 m1_at_exit() { cc2_server_stop; }
 
+# cc2_server serves test/pages, or the folder $1, which the M2.1 kit uses for a copy.
 cc2_server() {
   local err=$LBA_GATE_OUT/server.err n=0
-  "$M1_BIN/server" --addr 127.0.0.1:0 --pages "$M1_ROOT/test/pages" --log "$LBA_GATE_OUT/server.log" \
+  # The redirect runs in the child, and a loaded child can open the file after the
+  # first read. That read would find no file, or the port of an earlier run (#179).
+  : > "$err"
+  CC2_PORT=
+  "$M1_BIN/server" --addr 127.0.0.1:0 --pages "${1:-$M1_ROOT/test/pages}" --log "$LBA_GATE_OUT/server.log" \
     < /dev/null > /dev/null 2> "$err" &
   CC2_SERVER_PID=$!
   while [ -z "$CC2_PORT" ]; do
@@ -776,13 +838,14 @@ m1_scratch_file() {
   M1_FILE=$LBA_TEST_CHROME_HOME/$M1_CHROME_DIR/$2
 }
 
-# cc1_pin pins the toolbar button, because a manifest with "action": {} can leave it
-# in the Extensions menu. The pref name and whether Chrome honours a hand edit are
-# from general knowledge, unverified, so a miss shows in cc1_action. Chrome is stopped
-# here. The path comes only from m1_scratch_file, which refuses any other home.
+# cc1_pin [profile] pins the toolbar button in the Preferences of one profile, by
+# default Default, because a manifest with "action": {} can leave it in the Extensions
+# menu. The pref name and whether Chrome honours a hand edit are from general
+# knowledge, unverified, so a miss shows in cc1_action. Chrome is stopped here. The path
+# comes only from m1_scratch_file, which refuses any other home.
 cc1_pin() {
   local prefs tmp
-  m1_scratch_file pin Default/Preferences
+  m1_scratch_file pin "${1:-Default}/Preferences"
   prefs=$M1_FILE
   tmp=$prefs.pin
   [ -f "$prefs" ] || m1_fail "pin: no file $prefs"
@@ -988,7 +1051,7 @@ cc1_t2() {
     and .browser.profile == "Default" and (.browser.label|type) == "string"
     and .browser.chrome_version == $V and (.browser|has("browser_id")|not)
     and .result.extension_version == $E and .result.paired == true
-    and .result.permissions == "none (M1)" and .result.group == [] and (has("tab_id")|not)' \
+    and .result.permissions == "loopback only (M2.1)" and .result.group == [] and (has("tab_id")|not)' \
     "browser_status" --arg H "$host" --arg V "$M1_CHROME_VERSION" --arg E "$version"
   cc1_close
   m1_note "chrome_version $M1_CHROME_VERSION equals CFBundleShortVersionString, which stands in for chrome://version. Extension $version"
@@ -1283,7 +1346,7 @@ cc1_uc22() {
   cc1_open
   cc1_once uc22 "$CC2_STATUS" --profile Default
   cc1_want_once uc22 1 '.code == null and .browser.name == "Google Chrome" and .browser.host == $H
-    and .result.permissions == "none (M1)" and (.result.extension_version|length > 0)' \
+    and .result.permissions == "loopback only (M2.1)" and (.result.extension_version|length > 0)' \
     "browser_status" --arg H "$host"
   cc1_close
   m1_note "A new daemon got the open browser with no wait"
@@ -1338,6 +1401,11 @@ m1_main() {
     "${section}_steps"
   done
   m1_step END "scratch stop --pass shows that the real Chrome stayed untouched" m1_end
+  for section in $M1_SECTIONS; do
+    if declare -F "${section}_after" > /dev/null; then
+      "${section}_after"
+    fi
+  done
   if [ "$M1_FAILED" != 0 ]; then
     printf 'FAIL run: %s steps failed\n' "$M1_FAILED"
     exit 1

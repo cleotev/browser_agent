@@ -214,10 +214,11 @@ func (p *probeRun) wantCleanEnd() probeLines {
 	return lines
 }
 
-// runProbe runs a call list to its end, with a clean exit.
-func runProbe(t *testing.T, root, list string) probeLines {
+// runProbe runs a call list to its end, with a clean exit. mcpFlags go to lba mcp.
+func runProbe(t *testing.T, root, list string, mcpFlags ...string) probeLines {
 	t.Helper()
-	return startProbe(t, root, list).wantCleanEnd()
+	command := append([]string{lbaBin(t), "mcp"}, mcpFlags...)
+	return startProbeCmd(t, root, list, nil, nil, command...).wantCleanEnd()
 }
 
 // checkProbeResults applies the schema and the first-key rule to the text of every
@@ -391,16 +392,66 @@ func waitDaemon(t *testing.T, ext *fakeext.Ext) proto.Envelope {
 	})
 }
 
-// toolsSent returns the tool of each request that reached the extension, without
-// the inner status requests.
-func toolsSent(ext *fakeext.Ext) []string {
-	var tools []string
+// requestsSent returns each request that reached the extension, without the inner
+// status requests.
+func requestsSent(ext *fakeext.Ext) []proto.Envelope {
+	var reqs []proto.Envelope
 	for _, r := range ext.Records() {
 		if r.Err == nil && r.Env.Type == proto.TypeRequest && (r.Env.Inner == nil || !*r.Env.Inner) {
-			tools = append(tools, r.Env.Tool)
+			reqs = append(reqs, r.Env)
 		}
 	}
+	return reqs
+}
+
+// toolsSent returns the tool of each request of requestsSent.
+func toolsSent(ext *fakeext.Ext) []string {
+	var tools []string
+	for _, e := range requestsSent(ext) {
+		tools = append(tools, e.Tool)
+	}
 	return tools
+}
+
+// sentArgs decodes the args of a request with numberObject.
+func sentArgs(t *testing.T, req proto.Envelope) map[string]any {
+	t.Helper()
+	return numberObject(t, req.Args)
+}
+
+// numberObject decodes a JSON object. A number keeps its text, so 1500 and 1500.0
+// differ.
+func numberObject(t *testing.T, raw []byte) map[string]any {
+	t.Helper()
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var object map[string]any
+	if err := dec.Decode(&object); err != nil {
+		t.Fatalf("decode %s: %v", raw, err)
+	}
+	return object
+}
+
+// writeConfig writes the config file of lba mcp under root. The folder is 0700,
+// because the daemon warns on stderr about another mode.
+func writeConfig(t *testing.T, root, body string) {
+	t.Helper()
+	dir := filepath.Join(root, "config")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(dir, "config"), body, 0o600)
+}
+
+// openedTab returns the tab_id of a tab_open block as the number text of an
+// envelope.
+func openedTab(t *testing.T, block map[string]any) json.Number {
+	t.Helper()
+	tab, ok := block["tab_id"].(float64)
+	if !ok {
+		t.Fatalf("tab_open block has no tab_id: %v", block)
+	}
+	return json.Number(strconv.FormatFloat(tab, 'f', -1, 64))
 }
 
 // resume creates the file of a wait_file step.
@@ -462,6 +513,123 @@ func TestChainArgsReachEnvelopeAndOneBlockLeaves(t *testing.T) {
 	}
 	if got := lines.wantOK(t, 2)["tab_id"]; got != 12.0 {
 		t.Errorf("tab_id = %v", got)
+	}
+}
+
+// TestChainActArgsReachEnvelopeWithQuietMS is the hop test of the ## Chain of #124.
+// lba mcp gets a tools/call of act with only tab_id, action, and ref, and hands the
+// host a request envelope of protocol 2 with the same args and quiet_ms added. The
+// root has no config file, so quiet_ms is the default 1500. It fails if quiet_ms is
+// dropped or any arg changes.
+func TestChainActArgsReachEnvelopeWithQuietMS(t *testing.T) {
+	root := newRoot(t)
+	ext := startExt(t, root, nil)
+	lines := runProbe(t, root, listOf(
+		`{"call":"tab_open","save":"tab"}`,
+		`{"call":"act","args":{"tab_id":"$tab.tab_id","action":"click","ref":"e1"}}`,
+	))
+	tab := openedTab(t, lines.wantOK(t, 1))
+	lines.wantOK(t, 2)
+	reqs := requestsSent(ext)
+	if len(reqs) != 2 {
+		t.Fatalf("tools sent = %v, want tab_open and act", toolsSent(ext))
+	}
+	req := reqs[1]
+	if req.V != 2 {
+		t.Errorf("v = %d, want 2", req.V)
+	}
+	if req.Tool != "act" {
+		t.Errorf("tool = %q, want act", req.Tool)
+	}
+	want := map[string]any{"tab_id": tab, "action": "click", "ref": "e1", "quiet_ms": json.Number("1500")}
+	if got := sentArgs(t, req); !reflect.DeepEqual(got, want) {
+		t.Errorf("args = %s, want %v", req.Args, want)
+	}
+}
+
+// TestChainM21ToolsReachEnvelope sends the minimal payloads of the chains #139 to
+// #142. Each envelope has the args of the call, and quiet_ms 1500 only for act,
+// navigate, and wait_for.
+func TestChainM21ToolsReachEnvelope(t *testing.T) {
+	root := newRoot(t)
+	ext := startExt(t, root, nil)
+	calls := []struct {
+		tool, args string // args has the tab as $tab.tab_id.
+		quiet      bool
+	}{
+		{"read_page", `{"tab_id":"$tab.tab_id","filter":"interactive"}`, false},
+		{"find", `{"tab_id":"$tab.tab_id","query":"Press me"}`, false},
+		{"act", `{"tab_id":"$tab.tab_id","action":"type","ref":"e2","text":"LBA-TYPED-1"}`, true},
+		{"act", `{"tab_id":"$tab.tab_id","action":"dialog","accept":true}`, true},
+		{"act", `{"tab_id":"$tab.tab_id","action":"dialog","accept":true,"text":"LBA-PROMPT-1"}`, true},
+		{"wait_for", `{"tab_id":"$tab.tab_id","until":"text","value":"LBA-NEVER"}`, true},
+		{"navigate", `{"tab_id":"$tab.tab_id","url":"http://127.0.0.1:8765/m2/nav_target.html"}`, true},
+	}
+	steps := []string{`{"call":"tab_open","save":"tab"}`}
+	for _, c := range calls {
+		steps = append(steps, fmt.Sprintf(`{"call":%q,"args":%s}`, c.tool, c.args))
+	}
+	lines := runProbe(t, root, listOf(steps...))
+	tab := openedTab(t, lines.wantOK(t, 1))
+	reqs := requestsSent(ext)
+	if len(reqs) != len(calls)+1 {
+		t.Fatalf("tools sent = %v, want tab_open and %d calls", toolsSent(ext), len(calls))
+	}
+	for i, c := range calls {
+		lines.wantOK(t, i+2)
+		req := reqs[i+1]
+		want := numberObject(t, []byte(strings.ReplaceAll(c.args, `"$tab.tab_id"`, tab.String())))
+		if c.quiet {
+			want["quiet_ms"] = json.Number("1500")
+		}
+		if req.V != 2 || req.Tool != c.tool {
+			t.Errorf("call %d: v = %d, tool = %q, want 2 and %s", i+2, req.V, req.Tool, c.tool)
+		}
+		if got := sentArgs(t, req); !reflect.DeepEqual(got, want) {
+			t.Errorf("call %d %s: args = %s, want %v", i+2, c.tool, req.Args, want)
+		}
+	}
+}
+
+// TestProbeQuietMSForwarded proves UC11 on the real binary: act forwards the
+// quiet_ms of the call, else the setting, which is the flag, else the config file,
+// else 1500. A configured 0 stays 0. Each run starts a real host and daemon, so
+// this test leaves out the case with no config file, which gives 1500:
+// TestChainActArgsReachEnvelopeWithQuietMS and TestChainM21ToolsReachEnvelope prove
+// it.
+func TestProbeQuietMSForwarded(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		config string // The config file.
+		flags  []string
+		acts   [][2]string // Per act: its quiet_ms field with the comma ("" means none), and the quiet_ms sent.
+	}{
+		{"config", "quiet_ms = 700\n", nil, [][2]string{{"", "700"}, {`,"quiet_ms":50`, "50"}}},
+		{"config zero", "quiet_ms = 0\n", nil, [][2]string{{"", "0"}}},
+		{"flag over config", "quiet_ms = 700\n", []string{"--quiet-ms", "300"}, [][2]string{{"", "300"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := newRoot(t)
+			writeConfig(t, root, tc.config)
+			ext := startExt(t, root, nil)
+			steps := []string{`{"call":"tab_open","save":"tab"}`}
+			for _, act := range tc.acts {
+				steps = append(steps, `{"call":"act","args":{"tab_id":"$tab.tab_id","action":"click","ref":"e1"`+act[0]+`}}`)
+			}
+			lines := runProbe(t, root, listOf(steps...), tc.flags...)
+			reqs := requestsSent(ext)
+			if len(reqs) != len(steps) {
+				t.Fatalf("tools sent = %v, want tab_open and %d act", toolsSent(ext), len(tc.acts))
+			}
+			for i, act := range tc.acts {
+				lines.wantOK(t, i+2)
+				if req := reqs[i+1]; req.Tool != "act" {
+					t.Errorf("call %d: tool = %q, want act", i+2, req.Tool)
+				} else if got := sentArgs(t, req)["quiet_ms"]; got != json.Number(act[1]) {
+					t.Errorf("call %d: quiet_ms = %v, want %s, in %s", i+2, got, act[1], req.Args)
+				}
+			}
+		})
 	}
 }
 
@@ -560,41 +728,62 @@ func TestProbeSuccessClearsCounts(t *testing.T) {
 	}
 }
 
+// TestProbeInitializeAndList proves UC21 through the real flag and the real file:
+// the list has 11 tools, and screenshot only when a setting turns it on.
 func TestProbeInitializeAndList(t *testing.T) {
-	lines := runProbe(t, newRoot(t), listOf(`{"method":"tools/list"}`))
-	var init struct {
-		Result struct {
-			Capabilities map[string]any `json:"capabilities"`
-		} `json:"result"`
-	}
-	if err := json.Unmarshal([]byte(lines.step(t, 0).Raw), &init); err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := init.Result.Capabilities["logging"]; ok || init.Result.Capabilities["tools"] == nil {
-		t.Errorf("capabilities = %v", init.Result.Capabilities)
-	}
-	raw := lines.step(t, 1).Raw
-	if strings.Contains(raw, "outputSchema") {
-		t.Errorf("tools/list has an outputSchema: %s", raw)
-	}
-	var list struct {
-		Result struct {
-			Tools []struct {
-				Name string `json:"name"`
-			} `json:"tools"`
-		} `json:"result"`
-	}
-	if err := json.Unmarshal([]byte(raw), &list); err != nil {
-		t.Fatal(err)
-	}
-	var names []string
-	for _, tool := range list.Result.Tools {
-		names = append(names, tool.Name)
-	}
-	slices.Sort(names)
-	want := []string{"browser_launch", "browser_status", "navigate", "page_text", "tab_close", "tab_list", "tab_open"}
-	if !slices.Equal(names, want) {
-		t.Errorf("tools = %v, want %v", names, want)
+	tools := []string{"act", "browser_launch", "browser_status", "find", "navigate", "page_text",
+		"read_page", "tab_close", "tab_list", "tab_open", "wait_for"}
+	withShot := slices.Sorted(slices.Values(append(slices.Clone(tools), "screenshot")))
+	for _, tc := range []struct {
+		name   string
+		config string // The config file. "" means no file.
+		flags  []string
+		want   []string
+	}{
+		{"default", "", nil, tools},
+		{"flag", "", []string{"--screenshots"}, withShot},
+		{"config", "screenshots = true\n", nil, withShot},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := newRoot(t)
+			if tc.config != "" {
+				writeConfig(t, root, tc.config)
+			}
+			lines := runProbe(t, root, listOf(`{"method":"tools/list"}`), tc.flags...)
+			var init struct {
+				Result struct {
+					Capabilities map[string]any `json:"capabilities"`
+				} `json:"result"`
+			}
+			if err := json.Unmarshal([]byte(lines.step(t, 0).Raw), &init); err != nil {
+				t.Fatal(err)
+			}
+			if _, ok := init.Result.Capabilities["logging"]; ok || init.Result.Capabilities["tools"] == nil {
+				t.Errorf("capabilities = %v", init.Result.Capabilities)
+			}
+			raw := lines.step(t, 1).Raw
+			if strings.Contains(raw, "outputSchema") {
+				t.Errorf("tools/list has an outputSchema: %s", raw)
+			}
+			var list struct {
+				Result struct {
+					Tools []struct {
+						Name string `json:"name"`
+					} `json:"tools"`
+				} `json:"result"`
+			}
+			if err := json.Unmarshal([]byte(raw), &list); err != nil {
+				t.Fatal(err)
+			}
+			var names []string
+			for _, tool := range list.Result.Tools {
+				names = append(names, tool.Name)
+			}
+			slices.Sort(names)
+			if !slices.Equal(names, tc.want) {
+				t.Errorf("tools = %v, want %v", names, tc.want)
+			}
+		})
 	}
 }
 
@@ -725,7 +914,7 @@ func TestProbeBrowserStatus(t *testing.T) {
 			"protocol_version":  float64(proto.ProtocolVersion),
 			"extension_version": "0.1.0",
 			"group":             group,
-			"permissions":       "none (M1)",
+			"permissions":       "loopback only (M2.1)",
 		}
 		if got := block["result"]; !reflect.DeepEqual(got, wantResult) {
 			t.Errorf("step %d: result = %v, want %v", step, got, wantResult)

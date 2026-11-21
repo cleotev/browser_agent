@@ -1,19 +1,34 @@
 #!/bin/bash
-# The one stub of the tests of m1_chrome.sh and test/investigate/run.sh. The test copies
-# it as scratch, uidrive, lba, probe, server, and ps, and for run.sh also as pgrep,
-# sqlite3, and investigate. It picks its part by that name. Each call adds a line to
-# $M1STUB_DIR/log. $M1STUB_MODE selects one failure. Each pid is above the highest pid
-# of macOS, so no process has it. A stub sends no signal. The modes named ui-* act on
-# the presses of row UC8 only, so one row fails and row T1 stays good. A file under
-# canned/ gives each answer of run.sh, and a request that a real Chrome sends becomes a
-# line of server.log when the call that causes it runs. The file locked in
+# The one stub of the tests of m1_chrome.sh, test/investigate/run.sh,
+# test/investigate/m2/run.sh, the chain scripts in test/acceptance/m2, and the M2.1 gate
+# scripts m2_chrome.sh and m2_lifecycle.sh. The test copies it as scratch, uidrive, lba, probe,
+# server, and ps, for run.sh also as pgrep, sqlite3, and investigate, and for the gate
+# scripts also as go, which prints canned/go.txt. It picks its part by that name. Each call adds a line to $M1STUB_DIR/log. $M1STUB_MODE selects one
+# failure. Each pid is above the highest pid of macOS, so no process has it. A stub sends
+# no signal. The modes named ui-* act on the presses of row UC8 only, so one row fails
+# and row T1 stays good. A file under canned/ gives a canned answer: the probe lines of
+# a list, the rows of uidrive list, the rows of an open toolbar menu (menu), the answers
+# of scratch debug and investigate, the pairing file that a click-on of Save writes
+# (save-pairing.json), and each request that a real Chrome sends, which becomes a line of
+# server.log when the call that causes it runs. A list can also have <list>.requests for
+# server.log and <list>.audit for the audit log of the daemon. The file locked in
 # $M1STUB_DIR makes uidrive check read a locked screen, with any mode.
+# setup writes the Preferences of the profile that --profile names, by default Default.
 set -eu
 
 dir=$M1STUB_DIR
 mode=${M1STUB_MODE:-}
+pairing_file=${LBA_TEST_ROOT:-}/state/pairing.json # Set once scratch prepare has run.
 
 log() { printf '%s\n' "$*" >> "$dir/log"; }
+
+# save_pairing writes stdin as the pairing file with mode 600, as the daemon does when a
+# client saves a record.
+save_pairing() {
+  mkdir -p "${pairing_file%/*}"
+  cat > "$pairing_file"
+  chmod 600 "$pairing_file"
+}
 
 # next adds 1 to a counter file and prints it.
 next() {
@@ -54,6 +69,17 @@ request() {
   [ ! -e "$dir/canned/$1" ] || cat "$dir/canned/$1" >> "$LBA_GATE_OUT/server.log"
 }
 
+# menu_rows prints the items of canned/menu with the name of the select in the call $1.
+# A name matches as in uidrive: in any case and in any part of the text. With no row it
+# prints the error of uidrive and returns 4.
+menu_rows() {
+  local name=${1##*--name }
+  name=${name%% --*}
+  grep -F 'role=AXMenuItem ' "$dir/canned/menu" | grep -iF -- "$name" && return 0
+  echo "uidrive: no match in $(grep -c '^\[' "$dir/canned/menu") nodes" >&2
+  return 4
+}
+
 case ${0##*/} in
   scratch)
     log "scratch $* @${LBA_TEST_CHROME_HOME:-}"
@@ -70,15 +96,21 @@ case ${0##*/} in
         ;;
       setup)
         [ "$mode" != setup-fail ] || exit 1
-        if [ "$mode" = other-id ] && [ "${3##*/}" = ext-b ]; then echo bbbb; else echo aaaa; fi
+        case "$mode ${3##*/}" in
+          'other-id ext-b') echo bbbb ;;
+          *' keystub') echo kkkk ;; # The key stub of UC40 has its own key.
+          *) echo aaaa ;;
+        esac
         if [ "$mode" != no-prefs ]; then
-          prefs="$LBA_TEST_CHROME_HOME/Library/Application Support/Google/Chrome/Default"
+          profile=Default
+          [ "${4:-}" != --profile ] || profile=$5
+          prefs="$LBA_TEST_CHROME_HOME/Library/Application Support/Google/Chrome/$profile"
           mkdir -p "$prefs"
           echo '{}' > "$prefs/Preferences"
           [ "$mode" != bad-prefs ] || echo x > "$prefs/Preferences"
         fi
         ;;
-      start | adopt)
+      start | adopt | pid)
         pid=$((1000000 + $(next pids)))
         [ "$mode $1" != "bad-adopt adopt" ] || pid=12abc
         log "printed $pid"
@@ -108,6 +140,7 @@ case ${0##*/} in
             request via-tabs-update
             ;;
           bar-height) request bar-height ;;
+          *) request "debug/$name.requests" ;; # Any other snippet, such as one of test/investigate/m2.
         esac
         /usr/bin/jq -c -n --arg f "$7" --slurpfile v "$dir/canned/debug/$name.json" '{file: $f, value: $v[0], exception: null}'
         ;;
@@ -127,6 +160,26 @@ case ${0##*/} in
     ;;
   uidrive)
     log "uidrive $*"
+    # A canned toolbar menu (canned/menu) is open. AXShowMenu opens it, a full list gives
+    # its rows, and a select or a press of an item needs a row with its name. These calls
+    # skip the modes and the press counters below.
+    if [ -e "$dir/canned/menu" ]; then
+      case $* in
+        'press '*'--action AXShowMenu'*) exit 0 ;;
+        'press '*'--role AXMenuItem --name '*)
+          menu_rows "$*" > /dev/null
+          exit
+          ;;
+        'list '*'--role AXMenuItem --name '*)
+          menu_rows "$*"
+          exit
+          ;;
+      esac
+      if [ "$1 $#" = "list 2" ]; then
+        cat "$dir/canned/menu"
+        exit 0
+      fi
+    fi
     case $1 in
       check) # The file locked stands for a locked screen.
         if [ -e "$dir/locked" ]; then echo screen_locked=true; else echo screen_locked=false; fi
@@ -153,15 +206,17 @@ case ${0##*/} in
             [ "$(next uc8-toggle)" != 3 ] || [ -e "$LBA_GATE_OUT/uc8.go" ] || log 'opened again before the call'
             ;;
         esac
-        # As in a real run, a press of a prompt button changes nothing (issue 58).
+        # Only a click-on writes a record. As in a real run, a press of a button of the
+        # page fires no event there, so it changes nothing (issue 58). Save writes nothing
+        # with no canned file, as when no client saved the pick.
         case $* in
           click-on*Confirm*)
-            file=$LBA_TEST_ROOT/state/pairing.json
             record='{"browser_id":"b","label":"Home","profile_directory":"Default"}'
-            [ ! -e "$file" ] || record="$record,$record"
-            mkdir -p "${file%/*}"
-            echo "[$record]" > "$file"
-            chmod 600 "$file"
+            [ ! -e "$pairing_file" ] || record="$record,$record"
+            echo "[$record]" | save_pairing
+            ;;
+          click-on*Save*)
+            [ ! -e "$dir/canned/save-pairing.json" ] || save_pairing < "$dir/canned/save-pairing.json"
             ;;
         esac
         ;;
@@ -249,6 +304,11 @@ case ${0##*/} in
       bar) request bar ;;
       nav-proof) request via-page-navigate-proof ;;
     esac
+    request "$list.requests"
+    if [ -e "$dir/canned/$list.audit" ]; then
+      mkdir -p "$LBA_TEST_ROOT/state"
+      cat "$dir/canned/$list.audit" >> "$LBA_TEST_ROOT/state/audit.jsonl"
+    fi
     [ "$mode" != "probe-exit-$list" ] || exit 7
     cat "$dir/canned/$list.lines"
     case "$mode $list" in
@@ -290,5 +350,9 @@ case ${0##*/} in
     log "investigate $*"
     [ "$mode" != "$1-fail" ] || { echo "investigate $1: it failed" >&2; exit 1; }
     cat "$dir/canned/$1.txt"
+    ;;
+  go)
+    log "go $*"
+    cat "$dir/canned/go.txt"
     ;;
 esac

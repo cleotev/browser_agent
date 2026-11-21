@@ -174,9 +174,103 @@ func TestContainsUsage(t *testing.T) {
 		{"usage-check", "click-on", "1", "--contains", "lba-uc15"},
 		{"usage-check", "list", "1", "--contains", "a", "--role", "AXTab", "--name", "b", "--index", "0"},
 		{"usage-check", "press", "1", "--contains", "a", "--action", "AXShowMenu"},
+		{"usage-check", "press", "1", "--role", "AXTabGroup", "--contains", "a", "--outer", "--action", "AXShowMenu"},
+		{"usage-check", "list", "1", "--role", "AXTabGroup", "--outer"},
 	} {
 		if got := exitCode(t, bin, args...); got != 0 {
 			t.Errorf("%q: exit %d, want 0", args, got)
+		}
+	}
+}
+
+// The tab strip of a scratch Chrome with the group of cc5-alpha, in the form of tree-parse.
+// On Chrome 158.0.8127.36 the header is an AXTabGroup at depth 9 with a second one at
+// depth 10 inside it, with the same title (G2 and the live check of #205, 2026-11-20). The
+// strip is an AXTabGroup with no title. Chrome 156 and 157 showed the header as one node.
+const (
+	stripTop = `0 AXApplication Google Chrome
+1 AXWindow LBA state - Google Chrome
+2 AXGroup
+3 AXTabGroup
+4 AXRadioButton New Tab
+5 AXButton Close
+`
+	headerTitle = " group agent · cc5-alpha - 2 Tabs, •  LBA state, •  LBA hidden - Expanded"
+	headerOuter = "4 AXTabGroup " + headerTitle + "\n"
+	headerInner = "5 AXTabGroup " + headerTitle + "\n"
+	stripTabs   = `4 AXRadioButton LBA state - Part of group agent · cc5-alpha
+5 AXButton Close
+4 AXRadioButton LBA hidden - Part of group agent · cc5-alpha
+5 AXButton Close
+`
+	tree157 = stripTop + headerOuter + stripTabs
+	tree158 = stripTop + headerOuter + headerInner + stripTabs
+)
+
+// The press of a group header in the gate scripts is this select (cc5_header of
+// test/acceptance/m2/cc5.sh and close_group of test/acceptance/m1_lifecycle.sh). With
+// --outer it takes the outer node on Chrome 158 and the one node on Chrome 157. The old
+// select, with no --outer, stopped with exit 5 on Chrome 158 (#205). Two headers side by
+// side, or a header inside another match with other texts, still exit 5, so --outer drops
+// only a copy and never picks between two controls.
+func TestTreeParse(t *testing.T) {
+	t.Parallel()
+	bin := buildUidrive(t)
+	header := []string{"--role", "AXTabGroup", "--contains", "cc5-alpha"}
+	press := slices.Concat(header, []string{"--outer", "--action", "AXShowMenu"})
+	pressed := func(depth string) string {
+		return fmt.Sprintf("AXShowMenu role=AXTabGroup depth=%s AXTitle=%q\n", depth, headerTitle)
+	}
+	apart := tree158 + "3 AXGroup\n" + headerOuter + headerInner
+	// A strip whose own title names the client holds the header, which is no copy of it.
+	named := strings.Replace(tree158, "3 AXTabGroup\n", "3 AXTabGroup tabs of cc5-alpha\n", 1)
+	copies := stripTop + headerOuter + headerInner + "6 AXTabGroup " + headerTitle + "\n" + stripTabs
+	for _, c := range []struct {
+		name, tree string
+		args       []string
+		code       int
+		out, err   string // out is all of stdout, err a part of stderr.
+	}{
+		{"one node, as on Chrome 157", tree157, press, 0, pressed("4"), ""},
+		{"two nested nodes, as on Chrome 158", tree158, press, 0, pressed("4"), ""},
+		{"the old select on Chrome 158", tree158, slices.Concat(header, []string{"--action", "AXShowMenu"}), 5, "", "uidrive: 2 matches, use --index"},
+		{"the old select on Chrome 157", tree157, slices.Concat(header, []string{"--action", "AXShowMenu"}), 0, pressed("4"), ""},
+		{"two headers side by side", apart, press, 5, "", "uidrive: 2 matches, use --index"},
+		{"a header inside a match with other texts", named, press, 5, "", "uidrive: 2 matches, use --index"},
+		{"a copy inside a copy", copies, press, 0, pressed("4"), ""},
+		{"an index after the rule", apart, slices.Concat(press, []string{"--index", "1"}), 0, pressed("4"), ""},
+		{"the inner node by index", tree158, slices.Concat(header, []string{"--index", "1", "--action", "AXShowMenu"}), 0, pressed("5"), ""},
+		// The strip holds the header, but it has no title, so it is no match of the select.
+		{"the strip is no outer match", tree158, slices.Concat(header, []string{"--outer"}), 0,
+			fmt.Sprintf("AXPress role=AXTabGroup depth=4 AXTitle=%q\n", headerTitle), ""},
+		{"no match", tree158, []string{"--role", "AXTabGroup", "--contains", "cc5-bravo", "--outer"}, 4, "", "uidrive: no match in 12 nodes"},
+		// The menu bar is no part of the walk, as in a press of a pid.
+		{"no match in the menu bar", stripTop + "1 AXMenuBar\n2 AXTabGroup " + headerTitle + "\n", press, 4, "", "no match in 7 nodes"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			out, errOut, code := runOut(t, bin, slices.Concat([]string{"tree-parse", c.tree}, c.args)...)
+			if code != c.code || out != c.out || !strings.Contains(errOut, c.err) {
+				t.Errorf("exit %d, stdout %q, stderr %q; want %d, %q, a part %q", code, out, errOut, c.code, c.out, c.err)
+			}
+		})
+	}
+	for _, args := range [][]string{
+		{"tree-parse"},
+		{"tree-parse", tree158},
+		{"tree-parse", tree158, "--outer"}, // A select needs --role, --name or --contains.
+		{"tree-parse", tree158, "--role", "AXTabGroup", "--menu"}, // The menu bar is not in a given tree.
+		{"tree-parse", tree158, "--role", "AXTabGroup", "--nosuch"},
+		{"tree-parse", "", "--role", "AXTabGroup"},
+		{"tree-parse", "1 AXWindow", "--role", "AXTabGroup"},                  // The root is at depth 0.
+		{"tree-parse", "0 AXApplication\n2 AXWindow", "--role", "AXTabGroup"}, // A line goes at most one deeper.
+		{"tree-parse", "0 AXApplication\n0 AXApplication", "--role", "AXTabGroup"},
+		{"tree-parse", "0 AXApplication\nx AXWindow", "--role", "AXTabGroup"},
+		{"tree-parse", "0 AXApplication\n1", "--role", "AXTabGroup"},
+		{"tree-parse", "0 AXApplication\n-1 AXWindow", "--role", "AXTabGroup"},
+	} {
+		if got := exitCode(t, bin, args...); got != exitUsage {
+			t.Errorf("%q: exit %d, want %d", args, got, exitUsage)
 		}
 	}
 }
