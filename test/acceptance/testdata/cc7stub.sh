@@ -109,6 +109,11 @@ ui() {
       case $args in *Stop*) : > "$dir/cc7-stopped" ;; *) rm -f "$dir/cc7-stopped" ;; esac
       ;;
     'press --role AXTabGroup --contains cc7-group --action AXShowMenu')
+      # On Chrome 158 the header is two nested nodes with one title (#205).
+      echo 'uidrive: 2 matches, use --index' >&2
+      exit 5
+      ;;
+    'press --role AXTabGroup --contains cc7-group --outer --action AXShowMenu')
       : > "$dir/cc7-bubble"
       shown
       ;;

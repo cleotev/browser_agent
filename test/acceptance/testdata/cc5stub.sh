@@ -6,12 +6,15 @@
 # own line to $M1STUB_DIR/log. $M1STUB_MODE selects one case, and m1stub.sh has none of
 # these names:
 #   cc5-menu-by-click  AXShowMenu opens no bubble, and the right click opens it
+#   cc5-press-many     two headers of A side by side, so the press of the header exits 5
 #   cc5-route-fails    Close group has no effect
 #   cc5-dark           each no match walks 2 nodes, as after the lock of G3
 #   cc5-events-empty   the tab_list of A has events: [], the broken case of the claim
 #   cc5-title-stays    the header of B keeps agent · cc5-bravo after B exits
 # The state files in $M1STUB_DIR: cc5-menu (the bubble is open), cc5-closed (the group
-# of A is closed), and cc5-b-gone (B has exited). A stub sends no signal.
+# of A is closed), and cc5-b-gone (B has exited). A stub sends no signal. Each header is
+# two nested AXTabGroup nodes with one title, as on Chrome 158 (#205), so a header select
+# with no --outer lists both, and its press exits 5.
 set -eu
 
 dir=$M1STUB_DIR
@@ -29,8 +32,26 @@ miss() {
   exit 4
 }
 
-# header prints the row of a group header, in the shape of a live read.
-header() { printf '[0] role=AXTabGroup depth=5 AXDescription=" group %s" frame=10,20,30,40\n' "$1"; }
+# header prints the rows of a group header, in the shape of a live read on Chrome 158: the
+# outer node, then the node inside it. header_outer prints the outer one only.
+header_outer() { printf '[0] role=AXTabGroup depth=5 AXDescription=" group %s" frame=10,20,30,40\n' "$1"; }
+header() {
+  header_outer "$1"
+  printf '[1] role=AXTabGroup depth=6 AXDescription=" group %s" frame=14,25,22,30\n' "$1"
+}
+
+# headers_apart prints two headers of one name side by side, as two groups would show.
+headers_apart() {
+  header_outer "$1"
+  printf '[1] role=AXTabGroup depth=5 AXDescription=" group %s" frame=210,20,30,40\n' "$1"
+}
+
+# many prints the rows of a select with two matches to stderr, and exits 5 as uidrive does.
+many() {
+  "$@" >&2
+  echo 'uidrive: 2 matches, use --index' >&2
+  exit 5
+}
 
 tab() { printf '[0] role=AXRadioButton depth=6 AXTitle="%s" frame=50,20,200,30\n' "$1"; }
 
@@ -50,7 +71,9 @@ ui() {
   shift 2
   args="$*"
   case "$verb $args" in
-    'press --role AXTabGroup --contains cc5-alpha --action AXShowMenu')
+    'press --role AXTabGroup --contains cc5-alpha --action AXShowMenu') many header 'agent · cc5-alpha - 2 Tabs' ;;
+    'press --role AXTabGroup --contains cc5-alpha --outer --action AXShowMenu')
+      [ "$mode" != cc5-press-many ] || many headers_apart 'agent · cc5-alpha - 2 Tabs'
       [ "$mode" = cc5-menu-by-click ] || : > "$dir/cc5-menu"
       echo 'uidrive: AXError -25204' >&2 # As on G3: the bubble opens all the same.
       exit 1
@@ -68,6 +91,10 @@ ui() {
     'list --role AXTabGroup --contains cc5-alpha')
       [ ! -e "$dir/cc5-closed" ] || miss
       header 'agent · cc5-alpha - 2 Tabs'
+      ;;
+    'list --role AXTabGroup --contains cc5-alpha --outer')
+      [ ! -e "$dir/cc5-closed" ] || miss
+      header_outer 'agent · cc5-alpha - 2 Tabs'
       ;;
     'list --role AXRadioButton --name LBA state' | 'list --role AXRadioButton --name LBA hidden')
       [ ! -e "$dir/cc5-closed" ] || miss

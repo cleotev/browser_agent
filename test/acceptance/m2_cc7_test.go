@@ -352,7 +352,7 @@ func cc7WantRun(t *testing.T, r cc2ScriptRun, dir, mode string) {
 		"--role AXPopUpButton --contains cc7-resume: --index 0 --action AXShowMenu", "--role AXMenuItem --name Stop agent",
 		"--role AXPopUpButton --contains cc7-resume: --index 0 --action AXShowMenu", "--role AXMenuItem --name Resume agent",
 		"--role AXButton --name OK",
-		"--role AXTabGroup --contains cc7-group --action AXShowMenu", "--role AXButton --name Close group",
+		"--role AXTabGroup --contains cc7-group --outer --action AXShowMenu", "--role AXButton --name Close group",
 		"--role AXButton --name Stop --index 1",
 		"--menu --role AXMenuItem --name Extensions --index 0",
 		"--role AXButton --name Reload --index 1",

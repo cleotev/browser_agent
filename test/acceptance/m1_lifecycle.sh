@@ -1434,17 +1434,20 @@ EOF
 
 group_tabs_absent() { tab_absent "LBA text" && tab_absent "LBA hidden"; }
 
-# The header is the one AXTabGroup with the client name: " group agent · lba-uc15 - 2 Tabs,
+# The header is the AXTabGroup with the client name: " group agent · lba-uc15 - 2 Tabs,
 # ...". A tab has the name too, and so has the button of the saved group in the bookmarks
 # bar, which stays after a close. So the role is part of each read. group_header_absent
-# is true only on a no-match answer.
+# is true only on a no-match answer. On Chrome 158 the header is an AXTabGroup with a
+# second AXTabGroup inside it, with the same title (G2 of 2026-11-20, #205), so the press
+# takes the outer node with --outer, as cc5_header of test/acceptance/m2/cc5.sh does. On
+# Chrome 156 and 157 the header was one node, and --outer changes nothing there.
 group_header_absent() { ui_absent --role AXTabGroup --contains "$UC15_CLIENT"; }
 
 # close_group closes the group by its header, and the proof is that both tabs left the
 # strip. One close for each tab is no route: at the last close the tab stays, with the
 # sheet that close_tab names.
 close_group() {
-  ui_show_menu AXButton "$GROUP_ITEM" --role AXTabGroup --contains "$UC15_CLIENT" || return 1
+  ui_show_menu AXButton "$GROUP_ITEM" --role AXTabGroup --contains "$UC15_CLIENT" --outer || return 1
   ui_press none --role AXButton --name "$GROUP_ITEM"
   wait_until 5 0.5 group_tabs_absent
 }

@@ -12,8 +12,10 @@
 #   BIND      one record for Default, for the rows that name a profile (as in G1)
 #   UC36      uidrive closes the agent group, and so its one tab, while wait_for runs: the
 #             call ends with unknown_tab less than 2 s after the press of Close group. The
-#             route is the group route of cc5.sh (the UC15-GROUP route of G3). Each press
-#             is stamped with cc4verdict --now, the clock of the ts of the audit lines.
+#             route is the group route of cc5.sh (the UC15-GROUP route of G3), which presses
+#             the outer node of the two that Chrome 158 shows for a header (cc5_header,
+#             #205). Each press is stamped with cc4verdict --now, the clock of the ts of the
+#             audit lines.
 #   UC40      scratch setup --ext test/gate/keystub first, then the LBA copy, in Profile 2.
 #             keystub claims MacCtrl+Shift+S, so stop-agent of LBA gets no key, and the
 #             panel shows the A2 warning (an AX read). Image a2-warning.png.

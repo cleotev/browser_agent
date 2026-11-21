@@ -8,7 +8,9 @@
 # Claim: the client learns of a group that the person closed, and the person sees the
 # group of an exited client as disconnected.
 # Entry: uidrive closes the agent group of client A (the UC15-GROUP route of G3). A calls
-# tab_list {}. Client B closes its stdin.
+# tab_list {}. Client B closes its stdin. On Chrome 158 a group header is two nested
+# AXTabGroup nodes with one title, so the press takes the outer one (cc5_header, #205;
+# test/gate/README.md, The group header on Chrome 158).
 # Exit: the tab_list result of A has events[0] group_lost with the closed tab_ids. The
 # group title of B reads disconnected · <name of B> (an AX read), and its tab is still
 # open. Broken looks like events: [], or the title of B stays agent · <name of B>.
@@ -56,7 +58,7 @@ CC5_STEP= # PASS or FAIL of step CC5, and its reason.
 CC5_WHY=
 CC5_END= # PASS or FAIL of END, and its reason.
 CC5_END_WHY=
-CC5_ROUTE= # How the bubble of the header opened, for the note.
+CC5_ROUTE= # How the bubble of the header opened, or where the route stopped.
 CC5_X=     # The centre of a header row, and the front window, in screen points.
 CC5_Y=
 CC5_WIN_X=
@@ -194,27 +196,48 @@ cc5_window_box() {
   CC5_WIN_Y=$(cc5_word "$line" y)
 }
 
+# cc5_header <verb> <name> [flag...] runs one uidrive verb on the header of the group of a
+# client. On Chrome 158 the header is an AXTabGroup with a second AXTabGroup inside it, with
+# the same title (G2 of 2026-11-20, #205), so a press with no more than this select stopped
+# with 2 matches. --outer takes the outer node. On Chrome 156 and 157 the header was one
+# node, and --outer changes nothing there. Two headers side by side still give exit 5.
+# UC36 of m2_lifecycle.sh and CC7 of cc7.sh reach it through cc5_show_menu.
+cc5_header() {
+  local verb=$1 name=$2
+  shift 2
+  cc2_ui "$verb" --role AXTabGroup --contains "$name" --outer "$@"
+}
+
+# cc5_stopped <text> adds where the route stopped to CC5_ROUTE, and fails.
+cc5_stopped() {
+  CC5_ROUTE="$CC5_ROUTE: $1"
+  return 1
+}
+
 # cc5_show_menu <name> opens the bubble of a group header. AXShowMenu gave AXError -25204
 # on G3 runs and the bubble opened all the same, so exit 0 and 1 both go on to look for
 # the item. The fallback is a right click at the centre of the header, in window points.
+# Each way out sets CC5_ROUTE, so the reason of a failed route is never empty.
 cc5_show_menu() {
-  local rc=0 row
-  cc2_ui press --role AXTabGroup --contains "$1" --action AXShowMenu >> "$LBA_GATE_OUT/uidrive.log" 2>&1 || rc=$?
+  local rc=0 row log=$LBA_GATE_OUT/uidrive.log
+  cc5_header press "$1" --action AXShowMenu >> "$log" 2>&1 || rc=$?
+  CC5_ROUTE="AXShowMenu exited $rc"
   case $rc in
     0 | 1) ;;
     *) return "$rc" ;;
   esac
-  CC5_ROUTE="AXShowMenu exited $rc"
   if cc5_menu_has; then
     return 0
   fi
   CC5_ROUTE="$CC5_ROUTE, then a right click"
-  row=$(cc2_ui list --role AXTabGroup --contains "$1" 2>> "$LBA_GATE_OUT/uidrive.log" | head -n 1)
-  cc5_center "$row" || return 1
-  cc2_activate || return 1
-  cc5_window_box || return 1
-  cc2_ui click "$((CC5_X - CC5_WIN_X))" "$((CC5_Y - CC5_WIN_Y))" --right >> "$LBA_GATE_OUT/uidrive.log" 2>&1 || return 1
-  cc5_menu_has
+  row=$(cc5_header list "$1" 2>> "$log" | head -n 1)
+  cc5_center "$row" || cc5_stopped "no frame in the header row" || return
+  cc2_activate || cc5_stopped "uidrive activate exited $?" || return
+  cc5_window_box || cc5_stopped "no front window" || return
+  rc=0
+  cc2_ui click "$((CC5_X - CC5_WIN_X))" "$((CC5_Y - CC5_WIN_Y))" --right >> "$log" 2>&1 || rc=$?
+  [ "$rc" = 0 ] || cc5_stopped "uidrive click exited $rc" || return
+  cc5_menu_has || cc5_stopped "no $CC5_ITEM after it"
 }
 
 # cc5_close_group <name> closes the group of a client by its header. The exit of the press
@@ -225,6 +248,7 @@ cc5_close_group() {
   local rc=0
   cc5_show_menu "$1" || return 1
   cc2_ui press --role AXButton --name "$CC5_ITEM" >> "$LBA_GATE_OUT/uidrive.log" 2>&1 || rc=$?
+  [ "$rc" = 0 ] || CC5_ROUTE="$CC5_ROUTE; the press of $CC5_ITEM exited $rc"
   if [ "$rc" = 5 ]; then
     cc2_ui list --role AXButton --name "$CC5_ITEM" >> "$LBA_GATE_OUT/uidrive.log" 2>&1 || true
   fi
@@ -290,7 +314,7 @@ cc5_run() {
   cc1_shot uc29-agent-chip-before
   cc5_close_group "$CC5_A" || {
     cc5_evidence cc5-route-fail
-    m1_fail "the header route did not close the group of $CC5_A: a tab or the header is still in the strip, see cc5-route-fail.ax"
+    m1_fail "the header route did not close the group of $CC5_A ($CC5_ROUTE): a tab or the header is still in the strip, see cc5-route-fail.ax"
   }
   sleep "$CC5_BATCH_WAIT"
   : > "$out/cc5-a.go"
