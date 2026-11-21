@@ -532,20 +532,18 @@ var m2Pages = map[string]m2Spec{
 			`var perf = new PerformanceObserver(function (list) { seen = seen.concat(list.getEntries()); });`,
 			`perf.observe({type: "resource", buffered: true});`,
 			`seen = seen.concat(perf.takeRecords());`,
-			// Only the reports and one entry of the probe itself are left out, so a
-			// resource that the extension puts in the page still counts (#198).
-			// TestT17Resources runs this rule.
+			// Only the reports and one entry each of the page's own loads are left
+			// out, so a resource that the extension puts in the page still counts
+			// (#198). TestT17Resources runs this rule.
+			`var own = [["fetch", "chrome-extension://" + ext + "/manifest.json"], ["other", location.origin + "/favicon.ico"]];`,
 			`var counted = seen.filter(function (r) { return !r.name.startsWith(location.origin + "/204?"); });`,
-			`return r.initiatorType === "fetch" && (r.name === "chrome-extension://" + ext + "/manifest.json" || r.name === "chrome-extension://invalid/") && r.startTime >= probeStart && r.startTime <= probeEnd;`,
-			"  var probe = counted.findIndex(isProbe);\n  var left = probe < 0 ? \"none\" : entry(counted.splice(probe, 1)[0]);\n",
-			`report("resources", null, counted.length, {entries: JSON.stringify(counted.map(entry)), probe: left});`,
+			"  own.forEach(function (o) {\n    var i = counted.findIndex(function (r) { return r.initiatorType === o[0] && r.name === o[1]; });\n    if (i >= 0) {\n      left.push(entry(counted.splice(i, 1)[0]));\n    }\n  });\n",
+			`report("resources", null, counted.length, {entries: JSON.stringify(counted.map(entry)), own: JSON.stringify(left)});`,
 			`return r.initiatorType + " " + r.name + " " + r.startTime.toFixed(1);`,
 			`new MutationObserver(function (records) { mutations += records.length; }).observe(document, {subtree: true, childList: true, attributes: true, characterData: true});`,
 			`var ext = new URLSearchParams(location.search).get("ext");`,
-			"var probeStart = -1;\nvar probeEnd = -1;\n",
-			"  if (!ext) {\n    report(\"manifest\", null, \"noid\");\n    return;\n  }\n  probeStart = performance.now();\n",
-			"  probeEnd = performance.now();\n  report(\"manifest\", null, v, {from: probeStart.toFixed(1), to: probeEnd.toFixed(1)});\n",
-			`fetch("chrome-extension://" + ext + "/manifest.json").then(function () { probed("ok"); }, function () { probed("failed"); });`,
+			"  if (!ext) {\n    report(\"manifest\", null, \"noid\");\n    return;\n  }\n",
+			`fetch("chrome-extension://" + ext + "/manifest.json").then(function () { report("manifest", null, "ok"); }, function () { report("manifest", null, "failed"); });`,
 			`window.addEventListener("message", function (e) { if (e.data !== "lba-t17-probe") { reply = true; } });`,
 			`window.postMessage("lba-t17-probe", location.origin);`,
 			`setTimeout(function () { report("message", null, reply ? "reply" : "none"); }, 1000);`,

@@ -1,7 +1,7 @@
 {"time":"2026-11-17T12:00:00Z","method":"GET","host":"127.0.0.1:43210","path":"/204?page=t17&ev=load&n=1","sec_fetch_user":null,"sec_fetch_site":"same-origin","referer":null}
-{"time":"2026-11-17T12:00:00Z","method":"GET","host":"127.0.0.1:43210","path":"/204?page=t17&ev=resources&v=0&entries=%5B%5D&probe=none&n=2","sec_fetch_user":null,"sec_fetch_site":"same-origin","referer":null}
-{"time":"2026-11-17T12:00:00Z","method":"GET","host":"127.0.0.1:43210","path":"/204?page=t17&ev=manifest&v=failed&from=52.1&to=54.8&n=3","sec_fetch_user":null,"sec_fetch_site":"same-origin","referer":null}
+{"time":"2026-11-17T12:00:00Z","method":"GET","host":"127.0.0.1:43210","path":"/204?page=t17&ev=resources&v=0&entries=%5B%5D&own=%5B%5D&n=2","sec_fetch_user":null,"sec_fetch_site":"same-origin","referer":null}
+{"time":"2026-11-17T12:00:00Z","method":"GET","host":"127.0.0.1:43210","path":"/204?page=t17&ev=manifest&v=failed&n=3","sec_fetch_user":null,"sec_fetch_site":"same-origin","referer":null}
 {"time":"2026-11-17T12:00:00Z","method":"GET","host":"127.0.0.1:43210","path":"/204?page=t17&ev=message&v=none&n=4","sec_fetch_user":null,"sec_fetch_site":"same-origin","referer":null}
 {"time":"2026-11-17T12:00:00Z","method":"GET","host":"127.0.0.1:43210","path":"/204?page=t17&ev=click&id=press&trusted=true&button=0&buttons=0&x=43&y=26&n=5","sec_fetch_user":null,"sec_fetch_site":"same-origin","referer":null}
-{"time":"2026-11-17T12:00:00Z","method":"GET","host":"127.0.0.1:43210","path":"/204?page=t17&ev=resources&v=0&entries=%5B%5D&probe=fetch+chrome-extension%3A%2F%2Finvalid%2F+52.3&n=6","sec_fetch_user":null,"sec_fetch_site":"same-origin","referer":null}
+{"time":"2026-11-17T12:00:00Z","method":"GET","host":"127.0.0.1:43210","path":"/204?page=t17&ev=resources&v=0&entries=%5B%5D&own=%5B%22other+http%3A%2F%2F127.0.0.1%3A43210%2Ffavicon.ico+26.9%22%5D&n=6","sec_fetch_user":null,"sec_fetch_site":"same-origin","referer":null}
 {"time":"2026-11-17T12:00:00Z","method":"GET","host":"127.0.0.1:43210","path":"/204?page=t17&ev=mutations&v=0&n=7","sec_fetch_user":null,"sec_fetch_site":"same-origin","referer":null}

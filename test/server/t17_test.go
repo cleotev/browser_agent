@@ -2,23 +2,23 @@ package main
 
 import (
 	"encoding/json"
-	"net/url"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"testing"
 )
 
 // t17Driver runs the script of m2/t17.html in node with fakes of the page APIs that it
-// uses. It fires load at 100 ms, so the probe starts then. At 103 ms it adds the entries
-// of argv[3] to the resource timeline and fails the probe fetch. It fires the click at
-// 900 ms, then prints the decoded query of each /204 report as a JSON list.
+// uses. It fires load, then adds the entries of argv[3] to the resource timeline, fails
+// the probe fetch as Chrome does, and fires the click. It prints the decoded query of
+// each /204 report as a JSON list.
 const t17Driver = `import { readFileSync } from "node:fs";
 import vm from "node:vm";
 
 const script = readFileSync(process.argv[2], "utf8");
 const added = JSON.parse(process.argv[3]);
-let clock = 0;
 let failProbe = null;
 const timeline = [];
 const reports = [];
@@ -28,7 +28,6 @@ const page = {
   location: { origin: "http://127.0.0.1:1", search: "?ext=abc" },
   URLSearchParams,
   JSON,
-  performance: { now: () => clock },
   PerformanceObserver: class { observe() {} takeRecords() { return timeline.splice(0); } },
   MutationObserver: class { observe() {} },
   setTimeout() {},
@@ -44,22 +43,19 @@ const page = {
 };
 vm.createContext(page);
 vm.runInContext(script, page);
-clock = 100;
 on.load();
-clock = 103;
 timeline.push(...added.map(([initiatorType, name, startTime]) => ({ initiatorType, name, startTime })));
 failProbe(new TypeError("Failed to fetch"));
 await new Promise((done) => setImmediate(done));
-clock = 900;
 press.listeners.click({ target: press, isTrusted: true, button: 0, buttons: 0, clientX: 1, clientY: 1 });
 console.log(JSON.stringify(reports));
 `
 
-// TestT17Resources runs the resource rule of m2/t17.html (#198): the page leaves out only
-// its /204 reports and one entry of its own probe, a fetch of the probe URL or of the URL
-// that Chrome puts in place of a blocked extension URL that started while the probe ran.
-// Any other entry counts, so the rule cannot hide a load that LBA causes. The page before
-// #198 counted the probe entry under chrome-extension://invalid/ and had no list.
+// TestT17Resources runs the resource rule of m2/t17.html (#198). The count leaves out the
+// /204 reports of the page and one entry each of its own loads: the probe fetch, and the
+// fetch of /favicon.ico of type other that Chrome makes for the page. Any other entry
+// counts, also a second one of the same kind, so the rule cannot hide a load that LBA
+// causes. The page before #198 counted the favicon entry and had no list.
 func TestT17Resources(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if err != nil {
@@ -73,26 +69,26 @@ func TestT17Resources(t *testing.T) {
 		}
 	}
 	const (
-		invalid  = "chrome-extension://invalid/"
+		favicon  = "http://127.0.0.1:1/favicon.ico"
 		manifest = "chrome-extension://abc/manifest.json"
 	)
-	probe := []any{"fetch", invalid, 100.2}
+	icon := []any{"other", favicon, 26.9}
 	for _, c := range []struct {
-		name    string
-		added   [][]any
-		count   string
-		counted []string
-		left    string
+		name          string
+		added         [][]any
+		counted, left []string
 	}{
-		{"the probe entry under the URL that Chrome puts in place", [][]any{probe}, "0", nil, "fetch chrome-extension://invalid/ 100.2"},
-		{"the probe entry under the probe URL", [][]any{{"fetch", manifest, 100.2}}, "0", nil, "fetch chrome-extension://abc/manifest.json 100.2"},
-		{"no probe entry", nil, "0", nil, "none"},
-		{"a fetch of the same name after the probe counts", [][]any{probe, {"fetch", invalid, 500}}, "1", []string{"fetch chrome-extension://invalid/ 500.0"}, "fetch chrome-extension://invalid/ 100.2"},
-		{"a fetch of the same name before the probe counts", [][]any{{"fetch", invalid, 99.5}}, "1", []string{"fetch chrome-extension://invalid/ 99.5"}, "none"},
-		{"only one entry is left out", [][]any{probe, {"fetch", invalid, 100.4}}, "1", []string{"fetch chrome-extension://invalid/ 100.4"}, "fetch chrome-extension://invalid/ 100.2"},
-		{"an entry of another type counts", [][]any{{"script", invalid, 100.2}}, "1", []string{"script chrome-extension://invalid/ 100.2"}, "none"},
-		{"an entry of another name counts", [][]any{{"fetch", "chrome-extension://abc/x.js", 100.2}}, "1", []string{"fetch chrome-extension://abc/x.js 100.2"}, "none"},
-		{"the reports do not count", [][]any{{"fetch", "http://127.0.0.1:1/204?page=t17&ev=load&n=1", 100.1}}, "0", nil, "none"},
+		// The live run of #198 on Chrome 158: the failed probe adds no entry.
+		{"the favicon fetch of Chrome", [][]any{icon}, nil, []string{"other " + favicon + " 26.9"}},
+		{"the probe entry", [][]any{{"fetch", manifest, 16.3}}, nil, []string{"fetch " + manifest + " 16.3"}},
+		{"both", [][]any{{"fetch", manifest, 16.3}, icon}, nil, []string{"fetch " + manifest + " 16.3", "other " + favicon + " 26.9"}},
+		{"no entry", nil, nil, nil},
+		{"a second favicon entry counts", [][]any{icon, {"other", favicon, 900}}, []string{"other " + favicon + " 900.0"}, []string{"other " + favicon + " 26.9"}},
+		{"a fetch of the favicon counts", [][]any{{"fetch", favicon, 900}}, []string{"fetch " + favicon + " 900.0"}, nil},
+		{"a favicon of another origin counts", [][]any{{"other", "http://localhost:1/favicon.ico", 26.9}}, []string{"other http://localhost:1/favicon.ico 26.9"}, nil},
+		{"the probe under another URL counts", [][]any{{"fetch", "chrome-extension://invalid/", 16.3}}, []string{"fetch chrome-extension://invalid/ 16.3"}, nil},
+		{"another extension URL counts", [][]any{{"script", "chrome-extension://abc/x.js", 30}}, []string{"script chrome-extension://abc/x.js 30.0"}, nil},
+		{"the reports do not count", [][]any{{"fetch", "http://127.0.0.1:1/204?page=t17&ev=load&n=1", 16.1}}, nil, nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			added, err := json.Marshal(append([][]any{}, c.added...))
@@ -102,24 +98,15 @@ func TestT17Resources(t *testing.T) {
 			// Only stdout is the JSON, because node can print a warning on stderr.
 			out, err := exec.Command(node, driver, script, string(added)).Output()
 			if err != nil {
-				var stderr []byte
-				if exit, ok := err.(*exec.ExitError); ok {
-					stderr = exit.Stderr
+				var exit *exec.ExitError
+				if errors.As(err, &exit) {
+					out = append(out, exit.Stderr...)
 				}
-				t.Fatalf("node: %v\n%s\n%s", err, out, stderr)
+				t.Fatalf("node: %v\n%s", err, out)
 			}
 			var reports []map[string]string
 			if err := json.Unmarshal(out, &reports); err != nil {
 				t.Fatalf("%v: %s", err, out)
-			}
-			counted, err := json.Marshal(append([]string{}, c.counted...))
-			if err != nil {
-				t.Fatal(err)
-			}
-			want := []url.Values{
-				{"ev": {"resources"}, "v": {"0"}, "entries": {"[]"}, "probe": {"none"}},
-				{"ev": {"manifest"}, "v": {"failed"}, "from": {"100.0"}, "to": {"103.0"}},
-				{"ev": {"resources"}, "v": {c.count}, "entries": {string(counted)}, "probe": {c.left}},
 			}
 			var got []map[string]string
 			for _, r := range reports {
@@ -127,16 +114,30 @@ func TestT17Resources(t *testing.T) {
 					got = append(got, r)
 				}
 			}
+			want := []map[string]string{
+				{"ev": "resources", "v": "0", "entries": "[]", "own": "[]"},
+				{"ev": "manifest", "v": "failed"},
+				{"ev": "resources", "v": strconv.Itoa(len(c.counted)), "entries": jsonList(t, c.counted), "own": jsonList(t, c.left)},
+			}
 			if len(got) != len(want) {
 				t.Fatalf("reports %v, want the resources at load, the manifest, and the resources after the click", reports)
 			}
 			for i, w := range want {
-				for key := range w {
-					if got[i][key] != w.Get(key) {
-						t.Errorf("report %d (%s): %s=%q, want %q", i, w.Get("ev"), key, got[i][key], w.Get(key))
+				for key, value := range w {
+					if got[i][key] != value {
+						t.Errorf("report %d (%s): %s=%q, want %q", i, w["ev"], key, got[i][key], value)
 					}
 				}
 			}
 		})
 	}
+}
+
+func jsonList(t *testing.T, list []string) string {
+	t.Helper()
+	b, err := json.Marshal(append([]string{}, list...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
 }

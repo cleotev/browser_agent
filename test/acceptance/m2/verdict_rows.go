@@ -571,11 +571,11 @@ func rowT17(e *rowEvidence) []string {
 			}
 		}
 	}
-	n, probe := "?", "?"
+	n, own := "?", "?"
 	if len(resources) > 0 {
-		n, probe = resources[0].Get("v"), resources[len(resources)-1].Get("probe")
+		n, own = resources[0].Get("v"), resources[len(resources)-1].Get("own")
 	}
-	return []string{"mutations 0", "resources " + n + " before and after the click, the probe entry left out: " + probe, "manifest failed", "message none"}
+	return []string{"mutations 0", "resources " + n + " before and after the click, the page's own entries left out: " + own, "manifest failed", "message none"}
 }
 
 // t17Listed checks the list of a resources report of t17.html: a JSON list with one

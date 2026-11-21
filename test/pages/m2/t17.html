@@ -40,32 +40,28 @@ perf.observe({type: "resource", buffered: true});
 var mutations = 0;
 var reply = false;
 var ext = new URLSearchParams(location.search).get("ext");
-var probeStart = -1;
-var probeEnd = -1;
+var own = [["fetch", "chrome-extension://" + ext + "/manifest.json"], ["other", location.origin + "/favicon.ico"]];
 function entry(r) {
   return r.initiatorType + " " + r.name + " " + r.startTime.toFixed(1);
-}
-function isProbe(r) {
-  return r.initiatorType === "fetch" && (r.name === "chrome-extension://" + ext + "/manifest.json" || r.name === "chrome-extension://invalid/") && r.startTime >= probeStart && r.startTime <= probeEnd;
 }
 function resources() {
   seen = seen.concat(perf.takeRecords());
   var counted = seen.filter(function (r) { return !r.name.startsWith(location.origin + "/204?"); });
-  var probe = counted.findIndex(isProbe);
-  var left = probe < 0 ? "none" : entry(counted.splice(probe, 1)[0]);
-  report("resources", null, counted.length, {entries: JSON.stringify(counted.map(entry)), probe: left});
-}
-function probed(v) {
-  probeEnd = performance.now();
-  report("manifest", null, v, {from: probeStart.toFixed(1), to: probeEnd.toFixed(1)});
+  var left = [];
+  own.forEach(function (o) {
+    var i = counted.findIndex(function (r) { return r.initiatorType === o[0] && r.name === o[1]; });
+    if (i >= 0) {
+      left.push(entry(counted.splice(i, 1)[0]));
+    }
+  });
+  report("resources", null, counted.length, {entries: JSON.stringify(counted.map(entry)), own: JSON.stringify(left)});
 }
 function probeManifest() {
   if (!ext) {
     report("manifest", null, "noid");
     return;
   }
-  probeStart = performance.now();
-  fetch("chrome-extension://" + ext + "/manifest.json").then(function () { probed("ok"); }, function () { probed("failed"); });
+  fetch("chrome-extension://" + ext + "/manifest.json").then(function () { report("manifest", null, "ok"); }, function () { report("manifest", null, "failed"); });
 }
 function probeMessage() {
   window.addEventListener("message", function (e) { if (e.data !== "lba-t17-probe") { reply = true; } });
