@@ -12,8 +12,9 @@
 #   BIND      one record for Default, for the rows that name a profile (as in G1)
 #   UC36      uidrive closes the agent group, and so its one tab, while wait_for runs: the
 #             call ends with unknown_tab less than 2 s after the press of Close group. The
-#             route is the group route of cc5.sh (the UC15-GROUP route of G3). Each press
-#             is stamped with cc4verdict --now, the clock of the ts of the audit lines.
+#             route is the group route of cc5.sh (the UC15-GROUP route of G3), with the
+#             header press of cc5_header. Each press is stamped with cc4verdict --now, the
+#             clock of the ts of the audit lines.
 #   UC40      scratch setup --ext test/gate/keystub first, then the LBA copy, in Profile 2.
 #             keystub claims MacCtrl+Shift+S, so stop-agent of LBA gets no key, and the
 #             panel shows the A2 warning (an AX read). Image a2-warning.png.
@@ -127,7 +128,7 @@ g2_uc36() {
   [ "$rc" = 0 ] || printf 'NOTE UC36: the press of %s exited with %s\n' "$CC5_ITEM" "$rc"
   cc5_until g2_gone || {
     cc5_evidence g2/uc36-route
-    m1_fail "the tab LBA empty stayed in the strip after $CC5_ITEM, see g2/uc36-route.ax"
+    m1_fail "the tab LBA empty stayed in the strip after $CC5_ITEM ($CC5_ROUTE), see g2/uc36-route.ax"
   }
   cc2_step_line "$CC2_OUT" 2 > /dev/null || m1_fail "no reply to the wait_for, see $CC2_OUT"
   cc1_close

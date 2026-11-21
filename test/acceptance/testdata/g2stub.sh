@@ -5,9 +5,11 @@
 # this stub models adds its own line to $M1STUB_DIR/log. The press of Close group closes
 # the group, as Chrome does, and the extension then ends the open wait_for of the client
 # with unknown_tab: the stub writes that end line to the audit log at the press, with the
-# time of the press. $M1STUB_MODE g2-route-fails gives a press with no effect. The state
-# files in $M1STUB_DIR: g2-menu (the bubble is open) and g2-closed (the group is closed).
-# A stub sends no signal.
+# time of the press. $M1STUB_MODE g2-route-fails gives a press with no effect, and
+# g2-press-many a press of the header that exits 5, as for two groups of one name. The
+# header has a copy inside it, as on Chrome 158 (test/gate/README.md), so a header select
+# with no --outer lists both, and its press exits 5. The state files in $M1STUB_DIR:
+# g2-menu (the bubble is open) and g2-closed (the group is closed). A stub sends no signal.
 set -eu
 
 dir=$M1STUB_DIR
@@ -19,6 +21,12 @@ log() { printf '%s\n' "$*" >> "$dir/log"; }
 miss() {
   echo 'uidrive: no match in 150 nodes' >&2
   exit 4
+}
+
+# many exits 5, as uidrive does for a select with two matches.
+many() {
+  echo 'uidrive: 2 matches, use --index' >&2
+  exit 5
 }
 
 # end_wait writes the end line of the open wait_for of g2-uc36, by the id of its start line.
@@ -34,8 +42,13 @@ end_wait() {
 # such as a full list (list <pid>), goes to m1stub.sh.
 case "$1 ${*:3}" in
   'press --role AXTabGroup --contains g2-uc36 --action AXShowMenu')
-    : > "$dir/g2-menu"
     log "uidrive $*"
+    many
+    ;;
+  'press --role AXTabGroup --contains g2-uc36 --outer --action AXShowMenu')
+    log "uidrive $*"
+    [ "$mode" != g2-press-many ] || many
+    : > "$dir/g2-menu"
     echo 'uidrive: AXError -25204' >&2 # As on G3: the bubble opens all the same.
     exit 1
     ;;
@@ -54,6 +67,7 @@ case "$1 ${*:3}" in
   'list --role AXTabGroup --contains g2-uc36')
     [ ! -e "$dir/g2-closed" ] || miss
     echo '[0] role=AXTabGroup depth=5 AXDescription=" group agent · g2-uc36 - 1 Tab" frame=10,20,30,40'
+    echo '[1] role=AXTabGroup depth=6 AXDescription=" group agent · g2-uc36 - 1 Tab" frame=14,25,22,30'
     ;;
   'list --role AXRadioButton --name LBA empty' | 'list --role AXTab --name LBA empty')
     [ ! -e "$dir/g2-closed" ] || miss

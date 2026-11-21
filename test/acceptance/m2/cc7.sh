@@ -52,14 +52,15 @@
 #           6 probe: read_page (items, once the dialog is gone).
 #   group   1 probe: tab_open state.html and hidden.html, browser_status (the group id).
 #           2 uidrive: the header route of cc5.sh: press --role AXTabGroup --contains
-#             cc7-group --action AXShowMenu, or a right click at its centre, then press the
-#             AXButton "Close group", until both tabs and the header left the strip.
+#             cc7-group --outer --action AXShowMenu (cc5_header), or a right click at its
+#             centre, then press the AXButton "Close group", until both tabs and the header
+#             left the strip.
 #           3 probe: tab_list (group_lost first), tab_open text.html, browser_status.
 #   drag    1 probe: tab_open m2/empty.html, tab_list.
 #           2 uidrive: activate, windows (saved), list --role AXTabGroup --contains
-#             cc7-drag for the frame of the header, then drag from its centre to the
-#             centre of the front window with --hold 1000: a tear-off into a new window.
-#             Then windows again (saved).
+#             cc7-drag --outer (cc5_header) for the frame of the header, then drag from
+#             its centre to the centre of the front window with --hold 1000: a tear-off
+#             into a new window. Then windows again (saved).
 #           3 probe: tab_list (no group_lost, the same tabs).
 #   host    1 probe: tab_open text.html, read_page. uidrive: list the header (agent · ).
 #           2 the TERM of the host that cc7_host_pid proves: the one child of the scratch
@@ -453,7 +454,7 @@ cc7_group() {
   cc7_reply "$name" 3
   cc5_close_group "$name" || {
     cc5_evidence cc7-group-route
-    m1_fail "the header route did not close the group of $name: a tab or the header is still in the strip, see cc7-group-route.ax"
+    m1_fail "the header route did not close the group of $name ($CC5_ROUTE): a tab or the header is still in the strip, see cc7-group-route.ax"
   }
   sleep "$CC7_BATCH_WAIT"
   : > "$d/go"
@@ -472,7 +473,7 @@ cc7_drag() {
   cc4_front
   cc2_ui windows > "$d/windows-before.txt" 2>> "$log" || m1_fail "uidrive windows exited with $?"
   line=$(grep -m 1 'layer=0 onscreen=true' "$d/windows-before.txt") || m1_fail "no front window in uidrive windows"
-  row=$(cc2_ui list --role AXTabGroup --contains "$name" 2>> "$log" | head -n 1) || true
+  row=$(cc5_header list "$name" 2>> "$log" | head -n 1) || true
   cc5_center "$row" || m1_fail "no frame of the header of $name: $row"
   x=$((CC5_X - $(cc5_word "$line" x)))
   y=$((CC5_Y - $(cc5_word "$line" y)))

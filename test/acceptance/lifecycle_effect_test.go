@@ -28,7 +28,9 @@ const lcStubPid = "1000001"
 // what a press does, and four more: dark makes each no match a walk of 2 nodes, as after the
 // lock of G3 on 2026-11-07, locked makes check read a locked screen, and activate_limit and
 // activate_err make activate exit 3 at the limit of its wait or 1 for an AX error (#113).
-// Any other list answers no match, and any other call exits 0.
+// Any other list answers no match, and any other call exits 0. The group header has a copy
+// inside it, as on Chrome 158 (test/gate/README.md): a header select with no --outer lists
+// both, and its press exits 5.
 const lcStubUI = `#!/bin/bash
 printf '%s\n' "$*" >> "$STUB/calls"
 has() { grep -qw "$1" "$STUB/mode" 2> /dev/null; }
@@ -94,14 +96,21 @@ case "$verb $args" in
   "list --role AXButton --name Delete Group") [ -e "$STUB/sheet" ] || miss; exit 0 ;;
   "press --role AXMenu --action AXCancel") rm -f "$STUB/menu"; exit 0 ;;
   "press --menu --role AXMenuItem --name Close Tab") has no_bar_item || drop "$(cat "$STUB/front")"; exit 0 ;;
-  "list --role AXTabGroup --contains lba-uc15")
+  "list --role AXTabGroup --contains lba-uc15"*)
     has no_header && miss
     has header_stays && exit 0
     [ -s "$STUB/tabs" ] || miss
     echo '[0] role=AXTabGroup depth=5 AXDescription=" group agent · lba-uc15 - 2 Tabs" frame=10,20,30,40'
+    [ "$args" = "--role AXTabGroup --contains lba-uc15 --outer" ] ||
+      echo '[1] role=AXTabGroup depth=6 AXDescription=" group agent · lba-uc15 - 2 Tabs" frame=14,25,22,30'
     exit 0
     ;;
   "press --role AXTabGroup --contains lba-uc15 --action AXShowMenu")
+    has no_header && miss
+    echo 'uidrive: 2 matches, use --index' >&2
+    exit 5
+    ;;
+  "press --role AXTabGroup --contains lba-uc15 --outer --action AXShowMenu")
     has no_header && miss
     touch "$STUB/groupmenu"
     has show_err && exit 1
@@ -322,10 +331,9 @@ func lcEffectCloseGroup(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			s := lcStub{mode: c.mode, tabs: []string{"LBA text", "LBA hidden"}}
-			stdout, _ := s.run(t, `close_group; printf 'rc=%s\n' "$?"`)
-			if !strings.Contains(stdout, c.want+"\n") {
-				t.Errorf("want %q:\n%s", c.want, stdout)
-			}
+			stdout, _ := s.run(t, `close_group; printf 'rc=%s\n' "$?"; cat "$STUB/calls"`)
+			// The press of the header adds --outer, as cc5_header of m2/cc5.sh does.
+			lcWantAll(t, stdout, []string{c.want + "\n", "press " + lcStubPid + " --role AXTabGroup --contains lba-uc15 --outer --action AXShowMenu\n"})
 		})
 	}
 }

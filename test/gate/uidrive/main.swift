@@ -63,12 +63,17 @@ let usageText = """
                                      input and no gap: each read is a line "front <pid>" or
                                      "front unknown", then a line "windows unknown" or rows as
                                      for key-focus-parse; the last read repeats to the limit
+      tree-parse <tree> <select>     apply the select and the one-match rule of press to a
+                                     given tree, with no path to input: one node on each line
+                                     in walk order, "<depth> <role>" and then a space and its
+                                     AXTitle, if any; print the match as press does
 
     select:
       --role <AXRole>     exact role
       --name <prefix>     case-insensitive prefix of AXTitle, AXDescription, AXValue, AXHelp
       --contains <text>   case-insensitive part of the same four attributes
       --menu              search the menu bar, not the windows; not for click-on
+      --outer             skip a match inside another match with the same texts (a copy)
       --index <n>         take match n, counted from 0 in the order list prints
       --action <AXName>   press only, default AXPress
     read, press and click-on need --role, --name or --contains.
@@ -120,6 +125,7 @@ struct Selector {
     var name: String?
     var contains: String?
     var menu = false
+    var outer = false
     var index: Int?
     var action: String?
 }
@@ -232,6 +238,7 @@ func parseSelector(_ args: ArraySlice<String>) -> Selector {
         case "--name": selector.name = value(flag).lowercased()
         case "--contains": selector.contains = value(flag).lowercased()
         case "--menu": selector.menu = true
+        case "--outer": selector.outer = true
         case "--action": selector.action = value(flag)
         case "--index":
             let text = value(flag)
@@ -897,13 +904,22 @@ func runTool(_ path: String, _ args: [String], limit: TimeInterval) -> Int32 {
 
 let matchedAttributes = ["AXTitle", "AXDescription", "AXValue", "AXHelp"]
 
-struct Match {
-    let element: AXUIElement
+struct Match<Node> {
+    let element: Node
     let role: String
     let depth: Int
     let texts: [(name: String, text: String)]
     let frame: String?
-    let window: AXUIElement?  // The window or sheet that holds the match.
+    let window: Node?  // The window or sheet that holds the match.
+}
+
+// The reads of one tree. The walk of a pid and tree-parse share walkTree, so tree-parse
+// tests the rules of the real walk on a tree that is given.
+struct TreeReads<Node: Hashable> {
+    let role: (Node) -> String
+    let texts: (Node) -> [(name: String, text: String)]
+    let frame: (Node) -> String?
+    let children: (Node) -> [Node]
 }
 
 func attr(_ element: AXUIElement, _ name: String) -> AnyObject? {
@@ -960,9 +976,7 @@ func axApp(_ pid: pid_t) -> AXUIElement {
     return app
 }
 
-// The windows search skips the menu bar, which is a child of the application, so a
-// name that is also a menu item does not count as a second match.
-func search(_ pid: pid_t, _ selector: Selector) -> [Match] {
+func search(_ pid: pid_t, _ selector: Selector) -> [Match<AXUIElement>] {
     let app = axApp(pid)
     AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue)
     Thread.sleep(forTimeInterval: manualAccessibilityWait)
@@ -975,22 +989,43 @@ func search(_ pid: pid_t, _ selector: Selector) -> [Match] {
         root = bar as! AXUIElement
     }
 
-    var matches = [Match]()
+    let reads = TreeReads<AXUIElement>(
+        role: { attrText($0, "AXRole") ?? "" },
+        texts: { element in
+            matchedAttributes.compactMap { name in
+                attrText(element, name).flatMap { $0.isEmpty ? nil : (name: name, text: $0) }
+            }
+        },
+        frame: frameText,
+        children: { attr($0, "AXChildren") as? [AXUIElement] ?? [] })
+    return walkTree(root, selector, reads)
+}
+
+// walkTree returns the matches of a select in walk order. With --outer, a match inside
+// another match with the same texts does not count: a copy. On Chrome 158 each tab-group
+// header is an AXTabGroup with a second AXTabGroup inside it, with the same title, so a
+// press of the header would otherwise stop with 2 matches (#205). Two headers side by
+// side, or a match inside a match with other texts, still give 2 matches, so the rule never
+// picks between two controls.
+func walkTree<Node: Hashable>(_ root: Node, _ selector: Selector, _ reads: TreeReads<Node>) -> [Match<Node>] {
+    var matches = [Match<Node>]()
     var nodes = 0
     // The tree can hold a cycle. A window of a test app on this macOS read as the
     // application itself, so the application was its own child.
-    var seen = Set<AXUIElement>()
-    func walk(_ element: AXUIElement, _ depth: Int, _ parentWindow: AXUIElement?) {
+    var seen = Set<Node>()
+    // outerTexts are the texts of the nearest match that holds the node, kept with --outer.
+    func walk(_ element: Node, _ depth: Int, _ parentWindow: Node?, _ outerTexts: [(name: String, text: String)]?) {
         if !seen.insert(element).inserted { return }
         nodes += 1
         if depth > maxWalkDepth || nodes > maxWalkNodes { return }
-        let role = attrText(element, "AXRole") ?? ""
+        let role = reads.role(element)
+        // The windows search skips the menu bar, which is a child of the application, so a
+        // name that is also a menu item does not count as a second match.
         if role == "AXMenuBar" && !selector.menu { return }
         let window = role == "AXWindow" || role == "AXSheet" ? element : parentWindow
+        var holder = outerTexts
         if selector.role == nil || selector.role == role {
-            let texts = matchedAttributes.compactMap { name in
-                attrText(element, name).flatMap { $0.isEmpty ? nil : (name: name, text: $0) }
-            }
+            let texts = reads.texts(element)
             let named = selector.name.map { needle in
                 texts.contains { $0.text.lowercased().hasPrefix(needle) }
             }
@@ -998,17 +1033,21 @@ func search(_ pid: pid_t, _ selector: Selector) -> [Match] {
                 texts.contains { $0.text.lowercased().contains(needle) }
             }
             if (named ?? true) && (holds ?? true) {
-                matches.append(
-                    Match(
-                        element: element, role: role, depth: depth, texts: texts,
-                        frame: frameText(element), window: window))
+                let copy = outerTexts.map { $0.elementsEqual(texts) { $0 == $1 } } ?? false
+                if !copy {
+                    matches.append(
+                        Match(
+                            element: element, role: role, depth: depth, texts: texts,
+                            frame: reads.frame(element), window: window))
+                }
+                if selector.outer { holder = texts }
             }
         }
-        for child in attr(element, "AXChildren") as? [AXUIElement] ?? [] {
-            walk(child, depth + 1, window)
+        for child in reads.children(element) {
+            walk(child, depth + 1, window, holder)
         }
     }
-    walk(root, 0, nil)
+    walk(root, 0, nil, nil)
     if nodes > maxWalkNodes {
         fputs("uidrive: walk stopped at \(maxWalkNodes) nodes\n", stderr)
         // Exit 4 is the proof that a tab or the bar is gone, and this walk did not see it all.
@@ -1018,7 +1057,36 @@ func search(_ pid: pid_t, _ selector: Selector) -> [Match] {
     return matches
 }
 
-func describe(_ match: Match, clip: Int?) -> String {
+// The tree of tree-parse: one node on each line in walk order, "<depth> <role>", then a
+// space and the AXTitle of the node, if it has one. The first line is the root at depth 0,
+// and each line is at most one deeper than the line before. Empty lines do not count, and
+// a bad line is a usage error. A node is its number in that order.
+func parseTree(_ text: String) -> TreeReads<Int> {
+    var roles = [String]()
+    var titles = [String]()
+    var children = [[Int]]()
+    var path = [Int]()  // The last node at each depth.
+    for line in text.split(separator: "\n").map(String.init) {
+        let words = line.split(separator: " ", maxSplits: 2, omittingEmptySubsequences: false).map(String.init)
+        guard words.count >= 2, let depth = Int(words[0]), !words[1].isEmpty,
+            depth >= 0, depth <= path.count, depth > 0 || roles.isEmpty
+        else { usage("bad tree line: \(line)") }
+        let node = roles.count
+        roles.append(words[1])
+        titles.append(words.count == 3 ? words[2] : "")
+        children.append([])
+        if depth > 0 { children[path[depth - 1]].append(node) }
+        path = Array(path.prefix(depth)) + [node]
+    }
+    if roles.isEmpty { usage("empty tree") }
+    return TreeReads<Int>(
+        role: { roles[$0] },
+        texts: { titles[$0].isEmpty ? [] : [(name: "AXTitle", text: titles[$0])] },
+        frame: { _ in nil },
+        children: { children[$0] })
+}
+
+func describe<Node>(_ match: Match<Node>, clip: Int?) -> String {
     let texts = match.texts.map { item -> String in
         let text = clip.map { String(item.text.prefix($0)) } ?? item.text
         return "\(item.name)=\"\(oneLine(text))\""
@@ -1027,7 +1095,14 @@ func describe(_ match: Match, clip: Int?) -> String {
     return (fields + [match.frame].compactMap { $0 }).joined(separator: " ")
 }
 
-func pick(_ matches: [Match], _ selector: Selector) -> Match {
+func pressAction(_ selector: Selector) -> String { selector.action ?? "AXPress" }
+
+// pressLine is the output of press, and of tree-parse, which acts on nothing.
+func pressLine<Node>(_ match: Match<Node>, _ selector: Selector) -> String {
+    "\(pressAction(selector)) \(describe(match, clip: listClip))"
+}
+
+func pick<Node>(_ matches: [Match<Node>], _ selector: Selector) -> Match<Node> {
     if let index = selector.index {
         if index >= matches.count { die(Exit.noMatch, "index \(index) of \(matches.count) matches") }
         return matches[index]
@@ -1103,10 +1178,10 @@ func run(_ command: Command) {
         print(describe(pick(search(pid, selector), selector), clip: nil))
     case .press(let pid, let selector):
         let match = pick(search(pid, selector), selector)
-        let action = selector.action ?? "AXPress"
+        let action = pressAction(selector)
         let status = AXUIElementPerformAction(match.element, action as CFString)
         if status != .success { die(Exit.error, "\(action) failed: AXError \(status.rawValue)") }
-        print("\(action) \(describe(match, clip: listClip))")
+        print(pressLine(match, selector))
     case .clickOn(let pid, let selector):
         let match = pick(search(pid, selector), selector)
         // The walk can take a while, so both frames come from this moment. A page can
@@ -1182,6 +1257,17 @@ if arguments.first == "click-point-parse" {
     let (windows, displays) = parseWindowRows(arguments[4])
     let match = arguments.count == 6 ? parseMatchFrame(arguments[5]) : nil
     _ = checkedPoint(pid, point, in: windows, displays: displays, matchWindow: match)
+    exit(0)
+}
+// tree-parse parses its select as the select of a press, so each rule of press applies.
+if arguments.first == "tree-parse" {
+    if arguments.count < 3 { usage("wrong arguments for tree-parse") }
+    let reads = parseTree(arguments[1])
+    guard case .press(_, let selector) = parse(["press", "1"] + arguments.dropFirst(2)) else {
+        usage("tree-parse needs a select")
+    }
+    if selector.menu { usage("--menu is not for tree-parse") }
+    print(pressLine(pick(walkTree(0, selector, reads), selector), selector))
     exit(0)
 }
 if arguments.first == "activate-parse" {

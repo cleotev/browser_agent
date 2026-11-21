@@ -198,8 +198,13 @@ func TestCC5ScriptRule(t *testing.T) {
 			t.Errorf("a signal in %s: %q", l.fn, l.text)
 		}
 		line := strings.TrimSpace(l.text)
-		if strings.HasPrefix(line, "cc2_ui press ") {
+		// The header press goes through cc5_header, which adds --outer (#205). Its verb
+		// is a word of the call, so a call with another verb would hide an input here.
+		if strings.HasPrefix(line, "cc2_ui press ") || strings.HasPrefix(line, "cc5_header press ") {
 			presses++
+		}
+		if strings.HasPrefix(line, "cc5_header ") && !strings.HasPrefix(line, "cc5_header press ") && !strings.HasPrefix(line, "cc5_header list ") {
+			t.Errorf("cc5_header with a verb other than press or list in %s: %q", l.fn, l.text)
 		}
 		// The same reader as ui_seen of G3, which a test of lifecycle_effect_test.go ties
 		// to the text of uidrive.
@@ -246,8 +251,9 @@ func TestCC5GateDryRun(t *testing.T) {
 }
 
 // TestCC5StubRun runs the real path of the script on the stubs: the PASS run, the right
-// click of the route, the two broken cases of the claim, two routes with no proof, and a
-// missing verdict tool. Each run ends with one CC5 line.
+// click of the route, the two broken cases of the claim, three routes with no proof, and a
+// missing verdict tool. Each run ends with one CC5 line. Each stub header has a copy
+// inside it, as on Chrome 158, so only a press with --outer passes.
 func TestCC5StubRun(t *testing.T) {
 	t.Parallel()
 	verdict, err := repo.Build(t.TempDir(), "./test/acceptance/m2/cmd/cc5verdict")
@@ -264,7 +270,9 @@ func TestCC5StubRun(t *testing.T) {
 		{name: "menu by click", mode: "cc5-menu-by-click", code: 0, want: "CC5 PASS"},
 		{name: "events empty", mode: "cc5-events-empty", code: 1, want: "events: []"},
 		{name: "title stays", mode: "cc5-title-stays", code: 1, want: "agent · cc5-bravo"},
-		{name: "route fails", mode: "cc5-route-fails", code: 1, want: "header route did not close the group of cc5-alpha"},
+		{name: "route fails", mode: "cc5-route-fails", code: 1, want: "header route did not close the group of cc5-alpha (AXShowMenu exited 1)"},
+		// A press that stops names its exit, so the reason is never empty (#205).
+		{name: "the header press exits 5", mode: "cc5-press-many", code: 1, want: "header route did not close the group of cc5-alpha (AXShowMenu exited 5)"},
 		// A closed strip read in 2 nodes does not count as gone.
 		{name: "dark tree", mode: "cc5-dark", code: 1, want: "header route"},
 		{name: "no verdict tool", code: 1, want: "CC5 FAIL no tool ", noVerdict: true},
@@ -291,17 +299,21 @@ func TestCC5StubRun(t *testing.T) {
 				}
 				return
 			}
-			cc5WantRun(t, r, dir)
+			cc5WantRun(t, r, dir, c.mode)
 			cc5WantMode(t, c.mode, r, dir)
 		})
 	}
 }
 
 // cc5WantRun checks what each run that reached step CC5 shares: END passed, the last call
-// is stop --pass, and the pid rule holds with only the two presses of the route.
-func cc5WantRun(t *testing.T, r cc2ScriptRun, dir string) {
+// is stop --pass, and the pid rule holds with only the presses of the route: the outer node
+// of the header, then Close group, which a header press that exits 5 never reaches.
+func cc5WantRun(t *testing.T, r cc2ScriptRun, dir, mode string) {
 	t.Helper()
-	route := []string{"--role AXTabGroup --contains cc5-alpha --action AXShowMenu", "--role AXButton --name Close group"}
+	route := []string{"--role AXTabGroup --contains cc5-alpha --outer --action AXShowMenu", "--role AXButton --name Close group"}
+	if mode == "cc5-press-many" {
+		route = route[:1]
+	}
 	if !strings.Contains(r.out, "\nPASS END: ") {
 		t.Errorf("END did not pass:\n%s", r.out)
 	}

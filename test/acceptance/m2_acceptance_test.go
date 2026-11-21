@@ -565,7 +565,8 @@ func m2G2Stubs(t *testing.T, tools string) string {
 }
 
 // TestM2LifecycleStubRun runs the real path of m2_lifecycle.sh on the stubs: each row
-// passes, then the route of UC36 fails and the run goes on to the chains.
+// passes, then the route of UC36 fails in two ways and the run goes on to the chains. The
+// stub header has a copy inside it, as on Chrome 158, so the pass needs --outer.
 func TestM2LifecycleStubRun(t *testing.T) {
 	t.Parallel()
 	pass := filepath.Join(m2G2Samples, "pass")
@@ -573,9 +574,14 @@ func TestM2LifecycleStubRun(t *testing.T) {
 	for _, c := range []struct {
 		name, mode string
 		failed     []string
+		fail       string // The FAIL UC36 line starts with it.
 	}{
 		{name: "pass"},
-		{name: "a close with no effect", mode: "g2-route-fails", failed: []string{"UC36"}},
+		{name: "a close with no effect", mode: "g2-route-fails", failed: []string{"UC36"},
+			fail: "FAIL UC36: the tab LBA empty stayed in the strip after Close group (AXShowMenu exited 1)"},
+		// The reason names the exit of the press, so it is never empty (#205).
+		{name: "the header press exits 5", mode: "g2-press-many", failed: []string{"UC36"},
+			fail: "FAIL UC36: the bubble of the group g2-uc36 did not open (AXShowMenu exited 5)"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -591,8 +597,8 @@ func TestM2LifecycleStubRun(t *testing.T) {
 			if c.mode == "" && !regexp.MustCompile(`\nPASS UC36: wait_for ended with unknown_tab -?\d+ ms after the start of the press of Close group, which took \d+ ms\. `).MatchString(r.out) {
 				t.Errorf("no PASS UC36 line:\n%s", r.out)
 			}
-			if c.mode != "" && !strings.Contains(r.out, "\nFAIL UC36: the tab LBA empty stayed in the strip after Close group") {
-				t.Errorf("no FAIL UC36 line of the route:\n%s", r.out)
+			if c.mode != "" && !strings.Contains(r.out, "\n"+c.fail) {
+				t.Errorf("no line %q:\n%s", c.fail, r.out)
 			}
 		})
 	}

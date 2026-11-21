@@ -109,6 +109,11 @@ ui() {
       case $args in *Stop*) : > "$dir/cc7-stopped" ;; *) rm -f "$dir/cc7-stopped" ;; esac
       ;;
     'press --role AXTabGroup --contains cc7-group --action AXShowMenu')
+      # On Chrome 158 the header has a copy inside it (test/gate/README.md).
+      echo 'uidrive: 2 matches, use --index' >&2
+      exit 5
+      ;;
+    'press --role AXTabGroup --contains cc7-group --outer --action AXShowMenu')
       : > "$dir/cc7-bubble"
       shown
       ;;
@@ -125,11 +130,13 @@ ui() {
       [ ! -e "$dir/cc7-closed" ] || miss
       echo "[0] role=AXRadioButton depth=6 AXTitle=\"${args##*--name }\""
       ;;
+    # A header select with no --outer lists the header and its copy, as on Chrome 158.
     'list --role AXTabGroup --contains cc7-group')
       [ ! -e "$dir/cc7-closed" ] || miss
       echo '[0] role=AXTabGroup depth=5 AXDescription=" group agent · cc7-group - 2 Tabs" frame=410,40,120,28'
+      echo '[1] role=AXTabGroup depth=6 AXDescription=" group agent · cc7-group - 2 Tabs" frame=414,44,112,20'
       ;;
-    'list --role AXTabGroup --contains cc7-drag')
+    'list --role AXTabGroup --contains cc7-drag --outer')
       echo '[0] role=AXTabGroup depth=5 AXDescription=" group agent · cc7-drag - 1 Tab" frame=410,40,120,28'
       ;;
     'list --role AXTabGroup --contains '*) header "${args##*--contains }" ;;
