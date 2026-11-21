@@ -44,21 +44,6 @@ export function readJson(path: string) {
   return JSON.parse(readFileSync(path, "utf8"));
 }
 
-// The declarations of each rule, by its selector with the white space collapsed. It
-// drops comments first, so a comment does not become part of the next selector.
-export function cssRules(css: string) {
-  const rules = new Map<string, Map<string, string>>();
-  const plain = css.replace(/\/\*[\s\S]*?\*\//g, "");
-  for (const [, selector, body] of plain.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
-    const declarations = new Map<string, string>();
-    for (const [, property, value] of body.matchAll(/([\w-]+)\s*:\s*([^;]+);/g)) {
-      declarations.set(property, value.trim());
-    }
-    rules.set(selector.trim().replace(/\s+/g, " "), declarations);
-  }
-  return rules;
-}
-
 // withTempDir returns check on a new folder under parent, and removes the folder
 // after it.
 export function withTempDir<T>(check: (dir: string) => T, parent = tmpdir()): T {

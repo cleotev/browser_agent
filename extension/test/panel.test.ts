@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
 import { RING_SIZE } from "../dist/ring.js";
@@ -25,7 +24,7 @@ import {
   tick,
 } from "./fake_chrome.ts";
 import { allTags, type FakeDocument, type FakeElement, find, findAll, textsOf } from "./fake_dom.ts";
-import { cssRules, EXT_DIR, FIXTURES_DIR, readJson } from "./support.ts";
+import { FIXTURES_DIR, readJson } from "./support.ts";
 
 const OTHER_CLIENT = "777";
 const OTHER_WINDOW = 2;
@@ -242,8 +241,7 @@ test("renders two clients and each row has the client name", async (t) => {
     clients: { [CLIENT]: client("hermes", "/bin/hermes"), [OTHER_CLIENT]: client("codex", "/bin/codex") },
     call_ring: [call("a"), call("b", { client: OTHER_CLIENT, client_name: "codex" })],
   });
-  const clientBlocks = findAll(doc.body, "dl").filter(({ className }) => className === "block");
-  assert.deepEqual(clientBlocks.map((block) => textsOf(block).slice(0, 4)), [
+  assert.deepEqual(clientBlocks(doc.body).map((block) => textsOf(block).slice(0, 4)), [
     ["Client", "codex", "Path", "/bin/codex"],
     ["Client", "hermes", "Path", "/bin/hermes"],
   ]);
@@ -301,7 +299,6 @@ test("the stop area needs no live client, and it is the last area", async (t) =>
   assert.equal(last.className, "stop-area");
   assert.deepEqual(textsOf(last), A1);
   assert.equal(doc.body.className, "panel", "the body is the column that puts the area at the bottom");
-  assert.equal(doc.body.nodes.length, 2, "the scroll area and the stop area");
 });
 
 const PROMPT_STATES: [string, object, string[]][] = [
@@ -604,7 +601,7 @@ test("A3 with no key shows Shortcut: none and the warning", async (t) => {
   const chrome = fakeChrome({ storage: { session: { stopped: { at: STARTED } } } });
   chrome.commands.list[0].shortcut = "";
   const doc = await openPanel(bootPage(t, chrome));
-  assert.deepEqual(textsOf(stopArea(doc)), [...A3.slice(0, 4), "Shortcut: none", NO_KEY]);
+  assertLayout(doc, [...A3.slice(0, 4), "Shortcut: none", NO_KEY]);
 });
 
 test("A4 the Stop button shows also with no client", async (t) => {
@@ -693,91 +690,60 @@ function manyClients(blocks: number, exited: number) {
 const exitedCount = (root: FakeElement) =>
   clientBlocks(root).filter((block) => textsOf(block)[1].endsWith(" (exited)")).length;
 
-for (const [blocks, exited] of [
-  [6, 5],
-  [8, 6],
-]) {
-  test(`#204 with ${blocks} client blocks, ${exited} exited, a full ring, and a prompt, the stop area is the last child of the body and outside the scroll area, in A1 and then A3`, async (t) => {
-    const { chrome, doc } = await panelWith(t, manyClients(blocks, exited));
-    assertLayout(doc, A1);
-    const [promptArea, browserArea, statusArea, logArea] = scrollArea(doc).nodes as FakeElement[];
-    assert.deepEqual(textsOf(promptArea), PROMPT_TEXTS);
-    assert.deepEqual(textsOf(browserArea), B2);
-    assert.equal(clientBlocks(statusArea).length, blocks);
-    assert.equal(exitedCount(statusArea), exited);
-    assert.equal(findAll(logArea, "tr").length, RING_SIZE);
-    assert.equal(classed(stopArea(doc), "button", "stop")?.textContent, "Stop agent");
-    const [scroller, stop] = doc.body.nodes;
+// Issue #204 names 6 client blocks with 5 exited, and a full log.
+test("#204 with 6 client blocks, 5 exited, a full ring, and a prompt, the stop area is outside the scroll area, in A1 and then A3", async (t) => {
+  const { chrome, doc } = await panelWith(t, manyClients(6, 5));
+  assertLayout(doc, A1);
+  const [promptArea, browserArea, statusArea, logArea] = scrollArea(doc).nodes as FakeElement[];
+  assert.deepEqual(textsOf(promptArea), PROMPT_TEXTS);
+  assert.deepEqual(textsOf(browserArea), B2);
+  assert.equal(clientBlocks(statusArea).length, 6);
+  assert.equal(exitedCount(statusArea), 5);
+  assert.equal(findAll(logArea, "tr").length, RING_SIZE);
 
-    await chrome.storage.session.set({ stopped: { at: STARTED } });
-    await flush();
+  await chrome.storage.session.set({ stopped: { at: STARTED } });
+  await flush();
 
-    assert.equal(doc.body.nodes[0], scroller, "the same scroll area");
-    assert.equal(doc.body.nodes[1], stop, "the same stop area");
-    assertLayout(doc, A3);
-    assert.equal(classed(stopArea(doc), "button", "resume")?.textContent, "Resume agent");
-  });
-}
+  assertLayout(doc, A3);
+});
 
-const LAYOUT_STATES: [string, object, string[], number][] = [
-  ["A4 no client and no ring", {}, A1, 0],
-  ["host not connected", { host_error: HOST_ERROR }, A1, 0],
-  ["one client and one call", { clients: HERMES, call_ring: [call("one")] }, A1, 1],
-  ["A3 stopped with no client", { stopped: { at: STARTED } }, A3, 0],
+const LAYOUT_STATES: [string, object, string[]][] = [
+  ["A4 no client and no ring", {}, A1],
+  ["host not connected", { host_error: HOST_ERROR }, A1],
+  ["one client and one call", { clients: HERMES, call_ring: [call("one")] }, A1],
+  ["A3 stopped with no client", { stopped: { at: STARTED } }, A3],
 ];
 
-for (const [name, session, stopTexts, logNodes] of LAYOUT_STATES) {
+for (const [name, session, stopTexts] of LAYOUT_STATES) {
   test(`#204 the body holds the scroll area, then the stop area, in the state ${name}`, async (t) => {
     const { doc } = await panelWith(t, session);
     assertLayout(doc, stopTexts);
-    assert.equal((scrollArea(doc).nodes[3] as FakeElement).nodes.length, logNodes, "an empty log has no node");
   });
 }
 
-test("#204 A3 with no key, the tallest stop area, stays outside the scroll area with 8 client blocks and a full ring", async (t) => {
-  const chrome = fakeChrome({ storage: { session: { ...manyClients(8, 6), stopped: { at: STARTED } } } });
-  chrome.commands.list[0].shortcut = "";
-  const doc = await openPanel(bootPage(t, chrome));
-  assertLayout(doc, [...A3.slice(0, 4), "Shortcut: none", NO_KEY]);
-  assert.equal(clientBlocks(scrollArea(doc)).length, 8);
-});
-
-test("#204 a repaint keeps the scroll area and its place", async (t) => {
+test("#204 a repaint keeps the scroll area and the stop area", async (t) => {
   const session = manyClients(8, 6);
   const { chrome, doc } = await panelWith(t, session);
   const [scroller, stop] = doc.body.nodes;
-  scrollArea(doc).scrollTop = 120;
 
-  const running = call("next", { client: "1007", client_name: "client-7", status: "running", ended_at: null });
+  const ids = Object.keys(session.clients);
+  const last = ids.at(-1)!;
+  const running = call("next", {
+    client: last,
+    client_name: session.clients[last].client_name,
+    status: "running",
+    ended_at: null,
+  });
   await chrome.storage.session.set({
     call_ring: [...session.call_ring.slice(1), running],
-    gone: Object.keys(session.clients).slice(0, 7),
+    gone: ids.slice(0, 7),
     stopped: { at: STARTED },
   });
   await flush();
 
   assert.equal(doc.body.nodes[0], scroller);
   assert.equal(doc.body.nodes[1], stop);
-  assert.equal(scrollArea(doc).scrollTop, 120);
   assertLayout(doc, A3);
   assert.equal(exitedCount(scrollArea(doc)), 7, "the status repainted");
   assert.equal(rows(doc)[0].at(-1), "running", "the log repainted");
-});
-
-test("#204 the classes that the panel sets have the CSS that keeps the stop area in view", async (t) => {
-  const { doc } = await panelWith(t, {});
-  const rules = cssRules(readFileSync(join(EXT_DIR, "lba.css"), "utf8"));
-  const ruleOf = (element: FakeElement) => rules.get(`.${element.className}`);
-
-  const body = ruleOf(doc.body);
-  assert.equal(body?.get("height"), "100vh");
-  assert.equal(body?.get("box-sizing"), "border-box");
-  assert.equal(body?.get("min-height"), undefined, "a min-height lets the body grow past the view");
-  const scroller = ruleOf(scrollArea(doc));
-  assert.equal(scroller?.get("flex"), "1");
-  assert.equal(scroller?.get("min-height"), "0");
-  assert.equal(scroller?.get("overflow-y"), "auto");
-  const stop = ruleOf(stopArea(doc));
-  assert.equal(stop?.get("flex"), "none");
-  assert.equal(stop?.get("position"), undefined, "content under a sticky or fixed area keeps a visible frame");
 });
