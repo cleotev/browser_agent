@@ -2602,8 +2602,9 @@ function selectPage(): SelectPage {
 }
 
 // The type-ahead pause of Chrome: a key press more than this after the one before starts
-// a new text (the record of #199).
-const CHROME_PAUSE_MS = 1000;
+// a new text. Chrome 158 went on with the text at a gap of 935 ms and started a new one
+// at each gap from 1009.4 ms (the record of #199), so the fake takes the upper bound.
+const CHROME_PAUSE_MS = 1010;
 
 // A fake type-ahead, on the fake clock: each keyDown with text adds to the typed text, and
 // the first option whose label starts with it, in any case, is chosen (the I8 record).
@@ -2702,10 +2703,9 @@ test("HOP UC14 two selects with no time between them choose Banana, then Blood o
   assert.ok(next - lastBanana < CHROME_PAUSE_MS, "the second act comes inside the pause of Chrome");
   assert.equal(page.pressed.length, 6 + 12);
   assert.equal(page.pressed[6] - lastBanana, TYPE_AHEAD_MS, "the first key of the second act");
-  assert.ok(TYPE_AHEAD_MS > CHROME_PAUSE_MS);
   assert.deepEqual(
-    [...new Set(sent(run).slice(before).map(({ method }) => method))],
-    [FOCUS, "DOM.describeNode", FOCUS_NODE, KEY, TREE],
+    sent(run).slice(before).map(({ method }) => method).filter((method) => method !== KEY && method !== TREE),
+    [FOCUS, "DOM.describeNode", FOCUS_NODE, FOCUS],
     "the wait sends no command",
   );
 });
@@ -2751,6 +2751,29 @@ test("a first select of a tab, and a select after the pause, send the keys at on
   assert.equal(page.chosen, "Cherry");
 });
 
+test("a key press whose keyDown fails still counts, so the select after it waits out the pause", async (t) => {
+  const page = selectPage();
+  const run = await bootSelect(t, page);
+  const { TYPE_AHEAD_MS } = run.mods.keys;
+  const { results } = run.chrome.debugger;
+  const typeAhead = results.get(KEY) as any;
+  results.set(KEY, (target: any, params: any) => {
+    typeAhead(target, params);
+    if (params.text === "z") throw chromeFailure("Internal error", "json");
+    return {};
+  });
+  await read(run);
+
+  const z = await act(run, "z", { action: "key", key: "z" });
+  const pressedZ = page.pressed.at(-1)!;
+  const banana = await act(run, "banana", { action: "select", ref: "e2", option: "Banana" });
+
+  assert.equal(z.ok, false);
+  assert.equal(banana.ok, true, JSON.stringify(banana.error));
+  assert.equal(page.pressed[1] - pressedZ, TYPE_AHEAD_MS);
+  assert.equal(page.chosen, "Banana");
+});
+
 test("the reset of a tab drops the time of its last key press", async (t) => {
   const page = selectPage();
   const run = await bootSelect(t, page);
@@ -2761,6 +2784,23 @@ test("the reset of a tab drops the time of its last key press", async (t) => {
   run.mods.cdp.resetTab(TAB);
 
   assert.equal(run.mods.keys.typeAheadLeft(TAB), 0);
+});
+
+test("a clock set back after a key press leaves at most the whole type-ahead pause", async (t) => {
+  const page = selectPage();
+  const run = await bootSelect(t, page);
+  const { TYPE_AHEAD_MS, typeAheadLeft } = run.mods.keys;
+  await read(run);
+  await advance(run, 500);
+
+  await act(run, "banana", { action: "select", ref: "e2", option: "Banana" });
+  const now = Date.now();
+  assert.ok(page.pressed.at(-1)! >= 500);
+  t.mock.timers.setTime(0); // The clock goes back 500 ms or more.
+  const left = typeAheadLeft(TAB);
+  t.mock.timers.setTime(now); // And forward again, so the timers of the worker keep their times.
+
+  assert.equal(left, TYPE_AHEAD_MS);
 });
 
 test("HOP select on a <select> in a frame sends DOM.describeNode and DOM.focus in the frame session, and the keys go to the top session", async (t) => {

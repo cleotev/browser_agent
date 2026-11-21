@@ -248,16 +248,17 @@ export function dropKeys(tabId: number): void {
 }
 
 // The ms of the type-ahead pause that are left on the tab since its last key press: 0
-// when none came in the pause.
+// when none came in the pause. A clock set back gives at most the whole pause.
 export function typeAheadLeft(tabId: number): number {
   const at = pressedAt.get(tabId);
-  return at === undefined ? 0 : Math.max(0, at + TYPE_AHEAD_MS - Date.now());
+  return at === undefined ? 0 : Math.min(TYPE_AHEAD_MS, Math.max(0, at + TYPE_AHEAD_MS - Date.now()));
 }
 
 // One keyDown and one keyUp on the top session. A key with text also sets `text` and
 // `unmodifiedText`, except with Meta or Control, because Blink makes a key press only
-// from a keyDown with text (spec 17.3, Type and key, item 5). The reply of such a
-// keyDown sets the time of the last key press of the tab.
+// from a keyDown with text (spec 17.3, Type and key, item 5). The end of such a keyDown
+// sets the time of the last key press of the tab, also when it throws: a dialog that
+// opened while it was out ends the send after the page took the key.
 export async function pressKey(
   session: CdpSession,
   tabId: number,
@@ -267,13 +268,16 @@ export async function pressKey(
 ): Promise<void> {
   const base = { key: def.key, code: def.code, windowsVirtualKeyCode: def.keyCode, modifiers };
   const typed = def.text !== undefined && (modifiers & (META | CONTROL)) === 0;
-  await sendInput(session, tabId, KEY_METHOD, {
-    type: "keyDown",
-    ...base,
-    ...(typed ? { text: def.text, unmodifiedText: def.text } : {}),
-    ...(commands.length === 0 ? {} : { commands }),
-  });
-  if (typed) pressedAt.set(tabId, Date.now());
+  try {
+    await sendInput(session, tabId, KEY_METHOD, {
+      type: "keyDown",
+      ...base,
+      ...(typed ? { text: def.text, unmodifiedText: def.text } : {}),
+      ...(commands.length === 0 ? {} : { commands }),
+    });
+  } finally {
+    if (typed) pressedAt.set(tabId, Date.now());
+  }
   await sendInput(session, tabId, KEY_METHOD, { type: "keyUp", ...base });
 }
 
