@@ -35,7 +35,8 @@ func TestRowLinePass(t *testing.T) {
 
 // TestRowLineBroken runs the parser of each row on its broken sample: the broken case of
 // the row in issue #146, and the reason names it. Each row has one, T20 and T10 have
-// the extra cases of the issue, and UC39 a read with no link of its href (#200).
+// the extra cases of the issue, and UC39 a read with no link of its href and a navigate
+// to another href (#200).
 func TestRowLineBroken(t *testing.T) {
 	cases := []struct{ id, sample, reason string }{
 		{"T4", "T4", "navigate with two browsers and no choice gave a result, want ambiguous_browser"},
@@ -64,6 +65,7 @@ func TestRowLineBroken(t *testing.T) {
 		{"UC38", "UC38", "uc38: step read gave cdp_error, want a result"},
 		{"UC39", "UC39", "uc39: the end line of the navigate has Input.dispatchMouseEvent"},
 		{"UC39", "UC39-nolink", `read_page of https://example.com/ has no link "Learn more", the link of G1_HREF`},
+		{"UC39", "UC39-href", `navigate went to "https://iana.org/domains/example", want ` + uc39Href},
 		{"UC42", "UC42", "the window shows the typed text " + uc42Text},
 		{"UC25", "UC25", "no --- PASS: TestActRefForms"},
 		{"UC32", "UC32", "measured on is 3100 tokens, want under 3000"},

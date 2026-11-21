@@ -57,8 +57,9 @@
 # /s.js adds the link, so the curl read found no href (G1 on 8ae148f). No tool result of
 # LBA gives the href of a link (the url of a row stays in the extension), so the verdict
 # checks in the same run that the read of the live page has the link with the name of
-# that href. A new href with the same name is not seen: update G1_HREF and uc39Link in
-# test/acceptance/m2/verdict_rows.go together.
+# that href, and that the navigate went to uc39Href of test/acceptance/m2/verdict_rows.go.
+# A new href with the same name is not seen: update G1_HREF, uc39Href, and uc39Link
+# together.
 #
 # A dry run (--dry-run, or GATE_DRY_RUN=1 with no argument) prints the PREREQ lines, the
 # CALLS line of each probe, and the STEP lines, and runs no tool. The lists show <port>,
@@ -91,7 +92,8 @@ M2_POLL=0.5
 M2_TRIES=20 # M2_POLL apart: about 10 s for the last reports of a part.
 G1_POINT='<point>' # The point of UC21, which its first part measures.
 # The href of the link Learn more of https://example.com/, for UC39: the live page had it
-# on 2026-11-21, from its script /s.js. uc39Link in verdict_rows.go has the name.
+# on 2026-11-21, from its script /s.js. uc39Link and uc39Href in verdict_rows.go have the
+# name and the href.
 G1_HREF='https://iana.org/help/example-domains'
 # The scripted tests of UC25: m2.UC25Tests.
 G1_UC25='TestActionTableRefusals|TestActRefForms|TestMCPActRefNoEnvelope|TestM22ValuesRefused|TestMCPActFourthRefused|TestLoopActFourthRefused'
