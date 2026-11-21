@@ -126,6 +126,50 @@ func TestCC4ScriptRule(t *testing.T) {
 	}
 }
 
+// TestCC4Part runs cc4_part in one shell with set -eu, as a step runs its parts (#203): a
+// part that fails by m1_fail, then one that exits with no reason and no argument after its
+// function (the form of cc7.sh), then one that passes. Each failed part prints its NOTE
+// line from its fail.txt, and the next part runs. The NOTE line once read $2 after shift
+// 3, so set -u ended the step at the first failed part.
+func TestCC4Part(t *testing.T) {
+	t.Parallel()
+	script, err := filepath.Abs(cc4Script)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	shell := `set -eu
+. "$1"
+CC4_TAG=seed
+cc4_t_fails() { m1_fail "uidrive press of the part ${1##*/} exited with $2"; }
+cc4_t_exits() { return 3; }
+cc4_t_runs() { : > "$1/ran"; }
+cc4_part "$2" menu cc4_t_fails 4
+cc4_part "$2" key cc4_t_exits
+cc4_part "$2" panel cc4_t_runs
+echo 'the step goes on'
+`
+	out, err := exec.Command("/bin/bash", "-c", shell, "cc4-part", script, dir).CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	want := "NOTE seed menu: uidrive press of the part menu exited with 4\nNOTE seed key: the part exited with 3\nthe step goes on\n"
+	if string(out) != want {
+		t.Errorf("output\n%s\nwant\n%s", out, want)
+	}
+	for part, want := range map[string]string{"menu": "uidrive press of the part menu exited with 4", "key": "the part exited with 3"} {
+		if got := strings.TrimSpace(cc2Read(t, filepath.Join(dir, part, "fail.txt"))); got != want {
+			t.Errorf("%s/fail.txt %q, want %q", part, got, want)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "panel", "ran")); err != nil {
+		t.Errorf("the part after the failed ones did not run: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "panel", "fail.txt")); err == nil {
+		t.Error("the part that passed has a fail.txt")
+	}
+}
+
 // cc4WantDry checks the parts of a dry run that m1WantDryRun does not: the tool line, the
 // calls of each client, the minimal payload of the waits, and no claim line. The real
 // probe takes each list.
@@ -205,7 +249,8 @@ func cc4Claims(t *testing.T, out string) []string {
 // TestCC4StubRun runs the real path of the script on the stubs with the real cc4verdict:
 // the PASS run, the two broken cases of the claim, a profile with no seed where the bar
 // is not held back, a drag that releases before the Stop and then a good try, a release
-// that never comes, and a missing verdict tool.
+// that never comes, a Resume that never takes effect, and a missing verdict tool. In each
+// run a Resume takes effect only after two reads of browser_status, as on G2.
 func TestCC4StubRun(t *testing.T) {
 	t.Parallel()
 	verdict, err := repo.Build(t.TempDir(), "./test/acceptance/m2/cmd/cc4verdict")
@@ -216,9 +261,11 @@ func TestCC4StubRun(t *testing.T) {
 		name, mode string
 		code       int
 		fail       map[string]string // The FAIL lines, by id, with a text that each has.
+		note       string            // A line of the output.
+		reads      int               // The browser_status reads of cc4-stop for each Resume press, if not 0.
 		noVerdict  bool
 	}{
-		{name: "pass"},
+		{name: "pass", reads: 3, note: "NOTE seed: Resume took effect at browser_status read 3"},
 		{name: "met false", mode: "cc4-met-false", code: 1, fail: cc4Fails("the wait_for of cc4-bravo returned met: false",
 			"T18", "CC4-menu-seed failed", "CC4", strings.Join(cc4IDs[:6], ", ")+" failed")},
 		{name: "attach before resume", mode: "cc4-attach", code: 1, fail: cc4Fails("the read_page of cc4-alpha before Resume returned items",
@@ -228,6 +275,12 @@ func TestCC4StubRun(t *testing.T) {
 		{name: "press late", mode: "cc4-press-late"},
 		{name: "press stays", mode: "cc4-press-stays", code: 1,
 			fail: map[string]string{"UC34": "UC34 FAIL try-1: no report after the press shows the button up"}},
+		// The Resume of the last part on Default never takes effect: the part fails at the
+		// limit of the wait with a NOTE line, and the next step starts its own Chrome.
+		{name: "resume never", mode: "cc4-resume-never", code: 1,
+			note: "NOTE seed panel: browser_status did not read the agent as resumed after Resume, see cc4-stop.out",
+			fail: map[string]string{"CC4-panel-seed": "the script: browser_status did not read the agent as resumed after Resume",
+				"T18": "CC4-panel-seed failed", "CC4": "CC4-panel-seed failed"}},
 		{name: "no verdict tool", code: 1, noVerdict: true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -259,10 +312,30 @@ func TestCC4StubRun(t *testing.T) {
 					t.Errorf("line %q, want %s with %q", claims[i], map[bool]string{false: "PASS", true: "FAIL"}[failed], want)
 				}
 			}
+			if c.note != "" && !strings.Contains(r.out, "\n"+c.note+"\n") {
+				t.Errorf("no line %q:\n%s", c.note, r.out)
+			}
+			if c.reads != 0 {
+				reads, resumes := cc4Count(r.log, "/cc4-stop.json "), cc4Count(r.log, "Resume agent")
+				if resumes == 0 || reads != c.reads*resumes {
+					t.Errorf("%d reads of cc4-stop for %d Resume presses, want %d each", reads, resumes, c.reads)
+				}
+			}
 			cc4WantRun(t, r, dir)
-			cc4WantMode(t, c.mode, dir)
+			cc4WantMode(t, c.mode, dir, c.fail)
 		})
 	}
+}
+
+// cc4Count returns the count of the lines of a stub log that have the text.
+func cc4Count(log []string, text string) int {
+	n := 0
+	for _, line := range log {
+		if strings.Contains(line, text) {
+			n++
+		}
+	}
+	return n
 }
 
 // cc4Fails returns the FAIL text of each control id, the first six of cc4IDs, and the
@@ -320,26 +393,39 @@ func cc4WantRun(t *testing.T, r cc2ScriptRun, dir string) {
 }
 
 // cc4WantMode checks the evidence of one mode: the folders that cc4verdict judged, and
-// the images for the image judge.
-func cc4WantMode(t *testing.T, mode, dir string) {
+// the images for the image judge (cc4_shot_name in cc4.sh). Of a part whose line the mode
+// fails with "the script:", the test checks only fail.txt. Each part takes its image
+// before its Resume, so each image is there.
+func cc4WantMode(t *testing.T, mode, dir string, fail map[string]string) {
 	t.Helper()
 	out := filepath.Join(dir, "gate", "out")
 	ev := filepath.Join(out, "cc4")
+	var images []string
 	for _, tag := range []string{"seed", "noseed"} {
+		images = append(images, "t18-prompt-"+tag+".png")
 		for _, name := range []string{m2.CC4PromptFile, m2.CC4BindFile} {
 			if _, err := os.Stat(filepath.Join(ev, tag, "bind", name)); err != nil {
 				t.Error(err)
 			}
 		}
 		for _, control := range m2.CC4Controls {
-			for _, name := range m2.CC4ControlFiles {
+			image := "cc4-" + tag + "-" + control + "-stopped.png"
+			if tag+control == "seedpanel" {
+				image = "a3-stopped.png"
+			}
+			images = append(images, image)
+			files := m2.CC4ControlFiles
+			if strings.HasPrefix(fail["CC4-"+control+"-"+tag], "the script:") {
+				files = []string{"fail.txt"}
+			}
+			for _, name := range files {
 				if _, err := os.Stat(filepath.Join(ev, tag, control, name)); err != nil {
 					t.Error(err)
 				}
 			}
 		}
 	}
-	for _, name := range []string{"t18-prompt-seed.png", "t18-prompt-noseed.png", "a3-stopped.png", "cc4-noseed-panel-stopped.png", "cc4-seed-key-stopped.png"} {
+	for _, name := range images {
 		if info, err := os.Stat(filepath.Join(out, name)); err != nil || info.Size() == 0 {
 			t.Errorf("image %s: %v", name, err)
 		}

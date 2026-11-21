@@ -24,12 +24,15 @@ import (
 //	seed/, noseed/       one profile each, Default with the seed and Profile 2 with none
 //	  bind/              the bind prompt: prompt.ax (the whole AX tree) and bind.out
 //	  menu/ key/ panel/  one control each: a.json, a.out, b.json, b.out (the two
-//	                     clients), audit.jsonl, press.txt, before.ax, bar.ax, badge.ax
+//	                     clients), audit.jsonl, press.txt, before.ax, bar.ax
 //	uc34/try-<n>/        one try of a Stop during a drag: drag.json, drag.out, server.log,
 //	                     and key.txt once the try sent the Stop
 //
 // A part that the script could not finish has fail.txt with its reason, and the verdict
-// reads nothing else of that part but key.txt of a try.
+// reads nothing else of that part but key.txt of a try. Chrome 158 puts no badge text in
+// the AX text of the toolbar button (G2, 2026-11-20), so the verdict has no check of the
+// badge: the image of each control part proves STOP for the image judge
+// (test/acceptance/M2.1.md, Window images).
 const (
 	CC4ClientA     = "cc4-alpha" // The two clients of each control part.
 	CC4ClientB     = "cc4-bravo"
@@ -43,7 +46,6 @@ const (
 	cc4AuditFile  = "audit.jsonl" // The audit lines that the part added.
 	cc4BeforeFile = "before.ax"   // The whole AX tree while both waits are open.
 	cc4BarFile    = "bar.ax"      // The whole AX tree after the Stop and the bar time.
-	cc4BadgeFile  = "badge.ax"    // uidrive read of the toolbar button while stopped.
 	CC4PromptFile = "prompt.ax"   // The whole AX tree while the bind prompt shows.
 	CC4BindFile   = "bind.out"    // The probe output of the bind client.
 	cc4DragList   = "drag.json"
@@ -56,9 +58,10 @@ const (
 	cc4StopMS = 1000
 	// cc4Never is the text that the waits wait for. No test page has it.
 	cc4Never = "LBA-NEVER"
-	// cc4PromptTitle is the title of extension/prompt.html, so the AXWindow title of the
-	// window of the bind prompt. That Chrome names the window by it is unverified.
+	// cc4PromptTitle is the title of extension/prompt.html.
 	cc4PromptTitle = "LBA"
+	// cc4BrowserTitle follows the page title in the title of a browser window.
+	cc4BrowserTitle = " - Google Chrome"
 	// cc4LaunchStep is the browser_launch of the bind list, after a browser_status.
 	cc4LaunchStep = 2
 )
@@ -76,14 +79,13 @@ const (
 	cc4Drag    = "drag"    // act drag on buttons.html.
 )
 
-// CC4ControlFiles are the evidence files of a control part.
-var CC4ControlFiles = []string{"a.json", "a.out", "b.json", "b.out", cc4AuditFile, cc4PressFile, cc4BeforeFile, cc4BarFile, cc4BadgeFile}
+// CC4ControlFiles are the evidence files of a control part that the verdict judges.
+var CC4ControlFiles = []string{"a.json", "a.out", "b.json", "b.out", cc4AuditFile, cc4PressFile, cc4BeforeFile, cc4BarFile}
 
 var (
 	cc4AXRow     = regexp.MustCompile(`^\[[0-9]+\] role=(\S+) depth=([0-9]+)`)
 	cc4AXText    = regexp.MustCompile(`AX(?:Title|Description|Value|Help)="((?:[^"\\]|\\.)*)"`)
 	cc4AXTitle   = regexp.MustCompile(`AXTitle="((?:[^"\\]|\\.)*)"`)
-	cc4StopWord  = regexp.MustCompile(`\bSTOP\b`)
 	cc4PanelOpen = "close side panel" // The close button of the side panel, any case (cc1_panel_gone).
 )
 
@@ -194,9 +196,6 @@ func cc4ControlReasons(dir string, seeded bool) (reasons, facts []string) {
 		reasons = append(reasons, "no debugger bar in before.ax on the profile with the seed, so its end shows no detach")
 	case cc4HasBar(files[cc4BarFile]):
 		reasons = append(reasons, "the debugger bar is still there after the Stop: bar.ax has its Cancel")
-	}
-	if !cc4StopWord.Match(files[cc4BadgeFile]) {
-		reasons = append(reasons, "the AX read of the toolbar button has no STOP, see badge.ax and the image of the part")
 	}
 	return reasons, facts
 }
@@ -371,6 +370,19 @@ func cc4T18Reasons(dir string) []string {
 	return reasons
 }
 
+// cc4PromptWindow reports whether a window title is that of the window of the bind
+// prompt: the title of prompt.html, alone or with " - <profile name>". Chrome 158 adds
+// the profile name: "LBA - Your Chrome" on Default and "LBA - Person 2" on Profile 2
+// (verified on G2, 2026-11-20, Chrome 158.0.8127.36). A browser window reads
+// "<page> - Google Chrome - <profile>", so one with a tab titled LBA is no prompt window.
+func cc4PromptWindow(title string) bool {
+	if title == cc4PromptTitle {
+		return true
+	}
+	profile, found := strings.CutPrefix(title, cc4PromptTitle+" - ")
+	return found && strings.TrimSpace(profile) != "" && !strings.Contains(title, cc4BrowserTitle)
+}
+
 // cc4BindReasons judges the bind part of one profile.
 func cc4BindReasons(dir string) []string {
 	if why, failed := cc4Failed(dir); failed {
@@ -384,8 +396,8 @@ func cc4BindReasons(dir string) []string {
 	i := slices.IndexFunc(rows, func(r cc4Row) bool { return r.role == "AXButton" && r.named("Confirm") })
 	if i < 0 {
 		reasons = append(reasons, "no Confirm button of the bind prompt in prompt.ax")
-	} else if title, ok := cc4WindowOf(rows, i); !ok || title != cc4PromptTitle {
-		reasons = append(reasons, fmt.Sprintf("the Confirm of the bind prompt is in the window %q, want the extension window %q", title, cc4PromptTitle))
+	} else if title, ok := cc4WindowOf(rows, i); !ok || !cc4PromptWindow(title) {
+		reasons = append(reasons, fmt.Sprintf("the Confirm of the bind prompt is in the window %q, want the extension window %q or %q", title, cc4PromptTitle, cc4PromptTitle+" - <profile name>"))
 	}
 	if cc4HasPanel(files[CC4PromptFile]) {
 		reasons = append(reasons, "the side panel was open at the bind prompt")

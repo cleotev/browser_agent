@@ -14,8 +14,8 @@
 # "Stop agent"), the shortcut (key ctrl+shift+s), or the panel button "Stop agent"
 # (click-on), one per part.
 # Exit: both open waits return stopped less than 1 s after the press. The debugger bar
-# is gone and the toolbar button reads STOP (AX reads). The next read_page returns
-# stopped. After Resume, read_page returns items.
+# is gone (AX reads), and the toolbar button shows STOP (the image of the part, for the
+# image judge). The next read_page returns stopped. After Resume, read_page returns items.
 # Broken looks like: the wait runs to 20 s and returns met: false, or the next call
 # attaches again before Resume.
 #
@@ -31,7 +31,8 @@
 # closed, an AX read of the prompt, and Confirm. The panel part comes last, because it
 # opens the side panel. A part that fails writes fail.txt in its folder, and the next part
 # runs. The menu and key parts resume with the menu item "Resume agent", and the panel
-# part with the panel button "Resume agent". A part that fails after its Stop and before
+# part with the panel button "Resume agent", and each waits until browser_status no
+# longer reads stopped before its next call. A part that fails after its Stop and before
 # its Resume leaves the agent stopped, so the parts after it fail at their tab_open, and
 # the first fail.txt names the cause.
 #
@@ -54,10 +55,16 @@
 #   fires the command, and AXShowMenu on the pinned toolbar button opens the menu with
 #   "Stop agent", whose press fires. menu.txt of each menu part has the exit of each
 #   AXShowMenu: G3 saw exit 1 (AXError -25204) with the menu open all the same.
-# - That Chrome puts the badge text in the AX text of the toolbar button is unverified.
-#   badge.ax and the image cc4-<profile>-<control>-stopped.png of each part decide it.
-# - The AXWindow title of the window of the bind prompt is the title of prompt.html, LBA,
-#   unverified. prompt.ax and t18-prompt-<profile>.png decide it.
+# - The badge text is not in the AX text of the toolbar button (verified on G2,
+#   2026-11-20, Chrome 158.0.8127.36: its AXTitle and AXDescription hold only the lines of
+#   the clients). So the script does not check the badge in AX, and the image
+#   cc4-<profile>-<control>-stopped.png (a3-stopped.png for the panel part on Default)
+#   proves STOP, for the image judge (test/acceptance/M2.1.md, Window images).
+# - Chrome adds the profile name to the AXWindow title of the window of the bind prompt
+#   (verified on G2, 2026-11-20, Chrome 158.0.8127.36): "LBA - Your Chrome" on Default
+#   and "LBA - Person 2" on Profile 2. Its web area has the title of prompt.html, LBA, and
+#   a browser window reads "<page> - Google Chrome - <profile>". The verdict takes LBA
+#   alone or with that suffix. prompt.ax and t18-prompt-<profile>.png are the records.
 # - The AX role of a tab in the strip is AXRadioButton or AXTab (G3); this script reads
 #   whole trees, and the dumps show which one Chrome used.
 # - The badge colors [0, 0, 0, 0] of the other states give back the colors of Chrome
@@ -110,6 +117,10 @@ CC4_POLL=0.25
 CC4_SETTLE=1   # After both start lines, so each request is open and the bar shows in before.ax.
 CC4_BAR_WAIT=7 # From the end of the press: the debugger bar stays 5 s after the last detach (spec 17.1).
 CC4_TRIES=60   # CC4_POLL apart: the audit start lines of both waits.
+# The browser_status reads after a Resume. Each starts a new daemon, which holds its first
+# call for its start window of 2 s (internal/daemon/lifecycle.go), so the reads need no
+# sleep, and 6 cover about 15 s.
+CC4_RESUME_TRIES=6
 CC4_DOWN_TRIES=4000 # About 10 s of polls with no sleep: the mousedown report of a drag.
 CC4_PRESS_TRIES=4
 CC4_TAG= # seed, noseed, or uc34: the step that runs.
@@ -269,23 +280,23 @@ cc4_since() {
 # cc4_now prints the time of this computer in ms, the clock of the audit ts.
 cc4_now() { "$M1_BIN/cc4verdict" --now; }
 
-# cc4_toolbar <client> <verb> [args...] runs one uidrive verb on the toolbar button. Its AX
-# name is the tooltip: the lines of the clients with a tab, or the extension name with
-# none (badge.ts), so it tries the client first, unless it is empty, and then the
-# extension name. Each window has the button, and the front window comes first, so it
-# takes the first match. It waits up to CC1_BUTTON_WAIT for one, and returns the exit
-# code of uidrive, or 4 for no button.
+# cc4_toolbar <client> [args...] presses the toolbar button. Its AX name is the tooltip:
+# the lines of the clients with a tab, or the extension name with none (badge.ts), so it
+# tries the client first, unless it is empty, and then the extension name. Each window
+# has the button, and the front window comes first, so it takes the first match. It
+# waits up to CC1_BUTTON_WAIT for one, and returns the exit code of uidrive, or 4 for no
+# button.
 cc4_toolbar() {
-  local client=$1 verb=$2 rc end=$((SECONDS + CC1_BUTTON_WAIT))
-  shift 2
+  local client=$1 rc end=$((SECONDS + CC1_BUTTON_WAIT))
+  shift
   while :; do
     if [ -n "$client" ]; then
       rc=0
-      cc2_ui "$verb" --role AXPopUpButton --contains "$client:" --index 0 "$@" || rc=$?
+      cc2_ui press --role AXPopUpButton --contains "$client:" --index 0 "$@" || rc=$?
       [ "$rc" = 4 ] || return "$rc"
     fi
     rc=0
-    cc2_ui "$verb" --role AXPopUpButton --name "Local Browser Agent" --index 0 "$@" || rc=$?
+    cc2_ui press --role AXPopUpButton --name "Local Browser Agent" --index 0 "$@" || rc=$?
     [ "$rc" = 4 ] || return "$rc"
     [ "$SECONDS" -lt "$end" ] || return 4
     sleep 1
@@ -297,7 +308,7 @@ cc4_toolbar() {
 # press of the item is the proof. menu.txt keeps each exit for G2.
 cc4_menu() {
   local rc=0
-  cc4_toolbar "$2" press --action AXShowMenu >> "$LBA_GATE_OUT/uidrive.log" 2>&1 || rc=$?
+  cc4_toolbar "$2" --action AXShowMenu >> "$LBA_GATE_OUT/uidrive.log" 2>&1 || rc=$?
   printf 'AXShowMenu exited %s\n' "$rc" >> "$1/menu.txt"
   case $rc in
     0 | 1) ;;
@@ -337,15 +348,46 @@ cc4_press() {
   printf '%s %s\n' "$start" "$(cc4_now)" > "$1/press.txt"
 }
 
+# cc4_stop_is <probe> <true|false> is true when browser_status reads the stop state as want
+# (spec 17.3, Stop, item 3): the signal that a press of a kill control took effect. cc7.sh
+# uses it too, with its own probe name. A read with no result, or with an error code such
+# as no_browser, is no answer, so the caller reads again. It reads the line itself and not
+# with cc1_block, whose m1_fail would write fail.txt of the part on a read that the next
+# read can make good.
+cc4_stop_is() {
+  local line
+  cc1_once "$1" "$CC2_STATUS"
+  line=$(cc2_step_line "$LBA_GATE_OUT/$1.out" 1) || return 1
+  printf '%s\n' "$line" | /usr/bin/jq -e --argjson want "$2" \
+    'select(.status == "result") | .text | fromjson | .code == null and (.result.stopped // false) == $want' > /dev/null
+}
+
+# cc4_resumed <probe> waits until browser_status reads the agent as not stopped, up to
+# CC4_RESUME_TRIES reads. The press of Resume returns before the worker clears the stop
+# state: on G2 (2026-11-20, Chrome 158.0.8127.36) a read_page right after
+# the press still returned stopped, and a call 0.4 s later did not. A Resume that needs
+# more than one read gets a NOTE line, so G2 records the wait. At the limit, the output
+# of the last read names why: stopped, or an error such as no_browser.
+cc4_resumed() {
+  local n=1
+  until cc4_stop_is "$1" false; do
+    [ "$n" -lt "$CC4_RESUME_TRIES" ] || m1_fail "browser_status did not read the agent as resumed after Resume, see $1.out"
+    n=$((n + 1))
+  done
+  [ "$n" = 1 ] || printf 'NOTE %s: Resume took effect at browser_status read %s\n' "$CC4_TAG" "$n"
+}
+
 # cc4_resume <part folder> <control> <client>: the panel part resumes in the panel, and the
-# others in the menu, so the panel stays closed. The shortcut only stops.
+# others in the menu, so the panel stays closed. The shortcut only stops. It returns once
+# the Resume took effect, so the next call of the part does not meet the stop.
 cc4_resume() {
   if [ "$2" = panel ]; then
     cc2_click "Resume agent"
-    return 0
+  else
+    cc4_menu "$1" "$3"
+    cc4_item "Resume agent"
   fi
-  cc4_menu "$1" "$3"
-  cc4_item "Resume agent"
+  cc4_resumed cc4-stop
 }
 
 # cc4_dump <part folder> <name> saves the whole tree as <name>.ax in the part folder. A
@@ -415,7 +457,7 @@ cc4_part() {
   set -e
   [ "$rc" = 0 ] && return 0
   [ -s "$d/fail.txt" ] || printf 'the part exited with %s\n' "$rc" > "$d/fail.txt"
-  printf 'NOTE %s %s: %s\n' "$CC4_TAG" "$2" "$(cat -- "$d/fail.txt")"
+  printf 'NOTE %s %s: %s\n' "$CC4_TAG" "${d##*/}" "$(cat -- "$d/fail.txt")"
 }
 
 # cc4_bind <part folder> <profile> is the bind prompt of T18. browser_status first holds
@@ -445,14 +487,13 @@ cc4_shot_name() {
 
 # cc4_control <part folder> <control> runs the claim with one control. The panel part
 # opens the panel before the clients start, so no client has a tab then. The bar time
-# runs from the end of the press, the badge read and the image fill part of it, and the
-# bar read comes after the read_page of each client, so a call that attached again shows
-# its bar.
+# runs from the end of the press, the image fills part of it, and the bar read comes
+# after the read_page of each client, so a call that attached again shows its bar.
 cc4_control() {
   local d=$1 ctl=$2 a=cc4-$CC4_TAG-$2-a b=cc4-$CC4_TAG-$2-b audit=$LBA_TEST_ROOT/state/audit.jsonl at pressed rc=0
   at=$(cc4_size "$audit")
   if [ "$ctl" = panel ]; then
-    cc4_toolbar "" press >> "$LBA_GATE_OUT/uidrive.log" 2>&1 || rc=$?
+    cc4_toolbar "" >> "$LBA_GATE_OUT/uidrive.log" 2>&1 || rc=$?
     [ "$rc" = 0 ] || m1_fail "uidrive press of the toolbar button exited with $rc"
     cc2_wait_button "Stop agent"
   fi
@@ -466,9 +507,6 @@ cc4_control() {
   pressed=$SECONDS
   cc4_reply "$a" 3
   cc4_reply "$b" 3
-  rc=0
-  cc4_toolbar "$CC4_A" read > "$d/badge.ax" 2>> "$LBA_GATE_OUT/uidrive.log" || rc=$?
-  [ "$rc" = 0 ] || printf 'NOTE %s %s: uidrive read of the toolbar button exited with %s\n' "$CC4_TAG" "$ctl" "$rc"
   cc1_shot "$(cc4_shot_name "$ctl")"
   # SECONDS counts whole seconds, so this waits CC4_BAR_WAIT - 1 s at least.
   while [ $((SECONDS - pressed)) -lt "$CC4_BAR_WAIT" ]; do sleep 0.2; done
