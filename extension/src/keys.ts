@@ -19,9 +19,9 @@ import { sendInput } from "./input.js";
 export const KEY_METHOD = "Input.dispatchKeyEvent";
 export const INSERT_METHOD = "Input.insertText";
 export const LONG_TEXT = 200; // Code points. Longer text goes in one insertText (D12).
-// The type-ahead of a <select> starts a new text after a pause of more than 1 s between
-// two key presses, and this is that pause with a margin (spec 17.3, Select, the record
-// of #199).
+// The type-ahead of a <select> starts a new text after a pause of about 1 s between two
+// key presses (between 935 and 1009 ms on Chrome 158), and this is that pause with a
+// margin (spec 17.3, Select, the record of #199).
 export const TYPE_AHEAD_MS = 1100;
 
 // The CDP modifier bits (the CDP docs), as modifierMask in input.ts gives them.
