@@ -44,6 +44,20 @@ export function readJson(path: string) {
   return JSON.parse(readFileSync(path, "utf8"));
 }
 
+// The declarations of each rule, by its selector with the white space collapsed. It
+// reads no comment, so lba.css has none.
+export function cssRules(css: string) {
+  const rules = new Map<string, Map<string, string>>();
+  for (const [, selector, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    const declarations = new Map<string, string>();
+    for (const [, property, value] of body.matchAll(/([\w-]+)\s*:\s*([^;]+);/g)) {
+      declarations.set(property, value.trim());
+    }
+    rules.set(selector.trim().replace(/\s+/g, " "), declarations);
+  }
+  return rules;
+}
+
 // withTempDir returns check on a new folder under parent, and removes the folder
 // after it.
 export function withTempDir<T>(check: (dir: string) => T, parent = tmpdir()): T {

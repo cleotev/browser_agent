@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
+import { RING_SIZE } from "../dist/ring.js";
 import {
   B2,
   B5,
@@ -23,7 +25,7 @@ import {
   tick,
 } from "./fake_chrome.ts";
 import { allTags, type FakeDocument, type FakeElement, find, findAll, textsOf } from "./fake_dom.ts";
-import { FIXTURES_DIR, readJson } from "./support.ts";
+import { cssRules, EXT_DIR, FIXTURES_DIR, readJson } from "./support.ts";
 
 const OTHER_CLIENT = "777";
 const OTHER_WINDOW = 2;
@@ -299,6 +301,7 @@ test("the stop area needs no live client, and it is the last area", async (t) =>
   assert.equal(last.className, "stop-area");
   assert.deepEqual(textsOf(last), A1);
   assert.equal(doc.body.className, "panel", "the body is the column that puts the area at the bottom");
+  assert.equal(doc.body.nodes.length, 2, "the scroll area and the stop area");
 });
 
 const PROMPT_STATES: [string, object, string[]][] = [
@@ -647,4 +650,134 @@ test("with no read of its own, the panel shows the stored shortcut", async (t) =
   chrome.commands.failGets = 1;
   const doc = await openPanel(bootPage(t, chrome));
   assert.equal(textsOf(stopArea(doc)).at(-1), "Shortcut: ⌥⇧S");
+});
+
+// --- The stop area stays in view (#204; spec 17.3, Stop, decision of 2026-11-20)
+
+function scrollArea(doc: FakeDocument) {
+  return doc.body.nodes[0] as FakeElement;
+}
+
+function clientBlocks(root: FakeElement) {
+  return findAll(root, "dl").filter(({ className }) => className === "block");
+}
+
+// The body holds the scroll area, with the other four areas, and then the stop area,
+// so no Stop or Resume button is in the part that scrolls.
+function assertLayout(doc: FakeDocument, stopTexts: string[]) {
+  assert.equal(doc.body.className, "panel");
+  assert.deepEqual(doc.body.nodes.map((node) => (node as FakeElement).className), ["scroll-area", "stop-area"]);
+  const areas = scrollArea(doc).nodes as FakeElement[];
+  assert.equal(areas.length, 4);
+  assert.equal(areas[3].className, "log");
+  assert.deepEqual(textsOf(stopArea(doc)), stopTexts);
+  assert.equal(find(scrollArea(doc), "button", "Stop agent"), undefined);
+  assert.equal(find(scrollArea(doc), "button", "Resume agent"), undefined);
+}
+
+// As in the G2 run that found #204: many client blocks, most of them exited, and a full
+// ring. Each client has calls in the ring, so each exited client shows.
+function manyClients(blocks: number, exited: number) {
+  const ids = Array.from({ length: blocks }, (_, i) => String(1000 + i));
+  return {
+    clients: Object.fromEntries(ids.map((id, i) => [id, client(`client-${i}`, `/bin/client-${i}`)])),
+    gone: ids.slice(0, exited),
+    call_ring: Array.from({ length: RING_SIZE }, (_, i) =>
+      call(`call-${i}`, { client: ids[i % blocks], client_name: `client-${i % blocks}` }),
+    ),
+    tab_sets: { [ids[blocks - 1]]: [12] },
+    prompts: { browser: panelPrompt() },
+  };
+}
+
+const exitedCount = (root: FakeElement) =>
+  clientBlocks(root).filter((block) => textsOf(block)[1].endsWith(" (exited)")).length;
+
+for (const [blocks, exited] of [
+  [6, 5],
+  [8, 6],
+]) {
+  test(`#204 with ${blocks} client blocks, ${exited} exited, a full ring, and a prompt, the stop area is the last child of the body and outside the scroll area, in A1 and then A3`, async (t) => {
+    const { chrome, doc } = await panelWith(t, manyClients(blocks, exited));
+    assertLayout(doc, A1);
+    const [promptArea, browserArea, statusArea, logArea] = scrollArea(doc).nodes as FakeElement[];
+    assert.deepEqual(textsOf(promptArea), PROMPT_TEXTS);
+    assert.deepEqual(textsOf(browserArea), B2);
+    assert.equal(clientBlocks(statusArea).length, blocks);
+    assert.equal(exitedCount(statusArea), exited);
+    assert.equal(findAll(logArea, "tr").length, RING_SIZE);
+    assert.equal(classed(stopArea(doc), "button", "stop")?.textContent, "Stop agent");
+    const [scroller, stop] = doc.body.nodes;
+
+    await chrome.storage.session.set({ stopped: { at: STARTED } });
+    await flush();
+
+    assert.equal(doc.body.nodes[0], scroller, "the same scroll area");
+    assert.equal(doc.body.nodes[1], stop, "the same stop area");
+    assertLayout(doc, A3);
+    assert.equal(classed(stopArea(doc), "button", "resume")?.textContent, "Resume agent");
+  });
+}
+
+const LAYOUT_STATES: [string, object, string[], number][] = [
+  ["A4 no client and no ring", {}, A1, 0],
+  ["host not connected", { host_error: HOST_ERROR }, A1, 0],
+  ["one client and one call", { clients: HERMES, call_ring: [call("one")] }, A1, 1],
+  ["A3 stopped with no client", { stopped: { at: STARTED } }, A3, 0],
+];
+
+for (const [name, session, stopTexts, logNodes] of LAYOUT_STATES) {
+  test(`#204 the body holds the scroll area, then the stop area, in the state ${name}`, async (t) => {
+    const { doc } = await panelWith(t, session);
+    assertLayout(doc, stopTexts);
+    assert.equal((scrollArea(doc).nodes[3] as FakeElement).nodes.length, logNodes, "an empty log has no node");
+  });
+}
+
+test("#204 A3 with no key, the tallest stop area, stays outside the scroll area with 8 client blocks and a full ring", async (t) => {
+  const chrome = fakeChrome({ storage: { session: { ...manyClients(8, 6), stopped: { at: STARTED } } } });
+  chrome.commands.list[0].shortcut = "";
+  const doc = await openPanel(bootPage(t, chrome));
+  assertLayout(doc, [...A3.slice(0, 4), "Shortcut: none", NO_KEY]);
+  assert.equal(clientBlocks(scrollArea(doc)).length, 8);
+});
+
+test("#204 a repaint keeps the scroll area and its place", async (t) => {
+  const session = manyClients(8, 6);
+  const { chrome, doc } = await panelWith(t, session);
+  const [scroller, stop] = doc.body.nodes;
+  scrollArea(doc).scrollTop = 120;
+
+  const running = call("next", { client: "1007", client_name: "client-7", status: "running", ended_at: null });
+  await chrome.storage.session.set({
+    call_ring: [...session.call_ring.slice(1), running],
+    gone: Object.keys(session.clients).slice(0, 7),
+    stopped: { at: STARTED },
+  });
+  await flush();
+
+  assert.equal(doc.body.nodes[0], scroller);
+  assert.equal(doc.body.nodes[1], stop);
+  assert.equal(scrollArea(doc).scrollTop, 120);
+  assertLayout(doc, A3);
+  assert.equal(exitedCount(scrollArea(doc)), 7, "the status repainted");
+  assert.equal(rows(doc)[0].at(-1), "running", "the log repainted");
+});
+
+test("#204 the classes that the panel sets have the CSS that keeps the stop area in view", async (t) => {
+  const { doc } = await panelWith(t, {});
+  const rules = cssRules(readFileSync(join(EXT_DIR, "lba.css"), "utf8"));
+  const ruleOf = (element: FakeElement) => rules.get(`.${element.className}`);
+
+  const body = ruleOf(doc.body);
+  assert.equal(body?.get("height"), "100vh");
+  assert.equal(body?.get("box-sizing"), "border-box");
+  assert.equal(body?.get("min-height"), undefined, "a min-height lets the body grow past the view");
+  const scroller = ruleOf(scrollArea(doc));
+  assert.equal(scroller?.get("flex"), "1");
+  assert.equal(scroller?.get("min-height"), "0");
+  assert.equal(scroller?.get("overflow-y"), "auto");
+  const stop = ruleOf(stopArea(doc));
+  assert.equal(stop?.get("flex"), "none");
+  assert.equal(stop?.get("position"), undefined, "content under a sticky or fixed area keeps a visible frame");
 });

@@ -147,14 +147,20 @@ td {
   display: flex;
   flex-direction: column;
   box-sizing: border-box;
-  min-height: 100vh;
+  height: 100vh;
+}
+
+.scroll-area {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
 }
 
 .stop-area {
+  flex: none;
   display: flex;
   flex-direction: column;
   gap: 8px;
-  margin-top: auto;
   padding-top: 12px;
   border-top: 1px solid CanvasText;
 }

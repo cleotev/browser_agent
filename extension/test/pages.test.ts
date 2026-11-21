@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { EXT_DIR } from "./support.ts";
+import { cssRules, EXT_DIR } from "./support.ts";
 
 const PAGES = [
   ["panel.html", "dist/panel.js"],
@@ -66,15 +66,17 @@ const DESIGN: [string, Record<string, string>][] = [
   ['input[aria-invalid="true"]', { padding: "3px 5px", border: "2px solid var(--lba-red)" }],
   [".help", { color: "var(--lba-muted)" }],
   [".error", { color: "var(--lba-red)", "font-weight": "600" }],
-  // The stop area (spec 17.3, UI states A1 to A4).
-  [".panel", { display: "flex", "flex-direction": "column", "min-height": "100vh" }],
+  // The stop area (spec 17.3, UI states A1 to A4, and the decision of 2026-11-20, #204:
+  // it stays in view at the bottom).
+  [".panel", { display: "flex", "flex-direction": "column", "box-sizing": "border-box", height: "100vh" }],
+  [".scroll-area", { flex: "1", "min-height": "0", "overflow-y": "auto" }],
   [
     ".stop-area",
     {
+      flex: "none",
       display: "flex",
       "flex-direction": "column",
       gap: "8px",
-      "margin-top": "auto",
       "padding-top": "12px",
       "border-top": "1px solid CanvasText",
     },
@@ -87,19 +89,6 @@ const DESIGN: [string, Record<string, string>][] = [
 ];
 
 const read = (path: string) => readFileSync(join(EXT_DIR, path), "utf8");
-
-// The declarations of each rule, by its selector with the white space collapsed.
-function cssRules(css: string) {
-  const rules = new Map<string, Map<string, string>>();
-  for (const [, selector, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
-    const declarations = new Map<string, string>();
-    for (const [, property, value] of body.matchAll(/([\w-]+)\s*:\s*([^;]+);/g)) {
-      declarations.set(property, value.trim());
-    }
-    rules.set(selector.trim().replace(/\s+/g, " "), declarations);
-  }
-  return rules;
-}
 
 function sourceFiles() {
   const names = readdirSync(join(EXT_DIR, "src"), { recursive: true }) as string[];
