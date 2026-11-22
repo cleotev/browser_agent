@@ -34,9 +34,8 @@ func TestRowLinePass(t *testing.T) {
 }
 
 // TestRowLineBroken runs the parser of each row on its broken sample: the broken case of
-// the row in issue #146, and the reason names it. Each row has one, T20 and T10 have
-// the extra cases of the issue, and UC39 a read with no link of its href and a navigate
-// to another href (#200).
+// the row in issue #146, and the reason names it. Each row has one. T20, T10, UC39
+// (#200), and UC27 (#226) have extra cases.
 func TestRowLineBroken(t *testing.T) {
 	cases := []struct{ id, sample, reason string }{
 		{"T4", "T4", "navigate with two browsers and no choice gave a result, want ambiguous_browser"},
@@ -61,6 +60,8 @@ func TestRowLineBroken(t *testing.T) {
 		{"UC23", "UC23", "the page got click of buy"},
 		{"UC24", "UC24", "no trusted click of press in the tab that is not in front"},
 		{"UC27", "UC27", "uc27: the end line of the act has Input.dispatchMouseEvent"},
+		{"UC27", "UC27-wait", "wait_for ffwait gave met false after 15098 ms, want true after 0 to 15000 ms"},
+		{"UC27", "UC27-value", `wait_for ffwait waits for "Foreign frame", want the link "Learn more" of the frame`},
 		{"UC37", "UC37", "the page got keydown of press"},
 		{"UC38", "UC38", "uc38: step read gave cdp_error, want a result"},
 		{"UC39", "UC39", "uc39: the end line of the navigate has Input.dispatchMouseEvent"},
