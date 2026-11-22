@@ -1,0 +1,14 @@
+{
+  "manifest_version": 3,
+  "name": "LBA gate key stub",
+  "version": "1",
+  "description": "Gate test of UC40 (#146). It claims the stop key of LBA, so stop-agent gets none. It is never shipped.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA3/CY3bIi4Tb1Pt1WnLngeTA5aBRt/rhOB5IU7pSGmmQJNP055GK4WLvJcMBNQvriICYJtUjhBtUy/t7bPEKPxBqyHZmrPwzj8/N2AdecwxKbM4V4DiBKRYZkExDMI5m9PZmjFzJlMVcod0dVHMKG9EHt9Tx1dAEpXrLIt4itcprfapsCV2QjCb87TgscnZ4fqNoQh9wln+KizZdFg4YwUcm65LOIOEoRqVtyeCG/qnQXcNv8NzpWPTMXNIvZpsSgG0aCkqAz/A90ddHvYzck9hpyIdHlTYS5wjwi2GeCkEZpZ67uIEfFyH83O+kRN/c4EMUGmmdXXU0jQ5OrIoa/HQIDAQAB",
+  "background": { "service_worker": "worker.js" },
+  "commands": {
+    "claim-stop-key": {
+      "suggested_key": { "default": "Alt+Shift+S", "mac": "MacCtrl+Shift+S" },
+      "description": "Claim the stop key of LBA"
+    }
+  }
+}

@@ -42,6 +42,7 @@ type callRecord struct {
 	Start   time.Time
 	CDP     []string // nil means null: no list is known. See route.
 	Code    proto.ErrorCode
+	Masked  bool // The masked of the response (spec 17.3, Envelope). respond sets it.
 	NoCount bool // A handler sets it for a call that the loop breaker must skip.
 }
 
@@ -141,6 +142,7 @@ func (r *callRecord) end(err error) audit.End {
 		MS:     time.Since(r.Start).Milliseconds(),
 		Code:   code,
 		Method: r.Method,
+		Masked: r.Masked,
 		CDP:    r.CDP,
 	}
 }
@@ -174,7 +176,8 @@ func (d *Daemon) observeClient(req mcp.Request) {
 // cancelled handler still sends a normal result, so ctx.Err() tells which it was,
 // and a cancelled call neither counts nor clears, because the client drops its
 // result. Two identical calls in flight can pass together, because the count goes
-// up at the end of a call.
+// up at the end of a call. A stopped answer does not count, because the user ended
+// the call and the same call passes after Resume (spec 17.3, Stop, item 5).
 func (d *Daemon) breakLoop(next mcp.MethodHandler) mcp.MethodHandler {
 	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
 		call, ok := callOf(method, req)
@@ -184,7 +187,7 @@ func (d *Daemon) breakLoop(next mcp.MethodHandler) mcp.MethodHandler {
 		rec := callFrom(ctx)
 		key := loopKey(call.Params.Name, rec.Args)
 		if d.loop.stopped(key) {
-			return d.respond(ctx, failed(repeatedFailure())), nil
+			return d.respond(ctx, "", failed(repeatedFailure())), nil
 		}
 
 		var res mcp.Result
@@ -192,7 +195,7 @@ func (d *Daemon) breakLoop(next mcp.MethodHandler) mcp.MethodHandler {
 		if _, known := d.tools[call.Params.Name]; known {
 			res, err = next(ctx, method, req)
 		} else {
-			res = d.respond(ctx, failed(unknownTool(d.toolNames())))
+			res = d.respond(ctx, "", failed(unknownTool(d.toolNames())))
 		}
 
 		cr, _ := res.(*mcp.CallToolResult)
@@ -200,7 +203,7 @@ func (d *Daemon) breakLoop(next mcp.MethodHandler) mcp.MethodHandler {
 		case ctx.Err() != nil:
 		case err == nil && cr != nil && !cr.IsError:
 			d.loop.reset()
-		case !rec.NoCount && rec.Code != proto.CodeBindDeclined:
+		case !rec.NoCount && rec.Code != proto.CodeBindDeclined && rec.Code != proto.CodeStopped:
 			d.loop.add(key)
 		}
 		return res, err

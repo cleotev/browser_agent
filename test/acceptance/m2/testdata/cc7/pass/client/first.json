@@ -1,0 +1,1 @@
+[{"call":"tab_open","args":{"url":"http://127.0.0.1:43210/text.html"},"timeout":"40s","save":"tab"},{"call":"browser_status","timeout":"40s","save":"status"},{"wait_file":"/gate/out/cc7-client-first.done","timeout":"180s"}]

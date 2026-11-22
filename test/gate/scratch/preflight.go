@@ -16,8 +16,8 @@ import (
 // minMajor is the oldest Chrome major version that a gate run accepts.
 const minMajor = 156
 
-// testedVersion is the Chrome of the spike (spec 17.1).
-var testedVersion = [4]int{156, 0, 8078, 80}
+// testedVersion is the newest Chrome with a live pass of the self-test (#196).
+var testedVersion = [4]int{158, 0, 8127, 36}
 
 // errPreflight means a check failed. The output has the lines.
 var errPreflight = errors.New("scratch: preflight failed")

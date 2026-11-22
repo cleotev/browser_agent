@@ -1,7 +1,7 @@
 // Envelope types of the inner links, written by hand from
 // schema/messages.schema.json. The tests in test/ compare them with the schema.
 
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 2;
 
 export const ERROR_CODES = [
   "no_browser",
@@ -36,6 +36,7 @@ export const ERROR_CODES = [
   "bind_declined",
   "navigate_failed",
   "cdp_error",
+  "stopped",
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];
 
@@ -44,6 +45,38 @@ export type ErrorSource = (typeof ERROR_SOURCES)[number];
 
 export const DETACH_REASONS = ["canceled_by_user", "target_closed"] as const;
 export type DetachReason = (typeof DETACH_REASONS)[number];
+
+export const DIALOG_TYPES = ["alert", "confirm", "prompt", "beforeunload"] as const;
+export type DialogType = (typeof DIALOG_TYPES)[number];
+
+// The actions of act (spec 17.3, Tool inputs). The daemon checks the args.
+export const ACT_ACTIONS = [
+  "click",
+  "double_click",
+  "right_click",
+  "hover",
+  "type",
+  "key",
+  "scroll",
+  "select",
+  "drag",
+  "dialog",
+] as const;
+export type ActAction = (typeof ACT_ACTIONS)[number];
+
+// The states of a page item (spec 17.3, Results, item 1). The order is the output
+// order of `state`, and a test pins it to the schema enum.
+export const ITEM_STATES = [
+  "checked",
+  "pressed",
+  "expanded",
+  "selected",
+  "disabled",
+  "focused",
+  "required",
+  "readonly",
+] as const;
+export type ItemState = (typeof ITEM_STATES)[number];
 
 export const EVENT_NAMES = [
   "hello",
@@ -55,14 +88,15 @@ export const EVENT_NAMES = [
   "user_done",
   "download_pending",
   "download_done",
+  "bind_pick",
 ] as const;
 export type EventName = (typeof EVENT_NAMES)[number];
 
 export const CONTROL_NAMES = ["ping", "set_tab_mode", "bind_prompt"] as const;
 export type ControlName = (typeof CONTROL_NAMES)[number];
 
-// `v` is any positive integer on the wire, so that a message from another build
-// can reach the version compare.
+// `v` is `number`, not the literal 2: the schema takes any integer of 2 or more,
+// so that a message from a later build reaches the version compare.
 interface Base {
   v: number;
   client?: string;
@@ -98,14 +132,34 @@ export interface ResponseOk extends Base {
   id: string;
   result: Record<string, unknown>;
   cdp?: string[];
+  masked?: boolean;
 }
+
+export interface PageCover {
+  role: string;
+  name: string;
+}
+
+export interface FailureDialog {
+  type: DialogType;
+  message: string;
+  default_prompt?: string;
+}
+
+// The schema allows exactly one of cover and dialog (spec 17.3, Failure page).
+export type FailurePage = { untrusted: true } & (
+  | { cover: PageCover; dialog?: never }
+  | { dialog: FailureDialog; cover?: never }
+);
 
 export interface ResponseError extends Base {
   type: "response";
   ok: false;
   id: string;
   error: ProtocolError;
+  page?: FailurePage;
   cdp?: string[];
+  masked?: boolean;
 }
 
 export interface ControlPing extends ControlBase {
@@ -135,6 +189,11 @@ export interface EventHelloHost extends EventBase {
   host_pid: number;
 }
 
+export interface Profile {
+  directory: string;
+  name: string;
+}
+
 interface EventHelloDaemonBase extends EventBase {
   name: "hello";
   from: "daemon";
@@ -142,6 +201,7 @@ interface EventHelloDaemonBase extends EventBase {
   client_name: string;
   client_path: string;
   lists: Record<string, unknown>;
+  profiles?: Profile[];
 }
 
 // The schema has dependentRequired on these three: all present or all absent.
@@ -171,6 +231,16 @@ export interface EventBindResult extends EventBase {
   answer: "confirmed" | "declined";
 }
 
+// bind_pick goes to every daemon, so it has no client (spec 17.3, Profile pick).
+export interface EventBindPick {
+  v: number;
+  type: "event";
+  name: "bind_pick";
+  browser_id: string;
+  profile_directory: string;
+  label: string;
+}
+
 export interface EventDebuggerDetached extends EventBase {
   name: "debugger_detached";
   client: string;
@@ -180,6 +250,8 @@ export interface EventDebuggerDetached extends EventBase {
 
 export interface EventGroupLost extends EventBase {
   name: "group_lost";
+  client: string;
+  tab_ids: number[];
 }
 
 export interface EventCaptchaDetected extends EventBase {
@@ -218,6 +290,7 @@ export interface EnvelopeForms {
   event_hello_extension: EventHelloExtension;
   event_client_gone: EventClientGone;
   event_bind_result: EventBindResult;
+  event_bind_pick: EventBindPick;
   event_debugger_detached: EventDebuggerDetached;
   event_group_lost: EventGroupLost;
   event_captcha_detected: EventCaptchaDetected;

@@ -17,7 +17,7 @@ func statusBlock(t *testing.T, inner string, b *Browser, started *bool) map[stri
 	t.Helper()
 	o := okOutcome(t, inner)
 	o.Reply.Browser = b
-	block, sum := compose(statusOutcome(o.Reply, started), nil, "h")
+	block, sum := compose(statusOutcome(o.Reply, started), nil, composeArgs{Host: "h"})
 	if sum.Code != "" {
 		t.Fatalf("failure: %s", block)
 	}
@@ -49,7 +49,7 @@ func TestStatusOutcomeFields(t *testing.T) {
 				"protocol_version":  float64(proto.ProtocolVersion),
 				"extension_version": "0.1.0",
 				"group":             tt.group,
-				"permissions":       "none (M1)",
+				"permissions":       "loopback only (M2.1)",
 			}
 			if got := statusBlock(t, tt.inner, tt.b, nil)["result"]; !reflect.DeepEqual(got, want) {
 				t.Errorf("result = %v, want %v", got, want)
@@ -96,7 +96,7 @@ func TestStatusOutcomeErrorPassesThrough(t *testing.T) {
 			if o.Result != nil {
 				t.Errorf("result = %s, want none", o.Result)
 			}
-			block, sum := compose(o, nil, "h")
+			block, sum := compose(o, nil, composeArgs{Host: "h"})
 			v := wantFailure(t, block, sum, e.Code)
 			if v["message"] != e.Message || v["fix"] != e.Fix || v["source"] != string(e.Source) {
 				t.Errorf("block = %s", block)
@@ -126,7 +126,7 @@ func TestStatusOutcomeBadGroup(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			o := toolOutcome{Reply: Reply{Browser: someBrowser()}}
 			o.Reply.Envelope = proto.Envelope{ID: "r1", OK: new(true), Result: json.RawMessage(tt.inner)}
-			block, sum := compose(statusOutcome(o.Reply, nil), nil, "h")
+			block, sum := compose(statusOutcome(o.Reply, nil), nil, composeArgs{Host: "h"})
 			if _, has := wantFailure(t, block, sum, proto.CodeCDPError)["browser"]; !has {
 				t.Errorf("the browser answered, so the block names it: %s", block)
 			}
@@ -139,7 +139,7 @@ func TestStatusOutcomeBadGroup(t *testing.T) {
 func TestStatusOutcomeNoBrowser(t *testing.T) {
 	reply := okOutcome(t, statusInner).Reply
 	reply.Browser = nil
-	block, sum := compose(statusOutcome(reply, nil), nil, "h")
+	block, sum := compose(statusOutcome(reply, nil), nil, composeArgs{Host: "h"})
 	wantFailure(t, block, sum, proto.CodeCDPError)
 }
 
@@ -165,5 +165,24 @@ func wantFixtureBrowser(t *testing.T, got map[string]any) {
 	t.Helper()
 	if got["name"] != "Google Chrome" || got["os"] != "macOS" || got["chrome_version"] != "156.0.8078.80" {
 		t.Errorf("browser = %v", got)
+	}
+}
+
+// TestStatusStopped is spec 17.3 (Stop, item 3): an inner stopped reaches
+// result.stopped, and the block passes the schema. With no key, the result has no
+// stopped.
+func TestStatusStopped(t *testing.T) {
+	stopped := strings.Replace(statusInner, `"group":`, `"stopped":true,"group":`, 1)
+	block := statusBlock(t, stopped, someBrowser(), nil)
+	wantMCPFixture(t, block, "success_browser_status_stopped")
+	if result := block["result"].(map[string]any); result["stopped"] != true {
+		t.Errorf("result = %v", result)
+	}
+	if result := statusBlock(t, statusInner, someBrowser(), nil)["result"].(map[string]any); result["stopped"] != nil {
+		t.Errorf("no key gave %v", result)
+	}
+	resumed := strings.Replace(statusInner, `"group":`, `"stopped":false,"group":`, 1)
+	if result := statusBlock(t, resumed, someBrowser(), nil)["result"].(map[string]any); result["stopped"] != false {
+		t.Errorf("false gave %v", result)
 	}
 }

@@ -1,0 +1,1 @@
+[{"call":"tab_open","args":{"url":"http://127.0.0.1:43210/m2/offscreen.html"},"timeout":"40s","save":"tab"},{"call":"act","args":{"tab_id":"$tab.tab_id","action":"scroll","dy":600},"timeout":"40s","save":"scroll"}]

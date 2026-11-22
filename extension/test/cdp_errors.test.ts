@@ -4,11 +4,14 @@ import {
   chromeText,
   detachAccepted,
   detachedError,
+  groupGone,
+  isNotVisible,
   mapFailure,
   tabFailure,
   tabGone,
   tabStripBusy,
   tabStripError,
+  windowGone,
 } from "../dist/cdp_errors.js";
 import { chromeFailure, DETACHED_TEXT, notAttachedText, TAB_STRIP_TEXT } from "./support.ts";
 
@@ -31,6 +34,24 @@ const RESTRICTED_PAGE = {
   code: "not_attachable",
   message: "Chrome does not allow the debugger on this page.",
   fix: "Call tab_open with an http or https url.",
+  source: "builtin",
+};
+const STALE_REF = {
+  code: "stale_ref",
+  message: "The page changed since this ref was read.",
+  fix: "Call read_page again.",
+  source: "builtin",
+};
+const NOT_VISIBLE = {
+  code: "bad_args",
+  message: "The target is not visible.",
+  fix: "Call read_page again.",
+  source: "builtin",
+};
+const NO_DIALOG = {
+  code: "bad_args",
+  message: "No dialog is open.",
+  fix: "No dialog is open. Call read_page.",
   source: "builtin",
 };
 const UNKNOWN_TAB = {
@@ -79,6 +100,10 @@ const ROWS: [string, unknown][] = [
     RESTRICTED_PAGE,
   ],
   ["Inspected target navigated or closed", refused("attach")],
+  ["No node found for given backend id", STALE_REF],
+  ["Could not compute box model.", NOT_VISIBLE],
+  ["No node found at given location", NOT_VISIBLE],
+  ["No dialog is showing", NO_DIALOG],
   ["This page cannot be scripted due to an ExtensionsSettings policy.", POLICY_PAGE],
   [
     "Screenshot capture is restricted on this target.",
@@ -183,6 +208,24 @@ test("tabGone matches Chrome's text in both forms and no other", () => {
   }
 });
 
+test("groupGone matches Chrome's text in both forms and no other", () => {
+  for (const [, make] of FORMS) {
+    assert.equal(groupGone(make("No group with id: 9.")), true);
+    for (const text of [`No tab with id: ${TAB}.`, "No window with id: 2.", TAB_STRIP_TEXT]) {
+      assert.equal(groupGone(make(text)), false, text);
+    }
+  }
+});
+
+test("windowGone matches Chrome's text in both forms and no other", () => {
+  for (const [, make] of FORMS) {
+    assert.equal(windowGone(make("No window with id: 2.")), true);
+    for (const text of [`No tab with id: ${TAB}.`, "No group with id: 9.", TAB_STRIP_TEXT]) {
+      assert.equal(windowGone(make(text)), false, text);
+    }
+  }
+});
+
 test("tabStripBusy matches Chrome's text in both forms", () => {
   for (const [, make] of FORMS) assert.equal(tabStripBusy(make(TAB_STRIP_TEXT)), true);
 });
@@ -243,4 +286,10 @@ test("no message or fix names a file, a path, or a list", () => {
       assert.doesNotMatch(text, /\b\w*list\b|_hosts\b/i, "a list name");
     }
   }
+});
+
+test("isNotVisible takes the not-visible failure only, not the act error that names a ref", () => {
+  assert.equal(isNotVisible(mapFailure(chromeFailure("Could not compute box model.", "json"), TAB, "DOM.getBoxModel") as any), true);
+  assert.equal(isNotVisible({ ...NOT_VISIBLE, message: "e1 is not visible." } as any), false);
+  assert.equal(isNotVisible(STALE_REF as any), false);
 });

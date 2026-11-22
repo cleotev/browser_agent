@@ -11,9 +11,16 @@ const PAGES = [
   ["panel.html", "dist/panel.js"],
   ["prompt.html", "dist/prompt.js"],
 ];
-const PAGE_MODULES = ["panel", "prompt", "panel_view", "prompt_view", "repaint"];
-const PAGE_IMPORTS = ["./panel_view.js", "./prompt_view.js", "./repaint.js", "./store.js"];
-const STORE_VALUES = ["PANEL_KEYS", "PANEL_PORT_PREFIX", "STORAGE_KEYS"];
+const PAGE_MODULES = ["panel", "prompt", "panel_view", "prompt_view", "browser_view", "stop_view", "repaint"];
+const PAGE_IMPORTS = [
+  "./panel_view.js",
+  "./prompt_view.js",
+  "./browser_view.js",
+  "./stop_view.js",
+  "./repaint.js",
+  "./store.js",
+];
+const STORE_VALUES = ["PANEL_KEYS", "PANEL_PORT_PREFIX", "STORAGE_KEYS", "labelOk", "liveIds", "shortcutOf"];
 const PAGE_WRITES = [
   "innerHTML",
   "outerHTML",
@@ -36,8 +43,74 @@ const COLOR_PROPERTIES = [
 ];
 const LINE_WORD = /^(\d[\w.]*|solid)$/;
 const COLOR_FORM = /#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|color-mix)\(/gi;
+// The only colors outside the system colors. Each is defined once in :root and used
+// only through var() (spec 17.3, UI states B4 and B7, and A1 to A4: the Stop button
+// keeps its red and white in both schemes, and the warning has its own background).
+const COLOR_TOKENS = ["--lba-red", "--lba-muted", "--lba-stop", "--lba-on-stop", "--lba-warn"];
+const TOKEN_DEFINITION = new RegExp(`(?:${COLOR_TOKENS.join("|")})\\s*:[^;{}]+;`, "g");
+const TOKEN_USE = new RegExp(`^var\\((?:${COLOR_TOKENS.join("|")})\\)$`);
+
+// The declarations that the design of the side panel fixes, by rule selector: the M1
+// rules that the block "This browser" uses, and its own (spec 17.3, UI states B1 to B8).
+// A value undefined means that the rule must not set the property.
+const DESIGN: [string, Record<string, string | undefined>][] = [
+  [".block", { "margin-bottom": "12px", "padding-bottom": "12px", "border-bottom": "1px solid CanvasText" }],
+  ["dl > div", { display: "grid", "grid-template-columns": "56px 1fr", gap: "8px" }],
+  ["dt", { "font-weight": "600" }],
+  [".buttons", { display: "flex", gap: "8px" }],
+  ["button", { padding: "4px 12px", background: "ButtonFace", border: "1px solid CanvasText" }],
+  ["button:disabled", { color: "var(--lba-muted)", "border-color": "var(--lba-muted)" }],
+  ["h2", { margin: "0 0 8px", "font-size": "13px", "font-weight": "600" }],
+  ["fieldset label", { display: "flex", gap: "8px", "min-height": "24px" }],
+  ['input[type="text"]', { padding: "4px 6px", border: "1px solid CanvasText" }],
+  // The padding keeps the box size, so the wider border shifts nothing.
+  ['input[aria-invalid="true"]', { padding: "3px 5px", border: "2px solid var(--lba-red)" }],
+  [".help", { color: "var(--lba-muted)" }],
+  [".error", { color: "var(--lba-red)", "font-weight": "600" }],
+  // The stop area (spec 17.3, UI states A1 to A4, and the decision of 2026-11-20, #204:
+  // it stays in view at the bottom). A min-height lets the body grow past the panel, so
+  // the stop area leaves the view. A sticky or fixed stop area covers content that keeps
+  // a visible frame, so a gate click on that content can press Stop.
+  [
+    ".panel",
+    { display: "flex", "flex-direction": "column", "box-sizing": "border-box", height: "100vh", "min-height": undefined },
+  ],
+  [".scroll-area", { flex: "1", "min-height": "0", "overflow-y": "auto" }],
+  [
+    ".stop-area",
+    {
+      position: undefined,
+      flex: "none",
+      display: "flex",
+      "flex-direction": "column",
+      gap: "8px",
+      "padding-top": "12px",
+      "border-top": "1px solid CanvasText",
+    },
+  ],
+  [".stop, .resume", { width: "100%", height: "36px", "font-weight": "600" }],
+  [".stop", { background: "var(--lba-stop)", color: "var(--lba-on-stop)", border: "1px solid var(--lba-stop)" }],
+  [".notice", { display: "flex", "flex-direction": "column", gap: "4px", padding: "8px", border: "2px solid var(--lba-red)" }],
+  [".notice > :first-child", { "font-weight": "600" }],
+  [".warn", { padding: "8px", background: "var(--lba-warn)", border: "1px solid CanvasText" }],
+];
 
 const read = (path: string) => readFileSync(join(EXT_DIR, path), "utf8");
+
+// The declarations of each rule, by its selector with the white space collapsed. It
+// drops comments first, so a comment does not become part of the next selector.
+function cssRules(css: string) {
+  const rules = new Map<string, Map<string, string>>();
+  const plain = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  for (const [, selector, body] of plain.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    const declarations = new Map<string, string>();
+    for (const [, property, value] of body.matchAll(/([\w-]+)\s*:\s*([^;]+);/g)) {
+      declarations.set(property, value.trim());
+    }
+    rules.set(selector.trim().replace(/\s+/g, " "), declarations);
+  }
+  return rules;
+}
 
 function sourceFiles() {
   const names = readdirSync(join(EXT_DIR, "src"), { recursive: true }) as string[];
@@ -59,12 +132,15 @@ function badMarkup(html: string) {
   return bad;
 }
 
+// A color form is allowed only inside the definition of a listed token.
 function badColors(css: string) {
-  const bad: string[] = css.match(COLOR_FORM) ?? [];
+  const bad: string[] = css.replace(TOKEN_DEFINITION, "").match(COLOR_FORM) ?? [];
   for (const [, property, value] of css.matchAll(/([\w-]+)\s*:\s*([^;{}]+)/g)) {
     if (!COLOR_PROPERTIES.includes(property)) continue;
     const words = value.trim().split(/\s+/);
-    bad.push(...words.filter((word) => !SYSTEM_COLORS.includes(word) && !LINE_WORD.test(word)));
+    const allowed = (word: string) =>
+      SYSTEM_COLORS.includes(word) || LINE_WORD.test(word) || TOKEN_USE.test(word);
+    bad.push(...words.filter((word) => !allowed(word)));
   }
   return bad;
 }
@@ -107,6 +183,17 @@ test("the scanners catch each bad form", () => {
   for (const value of BAD) assert.notDeepEqual(badColors(`a { color: ${value}; }`), [], value);
   assert.deepEqual(badColors("a { border: 1px solid red; }"), ["red"]);
   assert.deepEqual(badColors("a { color: CanvasText; border-bottom: 1px solid CanvasText; }"), []);
+  assert.deepEqual(
+    badColors(
+      ":root { --lba-red: light-dark(#b3261e, #ff8a80); } a { color: var(--lba-red); border: 2px solid var(--lba-red); }",
+    ),
+    [],
+  );
+  assert.deepEqual(badColors(":root { --other: #fff; }"), ["#fff"]);
+  assert.deepEqual(badColors("a { color: var(--other); }"), ["var(--other)"]);
+  // The form scan and the property scan each flag it.
+  assert.deepEqual(badColors("a { color: #b3261e; }"), ["#b3261e", "#b3261e"]);
+  assert.notDeepEqual(badColors("a { color: color-mix(in srgb, red 50%, blue); }"), []);
 
   assert.equal(bodyText("<body><p>Copy</p></body>"), "Copy");
   assert.equal(bodyText('<body>\n<script src="a.js"></script>\n</body>'), "");
@@ -139,11 +226,25 @@ test("each page loads its dist module and the local stylesheet", () => {
   }
 });
 
-test("the stylesheet uses system colors only", () => {
+test("the stylesheet uses system colors and the named tokens only", () => {
   const css = read("lba.css");
   assert.match(css, /:root\s*\{\s*color-scheme: light dark;/);
+  assert.match(css, /--lba-red: light-dark\(#b3261e, #ff8a80\);/);
+  assert.match(css, /--lba-muted: color-mix\(in srgb, CanvasText 65%, Canvas\);/);
+  assert.match(css, /--lba-stop: #b3261e;/);
+  assert.match(css, /--lba-on-stop: #ffffff;/);
+  assert.match(css, /--lba-warn: light-dark\(#fff4e5, #3d2a0f\);/);
   assert.deepEqual(badColors(css), []);
   for (const color of SYSTEM_COLORS) assert.ok(css.includes(color), color);
+});
+
+test("the stylesheet has the design values of the side panel", () => {
+  const rules = cssRules(read("lba.css"));
+  for (const [selector, declarations] of DESIGN) {
+    for (const [property, value] of Object.entries(declarations)) {
+      assert.equal(rules.get(selector)?.get(property), value, `${selector} { ${property} }`);
+    }
+  }
 });
 
 for (const [page] of PAGES) {
@@ -161,7 +262,7 @@ test("a page imports only the store names that it reads and writes no storage", 
 test("loading the page modules touches no chrome and no document", async () => {
   assert.equal("chrome" in globalThis, false);
   assert.equal("document" in globalThis, false);
-  for (const name of ["store", "repaint", "prompt_view", "panel_view"]) {
+  for (const name of ["store", "repaint", "prompt_view", "browser_view", "stop_view", "panel_view"]) {
     await import(`../dist/${name}.js`);
   }
 });

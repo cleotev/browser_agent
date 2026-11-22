@@ -1,1 +1,1 @@
-{"v": 1, "id": "<uuid>", "client": "<pid>", "type": "control", "name": "set_tab_mode", "args": {"tab_id": 12, "mode": "ask_each"}}
+{"v": 2, "id": "<uuid>", "client": "<pid>", "type": "control", "name": "set_tab_mode", "args": {"tab_id": 12, "mode": "ask_each"}}

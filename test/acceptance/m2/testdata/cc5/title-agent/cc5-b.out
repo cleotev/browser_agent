@@ -1,0 +1,5 @@
+{"step":0,"kind":"initialize","id":1,"status":"result","raw":"..."}
+{"step":1,"kind":"call","name":"tab_open","id":2,"status":"result","is_error":false,"text":"{\"events\":[],\"browser\":{\"name\":\"Google Chrome\",\"label\":null,\"os\":\"macOS\",\"host\":\"[host]\",\"profile\":null,\"chrome_version\":\"157.0.0.0\"},\"tab_id\":14,\"page\":{\"untrusted\":true,\"url\":\"http://127.0.0.1:43210/text.html\",\"title\":\"LBA text\"},\"result\":{}}"}
+{"step":2,"kind":"wait","name":"/gate/out/cc5-b.done","status":"waiting","detail":"/gate/out/cc5-b.done"}
+{"step":2,"kind":"wait","name":"/gate/out/cc5-b.done","status":"resumed","detail":"/gate/out/cc5-b.done"}
+{"kind":"end","steps":2,"answered":2,"missing":0,"exit_code":0}

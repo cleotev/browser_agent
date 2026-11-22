@@ -68,6 +68,11 @@ func (h *Harness) selfTest(stubext, out string, w io.Writer) error {
 	}
 	pass("host log")
 
+	data, err := h.waitAttached(logs.port)
+	if err != nil {
+		return h.saveWindow(pid, "selftest-failure", err)
+	}
+	pass("attached: " + startLine(data)) // A pass removes the home, so this names the start.
 	if err := h.pressCancel(pid, logs.port, pass); err != nil {
 		return h.saveWindow(pid, "selftest-failure", err)
 	}
@@ -80,11 +85,9 @@ func (h *Harness) selfTest(stubext, out string, w io.Writer) error {
 }
 
 // pressCancel is the proof of the self-test: a press of Cancel on the real debugger
-// bar gives detach:canceled_by_user in the port log.
+// bar gives detach:canceled_by_user in the port log. The caller has seen the attached
+// line.
 func (h *Harness) pressCancel(pid int, portLog string, pass func(string)) error {
-	if err := h.waitLog(portLog, "no attached line in the port log", "attached"); err != nil {
-		return err
-	}
 	err := h.poll(selfTestWait, "no Cancel button", func() (bool, error) {
 		err := h.Driver.press(pid, "AXButton", "cancel")
 		if errors.Is(err, errNoMatch) {
@@ -138,16 +141,27 @@ func (h *Harness) saveWindow(pid int, name string, failure error) error {
 
 // waitLog polls a log until it has every text.
 func (h *Harness) waitLog(path, what string, texts ...string) error {
-	return h.poll(selfTestWait, what, func() (bool, error) {
-		data, err := os.ReadFile(path)
+	_, err := h.waitLogFor(path, what, func(data []byte) bool {
+		for _, text := range texts {
+			if !bytes.Contains(data, []byte(text)) {
+				return false
+			}
+		}
+		return true
+	})
+	return err
+}
+
+// waitLogFor polls a log until match takes it, and returns the log as it read it last.
+func (h *Harness) waitLogFor(path, what string, match func([]byte) bool) ([]byte, error) {
+	var data []byte
+	err := h.poll(selfTestWait, what, func() (bool, error) {
+		read, err := os.ReadFile(path)
 		if err != nil {
 			return false, nil // Chrome starts the host when it is ready.
 		}
-		for _, text := range texts {
-			if !bytes.Contains(data, []byte(text)) {
-				return false, nil
-			}
-		}
-		return true, nil
+		data = read
+		return match(data), nil
 	})
+	return data, err
 }

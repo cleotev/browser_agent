@@ -12,9 +12,13 @@ import {
   clientGone,
   type Env,
   errorsLogged,
+  FIRST_ATTACH,
   FIRST_WINDOW,
   flush,
+  groupLost,
+  holdEnable,
   holdFirst,
+  lostAfterBatch,
   listenerCounts,
   NO_GROUP,
   openBlank,
@@ -155,20 +159,98 @@ test("tab_open waits for the slow page and returns the final url and title", asy
   assert.deepEqual(result.result, {});
 });
 
-test("complete before arm still answers", async (t) => {
+test("a complete of about:blank before the update does not end the wait for the url", async (t) => {
   const { env, chrome } = await bootTabs(t);
   const gate = holdFirst(chrome.tabs, "group");
   send(env, "open", "tab_open", { url: SLOW_URL });
   await flush();
   const tabId = newestTab(env);
 
-  chrome.finishLoad(tabId, { title: TITLE });
-  await flush();
-  assert.equal(answered(env, "open"), false);
+  chrome.finishLoad(tabId);
   gate.resolve();
   await flush();
+  assert.equal(answered(env, "open"), false);
+  chrome.finishLoad(tabId, { title: TITLE });
+  await flush();
 
-  assert.equal(responseTo(env.port, "open").result.page.title, TITLE);
+  assert.deepEqual(responseTo(env.port, "open").result.page, { untrusted: true, url: SLOW_URL, title: TITLE });
+});
+
+// --- D7 (spec 17.3, Dialogs, item 9): Page is on before the load
+
+test("tab_open with a url opens about:blank, and the attach sends Page.enable before tabs.update loads the url", async (t) => {
+  const { env, chrome } = await bootTabs(t);
+  const enable = holdEnable(chrome);
+  send(env, "open", "tab_open", { url: SLOW_URL });
+  await flush();
+  const tabId = newestTab(env);
+
+  assert.deepEqual(chrome.tabs.createCalls.map(({ url }) => url), ["about:blank"]);
+  assert.deepEqual(chrome.debugger.loggedTabs("attach"), [tabId]);
+  assert.deepEqual(chrome.debugger.sentTo().map(({ method }) => method), FIRST_ATTACH);
+  assert.deepEqual(chrome.tabs.updateCalls, [], "no load before the reply of Page.enable");
+  enable.resolve();
+  await flush();
+  assert.deepEqual(chrome.tabs.updateCalls, [{ tabId, url: SLOW_URL }]);
+  chrome.finishLoad(tabId, { title: TITLE });
+  await flush();
+
+  const response = responseTo(env.port, "open");
+  assert.equal(response.result.tab_id, tabId);
+  assert.deepEqual(response.result.page, { untrusted: true, url: SLOW_URL, title: TITLE });
+  assert.deepEqual(response.cdp, FIRST_ATTACH, "the attach sent Page.enable once");
+});
+
+test("a Page.enable on about:blank with no reply in the limit does not stop tab_open, and its late reply drops the mark", async (t) => {
+  const { env, chrome } = await bootTabs(t);
+  const enable = holdEnable(chrome);
+  send(env, "open", "tab_open", { url: SLOW_URL });
+  await flush();
+  const tabId = newestTab(env);
+
+  await tick(env, env.mods.cdp.ENABLE_LIMIT_MS);
+  assert.deepEqual(chrome.tabs.updateCalls, [{ tabId, url: SLOW_URL }]);
+  assert.equal(env.mods.dialog.isMarked(tabId), true);
+  chrome.finishLoad(tabId, { title: TITLE });
+  await flush();
+  enable.resolve();
+  await flush();
+
+  assert.equal(responseTo(env.port, "open").result.tab_id, tabId);
+  assert.equal(env.mods.dialog.isMarked(tabId), false);
+});
+
+test("a dialog of the load ends the wait: tab_open returns the tab, and the next request gets dialog_open", async (t) => {
+  const { env, chrome, navigated } = await bootTabs(t);
+  const tabId = await startSlow(env, "open");
+  chrome.tabs.state.set(tabId, { ...chrome.tabs.state.get(tabId)!, url: SLOW_URL }); // The page committed.
+
+  const params = { url: SLOW_URL, message: "LBA-ONLOAD-1", type: "alert", hasBrowserHandler: false };
+  chrome.debugger.emit(tabId, "Page.javascriptDialogOpening", params);
+  await flush();
+  const opened = responseTo(env.port, "open");
+  const next = await call(env, "nav", "navigate", { tab_id: tabId, url: FINAL_URL });
+
+  assert.equal(opened.result.tab_id, tabId);
+  assert.deepEqual(opened.cdp, FIRST_ATTACH);
+  assert.deepEqual(next.error, {
+    code: "dialog_open",
+    message: `A alert dialog is open on tab ${tabId}.`,
+    fix: "Call act with action dialog.",
+    source: "builtin",
+  });
+  assert.deepEqual(next.page, { untrusted: true, dialog: { type: "alert", message: "LBA-ONLOAD-1" } });
+  assert.deepEqual(navigated, []);
+});
+
+test("a failed tabs.update gives cdp_error with fixed text, and the tab stays in the set", async (t) => {
+  const { env, chrome } = await bootTabs(t);
+  chrome.tabs.failNext("update", "hunter2");
+
+  const { error } = await call(env, "open", "tab_open", { url: SLOW_URL });
+
+  assert.deepEqual(error, refused("the page load"));
+  assert.deepEqual(tabSets(env)[CLIENT], [newestTab(env)]);
 });
 
 test("pendingUrl is the url while the tab has none", async (t) => {
@@ -427,6 +509,10 @@ test("joinGroup false gives unknown_tab and leaves the tab", async (t) => {
   assert.deepEqual(error, unknownTabError(tabId));
   assert.equal(chrome.tabs.closed.has(tabId), false);
   assert.deepEqual(tabSets(env), {});
+  assert.deepEqual(chrome.tabs.ungroupCalls, [tabId], "a gone client leaves no group");
+  assert.equal(chrome.tabs.state.get(tabId)!.groupId, NO_GROUP);
+  const titles = [...chrome.tabGroups.groups.values()].map(({ title }) => title);
+  assert.equal(titles.includes(`agent · ${NAME}`), false);
 });
 
 test("joinGroup throw closes the tab and rethrows", async (t) => {
@@ -500,6 +586,7 @@ test("tab_close on a tab already gone gives unknown_tab and clears the set", asy
   assert.deepEqual(tabSets(env), {});
   assert.deepEqual(chrome.tabs.ungroupCalls, []);
   assert.equal(errorsLogged().length, logged);
+  assert.deepEqual(await lostAfterBatch(env), []);
 });
 
 test("tab_close ungroups the last tab of its group before the remove", async (t) => {
@@ -628,6 +715,10 @@ test("a drag through both ungroups and both removes gives the drag error and kee
   assert.equal(chrome.tabs.state.get(tabId)!.groupId, groupId);
   assert.deepEqual(tabSets(env)[CLIENT], [tabId]);
   assert.equal(errorsLogged().length, logged);
+
+  // The close failed and the tab stays, so a later close by the person is a loss.
+  chrome.closeTab(tabId);
+  assert.deepEqual(await lostAfterBatch(env), [groupLost([tabId])]);
 });
 
 test("an ungroup, then a busy strip on both removes, leaves the tab in no group and no set", async (t) => {
@@ -644,6 +735,63 @@ test("an ungroup, then a busy strip on both removes, leaves the tab in no group 
   assert.equal(chrome.tabs.closed.has(tabId), false);
   assert.equal(chrome.tabs.state.get(tabId)!.groupId, NO_GROUP);
   assert.deepEqual(tabSets(env), {});
+  assert.deepEqual(await lostAfterBatch(env), [], "the agent took the tab out");
+});
+
+test("tab_close of the last tab of a group gives no group_lost", async (t) => {
+  const { env, chrome } = await bootTabs(t);
+  const tabId = await openBlank(env, "open");
+
+  const { result } = await call(env, "close", "tab_close", { tab_id: tabId });
+
+  assert.deepEqual(result, { tab_id: tabId, result: { ok: true } });
+  assert.deepEqual(chrome.tabs.ungroupCalls, [tabId]);
+  assert.deepEqual(await lostAfterBatch(env), []);
+});
+
+test("tab_close of one tab of two gives no group_lost, and the person's close of the other gives one", async (t) => {
+  const { env, chrome } = await bootTabs(t);
+  const first = await openBlank(env, "open-1");
+  const second = await openBlank(env, "open-2");
+
+  await call(env, "close", "tab_close", { tab_id: first });
+  assert.deepEqual(chrome.tabs.ungroupCalls, []);
+  assert.deepEqual(await lostAfterBatch(env), []);
+
+  chrome.closeTab(second);
+  assert.deepEqual(await lostAfterBatch(env), [groupLost([second])]);
+});
+
+// The ungroup worked, so reconcile takes the tab out after the answer. The mark must
+// still be there then.
+test("a refused remove after the ungroup gives no group_lost", async (t) => {
+  const { env, chrome } = await bootTabs(t);
+  const tabId = await openBlank(env, "open");
+  chrome.tabs.failNext("remove", "refused");
+  const gate = Promise.withResolvers<void>();
+  const { get, ungroup } = chrome.tabs;
+  let armed = false;
+  chrome.tabs.ungroup = async (id: number) => {
+    await ungroup(id);
+    armed = true;
+  };
+  chrome.tabs.get = async (id: number) => {
+    if (armed) {
+      armed = false;
+      await gate.promise; // The read of reconcile waits for the answer.
+    }
+    return get(id);
+  };
+
+  const { error } = await call(env, "close", "tab_close", { tab_id: tabId });
+  assert.deepEqual(error, refused("the tab close"));
+  assert.deepEqual(tabSets(env)[CLIENT], [tabId], "reconcile has not run yet");
+  gate.resolve();
+
+  assert.deepEqual(await lostAfterBatch(env), []);
+  assert.deepEqual(tabSets(env), {});
+  assert.equal(chrome.tabs.state.get(tabId)!.groupId, NO_GROUP);
+  assert.equal(chrome.tabs.closed.has(tabId), false);
 });
 
 // --- tab_list
@@ -684,12 +832,10 @@ test("tab_list skips a closed tab and logs nothing", async (t) => {
   assert.equal(errorsLogged().length, logged);
 });
 
-test("all three send no CDP", async (t) => {
+test("tab_open with no url, tab_list, and tab_close send no CDP", async (t) => {
   const { env, chrome } = await bootTabs(t);
   const sent = chrome.debugger.log.length; // The worker start asks for its targets.
-  const tabId = await startSlow(env, "open");
-  chrome.finishLoad(tabId);
-  await flush();
+  const tabId = await openBlank(env, "open");
   const list = await call(env, "list", "tab_list");
   const close = await call(env, "close", "tab_close", { tab_id: tabId });
 

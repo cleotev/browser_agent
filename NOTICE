@@ -6,8 +6,9 @@ This product is licensed under the Apache License, Version 2.0. See the file LIC
 Third-party software
 
 Every lba program links the modules in the first list below and the Go standard
-library. Each entry holds the license text from that module's own files. The list at
-the end names the npm packages that build and test the extension.
+library. Each entry holds the license text from that module's own files. The extension
+holds key tables derived from Puppeteer and Playwright (the entry after the Go standard
+library). The list at the end names the npm packages that build and test the extension.
 
 ----------------------------------------------------------------------
 
@@ -434,11 +435,32 @@ shall terminate as of the date such litigation is filed.
 
 ----------------------------------------------------------------------
 
+Component: key tables of the extension, in extension/src/keys.ts
+License: Apache-2.0
+
+The US layout rows are derived from USKeyboardLayout.ts of Puppeteer
+(https://github.com/puppeteer/puppeteer), Copyright 2017 Google Inc. The macOS editing
+command map is copied from macEditingCommands.ts of Playwright
+(https://github.com/microsoft/playwright), Copyright 2017 Google Inc., modifications
+copyright (c) Microsoft Corporation, without its clipboard rows. The Apache-2.0 terms
+are the ones in the file LICENSE of this repository. Puppeteer has no NOTICE file.
+
+Playwright's NOTICE file:
+
+Playwright
+Copyright (c) Microsoft Corporation
+
+This software contains code derived from the Puppeteer project (https://github.com/puppeteer/puppeteer),
+available under the Apache 2.0 license (https://github.com/puppeteer/puppeteer/blob/master/LICENSE).
+
+----------------------------------------------------------------------
+
 Development packages
 
 The npm packages below run only when the extension is built and tested. They are not
-part of any lba program, and extension/dist/ holds only LBA's own compiled code. Each
-entry holds the license text from the installed package.
+part of any lba program, and extension/dist/ holds only LBA's own compiled code and the
+key tables of the entry above. Each entry holds the license text from the installed
+package.
 
 ----------------------------------------------------------------------
 

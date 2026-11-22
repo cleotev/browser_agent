@@ -6,9 +6,13 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { FIXTURES_DIR, messageForms, readJson, runTsc, walkFixtures } from "./support.ts";
 
-// These two break only value rules (minLength, minimum) that types cannot
+// These three break only value rules (minLength, minimum) that types cannot
 // express, so tsc accepts them.
-const VALUE_RULE_FIXTURES = ["invalid/hello_daemon_empty_client_name.json", "invalid/tab_id_none.json"];
+const VALUE_RULE_FIXTURES = [
+  "invalid/hello_daemon_empty_client_name.json",
+  "invalid/tab_id_none.json",
+  "invalid/v1.json",
+];
 
 const HEADER = [
   `import type { Envelope, EnvelopeForms } from "../../../src/proto.js";`,

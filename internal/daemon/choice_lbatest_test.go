@@ -11,7 +11,6 @@ import (
 
 	"github.com/cleotev/browser_agent/internal/config"
 	"github.com/cleotev/browser_agent/internal/pairing"
-	"github.com/cleotev/browser_agent/internal/paths"
 	"github.com/cleotev/browser_agent/internal/proto"
 )
 
@@ -36,11 +35,7 @@ func (h *testDaemon) wantNoLines(t *testing.T, hosts ...*fakeHost) {
 // corruptPairing makes the pairing file unreadable.
 func corruptPairing(t *testing.T) {
 	t.Helper()
-	p, err := paths.PairingPath()
-	if err != nil {
-		t.Fatalf("pairing path: %v", err)
-	}
-	if err := os.WriteFile(p, []byte("not json"), 0o600); err != nil {
+	if err := os.WriteFile(pairingPath(t), []byte("not json"), 0o600); err != nil {
 		t.Fatalf("write: %v", err)
 	}
 }

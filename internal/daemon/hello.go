@@ -4,24 +4,28 @@ import (
 	"encoding/json"
 	"slices"
 
+	"github.com/cleotev/browser_agent/internal/launch"
 	"github.com/cleotev/browser_agent/internal/proto"
 )
 
-// helloFields is the content of a daemon hello. It is comparable, so a repeat
-// hello goes out only when the content changes.
+// helloFields is the content of a daemon hello.
 type helloFields struct {
-	name   string
-	path   string
-	known  bool // The browser is known, so label, dir, and paired go out.
-	label  string
-	dir    string
-	paired bool
+	name     string
+	path     string
+	known    bool // The browser is known, so label, dir, and paired go out.
+	label    string
+	dir      string
+	paired   bool
+	profiles []proto.Profile // Goes out on every form.
 }
 
 // sendHello sends the daemon hello on l if the host has said hello and the content
-// is new. It holds helloMu across the send, so two workers cannot send one content
-// twice or put an old content last. It ends when the send does: at l.done or
-// d.ctx at the latest. It reads the pairing file.
+// is new. The sealed bytes are the content: an envelope has no id or time, and a
+// struct encodes its fields in one order, so the same content seals the same. A
+// changed profile list sends a new hello. It holds helloMu across the send, so two
+// workers cannot send one content twice or put an old content last. It ends when
+// the send does: at l.done or d.ctx at the latest. It reads the pairing file and
+// Local State.
 func (d *Daemon) sendHello(l *link) {
 	l.helloMu.Lock()
 	defer l.helloMu.Unlock()
@@ -33,25 +37,41 @@ func (d *Daemon) sendHello(l *link) {
 		return
 	}
 	b := d.browserOf(l)
-	f := helloFields{
-		name:   d.cfg.Identity.Name(),
-		path:   d.cfg.Identity.Path(),
-		known:  b.ID != "",
-		label:  b.Label,
-		dir:    b.ProfileDirectory,
-		paired: b.Paired,
-	}
-	if l.lastHello == f {
-		return
-	}
-	m, err := d.seal(helloEnvelope(f))
+	m, err := d.seal(helloEnvelope(helloFields{
+		name:     d.cfg.Identity.Name(),
+		path:     d.cfg.Identity.Path(),
+		known:    b.ID != "",
+		label:    b.Label,
+		dir:      b.ProfileDirectory,
+		paired:   b.Paired,
+		profiles: profileList(),
+	}))
 	if err != nil {
 		d.logf("link %d: hello: %v", l.seq, err)
 		return
 	}
-	if l.enqueue(d.ctx, m) {
-		l.lastHello = f
+	if string(m.raw) == l.lastHello {
+		return
 	}
+	if l.enqueue(d.ctx, m) {
+		l.lastHello = string(m.raw)
+	}
+}
+
+// profileList returns the profiles of Local State, sorted by directory. A failure,
+// also a missing file, gives an empty list, which encodes as [] (spec 17.3,
+// Profile pick, item 1).
+func profileList() []proto.Profile {
+	p, err := launch.ReadProfiles()
+	if err != nil {
+		return []proto.Profile{}
+	}
+	entries := p.Entries()
+	list := make([]proto.Profile, len(entries))
+	for i, e := range entries {
+		list[i] = proto.Profile(e)
+	}
+	return list
 }
 
 // helloEnvelope returns the hello of f. The schema needs label, profile_directory,
@@ -67,6 +87,7 @@ func helloEnvelope(f helloFields) proto.Envelope {
 		ClientName:      f.name,
 		ClientPath:      &f.path,
 		Lists:           json.RawMessage("{}"),
+		Profiles:        f.profiles,
 	}
 	if f.known {
 		e.Label = pairedText(f.label, f.paired)
@@ -86,8 +107,8 @@ func pairedText(s string, paired bool) json.RawMessage {
 }
 
 // SendHello sends a repeat hello on each open link whose content changed. Call it
-// after Identity.Observe reports a change or after a pairing write. It does not
-// wait for the sends.
+// after Identity.Observe reports a change or after a pairing write, also the write
+// of a profile pick. It does not wait for the sends.
 func (d *Daemon) SendHello() {
 	d.mu.Lock()
 	links := slices.Clone(d.links)

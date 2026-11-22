@@ -1,0 +1,8 @@
+[0] role=AXTabGroup depth=5 AXDescription=" group disconnected · cc7-cancel - 1 Tab" frame=100,40,120,28
+[1] role=AXTabGroup depth=5 AXDescription=" group disconnected · cc7-resume - 1 Tab" frame=230,40,120,28
+[2] role=AXTabGroup depth=5 AXDescription=" group disconnected · cc7-group - 1 Tab" frame=360,40,120,28
+[3] role=AXTabGroup depth=5 AXDescription=" group disconnected · cc7-host - 1 Tab" frame=490,40,120,28
+[4] role=AXTabGroup depth=5 AXDescription=" group disconnected · cc7-worker - 1 Tab" frame=620,40,120,28
+[5] role=AXTabGroup depth=5 AXDescription=" group disconnected · cc7-client - 1 Tab" frame=750,40,120,28
+[6] role=AXTabGroup depth=5 AXDescription=" group disconnected · cc7-client - 1 Tab" frame=880,40,120,28
+[7] role=AXTabGroup depth=5 AXDescription=" group agent · cc7-reload - 1 Tab" frame=1010,40,120,28

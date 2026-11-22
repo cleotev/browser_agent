@@ -25,15 +25,20 @@ export function pageHeader(tab: chrome.tabs.Tab, requested = ""): PageHeader {
   };
 }
 
+// The tab now, or the mapped error of the read.
+export async function readTab(tabId: number): Promise<chrome.tabs.Tab> {
+  try {
+    return await chrome.tabs.get(tabId);
+  } catch (thrown) {
+    throw new ToolError(tabFailure(thrown, tabId, "the tab read"));
+  }
+}
+
 // The end of a tool. The tab can leave the set during the call, and every returned
 // id is in the set.
 export async function loadedPage(client: string, tabId: number, requested?: string): Promise<PageHeader> {
   if ((await ownerOf(tabId)) !== client) throw new ToolError(unknownTabError(tabId));
-  try {
-    return pageHeader(await chrome.tabs.get(tabId), requested);
-  } catch (thrown) {
-    throw new ToolError(tabFailure(thrown, tabId, "the tab read"));
-  }
+  return pageHeader(await readTab(tabId), requested);
 }
 
 // The set gives the ids, because `Tab.id` is optional. A tab that is gone is

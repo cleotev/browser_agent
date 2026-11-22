@@ -1,0 +1,10 @@
+[0] role=AXButton depth=9
+[1] role=AXWindow depth=1 AXTitle="LBA nav_target - Google Chrome"
+[2] role=AXWebArea depth=12 AXTitle="Local Browser Agent"
+[3] role=AXButton depth=14 AXTitle="Stop agent"
+[4] role=AXStaticText depth=14 AXValue="Shortcut: ⌃⇧S"
+[5] role=AXStaticText depth=16 AXValue="g1-uc42"
+[6] role=AXStaticText depth=16 AXValue="act click"
+[7] role=AXStaticText depth=16 AXValue="127.0.0.1"
+[8] role=AXStaticText depth=16 AXValue="act type"
+[9] role=AXStaticText depth=16 AXValue="navigate"

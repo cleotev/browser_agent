@@ -1,0 +1,4 @@
+{"event":"start","ts":1763400030.3,"id":"uc36-1","client":"g2-uc36","client_path":"/gate/bin/probe","tool":"tab_open","url":"","args":{"url":"http://127.0.0.1:43210/m2/empty.html"}}
+{"event":"end","ts":1763400030.4,"id":"uc36-1","client":"g2-uc36","client_path":"/gate/bin/probe","tool":"tab_open","url":"","ms":120,"code":"ok","method":"","masked":false,"cdp":["Page.enable","Target.setAutoAttach"]}
+{"event":"start","ts":1763400030.5,"id":"uc36-2","client":"g2-uc36","client_path":"/gate/bin/probe","tool":"wait_for","url":"","args":{"tab_id":12,"until":"text","value":"***","timeout_ms":20000}}
+{"event":"end","ts":1763400119.9,"id":"uc36-2","client":"g2-uc36","client_path":"/gate/bin/probe","tool":"wait_for","url":"","ms":3210,"code":"ok","method":"","masked":false,"cdp":[]}

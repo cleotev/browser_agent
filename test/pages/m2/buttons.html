@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>LBA buttons</title>
+</head>
+<body>
+<div id="pad" style="width: 400px; height: 300px; background: #eee;">Press and move here</div>
+<p><button id="hold" type="button">Hold me</button></p>
+<script>
+var seq = 0;
+function report(ev, e, v, more) {
+  var q = {page: "buttons", ev: ev};
+  if (e) {
+    q.id = (e.target && e.target.id) || "";
+    q.trusted = String(e.isTrusted);
+    if ("buttons" in e) {
+      q.button = e.button;
+      q.buttons = e.buttons;
+      q.x = e.clientX;
+      q.y = e.clientY;
+    }
+    if ("key" in e) {
+      q.key = e.key;
+      q.mods = [e.altKey && "alt", e.ctrlKey && "ctrl", e.metaKey && "meta", e.shiftKey && "shift"].filter(Boolean).join(",");
+    }
+  }
+  if (v !== undefined) {
+    q.v = v;
+  }
+  for (var k in more) {
+    q[k] = more[k];
+  }
+  q.n = ++seq;
+  var query = new URLSearchParams(q);
+  fetch("/204?" + query, {keepalive: true});
+}
+window.addEventListener("load", function () { report("load"); });
+document.addEventListener("pointermove", function (e) { report("pointermove", e); });
+document.addEventListener("mousedown", function (e) { report("mousedown", e); });
+document.addEventListener("mouseup", function (e) { report("mouseup", e); });
+</script>
+</body>
+</html>

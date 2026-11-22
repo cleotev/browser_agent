@@ -672,7 +672,7 @@ func TestHeldAnswerOneResultPerCall(t *testing.T) {
 
 func TestOtherAnswersSkipHold(t *testing.T) {
 	cdpError := proto.MustError(proto.CodeCDPError, "the command failed", "Try again.", proto.SourceBuiltin)
-	for _, e := range []proto.Error{navigateFailed(), cdpError, waitEnded()} {
+	for _, e := range []proto.Error{navigateFailed(), cdpError, waitEnded(), stoppedError()} {
 		t.Run(string(e.Code), func(t *testing.T) {
 			h := startDaemon(t, daemonOpts{tune: holdTune})
 			f := h.connect(t, "b1")
@@ -782,4 +782,25 @@ func TestEventDuringHoldOnHeldAnswer(t *testing.T) {
 		t.Errorf("the event came twice: %v", got)
 	}
 	h.wantNoLines(t, f)
+}
+
+// stoppedError is the answer of the extension while the user has stopped the agent
+// (spec 17.3, Stop, item 3).
+func stoppedError() proto.Error {
+	return proto.MustError(proto.CodeStopped, "The user stopped the agent.",
+		"The user stopped the agent. Wait until the user resumes it in the side panel.", proto.SourceBuiltin)
+}
+
+// TestStoppedSkipsHold is spec 17.3 (Stop, item 2): with the one-second hold of
+// spec 17.1, a stopped answer with a CDP list still reaches the caller at once.
+func TestStoppedSkipsHold(t *testing.T) {
+	h := startDaemon(t, daemonOpts{tune: func(tm *timings) { tm.linkGrace = time.Second }})
+	f := h.connect(t, "b1")
+	ch := callAsync(t.Context(), h.Daemon, "navigate", nil)
+	start := time.Now()
+	f.sendWithCDP(t, stoppedError())
+	wantCode(t, reply(t, ch), proto.CodeStopped)
+	if got := time.Since(start); got >= 100*time.Millisecond {
+		t.Errorf("the answer took %v, want under 100ms", got)
+	}
 }

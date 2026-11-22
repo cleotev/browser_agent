@@ -194,6 +194,23 @@ func TestLoopFourthRefused(t *testing.T) {
 	}
 }
 
+// TestLoopActFourthRefused is UC25: a selector as ref gets bad_args three times,
+// and the fourth identical act gets repeated_failure.
+func TestLoopActFourthRefused(t *testing.T) {
+	d := bareDaemon(t, Config{})
+	h := fullChain(d)
+	const args = `{"action":"click","ref":"button.buy","tab_id":12}`
+	for i := range loopLimit {
+		block := callTool(t, h, t.Context(), "act", args)
+		if block["code"] != "bad_args" || block["fix"] != refFix {
+			t.Fatalf("call %d: %v", i, block)
+		}
+	}
+	if block := callTool(t, h, t.Context(), "act", args); block["code"] != "repeated_failure" {
+		t.Errorf("fourth call: %v", block)
+	}
+}
+
 func TestLoopBadArgsCount(t *testing.T) {
 	d := bareDaemon(t, Config{})
 	h := fullChain(d)
@@ -672,5 +689,59 @@ func TestForwardNoBrowser(t *testing.T) {
 	block := callTool(t, fullChain(d), t.Context(), "tab_list", "")
 	if block["code"] != "no_browser" || block["fix"] != "Ask the user to start Chrome." {
 		t.Errorf("block = %v", block)
+	}
+}
+
+// TestAuditMaskedEndLine reads the file that internal/audit writes (T10, UC26). After
+// an answer with masked true, the end line has masked true, on a failure and on a
+// success, and the start line of an act type has "text": "***". The real act row
+// runs through the real middleware, with a stand-in handler for the browser.
+func TestAuditMaskedEndLine(t *testing.T) {
+	d := bareDaemon(t, Config{})
+	path := openTestAudit(t, d)
+	typed := okOutcome(t, `{"tab_id":12,"page":{"untrusted":true,"url":"http://127.0.0.1:8765/m2/type.html","title":"t"},`+
+		`"result":{"ok":true,"page_changed":false,"generation":4}}`)
+	typed.Reply.Envelope.Masked = new(true)
+	answers := []toolOutcome{
+		envelopeOutcome(t, "response_error_use_type_secret"),
+		typed,
+		okOutcome(t, `{}`),
+	}
+	d.tools["act"].handler = func(*Daemon, context.Context, checkedArgs, *mcp.CallToolRequest) toolOutcome {
+		o := answers[0]
+		answers = answers[1:]
+		return o
+	}
+	h := fullChain(d)
+	const args = `{"action":"type","ref":"e2","tab_id":12,"text":"hunter2"}`
+	if block := callTool(t, h, t.Context(), "act", args); block["code"] != string(proto.CodeUseTypeSecret) {
+		t.Fatalf("block = %v", block)
+	}
+	callTool(t, h, t.Context(), "act", strings.Replace(args, "e2", "e3", 1))
+	callTool(t, h, t.Context(), "act", strings.Replace(args, "e2", "e4", 1))
+
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(raw, []byte("hunter2")) {
+		t.Errorf("the typed text reached the file: %s", raw)
+	}
+	lines := readAudit(t, path)
+	if len(lines) != 6 {
+		t.Fatalf("lines = %d, want 6", len(lines))
+	}
+	start := lines[0]["args"].(map[string]any)
+	if start["text"] != "***" || start["action"] != "type" || start["ref"] != "e2" || start["tab_id"] != 12.0 {
+		t.Errorf("start args = %v", start)
+	}
+	for i, want := range []struct {
+		code   string
+		masked bool
+	}{{string(proto.CodeUseTypeSecret), true}, {audit.CodeOK, true}, {audit.CodeOK, false}} {
+		end := lines[2*i+1]
+		if end["event"] != audit.EventEnd || end["code"] != want.code || end["masked"] != want.masked {
+			t.Errorf("end line %d = %v, want code %s and masked %v", i, end, want.code, want.masked)
+		}
 	}
 }

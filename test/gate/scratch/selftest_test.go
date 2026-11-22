@@ -40,8 +40,8 @@ func TestSelfTestPassRemovesHome(t *testing.T) {
 	if err := b.SelfTest(repoPath(t, stubRel), out, &w); err != nil {
 		t.Fatalf("%v\n%s", err, w.String())
 	}
-	for _, want := range []string{"setup run", "lock pid", "ps", "host log", "Cancel press",
-		"detach:canceled_by_user", "real pids unchanged"} {
+	for _, want := range []string{"setup run", "lock pid", "ps", "host log", "attached: startup by onStartup",
+		"Cancel press", "detach:canceled_by_user", "real pids unchanged"} {
 		if !strings.Contains(w.String(), "PASS "+want+"\n") {
 			t.Errorf("no PASS %s in %q", want, w.String())
 		}
@@ -177,6 +177,46 @@ func TestSelfTestFailedSaveKeepsFailure(t *testing.T) {
 	err := b.SelfTest(repoPath(t, stubRel), out, &bytes.Buffer{})
 	if err == nil || !strings.Contains(err.Error(), "press failed") || !strings.Contains(err.Error(), "no .png: no window") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+// Only a worker line that is the attached line counts, not a line that holds the word.
+func TestAttachedLine(t *testing.T) {
+	whole := nativeLog(`{"m":"attached"}`)
+	for name, c := range map[string]struct {
+		data []byte
+		want bool
+	}{
+		"attached":       {whole, true},
+		"bar study line": {nativeLog(`{"m":"attached tab=5","t":1}`), true},
+		"after startup":  {nativeLog(`{"m":"startup by timer"}`, `{"m":"attached"}`), true},
+		"run error": {nativeLog(`{"m":"run error Error: Another debugger is already attached to the tab with id: 7."}`),
+			false},
+		"detach":  {nativeLog(`{"m":"detach:target_closed"}`), false},
+		"cut":     {whole[:len(whole)-2], false},
+		"empty":   {nil, false},
+		"no json": {nativeLog(`attached`), false},
+	} {
+		if got := attachedLine(c.data); got != c.want {
+			t.Errorf("%s: attachedLine = %v, want %v", name, got, c.want)
+		}
+	}
+}
+
+func TestStartLine(t *testing.T) {
+	for name, c := range map[string]struct {
+		data []byte
+		want string
+	}{
+		"stub":       {nativeLog(`{"m":"startup by timer"}`, `{"m":"attached"}`), "startup by timer"},
+		"bar study":  {nativeLog(`{"m":"startup by timer","t":1}`, `{"m":"attached tab=5","t":2}`), "startup by timer"},
+		"first only": {nativeLog(`{"m":"startup by onStartup"}`, `{"m":"startup by timer"}`), "startup by onStartup"},
+		"none":       {nativeLog(`{"m":"attached"}`), "no startup line"},
+		"empty":      {nil, "no startup line"},
+	} {
+		if got := startLine(c.data); got != c.want {
+			t.Errorf("%s: startLine = %q, want %q", name, got, c.want)
+		}
 	}
 }
 

@@ -1,7 +1,8 @@
 // Command investigate holds the two local steps of the M1 investigation kit.
-// toolsize measures the tools/list reply of a test build of lba and projects the
-// full P0 list. enable reads an audit log and shows the CDP commands of each M1
-// tool. Neither needs Chrome, and test/investigate/run.sh calls both.
+// toolsize measures the tools/list replies of a test build of lba, with the
+// screenshots off and on, and projects the full P0 list. enable reads an audit log
+// and shows the CDP commands of each M1 tool. Neither needs Chrome, and
+// test/investigate/run.sh calls both.
 //
 // Exit codes: 0 if the step ran, 1 for a failure, and 2 for bad usage. A report
 // is not a failure, so a list over budget exits with 0.
@@ -16,9 +17,9 @@ import (
 const usage = "usage: investigate toolsize --lba <path> --probe <path>\n" +
 	"       investigate enable <audit.jsonl>\n"
 
-// m1Tools is every tool of M1, and it is the one list that both steps use. The
-// table in internal/daemon is not exported. toolsize fails if lba returns any
-// other list, and TestToolsizeSevenTools runs that check on a real lba.
+// m1Tools is every tool of M1. Only enable uses it: it shows a row for each of
+// these tools, the ones that the G2 run calls. toolsize checks the list of lba
+// against realTools.
 var m1Tools = []string{
 	"browser_status", "browser_launch", "tab_open", "tab_close", "tab_list", "navigate", "page_text",
 }

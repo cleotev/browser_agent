@@ -1,0 +1,5 @@
+[0] role=AXApplication depth=0 AXTitle="Google Chrome"
+[1] role=AXWindow depth=1 AXTitle="New Tab"
+[2] role=AXTabGroup depth=5 AXDescription=" group agent · cc4-alpha - 1 Tab" frame=10,20,30,40
+[3] role=AXRadioButton depth=6 AXTitle="LBA buttons" frame=50,20,200,30
+[4] role=AXPopUpButton depth=5 AXTitle="cc4-alpha: /gate/bin/probe\ncc4-bravo: /gate/bin/probe" frame=900,60,28,28

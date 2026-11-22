@@ -46,11 +46,16 @@ const (
 	readChromeOS      = "macOS"
 	readChromeVersion = "156.0.8078.80"
 	readExtVersion    = "0.1.0"
-	readPermissions   = "none (M1)"
+	readPermissions   = "loopback only (M2.1)"
 
 	readOpen    = `{"call":"tab_open","args":{},"save":"tab"}`
 	readTabList = `{"call":"tab_list"}`
 	readMaxCode = 100_000 // The cap of max_chars, in code points.
+
+	// readQuietMS is the quiet_ms that the daemon adds to each navigate (spec 17.3,
+	// field rule 7). A chain root has no config file, so it is the default of
+	// config.Load.
+	readQuietMS = "1500"
 )
 
 // readTools are the tools of the minimal payload, in order of the calls.
@@ -452,7 +457,7 @@ func brokenPageText(block map[string]any, w readWant) []string {
 func (f readFacts) brokenFrames(w readWant) []string {
 	var bad []string
 	add := func(format string, args ...any) { bad = append(bad, fmt.Sprintf(format, args...)) }
-	keys := map[string][]string{"navigate": {"tab_id", "url"}, "page_text": {"tab_id"}}
+	keys := map[string][]string{"navigate": {"quiet_ms", "tab_id", "url"}, "page_text": {"tab_id"}}
 	for _, tool := range readTools {
 		frames := readToolFrames(f.Frames, tool)
 		if len(frames) != 1 {
@@ -466,6 +471,10 @@ func (f readFacts) brokenFrames(w readWant) []string {
 		}
 		if url := args["url"]; tool == "navigate" && string(url) != strconv.Quote(w.URL) {
 			add("navigate: url %s, want %s", url, w.URL)
+		}
+		// A missing quiet_ms is a reason of the keys above.
+		if quiet, has := args["quiet_ms"]; tool == "navigate" && has && string(quiet) != readQuietMS {
+			add("navigate: quiet_ms %s, want %s", quiet, readQuietMS)
 		}
 	}
 	hellos := 0
@@ -1012,7 +1021,7 @@ func readGoodFacts() (readFacts, readWant) {
 			{Type: proto.TypeEvent, Name: proto.EventHello, From: proto.FromDaemon, ClientName: w.Name, ClientPath: &path},
 			{Type: proto.TypeRequest, Tool: "browser_status", Inner: new(true), Args: json.RawMessage(`{}`)},
 			{Type: proto.TypeRequest, Tool: "tab_open", Args: json.RawMessage(`{}`)},
-			{Type: proto.TypeRequest, Tool: "navigate", Args: json.RawMessage(`{"tab_id":12,"url":"` + readURL + `"}`)},
+			{Type: proto.TypeRequest, Tool: "navigate", Args: json.RawMessage(`{"quiet_ms":` + readQuietMS + `,"tab_id":12,"url":"` + readURL + `"}`)},
 			{Type: proto.TypeRequest, Tool: "page_text", Args: json.RawMessage(`{"tab_id":12}`)},
 		},
 		Audit: []readCall{line("tab_open", []string{}), line("navigate", []string{readNavCDP}), line("page_text", []string{readAXList})},
@@ -1094,8 +1103,17 @@ func TestChainReadChecksCatchBroken(t *testing.T) {
 			{"args on tab_open", func(f *readFacts) { f.Frames[2].Args = json.RawMessage(`{"url":"about:blank"}`) }, "tab_open: args"},
 			{"no args", func(f *readFacts) { f.Frames[2].Args = nil }, "tab_open: args"},
 			{"other url", func(f *readFacts) {
-				f.Frames[3].Args = json.RawMessage(`{"tab_id":12,"url":"http://other/"}`)
+				f.Frames[3].Args = json.RawMessage(`{"quiet_ms":` + readQuietMS + `,"tab_id":12,"url":"http://other/"}`)
 			}, "navigate: url"},
+			{"no quiet_ms", func(f *readFacts) {
+				f.Frames[3].Args = json.RawMessage(`{"tab_id":12,"url":"` + readURL + `"}`)
+			}, "navigate: args"},
+			{"other quiet_ms", func(f *readFacts) {
+				f.Frames[3].Args = json.RawMessage(`{"quiet_ms":0,"tab_id":12,"url":"` + readURL + `"}`)
+			}, "navigate: quiet_ms 0"},
+			{"quiet_ms on page_text", func(f *readFacts) {
+				f.Frames[4].Args = json.RawMessage(`{"quiet_ms":` + readQuietMS + `,"tab_id":12}`)
+			}, "page_text: args"},
 			{"frame repeated", func(f *readFacts) { f.Frames = append(f.Frames, f.Frames[4]) }, "page_text: 2 frames"},
 			{"name of the probe in hello", func(f *readFacts) { f.Frames[0].ClientName = "lba-probe" }, "hello client_name"},
 			{"empty client_path", func(f *readFacts) { f.Frames[0].ClientPath = new("") }, "hello client_path"},

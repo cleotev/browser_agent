@@ -5,12 +5,15 @@
 //
 //	FAKECHROME_MODE    ok, nolock, exit-early, stale-lock, ignore-term, hang-cdp,
 //	                   load-error, wrong-id, reload-error, no-worker, navigating,
-//	                   native, or handoff. The default is ok. In navigating, the
-//	                   first page evaluate fails. In load-error, Extensions.loadUnpacked
-//	                   fails. In wrong-id, it loads another ID. In reload-error, the
-//	                   reload gives a load error. In handoff, it prints the line of a
-//	                   Chrome that hands off to the lock holder and exits 7, before it
-//	                   touches the lock.
+//	                   late-api, no-api, api-close, native, or handoff. The default
+//	                   is ok. In navigating, the first page evaluate fails. In
+//	                   load-error, Extensions.loadUnpacked fails. In wrong-id, it
+//	                   loads another ID. In reload-error, the reload gives a load
+//	                   error. In late-api, the first probe for chrome.debugger fails
+//	                   and the second gives undefined. In no-api, each probe gives
+//	                   undefined. In api-close, the first probe closes the pipe. In
+//	                   handoff, it prints the line of a Chrome that hands off to the
+//	                   lock holder and exits 7, before it touches the lock.
 //	FAKECHROME_LOG     A file for one JSON line for each event.
 //	FAKECHROME_TTL     A Go duration. It exits after this, so a failed test leaves
 //	                   nothing behind. The default is 60s.
@@ -170,6 +173,7 @@ func serve(mode string, closed chan<- struct{}) {
 	}
 	send(map[string]any{"method": "Target.targetCreated", "params": map[string]any{}})
 	navigating := mode == "navigating"
+	probes := 0 // The evaluates of the probe for chrome.debugger.
 	for {
 		raw, err := in.ReadBytes(0)
 		if err != nil {
@@ -213,6 +217,25 @@ func serve(mode string, closed chan<- struct{}) {
 			if navigating {
 				navigating = false
 				fail(msg.ID, "Inspected target navigated or closed")
+				continue
+			}
+			// The probe of scratch debug, by its exact text, so a snippet that holds it is
+			// still a snippet.
+			if msg.Params.Expression == "typeof globalThis.chrome?.debugger" {
+				probes++
+				if mode == "api-close" {
+					out.Close()
+					return
+				}
+				if mode == "late-api" && probes == 1 {
+					fail(msg.ID, "fake: no context yet")
+					continue
+				}
+				api := "object"
+				if mode == "no-api" || (mode == "late-api" && probes == 2) {
+					api = "undefined"
+				}
+				reply(msg.ID, map[string]any{"result": map[string]any{"value": api}})
 				continue
 			}
 			reply(msg.ID, evaluate(mode, msg.Params.Expression))
@@ -279,7 +302,7 @@ func runHost(data string) {
 		body, _ := json.Marshal(map[string]string{"m": text})
 		_ = proto.WriteNative(stdin, body)
 	}
-	send("startup")
+	send("startup by onStartup")
 	send("attached")
 	for {
 		if _, err := os.Stat(filepath.Join(data, cancelFile)); err == nil {

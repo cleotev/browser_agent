@@ -1,0 +1,19 @@
+[0] role=AXWindow depth=1 AXTitle="New Tab" frame=0,38,1280,762
+[1] role=AXGroup depth=2 frame=0,38,1280,762
+[2] role=AXTabGroup depth=5 frame=0,38,1280,40
+[3] role=AXRadioButton depth=6 AXTitle="New Tab" AXValue="1" frame=80,44,240,34
+[4] role=AXButton depth=8 AXDescription="Local Browser Agent" frame=1180,86,28,28
+[5] role=AXButton depth=9 AXTitle="Close Side Panel" frame=1244,124,28,28
+[6] role=AXWebArea depth=12 AXTitle="Local Browser Agent" frame=960,156,320,644
+[7] role=AXHeading depth=15 AXTitle="Pick the profile of this browser" frame=976,172,288,24
+[8] role=AXStaticText depth=16 AXValue="Pick the profile of this browser" frame=976,172,250,24
+[9] role=AXGroup depth=16 AXTitle="Profile" frame=976,204,288,72
+[10] role=AXRadioButton depth=18 AXTitle="Default" AXValue="0" frame=984,224,16,16
+[11] role=AXRadioButton depth=18 AXTitle="Profile 1 — Work" AXValue="1" frame=984,248,16,16
+[12] role=AXStaticText depth=16 AXValue="Label" frame=976,284,40,18
+[13] role=AXTextField depth=16 AXTitle="Label" AXValue="LBA-LABEL-1" frame=976,306,288,28
+[14] role=AXStaticText depth=16 AXValue="1 to 40 characters." frame=976,340,140,16
+[15] role=AXStaticText depth=16 AXValue="This records a name. It does not start or stop the agent." frame=976,362,288,32
+[16] role=AXStaticText depth=17 AXValue="No client saved the pick. Try again." frame=976,402,260,18
+[17] role=AXButton depth=17 AXTitle="Save" frame=976,430,64,28
+[18] role=AXButton depth=17 AXTitle="Cancel" frame=1048,430,72,28

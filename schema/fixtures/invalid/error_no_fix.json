@@ -1,1 +1,1 @@
-{"v":1,"id":"<uuid>","type":"response","ok":false,"error":{"code":"stale_ref","message":"...","source":"builtin"}}
+{"v":2,"id":"<uuid>","type":"response","ok":false,"error":{"code":"stale_ref","message":"...","source":"builtin"}}

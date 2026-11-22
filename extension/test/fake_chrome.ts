@@ -12,6 +12,8 @@ import type { TestContext } from "node:test";
 import { pathToFileURL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { RETRY_FIX, unknownTabError } from "../dist/dispatch.js";
+import { LOST_BATCH_MS } from "../dist/group_lost.js";
+import { PROTOCOL_VERSION } from "../dist/proto.js";
 import { FakeDocument } from "./fake_dom.ts";
 import {
   chromeFailure,
@@ -35,9 +37,23 @@ const DIST_URL = `${pathToFileURL(join(EXT_DIR, "dist")).href}/`;
 const MANIFEST = readJson(join(EXT_DIR, "manifest.json"));
 export const EXTENSION_NAME: string = MANIFEST.name;
 const TIMER_APIS = { apis: ["setTimeout"] } as const;
+// With `clock`, Date runs on the fake clock as well, for a time in a result (waited_ms).
+const CLOCK_APIS = { apis: ["setTimeout", "Date"] } as const;
 
-// The methods that no P0 tool may send (spec 18.1). bootWorker fails on one.
-export const FORBIDDEN_METHODS = ["Runtime.enable", "Page.enable", "DOMSnapshot.disable"];
+// The methods that no P0 tool may send (spec 18.1). bootWorker fails on one. Page is
+// on from each attach in M2.1 (spec 17.3, CDP), so Page.enable is not in the list.
+export const FORBIDDEN_METHODS = ["Runtime.enable", "DOMSnapshot.disable"];
+
+// The commands of each attach, in order (spec 17.3, Frames and CDP).
+export const FIRST_ATTACH = ["Page.enable", "Target.setAutoAttach"];
+export const AUTO_ATTACH = { autoAttach: true, waitForDebuggerOnStart: false, flatten: true };
+
+// Chrome's text for a message to a gone frame session (devtools_session.cc).
+export const SESSION_GONE_TEXT = "Session with given id not found.";
+
+// A refusal of chrome.tabs.group in a window (D20). The text is from general knowledge;
+// I10 saw no refusal.
+export const GROUP_REFUSED = "Grouping is not supported by tabs in this window.";
 
 
 registerHooks({
@@ -245,24 +261,55 @@ class FakeArea {
 
 export type DebuggerOp = "attach" | "detach" | "sendCommand" | "getTargets";
 
+type DebuggerTarget = { tabId: number; sessionId?: string };
+type LogEntry = {
+  op: DebuggerOp;
+  tabId?: number;
+  sessionId?: string;
+  version?: string;
+  method?: string;
+  params?: any;
+};
+
 // Every call takes one real turn of the loop, as a call into Chrome does. The
-// sessions are on the fake chrome, so they outlive a restart of the worker.
+// sessions are on the fake chrome, so they outlive a restart of the worker. A
+// frame session belongs to one tab and goes with its detach.
 function fakeDebugger() {
   const failures = callFailures<DebuggerOp>();
   const inFlight: { tabId: number; reject: (e: Error) => void }[] = [];
 
+  const dropFrames = (tabId: number) => {
+    for (const [sessionId, owner] of debug.frames) {
+      if (owner === tabId) debug.frames.delete(sessionId);
+    }
+  };
+
+  const methodFailures = callFailures<string>();
+  // The enables of each session since the last attach of its tab, by "tab/session".
+  const enabled = new Map<string, Set<string>>();
+  const sessionKey = (tabId: number, sessionId?: string) => `${tabId}/${sessionId ?? ""}`;
+
   const debug = {
     attached: new Set<number>(),
-    log: [] as { op: DebuggerOp; tabId?: number; version?: string; method?: string; params?: any }[],
+    frames: new Map<string, number>(), // Frame session id to its tab.
+    log: [] as LogEntry[],
     forbidden: [] as string[],
+    // The reply of each method: a value, or a function of the target and the params
+    // that gives the value or a promise of it. Each reply is a copy.
     results: new Map<string, unknown>(),
     extraTargets: [] as { attached: boolean; tabId?: number }[],
     attachGate: null as Promise<void> | null,
     holdCommands: false,
+    holdMethods: new Set<string>(), // Commands of these methods wait like holdCommands.
     ownDetachFires: false, // Chromium's source says false. Tests run true as well.
     onDetach: new FakeEvent(),
+    onEvent: new FakeEvent(),
 
     failNext: failures.failNext,
+
+    // The next command of `method` fails, whatever comes before it, as the first
+    // commands of an attach.
+    failMethod: methodFailures.failNext,
 
     logged(op: DebuggerOp) {
       return debug.log.filter((entry) => entry.op === op);
@@ -280,24 +327,68 @@ function fakeDebugger() {
         throw new Error(`Another debugger is already attached to the tab with id: ${tabId}.`);
       }
       debug.attached.add(tabId);
+      for (const key of enabled.keys()) {
+        if (key.startsWith(`${tabId}/`)) enabled.delete(key);
+      }
     },
 
     async detach({ tabId }: { tabId: number }) {
       debug.log.push({ op: "detach", tabId });
       await failures.enter("detach");
       if (!debug.attached.delete(tabId)) throw new Error(notAttachedText(tabId));
+      dropFrames(tabId);
       if (debug.ownDetachFires) debug.onDetach.fire({ tabId }, "target_closed");
     },
 
-    async sendCommand({ tabId }: { tabId: number }, method: string, params?: object) {
-      debug.log.push({ op: "sendCommand", tabId, method, params });
+    // The log has `sessionId` only for a frame session, so a top-session entry
+    // keeps the M1 form.
+    async sendCommand({ tabId, sessionId }: DebuggerTarget, method: string, params?: object) {
+      const target = sessionId === undefined ? { tabId } : { tabId, sessionId };
+      debug.log.push({ op: "sendCommand", ...target, method, params });
       if (FORBIDDEN_METHODS.includes(method)) debug.forbidden.push(method);
-      if (debug.holdCommands) {
+      // Spec 18.1, rule 3: no domain is turned on twice in one session of an attach.
+      if (method.endsWith(".enable")) {
+        const on = enabled.get(sessionKey(tabId, sessionId)) ?? new Set<string>();
+        if (on.has(method)) debug.forbidden.push(`a second ${method}`);
+        enabled.set(sessionKey(tabId, sessionId), on.add(method));
+      }
+      if (debug.holdCommands || debug.holdMethods.has(method)) {
         await new Promise<void>((_, reject) => inFlight.push({ tabId, reject }));
       }
       await failures.enter("sendCommand");
+      methodFailures.check(method);
       if (!debug.attached.has(tabId)) throw new Error(notAttachedText(tabId));
-      return structuredClone(debug.results.get(method));
+      if (sessionId !== undefined && debug.frames.get(sessionId) !== tabId) {
+        throw chromeFailure(SESSION_GONE_TEXT, "json");
+      }
+      const canned = debug.results.get(method);
+      return structuredClone(typeof canned === "function" ? await canned(target, params) : canned);
+    },
+
+    // An event of the tab, or of one of its frame sessions.
+    emit(tabId: number, method: string, params: object = {}, sessionId?: string) {
+      const source = sessionId === undefined ? { tabId } : { tabId, sessionId };
+      debug.onEvent.fire(source, method, structuredClone(params));
+    },
+
+    // Chrome attaches a frame from another site under auto-attach. `parent` is the
+    // session that reports it, absent for the top session.
+    attachFrame(tabId: number, sessionId: string, targetInfo: object, parent?: string) {
+      debug.frames.set(sessionId, tabId);
+      const info = { targetId: sessionId.toUpperCase(), type: "iframe", url: "", ...targetInfo };
+      const params = { sessionId, targetInfo: info, waitingForDebugger: false };
+      debug.emit(tabId, "Target.attachedToTarget", params, parent);
+    },
+
+    detachFrame(tabId: number, sessionId: string, parent?: string) {
+      debug.frames.delete(sessionId);
+      const params = { sessionId, targetId: sessionId.toUpperCase() };
+      debug.emit(tabId, "Target.detachedFromTarget", params, parent);
+    },
+
+    // The commands sent to one session: the top one with no sessionId.
+    sentTo(sessionId?: string) {
+      return debug.logged("sendCommand").filter((entry) => entry.sessionId === sessionId);
     },
 
     async getTargets() {
@@ -318,6 +409,7 @@ function fakeDebugger() {
     lose(tabId: number, reason: string, text = DETACHED_TEXT) {
       debug.rejectInFlight(tabId, text);
       debug.attached.delete(tabId);
+      dropFrames(tabId);
       debug.onDetach.fire({ tabId }, reason);
     },
 
@@ -377,13 +469,23 @@ type GroupOptions = {
   groupId?: number;
   createProperties?: { windowId?: number };
 };
+export type OpenOptions = {
+  url?: string;
+  popup?: boolean;
+  groupId?: number;
+  opener?: number;
+  source?: number;
+  target?: boolean;
+};
+
+export const POPUP_URL = "http://127.0.0.1:8765/m2/popup.html";
 
 // Every call takes one real turn of the loop, as on the fake debugger. The tabs
 // and groups are on the fake chrome, so they outlive a restart of the worker. A tab
 // with no entry in `state` is in no group, in the first window.
 function fakeTabStrip(closePanel: (windowId: number) => void) {
-  const tabFailures = callFailures<"group" | "ungroup" | "query" | "get" | "create" | "remove">();
-  const groupFailures = callFailures<"get" | "update">();
+  const tabFailures = callFailures<"group" | "ungroup" | "query" | "get" | "create" | "update" | "remove">();
+  const groupFailures = callFailures<"get" | "update" | "query">();
   const windowFailures = callFailures<WindowOp>();
   let nextGroup = 100;
   let nextWindow = 100;
@@ -519,12 +621,14 @@ function fakeTabStrip(closePanel: (windowId: number) => void) {
     groupCalls: [] as GroupOptions[],
     ungroupCalls: [] as number[],
     createCalls: [] as { windowId?: number; url?: string; active?: boolean }[],
+    updateCalls: [] as { tabId: number; url?: string }[],
     removeCalls: [] as number[],
     failNext: tabFailures.failNext,
     onRemoved: new FakeEvent(),
     onUpdated: new FakeEvent(),
     onDetached: new FakeEvent(),
     onAttached: new FakeEvent(),
+    onCreated: new FakeEvent(),
 
     async get(tabId: number) {
       tabs.gets++;
@@ -543,6 +647,18 @@ function fakeTabStrip(closePanel: (windowId: number) => void) {
         throw new Error(`No window with id: ${windowId}.`);
       }
       return addTab(windowId, url);
+    },
+
+    // A url starts a load, as Chrome does: the tab is loading until finishLoad.
+    async update(tabId: number, properties: { url?: string }) {
+      tabs.updateCalls.push({ tabId, ...structuredClone(properties) });
+      await flush(1);
+      tabFailures.check("update");
+      if (tabs.closed.has(tabId)) throw new Error(`No tab with id: ${tabId}.`);
+      const tab = { ...tabOf(tabId), status: "loading", pendingUrl: properties.url };
+      tabs.state.set(tabId, tab);
+      tabs.onUpdated.fire(tabId, { status: "loading" }, { id: tabId, ...tab });
+      return { id: tabId, ...tab };
     },
 
     async remove(tabId: number) {
@@ -621,6 +737,13 @@ function fakeTabStrip(closePanel: (windowId: number) => void) {
       groupFailures.check("update");
       return { ...Object.assign(groupOf(groupId), properties) };
     },
+
+    // Only the empty filter, the one that the extension uses.
+    async query(queryInfo: object) {
+      assert.deepEqual(queryInfo, {});
+      await groupFailures.enter("query");
+      return [...tabGroups.groups.values()].map((group) => ({ ...group }));
+    },
   };
 
   type MoveOptions = {
@@ -631,12 +754,48 @@ function fakeTabStrip(closePanel: (windowId: number) => void) {
   // These helpers replay the event orders in Chromium's source (from source, not
   // tested live). The tab model changes first, because the source runs each order
   // in one task.
-  return {
+  const webNavigation = { onCreatedNavigationTarget: new FakeEvent() };
+
+  const strip = {
     tabs,
     tabGroups,
     windows,
+    webNavigation,
     closeWindow,
     closeTab,
+
+    // A tab that a page of `from` opens, with the events of Chrome (I10): in a new
+    // window of type popup for `popup`, else in the window of `from`, and in the group
+    // `groupId` when Chrome put it there. onCreated carries `opener` as `openerTabId`, and
+    // the navigation target names `source`, both `from` by default (the opener of a
+    // target=_blank tab: spec 17.3, New tabs, the record of #202). `target: false` fires no
+    // navigation target, as for a Cmd+T of the person. It gives the id of the new tab.
+    openFrom(from: number, options: OpenOptions = {}) {
+      const { url = POPUP_URL, popup = false, groupId = NO_GROUP, opener = from, source = from, target = true } = options;
+      let { windowId } = tabOf(from);
+      if (popup) {
+        windowId = nextWindow++;
+        windows.list.push({ id: windowId, type: "popup", focused: true });
+        windows.lastFocused = windowId;
+      }
+      const { id } = addTab(windowId, url);
+      tabs.state.set(id, { ...tabOf(id), groupId });
+      tabs.onCreated.fire({ id, ...tabOf(id), openerTabId: opener, active: true });
+      if (target) strip.fireTarget(source, id, url);
+      return id;
+    },
+
+    // The navigation target alone, as Chrome fires it for a tab that a page opens.
+    fireTarget(sourceTabId: number, tabId: number, url = POPUP_URL) {
+      webNavigation.onCreatedNavigationTarget.fire({
+        sourceTabId,
+        sourceFrameId: 0,
+        sourceProcessId: 1,
+        tabId,
+        url,
+        timeStamp: Date.now(),
+      });
+    },
 
     // The load of a tab ends. `url` differs from `pendingUrl` after a redirect.
     finishLoad(tabId: number, { url, title }: { url?: string; title?: string } = {}) {
@@ -688,7 +847,14 @@ function fakeTabStrip(closePanel: (windowId: number) => void) {
       tabs.onAttached.fire(tabId, { newWindowId: windowId });
     },
   };
+  return strip;
 }
+
+type BadgeOp = "setBadgeText" | "setTitle" | "setBadgeBackgroundColor" | "setBadgeTextColor";
+type MenuItem = { title: string; contexts: string[] };
+
+export const STOP_COMMAND = "stop-agent";
+export const STOP_KEY = "⌃⇧S";
 
 type FakeChromeOptions = {
   storage?: { local?: Record<string, unknown>; session?: Record<string, unknown> };
@@ -707,13 +873,17 @@ export function fakeChrome(options: FakeChromeOptions = {}) {
       onStartup: chrome.runtime.onStartup.listeners.length,
       onAlarm: chrome.alarms.onAlarm.listeners.length,
       onDetach: chrome.debugger.onDetach.listeners.length,
+      onEvent: chrome.debugger.onEvent.listeners.length,
       tabsOnRemoved: chrome.tabs.onRemoved.listeners.length,
       tabsOnUpdated: chrome.tabs.onUpdated.listeners.length,
+      navigationTarget: chrome.webNavigation.onCreatedNavigationTarget.listeners.length,
       groupOnRemoved: chrome.tabGroups.onRemoved.listeners.length,
       storageOnChanged: chrome.storage.session.onChanged.listeners.length,
       windowsOnRemoved: chrome.windows.onRemoved.listeners.length,
       onConnect: chrome.runtime.onConnect.listeners.length,
       onMessage: chrome.runtime.onMessage.listeners.length,
+      menuOnClicked: chrome.contextMenus.onClicked.listeners.length,
+      onCommand: chrome.commands.onCommand.listeners.length,
     };
   };
 
@@ -810,11 +980,24 @@ export function fakeChrome(options: FakeChromeOptions = {}) {
       }
     },
 
-    // The manifest's action is empty, so Chrome's tooltip is the extension name.
+    // The manifest's action is empty, so Chrome's tooltip is the extension name. The
+    // badge colors are null until the first set.
     action: {
       text: "",
       title: EXTENSION_NAME,
-      log: [] as { op: "setBadgeText" | "setTitle"; text?: string; title?: string; tabId?: number }[],
+      background: null as unknown,
+      textColor: null as unknown,
+      log: [] as { op: BadgeOp; text?: string; title?: string; color?: unknown; tabId?: number }[],
+      async setBadgeBackgroundColor(details: { color: unknown; tabId?: number }) {
+        chrome.action.log.push({ op: "setBadgeBackgroundColor", ...details });
+        await flush(1);
+        chrome.action.background = details.color;
+      },
+      async setBadgeTextColor(details: { color: unknown; tabId?: number }) {
+        chrome.action.log.push({ op: "setBadgeTextColor", ...details });
+        await flush(1);
+        chrome.action.textColor = details.color;
+      },
       async setBadgeText(details: { text: string; tabId?: number }) {
         chrome.action.log.push({ op: "setBadgeText", ...details });
         await flush(1);
@@ -834,22 +1017,85 @@ export function fakeChrome(options: FakeChromeOptions = {}) {
         return Promise.resolve();
       },
     },
+    // The items are on the fake chrome, so they outlive a restart of the worker, as in
+    // Chrome. A second create of one id fails in its callback through lastError (the
+    // text is from general knowledge).
+    contextMenus: {
+      items: new Map<string, MenuItem>(),
+      log: [] as ("removeAll" | "create" | "update")[],
+      onClicked: new FakeEvent(),
+      async removeAll() {
+        chrome.contextMenus.log.push("removeAll");
+        await flush(1);
+        chrome.contextMenus.items.clear();
+      },
+      create({ id, ...item }: MenuItem & { id: string }, callback?: () => void) {
+        chrome.contextMenus.log.push("create");
+        setImmediate(() => {
+          const duplicate = chrome.contextMenus.items.has(id);
+          if (!duplicate) chrome.contextMenus.items.set(id, structuredClone(item));
+          const message = `Cannot create item with duplicate id ${id}`;
+          chrome.runtime.lastError = duplicate ? { message } : undefined;
+          callback?.();
+          chrome.runtime.lastError = undefined;
+        });
+        return id;
+      },
+      async update(id: string, properties: Partial<MenuItem>) {
+        chrome.contextMenus.log.push("update");
+        await flush(1);
+        const item = chrome.contextMenus.items.get(id);
+        if (item === undefined) throw new Error(`Cannot find menu item with id ${id}`);
+        Object.assign(item, properties);
+      },
+      // A press of an item in the menu of the toolbar button.
+      click(menuItemId = STOP_COMMAND) {
+        chrome.contextMenus.onClicked.fire({ menuItemId, editable: false });
+      },
+    },
+    // The commands of the manifest with the shortcut that Chrome gave them (I11 of spec
+    // 17.3: ⌃⇧S). An empty shortcut is a command with no key (UC40).
+    commands: {
+      list: [{ name: STOP_COMMAND, description: "Stop agent", shortcut: STOP_KEY }],
+      failGets: 0,
+      onCommand: new FakeEvent(),
+      async getAll() {
+        await flush(1);
+        if (chrome.commands.failGets > 0) {
+          chrome.commands.failGets--;
+          throw new Error("commands read failed");
+        }
+        return structuredClone(chrome.commands.list);
+      },
+      // The person presses the shortcut.
+      press(command = STOP_COMMAND) {
+        chrome.commands.onCommand.fire(command, { id: 1 });
+      },
+    },
   };
   return chrome;
 }
 
 export type Modules = {
   cdp: any;
+  dialog: any;
   dispatch: any;
   group: any;
+  input: any;
+  keys: any;
   native: any;
+  quiet: any;
+  stop: any;
   store: any;
+  tabState: any;
+  tree: any;
 };
 
 export type Env = {
   t: TestContext;
   chrome: FakeChrome;
   mods: Modules;
+  clock: boolean; // Date is on the fake clock.
   readonly port: FakePort; // The newest port.
 };
 
@@ -858,6 +1104,7 @@ type BootOptions = {
   before?: (mods: Modules) => void | Promise<void>; // Runs before worker.js evaluates.
   after?: (mods: Modules) => void | Promise<void>; // Runs next, and can replace a real tool.
   settle?: boolean; // False returns before the worker's first async work is done.
+  clock?: boolean; // Mock Date as well, from 0.
 };
 
 // flush lets the store chain and the fake storage finish. Each storage call takes
@@ -871,9 +1118,9 @@ let generation = 0;
 async function startGeneration(env: Env, { before, after, settle = true }: BootOptions = {}) {
   const gen = ++generation;
   const load = (name: string) => import(`${DIST_URL}${name}.js?gen=${gen}`);
-  const names = ["cdp", "dispatch", "group", "native", "store"];
-  const [cdp, dispatch, group, native, store] = await Promise.all(names.map(load));
-  env.mods = { cdp, dispatch, group, native, store };
+  const names = ["cdp", "dialog", "dispatch", "group", "input", "keys", "native", "quiet", "stop", "store", "tab_state", "tree"];
+  const [cdp, dialog, dispatch, group, input, keys, native, quiet, stop, store, tabState, tree] = await Promise.all(names.map(load));
+  env.mods = { cdp, dialog, dispatch, group, input, keys, native, quiet, stop, store, tabState, tree };
   await before?.(env.mods);
   await load("worker");
   await after?.(env.mods);
@@ -882,15 +1129,16 @@ async function startGeneration(env: Env, { before, after, settle = true }: BootO
 
 // bootWorker starts a fresh worker with mock setTimeout. After the test it fails
 // on any posted frame that broke the schema and on any forbidden CDP method.
-function installChrome(t: TestContext, chrome: FakeChrome) {
+function installChrome(t: TestContext, chrome: FakeChrome, clock = false) {
   (globalThis as any).chrome = chrome;
-  t.mock.timers.enable(TIMER_APIS);
+  t.mock.timers.enable(clock ? CLOCK_APIS : TIMER_APIS);
   t.mock.method(console, "error", () => {}); // The source logs what these tests provoke.
 }
 
 export async function bootWorker(t: TestContext, options: BootOptions = {}): Promise<Env> {
   const chrome = options.chrome ?? fakeChrome();
-  installChrome(t, chrome);
+  const clock = options.clock === true;
+  installChrome(t, chrome, clock);
   t.after(async () => {
     await flush();
     assert.deepEqual(chrome.badFrames, []);
@@ -900,6 +1148,7 @@ export async function bootWorker(t: TestContext, options: BootOptions = {}): Pro
     t,
     chrome,
     mods: null as unknown as Modules,
+    clock,
     get port() {
       return chrome.ports.at(-1) as FakePort;
     },
@@ -915,19 +1164,23 @@ export async function restart(env: Env) {
   await flush();
   for (const port of env.chrome.ports) port.closed = true;
   env.t.mock.timers.reset();
-  env.t.mock.timers.enable(TIMER_APIS);
+  env.t.mock.timers.enable(env.clock ? CLOCK_APIS : TIMER_APIS);
   for (const event of [
     env.chrome.runtime.onInstalled,
     env.chrome.runtime.onStartup,
     env.chrome.alarms.onAlarm,
     env.chrome.debugger.onDetach,
+    env.chrome.debugger.onEvent,
     env.chrome.tabs.onRemoved,
     env.chrome.tabs.onUpdated,
+    env.chrome.webNavigation.onCreatedNavigationTarget,
     env.chrome.tabGroups.onRemoved,
     env.chrome.storage.session.onChanged,
     env.chrome.windows.onRemoved,
     env.chrome.runtime.onConnect,
     env.chrome.runtime.onMessage,
+    env.chrome.contextMenus.onClicked,
+    env.chrome.commands.onCommand,
   ]) {
     event.dropWorkerListeners();
   }
@@ -972,6 +1225,23 @@ export async function openPanel({ chrome }: PageEnv, windowId = FIRST_WINDOW) {
   await onPage<any>(chrome, "panel_view", ({ bootPanel }) => bootPanel(doc));
   return doc;
 }
+
+// panelWith opens the panel with no worker, on session storage seeded with session.
+export async function panelWith(t: TestContext, session: object) {
+  const env = bootPage(t, fakeChrome({ storage: { session } }));
+  return { ...env, doc: await openPanel(env) };
+}
+
+// The block "This browser" comes first in the status: B2 with a live client and no
+// record, B5 with no live client (spec 17.3, Profile pick).
+export const B2 = ["This browser", "Profile", "not recorded", "Pick a profile"];
+export const B5 = [
+  "This browser",
+  "Profile",
+  "not recorded",
+  "Start an MCP client, then pick again.",
+  "Pick a profile",
+];
 
 export async function openPromptPage({ chrome }: PageEnv) {
   const page = { doc: new FakeDocument(), closes: 0 };
@@ -1026,6 +1296,14 @@ export function holdFirst(target: any, method: string) {
   return gate;
 }
 
+// A Page.enable that waits for `resolve`, as Chrome's while a dialog that it does not
+// report is open (spec 17.3, the I2 record).
+export function holdEnable(chrome: FakeChrome) {
+  const held = Promise.withResolvers<void>();
+  chrome.debugger.results.set("Page.enable", () => held.promise);
+  return held;
+}
+
 export function stubNavigator(t: TestContext, userAgentData: unknown) {
   const original = Object.getOwnPropertyDescriptor(globalThis, "navigator");
   Object.defineProperty(globalThis, "navigator", {
@@ -1071,8 +1349,16 @@ export function bindPrompt(id: string, client = CLIENT, args: object = {}) {
 export const bindResults = (port: FakePort) =>
   port.posted.filter((frame) => frame.name === "bind_result");
 
+export const bindPicks = (port: FakePort) =>
+  port.posted.filter((frame) => frame.name === "bind_pick");
+
+// bootPicker boots the worker with a stored browser_id, so a bind_pick carries BROWSER.
+export function bootPicker(t: TestContext): Promise<Env> {
+  return bootWorker(t, { chrome: fakeChrome({ storage: { local: { browser_id: BROWSER } } }) });
+}
+
 export function bindResult(answer: string, browser_id = BROWSER, profile_directory = BIND_ARGS.profile_directory) {
-  return { v: 1, type: "event", name: "bind_result", browser_id, profile_directory, answer };
+  return { v: PROTOCOL_VERSION, type: "event", name: "bind_result", browser_id, profile_directory, answer };
 }
 
 export function clientGone(client = CLIENT) {
@@ -1118,6 +1404,21 @@ export function refused(what: string) {
 
 export function hellos(port: FakePort) {
   return port.posted.filter((frame) => frame.type === "event" && frame.name === "hello");
+}
+
+export function groupLostEvents(port: FakePort) {
+  return port.posted.filter((frame) => frame.type === "event" && frame.name === "group_lost");
+}
+
+export function groupLost(tab_ids: number[], client = CLIENT) {
+  return { v: PROTOCOL_VERSION, type: "event", name: "group_lost", client, tab_ids };
+}
+
+// The removals end first, so that the window of the batch runs from them.
+export async function lostAfterBatch(env: Env) {
+  await flush();
+  await tick(env, LOST_BATCH_MS);
+  return groupLostEvents(env.port);
 }
 
 export async function sayHello(env: Env, client_name: string, client = CLIENT) {

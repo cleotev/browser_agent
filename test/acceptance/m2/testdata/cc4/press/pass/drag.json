@@ -1,0 +1,1 @@
+[{"call":"tab_open","args":{"url":"http://127.0.0.1:43210/m2/buttons.html"},"timeout":"40s","save":"tab"},{"wait_file":"/gate/out/cc4/uc34/try-1/go","timeout":"60s"},{"call":"act","args":{"tab_id":"$tab.tab_id","action":"drag","point":{"x":60,"y":60},"to_point":{"x":340,"y":240}},"timeout":"40s","save":"drag"},{"wait_file":"/gate/out/cc4-press-1.done","timeout":"180s"}]

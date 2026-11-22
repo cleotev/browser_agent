@@ -1,0 +1,622 @@
+// act: the one entry of every action (spec 17.3, Order in the extension, Click, Quiet
+// wait, and Results, item 3). The gate of dispatch ran the owner check, the dialog
+// state, and the guard of the top page. Here come the ref, the guard of its frame,
+// focus emulation around the steps and the quiet wait, and the result. This build has
+// the mouse actions, type and key (#133), scroll, select, and drag (#134), and dialog.
+// A dialog ends every action at once (spec 17.3, Dialogs).
+
+import type { CdpSession } from "../cdp.js";
+import { withCall } from "../cdp.js";
+import { detachedError, isNoDialog, noDialogError, staleSessionError } from "../cdp_errors.js";
+import { dialogClosed, dialogOf, keepReply, raceDialog, takeReply } from "../dialog.js";
+import type { ToolCall, ToolHandler } from "../dispatch.js";
+import { ToolError, text } from "../dispatch.js";
+import { isLoopback, siteNotAllowedError } from "../guard.js";
+import type { MouseButton, Point } from "../input.js";
+import { clickAt, dragTo, modifierMask, wheelAt, wheelSteps } from "../input.js";
+import { commandsOf, keyOf, onMac, pressKey, pressText, typeAheadLeft, typeText } from "../keys.js";
+import type { NodeRef, Viewport } from "../locate.js";
+import { WHEEL_PAUSE_MS, aimPoint, aimRef, attributeOf, attributesOf, collapse, describe, optionsOf, scrollRef, viewportOf } from "../locate.js";
+import { newTabOf } from "../new_tab.js";
+import type { ItemState, ProtocolError } from "../proto.js";
+import type { QuietResult } from "../quiet.js";
+import { quietLimit, quietMark, quietWait, runSteps, withDialog } from "../quiet.js";
+import type { Shot } from "../tab_state.js";
+import { frameOf, frameSession, hasFrameSessions, shotOf, stateOf } from "../tab_state.js";
+import { loadedPage } from "../tab_read.js";
+import type { AXNode, UnitTree } from "../tree.js";
+import { cutValue, hasState, mayBeCut, nodeOf, pageItems, readNodes, resolveRef, rowOf, tableOf } from "../tree.js";
+
+export const ACT_ITEMS = 20; // At most, with page_changed (spec 17.3, Results, item 3).
+
+export type ActBody = {
+  tab_id: number;
+  page: Record<string, unknown>;
+  result: Record<string, unknown>;
+};
+
+export type ActStep = (session: CdpSession, call: ToolCall) => Promise<ActBody>;
+
+// The `method` of an act result (spec 17.3, Results, item 3). The I8 record confirms
+// type-ahead, so `script` never comes (the record of #134).
+type ActMethod = "fallback" | "keys";
+
+// The page point of a target, found inside focus emulation.
+export type Aim = (session: CdpSession) => Promise<Point>;
+
+// A target after the checks that send nothing (aimOf). A ref has its node, role, and
+// states from the tree, and a point has none of them. `aim` runs inside focus emulation
+// and gives the page point and the node there: the ref node, or the node of the hit
+// test of a point. `moved` is true when the aim scrolled the page.
+interface Target {
+  ref?: string;
+  role?: string;
+  state?: readonly ItemState[];
+  node?: NodeRef;
+  aim(session: CdpSession): Promise<{ at: Point; node: NodeRef; moved: boolean }>;
+}
+
+// A ref after the checks that send nothing: the ref, and the guard of its frame.
+interface RefTarget {
+  ref: string;
+  role: string;
+  state: readonly ItemState[];
+  node: NodeRef;
+}
+
+function disabledError(ref: string): ProtocolError {
+  return {
+    code: "bad_args",
+    message: `${ref} is disabled.`,
+    fix: `${ref} is disabled. Call wait_for with until ref, then act again.`,
+    source: "builtin",
+  };
+}
+
+// A point outside the last screenshot (spec 17.3, Tool inputs, field rule 2).
+function outsideImageError(shot: Shot): ProtocolError {
+  return {
+    code: "bad_args",
+    message: "The point is outside the last screenshot.",
+    fix: `Use a point inside the screenshot of ${shot.width} by ${shot.height} pixels.`,
+    source: "builtin",
+  };
+}
+
+function noActionError(action: string): ProtocolError {
+  const names = Object.keys(ACTIONS);
+  return {
+    code: "cdp_error",
+    message: `no handler for act action ${JSON.stringify(action)}`,
+    fix: `Use act with ${names.slice(0, -1).join(", ")}, or ${names.at(-1)}.`,
+    source: "builtin",
+  };
+}
+
+// A frame is a local test page: its url in the frame map is on a loopback host. A frame
+// with no url there is not.
+function localFrame(tabId: number, frameId: string): boolean {
+  return isLoopback(frameOf(tabId, frameId)?.url);
+}
+
+// The guard of the frame of a target (spec 17.3, Guard, item 1).
+export function guardFrame(tabId: number, frameId: string | undefined): void {
+  if (frameId === undefined) return; // The top page passed the gate of dispatch.
+  if (!localFrame(tabId, frameId)) throw new ToolError(siteNotAllowedError());
+}
+
+// The guard of the frame of a node of a session: the top session has no frame.
+export function guardSession(tabId: number, sessionId: string | undefined): void {
+  if (sessionId === undefined) return;
+  const frame = frameSession(tabId, sessionId);
+  if (frame === undefined) throw new ToolError(staleSessionError());
+  guardFrame(tabId, frame.frameId);
+}
+
+// D42: a point is in the pixels of the last screenshot of the current document, else
+// in CSS pixels of the viewport. The daemon checks that x and y are numbers.
+export function cssPoint(tabId: number, point: unknown): Point {
+  const { x, y } = point as Point;
+  const shot = shotOf(tabId);
+  if (shot === undefined) return { x, y };
+  if (x >= shot.width || y >= shot.height) throw new ToolError(outsideImageError(shot));
+  return { x: x / shot.scale, y: y / shot.scale };
+}
+
+// The target of an action (spec 17.3, Order in the extension). The ref, the guard of
+// its frame, and the disabled check (D44) come now, before focus emulation, unless
+// `checkDisabled` is false because the caller runs it later; the point rule of D42 too.
+// `aim` finds the page point inside the focus: the box, the scroll, and the hit test
+// for a ref, and the viewport check, the hit test, and the guard of the hit frame for a
+// point. The daemon sends exactly one of ref and point.
+function targetOf(tabId: number, args: Record<string, unknown>, { checkDisabled = true } = {}): Target {
+  if (typeof args.ref === "string") {
+    const target = refTarget(tabId, args.ref);
+    const { ref, node } = target;
+    if (checkDisabled && target.state.includes("disabled")) throw new ToolError(disabledError(ref));
+    return { ...target, aim: async (session) => ({ ...(await aimRef(session, tabId, ref, node)), node }) };
+  }
+  const point = cssPoint(tabId, args.point);
+  return {
+    aim: async (session) => ({ at: point, node: await guardPoint(session, tabId, point), moved: false }),
+  };
+}
+
+function refTarget(tabId: number, ref: string): RefTarget {
+  const target = resolveRef(tabId, ref);
+  guardFrame(tabId, target.frameId);
+  return { ref, role: target.role, state: target.state, node: { sessionId: target.sessionId, backendNodeId: target.backendNodeId } };
+}
+
+// A point in CSS pixels of the viewport: the viewport check, the hit test, and the
+// guard of the frame there (spec 17.3, Click, record item 12). It gives the hit node.
+async function guardPoint(session: CdpSession, tabId: number, point: Point, view?: Viewport): Promise<NodeRef> {
+  const hit = await aimPoint(session, tabId, point, view);
+  guardSession(tabId, hit.sessionId);
+  return hit;
+}
+
+export function aimOf(tabId: number, args: Record<string, unknown>): Aim {
+  const target = targetOf(tabId, args);
+  return async (session) => (await target.aim(session)).at;
+}
+
+// Spec 17.3, Results, item 3. With page_changed, the page block holds at most
+// ACT_ITEMS interactive items of the new generation and `more_cursor` past them. A
+// dialog that ended the quiet wait gives `dialog` and the page dialog. A tab that the
+// action opened gives `new_tab` (spec 17.3, New tabs). `method` is the method of the
+// steps, when they name one.
+export async function actResult(call: ToolCall, tabId: number, quiet: QuietResult, method?: ActMethod): Promise<ActBody> {
+  const table = quiet.pageChanged ? tableOf(tabId) : undefined;
+  if (quiet.pageChanged && table === undefined) throw new ToolError(detachedError(tabId));
+  const listed = table === undefined ? undefined : pageItems(table, "interactive", 0, ACT_ITEMS);
+  const newTab = await newTabOf(call);
+  const header = await loadedPage(call.client, tabId);
+  const { dialog } = quiet;
+  const pageDialog =
+    dialog === undefined
+      ? {}
+      : { dialog: { message: dialog.message, ...(dialog.default_prompt === undefined ? {} : { default_prompt: dialog.default_prompt }) } };
+  return {
+    tab_id: tabId,
+    page: { ...header, ...(listed === undefined ? {} : { items: listed.items }), ...pageDialog },
+    result: {
+      ok: true,
+      page_changed: quiet.pageChanged,
+      generation: quiet.generation,
+      ...(listed?.moreCursor === undefined ? {} : { more_cursor: listed.moreCursor }),
+      ...(method === undefined ? {} : { method }),
+      ...(newTab === null ? {} : { new_tab: newTab }),
+      ...(dialog === undefined ? {} : { dialog: dialog.type }),
+    },
+  };
+}
+
+// The shared steps (quiet.ts, runSteps), then the result. A dialog returns the act at
+// once with the dialog (spec 17.3, Dialogs, items 3 and 8).
+export async function actOn(
+  session: CdpSession,
+  call: ToolCall,
+  steps: () => Promise<ActMethod | void>,
+): Promise<ActBody> {
+  const { quiet, method } = await runSteps(session, call, steps);
+  return actResult(call, call.args.tab_id as number, quiet, method);
+}
+
+// click, double_click, right_click, and hover (spec 17.3, Click, item 4): the path to
+// the hit-tested center, then `clicks` pairs of press and release. hover sends only
+// the path.
+function mouseAction(button: MouseButton, clicks: number): ActStep {
+  return (session, call) => {
+    const tabId = call.args.tab_id as number;
+    const modifiers = modifierMask(call.args.modifiers);
+    const aim = aimOf(tabId, call.args);
+    return actOn(session, call, async () => {
+      await clickAt(session, tabId, await aim(session), { button, clicks, modifiers });
+    });
+  };
+}
+
+// The name of a target in a fix: its ref, or the node at a point.
+function nameOf(target: Target): string {
+  return target.ref ?? "The node at the point";
+}
+
+// D33 (spec 17.3, Type and key, item 1).
+function useTypeSecretError(): ProtocolError {
+  return {
+    code: "use_type_secret",
+    message: "The target is a password field.",
+    fix: "This is a password field. Ask the user to type the password.",
+    source: "builtin",
+  };
+}
+
+// D34 (spec 17.3, Type and key, item 2, and Select, UC37): the fix names the role and
+// find. A node that came after the last read has no role here, so it is `none`, and
+// the fix names no page text.
+function wrongNodeError(name: string, role: string | undefined, none: string, needs: string): ProtocolError {
+  const what = role === undefined ? none : `${/^[aeiou]/i.test(role) ? "an" : "a"} ${role}`;
+  return {
+    code: "bad_args",
+    message: `${name} is ${what}.`,
+    fix: `${name} is ${what}. ${needs} Call find to get one.`,
+    source: "builtin",
+  };
+}
+
+// D44 (spec 17.3, Click, item 5).
+function readOnlyError(name: string): ProtocolError {
+  return {
+    code: "bad_args",
+    message: `${name} is read only.`,
+    fix: `${name} is read only. Call find to get another field.`,
+    source: "builtin",
+  };
+}
+
+// The input types of HTML that are not a text field (spec 17.3, Type and key, item 2,
+// and the record of #175). An INPUT with another type, also one that HTML does not
+// know, as `datetime`, is a text box (the HTML rule).
+const NOT_TEXT_TYPES = new Set([
+  "hidden",
+  "password",
+  "checkbox",
+  "radio",
+  "file",
+  "submit",
+  "image",
+  "reset",
+  "button",
+  "range",
+  "color",
+  "date",
+  "month",
+  "week",
+  "time",
+  "datetime-local",
+]);
+
+// The checks of a type target before any key (spec 17.3, Type and key, items 1 to 3,
+// and Click, item 5). DOM.describeNode needs no DOM.enable, and gives the `type` as
+// the page wrote it, so the password check ignores case (the I6 record). Each `type`
+// pair counts, because a namespaced one can come first (the record of #175). A
+// password field sets `masked` on the response, so the audit line says that the text
+// was for one. A point has the tree state of its hit node, as a ref has its own. A
+// text field is a text INPUT, a TEXTAREA, or a node with contenteditable. A field is
+// disabled or read only by the tree state, and a text INPUT or a TEXTAREA also by its
+// DOM attribute.
+async function checkField(session: CdpSession, call: ToolCall, target: Target, node: NodeRef): Promise<void> {
+  const tabId = call.args.tab_id as number;
+  const described = await describe(session, tabId, node);
+  const tag = text(described.nodeName).toUpperCase();
+  const types = attributesOf(described, "type").map((type) => type.toLowerCase());
+  if (tag === "INPUT" && types.includes("password")) {
+    call.masked = true;
+    throw new ToolError(useTypeSecretError());
+  }
+  const state = target.state ?? rowOf(tabId, node.sessionId, node.backendNodeId)?.state ?? [];
+  const formField = (tag === "INPUT" && !types.some((type) => NOT_TEXT_TYPES.has(type))) || tag === "TEXTAREA";
+  if (state.includes("disabled") || (formField && attributeOf(described, "disabled") !== undefined)) {
+    throw new ToolError(disabledError(nameOf(target)));
+  }
+  const editable = attributeOf(described, "contenteditable")?.toLowerCase();
+  if (!formField && (editable === undefined || editable === "false")) {
+    const role = target.role ?? nodeOf(tabId, node.sessionId, node.backendNodeId)?.role;
+    throw new ToolError(wrongNodeError(nameOf(target), role, "not a text field", "type needs a textbox."));
+  }
+  if (state.includes("readonly") || (formField && attributeOf(described, "readonly") !== undefined)) {
+    throw new ToolError(readOnlyError(nameOf(target)));
+  }
+}
+
+// The focus of a ref target: the box, the scroll, and the hit test, then DOM.focus in
+// the session of the node. Key events go to the top session (spec 17.3, Frames).
+async function focusRef(session: CdpSession, tabId: number, target: Target): Promise<void> {
+  await focusNode(session, tabId, (await target.aim(session)).node);
+}
+
+// DOM.focus goes to the session of the node, and the key events after it to the top
+// session (spec 17.3, Frames).
+async function focusNode(session: CdpSession, tabId: number, node: NodeRef): Promise<void> {
+  await session.send(tabId, "DOM.focus", { backendNodeId: node.backendNodeId }, node.sessionId);
+}
+
+// type (spec 17.3, Type and key, items 1 to 4): the checks of the node, then a ref
+// gets DOM.focus, and a point is clicked, and the text goes to the focused node. The
+// disabled check is in checkField, after the password check, so a disabled password
+// field also gives use_type_secret (the record of #175).
+const typeAction: ActStep = (session, call) => {
+  const tabId = call.args.tab_id as number;
+  const value = text(call.args.text);
+  const target = targetOf(tabId, call.args, { checkDisabled: false });
+  return actOn(session, call, async () => {
+    if (target.node !== undefined) {
+      await checkField(session, call, target, target.node);
+      await focusRef(session, tabId, target);
+    } else {
+      const { at, node } = await target.aim(session);
+      await checkField(session, call, target, node);
+      await clickAt(session, tabId, at);
+    }
+    await typeText(session, tabId, value);
+  });
+};
+
+// The focused node of a key with no target is not known (the record of #175).
+function focusUnknownError(): ProtocolError {
+  return {
+    code: "bad_args",
+    message: "LBA cannot find the focused node.",
+    fix: "LBA cannot find the focused node. Use key with a ref or a point.",
+    source: "builtin",
+  };
+}
+
+// The frames that the focused nodes of a unit own, other than its root: no frame when
+// the focus is on a node of the document itself.
+async function focusedFrames(session: CdpSession, tabId: number, sessionId: string | undefined, focused: AXNode[]): Promise<string[]> {
+  const frames: string[] = [];
+  for (const { parentId, backendDOMNodeId } of focused) {
+    if (parentId === undefined || backendDOMNodeId === undefined) continue;
+    const frameId = text((await describe(session, tabId, { sessionId, backendNodeId: backendDOMNodeId })).frameId);
+    if (frameId !== "") frames.push(frameId);
+  }
+  return frames;
+}
+
+// The guard of the frame of the focused node, before the first key event of key
+// (spec 17.3, Guard, item 1): key events on the top session go to the frame that has
+// the focus (the I3 record), also after the DOM.focus of a ref that owns a frame. A
+// frame of another site has a frame session (I3), so with each frame session on a
+// loopback host, nothing goes out. Else the walk from the top tree to the focused frame
+// is the one of the record of #175, item 11. A same-process frame is a unit of the read
+// of its own (#164), so the walk goes on into it too.
+async function guardFocus(session: CdpSession, tabId: number): Promise<void> {
+  const sessions = stateOf(tabId)?.sessions.values() ?? [];
+  if ([...sessions].every(({ frameId }) => localFrame(tabId, frameId))) return;
+  const { units } = await readNodes(session, tabId);
+  let unit: UnitTree | undefined = units[0];
+  // A frame owner leads to another unit, so the walk has at most one step for each.
+  for (let step = 0; unit !== undefined && step < units.length; step++) {
+    const focused = unit.nodes.filter((node) => hasState(node, "focused"));
+    const frames = await focusedFrames(session, tabId, unit.sessionId, focused);
+    for (const frameId of frames) guardFrame(tabId, frameId);
+    if (frames.length === 0 && focused.length > 0) return;
+    if (frames.length !== 1) break;
+    unit = units.find((entry) => entry.frameId === frames[0]);
+  }
+  throw new ToolError(focusUnknownError());
+}
+
+// key (spec 17.3, Type and key, item 5): a ref gets the focus, a point is clicked, and
+// the key goes to the focused node, after the guard of its frame. On macOS the keyDown
+// has the editing command of the chord.
+const keyAction: ActStep = (session, call) => {
+  const tabId = call.args.tab_id as number;
+  const modifiers = modifierMask(call.args.modifiers);
+  const key = keyOf(text(call.args.key));
+  const commands = onMac() ? commandsOf(key.code, modifiers) : [];
+  const target = call.args.ref === undefined && call.args.point === undefined ? undefined : targetOf(tabId, call.args);
+  return actOn(session, call, async () => {
+    if (target?.node !== undefined) await focusRef(session, tabId, target);
+    else if (target !== undefined) await clickAt(session, tabId, (await target.aim(session)).at);
+    await guardFocus(session, tabId);
+    await pressKey(session, tabId, key, modifiers, commands);
+  });
+};
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+// The wheel point of scroll by dx and dy: `point`, or the center of the viewport. It
+// gets the checks of a point target, so a wheel over a frame of another site is refused.
+async function wheelPoint(session: CdpSession, tabId: number, point: Point | undefined): Promise<Point> {
+  const view = await viewportOf(session, tabId);
+  const at = point ?? { x: Math.floor(view.width / 2), y: Math.floor(view.height / 2) };
+  await guardPoint(session, tabId, at, view);
+  return at;
+}
+
+// scroll (spec 18, item 8): with a ref, the wheel steps of #131 toward the node, and
+// DOM.scrollIntoViewIfNeeded with method fallback after WHEEL_STEPS or when another node
+// is at its center (scrollRef). A scroll does not act on the node, so a disabled ref
+// scrolls too. With dx and dy, wheel steps of at
+// most WHEEL_DELTA px at the wheel point. A step can bring a frame of another site
+// under the point, and such a frame has its own session (the I3 record), so on a tab
+// with frame sessions each step gets the checks of the point again, WHEEL_PAUSE_MS after
+// the step before, so that its scroll shows in the hit test.
+const scrollAction: ActStep = (session, call) => {
+  const tabId = call.args.tab_id as number;
+  const { ref } = call.args;
+  if (typeof ref === "string") {
+    const { node } = refTarget(tabId, ref);
+    return actOn(session, call, async () => ((await scrollRef(session, tabId, ref, node)) ? "fallback" : undefined));
+  }
+  const point = call.args.point === undefined ? undefined : cssPoint(tabId, call.args.point);
+  const dx = (call.args.dx as number | undefined) ?? 0;
+  const dy = (call.args.dy as number | undefined) ?? 0;
+  return actOn(session, call, async () => {
+    const at = await wheelPoint(session, tabId, point);
+    for (const [index, [deltaX, deltaY]] of wheelSteps(dx, dy).entries()) {
+      if (index > 0 && hasFrameSessions(tabId)) {
+        await sleep(WHEEL_PAUSE_MS);
+        await guardPoint(session, tabId, at);
+      }
+      await wheelAt(session, tabId, at, deltaX, deltaY);
+    }
+  });
+};
+
+// A <select> option with a label or a value that is not on the list (spec 17.3, Select).
+function noOptionError(): ProtocolError {
+  return {
+    code: "bad_args",
+    message: "No option has that label.",
+    fix: "No option has that label. Call read_page with filter all.",
+    source: "builtin",
+  };
+}
+
+// An option that type-ahead cannot single out: it has no label, or another option has
+// the same label in any case, because type-ahead ignores case, or the same first
+// code points that the tree keeps of a value, because the check of the tree could not
+// tell them apart.
+function untypableError(ref: string): ProtocolError {
+  return {
+    code: "bad_args",
+    message: "Type-ahead cannot choose that option.",
+    fix: `That option of ${ref} has no label, or another option has the same label. Tell the user.`,
+    source: "builtin",
+  };
+}
+
+// The tree shows another value after the type-ahead.
+function notChosenError(ref: string): ProtocolError {
+  return {
+    code: "bad_args",
+    message: `${ref} shows another option.`,
+    fix: `${ref} did not take that option. Call read_page with filter all.`,
+    source: "builtin",
+  };
+}
+
+// The value of the <select> in the stored tree, or undefined for a node that is no
+// longer in the tree, as after a navigation by its change handler, or a list box, which
+// has no value.
+function shownValue(tabId: number, node: NodeRef): string | undefined {
+  const row = rowOf(tabId, node.sessionId, node.backendNodeId);
+  return row?.role === "combobox" ? (row.value ?? "") : undefined;
+}
+
+// A value of the tree shows a label. The tree cuts a value before its white space
+// collapses (spec 17.3, Results, item 1), so a cut value shows the start of the label.
+function showsLabel(value: string, label: string): boolean {
+  const shown = collapse(value);
+  return mayBeCut(value) ? label.startsWith(shown) : shown === label;
+}
+
+// select (spec 17.3, Select, D13, and the I8 record): the node must be a <select> with
+// an option of that label or value, which type-ahead can single out. Then DOM.focus in
+// the session of the node, and a key press for each character of the label on the top
+// session (type-ahead), unless the tree shows that option already: type-ahead moves
+// off the current option at the first key, as for a one-letter label. Before the focus
+// of a select that types, it waits for the rest of the type-ahead pause since the last
+// key press on the tab, so the keys start a new text and do not continue the text of an
+// act just before (the record of #199). The wait comes before the focus, so the page
+// cannot move the focus between the focus and the keys. The row of select has no box,
+// scroll, or hit test. After the quiet wait, the stored tree must show the label.
+const selectAction: ActStep = async (session, call) => {
+  const tabId = call.args.tab_id as number;
+  const target = targetOf(tabId, call.args); // select takes a ref only (the daemon checks it).
+  const ref = target.ref!;
+  const node = target.node!;
+  const wanted = text(call.args.option);
+  let label = "";
+  const body = await actOn(session, call, async () => {
+    // The options are children of the <select>, so the read does not pierce.
+    const described = await describe(session, tabId, node, true, false);
+    if (text(described.nodeName).toUpperCase() !== "SELECT") {
+      throw new ToolError(wrongNodeError(ref, target.role, "not a select list", "select needs a <select> list."));
+    }
+    const options = optionsOf(described);
+    const option = options.find((entry) => entry.label === wanted || entry.value === wanted);
+    if (option === undefined) throw new ToolError(noOptionError());
+    const key = (entry: { label: string }): string => cutValue(entry.label.toLowerCase());
+    if (option.label === "" || options.some((other) => other !== option && key(other) === key(option))) {
+      throw new ToolError(untypableError(ref));
+    }
+    label = option.label;
+    const before = shownValue(tabId, node);
+    const types = before === undefined || !showsLabel(before, label);
+    const left = types ? typeAheadLeft(tabId) : 0;
+    if (left > 0) await sleep(left);
+    await focusNode(session, tabId, node);
+    if (types) await pressText(session, tabId, label);
+    return "keys";
+  });
+  // With no dialog, the steps ran to their end and set the label.
+  const after = body.result.dialog === undefined ? shownValue(tabId, node) : undefined;
+  if (after !== undefined && !showsLabel(after, label)) throw new ToolError(notChosenError(ref));
+  return body;
+};
+
+// A scroll for the target moved the source of a drag out of view, or a source point.
+function apartError(): ProtocolError {
+  return {
+    code: "bad_args",
+    message: "The two ends of the drag are not in view together.",
+    fix: "The two ends of the drag are not in view together. Drag to a target that is in view with the source.",
+    source: "builtin",
+  };
+}
+
+// drag (spec 17.3, Drag, D15, and the I7 record): both ends get the checks of a target
+// and the box, the scroll, and the hit test before any input (#131). A scroll for the
+// target moves the source, so the source is aimed again then, with no scroll of its
+// own, so the page does not move back. Then the path to the source, the press, the
+// moves with the button down, and the release at the target.
+const dragAction: ActStep = (session, call) => {
+  const tabId = call.args.tab_id as number;
+  const from = targetOf(tabId, call.args);
+  const to = targetOf(tabId, { ref: call.args.to_ref, point: call.args.to_point });
+  return actOn(session, call, async () => {
+    let start = (await from.aim(session)).at;
+    const end = await to.aim(session);
+    if (end.moved) {
+      if (from.ref === undefined) throw new ToolError(apartError());
+      start = (await aimRef(session, tabId, from.ref, from.node!, { scroll: false, outOfView: apartError() })).at;
+    }
+    await dragTo(session, tabId, start, end.at);
+  });
+};
+
+// The answer to a JavaScript dialog (spec 17.3, Dialogs, item 5). No focus emulation,
+// because Page.handleJavaScriptDialog is a browser command (Click, item 1). Then the
+// input reply of the act that met the dialog, if one is out, and the quiet wait. A
+// dialog that Chrome did not report, as one open before Page.enable or at a detach, is
+// a mark, and withCall returns dialog_open for it before this step (items 7 and 9).
+const answerDialog: ActStep = async (session, call) => {
+  const tabId = call.args.tab_id as number;
+  if (dialogOf(tabId) === null) throw new ToolError(noDialogError());
+  const mark = quietMark(tabId);
+  const reply = takeReply(tabId); // Before the answer, because the closed event drops it.
+  const prompt = typeof call.args.text === "string" ? { promptText: call.args.text } : {};
+  try {
+    await session.send(tabId, "Page.handleJavaScriptDialog", { accept: call.args.accept === true, ...prompt });
+  } catch (thrown) {
+    // Chrome has no dialog, as when the person answered it first: the state is stale.
+    if (thrown instanceof ToolError && isNoDialog(thrown.error)) dialogClosed(tabId);
+    // Any other failure leaves the dialog open, so the next act dialog waits for the reply.
+    else if (reply !== undefined && dialogOf(tabId) !== null) keepReply(tabId, reply);
+    throw thrown;
+  }
+  // The reply means that the dialog closed, and its closed event can come later.
+  dialogClosed(tabId);
+  // A page can open the next dialog before the reply of its input comes. A failure of
+  // the reply belongs to the act that sent it, and a detach meets the quiet wait too.
+  const raced = await raceDialog(tabId, Promise.resolve(reply).catch(() => undefined));
+  const quiet = "dialog" in raced ? withDialog(tabId, raced.dialog) : await quietWait(session, tabId, quietLimit(call), mark);
+  return actResult(call, tabId, quiet);
+};
+
+const ACTIONS: Record<string, ActStep> = {
+  click: mouseAction("left", 1),
+  double_click: mouseAction("left", 2),
+  right_click: mouseAction("right", 1),
+  hover: mouseAction("left", 0),
+  type: typeAction,
+  key: keyAction,
+  scroll: scrollAction,
+  select: selectAction,
+  drag: dragAction,
+  dialog: answerDialog,
+};
+
+export const act: ToolHandler = (call) =>
+  withCall(call, async (session) => {
+    const action = text(call.args.action);
+    if (!Object.hasOwn(ACTIONS, action)) throw new ToolError(noActionError(action));
+    return ACTIONS[action](session, call);
+  });

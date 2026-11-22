@@ -1,0 +1,6 @@
+{"step":1,"kind":"wait","name":"/gate/out/g1/t4-decline.go","status":"waiting","detail":"/gate/out/g1/t4-decline.go"}
+{"step":1,"kind":"wait","name":"/gate/out/g1/t4-decline.go","status":"resumed","detail":"/gate/out/g1/t4-decline.go"}
+{"step":2,"kind":"call","name":"browser_launch","id":3,"status":"result","is_error":true,"text":"{\"events\":[],\"code\":\"bind_declined\",\"message\":\"The user declined the browser Profile 1.\",\"fix\":\"Ask the user to confirm the prompt.\",\"source\":\"user\"}"}
+{"step":3,"kind":"wait","name":"/gate/out/g1/t4-decline.done","status":"waiting","detail":"/gate/out/g1/t4-decline.done"}
+{"step":3,"kind":"wait","name":"/gate/out/g1/t4-decline.done","status":"resumed","detail":"/gate/out/g1/t4-decline.done"}
+{"kind":"end","steps":3,"answered":3,"missing":0,"exit_code":0}

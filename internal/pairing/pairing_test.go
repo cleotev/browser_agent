@@ -319,7 +319,7 @@ func TestUpsertDropsBothConflicts(t *testing.T) {
 	wantRecords(t, s, next)
 }
 
-func TestUpsertSamePairNoWrite(t *testing.T) {
+func TestUpsertSamePairSameLabelNoWrite(t *testing.T) {
 	s := newStore(t)
 	upsert(t, s, recA)
 	before := readBytes(t, s.path)
@@ -327,9 +327,7 @@ func TestUpsertSamePairNoWrite(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stat: %v", err)
 	}
-	relabeled := recA
-	relabeled.Label = "New label"
-	upsert(t, s, relabeled)
+	upsert(t, s, recA)
 	if got := readBytes(t, s.path); !bytes.Equal(got, before) {
 		t.Errorf("file changed:\n%s", got)
 	}
@@ -340,6 +338,50 @@ func TestUpsertSamePairNoWrite(t *testing.T) {
 	if !os.SameFile(beforeInfo, afterInfo) { // A rename gives a new file.
 		t.Error("file was replaced")
 	}
+}
+
+// TestUpsertSamePairNewLabelWrites shows spec 17.3 (Profile pick, item 4): a new
+// label is a change, so the record is replaced and moves to the end of the list.
+func TestUpsertSamePairNewLabelWrites(t *testing.T) {
+	s := newStore(t)
+	upsert(t, s, recA, recB)
+	beforeInfo, err := os.Stat(s.path)
+	if err != nil {
+		t.Fatalf("stat: %v", err)
+	}
+	relabeled := recA
+	relabeled.Label = "New label"
+	upsert(t, s, relabeled)
+	wantRecords(t, s, recB, relabeled)
+	wantMode(t, s.path, 0o600)
+	afterInfo, err := os.Stat(s.path)
+	if err != nil {
+		t.Fatalf("stat: %v", err)
+	}
+	if os.SameFile(beforeInfo, afterInfo) { // A rename gives a new file.
+		t.Error("file was not replaced")
+	}
+}
+
+// TestConfirmKeepsStoredLabel shows spec 17.3 (Profile pick, item 10): a confirm
+// keeps the label of the stored record of its directory, read under the lock, also
+// for a new browser_id, and a directory with no record takes the label of r.
+func TestConfirmKeepsStoredLabel(t *testing.T) {
+	s := newStore(t)
+	upsert(t, s, recA, recB)
+	reinstall := Record{BrowserID: "id-c", Label: "Person 1", ProfileDirectory: recA.ProfileDirectory}
+	if err := s.Confirm(t.Context(), reinstall); err != nil {
+		t.Fatalf("Confirm: %v", err)
+	}
+	kept := reinstall
+	kept.Label = recA.Label
+	wantRecords(t, s, recB, kept)
+
+	fresh := Record{BrowserID: "id-d", Label: "Test", ProfileDirectory: "Profile 2"}
+	if err := s.Confirm(t.Context(), fresh); err != nil {
+		t.Fatalf("Confirm: %v", err)
+	}
+	wantRecords(t, s, recB, kept, fresh)
 }
 
 func TestUpsertFileMode(t *testing.T) {

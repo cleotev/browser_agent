@@ -1,0 +1,1 @@
+[{"wait_file":"/gate/out/g1/t4-decline.go","timeout":"30s"},{"call":"browser_launch","args":{"profile":"Profile 1"},"timeout":"60s"},{"wait_file":"/gate/out/g1/t4-decline.done","timeout":"180s"}]

@@ -43,6 +43,7 @@ const seamString = "LBA_TEST_CHROME_HOME"
 // harnessStrings must stay out of a release lba.
 var harnessStrings = []string{
 	"CFFIXED_USER_HOME", "--remote-debugging", "--enable-unsafe-extension-debugging", seamString,
+	"KeychainKeyProviderUserDataDirProtection", // The key flag of a flagged run (#196).
 }
 
 // bannedLine reports why a line can stop a program by name, or returns "".
@@ -65,7 +66,8 @@ func bannedLine(line string) string {
 }
 
 // scan returns one entry for each banned line under test/ and cmd/ and in the
-// Makefile. It walks the file system, so a file that is not committed counts.
+// Makefile. It walks the file system, so a file that is not committed counts. A .md
+// file counts too, because a person or a gate subagent can copy a step from it.
 func scan(root string) ([]string, error) {
 	return scanWith(root, func(_, line string) string { return bannedLine(line) })
 }
@@ -135,6 +137,12 @@ func TestBannedLine(t *testing.T) {
 		{"osascript -e '" + quitWord + " app id \"com.google" + ".Chrome\"'", true},
 		{signalWord + " -TERM $(" + listWord + " -x " + chrome + ")", true},
 		{listWord + " -x x | xargs " + signalWord, true},
+		// A record line with the step ID and the Chrome name stays banned: a change of
+		// the line clears it, not a narrower rule.
+		{"- PROMPT-" + strings.ToUpper(quitWord) + ": `prompt" + quitWord + ".after` had pid 40306 with the name `Google" + " Chrome`.", true},
+		{"Application(" + chrome + ")." + quitWord + "()", true},
+		{"eventID: AEEventID(kAE" + strings.ToUpper(quitWord[:1]) + quitWord[1:] + "Application), target: NSAppleEventDescriptor(bundleIdentifier: \"com.google" + ".Chrome\")", true},
+		{quitWord + "Chrome(" + chrome + ")", true},
 
 		{"", false},
 		{"kill -TERM 123", false},
@@ -144,6 +152,7 @@ func TestBannedLine(t *testing.T) {
 		{"press <pid> --menu --name " + strings.ToUpper(quitWord[:1]) + quitWord[1:], false},
 		{"Stop Chrome only by pid. Never signal or " + quitWord + " a program by its name.", false},
 		{`tell application "Finder"`, false},
+		{"- PROMPT-" + strings.ToUpper(quitWord) + ": `prompt" + quitWord + ".after` had pid 40306 with the exact process name of Chrome.", false},
 	} {
 		t.Run(tc.line, func(t *testing.T) {
 			if got := bannedLine(tc.line) != ""; got != tc.banned {
@@ -177,6 +186,7 @@ func TestScanFindsPlantedWord(t *testing.T) {
 		"test/gate/bin/uidrive": byNameWord + "\n", // A built program is not source.
 		"test/gate/clean.sh":    "kill -TERM \"$pid\"\n",
 		"internal/x.go":         byNameWord + "\n", // Outside the walk.
+		"test/acceptance/M9.md": "# Record\n\n```sh\nosascript -e '" + quitWord + " app \"Google" + " Chrome\"'\n```\n",
 	})
 	got, err := scan(root)
 	if err != nil {
@@ -187,6 +197,7 @@ func TestScanFindsPlantedWord(t *testing.T) {
 		"cmd/lba/a.go:2: " + byPatternWord,
 		"test/deep/er/b.md:3: " + byNameWord,
 		"test/gate/run.sh:3: a script aimed at the Chrome name",
+		"test/acceptance/M9.md:4: " + quitWord + " with the Chrome name",
 	}
 	slices.Sort(got)
 	slices.Sort(want)

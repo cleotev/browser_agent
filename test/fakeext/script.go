@@ -21,14 +21,16 @@ const launchTool = "browser_launch"
 // Reply is one scripted answer to a tool or a control. The zero Reply is the
 // default answer.
 type Reply struct {
-	Fixture string            `json:"fixture,omitempty"` // Default: the tool name.
-	Result  json.RawMessage   `json:"result,omitempty"`  // Full inline result.
-	Patch   json.RawMessage   `json:"patch,omitempty"`   // RFC 7386, on a fixture only.
-	Error   *proto.Error      `json:"error,omitempty"`
-	CDP     []string          `json:"cdp,omitempty"`
-	Delay   string            `json:"delay,omitempty"` // time.ParseDuration.
-	Hold    bool              `json:"hold,omitempty"`  // Send no response.
-	Events  []json.RawMessage `json:"events,omitempty"`
+	Fixture string             `json:"fixture,omitempty"` // Default: the tool name.
+	Result  json.RawMessage    `json:"result,omitempty"`  // Full inline result.
+	Patch   json.RawMessage    `json:"patch,omitempty"`   // RFC 7386, on a fixture only.
+	Error   *proto.Error       `json:"error,omitempty"`
+	Page    *proto.FailurePage `json:"page,omitempty"` // The failure page of spec 17.3, with an error only.
+	Masked  *bool              `json:"masked,omitempty"`
+	CDP     []string           `json:"cdp,omitempty"`
+	Delay   string             `json:"delay,omitempty"` // time.ParseDuration.
+	Hold    bool               `json:"hold,omitempty"`  // Send no response.
+	Events  []json.RawMessage  `json:"events,omitempty"`
 }
 
 // Script sets what the fake extension says. A queue of replies is consumed in
@@ -123,6 +125,10 @@ func checkReply(r Reply, control bool) error {
 		return errors.New("fixture with result or error")
 	case r.Hold && (hasResult || hasError):
 		return errors.New("hold with result or error")
+	case r.Page != nil && !hasError:
+		return errors.New("page with no error")
+	case control && (r.Page != nil || r.Masked != nil):
+		return errors.New("page or masked on a control")
 	case control && r.Fixture != "":
 		return errors.New("fixture on a control")
 	case control && len(r.Patch) > 0:

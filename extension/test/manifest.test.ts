@@ -6,7 +6,26 @@ import { test } from "node:test";
 import { EXT_DIR, readJson, REPO_DIR, withTempDir } from "./support.ts";
 
 const BANNED_KEYS = ["web_accessible_resources", "externally_connectable", "content_scripts", "host_permissions"];
-const M1_PERMISSIONS = ["debugger", "nativeMessaging", "tabs", "tabGroups", "sidePanel", "storage", "alarms"];
+// M2.1 adds webNavigation for the new-tab rule (spec 17.3, New tabs, D45), and
+// contextMenus for the toolbar menu item of Stop (spec 17.3, Stop, item 1).
+const PERMISSIONS = [
+  "debugger",
+  "nativeMessaging",
+  "tabs",
+  "tabGroups",
+  "sidePanel",
+  "storage",
+  "alarms",
+  "webNavigation",
+  "contextMenus",
+];
+// The command of the kill switch (spec 17.3, Stop, item 1, D25).
+const COMMANDS = {
+  "stop-agent": {
+    suggested_key: { default: "Alt+Shift+S", mac: "MacCtrl+Shift+S" },
+    description: "Stop agent",
+  },
+};
 
 function bannedKeys(manifest: object) {
   return BANNED_KEYS.filter((key) => key in manifest);
@@ -57,8 +76,14 @@ test("manifest.json has no banned key", () => {
   assert.deepEqual(bannedKeys(manifest()), []);
 });
 
-test("manifest.json has the exact M1 permissions", () => {
-  assert.deepEqual(manifest().permissions, M1_PERMISSIONS);
+test("manifest.json has the exact M2.1 permissions", () => {
+  assert.deepEqual(manifest().permissions, PERMISSIONS);
+});
+
+test("manifest.json has the stop-agent command with its suggested keys, and still no banned key", () => {
+  const m = manifest();
+  assert.deepEqual(m.commands, COMMANDS);
+  assert.deepEqual(bannedKeys(m), []);
 });
 
 test("manifest.json fields match the contract", () => {
