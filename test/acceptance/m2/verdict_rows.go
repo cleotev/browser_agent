@@ -42,7 +42,8 @@ const (
 	// the navigate away shows the text of the call.
 	uc42Text = "LBA-PANEL-TEXT-1"
 	// The link of https://example.com/ that UC39 needs, and its href, G1_HREF of
-	// m2_chrome.sh. No tool result gives an href, so the row checks the name (#200).
+	// m2_chrome.sh. No tool result gives an href, so the row checks the name (#200). The
+	// frame wait of UC27 in m2_chrome.sh waits for the same name (#226).
 	uc39Link = "Learn more"
 	UC39Href = "https://iana.org/help/example-domains"
 
@@ -1136,7 +1137,8 @@ func rowUC24(e *rowEvidence) []string {
 	return []string{fmt.Sprintf("tab %d, opened before tab %d, got a trusted click", tab.TabID, other.TabID)}
 }
 
-// UC27: the guard on a page and on a frame that are not loopback.
+// UC27: the guard on a page and on a frame that are not loopback. The frame wait is the
+// sync point before the read of the frame, so it must give met: true (#226).
 func rowUC27(e *rowEvidence) []string {
 	c, ok := e.calls("uc27")
 	calls, okAudit := e.audit("uc27")
@@ -1145,6 +1147,10 @@ func rowUC27(e *rowEvidence) []string {
 	}
 	if b, ok := c.ok("exread"); ok && (len(b.items()) == 0 || !b.Page.Untrusted) {
 		e.fail("read_page of https://example.com/ gave %d items, untrusted %t, want items", len(b.items()), b.Page.Untrusted)
+	}
+	wait, ok := c.ok("ffwait")
+	if ok && wait.met() != "true" {
+		e.fail("wait_for ffwait gave met %s after %d ms, want met true", wait.met(), wait.Result.WaitedMS)
 	}
 	if b, ok := c.ok("ffread"); ok && (len(b.items()) == 0 || b.items()[0].Frame == "") {
 		e.fail("read_page of frame_foreign.html has no item of the frame first")
@@ -1155,7 +1161,8 @@ func rowUC27(e *rowEvidence) []string {
 		}
 	}
 	noInput(e, "uc27", calls, "act", 2)
-	return []string{"act on https://example.com/ and on its frame gave site_not_allowed, builtin, with the fix", "no Input command", "read_page gave items there"}
+	return []string{"act on https://example.com/ and on its frame gave site_not_allowed, builtin, with the fix", "no Input command", "read_page gave items there",
+		fmt.Sprintf("the wait for %s in the frame met after %d ms", c.list.args("ffwait").text("value"), wait.Result.WaitedMS)}
 }
 
 // UC37: type and select on a node of another kind give bad_args and no input.

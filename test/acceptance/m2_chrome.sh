@@ -34,7 +34,8 @@
 #   UC22   an old ref after a navigate: stale_ref
 #   UC23   a click of the covered Buy: covered, Cookie banner, no click
 #   UC24   a click on a tab that is not in front
-#   UC27   act on https://example.com/ and on its frame in frame_foreign.html: site_not_allowed
+#   UC27   act on https://example.com/ and on its frame in frame_foreign.html: site_not_allowed,
+#          after a wait for the link Learn more of the frame
 #   UC37   type on a button and select on a textbox: bad_args with the role
 #   UC38   an empty read_page and a find with no match: empty lists with a hint
 #   UC39   navigate on https://example.com/ to the href of its link Learn more: direct
@@ -56,6 +57,13 @@
 # https://example.com/ has no <a> now (its script /s.js adds the link), and no tool result
 # gives an href. The verdict checks that the live read has the link Learn more.
 # test/README.md has the record.
+#
+# UC27 (changed 2026-11-21, #226): the frame wait ffwait waits for the text Learn more, the
+# name of the link that /s.js of https://example.com/ adds. The page has the text Example
+# Domain only in its title now, and wait_for does not read a title, so the old wait gave
+# met: false after 15 s. The top page has no text Learn more, so the wait meets only when a
+# read has the frame and its link. The verdict fails the row when the wait does not give
+# met: true. test/README.md has the record.
 #
 # A dry run (--dry-run, or GATE_DRY_RUN=1 with no argument) prints the PREREQ lines, the
 # CALLS line of each probe, and the STEP lines, and runs no tool. The lists show <port>,
@@ -339,7 +347,7 @@ g1_list() {
     uc27)
       m2_join "$(m2_open https://example.com/ ex)" "$(m2_read exread ex)" "$(m2_on exact exread 0 "$click" ex)" \
         "$(m2_open "$(m2_page frame_foreign.html)" ff)" \
-        "$(m2_wait ffwait '"until":"text","value":"Example Domain","timeout_ms":15000' ff)" \
+        "$(m2_wait ffwait '"until":"text","value":"Learn more","timeout_ms":15000' ff)" \
         "$(m2_read ffread ff)" "$(m2_on ffact ffread 0 "$click" ff)"
       ;;
     uc37)
