@@ -113,7 +113,7 @@ func TestCC2Reasons(t *testing.T) {
 			want: "returned timeout, want dialog_open"},
 		// A mark with no dialog, which Chrome did not report, gives dialog_open with no page.
 		{name: "read before on a mark", step: 4, line: callLine(4, "read_page",
-			cc2Failure("dialog_open", "Ask the user to answer the dialog in Chrome. The side panel names the tab. Then call again.", "")),
+			cc2Failure("dialog_open", cc7AskFix, "")),
 			want: `the read_page before the answer returned dialog_open with dialog "", want confirm`},
 		// The answer: the minimal payload, and a success.
 		{name: "answer with text", file: CC2CallsFile, old: answer,

@@ -356,8 +356,7 @@ export async function dialogOpenError(call: ToolCall, tabId: number, dialog: Fai
   return failureError(dialogAnswer(call, tabId, dialog, await fixesAt(tabId)));
 }
 
-// The answer for a tab with a mark, which only the person can answer. The fix names the
-// side panel, which names the tab (#223).
+// The answer for a tab with a mark, which only the person can answer.
 export function markedError(call: ToolCall, tabId: number): ToolError {
   return failureError(dialogAnswer(call, tabId, dialogMark(tabId), MARK_FIXES));
 }
@@ -443,8 +442,8 @@ export function endForDialog(tabId: number, client: string, dialog: FailureDialo
   if (ending.length === 0) return;
   // One read of the top page for all of them. Each flight is taken now, so that no
   // answer of its handler comes first.
-  const fixes = fixesAt(tabId);
-  for (const [call, { flight }] of ending) flight.finish(fixes.then((set) => dialogAnswer(call, tabId, dialog, set)));
+  const chosen = fixesAt(tabId);
+  for (const [call, { flight }] of ending) flight.finish(chosen.then((fixes) => dialogAnswer(call, tabId, dialog, fixes)));
 }
 
 // The tools that a tab close (UC36) or a detach by Chrome (UC34) ends at once, also

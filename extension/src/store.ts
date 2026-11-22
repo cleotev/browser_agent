@@ -457,7 +457,7 @@ export function takeTabSet(client: string): Promise<TakenSet> {
 export function clearTabSets(): Promise<void> {
   return enqueue(() =>
     chrome.storage.session.remove([
-      STORAGE_KEYS.dialogTabs, // A new worker has no marks.
+      STORAGE_KEYS.dialogTabs, // A title shows only for a tab of a set.
       STORAGE_KEYS.tabSets,
       STORAGE_KEYS.groups,
       STORAGE_KEYS.popups,

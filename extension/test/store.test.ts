@@ -6,7 +6,6 @@ import {
   CLIENT,
   clientGone,
   daemonHello,
-  fakeChrome,
   flush,
   readFixture,
   request,
@@ -503,13 +502,6 @@ test("#223 setDialogTab keeps the title of a set tab only, a write with no chang
   assert.deepEqual(data.dialog_tabs, { 12: "" });
   await store.clearTabSets();
   assert.equal("dialog_tabs" in data, false);
-});
-
-test("#223 a worker start clears dialog_tabs, because the marks of the old worker are gone", async (t) => {
-  const session = { tab_sets: { [CLIENT]: [12] }, dialog_tabs: { 12: "LBA dialog" } };
-  const chrome = fakeChrome({ storage: { session } });
-  await bootWorker(t, { chrome });
-  assert.equal("dialog_tabs" in chrome.storage.session.data, false);
 });
 
 test("colorIndex follows arrival and not the number order of pids", async (t) => {

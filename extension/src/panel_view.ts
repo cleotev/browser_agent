@@ -17,7 +17,7 @@ interface ClientView {
   path: string;
   label: string | null;
   tabs: number;
-  // The title of each tab with a dialog mark (spec 17.3, Dialogs, item 7, #223).
+  // The row text of each tab with a dialog mark (spec 17.3, Dialogs, item 7, #223).
   dialogs: string[];
   popups: string[]; // The host of each tab with no group (spec 17.3, New tabs, D20).
   exited: boolean;

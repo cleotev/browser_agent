@@ -757,7 +757,7 @@ test("raceDialog gives a dialog that is already open at once (#135)", async (t) 
 // --- The mark fix and the panel row (#223, spec 17.3, Dialogs, item 7)
 
 function dialogTabs(env: Env) {
-  return env.chrome.storage.session.data.dialog_tabs;
+  return env.chrome.storage.session.data.dialog_tabs ?? {};
 }
 
 test("#223 a navigate on a tab with the mark of a beforeunload dialog gets the navigate form of the mark fix, and another request the other form", async (t) => {
@@ -819,7 +819,7 @@ test("#223 a mark that goes before its title read returns leaves no row, and a m
   markDialog(TAB);
   dropDialogMark(TAB);
   await flush();
-  assert.deepEqual(dialogTabs(env) ?? {}, {});
+  assert.deepEqual(dialogTabs(env), {});
 
   markDialog(TAB);
   await flush();
