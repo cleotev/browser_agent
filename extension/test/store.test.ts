@@ -553,6 +553,28 @@ test("#223 setDialogTab keeps the title of a set tab only, a write with no chang
   assert.equal("dialog_tabs" in data, false);
 });
 
+// A tab that leaves its set loses its dialog title with it, also while its mark stays in
+// the worker, so no stale entry stays (#223, follow-up in #227).
+test("#223 removeTab and takeTabSet drop the dialog title of each tab that leaves the set, and keep the other titles", async (t) => {
+  const { chrome, mods } = await bootWorker(t);
+  const { store } = mods;
+  const { data } = chrome.storage.session;
+  for (const [client, tabId] of [[CLIENT, 12], [CLIENT, 13], ["777", 14]] as const) {
+    await store.addTab(client, tabId, PLACE);
+    await store.setDialogTab(tabId, `LBA dialog ${tabId}`);
+  }
+  assert.deepEqual(data.dialog_tabs, { 12: "LBA dialog 12", 13: "LBA dialog 13", 14: "LBA dialog 14" });
+
+  assert.equal(await store.removeTab(12), CLIENT);
+  assert.deepEqual(data.dialog_tabs, { 13: "LBA dialog 13", 14: "LBA dialog 14" });
+  assert.deepEqual((await store.takeTabSet(CLIENT)).tabs, [13]);
+  assert.deepEqual(data.dialog_tabs, { 14: "LBA dialog 14" });
+
+  // The mark of a tab in no set writes no new entry.
+  await store.setDialogTab(13, "LBA dialog 13");
+  assert.deepEqual(data.dialog_tabs, { 14: "LBA dialog 14" });
+});
+
 test("colorIndex follows arrival and not the number order of pids", async (t) => {
   const { mods } = await bootWorker(t);
   const { store } = mods;

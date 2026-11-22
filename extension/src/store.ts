@@ -356,27 +356,35 @@ export function addTab(
   });
 }
 
-// The hosts of the tabs that leave the sets, or null when none has one.
-function withoutHosts(popups: Popups, tabIds: number[]): Popups | null {
-  const left = Object.entries(popups).filter(([tabId]) => !tabIds.includes(Number(tabId)));
-  return left.length === Object.keys(popups).length ? null : Object.fromEntries(left);
+// A host or a dialog title, by tab id, without the tabs that leave the sets, or null when
+// none of them has one.
+function withoutTabs(
+  entries: Record<string, string>,
+  tabIds: number[],
+): Record<string, string> | null {
+  const left = Object.entries(entries).filter(([tabId]) => !tabIds.includes(Number(tabId)));
+  return left.length === Object.keys(entries).length ? null : Object.fromEntries(left);
 }
 
+// The host and the dialog title of a tab go with the tab when it leaves its set.
 export function removeTab(tabId: number): Promise<string | null> {
   return enqueue(async () => {
-    const { tab_sets: sets = {}, popups = {} } = await readItems(
-      STORAGE_KEYS.tabSets,
-      STORAGE_KEYS.popups,
-    );
+    const {
+      tab_sets: sets = {},
+      popups = {},
+      dialog_tabs: titles = {},
+    } = await readItems(STORAGE_KEYS.tabSets, STORAGE_KEYS.popups, STORAGE_KEYS.dialogTabs);
     const owner = ownerIn(sets, tabId);
     if (owner === null) return null;
     const tabs = sets[owner].filter((id) => id !== tabId);
     if (tabs.length > 0) sets[owner] = tabs;
     else delete sets[owner];
-    const hosts = withoutHosts(popups, [tabId]);
+    const hosts = withoutTabs(popups, [tabId]);
+    const marks = withoutTabs(titles, [tabId]);
     await chrome.storage.session.set({
       [STORAGE_KEYS.tabSets]: sets,
       ...(hosts === null ? {} : { [STORAGE_KEYS.popups]: hosts }),
+      ...(marks === null ? {} : { [STORAGE_KEYS.dialogTabs]: marks }),
     });
     return owner;
   });
@@ -405,10 +413,10 @@ export function setPopupHost(tabId: number, host: string): Promise<void> {
 }
 
 // The title of a tab with a dialog mark (#223). The owner check shares the step, so a
-// write after the tab left its set, a port loss, or a worker start leaves no entry. The
-// entry of a tab that leaves its set later stays until its mark goes, as the mark stays
-// in the worker. The panel shows only the tabs of a set, so it shows no such entry. A
-// write with no change writes nothing.
+// write after the tab left its set, a port loss, or a worker start leaves no entry. A tab
+// that leaves its set later loses its entry with it (removeTab, takeTabSet), and the mark
+// that stays in the worker writes no new entry, because the tab is in no set. A write
+// with no change writes nothing.
 export function setDialogTab(tabId: number, title: string): Promise<void> {
   return enqueue(async () => {
     const { tab_sets: sets = {}, dialog_tabs: titles = {} } = await readItems(
@@ -449,18 +457,21 @@ export interface TakenSet {
 
 // One step, so that a hello cannot land between the read and the drop. The group ids
 // go out too, because the client's groups get the orphan title (spec 17.3, Orphans). The
-// note of a tab that left a group of the client goes with the set.
+// hosts and the dialog titles of the tabs, and the note of a tab that left a group of the
+// client, go with the set.
 export function takeTabSet(client: string): Promise<TakenSet> {
   return enqueue(async () => {
     const {
       tab_sets: sets = {},
       groups = {},
       popups = {},
+      dialog_tabs: titles = {},
       left_group: left = {},
     } = await readItems(
       STORAGE_KEYS.tabSets,
       STORAGE_KEYS.groups,
       STORAGE_KEYS.popups,
+      STORAGE_KEYS.dialogTabs,
       STORAGE_KEYS.leftGroup,
     );
     const tabs = sets[client];
@@ -470,11 +481,13 @@ export function takeTabSet(client: string): Promise<TakenSet> {
     delete sets[client];
     delete groups[client];
     delete left[client];
-    const hosts = withoutHosts(popups, tabs ?? []);
+    const hosts = withoutTabs(popups, tabs ?? []);
+    const marks = withoutTabs(titles, tabs ?? []);
     await chrome.storage.session.set({
       [STORAGE_KEYS.tabSets]: sets,
       [STORAGE_KEYS.groups]: groups,
       ...(hosts === null ? {} : { [STORAGE_KEYS.popups]: hosts }),
+      ...(marks === null ? {} : { [STORAGE_KEYS.dialogTabs]: marks }),
       ...(note ? { [STORAGE_KEYS.leftGroup]: left } : {}),
     });
     return { tabs: tabs ?? [], groupIds: Object.values(windows ?? {}) };
