@@ -257,6 +257,26 @@ test("#225 the three newest exits keep their records, by exit order and not by k
   assert.equal(await store.addTab("104", 12), false, "a dropped id still stops a late write");
 });
 
+test("#225 an identity is the name and the path: an older exit of the same identity goes, and a different path stays", async (t) => {
+  const env = await bootWorker(t);
+  const { store } = env.mods;
+  const hellos: [string, string, string][] = [
+    ["101", "alpha", "/bin/alpha"],
+    ["102", "bravo", "/bin/bravo"],
+    ["103", "alpha", "/bin/alpha"],
+    ["104", "alpha", "/opt/alpha"],
+  ];
+  for (const [client, client_name, client_path] of hellos) {
+    env.port.deliver(daemonHello({ client, client_name, client_path }));
+  }
+  await flush();
+  for (const [client] of hellos) await store.markGone(client);
+
+  const { clients, gone } = env.chrome.storage.session.data;
+  assert.deepEqual(Object.keys(clients), ["102", "103", "104"]);
+  assert.deepEqual(gone, ["101", "102", "103", "104"]);
+});
+
 test("#225 a port loss keeps the records of the three newest exits, and a hello brings a record back", async (t) => {
   const env = await bootWorker(t);
   const ids = ["101", "102", "103", "104", "105"];

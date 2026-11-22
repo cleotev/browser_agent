@@ -575,14 +575,13 @@ const EXITED_MAX = 3;
 // EXITED_MAX in all, and each other exit goes. An id with no record does not count. A live
 // client is not on the gone list, so its record never goes.
 function droppedExits(clients: Clients, gone: string[]): string[] {
-  const kept: ClientRecord[] = [];
+  const kept = new Set<string>(); // The identities that keep a record.
   return gone.toReversed().filter((id) => {
     const record = clients[id];
     if (record === undefined) return false;
-    const same = ({ client_name, client_path }: ClientRecord): boolean =>
-      client_name === record.client_name && client_path === record.client_path;
-    if (kept.length === EXITED_MAX || kept.some(same)) return true;
-    kept.push(record);
+    const identity = JSON.stringify([record.client_name, record.client_path]);
+    if (kept.size === EXITED_MAX || kept.has(identity)) return true;
+    kept.add(identity);
     return false;
   });
 }
