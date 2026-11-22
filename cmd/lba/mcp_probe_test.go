@@ -31,10 +31,19 @@ import (
 // probe keeps stdin open until every reply has arrived. The lbatest binary keeps
 // all its paths under the test root.
 
+// probeStepWait is the --call-timeout of the probe: the limit of one step. lba mcp
+// answers a call to the browser in 38 s at most: 2 s for the browser choice, 35 s
+// for the request, and 1 s for the hold of a tab-lost answer (spec 17.1). This
+// limit is longer, so a step that is slow under load ends with the answer of the
+// daemon, which is a reply or a timeout block. Only a daemon that does not answer
+// gets no_reply. A limit of 15 s ended a step first on a loaded Mac (#229). The lc
+// helpers in test/acceptance use the same values.
 const (
-	probeWait    = 30 * time.Second // The limit of one probe run, or one wait in it.
-	probeLineMax = 64 << 20         // The largest line the probe can print.
-	eventText    = `{"name":"debugger_detached","tab_ids":"$tabs","reason":"canceled_by_user"}`
+	probeStepWait = 45 * time.Second
+	probeRunWait  = 120 * time.Second // The limit of one probe run, and of a wait for its steps.
+	probeWait     = 30 * time.Second  // The limit of one other wait, such as for a record or a file.
+	probeLineMax  = 64 << 20          // The largest line the probe can print.
+	eventText     = `{"name":"debugger_detached","tab_ids":"$tabs","reason":"canceled_by_user"}`
 )
 
 // probeBin builds the probe beside the lbatest binary, so TestMain removes it.
@@ -118,9 +127,9 @@ func startProbeCmd(t *testing.T, root, list string, env, flags []string, command
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), probeWait)
+	ctx, cancel := context.WithTimeout(context.Background(), probeRunWait)
 	t.Cleanup(cancel)
-	args := append([]string{"--call-timeout", "15s"}, flags...)
+	args := append([]string{"--call-timeout", probeStepWait.String()}, flags...)
 	cmd := exec.CommandContext(ctx, bin, slices.Concat(args, []string{"--"}, command)...)
 	cmd.Env = slices.Concat(os.Environ(), []string{"LBA_TEST_ROOT=" + root, "LBA_TEST_CHROME_HOME="}, env)
 	cmd.Stdin = strings.NewReader(list)
@@ -163,7 +172,7 @@ func (p *probeRun) add(raw []byte) {
 // lines too.
 func (p *probeRun) waitPause() {
 	p.t.Helper()
-	limit := time.After(probeWait)
+	limit := time.After(probeRunWait)
 	for {
 		p.mu.Lock()
 		paused := slices.ContainsFunc(p.lines, func(l probeLine) bool { return l.Kind == "wait" && l.Status == "waiting" })
@@ -177,7 +186,7 @@ func (p *probeRun) waitPause() {
 		case <-p.done:
 			p.t.Fatal("want the wait step: the probe ended")
 		case <-limit:
-			p.t.Fatalf("want the wait step: not within %v", probeWait)
+			p.t.Fatalf("want the wait step: not within %v", probeRunWait)
 		}
 	}
 }
@@ -188,8 +197,8 @@ func (p *probeRun) finish() (probeLines, probeLine) {
 	p.t.Helper()
 	select {
 	case <-p.done:
-	case <-time.After(probeWait):
-		p.t.Fatalf("the probe did not end within %v", probeWait)
+	case <-time.After(probeRunWait):
+		p.t.Fatalf("the probe did not end within %v", probeRunWait)
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
