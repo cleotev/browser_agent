@@ -366,6 +366,28 @@ test("#227 a followed tab in the agent group gets no ungroup, and a tab of the s
   assert.equal(responseTo(env.port, "act").ok, true);
 });
 
+test("#227 a navigation target that comes before onCreated decides: a followed tab keeps its group, and a tab that the rule does not take leaves it with no wait", async (t) => {
+  const run = await bootNewTabs(t);
+  const { env, agent } = run;
+  const groupId = agentGroup(run);
+  await start(run, "act");
+
+  const kept = env.chrome.openFrom(agent, { groupId, targetFirst: true });
+  await flush();
+  assert.equal(followed(env, kept), true);
+  assert.equal(groupOf(env, kept), groupId);
+  await run.end();
+  await tick(env, FOLLOW_MS + 1_000);
+
+  const stray = env.chrome.openFrom(agent, { groupId, targetFirst: true });
+  await flush();
+
+  assert.equal(followed(env, stray), false);
+  assert.deepEqual(env.chrome.tabs.ungroupCalls, [stray], "the late tab leaves with no wait, the followed tab stays");
+  assert.deepEqual(leftGroup(env), { [CLIENT]: stray });
+  assert.deepEqual(errorsLogged(), []);
+});
+
 test("#227 a tab in a group of the person, or in no group, gets no ungroup, and a tab in the agent group that no call opened does", async (t) => {
   const run = await bootNewTabs(t);
   const { env, agent } = run;

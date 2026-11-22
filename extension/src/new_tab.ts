@@ -30,6 +30,12 @@ const newTabs = new WeakMap<ToolCall, Promise<number | null>>();
 // takes the follow decision of the target.
 const waiting = new Map<number, (decided: Promise<unknown>) => void>();
 
+// The follow decision of a navigation target that came before onCreated of its tab, by
+// tab id. The order of the two events is not known (from reasoning: #202 saw onCreated
+// first). onCreated of the tab takes the entry, and TARGET_WAIT_MS removes an entry that
+// no onCreated took.
+const early = new Map<number, Promise<unknown>>();
+
 async function decide(tabId: number, source: number, url: string): Promise<number | null> {
   const client = await ownerOf(source);
   if (client === null) return null;
@@ -52,7 +58,14 @@ export function handleNavigationTarget(
         return null;
       })
     : Promise.resolve(null);
-  waiting.get(tabId)?.(joined);
+  const waiter = waiting.get(tabId);
+  if (waiter !== undefined) waiter(joined);
+  else {
+    early.set(tabId, joined);
+    setTimeout(() => {
+      if (early.get(tabId) === joined) early.delete(tabId);
+    }, TARGET_WAIT_MS);
+  }
   for (const call of calls) {
     const before = newTabs.get(call);
     newTabs.set(call, before === undefined ? joined : before.then((tab) => tab ?? joined));
@@ -67,18 +80,20 @@ export function handleNavigationTarget(
 // later fires no onCreated, so it stays.
 export function handleTabCreated(tab: chrome.tabs.Tab): void {
   const { id: tabId, groupId } = tab;
-  if (tabId === undefined || groupId === chrome.tabGroups.TAB_GROUP_ID_NONE) return;
-  const decided = new Promise<unknown>((resolve) => {
-    const timer = setTimeout(resolve, TARGET_WAIT_MS);
-    waiting.set(tabId, (joined) => {
-      clearTimeout(timer);
-      resolve(joined);
-    });
-  });
-  decided
-    .finally(() => waiting.delete(tabId))
-    .then(() => ungroupStray(tabId, groupId))
-    .catch(console.error);
+  if (tabId === undefined) return;
+  const target = early.get(tabId);
+  early.delete(tabId);
+  if (groupId === chrome.tabGroups.TAB_GROUP_ID_NONE) return;
+  const decided =
+    target ??
+    new Promise<unknown>((resolve) => {
+      const timer = setTimeout(resolve, TARGET_WAIT_MS);
+      waiting.set(tabId, (joined) => {
+        clearTimeout(timer);
+        resolve(joined);
+      });
+    }).finally(() => waiting.delete(tabId));
+  decided.then(() => ungroupStray(tabId, groupId)).catch(console.error);
 }
 
 // `new_tab` of an act, and the new tab of a link_click navigate: the first tab that came
