@@ -118,9 +118,9 @@ const (
 	// cc7EnableLimitMS is ENABLE_LIMIT_MS of extension/src/cdp.ts. A test pins the two.
 	cc7EnableLimitMS = 3_000
 	// cc7AskFix is the fix of a tab with the mark of a dialog that was open at a detach
-	// (spec 17.3, Dialogs, item 7): act dialog cannot answer it. A test pins it to
-	// extension/src/dispatch.ts.
-	cc7AskFix = "Ask the user to answer the dialog in Chrome, then call again."
+	// (spec 17.3, Dialogs, item 7): act dialog cannot answer it, and the side panel names
+	// the tab (#223). A test pins it to MARK_FIXES in extension/src/dispatch.ts.
+	cc7AskFix = "Ask the user to answer the dialog in Chrome. The side panel names the tab. Then call again."
 	// cc7Confirm is the report of dialog.html for an accepted confirm.
 	cc7Confirm = "page=dialog&ev=confirm&v=true"
 	// cc7MinWindowH is MIN_WINDOW_H of m1_lifecycle.sh: a popup or a hover card of

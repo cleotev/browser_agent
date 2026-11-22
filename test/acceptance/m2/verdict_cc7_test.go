@@ -266,8 +266,8 @@ func TestCC7BigWindows(t *testing.T) {
 	}
 }
 
-// The limits and the first-attach commands of the verdict are those of the extension, so
-// a change there fails here first.
+// The limits, the first-attach commands, and the fix of the mark of the verdict are those
+// of the extension, so a change there fails here first.
 func TestCC7ExtensionPins(t *testing.T) {
 	read := func(name string) string {
 		data, err := os.ReadFile(filepath.Join("..", "..", "..", "extension", "src", name))
@@ -293,7 +293,15 @@ func TestCC7ExtensionPins(t *testing.T) {
 	if !slices.Equal(names, cc7FirstAttach) {
 		t.Errorf("ATTACH_COMMANDS %v, cc7FirstAttach %v", names, cc7FirstAttach)
 	}
-	if !strings.Contains(read("dispatch.ts"), `"`+cc7AskFix+`"`) {
-		t.Errorf("the fix of the mark %q is not in dispatch.ts", cc7AskFix)
+	// The old fix of the mark stays in PERSON_FIXES for item 4, so the pin reads the block
+	// of MARK_FIXES only (#223).
+	src = read("dispatch.ts")
+	i := strings.Index(src, "const MARK_FIXES")
+	if i < 0 {
+		t.Fatal("no MARK_FIXES in dispatch.ts")
+	}
+	block, _, _ = strings.Cut(src[i:], "};")
+	if !strings.Contains(block, `other: "`+cc7AskFix+`"`) {
+		t.Errorf("the fix of the mark %q is not MARK_FIXES.other in dispatch.ts", cc7AskFix)
 	}
 }

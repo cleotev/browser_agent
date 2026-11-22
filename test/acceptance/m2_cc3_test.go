@@ -28,10 +28,12 @@ const cc3Script = "m2/cc3.sh"
 var cc3Samples = filepath.Join("m2", "testdata", "cc3")
 
 // cc3Copy writes a copy of cc3.sh beside a frame copy, as chainCopy. The copy polls for
-// the opener report fast and few times, because a stub takes no time.
+// the reports fast and few times, and it does not wait before and after the late click,
+// because a stub takes no time.
 func cc3Copy(t *testing.T, pairs ...string) string {
 	t.Helper()
-	return chainCopy(t, cc3Script, append([]string{"CC3_POLL=0.25", "CC3_POLL=0.01", "CC3_TRIES=40", "CC3_TRIES=3"}, pairs...)...)
+	fast := []string{"CC3_POLL=0.25", "CC3_POLL=0.01", "CC3_TRIES=40", "CC3_TRIES=3", "CC3_LATE=11 ", "CC3_LATE=0 ", "CC3_SETTLE=1 ", "CC3_SETTLE=0 "}
+	return chainCopy(t, cc3Script, append(fast, pairs...)...)
 }
 
 func TestCC3ScriptSyntax(t *testing.T) {
@@ -180,12 +182,13 @@ func TestCC3DryRun(t *testing.T) {
 
 // cc3Stubs returns the stubs of cc2Stubs with a ready browser and the files of one
 // sample: the probe output of the list, the lines that the probe adds to the server log,
-// and the whole AX tree that uidrive list prints. A verdict path is copied in as
-// cc3verdict.
+// and the whole AX tree that uidrive list prints. The stub prints one tree for each list,
+// so it is the tree after the late click, which the reads of windows.ax accept
+// too. A verdict path is copied in as cc3verdict.
 func cc3Stubs(t *testing.T, verdict, sample string) string {
 	t.Helper()
 	dir := cc2Stubs(t, map[string][]string{"cc1-ready": {cc2Reply(1, cc1Status(t))}})
-	for name, file := range map[string]string{"cc3-frames.lines": m2.CC3ProbeFile, "cc3-frames.requests": m2.CC3ServerFile, "ax": m2.CC3WindowsFile} {
+	for name, file := range map[string]string{"cc3-frames.lines": m2.CC3ProbeFile, "cc3-frames.requests": m2.CC3ServerFile, "ax": m2.CC3LateFile} {
 		cc2Write(t, filepath.Join(dir, "canned", name), cc2Read(t, filepath.Join(cc3Samples, sample, file)), 0o600)
 	}
 	if verdict != "" {
@@ -262,12 +265,15 @@ func TestCC3StubRun(t *testing.T) {
 
 // cc3WantRun checks the calls of a run that reached step CC3: one Chrome of Default, a
 // ready check, the one client with its name and no browser choice, the image of the
-// popup and the read of the whole tree (no press, click, or key), the release of
-// popup.go, and the stops: one for the step, one more for a step that its verdict
-// failed, and stop --pass for END. A dark tree fails the step before its own stop.
+// popup and the read of the whole tree, the late click (#227) and a second read of the
+// whole tree (no press and no key), the release of popup.go, and the stops: one for the
+// step, one more for a step that its verdict failed, and stop --pass for END. A dark tree
+// fails the step at the first read, before the late click and its own stop. The stub
+// gives exit 5 to the first click and exit 4 to the third, so cc2_act lists the tab rows
+// and clicks match 0, and cc2_find clicks the link again.
 func cc3WantRun(t *testing.T, r cc2ScriptRun, dir string, pass, dark bool) {
 	t.Helper()
-	pids, stops, presses := m1WantPidRule(t, r.log)
+	pids, stops, _ := m1WantPidRule(t, r.log)
 	starts := slices.DeleteFunc(slices.Clone(r.log), func(line string) bool { return !strings.HasPrefix(line, "scratch start ") })
 	if len(pids) != 1 || len(starts) != 1 || !strings.HasPrefix(starts[0], "scratch start --profile Default --owner ") {
 		t.Errorf("pids %v and starts %q, want one Chrome of Default", pids, starts)
@@ -286,8 +292,14 @@ func cc3WantRun(t *testing.T, r cc2ScriptRun, dir string, pass, dark bool) {
 		pid = p
 	}
 	ui := slices.DeleteFunc(cc2UILines(r.log), func(line string) bool { return line == "uidrive check" })
-	if want := []string{"uidrive shot " + pid + " " + filepath.Join(out, "cc3-popup-group.png"), "uidrive list " + pid}; !slices.Equal(ui, want) || len(presses) != 0 {
-		t.Errorf("window actions %q, presses %q, want %q", ui, presses, want)
+	want := []string{"uidrive shot " + pid + " " + filepath.Join(out, "cc3-popup-group.png"), "uidrive list " + pid}
+	if !dark {
+		tab, link := "--role AXRadioButton --name LBA blank", "--role AXLink --name New tab with opener"
+		want = append(want, "uidrive click-on "+pid+" "+tab, "uidrive list "+pid+" "+tab, "uidrive click-on "+pid+" "+tab+" --index 0",
+			"uidrive click-on "+pid+" "+link, "uidrive click-on "+pid+" "+link, "uidrive list "+pid)
+	}
+	if !slices.Equal(ui, want) {
+		t.Errorf("window actions %q, want %q", ui, want)
 	}
 	probes := slices.DeleteFunc(slices.Clone(r.log), func(line string) bool { return !strings.HasPrefix(line, "probe ") })
 	wantProbes := []string{
@@ -310,7 +322,7 @@ func cc3WantRun(t *testing.T, r cc2ScriptRun, dir string, pass, dark bool) {
 
 // cc3WantEvidence checks the evidence folder: the list of the samples with the output
 // folder of the run, the probe output, only the lines that this run added to the server
-// log, and the whole tree that uidrive printed.
+// log, and the whole tree that uidrive printed, once in windows.ax and once in late.ax.
 func cc3WantEvidence(t *testing.T, dir, sample string) {
 	t.Helper()
 	out := filepath.Join(dir, "gate", "out")
@@ -324,7 +336,10 @@ func cc3WantEvidence(t *testing.T, dir, sample string) {
 		}
 	}
 	// The stub prints one button row before the canned tree.
-	if got, want := cc2Read(t, filepath.Join(ev, m2.CC3WindowsFile)), "[0] role=AXButton depth=9\n"+cc2Read(t, filepath.Join(cc3Samples, sample, m2.CC3WindowsFile)); got != want {
-		t.Errorf("%s:\n%s\nwant:\n%s", m2.CC3WindowsFile, got, want)
+	tree := "[0] role=AXButton depth=9\n" + cc2Read(t, filepath.Join(cc3Samples, sample, m2.CC3LateFile))
+	for _, name := range []string{m2.CC3WindowsFile, m2.CC3LateFile} {
+		if got := cc2Read(t, filepath.Join(ev, name)); got != tree {
+			t.Errorf("%s:\n%s\nwant:\n%s", name, got, tree)
+		}
 	}
 }

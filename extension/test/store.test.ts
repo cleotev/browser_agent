@@ -10,6 +10,7 @@ import {
   readFixture,
   request,
   responseTo,
+  sayHello,
   tabOpenTool,
 } from "./fake_chrome.ts";
 
@@ -238,6 +239,54 @@ test("markAllGone keeps earlier entries and adds no duplicate", async (t) => {
   assert.deepEqual(env.chrome.storage.session.data.gone, ["888", CLIENT, "777"]);
   await store.markAllGone();
   assert.deepEqual(env.chrome.storage.session.data.gone, ["888", CLIENT, "777"]);
+});
+
+// Exited clients (#225; spec 17.3, Exited clients): the newest exit of each identity keeps
+// its record, up to three, and the gone list keeps each id.
+test("#225 the three newest exits keep their records, by exit order and not by key, and an id with no record does not count", async (t) => {
+  const env = await bootWorker(t);
+  const { store } = env.mods;
+  for (const client of ["101", "102", "103", "104"]) await sayHello(env, `client-${client}`, client);
+  for (const client of ["104", "103", "102", "101", "999"]) await store.markGone(client);
+
+  const { clients, gone } = env.chrome.storage.session.data;
+  assert.deepEqual(Object.keys(clients), ["101", "102", "103"]);
+  assert.deepEqual(gone, ["104", "103", "102", "101", "999"]);
+  assert.equal(await store.addTab("104", 12), false, "a dropped id still stops a late write");
+});
+
+// Three exits, so the cap drops nothing: only the identity rule drops 101.
+test("#225 an identity is the name and the path: an older exit of the same identity goes, and a different path stays", async (t) => {
+  const env = await bootWorker(t);
+  const { store } = env.mods;
+  const hellos = [
+    ["101", "alpha", "/bin/alpha"],
+    ["102", "alpha", "/opt/alpha"],
+    ["103", "alpha", "/bin/alpha"],
+  ];
+  for (const [client, client_name, client_path] of hellos) {
+    env.port.deliver(daemonHello({ client, client_name, client_path }));
+  }
+  await flush();
+  for (const [client] of hellos) await store.markGone(client);
+
+  const { clients, gone } = env.chrome.storage.session.data;
+  assert.deepEqual(Object.keys(clients), ["102", "103"]);
+  assert.deepEqual(gone, ["101", "102", "103"]);
+});
+
+test("#225 a port loss keeps the records of the three newest exits, and a hello brings a record back", async (t) => {
+  const env = await bootWorker(t);
+  const ids = ["101", "102", "103", "104", "105"];
+  for (const client of ids) await sayHello(env, `client-${client}`, client);
+  await env.mods.store.markAllGone();
+  const session = env.chrome.storage.session;
+  assert.deepEqual(Object.keys(session.data.clients), ["103", "104", "105"]);
+  assert.deepEqual(session.data.gone, ids);
+
+  await sayHello(env, "client-101", "101");
+  assert.deepEqual(Object.keys(session.data.clients), ["101", "103", "104", "105"]);
+  assert.deepEqual(session.data.gone, ["102", "103", "104", "105"]);
 });
 
 test("a client record survives client_gone", async (t) => {
@@ -478,6 +527,52 @@ test("setPopupHost changes a stored host, and writes nothing for a tab with no h
   await store.setPopupHost(12, "other.example");
   assert.equal(chrome.storage.session.writes, writes);
   assert.deepEqual(chrome.storage.session.data.popups, { 13: "localhost:9000" });
+});
+
+// The title of a tab with a dialog mark (#223; spec 17.3, Dialogs, item 7) shows only for a
+// tab in a set.
+test("#223 setDialogTab keeps the title of a set tab only, a write with no change writes nothing, dropDialogTab drops it, and clearTabSets clears the key", async (t) => {
+  const { chrome, mods } = await bootWorker(t);
+  const { store } = mods;
+  const { data } = chrome.storage.session;
+  await store.addTab(CLIENT, 12, PLACE);
+  await store.setDialogTab(12, "LBA dialog");
+  await store.setDialogTab(99, "Gone tab");
+  assert.deepEqual(data.dialog_tabs, { 12: "LBA dialog" });
+
+  const { writes } = chrome.storage.session;
+  await store.setDialogTab(12, "LBA dialog");
+  await store.dropDialogTab(13);
+  assert.equal(chrome.storage.session.writes, writes);
+  await store.dropDialogTab(12);
+  assert.deepEqual(data.dialog_tabs, {});
+
+  await store.setDialogTab(12, "");
+  assert.deepEqual(data.dialog_tabs, { 12: "" });
+  await store.clearTabSets();
+  assert.equal("dialog_tabs" in data, false);
+});
+
+// A tab that leaves its set loses its dialog title with it, also while its mark stays in
+// the worker, so no stale entry stays (#223, follow-up in #227).
+test("#223 removeTab and takeTabSet drop the dialog title of each tab that leaves the set, and keep the other titles", async (t) => {
+  const { chrome, mods } = await bootWorker(t);
+  const { store } = mods;
+  const { data } = chrome.storage.session;
+  for (const [client, tabId] of [[CLIENT, 12], [CLIENT, 13], ["777", 14]] as const) {
+    await store.addTab(client, tabId, PLACE);
+    await store.setDialogTab(tabId, `LBA dialog ${tabId}`);
+  }
+  assert.deepEqual(data.dialog_tabs, { 12: "LBA dialog 12", 13: "LBA dialog 13", 14: "LBA dialog 14" });
+
+  assert.equal(await store.removeTab(12), CLIENT);
+  assert.deepEqual(data.dialog_tabs, { 13: "LBA dialog 13", 14: "LBA dialog 14" });
+  assert.deepEqual((await store.takeTabSet(CLIENT)).tabs, [13]);
+  assert.deepEqual(data.dialog_tabs, { 14: "LBA dialog 14" });
+
+  // The mark of a tab in no set writes no new entry.
+  await store.setDialogTab(13, "LBA dialog 13");
+  assert.deepEqual(data.dialog_tabs, { 14: "LBA dialog 14" });
 });
 
 test("colorIndex follows arrival and not the number order of pids", async (t) => {

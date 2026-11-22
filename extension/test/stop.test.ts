@@ -31,7 +31,7 @@ import {
   tick,
   validateResult,
 } from "./fake_chrome.ts";
-import { find } from "./fake_dom.ts";
+import { type FakeDocument, find, findAll, textsOf } from "./fake_dom.ts";
 
 const OTHER = "5151";
 const TAB = 12;
@@ -42,6 +42,8 @@ const STOPPED = {
   fix: "The user stopped the agent. Wait until the user resumes it in the side panel.",
   source: "builtin",
 };
+// The fix of the mark of a dialog open at a Stop (spec 17.3, Dialogs, item 7, #223).
+const MARK_FIX = "Ask the user to answer the dialog in Chrome. The side panel names the tab. Then call again.";
 const STOP_COLORS = ["#b3261e", "#ffffff"];
 const CHROME_COLORS = [
   [0, 0, 0, 0],
@@ -309,8 +311,14 @@ test("another menu item and another command do nothing", async (t) => {
 
 // --- A dialog open at a Stop (#163; spec 17.3, Dialogs, item 7)
 
-test("a dialog open at a Stop: no request attaches while stopped, and after Resume each request gets dialog_open with the person fix until Page.enable answers", async (t) => {
+// The block of a client in the side panel, by the name of the client.
+function blockOf(doc: FakeDocument, name: string) {
+  return findAll(doc.body, "dl").find((dl) => dl.className === "block" && find(dl, "dd", name) !== undefined)!;
+}
+
+test("a dialog open at a Stop: no request attaches while stopped, after Resume each request gets dialog_open with the fix of the mark until Page.enable answers, and for as long the block of its client names the tab in a Dialog open row (#223)", async (t) => {
   const env = await bootStop(t);
+  const doc = await openPanel(env);
   const read = (id: string) => env.port.deliver(request(id, "read_page", { tab_id: TAB, filter: "all" }));
   read("before");
   await flush();
@@ -318,6 +326,7 @@ test("a dialog open at a Stop: no request attaches while stopped, and after Resu
   const opening = { url: PAGE_URL, message: "Sure?", type: "confirm", hasBrowserHandler: false };
   env.chrome.debugger.emit(TAB, "Page.javascriptDialogOpening", opening);
   await flush();
+  assert.equal(find(doc.body, "dt", "Dialog open"), undefined, "act dialog answers an open dialog, so it has no row");
 
   await pressShortcut(env);
   read("stopped");
@@ -325,6 +334,8 @@ test("a dialog open at a Stop: no request attaches while stopped, and after Resu
   assert.deepEqual(responseTo(env.port, "stopped").error, STOPPED);
   assert.deepEqual(env.mods.dialog.dialogMark(TAB), { type: "confirm", message: "Sure?" });
   assert.deepEqual(env.chrome.debugger.loggedTabs("attach"), [TAB], "no attach while stopped");
+  assert.deepEqual(textsOf(blockOf(doc, "hermes")).slice(-2), ["Dialog open", "LBA stop"]);
+  assert.equal(find(blockOf(doc, "codex"), "dt", "Dialog open"), undefined);
 
   env.chrome.contextMenus.click(); // Resume.
   await flush();
@@ -336,13 +347,15 @@ test("a dialog open at a Stop: no request attaches while stopped, and after Resu
   assert.deepEqual(resumed.error, {
     code: "dialog_open",
     message: `A confirm dialog is open on tab ${TAB}.`,
-    fix: "Ask the user to answer the dialog in Chrome, then call again.",
+    fix: MARK_FIX,
     source: "builtin",
   });
   assert.deepEqual(resumed.page, { untrusted: true, dialog: { type: "confirm", message: "Sure?" } });
+  assert.ok(find(blockOf(doc, "hermes"), "dt", "Dialog open"), "the row stays with the mark");
 
   enable.resolve(); // The person answered the dialog.
   await flush();
+  assert.equal(find(doc.body, "dt", "Dialog open"), undefined);
   read("after");
   await flush();
   assert.equal(responseTo(env.port, "after").ok, true);

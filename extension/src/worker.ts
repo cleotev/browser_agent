@@ -3,7 +3,7 @@
 
 import { handleStorageChange, refreshBadge } from "./badge.js";
 import { detachAll, handleDetach, handleEvent, onResetTab, resetTab, stampCall } from "./cdp.js";
-import { dropDialogMark, onDialogOpen } from "./dialog.js";
+import { dropDialogMark, onDialogOpen, onMarkChange } from "./dialog.js";
 import {
   endForDialog,
   endForTab,
@@ -19,6 +19,7 @@ import { dropClient, handleTabUpdated, orphanGroups, retitleGroups } from "./gro
 import { dropTab, forgetLosses } from "./group_lost.js";
 import { dropInput } from "./input.js";
 import { dropKeys } from "./keys.js";
+import { showMarkRow } from "./mark_row.js";
 import {
   ALARM_PERIOD_MINUTES,
   RETRY_ALARM,
@@ -27,7 +28,7 @@ import {
   onTeardown,
   startLink,
 } from "./native.js";
-import { handleNavigationTarget } from "./new_tab.js";
+import { handleNavigationTarget, handleTabCreated } from "./new_tab.js";
 import {
   handleBindPrompt,
   handlePanelConnect,
@@ -87,6 +88,7 @@ onClientGone(dropClient);
 onClientGone(withdrawClient);
 onClientUpdate(retitleGroups);
 onDialogOpen(endForDialog);
+onMarkChange(showMarkRow);
 onResetTab(dropInput);
 onResetTab(dropKeys);
 chrome.debugger.onDetach.addListener(handleDetach);
@@ -103,8 +105,10 @@ chrome.tabs.onRemoved.addListener((tabId) => {
   dropTab(tabId).catch(console.error);
 });
 chrome.tabs.onUpdated.addListener(handleTabUpdated);
-// A tab that the page of an agent tab opens (spec 17.3, New tabs).
+// A tab that the page of an agent tab opens, and a tab that Chrome puts in an agent group
+// with no agent call (spec 17.3, New tabs).
 chrome.webNavigation.onCreatedNavigationTarget.addListener(handleNavigationTarget);
+chrome.tabs.onCreated.addListener(handleTabCreated);
 chrome.tabGroups.onRemoved.addListener((group) => {
   forgetGroup(group.id).catch(console.error);
 });

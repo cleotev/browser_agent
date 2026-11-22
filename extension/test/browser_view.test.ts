@@ -617,7 +617,7 @@ test("a profile name and a label with img markup render as text", async (t) => {
   assert.deepEqual(
     new Set(allTags(doc.body)),
     new Set([
-      "body", "section", "h2", "fieldset", "legend", "label", "input", "p", "div", "button", "dl", "dt", "dd",
+      "body", "section", "h2", "fieldset", "legend", "label", "input", "p", "div", "button", "dl", "dt", "dd", "bdi",
     ]),
   );
 });

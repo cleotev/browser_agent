@@ -21,8 +21,10 @@ export const STORAGE_KEYS = {
   promptWindow: "prompt_window",
   callRing: "call_ring",
   popups: "popups",
+  leftGroup: "left_group",
   stopped: "stopped",
   shortcut: "shortcut",
+  dialogTabs: "dialog_tabs",
 } as const;
 
 // What the badge reads, and so the keys whose change repaints it. The other keys
@@ -44,8 +46,10 @@ export const PANEL_KEYS = [
   STORAGE_KEYS.prompts,
   STORAGE_KEYS.callRing,
   STORAGE_KEYS.popups,
+  STORAGE_KEYS.leftGroup,
   STORAGE_KEYS.stopped,
   STORAGE_KEYS.shortcut,
+  STORAGE_KEYS.dialogTabs,
 ] as const;
 
 // The panel names its window in the port name, because a side-panel context has
@@ -167,7 +171,12 @@ export interface CallEntry {
 export type Clients = Record<string, ClientRecord>;
 type TabSets = Record<string, number[]>;
 type Popups = Record<string, string>; // The host of each tab with no group, by tab id.
+// The last tab that left the group of each client, by client (spec 17.3, New tabs, #227).
+type LeftGroup = Record<string, number>;
 export type Prompts = Record<string, PromptRecord>; // By browser id.
+// The title of each tab with a dialog mark, by tab id (spec 17.3, Dialogs, item 7). Page
+// text: only the panel shows it.
+type DialogTabs = Record<string, string>;
 
 export interface BadgeInputs {
   sets: TabSets;
@@ -186,8 +195,10 @@ interface SessionItems {
   [STORAGE_KEYS.prompts]: Prompts;
   [STORAGE_KEYS.callRing]: CallEntry[];
   [STORAGE_KEYS.popups]: Popups;
+  [STORAGE_KEYS.leftGroup]: LeftGroup;
   [STORAGE_KEYS.stopped]: StopState;
   [STORAGE_KEYS.shortcut]: string;
+  [STORAGE_KEYS.dialogTabs]: DialogTabs;
 }
 
 export type PanelInputs = Partial<Pick<SessionItems, (typeof PANEL_KEYS)[number]>>;
@@ -345,29 +356,50 @@ export function addTab(
   });
 }
 
-// The hosts of the tabs that leave the sets, or null when none has one.
-function withoutHosts(popups: Popups, tabIds: number[]): Popups | null {
-  const left = Object.entries(popups).filter(([tabId]) => !tabIds.includes(Number(tabId)));
-  return left.length === Object.keys(popups).length ? null : Object.fromEntries(left);
+// A host or a dialog title, by tab id, without the tabs that leave the sets, or null when
+// none of them has one.
+function withoutTabs(
+  entries: Record<string, string>,
+  tabIds: number[],
+): Record<string, string> | null {
+  const left = Object.entries(entries).filter(([tabId]) => !tabIds.includes(Number(tabId)));
+  return left.length === Object.keys(entries).length ? null : Object.fromEntries(left);
 }
 
+// The host and the dialog title of a tab go with the tab when it leaves its set.
 export function removeTab(tabId: number): Promise<string | null> {
   return enqueue(async () => {
-    const { tab_sets: sets = {}, popups = {} } = await readItems(
-      STORAGE_KEYS.tabSets,
-      STORAGE_KEYS.popups,
-    );
+    const {
+      tab_sets: sets = {},
+      popups = {},
+      dialog_tabs: titles = {},
+    } = await readItems(STORAGE_KEYS.tabSets, STORAGE_KEYS.popups, STORAGE_KEYS.dialogTabs);
     const owner = ownerIn(sets, tabId);
     if (owner === null) return null;
     const tabs = sets[owner].filter((id) => id !== tabId);
     if (tabs.length > 0) sets[owner] = tabs;
     else delete sets[owner];
-    const hosts = withoutHosts(popups, [tabId]);
+    const hosts = withoutTabs(popups, [tabId]);
+    const marks = withoutTabs(titles, [tabId]);
     await chrome.storage.session.set({
       [STORAGE_KEYS.tabSets]: sets,
       ...(hosts === null ? {} : { [STORAGE_KEYS.popups]: hosts }),
+      ...(marks === null ? {} : { [STORAGE_KEYS.dialogTabs]: marks }),
     });
     return owner;
+  });
+}
+
+// A tab that left the group of a client because no set took it (#227). It is only a note
+// of the panel, so a gone client gets none.
+export function noteLeftGroup(client: string, tabId: number): Promise<void> {
+  return enqueue(async () => {
+    const { gone = [], left_group: left = {} } = await readItems(
+      STORAGE_KEYS.gone,
+      STORAGE_KEYS.leftGroup,
+    );
+    if (gone.includes(client) || left[client] === tabId) return;
+    await chrome.storage.session.set({ [STORAGE_KEYS.leftGroup]: { ...left, [client]: tabId } });
   });
 }
 
@@ -377,6 +409,32 @@ export function setPopupHost(tabId: number, host: string): Promise<void> {
     const popups = (await readSession<Popups>(STORAGE_KEYS.popups)) ?? {};
     if (!(tabId in popups) || popups[tabId] === host) return;
     await chrome.storage.session.set({ [STORAGE_KEYS.popups]: { ...popups, [tabId]: host } });
+  });
+}
+
+// The title of a tab with a dialog mark (#223). The owner check shares the step, so a
+// write after the tab left its set, a port loss, or a worker start leaves no entry. A tab
+// that leaves its set later loses its entry with it (removeTab, takeTabSet), and the mark
+// that stays in the worker writes no new entry, because the tab is in no set. A write
+// with no change writes nothing.
+export function setDialogTab(tabId: number, title: string): Promise<void> {
+  return enqueue(async () => {
+    const { tab_sets: sets = {}, dialog_tabs: titles = {} } = await readItems(
+      STORAGE_KEYS.tabSets,
+      STORAGE_KEYS.dialogTabs,
+    );
+    if (ownerIn(sets, tabId) === null || titles[tabId] === title) return;
+    await chrome.storage.session.set({ [STORAGE_KEYS.dialogTabs]: { ...titles, [tabId]: title } });
+  });
+}
+
+// The mark of the tab is gone. A tab with no entry writes nothing.
+export function dropDialogTab(tabId: number): Promise<void> {
+  return enqueue(async () => {
+    const titles = (await readSession<DialogTabs>(STORAGE_KEYS.dialogTabs)) ?? {};
+    if (!(tabId in titles)) return;
+    delete titles[tabId];
+    await chrome.storage.session.set({ [STORAGE_KEYS.dialogTabs]: titles });
   });
 }
 
@@ -398,36 +456,54 @@ export interface TakenSet {
 }
 
 // One step, so that a hello cannot land between the read and the drop. The group ids
-// go out too, because the client's groups get the orphan title (spec 17.3, Orphans).
+// go out too, because the client's groups get the orphan title (spec 17.3, Orphans). The
+// hosts and the dialog titles of the tabs, and the note of a tab that left a group of the
+// client, go with the set.
 export function takeTabSet(client: string): Promise<TakenSet> {
   return enqueue(async () => {
     const {
       tab_sets: sets = {},
       groups = {},
       popups = {},
-    } = await readItems(STORAGE_KEYS.tabSets, STORAGE_KEYS.groups, STORAGE_KEYS.popups);
+      dialog_tabs: titles = {},
+      left_group: left = {},
+    } = await readItems(
+      STORAGE_KEYS.tabSets,
+      STORAGE_KEYS.groups,
+      STORAGE_KEYS.popups,
+      STORAGE_KEYS.dialogTabs,
+      STORAGE_KEYS.leftGroup,
+    );
     const tabs = sets[client];
     const windows = groups[client];
-    if (tabs === undefined && windows === undefined) return { tabs: [], groupIds: [] };
+    const note = client in left;
+    if (tabs === undefined && windows === undefined && !note) return { tabs: [], groupIds: [] };
     delete sets[client];
     delete groups[client];
-    const hosts = withoutHosts(popups, tabs ?? []);
+    delete left[client];
+    const hosts = withoutTabs(popups, tabs ?? []);
+    const marks = withoutTabs(titles, tabs ?? []);
     await chrome.storage.session.set({
       [STORAGE_KEYS.tabSets]: sets,
       [STORAGE_KEYS.groups]: groups,
       ...(hosts === null ? {} : { [STORAGE_KEYS.popups]: hosts }),
+      ...(marks === null ? {} : { [STORAGE_KEYS.dialogTabs]: marks }),
+      ...(note ? { [STORAGE_KEYS.leftGroup]: left } : {}),
     });
     return { tabs: tabs ?? [], groupIds: Object.values(windows ?? {}) };
   });
 }
 
-// A group and a host are only the form of the set, so they go with the sets.
+// A group, a host, and the note of a tab that left a group are only the form of the set,
+// so they go with the sets.
 export function clearTabSets(): Promise<void> {
   return enqueue(() =>
     chrome.storage.session.remove([
+      STORAGE_KEYS.dialogTabs, // A title shows only for a tab of a set.
       STORAGE_KEYS.tabSets,
       STORAGE_KEYS.groups,
       STORAGE_KEYS.popups,
+      STORAGE_KEYS.leftGroup,
     ]),
   );
 }
@@ -534,21 +610,52 @@ export function setPromptWindow(windowId: number | null): Promise<void> {
   );
 }
 
-export async function markGone(client: string): Promise<void> {
-  await updateSession<string[]>(STORAGE_KEYS.gone, (gone = []) =>
-    gone.includes(client) ? gone : [...gone, client],
-  );
+const EXITED_MAX = 3; // The exited clients that keep a record.
+
+// The gone clients whose records go (spec 17.3, Exited clients, #225). From the newest
+// exit back, the first exit of each identity (the name and the path) stays. At most
+// EXITED_MAX stay, and each other exit goes. An id with no record does not count. A live
+// client is not on the gone list, so its record never goes.
+function droppedExits(clients: Clients, gone: string[]): string[] {
+  const kept = new Set<string>(); // The identities that keep a record.
+  return gone.toReversed().filter((id) => {
+    const record = clients[id];
+    if (record === undefined) return false;
+    const identity = JSON.stringify([record.client_name, record.client_path]);
+    if (kept.size === EXITED_MAX || kept.has(identity)) return true;
+    kept.add(identity);
+    return false;
+  });
+}
+
+// One step adds the ids to the gone list and drops the records, so the panel never shows
+// too many exited clients. The order of the gone list is the order of the exits. The newest
+// exit keeps its record, so the orphan title of a client_gone finds its name. The gone list
+// keeps each id, because an id on it stops a late write of a handler (spec 17.1, Tabs and
+// groups, item 7). The step writes clients only when a record goes, so a client_gone with
+// no drop costs no onChanged of clients.
+function addGone(ids: (clients: Clients) => string[]): Promise<void> {
+  return enqueue(async () => {
+    const { clients = {}, gone = [] } = await readItems(STORAGE_KEYS.clients, STORAGE_KEYS.gone);
+    const next = [...new Set([...gone, ...ids(clients)])];
+    const dropped = droppedExits(clients, next);
+    for (const id of dropped) delete clients[id];
+    await chrome.storage.session.set({
+      [STORAGE_KEYS.gone]: next,
+      ...(dropped.length === 0 ? {} : { [STORAGE_KEYS.clients]: clients }),
+    });
+  });
+}
+
+export function markGone(client: string): Promise<void> {
+  return addGone(() => [client]);
 }
 
 // A lost link ends every client until its next hello, so a handler that ends
-// later writes no set, as after client_gone.
+// later writes no set, as after client_gone. A daemon that still runs sends a new hello,
+// and its record comes back.
 export function markAllGone(): Promise<void> {
-  return enqueue(async () => {
-    const { clients = {}, gone = [] } = await readItems(STORAGE_KEYS.clients, STORAGE_KEYS.gone);
-    await chrome.storage.session.set({
-      [STORAGE_KEYS.gone]: [...new Set([...gone, ...Object.keys(clients)])],
-    });
-  });
+  return addGone(Object.keys);
 }
 
 export async function isGone(client: string): Promise<boolean> {

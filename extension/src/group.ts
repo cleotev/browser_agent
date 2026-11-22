@@ -24,6 +24,7 @@ import {
   forgetGroup,
   getClients,
   getGroups,
+  noteLeftGroup,
   ownerOf,
   readGroupInputs,
   setPopupHost,
@@ -41,7 +42,7 @@ export const COLORS: readonly `${chrome.tabGroups.Color}`[] = [
   "orange",
   "grey",
 ];
-const STRIP_RETRY_MS = 500;
+export const STRIP_RETRY_MS = 500;
 
 const TITLE_PREFIX = "agent · ";
 
@@ -242,15 +243,47 @@ export function followTab(client: string, tabId: number, url: string): Promise<b
   });
 }
 
+// The clients whose group in some window is groupId: none for a group of the person.
+function ownersOf(groups: Groups, groupId: number): string[] {
+  return Object.entries(groups)
+    .filter(([, windows]) => Object.values(windows).includes(groupId))
+    .map(([client]) => client);
+}
+
+// A new tab that Chrome put in the group groupId, after its follow decision (spec 17.3,
+// New tabs, decision of 2026-11-21, #227). If that group is the group of a client in the
+// window of the tab, and the tab is still in it and in no set, the tab leaves the group,
+// so the group holds only the agent tab set, and the block of the client in the panel
+// says so. The read goes on the chain of the client, after any join of the tab. A late
+// navigation target that the rule takes joins the group again. The ungroup fires
+// onUpdated, and handleTabUpdated finds no owner, so no reconcile runs.
+export async function ungroupStray(tabId: number, groupId: number): Promise<void> {
+  const [client] = ownersOf(await getGroups(), groupId);
+  if (client === undefined) return;
+  await onChain(chains, client, async () => {
+    try {
+      const [{ windowId, groupId: now }, groups, owner] = await Promise.all([
+        chrome.tabs.get(tabId),
+        getGroups(),
+        ownerOf(tabId),
+      ]);
+      if (now !== groupId || groups[client]?.[windowId] !== groupId || owner !== null) return;
+      await stripCall(() => chrome.tabs.ungroup(tabId));
+    } catch (thrown) {
+      logEndFailure(thrown);
+      return;
+    }
+    await noteLeftGroup(client, tabId);
+  });
+}
+
 // Both start in one turn, so a late call finds neither the session nor the tab.
 async function leave(tabId: number): Promise<void> {
   await Promise.all([detachTab(tabId), dropTab(tabId)]);
 }
 
 function ownedByOther(groups: Groups, client: string, groupId: number): boolean {
-  return Object.entries(groups).some(
-    ([other, windows]) => other !== client && Object.values(windows).includes(groupId),
-  );
+  return ownersOf(groups, groupId).some((other) => other !== client);
 }
 
 async function reconcile(client: string, tabId: number): Promise<void> {

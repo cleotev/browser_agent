@@ -17,7 +17,10 @@ interface ClientView {
   path: string;
   label: string | null;
   tabs: number;
+  // The row text of each tab with a dialog mark (spec 17.3, Dialogs, item 7, #223).
+  dialogs: string[];
   popups: string[]; // The host of each tab with no group (spec 17.3, New tabs, D20).
+  leftGroup: number | null; // The last tab that left the group of the client (#227).
   exited: boolean;
 }
 
@@ -40,6 +43,11 @@ function runningFirst(ring: CallEntry[]): CallEntry[] {
   return [...newest.filter(running), ...newest.filter((entry) => !running(entry))];
 }
 
+// The title is page text. An empty title gives the tab id, so that the row is not empty.
+function markTitle(tabId: number, title: string): string {
+  return title.trim() === "" ? `Tab ${tabId} (no title)` : title;
+}
+
 function selectPanel(inputs: PanelInputs, windowId: number | null, shortcut: string): PanelView {
   const {
     clients = {},
@@ -47,11 +55,15 @@ function selectPanel(inputs: PanelInputs, windowId: number | null, shortcut: str
     gone = [],
     prompts = {},
     call_ring: ring = [],
+    dialog_tabs: dialogTabs = {},
     popups = {},
+    left_group: leftGroup = {},
   } = inputs;
   const tabCount = (id: string): number => sets[id]?.length ?? 0;
   const hostsOf = (id: string): string[] =>
     (sets[id] ?? []).flatMap((tabId) => (tabId in popups ? [popups[tabId]] : []));
+  const dialogsOf = (id: string): string[] =>
+    (sets[id] ?? []).flatMap((tabId) => (tabId in dialogTabs ? [markTitle(tabId, dialogTabs[tabId])] : []));
   const live = liveIds(clients, gone);
   const isLive = (id: string): boolean => live.includes(id);
   const hasTrace = (id: string): boolean =>
@@ -71,11 +83,20 @@ function selectPanel(inputs: PanelInputs, windowId: number | null, shortcut: str
       path: clients[id].client_path,
       label: clients[id].label,
       tabs: tabCount(id),
+      dialogs: dialogsOf(id),
       popups: hostsOf(id),
+      leftGroup: leftGroup[id] ?? null,
       exited: !isLive(id),
     })),
     calls: runningFirst(ring),
   };
+}
+
+// The line of a tab that Chrome put in the group of the client and that no agent call
+// opened (spec 17.3, New tabs, #227). It names the tab by its id only, so no page text
+// shows (spec 6.12).
+function leftGroupNote(tabId: number): string {
+  return `Tab ${tabId} left the group: no agent call opened it.`;
 }
 
 function clientBlock(doc: Document, client: ClientView): HTMLElement {
@@ -87,12 +108,24 @@ function clientBlock(doc: Document, client: ClientView): HTMLElement {
   }
   block.append(
     termRow(doc, "Client", client.name),
-    termRow(doc, "Path", client.path),
+    pathRow(doc, client.path),
     termRow(doc, "Browser", client.label ?? "not recorded"),
     termRow(doc, "Tabs", String(client.tabs)),
+    ...client.dialogs.map((title) => termRow(doc, "Dialog open", title)),
     ...client.popups.map((host) => termRow(doc, "Popup", host)),
+    ...(client.leftGroup === null ? [] : [termRow(doc, "Note", leftGroupNote(client.leftGroup))]),
   );
   return block;
+}
+
+// The class cut-start (lba.css) keeps the path on one line, and the title holds the full
+// path (#224). The bdi keeps the path left to right in the right-to-left value, so the
+// first "/" stays at the start.
+function pathRow(doc: Document, path: string): HTMLElement {
+  const value = Object.assign(doc.createElement("dd"), { className: "cut-start" });
+  value.setAttribute("title", path);
+  value.append(textElement(doc, "bdi", path));
+  return termRow(doc, "Path", value);
 }
 
 // The tool cell of an act names the action, as "act click" (UI state C1).
@@ -100,16 +133,23 @@ function toolCell(entry: CallEntry): string {
   return entry.action === undefined ? entry.tool : `${entry.tool} ${entry.action}`;
 }
 
+// The cells keep the M1 order and one text each, because the gates read them so, as
+// AXValue="act click". The class puts each cell in its place on the two lines (lba.css),
+// and the title holds the full value of a cell that ends in an ellipsis (#224).
 function callRow(doc: Document, entry: CallEntry): HTMLElement {
-  const cells = [
-    new Date(entry.started_at).toTimeString().slice(0, 8),
-    entry.client_name,
-    toolCell(entry),
-    entry.site,
-    entry.code ?? entry.status,
+  const cells: [string, string][] = [
+    ["time", new Date(entry.started_at).toTimeString().slice(0, 8)],
+    ["client", entry.client_name],
+    ["tool", toolCell(entry)],
+    ["site", entry.site],
+    ["status", entry.code ?? entry.status],
   ];
   const row = doc.createElement("tr");
-  row.append(...cells.map((text) => textElement(doc, "td", text)));
+  for (const [className, text] of cells) {
+    const cell = textElement(doc, "td", text, className);
+    cell.setAttribute("title", text);
+    row.append(cell);
+  }
   return row;
 }
 
@@ -154,21 +194,23 @@ function areaPainter<T>(area: HTMLElement, build: (value: T) => HTMLElement[]): 
 // form keeps state that a repaint of the status must not rebuild. The stop area is the
 // last, outside the scroll area that holds the other four, so it stays in view in every
 // state (spec 17.3, Stop, decision of 2026-11-20, #204). The scroll area is made once,
-// so a repaint keeps its place.
+// so a repaint keeps its place. The log is in a frame that takes the free height. The
+// log rounds the height of the frame down to whole rows (100cqh in lba.css), and a cqh
+// unit reads a parent container, not the element itself, so the log cannot be its own
+// frame (#224).
 function panelPainter(doc: Document): (view: PanelView) => void {
-  const area = (): HTMLElement => doc.createElement("div");
-  const [scrollArea, promptArea, browserArea, statusArea, logArea, stopArea] = [
+  const area = (className = ""): HTMLElement => Object.assign(doc.createElement("div"), { className });
+  const [scrollArea, promptArea, browserArea, statusArea, logFrame, logArea, stopArea] = [
+    area("scroll-area"),
     area(),
     area(),
     area(),
-    area(),
-    area(),
-    area(),
+    area("log-frame"),
+    area("log"),
+    area("stop-area"),
   ];
-  scrollArea.className = "scroll-area";
-  logArea.className = "log";
-  stopArea.className = "stop-area";
-  scrollArea.replaceChildren(promptArea, browserArea, statusArea, logArea);
+  logFrame.append(logArea);
+  scrollArea.replaceChildren(promptArea, browserArea, statusArea, logFrame);
   doc.body.className = "panel";
   doc.body.replaceChildren(scrollArea, stopArea);
   const showPrompts = areaPainter(promptArea, (prompts: PanelView["prompts"]) =>

@@ -32,7 +32,12 @@ const LIMIT_MS = 30_000;
 const LOCAL_URL = "http://127.0.0.1:8765/m2/click.html";
 const FRAME_URL = "http://localhost:8766/m2/frame.html";
 const DIALOG_FIX = "Call act with action dialog.";
-const PERSON_FIX = "Ask the user to answer the dialog in Chrome, then call again.";
+// The fix of item 4, on a page that is not local.
+const NOT_LOCAL_FIX = "Ask the user to answer the dialog in Chrome, then call again.";
+// The fixes of a mark (items 7 and 9): the side panel names the tab (#223).
+const MARK_FIX = "Ask the user to answer the dialog in Chrome. The side panel names the tab. Then call again.";
+const MARK_NAVIGATE_FIX =
+  "Ask the user to answer the dialog in Chrome. The side panel names the tab. Then call navigate again.";
 const OTHER_SITE = "https://example.com/";
 
 type Session = {
@@ -66,6 +71,10 @@ async function bootCore(t: TestContext, tools: Tools = {}) {
 
 function setUrl(env: Env, tabId: number, url: string) {
   env.chrome.tabs.state.set(tabId, { groupId: NO_GROUP, windowId: FIRST_WINDOW, url });
+}
+
+function setTitle(env: Env, tabId: number, title: string) {
+  env.chrome.tabs.state.set(tabId, { ...env.chrome.tabs.state.get(tabId)!, title });
 }
 
 async function deliver(env: Env, id: string, tool: string, args: object = {}, extra: object = {}) {
@@ -105,15 +114,15 @@ function unreported(tabId: number) {
   return {
     code: "dialog_open",
     message: `Tab ${tabId} does not answer, so a dialog that Chrome did not report may be open.`,
-    fix: PERSON_FIX,
+    fix: MARK_FIX,
     source: "builtin",
   };
 }
 
 // A detach with a dialog open, as a Stop: the tab keeps the mark of item 7.
-async function detachWithDialog(env: Env) {
+async function detachWithDialog(env: Env, type = "confirm", message = "Sure?") {
   await call(env, "first");
-  openDialog(env, "confirm", "Sure?");
+  openDialog(env, type, message);
   await flush();
   env.chrome.debugger.cancel();
   await tick(env, env.mods.cdp.DETACH_BATCH_MS);
@@ -567,7 +576,7 @@ test("a detach clears the dialog state and keeps the mark, and a tab close drops
 
 // --- Dialogs that Chrome does not report (#163, spec 17.3, Dialogs, items 7 and 9)
 
-test("a dialog that opened before Page.enable (no event, enable pending) gives dialog_open with the person fix at ENABLE_LIMIT_MS, then at once", async (t) => {
+test("a dialog that opened before Page.enable (no event, enable pending) gives dialog_open with the fix of the mark at ENABLE_LIMIT_MS, then at once", async (t) => {
   const env = await bootCore(t);
   holdEnable(env.chrome);
   const { ENABLE_LIMIT_MS } = env.mods.cdp;
@@ -649,7 +658,7 @@ test("a tab with the mark of item 7 returns dialog_open with its dialog, also fo
   const click = await call(env, "click", "act", { action: "click", ref: "e1" });
 
   for (const response of [resumed, answer, click]) {
-    assert.deepEqual(response.error, dialogOpen(TAB, "confirm", PERSON_FIX));
+    assert.deepEqual(response.error, dialogOpen(TAB, "confirm", MARK_FIX));
     assert.deepEqual(response.page, { untrusted: true, dialog: { type: "confirm", message: "Sure?" } });
   }
   assert.deepEqual(calls, [], "no handler step runs: the mark comes before the ref");
@@ -681,7 +690,7 @@ test("a mark with no event keeps no dialog, and a mark of a detach keeps its dia
   await deliver(env, "resume", "send");
   await tick(env, env.mods.cdp.ENABLE_LIMIT_MS);
 
-  assert.deepEqual(responseTo(env.port, "resume").error, dialogOpen(TAB, "confirm", PERSON_FIX));
+  assert.deepEqual(responseTo(env.port, "resume").error, dialogOpen(TAB, "confirm", MARK_FIX));
   assert.deepEqual(env.mods.dialog.dialogMark(TAB), { type: "confirm", message: "Sure?" });
 });
 
@@ -711,10 +720,10 @@ test("on a page that is not local, dialog_open asks the person, from the gate an
   const gated = await call(env, "send");
   const answer = await call(env, "answer", "act", { action: "dialog", accept: true });
 
-  assert.deepEqual(responseTo(env.port, "read").error, dialogOpen(TAB, "beforeunload", PERSON_FIX));
+  assert.deepEqual(responseTo(env.port, "read").error, dialogOpen(TAB, "beforeunload", NOT_LOCAL_FIX));
   const navigateFix = "Ask the user to answer the dialog in Chrome, then call navigate again.";
   assert.deepEqual(responseTo(env.port, "nav").error, dialogOpen(TAB, "beforeunload", navigateFix));
-  assert.deepEqual(gated.error, dialogOpen(TAB, "beforeunload", PERSON_FIX));
+  assert.deepEqual(gated.error, dialogOpen(TAB, "beforeunload", NOT_LOCAL_FIX));
   assert.deepEqual(gated.page, { untrusted: true, dialog: { type: "beforeunload", message: "" } });
   assert.equal(answer.error.code, "site_not_allowed", "the guard stays (spec 17.3, Guard, item 1)");
   assert.deepEqual(calls, []);
@@ -743,6 +752,95 @@ test("raceDialog gives a dialog that is already open at once (#135)", async (t) 
   const raced = await env.mods.dialog.raceDialog(TAB, Promise.reject(new Error("no one hears this")));
 
   assert.deepEqual(raced, { dialog: { type: "confirm", message: "open" } });
+});
+
+// --- The mark fix and the panel row (#223, spec 17.3, Dialogs, item 7)
+
+function dialogTabs(env: Env) {
+  return env.chrome.storage.session.data.dialog_tabs ?? {};
+}
+
+test("#223 a navigate on a tab with the mark of a beforeunload dialog gets the navigate form of the mark fix, and another request the other form", async (t) => {
+  const env = await bootCore(t, { navigate: sendOne });
+  await detachWithDialog(env, "beforeunload", "");
+  holdEnable(env.chrome);
+
+  await deliver(env, "nav", "navigate", { url: LOCAL_URL });
+  await tick(env, env.mods.cdp.ENABLE_LIMIT_MS);
+  const nav = responseTo(env.port, "nav");
+  const read = await call(env, "read");
+
+  assert.deepEqual(nav.error, dialogOpen(TAB, "beforeunload", MARK_NAVIGATE_FIX));
+  assert.deepEqual(nav.page, { untrusted: true, dialog: { type: "beforeunload", message: "" } });
+  assert.deepEqual(read.error, dialogOpen(TAB, "beforeunload", MARK_FIX), "at once, because the link stays");
+});
+
+test("#223 a mark on a page that is not local gets the fix of the mark, not the fix of item 4", async (t) => {
+  const env = await bootCore(t);
+  setUrl(env, TAB, OTHER_SITE);
+  await detachWithDialog(env);
+  holdEnable(env.chrome);
+
+  await deliver(env, "resume", "send");
+  await tick(env, env.mods.cdp.ENABLE_LIMIT_MS);
+
+  assert.deepEqual(responseTo(env.port, "resume").error, dialogOpen(TAB, "confirm", MARK_FIX));
+});
+
+test("#223 a mark of a detach writes the title of its tab to dialog_tabs, and the reply of the next Page.enable drops it", async (t) => {
+  const env = await bootCore(t);
+  setTitle(env, TAB, "LBA click");
+  await detachWithDialog(env);
+  assert.deepEqual(dialogTabs(env), { [TAB]: "LBA click" });
+
+  const after = await call(env, "after"); // The person answered the dialog.
+
+  assert.equal(after.ok, true);
+  assert.deepEqual(dialogTabs(env), {});
+});
+
+test("#223 a mark with no event (item 9) writes its row too, with an empty title for a tab with none, and the late reply drops it", async (t) => {
+  const env = await bootCore(t);
+  const held = holdEnable(env.chrome);
+  await deliver(env, "first", "send");
+  await tick(env, env.mods.cdp.ENABLE_LIMIT_MS);
+  assert.deepEqual(dialogTabs(env), { [TAB]: "" }, "the panel names the tab by its id");
+
+  held.resolve();
+  await flush();
+
+  assert.deepEqual(dialogTabs(env), {});
+});
+
+test("#223 a mark that goes before its title read returns leaves no row, and a mark that stays writes one", async (t) => {
+  const env = await bootCore(t);
+  const { dropDialogMark, markDialog } = env.mods.dialog;
+
+  markDialog(TAB);
+  dropDialogMark(TAB);
+  await flush();
+  assert.deepEqual(dialogTabs(env), {});
+
+  markDialog(TAB);
+  await flush();
+  assert.deepEqual(dialogTabs(env), { [TAB]: "" });
+});
+
+test("#223 a tab that closes at its detach leaves no row, and another tab of the same detach keeps its row", async (t) => {
+  const env = await bootCore(t);
+  setTitle(env, TAB, "LBA click");
+  setTitle(env, OTHER_TAB, "LBA other");
+  await attached(env);
+  await attached(env, OTHER_TAB);
+  openDialog(env, "confirm", "Sure?");
+  openDialog(env, "alert", "Hi", {}, OTHER_TAB);
+  await flush();
+
+  env.chrome.debugger.cancel();
+  env.chrome.closeTab(TAB); // The title read of TAB fails.
+  await tick(env, env.mods.cdp.DETACH_BATCH_MS);
+
+  assert.deepEqual(dialogTabs(env), { [OTHER_TAB]: "LBA other" });
 });
 
 // --- Focus emulation (spec 17.3, Click, item 1)

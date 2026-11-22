@@ -87,6 +87,7 @@ test("at worker start the sets and groups are clear, no debugger stays, and the 
         tab_sets: { [CLIENT]: [12] },
         groups: { [CLIENT]: { 1: 7 } },
         client_colors: [CLIENT],
+        dialog_tabs: { 12: "LBA dialog" },
       },
     },
   });
@@ -99,6 +100,7 @@ test("at worker start the sets and groups are clear, no debugger stays, and the 
   const { data } = chrome.storage.session;
   assert.equal("tab_sets" in data, false);
   assert.equal("groups" in data, false);
+  assert.equal("dialog_tabs" in data, false, "the marks of the old worker are gone (#223)");
   assert.deepEqual(data.client_colors, [CLIENT]);
   assert.equal(chrome.debugger.attached.size, 0);
   assert.equal(chrome.tabs.closed.size, 0);
@@ -219,6 +221,7 @@ test("all listeners exist before any await", async (t) => {
     onEvent: 1,
     tabsOnRemoved: 1,
     tabsOnUpdated: 1,
+    tabsOnCreated: 1,
     navigationTarget: 1,
     groupOnRemoved: 1,
     storageOnChanged: 1,

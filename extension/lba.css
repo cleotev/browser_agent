@@ -123,24 +123,89 @@ input[aria-invalid="true"] {
   font-weight: 600;
 }
 
-.log:empty {
+/* The call log (UI state C1, changed 2026-11-22, issue 224). The frame takes the free
+   height of the scroll area, and the log in it shows a whole number of rows, so no row is
+   cut at the bottom. */
+.log-frame {
+  --log-row: 40px;
+  flex: 1;
+  align-self: stretch; /* A size container gets its width only from the stretch. */
+  min-height: calc(3 * var(--log-row));
+  margin-bottom: 8px;
+  container-type: size;
+}
+
+.log-frame:has(> .log:empty) {
   display: none;
 }
 
+/* A scroll of the log stops at the top of a row, so a scrolled log shows whole rows too. */
 .log {
-  max-height: 50vh;
-  margin-bottom: 8px;
+  max-height: round(down, 100cqh, var(--log-row));
   overflow-y: auto;
+  scroll-snap-type: y mandatory;
 }
 
-table {
-  width: 100%;
-  border-collapse: collapse;
+/* A block table lets each row be a grid with the full width of the log. */
+.log table {
+  display: block;
 }
 
-td {
-  padding: 2px 8px 2px 0;
-  vertical-align: top;
+/* Each row is a grid of two lines: the time, the tool, and the status, then the client
+   below the tool and the site below the status. The time has the same width in each row
+   (tabular digits), and the two other columns share the rest in equal parts, so the
+   columns line up from row to row. The row has the height --log-row, which the log
+   rounds to. A cell does not wrap. A long value ends in an ellipsis, and the title of
+   the cell holds the full value. */
+.log tr {
+  display: grid;
+  box-sizing: border-box;
+  height: var(--log-row);
+  grid-template-columns: max-content minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-rows: 1fr 1fr;
+  grid-template-areas: "time tool status" ". client site";
+  column-gap: 8px;
+  padding: 2px 0;
+  line-height: 18px;
+  scroll-snap-align: start;
+}
+
+.log td {
+  padding: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.log .time {
+  grid-area: time;
+  font-variant-numeric: tabular-nums;
+}
+
+.log .client {
+  grid-area: client;
+}
+
+.log .tool {
+  grid-area: tool;
+}
+
+.log .site {
+  grid-area: site;
+}
+
+.log .status {
+  grid-area: status;
+}
+
+/* A path has no space, so a wrap breaks it inside a word. It stays on one line, and a
+   long path loses its start, so the name of the program stays in view. */
+.cut-start {
+  overflow: hidden;
+  direction: rtl;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .panel {
@@ -154,6 +219,8 @@ td {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  display: flex;
+  flex-direction: column;
 }
 
 .stop-area {
