@@ -35,10 +35,11 @@ export function button(doc: Document, text: string, onClick: () => void): HTMLBu
   return element;
 }
 
-// One row of a dl: a div that holds the term and its value.
-export function termRow(doc: Document, term: string, value: string): HTMLElement {
+// One row of a dl: a div that holds the term and its value. A value that is an element
+// is the dd itself.
+export function termRow(doc: Document, term: string, value: string | HTMLElement): HTMLElement {
   const element = doc.createElement("div");
-  element.append(textElement(doc, "dt", term), textElement(doc, "dd", value));
+  element.append(textElement(doc, "dt", term), typeof value === "string" ? textElement(doc, "dd", value) : value);
   return element;
 }
 

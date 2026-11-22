@@ -118,17 +118,14 @@ function clientBlock(doc: Document, client: ClientView): HTMLElement {
   return block;
 }
 
-// A path has no space, so a wrap would break it inside a word. It stays on one line, a long
-// path loses its start, and the title holds the full path (#224). The bdi keeps the path
-// left to right in the right-to-left value, so the first "/" stays in its place.
+// The class cut-start (lba.css) keeps the path on one line, and the title holds the full
+// path (#224). The bdi keeps the path left to right in the right-to-left value, so the
+// first "/" stays at the start.
 function pathRow(doc: Document, path: string): HTMLElement {
-  const value = doc.createElement("dd");
-  value.className = "cut-start";
+  const value = Object.assign(doc.createElement("dd"), { className: "cut-start" });
   value.setAttribute("title", path);
   value.append(textElement(doc, "bdi", path));
-  const row = doc.createElement("div");
-  row.append(textElement(doc, "dt", "Path"), value);
-  return row;
+  return termRow(doc, "Path", value);
 }
 
 // The tool cell of an act names the action, as "act click" (UI state C1).
@@ -136,8 +133,9 @@ function toolCell(entry: CallEntry): string {
   return entry.action === undefined ? entry.tool : `${entry.tool} ${entry.action}`;
 }
 
-// The cells in the M1 order. The class places each cell on the two lines of the row, and
-// the title holds the full value of a cell that ends in an ellipsis (#224).
+// The cells keep the M1 order and one text each, because the gates read them so, as
+// AXValue="act click". The class puts each cell in its place on the two lines (lba.css),
+// and the title holds the full value of a cell that ends in an ellipsis (#224).
 function callRow(doc: Document, entry: CallEntry): HTMLElement {
   const cells: [string, string][] = [
     ["time", new Date(entry.started_at).toTimeString().slice(0, 8)],
@@ -196,23 +194,21 @@ function areaPainter<T>(area: HTMLElement, build: (value: T) => HTMLElement[]): 
 // form keeps state that a repaint of the status must not rebuild. The stop area is the
 // last, outside the scroll area that holds the other four, so it stays in view in every
 // state (spec 17.3, Stop, decision of 2026-11-20, #204). The scroll area is made once,
-// so a repaint keeps its place. The log is in a frame that takes the free height, so the
-// log can show a whole number of rows (#224).
+// so a repaint keeps its place. The log is in a frame that takes the free height. The
+// log rounds the height of the frame down to whole rows (100cqh in lba.css), and a cqh
+// unit reads a parent container, not the element itself, so the log cannot be its own
+// frame (#224).
 function panelPainter(doc: Document): (view: PanelView) => void {
-  const area = (): HTMLElement => doc.createElement("div");
+  const area = (className = ""): HTMLElement => Object.assign(doc.createElement("div"), { className });
   const [scrollArea, promptArea, browserArea, statusArea, logFrame, logArea, stopArea] = [
+    area("scroll-area"),
     area(),
     area(),
     area(),
-    area(),
-    area(),
-    area(),
-    area(),
+    area("log-frame"),
+    area("log"),
+    area("stop-area"),
   ];
-  scrollArea.className = "scroll-area";
-  logFrame.className = "log-frame";
-  logArea.className = "log";
-  stopArea.className = "stop-area";
   logFrame.append(logArea);
   scrollArea.replaceChildren(promptArea, browserArea, statusArea, logFrame);
   doc.body.className = "panel";

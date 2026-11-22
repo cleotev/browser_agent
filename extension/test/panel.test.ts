@@ -357,11 +357,11 @@ test("running rows come first, then newest first", async (t) => {
   ]);
 });
 
-// The log stays empty, so the stylesheet hides its frame (lba.css, issue #224).
+// The log has no child node, not even an empty text, so :empty in lba.css hides its
+// frame (#224).
 test("an empty ring renders no call log", async (t) => {
   const { doc } = await panelWith(t, { clients: HERMES, call_ring: [] });
-  assert.deepEqual(findAll(doc.body, "table"), []);
-  assert.deepEqual(findAll(doc.body, "div").find(({ className }) => className === "log")!.nodes, []);
+  assert.deepEqual(classed(doc.body, "div", "log")!.nodes, []);
 });
 
 test("a call with no site renders an empty cell", async (t) => {
@@ -384,9 +384,6 @@ test("#224 each log cell has the class of its place and a title with its full te
   assert.deepEqual(cells.map(({ nodes }) => nodes), texts.map((text) => [text]));
 });
 
-// #224: a path has no space, so a wrap breaks it inside a word. The value stays on one
-// line and loses its start when it is too long (the class cut-start). The bdi keeps the
-// path left to right, and the title holds the full path.
 test("#224 the client path is one text in a bdi, with the class cut-start and the full path as title", async (t) => {
   const path = "/Users/someone/a/long/folder/name/that/does/not/fit/bin/hermes";
   const { doc } = await panelWith(t, { clients: { [CLIENT]: client("hermes", path, "Work") }, tab_sets: { [CLIENT]: [12] } });

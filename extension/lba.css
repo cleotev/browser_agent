@@ -129,6 +129,7 @@ input[aria-invalid="true"] {
 .log-frame {
   --log-row: 40px;
   flex: 1;
+  align-self: stretch; /* A size container gets its width only from the stretch. */
   min-height: calc(3 * var(--log-row));
   margin-bottom: 8px;
   container-type: size;
@@ -145,18 +146,23 @@ input[aria-invalid="true"] {
   scroll-snap-type: y mandatory;
 }
 
-/* Each row is a grid of two lines: the time, the tool, and the status, then the client
-   below the tool and the site below the status. The columns have fixed widths, so they
-   line up from row to row. A cell does not wrap. A long value ends in an ellipsis, and
-   the title of the cell holds the full value. */
+/* A block table lets each row be a grid with the full width of the log. */
 .log table {
   display: block;
 }
 
+/* Each row is a grid of two lines: the time, the tool, and the status, then the client
+   below the tool and the site below the status. The time has the same width in each row
+   (tabular digits), and the two other columns share the rest in equal parts, so the
+   columns line up from row to row. The row has the height --log-row, which the log
+   rounds to. A cell does not wrap. A long value ends in an ellipsis, and the title of
+   the cell holds the full value. */
 .log tr {
   display: grid;
+  box-sizing: border-box;
+  height: var(--log-row);
   grid-template-columns: max-content minmax(0, 1fr) minmax(0, 1fr);
-  grid-template-rows: 18px 18px;
+  grid-template-rows: 1fr 1fr;
   grid-template-areas: "time tool status" ". client site";
   column-gap: 8px;
   padding: 2px 0;
