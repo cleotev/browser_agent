@@ -75,7 +75,21 @@ const DESIGN: [string, Record<string, string | undefined>][] = [
     ".panel",
     { display: "flex", "flex-direction": "column", "box-sizing": "border-box", height: "100vh", "min-height": undefined },
   ],
-  [".scroll-area", { flex: "1", "min-height": "0", "overflow-y": "auto" }],
+  [".scroll-area", { flex: "1", "min-height": "0", "overflow-y": "auto", display: "flex", "flex-direction": "column" }],
+  // The call log (UI state C1, changed 2026-11-22, #224). The frame takes the free height
+  // of the scroll area, and the log shows a whole number of rows of one height, so the
+  // last row is not cut above the stop area. No cell wraps: a long value ends in an
+  // ellipsis. A path stays on one line and loses its start.
+  [
+    ".log-frame",
+    { "--log-row": "40px", flex: "1", "min-height": "calc(3 * var(--log-row))", "container-type": "size" },
+  ],
+  [".log-frame:has(> .log:empty)", { display: "none" }],
+  [".log", { "max-height": "round(down, 100cqh, var(--log-row))", "overflow-y": "auto" }],
+  [".log table", { display: "block" }],
+  [".log tr", { display: "grid", "grid-template-rows": "18px 18px", padding: "2px 0", "line-height": "18px" }],
+  [".log td", { padding: "0", overflow: "hidden", "text-overflow": "ellipsis", "white-space": "nowrap" }],
+  [".cut-start", { overflow: "hidden", direction: "rtl", "text-overflow": "ellipsis", "white-space": "nowrap" }],
   [
     ".stop-area",
     {
@@ -244,6 +258,26 @@ test("the stylesheet has the design values of the side panel", () => {
     for (const [property, value] of Object.entries(declarations)) {
       assert.equal(rules.get(selector)?.get(property), value, `${selector} { ${property} }`);
     }
+  }
+});
+
+// #224: the log shows a whole number of rows only if each row is as high as --log-row.
+test("a log row is as high as --log-row: two lines and the padding", () => {
+  const rules = cssRules(read("lba.css"));
+  const px = (value: string | undefined) => (value ?? "").split(" ").map((part) => Number.parseFloat(part));
+  const row = rules.get(".log tr");
+  const lines = px(row?.get("grid-template-rows"));
+  const [top, , bottom = top] = px(row?.get("padding")); // CSS order: top, sides, bottom.
+  assert.deepEqual(lines, [18, 18]);
+  assert.equal(lines.reduce((sum, line) => sum + line, 0) + top + bottom, px(rules.get(".log-frame")?.get("--log-row"))[0]);
+});
+
+// #224: each cell class that the panel writes (panel_view.ts, callRow) has its place in
+// the grid of the row, so no cell falls on a third line.
+test("each cell class of the log has a place on the two lines of the row", () => {
+  const rules = cssRules(read("lba.css"));
+  for (const cell of ["time", "client", "tool", "site", "status"]) {
+    assert.match(rules.get(`.log .${cell}`)?.get("grid-area") ?? "", /^[12] \//, cell);
   }
 });
 

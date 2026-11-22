@@ -123,24 +123,78 @@ input[aria-invalid="true"] {
   font-weight: 600;
 }
 
-.log:empty {
+/* The call log (UI state C1, changed 2026-11-22, issue 224). The frame takes the free
+   height of the scroll area, and the log in it shows a whole number of rows, so no row is
+   cut at the bottom. */
+.log-frame {
+  --log-row: 40px;
+  flex: 1;
+  min-height: calc(3 * var(--log-row));
+  margin-bottom: 8px;
+  container-type: size;
+}
+
+.log-frame:has(> .log:empty) {
   display: none;
 }
 
 .log {
-  max-height: 50vh;
-  margin-bottom: 8px;
+  max-height: round(down, 100cqh, var(--log-row));
   overflow-y: auto;
 }
 
-table {
-  width: 100%;
-  border-collapse: collapse;
+/* Each row is a grid of two lines: the time, the tool, and the status, then the client
+   and the site below the tool. A cell does not wrap. A long value ends in an ellipsis,
+   and the title of the cell holds the full value. */
+.log table {
+  display: block;
 }
 
-td {
-  padding: 2px 8px 2px 0;
-  vertical-align: top;
+.log tr {
+  display: grid;
+  grid-template-columns: max-content fit-content(40%) minmax(0, 1fr) max-content;
+  grid-template-rows: 18px 18px;
+  column-gap: 8px;
+  padding: 2px 0;
+  line-height: 18px;
+}
+
+.log td {
+  padding: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.log .time {
+  grid-area: 1 / 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.log .tool {
+  grid-area: 1 / 2 / 2 / 4;
+}
+
+.log .status {
+  grid-area: 1 / 4;
+}
+
+.log .client {
+  grid-area: 2 / 2;
+}
+
+.log .site {
+  grid-area: 2 / 3 / 3 / 5;
+}
+
+/* A path has no space, so a wrap breaks it inside a word. It stays on one line, and a
+   long path loses its start, so the name of the program stays in view. */
+.cut-start {
+  overflow: hidden;
+  direction: rtl;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .panel {
@@ -154,6 +208,8 @@ td {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  display: flex;
+  flex-direction: column;
 }
 
 .stop-area {
