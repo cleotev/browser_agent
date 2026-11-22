@@ -50,9 +50,9 @@ const COLOR_TOKENS = ["--lba-red", "--lba-muted", "--lba-stop", "--lba-on-stop",
 const TOKEN_DEFINITION = new RegExp(`(?:${COLOR_TOKENS.join("|")})\\s*:[^;{}]+;`, "g");
 const TOKEN_USE = new RegExp(`^var\\((?:${COLOR_TOKENS.join("|")})\\)$`);
 
-// The declarations that the design of the side panel fixes, by rule selector: the M1
-// rules that the block "This browser" uses, and its own (spec 17.3, UI states B1 to B8).
-// A value undefined means that the rule must not set the property.
+// The declarations that the design of the side panel fixes, by rule selector (spec 17.3,
+// UI states A1 to A4, B1 to B8, and C1). A value undefined means that the rule must not
+// set the property.
 const DESIGN: [string, Record<string, string | undefined>][] = [
   [".block", { "margin-bottom": "12px", "padding-bottom": "12px", "border-bottom": "1px solid CanvasText" }],
   ["dl > div", { display: "grid", "grid-template-columns": "56px 1fr", gap: "8px" }],
@@ -75,7 +75,58 @@ const DESIGN: [string, Record<string, string | undefined>][] = [
     ".panel",
     { display: "flex", "flex-direction": "column", "box-sizing": "border-box", height: "100vh", "min-height": undefined },
   ],
-  [".scroll-area", { flex: "1", "min-height": "0", "overflow-y": "auto" }],
+  [".scroll-area", { flex: "1", "min-height": "0", "overflow-y": "auto", display: "flex", "flex-direction": "column" }],
+  // The call log (UI state C1, changed 2026-11-22, #224). The frame takes the free height
+  // of the scroll area, and the log shows a whole number of rows of one height, so the
+  // last row is not cut above the stop area. No cell wraps: a long value ends in an
+  // ellipsis. A path stays on one line and loses its start.
+  [
+    ".log-frame",
+    {
+      "--log-row": "40px",
+      flex: "1",
+      "align-self": "stretch",
+      "min-height": "calc(3 * var(--log-row))",
+      "container-type": "size",
+    },
+  ],
+  [".log-frame:has(> .log:empty)", { display: "none" }],
+  [
+    ".log",
+    {
+      "max-height": "round(down, 100cqh, var(--log-row))",
+      "overflow-y": "auto",
+      "scroll-snap-type": "y mandatory",
+      // A margin, a padding, or a border would add to the whole rows and cut the last one.
+      margin: undefined,
+      "margin-bottom": undefined,
+      padding: undefined,
+      border: undefined,
+    },
+  ],
+  [".log table", { display: "block" }],
+  [
+    ".log tr",
+    {
+      display: "grid",
+      // The row has the height that the log rounds to, so the log shows whole rows.
+      "box-sizing": "border-box",
+      height: "var(--log-row)",
+      "grid-template-columns": "max-content minmax(0, 1fr) minmax(0, 1fr)",
+      "grid-template-rows": "1fr 1fr",
+      "grid-template-areas": '"time tool status" ". client site"',
+      "column-gap": "8px",
+      padding: "2px 0",
+      margin: undefined,
+      "line-height": "18px",
+      "scroll-snap-align": "start",
+    },
+  ],
+  [".log td", { padding: "0", overflow: "hidden", "text-overflow": "ellipsis", "white-space": "nowrap" }],
+  [
+    ".cut-start",
+    { overflow: "hidden", direction: "rtl", "text-align": "left", "text-overflow": "ellipsis", "white-space": "nowrap" },
+  ],
   [
     ".stop-area",
     {
@@ -244,6 +295,17 @@ test("the stylesheet has the design values of the side panel", () => {
     for (const [property, value] of Object.entries(declarations)) {
       assert.equal(rules.get(selector)?.get(property), value, `${selector} { ${property} }`);
     }
+  }
+});
+
+// #224: each cell class that the panel writes (panel_view.ts, callRow) names one area of
+// the two lines of the row, so no cell falls on a third line.
+test("each cell class of the log names one area of the row", () => {
+  const rules = cssRules(read("lba.css"));
+  const areas = (rules.get(".log tr")?.get("grid-template-areas") ?? "").match(/[\w.]+/g) ?? [];
+  for (const cell of ["time", "client", "tool", "site", "status"]) {
+    assert.equal(areas.filter((area) => area === cell).length, 1, cell);
+    assert.equal(rules.get(`.log .${cell}`)?.get("grid-area"), cell);
   }
 });
 

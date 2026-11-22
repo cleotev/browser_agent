@@ -357,14 +357,42 @@ test("running rows come first, then newest first", async (t) => {
   ]);
 });
 
+// The log has no child node, not even an empty text, so :empty in lba.css hides its
+// frame (#224).
 test("an empty ring renders no call log", async (t) => {
   const { doc } = await panelWith(t, { clients: HERMES, call_ring: [] });
-  assert.deepEqual(findAll(doc.body, "table"), []);
+  assert.deepEqual(classed(doc.body, "div", "log")!.nodes, []);
 });
 
 test("a call with no site renders an empty cell", async (t) => {
   const { doc } = await panelWith(t, { clients: HERMES, call_ring: [call("one", { site: "" })] });
   assert.deepEqual(rows(doc), [["09:07:03", "hermes", "navigate", "", "ok"]]);
+});
+
+// #224: the class of a cell gives its place on the two lines of the row (lba.css), and
+// the title holds the full value of a cell that ends in an ellipsis. Each cell keeps one
+// text, so the gates still read each cell as one AX text, as AXValue="act click".
+test("#224 each log cell has the class of its place and a title with its full text", async (t) => {
+  const { doc } = await panelWith(t, {
+    clients: HERMES,
+    call_ring: [call("one", { tool: "act", action: "double_click", status: "error", code: "site_not_allowed" })],
+  });
+  const cells = findAll(doc.body, "td");
+  const texts = ["09:07:03", "hermes", "act double_click", "a.example", "site_not_allowed"];
+  assert.deepEqual(cells.map(({ className }) => className), ["time", "client", "tool", "site", "status"]);
+  assert.deepEqual(cells.map((cell) => cell.getAttribute("title")), texts);
+  assert.deepEqual(cells.map(({ nodes }) => nodes), texts.map((text) => [text]));
+});
+
+test("#224 the client path is one text in a bdi, with the class cut-start and the full path as title", async (t) => {
+  const path = "/Users/someone/a/long/folder/name/that/does/not/fit/bin/hermes";
+  const { doc } = await panelWith(t, { clients: { [CLIENT]: client("hermes", path, "Work") }, tab_sets: { [CLIENT]: [12] } });
+  const [block] = clientBlocks(doc.body);
+  const value = find(rowOf(block, "Path"), "dd", path)!;
+  assert.equal(value.className, "cut-start");
+  assert.equal(value.getAttribute("title"), path);
+  assert.deepEqual(value.nodes.map((node) => (node as FakeElement).tag), ["bdi"]);
+  assert.deepEqual(textsOf(value), [path]);
 });
 
 test("the host state hides when a client is live", async (t) => {
@@ -438,7 +466,7 @@ test("a title with img markup renders as text", async (t) => {
 
   assert.equal(allTags(doc.body).includes("img"), false);
   assert.deepEqual(new Set(allTags(doc.body)), new Set([
-    "body", "section", "h2", "p", "div", "button", "dl", "dt", "dd", "table", "tr", "td",
+    "body", "section", "h2", "p", "div", "button", "dl", "dt", "dd", "bdi", "table", "tr", "td",
   ]));
   const texts = textsOf(doc.body);
   assert.ok(texts.includes(markup("name")));
@@ -764,7 +792,9 @@ function assertLayout(doc: FakeDocument, stopTexts: string[]) {
   assert.deepEqual(doc.body.nodes.map((node) => (node as FakeElement).className), ["scroll-area", "stop-area"]);
   const areas = scrollArea(doc).nodes as FakeElement[];
   assert.equal(areas.length, 4);
-  assert.equal(areas[3].className, "log");
+  // The log is in its frame, which takes the free height of the scroll area (#224).
+  assert.equal(areas[3].className, "log-frame");
+  assert.deepEqual(areas[3].nodes.map((node) => (node as FakeElement).className), ["log"]);
   assert.deepEqual(textsOf(stopArea(doc)), stopTexts);
   assert.equal(find(scrollArea(doc), "button", "Stop agent"), undefined);
   assert.equal(find(scrollArea(doc), "button", "Resume agent"), undefined);
@@ -796,12 +826,12 @@ const exitedCount = (root: FakeElement) => blockNames(root).filter((name) => nam
 test("#204 with 6 client blocks, 5 exited, a full ring, and a prompt, the stop area is outside the scroll area, in A1 and then A3", async (t) => {
   const { chrome, doc } = await panelWith(t, manyClients(6, 5));
   assertLayout(doc, A1);
-  const [promptArea, browserArea, statusArea, logArea] = scrollArea(doc).nodes as FakeElement[];
+  const [promptArea, browserArea, statusArea, logFrame] = scrollArea(doc).nodes as FakeElement[];
   assert.deepEqual(textsOf(promptArea), PROMPT_TEXTS);
   assert.deepEqual(textsOf(browserArea), B2);
   assert.equal(clientBlocks(statusArea).length, 6);
   assert.equal(exitedCount(statusArea), 5);
-  assert.equal(findAll(logArea, "tr").length, RING_SIZE);
+  assert.equal(findAll(logFrame, "tr").length, RING_SIZE);
 
   await chrome.storage.session.set({ stopped: { at: STARTED } });
   await flush();
@@ -827,6 +857,8 @@ test("#204 a repaint keeps the scroll area and the stop area", async (t) => {
   const session = manyClients(8, 6);
   const { chrome, doc } = await panelWith(t, session);
   const [scroller, stop] = doc.body.nodes;
+  const frame = scrollArea(doc).nodes[3] as FakeElement;
+  const log = frame.nodes[0];
 
   const ids = Object.keys(session.clients);
   const last = ids.at(-1)!;
@@ -845,6 +877,9 @@ test("#204 a repaint keeps the scroll area and the stop area", async (t) => {
 
   assert.equal(doc.body.nodes[0], scroller);
   assert.equal(doc.body.nodes[1], stop);
+  // The log frame and the log scroller stay too, so the log keeps its scroll place (#224).
+  assert.equal(scrollArea(doc).nodes[3], frame);
+  assert.equal(frame.nodes[0], log);
   assertLayout(doc, A3);
   assert.equal(exitedCount(scrollArea(doc)), 7, "the status repainted");
   assert.equal(rows(doc)[0].at(-1), "running", "the log repainted");
