@@ -562,7 +562,7 @@ Record: `enable-column` | 18.1 | rows=<tool:cdp:enable,...>; unknown=<tools>; no
 
 Record the bytes of `tools/list` and the count method. Project the full P0 list from draft schemas. Rule R5 keeps the list under 3,000 tokens, so if the projection is 3,000 tokens or more, report it before M2.
 
-`investigate toolsize` needs no Chrome, and it makes its own root. The report is `evidence/toolsize.txt`. It measures two lists, of `lba mcp` and of `lba mcp --screenshots`: `bytes` and `tokens` are of the default list, with the screenshots off, and the report has both. `over_budget=yes` starts at 3,000 tokens. It stays `verified`, and a `NOTE REPORT` line prints.
+`investigate toolsize` needs no Chrome, and it makes its own root. The report is `evidence/toolsize.txt`. It measures two lists, of `lba mcp` and of `lba mcp --screenshots`: `bytes` and `tokens` are of the default list, with the screenshots off, and the report has both. The record field `over_budget=yes` starts at 3,000 tokens. It stays `verified`, and a `NOTE REPORT` line prints. The lines of `evidence/toolsize.txt` write the same flag as `over_budget=true` or `over_budget=false`.
 
 Row UC32 of G1 of M2.1 (`make acceptance-m2`) runs `investigate toolsize` again, on the `lba` that the gate run builds, and `m2verdict` reads the report. The row fails if `investigate toolsize` exits with a code that is not 0. It also fails if a `measured` or `projection` line, with the screenshots off or on, is missing or has 3,000 tokens or more, and on a `REPORT before M2` line.
 
