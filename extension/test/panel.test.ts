@@ -860,6 +860,8 @@ test("#204 a repaint keeps the scroll area and the stop area", async (t) => {
   const session = manyClients(8, 6);
   const { chrome, doc } = await panelWith(t, session);
   const [scroller, stop] = doc.body.nodes;
+  const frame = scrollArea(doc).nodes[3] as FakeElement;
+  const log = frame.nodes[0];
 
   const ids = Object.keys(session.clients);
   const last = ids.at(-1)!;
@@ -878,6 +880,9 @@ test("#204 a repaint keeps the scroll area and the stop area", async (t) => {
 
   assert.equal(doc.body.nodes[0], scroller);
   assert.equal(doc.body.nodes[1], stop);
+  // The log frame and the log scroller stay too, so the log keeps its scroll place (#224).
+  assert.equal(scrollArea(doc).nodes[3], frame);
+  assert.equal(frame.nodes[0], log);
   assertLayout(doc, A3);
   assert.equal(exitedCount(scrollArea(doc)), 7, "the status repainted");
   assert.equal(rows(doc)[0].at(-1), "running", "the log repainted");

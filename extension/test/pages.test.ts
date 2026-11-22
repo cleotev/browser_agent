@@ -75,7 +75,18 @@ const DESIGN: [string, Record<string, string | undefined>][] = [
     ".panel",
     { display: "flex", "flex-direction": "column", "box-sizing": "border-box", height: "100vh", "min-height": undefined },
   ],
-  [".scroll-area", { flex: "1", "min-height": "0", "overflow-y": "auto", display: "flex", "flex-direction": "column" }],
+  // The frame has size containment, so it gets its width only from the default stretch.
+  [
+    ".scroll-area",
+    {
+      flex: "1",
+      "min-height": "0",
+      "overflow-y": "auto",
+      display: "flex",
+      "flex-direction": "column",
+      "align-items": undefined,
+    },
+  ],
   // The call log (UI state C1, changed 2026-11-22, #224). The frame takes the free height
   // of the scroll area, and the log shows a whole number of rows of one height, so the
   // last row is not cut above the stop area. No cell wraps: a long value ends in an
@@ -87,14 +98,26 @@ const DESIGN: [string, Record<string, string | undefined>][] = [
   [".log-frame:has(> .log:empty)", { display: "none" }],
   [
     ".log",
-    { "max-height": "round(down, 100cqh, var(--log-row))", "overflow-y": "auto", "scroll-snap-type": "y mandatory" },
+    {
+      "max-height": "round(down, 100cqh, var(--log-row))",
+      "overflow-y": "auto",
+      "scroll-snap-type": "y mandatory",
+      // A margin, a padding, or a border would add to the whole rows and cut the last one.
+      margin: undefined,
+      "margin-bottom": undefined,
+      padding: undefined,
+      border: undefined,
+    },
   ],
   [".log table", { display: "block" }],
   [
     ".log tr",
     {
       display: "grid",
+      "grid-template-columns": "max-content minmax(0, 1fr) minmax(0, 1fr)",
       "grid-template-rows": "18px 18px",
+      "grid-template-areas": '"time tool status" ". client site"',
+      "column-gap": "8px",
       padding: "2px 0",
       "line-height": "18px",
       "scroll-snap-align": "start",
@@ -287,12 +310,14 @@ test("a log row is as high as --log-row: two lines and the padding", () => {
   assert.equal(lines.reduce((sum, line) => sum + line, 0) + top + bottom, px(rules.get(".log-frame")?.get("--log-row"))[0]);
 });
 
-// #224: each cell class that the panel writes (panel_view.ts, callRow) has its place in
-// the grid of the row, so no cell falls on a third line.
-test("each cell class of the log has a place on the two lines of the row", () => {
+// #224: each cell class that the panel writes (panel_view.ts, callRow) names one area of
+// the two lines of the row, so no cell falls on a third line.
+test("each cell class of the log names one area of the row", () => {
   const rules = cssRules(read("lba.css"));
+  const areas = (rules.get(".log tr")?.get("grid-template-areas") ?? "").match(/[\w.]+/g) ?? [];
   for (const cell of ["time", "client", "tool", "site", "status"]) {
-    assert.match(rules.get(`.log .${cell}`)?.get("grid-area") ?? "", /^[12] \//, cell);
+    assert.equal(areas.filter((area) => area === cell).length, 1, cell);
+    assert.equal(rules.get(`.log .${cell}`)?.get("grid-area"), cell);
   }
 });
 

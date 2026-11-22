@@ -146,16 +146,18 @@ input[aria-invalid="true"] {
 }
 
 /* Each row is a grid of two lines: the time, the tool, and the status, then the client
-   and the site below the tool. A cell does not wrap. A long value ends in an ellipsis,
-   and the title of the cell holds the full value. */
+   below the tool and the site below the status. The columns have fixed widths, so they
+   line up from row to row. A cell does not wrap. A long value ends in an ellipsis, and
+   the title of the cell holds the full value. */
 .log table {
   display: block;
 }
 
 .log tr {
   display: grid;
-  grid-template-columns: max-content fit-content(40%) minmax(0, 1fr) max-content;
+  grid-template-columns: max-content minmax(0, 1fr) minmax(0, 1fr);
   grid-template-rows: 18px 18px;
+  grid-template-areas: "time tool status" ". client site";
   column-gap: 8px;
   padding: 2px 0;
   line-height: 18px;
@@ -170,24 +172,24 @@ input[aria-invalid="true"] {
 }
 
 .log .time {
-  grid-area: 1 / 1;
+  grid-area: time;
   font-variant-numeric: tabular-nums;
 }
 
-.log .tool {
-  grid-area: 1 / 2 / 2 / 4;
-}
-
-.log .status {
-  grid-area: 1 / 4;
-}
-
 .log .client {
-  grid-area: 2 / 2;
+  grid-area: client;
+}
+
+.log .tool {
+  grid-area: tool;
 }
 
 .log .site {
-  grid-area: 2 / 3 / 3 / 5;
+  grid-area: site;
+}
+
+.log .status {
+  grid-area: status;
 }
 
 /* A path has no space, so a wrap breaks it inside a word. It stays on one line, and a
