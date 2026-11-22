@@ -10,6 +10,7 @@ import {
   readFixture,
   request,
   responseTo,
+  sayHello,
   tabOpenTool,
 } from "./fake_chrome.ts";
 
@@ -240,15 +241,12 @@ test("markAllGone keeps earlier entries and adds no duplicate", async (t) => {
   assert.deepEqual(env.chrome.storage.session.data.gone, ["888", CLIENT, "777"]);
 });
 
-// Exited clients (#225; spec 17.3, Exited clients): the records of the three newest exits
-// stay, and the gone list keeps each id.
+// Exited clients (#225; spec 17.3, Exited clients): the newest exit of each identity keeps
+// its record, up to three, and the gone list keeps each id.
 test("#225 the three newest exits keep their records, by exit order and not by key, and an id with no record does not count", async (t) => {
   const env = await bootWorker(t);
   const { store } = env.mods;
-  for (const client of ["101", "102", "103", "104"]) {
-    env.port.deliver(daemonHello({ client, client_name: `client-${client}` }));
-  }
-  await flush();
+  for (const client of ["101", "102", "103", "104"]) await sayHello(env, `client-${client}`, client);
   for (const client of ["104", "103", "102", "101", "999"]) await store.markGone(client);
 
   const { clients, gone } = env.chrome.storage.session.data;
@@ -257,14 +255,14 @@ test("#225 the three newest exits keep their records, by exit order and not by k
   assert.equal(await store.addTab("104", 12), false, "a dropped id still stops a late write");
 });
 
+// Three exits, so the cap drops nothing: only the identity rule drops 101.
 test("#225 an identity is the name and the path: an older exit of the same identity goes, and a different path stays", async (t) => {
   const env = await bootWorker(t);
   const { store } = env.mods;
-  const hellos: [string, string, string][] = [
+  const hellos = [
     ["101", "alpha", "/bin/alpha"],
-    ["102", "bravo", "/bin/bravo"],
+    ["102", "alpha", "/opt/alpha"],
     ["103", "alpha", "/bin/alpha"],
-    ["104", "alpha", "/opt/alpha"],
   ];
   for (const [client, client_name, client_path] of hellos) {
     env.port.deliver(daemonHello({ client, client_name, client_path }));
@@ -273,22 +271,20 @@ test("#225 an identity is the name and the path: an older exit of the same ident
   for (const [client] of hellos) await store.markGone(client);
 
   const { clients, gone } = env.chrome.storage.session.data;
-  assert.deepEqual(Object.keys(clients), ["102", "103", "104"]);
-  assert.deepEqual(gone, ["101", "102", "103", "104"]);
+  assert.deepEqual(Object.keys(clients), ["102", "103"]);
+  assert.deepEqual(gone, ["101", "102", "103"]);
 });
 
 test("#225 a port loss keeps the records of the three newest exits, and a hello brings a record back", async (t) => {
   const env = await bootWorker(t);
   const ids = ["101", "102", "103", "104", "105"];
-  for (const client of ids) env.port.deliver(daemonHello({ client, client_name: `client-${client}` }));
-  await flush();
+  for (const client of ids) await sayHello(env, `client-${client}`, client);
   await env.mods.store.markAllGone();
   const session = env.chrome.storage.session;
   assert.deepEqual(Object.keys(session.data.clients), ["103", "104", "105"]);
   assert.deepEqual(session.data.gone, ids);
 
-  env.port.deliver(daemonHello({ client: "101", client_name: "client-101" }));
-  await flush();
+  await sayHello(env, "client-101", "101");
   assert.deepEqual(Object.keys(session.data.clients), ["101", "103", "104", "105"]);
   assert.deepEqual(session.data.gone, ["102", "103", "104", "105"]);
 });
