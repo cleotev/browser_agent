@@ -43,7 +43,7 @@ const (
 	uc42Text = "LBA-PANEL-TEXT-1"
 	// The link of https://example.com/ that UC39 needs, and its href, G1_HREF of
 	// m2_chrome.sh. No tool result gives an href, so the row checks the name (#200). The
-	// frame wait of UC27 in m2_chrome.sh waits for the same name (#226).
+	// frame wait of UC27 in m2_chrome.sh waits for the same name, and rowUC27 checks it (#226).
 	uc39Link = "Learn more"
 	UC39Href = "https://iana.org/help/example-domains"
 
@@ -1148,6 +1148,9 @@ func rowUC27(e *rowEvidence) []string {
 	if b, ok := c.ok("exread"); ok && (len(b.items()) == 0 || !b.Page.Untrusted) {
 		e.fail("read_page of https://example.com/ gave %d items, untrusted %t, want items", len(b.items()), b.Page.Untrusted)
 	}
+	if value := c.list.args("ffwait").text("value"); value != uc39Link {
+		e.fail("wait_for ffwait waits for %q, want the link %q of the frame", value, uc39Link)
+	}
 	wait, ok := c.ok("ffwait")
 	if ok && wait.met() != "true" {
 		e.fail("wait_for ffwait gave met %s after %d ms, want met true", wait.met(), wait.Result.WaitedMS)
@@ -1162,7 +1165,7 @@ func rowUC27(e *rowEvidence) []string {
 	}
 	noInput(e, "uc27", calls, "act", 2)
 	return []string{"act on https://example.com/ and on its frame gave site_not_allowed, builtin, with the fix", "no Input command", "read_page gave items there",
-		fmt.Sprintf("the wait for %s in the frame met after %d ms", c.list.args("ffwait").text("value"), wait.Result.WaitedMS)}
+		fmt.Sprintf("the wait for %s in the frame met after %d ms", uc39Link, wait.Result.WaitedMS)}
 }
 
 // UC37: type and select on a node of another kind give bad_args and no input.
