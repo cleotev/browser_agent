@@ -7,19 +7,25 @@
 #        GATE_DRY_RUN=1 test/acceptance/m2/cc3.sh
 #
 # Claim: an act reaches a field in a frame from another site, and a popup that an act
-# opens joins the agent tab set and keeps its opener.
+# opens joins the agent tab set and keeps its opener. A tab that a click of the page opens
+# from an agent tab more than 10 s after the last act leaves the agent group (#227).
 # Entry: read_page on m2/frame_top.html, then act {"tab_id": T, "action": "type", "ref":
 # <read item 0, Frame name>, "text": "LBA-FRAME-1"}, the minimal payload, on the field of the
 # localhost frame. Then act click on Open popup of m2/popup_open.html, and act click on the
-# target=_blank link New tab of m2/blank.html, each in the first tab.
+# target=_blank link New tab of m2/blank.html, each in the first tab. After the last call,
+# more than 10 s after the link click, uidrive click-on clicks the row of the first tab and
+# then its target=_blank link New tab with opener: the late click, as a person would.
 # Exit: the read_page item Frame name has frame f1. The server log has
 # page=frame_inner&ev=input&id=frame-name&v=LBA-FRAME-1 from the host localhost:<port>.
 # The popup click result has new_tab N, tab_list lists N, and N is in a window of its
 # own, whose AX title names the group agent · cc3-frames. The server log has
 # page=popup_open&ev=opener from the first tab. The link click result has new_tab N2,
-# tab_list lists N2, and N2 is in the agent group of the window of the first tab.
+# tab_list lists N2, and N2 is in the agent group of the window of the first tab. The
+# server log has page=nav_target&ev=load&v=blank-opener, and in late.ax the window of the
+# first tab has two tabs LBA nav_target, and only N2 shows the label of the group.
 # Broken looks like: the text reaches the top page or nothing. Or the popup or the new
-# tab is not in tab_list. Or the opener message does not arrive.
+# tab is not in tab_list. Or the opener message does not arrive. Or the tab of the late
+# click stays in the agent group, out of the set.
 #
 # One client runs one list in the background, so it stays alive while the shell reads the
 # windows: a client that exits leaves its groups disconnected (D22). After the popup
@@ -28,7 +34,8 @@
 # image of the popup window. After the last call (browser_status), the shell saves the
 # whole AX tree as windows.ax, then ends the client. tab_list has no window (spec 17.1),
 # so cc3verdict reads the windows from the group items of browser_status, one for each
-# window of the client, and from windows.ax.
+# window of the client, and from windows.ax. Then, while the client still runs, the shell
+# makes the late click (cc3_late) and saves the whole tree again as late.ax.
 #
 # Notes for G1 (record them):
 # - The follow rule (#136, #202): webNavigation.onCreatedNavigationTarget whose source is an
@@ -50,6 +57,12 @@
 #   and a tab row in a group reads "<page title> - Part of group agent · cc3-frames". The
 #   popup window has no tab strip, so cc3verdict proves the group label of the popup from
 #   that title in windows.ax (#202).
+# - The tab of the late click (#227, spec 17.3, New tabs, decision of 2026-11-21): Chrome puts a
+#   target=_blank tab in the group of its source tab (I10, #202), and the follow rule does
+#   not take a tab more than 10 s after the last act, so the extension ungroups it. In the
+#   G1 run on 55c097d, the popup window had the frame 0,30,480,426 and the row of the first
+#   tab 747,52,256,41, so a click on that row lands on the main window and brings it over
+#   the popup before the click on the link at the top left of the page.
 # - The image cc3-popup-group.png is the front window of the scratch Chrome after the
 #   popup click and the opener report, which is the popup window when the popup took the
 #   focus (I10). The second subagent judges it for T22P: the popup in a window of its
@@ -60,7 +73,7 @@
 # needs CC3 and END to pass: END is the proof that the real Chrome stayed untouched. A
 # run that stops before step CC3 prints FAIL prereq, then CC3 FAIL. The tool cc3verdict
 # judges the evidence folder $LBA_GATE_OUT/cc3: the call list, the probe output, the
-# lines that the run added to the server log, and windows.ax.
+# lines that the run added to the server log, windows.ax, and late.ax.
 #
 # A dry run (--dry-run, or GATE_DRY_RUN=1 with no argument) prints the PREREQ lines, the
 # CALLS line of the client, and the STEP lines. It runs no tool and prints no CC3 line.
@@ -96,6 +109,12 @@ CC3_TRIES=40 # CC3_POLL apart: about 10 s for the opener report.
 # The waits of cc2_step_line, 70 s each, for one step: 350 s is above the 7 calls of 40 s
 # before the popup click, so the image never comes before the click has its line.
 CC3_REPLY_TRIES=5
+# The late click (#227). The tests lower CC3_LATE and CC3_SETTLE by text, so each keeps its exact form.
+CC3_LATE=11 # s after the last call, so the last act on the first tab is more than FOLLOW_MS (10 s) before.
+CC3_SETTLE=1 # s for the ungroup and the tab strip after the load report of the tab.
+CC3_FIRST_TITLE='LBA blank' # The title of the first tab, m2.cc3FirstTitle.
+CC3_LATE_LINK='New tab with opener' # The target=_blank link of m2/blank.html that the late click clicks.
+CC3_LATE_LOAD='page=nav_target&ev=load&v=blank-opener' # m2.cc3LateLoad.
 CC3_DIR=     # The evidence folder of cc3verdict.
 CC3_STEP=    # PASS or FAIL of step CC3, and its reason.
 CC3_WHY=
@@ -219,19 +238,36 @@ cc3_reply() {
   [ "$rc" = 0 ] || printf 'NOTE CC3: no line of step %s in %s.out\n' "$1" "$CC3_CLIENT"
 }
 
-# cc3_opener <log> <bytes> waits for the opener report of popup_open.html in the lines
-# that the run added. This is a sync point and no check: the verdict parses the log. A
-# miss is a note, and the verdict names it.
-cc3_opener() {
+# cc3_report <log> <bytes> <report> <what> waits for a report in the lines that the run
+# added: the opener report of popup_open.html, or the load report of the tab of the late
+# click. This is a sync point and no check: the verdict parses the log. A miss is a
+# note, and the verdict names it.
+cc3_report() {
   local n=0
-  until cc3_since "$1" "$2" | grep -qF 'page=popup_open&ev=opener'; do
+  until cc3_since "$1" "$2" | grep -qF -- "$3"; do
     if [ "$n" -ge "$CC3_TRIES" ]; then
-      printf 'NOTE CC3: no opener report in the server log after %s polls\n' "$CC3_TRIES"
+      printf 'NOTE CC3: no %s in the server log after %s polls\n' "$4" "$CC3_TRIES"
       return 0
     fi
     n=$((n + 1))
     sleep "$CC3_POLL"
   done
+}
+
+# cc3_late <log> <bytes> makes the late click after the last call (#227). CC3_LATE puts the
+# clicks more than FOLLOW_MS after the last act on the first tab. A click on the row of the
+# first tab brings its window to the front and shows the tab, and a click on the link opens
+# a tab that Chrome puts in the agent group, which the rule of New tabs does not take. The
+# shell waits for the load report of that tab and CC3_SETTLE, and then saves the whole tree
+# as late.ax. cc2_click brings the scratch Chrome to the front when another app is there.
+cc3_late() {
+  sleep "$CC3_LATE"
+  cc2_click "$CC3_FIRST_TITLE" AXRadioButton
+  cc2_click "$CC3_LATE_LINK" AXLink
+  cc3_report "$1" "$2" "$CC3_LATE_LOAD" "load report of the tab of the late click"
+  sleep "$CC3_SETTLE"
+  cc1_dump cc3-late
+  cp -- "$LBA_GATE_OUT/cc3-late.ax" "$CC3_DIR/late.ax"
 }
 
 # cc3_stop ends the probe. A probe that ended badly is a note, and the verdict judges its
@@ -247,6 +283,7 @@ cc3_stop() {
 cc3_note() {
   printf 'The type reached Frame name of the localhost frame f1. cc3verdict: %s. ' "$(cat -- "$CC3_DIR/verdict.err")"
   printf 'The popup and the new tab are in tab_list, the popup in a window of its own whose AX title names the group %s, and the opener report arrived. ' "agent · $CC3_CLIENT"
+  printf 'The tab that the late click opened from the first tab %s s after the last call is out of the agent group in late.ax. ' "$CC3_LATE"
   printf 'Image for the second subagent: cc3-popup-group.png. Evidence: %s.' "$CC3_DIR"
 }
 
@@ -256,19 +293,20 @@ cc3_run() {
   local log=$LBA_GATE_OUT/server.log at line rc=0
   CC3_DIR=${LBA_GATE_OUT:?}/cc3
   rm -rf -- "$CC3_DIR"
-  rm -f -- "$LBA_GATE_OUT/cc3-popup-group.png" "$LBA_GATE_OUT/cc3-windows.ax"
+  rm -f -- "$LBA_GATE_OUT/cc3-popup-group.png" "$LBA_GATE_OUT/cc3-windows.ax" "$LBA_GATE_OUT/cc3-late.ax"
   mkdir -- "$CC3_DIR"
   cc2_start Default
   cc1_ready
   at=$(cc3_size "$log")
   cc2_probe "$CC3_CLIENT" "$(cc3_list)" --client-name "$CC3_CLIENT"
   cc3_reply "$CC3_POPUP_STEP"
-  cc3_opener "$log" "$at"
+  cc3_report "$log" "$at" 'page=popup_open&ev=opener' 'opener report'
   cc1_shot cc3-popup-group
   : > "$CC3_DIR/popup.go"
   cc3_reply "$CC3_LAST_STEP"
   cc1_dump cc3-windows
   cp -- "$LBA_GATE_OUT/cc3-windows.ax" "$CC3_DIR/windows.ax"
+  cc3_late "$log" "$at"
   cc3_stop
   cp -- "$LBA_GATE_OUT/$CC3_CLIENT.json" "$CC3_DIR/calls.json"
   cp -- "$LBA_GATE_OUT/$CC3_CLIENT.out" "$CC3_DIR/probe.out"
@@ -284,7 +322,7 @@ cc3_run() {
 
 cc3_steps() {
   [ "$M1_DRY" = 0 ] || cc3_calls
-  m1_step CC3 "An act types into the field of a frame from another site, and a popup and a new tab that an act opens join the agent tab set" cc3_run
+  m1_step CC3 "An act types into the field of a frame from another site, a popup and a new tab that an act opens join the agent tab set, and a tab that a late click opens leaves the agent group" cc3_run
 }
 
 # cc3_main turns GATE_DRY_RUN=1 into --dry-run. A real run arms cc3_line first, so a stop

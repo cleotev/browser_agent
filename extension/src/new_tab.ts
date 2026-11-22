@@ -7,19 +7,28 @@
 // in the back (#202). A Cmd+T of the person gets no navigation target (I10), so it is not
 // followed. The source also needs an act or a navigate that is open or ended less than
 // FOLLOW_MS before, because the person can open a tab from an agent tab too. A followed
-// tab can take the front, as for a person, and LBA does not switch back (D46).
+// tab can take the front, as for a person, and LBA does not switch back (D46). A tab that
+// Chrome put in an agent group and that the rule does not take leaves that group (#227).
 
 import type { ToolCall } from "./dispatch.js";
 import { lastActionEnd, openActions } from "./dispatch.js";
-import { followTab } from "./group.js";
+import { followTab, ungroupStray } from "./group.js";
 import { ownerOf } from "./store.js";
 
 export const FOLLOW_MS = 10_000;
+
+// How long a new tab in a group waits for its navigation target. The target came 1 ms
+// after onCreated in the run of #202, and a Cmd+T gets none (I10).
+export const TARGET_WAIT_MS = 1_000;
 
 // The first followed tab of each open act or navigate on the source (spec 17.3, Results,
 // item 3, and the link_click record of #137). It settles once a tab is in the set, or
 // with null when none joined.
 const newTabs = new WeakMap<ToolCall, Promise<number | null>>();
+
+// The new tabs in a group that wait for their navigation target, by tab id. The entry
+// takes the follow decision of the target.
+const waiting = new Map<number, (decided: Promise<unknown>) => void>();
 
 async function decide(tabId: number, source: number, url: string): Promise<number | null> {
   const client = await ownerOf(source);
@@ -36,15 +45,40 @@ export function handleNavigationTarget(
   const { tabId, sourceTabId: source, url } = details;
   const calls = openActions(source);
   const end = lastActionEnd(source);
-  if (calls.length === 0 && (end === undefined || Date.now() - end >= FOLLOW_MS)) return;
-  const joined = decide(tabId, source, url).catch((thrown: unknown) => {
-    console.error(thrown);
-    return null;
-  });
+  const follows = calls.length > 0 || (end !== undefined && Date.now() - end < FOLLOW_MS);
+  const joined = follows
+    ? decide(tabId, source, url).catch((thrown: unknown) => {
+        console.error(thrown);
+        return null;
+      })
+    : Promise.resolve(null);
+  waiting.get(tabId)?.(joined);
   for (const call of calls) {
     const before = newTabs.get(call);
     newTabs.set(call, before === undefined ? joined : before.then((tab) => tab ?? joined));
   }
+}
+
+// A tab that Chrome put in a group at its creation, as a target=_blank tab in the group of
+// its source tab, or a Cmd+T next to a grouped tab (spec 17.3, New tabs, decision of
+// 2026-11-21, #227). The wait starts in the turn of the event, because the navigation
+// target can come next. After the follow decision, or TARGET_WAIT_MS with no target,
+// ungroupStray reads the tab again and decides. A tab that the person drags into a group
+// later fires no onCreated, so it stays.
+export function handleTabCreated(tab: chrome.tabs.Tab): void {
+  const { id: tabId, groupId } = tab;
+  if (tabId === undefined || groupId === chrome.tabGroups.TAB_GROUP_ID_NONE) return;
+  const decided = new Promise<unknown>((resolve) => {
+    const timer = setTimeout(resolve, TARGET_WAIT_MS);
+    waiting.set(tabId, (joined) => {
+      clearTimeout(timer);
+      resolve(joined);
+    });
+  });
+  decided
+    .finally(() => waiting.delete(tabId))
+    .then(() => ungroupStray(tabId, groupId))
+    .catch(console.error);
 }
 
 // `new_tab` of an act, and the new tab of a link_click navigate: the first tab that came

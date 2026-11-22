@@ -24,6 +24,7 @@ import {
   forgetGroup,
   getClients,
   getGroups,
+  noteLeftGroup,
   ownerOf,
   readGroupInputs,
   setPopupHost,
@@ -239,6 +240,38 @@ export function followTab(client: string, tabId: number, url: string): Promise<b
       await reconcile(client, tabId);
       return true;
     }
+  });
+}
+
+// The client whose group in some window is groupId, or null for a group of the person.
+function groupOwner(groups: Groups, groupId: number): string | null {
+  const owner = Object.entries(groups).find(([, windows]) =>
+    Object.values(windows).includes(groupId),
+  );
+  return owner?.[0] ?? null;
+}
+
+// A new tab that Chrome put in the group groupId, after its follow decision (spec 17.3,
+// New tabs, decision of 2026-11-21, #227). If that group is the group of a client in the
+// window of the tab, and the tab is still in it and in no set, the tab leaves the group,
+// so the group holds only the agent tab set, and the block of the client in the panel
+// says so. The read goes on the chain of the client, after any join of the tab. A late
+// navigation target that the rule takes joins the group again. The ungroup fires
+// onUpdated, and reconcile finds no owner.
+export async function ungroupStray(tabId: number, groupId: number): Promise<void> {
+  const client = groupOwner(await getGroups(), groupId);
+  if (client === null) return;
+  await onChain(chains, client, async () => {
+    try {
+      const { windowId, groupId: now } = await chrome.tabs.get(tabId);
+      if (now !== groupId || (await getGroups())[client]?.[windowId] !== groupId) return;
+      if ((await ownerOf(tabId)) !== null) return;
+      await stripCall(() => chrome.tabs.ungroup(tabId));
+    } catch (thrown) {
+      logEndFailure(thrown);
+      return;
+    }
+    await noteLeftGroup(client, tabId);
   });
 }
 

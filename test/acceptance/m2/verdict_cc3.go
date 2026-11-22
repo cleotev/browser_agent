@@ -10,14 +10,18 @@ import (
 
 // The verdict of chain claim CC3: an act reaches a field in a frame from another site,
 // and a popup and a target=_blank tab that an act opens join the agent tab set (UC17,
-// UC7, UC18, and T22P, the popup case of T22). cc3.sh writes the evidence folder
-// $LBA_GATE_OUT/cc3, and testdata/cc3/<case> holds the same files:
+// UC7, UC18, and T22P, the popup case of T22). A target=_blank tab that a late click opens
+// from the first tab more than 10 s after the last act leaves the agent group (#227).
+// cc3.sh writes the evidence folder $LBA_GATE_OUT/cc3, and testdata/cc3/<case> holds the
+// same files:
 //
 //	calls.json   the call list of the client, as the probe read it
 //	probe.out    the probe output of the client
 //	server.log   the lines that the run added to the log of the test server
 //	windows.ax   the whole AX tree (uidrive list) after the last call, while the client
 //	             still runs, so its groups still read agent · <client>
+//	late.ax      the whole AX tree after the late click (cc3_late), while the client
+//	             still runs
 //
 // tab_list has no window (spec 17.1), so two reads stand for the windows. browser_status
 // has one group item for each window of the client (extension/src/tools/status.ts). In
@@ -32,6 +36,7 @@ const (
 	CC3ProbeFile   = "probe.out"
 	CC3ServerFile  = "server.log"
 	CC3WindowsFile = "windows.ax"
+	CC3LateFile    = "late.ax"
 
 	// The fixed strings of test/pages/m2 (test/README.md). The text is the minimal
 	// payload of the type, and f1 is the frame id of the one frame of frame_top.html
@@ -44,6 +49,9 @@ const (
 	// popup_open.html, so its opener report comes from the first tab.
 	cc3Typed  = "page=frame_inner&ev=input&id=frame-name&v=" + cc3Text
 	cc3Opener = "page=popup_open&ev=opener"
+	// The load report of the tab of the late click: the link New tab with opener of blank.html
+	// (CC3_LATE_LOAD of cc3.sh).
+	cc3LateLoad = "page=nav_target&ev=load&v=blank-opener"
 	// The titles of the pages, which name the tabs in the AX tree: the first tab after
 	// its last navigate, the popup, and the tab of the link.
 	cc3FirstTitle = "LBA blank"
@@ -54,6 +62,7 @@ const (
 	// window adds " - Google Chrome - <profile>" (windows.ax of G1 and #201, 2026-11-20,
 	// Chrome 158.0.8127.36). A popup window has no tab strip, so no image shows it (#202).
 	cc3PopupLabel = cc3PopupTitle + " - Part of group " + cc5Agent + CC3Client
+	cc3LinkLabel  = cc3LinkTitle + " - Part of group " + cc5Agent + CC3Client
 )
 
 // The save names of the steps that the verdict judges. cc3.sh gives each of these steps
@@ -69,7 +78,7 @@ const (
 )
 
 // cc3Files are the evidence files that CC3Verdict reads.
-var cc3Files = []string{CC3CallsFile, CC3ProbeFile, CC3ServerFile, CC3WindowsFile}
+var cc3Files = []string{CC3CallsFile, CC3ProbeFile, CC3ServerFile, CC3WindowsFile, CC3LateFile}
 
 // cc3Act is one act of the list: its save name, its action, its name in a reason, and
 // the keys of its minimal payload.
@@ -95,11 +104,12 @@ func CC3Verdict(dir string) (line string, pass bool, facts string) {
 }
 
 // cc3Run is the evidence of one run, read: the call list and the probe output by save
-// name, the server log, and the rows of windows.ax.
+// name, the server log, and the rows of windows.ax and of late.ax.
 type cc3Run struct {
 	callList
 	log  []byte
 	rows []cc4Row
+	late []cc4Row
 }
 
 // cc3Group is one item of the group of browser_status: one window of the client.
@@ -140,7 +150,7 @@ func cc3Reasons(files map[string][]byte) (reasons []string, facts string) {
 	if err != nil {
 		return []string{"the call list cannot be read: " + err.Error()}, ""
 	}
-	r := cc3Run{callList: list, log: files[CC3ServerFile], rows: cc4Rows(files[CC3WindowsFile])}
+	r := cc3Run{callList: list, log: files[CC3ServerFile], rows: cc4Rows(files[CC3WindowsFile]), late: cc4Rows(files[CC3LateFile])}
 	add := func(format string, args ...any) { reasons = append(reasons, fmt.Sprintf(format, args...)) }
 	keep := func(why string) {
 		if why != "" {
@@ -220,6 +230,9 @@ func cc3Reasons(files map[string][]byte) (reasons []string, facts string) {
 		}
 	}
 	reasons = append(reasons, r.windows(popupWhy == "", grouped, linkWhy == "")...)
+	if linkWhy == "" { // With no tab of the link click, late.ax has one tab of the page less.
+		keep(r.lateTab(port))
+	}
 
 	if firstWhy == "" && popupWhy == "" && linkWhy == "" {
 		facts = fmt.Sprintf("first tab %d, popup %d, new tab %d", first.TabID, popup, link)
@@ -343,12 +356,48 @@ func (r cc3Run) windows(popup, grouped, link bool) []string {
 	return whys
 }
 
+// lateTab checks the tab that the late click opened from the first tab more than 10 s after
+// the last act (cc3_late, #227). Chrome put it in the agent group, and the rule of New
+// tabs does not take it, so LBA takes it out of the group: in late.ax the window of the
+// first tab has two tabs of the link page, and only the tab of the link click shows the
+// label of the group.
+func (r cc3Run) lateTab(port string) string {
+	if port != "" && !reported(readReportsAt(r.log, "127.0.0.1:"+port), cc3LateLoad) {
+		return fmt.Sprintf("the server log has no %s from 127.0.0.1:%s: the late click opened no tab", cc3LateLoad, port)
+	}
+	p := cc3Run{rows: r.late}
+	first := p.tabWindow(cc3FirstTitle)
+	if first < 0 {
+		return fmt.Sprintf("%s has no tab %s in a window, so no window of the first tab", CC3LateFile, cc3FirstTitle)
+	}
+	tabs, grouped := 0, 0
+	for i, row := range p.rows {
+		if row.tab() && row.titled(cc3LinkTitle) && cc4WindowAt(p.rows, i) == first {
+			tabs++
+			if row.titled(cc3LinkLabel) {
+				grouped++
+			}
+		}
+	}
+	switch {
+	case tabs != 2:
+		return fmt.Sprintf("%s has %d tabs %s in the window of the first tab, want 2: the tab of the click on New tab and the tab of the late click",
+			CC3LateFile, tabs, cc3LinkTitle)
+	case grouped != 1:
+		return fmt.Sprintf("%s has %d tabs %q, want 1: the tab that the late click opened from the first tab more than 10 s after the last act must leave the agent group",
+			CC3LateFile, grouped, cc3LinkLabel)
+	}
+	return ""
+}
+
+// tab reports whether the row is a tab of the strip, whose role is AXRadioButton or AXTab
+// (G3).
+func (r cc4Row) tab() bool { return r.role == "AXRadioButton" || r.role == "AXTab" }
+
 // tabWindow returns the row of the window that holds the first tab row with the title,
-// or -1. The role of a tab in the strip is AXRadioButton or AXTab (G3).
+// or -1.
 func (r cc3Run) tabWindow(title string) int {
-	i := slices.IndexFunc(r.rows, func(row cc4Row) bool {
-		return (row.role == "AXRadioButton" || row.role == "AXTab") && row.titled(title)
-	})
+	i := slices.IndexFunc(r.rows, func(row cc4Row) bool { return row.tab() && row.titled(title) })
 	if i < 0 {
 		return -1
 	}

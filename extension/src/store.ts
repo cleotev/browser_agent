@@ -21,6 +21,7 @@ export const STORAGE_KEYS = {
   promptWindow: "prompt_window",
   callRing: "call_ring",
   popups: "popups",
+  leftGroup: "left_group",
   stopped: "stopped",
   shortcut: "shortcut",
   dialogTabs: "dialog_tabs",
@@ -45,6 +46,7 @@ export const PANEL_KEYS = [
   STORAGE_KEYS.prompts,
   STORAGE_KEYS.callRing,
   STORAGE_KEYS.popups,
+  STORAGE_KEYS.leftGroup,
   STORAGE_KEYS.stopped,
   STORAGE_KEYS.shortcut,
   STORAGE_KEYS.dialogTabs,
@@ -169,6 +171,8 @@ export interface CallEntry {
 export type Clients = Record<string, ClientRecord>;
 type TabSets = Record<string, number[]>;
 type Popups = Record<string, string>; // The host of each tab with no group, by tab id.
+// The last tab that left the group of each client, by client (spec 17.3, New tabs, #227).
+type LeftGroup = Record<string, number>;
 export type Prompts = Record<string, PromptRecord>; // By browser id.
 // The title of each tab with a dialog mark, by tab id (spec 17.3, Dialogs, item 7). Page
 // text: only the panel shows it.
@@ -191,6 +195,7 @@ interface SessionItems {
   [STORAGE_KEYS.prompts]: Prompts;
   [STORAGE_KEYS.callRing]: CallEntry[];
   [STORAGE_KEYS.popups]: Popups;
+  [STORAGE_KEYS.leftGroup]: LeftGroup;
   [STORAGE_KEYS.stopped]: StopState;
   [STORAGE_KEYS.shortcut]: string;
   [STORAGE_KEYS.dialogTabs]: DialogTabs;
@@ -377,6 +382,19 @@ export function removeTab(tabId: number): Promise<string | null> {
   });
 }
 
+// A tab that left the group of a client because no set took it (#227). It is only a note
+// of the panel, so a gone client gets none.
+export function noteLeftGroup(client: string, tabId: number): Promise<void> {
+  return enqueue(async () => {
+    const { gone = [], left_group: left = {} } = await readItems(
+      STORAGE_KEYS.gone,
+      STORAGE_KEYS.leftGroup,
+    );
+    if (gone.includes(client) || left[client] === tabId) return;
+    await chrome.storage.session.set({ [STORAGE_KEYS.leftGroup]: { ...left, [client]: tabId } });
+  });
+}
+
 // A URL change of a tab with no group. It writes only a host that is still stored.
 export function setPopupHost(tabId: number, host: string): Promise<void> {
   return enqueue(async () => {
@@ -430,30 +448,41 @@ export interface TakenSet {
 }
 
 // One step, so that a hello cannot land between the read and the drop. The group ids
-// go out too, because the client's groups get the orphan title (spec 17.3, Orphans).
+// go out too, because the client's groups get the orphan title (spec 17.3, Orphans). The
+// note of a tab that left a group of the client goes with the set.
 export function takeTabSet(client: string): Promise<TakenSet> {
   return enqueue(async () => {
     const {
       tab_sets: sets = {},
       groups = {},
       popups = {},
-    } = await readItems(STORAGE_KEYS.tabSets, STORAGE_KEYS.groups, STORAGE_KEYS.popups);
+      left_group: left = {},
+    } = await readItems(
+      STORAGE_KEYS.tabSets,
+      STORAGE_KEYS.groups,
+      STORAGE_KEYS.popups,
+      STORAGE_KEYS.leftGroup,
+    );
     const tabs = sets[client];
     const windows = groups[client];
-    if (tabs === undefined && windows === undefined) return { tabs: [], groupIds: [] };
+    const note = client in left;
+    if (tabs === undefined && windows === undefined && !note) return { tabs: [], groupIds: [] };
     delete sets[client];
     delete groups[client];
+    delete left[client];
     const hosts = withoutHosts(popups, tabs ?? []);
     await chrome.storage.session.set({
       [STORAGE_KEYS.tabSets]: sets,
       [STORAGE_KEYS.groups]: groups,
       ...(hosts === null ? {} : { [STORAGE_KEYS.popups]: hosts }),
+      ...(note ? { [STORAGE_KEYS.leftGroup]: left } : {}),
     });
     return { tabs: tabs ?? [], groupIds: Object.values(windows ?? {}) };
   });
 }
 
-// A group and a host are only the form of the set, so they go with the sets.
+// A group, a host, and the note of a tab that left a group are only the form of the set,
+// so they go with the sets.
 export function clearTabSets(): Promise<void> {
   return enqueue(() =>
     chrome.storage.session.remove([
@@ -461,6 +490,7 @@ export function clearTabSets(): Promise<void> {
       STORAGE_KEYS.tabSets,
       STORAGE_KEYS.groups,
       STORAGE_KEYS.popups,
+      STORAGE_KEYS.leftGroup,
     ]),
   );
 }

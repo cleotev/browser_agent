@@ -14,7 +14,7 @@ import (
 // of the PASS sample, so each check can fail on its own. In the samples the first tab is
 // 12, the popup 13, and the new tab 14, and the test server has the port 43210.
 
-// cc3Sample reads the four files of a sample folder.
+// cc3Sample reads the five files of a sample folder.
 func cc3Sample(t *testing.T, sample string) map[string][]byte {
 	t.Helper()
 	files, reasons := readEvidence(filepath.Join("testdata", "cc3", sample), cc3Files)
@@ -76,6 +76,8 @@ func TestCC3Reasons(t *testing.T) {
 		linkRow    = `[6] role=AXRadioButton depth=6 AXTitle="LBA nav_target" AXDescription="LBA nav_target - Part of group agent · cc3-frames"`
 		popupWin   = `[11] role=AXWindow depth=1 AXTitle="LBA popup - Part of group agent · cc3-frames - Google Chrome - Your Chrome"`
 		popupGroup = `,{\"id\":9,\"tab_ids\":[13]}`
+		lateRow    = `[16] role=AXRadioButton depth=6 AXTitle="LBA nav_target" AXDescription="LBA nav_target - Memory usage - 16.5 MB"`
+		lateLoad   = "page=nav_target&ev=load&v=blank-opener&opener=true"
 	)
 	frameItem := `{"ref":"e1","role":"textbox","name":"Frame name","frame":"f1"}`
 	pass := cc3Sample(t, "pass") // Each row changes its own copy: ReplaceAll and swapStep make new slices.
@@ -188,6 +190,24 @@ func TestCC3Reasons(t *testing.T) {
 [18] role=AXRadioButton depth=6 AXTitle="LBA nav_target" frame=140,30,200,30
 [1] role=AXWindow depth=1 `, want: "the tab LBA nav_target is not in the window of the first tab in windows.ax"},
 		{name: "first tab failed", step: 1, line: callLine(1, "tab_open", cc3Failure("timeout")), want: "the tab_open of frame_top.html ended with timeout"},
+		// The tab of the late click (#227): out of the agent group in late.ax.
+		{name: "tab of the late click in the agent group", file: CC3LateFile, old: lateRow,
+			new:  strings.Replace(lateRow, "LBA nav_target - Memory", "LBA nav_target - Part of group agent · cc3-frames - Memory", 1),
+			want: `late.ax has 2 tabs "LBA nav_target - Part of group agent · cc3-frames", want 1: the tab that the late click opened from the first tab more than 10 s after the last act must leave the agent group`},
+		{name: "no tab of the late click", file: CC3LateFile, old: lateRow + " frame=740,30,200,30\n", new: "",
+			want: "late.ax has 1 tabs LBA nav_target in the window of the first tab, want 2: the tab of the click on New tab and the tab of the late click"},
+		{name: "tab of the late click in another window", file: CC3LateFile, old: lateRow + " frame=740,30,200,30\n",
+			new:  "[17] role=AXWindow depth=1 AXTitle=\"LBA nav_target\" frame=0,0,800,600\n[18] role=AXGroup depth=2 frame=0,0,800,600\n" + lateRow + "\n",
+			want: "late.ax has 1 tabs LBA nav_target in the window of the first tab, want 2"},
+		{name: "tab of the link click out of the group", file: CC3LateFile, old: linkRow, new: `[6] role=AXRadioButton depth=6 AXTitle="LBA nav_target"`,
+			want: `late.ax has 0 tabs "LBA nav_target - Part of group agent · cc3-frames", want 1`},
+		{name: "tab of the late click in an AXTab row", file: CC3LateFile, old: lateRow, new: strings.Replace(lateRow, "AXRadioButton", "AXTab", 1)},
+		{name: "no first tab in late.ax", file: CC3LateFile, old: firstRow, new: `[5] role=AXRadioButton depth=6 AXTitle="LBA other"`,
+			want: "late.ax has no tab LBA blank in a window, so no window of the first tab"},
+		{name: "no load report of the tab of the late click", file: CC3ServerFile, old: lateLoad, new: "page=nav_target&ev=load&v=blank&opener=true",
+			want: "the server log has no page=nav_target&ev=load&v=blank-opener from 127.0.0.1:43210: the late click opened no tab"},
+		{name: "load report of the late click from localhost", file: CC3ServerFile, old: `"host":"127.0.0.1:43210","path":"/204?` + lateLoad,
+			new: `"host":"localhost:43210","path":"/204?` + lateLoad, want: "the late click opened no tab"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			files := maps.Clone(pass)
