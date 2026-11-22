@@ -99,19 +99,6 @@ function leftGroupNote(tabId: number): string {
   return `Tab ${tabId} left the group: no agent call opened it.`;
 }
 
-// A path has no space, so a wrap would break it inside a word. It stays on one line, a long
-// path loses its start, and the title holds the full path (#224). The bdi keeps the path
-// left to right in the right-to-left value, so the first "/" stays in its place.
-function pathRow(doc: Document, path: string): HTMLElement {
-  const value = doc.createElement("dd");
-  value.className = "cut-start";
-  value.setAttribute("title", path);
-  value.append(textElement(doc, "bdi", path));
-  const row = doc.createElement("div");
-  row.append(textElement(doc, "dt", "Path"), value);
-  return row;
-}
-
 function clientBlock(doc: Document, client: ClientView): HTMLElement {
   const block = doc.createElement("dl");
   block.className = "block";
@@ -129,6 +116,19 @@ function clientBlock(doc: Document, client: ClientView): HTMLElement {
     ...(client.leftGroup === null ? [] : [termRow(doc, "Note", leftGroupNote(client.leftGroup))]),
   );
   return block;
+}
+
+// A path has no space, so a wrap would break it inside a word. It stays on one line, a long
+// path loses its start, and the title holds the full path (#224). The bdi keeps the path
+// left to right in the right-to-left value, so the first "/" stays in its place.
+function pathRow(doc: Document, path: string): HTMLElement {
+  const value = doc.createElement("dd");
+  value.className = "cut-start";
+  value.setAttribute("title", path);
+  value.append(textElement(doc, "bdi", path));
+  const row = doc.createElement("div");
+  row.append(textElement(doc, "dt", "Path"), value);
+  return row;
 }
 
 // The tool cell of an act names the action, as "act click" (UI state C1).
