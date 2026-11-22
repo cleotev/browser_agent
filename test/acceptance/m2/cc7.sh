@@ -108,12 +108,12 @@
 #   Page.enable up to ENABLE_LIMIT_MS, 3 s (spec 17.3, Dialogs, items 16 and 17), so the
 #   verdict allows 2 s more than that limit for its dialog_open, and 2 s for items.
 # - act dialog after Resume returns dialog_open with "Ask the user to answer the dialog in
-#   Chrome, then call again." (Dialogs, item 7: Chrome does not report the dialog again),
-#   so the script answers the confirm as the person would. The person brings the tab to
-#   the front first: tab_open opens a tab in the back (17.1, Tool details, item 2), and
-#   Chrome 158 shows the confirm only while its tab is in front (test/gate/README.md, The
-#   confirm of an agent tab on Chrome 158). If Chrome does report it, act dialog answers,
-#   and the script presses nothing.
+#   Chrome. The side panel names the tab. Then call again." (Dialogs, item 7: Chrome does
+#   not report the dialog again, #223), so the script answers the confirm as the person
+#   would. The person brings the tab to the front first: tab_open opens a tab in the back
+#   (17.1, Tool details, item 2), and Chrome 158 shows the confirm only while its tab is in
+#   front (test/gate/README.md, The confirm of an agent tab on Chrome 158). If Chrome does
+#   report it, act dialog answers, and the script presses nothing.
 # - The Cancel comes while the bar of the click shows: an AX press walks for about 1.5 s,
 #   and a click lasts about 100 ms. The act after it is the call of the Exit.
 #
@@ -127,6 +127,9 @@
 #   extension on chrome://serviceworker-internals are verified by a live check (2026-11-21,
 #   Chrome 158.0.8127.36, #206). The tear-off of a group by its header is unverified: the
 #   windows files decide it.
+# - The row "Dialog open" of the side panel (spec 17.3, Dialogs, item 7, #223): no check
+#   reads it yet. Open the side panel after the Stop of part resume, and record the row of
+#   cc7-resume (LBA dialog, the title of the tab) and when it goes.
 #
 # Output: the lines of the frame (PREREQ, PASS, FAIL, NOTE), then one line for each part,
 # CC7-<part> PASS or FAIL <reason>, and last CC7 PASS or FAIL <reason>. CC7 needs the eight

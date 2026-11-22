@@ -480,6 +480,30 @@ test("setPopupHost changes a stored host, and writes nothing for a tab with no h
   assert.deepEqual(chrome.storage.session.data.popups, { 13: "localhost:9000" });
 });
 
+// The title of a tab with a dialog mark (#223; spec 17.3, Dialogs, item 7) shows only for a
+// tab in a set.
+test("#223 setDialogTab keeps the title of a set tab only, a write with no change writes nothing, dropDialogTab drops it, and clearTabSets clears the key", async (t) => {
+  const { chrome, mods } = await bootWorker(t);
+  const { store } = mods;
+  const { data } = chrome.storage.session;
+  await store.addTab(CLIENT, 12, PLACE);
+  await store.setDialogTab(12, "LBA dialog");
+  await store.setDialogTab(99, "Gone tab");
+  assert.deepEqual(data.dialog_tabs, { 12: "LBA dialog" });
+
+  const { writes } = chrome.storage.session;
+  await store.setDialogTab(12, "LBA dialog");
+  await store.dropDialogTab(13);
+  assert.equal(chrome.storage.session.writes, writes);
+  await store.dropDialogTab(12);
+  assert.deepEqual(data.dialog_tabs, {});
+
+  await store.setDialogTab(12, "");
+  assert.deepEqual(data.dialog_tabs, { 12: "" });
+  await store.clearTabSets();
+  assert.equal("dialog_tabs" in data, false);
+});
+
 test("colorIndex follows arrival and not the number order of pids", async (t) => {
   const { mods } = await bootWorker(t);
   const { store } = mods;

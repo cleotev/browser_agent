@@ -198,6 +198,67 @@ test("a gone client with a set shows with no call", async (t) => {
   ]);
 });
 
+// A tab with a dialog mark (#223; spec 17.3, Dialogs, item 7): the title is page text, so
+// it shows only here, as text.
+test("#223 each marked tab of a live client renders one Dialog open row with its title after Tabs, in the block of its client only, and an empty title names the tab", async (t) => {
+  const { doc } = await panelWith(t, {
+    clients: { ...HERMES, [OTHER_CLIENT]: client("codex", "/bin/codex") },
+    tab_sets: { [CLIENT]: [12, 13], [OTHER_CLIENT]: [14] },
+    popups: { 13: "127.0.0.1:8765" },
+    dialog_tabs: { 12: "LBA dialog", 13: "", 99: "Gone tab" },
+  });
+  assert.deepEqual(clientBlocks(doc.body).map((block) => textsOf(block)), [
+    ["Client", "codex", "Path", "/bin/codex", "Browser", "not recorded", "Tabs", "1"],
+    [
+      "Client",
+      "hermes",
+      "Path",
+      "/bin/hermes",
+      "Browser",
+      "Work",
+      "Tabs",
+      "2",
+      "Dialog open",
+      "LBA dialog",
+      "Dialog open",
+      "Tab 13 (no title)",
+      "Popup",
+      "127.0.0.1:8765",
+    ],
+  ]);
+  const hermes = clientBlocks(doc.body)[1];
+  assert.equal(rowOf(hermes, "Dialog open").tag, "div", "one dl > div row");
+  assert.equal(textsOf(doc.body).includes("Gone tab"), false, "a tab in no set shows nowhere");
+});
+
+test("#223 an exited client renders no Dialog open row, and a live client renders its own", async (t) => {
+  const { doc } = await panelWith(t, {
+    clients: { ...HERMES, [OTHER_CLIENT]: client("codex", "/bin/codex") },
+    gone: [OTHER_CLIENT],
+    tab_sets: { [CLIENT]: [12], [OTHER_CLIENT]: [14] },
+    dialog_tabs: { 12: "LBA dialog", 14: "Codex dialog" },
+  });
+  assert.deepEqual(clientBlocks(doc.body).map((block) => textsOf(block)), [
+    ["Client", "codex (exited)"],
+    ["Client", "hermes", "Path", "/bin/hermes", "Browser", "Work", "Tabs", "1", "Dialog open", "LBA dialog"],
+  ]);
+});
+
+test("#223 the Dialog open row goes when its tab leaves dialog_tabs", async (t) => {
+  const { chrome, doc } = await panelWith(t, {
+    clients: HERMES,
+    tab_sets: { [CLIENT]: [12] },
+    dialog_tabs: { 12: "LBA dialog" },
+  });
+  assert.ok(find(doc.body, "dt", "Dialog open"));
+
+  await chrome.storage.session.set({ dialog_tabs: {} });
+  await flush();
+
+  assert.equal(find(doc.body, "dt", "Dialog open"), undefined);
+  assert.ok(find(doc.body, "dd", "hermes"), "the block stays");
+});
+
 test("a gone client with no set and no call does not render", async (t) => {
   assert.deepEqual(await shown(t, { clients: HERMES, gone: [CLIENT], tab_sets: { [CLIENT]: [] } }), [
     ...B5,
@@ -331,6 +392,7 @@ test("a title with img markup renders as text", async (t) => {
     clients: { [CLIENT]: client(markup("name"), markup("path"), markup("label")) },
     tab_sets: { [CLIENT]: [13] },
     popups: { 13: markup("host") },
+    dialog_tabs: { 13: markup("title") },
     prompts: {
       browser: panelPrompt({
         label: markup("prompt-label"),
@@ -358,6 +420,7 @@ test("a title with img markup renders as text", async (t) => {
   assert.ok(texts.includes(markup("code")));
   assert.ok(texts.includes(markup("waiter-path")));
   assert.ok(texts.includes(markup("host")));
+  assert.ok(texts.includes(markup("title")));
   assert.ok(
     texts.includes(
       `Record this browser as ${markup("prompt-label")} (${markup("directory")}) for ${markup("waiter")}?`,
@@ -657,6 +720,11 @@ function scrollArea(doc: FakeDocument) {
 
 function clientBlocks(root: FakeElement) {
   return findAll(root, "dl").filter(({ className }) => className === "block");
+}
+
+// The row of a client block whose term is term.
+function rowOf(block: FakeElement, term: string) {
+  return block.nodes.find((row) => typeof row !== "string" && find(row, "dt", term)) as FakeElement;
 }
 
 // The body holds the scroll area, with the other four areas, and then the stop area,
