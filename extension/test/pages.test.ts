@@ -85,11 +85,26 @@ const DESIGN: [string, Record<string, string | undefined>][] = [
     { "--log-row": "40px", flex: "1", "min-height": "calc(3 * var(--log-row))", "container-type": "size" },
   ],
   [".log-frame:has(> .log:empty)", { display: "none" }],
-  [".log", { "max-height": "round(down, 100cqh, var(--log-row))", "overflow-y": "auto" }],
+  [
+    ".log",
+    { "max-height": "round(down, 100cqh, var(--log-row))", "overflow-y": "auto", "scroll-snap-type": "y mandatory" },
+  ],
   [".log table", { display: "block" }],
-  [".log tr", { display: "grid", "grid-template-rows": "18px 18px", padding: "2px 0", "line-height": "18px" }],
+  [
+    ".log tr",
+    {
+      display: "grid",
+      "grid-template-rows": "18px 18px",
+      padding: "2px 0",
+      "line-height": "18px",
+      "scroll-snap-align": "start",
+    },
+  ],
   [".log td", { padding: "0", overflow: "hidden", "text-overflow": "ellipsis", "white-space": "nowrap" }],
-  [".cut-start", { overflow: "hidden", direction: "rtl", "text-overflow": "ellipsis", "white-space": "nowrap" }],
+  [
+    ".cut-start",
+    { overflow: "hidden", direction: "rtl", "text-align": "left", "text-overflow": "ellipsis", "white-space": "nowrap" },
+  ],
   [
     ".stop-area",
     {

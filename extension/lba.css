@@ -138,9 +138,11 @@ input[aria-invalid="true"] {
   display: none;
 }
 
+/* A scroll of the log stops at the top of a row, so a scrolled log shows whole rows too. */
 .log {
   max-height: round(down, 100cqh, var(--log-row));
   overflow-y: auto;
+  scroll-snap-type: y mandatory;
 }
 
 /* Each row is a grid of two lines: the time, the tool, and the status, then the client
@@ -157,6 +159,7 @@ input[aria-invalid="true"] {
   column-gap: 8px;
   padding: 2px 0;
   line-height: 18px;
+  scroll-snap-align: start;
 }
 
 .log td {
