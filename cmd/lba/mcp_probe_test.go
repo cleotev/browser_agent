@@ -31,14 +31,13 @@ import (
 // probe keeps stdin open until every reply has arrived. The lbatest binary keeps
 // all its paths under the test root.
 
-// probeStepWait is the --call-timeout of the probe: the limit of one step. lba mcp
-// answers a tool request to the browser in 38 s at most: 2 s for the browser
-// choice, 35 s for the request, and 1 s for the hold of a tab-lost answer (spec
-// 17.1). browser_launch has waits of its own. This limit is longer, so a slow step
-// under load gets the answer of the daemon: a reply or a timeout block. On a loaded
-// Mac, a limit of 15 s ended a step before the daemon answered (#229). The lc
-// helpers in test/acceptance use the same values.
 const (
+	// probeStepWait is the --call-timeout of the probe: the limit of one step. lba
+	// mcp answers a tool request to the browser in 38 s at most (spec 17.1). That is
+	// 2 s to choose the browser, 35 s for the request, and 1 s to hold a tab-lost
+	// answer. This limit is longer, so a slow step under load gets the answer of the
+	// daemon: a reply or a timeout block. A limit of 15 s failed under load (#229).
+	// The lc helpers in test/acceptance use the same values.
 	probeStepWait = 45 * time.Second
 	probeRunWait  = 120 * time.Second // The limit of one probe run, and of a wait for its steps.
 	probeWait     = 30 * time.Second  // The limit of one other wait, such as for a record or a file.
@@ -193,9 +192,8 @@ func (p *probeRun) waitPause() {
 	}
 }
 
-// wantInTime fails the test if the run limit killed the probe. The limit starts
-// before each wait of the test, so it ends first, and the probe then ends with no
-// end line.
+// wantInTime fails the test if the run limit killed the probe. A killed probe
+// prints no end line.
 func (p *probeRun) wantInTime() {
 	p.t.Helper()
 	if p.ctx.Err() != nil {
@@ -212,11 +210,11 @@ func (p *probeRun) finish() (probeLines, probeLine) {
 	case <-time.After(probeRunWait):
 		p.t.Fatalf("the probe did not end within %v", probeRunWait)
 	}
-	p.wantInTime()
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	checkProbeResults(p.t, p.lines)
 	if len(p.lines) == 0 || p.lines[len(p.lines)-1].Kind != "end" {
+		p.wantInTime()
 		p.t.Fatalf("no end line in %+v, stderr %q", p.lines, p.stderr.String())
 	}
 	return p.lines, p.lines[len(p.lines)-1]
@@ -318,8 +316,7 @@ func (ls probeLines) step(t *testing.T, n int) probeLine {
 	return probeLine{}
 }
 
-// loose returns the lines that are for no step: the unmatched lines and the bad
-// lines.
+// loose returns the unmatched lines and the bad lines.
 func (ls probeLines) loose() probeLines {
 	var out probeLines
 	for _, l := range ls {
