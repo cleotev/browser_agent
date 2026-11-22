@@ -7,6 +7,7 @@
 
 import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
+import { STRIP_RETRY_MS } from "../dist/group.js";
 import { FOLLOW_MS, TARGET_WAIT_MS } from "../dist/new_tab.js";
 import {
   bootWorker,
@@ -453,7 +454,7 @@ test("#227 the ungroup retries a busy tab strip once", async (t) => {
   await flush();
   await tick(env, TARGET_WAIT_MS);
   assert.equal(groupOf(env, tab), groupId);
-  await tick(env, 500); // STRIP_RETRY_MS of group.ts.
+  await tick(env, STRIP_RETRY_MS);
 
   assert.deepEqual(env.chrome.tabs.ungroupCalls, [tab, tab]);
   assert.equal(groupOf(env, tab), NO_GROUP);

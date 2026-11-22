@@ -266,8 +266,14 @@ cc3_late() {
   cc2_click "$CC3_LATE_LINK" AXLink
   cc3_report "$1" "$2" "$CC3_LATE_LOAD" "load report of the tab of the late click"
   sleep "$CC3_SETTLE"
-  cc1_dump cc3-late
-  cp -- "$LBA_GATE_OUT/cc3-late.ax" "$CC3_DIR/late.ax"
+  cc3_dump late
+}
+
+# cc3_dump <name> saves the whole tree as $LBA_GATE_OUT/cc3-<name>.ax and copies it to the
+# evidence folder as <name>.ax.
+cc3_dump() {
+  cc1_dump "cc3-$1"
+  cp -- "$LBA_GATE_OUT/cc3-$1.ax" "$CC3_DIR/$1.ax"
 }
 
 # cc3_stop ends the probe. A probe that ended badly is a note, and the verdict judges its
@@ -304,8 +310,7 @@ cc3_run() {
   cc1_shot cc3-popup-group
   : > "$CC3_DIR/popup.go"
   cc3_reply "$CC3_LAST_STEP"
-  cc1_dump cc3-windows
-  cp -- "$LBA_GATE_OUT/cc3-windows.ax" "$CC3_DIR/windows.ax"
+  cc3_dump windows
   cc3_late "$log" "$at"
   cc3_stop
   cp -- "$LBA_GATE_OUT/$CC3_CLIENT.json" "$CC3_DIR/calls.json"

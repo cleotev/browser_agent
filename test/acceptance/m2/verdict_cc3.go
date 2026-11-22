@@ -57,8 +57,8 @@ const (
 	cc3FirstTitle = "LBA blank"
 	cc3PopupTitle = "LBA popup"
 	cc3LinkTitle  = "LBA nav_target"
-	// The text that Chrome gives the window of the popup, or its tab row, in the group of
-	// the client, which T22 wants: "<page title> - Part of group <group title>", and a
+	// The text that Chrome gives the window of the popup, or a tab row (the popup, the tab
+	// of the link), in the group of the client, which T22 wants for the popup: "<page title> - Part of group <group title>", and a
 	// window adds " - Google Chrome - <profile>" (windows.ax of G1 and #201, 2026-11-20,
 	// Chrome 158.0.8127.36). A popup window has no tab strip, so no image shows it (#202).
 	cc3PopupLabel = cc3PopupTitle + " - Part of group " + cc5Agent + CC3Client
@@ -329,7 +329,7 @@ func (r cc3Run) windows(popup, grouped, link bool) []string {
 	if !popup && !link {
 		return nil
 	}
-	first := r.tabWindow(cc3FirstTitle)
+	first := cc3TabWindow(r.rows, cc3FirstTitle)
 	if first < 0 {
 		return []string{fmt.Sprintf("%s has no tab %s in a window, so no window of the first tab", CC3WindowsFile, cc3FirstTitle)}
 	}
@@ -340,13 +340,13 @@ func (r cc3Run) windows(popup, grouped, link bool) []string {
 			whys = append(whys, fmt.Sprintf("%s has no window %s", CC3WindowsFile, cc3PopupTitle))
 		case w == first:
 			whys = append(whys, fmt.Sprintf("the popup %s is in the window of the first tab in %s", cc3PopupTitle, CC3WindowsFile))
-		case grouped && !r.rows[w].titled(cc3PopupLabel) && r.tabWindow(cc3PopupLabel) != w:
+		case grouped && !r.rows[w].titled(cc3PopupLabel) && cc3TabWindow(r.rows, cc3PopupLabel) != w:
 			whys = append(whys, fmt.Sprintf("%s has no window or tab %q: the popup shows no label of the group of the client",
 				CC3WindowsFile, cc3PopupLabel))
 		}
 	}
 	if link {
-		switch w := r.tabWindow(cc3LinkTitle); {
+		switch w := cc3TabWindow(r.rows, cc3LinkTitle); {
 		case w < 0:
 			whys = append(whys, fmt.Sprintf("%s has no tab %s in a window", CC3WindowsFile, cc3LinkTitle))
 		case w != first:
@@ -365,14 +365,13 @@ func (r cc3Run) lateTab(port string) string {
 	if port != "" && !reported(readReportsAt(r.log, "127.0.0.1:"+port), cc3LateLoad) {
 		return fmt.Sprintf("the server log has no %s from 127.0.0.1:%s: the late click opened no tab", cc3LateLoad, port)
 	}
-	p := cc3Run{rows: r.late}
-	first := p.tabWindow(cc3FirstTitle)
+	first := cc3TabWindow(r.late, cc3FirstTitle)
 	if first < 0 {
 		return fmt.Sprintf("%s has no tab %s in a window, so no window of the first tab", CC3LateFile, cc3FirstTitle)
 	}
 	tabs, grouped := 0, 0
-	for i, row := range p.rows {
-		if row.tab() && row.titled(cc3LinkTitle) && cc4WindowAt(p.rows, i) == first {
+	for i, row := range r.late {
+		if row.tab() && row.titled(cc3LinkTitle) && cc4WindowAt(r.late, i) == first {
 			tabs++
 			if row.titled(cc3LinkLabel) {
 				grouped++
@@ -394,14 +393,14 @@ func (r cc3Run) lateTab(port string) string {
 // (G3).
 func (r cc4Row) tab() bool { return r.role == "AXRadioButton" || r.role == "AXTab" }
 
-// tabWindow returns the row of the window that holds the first tab row with the title,
+// cc3TabWindow returns the row of the window that holds the first tab row with the title,
 // or -1.
-func (r cc3Run) tabWindow(title string) int {
-	i := slices.IndexFunc(r.rows, func(row cc4Row) bool { return row.tab() && row.titled(title) })
+func cc3TabWindow(rows []cc4Row, title string) int {
+	i := slices.IndexFunc(rows, func(row cc4Row) bool { return row.tab() && row.titled(title) })
 	if i < 0 {
 		return -1
 	}
-	return cc4WindowAt(r.rows, i)
+	return cc4WindowAt(rows, i)
 }
 
 // popupWindow returns the row of the window of the popup: the window of a tab row with
@@ -409,7 +408,7 @@ func (r cc3Run) tabWindow(title string) int {
 // names the window of a popup by its page title (shown live, G1 and #201, 2026-11-20,
 // Chrome 158.0.8127.36).
 func (r cc3Run) popupWindow() int {
-	if w := r.tabWindow(cc3PopupTitle); w >= 0 {
+	if w := cc3TabWindow(r.rows, cc3PopupTitle); w >= 0 {
 		return w
 	}
 	return slices.IndexFunc(r.rows, func(row cc4Row) bool { return row.role == "AXWindow" && row.titled(cc3PopupTitle) })

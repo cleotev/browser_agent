@@ -165,10 +165,9 @@ test("D20 each agent tab with no group renders a Popup row with its host after T
     ...A1,
   ]);
   const block = findAll(doc.body, "dl").find((dl) => find(dl, "dt", "Popup") !== undefined)!;
-  const rowOf = (term: string) => block.nodes.find((row) => typeof row !== "string" && find(row, "dt", term));
   assert.equal(block.className, "block", "the client block");
-  assert.deepEqual(textsOf(rowOf("Popup") as FakeElement), ["Popup", "127.0.0.1:8765"], "one dl > div row");
-  assert.equal((rowOf("Popup") as FakeElement).tag, "div");
+  assert.deepEqual(textsOf(rowOf(block, "Popup")), ["Popup", "127.0.0.1:8765"], "one dl > div row");
+  assert.equal(rowOf(block, "Popup").tag, "div");
 });
 
 test("#227 the last tab that left the group of a client renders one Note row after Popup, in the live block of that client only", async (t) => {
@@ -198,8 +197,7 @@ test("#227 the last tab that left the group of a client renders one Note row aft
     ...A1,
   ]);
   const block = clientBlocks(doc.body).find((dl) => find(dl, "dt", "Note") !== undefined)!;
-  const row = block.nodes.find((node) => typeof node !== "string" && find(node, "dt", "Note")) as FakeElement;
-  assert.equal(row.tag, "div", "one dl > div row");
+  assert.equal(rowOf(block, "Note").tag, "div", "one dl > div row");
 });
 
 test("renders client gone", async (t) => {
