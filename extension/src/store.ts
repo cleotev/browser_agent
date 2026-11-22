@@ -567,20 +567,52 @@ export function setPromptWindow(windowId: number | null): Promise<void> {
   );
 }
 
-export async function markGone(client: string): Promise<void> {
-  await updateSession<string[]>(STORAGE_KEYS.gone, (gone = []) =>
-    gone.includes(client) ? gone : [...gone, client],
-  );
+// The panel shows at most this many exited clients (spec 17.3, Exited clients, #225).
+const EXITED_MAX = 3;
+
+// The gone clients whose records go (spec 17.3, Exited clients, #225). From the newest
+// exit back, the first exit of each identity (the name and the path) stays, up to
+// EXITED_MAX in all, and each other exit goes. An id with no record does not count. A live
+// client is not on the gone list, so its record never goes.
+function droppedExits(clients: Clients, gone: string[]): string[] {
+  const kept: ClientRecord[] = [];
+  return gone.toReversed().filter((id) => {
+    const record = clients[id];
+    if (record === undefined) return false;
+    const same = ({ client_name, client_path }: ClientRecord): boolean =>
+      client_name === record.client_name && client_path === record.client_path;
+    if (kept.length === EXITED_MAX || kept.some(same)) return true;
+    kept.push(record);
+    return false;
+  });
+}
+
+// The order of the gone list is the order of the exits. The newest exit keeps its record,
+// so the orphan title of a client_gone finds its name. The gone list keeps each id, because
+// an id on it stops a late write of a handler (spec 17.1, Tabs and groups, item 7).
+async function writeGone(clients: Clients, gone: string[]): Promise<void> {
+  const dropped = droppedExits(clients, gone);
+  for (const id of dropped) delete clients[id];
+  await chrome.storage.session.set({
+    [STORAGE_KEYS.gone]: gone,
+    ...(dropped.length === 0 ? {} : { [STORAGE_KEYS.clients]: clients }),
+  });
+}
+
+export function markGone(client: string): Promise<void> {
+  return enqueue(async () => {
+    const { clients = {}, gone = [] } = await readItems(STORAGE_KEYS.clients, STORAGE_KEYS.gone);
+    await writeGone(clients, gone.includes(client) ? gone : [...gone, client]);
+  });
 }
 
 // A lost link ends every client until its next hello, so a handler that ends
-// later writes no set, as after client_gone.
+// later writes no set, as after client_gone. A daemon that still runs sends a new hello,
+// and its record comes back.
 export function markAllGone(): Promise<void> {
   return enqueue(async () => {
     const { clients = {}, gone = [] } = await readItems(STORAGE_KEYS.clients, STORAGE_KEYS.gone);
-    await chrome.storage.session.set({
-      [STORAGE_KEYS.gone]: [...new Set([...gone, ...Object.keys(clients)])],
-    });
+    await writeGone(clients, [...new Set([...gone, ...Object.keys(clients)])]);
   });
 }
 
