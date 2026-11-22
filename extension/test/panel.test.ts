@@ -165,10 +165,39 @@ test("D20 each agent tab with no group renders a Popup row with its host after T
     ...A1,
   ]);
   const block = findAll(doc.body, "dl").find((dl) => find(dl, "dt", "Popup") !== undefined)!;
-  const rowOf = (term: string) => block.nodes.find((row) => typeof row !== "string" && find(row, "dt", term));
   assert.equal(block.className, "block", "the client block");
-  assert.deepEqual(textsOf(rowOf("Popup") as FakeElement), ["Popup", "127.0.0.1:8765"], "one dl > div row");
-  assert.equal((rowOf("Popup") as FakeElement).tag, "div");
+  assert.deepEqual(textsOf(rowOf(block, "Popup")), ["Popup", "127.0.0.1:8765"], "one dl > div row");
+  assert.equal(rowOf(block, "Popup").tag, "div");
+});
+
+test("#227 the last tab that left the group of a client renders one Note row after Popup, in the live block of that client only", async (t) => {
+  const { doc } = await panelWith(t, {
+    clients: { ...HERMES, [OTHER_CLIENT]: client("codex", "/bin/codex") },
+    gone: [OTHER_CLIENT],
+    tab_sets: { [CLIENT]: [12, 13], [OTHER_CLIENT]: [14] },
+    popups: { 13: "127.0.0.1:8765" },
+    left_group: { [CLIENT]: 15, [OTHER_CLIENT]: 16 },
+  });
+  assert.deepEqual(textsOf(doc.body), [
+    ...B2,
+    "Client",
+    "codex (exited)",
+    "Client",
+    "hermes",
+    "Path",
+    "/bin/hermes",
+    "Browser",
+    "Work",
+    "Tabs",
+    "2",
+    "Popup",
+    "127.0.0.1:8765",
+    "Note",
+    "Tab 15 left the group: no agent call opened it.",
+    ...A1,
+  ]);
+  const block = clientBlocks(doc.body).find((dl) => find(dl, "dt", "Note") !== undefined)!;
+  assert.equal(rowOf(block, "Note").tag, "div", "one dl > div row");
 });
 
 test("renders client gone", async (t) => {

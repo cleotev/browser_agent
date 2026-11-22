@@ -476,6 +476,7 @@ export type OpenOptions = {
   opener?: number;
   source?: number;
   target?: boolean;
+  targetFirst?: boolean; // The navigation target comes before onCreated.
 };
 
 export const POPUP_URL = "http://127.0.0.1:8765/m2/popup.html";
@@ -771,7 +772,7 @@ function fakeTabStrip(closePanel: (windowId: number) => void) {
     // target=_blank tab: spec 17.3, New tabs, the record of #202). `target: false` fires no
     // navigation target, as for a Cmd+T of the person. It gives the id of the new tab.
     openFrom(from: number, options: OpenOptions = {}) {
-      const { url = POPUP_URL, popup = false, groupId = NO_GROUP, opener = from, source = from, target = true } = options;
+      const { url = POPUP_URL, popup = false, groupId = NO_GROUP, opener = from, source = from, target = true, targetFirst = false } = options;
       let { windowId } = tabOf(from);
       if (popup) {
         windowId = nextWindow++;
@@ -780,8 +781,9 @@ function fakeTabStrip(closePanel: (windowId: number) => void) {
       }
       const { id } = addTab(windowId, url);
       tabs.state.set(id, { ...tabOf(id), groupId });
+      if (target && targetFirst) strip.fireTarget(source, id, url);
       tabs.onCreated.fire({ id, ...tabOf(id), openerTabId: opener, active: true });
-      if (target) strip.fireTarget(source, id, url);
+      if (target && !targetFirst) strip.fireTarget(source, id, url);
       return id;
     },
 
@@ -876,6 +878,7 @@ export function fakeChrome(options: FakeChromeOptions = {}) {
       onEvent: chrome.debugger.onEvent.listeners.length,
       tabsOnRemoved: chrome.tabs.onRemoved.listeners.length,
       tabsOnUpdated: chrome.tabs.onUpdated.listeners.length,
+      tabsOnCreated: chrome.tabs.onCreated.listeners.length,
       navigationTarget: chrome.webNavigation.onCreatedNavigationTarget.listeners.length,
       groupOnRemoved: chrome.tabGroups.onRemoved.listeners.length,
       storageOnChanged: chrome.storage.session.onChanged.listeners.length,
@@ -1173,6 +1176,7 @@ export async function restart(env: Env) {
     env.chrome.debugger.onEvent,
     env.chrome.tabs.onRemoved,
     env.chrome.tabs.onUpdated,
+    env.chrome.tabs.onCreated,
     env.chrome.webNavigation.onCreatedNavigationTarget,
     env.chrome.tabGroups.onRemoved,
     env.chrome.storage.session.onChanged,

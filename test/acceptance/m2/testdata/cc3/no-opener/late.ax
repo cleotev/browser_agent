@@ -1,0 +1,17 @@
+[0] role=AXApplication depth=0 AXTitle="Google Chrome"
+[1] role=AXWindow depth=1 AXTitle="LBA nav_target" frame=0,25,1200,800
+[2] role=AXGroup depth=2 frame=0,25,1200,800
+[3] role=AXTabGroup depth=5 AXTitle=" group agent · cc3-frames - 2 Tabs" frame=10,30,120,30
+[4] role=AXRadioButton depth=6 AXTitle="New Tab" frame=140,30,200,30
+[5] role=AXRadioButton depth=6 AXTitle="LBA blank" AXDescription="LBA blank - Part of group agent · cc3-frames" frame=340,30,200,30
+[6] role=AXRadioButton depth=6 AXTitle="LBA nav_target" AXDescription="LBA nav_target - Part of group agent · cc3-frames" frame=540,30,200,30
+[16] role=AXRadioButton depth=6 AXTitle="LBA nav_target" AXDescription="LBA nav_target - Memory usage - 16.5 MB" frame=740,30,200,30
+[7] role=AXButton depth=6 AXDescription="New Tab" frame=740,30,30,30
+[8] role=AXTextField depth=7 AXTitle="Address and search bar" AXValue="127.0.0.1:43210/m2/nav_target.html?via=blank-opener" frame=200,70,600,30
+[9] role=AXWebArea depth=9 AXTitle="LBA nav_target" frame=0,110,1200,715
+[10] role=AXStaticText depth=11 AXValue="LBA-NAV-TARGET" frame=8,118,140,18
+[11] role=AXWindow depth=1 AXTitle="LBA popup - Part of group agent · cc3-frames - Google Chrome - Your Chrome" frame=300,200,480,428
+[12] role=AXGroup depth=2 frame=300,200,480,428
+[13] role=AXTextField depth=5 AXTitle="Address and search bar" AXValue="127.0.0.1:43210/m2/popup.html" frame=310,210,460,30
+[14] role=AXWebArea depth=7 AXTitle="LBA popup" frame=300,268,480,360
+[15] role=AXStaticText depth=9 AXValue="LBA-POPUP" frame=308,276,80,18

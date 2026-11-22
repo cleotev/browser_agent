@@ -20,6 +20,7 @@ interface ClientView {
   // The row text of each tab with a dialog mark (spec 17.3, Dialogs, item 7, #223).
   dialogs: string[];
   popups: string[]; // The host of each tab with no group (spec 17.3, New tabs, D20).
+  leftGroup: number | null; // The last tab that left the group of the client (#227).
   exited: boolean;
 }
 
@@ -56,6 +57,7 @@ function selectPanel(inputs: PanelInputs, windowId: number | null, shortcut: str
     call_ring: ring = [],
     dialog_tabs: dialogTabs = {},
     popups = {},
+    left_group: leftGroup = {},
   } = inputs;
   const tabCount = (id: string): number => sets[id]?.length ?? 0;
   const hostsOf = (id: string): string[] =>
@@ -83,10 +85,18 @@ function selectPanel(inputs: PanelInputs, windowId: number | null, shortcut: str
       tabs: tabCount(id),
       dialogs: dialogsOf(id),
       popups: hostsOf(id),
+      leftGroup: leftGroup[id] ?? null,
       exited: !isLive(id),
     })),
     calls: runningFirst(ring),
   };
+}
+
+// The line of a tab that Chrome put in the group of the client and that no agent call
+// opened (spec 17.3, New tabs, #227). It names the tab by its id only, so no page text
+// shows (spec 6.12).
+function leftGroupNote(tabId: number): string {
+  return `Tab ${tabId} left the group: no agent call opened it.`;
 }
 
 function clientBlock(doc: Document, client: ClientView): HTMLElement {
@@ -103,6 +113,7 @@ function clientBlock(doc: Document, client: ClientView): HTMLElement {
     termRow(doc, "Tabs", String(client.tabs)),
     ...client.dialogs.map((title) => termRow(doc, "Dialog open", title)),
     ...client.popups.map((host) => termRow(doc, "Popup", host)),
+    ...(client.leftGroup === null ? [] : [termRow(doc, "Note", leftGroupNote(client.leftGroup))]),
   );
   return block;
 }

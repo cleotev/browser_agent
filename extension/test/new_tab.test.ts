@@ -1,15 +1,18 @@
-// New tabs and popups (#136, #202; spec 17.3, New tabs; D19, D20, D45): the source rule
-// of the navigation target, and the D20 fallback, driven by the tab events of the fake
-// Chrome (fake_chrome.ts openFrom). The act and the navigate here are test tools that
-// the test holds open or lets end, so a tab can come during a call or after it. Date is
-// on the fake clock. act.test.ts drives the real act and its `new_tab`.
+// New tabs and popups (#136, #202, #227; spec 17.3, New tabs; D19, D20, D45): the source
+// rule of the navigation target, the D20 fallback, and the ungroup of a tab that Chrome put
+// in an agent group with no agent call, driven by the tab events of the fake Chrome
+// (fake_chrome.ts openFrom). The act and the navigate here are test tools that the test
+// holds open or lets end, so a tab can come during a call or after it. Date is on the fake
+// clock. act.test.ts drives the real act and its `new_tab`.
 
 import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
-import { FOLLOW_MS } from "../dist/new_tab.js";
+import { STRIP_RETRY_MS } from "../dist/group.js";
+import { FOLLOW_MS, TARGET_WAIT_MS } from "../dist/new_tab.js";
 import {
   bootWorker,
   CLIENT,
+  clientGone,
   type Env,
   errorsLogged,
   FIRST_WINDOW,
@@ -18,12 +21,15 @@ import {
   lostAfterBatch,
   NO_GROUP,
   openBlank,
+  openPanel,
   request,
   responseTo,
   sayHello,
   tabSets,
   tick,
 } from "./fake_chrome.ts";
+import { find, textsOf } from "./fake_dom.ts";
+import { TAB_STRIP_TEXT } from "./support.ts";
 
 const PAGE = "http://127.0.0.1:8765/m2/popup_open.html";
 const OTHER_CLIENT = "777";
@@ -76,6 +82,24 @@ function followed(env: Env, tabId: number, client = CLIENT) {
 function grouped(env: Env, tabId: number) {
   return env.chrome.tabs.groupCalls.some(({ tabIds }) => tabIds === tabId);
 }
+
+// The group of the agent tab, which tab_open made.
+function agentGroup({ env, agent }: Run) {
+  const { groupId } = env.chrome.tabs.state.get(agent)!;
+  assert.notEqual(groupId, NO_GROUP);
+  return groupId;
+}
+
+function groupOf(env: Env, tabId: number) {
+  return env.chrome.tabs.state.get(tabId)!.groupId;
+}
+
+// The tab of the panel line of each client (spec 17.3, New tabs, #227).
+function leftGroup(env: Env) {
+  return env.chrome.storage.session.data.left_group;
+}
+
+const leftNote = (tabId: number) => `Tab ${tabId} left the group: no agent call opened it.`;
 
 // --- The rule (D19, D45)
 
@@ -275,4 +299,194 @@ test("a refused group in a normal window does not follow the tab", async (t) => 
 
   assert.equal(followed(env, tab), false);
   assert.equal("popups" in env.chrome.storage.session.data, false);
+});
+
+// --- A tab in an agent group that no set takes (#227; spec 17.3, New tabs, decision of
+// 2026-11-21). Chrome puts a target=_blank tab in the group of its source tab, and a Cmd+T
+// next to a grouped tab in that group (I10, the record of #202).
+
+test("#227 a target=_blank tab that Chrome put in the agent group, from the agent tab 11 seconds after the last act, leaves the group with one tabs.ungroup, and the block of the client says so", async (t) => {
+  const run = await bootNewTabs(t);
+  const { env, agent } = run;
+  const groupId = agentGroup(run);
+  await start(run, "act");
+  await run.end();
+  await tick(env, FOLLOW_MS + 1_000);
+
+  const tab = env.chrome.openFrom(agent, { groupId });
+  await flush();
+
+  assert.equal(followed(env, tab), false);
+  assert.deepEqual(env.chrome.tabs.ungroupCalls, [tab]);
+  assert.equal(groupOf(env, tab), NO_GROUP);
+  assert.equal(groupOf(env, agent), groupId, "the agent tab keeps its group");
+  assert.deepEqual(leftGroup(env), { [CLIENT]: tab });
+  const doc = await openPanel(env);
+  const note = find(doc.body, "dd", leftNote(tab));
+  assert.ok(note, `no panel line ${leftNote(tab)}:\n${textsOf(doc.body).join("\n")}`);
+  assert.deepEqual(errorsLogged(), []);
+});
+
+test("#227 a tab that Chrome put in the agent group with no navigation target (Cmd+T) leaves the group after TARGET_WAIT_MS, also during an act", async (t) => {
+  const run = await bootNewTabs(t);
+  const { env, agent } = run;
+  const groupId = agentGroup(run);
+  await start(run, "act");
+
+  const tab = env.chrome.openFrom(agent, { groupId, target: false });
+  await flush();
+  await tick(env, TARGET_WAIT_MS - 1);
+  assert.deepEqual(env.chrome.tabs.ungroupCalls, [], "no ungroup before the limit");
+  assert.equal(leftGroup(env), undefined);
+  await tick(env, 1);
+
+  assert.equal(followed(env, tab), false);
+  assert.deepEqual(env.chrome.tabs.ungroupCalls, [tab]);
+  assert.equal(groupOf(env, tab), NO_GROUP);
+  assert.deepEqual(leftGroup(env), { [CLIENT]: tab });
+  const doc = await openPanel(env);
+  assert.ok(find(doc.body, "dd", leftNote(tab)), textsOf(doc.body).join("\n"));
+});
+
+test("#227 a followed tab in the agent group gets no ungroup, and a tab of the same group that no call opened does", async (t) => {
+  const run = await bootNewTabs(t);
+  const { env, agent } = run;
+  const groupId = agentGroup(run);
+  await start(run, "act");
+
+  const kept = env.chrome.openFrom(agent, { groupId });
+  const stray = env.chrome.openFrom(agent, { groupId, target: false });
+  await flush();
+  await tick(env, TARGET_WAIT_MS);
+
+  assert.equal(followed(env, kept), true);
+  assert.equal(groupOf(env, kept), groupId);
+  assert.deepEqual(env.chrome.tabs.ungroupCalls, [stray], "only the tab that no call opened");
+  assert.deepEqual(leftGroup(env), { [CLIENT]: stray });
+  await run.end();
+  assert.equal(responseTo(env.port, "act").ok, true);
+});
+
+test("#227 a navigation target that comes before onCreated decides: a followed tab keeps its group, and a tab that the rule does not take leaves it with no wait", async (t) => {
+  const run = await bootNewTabs(t);
+  const { env, agent } = run;
+  const groupId = agentGroup(run);
+  await start(run, "act");
+
+  const kept = env.chrome.openFrom(agent, { groupId, targetFirst: true });
+  await flush();
+  assert.equal(followed(env, kept), true);
+  assert.equal(groupOf(env, kept), groupId);
+  await run.end();
+  await tick(env, FOLLOW_MS + 1_000);
+
+  const stray = env.chrome.openFrom(agent, { groupId, targetFirst: true });
+  await flush();
+
+  assert.equal(followed(env, stray), false);
+  assert.deepEqual(env.chrome.tabs.ungroupCalls, [stray], "the late tab leaves with no wait, the followed tab stays");
+  assert.deepEqual(leftGroup(env), { [CLIENT]: stray });
+  assert.deepEqual(errorsLogged(), []);
+});
+
+test("#227 a tab in a group of the person, or in no group, gets no ungroup, and a tab in the agent group that no call opened does", async (t) => {
+  const run = await bootNewTabs(t);
+  const { env, agent } = run;
+  const groupId = agentGroup(run);
+  const person = personTab(env);
+  const personGroup = await env.chrome.tabs.group({ tabIds: person, createProperties: { windowId: FIRST_WINDOW } });
+  await flush();
+
+  const inPersonGroup = env.chrome.openFrom(person, { groupId: personGroup });
+  const inNoGroup = env.chrome.openFrom(agent);
+  const stray = env.chrome.openFrom(agent, { groupId, target: false });
+  await flush();
+  await tick(env, TARGET_WAIT_MS);
+
+  assert.equal(groupOf(env, inPersonGroup), personGroup);
+  assert.equal(groupOf(env, inNoGroup), NO_GROUP);
+  assert.deepEqual(env.chrome.tabs.ungroupCalls, [stray]);
+  assert.deepEqual(leftGroup(env), { [CLIENT]: stray });
+});
+
+test("#227 a tab that closes or leaves the agent group before the limit gets no ungroup, and nothing is logged", async (t) => {
+  const run = await bootNewTabs(t);
+  const { env, agent } = run;
+  const groupId = agentGroup(run);
+
+  const closed = env.chrome.openFrom(agent, { groupId, target: false });
+  const moved = env.chrome.openFrom(agent, { groupId, target: false });
+  const stray = env.chrome.openFrom(agent, { groupId, target: false });
+  env.chrome.closeTab(closed);
+  env.chrome.pullTab(moved);
+  await flush();
+  await tick(env, TARGET_WAIT_MS);
+
+  assert.deepEqual(env.chrome.tabs.ungroupCalls, [stray], "only the tab that stayed in the group");
+  assert.deepEqual(leftGroup(env), { [CLIENT]: stray });
+  assert.deepEqual(errorsLogged(), []);
+});
+
+test("#227 a navigation target that the rule takes after the ungroup joins the group again", async (t) => {
+  const run = await bootNewTabs(t);
+  const { env, agent } = run;
+  const groupId = agentGroup(run);
+  await start(run, "act");
+  const tab = env.chrome.openFrom(agent, { groupId, target: false });
+  await flush();
+  await tick(env, TARGET_WAIT_MS);
+  assert.deepEqual(env.chrome.tabs.ungroupCalls, [tab]);
+
+  env.chrome.fireTarget(agent, tab);
+  await flush();
+
+  assert.equal(followed(env, tab), true);
+  assert.equal(groupOf(env, tab), groupId);
+});
+
+test("#227 the ungroup retries a busy tab strip once", async (t) => {
+  const run = await bootNewTabs(t);
+  const { env, agent } = run;
+  const groupId = agentGroup(run);
+  env.chrome.tabs.failNext("ungroup", TAB_STRIP_TEXT);
+
+  const tab = env.chrome.openFrom(agent, { groupId, target: false });
+  await flush();
+  await tick(env, TARGET_WAIT_MS);
+  assert.equal(groupOf(env, tab), groupId);
+  await tick(env, STRIP_RETRY_MS);
+
+  assert.deepEqual(env.chrome.tabs.ungroupCalls, [tab, tab]);
+  assert.equal(groupOf(env, tab), NO_GROUP);
+  assert.deepEqual(leftGroup(env), { [CLIENT]: tab });
+  assert.deepEqual(errorsLogged(), []);
+});
+
+test("#227 a refused ungroup is logged and writes no panel line", async (t) => {
+  const run = await bootNewTabs(t);
+  const { env, agent } = run;
+  const groupId = agentGroup(run);
+  env.chrome.tabs.failNext("ungroup", "Some other refusal.");
+
+  const tab = env.chrome.openFrom(agent, { groupId, target: false });
+  await flush();
+  await tick(env, TARGET_WAIT_MS);
+
+  assert.equal(groupOf(env, tab), groupId);
+  assert.equal(leftGroup(env), undefined);
+  assert.deepEqual(errorsLogged().map(({ message }: Error) => message), ["Some other refusal."]);
+});
+
+test("#227 the panel line of a client goes with its set at client_gone", async (t) => {
+  const run = await bootNewTabs(t);
+  const { env, agent } = run;
+  const tab = env.chrome.openFrom(agent, { groupId: agentGroup(run), target: false });
+  await flush();
+  await tick(env, TARGET_WAIT_MS);
+  assert.deepEqual(leftGroup(env), { [CLIENT]: tab });
+
+  env.port.deliver(clientGone());
+  await flush();
+
+  assert.deepEqual(leftGroup(env), {});
 });
