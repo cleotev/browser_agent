@@ -32,11 +32,11 @@ import (
 // all its paths under the test root.
 
 // probeStepWait is the --call-timeout of the probe: the limit of one step. lba mcp
-// answers a call to the browser in 38 s at most: 2 s for the browser choice, 35 s
-// for the request, and 1 s for the hold of a tab-lost answer (spec 17.1). This
-// limit is longer, so a step that is slow under load ends with the answer of the
-// daemon, which is a reply or a timeout block. Only a daemon that does not answer
-// gets no_reply. A limit of 15 s ended a step first on a loaded Mac (#229). The lc
+// answers a tool request to the browser in 38 s at most: 2 s for the browser
+// choice, 35 s for the request, and 1 s for the hold of a tab-lost answer (spec
+// 17.1). browser_launch has waits of its own. This limit is longer, so a slow step
+// under load gets the answer of the daemon: a reply or a timeout block. On a loaded
+// Mac, a limit of 15 s ended a step before the daemon answered (#229). The lc
 // helpers in test/acceptance use the same values.
 const (
 	probeStepWait = 45 * time.Second
@@ -103,7 +103,8 @@ type probeLine struct {
 // probeRun is one probe process.
 type probeRun struct {
 	t      *testing.T
-	stderr bytes.Buffer // Read after done.
+	ctx    context.Context // Its end at probeRunWait kills the probe.
+	stderr bytes.Buffer    // Read after done.
 	done   chan struct{}
 
 	mu      sync.Mutex
@@ -133,7 +134,7 @@ func startProbeCmd(t *testing.T, root, list string, env, flags []string, command
 	cmd := exec.CommandContext(ctx, bin, slices.Concat(args, []string{"--"}, command)...)
 	cmd.Env = slices.Concat(os.Environ(), []string{"LBA_TEST_ROOT=" + root, "LBA_TEST_CHROME_HOME="}, env)
 	cmd.Stdin = strings.NewReader(list)
-	p := &probeRun{t: t, done: make(chan struct{}), changed: make(chan struct{})}
+	p := &probeRun{t: t, ctx: ctx, done: make(chan struct{}), changed: make(chan struct{})}
 	cmd.Stderr = &p.stderr
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -184,10 +185,21 @@ func (p *probeRun) waitPause() {
 		select {
 		case <-changed:
 		case <-p.done:
+			p.wantInTime()
 			p.t.Fatal("want the wait step: the probe ended")
 		case <-limit:
 			p.t.Fatalf("want the wait step: not within %v", probeRunWait)
 		}
+	}
+}
+
+// wantInTime fails the test if the run limit killed the probe. The limit starts
+// before each wait of the test, so it ends first, and the probe then ends with no
+// end line.
+func (p *probeRun) wantInTime() {
+	p.t.Helper()
+	if p.ctx.Err() != nil {
+		p.t.Fatalf("the probe did not end within %v, stderr %q", probeRunWait, p.stderr.String())
 	}
 }
 
@@ -200,6 +212,7 @@ func (p *probeRun) finish() (probeLines, probeLine) {
 	case <-time.After(probeRunWait):
 		p.t.Fatalf("the probe did not end within %v", probeRunWait)
 	}
+	p.wantInTime()
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	checkProbeResults(p.t, p.lines)
@@ -215,7 +228,9 @@ func (p *probeRun) wantCleanEnd() probeLines {
 	p.t.Helper()
 	lines, end := p.finish()
 	if end.Missing != 0 || end.ExitCode != 0 || end.Signal != "" {
-		p.t.Errorf("end = %+v, stderr %q", end, p.stderr.String())
+		// A reply after the limit of its step is an unmatched line. So the loose lines
+		// show if a reply came late or did not come.
+		p.t.Errorf("end = %+v, stderr %q, loose lines %+v", end, p.stderr.String(), lines.loose())
 	}
 	if p.stderr.Len() != 0 {
 		p.t.Errorf("stderr = %q, want empty", p.stderr.String())
@@ -301,6 +316,18 @@ func (ls probeLines) step(t *testing.T, n int) probeLine {
 	}
 	t.Fatalf("no line for step %d in %+v", n, ls)
 	return probeLine{}
+}
+
+// loose returns the lines that are for no step: the unmatched lines and the bad
+// lines.
+func (ls probeLines) loose() probeLines {
+	var out probeLines
+	for _, l := range ls {
+		if l.Kind == "unmatched" || l.Kind == "bad_line" {
+			out = append(out, l)
+		}
+	}
+	return out
 }
 
 // block returns the decoded text block of step n.
