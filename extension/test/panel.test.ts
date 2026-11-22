@@ -10,6 +10,7 @@ import {
   CLIENT,
   clientGone,
   daemonHello,
+  type Env,
   fakeChrome,
   FIRST_WINDOW,
   flush,
@@ -741,7 +742,9 @@ function assertLayout(doc: FakeDocument, stopTexts: string[]) {
 }
 
 // As in the G2 run that found #204: many client blocks, most of them exited, and a full
-// ring. Each client has calls in the ring, so each exited client shows.
+// ring. Each client has calls in the ring, so each exited client shows. Since #225 the
+// worker keeps at most 3 exited records, but the panel shows what the keys hold, so these
+// tests write more.
 function manyClients(blocks: number, exited: number) {
   const ids = Array.from({ length: blocks }, (_, i) => String(1000 + i));
   return {
@@ -755,8 +758,10 @@ function manyClients(blocks: number, exited: number) {
   };
 }
 
-const exitedCount = (root: FakeElement) =>
-  clientBlocks(root).filter((block) => textsOf(block)[1].endsWith(" (exited)")).length;
+// The second text of each client block: the name, with " (exited)" for an exited client.
+const blockNames = (root: FakeElement) => clientBlocks(root).map((block) => textsOf(block)[1]);
+
+const exitedCount = (root: FakeElement) => blockNames(root).filter((name) => name.endsWith(" (exited)")).length;
 
 // Issue #204 names 6 client blocks with 5 exited, and a full log.
 test("#204 with 6 client blocks, 5 exited, a full ring, and a prompt, the stop area is outside the scroll area, in A1 and then A3", async (t) => {
@@ -814,4 +819,53 @@ test("#204 a repaint keeps the scroll area and the stop area", async (t) => {
   assertLayout(doc, A3);
   assert.equal(exitedCount(scrollArea(doc)), 7, "the status repainted");
   assert.equal(rows(doc)[0].at(-1), "running", "the log repainted");
+});
+
+// --- Exited clients (#225; spec 17.3, Exited clients, decision of 2026-11-21)
+
+// startClient sends the hello of one client and one call, so that its block shows also
+// after its exit.
+async function startClient(env: Env, client: string, client_name: string) {
+  env.port.deliver(daemonHello({ client, client_name, client_path: `/bin/${client_name}` }));
+  env.port.deliver(request(`call-${client}`, "navigate", { url: "https://a.example/" }, { client, v: 99 }));
+  await flush();
+}
+
+// runClient starts one client, and then sends its client_gone.
+async function runClient(env: Env, client: string, client_name: string) {
+  await startClient(env, client, client_name);
+  env.port.deliver(clientGone(client));
+  await flush();
+}
+
+test("#225 three starts and exits of one client give one exited entry, the newest, and the log keeps each call", async (t) => {
+  const env = await bootWorker(t);
+  const doc = await openPanel(env);
+  for (const client of ["101", "102", "103"]) await runClient(env, client, "cc4-alpha");
+
+  assert.deepEqual(blockNames(doc.body), ["cc4-alpha (exited)"]);
+  assert.deepEqual(Object.keys(env.chrome.storage.session.data.clients), ["103"], "the store keeps one record");
+  assert.equal(rows(doc).length, 3);
+});
+
+test("#225 five exited clients of five identities give three exited entries, the newest", async (t) => {
+  const env = await bootWorker(t);
+  const runs = [["101", "one"], ["102", "two"], ["103", "three"], ["104", "four"], ["105", "five"]];
+  for (const [client, name] of runs) await runClient(env, client, name);
+  const doc = await openPanel(env);
+
+  assert.deepEqual(blockNames(doc.body), ["three (exited)", "four (exited)", "five (exited)"]);
+  assert.equal(rows(doc).length, 5);
+});
+
+test("#225 a live client stays, also as the oldest start and with an exited client of its identity, next to the three newest exited entries", async (t) => {
+  const env = await bootWorker(t);
+  await startClient(env, "101", "hermes");
+  for (const [client, name] of [["102", "hermes"], ["103", "two"], ["104", "three"], ["105", "four"]]) {
+    await runClient(env, client, name);
+  }
+  const doc = await openPanel(env);
+
+  assert.deepEqual(blockNames(doc.body), ["hermes", "two (exited)", "three (exited)", "four (exited)"]);
+  assert.deepEqual(textsOf(rowOf(clientBlocks(doc.body)[0], "Path")), ["Path", "/bin/hermes"], "the live block is whole");
 });
