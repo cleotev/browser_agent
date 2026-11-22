@@ -17,6 +17,8 @@ interface ClientView {
   path: string;
   label: string | null;
   tabs: number;
+  // The title of each tab with a dialog mark (spec 17.3, Dialogs, item 7, #223).
+  dialogs: string[];
   popups: string[]; // The host of each tab with no group (spec 17.3, New tabs, D20).
   exited: boolean;
 }
@@ -40,6 +42,11 @@ function runningFirst(ring: CallEntry[]): CallEntry[] {
   return [...newest.filter(running), ...newest.filter((entry) => !running(entry))];
 }
 
+// The title is page text. An empty title gives the tab id, so that the row is not empty.
+function markTitle(tabId: number, title: string): string {
+  return title.trim() === "" ? `Tab ${tabId} (no title)` : title;
+}
+
 function selectPanel(inputs: PanelInputs, windowId: number | null, shortcut: string): PanelView {
   const {
     clients = {},
@@ -47,11 +54,14 @@ function selectPanel(inputs: PanelInputs, windowId: number | null, shortcut: str
     gone = [],
     prompts = {},
     call_ring: ring = [],
+    dialog_tabs: dialogTabs = {},
     popups = {},
   } = inputs;
   const tabCount = (id: string): number => sets[id]?.length ?? 0;
   const hostsOf = (id: string): string[] =>
     (sets[id] ?? []).flatMap((tabId) => (tabId in popups ? [popups[tabId]] : []));
+  const dialogsOf = (id: string): string[] =>
+    (sets[id] ?? []).flatMap((tabId) => (tabId in dialogTabs ? [markTitle(tabId, dialogTabs[tabId])] : []));
   const live = liveIds(clients, gone);
   const isLive = (id: string): boolean => live.includes(id);
   const hasTrace = (id: string): boolean =>
@@ -71,6 +81,7 @@ function selectPanel(inputs: PanelInputs, windowId: number | null, shortcut: str
       path: clients[id].client_path,
       label: clients[id].label,
       tabs: tabCount(id),
+      dialogs: dialogsOf(id),
       popups: hostsOf(id),
       exited: !isLive(id),
     })),
@@ -90,6 +101,7 @@ function clientBlock(doc: Document, client: ClientView): HTMLElement {
     termRow(doc, "Path", client.path),
     termRow(doc, "Browser", client.label ?? "not recorded"),
     termRow(doc, "Tabs", String(client.tabs)),
+    ...client.dialogs.map((title) => termRow(doc, "Dialog open", title)),
     ...client.popups.map((host) => termRow(doc, "Popup", host)),
   );
   return block;

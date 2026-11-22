@@ -3,7 +3,7 @@
 
 import { handleStorageChange, refreshBadge } from "./badge.js";
 import { detachAll, handleDetach, handleEvent, onResetTab, resetTab, stampCall } from "./cdp.js";
-import { dropDialogMark, onDialogOpen } from "./dialog.js";
+import { dropDialogMark, onDialogOpen, onMarkChange } from "./dialog.js";
 import {
   endForDialog,
   endForTab,
@@ -19,6 +19,7 @@ import { dropClient, handleTabUpdated, orphanGroups, retitleGroups } from "./gro
 import { dropTab, forgetLosses } from "./group_lost.js";
 import { dropInput } from "./input.js";
 import { dropKeys } from "./keys.js";
+import { showMarkRow } from "./mark_row.js";
 import {
   ALARM_PERIOD_MINUTES,
   RETRY_ALARM,
@@ -87,6 +88,7 @@ onClientGone(dropClient);
 onClientGone(withdrawClient);
 onClientUpdate(retitleGroups);
 onDialogOpen(endForDialog);
+onMarkChange(showMarkRow);
 onResetTab(dropInput);
 onResetTab(dropKeys);
 chrome.debugger.onDetach.addListener(handleDetach);

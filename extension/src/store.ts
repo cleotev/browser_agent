@@ -23,6 +23,7 @@ export const STORAGE_KEYS = {
   popups: "popups",
   stopped: "stopped",
   shortcut: "shortcut",
+  dialogTabs: "dialog_tabs",
 } as const;
 
 // What the badge reads, and so the keys whose change repaints it. The other keys
@@ -46,6 +47,7 @@ export const PANEL_KEYS = [
   STORAGE_KEYS.popups,
   STORAGE_KEYS.stopped,
   STORAGE_KEYS.shortcut,
+  STORAGE_KEYS.dialogTabs,
 ] as const;
 
 // The panel names its window in the port name, because a side-panel context has
@@ -168,6 +170,9 @@ export type Clients = Record<string, ClientRecord>;
 type TabSets = Record<string, number[]>;
 type Popups = Record<string, string>; // The host of each tab with no group, by tab id.
 export type Prompts = Record<string, PromptRecord>; // By browser id.
+// The title of each tab with a dialog mark, by tab id (spec 17.3, Dialogs, item 7). Page
+// text: only the panel shows it.
+type DialogTabs = Record<string, string>;
 
 export interface BadgeInputs {
   sets: TabSets;
@@ -188,6 +193,7 @@ interface SessionItems {
   [STORAGE_KEYS.popups]: Popups;
   [STORAGE_KEYS.stopped]: StopState;
   [STORAGE_KEYS.shortcut]: string;
+  [STORAGE_KEYS.dialogTabs]: DialogTabs;
 }
 
 export type PanelInputs = Partial<Pick<SessionItems, (typeof PANEL_KEYS)[number]>>;
@@ -380,6 +386,30 @@ export function setPopupHost(tabId: number, host: string): Promise<void> {
   });
 }
 
+// The title of a tab with a dialog mark (#223). The owner check shares the step, so a
+// late write after a client_gone, a port loss, or a worker start leaves no entry, as in
+// addTab. A write with no change writes nothing.
+export function setDialogTab(tabId: number, title: string): Promise<void> {
+  return enqueue(async () => {
+    const { tab_sets: sets = {}, dialog_tabs: titles = {} } = await readItems(
+      STORAGE_KEYS.tabSets,
+      STORAGE_KEYS.dialogTabs,
+    );
+    if (ownerIn(sets, tabId) === null || titles[tabId] === title) return;
+    await chrome.storage.session.set({ [STORAGE_KEYS.dialogTabs]: { ...titles, [tabId]: title } });
+  });
+}
+
+// The mark of the tab is gone. A tab with no entry writes nothing.
+export function dropDialogTab(tabId: number): Promise<void> {
+  return enqueue(async () => {
+    const titles = (await readSession<DialogTabs>(STORAGE_KEYS.dialogTabs)) ?? {};
+    if (!(tabId in titles)) return;
+    delete titles[tabId];
+    await chrome.storage.session.set({ [STORAGE_KEYS.dialogTabs]: titles });
+  });
+}
+
 export async function getTabs(client: string): Promise<number[]> {
   return (await getTabSets())[client] ?? [];
 }
@@ -425,6 +455,7 @@ export function takeTabSet(client: string): Promise<TakenSet> {
 export function clearTabSets(): Promise<void> {
   return enqueue(() =>
     chrome.storage.session.remove([
+      STORAGE_KEYS.dialogTabs, // A new worker has no marks.
       STORAGE_KEYS.tabSets,
       STORAGE_KEYS.groups,
       STORAGE_KEYS.popups,
