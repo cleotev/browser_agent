@@ -387,8 +387,10 @@ export function setPopupHost(tabId: number, host: string): Promise<void> {
 }
 
 // The title of a tab with a dialog mark (#223). The owner check shares the step, so a
-// late write after a client_gone, a port loss, or a worker start leaves no entry, as in
-// addTab. A write with no change writes nothing.
+// write after the tab left its set, a port loss, or a worker start leaves no entry. The
+// entry of a tab that leaves its set later stays until its mark goes, as the mark stays
+// in the worker. The panel shows only the tabs of a set, so it shows no such entry. A
+// write with no change writes nothing.
 export function setDialogTab(tabId: number, title: string): Promise<void> {
   return enqueue(async () => {
     const { tab_sets: sets = {}, dialog_tabs: titles = {} } = await readItems(
