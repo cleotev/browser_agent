@@ -58,11 +58,9 @@
 # gives an href. The verdict checks that the live read has the link Learn more.
 # test/README.md has the record.
 #
-# UC27 (changed 2026-11-21, #226): the frame wait ffwait waits for the text Learn more, the
-# name of the link that /s.js of https://example.com/ adds. The page has the text Example
-# Domain only in its title now, and wait_for does not read a title, so the old wait gave
-# met: false after 15 s. The top page has no text Learn more, so the wait meets only when a
-# read has the frame and its link. The verdict fails the row when the wait does not give
+# UC27 (changed 2026-11-21, #226): the frame wait ffwait waits for the link Learn more,
+# because https://example.com/ has the text Example Domain only in its title now, and
+# wait_for does not read a title. The verdict fails the row when the wait does not give
 # met: true. test/README.md has the record.
 #
 # A dry run (--dry-run, or GATE_DRY_RUN=1 with no argument) prints the PREREQ lines, the

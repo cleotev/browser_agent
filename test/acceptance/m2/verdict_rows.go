@@ -221,6 +221,19 @@ func (c rowCalls) act(save string) (rowBlock, bool) {
 	return b, ok
 }
 
+// wait reads a wait_for block that must give met as "true" or "false", after low to high
+// ms, and returns its waited_ms. A step with no result gives -1.
+func (c rowCalls) wait(save, met string, low, high int) int {
+	b, ok := c.ok(save)
+	if !ok {
+		return -1
+	}
+	if b.met() != met || b.Result.WaitedMS < low || b.Result.WaitedMS > high {
+		c.e.fail("wait_for %s gave met %s after %d ms, want %s after %d to %d ms", save, b.met(), b.Result.WaitedMS, met, low, high)
+	}
+	return b.Result.WaitedMS
+}
+
 // target checks that the step with a save name, an act or a wait_for, takes the ref of
 // an item with the name, and returns that item. The script takes the ref of an item of a
 // read_page by its index, $<read>.page.items.<n>.ref, in the ref or the value of the
@@ -965,23 +978,13 @@ func rowUC19(e *rowEvidence) []string {
 	if !ok {
 		return nil
 	}
-	wait := func(save, met string, low, high int) int {
-		b, ok := c.ok(save)
-		if !ok {
-			return -1
-		}
-		if b.met() != met || b.Result.WaitedMS < low || b.Result.WaitedMS > high {
-			e.fail("wait_for %s gave met %s after %d ms, want %s after %d to %d ms", save, b.met(), b.Result.WaitedMS, met, low, high)
-		}
-		return b.Result.WaitedMS
-	}
-	text := wait("text", "true", 2500, 4500)
-	wait("idle", "true", 0, 20000)
-	short := wait("short", "false", 1000, 1500)
+	text := c.wait("text", "true", 2500, 4500)
+	c.wait("idle", "true", 0, 20000)
+	short := c.wait("short", "false", 1000, 1500)
 	if it, ok := c.target("ref", "Later"); ok && !slices.Contains(it.State, "disabled") {
 		e.fail("the Later button has the state %v, want disabled", it.State)
 	}
-	ref := wait("ref", "true", 1500, 4500)
+	ref := c.wait("ref", "true", 1500, 4500)
 	return []string{fmt.Sprintf("text met after %d ms", text), "idle met", fmt.Sprintf("the 1000 ms limit gave met false after %d ms", short),
 		fmt.Sprintf("the disabled Later met after %d ms", ref)}
 }
@@ -1138,7 +1141,8 @@ func rowUC24(e *rowEvidence) []string {
 }
 
 // UC27: the guard on a page and on a frame that are not loopback. The frame wait is the
-// sync point before the read of the frame, so it must give met: true (#226).
+// sync point before the read of the frame. So it must wait for a text that only the frame
+// has, uc39Link, and give met: true (#226). A text of the top page meets at once.
 func rowUC27(e *rowEvidence) []string {
 	c, ok := e.calls("uc27")
 	calls, okAudit := e.audit("uc27")
@@ -1151,10 +1155,7 @@ func rowUC27(e *rowEvidence) []string {
 	if value := c.list.args("ffwait").text("value"); value != uc39Link {
 		e.fail("wait_for ffwait waits for %q, want the link %q of the frame", value, uc39Link)
 	}
-	wait, ok := c.ok("ffwait")
-	if ok && wait.met() != "true" {
-		e.fail("wait_for ffwait gave met %s after %d ms, want met true", wait.met(), wait.Result.WaitedMS)
-	}
+	waited := c.wait("ffwait", "true", 0, 15000)
 	if b, ok := c.ok("ffread"); ok && (len(b.items()) == 0 || b.items()[0].Frame == "") {
 		e.fail("read_page of frame_foreign.html has no item of the frame first")
 	}
@@ -1165,7 +1166,7 @@ func rowUC27(e *rowEvidence) []string {
 	}
 	noInput(e, "uc27", calls, "act", 2)
 	return []string{"act on https://example.com/ and on its frame gave site_not_allowed, builtin, with the fix", "no Input command", "read_page gave items there",
-		fmt.Sprintf("the wait for %s in the frame met after %d ms", uc39Link, wait.Result.WaitedMS)}
+		fmt.Sprintf("the wait for %s in the frame met after %d ms", uc39Link, waited)}
 }
 
 // UC37: type and select on a node of another kind give bad_args and no input.
