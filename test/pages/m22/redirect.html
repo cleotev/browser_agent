@@ -53,12 +53,13 @@ document.addEventListener("click", function (e) {
 });
 var params = new URLSearchParams(location.search);
 var to = params.get("to");
-var ms = parseInt(params.get("ms"), 10);
+// ms is a whole count of ms. Another value, such as 3s, starts no timer.
+var ms = params.get("ms") || "";
 if (to) {
   document.getElementById("go").href = to;
   document.getElementById("send-form").action = to;
-  if (ms >= 0) {
-    setTimeout(function () { location.href = to; }, ms);
+  if (/^\d+$/.test(ms)) {
+    setTimeout(function () { location.href = to; }, Number(ms));
   }
 }
 </script>

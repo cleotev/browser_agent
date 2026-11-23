@@ -81,9 +81,10 @@ func requestHost(r *http.Request) *string {
 }
 
 // postForm returns the first value of each field of the form body of a POST. It
-// returns nil for another method, for a body that is no URL-encoded form, and for
-// a body above maxFormBody. It reads the body, so the log line of such a POST
-// comes after the body.
+// returns nil for another method, for a body that is no URL-encoded form, for a
+// body with one part that does not parse, and for a body above maxFormBody. A
+// form with no field gives an empty map, which the log line leaves out. It reads
+// the body, so the log line of such a POST comes after the body.
 func postForm(r *http.Request) map[string]string {
 	if r.Method != http.MethodPost || r.ContentLength > maxFormBody {
 		return nil
