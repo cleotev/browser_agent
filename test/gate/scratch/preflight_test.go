@@ -64,7 +64,7 @@ func preflightBed(t *testing.T) (PreflightOptions, *bytes.Buffer, *bool) {
 	selfTest := false
 	chrome, _ := gatetest.FakeApp(t, "156.0.8078.80")
 	return PreflightOptions{
-		Grants:   grantsOf(Grants{accessibility: true, screenRecording: true, cliclick: true, frontKnown: true}),
+		Grants:   grantsOf(Grants{accessibility: true, screenRecording: true, cliclick: true, frontKnown: true, defaultBrowser: ChromeBundleID}),
 		Chrome:   chrome,
 		Out:      &out,
 		SelfTest: func() error { selfTest = true; return nil },
@@ -79,7 +79,7 @@ func TestPreflightAllPass(t *testing.T) {
 	if !*selfTest {
 		t.Error("no self-test")
 	}
-	for _, want := range []string{"PASS accessibility", "PASS screen recording", "PASS screen unlocked",
+	for _, want := range []string{"PASS accessibility", "PASS screen recording", "PASS screen unlocked", "PASS default browser\n",
 		"PASS Chrome version: 156.0.8078.80", "PASS cliclick\n", "PASS front pid\n", "PASS self-test"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("no %q in %q", want, out.String())
@@ -89,7 +89,7 @@ func TestPreflightAllPass(t *testing.T) {
 
 func TestPreflightMissingGrantNeedsPerson(t *testing.T) {
 	o, out, selfTest := preflightBed(t)
-	o.Grants = grantsOf(Grants{screenRecording: true, cliclick: true, frontKnown: true})
+	o.Grants = grantsOf(Grants{screenRecording: true, cliclick: true, frontKnown: true, defaultBrowser: ChromeBundleID})
 	if err := Preflight(o); !errors.Is(err, errPreflight) {
 		t.Fatalf("err = %v", err)
 	}
@@ -105,7 +105,7 @@ func TestPreflightMissingGrantNeedsPerson(t *testing.T) {
 
 func TestPreflightLockedScreen(t *testing.T) {
 	o, out, _ := preflightBed(t)
-	o.Grants = grantsOf(Grants{accessibility: true, screenRecording: true, screenLocked: true, cliclick: true, frontKnown: true})
+	o.Grants = grantsOf(Grants{accessibility: true, screenRecording: true, screenLocked: true, cliclick: true, frontKnown: true, defaultBrowser: ChromeBundleID})
 	if err := Preflight(o); !errors.Is(err, errPreflight) {
 		t.Fatalf("err = %v", err)
 	}
@@ -116,9 +116,48 @@ func TestPreflightLockedScreen(t *testing.T) {
 	}
 }
 
+// Only a person can change the default browser, so another id or none asks a person.
+// An output with no line is an old uidrive, which a person in System Settings
+// cannot fix. No case starts a Chrome. The id of Chrome passes in any letter case.
+func TestPreflightDefaultBrowser(t *testing.T) {
+	for _, c := range []struct {
+		browser string
+		want    string
+		person  bool
+	}{
+		{ChromeBundleID, "PASS default browser\n", false},
+		{strings.ToLower(ChromeBundleID), "PASS default browser\n", false},
+		{"com.apple.Safari", "FAIL default browser: com.apple.Safari\n", true},
+		{"none", "FAIL default browser: none\n", true},
+		{"", "FAIL default browser: uidrive check printed no default_browser line, run make gate-tools\n", false},
+	} {
+		t.Run(c.browser, func(t *testing.T) {
+			o, out, selfTest := preflightBed(t)
+			o.Grants = grantsOf(Grants{accessibility: true, screenRecording: true, cliclick: true, frontKnown: true, defaultBrowser: c.browser})
+			pass := strings.HasPrefix(c.want, "PASS")
+			if err := Preflight(o); pass != (err == nil) || (!pass && !errors.Is(err, errPreflight)) {
+				t.Fatalf("err = %v", err)
+			}
+			if *selfTest != pass {
+				t.Errorf("the self-test ran: %v, want %v", *selfTest, pass)
+			}
+			wantLines(t, out.String(), "PASS screen unlocked\n"+c.want)
+			if !pass {
+				wantLines(t, out.String(), "SKIP self-test: a check failed\n")
+			}
+			if got := strings.Contains(out.String(), "NEEDS PERSON: "+needDefaultBrowser+"\n"); got != c.person {
+				t.Errorf("a person asked %v, want %v: %q", got, c.person, out.String())
+			}
+			if !c.person && strings.Contains(out.String(), "NEEDS PERSON") {
+				t.Errorf("the output asks a person: %q", out.String())
+			}
+		})
+	}
+}
+
 func TestPreflightNoCliclick(t *testing.T) {
 	o, out, _ := preflightBed(t)
-	o.Grants = grantsOf(Grants{accessibility: true, screenRecording: true})
+	o.Grants = grantsOf(Grants{accessibility: true, screenRecording: true, defaultBrowser: ChromeBundleID})
 	if err := Preflight(o); !errors.Is(err, errPreflight) {
 		t.Fatalf("err = %v", err)
 	}
@@ -130,7 +169,7 @@ func TestPreflightNoCliclick(t *testing.T) {
 // A guard refuses every key if the front pid is unknown, so no Chrome may start.
 func TestPreflightFrontUnknownStopsBeforeChrome(t *testing.T) {
 	o, out, ran := preflightBed(t)
-	o.Grants = grantsOf(Grants{accessibility: true, screenRecording: true, cliclick: true})
+	o.Grants = grantsOf(Grants{accessibility: true, screenRecording: true, cliclick: true, defaultBrowser: ChromeBundleID})
 	if err := Preflight(o); !errors.Is(err, errPreflight) {
 		t.Fatalf("err = %v", err)
 	}
@@ -153,7 +192,7 @@ func TestPreflightUidriveMissing(t *testing.T) {
 	if err := Preflight(o); !errors.Is(err, errPreflight) {
 		t.Fatalf("err = %v", err)
 	}
-	for _, name := range []string{"accessibility", "screen recording", "screen unlocked", "cliclick", "front pid"} {
+	for _, name := range []string{"accessibility", "screen recording", "screen unlocked", "default browser", "cliclick", "front pid"} {
 		if want := "FAIL " + name + ": no uidrive"; !strings.Contains(out.String(), want) {
 			t.Errorf("no %q in %q", want, out.String())
 		}
@@ -322,7 +361,7 @@ func TestPreflightMoveIsNoFailure(t *testing.T) {
 
 func TestPreflightFailedCheckStillNotes(t *testing.T) {
 	o, out, selfTest, _ := prefsBed(t)
-	o.Grants = grantsOf(Grants{screenRecording: true, cliclick: true, frontKnown: true})
+	o.Grants = grantsOf(Grants{screenRecording: true, cliclick: true, frontKnown: true, defaultBrowser: ChromeBundleID})
 	if err := Preflight(o); !errors.Is(err, errPreflight) {
 		t.Fatalf("err = %v", err)
 	}
