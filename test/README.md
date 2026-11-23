@@ -978,7 +978,7 @@ A check, a wait, and a `save` read only the lines of their row: the lines that t
 |---|---|---|
 | `audit` | `match`, and `absent` if wanted | An audit line of the row has each key of `match` with an equal value, by the compare of `has`. With `absent: true`: no line does. |
 | `audit` | `pairs: "run"`, with no `match` and no `absent` | In the audit logs of the whole run, of each home, each `start` id has one `end` line with the same id, no `end` line has no `start` line, and the logs have one `start` line or more. |
-| `report` | `match`, and `count` if wanted | The count of the matching lines of the server log equals `count`. With no `count`, one line or more passes. `match` is an object, and a line matches when each key of it has an equal value, as text. A key reads one of three places: `host` is the top key of the log line, in the form `localhost:<port>`. `form.<field>` is a field of the object `form` of the line. Any other key is a query key of `path`, for example `{"page": "click", "ev": "click"}`. A tap line is no report line. |
+| `report` | `match`, and `count` if wanted | The count of the matching lines of the server log equals `count`. With no `count`, one line or more passes. `match` is an object, and a line matches when each key of it has an equal value, as text. A key reads one of three places: `host` is the top key of the log line, in the form `localhost:<port>`. `form.<field>` is a field of the object `form` of the line. Any other key is a query key of `path`, for example `{"page": "click", "ev": "click"}`. A tap line is no report line. The check reads the log one time. A report of a page is a fetch, and the server writes the line of a form `POST` only after its body, so a row puts a `wait` with `for: report` before a check of such a line. |
 | `file` | `path`, `state` (`present` or `absent`) | `path`, which can be a glob, has a match, or has none. |
 | `stored` | `area` (`local` or `session`), `key`, and `has` or `lacks` | It reads the last `stored` line of the tap for that area and key. `has`: the value has it, by the compare of `has` of a call. `lacks`: the value has none of these key paths. A line with `gone` fails `has` and passes `lacks`. A line that the tap clipped fails. |
 | `notification` | `id`, and `count`, `title` if wanted | Of the ids in the last `notify_ids` line of the tap, the count of those that equal `id` or start with it equals `count`. With no `count`, one id or more passes. With `title`: the last `notify_create` line of each such id has that title. A `notify_ids` line with `n=failed` fails the check. |
@@ -1139,7 +1139,7 @@ The code of these parts exists, and no live run of #242 used it:
 - `click` in `window`, and `window_close` of the extension window through the scope `window`.
 - `call` with `do: cancel`, and `progress` with a `min` above 0.
 - The check `notification` on a live tap. The tap copy has the permissions of the product, and the product gets `notifications` with a later issue. The check passed on tap lines that a row wrote.
-- A `report` match on `form.<field>`. The server writes `form` with #243.
+- A `report` match on `form.<field>`. The server writes `form` since #243, and the line of a form `POST` comes after its body.
 - A profile other than `Default`.
 - The `answered` branch of the seed, because the extension has no site prompt yet.
 - The screen-lock branch of a failed row.
