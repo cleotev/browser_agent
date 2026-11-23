@@ -176,8 +176,8 @@ func TestEventQueueConcurrent(t *testing.T) {
 	}
 }
 
-// tabEventNames are the four events with one tab_id (spec 17.4, Hand over and
-// CAPTCHA, item 9).
+// tabEventNames are the four new events, which have one tab_id (spec 17.4, Hand
+// over and CAPTCHA, item 9).
 var tabEventNames = []string{proto.EventCaptchaDetected, proto.EventUserDone, proto.EventDownloadPending, proto.EventDownloadDone}
 
 // tabEvent returns an event of client with one tab_id. A download_done gets the
@@ -188,6 +188,29 @@ func tabEvent(name, client string, tab int) proto.Envelope {
 		e.Answer = proto.AnswerDeclined
 	}
 	return e
+}
+
+// badTabEvents returns the forms of the four new events that the daemon drops, by
+// what is wrong: no client, no tab_id (also with tab_ids), a negative tab_id, and a
+// download_done with an answer that is not allowed or declined.
+func badTabEvents(client string) map[string]proto.Envelope {
+	bad := map[string]proto.Envelope{}
+	for _, name := range tabEventNames {
+		bad[name+" with no client"] = tabEvent(name, "", 12)
+		noTab := tabEvent(name, client, 12)
+		noTab.TabID = nil
+		bad[name+" with no tab_id"] = noTab
+		tabs := noTab
+		tabs.TabIDs = []int{12}
+		bad[name+" with tab_ids"] = tabs
+		bad[name+" with a negative tab_id"] = tabEvent(name, client, -1)
+	}
+	for _, answer := range []string{"", proto.AnswerConfirmed, proto.AnswerAllow, proto.AnswerDecline, proto.AnswerStopped, "Declined"} {
+		e := tabEvent(proto.EventDownloadDone, client, 12)
+		e.Answer = answer
+		bad["download_done with the answer "+answer] = e
+	}
+	return bad
 }
 
 // An event with one tab_id goes in the queue in its order and changes no blocked

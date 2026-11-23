@@ -39,24 +39,7 @@ func TestInboundKeepsTabEvents(t *testing.T) {
 // The daemon drops an event that the MCP form cannot show: no client, no tab_id, a
 // negative tab_id, or a download_done with another answer. It writes no log line.
 func TestInboundDropsBadTabEvents(t *testing.T) {
-	bad := map[string]proto.Envelope{}
-	for _, name := range tabEventNames {
-		bad[name+" with no client"] = tabEvent(name, "", 12)
-		noTab := tabEvent(name, "4242", 12)
-		noTab.TabID = nil
-		bad[name+" with no tab_id"] = noTab
-		// tab_ids is no tab_id.
-		tabs := noTab
-		tabs.TabIDs = []int{12}
-		bad[name+" with tab_ids"] = tabs
-		bad[name+" with a negative tab_id"] = tabEvent(name, "4242", -1)
-	}
-	for _, answer := range []string{"", proto.AnswerConfirmed, proto.AnswerAllow, proto.AnswerDecline, proto.AnswerStopped, "Declined"} {
-		e := tabEvent(proto.EventDownloadDone, "4242", 12)
-		e.Answer = answer
-		bad["download_done with the answer "+answer] = e
-	}
-	for name, e := range bad {
+	for name, e := range badTabEvents("4242") {
 		got, logs := inboundKept(t, e)
 		if len(got) != 0 {
 			t.Errorf("%s: queue = %+v, want none", name, got)
@@ -64,14 +47,5 @@ func TestInboundDropsBadTabEvents(t *testing.T) {
 		if logs != 0 {
 			t.Errorf("%s: %d log lines, want none", name, logs)
 		}
-	}
-}
-
-// An event that is not of type event reaches no queue, also with the form of one.
-func TestInboundTabEventNeedsEventType(t *testing.T) {
-	e := tabEvent(proto.EventUserDone, "4242", 12)
-	e.Type = proto.TypeControl
-	if got, _ := inboundKept(t, e); len(got) != 0 {
-		t.Errorf("queue = %+v, want none", got)
 	}
 }

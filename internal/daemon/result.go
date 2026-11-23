@@ -384,9 +384,9 @@ func resultMethod(raw json.RawMessage) string {
 
 // modelEvents returns the events for the block. It is never nil, because the
 // schema needs an array. Only debugger_detached has a reason: the MCP group_lost
-// has name and tab_ids (spec 17.3, Events, item 3). The four events of M2.2 have
-// name and tab_id, and only download_done has an answer (spec 17.4, Hand over and
-// CAPTCHA, item 9).
+// has name and tab_ids (spec 17.3, Events, item 3). Each other event in the queue
+// is one of the four new events, with name and tab_id, and only download_done has
+// an answer (spec 17.4, Hand over and CAPTCHA, item 9).
 func modelEvents(events []proto.Envelope) []modelEvent {
 	list := make([]modelEvent, 0, len(events))
 	for _, e := range events {
@@ -394,12 +394,13 @@ func modelEvents(events []proto.Envelope) []modelEvent {
 		switch e.Name {
 		case proto.EventDebuggerDetached:
 			m.TabIDs, m.Reason = e.TabIDs, e.Reason
-		case proto.EventDownloadDone:
-			m.TabID, m.Answer = e.TabID, e.Answer
-		case proto.EventCaptchaDetected, proto.EventUserDone, proto.EventDownloadPending:
-			m.TabID = e.TabID
-		default:
+		case proto.EventGroupLost:
 			m.TabIDs = e.TabIDs
+		default:
+			m.TabID = e.TabID
+			if e.Name == proto.EventDownloadDone {
+				m.Answer = e.Answer
+			}
 		}
 		list = append(list, m)
 	}

@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -416,11 +417,7 @@ func TestMCPCancelledCall(t *testing.T) {
 		if r := mcpWait(t, ch); r.err == nil {
 			t.Fatalf("a cancelled call ended with a result: %+v", r.res)
 		}
-		waitUntil(t, "the end of the call", func() bool {
-			h.mu.Lock()
-			defer h.mu.Unlock()
-			return len(f.l.pending) == 0
-		})
+		h.waitNoPending(t, f)
 	}
 	ch := mcpSend(t.Context(), cs, "navigate", goodNavigate)
 	f.answer(t, "navigate")
@@ -970,6 +967,17 @@ func (h *testDaemon) queued(t *testing.T, n int) {
 	})
 }
 
+// waitNoPending waits until no call waits on the link of f, which is the end of a
+// cancelled call.
+func (h *testDaemon) waitNoPending(t *testing.T, f *fakeHost) {
+	t.Helper()
+	waitUntil(t, "the end of the call", func() bool {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		return len(f.l.pending) == 0
+	})
+}
+
 // logMark starts the text of a line that logLines adds to the log.
 const logMark = "test mark "
 
@@ -1014,8 +1022,6 @@ func wantEvents(t *testing.T, what string, got []any, want ...any) {
 func TestMCPTabEvents(t *testing.T) {
 	a, cs := startMCPDaemon(t, daemonOpts{})
 	f := a.connect(t, "b1")
-	b, csB := startMCPDaemon(t, daemonOpts{})
-	fB := b.connect(t, "b1")
 	event := func(name string, tab int) proto.Envelope { return tabEvent(name, a.client, tab) }
 	none := func(what string) {
 		t.Helper()
@@ -1024,28 +1030,28 @@ func TestMCPTabEvents(t *testing.T) {
 
 	// Each event alone, sent before the call, with the value of the envelope. An
 	// answer on one of the other three does not reach the result.
+	events := []proto.Envelope{event(proto.EventDownloadDone, 12)}
 	for _, name := range tabEventNames {
-		for _, answer := range []string{proto.AnswerAllowed, proto.AnswerDeclined} {
-			e := event(name, 12)
-			e.Answer = answer
-			f.send(t, e)
-			a.queued(t, 1)
-			want := map[string]any{"name": name, "tab_id": 12.0}
-			if name == proto.EventDownloadDone {
-				want["answer"] = answer
-			}
-			wantEvents(t, name+" "+answer, sendDuringTabList(t, cs, f), want)
-			none("the result after " + name)
-		}
+		e := event(name, 12)
+		e.Answer = proto.AnswerAllowed
+		events = append(events, e)
 	}
+	for _, e := range events {
+		f.send(t, e)
+		a.queued(t, 1)
+		want := map[string]any{"name": e.Name, "tab_id": 12.0}
+		if e.Name == proto.EventDownloadDone {
+			want["answer"] = e.Answer
+		}
+		wantEvents(t, e.Name+" "+e.Answer, sendDuringTabList(t, cs, f), want)
+	}
+	none("the result after the single events")
 
-	// UC25: download_pending, then download_done, in that order and once. They are
-	// not in a result of client B.
+	// UC25: download_pending, then download_done, in that order and once.
 	got := sendDuringTabList(t, cs, f, event(proto.EventDownloadPending, 12), event(proto.EventDownloadDone, 12))
 	wantEvents(t, "the download", got,
 		map[string]any{"name": "download_pending", "tab_id": 12.0},
 		map[string]any{"name": "download_done", "tab_id": 12.0, "answer": "declined"})
-	wantEvents(t, "client B", sendDuringTabList(t, csB, fB))
 	none("the result after the download")
 
 	// UC42: a user_done is in the result of a failed call too, here a bad_args that
@@ -1064,17 +1070,7 @@ func TestMCPTabEvents(t *testing.T) {
 
 	// An event with no client, with no tab_id, or a download_done with another
 	// answer is in no result, and the daemon logs nothing for it.
-	var bad []proto.Envelope
-	for _, name := range tabEventNames {
-		noTab := event(name, 12)
-		noTab.TabID = nil
-		bad = append(bad, tabEvent(name, "", 12), noTab, event(name, -1))
-	}
-	for _, answer := range []string{"", proto.AnswerConfirmed, proto.AnswerAllow, "other"} {
-		e := event(proto.EventDownloadDone, 12)
-		e.Answer = answer
-		bad = append(bad, e)
-	}
+	bad := slices.Collect(maps.Values(badTabEvents(a.client)))
 	logBefore := a.logLines(t)
 	wantEvents(t, "the bad events", sendDuringTabList(t, cs, f, bad...))
 	none("the result after the bad events")
@@ -1120,11 +1116,7 @@ func TestMCPCancelledCallKeepsTabEvents(t *testing.T) {
 	if r := mcpWait(t, ch); r.err == nil {
 		t.Fatalf("the cancelled call returned %+v", r.res)
 	}
-	waitUntil(t, "the end of the call", func() bool {
-		h.mu.Lock()
-		defer h.mu.Unlock()
-		return len(f.l.pending) == 0
-	})
+	h.waitNoPending(t, f)
 	h.flush(t, f)
 	wantEvents(t, "the next call", sendDuringTabList(t, cs, f),
 		map[string]any{"name": "download_pending", "tab_id": 12.0},

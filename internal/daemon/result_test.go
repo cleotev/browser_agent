@@ -852,7 +852,7 @@ func TestComposeGroupLostEvent(t *testing.T) {
 	wantMCPFixture(t, checkBlock(t, block), "success_tab_list_group_lost")
 }
 
-// m22Events returns the four events of M2.2 for tab, in the order of the MCP
+// m22Events returns the four new events for tab, in the order of the MCP
 // fixture.
 func m22Events(tab int) []proto.Envelope {
 	var events []proto.Envelope
@@ -862,7 +862,7 @@ func m22Events(tab int) []proto.Envelope {
 	return events
 }
 
-// The four events of M2.2 have name and tab_id in the block, and download_done has
+// The four new events have name and tab_id in the block, and download_done has
 // its answer, as the MCP fixture (spec 17.4, Hand over and CAPTCHA, item 9).
 func TestComposeTabEvents(t *testing.T) {
 	block, _ := compose(resultOutcome(t, "tab_list"), m22Events(12), composeArgs{Tool: "tab_list", Host: "h"})
@@ -925,11 +925,11 @@ func TestRespondKeepsTabEventsOfCancelledCall(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	res := d.respond(ctx, "navigate", failed(callCancelled()))
-	if got := checkBlock(t, []byte(res.Content[0].(*mcp.TextContent).Text))["events"].([]any); len(got) != 0 {
+	if got := blockOf(t, res)["events"].([]any); len(got) != 0 {
 		t.Errorf("events of the cancelled call = %v, want none", got)
 	}
 	res = d.respond(t.Context(), "navigate", failed(asleep()))
-	got := checkBlock(t, []byte(res.Content[0].(*mcp.TextContent).Text))["events"].([]any)
+	got := blockOf(t, res)["events"].([]any)
 	if len(got) != len(tabEventNames) {
 		t.Fatalf("events of the next call = %v, want %d", got, len(tabEventNames))
 	}

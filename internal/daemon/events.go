@@ -8,9 +8,7 @@ import (
 
 // eventQueue holds the events for the next tool call. Its lock also guards the
 // blocked set of each link. The queue has no bound: the next call that is not
-// cancelled empties the queue. A debugger_detached and a group_lost come from user
-// actions. A captcha_detected and a download_pending come from a page, so the
-// extension sets how many of them come between two calls. A blocked tab stays
+// cancelled empties the queue. A blocked tab stays
 // until a call on its link names it, a group_lost names it, or the link ends. It is
 // safe for concurrent use.
 type eventQueue struct {
@@ -22,9 +20,8 @@ type eventQueue struct {
 // lock covers both, so a call cannot see the event and not its effect. A
 // debugger_detached blocks its tabs. A group_lost frees them: they left the agent
 // set, so a later call on one must reach the extension and get unknown_tab, also
-// after an earlier detach (spec 17.3, Events, item 3). An event with one tab_id
-// (captcha_detected, user_done, download_pending, download_done) has no tab_ids, so
-// it goes in the queue and changes no blocked set.
+// after an earlier detach (spec 17.3, Events, item 3). Only these two events
+// change a blocked set. Each other event only goes in the queue.
 func (q *eventQueue) push(l *link, e proto.Envelope) {
 	q.mu.Lock()
 	defer q.mu.Unlock()

@@ -70,11 +70,11 @@ func (d *Daemon) inbound(l *link, e proto.Envelope) {
 	}
 }
 
-// tabEventOK reports whether e, one of the four events with a tab_id, has the form
-// that the MCP event needs: a client, a tab id that is not negative, and for
-// download_done an answer of allowed or declined (spec 17.4, Hand over and
-// CAPTCHA, item 9). proto.Decode checks no form, so this is the only check. The daemon drops
-// another form with no log line, as it does a group_lost with no client.
+// tabEventOK reports whether e, one of the four new events, has the form that the
+// MCP event needs: a client, a tab id that is not negative, and for download_done
+// an answer of allowed or declined (spec 17.4, Hand over and CAPTCHA, item 9).
+// proto.Decode checks no form, so this is the only check. The daemon drops any
+// other form with no log line, as it does a group_lost with no client.
 func tabEventOK(e proto.Envelope) bool {
 	if e.Client == "" || e.TabID == nil || *e.TabID < 0 {
 		return false
