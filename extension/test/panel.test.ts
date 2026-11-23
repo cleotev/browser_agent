@@ -399,9 +399,12 @@ test("V2 a log row with a field shows the site and the key name in the site cell
   assert.deepEqual(cells.map(({ nodes }) => nodes), texts.map((text) => [text]));
 });
 
-test("V2 a log row with no field shows only the site", async (t) => {
-  const { doc } = await panelWith(t, { clients: HERMES, call_ring: [call("one")] });
-  assert.deepEqual(rows(doc), [["09:07:03", "hermes", "navigate", "a.example", "ok"]]);
+test("V2 a log row with no field or an empty field shows only the site", async (t) => {
+  const { doc } = await panelWith(t, { clients: HERMES, call_ring: [call("one"), call("two", { field: "" })] });
+  assert.deepEqual(rows(doc), [
+    ["09:07:03", "hermes", "navigate", "a.example", "ok"],
+    ["09:07:03", "hermes", "navigate", "a.example", "ok"],
+  ]);
 });
 
 // The ring gets the status `waiting` in #249. The status cell shows the status of an

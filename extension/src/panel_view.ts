@@ -136,7 +136,7 @@ function toolCell(entry: CallEntry): string {
 // The site cell of a `type_secret` row names the key too, as "example.com · Password"
 // (plan section 6, state V2). The row keeps its five cells.
 function siteCell(entry: CallEntry): string {
-  return entry.field === undefined ? entry.site : `${entry.site} · ${entry.field}`;
+  return entry.field === undefined || entry.field === "" ? entry.site : `${entry.site} · ${entry.field}`;
 }
 
 // The cells keep the M1 order and one text each, because the gates read them so, as
