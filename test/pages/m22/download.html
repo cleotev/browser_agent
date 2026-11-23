@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>LBA m22 download</title>
+</head>
+<body>
+<p><button id="add" type="button">Add one</button> <span id="count">0</span></p>
+<p><a id="dl-a" href="files/report-a.txt" download>Report A</a></p>
+<p><a id="dl-attachment" href="/download?name=report-attachment.txt">Report B</a></p>
+<p><a id="dl-redirect" href="/redirect?delay=3s&amp;to=%2Fdownload%3Fname%3Dreport-redirect.txt">Report C</a></p>
+<p><button id="dl-blob" type="button">Report D</button></p>
+<p><a id="dl-blank" href="/download?name=report-blank.txt" target="_blank">Report E</a></p>
+<p id="out"></p>
+<script>
+var seq = 0;
+function report(ev, e, v, more) {
+  var q = {page: "download", ev: ev};
+  if (e) {
+    q.id = (e.target && e.target.id) || "";
+    q.trusted = String(e.isTrusted);
+    if ("buttons" in e) {
+      q.button = e.button;
+      q.buttons = e.buttons;
+      q.x = e.clientX;
+      q.y = e.clientY;
+    }
+    if ("key" in e) {
+      q.key = e.key;
+      q.mods = [e.altKey && "alt", e.ctrlKey && "ctrl", e.metaKey && "meta", e.shiftKey && "shift"].filter(Boolean).join(",");
+    }
+  }
+  if (v !== undefined) {
+    q.v = v;
+  }
+  for (var k in more) {
+    q[k] = more[k];
+  }
+  q.n = ++seq;
+  var query = new URLSearchParams(q);
+  fetch("/204?" + query, {keepalive: true});
+}
+var count = 0;
+var steps = {"add": 1};
+window.addEventListener("load", function () { report("load"); });
+document.addEventListener("click", function (e) {
+  var step = steps[e.target.id];
+  if (step) {
+    count += step;
+    document.getElementById("count").textContent = count;
+    report("click", e, count);
+    return;
+  }
+  report("click", e);
+});
+// The query delay sets the delay of Report C: a count of seconds or of ms, 10 s at most.
+var delay = /^(\d+)(ms|s)$/.exec(new URLSearchParams(location.search).get("delay") || "");
+if (delay && delay[1] * (delay[2] === "s" ? 1000 : 1) <= 10000) {
+  document.getElementById("dl-redirect").href = "/redirect?delay=" + delay[0] + "&to=" + encodeURIComponent("/download?name=report-redirect.txt");
+}
+document.getElementById("dl-blob").addEventListener("click", function () {
+  var a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob(["LBA-DOWNLOAD report-blob.txt\n"], {type: "text/plain"}));
+  a.download = "report-blob.txt";
+  a.click();
+  document.getElementById("out").textContent = "blob made";
+});
+</script>
+</body>
+</html>

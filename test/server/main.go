@@ -1,7 +1,8 @@
 // Command server is the test page server. It serves test/pages on 127.0.0.1 and
 // [::1] with one port, so localhost reaches it whichever address the browser tries
 // first. It writes one JSON line for each request as the request arrives, so a
-// test can read what a browser sent even if the client aborts.
+// test can read what a browser sent even if the client aborts. It also has the
+// routes /download and /redirect for the M2.2 pages.
 package main
 
 import (
@@ -14,9 +15,12 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -29,7 +33,14 @@ const (
 	defaultAddr      = "127.0.0.1:8765"
 	defaultAddr6     = "[::1]"
 	defaultSlowDelay = 2 * time.Second
+
+	maxFormBody      = 4 << 10
+	maxDownloadSize  = 20 << 20
+	maxRedirectDelay = 10 * time.Second
 )
+
+// downloadNameRE is the rule for the name of /download.
+var downloadNameRE = regexp.MustCompile(`^[a-z0-9-]{1,40}\.txt$`)
 
 // Options configures newHandler. Log must not be nil. A SlowDelay of 0 means 2s.
 type Options struct {
@@ -40,15 +51,16 @@ type Options struct {
 
 // logLine is one log record. The field order is the key order of the line. A nil
 // header field is an absent header, which encodes as null. A nil Host is an empty
-// Host.
+// Host. Form is there only for a POST with a form body.
 type logLine struct {
-	Time         string  `json:"time"`
-	Method       string  `json:"method"`
-	Host         *string `json:"host"`
-	Path         string  `json:"path"`
-	SecFetchUser *string `json:"sec_fetch_user"`
-	SecFetchSite *string `json:"sec_fetch_site"`
-	Referer      *string `json:"referer"`
+	Time         string            `json:"time"`
+	Method       string            `json:"method"`
+	Host         *string           `json:"host"`
+	Path         string            `json:"path"`
+	SecFetchUser *string           `json:"sec_fetch_user"`
+	SecFetchSite *string           `json:"sec_fetch_site"`
+	Referer      *string           `json:"referer"`
+	Form         map[string]string `json:"form,omitempty"`
 }
 
 // firstHeader returns the first value of a header, or nil if it is absent.
@@ -68,6 +80,103 @@ func requestHost(r *http.Request) *string {
 	return &r.Host
 }
 
+// postForm returns the first value of each field of the form body of a POST. It
+// returns nil for another method, for a body that is no URL-encoded form, and for
+// a body above maxFormBody. It reads the body, so the log line of such a POST
+// comes after the body.
+func postForm(r *http.Request) map[string]string {
+	if r.Method != http.MethodPost || r.ContentLength > maxFormBody {
+		return nil
+	}
+	if t, _, _ := strings.Cut(r.Header.Get("Content-Type"), ";"); !strings.EqualFold(strings.TrimSpace(t), "application/x-www-form-urlencoded") {
+		return nil
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, maxFormBody+1))
+	if err != nil || len(body) > maxFormBody {
+		return nil
+	}
+	values, err := url.ParseQuery(string(body))
+	if err != nil {
+		return nil
+	}
+	form := make(map[string]string, len(values))
+	for k, v := range values {
+		form[k] = v[0]
+	}
+	return form
+}
+
+// serveDownload answers /download?name=<file>&size=<bytes> with an attachment.
+// The body starts with the line "LBA-DOWNLOAD <file>", and dots pad it to size.
+func serveDownload(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	name := q.Get("name")
+	if !downloadNameRE.MatchString(name) {
+		http.Error(w, "name must match "+downloadNameRE.String(), http.StatusBadRequest)
+		return
+	}
+	body := []byte("LBA-DOWNLOAD " + name + "\n")
+	if raw := q.Get("size"); raw != "" {
+		size, err := strconv.Atoi(raw)
+		if err != nil || size < 0 || size > maxDownloadSize {
+			http.Error(w, fmt.Sprintf("size must be from 0 to %d", maxDownloadSize), http.StatusBadRequest)
+			return
+		}
+		if pad := size - len(body); pad > 0 {
+			body = append(body, bytes.Repeat([]byte{'.'}, pad)...)
+		}
+	}
+	w.Header().Set("Content-Type", "text/plain")
+	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
+	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+	_, _ = w.Write(body)
+}
+
+// redirectHosts are the hosts that /redirect may name. "localhost." is the same
+// name with one dot at its end.
+var redirectHosts = map[string]bool{"127.0.0.1": true, "localhost": true, "localhost.": true, "::1": true}
+
+// loopbackTarget reports whether to is a path of this server or an http URL on a
+// loopback host, so the server never sends a browser to the internet. A browser
+// reads "//host" and a backslash as another host, so neither is a path.
+func loopbackTarget(to string) bool {
+	u, err := url.Parse(to)
+	if err != nil || strings.Contains(to, `\`) {
+		return false
+	}
+	if u.Scheme == "" && u.Host == "" {
+		return strings.HasPrefix(to, "/") && !strings.HasPrefix(to, "//")
+	}
+	return u.Scheme == "http" && u.User == nil && redirectHosts[u.Hostname()]
+}
+
+// serveRedirect answers /redirect?to=<target>&delay=<duration>: it waits, then
+// sends 302 to the target.
+func serveRedirect(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	to := q.Get("to")
+	if !loopbackTarget(to) {
+		http.Error(w, "to must be a path that starts with /, or an http URL on 127.0.0.1, localhost, localhost., or [::1]", http.StatusBadRequest)
+		return
+	}
+	var delay time.Duration
+	if raw := q.Get("delay"); raw != "" {
+		var err error
+		delay, err = time.ParseDuration(raw)
+		if err != nil || delay < 0 || delay > maxRedirectDelay {
+			http.Error(w, fmt.Sprintf("delay must be a duration from 0 to %s", maxRedirectDelay), http.StatusBadRequest)
+			return
+		}
+	}
+	select {
+	case <-time.After(delay):
+	case <-r.Context().Done():
+		return
+	}
+	w.Header().Set("Location", to)
+	w.WriteHeader(http.StatusFound)
+}
+
 // noStoreWriter sets Cache-Control again when the status goes out, because the
 // file server deletes the header from its error responses.
 type noStoreWriter struct{ http.ResponseWriter }
@@ -78,7 +187,8 @@ func (w noStoreWriter) WriteHeader(code int) {
 }
 
 // newHandler returns the server's handler: logging and no-store on every
-// response, then /204, the delayed /slow.html, and the files of o.Pages.
+// response, then /204, /download, /redirect, the delayed /slow.html, and the
+// files of o.Pages.
 func newHandler(o Options) http.Handler {
 	delay := o.SlowDelay
 	if delay == 0 {
@@ -101,6 +211,7 @@ func newHandler(o Options) http.Handler {
 			SecFetchUser: firstHeader(r, "Sec-Fetch-User"),
 			SecFetchSite: firstHeader(r, "Sec-Fetch-Site"),
 			Referer:      firstHeader(r, "Referer"),
+			Form:         postForm(r),
 		})
 		logMu.Lock()
 		defer logMu.Unlock()
@@ -115,6 +226,12 @@ func newHandler(o Options) http.Handler {
 		switch r.URL.Path {
 		case "/204":
 			w.WriteHeader(http.StatusNoContent)
+			return
+		case "/download":
+			serveDownload(w, r)
+			return
+		case "/redirect":
+			serveRedirect(w, r)
 			return
 		case "/slow.html":
 			select {
