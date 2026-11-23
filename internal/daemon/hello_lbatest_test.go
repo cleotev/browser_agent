@@ -71,7 +71,7 @@ func TestHelloForms(t *testing.T) {
 
 	first := f.nextHello(t, "the first form")
 	if first.Client != h.client || first.ClientName != h.cfg.Identity.Name() || first.ClientPath == nil ||
-		*first.ClientPath != h.cfg.Identity.Path() || string(first.Lists) != "{}" ||
+		*first.ClientPath != h.cfg.Identity.Path() || string(first.Lists) != emptyLists ||
 		first.ProtocolVersion != proto.ProtocolVersion {
 		t.Errorf("first form %+v", first)
 	}

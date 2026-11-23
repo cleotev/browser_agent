@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>LBA m22 checkout-index</title>
+</head>
+<body>
+<p><button id="add" type="button">Add one</button> <span id="count">0</span></p>
+<form id="s1">
+<h2>Step 1: address</h2>
+<p><label for="street">Street</label> <input id="street" name="street" type="text" autocomplete="street-address"></p>
+<p><button id="next-1" type="submit">Continue</button></p>
+</form>
+<form id="s2" hidden>
+<h2>Step 2: shipping</h2>
+<p><input id="ship" name="ship" type="radio" value="std" checked> <label for="ship">Standard</label></p>
+<p><button id="next-2" type="submit">Continue</button></p>
+</form>
+<form id="s3" hidden>
+<h2>Step 3: payment</h2>
+<p><label for="cc-number">Card number</label> <input id="cc-number" name="cc-number" type="text" autocomplete="cc-number"></p>
+<p><label for="cc-csc">Security code</label> <input id="cc-csc" name="cc-csc" type="text" autocomplete="cc-csc"></p>
+<p><button id="next-3" type="submit">Continue</button></p>
+</form>
+<p id="out"></p>
+<script>
+var seq = 0;
+function report(ev, e, v, more) {
+  var q = {page: "checkout-index", ev: ev};
+  if (e) {
+    q.id = (e.target && e.target.id) || "";
+    q.trusted = String(e.isTrusted);
+    if ("buttons" in e) {
+      q.button = e.button;
+      q.buttons = e.buttons;
+      q.x = e.clientX;
+      q.y = e.clientY;
+    }
+    if ("key" in e) {
+      q.key = e.key;
+      q.mods = [e.altKey && "alt", e.ctrlKey && "ctrl", e.metaKey && "meta", e.shiftKey && "shift"].filter(Boolean).join(",");
+    }
+  }
+  if (v !== undefined) {
+    q.v = v;
+  }
+  for (var k in more) {
+    q[k] = more[k];
+  }
+  q.n = ++seq;
+  var query = new URLSearchParams(q);
+  fetch("/204?" + query, {keepalive: true});
+}
+var count = 0;
+var steps = {"add": 1};
+window.addEventListener("load", function () { report("load"); });
+document.addEventListener("click", function (e) {
+  var step = steps[e.target.id];
+  if (step) {
+    count += step;
+    document.getElementById("count").textContent = count;
+    report("click", e, count);
+    return;
+  }
+  report("click", e);
+});
+[1, 2, 3].forEach(function (n) {
+  document.getElementById("s" + n).addEventListener("submit", function (e) {
+    e.preventDefault();
+    if (n === 3) {
+      document.getElementById("out").textContent = "paid";
+    } else {
+      e.currentTarget.hidden = true;
+      document.getElementById("s" + (n + 1)).hidden = false;
+    }
+    report("submit", e, n);
+  });
+});
+</script>
+</body>
+</html>

@@ -18,6 +18,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/cleotev/browser_agent/internal/policy"
 	"github.com/cleotev/browser_agent/internal/proto"
 )
 
@@ -224,6 +225,23 @@ func TestEndLineKeys(t *testing.T) {
 		`"ms":12,"code":"ok","method":"direct","masked":false,"cdp":["Page.navigate"]}`
 	if got != want {
 		t.Fatalf("got  %s\nwant %s", got, want)
+	}
+}
+
+// TestEndPolicyKeys: the six policy keys come after cdp. A count that is set goes
+// out also when it is 0, and a line with none set has none of the six.
+func TestEndPolicyKeys(t *testing.T) {
+	line := End{Head: testHead(EventEnd), Code: string(proto.CodeNoBrowser),
+		Summary: &policy.Summary{User: policy.StatusOK, Organization: policy.StatusNone, UserRules: 6, UserSkipped: 1}}
+	got, _ := encoded(t, line)
+	const want = `"cdp":null,"user_policy":"ok","organization_policy":"none","user_policy_rules":6,` +
+		`"user_policy_skipped":1,"organization_policy_rules":0,"organization_policy_skipped":0}`
+	if !strings.HasSuffix(got, want) {
+		t.Fatalf("got %s\nwant the end %s", got, want)
+	}
+	got, _ = encoded(t, End{Head: testHead(EventEnd), Code: CodeOK})
+	if strings.Contains(got, "policy") {
+		t.Fatalf("a line with no policy value has a policy key: %s", got)
 	}
 }
 

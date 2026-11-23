@@ -4,6 +4,7 @@ package daemon
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -45,13 +46,16 @@ func TestBrowserStatusFields(t *testing.T) {
 	block := callStatus(t, cs, f, id)
 	wantHeader(t, block)
 	result := block["result"].(map[string]any)
-	for _, key := range []string{"paired", "protocol_version", "extension_version", "group", "permissions"} {
+	for _, key := range slices.Concat([]string{"paired", "protocol_version", "extension_version", "group", "permissions"}, policyKeys) {
 		if _, ok := result[key]; !ok {
 			t.Errorf("result has no %s: %v", key, result)
 		}
 	}
-	if len(result) != 5 {
-		t.Errorf("result = %v, want five keys", result)
+	if len(result) != 11 {
+		t.Errorf("result = %v, want eleven keys", result)
+	}
+	if got := policyOf(t, block); got != noPolicy {
+		t.Errorf("policy = %+v, want %+v", got, noPolicy)
 	}
 	if result["permissions"] != "loopback only (M2.1)" {
 		t.Errorf("permissions = %v", result["permissions"])

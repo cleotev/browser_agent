@@ -62,8 +62,27 @@ func (d *Daemon) inbound(l *link, e proto.Envelope) {
 			if e.Client != "" && len(e.TabIDs) > 0 {
 				d.events.push(l, e)
 			}
+		case proto.EventCaptchaDetected, proto.EventUserDone, proto.EventDownloadPending, proto.EventDownloadDone:
+			if tabEventOK(e) {
+				d.events.push(l, e)
+			}
 		}
 	}
+}
+
+// tabEventOK reports whether e, one of the four new events, has the form that the
+// MCP event needs: a client, a tab id that is not negative, and for download_done
+// an answer of allowed or declined (spec 17.4, Hand over and CAPTCHA, item 9).
+// proto.Decode checks no form, so this is the only check. The daemon drops any
+// other form with no log line, as it does a group_lost with no client.
+func tabEventOK(e proto.Envelope) bool {
+	if e.Client == "" || e.TabID == nil || *e.TabID < 0 {
+		return false
+	}
+	if e.Name == proto.EventDownloadDone {
+		return e.Answer == proto.AnswerAllowed || e.Answer == proto.AnswerDeclined
+	}
+	return true
 }
 
 // onResponse gives e to the call that waits for it. With no waiter it drops e: the
@@ -175,7 +194,7 @@ func (d *Daemon) runStatus(l *link) {
 // statusTrip sends the inner request on l and waits for its answer. It waits on
 // d.ctx and no call ctx, because the table needs the answer after any call ends.
 func (d *Daemon) statusTrip(l *link) (proto.Envelope, ending) {
-	e, err := proto.NewRequest(newID(), "browser_status", nil)
+	e, err := proto.NewRequest(newID(), toolStatus, nil)
 	if err != nil {
 		d.logf("link %d: browser_status: %v", l.seq, err)
 		return proto.Envelope{}, cancelled

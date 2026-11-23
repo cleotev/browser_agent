@@ -851,3 +851,94 @@ func TestComposeGroupLostEvent(t *testing.T) {
 	block, _ := compose(resultOutcome(t, "tab_list"), []proto.Envelope{event}, composeArgs{Tool: "tab_list", Host: "h"})
 	wantMCPFixture(t, checkBlock(t, block), "success_tab_list_group_lost")
 }
+
+// m22Events returns the four new events for tab, in the order of the MCP
+// fixture.
+func m22Events(tab int) []proto.Envelope {
+	var events []proto.Envelope
+	for _, name := range tabEventNames {
+		events = append(events, tabEvent(name, "4242", tab))
+	}
+	return events
+}
+
+// The four new events have name and tab_id in the block, and download_done has
+// its answer, as the MCP fixture (spec 17.4, Hand over and CAPTCHA, item 9).
+func TestComposeTabEvents(t *testing.T) {
+	block, _ := compose(resultOutcome(t, "tab_list"), m22Events(12), composeArgs{Tool: "tab_list", Host: "h"})
+	wantMCPFixture(t, checkBlock(t, block), "success_tab_list_events_m22")
+}
+
+// Each event passes the schema alone, in a success and in a failure. Tab 0 stays
+// tab 0. Only download_done has an answer, with the value of the envelope. A key of
+// another event form (tab_ids, reason) does not reach the block.
+func TestComposeTabEventForms(t *testing.T) {
+	for _, tab := range []int{0, 12} {
+		for _, name := range tabEventNames {
+			for _, answer := range []string{proto.AnswerAllowed, proto.AnswerDeclined} {
+				e := tabEvent(name, "4242", tab)
+				e.Answer, e.TabIDs, e.Reason = answer, []int{7}, proto.ReasonTargetClosed
+				want := map[string]any{"name": name, "tab_id": float64(tab)}
+				if name == proto.EventDownloadDone {
+					want["answer"] = answer
+				}
+				for _, o := range []toolOutcome{resultOutcome(t, "tab_list"), failed(asleep())} {
+					block, _ := compose(o, []proto.Envelope{e}, composeArgs{Tool: "tab_list", Host: "h"})
+					got := checkBlock(t, block)["events"].([]any)
+					if len(got) != 1 || !reflect.DeepEqual(got[0], want) {
+						t.Errorf("%s tab %d answer %s: events = %v, want %v", name, tab, answer, got, want)
+					}
+				}
+			}
+		}
+	}
+}
+
+// A debugger_detached and a group_lost keep their form of M2.1 in a block that
+// also has a new event, and the order of arrival stays. A tab_id or an answer on
+// one of the two does not reach the block.
+func TestComposeKeepsOldEventFormsBesideTabEvent(t *testing.T) {
+	seven := 7
+	detach, lost := detachEvent(12), groupLostEvent("4242", 12, 13)
+	detach.TabID, detach.Answer = &seven, proto.AnswerDeclined
+	lost.TabID, lost.Answer, lost.Reason = &seven, proto.AnswerDeclined, proto.ReasonTargetClosed
+	events := []proto.Envelope{detach, tabEvent(proto.EventUserDone, "4242", 12), lost, tabEvent(proto.EventDownloadDone, "4242", 12)}
+	block, _ := compose(resultOutcome(t, "tab_list"), events, composeArgs{Tool: "tab_list", Host: "h"})
+	want := []any{
+		map[string]any{"name": "debugger_detached", "tab_ids": []any{12.0}, "reason": "canceled_by_user"},
+		map[string]any{"name": "user_done", "tab_id": 12.0},
+		map[string]any{"name": "group_lost", "tab_ids": []any{12.0, 13.0}},
+		map[string]any{"name": "download_done", "tab_id": 12.0, "answer": "declined"},
+	}
+	if got := checkBlock(t, block)["events"]; !reflect.DeepEqual(got, want) {
+		t.Errorf("events = %v\nwant     %v", got, want)
+	}
+}
+
+// A cancelled call leaves the new events for the next call, which gets them once
+// and in their order, also when it fails.
+func TestRespondKeepsTabEventsOfCancelledCall(t *testing.T) {
+	d := bareDaemon(t, Config{})
+	for _, e := range m22Events(12) {
+		d.events.push(&link{}, e)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	res := d.respond(ctx, "navigate", failed(callCancelled()))
+	if got := blockOf(t, res)["events"].([]any); len(got) != 0 {
+		t.Errorf("events of the cancelled call = %v, want none", got)
+	}
+	res = d.respond(t.Context(), "navigate", failed(asleep()))
+	got := blockOf(t, res)["events"].([]any)
+	if len(got) != len(tabEventNames) {
+		t.Fatalf("events of the next call = %v, want %d", got, len(tabEventNames))
+	}
+	for i, name := range tabEventNames {
+		if got[i].(map[string]any)["name"] != name {
+			t.Errorf("event %d = %v, want %s", i, got[i], name)
+		}
+	}
+	if left := d.events.Drain(); len(left) != 0 {
+		t.Errorf("queue holds %d events after the next call", len(left))
+	}
+}
