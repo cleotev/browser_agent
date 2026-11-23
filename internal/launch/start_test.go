@@ -102,6 +102,9 @@ func TestCommandOneArgumentForAnyDir(t *testing.T) {
 	}
 }
 
+// TestCommandEnv pins the environment of Chrome: the real home, the kept variables
+// of the client, and nothing else. CFFIXED_USER_HOME is the case of the review of
+// 2026-11-22: it moves the home folder that Chrome sees, as --user-data-dir does.
 func TestCommandEnv(t *testing.T) {
 	u, err := user.Current()
 	if err != nil {
@@ -109,23 +112,61 @@ func TestCommandEnv(t *testing.T) {
 	}
 	t.Setenv("LBA_TEST_CHROME_HOME", "") // Empty means unset.
 	t.Setenv("HOME", "/fake/home")
-	t.Setenv("LBA_FAKECHROME_KEPT", "yes")
+	kept := map[string]string{"PATH": "/kept/bin", "TMPDIR": "/kept/tmp", "LANG": "kept.UTF-8", "LC_ALL": "kept"}
+	for name, value := range kept {
+		t.Setenv(name, value)
+	}
+	dropped := []string{"CFFIXED_USER_HOME", "MAC_CHROMIUM_TMPDIR", "DYLD_INSERT_LIBRARIES", "LBA_HOME", "LBA_FAKECHROME_DROPPED"}
+	for _, name := range dropped {
+		t.Setenv(name, "/fake/"+name)
+	}
 	cmd, err := Command(fakeBinary, "Default")
 	if err != nil {
 		t.Fatal(err)
 	}
-	env := cmd.Environ() // Keeps the last of two values.
-	if !slices.Contains(env, "HOME="+u.HomeDir) {
-		t.Errorf("no real HOME in %q", env)
+	got := make(map[string]string)
+	for _, kv := range cmd.Env {
+		name, value, _ := strings.Cut(kv, "=")
+		if _, twice := got[name]; twice {
+			t.Errorf("%s is in the environment two times", name)
+		}
+		got[name] = value
+		if name != "HOME" && !slices.Contains(keptEnv, name) && !strings.HasPrefix(name, keptEnvPrefix) {
+			t.Errorf("%s passed, and it is not a kept variable", name)
+		}
 	}
-	if slices.Contains(env, "HOME=/fake/home") {
-		t.Error("the fake HOME stayed")
+	if got["HOME"] != u.HomeDir {
+		t.Errorf("HOME %q, want the real home %q", got["HOME"], u.HomeDir)
 	}
-	if !slices.Contains(env, "LBA_FAKECHROME_KEPT=yes") {
-		t.Error("the parent environment was dropped")
+	for name, want := range kept {
+		if got[name] != want {
+			t.Errorf("%s = %q, want %q", name, got[name], want)
+		}
+	}
+	for _, name := range dropped {
+		if value, ok := got[name]; ok {
+			t.Errorf("%s = %q passed from the client", name, value)
+		}
 	}
 	if cmd.Dir != u.HomeDir { // Chrome outlives the client, so it must not hold its folder.
 		t.Errorf("folder %q, want %q", cmd.Dir, u.HomeDir)
+	}
+}
+
+// TestStartDropsClientCFHome runs the fake, so the check is on the environment that
+// the process got and not on the list of Command.
+func TestStartDropsClientCFHome(t *testing.T) {
+	u, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("LBA_TEST_CHROME_HOME", "") // Empty means unset.
+	t.Setenv("HOME", "/fake/home")
+	t.Setenv("CFFIXED_USER_HOME", "/fake/cf")
+	p, dir := startFake(t, fakechrome.Exit(0))
+	waitDone(t, p)
+	if r := waitRun(t, dir); r.CFHome != "" || r.Home != u.HomeDir {
+		t.Errorf("CF home %q, home %q, want none and %q", r.CFHome, r.Home, u.HomeDir)
 	}
 }
 

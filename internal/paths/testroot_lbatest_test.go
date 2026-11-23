@@ -95,6 +95,11 @@ func TestChromeHomeWinsOverRoot(t *testing.T) {
 	want["RegistrationDir"] = mirroredData + "/NativeMessagingHosts"
 	want["ChromePath"] = realLayout(t)["ChromePath"]
 	wantPaths(t, allPaths(t), want)
+	// The host of the scratch Chrome reads the root from the environment of Chrome.
+	wantEnv := []string{"CFFIXED_USER_HOME=" + chromeHome, "LBA_TEST_ROOT=" + testRootDir}
+	if got := ChromeEnv(); !slices.Equal(got, wantEnv) {
+		t.Fatalf("ChromeEnv = %q, want %q", got, wantEnv)
+	}
 }
 
 func TestChromeEnvEmptyWithoutChromeHome(t *testing.T) {
