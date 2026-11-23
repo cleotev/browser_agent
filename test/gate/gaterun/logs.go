@@ -95,7 +95,6 @@ func auditLines(file string, from int64) ([]auditLine, error) {
 
 // serverLine is one line of the server log. Tap is set for a line of the tap.
 type serverLine struct {
-	raw   string
 	Host  string
 	Path  string
 	Query url.Values
@@ -114,17 +113,14 @@ func serverLines(file string, from int64) ([]serverLine, error) {
 	var lines []serverLine
 	for _, raw := range raws {
 		var rec struct {
-			Host *string        `json:"host"`
+			Host string         `json:"host"` // A null host gives "".
 			Path string         `json:"path"`
 			Form map[string]any `json:"form"`
 		}
 		if err := json.Unmarshal(raw, &rec); err != nil {
 			return nil, fmt.Errorf("%s has a line that is no JSON object: %s", file, clip(string(raw), 120))
 		}
-		line := serverLine{raw: string(raw), Path: rec.Path, Form: rec.Form}
-		if rec.Host != nil {
-			line.Host = *rec.Host
-		}
+		line := serverLine{Host: rec.Host, Path: rec.Path, Form: rec.Form}
 		if strings.HasPrefix(rec.Path, tapPrefix) {
 			line.Tap = tapObject(rec.Path)
 		} else if _, query, ok := strings.Cut(rec.Path, "?"); ok {

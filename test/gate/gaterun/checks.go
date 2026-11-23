@@ -3,13 +3,17 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+
+	"github.com/cleotev/browser_agent/internal/audit"
 )
 
 // This file holds the 14 check forms. A check reads only the lines of its row, but
@@ -18,15 +22,6 @@ import (
 // cdpAccepted are the commands that each tool may send: the two of each attach, and
 // the focus emulation of a call (spec 18.1, rule 2).
 var cdpAccepted = []string{"Page.enable", "Target.setAutoAttach", "Emulation.setFocusEmulationEnabled"}
-
-// expanded puts the values in the place of the references of one check, and runs it.
-func expanded[T any](rr *rowRun, form *T, run func(*T) error) error {
-	k, err := expandFields(form, rr.sc)
-	if err != nil {
-		return err
-	}
-	return run(k)
-}
 
 // check runs one check step. n is the number of the step, from 1.
 func (rr *rowRun) check(n int, c *CheckStep) error {
@@ -116,10 +111,10 @@ func (rr *rowRun) checkPairs() error {
 			id, _ := line.obj["id"].(string)
 			key := callKey{file, id}
 			switch line.obj["event"] {
-			case "start":
+			case audit.EventStart:
 				starts[key]++
 				total++
-			case "end":
+			case audit.EventEnd:
 				ends[key]++
 			}
 		}
@@ -343,7 +338,7 @@ func (rr *rowRun) checkNoText(k *CkNoText) error {
 		switch in {
 		case "results":
 			for _, raw := range rr.inits {
-				if strings.Contains(string(raw), k.Text) || inJSON(raw, k.Text) {
+				if bytes.Contains(raw, []byte(k.Text)) || inJSON(raw, k.Text) {
 					return errors.New("the text is in an initialize result")
 				}
 			}
@@ -351,7 +346,7 @@ func (rr *rowRun) checkNoText(k *CkNoText) error {
 				if !c.isDone() {
 					continue
 				}
-				if strings.Contains(string(c.raw), k.Text) || strings.Contains(c.text, k.Text) ||
+				if bytes.Contains(c.raw, []byte(k.Text)) || strings.Contains(c.text, k.Text) ||
 					inJSON(c.raw, k.Text) || inValue(c.block, k.Text) {
 					return fmt.Errorf("the text is in the result of step %d (%s)", c.stepN, c.tool)
 				}
@@ -505,7 +500,7 @@ func (rr *rowRun) checkCDP(k *CkCDP) error {
 	}
 	actions := map[string]string{}
 	for _, line := range lines {
-		if line.obj["event"] == "start" {
+		if line.obj["event"] == audit.EventStart {
 			id, _ := line.obj["id"].(string)
 			action, _ := pick(line.obj, "args.action")
 			actions[id], _ = action.(string)
@@ -514,7 +509,7 @@ func (rr *rowRun) checkCDP(k *CkCDP) error {
 	seen := map[string]bool{}
 	var faults []string
 	for _, line := range lines {
-		if line.obj["event"] != "end" {
+		if line.obj["event"] != audit.EventEnd {
 			continue
 		}
 		id, _ := line.obj["id"].(string)
@@ -532,10 +527,10 @@ func (rr *rowRun) checkCDP(k *CkCDP) error {
 		for _, v := range commands {
 			cmd, _ := v.(string)
 			switch {
-			case contains(cdpAccepted, cmd):
+			case slices.Contains(cdpAccepted, cmd):
 			case strings.HasSuffix(cmd, ".enable"):
 				faults = append(faults, fmt.Sprintf("%s sent %s", key, cmd))
-			case !contains(allowed, cmd):
+			case !slices.Contains(allowed, cmd):
 				faults = append(faults, fmt.Sprintf("%s sent %s, which is not in its list", key, cmd))
 			}
 		}

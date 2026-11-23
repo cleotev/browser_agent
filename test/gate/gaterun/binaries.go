@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"slices"
 )
 
 // binNeed lists the programs of --bin that a run starts.
@@ -19,16 +20,22 @@ type binNeed struct{ lba, scratch, uidrive, server bool }
 // needs all four. With no Chrome, the run needs only lba, and only when a row has a
 // call.
 func needsOf(rows []*Row) binNeed {
-	var need binNeed
-	for _, r := range rows {
-		if !r.Chrome.Off {
-			return binNeed{lba: true, scratch: true, uidrive: true, server: true}
-		}
-		for i := range r.Steps {
-			need.lba = need.lba || r.Steps[i].Kind == kindCall
-		}
+	if anyChrome(rows) {
+		return binNeed{lba: true, scratch: true, uidrive: true, server: true}
 	}
-	return need
+	return binNeed{lba: anyCall(rows)}
+}
+
+// anyChrome reports whether one of the rows starts a Chrome.
+func anyChrome(rows []*Row) bool {
+	return slices.ContainsFunc(rows, func(r *Row) bool { return !r.Chrome.Off })
+}
+
+// anyCall reports whether one of the rows has a call step, so the run starts lba mcp.
+func anyCall(rows []*Row) bool {
+	return slices.ContainsFunc(rows, func(r *Row) bool {
+		return slices.ContainsFunc(r.Steps, func(s Step) bool { return s.Kind == kindCall })
+	})
 }
 
 // seedNeeds returns the programs that the verb seed starts: uidrive, lba when no

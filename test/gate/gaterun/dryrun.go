@@ -3,15 +3,17 @@
 package main
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/url"
 	"reflect"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/cleotev/browser_agent/internal/proto"
 )
 
 // kv is one key of an object that keeps its key order.
@@ -38,7 +40,7 @@ func structTree(v reflect.Value, sc *scope, skip ...string) (object, error) {
 	for i := 0; i < t.NumField(); i++ {
 		sf := t.Field(i)
 		name, _, _ := strings.Cut(sf.Tag.Get("json"), ",")
-		if !sf.IsExported() || name == "" || name == "-" || contains(skip, name) || v.Field(i).IsZero() {
+		if !sf.IsExported() || name == "" || name == "-" || slices.Contains(skip, name) || v.Field(i).IsZero() {
 			continue
 		}
 		val, err := valueTree(v.Field(i), sf.Tag.Get("ref") != "", sc)
@@ -48,15 +50,6 @@ func structTree(v reflect.Value, sc *scope, skip ...string) (object, error) {
 		out = append(out, kv{name, val})
 	}
 	return out, nil
-}
-
-func contains(list []string, s string) bool {
-	for _, x := range list {
-		if x == s {
-			return true
-		}
-	}
-	return false
 }
 
 // valueTree turns one field into a value of the tree. A text field stays a text: a
@@ -130,13 +123,8 @@ func encodeTree(buf []byte, v any) []byte {
 		}
 		return append(buf, '}')
 	case map[string]any:
-		keys := make([]string, 0, len(v))
-		for k := range v {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
 		buf = append(buf, '{')
-		for i, k := range keys {
+		for i, k := range slices.Sorted(maps.Keys(v)) {
 			if i > 0 {
 				buf = append(buf, ',')
 			}
@@ -163,13 +151,11 @@ func encodeTree(buf []byte, v any) []byte {
 	case int64:
 		return strconv.AppendInt(buf, v, 10)
 	}
-	var out bytes.Buffer
-	enc := json.NewEncoder(&out)
-	enc.SetEscapeHTML(false)
-	if err := enc.Encode(v); err != nil {
+	data, err := proto.EncodeValue(v)
+	if err != nil {
 		return append(buf, "null"...)
 	}
-	return append(buf, bytes.TrimRight(out.Bytes(), "\n")...)
+	return append(buf, data...)
 }
 
 // seedHosts are the three loopback hosts that the seed answers for, in order.
@@ -214,13 +200,10 @@ func printSeedDry(o seedOptions, w io.Writer) {
 func printDry(t *Table, step string, w io.Writer) error {
 	rows := t.stepRows(step)
 	fmt.Fprintf(w, "TABLE %s: %d files, %d rows, %d rows of step %s\n", t.Folder, len(t.Files), len(t.Rows), len(rows), step)
-	for _, r := range rows {
-		if !r.Chrome.Off {
-			// The port of the server is not known in a dry run.
-			for _, host := range seedHosts {
-				fmt.Fprintf(w, "SEED %s:<port> dry run\n", host)
-			}
-			break
+	if anyChrome(rows) {
+		// The port of the server is not known in a dry run.
+		for _, host := range seedHosts {
+			fmt.Fprintf(w, "SEED %s:<port> dry run\n", host)
 		}
 	}
 	for _, r := range rows {

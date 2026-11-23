@@ -135,7 +135,7 @@ func success(c *call) error {
 // run calls it after the check gate binaries, and only with no --dry-run. With --pid
 // it uses that Chrome and starts none. With no --pid it starts one scratch Chrome and
 // stops it at its end. The verb does not pair: the script did.
-func runSeed(o seedOptions, stdout, stderr io.Writer) int {
+func runSeed(o seedOptions, stdout io.Writer) int {
 	err := seedLive(o, stdout)
 	if err != nil {
 		fmt.Fprintf(stdout, "FAIL seed: %s\n", oneLine(err.Error()))

@@ -3,6 +3,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -64,8 +66,8 @@ type ui struct {
 
 var plainPid = regexp.MustCompile(`^[1-9][0-9]*$`)
 
-// takePid is the one place that sets the pid. It takes a plain pid only, and it
-// refuses a pid that prepare recorded as a real Chrome.
+// takePid is the one place that sets a pid other than 0. It takes a plain pid only,
+// and it refuses a pid that prepare recorded as a real Chrome.
 func (u *ui) takePid(text string) error {
 	text = strings.TrimSpace(text)
 	if !plainPid.MatchString(text) {
@@ -80,10 +82,8 @@ func (u *ui) takePid(text string) error {
 		if err != nil {
 			return fmt.Errorf("cannot read the real pids of the home: %w", err)
 		}
-		for _, word := range strings.Fields(string(data)) {
-			if word == text {
-				return fmt.Errorf("the pid %s is a real Chrome of %s", text, u.realBefore)
-			}
+		if slices.Contains(strings.Fields(string(data)), text) {
+			return fmt.Errorf("the pid %s is a real Chrome of %s", text, u.realBefore)
 		}
 	}
 	u.pid = pid
@@ -98,6 +98,12 @@ type uiResult struct {
 	out  string // stdout
 	err  string // stderr
 	code int
+}
+
+// exitErr is the error of a call that exited with a code that the caller does not
+// take. what names the call.
+func (r uiResult) exitErr(what string) error {
+	return fmt.Errorf("%s exited with %d: %s", what, r.code, strings.TrimSpace(r.err))
 }
 
 // run is the one caller of uidrive. It puts the pid after each verb but check, which
@@ -144,7 +150,7 @@ func (u *ui) must(verb string, args ...string) (string, error) {
 		return "", err
 	}
 	if res.code != uiOK {
-		return "", fmt.Errorf("uidrive %s %s exited with %d: %s", verb, strings.Join(args, " "), res.code, strings.TrimSpace(res.err))
+		return "", res.exitErr("uidrive " + verb + " " + strings.Join(args, " "))
 	}
 	return res.out, nil
 }
@@ -361,8 +367,14 @@ func (u *ui) locate(in, role, name string) (int, error) {
 	return 0, last
 }
 
-// until runs a read every 500 ms until it is true, at most limit.
+// until reads the window every 500 ms until the read is true, at most limit.
 func until(limit time.Duration, read func() (bool, error)) (bool, error) {
+	return pollEvery(uiPoll, limit, read)
+}
+
+// pollEvery runs a read every interval until it is true or fails, at most limit. The
+// first read runs at once.
+func pollEvery(interval, limit time.Duration, read func() (bool, error)) (bool, error) {
 	end := time.Now().Add(limit)
 	for {
 		ok, err := read()
@@ -372,7 +384,7 @@ func until(limit time.Duration, read func() (bool, error)) (bool, error) {
 		if !time.Now().Before(end) {
 			return false, nil
 		}
-		time.Sleep(uiPoll)
+		time.Sleep(interval)
 	}
 }
 
@@ -412,7 +424,7 @@ func (u *ui) activate() error {
 		return err
 	}
 	if res.code != uiOK && res.code != uiGuard {
-		return fmt.Errorf("uidrive activate exited with %d: %s", res.code, strings.TrimSpace(res.err))
+		return res.exitErr("uidrive activate")
 	}
 	return nil
 }
@@ -444,7 +456,20 @@ func (u *ui) clickFirst(role, name string) error {
 		return err
 	}
 	if res.code != uiOK {
-		return fmt.Errorf("uidrive click-on %s exited with %d: %s", name, res.code, strings.TrimSpace(res.err))
+		return res.exitErr("uidrive click-on " + name)
+	}
+	return nil
+}
+
+// clickOn clicks the control of a select that names one control. A button of a web
+// page takes no press: AXPress fires no event in the page.
+func (u *ui) clickOn(name string, args ...string) error {
+	res, err := u.guarded("click-on", args...)
+	if err != nil {
+		return err
+	}
+	if res.code != uiOK {
+		return res.exitErr("uidrive click-on " + name)
 	}
 	return nil
 }
@@ -480,9 +505,7 @@ func (u *ui) absent(args ...string) (bool, error) {
 
 // click clicks a named control of one scope.
 func (u *ui) click(in, role, name string) error {
-	if role == "" {
-		role = roleButton
-	}
+	role = cmp.Or(role, roleButton)
 	switch in {
 	case "menu":
 		return u.clickMenu(name)
@@ -504,15 +527,7 @@ func (u *ui) click(in, role, name string) error {
 		_, err := u.must("press", args...)
 		return err
 	}
-	// A button of a web page takes no press: AXPress fires no event in the page.
-	res, err := u.guarded("click-on", args...)
-	if err != nil {
-		return err
-	}
-	if res.code != uiOK {
-		return fmt.Errorf("uidrive click-on %s exited with %d: %s", name, res.code, strings.TrimSpace(res.err))
-	}
-	return nil
+	return u.clickOn(name, args...)
 }
 
 // toolbar runs one action on the toolbar button of the extension. With a client, the
@@ -540,12 +555,10 @@ func (u *ui) toolbar(action string, ok ...int) error {
 			if res.code == uiNoMatch {
 				continue
 			}
-			for _, code := range ok {
-				if res.code == code {
-					return nil
-				}
+			if slices.Contains(ok, res.code) {
+				return nil
 			}
-			return fmt.Errorf("uidrive press on the toolbar button exited with %d: %s", res.code, strings.TrimSpace(res.err))
+			return res.exitErr("uidrive press on the toolbar button")
 		}
 		if !time.Now().Before(end) {
 			return fmt.Errorf("no toolbar button after %s: the pin or the AX name failed", Duration(buttonWait))
@@ -571,7 +584,7 @@ func (u *ui) clickMenu(name string) error {
 		return err
 	}
 	if !ok || last.code != uiOK {
-		return fmt.Errorf("uidrive press of the menu item %q exited with %d: %s", name, last.code, strings.TrimSpace(last.err))
+		return last.exitErr(fmt.Sprintf("uidrive press of the menu item %q", name))
 	}
 	return nil
 }
@@ -717,7 +730,7 @@ func (u *ui) tabCount() (int, error) {
 	}
 	count := 0
 	for _, i := range inScope(rows, "chrome") {
-		if contains(tabRoles, rows[i].role) {
+		if slices.Contains(tabRoles, rows[i].role) {
 			count++
 		}
 	}
@@ -823,7 +836,7 @@ func (u *ui) exactItem(text string, bar bool) (int, bool) {
 	}
 	index, found := 0, 0
 	for i, row := range parseDump(res.out) {
-		if contains(row.texts, text) {
+		if slices.Contains(row.texts, text) {
 			index = i
 			found++
 		}
@@ -952,14 +965,7 @@ func (u *ui) workerStop() error {
 	if ok, err := until(effectWait, read(true)); err != nil || !ok {
 		return fmt.Errorf("the Stop button of the extension on %s has no frame after AXScrollToVisible", workerPage)
 	}
-	res, err := u.guarded("click-on", args...)
-	if err != nil {
-		return err
-	}
-	if res.code != uiOK {
-		return fmt.Errorf("uidrive click-on Stop exited with %d: %s", res.code, strings.TrimSpace(res.err))
-	}
-	return nil
+	return u.clickOn("Stop", args...)
 }
 
 // alive reports whether a pid is a live process. It reads the process table and sends
@@ -978,7 +984,7 @@ func (u *ui) chromeEnd() error {
 		return err
 	}
 	if res.code != uiOK && res.code != uiError {
-		return fmt.Errorf("uidrive press of the last item of the app menu exited with %d: %s", res.code, strings.TrimSpace(res.err))
+		return res.exitErr("uidrive press of the last item of the app menu")
 	}
 	ok, _ := until(quitWait, func() (bool, error) { return !alive(pid), nil })
 	if !ok {
@@ -1001,13 +1007,13 @@ func (u *ui) ungroup(name string) error {
 		return err
 	}
 	if res.code != uiOK && res.code != uiError {
-		return fmt.Errorf("AXShowMenu on the header of the group %q exited with %d: %s", name, res.code, strings.TrimSpace(res.err))
+		return res.exitErr(fmt.Sprintf("AXShowMenu on the header of the group %q", name))
 	}
 	item := []string{"--role", roleButton, "--name", ungroupItem}
 	press := func(what string) error {
 		res, err := u.run("press", item...)
 		if err == nil && res.code != uiOK {
-			err = fmt.Errorf("uidrive press %s of %s exited with %d: %s", ungroupItem, what, res.code, strings.TrimSpace(res.err))
+			err = res.exitErr(fmt.Sprintf("uidrive press %s of %s", ungroupItem, what))
 		}
 		return err
 	}

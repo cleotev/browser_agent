@@ -85,19 +85,19 @@ func (c *call) wait(limit time.Duration) error {
 
 // daemon is one lba mcp process and its MCP session.
 type daemon struct {
-	key   string // The client key of the row.
-	name  string // The client name in initialize.
-	flags []string
+	key  string // The client key of the row.
+	name string // The client name in initialize.
 
 	cmd     *exec.Cmd
 	stdin   *os.File
 	errFile *os.File
 
 	writeMu sync.Mutex
-	mu      sync.Mutex
-	nextID  int
-	calls   map[int]*call // The open calls.
-	closed  bool          // stdin is closed.
+	closed  bool // stdin is closed. writeMu guards it.
+
+	mu     sync.Mutex
+	nextID int
+	calls  map[int]*call // The open calls.
 
 	initResult json.RawMessage
 	exited     chan struct{} // Closed when the process ended and its output is read.
@@ -125,7 +125,7 @@ func startDaemon(lba string, key string, c Client, env []string, errFile string)
 	}
 
 	d := &daemon{
-		key: key, name: c.Name, flags: c.Flags,
+		key: key, name: c.Name,
 		stdin: stdinWrite, errFile: errOut,
 		calls: map[int]*call{}, exited: make(chan struct{}),
 	}
@@ -264,12 +264,20 @@ func (d *daemon) writeLine(v any) error {
 
 // request sends one request and returns its call. The reader settles it.
 func (d *daemon) request(method string, params any) (*call, error) {
-	d.mu.Lock()
-	d.nextID++
-	c := &call{id: d.nextID, client: d.key, done: make(chan struct{})}
-	d.calls[c.id] = c
-	d.mu.Unlock()
+	c := d.open("", "")
 	return c, d.sendCall(c, method, params)
+}
+
+// open makes the call of the next id and puts it in the open calls. The tool and the
+// token are set before the reader can see the call, because a progress notification
+// can come before the reply.
+func (d *daemon) open(tool, token string) *call {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.nextID++
+	c := &call{id: d.nextID, tool: tool, token: token, client: d.key, done: make(chan struct{})}
+	d.calls[c.id] = c
+	return c
 }
 
 func (d *daemon) sendCall(c *call, method string, params any) error {
@@ -316,19 +324,8 @@ func (d *daemon) send(tool string, args any, token string) (*call, error) {
 	if token != "" {
 		params["_meta"] = map[string]any{"progressToken": token}
 	}
-	d.mu.Lock()
-	d.nextID++
-	c := &call{id: d.nextID, tool: tool, token: token, client: d.key, done: make(chan struct{})}
-	d.calls[c.id] = c
-	d.mu.Unlock()
+	c := d.open(tool, token)
 	return c, d.sendCall(c, "tools/call", params)
-}
-
-// progressOf returns the progress count of a call.
-func (d *daemon) progressOf(c *call) int {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	return c.progress
 }
 
 // cancel sends notifications/cancelled for one call.

@@ -3,13 +3,16 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -50,7 +53,7 @@ func newRowRun(e *engine, r *Row) *rowRun {
 	}
 }
 
-func (rr *rowRun) serverLog() string { return filepath.Join(rr.e.out, "server.log") }
+func (rr *rowRun) serverLog() string { return rr.e.serverLog() }
 
 // run runs the row and returns the reason of its failure, or "".
 func (rr *rowRun) run() string {
@@ -234,37 +237,17 @@ func (rr *rowRun) finish(failed bool) error {
 func (rr *rowRun) step(n int, s *Step) error {
 	switch s.Kind {
 	case kindCall:
-		st, err := expandFields(s.Call, rr.sc)
-		if err != nil {
-			return err
-		}
-		return rr.callStep(n, st)
+		return expanded(rr, s.Call, func(st *CallStep) error { return rr.callStep(n, st) })
 	case kindUI:
-		st, err := expandFields(s.UI, rr.sc)
-		if err != nil {
-			return err
-		}
-		return rr.uiStep(st)
+		return expanded(rr, s.UI, rr.uiStep)
 	case kindWait:
-		st, err := expandFields(s.Wait, rr.sc)
-		if err != nil {
-			return err
-		}
-		return rr.waitStep(n, st)
+		return expanded(rr, s.Wait, func(st *WaitStep) error { return rr.waitStep(n, st) })
 	case kindCheck:
 		return rr.check(n, s.Check)
 	case kindSave:
-		st, err := expandFields(s.Save, rr.sc)
-		if err != nil {
-			return err
-		}
-		return rr.saveStep(st)
+		return expanded(rr, s.Save, rr.saveStep)
 	case kindCmd:
-		st, err := expandFields(s.Cmd, rr.sc)
-		if err != nil {
-			return err
-		}
-		return rr.cmdStep(n, st)
+		return expanded(rr, s.Cmd, func(st *CmdStep) error { return rr.cmdStep(n, st) })
 	}
 	return fmt.Errorf("unknown step kind %q", s.Kind)
 }
@@ -458,7 +441,8 @@ func firstMiss(want, got any, path string) (string, bool) {
 		if !ok {
 			return fmt.Sprintf("an object at %q", path), false
 		}
-		for _, key := range sortedKeys(w) {
+		// A fixed order gives the same message in each run.
+		for _, key := range slices.Sorted(maps.Keys(w)) {
 			at := strings.TrimPrefix(path+"."+key, ".")
 			have, ok := g[key]
 			if !ok {
@@ -487,20 +471,6 @@ func firstMiss(want, got any, path string) (string, bool) {
 	return "", true
 }
 
-func sortedKeys(m map[string]any) []string {
-	keys := make([]string, 0, len(m))
-	for key := range m {
-		keys = append(keys, key)
-	}
-	// A fixed order gives the same message in each run.
-	for i := 1; i < len(keys); i++ {
-		for j := i; j > 0 && keys[j] < keys[j-1]; j-- {
-			keys[j], keys[j-1] = keys[j-1], keys[j]
-		}
-	}
-	return keys
-}
-
 // needUI returns the ui of the row, which only a row with a Chrome has.
 func (rr *rowRun) needUI() (*ui, error) {
 	if rr.ui == nil {
@@ -509,19 +479,9 @@ func (rr *rowRun) needUI() (*ui, error) {
 	return rr.ui, nil
 }
 
-// poll reads every 250 ms until the read is true, at most limit.
+// poll reads a log every 250 ms until the read is true, at most limit.
 func poll(limit time.Duration, read func() (bool, error)) (bool, error) {
-	end := time.Now().Add(limit)
-	for {
-		ok, err := read()
-		if ok || err != nil {
-			return ok, err
-		}
-		if !time.Now().Before(end) {
-			return false, nil
-		}
-		time.Sleep(logPoll)
-	}
+	return pollEvery(logPoll, limit, read)
 }
 
 // matchOf decodes a match, which is a JSON object.
@@ -551,11 +511,7 @@ func (rr *rowRun) waitStep(n int, w *WaitStep) error {
 		if err != nil {
 			return err
 		}
-		role := w.Role
-		if role == "" {
-			role = roleButton
-		}
-		return u.waitControl(w.In, role, w.Name, w.Gone, limit)
+		return u.waitControl(w.In, cmp.Or(w.Role, roleButton), w.Name, w.Gone, limit)
 	case "text":
 		u, err := rr.needUI()
 		if err != nil {
@@ -618,12 +574,7 @@ func (rr *rowRun) waitStep(n int, w *WaitStep) error {
 
 // hasText reports whether one of the texts has the part.
 func hasText(texts []string, part string) bool {
-	for _, text := range texts {
-		if strings.Contains(text, part) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(texts, func(text string) bool { return strings.Contains(text, part) })
 }
 
 // auditLines returns the audit lines of the row. The ready loop of the runner sends

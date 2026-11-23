@@ -46,7 +46,12 @@ func (h *home) chrome() bool { return h.home != "" }
 func (h *home) auditFile() string { return filepath.Join(h.root, "state", "audit.jsonl") }
 
 // realBefore returns the file with the real Chrome pids that prepare wrote.
-func (h *home) realBefore() string { return filepath.Join(h.home, "gate", "real-before") }
+func (h *home) realBefore() string {
+	return filepath.Join(scratch.Layout{Home: h.home}.Gate(), "real-before")
+}
+
+// fileKey is the key of the home in a file name, with no colon.
+func (h *home) fileKey() string { return strings.ReplaceAll(h.key, ":", "-") }
 
 // parseExports reads the three lines export NAME='value' of scratch prepare, and
 // undoes the quoting of the shell.
@@ -200,7 +205,7 @@ func pinButton(h *home, profile string) error {
 	if err := scratch.CheckHome(h.home); err != nil {
 		return err
 	}
-	if _, err := os.Stat(filepath.Join(h.home, "gate", "home-marker")); err != nil {
+	if _, err := os.Stat(filepath.Join(scratch.Layout{Home: h.home}.Gate(), "home-marker")); err != nil {
 		return fmt.Errorf("%s has no scratch marker", h.home)
 	}
 	path := filepath.Join(scratch.Layout{Home: h.home}.Data(), profile, "Preferences")
@@ -253,7 +258,7 @@ func (e *engine) newUI(h *home) *ui {
 // the seed. It stops its Chrome in each case.
 func (e *engine) firstRun(h *home, profile string) error {
 	u := e.newUI(h)
-	errFile := filepath.Join(e.m22, "setup-"+strings.ReplaceAll(h.key, ":", "-")+".err")
+	errFile := filepath.Join(e.m22, "setup-"+h.fileKey()+".err")
 	if err := e.startChrome(h, profile, u); err != nil {
 		return prereq("%v", err)
 	}
@@ -264,7 +269,7 @@ func (e *engine) firstRun(h *home, profile string) error {
 		return prereq("%v", err)
 	}
 	if err := e.pair(h, profile, u, errFile); err != nil {
-		e.failShot(u, "pair-"+strings.ReplaceAll(h.key, ":", "-"))
+		e.failShot(u, "pair-"+h.fileKey())
 		return prereq("pairing of the profile %s: %v", profile, err)
 	}
 	s := &seeder{
@@ -278,7 +283,7 @@ func (e *engine) firstRun(h *home, profile string) error {
 		s.suffix = " [profile " + profile + "]"
 	}
 	if err := s.run(seedTargets(e.port, nil)); err != nil {
-		e.failShot(u, "seed-"+strings.ReplaceAll(h.key, ":", "-"))
+		e.failShot(u, "seed-"+h.fileKey())
 		return &stageError{"seed", err}
 	}
 	return nil

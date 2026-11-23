@@ -8,9 +8,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -52,14 +54,7 @@ func (r *Row) label() string {
 }
 
 // clientKeys returns the client keys in the start order of the daemons.
-func (r *Row) clientKeys() []string {
-	keys := make([]string, 0, len(r.Clients))
-	for key := range r.Clients {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	return keys
-}
+func (r *Row) clientKeys() []string { return slices.Sorted(maps.Keys(r.Clients)) }
 
 // ChromeSpec is the field chrome of a row. The value false gives Off: the row starts
 // no Chrome.
@@ -69,7 +64,7 @@ type ChromeSpec struct {
 	Panel       string `json:"panel"`        // "open" or "closed". Default: "closed".
 	Tap         bool   `json:"tap"`          // The row runs on the tap copy of the extension.
 	OwnHome     bool   `json:"own_home"`     // The row gets a new scratch home.
-	ProfileSeed *bool  `json:"profile_seed"` // Default: true. Never nil after the decode.
+	ProfileSeed bool   `json:"profile_seed"` // Default: true. A null keeps it.
 }
 
 const (
@@ -81,8 +76,7 @@ const (
 // UnmarshalJSON takes false or an object. A row with no chrome key has a Chrome with
 // the default values: decodeRow gives this method an empty value then.
 func (c *ChromeSpec) UnmarshalJSON(raw []byte) error {
-	seed := true
-	*c = ChromeSpec{Profile: defaultProfile, Panel: panelClosed, ProfileSeed: &seed}
+	*c = ChromeSpec{Profile: defaultProfile, Panel: panelClosed, ProfileSeed: true}
 	text := strings.TrimSpace(string(raw))
 	switch {
 	case text == "":
@@ -99,14 +93,11 @@ func (c *ChromeSpec) UnmarshalJSON(raw []byte) error {
 		return fmt.Errorf("chrome: %w", err)
 	}
 	*c = ChromeSpec(p)
-	if c.ProfileSeed == nil { // The text "profile_seed": null.
-		c.ProfileSeed = &seed
-	}
 	return nil
 }
 
 // seeded reports whether scratch setup seeds the profile of the row.
-func (c ChromeSpec) seeded() bool { return c.ProfileSeed == nil || *c.ProfileSeed }
+func (c ChromeSpec) seeded() bool { return c.ProfileSeed }
 
 // Client is one MCP client of a row: the name in initialize, and the flags of lba mcp.
 type Client struct {

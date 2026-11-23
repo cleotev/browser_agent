@@ -122,7 +122,7 @@ func runVerb(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 	if !o.dry {
-		return runLive(o, t, stdout, stderr)
+		return runLive(o, t, stdout)
 	}
 	if err := printDry(t, o.step, stdout); err != nil {
 		fmt.Fprintf(stdout, "FAIL table: %v\n", err)
@@ -193,5 +193,5 @@ func seedVerb(args []string, stdout, stderr io.Writer) int {
 		printSeedDry(o, stdout)
 		return 0
 	}
-	return runSeed(o, stdout, stderr)
+	return runSeed(o, stdout)
 }

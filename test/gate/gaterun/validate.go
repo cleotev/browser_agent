@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"reflect"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -49,7 +50,7 @@ func validate(t *Table) error {
 			return rowError(r, errors.New("no id"))
 		}
 		key := strings.ToLower(r.ID)
-		if contains(reservedIDs, key) {
+		if slices.Contains(reservedIDs, key) {
 			return rowError(r, fmt.Errorf("the id %q is a name that the run uses for its own output", r.ID))
 		}
 		if old, ok := seen[key]; ok {
@@ -187,7 +188,7 @@ func (v *rowCheck) file(f *FileSpec) error {
 	switch {
 	case !strings.HasPrefix(f.Path, "$root/") || len(f.Path) == len("$root/"):
 		return errors.New("the path must start with $root/")
-	case contains(strings.Split(f.Path, "/"), ".."):
+	case slices.Contains(strings.Split(f.Path, "/"), ".."):
 		return errors.New("the path has a .. part")
 	}
 	if f.Mode != "" {
@@ -250,7 +251,7 @@ func (v *rowCheck) newName(name string) error {
 	switch {
 	case !validName(name):
 		return fmt.Errorf("the name %q has a character that is no letter, digit, or _", name)
-	case contains(builtinNames, name):
+	case slices.Contains(builtinNames, name):
 		return fmt.Errorf("the name %q is a built-in name", name)
 	}
 	v.sources[name], v.saved[name] = true, true
@@ -356,7 +357,7 @@ func (r fieldRule) check(what string, has map[string]bool) error {
 	}
 	// The order of the names is fixed, so that the message is the same in each run.
 	for _, name := range []string{"as", "in", "name", "role", "keys", "url", "gone", "contains", "match", "ms", "timeout"} {
-		if has[name] && !contains(r.need, name) && !contains(r.may, name) {
+		if has[name] && !slices.Contains(r.need, name) && !slices.Contains(r.may, name) {
 			return fmt.Errorf("%s takes no %s", what, name)
 		}
 	}
@@ -388,8 +389,10 @@ func (v *rowCheck) ui(u *UIStep) error {
 		return err
 	}
 	switch {
-	case u.Do == "click" && !contains(clickScopes, u.In):
-		return fmt.Errorf("unknown in value %q, want one of %s", u.In, strings.Join(clickScopes, ", "))
+	case u.Do == "click":
+		if err := oneOf("in", u.In, clickScopes...); err != nil {
+			return err
+		}
 	case u.Do == "window_close" && u.In != "" && u.In != "chrome":
 		return fmt.Errorf("do window_close takes no in, or in: \"chrome\", not %q", u.In)
 	}
@@ -429,11 +432,11 @@ func (v *rowCheck) wait(w *WaitStep) error {
 			return fmt.Errorf("as %q names no earlier call", w.As)
 		}
 	case "control", "text":
-		switch {
-		case v.row.Chrome.Off:
+		if v.row.Chrome.Off {
 			return fmt.Errorf("a row with chrome: false has no wait for %s", w.For)
-		case !contains(axScopes, w.In):
-			return fmt.Errorf("unknown in value %q, want one of %s", w.In, strings.Join(axScopes, ", "))
+		}
+		if err := oneOf("in", w.In, axScopes...); err != nil {
+			return err
 		}
 	case "report", "audit":
 		return needMatch(w.Match)
@@ -485,7 +488,7 @@ func (v *rowCheck) cmd(c *CmdStep) error {
 }
 
 func oneOf(field, value string, list ...string) error {
-	if !contains(list, value) {
+	if !slices.Contains(list, value) {
 		return fmt.Errorf("unknown %s value %q, want one of %s", field, value, strings.Join(list, ", "))
 	}
 	return nil

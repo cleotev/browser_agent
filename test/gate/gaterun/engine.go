@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -43,7 +45,6 @@ type engine struct {
 	repo   string // The repository root.
 	bin    string // The folder of the gate tools, as an absolute path.
 	stdout io.Writer
-	stderr io.Writer
 	launch *launcher
 
 	out     string   // LBA_GATE_OUT.
@@ -82,7 +83,7 @@ func prereq(format string, args ...any) error {
 
 // runLive runs the rows of one gate step. run calls it after the table passed the
 // validator and after the check gate binaries.
-func runLive(o runOptions, t *Table, stdout, stderr io.Writer) int {
+func runLive(o runOptions, t *Table, stdout io.Writer) int {
 	rows := t.stepRows(o.step)
 	if len(rows) == 0 {
 		fmt.Fprintf(stdout, "FAIL table: no row of step %s\n", o.step)
@@ -99,35 +100,13 @@ func runLive(o runOptions, t *Table, stdout, stderr io.Writer) int {
 		return 1
 	}
 	e := &engine{
-		o: o, rows: rows, repo: root, bin: bin, stdout: stdout, stderr: stderr,
+		o: o, rows: rows, repo: root, bin: bin, stdout: stdout,
 		launch: newLauncher(filepath.Join(bin, "lba")),
 		homes:  map[string]*home{}, servers: map[*exec.Cmd]bool{}, nextHome: 2, version: "-",
 	}
 	e.ctx, e.cancel = context.WithCancel(context.Background())
 	defer e.cancel()
 	return e.run()
-}
-
-// hasChrome reports whether a row of the run starts a Chrome.
-func (e *engine) hasChrome() bool {
-	for _, r := range e.rows {
-		if !r.Chrome.Off {
-			return true
-		}
-	}
-	return false
-}
-
-// hasCall reports whether a row of the run has a call step, so the run starts lba mcp.
-func (e *engine) hasCall() bool {
-	for _, r := range e.rows {
-		for _, st := range r.Steps {
-			if st.Kind == kindCall {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 func (e *engine) logf(format string, args ...any) {
@@ -181,7 +160,7 @@ func (e *engine) run() int {
 	for _, r := range e.rows {
 		e.runRow(r)
 	}
-	if e.hasChrome() && !e.end() {
+	if anyChrome(e.rows) && !e.end() {
 		e.failed++
 	}
 	if e.failed > 0 {
@@ -192,10 +171,10 @@ func (e *engine) run() int {
 }
 
 // setup makes the environment of the run: the main home with its server, its pairing,
-// and its seed, or with no Chrome only the two folders. Then it makes the folder m22
-// and the two record files.
+// and its seed, or with no Chrome only the two folders. Either way it makes the folder
+// m22 and the log of the run. Then it drops the lines of this step from images.md.
 func (e *engine) setup() error {
-	if e.hasChrome() {
+	if anyChrome(e.rows) {
 		worker := filepath.Join(e.repo, "extension", "dist", "worker.js")
 		if _, err := os.Stat(worker); err != nil {
 			return prereq("no extension/dist/worker.js: run make build")
@@ -214,7 +193,7 @@ func (e *engine) setup() error {
 	} else {
 		// No scratch tool, no server, and no seed. A call step still starts lba mcp,
 		// and a build with no tag would use the real state folder of the person.
-		if e.hasCall() {
+		if anyCall(e.rows) {
 			if err := needTag(e.launch.lba); err != nil {
 				return prereq("%v", err)
 			}
@@ -266,6 +245,9 @@ func envFolder(name, pattern string) (string, error) {
 	return os.MkdirTemp("", pattern)
 }
 
+// serverLog is the log of each page server of the run.
+func (e *engine) serverLog() string { return filepath.Join(e.out, "server.log") }
+
 // openOut makes <out>/m22 and opens the log of the run. e.out is set.
 func (e *engine) openOut() error {
 	e.m22 = filepath.Join(e.out, "m22")
@@ -300,10 +282,7 @@ func (e *engine) scratchRun(env []string, args ...string) (string, error) {
 	err := cmd.Run()
 	e.logf("scratch %s: %v\n%s", strings.Join(args, " "), err, stderr.String())
 	if err != nil {
-		why := strings.TrimSpace(stderr.String())
-		if why == "" {
-			why = err.Error()
-		}
+		why := cmp.Or(strings.TrimSpace(stderr.String()), err.Error())
 		return stdout.String(), fmt.Errorf("scratch %s: %s", args[0], oneLine(why))
 	}
 	return stdout.String(), nil
@@ -334,7 +313,7 @@ func (e *engine) startServer(name string) (*exec.Cmd, int, error) {
 	}
 	defer stderr.Close()
 	cmd := exec.Command(filepath.Join(e.bin, "server"), "--addr", "127.0.0.1:0",
-		"--pages", filepath.Join(e.repo, "test", "pages"), "--log", filepath.Join(e.out, "server.log"))
+		"--pages", filepath.Join(e.repo, "test", "pages"), "--log", e.serverLog())
 	cmd.Stderr = stderr
 	if err := cmd.Start(); err != nil {
 		return nil, 0, fmt.Errorf("start the page server: %w", err)
@@ -425,7 +404,7 @@ func (e *engine) end() bool {
 // scratch stop --pass on it. The name has the step, so a run of g2 keeps the copy of
 // the run of g1 in the same output folder.
 func (e *engine) pass(h *home) (string, error) {
-	keep := filepath.Join(e.m22, "audit-"+e.o.step+"-"+strings.ReplaceAll(h.key, ":", "-")+".jsonl")
+	keep := filepath.Join(e.m22, "audit-"+e.o.step+"-"+h.fileKey()+".jsonl")
 	if err := copyFile(h.auditFile(), keep, 0o600); err == nil {
 		e.audits = append(e.audits, keep)
 	}
@@ -442,7 +421,7 @@ func (e *engine) pass(h *home) (string, error) {
 func (e *engine) profilesOf(key string) []string {
 	var list []string
 	for _, r := range e.rows {
-		if homeKey(r) == key && !contains(list, r.Chrome.Profile) {
+		if homeKey(r) == key && !slices.Contains(list, r.Chrome.Profile) {
 			list = append(list, r.Chrome.Profile)
 		}
 	}

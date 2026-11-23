@@ -273,6 +273,16 @@ func expandFields[T any](v *T, sc *scope) (*T, error) {
 	return out, nil
 }
 
+// expanded puts the values in the place of the references of one step or check of
+// the row, and runs it with the copy.
+func expanded[T any](rr *rowRun, form *T, run func(*T) error) error {
+	k, err := expandFields(form, rr.sc)
+	if err != nil {
+		return err
+	}
+	return run(k)
+}
+
 // usedNames returns each reference name that the files and the steps of a row hold.
 func usedNames(r *Row) map[string]bool {
 	sc := dryScope()

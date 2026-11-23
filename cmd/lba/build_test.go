@@ -951,7 +951,8 @@ func TestMakeAcceptanceChrome(t *testing.T) {
 		writeStub(t, b.path(script), label, stubFail{}, "")
 		writeStub(t, filepath.Join(b.bin, "go"), `go CGO_ENABLED=$CGO_ENABLED`, stubFail{"build -tags lbatest -o " + b.bin + "/lba", 9}, "")
 		b.wantFails(t, "acceptance-chrome", 9, "GATE_BIN="+b.bin)
-		b.wantCalls(t, calls(b.bin)[:6]...)
+		want := calls(b.bin)
+		b.wantCalls(t, want[:slices.Index(want, tagLbaCall(b.bin))+1]...)
 	})
 }
 
