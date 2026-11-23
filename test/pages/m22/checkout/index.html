@@ -70,7 +70,7 @@ document.addEventListener("click", function (e) {
     if (n === 3) {
       document.getElementById("out").textContent = "paid";
     } else {
-      document.getElementById("s" + n).hidden = true;
+      e.currentTarget.hidden = true;
       document.getElementById("s" + (n + 1)).hidden = false;
     }
     report("submit", e, n);

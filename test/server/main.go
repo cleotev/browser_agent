@@ -1,18 +1,20 @@
 // Command server is the test page server. It serves test/pages on 127.0.0.1 and
 // [::1] with one port, so localhost reaches it whichever address the browser tries
 // first. It writes one JSON line for each request as the request arrives, so a
-// test can read what a browser sent even if the client aborts. It also has the
-// routes /download and /redirect for the M2.2 pages.
+// test can read what a browser sent even if the client aborts. The line of a POST
+// with a form comes after its body, because the line holds the form.
 package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"mime"
 	"net"
 	"net/http"
 	"net/url"
@@ -89,7 +91,7 @@ func postForm(r *http.Request) map[string]string {
 	if r.Method != http.MethodPost || r.ContentLength > maxFormBody {
 		return nil
 	}
-	if t, _, _ := strings.Cut(r.Header.Get("Content-Type"), ";"); !strings.EqualFold(strings.TrimSpace(t), "application/x-www-form-urlencoded") {
+	if t, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || t != "application/x-www-form-urlencoded" {
 		return nil
 	}
 	body, err := io.ReadAll(io.LimitReader(r.Body, maxFormBody+1))
@@ -116,17 +118,18 @@ func serveDownload(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "name must match "+downloadNameRE.String(), http.StatusBadRequest)
 		return
 	}
-	body := []byte("LBA-DOWNLOAD " + name + "\n")
+	first := "LBA-DOWNLOAD " + name + "\n"
+	size := 0
 	if raw := q.Get("size"); raw != "" {
-		size, err := strconv.Atoi(raw)
+		var err error
+		size, err = strconv.Atoi(raw)
 		if err != nil || size < 0 || size > maxDownloadSize {
 			http.Error(w, fmt.Sprintf("size must be from 0 to %d", maxDownloadSize), http.StatusBadRequest)
 			return
 		}
-		if pad := size - len(body); pad > 0 {
-			body = append(body, bytes.Repeat([]byte{'.'}, pad)...)
-		}
 	}
+	body := bytes.Repeat([]byte{'.'}, max(size, len(first)))
+	copy(body, first)
 	w.Header().Set("Content-Type", "text/plain")
 	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
 	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
@@ -151,27 +154,31 @@ func loopbackTarget(to string) bool {
 	return u.Scheme == "http" && u.User == nil && redirectHosts[u.Hostname()]
 }
 
+// wait waits for d. It returns false if the client leaves first.
+func wait(r *http.Request, d time.Duration) bool {
+	select {
+	case <-time.After(d):
+		return true
+	case <-r.Context().Done():
+		return false
+	}
+}
+
 // serveRedirect answers /redirect?to=<target>&delay=<duration>: it waits, then
 // sends 302 to the target.
 func serveRedirect(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	to := q.Get("to")
 	if !loopbackTarget(to) {
-		http.Error(w, "to must be a path that starts with /, or an http URL on 127.0.0.1, localhost, localhost., or [::1]", http.StatusBadRequest)
+		http.Error(w, "to must be a path that starts with /, or an http URL on a loopback host", http.StatusBadRequest)
 		return
 	}
-	var delay time.Duration
-	if raw := q.Get("delay"); raw != "" {
-		var err error
-		delay, err = time.ParseDuration(raw)
-		if err != nil || delay < 0 || delay > maxRedirectDelay {
-			http.Error(w, fmt.Sprintf("delay must be a duration from 0 to %s", maxRedirectDelay), http.StatusBadRequest)
-			return
-		}
+	delay, err := time.ParseDuration(cmp.Or(q.Get("delay"), "0s"))
+	if err != nil || delay < 0 || delay > maxRedirectDelay {
+		http.Error(w, fmt.Sprintf("delay must be a duration from 0 to %s", maxRedirectDelay), http.StatusBadRequest)
+		return
 	}
-	select {
-	case <-time.After(delay):
-	case <-r.Context().Done():
+	if !wait(r, delay) {
 		return
 	}
 	w.Header().Set("Location", to)
@@ -235,9 +242,7 @@ func newHandler(o Options) http.Handler {
 			serveRedirect(w, r)
 			return
 		case "/slow.html":
-			select {
-			case <-time.After(delay):
-			case <-r.Context().Done():
+			if !wait(r, delay) {
 				return
 			}
 		}

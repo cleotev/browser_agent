@@ -53,10 +53,13 @@ document.addEventListener("click", function (e) {
   }
   report("click", e);
 });
-// The query delay sets the delay of Report C: a count of seconds or of ms, 10 s at most.
+// The query delay sets the delay of Report C. The page keeps the 3 s for a value
+// that /redirect would refuse: it takes a count of seconds or of ms, 10 s at most.
 var delay = /^(\d+)(ms|s)$/.exec(new URLSearchParams(location.search).get("delay") || "");
 if (delay && delay[1] * (delay[2] === "s" ? 1000 : 1) <= 10000) {
-  document.getElementById("dl-redirect").href = "/redirect?delay=" + delay[0] + "&to=" + encodeURIComponent("/download?name=report-redirect.txt");
+  var link = new URL(document.getElementById("dl-redirect").href);
+  link.searchParams.set("delay", delay[0]);
+  document.getElementById("dl-redirect").href = link;
 }
 document.getElementById("dl-blob").addEventListener("click", function () {
   var a = document.createElement("a");
