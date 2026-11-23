@@ -20,7 +20,9 @@ type eventQueue struct {
 // lock covers both, so a call cannot see the event and not its effect. A
 // debugger_detached blocks its tabs. A group_lost frees them: they left the agent
 // set, so a later call on one must reach the extension and get unknown_tab, also
-// after an earlier detach (spec 17.3, Events, item 3).
+// after an earlier detach (spec 17.3, Events, item 3). An event with one tab_id
+// (captcha_detected, user_done, download_pending, download_done) has no tab_ids, so
+// it goes in the queue and changes no blocked set.
 func (q *eventQueue) push(l *link, e proto.Envelope) {
 	q.mu.Lock()
 	defer q.mu.Unlock()

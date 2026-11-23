@@ -175,3 +175,45 @@ func TestEventQueueConcurrent(t *testing.T) {
 		t.Errorf("drained %d tabs, took %d, want %d of each", len(drained), len(taken), tabs)
 	}
 }
+
+// tabEventNames are the four events with one tab_id (spec 17.4, Hand over and
+// CAPTCHA, item 9).
+var tabEventNames = []string{proto.EventCaptchaDetected, proto.EventUserDone, proto.EventDownloadPending, proto.EventDownloadDone}
+
+// tabEvent returns an event of client with one tab_id. A download_done gets the
+// answer declined.
+func tabEvent(name, client string, tab int) proto.Envelope {
+	e := proto.Envelope{V: proto.ProtocolVersion, Type: proto.TypeEvent, Name: name, Client: client, TabID: &tab}
+	if name == proto.EventDownloadDone {
+		e.Answer = proto.AnswerDeclined
+	}
+	return e
+}
+
+// An event with one tab_id goes in the queue in its order and changes no blocked
+// set: it blocks no tab, and it frees no tab that a detach blocked.
+func TestPushTabEventChangesNoBlockedSet(t *testing.T) {
+	var q eventQueue
+	l := &link{}
+	q.push(l, detachEvent(12))
+	for _, name := range tabEventNames {
+		q.push(l, tabEvent(name, "4242", 12))
+		q.push(l, tabEvent(name, "4242", 13))
+		q.push(l, tabEvent(name, "4242", 0))
+	}
+	if q.takeBlocked(l, 13) || q.takeBlocked(l, 0) {
+		t.Error("an event with one tab_id blocked its tab")
+	}
+	if !q.takeBlocked(l, 12) {
+		t.Error("an event with one tab_id freed the detached tab")
+	}
+	got := q.Drain()
+	if len(got) != 1+3*len(tabEventNames) || got[0].Name != proto.EventDebuggerDetached {
+		t.Fatalf("drained %+v", got)
+	}
+	for i, name := range tabEventNames {
+		if got[1+3*i].Name != name {
+			t.Errorf("event %d = %s, want %s", 1+3*i, got[1+3*i].Name, name)
+		}
+	}
+}
