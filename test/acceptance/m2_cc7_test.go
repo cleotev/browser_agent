@@ -249,7 +249,8 @@ func TestCC7DryRun(t *testing.T) {
 }
 
 // TestCC7StubRun runs the real path of the script on the stubs with the real cc7verdict:
-// the PASS run, a PASS run with the Stop of another worker first, the four broken cases of
+// the PASS run, a PASS run with the Stop of another worker first, a Stop of the worker
+// that stays below the scroll area, the four broken cases of
 // the claim (no re-attach after the Cancel, a call that hangs to the limit, no dialog after
 // Resume, and a group that keeps agent · after the reload), a port loss that keeps the
 // live title, a confirm with no OK button, and a missing verdict tool.
@@ -266,6 +267,7 @@ func TestCC7StubRun(t *testing.T) {
 	}{
 		{name: "pass"},
 		{name: "another worker first", mode: "sw-other-first"},
+		{name: "Stop stays hidden", mode: "sw-hidden", part: "worker", want: "has no frame after AXScrollToVisible"},
 		{name: "cancel-no-reattach", mode: "cancel-no-reattach", part: "cancel", want: "has no Page.enable, Target.setAutoAttach in its cdp list"},
 		{name: "hang", mode: "hang", part: "resume", want: "the read_page of cc7-resume took 30012 ms, want less than 30000"},
 		{name: "no-dialog", mode: "no-dialog", part: "resume", want: "the server log has no page=dialog&ev=confirm&v=true"},
@@ -372,13 +374,19 @@ func cc7WantRun(t *testing.T, r cc2ScriptRun, dir, mode string) {
 	case "sw-other-first":
 		stop = "--role AXButton --name Stop --index 1"
 	}
+	// The Stop of the worker gets its AXScrollToVisible before the click. In mode sw-hidden
+	// it keeps a frame of height 0, so the part fails before the click.
+	stops := []string{stop + " --action AXScrollToVisible", stop}
+	if mode == "sw-hidden" {
+		stops = stops[:1]
+	}
 	want := slices.Concat([]string{
 		"--role AXButton --name cancel",
 		"--role AXPopUpButton --contains cc7-resume: --index 0 --action AXShowMenu", "--role AXMenuItem --name Stop agent",
 		"--role AXPopUpButton --contains cc7-resume: --index 0 --action AXShowMenu", "--role AXMenuItem --name Resume agent",
 	}, answer, []string{
 		"--role AXTabGroup --contains cc7-group --outer --action AXShowMenu", "--role AXButton --name Close group",
-		stop,
+	}, stops, []string{
 		"--menu --role AXMenuItem --name Extensions --index 0",
 		"--role AXButton --name Reload --index 1",
 	})
@@ -398,6 +406,9 @@ func cc7WantRun(t *testing.T, r cc2ScriptRun, dir, mode string) {
 		files := m2.CC7Files[part]
 		if mode == "no-ok" && part == "resume" { // The part failed before it kept its probe.
 			files = []string{"fail.txt", "menu.txt", "no-ok.ax", "no-ok.windows", "no-ok.png"}
+		}
+		if mode == "sw-hidden" && part == "worker" { // The part failed before the click.
+			files = []string{"fail.txt", "before.ax", "sw.ax", "sw-shown.ax"}
 		}
 		for _, name := range files {
 			if _, err := os.Stat(filepath.Join(ev, part, name)); err != nil {

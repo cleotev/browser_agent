@@ -23,8 +23,8 @@ const (
 	skipNpm = "skip: extension/package.json not found, no npm test"
 
 	goBuildCall   = "go CGO_ENABLED=0 build -o lba ./cmd/lba"
-	goTestCall    = "go CGO_ENABLED=0 test ./..."
-	goTagTestCall = "go CGO_ENABLED=0 test -tags lbatest ./internal/... ./test/gate/... ./test/acceptance/..."
+	goTestCall    = "go CGO_ENABLED=0 test -count=1 ./..."
+	goTagTestCall = "go CGO_ENABLED=0 test -count=1 -tags lbatest ./internal/... ./test/gate/... ./test/acceptance/..."
 	goVetCall     = "go CGO_ENABLED=0 vet ./..."
 	goTagVetCall  = "go CGO_ENABLED=0 vet -tags lbatest ./..."
 	npmCiCall     = "npm in extension: ci --include=dev"
@@ -827,11 +827,11 @@ func TestMakeTestFailsOnGoFailure(t *testing.T) {
 		wantMakeFails(t, opts, "test", 1, goTestCall)
 	})
 	t.Run("tagged run fails", func(t *testing.T) {
-		out := wantMakeFails(t, bedOptions{goFail: stubFail{"test -tags", 6}}, "test", 6, goTestCall, goTagTestCall)
+		out := wantMakeFails(t, bedOptions{goFail: stubFail{"test -count=1 -tags", 6}}, "test", 6, goTestCall, goTagTestCall)
 		if strings.Contains(out, skipNpm) {
 			t.Errorf("make went on after the tagged run failed:\n%s", out)
 		}
-		opts := bedOptions{extension: true, nodeModules: true, goFail: stubFail{"test -tags", 6}}
+		opts := bedOptions{extension: true, nodeModules: true, goFail: stubFail{"test -count=1 -tags", 6}}
 		wantMakeFails(t, opts, "test", 6, goTestCall, goTagTestCall)
 	})
 }

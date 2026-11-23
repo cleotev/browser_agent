@@ -568,7 +568,38 @@ cc7_sw_stop() {
   cc7_new_window "$CC7_SW_PAGE"
   index=$(cc5_until cc7_sw_index "$1/sw.ax") ||
     m1_fail "no Stop button after the scope of the extension on $CC7_SW_PAGE, see sw.ax"
+  cc7_sw_show "$index" "$1/sw-shown.ax"
   cc7_click_on Stop "$index"
+}
+
+# cc7_sw_show <index> <file> brings Stop number <index> into the view of the page before
+# its click. A window of 980 by 637 points, with a second worker listed above the one of
+# the extension, put that Stop below the scroll area with a frame of height 0, and
+# click-on exits 4 on a match with no frame (G2 of 2026-11-23, Chrome 158.0.8127.37).
+# AXScrollToVisible goes to the same match as the click, and the frame in <file> decides.
+cc7_sw_show() {
+  local rc=0
+  cc2_ui press --role AXButton --name Stop --index "$1" --action AXScrollToVisible \
+    >> "$LBA_GATE_OUT/uidrive.log" 2>&1 || rc=$?
+  [ "$rc" = 0 ] || m1_fail "uidrive press Stop --index $1 --action AXScrollToVisible exited with $rc"
+  cc5_until cc7_sw_shown "$1" "$2" ||
+    m1_fail "Stop number $1 on $CC7_SW_PAGE has no frame after AXScrollToVisible, see $(basename "$2")"
+}
+
+# cc7_sw_shown <index> <file> is true when Stop number <index>, counted as cc7_sw_index
+# counts, has a frame of nonzero height.
+cc7_sw_shown() {
+  cc2_ui list > "$2" 2>> "$LBA_GATE_OUT/uidrive.log" || return 1
+  awk -v want="$1" '
+    / role=AXButton / && /AX(Title|Description|Value|Help)="[Ss][Tt][Oo][Pp]/ {
+      if (n++ != want) next
+      if (match($0, /frame=[^ ]+/)) {
+        split(substr($0, RSTART + 6, RLENGTH - 6), f, ",")
+        shown = f[4] + 0 > 0
+      }
+      exit
+    }
+    END { exit !shown }' "$2"
 }
 
 # cc7_worker: a worker restart that keeps the session store, and the act on a ref of the

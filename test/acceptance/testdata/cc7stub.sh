@@ -10,16 +10,18 @@
 # the TERM of cc7.sh ends. Each other call goes to m1stub.sh, which logs it. A call that
 # this stub models adds its own line to $M1STUB_DIR/log.
 # $M1STUB_MODE names a FAIL sample of testdata/cc7, whose files replace those of pass.
-# Two modes have no sample folder: no-ok (the OK button of the confirm never shows), and
+# Three modes have no sample folder: no-ok (the OK button of the confirm never shows),
 # sw-other-first (on chrome://serviceworker-internals, another worker and its Stop come
-# first).
+# first), and sw-hidden (the Stop of the extension keeps a frame of height 0 after its
+# AXScrollToVisible).
 # The state files in $M1STUB_DIR: cc7-menu (the menu of the toolbar button is open),
 # cc7-stopped (the agent is stopped, which browser_status of the probe cc7-stop reads),
 # cc7-front (the tab of the confirm is in front), cc7-bubble (the bubble of a group header
 # is open), cc7-closed (the group of cc7-group left the strip), cc7-dragged, cc7-windows
 # (the count of key cmd+n), cc7-ext (chrome://extensions shows), cc7-host (the pid of the
 # host), cc7-chrome (the pid of the Chrome that pgrep was asked about), and
-# cc7-reads-<client> (the count of the header reads of a client).
+# cc7-reads-<client> (the count of the header reads of a client), and cc7-scrolled (the
+# AXScrollToVisible of the Stop of the extension came).
 set -eu
 
 dir=$M1STUB_DIR
@@ -70,17 +72,22 @@ header() {
 # tree prints a whole read of the window on chrome://serviceworker-internals, which is
 # also the tree that mode no-ok saves. As on Chrome 158, the scope of the extension (ID
 # aaaa, from m1stub.sh setup) and its Stop come first, so its Stop has index 0, then
-# another worker and its Stop. In mode sw-other-first the other worker comes first.
+# another worker and its Stop. In mode sw-other-first the other worker comes first. The
+# Stop of the extension is below the scroll area, with a frame of height 0, until its
+# AXScrollToVisible, as on the window of 980 by 637 points of G2 on 2026-11-23; in mode
+# sw-hidden it stays there.
 tree() {
-  local first=aaaa second=bbbb
-  [ "$mode" != sw-other-first ] || { first=bbbb second=aaaa; }
+  local first=aaaa second=bbbb ext='35,667,62,0' other='35,300,62,31'
+  [ ! -e "$dir/cc7-scrolled" ] || [ "$mode" = sw-hidden ] || ext='35,400,62,31'
+  local one=$ext two=$other
+  [ "$mode" != sw-other-first ] || { first=bbbb second=aaaa; one=$other two=$ext; }
   echo '[0] role=AXApplication depth=0 AXTitle="Google Chrome"'
   echo '[1] role=AXWindow depth=1 AXTitle="Service Worker Internals"'
   echo "[2] role=AXStaticText depth=12 AXValue=\"Scope: chrome-extension://$first/\""
-  echo '[3] role=AXButton depth=13 AXTitle="Stop"'
+  echo "[3] role=AXButton depth=13 AXTitle=\"Stop\" frame=$one"
   echo '[4] role=AXButton depth=13 AXTitle="Inspect"'
   echo "[5] role=AXStaticText depth=12 AXValue=\"Scope: chrome-extension://$second/\""
-  echo '[6] role=AXButton depth=13 AXTitle="Stop"'
+  echo "[6] role=AXButton depth=13 AXTitle=\"Stop\" frame=$two"
 }
 
 # windows lists the windows front first: one more for each key cmd+n, then the window
@@ -160,7 +167,16 @@ ui() {
       ;;
     'key cmd+n') next cc7-windows > /dev/null ;;
     'key return' | 'type chrome://'*) ;;
+    # The AXScrollToVisible of the Stop after the scope of aaaa.
+    'press --role AXButton --name Stop --index '*' --action AXScrollToVisible')
+      index=${args##*--index }
+      index=${index%% *}
+      [ "$mode" != sw-other-first ] || want=1
+      [ "$index" = "$want" ] || miss
+      : > "$dir/cc7-scrolled"
+      ;;
     # The Stop after the scope of aaaa. An empty index exits 2, as the real tool did (#206).
+    # A frame of height 0 exits 4, as the real tool does.
     'click-on --role AXButton --name Stop --index '*)
       index=${args##*--index }
       [ -n "$index" ] || {
@@ -169,6 +185,7 @@ ui() {
       }
       [ "$mode" != sw-other-first ] || want=1
       [ "$index" = "$want" ] || miss
+      [ -e "$dir/cc7-scrolled" ] && [ "$mode" != sw-hidden ] || miss
       ;;
     'list --menu --role AXMenuItem --name Extensions')
       echo '[0] role=AXMenuItem depth=2 AXTitle="Extensions"'
