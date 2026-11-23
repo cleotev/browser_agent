@@ -141,6 +141,14 @@ export function textsOf(root: FakeElement): string[] {
   return root.nodes.flatMap((node) => (typeof node === "string" ? [node] : textsOf(node)));
 }
 
+// Each child of root as "tag", or "tag.class".
+export function shape(root: FakeElement): string[] {
+  return root.nodes.map((node) => {
+    const { tag, className } = node as FakeElement;
+    return className === "" ? tag : `${tag}.${className}`;
+  });
+}
+
 export function allTags(root: FakeElement): string[] {
   return elements(root).map((element) => element.tag);
 }

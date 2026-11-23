@@ -11,10 +11,24 @@ const PAGES = [
   ["panel.html", "dist/panel.js"],
   ["prompt.html", "dist/prompt.js"],
 ];
-const PAGE_MODULES = ["panel", "prompt", "panel_view", "prompt_view", "browser_view", "stop_view", "repaint"];
+const PAGE_MODULES = [
+  "panel",
+  "prompt",
+  "panel_view",
+  "prompt_view",
+  "prompt_kinds_view",
+  "alert_view",
+  "sites_view",
+  "browser_view",
+  "stop_view",
+  "repaint",
+];
 const PAGE_IMPORTS = [
   "./panel_view.js",
   "./prompt_view.js",
+  "./prompt_kinds_view.js",
+  "./alert_view.js",
+  "./sites_view.js",
   "./browser_view.js",
   "./stop_view.js",
   "./repaint.js",
@@ -57,7 +71,8 @@ const DESIGN: [string, Record<string, string | undefined>][] = [
   [".block", { "margin-bottom": "12px", "padding-bottom": "12px", "border-bottom": "1px solid CanvasText" }],
   ["dl > div", { display: "grid", "grid-template-columns": "56px 1fr", gap: "8px" }],
   ["dt", { "font-weight": "600" }],
-  [".buttons", { display: "flex", gap: "8px" }],
+  // The four buttons of a site prompt wrap to a second row in the prompt window (plan 6.1).
+  [".buttons", { display: "flex", "flex-wrap": "wrap", gap: "8px" }],
   ["button", { padding: "4px 12px", background: "ButtonFace", border: "1px solid CanvasText" }],
   ["button:disabled", { color: "var(--lba-muted)", "border-color": "var(--lba-muted)" }],
   ["h2", { margin: "0 0 8px", "font-size": "13px", "font-weight": "600" }],
@@ -144,6 +159,19 @@ const DESIGN: [string, Record<string, string | undefined>][] = [
   [".notice", { display: "flex", "flex-direction": "column", gap: "4px", padding: "8px", border: "2px solid var(--lba-red)" }],
   [".notice > :first-child", { "font-weight": "600" }],
   [".warn", { padding: "8px", background: "var(--lba-warn)", border: "1px solid CanvasText" }],
+  // The M2.2 views (plan 6.1): the reason list, a radio row of the tab picker, a line of
+  // "Sites" and "Categories", an alert, and the warning line in a prompt block.
+  ["ul", { margin: "0 0 8px", "padding-left": "18px" }],
+  ["fieldset label span", { overflow: "hidden", "text-overflow": "ellipsis", "white-space": "nowrap" }],
+  [
+    ".line",
+    { display: "flex", "justify-content": "space-between", "align-items": "center", gap: "8px", "min-height": "32px" },
+  ],
+  [".line button", { flex: "none" }],
+  ["section.notice", { "margin-bottom": "12px" }],
+  ["section.notice > p", { margin: "0" }],
+  [".notice > .buttons", { "margin-top": "8px" }],
+  [".block > .warn", { "margin-bottom": "8px" }],
 ];
 
 const read = (path: string) => readFileSync(join(EXT_DIR, path), "utf8");
@@ -321,10 +349,20 @@ test("a page imports only the store names that it reads and writes no storage", 
   }
 });
 
+// The M2.2 views are pure (plan 7.1, measure 4): the caller owns the storage, the page
+// message, and the press delay of plan R8, so a view has none of them.
+test("the M2.2 view modules read no storage, send no message, and read no clock", () => {
+  const FORMS = /sendMessage|chrome\.storage|Date\.now|new Date|setTimeout/;
+  for (const name of ["prompt_kinds_view", "alert_view", "sites_view"]) {
+    assert.doesNotMatch(read(join("src", `${name}.ts`)), FORMS, name);
+  }
+});
+
 test("loading the page modules touches no chrome and no document", async () => {
   assert.equal("chrome" in globalThis, false);
   assert.equal("document" in globalThis, false);
-  for (const name of ["store", "repaint", "prompt_view", "browser_view", "stop_view", "panel_view"]) {
-    await import(`../dist/${name}.js`);
+  // Each module that a page may import, so a new one joins this check with PAGE_IMPORTS.
+  for (const source of PAGE_IMPORTS) {
+    await import(source.replace("./", "../dist/"));
   }
 });

@@ -60,12 +60,18 @@ function warnIcon(doc: Document): SVGSVGElement {
   return svg;
 }
 
-// UC40 (state A2).
-function noKeyWarning(doc: Document): HTMLElement {
+// A warning line: the icon, then its text. The stop area and the protected action
+// prompt (Q2) put different text elements in it.
+export function warnLine(doc: Document, text: HTMLElement): HTMLElement {
   const warning = doc.createElement("div");
   warning.className = "warn";
-  warning.append(warnIcon(doc), textElement(doc, "p", NO_KEY_TEXT));
+  warning.append(warnIcon(doc), text);
   return warning;
+}
+
+// UC40 (state A2).
+function noKeyWarning(doc: Document): HTMLElement {
+  return warnLine(doc, textElement(doc, "p", NO_KEY_TEXT));
 }
 
 function stoppedNotice(doc: Document, at: number): HTMLElement {

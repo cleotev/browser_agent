@@ -2,6 +2,7 @@
 // record in storage is the prompt, so a page only reads it and sends the answer.
 // All page and client strings go through textContent.
 
+import type { Category } from "./proto.js";
 import { paintOnChange } from "./repaint.js";
 import type { PromptAnswerMessage, PromptRecord, Prompts } from "./store.js";
 import { STORAGE_KEYS } from "./store.js";
@@ -35,6 +36,41 @@ export function button(doc: Document, text: string, onClick: () => void): HTMLBu
   return element;
 }
 
+export function buttonRow(doc: Document, ...buttons: HTMLElement[]): HTMLElement {
+  const element = doc.createElement("div");
+  element.className = "buttons";
+  element.append(...buttons);
+  return element;
+}
+
+export function block(doc: Document, ...children: HTMLElement[]): HTMLElement {
+  const element = doc.createElement("section");
+  element.className = "block";
+  element.append(...children);
+  return element;
+}
+
+// A name, a title, a file name, and a reason are page or model text, cut at TEXT_MAX
+// code points. A matched text is cut at MATCH_MAX (plan 6.1, Page text).
+export const TEXT_MAX = 80;
+export const MATCH_MAX = 200;
+
+// At most `max` code points of `text`, with "…" after a cut. A UTF-16 length is never
+// less than the count of code points, so a short text needs no split.
+export function cutText(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const points = [...text];
+  return points.length <= max ? text : `${points.slice(0, max).join("")}…`;
+}
+
+// The names of block U, which the `ask_each` reason of a category site also shows, one
+// list so the two cannot drift. Block U lists them in this order.
+export const CATEGORY_NAMES: Record<Category, string> = {
+  financial: "Financial services",
+  adult: "Adult content",
+  piracy: "Pirated content",
+};
+
 // One row of a dl: a div that holds the term and its value. A value that is an element
 // is the dd itself.
 export function termRow(doc: Document, term: string, value: string | HTMLElement): HTMLElement {
@@ -48,21 +84,17 @@ function promptText({ label, profile_directory, waiters }: PromptRecord): string
 }
 
 export function renderPromptBlock(doc: Document, [browser_id, record]: OpenPrompt): HTMLElement {
-  const buttons = doc.createElement("div");
-  buttons.className = "buttons";
-  buttons.append(
-    button(doc, "Confirm", () => sendAnswer(browser_id, "confirmed")),
-    button(doc, "Decline", () => sendAnswer(browser_id, "declined")),
-  );
-  const block = doc.createElement("section");
-  block.className = "block";
-  block.append(
+  return block(
+    doc,
     textElement(doc, "p", promptText(record)),
     textElement(doc, "p", record.waiters[0].client_path, "path"),
     textElement(doc, "p", RECORD_NOTE),
-    buttons,
+    buttonRow(
+      doc,
+      button(doc, "Confirm", () => sendAnswer(browser_id, "confirmed")),
+      button(doc, "Decline", () => sendAnswer(browser_id, "declined")),
+    ),
   );
-  return block;
 }
 
 function renderPromptWindow(

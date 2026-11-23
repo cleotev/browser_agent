@@ -170,13 +170,15 @@ export function labelOk(label: string): boolean {
   return length >= 1 && length <= LABEL_MAX;
 }
 
-// `action` is only on an act (spec 17.3, UI state C1). An entry still holds no args.
+// `action` is only on an act (spec 17.3, UI state C1). `field` is the key name of a
+// `type_secret` and never its value (plan 6.2, V). An entry still holds no args.
 export interface CallEntry {
   id: string;
   client: string;
   client_name: string;
   tool: string;
   action?: ActAction;
+  field?: string;
   site: string;
   started_at: number;
   ended_at: number | null;
