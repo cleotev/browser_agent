@@ -512,7 +512,7 @@ func lcEffectTapInstall(t *testing.T) {
 	lcWrite(t, filepath.Join(dest, "dist", "worker.js"), "import \"./native.js\";\n")
 	lcWrite(t, filepath.Join(dest, "manifest.json"), `{"name":"x","key":"k"}`)
 	s := lcStub{}
-	stdout, code := s.run(t, `REPO=`+root+`; tap_install `+dest+`; echo rc=$?`)
+	stdout, code := s.run(t, `REPO='`+root+`'; tap_install '`+dest+`'; echo rc=$?`)
 	if code != 0 || stdout != "rc=0\n" {
 		t.Fatalf("exit %d, stdout %q", code, stdout)
 	}
