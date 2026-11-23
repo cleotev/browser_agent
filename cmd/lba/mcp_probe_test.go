@@ -948,6 +948,14 @@ func TestProbeBrowserStatus(t *testing.T) {
 			"extension_version": "0.1.0",
 			"group":             group,
 			"permissions":       "loopback only (M2.1)",
+
+			// The test root has no policy file (spec 17.4, Policy files, item 8).
+			"user_policy":                 "none",
+			"organization_policy":         "none",
+			"user_policy_rules":           0.0,
+			"user_policy_skipped":         0.0,
+			"organization_policy_rules":   0.0,
+			"organization_policy_skipped": 0.0,
 		}
 		if got := block["result"]; !reflect.DeepEqual(got, wantResult) {
 			t.Errorf("step %d: result = %v, want %v", step, got, wantResult)

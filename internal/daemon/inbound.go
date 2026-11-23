@@ -194,7 +194,7 @@ func (d *Daemon) runStatus(l *link) {
 // statusTrip sends the inner request on l and waits for its answer. It waits on
 // d.ctx and no call ctx, because the table needs the answer after any call ends.
 func (d *Daemon) statusTrip(l *link) (proto.Envelope, ending) {
-	e, err := proto.NewRequest(newID(), "browser_status", nil)
+	e, err := proto.NewRequest(newID(), toolStatus, nil)
 	if err != nil {
 		d.logf("link %d: browser_status: %v", l.seq, err)
 		return proto.Envelope{}, cancelled

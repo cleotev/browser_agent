@@ -16,6 +16,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/cleotev/browser_agent/internal/policy"
 	"github.com/cleotev/browser_agent/internal/proto"
 )
 
@@ -54,6 +55,12 @@ type End struct {
 	Method string   `json:"method"`
 	Masked bool     `json:"masked"`
 	CDP    []string `json:"cdp"` // nil gives null, empty gives [].
+
+	// The six policy keys (spec 17.4, Policy files, item 8). Only the line of a
+	// browser_status call has them. The pointer is nil on the line of another
+	// tool, which then has none of the six. A set pointer writes each count, also
+	// when it is 0. cut leaves them: each value is short and of a fixed set.
+	*policy.Summary
 }
 
 // Line is a Start or an End.

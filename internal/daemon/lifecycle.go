@@ -17,6 +17,7 @@ import (
 	"github.com/cleotev/browser_agent/internal/config"
 	"github.com/cleotev/browser_agent/internal/pairing"
 	"github.com/cleotev/browser_agent/internal/paths"
+	"github.com/cleotev/browser_agent/internal/policy"
 	"github.com/cleotev/browser_agent/internal/transport"
 )
 
@@ -116,6 +117,7 @@ type Daemon struct {
 	declined map[string]string    // browser_id to directory, until the client restarts.
 	choice   string               // A profile directory. "" means no choice.
 	changed  chan struct{}        // Closed and replaced at each table change.
+	policy   policyState          // From the policy files, read once in run.
 	closing  bool                 // No new link or goroutine after this is set.
 }
 
@@ -138,6 +140,7 @@ func run(ctx context.Context, cfg Config, t timings, serve func(context.Context,
 	go d.writeLogs()
 	defer d.stopLogs()
 	d.ensureConfigDir()
+	d.loadPolicy()
 	lis, err := listenUnix(d.logf)
 	if err != nil {
 		return err
@@ -195,6 +198,7 @@ func newDaemon(ctx context.Context, cfg Config, t timings) *Daemon {
 		declined:   make(map[string]string),
 		choice:     cfg.Settings.Profile,
 		changed:    make(chan struct{}),
+		policy:     newPolicyState(policy.File{Status: policy.StatusNone}, policy.File{Status: policy.StatusNone}),
 	}
 }
 

@@ -1,7 +1,9 @@
 package daemon
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"slices"
 
 	"github.com/cleotev/browser_agent/internal/launch"
@@ -17,6 +19,7 @@ type helloFields struct {
 	dir      string
 	paired   bool
 	profiles []proto.Profile // Goes out on every form.
+	lists    json.RawMessage // The policy lists, with all six keys. Goes out on every form.
 }
 
 // sendHello sends the daemon hello on l if the host has said hello and the content
@@ -28,6 +31,12 @@ type helloFields struct {
 // workers behind it. A full queue leaves lastHello as it is and sets helloOwed, and
 // the next ping answer sends the content of that time (onPingAnswer). It reads the
 // pairing file and Local State.
+//
+// A hello that is too large with the policy lists goes out with empty lists, and
+// each file that had rules then shows too_large (spec 17.4, Policy files, item 7).
+// Two files at the limits fit in a hello, so this is for a hello that the other
+// fields make large too, such as a long profile list. A hello that is too large
+// with empty lists is still lost.
 func (d *Daemon) sendHello(l *link) {
 	l.helloMu.Lock()
 	defer l.helloMu.Unlock()
@@ -39,7 +48,7 @@ func (d *Daemon) sendHello(l *link) {
 		return
 	}
 	b := d.browserOf(l)
-	m, err := d.seal(helloEnvelope(helloFields{
+	f := helloFields{
 		name:     d.cfg.Identity.Name(),
 		path:     d.cfg.Identity.Path(),
 		known:    b.ID != "",
@@ -47,7 +56,20 @@ func (d *Daemon) sendHello(l *link) {
 		dir:      b.ProfileDirectory,
 		paired:   b.Paired,
 		profiles: profileList(),
-	}))
+		lists:    d.policyNow().lists,
+	}
+	m, err := d.seal(helloEnvelope(f))
+	if errors.Is(err, proto.ErrWriteTooLarge) {
+		if d.dropLists() {
+			d.logf("link %d: hello: too large with the policy lists, so the lists go out empty", l.seq)
+			d.SendHello() // The other links get the empty lists too.
+		}
+		// The lists are also new if the worker of another link dropped them first.
+		if now := d.policyNow().lists; !bytes.Equal(now, f.lists) {
+			f.lists = now
+			m, err = d.seal(helloEnvelope(f))
+		}
+	}
 	if err != nil {
 		d.logf("link %d: hello: %v", l.seq, err)
 		return
@@ -93,7 +115,7 @@ func helloEnvelope(f helloFields) proto.Envelope {
 		ProtocolVersion: proto.ProtocolVersion,
 		ClientName:      f.name,
 		ClientPath:      &f.path,
-		Lists:           json.RawMessage("{}"),
+		Lists:           f.lists,
 		Profiles:        f.profiles,
 	}
 	if f.known {
