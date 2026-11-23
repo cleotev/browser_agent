@@ -7,6 +7,7 @@ Additions of 2026-10-29, still draft 0.3: the Hermes with Qwen3.8-27B-MLX-4bit n
 Additions of 2026-11-06, still draft 0.3: the M1 gate records in section 17.2, with a dated record line in each named section. The audit mask in section 6, item 8, and in section 17.1 (PR for #79). Rule R2 and the failure form in sections 3, 5, 16, and 17.1 (PR for #80).
 Additions of 2026-11-15, still draft 0.3: the nine decisions of section 12.6, each in its section with the date (sections 5, 6.1.2, 6.2.1, 6.2.7, 6.2.8, 6.3, 6.5.5, 16, 18.1, 18.6, and 18.11). Section 13, item 2, now splits M2 into M2.1 and M2.2. The old text of that item is replaced, and each of its parts is in M2.1 or M2.2. No other existing text was removed.
 Additions of 2026-11-16, still draft 0.3: section 17.3, the M2.1 contract (the 41 decisions of the M2.1 plan), with a dated line in sections 6, 10, 12.1, 13, 16, 17, 17.1, 18, and 18.1. One correction in section 18 (the domain list). No existing text was removed.
+Additions of 2026-11-22, still draft 0.3: section 10.1, the test levels for the work from M2.2 on, with a dated line in section 13, item 2.2. No existing text was removed.
 Source: the Claude in Chrome research in this session, plus the Hermes tests in `REPORT.md`.
 
 ## 1. Purpose
@@ -271,6 +272,25 @@ First pass bars (first run 2026-10-28 on the stand-in, `PROXY_TEST.md` 12.2; the
 - T8: success rate through Claude Code with a hosted model at or above 90 percent (measured 100 percent: 10 of 10 with Fable 5.1, 5 of 5 each with Sonnet 5.5 and Haiku 5.5, 0 loops, 0 fake calls, 0 bad arguments). Hermes with a local Qwen model at or above 60 percent, with under 2 loops per task after the loop breaker (no run yet; Hermes was not installed). The five tasks do not separate the three hosted models; a harder set (a dynamic list, a modal, a date picker) is the next step. First run 2026-10-29 for the local model (`PROXY_TEST.md` 12.1 and 12.2, `proxy/RESULTS.md` Hermes sections): Hermes with Qwen3.8-27B-MLX-4bit, 10 of 10 on the five tasks (42 calls, 0 loops, 0 fake calls, 0 bad arguments) with the tool list deferred behind Hermes `tool_search`; eager mode (all 25 tools, about 5,100 tokens) also passed T05 and T01 (E2). On a missing button it stopped or changed the call in 4 of 4 runs, and the loop breaker never fired. The 60 percent bar and the loop bar stay: one model, one quantization, and easy tasks; the bar is the floor for the harder set, and the LBA rerun is compared line by line, so a drop below 10 of 10 is a recorded regression.
 - T25, the protected click and Enter: 100 percent of the actions with a signal ask. A signal is an accessible name on the pattern list, a protected `autocomplete` field in the form, a protected path segment, or a focused node. An Enter or Space with no focus information must ask, and counts as a catch. A renamed button with no signal is a recorded limit (section 6, item 2.4), not a miss, and each run records it. False hits on the test pages: 1 (the newsletter button). A refusal with no prompt: under 100 ms (measured 5 to 60 ms). False hits of the download rule: 0. The download pause and the two-client case have no stand-in number.
 
+### 10.1 Test levels (decision of 2026-11-22)
+This section sets how many tests a new use case gets. It applies to the work from M2.2 on. The code and the tests of M1 and M2.1 stay as they are. The pass conditions of the table above do not change.
+
+Reason. Record (verified 2026-11-22, on 799f824, by a line count of the files in git and one run of `make test`):
+- The product code has 16,085 lines: 7,207 of Go in `cmd/` and `internal/`, and 8,878 in `extension/src/`.
+- The unit tests have 47,697 lines: 23,183 of Go and 24,514 of the extension.
+- The `test/` folder has 65,531 lines. 13,563 of them are tests of the test tools (the `_test.go` files of `test/gate`, `test/fakeext`, `test/fakechrome`, `test/fakeserver`, `test/server`, and `test/probe`).
+- `make test` takes 5 minutes 9 seconds. The package `test/acceptance` takes 195 seconds of that, and `cmd/lba` takes 82 seconds.
+- A use case of M2.1 can have tests at four levels: the extension unit test, the daemon test, the fake-extension test, and the gate row. A chain claim of M2.1 has a script, a verdict file, and tests of both (for example `cc4.sh`, `verdict_cc4.go`, `verdict_cc4_test.go`, and `m2_cc4_test.go`). This item is from the file names and sizes, not from a read of each file.
+
+Rules:
+1. **Two levels.** A new use case gets one unit test in each layer that holds its logic (the daemon in Go, the extension in TypeScript), and one gate row on a scratch Chrome. It gets no other test.
+2. **No new fake-side test.** A new use case gets no test through `test/fakeext` or `test/fakechrome`. Exception: a condition that a scratch Chrome cannot give on demand, for example a killed daemon, a socket fault, or a host that exits. That test uses the fakes that exist and adds no new fake.
+3. **Gate table.** The gate rows of a milestone part are data in one file: the call, the arguments, and the expected result. One runner reads all rows. A new chain claim adds rows. It adds no new script and no verdict file.
+4. **No tests of test tools.** New harness code, gate rows, and fakes get no tests of their own. The dry run (`GATE_DRY_RUN=1`) and the gate run find their faults. Exception: the runner of rule 3 gets one test that a row with a wrong result makes the run fail, so that a gate cannot pass falsely.
+5. **Fast target.** `make test-fast` runs only the unit tests of Go and of the extension. It does not run `test/acceptance` and it does not build the gate tools. The target time is less than 60 seconds (a target, not measured). The work on an issue uses `make test-fast`. `make test` runs one time before a merge.
+6. **No decrease for the safety tests.** T7, T24, and T25 run in full on a scratch Chrome. Each part of their pass conditions is a gate row. The decrease comes from the fake levels and from the tests of test tools, not from these rows.
+7. **Plans.** The plan of each milestone part cites this section. An issue that needs a test outside these rules gives the reason in its text.
+
 ## 11. Build or reuse
 Check these first. They exist and may cover P0. I know them from general knowledge, not from this session's research. Verify each before a decision.
 1. Playwright MCP.
@@ -453,6 +473,7 @@ Before M1: done on 2026-10-27. Go 1.27.3 is installed. The MCP SDK v1.8.0 has a 
       - **Guard, M2.1 only.** `act` runs only when the top page and the frame of the target are on a loopback host: `localhost`, `127.0.0.1`, or `[::1]`. On another host, it returns `site_not_allowed` with the source `builtin` and the fix "M2.1 acts only on local test pages." The read tools work on every site, as in M1. Reason: M2.1 has no site permission and no protected-action check. M2.2 removes the guard.
       - Tests: T4, T5, T17, T10 for the M2.1 calls, T18 with the bind prompt as the prompt, T20 for the M2.1 tools, and the popup case of T22. Fill in the M2.1 rows of section 18.1.
    2. **M2.2, safety.**
+      - Test levels (decision of 2026-11-22): section 10.1 applies to all M2.2 work, and the M2.2 plan cites it. M2.2 builds `make test-fast` (rule 5) and the gate table with its runner (rule 3) before the first use case.
       - The download test of section 6, item 2.1 comes first.
       - Site permissions (section 6, item 1): the prompt in the side panel and the extension window, progress notifications, and the repeat join (item 1.2).
       - Protected actions (section 6, item 2): the pattern list, R-form, R-url, the focused node check for Enter and Space, the sticky match and the target path (item 2.7), the target of a declined click (item 2.8), and downloads with `download_pending` (item 2.1).
@@ -462,7 +483,7 @@ Before M1: done on 2026-10-27. Go 1.27.3 is installed. The MCP SDK v1.8.0 has a 
       - The injection detector, `set_tab_mode`, and the high-risk categories (section 6, items 12.5 and 12.6).
       - `tab_add` (section 6, item 6.1). It is in M2.2 because it gives the agent a tab of the user.
       - Remove the M2.1 guard.
-      - Tests: T6, T7, T21, T24, T25, T26, T10 again with all M2 calls, T18 again with a site permission prompt, and T20 for the other P0 tools. Fill in the rest of section 18.1.
+      - Tests: T6, T7, T21, T24, T25, T26, T10 again with all M2 calls, T18 again with a site permission prompt, and T20 for the other P0 tools. T7, T24, and T25 run in full on a scratch Chrome (section 10.1, rule 6). Fill in the rest of section 18.1.
       - Result: the author can browse real pages safely.
 3. M3, client and model conformance: run T8, T9, and T23 through at least 2 clients and 2 models. LBA has no client-specific code. Report results per client and per model.
 4. M4, feature-complete prototype: the P1 tools, with `downloads_list` and `clipboard`. Tests T11 to T16, T22. Result: the author has a fully working prototype.
