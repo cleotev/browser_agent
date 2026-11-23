@@ -22,6 +22,11 @@ import (
 var allTools = []string{"act", "browser_launch", "browser_status", "find", "navigate", "page_text", "read_page",
 	"screenshot", "tab_close", "tab_list", "tab_open", "wait_for"}
 
+// contractOnly are the result_<tool> defs of spec 17.4 that have no tool in the
+// daemon yet. #247 moves hand_over and tab_add to allTools. secret_site is an
+// inner request and stays here.
+var contractOnly = []string{"hand_over", "secret_site", "tab_add"}
+
 // toolsWithout returns allTools without names.
 func toolsWithout(names ...string) []string {
 	return slices.DeleteFunc(slices.Clone(allTools), func(n string) bool { return slices.Contains(names, n) })
@@ -64,8 +69,8 @@ func TestToolNames(t *testing.T) {
 		}
 	}
 	slices.Sort(defs)
-	if !slices.Equal(defs, allTools) {
-		t.Errorf("result defs of the schema = %v, want %v", defs, allTools)
+	if want := slices.Sorted(slices.Values(slices.Concat(allTools, contractOnly))); !slices.Equal(defs, want) {
+		t.Errorf("result defs of the schema = %v, want allTools and contractOnly = %v", defs, want)
 	}
 }
 

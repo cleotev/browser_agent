@@ -3,10 +3,15 @@
 
 import type {
   ActAction,
+  Category,
   ControlBindPrompt,
+  ErrorSource,
   EventBindResult,
   EventHelloDaemon,
   Profile,
+  PromptKind,
+  PromptRule,
+  ProtocolError,
 } from "./proto.js";
 
 export const STORAGE_KEYS = {
@@ -25,6 +30,17 @@ export const STORAGE_KEYS = {
   stopped: "stopped",
   shortcut: "shortcut",
   dialogTabs: "dialog_tabs",
+  // M2.2 (spec 17.4, Storage). siteAlways and categoryAllow are in chrome.storage.local.
+  // The others are in chrome.storage.session. No code reads or writes them yet.
+  siteAlways: "site_always",
+  categoryAllow: "category_allow",
+  siteSession: "site_session",
+  grants: "grants",
+  tabSafety: "tab_safety",
+  declinedTargets: "declined_targets",
+  secretAttempts: "secret_attempts",
+  heldDownloads: "held_downloads",
+  categoryState: "category_state",
 } as const;
 
 // What the badge reads, and so the keys whose change repaints it. The other keys
@@ -178,6 +194,77 @@ export type Prompts = Record<string, PromptRecord>; // By browser id.
 // text: only the panel shows it.
 type DialogTabs = Record<string, string>;
 
+// The value types of the M2.2 keys (spec 17.4, Storage). A value is JSON, so each one
+// is a list or a plain object, and a tab id is a string key.
+
+// One entry of `grants`: a once grant, or a kept decline.
+export interface KeptAnswer {
+  client: string;
+  key: string; // The prompt key.
+  call: string; // The hash of the call.
+  until: number; // 120 seconds after the answer.
+  // The `grant` of the response.
+  kind: PromptKind;
+  rules: PromptRule[];
+  source: ErrorSource;
+  site?: string;
+  pick?: number; // Only the grant of a tab_add prompt.
+  error?: ProtocolError; // Only a kept decline: the error that the repeat gets.
+}
+
+export interface NodeKey {
+  frame?: string;
+  node: number;
+}
+
+// The three surface fields are the surface of the injection alert, as in Handover.
+// Only a mode with the reason injection has them.
+export interface TabMode {
+  mode: "ask_each";
+  reason: string;
+  match?: string;
+  host?: string;
+  source: ErrorSource;
+  surface?: "panel" | "window";
+  panel_window_id?: number;
+  window_closed?: boolean;
+}
+
+export interface Handover {
+  kind: "captcha" | "request";
+  client: string;
+  host: string;
+  reason?: string;
+  since: number;
+  surface: "panel" | "window";
+  panel_window_id?: number;
+  window_closed?: boolean;
+}
+
+export interface TabSafety {
+  state: "agent" | "user";
+  mode: TabMode | null;
+  sticky: NodeKey[];
+  masked: NodeKey[];
+  handover?: Handover;
+  cleared?: boolean;
+  secret_typed?: boolean; // The tab got a type_secret.
+  history_move?: boolean; // The last top navigation was a history move.
+}
+
+export type SiteKeys = string[]; // site_always (local) and site_session.
+export type CategoryAllow = Category[]; // category_allow (local).
+export type DeclinedTargets = string[]; // The scheme, host, port, and path of a URL, with no query.
+export type SecretAttempts = Record<string, number>; // By site key.
+export interface HeldDownload {
+  tab_id: number;
+  client: string;
+  prompt: string;
+}
+export type HeldDownloads = Record<string, HeldDownload>; // By download id.
+export type CategoryStateValue = "ask" | "allowed" | "blocked_user" | "blocked_organization";
+export type CategoryState = Record<string, CategoryStateValue>; // By category id.
+
 export interface BadgeInputs {
   sets: TabSets;
   gone: string[];
@@ -199,6 +286,16 @@ interface SessionItems {
   [STORAGE_KEYS.stopped]: StopState;
   [STORAGE_KEYS.shortcut]: string;
   [STORAGE_KEYS.dialogTabs]: DialogTabs;
+  // The M2.2 session keys (spec 17.4, Storage). These names are written out and not as
+  // [STORAGE_KEYS.x]: until the first reader lands, a search for STORAGE_KEYS.<name> must
+  // find nothing, and after that it finds only readers and writers.
+  site_session: SiteKeys;
+  grants: KeptAnswer[];
+  tab_safety: Record<string, TabSafety>;
+  declined_targets: DeclinedTargets;
+  secret_attempts: SecretAttempts;
+  held_downloads: HeldDownloads;
+  category_state: CategoryState;
 }
 
 export type PanelInputs = Partial<Pick<SessionItems, (typeof PANEL_KEYS)[number]>>;

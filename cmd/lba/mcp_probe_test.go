@@ -551,9 +551,9 @@ func TestChainArgsReachEnvelopeAndOneBlockLeaves(t *testing.T) {
 
 // TestChainActArgsReachEnvelopeWithQuietMS is the hop test of the ## Chain of #124.
 // lba mcp gets a tools/call of act with only tab_id, action, and ref, and hands the
-// host a request envelope of protocol 2 with the same args and quiet_ms added. The
-// root has no config file, so quiet_ms is the default 1500. It fails if quiet_ms is
-// dropped or any arg changes.
+// host a request envelope of the current protocol with the same args and quiet_ms
+// added. The root has no config file, so quiet_ms is the default 1500. It fails if
+// quiet_ms is dropped or any arg changes.
 func TestChainActArgsReachEnvelopeWithQuietMS(t *testing.T) {
 	root := newRoot(t)
 	ext := startExt(t, root, nil)
@@ -568,8 +568,8 @@ func TestChainActArgsReachEnvelopeWithQuietMS(t *testing.T) {
 		t.Fatalf("tools sent = %v, want tab_open and act", toolsSent(ext))
 	}
 	req := reqs[1]
-	if req.V != 2 {
-		t.Errorf("v = %d, want 2", req.V)
+	if req.V != proto.ProtocolVersion {
+		t.Errorf("v = %d, want %d", req.V, proto.ProtocolVersion)
 	}
 	if req.Tool != "act" {
 		t.Errorf("tool = %q, want act", req.Tool)
@@ -615,8 +615,8 @@ func TestChainM21ToolsReachEnvelope(t *testing.T) {
 		if c.quiet {
 			want["quiet_ms"] = json.Number("1500")
 		}
-		if req.V != 2 || req.Tool != c.tool {
-			t.Errorf("call %d: v = %d, tool = %q, want 2 and %s", i+2, req.V, req.Tool, c.tool)
+		if req.V != proto.ProtocolVersion || req.Tool != c.tool {
+			t.Errorf("call %d: v = %d, tool = %q, want %d and %s", i+2, req.V, req.Tool, proto.ProtocolVersion, c.tool)
 		}
 		if got := sentArgs(t, req); !reflect.DeepEqual(got, want) {
 			t.Errorf("call %d %s: args = %s, want %v", i+2, c.tool, req.Args, want)

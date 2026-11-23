@@ -5,6 +5,7 @@
     { "$ref": "#/$defs/request" },
     { "$ref": "#/$defs/response_ok" },
     { "$ref": "#/$defs/response_error" },
+    { "$ref": "#/$defs/response_prompt" },
     { "$ref": "#/$defs/control_ping" },
     { "$ref": "#/$defs/control_set_tab_mode" },
     { "$ref": "#/$defs/control_bind_prompt" },
@@ -19,13 +20,14 @@
     { "$ref": "#/$defs/event_captcha_detected" },
     { "$ref": "#/$defs/event_user_done" },
     { "$ref": "#/$defs/event_download_pending" },
-    { "$ref": "#/$defs/event_download_done" }
+    { "$ref": "#/$defs/event_download_done" },
+    { "$ref": "#/$defs/event_prompt_result" }
   ],
   "$defs": {
     "version": {
-      "description": "Spec 17.3 (Protocol): 2 on every link. 1 (M1) fails. A later value passes, so that a message of a later build reaches the version compare.",
+      "description": "Spec 17.4 (Protocol): 3 on every link. 1 (M1) and 2 (M2.1) fail. A later value passes, so that a message of a later build reaches the version compare.",
       "type": "integer",
-      "minimum": 2
+      "minimum": 3
     },
     "id": { "type": "string", "minLength": 1 },
     "client": { "type": "string", "minLength": 1 },
@@ -75,7 +77,8 @@
         "bind_declined",
         "navigate_failed",
         "cdp_error",
-        "stopped"
+        "stopped",
+        "declined"
       ]
     },
     "error_source": { "enum": ["builtin", "user", "organization"] },
@@ -157,7 +160,11 @@
           "type": "array",
           "items": { "$ref": "#/$defs/page_match" }
         },
-        "dialog": { "$ref": "#/$defs/page_dialog" }
+        "dialog": { "$ref": "#/$defs/page_dialog" },
+        "injection_match": {
+          "description": "Spec 17.4 (Injection): only the daemon sets it, in the MCP result, with injection_suspected.",
+          "$ref": "#/$defs/match_text"
+        }
       },
       "dependentRequired": { "skipped_editable": ["text"] }
     },
@@ -230,6 +237,124 @@
       "type": "array",
       "items": { "$ref": "#/$defs/group_item" }
     },
+    "prompt_id": { "type": "string", "minLength": 1 },
+    "prompt_kind": { "enum": ["site", "protected", "download", "tab_add"] },
+    "prompt_rule": {
+      "enum": ["site", "pattern", "sticky", "r_form", "r_url", "target_path", "declined_target", "no_focus", "ask_each", "download", "tab_add"]
+    },
+    "prompt_choice": { "enum": ["once", "session", "always"] },
+    "prompt_fields": {
+      "description": "Spec 17.4 (Response with a prompt): the fields of prompt and of grant. site is absent only for the kind tab_add.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "rules", "source"],
+      "properties": {
+        "id": { "$ref": "#/$defs/prompt_id" },
+        "kind": { "$ref": "#/$defs/prompt_kind" },
+        "rules": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/prompt_rule" },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "source": { "$ref": "#/$defs/error_source" },
+        "site": { "type": "string", "minLength": 1 }
+      },
+      "if": { "type": "object", "properties": { "kind": { "const": "tab_add" } }, "required": ["kind"] },
+      "then": { "type": "object", "properties": { "site": false } },
+      "else": { "type": "object", "properties": { "site": true }, "required": ["site"] }
+    },
+    "prompt": {
+      "description": "Spec 17.4 (Response with a prompt): the prompt fields with the id of the prompt.",
+      "type": "object",
+      "$ref": "#/$defs/prompt_fields",
+      "properties": { "id": true },
+      "required": ["id"]
+    },
+    "grant": {
+      "description": "Spec 17.4 (Grant and kept answer): the prompt fields with no id, on a response that ran on a grant or that a kept answer gave.",
+      "type": "object",
+      "$ref": "#/$defs/prompt_fields",
+      "properties": { "id": false }
+    },
+    "match_text": {
+      "description": "Spec 17.4 (Injection): the matched text, 1 to 200 code points. Both validators and both sides count code points (ruling R5).",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "list_source": { "enum": ["user", "organization"] },
+    "list_text": {
+      "description": "Spec 17.4 (Policy files): one text of a list item. The schema holds 100 characters as the outer bound, and the daemon checks 100 bytes (A6, A32).",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100
+    },
+    "category": { "enum": ["financial", "adult", "piracy"] },
+    "lists": {
+      "description": "Spec 17.4 (Policy files): the user and organization entries of the daemon hello. {} is valid.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "block": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["host", "source"],
+            "properties": { "host": { "$ref": "#/$defs/list_text" }, "path": { "$ref": "#/$defs/list_text" }, "source": { "$ref": "#/$defs/list_source" } }
+          }
+        },
+        "names": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["text", "source"],
+            "properties": { "text": { "$ref": "#/$defs/list_text" }, "source": { "$ref": "#/$defs/list_source" } }
+          }
+        },
+        "autocomplete": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["value", "source"],
+            "properties": { "value": { "$ref": "#/$defs/list_text" }, "source": { "$ref": "#/$defs/list_source" } }
+          }
+        },
+        "paths": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["segment", "source"],
+            "properties": { "segment": { "$ref": "#/$defs/list_text" }, "source": { "$ref": "#/$defs/list_source" } }
+          }
+        },
+        "block_categories": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["category", "source"],
+            "properties": { "category": { "$ref": "#/$defs/category" }, "source": { "$ref": "#/$defs/list_source" } }
+          }
+        },
+        "category_sites": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["category", "site", "source"],
+            "properties": { "category": { "$ref": "#/$defs/category" }, "site": { "$ref": "#/$defs/list_text" }, "source": { "$ref": "#/$defs/list_source" } }
+          }
+        }
+      }
+    },
+    "policy_status": { "enum": ["none", "ok", "unsafe", "too_large"] },
+    "count": { "type": "integer", "minimum": 0 },
+    "download_answer": { "enum": ["allowed", "declined"] },
 
     "request": {
       "type": "object",
@@ -257,7 +382,14 @@
         "ok": { "const": true },
         "result": { "type": "object" },
         "cdp": { "$ref": "#/$defs/cdp" },
-        "masked": { "$ref": "#/$defs/masked" }
+        "masked": { "$ref": "#/$defs/masked" },
+        "prompt": {
+          "description": "Spec 17.4 (Response with a prompt, item 1): the action ran and an answer is owed. Only a download gives this form.",
+          "type": "object",
+          "$ref": "#/$defs/prompt",
+          "properties": { "kind": { "const": "download" } }
+        },
+        "grant": { "$ref": "#/$defs/grant" }
       }
     },
     "response_error": {
@@ -272,6 +404,23 @@
         "ok": { "const": false },
         "error": { "$ref": "#/$defs/error" },
         "page": { "$ref": "#/$defs/failure_page" },
+        "cdp": { "$ref": "#/$defs/cdp" },
+        "masked": { "$ref": "#/$defs/masked" },
+        "grant": { "$ref": "#/$defs/grant" }
+      }
+    },
+    "response_prompt": {
+      "description": "Spec 17.4 (Response with a prompt): the action did not run and an answer is owed. It has prompt, and no error, no page, and no grant.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["v", "type", "ok", "id", "prompt"],
+      "properties": {
+        "v": { "$ref": "#/$defs/version" },
+        "id": { "$ref": "#/$defs/id" },
+        "client": { "$ref": "#/$defs/client" },
+        "type": { "const": "response" },
+        "ok": { "const": false },
+        "prompt": { "$ref": "#/$defs/prompt" },
         "cdp": { "$ref": "#/$defs/cdp" },
         "masked": { "$ref": "#/$defs/masked" }
       }
@@ -301,10 +450,12 @@
         "args": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["tab_id", "mode"],
+          "required": ["tab_id", "mode", "reason", "match"],
           "properties": {
             "tab_id": { "$ref": "#/$defs/tab_id" },
-            "mode": { "type": "string", "minLength": 1 }
+            "mode": { "const": "ask_each" },
+            "reason": { "const": "injection" },
+            "match": { "$ref": "#/$defs/match_text" }
           }
         }
       }
@@ -360,7 +511,7 @@
         "protocol_version": { "$ref": "#/$defs/version" },
         "client_name": { "$ref": "#/$defs/client_name" },
         "client_path": { "type": "string" },
-        "lists": { "type": "object" },
+        "lists": { "$ref": "#/$defs/lists" },
         "label": { "type": ["string", "null"] },
         "profile_directory": { "type": ["string", "null"] },
         "paired": { "type": "boolean" },
@@ -458,7 +609,7 @@
     "event_captcha_detected": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["v", "type", "name", "tab_id"],
+      "required": ["v", "type", "name", "client", "tab_id"],
       "properties": {
         "v": { "$ref": "#/$defs/version" },
         "client": { "$ref": "#/$defs/client" },
@@ -470,7 +621,7 @@
     "event_user_done": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["v", "type", "name", "tab_id"],
+      "required": ["v", "type", "name", "client", "tab_id"],
       "properties": {
         "v": { "$ref": "#/$defs/version" },
         "client": { "$ref": "#/$defs/client" },
@@ -504,6 +655,41 @@
         "answer": { "enum": ["allowed", "declined"] }
       }
     },
+    "event_prompt_result": {
+      "description": "Spec 17.4 (The answer): the answer to a prompt. It has no client, so the host sends it to every daemon. prompt is the id. allow has no error. Only an allow has choice. stopped has the error stopped with the source builtin. A decline can have no error: that is the form of a download prompt.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["v", "type", "name", "prompt", "answer"],
+      "properties": {
+        "v": { "$ref": "#/$defs/version" },
+        "type": { "const": "event" },
+        "name": { "const": "prompt_result" },
+        "prompt": { "$ref": "#/$defs/prompt_id" },
+        "answer": { "enum": ["allow", "decline", "stopped"] },
+        "choice": { "$ref": "#/$defs/prompt_choice" },
+        "error": { "$ref": "#/$defs/error" }
+      },
+      "allOf": [
+        {
+          "if": { "type": "object", "properties": { "answer": { "const": "allow" } }, "required": ["answer"] },
+          "then": { "type": "object", "properties": { "error": false } },
+          "else": { "type": "object", "properties": { "choice": false } }
+        },
+        {
+          "if": { "type": "object", "properties": { "answer": { "const": "stopped" } }, "required": ["answer"] },
+          "then": {
+            "type": "object",
+            "required": ["error"],
+            "properties": {
+              "error": {
+                "type": "object",
+                "properties": { "code": { "const": "stopped" }, "source": { "const": "builtin" } }
+              }
+            }
+          }
+        }
+      ]
+    },
 
     "fields_browser_status": {
       "type": "object",
@@ -514,14 +700,23 @@
         "protocol_version": { "$ref": "#/$defs/version" },
         "extension_version": { "type": "string" },
         "group": { "$ref": "#/$defs/group" },
-        "permissions": { "const": "loopback only (M2.1)" },
+        "permissions": { "enum": ["loopback only (M2.1)", "site permissions (M2.2)"] },
+        "user_policy": { "$ref": "#/$defs/policy_status" },
+        "organization_policy": { "$ref": "#/$defs/policy_status" },
+        "user_policy_rules": { "$ref": "#/$defs/count" },
+        "user_policy_skipped": { "$ref": "#/$defs/count" },
+        "organization_policy_rules": { "$ref": "#/$defs/count" },
+        "organization_policy_skipped": { "$ref": "#/$defs/count" },
         "started": { "type": "boolean" },
         "stopped": { "type": "boolean" }
       }
     },
     "fields_tab_open": {
       "type": "object",
-      "additionalProperties": false
+      "additionalProperties": false,
+      "properties": {
+        "download": { "$ref": "#/$defs/download_answer" }
+      }
     },
     "fields_tab_close": {
       "type": "object",
@@ -556,7 +751,8 @@
       "required": ["status", "method"],
       "properties": {
         "status": { "const": "complete" },
-        "method": { "enum": ["direct", "history", "link_click"] }
+        "method": { "enum": ["direct", "history", "link_click"] },
+        "download": { "$ref": "#/$defs/download_answer" }
       }
     },
     "fields_page_text": {
@@ -597,7 +793,8 @@
         "more_cursor": { "$ref": "#/$defs/more_cursor" },
         "method": { "enum": ["fallback", "keys", "script"] },
         "new_tab": { "$ref": "#/$defs/tab_id" },
-        "dialog": { "$ref": "#/$defs/dialog_type" }
+        "dialog": { "$ref": "#/$defs/dialog_type" },
+        "download": { "$ref": "#/$defs/download_answer" }
       }
     },
     "fields_screenshot": {
@@ -622,6 +819,27 @@
         "met": { "type": "boolean" },
         "waited_ms": { "type": "integer", "minimum": 0 },
         "generation": { "$ref": "#/$defs/generation" }
+      }
+    },
+    "fields_hand_over": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["state"],
+      "properties": {
+        "state": { "const": "user" }
+      }
+    },
+    "fields_tab_add": {
+      "type": "object",
+      "additionalProperties": false
+    },
+    "fields_secret_site": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["top_site", "frame_site"],
+      "properties": {
+        "top_site": { "type": "string", "minLength": 1 },
+        "frame_site": { "type": "string", "minLength": 1 }
       }
     },
 
@@ -748,6 +966,36 @@
         "tab_id": { "$ref": "#/$defs/tab_id" },
         "page": { "$ref": "#/$defs/page" },
         "result": { "$ref": "#/$defs/fields_wait_for" }
+      }
+    },
+    "result_hand_over": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tab_id", "page", "result"],
+      "properties": {
+        "tab_id": { "$ref": "#/$defs/tab_id" },
+        "page": { "$ref": "#/$defs/page" },
+        "result": { "$ref": "#/$defs/fields_hand_over" }
+      }
+    },
+    "result_tab_add": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tab_id", "page", "result"],
+      "properties": {
+        "tab_id": { "$ref": "#/$defs/tab_id" },
+        "page": { "$ref": "#/$defs/page" },
+        "result": { "$ref": "#/$defs/fields_tab_add" }
+      }
+    },
+    "result_secret_site": {
+      "description": "Spec 17.4 (Secrets, ruling R2): the inner request secret_site. It has no page.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tab_id", "result"],
+      "properties": {
+        "tab_id": { "$ref": "#/$defs/tab_id" },
+        "result": { "$ref": "#/$defs/fields_secret_site" }
       }
     }
   }
