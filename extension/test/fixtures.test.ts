@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import {
+  CATEGORIES,
   CONTROL_NAMES,
   DETACH_REASONS,
   DIALOG_TYPES,
@@ -10,6 +11,10 @@ import {
   ERROR_SOURCES,
   EVENT_NAMES,
   ITEM_STATES,
+  LIST_SOURCES,
+  PROMPT_CHOICES,
+  PROMPT_KINDS,
+  PROMPT_RULES,
   PROTOCOL_VERSION,
 } from "../dist/proto.js";
 import {
@@ -171,6 +176,26 @@ test("DIALOG_TYPES equals the schema enum", () => {
 test("ITEM_STATES equals the schema enum in order", () => {
   const states = readJson(join(SCHEMA_DIR, MESSAGES)).$defs.item_state.items.enum;
   assert.deepEqual([...ITEM_STATES], states);
+});
+
+test("PROMPT_KINDS equals the schema enum in order", () => {
+  assert.deepEqual([...PROMPT_KINDS], schemaEnum("prompt_kind"));
+});
+
+test("PROMPT_RULES equals the schema enum in order", () => {
+  assert.deepEqual([...PROMPT_RULES], schemaEnum("prompt_rule"));
+});
+
+test("PROMPT_CHOICES equals the schema enum in order", () => {
+  assert.deepEqual([...PROMPT_CHOICES], schemaEnum("prompt_choice"));
+});
+
+test("LIST_SOURCES equals the schema enum in order", () => {
+  assert.deepEqual([...LIST_SOURCES], schemaEnum("list_source"));
+});
+
+test("CATEGORIES equals the schema enum in order", () => {
+  assert.deepEqual([...CATEGORIES], schemaEnum("category"));
 });
 
 test("EVENT_NAMES match the event forms", () => {

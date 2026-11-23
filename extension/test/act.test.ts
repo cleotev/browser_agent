@@ -11,6 +11,7 @@
 
 import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
+import { PROTOCOL_VERSION } from "../dist/proto.js";
 import { buttons, byFrame, FRAME_URL, node, PAGE_URL, prop, root, rootAt, SAME_URL, type SessionTree, setTrees, type Shape, TREE } from "./ax_trees.ts";
 import {
   answered,
@@ -1616,7 +1617,7 @@ test("UC34 a Cancel in the release wait of a Stop still sends its debugger_detac
 
   const detached = run.port.posted.filter((frame) => frame.type === "event" && frame.name === "debugger_detached");
   assert.deepEqual(detached, [
-    { v: 2, type: "event", name: "debugger_detached", client: CLIENT, tab_ids: [TAB], reason: "canceled_by_user" },
+    { v: PROTOCOL_VERSION, type: "event", name: "debugger_detached", client: CLIENT, tab_ids: [TAB], reason: "canceled_by_user" },
   ]);
   assert.deepEqual(run.chrome.debugger.loggedTabs("detach"), [], "Stop found no link to detach");
 });

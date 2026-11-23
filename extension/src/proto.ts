@@ -1,7 +1,7 @@
 // Envelope types of the inner links, written by hand from
 // schema/messages.schema.json. The tests in test/ compare them with the schema.
 
-export const PROTOCOL_VERSION = 2;
+export const PROTOCOL_VERSION = 3;
 
 export const ERROR_CODES = [
   "no_browser",
@@ -37,6 +37,7 @@ export const ERROR_CODES = [
   "navigate_failed",
   "cdp_error",
   "stopped",
+  "declined",
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];
 
@@ -89,13 +90,44 @@ export const EVENT_NAMES = [
   "download_pending",
   "download_done",
   "bind_pick",
+  "prompt_result",
 ] as const;
 export type EventName = (typeof EVENT_NAMES)[number];
 
 export const CONTROL_NAMES = ["ping", "set_tab_mode", "bind_prompt"] as const;
 export type ControlName = (typeof CONTROL_NAMES)[number];
 
-// `v` is `number`, not the literal 2: the schema takes any integer of 2 or more,
+// The prompt of a response and the grant (spec 17.4, Response with a prompt).
+export const PROMPT_KINDS = ["site", "protected", "download", "tab_add"] as const;
+export type PromptKind = (typeof PROMPT_KINDS)[number];
+
+export const PROMPT_RULES = [
+  "site",
+  "pattern",
+  "sticky",
+  "r_form",
+  "r_url",
+  "target_path",
+  "declined_target",
+  "no_focus",
+  "ask_each",
+  "download",
+  "tab_add",
+] as const;
+export type PromptRule = (typeof PROMPT_RULES)[number];
+
+export const PROMPT_CHOICES = ["once", "session", "always"] as const;
+export type PromptChoice = (typeof PROMPT_CHOICES)[number];
+
+// The sources of a policy list item: no built-in entry is on the wire (spec 17.4,
+// Policy files).
+export const LIST_SOURCES = ["user", "organization"] as const;
+export type ListSource = (typeof LIST_SOURCES)[number];
+
+export const CATEGORIES = ["financial", "adult", "piracy"] as const;
+export type Category = (typeof CATEGORIES)[number];
+
+// `v` is `number`, not the literal 3: the schema takes any integer of 3 or more,
 // so that a message from a later build reaches the version compare.
 interface Base {
   v: number;
@@ -118,6 +150,25 @@ export interface ProtocolError {
   source: ErrorSource;
 }
 
+// `site` is absent only for the kind tab_add (spec 17.4, Response with a prompt).
+type PromptFields = { rules: PromptRule[]; source: ErrorSource } & (
+  | { kind: "tab_add"; site?: never }
+  | { kind: Exclude<PromptKind, "tab_add">; site: string }
+);
+// A grant is the prompt fields with no id (spec 17.4, Grant and kept answer).
+export type Grant = PromptFields & { id?: never };
+export type Prompt = PromptFields & { id: string };
+
+// The typed lists of the daemon hello (spec 17.4, Policy files). {} is valid.
+export interface Lists {
+  block?: { host: string; path?: string; source: ListSource }[];
+  names?: { text: string; source: ListSource }[];
+  autocomplete?: { value: string; source: ListSource }[];
+  paths?: { segment: string; source: ListSource }[];
+  block_categories?: { category: Category; source: ListSource }[];
+  category_sites?: { category: Category; site: string; source: ListSource }[];
+}
+
 export interface Request extends Base {
   type: "request";
   id: string;
@@ -133,6 +184,8 @@ export interface ResponseOk extends Base {
   result: Record<string, unknown>;
   cdp?: string[];
   masked?: boolean;
+  prompt?: Prompt;
+  grant?: Grant;
 }
 
 export interface PageCover {
@@ -160,6 +213,18 @@ export interface ResponseError extends Base {
   page?: FailurePage;
   cdp?: string[];
   masked?: boolean;
+  grant?: Grant;
+}
+
+// ok: false with a prompt: the action did not run and an answer is owed (spec 17.4,
+// Response with a prompt).
+export interface ResponsePrompt extends Base {
+  type: "response";
+  ok: false;
+  id: string;
+  prompt: Prompt;
+  cdp?: string[];
+  masked?: boolean;
 }
 
 export interface ControlPing extends ControlBase {
@@ -168,7 +233,7 @@ export interface ControlPing extends ControlBase {
 
 export interface ControlSetTabMode extends ControlBase {
   name: "set_tab_mode";
-  args: { tab_id: number; mode: string };
+  args: { tab_id: number; mode: "ask_each"; reason: "injection"; match: string };
 }
 
 export interface ControlBindPrompt extends ControlBase {
@@ -200,7 +265,7 @@ interface EventHelloDaemonBase extends EventBase {
   protocol_version: number;
   client_name: string;
   client_path: string;
-  lists: Record<string, unknown>;
+  lists: Lists;
   profiles?: Profile[];
 }
 
@@ -256,11 +321,13 @@ export interface EventGroupLost extends EventBase {
 
 export interface EventCaptchaDetected extends EventBase {
   name: "captcha_detected";
+  client: string;
   tab_id: number;
 }
 
 export interface EventUserDone extends EventBase {
   name: "user_done";
+  client: string;
   tab_id: number;
 }
 
@@ -277,11 +344,28 @@ export interface EventDownloadDone extends EventBase {
   answer: "allowed" | "declined";
 }
 
+// prompt_result goes to every daemon, so it has no client (spec 17.4, The answer).
+// allow has no error. stopped has the error stopped with the source builtin.
+interface EventPromptResultBase {
+  v: number;
+  type: "event";
+  name: "prompt_result";
+  prompt: string;
+  choice?: PromptChoice;
+}
+export type EventPromptResult = EventPromptResultBase &
+  (
+    | { answer: "allow"; error?: never }
+    | { answer: "decline"; error?: ProtocolError }
+    | { answer: "stopped"; error: ProtocolError & { code: "stopped"; source: "builtin" } }
+  );
+
 // Keys are the exact $defs names of the schema, so a test can tie each form to it.
 export interface EnvelopeForms {
   request: Request;
   response_ok: ResponseOk;
   response_error: ResponseError;
+  response_prompt: ResponsePrompt;
   control_ping: ControlPing;
   control_set_tab_mode: ControlSetTabMode;
   control_bind_prompt: ControlBindPrompt;
@@ -297,6 +381,15 @@ export interface EnvelopeForms {
   event_user_done: EventUserDone;
   event_download_pending: EventDownloadPending;
   event_download_done: EventDownloadDone;
+  event_prompt_result: EventPromptResult;
 }
 
-export type Envelope = EnvelopeForms[keyof EnvelopeForms];
+// ResponseError and ResponsePrompt share type and ok, so no discriminant tells them
+// apart. The union forbids the keys of the other form, so a response has error or
+// prompt and never both, and a prompt has no page and no grant. The forms themselves
+// keep the exact keys of the schema.
+type OtherForms = Exclude<EnvelopeForms[keyof EnvelopeForms], ResponseError | ResponsePrompt>;
+export type Envelope =
+  | OtherForms
+  | (ResponseError & { prompt?: never })
+  | (ResponsePrompt & { error?: never; page?: never; grant?: never });
