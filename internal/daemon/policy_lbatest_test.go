@@ -5,6 +5,7 @@ package daemon
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -389,7 +390,7 @@ func TestAuditStatusPolicyKeys(t *testing.T) {
 	wantEnd(t, end, proto.CodeNoBrowser, nil)
 	wantEndPolicy(t, end, policyStatus{User: policy.StatusOK, Organization: policy.StatusNone, UserRules: 6, UserSkipped: 4})
 	wantKeys := slices.Sorted(slices.Values(slices.Concat(endKeys, policyKeys)))
-	if got := sortedKeys(end); !slices.Equal(got, wantKeys) {
+	if got := slices.Sorted(maps.Keys(end)); !slices.Equal(got, wantKeys) {
 		t.Errorf("end keys = %v, want %v", got, wantKeys)
 	}
 
@@ -402,7 +403,7 @@ func TestAuditStatusPolicyKeys(t *testing.T) {
 	if last["tool"] != "tab_list" || last["event"] != "end" {
 		t.Fatalf("last line = %v", last)
 	}
-	if got := sortedKeys(last); !slices.Equal(got, endKeys) {
+	if got := slices.Sorted(maps.Keys(last)); !slices.Equal(got, endKeys) {
 		t.Errorf("tab_list end keys = %v, want %v", got, endKeys)
 	}
 }
@@ -431,14 +432,4 @@ func TestAuditStatusPolicyKeysOfRefusedCall(t *testing.T) {
 	}
 	wantRefusal(t, mcpCall(t, cs, "browser_status", ""), proto.CodeRepeatedFailure, proto.SourceBuiltin)
 	lastEnd(proto.CodeRepeatedFailure)
-}
-
-// sortedKeys returns the keys of line in order.
-func sortedKeys(line map[string]any) []string {
-	keys := make([]string, 0, len(line))
-	for k := range line {
-		keys = append(keys, k)
-	}
-	slices.Sort(keys)
-	return keys
 }

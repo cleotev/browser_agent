@@ -46,7 +46,7 @@ type callRecord struct {
 	NoCount bool // A handler sets it for a call that the loop breaker must skip.
 
 	// Policy is the six policy values. Only a browser_status call has it: newRecord
-	// sets it, and the handler sets it again to the values of its result.
+	// sets it, and the handler gives the same values in its result.
 	Policy *policyStatus
 }
 
@@ -156,11 +156,7 @@ func (r *callRecord) end(err error) audit.End {
 		Masked: r.Masked,
 		CDP:    r.CDP,
 	}
-	if p := r.Policy; p != nil {
-		e.UserPolicy, e.OrganizationPolicy = string(p.User), string(p.Organization)
-		e.UserPolicyRules, e.UserPolicySkipped = &p.UserRules, &p.UserSkipped
-		e.OrganizationPolicyRules, e.OrganizationPolicySkipped = &p.OrganizationRules, &p.OrganizationSkipped
-	}
+	e.Summary = r.Policy // Apart from the literal, so a new key of End does not move it.
 	return e
 }
 

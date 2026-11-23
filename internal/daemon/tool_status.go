@@ -31,12 +31,7 @@ type statusFields struct {
 	Permissions      string      `json:"permissions"`
 
 	// The six policy values, each always sent (spec 17.4, Policy files, item 8).
-	UserPolicy                policy.Status `json:"user_policy"`
-	OrganizationPolicy        policy.Status `json:"organization_policy"`
-	UserPolicyRules           int           `json:"user_policy_rules"`
-	UserPolicySkipped         int           `json:"user_policy_skipped"`
-	OrganizationPolicyRules   int           `json:"organization_policy_rules"`
-	OrganizationPolicySkipped int           `json:"organization_policy_skipped"`
+	policy.Summary
 
 	Started *bool `json:"started,omitempty"`
 	Stopped *bool `json:"stopped,omitempty"`
@@ -55,14 +50,15 @@ const toolStatus = "browser_status"
 
 func init() { toolOverrides[toolStatus] = (*Daemon).browserStatus }
 
-// browserStatus puts the policy values of its result on the call record, so the
-// audit end line and the result have the same values. newRecord put values there
-// at the start of the call, for a call that ends before this handler. No other
-// tool sets them.
+// browserStatus gives the policy values that newRecord put on the call record, so
+// the result and the audit end line of one call cannot differ. A call with no
+// record, as in a test of the handler alone, reads them from the daemon.
 func (d *Daemon) browserStatus(ctx context.Context, args checkedArgs, _ *mcp.CallToolRequest) toolOutcome {
-	p := d.policyNow().status
-	callFrom(ctx).Policy = &p
-	return statusOutcome(d.Call(ctx, toolStatus, args.Raw), nil, p)
+	p := callFrom(ctx).Policy
+	if p == nil {
+		p = new(d.policyNow().status)
+	}
+	return statusOutcome(d.Call(ctx, toolStatus, args.Raw), nil, *p)
 }
 
 // statusOutcome composes a browser_status reply. A nil started leaves that key out,
@@ -93,12 +89,7 @@ func statusOutcome(reply Reply, started *bool, p policyStatus) toolOutcome {
 		Group:            s.Group,
 		Permissions:      permissionsLoopback,
 
-		UserPolicy:                p.User,
-		OrganizationPolicy:        p.Organization,
-		UserPolicyRules:           p.UserRules,
-		UserPolicySkipped:         p.UserSkipped,
-		OrganizationPolicyRules:   p.OrganizationRules,
-		OrganizationPolicySkipped: p.OrganizationSkipped,
+		Summary: p,
 
 		Started: started,
 		Stopped: s.Stopped,

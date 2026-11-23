@@ -9,16 +9,8 @@ import (
 )
 
 // policyStatus is the six policy values of browser_status and of its audit end
-// line (spec 17.4, Policy files, item 8). A value names no file, no path, and no
-// item.
-type policyStatus struct {
-	User                policy.Status
-	Organization        policy.Status
-	UserRules           int
-	UserSkipped         int
-	OrganizationRules   int
-	OrganizationSkipped int
-}
+// line.
+type policyStatus = policy.Summary
 
 // policyState is what the daemon took from the two policy files at start. It
 // stays as it is until the daemon ends, but for dropLists.
@@ -45,8 +37,8 @@ func newPolicyState(user, organization policy.File) policyState {
 }
 
 // loadPolicy reads both policy files, once. A later edit of a file has no effect
-// until the client starts the daemon again. Only this log names a status with its
-// file, and it has no text of a file: no MCP result names a file or a path (spec
+// until the client starts the daemon again. The log says which file has which
+// status, and it has no text of a file. No MCP result names a file or a path (spec
 // 17, refusal text).
 func (d *Daemon) loadPolicy() {
 	user := policy.File{Status: policy.StatusUnsafe} // A path that fails is a file that cannot be read.

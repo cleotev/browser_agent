@@ -8,7 +8,6 @@
 package policy
 
 import (
-	"bytes"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -33,6 +32,18 @@ const (
 	MaxFileBytes = 1 << 20 // The whole file.
 )
 
+// Summary is the six policy values of browser_status and of its audit end line
+// (spec 17.4, Policy files, item 8). Both write it with these keys, so the two
+// cannot differ. A value names no file, no path, and no item.
+type Summary struct {
+	User                Status `json:"user_policy"`
+	Organization        Status `json:"organization_policy"`
+	UserRules           int    `json:"user_policy_rules"`
+	UserSkipped         int    `json:"user_policy_skipped"`
+	OrganizationRules   int    `json:"organization_policy_rules"`
+	OrganizationSkipped int    `json:"organization_policy_skipped"`
+}
+
 // File is the result of one policy file. A status other than StatusOK has no
 // list, no count, and no line.
 type File struct {
@@ -41,15 +52,15 @@ type File struct {
 	Skipped int         // The item lines that it left out.
 	Lists   proto.Lists // Each item has the source of the file.
 
-	// SkippedLines holds the 1-based line of each item that was left out, for the
-	// log. A log line names a line number and never the text of the file.
+	// SkippedLines holds the 1-based line of the first items that were left out,
+	// maxSkippedLines at most, for the log. A log line names a line number and
+	// never the text of the file.
 	SkippedLines []int
 }
 
 // The kinds of a section.
 const (
-	kindNone         = iota // Before the first section.
-	kindUnknown             // A "## " line with a name that is not a section.
+	kindUnknown      = iota // Before the first section, or a "## " line with a name that is not a section.
 	kindBlock               // ## Block
 	kindNames               // ## Ask names
 	kindAutocomplete        // ## Ask autocomplete
@@ -63,6 +74,8 @@ const (
 	itemPrefix     = "- "
 	categoryPrefix = "category "
 	byteOrderMark  = "\xef\xbb\xbf"
+
+	maxSkippedLines = 20 // A file of 1 MiB can leave out some 300,000 items.
 )
 
 // categories is the set of category names (spec 17.4, Policy files, item 2).
@@ -77,11 +90,10 @@ func Parse(data []byte, source proto.ErrorSource) File {
 		return File{Status: StatusTooLarge}
 	}
 	f := File{Status: StatusOK}
-	kind, category, items, number := kindNone, "", 0, 0
+	kind, category, items, number := kindUnknown, "", 0, 0
 	// Some editors put a byte order mark first, and the first line can be a section.
-	for raw := range bytes.SplitSeq(bytes.TrimPrefix(data, []byte(byteOrderMark)), []byte("\n")) {
+	for line := range strings.SplitSeq(strings.TrimPrefix(string(data), byteOrderMark), "\n") {
 		number++
-		line := string(raw)
 		if name, ok := strings.CutPrefix(line, sectionPrefix); ok {
 			kind, category = sectionOf(name)
 			continue
@@ -92,7 +104,7 @@ func Parse(data []byte, source proto.ErrorSource) File {
 		}
 		text = strings.TrimSpace(text)
 		taken := false
-		if kind != kindNone && kind != kindUnknown {
+		if kind != kindUnknown {
 			if kind == kindBlock || kind == kindCategory {
 				text = cutScheme(text)
 			}
@@ -104,8 +116,9 @@ func Parse(data []byte, source proto.ErrorSource) File {
 		if taken {
 			f.Rules++
 		} else {
-			f.Skipped++
-			f.SkippedLines = append(f.SkippedLines, number)
+			if f.Skipped++; len(f.SkippedLines) < maxSkippedLines {
+				f.SkippedLines = append(f.SkippedLines, number)
+			}
 		}
 	}
 	return f
@@ -136,19 +149,17 @@ func Merge(user, organization File) proto.Lists {
 }
 
 // SkippedText returns the line numbers of the items that f left out, for one log
-// line. It holds at most 20 numbers and the count of the rest.
+// line. It holds the first numbers and the count of the rest.
 func (f File) SkippedText() string {
-	const shown = 20
 	var b strings.Builder
 	for i, n := range f.SkippedLines {
-		if i == shown {
-			b.WriteString(" and " + strconv.Itoa(len(f.SkippedLines)-shown) + " more")
-			break
-		}
 		if i > 0 {
 			b.WriteString(", ")
 		}
 		b.WriteString(strconv.Itoa(n))
+	}
+	if more := f.Skipped - len(f.SkippedLines); more > 0 {
+		b.WriteString(" and " + strconv.Itoa(more) + " more")
 	}
 	return b.String()
 }
@@ -224,8 +235,6 @@ func addItem(l *proto.Lists, kind int, category, text string, source proto.Error
 			return false
 		}
 		l.BlockCategories = append(l.BlockCategories, proto.BlockCategoryItem{Category: name, Source: source})
-	default:
-		return false
 	}
 	return true
 }
@@ -291,10 +300,8 @@ func validHost(host string) bool {
 		}) {
 			return false
 		}
-		if name, port = host[:end+1], host[end+1:]; port == "" {
-			return true
-		}
-		return strings.HasPrefix(port, ":") && validPort(port[1:])
+		port := host[end+1:]
+		return port == "" || strings.HasPrefix(port, ":") && validPort(port[1:])
 	}
 	if i := strings.LastIndexByte(host, ':'); i >= 0 {
 		if name, port = host[:i], host[i+1:]; !validPort(port) {

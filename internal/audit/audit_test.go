@@ -18,6 +18,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/cleotev/browser_agent/internal/policy"
 	"github.com/cleotev/browser_agent/internal/proto"
 )
 
@@ -231,9 +232,7 @@ func TestEndLineKeys(t *testing.T) {
 // out also when it is 0, and a line with none set has none of the six.
 func TestEndPolicyKeys(t *testing.T) {
 	line := End{Head: testHead(EventEnd), Code: string(proto.CodeNoBrowser),
-		UserPolicy: "ok", OrganizationPolicy: "none",
-		UserPolicyRules: new(6), UserPolicySkipped: new(1),
-		OrganizationPolicyRules: new(0), OrganizationPolicySkipped: new(0)}
+		Summary: &policy.Summary{User: policy.StatusOK, Organization: policy.StatusNone, UserRules: 6, UserSkipped: 1}}
 	got, _ := encoded(t, line)
 	const want = `"cdp":null,"user_policy":"ok","organization_policy":"none","user_policy_rules":6,` +
 		`"user_policy_skipped":1,"organization_policy_rules":0,"organization_policy_skipped":0}`

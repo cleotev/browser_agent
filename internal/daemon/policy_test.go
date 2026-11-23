@@ -124,26 +124,11 @@ func TestDropLists(t *testing.T) {
 // each count also when it is 0, and a record with none has none.
 func TestRecordEndPolicy(t *testing.T) {
 	rec := &callRecord{Policy: &policyStatus{User: policy.StatusOK, Organization: policy.StatusNone, UserRules: 6, UserSkipped: 1}}
-	e := rec.end(nil)
-	if e.UserPolicy != "ok" || e.OrganizationPolicy != "none" {
-		t.Errorf("status = %q, %q", e.UserPolicy, e.OrganizationPolicy)
+	want := policyStatus{User: policy.StatusOK, Organization: policy.StatusNone, UserRules: 6, UserSkipped: 1}
+	if e := rec.end(nil); e.Summary == nil || *e.Summary != want {
+		t.Errorf("summary = %+v, want %+v", e.Summary, want)
 	}
-	for name, tt := range map[string]struct {
-		got  *int
-		want int
-	}{
-		"user_policy_rules":           {e.UserPolicyRules, 6},
-		"user_policy_skipped":         {e.UserPolicySkipped, 1},
-		"organization_policy_rules":   {e.OrganizationPolicyRules, 0},
-		"organization_policy_skipped": {e.OrganizationPolicySkipped, 0},
-	} {
-		if tt.got == nil || *tt.got != tt.want {
-			t.Errorf("%s = %v, want %d", name, tt.got, tt.want)
-		}
-	}
-	e = (&callRecord{}).end(nil)
-	if e.UserPolicy != "" || e.OrganizationPolicy != "" || e.UserPolicyRules != nil || e.UserPolicySkipped != nil ||
-		e.OrganizationPolicyRules != nil || e.OrganizationPolicySkipped != nil {
-		t.Errorf("a record with no policy value gave %+v", e)
+	if e := (&callRecord{}).end(nil); e.Summary != nil {
+		t.Errorf("a record with no policy value gave %+v", e.Summary)
 	}
 }

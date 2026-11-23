@@ -34,9 +34,9 @@ type helloFields struct {
 //
 // A hello that is too large with the policy lists goes out with empty lists, and
 // each file that had rules then shows too_large (spec 17.4, Policy files, item 7).
-// The limits of a file keep its lists far under that size, but a JSON escape can
-// make an item longer on the wire than in the file. So no hello is lost for its
-// size.
+// Two files at the limits fit in a hello, so this is for a hello that the other
+// fields make large too, such as a long profile list. A hello that is too large
+// with empty lists is still lost.
 func (d *Daemon) sendHello(l *link) {
 	l.helloMu.Lock()
 	defer l.helloMu.Unlock()
