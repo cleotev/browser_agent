@@ -1,0 +1,1 @@
+{"v": 3, "id": "<uuid>", "client": "<pid>", "type": "response", "ok": false, "error": {"code": "site_not_allowed", "message": "The user did not allow this site.", "fix": "Ask the user before you try this site again.", "source": "user"}}

@@ -26,6 +26,43 @@
             "name": { "const": "group_lost" },
             "tab_ids": { "$ref": "messages.schema.json#/$defs/tab_ids" }
           }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name", "tab_id"],
+          "properties": {
+            "name": { "const": "captcha_detected" },
+            "tab_id": { "$ref": "messages.schema.json#/$defs/tab_id" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name", "tab_id"],
+          "properties": {
+            "name": { "const": "user_done" },
+            "tab_id": { "$ref": "messages.schema.json#/$defs/tab_id" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name", "tab_id"],
+          "properties": {
+            "name": { "const": "download_pending" },
+            "tab_id": { "$ref": "messages.schema.json#/$defs/tab_id" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name", "tab_id", "answer"],
+          "properties": {
+            "name": { "const": "download_done" },
+            "tab_id": { "$ref": "messages.schema.json#/$defs/tab_id" },
+            "answer": { "$ref": "messages.schema.json#/$defs/download_answer" }
+          }
         }
       ]
     },
@@ -56,6 +93,10 @@
         "browser": { "$ref": "#/$defs/browser" },
         "tab_id": { "$ref": "messages.schema.json#/$defs/tab_id" },
         "page": { "$ref": "messages.schema.json#/$defs/page" },
+        "injection_suspected": {
+          "description": "Spec 17.4 (Injection): a tool field beside the header. Absent means no match. The matched text is page.injection_match.",
+          "const": true
+        },
         "result": {
           "anyOf": [
             { "$ref": "messages.schema.json#/$defs/fields_browser_status" },
@@ -68,7 +109,9 @@
             { "$ref": "messages.schema.json#/$defs/fields_find" },
             { "$ref": "messages.schema.json#/$defs/fields_act" },
             { "$ref": "#/$defs/screenshot_result" },
-            { "$ref": "messages.schema.json#/$defs/fields_wait_for" }
+            { "$ref": "messages.schema.json#/$defs/fields_wait_for" },
+            { "$ref": "messages.schema.json#/$defs/fields_hand_over" },
+            { "$ref": "messages.schema.json#/$defs/fields_tab_add" }
           ]
         }
       }

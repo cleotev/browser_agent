@@ -1,1 +1,1 @@
-{"v": 2, "type": "event", "name": "client_gone", "client": "<pid>"}
+{"v": 3, "type": "event", "name": "client_gone", "client": "<pid>"}
