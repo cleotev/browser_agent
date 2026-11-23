@@ -133,6 +133,12 @@ function toolCell(entry: CallEntry): string {
   return entry.action === undefined ? entry.tool : `${entry.tool} ${entry.action}`;
 }
 
+// The site cell of a `type_secret` row names the key too, as "example.com · Password"
+// (plan section 6, state V2). The row keeps its five cells.
+function siteCell(entry: CallEntry): string {
+  return entry.field === undefined ? entry.site : `${entry.site} · ${entry.field}`;
+}
+
 // The cells keep the M1 order and one text each, because the gates read them so, as
 // AXValue="act click". The class puts each cell in its place on the two lines (lba.css),
 // and the title holds the full value of a cell that ends in an ellipsis (#224).
@@ -141,7 +147,7 @@ function callRow(doc: Document, entry: CallEntry): HTMLElement {
     ["time", new Date(entry.started_at).toTimeString().slice(0, 8)],
     ["client", entry.client_name],
     ["tool", toolCell(entry)],
-    ["site", entry.site],
+    ["site", siteCell(entry)],
     ["status", entry.code ?? entry.status],
   ];
   const row = doc.createElement("tr");

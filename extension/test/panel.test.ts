@@ -384,6 +384,45 @@ test("#224 each log cell has the class of its place and a title with its full te
   assert.deepEqual(cells.map(({ nodes }) => nodes), texts.map((text) => [text]));
 });
 
+// Plan section 6, state V2: the row of a type_secret names the key in its site cell, and
+// keeps the five cells of #224. The entry holds the key name and never the value.
+test("V2 a log row with a field shows the site and the key name in the site cell and its title", async (t) => {
+  const { doc } = await panelWith(t, {
+    clients: { [CLIENT]: client("Claude Code", "/opt/homebrew/bin/claude", "Work") },
+    call_ring: [call("one", { client_name: "Claude Code", tool: "act", site: "example.com", field: "Password" })],
+  });
+  const cells = findAll(doc.body, "td");
+  const texts = ["09:07:03", "Claude Code", "act", "example.com · Password", "ok"];
+  assert.deepEqual(cells.map(({ className }) => className), ["time", "client", "tool", "site", "status"]);
+  assert.deepEqual(cells.map((cell) => cell.textContent), texts);
+  assert.deepEqual(cells.map((cell) => cell.getAttribute("title")), texts);
+  assert.deepEqual(cells.map(({ nodes }) => nodes), texts.map((text) => [text]));
+});
+
+test("V2 a log row with no field shows only the site", async (t) => {
+  const { doc } = await panelWith(t, { clients: HERMES, call_ring: [call("one")] });
+  assert.deepEqual(rows(doc), [["09:07:03", "hermes", "navigate", "a.example", "ok"]]);
+});
+
+// The ring gets the status `waiting` in #249. The status cell shows the status of an
+// entry with no code as it is, so it needs no change for it.
+test("V2 a log row with the status waiting shows waiting in the status cell", async (t) => {
+  const { doc } = await panelWith(t, {
+    clients: HERMES,
+    call_ring: [call("one", { status: "waiting", ended_at: null })],
+  });
+  assert.deepEqual(rows(doc), [["09:07:03", "hermes", "navigate", "a.example", "waiting"]]);
+});
+
+test("V2 the status cell shows each new code of M2.2", async (t) => {
+  const codes = ["site_not_allowed", "site_blocked", "protected_action_declined", "user_has_control", "declined"];
+  const { doc } = await panelWith(t, {
+    clients: HERMES,
+    call_ring: codes.map((code) => call(code, { status: "error", code })),
+  });
+  assert.deepEqual(rows(doc).map((row) => row[4]), codes.toReversed());
+});
+
 test("#224 the client path is one text in a bdi, with the class cut-start and the full path as title", async (t) => {
   const path = "/Users/someone/a/long/folder/name/that/does/not/fit/bin/hermes";
   const { doc } = await panelWith(t, { clients: { [CLIENT]: client("hermes", path, "Work") }, tab_sets: { [CLIENT]: [12] } });

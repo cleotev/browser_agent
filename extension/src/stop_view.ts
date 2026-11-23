@@ -41,8 +41,9 @@ function wide(doc: Document, text: string, className: string, type: StopMessage[
   return element;
 }
 
-// A 16 px warning triangle drawn with strokes, hidden from assistive technology.
-function warnIcon(doc: Document): SVGSVGElement {
+// A 16 px warning triangle drawn with strokes, hidden from assistive technology. The
+// warning line of a protected action prompt uses it too (prompt_kinds_view.ts).
+export function warnIcon(doc: Document): SVGSVGElement {
   const svg = doc.createElementNS(SVG_NS, "svg");
   const attributes = {
     width: "16",
