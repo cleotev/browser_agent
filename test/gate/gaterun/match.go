@@ -3,6 +3,7 @@
 package main
 
 import (
+	"encoding/json"
 	"reflect"
 	"strconv"
 	"strings"
@@ -92,6 +93,21 @@ func textPlaces(v any, text string, underPage bool, visit func(underPage bool)) 
 			textPlaces(value, text, underPage || key == "page", visit)
 		}
 	}
+}
+
+// inValue reports whether a decoded JSON value has the text in a string or in a key.
+// The JSON text of a value writes a quote, a backslash, and some other characters in
+// another form, so a search of that text alone does not find each text.
+func inValue(v any, text string) bool {
+	found := false
+	textPlaces(v, text, false, func(bool) { found = true })
+	return found
+}
+
+// inJSON is inValue for a JSON text. A text that is no JSON has no value.
+func inJSON(raw []byte, text string) bool {
+	var v any
+	return json.Unmarshal(raw, &v) == nil && inValue(v, text)
 }
 
 // asNumber returns a saved value as a number.

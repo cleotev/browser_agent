@@ -30,10 +30,7 @@ func scrubCell(text string) string {
 	if home, err := os.UserHomeDir(); err == nil && home != "" {
 		text = strings.ReplaceAll(text, strings.TrimSuffix(home, "/"), "[home]")
 	}
-	text = oneLine(text)
-	if len(text) > cellMax {
-		text = text[:cellMax]
-	}
+	text = cutText(oneLine(text), cellMax)
 	return strings.ReplaceAll(text, "|", `\|`)
 }
 

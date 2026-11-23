@@ -73,6 +73,8 @@ if (!out.frozen) {
   }
   listeners.storageChanged({ site_always: { newValue: ["127.0.0.1:1"] } }, "local");
   listeners.storageChanged({ old: { oldValue: 1 }, long: { newValue: "x".repeat(2000) } }, "session");
+  // The cut at 1,500 lands inside the surrogate pair of this value.
+  listeners.storageChanged({ pair: { newValue: "x".repeat(1498) + "\u{1F600}" + "y".repeat(600) }, after: { newValue: 1 } }, "session");
   listeners.created({ id: 14, windowId: 5 });
   await new Promise((r) => setTimeout(r, 400));
 }
@@ -175,6 +177,10 @@ func TestTapOnlyRecords(t *testing.T) {
 		"stored/area=session/key=old/gone=1",
 		// A cut value is 1,500 characters: the quote and 1,499 times x.
 		"stored/area=session/key=long/value=%22" + strings.Repeat("x", 1499) + "/clipped=1",
+		// A cut inside a surrogate pair drops the half character, and the key after
+		// it still gets its line.
+		"stored/area=session/key=pair/value=%22" + strings.Repeat("x", 1498) + "/clipped=1",
+		"stored/area=session/key=after/value=1",
 		"created/tab=14/window=5",
 	} {
 		if !slices.Contains(rows, want) {

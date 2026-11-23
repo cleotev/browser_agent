@@ -669,7 +669,14 @@ func (u *ui) windowClose(front bool) error {
 		return err
 	}
 	if !front {
-		if _, err := u.must("press", "--role", "AXWindow", "--name", promptTitle, "--action", "AXRaise"); err != nil {
+		// --name is a prefix, so it also takes a Chrome window whose tab has a title
+		// that starts with LBA, as each test page has. The index names the one window
+		// of the scope.
+		index, err := u.locate("window", "AXWindow", promptTitle)
+		if err != nil {
+			return err
+		}
+		if _, err := u.must("press", "--role", "AXWindow", "--name", promptTitle, "--index", strconv.Itoa(index), "--action", "AXRaise"); err != nil {
 			return err
 		}
 	}

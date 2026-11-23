@@ -579,7 +579,7 @@ The copy also gets `host_permissions` for the page server, so a local request fr
 
 | Kind | Keys | When |
 |---|---|---|
-| `stored` | `area`, `key`, and `value` or `gone=1` | `chrome.storage.onChanged`, one line for each key. `value` is the JSON of the new value. A value over 1,500 characters is cut there, and the line then has `clipped=1`. A key with no new value gives `gone=1`. |
+| `stored` | `area`, `key`, and `value` or `gone=1` | `chrome.storage.onChanged`, one line for each key. `value` is the JSON of the new value. A value over 1,500 characters is cut there, and the line then has `clipped=1`. A cut inside a surrogate pair drops the half character, so such a value has 1,499 characters. A key with no new value gives `gone=1`. |
 | `created` | `tab`, `window` | `chrome.tabs.onCreated`. |
 | `notify_create` | `id`, `title` | A `chrome.notifications.create` that Chrome resolved. `id` is the id that Chrome gave, else the id that the caller chose. `title` is the title of the options of that call. A call that Chrome rejects gives no line. |
 | `notify_ids` | `n`, `ids` | The ids of `chrome.notifications.getAll`, as a JSON array, after each `create`, each `clear`, and each `onClosed`. If that read fails, the line has `n=failed` and no `ids`. |

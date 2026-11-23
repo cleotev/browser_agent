@@ -19,6 +19,11 @@ var (
 	imageNameForm = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 )
 
+// reservedIDs are the names, in lower case, that a row can not have. A row starts with
+// the removal of <out>/m22/<id>, so one of the fixed names of that folder as an id
+// would remove a file or a folder of the run. END is the last line of M2.2.md.
+var reservedIDs = []string{"end", "ext", "ext-tap", "images.md", "gaterun.log", "server.err"}
+
 // The values of in. A click can also be in the menu of the toolbar button.
 var (
 	axScopes    = []string{"panel", "window", "chrome", "page"}
@@ -36,18 +41,27 @@ const (
 // each row of each file, also on the rows of the other gate step. The text of the
 // error stands after "FAIL table: ".
 func validate(t *Table) error {
+	// The id is the name of the evidence folder, and the file system of macOS has no
+	// case, so two ids that differ only in case are one folder.
 	seen := map[string]*Row{}
 	for _, r := range t.Rows {
 		if r.ID == "" {
 			return rowError(r, errors.New("no id"))
 		}
-		if old, ok := seen[r.ID]; ok {
-			if old.file == r.file {
+		key := strings.ToLower(r.ID)
+		if contains(reservedIDs, key) {
+			return rowError(r, fmt.Errorf("the id %q is a name that the run uses for its own output", r.ID))
+		}
+		if old, ok := seen[key]; ok {
+			switch {
+			case old.ID != r.ID:
+				return fmt.Errorf("row %s (%s) and row %s (%s) differ only in case, so they would share one evidence folder", old.ID, old.file, r.ID, r.file)
+			case old.file == r.file:
 				return fmt.Errorf("row %s is two times in %s", r.ID, r.file)
 			}
 			return fmt.Errorf("row %s is in %s and in %s", r.ID, old.file, r.file)
 		}
-		seen[r.ID] = r
+		seen[key] = r
 	}
 	for _, r := range t.Rows {
 		if err := validateRow(r); err != nil {

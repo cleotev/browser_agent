@@ -735,6 +735,8 @@ gaterun seed --bin <dir> --port <n> [--lba <path>] [--pid <chrome pid>] [--profi
 | An unknown `for` value | `<file>: row <id>: step <n> (wait): unknown wait form "<for>"` |
 | An `id` two times in one file | `row <id> is two times in <file>` |
 | An `id` in two files | `row <id> is in <file1> and in <file2>` |
+| Two ids that differ only in case | `row <id1> (<file1>) and row <id2> (<file2>) differ only in case, so they would share one evidence folder` |
+| An `id` that the run uses itself | `<file>: row <id>: the id "<id>" is a name that the run uses for its own output` |
 | Two rows with `last` in one step | `step <step> has two rows with last: <id1> (<file1>) and <id2> (<file2>)` |
 | A row with no `uc` | `<file>: row <id>: no uc` |
 | A reference with no source | `<file>: row <id>: step <n> (<kind>): reference $<name> has no source` |
@@ -774,7 +776,7 @@ This is `RUNNER-1` of `runner.json`:
 
 | Row field | Meaning |
 |---|---|
-| `id` | The name of the row. It starts with a letter or a digit, and then it has letters, digits, `.`, `-`, and `_`. It is the name of the evidence folder and a cell of `M2.2.md`. |
+| `id` | The name of the row. It starts with a letter or a digit, and then it has letters, digits, `.`, `-`, and `_`. It is the name of the evidence folder and a cell of `M2.2.md`. The file system of macOS has no case, so two ids must differ in more than case. An id is not `END`, `ext`, `ext-tap`, `images.md`, `gaterun.log`, or `server.err`, in any case: the run uses these names in `M2.2.md` and in `$LBA_GATE_OUT/m22/`. |
 | `step` | `g1` or `g2`, the gate step that runs the row. |
 | `uc` | The use cases of the row. It needs one entry or more. |
 | `proves` | The chain claim of the row, and the id of each T test whose clause the row carries, for example `["CC5", "T24"]`. The runner does not read it. |
@@ -885,7 +887,7 @@ A check, a wait, and a `save` read only the lines of their row: the lines that t
 | `notification` | `id`, and `count`, `title` if wanted | Of the ids in the last `notify_ids` line of the tap, the count of those that equal `id` or start with it equals `count`. With no `count`, one id or more passes. With `title`: the last `notify_create` line of each such id has that title. A `notify_ids` line with `n=failed` fails the check. |
 | `badge` | `text` | The `text` of the last `badge` line of the tap is equal. The tap writes `none` for an empty badge, and an empty `text` stands for `none`. |
 | `ax` | `in` (`panel`, `window`, `chrome`, or `page`), and `contains` or `lacks` | `contains`: one AX text of the scope has it, and a window with no such scope fails. `lacks`: no AX text of the scope has it. The read goes to `step-<nn>.ax`. |
-| `no_text` | `text`, `in` (a list of `results`, `audit`, `panel`, `stored`) | The text is in none of the places. `results` is each reply and each `initialize` result of the row. `audit` is the audit lines of the row. `panel` is the AX texts of the panel, and a window with no panel fails. `stored` is the `stored` lines of the tap. |
+| `no_text` | `text`, `in` (a list of `results`, `audit`, `panel`, `stored`) | The text is in none of the places. `results` is each reply and each `initialize` result of the row. `audit` is the audit lines of the row. `panel` is the AX texts of the panel, and a window with no panel fails. `stored` is the `stored` lines of the tap. A `stored` line that the tap clipped fails the check, because the text can lie in the part that the tap cut. For `results`, `audit`, and `stored` the check reads the JSON text and also each decoded string and key, so it finds a text with a quote or a backslash too. |
 | `page_only` | `text`, `in` (the `as` of a call) | The text is in the result of that call, and each string that has it lies under a key `page`. |
 | `within_ms` | `from`, `to` (two saved names), `ms` | Both values are numbers, and `to` is at most `ms` after `from`. A `to` before `from` fails. |
 | `call` | `as`, `state` (`open` or `done`) | `open`: the call has no reply yet. `done`: the reply is there. |
@@ -897,7 +899,7 @@ In a row with a Chrome, these need `tap: true`: the checks `stored`, `notificati
 
 **AX texts.** The texts of a scope are the `AXTitle`, `AXDescription`, `AXValue`, and `AXHelp` of each node in it. `uidrive list` cuts each text at 200 characters, so `contains` and `lacks` read only that part, and the wanted text must lie in one AX text.
 
-**Tap values.** A tap line gives an object with `kind`, `seq`, `ms`, and its fields. `value` and `ids` are read as JSON. `id`, `title`, `key`, `text`, `area`, and `reason` stay text. Any other value of digits only becomes a number, so the id of a tab from the tap can be an argument of a call.
+**Tap values.** A tap line gives an object with `kind`, `seq`, `ms`, and its fields. `value` and `ids` are read as JSON. `id`, `title`, `key`, `text`, `area`, and `reason` stay text. Any other value of digits only becomes a number, so the id of a tab from the tap can be an argument of a call. Each tap line is a request of its own, so two lines can reach the server log in another order than the worker posted them. A check and a `save` from `tap` read the lines in the order of `ms` and then `seq`, so "the last line" is the last post.
 
 ### References
 
@@ -963,7 +965,7 @@ STEP 3 call {"client":"a","tool":"read_page","args":{"filter":"interactive","tab
 
 ### A live run
 
-A live run with a Chrome row needs `extension/dist/worker.js` from `make build`, and an `lba` with the tag `lbatest` in `--bin`. `make gate-run-tools` builds both.
+A live run with a Chrome row needs `extension/dist/worker.js` from `make build`. A live run with a Chrome row or with a `call` step needs an `lba` with the tag `lbatest` in `--bin`, because a build with no tag would use the real state folder of the person. `make gate-run-tools` builds both.
 
 **Homes.** A run with a Chrome row first makes the main home: `scratch prepare`, a copy of `extension/` with no `node_modules` in `$LBA_GATE_OUT/m22/ext`, `scratch setup` for each profile of the rows on that home, `lba register`, the page server on a free port with the log `$LBA_GATE_OUT/server.log`, and the pin of the toolbar button. Then, for each profile, it starts Chrome one time, pairs the browser with a click on Confirm, runs the seed step, and stops Chrome. The rows with `tap: true` run on a second home, which all tap rows share and which the runner makes at the first such row. Its extension is the copy `$LBA_GATE_OUT/m22/ext-tap`, with the tap. A row with `own_home: true` gets a home of its own, with the tap copy if it has `tap: true`, and the runner removes that home at the end of the row. Each further home is `home-<n>` and `root-<n>` beside the main home, with `<n>` from 2, and each new home gets its own setup, register, pin, pairing, and seed. The plan of #242 says why tap rows have a home of their own: the other way changes the worker file of one copy between rows, and it is not verified that Chrome reads the worker of an unpacked extension again at a restart. A row with `chrome: false` uses the root, the output folder, and the page server of the main home.
 

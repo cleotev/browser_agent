@@ -118,6 +118,18 @@ func (e *engine) hasChrome() bool {
 	return false
 }
 
+// hasCall reports whether a row of the run has a call step, so the run starts lba mcp.
+func (e *engine) hasCall() bool {
+	for _, r := range e.rows {
+		for _, st := range r.Steps {
+			if st.Kind == kindCall {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (e *engine) logf(format string, args ...any) {
 	if e.log != nil {
 		fmt.Fprintf(e.log, format+"\n", args...)
@@ -200,7 +212,13 @@ func (e *engine) setup() error {
 			return err
 		}
 	} else {
-		// No scratch tool, no server, and no seed.
+		// No scratch tool, no server, and no seed. A call step still starts lba mcp,
+		// and a build with no tag would use the real state folder of the person.
+		if e.hasCall() {
+			if err := needTag(e.launch.lba); err != nil {
+				return prereq("%v", err)
+			}
+		}
 		root, err := envFolder(scratch.EnvRoot, "gaterun-root-")
 		if err != nil {
 			return prereq("%v", err)

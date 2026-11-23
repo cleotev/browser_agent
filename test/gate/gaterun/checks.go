@@ -102,7 +102,10 @@ func (rr *rowRun) checkPairs() error {
 			files = append(files, h.auditFile())
 		}
 	}
-	starts, ends := map[string]int{}, map[string]int{}
+	// Two homes can use one id, so the file is a part of the key. The path of a file
+	// can have a space, so the key is no joined text.
+	type callKey struct{ file, id string }
+	starts, ends := map[callKey]int{}, map[callKey]int{}
 	total := 0
 	for _, file := range files {
 		lines, err := auditLines(file, 0)
@@ -111,8 +114,7 @@ func (rr *rowRun) checkPairs() error {
 		}
 		for _, line := range lines {
 			id, _ := line.obj["id"].(string)
-			// Two homes can use one id, so the file is a part of the key.
-			key := file + " " + id
+			key := callKey{file, id}
 			switch line.obj["event"] {
 			case "start":
 				starts[key]++
@@ -124,18 +126,16 @@ func (rr *rowRun) checkPairs() error {
 	}
 	var faults []string
 	for key, n := range starts {
-		_, id, _ := strings.Cut(key, " ")
 		switch {
 		case n != 1:
-			faults = append(faults, fmt.Sprintf("%d start lines with the id %s", n, id))
+			faults = append(faults, fmt.Sprintf("%d start lines with the id %s", n, key.id))
 		case ends[key] != 1:
-			faults = append(faults, fmt.Sprintf("%d end lines for the start %s", ends[key], id))
+			faults = append(faults, fmt.Sprintf("%d end lines for the start %s", ends[key], key.id))
 		}
 	}
 	for key := range ends {
 		if starts[key] == 0 {
-			_, id, _ := strings.Cut(key, " ")
-			faults = append(faults, "an end line with no start line: "+id)
+			faults = append(faults, "an end line with no start line: "+key.id)
 		}
 	}
 	if len(faults) > 0 {
@@ -343,7 +343,7 @@ func (rr *rowRun) checkNoText(k *CkNoText) error {
 		switch in {
 		case "results":
 			for _, raw := range rr.inits {
-				if strings.Contains(string(raw), k.Text) {
+				if strings.Contains(string(raw), k.Text) || inJSON(raw, k.Text) {
 					return errors.New("the text is in an initialize result")
 				}
 			}
@@ -351,7 +351,8 @@ func (rr *rowRun) checkNoText(k *CkNoText) error {
 				if !c.isDone() {
 					continue
 				}
-				if strings.Contains(string(c.raw), k.Text) || strings.Contains(c.text, k.Text) {
+				if strings.Contains(string(c.raw), k.Text) || strings.Contains(c.text, k.Text) ||
+					inJSON(c.raw, k.Text) || inValue(c.block, k.Text) {
 					return fmt.Errorf("the text is in the result of step %d (%s)", c.stepN, c.tool)
 				}
 			}
@@ -361,7 +362,7 @@ func (rr *rowRun) checkNoText(k *CkNoText) error {
 				return err
 			}
 			for _, line := range lines {
-				if strings.Contains(line.raw, k.Text) {
+				if strings.Contains(line.raw, k.Text) || inValue(line.obj, k.Text) {
 					return fmt.Errorf("the text is in an audit line: %s", clip(line.raw, 200))
 				}
 			}
@@ -397,8 +398,13 @@ func (rr *rowRun) checkNoText(k *CkNoText) error {
 				if err != nil {
 					path = line.Path
 				}
-				if strings.Contains(path, k.Text) {
+				if strings.Contains(path, k.Text) || inValue(line.Tap["value"], k.Text) {
 					return fmt.Errorf("the text is in the stored value of %s", textOf(line.Tap["key"]))
+				}
+				// The tap cut this value, and the text can lie in the part that is
+				// gone. A check that read only a part must not pass.
+				if line.Tap["clipped"] != nil {
+					return fmt.Errorf("the stored value of %s is over the limit of the tap, so the check read only a part of it", textOf(line.Tap["key"]))
 				}
 			}
 		}

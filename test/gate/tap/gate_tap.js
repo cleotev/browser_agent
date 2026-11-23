@@ -176,7 +176,10 @@ function postStored(changes, area) {
     }
     const value = JSON.stringify(change.newValue) ?? "null";
     if (value.length > VALUE_MAX) {
-      post("stored", { area, key, value: value.slice(0, VALUE_MAX), clipped: 1 });
+      // A cut inside a surrogate pair leaves half a character. encodeURIComponent
+      // throws on it, and the lines of this key and of the keys after it would be lost.
+      const cut = value.slice(0, VALUE_MAX).replace(/[\uD800-\uDBFF]$/, "");
+      post("stored", { area, key, value: cut, clipped: 1 });
     } else {
       post("stored", { area, key, value });
     }

@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/cleotev/browser_agent/internal/proto"
 )
@@ -490,5 +491,17 @@ func clip(s string, max int) string {
 	if len(s) <= max {
 		return s
 	}
-	return s[:max] + "..."
+	return cutText(s, max) + "..."
+}
+
+// cutText cuts a text at max bytes, or a little before that when the cut would land
+// inside a character, so the result stays valid UTF-8.
+func cutText(s string, max int) string {
+	if len(s) <= max {
+		return s
+	}
+	for max > 0 && !utf8.RuneStart(s[max]) {
+		max--
+	}
+	return s[:max]
 }

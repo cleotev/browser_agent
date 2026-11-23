@@ -12,6 +12,7 @@ import (
 	"math"
 	"net/url"
 	"os"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -196,7 +197,13 @@ func isDigits(s string) bool {
 // tap that does not run cannot pass a check that wants no line.
 var errTapSilent = errors.New("the tap did not report")
 
-// tapLines returns the objects of the tap lines. It wants a start line among them.
+// tapLines returns the objects of the tap lines, in the order in which the worker
+// posted them. It wants a start line among them.
+//
+// Each line is a request of its own, so two lines that the worker posted close
+// together can reach the log in the other order, and the last line of the log is then
+// not the last state. ms and seq give the order of the posts: seq starts again when
+// the worker starts again, and ms goes on.
 func tapLines(lines []serverLine) ([]map[string]any, error) {
 	var taps []map[string]any
 	started := false
@@ -210,7 +217,21 @@ func tapLines(lines []serverLine) ([]map[string]any, error) {
 	if !started {
 		return nil, errTapSilent
 	}
+	sort.SliceStable(taps, func(i, j int) bool {
+		a, b := taps[i], taps[j]
+		if am, bm := tapNumber(a, "ms"), tapNumber(b, "ms"); am != bm {
+			return am < bm
+		}
+		return tapNumber(a, "seq") < tapNumber(b, "seq")
+	})
 	return taps, nil
+}
+
+// tapNumber returns a number field of a tap line, and 0 for a line with no such
+// number.
+func tapNumber(tap map[string]any, key string) float64 {
+	n, _ := tap[key].(float64)
+	return n
 }
 
 // reportMatch reports whether a line of the server log, which is no tap line, has

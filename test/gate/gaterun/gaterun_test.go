@@ -50,9 +50,10 @@ func TestWrongResultFailsTheRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The runner starts <bin>/lba mcp. The wrapper drops the word mcp, so the fake
-	// server gets no argument.
+	// server gets no argument. The runner refuses an lba with no tag lbatest, which it
+	// knows by the name LBA_TEST_CHROME_HOME in the file, so the wrapper names it.
 	bin := t.TempDir()
-	wrapper := fmt.Sprintf("#!/bin/sh\nshift\nexec \"%s\" \"$@\"\n", fake)
+	wrapper := fmt.Sprintf("#!/bin/sh\n# A stand-in for a build that reads LBA_TEST_CHROME_HOME.\nshift\nexec \"%s\" \"$@\"\n", fake)
 	if err := os.WriteFile(filepath.Join(bin, "lba"), []byte(wrapper), 0o700); err != nil {
 		t.Fatal(err)
 	}
