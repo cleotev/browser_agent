@@ -403,9 +403,11 @@ func (e *engine) end() bool {
 	return ok
 }
 
-// pass keeps the audit log of a home, and then runs scratch stop --pass on it.
+// pass keeps the audit log of a home as audit-<step>-<home>.jsonl, and then runs
+// scratch stop --pass on it. The name has the step, so a run of g2 keeps the copy of
+// the run of g1 in the same output folder.
 func (e *engine) pass(h *home) (string, error) {
-	keep := filepath.Join(e.m22, "audit-"+strings.ReplaceAll(h.key, ":", "-")+".jsonl")
+	keep := filepath.Join(e.m22, "audit-"+e.o.step+"-"+strings.ReplaceAll(h.key, ":", "-")+".jsonl")
 	if err := copyFile(h.auditFile(), keep, 0o600); err == nil {
 		e.audits = append(e.audits, keep)
 	}
