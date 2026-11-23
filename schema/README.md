@@ -133,7 +133,8 @@ The "no lost field" check is meaningful for `valid/*.json`. The files in `valid/
 15. `injection_match` and `injection_suspected` are only in the MCP result. The daemon sets them, and the extension never does.
 16. A `prompt_result` holds the id of its prompt and not the kind, so the schema cannot tie `choice` or `error` to the kind.
 17. A text of a list item has 100 bytes at most. The schema checks 100 characters, and the daemon checks the bytes.
-18. `choice` is only on an `allow` of a site prompt.
+18. `choice` is only on an `allow` of a site prompt. The schema refuses it on a `decline` and on a `stopped`. It cannot refuse it on the `allow` of another kind (rule 16).
+19. The extension never sets `download`. The daemon writes it into the result that it held (spec 17.4, The answer, item 4). The schema takes it in an inner result all the same, because `fields_act`, `fields_navigate`, and `fields_tab_open` serve both forms.
 
 For rule 1, check the raw bytes against the regex `^\s*\{\s*"events"\s*:`. This check applies to `valid/mcp/*.json`, and `checkProbeResults` in `cmd/lba/mcp_probe_test.go` applies it to probe output.
 
@@ -201,9 +202,9 @@ Spec 17.4 is normative for these changes. Sections 17.1 and 17.3 stay in force w
 - `error_code` adds `declined` as its last value. The files `valid/response_error_<code>.json` hold the message and the fix of `declined` and of ten more codes of M2.2.
 - `prompt` has `id`, `kind`, `rules`, `source`, and `site`. `kind` is one of `site`, `protected`, `download`, and `tab_add`. `rules` is a list of one or more distinct rule names (`prompt_rule`). `site` is required, but a prompt of the kind `tab_add` has no `site`.
 - `grant` has the fields of `prompt` with no `id`. Both come from the base def `prompt_fields`.
-- `response_ok` takes an optional `prompt` and an optional `grant`. `response_error` takes an optional `grant` and no `prompt`.
+- `response_ok` takes an optional `prompt` and an optional `grant`. Its `prompt` has the kind `download`, because only a download gives a success with a prompt (`invalid/response_ok_prompt_site.json`). `response_error` takes an optional `grant` and no `prompt`.
 - `response_prompt` is a new form: a response with `ok: false` and `prompt`. It has no `error`, no `page`, and no `grant`. So a response has `error` or `prompt`, and never both (`invalid/response_error_and_prompt.json`).
-- `event_prompt_result` is a new form. It has `prompt` (the id, a string), `answer` (`allow`, `decline`, or `stopped`), `choice?` (`once`, `session`, or `always`), and `error?`. An `allow` has no `error`. A `stopped` requires an `error` with the code `stopped` and the source `builtin`. It has no `client`, and the host sends it to every daemon.
+- `event_prompt_result` is a new form. It has `prompt` (the id, a string), `answer` (`allow`, `decline`, or `stopped`), `choice?` (`once`, `session`, or `always`), and `error?`. An `allow` has no `error`, and only an `allow` has `choice`. A `stopped` requires an `error` with the code `stopped` and the source `builtin`. It has no `client`, and the host sends it to every daemon.
 - `event_captcha_detected` and `event_user_done` require `client`.
 - The `args` of `control_set_tab_mode` are `tab_id`, `mode: "ask_each"`, `reason: "injection"`, and `match`. `match` (`match_text`) has 1 to 200 characters. Both validators count them in code points, so a `match` of 200 emoji passes and one of 201 fails (`valid/control_set_tab_mode_match_200.json`, `invalid/set_tab_mode_match_over_200.json`).
 - `lists` in `event_hello_daemon` has a type. Its keys are `block` (`host`, `path?`), `names` (`text`), `autocomplete` (`value`), `paths` (`segment`), `block_categories` (`category`), and `category_sites` (`category`, `site`). Each item has a `source`, which is `user` or `organization`. A text has 1 to 100 characters. A `category` is `financial`, `adult`, or `piracy`. `{}` is valid.
@@ -252,6 +253,8 @@ Each invalid fixture has one defect: it is its base file with one change. The ba
 | `invalid/prompt_result_with_client.json` | `valid/event_prompt_result_allow.json` | Add `/client` = `"<pid>"` |
 | `invalid/prompt_result_allow_with_error.json` | `valid/event_prompt_result_allow.json` | Add `/error` |
 | `invalid/prompt_result_bad_choice.json` | `valid/event_prompt_result_allow.json` | `/choice` = `"forever"` |
+| `invalid/prompt_result_decline_with_choice.json` | `valid/event_prompt_result_decline.json` | Add `/choice` = `"once"` |
+| `invalid/response_ok_prompt_site.json` | `valid/response_ok_prompt_download.json` | `/prompt/kind` = `"site"` |
 | `invalid/prompt_result_stopped_no_error.json` | `valid/event_prompt_result_stopped.json` | Remove `/error` |
 | `invalid/captcha_detected_no_client.json` | `valid/event_captcha_detected.json` | Remove `/client` |
 | `invalid/user_done_no_client.json` | `valid/event_user_done.json` | Remove `/client` |

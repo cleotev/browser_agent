@@ -383,7 +383,12 @@
         "result": { "type": "object" },
         "cdp": { "$ref": "#/$defs/cdp" },
         "masked": { "$ref": "#/$defs/masked" },
-        "prompt": { "$ref": "#/$defs/prompt" },
+        "prompt": {
+          "description": "Spec 17.4 (Response with a prompt, item 1): the action ran and an answer is owed. Only a download gives this form.",
+          "type": "object",
+          "$ref": "#/$defs/prompt",
+          "properties": { "kind": { "const": "download" } }
+        },
         "grant": { "$ref": "#/$defs/grant" }
       }
     },
@@ -651,7 +656,7 @@
       }
     },
     "event_prompt_result": {
-      "description": "Spec 17.4 (The answer): the answer to a prompt. It has no client, so the host sends it to every daemon. prompt is the id. allow has no error. stopped has the error stopped with the source builtin. A decline can have no error: that is the form of a download prompt.",
+      "description": "Spec 17.4 (The answer): the answer to a prompt. It has no client, so the host sends it to every daemon. prompt is the id. allow has no error. Only an allow has choice. stopped has the error stopped with the source builtin. A decline can have no error: that is the form of a download prompt.",
       "type": "object",
       "additionalProperties": false,
       "required": ["v", "type", "name", "prompt", "answer"],
@@ -667,7 +672,8 @@
       "allOf": [
         {
           "if": { "type": "object", "properties": { "answer": { "const": "allow" } }, "required": ["answer"] },
-          "then": { "type": "object", "properties": { "error": false } }
+          "then": { "type": "object", "properties": { "error": false } },
+          "else": { "type": "object", "properties": { "choice": false } }
         },
         {
           "if": { "type": "object", "properties": { "answer": { "const": "stopped" } }, "required": ["answer"] },

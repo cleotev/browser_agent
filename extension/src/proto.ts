@@ -184,7 +184,9 @@ export interface ResponseOk extends Base {
   result: Record<string, unknown>;
   cdp?: string[];
   masked?: boolean;
-  prompt?: Prompt;
+  // The action ran and an answer is owed. Only a download gives this form (spec 17.4,
+  // Response with a prompt, item 1).
+  prompt?: Prompt & { kind: "download" };
   grant?: Grant;
 }
 
@@ -345,19 +347,19 @@ export interface EventDownloadDone extends EventBase {
 }
 
 // prompt_result goes to every daemon, so it has no client (spec 17.4, The answer).
-// allow has no error. stopped has the error stopped with the source builtin.
+// allow has no error, and only an allow has choice. stopped has the error stopped
+// with the source builtin.
 interface EventPromptResultBase {
   v: number;
   type: "event";
   name: "prompt_result";
   prompt: string;
-  choice?: PromptChoice;
 }
 export type EventPromptResult = EventPromptResultBase &
   (
-    | { answer: "allow"; error?: never }
-    | { answer: "decline"; error?: ProtocolError }
-    | { answer: "stopped"; error: ProtocolError & { code: "stopped"; source: "builtin" } }
+    | { answer: "allow"; choice?: PromptChoice; error?: never }
+    | { answer: "decline"; choice?: never; error?: ProtocolError }
+    | { answer: "stopped"; choice?: never; error: ProtocolError & { code: "stopped"; source: "builtin" } }
   );
 
 // Keys are the exact $defs names of the schema, so a test can tie each form to it.
