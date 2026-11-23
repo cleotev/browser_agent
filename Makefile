@@ -5,7 +5,7 @@ EXT_STAMP := extension/node_modules/.stamp
 
 .PHONY: build test vet gate-tools gate-awake gate-preflight gate-lba gate-run-tools \
 	acceptance-chrome acceptance-lifecycle investigate-tool investigate investigate-m2 toolsize \
-	acceptance-m2 acceptance-m2-lifecycle
+	acceptance-m2 acceptance-m2-lifecycle test-fast acceptance-m22 acceptance-m22-lifecycle
 
 # Each target installs through a sub-make and runs tsc, so two targets under -j
 # would empty node_modules and write dist/ under each other.
@@ -30,6 +30,19 @@ else
 	@echo "skip: extension/package.json not found, no npm test"
 endif
 
+# The unit tests of internal/ and of the extension, for the work on one issue (#242). It
+# leaves out cmd/lba, test/, and the gate tools, so it does not stand in for test. The
+# daemon tests that need a host link have the tag, so internal/ runs with and without it.
+test-fast:
+	go test -count=1 ./internal/...
+	go test -count=1 -tags lbatest ./internal/...
+ifneq ($(EXT_PRESENT),)
+	@$(MAKE) -s --no-print-directory $(EXT_STAMP)
+	cd extension && npm test
+else
+	@echo "skip: extension/package.json not found, no npm test"
+endif
+
 vet:
 	go vet ./...
 	go vet -tags lbatest ./...
@@ -41,6 +54,7 @@ gate-tools:
 	mkdir -p "$(GATE_BIN)"
 	swiftc -O -o "$(GATE_BIN)/uidrive" test/gate/uidrive/main.swift
 	go build -tags lbatest -o "$(GATE_BIN)/scratch" ./test/gate/scratch/cmd/scratch
+	go build -tags lbatest -o "$(GATE_BIN)/gaterun" ./test/gate/gaterun
 
 # Each live gate target holds the display awake until this make ends, so the screen does
 # not lock in the run (issue 91). A target runs its recipe once for each make, so one
@@ -107,6 +121,18 @@ acceptance-m2: gate-awake gate-preflight gate-run-tools investigate-tool
 # CC5, and CC7. It starts scratch Chromes, so it is not part of test.
 acceptance-m2-lifecycle: gate-awake gate-run-tools
 	M1_BIN="$(GATE_BIN)" test/acceptance/m2_lifecycle.sh $(if $(filter 1,$(GATE_DRY_RUN)),--dry-run)
+
+# G1 of M2.2 (#242): gaterun runs the rows of step g1 from the table folder
+# test/acceptance/m22/rows. It starts scratch Chromes, so it is not part of test. The
+# preflight comes first after the hold. It reads GATE_DRY_RUN as investigate does, so a dry
+# preflight never leads to a real run.
+acceptance-m22: gate-awake gate-preflight gate-run-tools
+	"$(GATE_BIN)/gaterun" run --table test/acceptance/m22/rows --step g1 --bin "$(GATE_BIN)" $(if $(filter 1,$(GATE_DRY_RUN)),--dry-run)
+
+# G2 of M2.2 (#242), after G1: the rows of step g2 from the same folder. It starts scratch
+# Chromes, so it is not part of test.
+acceptance-m22-lifecycle: gate-awake gate-run-tools
+	"$(GATE_BIN)/gaterun" run --table test/acceptance/m22/rows --step g2 --bin "$(GATE_BIN)" $(if $(filter 1,$(GATE_DRY_RUN)),--dry-run)
 
 # No Chrome and no swiftc.
 toolsize: investigate-tool gate-lba
