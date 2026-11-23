@@ -11,6 +11,8 @@ These tools let a gate subagent drive a real scratch Chrome and its native windo
 | `test/gate/uidrive` | The `uidrive` program in Swift. It reads and drives the window of one pid. |
 | `test/gate/stubext` | Stub extension for the self-test. It connects to the host `lba.gate.stub`, never to `lba`. Its worker starts its run on `runtime.onStartup` or on a timer, as the bar study worker does. See [Preflight](#preflight). |
 | `test/gate/keystub` | Stub extension of row UC40 of G2 of M2.1 (#146). Its `commands` key claims `MacCtrl+Shift+S`, the key that `stop-agent` of LBA suggests, so an LBA set up after it in one profile gets no key. `m2_lifecycle.sh` sets it up first. |
+| `test/gate/gaterun` | The `gaterun` program, the runner of the M2.2 gate table (#242). Tag `lbatest`. It runs the rows of `test/acceptance/m22/rows/` on scratch Chromes, through `scratch`, `uidrive`, `lba`, and `server`. See [`gaterun`](#gaterun). `test/README.md` has the form of the table. |
+| `test/gate/tap/gate_tap.js` | The tap, a recorder that a gate adds to a scratch copy of the extension. G3 of M1 uses it, and `gaterun` uses it for a row with `tap: true`. See "The tap" in [The G3 script](#the-g3-script). `tap_test.go` runs it under `node` with a fake `chrome`. |
 | `test/gate/awake.sh` | Holds the display awake while one pid lives. `make` runs it for each live gate target. See [Display hold](#display-hold). |
 | `test/gate/static_test.go` | Static checks of the tree and the release binary. |
 | `test/gate/awake_test.go` | The test of the display hold, on a fake run. |
@@ -20,13 +22,13 @@ A build with no tag holds none of this.
 ## Build
 
 ```sh
-make gate-tools       # builds uidrive and scratch
+make gate-tools       # builds uidrive, scratch, and gaterun
 make gate-preflight   # the same, then scratch preflight
 ```
 
-Both write only to `test/gate/bin`, which git ignores. `GATE_BIN=<dir>` on the make line moves that folder. `make gate-tools` needs `swiftc`. The seven live targets, `gate-preflight`, `acceptance-chrome`, `investigate`, `investigate-m2`, `acceptance-lifecycle`, `acceptance-m2`, and `acceptance-m2-lifecycle`, first hold the display awake until their make ends. See [Display hold](#display-hold).
+Both write only to `test/gate/bin`, which git ignores. `GATE_BIN=<dir>` on the make line moves that folder. `make gate-tools` needs `swiftc`. The nine live targets, `gate-preflight`, `acceptance-chrome`, `investigate`, `investigate-m2`, `acceptance-lifecycle`, `acceptance-m2`, `acceptance-m2-lifecycle`, `acceptance-m22`, and `acceptance-m22-lifecycle`, first hold the display awake until their make ends. See [Display hold](#display-hold).
 
-Gate step G2 of M1 is the M1 investigation kit, and `make investigate` runs it after the preflight. `test/investigate/README.md` has the run guide. `make investigate-m2` runs the M2.1 investigation of spec 17.3 (#123) the same way, and `test/investigate/m2/README.md` has its guide. The gates of M2.1 have their own targets (#146): G1 of M2.1 is `make acceptance-m2`, and G2 of M2.1 is `make acceptance-m2-lifecycle`, which runs after G1. `test/README.md` has what each one runs, and `test/acceptance/M2.1.md` is the record form of both.
+Gate step G2 of M1 is the M1 investigation kit, and `make investigate` runs it after the preflight. `test/investigate/README.md` has the run guide. `make investigate-m2` runs the M2.1 investigation of spec 17.3 (#123) the same way, and `test/investigate/m2/README.md` has its guide. The gates of M2.1 have their own targets (#146): G1 of M2.1 is `make acceptance-m2`, and G2 of M2.1 is `make acceptance-m2-lifecycle`, which runs after G1. `test/README.md` has what each one runs, and `test/acceptance/M2.1.md` is the record form of both. The gates of M2.2 run the gate table with `gaterun` (#242): G1 of M2.2 is `make acceptance-m22`, which runs the preflight and then the rows of step `g1`, and G2 of M2.2 is `make acceptance-m22-lifecycle`, which runs the rows of step `g2` after G1, with no preflight. See [`gaterun`](#gaterun).
 
 ## Usage
 
@@ -83,7 +85,7 @@ Only one Chrome holds a scratch folder. `start`, `setup`, and `debug` refuse a l
 | `LBA_GATE_CHROME` | The Chrome to run. The default is the path of the real Chrome. The tests set it to a path with no file. |
 | `LBA_GATE_UIDRIVE` | The `uidrive` to run. The default is the file beside `scratch`. |
 | `LBA_GATE_PREFS_HOME` | The home whose `Library/Preferences` the `NOTE` lines of `preflight` take the file times from. The default is the real home, from `user.Current()`. The tests set it to a path with no file. |
-| `GATE_DRY_RUN` | The value `1` makes a dry `preflight`. `make investigate` and `make investigate-m2` then also pass `--dry-run` to their `run.sh`, and `make acceptance-m2` passes it to `m2_chrome.sh`, so a dry preflight never leads to a real run. `make acceptance-lifecycle` and `make acceptance-m2-lifecycle` do not run `gate-preflight`, and with this value they pass `--dry-run` to `m1_lifecycle.sh` and `m2_lifecycle.sh`. |
+| `GATE_DRY_RUN` | The value `1` makes a dry `preflight`. `make investigate` and `make investigate-m2` then also pass `--dry-run` to their `run.sh`, and `make acceptance-m2` passes it to `m2_chrome.sh`, so a dry preflight never leads to a real run. `make acceptance-lifecycle` and `make acceptance-m2-lifecycle` do not run `gate-preflight`, and with this value they pass `--dry-run` to `m1_lifecycle.sh` and `m2_lifecycle.sh`. `make acceptance-m22` runs the dry preflight and then passes `--dry-run` to `gaterun run`. `make acceptance-m22-lifecycle` runs no preflight and passes `--dry-run` too. A dry preflight still reads the macOS grants and the screen, so a row issue does not use the target for its dry run: it calls `gaterun run` with `--dry-run` itself (`test/README.md`, "The dry run"). |
 
 ## File layout
 
@@ -100,6 +102,7 @@ $TMPDIR/lba-gate/          mode 0700
     Library/Application Support/Google/Chrome/
       First Run            stops the first-run dialog with no flag
   root/                    LBA_TEST_ROOT, with root-marker
+  home-<n>/, root-<n>/     one more home and root of a gaterun run, from n = 2
   out/                     the default LBA_GATE_OUT
   failed-<UTC stamp>/      an old home and root, moved aside by prepare
   preflight/               home, root, and out of the self-test
@@ -152,7 +155,18 @@ These come from spec 17.1, "Gate runs", item 4.
 | `SKIP self-test: a check failed` | No dry run, and a check failed. No Chrome started. |
 | `NOTE prefs-file: <text>` and `NOTE panel-file: <text>` | The file time of a real preferences file, with `stat` only. See [The real preferences file](#the-real-preferences-file). A note never fails the run. |
 
-The checks are `accessibility`, `screen recording`, `screen unlocked`, `Chrome version`, `cliclick`, and `front pid`, in this order. `uidrive check` answers all but the version, so with no `uidrive` those five lines fail. `front pid` runs the query of the focus guard. It fails if the query fails. No grant fixes that. A change of focus during the read also fails it, and then a new run passes. A Chrome below major 156 fails. A Chrome above 158.0.8127.36, the newest Chrome with a live pass of the self-test (#196), passes with a note. The version comes from the app bundle, so Chrome does not run.
+The checks are `accessibility`, `screen recording`, `screen unlocked`, `default browser`, `Chrome version`, `cliclick`, and `front pid`, in this order. `uidrive check` answers all but the version, so with no `uidrive` those six lines fail. `front pid` runs the query of the focus guard. It fails if the query fails. No grant fixes that. A change of focus during the read also fails it, and then a new run passes. A Chrome below major 156 fails. A Chrome above 158.0.8127.36, the newest Chrome with a live pass of the self-test (#196), passes with a note. The version comes from the app bundle, so Chrome does not run.
+
+**The check `default browser` (#242).** `uidrive check` prints `default_browser=<bundle id>`: the app that macOS opens an `http` link with, or `none`. It only reads the setting, and it opens no address. The check passes when the id is `com.google.Chrome`, with no case. Reason: on a seeded profile, a Chrome that is not the default browser shows the bar "Google Chrome isn't your default browser", and Chrome holds the debugger bar back behind it. Run 1 of G2 of M2.1 failed that way (`test/acceptance/M2.1.md`). The harness never changes the setting.
+
+| Line | When |
+|---|---|
+| `PASS default browser` | The id is that of Chrome. |
+| `FAIL default browser: <bundle id>`, then `NEEDS PERSON: make Google Chrome the default browser in System Settings` | Another app is the default browser, or the id is `none`. |
+| `FAIL default browser: uidrive check printed no default_browser line, run make gate-tools` | The `uidrive` is of an older build. No `NEEDS PERSON` line follows, because no step in System Settings fixes that. |
+| `FAIL default browser: <error>` | `uidrive check` failed. |
+
+`gaterun` has one more check of its own, `gate binaries`, because `scratch preflight` runs before the gate tools of a target are built. See [The check `gate binaries`](#the-check-gate-binaries).
 
 The self-test prints `PASS` lines for `setup run`, `lock pid`, `ps`, `host log`, `attached: <start>`, `Cancel press`, `detach:canceled_by_user`, and `real pids unchanged`. `<start>` is the first worker line that starts with `startup`: `startup by onStartup` or `startup by timer`, or `no startup line` if none came. Then it prints `PASS self-test`, or `FAIL self-test: <reason>` with the kept home in the reason. A failed self-test reads the lock again. With the screen locked, the line is `FAIL self-test: the screen locked; the self-test saw: <reason>`, and `NEEDS PERSON: unlock the screen` follows. See [The lock in a run](#the-lock-in-a-run).
 
@@ -332,11 +346,12 @@ So exit 0 from `press` gives no proof of a DOM event on a button of a web page. 
 
 ## The one case for a person
 
-A person acts only for a missing macOS grant or a locked screen, and `preflight` names each with `NEEDS PERSON`:
+A person acts only for a missing macOS grant, a locked screen, or another default browser, and `preflight` names each with `NEEDS PERSON`:
 
 - Grant Accessibility to the terminal.
 - Grant Screen Recording to the terminal.
 - Unlock the screen.
+- Make Chrome the default browser in System Settings.
 
 Everything else is for the subagent.
 
@@ -344,7 +359,7 @@ Everything else is for the subagent.
 
 A live gate needs an unlocked screen for its whole run. On G3 of 57e5d05 (2026-11-07, #91), `pmset -g log` has `Display is turned off` at 13:21:06, with `displaysleep 10` in `pmset -g`. The screen locked, each later walk saw 2 nodes, each window image failed, and 7 of 15 steps failed. No code of the harness held the display awake, and G3 read the lock only at its start.
 
-The seven live targets of [Build](#build) have the phony target `gate-awake` first. A target runs its recipe once for each make, so this runs once. It runs `test/gate/awake.sh` with the pid of make, which is the parent of the recipe shell. The script starts `/usr/bin/caffeinate -d -i -w <pid>` with no stdio, checks that it still runs 0.2 s later, and prints `HOLD display awake: caffeinate pid <C> ends with pid <P>`. So one hold covers the builds and the run, also the builds between the preflight and the script in `make investigate`, `make investigate-m2`, and `make acceptance-m2`. If caffeinate does not start, the target fails before any Chrome. A dry run holds too. The hold ends with its make, and `make acceptance-chrome` has no dry run: `m1_chrome.sh` reads no `GATE_DRY_RUN`.
+The nine live targets of [Build](#build) have the phony target `gate-awake` first. A target runs its recipe once for each make, so this runs once. It runs `test/gate/awake.sh` with the pid of make, which is the parent of the recipe shell. The script starts `/usr/bin/caffeinate -d -i -w <pid>` with no stdio, checks that it still runs 0.2 s later, and prints `HOLD display awake: caffeinate pid <C> ends with pid <P>`. So one hold covers the builds and the run, also the builds between the preflight and the script in `make investigate`, `make investigate-m2`, and `make acceptance-m2`, and between the preflight and the runner in `make acceptance-m22`. If caffeinate does not start, the target fails before any Chrome. A dry run holds too. The hold ends with its make, and `make acceptance-chrome` has no dry run: `m1_chrome.sh` reads no `GATE_DRY_RUN`.
 
 caffeinate(8) has no flag for the screen saver or for the lock. `-d` keeps the display from its idle sleep, `-i` keeps the system from its idle sleep, `-s` keeps the system awake on AC power only, and `-u` declares the user active, turns a display on, and lasts 5 s by default. `-w` is ignored when caffeinate runs a utility, so the hold runs none. The gate uses `-d` and `-i`.
 
@@ -369,12 +384,13 @@ GATE_BIN=$PWD/test/gate/bin bash -c 'test/gate/awake.sh $$ && exec bash test/acc
 
 ## The lock in a run
 
-`uidrive check` prints `screen_locked=`. Each live script reads it when a step fails, because a locked screen reads as no window, no match, and no image, and the step would name a product fault that it never saw. A read that fails counts as no lock, so the step keeps its own text. The read names no pid. In G3 it is the one call of `uidrive` outside `ui`, in `screen_locked`. In G1 and G2 it goes through `cc2_ui check`, which stays the one caller of `uidrive` and adds no pid for `check`.
+`uidrive check` prints `screen_locked=`. Each live script reads it when a step fails, because a locked screen reads as no window, no match, and no image, and the step would name a product fault that it never saw. A read that fails counts as no lock, so the step keeps its own text. The read names no pid. In G3 it is the one call of `uidrive` outside `ui`, in `screen_locked`. In G1 and G2 it goes through `cc2_ui check`, which stays the one caller of `uidrive` and adds no pid for `check`. In `gaterun` it goes through `run` of `ui.go`, the one caller of `uidrive` there, which adds no pid for `check` too.
 
 | Script | Where | Lines | Then |
 |---|---|---|---|
 | G3 `m1_lifecycle.sh` | `fail`, in a step | `FAIL <id>: the screen locked`, then `NOTE <id>: the step saw: <text>` | Each later step prints `FAIL <id>: not run, the screen locked`. The teardown still copies the evidence and runs `scratch stop --pass`. |
 | G1 `m1_chrome.sh` and G2 `run.sh` | `m1_step` | `FAIL <id>: the screen locked`, `NOTE <id>: the step saw: <note>`, and a row with both | `m1_step` stops the scratch Chrome. Each later step prints `FAIL <id>: not run, the screen locked` and a row. `END` still runs, and it is never read as a lock, because it needs no screen and it is the proof for the real Chrome. |
+| `gaterun run` | a failed row with a Chrome | `FAIL <id>: the screen locked`, then `NOTE <id>: the step saw: <reason>`, and a line in `M2.2.md` with both | The row has stopped its scratch Chrome. Each later row prints `FAIL <id>: not run, the screen locked` and gets a line. `END` still runs. No live run has reached this branch yet. |
 | `scratch preflight` | a failed self-test | `FAIL self-test: the screen locked; the self-test saw: <reason>`, then `NEEDS PERSON: unlock the screen` | The self-test has stopped its Chrome. |
 
 **A dark tree is no evidence.** A no match on a walk of 2 nodes or less read no window: on G3 of 57e5d05 such a walk let `UC15-TAB` read its tab as gone. In G3, `ui_seen` reads the count from the text `uidrive: no match in N nodes`, and `ui_absent` is true only for exit 4 with more than 2 nodes. A text with no count is no evidence too. `split_view` gives `unknown` on a read with no evidence, and that fails `PULLED-TAB`. In G1 and G2, `cc1_dump` refuses a full list of 2 rows or less. A full list has one row for each node but the menu bar, so the dark tree gave 1 row, and the limit of 2 leaves a margin. The readers of a missing row, `cc1_panel_gone` and `bar_after_cancel` of G2, read only such dumps. Each no match of the G3 runs that passed saw over 130 nodes, on 2026-11-06 and 2026-11-07. The retry loops, such as `press_cancel` of G3 and `cc2_find` of G1, wait on exit 4 as before, because a new Chrome can have no window for a moment. They fail at their limit, and the lock read then names the cause.
@@ -400,7 +416,7 @@ Every action names a pid. Nothing acts on an app name. A key goes to the named p
 
 | Command | What it does |
 |---|---|
-| `check` | Prints `accessibility=`, `screen_recording=`, `screen_locked=`, `cliclick=`, and `front_known=`. It never prompts. |
+| `check` | Prints `accessibility=`, `screen_recording=`, `screen_locked=`, `cliclick=`, `front_known=`, and `default_browser=`. The first five are `true` or `false`. The last is the bundle id of the app that opens an `http` link, or `none`. It never prompts. |
 | `front` | Prints the front pid. It exits 3 if it cannot tell. |
 | `guard <pid>` | Exits 3 unless the pid is the front pid. |
 | `list <pid> [select]` | Prints each match, numbered from 0. |
@@ -559,6 +575,25 @@ A tool error does not count as a closed tab. Only exit 4 of `list` on a walk of 
 
 The copy also gets `host_permissions` for the page server, so a local request from the worker needs no prompt (general knowledge, unverified). `extension/` has neither the tap nor that key, and a test holds this. So G3 runs the product code plus a recorder, and a release has no seam.
 
+**The kinds of #242.** The tap has four more kinds, for the rows of the M2.2 table. Each line has `seq` and `ms`, the `Date.now()` of the worker in epoch milliseconds, before its own keys.
+
+| Kind | Keys | When |
+|---|---|---|
+| `stored` | `area`, `key`, and `value` or `gone=1` | `chrome.storage.onChanged`, one line for each key. `value` is the JSON of the new value. A value over 1,500 characters is cut there, and the line then has `clipped=1`. A key with no new value gives `gone=1`. |
+| `created` | `tab`, `window` | `chrome.tabs.onCreated`. |
+| `notify_create` | `id`, `title` | A `chrome.notifications.create` that Chrome resolved. `id` is the id that Chrome gave, else the id that the caller chose. `title` is the title of the options of that call. A call that Chrome rejects gives no line. |
+| `notify_ids` | `n`, `ids` | The ids of `chrome.notifications.getAll`, as a JSON array, after each `create`, each `clear`, and each `onClosed`. If that read fails, the line has `n=failed` and no `ids`. |
+
+The id list of Chrome holds no title, so the tap wraps `create` for the title and reads the list for the ids. The `notify_create` line of a call comes before its `notify_ids` line. The two notify kinds come only when `chrome.notifications` exists in the worker, so only when the manifest of the copy has the `notifications` permission. With no such API the tap wraps nothing there and posts no `wrap_failed` line. `tap_test.go` holds these kinds.
+
+**The tap copy of `gaterun`.** For a home with the tap, `gaterun` copies `extension/` with no `node_modules` to `$LBA_GATE_OUT/m22/ext-tap` and changes the copy, as `tap_install` does (`tapcopy.go`):
+
+- It copies `gate_tap.js` to `dist/gate_tap.js`. The file has the line `const TAP = "http://127.0.0.1:8765/gate-tap/";`, and `gaterun` rewrites the port of that line in its copy to the port of its page server. It finds the line by its start, `const TAP = "`, and it fails unless the file has one such line.
+- It puts `import "./gate_tap.js";` first in `dist/worker.js`.
+- It adds `http://127.0.0.1:<port>/*` after the `host_permissions` that the manifest has. `tap_install` of G3 sets the list to that one host.
+
+The copy gets no other permission, so the tap reports what the product can do. The product manifest has no `notifications` permission today, so a `notification` check has no live tap line yet.
+
 **Rows that read the tap.**
 
 - `CANCEL-ORDER` waits 0.5 s after the three calls, past the batch time of 100 ms, then closes. So it counts the one event of the Cancel. A close may be the call that the blocked set refuses once, so both closes go twice, and the last `tab_list` is the proof. The row has `event_step`, `closes`, and `left`. The hold of a tab-lost answer (PR 69) also keeps the three calls open for up to 1 s, so on this tip the row does not depend on the order of the close and the flush. The wait does not lean on that hold.
@@ -594,6 +629,96 @@ So `cc7_answer` in `test/acceptance/m2/cc7.sh` brings the scratch Chrome to the 
 
 **The Stop button of the worker (the same check).** On `chrome://serviceworker-internals`, the `Stop` of the extension (`role=AXButton depth=13 AXTitle="Stop"`, after the scope `chrome-extension://<id>/`) was the first Stop button of the tree, because the workers before it were stopped. `cc7_sw_index` printed an awk counter with no value, so `click-on --index` got an empty value, and uidrive exited 2 (`uidrive: --index needs a value`) on the runs of #203 and #205. It now prints `n + 0`, and the click on index 0 stopped the worker. The CC7 stub has the same order.
 
+## `gaterun`
+
+`gaterun` runs the gate table of M2.2 (#242). `test/README.md`, "`test/acceptance/m22/rows` and `gaterun`", has the form of a row, the steps, the checks, the lines of a run, and the evidence files. This part has what belongs to the harness: the targets, the check `gate binaries`, the verb `seed`, and the output files.
+
+```sh
+make acceptance-m22                            # G1 of M2.2: gate-awake, gate-preflight, gate-run-tools, then the rows of step g1
+make acceptance-m22-lifecycle                  # G2 of M2.2, after G1: gate-awake, gate-run-tools, then the rows of step g2
+GATE_DRY_RUN=1 make acceptance-m22             # a dry preflight, then gaterun run --dry-run
+GATE_DRY_RUN=1 make acceptance-m22-lifecycle   # gaterun run --dry-run
+```
+
+```
+gaterun run  --table <folder> --step g1|g2 [--bin <dir>] [--dry-run]
+gaterun seed --bin <dir> --port <n> [--lba <path>] [--pid <chrome pid>] [--profile <name>] [--site <url>]... [--dry-run]
+```
+
+The exit code is 0 for a pass, 1 for a failure, and 2 for bad usage. The runner keeps the guards of this harness. It starts and stops Chrome only through the `scratch` program, each `scratch start` has `--owner` with the pid of `gaterun`, and END runs `scratch stop --pass` for each home. One function calls `uidrive` (`run` in `ui.go`), with the pid that `scratch start` printed or the `--pid` of the verb `seed`. It refuses a pid of 0, a text that is no plain pid, and a pid that is in `real-before` of the home. The runner sends a signal only to a child that it started itself: a daemon, a page server, or the command of a `cmd` step at its time limit.
+
+### The check `gate binaries`
+
+`scratch preflight` runs before `gate-run-tools` in a make target, so it cannot see the tools of the run. So `gaterun` checks them itself, before it starts any program of `--bin`. In `gaterun run` the check comes after the table passed its checks, in a live run and in a dry run with `--bin`. A dry run with no `--bin` skips it. In `gaterun seed` it is the first step, also with `--dry-run`.
+
+Each program that the run starts from `--bin` must come from the build of `gaterun`:
+
+| Program | Checked when | What it compares |
+|---|---|---|
+| `lba` | `run`: a row of the step has a Chrome or a `call` step. `seed`: no `--lba` is given. | The build settings `vcs.revision` and `vcs.modified` of the file (`debug/buildinfo`) equal those of the running `gaterun`. |
+| `scratch` | `run`: a row of the step has a Chrome. `seed`: no `--pid` is given. | The same. |
+| `server` | `run`: a row of the step has a Chrome. `seed`: never. | The same. |
+| `uidrive` | `run`: a row of the step has a Chrome. `seed`: always. | The file is not older than `test/gate/uidrive/main.swift`, by the file times. |
+
+The verb `seed` does not check a program that `--lba` names: the script built that one.
+
+| Line | Meaning |
+|---|---|
+| `PASS gate binaries` | Each needed program passed. The run goes on. |
+| `NOTE gate binaries: no build settings in gaterun` | The running `gaterun` has no `vcs.revision`. The check then only wants each program to be there, and it still compares the file times of `uidrive`. |
+| `NOTE gate binaries: no build settings in <name>` | That program has no `vcs.revision`, or it is no Go program, such as a shell wrapper. It passes. |
+| `FAIL gate binaries: <name> is not in <bin>, run make gate-run-tools` | No such file. |
+| `FAIL gate binaries: <name> is stale, run make gate-run-tools` | A Go program has another revision or another `vcs.modified`, or `uidrive` is older than its source. |
+| `FAIL gate binaries: <text>` | Another fault, such as a file that cannot be read. |
+
+After a `FAIL` line the runner exits 1, and nothing has started.
+
+**Limit.** Two builds from one changed tree both have `vcs.modified=true`, so a source change between them does not show. Build the tools of a gate run from a clean commit, with one `make gate-run-tools`.
+
+### The verb `seed`
+
+`gaterun seed` runs the seed step of a `gaterun run` on a home that a script prepared, so that the M1 and M2.1 gate scripts can answer the site prompt for their hosts (#264 adds those calls). The client `gate-seed` calls `tab_open` for each target. When the control "Always allow" shows, the verb waits 600 ms and clicks it with `click-on`. The wait for the reply or the control is at most 60 s, and so is the wait for the reply after the click. The `tab_open` must return a success, and then a `tab_close` of the new tab must too. The targets are `http://<host>:<port>/m2/empty.html` for `127.0.0.1`, `localhost`, and `[::1]`, and then each `--site`.
+
+| Flag | Meaning |
+|---|---|
+| `--bin <dir>` | Required. The folder of the gate tools. |
+| `--port <n>` | Required, 1 to 65535. The port of the test server that the script started. The verb starts no server. |
+| `--lba <path>` | The `lba` program that the verb starts as `lba mcp`. The default is `<bin>/lba`. A script that built and registered its own `lba` passes it, so that the daemon of the seed and the registered host come from one build. The program must have the tag `lbatest`. |
+| `--pid <chrome pid>` | The pid of a scratch Chrome that already runs. The verb then uses that Chrome, calls `uidrive` only with that pid, and starts and stops no Chrome. With no `--pid` it starts its own scratch Chrome with `scratch start --profile <profile> --owner <pid of gaterun>`, and it stops that Chrome with `scratch stop` at its end, also after a failure. |
+| `--profile <name>` | The profile directory of the Chrome that the verb starts. The default is `Default`. With `--pid` it has no effect. |
+| `--site <url>` | One more site, an `http` or `https` URL. It can repeat. The seed opens the URL with `tab_open` and answers in the same way. |
+| `--dry-run` | It prints `SEED <label> dry run` for each target and starts nothing. |
+
+The verb needs `LBA_TEST_CHROME_HOME` and `LBA_TEST_ROOT` of a prepared home, and it does not pair: the script did. Before the seed it waits for the host link with the ready loop of a run. With `LBA_GATE_OUT` set to an absolute path, it writes `gaterun-seed.log` (each `uidrive` call) and `gaterun-seed.err` (the stderr of its daemons) there.
+
+| Line | Meaning |
+|---|---|
+| `PASS gate binaries` | The check above, with its `NOTE` and `FAIL` lines. |
+| `NOTE seed: uses Chrome <pid>` | With `--pid`. |
+| `NOTE seed: started scratch Chrome <pid>` | With no `--pid`, after `scratch start`. |
+| `SEED <label> answered` | The prompt showed, and the verb answered "Always allow". `<label>` is `<host>:<port>` for a loopback host, and the host of the URL for a `--site`. |
+| `SEED <label> no prompt` | The `tab_open` returned with no prompt. Today each line has this form, because the extension has no site prompt yet (#252). |
+| `NOTE seed: stopped scratch Chrome <pid>` | With no `--pid`, after `scratch stop`. |
+| `FAIL seed: <reason>` | One line, and exit 1. With no prepared home the reason is `run eval "$(scratch prepare)" first`. |
+
+In a `gaterun run`, the `SEED` lines have the same form. A line of another home than the main one ends with ` [home <key>]`, and a line of the main home for another profile than `Default` ends with ` [profile <name>]`.
+
+### The output files
+
+A `gaterun run` with a Chrome row writes to `LBA_GATE_OUT`, which its `scratch prepare` sets or keeps. It must be outside the repository. A run with no Chrome row uses `LBA_GATE_OUT` when it is set, and else a new temporary folder.
+
+| Path | What it is |
+|---|---|
+| `$LBA_GATE_OUT/M2.2.md` | One line for each row, and one line `END`: `\| Date \| Chrome \| ID \| Result \| Evidence \|`. The file is in append mode, so a second run adds lines. The Chrome version comes from the app bundle, so Chrome does not run for it. |
+| `$LBA_GATE_OUT/m22/<row id>/` | The evidence of one row: each reply, the `initialize` results, the audit lines and the server-log lines of the row, the AX reads, the images, and `row.txt`. The runner empties the folder when the row starts. |
+| `$LBA_GATE_OUT/m22/images.md` | The input of gate step IMG. Each `image` check adds one line `\| Step \| Row \| Image \| File \| Question \|`, with the path of the image file and the `question` of the check, and with no result of the row. A new run of a step first removes the lines of that step. |
+| `$LBA_GATE_OUT/m22/gaterun.log` | Each `scratch` call and each `uidrive` call of the run. |
+| `$LBA_GATE_OUT/m22/ext`, `ext-tap` | The copies of the extension that the homes load. |
+| `$LBA_GATE_OUT/m22/audit-<step>-<home>.jsonl` | The audit log of a home, copied before its `scratch stop --pass`. |
+| `$LBA_GATE_OUT/server.log` | The log of the page server, and of the second server of a row with a `$fresh` host. |
+
+`test/README.md` lists each file of a row folder.
+
 ## A tagged `lba`
 
 The gates prove a `lbatest` build (spec 17.1, "Gate runs", item 5). `make build` has no tag, so build it apart:
@@ -619,6 +744,8 @@ go test -race -tags lbatest ./test/gate/...
 The tests need no real Chrome, no grant, and no unlocked screen. `TestMain` points `LBA_GATE_CHROME` at a path with no file, so a test that forgets its fake fails. It also points `LBA_GATE_PREFS_HOME` at a path with no file, so no test takes the time of a real preferences file. The `uidrive` tests run usage errors, `guard 1`, `front`, `front-parse`, `key-focus-parse`, `click-point-parse`, and `activate-parse`. They never run `key`, `type`, `click`, `click-on`, `drag`, `press`, or `activate`. A usage test of `drag` or `click-on` goes through `usage-check`.
 
 `FAKECHROME_MODE` sets what the fake Chrome does, and `test/gate/scratch/cmd/fakechrome/main.go` lists the modes in its header. The mode `handoff` is for `second`. It prints `Opening in existing browser session.` and exits 7, before it touches the lock. That line and code are a stand-in: what a real Chrome does is what the item `oi4-second-process` of G2 records.
+
+`test/gate/gaterun` has one test, `TestWrongResultFailsTheRun`, which runs the live engine on rows with no Chrome, with `test/fakeserver` as the server (`test/README.md`, "The test").
 
 `TestWorkerStartRules` needs `node`, and it skips with none, as `test/gate/tap/tap_test.go` does. The fake modes `late-api`, `no-api`, and `api-close` are for the wait of `debug`.
 

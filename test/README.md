@@ -691,6 +691,363 @@ UC27 (changed 2026-11-21, #226): the frame wait `ffwait` of UC27 waits for the t
 
 `m2_acceptance_test.go` runs both scripts with no Chrome, on `testdata/m1stub.sh` and `testdata/g2stub.sh`, with the real `m2verdict` and the samples of `m2/testdata/g1` and `g2`. Each `m2_ccN_test.go` runs its chain script with no Chrome: its syntax and rules, its dry forms, and its real path on the stubs.
 
+## `test/acceptance/m22/rows` and `gaterun`
+
+The gate rows of M2.2 are data, and one runner runs them (#242). The table is the folder `test/acceptance/m22/rows/`. The runner is `test/gate/gaterun`, a Go command with the tag `lbatest`, and `make gate-tools` builds it as `test/gate/bin/gaterun`. A chain issue adds rows and no script.
+
+```sh
+make acceptance-m22                            # G1 of M2.2: the rows of step g1, on scratch Chromes
+GATE_DRY_RUN=1 make acceptance-m22             # a dry preflight, then the rows and the steps, and no Chrome
+make acceptance-m22-lifecycle                  # G2 of M2.2, after G1: the rows of step g2
+GATE_DRY_RUN=1 make acceptance-m22-lifecycle   # the rows and the steps, and no Chrome
+```
+
+`make acceptance-m22` runs `gate-preflight`, builds the tools with `gate-run-tools`, and then runs `gaterun run --table test/acceptance/m22/rows --step g1 --bin "$(GATE_BIN)"`. `make acceptance-m22-lifecycle` runs no preflight. It builds the tools and runs the same command with `--step g2`. With `GATE_DRY_RUN=1` both give the runner `--dry-run`. Each target holds the display awake until make ends (`test/gate/README.md`, "Display hold").
+
+```
+gaterun run  --table <folder> --step g1|g2 [--bin <dir>] [--dry-run]
+gaterun seed --bin <dir> --port <n> [--lba <path>] [--pid <chrome pid>] [--profile <name>] [--site <url>]... [--dry-run]
+```
+
+| Exit code | Meaning |
+|---|---|
+| 0 | Each row passed, or the dry run found no table error. |
+| 1 | A failure. stdout has a `FAIL` line. |
+| 2 | Bad usage. stderr has the fault and the usage. |
+
+`--bin` is the folder of the gate tools. A live run needs it. A dry run with no `--bin` skips the check `gate binaries`. `test/gate/README.md` has that check and the verb `seed`.
+
+### The table
+
+- Each file `<name>.json` of the folder is one JSON array of rows. Each issue that adds rows adds one file of its own, so no two issues edit one file. This issue has `runner.json`, with the rows `RUNNER-1` and `RUNNER-2`.
+- The runner reads the files in the byte order of their names, and the rows of a file in the order of the file. A run takes the rows of its step in that order.
+- A row with `"last": true` runs after each other row of its step, whatever its file.
+- Both modes load and check the whole table first, also the rows of the other step. The first table error prints one line `FAIL table: <text>` on stdout, and the runner exits 1.
+
+| Table error | Text after `FAIL table: ` |
+|---|---|
+| The folder has no `.json` file | `<folder>: no .json file` |
+| A file is not one JSON array | `<file>: not a JSON array` |
+| An unknown key | `<file>: row <id>: unknown key "<name>"`. For a key of a step it is `<file>: row <id>: step <n> (<kind>): unknown key "<name>"`. |
+| An unknown step kind | `<file>: row <id>: step <n>: unknown step kind "<kind>"` |
+| An unknown check form | `<file>: row <id>: step <n> (check): unknown check form "<what>"` |
+| An unknown `do` value | `<file>: row <id>: step <n> (<kind>): unknown do value "<do>"` |
+| An unknown `for` value | `<file>: row <id>: step <n> (wait): unknown wait form "<for>"` |
+| An `id` two times in one file | `row <id> is two times in <file>` |
+| An `id` in two files | `row <id> is in <file1> and in <file2>` |
+| Two rows with `last` in one step | `step <step> has two rows with last: <id1> (<file1>) and <id2> (<file2>)` |
+| A row with no `uc` | `<file>: row <id>: no uc` |
+| A reference with no source | `<file>: row <id>: step <n> (<kind>): reference $<name> has no source` |
+| A `$` with no name | `... a $ with no name, write $$` |
+
+A row with no `id` is named `row #<n>`, its place in the file from 1. Each other rule of the fields below is a table error too, in the same form.
+
+### One row
+
+This is `RUNNER-1` of `runner.json`:
+
+```json
+{"id": "RUNNER-1", "step": "g1", "uc": ["UC2"], "proves": [], "tags": [],
+ "title": "The runner opens a page, clicks a button, and reads the report, the audit log, and the panel",
+ "chrome": {"profile": "Default", "panel": "closed", "tap": false, "own_home": false, "profile_seed": true},
+ "clients": {"a": {"name": "gate-alpha", "flags": []}},
+ "files": [],
+ "steps": [
+   {"kind": "call", "client": "a", "tool": "tab_open", "args": {"url": "$base/m2/click.html"}, "as": "tab",
+    "expect": {"has": {"page": {"url": "$base/m2/click.html", "title": "LBA click"}, "result": {}}}, "events": []},
+   {"kind": "save", "name": "tab_id", "from": "tab", "path": "tab_id"},
+   {"kind": "call", "client": "a", "tool": "read_page", "args": {"tab_id": "$tab_id", "filter": "interactive"}, "as": "read",
+    "expect": {"has": {"page": {"title": "LBA click"}}}, "events": []},
+   {"kind": "save", "name": "press", "from": "read", "path": "page.items.0.ref"},
+   {"kind": "call", "client": "a", "tool": "act", "args": {"tab_id": "$tab_id", "action": "click", "ref": "$press"}, "as": "click",
+    "expect": {"has": {"result": {}}}, "events": []},
+   {"kind": "wait", "for": "report", "match": {"page": "click", "ev": "click", "id": "press"}, "timeout": "10s"},
+   {"kind": "check", "what": "report", "match": {"page": "click", "ev": "click", "id": "press", "trusted": "true"}, "count": 1},
+   {"kind": "check", "what": "report", "match": {"host": "127.0.0.1:$port", "page": "click", "ev": "click"}, "count": 1},
+   {"kind": "check", "what": "audit", "match": {"event": "end", "tool": "act", "client": "gate-alpha", "code": "ok"}},
+   {"kind": "ui", "do": "panel_open"},
+   {"kind": "wait", "for": "text", "in": "panel", "contains": "act click", "timeout": "15s"},
+   {"kind": "check", "what": "ax", "in": "panel", "contains": "act click"},
+   {"kind": "check", "what": "image", "name": "panel-open", "question": "Does the side panel show a row for the call act click of the client gate-alpha?"}
+ ]}
+```
+
+| Row field | Meaning |
+|---|---|
+| `id` | The name of the row. It starts with a letter or a digit, and then it has letters, digits, `.`, `-`, and `_`. It is the name of the evidence folder and a cell of `M2.2.md`. |
+| `step` | `g1` or `g2`, the gate step that runs the row. |
+| `uc` | The use cases of the row. It needs one entry or more. |
+| `proves` | The chain claim of the row, and the id of each T test whose clause the row carries, for example `["CC5", "T24"]`. The runner does not read it. |
+| `tags` | It can hold only `network`. The runner does not act on it. |
+| `title` | One line of text, with no `\|`. |
+| `chrome` | An object, or `false`. With no `chrome` key the row has a Chrome with the default values. `chrome: false` starts no Chrome. Such a row has no `ui` step, no `wait` for `control` or `text`, and no `ax` and no `image` check. A row with only `cmd` steps must have `chrome: false`. |
+| `chrome.profile` | The profile directory, one folder name. The default is `Default`. |
+| `chrome.panel` | `open` or `closed`. The default is `closed`. With `open`, the runner opens the side panel before the first step. |
+| `chrome.tap` | `true` runs the row on the tap copy of the extension, with `test/gate/tap/gate_tap.js`. The default is `false`. |
+| `chrome.own_home` | `true` gives the row a new scratch home. The default is `false`. |
+| `chrome.profile_seed` | `false` adds `--no-seed` to the `scratch setup` of the row. It needs `own_home: true`, because the setup of a shared home runs one time. The default is `true`. It is another thing than the seed step below. |
+| `clients` | One entry for each MCP client: a key, with `name` and `flags`. The key has letters, digits, and `_`. The runner starts `lba mcp <flags>` for each client, in the order of the keys, and gives `name` as the client name in `initialize`. A step names a client by its key. A row with no `call` step needs no client. |
+| `files` | Files that the runner writes before Chrome and the daemons start, for example `policy.md` and `accounts.md`. Each has `path`, `mode`, and `text`. `path` must start with `$root/` and has no `..` part. `mode` is octal text, `0600` by default. The parent folders get mode 0700. |
+| `last` | `true` runs the row after each other row of its step. |
+| `steps` | The steps, in order. The first step that fails ends the row. |
+
+### The steps
+
+A time is a text in the form of a Go duration, such as `"10s"` or `"250ms"`, and it must be positive.
+
+| Kind | Fields | Meaning |
+|---|---|---|
+| `call` | `client`, `tool`, `args`, `as`, `expect`, `events`, `progress`, `no_wait`, `again`, `timeout`, `do` | One `tools/call`, or with `do` another act on a call or on a daemon. |
+| `ui` | `do`, `in`, `name`, `role`, `keys`, `url`, `as` | One act of a person on the scratch Chrome, through `uidrive`. |
+| `wait` | `for`, `as`, `in`, `name`, `role`, `gone`, `contains`, `match`, `ms`, `timeout` | It waits for a call, a control, a text, a log line, or a fixed time. |
+| `check` | `what`, and the fields of that check form | One check. [The checks](#the-checks) has each form. |
+| `save` | `name`, `from`, `path`, `match` | It keeps one value for a later step. |
+| `cmd` | `argv`, `as`, `expect`, `timeout` | One command with no shell, from the repository root. |
+
+**`call`.**
+
+| Field | Meaning |
+|---|---|
+| `client` | The key of the client. |
+| `tool` | The tool name. |
+| `args` | The arguments, a JSON object. The default is `{}`. |
+| `as` | A name for the call: letters, digits, and `_`, one time in a row, and not `tap` or `audit`. A later `wait`, `save`, or check names the call by it. |
+| `expect` | Required with `send`. It has `code`, with `source` if wanted, or it has `has` and `lacks`, and never both groups. With `code`, the result must be a tool error whose JSON text block has that `code`, and that `source` when given. With `has` and `lacks`, the result must be no error. `has` is a JSON object: each key of it is in the text block with an equal value. An object compares key by key, and a list must have the same length and compares item by item. `lacks` is a list of key paths, such as `page.items`, that must be absent. A reply that is a JSON-RPC error fails the step. |
+| `events` | The event names that the `events` of the result must start with. `[]` wants no event. With no `events` key the events are not checked. |
+| `progress` | `{"token": "p1", "min": 2}`. The runner sends the token, and it wants `min` or more progress notifications with that token before the result. |
+| `no_wait` | `true` sends the call and goes on. It needs `as`. A later `wait` with `for: "call"` takes the result and judges it. |
+| `again` | `{"every": "1s", "timeout": "60s"}`. The runner sends the same call again, every `every`, until `expect` holds. The step fails at the `timeout` of `again`. It does not go with `no_wait`. Each send goes to the same daemon, so a call that fails the same way three times can then meet `repeated_failure` of the loop breaker (rule R5). |
+| `timeout` | The limit of the wait for the reply, 60 s by default. For `exit` and `kill` it is the limit of the end of the daemon. |
+| `do` | `send`, `cancel`, `exit`, `kill`, or `start`. The default is `send`. |
+
+| `do` of a `call` | Other fields | What it does |
+|---|---|---|
+| `send` | All above. `client`, `tool`, and `expect` are required. | It sends the call, waits for the reply, and judges it. |
+| `cancel` | Only `as`, the `as` of an earlier call with `no_wait`. | It sends `notifications/cancelled` for that call. |
+| `exit` | Only `client`, and `timeout` if wanted. | It closes the stdin of the daemon. The daemon must end within `timeout`. |
+| `kill` | Only `client`, and `timeout` if wanted. | It sends SIGKILL to the daemon, which is a child of the runner. The daemon must end within `timeout`. |
+| `start` | Only `client`. | The daemon of the client must be gone. The runner starts a new daemon with the same name and flags, does `initialize`, and in a row with a Chrome waits 3 s for the host link. |
+
+**`ui`.** `in` is a scope of the window. `panel` is the web area with the title `Local Browser Agent` and all in it. `window` is the extension window, an `AXWindow` with the title `LBA` or a title that starts with `LBA - `, and all in it. `page` is each other web area and all in it. `chrome` is the rest, the own controls of Chrome. `name` is a prefix of a text of the control, with no case, as `--name` of `uidrive`. `role` is the AX role, `AXButton` by default.
+
+| `do` of a `ui` | Fields | What it does, and its proof |
+|---|---|---|
+| `click` | `in` (`panel`, `window`, `chrome`, `menu`, or `page`), `name`, and `role` if wanted | In `panel` and `window`: the runner waits until the scope has the control, at most 40 s, and then 600 ms more, because the buttons of a prompt take no press for 500 ms (R8). Then it clicks with `uidrive click-on`. In `page`: `click-on` with no wait. In `chrome`: `uidrive press`, for a control such as Cancel on the debugger bar. In `menu`: `AXShowMenu` on the toolbar button of the extension, and then a press of the menu item `name`. The scope must have one such control. The proof is exit 0 of the click or the press. |
+| `key` | `keys` | `uidrive activate`, then `uidrive key` with `keys`, such as `cmd+shift+g`. |
+| `panel_open` | none | A press of the toolbar button. The proof is the web area of the panel, within 10 s. |
+| `panel_close` | none | A press of the toolbar button. The proof is that no line names `close side panel` and that two reads in a row are equal, within 10 s. |
+| `window_close` | none, or `in: "chrome"` | It raises the extension window and presses `Close Window` in the menu bar. The proof is one window less and no extension window. With `in: "chrome"` it only presses the item, so the Chrome window in front closes, and the proof is one window less. |
+| `tab_close` | `name` if wanted | With no `name`: a press of `Close Tab` in the menu bar, for the tab in front. With `name`: the tab whose title starts with it, through `Close` in the menu of the tab, and else through `Close Tab` after the tab came to the front. The proof is that the tab left the strip. |
+| `user_tab` | `url`, and `as` if wanted | A new tab of the person with a typed address: `activate`, `cmd+t`, the typed `url`, and `return`. With `as`, it saves the id of the new tab as a number, from the first `created` line of the tap after the keys, at most 10 s. `as` needs `tap: true`. |
+| `user_window` | `url`, and `as` if wanted | The same in a new window: `cmd+n`, a wait for a new front window, and then the address. |
+| `worker_stop` | none | It opens `chrome://serviceworker-internals` in a new window, scrolls to the Stop button that follows the scope of the extension, and clicks it. The proof is exit 0 of the click. |
+| `chrome_quit` | none | A press of the last item of the app menu, as a person ends Chrome. Exit 0 and 1 of the press both go on, and the proof is that the pid ended within 15 s. |
+| `chrome_start` | none | Only after `chrome_quit`: `scratch start`, and then the ready loop. |
+| `ungroup` | `name` | It takes the tabs out of the tab group whose title has `name`: `AXShowMenu` on the header of the group, a press of the button `Ungroup` in the bubble, and a press of `Ungroup` in the sheet `Ungroup Tab Group?` if Chrome shows it. The proof is that the header is gone. |
+
+**`wait`.**
+
+| `for` | Fields | It waits until |
+|---|---|---|
+| `call` | `as`, and `timeout` if wanted | The reply of the call `as` is there. Then it judges the reply with the `expect`, `events`, and `progress` of that call step. |
+| `control` | `in`, `name`, and `role`, `gone`, `timeout` if wanted | The scope `in` (`panel`, `window`, `chrome`, or `page`) has the control, or with `gone: true` has it no more. `role` is `AXButton` by default. It reads the window every 500 ms. |
+| `text` | `in`, `contains`, and `timeout` if wanted | One AX text of the scope has `contains`. It reads the window every 500 ms. At the limit it keeps the last read as `step-<nn>.ax`. |
+| `report` | `match`, and `timeout` if wanted | A line of the server log of the row matches, by the rule of the check `report`. It reads the log every 250 ms. |
+| `audit` | `match`, and `timeout` if wanted | An audit line of the row has each key of `match` with an equal value. It reads the log every 250 ms. |
+| `ms` | `ms` | The fixed time `ms`, in milliseconds, is over. It takes no `timeout`. |
+
+The default `timeout` of a wait is 30 s. At the limit the step fails.
+
+**`save`.** `name` is the new reference name: letters, digits, and `_`, and no built-in name. `from` and `path` say where the value comes from:
+
+| `from` | The value |
+|---|---|
+| The `as` of an earlier call | `path` picks a value in the JSON text block of the reply, for example `tab_id` or `page.items.0.ref`. A part that is a number is the index of a list. |
+| The `as` of an earlier `cmd` step | `path` picks in `{"exit": <code>, "out": <output>}`. |
+| `audit`, with `match` | `path` picks in the last audit line of the row that matches. |
+| `tap`, with `match` | `path` picks in the last tap line of the row that matches. It needs `tap: true`. |
+
+A step with no such line or no such path fails. The two logs keep time in two units: the `ts` of an audit line is epoch seconds as a float, and the `ms` of a tap line is epoch milliseconds. So a `save` from `audit` with the path `ts` stores the value times 1,000, rounded, and both times are then epoch milliseconds for the check `within_ms`. No other value is changed.
+
+**`cmd`.** `argv` is the command and its arguments. It runs with no shell, from the repository root, with the environment of the run and the scratch variables of the home of the row. `expect` has `exit` (0 by default, 0 to 255), `out` (texts that the output must have), and `not_out` (texts that the output must not have, such as `over_budget=true` of `make toolsize`). The output of stdout and stderr goes to `cmd-<nn>.out`. The default `timeout` is 120 s. With `as`, a later `save` can read the result.
+
+### The checks
+
+A check, a wait, and a `save` read only the lines of their row: the lines that the audit log of the home and the server log got after the row started. The one exception is `audit` with `pairs: "run"`. The lines of the helper client `gate-ready`, which the runner uses to wait for the host link, are not lines of the row for `audit`, `cdp`, `no_text`, `wait` for `audit`, and `save` from `audit`. The file `audit.jsonl` of the row folder and `pairs: "run"` keep them.
+
+| `what` | Fields | Passes when |
+|---|---|---|
+| `audit` | `match`, and `absent` if wanted | An audit line of the row has each key of `match` with an equal value, by the compare of `has`. With `absent: true`: no line does. |
+| `audit` | `pairs: "run"`, with no `match` and no `absent` | In the audit logs of the whole run, of each home, each `start` id has one `end` line with the same id, no `end` line has no `start` line, and the logs have one `start` line or more. |
+| `report` | `match`, and `count` if wanted | The count of the matching lines of the server log equals `count`. With no `count`, one line or more passes. `match` is an object, and a line matches when each key of it has an equal value, as text. A key reads one of three places: `host` is the top key of the log line, in the form `localhost:<port>`. `form.<field>` is a field of the object `form` of the line. Any other key is a query key of `path`, for example `{"page": "click", "ev": "click"}`. A tap line is no report line. |
+| `file` | `path`, `state` (`present` or `absent`) | `path`, which can be a glob, has a match, or has none. |
+| `stored` | `area` (`local` or `session`), `key`, and `has` or `lacks` | It reads the last `stored` line of the tap for that area and key. `has`: the value has it, by the compare of `has` of a call. `lacks`: the value has none of these key paths. A line with `gone` fails `has` and passes `lacks`. A line that the tap clipped fails. |
+| `notification` | `id`, and `count`, `title` if wanted | Of the ids in the last `notify_ids` line of the tap, the count of those that equal `id` or start with it equals `count`. With no `count`, one id or more passes. With `title`: the last `notify_create` line of each such id has that title. A `notify_ids` line with `n=failed` fails the check. |
+| `badge` | `text` | The `text` of the last `badge` line of the tap is equal. The tap writes `none` for an empty badge, and an empty `text` stands for `none`. |
+| `ax` | `in` (`panel`, `window`, `chrome`, or `page`), and `contains` or `lacks` | `contains`: one AX text of the scope has it, and a window with no such scope fails. `lacks`: no AX text of the scope has it. The read goes to `step-<nn>.ax`. |
+| `no_text` | `text`, `in` (a list of `results`, `audit`, `panel`, `stored`) | The text is in none of the places. `results` is each reply and each `initialize` result of the row. `audit` is the audit lines of the row. `panel` is the AX texts of the panel, and a window with no panel fails. `stored` is the `stored` lines of the tap. |
+| `page_only` | `text`, `in` (the `as` of a call) | The text is in the result of that call, and each string that has it lies under a key `page`. |
+| `within_ms` | `from`, `to` (two saved names), `ms` | Both values are numbers, and `to` is at most `ms` after `from`. A `to` before `from` fails. |
+| `call` | `as`, `state` (`open` or `done`) | `open`: the call has no reply yet. `done`: the reply is there. |
+| `initialize` | `client`, `has` | The `initialize` result of that client has `has`. |
+| `cdp` | `lists`, and `cover` if wanted | `lists` has one command list for each key. A key is a tool name, or for `act` the tool and the action, such as `act click`. For each `end` line of the row, each command of its `cdp` list is in the list of its key, or is `Page.enable`, `Target.setAutoAttach`, or `Emulation.setFocusEmulationEnabled`. `Runtime.enable` and each other `.enable` fail, also when a list has it. An `end` line whose key has no list fails. Each entry of `cover` has an `end` line in the row. |
+| `image` | `name`, `question` | `uidrive shot` wrote the file `<name>.png` in the row folder, and it has content. The check adds one line to `images.md`. The verdict on the image is the work of gate step IMG. `name` has `a` to `z`, digits, and `-`, one time in a row. `question` is one line with no `\|` and with neither `PASS` nor `FAIL`. |
+
+In a row with a Chrome, these need `tap: true`: the checks `stored`, `notification`, and `badge`, `no_text` with `stored`, a `save` from `tap`, and the `as` of `user_tab` and `user_window`. A row with `chrome: false` has no such rule: it reads the tap lines that the server log has. Each read of the tap fails with `the tap did not report` when the row has no `start` line of the tap, so a silent tap cannot pass a check that wants no line.
+
+**AX texts.** The texts of a scope are the `AXTitle`, `AXDescription`, `AXValue`, and `AXHelp` of each node in it. `uidrive list` cuts each text at 200 characters, so `contains` and `lacks` read only that part, and the wanted text must lie in one AX text.
+
+**Tap values.** A tap line gives an object with `kind`, `seq`, `ms`, and its fields. `value` and `ids` are read as JSON. `id`, `title`, `key`, `text`, `area`, and `reason` stay text. Any other value of digits only becomes a number, so the id of a tab from the tap can be an argument of a call.
+
+### References
+
+A `$name` in a string value is a reference, and the runner puts the value in its place. A name is the longest run of letters, digits, and `_` after the `$`, so `$fresh_port` is one name and `$port/m22/admin` has the name `port`. `$$` gives one `$`. A reference can stand at the start, in the middle, and more than one time in one string.
+
+**The type rule.** A string that is one reference and no more takes the value with its JSON type, in `args`, `expect.has`, `match`, and `has`. So `"tab_id": "$tab_id"` sends a number. Inside a longer string the value goes in as text.
+
+The runner expands each string in `args`, `expect`, `match`, `has`, `lacks`, `lists`, `argv`, `out`, and `not_out`, and the fields `url`, `keys`, `contains`, `question`, the `text` and the `key` of a check, the `id` and the `title` of a `notification` check, the `path` of a `save` and of a `file` check, the `name` of a `ui` and of a `wait` step, and `path` and `text` of `files`. It does not expand the keys of an object, or a field that is an identifier, such as `as`, `from`, `to`, `client`, `tool`, `role`, and the `name` of a `save`. The `id` and the `title` of a row are not expanded.
+
+A name is a saved name or a built-in name. A saved name comes from the `name` of an earlier `save`, or from the `as` of an earlier `user_tab` or `user_window`. A reference to another name is a table error.
+
+| Built-in name | Value |
+|---|---|
+| `$base` | `http://127.0.0.1:<port>`, with the port of the page server of the run. |
+| `$local` | `http://localhost:<port>`, with the same port. |
+| `$fresh` | `http://127.0.0.1:<fresh port>`, on a second page server that is new for the row. |
+| `$fresh_local` | `http://localhost:<fresh port>`, on that second server. |
+| `$port` | The port of the page server of the run, a number. |
+| `$fresh_port` | The port of the second server of the row, a number. |
+| `$home` | The scratch home of the row. |
+| `$root` | The scratch root of the row, `LBA_TEST_ROOT`. |
+
+The four URL names have the scheme and no `/` at the end. No name gives a host with no scheme. A row that needs that form writes it with the port: `localhost:$port`, `127.0.0.1:$fresh_port`, or `127.0.0.1:$port/m22/admin`. The server log writes the key `host` in this form, so a `report` match on `host` uses it, and so does a `policy.md` or an `accounts.md` text of `files`. No name stands for `[::1]` or for the output folder.
+
+A row that names `$fresh`, `$fresh_local`, or `$fresh_port` gets a second `server` on a free port, with the same pages and the same log file, and the runner stops it with the row. The runner picks that port before it writes the `files` of the row. So a `report` check reads the lines of both servers, and the key `host` tells them apart. A run with no Chrome row has no page server, so `$base`, `$local`, `$port`, `$home`, and the `$fresh` names have no value there, and a row that names one fails.
+
+### The dry run
+
+A row issue checks its rows with the runner itself. This form needs no macOS grant and no unlocked screen:
+
+```sh
+make gate-run-tools
+test/gate/bin/gaterun run --table test/acceptance/m22/rows --step g1 --bin test/gate/bin --dry-run
+test/gate/bin/gaterun run --table test/acceptance/m22/rows --step g2 --bin test/gate/bin --dry-run
+```
+
+A dry run checks the table, runs the check `gate binaries` when `--bin` is given, and prints the rows of the step in run order. It starts no Chrome, no daemon, and no server, it runs no preflight, and it writes no file. `GATE_DRY_RUN=1 make acceptance-m22` still runs the dry preflight, which reads the macOS grants and the screen, so it is not the form for a row issue.
+
+| Line | Meaning |
+|---|---|
+| `TABLE <folder>: <n> files, <m> rows, <k> rows of step <step>` | The table passed the checks. |
+| `SEED <host>:<port> dry run` | One line for each of `127.0.0.1`, `localhost`, and `[::1]`, with the text `<port>`. They come only when a row of the step has a Chrome. |
+| `ROW <id> [<step>] <use cases>: <title>` | One row. The use cases are joined with `,`. |
+| `CHROME <json>` or `CHROME none` | The five `chrome` fields with their defaults, or no Chrome. |
+| `CLIENT <key> <name> <flags>` | One client, with its flags as a JSON list. |
+| `FILE <json>` | One entry of `files`. |
+| `STEP <n> <kind> <json>` | One step, numbered from 1. The JSON is the step with no `kind` key and with the references in place. A field with no value is left out, and the keys of an object in `args`, `match`, or `has` come in sorted order. |
+
+A dry run does not know the ports or a saved value. `$base` prints as `http://127.0.0.1:<port>`, `$local` as `http://localhost:<port>`, `$fresh` as `http://127.0.0.1:<fresh_port>`, `$fresh_local` as `http://localhost:<fresh_port>`, `$home` as `<home>`, `$root` as `<root>`, and each other name as `<name>`. A string that is one reference prints with no quotes, which shows that it keeps the type of the value. The first lines of the dry run of `g1`:
+
+```
+TABLE test/acceptance/m22/rows: 1 files, 2 rows, 1 rows of step g1
+SEED 127.0.0.1:<port> dry run
+SEED localhost:<port> dry run
+SEED [::1]:<port> dry run
+ROW RUNNER-1 [g1] UC2: The runner opens a page, clicks a button, and reads the report, the audit log, and the panel
+CHROME {"profile":"Default","panel":"closed","tap":false,"own_home":false,"profile_seed":true}
+CLIENT a gate-alpha []
+STEP 1 call {"client":"a","tool":"tab_open","args":{"url":"http://127.0.0.1:<port>/m2/click.html"},"as":"tab","expect":{"has":{"page":{"title":"LBA click","url":"http://127.0.0.1:<port>/m2/click.html"},"result":{}}},"events":[]}
+STEP 2 save {"name":"tab_id","from":"tab","path":"tab_id"}
+STEP 3 call {"client":"a","tool":"read_page","args":{"filter":"interactive","tab_id":<tab_id>},"as":"read","expect":{"has":{"page":{"title":"LBA click"}}},"events":[]}
+```
+
+### A live run
+
+A live run with a Chrome row needs `extension/dist/worker.js` from `make build`, and an `lba` with the tag `lbatest` in `--bin`. `make gate-run-tools` builds both.
+
+**Homes.** A run with a Chrome row first makes the main home: `scratch prepare`, a copy of `extension/` with no `node_modules` in `$LBA_GATE_OUT/m22/ext`, `scratch setup` for each profile of the rows on that home, `lba register`, the page server on a free port with the log `$LBA_GATE_OUT/server.log`, and the pin of the toolbar button. Then, for each profile, it starts Chrome one time, pairs the browser with a click on Confirm, runs the seed step, and stops Chrome. The rows with `tap: true` run on a second home, which all tap rows share and which the runner makes at the first such row. Its extension is the copy `$LBA_GATE_OUT/m22/ext-tap`, with the tap. A row with `own_home: true` gets a home of its own, with the tap copy if it has `tap: true`, and the runner removes that home at the end of the row. Each further home is `home-<n>` and `root-<n>` beside the main home, with `<n>` from 2, and each new home gets its own setup, register, pin, pairing, and seed. The plan of #242 says why tap rows have a home of their own: the other way changes the worker file of one copy between rows, and it is not verified that Chrome reads the worker of an unpacked extension again at a restart. A row with `chrome: false` uses the root, the output folder, and the page server of the main home.
+
+**A run with no Chrome row** starts no scratch tool, no server, and no seed. Its root is `LBA_TEST_ROOT` and its output folder is `LBA_GATE_OUT` when they are set, and else each is a new temporary folder. It prints no `SEED` line and no `END` line, and it writes `-` as the Chrome version.
+
+**The seed step.** After the pairing of a profile, the client `gate-seed` calls `tab_open` with `http://<host>:<port>/m2/empty.html` for `127.0.0.1`, `localhost`, and `[::1]`, on the port of the page server. When the control "Always allow" of the site prompt shows, the runner clicks it. Each `tab_open` must return a success, and then a `tab_close` must too. So no row meets a site prompt for a loopback host of the page server. A `$fresh` host has another port, so it has no saved answer, and a row that needs a site with no answer uses one. Today each line says `no prompt`, because the extension has no site prompt yet: it comes with #252. The verb `gaterun seed` does the same step on a home that a script prepared (`test/gate/README.md`).
+
+**One row.** The runner makes the home of the row if the run does not have it yet, notes the sizes of the two logs, starts the second server for a `$fresh` name, and writes `files`. With a Chrome it runs `scratch start` and the ready loop: at most 20 times, a new daemon with the client name `gate-ready` sends one `browser_status`, until the result names a browser. Each try is a new daemon, because the loop breaker counts the identical failed calls of one daemon. Then it starts each client and does `initialize`, waits 3 s for the host links, opens the panel for `panel: "open"`, and runs the steps. After the steps, pass or fail, it writes the evidence, ends each daemon (stdin, a wait of 5 s, then SIGKILL to its own child), stops the second server, and runs `scratch stop`. So each row starts and stops its own Chrome. One function of the runner calls `uidrive`, and only with the pid that `scratch start` printed.
+
+| Line | Meaning |
+|---|---|
+| `PASS gate binaries` | The check passed. `NOTE gate binaries: ...` and `FAIL gate binaries: ...` are its other lines (`test/gate/README.md`). |
+| `FAIL table: <text>` | A table error, or `no row of step <step>`. |
+| `FAIL prereq: <reason>` | A step before the first row failed, such as the setup, the register, or the pairing. The run stops its Chrome with `scratch stop`, keeps the home, and exits 1. |
+| `SEED <host>:<port> answered` | The site prompt showed for that host, and the runner answered "Always allow". |
+| `SEED <host>:<port> no prompt` | The `tab_open` returned with no prompt. |
+| `FAIL seed: <reason>` | The seed failed. The run ends as after `FAIL prereq`. |
+| `PASS <id>` | The row passed. |
+| `FAIL <id>: step <n> (<kind>): <why>` | Step `<n>` of the row failed. A failure before the first step or after the last has only `<why>`. The run goes on with the next row. |
+| `FAIL <id>: the screen locked` | The row failed, and `uidrive check` then said `screen_locked=true`. A `NOTE <id>: the step saw: <reason>` follows. |
+| `FAIL <id>: not run, the screen locked` | An earlier row found the lock. No later row runs. |
+| `PASS END: scratch stop --pass found the real Chrome pids unchanged.` | The last step of a run with a Chrome: `scratch stop --pass` for each home that still exists. The line can go on with the output of `scratch`, and with `[home <key>]` before the text of another home than the main one. |
+| `FAIL END: <reason>` | A `scratch stop --pass` failed. |
+| `FAIL run: <n> rows failed` | The last line when a row or END failed. The runner exits 1. |
+| `FAIL run: stopped by the signal <name>` | SIGINT or SIGTERM. The runner ends its daemons and servers, runs `scratch stop` for each home, and exits 1. |
+
+A `SEED` line of another home than the main one ends with ` [home tap]` or ` [home own:<row id>]`. A line of the main home for another profile than `Default` ends with ` [profile <name>]`.
+
+**The evidence.** `$LBA_GATE_OUT/M2.2.md` gets one line for each row and one line `END`, in append mode, so a second run adds lines:
+
+```
+| Date | Chrome | ID | Result | Evidence |
+|---|---|---|---|---|
+```
+
+The evidence cell of a row that passed is `m22/<row id>/`. For a failed row it is the reason, then `; m22/<row id>/`. The reason is on one line and cut at 300 characters, each `|` of it is `\|`, and the path of the home folder of the user is `[home]`.
+
+| In `$LBA_GATE_OUT/m22/<row id>/` | What it is |
+|---|---|
+| `step-<nn>-<as or tool>.json` | The reply line of each call that got a reply. |
+| `initialize-<client key>.json` | The `initialize` result of a client. |
+| `<client key>.err` | The stderr of the daemon of a client. |
+| `cmd-<nn>.out` | The output of a `cmd` step. |
+| `step-<nn>.ax` | The window read of an `ax` check, or of a `wait` for `text` that failed. |
+| `<name>.png` | The image of an `image` check. |
+| `row.txt` | The verdict of the row, and the reason. |
+| `audit.jsonl`, `server.log` | The lines of the row from the audit log of its home and from the server log. |
+| `ready.err` | The stderr of the daemons of the ready loop. |
+| `fail.ax`, `fail.png` | The window when the row failed and its Chrome still ran. Best effort. |
+
+| In `$LBA_GATE_OUT/m22/` | What it is |
+|---|---|
+| `gaterun.log` | Each `scratch` call and each `uidrive` call of the run, with its stderr. |
+| `images.md` | The input of gate step IMG. Each `image` check adds one line `\| Step \| Row \| Image \| File \| Question \|`, with the step, the row id, the image name, the path of the image file, and the `question`. The line has no result of the row. A new run of a step first removes the lines of that step, and the lines of the other step stay. |
+| `server.err`, `server-<row id>.err` | The stderr of the page server, and of the second server of a row. |
+| `setup-<home>.err` | The stderr of the daemons of the pairing and of the seed of a home. `<home>` is `main`, `tap`, or `own-<row id>`. |
+| `pair-<home>.ax` and `.png`, `seed-<home>.ax` and `.png` | The window when the pairing or the seed of a home failed. Best effort. |
+| `audit-<step>-<home>.jsonl` | The audit log of a home, copied before its `scratch stop --pass`, which removes the root. |
+| `ext`, `ext-tap` | The copies of the extension that the homes load. |
+
+### The test
+
+`test/gate/gaterun/gaterun_test.go` has the one test of the runner, `TestWrongResultFailsTheRun`. It runs the live engine with no Chrome, on rows with `chrome: false`. Its `lba` is a shell wrapper around `test/fakeserver`.
+
+- A row with one call of the tool `echo` and the right `expect` gives exit 0 and `PASS ECHO`. With one wrong value in `expect` the run gives exit 1 and a `FAIL ECHO` line.
+- A row saves two times: the `ts` of an audit line, which comes in through `files`, and the `ms` of a tap line, which a `cmd` step adds to the server log. The second is 3,000 ms after the first. The check `within_ms` with `ms: 2000` fails the run, and with `ms: 4000` it passes.
+
+The harness has no other unit test (spec 10.1). The dry runs above and the two runner rows find the other faults.
+
+### Not run live yet
+
+The code of these parts exists, and no live run of #242 used it:
+
+- `click` in `window`, and `window_close` of the extension window through the scope `window`.
+- `call` with `do: cancel`, and `progress` with a `min` above 0.
+- The check `notification` on a live tap. The tap copy has the permissions of the product, and the product gets `notifications` with a later issue. The check passed on tap lines that a row wrote.
+- A `report` match on `form.<field>`. The server writes `form` with #243.
+- A profile other than `Default`.
+- The `answered` branch of the seed, because the extension has no site prompt yet.
+- The screen-lock branch of a failed row.
+- The fallback of `tab_close` with a `name`, through the menu bar.
+
+`ungroup` ran live one time, on Chrome 158.0.8127.37, on a scratch table: the item "Ungroup" of the bubble, and then the sheet "Ungroup Tab Group?". No row of the repository uses it yet.
+
 ## `test/investigate`
 
 The M1 investigation kit of gate G2 of M1. `test/investigate/README.md` has the run guide. A real run starts scratch Chromes, so `make investigate` is the only way to it. It runs `gate-preflight`, builds the tools, and then runs `run.sh`. With `GATE_DRY_RUN=1`, the preflight is dry, and `run.sh` gets `--dry-run`.
@@ -727,6 +1084,12 @@ From the repository root:
 go test ./test/...
 go test -race ./test/...
 ```
+
+```sh
+make test-fast   # the unit tests of internal/ and of the extension
+```
+
+`make test-fast` is for the work on one issue (#242). It runs `go test -count=1 ./internal/...`, the same with `-tags lbatest`, and the extension tests. It runs no test of `cmd/lba` or of `test/`, and it builds no gate tool, so it does not stand in for `make test`. The daemon tests that need a host link have the tag, so `internal/` runs with and without it. Measured on 2026-11-23 at commit `ebbdea9`, with a warm build cache, after one warm-up run that does not count: 48.9 s, 49.0 s, and 50.3 s. The slowest run took 50.3 s, which is under the limit of 60 seconds, so the tagged line stays in the recipe. A second agent used the same computer during the measurement.
 
 `T-xx` tags in test comments refer to the plan on the pull request for issue #5, where it is posted as a comment.
 
