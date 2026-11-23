@@ -23,9 +23,11 @@ type helloFields struct {
 // is new. The sealed bytes are the content: an envelope has no id or time, and a
 // struct encodes its fields in one order, so the same content seals the same. A
 // changed profile list sends a new hello. It holds helloMu across the send, so two
-// workers cannot send one content twice or put an old content last. It ends when
-// the send does: at l.done or d.ctx at the latest. It reads the pairing file and
-// Local State.
+// workers cannot send one content twice or put an old content last. It never waits
+// for the queue, as a ping does not: a stopped host must not hold helloMu and the
+// workers behind it. A full queue leaves lastHello as it is and sets helloOwed, and
+// the next ping answer sends the content of that time (onPingAnswer). It reads the
+// pairing file and Local State.
 func (d *Daemon) sendHello(l *link) {
 	l.helloMu.Lock()
 	defer l.helloMu.Unlock()
@@ -53,9 +55,14 @@ func (d *Daemon) sendHello(l *link) {
 	if string(m.raw) == l.lastHello {
 		return
 	}
-	if l.enqueue(d.ctx, m) {
+	if l.tryEnqueue(m) {
 		l.lastHello = string(m.raw)
+		return
 	}
+	d.mu.Lock()
+	l.helloOwed = true
+	d.mu.Unlock()
+	d.logf("link %d: hello: the queue is full, so the hello waits for a ping answer", l.seq)
 }
 
 // profileList returns the profiles of Local State, sorted by directory. A failure,

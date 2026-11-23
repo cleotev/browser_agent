@@ -5,6 +5,7 @@ package daemon
 import (
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -174,4 +175,66 @@ func TestNewLinkGetsHello(t *testing.T) {
 	second := h.dial(t)
 	second.hello(t, proto.ProtocolVersion)
 	second.nextHello(t, "the hello on the second link")
+}
+
+// TestHelloFullQueueDoesNotWait stops the host and fills the queue. sendHello must
+// return and free helloMu, with the hello owed. When the host reads again, a ping
+// answer sends that hello. Before the fix of 2026-11-22, sendHello held helloMu in
+// enqueue until the host read.
+func TestHelloFullQueueDoesNotWait(t *testing.T) {
+	h := startDaemon(t, daemonOpts{})
+	f := h.dialStopped(t)
+	l := f.l
+	h.mu.Lock()
+	l.hostHello = true // As after the host hello, which a stopped fake cannot send and read.
+	h.mu.Unlock()
+	big, err := proto.NewRequest(newID(), "navigate", padArgs(proto.MaxRequest-1024))
+	if err != nil {
+		t.Fatalf("request: %v", err)
+	}
+	m, err := h.seal(big)
+	if err != nil {
+		t.Fatalf("seal: %v", err)
+	}
+	for l.tryEnqueue(m) {
+		// The writer stops when the socket buffer is full, so this ends.
+	}
+
+	done := make(chan struct{})
+	go func() { h.sendHello(l); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(deadline):
+		t.Fatalf("sendHello waited more than %v on a full queue", deadline)
+	}
+	if !l.helloMu.TryLock() {
+		t.Fatal("helloMu is held after sendHello")
+	}
+	sent := l.lastHello
+	l.helloMu.Unlock()
+	h.mu.Lock()
+	owed := l.helloOwed
+	h.mu.Unlock()
+	if sent != "" || !owed {
+		t.Fatalf("last hello %q, owed %v, want none and owed", sent, owed)
+	}
+
+	go f.read() // The host reads again.
+	waitUntil(t, "an empty queue", func() bool { return len(l.queue) == 0 })
+	h.onPingAnswer(l)
+	for {
+		e := f.next(t, "the owed hello")
+		if e.Name == proto.EventHello && e.From == proto.FromDaemon {
+			break
+		}
+		if e.Tool != "navigate" && e.Tool != "browser_status" { // The fill, and the status of the answer.
+			t.Fatalf("want the owed hello, got %+v", e)
+		}
+	}
+	h.mu.Lock()
+	owed = l.helloOwed
+	h.mu.Unlock()
+	if owed {
+		t.Error("the hello is still owed after it went out")
+	}
 }

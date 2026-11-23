@@ -606,7 +606,7 @@ CGO_ENABLED=0 go build -tags lbatest -o "$LBA_GATE_OUT/lba" ./cmd/lba
 
 - With both set, `lba` runs the real Chrome path. `LocalStatePath` and the registration folder move under the scratch home.
 - With only `LBA_TEST_ROOT` set, `lba` looks for a fake Chrome at `<root>/bin/chrome`.
-- `paths.ChromeEnv` gives `CFFIXED_USER_HOME` and `LBA_TEST_ROOT` to the Chrome that `browser_launch` starts (`internal/launch/start.go`). That Chrome gets no other test variable of the shell, because `browser_launch` passes a fixed set of variables (spec 17.1, Chrome environment). The native host of that Chrome reads `LBA_TEST_ROOT` from it.
+- `paths.ChromeEnv` gives `CFFIXED_USER_HOME` (with a scratch home) and `LBA_TEST_ROOT` (when it is set, also for a fake Chrome) to the Chrome that `browser_launch` starts (`internal/launch/start.go`). That Chrome gets no other test variable of the shell, because `browser_launch` passes a fixed set of variables (spec 17.1, Chrome environment). The native host of that Chrome reads `LBA_TEST_ROOT` from it.
 - A build with no tag ignores both variables.
 
 ## Tests

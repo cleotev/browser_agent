@@ -59,19 +59,31 @@ func (d *Daemon) pingTick(l *link) {
 // each proves that the path is alive. It clears the count and the mark. An inner
 // request can run out while a link sleeps, and nothing else asks again, so an
 // answer with the status still unknown starts one more. The count goes up here, so
-// a second answer cannot start another.
+// a second answer cannot start another. An answer also shows that the host reads
+// again, so a hello that found the queue full goes out now, before the status, as
+// in greet.
 func (d *Daemon) onPingAnswer(l *link) {
 	d.mu.Lock()
 	if l.asleepLocked() {
 		d.broadcastLocked()
 	}
 	l.unanswered = 0
+	owed := l.helloOwed
+	l.helloOwed = false
 	ask := !l.statusDone && l.innerOpen == 0
 	if ask {
 		l.innerOpen++
 	}
 	d.mu.Unlock()
-	if ask {
-		d.spawn(func() { d.runStatus(l) })
+	if !owed && !ask {
+		return
 	}
+	d.spawn(func() {
+		if owed {
+			d.sendHello(l)
+		}
+		if ask {
+			d.runStatus(l)
+		}
+	})
 }
