@@ -2,12 +2,12 @@
 // protected action prompt, the download prompt, and the tab picker, each as one block
 // for the side panel and for the prompt window. A view is a pure function of its record:
 // it reads no storage, sends no message, and has no clock. A press calls a function of
-// the caller, and the caller owns the press delay (R8). Every string goes through
+// the caller, and the caller owns the press delay (plan R8). Every string goes through
 // textContent.
 
-import type { Category, ErrorSource, PromptRule } from "./proto.js";
-import { button, textElement } from "./prompt_view.js";
-import { warnIcon } from "./stop_view.js";
+import type { Category, ErrorSource, PromptChoice, PromptRule } from "./proto.js";
+import { block, button, buttonRow, CATEGORY_NAMES, cutText, TEXT_MAX, textElement } from "./prompt_view.js";
+import { warnLine } from "./stop_view.js";
 
 // The place of a prompt in the queue of open prompts, or null with no queue.
 export type Queue = { position: number; count: number } | null;
@@ -18,7 +18,7 @@ interface Client {
 }
 
 // `top_site` is on the view of a frame from another site (P3). `clients` holds each
-// waiting client, in order (R12).
+// waiting client, in order (plan R12).
 export interface SiteView extends Client {
   site: string;
   top_site?: string;
@@ -26,7 +26,7 @@ export interface SiteView extends Client {
 }
 
 // `target` is the host and the path of a `navigate` or a `tab_open`. `ask_each_reason`
-// comes with the rule `ask_each` and says what set the mode (R12).
+// comes with the rule `ask_each` and says what set the mode (plan R12).
 export interface ProtectedView extends Client {
   site: string;
   action: string;
@@ -49,20 +49,8 @@ export interface TabPickerView extends Client {
   tabs: { tab_id: number; title: string; host: string }[];
 }
 
-export type SiteAnswer = "once" | "session" | "always" | "decline";
+export type SiteAnswer = PromptChoice | "decline";
 export type AllowAnswer = "allow" | "decline";
-
-// A name, a title, a file name, and a reason are page or model text, cut at TEXT_MAX
-// code points. A matched text is cut at MATCH_MAX (plan 6.1, Page text).
-export const TEXT_MAX = 80;
-export const MATCH_MAX = 200;
-
-// The names of block U, which the `ask_each` reason of a category site also shows.
-export const CATEGORY_NAMES: Record<Category, string> = {
-  financial: "Financial services",
-  adult: "Adult content",
-  piracy: "Pirated content",
-};
 
 const SITE_NOTE =
   "The agent can read this site and act on it in its own tabs. It asks again before a purchase, a sign-up, or a download.";
@@ -89,30 +77,14 @@ const SOURCES: Record<ErrorSource, string> = {
   organization: "Source: rule of your organization",
 };
 
-// At most `max` code points of `text`, with "…" after a cut.
-export function cutText(text: string, max: number): string {
-  const points = [...text];
-  return points.length <= max ? text : `${points.slice(0, max).join("")}…`;
-}
-
 export function queueLine(doc: Document, queue: { position: number; count: number }): HTMLElement {
   return textElement(doc, "p", `Request ${queue.position} of ${queue.count}`, "help");
 }
 
-export function buttonRow(doc: Document, ...buttons: HTMLElement[]): HTMLElement {
-  const row = doc.createElement("div");
-  row.className = "buttons";
-  row.append(...buttons);
-  return row;
-}
-
 // A prompt block. The queue line is first, and only when more than one prompt is open.
 function promptBlock(doc: Document, queue: Queue, children: HTMLElement[]): HTMLElement {
-  const block = doc.createElement("section");
-  block.className = "block";
-  if (queue !== null && queue.count > 1) block.append(queueLine(doc, queue));
-  block.append(...children);
-  return block;
+  const head = queue !== null && queue.count > 1 ? [queueLine(doc, queue)] : [];
+  return block(doc, ...head, ...children);
 }
 
 // "a", "a and b", or "a, b, and c".
@@ -154,9 +126,11 @@ function actionText({ client_name, site, action, name, key, target }: ProtectedV
   if ((action === "navigate" || action === "tab_open") && target !== undefined) {
     return `${wants} open ${target}.`;
   }
-  const verb = key !== undefined ? `press ${key} on` : action === "type" ? "type into" : action;
-  if (name !== undefined && name !== "") return `${wants} ${verb} "${cutText(name, TEXT_MAX)}" on ${site}.`;
-  return key !== undefined ? `${wants} press ${key} on ${site}.` : `${wants} ${action} on ${site}.`;
+  const verb = key !== undefined ? `press ${key}` : action;
+  if (name === undefined || name === "") return `${wants} ${verb} on ${site}.`;
+  // The word before the name: "press Enter on", "type into", "click".
+  const link = key !== undefined ? " on" : action === "type" ? " into" : "";
+  return `${wants} ${verb}${link} "${cutText(name, TEXT_MAX)}" on ${site}.`;
 }
 
 function askEachReason(reason: ProtectedView["ask_each_reason"]): string | undefined {
@@ -171,13 +145,6 @@ function reasons({ rules, ask_each_reason }: ProtectedView): string[] {
     const text = rule === "ask_each" ? askEachReason(ask_each_reason) : REASONS[rule];
     return text === undefined ? [] : [text];
   });
-}
-
-function warning(doc: Document, text: string): HTMLElement {
-  const line = doc.createElement("div");
-  line.className = "warn";
-  line.append(warnIcon(doc), textElement(doc, "span", text));
-  return line;
 }
 
 function reasonList(doc: Document, lines: string[]): HTMLElement {
@@ -197,7 +164,7 @@ export function renderProtectedPrompt(
   return promptBlock(doc, queue, [
     textElement(doc, "p", actionText(view)),
     textElement(doc, "p", view.client_path, "path"),
-    ...(view.rules.includes("declined_target") ? [warning(doc, DECLINED_BEFORE)] : []),
+    ...(view.rules.includes("declined_target") ? [warnLine(doc, textElement(doc, "span", DECLINED_BEFORE))] : []),
     ...(lines.length > 0 ? [reasonList(doc, lines)] : []),
     textElement(doc, "p", SOURCES[view.source], "help"),
     buttonRow(
@@ -208,7 +175,7 @@ export function renderProtectedPrompt(
   ]);
 }
 
-// R1 and R2. The path line holds the file name.
+// States R1 and R2 of board R. The path line holds the file name.
 export function renderDownloadPrompt(
   doc: Document,
   view: DownloadView,

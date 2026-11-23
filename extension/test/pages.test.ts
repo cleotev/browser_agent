@@ -350,9 +350,9 @@ test("a page imports only the store names that it reads and writes no storage", 
 });
 
 // The M2.2 views are pure (plan 7.1, measure 4): the caller owns the storage, the page
-// message, and the press delay of R8, so a view has none of them.
+// message, and the press delay of plan R8, so a view has none of them.
 test("the M2.2 view modules read no storage, send no message, and read no clock", () => {
-  const FORMS = /sendMessage|chrome\.storage|Date\.now|setTimeout/;
+  const FORMS = /sendMessage|chrome\.storage|Date\.now|new Date|setTimeout/;
   for (const name of ["prompt_kinds_view", "alert_view", "sites_view"]) {
     assert.doesNotMatch(read(join("src", `${name}.ts`)), FORMS, name);
   }
@@ -361,18 +361,8 @@ test("the M2.2 view modules read no storage, send no message, and read no clock"
 test("loading the page modules touches no chrome and no document", async () => {
   assert.equal("chrome" in globalThis, false);
   assert.equal("document" in globalThis, false);
-  const names = [
-    "store",
-    "repaint",
-    "prompt_view",
-    "prompt_kinds_view",
-    "alert_view",
-    "sites_view",
-    "browser_view",
-    "stop_view",
-    "panel_view",
-  ];
-  for (const name of names) {
-    await import(`../dist/${name}.js`);
+  // Each module that a page may import, so a new one joins this check with PAGE_IMPORTS.
+  for (const source of PAGE_IMPORTS) {
+    await import(source.replace("./", "../dist/"));
   }
 });

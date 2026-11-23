@@ -4,38 +4,38 @@
 // store did with it. Every string goes through textContent.
 
 import type { Category } from "./proto.js";
-import { CATEGORY_NAMES } from "./prompt_kinds_view.js";
-import { button, textElement } from "./prompt_view.js";
+import { block, button, CATEGORY_NAMES, textElement } from "./prompt_view.js";
+import type { CategoryStateValue } from "./store.js";
 
 export interface SavedSite {
   site: string;
   kind: "always" | "session";
 }
 
-export type CategoryStateName = "ask" | "allowed" | "blocked_user" | "blocked_organization";
-
 export interface CategoryLine {
   id: Category;
-  state: CategoryStateName;
+  state: CategoryStateValue;
+}
+
+interface LineAction {
+  text: string;
+  label: string;
+  press: () => void;
 }
 
 const SITE_KINDS: Record<SavedSite["kind"], string> = { always: "always", session: "this session" };
-const CATEGORY_STATES: Record<CategoryStateName, string> = {
+const CATEGORY_STATES: Record<CategoryStateValue, string> = {
   ask: "asks before each action",
   allowed: "allowed",
   blocked_user: "blocked by you",
   blocked_organization: "blocked by your organization",
 };
-// The order of the lines of "Categories".
-const CATEGORY_ORDER: Category[] = ["financial", "adult", "piracy"];
+// The lines of "Categories" follow the order of CATEGORY_NAMES, which has each category.
+const CATEGORY_ORDER = Object.keys(CATEGORY_NAMES) as Category[];
 
 // A line with its text, and with one button when the line has an action. The label
 // names the entry, so two "Remove" buttons differ for assistive technology.
-function line(
-  doc: Document,
-  text: string,
-  action?: { text: string; label: string; press: () => void },
-): HTMLElement {
+function line(doc: Document, text: string, action?: LineAction): HTMLElement {
   const element = doc.createElement("div");
   element.className = "line";
   element.append(textElement(doc, "span", text));
@@ -47,11 +47,8 @@ function line(
   return element;
 }
 
-function block(doc: Document, title: string, children: HTMLElement[]): HTMLElement {
-  const element = doc.createElement("section");
-  element.className = "block";
-  element.append(textElement(doc, "h2", title), ...children);
-  return element;
+function titledBlock(doc: Document, title: string, children: HTMLElement[]): HTMLElement {
+  return block(doc, textElement(doc, "h2", title), ...children);
 }
 
 // U1, and U2 with no saved site.
@@ -60,8 +57,8 @@ export function renderSites(
   sites: SavedSite[],
   on: { remove: (site: string) => void },
 ): HTMLElement {
-  if (sites.length === 0) return block(doc, "Sites", [textElement(doc, "p", "No saved site.", "help")]);
-  return block(
+  if (sites.length === 0) return titledBlock(doc, "Sites", [textElement(doc, "p", "No saved site.", "help")]);
+  return titledBlock(
     doc,
     "Sites",
     sites.map(({ site, kind }) =>
@@ -84,14 +81,13 @@ export function renderCategories(
   const lines = CATEGORY_ORDER.map((id) => {
     const state = categories.find((category) => category.id === id)?.state ?? "ask";
     const name = CATEGORY_NAMES[id];
-    const text = `${name} · ${CATEGORY_STATES[state]}`;
-    if (state === "ask") {
-      return line(doc, text, { text: "Allow", label: `Allow ${name}`, press: () => on.allow(id) });
-    }
-    if (state === "allowed") {
-      return line(doc, text, { text: "Ask again", label: `Ask again for ${name}`, press: () => on.askAgain(id) });
-    }
-    return line(doc, text);
+    const action: LineAction | undefined =
+      state === "ask"
+        ? { text: "Allow", label: `Allow ${name}`, press: () => on.allow(id) }
+        : state === "allowed"
+          ? { text: "Ask again", label: `Ask again for ${name}`, press: () => on.askAgain(id) }
+          : undefined;
+    return line(doc, `${name} · ${CATEGORY_STATES[state]}`, action);
   });
-  return block(doc, "Categories", lines);
+  return titledBlock(doc, "Categories", lines);
 }

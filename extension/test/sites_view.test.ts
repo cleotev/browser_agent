@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { renderCategories, renderSites } from "../dist/sites_view.js";
-import { FakeDocument, type FakeElement, find, findAll, textsOf } from "./fake_dom.ts";
+import { FakeDocument, type FakeElement, find, findAll, shape, textsOf } from "./fake_dom.ts";
 
 const SITES = [
   { site: "example.com", kind: "always" },
@@ -17,13 +17,6 @@ const U1_CATEGORIES = [
   { id: "adult", state: "blocked_organization" },
   { id: "piracy", state: "allowed" },
 ];
-
-function shape(block: FakeElement): string[] {
-  return block.nodes.map((node) => {
-    const { tag, className } = node as FakeElement;
-    return className === "" ? tag : `${tag}.${className}`;
-  });
-}
 
 const labels = (block: FakeElement) => findAll(block, "button").map((control) => control.getAttribute("aria-label"));
 

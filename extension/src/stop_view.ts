@@ -41,9 +41,8 @@ function wide(doc: Document, text: string, className: string, type: StopMessage[
   return element;
 }
 
-// A 16 px warning triangle drawn with strokes, hidden from assistive technology. The
-// warning line of a protected action prompt uses it too (prompt_kinds_view.ts).
-export function warnIcon(doc: Document): SVGSVGElement {
+// A 16 px warning triangle drawn with strokes, hidden from assistive technology.
+function warnIcon(doc: Document): SVGSVGElement {
   const svg = doc.createElementNS(SVG_NS, "svg");
   const attributes = {
     width: "16",
@@ -61,12 +60,18 @@ export function warnIcon(doc: Document): SVGSVGElement {
   return svg;
 }
 
-// UC40 (state A2).
-function noKeyWarning(doc: Document): HTMLElement {
+// A warning line: the icon, then its text. The stop area and the protected action
+// prompt (Q2) put different text elements in it.
+export function warnLine(doc: Document, text: HTMLElement): HTMLElement {
   const warning = doc.createElement("div");
   warning.className = "warn";
-  warning.append(warnIcon(doc), textElement(doc, "p", NO_KEY_TEXT));
+  warning.append(warnIcon(doc), text);
   return warning;
+}
+
+// UC40 (state A2).
+function noKeyWarning(doc: Document): HTMLElement {
+  return warnLine(doc, textElement(doc, "p", NO_KEY_TEXT));
 }
 
 function stoppedNotice(doc: Document, at: number): HTMLElement {

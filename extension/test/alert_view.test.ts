@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { renderAlert } from "../dist/alert_view.js";
-import { FakeDocument, type FakeElement, find, findAll, textsOf } from "./fake_dom.ts";
+import { FakeDocument, type FakeElement, find, findAll, shape, textsOf } from "./fake_dom.ts";
 
 const CAPTCHA = { kind: "captcha", host: "shop.example", client_name: "Claude Code" };
 const REQUEST = {
@@ -34,13 +34,6 @@ const S3 = [
 const DONE_HELP = "You can close this window. The alert stays in the side panel until you click Done.";
 const CLEAR_HELP = "You can close this window. The alert stays in the side panel until you click Clear.";
 const MARKUP = '<img src=x onerror="alert(1)">';
-
-function shape(block: FakeElement): string[] {
-  return block.nodes.map((node) => {
-    const { tag, className } = node as FakeElement;
-    return className === "" ? tag : `${tag}.${className}`;
-  });
-}
 
 const quiet = { done: () => assert.fail("no done"), clear: () => assert.fail("no clear") };
 

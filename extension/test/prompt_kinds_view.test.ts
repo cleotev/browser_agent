@@ -5,14 +5,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  cutText,
   queueLine,
   renderDownloadPrompt,
   renderProtectedPrompt,
   renderSitePrompt,
   renderTabPicker,
 } from "../dist/prompt_kinds_view.js";
-import { FakeDocument, type FakeElement, find, findAll, textsOf } from "./fake_dom.ts";
+import { cutText } from "../dist/prompt_view.js";
+import { FakeDocument, type FakeElement, find, findAll, shape, textsOf } from "./fake_dom.ts";
 
 const CLAUDE = { client_name: "Claude Code", client_path: "/opt/homebrew/bin/claude" };
 const HERMES = { client_name: "hermes", client_path: "/bin/hermes" };
@@ -23,14 +23,6 @@ const SAVED_NOTE = "A saved answer holds for every client on this computer.";
 const SITE_BUTTONS = ["Allow once", "Allow for this session", "Always allow", "Decline"];
 const MARKUP = '<img src=x onerror="alert(1)">';
 const OLD_ASK_EACH = "This tab asks before each action.";
-
-// Each child of a block as "tag", or "tag.class".
-function shape(block: FakeElement): string[] {
-  return block.nodes.map((node) => {
-    const { tag, className } = node as FakeElement;
-    return className === "" ? tag : `${tag}.${className}`;
-  });
-}
 
 // The values that the caller functions got, in order.
 function recorder<T>() {

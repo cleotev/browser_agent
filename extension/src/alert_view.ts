@@ -3,8 +3,7 @@
 // prompt window (S4). A view is a pure function of its record: it reads no storage,
 // sends no message, and has no clock. Every string goes through textContent.
 
-import { MATCH_MAX, TEXT_MAX, buttonRow, cutText } from "./prompt_kinds_view.js";
-import { button, textElement } from "./prompt_view.js";
+import { button, buttonRow, cutText, MATCH_MAX, TEXT_MAX, textElement } from "./prompt_view.js";
 
 export type Alert =
   | { kind: "captcha"; host: string; client_name: string }
