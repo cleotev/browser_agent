@@ -481,7 +481,7 @@ func TestBindPromptRecordedAndEventSent(t *testing.T) {
 func TestSetTabModeDefault(t *testing.T) {
 	p := start(t, "")
 	id := p.id()
-	p.sendText(fmt.Sprintf(`{"v":%d,"id":%q,"client":"4242","type":"control","name":"set_tab_mode","args":{"tab_id":12,"mode":"ask_each"}}`, proto.ProtocolVersion, id))
+	p.sendText(fmt.Sprintf(`{"v":%d,"id":%q,"client":"4242","type":"control","name":"set_tab_mode","args":{"tab_id":12,"mode":"ask_each","reason":"injection","match":"x"}}`, proto.ProtocolVersion, id))
 	okResult(t, p.reply(id))
 }
 
@@ -936,7 +936,7 @@ func TestDropTabsLeavesOtherClientsHeader(t *testing.T) {
 func TestEventPlaceholders(t *testing.T) {
 	p := start(t, `{"browser_id":"browser-a","tools":{"page_text":[{"events":[
 		{"name":"debugger_detached","client":"$client","tab_ids":"$tabs","reason":"canceled_by_user"},
-		{"name":"captcha_detected","tab_id":"$tab"},
+		{"name":"captcha_detected","client":"$client","tab_id":"$tab"},
 		{"name":"bind_result","browser_id":"$browser_id","answer":"declined"}
 	]}]}}`)
 	a, b := p.openTab(client), p.openTab(client)
@@ -1198,8 +1198,8 @@ func TestAllFramesMatchSchema(t *testing.T) {
 		"navigate":[{"cdp":["Page.navigate"]},{"cdp":["Page.navigate"],"error":{"code":"navigate_failed","message":"m","fix":"f","source":"builtin"}}],
 		"page_text":[{"cdp":["Accessibility.getFullAXTree"],"patch":{"page":{"text":""}},"events":[
 			{"name":"debugger_detached","client":"$client","tab_ids":"$tabs","reason":"canceled_by_user"},
-			{"name":"captcha_detected","tab_id":"$tab"},
-			{"name":"user_done","tab_id":"$tab"},
+			{"name":"captcha_detected","client":"$client","tab_id":"$tab"},
+			{"name":"user_done","client":"$client","tab_id":"$tab"},
 			{"name":"download_pending","client":"$client","tab_id":"$tab"},
 			{"name":"download_done","client":"$client","tab_id":"$tab","answer":"allowed"},
 			{"name":"group_lost","client":"$client","tab_ids":"$tabs"}

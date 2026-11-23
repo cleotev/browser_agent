@@ -13,11 +13,11 @@ import (
 	"strings"
 )
 
-// ProtocolVersion is the current value of v and protocol_version (spec 17.3,
+// ProtocolVersion is the current value of v and protocol_version (spec 17.4,
 // Protocol). A side with another value refuses each call with protocol_mismatch.
 // Keep the line as it is: lifecycle_test.go and m1_lifecycle.sh read it with a
 // regex.
-const ProtocolVersion = 2
+const ProtocolVersion = 3
 
 // Values of Envelope.Type.
 const (
@@ -39,6 +39,7 @@ const (
 	EventUserDone         = "user_done"
 	EventDownloadPending  = "download_pending"
 	EventDownloadDone     = "download_done"
+	EventPromptResult     = "prompt_result"
 )
 
 // Values of Envelope.Name on a control message.
@@ -70,10 +71,45 @@ const (
 )
 
 // Values of Envelope.Answer. AnswerDeclined serves bind_result and download_done.
+// AnswerAllow, AnswerDecline, and AnswerStopped serve prompt_result.
 const (
 	AnswerConfirmed = "confirmed"
 	AnswerDeclined  = "declined"
 	AnswerAllowed   = "allowed"
+	AnswerAllow     = "allow"
+	AnswerDecline   = "decline"
+	AnswerStopped   = "stopped"
+)
+
+// Values of Prompt.Kind and Grant.Kind (spec 17.4, Response with a prompt).
+const (
+	PromptSite      = "site"
+	PromptProtected = "protected"
+	PromptDownload  = "download"
+	PromptTabAdd    = "tab_add"
+)
+
+// Values of Prompt.Rules and Grant.Rules, in the order of $defs.prompt_rule in
+// the schema.
+const (
+	RuleSite           = "site"
+	RulePattern        = "pattern"
+	RuleSticky         = "sticky"
+	RuleRForm          = "r_form"
+	RuleRURL           = "r_url"
+	RuleTargetPath     = "target_path"
+	RuleDeclinedTarget = "declined_target"
+	RuleNoFocus        = "no_focus"
+	RuleAskEach        = "ask_each"
+	RuleDownload       = "download"
+	RuleTabAdd         = "tab_add"
+)
+
+// Values of Envelope.Choice on a prompt_result with the answer allow.
+const (
+	ChoiceOnce    = "once"
+	ChoiceSession = "session"
+	ChoiceAlways  = "always"
 )
 
 // ErrorCode is a value of Error.Code.
@@ -114,6 +150,7 @@ const (
 	CodeNavigateFailed          ErrorCode = "navigate_failed"
 	CodeCDPError                ErrorCode = "cdp_error"
 	CodeStopped                 ErrorCode = "stopped"
+	CodeDeclined                ErrorCode = "declined"
 )
 
 // ErrorSource is a value of Error.Source. It names the origin of a rule.
@@ -160,6 +197,7 @@ var errorCodes = []ErrorCode{
 	CodeNavigateFailed,
 	CodeCDPError,
 	CodeStopped,
+	CodeDeclined,
 }
 
 var errorSources = []ErrorSource{SourceBuiltin, SourceUser, SourceOrganization}
@@ -218,6 +256,76 @@ type Profile struct {
 	Name      string `json:"name"`
 }
 
+// Grant is the grant of a response that ran on a grant or that a kept answer
+// gave (spec 17.4, Grant and kept answer). Site is absent only for the kind
+// tab_add.
+type Grant struct {
+	Kind   string      `json:"kind"`
+	Rules  []string    `json:"rules"`
+	Source ErrorSource `json:"source"`
+	Site   string      `json:"site,omitempty"`
+}
+
+// Prompt is the prompt of a response (spec 17.4, Response with a prompt): the
+// fields of a Grant with the id of the prompt.
+type Prompt struct {
+	ID     string      `json:"id"`
+	Kind   string      `json:"kind"`
+	Rules  []string    `json:"rules"`
+	Source ErrorSource `json:"source"`
+	Site   string      `json:"site,omitempty"`
+}
+
+// Lists is the lists object of the daemon hello (spec 17.4, Policy files).
+// Envelope.Lists stays raw, so {} stays {}. Each list has omitzero, so an absent
+// list and [] stay distinct.
+type Lists struct {
+	Block           []BlockItem         `json:"block,omitzero"`
+	Names           []NameItem          `json:"names,omitzero"`
+	Autocomplete    []AutocompleteItem  `json:"autocomplete,omitzero"`
+	Paths           []PathItem          `json:"paths,omitzero"`
+	BlockCategories []BlockCategoryItem `json:"block_categories,omitzero"`
+	CategorySites   []CategorySiteItem  `json:"category_sites,omitzero"`
+}
+
+// BlockItem is one blocked host of Lists.Block, with an optional path prefix.
+type BlockItem struct {
+	Host   string      `json:"host"`
+	Path   string      `json:"path,omitempty"`
+	Source ErrorSource `json:"source"`
+}
+
+// NameItem is one accessible-name pattern of Lists.Names.
+type NameItem struct {
+	Text   string      `json:"text"`
+	Source ErrorSource `json:"source"`
+}
+
+// AutocompleteItem is one autocomplete value of Lists.Autocomplete.
+type AutocompleteItem struct {
+	Value  string      `json:"value"`
+	Source ErrorSource `json:"source"`
+}
+
+// PathItem is one path segment of Lists.Paths.
+type PathItem struct {
+	Segment string      `json:"segment"`
+	Source  ErrorSource `json:"source"`
+}
+
+// BlockCategoryItem is one blocked category of Lists.BlockCategories.
+type BlockCategoryItem struct {
+	Category string      `json:"category"`
+	Source   ErrorSource `json:"source"`
+}
+
+// CategorySiteItem is one site that a policy file puts into a category.
+type CategorySiteItem struct {
+	Category string      `json:"category"`
+	Site     string      `json:"site"`
+	Source   ErrorSource `json:"source"`
+}
+
 // Envelope is one message of any form on the inner links. Pointers and raw
 // values keep absent and zero distinct where the schema allows both.
 type Envelope struct {
@@ -236,6 +344,8 @@ type Envelope struct {
 	Page   *FailurePage    `json:"page,omitempty"`   // A failed response only (spec 17.3, Failure page).
 	CDP    []string        `json:"cdp,omitzero"`     // [] stays [].
 	Masked *bool           `json:"masked,omitempty"` // Only on the response to an act with action type. Absent means false.
+	Prompt json.RawMessage `json:"prompt,omitempty"` // An object on a response (ResponsePrompt), a string on a prompt_result (PromptID).
+	Grant  *Grant          `json:"grant,omitempty"`  // A response that ran on a grant, or that a kept answer gave.
 
 	Name string `json:"name,omitempty"`
 
@@ -253,6 +363,7 @@ type Envelope struct {
 	ExtensionVersion *string         `json:"extension_version,omitempty"` // "" is valid.
 
 	Answer string `json:"answer,omitempty"`
+	Choice string `json:"choice,omitempty"` // A prompt_result with the answer allow.
 	TabID  *int   `json:"tab_id,omitempty"` // 0 is valid.
 	TabIDs []int  `json:"tab_ids,omitzero"`
 	Reason string `json:"reason,omitempty"`
@@ -260,8 +371,10 @@ type Envelope struct {
 
 // SetTabModeArgs is the args object of a set_tab_mode control message.
 type SetTabModeArgs struct {
-	TabID int    `json:"tab_id"`
-	Mode  string `json:"mode"`
+	TabID  int    `json:"tab_id"`
+	Mode   string `json:"mode"`
+	Reason string `json:"reason"`
+	Match  string `json:"match"`
 }
 
 // BindPromptArgs is the args object of a bind_prompt control message.
@@ -384,6 +497,32 @@ func PeekRoute(raw []byte) (Route, error) {
 		return Route{}, ErrBadEnvelope
 	}
 	return r, nil
+}
+
+// ResponsePrompt returns the prompt object of a response. It returns nil if e has
+// no prompt, and an error if the value is not an object, as on a prompt_result.
+func (e Envelope) ResponsePrompt() (*Prompt, error) {
+	if len(e.Prompt) == 0 {
+		return nil, nil
+	}
+	var p Prompt
+	if err := json.Unmarshal(e.Prompt, &p); err != nil {
+		return nil, fmt.Errorf("proto: prompt: %w", err)
+	}
+	return &p, nil
+}
+
+// PromptID returns the prompt id of a prompt_result event. It returns "" if e has
+// no prompt, and an error if the value is not a string, as on a response.
+func (e Envelope) PromptID() (string, error) {
+	if len(e.Prompt) == 0 {
+		return "", nil
+	}
+	var id string
+	if err := json.Unmarshal(e.Prompt, &id); err != nil {
+		return "", fmt.Errorf("proto: prompt id: %w", err)
+	}
+	return id, nil
 }
 
 // SetClient returns raw with client set as its only client key. Case variants

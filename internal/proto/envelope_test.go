@@ -65,6 +65,15 @@ func mustEncode(t *testing.T, e Envelope) []byte {
 	return raw
 }
 
+func mustEncodeValue(t *testing.T, v any) []byte {
+	t.Helper()
+	raw, err := EncodeValue(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
 func mustDecode(t *testing.T, raw []byte) Envelope {
 	t.Helper()
 	e, err := Decode(raw)
@@ -129,6 +138,35 @@ func TestEnvelopeRoundTripValidFixtures(t *testing.T) {
 				t.Errorf("Decode = %+v, strict decode = %+v", decoded, e)
 			}
 			sameJSON(t, mustEncode(t, e), raw)
+			// The checks below keep Lists, Prompt, and the two readers of the
+			// prompt key on the fixtures, because the envelope holds both raw.
+			if len(e.Lists) > 0 {
+				dec := json.NewDecoder(bytes.NewReader(e.Lists))
+				dec.DisallowUnknownFields()
+				var lists Lists
+				if err := dec.Decode(&lists); err != nil {
+					t.Fatalf("lists: %v", err)
+				}
+				sameJSON(t, mustEncodeValue(t, lists), e.Lists)
+			}
+			if len(e.Prompt) == 0 {
+				return
+			}
+			prompt, promptErr := e.ResponsePrompt()
+			id, idErr := e.PromptID()
+			switch e.Type {
+			case TypeResponse:
+				if promptErr != nil || idErr == nil {
+					t.Fatalf("ResponsePrompt err = %v, PromptID err = %v, want only the second", promptErr, idErr)
+				}
+				sameJSON(t, mustEncodeValue(t, prompt), e.Prompt)
+			case TypeEvent:
+				if idErr != nil || id == "" || promptErr == nil {
+					t.Errorf("PromptID = %q, %v, ResponsePrompt err = %v, want an id and only the second error", id, idErr, promptErr)
+				}
+			default:
+				t.Errorf("a %s has a prompt", e.Type)
+			}
 		})
 	}
 }
@@ -137,7 +175,7 @@ func TestEnvelopeRoundTripEdgeValues(t *testing.T) {
 	root := resolveSchema(t, messagesSchema, "")
 	// $V stands for ProtocolVersion, so a version bump needs no edit here.
 	tests := []struct{ name, raw string }{
-		{"tab_id 0", `{"v":$V,"type":"event","name":"user_done","tab_id":0}`},
+		{"tab_id 0", `{"v":$V,"type":"event","name":"user_done","client":"c","tab_id":0}`},
 		{"host_pid 0", `{"v":$V,"type":"event","name":"hello","from":"host","protocol_version":$V,"host_pid":0}`},
 		{"client_path empty", `{"v":$V,"type":"event","name":"hello","from":"daemon","protocol_version":$V,` +
 			`"client_name":"c","client_path":"","lists":{}}`},
@@ -328,7 +366,7 @@ func TestConstructorsMatchSchema(t *testing.T) {
 		{"response error", func() (Envelope, error) { return NewResponseError("a", failure), nil }},
 		{"ping", func() (Envelope, error) { return NewControl("a", ControlPing, nil) }},
 		{"set_tab_mode", func() (Envelope, error) {
-			return NewControl("a", ControlSetTabMode, SetTabModeArgs{TabID: 0, Mode: "ask_each"})
+			return NewControl("a", ControlSetTabMode, SetTabModeArgs{TabID: 0, Mode: "ask_each", Reason: "injection", Match: "x"})
 		}},
 		{"bind_prompt", func() (Envelope, error) {
 			return NewControl("a", ControlBindPrompt, BindPromptArgs{
