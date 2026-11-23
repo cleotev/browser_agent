@@ -127,7 +127,7 @@ export type ListSource = (typeof LIST_SOURCES)[number];
 export const CATEGORIES = ["financial", "adult", "piracy"] as const;
 export type Category = (typeof CATEGORIES)[number];
 
-// `v` is `number`, not the literal 3: the schema takes any integer of 3 or more,
+// `v` is `number`, not the literal PROTOCOL_VERSION: the schema takes that value or more,
 // so that a message from a later build reaches the version compare.
 interface Base {
   v: number;

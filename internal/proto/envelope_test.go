@@ -58,11 +58,7 @@ func sameJSON(t *testing.T, got, want []byte) {
 
 func mustEncode(t *testing.T, e Envelope) []byte {
 	t.Helper()
-	raw, err := Encode(e)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return raw
+	return mustEncodeValue(t, e)
 }
 
 func mustEncodeValue(t *testing.T, v any) []byte {
@@ -138,8 +134,17 @@ func TestEnvelopeRoundTripValidFixtures(t *testing.T) {
 				t.Errorf("Decode = %+v, strict decode = %+v", decoded, e)
 			}
 			sameJSON(t, mustEncode(t, e), raw)
-			// The checks below keep Lists, Prompt, and the two readers of the
-			// prompt key on the fixtures, because the envelope holds both raw.
+		})
+	}
+}
+
+// TestRawFieldsOnValidFixtures keeps the types of the two raw fields on the
+// fixtures: Lists decodes each lists object with no lost key, and each form of
+// the prompt key has one reader, which refuses the other form.
+func TestRawFieldsOnValidFixtures(t *testing.T) {
+	for _, c := range fixturesIn(t, "valid") {
+		t.Run(c.Rel, func(t *testing.T) {
+			e := mustDecode(t, readFixture(t, c.Rel))
 			if len(e.Lists) > 0 {
 				dec := json.NewDecoder(bytes.NewReader(e.Lists))
 				dec.DisallowUnknownFields()

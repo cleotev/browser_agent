@@ -286,8 +286,9 @@ interface SessionItems {
   [STORAGE_KEYS.stopped]: StopState;
   [STORAGE_KEYS.shortcut]: string;
   [STORAGE_KEYS.dialogTabs]: DialogTabs;
-  // The M2.2 session keys (spec 17.4, Storage). The names are literal, so that a use of
-  // STORAGE_KEYS with one of them in the code is always a reader or a writer.
+  // The M2.2 session keys (spec 17.4, Storage). These names are written out and not as
+  // [STORAGE_KEYS.x]: until the first reader lands, a search for STORAGE_KEYS.<name> must
+  // find nothing, and after that it finds only readers and writers.
   site_session: SiteKeys;
   grants: KeptAnswer[];
   tab_safety: Record<string, TabSafety>;

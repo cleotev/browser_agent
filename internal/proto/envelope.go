@@ -269,11 +269,8 @@ type Grant struct {
 // Prompt is the prompt of a response (spec 17.4, Response with a prompt): the
 // fields of a Grant with the id of the prompt.
 type Prompt struct {
-	ID     string      `json:"id"`
-	Kind   string      `json:"kind"`
-	Rules  []string    `json:"rules"`
-	Source ErrorSource `json:"source"`
-	Site   string      `json:"site,omitempty"`
+	ID string `json:"id"`
+	Grant
 }
 
 // Lists is the lists object of the daemon hello (spec 17.4, Policy files).
