@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
+	"strings"
 	"syscall"
 
 	"github.com/cleotev/browser_agent/internal/paths"
@@ -17,12 +19,37 @@ type Process struct {
 	err  error // Set before done closes.
 }
 
+// keptEnv lists the variables of the client that Chrome gets. No other variable
+// passes, because a variable can do the work of a flag that rule R9 forbids: one
+// variable of Core Foundation moves the home folder that Chrome sees, as
+// --user-data-dir does (spec 17.1, Chrome environment). HOME is not in the list,
+// because chromeEnv sets it.
+var keptEnv = []string{"PATH", "USER", "LOGNAME", "TMPDIR", "LANG", "__CF_USER_TEXT_ENCODING"}
+
+// keptEnvPrefix is the prefix of the locale variables, which also pass.
+const keptEnvPrefix = "LC_"
+
+// chromeEnv returns the environment of Chrome: the real home in HOME, the kept
+// variables of parent, and then the entries of paths.ChromeEnv, which a test build
+// adds. A parent with a fake HOME cannot move Chrome, and a new variable of the
+// client cannot reach Chrome until this file names it.
+func chromeEnv(parent []string, home string) []string {
+	env := []string{"HOME=" + home}
+	for _, kv := range parent {
+		name, _, _ := strings.Cut(kv, "=")
+		if slices.Contains(keptEnv, name) || strings.HasPrefix(name, keptEnvPrefix) {
+			env = append(env, kv)
+		}
+	}
+	return append(env, paths.ChromeEnv()...)
+}
+
 // Command returns the command for Chrome with exactly one argument, and runs
 // nothing (rule R9). dir stays one argument, whatever it holds. Chrome outlives
 // the daemon, so the command has no context, starts its own session, and runs in
-// the home folder, not in the folder of the client. Its stdio is nil. It passes the
-// real home in HOME, because a client can pass a fake one. It returns the error of
-// Home.
+// the home folder, not in the folder of the client. Its stdio is nil. Its
+// environment is chromeEnv, not the environment of the client. It returns the
+// error of Home.
 func Command(binary, dir string) (*exec.Cmd, error) {
 	home, err := paths.Home()
 	if err != nil {
@@ -31,8 +58,7 @@ func Command(binary, dir string) (*exec.Cmd, error) {
 	cmd := exec.Command(binary, "--profile-directory="+dir)
 	cmd.Dir = home
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	cmd.Env = append(os.Environ(), "HOME="+home) // The last value wins.
-	cmd.Env = append(cmd.Env, paths.ChromeEnv()...)
+	cmd.Env = chromeEnv(os.Environ(), home)
 	return cmd, nil
 }
 
