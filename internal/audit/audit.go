@@ -54,6 +54,16 @@ type End struct {
 	Method string   `json:"method"`
 	Masked bool     `json:"masked"`
 	CDP    []string `json:"cdp"` // nil gives null, empty gives [].
+
+	// The six policy keys (spec 17.4, Policy files, item 8). Only the line of a
+	// browser_status call has them. A count is a pointer, so that line has each
+	// count also when it is 0, and the line of another tool has none.
+	UserPolicy                string `json:"user_policy,omitempty"`
+	OrganizationPolicy        string `json:"organization_policy,omitempty"`
+	UserPolicyRules           *int   `json:"user_policy_rules,omitempty"`
+	UserPolicySkipped         *int   `json:"user_policy_skipped,omitempty"`
+	OrganizationPolicyRules   *int   `json:"organization_policy_rules,omitempty"`
+	OrganizationPolicySkipped *int   `json:"organization_policy_skipped,omitempty"`
 }
 
 // Line is a Start or an End.
@@ -148,6 +158,8 @@ func (e End) cut(n int) Line {
 	e.Code = CutText(e.Code, n)
 	e.Method = CutText(e.Method, n)
 	e.CDP = cutList(e.CDP, n)
+	e.UserPolicy = CutText(e.UserPolicy, n)
+	e.OrganizationPolicy = CutText(e.OrganizationPolicy, n)
 	return e
 }
 

@@ -8,6 +8,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/cleotev/browser_agent/internal/policy"
 	"github.com/cleotev/browser_agent/internal/proto"
 )
 
@@ -28,8 +29,17 @@ type statusFields struct {
 	ExtensionVersion string      `json:"extension_version"`
 	Group            []groupItem `json:"group"`
 	Permissions      string      `json:"permissions"`
-	Started          *bool       `json:"started,omitempty"`
-	Stopped          *bool       `json:"stopped,omitempty"`
+
+	// The six policy values, each always sent (spec 17.4, Policy files, item 8).
+	UserPolicy                policy.Status `json:"user_policy"`
+	OrganizationPolicy        policy.Status `json:"organization_policy"`
+	UserPolicyRules           int           `json:"user_policy_rules"`
+	UserPolicySkipped         int           `json:"user_policy_skipped"`
+	OrganizationPolicyRules   int           `json:"organization_policy_rules"`
+	OrganizationPolicySkipped int           `json:"organization_policy_skipped"`
+
+	Started *bool `json:"started,omitempty"`
+	Stopped *bool `json:"stopped,omitempty"`
 }
 
 // statusReply is the inner browser_status result. group is apart from statusResult,
@@ -42,16 +52,20 @@ type statusReply struct {
 
 func init() { toolOverrides["browser_status"] = (*Daemon).browserStatus }
 
+// browserStatus puts the policy values on the call record before the call, so the
+// audit end line has them also for a call that fails. No other tool sets them.
 func (d *Daemon) browserStatus(ctx context.Context, args checkedArgs, _ *mcp.CallToolRequest) toolOutcome {
-	return statusOutcome(d.Call(ctx, "browser_status", args.Raw), nil)
+	p := d.policyNow().status
+	callFrom(ctx).Policy = &p
+	return statusOutcome(d.Call(ctx, "browser_status", args.Raw), nil, p)
 }
 
 // statusOutcome composes a browser_status reply. A nil started leaves that key out,
-// and so does a reply with no stopped.
+// and so does a reply with no stopped. p is the policy values of the daemon.
 // The outer answer can be newer than the table, because a failed inner status
 // leaves the table empty, so its header fields win. A reply that failed or that
 // compose would refuse passes as it is.
-func statusOutcome(reply Reply, started *bool) toolOutcome {
+func statusOutcome(reply Reply, started *bool, p policyStatus) toolOutcome {
 	env := reply.Envelope
 	if env.OK == nil || !*env.OK || reply.Browser == nil {
 		return toolOutcome{Reply: reply}
@@ -73,8 +87,16 @@ func statusOutcome(reply Reply, started *bool) toolOutcome {
 		ExtensionVersion: cmp.Or(s.ExtensionVersion, b.ExtensionVersion),
 		Group:            s.Group,
 		Permissions:      permissionsLoopback,
-		Started:          started,
-		Stopped:          s.Stopped,
+
+		UserPolicy:                p.User,
+		OrganizationPolicy:        p.Organization,
+		UserPolicyRules:           p.UserRules,
+		UserPolicySkipped:         p.UserSkipped,
+		OrganizationPolicyRules:   p.OrganizationRules,
+		OrganizationPolicySkipped: p.OrganizationSkipped,
+
+		Started: started,
+		Stopped: s.Stopped,
 	})
 	return toolOutcome{Reply: reply, Result: result}
 }

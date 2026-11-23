@@ -36,6 +36,7 @@ var errorPaths = map[string]func() (string, error){
 	"SocketDir":       SocketDir,
 	"ConfigDir":       ConfigDir,
 	"ConfigPath":      ConfigPath,
+	"UserPolicyPath":  UserPolicyPath,
 	"AuditPath":       AuditPath,
 	"PairingPath":     PairingPath,
 	"PairingLockPath": PairingLockPath,
@@ -46,7 +47,7 @@ var errorPaths = map[string]func() (string, error){
 
 // pathValues returns the value of every path function, by name.
 func pathValues() (map[string]string, error) {
-	values := map[string]string{"ChromePath": ChromePath()}
+	values := map[string]string{"ChromePath": ChromePath(), "OrgPolicyPath": OrgPolicyPath()}
 	for name, fn := range errorPaths {
 		v, err := fn()
 		if err != nil {
@@ -114,6 +115,8 @@ func realLayout(t *testing.T) map[string]string {
 		"SocketDir":       state + "/sock",
 		"ConfigDir":       home + "/.config/lba",
 		"ConfigPath":      home + "/.config/lba/config",
+		"UserPolicyPath":  home + "/.config/lba/policy.md",
+		"OrgPolicyPath":   "/Library/Application Support/lba/policy.md",
 		"AuditPath":       state + "/audit.jsonl",
 		"PairingPath":     state + "/pairing.json",
 		"PairingLockPath": state + "/pairing.lock",
@@ -212,6 +215,7 @@ func TestLBAHomeMovesConfigOnly(t *testing.T) {
 	want := realLayout(t)
 	want["ConfigDir"] = dir
 	want["ConfigPath"] = dir + "/config"
+	want["UserPolicyPath"] = dir + "/policy.md"
 	wantPaths(t, allPaths(t), want)
 }
 

@@ -227,6 +227,25 @@ func TestEndLineKeys(t *testing.T) {
 	}
 }
 
+// TestEndPolicyKeys: the six policy keys come after cdp. A count that is set goes
+// out also when it is 0, and a line with none set has none of the six.
+func TestEndPolicyKeys(t *testing.T) {
+	line := End{Head: testHead(EventEnd), Code: string(proto.CodeNoBrowser),
+		UserPolicy: "ok", OrganizationPolicy: "none",
+		UserPolicyRules: new(6), UserPolicySkipped: new(1),
+		OrganizationPolicyRules: new(0), OrganizationPolicySkipped: new(0)}
+	got, _ := encoded(t, line)
+	const want = `"cdp":null,"user_policy":"ok","organization_policy":"none","user_policy_rules":6,` +
+		`"user_policy_skipped":1,"organization_policy_rules":0,"organization_policy_skipped":0}`
+	if !strings.HasSuffix(got, want) {
+		t.Fatalf("got %s\nwant the end %s", got, want)
+	}
+	got, _ = encoded(t, End{Head: testHead(EventEnd), Code: CodeOK})
+	if strings.Contains(got, "policy") {
+		t.Fatalf("a line with no policy value has a policy key: %s", got)
+	}
+}
+
 func TestEndCDPNullStaysNull(t *testing.T) {
 	_, keys := encoded(t, End{Head: testHead(EventEnd), Code: string(proto.CodeNoBrowser)})
 	if got := string(keys["cdp"]); got != "null" {

@@ -450,7 +450,7 @@ func (d *Daemon) waitRun(ctx context.Context, end launchEnd, req *mcp.CallToolRe
 // goes to the link of id and around the choice: with two connected browsers and no
 // choice, Call would refuse a browser that this call just bound.
 func (d *Daemon) statusOf(ctx context.Context, id string, started bool) toolOutcome {
-	return statusOutcome(d.CallTo(ctx, id, "browser_status", nil), &started)
+	return statusOutcome(d.CallTo(ctx, id, "browser_status", nil), &started, d.policyNow().status)
 }
 
 // unknownProfile returns the refusal of a profile that is not one directory or one

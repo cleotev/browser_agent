@@ -44,6 +44,9 @@ type callRecord struct {
 	Code    proto.ErrorCode
 	Masked  bool // The masked of the response (spec 17.3, Envelope). respond sets it.
 	NoCount bool // A handler sets it for a call that the loop breaker must skip.
+
+	// Policy is the six policy values. Only the handler of browser_status sets it.
+	Policy *policyStatus
 }
 
 // callOf returns the tools/call in req, and reports false for any other request.
@@ -137,7 +140,7 @@ func (r *callRecord) end(err error) audit.End {
 	default:
 		code = audit.CodeOK
 	}
-	return audit.End{
+	e := audit.End{
 		Head:   r.head(audit.EventEnd),
 		MS:     time.Since(r.Start).Milliseconds(),
 		Code:   code,
@@ -145,6 +148,12 @@ func (r *callRecord) end(err error) audit.End {
 		Masked: r.Masked,
 		CDP:    r.CDP,
 	}
+	if p := r.Policy; p != nil {
+		e.UserPolicy, e.OrganizationPolicy = string(p.User), string(p.Organization)
+		e.UserPolicyRules, e.UserPolicySkipped = &p.UserRules, &p.UserSkipped
+		e.OrganizationPolicyRules, e.OrganizationPolicySkipped = &p.OrganizationRules, &p.OrganizationSkipped
+	}
+	return e
 }
 
 // writeAudit adds line to the log. A failure warns once and the call goes on,
