@@ -970,6 +970,34 @@ func (h *testDaemon) queued(t *testing.T, n int) {
 	})
 }
 
+// logMark starts the text of a line that logLines adds to the log.
+const logMark = "test mark "
+
+// logLines returns the lines that the daemon logged before this call. It logs a
+// mark and waits for it in stderr. One goroutine writes the lines in their order,
+// so each earlier line is in stderr when the mark is. An empty log channel does not
+// prove that, because the writer can hold a line that it has not written. The marks
+// of earlier calls are left out.
+func (h *testDaemon) logLines(t *testing.T) []string {
+	t.Helper()
+	mark := logMark + newID()
+	h.logf("%s", mark)
+	var text string
+	waitUntil(t, "the log mark in stderr", func() bool {
+		var ok bool
+		text, _, ok = strings.Cut(h.stderr.String(), mark)
+		return ok
+	})
+	var lines []string
+	for line := range strings.Lines(text) {
+		// The last part is the start of the mark line, and it has no newline.
+		if strings.HasSuffix(line, "\n") && !strings.Contains(line, logMark) {
+			lines = append(lines, line)
+		}
+	}
+	return lines
+}
+
 // wantEvents fails unless got is want.
 func wantEvents(t *testing.T, what string, got []any, want ...any) {
 	t.Helper()
@@ -1047,13 +1075,11 @@ func TestMCPTabEvents(t *testing.T) {
 		e.Answer = answer
 		bad = append(bad, e)
 	}
-	waitUntil(t, "an empty log channel", func() bool { return len(a.logs) == 0 })
-	logBefore := a.stderr.String()
+	logBefore := a.logLines(t)
 	wantEvents(t, "the bad events", sendDuringTabList(t, cs, f, bad...))
 	none("the result after the bad events")
-	waitUntil(t, "an empty log channel", func() bool { return len(a.logs) == 0 })
-	if logAfter := a.stderr.String(); logAfter != logBefore {
-		t.Errorf("the daemon logged a dropped event: %q", strings.TrimPrefix(logAfter, logBefore))
+	if added := a.logLines(t)[len(logBefore):]; len(added) != 0 {
+		t.Errorf("the daemon logged a dropped event: %q", added)
 	}
 
 	// A debugger_detached and a group_lost keep their form of M2.1 beside a new

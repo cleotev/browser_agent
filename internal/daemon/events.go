@@ -7,8 +7,10 @@ import (
 )
 
 // eventQueue holds the events for the next tool call. Its lock also guards the
-// blocked set of each link. The queue has no bound: events come from user actions,
-// and the next call that is not cancelled empties the queue. A blocked tab stays
+// blocked set of each link. The queue has no bound: the next call that is not
+// cancelled empties the queue. A debugger_detached and a group_lost come from user
+// actions. A captcha_detected and a download_pending come from a page, so the
+// extension sets how many of them come between two calls. A blocked tab stays
 // until a call on its link names it, a group_lost names it, or the link ends. It is
 // safe for concurrent use.
 type eventQueue struct {
