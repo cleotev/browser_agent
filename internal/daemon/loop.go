@@ -45,7 +45,8 @@ type callRecord struct {
 	Masked  bool // The masked of the response (spec 17.3, Envelope). respond sets it.
 	NoCount bool // A handler sets it for a call that the loop breaker must skip.
 
-	// Policy is the six policy values. Only the handler of browser_status sets it.
+	// Policy is the six policy values. Only a browser_status call has it: newRecord
+	// sets it, and the handler sets it again to the values of its result.
 	Policy *policyStatus
 }
 
@@ -94,7 +95,7 @@ func (d *Daemon) recordCall(next mcp.MethodHandler) mcp.MethodHandler {
 // on its allow list has none.
 func (d *Daemon) newRecord(call *mcp.CallToolRequest) *callRecord {
 	args := canonicalArgs(call.Params.Arguments)
-	return &callRecord{
+	rec := &callRecord{
 		Head: audit.Head{
 			ID:         newID(),
 			Client:     d.cfg.Identity.Name(),
@@ -105,6 +106,13 @@ func (d *Daemon) newRecord(call *mcp.CallToolRequest) *callRecord {
 		Args:  args,
 		Start: time.Now(),
 	}
+	// The end line of each browser_status call has the policy values, also of a
+	// call that ends before its handler (spec 17.4, Policy files, item 8).
+	if call.Params.Name == toolStatus {
+		p := d.policyNow().status
+		rec.Policy = &p
+	}
+	return rec
 }
 
 // urlArg returns the url argument, or "" if args has no string url.

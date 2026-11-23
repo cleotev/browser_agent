@@ -50,14 +50,19 @@ type statusReply struct {
 	Stopped *bool       `json:"stopped"` // Set while the user has stopped the agent (spec 17.3, Stop, item 3).
 }
 
-func init() { toolOverrides["browser_status"] = (*Daemon).browserStatus }
+// toolStatus is the name of the browser_status tool.
+const toolStatus = "browser_status"
 
-// browserStatus puts the policy values on the call record before the call, so the
-// audit end line has them also for a call that fails. No other tool sets them.
+func init() { toolOverrides[toolStatus] = (*Daemon).browserStatus }
+
+// browserStatus puts the policy values of its result on the call record, so the
+// audit end line and the result have the same values. newRecord put values there
+// at the start of the call, for a call that ends before this handler. No other
+// tool sets them.
 func (d *Daemon) browserStatus(ctx context.Context, args checkedArgs, _ *mcp.CallToolRequest) toolOutcome {
 	p := d.policyNow().status
 	callFrom(ctx).Policy = &p
-	return statusOutcome(d.Call(ctx, "browser_status", args.Raw), nil, p)
+	return statusOutcome(d.Call(ctx, toolStatus, args.Raw), nil, p)
 }
 
 // statusOutcome composes a browser_status reply. A nil started leaves that key out,

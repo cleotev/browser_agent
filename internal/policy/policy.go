@@ -99,7 +99,7 @@ func Parse(data []byte, source proto.ErrorSource) File {
 			if items++; items > MaxItems || len(text) > MaxItemBytes {
 				return File{Status: StatusTooLarge}
 			}
-			taken = utf8.ValidString(text) && addItem(&f.Lists, kind, category, text, source)
+			taken = plainText(text) && addItem(&f.Lists, kind, category, text, source)
 		}
 		if taken {
 			f.Rules++
@@ -109,6 +109,15 @@ func Parse(data []byte, source proto.ErrorSource) File {
 		}
 	}
 	return f
+}
+
+// plainText reports whether text is UTF-8 with no control character. JSON writes
+// a control character as 6 bytes, so a file of them at the limits would make a
+// hello too large, and the lists of both files would go out empty. Without them
+// an item has at most 2 bytes on the wire for each byte in the file, and two
+// files at the limits fit in a hello (TestHelloAtLimitsSeals).
+func plainText(text string) bool {
+	return utf8.ValidString(text) && !strings.ContainsFunc(text, func(r rune) bool { return r < ' ' || r == 0x7F })
 }
 
 // Merge returns the lists of a hello: the items of the user file, then the items
@@ -196,23 +205,25 @@ func addItem(l *proto.Lists, kind int, category, text string, source proto.Error
 		}
 		l.Names = append(l.Names, proto.NameItem{Text: text, Source: source})
 	case kindAutocomplete:
-		text = strings.ToLower(text)
-		if text == "" || strings.ContainsFunc(text, func(r rune) bool { return !isTokenByte(r) }) {
+		value, ok := lowerASCII(text)
+		if !ok || value == "" || strings.ContainsFunc(value, func(r rune) bool { return !isTokenByte(r) }) {
 			return false
 		}
-		l.Autocomplete = append(l.Autocomplete, proto.AutocompleteItem{Value: text, Source: source})
+		l.Autocomplete = append(l.Autocomplete, proto.AutocompleteItem{Value: value, Source: source})
 	case kindPaths:
+		// Some letters have more bytes in lower case, and the limit of an item
+		// holds for the text that travels.
 		text = strings.ToLower(text)
-		if text == "" || strings.Contains(text, "/") {
+		if text == "" || len(text) > MaxItemBytes || strings.Contains(text, "/") {
 			return false
 		}
 		l.Paths = append(l.Paths, proto.PathItem{Segment: text, Source: source})
 	case kindCategories:
-		text = strings.ToLower(text)
-		if !categories[text] {
+		name, ok := lowerASCII(text)
+		if !ok || !categories[name] {
 			return false
 		}
-		l.BlockCategories = append(l.BlockCategories, proto.BlockCategoryItem{Category: text, Source: source})
+		l.BlockCategories = append(l.BlockCategories, proto.BlockCategoryItem{Category: name, Source: source})
 	default:
 		return false
 	}
@@ -233,7 +244,8 @@ func cutScheme(text string) string {
 // hostItem splits a host item, with its scheme cut, into the host in lower case
 // and the path prefix with its case. One "/" at the end of an item with no other
 // path is cut. It reports false for an item that is not a host with an optional
-// port and an optional path: one with a space, a "*", or a byte that is not ASCII.
+// port and an optional path: one with a space, a "*", a "?", a "#", or a byte that
+// is not ASCII.
 // The extension gives a host to Chrome in a block rule, and Chrome needs ASCII
 // there, so the person writes the xn-- form of a host and percent escapes in a
 // path.
@@ -242,11 +254,29 @@ func hostItem(text string) (host, path string, ok bool) {
 	if found && rest != "" {
 		path = "/" + rest
 	}
-	host = strings.ToLower(host)
-	if !validHost(host) || strings.ContainsFunc(path, func(r rune) bool { return r <= ' ' || r >= 0x7F || r == '*' }) {
+	host, ok = lowerASCII(host)
+	if !ok || !validHost(host) || strings.ContainsFunc(path, badPathRune) {
 		return "", "", false
 	}
 	return host, path, true
+}
+
+// badPathRune reports whether r cannot be in the path prefix of a Block item: a
+// space, a control character, a byte that is not ASCII, a "*", or the start of a
+// query or a fragment, which is no part of a path and would never match.
+func badPathRune(r rune) bool {
+	return r <= ' ' || r >= 0x7F || r == '*' || r == '?' || r == '#'
+}
+
+// lowerASCII returns text in lower case. It reports false for text with a byte
+// that is not ASCII, and the check comes first: the lower case of some letters
+// that are not ASCII is an ASCII letter (U+212A gives k, U+0130 gives i), and
+// such an item must stay out.
+func lowerASCII(text string) (string, bool) {
+	if strings.ContainsFunc(text, func(r rune) bool { return r >= utf8.RuneSelf }) {
+		return "", false
+	}
+	return strings.ToLower(text), true
 }
 
 // validHost reports whether host is a name or an IPv4 address in lower case, or
@@ -271,11 +301,13 @@ func validHost(host string) bool {
 			return false
 		}
 	}
-	name = strings.TrimSuffix(name, ".")
-	if name == "" || strings.HasPrefix(name, ".") || strings.Contains(name, "..") {
+	// The check for two dots comes before the cut of the last dot, so a name
+	// cannot end with two.
+	if strings.HasPrefix(name, ".") || strings.Contains(name, "..") {
 		return false
 	}
-	return !strings.ContainsFunc(name, func(r rune) bool { return !isNameByte(r) })
+	name = strings.TrimSuffix(name, ".")
+	return name != "" && !strings.ContainsFunc(name, func(r rune) bool { return !isNameByte(r) })
 }
 
 // validPort reports whether port is a decimal number from 1 to 65535.

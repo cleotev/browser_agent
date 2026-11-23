@@ -35,11 +35,11 @@ const countSample = `# LBA policy
 
 var skippedTexts = []string{"*.example.com", "a b.example", "news", "other.example"}
 
-// limitFile returns a file at both limits: 2,000 items of 100 ASCII letters. A
-// site of a category is the longest item on the wire.
-func limitFile(t *testing.T, source proto.ErrorSource) policy.File {
+// limitFile returns a file at both limits: 2,000 items of 100 bytes, each this
+// byte, under this section.
+func limitFile(t *testing.T, section, char string, source proto.ErrorSource) policy.File {
 	t.Helper()
-	text := "## Category financial\n" + strings.Repeat("- "+strings.Repeat("a", policy.MaxItemBytes)+"\n", policy.MaxItems)
+	text := "## " + section + "\n" + strings.Repeat("- "+strings.Repeat(char, policy.MaxItemBytes)+"\n", policy.MaxItems)
 	f := policy.Parse([]byte(text), source)
 	if f.Status != policy.StatusOK || f.Rules != policy.MaxItems {
 		t.Fatalf("status %s, rules %d", f.Status, f.Rules)
@@ -60,24 +60,34 @@ func TestNewDaemonHasEmptyLists(t *testing.T) {
 }
 
 // TestHelloAtLimitsSeals: two files at the limits seal a hello under 1 MiB, with
-// a paired browser and a long client path.
+// a paired browser and a long client path. The first case is 100 ASCII letters in
+// the longest item form. The second is the longest text on the wire: JSON writes a
+// quote as 2 bytes, and the reader leaves out what would take more.
 func TestHelloAtLimitsSeals(t *testing.T) {
-	d := bareDaemon(t, Config{})
-	p := newPolicyState(limitFile(t, proto.SourceUser), limitFile(t, proto.SourceOrganization))
-	m, err := d.seal(helloEnvelope(helloFields{
-		name: strings.Repeat("n", 200), path: strings.Repeat("/p", 512),
-		known: true, label: strings.Repeat("l", 200), dir: "Profile 1", paired: true,
-		profiles: []proto.Profile{{Directory: "Default", Name: "Home"}},
-		lists:    p.lists,
-	}))
-	if err != nil {
-		t.Fatalf("seal: %v", err)
-	}
-	if len(m.raw) >= proto.MaxNativeWrite || len(m.raw) < 2*policy.MaxItems*policy.MaxItemBytes {
-		t.Errorf("the hello has %d bytes", len(m.raw))
-	}
-	if p.status.UserRules != policy.MaxItems || p.status.OrganizationRules != policy.MaxItems {
-		t.Errorf("status = %+v", p.status)
+	for _, tt := range []struct{ name, section, char string }{
+		{"letters", "Category financial", "a"},
+		{"quotes", "Ask names", `"`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			d := bareDaemon(t, Config{})
+			p := newPolicyState(limitFile(t, tt.section, tt.char, proto.SourceUser),
+				limitFile(t, tt.section, tt.char, proto.SourceOrganization))
+			m, err := d.seal(helloEnvelope(helloFields{
+				name: strings.Repeat("n", 200), path: strings.Repeat("/p", 512),
+				known: true, label: strings.Repeat("l", 200), dir: "Profile 1", paired: true,
+				profiles: []proto.Profile{{Directory: "Default", Name: "Home"}},
+				lists:    p.lists,
+			}))
+			if err != nil {
+				t.Fatalf("seal: %v", err)
+			}
+			if len(m.raw) >= proto.MaxNativeWrite || len(m.raw) < 2*policy.MaxItems*policy.MaxItemBytes {
+				t.Errorf("the hello has %d bytes", len(m.raw))
+			}
+			if p.status.UserRules != policy.MaxItems || p.status.OrganizationRules != policy.MaxItems {
+				t.Errorf("status = %+v", p.status)
+			}
+		})
 	}
 }
 

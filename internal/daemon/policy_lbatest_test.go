@@ -4,6 +4,7 @@ package daemon
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -189,13 +190,23 @@ func TestHelloUserThenOrganization(t *testing.T) {
 	}
 }
 
-// TestHelloTooLargeSendsEmptyLists: a file with the status ok whose items grow on
-// the wire makes the hello too large for seal. The host still gets a hello, with
-// empty lists, and browser_status shows too_large with no count. Each item is 100
-// control bytes, and JSON writes each as 6 bytes.
+// TestHelloTooLargeSendsEmptyLists: a user file with the status ok and a long
+// profile list of Local State make the hello too large for seal. The host still
+// gets a hello, with empty lists and the profiles, and browser_status shows
+// too_large with no count. The limits of a file alone cannot do this
+// (TestHelloAtLimitsSeals), so the profile list adds the rest.
 func TestHelloTooLargeSendsEmptyLists(t *testing.T) {
-	text := "## Ask names\n" + strings.Repeat("- "+strings.Repeat("\x01", policy.MaxItemBytes)+"\n", policy.MaxItems)
-	h, cs := startMCPDaemon(t, withUserPolicy(t, text))
+	text := "## Ask names\n" + strings.Repeat("- "+strings.Repeat(`"`, policy.MaxItemBytes)+"\n", policy.MaxItems)
+	var state strings.Builder
+	state.WriteString(`{"profile":{"info_cache":{"Default":{"name":"Home"}`)
+	for i := range 5000 {
+		fmt.Fprintf(&state, `,"Profile %d":{"name":%q}`, i, strings.Repeat("n", 100))
+	}
+	state.WriteString(`}}}`)
+	h, cs := startMCPDaemon(t, daemonOpts{before: func(string) {
+		writeUserPolicy(t, text, 0o600)
+		writeLocalState(t, state.String())
+	}})
 	if got := h.policyNow().status; got.User != policy.StatusOK || got.UserRules != policy.MaxItems {
 		t.Fatalf("before the hello: status = %+v", got)
 	}
@@ -204,6 +215,9 @@ func TestHelloTooLargeSendsEmptyLists(t *testing.T) {
 	first := f.nextHello(t, "the first form")
 	if string(first.Lists) != emptyLists {
 		t.Errorf("lists has %d bytes, want the empty lists", len(first.Lists))
+	}
+	if len(first.Profiles) != 5001 {
+		t.Errorf("the hello has %d profiles", len(first.Profiles))
 	}
 	f.answerStatus(t, "b1")
 	if repeat := f.nextHello(t, "the repeat hello"); string(repeat.Lists) != emptyLists {
@@ -391,6 +405,32 @@ func TestAuditStatusPolicyKeys(t *testing.T) {
 	if got := sortedKeys(last); !slices.Equal(got, endKeys) {
 		t.Errorf("tab_list end keys = %v, want %v", got, endKeys)
 	}
+}
+
+// TestAuditStatusPolicyKeysOfRefusedCall: a browser_status call that ends before
+// its handler has the six keys on its end line too, for bad arguments and for
+// the refusal of the loop breaker.
+func TestAuditStatusPolicyKeysOfRefusedCall(t *testing.T) {
+	_, cs := startMCPDaemon(t, withUserPolicy(t, countSample))
+	want := policyStatus{User: policy.StatusOK, Organization: policy.StatusNone, UserRules: 6, UserSkipped: 4}
+	lastEnd := func(code proto.ErrorCode) {
+		t.Helper()
+		lines := readAudit(t, auditPath(t))
+		end := lines[len(lines)-1]
+		if end["tool"] != "browser_status" || end["event"] != "end" {
+			t.Fatalf("last line = %v", end)
+		}
+		wantEnd(t, end, code, nil)
+		wantEndPolicy(t, end, want)
+	}
+
+	wantRefusal(t, mcpCall(t, cs, "browser_status", `{"x":1}`), proto.CodeBadArgs, proto.SourceBuiltin)
+	lastEnd(proto.CodeBadArgs)
+	for range loopLimit {
+		wantRefusal(t, mcpCall(t, cs, "browser_status", ""), proto.CodeNoBrowser, proto.SourceBuiltin)
+	}
+	wantRefusal(t, mcpCall(t, cs, "browser_status", ""), proto.CodeRepeatedFailure, proto.SourceBuiltin)
+	lastEnd(proto.CodeRepeatedFailure)
 }
 
 // sortedKeys returns the keys of line in order.
