@@ -57,13 +57,23 @@ func TestUIDriveArgs(t *testing.T) {
 }
 
 func TestUIDriveCheck(t *testing.T) {
-	d := scriptDriver(t, `printf 'accessibility=true\nscreen_recording=false\nscreen_locked=true\ncliclick=true\nfront_known=true\n'`)
-	g, err := d.Check()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := (Grants{accessibility: true, screenLocked: true, cliclick: true, frontKnown: true}); g != want {
-		t.Errorf("grants = %+v", g)
+	const five = `accessibility=true\nscreen_recording=false\nscreen_locked=true\ncliclick=true\nfront_known=true\n`
+	want := Grants{accessibility: true, screenLocked: true, cliclick: true, frontKnown: true}
+	// The output of an older uidrive has five lines. It parses, and the preflight
+	// fails on the empty value.
+	for browser, line := range map[string]string{
+		"":                 "",
+		"none":             `default_browser=none\n`,
+		"com.apple.Safari": `default_browser=com.apple.Safari\n`,
+	} {
+		g, err := scriptDriver(t, `printf '`+five+line+`'`).Check()
+		if err != nil {
+			t.Fatal(err)
+		}
+		want.defaultBrowser = browser
+		if g != want {
+			t.Errorf("grants = %+v, want %+v", g, want)
+		}
 	}
 }
 
@@ -77,6 +87,8 @@ func TestParseCheckBadOutput(t *testing.T) {
 		"accessibility=true\nscreen_recording=true\nscreen_locked=false\ncliclick=yes\nfront_known=true\n",
 		"accessibility=true\nscreen_recording=true\nscreen_locked=false\ncliclick=true\nfront_known=unknown\n",
 		"nonsense\n",
+		"default_browser=com.apple.Safari\n",
+		"accessibility=true\nscreen_recording=true\nscreen_locked=false\ncliclick=true\nfront_known=true\ndefault_browser=\n",
 	} {
 		if g, err := parseCheck(out); err == nil {
 			t.Errorf("parseCheck(%q) = %+v, want an error", out, g)

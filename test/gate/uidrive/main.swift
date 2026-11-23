@@ -10,6 +10,7 @@
 // the Accessibility API, so they need no guard. activate then waits on the reads of
 // the guards of a key, and it sends no input. Usage is parsed in full before any of
 // this runs.
+import AppKit
 import ApplicationServices
 import Foundation
 
@@ -24,7 +25,7 @@ enum Exit {
 let usageText = """
     usage: uidrive <command>
       check                          print accessibility=, screen_recording=, screen_locked=,
-                                     cliclick=, front_known=
+                                     cliclick=, front_known=, default_browser=
       front                          print the front pid
       guard <pid>                    exit 3 unless pid is the front pid
       list <pid> [select]            print each match
@@ -1118,6 +1119,17 @@ func pick<Node>(_ matches: [Match<Node>], _ selector: Selector) -> Match<Node> {
 
 // MARK: - Commands
 
+// defaultBrowser returns the bundle id of the app that opens an http link, or "none".
+// It only reads the setting. The address is never opened.
+func defaultBrowser() -> String {
+    guard let url = URL(string: "http://example.invalid/"),
+        let app = NSWorkspace.shared.urlForApplication(toOpen: url),
+        let id = Bundle(url: app)?.bundleIdentifier,
+        !id.isEmpty
+    else { return "none" }
+    return id
+}
+
 func printCheck() {
     let session = CGSessionCopyCurrentDictionary() as? [String: Any]
     let locked =
@@ -1130,6 +1142,7 @@ func printCheck() {
     print("screen_locked=\(locked)")
     print("cliclick=\(cliclickPath() != nil)")
     print("front_known=\(frontPid() != nil)")
+    print("default_browser=\(defaultBrowser())")
 }
 
 func takeShot(_ pid: pid_t, _ png: String, _ id: CGWindowID?) {
