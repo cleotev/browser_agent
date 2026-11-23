@@ -33,6 +33,7 @@ type link struct {
 
 	// Guarded by Daemon.mu.
 	hostHello     bool
+	helloOwed     bool   // A hello found the queue full. The next ping answer sends it.
 	browserID     string // "" until a hello or a status gives it.
 	name          string
 	os            string
