@@ -102,10 +102,14 @@ func TestChromeHomeWinsOverRoot(t *testing.T) {
 	}
 }
 
-func TestChromeEnvEmptyWithoutChromeHome(t *testing.T) {
+// TestChromeEnvRootWithoutChromeHome: a fake Chrome starts a real lba host, as in
+// TestChainLaunch, and that host needs the root. It gets no CF home.
+func TestChromeEnvRootWithoutChromeHome(t *testing.T) {
 	clearEnv(t)
 	t.Setenv("LBA_TEST_ROOT", testRootDir)
-	wantNoChromeEnv(t)
+	if got, want := ChromeEnv(), []string{"LBA_TEST_ROOT=" + testRootDir}; !slices.Equal(got, want) {
+		t.Fatalf("ChromeEnv = %q, want %q", got, want)
+	}
 }
 
 func TestLongRootClearError(t *testing.T) {

@@ -111,6 +111,7 @@ func TestCommandEnv(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("LBA_TEST_CHROME_HOME", "") // Empty means unset.
+	t.Setenv("LBA_TEST_ROOT", "")        // A tagged build passes a root to Chrome.
 	t.Setenv("HOME", "/fake/home")
 	kept := map[string]string{"PATH": "/kept/bin", "TMPDIR": "/kept/tmp", "LANG": "kept.UTF-8", "LC_ALL": "kept"}
 	for name, value := range kept {

@@ -22,16 +22,16 @@ func testChromePath() string {
 	return ""
 }
 
-// testChromeEnv returns the Chrome environment for a scratch home. Chrome gets no
+// testChromeEnv returns the test entries of the Chrome environment. Chrome gets no
 // other variable of the client (launch.Command), and it starts the native host with
-// its own environment. So LBA_TEST_ROOT goes with it, or that host would look for
-// the sockets in the real state folder.
+// its own environment. So LBA_TEST_ROOT goes with it, for a scratch Chrome and for
+// a fake Chrome, or that host would look for the sockets in the real state folder.
+// CFFIXED_USER_HOME moves only a scratch Chrome.
 func testChromeEnv() []string {
-	h := testChromeHome()
-	if h == "" {
-		return nil
+	var env []string
+	if h := testChromeHome(); h != "" {
+		env = append(env, "CFFIXED_USER_HOME="+h)
 	}
-	env := []string{"CFFIXED_USER_HOME=" + h}
 	if r := testRoot(); r != "" {
 		env = append(env, "LBA_TEST_ROOT="+r)
 	}
