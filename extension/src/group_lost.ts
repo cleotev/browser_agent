@@ -37,6 +37,16 @@ export function movePlace(tabId: number, groupId: number): void {
   if (places.has(tabId)) places.set(tabId, groupId);
 }
 
+// A replaced tab keeps its group (R17, D78). Without the move, a close of the new id
+// would send no group_lost, and the flush would count the group as empty while the tab is
+// still in it.
+export function replacePlace(from: number, to: number): void {
+  const groupId = places.get(from);
+  if (groupId === undefined) return;
+  places.delete(from);
+  places.set(to, groupId);
+}
+
 export function notePopupGroup(groupId: number): void {
   popupGroups.add(groupId);
 }

@@ -31,7 +31,8 @@ export const STORAGE_KEYS = {
   shortcut: "shortcut",
   dialogTabs: "dialog_tabs",
   // M2.2 (spec 17.4, Storage). siteAlways and categoryAllow are in chrome.storage.local.
-  // The others are in chrome.storage.session. No code reads or writes them yet.
+  // The others are in chrome.storage.session. tab_safety.ts reads and writes tabSafety
+  // (#251). No code reads or writes the others yet.
   siteAlways: "site_always",
   categoryAllow: "category_allow",
   siteSession: "site_session",
@@ -347,6 +348,25 @@ export function updateSession<T>(key: string, change: (current: T | undefined) =
   });
 }
 
+// A step that writes only a change (#251): a change that returns its input writes
+// nothing, and `undefined` removes the key. The input is a new copy of the stored value at
+// each step, so a change builds a new value and does not edit its input: an edit in place
+// that returns the input is lost. It gives the value after the step, so a change that
+// returns its input is a read on the chain.
+export function changeSession<K extends keyof SessionItems>(
+  key: K,
+  change: (current: SessionItems[K] | undefined) => SessionItems[K] | undefined,
+): Promise<SessionItems[K] | undefined> {
+  return enqueue(async () => {
+    const current = await readSession<SessionItems[K]>(key);
+    const next = change(current);
+    if (next === current) return current;
+    if (next === undefined) await chrome.storage.session.remove(key);
+    else await chrome.storage.session.set({ [key]: next });
+    return next;
+  });
+}
+
 // The clients go with the ring in one read, because a call's start and end can
 // come in one turn. The worker writes only a changed ring, so a change that returns
 // its input costs no onChanged.
@@ -534,6 +554,51 @@ export function dropDialogTab(tabId: number): Promise<void> {
     if (!(tabId in titles)) return;
     delete titles[tabId];
     await chrome.storage.session.set({ [STORAGE_KEYS.dialogTabs]: titles });
+  });
+}
+
+// A replaced tab (D78, A16; spec 17.4, Storage, item 3): Chrome gave the tab a new id.
+// One step moves the id in the set of its owner, in the same place, so no owner check
+// sees both ids or neither. The host of a tab with no group and the note of a tab that
+// left a group move with it. The dialog title of the old id goes and does not move
+// (ruling 4 of #251): the worker drops the dialog mark of the old id, so a moved title
+// would have no mark behind it. Chrome fires the event for any tab, so a tab that no key
+// names writes nothing. It gives the owner, or null.
+export function replaceTab(added: number, removed: number): Promise<string | null> {
+  return enqueue(async () => {
+    const {
+      tab_sets: sets = {},
+      popups = {},
+      dialog_tabs: titles = {},
+      left_group: left = {},
+    } = await readItems(
+      STORAGE_KEYS.tabSets,
+      STORAGE_KEYS.popups,
+      STORAGE_KEYS.dialogTabs,
+      STORAGE_KEYS.leftGroup,
+    );
+    const items: Partial<SessionItems> = {};
+    const owner = ownerIn(sets, removed);
+    if (owner !== null) {
+      const tabs = sets[owner].map((id) => (id === removed ? added : id));
+      items[STORAGE_KEYS.tabSets] = { ...sets, [owner]: [...new Set(tabs)] };
+    }
+    if (removed in popups) {
+      const hosts: Popups = { ...popups, [added]: popups[removed] };
+      delete hosts[removed];
+      items[STORAGE_KEYS.popups] = hosts;
+    }
+    const marks = withoutTabs(titles, [removed]);
+    if (marks !== null) items[STORAGE_KEYS.dialogTabs] = marks;
+    const noted = Object.entries(left).filter(([, tabId]) => tabId === removed);
+    if (noted.length > 0) {
+      items[STORAGE_KEYS.leftGroup] = {
+        ...left,
+        ...Object.fromEntries(noted.map(([client]) => [client, added])),
+      };
+    }
+    if (Object.keys(items).length > 0) await chrome.storage.session.set(items);
+    return owner;
   });
 }
 

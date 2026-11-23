@@ -630,6 +630,7 @@ function fakeTabStrip(closePanel: (windowId: number) => void) {
     onDetached: new FakeEvent(),
     onAttached: new FakeEvent(),
     onCreated: new FakeEvent(),
+    onReplaced: new FakeEvent(),
 
     async get(tabId: number) {
       tabs.gets++;
@@ -755,7 +756,10 @@ function fakeTabStrip(closePanel: (windowId: number) => void) {
   // These helpers replay the event orders in Chromium's source (from source, not
   // tested live). The tab model changes first, because the source runs each order
   // in one task.
-  const webNavigation = { onCreatedNavigationTarget: new FakeEvent() };
+  const webNavigation = {
+    onCreatedNavigationTarget: new FakeEvent(),
+    onCommitted: new FakeEvent(),
+  };
 
   const strip = {
     tabs,
