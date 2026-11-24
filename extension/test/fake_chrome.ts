@@ -803,6 +803,40 @@ function fakeTabStrip(closePanel: (windowId: number) => void) {
       });
     },
 
+    // A commit of a document in a frame of the tab (webNavigation.onCommitted). frameId 0 is
+    // the top frame. `qualifiers` is transitionQualifiers, as ["forward_back"] for a history
+    // move.
+    fireCommitted(
+      tabId: number,
+      { frameId = 0, qualifiers = [] as string[], url = POPUP_URL } = {},
+    ) {
+      webNavigation.onCommitted.fire({
+        tabId,
+        frameId,
+        parentFrameId: frameId === 0 ? -1 : 0,
+        processId: 1,
+        url,
+        transitionType: "link",
+        transitionQualifiers: [...qualifiers],
+        documentId: `doc-${tabId}-${frameId}`,
+        timeStamp: Date.now(),
+      });
+    },
+
+    // Chrome gives a discarded tab a new id and fires onReplaced(added, removed) (the
+    // tab-replaced row of the M1 record: old_id_alive=no). The tab keeps its window, group,
+    // URL, and title here, and whether Chrome keeps the group is not recorded. It fires no
+    // onRemoved for the old id. chrome.debugger is not part of this, as for closeTab. It
+    // gives the new id.
+    discardTab(tabId: number) {
+      const added = nextTab++;
+      tabs.state.set(added, { ...tabOf(tabId) });
+      tabs.state.delete(tabId);
+      tabs.closed.add(tabId);
+      tabs.onReplaced.fire(added, tabId);
+      return added;
+    },
+
     // The load of a tab ends. `url` differs from `pendingUrl` after a redirect.
     finishLoad(tabId: number, { url, title }: { url?: string; title?: string } = {}) {
       const { pendingUrl, ...tab } = tabOf(tabId);
@@ -883,7 +917,9 @@ export function fakeChrome(options: FakeChromeOptions = {}) {
       tabsOnRemoved: chrome.tabs.onRemoved.listeners.length,
       tabsOnUpdated: chrome.tabs.onUpdated.listeners.length,
       tabsOnCreated: chrome.tabs.onCreated.listeners.length,
+      tabsOnReplaced: chrome.tabs.onReplaced.listeners.length,
       navigationTarget: chrome.webNavigation.onCreatedNavigationTarget.listeners.length,
+      navigationCommitted: chrome.webNavigation.onCommitted.listeners.length,
       groupOnRemoved: chrome.tabGroups.onRemoved.listeners.length,
       storageOnChanged: chrome.storage.session.onChanged.listeners.length,
       windowsOnRemoved: chrome.windows.onRemoved.listeners.length,
@@ -1092,8 +1128,10 @@ export type Modules = {
   keys: any;
   native: any;
   quiet: any;
+  replace: any;
   stop: any;
   store: any;
+  tabSafety: any;
   tabState: any;
   tree: any;
 };
@@ -1125,9 +1163,9 @@ let generation = 0;
 async function startGeneration(env: Env, { before, after, settle = true }: BootOptions = {}) {
   const gen = ++generation;
   const load = (name: string) => import(`${DIST_URL}${name}.js?gen=${gen}`);
-  const names = ["cdp", "dialog", "dispatch", "group", "input", "keys", "native", "quiet", "stop", "store", "tab_state", "tree"];
-  const [cdp, dialog, dispatch, group, input, keys, native, quiet, stop, store, tabState, tree] = await Promise.all(names.map(load));
-  env.mods = { cdp, dialog, dispatch, group, input, keys, native, quiet, stop, store, tabState, tree };
+  const names = ["cdp", "dialog", "dispatch", "group", "input", "keys", "native", "quiet", "replace", "stop", "store", "tab_safety", "tab_state", "tree"];
+  const [cdp, dialog, dispatch, group, input, keys, native, quiet, replace, stop, store, tabSafety, tabState, tree] = await Promise.all(names.map(load));
+  env.mods = { cdp, dialog, dispatch, group, input, keys, native, quiet, replace, stop, store, tabSafety, tabState, tree };
   await before?.(env.mods);
   await load("worker");
   await after?.(env.mods);
@@ -1181,7 +1219,9 @@ export async function restart(env: Env) {
     env.chrome.tabs.onRemoved,
     env.chrome.tabs.onUpdated,
     env.chrome.tabs.onCreated,
+    env.chrome.tabs.onReplaced,
     env.chrome.webNavigation.onCreatedNavigationTarget,
+    env.chrome.webNavigation.onCommitted,
     env.chrome.tabGroups.onRemoved,
     env.chrome.storage.session.onChanged,
     env.chrome.windows.onRemoved,

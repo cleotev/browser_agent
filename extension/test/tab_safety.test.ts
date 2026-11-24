@@ -1,0 +1,506 @@
+// The safety state of each tab (#251; spec 17.4, Storage, and Teardown and failure; plan
+// 5.1, 5.2, A22, A26, A31, R7, R17). The store is the session key tab_safety, so these
+// tests write it through the module, fire the fake events, and restart the worker on the
+// same fake storage.
+
+import assert from "node:assert/strict";
+import { type TestContext, test } from "node:test";
+import {
+  bootWorker,
+  CLIENT,
+  type Env,
+  FIRST_WINDOW,
+  flush,
+  NO_GROUP,
+  openBlank,
+  request,
+  responseTo,
+  restart,
+  sayHello,
+  tabSets,
+} from "./fake_chrome.ts";
+
+const TAB = 21;
+const OTHER_TAB = 22;
+const THIRD_TAB = 23;
+const METHOD = "Accessibility.getFullAXTree";
+
+const MODE = { mode: "ask_each", reason: "injection", source: "builtin", surface: "panel" };
+const CATEGORY_MODE = {
+  mode: "ask_each",
+  reason: "category",
+  match: "financial",
+  host: "bank.example",
+  source: "user",
+};
+const HANDOVER = {
+  kind: "captcha",
+  client: CLIENT,
+  host: "127.0.0.1:8765",
+  since: 1_000,
+  surface: "window",
+  panel_window_id: 3,
+};
+const TOP = { node: 5 };
+const IN_FRAME = { frame: "F1", node: 9 };
+const FIELD = { node: 7 };
+const DEFAULT = { state: "agent", mode: null, sticky: [], masked: [] };
+// What fillTab writes.
+const FILLED = {
+  state: "user",
+  mode: MODE,
+  sticky: [TOP, IN_FRAME],
+  masked: [FIELD],
+  handover: HANDOVER,
+  cleared: true,
+};
+
+type Session = { send(tabId: number, method: string): Promise<unknown> };
+
+// bootSafety starts a worker with a `probe` tool that attaches the debugger to its tab, and
+// puts TAB and OTHER_TAB in the set of CLIENT.
+async function bootSafety(t: TestContext): Promise<Env> {
+  const env = await bootWorker(t, {
+    after: ({ cdp, dispatch }) => {
+      dispatch.registerTool("probe", (call: any) =>
+        cdp.withCall(call, async (session: Session) => {
+          await session.send(call.args.tab_id, METHOD);
+          return {};
+        }),
+      );
+    },
+  });
+  await sayHello(env, "hermes");
+  for (const tab of [TAB, OTHER_TAB]) {
+    await env.mods.store.addTab(CLIENT, tab);
+    env.chrome.tabs.state.set(tab, { groupId: NO_GROUP, windowId: FIRST_WINDOW });
+  }
+  return env;
+}
+
+// The module of the worker that runs now, so a restart gives the new one.
+const safety = (env: Env) => env.mods.tabSafety;
+const session = (env: Env) => env.chrome.storage.session.data;
+const stored = (env: Env) => session(env).tab_safety;
+const writes = (env: Env) => env.chrome.storage.session.writes;
+
+async function probe(env: Env, tabId: number) {
+  const id = `probe-${tabId}-${env.port.posted.length}`;
+  env.port.deliver(request(id, "probe", { tab_id: tabId }));
+  await flush();
+  assert.equal(responseTo(env.port, id).ok, true);
+}
+
+async function fillTab(env: Env, tab: number, { masked = true } = {}) {
+  const s = safety(env);
+  await s.setState(tab, "user");
+  await s.setMode(tab, MODE);
+  await s.setHandover(tab, HANDOVER);
+  await s.addSticky(tab, TOP, IN_FRAME);
+  await s.setCleared(tab, true);
+  if (masked) await s.maskNode(tab, FIELD);
+}
+
+// The two teardowns that run dropAllSafety (A22, A31).
+const TEARDOWNS: [string, (env: Env) => Promise<void>][] = [
+  ["a worker start", (env) => restart(env)],
+  [
+    "a port loss",
+    async (env) => {
+      env.port.close();
+      await flush();
+    },
+  ],
+];
+
+// --- The default
+
+test("a tab with no entry reads the default, and the read writes nothing", async (t) => {
+  const env = await bootSafety(t);
+  const s = safety(env);
+  const count = writes(env);
+  assert.deepEqual(await s.safetyOf(99), DEFAULT);
+  assert.equal(await s.masksAllText(99), false);
+  assert.equal(await s.isSticky(99, TOP), false);
+  assert.equal(writes(env), count);
+  assert.equal("tab_safety" in session(env), false);
+});
+
+// --- What keeps an entry: a detach, a Stop, and a leave (A22, R17)
+
+test("A22 a state, a mode with its source, a handover record, two sticky ids, and one masked node live through a debugger detach", async (t) => {
+  const env = await bootSafety(t);
+  await probe(env, TAB);
+  await probe(env, OTHER_TAB);
+  assert.deepEqual([...env.chrome.debugger.attached].sort(), [TAB, OTHER_TAB]);
+  await fillTab(env, TAB);
+  // A mode with the source of a policy file (A24).
+  await fillTab(env, OTHER_TAB);
+  await safety(env).setMode(OTHER_TAB, CATEGORY_MODE);
+
+  env.chrome.debugger.cancel(); // The person presses Cancel on the debugger bar.
+  await flush();
+
+  assert.equal(env.chrome.debugger.attached.size, 0);
+  assert.deepEqual(await safety(env).safetyOf(TAB), FILLED);
+  assert.deepEqual(await safety(env).safetyOf(OTHER_TAB), { ...FILLED, mode: CATEGORY_MODE });
+});
+
+test("A22 a Stop keeps each entry", async (t) => {
+  const env = await bootSafety(t);
+  await probe(env, TAB);
+  await fillTab(env, TAB);
+  await fillTab(env, OTHER_TAB, { masked: false });
+  await safety(env).markSecretTyped(OTHER_TAB);
+  const before = structuredClone(stored(env));
+
+  env.chrome.commands.press();
+  await flush();
+
+  assert.ok(session(env).stopped, "the Stop ran");
+  assert.equal(env.chrome.debugger.attached.size, 0, "the Stop detached the tab");
+  assert.deepEqual(stored(env), before);
+});
+
+test("R17 a tab that leaves its agent set and stays open keeps its entry", async (t) => {
+  const env = await bootSafety(t);
+  const tab = await openBlank(env, "open");
+  await probe(env, tab);
+  assert.equal(env.chrome.debugger.attached.has(tab), true);
+  await fillTab(env, tab);
+  await safety(env).markSecretTyped(tab);
+  const before = structuredClone(stored(env)[tab]);
+
+  await env.chrome.tabs.ungroup(tab); // The person drags the tab out of the agent group.
+  await flush();
+
+  assert.equal(Object.values(tabSets(env)).flat().includes(tab), false, "the tab left its set");
+  assert.equal(env.chrome.tabs.closed.has(tab), false);
+  assert.equal(env.chrome.debugger.attached.has(tab), false);
+  assert.deepEqual(stored(env)[tab], before);
+  assert.deepEqual(before, { ...FILLED, secret_typed: true });
+});
+
+// --- A worker start and a port loss (A22, A26, A31)
+
+test("teardownSafety drops for worker_start and port_lost, and does nothing for stop", async (t) => {
+  const env = await bootSafety(t);
+  for (const reason of ["worker_start", "port_lost"]) {
+    await fillTab(env, TAB);
+    await safety(env).teardownSafety(reason);
+    assert.deepEqual(stored(env), { [TAB]: { ...DEFAULT, masked: [FIELD] } }, reason);
+  }
+  await fillTab(env, TAB);
+  const before = structuredClone(stored(env));
+  const count = writes(env);
+  await safety(env).teardownSafety("stop");
+  assert.equal(writes(env), count);
+  assert.deepEqual(stored(env), before);
+});
+
+for (const [name, teardown] of TEARDOWNS) {
+  test(`A22 A26 A31 ${name} keeps only the masked nodes of each tab, and a tab with no masked node leaves the key`, async (t) => {
+    const env = await bootSafety(t);
+    await fillTab(env, TAB);
+    await fillTab(env, OTHER_TAB, { masked: false });
+
+    await teardown(env);
+
+    assert.deepEqual(tabSets(env), {}, "the teardown emptied the sets");
+    assert.deepEqual(stored(env), { [TAB]: { ...DEFAULT, masked: [FIELD] } });
+    assert.deepEqual(await safety(env).safetyOf(TAB), { ...DEFAULT, masked: [FIELD] });
+    assert.deepEqual(await safety(env).safetyOf(OTHER_TAB), DEFAULT);
+  });
+}
+
+test("a teardown with no tab_safety key, or with each entry in the teardown form, writes nothing, and a default entry goes", async (t) => {
+  const env = await bootSafety(t);
+  const s = safety(env);
+  const remove = t.mock.method(env.chrome.storage.session, "remove");
+  const count = writes(env);
+  await s.teardownSafety("port_lost");
+  assert.equal(writes(env), count);
+  assert.equal(remove.mock.callCount(), 0);
+  assert.equal("tab_safety" in session(env), false);
+
+  await s.maskNode(TAB, FIELD);
+  await s.markSecretTyped(OTHER_TAB);
+  const kept = structuredClone(stored(env));
+  await s.teardownSafety("port_lost");
+  assert.equal(writes(env), count + 2, "only the two writes before the teardown");
+  assert.deepEqual(stored(env), kept);
+
+  // A default entry that some writer left goes at a teardown.
+  await env.mods.store.changeSession("tab_safety", () => ({ [THIRD_TAB]: DEFAULT }));
+  await s.teardownSafety("worker_start");
+  assert.equal("tab_safety" in session(env), false);
+});
+
+test("A26 after a worker start, a top-frame commit ends the masked node that the start kept, and so does a tab close", async (t) => {
+  const env = await bootSafety(t);
+  await safety(env).maskNode(TAB, FIELD);
+  await safety(env).maskNode(OTHER_TAB, FIELD);
+  await restart(env);
+  const kept = { ...DEFAULT, masked: [FIELD] };
+  assert.deepEqual(stored(env), { [TAB]: kept, [OTHER_TAB]: kept });
+
+  env.chrome.fireCommitted(TAB);
+  await flush();
+  assert.deepEqual(stored(env), { [OTHER_TAB]: kept });
+
+  env.chrome.closeTab(OTHER_TAB);
+  await flush();
+  assert.equal("tab_safety" in session(env), false);
+});
+
+// --- A new document and a tab close (A12, D32, D52)
+
+test("A12 D52 a top-frame commit clears the sticky ids, the masked nodes, and cleared, and keeps the state, the mode, and the handover", async (t) => {
+  const env = await bootSafety(t);
+  await fillTab(env, TAB);
+
+  env.chrome.fireCommitted(TAB);
+  await flush();
+
+  assert.deepEqual(stored(env)[TAB], {
+    state: "user",
+    mode: MODE,
+    sticky: [],
+    masked: [],
+    handover: HANDOVER,
+  });
+});
+
+test("a commit in a frame that is not the top frame, and a top-frame commit of another tab, change nothing", async (t) => {
+  const env = await bootSafety(t);
+  await fillTab(env, TAB);
+  const before = structuredClone(stored(env));
+  const count = writes(env);
+
+  env.chrome.fireCommitted(TAB, { frameId: 4 });
+  env.chrome.fireCommitted(THIRD_TAB);
+  await flush();
+
+  assert.equal(writes(env), count);
+  assert.deepEqual(stored(env), before);
+
+  // A commit of a tab with an entry ends only that entry's document state.
+  await fillTab(env, OTHER_TAB);
+  env.chrome.fireCommitted(OTHER_TAB);
+  await flush();
+  assert.deepEqual(stored(env)[TAB], before[TAB]);
+  assert.deepEqual(stored(env)[OTHER_TAB].sticky, []);
+});
+
+test("a tab close removes the entry, with its secret_typed", async (t) => {
+  const env = await bootSafety(t);
+  await safety(env).markSecretTyped(TAB);
+  await safety(env).maskNode(TAB, FIELD);
+  await safety(env).setMode(OTHER_TAB, MODE);
+
+  env.chrome.closeTab(TAB);
+  await flush();
+
+  assert.deepEqual(stored(env), { [OTHER_TAB]: { ...DEFAULT, mode: MODE } });
+  assert.deepEqual(await safety(env).safetyOf(TAB), DEFAULT);
+  env.chrome.closeTab(OTHER_TAB);
+  await flush();
+  assert.equal("tab_safety" in session(env), false);
+});
+
+// --- The two fields of R7 (4): a type_secret, then a history move
+
+test("R7 (4) after a type_secret, a history move masks all text until the next top-frame commit that is no history move, and secret_typed stays", async (t) => {
+  const env = await bootSafety(t);
+  const s = safety(env);
+  await s.markSecretTyped(TAB);
+  assert.equal(await s.masksAllText(TAB), false);
+
+  env.chrome.fireCommitted(TAB, { qualifiers: ["forward_back"] });
+  await flush();
+  assert.equal(await s.masksAllText(TAB), true);
+  assert.deepEqual(stored(env)[TAB], { ...DEFAULT, secret_typed: true, history_move: true });
+
+  const count = writes(env);
+  env.chrome.fireCommitted(TAB, { frameId: 4 });
+  await flush();
+  assert.equal(writes(env), count, "a frame commit changes nothing");
+  assert.equal(await s.masksAllText(TAB), true);
+
+  env.chrome.fireCommitted(TAB, { qualifiers: ["client_redirect"] });
+  await flush();
+  assert.equal(await s.masksAllText(TAB), false);
+  const entry = stored(env)[TAB];
+  assert.equal(entry.secret_typed, true);
+  assert.equal("history_move" in entry, false);
+});
+
+test("R7 (4) a history move on a tab with no secret_typed writes nothing", async (t) => {
+  const env = await bootSafety(t);
+  const count = writes(env);
+  env.chrome.fireCommitted(OTHER_TAB, { qualifiers: ["forward_back"] });
+  await flush();
+  assert.equal(writes(env), count);
+  assert.equal("tab_safety" in session(env), false);
+  assert.equal(await safety(env).masksAllText(OTHER_TAB), false);
+
+  // An entry with no secret_typed gets no history_move either.
+  await safety(env).setMode(OTHER_TAB, MODE);
+  const after = writes(env);
+  env.chrome.fireCommitted(OTHER_TAB, { qualifiers: ["forward_back"] });
+  await flush();
+  assert.equal(writes(env), after);
+  assert.deepEqual(stored(env), { [OTHER_TAB]: { ...DEFAULT, mode: MODE } });
+});
+
+for (const [name, teardown] of TEARDOWNS) {
+  test(`R7 (4) ${name} keeps secret_typed and history_move with the masked nodes`, async (t) => {
+    const env = await bootSafety(t);
+    await safety(env).markSecretTyped(TAB);
+    env.chrome.fireCommitted(TAB, { qualifiers: ["forward_back"] });
+    await flush();
+    await safety(env).maskNode(TAB, FIELD);
+    await safety(env).addSticky(TAB, TOP);
+    await safety(env).setMode(TAB, MODE);
+    await safety(env).markSecretTyped(OTHER_TAB);
+    await safety(env).setState(OTHER_TAB, "user");
+
+    await teardown(env);
+
+    assert.deepEqual(stored(env), {
+      [TAB]: { ...DEFAULT, masked: [FIELD], secret_typed: true, history_move: true },
+      [OTHER_TAB]: { ...DEFAULT, secret_typed: true },
+    });
+    assert.equal(await safety(env).masksAllText(TAB), true);
+  });
+}
+
+// --- The rules of an entry
+
+test("a node key of the top document is stored with no frame property, and a frame key keeps its frame", async (t) => {
+  const env = await bootSafety(t);
+  const s = safety(env);
+  await s.addSticky(TAB, { node: 5 }, { frame: undefined, node: 6 });
+  await s.maskNode(TAB, { node: 8, extra: 1 });
+  await s.maskNode(TAB, IN_FRAME);
+
+  const { sticky, masked } = stored(env)[TAB];
+  assert.equal(Object.hasOwn(sticky[0], "frame"), false);
+  assert.equal(Object.hasOwn(sticky[1], "frame"), false);
+  assert.deepEqual(sticky, [{ node: 5 }, { node: 6 }]);
+  assert.deepEqual(masked, [{ node: 8 }, IN_FRAME]);
+  assert.equal(await s.isSticky(TAB, { node: 6 }), true);
+});
+
+test("an entry that returns to the default leaves the key, and the key goes with its last entry", async (t) => {
+  const env = await bootSafety(t);
+  const s = safety(env);
+  const pairs: [string, () => Promise<void>, () => Promise<void>][] = [
+    ["setState", () => s.setState(TAB, "user"), () => s.setState(TAB, "agent")],
+    ["setMode", () => s.setMode(TAB, MODE), () => s.setMode(TAB, null)],
+    ["setHandover", () => s.setHandover(TAB, HANDOVER), () => s.setHandover(TAB, null)],
+    ["setCleared", () => s.setCleared(TAB, true), () => s.setCleared(TAB, false)],
+    ["addSticky and clearDocument", () => s.addSticky(TAB, TOP), () => s.clearDocument(TAB)],
+    ["maskNode and unmaskNode", () => s.maskNode(TAB, FIELD), () => s.unmaskNode(TAB, FIELD)],
+  ];
+  for (const [name, set, unset] of pairs) {
+    await set();
+    assert.equal(TAB in stored(env), true, name);
+    await unset();
+    assert.equal("tab_safety" in session(env), false, name);
+  }
+
+  await s.setMode(OTHER_TAB, MODE);
+  for (const [name, set, unset] of pairs) {
+    await set();
+    await unset();
+    assert.deepEqual(stored(env), { [OTHER_TAB]: { ...DEFAULT, mode: MODE } }, name);
+  }
+});
+
+test("a second addSticky of the same key, a second maskNode, an unmask of an absent node, a set of the same value, a dropSafety and a clearDocument of a tab with no entry write nothing", async (t) => {
+  const env = await bootSafety(t);
+  const s = safety(env);
+  await fillTab(env, TAB);
+  await s.markSecretTyped(TAB);
+  const before = structuredClone(stored(env));
+  const remove = t.mock.method(env.chrome.storage.session, "remove");
+  const count = writes(env);
+  const calls: [string, () => Promise<unknown>][] = [
+    ["addSticky of stored keys", () => s.addSticky(TAB, { node: 5 }, { frame: "F1", node: 9 })],
+    ["addSticky of no key", () => s.addSticky(TAB)],
+    ["maskNode of a stored key", () => s.maskNode(TAB, { node: 7 })],
+    ["unmaskNode of an absent key", () => s.unmaskNode(TAB, { frame: "F1", node: 7 })],
+    ["setState of the same state", () => s.setState(TAB, "user")],
+    ["setMode of an equal mode", () => s.setMode(TAB, { ...MODE })],
+    ["setHandover of an equal record", () => s.setHandover(TAB, { ...HANDOVER })],
+    ["setCleared of the same flag", () => s.setCleared(TAB, true)],
+    ["markSecretTyped of a marked tab", () => s.markSecretTyped(TAB)],
+    ["setHistoryMove false with no history_move", () => s.setHistoryMove(TAB, false)],
+    ["dropSafety of a tab with no entry", () => s.dropSafety(THIRD_TAB)],
+    ["clearDocument of a tab with no entry", () => s.clearDocument(THIRD_TAB)],
+    ["setState agent of a tab with no entry", () => s.setState(THIRD_TAB, "agent")],
+    ["setMode null of a tab with no entry", () => s.setMode(THIRD_TAB, null)],
+    ["setHandover null of a tab with no entry", () => s.setHandover(THIRD_TAB, null)],
+    ["setCleared false of a tab with no entry", () => s.setCleared(THIRD_TAB, false)],
+    ["unmaskNode of a tab with no entry", () => s.unmaskNode(THIRD_TAB, FIELD)],
+    ["setHistoryMove of a tab with no entry", () => s.setHistoryMove(THIRD_TAB, true)],
+    ["moveSafety of a tab with no entry", () => s.moveSafety(THIRD_TAB, 31)],
+    ["moveSafety of a tab to itself", () => s.moveSafety(TAB, TAB)],
+  ];
+  for (const [name, call] of calls) {
+    await call();
+    assert.equal(writes(env), count, name);
+  }
+  assert.equal(remove.mock.callCount(), 0);
+  assert.deepEqual(stored(env), before);
+});
+
+test("isSticky matches the frame and the node", async (t) => {
+  const env = await bootSafety(t);
+  const s = safety(env);
+  await s.addSticky(TAB, IN_FRAME, TOP);
+  assert.equal(await s.isSticky(TAB, IN_FRAME), true);
+  assert.equal(await s.isSticky(TAB, { node: 9 }), false);
+  assert.equal(await s.isSticky(TAB, { frame: "F2", node: 9 }), false);
+  assert.equal(await s.isSticky(TAB, { node: 5 }), true);
+  assert.equal(await s.isSticky(TAB, { frame: "F1", node: 5 }), false);
+  assert.equal(await s.isSticky(OTHER_TAB, IN_FRAME), false);
+});
+
+test("moveSafety moves the whole entry, and from a tab with no entry it writes nothing", async (t) => {
+  const env = await bootSafety(t);
+  const s = safety(env);
+  const entry = { ...DEFAULT, state: "user", masked: [FIELD], secret_typed: true, future: 1 };
+  await env.mods.store.changeSession("tab_safety", () => ({ [TAB]: entry }));
+  await s.setMode(30, MODE); // The entry of the new id is replaced.
+
+  await s.moveSafety(TAB, 30);
+
+  assert.deepEqual(stored(env), { 30: entry });
+  assert.deepEqual(await s.safetyOf(TAB), DEFAULT);
+  const count = writes(env);
+  await s.moveSafety(99, 31);
+  assert.equal(writes(env), count);
+  assert.deepEqual(stored(env), { 30: entry });
+});
+
+test("a field that this module does not know stays through each change and clearDocument, and goes at a teardown", async (t) => {
+  const env = await bootSafety(t);
+  const s = safety(env);
+  await env.mods.store.changeSession("tab_safety", () => ({
+    [TAB]: { ...DEFAULT, state: "user", future: 1 },
+  }));
+
+  await s.setMode(TAB, MODE);
+  assert.equal(stored(env)[TAB].future, 1);
+  await s.addSticky(TAB, TOP);
+  await s.setState(TAB, "agent");
+  await s.setMode(TAB, null);
+  await s.clearDocument(TAB);
+  assert.deepEqual(stored(env)[TAB], { ...DEFAULT, future: 1 }, "an unknown field keeps the entry");
+  assert.equal((await s.safetyOf(TAB)).future, 1);
+
+  await s.dropAllSafety();
+  assert.equal("tab_safety" in session(env), false);
+});
