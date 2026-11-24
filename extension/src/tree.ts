@@ -241,8 +241,9 @@ function walk(unit: UnitTree, kept: Omit<Row, "ref">[]): void {
 
 // A session reads its own root with no parameters (I3), and a same-process frame reads
 // with its `frameId` in the session of its process (#164), with no `enable`, as for
-// page_text (spec 18.1). A reply with no `nodes` list is empty.
-async function nodesOf(
+// page_text (spec 18.1). A reply with no `nodes` list is empty. The target reader of #256
+// reads the names of a late node here, so this module stays the one sender of TREE_METHOD.
+export async function nodesOf(
   session: CdpSession,
   tabId: number,
   sessionId?: string,
@@ -526,6 +527,17 @@ export function resolveRef(tabId: number, ref: string): RefTarget {
   return target;
 }
 
+// The role and the name of a node of a tree.
+export type NodeName = { role: string; name: string };
+
+// Where the target reader takes the names of the rules from (#256): by the session of a node
+// and its backend node id, the stored tree, or a read of the page now.
+export type NameSource = (sessionId: string | undefined, backendNodeId: number) => NodeName | undefined;
+
+function nameOf(node: AXNode): NodeName {
+  return { role: text(node.role?.value), name: text(node.name?.value) };
+}
+
 // The role and the name of a node of the stored tree, kept or not, by its session and its
 // backend node id, from the units that `keep` takes.
 function nodeIn(
@@ -533,27 +545,40 @@ function nodeIn(
   sessionId: string | undefined,
   backendNodeId: number,
   keep: (state: TabState, unit: UnitTree) => boolean,
-): { role: string; name: string } | undefined {
+): NodeName | undefined {
   const state = stateOf(tabId);
   if (state === undefined) return undefined;
   for (const unit of state.tree?.units ?? []) {
     if (unit.sessionId !== sessionId || !keep(state, unit)) continue;
     const node = unit.nodes.find((entry) => entry.backendDOMNodeId === backendNodeId);
-    if (node !== undefined) return { role: text(node.role?.value), name: text(node.name?.value) };
+    if (node !== undefined) return nameOf(node);
   }
   return undefined;
 }
 
 // Any node of the stored tree: the cover of #131.
-export function nodeOf(tabId: number, sessionId: string | undefined, backendNodeId: number): { role: string; name: string } | undefined {
+export function nodeOf(tabId: number, sessionId: string | undefined, backendNodeId: number): NodeName | undefined {
   return nodeIn(tabId, sessionId, backendNodeId, () => true);
 }
 
 // A node of a current document in its place only: a new loader id means a new document, whose
 // backend node ids can repeat (as in rowOf). The target reader of #255 reads a name here, so a
 // name of an older document never asks or passes for a node of the page.
-export function currentNode(tabId: number, sessionId: string | undefined, backendNodeId: number): { role: string; name: string } | undefined {
+export function currentNode(tabId: number, sessionId: string | undefined, backendNodeId: number): NodeName | undefined {
   return nodeIn(tabId, sessionId, backendNodeId, (state, unit) => inPlace(state, unit) && unit.loaderId === loaderIn(state, unit.frameId));
+}
+
+// The names of a read of the page now (#256): the walk of a key with no target, or the read of
+// the document of a late node. It needs no loader check, because the read is of the page now.
+export function namesIn(units: readonly Pick<UnitTree, "sessionId" | "nodes">[]): NameSource {
+  return (sessionId, backendNodeId) => {
+    for (const unit of units) {
+      if (unit.sessionId !== sessionId) continue;
+      const node = unit.nodes.find((entry) => entry.backendDOMNodeId === backendNodeId);
+      if (node !== undefined) return nameOf(node);
+    }
+    return undefined;
+  };
 }
 
 // The row of a node of the stored tree, by its session and its backend node id, if the

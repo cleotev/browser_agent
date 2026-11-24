@@ -1,6 +1,6 @@
 // The target reader (#255; spec 17.4, Protected actions, items 4 and 12; plan D29, D35, and the
 // J6 record of #244). A worker owns TAB on a loopback page, read_page stores the AX tree, and
-// fake_page.ts answers DOMSnapshot.captureSnapshot from the fake documents, so readTarget runs
+// fake_page.ts answers DOMSnapshot.captureSnapshot from the fake documents, so readTargets runs
 // on the stored tree and on a snapshot reply as Chrome gives it. The session here sends straight
 // to the fake debugger.
 
@@ -36,12 +36,17 @@ function sessionOf(env: Env) {
   };
 }
 
-function read(env: Env, backendNodeId: number, sessionId?: string) {
-  return env.mods.target.readTarget(sessionOf(env), TAB, sessionId === undefined ? { backendNodeId } : { sessionId, backendNodeId });
+// The first target of a read with no options: the node itself.
+async function read(env: Env, backendNodeId: number, sessionId?: string) {
+  return (await env.mods.target.readTargets(sessionOf(env), TAB, sessionId === undefined ? { backendNodeId } : { sessionId, backendNodeId }))[0];
 }
 
 function snapshots(env: Env) {
   return env.chrome.debugger.logged("sendCommand").filter(({ method }: { method: string }) => method.startsWith("DOMSnapshot."));
+}
+
+function treeReads(env: Env) {
+  return env.chrome.debugger.logged("sendCommand").filter(({ method }: { method: string }) => method === "Accessibility.getFullAXTree");
 }
 
 // A card form of m22/card.html (#243): "Pay" (20) and an icon button with no name (21), a field
@@ -136,7 +141,7 @@ test("D35 a point keeps its own name and gets its nearest named parent too, and 
   const docs = { top: linkDoc() };
   const env = await bootTarget(t, docs, { top: root(node("link", { name: "Cart", backend: 10 }), node("img", { name: "cart icon", backend: 11 })) });
 
-  const point = await env.mods.target.readTarget(sessionOf(env), TAB, { backendNodeId: 11, point: true });
+  const [point] = await env.mods.target.readTargets(sessionOf(env), TAB, { backendNodeId: 11, point: true });
   assert.deepEqual([point.name, point.parent], ["cart icon", { node: { node: 10 }, name: "Cart" }]);
   const ref = await read(env, 11);
   assert.equal(ref.name, "cart icon");
@@ -202,14 +207,20 @@ test("a node with no name up to the document takes no name, because the name of 
   assert.equal("parent" in info, false);
 });
 
-test("a name of an older document does not count: after a new loader id the stored tree gives no name", async (t) => {
-  const env = await bootTarget(t, { top: cardDoc() }, { top: cardTree() });
+// After a new loader id the stored tree holds no node of the page, so the name comes from one
+// read of the tree of the page now (#256), and not from the older document.
+test("a name of an older document does not count: after a new loader id the name comes from one Accessibility.getFullAXTree of the page now", async (t) => {
+  const trees: Record<string, SessionTree> = { top: cardTree() };
+  const env = await bootTarget(t, { top: cardDoc() }, trees);
   assert.equal((await read(env, 20)).name, "Pay");
 
   env.chrome.debugger.emit(TAB, "Page.frameNavigated", { frame: { id: "TOP", loaderId: "L2", url: PAGE_URL } });
   await flush();
+  trees.top = root(node("button", { name: "Next", backend: 20 })); // The tree of the new document.
+  const reads = treeReads(env).length;
 
-  assert.equal((await read(env, 20)).name, "");
+  assert.equal((await read(env, 20)).name, "Next");
+  assert.equal(treeReads(env).length, reads + 1);
 });
 
 test("a node in a frame session reads the snapshot of that session, keys by the frame id of the session, and has the URL of its frame", async (t) => {

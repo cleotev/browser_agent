@@ -32,8 +32,9 @@ export const STORAGE_KEYS = {
   // M2.2 (spec 17.4, Storage). siteAlways and categoryAllow are in chrome.storage.local.
   // The others are in chrome.storage.session. tab_safety.ts reads and writes tabSafety
   // (#251), and the badge, the panel, and the prompt window read it (#254). grants.ts reads
-  // and writes grants (#249), and perm_store.ts reads and writes siteAlways and siteSession
-  // (#252). No code reads or writes the others yet.
+  // and writes grants (#249), perm_store.ts reads and writes siteAlways and siteSession
+  // (#252), and checks/protected.ts writes declinedTargets (#255) and reads it (#256). No code
+  // reads or writes the others yet.
   siteAlways: "site_always",
   categoryAllow: "category_allow",
   siteSession: "site_session",
@@ -348,10 +349,10 @@ interface SessionItems {
   [STORAGE_KEYS.tabSafety]: Record<string, TabSafety>; // M2.2, the first key with a reader.
   [STORAGE_KEYS.grants]: KeptAnswer[]; // grants.ts (#249).
   [STORAGE_KEYS.siteSession]: SiteKeys; // perm_store.ts (#252).
+  [STORAGE_KEYS.declinedTargets]: DeclinedTargets; // checks/protected.ts (#255 writes, #256 reads).
   // The other M2.2 session keys (spec 17.4, Storage). These names are written out and not as
   // [STORAGE_KEYS.x]: until the first reader lands, a search for STORAGE_KEYS.<name> must
   // find nothing, and after that it finds only readers and writers.
-  declined_targets: DeclinedTargets;
   secret_attempts: SecretAttempts;
   held_downloads: HeldDownloads;
   category_state: CategoryState;

@@ -7,6 +7,7 @@
 import { type CdpSession, withCall } from "../cdp.js";
 import { refuseLanded } from "../checks/block.js";
 import { protectedStep } from "../checks/pipeline.js";
+import { allowedDeclined } from "../checks/protected.js";
 import type { ToolCall, ToolHandler } from "../dispatch.js";
 import { dialogOpenError, ToolError } from "../dispatch.js";
 import { clickAt } from "../input.js";
@@ -109,7 +110,10 @@ export const navigate: ToolHandler = (call) =>
   withCall(call, async (session) => {
     const tabId = call.args.tab_id as number;
     const target = call.args.url as string;
-    const link = await linkTo(tabId, target);
+    // A url that the person allowed as a declined target in the step `protected` loads direct,
+    // so the call keeps one protected step: a click on a link of the page would be a second
+    // protected action with its own rules (D17; spec 17.4, Protected actions, item 15 (7)).
+    const link = allowedDeclined(call, target) ? undefined : await linkTo(tabId, target);
     const clicked = link !== undefined && (await clickLink(session, call, link, target).catch(directOnMissed));
     const method = clicked ? "link_click" : await load(session, call);
     // A load that ends on a blocked site, as after a redirect that no rule stopped, gives

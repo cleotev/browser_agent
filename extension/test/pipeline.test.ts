@@ -330,7 +330,7 @@ test("need throws the error of a verdict, an ask inside a handler gives the prom
   assert.equal(records(env).length, 1);
 });
 
-test("checkTarget runs block, site, and protected on the URL, and an ask there gives the prompt form", async (t) => {
+test("checkTarget runs block and site on the URL and not protected, and an ask there gives the prompt form", async (t) => {
   const OTHER_URL = "http://localhost:8765/m22/plain-b.html";
   let env: any;
   env = await bootPrompts(t, {
@@ -349,7 +349,7 @@ test("checkTarget runs block, site, and protected on the URL, and an ask there g
   }
 
   assert.equal((await send(env, "act", actType())).ok, true);
-  assert.deepEqual(seen, ["block", "site", "protected"]);
+  assert.deepEqual(seen, ["block", "site"], "a history entry gets no declined target check (#256)");
 
   env.mods.pipeline.steps.site = async ({ target }: any) =>
     target === OTHER_URL ? { ask: askOf("site", OTHER_SITE) } : null;

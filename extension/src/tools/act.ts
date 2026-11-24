@@ -3,15 +3,16 @@
 // state, the guard of the top page, and the site permission of the top site. Here come the
 // ref, the guard and the site permission of its frame (spec 17.4, Site permission, item 5),
 // focus emulation around the steps and the quiet wait, the protected check of a press after
-// the aim (spec 17.4, Protected actions; #255), and the result. This build has
-// the mouse actions, type and key (#133), scroll, select, and drag (#134), and dialog.
-// A dialog ends every action at once (spec 17.3, Dialogs).
+// the aim (spec 17.4, Protected actions; #255) and of Enter, Space, a newline, and a key with a
+// point (#256), and the result. This build has the mouse actions, type and key (#133), scroll,
+// select, and drag (#134), and dialog. A dialog ends every action at once (spec 17.3, Dialogs).
 
 import type { CdpSession } from "../cdp.js";
 import { withCall } from "../cdp.js";
 import { detachedError, isNoDialog, noDialogError, staleSessionError } from "../cdp_errors.js";
 import { refuseLanded } from "../checks/block.js";
 import { need, protectedStep } from "../checks/pipeline.js";
+import { noFocusVerdict, submitsByKey } from "../checks/protected.js";
 import { frameSite, landedOk, passes } from "../checks/site.js";
 import { dialogClosed, dialogOf, keepReply, raceDialog, takeReply } from "../dialog.js";
 import type { ToolCall, ToolHandler } from "../dispatch.js";
@@ -30,8 +31,8 @@ import { quietLimit, quietMark, quietWait, runSteps, withDialog } from "../quiet
 import type { Shot } from "../tab_state.js";
 import { frameOf, frameSession, hasFrameSessions, shotOf, stateOf } from "../tab_state.js";
 import { ownedTab, pageHeader } from "../tab_read.js";
-import type { AXNode, UnitTree } from "../tree.js";
-import { cutValue, hasState, mayBeCut, nodeOf, pageItems, readNodes, resolveRef, rowOf, tableOf } from "../tree.js";
+import type { AXNode, NameSource, UnitTree } from "../tree.js";
+import { cutValue, hasState, mayBeCut, namesIn, nodeOf, pageItems, readNodes, resolveRef, rowOf, tableOf } from "../tree.js";
 
 export const ACT_ITEMS = 20; // At most, with page_changed (spec 17.3, Results, item 3).
 
@@ -357,33 +358,33 @@ async function checkField(session: CdpSession, call: ToolCall, target: Target, n
   }
 }
 
-// The focus of a ref target: the box, the scroll, and the hit test, then DOM.focus in
-// the session of the node. Key events go to the top session (spec 17.3, Frames).
-async function focusRef(session: CdpSession, tabId: number, target: Target): Promise<void> {
-  await focusNode(session, tabId, (await target.aim(session)).node);
-}
-
 // DOM.focus goes to the session of the node, and the key events after it to the top
 // session (spec 17.3, Frames).
 async function focusNode(session: CdpSession, tabId: number, node: NodeRef): Promise<void> {
   await session.send(tabId, "DOM.focus", { backendNodeId: node.backendNodeId }, node.sessionId);
 }
 
-// type (spec 17.3, Type and key, items 1 to 4): the checks of the node, then a ref
-// gets DOM.focus, and a point is clicked, and the text goes to the focused node. The
-// disabled check is in checkField, after the password check, so a disabled password
-// field also gives use_type_secret (the record of #175).
+// type (spec 17.3, Type and key, items 1 to 4): the checks of the node, then a ref gets the
+// box, the scroll, the hit test, and DOM.focus, and a point is clicked, and the text goes to
+// the focused node. The disabled check is in checkField, after the password check, so a
+// disabled password field also gives use_type_secret (the record of #175). A text with a
+// newline submits like Enter, so it gets the protected step with `keys` after the field checks
+// and the aim, and before the focus or the click (#256). A text with no newline reads nothing.
 const typeAction: ActStep = async (session, call) => {
   const tabId = call.args.tab_id as number;
   const value = text(call.args.text);
+  const submits = submitsByKey(call);
   const target = await targetOf(call, call.args, { checkDisabled: false });
   return actOn(session, call, async () => {
     if (target.node !== undefined) {
       await checkField(session, call, target, target.node);
-      await focusRef(session, tabId, target);
+      const { node } = await target.aim(session);
+      if (submits) await protectedStep(session, call, [node], { keys: true });
+      await focusNode(session, tabId, node);
     } else {
       const { at, node } = await target.aim(session);
       await checkField(session, call, target, node);
+      if (submits) await protectedStep(session, call, [node], { keys: true });
       await clickAt(session, tabId, at);
     }
     await typeText(session, tabId, value);
@@ -412,20 +413,21 @@ async function focusedFrames(session: CdpSession, tabId: number, sessionId: stri
   return frames;
 }
 
-// The checks of the frame of the focused node, before the first key event of key
-// (spec 17.3, Guard, item 1; 17.4, Site permission, item 5): key events on the top session
-// go to the frame that has the focus (the I3 record), also after the DOM.focus of a ref
-// that owns a frame. A frame of another Chrome site has a frame session (I3), so when each
-// frame session is on a loopback host, and each frame of the frame map passes its frame site
-// (a same-process frame can have another site key), nothing goes out. Else the walk from the
-// top tree to the focused frame is the one of the record of #175, item 11. A same-process
-// frame is a unit of the read of its own (#164), so the walk goes on into it too.
-async function guardFocus(session: CdpSession, call: ToolCall): Promise<void> {
+// The end of the walk from the top tree to the focused node: the units of its read, the unit
+// that holds the focus, and the focused nodes there.
+interface FocusEnd {
+  units: readonly UnitTree[];
+  unit: UnitTree;
+  focused: AXNode[];
+}
+
+// The walk of the record of #175, item 11 (spec 17.3, Type and key): one read of the tree,
+// then from the top tree to the focused frame, with the checks of each frame on the way. A
+// same-process frame is a unit of the read of its own (#164), so the walk goes on into it too.
+// It ends at a unit with a focused node that owns no frame, and gives undefined when no unit
+// has the focus, two focused nodes own frames, or a frame has no tree.
+async function focusWalk(session: CdpSession, call: ToolCall): Promise<FocusEnd | undefined> {
   const tabId = call.args.tab_id as number;
-  const state = stateOf(tabId);
-  const sessions = [...(state?.sessions.values() ?? [])].map(({ frameId }) => frameId);
-  const local = sessions.every((frameId) => localFrame(tabId, frameId));
-  if (local && (await framesPass(call, [...(state?.frames.keys() ?? [])]))) return;
   const { units } = await readNodes(session, tabId);
   let unit: UnitTree | undefined = units[0];
   // A frame owner leads to another unit, so the walk has at most one step for each.
@@ -433,26 +435,77 @@ async function guardFocus(session: CdpSession, call: ToolCall): Promise<void> {
     const focused = unit.nodes.filter((node) => hasState(node, "focused"));
     const frames = await focusedFrames(session, tabId, unit.sessionId, focused);
     for (const frameId of frames) await checkFrame(call, frameId);
-    if (frames.length === 0 && focused.length > 0) return;
+    if (frames.length === 0 && focused.length > 0) return { units, unit, focused };
     if (frames.length !== 1) break;
     unit = units.find((entry) => entry.frameId === frames[0]);
   }
-  throw new ToolError(focusUnknownError());
+  return undefined;
+}
+
+// The checks of the frame of the focused node, before the first key event of key
+// (spec 17.3, Guard, item 1; 17.4, Site permission, item 5): key events on the top session
+// go to the frame that has the focus (the I3 record), also after the DOM.focus of a ref
+// that owns a frame. A frame of another Chrome site has a frame session (I3), so when each
+// frame session is on a loopback host, and each frame of the frame map passes its frame site
+// (a same-process frame can have another site key), nothing goes out. Else the walk runs, and
+// a focus only on the root of a document passes too.
+async function guardFocus(session: CdpSession, call: ToolCall): Promise<void> {
+  const tabId = call.args.tab_id as number;
+  const state = stateOf(tabId);
+  const sessions = [...(state?.sessions.values() ?? [])].map(({ frameId }) => frameId);
+  const local = sessions.every((frameId) => localFrame(tabId, frameId));
+  if (local && (await framesPass(call, [...(state?.frames.keys() ?? [])]))) return;
+  if ((await focusWalk(session, call)) === undefined) throw new ToolError(focusUnknownError());
+}
+
+// The nodes that get Enter or Space with no target (#256): the focused nodes of the end of the
+// walk other than the root of its document, in the session of that unit, all of them, so a tree
+// with two focused nodes cannot skip one. The names of the rules come from the read of the
+// walk, at no extra command. Undefined when there is none.
+async function focusTargets(session: CdpSession, call: ToolCall): Promise<{ nodes: TargetNode[]; names: NameSource } | undefined> {
+  const end = await focusWalk(session, call);
+  if (end === undefined) return undefined;
+  const { sessionId } = end.unit;
+  const nodes = end.focused.flatMap(({ parentId, backendDOMNodeId }) =>
+    parentId === undefined || backendDOMNodeId === undefined ? [] : [{ ...(sessionId === undefined ? {} : { sessionId }), backendNodeId: backendDOMNodeId }],
+  );
+  return nodes.length === 0 ? undefined : { nodes, names: namesIn(end.units) };
+}
+
+// The protected check of Enter or Space with no target (spec 17.3, Type and key, item 11; 17.4,
+// Protected actions, item 15): the walk always runs, also on a tab whose frames are all local,
+// then the rules of #255 with `keys` on the focused nodes, or no_focus when the walk found none.
+// The walk ran the checks of each frame, so no guard follows it.
+async function keyCheck(session: CdpSession, call: ToolCall): Promise<void> {
+  const found = await focusTargets(session, call);
+  if (found === undefined) await need(call, await noFocusVerdict(call));
+  else await protectedStep(session, call, found.nodes, { keys: true, names: found.names });
 }
 
 // key (spec 17.3, Type and key, item 5): a ref gets the focus, a point is clicked, and
 // the key goes to the focused node, after the checks of its frame. On macOS the keyDown
-// has the editing command of the chord.
+// has the editing command of the chord. Enter and Space (submitsByKey) get the protected
+// check with `keys`: with no target on the focused nodes, and with a ref or a point on the
+// target after the aim and before the focus or the click (A25). A point gets the check for
+// each key, because its click is a click (A4).
 const keyAction: ActStep = async (session, call) => {
   const tabId = call.args.tab_id as number;
   const modifiers = modifierMask(call.args.modifiers);
   const key = keyOf(text(call.args.key));
   const commands = onMac() ? commandsOf(key.code, modifiers) : [];
+  const submits = submitsByKey(call);
   const target = call.args.ref === undefined && call.args.point === undefined ? undefined : await targetOf(call, call.args);
   return actOn(session, call, async () => {
-    if (target?.node !== undefined) await focusRef(session, tabId, target);
-    else if (target !== undefined) await clickAt(session, tabId, (await target.aim(session)).at);
-    await guardFocus(session, call);
+    if (target === undefined) {
+      if (submits) await keyCheck(session, call);
+      else await guardFocus(session, call);
+    } else {
+      const { at, node } = await target.aim(session);
+      if (submits || target.node === undefined) await protectedStep(session, call, [node], { keys: submits });
+      if (target.node !== undefined) await focusNode(session, tabId, node);
+      else await clickAt(session, tabId, at);
+      await guardFocus(session, call);
+    }
     await pressKey(session, tabId, key, modifiers, commands);
   });
 };

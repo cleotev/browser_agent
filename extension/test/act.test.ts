@@ -2328,7 +2328,8 @@ test("key with Meta sends no commands when the platform is not macOS", async (t)
 });
 
 test("UC12 key Enter with no target goes to the focused node with text \\r, key a has text a, Space has a space, and key a with Meta or Control has no text", async (t) => {
-  const run = await bootType(t, fieldPage());
+  // "Name" has the focus, so the walk of Enter and Space finds it: a field in no form (#256).
+  const run = await bootType(t, fieldPage({}, [prop("focused", true)]));
 
   for (const [id, args] of [
     ["enter", { key: "Enter" }],
@@ -2435,18 +2436,23 @@ test("HOP key with no target after a Tab that moved the focus into an example.co
   assert.deepEqual(sent(run, "DOM.describeNode").at(-1)?.params, { backendNodeId: 55 }, "the focused <iframe> names the frame");
 });
 
-for (const focus of ["button", "root"] as const) {
-  test(`key with no target and the focus on the top ${focus === "root" ? "document" : "button"} reads the tree, then sends the key, with an example.com frame on the page`, async (t) => {
+// A focus on the top button checks "Press me" for Enter. A focus only on the top document passes
+// for a key that does not submit, and Enter there gives no_focus (#256).
+for (const [focus, key, press] of [
+  ["button", "Enter", pressOf("Enter", "Enter", 13, 0, "\r")],
+  ["root", "a", pressOf("a", "KeyA", 65)],
+] as const) {
+  test(`key ${key} with no target and the focus on the top ${focus === "root" ? "document" : "button"} reads the tree, then sends the key, with an example.com frame on the page`, async (t) => {
     const run = await bootType(t, focusPage(focus));
     await attachFrame(run, "s2", AD_URL);
     const before = sent(run).length;
 
-    const response = await act(run, "enter", { action: "key", key: "Enter" });
+    const response = await act(run, "key", { action: "key", key });
 
     assert.equal(response.ok, true, JSON.stringify(response.error));
     const methods = sent(run).slice(before).map(({ method }) => method);
     assert.ok(methods.indexOf(TREE) < methods.indexOf(KEY), "the tree read before the key");
-    assert.deepEqual(sent(run, KEY).map(({ params }) => params), pressOf("Enter", "Enter", 13, 0, "\r"));
+    assert.deepEqual(sent(run, KEY).map(({ params }) => params), press);
   });
 }
 
@@ -2513,6 +2519,7 @@ test("key with no target and the focus in a localhost frame of a 127.0.0.1 page 
   assert.deepEqual(sent(run, KEY), []);
 });
 
+// The key is `a`, because Enter and Space always walk (#256).
 test("key with no target and the focus on the top page sends the key after the walk when a frame site has no answer, and with no walk when it has one", async (t) => {
   for (const [sites, walks] of [
     [[TOP_SITE], true],
@@ -2523,13 +2530,13 @@ test("key with no target and the focus on the top page sends the key after the w
       await attachFrame(run, "s1", FRAME_URL);
       const before = sent(run).length;
 
-      const response = await act(run, "enter", { action: "key", key: "Enter" });
+      const response = await act(run, "a", { action: "key", key: "a" });
 
       assert.equal(response.ok, true, JSON.stringify(response.error));
       const methods = sent(run).slice(before).map(({ method }) => method);
       const keyAt = methods.indexOf(KEY);
       assert.equal(methods.slice(0, keyAt).includes(TREE), walks, "the tree read of the walk");
-      assert.deepEqual(sent(run, KEY).map(({ params }) => params), pressOf("Enter", "Enter", 13, 0, "\r"));
+      assert.deepEqual(sent(run, KEY).map(({ params }) => params), pressOf("a", "KeyA", 65));
     });
   }
 });
@@ -2576,30 +2583,56 @@ test("key with no target walks into a focused same-process frame and its focused
   assert.deepEqual(sent(run, KEY).map(({ params }) => params), pressOf("Enter", "Enter", 13, 0, "\r"));
 });
 
+// The prompt of no_focus on the top site (#256), with no id.
+const NO_FOCUS = { kind: "protected", rules: ["no_focus"], source: "builtin", site: TOP_SITE };
+
 for (const [name, change] of UNKNOWN_FOCUS) {
-  test(`key with no target and ${name}, with an example.com frame on the page, gives bad_args with the exact fix, and no key event`, async (t) => {
+  test(`key with no target and ${name}, with an example.com frame on the page: Enter and Space give no_focus, key a gives bad_args with the exact fix, and no key event goes out`, async (t) => {
     const run = await bootType(t, focusPage());
     await attachFrame(run, "s2", AD_URL);
     change(run);
     await flush();
 
-    const response = await act(run, "enter", { action: "key", key: "Enter" });
+    const enter = promptOf(await act(run, "enter", { action: "key", key: "Enter" }));
+    const space = promptOf(await act(run, "space", { action: "key", key: "Space" }));
+    const other = await act(run, "a", { action: "key", key: "a" });
 
-    assert.deepEqual(response.error, FOCUS_UNKNOWN);
+    assert.deepEqual({ ...enter, id: "id" }, { id: "id", ...NO_FOCUS });
+    assert.equal(space.id, enter.id, "Enter and Space join one prompt");
+    assert.deepEqual(other.error, FOCUS_UNKNOWN);
     assert.deepEqual(sent(run, KEY), []);
   });
 }
 
-test("key with no target on a tab whose frame sessions are all on loopback hosts reads no tree and describes no node before the key", async (t) => {
-  const run = await bootType(t, framePage());
-  await attachFrame(run, "s1", FRAME_URL);
-  const before = sent(run).length;
+test("UC17 A4 with no focused node and with only a focused root on a page whose frames are all local, Enter and Space give no_focus and no key event, and key a and Tab send what they sent before with no tree read", async (t) => {
+  for (const focus of ["none", "root"] as const) {
+    await t.test(focus === "none" ? "no focused node" : "only a focused root", async (t) => {
+      const page = framePage();
+      const top = page.trees.top as Shape;
+      if (focus === "root") page.trees.top = { ...top, props: [...top.props!, prop("focused", true)] };
+      const run = await bootType(t, page);
+      await attachFrame(run, "s1", FRAME_URL);
+      const before = sent(run).length;
 
-  const response = await act(run, "enter", { action: "key", key: "Enter" });
+      const enter = promptOf(await act(run, "enter", { action: "key", key: "Enter" }));
+      const walked = sent(run).slice(before).map(({ method }) => method);
+      const space = promptOf(await act(run, "space", { action: "key", key: "Space" }));
 
-  assert.equal(response.ok, true, JSON.stringify(response.error));
-  const methods = sent(run).slice(before).map(({ method }) => method);
-  assert.deepEqual(methods.slice(0, methods.indexOf(KEY)), [FOCUS], "focus emulation, then the key");
+      assert.ok(walked.includes(TREE), "Enter walks also when each frame is local");
+      assert.deepEqual({ ...enter, id: "id" }, { id: "id", ...NO_FOCUS });
+      assert.equal(space.id, enter.id, "Enter and Space join one prompt");
+      assert.deepEqual(records(run).map(({ key }) => key), [`protected:${TAB}:no_focus`]);
+      assert.deepEqual(sent(run, KEY), [], "no key event");
+
+      for (const key of ["a", "Tab"]) {
+        const start = sent(run).length;
+        const response = await act(run, key, { action: "key", key });
+        assert.equal(response.ok, true, JSON.stringify(response.error));
+        const methods = sent(run).slice(start).map(({ method }) => method);
+        assert.deepEqual(methods.slice(0, methods.indexOf(KEY)), [FOCUS], `${key}: focus emulation, then the key`);
+      }
+    });
+  }
 });
 
 // The field "Name" in a <fieldset disabled>, with no disabled attribute of its own. The
@@ -3534,9 +3567,13 @@ function navPage(attrs: Record<string, string> = {}): Page {
 
 // bootLink boots TAB at `url`, complete, with its tree read. Page.navigate loads its
 // url as Chrome would (the fake never moves a tab on a command), and `onMouse` runs at
-// each mouse event, as a script of the page.
-async function bootLink(t: TestContext, page = navPage(), { url = NAV_URL, onMouse }: { url?: string; onMouse?: (params: any) => void } = {}) {
-  const run = await bootAct(t, page, { url, row: NAV_ROW, page: { onMouse } });
+// each mouse event, as a script of the page. `sites` is the list site_always, as in bootAct.
+async function bootLink(
+  t: TestContext,
+  page = navPage(),
+  { url = NAV_URL, onMouse, sites }: { url?: string; onMouse?: (params: any) => void; sites?: string[] } = {},
+) {
+  const run = await bootAct(t, page, { url, row: NAV_ROW, page: { onMouse }, sites });
   run.chrome.tabs.state.set(TAB, { ...run.chrome.tabs.state.get(TAB)!, status: "complete", title: "LBA nav" });
   run.chrome.debugger.results.set(NAVIGATE, (_target: unknown, params: any) => {
     run.chrome.finishLoad(TAB, { url: params.url, title: TARGET_TITLE });
@@ -4255,30 +4292,91 @@ test("a link_click to a blocked site that the pipeline let pass, as an href that
   assert.deepEqual(loads(run), []);
 });
 
-test("A25 protectedStep with keyRules puts the key matches and the click matches of the node into one prompt in the fixed order, and with no match of either it returns", async (t) => {
+test("A25 protectedStep with keys reads a field as a submit of its form and adds its default button in one prompt, and without keys the same field passes", async (t) => {
   const run = await bootProtected(t);
   const { cdp, pipeline } = run.mods;
-  let keyRules: (target: any) => object[] = () => [];
-  const seen: string[] = [];
   run.mods.dispatch.registerTool("act", (call: any) =>
     cdp.withCall(call, async (session: unknown) => {
-      await pipeline.protectedStep(session, call, [{ backendNodeId: call.args.node }], (target: any) => {
-        seen.push(target.name);
-        return keyRules(target);
-      });
+      await pipeline.protectedStep(session, call, [{ backendNodeId: call.args.node }], call.args.keys === true ? { keys: true } : {});
       return { tab_id: TAB, page: { untrusted: true, url: PAGE_URL, title: "LBA click" }, result: { ok: true, page_changed: false, generation: 1 } };
     }),
   );
+  // The submit button with no name (21) is the default button of the card form, and only it is
+  // in the sticky ids, so `sticky` can come only from the second target.
+  await run.mods.tabSafety.addSticky(TAB, { node: 21 });
+  await flush();
+  const snapshots = sent(run, SNAPSHOT).length;
 
-  keyRules = () => [{ rule: "no_focus", source: "user" }, { rule: "r_form", source: "builtin" }];
-  const both = promptOf(await act(run, "both", { action: "key", key: "Enter", node: 10 }));
-  assert.deepEqual(both.rules, ["pattern", "r_form", "no_focus"]);
-  assert.equal(both.source, "user");
-  assert.equal(records(run).length, 1);
+  const field = promptOf(await act(run, "field", { action: "key", key: "Enter", node: 22, keys: true }));
 
-  keyRules = () => [];
-  const none = await act(run, "none", { action: "key", key: "Enter", node: 12 });
-  assert.equal(none.ok, true, JSON.stringify(none.error));
+  assert.deepEqual(field.rules, ["sticky", "r_form"]);
+  assert.equal(sent(run, SNAPSHOT).length, snapshots + 1, "one snapshot for the field and its default button");
+  assert.deepEqual(
+    records(run).map(({ key, show }) => ({ key, show })),
+    [{ key: `protected:${TAB}::22`, show: { action: "key", name: "", key: "Enter", target: "127.0.0.1:8765/m22/pay", target_key: "http://127.0.0.1:8765/m22/pay" } }],
+    "the field is the first target, with the action of its form",
+  );
+
+  const plain = await act(run, "plain", { action: "key", key: "Enter", node: 22 });
+  assert.equal(plain.ok, true, JSON.stringify(plain.error));
+  const button = await act(run, "continue", { action: "key", key: "Enter", node: 12, keys: true });
+  assert.equal(button.ok, true, JSON.stringify(button.error));
   assert.equal(records(run).length, 1);
-  assert.deepEqual(seen, ["Buy now", "Continue"]);
 });
+
+// --- Protected actions for keys, and the declined target (#256; spec 17.4, Protected actions,
+// item 15, and 17.3, Type and key, item 11; plan D17, D33, D34, A4, A25). The key commands are
+// in the rows of act type and key (spec 18.1).
+
+const CHECKOUT_URL = "http://127.0.0.1:8765/checkout";
+
+// The forms and the targets of the keys, on the top document at PAGE_URL, each 80 by 30: the form
+// /m22/account (60) with the text field "Email" (61, e1), the new-password field "Password" (62,
+// e2), and "Save" (63, e3); the form /m22/order (70) with the text field "Note" (71, e4) and
+// "Place order" (72, e5); the form /m22/find (80) with the search field "Search" (81, e6) and
+// "Go" (82, e7); the link "Next step" (90, e8) to /checkout; and "Buy now" (95, e9). No path
+// segment of the actions is protected. `focus` is the node with the AX state focused, and `names`
+// renames nodes in the tree.
+function keyPage(focus?: number, names: Record<number, string> = {}): Page {
+  const box = (x: number, y: number): Box => [x, y, 80, 30];
+  const row = (y: number): Box => [0, y - 10, 1000, 50];
+  const shape = (role: string, name: string, backend: number, props: ReturnType<typeof prop>[] = []) =>
+    node(role, { name: names[backend] ?? name, backend, props: [...props, ...(backend === focus ? FOCUSED.props : [])] });
+  return {
+    docs: {
+      top: {
+        width: 1000,
+        height: 700,
+        url: PAGE_URL,
+        nodes: [
+          { backend: 2, box: [0, 0, 1000, 700], name: "BODY", kids: [60, 70, 80, 90, 95] },
+          { backend: 60, box: row(100), name: "FORM", attrs: { action: "/m22/account" }, kids: [61, 62, 63] },
+          { backend: 61, box: box(100, 100), name: "INPUT", attrs: { type: "text" } },
+          { backend: 62, box: box(300, 100), name: "INPUT", attrs: { type: "password", autocomplete: "new-password" } },
+          { backend: 63, box: box(500, 100), name: "BUTTON" },
+          { backend: 70, box: row(200), name: "FORM", attrs: { action: "/m22/order" }, kids: [71, 72] },
+          { backend: 71, box: box(100, 200), name: "INPUT", attrs: { type: "text" } },
+          { backend: 72, box: box(300, 200), name: "BUTTON" },
+          { backend: 80, box: row(300), name: "FORM", attrs: { action: "/m22/find" }, kids: [81, 82] },
+          { backend: 81, box: box(100, 300), name: "INPUT", attrs: { type: "search" } },
+          { backend: 82, box: box(300, 300), name: "BUTTON" },
+          { backend: 90, box: box(100, 400), name: "A", attrs: { href: "/checkout" } },
+          { backend: 95, box: box(100, 500), name: "BUTTON" },
+        ],
+      },
+    },
+    trees: {
+      top: root(
+        shape("textbox", "Email", 61),
+        shape("textbox", "Password", 62),
+        shape("button", "Save", 63),
+        shape("textbox", "Note", 71),
+        shape("button", "Place order", 72),
+        shape("searchbox", "Search", 81),
+        shape("button", "Go", 82),
+        shape("link", "Next step", 90, [prop("url", CHECKOUT_URL)]),
+        shape("button", "Buy now", 95),
+      ),
+    },
+  };
+}

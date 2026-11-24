@@ -45,10 +45,12 @@ const NEVER_TAB = 5555;
 const STRIP_RETRY_MS = 500;
 
 // bootTabs starts a worker with the real tools and a recording `navigate`, the tool
-// that the owner check guards here.
-async function bootTabs(t: TestContext) {
+// that the owner check guards here. `sites` is the list site_always (#252); with none,
+// bootWorker stores the sites of the M1 and M2.1 tests.
+async function bootTabs(t: TestContext, { sites }: { sites?: string[] } = {}) {
   const navigated: number[] = [];
   const env = await bootWorker(t, {
+    sites: sites === undefined ? undefined : { always: sites },
     after: ({ dispatch }) => {
       dispatch.registerTool("navigate", async (call: any) => {
         navigated.push(call.args.tab_id);
