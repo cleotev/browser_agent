@@ -13,13 +13,15 @@ import (
 // The samples of the rows: testdata/g1/pass and testdata/g2/pass hold a run in which each
 // row passes, and broken/<case> holds the broken case of one row. testdata/g1/m22 holds
 // the hand-made files of the rows UC27 and UC39 that M2.2 changed (#264): its pass goes
-// over g1/pass, so a good run of G1 is both, and its broken/<case> goes over that run.
+// over g1/pass, so a good run of G1 is both, and its broken/<case> goes over that run. Its
+// redirect goes over that run too, for form B of UC39: a good run in which a server
+// redirect sends the link_click on to direct.
 var (
 	g1Pass = filepath.Join("testdata", "g1", "pass")
 	g2Pass = filepath.Join("testdata", "g2", "pass")
 	g1M22  = filepath.Join("testdata", "g1", "m22")
 	// The broken cases in g1/m22/broken. Each other case is in <set>/broken.
-	m22Broken = []string{"UC27", "UC27-wait", "UC39", "UC39-nolink"}
+	m22Broken = []string{"UC27", "UC27-wait", "UC39", "UC39-nolink", "UC39-offsite"}
 )
 
 // passLayers returns the folders of a good run of a set, in the order of overlay.
@@ -31,27 +33,71 @@ func passLayers(set string) []string {
 }
 
 // TestRowLinePass runs each row on the files of a good run. Each line is one PASS line
-// with its facts, which become the evidence of the row.
+// with its facts, which become the evidence of the row. G1 has two good runs: UC39 in form
+// A, and in form B with the redirect.
 func TestRowLinePass(t *testing.T) {
 	for _, set := range []struct {
-		name string
+		dirs []string
 		ids  []string
-	}{{"g1", G1Rows}, {"g2", G2Rows}} {
-		dir := overlay(t, passLayers(set.name)...)
+	}{
+		{passLayers("g1"), G1Rows},
+		{append(passLayers("g1"), filepath.Join(g1M22, "redirect")), G1Rows},
+		{passLayers("g2"), G2Rows},
+	} {
+		dir := overlay(t, set.dirs...)
 		for _, id := range set.ids {
 			line, pass, known := RowLine(id, dir)
 			if !known || !pass || !strings.HasPrefix(line, id+" PASS ") || strings.Contains(line, "\n") || len(line) < len(id)+10 {
-				t.Errorf("%s: known %t, pass %t, line %q, want one PASS line with facts", id, known, pass, line)
+				t.Errorf("%s on %v: known %t, pass %t, line %q, want one PASS line with facts", id, set.dirs, known, pass, line)
 			}
+		}
+	}
+}
+
+// UC39 names its form in its facts: link_click, or direct after the click and a redirect,
+// with the URL where the redirect ended and the known limit.
+func TestUC39Forms(t *testing.T) {
+	for _, c := range []struct {
+		dirs []string
+		fact string
+	}{
+		{passLayers("g1"), "navigate to its href " + UC39Href + " gave method link_click; its end line has an Input command"},
+		{append(passLayers("g1"), filepath.Join(g1M22, "redirect")), "navigate to its href " + UC39Href +
+			" gave method direct after the click of the link: a server redirect sent it on to https://www.iana.org/help/example-domains, on the site iana.org (the known limit of spec 17.3, Guard, item 8); its end line has Input.dispatchMouseEvent and Page.navigate"},
+	} {
+		if line, pass, _ := RowLine("UC39", overlay(t, c.dirs...)); !pass || !strings.Contains(line, c.fact) {
+			t.Errorf("UC39 on %v: line %q, want a PASS with %q", c.dirs, line, c.fact)
+		}
+	}
+}
+
+// The other refusals of form B: no Page.navigate, direct on the target itself, and a page
+// with no site.
+func TestUC39RedirectRefusals(t *testing.T) {
+	click := []string{"Input.dispatchMouseEvent", "Page.navigate"}
+	for _, c := range []struct {
+		landed string
+		cdp    []string
+		want   string
+	}{
+		{"https://www.iana.org/help/example-domains", click, ""},
+		{"https://www.iana.org/help/example-domains", click[:1], `navigate to ` + UC39Href + ` gave method "direct" and its end line has no Page.navigate`},
+		{UC39Href, click, `navigate to ` + UC39Href + ` gave method "direct" after the click on the target itself, which no redirect explains`},
+		{"about:blank", click, `navigate to ` + UC39Href + ` gave method "direct" after the click on "about:blank", another site than the target`},
+	} {
+		e := &rowEvidence{}
+		uc39Redirect(e, UC39Href, c.landed, c.cdp)
+		if got := strings.Join(e.reasons, "; "); got != c.want {
+			t.Errorf("%s %v: reasons %q, want %q", c.landed, c.cdp, got, c.want)
 		}
 	}
 }
 
 // TestRowLineBroken runs the parser of each row on its broken sample: the broken case of
 // the row in issue #146, and the reason names it. Each row has one. T20, T10, UC39
-// (#200), and UC27 (#226) have extra cases. The cases UC27 and UC39 are of M2.2 (#264):
-// an act that gives site_not_allowed, and a navigate that gives direct with no Input
-// command, each with two reasons.
+// (#200), and UC27 (#226) have extra cases. The cases UC27, UC39, and UC39-offsite are of
+// M2.2 (#264): an act that gives site_not_allowed, with two reasons, a navigate that gives
+// direct with no Input command, and one that gives direct after the click on another site.
 func TestRowLineBroken(t *testing.T) {
 	cases := []struct{ id, sample, reason string }{
 		{"T4", "T4", "navigate with two browsers and no choice gave a result, want ambiguous_browser"},
@@ -81,8 +127,8 @@ func TestRowLineBroken(t *testing.T) {
 		{"UC27", "UC27-value", `wait_for ffwait waits for "Foreign frame", want the link "Learn more" of the frame`},
 		{"UC37", "UC37", "the page got keydown of press"},
 		{"UC38", "UC38", "uc38: step read gave cdp_error, want a result"},
-		{"UC39", "UC39", `navigate to https://iana.org/help/example-domains gave method "direct", want link_click`},
-		{"UC39", "UC39", "uc39: the end line of the navigate uc39-3 has no Input command"},
+		{"UC39", "UC39", `navigate to https://iana.org/help/example-domains gave method "direct" and its end line has no Input.dispatchMouseEvent, so no link was clicked`},
+		{"UC39", "UC39-offsite", `navigate to https://iana.org/help/example-domains gave method "direct" after the click on "https://example.com/", another site than the target`},
 		{"UC39", "UC39-nolink", `read_page of https://example.com/ has no link "Learn more", the link of G1_HREF`},
 		{"UC39", "UC39-href", `navigate went to "https://iana.org/domains/example", want ` + UC39Href},
 		{"UC42", "UC42", "the window shows the typed text " + uc42Text},
@@ -151,21 +197,23 @@ func overlay(t *testing.T, dirs ...string) string {
 	return dir
 }
 
-// The files of g1/m22/pass only replace files of g1/pass, and none is a call list: the
-// lists of m2_chrome.sh stay as the samples of g1/pass say (#264), and the stub runs of
-// test/acceptance lay g1/m22/pass over g1/pass by the same names.
+// The files of g1/m22/pass and g1/m22/redirect only replace files of g1/pass, and none is
+// a call list: the lists of m2_chrome.sh stay as the samples of g1/pass say (#264), and
+// the stub runs of test/acceptance lay g1/m22/pass over g1/pass by the same names.
 func TestM22PassReplaces(t *testing.T) {
-	entries, err := os.ReadDir(filepath.Join(g1M22, "pass"))
-	if err != nil || len(entries) == 0 {
-		t.Fatalf("no files in g1/m22/pass: %v", err)
-	}
-	for _, entry := range entries {
-		name := entry.Name()
-		if _, err := os.Stat(filepath.Join(g1Pass, name)); err != nil {
-			t.Errorf("g1/m22/pass/%s replaces no file of g1/pass: %v", name, err)
+	for _, layer := range []string{"pass", "redirect"} {
+		entries, err := os.ReadDir(filepath.Join(g1M22, layer))
+		if err != nil || len(entries) == 0 {
+			t.Fatalf("no files in g1/m22/%s: %v", layer, err)
 		}
-		if strings.HasSuffix(name, PartCalls) {
-			t.Errorf("g1/m22/pass/%s is a call list", name)
+		for _, entry := range entries {
+			name := entry.Name()
+			if _, err := os.Stat(filepath.Join(g1Pass, name)); err != nil {
+				t.Errorf("g1/m22/%s/%s replaces no file of g1/pass: %v", layer, name, err)
+			}
+			if strings.HasSuffix(name, PartCalls) {
+				t.Errorf("g1/m22/%s/%s is a call list", layer, name)
+			}
 		}
 	}
 }

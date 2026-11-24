@@ -533,22 +533,18 @@ func noInput(e *rowEvidence, part string, audit []auditCall, tool string, want i
 }
 
 // withInput fails unless the audit lines of a part have want calls of the tool, each with
-// an end line that has the Input command cmd, or any Input command for "".
+// an end line that has the Input command cmd.
 func withInput(e *rowEvidence, part string, audit []auditCall, tool, cmd string, want int) {
 	calls := auditOf(audit, tool, "")
 	if len(calls) != want {
 		e.fail("%d %s calls in the audit, want %d", len(calls), tool, want)
 	}
-	what := cmd
-	if what == "" {
-		what = "Input command"
-	}
 	for _, c := range calls {
-		switch cmds := inputCommands(c); {
+		switch {
 		case c.End == nil:
 			e.fail("%s: the %s has no end line", part, tool)
-		case cmd == "" && len(cmds) == 0, cmd != "" && !slices.Contains(cmds, cmd):
-			e.fail("%s: the end line of the %s %s has no %s", part, tool, c.ID, what)
+		case !slices.Contains(inputCommands(c), cmd):
+			e.fail("%s: the end line of the %s %s has no %s", part, tool, c.ID, cmd)
 		}
 	}
 }
@@ -1245,10 +1241,19 @@ func rowUC38(e *rowEvidence) []string {
 
 // UC39 (#264): navigate to the href of a link on an allowed page that is not loopback uses
 // link_click (A17). The seed of the run answers for example.com (A1), so the site of the
-// page has a saved answer, the method is link_click, and the end line has the press. direct
-// with no Input command fails: M2.1 gave it behind the guard, and M2.2 gives it on a page
-// whose site has no saved answer. The read must have that link, so the stored tree has a
-// link to match.
+// page has a saved answer, and the row passes in one of two forms:
+//
+//	A. The method is link_click, and the end line has an Input command.
+//	B. The method is direct, the end line has Input.dispatchMouseEvent, the click of the
+//	   link_click path, and Page.navigate, its fallback, and the page is on another URL of
+//	   the site of the target.
+//
+// B is the known limit of spec 17.3, Guard, item 8: the server of the href answers with a
+// redirect (iana.org to www.iana.org, as the page of g1/pass/uc39.out shows), so the URL
+// check after the click fails and direct loads the target again. direct with no click
+// fails: M2.1 gave it behind the guard, and M2.2 gives it on a page whose site has no saved
+// answer. So does direct after the click on the target itself or on a page of another site.
+// The read must have that link, so the stored tree has a link to match.
 func rowUC39(e *rowEvidence) []string {
 	c, ok := e.calls("uc39")
 	calls, okAudit := e.audit("uc39")
@@ -1262,11 +1267,73 @@ func rowUC39(e *rowEvidence) []string {
 	if href != UC39Href {
 		e.fail("navigate went to %q, want %s, the href of the link %q", href, UC39Href, uc39Link)
 	}
-	if b, ok := c.ok("nav"); ok && b.Result.Method != "link_click" {
-		e.fail("navigate to %s gave method %q, want link_click", href, b.Result.Method)
+	var cdp []string
+	switch navs := auditOf(calls, "navigate", ""); {
+	case len(navs) != 1:
+		e.fail("%d navigate calls in the audit, want 1", len(navs))
+	case navs[0].End == nil:
+		e.fail("uc39: the navigate has no end line")
+	default:
+		cdp = navs[0].End.CDP
 	}
-	withInput(e, "uc39", calls, "navigate", "", 1)
-	return []string{"the read has the link " + uc39Link, "navigate to its href " + href + " gave method link_click", "its end line has an Input command"}
+	b, ok := c.ok("nav")
+	if !ok {
+		return nil
+	}
+	read := "the read has the link " + uc39Link
+	switch b.Result.Method {
+	case "link_click":
+		if !slices.ContainsFunc(cdp, func(cmd string) bool { return strings.HasPrefix(cmd, "Input.") }) {
+			e.fail("uc39: the end line of the navigate has no Input command")
+		}
+		return []string{read, "navigate to its href " + href + " gave method link_click", "its end line has an Input command"}
+	case "direct":
+		return append([]string{read}, uc39Redirect(e, href, b.Page.URL, cdp)...)
+	}
+	e.fail("navigate to %s gave method %q, want link_click", href, b.Result.Method)
+	return nil
+}
+
+// uc39Redirect checks form B of UC39 (rowUC39): the click went out, direct loaded the target
+// again, and the page is on another URL of the site of the target. It returns the facts.
+func uc39Redirect(e *rowEvidence, target, landed string, cdp []string) []string {
+	if !slices.Contains(cdp, "Input.dispatchMouseEvent") {
+		e.fail(`navigate to %s gave method "direct" and its end line has no Input.dispatchMouseEvent, so no link was clicked: want link_click, or direct after the click and a redirect`, target)
+	}
+	if !slices.Contains(cdp, "Page.navigate") {
+		e.fail(`navigate to %s gave method "direct" and its end line has no Page.navigate`, target)
+	}
+	switch {
+	case sameURL(landed, target):
+		e.fail(`navigate to %s gave method "direct" after the click on the target itself, which no redirect explains`, target)
+	case siteOf(landed) == "" || siteOf(landed) != siteOf(target):
+		e.fail(`navigate to %s gave method "direct" after the click on %q, another site than the target`, target, landed)
+	}
+	return []string{fmt.Sprintf("navigate to its href %s gave method direct after the click of the link: a server redirect sent it on to %s, on the site %s (the known limit of spec 17.3, Guard, item 8)",
+		target, landed, siteOf(target)), "its end line has Input.dispatchMouseEvent and Page.navigate"}
+}
+
+// sameURL reports whether two URLs are the same after the URL parser. One that does not
+// parse matches none.
+func sameURL(a, b string) bool {
+	ua, errA := url.Parse(a)
+	ub, errB := url.Parse(b)
+	return errA == nil && errB == nil && ua.String() == ub.String()
+}
+
+// siteOf returns the site of an http or https URL for UC39: the last two labels of its host,
+// in lower case, or "" for none. That is the registrable domain of iana.org and www.iana.org,
+// the hosts of the redirect of the row, with no public suffix list.
+func siteOf(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
+		return ""
+	}
+	labels := strings.Split(strings.TrimSuffix(strings.ToLower(u.Hostname()), "."), ".")
+	if len(labels) < 2 || slices.Contains(labels, "") {
+		return ""
+	}
+	return strings.Join(labels[len(labels)-2:], ".")
 }
 
 // UC42: the panel log shows act click and act type with no typed text.
