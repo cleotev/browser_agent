@@ -1,9 +1,9 @@
 // The safety state of each tab, in the session key tab_safety (spec 17.4, Storage, and
-// Teardown and failure; plan 5.1, 5.2, A22, A26, R7, R17). It lives through a debugger
-// detach, a Stop, and a tab that leaves its agent set. The features write it: the state
-// and the handover (#254), the mode and `cleared` (#262), the sticky ids (#255), and the
-// masked nodes and `secret_typed` (#259). Each access is one step on the store chain, so
-// a read sees the writes before it.
+// Teardown and failure; plan 5.1, 5.2, A22, A26, R7, and R17). It lives through a
+// debugger detach, a Stop, and a tab that leaves its agent set. The features write it: the
+// state and the handover (#254), the mode and `cleared` (#262), the sticky ids (#255), and
+// the masked nodes and `secret_typed` (#259). Each access is one step on the store chain,
+// so a read sees the writes before it.
 //
 // The rules of an entry (#251): a tab with no entry reads the default, and a change whose
 // result is the default removes the entry, and the key goes with the last one. A field
@@ -12,27 +12,20 @@
 
 import type { TeardownReason } from "./native.js";
 import type { Handover, NodeKey, TabMode, TabSafety } from "./store.js";
-import { STORAGE_KEYS, changeSession } from "./store.js";
+import { STORAGE_KEYS, changeSession, withoutTabs } from "./store.js";
 
 type Entries = Record<string, TabSafety>;
 type OptionalField = "handover" | "cleared" | "secret_typed" | "history_move";
 
-// What a worker start and a port loss keep (A26, R7 (4)). The state, the mode, and the
-// sticky ids go back to the default. Each other field goes, also a field of a later issue,
+// What a worker start and a port loss keep (A26, plan R7 (4)). The state, the mode, the
+// sticky ids, and each other field go back to the default, also a field of a later issue,
 // which adds its name here if it must stay.
-const TEARDOWN_FIELDS = new Set([
-  "state",
-  "mode",
-  "sticky",
-  "masked",
-  "secret_typed",
-  "history_move",
-]);
+const TEARDOWN_KEPT = ["masked", "secret_typed", "history_move"] as const;
 // The fields of the default entry. An entry with any other key is not the default.
 const BASE_FIELDS = new Set(["state", "mode", "sticky", "masked"]);
 
 // The stored fields win, so a field of a later issue stays.
-function withDefaults(stored: TabSafety | undefined): TabSafety {
+function withDefaults(stored: Partial<TabSafety> | undefined): TabSafety {
   return { state: "agent", mode: null, sticky: [], masked: [], ...stored };
 }
 
@@ -93,10 +86,8 @@ function changeTab(tabId: number, change: (entry: TabSafety) => TabSafety): Prom
     const entry = withDefaults(stored);
     const next = change(entry);
     if (next === entry) return entries;
-    if (isDefault(next) && stored === undefined) return entries;
-    const others = { ...entries };
-    delete others[tabId];
-    return isDefault(next) ? others : { ...others, [tabId]: next };
+    if (!isDefault(next)) return { ...entries, [tabId]: next };
+    return withoutTabs(entries, [tabId]) ?? entries; // No entry and the default: no change.
   }).then(() => undefined);
 }
 
@@ -171,27 +162,25 @@ export function markSecretTyped(tabId: number): Promise<void> {
   );
 }
 
-// The line of R7 (4) in the onCommitted listener. Only a tab with secret_typed keeps it, so
-// a tab with no type_secret writes nothing.
+// Sets history_move for a commit that is a history move, and ends it at any other commit
+// (plan R7 (4)). Only an entry with secret_typed carries the mark, so a commit on any other
+// tab writes nothing.
 function withHistoryMove(entry: TabSafety, historyMove: boolean): TabSafety {
   return entry.secret_typed !== true || (entry.history_move === true) === historyMove
     ? entry
     : withField(entry, "history_move", historyMove ? true : undefined);
 }
 
-export function setHistoryMove(tabId: number, historyMove: boolean): Promise<void> {
-  return changeTab(tabId, (entry) => withHistoryMove(entry, historyMove));
-}
-
 // While it is true, #259 reads `***` for each textbox value of the tab, and screenshot
-// returns secret_visible (R7 (4)).
+// returns secret_visible (plan R7 (4)).
 export async function masksAllText(tabId: number): Promise<boolean> {
   const { secret_typed: typed, history_move: moved } = await safetyOf(tabId);
   return typed === true && moved === true;
 }
 
-// The state of one document: the sticky ids, the masked nodes, and `cleared`. The state,
-// the mode, the handover, the two fields of R7 (4), and a field of a later issue stay.
+// Ends the state of one document: the sticky ids, the masked nodes, and `cleared`. The
+// state, the mode, the handover, the two fields of plan R7 (4), and a field of a later
+// issue stay.
 function withoutDocument(entry: TabSafety): TabSafety {
   return entry.sticky.length === 0 && entry.masked.length === 0 && entry.cleared === undefined
     ? entry
@@ -204,50 +193,28 @@ export function clearDocument(tabId: number): Promise<void> {
 
 // A tab close ends the whole entry, secret_typed too.
 export function dropSafety(tabId: number): Promise<void> {
-  return changeEntries((entries) => {
-    if (!(tabId in entries)) return entries;
-    const others = { ...entries };
-    delete others[tabId];
-    return others;
-  }).then(() => undefined);
-}
-
-// The form that a teardown leaves: the default state, no mode, no sticky id, and only the
-// fields of TEARDOWN_FIELDS.
-function teardownForm(entry: TabSafety): TabSafety {
-  const kept = Object.entries(entry).filter(([key]) => TEARDOWN_FIELDS.has(key));
-  return {
-    ...(Object.fromEntries(kept) as Partial<TabSafety>),
-    state: "agent",
-    mode: null,
-    sticky: [],
-    masked: entry.masked,
-  };
-}
-
-function inTeardownForm(entry: TabSafety): boolean {
-  return (
-    entry.state === "agent" &&
-    entry.mode === null &&
-    entry.sticky.length === 0 &&
-    Object.keys(entry).every((key) => TEARDOWN_FIELDS.has(key))
+  return changeEntries((entries) => withoutTabs(entries, [tabId]) ?? entries).then(
+    () => undefined,
   );
+}
+
+// The form that a teardown leaves: the default, with only the fields of TEARDOWN_KEPT.
+function teardownForm(entry: TabSafety): TabSafety {
+  const kept = TEARDOWN_KEPT.filter((key) => key in entry).map((key) => [key, entry[key]]);
+  return withDefaults(Object.fromEntries(kept));
 }
 
 // Each entry keeps its masked nodes, secret_typed, and history_move, and drops the rest
 // (A22, A26). An entry that is then the default goes, and the key goes with the last one.
+// An entry with another key order counts as a change and costs one write.
 export function dropAllSafety(): Promise<void> {
   return changeEntries((entries) => {
-    const full = Object.entries(entries).map(
-      ([tabId, entry]) => [tabId, withDefaults(entry)] as const,
-    );
-    if (full.every(([, entry]) => inTeardownForm(entry) && !isDefault(entry))) return entries;
     const next: Entries = {};
-    for (const [tabId, entry] of full) {
+    for (const [tabId, entry] of Object.entries(entries)) {
       const kept = teardownForm(entry);
       if (!isDefault(kept)) next[tabId] = kept;
     }
-    return next;
+    return same(next, entries) ? entries : next;
   }).then(() => undefined);
 }
 
@@ -256,15 +223,13 @@ export function dropAllSafety(): Promise<void> {
 export function moveSafety(from: number, to: number): Promise<void> {
   return changeEntries((entries) => {
     if (from === to || !(from in entries)) return entries;
-    const next: Entries = { ...entries, [to]: entries[from] };
-    delete next[from];
-    return next;
+    return { ...withoutTabs(entries, [from]), [to]: entries[from] };
   }).then(() => undefined);
 }
 
 // A worker start and a port loss empty each tab set, so no call reaches an old tab (A22,
-// A31). The masked nodes and the two fields of R7 (4) stay, because a tab can come back
-// through tab_add with the secret still in its field (A26). runTeardown never passes
+// A31). The masked nodes and the two fields of plan R7 (4) stay, because a tab can come
+// back through tab_add with the secret still in its field (A26). runTeardown never passes
 // `stop`. The check keeps this hook right if that changes.
 export async function teardownSafety(reason: TeardownReason): Promise<void> {
   if (reason !== "stop") await dropAllSafety();
@@ -279,10 +244,12 @@ type Commit = Pick<
 // the flag `cleared` of its tab. The state, the mode, and the handover stay (spec 17.4,
 // Teardown and failure; A12, D32, D52). A navigation inside one document sends no
 // onCommitted (from general knowledge, not tested live), so a route change of a one-page
-// app keeps them. On a tab that got a type_secret, the same commit marks a history move
-// (`forward_back`) and ends the mark at any other commit, because Chrome can put the
-// typed value back after `back` while no masked node is left (R7 (4); from general
-// knowledge, row J12 of #244 measures it). Both changes are one step on the store chain,
+// app keeps them. A prerendered page commits with another frameId, and its activation may
+// send no commit of frame 0, so it keeps them too (from general knowledge, not tested
+// live; the safe direction). On a tab that got a type_secret, the same commit marks a
+// history move (`forward_back`) and ends the mark at any other commit, because Chrome can
+// put the typed value back after `back` while no masked node is left (plan R7 (4); from
+// general knowledge, row J12 of #244 measures it). Both changes are one step on the store chain,
 // because Chrome sends this event for each top-frame commit of each tab, an agent tab or
 // not.
 export function handleCommitted({ tabId, frameId, transitionQualifiers }: Commit): void {

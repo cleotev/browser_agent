@@ -13,8 +13,6 @@ import {
   flush,
   NO_GROUP,
   openBlank,
-  request,
-  responseTo,
   restart,
   sayHello,
   tabSets,
@@ -23,7 +21,6 @@ import {
 const TAB = 21;
 const OTHER_TAB = 22;
 const THIRD_TAB = 23;
-const METHOD = "Accessibility.getFullAXTree";
 
 const MODE = { mode: "ask_each", reason: "injection", source: "builtin", surface: "panel" };
 const CATEGORY_MODE = {
@@ -55,21 +52,9 @@ const FILLED = {
   cleared: true,
 };
 
-type Session = { send(tabId: number, method: string): Promise<unknown> };
-
-// bootSafety starts a worker with a `probe` tool that attaches the debugger to its tab, and
-// puts TAB and OTHER_TAB in the set of CLIENT.
+// bootSafety starts a worker and puts TAB and OTHER_TAB in the set of CLIENT.
 async function bootSafety(t: TestContext): Promise<Env> {
-  const env = await bootWorker(t, {
-    after: ({ cdp, dispatch }) => {
-      dispatch.registerTool("probe", (call: any) =>
-        cdp.withCall(call, async (session: Session) => {
-          await session.send(call.args.tab_id, METHOD);
-          return {};
-        }),
-      );
-    },
-  });
+  const env = await bootWorker(t);
   await sayHello(env, "hermes");
   for (const tab of [TAB, OTHER_TAB]) {
     await env.mods.store.addTab(CLIENT, tab);
@@ -84,12 +69,8 @@ const session = (env: Env) => env.chrome.storage.session.data;
 const stored = (env: Env) => session(env).tab_safety;
 const writes = (env: Env) => env.chrome.storage.session.writes;
 
-async function probe(env: Env, tabId: number) {
-  const id = `probe-${tabId}-${env.port.posted.length}`;
-  env.port.deliver(request(id, "probe", { tab_id: tabId }));
-  await flush();
-  assert.equal(responseTo(env.port, id).ok, true);
-}
+// The debugger of the tab is attached, as in a call (core.test.ts, attached).
+const attach = (env: Env, tabId: number) => env.mods.cdp.attach(CLIENT, tabId);
 
 async function fillTab(env: Env, tab: number, { masked = true } = {}) {
   const s = safety(env);
@@ -130,8 +111,8 @@ test("a tab with no entry reads the default, and the read writes nothing", async
 
 test("A22 a state, a mode with its source, a handover record, two sticky ids, and one masked node live through a debugger detach", async (t) => {
   const env = await bootSafety(t);
-  await probe(env, TAB);
-  await probe(env, OTHER_TAB);
+  await attach(env, TAB);
+  await attach(env, OTHER_TAB);
   assert.deepEqual([...env.chrome.debugger.attached].sort(), [TAB, OTHER_TAB]);
   await fillTab(env, TAB);
   // A mode with the source of a policy file (A24).
@@ -148,7 +129,7 @@ test("A22 a state, a mode with its source, a handover record, two sticky ids, an
 
 test("A22 a Stop keeps each entry", async (t) => {
   const env = await bootSafety(t);
-  await probe(env, TAB);
+  await attach(env, TAB);
   await fillTab(env, TAB);
   await fillTab(env, OTHER_TAB, { masked: false });
   await safety(env).markSecretTyped(OTHER_TAB);
@@ -165,7 +146,7 @@ test("A22 a Stop keeps each entry", async (t) => {
 test("R17 a tab that leaves its agent set and stays open keeps its entry", async (t) => {
   const env = await bootSafety(t);
   const tab = await openBlank(env, "open");
-  await probe(env, tab);
+  await attach(env, tab);
   assert.equal(env.chrome.debugger.attached.has(tab), true);
   await fillTab(env, tab);
   await safety(env).markSecretTyped(tab);
@@ -418,7 +399,7 @@ test("an entry that returns to the default leaves the key, and the key goes with
   }
 });
 
-test("a second addSticky of the same key, a second maskNode, an unmask of an absent node, a set of the same value, a dropSafety and a clearDocument of a tab with no entry write nothing", async (t) => {
+test("a second addSticky of the same key, a second maskNode, an unmask of an absent node, a set of the same value, a dropSafety, a clearDocument, and a commit of a tab with no entry write nothing", async (t) => {
   const env = await bootSafety(t);
   const s = safety(env);
   await fillTab(env, TAB);
@@ -436,7 +417,6 @@ test("a second addSticky of the same key, a second maskNode, an unmask of an abs
     ["setHandover of an equal record", () => s.setHandover(TAB, { ...HANDOVER })],
     ["setCleared of the same flag", () => s.setCleared(TAB, true)],
     ["markSecretTyped of a marked tab", () => s.markSecretTyped(TAB)],
-    ["setHistoryMove false with no history_move", () => s.setHistoryMove(TAB, false)],
     ["dropSafety of a tab with no entry", () => s.dropSafety(THIRD_TAB)],
     ["clearDocument of a tab with no entry", () => s.clearDocument(THIRD_TAB)],
     ["setState agent of a tab with no entry", () => s.setState(THIRD_TAB, "agent")],
@@ -444,7 +424,13 @@ test("a second addSticky of the same key, a second maskNode, an unmask of an abs
     ["setHandover null of a tab with no entry", () => s.setHandover(THIRD_TAB, null)],
     ["setCleared false of a tab with no entry", () => s.setCleared(THIRD_TAB, false)],
     ["unmaskNode of a tab with no entry", () => s.unmaskNode(THIRD_TAB, FIELD)],
-    ["setHistoryMove of a tab with no entry", () => s.setHistoryMove(THIRD_TAB, true)],
+    [
+      "a history-move commit of a tab with no entry",
+      async () => {
+        env.chrome.fireCommitted(THIRD_TAB, { qualifiers: ["forward_back"] });
+        await flush();
+      },
+    ],
     ["moveSafety of a tab with no entry", () => s.moveSafety(THIRD_TAB, 31)],
     ["moveSafety of a tab to itself", () => s.moveSafety(TAB, TAB)],
   ];

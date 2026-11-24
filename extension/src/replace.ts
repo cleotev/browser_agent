@@ -2,8 +2,8 @@
 // gives a tab a new id, as at a discard (the tab-replaced row of the M1 record: the old id
 // is gone). The store moves go on the store chain in the turn of the event, so an owner
 // check after the event sees the new id. The two memory maps of the group code move in
-// that turn too (R17). The hooks start after the moves, with both ids, so that a store of
-// a later issue moves its ids there (#249, #254, #260).
+// that turn too (plan R17). The hooks start after the moves, with both ids, so that a store
+// of a later issue moves its ids there (#249, #254, #260).
 
 import { runHook } from "./dispatch.js";
 import { replacePopupTab } from "./group.js";

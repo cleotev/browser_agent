@@ -14,7 +14,8 @@ interface RuleSet {
 
 let rules: RuleSet | null = null;
 
-// Built once, at the first call, so a worker start that reads no URL pays nothing.
+// Built once, at the first call. The import of psl_data.ts is still parsed at each start
+// of a worker that loads this module (a few ms).
 function ruleSet(): RuleSet {
   if (rules !== null) return rules;
   const built: RuleSet = { exact: new Set(), wildcard: new Set(), exception: new Set() };
@@ -36,20 +37,15 @@ export function registrableDomain(host: string): string | null {
   const labels = host.split(".");
   if (labels.includes("")) return null;
   const { exact, wildcard, exception } = ruleSet();
-  for (let i = 0; i < labels.length; i++) {
-    const name = labels.slice(i).join(".");
-    if (exception.has(name)) return name; // The suffix is the rule without its first label.
-  }
-  let suffix = labels.length - 1; // The rule `*`.
-  for (let i = 0; i < labels.length; i++) {
-    const name = labels.slice(i).join(".");
-    const parent = labels.slice(i + 1).join(".");
-    if (exact.has(name) || (i + 1 < labels.length && wildcard.has(parent))) {
-      suffix = i;
-      break;
-    }
-  }
-  return suffix === 0 ? null : labels.slice(suffix - 1).join(".");
+  const names = labels.map((_, i) => labels.slice(i).join(".")); // The name from label i on.
+  // An exception rule wins over any rule. The suffix is the rule without its first label.
+  const excepted = names.find((name) => exception.has(name));
+  if (excepted !== undefined) return excepted;
+  const found = names.findIndex(
+    (name, i) => exact.has(name) || (i + 1 < names.length && wildcard.has(names[i + 1])),
+  );
+  const suffix = found === -1 ? labels.length - 1 : found; // -1 is the rule `*`.
+  return suffix === 0 ? null : names[suffix - 1];
 }
 
 const IPV4 = /^\d+\.\d+\.\d+\.\d+$/; // The URL parser writes each IPv4 form in this form.

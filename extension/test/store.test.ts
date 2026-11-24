@@ -595,7 +595,7 @@ test("#251 replaceTab moves the id in its place in the set, the host, and the le
   assert.equal(session.writes, writes + 1);
   assert.deepEqual(data.tab_sets, { [CLIENT]: [11, 40, 14] });
   assert.deepEqual(data.popups, { 40: "127.0.0.1:8765" });
-  assert.deepEqual(data.dialog_tabs, { 11: "Other" }, "the title of the old id goes and does not move (ruling 4)");
+  assert.deepEqual(data.dialog_tabs, { 11: "Other" }, "the title of the old id goes and does not move (#251: the dialog went with the old page)");
   assert.deepEqual(data.groups, { [CLIENT]: { 1: GROUP } });
   assert.deepEqual(data.left_group, { 777: 13 });
   assert.equal(await store.ownerOf(40), CLIENT);

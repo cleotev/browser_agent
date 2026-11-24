@@ -243,8 +243,8 @@ export function followTab(client: string, tabId: number, url: string): Promise<b
   });
 }
 
-// A replaced popup with no group stays followed (R17, D78), or reconcile takes the new
-// id out of the set at its next group event.
+// A replaced popup with no group stays followed (plan R17, D78). Without the move,
+// reconcile would take the new id out of the set at its next group event.
 export function replacePopupTab(from: number, to: number): void {
   if (popupTabs.delete(from)) popupTabs.add(to);
 }

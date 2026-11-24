@@ -475,12 +475,12 @@ export function addTab(
   });
 }
 
-// A host or a dialog title, by tab id, without the tabs that leave the sets, or null when
-// none of them has one.
-function withoutTabs(
-  entries: Record<string, string>,
+// A record by tab id (a host, a dialog title, a tab_safety entry) without the tabs that
+// leave it, or null when none of them has one.
+export function withoutTabs<T>(
+  entries: Record<string, T>,
   tabIds: number[],
-): Record<string, string> | null {
+): Record<string, T> | null {
   const left = Object.entries(entries).filter(([tabId]) => !tabIds.includes(Number(tabId)));
   return left.length === Object.keys(entries).length ? null : Object.fromEntries(left);
 }
@@ -583,11 +583,8 @@ export function replaceTab(added: number, removed: number): Promise<string | nul
       const tabs = sets[owner].map((id) => (id === removed ? added : id));
       items[STORAGE_KEYS.tabSets] = { ...sets, [owner]: [...new Set(tabs)] };
     }
-    if (removed in popups) {
-      const hosts: Popups = { ...popups, [added]: popups[removed] };
-      delete hosts[removed];
-      items[STORAGE_KEYS.popups] = hosts;
-    }
+    const hosts = withoutTabs(popups, [removed]);
+    if (hosts !== null) items[STORAGE_KEYS.popups] = { ...hosts, [added]: popups[removed] };
     const marks = withoutTabs(titles, [removed]);
     if (marks !== null) items[STORAGE_KEYS.dialogTabs] = marks;
     const noted = Object.entries(left).filter(([, tabId]) => tabId === removed);
