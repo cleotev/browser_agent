@@ -82,8 +82,10 @@ export interface ToolCall {
 // prompt of the hold, or null when no prompt opened in its limit. A success response carries
 // the prompt when `carry` gives true. Else `release` runs after the response, and the
 // download goes out as download_pending and then download_done, because a response with
-// `ok: false` cannot carry it.
+// `ok: false` cannot carry it. `held` settles true once the item is paused and has its
+// held_downloads entry, before its prompt opens, and false when no hold happened.
 export interface DownloadClaim {
+  held: Promise<boolean>;
   prompt: Promise<Prompt | null>;
   carry(): boolean;
   release(): void;
@@ -170,11 +172,12 @@ interface Flight {
 // One open request in the flight registry, from its arrival to its answer.
 // `ran` is true once the request passed the checks and reached its handler. `downloadTab` is
 // the new tab of a tab_open for the download rules, and not `tabId`, which the dialog and the
-// loss rules read.
+// loss rules read. `deadline` is the time of the call limit.
 interface OpenRequest {
   tabId: number | null;
   flight: Flight;
   ran: boolean;
+  deadline: number;
   downloadTab?: number;
 }
 
@@ -603,6 +606,14 @@ export function downloadCalls(tabId: number, client: string): ToolCall[] {
     .map(([call]) => call);
 }
 
+// The time left until the call limit of an open call, 0 for a call that is not open. A
+// response that waits for the prompt of its download waits no longer than this, so it goes
+// out within the call limit and before the request limit of the daemon (35 seconds).
+export function callTimeLeft(call: ToolCall): number {
+  const open = openRequests.get(call);
+  return open === undefined ? 0 : Math.max(0, open.deadline - Date.now());
+}
+
 // The time at the answer of the last act, navigate, or tab_open on the tab that reached its
 // handler, for the fallback signal of a download (spec 17.4, Downloads, item 1).
 export function lastDownloadEnd(tabId: number): number | undefined {
@@ -684,7 +695,7 @@ function handleRequest(frame: Record<string, unknown>, send: Send): void {
     },
     () => ({ error: timeoutError("tool", call.tool) }),
   );
-  openRequests.set(call, { tabId: onTab, flight, ran: false });
+  openRequests.set(call, { tabId: onTab, flight, ran: false, deadline: Date.now() + CALL_LIMIT_MS });
 
   const daemon = daemonVersion(frame, client);
   if (daemon !== PROTOCOL_VERSION) {

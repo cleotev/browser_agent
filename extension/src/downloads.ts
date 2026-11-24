@@ -20,7 +20,7 @@
 import type { WillBegin } from "./cdp.js";
 import { isLinked } from "./cdp.js";
 import type { DownloadClaim, ToolCall } from "./dispatch.js";
-import { ToolError, downloadCalls, lastDownloadEnd, onChain } from "./dispatch.js";
+import { ToolError, callTimeLeft, downloadCalls, lastDownloadEnd, onChain } from "./dispatch.js";
 import { sendEvent } from "./native.js";
 import type { Prompt } from "./proto.js";
 import { openFor, routerStep } from "./prompt_router.js";
@@ -98,14 +98,17 @@ function inOrder<T>(step: () => Promise<T>): Promise<T> {
 
 // The download of an open call (dispatch.ts, DownloadClaim). `give` settles the prompt once:
 // with the prompt of the hold, with null when no hold happened, or with null at
-// CLAIM_LIMIT_MS, and then `late` sends the download out as events when its hold ends.
-// `answer` is an answer that came before the response decided.
+// CLAIM_LIMIT_MS, or at the call limit when that comes first (`limitMs`), and then `late` sends
+// the download out as events when its hold ends. `held` settles at the hold (`markHeld`), or
+// with the prompt. `answer` is an answer that came before the response decided.
 class Claim implements DownloadClaim {
+  readonly held: Promise<boolean>;
   readonly prompt: Promise<Prompt | null>;
   carried = false;
   events = false;
   late = false;
   answer?: DoneAnswer;
+  #hold!: (held: boolean) => void;
   #settle!: (prompt: Prompt | null) => void;
   #settled = false;
   readonly #timer: ReturnType<typeof setTimeout>;
@@ -114,13 +117,22 @@ class Claim implements DownloadClaim {
     readonly id: number,
     public tabId: number,
     readonly client: string,
+    limitMs: number,
   ) {
+    this.held = new Promise((resolve) => {
+      this.#hold = resolve;
+    });
     this.prompt = new Promise((resolve) => {
       this.#settle = resolve;
     });
     this.#timer = setTimeout(() => {
       if (this.give(null)) this.late = true;
-    }, CLAIM_LIMIT_MS);
+    }, limitMs);
+  }
+
+  // The item is paused and has its entry. A second settle of `held` changes nothing.
+  markHeld(): void {
+    this.#hold(true);
   }
 
   // False when the prompt was settled already.
@@ -128,6 +140,7 @@ class Claim implements DownloadClaim {
     if (this.#settled) return false;
     this.#settled = true;
     clearTimeout(this.#timer);
+    this.#hold(prompt !== null);
     this.#settle(prompt);
     return true;
   }
@@ -144,13 +157,16 @@ class Claim implements DownloadClaim {
 }
 
 const claims = new Map<number, Claim>(); // By download id.
+// The download ids whose hold runs in this worker, from the entry to its prompt id. An entry
+// with no prompt id and no running hold lost its hold to a worker stop.
+const holding = new Set<number>();
 const claimWaiters = new WeakMap<ToolCall, ((claim: Claim) => void)[]>();
 
 // The oldest open call of the tab with no download of its own takes this one.
 function claimFor(item: Item, source: Source): Claim | undefined {
   const call = downloadCalls(source.tabId, source.client).find((open) => open.download === undefined);
   if (call === undefined) return undefined;
-  const claim = new Claim(item.id, source.tabId, source.client);
+  const claim = new Claim(item.id, source.tabId, source.client, Math.min(CLAIM_LIMIT_MS, callTimeLeft(call)));
   call.download = claim;
   claims.set(item.id, claim);
   for (const waiter of claimWaiters.get(call) ?? []) waiter(claim);
@@ -158,13 +174,14 @@ function claimFor(item: Item, source: Source): Claim | undefined {
   return claim;
 }
 
-// The prompt of a download that the call holds. It never settles for a call with none, so a
-// handler races it (navigate, tab_open).
-export function heldIn(call: ToolCall): Promise<Prompt> {
+// The hold of a download that the call holds: the item is paused and has its entry, and its
+// prompt may still open (the response waits for it). It never settles for a call with none, so
+// a handler races it (navigate, tab_open).
+export function heldIn(call: ToolCall): Promise<void> {
   return new Promise((resolve) => {
     const onClaim = (claim: DownloadClaim): void => {
-      claim.prompt.then((prompt) => {
-        if (prompt !== null) resolve(prompt);
+      claim.held.then((held) => {
+        if (held) resolve();
       }, console.error);
     };
     if (call.download !== undefined) onClaim(call.download);
@@ -172,7 +189,7 @@ export function heldIn(call: ToolCall): Promise<Prompt> {
   });
 }
 
-// True when a download of the call is held with its prompt within `ms` (ruling R1).
+// True when a download of the call is held within `ms` (ruling R1).
 export function heldWithin(call: ToolCall, ms: number): Promise<boolean> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const limit = new Promise<false>((resolve) => {
@@ -313,10 +330,13 @@ function baseName(path: string): string {
   return path.split(/[\\/]/).at(-1) ?? "";
 }
 
+// A data: url has its content as its path, and so no file name.
 function lastSegment(url: string): string {
   let segment: string;
   try {
-    segment = new URL(url).pathname.split("/").at(-1) ?? "";
+    const parsed = new URL(url);
+    if (parsed.protocol === "data:") return "";
+    segment = parsed.pathname.split("/").at(-1) ?? "";
   } catch {
     return "";
   }
@@ -394,30 +414,38 @@ async function hold(item: Item, source: Source, claim: Claim | undefined): Promi
   }
   const event = claim === undefined;
   const entry: HeldDownload = { tab_id: source.tabId, client: source.client, prompt: "", ...(event ? { event: true } : {}) };
+  holding.add(id);
   if (!(await addEntry(id, entry))) {
+    holding.delete(id);
     claim?.give(null);
     claims.delete(id);
     await endItem(id, false);
+    await quiet(() => chrome.downloads.erase({ id })); // Past HELD_MAX: cancelled and erased.
     return;
   }
-  if (event) {
-    await inOrder(async () => {
-      if (!(await isGone(source.client))) sendPending(source.tabId, source.client);
-    });
-  }
-  let ask: Ask;
-  let promptId: string;
   try {
-    ask = await askOf(item, source);
-    promptId = await openFor(source.client, ask);
-  } catch (thrown) {
-    if (!(thrown instanceof ToolError)) console.error(thrown); // A ToolError is stopped.
-    await holdRefused(item, source, claim);
-    return;
+    claim?.markHeld();
+    if (event) {
+      await inOrder(async () => {
+        if (!(await isGone(source.client))) sendPending(source.tabId, source.client);
+      });
+    }
+    let ask: Ask;
+    let promptId: string;
+    try {
+      ask = await askOf(item, source);
+      promptId = await openFor(source.client, ask);
+    } catch (thrown) {
+      if (!(thrown instanceof ToolError)) console.error(thrown); // A ToolError is stopped.
+      await holdRefused(item, source, claim);
+      return;
+    }
+    await changeEntry(id, (held) => ({ ...held, prompt: promptId }));
+    if (claim === undefined || claim.give(wireOf(promptId, ask))) return;
+    if (claim.late) goOut(claim);
+  } finally {
+    holding.delete(id);
   }
-  await changeEntry(id, (held) => ({ ...held, prompt: promptId }));
-  if (claim === undefined || claim.give(wireOf(promptId, ask))) return;
-  if (claim.late) goOut(claim);
 }
 
 function startHold(item: Item, source: Source): void {
@@ -526,28 +554,32 @@ function takeEvents(item: Item): Begun[] {
   return fits;
 }
 
+// The default signal for the events that fit the item: one tab decides in this turn, and two
+// or more go by pickEvent. The events that do not join stay for the next item.
+async function joinEvents(item: Item, events: Begun[], now: number): Promise<void> {
+  let event: Begun;
+  if (distinctTabs(events) === 1) {
+    [event] = events;
+    for (const other of events.slice(1)) noteWillBegin(other, other.at);
+  } else {
+    event = await pickEvent(item, events, now);
+  }
+  startHold(item, sourceOfEvent(event));
+}
+
 async function decide(item: Item, now: number): Promise<void> {
   const events = takeEvents(item);
   if (events.length > 0) {
-    let event: Begun;
-    if (distinctTabs(events) === 1) {
-      [event] = events;
-      for (const other of events.slice(1)) noteWillBegin(other, other.at);
-    } else {
-      event = await pickEvent(item, events, now);
-    }
-    startHold(item, sourceOfEvent(event));
+    await joinEvents(item, events, now);
     return;
   }
   const source = await fallbackSource(item, now);
-  if (source !== null) {
-    startHold(item, source);
-    return;
-  }
-  // An event that came during the read, or one that comes within JOIN_MS.
+  // An event that came during the read is the default signal of an attached tab, and it goes
+  // before the fallback, which names only tabs with no link.
   const late = takeEvents(item);
-  if (late.length > 0) startHold(item, sourceOfEvent(late[0]));
-  else unjoined.push({ item, at: now });
+  if (late.length > 0) await joinEvents(item, late, now);
+  else if (source !== null) startHold(item, source);
+  else unjoined.push({ item, at: now }); // An event can still come within JOIN_MS.
 }
 
 // The listener of chrome.downloads.onCreated, in the first turn of the worker. The join of a
@@ -573,7 +605,9 @@ export function noteWillBegin(event: WillBegin, at = Date.now()): void {
 // new_tab.ts: a tab that an agent tab opened and that the rule follows, with its navigation
 // target, because the tab has no url until it commits (R16).
 export function noteFollow(tabId: number, client: string, url: string): void {
-  follows.set(tabId, { client, url, at: Date.now() });
+  const now = Date.now();
+  prune(now); // So the map holds only the follows of the window, also with no download.
+  follows.set(tabId, { client, url, at: now });
 }
 
 // --- The kind
@@ -648,14 +682,15 @@ export async function moveDownloads({ added, removed }: TabReplace): Promise<voi
 
 // Stop (D15): stopPrompts ended each download record with `stopped`, and its answer cancelled
 // the item. An entry whose record is gone ends here the same way, so held_downloads is empty
-// after Stop. An entry with no prompt id yet belongs to a hold whose openFor refuses now. On
-// the router chain, after stopPrompts.
+// after Stop. An entry with no prompt id yet belongs to a hold whose openFor refuses now,
+// unless no hold of this worker runs for it: a worker stop cut that hold, and it ends here
+// too. On the router chain, after stopPrompts.
 export function stopDownloads(): Promise<void> {
   return routerStep(async () => {
     const open = new Set(Object.values(await getPrompts()).map(({ id }) => id));
     for (const [key, entry] of Object.entries(await heldEntries())) {
-      if (entry.prompt === "" || open.has(entry.prompt)) continue;
       const id = Number(key);
+      if (entry.prompt === "" ? holding.has(id) : open.has(entry.prompt)) continue;
       await endItem(id, false);
       await takeEntry(id);
       claims.delete(id);

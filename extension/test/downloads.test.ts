@@ -297,6 +297,7 @@ test("the event url joins the finalUrl of a redirect, and file_name falls back t
   assert.equal(fileNameOf({ filename: "/Users/me/Downloads/a b.txt", finalUrl: final, url: redirect }), "a b.txt");
   assert.equal(fileNameOf({ filename: "", finalUrl: "", url: "http://h/x/r%20e.txt" }), "r e.txt");
   assert.equal(fileNameOf({ filename: "/x/y.txt", finalUrl: final, url: redirect }, "z.txt"), "z.txt");
+  assert.equal(fileNameOf({ filename: "", finalUrl: "data:text/plain;base64,AAAA/BBBB", url: "" }), "", "a data: url has no file name");
 });
 
 // --- #283: the join of two tabs with one url
@@ -748,5 +749,6 @@ test("a page that starts more than HELD_MAX downloads gets each one past the bou
   assert.equal(downloadRecords(env).length, HELD_MAX);
   assert.equal(pending(env).length, HELD_MAX);
   assert.deepEqual(env.chrome.downloads.calls("cancel"), [ids.at(-1)]);
+  assert.deepEqual(env.chrome.downloads.calls("erase"), [ids.at(-1)]);
 });
 
