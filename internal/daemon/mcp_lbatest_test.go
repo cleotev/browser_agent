@@ -291,19 +291,19 @@ func TestMCPForwardQuietMS(t *testing.T) {
 func TestMCPM22CallsReachHost(t *testing.T) {
 	h, cs := startMCPDaemon(t, daemonOpts{settings: config.Settings{QuietMS: 700}})
 	f := h.connect(t, "b1")
-	for _, c := range []struct{ tool, args, sent, fixture string }{
-		{"hand_over", `{"tab_id":12,"reason":"Solve the puzzle"}`, `{"reason":"Solve the puzzle","tab_id":12}`, "hand_over"},
-		{"tab_add", `{}`, `{}`, "tab_add"},
-		{"wait_for", `{"tab_id":12,"until":"user_done"}`, `{"quiet_ms":700,"tab_id":12,"until":"user_done"}`, "wait_for"},
+	for _, c := range []struct{ tool, args, sent string }{
+		{"hand_over", `{"tab_id":12,"reason":"Solve the puzzle"}`, `{"reason":"Solve the puzzle","tab_id":12}`},
+		{"tab_add", `{}`, `{}`},
+		{"wait_for", `{"tab_id":12,"until":"user_done"}`, `{"quiet_ms":700,"tab_id":12,"until":"user_done"}`},
 		{"act", `{"tab_id":12,"action":"type_secret","ref":"e3","field":"Password"}`,
-			`{"action":"type_secret","field":"Password","quiet_ms":700,"ref":"e3","tab_id":12}`, "act"},
+			`{"action":"type_secret","field":"Password","quiet_ms":700,"ref":"e3","tab_id":12}`},
 	} {
 		ch := mcpSend(t.Context(), cs, c.tool, c.args)
 		req := f.nextTool(t, c.tool)
 		if req.V != proto.ProtocolVersion || string(req.Args) != c.sent {
 			t.Errorf("%s %s: the host got v %d and %s, want v %d and %s", c.tool, c.args, req.V, req.Args, proto.ProtocolVersion, c.sent)
 		}
-		f.sendFixture(t, req.ID, c.fixture)
+		f.sendFixture(t, req.ID, c.tool)
 		wantSuccess(t, mcpBlock(t, ch))
 	}
 	h.wantNoLines(t, f)
@@ -318,9 +318,7 @@ func TestMCPM22RefusalsNoEnvelope(t *testing.T) {
 	for _, tt := range m22Cases {
 		block := mcpCall(t, cs, tt.tool, tt.args)
 		wantRefusal(t, block, proto.CodeBadArgs, proto.SourceBuiltin)
-		if block["message"] != tt.message || block["fix"] != tt.fix {
-			t.Errorf("%s: block = %v\nwant message %q and fix %q", tt.name, block, tt.message, tt.fix)
-		}
+		wantBlockText(t, block, tt.message, tt.fix)
 		h.wantNoLines(t, f)
 	}
 }

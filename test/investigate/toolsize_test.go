@@ -264,8 +264,8 @@ func TestToolsizeRealList(t *testing.T) {
 	for _, size := range fieldSizes {
 		fields += size
 	}
-	wantProjection(t, projected["on"], 14, measured["on"]+added+fields)
-	wantProjection(t, projected["off"], 13, measured["off"]+added+fieldsOff)
+	wantProjection(t, projected["on"], len(realTools)+len(draftTools), measured["on"]+added+fields)
+	wantProjection(t, projected["off"], len(offTools())+len(draftTools), measured["off"]+added+fieldsOff)
 }
 
 // wantProjection checks the fields of one projection row: tools, bytes, tokens,
@@ -628,8 +628,7 @@ func TestFieldDraftErrors(t *testing.T) {
 }
 
 // wantProperties lists the arguments of each draft tool, from the table in spec
-// section 16. The list is sorted. Since M2.2 (#247) lba has every P0 tool, so the
-// drafts file has no tool.
+// section 16. The list is sorted.
 var wantProperties = map[string][]string{}
 
 // wantRequired lists the arguments that the same table does not mark optional.
@@ -638,8 +637,7 @@ var wantRequired = map[string][]string{}
 // draftTools are the tools of the drafts file, sorted: the keys of wantProperties.
 var draftTools = slices.Sorted(maps.Keys(wantProperties))
 
-// draftFields are the labels of the field drafts in the drafts file, sorted. Since
-// M2.2 (#247) lba has every P0 field, so the drafts file has none.
+// draftFields are the labels of the field drafts in the drafts file, sorted.
 var draftFields []string
 
 func TestDraftsValid(t *testing.T) {

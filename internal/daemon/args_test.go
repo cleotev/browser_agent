@@ -46,6 +46,15 @@ func wantRefusalText(t *testing.T, tool, raw, message, fix string) {
 	}
 }
 
+// wantBlockText fails the test unless block is bad_args with exactly this message
+// and fix.
+func wantBlockText(t *testing.T, block map[string]any, message, fix string) {
+	t.Helper()
+	if block["code"] != "bad_args" || block["message"] != message || block["fix"] != fix {
+		t.Errorf("block = %v\nwant message %q and fix %q", block, message, fix)
+	}
+}
+
 func TestCheckArgsEmptyForms(t *testing.T) {
 	for _, tool := range []string{"browser_status", "tab_list", "tab_open", "browser_launch"} {
 		for _, raw := range []string{"", " ", "{}", " { } ", "null", " null "} {

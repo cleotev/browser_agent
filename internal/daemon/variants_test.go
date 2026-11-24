@@ -8,7 +8,9 @@ import (
 	"testing"
 )
 
-// The exact fixes of the rows of spec 17.3 (the action table, and until of wait_for).
+// The exact fixes of the rows of the action table and of until of wait_for (spec
+// 17.3, and type_secret and user_done of spec 17.4), the refusal of a bad key name,
+// and the clipboard refusal, which names no milestone (spec 17.4, Secrets, item 13).
 const (
 	clickFix  = "act click takes tab_id, ref or point (only one), and optional modifiers and quiet_ms."
 	typeFix   = "act type takes tab_id, ref or point (only one), text (1 to 10000 characters), and optional quiet_ms."
@@ -24,6 +26,11 @@ const (
 	typeSecretFix = "act type_secret takes tab_id, ref, field (the key name, for example Password), and optional quiet_ms."
 	userDoneFix   = "wait_for until user_done takes tab_id and optional timeout_ms."
 	keyNameForm   = "a key name of 1 to 40 letters, digits, spaces, _ or -, such as Password"
+	fieldMessage  = "field must be " + keyNameForm
+	fieldFix      = "Set field to " + keyNameForm + "."
+
+	clipboardMessage = "LBA has no clipboard."
+	clipboardFix     = "Do not copy or paste. Use act with action type, or type_secret for a secret."
 )
 
 // variantCase is one call that the variant rule refuses, with its exact texts.
@@ -96,23 +103,14 @@ var m22Cases = []variantCase{
 	{"type_secret point", "act", `{"action":"type_secret","field":"Password","point":{"x":1,"y":2},"tab_id":12}`,
 		"type_secret does not use point", typeSecretFix},
 	{"click field", "act", `{"action":"click","field":"Password","ref":"e1","tab_id":12}`, "click does not use field", clickFix},
-	{"field slash", "act", `{"action":"type_secret","field":"a/b","ref":"e1","tab_id":12}`,
-		"field must be " + keyNameForm, "Set field to " + keyNameForm + "."},
-	{"field 41 characters", "act", `{"action":"type_secret","field":"` + strings.Repeat("k", 41) + `","ref":"e1","tab_id":12}`,
-		"field must be " + keyNameForm, "Set field to " + keyNameForm + "."},
-	{"field number", "act", `{"action":"type_secret","field":5,"ref":"e1","tab_id":12}`,
-		"field must be " + keyNameForm, "Set field to " + keyNameForm + "."},
+	{"field slash", "act", `{"action":"type_secret","field":"a/b","ref":"e1","tab_id":12}`, fieldMessage, fieldFix},
+	{"field 41 characters", "act", `{"action":"type_secret","field":` + key41 + `,"ref":"e1","tab_id":12}`, fieldMessage, fieldFix},
+	{"field number", "act", `{"action":"type_secret","field":5,"ref":"e1","tab_id":12}`, fieldMessage, fieldFix},
 	{"type_secret secret", "act", `{"action":"type_secret","field":"Password","ref":"e1","secret":{"site":"a","value":"b"},"tab_id":12}`,
 		`unknown field "secret"`, `Remove "secret". ` + typeSecretFix},
 	{"user_done value", "wait_for", `{"tab_id":12,"until":"user_done","value":"x"}`, "until user_done does not use value", userDoneFix},
 	{"clipboard chord", "act", `{"action":"key","key":"c","modifiers":["Meta"],"tab_id":12}`, clipboardMessage, clipboardFix},
 }
-
-// The clipboard refusal names no milestone (spec 17.4, Secrets, item 13).
-const (
-	clipboardMessage = "LBA has no clipboard."
-	clipboardFix     = "Do not copy or paste. Use act with action type, or type_secret for a secret."
-)
 
 // TestM22Refusals is UC57: each M2.2 argument has a bad_args check with its exact
 // message and fix, through the raw tools/call path. A call past the checks would get
@@ -120,10 +118,7 @@ const (
 func TestM22Refusals(t *testing.T) {
 	for _, tt := range m22Cases {
 		t.Run(tt.name, func(t *testing.T) {
-			block := callTool(t, fullChain(bareDaemon(t, Config{})), t.Context(), tt.tool, tt.args)
-			if block["code"] != "bad_args" || block["message"] != tt.message || block["fix"] != tt.fix {
-				t.Errorf("block = %v\nwant message %q and fix %q", block, tt.message, tt.fix)
-			}
+			wantBlockText(t, callTool(t, fullChain(bareDaemon(t, Config{})), t.Context(), tt.tool, tt.args), tt.message, tt.fix)
 		})
 	}
 }
@@ -144,10 +139,7 @@ func callArgs(body string) string {
 func TestActionTableRefusals(t *testing.T) {
 	for _, tt := range variantCases {
 		t.Run(tt.name, func(t *testing.T) {
-			block := callTool(t, fullChain(bareDaemon(t, Config{})), t.Context(), tt.tool, callArgs(tt.args))
-			if block["code"] != "bad_args" || block["message"] != tt.message || block["fix"] != tt.fix {
-				t.Errorf("block = %v\nwant message %q and fix %q", block, tt.message, tt.fix)
-			}
+			wantBlockText(t, callTool(t, fullChain(bareDaemon(t, Config{})), t.Context(), tt.tool, callArgs(tt.args)), tt.message, tt.fix)
 		})
 	}
 	for _, body := range []string{
@@ -167,7 +159,7 @@ func TestActionTableRefusals(t *testing.T) {
 		`"accept":false,"action":"dialog"`,
 		`"accept":true,"action":"dialog","quiet_ms":10000,"text":""`,
 		`"action":"type_secret","field":"Password","ref":"e1"`,
-		`"action":"type_secret","field":"` + strings.Repeat("k", 40) + `","quiet_ms":0,"ref":"e5"`,
+		`"action":"type_secret","field":` + key40 + `,"quiet_ms":0,"ref":"e5"`,
 		`"action":"type_secret","field":"My key_2-x","ref":"e999999"`,
 	} {
 		if block := callTool(t, fullChain(bareDaemon(t, Config{})), t.Context(), "act", callArgs(body)); block["code"] != "no_browser" {

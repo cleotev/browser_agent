@@ -83,9 +83,7 @@ func (f fieldDraft) label() string {
 	return f.tool + "." + f.property
 }
 
-// drafts are the tools and the fields that lba does not have yet. Since M2.2 (#247)
-// lba has the full P0 list, so drafts.json has none, and each projection equals its
-// measured list.
+// drafts are the tools and the fields that lba does not have yet.
 type drafts struct {
 	tools  []toolEntry
 	fields []fieldDraft

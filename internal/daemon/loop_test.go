@@ -792,12 +792,20 @@ func TestAuditM22StartLines(t *testing.T) {
 	d := bareDaemon(t, Config{})
 	path := openTestAudit(t, d)
 	h := fullChain(d)
-	for _, c := range []struct{ tool, args, code string }{
-		{"act", `{"action":"type_secret","field":"Password","ref":"e1","tab_id":12}`, "no_browser"},
-		{"act", `{"action":"type_secret","field":"a/b","ref":"e1","tab_id":12}`, "bad_args"},
-		{"hand_over", `{"reason":"Type the code from SMS","tab_id":12}`, "no_browser"},
-		{"act", `{"action":"type_secret","field":"Password","ref":"e1","secret":{"site":"a","value":"hunter2"},"tab_id":12}`, "bad_args"},
-	} {
+	cases := []struct {
+		tool, args, code string
+		start            map[string]any // The args of the start line.
+	}{
+		{"act", `{"action":"type_secret","field":"Password","ref":"e1","tab_id":12}`, "no_browser",
+			map[string]any{"action": "type_secret", "field": "Password", "ref": "e1", "tab_id": 12.0}},
+		{"act", `{"action":"type_secret","field":"a/b","ref":"e1","tab_id":12}`, "bad_args",
+			map[string]any{"action": "type_secret", "field": maskMark, "ref": "e1", "tab_id": 12.0}},
+		{"hand_over", `{"reason":"Type the code from SMS","tab_id":12}`, "no_browser",
+			map[string]any{"reason": maskMark, "tab_id": 12.0}},
+		{"act", `{"action":"type_secret","field":"Password","ref":"e1","secret":{"site":"a","value":"hunter2"},"tab_id":12}`, "bad_args",
+			map[string]any{"action": "type_secret", "field": "Password", "ref": "e1", "secret": maskMark, "tab_id": 12.0}},
+	}
+	for _, c := range cases {
 		if block := callTool(t, h, t.Context(), c.tool, c.args); block["code"] != c.code {
 			t.Errorf("%s %s: block = %v, want %s", c.tool, c.args, block, c.code)
 		}
@@ -812,18 +820,13 @@ func TestAuditM22StartLines(t *testing.T) {
 		}
 	}
 	lines := readAudit(t, path)
-	if len(lines) != 8 {
-		t.Fatalf("lines = %d, want 8", len(lines))
+	if len(lines) != 2*len(cases) {
+		t.Fatalf("lines = %d, want %d", len(lines), 2*len(cases))
 	}
-	for i, want := range []map[string]any{
-		{"action": "type_secret", "field": "Password", "ref": "e1", "tab_id": 12.0},
-		{"action": "type_secret", "field": "***", "ref": "e1", "tab_id": 12.0},
-		{"reason": "***", "tab_id": 12.0},
-		{"action": "type_secret", "field": "Password", "ref": "e1", "secret": "***", "tab_id": 12.0},
-	} {
+	for i, c := range cases {
 		start := lines[2*i]
-		if start["event"] != audit.EventStart || !reflect.DeepEqual(start["args"], want) {
-			t.Errorf("start line %d = %v, want args %v", i, start, want)
+		if start["event"] != audit.EventStart || !reflect.DeepEqual(start["args"], c.start) {
+			t.Errorf("start line %d = %v, want args %v", i, start, c.start)
 		}
 	}
 }
