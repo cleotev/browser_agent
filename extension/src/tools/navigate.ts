@@ -5,6 +5,7 @@
 // direct in the same call when the click does not get there.
 
 import { type CdpSession, withCall } from "../cdp.js";
+import { refuseLanded } from "../checks/block.js";
 import type { ToolCall, ToolHandler } from "../dispatch.js";
 import { dialogOpenError, ToolError } from "../dispatch.js";
 import { clickAt } from "../input.js";
@@ -13,7 +14,7 @@ import { type DomNode, aimRef, attributeOf, describe } from "../locate.js";
 import { goTo, type Link, linkTo, type Method, sameUrl } from "../nav_method.js";
 import { newTabOf } from "../new_tab.js";
 import { runSteps } from "../quiet.js";
-import { loadedPage, readTab } from "../tab_read.js";
+import { ownedTab, pageHeader, readTab } from "../tab_read.js";
 
 const SETTLE_MS = 5_000;
 
@@ -107,6 +108,10 @@ export const navigate: ToolHandler = (call) =>
     const link = await linkTo(tabId, target);
     const clicked = link !== undefined && (await clickLink(session, call, link, target).catch(directOnMissed));
     const method = clicked ? "link_click" : await load(session, call);
-    const page = await loadedPage(call.client, tabId, method === "direct" ? target : undefined);
+    // A load that ends on a blocked site, as after a redirect that no rule stopped, gives
+    // site_blocked and no page (spec 17.4, Policy files and block lists, item 13 (5)).
+    const tab = await ownedTab(call.client, tabId);
+    refuseLanded(call, tab.url);
+    const page = pageHeader(tab, method === "direct" ? target : undefined);
     return { tab_id: tabId, page, result: { status: "complete", method } };
   });

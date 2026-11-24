@@ -225,6 +225,7 @@ test("all listeners exist before any await", async (t) => {
     tabsOnReplaced: 1,
     navigationTarget: 1,
     navigationCommitted: 1,
+    navigationError: 1,
     groupOnRemoved: 1,
     storageOnChanged: 1,
     windowsOnRemoved: 1,

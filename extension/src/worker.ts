@@ -2,6 +2,7 @@
 // worker only for listeners registered in the first turn, so nothing here awaits.
 
 import { handleStorageChange, refreshBadge } from "./badge.js";
+import { handleNavigationError, handleSetsChange, syncRules } from "./block_rules.js";
 import { detachAll, handleDetach, handleEvent, onResetTab, resetTab, stampCall } from "./cdp.js";
 import { runChecks } from "./checks/pipeline.js";
 import { SITE_KIND } from "./checks/site.js";
@@ -13,6 +14,7 @@ import {
   onCall,
   onClientGone,
   onClientUpdate,
+  onDaemonHello,
   registerChecks,
   registerControl,
   registerTool,
@@ -29,6 +31,7 @@ import {
 } from "./handover.js";
 import { dropInput } from "./input.js";
 import { dropKeys } from "./keys.js";
+import { dropAllLists, dropClientLists, onBlocksChange, setClientLists } from "./lists.js";
 import { showMarkRow } from "./mark_row.js";
 import {
   ALARM_PERIOD_MINUTES,
@@ -109,9 +112,17 @@ onTeardown(teardownSafety);
 onTeardown(teardownPrompts);
 // After teardownSafety and teardownPrompts, so its window check reads what they left.
 onTeardown(teardownHandovers);
+// The block lists (spec 17.4, Policy files and block lists): each client is gone until its
+// next hello, so its lists go. The rules are written again from the sets, which the teardown
+// empties, and from the lists, so the stale rules of a stopped worker go.
+onTeardown(dropAllLists);
+onTeardown(syncRules);
+onDaemonHello(({ client, lists }) => setClientLists(client, lists));
+onBlocksChange(syncRules);
 onClientGone(dropClient);
 onClientGone(withdrawClient);
 onClientGone(endClientHandovers);
+onClientGone(dropClientLists);
 // A tab that leaves its set ends its waiters and its handover, and a replaced tab moves
 // them and the notification (plan R17).
 onTabDropped(dropTabWaiters);
@@ -157,6 +168,9 @@ chrome.webNavigation.onCreatedNavigationTarget.addListener(handleNavigationTarge
 // A new document in the top frame of a tab ends its per-document safety state (spec 17.4,
 // Teardown and failure; plan R7 (4)).
 chrome.webNavigation.onCommitted.addListener(handleCommitted);
+// A load of an agent tab that a block rule stopped (spec 17.4, Policy files and block lists,
+// item 9): the open call of the tab ends with site_blocked.
+chrome.webNavigation.onErrorOccurred.addListener(handleNavigationError);
 chrome.tabs.onCreated.addListener(handleTabCreated);
 chrome.tabGroups.onRemoved.addListener((group) => {
   forgetGroup(group.id).catch(console.error);
@@ -177,7 +191,11 @@ chrome.runtime.onMessage.addListener((message: unknown) => {
 // The other two controls of the kill switch (spec 17.3, Stop, item 1).
 chrome.contextMenus.onClicked.addListener(handleMenuClick);
 chrome.commands.onCommand.addListener(handleCommand);
-chrome.storage.session.onChanged.addListener(handleStorageChange);
+// One listener: the badge, and the block rules of the agent tab sets.
+chrome.storage.session.onChanged.addListener((changes: Record<string, unknown>) => {
+  handleStorageChange(changes);
+  handleSetsChange(changes);
+});
 
 // After the link start, because a teardown that changes nothing fires no onChanged,
 // and a stale badge can outlive a worker.

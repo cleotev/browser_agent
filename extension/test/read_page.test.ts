@@ -41,6 +41,7 @@ import {
   responseTo,
   restart,
   sayHello,
+  sayLists,
   tick,
   validateResult,
 } from "./fake_chrome.ts";
@@ -1335,13 +1336,32 @@ test("a read that finds its tab on a site with a saved answer after the read giv
   assert.deepEqual(refsOf(await itemsOf(env, "landed")), ["e1"]);
 });
 
+test("a read that finds its tab on a blocked site after the read gives site_blocked and no content (#253)", async (t) => {
+  const env = await bootRead(t);
+  await sayLists(env, { block: [{ host: "localhost:9001", source: "user" }] });
+  landOnRead(env, "http://localhost:9001/mail.html");
+
+  env.port.deliver(request("landed", "read_page", { tab_id: TAB, filter: "all" }));
+  const response = await responded(env, "landed");
+
+  assert.deepEqual(response.error, {
+    code: "site_blocked",
+    message: "This site is blocked (source: user).",
+    fix: "Do not open this site. Tell the user that it is blocked.",
+    source: "user",
+  });
+  assert.equal(JSON.stringify(response).includes("Private"), false);
+  assert.equal(env.mods.tree.tableOf(TAB), undefined, "no tree of that site is stored");
+});
+
 // --- Races (spec 17.3, Refs, record item 8)
 
 test("a read_page that outlives a reset writes nothing into the new link", async (t) => {
   const env = await bootRead(t);
   useTrees(env, { top: root(...buttons("A")) });
-  // The page header comes after the read, and the step site of the checks reads first (#252).
-  const gate = holdFirst(env.chrome.tabs, "get", 1);
+  // The page header comes after the read, and the steps block (#253) and site (#252) of the
+  // checks read first.
+  const gate = holdFirst(env.chrome.tabs, "get", 2);
   env.port.deliver(request("read", "read_page", { tab_id: TAB, filter: "all" }));
   await flush();
   assert.equal(answered(env, "read"), false);

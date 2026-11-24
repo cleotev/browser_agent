@@ -3,7 +3,9 @@
 // owner check on a call with a `tab_id`, and tab_open has none, so it runs beside the
 // tab's calls and a tab_close can reach a tab that is still loading.
 
+import { syncRules } from "../block_rules.js";
 import { attachFor } from "../cdp.js";
+import { refuseLanded } from "../checks/block.js";
 import { stripFailure, tabFailure, tabGone } from "../cdp_errors.js";
 import { raceDialog } from "../dialog.js";
 import type { ToolHandler } from "../dispatch.js";
@@ -12,7 +14,7 @@ import { endGroup, joinGroup, stripCall } from "../group.js";
 import { dropTab, markClose, unmarkClose } from "../group_lost.js";
 import { loadAfter } from "../load_wait.js";
 import { getGroups, getTabs } from "../store.js";
-import { type LiveTab, liveTabs, loadedPage, pageHeader } from "../tab_read.js";
+import { type LiveTab, liveTabs, ownedTab, pageHeader } from "../tab_read.js";
 
 const BLANK = "about:blank";
 
@@ -73,17 +75,25 @@ async function startLoad(tabId: number, url: string): Promise<void> {
 // reports is unverified), so a client that needs the error calls navigate. With a url,
 // the tab opens at about:blank and the attach turns Page on before the load, so that
 // Chrome reports a dialog of the load (D7, spec 17.3, Dialogs, items 9 and 18). Such a
-// dialog ends the wait, and the next request on the tab returns dialog_open.
+// dialog ends the wait, and the next request on the tab returns dialog_open. The step `block`
+// checked the url before the tab was made. After the join, the block rules are written again
+// with the new tab, so they hold it before its first request, and a call right after a
+// tab_open with no url meets them too. After the load, the block answer comes first: a load
+// that ends on a blocked site, as after a redirect, gives site_blocked, and the tab stays in the
+// set (spec 17.4, Policy files and block lists, item 13 (5)).
 export const tabOpen: ToolHandler = async (call) => {
   const { client, args } = call;
   const url = (args.url as string | undefined) ?? BLANK;
   const { id, tab } = await newTab(client, BLANK);
   await joinTab(client, id, tab.windowId);
+  await syncRules();
   if (url !== BLANK) {
     await attachFor(call, id);
     await raceDialog(id, loadAfter(id, () => startLoad(id, url)));
   }
-  return { result: { tab_id: id, page: await loadedPage(client, id, url), result: {} }, cdp: [...call.cdp] };
+  const landed = await ownedTab(client, id);
+  refuseLanded(call, landed.url);
+  return { result: { tab_id: id, page: pageHeader(landed, url), result: {} }, cdp: [...call.cdp] };
 };
 
 async function removeOwnTab(tabId: number): Promise<void> {

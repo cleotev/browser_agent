@@ -9,6 +9,7 @@
 import type { CdpSession } from "../cdp.js";
 import { withCall } from "../cdp.js";
 import { detachedError, isNoDialog, noDialogError, staleSessionError } from "../cdp_errors.js";
+import { refuseLanded } from "../checks/block.js";
 import { need } from "../checks/pipeline.js";
 import { frameSite, landedOk, passes } from "../checks/site.js";
 import { dialogClosed, dialogOf, keepReply, raceDialog, takeReply } from "../dialog.js";
@@ -207,12 +208,14 @@ export async function aimOf(call: ToolCall): Promise<Aim> {
 // action opened gives `new_tab` (spec 17.3, New tabs). `method` is the method of the
 // steps, when they name one. A page on a site with no answer and no grant of this call
 // shows no items and no `more_cursor` (R6): the header keeps its URL and title, and the
-// next read asks.
+// next read asks. A page on a blocked site gives site_blocked (spec 17.4, Policy files and
+// block lists, item 13 (5)).
 export async function actResult(call: ToolCall, tabId: number, quiet: QuietResult, method?: ActMethod): Promise<ActBody> {
   const table = quiet.pageChanged ? tableOf(tabId) : undefined;
   if (quiet.pageChanged && table === undefined) throw new ToolError(detachedError(tabId));
   const newTab = await newTabOf(call);
   const tab = await ownedTab(call.client, tabId);
+  refuseLanded(call, tab.url);
   const shown = table !== undefined && (await landedOk(call, tab.url));
   const listed = shown ? pageItems(table, "interactive", 0, ACT_ITEMS) : undefined;
   const header = pageHeader(tab);

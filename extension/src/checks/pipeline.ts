@@ -28,7 +28,7 @@ import { callHash, promptKey } from "../prompts.js";
 import { getTabs, isStopped } from "../store.js";
 import type { PageHeader } from "../tab_read.js";
 import { ownedTab, pageHeader } from "../tab_read.js";
-import { blockCheck } from "./block.js";
+import { blockCheck, refuseLanded } from "./block.js";
 import { protectedCheck } from "./protected.js";
 import { landedSite, siteCheck } from "./site.js";
 import { stateCheck } from "./state.js";
@@ -177,10 +177,12 @@ export async function need(call: ToolCall, verdict: Verdict): Promise<void> {
   if (refusal !== null) throw thrown(refusal);
 }
 
-// The end of a read: the page header, from one read of the tab, after the rule for the site
-// where the call landed (spec 17.4, Site permission, item 11 (7)). It throws as need does.
+// The end of a read: the page header, from one read of the tab, after the rules for the block
+// lists and for the site where the call landed (spec 17.4, Site permission, item 11 (7), and
+// Policy files and block lists, item 13 (5)). It throws as need does.
 export async function landedPage(call: ToolCall, tabId: number): Promise<PageHeader> {
   const tab = await ownedTab(call.client, tabId);
+  refuseLanded(call, tab.url);
   await need(call, await landedSite(call, tab.url));
   return pageHeader(tab);
 }

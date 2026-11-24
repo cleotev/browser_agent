@@ -27,6 +27,7 @@ import {
   responseTo,
   retryHasNoResponse,
   sayHello,
+  sayLists,
   tabSets,
   tick,
   validateResult,
@@ -174,6 +175,49 @@ test("a complete of about:blank before the update does not end the wait for the 
   await flush();
 
   assert.deepEqual(responseTo(env.port, "open").result.page, { untrusted: true, url: SLOW_URL, title: TITLE });
+});
+
+// --- The block lists (#253; spec 17.4, Policy files and block lists, item 9)
+
+test("tab_open writes the session rules with its new tab after the join and before its load", async (t) => {
+  const { env, chrome } = await bootTabs(t);
+  await sayLists(env, { block: [{ host: "blocked.example", source: "user" }] });
+  const atLoad: any[] = [];
+  const update = chrome.tabs.update;
+  chrome.tabs.update = async (tabId: number, properties: { url?: string }) => {
+    if (properties.url !== undefined) atLoad.push(structuredClone(chrome.declarativeNetRequest.rules));
+    return update(tabId, properties);
+  };
+
+  const tabId = await startSlow(env, "open");
+
+  assert.equal(atLoad.length, 1);
+  assert.deepEqual(atLoad[0].map(({ condition }: any) => [condition.tabIds, condition.requestDomains]), [
+    [[tabId], ["passwords.google.com", "blocked.example"]],
+  ]);
+  chrome.finishLoad(tabId, { title: TITLE });
+  await flush();
+  assert.equal(responseTo(env.port, "open").ok, true);
+});
+
+test("a blocked load of the tab of a tab_open, as after a redirect, gives site_blocked with the source of the entry, and the tab stays in the set", async (t) => {
+  const { env, chrome } = await bootTabs(t);
+  await sayLists(env, { block: [{ host: "localhost:9001", source: "user" }] });
+  const tabId = await startSlow(env, "open");
+
+  // A rule stops the redirect, and the tab shows the blocked URL (J5).
+  const target = "http://localhost:9001/m22/plain-a.html";
+  chrome.fireBlocked(tabId, target);
+  chrome.finishLoad(tabId, { url: target });
+  await flush();
+
+  assert.deepEqual(responseTo(env.port, "open").error, {
+    code: "site_blocked",
+    message: "This site is blocked (source: user).",
+    fix: "Do not open this site. Tell the user that it is blocked.",
+    source: "user",
+  });
+  assert.deepEqual(tabSets(env)[CLIENT], [tabId]);
 });
 
 // --- D7 (spec 17.3, Dialogs, item 9): Page is on before the load
