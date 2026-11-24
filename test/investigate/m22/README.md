@@ -138,7 +138,12 @@ A debug snippet returns `{ok:true, records:{<id>:{...}}, fails:{<id>:[...]}, det
 
 ## Live runs
 
-None yet. The run of record adds its date, its commit, and its facts here.
+**2026-11-23, Chrome 158.0.8127.37, beside the real Chrome.** The run of record was `make investigate-m22` on commit 08aac88: the preflight passed, 9 rows `verified`, 3 rows `failed` (J2, J5, and J8, issues #283, #284, and #285), `END` passed, the real Downloads folder had the same names, and make exited 0 after 5 min 35 s. `records-m22.md` in this folder is the copy of its `records-m22.md`, and spec 17.4, "Investigation records", has the facts. Earlier runs of that day fixed the kit:
+
+- J8 got no result: the close of the last window ended the worker, so the read 5 s later never ran. Now the part reports first, closes the window in `next`, and an open step (`o:reopen`) reads the key in the worker of a new window from `scratch second`.
+- J9 read the Turnstile widget of the key `1x00000000000000000000AA` 1.5 s after the load, after the page had removed it. Now the part reads at each poll before the removal, and that read is a record with no pass rule.
+- J2 took the time of an act after the reply of the release, and a download can start before it (a `blob:` file, at -1 ms), and after the exit of `uidrive click-on` (-6 ms). Now the time of an act is its start (`t0` of `click`, `t_ms` of `ui-click`).
+- The paused item of J3: in two runs the pause came first and the item stayed in progress, and in four runs each file of 20 MiB was complete before the pause, also with a hold of its name in `onDeterminingFilename`. The part has no pass rule, so the record says which case came.
 
 # The rows
 
