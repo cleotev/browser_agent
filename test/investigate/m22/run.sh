@@ -593,7 +593,7 @@ inv22_panel_open() {
 # inv22_ui_click clicks one control of download.html with uidrive, as a person does, in
 # the front tab: the forms A to D of README.md, J2.
 inv22_ui_click() {
-  local key=$1 form=$2 name role=AXLink rc=0
+  local key=$1 form=$2 name role=AXLink rc=0 start
   case $form in
     a) name="Report A" ;;
     b) name="Report B" ;;
@@ -605,8 +605,11 @@ inv22_ui_click() {
       ;;
   esac
   cc2_activate || rc=$?
+  # The time of the act is its start, as for an act of the product: the download can
+  # start before uidrive exits.
+  start=$(inv22_ms)
   [ "$rc" != 0 ] || inv22_ui click-on --role "$role" --name "$name" || rc=$?
-  inv22_answer "$key" rc "$rc" t_ms "$(inv22_ms)"
+  inv22_answer "$key" rc "$rc" t_ms "$start" t_after "$(inv22_ms)"
 }
 
 # inv22_frame prints the frame of the first line of file $1 with the quoted text $2.

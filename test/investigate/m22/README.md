@@ -78,7 +78,7 @@ Some rows need an act that only the system can do: a key, a click as a person do
 | `shot` | image name | `uidrive shot` of the front window to `evidence/<name>.png` | `rc`, `file` |
 | `windows` | none | `uidrive windows` | `rows`, `above` (the rows above layer 0) |
 | `key-escape` | none | activate, then `uidrive key escape` | `rc` (3 is the focus guard) |
-| `ui-click` | `a` to `d` | activate, then `uidrive click-on` on "Report A", "Report B", "Report C" (links), or "Report D" (a button) of `download.html` | `rc`, `t_ms` (epoch ms after the click) |
+| `ui-click` | `a` to `d` | activate, then `uidrive click-on` on "Report A", "Report B", "Report C" (links), or "Report D" (a button) of `download.html` | `rc`, `t_ms` (epoch ms at the start of the click, the time of the act), `t_after` (after it) |
 | `cancel-bar` | none | `uidrive press --role AXButton --name Cancel`, the Cancel of the debugger bar, the first match when each window has one | `rc`, `t_ms` |
 | `log-has` | marker | The host and the path of each log line of the step whose path has the marker (letters, digits, dots, hyphens) | `lines` (JSON) |
 
@@ -365,7 +365,7 @@ Record: `J1` | D38, R1 | pause_a=<case>; pause_b=<case>; pause_c=<case>; pause_d
 
 Decision D37 and its stop rule (spec 17.4, Downloads, items 1 to 3, and 6.2.1.3), rulings R1 and R16. Owner #260. Page: `m22/download.html`, also with `?delay=8s`.
 
-1. **Attached** (`attached_<form>`). For each form A to D, a new tab, attached with the commands of a product attach (`Page.enable`, `Target.setAutoAttach` with `flatten`). A CDP click on the control. Is there a `Page.downloadWillBegin`, on which session, with which `url` and `frameId` (against the main frame of `Page.getFrameTree`)? The time from the event to `onCreated`, both `Date.now()` in the worker. The `url`, `finalUrl`, and `referrer` of the item. The join of D37: the items created within 2 s of the event whose `url` or `finalUrl` is the `url` of the event.
+1. **Attached** (`attached_<form>`). For each form A to D, a new tab, attached with the commands of a product attach (`Page.enable`, `Target.setAutoAttach` with `flatten`). A CDP click on the control. Is there a `Page.downloadWillBegin`, on which session, with which `url` and `frameId` (against the main frame of `Page.getFrameTree`)? The time from the event to `onCreated`, both `Date.now()` in the worker, and from the start of the click (the time of the act) to `onCreated`. The `url`, `finalUrl`, and `referrer` of the item. The join of D37: the items created within 2 s of the event whose `url` or `finalUrl` is the `url` of the event.
 2. **No debugger** (`plain_<form>`). For each form, a new window with the page, no attach, and the click of a person: `ui-click` of the shell help. No event can come. The fallback signal: the `referrer` or the `url` of the item has the origin of the tab, and `onCreated` comes within 10 s of the click.
 3. **The same file** (`same_file`). Two attached tabs (`?j2=same-1` and `?j2=same-2`) click "Report B" within 2 s. The events, the items, the join count of each event, and whether the `referrer` tells the two apart.
 4. **The fifth form** (R1). `Page.navigate` of an attached tab to `/download?name=report-navigate.txt`: the `errorText` of the reply, whether the event comes before or after the reply, the time to `onCreated`, and the status, the URL, and the title of the tab after it (`fifth_navigate`). The same with `chrome.tabs.update` on a second attached tab and `report-update.txt` (`fifth_update`).
@@ -436,10 +436,10 @@ Record: `J2` | D37, R1, R16 | attached_a=<case>; attached_b=<case>; attached_c=<
         `frame:${ev === null ? "none" : ev.params.frameId === main ? "main" : "other"}`,
         `name:${ev?.params.suggestedFilename ?? "none"}`,
         `dt:${ev !== null && made !== null ? `${made.t - ev.t}ms` : "none"}`, itemText(made), `join:${n}`,
-        `since_click:${made === null ? "none" : `${made.t - clicked.t}ms`}`,
+        `since_click:${made === null ? "none" : `${made.t - clicked.t0}ms`}`,
       ].join(",");
       await clean(made);
-      return { text, default_ok: ev !== null && session === "top" && n === 1, fallback_ok: fallbackOk(made, tabUrl, clicked.t), ev, made };
+      return { text, default_ok: ev !== null && session === "top" && n === 1, fallback_ok: fallbackOk(made, tabUrl, clicked.t0), ev, made };
     } finally {
       await inv22.closeTab(tabId);
     }
@@ -491,7 +491,7 @@ Record: `J2` | D37, R1, R16 | attached_a=<case>; attached_b=<case>; attached_c=<
       const tells = items.length === 2 && referrers[0] !== referrers[1] && referrers.every((r) => urls.includes(r));
       const text = [
         `events:${evs.length}`, `on:${evs.map((e) => (e.tab === one ? "tab1" : e.tab === two ? "tab2" : "other")).join("+") || "none"}`,
-        `items:${items.length}`, `join:${counts.join("/") || "none"}`, `apart_ms:${c2.t - c1.t}`, `referrer_tells:${inv22.yesNo(tells)}`,
+        `items:${items.length}`, `join:${counts.join("/") || "none"}`, `apart_ms:${c2.t0 - c1.t0}`, `referrer_tells:${inv22.yesNo(tells)}`,
       ].join(",");
       for (const e of items) await clean(e);
       return { text, ambiguous: counts.length !== 2 || counts.some((n) => n !== 1), counts };
@@ -569,11 +569,11 @@ Record: `J2` | D37, R1, R16 | attached_a=<case>; attached_b=<case>; attached_c=<
         made.item.referrer === tabUrl ? "click tab by referrer" : "",
         inv22.originOf(made.item.url ?? "") === inv22.originOf(tabUrl) ? "click tab by origin" : "",
       ].filter(Boolean).join("+") || "no tab";
-      const ok = fallbackOk(made, tabUrl, clicked.t);
+      const ok = fallbackOk(made, tabUrl, clicked.t0);
       const text = [
         `new_tab:${other === null ? "no" : "yes"}`, `target_event:${target === null ? "none" : "yes"}`, `stays:${stays}`,
         `event_session:${session}`, itemText(made), `names:${names}`,
-        `dt:${made === null ? "none" : `${made.t - clicked.t}ms`}`, `fallback:${inv22.yesNo(ok)}`,
+        `dt:${made === null ? "none" : `${made.t - clicked.t0}ms`}`, `fallback:${inv22.yesNo(ok)}`,
       ].join(",");
       await clean(made);
       return { text, fallback_ok: ok };
@@ -596,13 +596,13 @@ Record: `J2` | D37, R1, R16 | attached_a=<case>; attached_b=<case>; attached_c=<
       const made = await waitCreated(fromDl, (item) => isForm(item, "c"), 15000);
       await inv22.sleep(1000);
       const evs = willBegin(fromEv, (e) => e.tab === tabId);
-      const ok = fallbackOk(made, tabUrl, clicked.t);
+      const ok = fallbackOk(made, tabUrl, clicked.t0);
       const text = [
         `cancel:rc ${cancel.rc}`, `detach:${det?.reason ?? "none"}`,
         `detach_before_download:${det !== null && made !== null ? inv22.yesNo(det.t < made.t) : "unknown"}`,
         `event:${evs.length === 0 ? "none" : "yes"}`, itemText(made),
         `origin:${made === null ? "none" : inv22.yesNo(originMatch(made.item, tabUrl))}`,
-        `dt:${made === null ? "none" : `${made.t - clicked.t}ms`}`, `fallback:${inv22.yesNo(ok)}`,
+        `dt:${made === null ? "none" : `${made.t - clicked.t0}ms`}`, `fallback:${inv22.yesNo(ok)}`,
       ].join(",");
       await clean(made);
       return { text, fallback_ok: ok, linked: det === null };
@@ -670,7 +670,7 @@ Record: `J2` | D37, R1, R16 | attached_a=<case>; attached_b=<case>; attached_c=<
 
 Decision D38 and plan 5.2 (Held download, "Chrome quits"), and the download safety rule above. Owner #260. Page: `m22/download.html`.
 
-1. **path** (a normal start). A CDP click on "Report B" (one small file). `DownloadItem.filename` when Chrome has it, and `save-panel`. The item is declined, and the folder is listed. If the path is in the scratch home and no panel shows, a second download of 20 MiB (`/download?size=20971520`, named `report-quit-<n>.txt`) gets `chrome.downloads.pause` in `onCreated`, and the part reads it 1 s later. The pause can come after the last byte (the item is then complete), so a complete item is declined and the part tries again, at most 4 times, until an item stays in progress. It lists the folder. Chrome then gets `scratch stop`.
+1. **path** (a normal start). A CDP click on "Report B" (one small file). `DownloadItem.filename` when Chrome has it, and `save-panel`. The item is declined, and the folder is listed. If the path is in the scratch home and no panel shows, a second download of 20 MiB (`/download?size=20971520`, named `report-quit-<n>.txt`) gets `chrome.downloads.pause` in `onCreated`, and the part reads it 1 s later. A pause alone can come after the last byte of a loopback file (the item is then complete: a full run of 2026-11-23 saw this in four tries out of four), so the item also waits in `onDeterminingFilename` until its pause has its reply. A complete item is declined and the part tries again, at most 3 times, until an item stays in progress. It lists the folder. Chrome then gets `scratch stop`.
 2. **after** (a new normal start). `chrome.downloads.search` for `report-quit-`: the state, `paused`, `canResume`, the error, and the bytes. A list of the folder. Then the decline of the item, and a list again.
 3. **debug** (`j3_debug`, a debug Chrome). The same as the first half of **path**: the path of a small file and `save-panel`, with the prefix `debug_`.
 
@@ -735,23 +735,47 @@ Record: `J3` | D38, 5.2 | path=<path in the scratch home, or outside>; inside=<y
         record.quit_before = "not run: the download safety rule";
         return inv22.done("J3", record, fails, {});
       }
-      // The pause can come after the last byte, and then the item is complete. Each try has
-      // its own name, and a complete item is declined before the next try.
+      // A pause alone can come after the last byte of a loopback file, and the item is then
+      // complete (seen in the runs of this kit). So the item also waits in
+      // onDeterminingFilename until its pause has its reply: an item cannot complete before
+      // its name. A complete item is declined, and the part tries again, each try with its
+      // own name.
       const tries = [];
       let held = null;
-      for (let n = 1; n <= 4; n++) {
+      for (let n = 1; n <= 3; n++) {
         const name = `report-quit-${n}.txt`;
         let got = null;
+        // The pause comes at the first of the two events, so the name waits for it either way.
         const hold = (item) => {
           if (got === null && isNamed(item, name)) got = { id: item.id, pause: inv22.track(chrome.downloads.pause(item.id)) };
         };
+        const wait = (item, suggest) => {
+          if (!isNamed(item, name)) {
+            suggest();
+            return undefined;
+          }
+          hold(item);
+          const go = () => {
+            try {
+              suggest();
+            } catch {
+              // The item is gone.
+            }
+          };
+          got.pause.wait.then(go, go);
+          return true;
+        };
         chrome.downloads.onCreated.addListener(hold);
+        chrome.downloads.onDeterminingFilename.addListener(wait);
         try {
           await inv22.evalIn(t, `document.getElementById("dl-attachment").href = "/download?name=${name}&size=20971520"; true`);
           await inv22.clickSel(t, "#dl-attachment");
           for (const end = Date.now() + 10000; got === null && Date.now() < end;) await inv22.sleep(100);
+          if (got !== null) await inv22.within(got.pause, 5000);
+          await inv22.sleep(500);
         } finally {
           chrome.downloads.onCreated.removeListener(hold);
+          chrome.downloads.onDeterminingFilename.removeListener(wait);
         }
         if (got === null) throw new Error(`no download of ${name} in 10 s`);
         await inv22.within(got.pause, 5000);

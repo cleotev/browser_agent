@@ -184,13 +184,16 @@ const center = (target, selector) => evalIn(target, `(() => {
   return { x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width, h: r.height };
 })()`);
 
-// Input. A CDP click is the click of act.
+// Input. A CDP click is the click of act. t0 is the start of the click, the time of the
+// act for the fallback signal of D37: a download can start before the reply of the
+// release comes, and t is the time of that reply.
 const mouse = (target, type, x, y, extra = {}) => send(target, "Input.dispatchMouseEvent", { type, x, y, ...extra });
 const click = async (target, x, y, { button = "left", count = 1, limit = 5000 } = {}) => {
+  const t0 = Date.now();
   const move = await timed(mouse(target, "mouseMoved", x, y, { button: "none", buttons: 0 }), limit);
   const press = await timed(mouse(target, "mousePressed", x, y, { button, buttons: BUTTONS[button], clickCount: count }), limit);
   const release = await timed(mouse(target, "mouseReleased", x, y, { button, buttons: 0, clickCount: count }), limit);
-  return { move, press, release, t: Date.now() };
+  return { move, press, release, t0, t: Date.now() };
 };
 const clickSel = async (target, selector, options) => {
   const at = await center(target, selector);
