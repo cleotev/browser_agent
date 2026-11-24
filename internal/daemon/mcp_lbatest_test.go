@@ -146,8 +146,8 @@ func navigateFailed() proto.Error {
 }
 
 // TestMCPInitializeAndList: 14 tools with screenshots on, and 13 with them off
-// (spec 17.3, Screenshots, and spec 17.4, Requests and results). Each daemon runs in its own subtest, because each needs
-// its own root.
+// (spec 17.3, Screenshots, and spec 17.4, Requests and results). Each daemon runs
+// in its own subtest, because each needs its own root.
 func TestMCPInitializeAndList(t *testing.T) {
 	for _, tt := range []struct {
 		name     string

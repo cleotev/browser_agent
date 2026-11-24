@@ -177,7 +177,8 @@ func TestActionTableRefusals(t *testing.T) {
 }
 
 // TestWaitForUntilRefusals keeps the good forms of until. Its refusals are rows of
-// variantCases, which TestActionTableRefusals runs with their exact texts.
+// variantCases and m22Cases, which TestActionTableRefusals and TestM22Refusals run
+// with their exact texts.
 func TestWaitForUntilRefusals(t *testing.T) {
 	for _, body := range []string{`"until":"idle"`, `"until":"text","value":"Saved"`, `"until":"ref","value":"e5"`, `"timeout_ms":100,"until":"idle"`,
 		`"until":"user_done"`, `"timeout_ms":20000,"until":"user_done"`} {
@@ -189,11 +190,12 @@ func TestWaitForUntilRefusals(t *testing.T) {
 
 // TestVariantFixNamesItsFields: the fix of each row names, as whole words, the fields
 // of the row and the common fields, apart from the selector, and no other field of
-// the tool. A note in parentheses names no field: the one of type_secret says "the
-// key name", and key is a field of act.
+// the tool. Only the note of type_secret is left out, because it says "the key name",
+// and key is a field of act. Every other note still counts, so a field that a note
+// names wrongly still fails.
 func TestVariantFixNamesItsFields(t *testing.T) {
 	word := regexp.MustCompile(`[a-z_0-9]+`)
-	note := regexp.MustCompile(`\([^)]*\)`)
+	note := regexp.MustCompile(`\(the key name[^)]*\)`)
 	for _, vt := range []*variantTable{&actVariants, &untilVariants} {
 		def := toolNamed(t, vt.tool)
 		for i := range vt.rows {
