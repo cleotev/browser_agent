@@ -5,6 +5,7 @@ import { withCall } from "../cdp.js";
 import { landedPage } from "../checks/pipeline.js";
 import type { ToolHandler } from "../dispatch.js";
 import { ToolError } from "../dispatch.js";
+import { readMask } from "../secrets.js";
 import type { Filter } from "../tree.js";
 import { commitTree, pageItems, readTree, staleRefError } from "../tree.js";
 
@@ -36,7 +37,9 @@ function cursorOf(cursor: string | undefined): Cursor | undefined {
 
 // The commit and the cursor check come after the last await, so the items, the
 // generation, and the stored tree are of one table. A cursor of another generation
-// is stale (spec 17.3, Refs, item 3), also when the read gave the same generation.
+// is stale (spec 17.3, Refs, item 3), also when the read gave the same generation. The mask
+// of the tab is read before the commit (spec 17.4, Secrets, item 10): a node that this commit
+// finds empty or gone shows no value either way.
 export const readPage: ToolHandler = (call) =>
   withCall(call, async (session) => {
     const tabId = call.args.tab_id as number;
@@ -44,12 +47,12 @@ export const readPage: ToolHandler = (call) =>
     const maxItems = (call.args.max_items as number | undefined) ?? DEFAULT_MAX_ITEMS;
     const cursor = cursorOf(call.args.cursor as string | undefined); // Before any send.
     const read = await readTree(session, tabId);
-    const page = await landedPage(call, tabId);
+    const [page, mask] = await Promise.all([landedPage(call, tabId), readMask(tabId)]);
     const table = commitTree(tabId, read);
     if (cursor !== undefined && cursor.generation !== table.generation) {
       throw new ToolError({ ...staleRefError(), message: "The page changed since this cursor was made." });
     }
-    const { items, moreCursor } = pageItems(table, filter, cursor?.offset ?? 0, maxItems);
+    const { items, moreCursor } = pageItems(table, filter, cursor?.offset ?? 0, maxItems, mask);
     return {
       tab_id: tabId,
       page: { ...page, items },

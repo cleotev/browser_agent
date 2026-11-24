@@ -50,13 +50,15 @@ export type DetachReason = (typeof DETACH_REASONS)[number];
 export const DIALOG_TYPES = ["alert", "confirm", "prompt", "beforeunload"] as const;
 export type DialogType = (typeof DIALOG_TYPES)[number];
 
-// The actions of act (spec 17.3, Tool inputs). The daemon checks the args.
+// The actions of act (spec 17.3, Tool inputs, and 17.4, Requests and results). The daemon
+// checks the args.
 export const ACT_ACTIONS = [
   "click",
   "double_click",
   "right_click",
   "hover",
   "type",
+  "type_secret",
   "key",
   "scroll",
   "select",

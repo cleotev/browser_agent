@@ -15,6 +15,16 @@ function actionOf({ tool, args }: ToolCall): ActAction | undefined {
   return tool === "act" ? ACT_ACTIONS.find((listed) => listed === args.action) : undefined;
 }
 
+// The form of a key name of the secrets file (spec 17.4, Secrets, item 15; D55), as the daemon
+// checks `field` (keyNamePattern of internal/daemon/fields.go).
+const KEY_NAME = /^[A-Za-z0-9 _-]{1,40}$/;
+
+// The key name of a type_secret, for the row `act type_secret · Password` (plan 6.2, V2), and
+// only in that form, so the slot holds no other text. An entry never holds `secret`.
+function fieldOf(action: ActAction | undefined, { field }: Record<string, unknown>): string | undefined {
+  return action === "type_secret" && typeof field === "string" && KEY_NAME.test(field) ? field : undefined;
+}
+
 export function hostOf(url: unknown): string {
   if (typeof url !== "string") return "";
   try {
@@ -38,12 +48,14 @@ export function ringStart(
   now: number,
 ): CallEntry[] {
   const action = actionOf(call);
+  const field = fieldOf(action, call.args);
   const entry: CallEntry = {
     id: call.id,
     client: call.client,
     client_name: clients[call.client]?.client_name ?? UNKNOWN_CLIENT,
     tool: call.tool,
     ...(action === undefined ? {} : { action }),
+    ...(field === undefined ? {} : { field }),
     site: hostOf(call.args.url),
     started_at: now,
     ended_at: null,

@@ -226,11 +226,17 @@ export function maskNode(tabId: number, key: NodeKey): Promise<void> {
   );
 }
 
-// #259 calls it at a field that is empty, and at a full tree read of the frame that has no
-// node with the id (R7 (3)).
 export function unmaskNode(tabId: number, ...keys: NodeKey[]): Promise<void> {
+  return unmaskWhere(tabId, (stored) => keys.some((key) => sameKey(stored, key)));
+}
+
+// The masked nodes that `ends` takes go, in one step, so a mask that a type_secret writes
+// meanwhile cannot be lost between a read and a write. #259 runs it at each stored tree for a
+// field that is empty, and for a full tree read of the frame that has no node with the id
+// (R7 (3)).
+export function unmaskWhere(tabId: number, ends: (key: NodeKey) => boolean): Promise<void> {
   return changeTab(tabId, (entry) => {
-    const masked = entry.masked.filter((stored) => !keys.some((key) => sameKey(stored, key)));
+    const masked = entry.masked.filter((stored) => !ends(stored));
     return masked.length === entry.masked.length ? entry : { ...entry, masked };
   });
 }
@@ -252,10 +258,14 @@ function withHistoryMove(entry: TabSafety, historyMove: boolean): TabSafety {
 }
 
 // While it is true, #259 reads `***` for each textbox value of the tab, and screenshot
-// returns secret_visible (plan R7 (4)).
-export async function masksAllText(tabId: number): Promise<boolean> {
-  const { secret_typed: typed, history_move: moved } = await safetyOf(tabId);
+// returns secret_visible (plan R7 (4)). The mask of secrets.ts reads the entry once for its
+// masked nodes and this.
+export function masksAll({ secret_typed: typed, history_move: moved }: TabSafety): boolean {
   return typed === true && moved === true;
+}
+
+export async function masksAllText(tabId: number): Promise<boolean> {
+  return masksAll(await safetyOf(tabId));
 }
 
 // The flags of one document (A12, #257).

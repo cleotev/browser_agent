@@ -28,6 +28,7 @@ import {
   lostAfterBatch,
   NO_GROUP,
   type OpenOptions,
+  readFixture,
   request,
   responseTo,
   sayHello,
@@ -916,18 +917,18 @@ test("focus emulation goes off also on an error", async (t) => {
   assert.ok(sent(run).findIndex((entry) => entry.method === FOCUS && !entry.params.enabled) > sent(run).findIndex((entry) => entry.method === "DOM.getNodeForLocation"));
 });
 
-test("a stale ref gives stale_ref before focus emulation, and an action that is not in M2.1 has no handler", async (t) => {
+test("a stale ref gives stale_ref before focus emulation, and an action that the extension does not have has no handler", async (t) => {
   const run = await bootAct(t, basePage());
 
   const stale = await act(run, "stale", { action: "click", ref: "e9" });
-  const secret = await act(run, "secret", { action: "type_secret", ref: "e1" });
+  const pasted = await act(run, "paste", { action: "paste", ref: "e1" });
 
   assert.equal(stale.error.code, "stale_ref");
   assert.deepEqual(sent(run), []);
-  assert.deepEqual(secret.error, {
+  assert.deepEqual(pasted.error, {
     code: "cdp_error",
-    message: 'no handler for act action "type_secret"',
-    fix: "Use act with click, double_click, right_click, hover, type, key, scroll, select, drag, or dialog.",
+    message: 'no handler for act action "paste"',
+    fix: "Use act with click, double_click, right_click, hover, type, type_secret, key, scroll, select, drag, or dialog.",
     source: "builtin",
   });
 });
@@ -1972,10 +1973,11 @@ const KEY = "Input.dispatchKeyEvent";
 const INSERT = "Input.insertText";
 const FOCUS_NODE = "DOM.focus";
 const TYPE_ROW = [FOCUS_NODE, KEY, INSERT]; // The click row and these (spec 18.1).
+// The texts of spec 17.4, Secrets, item 14 (A10; #259), as the fixture of #241 has them.
 const USE_TYPE_SECRET = {
   code: "use_type_secret",
-  message: "The target is a password field.",
-  fix: "This is a password field. Ask the user to type the password.",
+  message: "This is a password field.",
+  fix: "Call `act` with `action: type_secret` and `field` set to the key name, for example `Password`.",
   source: "builtin",
 };
 
@@ -2153,13 +2155,14 @@ const PASSWORDS: [string, (run: Run) => Promise<object>][] = [
 ];
 
 for (const [name, target] of PASSWORDS) {
-  test(`UC26 a password field (${name}) gives use_type_secret with the exact fix, masked true, and no key event`, async (t) => {
+  test(`UC26 UC37 a password field (${name}) gives use_type_secret with the exact fix, masked true, and no key event`, async (t) => {
     const run = await bootType(t, fieldPage({ type: name === "type password" ? "password" : "text" }));
     await read(run);
 
     const response = await act(run, "secret", { action: "type", text: "hunter2", ...(await target(run)) });
 
     assert.deepEqual(response.error, USE_TYPE_SECRET);
+    assert.deepEqual(response.error, readFixture("response_error_use_type_secret.json").error, "the texts of the fixture");
     assert.equal(response.masked, true);
     assert.deepEqual(keyInput(run), []);
     assert.deepEqual(sent(run, FOCUS_NODE), []);

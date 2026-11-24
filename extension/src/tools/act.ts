@@ -5,7 +5,8 @@
 // focus emulation around the steps and the quiet wait, the protected check of a press after
 // the aim (spec 17.4, Protected actions; #255) and of Enter, Space, a newline, and a key with a
 // point (#256), and the result. This build has the mouse actions, type and key (#133), scroll,
-// select, and drag (#134), and dialog. A dialog ends every action at once (spec 17.3, Dialogs).
+// select, and drag (#134), dialog, and type_secret (#259). A dialog ends every action at once
+// (spec 17.3, Dialogs).
 
 import { checkCaptcha } from "../captcha.js";
 import type { CdpSession } from "../cdp.js";
@@ -28,7 +29,10 @@ import { newTabOf } from "../new_tab.js";
 import type { ItemState, ProtocolError } from "../proto.js";
 import type { QuietResult } from "../quiet.js";
 import type { TargetNode } from "../target.js";
+import { nodeKey } from "../target.js";
 import { quietLimit, quietMark, quietWait, runSteps, withDialog } from "../quiet.js";
+import { checkSites, isMasked, isPasswordKey, noSecretError, passwordKeyError, readMask, takeAttempt, takeSecret } from "../secrets.js";
+import { markSecretTyped, maskNode } from "../tab_safety.js";
 import type { Shot } from "../tab_state.js";
 import { frameOf, frameSession, hasFrameSessions, shotOf, stateOf } from "../tab_state.js";
 import { ownedTab, pageHeader } from "../tab_read.js";
@@ -49,8 +53,8 @@ export type ActStep = (session: CdpSession, call: ToolCall) => Promise<ActBody>;
 // type-ahead, so `script` never comes (the record of #134).
 type ActMethod = "fallback" | "keys";
 
-// A target after the checks that send nothing (targetOf). A ref has its node, role, and
-// states from the tree, and a point has none of them. `aim` runs inside focus emulation
+// A target after the checks that send nothing (targetOf). A ref has its node, role, states,
+// and frame from the tree, and a point has none of them. `aim` runs inside focus emulation
 // and gives the page point and the node there: the ref node, or the node of the hit
 // test of a point. `moved` is true when the aim scrolled the page.
 interface Target {
@@ -58,15 +62,18 @@ interface Target {
   role?: string;
   state?: readonly ItemState[];
   node?: NodeRef;
+  frameId?: string;
   aim(session: CdpSession): Promise<{ at: Point; node: TargetNode; moved: boolean }>;
 }
 
-// A ref after the checks that send nothing: the ref, and the checks of its frame.
+// A ref after the checks that send nothing: the ref, and the checks of its frame. `frameId` is
+// the frame of a node below the top document, for the site keys of secret_site (#259).
 interface RefTarget {
   ref: string;
   role: string;
   state: readonly ItemState[];
   node: NodeRef;
+  frameId?: string;
 }
 
 function disabledError(ref: string): ProtocolError {
@@ -152,10 +159,19 @@ async function targetOf(call: ToolCall, args: Record<string, unknown>, { checkDi
   };
 }
 
-async function refTarget(call: ToolCall, ref: string): Promise<RefTarget> {
+// The ref of the stored tree (stale_ref), then the guard and the site of its frame. secret_site
+// runs the same checks as the act after it (spec 17.4, Secrets, item 2).
+export async function refTarget(call: ToolCall, ref: string): Promise<RefTarget> {
   const target = resolveRef(call.args.tab_id as number, ref);
   await checkFrame(call, target.frameId);
-  return { ref, role: target.role, state: target.state, node: { sessionId: target.sessionId, backendNodeId: target.backendNodeId } };
+  const { frameId } = target;
+  return {
+    ref,
+    role: target.role,
+    state: target.state,
+    node: { sessionId: target.sessionId, backendNodeId: target.backendNodeId },
+    ...(frameId === undefined ? {} : { frameId }),
+  };
 }
 
 // The frames of the node at a point that get a frame site: the root of its frame session,
@@ -208,7 +224,8 @@ async function wheelGoesOn(session: CdpSession, call: ToolCall, at: Point): Prom
 // shows no items and no `more_cursor` (R6): the header keeps its URL and title, and the
 // next read asks. A page on a blocked site gives site_blocked (spec 17.4, Policy files and
 // block lists, item 13 (5)). A changed page gets the CAPTCHA check on its stored tree, and a
-// match starts the handover inside this call, with no change to the result (D62).
+// match starts the handover inside this call, with no change to the result (D62). The items
+// show a masked field as `***` (spec 17.4, Secrets, item 10).
 export async function actResult(call: ToolCall, tabId: number, quiet: QuietResult, method?: ActMethod): Promise<ActBody> {
   const table = quiet.pageChanged ? tableOf(tabId) : undefined;
   if (quiet.pageChanged && table === undefined) throw new ToolError(detachedError(tabId));
@@ -217,7 +234,7 @@ export async function actResult(call: ToolCall, tabId: number, quiet: QuietResul
   refuseLanded(call, tab.url);
   if (quiet.pageChanged) await checkCaptcha(tabId, call.client);
   const shown = table !== undefined && (await landedOk(call, tab.url));
-  const listed = shown ? pageItems(table, "interactive", 0, ACT_ITEMS) : undefined;
+  const listed = shown ? pageItems(table, "interactive", 0, ACT_ITEMS, await readMask(tabId)) : undefined;
   const header = pageHeader(tab);
   const { dialog } = quiet;
   const pageDialog =
@@ -273,12 +290,12 @@ function nameOf(target: Target): string {
   return target.ref ?? "The node at the point";
 }
 
-// D33 (spec 17.3, Type and key, item 1).
+// D33 (spec 17.3, Type and key, item 1), with the texts of spec 17.4, Secrets, item 14 (A10).
 function useTypeSecretError(): ProtocolError {
   return {
     code: "use_type_secret",
-    message: "The target is a password field.",
-    fix: "This is a password field. Ask the user to type the password.",
+    message: "This is a password field.",
+    fix: "Call `act` with `action: type_secret` and `field` set to the key name, for example `Password`.",
     source: "builtin",
   };
 }
@@ -336,18 +353,20 @@ const NOT_TEXT_TYPES = new Set([
 // was for one. A point has the tree state of its hit node, as a ref has its own. A
 // text field is a text INPUT, a TEXTAREA, or a node with contenteditable. A field is
 // disabled or read only by the tree state, and a text INPUT or a TEXTAREA also by its
-// DOM attribute.
-async function checkField(session: CdpSession, call: ToolCall, target: Target, node: NodeRef): Promise<void> {
+// DOM attribute. With `secret` (type_secret, #259) a password field passes as a text INPUT,
+// and the check gives true for it.
+async function checkField(session: CdpSession, call: ToolCall, target: Target, node: NodeRef, secret = false): Promise<boolean> {
   const tabId = call.args.tab_id as number;
   const described = await describe(session, tabId, node);
   const tag = text(described.nodeName).toUpperCase();
   const types = attributesOf(described, "type").map((type) => type.toLowerCase());
-  if (tag === "INPUT" && types.includes("password")) {
+  const password = tag === "INPUT" && types.includes("password");
+  if (password && !secret) {
     call.masked = true;
     throw new ToolError(useTypeSecretError());
   }
   const state = target.state ?? rowOf(tabId, node.sessionId, node.backendNodeId)?.state ?? [];
-  const formField = (tag === "INPUT" && !types.some((type) => NOT_TEXT_TYPES.has(type))) || tag === "TEXTAREA";
+  const formField = password || (tag === "INPUT" && !types.some((type) => NOT_TEXT_TYPES.has(type))) || tag === "TEXTAREA";
   if (state.includes("disabled") || (formField && attributeOf(described, "disabled") !== undefined)) {
     throw new ToolError(disabledError(nameOf(target)));
   }
@@ -359,6 +378,7 @@ async function checkField(session: CdpSession, call: ToolCall, target: Target, n
   if (state.includes("readonly") || (formField && attributeOf(described, "readonly") !== undefined)) {
     throw new ToolError(readOnlyError(nameOf(target)));
   }
+  return password;
 }
 
 // DOM.focus goes to the session of the node, and the key events after it to the top
@@ -391,6 +411,36 @@ const typeAction: ActStep = async (session, call) => {
       await clickAt(session, tabId, at);
     }
     await typeText(session, tabId, value);
+  });
+};
+
+// type_secret (spec 17.4, Secrets, items 2, 5 to 12; plan 5.1, the order of #259): `secret`
+// leaves the args first. Then the ref and the checks of its frame (stale_ref, the guard, the
+// frame site), and both site keys again against the site of the secret, before any command
+// (secret_site_mismatch). In the steps: the field checks of type, where a password field passes,
+// and the rule for a password key (R7 (1)), then the aim (covered). Right before the first key:
+// the attempt of a password field (secret_attempts, A8), the masked node, and secret_typed (R7
+// (4)), so no read sees the value before the record. Then DOM.focus and the keys of the value.
+// The result is the normal act form (D50), whose items show the field as `***`. The rule
+// ask_each ran in the step `protected` of the pipeline, on the grant of secret_site (A2).
+const typeSecretAction: ActStep = async (session, call) => {
+  const tabId = call.args.tab_id as number;
+  const secret = takeSecret(call);
+  if (secret === null) throw new ToolError(noSecretError());
+  // type_secret takes a ref only (the daemon checks it), so a missing one is stale.
+  const target = await targetOf(call, { ref: text(call.args.ref) }, { checkDisabled: false });
+  await checkSites(tabId, target.frameId, secret);
+  const passwordKey = isPasswordKey(text(call.args.field));
+  const node = target.node!;
+  return actOn(session, call, async () => {
+    const password = await checkField(session, call, target, node, true);
+    if (passwordKey && !password && !(await isMasked(tabId, node))) throw new ToolError(passwordKeyError());
+    await target.aim(session);
+    if (password) await takeAttempt(secret.site);
+    await maskNode(tabId, nodeKey(tabId, node.sessionId, node.backendNodeId));
+    await markSecretTyped(tabId);
+    await focusNode(session, tabId, node);
+    await typeText(session, tabId, secret.value);
   });
 };
 
@@ -713,6 +763,7 @@ const ACTIONS: Record<string, ActStep> = {
   right_click: mouseAction("right", 1),
   hover: mouseAction("left", 0),
   type: typeAction,
+  type_secret: typeSecretAction,
   key: keyAction,
   scroll: scrollAction,
   select: selectAction,

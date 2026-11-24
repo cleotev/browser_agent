@@ -52,6 +52,19 @@ const VALUE_ROLES = new Set<string>(["textbox", "searchbox", "combobox", "spinbu
 
 export type Filter = "interactive" | "all";
 
+// The read-back mask of a tab (spec 17.4, Secrets, items 10 to 12; A9), which secrets.ts builds
+// from tab_safety for each reader of the tree. `node` names a masked node by its session and its
+// backend node id. `all` masks each text field of the tab, after a history move (plan R7 (4)).
+// A masked node shows MASK in place of its value, and each node under it shows MASK in place of
+// its name, because the text inside a field is the name of a text node under the field.
+export interface ReadMask {
+  node(sessionId: string | undefined, backendNodeId: number): boolean;
+  all: boolean;
+}
+
+export const NO_MASK: ReadMask = { node: () => false, all: false };
+export const MASK = "***";
+
 // One read of Accessibility.getFullAXTree: the top session with no fields, a frame
 // session, or a same-process frame (#164), which has a `frameId` that is not the root
 // of its session and reads with the `frameId` parameter in that session.
@@ -85,8 +98,9 @@ export interface UnitTree extends ReadUnit {
   nodes: readonly AXNode[];
 }
 
-// One kept node. `interactive` and `url` stay in the extension: `url` is for the
-// link_click match of #137.
+// One kept node. `interactive`, `url`, and `fields` stay in the extension: `url` is for the
+// link_click match of #137, and `fields` holds the backend node ids of the text fields above
+// the node in its unit, nearest last, for the mask (#259).
 export interface Row {
   ref: string;
   role: string;
@@ -100,6 +114,7 @@ export interface Row {
   state: readonly ItemState[];
   value?: string;
   url?: string;
+  fields?: readonly number[];
 }
 
 // The nodes of one read, before the walk. The quiet wait compares only these, so it
@@ -140,7 +155,7 @@ export interface PageMatch {
   frame?: string;
 }
 
-export type RefTarget = Omit<Row, "interactive" | "loaderId" | "value" | "url">;
+export type RefTarget = Omit<Row, "interactive" | "loaderId" | "value" | "url" | "fields">;
 
 // For each tab while the worker runs: the last generation, the last ref number, and
 // the frame tags. A reset keeps them, so an old ref or cursor never matches a later
@@ -188,6 +203,19 @@ interface Carrier {
   value: string;
 }
 
+// A field that can hold typed text: a node with a field role, or a node of an editable region,
+// such as a contenteditable <div>, which Chrome gives the role `generic` and the property
+// `editable` (the Chrome 156 capture in test/fixtures/ax_contenteditable.json).
+function isTextField(node: AXNode): boolean {
+  const editable = propertyOf(node, "editable");
+  return VALUE_ROLES.has(text(node.role?.value)) || (typeof editable === "string" && editable !== "");
+}
+
+// A role whose row shows the value of the field (the empty rule of a masked node, #259).
+export function holdsValue(role: string): boolean {
+  return VALUE_ROLES.has(role);
+}
+
 function isKept(node: AXNode, role: string, name: string, carrier: Carrier | undefined): boolean {
   if (node.ignored || typeof node.backendDOMNodeId !== "number") return false;
   if (INTERACTIVE.has(role)) return true;
@@ -200,16 +228,17 @@ function isKept(node: AXNode, role: string, name: string, carrier: Carrier | und
 // copies the text of a button, a link, or a heading into its name, so that text is
 // left out. The walk is the one of page_text: `nodes` is not in page order, so the
 // child ids give it, on an explicit stack, into ignored nodes and past missing
-// children. `seen` keeps a malformed tree from looping. It stops at the cap.
+// children. `seen` keeps a malformed tree from looping. It stops at the cap. Each entry
+// carries the text fields above it (`fields`), which a child shares until a field adds itself.
 function walk(unit: UnitTree, kept: Omit<Row, "ref">[]): void {
   const { nodes, ...place } = unit; // A unit has no key with an undefined value.
   const root = rootOf(nodes);
   if (root === undefined) return;
   const byId = new Map(nodes.map((node) => [node.nodeId, node]));
   const seen = new Set<string>();
-  const stack: { node: AXNode; carrier?: Carrier }[] = [{ node: root }];
+  const stack: { node: AXNode; carrier?: Carrier; fields: readonly number[] }[] = [{ node: root, fields: [] }];
   for (let entry = stack.pop(); entry !== undefined && kept.length < REF_LIMIT; entry = stack.pop()) {
-    const { node, carrier } = entry;
+    const { node, carrier, fields } = entry;
     if (seen.has(node.nodeId)) continue;
     seen.add(node.nodeId);
     const role = text(node.role?.value);
@@ -227,14 +256,17 @@ function walk(unit: UnitTree, kept: Omit<Row, "ref">[]): void {
         state: statesOf(node),
         ...(value === "" ? {} : { value: cutValue(value) }),
         ...(typeof url === "string" ? { url } : {}),
+        ...(fields.length === 0 ? {} : { fields }),
       });
     }
     const carries = !isRoot && !node.ignored && (name.trim() !== "" || value !== "");
     const next = carries ? { name, value } : carrier;
+    const backend = node.backendDOMNodeId;
+    const below = !isRoot && typeof backend === "number" && isTextField(node) ? [...fields, backend] : fields;
     const childIds = node.childIds ?? [];
     for (let index = childIds.length - 1; index >= 0; index--) {
       const child = byId.get(childIds[index]);
-      if (child !== undefined) stack.push({ node: child, carrier: next });
+      if (child !== undefined) stack.push({ node: child, carrier: next, fields: below });
     }
   }
 }
@@ -473,37 +505,97 @@ export function freshTable(tabId: number): RefTable | undefined {
   return table.events === state.frameEvents && sameFrames(state, table) ? table : undefined;
 }
 
+// The value of a row as a reader shows it: MASK for a masked node, and for each row with a
+// value under `all`.
+function shownValue(row: Row, mask: ReadMask): string | undefined {
+  if (row.value === undefined) return undefined;
+  return mask.all || mask.node(row.sessionId, row.backendNodeId) ? MASK : row.value;
+}
+
+// The name of a row as a reader shows it: MASK under a masked node, and under each text field
+// with `all`. The row of the masked node keeps its own name, the label of the field.
+function shownName(row: Row, mask: ReadMask): string {
+  const fields = row.fields ?? [];
+  if (fields.length === 0) return row.name;
+  return mask.all || fields.some((id) => mask.node(row.sessionId, id)) ? MASK : row.name;
+}
+
 // filter interactive shows the rows of item 6 with the refs of filter all, so its refs
-// can have gaps (spec 16).
+// can have gaps (spec 16). The mask holds for each item (spec 17.4, Secrets, item 10).
 export function pageItems(
   table: RefTable,
   filter: Filter,
   offset: number,
   max: number,
+  mask: ReadMask = NO_MASK,
 ): { items: PageItem[]; moreCursor?: string } {
   const rows = filter === "all" ? table.rows : table.rows.filter((row) => row.interactive);
-  const items = rows.slice(offset, offset + max).map(({ ref, role, name, value, state, frame }) => ({
-    ref,
-    role,
-    name,
-    ...(value === undefined ? {} : { value }),
-    ...(state.length === 0 ? {} : { state: [...state] }),
-    ...(frame === undefined ? {} : { frame }),
-  }));
+  const items = rows.slice(offset, offset + max).map((row) => {
+    const { ref, role, state, frame } = row;
+    const value = shownValue(row, mask);
+    return {
+      ref,
+      role,
+      name: shownName(row, mask),
+      ...(value === undefined ? {} : { value }),
+      ...(state.length === 0 ? {} : { state: [...state] }),
+      ...(frame === undefined ? {} : { frame }),
+    };
+  });
   const end = offset + max;
   return end < rows.length ? { items, moreCursor: `g${table.generation}:${end}` } : { items };
 }
 
 // A part of the name, in page order. toLowerCase is the whole case rule. It stops at
-// `max`, so a find on a big stored tree reads only as far as it needs.
-export function findMatches(table: RefTable, query: string, max: number): PageMatch[] {
+// `max`, so a find on a big stored tree reads only as far as it needs. A name under a masked
+// node reads MASK, so the typed text gives no match (A9).
+export function findMatches(table: RefTable, query: string, max: number, mask: ReadMask = NO_MASK): PageMatch[] {
   const needle = query.toLowerCase();
   const matches: PageMatch[] = [];
-  for (const { ref, role, name, frame } of table.rows) {
+  for (const row of table.rows) {
     if (matches.length === max) break;
+    const { ref, role, frame } = row;
+    const name = shownName(row, mask);
     if (name.toLowerCase().includes(needle)) matches.push({ ref, role, name, ...(frame === undefined ? {} : { frame }) });
   }
   return matches;
+}
+
+// The node ids of one read unit under a masked node, or under any text field with `all`, by
+// their parent ids, for a check that reads every node (wait_for with `text`, A9). The root of a
+// document is no field, so a page in design mode is not all under one. A malformed tree with a
+// parent loop ends at the length of the unit.
+export function underMask(unit: Pick<UnitTree, "sessionId" | "nodes">, mask: ReadMask): ReadonlySet<string> {
+  const under = new Set<string>();
+  if (mask === NO_MASK) return under;
+  const byId = new Map(unit.nodes.map((node) => [node.nodeId, node]));
+  const masks = (node: AXNode): boolean => {
+    const backend = node.backendDOMNodeId;
+    if (node.parentId === undefined || typeof backend !== "number") return false;
+    return mask.node(unit.sessionId, backend) || (mask.all && isTextField(node));
+  };
+  const known = new Map<string, boolean>();
+  for (const start of unit.nodes) {
+    const path: string[] = [];
+    let result = false;
+    for (let node: AXNode | undefined = start; node !== undefined && path.length <= unit.nodes.length; ) {
+      const seen = known.get(node.nodeId);
+      if (seen !== undefined) {
+        result = seen;
+        break;
+      }
+      path.push(node.nodeId);
+      const parent: AXNode | undefined = node.parentId === undefined ? undefined : byId.get(node.parentId);
+      if (parent !== undefined && masks(parent)) {
+        result = true;
+        break;
+      }
+      node = parent;
+    }
+    for (const id of path) known.set(id, result);
+    if (result) under.add(start.nodeId);
+  }
+  return under;
 }
 
 // The session and the frame of a row are still the ones that it was read in. A frame
@@ -531,7 +623,7 @@ export function resolveRef(tabId: number, ref: string): RefTarget {
   if (state === undefined || row === undefined) throw new ToolError(staleRefError());
   if (!inPlace(state, row)) throw new ToolError(staleSessionError());
   if (row.loaderId !== loaderIn(state, row.frameId)) throw new ToolError(staleRefError());
-  const { interactive, loaderId, value, url, ...target } = row; // A row has no undefined key.
+  const { interactive, loaderId, value, url, fields, ...target } = row; // A row has no undefined key.
   return target;
 }
 

@@ -21,22 +21,27 @@ import { endHandover } from "../handover.js";
 import { boxOf } from "../locate.js";
 import type { TreeCheck } from "../quiet.js";
 import { pollTree, QUIET_PERIOD_MS, quietAfter, sleep } from "../quiet.js";
+import { readMask } from "../secrets.js";
 import { safetyOf } from "../tab_safety.js";
 import { loaderIn, stateOf } from "../tab_state.js";
-import type { RefTarget } from "../tree.js";
-import { commitTree, framePresent, generationOf, keptOf, readNodes, resolveRef, statesOf } from "../tree.js";
+import type { ReadMask, RefTarget } from "../tree.js";
+import { MASK, commitTree, framePresent, generationOf, keptOf, readNodes, resolveRef, statesOf, underMask } from "../tree.js";
 
 const DEFAULT_TIMEOUT_MS = 20_000;
 // `text` is met by a name of a node that is not ignored, with case. The name of a
 // static text node is its text. The root of a document is left out, because its name
-// is the title, which is not text of the page (the result header has the title).
-function textCheck(value: string): TreeCheck {
+// is the title, which is not text of the page (the result header has the title). A node
+// under a masked node reads `***`, so `met` cannot confirm a guessed value (spec 17.4,
+// Secrets, item 10; A9).
+function textCheck(value: string, mask: ReadMask): TreeCheck {
   return (read) =>
-    read.units.some((unit) =>
-      unit.nodes.some(
-        (node) => node.parentId !== undefined && !node.ignored && text(node.name?.value).includes(value),
-      ),
-    );
+    read.units.some((unit) => {
+      const masked = underMask(unit, mask);
+      return unit.nodes.some((node) => {
+        if (node.parentId === undefined || node.ignored) return false;
+        return (masked.has(node.nodeId) ? MASK : text(node.name?.value)).includes(value);
+      });
+    });
 }
 
 // The box of a wait_for ref: the border box of act (#131), with a width and a height
@@ -75,12 +80,13 @@ function refCheck(session: CdpSession, tabId: number, target: RefTarget, loaderI
 // The check of `until`. The ref resolves here, before focus emulation (spec 17.3, Order
 // in the extension). `idle` is met by the quiet rule, and its limit is `timeout_ms`, as
 // for text and ref (UC19; decision of 2026-11-17, #132): the quiet limit of an action
-// would end a wait on a busy page at 1.5 s, and a quiet_ms of 0 would never meet it.
-function checkOf(call: ToolCall, session: CdpSession, tabId: number): TreeCheck {
+// would end a wait on a busy page at 1.5 s, and a quiet_ms of 0 would never meet it. The
+// mask of `text` is read once, before the wait.
+async function checkOf(call: ToolCall, session: CdpSession, tabId: number): Promise<TreeCheck> {
   const value = text(call.args.value);
   switch (call.args.until) {
     case "text":
-      return textCheck(value);
+      return textCheck(value, await readMask(tabId));
     case "ref": {
       const target = resolveRef(tabId, value);
       const loaderId = loaderIn(stateOf(tabId)!, target.frameId); // resolveRef found the state.
@@ -164,7 +170,7 @@ async function waitUserDone(call: ToolCall): Promise<ToolResult> {
 const waitTree: ToolHandler = (call) =>
   withCall(call, async (session) => {
     const tabId = call.args.tab_id as number;
-    const check = checkOf(call, session, tabId);
+    const check = await checkOf(call, session, tabId);
     const limitMs = (call.args.timeout_ms as number | undefined) ?? DEFAULT_TIMEOUT_MS;
     const start = Date.now();
     const { polled, waited } = await session.withFocus(tabId, async () => {
