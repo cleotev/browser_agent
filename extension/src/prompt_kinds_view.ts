@@ -6,7 +6,7 @@
 // textContent.
 
 import type { Category, ErrorSource, PromptChoice, PromptRule } from "./proto.js";
-import { block, button, buttonRow, CATEGORY_NAMES, cutText, TEXT_MAX, textElement } from "./prompt_view.js";
+import { block, button, buttonRow, CATEGORY_NAMES, cutText, TEXT_MAX, textElement } from "./view_parts.js";
 import { warnLine } from "./stop_view.js";
 
 // The place of a prompt in the queue of open prompts, or null with no queue.

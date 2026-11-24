@@ -11,7 +11,7 @@ import {
   renderSitePrompt,
   renderTabPicker,
 } from "../dist/prompt_kinds_view.js";
-import { cutText } from "../dist/prompt_view.js";
+import { cutText } from "../dist/view_parts.js";
 import { FakeDocument, type FakeElement, find, findAll, shape, textsOf } from "./fake_dom.ts";
 
 const CLAUDE = { client_name: "Claude Code", client_path: "/opt/homebrew/bin/claude" };

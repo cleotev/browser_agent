@@ -74,9 +74,16 @@ const call = (id: string, extra: object = {}) => ({
   ...extra,
 });
 
-const panelPrompt = (extra: object = {}) => ({
-  label: "Work",
-  profile_directory: "Profile 1",
+// A bind record on the panel of the first window (spec 17.4, Storage). `label` and
+// `profile_directory` go into `show`.
+const panelPrompt = ({ label = "Work", profile_directory = "Profile 1", ...extra }: Record<string, unknown> = {}) => ({
+  id: "prompt-1",
+  kind: "bind",
+  key: "bind:browser",
+  opened_at: 0,
+  rules: [],
+  source: "builtin",
+  show: { label, profile_directory },
   waiters: [{ client: CLIENT, client_name: "hermes", client_path: "/bin/hermes" }],
   surface: "panel",
   panel_window_id: FIRST_WINDOW,

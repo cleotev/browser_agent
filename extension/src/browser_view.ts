@@ -3,7 +3,7 @@
 // keeps its own state, so a repaint of stored state never rebuilds a field that the
 // person edits. All page and client strings go through textContent or a text node.
 
-import { block, button, buttonRow, RECORD_NOTE, termRow, textElement } from "./prompt_view.js";
+import { block, button, buttonRow, RECORD_NOTE, termRow, textElement } from "./view_parts.js";
 import type { Profile } from "./proto.js";
 import type { BindPickMessage, Clients } from "./store.js";
 import { labelOk } from "./store.js";

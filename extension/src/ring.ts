@@ -2,8 +2,9 @@
 // never the path, the query, or the args.
 
 import type { CallEvent, ToolCall } from "./dispatch.js";
-import type { ActAction, ResponseError, ResponseOk } from "./proto.js";
+import type { ActAction, ProtocolError, ResponseError, ResponseOk, ResponsePrompt } from "./proto.js";
 import { ACT_ACTIONS } from "./proto.js";
+import type { PromptOutcome } from "./prompts.js";
 import type { CallEntry, Clients } from "./store.js";
 import { UNKNOWN_CLIENT, updateRing } from "./store.js";
 
@@ -52,18 +53,33 @@ export function ringStart(
   return [...ring, entry].slice(-RING_SIZE);
 }
 
-// Only a running entry matches, so a flight timer that outlives its link cannot
-// turn `lost` back, and an evicted call changes nothing.
+// An entry that has no end yet: a call that runs, or a call that waits on its prompt.
+function isOpen({ status }: CallEntry): boolean {
+  return status === "running" || status === "waiting";
+}
+
+function ended(entry: CallEntry, status: "error" | "lost", code: string | null, now: number): CallEntry {
+  const { prompt: _, ...rest } = entry;
+  return { ...rest, status, ended_at: now, code };
+}
+
+// Only an open entry matches, so a flight timer that outlives its link cannot turn `lost`
+// back, and an evicted call changes nothing. A response with `ok: false` and `prompt` has
+// no error: its entry waits on the prompt, and the end of the prompt ends it (spec 17.4,
+// Teardown and failure, the row "Log row waiting").
 export function ringEnd(
   ring: CallEntry[],
   call: ToolCall,
-  response: ResponseOk | ResponseError,
+  response: ResponseOk | ResponseError | ResponsePrompt,
   now: number,
 ): CallEntry[] {
   const index = ring.findIndex(
-    (entry) => entry.id === call.id && entry.client === call.client && entry.status === "running",
+    (entry) => entry.id === call.id && entry.client === call.client && isOpen(entry),
   );
   if (index === -1) return ring;
+  if (!response.ok && "prompt" in response) {
+    return ring.with(index, { ...ring[index], status: "waiting", prompt: response.prompt.id });
+  }
   return ring.with(index, {
     ...ring[index],
     site: pageHost(response) || ring[index].site,
@@ -73,11 +89,33 @@ export function ringEnd(
   });
 }
 
+// An end with no event: a worker start and a port loss end each open entry (R17).
 export function ringLost(ring: CallEntry[], now: number): CallEntry[] {
-  if (!ring.some((entry) => entry.status === "running")) return ring;
-  return ring.map((entry) =>
-    entry.status === "running" ? { ...entry, status: "lost", ended_at: now } : entry,
-  );
+  if (!ring.some(isOpen)) return ring;
+  return ring.map((entry) => (isOpen(entry) ? ended(entry, "lost", null, now) : entry));
+}
+
+// The end of a prompt with its event. After an allow its waiting entries leave the ring,
+// because the second send writes its own entry. Each other end gives the code of the error
+// of the event.
+export function ringPromptEnd(
+  ring: CallEntry[],
+  prompt: string,
+  answer: PromptOutcome["answer"],
+  code: string | null,
+  now: number,
+): CallEntry[] {
+  const waits = (entry: CallEntry): boolean => entry.status === "waiting" && entry.prompt === prompt;
+  if (!ring.some(waits)) return ring;
+  if (answer === "allow") return ring.filter((entry) => !waits(entry));
+  return ring.map((entry) => (waits(entry) ? ended(entry, "error", code, now) : entry));
+}
+
+// A client_gone withdraw ends the waiting entries of the client with no event (R17).
+export function ringClientLost(ring: CallEntry[], client: string, now: number): CallEntry[] {
+  const waits = (entry: CallEntry): boolean => entry.status === "waiting" && entry.client === client;
+  if (!ring.some(waits)) return ring;
+  return ring.map((entry) => (waits(entry) ? ended(entry, "lost", null, now) : entry));
 }
 
 // Dispatch does not wait for this, so a failed ring write cannot stop a call.
@@ -94,4 +132,14 @@ export async function recordCall(event: CallEvent): Promise<void> {
 export function markCallsLost(): Promise<void> {
   const now = Date.now();
   return updateRing((ring) => ringLost(ring, now));
+}
+
+export function endPromptCalls(prompt: string, answer: PromptOutcome["answer"], error?: ProtocolError): Promise<void> {
+  const now = Date.now();
+  return updateRing((ring) => ringPromptEnd(ring, prompt, answer, error?.code ?? null, now));
+}
+
+export function markClientLost(client: string): Promise<void> {
+  const now = Date.now();
+  return updateRing((ring) => ringClientLost(ring, client, now));
 }

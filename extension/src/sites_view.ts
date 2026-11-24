@@ -4,7 +4,7 @@
 // store did with it. Every string goes through textContent.
 
 import type { Category } from "./proto.js";
-import { block, button, CATEGORY_NAMES, textElement } from "./prompt_view.js";
+import { block, button, CATEGORY_NAMES, textElement } from "./view_parts.js";
 import type { CategoryStateValue } from "./store.js";
 
 export interface SavedSite {

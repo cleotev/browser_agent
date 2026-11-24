@@ -3,6 +3,7 @@
 
 import { handleStorageChange, refreshBadge } from "./badge.js";
 import { detachAll, handleDetach, handleEvent, onResetTab, resetTab, stampCall } from "./cdp.js";
+import { runChecks } from "./checks/pipeline.js";
 import { dropDialogMark, onDialogOpen, onMarkChange } from "./dialog.js";
 import {
   endForDialog,
@@ -11,12 +12,13 @@ import {
   onCall,
   onClientGone,
   onClientUpdate,
+  registerChecks,
   registerControl,
   registerTool,
   unknownTabError,
 } from "./dispatch.js";
 import { dropClient, handleTabUpdated, orphanGroups, retitleGroups } from "./group.js";
-import { dropTab, forgetLosses } from "./group_lost.js";
+import { dropTab, forgetLosses, onTabDropped } from "./group_lost.js";
 import { dropInput } from "./input.js";
 import { dropKeys } from "./keys.js";
 import { showMarkRow } from "./mark_row.js";
@@ -30,14 +32,17 @@ import {
 } from "./native.js";
 import { handleNavigationTarget, handleTabCreated } from "./new_tab.js";
 import {
+  dropTabWaiters,
   handleBindPrompt,
   handlePanelConnect,
   handlePromptMessage,
   handleWindowRemoved,
+  moveWaiters,
   recheckPrompts,
+  teardownPrompts,
   withdrawClient,
 } from "./prompt_router.js";
-import { handleReplaced } from "./replace.js";
+import { handleReplaced, onTabReplaced } from "./replace.js";
 import { markCallsLost, recordCall } from "./ring.js";
 import { handleCommand, handleMenuClick, handleStopMessage, startKillSwitch } from "./stop.js";
 import { forgetGroup } from "./store.js";
@@ -65,6 +70,7 @@ registerTool("find", find);
 registerTool("act", act);
 registerTool("wait_for", waitFor);
 registerControl("bind_prompt", handleBindPrompt);
+registerChecks(runChecks);
 
 const wake = (): void => {
   connect().catch(console.error);
@@ -87,8 +93,12 @@ onTeardown(markCallsLost);
 onTeardown(orphanGroups);
 onTeardown(forgetLosses);
 onTeardown(teardownSafety);
+onTeardown(teardownPrompts);
 onClientGone(dropClient);
 onClientGone(withdrawClient);
+// A tab that leaves its set ends its waiters, and a replaced tab moves them (plan R17).
+onTabDropped(dropTabWaiters);
+onTabReplaced(moveWaiters);
 onClientUpdate(retitleGroups);
 onDialogOpen(endForDialog);
 onMarkChange(showMarkRow);

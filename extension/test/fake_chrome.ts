@@ -1123,12 +1123,18 @@ export type Modules = {
   cdp: any;
   dialog: any;
   dispatch: any;
+  grants: any;
   group: any;
+  groupLost: any;
   input: any;
   keys: any;
   native: any;
+  pipeline: any;
+  promptRouter: any;
+  prompts: any;
   quiet: any;
   replace: any;
+  ring: any;
   stop: any;
   store: any;
   tabSafety: any;
@@ -1163,9 +1169,9 @@ let generation = 0;
 async function startGeneration(env: Env, { before, after, settle = true }: BootOptions = {}) {
   const gen = ++generation;
   const load = (name: string) => import(`${DIST_URL}${name}.js?gen=${gen}`);
-  const names = ["cdp", "dialog", "dispatch", "group", "input", "keys", "native", "quiet", "replace", "stop", "store", "tab_safety", "tab_state", "tree"];
-  const [cdp, dialog, dispatch, group, input, keys, native, quiet, replace, stop, store, tabSafety, tabState, tree] = await Promise.all(names.map(load));
-  env.mods = { cdp, dialog, dispatch, group, input, keys, native, quiet, replace, stop, store, tabSafety, tabState, tree };
+  const names = ["cdp", "dialog", "dispatch", "grants", "group", "group_lost", "input", "keys", "native", "checks/pipeline", "prompt_router", "prompts", "quiet", "replace", "ring", "stop", "store", "tab_safety", "tab_state", "tree"];
+  const [cdp, dialog, dispatch, grants, group, groupLost, input, keys, native, pipeline, promptRouter, prompts, quiet, replace, ring, stop, store, tabSafety, tabState, tree] = await Promise.all(names.map(load));
+  env.mods = { cdp, dialog, dispatch, grants, group, groupLost, input, keys, native, pipeline, promptRouter, prompts, quiet, replace, ring, stop, store, tabSafety, tabState, tree };
   await before?.(env.mods);
   await load("worker");
   await after?.(env.mods);
@@ -1205,7 +1211,8 @@ export async function bootWorker(t: TestContext, options: BootOptions = {}): Pro
 // restart stops the worker the way Chrome does. Ports close with no onDisconnect,
 // pending timers die, and listeners go. Storage stays. An open page keeps its
 // listeners and sees its port close, after the timer reset so that it can set a timer.
-export async function restart(env: Env) {
+// `options` runs on the new generation, as `before` that registers a prompt kind.
+export async function restart(env: Env, options: Pick<BootOptions, "before" | "after"> = {}) {
   await flush();
   for (const port of env.chrome.ports) port.closed = true;
   env.t.mock.timers.reset();
@@ -1233,15 +1240,16 @@ export async function restart(env: Env) {
     event.dropWorkerListeners();
   }
   env.chrome.dropPagePorts();
-  await startGeneration(env);
+  await startGeneration(env, options);
 }
 
 type PageEnv = Pick<Env, "chrome">;
 
 // bootPage readies a page test with seeded storage and no worker, because a worker
-// start clears tab_sets.
-export function bootPage(t: TestContext, chrome: FakeChrome): PageEnv {
-  installChrome(t, chrome);
+// start clears tab_sets. `clock` puts Date on the fake clock too, from 0, for the press
+// delay of a prompt (plan R8).
+export function bootPage(t: TestContext, chrome: FakeChrome, clock = false): PageEnv {
+  installChrome(t, chrome, clock);
   return { chrome };
 }
 
@@ -1388,6 +1396,35 @@ export const BIND_ARGS = {
   client_path: "/bin/hermes",
 };
 export const WAITER = { client: CLIENT, client_name: "hermes", client_path: "/bin/hermes" };
+
+// A stored bind record (spec 17.4, Storage: the kind bind with the key bind:<browser_id>).
+export function bindRecord(fields: object = {}, browser_id = BROWSER) {
+  return {
+    id: `prompt-${browser_id}`,
+    kind: "bind",
+    key: `bind:${browser_id}`,
+    opened_at: 0,
+    rules: [],
+    source: "builtin",
+    show: { label: BIND_ARGS.label, profile_directory: BIND_ARGS.profile_directory },
+    waiters: [WAITER],
+    surface: "window",
+    ...fields,
+  };
+}
+
+// The prompts key with one record under its key.
+export function promptsOf(...records: { key: string }[]) {
+  return Object.fromEntries(records.map((record) => [record.key, record]));
+}
+
+// The page message of a press (spec 17.4, Prompt page, item 3).
+export function answerMessage(id: string, answer: "allow" | "decline", extra: object = {}) {
+  return { type: "prompt_answer", id, answer, ...extra };
+}
+
+// The press delay of a prompt (plan R8), for a test on the fake clock.
+export const PRESS_DELAY_MS = 500;
 
 export function bindPrompt(id: string, client = CLIENT, args: object = {}) {
   const frame = readFixture("control_bind_prompt.json");

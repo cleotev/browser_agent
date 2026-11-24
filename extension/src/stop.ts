@@ -7,7 +7,7 @@
 import { detachAll, sendRaw } from "./cdp.js";
 import { abort, onChain } from "./dispatch.js";
 import { releaseAll } from "./input.js";
-import { declineAll } from "./prompt_router.js";
+import { stopPrompts } from "./prompt_router.js";
 import type { StopMessage } from "./store.js";
 import { STOP_COMMAND, clearStopped, isStopped, setShortcut, setStopped, shortcutOf } from "./store.js";
 
@@ -42,15 +42,16 @@ function settled(sends: Promise<void>[], limitMs: number): Promise<void> {
   return Promise.race([Promise.allSettled(sends), limit]).then(() => clearTimeout(timer));
 }
 
-// Spec 17.3, Stop, item 2. The key goes first, so a request either is open at the
-// abort or reads the key. The release goes out before any answer, and the detach waits
-// for it. A failed write still stops what runs now. The decline runs on the chain of
-// the prompts, so a slow prompt step cannot hold this chain.
+// Spec 17.3, Stop, item 2, and 17.4, Stop, exit, and several prompts, item 1. The key goes
+// first, so a request either is open at the abort or reads the key. The release goes out
+// before any answer, and the detach waits for it. A failed write still stops what runs
+// now. The end of the prompts runs on the chain of the prompts, so a slow prompt step
+// cannot hold this chain.
 async function stopStep(): Promise<void> {
   await setStopped(Date.now()).catch(console.error);
   const released = releaseAll(sendRaw);
   abort("stopped");
-  declineAll().catch(console.error);
+  stopPrompts().catch(console.error);
   await settled(released, RELEASE_LIMIT_MS);
   await detachAll("stop");
   await setTitle(RESUME_TITLE);

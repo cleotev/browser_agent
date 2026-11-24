@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { PROTOCOL_VERSION } from "../dist/proto.js";
 import { ACT_ACTIONS } from "../dist/proto.js";
-import { RING_SIZE, hostOf, ringEnd, ringLost, ringStart } from "../dist/ring.js";
+import { RING_SIZE, hostOf, ringClientLost, ringEnd, ringLost, ringPromptEnd, ringStart } from "../dist/ring.js";
 import {
   bootWorker,
   CLIENT,
@@ -321,4 +321,83 @@ test("a worker restart marks running calls lost and keeps the ring", async (t) =
       ["r", "lost"],
     ],
   );
+});
+
+// --- A call that waits on its prompt (#249; spec 17.4, Teardown and failure, the row "Log
+// row waiting"; plan R17).
+
+const asked = (id: string, prompt = "prompt-1") =>
+  ({ v: PROTOCOL_VERSION, type: "response", ok: false, id, prompt: { id: prompt, kind: "site", rules: ["site"], source: "builtin", site: "a.example" } }) as any;
+
+test("ringEnd of a response with prompt gives the status waiting with the prompt id and no end", () => {
+  const ring = [entry("one")];
+  assert.deepEqual(ringEnd(ring, call("one"), asked("one"), LATER), [entry("one", { status: "waiting", prompt: "prompt-1" })]);
+});
+
+test("ringPromptEnd removes the waiting entries of an allow and ends the others with the code", () => {
+  const ring = [entry("one", { status: "waiting", prompt: "p" }), entry("two", { status: "waiting", prompt: "q" }), entry("three")];
+  assert.deepEqual(ringPromptEnd(ring, "p", "allow", null, LATER), ring.slice(1));
+  assert.deepEqual(ringPromptEnd(ring, "q", "decline", "site_not_allowed", LATER), [
+    ring[0],
+    entry("two", { status: "error", ended_at: LATER, code: "site_not_allowed" }),
+    ring[2],
+  ]);
+  assert.equal(ringPromptEnd(ring, "none", "decline", null, LATER), ring, "no entry, no change");
+});
+
+test("ringLost and ringClientLost turn waiting entries to lost", () => {
+  const waiting = entry("one", { status: "waiting", prompt: "p" });
+  const other = entry("two", { client: "777", status: "waiting", prompt: "p" });
+  assert.deepEqual(ringLost([waiting], LATER), [entry("one", { status: "lost", ended_at: LATER })]);
+  assert.deepEqual(ringClientLost([waiting, other], CLIENT, LATER), [entry("one", { status: "lost", ended_at: LATER }), other]);
+  assert.deepEqual(ringClientLost([other], CLIENT, LATER), [other]);
+});
+
+async function bootWaiting(t: any) {
+  const env = await bootWorker(t, { after: ({ dispatch }) => dispatch.registerTool("read_page", okTool) });
+  env.port.deliver(daemonHello());
+  await flush();
+  await env.mods.store.addTab(CLIENT, 12);
+  env.mods.pipeline.steps.site = async () => ({
+    ask: { kind: "site", part: "a.example", rules: ["site"], source: "builtin", site: "a.example", show: {} },
+  });
+  env.port.deliver(request("w-1", "read_page", { tab_id: 12 }));
+  await flush();
+  const { id } = responseTo(env.port, "w-1").prompt;
+  const ring = () => env.chrome.storage.session.data.call_ring;
+  assert.deepEqual(
+    ring().map(({ status, prompt }: any) => [status, prompt]),
+    [["waiting", id]],
+    "a response with prompt writes a waiting entry and no ring write throws",
+  );
+  return { env, id, ring };
+}
+
+test("a prompt_result with an error ends the waiting entry with its code", async (t) => {
+  const { env, id, ring } = await bootWaiting(t);
+  env.chrome.closeWindow(env.chrome.storage.session.data.prompt_window); // A decline, with no kind rule.
+  await flush();
+  // With no kind registered the decline has no error, and the entry ends with no code.
+  assert.deepEqual(ring().map(({ status, code }: any) => [status, code]), [["error", null]]);
+
+  env.port.deliver(request("w-2", "read_page", { tab_id: 12 }));
+  await flush();
+  const next = responseTo(env.port, "w-2").prompt.id;
+  assert.notEqual(next, id);
+  await env.mods.stop.stop(); // prompt_result stopped, with the error stopped.
+  await flush();
+  assert.deepEqual([ring().at(-1).status, ring().at(-1).code], ["error", "stopped"]);
+});
+
+test("a worker start, a port loss, and a client_gone withdraw turn a waiting entry of the waiter to lost", async (t) => {
+  for (const end of ["start", "port", "gone"]) {
+    await t.test(end, async (t) => {
+      const { env, ring } = await bootWaiting(t);
+      if (end === "start") await restart(env);
+      if (end === "port") env.port.close("Native host has exited.");
+      if (end === "gone") env.port.deliver({ v: PROTOCOL_VERSION, type: "event", name: "client_gone", client: CLIENT });
+      await flush();
+      assert.deepEqual(ring().map(({ status, prompt }: any) => [status, prompt]), [["lost", undefined]]);
+    });
+  }
 });
