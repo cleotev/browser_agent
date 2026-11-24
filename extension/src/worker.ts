@@ -114,9 +114,9 @@ chrome.tabs.onRemoved.addListener((tabId) => {
   dropTab(tabId).catch(console.error);
 });
 // A replaced tab (D78, A16): its ids move, and the old id keeps no memory state, as at a
-// close. No dropTab, so no group_lost goes out. No endForTab, so an act whose click led to
-// the replace does not end with unknown_tab (ruling 5 of #251). The next call on the new
-// id attaches again.
+// close. No dropTab, so no group_lost goes out. No endForTab: the old id keeps its link
+// until Chrome detaches the debugger of the old page, and handleDetach ends an open act
+// then (from reasoning, not tested live). The next call on the new id attaches again.
 chrome.tabs.onReplaced.addListener((added, removed) => {
   handleReplaced(added, removed).catch(console.error);
   forgetTab(removed);

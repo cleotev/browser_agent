@@ -289,12 +289,12 @@ interface SessionItems {
   [STORAGE_KEYS.stopped]: StopState;
   [STORAGE_KEYS.shortcut]: string;
   [STORAGE_KEYS.dialogTabs]: DialogTabs;
-  // The M2.2 session keys (spec 17.4, Storage). These names are written out and not as
+  [STORAGE_KEYS.tabSafety]: Record<string, TabSafety>; // M2.2, the first key with a reader.
+  // The other M2.2 session keys (spec 17.4, Storage). These names are written out and not as
   // [STORAGE_KEYS.x]: until the first reader lands, a search for STORAGE_KEYS.<name> must
   // find nothing, and after that it finds only readers and writers.
   site_session: SiteKeys;
   grants: KeptAnswer[];
-  tab_safety: Record<string, TabSafety>;
   declined_targets: DeclinedTargets;
   secret_attempts: SecretAttempts;
   held_downloads: HeldDownloads;
@@ -560,10 +560,10 @@ export function dropDialogTab(tabId: number): Promise<void> {
 // A replaced tab (D78, A16; spec 17.4, Storage, item 3): Chrome gave the tab a new id.
 // One step moves the id in the set of its owner, in the same place, so no owner check
 // sees both ids or neither. The host of a tab with no group and the note of a tab that
-// left a group move with it. The dialog title of the old id goes and does not move
-// (ruling 4 of #251): the worker drops the dialog mark of the old id, so a moved title
-// would have no mark behind it. Chrome fires the event for any tab, so a tab that no key
-// names writes nothing. It gives the owner, or null.
+// left a group move with it. The dialog title of the old id goes and does not move (#251):
+// the worker drops the dialog mark of the old id, and the dialog went with the old page,
+// so a moved title would have no mark behind it. Chrome fires the event for any tab, so a
+// tab that no key names writes nothing. It gives the owner, or null.
 export function replaceTab(added: number, removed: number): Promise<string | null> {
   return enqueue(async () => {
     const {

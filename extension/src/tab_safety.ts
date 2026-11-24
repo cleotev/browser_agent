@@ -173,12 +173,14 @@ export function markSecretTyped(tabId: number): Promise<void> {
 
 // The line of R7 (4) in the onCommitted listener. Only a tab with secret_typed keeps it, so
 // a tab with no type_secret writes nothing.
+function withHistoryMove(entry: TabSafety, historyMove: boolean): TabSafety {
+  return entry.secret_typed !== true || (entry.history_move === true) === historyMove
+    ? entry
+    : withField(entry, "history_move", historyMove ? true : undefined);
+}
+
 export function setHistoryMove(tabId: number, historyMove: boolean): Promise<void> {
-  return changeTab(tabId, (entry) =>
-    entry.secret_typed !== true || (entry.history_move === true) === historyMove
-      ? entry
-      : withField(entry, "history_move", historyMove ? true : undefined),
-  );
+  return changeTab(tabId, (entry) => withHistoryMove(entry, historyMove));
 }
 
 // While it is true, #259 reads `***` for each textbox value of the tab, and screenshot
@@ -190,12 +192,14 @@ export async function masksAllText(tabId: number): Promise<boolean> {
 
 // The state of one document: the sticky ids, the masked nodes, and `cleared`. The state,
 // the mode, the handover, the two fields of R7 (4), and a field of a later issue stay.
+function withoutDocument(entry: TabSafety): TabSafety {
+  return entry.sticky.length === 0 && entry.masked.length === 0 && entry.cleared === undefined
+    ? entry
+    : withField({ ...entry, sticky: [], masked: [] }, "cleared", undefined);
+}
+
 export function clearDocument(tabId: number): Promise<void> {
-  return changeTab(tabId, (entry) =>
-    entry.sticky.length === 0 && entry.masked.length === 0 && entry.cleared === undefined
-      ? entry
-      : withField({ ...entry, sticky: [], masked: [] }, "cleared", undefined),
-  );
+  return changeTab(tabId, withoutDocument);
 }
 
 // A tab close ends the whole entry, secret_typed too.
@@ -278,10 +282,14 @@ type Commit = Pick<
 // app keeps them. On a tab that got a type_secret, the same commit marks a history move
 // (`forward_back`) and ends the mark at any other commit, because Chrome can put the
 // typed value back after `back` while no masked node is left (R7 (4); from general
-// knowledge, row J12 of #244 measures it). Both steps go on the store chain in this turn,
-// one right after the other.
+// knowledge, row J12 of #244 measures it). Both changes are one step on the store chain,
+// because Chrome sends this event for each top-frame commit of each tab, an agent tab or
+// not.
 export function handleCommitted({ tabId, frameId, transitionQualifiers }: Commit): void {
   if (frameId !== 0) return;
-  clearDocument(tabId).catch(console.error);
-  setHistoryMove(tabId, transitionQualifiers.includes("forward_back")).catch(console.error);
+  const historyMove = transitionQualifiers.includes("forward_back");
+  // Each part gives its input for no change, so a commit with no change writes nothing.
+  changeTab(tabId, (entry) => withHistoryMove(withoutDocument(entry), historyMove)).catch(
+    console.error,
+  );
 }
