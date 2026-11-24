@@ -41,7 +41,8 @@ async function toFront(tabId: number, windowId: number): Promise<void> {
 // panel is open (the routing of a new prompt record). An alert in the window gets its
 // notification now, the first time that it shows there, also when the window does not open.
 async function startStep(tabId: number, client: string, kind: HandoverKind, reason?: string): Promise<void> {
-  if ((await safetyOf(tabId)).state === "user") return;
+  const { state, captcha_done } = await safetyOf(tabId);
+  if (state === "user" || (kind === "captcha" && captcha_done === true)) return;
   const tab = await readTab(tabId);
   await toFront(tabId, tab.windowId);
   const handover: Handover = {
@@ -67,7 +68,9 @@ async function startStep(tabId: number, client: string, kind: HandoverKind, reas
 }
 
 // A tab in state `user` changes nothing, so a second hand_over keeps the first record, and a
-// second CAPTCHA start sends no second captcha_detected. `reason` is only for `request`.
+// second CAPTCHA start sends no second captcha_detected. A CAPTCHA start on a document that
+// has `captcha_done` changes nothing either (captcha.ts says why). `reason` is only for
+// `request`.
 export function startHandover(tabId: number, client: string, kind: HandoverKind, reason?: string): Promise<void> {
   return routerStep(() => startStep(tabId, client, kind, reason));
 }
@@ -77,8 +80,11 @@ export function startHandover(tabId: number, client: string, kind: HandoverKind,
 // onRemoved listener). Then this step cannot tell where its alert was, so it checks the
 // window too. An end by the person also raises the generation with no read, so a ref of
 // before returns stale_ref, and sends user_done to the client of the record (D61, D63).
+// Done on a CAPTCHA record also sets `captcha_done` (#257). `widget_gone` ends only a
+// CAPTCHA record, so a record that came after the reads of wait_for stays.
 async function endStep(tabId: number, how: HandoverEnd): Promise<void> {
-  const ended = await takeHandover(tabId);
+  if (how === "widget_gone" && (await safetyOf(tabId)).handover?.kind !== "captcha") return;
+  const ended = await takeHandover(tabId, how === "done");
   await clearHandoverNote(tabId);
   if (ended === null || ended.surface === "window") await closeWindowIfDone();
   if (ended === null || !GIVES_BACK.includes(how)) return;

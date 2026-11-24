@@ -1,10 +1,12 @@
 // tab_open, tab_close, and tab_list. They use Chrome extension APIs (spec 18.1), and
-// only tab_open with a url sends CDP: the commands of the attach. Dispatch runs the
-// owner check on a call with a `tab_id`, and tab_open has none, so it runs beside the
-// tab's calls and a tab_close can reach a tab that is still loading.
+// only tab_open with a url sends CDP: the commands of the attach, and the tree reads of the
+// quiet wait after the load. Dispatch runs the owner check on a call with a `tab_id`, and
+// tab_open has none, so it runs beside the tab's calls and a tab_close can reach a tab that
+// is still loading.
 
 import { syncRules } from "../block_rules.js";
-import { attachFor } from "../cdp.js";
+import { checkLoad } from "../captcha.js";
+import { attachFor, withCall } from "../cdp.js";
 import { refuseLanded } from "../checks/block.js";
 import { stripFailure, tabFailure, tabGone } from "../cdp_errors.js";
 import { raceDialog } from "../dialog.js";
@@ -80,7 +82,10 @@ async function startLoad(tabId: number, url: string): Promise<void> {
 // with the new tab, so they hold it before its first request, and a call right after a
 // tab_open with no url meets them too. After the load, the block answer comes first: a load
 // that ends on a blocked site, as after a redirect, gives site_blocked, and the tab stays in the
-// set (spec 17.4, Policy files and block lists, item 13 (5)).
+// set (spec 17.4, Policy files and block lists, item 13 (5)). Then the quiet wait with the
+// default limit (the daemon sends no quiet_ms on tab_open), whose last read is the stored
+// tree, and the CAPTCHA check on it (spec 17.4, Hand over and CAPTCHA, item 6; D62). Its reads
+// are in the list of the call. A dialog of the load ends the wait with no read and no check.
 export const tabOpen: ToolHandler = async (call) => {
   const { client, args } = call;
   const url = (args.url as string | undefined) ?? BLANK;
@@ -93,6 +98,7 @@ export const tabOpen: ToolHandler = async (call) => {
   }
   const landed = await ownedTab(client, id);
   refuseLanded(call, landed.url);
+  if (url !== BLANK) await withCall(call, (session) => checkLoad(session, call, id));
   return { result: { tab_id: id, page: pageHeader(landed, url), result: {} }, cdp: [...call.cdp] };
 };
 

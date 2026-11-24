@@ -1212,6 +1212,7 @@ export function fakeChrome(options: FakeChromeOptions = {}) {
 
 export type Modules = {
   blockRules: any;
+  captcha: any;
   cdp: any;
   dialog: any;
   dispatch: any;
@@ -1286,9 +1287,9 @@ let generation = 0;
 async function startGeneration(env: Env, { before, after, settle = true }: BootOptions = {}) {
   const gen = ++generation;
   const load = (name: string) => import(`${DIST_URL}${name}.js?gen=${gen}`);
-  const names = ["block_rules", "cdp", "dialog", "dispatch", "grants", "group", "group_lost", "handover", "input", "keys", "lists", "native", "perm_store", "checks/pipeline", "checks/protected", "prompt_router", "prompts", "quiet", "replace", "ring", "rules", "checks/site", "stop", "store", "tab_safety", "tab_state", "target", "tree"];
-  const [blockRules, cdp, dialog, dispatch, grants, group, groupLost, handover, input, keys, lists, native, permStore, pipeline, protect, promptRouter, prompts, quiet, replace, ring, rules, site, stop, store, tabSafety, tabState, target, tree] = await Promise.all(names.map(load));
-  env.mods = { blockRules, cdp, dialog, dispatch, grants, group, groupLost, handover, input, keys, lists, native, permStore, pipeline, protect, promptRouter, prompts, quiet, replace, ring, rules, site, stop, store, tabSafety, tabState, target, tree };
+  const names = ["block_rules", "captcha", "cdp", "dialog", "dispatch", "grants", "group", "group_lost", "handover", "input", "keys", "lists", "native", "perm_store", "checks/pipeline", "checks/protected", "prompt_router", "prompts", "quiet", "replace", "ring", "rules", "checks/site", "stop", "store", "tab_safety", "tab_state", "target", "tree"];
+  const [blockRules, captcha, cdp, dialog, dispatch, grants, group, groupLost, handover, input, keys, lists, native, permStore, pipeline, protect, promptRouter, prompts, quiet, replace, ring, rules, site, stop, store, tabSafety, tabState, target, tree] = await Promise.all(names.map(load));
+  env.mods = { blockRules, captcha, cdp, dialog, dispatch, grants, group, groupLost, handover, input, keys, lists, native, permStore, pipeline, protect, promptRouter, prompts, quiet, replace, ring, rules, site, stop, store, tabSafety, tabState, target, tree };
   await before?.(env.mods);
   await load("worker");
   await after?.(env.mods);
@@ -1455,6 +1456,19 @@ export async function tick(env: Env, ms: number) {
   await flush();
 }
 
+// The quiet wait that ends the load of a navigate and of a tab_open with a url (#257; spec
+// 17.4, Hand over and CAPTCHA, item 6): on a tree that does not change, two reads, one pause
+// apart.
+export const QUIET_PAUSE_MS = 300;
+export const LOAD_READS = ["Accessibility.getFullAXTree", "Accessibility.getFullAXTree"];
+
+// The load ends, and then that quiet wait.
+export async function finishQuiet(env: Env, tabId: number, page?: { url?: string; title?: string }) {
+  env.chrome.finishLoad(tabId, page);
+  await flush();
+  await tick(env, QUIET_PAUSE_MS);
+}
+
 export async function fireAlarm(env: Env, name = "lba-reconnect") {
   env.chrome.alarms.onAlarm.fire({ name });
   await flush();
@@ -1618,6 +1632,11 @@ export function hellos(port: FakePort) {
 
 export function groupLostEvents(port: FakePort) {
   return port.posted.filter((frame) => frame.type === "event" && frame.name === "group_lost");
+}
+
+// The events of one name on a port, as captcha_detected and user_done (#257).
+export function eventsNamed(port: FakePort, name: string) {
+  return port.posted.filter((frame) => frame.type === "event" && frame.name === name);
 }
 
 export function groupLost(tab_ids: number[], client = CLIENT) {

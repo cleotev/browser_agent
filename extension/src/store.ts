@@ -240,6 +240,7 @@ export interface TabSafety {
   cleared?: boolean;
   secret_typed?: boolean; // The tab got a type_secret.
   history_move?: boolean; // The last top navigation was a history move.
+  captcha_done?: boolean; // Done ended a CAPTCHA handover of the document (#257, captcha.ts).
 }
 
 // The handover records that a surface shows (#254; plan R11), oldest first, then by tab

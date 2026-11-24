@@ -4,6 +4,7 @@
 // page is a click on that link (link_click, spec 18, item 9.2), and the load goes
 // direct in the same call when the click does not get there.
 
+import { checkCaptcha, checkLoad } from "../captcha.js";
 import { type CdpSession, withCall } from "../cdp.js";
 import { refuseLanded } from "../checks/block.js";
 import { protectedStep } from "../checks/pipeline.js";
@@ -80,16 +81,22 @@ function directOnMissed(thrown: unknown): false {
   throw thrown;
 }
 
+// A link click that reached its target. `loaded` tells that the load wait ran after the
+// quiet wait, so the stored tree can be of before the load.
+interface Click {
+  loaded: boolean;
+}
+
 // The link_click path (spec 18, item 9.2, and 17.3, Order in the extension, and its
 // record of #137). The target check sends no input. Then focus emulation, the click
 // steps of #131 with the protected check after the aim (spec 17.4, Protected actions), and
-// the quiet wait. True when the tab then shows the target, after its load, so `status`
-// stays complete. False, or a Missed click, sends the call on to direct: a target that
-// loads elsewhere, a click that did not go out, a tab that the click opened (spec 17.3, New
-// tabs), or another URL after the wait. A dialog ends the call with dialog_open (spec 17.3,
-// Dialogs, item 8), and nothing loads after it. A `protected` prompt or a site_blocked of
-// the protected check ends the call too: it is not a Missed click, so nothing loads direct.
-async function clickLink(session: CdpSession, call: ToolCall, link: Link, target: string): Promise<boolean> {
+// the quiet wait. It gives a Click when the tab then shows the target, after its load, so
+// `status` stays complete. False, or a Missed click, sends the call on to direct: a target
+// that loads elsewhere, a click that did not go out, a tab that the click opened (spec 17.3,
+// New tabs), or another URL after the wait. A dialog ends the call with dialog_open (spec
+// 17.3, Dialogs, item 8), and nothing loads after it. A `protected` prompt or a site_blocked
+// of the protected check ends the call too: it is not a Missed click, so nothing loads direct.
+async function clickLink(session: CdpSession, call: ToolCall, link: Link, target: string): Promise<Click | false> {
   const tabId = call.args.tab_id as number;
   if (!staysInTab(await describe(session, tabId, link.node).catch(missedClick))) return false;
   const { quiet } = await runSteps(session, call, async () => {
@@ -101,10 +108,15 @@ async function clickLink(session: CdpSession, call: ToolCall, link: Link, target
   if ((await newTabOf(call)) !== null) return false;
   const tab = await readTab(tabId);
   if (!sameUrl(tab.pendingUrl || tab.url, target)) return false;
-  if (tab.status !== "complete") await waitForLoad(tabId);
-  return true;
+  const loaded = tab.status !== "complete";
+  if (loaded) await waitForLoad(tabId);
+  return { loaded };
 }
 
+// After the load, the tree of the page is the stored tree, and the CAPTCHA check runs on it
+// (spec 17.4, Hand over and CAPTCHA, item 6; D62). direct and history end with the quiet
+// wait of checkLoad. The quiet wait of a link_click stored the tree, and it runs again only
+// when the load wait came after it. The header is of the tab read before the wait.
 export const navigate: ToolHandler = (call) =>
   withCall(call, async (session) => {
     const tabId = call.args.tab_id as number;
@@ -113,9 +125,12 @@ export const navigate: ToolHandler = (call) =>
     const clicked = link !== undefined && (await clickLink(session, call, link, target).catch(directOnMissed));
     const method = clicked ? "link_click" : await load(session, call);
     // A load that ends on a blocked site, as after a redirect that no rule stopped, gives
-    // site_blocked and no page (spec 17.4, Policy files and block lists, item 13 (5)).
+    // site_blocked and no page (spec 17.4, Policy files and block lists, item 13 (5)), and
+    // no tree read.
     const tab = await ownedTab(call.client, tabId);
     refuseLanded(call, tab.url);
+    if (clicked && !clicked.loaded) await checkCaptcha(tabId, call.client);
+    else await checkLoad(session, call, tabId);
     const page = pageHeader(tab, method === "direct" ? target : undefined);
     return { tab_id: tabId, page, result: { status: "complete", method } };
   });
