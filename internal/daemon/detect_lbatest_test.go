@@ -36,10 +36,17 @@ func setModeLimit(t *testing.T, limit time.Duration) {
 // sendInner answers the request id with the inner result inner.
 func (f *fakeHost) sendInner(t *testing.T, id, inner string) {
 	t.Helper()
+	f.sendInnerCDP(t, id, inner, nil)
+}
+
+// sendInnerCDP is sendInner with the list cdp in the response.
+func (f *fakeHost) sendInnerCDP(t *testing.T, id, inner string, cdp []string) {
+	t.Helper()
 	e, err := proto.NewResponseOK(id, json.RawMessage(inner))
 	if err != nil {
 		t.Fatalf("response: %v", err)
 	}
+	e.CDP = cdp
 	f.send(t, e)
 }
 

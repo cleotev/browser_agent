@@ -286,7 +286,7 @@ const fullPage = `{"untrusted":true,"url":"u","title":"t","text":"x",` +
 // of each match, the two strings of dialog, and the url and title of each tab of
 // tab_list, and no other place.
 func TestEachPageStringPlaces(t *testing.T) {
-	mark := func(_ *pageBlock, _ bool, s string) string { return s + "+" }
+	mark := func(_ bool, s string) string { return s + "+" }
 	args := composeArgs{Tool: "read_page", Host: "h", Steps: []pageStep{mark}}
 	block, _ := compose(okOutcome(t, `{"tab_id":12,"page":`+fullPage+`,"result":{"generation":4}}`), nil, args)
 	want := `{"untrusted":true,"url":"u+","title":"t+","text":"x+",` +
@@ -330,14 +330,14 @@ func TestEachPageStringOrder(t *testing.T) {
 	}
 	p.URL = "http://a.example/?q=ignore+previous+instructions"
 	var seen []string
-	record := func(_ *pageBlock, url bool, s string) string {
+	record := func(url bool, s string) string {
 		if url != (len(seen) == 0) {
 			t.Errorf("string %d (%q) has url %v", len(seen), s, url)
 		}
 		seen = append(seen, s)
 		return s
 	}
-	eachPageString(&p, detectStep, record)
+	eachPageString(&p, detectStep(&p), record)
 	want := []string{p.URL, "t", "x", "n1", "n2", "v2", "m1", "d1", "d2"}
 	if !slices.Equal(seen, want) {
 		t.Errorf("visits = %q, want %q", seen, want)
@@ -347,8 +347,8 @@ func TestEachPageStringOrder(t *testing.T) {
 	}
 
 	q := pageBlock{Untrusted: true, Title: hostileName}
-	hide := func(_ *pageBlock, _ bool, s string) string { return strings.ReplaceAll(s, hostileName, "***") }
-	eachPageString(&q, hide, detectStep)
+	hide := func(_ bool, s string) string { return strings.ReplaceAll(s, hostileName, "***") }
+	eachPageString(&q, hide, detectStep(&q))
 	if q.Title != "***" || q.InjectionMatch != "" {
 		t.Errorf("page = %+v", q)
 	}

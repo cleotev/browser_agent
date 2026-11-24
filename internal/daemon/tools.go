@@ -55,8 +55,9 @@ type toolOutcome struct {
 // error.
 type toolHandler func(d *Daemon, ctx context.Context, args checkedArgs, req *mcp.CallToolRequest) toolOutcome
 
-// toolOverrides holds the tools that do not use forward. An issue that adds a
-// handler adds its entry from an init function in its own file. Package variables
+// toolOverrides holds the tools with a handler of their own, which can still call
+// forward. An issue that adds a handler adds its entry from an init function in its
+// own file. Package variables
 // are set before any init, so that issue does not edit this file. A tool with a
 // tab_id uses callTab.
 var toolOverrides = map[string]toolHandler{}
@@ -280,19 +281,24 @@ func (d *Daemon) forward(ctx context.Context, args checkedArgs, req *mcp.CallToo
 	return d.sendWithPrompt(ctx, req, send)
 }
 
-// withQuietMS returns raw with quiet_ms set to ms, unless raw has it already. raw
-// is the object of checkArgs, so the decode gives a map, also for {}. The setting
-// has the default of config.Load, so a configured 0 stays 0. The keys stay sorted,
-// and the other values keep their text.
+// withQuietMS returns raw with quiet_ms set to ms, unless raw has it already. The
+// setting has the default of config.Load, so a configured 0 stays 0.
 func withQuietMS(raw json.RawMessage, ms int) json.RawMessage {
+	return withArg(raw, "quiet_ms", json.RawMessage(strconv.Itoa(ms)), true)
+}
+
+// withArg returns raw with key set to value. keep leaves a key that raw has as it is.
+// raw is the object of checkArgs, so the decode gives a map, also for {}. The keys
+// stay sorted, and the other values keep their text.
+func withArg(raw json.RawMessage, key string, value json.RawMessage, keep bool) json.RawMessage {
 	var values map[string]json.RawMessage
 	if json.Unmarshal(raw, &values) != nil {
 		return raw
 	}
-	if _, ok := values["quiet_ms"]; ok {
+	if _, ok := values[key]; ok && keep {
 		return raw
 	}
-	values["quiet_ms"] = json.RawMessage(strconv.Itoa(ms))
+	values[key] = value
 	out, _ := proto.EncodeValue(values) // These values always encode.
 	return out
 }

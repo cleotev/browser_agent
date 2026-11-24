@@ -119,19 +119,20 @@ func promptHook(ctx context.Context) *promptKey {
 // each answer (ruling R14). A join takes the open wait of its loop key and does not
 // count for the loop breaker.
 func (d *Daemon) sendWithPrompt(ctx context.Context, req *mcp.CallToolRequest, send func(context.Context) Reply) toolOutcome {
-	return d.sendStep(ctx, req, promptKeyOf(callFrom(ctx), req), send)
+	return d.sendStep(ctx, req, req.Params.Name, send)
 }
 
-// sendStep is sendWithPrompt with the loop key that a join matches. A handler that
-// makes two requests in one call, as type_secret does, gives each step its own key,
-// so a join of one step cannot take the send of the other. The prompts that the call
-// met in an earlier step stay on the record, so a grant of that step on a later
-// response is the same prompt and no kept answer, and the end line has each prompt
-// once.
-func (d *Daemon) sendStep(ctx context.Context, req *mcp.CallToolRequest, key callKey, send func(context.Context) Reply) toolOutcome {
+// sendStep is sendWithPrompt for one step of a call, named step in its loop key (see
+// promptKeyOf). A handler that makes two requests in one call, as type_secret does,
+// gives each step its own name, so a join of one step cannot take the send of the
+// other. The prompts that the call met in an earlier step stay on the record, so a
+// grant of that step on a later response is the same prompt and no kept answer, and
+// the end line has each prompt once.
+func (d *Daemon) sendStep(ctx context.Context, req *mcp.CallToolRequest, step string, send func(context.Context) Reply) toolOutcome {
 	rec := callFrom(ctx)
 	c := &promptCall{done: make(chan struct{}), facts: slices.Clone(rec.prompts), answer: rec.Answer}
 	defer d.leave(c)
+	key := promptKeyOf(rec, req, step)
 	if !d.join(key, c) {
 		w := &promptKey{key: key, send: send, sends: 1, calls: []*promptCall{c}}
 		c.wait = w
@@ -159,15 +160,16 @@ func (d *Daemon) sendStep(ctx context.Context, req *mcp.CallToolRequest, key cal
 	return d.promptOutcome(end, cdp)
 }
 
-// promptKeyOf returns the loop key of req, which a join matches. It is the key of the
-// loop breaker, from the canonical arguments on the record, so a join is the call that
-// the loop breaker skips. A handler run with no record gets its key from req.
-func promptKeyOf(rec *callRecord, req *mcp.CallToolRequest) callKey {
+// promptKeyOf returns the loop key of step of req, which a join matches. For the
+// step that has the name of the tool it is the key of the loop breaker, from the
+// canonical arguments on the record, so a join is the call that the loop breaker
+// skips. A handler run with no record gets its key from req.
+func promptKeyOf(rec *callRecord, req *mcp.CallToolRequest, step string) callKey {
 	args := rec.Args
 	if args == nil {
 		args = canonicalArgs(req.Params.Arguments)
 	}
-	return loopKey(req.Params.Name, args)
+	return loopKey(step, args)
 }
 
 // join adds c to the open wait of key, and reports whether there was one. With no
@@ -186,7 +188,7 @@ func (d *Daemon) join(key callKey, c *promptCall) bool {
 	w.calls = append(w.calls, c)
 	c.wait, c.joined = w, true
 	if w.run != nil {
-		c.facts, c.lastID = append(c.facts, w.run.grant), w.run.key.id
+		c.meet(w.run.grant, w.run.key.id)
 	}
 	resend := !w.sending && w.held == nil
 	w.sending = w.sending || resend
@@ -280,7 +282,7 @@ func noteLocked(calls, seen []*promptCall, p *proto.Prompt, e proto.Envelope) {
 			if answered {
 				c.facts, _ = keptGrant(c.facts, "", e.Grant)
 			}
-			c.facts, c.lastID, c.answer = append(c.facts, p.Grant), p.ID, ""
+			c.meet(p.Grant, p.ID)
 		}
 		if answered {
 			c.cdp = addCDP(c.cdp, e.CDP)
@@ -540,12 +542,15 @@ func checkedReply(r Reply) (Reply, bool) {
 	return r, has
 }
 
-// badReply returns r with its response replaced by the refusal of a bad response. The
-// list of the response stays for the end line.
-func badReply(r Reply) Reply {
-	e := proto.NewResponseError(r.Envelope.ID, badResponse())
-	e.CDP = r.Envelope.CDP
-	return Reply{Envelope: e, Browser: r.Browser}
+// badReply returns r with its response replaced by the refusal of a bad response.
+func badReply(r Reply) Reply { return errorReply(r, badResponse()) }
+
+// errorReply returns r with its response replaced by the refusal e. The browser and
+// the list of the response stay, for the failure header and the end line.
+func errorReply(r Reply, e proto.Error) Reply {
+	env := proto.NewResponseError(r.Envelope.ID, e)
+	env.CDP = r.Envelope.CDP
+	return Reply{Envelope: env, Browser: r.Browser}
 }
 
 // keptGrant adds the grant of the response that ended a call to the prompts of the
@@ -564,18 +569,19 @@ func keptGrant(facts []proto.Grant, answer string, g *proto.Grant) ([]proto.Gran
 // (spec 17.4, Stop, exit, and several prompts, item 3).
 func sameGrant(a, b proto.Grant) bool { return a.Kind == b.Kind && a.Site == b.Site }
 
-// setPrompts writes the prompt keys of the end line from facts, each prompt that the
-// call met: the rules of each prompt in order, and the source, the site, and the
-// answer of the last one (D77). facts starts with the prompts of each earlier step
-// of the call (sendStep). A call that met no prompt and got no grant has none.
+// meet adds the prompt g with this id to the prompts of c. The answer of c is the
+// answer of its last prompt, so it starts again (an answer of an earlier step of the
+// call does not hold for g).
+func (c *promptCall) meet(g proto.Grant, id string) {
+	c.facts, c.lastID, c.answer = append(c.facts, g), id, ""
+}
+
+// setPrompts writes the prompt keys of the end line (D77): facts, each prompt that the
+// call met, starting with the prompts of each earlier step of the call (sendStep),
+// and answer, the answer of the last one. A call that met no prompt and got no grant
+// has none.
 func (r *callRecord) setPrompts(facts []proto.Grant, answer string) {
-	if len(facts) == 0 {
-		return
+	if len(facts) > 0 {
+		r.prompts, r.Answer = facts, answer
 	}
-	r.prompts, r.Rules = facts, nil
-	for _, f := range facts {
-		r.Rules = append(r.Rules, f.Rules...)
-	}
-	last := facts[len(facts)-1]
-	r.Source, r.Site, r.Answer = last.Source, last.Site, answer
 }

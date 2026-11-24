@@ -32,7 +32,8 @@ func parse(data []byte) []section {
 		if !ok || len(sections) == 0 {
 			continue
 		}
-		if values := sections[len(sections)-1].values; !has(values, key) {
+		values := sections[len(sections)-1].values
+		if _, ok := values[key]; !ok {
 			values[key] = value
 		}
 	}
@@ -75,12 +76,11 @@ func headingHost(heading string) string {
 	return host
 }
 
-// matches reports whether the host of a heading matches the site key: it equals the
-// key, or it ends with a dot and the key (D49). So www.example.com and example.com
-// match the key example.com, and notexample.com does not. An empty host or key
-// matches nothing.
+// matches reports whether the host of a heading matches the site key, in ASCII lower
+// case: it equals the key, or it ends with a dot and the key (D49). So
+// www.example.com and example.com match the key example.com, and notexample.com
+// does not. An empty host or key matches nothing.
 func matches(host, site string) bool {
-	site = lowerASCII(site)
 	return host != "" && site != "" && (host == site || strings.HasSuffix(host, "."+site))
 }
 
@@ -96,9 +96,3 @@ func lowerASCII(s string) string {
 
 // trim cuts spaces, tabs, and a "\r" from the two ends of s.
 func trim(s string) string { return strings.Trim(s, " \t\r") }
-
-// has reports whether values has key.
-func has(values map[string]string, key string) bool {
-	_, ok := values[key]
-	return ok
-}

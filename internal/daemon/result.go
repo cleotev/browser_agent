@@ -389,10 +389,9 @@ func scanPages(inner *innerResult, fields map[string]json.RawMessage, v composeA
 	if inner.Page != nil { // readSuccess checked that a page has a tab.
 		all = append([]listTab{{TabID: inner.TabID, Page: inner.Page}}, tabs...)
 	}
-	steps := append(slices.Clip(v.Steps), detectStep)
 	for _, tab := range all {
 		tab.Page.InjectionMatch = ""
-		eachPageString(tab.Page, steps...)
+		eachPageString(tab.Page, append(slices.Clip(v.Steps), detectStep(tab.Page))...)
 		if m := tab.Page.InjectionMatch; m != "" {
 			inner.hits = append(inner.hits, injectionHit{TabID: *tab.TabID, Match: m})
 		}
@@ -403,10 +402,10 @@ func scanPages(inner *innerResult, fields map[string]json.RawMessage, v composeA
 	return true
 }
 
-// pageStep is one step of the walk over the strings of a page. It gets the page of
-// the string, whether the string is a URL, and the string, and it returns the
-// string to keep. The page is nil for a string of the page of a failure.
-type pageStep func(p *pageBlock, url bool, s string) string
+// pageStep is one step of the walk over the strings of a page. It gets whether the
+// string is a URL, and the string, and it returns the string to keep. A step that
+// needs the page, as the detector does, is made for each page (detectStep).
+type pageStep func(url bool, s string) string
 
 // eachPageString is the one walk over the strings of a page (ruling R7 (2)), and
 // scanPages runs it on each page of a result. It visits, in this order: url, title,
@@ -416,7 +415,7 @@ type pageStep func(p *pageBlock, url bool, s string) string
 func eachPageString(p *pageBlock, steps ...pageStep) {
 	visit := func(url bool, s *string) {
 		for _, step := range steps {
-			*s = step(p, url, *s)
+			*s = step(url, *s)
 		}
 	}
 	visit(true, &p.URL)
@@ -452,7 +451,7 @@ func eachFailureString(p *proto.FailurePage, steps []pageStep) *proto.FailurePag
 	}
 	visit := func(s *string) {
 		for _, step := range steps {
-			*s = step(nil, false, *s)
+			*s = step(false, *s)
 		}
 	}
 	out := *p
@@ -474,20 +473,22 @@ func eachFailureString(p *proto.FailurePage, steps []pageStep) *proto.FailurePag
 	return &out
 }
 
-// detectStep is the step of the detector. It keeps the first hit of each page in
-// the injection_match of that page, and it changes no string.
-func detectStep(p *pageBlock, url bool, s string) string {
-	if p.InjectionMatch != "" {
+// detectStep returns the step of the detector for p. It keeps the first hit of p in
+// the injection_match of p, and it changes no string.
+func detectStep(p *pageBlock) pageStep {
+	return func(url bool, s string) string {
+		if p.InjectionMatch != "" {
+			return s
+		}
+		find := detect
+		if url {
+			find = detectURL
+		}
+		if m, ok := find(s); ok {
+			p.InjectionMatch = m
+		}
 		return s
 	}
-	find := detect
-	if url {
-		find = detectURL
-	}
-	if m, ok := find(s); ok {
-		p.InjectionMatch = m
-	}
-	return s
 }
 
 // takeImage removes data from the fields of a screenshot result and returns the PNG

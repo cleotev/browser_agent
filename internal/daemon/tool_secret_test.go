@@ -13,8 +13,9 @@ import (
 const secretValue = "S3cret-7f3a"
 
 // TestSecretRefusalTexts: the three refusals of the daemon have the texts and the
-// sources of spec 17.4 (Error codes), the same as their fixtures, and no text names
-// a path, a file, or a heading (ruling R12).
+// sources of spec 17.4 (Error codes), the same as their fixtures, which hold the text
+// of ruling R12 for secret_site_mismatch, and no text names a path, a file, or a
+// heading.
 func TestSecretRefusalTexts(t *testing.T) {
 	for err, name := range map[error]string{
 		secrets.ErrUnsafe:   "response_error_secrets_unsafe.json",
@@ -35,25 +36,24 @@ func TestSecretRefusalTexts(t *testing.T) {
 			}
 		}
 	}
-	if got := secretSiteMismatch(); got.Message != "The user has this secret for another site, not for this page." ||
-		got.Fix != "Do not type it here. Tell the user. If this site is right, the user must add an entry for it." {
-		t.Errorf("mismatch = %+v", got)
-	}
 }
 
-// fullPageWith returns a read_page result whose url, title, an item name, and an
+// readPageWith returns the read_page fixture whose url, title, an item name, and an
 // item value hold v.
-func fullPageWith(v string) string {
-	return `{"tab_id":12,"page":{"untrusted":true,"url":"http://127.0.0.1:8765/login?q=` + v + `","title":"Hi ` + v + `",` +
-		`"items":[{"ref":"e1","role":"button","name":"Send ` + v + `"},{"ref":"e2","role":"textbox","name":"Box","value":"` + v + `"}]},` +
-		`"result":{"generation":4}}`
+func readPageWith(t *testing.T, v string) string {
+	return innerWith(t, "read_page", func(p map[string]any) {
+		p["url"], p["title"] = "http://127.0.0.1:8765/login?q="+v, "Hi "+v
+		items := p["items"].([]any)
+		items[0].(map[string]any)["name"] = "Send " + v
+		items[1].(map[string]any)["value"] = v
+	})
 }
 
 // TestMaskStepEachPlace: the step of a sent value replaces it in each place of the
 // walk, and in a URL also its query and path escapes (ruling R7 (2)).
 func TestMaskStepEachPlace(t *testing.T) {
 	args := composeArgs{Tool: "read_page", Host: "h", Steps: []pageStep{maskStep([]string{secretValue})}}
-	block, _ := compose(okOutcome(t, fullPageWith(secretValue)), nil, args)
+	block, _ := compose(okOutcome(t, readPageWith(t, secretValue)), nil, args)
 	if strings.Contains(string(block), secretValue) {
 		t.Fatalf("the block holds the value: %s", block)
 	}
@@ -66,47 +66,26 @@ func TestMaskStepEachPlace(t *testing.T) {
 }
 
 // TestMaskStepEscapes: a value that a URL escapes is replaced in a url in its
-// escaped forms too, and only in a url.
+// escaped forms too, and only in a url: the forms of Go, and the forms of a browser,
+// which escapes other bytes (a GET form, encodeURIComponent, the URL parser).
 func TestMaskStepEscapes(t *testing.T) {
-	const value = "p@ss word1"
-	step := maskStep([]string{value})
+	step := maskStep([]string{"p@ss word1", "Pa~ss wo!rd*1"})
 	for _, tt := range []struct {
-		url  bool
-		s    string
-		want string
+		url     bool
+		s, want string
 	}{
 		{true, "http://a.example/?q=p%40ss+word1&r=1", "http://a.example/?q=***&r=1"},
 		{true, "http://a.example/p@ss%20word1/x", "http://a.example/***/x"},
 		{true, "http://a.example/#p@ss word1", "http://a.example/#***"},
+		{true, "http://a.example/?q=Pa%7Ess+wo%21rd*1&r=1", "http://a.example/?q=***&r=1"}, // A GET form.
+		{true, "http://a.example/?q=Pa~ss%20wo!rd*1&r=1", "http://a.example/?q=***&r=1"},   // encodeURIComponent.
+		{true, "http://a.example/x/Pa~ss%20wo!rd*1?r=1", "http://a.example/x/***?r=1"},     // The URL parser in a path.
+		{true, "http://a.example/?q=Pa%7Ess%2Bwo%21rd%2A1", "http://a.example/?q=Pa%7Ess%2Bwo%21rd%2A1"},
 		{false, "plain p@ss word1 text", "plain *** text"},
 		{false, "plain p%40ss+word1 text", "plain p%40ss+word1 text"},
 	} {
-		if got := step(nil, tt.url, tt.s); got != tt.want {
+		if got := step(tt.url, tt.s); got != tt.want {
 			t.Errorf("step(url %v, %q) = %q, want %q", tt.url, tt.s, got, tt.want)
-		}
-	}
-}
-
-// TestMaskStepBrowserEscapes: a browser escapes other bytes than Go does, so the
-// forms of a GET form, of encodeURIComponent, and of the URL parser are replaced too.
-func TestMaskStepBrowserEscapes(t *testing.T) {
-	const value = "Pa~ss wo!rd*1"
-	step := maskStep([]string{value})
-	for _, s := range []string{
-		"http://a.example/?q=Pa%7Ess+wo%21rd*1&r=1",     // A form with the method GET.
-		"http://a.example/?q=Pa~ss%20wo!rd*1&r=1",       // encodeURIComponent.
-		"http://a.example/x/Pa~ss%20wo!rd*1?r=1",        // The URL parser in a path.
-		"http://a.example/?q=Pa%7Ess%2Bwo%21rd%2A1&r=1", // Not a form of the value.
-	} {
-		got := step(nil, true, s)
-		if strings.Contains(s, "%2B") {
-			if got != s {
-				t.Errorf("step(%q) = %q, want it unchanged", s, got)
-			}
-			continue
-		}
-		if strings.Contains(got, "rd") {
-			t.Errorf("step(%q) = %q, want the value replaced", s, got)
 		}
 	}
 }
@@ -114,7 +93,7 @@ func TestMaskStepBrowserEscapes(t *testing.T) {
 // TestMaskStepLongestFirst: a value that holds another sent value leaves no part.
 func TestMaskStepLongestFirst(t *testing.T) {
 	step := maskStep([]string{"abcdef", "abcdefgh-ij"})
-	if got := step(nil, false, "x abcdefgh-ij y abcdef"); got != "x *** y ***" {
+	if got := step(false, "x abcdefgh-ij y abcdef"); got != "x *** y ***" {
 		t.Errorf("step = %q", got)
 	}
 }
@@ -150,7 +129,7 @@ func TestMaskStepFailurePage(t *testing.T) {
 // runs before the detector.
 func TestMaskStepBeforeDetector(t *testing.T) {
 	args := composeArgs{Tool: "read_page", Host: "h", Steps: []pageStep{maskStep([]string{secretValue})}}
-	block, sum := compose(okOutcome(t, fullPageWith(secretValue)), nil, args)
+	block, sum := compose(okOutcome(t, readPageWith(t, secretValue)), nil, args)
 	if v := checkBlock(t, block); v["injection_suspected"] != nil || len(sum.Hits) != 0 {
 		t.Errorf("block = %s", block)
 	}
@@ -180,18 +159,19 @@ func TestSentValues(t *testing.T) {
 	if len(steps) != 1 || len(d.sent) != 1 {
 		t.Fatalf("steps %d, values %d", len(steps), len(d.sent))
 	}
-	if got := steps[0](nil, false, "abcde abcdef ééééé"); got != "abcde *** ééééé" {
+	if got := steps[0](false, "abcde abcdef ééééé"); got != "abcde *** ééééé" {
 		t.Errorf("step = %q", got)
 	}
 }
 
-// TestWithSecret: secret joins the arguments, and the other values keep their text.
-func TestWithSecret(t *testing.T) {
-	raw := withSecret(json.RawMessage(`{"tab_id":12,"action":"type_secret","ref":"e3","field":"Password","quiet_ms":1500}`),
-		secretArg{Site: "example.com", Value: secretValue})
+// TestWithArg: secret joins the arguments of step 2, and the other values keep their
+// text. With keep, a key that the arguments have stays, as quiet_ms of the client.
+func TestWithArg(t *testing.T) {
+	raw := json.RawMessage(`{"tab_id":12,"action":"type_secret","ref":"e3","field":"Password","quiet_ms":1500}`)
+	got := withArg(withQuietMS(raw, 700), "secret", json.RawMessage(`{"site":"example.com","value":"S3cret-7f3a"}`), false)
 	const want = `{"action":"type_secret","field":"Password","quiet_ms":1500,"ref":"e3",` +
 		`"secret":{"site":"example.com","value":"S3cret-7f3a"},"tab_id":12}`
-	if string(raw) != want {
-		t.Errorf("args = %s, want %s", raw, want)
+	if string(got) != want {
+		t.Errorf("args = %s, want %s", got, want)
 	}
 }

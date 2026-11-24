@@ -26,9 +26,9 @@ const (
 	toolSecretSite   = "secret_site" // The inner request of the first step. It is in no tool list.
 
 	// minSentRunes is the shortest value that the daemon keeps, in code points. A
-	// shorter text would also change normal page text (ruling R7 (2)).
+	// shorter text would also change normal page text (ruling R7 (2)). A kept value
+	// becomes maskMark.
 	minSentRunes = 6
-	sentMark     = "***"
 )
 
 func init() { toolOverrides["act"] = (*Daemon).act }
@@ -77,26 +77,20 @@ func (d *Daemon) act(ctx context.Context, args checkedArgs, req *mcp.CallToolReq
 // identical call takes the outcome of the same step. The end line has site, the
 // site key of step 1, and the CDP list of both steps.
 func (d *Daemon) typeSecret(ctx context.Context, tab int, a actTarget, raw json.RawMessage, req *mcp.CallToolRequest) toolOutcome {
-	rec := callFrom(ctx)
 	siteArgs := secretSiteArgs{TabID: tab, Ref: a.Ref}
-	first := d.sendStep(ctx, req, secretSiteKey(rec, req), func(ctx context.Context) Reply {
+	first := d.sendStep(ctx, req, toolSecretSite, func(ctx context.Context) Reply {
 		return d.callTabInner(ctx, tab, toolSecretSite, siteArgs)
 	})
 	top, frame, end := readSites(first)
 	if end != nil {
 		return *end
 	}
+	rec := callFrom(ctx)
 	rec.Site = top
-	cdp := first.Reply.Envelope.CDP
-	stepEnd := func(e proto.Error) toolOutcome {
-		r := Reply{Envelope: proto.NewResponseError(first.Reply.Envelope.ID, e), Browser: first.Reply.Browser}
-		r.Envelope.CDP = cdp
-		return toolOutcome{Reply: r}
-	}
 	// A client that dropped the call during step 1 gets no value typed: the file is
 	// not read and step 2 is not sent.
 	if ctx.Err() != nil {
-		return stepEnd(callCancelled())
+		return toolOutcome{Reply: errorReply(first.Reply, callCancelled())}
 	}
 	// A join of step 1 reads the file and sends its own act, so its outcome counts
 	// for the loop breaker unless step 2 is a join too (sendStep sets NoCount again).
@@ -104,25 +98,17 @@ func (d *Daemon) typeSecret(ctx context.Context, tab int, a actTarget, raw json.
 
 	value, err := secrets.Lookup(d.cfg.Settings.SecretsFile, top, frame, a.Field)
 	if err != nil {
-		return stepEnd(secretRefusal(err))
+		return toolOutcome{Reply: errorReply(first.Reply, secretRefusal(err))}
 	}
 	// The JSON of the request puts U+FFFD for each byte that is not UTF-8, so the
 	// value takes that form first: the memory holds what the extension types.
 	value = string([]rune(value))
 	d.keepSent(value)
-	act := withSecret(withQuietMS(raw, d.cfg.Settings.QuietMS), secretArg{Site: top, Value: value})
+	secret, _ := proto.EncodeValue(secretArg{Site: top, Value: value}) // These values always encode.
+	act := withArg(withQuietMS(raw, d.cfg.Settings.QuietMS), "secret", secret, false)
 	second := d.sendWithPrompt(ctx, req, func(ctx context.Context) Reply { return d.callTab(ctx, tab, "act", act) })
-	rec.Site = top // A prompt of step 2 sets the site of the prompt.
-	second.Reply.Envelope.CDP = addCDP(slices.Clone(cdp), second.Reply.Envelope.CDP)
+	second.Reply.Envelope.CDP = addCDP(slices.Clone(first.Reply.Envelope.CDP), second.Reply.Envelope.CDP)
 	return second
-}
-
-// secretSiteKey is the loop key of the secret_site step: the key of the call under
-// the name of that step. So it differs from the key of the act step, and a join of it
-// is a join of the same step of an identical call.
-func secretSiteKey(rec *callRecord, req *mcp.CallToolRequest) callKey {
-	key := promptKeyOf(rec, req)
-	return loopKey(toolSecretSite, key[:])
 }
 
 // readSites returns the two site keys of o, the outcome of secret_site, at
@@ -148,18 +134,6 @@ func readSites(o toolOutcome) (top, frame string, end *toolOutcome) {
 	return inner.Result.TopSite, inner.Result.FrameSite, nil
 }
 
-// withSecret returns raw, the checked arguments of the call, with secret added. The
-// keys stay sorted, and the other values keep their text.
-func withSecret(raw json.RawMessage, s secretArg) json.RawMessage {
-	var values map[string]json.RawMessage
-	if json.Unmarshal(raw, &values) != nil {
-		return raw
-	}
-	values["secret"], _ = proto.EncodeValue(s) // These values always encode.
-	out, _ := proto.EncodeValue(values)        // These values always encode.
-	return out
-}
-
 // secretRefusal returns the refusal of an error of secrets.Lookup. No text names a
 // file, a path, or a heading (section 17, Refusal text).
 func secretRefusal(err error) proto.Error {
@@ -183,15 +157,19 @@ func secretSiteMismatch() proto.Error {
 }
 
 // keepSent adds a value that the daemon sends to the extension to the sent values,
-// in memory only, for the life of the daemon (ruling R7 (2)). A value of fewer than
-// minSentRunes code points is not kept.
+// in memory only, for the life of the daemon (ruling R7 (2)), and builds the mask of
+// them again. A value of fewer than minSentRunes code points is not kept.
 func (d *Daemon) keepSent(value string) {
 	if utf8.RuneCountInString(value) < minSentRunes {
 		return
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if _, ok := d.sent[value]; ok {
+		return
+	}
 	d.sent[value] = struct{}{}
+	d.sentMask = maskStep(slices.Collect(maps.Keys(d.sent)))
 }
 
 // sentSteps returns the step of the walk that replaces each sent value, or nil if the
@@ -200,37 +178,36 @@ func (d *Daemon) keepSent(value string) {
 // daemon, so only the mask by node of the extension covers its reads.
 func (d *Daemon) sentSteps() []pageStep {
 	d.mu.Lock()
-	values := slices.Collect(maps.Keys(d.sent))
-	d.mu.Unlock()
-	if len(values) == 0 {
+	defer d.mu.Unlock()
+	if d.sentMask == nil {
 		return nil
 	}
-	return []pageStep{maskStep(values)}
+	return []pageStep{d.sentMask}
 }
 
 // maskStep returns the step that replaces each of values with *** in a string. In a
 // URL it also replaces the escaped forms of urlForms, as a form with the method GET,
 // a script, or a link puts a typed value there. The longest form goes first, so a
-// value that holds another value leaves no part of itself.
+// value that holds another value leaves no part of itself. The step only reads its
+// lists, so calls can share it.
 func maskStep(values []string) pageStep {
-	inURL := slices.Clone(values)
+	forms := map[string]struct{}{}
 	for _, v := range values {
+		forms[v] = struct{}{}
 		for _, form := range urlForms(v) {
-			if form != v && !slices.Contains(inURL, form) {
-				inURL = append(inURL, form)
-			}
+			forms[form] = struct{}{}
 		}
 	}
 	longestFirst := func(a, b string) int { return cmp.Compare(len(b), len(a)) }
-	slices.SortFunc(values, longestFirst)
-	slices.SortFunc(inURL, longestFirst)
-	return func(_ *pageBlock, isURL bool, s string) string {
-		forms := values
+	plain := slices.SortedFunc(slices.Values(values), longestFirst)
+	inURL := slices.SortedFunc(maps.Keys(forms), longestFirst)
+	return func(isURL bool, s string) string {
+		list := plain
 		if isURL {
-			forms = inURL
+			list = inURL
 		}
-		for _, form := range forms {
-			s = strings.ReplaceAll(s, form, sentMark)
+		for _, form := range list {
+			s = strings.ReplaceAll(s, form, maskMark)
 		}
 		return s
 	}
@@ -246,48 +223,42 @@ func urlForms(v string) []string {
 	return []string{
 		url.QueryEscape(v),
 		url.PathEscape(v),
-		escapeExcept(v, "*-._", true),
-		escapeExcept(v, "-_.!~*'()", false),
-		escapeOnly(v, " \"#<>'"),
-		escapeOnly(v, " \"#<>?^`{}"),
+		percentEncode(v, allBut("*-._"), true),
+		percentEncode(v, allBut("-_.!~*'()"), false),
+		percentEncode(v, notPrintableOr(" \"#<>'"), false),
+		percentEncode(v, notPrintableOr(" \"#<>?^`{}"), false),
 	}
 }
 
-const upperHex = "0123456789ABCDEF"
-
-// escapeExcept returns v with each byte escaped as %XX but the ASCII letters, the
-// digits, and the bytes of keep. spacePlus writes a space as +.
-func escapeExcept(v, keep string, spacePlus bool) string {
+// percentEncode returns v with each byte that escape picks written as %XX. spacePlus
+// writes a space as +, as the form encoding does.
+func percentEncode(v string, escape func(c byte) bool, spacePlus bool) string {
+	const upperHex = "0123456789ABCDEF"
 	var b strings.Builder
 	for i := range len(v) {
-		c := v[i]
-		switch {
-		case 'a' <= c && c <= 'z', 'A' <= c && c <= 'Z', '0' <= c && c <= '9', strings.IndexByte(keep, c) >= 0:
-			b.WriteByte(c)
+		switch c := v[i]; {
 		case c == ' ' && spacePlus:
 			b.WriteByte('+')
-		default:
+		case escape(c):
 			b.WriteByte('%')
 			b.WriteByte(upperHex[c>>4])
 			b.WriteByte(upperHex[c&15])
+		default:
+			b.WriteByte(c)
 		}
 	}
 	return b.String()
 }
 
-// escapeOnly returns v with each control byte, each byte that is not ASCII, and each
-// byte of set escaped as %XX.
-func escapeOnly(v, set string) string {
-	var b strings.Builder
-	for i := range len(v) {
-		c := v[i]
-		if c < 0x20 || c >= 0x7F || strings.IndexByte(set, c) >= 0 {
-			b.WriteByte('%')
-			b.WriteByte(upperHex[c>>4])
-			b.WriteByte(upperHex[c&15])
-			continue
-		}
-		b.WriteByte(c)
+// allBut picks each byte but the ASCII letters, the digits, and the bytes of keep.
+func allBut(keep string) func(byte) bool {
+	return func(c byte) bool {
+		return !('a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || strings.IndexByte(keep, c) >= 0)
 	}
-	return b.String()
+}
+
+// notPrintableOr picks each control byte, each byte that is not ASCII, and each
+// byte of set.
+func notPrintableOr(set string) func(byte) bool {
+	return func(c byte) bool { return c < 0x20 || c >= 0x7F || strings.IndexByte(set, c) >= 0 }
 }

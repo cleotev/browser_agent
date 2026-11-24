@@ -23,6 +23,16 @@ func (f *fakeHost) promptResult(t *testing.T, pid, answer string, e *proto.Error
 	f.send(t, promptResultOf(pid, answer, "", e))
 }
 
+// waitPrompts waits until the daemon holds n prompts that calls wait on.
+func (h *testDaemon) waitPrompts(t *testing.T, n int) {
+	t.Helper()
+	waitUntil(t, "the wait", func() bool {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		return len(h.prompts) == n
+	})
+}
+
 // TestChainPromptReachesSecondSend is the hop test of the ## Chain of issue 245. An MCP
 // act with only tab_id, action, and ref gets a response with prompt. No request leaves
 // before the answer. After allow, the fake host reads a second request with the same
@@ -145,11 +155,7 @@ func TestPromptLinkCloseEndsWait(t *testing.T) {
 			f := h.connect(t, "b1") // The newest link carries the call.
 			ch := mcpSend(t.Context(), cs, "act", clickArgs)
 			f.sendPrompt(t, f.nextTool(t, "act").ID, "p1", siteGrant)
-			waitUntil(t, "the wait", func() bool {
-				h.mu.Lock()
-				defer h.mu.Unlock()
-				return len(h.prompts) == 1
-			})
+			h.waitPrompts(t, 1)
 			start := time.Now()
 			f.close()
 			block := mcpBlock(t, ch)

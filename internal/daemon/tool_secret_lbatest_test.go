@@ -37,16 +37,9 @@ const (
 // mode 0700, and returns the path.
 func writeSecretsIn(t *testing.T, dir, text string) string {
 	t.Helper()
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(dir, 0o700); err != nil {
-		t.Fatal(err)
-	}
 	path := filepath.Join(dir, "accounts.md")
-	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	writeFileIn(t, path, text, 0o600)
+	chmod(t, dir, 0o700)
 	return path
 }
 
@@ -102,17 +95,6 @@ func (f *fakeHost) nextSecretAct(t *testing.T) (proto.Envelope, map[string]any) 
 	return req, args
 }
 
-// sendInnerCDP answers id with the inner result inner and the list cdp.
-func (f *fakeHost) sendInnerCDP(t *testing.T, id, inner string, cdp []string) {
-	t.Helper()
-	e, err := proto.NewResponseOK(id, json.RawMessage(inner))
-	if err != nil {
-		t.Fatal(err)
-	}
-	e.CDP = cdp
-	f.send(t, e)
-}
-
 // startTypeSecret runs the type_secret call of the chain up to the act request of
 // step 2, with the sites of the fixture, and returns the MCP call and that request.
 func startTypeSecret(t *testing.T, ctx context.Context, cs *mcp.ClientSession, f *fakeHost) (<-chan mcpReply, proto.Envelope) {
@@ -124,8 +106,14 @@ func startTypeSecret(t *testing.T, ctx context.Context, cs *mcp.ClientSession, f
 }
 
 // wantNoValue fails if a text, the audit log, or the stderr of the daemon holds a
-// value of the file. It reads the raw bytes, so an escape cannot hide a value.
+// value of secretFile. It reads the raw bytes, so an escape cannot hide a value.
 func wantNoValue(t *testing.T, h *testDaemon, texts ...string) {
+	t.Helper()
+	wantNone(t, h, []string{secretValue, otherValue}, texts...)
+}
+
+// wantNone is wantNoValue for these values.
+func wantNone(t *testing.T, h *testDaemon, values []string, texts ...string) {
 	t.Helper()
 	raw, err := os.ReadFile(auditPath(t))
 	if err != nil {
@@ -136,7 +124,7 @@ func wantNoValue(t *testing.T, h *testDaemon, texts ...string) {
 	}
 	texts = append(texts, string(raw), h.stderr.String())
 	for i, s := range texts {
-		for _, v := range []string{secretValue, otherValue} {
+		for _, v := range values {
 			if strings.Contains(s, v) {
 				t.Errorf("output %d holds a value of the file:\n%s", i, s)
 			}
@@ -152,12 +140,7 @@ func wantNoValue(t *testing.T, h *testDaemon, texts ...string) {
 // the value sends no secret. The result, the audit log, the stderr, and each file of
 // the config and state folders hold no value.
 func TestChainTypeSecretReachesHost(t *testing.T) {
-	dir, err := os.MkdirTemp("", "lba-secrets")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(dir) })
-	h, cs := startMCPDaemon(t, daemonOpts{settings: config.Settings{SecretsFile: writeSecretsIn(t, dir, secretFile), QuietMS: 1500}})
+	h, cs := startMCPDaemon(t, daemonOpts{settings: config.Settings{SecretsFile: writeSecretsIn(t, t.TempDir(), secretFile), QuietMS: 1500}})
 	f := h.connect(t, "b1")
 	ch := mcpSend(t.Context(), cs, "act", typeSecretArgs)
 	site := f.nextSecretSite(t)
@@ -197,7 +180,7 @@ func TestChainTypeSecretReachesHost(t *testing.T) {
 	wantNoValue(t, h, textOf(r))
 
 	// AC17: no file of the root holds the value. The secrets file is outside it.
-	err = filepath.WalkDir(h.root, func(path string, e fs.DirEntry, err error) error {
+	err := filepath.WalkDir(h.root, func(path string, e fs.DirEntry, err error) error {
 		if err != nil || e.IsDir() || e.Type()&fs.ModeSocket != 0 {
 			return err
 		}
@@ -312,11 +295,6 @@ func TestTypeSecretLookupRules(t *testing.T) {
 			if block["message"] != tt.want.Message || block["fix"] != tt.want.Fix {
 				t.Errorf("block = %v, want %+v", block, tt.want)
 			}
-			for _, bad := range []string{"accounts", "/", "a.example", "b.example"} {
-				if strings.Contains(block["message"].(string)+block["fix"].(string), bad) {
-					t.Errorf("the refusal names %q: %v", bad, block)
-				}
-			}
 			h.wantNoLines(t, f)
 			_, end := wantPair(t, "act")
 			if end["site"] != tt.top {
@@ -379,11 +357,7 @@ func TestTypeSecretJoinTakesItsStep(t *testing.T) {
 	f := h.connect(t, "b1")
 	ch1 := mcpSend(t.Context(), cs, "act", typeSecretArgs)
 	f.sendPrompt(t, f.nextSecretSite(t).ID, "p1", siteGrant)
-	waitUntil(t, "the wait", func() bool {
-		h.mu.Lock()
-		defer h.mu.Unlock()
-		return len(h.prompts) == 1
-	})
+	h.waitPrompts(t, 1)
 	ch2 := mcpSend(t.Context(), cs, "act", typeSecretArgs)
 	join := f.nextSecretSite(t) // The join sends its request again (ruling R15).
 	f.sendPrompt(t, join.ID, "p1", siteGrant)
@@ -455,9 +429,7 @@ func TestTypeSecretReadEachCall(t *testing.T) {
 	ch, req := startTypeSecret(t, t.Context(), cs, f)
 	f.sendFixture(t, req.ID, "act")
 	wantSuccess(t, mcpBlock(t, ch))
-	if err := os.Chmod(accountsPath(t), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	chmod(t, accountsPath(t), 0o644)
 	ch = mcpSend(t.Context(), cs, "act", typeSecretArgs)
 	f.sendFixture(t, f.nextSecretSite(t).ID, "secret_site")
 	wantRefusal(t, mcpBlock(t, ch), proto.CodeSecretsUnsafe, proto.SourceBuiltin)
@@ -507,24 +479,10 @@ func TestTypeSecretBlockedTab(t *testing.T) {
 	block := mcpBlock(t, ch)
 	wantRefusal(t, block, proto.CodeDebuggerDetached, proto.SourceBuiltin)
 	h.wantNoLines(t, f)
-	_, end := wantPairLast(t, "act")
+	_, end := wantLastPair(t, "act")
 	if end["site"] != "example.com" {
 		t.Errorf("end line = %v", end)
 	}
-}
-
-// wantPairLast returns the last two lines of the log, a start and an end of tool.
-func wantPairLast(t *testing.T, tool string) (start, end map[string]any) {
-	t.Helper()
-	lines := readAudit(t, auditPath(t))
-	if len(lines) < 2 {
-		t.Fatalf("lines = %v", lines)
-	}
-	start, end = lines[len(lines)-2], lines[len(lines)-1]
-	if start["id"] != end["id"] || start["tool"] != tool || end["event"] != "end" {
-		t.Errorf("lines = %v, %v", start, end)
-	}
-	return start, end
 }
 
 // TestTypeSecretMasksLaterResults is AC13 and AC15: after a type_secret that sent
@@ -563,8 +521,8 @@ func TestTypeSecretMasksLaterResults(t *testing.T) {
 			r := mcpWait(t, ch)
 			wantSuccess(t, blockOf(t, r.res))
 			text := textOf(r)
-			if strings.Contains(text, secretValue) || strings.Count(text, sentMark) != tt.places {
-				t.Errorf("block = %s, want %d places with %s", text, tt.places, sentMark)
+			if strings.Contains(text, secretValue) || strings.Count(text, maskMark) != tt.places {
+				t.Errorf("block = %s, want %d places with %s", text, tt.places, maskMark)
 			}
 		})
 	}
@@ -627,11 +585,7 @@ func TestTypeSecretStepKeysApart(t *testing.T) {
 	f := h.connect(t, "b1")
 	chA, actA := startTypeSecret(t, t.Context(), cs, f)
 	f.sendPrompt(t, actA.ID, "p2", protectedGrant)
-	waitUntil(t, "the wait of the act step", func() bool {
-		h.mu.Lock()
-		defer h.mu.Unlock()
-		return len(h.prompts) == 1
-	})
+	h.waitPrompts(t, 1)
 	chB := mcpSend(t.Context(), cs, "act", typeSecretArgs)
 	f.sendFixture(t, f.nextSecretSite(t).ID, "secret_site")
 	resend, args := f.nextSecretAct(t) // The join sends the act of the wait again (ruling R15).
@@ -708,16 +662,7 @@ func TestTypeSecretT7Sequence(t *testing.T) {
 	texts = append(texts, textOf(r))
 	h.wantNoLines(t, f)
 
-	wantNoValue(t, h, texts...)
-	raw, err := os.ReadFile(auditPath(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, s := range append(texts, string(raw), h.stderr.String()) {
-		if strings.Contains(s, user) {
-			t.Errorf("an output holds the user name: %s", s)
-		}
-	}
+	wantNone(t, h, []string{secretValue, user}, texts...)
 }
 
 // TestTypeSecretPromptOnBothSteps: a site prompt on step 1 and a protected prompt on
