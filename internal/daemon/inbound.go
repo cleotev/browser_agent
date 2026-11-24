@@ -67,7 +67,7 @@ func (d *Daemon) inbound(l *link, e proto.Envelope) {
 				d.events.push(l, e)
 			}
 		case proto.EventPromptResult:
-			d.onPromptResult(e)
+			d.onPromptResult(l, e)
 		}
 	}
 }

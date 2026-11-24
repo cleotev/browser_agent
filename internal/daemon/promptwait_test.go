@@ -754,6 +754,27 @@ func TestPromptLoopCounts(t *testing.T) {
 		}
 		wantBlockCode(t, <-p.mcp(h), proto.CodeRepeatedFailure)
 	})
+	// If the join counted, the decline would count twice, and the second kept decline
+	// would get repeated_failure with no request.
+	t.Run("a join does not count", func(t *testing.T) {
+		p := newPromptLink(t)
+		h := p.chain()
+		first := p.mcp(h)
+		p.prompt(p.next(), "p1")
+		waitFor(t, "the wait", func() bool { return p.waits("p1", clickArgs, 1, 1) })
+		join := p.mcp(h)
+		p.prompt(p.next(), "p1")
+		waitFor(t, "the join", func() bool { return p.waits("p1", clickArgs, 1, 2) })
+		p.answer("p1", proto.AnswerDecline, "", &notAllowed)
+		wantBlockCode(t, <-first, proto.CodeSiteNotAllowed)
+		wantBlockCode(t, <-join, proto.CodeSiteNotAllowed)
+		for range 2 {
+			ch := p.mcp(h)
+			p.fail(p.next(), notAllowed, &siteGrant)
+			wantBlockCode(t, <-ch, proto.CodeSiteNotAllowed)
+		}
+		wantBlockCode(t, <-p.mcp(h), proto.CodeRepeatedFailure)
+	})
 	t.Run("stopped does not count", func(t *testing.T) {
 		p := newPromptLink(t)
 		h := p.chain()
@@ -794,4 +815,164 @@ func wantBlockCode(t *testing.T, res mcp.Result, code proto.ErrorCode) {
 	if block := blockOf(t, res); block["code"] != string(code) {
 		t.Errorf("block = %v, want %s", block, code)
 	}
+}
+
+// keptGrant: a grant of another prompt key, such as a kept decline of the frame site
+// after an allow of the top site, is a kept answer. The grant of a prompt that the call
+// met changes nothing, but for the last prompt with no answer seen, which is kept.
+func TestKeptGrantSite(t *testing.T) {
+	frame := siteGrant
+	frame.Site = "127.0.0.1:49556"
+	facts, answer := keptGrant([]proto.Grant{siteGrant}, proto.ChoiceOnce, &frame)
+	if len(facts) != 2 || facts[1].Site != frame.Site || answer != answerKept {
+		t.Errorf("frame grant: facts = %v, answer = %q", facts, answer)
+	}
+	facts, answer = keptGrant([]proto.Grant{siteGrant}, proto.ChoiceOnce, &siteGrant)
+	if len(facts) != 1 || answer != proto.ChoiceOnce {
+		t.Errorf("same grant: facts = %v, answer = %q", facts, answer)
+	}
+	facts, answer = keptGrant([]proto.Grant{siteGrant, frame}, proto.ChoiceOnce, &siteGrant)
+	if len(facts) != 2 || answer != proto.ChoiceOnce {
+		t.Errorf("grant of an earlier prompt: facts = %v, answer = %q", facts, answer)
+	}
+	facts, answer = keptGrant([]proto.Grant{siteGrant}, "", &siteGrant)
+	if len(facts) != 1 || answer != answerKept {
+		t.Errorf("last prompt with no answer: facts = %v, answer = %q", facts, answer)
+	}
+	if facts, answer = keptGrant(nil, "", &proto.Grant{Kind: proto.PromptSite}); facts != nil || answer != "" {
+		t.Errorf("a bad grant: facts = %v, answer = %q", facts, answer)
+	}
+}
+
+// A kept decline of the frame site after an allow of the top site: the end line has
+// both prompts, the frame site, and kept.
+func TestPromptKeptFrameSite(t *testing.T) {
+	p := newPromptLink(t)
+	frame := siteGrant
+	frame.Site = "127.0.0.1:49556"
+	r := p.call(clickArgs)
+	p.prompt(p.next(), "p1")
+	p.answer("p1", proto.AnswerAllow, "", nil)
+	p.fail(p.next(), notAllowed, &frame)
+	wantEndError(t, r.end(t), notAllowed)
+	wantPromptKeys(t, r.rec, []string{proto.RuleSite, proto.RuleSite}, frame, answerKept, false)
+}
+
+// An answer that comes while the send of a join is out finds no run, and the calls get
+// it through the response of that send, with kept. No other request leaves.
+func TestPromptAnswerDuringJoinSend(t *testing.T) {
+	for _, answer := range []string{proto.AnswerAllow, proto.AnswerDecline} {
+		t.Run(answer, func(t *testing.T) {
+			p := newPromptLink(t)
+			first := p.call(clickArgs)
+			p.prompt(p.next(), "p1")
+			waitFor(t, "the wait", func() bool { return p.waits("p1", clickArgs, 1, 1) })
+			join := p.call(clickArgs)
+			id := p.next()
+			if answer == proto.AnswerAllow {
+				p.answer("p1", proto.AnswerAllow, "", nil)
+				e, err := proto.NewResponseOK(id, json.RawMessage(fixtureFile(t, "results", "act.json")))
+				if err != nil {
+					t.Fatal(err)
+				}
+				e.Grant = &siteGrant
+				p.respond(id, e)
+				wantEndOK(t, first.end(t))
+				wantEndOK(t, join.end(t))
+			} else {
+				p.answer("p1", proto.AnswerDecline, "", &notAllowed)
+				p.fail(id, notAllowed, &siteGrant)
+				wantEndError(t, first.end(t), notAllowed)
+				wantEndError(t, join.end(t), notAllowed)
+			}
+			p.none("after the send of the join")
+			wantPromptKeys(t, first.rec, []string{proto.RuleSite}, siteGrant, answerKept, false)
+			wantPromptKeys(t, join.rec, []string{proto.RuleSite}, siteGrant, answerKept, true)
+		})
+	}
+}
+
+// The send after an allow gets a held download: the key holds it, a join sends
+// nothing, and the answer gives download. The kept site grant of the response comes
+// before the download prompt on the end line.
+func TestPromptSendAfterAllowHeld(t *testing.T) {
+	download := proto.Grant{Kind: proto.PromptDownload, Rules: []string{proto.RuleDownload}, Source: proto.SourceBuiltin, Site: "127.0.0.1:49555"}
+	p := newPromptLink(t)
+	r := p.call(clickArgs)
+	p.prompt(p.next(), "p1")
+	p.answer("p1", proto.AnswerAllow, proto.ChoiceSession, nil)
+	held := promptOf("d1", true, download)
+	held.Grant = &siteGrant // The send ran on the grant of the allow.
+	p.respond(p.next(), held)
+	join := p.call(clickArgs)
+	p.none("from a join of a held result")
+	p.answer("d1", proto.AnswerAllow, "", nil)
+	for _, run := range []*promptRunOf{r, join} {
+		block := blockOf(t, p.d.respond(t.Context(), "act", run.end(t)))
+		if result, _ := block["result"].(map[string]any); result["download"] != proto.AnswerAllowed {
+			t.Errorf("result = %v", block["result"])
+		}
+	}
+	wantPromptKeys(t, r.rec, []string{proto.RuleSite, proto.RuleDownload}, download, proto.ChoiceOnce, false)
+
+	// A fresh call that runs on a kept site allow and starts a download.
+	fresh := p.call(clickArgs)
+	held = promptOf("d2", true, download)
+	held.Grant = &siteGrant
+	p.respond(p.next(), held)
+	p.answer("d2", proto.AnswerDecline, "", nil)
+	fresh.end(t)
+	wantPromptKeys(t, fresh.rec, []string{proto.RuleSite, proto.RuleDownload}, download, proto.AnswerDecline, false)
+}
+
+// Exit during a wait cancels the call, no request leaves, and no wait stays.
+func TestPromptExitEndsWait(t *testing.T) {
+	p := newPromptLink(t)
+	r := p.call(clickArgs)
+	p.prompt(p.next(), "p1")
+	waitFor(t, "the wait", func() bool { return p.waits("p1", clickArgs, 1, 1) })
+	p.d.cancel()
+	wantEndError(t, r.end(t), callCancelled())
+	p.answer("p1", proto.AnswerAllow, "", nil)
+	p.none("after exit")
+	if !p.idle() {
+		t.Error("a wait stays after exit")
+	}
+}
+
+// A first send whose call is cancelled as its response with prompt comes: whether the
+// call reads the response or its cancel first, it ends cancelled, no wait stays, and a
+// late allow sends nothing.
+func TestPromptFirstSendCancelledAtResponse(t *testing.T) {
+	for _, order := range []string{"cancel first", "response first"} {
+		t.Run(order, func(t *testing.T) {
+			p := newPromptLink(t)
+			r := p.call(clickArgs)
+			id := p.next()
+			if order == "cancel first" {
+				r.cancel()
+				p.prompt(id, "p1")
+			} else {
+				p.prompt(id, "p1")
+				r.cancel()
+			}
+			wantEndError(t, r.end(t), callCancelled())
+			waitFor(t, "no wait", p.idle)
+			p.answer("p1", proto.AnswerAllow, "", nil)
+			p.none("after a late allow")
+		})
+	}
+}
+
+// A prompt_result answers only the waits of the link that it came on (ruling R15): an
+// event of another browser with the same prompt id changes nothing.
+func TestPromptResultOnOtherLink(t *testing.T) {
+	p := newPromptLink(t)
+	q := &promptLink{t: t, d: p.d, l: &link{pingPrefix: "ping-2-", pending: make(map[string]pendingReq)}, sent: make(chan string, 16)}
+	r := p.call(clickArgs)
+	p.prompt(p.next(), "p1")
+	q.answer("p1", proto.AnswerDecline, "", &notAllowed)
+	r.open(t, "after an event on another link")
+	p.answer("p1", proto.AnswerDecline, "", &notAllowed)
+	wantEndError(t, r.end(t), notAllowed)
 }

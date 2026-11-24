@@ -104,9 +104,12 @@ func promptHook(ctx context.Context) *promptKey {
 }
 
 // sendWithPrompt sends a call and waits for the person when its response has a
-// prompt. send makes one request with a new id. A call that is not a join always
-// sends first, because the checks of the extension decide each answer (ruling R14).
-// A join takes the open wait of its loop key and does not count for the loop breaker.
+// prompt. send makes one request with a new id, through route with the ctx that it
+// gets, because that ctx carries the wait into the pending entry (promptHook). A
+// later send of the key can run on d.ctx, after the call that made send ended. A call
+// that is not a join always sends first, because the checks of the extension decide
+// each answer (ruling R14). A join takes the open wait of its loop key and does not
+// count for the loop breaker.
 func (d *Daemon) sendWithPrompt(ctx context.Context, req *mcp.CallToolRequest, send func(context.Context) Reply) toolOutcome {
 	rec := callFrom(ctx)
 	c := &promptCall{done: make(chan struct{})}
@@ -174,9 +177,19 @@ func (d *Daemon) join(key callKey, c *promptCall) bool {
 
 // spawnSend sends the request of w on a goroutine of the daemon. A response with
 // prompt moves w in onResponse. Any other response ends w for each of its calls. If
-// exit has started, nothing is sent, and each call ends at d.ctx.
+// exit has started, nothing is sent, and each call ends at d.ctx. If each call of w
+// left before the goroutine runs, nothing is sent and w ends, so a late allow runs
+// nothing (spec 17.4, The wait, item 5).
 func (d *Daemon) spawnSend(w *promptKey) {
 	d.spawn(func() {
+		d.mu.Lock()
+		if len(w.calls) == 0 {
+			w.sending = false
+			d.dropKeyLocked(w)
+			d.mu.Unlock()
+			return
+		}
+		d.mu.Unlock()
 		reply := w.send(withPromptHook(d.ctx, w))
 		p, has := replyPrompt(reply.Envelope)
 		if has && p != nil {
@@ -240,9 +253,14 @@ func (d *Daemon) takePromptLocked(l *link, e proto.Envelope, w *promptKey) {
 }
 
 // noteLocked adds the prompt p to each of calls that did not meet it yet, and the list
-// of the response e to each call of seen, the calls that e answers.
+// of the response e to each call of seen, the calls that e answers. A held response
+// that ran on a grant has grant beside prompt, and that kept answer goes before p for
+// each call of seen.
 func noteLocked(calls, seen []*promptCall, p *proto.Prompt, e proto.Envelope) {
 	for _, c := range calls {
+		if c.lastID != p.ID && slices.Contains(seen, c) {
+			c.facts, _ = keptGrant(c.facts, "", e.Grant)
+		}
 		if c.lastID != p.ID {
 			c.facts, c.lastID, c.answer = append(c.facts, p.Grant), p.ID, ""
 		}
@@ -253,10 +271,12 @@ func noteLocked(calls, seen []*promptCall, p *proto.Prompt, e proto.Envelope) {
 }
 
 // onPromptResult takes the answer of the person for one prompt (spec 17.4, The
-// answer). With no run for the id it drops e with no log line: the calls ended, and
-// the extension holds the grant or the kept decline. The daemon keeps no answer, so
-// the next identical call goes to the extension.
-func (d *Daemon) onPromptResult(e proto.Envelope) {
+// answer), which came on l. With no run for the id it drops e with no log line: the
+// calls ended, and the extension holds the grant or the kept decline. The daemon
+// keeps no answer, so the next identical call goes to the extension. A wait belongs
+// to the link that carried its response (ruling R15), so e answers only the keys of
+// l: a prompt id of another browser does not answer them.
+func (d *Daemon) onPromptResult(l *link, e proto.Envelope) {
 	id, err := e.PromptID()
 	if err != nil || id == "" {
 		return
@@ -267,10 +287,12 @@ func (d *Daemon) onPromptResult(e proto.Envelope) {
 		d.mu.Unlock()
 		return
 	}
-	delete(d.prompts, id)
 	var sends []*promptKey
-	for _, w := range run.keys {
-		w.run = nil // First, so the end of w does not change run.keys.
+	for _, w := range slices.Clone(run.keys) {
+		if w.link != l {
+			continue
+		}
+		d.detachLocked(w) // First, so the end of w does not change run.keys.
 		if d.answerLocked(w, e) {
 			sends = append(sends, w)
 		}
@@ -389,12 +411,18 @@ func (d *Daemon) detachLocked(w *promptKey) {
 	}
 }
 
-// watch waits for the end of the wait of c, as waitRun does for a bind. A client
-// with a progress token gets a note each d.t.progressEvery, with one counter for the
-// whole call, also across two prompts. A test learns through tokenRead that the call
-// has its ticker or none. It reports false for a call that ended first: a cancel ends
-// only this call, and the prompt stays (spec 17.4, The wait, item 5).
+// watch waits for the end of the wait of c (spec 17.4, The wait). It reports false
+// for a call that ended first: a cancel ends only this call, and the prompt stays.
 func (d *Daemon) watch(ctx context.Context, c *promptCall, req *mcp.CallToolRequest) bool {
+	return d.waitDone(ctx, req, c.done)
+}
+
+// waitDone waits until done closes, and reports false if ctx or d.ctx ends first. A
+// client with a progress token gets a note each d.t.progressEvery, with one counter
+// for the whole wait, which for a prompt spans each prompt of the call. A test learns
+// through tokenRead that the call has its ticker or none, so it can start a second
+// call after that point and not after a guess (issue 115).
+func (d *Daemon) waitDone(ctx context.Context, req *mcp.CallToolRequest, done <-chan struct{}) bool {
 	var tick <-chan time.Time
 	token := req.Params.GetProgressToken()
 	if token != nil {
@@ -405,7 +433,7 @@ func (d *Daemon) watch(ctx context.Context, c *promptCall, req *mcp.CallToolRequ
 	notify(d.t.tokenRead)
 	for n := 1.0; ; n++ {
 		select {
-		case <-c.done:
+		case <-done:
 			return true
 		case <-tick:
 			// A lost note changes nothing, so the error needs no action.
@@ -508,15 +536,26 @@ func badReply(r Reply) Reply {
 
 // keptGrant adds the grant of the response that ended a call to the prompts of the
 // call, as a kept answer (ruling R14). A call that met no prompt ran on a grant, or got
-// a kept decline. A grant of another kind than the last prompt of the call is a kept
-// answer of a later phase. A grant of the same kind is the grant of the allow of the
-// call itself, so it changes nothing.
+// a kept decline. A grant of another prompt key than each prompt of the call is a kept
+// answer of a later phase, such as the frame site after the top site. A grant of a
+// prompt that the call met is the grant of that prompt, so it changes nothing, but for
+// the last prompt with no answer seen: an answer that came while a send of the key was
+// out reached the call through the grant, so the answer is kept.
 func keptGrant(facts []proto.Grant, answer string, g *proto.Grant) ([]proto.Grant, string) {
-	if g == nil || !g.Valid() || (len(facts) > 0 && facts[len(facts)-1].Kind == g.Kind) {
+	switch {
+	case g == nil || !g.Valid():
+		return facts, answer
+	case len(facts) > 0 && sameGrant(facts[len(facts)-1], *g) && answer == "":
+		return facts, answerKept
+	case slices.ContainsFunc(facts, func(f proto.Grant) bool { return sameGrant(f, *g) }):
 		return facts, answer
 	}
 	return append(facts, *g), answerKept
 }
+
+// sameGrant reports whether a and b have one prompt key: the kind with the site
+// (spec 17.4, Stop, exit, and several prompts, item 3).
+func sameGrant(a, b proto.Grant) bool { return a.Kind == b.Kind && a.Site == b.Site }
 
 // setPrompts writes the prompt keys of the end line: the rules of each prompt in
 // order, and the source, the site, and the answer of the last one (D77). A call that
