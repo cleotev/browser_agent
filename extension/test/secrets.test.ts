@@ -29,6 +29,7 @@ import {
   restart,
   SESSION_GONE_TEXT,
   sayHello,
+  sayLists,
   tick,
   validateResult,
 } from "./fake_chrome.ts";
@@ -904,6 +905,19 @@ test("#305 an ask_each prompt on a node in a masked field shows *** as its name 
 
   promptOf(await call(run, "act", { action: "hover", ref: items.find((item) => item.name === "Go").ref, quiet_ms: 0 }));
   assert.deepEqual(records(run)[0].show, { action: "hover", name: "Go", ask_each_reason: "injection" }, "the name of a node in no field");
+});
+
+test("#305 a pattern that matches the name of a node in a masked field asks with the rule pattern, and the prompt shows *** as the name that matched", async (t) => {
+  const run = await bootSecrets(t, { page: coverPage });
+  assert.equal((await typeSecret(run, await refOf(run, "Notes"), "Username")).ok, true);
+  const heading = (await readItems(run)).find((item) => item.role === "heading");
+  await sayLists(run, { names: [{ text: VALUE.toLowerCase(), source: "organization" }] });
+
+  const clicked = promptOf(await click(run, heading.ref));
+  assert.deepEqual(clicked.rules, ["pattern"], "the rule matches the name as the page gives it");
+  assert.deepEqual(records(run)[0].show, { action: "click", name: "***" });
+  assert.equal(JSON.stringify(records(run)).includes(VALUE), false);
+  assert.deepEqual(commandsOf(run, "Input.dispatchMouseEvent"), [], "no mouse event before an allow");
 });
 
 test("#305 the names of a read of the page now carry the text fields above each node by its parent ids, nearest last, with no field for the root, and a parent loop ends", async (t) => {
