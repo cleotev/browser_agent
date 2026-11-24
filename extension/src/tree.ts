@@ -396,11 +396,12 @@ function staying(old: RefTable | undefined, read: TreeRead): RefTable | undefine
   return same ? old : undefined;
 }
 
-// A stored unit keeps only what nodeOf reads, so a big page does not keep its whole
-// AX reply alive for the life of the link.
+// A stored unit keeps only what nodeOf and the CAPTCHA check read, so a big page does not
+// keep its whole AX reply alive for the life of the link. The check skips an ignored node,
+// as the J9 record of #244 did (captcha.ts).
 function slim({ nodes, ...place }: UnitTree): UnitTree {
-  const kept = nodes.flatMap(({ nodeId, backendDOMNodeId, role, name }) =>
-    backendDOMNodeId === undefined ? [] : [{ nodeId, backendDOMNodeId, role, name }],
+  const kept = nodes.flatMap(({ nodeId, backendDOMNodeId, role, name, ignored }) =>
+    backendDOMNodeId === undefined ? [] : [{ nodeId, backendDOMNodeId, role, name, ...(ignored === true ? { ignored } : {}) }],
   );
   return { ...place, nodes: kept };
 }

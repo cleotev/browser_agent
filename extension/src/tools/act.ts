@@ -7,6 +7,7 @@
 // the mouse actions, type and key (#133), scroll, select, and drag (#134), and dialog.
 // A dialog ends every action at once (spec 17.3, Dialogs).
 
+import { checkCaptcha } from "../captcha.js";
 import type { CdpSession } from "../cdp.js";
 import { withCall } from "../cdp.js";
 import { detachedError, isNoDialog, noDialogError, staleSessionError } from "../cdp_errors.js";
@@ -205,13 +206,15 @@ async function wheelGoesOn(session: CdpSession, call: ToolCall, at: Point): Prom
 // steps, when they name one. A page on a site with no answer and no grant of this call
 // shows no items and no `more_cursor` (R6): the header keeps its URL and title, and the
 // next read asks. A page on a blocked site gives site_blocked (spec 17.4, Policy files and
-// block lists, item 13 (5)).
+// block lists, item 13 (5)). A changed page gets the CAPTCHA check on its stored tree, and a
+// match starts the handover inside this call, with no change to the result (D62).
 export async function actResult(call: ToolCall, tabId: number, quiet: QuietResult, method?: ActMethod): Promise<ActBody> {
   const table = quiet.pageChanged ? tableOf(tabId) : undefined;
   if (quiet.pageChanged && table === undefined) throw new ToolError(detachedError(tabId));
   const newTab = await newTabOf(call);
   const tab = await ownedTab(call.client, tabId);
   refuseLanded(call, tab.url);
+  if (quiet.pageChanged) await checkCaptcha(tabId, call.client);
   const shown = table !== undefined && (await landedOk(call, tab.url));
   const listed = shown ? pageItems(table, "interactive", 0, ACT_ITEMS) : undefined;
   const header = pageHeader(tab);

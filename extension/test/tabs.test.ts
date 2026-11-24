@@ -33,6 +33,7 @@ import {
   validateResult,
 } from "./fake_chrome.ts";
 import { TAB_STRIP_TEXT } from "./support.ts";
+import { buttons, node, root, rootAt, setTrees, TREE } from "./ax_trees.ts";
 
 const OTHER_CLIENT = "777";
 const NAME = "hermes";
@@ -43,6 +44,10 @@ const FINAL_URL = "http://127.0.0.1:8765/landed.html";
 const TITLE = "LBA slow";
 const NEVER_TAB = 5555;
 const STRIP_RETRY_MS = 500;
+// The two reads of the quiet wait after the load of a tab_open with a url, 300 ms apart on a
+// quiet page (#257).
+const READS = [TREE, TREE];
+const PAUSE = 300;
 
 // bootTabs starts a worker with the real tools and a recording `navigate`, the tool
 // that the owner check guards here.
@@ -72,6 +77,27 @@ async function call(env: Env, id: string, tool: string, args: object = {}, clien
 
 function newestTab({ chrome }: Env) {
   return [...chrome.tabs.state.keys()].at(-1) as number;
+}
+
+// The load ends, and then the quiet wait: a tree that does not change is quiet at its second
+// read, one pause after the first.
+async function finish(env: Env, tabId: number, page?: { url?: string; title?: string }) {
+  env.chrome.finishLoad(tabId, page);
+  await flush();
+  await tick(env, PAUSE);
+}
+
+const captchaEvents = (env: Env) => env.port.posted.filter((frame) => frame.type === "event" && frame.name === "captcha_detected");
+
+// The session rules at each load of a url through tabs.update.
+function rulesAtEachLoad(chrome: Env["chrome"]): any[][] {
+  const atLoad: any[][] = [];
+  const update = chrome.tabs.update;
+  chrome.tabs.update = async (tabId: number, properties: { url?: string }) => {
+    if (properties.url !== undefined) atLoad.push(structuredClone(chrome.declarativeNetRequest.rules));
+    return update(tabId, properties);
+  };
+  return atLoad;
 }
 
 // startSlow sends a tab_open that stays in the wait, and returns the new tab.
@@ -137,8 +163,7 @@ test("results pass the schema", async (t) => {
   const { env, chrome } = await bootTabs(t);
 
   const tabId = await startSlow(env, "open");
-  chrome.finishLoad(tabId, { title: TITLE });
-  await flush();
+  await finish(env, tabId, { title: TITLE });
   validateResult("tab_open", responseTo(env.port, "open").result);
 
   validateResult("tab_list", (await call(env, "list", "tab_list")).result);
@@ -151,8 +176,7 @@ test("tab_open waits for the slow page and returns the final url and title", asy
   const { env, chrome } = await bootTabs(t);
   const tabId = await startSlow(env, "open");
 
-  chrome.finishLoad(tabId, { url: FINAL_URL, title: TITLE });
-  await flush();
+  await finish(env, tabId, { url: FINAL_URL, title: TITLE });
 
   const { result } = responseTo(env.port, "open");
   assert.equal(result.tab_id, tabId);
@@ -171,8 +195,7 @@ test("a complete of about:blank before the update does not end the wait for the 
   gate.resolve();
   await flush();
   assert.equal(answered(env, "open"), false);
-  chrome.finishLoad(tabId, { title: TITLE });
-  await flush();
+  await finish(env, tabId, { title: TITLE });
 
   assert.deepEqual(responseTo(env.port, "open").result.page, { untrusted: true, url: SLOW_URL, title: TITLE });
 });
@@ -195,29 +218,38 @@ test("tab_open writes the session rules with its new tab after the join and befo
   assert.deepEqual(atLoad[0].map(({ condition }: any) => [condition.tabIds, condition.requestDomains]), [
     [[tabId], ["passwords.google.com", "blocked.example"]],
   ]);
-  chrome.finishLoad(tabId, { title: TITLE });
-  await flush();
+  await finish(env, tabId, { title: TITLE });
   assert.equal(responseTo(env.port, "open").ok, true);
 });
 
 test("a blocked load of the tab of a tab_open, as after a redirect, gives site_blocked with the source of the entry, and the tab stays in the set", async (t) => {
   const { env, chrome } = await bootTabs(t);
   await sayLists(env, { block: [{ host: "localhost:9001", source: "user" }] });
+  // A page with a widget, so a check after the block answer would start a handover (#257).
+  setTrees(chrome, { top: root(node("checkbox", { name: "I'm not a robot" })) });
+  const rulesAtLoad = rulesAtEachLoad(chrome);
   const tabId = await startSlow(env, "open");
+  assert.equal(rulesAtLoad.length, 1);
+  assert.ok(rulesAtLoad[0].length > 0, "the rule rebuild ran before the load");
+  assert.ok(rulesAtLoad[0].every(({ condition }: any) => condition.tabIds.includes(tabId)), "its rules hold the new tab");
 
   // A rule stops the redirect, and the tab shows the blocked URL (J5).
   const target = "http://localhost:9001/m22/plain-a.html";
   chrome.fireBlocked(tabId, target);
-  chrome.finishLoad(tabId, { url: target });
-  await flush();
+  await finish(env, tabId, { url: target });
 
-  assert.deepEqual(responseTo(env.port, "open").error, {
+  const response = responseTo(env.port, "open");
+  assert.deepEqual(response.error, {
     code: "site_blocked",
     message: "This site is blocked (source: user).",
     fix: "Do not open this site. Tell the user that it is blocked.",
     source: "user",
   });
   assert.deepEqual(tabSets(env)[CLIENT], [tabId]);
+  // The block answer comes before the quiet wait: no tree read and no CAPTCHA check.
+  assert.deepEqual(response.cdp, FIRST_ATTACH);
+  assert.equal(chrome.debugger.logged("sendCommand").some(({ method }) => method === TREE), false);
+  assert.deepEqual(captchaEvents(env), []);
 });
 
 // --- D7 (spec 17.3, Dialogs, item 9): Page is on before the load
@@ -236,13 +268,12 @@ test("tab_open with a url opens about:blank, and the attach sends Page.enable be
   enable.resolve();
   await flush();
   assert.deepEqual(chrome.tabs.updateCalls, [{ tabId, url: SLOW_URL }]);
-  chrome.finishLoad(tabId, { title: TITLE });
-  await flush();
+  await finish(env, tabId, { title: TITLE });
 
   const response = responseTo(env.port, "open");
   assert.equal(response.result.tab_id, tabId);
   assert.deepEqual(response.result.page, { untrusted: true, url: SLOW_URL, title: TITLE });
-  assert.deepEqual(response.cdp, FIRST_ATTACH, "the attach sent Page.enable once");
+  assert.deepEqual(response.cdp, [...FIRST_ATTACH, ...READS], "the attach sent Page.enable once, then the reads of the quiet wait");
 });
 
 test("a Page.enable on about:blank with no reply in the limit does not stop tab_open, and its late reply drops the mark", async (t) => {
@@ -264,8 +295,9 @@ test("a Page.enable on about:blank with no reply in the limit does not stop tab_
   assert.equal(env.mods.dialog.isMarked(tabId), false);
 });
 
-test("a dialog of the load ends the wait: tab_open returns the tab, and the next request gets dialog_open", async (t) => {
+test("a dialog of the load ends the wait: tab_open returns the tab with no tree read and no handover, and the next request gets dialog_open", async (t) => {
   const { env, chrome, navigated } = await bootTabs(t);
+  setTrees(chrome, { top: root(node("checkbox", { name: "Verify you are human" })) });
   const tabId = await startSlow(env, "open");
   chrome.tabs.state.set(tabId, { ...chrome.tabs.state.get(tabId)!, url: SLOW_URL }); // The page committed.
 
@@ -276,7 +308,8 @@ test("a dialog of the load ends the wait: tab_open returns the tab, and the next
   const next = await call(env, "nav", "navigate", { tab_id: tabId, url: FINAL_URL });
 
   assert.equal(opened.result.tab_id, tabId);
-  assert.deepEqual(opened.cdp, FIRST_ATTACH);
+  assert.deepEqual(opened.cdp, FIRST_ATTACH, "no Accessibility.getFullAXTree");
+  assert.deepEqual(captchaEvents(env), []);
   assert.deepEqual(next.error, {
     code: "dialog_open",
     message: `A alert dialog is open on tab ${tabId}.`,
@@ -965,4 +998,55 @@ test("D78 a replace of a tab in no set writes nothing", async (t) => {
   assert.equal(chrome.storage.session.writes, writes);
   assert.deepEqual(chrome.storage.session.data, before);
   assert.equal(await env.mods.store.ownerOf(added), null);
+});
+
+// --- The tree read after the load and the CAPTCHA check (#257; spec 17.4, Hand over and
+// CAPTCHA, item 6; D62). The daemon sends no quiet_ms on tab_open, so the limit is 1,500 ms.
+
+const RENAME_URL = "http://127.0.0.1:8765/m22/rename.html";
+const TURNSTILE_PAGE = "http://127.0.0.1:8765/m22/captcha-turnstile.html?key=3x00000000000000000000FF";
+
+test("CC2-sticky after tab_open with the url of a page with a Buy now button, the stored tree of the tab has that name with no read_page call", async (t) => {
+  const { env, chrome } = await bootTabs(t);
+  setTrees(chrome, { top: rootAt(RENAME_URL, ...buttons("Buy now")) });
+  send(env, "open", "tab_open", { url: RENAME_URL });
+  await flush();
+  const tabId = newestTab(env);
+  await finish(env, tabId, { title: "LBA m22 rename" });
+
+  const response = responseTo(env.port, "open");
+  assert.equal(response.ok, true, JSON.stringify(response.error));
+  assert.deepEqual(response.cdp, [...FIRST_ATTACH, ...READS]);
+  const table = env.mods.tree.tableOf(tabId);
+  assert.deepEqual(table.rows.map(({ role, name }: any) => [role, name]), [["button", "Buy now"]]);
+  assert.equal(table.generation, 1, "the first stored tree of the tab");
+});
+
+test("with a tree that changes on each read, the wait after the load of tab_open ends at the default quiet limit of 1,500 ms", async (t) => {
+  const { env, chrome } = await bootTabs(t);
+  let count = 0;
+  setTrees(chrome, { top: () => root(...buttons(...Array.from({ length: ++count }, (_, index) => `B${index}`))) });
+  const tabId = await startSlow(env, "open");
+  chrome.finishLoad(tabId, { title: TITLE });
+  await flush();
+  for (let at = PAUSE; at < 1_500; at += PAUSE) await tick(env, PAUSE);
+  assert.equal(answered(env, "open"), false);
+  await tick(env, PAUSE);
+  assert.equal(responseTo(env.port, "open").ok, true);
+  assert.deepEqual(responseTo(env.port, "open").cdp, [...FIRST_ATTACH, TREE, TREE, TREE, TREE, TREE]);
+});
+
+test("UC40 tab_open with the url of a page with a Turnstile widget starts the handover inside the call: one captcha_detected before the answer, and the state user", async (t) => {
+  const { env, chrome } = await bootTabs(t);
+  setTrees(chrome, { top: rootAt(TURNSTILE_PAGE, node("Iframe", { name: "Widget containing a Cloudflare security challenge" })) });
+  const tabId = await startSlow(env, "open");
+  await finish(env, tabId, { title: "LBA m22 captcha-turnstile" });
+
+  const response = responseTo(env.port, "open");
+  assert.equal(response.ok, true, JSON.stringify(response.error));
+  assert.deepEqual(response.result.result, {});
+  assert.deepEqual(captchaEvents(env), [{ v: 3, type: "event", name: "captcha_detected", client: CLIENT, tab_id: tabId }]);
+  assert.ok(env.port.posted.indexOf(captchaEvents(env)[0]) < env.port.posted.indexOf(response), "the event goes out before the answer");
+  assert.equal(chrome.storage.session.data.tab_safety[tabId].state, "user");
+  assert.equal(chrome.debugger.logged("sendCommand").some(({ method }) => method === "Page.getFrameTree"), false);
 });

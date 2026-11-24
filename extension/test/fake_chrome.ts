@@ -1212,6 +1212,7 @@ export function fakeChrome(options: FakeChromeOptions = {}) {
 
 export type Modules = {
   blockRules: any;
+  captcha: any;
   cdp: any;
   dialog: any;
   dispatch: any;
@@ -1286,9 +1287,9 @@ let generation = 0;
 async function startGeneration(env: Env, { before, after, settle = true }: BootOptions = {}) {
   const gen = ++generation;
   const load = (name: string) => import(`${DIST_URL}${name}.js?gen=${gen}`);
-  const names = ["block_rules", "cdp", "dialog", "dispatch", "grants", "group", "group_lost", "handover", "input", "keys", "lists", "native", "perm_store", "checks/pipeline", "checks/protected", "prompt_router", "prompts", "quiet", "replace", "ring", "rules", "checks/site", "stop", "store", "tab_safety", "tab_state", "target", "tree"];
-  const [blockRules, cdp, dialog, dispatch, grants, group, groupLost, handover, input, keys, lists, native, permStore, pipeline, protect, promptRouter, prompts, quiet, replace, ring, rules, site, stop, store, tabSafety, tabState, target, tree] = await Promise.all(names.map(load));
-  env.mods = { blockRules, cdp, dialog, dispatch, grants, group, groupLost, handover, input, keys, lists, native, permStore, pipeline, protect, promptRouter, prompts, quiet, replace, ring, rules, site, stop, store, tabSafety, tabState, target, tree };
+  const names = ["block_rules", "captcha", "cdp", "dialog", "dispatch", "grants", "group", "group_lost", "handover", "input", "keys", "lists", "native", "perm_store", "checks/pipeline", "checks/protected", "prompt_router", "prompts", "quiet", "replace", "ring", "rules", "checks/site", "stop", "store", "tab_safety", "tab_state", "target", "tree"];
+  const [blockRules, captcha, cdp, dialog, dispatch, grants, group, groupLost, handover, input, keys, lists, native, permStore, pipeline, protect, promptRouter, prompts, quiet, replace, ring, rules, site, stop, store, tabSafety, tabState, target, tree] = await Promise.all(names.map(load));
+  env.mods = { blockRules, captcha, cdp, dialog, dispatch, grants, group, groupLost, handover, input, keys, lists, native, permStore, pipeline, protect, promptRouter, prompts, quiet, replace, ring, rules, site, stop, store, tabSafety, tabState, target, tree };
   await before?.(env.mods);
   await load("worker");
   await after?.(env.mods);

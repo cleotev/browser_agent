@@ -762,3 +762,86 @@ test("wait_for user_done ends with unknown_tab when the tab closes during the wa
   await flush();
   assert.deepEqual(responseTo(env.port, "wait").error, unknownTabError(TAB));
 });
+
+// --- until: user_done in a CAPTCHA handover (#257; spec 17.4, Hand over and CAPTCHA, item 4;
+// D60). Each 1,000 ms from the start of the wait it reads the tree, with no focus emulation
+// and no store, and two reads in a row with no widget end the handover.
+
+const WIDGET = node("checkbox", { name: "I'm not a robot" });
+const userDoneEvents = (env: Env) => env.port.posted.filter((frame) => frame.type === "event" && frame.name === "user_done");
+
+async function captchaHandover(env: Env) {
+  await env.mods.handover.startHandover(TAB, CLIENT, "captcha");
+  await flush();
+  assert.equal(env.chrome.storage.session.data.tab_safety[TAB].handover.kind, "captcha");
+}
+
+// Ticks of 100 ms up to `at` ms after the start of the wait.
+async function tickTo(env: Env, from: number, at: number) {
+  for (let now = from; now < at; now += 100) await tick(env, 100);
+}
+
+test("UC42 in a CAPTCHA handover, with the widget gone from the tree at 2,500 ms, wait_for user_done returns met true at 4,000 ms, with one user_done and the generation one higher", async (t) => {
+  const trees: Record<string, SessionTree> = { top: root(WIDGET) };
+  const env = await bootWait(t, trees);
+  await readPage(env, "read");
+  const before = env.mods.tree.generationOf(TAB);
+  await captchaHandover(env);
+  const commands = env.chrome.debugger.logged("sendCommand").length;
+
+  await startWait(env, "wait", { until: "user_done" });
+  await tickTo(env, 0, 2_500);
+  assert.equal(answered(env, "wait"), false);
+  trees.top = root(...buttons("Next"));
+  await tickTo(env, 2_500, 3_900);
+  assert.equal(answered(env, "wait"), false, "one read with no widget is not enough");
+  await tickTo(env, 3_900, 4_000);
+
+  const response = responseTo(env.port, "wait");
+  assert.equal(response.ok, true, JSON.stringify(response.error));
+  validateResult("wait_for", response.result);
+  assert.deepEqual(response.result.result, { met: true, waited_ms: 4_000, generation: before + 1 });
+  assert.deepEqual(userDoneEvents(env), [{ v: 3, type: "event", name: "user_done", client: CLIENT, tab_id: TAB }]);
+  assert.equal(env.chrome.storage.session.data.tab_safety?.[TAB]?.state ?? "agent", "agent");
+  // Reads at 0, 1,000, 2,000, 3,000, and 4,000 ms, each in the list of the call.
+  assert.deepEqual(response.cdp, [TREE, TREE, TREE, TREE, TREE]);
+  assert.deepEqual(env.chrome.debugger.logged("sendCommand").slice(commands).map(({ method }) => method), response.cdp);
+  assert.equal(env.mods.tree.tableOf(TAB), undefined, "the end raised the generation with no read, and the reads stored nothing");
+});
+
+test("in a CAPTCHA handover, one read with no widget and a next read with it keep the handover, and the wait ends met false at its limit", async (t) => {
+  // The reads: read_page, then the wait at 0, 1,000, and 2,000 ms. Only the one at 1,000 ms
+  // has no widget.
+  const shown = [true, true, false, true];
+  let read = 0;
+  const env = await bootWait(t, { top: () => (shown[read++] === false ? root(...buttons("Next")) : root(WIDGET)) });
+  await readPage(env, "read");
+  await captchaHandover(env);
+
+  await startWait(env, "wait", { until: "user_done", timeout_ms: 3_000 });
+  await tickTo(env, 0, 3_000);
+
+  const response = responseTo(env.port, "wait");
+  assert.deepEqual(response.result.result, { met: false, waited_ms: 3_000, generation: 1 });
+  assert.deepEqual(response.cdp, [TREE, TREE, TREE], "reads at 0, 1,000, and 2,000 ms");
+  assert.deepEqual(userDoneEvents(env), []);
+  assert.equal(env.chrome.storage.session.data.tab_safety[TAB].handover.kind, "captcha");
+});
+
+test("in a CAPTCHA handover with the widget still shown, Done ends wait_for user_done, and focus emulation never goes on", async (t) => {
+  const env = await bootWait(t, { top: root(WIDGET) });
+  await readPage(env, "read");
+  await captchaHandover(env);
+
+  await startWait(env, "wait", { until: "user_done" });
+  await tickTo(env, 0, 1_500);
+  await userDone(env);
+  await tick(env, PAUSE);
+
+  const response = responseTo(env.port, "wait");
+  assert.equal(response.result.result.met, true);
+  assert.ok(response.result.result.waited_ms >= 1_500 && response.result.result.waited_ms <= 1_800);
+  assert.equal(userDoneEvents(env).length, 1);
+  assert.deepEqual(focusValues(env), []);
+  assert.deepEqual(response.cdp, [TREE, TREE]);
+});

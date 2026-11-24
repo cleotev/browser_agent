@@ -3503,6 +3503,9 @@ const COVERED_URL = viaUrl("covered");
 const TARGET_TITLE = "LBA nav_target";
 // The click commands and the M1 navigate commands.
 const NAV_ROW = [...CLICK_ROW, NAVIGATE, "Page.getNavigationHistory", "Page.navigateToHistoryEntry"];
+// The two reads of the quiet wait after a load that did not come from a link click (#257;
+// spec 18.1, the row navigate), on a page whose tree does not change.
+const LOAD_READS = [TREE, TREE];
 
 function link(name: string, backend: number, url: string): Shape {
   return node("link", { name, backend, props: [prop("url", url)] });
@@ -3673,7 +3676,7 @@ test("the target=_blank link of nav.html gives method direct with no Input comma
 
   assert.equal(response.ok, true, JSON.stringify(response.error));
   assert.deepEqual(response.result.result, { status: "complete", method: "direct" });
-  assert.deepEqual(commands(run.chrome).slice(from), ["DOM.describeNode", NAVIGATE]);
+  assert.deepEqual(commands(run.chrome).slice(from), ["DOM.describeNode", NAVIGATE, ...LOAD_READS]);
   assert.deepEqual(sent(run, "DOM.describeNode").at(-1)?.params, { backendNodeId: 12 });
   assert.deepEqual(run.mouse, []);
   assert.deepEqual(loads(run), [{ url: BLANK_URL, transitionType: "typed" }]);
@@ -3691,7 +3694,7 @@ for (const [label, attrs] of [
     const response = await go(run, "nav", PLAIN_URL);
 
     assert.deepEqual(response.result.result, { status: "complete", method: "direct" });
-    assert.deepEqual(commands(run.chrome).slice(from), ["DOM.describeNode", NAVIGATE]);
+    assert.deepEqual(commands(run.chrome).slice(from), ["DOM.describeNode", NAVIGATE, ...LOAD_READS]);
     assert.deepEqual(run.mouse, []);
   });
 }
@@ -3716,7 +3719,7 @@ for (const quiet of [600, 1_200]) {
   });
 }
 
-test("a link click whose page is still loading the target after the quiet wait waits for its complete, and returns method link_click", async (t) => {
+test("a link click whose page is still loading the target after the quiet wait waits for its complete, and returns method link_click, with the quiet wait again after the load", async (t) => {
   const page = navPage();
   const run: Run = await bootLink(t, page, {
     onMouse: onRelease(() => {
@@ -3727,13 +3730,37 @@ test("a link click whose page is still loading the target after the quiet wait w
   await navigateToRelease(run, "nav", PLAIN_URL);
   await advance(run, 1_000);
   assert.equal(answered(run, "nav"), false, "the load is not complete");
-  run.chrome.finishLoad(TAB, { title: TARGET_TITLE });
+  land(run, page, PLAIN_URL);
   const response = await answerOf(run, "nav");
 
   assert.equal(response.ok, true, JSON.stringify(response.error));
   assert.deepEqual(response.result.result, { status: "complete", method: "link_click" });
   assert.equal(response.result.page.url, PLAIN_URL);
   assert.deepEqual(loads(run), []);
+  // The quiet wait of the click stored a tree of before the load, so the load ends with the
+  // quiet wait of #257, with no focus emulation, and its last read is the stored tree.
+  assert.deepEqual(response.cdp.slice(-3), [FOCUS, TREE, TREE]);
+  assert.deepEqual(run.mods.tree.tableOf(TAB).rows.map(({ name }: any) => name), ["LBA-NAV-TARGET"]);
+});
+
+test("UC20 after a navigate to a loopback page, a navigate to the href of a link of that page returns method link_click with no read_page between them (#257)", async (t) => {
+  const page = navPage();
+  const run: Run = await bootAct(t, page, { url: "http://127.0.0.1:8765/m2/click.html", row: NAV_ROW, page: { onMouse: onRelease(() => land(run, page, PLAIN_URL)) } });
+  run.chrome.tabs.state.set(TAB, { ...run.chrome.tabs.state.get(TAB)!, status: "complete" });
+  run.chrome.debugger.results.set(NAVIGATE, (_target: unknown, params: any) => {
+    run.chrome.finishLoad(TAB, { url: params.url, title: "LBA nav" });
+    return {};
+  });
+
+  const first = await go(run, "first", NAV_URL);
+  assert.deepEqual(first.result.result, { status: "complete", method: "direct" });
+  assert.deepEqual(first.cdp, [...FIRST_ATTACH, NAVIGATE, ...LOAD_READS]);
+  const second = await go(run, "second", PLAIN_URL);
+
+  assert.equal(second.ok, true, JSON.stringify(second.error));
+  assert.deepEqual(second.result.result, { status: "complete", method: "link_click" });
+  assert.deepEqual(loads(run), [{ url: NAV_URL, transitionType: "typed" }], "only the first navigate loaded through Page.navigate");
+  assert.equal(presses(run).length, 2);
 });
 
 test("HOP UC39 on an example.com page with a matching link, navigate sends no Input command and no DOM command, and returns method direct", async (t) => {
@@ -3749,7 +3776,7 @@ test("HOP UC39 on an example.com page with a matching link, navigate sends no In
   assert.equal(response.ok, true, JSON.stringify(response.error));
   validateResult("navigate", response.result);
   assert.deepEqual(response.result.result, { status: "complete", method: "direct" });
-  assert.deepEqual(commands(run.chrome).slice(from), [NAVIGATE]);
+  assert.deepEqual(commands(run.chrome).slice(from), [NAVIGATE, ...LOAD_READS]);
   assert.deepEqual(run.mouse, []);
   assert.deepEqual(loads(run), [{ url: NEXT, transitionType: "typed" }]);
 });
@@ -3803,7 +3830,15 @@ test("a stored link of an older document, a url with no stored link, and back gi
   assert.equal(old.result.result.method, "direct");
   assert.equal(none.result.result.method, "direct");
   assert.equal(back.result.result.method, "history");
-  assert.deepEqual(commands(run.chrome).slice(from), [NAVIGATE, NAVIGATE, "Page.getNavigationHistory", "Page.navigateToHistoryEntry"]);
+  assert.deepEqual(commands(run.chrome).slice(from), [
+    NAVIGATE,
+    ...LOAD_READS,
+    NAVIGATE,
+    ...LOAD_READS,
+    "Page.getNavigationHistory",
+    "Page.navigateToHistoryEntry",
+    ...LOAD_READS,
+  ]);
 });
 
 test("a link in a same-process frame loads its frame, so navigate to its href gives method direct with no DOM command", async (t) => {
@@ -3818,7 +3853,8 @@ test("a link in a same-process frame loads its frame, so navigate to its href gi
   const response = await go(run, "nav", FRAME_LINK);
 
   assert.deepEqual(response.result.result, { status: "complete", method: "direct" });
-  assert.deepEqual(commands(run.chrome).slice(from), [NAVIGATE]);
+  // Each read of the quiet wait reads the top document and the frame.
+  assert.deepEqual(commands(run.chrome).slice(from), [NAVIGATE, ...LOAD_READS, ...LOAD_READS]);
 });
 
 test("a dialog that the link click opens ends navigate with dialog_open, focus emulation goes off, and no Page.navigate goes out", async (t) => {
@@ -3860,7 +3896,7 @@ test("a link to the page url itself gives method direct with no DOM command, bec
   const response = await go(run, "nav", NAV_URL);
 
   assert.deepEqual(response.result.result, { status: "complete", method: "direct" });
-  assert.deepEqual(commands(run.chrome).slice(from), [NAVIGATE]);
+  assert.deepEqual(commands(run.chrome).slice(from), [NAVIGATE, ...LOAD_READS]);
 });
 
 test("a stale_ref of the quiet wait after the press fails navigate, and the target does not load a second time", async (t) => {
@@ -4281,4 +4317,53 @@ test("A25 protectedStep with keyRules puts the key matches and the click matches
   assert.equal(none.ok, true, JSON.stringify(none.error));
   assert.equal(records(run).length, 1);
   assert.deepEqual(seen, ["Buy now", "Continue"]);
+});
+
+// --- The CAPTCHA check after an act (#257; spec 17.4, Hand over and CAPTCHA, item 6; D62).
+// The check runs on the stored tree of an act with page_changed true, and the result of the
+// act does not change.
+
+const captchaEvents = (run: Run) => run.port.posted.filter((frame) => frame.type === "event" && frame.name === "captcha_detected");
+const safetyState = (run: Run) => run.chrome.storage.session.data.tab_safety?.[TAB]?.state ?? "agent";
+
+test("UC40 an act with page_changed true onto a page with a widget returns its normal result, and the handover starts inside the call", async (t) => {
+  const page = basePage();
+  const run = await bootAct(t, page, {
+    page: {
+      onMouse: ({ type }) => {
+        if (type === "mouseReleased") page.trees.top = root(node("button", { name: "Press me", backend: 10 }), node("checkbox", { name: "I'm not a robot" }));
+      },
+    },
+  });
+  await read(run);
+
+  const response = await act(run, "click", { action: "click", ref: "e1" });
+
+  assert.equal(response.ok, true, JSON.stringify(response.error));
+  validateResult("act", response.result);
+  assert.deepEqual(response.result.result, { ok: true, page_changed: true, generation: 2 });
+  assert.deepEqual(response.result.page.items, [
+    { ref: "e2", role: "button", name: "Press me" },
+    { ref: "e3", role: "checkbox", name: "I'm not a robot" },
+  ]);
+  assert.deepEqual(captchaEvents(run), [{ v: PROTOCOL_VERSION, type: "event", name: "captcha_detected", client: CLIENT, tab_id: TAB }]);
+  assert.ok(run.port.posted.indexOf(captchaEvents(run)[0]) < run.port.posted.indexOf(response), "the event goes out before the answer");
+  assert.equal(safetyState(run), "user");
+  assert.equal(commands(run.chrome).includes("Page.getFrameTree"), false);
+
+  const next = await act(run, "again", { action: "click", ref: "e2" });
+  assert.equal(next.error.code, "user_has_control");
+});
+
+test("an act with page_changed false runs no CAPTCHA check, also with a widget in the stored tree", async (t) => {
+  const page = basePage();
+  page.trees.top = root(node("button", { name: "Press me", backend: 10 }), node("checkbox", { name: "Verify you are human" }));
+  const run = await bootAct(t, page);
+  await read(run);
+
+  const response = await act(run, "click", { action: "click", ref: "e1" });
+
+  assert.deepEqual(response.result.result, { ok: true, page_changed: false, generation: 1 });
+  assert.deepEqual(captchaEvents(run), []);
+  assert.equal(safetyState(run), "agent");
 });

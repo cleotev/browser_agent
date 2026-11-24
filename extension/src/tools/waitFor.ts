@@ -7,20 +7,24 @@
 // and `timeout_ms`.
 // It also forwards `quiet_ms`, which wait_for does not use.
 // `until: user_done` (#254; spec 17.4, Hand over and CAPTCHA, item 4; D60) reads the state
-// of the tab in tab_safety, not the tree: it uses no session and sends no CDP command.
+// of the tab in tab_safety. In a handover of kind `request` that is all, and it sends no
+// CDP command. In a CAPTCHA handover it also reads the tree for the widget (#257).
 
+import { widgetIn } from "../captcha.js";
 import { type CdpSession, withCall } from "../cdp.js";
 import { staleRefError, staleSessionError } from "../cdp_errors.js";
 import { landedPage } from "../checks/pipeline.js";
+import { raceDialog } from "../dialog.js";
 import type { ToolCall, ToolHandler, ToolResult } from "../dispatch.js";
 import { dialogOpenError, openCalls, text, timeoutError, ToolError } from "../dispatch.js";
+import { endHandover } from "../handover.js";
 import { boxOf } from "../locate.js";
 import type { TreeCheck } from "../quiet.js";
 import { pollTree, QUIET_PERIOD_MS, quietAfter, sleep } from "../quiet.js";
 import { safetyOf } from "../tab_safety.js";
 import { loaderIn, stateOf } from "../tab_state.js";
 import type { RefTarget } from "../tree.js";
-import { commitTree, framePresent, generationOf, keptOf, resolveRef, statesOf } from "../tree.js";
+import { commitTree, framePresent, generationOf, keptOf, readNodes, resolveRef, statesOf } from "../tree.js";
 
 const DEFAULT_TIMEOUT_MS = 20_000;
 // `text` is met by a name of a node that is not ignored, with case. The name of a
@@ -91,27 +95,63 @@ async function inAgentState(tabId: number): Promise<boolean> {
   return (await safetyOf(tabId)).state === "agent";
 }
 
+// In a CAPTCHA handover, the tree is read too, at the start of the wait and then each
+// 1,000 ms, with no focus emulation, and nothing is stored (spec 17.4, Hand over and CAPTCHA,
+// item 4; D60). Two reads in a row with no widget end the handover with widget_gone, which
+// raises the generation and sends user_done (handover.ts). A read with the widget starts
+// the count again.
+const WIDGET_READ_MS = 1_000;
+const GONE_READS = 2;
+
+async function inCaptchaHandover(tabId: number): Promise<boolean> {
+  return (await safetyOf(tabId)).handover?.kind === "captcha";
+}
+
+// The read races the dialog of the tab, because Chrome does not answer a tree read while a
+// dialog is open (I2). Such a call has its answer, dialog_open, so the read counts as one
+// with the widget, and the poll stops at its next turn.
+async function widgetShown(call: ToolCall, tabId: number): Promise<boolean> {
+  const raced = await raceDialog(tabId, withCall(call, (session) => readNodes(session, tabId)));
+  return "dialog" in raced || widgetIn(tabId, raced.value.result.units);
+}
+
 // State `agent` meets it at once with waited_ms 0. Else the state is read each 300 ms until
-// it is `agent` (met) or the limit (not met). A call that Stop, a tab close, or a dialog
-// ended has its answer, so the poll stops at its next turn. The generation is the one of
-// now, with no read: Done raised it.
+// it is `agent` (met) or the limit (not met), and a CAPTCHA handover also has its widget
+// reads. A call that Stop, a tab close, or a dialog ended has its answer, so the poll stops
+// at its next turn. The generation is the one of now, with no read: Done or the end of the
+// widget raised it.
 async function waitUserDone(call: ToolCall): Promise<ToolResult> {
   const tabId = call.args.tab_id as number;
   const limitMs = (call.args.timeout_ms as number | undefined) ?? DEFAULT_TIMEOUT_MS;
   const start = Date.now();
   const elapsed = (): number => Math.max(0, Date.now() - start); // A clock set back gives 0.
+  const open = (): boolean => openCalls(tabId).includes(call);
   let met = await inAgentState(tabId);
   const waited = met ? 0 : null;
-  while (!met && elapsed() < limitMs && openCalls(tabId).includes(call)) {
-    await sleep(Math.min(QUIET_PERIOD_MS, limitMs - elapsed())); // The pause of the tree poll.
+  let nextRead = 0; // The time of the next widget read.
+  let gone = 0; // The reads in a row with no widget.
+  while (!met && elapsed() < limitMs && open()) {
+    if (elapsed() >= nextRead && (await inCaptchaHandover(tabId))) {
+      nextRead = elapsed() + WIDGET_READ_MS;
+      gone = (await widgetShown(call, tabId)) ? 0 : gone + 1;
+      if (gone >= GONE_READS && open()) {
+        await endHandover(tabId, "widget_gone");
+        met = await inAgentState(tabId);
+        continue;
+      }
+    }
+    // The pause of the tree poll, cut at the next widget read and at the limit.
+    const untilRead = nextRead - elapsed();
+    const pause = Math.min(QUIET_PERIOD_MS, limitMs - elapsed());
+    await sleep(untilRead > 0 ? Math.min(pause, untilRead) : pause);
     met = await inAgentState(tabId);
   }
   // A call that has its answer reads no page, so its site check opens no prompt. The
   // throw goes nowhere, as the refused send of an ended call (cdp.ts).
-  if (!openCalls(tabId).includes(call)) throw new ToolError(timeoutError("tool", call.tool));
+  if (!open()) throw new ToolError(timeoutError("tool", call.tool));
   const page = await landedPage(call, tabId);
   const result = { met, waited_ms: waited ?? elapsed(), generation: generationOf(tabId) };
-  return { result: { tab_id: tabId, page, result }, cdp: [] };
+  return { result: { tab_id: tabId, page, result }, cdp: [...call.cdp] };
 }
 
 // Only the tree of the result is stored, so a poll uses up no ref numbers (spec 17.3,
