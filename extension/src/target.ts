@@ -17,7 +17,7 @@ import { readTab } from "./tab_read.js";
 import { frameOf, frameSession } from "./tab_state.js";
 import { currentNode, rowOf } from "./tree.js";
 
-export const SNAPSHOT_METHOD = "DOMSnapshot.captureSnapshot";
+const SNAPSHOT_METHOD = "DOMSnapshot.captureSnapshot";
 
 // The form of a target. `action` is absolute: the `formaction` of the submit control, else the
 // `action` of the form, else the URL of the document. `autocomplete` holds each token of each
@@ -295,10 +295,13 @@ function nameOf(
 // The reader (D29). The `href` of the DOM comes first, because the snapshot is of the moment of
 // the input and the stored row is of the last read, and the `url` of the row of the node is the
 // fallback. A node that the snapshot does not hold, as one that left the page, has no form.
-export async function readTarget(session: CdpSession, tabId: number, node: TargetNode): Promise<TargetInfo> {
-  const reply = await session.send<unknown>(tabId, SNAPSHOT_METHOD, { computedStyles: [] }, node.sessionId);
+// `tabUrl` is the URL of the tab, read when the caller has none.
+export async function readTarget(session: CdpSession, tabId: number, node: TargetNode, tabUrl?: string): Promise<TargetInfo> {
+  const [reply, url] = await Promise.all([
+    session.send<unknown>(tabId, SNAPSHOT_METHOD, { computedStyles: [] }, node.sessionId),
+    tabUrl ?? readTab(tabId).then((tab) => tab.url ?? ""),
+  ]);
   const found = findNode(reply, node.backendNodeId);
-  const tabUrl = (await readTab(tabId)).url ?? "";
   const { name, role, parent } = nameOf(tabId, node, found);
   const href = (found === undefined ? undefined : hrefOf(found.doc, found.index)) ?? rowOf(tabId, node.sessionId, node.backendNodeId)?.url;
   const form = found === undefined ? undefined : formOf(found.doc, found.index);
@@ -309,6 +312,6 @@ export async function readTarget(session: CdpSession, tabId: number, node: Targe
     role,
     ...(href === undefined ? {} : { href }),
     ...(form === undefined ? {} : { form }),
-    frameUrl: frameUrlOf(tabId, node, found, tabUrl),
+    frameUrl: frameUrlOf(tabId, node, found, url),
   };
 }

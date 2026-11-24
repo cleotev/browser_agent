@@ -40,7 +40,8 @@ function keyOf({ frame, node }: NodeKey): NodeKey {
   return frame === undefined ? { node } : { frame, node };
 }
 
-function sameKey(a: NodeKey, b: NodeKey): boolean {
+// Two keys of one node. rules.ts reads the sticky ids with it (#255).
+export function sameKey(a: NodeKey, b: NodeKey): boolean {
   return a.node === b.node && a.frame === b.frame;
 }
 

@@ -40,7 +40,7 @@ import { type Box, type FakeDoc, type FakeNode, fakePage, type PageOptions } fro
 import { chromeFailure } from "./support.ts";
 import { holdFirst, openPromptPage } from "./fake_chrome.ts";
 import { textsOf } from "./fake_dom.ts";
-import { answer, askOf, promptOf, records, siteGrant } from "./prompt_kit.ts";
+import { answer, askOf, PROTECTED_DECLINED, promptOf, records, siteGrant } from "./prompt_kit.ts";
 
 const TAB = 12;
 const STEP = 5;
@@ -3886,12 +3886,11 @@ test("a stale_ref of the quiet wait after the press fails navigate, and the targ
 // fake_page.ts gives their forms and links. Each test checks that every command is in the row
 // of its action in spec 18.1, which has DOMSnapshot.captureSnapshot for a click and a drag.
 
-const SITE = "127.0.0.1:8765";
 const SIGNUP_URL = "http://127.0.0.1:8765/m22/signup.html";
 const SHOP_CART = "https://shop.example/cart?x=1#y";
 const SHOP_CHECKOUT = "https://shop.example/checkout";
 const WORDS = "The name is a purchase or sign-up word.";
-const PROTECTED_GRANT = { kind: "protected", rules: ["pattern"], source: "builtin", site: SITE };
+const PROTECTED_GRANT = { kind: "protected", rules: ["pattern"], source: "builtin", site: TOP_SITE };
 
 // The targets, each 80 by 40 unless named: "Buy now" (10, e1) with a span (11) at (104, 104);
 // "Continue" (12, e2); a div with no name (14) at (500, 100); the link "Sign up" (16, e3); a
@@ -4003,7 +4002,7 @@ test("the record shows the action, the name, and the target, and the panel and t
   );
   const window = await openPromptPage(run);
   const texts = textsOf(window.doc.body);
-  assert.ok(texts.includes(`hermes wants to click "Buy now" on ${SITE}.`), texts.join(" | "));
+  assert.ok(texts.includes(`hermes wants to click "Buy now" on ${TOP_SITE}.`), texts.join(" | "));
   assert.ok(texts.includes(WORDS));
   assert.ok(texts.includes("Source: built-in rule"));
   assert.ok(texts.includes("Request 1 of 2"));
@@ -4202,13 +4201,8 @@ test("D33 a decline on a link keeps its scheme, host, port, and path in declined
 
   assert.deepEqual(declinedTargets(run), ["https://shop.example/cart"]);
   const again = await act(run, "cart-2", cart);
-  assert.deepEqual(again.error, {
-    code: "protected_action_declined",
-    message: "The user declined this action (source: builtin).",
-    fix: "Do not try this action again. Ask the user what to do.",
-    source: "builtin",
-  });
-  assert.deepEqual(again.grant, { kind: "protected", rules: ["target_path"], source: "builtin", site: SITE });
+  assert.deepEqual(again.error, PROTECTED_DECLINED);
+  assert.deepEqual(again.grant, { ...PROTECTED_GRANT, rules: ["target_path"] });
 
   promptOf(await act(run, "checkout", { action: "click", ref: "e8" }));
   await run.mods.promptRouter.stopPrompts();

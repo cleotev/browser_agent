@@ -7,8 +7,9 @@
 import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
 import { FRAME_URL, node, PAGE_URL, prop, root, rootAt, type SessionTree, setTrees } from "./ax_trees.ts";
-import { bootWorker, CLIENT, type Env, FIRST_WINDOW, flush, NO_GROUP, request, responseTo } from "./fake_chrome.ts";
+import { bootWorker, CLIENT, type Env, flush, request, responseTo } from "./fake_chrome.ts";
 import { type FakeDoc, fakePage } from "./fake_page.ts";
+import { own } from "./prompt_kit.ts";
 
 const TAB = 12;
 const SNAPSHOT = "DOMSnapshot.captureSnapshot";
@@ -17,8 +18,7 @@ const BASE = "http://127.0.0.1:8765/m22/";
 
 async function bootTarget(t: TestContext, docs: Record<string, FakeDoc>, trees: Record<string, SessionTree>) {
   const env = await bootWorker(t);
-  await env.mods.store.addTab(CLIENT, TAB);
-  env.chrome.tabs.state.set(TAB, { groupId: NO_GROUP, windowId: FIRST_WINDOW, url: PAGE_URL, title: "LBA target" });
+  await own(env, CLIENT, TAB, PAGE_URL);
   setTrees(env.chrome, trees);
   fakePage(env.chrome, docs);
   env.port.deliver(request("read", "read_page", { tab_id: TAB, filter: "all" }));

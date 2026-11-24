@@ -19,9 +19,8 @@ import { text } from "../dispatch.js";
 import { listsUnion } from "../lists.js";
 import type { ErrorSource, ProtocolError } from "../proto.js";
 import type { Ask, KindRules } from "../prompts.js";
-import type { RuleMatch } from "../rules.js";
-import type { RuleLists } from "../rules.js";
-import { declinedKey, matchRules, matchedName, ruleOrder, targetUrl, topSource } from "../rules.js";
+import type { RuleLists, RuleMatch } from "../rules.js";
+import { declinedKey, matchRules, matchedName, ruleOrder, targetUrl, targetUrls, topSource } from "../rules.js";
 import { siteKey } from "../site_key.js";
 import { STORAGE_KEYS, changeSession } from "../store.js";
 import { safetyOf } from "../tab_safety.js";
@@ -39,7 +38,7 @@ export const protectedCheck: Check = async () => null;
 export type KeyRules = (target: TargetInfo) => RuleMatch[] | Promise<RuleMatch[]>;
 
 // D27, with the texts of spec 17.4, Error codes. The source is the source of the prompt.
-export function protectedDeclinedError(source: ErrorSource): ProtocolError {
+function protectedDeclinedError(source: ErrorSource): ProtocolError {
   return {
     code: "protected_action_declined",
     message: `The user declined this action (source: ${source}).`,
@@ -82,7 +81,7 @@ function promptSite(url: string): string {
   const site = siteKey(url);
   if (site !== null) return site;
   try {
-    return new URL(url).protocol.slice(0, -1) || "unknown";
+    return new URL(url).protocol.slice(0, -1);
   } catch {
     return "unknown";
   }
@@ -117,13 +116,18 @@ export async function protectedVerdict(
   keyRules?: KeyRules,
 ): Promise<Verdict> {
   const tabId = call.args.tab_id as number;
-  const targets: TargetInfo[] = [];
-  for (const node of nodes) targets.push(await readTarget(session, tabId, node));
+  const url = (await readTab(tabId)).url ?? "";
+  // The reads of the nodes and of the sticky ids do not wait on each other.
+  const [targets, { sticky }] = await Promise.all([
+    Promise.all(nodes.map((node) => readTarget(session, tabId, node, url))),
+    safetyOf(tabId),
+  ]);
   for (const target of targets) {
-    const error = blockedError(target.href) ?? (target.form?.submit === true ? blockedError(target.form.action) : null);
-    if (error !== null) return { error };
+    for (const link of targetUrls(target)) {
+      const error = blockedError(link);
+      if (error !== null) return { error };
+    }
   }
-  const { sticky } = await safetyOf(tabId);
   const lists = listsUnion();
   const matches: RuleMatch[] = [];
   let first: TargetInfo | undefined;
@@ -139,7 +143,7 @@ export async function protectedVerdict(
     part: `${tabId}:${first.node.frame ?? ""}:${first.node.node}`,
     rules: ruleOrder(matches),
     source: topSource(matches),
-    site: promptSite((await readTab(tabId)).url ?? ""),
+    site: promptSite(url),
     show: showOf(call, first, lists),
   };
   return { ask };

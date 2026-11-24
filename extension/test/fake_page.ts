@@ -1,6 +1,7 @@
 // A fake layout of the documents of one tab for the act tests (#131): the boxes, the
 // scroll offset, and the hit map of each session, scroll boxes (#180), DOM.describeNode
-// with shadow roots and slots (#164), the wheel, and DOMSnapshot.captureSnapshot (#255). The name has no .test suffix, so
+// with shadow roots and slots (#164), the wheel, and DOMSnapshot.captureSnapshot
+// (#255). The name has no .test suffix, so
 // the test glob skips this file. Boxes are in document coordinates, and a later node
 // paints over an earlier one. The Chrome texts of the failures are those of
 // cdp_errors.ts.
@@ -81,13 +82,15 @@ export function fakePage(chrome: FakeChrome, docs: Record<string, FakeDoc>, opti
     doc.scrollX = Math.max(0, Math.min(x, (doc.docWidth ?? doc.width) - doc.width));
     doc.scrollY = Math.max(0, Math.min(y, (doc.docHeight ?? doc.height) - doc.height));
   };
-  const backendNode = (node: FakeNode) => ({ backendNodeId: node.backend, nodeName: node.name ?? "DIV" });
+  const nameOf = (node: FakeNode) => node.name ?? "DIV";
+  const attrsOf = (node: FakeNode) => node.attrList ?? Object.entries(node.attrs ?? {}).flat();
+  const backendNode = (node: FakeNode) => ({ backendNodeId: node.backend, nodeName: nameOf(node) });
   // The children (and a shadow root) to `depth`, as Chrome gives them: depth 1 by
   // default (the CDP docs), -1 for all.
   const describe = (doc: FakeDoc, node: FakeNode, depth: number): object => ({
     ...backendNode(node),
     ...(node.text === undefined ? {} : { nodeValue: node.text }),
-    attributes: node.attrList ?? Object.entries(node.attrs ?? {}).flat(),
+    attributes: attrsOf(node),
     ...(node.frameId === undefined ? {} : { frameId: node.frameId }),
     ...(node.slotted === undefined ? {} : { distributedNodes: node.slotted.map((id) => backendNode(nodeOf(doc, id))) }),
     ...(depth === 0 || node.kids === undefined
@@ -198,9 +201,9 @@ export function fakePage(chrome: FakeChrome, docs: Record<string, FakeDoc>, opti
     };
     const held = new Set(doc.nodes.flatMap((node) => [...(node.kids ?? []), ...(node.shadow === undefined ? [] : [node.shadow])]));
     const visit = (node: FakeNode, parent: number) => {
-      const name = node.name ?? "DIV";
+      const name = nameOf(node);
       const type = name === "#text" ? 3 : name === "#document-fragment" ? 11 : 1;
-      const index = add(parent, type, name, node.backend, node.attrList ?? Object.entries(node.attrs ?? {}).flat(), node);
+      const index = add(parent, type, name, node.backend, attrsOf(node), node);
       if (node.shadow !== undefined) visit(nodeOf(doc, node.shadow), index);
       for (const kid of node.kids ?? []) visit(nodeOf(doc, kid), index);
     };

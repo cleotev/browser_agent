@@ -526,38 +526,34 @@ export function resolveRef(tabId: number, ref: string): RefTarget {
   return target;
 }
 
-// The role and the name of any node of the stored tree, kept or not, by its session
-// and its backend node id: the cover of #131.
-export function nodeOf(
+// The role and the name of a node of the stored tree, kept or not, by its session and its
+// backend node id, from the units that `keep` takes.
+function nodeIn(
   tabId: number,
   sessionId: string | undefined,
   backendNodeId: number,
+  keep: (state: TabState, unit: UnitTree) => boolean,
 ): { role: string; name: string } | undefined {
-  for (const unit of tableOf(tabId)?.units ?? []) {
-    if (unit.sessionId !== sessionId) continue;
+  const state = stateOf(tabId);
+  if (state === undefined) return undefined;
+  for (const unit of state.tree?.units ?? []) {
+    if (unit.sessionId !== sessionId || !keep(state, unit)) continue;
     const node = unit.nodes.find((entry) => entry.backendDOMNodeId === backendNodeId);
     if (node !== undefined) return { role: text(node.role?.value), name: text(node.name?.value) };
   }
   return undefined;
 }
 
-// The role and the name of any node of the stored tree, kept or not, as nodeOf gives them,
-// but only from a unit of a current document in its place: a new loader id means a new
-// document, whose backend node ids can repeat (as in rowOf). The target reader of #255 reads
-// a name here, so a name of an older document never asks or passes for a node of the page.
-export function currentNode(
-  tabId: number,
-  sessionId: string | undefined,
-  backendNodeId: number,
-): { role: string; name: string } | undefined {
-  const state = stateOf(tabId);
-  if (state === undefined) return undefined;
-  for (const unit of state.tree?.units ?? []) {
-    if (unit.sessionId !== sessionId || !inPlace(state, unit) || unit.loaderId !== loaderIn(state, unit.frameId)) continue;
-    const node = unit.nodes.find((entry) => entry.backendDOMNodeId === backendNodeId);
-    if (node !== undefined) return { role: text(node.role?.value), name: text(node.name?.value) };
-  }
-  return undefined;
+// Any node of the stored tree: the cover of #131.
+export function nodeOf(tabId: number, sessionId: string | undefined, backendNodeId: number): { role: string; name: string } | undefined {
+  return nodeIn(tabId, sessionId, backendNodeId, () => true);
+}
+
+// A node of a current document in its place only: a new loader id means a new document, whose
+// backend node ids can repeat (as in rowOf). The target reader of #255 reads a name here, so a
+// name of an older document never asks or passes for a node of the page.
+export function currentNode(tabId: number, sessionId: string | undefined, backendNodeId: number): { role: string; name: string } | undefined {
+  return nodeIn(tabId, sessionId, backendNodeId, (state, unit) => inPlace(state, unit) && unit.loaderId === loaderIn(state, unit.frameId));
 }
 
 // The row of a node of the stored tree, by its session and its backend node id, if the

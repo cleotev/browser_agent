@@ -6,11 +6,11 @@
 // target (#256 reads declined_targets with it).
 
 import type { ClientLists } from "./lists.js";
-import { decoded, listsUnion, withoutEndDot } from "./lists.js";
+import { highestSource, listsUnion, urlForm } from "./lists.js";
 import type { ErrorSource, PromptRule } from "./proto.js";
 import { PROMPT_RULES } from "./proto.js";
 import type { NodeKey } from "./store.js";
-import { addSticky } from "./tab_safety.js";
+import { addSticky, sameKey } from "./tab_safety.js";
 import type { TargetInfo } from "./target.js";
 import { nodeKey } from "./target.js";
 import type { RefTable } from "./tree.js";
@@ -26,7 +26,7 @@ export interface RuleMatch {
 export type RuleLists = Pick<ClientLists, "names" | "autocomplete" | "paths">;
 
 // D28. The list lives in the extension.
-export const BUILTIN_NAMES: readonly string[] = [
+const BUILTIN_NAMES: readonly string[] = [
   "buy",
   "buy now",
   "purchase",
@@ -45,15 +45,12 @@ export const BUILTIN_NAMES: readonly string[] = [
   "register",
   "join now",
 ];
-export const BUILTIN_AUTOCOMPLETE: readonly string[] = ["new-password", "cc-number", "cc-csc"]; // D30
-export const BUILTIN_PATHS: readonly string[] = ["signup", "register", "checkout", "cart"]; // D31
+const BUILTIN_AUTOCOMPLETE: readonly string[] = ["new-password", "cc-number", "cc-csc"]; // D30
+const BUILTIN_PATHS: readonly string[] = ["signup", "register", "checkout", "cart"]; // D31
 
-// organization, then user, then builtin (D27).
-const RANK: Record<ErrorSource, number> = { organization: 3, user: 2, builtin: 1 };
-
-// The words of a text, in lower case: each run of letters, marks, and digits. So a whole-word match of a
-// name ignores case, white space, and the marks around a word: "BUY NOW!" holds "buy now", "Pay
-// $10" holds "pay", and "Payment" and "Paypal" do not hold "pay".
+// The words of a text, in lower case: each run of letters, marks, and digits. So a whole-word
+// match of a name ignores case, white space, and the marks around a word: "BUY NOW!" holds "buy
+// now", "Pay $10" holds "pay", and "Payment" and "Paypal" do not hold "pay".
 function wordsOf(value: string): string[] {
   return value.toLowerCase().match(/[\p{L}\p{N}\p{M}]+/gu) ?? [];
 }
@@ -67,19 +64,19 @@ function holds(name: string[], entry: string[]): boolean {
   return false;
 }
 
-// The highest source of the entries that match, or null.
-function best<T>(entries: readonly T[], matches: (entry: T) => boolean, sourceOf: (entry: T) => ErrorSource): ErrorSource | null {
-  let found: ErrorSource | null = null;
-  for (const entry of entries) {
-    if (!matches(entry)) continue;
-    const source = sourceOf(entry);
-    if (found === null || RANK[source] > RANK[found]) found = source;
-  }
-  return found;
+// An entry of a list with its source: a built-in entry has `builtin`.
+interface Valued {
+  value: string;
+  source: ErrorSource;
 }
 
-function builtin<T extends string>(values: readonly T[]): { value: T; source: ErrorSource }[] {
+function builtin(values: readonly string[]): Valued[] {
   return values.map((value) => ({ value, source: "builtin" }));
+}
+
+// The highest source of the entries that match, or null.
+function best(entries: readonly Valued[], matches: (value: string) => boolean): ErrorSource | null {
+  return highestSource(entries.filter(({ value }) => matches(value)).map(({ source }) => source));
 }
 
 // The patterns of the rule `pattern` as words: D28 and the list `names`.
@@ -90,8 +87,17 @@ interface Pattern {
 
 const BUILTIN_PATTERNS: readonly Pattern[] = BUILTIN_NAMES.map((name) => ({ words: wordsOf(name), source: "builtin" }));
 
+// The patterns of a `names` list, once for each list: listsUnion keeps its lists until a change,
+// and the rules read them at each click and at each stored tree.
+const patternCache = new WeakMap<RuleLists["names"], Pattern[]>();
+
 function patternsOf(names: RuleLists["names"]): Pattern[] {
-  return [...BUILTIN_PATTERNS, ...names.map(({ text, source }) => ({ words: wordsOf(text), source }))];
+  let patterns = patternCache.get(names);
+  if (patterns === undefined) {
+    patterns = [...BUILTIN_PATTERNS, ...names.map(({ text, source }) => ({ words: wordsOf(text), source }))];
+    patternCache.set(names, patterns);
+  }
+  return patterns;
 }
 
 // The rule `pattern` on a name: the source of the best pattern whose words are a run of the
@@ -99,7 +105,7 @@ function patternsOf(names: RuleLists["names"]): Pattern[] {
 function patternSource(name: string, patterns: readonly Pattern[]): ErrorSource | null {
   const words = wordsOf(name);
   if (words.length === 0) return null;
-  return best(patterns, (pattern) => holds(words, pattern.words), ({ source }) => source);
+  return highestSource(patterns.filter((pattern) => holds(words, pattern.words)).map(({ source }) => source));
 }
 
 export function nameSource(name: string, names: RuleLists["names"]): ErrorSource | null {
@@ -107,22 +113,17 @@ export function nameSource(name: string, names: RuleLists["names"]): ErrorSource
 }
 
 // The segments of the path of a URL, decoded as the block match decodes a path, in lower case.
-// A URL that does not parse has none.
-function segmentsOf(url: string | undefined): string[] {
-  if (url === undefined) return [];
-  try {
-    return decoded(new URL(url).pathname).toLowerCase().split("/");
-  } catch {
-    return [];
-  }
+// A URL that is not http or https has none.
+function segmentsOf(url: string): string[] {
+  return urlForm(url)?.path.toLowerCase().split("/") ?? [];
 }
 
 // R-url on the URLs of one rule: the source of the best segment of D31 or of the list `paths`
 // that is a whole segment of one of them, or null.
-function pathSource(urls: (string | undefined)[], paths: RuleLists["paths"]): ErrorSource | null {
+function pathSource(urls: readonly string[], paths: RuleLists["paths"]): ErrorSource | null {
   const segments = new Set(urls.flatMap(segmentsOf));
   const entries = [...builtin(BUILTIN_PATHS), ...paths.map(({ segment, source }) => ({ value: segment, source }))];
-  return best(entries, ({ value }) => segments.has(value.toLowerCase()), ({ source }) => source);
+  return best(entries, (value) => segments.has(value.toLowerCase()));
 }
 
 // R-form: a submit control of a form with a field whose `autocomplete` has a token of D30 or of
@@ -130,8 +131,7 @@ function pathSource(urls: (string | undefined)[], paths: RuleLists["paths"]): Er
 function formSource({ form }: TargetInfo, values: RuleLists["autocomplete"]): ErrorSource | null {
   if (form === undefined || !form.submit) return null;
   const tokens = new Set(form.autocomplete);
-  const entries = [...builtin(BUILTIN_AUTOCOMPLETE), ...values];
-  return best(entries, ({ value }) => tokens.has(value.toLowerCase()), ({ source }) => source);
+  return best([...builtin(BUILTIN_AUTOCOMPLETE), ...values], (value) => tokens.has(value.toLowerCase()));
 }
 
 // The names that the rule `pattern` reads: the name of the target, and the name of its nearest
@@ -146,29 +146,28 @@ export function matchedName(info: TargetInfo, names: RuleLists["names"]): string
   return namesOf(info).find((name) => patternSource(name, patterns) !== null) ?? info.name;
 }
 
-function sameKey(a: NodeKey, b: NodeKey): boolean {
-  return a.node === b.node && a.frame === b.frame;
+// The URLs that a click on the target can go to: the `href` of its link, and the `action` of its
+// form when it is a submit control. The block check and `target_path` read each one.
+export function targetUrls({ href, form }: TargetInfo): string[] {
+  return [...(href === undefined ? [] : [href]), ...(form?.submit === true ? [form.action] : [])];
 }
 
-// The URL that a click on the target goes to: the `href` of its link, else the `action` of its
-// form when it is a submit control. The view of the prompt and the declined target read it.
-export function targetUrl({ href, form }: TargetInfo): string | undefined {
-  return href ?? (form?.submit === true ? form.action : undefined);
+// The first of them, which the view of the prompt and the declined target read.
+export function targetUrl(info: TargetInfo): string | undefined {
+  return targetUrls(info)[0];
 }
 
 // The rules that match a target, one entry for each rule with the highest source of its
 // entries, in the order of PROMPT_RULES. `pattern` and `sticky` read the target and its named
-// parent (D35). `sticky` is the sticky ids of the tab. Each stored
-// tree puts a node whose name matches in the set, so the rule `sticky` counts only for a name
-// that no longer matches: it is the rule of a renamed node, and a "Buy now" of the last read
-// asks with `pattern` alone. It has the source builtin, because the set keeps no source. A
-// target path is the `href`, and the form `action` of a submit control, so a click on a field
-// of a checkout form does not ask for that address (it asks for the page address by r_url when
-// the page is there).
+// parent (D35). `sticky` is the sticky ids of the tab. Each stored tree puts a node whose name
+// matches in the set, so the rule `sticky` counts only for a name that no longer matches: it is
+// the rule of a renamed node, and a "Buy now" of the last read asks with `pattern` alone. It has
+// the source builtin, because the set keeps no source. A target path is the `href`, and the form
+// `action` of a submit control, so a click on a field of a checkout form does not ask for that
+// address (it asks for the page address by r_url when the page is there).
 export function matchRules(info: TargetInfo, sticky: readonly NodeKey[], lists: RuleLists): RuleMatch[] {
   const patterns = patternsOf(lists.names);
-  const sources = namesOf(info).flatMap((name) => patternSource(name, patterns) ?? []);
-  const pattern = best(sources, () => true, (source) => source);
+  const pattern = highestSource(namesOf(info).flatMap((name) => patternSource(name, patterns) ?? []));
   const keys = [info.node, ...(info.parent === undefined ? [] : [info.parent.node])];
   const stuck = sticky.some((key) => keys.some((own) => sameKey(key, own)));
   const found: [PromptRule, ErrorSource | null][] = [
@@ -176,7 +175,7 @@ export function matchRules(info: TargetInfo, sticky: readonly NodeKey[], lists: 
     ["sticky", pattern === null && stuck ? "builtin" : null],
     ["r_form", formSource(info, lists.autocomplete)],
     ["r_url", pathSource([info.frameUrl], lists.paths)],
-    ["target_path", pathSource([info.href, info.form?.submit === true ? info.form.action : undefined], lists.paths)],
+    ["target_path", pathSource(targetUrls(info), lists.paths)],
   ];
   return found.flatMap(([rule, source]) => (source === null ? [] : [{ rule, source }]));
 }
@@ -189,7 +188,7 @@ export function ruleOrder(matches: readonly RuleMatch[]): PromptRule[] {
 
 // The source of a prompt: the highest source of its matches (D27). An empty list is builtin.
 export function topSource(matches: readonly RuleMatch[]): ErrorSource {
-  return best(matches, () => true, ({ source }) => source) ?? "builtin";
+  return highestSource(matches.map(({ source }) => source)) ?? "builtin";
 }
 
 // The key of a declined target (D33): the scheme, the host, the port, and the path of the URL,
@@ -197,16 +196,10 @@ export function topSource(matches: readonly RuleMatch[]): ErrorSource {
 // lists.ts: the host of the URL parser with one dot at its end dropped, and the path with its
 // escapes decoded, in its case. null for a URL that does not parse or is not http or https.
 export function declinedKey(url: string): string | null {
-  let parsed: URL;
-  try {
-    parsed = new URL(url);
-  } catch {
-    return null;
-  }
-  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
-  const host = withoutEndDot(parsed.hostname);
-  const port = parsed.port === "" ? "" : `:${parsed.port}`;
-  return `${parsed.protocol}//${host}${port}${decoded(parsed.pathname)}`;
+  const form = urlForm(url);
+  if (form === null) return null;
+  const { scheme, host, port, path } = form;
+  return `${scheme}//${host}${port === "" ? "" : `:${port}`}${path}`;
 }
 
 // The sticky ids of a stored tree (D32): each row whose name matches a pattern, by the frame id

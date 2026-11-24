@@ -29,8 +29,16 @@ export type ClientLists = Required<Lists>;
 // The built-in block list of M2.2 (D42).
 const BUILTIN_BLOCK: readonly BlockItem[] = [{ host: "passwords.google.com", source: "builtin" }];
 
-// A match with more than one entry gives the highest source.
+// A match with more than one entry gives the highest source: organization, then user, then
+// builtin (D27). The rules of #255 use the same order.
 const RANK: Record<ErrorSource, number> = { organization: 3, user: 2, builtin: 1 };
+
+// The highest of some sources, or null for none.
+export function highestSource(sources: Iterable<ErrorSource>): ErrorSource | null {
+  let found: ErrorSource | null = null;
+  for (const source of sources) if (found === null || RANK[source] > RANK[found]) found = source;
+  return found;
+}
 
 const byClient = new Map<string, ClientLists>();
 let categoryBlocks: ClientLists["block"] = [];
@@ -45,6 +53,7 @@ interface Entry {
   source: ErrorSource;
 }
 let entries: Entry[] | null = null;
+let unions: ClientLists | null = null; // listsUnion, built again after each change of a list.
 
 function isText(value: unknown): value is string {
   return typeof value === "string" && value !== "";
@@ -59,7 +68,7 @@ function isCategory(value: unknown): value is Category {
 }
 
 // One dot at the end of a host name goes, the rule of siteKey (#251).
-export function withoutEndDot(name: string): string {
+function withoutEndDot(name: string): string {
   return name.endsWith(".") ? name.slice(0, -1) : name;
 }
 
@@ -105,9 +114,8 @@ const UTF8 = new TextDecoder(); // Not fatal: a byte that is not UTF-8 gives U+F
 
 // The decoded form of a path for a match (R4). Each run of escapes decodes on its own as UTF-8,
 // and a "%" with no two hex digits stays, so one bad escape cannot keep the rest of a path in
-// its escaped form. The URL and the entry get the same form, and so does a declined target
-// (declinedKey of rules.ts, #255).
-export function decoded(path: string): string {
+// its escaped form. The URL and the entry get the same form.
+function decoded(path: string): string {
   return path.replace(ESCAPES, (run) => UTF8.decode(Uint8Array.from(run.slice(1).split("%"), (hex) => parseInt(hex, 16))));
 }
 
@@ -172,6 +180,7 @@ function runHooks(hooks: readonly (() => void | Promise<void>)[]): void {
 // the block entries run (#262 builds its category entries in its hook).
 function listsChanged(): void {
   entries = null;
+  unions = null;
   runHooks(listHooks);
   runHooks(blockHooks);
 }
@@ -221,10 +230,13 @@ function union<T>(lists: T[][]): T[] {
   });
 }
 
-// The union of each list over the live clients (#255, #262), with no built-in item.
+// The union of each list over the live clients (#255, #262), with no built-in item. It is kept
+// until a list changes, because the rules of #255 read it at each click and each stored tree, so
+// a caller must not change it.
 export function listsUnion(): ClientLists {
+  if (unions !== null) return unions;
   const all = [...byClient.values()];
-  return {
+  unions = {
     block: union(all.map((lists) => lists.block)),
     names: union(all.map((lists) => lists.names)),
     autocomplete: union(all.map((lists) => lists.autocomplete)),
@@ -232,6 +244,7 @@ export function listsUnion(): ClientLists {
     block_categories: union(all.map((lists) => lists.block_categories)),
     category_sites: union(all.map((lists) => lists.category_sites)),
   };
+  return unions;
 }
 
 // The block entries that come from no hello (#262): one for each site of a blocked category,
@@ -259,13 +272,11 @@ function matchEntries(): Entry[] {
   return entries;
 }
 
-// The source of the block entry that matches the URL, or null (spec 17.4, Policy files and block
-// lists, items 9 and 10). A URL with a scheme other than http or https gives null. An entry
-// matches when the host of the URL is the entry host or ends with a dot and the entry host,
-// when the port is equal if the entry has one, and when the decoded path starts with the
-// decoded entry path if it has one. The path compare keeps the case. With several matches
-// the source is organization, then user, then builtin.
-export function blockOf(url: string): ErrorSource | null {
+// The one form of an http or https URL for a match (R4): the scheme, the host name of the URL
+// parser with one dot at its end dropped, the port that is not the default, and the decoded path
+// in its case. null for a URL that does not parse or has another scheme. blockOf and the
+// declined targets of #255 (declinedKey of rules.ts) read it.
+export function urlForm(url: string): { scheme: string; host: string; port: string; path: string } | null {
   let parsed: URL;
   try {
     parsed = new URL(url);
@@ -273,14 +284,23 @@ export function blockOf(url: string): ErrorSource | null {
     return null;
   }
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
-  const host = withoutEndDot(parsed.hostname);
-  const path = decoded(parsed.pathname);
-  let found: ErrorSource | null = null;
-  for (const { name, port, prefix, source } of matchEntries()) {
-    if (host !== name && !host.endsWith(`.${name}`)) continue;
-    if (port !== "" && parsed.port !== port) continue;
-    if (prefix !== undefined && !path.startsWith(prefix)) continue;
-    if (found === null || RANK[source] > RANK[found]) found = source;
-  }
-  return found;
+  return { scheme: parsed.protocol, host: withoutEndDot(parsed.hostname), port: parsed.port, path: decoded(parsed.pathname) };
+}
+
+// The source of the block entry that matches the URL, or null (spec 17.4, Policy files and block
+// lists, items 9 and 10). A URL with a scheme other than http or https gives null. An entry
+// matches when the host of the URL is the entry host or ends with a dot and the entry host,
+// when the port is equal if the entry has one, and when the decoded path starts with the
+// decoded entry path if it has one. The path compare keeps the case. With several matches
+// the source is organization, then user, then builtin.
+export function blockOf(url: string): ErrorSource | null {
+  const form = urlForm(url);
+  if (form === null) return null;
+  const { host, port: urlPort, path } = form;
+  const matched = matchEntries().filter(({ name, port, prefix }) => {
+    if (host !== name && !host.endsWith(`.${name}`)) return false;
+    if (port !== "" && urlPort !== port) return false;
+    return prefix === undefined || path.startsWith(prefix);
+  });
+  return highestSource(matched.map(({ source }) => source));
 }

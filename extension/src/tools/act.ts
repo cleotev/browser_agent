@@ -56,7 +56,7 @@ interface Target {
   role?: string;
   state?: readonly ItemState[];
   node?: NodeRef;
-  aim(session: CdpSession): Promise<{ at: Point; node: NodeRef; moved: boolean }>;
+  aim(session: CdpSession): Promise<{ at: Point; node: TargetNode; moved: boolean }>;
 }
 
 // A ref after the checks that send nothing: the ref, and the checks of its frame.
@@ -132,8 +132,10 @@ export function cssPoint(tabId: number, point: unknown): Point {
 // `checkDisabled` is false because the caller runs it later; the point rule of D42 too.
 // `aim` finds the page point inside the focus: the box, the scroll, and the hit test
 // for a ref, and the viewport check, the hit test, and the checks of the hit frame for a
-// point. The daemon sends exactly one of ref and point. `args` holds the target, which is
-// the `to_ref` or the `to_point` of a drag for its second end.
+// point. The hit node of a point is marked, so the protected check runs its rules on it and
+// on its nearest parent with a name (D35). The daemon sends exactly one of ref and point.
+// `args` holds the target, which is the `to_ref` or the `to_point` of a drag for its second
+// end.
 async function targetOf(call: ToolCall, args: Record<string, unknown>, { checkDisabled = true } = {}): Promise<Target> {
   const tabId = call.args.tab_id as number;
   if (typeof args.ref === "string") {
@@ -144,7 +146,7 @@ async function targetOf(call: ToolCall, args: Record<string, unknown>, { checkDi
   }
   const point = cssPoint(tabId, args.point);
   return {
-    aim: async (session) => ({ at: point, node: await guardPoint(session, call, point), moved: false }),
+    aim: async (session) => ({ at: point, node: { ...(await guardPoint(session, call, point)), point: true }, moved: false }),
   };
 }
 
@@ -244,12 +246,6 @@ export async function actOn(
   return actResult(call, call.args.tab_id as number, quiet, method);
 }
 
-// The node of a target for the protected check: the hit node of a point is marked, so the
-// rules run on it and on its nearest parent with a name (D35).
-function checkedNode(target: Target, node: NodeRef): TargetNode {
-  return target.ref === undefined ? { ...node, point: true } : node;
-}
-
 // click, double_click, right_click, and hover (spec 17.3, Click, item 4): the path to
 // the hit-tested center, then `clicks` pairs of press and release. hover sends only
 // the path. A press gets the protected check after the aim, on the node there (the ref
@@ -262,7 +258,7 @@ function mouseAction(button: MouseButton, clicks: number): ActStep {
     const target = await targetOf(call, call.args);
     return actOn(session, call, async () => {
       const { at, node } = await target.aim(session);
-      if (clicks > 0) await protectedStep(session, call, [checkedNode(target, node)]);
+      if (clicks > 0) await protectedStep(session, call, [node]);
       await clickAt(session, tabId, at, { button, clicks, modifiers });
     });
   };
@@ -628,7 +624,7 @@ const dragAction: ActStep = async (session, call) => {
       if (from.ref === undefined) throw new ToolError(apartError());
       start = (await aimRef(session, tabId, from.ref, from.node!, { scroll: false, outOfView: apartError() })).at;
     }
-    await protectedStep(session, call, [checkedNode(from, source.node), checkedNode(to, end.node)]);
+    await protectedStep(session, call, [source.node, end.node]);
     await dragTo(session, tabId, start, end.at);
   });
 };
