@@ -63,8 +63,15 @@ func (d *Daemon) inbound(l *link, e proto.Envelope) {
 				d.events.push(l, e)
 			}
 		case proto.EventCaptchaDetected, proto.EventUserDone, proto.EventDownloadPending, proto.EventDownloadDone:
-			if tabEventOK(e) {
-				d.events.push(l, e)
+			if !tabEventOK(e) {
+				break
+			}
+			d.events.push(l, e)
+			// Done gives the tab back, so a call that failed with user_has_control can
+			// pass now. The counts clear as at a success, and an act refused three
+			// times during the handover does not get repeated_failure after Done (#254).
+			if e.Name == proto.EventUserDone {
+				d.loop.reset()
 			}
 		case proto.EventPromptResult:
 			d.onPromptResult(l, e)

@@ -694,3 +694,71 @@ test("on a page that is not local, the dialog_open of the handler asks the perso
   assert.equal(response.error.fix, "Ask the user to answer the dialog in Chrome, then call again.");
   assert.deepEqual(response.page, { untrusted: true, dialog: DIALOG });
 });
+
+// --- until: user_done (#254; spec 17.4, Hand over and CAPTCHA, item 4; D60). It reads the
+// state of the tab in tab_safety each 300 ms, with no session and no CDP command.
+
+async function handedOver(env: Env) {
+  env.port.deliver(request("hand", "hand_over", { tab_id: TAB, reason: "Pick a seat" }));
+  await flush();
+  assert.equal(responseTo(env.port, "hand").ok, true);
+}
+
+async function userDone(env: Env) {
+  await env.chrome.runtime.sendMessage({ type: "handover_done", tab_id: TAB });
+  await flush();
+}
+
+test("wait_for user_done on a tab in state agent returns met true at once with waited_ms 0 and sends no CDP command", async (t) => {
+  const env = await bootWait(t, { top: root() });
+  const commands = env.chrome.debugger.log.length;
+  await startWait(env, "wait", { until: "user_done" });
+  const response = responseTo(env.port, "wait");
+  assert.equal(response.ok, true, JSON.stringify(response.error));
+  validateResult("wait_for", response.result);
+  assert.deepEqual(response.result.result, { met: true, waited_ms: 0, generation: 0 });
+  assert.deepEqual(response.result.page, { untrusted: true, url: PAGE_URL, title: TITLE });
+  assert.deepEqual(response.cdp, []);
+  assert.equal(env.chrome.debugger.log.length, commands);
+});
+
+test("wait_for user_done in state user with timeout_ms 1000 returns met false at 1000 ms on the fake clock", async (t) => {
+  const env = await bootWait(t, { top: root() });
+  await handedOver(env);
+  const commands = env.chrome.debugger.log.length;
+  await startWait(env, "wait", { until: "user_done", timeout_ms: 1_000 });
+  for (let ticks = 0; ticks < 3; ticks++) await tick(env, PAUSE);
+  assert.equal(answered(env, "wait"), false, "no answer before the limit");
+  await tick(env, 100);
+  const response = responseTo(env.port, "wait");
+  assert.deepEqual(response.result.result, { met: false, waited_ms: 1_000, generation: 0 });
+  assert.equal(env.chrome.debugger.log.length, commands, "no CDP command");
+});
+
+test("wait_for user_done with Done at 5000 ms returns met true with waited_ms from 5000 to 5300 and the generation of Done", async (t) => {
+  const env = await bootWait(t, { top: root() });
+  await handedOver(env);
+  const commands = env.chrome.debugger.log.length;
+  await startWait(env, "wait", { until: "user_done" });
+  for (let at = PAUSE; at <= 4_800; at += PAUSE) await tick(env, PAUSE);
+  await tick(env, 200);
+  assert.equal(answered(env, "wait"), false);
+  await userDone(env);
+  await tick(env, PAUSE);
+  const response = responseTo(env.port, "wait");
+  validateResult("wait_for", response.result);
+  const { met, waited_ms, generation } = response.result.result;
+  assert.equal(met, true);
+  assert.ok(waited_ms >= 5_000 && waited_ms <= 5_300, `waited_ms ${waited_ms}`);
+  assert.equal(generation, 1, "Done raised the generation with no read");
+  assert.equal(env.chrome.debugger.log.length, commands, "no CDP command");
+});
+
+test("wait_for user_done ends with unknown_tab when the tab closes during the wait", async (t) => {
+  const env = await bootWait(t, { top: root() });
+  await handedOver(env);
+  await startWait(env, "wait", { until: "user_done" });
+  env.chrome.closeTab(TAB);
+  await flush();
+  assert.deepEqual(responseTo(env.port, "wait").error, unknownTabError(TAB));
+});

@@ -20,6 +20,13 @@ import {
 } from "./dispatch.js";
 import { dropClient, handleTabUpdated, orphanGroups, retitleGroups } from "./group.js";
 import { dropTab, forgetLosses, onTabDropped } from "./group_lost.js";
+import {
+  dropTabHandover,
+  endClientHandovers,
+  handleHandoverMessage,
+  moveHandoverTab,
+  teardownHandovers,
+} from "./handover.js";
 import { dropInput } from "./input.js";
 import { dropKeys } from "./keys.js";
 import { showMarkRow } from "./mark_row.js";
@@ -52,6 +59,7 @@ import { forgetGroup } from "./store.js";
 import { dropSafety, handleCommitted, teardownSafety } from "./tab_safety.js";
 import { act } from "./tools/act.js";
 import { find } from "./tools/find.js";
+import { handOver } from "./tools/handOver.js";
 import { navigate } from "./tools/navigate.js";
 import { pageText } from "./tools/pageText.js";
 import { readPage } from "./tools/readPage.js";
@@ -72,6 +80,7 @@ registerTool("read_page", readPage);
 registerTool("find", find);
 registerTool("act", act);
 registerTool("wait_for", waitFor);
+registerTool("hand_over", handOver);
 registerControl("bind_prompt", handleBindPrompt);
 registerChecks(runChecks);
 registerKind("site", SITE_KIND);
@@ -98,11 +107,17 @@ onTeardown(orphanGroups);
 onTeardown(forgetLosses);
 onTeardown(teardownSafety);
 onTeardown(teardownPrompts);
+// After teardownSafety and teardownPrompts, so its window check reads what they left.
+onTeardown(teardownHandovers);
 onClientGone(dropClient);
 onClientGone(withdrawClient);
-// A tab that leaves its set ends its waiters, and a replaced tab moves them (plan R17).
+onClientGone(endClientHandovers);
+// A tab that leaves its set ends its waiters and its handover, and a replaced tab moves
+// them and the notification (plan R17).
 onTabDropped(dropTabWaiters);
+onTabDropped(dropTabHandover);
 onTabReplaced(moveWaiters);
+onTabReplaced(moveHandoverTab);
 onClientUpdate(retitleGroups);
 onDialogOpen(endForDialog);
 onMarkChange(showMarkRow);
@@ -150,13 +165,14 @@ chrome.windows.onRemoved.addListener((windowId) => {
   handleWindowRemoved(windowId).catch(console.error);
 });
 chrome.runtime.onConnect.addListener(handlePanelConnect);
-// One listener: a prompt answer, a profile pick, a Remove of a saved site, or a Stop or
-// Resume of the panel. It returns nothing, because a sendMessage waits on a listener that
-// returns true.
+// One listener: a prompt answer, a profile pick, a Remove of a saved site, a Stop or
+// Resume of the panel, or a Done of an alert. It returns nothing, because a sendMessage
+// waits on a listener that returns true.
 chrome.runtime.onMessage.addListener((message: unknown) => {
   handlePromptMessage(message);
   handleSiteMessage(message);
   handleStopMessage(message);
+  handleHandoverMessage(message);
 });
 // The other two controls of the kill switch (spec 17.3, Stop, item 1).
 chrome.contextMenus.onClicked.addListener(handleMenuClick);

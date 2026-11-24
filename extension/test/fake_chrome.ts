@@ -622,7 +622,7 @@ function fakeTabStrip(closePanel: (windowId: number) => void) {
     groupCalls: [] as GroupOptions[],
     ungroupCalls: [] as number[],
     createCalls: [] as { windowId?: number; url?: string; active?: boolean }[],
-    updateCalls: [] as { tabId: number; url?: string }[],
+    updateCalls: [] as { tabId: number; url?: string; active?: boolean }[],
     removeCalls: [] as number[],
     failNext: tabFailures.failNext,
     onRemoved: new FakeEvent(),
@@ -651,12 +651,14 @@ function fakeTabStrip(closePanel: (windowId: number) => void) {
       return addTab(windowId, url);
     },
 
-    // A url starts a load, as Chrome does: the tab is loading until finishLoad.
-    async update(tabId: number, properties: { url?: string }) {
+    // A url starts a load, as Chrome does: the tab is loading until finishLoad. An update
+    // with no url, as `active: true` of a handover (#254), starts no load.
+    async update(tabId: number, properties: { url?: string; active?: boolean }) {
       tabs.updateCalls.push({ tabId, ...structuredClone(properties) });
       await flush(1);
       tabFailures.check("update");
       if (tabs.closed.has(tabId)) throw new Error(`No tab with id: ${tabId}.`);
+      if (properties.url === undefined) return { id: tabId, ...tabOf(tabId) };
       const tab = { ...tabOf(tabId), status: "loading", pendingUrl: properties.url };
       tabs.state.set(tabId, tab);
       tabs.onUpdated.fire(tabId, { status: "loading" }, { id: tabId, ...tab });
@@ -1120,6 +1122,32 @@ export function fakeChrome(options: FakeChromeOptions = {}) {
         chrome.commands.onCommand.fire(command, { id: 1 });
       },
     },
+    // The notifications of a handover (#254; D65). getAll gives the ids only, each with the
+    // value true, as Chrome does (R3; notifications.getAll in @types/chrome), so it has no
+    // title. `created` keeps the options of each create call, and a test reads the title
+    // there. The person can dismiss one (`dismiss`). They outlive a restart of the worker,
+    // as in Chrome.
+    notifications: {
+      shown: new Set<string>(),
+      created: [] as { id: string; options: any }[],
+      async create(id: string, options: object) {
+        chrome.notifications.created.push({ id, options: structuredClone(options) });
+        await flush(1);
+        chrome.notifications.shown.add(id);
+        return id;
+      },
+      async clear(id: string) {
+        await flush(1);
+        return chrome.notifications.shown.delete(id);
+      },
+      async getAll() {
+        await flush(1);
+        return Object.fromEntries([...chrome.notifications.shown].map((id) => [id, true]));
+      },
+      dismiss(id: string) {
+        chrome.notifications.shown.delete(id);
+      },
+    },
   };
   return chrome;
 }
@@ -1131,6 +1159,7 @@ export type Modules = {
   grants: any;
   group: any;
   groupLost: any;
+  handover: any;
   input: any;
   keys: any;
   native: any;
@@ -1194,9 +1223,9 @@ let generation = 0;
 async function startGeneration(env: Env, { before, after, settle = true }: BootOptions = {}) {
   const gen = ++generation;
   const load = (name: string) => import(`${DIST_URL}${name}.js?gen=${gen}`);
-  const names = ["cdp", "dialog", "dispatch", "grants", "group", "group_lost", "input", "keys", "native", "perm_store", "checks/pipeline", "prompt_router", "prompts", "quiet", "replace", "ring", "checks/site", "stop", "store", "tab_safety", "tab_state", "tree"];
-  const [cdp, dialog, dispatch, grants, group, groupLost, input, keys, native, permStore, pipeline, promptRouter, prompts, quiet, replace, ring, site, stop, store, tabSafety, tabState, tree] = await Promise.all(names.map(load));
-  env.mods = { cdp, dialog, dispatch, grants, group, groupLost, input, keys, native, permStore, pipeline, promptRouter, prompts, quiet, replace, ring, site, stop, store, tabSafety, tabState, tree };
+  const names = ["cdp", "dialog", "dispatch", "grants", "group", "group_lost", "handover", "input", "keys", "native", "perm_store", "checks/pipeline", "prompt_router", "prompts", "quiet", "replace", "ring", "checks/site", "stop", "store", "tab_safety", "tab_state", "tree"];
+  const [cdp, dialog, dispatch, grants, group, groupLost, handover, input, keys, native, permStore, pipeline, promptRouter, prompts, quiet, replace, ring, site, stop, store, tabSafety, tabState, tree] = await Promise.all(names.map(load));
+  env.mods = { cdp, dialog, dispatch, grants, group, groupLost, handover, input, keys, native, permStore, pipeline, promptRouter, prompts, quiet, replace, ring, site, stop, store, tabSafety, tabState, tree };
   await before?.(env.mods);
   await load("worker");
   await after?.(env.mods);
@@ -1277,6 +1306,15 @@ type PageEnv = Pick<Env, "chrome">;
 export function bootPage(t: TestContext, chrome: FakeChrome, clock = false): PageEnv {
   installChrome(t, chrome, clock);
   return { chrome };
+}
+
+// A page on the fake clock with seeded session storage, whose messages are recorded in
+// `sent` and reach no worker.
+export function recordedPage(t: TestContext, session: object = {}) {
+  const env = bootPage(t, fakeChrome({ storage: { session } }), true);
+  const sent: unknown[] = [];
+  env.chrome.runtime.sendMessage = async (message: unknown) => void sent.push(message);
+  return { ...env, sent };
 }
 
 // connectPanel stands in for an open panel page when a test needs only its presence.

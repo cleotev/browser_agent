@@ -32,7 +32,8 @@ const CLIENTS = {
   [CLIENT]: record("hermes", "/bin/hermes"),
   [OTHER_CLIENT]: record("codex", ""),
 };
-const NONE = { sets: {}, gone: [], clients: CLIENTS, prompts: {}, stopped: false };
+const NONE = { sets: {}, gone: [], clients: CLIENTS, prompts: {}, stopped: false, alert: false };
+const LIVE = { ...NONE, sets: { [CLIENT]: [TAB] } };
 
 const TEXTS: [string, object, string][] = [
   ["no client", NONE, ""],
@@ -44,6 +45,13 @@ const TEXTS: [string, object, string][] = [
   // STOP wins over ?, and ? wins over ON (spec 17.3, Stop, item 6).
   ["the stop", { ...NONE, stopped: true }, "STOP"],
   ["the stop, a prompt, and a tab", { ...NONE, sets: { [CLIENT]: [TAB] }, prompts: PROMPT, stopped: true }, "STOP"],
+  // STOP, then ?, then !, then ON (spec 17.4, Hand over and CAPTCHA, item 10; D64). ! is a
+  // tab in state user (#254); #262 adds the injection alert.
+  ["a tab in state user", { ...LIVE, alert: true }, "!"],
+  ["a tab in state user and no live client", { ...NONE, alert: true }, "!"],
+  ["a tab in state user and a prompt", { ...LIVE, prompts: PROMPT, alert: true }, "?"],
+  ["the stop and a tab in state user", { ...LIVE, stopped: true, alert: true }, "STOP"],
+  ["a live tab and no tab in state user", LIVE, "ON"],
 ];
 
 for (const [name, inputs, want] of TEXTS) {

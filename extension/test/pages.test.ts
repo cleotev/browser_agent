@@ -36,7 +36,16 @@ const PAGE_IMPORTS = [
   "./repaint.js",
   "./store.js",
 ];
-const STORE_VALUES = ["PANEL_KEYS", "PANEL_PORT_PREFIX", "STORAGE_KEYS", "UNKNOWN_CLIENT", "labelOk", "liveIds", "shortcutOf"];
+const STORE_VALUES = [
+  "PANEL_KEYS",
+  "PANEL_PORT_PREFIX",
+  "STORAGE_KEYS",
+  "UNKNOWN_CLIENT",
+  "handoversOn", // The alerts of a surface (#254).
+  "labelOk",
+  "liveIds",
+  "shortcutOf",
+];
 const PAGE_WRITES = [
   "innerHTML",
   "outerHTML",

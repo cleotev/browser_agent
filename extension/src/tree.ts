@@ -558,6 +558,16 @@ export function generationOf(tabId: number): number {
   return generations.get(tabId) ?? 0;
 }
 
+// The end of a handover by the person (#254; spec 17.4, Hand over and CAPTCHA, item 5):
+// generation + 1 with no read, and the stored tree of the link goes, so a ref of before
+// the handover returns stale_ref. The last ref number stays, so no ref number is used
+// twice.
+export function bumpGeneration(tabId: number): void {
+  generations.set(tabId, generationOf(tabId) + 1);
+  const state = stateOf(tabId);
+  if (state !== undefined) delete state.tree;
+}
+
 // A closed tab keeps no counter and no frame tag.
 export function forgetTree(tabId: number): void {
   generations.delete(tabId);

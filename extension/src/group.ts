@@ -196,8 +196,8 @@ export function joinGroup(client: string, tabId: number, windowId: number): Prom
 }
 
 // The panel names a tab with no group by the host of its URL, or by the URL when it
-// has no host, as about:blank.
-function hostOf(url: string): string {
+// has no host, as about:blank. A handover record names its tab the same way (#254).
+export function hostOf(url: string): string {
   try {
     return new URL(url).host || url;
   } catch {

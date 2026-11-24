@@ -30,6 +30,7 @@ import {
   PRESS_DELAY_MS,
   promptsOf,
   readFixture,
+  recordedPage,
   responseTo,
   tick,
   WAITER,
@@ -396,14 +397,6 @@ for (const [kind, record, view, surface] of ALERTS) {
     const doc = new FakeDocument();
     assert.deepEqual(texts(renderAlertRecord(doc, record, surface)), texts(renderAlert(doc, view, surface, NOOP)));
   });
-}
-
-// A page on the fake clock whose messages are recorded.
-function recordedPage(t: TestContext, session: object = {}) {
-  const env = bootPage(t, fakeChrome({ storage: { session } }), true);
-  const sent: unknown[] = [];
-  env.chrome.runtime.sendMessage = async (message: unknown) => void sent.push(message);
-  return { ...env, sent };
 }
 
 function mounted(doc: FakeDocument, element: FakeElement | FakeElement[]) {

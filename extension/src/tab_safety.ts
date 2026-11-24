@@ -93,7 +93,7 @@ function changeTab(tabId: number, change: (entry: TabSafety) => TabSafety): Prom
 
 // A fresh copy, with the default for a tab with no entry.
 export async function safetyOf(tabId: number): Promise<TabSafety> {
-  return withDefaults((await changeEntries((entries) => entries))[tabId]);
+  return withDefaults((await safetyEntries())[tabId]);
 }
 
 export function setState(tabId: number, state: TabSafety["state"]): Promise<void> {
@@ -112,6 +112,56 @@ export function setHandover(tabId: number, handover: Handover | null): Promise<v
       ? entry
       : withField(entry, "handover", handover ?? undefined),
   );
+}
+
+// Every entry, a fresh copy, for a read of all handover records (#254).
+export function safetyEntries(): Promise<Entries> {
+  return changeEntries((entries) => entries);
+}
+
+// The start of a handover (#254): state `user` and the record in one step, so no read sees
+// one without the other. A tab in state `user` keeps its first record, and this gives false.
+export async function beginHandover(tabId: number, handover: Handover): Promise<boolean> {
+  let began = false;
+  await changeTab(tabId, (entry) => {
+    if (entry.state === "user") return entry;
+    began = true;
+    return { ...withField(entry, "handover", handover), state: "user" };
+  });
+  return began;
+}
+
+// The end of a handover (#254): state `agent` and no record, in one step. The mode, the
+// sticky ids, the masked nodes, and each other field stay. It gives the record, or null
+// for a tab with none.
+export async function takeHandover(tabId: number): Promise<Handover | null> {
+  let taken: Handover | null = null;
+  await changeTab(tabId, (entry) => {
+    taken = entry.handover ?? null;
+    if (entry.state === "agent" && taken === null) return entry;
+    return { ...withField(entry, "handover", undefined), state: "agent" };
+  });
+  return taken;
+}
+
+// One step over the handover records (#254): `change` gives the new record, or its input
+// for no change. It gives each tab id whose record changed, with the new record.
+export async function updateHandovers(
+  change: (handover: Handover, tabId: number) => Handover,
+): Promise<[number, Handover][]> {
+  const changed: [number, Handover][] = [];
+  await changeEntries((entries) => {
+    let next = entries;
+    for (const [key, entry] of Object.entries(entries)) {
+      if (entry.handover === undefined) continue;
+      const handover = change(entry.handover, Number(key));
+      if (handover === entry.handover) continue;
+      changed.push([Number(key), handover]);
+      next = { ...next, [key]: { ...entry, handover } };
+    }
+    return next;
+  });
+  return changed;
 }
 
 // The flag of A12: true for the document, absent for false.
