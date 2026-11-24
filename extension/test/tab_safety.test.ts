@@ -381,6 +381,30 @@ test("a node key of the top document is stored with no frame property, and a fra
   assert.equal(await s.isSticky(TAB, { node: 6 }), true);
 });
 
+// #309: the mark `password` of a masked node says that it was a password field at a type_secret.
+test("maskNode of a password field stores the mark password, a record keeps it at a later mask of a text field with no write, and a record with none gets it in one write with its other properties", async (t) => {
+  const env = await bootSafety(t);
+  const s = safety(env);
+  await s.maskNode(TAB, { node: 8, extra: 1 }, true);
+  await s.maskNode(TAB, IN_FRAME, true);
+  assert.deepEqual(stored(env)[TAB].masked, [{ node: 8, password: true }, { ...IN_FRAME, password: true }]);
+
+  const count = writes(env);
+  await s.maskNode(TAB, { node: 8 });
+  await s.maskNode(TAB, IN_FRAME, true);
+  assert.equal(writes(env), count, "a mask of a text field keeps the mark, and a second mark writes nothing");
+  assert.deepEqual(stored(env)[TAB].masked, [{ node: 8, password: true }, { ...IN_FRAME, password: true }]);
+
+  // A record with no mark, and a property of a later issue.
+  await env.mods.store.changeSession("tab_safety", () => ({ [OTHER_TAB]: { ...DEFAULT, masked: [{ node: 3, later: 1 }, FIELD] } }));
+  const before = writes(env);
+  await s.maskNode(OTHER_TAB, FIELD, true);
+  assert.equal(writes(env), before + 1);
+  assert.deepEqual(stored(env)[OTHER_TAB].masked, [{ node: 3, later: 1 }, { ...FIELD, password: true }], "only that record changes, in its place");
+  await s.maskNode(OTHER_TAB, { node: 3 }, true);
+  assert.deepEqual(stored(env)[OTHER_TAB].masked[0], { node: 3, later: 1, password: true }, "the other property stays");
+});
+
 test("an entry that returns to the default leaves the key, and the key goes with its last entry", async (t) => {
   const env = await bootSafety(t);
   const s = safety(env);

@@ -211,6 +211,13 @@ export interface NodeKey {
   node: number;
 }
 
+// A masked node (#259): its key, and `password` when the node was an <input type="password"> at a
+// type_secret into it (#309). A record with no `password`, as an older worker wrote it, is of a
+// node that was no password field.
+export interface MaskedNode extends NodeKey {
+  password?: true;
+}
+
 // The three surface fields are the surface of the injection alert, as in Handover.
 // Only a mode with the reason injection has them.
 export interface TabMode {
@@ -239,7 +246,7 @@ export interface TabSafety {
   state: "agent" | "user";
   mode: TabMode | null;
   sticky: NodeKey[];
-  masked: NodeKey[];
+  masked: MaskedNode[];
   handover?: Handover;
   cleared?: boolean;
   secret_typed?: boolean; // The tab got a type_secret.

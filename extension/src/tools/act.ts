@@ -29,7 +29,7 @@ import type { QuietResult } from "../quiet.js";
 import type { TargetNode } from "../target.js";
 import { nodeKey } from "../target.js";
 import { quietLimit, quietMark, quietWait, runSteps, withDialog } from "../quiet.js";
-import { checkSites, isMasked, isPasswordKey, noSecretError, passwordKeyError, readMask, takeAttempt, takeSecret } from "../secrets.js";
+import { checkSites, isPasswordKey, maskedRecord, noSecretError, passwordKeyError, readMask, takeAttempt, takeSecret } from "../secrets.js";
 import { markSecretTyped, maskNode } from "../tab_safety.js";
 import type { Shot } from "../tab_state.js";
 import { frameOf, frameSession, hasFrameSessions, sessionOfFrame, shotOf, stateOf } from "../tab_state.js";
@@ -422,11 +422,13 @@ const typeAction: ActStep = async (session, call) => {
 // (covered), the masked node, and secret_typed (R7 (4)), so no read sees the value before the
 // record. Right before the first key: the site keys once more, then the attempt of a password
 // fill (secret_attempts, A8), so the count goes up only for a fill that types. A password fill is
-// a fill of a password field, or of a node that this document masked at an earlier type_secret,
-// read before this fill writes its own mark, so a show-password toggle that turns the field into
-// a text field neither resets nor skips the count (item 19 (1), #305). Then DOM.focus and the keys
-// of the value. The result is the normal act form (D50), whose items show the field as `***`. The
-// rule ask_each ran in the step `protected` of the pipeline, on the grant of secret_site (A2).
+// a fill of a password field, or of a node whose masked record says that it was a password field
+// at an earlier type_secret of this document, so a show-password toggle that turns the field into
+// a text field neither resets nor skips the count (item 19 (1), #305), and a second fill of a text
+// field does not count (item 20, #309). The record is read before this fill writes its own, so
+// only an earlier fill makes a node masked for the rule of a password key. Then DOM.focus and the
+// keys of the value. The result is the normal act form (D50), whose items show the field as `***`.
+// The rule ask_each ran in the step `protected` of the pipeline, on the grant of secret_site (A2).
 const typeSecretAction: ActStep = async (session, call) => {
   const tabId = call.args.tab_id as number;
   const secret = takeSecret(call);
@@ -438,16 +440,16 @@ const typeSecretAction: ActStep = async (session, call) => {
   const node = target.node!;
   return actOn(session, call, async () => {
     const password = await checkField(session, call, target, node, true);
-    // A password field counts and takes a password key anyway, so only another field reads the mask.
-    const masked = !password && (await isMasked(tabId, node));
-    if (passwordKey && !password && !masked) throw new ToolError(passwordKeyError());
+    // A password field counts and takes a password key anyway, so only another field reads its record.
+    const record = password ? undefined : await maskedRecord(tabId, node);
+    if (passwordKey && !password && record === undefined) throw new ToolError(passwordKeyError());
     await target.aim(session);
-    await maskNode(tabId, nodeKey(tabId, node.sessionId, node.backendNodeId));
+    await maskNode(tabId, nodeKey(tabId, node.sessionId, node.backendNodeId), password);
     await markSecretTyped(tabId);
     // The aim and the store writes await, so a navigation can commit after the first check (item
     // 5). A refusal here leaves a mask with no new text, which the next read ends for an empty field.
     await checkSites(tabId, target.frameId, secret);
-    if (password || masked) await takeAttempt(secret.site);
+    if (password || record?.password === true) await takeAttempt(secret.site);
     await focusNode(session, tabId, node);
     await typeText(session, tabId, secret.value);
   });
