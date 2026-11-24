@@ -994,7 +994,7 @@ test("D78 a replace of a tab in no set writes nothing", async (t) => {
 const RENAME_URL = "http://127.0.0.1:8765/m22/rename.html";
 const TURNSTILE_PAGE = "http://127.0.0.1:8765/m22/captcha-turnstile.html?key=3x00000000000000000000FF";
 
-test("CC2-sticky after tab_open with the url of a page with a Buy now button, the stored tree of the tab has that name with no read_page call", async (t) => {
+test("CC2-sticky after tab_open with the url of a page with a Buy now button, the stored tree of the tab has that name with no read_page call, and the hook onTreeStored of #255 wrote its sticky id", async (t) => {
   const { env, chrome } = await bootTabs(t);
   setTrees(chrome, { top: rootAt(RENAME_URL, ...buttons("Buy now")) });
   send(env, "open", "tab_open", { url: RENAME_URL });
@@ -1008,6 +1008,8 @@ test("CC2-sticky after tab_open with the url of a page with a Buy now button, th
   const table = env.mods.tree.tableOf(tabId);
   assert.deepEqual(table.rows.map(({ role, name }: any) => [role, name]), [["button", "Buy now"]]);
   assert.equal(table.generation, 1, "the first stored tree of the tab");
+  await flush();
+  assert.deepEqual(chrome.storage.session.data.tab_safety?.[tabId]?.sticky, [{ node: table.rows[0].backendNodeId }]);
 });
 
 test("with a tree that changes on each read, the wait after the load of tab_open ends at the default quiet limit of 1,500 ms", async (t) => {
