@@ -38,11 +38,13 @@ const OTHER_DEBUGGER: ProtocolError = {
   source: "builtin",
 };
 
-// tab_open and not navigate, because a tab with no debugger cannot navigate.
+// tab_open and not navigate, because a tab with no debugger cannot navigate. tab_add gives
+// its own fix in place of this one (tools/tabAdd.ts).
+export const RESTRICTED_FIX = "Call tab_open with an http or https url.";
 const RESTRICTED_PAGE: ProtocolError = {
   code: "not_attachable",
   message: "Chrome does not allow the debugger on this page.",
-  fix: "Call tab_open with an http or https url.",
+  fix: RESTRICTED_FIX,
   source: "builtin",
 };
 

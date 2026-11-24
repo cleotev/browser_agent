@@ -10,7 +10,8 @@
 
 import { syncRules } from "../block_rules.js";
 import { attachFor, detachTab } from "../cdp.js";
-import { stripFailure } from "../cdp_errors.js";
+import { RESTRICTED_FIX, stripFailure } from "../cdp_errors.js";
+import { blockedError } from "../checks/block.js";
 import { need } from "../checks/pipeline.js";
 import type { ToolCall, ToolHandler } from "../dispatch.js";
 import { ToolError, unknownTabError } from "../dispatch.js";
@@ -19,7 +20,7 @@ import { hostOf, joinGroup } from "../group.js";
 import type { ProtocolError } from "../proto.js";
 import type { Ask, KindRules, PromptRecord } from "../prompts.js";
 import { getTabSets } from "../store.js";
-import { loadedPage } from "../tab_read.js";
+import { loadedPage, readTab } from "../tab_read.js";
 
 const KIND = "tab_add";
 
@@ -115,24 +116,54 @@ async function pickedTab(call: ToolCall): Promise<chrome.tabs.Tab> {
   }
 }
 
-// The attach comes before the join (A15, A27), and its commands go into the list of the call.
-// A failed attach throws its error, as not_attachable, and nothing joins. joinGroup and not
+// The fix of a restricted page names tab_open, but the person picked this tab, so the agent
+// asks for another pick.
+const PICK_AGAIN_FIX = "Ask the user to pick another tab, then call tab_add again.";
+
+async function attachPicked(call: ToolCall, tabId: number): Promise<void> {
+  try {
+    await attachFor(call, tabId);
+  } catch (thrown) {
+    if (thrown instanceof ToolError && thrown.error.code === "not_attachable" && thrown.error.fix === RESTRICTED_FIX) {
+      thrown.error = { ...thrown.error, fix: PICK_AGAIN_FIX };
+    }
+    throw thrown;
+  }
+}
+
+// A tab on a blocked site gives site_blocked with no page (spec 17.4, Policy files and block
+// lists, item 13 (5)).
+function refuseBlocked(url: string | undefined): void {
+  const blocked = blockedError(url);
+  if (blocked !== null) throw new ToolError(blocked);
+}
+
+// A pick on a blocked site ends with site_blocked before the attach, and nothing joins. The
+// attach comes before the join (A15, A27), and its commands go into the list of the call.
+// A failed attach throws its error, as not_attachable, and nothing joins. The window is read
+// again after the attach: the person can drag the tab to another window in that time, and a
+// group call with the window of the list would pull the tab back there. joinGroup and not
 // joinTab of tabs.ts, which closes a tab whose join failed: this tab belongs to the person. A
 // failed join, or a client that went gone during it (false), leaves the tab open and in no
 // set, and the debugger goes from it again. The block rules are written again with the tab
-// before the response, as after a tab_open (spec 17.4, Policy files and block lists).
+// before the response, as after a tab_open. A tab that went to a blocked site during the join
+// ends with site_blocked as a tab_open that lands there, and it stays in the set.
 export const tabAdd: ToolHandler = async (call) => {
   const { client } = call;
   const tab = await pickedTab(call);
   const tabId = tab.id as number;
-  await attachFor(call, tabId);
+  refuseBlocked(tab.url);
+  await attachPicked(call, tabId);
   let joined = false;
   try {
-    joined = await joinGroup(client, tabId, tab.windowId);
+    const { windowId } = await readTab(tabId);
+    joined = await joinGroup(client, tabId, windowId);
   } finally {
     if (!joined) await detachTab(tabId);
   }
   if (!joined) throw new ToolError(unknownTabError(tabId));
   await syncRules();
-  return { result: { tab_id: tabId, page: await loadedPage(client, tabId), result: {} }, cdp: [...call.cdp] };
+  const page = await loadedPage(client, tabId);
+  refuseBlocked(page.url);
+  return { result: { tab_id: tabId, page, result: {} }, cdp: [...call.cdp] };
 };

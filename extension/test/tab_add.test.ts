@@ -25,6 +25,7 @@ import {
   request,
   responseTo,
   sayHello,
+  sayLists,
   tabSets,
   tick,
   validateResult,
@@ -68,11 +69,12 @@ const LEFT_OUT: PersonTab[] = [
 ];
 const PERSON_TABS = [...OFFERED, ...LEFT_OUT];
 
-// The two errors of a failed attach (cdp_errors.ts), and the grant fields of a response.
+// The two errors of a failed attach (cdp_errors.ts, with the fix of tabAdd.ts for a restricted
+// page), and the grant fields of a response.
 const NOT_ATTACHABLE = {
   code: "not_attachable",
   message: "Chrome does not allow the debugger on this page.",
-  fix: "Call tab_open with an http or https url.",
+  fix: "Ask the user to pick another tab, then call tab_add again.",
   source: "builtin",
 };
 const OTHER_DEBUGGER = {
@@ -208,6 +210,59 @@ test("a pick of a tab in a window with a group of the client joins that group", 
   assert.equal(joined.ok, true, JSON.stringify(joined.error));
   assert.equal(groupOf(env, MAIL.id), groupOf(env, agentTab));
   assert.deepEqual(tabSets(env)[CLIENT], [agentTab, MAIL.id]);
+});
+
+test("a picked tab that the person drags to another window during the attach joins the group of the window where it is now", async (t) => {
+  const { env, agentTab } = await bootTabAdd(t);
+  const prompt = promptOf(await tabAdd(env));
+  await answer(env, prompt.id, "allow", { pick: SHOP.id });
+  const attach = env.chrome.debugger.attach;
+  env.chrome.debugger.attach = async (target, version) => {
+    env.chrome.tabs.state.set(SHOP.id, { ...env.chrome.tabs.state.get(SHOP.id)!, windowId: FIRST_WINDOW });
+    return attach(target, version);
+  };
+  const joined = await tabAdd(env);
+  assert.equal(joined.ok, true, JSON.stringify(joined.error));
+  assert.equal(env.chrome.tabs.state.get(SHOP.id)?.windowId, FIRST_WINDOW, "the tab stays in the window of the drag");
+  assert.equal(groupOf(env, SHOP.id), groupOf(env, agentTab));
+  assert.equal(env.chrome.storage.session.data.groups[CLIENT][SECOND_WINDOW], undefined, "no group in the window of the list");
+});
+
+const SITE_BLOCKED = {
+  code: "site_blocked",
+  message: "This site is blocked (source: user).",
+  fix: "Do not open this site. Tell the user that it is blocked.",
+  source: "user",
+};
+
+test("a pick on a blocked site gives site_blocked with no page before the attach, and nothing joins", async (t) => {
+  const { env, agentTab } = await bootTabAdd(t);
+  await sayLists(env, { block: [{ host: "shop.person.example", source: "user" }] });
+  const prompt = promptOf(await tabAdd(env));
+  await answer(env, prompt.id, "allow", { pick: SHOP.id });
+  const blocked = await tabAdd(env);
+  assert.equal(blocked.ok, false);
+  assert.deepEqual(blocked.error, SITE_BLOCKED);
+  assertNoTabText(blocked, [SHOP], "the blocked response");
+  assert.deepEqual(tabSets(env)[CLIENT], [agentTab]);
+  assert.deepEqual(attaches(env), []);
+  assert.equal(groupOf(env, SHOP.id), NO_GROUP);
+});
+
+test("a picked tab that goes to a blocked site during the attach joins the set and gives site_blocked with no page, as a tab_open that lands there", async (t) => {
+  const { env, agentTab } = await bootTabAdd(t);
+  await sayLists(env, { block: [{ host: "blocked.person.example", source: "user" }] });
+  const prompt = promptOf(await tabAdd(env));
+  await answer(env, prompt.id, "allow", { pick: SHOP.id });
+  const attach = env.chrome.debugger.attach;
+  env.chrome.debugger.attach = async (target, version) => {
+    env.chrome.tabs.state.set(SHOP.id, { ...env.chrome.tabs.state.get(SHOP.id)!, url: "https://blocked.person.example/" });
+    return attach(target, version);
+  };
+  const blocked = await tabAdd(env);
+  assert.deepEqual(blocked.error, SITE_BLOCKED);
+  assertNoTabText(blocked, [SHOP, { ...SHOP, url: "https://blocked.person.example/" }], "the blocked response");
+  assert.deepEqual(tabSets(env)[CLIENT], [agentTab, SHOP.id]);
 });
 
 // --- UC52: what the picker leaves out, the window, the decline, and the failed attach
