@@ -208,15 +208,14 @@ interface Carrier {
 // not tested live). `isEditable` does not replace this list, because G2 measured no
 // `editable` on `<select>` (2026-11-05). A Date is not a field and has no `editable`,
 // and it gives only its two `/` separators as text (checked 2026-11-06).
-export const FIELD_ROLES: ReadonlySet<unknown> = new Set<unknown>(["textbox", "searchbox", "combobox", "spinbutton"]);
+const FIELD_ROLES = new Set<unknown>(["textbox", "searchbox", "combobox", "spinbutton"]);
 // Chrome sends `editable` as `richtext` on a contenteditable, and as `plaintext` on a text
 // control and on `contenteditable="plaintext-only"` (checked 2026-11-06). A read-only node
 // has no entry. This lists the values that mean "not editable" and not the tokens, so a
 // new token counts as editable and cannot leak.
 const NOT_EDITABLE = new Set<unknown>([false, "false"]);
 
-// The parts of a node that the field rule reads, so page_text, whose node type leaves out
-// `value`, shares it.
+// The parts of a node that the field rule reads.
 type FieldNode = { role?: { value?: unknown }; properties?: unknown };
 
 // A node with no `properties` is not editable, because the protocol makes the list
@@ -230,8 +229,10 @@ function isEditable({ properties }: FieldNode): boolean {
 
 // A node that can hold typed text: a native text field, or a node of an editable region, such
 // as a contenteditable <div>, which Chrome gives the role `generic` (the Chrome 156 capture in
-// test/fixtures/ax_contenteditable.json). page_text skips such a node, and the read-back mask
-// reads `***` for the names under a masked one (#259).
+// test/fixtures/ax_contenteditable.json). The read-back mask reads `***` for the names under a
+// masked one (#259). This is the rule by which page_text skips a field, and tools/pageText.ts
+// keeps its own copy of FIELD_ROLES, NOT_EDITABLE, and isEditable, because the G2 prelude of
+// test/investigate/README.md pins the text of that walk (TestInvestigateSnippetWalk).
 export function isTextField(node: FieldNode): boolean {
   return FIELD_ROLES.has(node.role?.value) || isEditable(node);
 }
