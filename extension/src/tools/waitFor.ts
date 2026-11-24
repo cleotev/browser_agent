@@ -39,7 +39,9 @@ function textCheck(value: string, mask: ReadMask): TreeCheck {
       const masked = underMask(unit, mask);
       return unit.nodes.some((node) => {
         if (node.parentId === undefined || node.ignored) return false;
-        return (masked.has(node.nodeId) ? MASK : text(node.name?.value)).includes(value);
+        const name = text(node.name?.value);
+        // The walk up runs only for a node that can meet the text.
+        return (name.includes(value) || MASK.includes(value)) && (masked(node) ? MASK : name).includes(value);
       });
     });
 }

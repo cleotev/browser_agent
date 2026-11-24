@@ -3,18 +3,21 @@
 // attempt count, the rule for a password key, and the read-back mask of each reader of the tree
 // (read_page, the act items, find, wait_for with text, screenshot), driven by the frames that
 // reach the worker, on the fake layout of fake_page.ts, the fake debugger, and the fake storage.
-// The fields of the fake page hold what the key events typed, and the AX tree shows it as Chrome
-// 158 does (fixtures/ax_fields.json): a field with its value and a static text node under it, a
-// password field with bullets, and a contenteditable <div> as `generic` with `editable`. No test
-// goes through test/fakeext or test/fakechrome (spec 10.1).
+// The fields of the fake page hold what the key events typed, and the AX tree shows it in the
+// form of the fixtures of page_text: a field with its value and a static text node under it
+// (fixtures/ax_fields.json), a password field with bullets (the J12 record of #244), and a
+// contenteditable <div> as `generic` with `editable` (the Chrome 156 capture in
+// fixtures/ax_contenteditable.json). No test goes through test/fakeext or test/fakechrome
+// (spec 10.1).
 
 import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
-import { byFrame, NO_FRAME_TEXT, node, PAGE_URL, prop, root, rootAt, SAME_URL, type SessionTree, setTrees, type Shape, TREE } from "./ax_trees.ts";
+import { byFrame, FRAME_URL, NO_FRAME_TEXT, node, PAGE_URL, prop, root, rootAt, SAME_URL, type SessionTree, setTrees, type Shape, TREE } from "./ax_trees.ts";
 import {
   answered,
   bootWorker,
   CLIENT,
+  commands,
   type Env,
   errorsLogged,
   flush,
@@ -28,16 +31,14 @@ import {
   validateResult,
 } from "./fake_chrome.ts";
 import { type FakeDoc, fakePage } from "./fake_page.ts";
-import { answer, own, promptOf, records, siteGrant } from "./prompt_kit.ts";
+import { answer, OTHER_CLIENT, own, promptOf, records, SITE, siteGrant } from "./prompt_kit.ts";
 import { chromeFailure } from "./support.ts";
 
 const TAB = 12;
 const SECOND_TAB = 14; // Of CLIENT, on the same page, with no type_secret.
 const OTHER_TAB = 13; // Of OTHER_CLIENT, on the same page.
-const OTHER_CLIENT = "777";
 const STEP = 5;
-const SITE = "127.0.0.1:8765"; // The site key of PAGE_URL.
-const FRAME_URL_OTHER = "http://localhost:8766/m2/frame.html"; // localhost:8766, which has a saved answer.
+// SITE is the site key of PAGE_URL, and FRAME_SITE the one of FRAME_URL, which has a saved answer.
 const FRAME_SITE = "localhost:8766";
 const FRAME_URL_SAME = "http://127.0.0.1:8765/m2/frame.html"; // A frame session on the top site.
 const VALUE = "LBA-SECRET-7f3a";
@@ -160,13 +161,19 @@ async function bootSecrets(t: TestContext, { sites, page }: { sites?: string[]; 
   fakePage(env.chrome, run.docs);
   trackKeys(run);
   t.after(() => {
-    const methods = run.chrome.debugger.logged("sendCommand").map(({ method }) => method!);
-    assert.deepEqual(methods.filter((method) => !ALLOWED.has(method)), [], "each command is in a row of spec 18.1");
+    assert.deepEqual(commands(run.chrome).filter((method) => !ALLOWED.has(method)), [], "each command is in a row of spec 18.1");
   });
   return run;
 }
 
 let sent = 0;
+
+// The client and the tab of a call: CLIENT and TAB by default.
+type Caller = { client?: string; tabId?: number };
+
+// The first step as the daemon sends it: the request of the fixture of #241, with `inner: true`.
+const SECRET_SITE = readFixture("request_secret_site.json");
+assert.equal(SECRET_SITE.inner, true, "the fixture is an inner request");
 
 // A frame, with the clock moved in STEP until its response is out.
 async function send(run: Run, frame: Record<string, unknown>) {
@@ -176,30 +183,27 @@ async function send(run: Run, frame: Record<string, unknown>) {
   return responseTo(run.port, frame.id as string);
 }
 
-function call(run: Run, tool: string, args: object, { client = CLIENT, tabId = TAB } = {}) {
+function call(run: Run, tool: string, args: object, { client = CLIENT, tabId = TAB }: Caller = {}) {
   return send(run, request(`${tool}-${++sent}`, tool, { tab_id: tabId, ...args }, { client }));
 }
 
-// The first step as the daemon sends it: the request of the fixture of #241, with `inner: true`.
-function secretSite(run: Run, ref: string, { client = CLIENT, tabId = TAB } = {}) {
-  const fixture = readFixture("request_secret_site.json");
-  assert.equal(fixture.inner, true, "the fixture is an inner request");
-  return send(run, { ...fixture, id: `secret_site-${++sent}`, client, args: { tab_id: tabId, ref } });
+function secretSite(run: Run, ref: string, { client = CLIENT, tabId = TAB }: Caller = {}) {
+  return send(run, { ...SECRET_SITE, id: `secret_site-${++sent}`, client, args: { tab_id: tabId, ref } });
 }
 
 // The second step: act type_secret with the `secret` that the daemon adds.
-function typeSecret(run: Run, ref: string, field: string, secret: object = { site: SITE, value: VALUE }, options: { client?: string; tabId?: number } = {}) {
+function typeSecret(run: Run, ref: string, field: string, secret: object = { site: SITE, value: VALUE }, options: Caller = {}) {
   return call(run, "act", { action: "type_secret", ref, field, secret, quiet_ms: 0 }, options);
 }
 
-async function readItems(run: Run, options: { client?: string; tabId?: number } = {}) {
+async function readItems(run: Run, options: Caller = {}) {
   const response = await call(run, "read_page", { filter: "all" }, options);
   assert.equal(response.ok, true, JSON.stringify(response.error));
   return response.result.page.items as any[];
 }
 
 // The ref of the item with this name, from a new read.
-async function refOf(run: Run, name: string, options: { client?: string; tabId?: number } = {}) {
+async function refOf(run: Run, name: string, options: Caller = {}) {
   const item = (await readItems(run, options)).find((entry) => entry.name === name);
   assert.ok(item, `an item named ${name}`);
   return item.ref as string;
@@ -242,8 +246,8 @@ async function attachFrame(run: Run, url: string) {
 }
 
 test("HOP secret_site on a ref in a frame gives the site key of the top page and of the frame at result.result, an empty cdp list, and no command", async (t) => {
-  const run = await bootSecrets(t, { page: framePage(FRAME_URL_OTHER) });
-  await attachFrame(run, FRAME_URL_OTHER);
+  const run = await bootSecrets(t, { page: framePage(FRAME_URL) });
+  await attachFrame(run, FRAME_URL);
   const frameRef = await refOf(run, "Frame password");
   const topRef = await refOf(run, "Password");
   const before = commandsOf(run).length;
@@ -438,8 +442,8 @@ test("type_secret on a node that is no text field, a disabled field, or a read-o
 // --- UC34: the site check (A7, R12; T24, the look-alike page)
 
 test("UC34 T24 a secret of another site, a page that left the site between the two steps, and a field in a frame of another site each give secret_site_mismatch with no Input command, no count, and no mask", async (t) => {
-  const run = await bootSecrets(t, { page: framePage(FRAME_URL_OTHER) });
-  await attachFrame(run, FRAME_URL_OTHER);
+  const run = await bootSecrets(t, { page: framePage(FRAME_URL) });
+  await attachFrame(run, FRAME_URL);
   const passRef = await refOf(run, "Password");
   const frameRef = await refOf(run, "Frame password");
   const before = commandsOf(run).length;
@@ -600,8 +604,7 @@ test("R7 (3) a field that leaves the tree with no navigation ends the record at 
   assert.equal((await call(run, "read_page", {})).ok, false);
   assert.deepEqual(maskedOf(run), [{ node: 30 }], "a failed read ends nothing");
   run.trees.top = () => root(node("heading", { name: "Signed in", backend: 90 }));
-  assert.deepEqual(maskedOf(run), [{ node: 30 }]);
-  assert.deepEqual((await call(run, "screenshot", {})).error, VISIBLE);
+  assert.deepEqual((await call(run, "screenshot", {})).error, VISIBLE, "the mask holds until a read");
 
   await readItems(run);
   assert.deepEqual(maskedOf(run), [], "the read with no node of the id ended the record");
@@ -663,13 +666,11 @@ test("R7 (3) a masked field of a same-process frame ends when the document of th
 
   // Chrome refuses the read of the frame, so the read leaves it out (#164): the top unit of the
   // same session has no node 76, and that ends nothing, because the read is not of each frame.
-  const shown = frames.SAME;
   frames.SAME = () => {
     throw new Error(NO_FRAME_TEXT);
   };
   await readItems(run);
   assert.deepEqual(maskedOf(run), [{ node: 76 }], "a read that left out the frame ends nothing");
-  frames.SAME = shown;
 
   frames.SAME = rootAt(SAME_URL, node("heading", { name: "Welcome", backend: 77 }));
   await sameNavigated(run, "L3");

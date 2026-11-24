@@ -257,9 +257,8 @@ function withHistoryMove(entry: TabSafety, historyMove: boolean): TabSafety {
     : withField(entry, "history_move", historyMove ? true : undefined);
 }
 
-// While it is true, #259 reads `***` for each textbox value of the tab, and screenshot
-// returns secret_visible (plan R7 (4)). The mask of secrets.ts reads the entry once for its
-// masked nodes and this.
+// While it is true, the mask of secrets.ts covers each text field of the tab, and screenshot
+// returns secret_visible (plan R7 (4); spec 17.4, Secrets, item 18 (3)).
 export function masksAll({ secret_typed: typed, history_move: moved }: TabSafety): boolean {
   return typed === true && moved === true;
 }

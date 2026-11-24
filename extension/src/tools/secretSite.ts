@@ -16,7 +16,7 @@ import { refTarget } from "./act.js";
 export const secretSite: ToolHandler = async (call) => {
   const tabId = call.args.tab_id as number;
   const target = await refTarget(call, text(call.args.ref));
-  const { top, frame } = await sitesOf(tabId, target.frameId);
-  if (top === null || frame === null) throw new ToolError(secretSiteMismatch());
-  return { result: { tab_id: tabId, result: { top_site: top, frame_site: frame } }, cdp: [] };
+  const sites = await sitesOf(tabId, target.frameId);
+  if (sites === null) throw new ToolError(secretSiteMismatch());
+  return { result: { tab_id: tabId, result: { top_site: sites.top, frame_site: sites.frame } }, cdp: [] };
 };

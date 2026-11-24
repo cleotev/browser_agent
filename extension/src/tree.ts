@@ -203,12 +203,37 @@ interface Carrier {
   value: string;
 }
 
-// A field that can hold typed text: a node with a field role, or a node of an editable region,
-// such as a contenteditable <div>, which Chrome gives the role `generic` and the property
-// `editable` (the Chrome 156 capture in test/fixtures/ax_contenteditable.json).
-function isTextField(node: AXNode): boolean {
-  const editable = propertyOf(node, "editable");
-  return VALUE_ROLES.has(text(node.role?.value)) || (typeof editable === "string" && editable !== "");
+// A native text field keeps its content in StaticText children (checked 2026-11-04).
+// `spinbutton` is here because `<input type=number>` is a text control (from source,
+// not tested live). `isEditable` does not replace this list, because G2 measured no
+// `editable` on `<select>` (2026-11-05). A Date is not a field and has no `editable`,
+// and it gives only its two `/` separators as text (checked 2026-11-06).
+export const FIELD_ROLES: ReadonlySet<unknown> = new Set<unknown>(["textbox", "searchbox", "combobox", "spinbutton"]);
+// Chrome sends `editable` as `richtext` on a contenteditable, and as `plaintext` on a text
+// control and on `contenteditable="plaintext-only"` (checked 2026-11-06). A read-only node
+// has no entry. This lists the values that mean "not editable" and not the tokens, so a
+// new token counts as editable and cannot leak.
+const NOT_EDITABLE = new Set<unknown>([false, "false"]);
+
+// The parts of a node that the field rule reads, so page_text, whose node type leaves out
+// `value`, shares it.
+type FieldNode = { role?: { value?: unknown }; properties?: unknown };
+
+// A node with no `properties` is not editable, because the protocol makes the list
+// optional. A list of another type counts as editable, because nothing shows what it holds.
+// A malformed entry is ignored, so a real entry after it still counts.
+function isEditable({ properties }: FieldNode): boolean {
+  if (properties === undefined) return false;
+  if (!Array.isArray(properties)) return true;
+  return properties.some((property) => property?.name === "editable" && !NOT_EDITABLE.has(property.value?.value));
+}
+
+// A node that can hold typed text: a native text field, or a node of an editable region, such
+// as a contenteditable <div>, which Chrome gives the role `generic` (the Chrome 156 capture in
+// test/fixtures/ax_contenteditable.json). page_text skips such a node, and the read-back mask
+// reads `***` for the names under a masked one (#259).
+export function isTextField(node: FieldNode): boolean {
+  return FIELD_ROLES.has(node.role?.value) || isEditable(node);
 }
 
 // A role whose row shows the value of the field (the empty rule of a masked node, #259).
@@ -527,7 +552,7 @@ export function pageItems(
   filter: Filter,
   offset: number,
   max: number,
-  mask: ReadMask = NO_MASK,
+  mask: ReadMask,
 ): { items: PageItem[]; moreCursor?: string } {
   const rows = filter === "all" ? table.rows : table.rows.filter((row) => row.interactive);
   const items = rows.slice(offset, offset + max).map((row) => {
@@ -549,7 +574,7 @@ export function pageItems(
 // A part of the name, in page order. toLowerCase is the whole case rule. It stops at
 // `max`, so a find on a big stored tree reads only as far as it needs. A name under a masked
 // node reads MASK, so the typed text gives no match (A9).
-export function findMatches(table: RefTable, query: string, max: number, mask: ReadMask = NO_MASK): PageMatch[] {
+export function findMatches(table: RefTable, query: string, max: number, mask: ReadMask): PageMatch[] {
   const needle = query.toLowerCase();
   const matches: PageMatch[] = [];
   for (const row of table.rows) {
@@ -561,41 +586,28 @@ export function findMatches(table: RefTable, query: string, max: number, mask: R
   return matches;
 }
 
-// The node ids of one read unit under a masked node, or under any text field with `all`, by
-// their parent ids, for a check that reads every node (wait_for with `text`, A9). The root of a
-// document is no field, so a page in design mode is not all under one. A malformed tree with a
-// parent loop ends at the length of the unit.
-export function underMask(unit: Pick<UnitTree, "sessionId" | "nodes">, mask: ReadMask): ReadonlySet<string> {
-  const under = new Set<string>();
-  if (mask === NO_MASK) return under;
-  const byId = new Map(unit.nodes.map((node) => [node.nodeId, node]));
+// The test of a node of one read unit: it is under a masked node, or under any text field with
+// `all`, by its parent ids, for a check that reads every node (wait_for with `text`, A9). It
+// walks up only for a node that it is asked about, and maps the unit at the first ask. The root
+// of a document is no field, so a page in design mode is not all under one. A malformed tree
+// with a parent loop ends at the length of the unit.
+export function underMask(unit: Pick<UnitTree, "sessionId" | "nodes">, mask: ReadMask): (node: AXNode) => boolean {
+  if (mask === NO_MASK) return () => false;
   const masks = (node: AXNode): boolean => {
     const backend = node.backendDOMNodeId;
     if (node.parentId === undefined || typeof backend !== "number") return false;
     return mask.node(unit.sessionId, backend) || (mask.all && isTextField(node));
   };
-  const known = new Map<string, boolean>();
-  for (const start of unit.nodes) {
-    const path: string[] = [];
-    let result = false;
-    for (let node: AXNode | undefined = start; node !== undefined && path.length <= unit.nodes.length; ) {
-      const seen = known.get(node.nodeId);
-      if (seen !== undefined) {
-        result = seen;
-        break;
-      }
-      path.push(node.nodeId);
-      const parent: AXNode | undefined = node.parentId === undefined ? undefined : byId.get(node.parentId);
-      if (parent !== undefined && masks(parent)) {
-        result = true;
-        break;
-      }
-      node = parent;
+  let byId: Map<string, AXNode> | undefined;
+  return (node) => {
+    byId ??= new Map(unit.nodes.map((entry) => [entry.nodeId, entry]));
+    let parent = byId.get(node.parentId ?? "");
+    for (let steps = 0; parent !== undefined && steps < unit.nodes.length; steps++) {
+      if (masks(parent)) return true;
+      parent = byId.get(parent.parentId ?? "");
     }
-    for (const id of path) known.set(id, result);
-    if (result) under.add(start.nodeId);
-  }
-  return under;
+    return false;
+  };
 }
 
 // The session and the frame of a row are still the ones that it was read in. A frame

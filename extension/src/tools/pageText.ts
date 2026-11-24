@@ -6,20 +6,11 @@ import { type CdpSession, withCall } from "../cdp.js";
 import { landedPage } from "../checks/pipeline.js";
 import type { ToolHandler } from "../dispatch.js";
 import { advance, ToolError } from "../dispatch.js";
+// The field rule is shared with the read-back mask of #259 (tree.ts).
+import { FIELD_ROLES, isTextField } from "../tree.js";
 
 const DEFAULT_MAX_CHARS = 20_000;
 const TEXT_ROLE = "StaticText";
-// A native text field keeps its content in StaticText children (checked 2026-11-04).
-// `spinbutton` is here because `<input type=number>` is a text control (from source,
-// not tested live). `isEditable` does not replace this list, because G2 measured no
-// `editable` on `<select>` (2026-11-05). A Date is not skipped and has no `editable`,
-// and it gives only its two `/` separators as text (checked 2026-11-06).
-const FIELD_ROLES = new Set<unknown>(["textbox", "searchbox", "combobox", "spinbutton"]);
-// Chrome sends `editable` as `richtext` on a contenteditable, and as `plaintext` on a text
-// control and on `contenteditable="plaintext-only"` (checked 2026-11-06). A read-only node
-// has no entry. This lists the values that mean "not editable" and not the tokens, so a
-// new token drops text and cannot leak.
-const NOT_EDITABLE = new Set<unknown>([false, "false"]);
 // No leading zero and no "0", because no call emits them.
 const CURSOR = /^[1-9][0-9]*$/;
 
@@ -32,16 +23,6 @@ interface AXNode {
   parentId?: string;
   childIds?: string[];
   properties?: unknown;
-}
-
-// A node with no `properties` is not editable, because the protocol makes the list
-// optional. A list of another type drops the node, because nothing shows what it holds.
-// A malformed entry is ignored, so a real entry after it still counts.
-function isEditable(node: AXNode): boolean {
-  const { properties } = node;
-  if (properties === undefined) return false;
-  if (!Array.isArray(properties)) return true;
-  return properties.some((property) => property?.name === "editable" && !NOT_EDITABLE.has(property.value?.value));
 }
 
 // True if the skip of this node can lose text of the page, so the result has
@@ -73,7 +54,7 @@ function textNames(nodes: readonly AXNode[], onSkip: (node: AXNode) => void): st
     // Chrome sends an ignored field with role `none` and no `properties`, so this check
     // cannot see it (from source, not tested live). Its inner text stays out only if that
     // is ignored too. A skip drops the whole subtree, also a read-only island in it.
-    if (FIELD_ROLES.has(node.role?.value) || isEditable(node)) {
+    if (isTextField(node)) {
       onSkip(node);
       continue;
     }

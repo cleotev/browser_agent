@@ -4,16 +4,14 @@
 // into the Input commands of type_secret: takeSecret takes it out of the args before any other
 // step, and no store, prompt, grant, log line, error, or response holds it.
 
-import { siteOfFrame } from "./checks/site.js";
+import { siteOfFrame, topSite } from "./checks/site.js";
 import type { ToolCall } from "./dispatch.js";
 import { ToolError, objectOf } from "./dispatch.js";
 import type { NodeRef } from "./locate.js";
 import type { ProtocolError } from "./proto.js";
-import { siteKey } from "./site_key.js";
 import type { NodeKey } from "./store.js";
 import { STORAGE_KEYS, changeSession } from "./store.js";
 import { masksAll, safetyOf, sameKey, unmaskWhere } from "./tab_safety.js";
-import { readTab } from "./tab_read.js";
 import { nodeKey } from "./target.js";
 import type { ReadMask, RefTable } from "./tree.js";
 import { NO_MASK, freshTable, holdsValue } from "./tree.js";
@@ -85,20 +83,21 @@ export function isPasswordKey(field: string): boolean {
 }
 
 // The site keys of the top page and of the frame of a target (spec 17.4, Secrets, item 2): the
-// committed URL of the tab, as the guard and the site check read it, and the site of the frame by
-// the rule of D22, which is the top site for a node of the top document and for a frame with no
-// network URL. A top page with no site key, as about:blank, gives null for both.
-export async function sitesOf(tabId: number, frameId: string | undefined): Promise<{ top: string | null; frame: string | null }> {
-  const top = siteKey((await readTab(tabId)).url ?? "");
-  return { top, frame: frameId === undefined || top === null ? top : (siteOfFrame(tabId, frameId) ?? top) };
+// top site of the site check (topSite), and the site of the frame by the rule of D22, which is
+// the top site for a node of the top document and for a frame with no network URL. A top page
+// with no site key, as about:blank, gives null.
+export async function sitesOf(tabId: number, frameId: string | undefined): Promise<{ top: string; frame: string } | null> {
+  const top = await topSite(tabId);
+  if (top === null) return null;
+  return { top, frame: frameId === undefined ? top : (siteOfFrame(tabId, frameId) ?? top) };
 }
 
 // Both site keys again against the site of the secret (A7): another top site, another frame site,
 // or a page that left the site between the two steps gives secret_site_mismatch before any
 // command, and nothing is typed.
 export async function checkSites(tabId: number, frameId: string | undefined, secret: Secret): Promise<void> {
-  const { top, frame } = await sitesOf(tabId, frameId);
-  if (top !== secret.site || frame !== secret.site) throw new ToolError(secretSiteMismatch());
+  const sites = await sitesOf(tabId, frameId);
+  if (sites?.top !== secret.site || sites.frame !== secret.site) throw new ToolError(secretSiteMismatch());
 }
 
 const FILLS = 2; // The third password fill of a site is refused (D51).
@@ -124,7 +123,7 @@ export async function readMask(tabId: number): Promise<ReadMask> {
   const all = masksAll(entry);
   const { masked } = entry;
   if (masked.length === 0 && !all) return NO_MASK;
-  return { all, node: (sessionId, backendNodeId) => masked.some((key) => sameKey(key, nodeKey(tabId, sessionId, backendNodeId))) };
+  return { all, node: (sessionId, backendNodeId) => masked.some((key) => isKey(tabId, key, sessionId, backendNodeId)) };
 }
 
 export async function isMasked(tabId: number, node: NodeRef): Promise<boolean> {
@@ -137,23 +136,22 @@ export async function checkShot(tabId: number): Promise<void> {
   if ((await readMask(tabId)) !== NO_MASK) throw new ToolError(secretVisibleError());
 }
 
-// The test of a key on a node of a session: nodeKey of that session and id is the key.
-function keyTest(tabId: number, key: NodeKey): (sessionId: string | undefined, backendNodeId: number) => boolean {
-  return (sessionId, backendNodeId) => sameKey(nodeKey(tabId, sessionId, backendNodeId), key);
+// The node of a session and a backend node id has the key: nodeKey of the two is the key. The id
+// comes first, so most nodes cost no key.
+function isKey(tabId: number, key: NodeKey, sessionId: string | undefined, backendNodeId: number): boolean {
+  return key.node === backendNodeId && sameKey(nodeKey(tabId, sessionId, backendNodeId), key);
 }
 
 // The field is empty: the row of the node has a field role and no value (D52).
 function emptied(tabId: number, table: RefTable, key: NodeKey): boolean {
-  const named = keyTest(tabId, key);
-  return table.rows.some((row) => named(row.sessionId, row.backendNodeId) && holdsValue(row.role) && row.value === undefined);
+  return table.rows.some((row) => isKey(tabId, key, row.sessionId, row.backendNodeId) && holdsValue(row.role) && row.value === undefined);
 }
 
 // The node is gone (R7 (3)): the read holds a unit of the session of the key, and no unit of
 // that session holds its id. A unit is of that session when its session and the id of the key
 // give the key. A read of another session, or with no unit of it, ends nothing.
 function gone(tabId: number, table: RefTable, key: NodeKey): boolean {
-  const named = keyTest(tabId, key);
-  const units = table.units.filter((unit) => named(unit.sessionId, key.node));
+  const units = table.units.filter((unit) => isKey(tabId, key, unit.sessionId, key.node));
   return units.length > 0 && !units.some((unit) => unit.nodes.some((node) => node.backendDOMNodeId === key.node));
 }
 

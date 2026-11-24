@@ -57,8 +57,9 @@ async function askFor(site: string | null, show?: Record<string, unknown>): Prom
   return { ask: siteAsk(site, show) };
 }
 
-// The site of the top document: the committed URL of the tab, as the guard reads it.
-async function topSite(tabId: number): Promise<string | null> {
+// The site of the top document: the committed URL of the tab, as the guard reads it. The secret
+// check of #259 reads it too, so both agree on the top site.
+export async function topSite(tabId: number): Promise<string | null> {
   return siteKey((await readTab(tabId)).url ?? "");
 }
 
