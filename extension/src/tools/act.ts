@@ -414,15 +414,17 @@ const typeAction: ActStep = async (session, call) => {
   });
 };
 
-// type_secret (spec 17.4, Secrets, items 2, 5 to 12; plan 5.1, the order of #259): `secret`
-// leaves the args first. Then the ref and the checks of its frame (stale_ref, the guard, the
-// frame site), and both site keys again against the site of the secret, before any command
-// (secret_site_mismatch). In the steps: the field checks of type, where a password field passes,
-// and the rule for a password key (R7 (1)), then the aim (covered). Right before the first key:
-// the attempt of a password field (secret_attempts, A8), the masked node, and secret_typed (R7
-// (4)), so no read sees the value before the record. Then DOM.focus and the keys of the value.
-// The result is the normal act form (D50), whose items show the field as `***`. The rule
-// ask_each ran in the step `protected` of the pipeline, on the grant of secret_site (A2).
+// type_secret (spec 17.4, Secrets, items 2, 5 to 12, and 18 (2); plan 5.1, the order of #259):
+// `secret` leaves the args at the start of the handler. Then the ref and the checks of its frame
+// (stale_ref, the guard, the frame site), and both site keys again against the site of the
+// secret, before any command (secret_site_mismatch). In the steps: the field checks of type,
+// where a password field passes, and the rule for a password key (R7 (1)), then the aim
+// (covered), the masked node, and secret_typed (R7 (4)), so no read sees the value before the
+// record. Right before the first key: the site keys once more, then the attempt of a password
+// field (secret_attempts, A8), so the count goes up only for a fill that types. Then DOM.focus
+// and the keys of the value. The result is the normal act form (D50), whose items show the
+// field as `***`. The rule ask_each ran in the step `protected` of the pipeline, on the grant
+// of secret_site (A2).
 const typeSecretAction: ActStep = async (session, call) => {
   const tabId = call.args.tab_id as number;
   const secret = takeSecret(call);
@@ -436,9 +438,12 @@ const typeSecretAction: ActStep = async (session, call) => {
     const password = await checkField(session, call, target, node, true);
     if (passwordKey && !password && !(await isMasked(tabId, node))) throw new ToolError(passwordKeyError());
     await target.aim(session);
-    if (password) await takeAttempt(secret.site);
     await maskNode(tabId, nodeKey(tabId, node.sessionId, node.backendNodeId));
     await markSecretTyped(tabId);
+    // The aim and the store writes await, so a navigation can commit after the first check (item
+    // 5). A refusal here leaves a mask with no new text, which the next read ends for an empty field.
+    await checkSites(tabId, target.frameId, secret);
+    if (password) await takeAttempt(secret.site);
     await focusNode(session, tabId, node);
     await typeText(session, tabId, secret.value);
   });

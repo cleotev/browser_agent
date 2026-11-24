@@ -462,6 +462,27 @@ test("UC34 T24 a secret of another site, a page that left the site between the t
   assert.equal(session(run).tab_safety?.[TAB]?.secret_typed, undefined);
 });
 
+// The aim awaits, so the page can commit a navigation after the first check (item 5): the check
+// again right before the count and the first key refuses it, and the count does not move (A8).
+test("UC34 a page that leaves the site during the aim gives secret_site_mismatch with no key and no count", async (t) => {
+  const run = await bootSecrets(t);
+  const ref = await refOf(run, "Password");
+  const { results } = run.chrome.debugger;
+  const box = results.get("DOM.getBoxModel") as (target: unknown, params: unknown) => unknown;
+  results.set("DOM.getBoxModel", (target: unknown, params: unknown) => {
+    run.chrome.tabs.state.set(TAB, { ...run.chrome.tabs.state.get(TAB)!, url: "http://localhost:8765/m22/plain-b.html" });
+    return box(target, params);
+  });
+
+  const left = await typeSecret(run, ref, "Password");
+
+  assert.deepEqual(left.error, MISMATCH);
+  assert.equal(commandsOf(run, "DOM.getBoxModel").length > 0, true, "the aim ran");
+  assert.equal(typedText(run), "");
+  assert.deepEqual(commandsOf(run, FOCUS_NODE), []);
+  assert.equal(attempts(run), undefined, "a refused fill does not count");
+});
+
 // The guard of M2.1 lets only a loopback page pass (#264 removes it), so the steps guard and site
 // are stand-ins here, and the top page is about:blank at the read of the handler.
 test("secret_site on a top page with no site key gives secret_site_mismatch", async (t) => {
