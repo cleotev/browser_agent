@@ -37,7 +37,9 @@ import {
 } from "./fake_chrome.ts";
 import { type FakeDoc, type FakeNode, fakePage, type PageOptions } from "./fake_page.ts";
 import { chromeFailure } from "./support.ts";
-import { holdFirst } from "./fake_chrome.ts";
+import { holdFirst, openPromptPage } from "./fake_chrome.ts";
+import { textsOf } from "./fake_dom.ts";
+import { answer, askOf, promptOf, records, siteGrant } from "./prompt_kit.ts";
 
 const TAB = 12;
 const STEP = 5;
@@ -97,13 +99,15 @@ function basePage(): Page {
 // bootAct starts a worker that owns TAB on a loopback page with the fake layout. `row`
 // is the row of spec 17.3, CDP, of the action (the click row by default), and `extra`
 // lists the commands that a test sends besides it. With `clock`, Date is on the fake
-// clock too, from 0, as run.clock.now.
+// clock too, from 0, as run.clock.now. `sites` is the list site_always (#252); with
+// none, bootWorker stores the sites of the M1 and M2.1 tests.
 async function bootAct(
   t: TestContext,
   page: Page,
-  options: { url?: string; extra?: string[]; page?: PageOptions; row?: Iterable<string>; clock?: boolean } = {},
+  options: { url?: string; extra?: string[]; page?: PageOptions; row?: Iterable<string>; clock?: boolean; sites?: string[] } = {},
 ) {
-  const env = await bootWorker(t, { clock: options.clock });
+  const sites = options.sites === undefined ? undefined : { always: options.sites };
+  const env = await bootWorker(t, { clock: options.clock, sites });
   const run = env as Run;
   run.clock = { now: 0 };
   run.mouse = [];
@@ -687,6 +691,190 @@ test("a point that hits an example.com frame of a 127.0.0.1 page gives site_not_
   assert.deepEqual(response.error, GUARD);
   assert.deepEqual(sent(run, "DOM.getNodeForLocation").at(-1)?.sessionId, "s2");
   assert.deepEqual(sent(run, MOUSE), []);
+});
+
+// --- The site permission (spec 17.4, Site permission, items 2 and 5; D22, A2, A3, R6)
+
+const TOP_SITE = "127.0.0.1:8765";
+const FRAME_SITE = "localhost:8766";
+const LANDED_URL = "http://localhost:8765/m22/plain-b.html";
+const LANDED_SITE = "localhost:8765";
+
+const allowOnce = (run: Run, id: string) => answer(run, id, "allow", { choice: "once" });
+
+// A read_page, with the clock moved until it answers: an ask hashes its call off the loop.
+function readAsk(run: Run, id: string) {
+  run.port.deliver(request(id, "read_page", { tab_id: TAB, filter: "all" }));
+  return answerOf(run, id);
+}
+
+test("HOP an act on a ref in a frame of another loopback site asks for the top site, then for the frame site with top_site, and the third send sends its input", async (t) => {
+  const run = await bootAct(t, framePage(), { sites: [] });
+  await sayHello(run, "hermes");
+  await attachFrame(run, "s1", FRAME_URL);
+  await allowOnce(run, promptOf(await readAsk(run, "read-ask")).id);
+  assert.equal((await read(run)).result.page.items[1].name, "In frame");
+  const click = { action: "click", ref: "e2" };
+
+  const top = promptOf(await act(run, "click-1", click));
+  assert.equal(top.site, TOP_SITE);
+  await allowOnce(run, top.id);
+  const frame = promptOf(await act(run, "click-2", click));
+  assert.equal(frame.site, FRAME_SITE);
+  assert.deepEqual(records(run).map(({ show }) => show), [{ top_site: TOP_SITE }]);
+  assert.deepEqual(sent(run, MOUSE), [], "no input before the answers");
+  const window = await openPromptPage(run);
+  assert.equal(textsOf(window.doc.body)[1], `Allow hermes to use ${FRAME_SITE} in a frame of ${TOP_SITE}?`, "P3");
+  await allowOnce(run, frame.id);
+
+  const ran = await act(run, "click-3", click);
+  assert.equal(ran.ok, true, JSON.stringify(ran.error));
+  assert.deepEqual(ran.grant, siteGrant(FRAME_SITE));
+  assert.equal(presses(run).length, 2);
+  assert.deepEqual(run.chrome.storage.session.data.grants, undefined, "the response ends both grants");
+
+  assert.equal(promptOf(await act(run, "click-4", click)).site, TOP_SITE, "a fourth identical request asks again");
+  assert.equal(presses(run).length, 2);
+});
+
+test("an act on a ref in a frame of another loopback site with an answer for the top site only asks for the frame site, and with both answers it runs", async (t) => {
+  const run = await bootAct(t, framePage(), { sites: [TOP_SITE] });
+  await attachFrame(run, "s1", FRAME_URL);
+  await read(run);
+
+  const frame = promptOf(await act(run, "click-1", { action: "click", ref: "e2" }));
+  assert.equal(frame.site, FRAME_SITE);
+  assert.deepEqual(sent(run, MOUSE), []);
+
+  await run.mods.permStore.saveSite(FRAME_SITE, "always");
+  const ran = await act(run, "click-2", { action: "click", ref: "e2" });
+  assert.equal(ran.ok, true, JSON.stringify(ran.error));
+  assert.equal("grant" in ran, false);
+  assert.equal(presses(run).length, 2);
+});
+
+test("a point that hits a frame of another loopback site asks for the frame site before any input", async (t) => {
+  const run = await bootAct(t, framePage(), { sites: [TOP_SITE] });
+  await attachFrame(run, "s1", FRAME_URL);
+
+  const frame = promptOf(await act(run, "point", { action: "click", point: { x: 310, y: 265 } }));
+
+  assert.equal(frame.site, FRAME_SITE);
+  assert.deepEqual(sent(run, "DOM.getNodeForLocation").at(-1)?.sessionId, "s1");
+  assert.deepEqual(sent(run, MOUSE), []);
+});
+
+test("a point on a node of a same-process frame on another site key asks for that frame site, from the frame that the hit test names", async (t) => {
+  // 127.0.0.1 on another port is the same Chrome site, so the frame is in the top process.
+  const page = samePage();
+  nodeAt(page, 76).inFrame = "SAME";
+  const run = await bootAct(t, page, { sites: [TOP_SITE] });
+  await sameFrame(run, "http://127.0.0.1:8767/m2/frame_inner.html");
+
+  const asked = promptOf(await act(run, "point-1", { action: "click", point: { x: 300, y: 415 } }));
+  assert.equal(asked.site, "127.0.0.1:8767");
+  assert.deepEqual(sent(run, MOUSE), []);
+
+  await run.mods.permStore.saveSite("127.0.0.1:8767", "always");
+  assert.equal((await act(run, "point-2", { action: "click", point: { x: 300, y: 415 } })).ok, true);
+  assert.equal(presses(run).length, 2);
+});
+
+test("a read needs the top site only: read_page lists the items of a frame whose site has no answer", async (t) => {
+  const run = await bootAct(t, framePage(), { sites: [TOP_SITE] });
+  await attachFrame(run, "s1", FRAME_URL);
+  assert.deepEqual((await read(run)).result.page.items[1], { ref: "e2", role: "button", name: "In frame", frame: "f1" });
+});
+
+test("A3 siteOfFrame gives a frame with no URL, about:srcdoc, about:blank, data:, or blob: the site of its nearest parent with a network URL, and frameSite asks only for a frame site that is not the top site", async (t) => {
+  const run = await bootAct(t, basePage(), { sites: [] });
+  await run.mods.cdp.attach(CLIENT, TAB);
+  const { frames } = run.mods.tabState.stateOf(TAB);
+  frames.set("TOP", { url: PAGE_URL });
+  frames.set("NET", { url: FRAME_URL, parentId: "TOP", sessionId: "s1" });
+  frames.set("EMPTY", { url: "", parentId: "NET" });
+  frames.set("BLANK", { url: "about:blank", parentId: "EMPTY" });
+  frames.set("DATA", { url: "data:text/html,a", parentId: "NET" });
+  frames.set("SRCDOC", { url: "about:srcdoc", parentId: "TOP" });
+  frames.set("BLOB", { url: "blob:http://127.0.0.1:8765/1", parentId: "TOP" });
+  const { siteOfFrame, frameSite } = run.mods.site;
+
+  for (const id of ["NET", "EMPTY", "BLANK", "DATA"]) assert.equal(siteOfFrame(TAB, id), FRAME_SITE, id);
+  for (const id of ["TOP", "SRCDOC", "BLOB"]) assert.equal(siteOfFrame(TAB, id), TOP_SITE, id);
+  assert.equal(siteOfFrame(TAB, "GONE"), null, "a frame that is not in the map");
+
+  assert.deepEqual(await frameSite(TAB, "EMPTY"), { ask: askOf("site", FRAME_SITE, { show: { top_site: TOP_SITE } }) });
+  assert.equal(await frameSite(TAB, "SRCDOC"), null, "an about:srcdoc frame asks for no site of its own");
+  assert.equal(await frameSite(TAB, "GONE"), null);
+  await run.mods.permStore.saveSite(FRAME_SITE, "session");
+  assert.equal(await frameSite(TAB, "BLANK"), null, "a saved answer for the frame site");
+});
+
+// R6: the act lands on another site. The click changes the tree, and the tab is then on
+// LANDED_URL, with 25 buttons.
+function landOnClick(page: Page, run: () => Run) {
+  return {
+    onMouse: ({ type }: { type: string }) => {
+      if (type !== "mouseReleased") return;
+      page.trees.top = rootAt(LANDED_URL, ...buttons(...Array.from({ length: 25 }, (_, index) => `B${index + 1}`)));
+      const tab = run().chrome.tabs.state.get(TAB)!;
+      run().chrome.tabs.state.set(TAB, { ...tab, url: LANDED_URL, title: "LBA plain b" });
+    },
+  };
+}
+
+test("R6 a click on a 127.0.0.1 page that lands on localhost with no answer gives page_changed and the URL and title of the new page, with no items and no more_cursor, and the next read asks for that site", async (t) => {
+  const page = basePage();
+  let run: Run;
+  run = await bootAct(t, page, { sites: [TOP_SITE], page: landOnClick(page, () => run) });
+  await read(run);
+
+  const response = await act(run, "click", { action: "click", ref: "e1" });
+
+  validateResult("act", response.result);
+  assert.deepEqual(response.result.page, { untrusted: true, url: LANDED_URL, title: "LBA plain b" });
+  assert.deepEqual(response.result.result, { ok: true, page_changed: true, generation: 2 });
+  const next = promptOf(await readAsk(run, "read-next"));
+  assert.equal(next.site, LANDED_SITE);
+});
+
+test("R6 with a saved answer for the site where it lands, the same click returns its items and more_cursor", async (t) => {
+  const page = basePage();
+  let run: Run;
+  run = await bootAct(t, page, { sites: [TOP_SITE, LANDED_SITE], page: landOnClick(page, () => run) });
+  await read(run);
+
+  const response = await act(run, "click", { action: "click", ref: "e1" });
+
+  assert.equal(response.result.page.url, LANDED_URL);
+  assert.equal(response.result.page.items.length, 20);
+  assert.equal(response.result.result.more_cursor, "g2:20");
+});
+
+test("R6 an act that used a once grant for the site where it lands returns its items, and an act with page_changed false is not changed", async (t) => {
+  const page = basePage();
+  const run = await bootAct(t, page, {
+    sites: [],
+    page: {
+      onMouse: ({ type }) => {
+        if (type === "mouseReleased") page.trees.top = root(...buttons("Press me", "Next"));
+      },
+    },
+  });
+  const point = { action: "click", point: { x: 140, y: 120 } };
+  await allowOnce(run, promptOf(await act(run, "click-1", point)).id);
+
+  const changed = await act(run, "click-2", point);
+  assert.deepEqual(changed.result.page.items, [
+    { ref: "e1", role: "button", name: "Press me" },
+    { ref: "e2", role: "button", name: "Next" },
+  ]);
+  assert.equal(changed.grant.site, TOP_SITE);
+
+  await allowOnce(run, promptOf(await act(run, "click-3", point)).id);
+  const same = await act(run, "click-4", point);
+  assert.deepEqual(same.result.result, { ok: true, page_changed: false, generation: 1 });
+  assert.equal("items" in same.result.page, false);
 });
 
 // --- Focus emulation (spec 17.3, Click, item 1, D4)
@@ -1766,8 +1954,8 @@ function fieldPage(attrs: Record<string, string> = {}, props?: ReturnType<typeof
   return page;
 }
 
-function bootType(t: TestContext, page: Page, extra: string[] = []) {
-  return bootAct(t, page, { extra: [...TYPE_ROW, ...extra] });
+function bootType(t: TestContext, page: Page, extra: string[] = [], options: { sites?: string[] } = {}) {
+  return bootAct(t, page, { extra: [...TYPE_ROW, ...extra], ...options });
 }
 
 // The key events and insertText commands of the run, in order, with their session.
@@ -2263,6 +2451,48 @@ test("key with no target and a focused node before the focused <iframe> of examp
   assert.deepEqual(sent(run, KEY), []);
 });
 
+// framePage with the AX state `focused` on the <iframe> of s1 and on its button, or on the
+// top button: the focus is in the localhost frame, or on the top page.
+function focusLocal(inFrame: boolean): Page {
+  const page = framePage();
+  const on = (here: boolean) => (here ? FOCUSED : {});
+  page.trees.top = root(node("button", { name: "Press me", backend: 10, ...on(!inFrame) }), node("Iframe", { backend: 50, ...on(inFrame) }));
+  page.trees.s1 = rootAt(FRAME_URL, node("button", { name: "In frame", backend: 60, ...on(inFrame) }));
+  return page;
+}
+
+test("key with no target and the focus in a localhost frame of a 127.0.0.1 page asks for the frame site, and no key event goes out", async (t) => {
+  const run = await bootType(t, focusLocal(true), [], { sites: [TOP_SITE] });
+  await attachFrame(run, "s1", FRAME_URL);
+
+  const response = await act(run, "enter", { action: "key", key: "Enter" });
+
+  assert.equal(response.ok, false);
+  assert.deepEqual({ ...promptOf(response), id: "id" }, { id: "id", ...siteGrant(FRAME_SITE) });
+  assert.deepEqual(sent(run, KEY), []);
+});
+
+test("key with no target and the focus on the top page sends the key after the walk when a frame site has no answer, and with no walk when it has one", async (t) => {
+  for (const [sites, walks] of [
+    [[TOP_SITE], true],
+    [[TOP_SITE, FRAME_SITE], false],
+  ] as const) {
+    await t.test(walks ? "walk" : "no walk", async (t) => {
+      const run = await bootType(t, focusLocal(false), [], { sites: [...sites] });
+      await attachFrame(run, "s1", FRAME_URL);
+      const before = sent(run).length;
+
+      const response = await act(run, "enter", { action: "key", key: "Enter" });
+
+      assert.equal(response.ok, true, JSON.stringify(response.error));
+      const methods = sent(run).slice(before).map(({ method }) => method);
+      const keyAt = methods.indexOf(KEY);
+      assert.equal(methods.slice(0, keyAt).includes(TREE), walks, "the tree read of the walk");
+      assert.deepEqual(sent(run, KEY).map(({ params }) => params), pressOf("Enter", "Enter", 13, 0, "\r"));
+    });
+  }
+});
+
 // A focused <iframe> (56) of a frame of the top process, SAME, at PAGE_URL, which has a
 // tree of its own (#164) once Page.frameNavigated puts it in the frame map. With no
 // `frame`, Chrome refuses the read of that tree.
@@ -2497,6 +2727,27 @@ test("a wheel step that brings an example.com frame under the wheel point gives 
   assert.deepEqual(response.error, GUARD);
   assert.deepEqual(wheels(run), [[700, 50, 0, 120]]);
   assert.equal(sent(run, "DOM.getNodeForLocation").at(-1)?.sessionId, "s2");
+});
+
+test("a wheel step after the first that brings a frame of a site with no answer under the point ends the scroll there with no prompt, and with an answer the scroll goes on", async (t) => {
+  for (const [sites, steps] of [
+    [[TOP_SITE], 1],
+    [[TOP_SITE, FRAME_SITE], 3],
+  ] as const) {
+    await t.test(`${steps} steps`, async (t) => {
+      const page = framePage();
+      page.docs.s1.nodes.unshift({ backend: 59, box: [0, 0, 380, 280], name: "BODY" }); // A hit anywhere in the frame.
+      const run = await bootAct(t, page, { sites: [...sites], row: SCROLL_ROW });
+      await attachFrame(run, "s1", FRAME_URL);
+
+      // The frame is at y 200 to 500, so after the first step of 120 px it is under (300, 150).
+      const response = await act(run, "scroll", { action: "scroll", dy: 360, point: { x: 300, y: 150 } });
+
+      assert.equal(response.ok, true, JSON.stringify(response.error));
+      assert.equal(wheels(run).length, steps);
+      assert.deepEqual(records(run), [], "no prompt after a wheel went out");
+    });
+  }
 });
 
 test("HOP UC13 scroll with a ref that stays off screen sends 10 wheel steps, then DOM.scrollIntoViewIfNeeded, and the result has method fallback", async (t) => {

@@ -4,10 +4,10 @@
 // tab that is not in front is from general knowledge, and gate G1 runs it live.
 
 import { withCall } from "../cdp.js";
+import { landedPage } from "../checks/pipeline.js";
 import type { ToolHandler } from "../dispatch.js";
 import { RETRY_FIX, ToolError } from "../dispatch.js";
 import { keepShot, stateOf, topLoaderId } from "../tab_state.js";
-import { loadedPage } from "../tab_read.js";
 
 const DEFAULT_MAX_WIDTH = 1280;
 
@@ -72,7 +72,7 @@ export const screenshot: ToolHandler = (call) =>
     if (typeof data !== "string" || data === "") throw noAnswer("image");
     const width = Math.round(view.width * scale);
     const height = Math.round(view.height * scale);
-    const page = await loadedPage(call.client, tabId);
+    const page = await landedPage(call, tabId);
     keepShot(tabId, link, { scale, width, height, loaderId });
     return { tab_id: tabId, page, result: { width, height, data } };
   });

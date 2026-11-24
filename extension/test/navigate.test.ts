@@ -29,6 +29,7 @@ import {
   tick,
   validateResult,
 } from "./fake_chrome.ts";
+import { answer, promptOf, responded, siteGrant } from "./prompt_kit.ts";
 
 const NAME = "hermes";
 const OTHER_CLIENT = "777";
@@ -68,8 +69,10 @@ async function settledTab(env: Env, id: string): Promise<number> {
 // The tab starts settled, so a test proves that the old `complete` is not used. It
 // starts attached too, as after an earlier call, so the lists hold only the commands
 // of navigate. The first commands of an attach have their own test below.
-async function bootNav(t: TestContext, { attached = true } = {}) {
-  const env = await bootWorker(t);
+// `sites` is the list site_always (#252); with none, bootWorker stores the sites of the M1
+// and M2.1 tests.
+async function bootNav(t: TestContext, { attached = true, sites }: { attached?: boolean; sites?: string[] } = {}) {
+  const env = await bootWorker(t, { sites: sites === undefined ? undefined : { always: sites } });
   await sayHello(env, NAME);
   const tabId = await settledTab(env, "open");
   if (attached) {
@@ -329,6 +332,63 @@ test('a history call never gives "back" as page.url', async (t) => {
   assert.equal(result.page.url, "");
   validateResult("navigate", result);
   assert.deepEqual(cdp, [HISTORY, ENTRY]);
+});
+
+// --- The site permission (spec 17.4, Site permission, items 1 and 2; D19, R6)
+
+const REDIRECTED = "http://localhost:8765/m22/plain-b.html";
+const REDIRECTED_TITLE = "LBA plain b";
+
+test("HOP navigate back asks for the site of the history entry, and Page.navigateToHistoryEntry goes out only after the answer", async (t) => {
+  const { env, chrome, tabId } = await bootNav(t, { sites: ["127.0.0.1:8765"] });
+  setHistory(chrome, 1, [41, 52]);
+
+  await go(env, "back-1", tabId, "back");
+  const asked = await responded(env, "back-1");
+  assert.deepEqual({ ...promptOf(asked), id: "id" }, { id: "id", ...siteGrant("entry.example") });
+  assert.deepEqual(asked.cdp, [HISTORY]);
+  assert.deepEqual(sentAs(chrome, ENTRY), []);
+
+  await answer(env, asked.prompt.id, "allow", { choice: "once" });
+  await go(env, "back-2", tabId, "back");
+  // The check hashes the call off the loop, so the move can take more than one flush.
+  for (let round = 0; round < 50 && sentAs(chrome, ENTRY).length === 0; round++) await flush();
+  assert.deepEqual(sentAs(chrome, ENTRY).map(({ params }) => params), [{ entryId: 41 }]);
+  chrome.finishLoad(tabId, { url: `${ENTRY_URL}&id=41`, title: ENTRY_TITLE });
+  await flush();
+  const ran = responseTo(env.port, "back-2");
+  assert.equal(ran.result.result.method, "history");
+  assert.equal(ran.grant.site, "entry.example");
+});
+
+test("R6 the result of navigate has no items and no more_cursor, also after a redirect to a site with no answer, and its header has the URL of that site", async (t) => {
+  const { env, chrome, tabId } = await bootNav(t, { sites: ["127.0.0.1:8765"] });
+
+  await go(env, "nav", tabId, TARGET);
+  chrome.finishLoad(tabId, { url: REDIRECTED, title: REDIRECTED_TITLE });
+  await flush();
+
+  assert.deepEqual(responseTo(env.port, "nav").result, {
+    tab_id: tabId,
+    page: { untrusted: true, url: REDIRECTED, title: REDIRECTED_TITLE },
+    result: { status: "complete", method: "direct" },
+  });
+});
+
+test("R6 the result of tab_open has no items and no more_cursor, also after a redirect to a site with no answer, and its header has the URL of that site", async (t) => {
+  const { env, chrome } = await bootNav(t, { sites: ["127.0.0.1:8765"] });
+
+  env.port.deliver(request("open-url", "tab_open", { url: TARGET }));
+  await flush();
+  const tabId = [...chrome.tabs.state.keys()].at(-1) as number;
+  chrome.finishLoad(tabId, { url: REDIRECTED, title: REDIRECTED_TITLE });
+  await flush();
+
+  assert.deepEqual(responseTo(env.port, "open-url").result, {
+    tab_id: tabId,
+    page: { untrusted: true, url: REDIRECTED, title: REDIRECTED_TITLE },
+    result: {},
+  });
 });
 
 // --- Failed load

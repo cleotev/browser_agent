@@ -45,10 +45,12 @@ async function settle(tabId: number): Promise<void> {
   }
 }
 
-// The reply can carry errorText.
-async function load(session: CdpSession, tabId: number, target: string): Promise<Method> {
+// The reply can carry errorText. A history move checks the URL of its entry first
+// (nav_method.ts), so it can end with a prompt before it sends the move.
+async function load(session: CdpSession, call: ToolCall): Promise<Method> {
+  const tabId = call.args.tab_id as number;
   try {
-    return await loadAfter(tabId, () => goTo(session, tabId, target));
+    return await loadAfter(tabId, () => goTo(session, call));
   } catch (thrown) {
     if (codeOf(thrown) === "navigate_failed") await settle(tabId);
     throw thrown;
@@ -104,7 +106,7 @@ export const navigate: ToolHandler = (call) =>
     const target = call.args.url as string;
     const link = await linkTo(tabId, target);
     const clicked = link !== undefined && (await clickLink(session, call, link, target).catch(directOnMissed));
-    const method = clicked ? "link_click" : await load(session, tabId, target);
+    const method = clicked ? "link_click" : await load(session, call);
     const page = await loadedPage(call.client, tabId, method === "direct" ? target : undefined);
     return { tab_id: tabId, page, result: { status: "complete", method } };
   });

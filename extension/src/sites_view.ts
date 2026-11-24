@@ -51,6 +51,14 @@ function titledBlock(doc: Document, title: string, children: HTMLElement[]): HTM
   return block(doc, textElement(doc, "h2", title), ...children);
 }
 
+// The lines of "Sites" from the two lists (#252): `always` first, then `session`, each by
+// name. A site in both lists shows once, as `always`.
+export function siteLines(always: readonly string[], session: readonly string[]): SavedSite[] {
+  const lines = (sites: readonly string[], kind: SavedSite["kind"]): SavedSite[] =>
+    [...sites].sort().map((site) => ({ site, kind }));
+  return [...lines(always, "always"), ...lines(session.filter((site) => !always.includes(site)), "session")];
+}
+
 // U1, and U2 with no saved site.
 export function renderSites(
   doc: Document,

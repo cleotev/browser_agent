@@ -244,6 +244,8 @@ test("B5 no live client shows the start note and a disabled Pick a profile", asy
     "LBA",
     "No client is connected.",
     "This build acts only on local test pages.",
+    "Sites",
+    "No saved site.",
     "Stop agent",
     "Stop ends all agent calls in this browser.",
     "Shortcut: ⌃⇧S",

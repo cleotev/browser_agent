@@ -9,12 +9,12 @@
 
 import { type CdpSession, withCall } from "../cdp.js";
 import { staleRefError, staleSessionError } from "../cdp_errors.js";
+import { landedPage } from "../checks/pipeline.js";
 import type { ToolCall, ToolHandler } from "../dispatch.js";
 import { dialogOpenError, text, ToolError } from "../dispatch.js";
 import { boxOf } from "../locate.js";
 import type { TreeCheck } from "../quiet.js";
 import { pollTree, quietAfter } from "../quiet.js";
-import { loadedPage } from "../tab_read.js";
 import { loaderIn, stateOf } from "../tab_state.js";
 import type { RefTarget } from "../tree.js";
 import { commitTree, framePresent, keptOf, resolveRef, statesOf } from "../tree.js";
@@ -97,7 +97,7 @@ export const waitFor: ToolHandler = (call) =>
       return { polled, waited: Math.max(0, Date.now() - start) }; // A clock set back gives 0.
     });
     if ("dialog" in polled) throw await dialogOpenError(call, tabId, polled.dialog);
-    const page = await loadedPage(call.client, tabId);
+    const page = await landedPage(call, tabId);
     const table = commitTree(tabId, keptOf(polled.last));
     return { tab_id: tabId, page, result: { met: polled.met, waited_ms: waited, generation: table.generation } };
   });

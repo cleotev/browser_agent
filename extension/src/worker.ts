@@ -4,6 +4,7 @@
 import { handleStorageChange, refreshBadge } from "./badge.js";
 import { detachAll, handleDetach, handleEvent, onResetTab, resetTab, stampCall } from "./cdp.js";
 import { runChecks } from "./checks/pipeline.js";
+import { SITE_KIND } from "./checks/site.js";
 import { dropDialogMark, onDialogOpen, onMarkChange } from "./dialog.js";
 import {
   endForDialog,
@@ -31,6 +32,7 @@ import {
   startLink,
 } from "./native.js";
 import { handleNavigationTarget, handleTabCreated } from "./new_tab.js";
+import { handleSiteMessage } from "./perm_store.js";
 import {
   dropTabWaiters,
   handleBindPrompt,
@@ -42,6 +44,7 @@ import {
   teardownPrompts,
   withdrawClient,
 } from "./prompt_router.js";
+import { registerKind } from "./prompts.js";
 import { handleReplaced, onTabReplaced } from "./replace.js";
 import { markCallsLost, recordCall } from "./ring.js";
 import { handleCommand, handleMenuClick, handleStopMessage, startKillSwitch } from "./stop.js";
@@ -71,6 +74,7 @@ registerTool("act", act);
 registerTool("wait_for", waitFor);
 registerControl("bind_prompt", handleBindPrompt);
 registerChecks(runChecks);
+registerKind("site", SITE_KIND);
 
 const wake = (): void => {
   connect().catch(console.error);
@@ -146,10 +150,12 @@ chrome.windows.onRemoved.addListener((windowId) => {
   handleWindowRemoved(windowId).catch(console.error);
 });
 chrome.runtime.onConnect.addListener(handlePanelConnect);
-// One listener: a prompt answer, a profile pick, or a Stop or Resume of the panel. It
-// returns nothing, because a sendMessage waits on a listener that returns true.
+// One listener: a prompt answer, a profile pick, a Remove of a saved site, or a Stop or
+// Resume of the panel. It returns nothing, because a sendMessage waits on a listener that
+// returns true.
 chrome.runtime.onMessage.addListener((message: unknown) => {
   handlePromptMessage(message);
+  handleSiteMessage(message);
   handleStopMessage(message);
 });
 // The other two controls of the kill switch (spec 17.3, Stop, item 1).

@@ -5,9 +5,9 @@
 
 import { withCall } from "../cdp.js";
 import { detachedError } from "../cdp_errors.js";
+import { landedPage } from "../checks/pipeline.js";
 import type { ToolHandler } from "../dispatch.js";
 import { ToolError } from "../dispatch.js";
-import { loadedPage } from "../tab_read.js";
 import { commitTree, findMatches, freshTable, readTree, tableOf } from "../tree.js";
 
 const DEFAULT_MAX_RESULTS = 5;
@@ -20,7 +20,7 @@ export const find: ToolHandler = (call) =>
     const query = call.args.query as string;
     const maxResults = (call.args.max_results as number | undefined) ?? DEFAULT_MAX_RESULTS;
     const read = freshTable(tabId) === undefined ? await readTree(session, tabId) : undefined;
-    const page = await loadedPage(call.client, tabId);
+    const page = await landedPage(call, tabId);
     const table = read === undefined ? tableOf(tabId) : commitTree(tabId, read);
     if (table === undefined) throw new ToolError(detachedError(tabId));
     return {

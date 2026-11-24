@@ -33,6 +33,9 @@ const OTHER_WINDOW = 2;
 const STARTED = new Date(2026, 10, 5, 9, 7, 3).getTime();
 const HOST_ERROR = { message: "Specified native messaging host not found.", at: 1 };
 const NO_CLIENT = ["LBA", "No client is connected.", "This build acts only on local test pages."];
+// The block "Sites" with no saved site (plan section 6, state U2; #252). It comes after the
+// client blocks in every state.
+const NO_SITES = ["Sites", "No saved site."];
 // The stop area (spec 17.3, UI states A1 to A4) is the last area of the panel in every
 // state. A4 is the no-client state with the area as A1.
 const A1 = ["Stop agent", "Stop ends all agent calls in this browser.", "Shortcut: ⌃⇧S"];
@@ -92,11 +95,11 @@ function rows(doc: FakeDocument) {
 }
 
 test("renders host not connected", async (t) => {
-  assert.deepEqual(await shown(t, { host_error: HOST_ERROR }), [...B5, HOST_TEXT, ...A1]);
+  assert.deepEqual(await shown(t, { host_error: HOST_ERROR }), [...B5, HOST_TEXT, ...NO_SITES, ...A1]);
 });
 
 test("A4 renders no client with the M2.1 line and the stop area as A1", async (t) => {
-  assert.deepEqual(await shown(t, {}), [...B5, ...NO_CLIENT, ...A1]);
+  assert.deepEqual(await shown(t, {}), [...B5, ...NO_CLIENT, ...NO_SITES, ...A1]);
 });
 
 test("renders client connected", async (t) => {
@@ -115,6 +118,7 @@ test("renders client connected", async (t) => {
     "Work",
     "Tabs",
     "2",
+    ...NO_SITES,
     "09:07:03",
     "hermes",
     "navigate",
@@ -137,6 +141,7 @@ test("renders not recorded for a null label", async (t) => {
     "not recorded",
     "Tabs",
     "0",
+    ...NO_SITES,
     ...A1,
   ]);
 });
@@ -159,6 +164,7 @@ test("D20 each agent tab with no group renders a Popup row with its host after T
     "2",
     "Popup",
     "127.0.0.1:8765",
+    ...NO_SITES,
     ...A1,
   ]);
   const block = findAll(doc.body, "dl").find((dl) => find(dl, "dt", "Popup") !== undefined)!;
@@ -191,6 +197,7 @@ test("#227 the last tab that left the group of a client renders one Note row aft
     "127.0.0.1:8765",
     "Note",
     "Tab 15 left the group: no agent call opened it.",
+    ...NO_SITES,
     ...A1,
   ]);
   const block = clientBlocks(doc.body).find((dl) => find(dl, "dt", "Note") !== undefined)!;
@@ -207,6 +214,7 @@ test("renders client gone", async (t) => {
     ...B5,
     "Client",
     "hermes (exited)",
+    ...NO_SITES,
     "09:07:03",
     "hermes",
     "navigate",
@@ -221,6 +229,7 @@ test("a gone client with a set shows with no call", async (t) => {
     ...B5,
     "Client",
     "hermes (exited)",
+    ...NO_SITES,
     ...A1,
   ]);
 });
@@ -290,6 +299,7 @@ test("a gone client with no set and no call does not render", async (t) => {
   assert.deepEqual(await shown(t, { clients: HERMES, gone: [CLIENT], tab_sets: { [CLIENT]: [] } }), [
     ...B5,
     ...NO_CLIENT,
+    ...NO_SITES,
     ...A1,
   ]);
 });
@@ -320,6 +330,7 @@ test("renders the bind prompt", async (t) => {
     "Decline",
     ...B5,
     ...NO_CLIENT,
+    ...NO_SITES,
     ...A1,
   ]);
 });
@@ -475,12 +486,12 @@ for (const [name, session, next] of PROMPT_STATES) {
 
 test("a prompt for another window does not render", async (t) => {
   const prompts = { browser: panelPrompt({ panel_window_id: OTHER_WINDOW }) };
-  assert.deepEqual(await shown(t, { prompts }), [...B5, ...NO_CLIENT, ...A1]);
+  assert.deepEqual(await shown(t, { prompts }), [...B5, ...NO_CLIENT, ...NO_SITES, ...A1]);
 });
 
 test("a window surface prompt renders in no panel", async (t) => {
   const prompts = { browser: panelPrompt({ surface: "window", panel_window_id: undefined }) };
-  assert.deepEqual(await shown(t, { prompts }), [...B5, ...NO_CLIENT, ...A1]);
+  assert.deepEqual(await shown(t, { prompts }), [...B5, ...NO_CLIENT, ...NO_SITES, ...A1]);
 });
 
 test("a title with img markup renders as text", async (t) => {
@@ -527,7 +538,7 @@ test("a title with img markup renders as text", async (t) => {
 
 test("the panel repaints on a storage change", async (t) => {
   const { chrome, doc } = await panelWith(t, {});
-  assert.deepEqual(textsOf(doc.body), [...B5, ...NO_CLIENT, ...A1]);
+  assert.deepEqual(textsOf(doc.body), [...B5, ...NO_CLIENT, ...NO_SITES, ...A1]);
 
   await chrome.storage.session.set({ clients: HERMES });
   await flush();
@@ -587,7 +598,7 @@ test("a burst of changes ends on the final state", async (t) => {
   const second = chrome.storage.session.set({ gone: [CLIENT], tab_sets: { [CLIENT]: [12] } });
   await Promise.all([first, second]);
   await flush();
-  assert.deepEqual(textsOf(doc.body), [...B5, "Client", "hermes (exited)", ...A1]);
+  assert.deepEqual(textsOf(doc.body), [...B5, "Client", "hermes (exited)", ...NO_SITES, ...A1]);
 });
 
 test("the panel holds a port that names its window", async (t) => {
@@ -686,7 +697,7 @@ test("UC42 an act click call shows as act click in the panel, with no args", asy
 test("the panel entry boots on document", async (t) => {
   const env = bootPage(t, fakeChrome());
   const { doc } = await openEntry(t, env, "panel");
-  assert.deepEqual(textsOf(doc.body), [...B5, ...NO_CLIENT, ...A1]);
+  assert.deepEqual(textsOf(doc.body), [...B5, ...NO_CLIENT, ...NO_SITES, ...A1]);
 });
 
 test("T1 a navigate call shows in the panel as running, then ok", async (t) => {
@@ -766,7 +777,7 @@ test("A3 with no key shows Shortcut: none and the warning", async (t) => {
 
 test("A4 the Stop button shows also with no client", async (t) => {
   const { doc } = await panelWith(t, {});
-  assert.deepEqual(textsOf(doc.body).slice(-NO_CLIENT.length - A1.length), [...NO_CLIENT, ...A1]);
+  assert.deepEqual(textsOf(doc.body).slice(-NO_CLIENT.length - NO_SITES.length - A1.length), [...NO_CLIENT, ...NO_SITES, ...A1]);
   assert.ok(classed(stopArea(doc), "button", "stop"));
 });
 
@@ -971,4 +982,82 @@ test("#225 a live client stays, also as the oldest start and with an exited clie
 
   assert.deepEqual(blockNames(doc.body), ["hermes", "two (exited)", "three (exited)", "four (exited)"]);
   assert.deepEqual(textsOf(rowOf(clientBlocks(doc.body)[0], "Path")), ["Path", "/bin/hermes"], "the live block is whole");
+});
+
+// --- The block "Sites" (#252; spec 17.4, Site permission, item 7; plan section 6, board U)
+
+function sitesBlock(doc: FakeDocument) {
+  return findAll(doc.body, "section").find((section) => find(section, "h2", "Sites") !== undefined)!;
+}
+
+function sitesPanel(t: TestContext, always: string[], session: string[], extra: object = {}) {
+  const chrome = fakeChrome({ storage: { local: { site_always: always }, session: { site_session: session, ...extra } } });
+  return openPanel(bootPage(t, chrome)).then((doc) => ({ chrome, doc }));
+}
+
+test("U1 the block Sites lists always first, then this session, each by name, after the client blocks, with a labeled Remove on each line", async (t) => {
+  const { doc } = await sitesPanel(t, ["shop.example", "example.com"], ["localhost:8765", "127.0.0.1:8765"], { clients: HERMES });
+
+  assert.deepEqual(textsOf(sitesBlock(doc)), [
+    "Sites",
+    "example.com · always",
+    "Remove",
+    "shop.example · always",
+    "Remove",
+    "127.0.0.1:8765 · this session",
+    "Remove",
+    "localhost:8765 · this session",
+    "Remove",
+  ]);
+  const texts = textsOf(doc.body);
+  assert.ok(texts.indexOf("Sites") > texts.indexOf("/bin/hermes"), "after the client block");
+  assert.deepEqual(findAll(sitesBlock(doc), "button").map((button) => button.getAttribute("aria-label")), [
+    "Remove example.com",
+    "Remove shop.example",
+    "Remove 127.0.0.1:8765",
+    "Remove localhost:8765",
+  ]);
+});
+
+test("U2 with no saved site the block Sites says No saved site., also with no client", async (t) => {
+  const { doc } = await sitesPanel(t, [], []);
+  assert.deepEqual(textsOf(sitesBlock(doc)), ["Sites", "No saved site."]);
+});
+
+test("a press of Remove sends remove_site with the site of its line, and the panel writes no storage", async (t) => {
+  const { chrome, doc } = await sitesPanel(t, ["example.com"], ["127.0.0.1:8765"]);
+  const sent: unknown[] = [];
+  chrome.runtime.onMessage.addListener((message: unknown) => sent.push(message));
+  const writes = [chrome.storage.local.writes, chrome.storage.session.writes];
+
+  for (const button of findAll(sitesBlock(doc), "button")) button.click();
+  await flush();
+
+  assert.deepEqual(sent, [
+    { type: "remove_site", site: "example.com" },
+    { type: "remove_site", site: "127.0.0.1:8765" },
+  ]);
+  assert.deepEqual([chrome.storage.local.writes, chrome.storage.session.writes], writes);
+});
+
+test("the block Sites paints again when site_always of the local area or site_session of the session area changes", async (t) => {
+  const { chrome, doc } = await sitesPanel(t, ["example.com"], []);
+
+  await chrome.storage.local.set({ site_always: ["a.example", "example.com"] });
+  await flush();
+  assert.deepEqual(textsOf(sitesBlock(doc)).filter((text) => text !== "Remove"), ["Sites", "a.example · always", "example.com · always"]);
+
+  await chrome.storage.session.set({ site_session: ["b.example"] });
+  await flush();
+  assert.deepEqual(textsOf(sitesBlock(doc)).filter((text) => text !== "Remove"), [
+    "Sites",
+    "a.example · always",
+    "example.com · always",
+    "b.example · this session",
+  ]);
+
+  await chrome.storage.local.remove("site_always");
+  await chrome.storage.session.remove("site_session");
+  await flush();
+  assert.deepEqual(textsOf(sitesBlock(doc)), ["Sites", "No saved site."]);
 });
