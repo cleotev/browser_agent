@@ -204,11 +204,7 @@ func TestMCPInitializeAndList(t *testing.T) {
 // sendFixture answers the request id with the inner result fixture name.
 func (f *fakeHost) sendFixture(t *testing.T, id, name string) {
 	t.Helper()
-	e, err := proto.NewResponseOK(id, json.RawMessage(fixtureFile(t, "results", name+".json")))
-	if err != nil {
-		t.Fatalf("response: %v", err)
-	}
-	f.send(t, e)
+	f.sendInner(t, id, string(fixtureFile(t, "results", name+".json")))
 }
 
 // TestMCPActRefNoEnvelope is UC25 and spec 17.3, field rule 1, from the SDK client
