@@ -3,12 +3,14 @@
 
 import type { BrowserView } from "./browser_view.js";
 import { browserPainter, selectBrowser } from "./browser_view.js";
-import { renderPromptBlock, termRow, textElement } from "./prompt_view.js";
+import type { Shown } from "./prompt_view.js";
+import { oldestOn, renderPrompt } from "./prompt_view.js";
 import { paintOnChange } from "./repaint.js";
 import type { StopView } from "./stop_view.js";
 import { readShortcut, renderStopArea, selectStop } from "./stop_view.js";
-import type { CallEntry, PanelInputs, PromptRecord } from "./store.js";
+import type { CallEntry, PanelInputs } from "./store.js";
 import { PANEL_KEYS, PANEL_PORT_PREFIX, STORAGE_KEYS, liveIds } from "./store.js";
+import { areaPainter, termRow, textElement } from "./view_parts.js";
 
 const RECONNECT_MS = 1_000;
 
@@ -32,14 +34,15 @@ interface StatusView {
 
 interface PanelView extends StatusView {
   stop: StopView;
-  prompts: [string, PromptRecord][];
+  prompt: Shown | null; // The oldest prompt of the panel of this window.
   browser: BrowserView;
   calls: CallEntry[];
 }
 
+// A call that waits on its prompt has no end yet, as a running one.
 function runningFirst(ring: CallEntry[]): CallEntry[] {
   const newest = ring.toReversed();
-  const running = ({ status }: CallEntry): boolean => status === "running";
+  const running = ({ status }: CallEntry): boolean => status === "running" || status === "waiting";
   return [...newest.filter(running), ...newest.filter((entry) => !running(entry))];
 }
 
@@ -74,9 +77,7 @@ function selectPanel(inputs: PanelInputs, windowId: number | null, shortcut: str
     hostError,
     noClient: !hostError && shown.length === 0 && ring.length === 0,
     stop: selectStop(inputs, shortcut),
-    prompts: Object.entries(prompts).filter(
-      ([, record]) => record.surface === "panel" && record.panel_window_id === windowId,
-    ),
+    prompt: oldestOn(prompts, "panel", windowId),
     browser: selectBrowser(clients, live),
     clients: shown.map((id) => ({
       name: clients[id].client_name,
@@ -183,19 +184,6 @@ function renderStatus(doc: Document, view: StatusView): HTMLElement[] {
   ];
 }
 
-// An area changes only when its content does. The ring changes twice for each call,
-// and a rebuilt button drops a press that spans the repaint, and a rebuilt scroller
-// loses its place.
-function areaPainter<T>(area: HTMLElement, build: (value: T) => HTMLElement[]): (value: T) => void {
-  let shown: string | undefined;
-  return (value) => {
-    const next = JSON.stringify(value);
-    if (next === shown) return;
-    shown = next;
-    area.replaceChildren(...build(value));
-  };
-}
-
 // The block "This browser" has its own area at the top of the status, because its
 // form keeps state that a repaint of the status must not rebuild. The stop area is the
 // last, outside the scroll area that holds the other four, so it stays in view in every
@@ -219,8 +207,10 @@ function panelPainter(doc: Document): (view: PanelView) => void {
   scrollArea.replaceChildren(promptArea, browserArea, statusArea, logFrame);
   doc.body.className = "panel";
   doc.body.replaceChildren(scrollArea, stopArea);
-  const showPrompts = areaPainter(promptArea, (prompts: PanelView["prompts"]) =>
-    prompts.map((open) => renderPromptBlock(doc, open)),
+  // The prompt builds again only when the record or its place changes, so the press delay
+  // of plan R8 does not start again at a repaint.
+  const showPrompt = areaPainter(promptArea, (shown: Shown | null) =>
+    shown === null ? [] : [renderPrompt(doc, shown.record, shown.queue)],
   );
   const showBrowser = browserPainter(doc, browserArea);
   const showStatus = areaPainter(statusArea, (view: StatusView) => renderStatus(doc, view));
@@ -228,8 +218,8 @@ function panelPainter(doc: Document): (view: PanelView) => void {
     calls.length > 0 ? [callTable(doc, calls)] : [],
   );
   const showStop = areaPainter(stopArea, (view: StopView) => renderStopArea(doc, view));
-  return ({ hostError, noClient, clients, prompts, browser, calls, stop }) => {
-    showPrompts(prompts);
+  return ({ hostError, noClient, clients, prompt, browser, calls, stop }) => {
+    showPrompt(prompt);
     showBrowser(browser);
     showStatus({ hostError, noClient, clients });
     showLog(calls);

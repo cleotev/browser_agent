@@ -269,3 +269,45 @@ test("dist modules have relative imports that exist and no top-level await", () 
   }
   assert.ok(imports >= 4, "the scan found the imports of worker.js");
 });
+
+// The prompt core (#249) adds no storage key: #241 added each key of spec 17.4, Storage,
+// once (plan 7.1, measure 3). Its end of a closed tab comes through the onTabDropped hook,
+// so the tabs.onRemoved listener of worker.ts keeps its four lines (#251 owns them).
+test("the prompt core adds no storage key and no line to the tabs.onRemoved listener", async () => {
+  const { STORAGE_KEYS } = await import("../dist/store.js");
+  assert.deepEqual(Object.values(STORAGE_KEYS), [
+    "browser_id",
+    "clients",
+    "tab_sets",
+    "gone",
+    "host_error",
+    "groups",
+    "client_colors",
+    "prompts",
+    "prompt_window",
+    "call_ring",
+    "popups",
+    "left_group",
+    "stopped",
+    "shortcut",
+    "dialog_tabs",
+    "site_always",
+    "category_allow",
+    "site_session",
+    "grants",
+    "tab_safety",
+    "declined_targets",
+    "secret_attempts",
+    "held_downloads",
+    "category_state",
+  ]);
+  const worker = readFileSync(join(EXT_DIR, "src", "worker.ts"), "utf8");
+  const listener = /chrome\.tabs\.onRemoved\.addListener\(\(tabId\) => \{\n([\s\S]*?)\n\}\);/.exec(worker);
+  assert.ok(listener, "the listener is there");
+  assert.deepEqual(listener[1].split("\n").map((line) => line.trim()), [
+    "endForTab(tabId, unknownTabError(tabId));",
+    "forgetTab(tabId);",
+    "dropSafety(tabId).catch(console.error);",
+    "dropTab(tabId).catch(console.error);",
+  ]);
+});

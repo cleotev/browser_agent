@@ -5,6 +5,7 @@ import { RING_SIZE } from "../dist/ring.js";
 import {
   B2,
   B5,
+  bindRecord,
   bootPage,
   bootWorker,
   CLIENT,
@@ -74,14 +75,10 @@ const call = (id: string, extra: object = {}) => ({
   ...extra,
 });
 
-const panelPrompt = (extra: object = {}) => ({
-  label: "Work",
-  profile_directory: "Profile 1",
-  waiters: [{ client: CLIENT, client_name: "hermes", client_path: "/bin/hermes" }],
-  surface: "panel",
-  panel_window_id: FIRST_WINDOW,
-  ...extra,
-});
+// A bind record on the panel of the first window (spec 17.4, Storage). `label` and
+// `profile_directory` go into `show`.
+const panelPrompt = ({ label = "Work", profile_directory = "Profile 1", ...extra }: Record<string, unknown> = {}) =>
+  bindRecord({ show: { label, profile_directory }, surface: "panel", panel_window_id: FIRST_WINDOW, ...extra });
 
 const HERMES = { [CLIENT]: client("hermes", "/bin/hermes", "Work") };
 

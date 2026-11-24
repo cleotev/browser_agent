@@ -16,6 +16,7 @@ const PAGE_MODULES = [
   "prompt",
   "panel_view",
   "prompt_view",
+  "view_parts",
   "prompt_kinds_view",
   "alert_view",
   "sites_view",
@@ -26,6 +27,7 @@ const PAGE_MODULES = [
 const PAGE_IMPORTS = [
   "./panel_view.js",
   "./prompt_view.js",
+  "./view_parts.js",
   "./prompt_kinds_view.js",
   "./alert_view.js",
   "./sites_view.js",
@@ -34,7 +36,7 @@ const PAGE_IMPORTS = [
   "./repaint.js",
   "./store.js",
 ];
-const STORE_VALUES = ["PANEL_KEYS", "PANEL_PORT_PREFIX", "STORAGE_KEYS", "labelOk", "liveIds", "shortcutOf"];
+const STORE_VALUES = ["PANEL_KEYS", "PANEL_PORT_PREFIX", "STORAGE_KEYS", "UNKNOWN_CLIENT", "labelOk", "liveIds", "shortcutOf"];
 const PAGE_WRITES = [
   "innerHTML",
   "outerHTML",

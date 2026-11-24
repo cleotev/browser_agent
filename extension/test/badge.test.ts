@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
 import { badgeText, badgeTitle } from "../dist/badge.js";
 import {
+  bindRecord,
   bootWorker,
   CLIENT,
   clientGone,
@@ -11,12 +12,14 @@ import {
   restart,
   EXTENSION_NAME,
   holdFirst,
+  promptsOf,
 } from "./fake_chrome.ts";
 
 const OTHER_CLIENT = "777";
 const TAB = 12;
 const OTHER_TAB = 13;
-const PROMPT = { "a-browser": { id: "p" } };
+// A bind record: a worker start keeps it (spec 17.4, Teardown and failure, item 3).
+const PROMPT = promptsOf(bindRecord());
 
 const record = (client_name: string, client_path: string) => ({
   client_name,
@@ -46,6 +49,16 @@ const TEXTS: [string, object, string][] = [
 for (const [name, inputs, want] of TEXTS) {
   test(`badgeText with ${name}`, () => {
     assert.equal(badgeText(inputs as any), want);
+  });
+}
+
+// The rule of `?` holds for a record of each kind (spec 17.4, Storage; #249).
+for (const kind of ["bind", "site", "protected", "download", "tab_add"]) {
+  test(`badgeText is ? for a record of the kind ${kind}, and STOP wins`, () => {
+    const prompts = promptsOf(bindRecord({ kind, key: `${kind}:x` }));
+    assert.equal(badgeText({ ...NONE, prompts } as any), "?");
+    assert.equal(badgeText({ ...NONE, sets: { [CLIENT]: [TAB] }, prompts } as any), "?");
+    assert.equal(badgeText({ ...NONE, prompts, stopped: true } as any), "STOP");
   });
 }
 

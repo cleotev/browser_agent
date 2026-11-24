@@ -2,6 +2,7 @@
 // frame here, and each request or control with an id gets exactly one response.
 
 import { dialogMark, dialogOf } from "./dialog.js";
+import { endGrants, grantOf } from "./grants.js";
 import { isLoopback, siteNotAllowedError } from "./guard.js";
 import type {
   ControlName,
@@ -9,13 +10,16 @@ import type {
   EventHelloDaemon,
   FailureDialog,
   FailurePage,
+  Grant,
+  Prompt,
   ProtocolError,
   ResponseError,
   ResponseOk,
+  ResponsePrompt,
 } from "./proto.js";
 import { PROTOCOL_VERSION } from "./proto.js";
-import type { ClientUpdate } from "./store.js";
-import { getTabs, isStopped, markGone, upsertClient } from "./store.js";
+import type { ClientUpdate, KeptAnswer } from "./store.js";
+import { markGone, upsertClient } from "./store.js";
 
 export const CALL_LIMIT_MS = 30_000;
 export const RETRY_FIX = "Call the tool again. If it fails again, tell the user.";
@@ -59,11 +63,18 @@ export interface ToolCall {
   // act type sets it when its target is a password field, and the response carries
   // it on every path (spec 17.3, Envelope, and Type and key, item 1).
   masked?: boolean;
+  // The grants that the checks of the call used (spec 17.4, Grant and kept answer), absent
+  // until the first one. The response carries the fields of the last one as `grant`, and a
+  // response with no `prompt` ends them. #263 reads the pick of a tab_add grant here.
+  grants?: KeptAnswer[];
 }
 
+// `prompt` is the form `ok: true` with a prompt: the action ran and an answer is owed.
+// Only a download gives it (#260; spec 17.4, Response with a prompt, item 1).
 export interface ToolResult {
   result: Record<string, unknown>;
   cdp?: string[];
+  prompt?: Prompt;
 }
 
 export type ToolHandler = (call: ToolCall) => Promise<ToolResult>;
@@ -81,16 +92,18 @@ export type ClientUpdateHook = (update: ClientUpdate) => void | Promise<void>;
 
 export type CallEvent =
   | { phase: "start"; call: ToolCall }
-  | { phase: "end"; call: ToolCall; response: ResponseOk | ResponseError };
+  | { phase: "end"; call: ToolCall; response: ResponseOk | ResponseError | ResponsePrompt };
 
 export type CallObserver = (event: CallEvent) => void;
 
 // `page` holds page strings of a failure only, as the cover of `covered` (#131) or
-// the dialog of `dialog_open` (#135) (spec 17.3, Failure page).
+// the dialog of `dialog_open` (#135) (spec 17.3, Failure page). `grant` is on the error
+// of a kept decline (spec 17.4, Grant and kept answer, item 7).
 export class ToolError extends Error {
   error: ProtocolError;
   cdp?: string[];
   page?: FailurePage;
+  grant?: Grant;
 
   constructor(error: ProtocolError, cdp?: string[], page?: FailurePage) {
     super(error.message);
@@ -100,7 +113,27 @@ export class ToolError extends Error {
   }
 }
 
-type Answer = ToolResult | { error: ProtocolError; page?: FailurePage; cdp?: string[] };
+// A check inside a handler asked, and no kept answer decided (checks/pipeline.ts, need).
+// The request ends with `prompt`, as when a check before the handler asks.
+export class AskError extends Error {
+  prompt: Prompt;
+
+  constructor(prompt: Prompt) {
+    super(`the request waits on prompt ${prompt.id}`);
+    this.prompt = prompt;
+  }
+}
+
+// What the checks give when the handler must not run: an error, an error of a kept
+// decline with its `grant`, or a prompt (spec 17.4, Response with a prompt).
+export type Refusal = { error: ProtocolError; page?: FailurePage; grant?: Grant } | { prompt: Prompt };
+
+// The checks before a handler, in the order of spec 17.4 (checks/pipeline.ts). `met` is a
+// dialog that was open when the request came. worker.ts registers them, so this module
+// does not import the pipeline, which imports it.
+export type Checks = (call: ToolCall, tabId: number | null, met: FailureDialog | null) => Promise<Refusal | null>;
+
+type Answer = ToolResult | (Refusal & { cdp?: string[] });
 
 // One call in flight. `finish` answers once, and anything after that is dropped,
 // because a handler that passed the limit cannot be cancelled. `done` settles at
@@ -113,7 +146,7 @@ interface Flight {
 }
 
 // One open request in the flight registry, from its arrival to its answer.
-// `ran` is true once the request passed the gate and reached its handler.
+// `ran` is true once the request passed the checks and reached its handler.
 interface OpenRequest {
   tabId: number | null;
   flight: Flight;
@@ -121,6 +154,7 @@ interface OpenRequest {
 }
 
 const tools = new Map<string, ToolHandler>();
+let checks: Checks | null = null;
 const controls = new Map<string, ControlHandler>();
 const goneHooks: ClientGoneHook[] = [];
 const updateHooks: ClientUpdateHook[] = [];
@@ -134,6 +168,10 @@ const actionEnds = new Map<number, number>();
 
 export function registerTool(name: string, handler: ToolHandler): void {
   tools.set(name, handler);
+}
+
+export function registerChecks(run: Checks): void {
+  checks = run;
 }
 
 export function registerControl(name: Exclude<ControlName, "ping">, handler: ControlHandler): void {
@@ -205,7 +243,8 @@ export function stoppedError(): ProtocolError {
 const ABORT_ERRORS = { stopped: stoppedError } as const;
 
 function thrownAnswer(thrown: unknown): Answer {
-  if (thrown instanceof ToolError) return { error: thrown.error, page: thrown.page, cdp: thrown.cdp };
+  if (thrown instanceof AskError) return { prompt: thrown.prompt };
+  if (thrown instanceof ToolError) return { error: thrown.error, page: thrown.page, cdp: thrown.cdp, grant: thrown.grant };
   const message = thrown instanceof Error ? thrown.message : String(thrown);
   return {
     error: {
@@ -217,7 +256,15 @@ function thrownAnswer(thrown: unknown): Answer {
   };
 }
 
-function responseTo(id: string, client: string, answer: Answer): ResponseOk | ResponseError {
+// The form with `ok: false` and `prompt` has no error, no page, and no grant. Each other
+// response of a call that used a grant has the fields of the last grant, and the error of
+// a kept decline has its own (spec 17.4, Grant and kept answer, item 7).
+function responseTo(
+  id: string,
+  client: string,
+  answer: Answer,
+  used: readonly KeptAnswer[] = [],
+): ResponseOk | ResponseError | ResponsePrompt {
   const head = {
     v: PROTOCOL_VERSION,
     type: "response" as const,
@@ -225,9 +272,16 @@ function responseTo(id: string, client: string, answer: Answer): ResponseOk | Re
     ...(client === "" ? {} : { client }),
   };
   const cdp = answer.cdp === undefined ? {} : { cdp: answer.cdp };
-  if (!("error" in answer)) return { ...head, ok: true, result: answer.result, ...cdp };
+  if ("prompt" in answer && !("result" in answer)) return { ...head, ok: false, prompt: answer.prompt, ...cdp };
+  const last = used.at(-1);
+  const kept = "grant" in answer && answer.grant !== undefined ? answer.grant : last && grantOf(last);
+  const grant = kept === undefined ? {} : { grant: kept };
+  if ("result" in answer) {
+    const prompt = answer.prompt === undefined ? {} : { prompt: answer.prompt as ResponseOk["prompt"] };
+    return { ...head, ok: true, result: answer.result, ...cdp, ...prompt, ...grant };
+  }
   const page = answer.page === undefined ? {} : { page: answer.page };
-  return { ...head, ok: false, error: answer.error, ...page, ...cdp };
+  return { ...head, ok: false, error: answer.error, ...page, ...cdp, ...grant };
 }
 
 function withSentCdp(answer: Answer, call: ToolCall): Answer {
@@ -321,7 +375,7 @@ export function onChain<K, T>(
   return run;
 }
 
-function isDialogAct(call: ToolCall): boolean {
+export function isDialogAct(call: ToolCall): boolean {
   return call.tool === "act" && call.args.action === "dialog";
 }
 
@@ -331,7 +385,12 @@ type DialogFailure = { error: ProtocolError; page?: FailurePage };
 // Failure page). `fixes` is ACT_FIXES or PERSON_FIXES by the top page (item 4), and
 // MARK_FIXES for the dialog of a mark, which Chrome does not report (items 7 and 9).
 // A mark with no event has no type and no message, so it has no page block.
-function dialogAnswer(call: ToolCall, tabId: number, dialog: FailureDialog | null, fixes: DialogFixes): DialogFailure {
+export function dialogAnswer(
+  call: ToolCall,
+  tabId: number,
+  dialog: FailureDialog | null,
+  fixes: DialogFixes,
+): DialogFailure {
   const fix = call.tool === "navigate" && dialog?.type === "beforeunload" ? fixes.navigate : fixes.other;
   if (dialog === null) {
     const message = `Tab ${tabId} does not answer, so a dialog that Chrome did not report may be open.`;
@@ -343,7 +402,7 @@ function dialogAnswer(call: ToolCall, tabId: number, dialog: FailureDialog | nul
 
 // The fixes for a dialog that Chrome reported. act dialog answers only where it passes
 // the guard of the top page.
-async function fixesAt(tabId: number): Promise<DialogFixes> {
+export async function fixesAt(tabId: number): Promise<DialogFixes> {
   return (await guardTop(tabId)) === null ? ACT_FIXES : PERSON_FIXES;
 }
 
@@ -361,13 +420,10 @@ export function markedError(call: ToolCall, tabId: number): ToolError {
   return failureError(dialogAnswer(call, tabId, dialogMark(tabId), MARK_FIXES));
 }
 
-async function owns(client: string, tabId: number): Promise<boolean> {
-  return (await getTabs(client)).includes(tabId);
-}
-
 // The top page of an act must be a local test page (spec 17.3, Guard, item 1). The
-// frame of the target is the act handler's check, because only it knows the ref.
-async function guardTop(tabId: number): Promise<Answer | null> {
+// frame of the target is the act handler's check, because only it knows the ref. The
+// step `guard` of the pipeline calls it, and the fixes of dialog_open read it.
+export async function guardTop(tabId: number): Promise<{ error: ProtocolError } | null> {
   let url: string | undefined;
   try {
     url = (await chrome.tabs.get(tabId)).url;
@@ -378,20 +434,10 @@ async function guardTop(tabId: number): Promise<Answer | null> {
 }
 
 // The tools that still answer while the agent is stopped (spec 17.3, Stop, item 3).
-const STOP_FREE = ["browser_status", "tab_list"];
+export const STOP_FREE = ["browser_status", "tab_list"];
 
-// The steps before a handler, in the order of spec 17.3 (Order in the extension):
-// the owner check, the stop state, the dialog state, and the guard. A request with no
-// tab, such as tab_open, meets the stop state only. The ref and the focus belong to the
-// handler. `met` is a dialog that was open when the request came, and the request
-// answers with it also if the dialog closed since.
-async function gate(call: ToolCall, tabId: number | null, met: FailureDialog | null): Promise<Answer | null> {
-  if (tabId !== null && !(await owns(call.client, tabId))) return { error: unknownTabError(tabId) };
-  if (!STOP_FREE.includes(call.tool) && (await isStopped())) return { error: stoppedError() };
-  if (tabId === null) return null;
-  const dialog = met ?? dialogOf(tabId);
-  if (dialog !== null && !isDialogAct(call)) return dialogAnswer(call, tabId, dialog, await fixesAt(tabId));
-  return call.tool === "act" ? guardTop(tabId) : null;
+function noChecksError(): ProtocolError {
+  return { code: "cdp_error", message: "no checks are registered", fix: RETRY_FIX, source: "builtin" };
 }
 
 async function runTool(
@@ -404,7 +450,7 @@ async function runTool(
   // no store and no tab.
   if (flight.finished()) return;
   try {
-    const refused = await gate(call, tabId, met);
+    const refused = checks === null ? { error: noChecksError() } : await checks(call, tabId, met);
     if (refused !== null) {
       flight.finish(refused);
       return;
@@ -508,8 +554,11 @@ function handleRequest(frame: Record<string, unknown>, send: Send): void {
         actionEnds.set(onTab, Date.now());
       }
       openRequests.delete(call);
-      const response = responseTo(id, client, withSentCdp(answer, call));
+      const response = responseTo(id, client, withSentCdp(answer, call), call.grants);
       if (call.masked === true) response.masked = true;
+      // On the store chain before the send, so a request after this response finds no
+      // grant that it used (spec 17.4, Grant and kept answer, item 3).
+      if (!("prompt" in response)) endGrants(call.grants ?? []).catch(console.error);
       emit({ phase: "end", call, response });
       send(response);
     },

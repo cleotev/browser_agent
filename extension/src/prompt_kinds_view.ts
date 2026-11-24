@@ -6,7 +6,7 @@
 // textContent.
 
 import type { Category, ErrorSource, PromptChoice, PromptRule } from "./proto.js";
-import { block, button, buttonRow, CATEGORY_NAMES, cutText, TEXT_MAX, textElement } from "./prompt_view.js";
+import { block, button, buttonRow, CATEGORY_NAMES, cutText, TEXT_MAX, textElement } from "./view_parts.js";
 import { warnLine } from "./stop_view.js";
 
 // The place of a prompt in the queue of open prompts, or null with no queue.
@@ -81,8 +81,9 @@ export function queueLine(doc: Document, queue: { position: number; count: numbe
   return textElement(doc, "p", `Request ${queue.position} of ${queue.count}`, "help");
 }
 
-// A prompt block. The queue line is first, and only when more than one prompt is open.
-function promptBlock(doc: Document, queue: Queue, children: HTMLElement[]): HTMLElement {
+// A prompt block. The queue line is first, and only when more than one prompt is open. The
+// bind block of prompt_view.ts uses it too.
+export function promptBlock(doc: Document, queue: Queue, children: HTMLElement[]): HTMLElement {
   const head = queue !== null && queue.count > 1 ? [queueLine(doc, queue)] : [];
   return block(doc, ...head, ...children);
 }

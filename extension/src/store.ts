@@ -4,15 +4,14 @@
 import type {
   ActAction,
   Category,
-  ControlBindPrompt,
   ErrorSource,
-  EventBindResult,
   EventHelloDaemon,
   Profile,
   PromptKind,
   PromptRule,
   ProtocolError,
 } from "./proto.js";
+import type { Prompts } from "./prompts.js";
 
 export const STORAGE_KEYS = {
   browserId: "browser_id",
@@ -32,7 +31,8 @@ export const STORAGE_KEYS = {
   dialogTabs: "dialog_tabs",
   // M2.2 (spec 17.4, Storage). siteAlways and categoryAllow are in chrome.storage.local.
   // The others are in chrome.storage.session. tab_safety.ts reads and writes tabSafety
-  // (#251). No code reads or writes the others yet.
+  // (#251), and grants.ts reads and writes grants (#249). No code reads or writes the
+  // others yet.
   siteAlways: "site_always",
   categoryAllow: "category_allow",
   siteSession: "site_session",
@@ -125,25 +125,6 @@ interface PopupPlace {
   host: string;
 }
 
-type BindArgs = ControlBindPrompt["args"];
-
-export interface PromptWaiter extends Pick<BindArgs, "client_name" | "client_path"> {
-  client: string;
-}
-
-// One open bind prompt. The first waiter is the client that the prompt names.
-export interface PromptRecord extends Pick<BindArgs, "label" | "profile_directory"> {
-  waiters: PromptWaiter[];
-  surface: "panel" | "window";
-  panel_window_id?: number;
-}
-
-export interface PromptAnswerMessage {
-  type: "prompt_answer";
-  browser_id: string;
-  answer: EventBindResult["answer"];
-}
-
 // The stop state (spec 17.3, Stop, item 2): the time of the Stop. It holds for all
 // clients until Resume.
 export interface StopState {
@@ -172,7 +153,9 @@ export function labelOk(label: string): boolean {
 }
 
 // `action` is only on an act (spec 17.3, UI state C1). `field` is the key name of a
-// `type_secret` and never its value (plan 6.2, V). An entry still holds no args.
+// `type_secret` and never its value (plan 6.2, V). An entry still holds no args. A call
+// that ended with `prompt` is `waiting` until its prompt ends, and `prompt` holds the
+// prompt id while it waits (spec 17.4, Teardown and failure, the row "Log row waiting").
 export interface CallEntry {
   id: string;
   client: string;
@@ -183,8 +166,9 @@ export interface CallEntry {
   site: string;
   started_at: number;
   ended_at: number | null;
-  status: "running" | "ok" | "error" | "lost";
+  status: "running" | "waiting" | "ok" | "error" | "lost";
   code: string | null;
+  prompt?: string;
 }
 
 export type Clients = Record<string, ClientRecord>;
@@ -192,7 +176,6 @@ type TabSets = Record<string, number[]>;
 type Popups = Record<string, string>; // The host of each tab with no group, by tab id.
 // The last tab that left the group of each client, by client (spec 17.3, New tabs, #227).
 type LeftGroup = Record<string, number>;
-export type Prompts = Record<string, PromptRecord>; // By browser id.
 // The title of each tab with a dialog mark, by tab id (spec 17.3, Dialogs, item 7). Page
 // text: only the panel shows it.
 type DialogTabs = Record<string, string>;
@@ -290,11 +273,11 @@ interface SessionItems {
   [STORAGE_KEYS.shortcut]: string;
   [STORAGE_KEYS.dialogTabs]: DialogTabs;
   [STORAGE_KEYS.tabSafety]: Record<string, TabSafety>; // M2.2, the first key with a reader.
+  [STORAGE_KEYS.grants]: KeptAnswer[]; // grants.ts (#249).
   // The other M2.2 session keys (spec 17.4, Storage). These names are written out and not as
   // [STORAGE_KEYS.x]: until the first reader lands, a search for STORAGE_KEYS.<name> must
   // find nothing, and after that it finds only readers and writers.
   site_session: SiteKeys;
-  grants: KeptAnswer[];
   declined_targets: DeclinedTargets;
   secret_attempts: SecretAttempts;
   held_downloads: HeldDownloads;

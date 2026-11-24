@@ -1396,3 +1396,27 @@ test("a refused retitle is logged, and the other groups still change", async (t)
   assert.deepEqual(titles.toSorted(), [TITLE, GONE_TITLE].toSorted());
   assert.equal(errorsLogged().length, 1);
 });
+
+// --- The hook of dropTab (#249; plan R17): a prompt and a handover end when their tab
+// leaves its set, by a close or by a leave of reconcile.
+
+test("an onTabDropped hook gets the tab id and the owner once, for a close and for a leave, and not for a tab with no owner", async (t) => {
+  const env = await bootGroups(t);
+  const drops: unknown[] = [];
+  env.mods.groupLost.onTabDropped((drop: unknown) => void drops.push(drop));
+  const closed = await open(env, "open-1");
+  const left = await open(env, "open-2");
+
+  env.chrome.closeTab(closed);
+  await flush();
+  assert.deepEqual(drops, [{ tabId: closed, owner: CLIENT }]);
+
+  dragInto(env.chrome, left, NO_GROUP);
+  await flush();
+  assert.deepEqual(drops, [{ tabId: closed, owner: CLIENT }, { tabId: left, owner: CLIENT }]);
+  assert.equal(env.chrome.tabs.state.has(left), true, "the tab stays open");
+
+  env.chrome.closeTab(left); // No longer in a set.
+  await flush();
+  assert.equal(drops.length, 2);
+});

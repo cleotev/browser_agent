@@ -3,7 +3,7 @@
 // owns Stop and Resume, so a button only sends a message. Every string goes through
 // textContent.
 
-import { button, textElement } from "./prompt_view.js";
+import { button, textElement } from "./view_parts.js";
 import type { PanelInputs, StopMessage } from "./store.js";
 import { shortcutOf } from "./store.js";
 
