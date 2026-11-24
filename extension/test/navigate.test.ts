@@ -23,6 +23,7 @@ import {
   listenerCounts,
   LOAD_READS,
   openBlank,
+  openPromptPage,
   readFixture,
   refused,
   request,
@@ -33,10 +34,12 @@ import {
   sayLists,
   QUIET_PAUSE_MS,
   tabSets,
+  TEST_SITES,
   tick,
   validateResult,
 } from "./fake_chrome.ts";
-import { answer, promptOf, responded, siteGrant } from "./prompt_kit.ts";
+import { textsOf } from "./fake_dom.ts";
+import { answer, promptOf, records, responded, siteGrant } from "./prompt_kit.ts";
 import { buttons, node, rootAt, setTrees, type Shape, TREE } from "./ax_trees.ts";
 
 const NAME = "hermes";
@@ -457,6 +460,130 @@ test("R6 the result of tab_open has no items and no more_cursor, also after a re
     page: { untrusted: true, url: REDIRECTED, title: REDIRECTED_TITLE },
     result: {},
   });
+});
+
+// --- The declined target (#256; spec 17.4, Protected actions, items 8 and 15 (6) and (7), and
+// Recorded limits, item 9; plan D33, R4). A decline on a link keeps its key in declined_targets
+// (#255), and the step `protected` of the pipeline asks for the url of a navigate with that key,
+// before the handler. The site of the target has an answer, so the step `site` passes first.
+
+const DECLINED = "https://shop.example/item/7";
+const DECLINED_SITES = [...TEST_SITES, "shop.example"];
+const ITEM_TITLE = "LBA item";
+// The fields of the prompt of a declined target and of its grant, with no id.
+const DECLINED_ASK = { kind: "protected", rules: ["declined_target"], source: "builtin", site: "shop.example" };
+
+function declineTargets(env: Env, keys = [DECLINED]) {
+  env.chrome.storage.session.data.declined_targets = keys;
+}
+
+// The flushes until `count` commands of `method` are out: the step hashes the call off the loop.
+async function sentCount(chrome: FakeChrome, method: string, count: number) {
+  for (let round = 0; round < 50 && sentAs(chrome, method).length < count; round++) await flush();
+  return sentAs(chrome, method);
+}
+
+test("HOP UC21 navigate to a declined target with a query gives declined_target with the site of the URL and sends no Page.navigate", async (t) => {
+  const { env, chrome, tabId } = await bootNav(t, { sites: DECLINED_SITES });
+  declineTargets(env);
+
+  await go(env, "nav", tabId, `${DECLINED}?ref=1`);
+
+  const asked = await responded(env, "nav");
+  assert.deepEqual({ ...promptOf(asked), id: "id" }, { id: "id", ...DECLINED_ASK });
+  assert.deepEqual(commands(chrome), [], "no Page.navigate and no other command: the step asks before the handler");
+  assert.deepEqual(
+    records(env).map(({ key, show }) => [key, show]),
+    [[`protected:${DECLINED}`, { action: "navigate", target: "shop.example/item/7", target_key: DECLINED }]],
+  );
+  const window = await openPromptPage(env);
+  const texts = textsOf(window.doc.body);
+  assert.ok(texts.includes(`${NAME} wants to open shop.example/item/7.`), texts.join(" | "));
+  assert.ok(texts.includes("You declined this before."), texts.join(" | "));
+});
+
+test("UC21 another path, another port, or another scheme of a declined target loads with no prompt", async (t) => {
+  const { env, chrome, tabId } = await bootNav(t, { sites: DECLINED_SITES });
+  declineTargets(env);
+
+  for (const [at, url] of ["https://shop.example/item/8", "https://shop.example:8443/item/7", "http://shop.example/item/7"].entries()) {
+    await go(env, `nav-${at}`, tabId, url);
+    assert.deepEqual((await sentCount(chrome, NAVIGATE, at + 1)).at(-1)!.params, { url, transitionType: "typed" }, url);
+    await finishQuiet(env, tabId, { url, title: ITEM_TITLE });
+    const response = responseTo(env.port, `nav-${at}`);
+    assert.equal(response.ok, true, `${url}: ${JSON.stringify(response.error)}`);
+    assert.equal("prompt" in response, false, url);
+    assert.equal(response.result.result.method, "direct", url);
+  }
+  assert.deepEqual(records(env), [], "no prompt");
+});
+
+test("R4 navigate to the declined target spelled https://Shop.Example./item/7 or https://shop.example/%69tem/7 gives declined_target", async (t) => {
+  const { env, chrome, tabId } = await bootNav(t, { sites: DECLINED_SITES });
+  declineTargets(env);
+
+  const prompts = [];
+  for (const [at, url] of ["https://Shop.Example./item/7", "https://shop.example/%69tem/7"].entries()) {
+    await go(env, `nav-${at}`, tabId, url);
+    prompts.push(promptOf(await responded(env, `nav-${at}`)));
+  }
+
+  for (const prompt of prompts) assert.deepEqual({ ...prompt, id: "id" }, { id: "id", ...DECLINED_ASK });
+  assert.equal(prompts[1].id, prompts[0].id, "both spellings have the one key, so the second joins the open prompt");
+  assert.deepEqual(records(env).map(({ key }) => key), [`protected:${DECLINED}`]);
+  assert.deepEqual(commands(chrome), []);
+});
+
+test("Chain UC21 a navigate request alone to a declined target gives the protected prompt with declined_target and no load, after an allow the same request loads direct with grant declined_target, and the next navigate to it asks again", async (t) => {
+  const { env, chrome, tabId } = await bootNav(t, { sites: DECLINED_SITES });
+  declineTargets(env);
+  const url = `${DECLINED}?ref=1`;
+
+  // Receives: a navigate request with a url, and the entry of declined_targets that #255 wrote.
+  env.port.deliver(request("nav-1", "navigate", { tab_id: tabId, url }));
+  const asked = await responded(env, "nav-1");
+
+  // Hands on: the protected prompt with declined_target, and no load.
+  const prompt = promptOf(asked);
+  assert.deepEqual({ ...prompt, id: "id" }, { id: "id", ...DECLINED_ASK });
+  assert.deepEqual(sentAs(chrome, NAVIGATE), []);
+
+  await answer(env, prompt.id, "allow");
+  env.port.deliver(request("nav-2", "navigate", { tab_id: tabId, url }));
+
+  assert.deepEqual((await sentCount(chrome, NAVIGATE, 1)).map(({ params }) => params), [{ url, transitionType: "typed" }]);
+  await finishQuiet(env, tabId, { url, title: ITEM_TITLE });
+  const ran = responseTo(env.port, "nav-2");
+  assert.equal(ran.ok, true, JSON.stringify(ran.error));
+  assert.deepEqual(ran.grant, DECLINED_ASK);
+  assert.deepEqual(ran.result, { tab_id: tabId, page: { untrusted: true, url, title: ITEM_TITLE }, result: { status: "complete", method: "direct" } });
+
+  // D33: an allow keeps the entry, so the next navigate to the URL asks again.
+  assert.deepEqual(env.chrome.storage.session.data.declined_targets, [DECLINED]);
+  env.port.deliver(request("nav-3", "navigate", { tab_id: tabId, url }));
+  const again = promptOf(await responded(env, "nav-3"));
+  assert.deepEqual({ ...again, id: "id" }, { id: "id", ...DECLINED_ASK });
+  assert.equal(sentAs(chrome, NAVIGATE).length, 1, "no second load");
+});
+
+test("navigate back to a declined history entry gets no declined check (recorded limit 9)", async (t) => {
+  const { env, chrome, tabId } = await bootNav(t);
+  declineTargets(env, ["https://entry.example/private"]); // The declined key of each entry of setHistory.
+  setHistory(chrome, 1, [41, 52]);
+
+  await go(env, "back", tabId, "back");
+
+  assert.deepEqual((await sentCount(chrome, ENTRY, 1)).map(({ params }) => params), [{ entryId: 41 }]);
+  await finishQuiet(env, tabId, { url: `${ENTRY_URL}&id=41`, title: ENTRY_TITLE });
+  const back = responseTo(env.port, "back");
+  assert.equal(back.ok, true, JSON.stringify(back.error));
+  assert.equal(back.result.result.method, "history");
+  assert.deepEqual(records(env), [], "no prompt");
+
+  // The same URL by navigate asks, so the entry is a declined target.
+  await go(env, "nav", tabId, `${ENTRY_URL}&id=41`);
+  const asked = promptOf(await responded(env, "nav"));
+  assert.deepEqual([asked.rules, asked.site], [["declined_target"], "entry.example"]);
 });
 
 // --- Failed load

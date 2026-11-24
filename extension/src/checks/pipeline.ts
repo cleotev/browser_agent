@@ -31,7 +31,7 @@ import type { PageHeader } from "../tab_read.js";
 import { ownedTab, pageHeader } from "../tab_read.js";
 import type { TargetNode } from "../target.js";
 import { blockCheck, refuseLanded } from "./block.js";
-import type { KeyRules } from "./protected.js";
+import type { StepOptions } from "./protected.js";
 import { protectedCheck, protectedVerdict } from "./protected.js";
 import { landedSite, siteCheck } from "./site.js";
 import { stateCheck } from "./state.js";
@@ -65,8 +65,9 @@ const STEP_TOOLS: Partial<Record<StepName, readonly string[]>> = {
   protected: ["navigate", "tab_open", "act", "secret_site"],
 };
 const TARGET_TOOLS = ["navigate", "tab_open"];
-// The steps of a target URL that a handler checks (checkTarget).
-const TARGET_STEPS: readonly StepName[] = ["block", "site", "protected"];
+// The steps of a target URL that a handler checks (checkTarget). A history entry of back and
+// forward gets no declined target check (#256; spec 17.4, Recorded limits, item 9).
+const TARGET_STEPS: readonly StepName[] = ["block", "site"];
 // secret_site reads a grant and does not end it, so the type_secret act after it passes
 // on the same grant and ends it (A2).
 const READS_ONLY = "secret_site";
@@ -190,8 +191,8 @@ export async function landedPage(call: ToolCall, tabId: number): Promise<PageHea
   return pageHeader(tab);
 }
 
-// The steps `block`, `site`, and `protected` on a URL that a handler finds, as the history
-// entry of navigate back or the href of a link click. It throws as need does.
+// The steps `block` and `site` on a URL that a handler finds, as the history entry of navigate
+// back. It throws as need does.
 export async function checkTarget(call: ToolCall, url: string): Promise<void> {
   const refusal = await runSteps({ call, tabId: tabOf(call), target: url }, TARGET_STEPS);
   if (refusal !== null) throw thrown(refusal);
@@ -201,13 +202,13 @@ export async function checkTarget(call: ToolCall, url: string): Promise<void> {
 // 9): after the aim, so a `covered` or a `stale_ref` opens no prompt, and before the first move
 // or press (A5). A blocked `href` or form `action` throws site_blocked, a match throws the
 // `protected` prompt, and a grant of the call lets it pass. A click, a double or right click,
-// a drag (both ends), and the link_click of navigate call it, and #256 passes `keyRules` for
-// the keys of a target (A25). It throws as need does.
+// a drag (both ends), the link_click of navigate, a key with a point, and Enter, Space, or a
+// type with a newline call it, the keys with `keys` (A4, A25; #256). It throws as need does.
 export async function protectedStep(
   session: CdpSession,
   call: ToolCall,
   nodes: readonly TargetNode[],
-  keyRules?: KeyRules,
+  options?: StepOptions,
 ): Promise<void> {
-  await need(call, await protectedVerdict(session, call, nodes, keyRules));
+  await need(call, await protectedVerdict(session, call, nodes, options));
 }

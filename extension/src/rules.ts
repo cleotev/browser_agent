@@ -1,9 +1,10 @@
-// The protected rules of a target (spec 17.4, Protected actions, items 1, 3, 5 to 8, and 13;
-// plan D27, D28, D30 to D32, D36, R4): pattern, sticky, r_form, r_url, and target_path, each
-// with its source. matchRules makes no Chrome call: it reads what target.ts gives, the sticky
-// ids of the tab, and the unions of the hello lists of lists.ts (the one form, R4). keepSticky
-// writes the sticky ids at each stored tree, and declinedKey is the one form of a declined
-// target (#256 reads declined_targets with it).
+// The protected rules of a target (spec 17.4, Protected actions, items 1, 3, 5 to 8, 13, and
+// 15; plan D27, D28, D30 to D33, D36, R4): pattern, sticky, r_form, r_url, target_path, and
+// declined_target, each with its source. matchRules makes no Chrome call: it reads what
+// target.ts gives, the sticky ids of the tab, the unions of the hello lists of lists.ts (the one
+// form, R4), and the declined targets. keepSticky writes the sticky ids at each stored tree, and
+// declinedKey is the one form of a declined target, by which the step of checks/protected.ts
+// and declined_target read declined_targets (#256).
 
 import type { ClientLists } from "./lists.js";
 import { highestSource, listsUnion, urlForm } from "./lists.js";
@@ -147,7 +148,8 @@ export function matchedName(info: TargetInfo, names: RuleLists["names"]): string
 }
 
 // The URLs that a click on the target can go to: the `href` of its link, and the `action` of its
-// form when it is a submit control. The block check and `target_path` read each one.
+// form when it is a submit control. The block check, `target_path`, and `declined_target` read
+// each one.
 export function targetUrls({ href, form }: TargetInfo): string[] {
   return [...(href === undefined ? [] : [href]), ...(form?.submit === true ? [form.action] : [])];
 }
@@ -164,18 +166,22 @@ export function targetUrl(info: TargetInfo): string | undefined {
 // the rule of a renamed node, and a "Buy now" of the last read asks with `pattern` alone. It has
 // the source builtin, because the set keeps no source. A target path is the `href`, and the form
 // `action` of a submit control, so a click on a field of a checkout form does not ask for that
-// address (it asks for the page address by r_url when the page is there).
-export function matchRules(info: TargetInfo, sticky: readonly NodeKey[], lists: RuleLists): RuleMatch[] {
+// address (it asks for the page address by r_url when the page is there). `declined` is the list
+// declined_targets (D33): a target URL whose declined key is in it gives declined_target with
+// the source builtin (#256).
+export function matchRules(info: TargetInfo, sticky: readonly NodeKey[], lists: RuleLists, declined: readonly string[]): RuleMatch[] {
   const patterns = patternsOf(lists.names);
   const pattern = highestSource(namesOf(info).flatMap((name) => patternSource(name, patterns) ?? []));
   const keys = [info.node, ...(info.parent === undefined ? [] : [info.parent.node])];
   const stuck = sticky.some((key) => keys.some((own) => sameKey(key, own)));
+  const urls = targetUrls(info);
   const found: [PromptRule, ErrorSource | null][] = [
     ["pattern", pattern],
     ["sticky", pattern === null && stuck ? "builtin" : null],
     ["r_form", formSource(info, lists.autocomplete)],
     ["r_url", pathSource([info.frameUrl], lists.paths)],
-    ["target_path", pathSource(targetUrls(info), lists.paths)],
+    ["target_path", pathSource(urls, lists.paths)],
+    ["declined_target", urls.some((url) => isDeclined(url, declined)) ? "builtin" : null],
   ];
   return found.flatMap(([rule, source]) => (source === null ? [] : [{ rule, source }]));
 }
@@ -200,6 +206,12 @@ export function declinedKey(url: string): string | null {
   if (form === null) return null;
   const { scheme, host, port, path } = form;
   return `${scheme}//${host}${port === "" ? "" : `:${port}`}${path}`;
+}
+
+// The declined key of a URL is in the list declined_targets (#256).
+function isDeclined(url: string, declined: readonly string[]): boolean {
+  const key = declinedKey(url);
+  return key !== null && declined.includes(key);
 }
 
 // The sticky ids of a stored tree (D32): each row whose name matches a pattern, by the frame id

@@ -1,5 +1,5 @@
 // The one reader of a target (spec 17.4, Protected actions, items 4 and 12; plan D29, D35, and
-// the J6 record of #244): for a node, its name and role in the stored tree, the `href` of its
+// the J6 record of #244): for a node, its name and role, the `href` of its
 // link, its form with the `action` and the `autocomplete` of the fields, and the URL of its
 // frame. One DOMSnapshot.captureSnapshot with no styles and no enable, in the session of the
 // node, holds the parent links, the attributes, and the backend node ids (J6: 0 to 5 ms, and a
@@ -8,6 +8,13 @@
 // module reads only the node names, types, parent links, backend node ids, attributes, and the
 // URLs of each document, and it keeps no part of the reply after it returns. The rules of
 // rules.ts and the step of checks/protected.ts read what it gives.
+//
+// The keys of #256 (spec 17.4, Protected actions, item 15): with `keys`, a field of a form
+// counts as a submit control of that form, with the `action` of the form, because Enter there
+// submits it, and the first submit control of the form, the default button that Enter clicks
+// (HTML, from general knowledge), is a second target with its own name, `formaction`, and key.
+// The names of the rules come from the stored tree, else, for a node that came after it, from
+// one read of the AX tree of the document of that node, or from the names that the caller read.
 
 import type { CdpSession } from "./cdp.js";
 import { objectOf, text } from "./dispatch.js";
@@ -15,15 +22,16 @@ import type { NodeRef } from "./locate.js";
 import type { NodeKey } from "./store.js";
 import { readTab } from "./tab_read.js";
 import { frameOf, frameSession } from "./tab_state.js";
-import { currentNode, rowOf } from "./tree.js";
+import type { NameSource, NodeName } from "./tree.js";
+import { currentNode, frameRefused, namesIn, nodesOf, rowOf } from "./tree.js";
 
 const SNAPSHOT_METHOD = "DOMSnapshot.captureSnapshot";
 
 // The form of a target. `action` is absolute: the `formaction` of the submit control, else the
 // `action` of the form, else the URL of the document. `autocomplete` holds each token of each
 // field of the form, in lower case. `submit` is true when the target is a submit control of the
-// form, and `submits` holds the backend node ids of the submit controls of the form, in page
-// order (#256 reads it for Enter in a field).
+// form, or with `keys` a field of it, and `submits` holds the backend node ids of the submit
+// controls of the form, in page order: the first is the default button of a key (#256).
 export interface TargetForm {
   action: string;
   autocomplete: string[];
@@ -37,9 +45,9 @@ export interface TargetNode extends NodeRef {
 }
 
 // `node` is the key of the target node in the sticky ids (tab_safety.ts). `name` and `role` are
-// its own, else those of `parent`. `parent` is its nearest parent with a name in the stored tree
-// (D35), for a node with no name of its own and for each point: the rules run on the hit node
-// and on that parent, so an icon with its own name inside "Buy now" still asks.
+// its own, else those of `parent`. `parent` is its nearest parent with a name in the source of
+// the names (D35), for a node with no name of its own and for each point: the rules run on the
+// hit node and on that parent, so an icon with its own name inside "Buy now" still asks.
 export interface TargetInfo {
   node: NodeKey;
   parent?: { node: NodeKey; name: string };
@@ -48,6 +56,15 @@ export interface TargetInfo {
   href?: string;
   form?: TargetForm;
   frameUrl: string;
+}
+
+// `tabUrl` is the URL of the tab, read when the caller has none. `keys` reads the node as the
+// target of Enter or Space (#256). `names` is the source of the names, in place of the stored
+// tree.
+export interface ReadOptions {
+  tabUrl?: string;
+  keys?: boolean;
+  names?: NameSource;
 }
 
 const DOCUMENT_NODE = 9;
@@ -130,15 +147,25 @@ class SnapshotDoc {
   }
 }
 
+// A node of a reply: its document and its index there. The first document of a reply is the
+// root of its session, and a later one is a frame in the same process, whose id is `frameId`.
+interface Found {
+  doc: SnapshotDoc;
+  index: number;
+  frameId?: string;
+}
+
 // The document of the reply that holds the node, with its index there.
-function findNode(reply: unknown, backendNodeId: number): { doc: SnapshotDoc; index: number; first: boolean } | undefined {
+function findNode(reply: unknown, backendNodeId: number): Found | undefined {
   const { documents, strings } = objectOf(reply);
   if (!Array.isArray(documents)) return undefined;
   const table = Array.isArray(strings) ? strings : [];
   for (const [at, entry] of documents.entries()) {
     const backends = numbers(objectOf(objectOf(entry).nodes).backendNodeId);
     const index = backends.indexOf(backendNodeId);
-    if (index >= 0) return { doc: new SnapshotDoc(table, objectOf(entry)), index, first: at === 0 };
+    if (index < 0) continue;
+    const doc = new SnapshotDoc(table, objectOf(entry));
+    return { doc, index, ...(at === 0 || doc.frameId === "" ? {} : { frameId: doc.frameId }) };
   }
   return undefined;
 }
@@ -168,11 +195,25 @@ function hrefOf(doc: SnapshotDoc, index: number): string | undefined {
   return undefined;
 }
 
+// The `type` attribute of a control, trimmed and in lower case.
+function typeOf(doc: SnapshotDoc, index: number): string {
+  return (doc.attribute(index, "type") ?? "").trim().toLowerCase();
+}
+
 // A BUTTON with the type submit or no valid type, or an INPUT with the type submit or image.
 function isSubmit(doc: SnapshotDoc, index: number): boolean {
-  const type = (doc.attribute(index, "type") ?? "").trim().toLowerCase();
+  const type = typeOf(doc, index);
   if (doc.tag(index) === "BUTTON") return type === "submit" || !BUTTON_TYPES.has(type);
   return doc.tag(index) === "INPUT" && SUBMIT_INPUTS.has(type);
+}
+
+// A field that Enter submits the form from (#256): a SELECT, a TEXTAREA, or an INPUT that is not
+// a submit control and not of a button type. A checkbox counts too, because a page can submit on
+// any key.
+function isField(doc: SnapshotDoc, index: number): boolean {
+  const tag = doc.tag(index);
+  if (!FIELDS.has(tag) || isSubmit(doc, index)) return false;
+  return tag !== "INPUT" || !BUTTON_TYPES.has(typeOf(doc, index));
 }
 
 // The forms of a document: the nearest FORM of each node, itself included, in one pass over
@@ -222,13 +263,29 @@ function controlOf(doc: SnapshotDoc, index: number): number {
   return -1;
 }
 
-// The form of the target, or undefined for a node in no form.
-function formOf(doc: SnapshotDoc, index: number): TargetForm | undefined {
+// The absolute action of a form. HTML: the `formaction` of the submit control that submits it
+// wins, and an empty action is the document URL. A field has no `formaction`.
+function actionOf(doc: SnapshotDoc, form: number, submitter: number | undefined): string {
+  const action = ((submitter === undefined ? undefined : doc.attribute(submitter, "formaction")) ?? doc.attribute(form, "action") ?? "").trim();
+  return (action === "" ? undefined : absolute(action, doc.base)) ?? doc.url;
+}
+
+// A form read: the form of the target, and with `keys` for a field, the form of its default
+// button and the index of that button, from the same pass.
+interface FormRead {
+  form: TargetForm;
+  button?: { index: number; form: TargetForm };
+}
+
+// The form of the target, or undefined for a node in no form. With `keys`, a field counts as a
+// submit control of its form (#256).
+function formOf(doc: SnapshotDoc, index: number, keys: boolean): FormRead | undefined {
   const forms = new FormMap(doc);
   const control = controlOf(doc, index);
   const form = control >= 0 ? forms.owner(control) : forms.above(index);
   if (form < 0) return undefined;
-  const submit = control >= 0 && isSubmit(doc, control);
+  const submitter = control >= 0 && isSubmit(doc, control) ? control : undefined;
+  const asField = keys && control >= 0 && isField(doc, control);
   const autocomplete: string[] = [];
   const submits: number[] = [];
   for (let at = 0; at < doc.backends.length; at++) {
@@ -239,51 +296,47 @@ function formOf(doc: SnapshotDoc, index: number): TargetForm | undefined {
     }
     if (isSubmit(doc, at)) submits.push(doc.backends[at]);
   }
-  // HTML: the `formaction` of the submit control wins, and an empty action is the document URL.
-  const action = ((submit ? doc.attribute(control, "formaction") : undefined) ?? doc.attribute(form, "action") ?? "").trim();
-  return {
-    action: (action === "" ? undefined : absolute(action, doc.base)) ?? doc.url,
-    autocomplete,
-    submit,
-    submits,
-  };
+  const own = { action: actionOf(doc, form, submitter), autocomplete, submit: submitter !== undefined || asField, submits };
+  if (!asField || submits.length === 0) return { form: own };
+  const first = doc.backends.indexOf(submits[0]);
+  return { form: own, button: { index: first, form: { ...own, action: actionOf(doc, form, first), submit: true } } };
 }
 
 // The URL of the frame of the node: the tab URL for the top document of the top session, else
 // the URL of its frame in the frame map, or the tab URL for a frame that the map does not have
-// (it is then on the top site, spec 17.4, Site permission, item 11 (4)). The first document of
-// a reply is the root of its session, and a later one is a frame in the same process.
-function frameUrlOf(tabId: number, node: NodeRef, found: { doc: SnapshotDoc; first: boolean } | undefined, tabUrl: string): string {
-  const inProcess = found !== undefined && !found.first ? found.doc.frameId : undefined;
-  const frameId = inProcess || (node.sessionId === undefined ? undefined : frameSession(tabId, node.sessionId)?.frameId);
+// (it is then on the top site, spec 17.4, Site permission, item 11 (4)).
+function frameUrlOf(tabId: number, node: NodeRef, found: Found | undefined, tabUrl: string): string {
+  const frameId = found?.frameId ?? (node.sessionId === undefined ? undefined : frameSession(tabId, node.sessionId)?.frameId);
   const url = frameId === undefined ? undefined : frameOf(tabId, frameId)?.url;
   return url || tabUrl;
 }
 
-// The nearest parent of the node with a name in the stored tree, up to the document, whose name
-// is the page title and does not count.
+// The nearest parent of the node with a name in the source, up to the document, whose name is
+// the page title and does not count.
 function namedParent(
   tabId: number,
   node: NodeRef,
   { doc, index }: { doc: SnapshotDoc; index: number },
-): { node: NodeKey; name: string; role: string } | undefined {
+  names: NameSource,
+): (NodeName & { node: NodeKey }) | undefined {
   for (let at = doc.parent(index); at >= 0 && doc.types[at] !== DOCUMENT_NODE; at = doc.parent(at)) {
-    const parent = currentNode(tabId, node.sessionId, doc.backends[at]);
+    const parent = names(node.sessionId, doc.backends[at]);
     if (parent !== undefined && hasName(parent)) return { ...parent, node: nodeKey(tabId, node.sessionId, doc.backends[at]) };
   }
   return undefined;
 }
 
-// The name of the target (D35): its own name in the stored tree, else the name of its nearest
-// parent with a name there. A point gets that parent also when the hit node has a name.
+// The name of the target (D35): its own name in the source, else the name of its nearest parent
+// with a name there. A point gets that parent also when the hit node has a name.
 function nameOf(
   tabId: number,
   node: TargetNode,
   found: { doc: SnapshotDoc; index: number } | undefined,
+  names: NameSource,
 ): Pick<TargetInfo, "name" | "role" | "parent"> {
-  const own = currentNode(tabId, node.sessionId, node.backendNodeId);
+  const own = names(node.sessionId, node.backendNodeId);
   const named = hasName(own);
-  const parent = found === undefined || (named && node.point !== true) ? undefined : namedParent(tabId, node, found);
+  const parent = found === undefined || (named && node.point !== true) ? undefined : namedParent(tabId, node, found, names);
   const shown = named || parent === undefined ? own : parent;
   return {
     name: shown?.name ?? "",
@@ -292,19 +345,39 @@ function nameOf(
   };
 }
 
-// The reader (D29). The `href` of the DOM comes first, because the snapshot is of the moment of
-// the input and the stored row is of the last read, and the `url` of the row of the node is the
-// fallback. A node that the snapshot does not hold, as one that left the page, has no form.
-// `tabUrl` is the URL of the tab, read when the caller has none.
-export async function readTarget(session: CdpSession, tabId: number, node: TargetNode, tabUrl?: string): Promise<TargetInfo> {
-  const [reply, url] = await Promise.all([
-    session.send<unknown>(tabId, SNAPSHOT_METHOD, { computedStyles: [] }, node.sessionId),
-    tabUrl ?? readTab(tabId).then((tab) => tab.url ?? ""),
-  ]);
-  const found = findNode(reply, node.backendNodeId);
-  const { name, role, parent } = nameOf(tabId, node, found);
+// The source of the names when the caller gives none (#256): the stored tree, when it holds each
+// node that the rules read by name, or the snapshot does not hold the node. Else a node came
+// after the stored tree, and one Accessibility.getFullAXTree of its document gives the names of
+// the page now: in its session, with the `frameId` of a later document of the snapshot, which is
+// a frame in the same process. Chrome can refuse that frame (#164 item 3), and then the stored
+// tree gives the names, as a page read leaves that frame out. Any other failure fails the call
+// before the input.
+async function namesFor(session: CdpSession, tabId: number, nodes: readonly NodeRef[], found: Found | undefined): Promise<NameSource> {
+  const stored: NameSource = (sessionId, backendNodeId) => currentNode(tabId, sessionId, backendNodeId);
+  if (found === undefined || nodes.every(({ sessionId, backendNodeId }) => stored(sessionId, backendNodeId) !== undefined)) return stored;
+  const { sessionId } = nodes[0];
+  const { frameId } = found;
+  try {
+    return namesIn([{ sessionId, nodes: await nodesOf(session, tabId, sessionId, frameId === undefined ? undefined : { frameId }) }]);
+  } catch (thrown) {
+    if (frameId !== undefined && frameRefused(thrown)) return stored;
+    throw thrown;
+  }
+}
+
+// What the reader gives for one node of a snapshot. The `href` of the DOM comes first, because
+// the snapshot is of the moment of the input and the stored row is of the last read, and the
+// `url` of the row of the node is the fallback.
+function infoOf(
+  tabId: number,
+  node: TargetNode,
+  found: Found | undefined,
+  form: TargetForm | undefined,
+  tabUrl: string,
+  names: NameSource,
+): TargetInfo {
+  const { name, role, parent } = nameOf(tabId, node, found, names);
   const href = (found === undefined ? undefined : hrefOf(found.doc, found.index)) ?? rowOf(tabId, node.sessionId, node.backendNodeId)?.url;
-  const form = found === undefined ? undefined : formOf(found.doc, found.index);
   return {
     node: nodeKey(tabId, node.sessionId, node.backendNodeId),
     ...(parent === undefined ? {} : { parent }),
@@ -312,6 +385,35 @@ export async function readTarget(session: CdpSession, tabId: number, node: Targe
     role,
     ...(href === undefined ? {} : { href }),
     ...(form === undefined ? {} : { form }),
-    frameUrl: frameUrlOf(tabId, node, found, url),
+    frameUrl: frameUrlOf(tabId, node, found, tabUrl),
   };
+}
+
+// The reader (D29): one snapshot for the node. The first target is the node. With `keys`, the
+// default button of the form of a field follows it. A node that the snapshot does not hold, as
+// one that left the page, has no form.
+export async function readTargets(
+  session: CdpSession,
+  tabId: number,
+  node: TargetNode,
+  { tabUrl, keys = false, names }: ReadOptions = {},
+): Promise<TargetInfo[]> {
+  const [reply, url] = await Promise.all([
+    session.send<unknown>(tabId, SNAPSHOT_METHOD, { computedStyles: [] }, node.sessionId),
+    tabUrl ?? readTab(tabId).then((tab) => tab.url ?? ""),
+  ]);
+  const found = findNode(reply, node.backendNodeId);
+  const read = found === undefined ? undefined : formOf(found.doc, found.index, keys);
+  // The default button is in the document and the session of the field.
+  const button =
+    found === undefined || read?.button === undefined
+      ? undefined
+      : {
+          node: { ...(node.sessionId === undefined ? {} : { sessionId: node.sessionId }), backendNodeId: found.doc.backends[read.button.index] },
+          at: { ...found, index: read.button.index },
+          form: read.button.form,
+        };
+  const source = names ?? (await namesFor(session, tabId, button === undefined ? [node] : [node, button.node], found));
+  const own = infoOf(tabId, node, found, read?.form, url, source);
+  return button === undefined ? [own] : [own, infoOf(tabId, button.node, button.at, button.form, url, source)];
 }
