@@ -87,6 +87,30 @@ func TestMaskStepEscapes(t *testing.T) {
 	}
 }
 
+// TestMaskStepBrowserEscapes: a browser escapes other bytes than Go does, so the
+// forms of a GET form, of encodeURIComponent, and of the URL parser are replaced too.
+func TestMaskStepBrowserEscapes(t *testing.T) {
+	const value = "Pa~ss wo!rd*1"
+	step := maskStep([]string{value})
+	for _, s := range []string{
+		"http://a.example/?q=Pa%7Ess+wo%21rd*1&r=1",     // A form with the method GET.
+		"http://a.example/?q=Pa~ss%20wo!rd*1&r=1",       // encodeURIComponent.
+		"http://a.example/x/Pa~ss%20wo!rd*1?r=1",        // The URL parser in a path.
+		"http://a.example/?q=Pa%7Ess%2Bwo%21rd%2A1&r=1", // Not a form of the value.
+	} {
+		got := step(nil, true, s)
+		if strings.Contains(s, "%2B") {
+			if got != s {
+				t.Errorf("step(%q) = %q, want it unchanged", s, got)
+			}
+			continue
+		}
+		if strings.Contains(got, "rd") {
+			t.Errorf("step(%q) = %q, want the value replaced", s, got)
+		}
+	}
+}
+
 // TestMaskStepLongestFirst: a value that holds another sent value leaves no part.
 func TestMaskStepLongestFirst(t *testing.T) {
 	step := maskStep([]string{"abcdef", "abcdefgh-ij"})

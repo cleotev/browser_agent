@@ -88,12 +88,23 @@ func (d *Daemon) typeSecret(ctx context.Context, tab int, a actTarget, raw json.
 	}
 	rec.Site = top
 	cdp := first.Reply.Envelope.CDP
+	stepEnd := func(e proto.Error) toolOutcome {
+		r := Reply{Envelope: proto.NewResponseError(first.Reply.Envelope.ID, e), Browser: first.Reply.Browser}
+		r.Envelope.CDP = cdp
+		return toolOutcome{Reply: r}
+	}
+	// A client that dropped the call during step 1 gets no value typed: the file is
+	// not read and step 2 is not sent.
+	if ctx.Err() != nil {
+		return stepEnd(callCancelled())
+	}
+	// A join of step 1 reads the file and sends its own act, so its outcome counts
+	// for the loop breaker unless step 2 is a join too (sendStep sets NoCount again).
+	rec.NoCount = false
 
 	value, err := lookupSecret(d.cfg.Settings.SecretsFile, top, frame, a.Field)
 	if err != nil {
-		r := Reply{Envelope: proto.NewResponseError(first.Reply.Envelope.ID, secretRefusal(err)), Browser: first.Reply.Browser}
-		r.Envelope.CDP = cdp
-		return toolOutcome{Reply: r}
+		return stepEnd(secretRefusal(err))
 	}
 	d.keepSent(value)
 	act := withSecret(withQuietMS(raw, d.cfg.Settings.QuietMS), secretArg{Site: top, Value: value})
@@ -205,14 +216,14 @@ func (d *Daemon) sentSteps() []pageStep {
 }
 
 // maskStep returns the step that replaces each of values with *** in a string. In a
-// URL it also replaces the forms of url.QueryEscape and url.PathEscape, as a form
-// with the method GET or a link puts a typed value there. The longest form goes
-// first, so a value that holds another value leaves no part of itself.
+// URL it also replaces the escaped forms of urlForms, as a form with the method GET,
+// a script, or a link puts a typed value there. The longest form goes first, so a
+// value that holds another value leaves no part of itself.
 func maskStep(values []string) pageStep {
 	inURL := slices.Clone(values)
 	for _, v := range values {
-		for _, form := range []string{url.QueryEscape(v), url.PathEscape(v)} {
-			if form != v {
+		for _, form := range urlForms(v) {
+			if form != v && !slices.Contains(inURL, form) {
 				inURL = append(inURL, form)
 			}
 		}
@@ -230,4 +241,60 @@ func maskStep(values []string) pageStep {
 		}
 		return s
 	}
+}
+
+// urlForms returns the escaped forms of v that a URL can hold. Go and a browser
+// escape different bytes: a form with the method GET keeps * and escapes ~, and
+// encodeURIComponent keeps ! ~ * ' ( ). So the list has url.QueryEscape and
+// url.PathEscape, the form encoding (application/x-www-form-urlencoded), the form of
+// encodeURIComponent, and the forms of the URL parser in a query and in a path (from
+// general knowledge of the WHATWG URL standard, not tested live).
+func urlForms(v string) []string {
+	return []string{
+		url.QueryEscape(v),
+		url.PathEscape(v),
+		escapeExcept(v, "*-._", true),
+		escapeExcept(v, "-_.!~*'()", false),
+		escapeOnly(v, " \"#<>'"),
+		escapeOnly(v, " \"#<>?^`{}"),
+	}
+}
+
+const upperHex = "0123456789ABCDEF"
+
+// escapeExcept returns v with each byte escaped as %XX but the ASCII letters, the
+// digits, and the bytes of keep. spacePlus writes a space as +.
+func escapeExcept(v, keep string, spacePlus bool) string {
+	var b strings.Builder
+	for i := range len(v) {
+		c := v[i]
+		switch {
+		case 'a' <= c && c <= 'z', 'A' <= c && c <= 'Z', '0' <= c && c <= '9', strings.IndexByte(keep, c) >= 0:
+			b.WriteByte(c)
+		case c == ' ' && spacePlus:
+			b.WriteByte('+')
+		default:
+			b.WriteByte('%')
+			b.WriteByte(upperHex[c>>4])
+			b.WriteByte(upperHex[c&15])
+		}
+	}
+	return b.String()
+}
+
+// escapeOnly returns v with each control byte, each byte that is not ASCII, and each
+// byte of set escaped as %XX.
+func escapeOnly(v, set string) string {
+	var b strings.Builder
+	for i := range len(v) {
+		c := v[i]
+		if c < 0x20 || c >= 0x7F || strings.IndexByte(set, c) >= 0 {
+			b.WriteByte('%')
+			b.WriteByte(upperHex[c>>4])
+			b.WriteByte(upperHex[c&15])
+			continue
+		}
+		b.WriteByte(c)
+	}
+	return b.String()
 }

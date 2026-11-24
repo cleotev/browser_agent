@@ -105,9 +105,10 @@ func read(path string) ([]byte, error) {
 	return data, nil
 }
 
-// find runs the rules 3 to 5 of Lookup on the sections of a file.
+// find runs the rules 3 to 5 of Lookup on the sections of a file. field loses the
+// spaces at its two ends, as a key of the file does.
 func find(sections []section, site, field string) (string, error) {
-	key := lowerASCII(field)
+	key := lowerASCII(trim(field))
 	matched, elsewhere := false, false
 	for _, s := range sections {
 		value, ok := s.values[key]

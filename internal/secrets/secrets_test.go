@@ -89,6 +89,13 @@ func TestLookupFirstMatch(t *testing.T) {
 	wantLookup(t, writeSecrets(t, empty, 0o700, 0o600), "example.com", "example.com", "Password", "", ErrNotFound)
 }
 
+// TestLookupFieldSpaces: a field with spaces at its ends matches the key of the file,
+// which loses them too.
+func TestLookupFieldSpaces(t *testing.T) {
+	path := writeSecrets(t, sampleFile, 0o700, 0o600)
+	wantLookup(t, path, "example.com", "example.com", " Password ", testValue, nil)
+}
+
 // TestLookupNotASCIIHeading: a heading that is not ASCII matches no site, also not
 // its xn-- form, and it counts as another section for the mismatch (ruling R4).
 func TestLookupNotASCIIHeading(t *testing.T) {
