@@ -53,10 +53,13 @@ type browserHeader struct {
 // before Text, because a model reads it before a long text. A false value is left out,
 // and a value of another type fails the decode, so it cannot carry text. An empty
 // Items or Matches stays [], because an empty read is an answer (UC38).
+// InjectionMatch is the match of the detector, and only the daemon sets it (D67):
+// readSuccess clears the value of the browser before the scan.
 type pageBlock struct {
 	Untrusted       bool        `json:"untrusted"`
 	URL             string      `json:"url"`
 	Title           string      `json:"title"`
+	InjectionMatch  string      `json:"injection_match,omitempty"`
 	SkippedEditable bool        `json:"skipped_editable,omitempty"`
 	Text            *string     `json:"text,omitempty"`
 	Items           []pageItem  `json:"items,omitzero"`
@@ -91,13 +94,16 @@ type pageDialog struct {
 }
 
 // successBlock is the text block of a success. Events is the first field, because
-// a model reads it before the page.
+// a model reads it before the page. InjectionSuspected is a tool field beside the
+// header, before the page, for the same reason, and false is left out (spec 17.4,
+// Injection, modes, categories, item 1).
 type successBlock struct {
-	Events  []modelEvent    `json:"events"`
-	Browser browserHeader   `json:"browser"`
-	TabID   *int            `json:"tab_id,omitempty"`
-	Page    *pageBlock      `json:"page,omitempty"`
-	Result  json.RawMessage `json:"result"`
+	Events             []modelEvent    `json:"events"`
+	Browser            browserHeader   `json:"browser"`
+	TabID              *int            `json:"tab_id,omitempty"`
+	InjectionSuspected bool            `json:"injection_suspected,omitempty"`
+	Page               *pageBlock      `json:"page,omitempty"`
+	Result             json.RawMessage `json:"result"`
 }
 
 // failureBlock is the text block of a failure. Events is the first field. Browser is
@@ -117,24 +123,29 @@ type failureBlock struct {
 
 // innerResult is the part of a successful Reply that the block uses. browser_id,
 // the flat browser_status fields, and cdp have no field here, so they cannot pass.
-// image is the PNG that readSuccess took out of a screenshot result.
+// image is the PNG that readSuccess took out of a screenshot result, and hits are
+// the pages that the detector marked.
 type innerResult struct {
 	TabID  *int            `json:"tab_id"`
 	Page   *pageBlock      `json:"page"`
 	Result json.RawMessage `json:"result"`
 	image  []byte
+	hits   []injectionHit
 }
 
-// composeArgs is what compose needs besides the outcome. Tool selects the hint and
-// the image block, and Screenshots selects the canvas hint.
+// composeArgs is what compose needs besides the outcome. Tool selects the hint, the
+// image block, and the tabs of tab_list, and Screenshots selects the canvas hint.
+// Steps run on each page string before the detector (see eachPageString).
 type composeArgs struct {
 	Tool        string
 	Host        string
 	Screenshots bool
+	Steps       []pageStep
 }
 
 // composed is what the call record and the MCP result need from a result. Image is
-// the PNG of a screenshot, for the image block after the text block.
+// the PNG of a screenshot, for the image block after the text block. Hits are the
+// tabs that get set_tab_mode before the result returns.
 type composed struct {
 	Code   proto.ErrorCode
 	CDP    []string
@@ -142,6 +153,7 @@ type composed struct {
 	URL    string
 	Masked bool
 	Image  []byte
+	Hits   []injectionHit
 }
 
 // hostName is the host key of the browser header.
@@ -176,7 +188,8 @@ func failureHeader(b *Browser, host string) *browserHeader {
 // a screenshot one image block after it (D28). tool is "" for a call that the daemon
 // refused before any handler. It empties the event queue into the block, unless ctx
 // ended, because the client drops that result and the events would be lost. It
-// fills the call record, so a handler does not.
+// fills the call record, so a handler does not. A page that the detector marked
+// gets set_tab_mode before the result returns, also for a cancelled call.
 func (d *Daemon) respond(ctx context.Context, tool string, o toolOutcome) *mcp.CallToolResult {
 	var events []proto.Envelope
 	if ctx.Err() == nil {
@@ -184,6 +197,9 @@ func (d *Daemon) respond(ctx context.Context, tool string, o toolOutcome) *mcp.C
 	}
 	rec := callFrom(ctx)
 	block, sum := compose(o, events, composeArgs{Tool: tool, Host: hostName(), Screenshots: d.cfg.Settings.Screenshots})
+	if len(sum.Hits) > 0 {
+		d.markTabs(o.Reply.Browser.ID, sum.Hits) // Only a success has hits, and it has a browser.
+	}
 	rec.Code, rec.CDP, rec.Method, rec.Masked = sum.Code, sum.CDP, sum.Method, sum.Masked
 	if sum.URL != "" {
 		rec.URL = sum.URL
@@ -224,13 +240,14 @@ func compose(o toolOutcome, events []proto.Envelope, v composeArgs) ([]byte, com
 		if inner.Page != nil {
 			sum.URL = inner.Page.URL
 		}
-		sum.Image = inner.image
+		sum.Image, sum.Hits = inner.image, inner.hits
 		value = successBlock{
-			Events:  list,
-			Browser: browserHeaderOf(o.Reply.Browser, v.Host),
-			TabID:   inner.TabID,
-			Page:    inner.Page,
-			Result:  inner.Result,
+			Events:             list,
+			Browser:            browserHeaderOf(o.Reply.Browser, v.Host),
+			TabID:              inner.TabID,
+			InjectionSuspected: len(inner.hits) > 0,
+			Page:               inner.Page,
+			Result:             inner.Result,
 		}
 	}
 	// These values always encode. A result from the browser passed a decode with one
@@ -282,6 +299,10 @@ func goodFailurePage(code proto.ErrorCode, p proto.FailurePage) bool {
 	return false
 }
 
+// goodPage reports whether p keeps the wire contract of a page: untrusted, and
+// skipped_editable only with a text.
+func goodPage(p *pageBlock) bool { return p.Untrusted && !(p.SkippedEditable && p.Text == nil) }
+
 // readSuccess returns the checked inner result of o. It reports false if o breaks
 // the wire contract.
 func readSuccess(o toolOutcome, v composeArgs) (innerResult, bool) {
@@ -296,17 +317,14 @@ func readSuccess(o toolOutcome, v composeArgs) (innerResult, bool) {
 	if inner.TabID != nil && *inner.TabID < 0 {
 		return innerResult{}, false
 	}
-	if inner.Page != nil && (inner.TabID == nil || !inner.Page.Untrusted) {
-		return innerResult{}, false
-	}
-	if inner.Page != nil && inner.Page.SkippedEditable && inner.Page.Text == nil {
+	if inner.Page != nil && (inner.TabID == nil || !goodPage(inner.Page)) {
 		return innerResult{}, false
 	}
 	if o.Result != nil {
 		inner.Result = o.Result
 	}
 	fields, ok := cleanResult(inner.Result)
-	if !ok {
+	if !ok || !scanPages(&inner, fields, v) {
 		return innerResult{}, false
 	}
 	if v.Tool == "screenshot" {
@@ -323,7 +341,8 @@ func readSuccess(o toolOutcome, v composeArgs) (innerResult, bool) {
 
 // cleanResult returns the keys of raw that the model may see. Absent and null give
 // no keys. It reports false if raw is not an object. masked goes only to the audit
-// line (D29), and hint is a key of the daemon, so the browser cannot set either.
+// line (D29), and hint and the two keys of the detector are keys of the daemon (D67),
+// so the browser cannot set any of them.
 func cleanResult(raw json.RawMessage) (map[string]json.RawMessage, bool) {
 	var fields map[string]json.RawMessage
 	if len(raw) > 0 && json.Unmarshal(raw, &fields) != nil {
@@ -332,10 +351,116 @@ func cleanResult(raw json.RawMessage) (map[string]json.RawMessage, bool) {
 	if fields == nil {
 		fields = map[string]json.RawMessage{}
 	}
-	for _, key := range []string{"cdp", "browser_id", "masked", "hint"} {
+	for _, key := range []string{"cdp", "browser_id", "masked", "hint", "injection_suspected", "injection_match"} {
 		delete(fields, key)
 	}
 	return fields, true
+}
+
+// listTab is one tab of a tab_list result. Its page is a page block, so the walk
+// reaches its strings.
+type listTab struct {
+	TabID *int       `json:"tab_id"`
+	Page  *pageBlock `json:"page"`
+}
+
+// scanPages runs the walk over the pages of a result: the page of inner, and for
+// tab_list the page of each tab in fields, which it encodes again. A tab page is a
+// page block, so a key that the schema does not name drops out, as it does for the
+// top page. It first clears the injection_match of each page, so the browser cannot
+// set it. It keeps the hits of the detector in inner, one for each marked page, with
+// the tab of that page. It reports false if the tabs of a tab_list break the wire
+// contract, so no tab passes unscanned.
+func scanPages(inner *innerResult, fields map[string]json.RawMessage, v composeArgs) bool {
+	var pages []*pageBlock
+	var tabIDs []int
+	if inner.Page != nil { // readSuccess checked that a page has a tab.
+		pages, tabIDs = append(pages, inner.Page), append(tabIDs, *inner.TabID)
+	}
+	var tabs []listTab
+	raw, listed := fields["tabs"]
+	listed = listed && v.Tool == "tab_list"
+	if listed {
+		if json.Unmarshal(raw, &tabs) != nil {
+			return false
+		}
+		for _, tab := range tabs {
+			if tab.TabID == nil || *tab.TabID < 0 || tab.Page == nil || !goodPage(tab.Page) {
+				return false
+			}
+			pages, tabIDs = append(pages, tab.Page), append(tabIDs, *tab.TabID)
+		}
+	}
+	for _, p := range pages {
+		p.InjectionMatch = ""
+	}
+	eachPageString(pages, append(slices.Clip(v.Steps), detectStep)...)
+	for i, p := range pages {
+		if p.InjectionMatch != "" {
+			inner.hits = append(inner.hits, injectionHit{TabID: tabIDs[i], Match: p.InjectionMatch})
+		}
+	}
+	if listed {
+		fields["tabs"], _ = proto.EncodeValue(tabs) // These values always encode.
+	}
+	return true
+}
+
+// pageStep is one step of the walk over the page strings of a result. It gets the
+// page of the string, whether the string is a URL, and the string, and it returns
+// the string to keep.
+type pageStep func(p *pageBlock, url bool, s string) string
+
+// eachPageString is the one walk over the page strings of a result (ruling R7 (2)).
+// For each page it visits, in this order: url, title, text, the name and the value
+// of each item, the name of each match, and the message and the default prompt of
+// the dialog. It gives each string to each step in turn, and each step sees each
+// string, also after a hit of the detector. The detector is the last step, so a
+// step before it, such as the secret step of #258, changes what it scans.
+func eachPageString(pages []*pageBlock, steps ...pageStep) {
+	for _, p := range pages {
+		visit := func(url bool, s *string) {
+			for _, step := range steps {
+				*s = step(p, url, *s)
+			}
+		}
+		visit(true, &p.URL)
+		visit(false, &p.Title)
+		if p.Text != nil {
+			visit(false, p.Text)
+		}
+		for i := range p.Items {
+			visit(false, &p.Items[i].Name)
+			if p.Items[i].Value != nil {
+				visit(false, p.Items[i].Value)
+			}
+		}
+		for i := range p.Matches {
+			visit(false, &p.Matches[i].Name)
+		}
+		if p.Dialog != nil {
+			visit(false, &p.Dialog.Message)
+			if p.Dialog.DefaultPrompt != nil {
+				visit(false, p.Dialog.DefaultPrompt)
+			}
+		}
+	}
+}
+
+// detectStep is the step of the detector. It keeps the first hit of each page in
+// the injection_match of that page, and it changes no string.
+func detectStep(p *pageBlock, url bool, s string) string {
+	if p.InjectionMatch != "" {
+		return s
+	}
+	find := detect
+	if url {
+		find = detectURL
+	}
+	if m, ok := find(s); ok {
+		p.InjectionMatch = m
+	}
+	return s
 }
 
 // takeImage removes data from the fields of a screenshot result and returns the PNG

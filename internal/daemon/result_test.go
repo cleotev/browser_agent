@@ -385,7 +385,7 @@ func TestComposeMatchesFixtures(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			block, sum := compose(okOutcome(t, string(raw)), []proto.Envelope{detachEvent(12)}, composeArgs{Host: "h"})
+			block, sum := compose(okOutcome(t, string(raw)), []proto.Envelope{detachEvent(12)}, composeArgs{Tool: tool, Host: "h"})
 			if sum.Code != "" {
 				t.Fatalf("failure: %s", block)
 			}
