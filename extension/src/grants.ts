@@ -9,6 +9,7 @@
 
 import type { Grant, PromptKind, ProtocolError } from "./proto.js";
 import type { PromptRecord } from "./prompts.js";
+import { ruleFields } from "./prompts.js";
 import type { KeptAnswer } from "./store.js";
 import { STORAGE_KEYS, changeSession } from "./store.js";
 
@@ -52,31 +53,31 @@ export function keepAnswers(added: KeptAnswer[]): Promise<void> {
   ]).then(() => undefined);
 }
 
+// The entries that `goes` matches leave the list. With none, nothing is written.
+function dropWhere(goes: (entry: KeptAnswer) => boolean): Promise<void> {
+  return changeEntries((entries) => {
+    const left = entries.filter((entry) => !goes(entry));
+    return left.length === entries.length ? entries : left;
+  }).then(() => undefined);
+}
+
 // The grants that a call used end with its response. A kept decline stays.
 export function endGrants(used: readonly KeptAnswer[]): Promise<void> {
   if (used.length === 0) return Promise.resolve();
-  return changeEntries((entries) => {
-    const left = entries.filter(
-      (entry) => entry.error !== undefined || !used.some((one) => sameCall(one, entry)),
-    );
-    return left.length === entries.length ? entries : left;
-  }).then(() => undefined);
+  return dropWhere((entry) => entry.error === undefined && used.some((one) => sameCall(one, entry)));
 }
 
 export function dropClientGrants(client: string): Promise<void> {
-  return changeEntries((entries) => {
-    const left = entries.filter((entry) => entry.client !== client);
-    return left.length === entries.length ? entries : left;
-  }).then(() => undefined);
+  return dropWhere((entry) => entry.client === client);
 }
 
 export function dropAllGrants(): Promise<void> {
-  return changeEntries((entries) => (entries.length === 0 ? entries : [])).then(() => undefined);
+  return dropWhere(() => true);
 }
 
 // The `grant` of a response: the prompt fields with no id.
-export function grantOf({ kind, rules, source, site }: KeptAnswer): Grant {
-  return { kind, rules, source, ...(site === undefined ? {} : { site }) } as Grant;
+export function grantOf(entry: KeptAnswer): Grant {
+  return ruleFields(entry) as Grant;
 }
 
 // One entry for each waiter with a call: a grant with an optional pick, or a kept decline
@@ -86,22 +87,8 @@ export function keptFor(
   now: number,
   extra: { pick?: number; error?: ProtocolError },
 ): KeptAnswer[] {
-  const { key, rules, source, site } = record;
+  const fields = { ...ruleFields(record), kind: record.kind as PromptKind };
   return record.waiters.flatMap(({ client, call }) =>
-    call === undefined
-      ? []
-      : [
-          {
-            client,
-            key,
-            call,
-            until: now + KEEP_MS,
-            kind: record.kind as PromptKind,
-            rules,
-            source,
-            ...(site === undefined ? {} : { site }),
-            ...extra,
-          },
-        ],
+    call === undefined ? [] : [{ client, key: record.key, call, until: now + KEEP_MS, ...fields, ...extra }],
   );
 }

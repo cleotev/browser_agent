@@ -1,7 +1,7 @@
 // The generic parts of the extension pages: a text element, a button, a row of buttons, a
-// block, a cut of page text, the category names, and a row of a dl (moved from
-// prompt_view.ts by #249, so that the table of views there imports the views of #250 with
-// no import cycle). All page and client strings go through textContent.
+// block, a cut of page text, the category names, a row of a dl, and the painter of an area.
+// They are apart from prompt_view.ts, so that the table of views there imports the views of
+// #250 with no import cycle. All page and client strings go through textContent.
 
 import type { Category } from "./proto.js";
 
@@ -67,4 +67,17 @@ export function termRow(doc: Document, term: string, value: string | HTMLElement
   const element = doc.createElement("div");
   element.append(textElement(doc, "dt", term), typeof value === "string" ? textElement(doc, "dd", value) : value);
   return element;
+}
+
+// An area changes only when its content does. The ring changes twice for each call, a
+// rebuilt button drops a press that spans the repaint, a rebuilt prompt starts its press
+// delay again (plan R8), and a rebuilt scroller loses its place.
+export function areaPainter<T>(area: HTMLElement, build: (value: T) => HTMLElement[]): (value: T) => void {
+  let shown: string | undefined;
+  return (value) => {
+    const next = JSON.stringify(value);
+    if (next === shown) return;
+    shown = next;
+    area.replaceChildren(...build(value));
+  };
 }

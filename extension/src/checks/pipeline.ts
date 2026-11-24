@@ -25,7 +25,6 @@ import { askPrompt } from "../prompt_router.js";
 import type { FailureDialog, FailurePage, ProtocolError } from "../proto.js";
 import type { Ask } from "../prompts.js";
 import { callHash, promptKey } from "../prompts.js";
-import type { KeptAnswer } from "../store.js";
 import { getTabs, isStopped } from "../store.js";
 import { blockCheck } from "./block.js";
 import { protectedCheck } from "./protected.js";
@@ -51,14 +50,15 @@ export type Check = (context: CheckContext) => Promise<Verdict>;
 export const STEP_ORDER = ["owner", "stop", "state", "dialog", "block", "guard", "site", "protected"] as const;
 export type StepName = (typeof STEP_ORDER)[number];
 
-// A request with no tab, such as tab_open, meets only the steps that need none.
-const TAB_STEPS: readonly StepName[] = ["owner", "state", "dialog", "guard"];
-// The guard of M2.1 holds for act until #264 (spec 17.3, Guard), and for the inner
-// secret_site of #259, which takes the steps of an act (spec 17.4, Secrets).
-const GUARD_TOOLS = ["act", "secret_site"];
-// The protected step also runs for the inner secret_site of #259, which takes the steps of
-// an act. No other tool joins this list.
-const PROTECTED_TOOLS = ["navigate", "tab_open", "act", "secret_site"];
+// A request with no tab, such as tab_open, skips these steps.
+const NEEDS_TAB: readonly StepName[] = ["owner", "state", "dialog", "guard"];
+// The steps that run only for some tools. The guard of M2.1 holds until #264 (spec 17.3,
+// Guard). The inner secret_site of #259 takes the steps of an act (spec 17.4, Secrets), and
+// no other tool joins these lists.
+const STEP_TOOLS: Partial<Record<StepName, readonly string[]>> = {
+  guard: ["act", "secret_site"],
+  protected: ["navigate", "tab_open", "act", "secret_site"],
+};
 const TARGET_TOOLS = ["navigate", "tab_open"];
 // The steps of a target URL that a handler checks (checkTarget).
 const TARGET_STEPS: readonly StepName[] = ["block", "site", "protected"];
@@ -100,10 +100,8 @@ export const steps: Record<StepName, Check> = {
 };
 
 function applies(name: StepName, { call, tabId }: CheckContext): boolean {
-  if (tabId === null && TAB_STEPS.includes(name)) return false;
-  if (name === "guard") return GUARD_TOOLS.includes(call.tool);
-  if (name === "protected") return PROTECTED_TOOLS.includes(call.tool);
-  return true;
+  if (tabId === null && NEEDS_TAB.includes(name)) return false;
+  return STEP_TOOLS[name]?.includes(call.tool) ?? true;
 }
 
 function targetOf({ tool, args }: ToolCall): string | undefined {
@@ -115,16 +113,26 @@ function tabOf({ args }: ToolCall): number | null {
   return Number.isInteger(args.tab_id) ? (args.tab_id as number) : null;
 }
 
+// The hash of each call, once: a call can ask in a step and again in its handler.
+const hashes = new WeakMap<ToolCall, Promise<string>>();
+
+function hashOf(call: ToolCall): Promise<string> {
+  let hash = hashes.get(call);
+  if (hash === undefined) {
+    hash = callHash(call);
+    hashes.set(call, hash);
+  }
+  return hash;
+}
+
 // A grant lets the check pass, and the call keeps it for its response. A kept decline ends
 // the request with its error and `grant` (R14). With neither, the prompt of the key opens,
-// or the request joins it. The prompt chain looks up the kept answer again, so an answer
-// that lands between the first lookup and the open gives its kept answer here.
+// or the request joins it. The first lookup here spares the prompt chain for a call that
+// passes on a grant, and askPrompt looks up again on that chain (prompt_router.ts).
 async function asked(call: ToolCall, tabId: number | null, ask: Ask): Promise<Refusal | null> {
-  const key = promptKey(ask.kind, ask.part);
-  const hash = await callHash(call);
-  const lookup = (): Promise<KeptAnswer | null> => findKept(call.client, key, hash);
+  const hash = await hashOf(call);
   const waiter = { client: call.client, call: hash, ...(tabId === null ? {} : { tab_id: tabId }) };
-  const kept = (await lookup()) ?? (await askPrompt(ask, waiter, lookup));
+  const kept = (await findKept(call.client, promptKey(ask.kind, ask.part), hash)) ?? (await askPrompt(ask, waiter));
   if ("id" in kept) return { prompt: kept };
   if (kept.error !== undefined) return { error: kept.error, grant: grantOf(kept) };
   const used = (call.grants ??= []);
@@ -132,10 +140,10 @@ async function asked(call: ToolCall, tabId: number | null, ask: Ask): Promise<Re
   return null;
 }
 
-function decided(context: CheckContext, verdict: Verdict): Promise<Refusal | null> {
-  if (verdict === null) return Promise.resolve(null);
+async function decided(context: CheckContext, verdict: Verdict): Promise<Refusal | null> {
+  if (verdict === null) return null;
   if ("ask" in verdict) return asked(context.call, context.tabId, verdict.ask);
-  return Promise.resolve(verdict);
+  return verdict;
 }
 
 async function runSteps(context: CheckContext, names: readonly StepName[]): Promise<Refusal | null> {

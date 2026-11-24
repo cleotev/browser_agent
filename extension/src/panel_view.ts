@@ -10,7 +10,7 @@ import type { StopView } from "./stop_view.js";
 import { readShortcut, renderStopArea, selectStop } from "./stop_view.js";
 import type { CallEntry, PanelInputs } from "./store.js";
 import { PANEL_KEYS, PANEL_PORT_PREFIX, STORAGE_KEYS, liveIds } from "./store.js";
-import { termRow, textElement } from "./view_parts.js";
+import { areaPainter, termRow, textElement } from "./view_parts.js";
 
 const RECONNECT_MS = 1_000;
 
@@ -182,19 +182,6 @@ function renderStatus(doc: Document, view: StatusView): HTMLElement[] {
     ...(view.noClient ? noClientNote(doc) : []),
     ...view.clients.map((client) => clientBlock(doc, client)),
   ];
-}
-
-// An area changes only when its content does. The ring changes twice for each call,
-// and a rebuilt button drops a press that spans the repaint, and a rebuilt scroller
-// loses its place.
-function areaPainter<T>(area: HTMLElement, build: (value: T) => HTMLElement[]): (value: T) => void {
-  let shown: string | undefined;
-  return (value) => {
-    const next = JSON.stringify(value);
-    if (next === shown) return;
-    shown = next;
-    area.replaceChildren(...build(value));
-  };
 }
 
 // The block "This browser" has its own area at the top of the status, because its

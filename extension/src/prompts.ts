@@ -114,8 +114,13 @@ export function bindBrowserId({ key }: PromptRecord): string {
   return key.slice(promptKey("bind", "").length);
 }
 
-export function askFields({ kind, part, rules, source, site, show }: Ask): RecordFields {
-  return { kind, key: promptKey(kind, part), rules, source, ...(site === undefined ? {} : { site }), show };
+// The fields that the `prompt` of a response and a `grant` share, with no absent `site`.
+export function ruleFields<K>({ kind, rules, source, site }: { kind: K; rules: PromptRule[]; source: ErrorSource; site?: string }) {
+  return { kind, rules, source, ...(site === undefined ? {} : { site }) };
+}
+
+export function askFields(ask: Ask): RecordFields {
+  return { ...ruleFields(ask), key: promptKey(ask.kind, ask.part), show: ask.show };
 }
 
 // A waiter of the same client with the same call is there already (R15: a second send of
@@ -126,8 +131,8 @@ export function withWaiter(record: PromptRecord, waiter: PromptWaiter): PromptRe
 }
 
 // The `prompt` of a response. A bind never goes on the wire.
-export function wirePrompt({ id, kind, rules, source, site }: PromptRecord): Prompt {
-  return { id, kind, rules, source, ...(site === undefined ? {} : { site }) } as Prompt;
+export function wirePrompt(record: PromptRecord): Prompt {
+  return { id: record.id, ...ruleFields(record) } as Prompt;
 }
 
 export function recordById(prompts: Prompts, id: string): PromptRecord | undefined {

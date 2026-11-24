@@ -9,7 +9,7 @@ import type { Alert, AlertSurface } from "./alert_view.js";
 import { renderAlert } from "./alert_view.js";
 import type { AllowAnswer, DownloadView, ProtectedView, Queue, SiteView, TabPickerView } from "./prompt_kinds_view.js";
 import {
-  queueLine,
+  promptBlock,
   renderDownloadPrompt,
   renderProtectedPrompt,
   renderSitePrompt,
@@ -26,7 +26,7 @@ import type {
 import { paintOnChange } from "./repaint.js";
 import type { Handover, TabMode } from "./store.js";
 import { STORAGE_KEYS, UNKNOWN_CLIENT } from "./store.js";
-import { RECORD_NOTE, block, button, buttonRow, textElement } from "./view_parts.js";
+import { RECORD_NOTE, areaPainter, button, buttonRow, textElement } from "./view_parts.js";
 
 // The buttons of a prompt take no press this long after the table built the block (R8):
 // the next prompt of the queue shows in the same place, and the first button of each kind
@@ -48,7 +48,7 @@ interface BindView {
 // The prompt that a surface shows, with its place in the queue of that surface.
 export interface Shown {
   record: PromptRecord;
-  queue: { position: number; count: number };
+  queue: NonNullable<Queue>;
 }
 
 function post(message: PageMessage): void {
@@ -59,7 +59,7 @@ function post(message: PageMessage): void {
 // record (plan R12), the rule fields of the record, and each field of `show` under its own
 // name. A field of `show` wins, so the feature issue of a kind writes the fields of its
 // view there.
-export function viewOf(record: PromptRecord): ViewRecord {
+function viewOf(record: PromptRecord): ViewRecord {
   const [first] = record.waiters;
   return {
     client_name: first?.client_name ?? UNKNOWN_CLIENT,
@@ -79,10 +79,7 @@ function renderBindPrompt(
   queue: Queue,
   on: { answer: (answer: AllowAnswer) => void },
 ): HTMLElement {
-  const head = queue !== null && queue.count > 1 ? [queueLine(doc, queue)] : [];
-  return block(
-    doc,
-    ...head,
+  return promptBlock(doc, queue, [
     textElement(doc, "p", `Record this browser as ${view.label} (${view.profile_directory}) for ${view.client_name}?`),
     textElement(doc, "p", view.client_path, "path"),
     textElement(doc, "p", RECORD_NOTE),
@@ -91,24 +88,27 @@ function renderBindPrompt(
       button(doc, "Confirm", () => on.answer("allow")),
       button(doc, "Decline", () => on.answer("decline")),
     ),
-  );
+  ]);
 }
 
 function as<T>(view: ViewRecord): T {
   return view as unknown as T;
 }
 
+// The `on` of a view with Allow and Decline.
+function allowOrDecline(send: (answer: Answer) => void): { answer: (answer: AllowAnswer) => void } {
+  return { answer: (answer) => send({ answer }) };
+}
+
 // Each prompt kind once. No feature issue adds a row (R11).
 export const PROMPT_VIEWS: Record<RecordKind, PromptView> = {
-  bind: (doc, view, queue, send) => renderBindPrompt(doc, as<BindView>(view), queue, { answer: (answer) => send({ answer }) }),
+  bind: (doc, view, queue, send) => renderBindPrompt(doc, as<BindView>(view), queue, allowOrDecline(send)),
   site: (doc, view, queue, send) =>
     renderSitePrompt(doc, as<SiteView>(view), queue, {
       answer: (answer) => send(answer === "decline" ? { answer } : { answer: "allow", choice: answer }),
     }),
-  protected: (doc, view, queue, send) =>
-    renderProtectedPrompt(doc, as<ProtectedView>(view), queue, { answer: (answer) => send({ answer }) }),
-  download: (doc, view, queue, send) =>
-    renderDownloadPrompt(doc, as<DownloadView>(view), queue, { answer: (answer) => send({ answer }) }),
+  protected: (doc, view, queue, send) => renderProtectedPrompt(doc, as<ProtectedView>(view), queue, allowOrDecline(send)),
+  download: (doc, view, queue, send) => renderDownloadPrompt(doc, as<DownloadView>(view), queue, allowOrDecline(send)),
   tab_add: (doc, view, queue, send) =>
     renderTabPicker(doc, as<TabPickerView>(view), queue, {
       pick: (pick) => send({ answer: "allow", pick }),
@@ -164,7 +164,7 @@ export const ALERT_VIEWS: Record<Alert["kind"], AlertView> = {
   },
 };
 
-export function alertKind(record: AlertRecord): Alert["kind"] {
+function alertKind(record: AlertRecord): Alert["kind"] {
   return "handover" in record ? record.handover.kind : "injection";
 }
 
@@ -196,13 +196,9 @@ function renderPromptWindow(doc: Document, shown: Shown | null, close: () => voi
 // write of the store that changes neither does not start the press delay again.
 export async function bootPromptWindow(doc: Document, close: () => void): Promise<void> {
   const key = STORAGE_KEYS.prompts;
-  let painted: string | undefined;
+  const show = areaPainter(doc.body, (shown: Shown | null) => renderPromptWindow(doc, shown, close));
   await paintOnChange([key], async () => {
     const prompts = ((await chrome.storage.session.get(key))[key] ?? {}) as Prompts;
-    const shown = oldestOn(prompts, "window");
-    const next = JSON.stringify(shown);
-    if (next === painted) return;
-    painted = next;
-    doc.body.replaceChildren(...renderPromptWindow(doc, shown, close));
+    show(oldestOn(prompts, "window"));
   });
 }

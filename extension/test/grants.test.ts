@@ -17,16 +17,17 @@ import {
   own,
   OTHER_SITE,
   promptOf,
+  promptResult,
   records,
   results,
   SECOND_TAB,
   send,
   SITE,
   SITE_DECLINED,
+  SITE_GRANT,
   TAB,
 } from "./prompt_kit.ts";
 
-const SITE_GRANT = { kind: "site", rules: ["site"], source: "builtin", site: SITE };
 const READ = { tab_id: TAB };
 
 // A site prompt for a read of TAB, declined by the person.
@@ -126,7 +127,7 @@ test("stopped, a closed tab, a client_gone withdraw, and a kind with no declined
   const download = promptOf(await send(env, "read_page", READ));
   await answer(env, download.id, "decline");
   assert.deepEqual(grants(env), [], "no declined error");
-  assert.deepEqual(results(env).at(-1), { v: 3, type: "event", name: "prompt_result", prompt: download.id, answer: "decline" });
+  assert.deepEqual(results(env).at(-1), promptResult(download.id, { answer: "decline" }));
   promptOf(await send(env, "read_page", READ));
 });
 

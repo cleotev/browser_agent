@@ -26,12 +26,12 @@ import {
   send,
   SITE,
   SITE_DECLINED,
+  SITE_GRANT,
   TAB,
 } from "./prompt_kit.ts";
 
 const OTHER_PAGE_TAB = 31; // Of CLIENT, on a page that is not local.
 const ORDER = ["owner", "stop", "state", "dialog", "block", "guard", "site", "protected"];
-const SITE_GRANT = { kind: "site", rules: ["site"], source: "builtin", site: SITE };
 
 // Each step records its name, then runs.
 function recordSteps(env: any) {

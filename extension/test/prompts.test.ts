@@ -5,7 +5,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { stoppedError, unknownTabError } from "../dist/dispatch.js";
-import { PROTOCOL_VERSION } from "../dist/proto.js";
 import {
   bindPrompt,
   bindResult,
@@ -30,6 +29,7 @@ import {
   OTHER_TAB,
   PROTECTED_DECLINED,
   promptOf,
+  promptResult,
   records,
   results,
   SECOND_TAB,
@@ -39,13 +39,7 @@ import {
   TAB,
 } from "./prompt_kit.ts";
 
-const event = (prompt: string, fields: object) => ({
-  v: PROTOCOL_VERSION,
-  type: "event",
-  name: "prompt_result",
-  prompt,
-  ...fields,
-});
+const event = promptResult;
 const READ = { tab_id: TAB };
 
 // A step `site` that asks with the ask of the request: `kind`, `part`, and `site` from the

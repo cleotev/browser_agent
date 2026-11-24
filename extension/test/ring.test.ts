@@ -17,6 +17,7 @@ import {
   restart,
   tick,
 } from "./fake_chrome.ts";
+import { responded } from "./prompt_kit.ts";
 
 const NOW = 1_000;
 const LATER = 2_000;
@@ -362,8 +363,7 @@ async function bootWaiting(t: any) {
     ask: { kind: "site", part: "a.example", rules: ["site"], source: "builtin", site: "a.example", show: {} },
   });
   env.port.deliver(request("w-1", "read_page", { tab_id: 12 }));
-  await flush();
-  const { id } = responseTo(env.port, "w-1").prompt;
+  const { id } = (await responded(env, "w-1")).prompt;
   const ring = () => env.chrome.storage.session.data.call_ring;
   assert.deepEqual(
     ring().map(({ status, prompt }: any) => [status, prompt]),
@@ -381,8 +381,7 @@ test("a prompt_result with an error ends the waiting entry with its code", async
   assert.deepEqual(ring().map(({ status, code }: any) => [status, code]), [["error", null]]);
 
   env.port.deliver(request("w-2", "read_page", { tab_id: 12 }));
-  await flush();
-  const next = responseTo(env.port, "w-2").prompt.id;
+  const next = (await responded(env, "w-2")).prompt.id;
   assert.notEqual(next, id);
   await env.mods.stop.stop(); // prompt_result stopped, with the error stopped.
   await flush();

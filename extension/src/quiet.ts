@@ -187,7 +187,7 @@ export async function runSteps<M>(
 ): Promise<Stepped<M>> {
   const tabId = call.args.tab_id as number;
   const limit = quietLimit(call);
-  // A dialog that opened after the gate of dispatch: no focus emulation goes out.
+  // A dialog that opened after the checks of dispatch: no focus emulation goes out.
   const shown = dialogOf(tabId);
   if (shown !== null) return { quiet: withDialog(tabId, shown), method: undefined };
   const work = session.withFocus(tabId, async () => {

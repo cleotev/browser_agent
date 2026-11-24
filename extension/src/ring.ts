@@ -89,10 +89,22 @@ export function ringEnd(
   });
 }
 
+// The entries that `matches` takes end with `status` and `code`. No match gives the same
+// array, so the worker writes nothing.
+function endWhere(
+  ring: CallEntry[],
+  matches: (entry: CallEntry) => boolean,
+  status: "error" | "lost",
+  code: string | null,
+  now: number,
+): CallEntry[] {
+  if (!ring.some(matches)) return ring;
+  return ring.map((entry) => (matches(entry) ? ended(entry, status, code, now) : entry));
+}
+
 // An end with no event: a worker start and a port loss end each open entry (R17).
 export function ringLost(ring: CallEntry[], now: number): CallEntry[] {
-  if (!ring.some(isOpen)) return ring;
-  return ring.map((entry) => (isOpen(entry) ? ended(entry, "lost", null, now) : entry));
+  return endWhere(ring, isOpen, "lost", null, now);
 }
 
 // The end of a prompt with its event. After an allow its waiting entries leave the ring,
@@ -106,16 +118,13 @@ export function ringPromptEnd(
   now: number,
 ): CallEntry[] {
   const waits = (entry: CallEntry): boolean => entry.status === "waiting" && entry.prompt === prompt;
-  if (!ring.some(waits)) return ring;
-  if (answer === "allow") return ring.filter((entry) => !waits(entry));
-  return ring.map((entry) => (waits(entry) ? ended(entry, "error", code, now) : entry));
+  if (answer !== "allow") return endWhere(ring, waits, "error", code, now);
+  return ring.some(waits) ? ring.filter((entry) => !waits(entry)) : ring;
 }
 
 // A client_gone withdraw ends the waiting entries of the client with no event (R17).
 export function ringClientLost(ring: CallEntry[], client: string, now: number): CallEntry[] {
-  const waits = (entry: CallEntry): boolean => entry.status === "waiting" && entry.client === client;
-  if (!ring.some(waits)) return ring;
-  return ring.map((entry) => (waits(entry) ? ended(entry, "lost", null, now) : entry));
+  return endWhere(ring, (entry) => entry.status === "waiting" && entry.client === client, "lost", null, now);
 }
 
 // Dispatch does not wait for this, so a failed ring write cannot stop a call.

@@ -5,7 +5,9 @@
 
 import assert from "node:assert/strict";
 import type { TestContext } from "node:test";
+import { PROTOCOL_VERSION } from "../dist/proto.js";
 import {
+  answered,
   answerMessage,
   bootWorker,
   CLIENT,
@@ -52,6 +54,7 @@ export const PROTECTED_DECLINED = {
   fix: "Do not try this action again. Ask the user what to do.",
   source: "builtin",
 };
+export const SITE_GRANT = { kind: "site", rules: ["site"], source: "builtin", site: SITE };
 export const TAB_DECLINED = {
   code: "declined",
   message: "The user picked no tab.",
@@ -100,9 +103,7 @@ export async function bootPrompts(t: TestContext, { kinds = testKinds(), handler
   const env = await bootWorker(t, {
     clock: true,
     // Before worker.js, as a feature issue registers its kind at the worker start.
-    before: ({ prompts }) => {
-      for (const [kind, rules] of Object.entries(kinds)) prompts.registerKind(kind, rules);
-    },
+    ...kindsAgain(kinds),
     after: ({ dispatch }) => {
       for (const tool of GATED_TOOLS) {
         dispatch.registerTool(tool, (call: any) => {
@@ -138,14 +139,25 @@ export function asking(ask: () => object | null) {
 
 let sent = 0;
 
-// One request; it gives its one response.
-export async function send(env: Env, tool: string, args: object, client = CLIENT, id = `req-${++sent}`) {
-  env.port.deliver(request(id, tool, args, { client }));
-  await flush();
+// The flushes until the response to `id` is out. An ask hashes its call with crypto.subtle,
+// which ends on a thread of its own, so a loaded test run needs more than one flush.
+export async function responded(env: Env, id: string) {
+  for (let round = 0; round < 50 && !answered(env, id); round++) await flush();
   return responseTo(env.port, id);
 }
 
+// One request; it gives its one response.
+export async function send(env: Env, tool: string, args: object, client = CLIENT, id = `req-${++sent}`) {
+  env.port.deliver(request(id, tool, args, { client }));
+  return responded(env, id);
+}
+
 export const actType = (tabId = TAB) => ({ tab_id: tabId, action: "type", ref: "e1", text: "a" });
+
+// A prompt_result as the worker sends it (spec 17.4, The answer).
+export function promptResult(prompt: string, fields: object) {
+  return { v: PROTOCOL_VERSION, type: "event", name: "prompt_result", prompt, ...fields };
+}
 
 export function results(env: Env) {
   return env.port.posted.filter((frame) => frame.type === "event" && frame.name === "prompt_result");

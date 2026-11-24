@@ -9,7 +9,7 @@
 
 import type { ControlCall } from "./dispatch.js";
 import { ToolError, onChain, stoppedError, unknownTabError } from "./dispatch.js";
-import { dropAllGrants, dropClientGrants, keepAnswers, keptFor } from "./grants.js";
+import { dropAllGrants, dropClientGrants, findKept, keepAnswers, keptFor } from "./grants.js";
 import type { TabDrop } from "./group_lost.js";
 import type { OutboundEvent, TeardownReason } from "./native.js";
 import { sendEvent } from "./native.js";
@@ -55,7 +55,7 @@ type ResultEvent = Extract<OutboundEvent, { name: "prompt_result" }>;
 
 // The waiter of a request: the client, the hash of its call, and its tab. The router adds
 // the name and the path of the client from its hello.
-export type WaiterId = Pick<PromptWaiter, "client" | "call" | "tab_id">;
+type WaiterId = Pick<PromptWaiter, "client" | "call" | "tab_id">;
 
 const STOPPED: PromptOutcome = { answer: "stopped" };
 const DECLINE: PromptOutcome = { answer: "decline" };
@@ -206,15 +206,15 @@ async function openOrJoin(fields: RecordFields, id: WaiterId): Promise<PromptRec
 
 // The prompt of a check (checks/pipeline.ts): a request that meets an open key joins it and
 // gets the same id (spec 17.4, The wait, item 3), and a second send of a waiter gets the
-// same id and adds no waiter (R15). `kept` looks up the kept answer of the request again on
-// this chain, so an answer that ended the record after the first lookup of the check gives
-// its grant or its kept decline, and opens no new prompt.
-export function askPrompt(
-  ask: Ask,
-  waiter: WaiterId,
-  kept: () => Promise<KeptAnswer | null> = async () => null,
-): Promise<Prompt | KeptAnswer> {
-  return inOrder(async () => (await kept()) ?? wirePrompt(await openOrJoin(askFields(ask), waiter)));
+// same id and adds no waiter (R15). An answer writes its kept answers on this chain, so the
+// lookup here finds the answer that ended the record after the first lookup of the check:
+// the request gets its grant or its kept decline, and no new prompt opens.
+export function askPrompt(ask: Ask, waiter: WaiterId): Promise<Prompt | KeptAnswer> {
+  return inOrder(async () => {
+    const fields = askFields(ask);
+    const kept = waiter.call === undefined ? null : await findKept(waiter.client, fields.key, waiter.call);
+    return kept ?? wirePrompt(await openOrJoin(fields, waiter));
+  });
 }
 
 // A prompt with no waiting request, as a download that starts after the checks of its
@@ -280,18 +280,25 @@ export async function handleBindPrompt(call: ControlCall): Promise<void> {
   });
 }
 
-// A record that loses its last waiter goes, unless its kind keeps it for the person.
-function keeps(record: PromptRecord, waiters: PromptWaiter[]): boolean {
-  return waiters.length > 0 || kindRules(record.kind).keepAtClientGone === true;
+function anyWaiter(prompts: Prompts, matches: (waiter: PromptWaiter) => boolean): boolean {
+  return Object.values(prompts).some((record) => record.waiters.some(matches));
 }
 
-function withoutClient(prompts: Prompts, client: string): Prompts {
-  const kept: Prompts = {};
+// The waiters that `leaves` matches go. A record that loses its last waiter ends, unless its
+// kind keeps it for the person (keepAtClientGone, and A20 for a closed tab).
+function withoutWaiters(
+  prompts: Prompts,
+  leaves: (waiter: PromptWaiter) => boolean,
+): { prompts: Prompts; ended: PromptRecord[] } {
+  const next: Prompts = {};
+  const ended: PromptRecord[] = [];
   for (const [key, record] of Object.entries(prompts)) {
-    const waiters = record.waiters.filter((waiter) => waiter.client !== client);
-    if (keeps(record, waiters)) kept[key] = waiters.length === record.waiters.length ? record : { ...record, waiters };
+    const waiters = record.waiters.filter((waiter) => !leaves(waiter));
+    if (waiters.length === record.waiters.length) next[key] = record;
+    else if (waiters.length > 0 || kindRules(record.kind).keepAtClientGone === true) next[key] = { ...record, waiters };
+    else ended.push(record);
   }
-  return kept;
+  return { prompts: next, ended };
 }
 
 // client_gone: the grants, the kept declines, and the waiters of the client go, and a
@@ -303,10 +310,9 @@ export function withdrawClient(client: string): Promise<void> {
   return inOrder(async () => {
     await dropClientGrants(client);
     await markClientLost(client);
-    const waiting = (record: PromptRecord): boolean =>
-      record.waiters.some((waiter) => waiter.client === client);
-    if (idsWhere(await getPrompts(), waiting).length === 0) return;
-    await updatePrompts((prompts) => withoutClient(prompts, client));
+    const leaves = (waiter: PromptWaiter): boolean => waiter.client === client;
+    if (!anyWaiter(await getPrompts(), leaves)) return;
+    await updatePrompts((prompts) => withoutWaiters(prompts, leaves).prompts);
   });
 }
 
@@ -341,13 +347,13 @@ async function beforeEnd(record: PromptRecord, outcome: PromptOutcome, error: Pr
 }
 
 // One prompt_result with no client, so each daemon gets it (spec 17.4, The answer). Only
-// the allow of a site record has `choice`.
+// the allow of a site record has `choice`, which `fits` makes sure of.
 function resultEvent(record: PromptRecord, outcome: PromptOutcome, error: ProtocolError | undefined): ResultEvent {
-  const choice = record.kind === "site" && outcome.answer === "allow" ? outcome.choice : undefined;
+  const { answer, choice } = outcome;
   return {
     name: "prompt_result",
     prompt: record.id,
-    answer: outcome.answer,
+    answer,
     ...(choice === undefined ? {} : { choice }),
     ...(error === undefined ? {} : { error }),
   } as ResultEvent;
@@ -360,61 +366,54 @@ async function afterEnd(record: PromptRecord, outcome: PromptOutcome, error: Pro
   await endPromptCalls(record.id, outcome.answer, error);
 }
 
+// The end of records by the person or by Stop, in one order: the kept answers and onAnswer,
+// then the records go, then the events, so the second send of a daemon finds the grant and
+// meets no record. A bind sends bind_result: confirmed for an allow, else declined. With no
+// port a send fails and the record still goes, because nothing shows it now. It gives the
+// records that are left.
+async function endRecords(
+  records: PromptRecord[],
+  outcome: PromptOutcome,
+  errorOf: (record: PromptRecord) => ProtocolError | undefined,
+): Promise<Prompts> {
+  const ends: [PromptRecord, ProtocolError | undefined][] = [];
+  for (const record of records) {
+    if (record.kind === "bind") {
+      sendBindAnswer(record, outcome.answer === "allow" ? "confirmed" : "declined");
+      continue;
+    }
+    const error = errorOf(record);
+    await beforeEnd(record, outcome, error);
+    ends.push([record, error]);
+  }
+  const rest = await removePrompts(records.map(({ key }) => key));
+  for (const [record, error] of ends) await afterEnd(record, outcome, error);
+  return rest;
+}
+
 // A closed window that shows a live prompt is a decline of the person, and so a kept
 // decline for a kind with a declined error (spec 17.4, Prompt page, item 4). A bind sends
-// bind_result declined, as in M1. With no port the send fails and the record still goes,
-// because nothing shows it now.
+// bind_result declined, as in M1.
 export function handleWindowRemoved(windowId: number): Promise<void> {
   return inOrder(async () => {
     if ((await getPromptWindow()) !== windowId) return;
     await setPromptWindow(null);
     const declined = Object.values(await getPrompts()).filter(onWindow);
-    if (declined.length === 0) return;
-    const ends: [PromptRecord, ProtocolError | undefined][] = [];
-    for (const record of declined) {
-      if (record.kind === "bind") {
-        sendBindAnswer(record, "declined");
-        continue;
-      }
-      const error = personError(record, DECLINE);
-      await beforeEnd(record, DECLINE, error);
-      ends.push([record, error]);
-    }
-    await removePrompts(declined.map(({ key }) => key));
-    for (const [record, error] of ends) await afterEnd(record, DECLINE, error);
+    if (declined.length > 0) await endRecords(declined, DECLINE, (record) => personError(record, DECLINE));
   });
 }
 
 // Stop closes every open prompt (spec 17.4, Stop, exit, and several prompts, item 1): each
 // kind but bind gets prompt_result stopped with the error of stoppedError, and bind gets
-// bind_result declined, as in M2.1. Each grant and kept decline goes. With no port the send
-// fails and the record still goes, because nothing shows it now.
+// bind_result declined, as in M2.1. Each grant and kept decline goes.
 export function stopPrompts(): Promise<void> {
   return inOrder(async () => {
-    const records = Object.values(await getPrompts());
-    const error = stoppedError();
-    for (const record of records) {
-      if (record.kind === "bind") sendBindAnswer(record, "declined");
-      else await beforeEnd(record, STOPPED, error);
-    }
     await dropAllGrants();
+    const records = Object.values(await getPrompts());
     if (records.length === 0) return;
-    const rest = await removePrompts(records.map(({ key }) => key));
-    for (const record of records) if (record.kind !== "bind") await afterEnd(record, STOPPED, error);
-    await closeWindowIfDone(rest);
+    const error = stoppedError();
+    await closeWindowIfDone(await endRecords(records, STOPPED, () => error));
   });
-}
-
-function withoutTab(prompts: Prompts, tabId: number): { prompts: Prompts; ended: PromptRecord[] } {
-  const next: Prompts = {};
-  const ended: PromptRecord[] = [];
-  for (const [key, record] of Object.entries(prompts)) {
-    const waiters = record.waiters.filter((waiter) => waiter.tab_id !== tabId);
-    if (waiters.length === record.waiters.length) next[key] = record;
-    else if (keeps(record, waiters)) next[key] = { ...record, waiters };
-    else ended.push(record);
-  }
-  return { prompts: next, ended };
 }
 
 // A tab that left its agent set: a close, a tab_close, or a leave of reconcile (R17; the
@@ -424,11 +423,11 @@ function withoutTab(prompts: Prompts, tabId: number): { prompts: Prompts; ended:
 // unknown_tab from the step owner at its next send (R15).
 export function dropTabWaiters({ tabId }: Pick<TabDrop, "tabId">): Promise<void> {
   return inOrder(async () => {
-    const onTab = (record: PromptRecord): boolean => record.waiters.some((waiter) => waiter.tab_id === tabId);
-    if (idsWhere(await getPrompts(), onTab).length === 0) return;
+    const leaves = (waiter: PromptWaiter): boolean => waiter.tab_id === tabId;
+    if (!anyWaiter(await getPrompts(), leaves)) return;
     let ended: PromptRecord[] = [];
     await updatePrompts((prompts) => {
-      const left = withoutTab(prompts, tabId);
+      const left = withoutWaiters(prompts, leaves);
       ended = left.ended;
       return left.prompts;
     });
@@ -441,15 +440,14 @@ export function dropTabWaiters({ tabId }: Pick<TabDrop, "tabId">): Promise<void>
 // and its place in the queue stay.
 export function moveWaiters({ added, removed }: TabReplace): Promise<void> {
   return inOrder(async () => {
-    const onTab = (record: PromptRecord): boolean => record.waiters.some((waiter) => waiter.tab_id === removed);
-    if (idsWhere(await getPrompts(), onTab).length === 0) return;
-    const moved = (waiter: PromptWaiter): PromptWaiter =>
-      waiter.tab_id === removed ? { ...waiter, tab_id: added } : waiter;
+    const onTab = (waiter: PromptWaiter): boolean => waiter.tab_id === removed;
+    if (!anyWaiter(await getPrompts(), onTab)) return;
+    const moved = (waiter: PromptWaiter): PromptWaiter => (onTab(waiter) ? { ...waiter, tab_id: added } : waiter);
     await updatePrompts((prompts) =>
       Object.fromEntries(
         Object.entries(prompts).map(([key, record]) => [
           key,
-          onTab(record) ? { ...record, waiters: record.waiters.map(moved) } : record,
+          record.waiters.some(onTab) ? { ...record, waiters: record.waiters.map(moved) } : record,
         ]),
       ),
     );
@@ -524,10 +522,7 @@ async function answerPrompt(message: PromptAnswerMessage): Promise<void> {
   if (record.kind === "bind") return answerBind(record, message.answer);
   const { answer, choice, pick } = message;
   const outcome: PromptOutcome = { answer, ...(choice === undefined ? {} : { choice }), ...(pick === undefined ? {} : { pick }) };
-  const error = personError(record, outcome);
-  await beforeEnd(record, outcome, error);
-  const rest = await removePrompts([record.key]);
-  await afterEnd(record, outcome, error);
+  const rest = await endRecords([record], outcome, (one) => personError(one, outcome));
   if (onWindow(record)) await closeWindowIfDone(rest);
 }
 

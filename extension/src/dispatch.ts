@@ -29,7 +29,7 @@ export const TIMEOUT_FIX = "Call the tool again. If it times out again, tell the
 // (items 7 and 9) needs the person too, and the side panel names its tab (#223). A fix
 // holds no page text, so it does not give the title. `navigate` is for a navigate that
 // meets a beforeunload dialog.
-export interface DialogFixes {
+interface DialogFixes {
   other: string;
   navigate: string;
 }
@@ -146,7 +146,7 @@ interface Flight {
 }
 
 // One open request in the flight registry, from its arrival to its answer.
-// `ran` is true once the request passed the gate and reached its handler.
+// `ran` is true once the request passed the checks and reached its handler.
 interface OpenRequest {
   tabId: number | null;
   flight: Flight;
@@ -244,10 +244,7 @@ const ABORT_ERRORS = { stopped: stoppedError } as const;
 
 function thrownAnswer(thrown: unknown): Answer {
   if (thrown instanceof AskError) return { prompt: thrown.prompt };
-  if (thrown instanceof ToolError) {
-    const grant = thrown.grant === undefined ? {} : { grant: thrown.grant };
-    return { error: thrown.error, page: thrown.page, cdp: thrown.cdp, ...grant };
-  }
+  if (thrown instanceof ToolError) return { error: thrown.error, page: thrown.page, cdp: thrown.cdp, grant: thrown.grant };
   const message = thrown instanceof Error ? thrown.message : String(thrown);
   return {
     error: {
@@ -382,7 +379,7 @@ export function isDialogAct(call: ToolCall): boolean {
   return call.tool === "act" && call.args.action === "dialog";
 }
 
-export type DialogFailure = { error: ProtocolError; page?: FailurePage };
+type DialogFailure = { error: ProtocolError; page?: FailurePage };
 
 // The page block carries the dialog, and the message only fixed text (spec 17.3,
 // Failure page). `fixes` is ACT_FIXES or PERSON_FIXES by the top page (item 4), and

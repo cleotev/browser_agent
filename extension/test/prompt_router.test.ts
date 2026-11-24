@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { PROTOCOL_VERSION } from "../dist/proto.js";
 import {
+  answerMessage,
   BIND_ARGS,
   bindPicks,
   bindPrompt,
@@ -55,8 +56,7 @@ async function bound(env: Env, id = "bind-1", client = CLIENT, args: object = {}
 
 // A press of the person on the bind prompt of browser_id: allow is Confirm.
 async function answered(env: Env, answer: "allow" | "decline", browser_id = BROWSER) {
-  const id = stored(env, browser_id)?.id ?? "no-record";
-  await env.chrome.runtime.sendMessage({ type: "prompt_answer", id, answer });
+  await env.chrome.runtime.sendMessage(answerMessage(stored(env, browser_id)?.id ?? "no-record", answer));
   await flush();
 }
 
