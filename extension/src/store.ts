@@ -33,8 +33,8 @@ export const STORAGE_KEYS = {
   // The others are in chrome.storage.session. tab_safety.ts reads and writes tabSafety
   // (#251), and the badge, the panel, and the prompt window read it (#254). grants.ts reads
   // and writes grants (#249), perm_store.ts reads and writes siteAlways and siteSession
-  // (#252), and checks/protected.ts writes declinedTargets (#255) and reads it (#256). No code
-  // reads or writes the others yet.
+  // (#252), checks/protected.ts writes declinedTargets (#255) and reads it (#256), and
+  // downloads.ts reads and writes heldDownloads (#260). No code reads or writes the others yet.
   siteAlways: "site_always",
   categoryAllow: "category_allow",
   siteSession: "site_session",
@@ -241,6 +241,7 @@ export interface TabSafety {
   cleared?: boolean;
   secret_typed?: boolean; // The tab got a type_secret.
   history_move?: boolean; // The last top navigation was a history move.
+  captcha_done?: boolean; // Done ended a CAPTCHA handover of the document (#257, captcha.ts).
 }
 
 // The handover records that a surface shows (#254; plan R11), oldest first, then by tab
@@ -315,10 +316,14 @@ export type SiteKeys = string[]; // site_always (local) and site_session.
 export type CategoryAllow = Category[]; // category_allow (local).
 export type DeclinedTargets = string[]; // The scheme, host, port, and path of a URL, with no query.
 export type SecretAttempts = Record<string, number>; // By site key.
+// A held download (#260): its source tab, the client, and the prompt id, which is empty until
+// the prompt opens. `event` is there once download_pending went out, so the answer goes out as
+// download_done (spec 17.4, Downloads, item 5): the case outlives a worker start.
 export interface HeldDownload {
   tab_id: number;
   client: string;
   prompt: string;
+  event?: true;
 }
 export type HeldDownloads = Record<string, HeldDownload>; // By download id.
 export type CategoryStateValue = "ask" | "allowed" | "blocked_user" | "blocked_organization";
@@ -350,11 +355,11 @@ interface SessionItems {
   [STORAGE_KEYS.grants]: KeptAnswer[]; // grants.ts (#249).
   [STORAGE_KEYS.siteSession]: SiteKeys; // perm_store.ts (#252).
   [STORAGE_KEYS.declinedTargets]: DeclinedTargets; // checks/protected.ts (#255 writes, #256 reads).
+  [STORAGE_KEYS.heldDownloads]: HeldDownloads; // downloads.ts (#260).
   // The other M2.2 session keys (spec 17.4, Storage). These names are written out and not as
   // [STORAGE_KEYS.x]: until the first reader lands, a search for STORAGE_KEYS.<name> must
   // find nothing, and after that it finds only readers and writers.
   secret_attempts: SecretAttempts;
-  held_downloads: HeldDownloads;
   category_state: CategoryState;
 }
 

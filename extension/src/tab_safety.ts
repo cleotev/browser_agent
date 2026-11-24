@@ -1,9 +1,9 @@
 // The safety state of each tab, in the session key tab_safety (spec 17.4, Storage, and
 // Teardown and failure; plan 5.1, 5.2, A22, A26, R7, and R17). It lives through a
 // debugger detach, a Stop, and a tab that leaves its agent set. The features write it: the
-// state and the handover (#254), the mode and `cleared` (#262), the sticky ids (#255), and
-// the masked nodes and `secret_typed` (#259). Each access is one step on the store chain,
-// so a read sees the writes before it.
+// state and the handover (#254), the mode and `cleared` (#262), the sticky ids (#255),
+// the masked nodes and `secret_typed` (#259), and `captcha_done` (#257). Each access is one
+// step on the store chain, so a read sees the writes before it.
 //
 // The rules of an entry (#251): a tab with no entry reads the default, and a change whose
 // result is the default removes the entry, and the key goes with the last one. A field
@@ -16,7 +16,7 @@ import type { Handover, NodeKey, TabMode, TabSafety } from "./store.js";
 import { STORAGE_KEYS, changeSession, isDefaultSafety, safetyWithDefaults, withoutTabs } from "./store.js";
 
 type Entries = Record<string, TabSafety>;
-type OptionalField = "handover" | "cleared" | "secret_typed" | "history_move";
+type OptionalField = "handover" | "cleared" | "secret_typed" | "history_move" | "captcha_done";
 
 // What a worker start and a port loss keep (A26, plan R7 (4)). The state, the mode, the
 // sticky ids, and each other field go back to the default, also a field of a later issue,
@@ -117,13 +117,15 @@ export async function beginHandover(tabId: number, handover: Handover): Promise<
 
 // The end of a handover (#254): state `agent` and no record, in one step. The mode, the
 // sticky ids, the masked nodes, and each other field stay. It gives the record, or null
-// for a tab with none.
-export async function takeHandover(tabId: number): Promise<Handover | null> {
+// for a tab with none. With `done` (the Done of the person), the end of a CAPTCHA record
+// also sets `captcha_done` in the same step (#257; captcha.ts says why).
+export async function takeHandover(tabId: number, done = false): Promise<Handover | null> {
   let taken: Handover | null = null;
   await changeTab(tabId, (entry) => {
     taken = entry.handover ?? null;
     if (entry.state === "agent" && taken === null) return entry;
-    return { ...withField(entry, "handover", undefined), state: "agent" };
+    const next: TabSafety = { ...withField(entry, "handover", undefined), state: "agent" };
+    return done && taken?.kind === "captcha" ? withField(next, "captcha_done", true) : next;
   });
   return taken;
 }
@@ -212,13 +214,19 @@ export async function masksAllText(tabId: number): Promise<boolean> {
   return typed === true && moved === true;
 }
 
-// Ends the state of one document: the sticky ids, the masked nodes, and `cleared`. The
-// state, the mode, the handover, the two fields of plan R7 (4), and a field of a later
-// issue stay.
+// The flags of one document (A12, #257).
+const DOCUMENT_FLAGS = ["cleared", "captcha_done"] as const;
+
+// Ends the state of one document: the sticky ids, the masked nodes, and the flags of
+// DOCUMENT_FLAGS. The state, the mode, the handover, the two fields of plan R7 (4), and a
+// field of a later issue stay.
 function withoutDocument(entry: TabSafety): TabSafety {
-  return entry.sticky.length === 0 && entry.masked.length === 0 && entry.cleared === undefined
-    ? entry
-    : withField({ ...entry, sticky: [], masked: [] }, "cleared", undefined);
+  if (entry.sticky.length === 0 && entry.masked.length === 0 && DOCUMENT_FLAGS.every((key) => !(key in entry))) {
+    return entry;
+  }
+  let next: TabSafety = { ...entry, sticky: [], masked: [] };
+  for (const key of DOCUMENT_FLAGS) next = withField(next, key, undefined);
+  return next;
 }
 
 export function clearDocument(tabId: number): Promise<void> {
@@ -275,8 +283,8 @@ type Commit = Pick<
 >;
 
 // A new document in the top frame (frameId 0) ends the sticky ids, the masked nodes, and
-// the flag `cleared` of its tab. The state, the mode, and the handover stay (spec 17.4,
-// Teardown and failure; A12, D32, D52). A navigation inside one document sends no
+// the flags `cleared` and `captcha_done` of its tab. The state, the mode, and the handover
+// stay (spec 17.4, Teardown and failure; A12, D32, D52). A navigation inside one document sends no
 // onCommitted (from general knowledge, not tested live), so a route change of a one-page
 // app keeps them. A prerendered page commits with another frameId, and its activation may
 // send no commit of frame 0, so it keeps them too (from general knowledge, not tested

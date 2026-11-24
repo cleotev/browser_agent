@@ -51,6 +51,11 @@ const MARK_FIXES: DialogFixes = {
 // The tools whose end time the new-tab rule reads (spec 17.3, New tabs).
 const ACTION_TOOLS = ["act", "navigate"];
 
+// The tools whose open call takes the prompt of a download of its tab, and whose end time the
+// fallback signal of a download reads (spec 17.4, Downloads, items 1 and 5). tab_open has no
+// tab_id, so its handler names its new tab (nameDownloadTab).
+const DOWNLOAD_TOOLS = [...ACTION_TOOLS, "tab_open"];
+
 export type Send = (frame: Envelope) => boolean;
 
 export interface ToolCall {
@@ -69,6 +74,19 @@ export interface ToolCall {
   // until the first one. The response carries the fields of the last one as `grant`, and a
   // response with no `prompt` ends them. #263 reads the pick of a tab_add grant here.
   grants?: KeptAnswer[];
+  // A download of its tab that the extension held while the call was open (#260).
+  download?: DownloadClaim;
+}
+
+// A held download of an open call (spec 17.4, Downloads, item 5). `prompt` settles with the
+// prompt of the hold, or null when no prompt opened in its limit, and then the response goes
+// out as it is. A success response carries a prompt when `carry` gives true. When it does not,
+// as for an error response, which cannot carry it, `release` runs after the response, and the
+// download goes out as download_pending and then download_done.
+export interface DownloadClaim {
+  prompt: Promise<Prompt | null>;
+  carry(): boolean;
+  release(): void;
 }
 
 // `prompt` is the form `ok: true` with a prompt: the action ran and an answer is owed.
@@ -147,14 +165,18 @@ interface Flight {
   finish(answer: Answer | Promise<Answer>): void;
   finished(): boolean;
   done: Promise<void>;
+  deadline: number; // The time of the limit.
 }
 
 // One open request in the flight registry, from its arrival to its answer.
-// `ran` is true once the request passed the checks and reached its handler.
+// `ran` is true once the request passed the checks and reached its handler. `downloadTab` is
+// the new tab of a tab_open for the download rules, and not `tabId`, which the dialog and the
+// loss rules read.
 interface OpenRequest {
   tabId: number | null;
   flight: Flight;
   ran: boolean;
+  downloadTab?: number;
 }
 
 const tools = new Map<string, ToolHandler>();
@@ -170,6 +192,7 @@ const helloVersions = new Map<string, number>();
 const tabChains = new Map<number, Promise<unknown>>();
 const openRequests = new Map<ToolCall, OpenRequest>();
 const actionEnds = new Map<number, number>();
+const downloadEnds = new Map<number, number>();
 
 export function registerTool(name: string, handler: ToolHandler): void {
   tools.set(name, handler);
@@ -318,7 +341,7 @@ function arm(respond: (answer: Answer) => void, timedOut: () => Answer): Flight 
     else send(answer);
   };
   const timer = setTimeout(() => finish(timedOut()), CALL_LIMIT_MS);
-  return { finish, finished: () => answered, done };
+  return { finish, finished: () => answered, done, deadline: Date.now() + CALL_LIMIT_MS };
 }
 
 export function text(value: unknown): string {
@@ -548,9 +571,51 @@ export function lastActionEnd(tabId: number): number | undefined {
   return actionEnds.get(tabId);
 }
 
-// A closed tab opens no tab.
+// A closed tab opens no tab, and its downloads take no time from its calls.
 export function forgetActionEnd(tabId: number): void {
   actionEnds.delete(tabId);
+  downloadEnds.delete(tabId);
+}
+
+// The tab of a request for the download rules: its tab_id, or the new tab of a tab_open.
+function downloadTabOf(open: OpenRequest): number | null {
+  return open.tabId ?? open.downloadTab ?? null;
+}
+
+// tab_open names its new tab after the join, so a download of the load of that tab finds the
+// call (spec 17.4, Downloads, item 6).
+export function nameDownloadTab(call: ToolCall, tabId: number): void {
+  const open = openRequests.get(call);
+  if (open !== undefined) open.downloadTab = tabId;
+}
+
+// The open act, navigate, and tab_open requests of the client on the tab that reached their
+// handler and have no answer yet, oldest first (spec 17.4, Downloads, item 5).
+export function downloadCalls(tabId: number, client: string): ToolCall[] {
+  return [...openRequests]
+    .filter(
+      ([call, open]) =>
+        call.client === client &&
+        open.ran &&
+        !open.flight.finished() &&
+        DOWNLOAD_TOOLS.includes(call.tool) &&
+        downloadTabOf(open) === tabId,
+    )
+    .map(([call]) => call);
+}
+
+// The time left until the call limit of an open call, 0 for a call that is not open. A
+// response that waits for the prompt of its download waits no longer than this, so it goes
+// out within the call limit and before the request limit of the daemon (35 seconds).
+export function callTimeLeft(call: ToolCall): number {
+  const open = openRequests.get(call);
+  return open === undefined ? 0 : Math.max(0, open.flight.deadline - Date.now());
+}
+
+// The time at the answer of the last act, navigate, or tab_open on the tab that reached its
+// handler, for the fallback signal of a download (spec 17.4, Downloads, item 1).
+export function lastDownloadEnd(tabId: number): number | undefined {
+  return downloadEnds.get(tabId);
 }
 
 // The open acts and navigates on the tab that reached their handler, for the new-tab
@@ -564,6 +629,33 @@ export function openActions(tabId: number): ToolCall[] {
 // Only an act or a navigate that reached its handler can have opened a tab.
 function ranAction(call: ToolCall, open: OpenRequest | undefined): boolean {
   return open?.ran === true && ACTION_TOOLS.includes(call.tool);
+}
+
+// The response of a call. The prompt of a held download goes on a success response when its
+// claim lets it, and after any other response the claim goes out as download_pending (spec
+// 17.4, Downloads, item 5). A response with `ok: false` and `prompt` is the only one whose
+// action did not run, so each other response ends the grants of the call: on the store chain
+// before the send, so a request after this response finds no grant that it used (spec 17.4,
+// Grant and kept answer, item 3).
+function answerCall(call: ToolCall, answer: Answer, send: Send, held?: { claim: DownloadClaim; prompt: Prompt }): void {
+  const carried = held !== undefined && "result" in answer && held.claim.carry();
+  const given = carried && "result" in answer ? { ...answer, prompt: held.prompt } : answer;
+  const response = responseTo(call.id, call.client, withSentCdp(given, call), call.grants);
+  if (call.masked === true) response.masked = true;
+  if (response.ok || !("prompt" in response)) endGrants(call.grants ?? []).catch(console.error);
+  emit({ phase: "end", call, response });
+  send(response);
+  if (held !== undefined && !carried) held.claim.release();
+}
+
+// The end times that the new-tab rule and the download rules read, for a request that
+// reached its handler.
+function noteEnd(call: ToolCall, open: OpenRequest | undefined): void {
+  if (open === undefined || !open.ran) return;
+  const now = Date.now();
+  if (open.tabId !== null && ACTION_TOOLS.includes(call.tool)) actionEnds.set(open.tabId, now);
+  const tabId = downloadTabOf(open);
+  if (tabId !== null && DOWNLOAD_TOOLS.includes(call.tool)) downloadEnds.set(tabId, now);
 }
 
 function handleRequest(frame: Record<string, unknown>, send: Send): void {
@@ -583,19 +675,18 @@ function handleRequest(frame: Record<string, unknown>, send: Send): void {
   const onTab = isInteger(tabId) ? tabId : null;
 
   emit({ phase: "start", call });
+  // A call with a held download answers when the prompt of the hold is there, so its
+  // response can carry it.
   const flight = arm(
     (answer) => {
-      if (onTab !== null && ranAction(call, openRequests.get(call))) {
-        actionEnds.set(onTab, Date.now());
-      }
+      noteEnd(call, openRequests.get(call));
       openRequests.delete(call);
-      const response = responseTo(id, client, withSentCdp(answer, call), call.grants);
-      if (call.masked === true) response.masked = true;
-      // On the store chain before the send, so a request after this response finds no
-      // grant that it used (spec 17.4, Grant and kept answer, item 3).
-      if (!("prompt" in response)) endGrants(call.grants ?? []).catch(console.error);
-      emit({ phase: "end", call, response });
-      send(response);
+      const claim = call.download;
+      if (claim === undefined) {
+        answerCall(call, answer, send);
+        return;
+      }
+      void claim.prompt.then((prompt) => answerCall(call, answer, send, prompt === null ? undefined : { claim, prompt }));
     },
     () => ({ error: timeoutError("tool", call.tool) }),
   );

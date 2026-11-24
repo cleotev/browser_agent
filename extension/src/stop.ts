@@ -6,6 +6,7 @@
 
 import { detachAll, sendRaw } from "./cdp.js";
 import { abort, onChain } from "./dispatch.js";
+import { stopDownloads } from "./downloads.js";
 import { stopHandovers } from "./handover.js";
 import { releaseAll } from "./input.js";
 import { stopPrompts } from "./prompt_router.js";
@@ -48,12 +49,15 @@ function settled(sends: Promise<void>[], limitMs: number): Promise<void> {
 // before any answer, and the detach waits for it. A failed write still stops what runs
 // now. The end of the prompts and of the handovers runs on the chain of the prompts, so a
 // slow prompt step cannot hold this chain. A handover ends with no event, and its tab stays
-// open (spec 17.4, Hand over and CAPTCHA, item 5; UC44).
+// open (spec 17.4, Hand over and CAPTCHA, item 5; UC44). The answer `stopped` of each
+// download prompt cancels its item, and stopDownloads then ends a held download whose prompt
+// is gone, so no held download is left (D15).
 async function stopStep(): Promise<void> {
   await setStopped(Date.now()).catch(console.error);
   const released = releaseAll(sendRaw);
   abort("stopped");
   stopPrompts().catch(console.error);
+  stopDownloads().catch(console.error);
   stopHandovers().catch(console.error);
   await settled(released, RELEASE_LIMIT_MS);
   await detachAll("stop");

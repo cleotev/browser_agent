@@ -4,16 +4,18 @@
 // page is a click on that link (link_click, spec 18, item 9.2), and the load goes
 // direct in the same call when the click does not get there.
 
+import { checkCaptcha, checkLoad } from "../captcha.js";
 import { type CdpSession, withCall } from "../cdp.js";
 import { refuseLanded } from "../checks/block.js";
 import { protectedStep } from "../checks/pipeline.js";
 import { allowedDeclined } from "../checks/protected.js";
 import type { ToolCall, ToolHandler } from "../dispatch.js";
 import { dialogOpenError, ToolError } from "../dispatch.js";
+import { DOWNLOAD_WAIT_MS, heldWithin, holdOf } from "../downloads.js";
 import { clickAt } from "../input.js";
 import { loadAfter, waitForLoad } from "../load_wait.js";
 import { type DomNode, aimRef, attributeOf, describe } from "../locate.js";
-import { goTo, type Link, linkTo, type Method, sameUrl } from "../nav_method.js";
+import { ABORTED, goTo, type Link, LoadFailure, linkTo, type Method, sameUrl } from "../nav_method.js";
 import { newTabOf } from "../new_tab.js";
 import { runSteps } from "../quiet.js";
 import { ownedTab, pageHeader, readTab } from "../tab_read.js";
@@ -49,12 +51,20 @@ async function settle(tabId: number): Promise<void> {
 }
 
 // The reply can carry errorText. A history move checks the URL of its entry first
-// (nav_method.ts), so it can end with a prompt before it sends the move.
-async function load(session: CdpSession, call: ToolCall): Promise<Method> {
+// (nav_method.ts), so it can end with a prompt before it sends the move. A load that became a
+// download replies with net::ERR_ABORTED, and its download comes after the reply (the J2
+// record of #244), so the load waits for the hold of a download of the tab in this call for
+// DOWNLOAD_WAIT_MS. A held download gives "download", with no settle wait. With none, the
+// reply is a load that committed no document, as a 204, and gives navigate_failed (ruling R1;
+// spec 17.4, Downloads, item 6).
+async function load(session: CdpSession, call: ToolCall): Promise<Method | "download"> {
   const tabId = call.args.tab_id as number;
   try {
     return await loadAfter(tabId, () => goTo(session, call));
   } catch (thrown) {
+    if (thrown instanceof LoadFailure && thrown.errorText === ABORTED && (await heldWithin(call, DOWNLOAD_WAIT_MS))) {
+      return "download";
+    }
     if (codeOf(thrown) === "navigate_failed") await settle(tabId);
     throw thrown;
   }
@@ -81,16 +91,22 @@ function directOnMissed(thrown: unknown): false {
   throw thrown;
 }
 
+// A link click that reached its target. `loaded` tells that the load wait ran after the
+// quiet wait, so the stored tree can be of before the load.
+interface Click {
+  loaded: boolean;
+}
+
 // The link_click path (spec 18, item 9.2, and 17.3, Order in the extension, and its
 // record of #137). The target check sends no input. Then focus emulation, the click
 // steps of #131 with the protected check after the aim (spec 17.4, Protected actions), and
-// the quiet wait. True when the tab then shows the target, after its load, so `status`
-// stays complete. False, or a Missed click, sends the call on to direct: a target that
-// loads elsewhere, a click that did not go out, a tab that the click opened (spec 17.3, New
-// tabs), or another URL after the wait. A dialog ends the call with dialog_open (spec 17.3,
-// Dialogs, item 8), and nothing loads after it. A `protected` prompt or a site_blocked of
-// the protected check ends the call too: it is not a Missed click, so nothing loads direct.
-async function clickLink(session: CdpSession, call: ToolCall, link: Link, target: string): Promise<boolean> {
+// the quiet wait. It gives a Click when the tab then shows the target, after its load, so
+// `status` stays complete. False, or a Missed click, sends the call on to direct: a target
+// that loads elsewhere, a click that did not go out, a tab that the click opened (spec 17.3,
+// New tabs), or another URL after the wait. A dialog ends the call with dialog_open (spec
+// 17.3, Dialogs, item 8), and nothing loads after it. A `protected` prompt or a site_blocked
+// of the protected check ends the call too: it is not a Missed click, so nothing loads direct.
+async function clickLink(session: CdpSession, call: ToolCall, link: Link, target: string): Promise<Click | false> {
   const tabId = call.args.tab_id as number;
   if (!staysInTab(await describe(session, tabId, link.node).catch(missedClick))) return false;
   const { quiet } = await runSteps(session, call, async () => {
@@ -99,13 +115,21 @@ async function clickLink(session: CdpSession, call: ToolCall, link: Link, target
     await clickAt(session, tabId, at);
   });
   if (quiet.dialog !== undefined) throw await dialogOpenError(call, tabId, quiet.dialog);
+  // A link that started a download of the tab got there: the tab stays on its page, and a
+  // load direct would start the download again (spec 17.4, Downloads, item 6).
+  if (await holdOf(call)) return { loaded: false };
   if ((await newTabOf(call)) !== null) return false;
   const tab = await readTab(tabId);
   if (!sameUrl(tab.pendingUrl || tab.url, target)) return false;
-  if (tab.status !== "complete") await waitForLoad(tabId);
-  return true;
+  const loaded = tab.status !== "complete";
+  if (loaded) await waitForLoad(tabId);
+  return { loaded };
 }
 
+// After the load, the tree of the page is the stored tree, and the CAPTCHA check runs on it
+// (spec 17.4, Hand over and CAPTCHA, item 6; D62). direct and history end with the quiet
+// wait of checkLoad. The quiet wait of a link_click stored the tree, and it runs again only
+// when the load wait came after it. The header is of the tab read before the wait.
 export const navigate: ToolHandler = (call) =>
   withCall(call, async (session) => {
     const tabId = call.args.tab_id as number;
@@ -117,9 +141,17 @@ export const navigate: ToolHandler = (call) =>
     const clicked = link !== undefined && (await clickLink(session, call, link, target).catch(directOnMissed));
     const method = clicked ? "link_click" : await load(session, call);
     // A load that ends on a blocked site, as after a redirect that no rule stopped, gives
-    // site_blocked and no page (spec 17.4, Policy files and block lists, item 13 (5)).
+    // site_blocked and no page (spec 17.4, Policy files and block lists, item 13 (5)), and
+    // no tree read.
     const tab = await ownedTab(call.client, tabId);
     refuseLanded(call, tab.url);
+    // A load that became a download left the tab on its page (J2), so the header is of the tab
+    // as it is, and no tree read follows: the page did not change.
+    if (method === "download") {
+      return { tab_id: tabId, page: pageHeader(tab), result: { status: "complete", method: "direct" } };
+    }
+    if (clicked && !clicked.loaded) await checkCaptcha(tabId, call.client);
+    else await checkLoad(session, call, tabId);
     const page = pageHeader(tab, method === "direct" ? target : undefined);
     return { tab_id: tabId, page, result: { status: "complete", method } };
   });

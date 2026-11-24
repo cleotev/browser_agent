@@ -8,7 +8,9 @@ import (
 
 // eventQueue holds the events for the next tool call. Its lock also guards the
 // blocked set of each link. The queue has no bound: the next call that is not
-// cancelled empties the queue. A blocked tab stays
+// cancelled empties the queue. A page can cause download_pending, but the extension
+// holds 10 downloads at most and sends two events for each (spec 17.4, Downloads,
+// item 9 (6)), so downloads need no bound here either. A blocked tab stays
 // until a call on its link names it, a group_lost names it, or the link ends. It is
 // safe for concurrent use.
 type eventQueue struct {

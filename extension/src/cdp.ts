@@ -64,6 +64,18 @@ export interface CdpSession {
 
 export type ResetHook = (tabId: number) => void;
 
+// Page.downloadWillBegin of a tab with a link (#260; spec 17.4, Downloads, item 1): the tab,
+// the client of the link, the url and the file name of the event, and the url of the top
+// frame when a Page.frameNavigated of this link gave it.
+export interface WillBegin {
+  tabId: number;
+  client: string;
+  url: string;
+  suggestedFilename: string;
+  tabUrl?: string;
+}
+export type WillBeginHook = (event: WillBegin) => void;
+
 // A first command that Chrome refused, with its method for the error label.
 class AttachFailure {
   constructor(
@@ -106,6 +118,7 @@ const current = new Map<number, ToolCall>();
 const focusHolders = new Map<number, ToolCall>();
 
 const resetHooks: ResetHook[] = [];
+const willBeginHooks: WillBeginHook[] = [];
 
 function cut(tabId: number): void {
   cutAt.set(tabId, ++detaches);
@@ -145,6 +158,18 @@ function listFor(call: ToolCall | undefined, method: string): void {
 // lives on the state of the link, which resetTab drops.
 export function onResetTab(hook: ResetHook): void {
   resetHooks.push(hook);
+}
+
+// downloads.ts joins the event to its DownloadItem (#260).
+export function onDownloadWillBegin(hook: WillBeginHook): void {
+  willBeginHooks.push(hook);
+}
+
+// A tab that has a link or is attaching. An agent tab with none (after Cancel on the debugger
+// bar, after Stop and Resume, a followed tab) gets the fallback signal of a download (spec
+// 17.4, Downloads, item 2).
+export function isLinked(tabId: number): boolean {
+  return links.has(tabId);
 }
 
 // Every detach path calls this (spec 17.3, Reset): the next attach sends the first
@@ -219,8 +244,9 @@ async function turnOn(tabId: number, sessionId: string | undefined, on: Set<stri
   );
 }
 
-// True when `work` ends within `ms`. A failure of `work` in that time throws.
-async function withinLimit(work: Promise<unknown>, ms: number): Promise<boolean> {
+// True when `work` ends within `ms`. A failure of `work` in that time throws. downloads.ts
+// waits for a hold with it.
+export async function withinLimit(work: Promise<unknown>, ms: number): Promise<boolean> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const limit = new Promise<false>((resolve) => {
     timer = setTimeout(() => resolve(false), ms);
@@ -602,6 +628,20 @@ function dialogFrom(params: Params): FailureDialog {
   return dialog;
 }
 
+// The event comes while Page is on, from the attach (spec 18.1, rule 2), on the session of
+// the frame that starts the download, and no command asks for it.
+function downloadWillBegin(tabId: number, state: TabState, params: Params): void {
+  const tabUrl = state.topFrameId === undefined ? undefined : state.frames.get(state.topFrameId)?.url;
+  const event: WillBegin = {
+    tabId,
+    client: state.client,
+    url: text(params.url),
+    suggestedFilename: text(params.suggestedFilename),
+    ...(tabUrl === undefined || tabUrl === "" ? {} : { tabUrl }),
+  };
+  for (const hook of willBeginHooks) runHook(hook, event);
+}
+
 // One listener in the first turn of the worker. Only a tab with a link counts, and
 // only the top session and the frame sessions of that link.
 export function handleEvent(
@@ -641,6 +681,9 @@ export function handleEvent(
       return;
     case "Page.javascriptDialogClosed":
       dialogClosed(tabId);
+      return;
+    case "Page.downloadWillBegin":
+      downloadWillBegin(tabId, state, given);
       return;
   }
 }

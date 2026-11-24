@@ -498,3 +498,28 @@ test("a field that this module does not know stays through each change and clear
   await s.dropAllSafety();
   assert.equal("tab_safety" in session(env), false);
 });
+
+// --- captcha_done (#257): Done on a CAPTCHA handover marks the document
+
+test("takeHandover with done on a CAPTCHA record sets captcha_done in the same step, and a top-frame commit clears it", async (t) => {
+  const env = await bootSafety(t);
+  await safety(env).beginHandover(TAB, HANDOVER);
+  const count = writes(env);
+
+  assert.deepEqual(await safety(env).takeHandover(TAB, true), HANDOVER);
+  assert.equal(writes(env), count + 1, "one write");
+  assert.deepEqual(stored(env)[TAB], { ...DEFAULT, captcha_done: true });
+
+  env.chrome.fireCommitted(TAB);
+  await flush();
+  assert.equal("tab_safety" in session(env), false, "the default entry goes");
+});
+
+test("takeHandover sets no captcha_done for a request record with done, or for a CAPTCHA record with no done", async (t) => {
+  const env = await bootSafety(t);
+  await safety(env).beginHandover(TAB, { ...HANDOVER, kind: "request", reason: "Pick a seat" });
+  await safety(env).takeHandover(TAB, true);
+  await safety(env).beginHandover(OTHER_TAB, HANDOVER);
+  await safety(env).takeHandover(OTHER_TAB);
+  assert.equal("tab_safety" in session(env), false);
+});

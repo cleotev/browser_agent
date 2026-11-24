@@ -24,7 +24,7 @@ import type { KindRules } from "../prompts.js";
 import { promptKey } from "../prompts.js";
 import type { RuleLists, RuleMatch } from "../rules.js";
 import { declinedKey, matchRules, matchedName, ruleOrder, targetUrl, targetUrls, topSource } from "../rules.js";
-import { siteKey } from "../site_key.js";
+import { promptSite } from "../site_key.js";
 import { STORAGE_KEYS, changeSession } from "../store.js";
 import { safetyOf } from "../tab_safety.js";
 import { readTab } from "../tab_read.js";
@@ -82,21 +82,10 @@ function hostPath(url: string): string | undefined {
   }
 }
 
-// The site of the prompt: the site key of the top page, or of the target of a declined target.
-// A page with no site key, as about:blank, gives its scheme, because each prompt but tab_add has
-// a site (spec 17.4, Response with a prompt, item 3).
-function promptSite(url: string): string {
-  const site = siteKey(url);
-  if (site !== null) return site;
-  try {
-    return new URL(url).protocol.slice(0, -1);
-  } catch {
-    return "unknown";
-  }
-}
-
 // The one builder of the asks of this module, for the nodes of an action, for no_focus, and for
 // a declined target: the rules once each in the fixed order, and the highest source (D17, D27).
+// The site of each ask is promptSite of site_key.ts (#260): the top page, or the target of a
+// declined target.
 function protectedAsk(part: string, matches: readonly RuleMatch[], site: string, show: Record<string, unknown>): Verdict {
   return { ask: { kind: "protected", part, rules: ruleOrder(matches), source: topSource(matches), site, show } };
 }

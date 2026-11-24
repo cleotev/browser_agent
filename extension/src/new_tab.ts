@@ -13,6 +13,7 @@
 import { tabGone } from "./cdp_errors.js";
 import type { ToolCall } from "./dispatch.js";
 import { lastActionEnd, openActions } from "./dispatch.js";
+import { noteFollow } from "./downloads.js";
 import { followTab, stripCall, ungroupStray } from "./group.js";
 import { blockOf } from "./lists.js";
 import { ownerOf } from "./store.js";
@@ -70,6 +71,9 @@ async function decide(tabId: number, source: number, url: string): Promise<numbe
     });
     return null;
   }
+  // Before the join, because the new tab of a target=_blank download closes at once, and its
+  // download still needs this source (spec 17.4, Downloads, item 2; ruling R16).
+  noteFollow(tabId, client, url);
   return (await followTab(client, tabId, url)) ? tabId : null;
 }
 

@@ -66,7 +66,7 @@ const STEP_TOOLS: Partial<Record<StepName, readonly string[]>> = {
 };
 const TARGET_TOOLS = ["navigate", "tab_open"];
 // The steps of a target URL that a handler checks (checkTarget). A history entry of back and
-// forward gets no declined target check (#256; spec 17.4, Recorded limits, item 8).
+// forward gets no declined target check (#256; spec 17.4, Recorded limits, item 9).
 const TARGET_STEPS: readonly StepName[] = ["block", "site"];
 // secret_site reads a grant and does not end it, so the type_secret act after it passes
 // on the same grant and ends it (A2).
