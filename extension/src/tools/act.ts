@@ -476,7 +476,8 @@ async function wheelPoint(session: CdpSession, call: ToolCall, point: Point | un
 // under the point, and such a frame has its own session (the I3 record), so on a tab
 // with frame sessions each step gets the checks of the point again, WHEEL_PAUSE_MS after
 // the step before, so that its scroll shows in the hit test (wheelGoesOn). A tab with only
-// same-process frames gets no such check: such a frame is on the Chrome site of the top.
+// same-process frames gets no such check, so a later step over a same-process frame of
+// another site key (another port) is not checked again, a known limit.
 const scrollAction: ActStep = async (session, call) => {
   const tabId = call.args.tab_id as number;
   const { ref } = call.args;
