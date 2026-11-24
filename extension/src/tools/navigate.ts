@@ -10,7 +10,7 @@ import { refuseLanded } from "../checks/block.js";
 import { protectedStep } from "../checks/pipeline.js";
 import type { ToolCall, ToolHandler } from "../dispatch.js";
 import { dialogOpenError, ToolError } from "../dispatch.js";
-import { DOWNLOAD_WAIT_MS, heldWithin } from "../downloads.js";
+import { DOWNLOAD_WAIT_MS, heldWithin, holdOf } from "../downloads.js";
 import { clickAt } from "../input.js";
 import { loadAfter, waitForLoad } from "../load_wait.js";
 import { type DomNode, aimRef, attributeOf, describe } from "../locate.js";
@@ -116,7 +116,7 @@ async function clickLink(session: CdpSession, call: ToolCall, link: Link, target
   if (quiet.dialog !== undefined) throw await dialogOpenError(call, tabId, quiet.dialog);
   // A link that started a download of the tab got there: the tab stays on its page, and a
   // load direct would start the download again (spec 17.4, Downloads, item 6).
-  if (call.download !== undefined && (await call.download.prompt) !== null) return { loaded: false };
+  if (await holdOf(call)) return { loaded: false };
   if ((await newTabOf(call)) !== null) return false;
   const tab = await readTab(tabId);
   if (!sameUrl(tab.pendingUrl || tab.url, target)) return false;
@@ -136,18 +136,16 @@ export const navigate: ToolHandler = (call) =>
     const link = await linkTo(tabId, target);
     const clicked = link !== undefined && (await clickLink(session, call, link, target).catch(directOnMissed));
     const method = clicked ? "link_click" : await load(session, call);
-    // A load that became a download left the tab on its page (J2), so the header is of the tab
-    // as it is, and no tree read follows: the page did not change.
-    if (method === "download") {
-      const tab = await ownedTab(call.client, tabId);
-      refuseLanded(call, tab.url);
-      return { tab_id: tabId, page: pageHeader(tab), result: { status: "complete", method: "direct" } };
-    }
     // A load that ends on a blocked site, as after a redirect that no rule stopped, gives
     // site_blocked and no page (spec 17.4, Policy files and block lists, item 13 (5)), and
     // no tree read.
     const tab = await ownedTab(call.client, tabId);
     refuseLanded(call, tab.url);
+    // A load that became a download left the tab on its page (J2), so the header is of the tab
+    // as it is, and no tree read follows: the page did not change.
+    if (method === "download") {
+      return { tab_id: tabId, page: pageHeader(tab), result: { status: "complete", method: "direct" } };
+    }
     if (clicked && !clicked.loaded) await checkCaptcha(tabId, call.client);
     else await checkLoad(session, call, tabId);
     const page = pageHeader(tab, method === "direct" ? target : undefined);

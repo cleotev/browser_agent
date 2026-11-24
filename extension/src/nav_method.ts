@@ -46,9 +46,7 @@ export const ABORTED = "net::ERR_ABORTED";
 // page content (spec 17.1, Tool details, item 4). `errorText` stays for navigate, which
 // reads ABORTED (spec 17.4, Downloads, item 6).
 export class LoadFailure extends ToolError {
-  readonly errorText: string;
-
-  constructor(errorText: string) {
+  constructor(readonly errorText: string) {
     super({
       code: "navigate_failed",
       message: NET_ERROR.test(errorText)
@@ -57,7 +55,6 @@ export class LoadFailure extends ToolError {
       fix: "Check the url, then call navigate again. If it fails again, tell the user.",
       source: "builtin",
     });
-    this.errorText = errorText;
   }
 }
 

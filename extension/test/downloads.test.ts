@@ -9,6 +9,7 @@
 import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
 import { DOWNLOAD_WAIT_MS, HELD_MAX, JOIN_MS } from "../dist/downloads.js";
+import { PROTOCOL_VERSION } from "../dist/proto.js";
 import { renderPrompt } from "../dist/prompt_view.js";
 import {
   answered,
@@ -33,6 +34,7 @@ import {
   answer,
   bootPrompts,
   own,
+  promptResult,
   records,
   responded,
   results,
@@ -78,11 +80,11 @@ const pending = (env: Env) => eventsNamed(env.port, "download_pending");
 const done = (env: Env) => eventsNamed(env.port, "download_done");
 
 function pendingEvent(tab_id: number, client = CLIENT) {
-  return { v: 3, type: "event", name: "download_pending", tab_id, client };
+  return { v: PROTOCOL_VERSION, type: "event", name: "download_pending", tab_id, client };
 }
 
 function doneEvent(tab_id: number, answer: string, client = CLIENT) {
-  return { v: 3, type: "event", name: "download_done", tab_id, client, answer };
+  return { v: PROTOCOL_VERSION, type: "event", name: "download_done", tab_id, client, answer };
 }
 
 // The flushes until a hold has its prompt: the store chain, the router chain, and a window.
@@ -155,7 +157,7 @@ test("UC24 an act open on the tab ends with ok, its result, and the download pro
   await answer(env, promptId, "allow");
   await settle();
   assert.deepEqual(env.chrome.downloads.calls("resume"), [id]);
-  assert.deepEqual(results(env).at(-1), { v: 3, type: "event", name: "prompt_result", prompt: promptId, answer: "allow" });
+  assert.deepEqual(results(env).at(-1), promptResult(promptId, { answer: "allow" }));
   assert.deepEqual(done(env), []);
   assert.deepEqual(held(env), {});
   assert.deepEqual(downloadRecords(env), []);
@@ -178,7 +180,7 @@ test("UC25 with no open call download_pending goes out at the hold; Decline canc
   assert.deepEqual(env.chrome.downloads.calls("removeFile"), [id]);
   assert.deepEqual(env.chrome.downloads.calls("erase"), [id]);
   assert.equal(env.chrome.downloads.items.has(id), false);
-  assert.deepEqual(results(env).at(-1), { v: 3, type: "event", name: "prompt_result", prompt: record.id, answer: "decline" });
+  assert.deepEqual(results(env).at(-1), promptResult(record.id, { answer: "decline" }));
   assert.deepEqual(done(env), [doneEvent(TAB, "declined")]);
   assert.ok(env.port.posted.indexOf(pending(env)[0]) < env.port.posted.indexOf(done(env)[0]));
   assert.deepEqual(held(env), {});
@@ -696,7 +698,7 @@ test("an item that is gone at the answer gives no error, and the answer still go
   await answer(env, record.id, "decline");
   await settle();
   assert.equal((console.error as any).mock.callCount(), errors);
-  assert.deepEqual(results(env).at(-1), { v: 3, type: "event", name: "prompt_result", prompt: record.id, answer: "decline" });
+  assert.deepEqual(results(env).at(-1), promptResult(record.id, { answer: "decline" }));
   assert.deepEqual(done(env), [doneEvent(TAB, "declined")]);
   assert.deepEqual(held(env), {});
 });

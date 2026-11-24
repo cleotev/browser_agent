@@ -54,7 +54,7 @@ const ACTION_TOOLS = ["act", "navigate"];
 // The tools whose open call takes the prompt of a download of its tab, and whose end time the
 // fallback signal of a download reads (spec 17.4, Downloads, items 1 and 5). tab_open has no
 // tab_id, so its handler names its new tab (nameDownloadTab).
-const DOWNLOAD_TOOLS = ["act", "navigate", "tab_open"];
+const DOWNLOAD_TOOLS = [...ACTION_TOOLS, "tab_open"];
 
 export type Send = (frame: Envelope) => boolean;
 
@@ -79,13 +79,11 @@ export interface ToolCall {
 }
 
 // A held download of an open call (spec 17.4, Downloads, item 5). `prompt` settles with the
-// prompt of the hold, or null when no prompt opened in its limit. A success response carries
-// the prompt when `carry` gives true. Else `release` runs after the response, and the
-// download goes out as download_pending and then download_done, because a response with
-// `ok: false` cannot carry it. `held` settles true once the item is paused and has its
-// held_downloads entry, before its prompt opens, and false when no hold happened.
+// prompt of the hold, or null when no prompt opened in its limit, and then the response goes
+// out as it is. A success response carries a prompt when `carry` gives true. When it does not,
+// as for an error response, which cannot carry it, `release` runs after the response, and the
+// download goes out as download_pending and then download_done.
 export interface DownloadClaim {
-  held: Promise<boolean>;
   prompt: Promise<Prompt | null>;
   carry(): boolean;
   release(): void;
@@ -167,17 +165,17 @@ interface Flight {
   finish(answer: Answer | Promise<Answer>): void;
   finished(): boolean;
   done: Promise<void>;
+  deadline: number; // The time of the limit.
 }
 
 // One open request in the flight registry, from its arrival to its answer.
 // `ran` is true once the request passed the checks and reached its handler. `downloadTab` is
 // the new tab of a tab_open for the download rules, and not `tabId`, which the dialog and the
-// loss rules read. `deadline` is the time of the call limit.
+// loss rules read.
 interface OpenRequest {
   tabId: number | null;
   flight: Flight;
   ran: boolean;
-  deadline: number;
   downloadTab?: number;
 }
 
@@ -343,7 +341,7 @@ function arm(respond: (answer: Answer) => void, timedOut: () => Answer): Flight 
     else send(answer);
   };
   const timer = setTimeout(() => finish(timedOut()), CALL_LIMIT_MS);
-  return { finish, finished: () => answered, done };
+  return { finish, finished: () => answered, done, deadline: Date.now() + CALL_LIMIT_MS };
 }
 
 export function text(value: unknown): string {
@@ -611,7 +609,7 @@ export function downloadCalls(tabId: number, client: string): ToolCall[] {
 // out within the call limit and before the request limit of the daemon (35 seconds).
 export function callTimeLeft(call: ToolCall): number {
   const open = openRequests.get(call);
-  return open === undefined ? 0 : Math.max(0, open.deadline - Date.now());
+  return open === undefined ? 0 : Math.max(0, open.flight.deadline - Date.now());
 }
 
 // The time at the answer of the last act, navigate, or tab_open on the tab that reached its
@@ -688,14 +686,11 @@ function handleRequest(frame: Record<string, unknown>, send: Send): void {
         answerCall(call, answer, send);
         return;
       }
-      void claim.prompt.then(
-        (prompt) => answerCall(call, answer, send, prompt === null ? undefined : { claim, prompt }),
-        () => answerCall(call, answer, send),
-      );
+      void claim.prompt.then((prompt) => answerCall(call, answer, send, prompt === null ? undefined : { claim, prompt }));
     },
     () => ({ error: timeoutError("tool", call.tool) }),
   );
-  openRequests.set(call, { tabId: onTab, flight, ran: false, deadline: Date.now() + CALL_LIMIT_MS });
+  openRequests.set(call, { tabId: onTab, flight, ran: false });
 
   const daemon = daemonVersion(frame, client);
   if (daemon !== PROTOCOL_VERSION) {

@@ -18,16 +18,18 @@
 // while Chrome keeps the item paused (Recorded limits; R18): no code here ends such an item.
 
 import type { WillBegin } from "./cdp.js";
-import { isLinked } from "./cdp.js";
+import { isLinked, withinLimit } from "./cdp.js";
 import type { DownloadClaim, ToolCall } from "./dispatch.js";
 import { ToolError, callTimeLeft, downloadCalls, lastDownloadEnd, onChain } from "./dispatch.js";
 import { sendEvent } from "./native.js";
 import type { Prompt } from "./proto.js";
 import { openFor, routerStep } from "./prompt_router.js";
+import { sameUrl } from "./nav_method.js";
 import type { Ask, KindRules, PromptOutcome, PromptRecord } from "./prompts.js";
-import { promptKey } from "./prompts.js";
+import { promptKey, ruleFields } from "./prompts.js";
 import type { TabReplace } from "./replace.js";
 import { promptSite, siteKey } from "./site_key.js";
+import { pageHeader, readTab } from "./tab_read.js";
 import type { HeldDownload, HeldDownloads } from "./store.js";
 import {
   STORAGE_KEYS,
@@ -98,15 +100,15 @@ function inOrder<T>(step: () => Promise<T>): Promise<T> {
 
 // The download of an open call (dispatch.ts, DownloadClaim). `give` settles the prompt once:
 // with the prompt of the hold, with null when no hold happened, or with null at
-// CLAIM_LIMIT_MS, or at the call limit when that comes first (`limitMs`), and then `late` sends
-// the download out as events when its hold ends. `held` settles at the hold (`markHeld`), or
-// with the prompt. `answer` is an answer that came before the response decided.
+// CLAIM_LIMIT_MS, or at the call limit when that comes first (`limitMs`). A hold that ends
+// after that limit sends the download out as events. `held` settles true at the hold
+// (`markHeld`), and false with no hold. `answer` is an answer that came before the response
+// decided, and `events` is true once the download went out as events. A claim leaves `claims`
+// when nothing more is owed for it.
 class Claim implements DownloadClaim {
   readonly held: Promise<boolean>;
   readonly prompt: Promise<Prompt | null>;
-  carried = false;
   events = false;
-  late = false;
   answer?: DoneAnswer;
   #hold!: (held: boolean) => void;
   #settle!: (prompt: Prompt | null) => void;
@@ -125,9 +127,7 @@ class Claim implements DownloadClaim {
     this.prompt = new Promise((resolve) => {
       this.#settle = resolve;
     });
-    this.#timer = setTimeout(() => {
-      if (this.give(null)) this.late = true;
-    }, limitMs);
+    this.#timer = setTimeout(() => this.give(null), limitMs);
   }
 
   // The item is paused and has its entry. A second settle of `held` changes nothing.
@@ -145,9 +145,16 @@ class Claim implements DownloadClaim {
     return true;
   }
 
+  // No hold happened: the response goes out as it is.
+  drop(): void {
+    this.give(null);
+    claims.delete(this.id);
+  }
+
+  // The response carries the prompt, so the answer owes no event.
   carry(): boolean {
     if (this.answer !== undefined || this.events) return false;
-    this.carried = true;
+    claims.delete(this.id);
     return true;
   }
 
@@ -160,6 +167,7 @@ const claims = new Map<number, Claim>(); // By download id.
 // The download ids whose hold runs in this worker, from the entry to its prompt id. An entry
 // with no prompt id and no running hold lost its hold to a worker stop.
 const holding = new Set<number>();
+const callClaims = new WeakMap<ToolCall, Claim>();
 const claimWaiters = new WeakMap<ToolCall, ((claim: Claim) => void)[]>();
 
 // The oldest open call of the tab with no download of its own takes this one.
@@ -168,6 +176,7 @@ function claimFor(item: Item, source: Source): Claim | undefined {
   if (call === undefined) return undefined;
   const claim = new Claim(item.id, source.tabId, source.client, Math.min(CLAIM_LIMIT_MS, callTimeLeft(call)));
   call.download = claim;
+  callClaims.set(call, claim);
   claims.set(item.id, claim);
   for (const waiter of claimWaiters.get(call) ?? []) waiter(claim);
   claimWaiters.delete(call);
@@ -179,32 +188,36 @@ function claimFor(item: Item, source: Source): Claim | undefined {
 // a handler races it (navigate, tab_open).
 export function heldIn(call: ToolCall): Promise<void> {
   return new Promise((resolve) => {
-    const onClaim = (claim: DownloadClaim): void => {
+    const onClaim = (claim: Claim): void => {
       claim.held.then((held) => {
         if (held) resolve();
       }, console.error);
     };
-    if (call.download !== undefined) onClaim(call.download);
+    const claim = callClaims.get(call);
+    if (claim !== undefined) onClaim(claim);
     else claimWaiters.set(call, [...(claimWaiters.get(call) ?? []), onClaim]);
   });
 }
 
 // True when a download of the call is held within `ms` (ruling R1).
 export function heldWithin(call: ToolCall, ms: number): Promise<boolean> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const limit = new Promise<false>((resolve) => {
-    timer = setTimeout(() => resolve(false), ms);
-  });
-  return Promise.race([heldIn(call).then(() => true), limit]).finally(() => clearTimeout(timer));
+  return withinLimit(heldIn(call), ms);
+}
+
+// True when the call claimed a download and its hold happened, once the hold settles. False at
+// once for a call with no claim.
+export function holdOf(call: ToolCall): Promise<boolean> {
+  return callClaims.get(call)?.held ?? Promise.resolve(false);
 }
 
 // --- Events and the held entries
 
-function sendPending(tabId: number, client: string): void {
+// A gone client gets no event (D15).
+async function sendPending(tabId: number, client: string): Promise<void> {
+  if (await isGone(client)) return;
   sendEvent({ name: "download_pending", tab_id: tabId, client });
 }
 
-// A gone client gets no event (D15).
 async function sendDone(tabId: number, client: string, answer: DoneAnswer): Promise<void> {
   if (await isGone(client)) return;
   sendEvent({ name: "download_done", tab_id: tabId, client, answer });
@@ -217,7 +230,7 @@ function goOut(claim: Claim): void {
   inOrder(async () => {
     if (claim.events) return;
     claim.events = true;
-    if (!(await isGone(claim.client))) sendPending(claim.tabId, claim.client);
+    await sendPending(claim.tabId, claim.client);
     await changeEntry(claim.id, (entry) => ({ ...entry, event: true }));
     if (claim.answer === undefined) return;
     claims.delete(claim.id);
@@ -225,13 +238,12 @@ function goOut(claim: Claim): void {
   }).catch(console.error);
 }
 
-// A change of one entry that is there. It gives the entry after the change, or undefined.
-async function changeEntry(id: number, change: (entry: HeldDownload) => HeldDownload): Promise<HeldDownload | undefined> {
+// A change of one entry that is there. An entry that an answer took stays gone.
+async function changeEntry(id: number, change: (entry: HeldDownload) => HeldDownload): Promise<void> {
   const key = String(id);
-  const held = await changeSession(STORAGE_KEYS.heldDownloads, (current) =>
+  await changeSession(STORAGE_KEYS.heldDownloads, (current) =>
     current?.[key] === undefined ? current : { ...current, [key]: change(current[key]) },
   );
-  return held?.[key];
 }
 
 // The new entry, unless HELD_MAX entries are there. True when it was added.
@@ -297,23 +309,12 @@ async function endItem(id: number, allow: boolean): Promise<void> {
 
 // --- The prompt
 
-async function tabUrlNow(tabId: number): Promise<string | undefined> {
-  try {
-    const tab = await chrome.tabs.get(tabId);
-    return tab.url || tab.pendingUrl || undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-// The host of a url, also of a blob: url (its origin). "" for a url with no host.
-function hostIn(url: string): string {
-  try {
-    const { origin } = new URL(url);
-    return origin === "null" ? "" : new URL(origin).host;
-  } catch {
-    return "";
-  }
+// The url of the tab, or undefined for a tab that is gone.
+function tabUrlNow(tabId: number): Promise<string | undefined> {
+  return readTab(tabId).then(
+    (tab) => pageHeader(tab).url || undefined,
+    () => undefined,
+  );
 }
 
 function originOf(url: string | undefined): string | null {
@@ -324,6 +325,12 @@ function originOf(url: string | undefined): string | null {
   } catch {
     return null;
   }
+}
+
+// The host of a url, also of a blob: url (its origin). "" for a url with no host.
+function hostIn(url: string): string {
+  const origin = originOf(url);
+  return origin === null ? "" : new URL(origin).host;
 }
 
 function baseName(path: string): string {
@@ -377,24 +384,30 @@ async function askOf(item: Item, source: Source): Promise<Ask> {
   };
 }
 
-function wireOf(id: string, ask: Ask): Prompt {
-  return { id, kind: "download", rules: ["download"], source: "builtin", site: ask.site } as Prompt;
-}
-
 // A hold that cannot open its prompt, as while the agent is stopped: the item ends as at a
 // decline of Stop (D15), and the client learns it from download_pending and download_done. A
 // claim settles with no prompt, so its response goes out as it is, and its download_pending
 // goes out here. A hold with no claim sent download_pending already.
 async function holdRefused(item: Item, source: Source, claim: Claim | undefined): Promise<void> {
-  claim?.give(null);
-  claims.delete(item.id);
+  claim?.drop();
   await endItem(item.id, false);
   await takeEntry(item.id);
   await inOrder(async () => {
-    if (await isGone(source.client)) return;
-    if (claim !== undefined) sendPending(source.tabId, source.client);
+    if (claim !== undefined) await sendPending(source.tabId, source.client);
     await sendDone(source.tabId, source.client, "declined");
   });
+}
+
+// The prompt of a hold, or null when it cannot open (holdRefused).
+async function openPrompt(item: Item, source: Source, claim: Claim | undefined): Promise<Prompt | null> {
+  try {
+    const ask = await askOf(item, source);
+    return { id: await openFor(source.client, ask), ...ruleFields(ask) } as Prompt;
+  } catch (thrown) {
+    if (!(thrown instanceof ToolError)) console.error(thrown); // A ToolError is stopped.
+    await holdRefused(item, source, claim);
+    return null;
+  }
 }
 
 // The hold (D38): the owner check of the default signal, the pause, the entry, the prompt,
@@ -403,8 +416,7 @@ async function holdRefused(item: Item, source: Source, claim: Claim | undefined)
 async function hold(item: Item, source: Source, claim: Claim | undefined): Promise<void> {
   const { id } = item;
   if (!source.owned && (await ownerOf(source.tabId)) !== source.client) {
-    claim?.give(null);
-    claims.delete(id);
+    claim?.drop();
     return;
   }
   try {
@@ -415,34 +427,20 @@ async function hold(item: Item, source: Source, claim: Claim | undefined): Promi
   const event = claim === undefined;
   const entry: HeldDownload = { tab_id: source.tabId, client: source.client, prompt: "", ...(event ? { event: true } : {}) };
   holding.add(id);
-  if (!(await addEntry(id, entry))) {
-    holding.delete(id);
-    claim?.give(null);
-    claims.delete(id);
-    await endItem(id, false);
-    await quiet(() => chrome.downloads.erase({ id })); // Past HELD_MAX: cancelled and erased.
-    return;
-  }
   try {
-    claim?.markHeld();
-    if (event) {
-      await inOrder(async () => {
-        if (!(await isGone(source.client))) sendPending(source.tabId, source.client);
-      });
-    }
-    let ask: Ask;
-    let promptId: string;
-    try {
-      ask = await askOf(item, source);
-      promptId = await openFor(source.client, ask);
-    } catch (thrown) {
-      if (!(thrown instanceof ToolError)) console.error(thrown); // A ToolError is stopped.
-      await holdRefused(item, source, claim);
+    if (!(await addEntry(id, entry))) {
+      claim?.drop();
+      await endItem(id, false);
+      await quiet(() => chrome.downloads.erase({ id })); // Past HELD_MAX: cancelled and erased.
       return;
     }
-    await changeEntry(id, (held) => ({ ...held, prompt: promptId }));
-    if (claim === undefined || claim.give(wireOf(promptId, ask))) return;
-    if (claim.late) goOut(claim);
+    claim?.markHeld();
+    if (event) await inOrder(() => sendPending(source.tabId, source.client));
+    const prompt = await openPrompt(item, source, claim);
+    if (prompt === null) return;
+    await changeEntry(id, (held) => ({ ...held, prompt: prompt.id }));
+    // A claim that its limit settled first sent its response with no prompt.
+    if (claim !== undefined && !claim.give(prompt)) goOut(claim);
   } finally {
     holding.delete(id);
   }
@@ -460,15 +458,6 @@ function prune(now: number): void {
   unjoined = unjoined.filter(({ at }) => now - at < JOIN_MS);
   for (const [tabId, { at }] of follows) {
     if (now - at >= FALLBACK_MS) follows.delete(tabId);
-  }
-}
-
-function sameUrl(a: string | undefined, b: string): boolean {
-  if (a === undefined || b === "") return false;
-  try {
-    return new URL(a).href === new URL(b).href;
-  } catch {
-    return false;
   }
 }
 
@@ -500,23 +489,16 @@ function sourceOfEvent(event: Begun): Source {
 
 // Two or more tabs started the url (#283): the event of the tab whose url is the referrer of
 // the item, else the fallback among the tabs that it names (the origin and the time), else
-// the first event. The others go back, for an item that comes next.
+// the first event.
 async function pickEvent(item: Item, events: Begun[], now: number): Promise<Begun> {
   const urls = await Promise.all(events.map(async (event) => event.tabUrl ?? (await tabUrlNow(event.tabId))));
   const byReferrer = events.filter((_, i) => sameUrl(urls[i], item.referrer));
   const byFallback = events.filter(
     (event, i) => originFits(item, urls[i]) && recentOn(event.tabId, event.client, now) !== null,
   );
-  const picked =
-    byReferrer.length > 0 && distinctTabs(byReferrer) === 1
-      ? byReferrer[0]
-      : byFallback.length > 0 && distinctTabs(byFallback) === 1
-        ? byFallback[0]
-        : events[0];
-  for (const event of events) {
-    if (event !== picked) noteWillBegin(event, event.at);
-  }
-  return picked;
+  if (byReferrer.length > 0 && distinctTabs(byReferrer) === 1) return byReferrer[0];
+  if (byFallback.length > 0 && distinctTabs(byFallback) === 1) return byFallback[0];
+  return events[0];
 }
 
 // The fallback signal (R16): an agent tab with no debugger link whose origin fits and whose
@@ -531,10 +513,12 @@ async function fallbackSource(item: Item, now: number): Promise<Source | null> {
     if (isLinked(tabId)) return;
     const at = recentOn(tabId, client, now);
     if (at === null) return;
-    const tabUrl = (await tabUrlNow(tabId)) ?? (alive ? undefined : follows.get(tabId)?.url);
     const follow = follows.get(tabId);
-    const fits = originFits(item, tabUrl) || (follow?.client === client && originFits(item, follow.url));
-    if (fits) found.push({ source: { tabId, client, tabUrl, file: "", owned: true }, at });
+    const followUrl = follow?.client === client ? follow.url : undefined;
+    const tabUrl = alive ? await tabUrlNow(tabId) : followUrl;
+    if (originFits(item, tabUrl) || originFits(item, followUrl)) {
+      found.push({ source: { tabId, client, tabUrl, file: "", owned: true }, at });
+    }
   };
   for (const [client, tabs] of Object.entries(sets)) {
     for (const tabId of tabs) await consider(tabId, client, true);
@@ -557,12 +541,9 @@ function takeEvents(item: Item): Begun[] {
 // The default signal for the events that fit the item: one tab decides in this turn, and two
 // or more go by pickEvent. The events that do not join stay for the next item.
 async function joinEvents(item: Item, events: Begun[], now: number): Promise<void> {
-  let event: Begun;
-  if (distinctTabs(events) === 1) {
-    [event] = events;
-    for (const other of events.slice(1)) noteWillBegin(other, other.at);
-  } else {
-    event = await pickEvent(item, events, now);
+  const event = distinctTabs(events) === 1 ? events[0] : await pickEvent(item, events, now);
+  for (const other of events) {
+    if (other !== event) noteWillBegin(other, other.at);
   }
   startHold(item, sourceOfEvent(event));
 }
@@ -630,7 +611,7 @@ async function answerDownload(record: PromptRecord, outcome: PromptOutcome): Pro
   const answer: DoneAnswer = allow ? "allowed" : "declined";
   await inOrder(async () => {
     const claim = claims.get(id);
-    if (claim !== undefined && !claim.carried && !claim.events) {
+    if (claim !== undefined && !claim.events) {
       claim.answer = answer;
       return;
     }
