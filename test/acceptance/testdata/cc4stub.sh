@@ -132,8 +132,12 @@ ui() {
       [ "$verb" = list ] || : > "$dir/cc4-stopped"
       echo '[0] role=AXButton depth=12 AXTitle="Stop agent" frame=1300,200,200,40'
       ;;
-    'click-on --role AXButton --name Resume agent')
+    'list --role AXButton --name Resume agent' | 'click-on --role AXButton --name Resume agent')
       [ -e "$dir/cc4-panel" ] && stopped || miss
+      if [ "$verb" = list ]; then # The look of cc2_click before its click.
+        echo '[0] role=AXButton depth=12 AXTitle="Resume agent" frame=1300,200,200,40'
+        exit 0
+      fi
       resume panel
       echo 'click-on role=AXButton depth=12 AXTitle="Resume agent"'
       ;;
@@ -276,7 +280,9 @@ case ${0##*/} in
       *) exec "$dir/m1/uidrive" "$@" ;;
     esac
     case "$*" in
-      *Confirm*) exec "$dir/m1/uidrive" "$@" ;; # The bind prompt is the prompt of m1stub.sh.
+      # The bind prompt, and the site prompt of the part sites on Profile 2, are the prompts
+      # of m1stub.sh.
+      *Confirm* | *'Always allow'*) exec "$dir/m1/uidrive" "$@" ;;
     esac
     log "uidrive $*"
     ui "$@"

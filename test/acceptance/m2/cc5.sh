@@ -21,7 +21,8 @@
 # judges the evidence in $LBA_GATE_OUT, and the images there are for the image judge.
 #
 # A dry run (--dry-run, or GATE_DRY_RUN=1 with no argument) prints the PREREQ lines, the
-# CALLS line of each client, and the STEP lines. It runs no tool and prints no CC5 line.
+# CALLS line of each client, the SEED line of the seed in the step, and the STEP lines. It
+# runs no tool and prints no CC5 line.
 # The lists show <port> and <out> for the values of a run, and a real run adds the last
 # wait of cc2_probe to each. Bad usage exits 2 with no CC5 line.
 #
@@ -296,12 +297,15 @@ cc5_note() {
 }
 
 # The step. Both probes end before cc1_close, so they get no TERM. The output folder
-# outlives a run, so the files of an earlier run go first.
+# outlives a run, so the files of an earlier run go first. The run has no record, so the
+# seed of the site answers runs on the Chrome of the step (cc1_seed --pid, #264). It closes
+# each tab that it opens, so no group of it stays in the strip.
 cc5_run() {
   local out=$LBA_GATE_OUT line rc=0
   rm -f -- "$out"/cc5-* "$out"/uc29-*.png
   cc2_start Default
   cc1_ready
+  cc1_seed --pid
   cc2_probe cc5-a "$(cc5_list_a)" --client-name "$CC5_A"
   cc1_want_once cc5-a 1 '(.tab_id|type) == "number" and .page.title == "LBA state"' "tab_open state.html of A"
   cc1_want_once cc5-a 2 '(.tab_id|type) == "number" and .page.title == "LBA hidden"' "tab_open hidden.html of A"
@@ -337,7 +341,10 @@ cc5_run() {
 }
 
 cc5_steps() {
-  [ "$M1_DRY" = 0 ] || cc5_calls
+  if [ "$M1_DRY" = 1 ]; then
+    cc5_calls
+    cc1_seed --pid # The SEED line of the seed in cc5_run.
+  fi
   m1_step CC5 "uidrive closes the group of A, A's next tab_list starts with group_lost, and the group of B reads disconnected after B exits" cc5_run
 }
 

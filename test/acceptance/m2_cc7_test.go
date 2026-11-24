@@ -228,6 +228,7 @@ func TestCC7DryRun(t *testing.T) {
 	steps := []string{"CC7", "END"}
 	want := m1WantDryRun(t, "", script, dir, "", steps).out
 	cc7WantDry(t, want)
+	chainWantSeedDry(t, want, "CC7")
 	if r := m1WantDryRun(t, "", script, dir, dir, steps); r.out != want {
 		t.Errorf("M1_BIN set: output\n%s\nwant\n%s", r.out, want)
 	}
@@ -337,6 +338,9 @@ func cc7WantRun(t *testing.T, r cc2ScriptRun, dir, mode string) {
 	pids, _, presses := m1WantPidRule(t, r.log)
 	if len(pids) != 1 {
 		t.Errorf("pids %v, want one Chrome", pids)
+	}
+	for pid := range pids { // The seed runs on that Chrome before the first part (#264).
+		chainWantSeed(t, r, dir, pid, "--client-name cc7-cancel")
 	}
 	var proofs []string
 	for _, line := range r.log {

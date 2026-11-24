@@ -48,6 +48,42 @@ func claimLines(out, id string) []string {
 	return lines
 }
 
+// chainSeedDry is the SEED line of the dry run of a chain script that seeds (#264). A chain
+// run has no record before its first call on a page, so its seed runs on the Chrome of the
+// step with --pid, and the daemon of the verb gets no --profile (cc1_seed).
+const chainSeedDry = "SEED gaterun seed --bin <bin> --port <port> --pid <pid>"
+
+// chainWantSeedDry checks that a dry run has the one SEED line of the seed, right before the
+// STEP line of the step that runs it.
+func chainWantSeedDry(t *testing.T, out, step string) {
+	t.Helper()
+	lines := strings.Split(out, "\n")
+	if at := slices.Index(lines, chainSeedDry); at < 0 || at+1 >= len(lines) || !strings.HasPrefix(lines[at+1], "STEP "+step+": ") ||
+		len(claimLines(out, "SEED")) != 1 {
+		t.Errorf("want the one line %q right before the step %s:\n%s", chainSeedDry, step, out)
+	}
+}
+
+// chainWantSeed checks the one seed of a stub run of a chain script: gaterun seed with the
+// pid of the Chrome of the step, after its ready check and before the first probe whose
+// line has next, and the lines of the verb in the output (#264).
+func chainWantSeed(t *testing.T, r cc2ScriptRun, dir, pid, next string) {
+	t.Helper()
+	want := "gaterun seed --bin " + dir + " --port 43210 --pid " + pid
+	if seeds := slices.DeleteFunc(slices.Clone(r.log), func(l string) bool { return !strings.HasPrefix(l, "gaterun ") }); !slices.Equal(seeds, []string{want}) {
+		t.Errorf("seeds %q, want %q", seeds, want)
+	}
+	at := slices.Index(r.log, want)
+	ready := slices.IndexFunc(r.log, func(l string) bool { return strings.HasPrefix(l, "probe ") && strings.Contains(l, "/cc1-ready.json ") })
+	first := slices.IndexFunc(r.log, func(l string) bool { return strings.HasPrefix(l, "probe ") && strings.Contains(l, next) })
+	if at < 0 || ready < 0 || first < 0 || ready > at || at > first {
+		t.Errorf("the seed is not after the ready check and before %q: %q", next, r.log)
+	}
+	if !strings.Contains(r.out, "\nNOTE seed: uses Chrome "+pid+"\nSEED 127.0.0.1:43210 answered\n") {
+		t.Errorf("no lines of the seed in the output:\n%s", r.out)
+	}
+}
+
 // chainClaims returns the claim lines of a run of a chain script, which must be the last
 // lines, one for each id in order.
 func chainClaims(t *testing.T, out string, ids []string) []string {
@@ -230,7 +266,9 @@ func TestCC5DryRun(t *testing.T) {
 	t.Parallel()
 	script, dir := cc5Copy(t), cc5Stubs(t, "")
 	for _, bin := range []string{"", dir} {
-		cc5WantDry(t, m1WantDryRun(t, "", script, dir, bin, []string{"CC5", "END"}).out)
+		out := m1WantDryRun(t, "", script, dir, bin, []string{"CC5", "END"}).out
+		cc5WantDry(t, out)
+		chainWantSeedDry(t, out, "CC5")
 	}
 }
 
@@ -306,8 +344,9 @@ func TestCC5StubRun(t *testing.T) {
 }
 
 // cc5WantRun checks what each run that reached step CC5 shares: END passed, the last call
-// is stop --pass, and the pid rule holds with only the presses of the route: the outer node
-// of the header, then Close group, which a header press that exits 5 never reaches.
+// is stop --pass, the pid rule holds with only the presses of the route: the outer node of
+// the header, then Close group, which a header press that exits 5 never reaches, and the
+// seed runs on the one Chrome before client A (#264).
 func cc5WantRun(t *testing.T, r cc2ScriptRun, dir, mode string) {
 	t.Helper()
 	route := []string{"--role AXTabGroup --contains cc5-alpha --outer --action AXShowMenu", "--role AXButton --name Close group"}
@@ -320,8 +359,15 @@ func cc5WantRun(t *testing.T, r cc2ScriptRun, dir, mode string) {
 	if last := r.log[len(r.log)-1]; !strings.HasPrefix(last, "scratch stop --pass @"+filepath.Join(dir, "gate", "home")) {
 		t.Errorf("last call %q, want stop --pass", last)
 	}
-	if _, _, presses := m1WantPidRule(t, r.log); !slices.Equal(presses, route) {
+	pids, _, presses := m1WantPidRule(t, r.log)
+	if !slices.Equal(presses, route) {
 		t.Errorf("presses %q, want %q", presses, route)
+	}
+	if len(pids) != 1 {
+		t.Errorf("pids %v, want one Chrome", pids)
+	}
+	for pid := range pids {
+		chainWantSeed(t, r, dir, pid, "--client-name cc5-alpha")
 	}
 }
 

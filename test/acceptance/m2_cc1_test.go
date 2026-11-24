@@ -140,6 +140,7 @@ func TestCC1DryRun(t *testing.T) {
 	script, dir := chainCopy(t, inpScript), cc2Stubs(t, nil)
 	want := m1WantDryRun(t, "", script, dir, "", []string{"CC1", "END"}).out
 	inpWantDry(t, want)
+	chainWantSeedDry(t, want, "CC1")
 	if r := m1WantDryRun(t, "", script, dir, dir, []string{"CC1", "END"}); r.out != want {
 		t.Errorf("M1_BIN set: output\n%s\nwant\n%s", r.out, want)
 	}
@@ -245,8 +246,9 @@ func TestCC1StubRun(t *testing.T) {
 }
 
 // inpWantRun checks the calls of a run that reached step CC1: one Chrome of Default, a
-// ready check, the one client with its name and no browser choice, no window action,
-// and the stops: one for the step, one more for a failed step, and stop --pass for END.
+// ready check, the seed on that Chrome (#264), the one client with its name and no browser
+// choice, no window action, and the stops: one for the step, one more for a failed step,
+// and stop --pass for END.
 func inpWantRun(t *testing.T, r cc2ScriptRun, dir string, pass bool) {
 	t.Helper()
 	pids, stops, presses := m1WantPidRule(t, r.log)
@@ -273,6 +275,9 @@ func inpWantRun(t *testing.T, r cc2ScriptRun, dir string, pass bool) {
 	}
 	if !slices.Equal(probes, wantProbes) {
 		t.Errorf("probes:\n%q\nwant:\n%q", probes, wantProbes)
+	}
+	for pid := range pids {
+		chainWantSeed(t, r, dir, pid, "--client-name "+m2.CC1Client)
 	}
 	if pass && !strings.Contains(r.out, "\nPASS CC1: The click on Press me gave trusted mousedown, mouseup, and click. ") {
 		t.Errorf("no PASS CC1 line:\n%s", r.out)

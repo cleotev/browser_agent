@@ -34,11 +34,11 @@
 #   UC22   an old ref after a navigate: stale_ref
 #   UC23   a click of the covered Buy: covered, Cookie banner, no click
 #   UC24   a click on a tab that is not in front
-#   UC27   act on https://example.com/ and on its frame in frame_foreign.html: site_not_allowed,
-#          after a wait for the link Learn more of the frame
+#   UC27   act on https://example.com/ and on its frame in frame_foreign.html: each act runs
+#          after the allow of the seed, after a wait for the link Learn more of the frame
 #   UC37   type on a button and select on a textbox: bad_args with the role
 #   UC38   an empty read_page and a find with no match: empty lists with a hint
-#   UC39   navigate on https://example.com/ to the href of its link Learn more: direct
+#   UC39   navigate on https://example.com/ to the href of its link Learn more: link_click
 #   UC42   the panel log after act click and act type, with no typed text. Image a1-ready.png
 #   UC25   the scripted Go tests of #124 (go test, no Chrome)
 #   UC32   investigate toolsize, with and without the screenshots (no Chrome)
@@ -53,6 +53,11 @@
 # the form of test/acceptance/M1.md. The run exits 1 when a row fails. The rows on
 # https://example.com/ need the network, as T1 of M1 does.
 #
+# After BIND, cc1_seed of the frame runs gaterun seed, which answers "Always allow" at the
+# site prompt of 127.0.0.1, localhost, and [::1] on the port of the test server, of
+# https://example.com/, and of the host of G1_HREF (#264, A1). So no row waits on a site
+# prompt with no person. The seed is no row, so the table gets no row for it.
+#
 # UC39 (changed 2026-11-21, #200): the href is fixed in G1_HREF, because the HTML of
 # https://example.com/ has no <a> now (its script /s.js adds the link), and no tool result
 # gives an href. The verdict checks that the live read has the link Learn more.
@@ -62,6 +67,22 @@
 # because https://example.com/ has the text Example Domain only in its title now, and
 # wait_for does not read a title. The verdict fails the row when the wait does not give
 # met: true. test/README.md has the record.
+#
+# UC27 (changed 2026-11-24, #264): the loopback guard is gone, so each act of the row runs
+# after an allow: the seed answers for https://example.com/, the page and the site of its
+# frame. Each act gives a result, and its end line has Input.dispatchMouseEvent. The verdict
+# fails the row on site_not_allowed. The call list stays. test/README.md has the record.
+#
+# UC39 (changed 2026-11-24, #264): the site of the page has the saved answer of the seed, so
+# the navigate to the href of a stored link takes the link_click path (A17), and its end line
+# has an Input command. A server redirect of the href (iana.org to www.iana.org) can end
+# that path with direct after its click, and the verdict takes that form too. It fails
+# direct with no Input command. The call list stays. test/README.md has the record.
+#
+# UC25 (changed 2026-11-24, #264): TestM22ValuesRefused has the body of #247. act type_secret
+# with a ref and a field and wait_for until user_done pass the checks of the daemon, and an
+# unknown value gets the fix that names the values of M2.2. The test kept its name, so
+# G1_UC25 and m2.UC25Tests stay. test/README.md has the record.
 #
 # A dry run (--dry-run, or GATE_DRY_RUN=1 with no argument) prints the PREREQ lines, the
 # CALLS line of each probe, and the STEP lines, and runs no tool. The lists show <port>,
@@ -561,6 +582,7 @@ g1_steps() {
   m1_step T4 "Two browsers and no choice: navigate gives ambiguous_browser, and no request reaches the page" g1_t4
   M1_SOFT=0 # Each later row needs the record.
   m1_step BIND "A record exists for the rows that name a profile" cc1_bind
+  cc1_seed --site https://example.com/ --site "$G1_HREF" # UC27 and UC39 (A1).
   M1_SOFT=1
   m1_step T17 "read_page, find, and act click leave no mutation, no new resource, no manifest, and no reply" g1_t17
   m1_step UC8 "read_page: the cap and the cursor, a frame item, and the canvas hint" g1_uc8
@@ -577,10 +599,10 @@ g1_steps() {
   m1_step UC22 "An old ref after a navigate gives stale_ref" g1_uc22
   m1_step UC23 "A covered button gives covered with the cover, and no click" g1_uc23
   m1_step UC24 "A click on a tab that is not in front" g1_uc24
-  m1_step UC27 "act on a page and a frame that are not loopback gives site_not_allowed" g1_uc27
+  m1_step UC27 "act on a page and a frame that are not loopback runs after an allow" g1_uc27
   m1_step UC37 "type and select on a node of another kind give bad_args with its role" g1_uc37
   m1_step UC38 "An empty read and a find with no match give empty lists and a hint" g1_uc38
-  m1_step UC39 "navigate to a link href on a page that is not loopback uses direct" g1_uc39
+  m1_step UC39 "navigate to a link href on an allowed page that is not loopback uses link_click" g1_uc39
   m1_step UC42 "The panel log shows act click and act type with no typed text" g1_uc42
   m1_step UC25 "The scripted Go tests of bad_args and repeated_failure pass" g1_uc25
   m1_step UC32 "tools/list is under 3,000 tokens with and without screenshot" g1_uc32

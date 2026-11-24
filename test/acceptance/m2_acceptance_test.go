@@ -22,7 +22,8 @@ import (
 // with no Chrome: their syntax and rules, their dry runs, and their real path on
 // testdata/m1stub.sh (and testdata/g2stub.sh for the route of UC36) with the real
 // m2verdict. The canned answers of the stubs are the samples of the row verdicts in
-// m2/testdata/g1/pass and g2/pass, so each step of a list sits where its verdict reads it.
+// m2/testdata/g1/pass and g2/pass, with the files of m2/testdata/g1/m22/pass over them
+// (m2Sample, #264), so each step of a list sits where its verdict reads it.
 // The chain scripts are stubs here: their own tests run them. G1 and G2 are the first
 // real runs.
 
@@ -126,7 +127,7 @@ func m2Stubs(t *testing.T, tools, samples string, parts []string, files map[stri
 	}
 	for _, part := range parts {
 		for ext, canned := range map[string]string{m2.PartOut: ".lines", m2.PartServer: ".requests", m2.PartAudit: ".audit"} {
-			cc2Write(t, filepath.Join(dir, "canned", part+canned), cc2Read(t, filepath.Join(samples, part+ext)), 0o600)
+			cc2Write(t, filepath.Join(dir, "canned", part+canned), cc2Read(t, m2Sample(samples, part+ext)), 0o600)
 		}
 	}
 	for name, body := range files {
@@ -134,6 +135,19 @@ func m2Stubs(t *testing.T, tools, samples string, parts []string, files map[stri
 	}
 	cc2Write(t, filepath.Join(dir, "press"), "3\n", 0o600)
 	return dir
+}
+
+// m2Sample returns the path of one file of a sample folder of the rows, such as
+// m2/testdata/g1/pass. A file of the same name in m22/<the name of that folder> beside it
+// replaces it: the hand-made M2.2 answers of UC27 and UC39 (#264). The captured files stay
+// as they are, and G3 gives the real ones. With no such file, or no such folder, the file of
+// the sample folder counts.
+func m2Sample(samples, name string) string {
+	over := filepath.Join(filepath.Dir(samples), "m22", filepath.Base(samples), name)
+	if _, err := os.Stat(over); err == nil {
+		return over
+	}
+	return filepath.Join(samples, name)
 }
 
 // m2Parts returns the parts of a sample folder: the base names of its call lists.
@@ -283,9 +297,10 @@ func TestM2DryRun(t *testing.T) {
 		steps  []string
 		rows   []string
 		parts  int
+		seed   string // The SEED line, right after the step BIND (#264, R9).
 	}{
-		{m2Chrome, m2G1Steps, m2.G1Rows, 27},
-		{m2Lifecycle, m2G2Steps, m2.G2Rows, 3},
+		{m2Chrome, m2G1Steps, m2.G1Rows, 27, m2SeedDry + " --site https://example.com/ --site " + m2.UC39Href},
+		{m2Lifecycle, m2G2Steps, m2.G2Rows, 3, m2SeedDry},
 	} {
 		script := filepath.Join(dir, s.script)
 		for _, id := range s.rows {
@@ -295,6 +310,10 @@ func TestM2DryRun(t *testing.T) {
 		}
 		want := m1WantDryRun(t, "", script, stubs, "", s.steps)
 		m2WantDry(t, want.out, s.steps, s.parts)
+		lines := strings.Split(want.out, "\n")
+		if at := slices.Index(lines, s.seed); at < 1 || !strings.HasPrefix(lines[at-1], "STEP BIND: ") || len(claimLines(want.out, "SEED")) != 1 {
+			t.Errorf("%s: want the one line %q right after the step BIND:\n%s", s.script, s.seed, want.out)
+		}
 		if r := m1WantDryRun(t, "", script, stubs, stubs, s.steps); r.out != want.out {
 			t.Errorf("%s with M1_BIN: output\n%s\nwant\n%s", s.script, r.out, want.out)
 		}
@@ -307,6 +326,29 @@ func TestM2DryRun(t *testing.T) {
 		if r := m1RunScript(t, "", script, stubs, "", stubs, "--bogus"); r.code != 2 || r.log != nil || !strings.Contains(r.out, "usage: ") {
 			t.Errorf("%s --bogus: exit %d, log %q\n%s", s.script, r.code, r.log, r.out)
 		}
+	}
+}
+
+// m2SeedDry is the start of the SEED line of a dry run of both scripts: the seed after BIND,
+// with no --pid and no --lba, because the record of Default exists and no Chrome runs then.
+const m2SeedDry = "SEED gaterun seed --bin <bin> --port <port> --profile Default"
+
+// m2WantSeed checks the one seed of a stub run of a gate script: its flags, and its place
+// after the stop of BIND, the starts of Chrome before it. Its lines stay in the output.
+func m2WantSeed(t *testing.T, r cc2ScriptRun, dir string, sites []string, starts int) {
+	t.Helper()
+	want := "gaterun seed --bin " + dir + " --port 43210 --profile Default"
+	for _, site := range sites {
+		want += " --site " + site
+	}
+	if seeds := slices.DeleteFunc(slices.Clone(r.log), func(l string) bool { return !strings.HasPrefix(l, "gaterun ") }); !slices.Equal(seeds, []string{want}) {
+		t.Errorf("seeds %q, want %q", seeds, want)
+	}
+	if at := slices.Index(r.log, want); at < 0 || cc4Count(r.log[:at], "scratch start ") != starts || cc4Count(r.log[:at], "scratch stop @") != starts {
+		t.Errorf("the seed does not come after %d Chromes: %q", starts, r.log)
+	}
+	if !strings.Contains(r.out, "\nPASS BIND: ") || !strings.Contains(r.out, "\nSEED 127.0.0.1:43210 answered\n") {
+		t.Errorf("no PASS BIND and no SEED line of the seed:\n%s", r.out)
 	}
 }
 
@@ -369,7 +411,7 @@ func TestM2DryListsAreTheSamples(t *testing.T) {
 		r := m1WantDryRun(t, "", filepath.Join(dir, s.script), stubs, "", s.steps)
 		lists := m2DryLists(t, r.out)
 		for name, list := range lists {
-			sample := m2SampleList(t, filepath.Join(s.samples, "pass", name+m2.PartCalls), name)
+			sample := m2SampleList(t, m2Sample(filepath.Join(s.samples, "pass"), name+m2.PartCalls), name)
 			a, _ := json.Marshal(list)
 			b, _ := json.Marshal(sample)
 			if string(a) != string(b) {
@@ -483,7 +525,7 @@ func m2WantRun(t *testing.T, r cc2ScriptRun, dir, heading string, steps, failed 
 	out := filepath.Join(dir, "gate", "out")
 	for _, part := range parts {
 		got := strings.ReplaceAll(cc2Read(t, filepath.Join(out, filepath.Base(filepath.Dir(samples)), part+m2.PartCalls)), out, "/gate/out")
-		if want := cc2Read(t, filepath.Join(samples, part+m2.PartCalls)); got != want {
+		if want := cc2Read(t, m2Sample(samples, part+m2.PartCalls)); got != want {
 			t.Errorf("the list of %s\n%s\nis not the sample\n%s", part, got, want)
 		}
 	}
@@ -512,8 +554,8 @@ func TestM2ChromeStubRun(t *testing.T) {
 	parts := m2Parts(t, pass)
 	tools := m2Tools(t)
 	files := map[string]string{
-		"ax": m2NoFirst(t, filepath.Join(pass, "uc42-panel.ax")), "go.txt": cc2Read(t, filepath.Join(pass, "uc25.txt")),
-		"toolsize.txt": cc2Read(t, filepath.Join(pass, "uc32.txt")),
+		"ax": m2NoFirst(t, m2Sample(pass, "uc42-panel.ax")), "go.txt": cc2Read(t, m2Sample(pass, "uc25.txt")),
+		"toolsize.txt": cc2Read(t, m2Sample(pass, "uc32.txt")),
 	}
 	for _, c := range []struct {
 		name   string
@@ -539,6 +581,12 @@ func TestM2ChromeStubRun(t *testing.T) {
 			script := filepath.Join(m2Tree(t, m2ChainStubs(t, c.chains)), m2Chrome)
 			r := m1RunScript(t, "", script, dir, "", dir)
 			m2WantRun(t, r, dir, "G1: `make acceptance-m2`", m2G1Steps, c.failed, pass, parts)
+			// T4 and BIND each start a Chrome first. UC27 and UC39 open example.com and the
+			// host of UC39Href (A1).
+			m2WantSeed(t, r, dir, []string{"https://example.com/", m2.UC39Href}, 2)
+			if !strings.Contains(r.out, "\nSEED example.com answered\nSEED iana.org answered\n") {
+				t.Errorf("no SEED lines of the two sites:\n%s", r.out)
+			}
 			if !strings.Contains(r.out, "\nPASS UC42: the panel has the rows act click and act type; no typed text in the window; image a1-ready.png. Evidence: g1/uc42.*, uc42-panel.ax. Image for the second subagent: a1-ready.png (A1 Ready, step UC42)\n") {
 				t.Errorf("no PASS UC42 line with its image:\n%s", r.out)
 			}
@@ -557,11 +605,11 @@ func TestM2ChromeStubRun(t *testing.T) {
 func m2G2Stubs(t *testing.T, tools string) string {
 	t.Helper()
 	pass := filepath.Join(m2G2Samples, "pass")
-	dir := m2Stubs(t, tools, pass, m2Parts(t, pass), map[string]string{"ax": m2NoFirst(t, filepath.Join(pass, "uc40-panel.ax"))})
+	dir := m2Stubs(t, tools, pass, m2Parts(t, pass), map[string]string{"ax": m2NoFirst(t, m2Sample(pass, "uc40-panel.ax"))})
 	cc2Write(t, filepath.Join(dir, "m1", "uidrive"), cc2Read(t, filepath.Join("testdata", "m1stub.sh")), 0o700)
 	cc2Write(t, filepath.Join(dir, "uidrive"), cc2Read(t, filepath.Join("testdata", "g2stub.sh")), 0o700)
 	var starts []string
-	for line := range strings.Lines(cc2Read(t, filepath.Join(pass, "uc36"+m2.PartAudit))) {
+	for line := range strings.Lines(cc2Read(t, m2Sample(pass, "uc36"+m2.PartAudit))) {
 		if !strings.Contains(line, `"event":"end"`) || !strings.Contains(line, `"tool":"wait_for"`) {
 			starts = append(starts, line)
 		}
@@ -595,6 +643,7 @@ func TestM2LifecycleStubRun(t *testing.T) {
 			script := filepath.Join(m2Tree(t, m2ChainStubs(t, nil)), m2Lifecycle)
 			r := m1RunScript(t, "", script, dir, c.mode, dir)
 			m2WantRun(t, r, dir, "G2: `make acceptance-m2-lifecycle`", m2G2Steps, c.failed, pass, m2Parts(t, pass))
+			m2WantSeed(t, r, dir, nil, 1) // No row of G2 opens a site that is not loopback.
 			setups := slices.DeleteFunc(slices.Clone(r.log), func(l string) bool { return !strings.HasPrefix(l, "scratch setup ") })
 			if len(setups) != 4 || !strings.HasPrefix(setups[2], "scratch setup --ext "+filepath.Dir(filepath.Dir(script))+"/gate/keystub --profile Profile 2 ") ||
 				!strings.HasPrefix(setups[3], "scratch setup --ext "+filepath.Join(dir, "gate", "out", "ext-a")+" --profile Profile 2 ") {
