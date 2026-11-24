@@ -226,7 +226,7 @@ func TestGateAwakeFirst(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, target := range []string{"gate-preflight", "acceptance-chrome", "investigate", "investigate-m2", "acceptance-lifecycle"} {
+	for _, target := range []string{"gate-preflight", "acceptance-chrome", "investigate", "investigate-m2", "investigate-m22", "acceptance-lifecycle"} {
 		cmd := exec.Command("make", "--no-print-directory", "-n", target, "GATE_BIN="+t.TempDir())
 		cmd.Dir = root
 		cmd.Env = gatetest.MakeEnv()

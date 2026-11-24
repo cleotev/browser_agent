@@ -7,7 +7,7 @@
 # --dry-run prints the prerequisites and each step, and touches no tool. A real run
 # starts Chrome, and make acceptance-chrome is the way to it.
 #
-# test/investigate/run.sh, test/investigate/m2/run.sh, the chain scripts
+# test/investigate/run.sh, test/investigate/m2/run.sh, test/investigate/m22/run.sh, the chain scripts
 # test/acceptance/m2/cc*.sh, and the M2.1 gate scripts test/acceptance/m2_chrome.sh and
 # m2_lifecycle.sh source this file to use the frame, and each runs its own section. A
 # sourced copy runs no step. A sourcing script can replace m1_at_exit,

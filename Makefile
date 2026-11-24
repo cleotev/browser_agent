@@ -5,7 +5,8 @@ EXT_STAMP := extension/node_modules/.stamp
 
 .PHONY: build test vet gate-tools gate-awake gate-preflight gate-lba gate-run-tools \
 	acceptance-chrome acceptance-lifecycle investigate-tool investigate investigate-m2 toolsize \
-	acceptance-m2 acceptance-m2-lifecycle test-fast acceptance-m22 acceptance-m22-lifecycle
+	acceptance-m2 acceptance-m2-lifecycle test-fast acceptance-m22 acceptance-m22-lifecycle \
+	investigate-m22
 
 # Each target installs through a sub-make and runs tsc, so two targets under -j
 # would empty node_modules and write dist/ under each other.
@@ -109,6 +110,12 @@ investigate: gate-awake gate-preflight gate-run-tools investigate-tool
 # real run.
 investigate-m2: gate-awake gate-preflight gate-run-tools
 	M1_BIN="$(GATE_BIN)" test/investigate/m2/run.sh $(if $(filter 1,$(GATE_DRY_RUN)),--dry-run)
+
+# The M2.2 investigation of #244: the rows J1 to J12 of test/investigate/m22, on scratch
+# Chromes. It is not part of test. It reads GATE_DRY_RUN as investigate does, so a dry
+# preflight never leads to a real run.
+investigate-m22: gate-awake gate-preflight gate-run-tools
+	M1_BIN="$(GATE_BIN)" test/investigate/m22/run.sh $(if $(filter 1,$(GATE_DRY_RUN)),--dry-run)
 
 # G1 of M2.1 (#146): the rows of m2_chrome.sh, then the chain scripts CC1, CC2, CC3, and
 # CC6. It starts scratch Chromes, so it is not part of test. The preflight comes first
