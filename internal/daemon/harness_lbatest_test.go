@@ -33,9 +33,6 @@ import (
 const (
 	roleEnv = "LBA_DAEMON_TEST_ROLE" // "daemon" runs daemonRole.
 
-	deadline = 10 * time.Second // The limit of every wait in a test.
-	pollGap  = 5 * time.Millisecond
-
 	readyLine     = "ready"       // daemonRole prints it on stdout when serve starts.
 	callEndPrefix = "call ended " // daemonRole prints it with the code at the end of a call.
 )
@@ -168,19 +165,6 @@ func wantMode(t *testing.T, path string, want os.FileMode) {
 	}
 	if got := fi.Mode().Perm(); got != want {
 		t.Errorf("%s has mode %04o, want %04o", filepath.Base(path), got, want)
-	}
-}
-
-// waitUntil polls cond up to the deadline. A test that has a signal uses it
-// instead, and this is for state with none.
-func waitUntil(t *testing.T, want string, cond func() bool) {
-	t.Helper()
-	limit := time.Now().Add(deadline)
-	for !cond() {
-		if time.Now().After(limit) {
-			t.Fatalf("want %s: not within %v", want, deadline)
-		}
-		time.Sleep(pollGap)
 	}
 }
 

@@ -46,7 +46,7 @@ type timings struct {
 	windowEnd     <-chan time.Time // If not nil, a receive on it ends that wait, and launchWait does not.
 	startedRead   chan<- struct{}  // If not nil, the launch window sends on it when started becomes true, with no wait for a taker.
 	progressEvery time.Duration    // The gap between progress notes on an open prompt.
-	tokenRead     chan<- struct{}  // If not nil, waitRun sends on it after it reads the token and makes its ticker or none, with no wait for a taker.
+	tokenRead     chan<- struct{}  // If not nil, waitDone sends on it after it reads the token and makes its ticker or none, with no wait for a taker.
 	pickDone      chan<- struct{}  // If not nil, the handler of each bind_pick sends on it when it ends, with no wait for a taker.
 }
 
@@ -120,7 +120,7 @@ type Daemon struct {
 	policy   policyState          // From the policy files, read once in run.
 	closing  bool                 // No new link or goroutine after this is set.
 
-	prompts    map[string]*promptRun  // The prompts that calls wait on, by prompt id.
+	prompts    map[runKey]*promptRun  // The prompts that calls wait on, by link and prompt id.
 	promptKeys map[callKey]*promptKey // The open prompt wait of each loop key, which a join takes.
 }
 
@@ -202,7 +202,7 @@ func newDaemon(ctx context.Context, cfg Config, t timings) *Daemon {
 		choice:     cfg.Settings.Profile,
 		changed:    make(chan struct{}),
 		policy:     newPolicyState(policy.File{Status: policy.StatusNone}, policy.File{Status: policy.StatusNone}),
-		prompts:    make(map[string]*promptRun),
+		prompts:    make(map[runKey]*promptRun),
 		promptKeys: make(map[callKey]*promptKey),
 	}
 }

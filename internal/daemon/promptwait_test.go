@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"reflect"
 	"slices"
@@ -14,10 +15,8 @@ import (
 	"github.com/cleotev/browser_agent/internal/proto"
 )
 
-const (
-	promptDeadline = 10 * time.Second       // The limit of each wait of these tests.
-	promptQuiet    = 200 * time.Millisecond // "No request leaves in 200 ms" of the issue.
-)
+// promptQuiet is the "no request leaves in 200 ms" of the issue.
+const promptQuiet = 200 * time.Millisecond
 
 // clickArgs is the act of the chain of issue 245: only tab_id, action, and ref.
 const clickArgs = `{"tab_id":12,"action":"click","ref":"e1"}`
@@ -34,8 +33,12 @@ type promptLink struct {
 
 func newPromptLink(t *testing.T) *promptLink {
 	t.Helper()
-	d := bareDaemon(t, Config{})
-	l := &link{pingPrefix: "ping-1-", pending: make(map[string]pendingReq), name: "Chrome", os: "macOS", chromeVersion: "158.0"}
+	return newPromptLinkOn(t, bareDaemon(t, Config{}), 1)
+}
+
+// newPromptLinkOn returns link n of d, as a second host or a second browser.
+func newPromptLinkOn(t *testing.T, d *Daemon, n int) *promptLink {
+	l := &link{pingPrefix: fmt.Sprintf("ping-%d-", n), pending: make(map[string]pendingReq), name: "Chrome", os: "macOS", chromeVersion: "158.0"}
 	return &promptLink{t: t, d: d, l: l, sent: make(chan string, 16)}
 }
 
@@ -62,19 +65,19 @@ func (p *promptLink) send(ctx context.Context) Reply {
 	}
 }
 
-// promptRunOf is one call of the test, on a goroutine.
-type promptRunOf struct {
+// actCall is one act of the test, on a goroutine.
+type actCall struct {
 	out    chan toolOutcome
 	rec    *callRecord // Read it after out.
 	cancel context.CancelFunc
 }
 
 // call starts one act with args.
-func (p *promptLink) call(args string) *promptRunOf {
+func (p *promptLink) call(args string) *actCall {
 	rec := &callRecord{}
 	ctx, cancel := context.WithCancel(context.WithValue(p.t.Context(), recordKey{}, rec))
 	p.t.Cleanup(cancel)
-	r := &promptRunOf{out: make(chan toolOutcome, 1), rec: rec, cancel: cancel}
+	r := &actCall{out: make(chan toolOutcome, 1), rec: rec, cancel: cancel}
 	go func() { r.out <- p.d.sendWithPrompt(ctx, toolCall("act", args), p.send) }()
 	return r
 }
@@ -85,7 +88,7 @@ func (p *promptLink) next() string {
 	select {
 	case id := <-p.sent:
 		return id
-	case <-time.After(promptDeadline):
+	case <-time.After(deadline):
 		p.t.Fatal("no request")
 		return ""
 	}
@@ -108,14 +111,16 @@ func (p *promptLink) respond(id string, e proto.Envelope) {
 }
 
 // prompt answers request id with ok false and the site prompt pid.
-func (p *promptLink) prompt(id, pid string) { p.respond(id, sitePrompt(pid)) }
+func (p *promptLink) prompt(id, pid string) { p.respond(id, promptOf(pid, siteGrant)) }
 
-// result answers request id with the act result of the fixture.
-func (p *promptLink) result(id string) {
+// result answers request id with the act result of the fixture, and with g if it is
+// not nil.
+func (p *promptLink) result(id string, g *proto.Grant) {
 	e, err := proto.NewResponseOK(id, json.RawMessage(fixtureFile(p.t, "results", "act.json")))
 	if err != nil {
 		p.t.Fatal(err)
 	}
+	e.Grant = g
 	p.respond(id, e)
 }
 
@@ -128,25 +133,31 @@ func (p *promptLink) fail(id string, e proto.Error, g *proto.Grant) {
 
 // answer sends the prompt_result of pid through inbound.
 func (p *promptLink) answer(pid, answer, choice string, e *proto.Error) {
-	raw, _ := json.Marshal(pid)
-	p.d.inbound(p.l, proto.Envelope{V: proto.ProtocolVersion, Type: proto.TypeEvent, Name: proto.EventPromptResult,
-		Prompt: raw, Answer: answer, Choice: choice, Error: e})
+	p.d.inbound(p.l, promptResultOf(pid, answer, choice, e))
+}
+
+// promptResultOf returns the prompt_result of pid, as the host sends it: with no
+// client.
+func promptResultOf(pid, answer, choice string, e *proto.Error) proto.Envelope {
+	raw, _ := json.Marshal(pid) // A string always encodes.
+	return proto.Envelope{V: proto.ProtocolVersion, Type: proto.TypeEvent, Name: proto.EventPromptResult,
+		Prompt: raw, Answer: answer, Choice: choice, Error: e}
 }
 
 // end returns the outcome of r.
-func (r *promptRunOf) end(t *testing.T) toolOutcome {
+func (r *actCall) end(t *testing.T) toolOutcome {
 	t.Helper()
 	select {
 	case o := <-r.out:
 		return o
-	case <-time.After(promptDeadline):
+	case <-time.After(deadline):
 		t.Fatal("the call did not end")
 		return toolOutcome{}
 	}
 }
 
 // open fails if r ends within promptQuiet.
-func (r *promptRunOf) open(t *testing.T, why string) {
+func (r *actCall) open(t *testing.T, why string) {
 	t.Helper()
 	select {
 	case o := <-r.out:
@@ -160,20 +171,29 @@ func (r *promptRunOf) open(t *testing.T, why string) {
 func (p *promptLink) waits(pid, args string, keys, calls int) bool {
 	p.d.mu.Lock()
 	defer p.d.mu.Unlock()
-	run := p.d.prompts[pid]
+	run := p.d.prompts[runKey{p.l, pid}]
 	w := p.d.promptKeys[loopKey("act", canonicalArgs(json.RawMessage(args)))]
 	return run != nil && len(run.keys) == keys && w != nil && w.run == run && len(w.calls) == calls
 }
 
-// waitFor polls cond up to promptDeadline.
-func waitFor(t *testing.T, want string, cond func() bool) {
-	t.Helper()
-	for end := time.Now().Add(promptDeadline); time.Now().Before(end); time.Sleep(time.Millisecond) {
-		if cond() {
-			return
-		}
-	}
-	t.Fatalf("no %s within %v", want, promptDeadline)
+// waitOn waits until the key of args waits on pid with calls live calls, and pid has
+// keys keys.
+func (p *promptLink) waitOn(pid, args string, keys, calls int) {
+	p.t.Helper()
+	waitUntil(p.t, fmt.Sprintf("%d calls on %s, with %d keys", calls, pid, keys), func() bool { return p.waits(pid, args, keys, calls) })
+}
+
+// openAndJoin starts an act that waits on p1, then an identical act that joins it with
+// its one request, and returns both.
+func (p *promptLink) openAndJoin() (first, join *actCall) {
+	p.t.Helper()
+	first = p.call(clickArgs)
+	p.prompt(p.next(), "p1")
+	p.waitOn("p1", clickArgs, 1, 1)
+	join = p.call(clickArgs)
+	p.prompt(p.next(), "p1")
+	p.waitOn("p1", clickArgs, 1, 2)
+	return first, join
 }
 
 // idle reports whether the daemon holds no wait.
@@ -187,22 +207,23 @@ var (
 	siteGrant      = proto.Grant{Kind: proto.PromptSite, Rules: []string{proto.RuleSite}, Source: proto.SourceBuiltin, Site: "127.0.0.1:49555"}
 	protectedGrant = proto.Grant{Kind: proto.PromptProtected, Rules: []string{proto.RulePattern, proto.RuleRForm}, Source: proto.SourceUser, Site: "127.0.0.1:49555"}
 	notAllowed     = proto.MustError(proto.CodeSiteNotAllowed, "The user did not allow this site.", "Ask the user before you try this site again.", proto.SourceUser)
-	stopEvent      = proto.MustError(proto.CodeStopped, "The user stopped the agent.", "The user stopped the agent. Wait until the user resumes it in the side panel.", proto.SourceBuiltin)
-	closedTab      = proto.MustError(proto.CodeUnknownTab, "the tab is not in the agent group", "Call tab_list.", proto.SourceBuiltin)
+	frameGrant     = proto.Grant{Kind: proto.PromptSite, Rules: []string{proto.RuleSite}, Source: proto.SourceBuiltin, Site: "127.0.0.1:49556"}
+	downloadGrant  = proto.Grant{Kind: proto.PromptDownload, Rules: []string{proto.RuleDownload}, Source: proto.SourceBuiltin, Site: "127.0.0.1:49555"}
 )
 
-// promptOf returns a response with ok and the prompt pid of g.
-func promptOf(pid string, ok bool, g proto.Grant) proto.Envelope {
-	raw, _ := json.Marshal(proto.Prompt{ID: pid, Grant: g})
-	e := proto.Envelope{OK: new(ok), Prompt: raw}
-	if ok {
-		e.Result = json.RawMessage(`{"tab_id":12,"page":{"untrusted":true,"url":"http://127.0.0.1:49555/m22/download.html","title":"D"},"result":{"ok":true,"page_changed":false,"generation":4}}`)
-	}
-	return e
+// promptOf returns a response with ok false and the prompt pid of g.
+func promptOf(pid string, g proto.Grant) proto.Envelope {
+	raw, _ := json.Marshal(proto.Prompt{ID: pid, Grant: g}) // These values always encode.
+	return proto.Envelope{OK: new(false), Prompt: raw}
 }
 
-// sitePrompt returns a response with ok false and the site prompt pid.
-func sitePrompt(pid string) proto.Envelope { return promptOf(pid, false, siteGrant) }
+// heldOf returns a response with ok true, the act result of the fixture, and the
+// prompt pid of g: its action ran, and an answer is owed.
+func heldOf(t *testing.T, pid string, g proto.Grant) proto.Envelope {
+	e := promptOf(pid, g)
+	e.OK, e.Result = new(true), fixtureFile(t, "results", "act.json")
+	return e
+}
 
 // wantPromptKeys fails unless the end line of rec has these prompt keys.
 func wantPromptKeys(t *testing.T, rec *callRecord, rules []string, g proto.Grant, answer string, joined bool) {
@@ -233,7 +254,7 @@ func wantNoPromptKeys(t *testing.T, v any) {
 	}
 }
 
-// wantEndError fails unless o is a failure with the code and the source of e.
+// wantEndError fails unless o fails with exactly e.
 func wantEndError(t *testing.T, o toolOutcome, e proto.Error) {
 	t.Helper()
 	got := o.Reply.Envelope.Error
@@ -266,7 +287,7 @@ func TestPromptAllowSendsAgain(t *testing.T) {
 	if second == first {
 		t.Error("the second request has the id of the first")
 	}
-	p.result(second)
+	p.result(second, nil)
 	wantEndOK(t, r.end(t))
 	wantPromptKeys(t, r.rec, []string{proto.RuleSite}, siteGrant, proto.ChoiceOnce, false)
 	if r.rec.NoCount {
@@ -281,7 +302,7 @@ func TestPromptAllowSendsAgain(t *testing.T) {
 func TestPromptNoPromptNoKeys(t *testing.T) {
 	p := newPromptLink(t)
 	r := p.call(clickArgs)
-	p.result(p.next())
+	p.result(p.next(), nil)
 	wantEndOK(t, r.end(t))
 	wantPromptKeys(t, r.rec, nil, proto.Grant{}, "", false)
 }
@@ -300,7 +321,7 @@ func TestPromptDecline(t *testing.T) {
 		t.Fatal("the daemon keeps a wait after the decline")
 	}
 	next := p.call(clickArgs)
-	p.result(p.next())
+	p.result(p.next(), nil)
 	wantEndOK(t, next.end(t))
 }
 
@@ -314,13 +335,7 @@ func TestPromptKeptAnswer(t *testing.T) {
 	wantPromptKeys(t, r.rec, []string{proto.RuleSite}, siteGrant, answerKept, false)
 
 	r = p.call(clickArgs)
-	id := p.next()
-	e, err := proto.NewResponseOK(id, json.RawMessage(fixtureFile(t, "results", "act.json")))
-	if err != nil {
-		t.Fatal(err)
-	}
-	e.Grant = &protectedGrant
-	p.respond(id, e)
+	p.result(p.next(), &protectedGrant)
 	wantEndOK(t, r.end(t))
 	wantPromptKeys(t, r.rec, protectedGrant.Rules, protectedGrant, answerKept, false)
 }
@@ -341,16 +356,11 @@ func TestPromptKeptPlaceTakesNewPrompt(t *testing.T) {
 // The join has joined and does not count.
 func TestPromptJoin(t *testing.T) {
 	p := newPromptLink(t)
-	first := p.call(clickArgs)
-	p.prompt(p.next(), "p1")
-	waitFor(t, "the wait of the first call", func() bool { return p.waits("p1", clickArgs, 1, 1) })
-	join := p.call(clickArgs)
-	p.prompt(p.next(), "p1")
-	waitFor(t, "two calls on one run", func() bool { return p.waits("p1", clickArgs, 1, 2) })
+	first, join := p.openAndJoin()
 	p.none("after the join")
 
 	p.answer("p1", proto.AnswerAllow, proto.ChoiceSession, nil)
-	p.result(p.next())
+	p.result(p.next(), nil)
 	p.none("after the one send")
 	a, b := first.end(t), join.end(t)
 	wantEndOK(t, a)
@@ -372,27 +382,17 @@ func TestPromptJoin(t *testing.T) {
 func TestPromptJoinCancelled(t *testing.T) {
 	t.Run("first cancelled", func(t *testing.T) {
 		p := newPromptLink(t)
-		first := p.call(clickArgs)
-		p.prompt(p.next(), "p1")
-		waitFor(t, "the wait", func() bool { return p.waits("p1", clickArgs, 1, 1) })
-		join := p.call(clickArgs)
-		p.prompt(p.next(), "p1")
-		waitFor(t, "the join", func() bool { return p.waits("p1", clickArgs, 1, 2) })
+		first, join := p.openAndJoin()
 		first.cancel()
 		wantEndError(t, first.end(t), callCancelled())
 		p.answer("p1", proto.AnswerAllow, "", nil)
-		p.result(p.next())
+		p.result(p.next(), nil)
 		wantEndOK(t, join.end(t))
 		p.none("after the send of the repeat")
 	})
 	t.Run("both cancelled", func(t *testing.T) {
 		p := newPromptLink(t)
-		first := p.call(clickArgs)
-		p.prompt(p.next(), "p1")
-		waitFor(t, "the wait", func() bool { return p.waits("p1", clickArgs, 1, 1) })
-		join := p.call(clickArgs)
-		p.prompt(p.next(), "p1")
-		waitFor(t, "the join", func() bool { return p.waits("p1", clickArgs, 1, 2) })
+		first, join := p.openAndJoin()
 		first.cancel()
 		join.cancel()
 		first.end(t)
@@ -412,11 +412,11 @@ func TestPromptJoinReplies(t *testing.T) {
 		p := newPromptLink(t)
 		first := p.call(clickArgs)
 		p.prompt(p.next(), "p1")
-		waitFor(t, "the wait", func() bool { return p.waits("p1", clickArgs, 1, 1) })
+		p.waitOn("p1", clickArgs, 1, 1)
 		join := p.call(clickArgs)
-		p.fail(p.next(), closedTab, nil)
-		wantEndError(t, first.end(t), closedTab)
-		wantEndError(t, join.end(t), closedTab)
+		p.fail(p.next(), unknownTab(), nil)
+		wantEndError(t, first.end(t), unknownTab())
+		wantEndError(t, join.end(t), unknownTab())
 		if !p.idle() {
 			t.Error("the old wait stays")
 		}
@@ -425,10 +425,10 @@ func TestPromptJoinReplies(t *testing.T) {
 		p := newPromptLink(t)
 		first := p.call(clickArgs)
 		p.prompt(p.next(), "p1")
-		waitFor(t, "the wait", func() bool { return p.waits("p1", clickArgs, 1, 1) })
+		p.waitOn("p1", clickArgs, 1, 1)
 		join := p.call(clickArgs)
 		p.prompt(p.next(), "p2")
-		waitFor(t, "the move", func() bool { return p.waits("p2", clickArgs, 1, 2) })
+		p.waitOn("p2", clickArgs, 1, 2)
 		p.answer("p1", proto.AnswerDecline, "", &notAllowed)
 		first.open(t, "after an answer for the old id")
 		join.open(t, "after an answer for the old id")
@@ -454,7 +454,7 @@ func TestPromptOverlapJoins(t *testing.T) {
 		t.Fatal("the two calls are not on one wait")
 	}
 	p.answer("p1", proto.AnswerAllow, "", nil)
-	p.result(p.next())
+	p.result(p.next(), nil)
 	p.none("after the one send")
 	wantEndOK(t, a.end(t))
 	wantEndOK(t, b.end(t))
@@ -469,12 +469,12 @@ func TestPromptJoinDuringSend(t *testing.T) {
 	p := newPromptLink(t)
 	first := p.call(clickArgs)
 	p.prompt(p.next(), "p1")
-	waitFor(t, "the wait", func() bool { return p.waits("p1", clickArgs, 1, 1) })
+	p.waitOn("p1", clickArgs, 1, 1)
 	p.answer("p1", proto.AnswerAllow, "", nil)
 	second := p.next()
 	join := p.call(clickArgs)
 	p.none("from a join of a send that is out")
-	p.result(second)
+	p.result(second, nil)
 	wantEndOK(t, first.end(t))
 	wantEndOK(t, join.end(t))
 	if !join.rec.Joined || !join.rec.NoCount {
@@ -493,7 +493,7 @@ func TestPromptOtherArgsSameRun(t *testing.T) {
 			p.prompt(p.next(), "p1")
 			b := p.call(other)
 			p.prompt(p.next(), "p1")
-			waitFor(t, "two keys on one run", func() bool { return p.waits("p1", other, 2, 1) })
+			p.waitOn("p1", other, 2, 1)
 			if answer == proto.AnswerDecline {
 				p.answer("p1", proto.AnswerDecline, "", &notAllowed)
 				wantEndError(t, a.end(t), notAllowed)
@@ -501,8 +501,8 @@ func TestPromptOtherArgsSameRun(t *testing.T) {
 				return
 			}
 			p.answer("p1", proto.AnswerAllow, "", nil)
-			p.result(p.next())
-			p.result(p.next())
+			p.result(p.next(), nil)
+			p.result(p.next(), nil)
 			wantEndOK(t, a.end(t))
 			wantEndOK(t, b.end(t))
 			if b.rec.Joined {
@@ -521,7 +521,7 @@ func TestPromptCancelThenLateAnswer(t *testing.T) {
 			p := newPromptLink(t)
 			r := p.call(clickArgs)
 			p.prompt(p.next(), "p1")
-			waitFor(t, "the wait", func() bool { return p.waits("p1", clickArgs, 1, 1) })
+			p.waitOn("p1", clickArgs, 1, 1)
 			r.cancel()
 			wantEndError(t, r.end(t), callCancelled())
 			wantPromptKeys(t, r.rec, []string{proto.RuleSite}, siteGrant, "", false)
@@ -537,12 +537,7 @@ func TestPromptCancelThenLateAnswer(t *testing.T) {
 			next := p.call(clickArgs)
 			id := p.next()
 			if late == proto.AnswerAllow {
-				e, err := proto.NewResponseOK(id, json.RawMessage(fixtureFile(t, "results", "act.json")))
-				if err != nil {
-					t.Fatal(err)
-				}
-				e.Grant = &siteGrant
-				p.respond(id, e)
+				p.result(id, &siteGrant)
 				wantEndOK(t, next.end(t))
 			} else {
 				p.fail(id, notAllowed, &siteGrant)
@@ -563,8 +558,8 @@ func TestPromptStoppedAndClosedTab(t *testing.T) {
 		answer string
 		err    proto.Error
 	}{
-		"stopped":    {proto.AnswerStopped, stopEvent},
-		"closed tab": {proto.AnswerDecline, closedTab},
+		"stopped":    {proto.AnswerStopped, stoppedError()},
+		"closed tab": {proto.AnswerDecline, unknownTab()},
 	} {
 		t.Run(name, func(t *testing.T) {
 			p := newPromptLink(t)
@@ -573,7 +568,7 @@ func TestPromptStoppedAndClosedTab(t *testing.T) {
 			p.answer("p1", e.answer, "", &e.err)
 			wantEndError(t, r.end(t), e.err)
 			next := p.call(clickArgs)
-			p.result(p.next())
+			p.result(p.next(), nil)
 			wantEndOK(t, next.end(t))
 		})
 	}
@@ -583,7 +578,6 @@ func TestPromptStoppedAndClosedTab(t *testing.T) {
 // with download allowed after allow, and declined after each other answer. It passes
 // the MCP schema, and a join sends nothing.
 func TestPromptHeldDownload(t *testing.T) {
-	download := proto.Grant{Kind: proto.PromptDownload, Rules: []string{proto.RuleDownload}, Source: proto.SourceBuiltin, Site: "127.0.0.1:49555"}
 	for answer, want := range map[string]string{
 		proto.AnswerAllow:   proto.AnswerAllowed,
 		proto.AnswerDecline: proto.AnswerDeclined,
@@ -592,16 +586,16 @@ func TestPromptHeldDownload(t *testing.T) {
 		t.Run(answer, func(t *testing.T) {
 			p := newPromptLink(t)
 			r := p.call(clickArgs)
-			p.respond(p.next(), promptOf("d1", true, download))
+			p.respond(p.next(), heldOf(t, "d1", downloadGrant))
 			r.open(t, "on a held result")
 			join := p.call(clickArgs)
 			p.none("from a join of a held result")
 			var e *proto.Error
 			if answer == proto.AnswerStopped {
-				e = &stopEvent
+				e = new(stoppedError())
 			}
 			p.answer("d1", answer, "", e)
-			for _, run := range []*promptRunOf{r, join} {
+			for _, run := range []*actCall{r, join} {
 				o := run.end(t)
 				block := blockOf(t, p.d.respond(t.Context(), "act", o))
 				wantNoPromptKeys(t, block)
@@ -623,15 +617,9 @@ func TestPromptTwoPhases(t *testing.T) {
 		r := p.call(clickArgs)
 		p.prompt(p.next(), "p1")
 		p.answer("p1", proto.AnswerAllow, proto.ChoiceAlways, nil)
-		p.respond(p.next(), promptOf("p2", false, protectedGrant))
+		p.respond(p.next(), promptOf("p2", protectedGrant))
 		p.answer("p2", proto.AnswerAllow, "", nil)
-		id := p.next()
-		e, err := proto.NewResponseOK(id, json.RawMessage(fixtureFile(t, "results", "act.json")))
-		if err != nil {
-			t.Fatal(err)
-		}
-		e.Grant = &protectedGrant // The grant of the allow of the call itself.
-		p.respond(id, e)
+		p.result(p.next(), &protectedGrant) // The grant of the allow of the call itself.
 		wantEndOK(t, r.end(t))
 		wantPromptKeys(t, r.rec, []string{proto.RuleSite, proto.RulePattern, proto.RuleRForm}, protectedGrant, proto.ChoiceOnce, false)
 	})
@@ -676,12 +664,12 @@ func TestPromptResultRightAfterResponse(t *testing.T) {
 // A response or an event that breaks the contract gives the bad-response cdp_error,
 // and no wait stays.
 func TestPromptBadForms(t *testing.T) {
-	both := sitePrompt("p1")
+	both := promptOf("p1", siteGrant)
 	both.Error = &notAllowed
 	responses := map[string]proto.Envelope{
 		"error and prompt":          both,
-		"ok true, kind site":        promptOf("p1", true, siteGrant),
-		"a prompt with no id":       sitePrompt(""),
+		"ok true, kind site":        heldOf(t, "p1", siteGrant),
+		"a prompt with no id":       promptOf("", siteGrant),
 		"a prompt that is a string": {OK: new(false), Prompt: json.RawMessage(`"p1"`)},
 	}
 	for name, e := range responses {
@@ -716,12 +704,12 @@ func TestPromptBadForms(t *testing.T) {
 // no_browser (ruling R15). A wait on another link stays.
 func TestPromptLinkEndsItsWaits(t *testing.T) {
 	p := newPromptLink(t)
-	q := &promptLink{t: t, d: p.d, l: &link{pingPrefix: "ping-2-", pending: make(map[string]pendingReq)}, sent: make(chan string, 16)}
+	q := newPromptLinkOn(t, p.d, 2)
 	a := p.call(clickArgs)
 	p.prompt(p.next(), "p1")
 	b := q.call(`{"tab_id":13,"action":"click","ref":"e1"}`)
 	q.prompt(q.next(), "p2")
-	waitFor(t, "two runs", func() bool {
+	waitUntil(t, "two runs", func() bool {
 		p.d.mu.Lock()
 		defer p.d.mu.Unlock()
 		return len(p.d.prompts) == 2
@@ -761,10 +749,10 @@ func TestPromptLoopCounts(t *testing.T) {
 		h := p.chain()
 		first := p.mcp(h)
 		p.prompt(p.next(), "p1")
-		waitFor(t, "the wait", func() bool { return p.waits("p1", clickArgs, 1, 1) })
+		p.waitOn("p1", clickArgs, 1, 1)
 		join := p.mcp(h)
 		p.prompt(p.next(), "p1")
-		waitFor(t, "the join", func() bool { return p.waits("p1", clickArgs, 1, 2) })
+		p.waitOn("p1", clickArgs, 1, 2)
 		p.answer("p1", proto.AnswerDecline, "", &notAllowed)
 		wantBlockCode(t, <-first, proto.CodeSiteNotAllowed)
 		wantBlockCode(t, <-join, proto.CodeSiteNotAllowed)
@@ -781,7 +769,7 @@ func TestPromptLoopCounts(t *testing.T) {
 		for range 4 {
 			ch := p.mcp(h)
 			p.prompt(p.next(), "p1")
-			p.answer("p1", proto.AnswerStopped, "", &stopEvent)
+			p.answer("p1", proto.AnswerStopped, "", new(stoppedError()))
 			wantBlockCode(t, <-ch, proto.CodeStopped)
 		}
 	})
@@ -819,24 +807,22 @@ func wantBlockCode(t *testing.T, res mcp.Result, code proto.ErrorCode) {
 
 // keptGrant: a grant of another prompt key, such as a kept decline of the frame site
 // after an allow of the top site, is a kept answer. The grant of a prompt that the call
-// met changes nothing, but for the last prompt with no answer seen, which is kept.
+// met changes nothing.
 func TestKeptGrantSite(t *testing.T) {
-	frame := siteGrant
-	frame.Site = "127.0.0.1:49556"
-	facts, answer := keptGrant([]proto.Grant{siteGrant}, proto.ChoiceOnce, &frame)
-	if len(facts) != 2 || facts[1].Site != frame.Site || answer != answerKept {
+	facts, answer := keptGrant([]proto.Grant{siteGrant}, proto.ChoiceOnce, &frameGrant)
+	if len(facts) != 2 || facts[1].Site != frameGrant.Site || answer != answerKept {
 		t.Errorf("frame grant: facts = %v, answer = %q", facts, answer)
 	}
 	facts, answer = keptGrant([]proto.Grant{siteGrant}, proto.ChoiceOnce, &siteGrant)
 	if len(facts) != 1 || answer != proto.ChoiceOnce {
 		t.Errorf("same grant: facts = %v, answer = %q", facts, answer)
 	}
-	facts, answer = keptGrant([]proto.Grant{siteGrant, frame}, proto.ChoiceOnce, &siteGrant)
+	facts, answer = keptGrant([]proto.Grant{siteGrant, frameGrant}, proto.ChoiceOnce, &siteGrant)
 	if len(facts) != 2 || answer != proto.ChoiceOnce {
 		t.Errorf("grant of an earlier prompt: facts = %v, answer = %q", facts, answer)
 	}
 	facts, answer = keptGrant([]proto.Grant{siteGrant}, "", &siteGrant)
-	if len(facts) != 1 || answer != answerKept {
+	if len(facts) != 1 || answer != "" {
 		t.Errorf("last prompt with no answer: facts = %v, answer = %q", facts, answer)
 	}
 	if facts, answer = keptGrant(nil, "", &proto.Grant{Kind: proto.PromptSite}); facts != nil || answer != "" {
@@ -848,46 +834,45 @@ func TestKeptGrantSite(t *testing.T) {
 // both prompts, the frame site, and kept.
 func TestPromptKeptFrameSite(t *testing.T) {
 	p := newPromptLink(t)
-	frame := siteGrant
-	frame.Site = "127.0.0.1:49556"
 	r := p.call(clickArgs)
 	p.prompt(p.next(), "p1")
 	p.answer("p1", proto.AnswerAllow, "", nil)
-	p.fail(p.next(), notAllowed, &frame)
+	p.fail(p.next(), notAllowed, &frameGrant)
 	wantEndError(t, r.end(t), notAllowed)
-	wantPromptKeys(t, r.rec, []string{proto.RuleSite, proto.RuleSite}, frame, answerKept, false)
+	wantPromptKeys(t, r.rec, []string{proto.RuleSite, proto.RuleSite}, frameGrant, answerKept, false)
 }
 
-// An answer that comes while the send of a join is out finds no run, and the calls get
-// it through the response of that send, with kept. No other request leaves.
+// An answer that comes while the send of a join is out still reaches the key, which
+// stays on its prompt. A decline ends both calls at once. After an allow no other
+// request leaves: the send of the join reaches the extension after the answer, so its
+// response is the outcome. The end lines have the answer of the person.
 func TestPromptAnswerDuringJoinSend(t *testing.T) {
 	for _, answer := range []string{proto.AnswerAllow, proto.AnswerDecline} {
 		t.Run(answer, func(t *testing.T) {
 			p := newPromptLink(t)
 			first := p.call(clickArgs)
 			p.prompt(p.next(), "p1")
-			waitFor(t, "the wait", func() bool { return p.waits("p1", clickArgs, 1, 1) })
+			p.waitOn("p1", clickArgs, 1, 1)
 			join := p.call(clickArgs)
 			id := p.next()
+			want := proto.AnswerDecline
 			if answer == proto.AnswerAllow {
+				want = proto.ChoiceOnce
 				p.answer("p1", proto.AnswerAllow, "", nil)
-				e, err := proto.NewResponseOK(id, json.RawMessage(fixtureFile(t, "results", "act.json")))
-				if err != nil {
-					t.Fatal(err)
-				}
-				e.Grant = &siteGrant
-				p.respond(id, e)
+				p.none("after an allow with the send of the join out")
+				p.result(id, &siteGrant)
 				wantEndOK(t, first.end(t))
 				wantEndOK(t, join.end(t))
 			} else {
 				p.answer("p1", proto.AnswerDecline, "", &notAllowed)
-				p.fail(id, notAllowed, &siteGrant)
 				wantEndError(t, first.end(t), notAllowed)
 				wantEndError(t, join.end(t), notAllowed)
+				p.fail(id, notAllowed, &siteGrant) // The late response of the join changes nothing.
+				p.none("after the send of the join")
 			}
-			p.none("after the send of the join")
-			wantPromptKeys(t, first.rec, []string{proto.RuleSite}, siteGrant, answerKept, false)
-			wantPromptKeys(t, join.rec, []string{proto.RuleSite}, siteGrant, answerKept, true)
+			wantPromptKeys(t, first.rec, []string{proto.RuleSite}, siteGrant, want, false)
+			wantPromptKeys(t, join.rec, []string{proto.RuleSite}, siteGrant, want, true)
+			waitUntil(t, "no wait", p.idle)
 		})
 	}
 }
@@ -896,33 +881,32 @@ func TestPromptAnswerDuringJoinSend(t *testing.T) {
 // nothing, and the answer gives download. The kept site grant of the response comes
 // before the download prompt on the end line.
 func TestPromptSendAfterAllowHeld(t *testing.T) {
-	download := proto.Grant{Kind: proto.PromptDownload, Rules: []string{proto.RuleDownload}, Source: proto.SourceBuiltin, Site: "127.0.0.1:49555"}
 	p := newPromptLink(t)
 	r := p.call(clickArgs)
 	p.prompt(p.next(), "p1")
 	p.answer("p1", proto.AnswerAllow, proto.ChoiceSession, nil)
-	held := promptOf("d1", true, download)
+	held := heldOf(t, "d1", downloadGrant)
 	held.Grant = &siteGrant // The send ran on the grant of the allow.
 	p.respond(p.next(), held)
 	join := p.call(clickArgs)
 	p.none("from a join of a held result")
 	p.answer("d1", proto.AnswerAllow, "", nil)
-	for _, run := range []*promptRunOf{r, join} {
+	for _, run := range []*actCall{r, join} {
 		block := blockOf(t, p.d.respond(t.Context(), "act", run.end(t)))
 		if result, _ := block["result"].(map[string]any); result["download"] != proto.AnswerAllowed {
 			t.Errorf("result = %v", block["result"])
 		}
 	}
-	wantPromptKeys(t, r.rec, []string{proto.RuleSite, proto.RuleDownload}, download, proto.ChoiceOnce, false)
+	wantPromptKeys(t, r.rec, []string{proto.RuleSite, proto.RuleDownload}, downloadGrant, proto.ChoiceOnce, false)
 
 	// A fresh call that runs on a kept site allow and starts a download.
 	fresh := p.call(clickArgs)
-	held = promptOf("d2", true, download)
+	held = heldOf(t, "d2", downloadGrant)
 	held.Grant = &siteGrant
 	p.respond(p.next(), held)
 	p.answer("d2", proto.AnswerDecline, "", nil)
 	fresh.end(t)
-	wantPromptKeys(t, fresh.rec, []string{proto.RuleSite, proto.RuleDownload}, download, proto.AnswerDecline, false)
+	wantPromptKeys(t, fresh.rec, []string{proto.RuleSite, proto.RuleDownload}, downloadGrant, proto.AnswerDecline, false)
 }
 
 // Exit during a wait cancels the call, no request leaves, and no wait stays.
@@ -930,7 +914,7 @@ func TestPromptExitEndsWait(t *testing.T) {
 	p := newPromptLink(t)
 	r := p.call(clickArgs)
 	p.prompt(p.next(), "p1")
-	waitFor(t, "the wait", func() bool { return p.waits("p1", clickArgs, 1, 1) })
+	p.waitOn("p1", clickArgs, 1, 1)
 	p.d.cancel()
 	wantEndError(t, r.end(t), callCancelled())
 	p.answer("p1", proto.AnswerAllow, "", nil)
@@ -957,7 +941,7 @@ func TestPromptFirstSendCancelledAtResponse(t *testing.T) {
 				r.cancel()
 			}
 			wantEndError(t, r.end(t), callCancelled())
-			waitFor(t, "no wait", p.idle)
+			waitUntil(t, "no wait", p.idle)
 			p.answer("p1", proto.AnswerAllow, "", nil)
 			p.none("after a late allow")
 		})
@@ -968,7 +952,7 @@ func TestPromptFirstSendCancelledAtResponse(t *testing.T) {
 // event of another browser with the same prompt id changes nothing.
 func TestPromptResultOnOtherLink(t *testing.T) {
 	p := newPromptLink(t)
-	q := &promptLink{t: t, d: p.d, l: &link{pingPrefix: "ping-2-", pending: make(map[string]pendingReq)}, sent: make(chan string, 16)}
+	q := newPromptLinkOn(t, p.d, 2)
 	r := p.call(clickArgs)
 	p.prompt(p.next(), "p1")
 	q.answer("p1", proto.AnswerDecline, "", &notAllowed)

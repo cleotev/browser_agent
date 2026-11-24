@@ -354,7 +354,7 @@ func (p *progressLog) of(token string) []float64 {
 }
 
 // count returns the number of tokens with a note. A note proves that a call is in
-// waitRun, so it is a signal of a join.
+// waitDone, so it is a signal of a join.
 func (p *progressLog) count() int {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -1423,14 +1423,14 @@ func TestBindProgressOnlyWithToken(t *testing.T) {
 	// A call with a token joins the run as a witness (issues 107 and 115). The gate
 	// gives no order: the call with no token frees it before waitRun, so the witness
 	// could make its ticker first. The test sends the witness only after tokenRead
-	// shows that the call with no token is past the place in waitRun where a ticker
+	// shows that the call with no token is past the place in waitDone where a ticker
 	// starts. Any ticker of that call then starts before the ticker of the witness,
 	// so three notes of the witness come after three gaps of that ticker. The run
 	// ends only after the test confirms, so the call with no token still waits then,
 	// and it must have no note.
 	t.Run("no token", func(t *testing.T) {
 		opts := launchOpts(t, fakechrome.Exit(0), twoProfiles)
-		// waitRun does not wait for a taker, so the report needs a slot. The witness
+		// waitDone does not wait for a taker, so the report needs a slot. The witness
 		// comes after the take, so the report taken is of the call with no token.
 		read := make(chan struct{}, 1)
 		addTune(&opts, func(tm *timings) { tm.tokenRead = read })

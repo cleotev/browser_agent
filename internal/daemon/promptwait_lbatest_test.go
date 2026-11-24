@@ -3,7 +3,6 @@
 package daemon
 
 import (
-	"encoding/json"
 	"testing"
 	"time"
 
@@ -13,7 +12,7 @@ import (
 // sendPrompt answers request id with ok false and the prompt pid of g.
 func (f *fakeHost) sendPrompt(t *testing.T, id, pid string, g proto.Grant) {
 	t.Helper()
-	e := promptOf(pid, false, g)
+	e := promptOf(pid, g)
 	e.V, e.ID, e.Type = proto.ProtocolVersion, id, proto.TypeResponse
 	f.send(t, e)
 }
@@ -21,12 +20,7 @@ func (f *fakeHost) sendPrompt(t *testing.T, id, pid string, g proto.Grant) {
 // promptResult sends the prompt_result of pid, as the host does: with no client.
 func (f *fakeHost) promptResult(t *testing.T, pid, answer string, e *proto.Error) {
 	t.Helper()
-	raw, err := json.Marshal(pid)
-	if err != nil {
-		t.Fatal(err)
-	}
-	f.send(t, proto.Envelope{V: proto.ProtocolVersion, Type: proto.TypeEvent, Name: proto.EventPromptResult,
-		Prompt: raw, Answer: answer, Error: e})
+	f.send(t, promptResultOf(pid, answer, "", e))
 }
 
 // TestChainPromptReachesSecondSend is the hop test of the ## Chain of issue 245. An MCP

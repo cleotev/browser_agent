@@ -260,10 +260,11 @@ func (d *Daemon) forward(ctx context.Context, args checkedArgs, req *mcp.CallToo
 	if d.tools[name].quiet {
 		raw = withQuietMS(raw, d.cfg.Settings.QuietMS) // Spec 17.3, field rule 7: the call value, else the setting.
 	}
-	send := func(ctx context.Context) Reply { return d.Call(ctx, name, raw) }
-	if args.TabID != nil {
-		tab := *args.TabID
-		send = func(ctx context.Context) Reply { return d.callTab(ctx, tab, name, raw) }
+	var send func(context.Context) Reply
+	if tab := args.TabID; tab != nil {
+		send = func(ctx context.Context) Reply { return d.callTab(ctx, *tab, name, raw) }
+	} else {
+		send = func(ctx context.Context) Reply { return d.Call(ctx, name, raw) }
 	}
 	return d.sendWithPrompt(ctx, req, send)
 }

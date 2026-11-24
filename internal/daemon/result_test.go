@@ -255,6 +255,13 @@ func unknownTab() proto.Error {
 		"Call tab_open to get a new tab.", proto.SourceBuiltin)
 }
 
+// stoppedError is the answer of the extension while the user has stopped the agent
+// (spec 17.3, Stop, item 3).
+func stoppedError() proto.Error {
+	return proto.MustError(proto.CodeStopped, "The user stopped the agent.",
+		"The user stopped the agent. Wait until the user resumes it in the side panel.", proto.SourceBuiltin)
+}
+
 // failedOn returns the outcome of an unknown_tab answer from b.
 func failedOn(b *Browser) toolOutcome {
 	o := failed(unknownTab())
