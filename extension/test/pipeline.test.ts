@@ -28,6 +28,7 @@ import {
   SITE_DECLINED,
   SITE_GRANT,
   TAB,
+  TAB_GRANT,
 } from "./prompt_kit.ts";
 
 const OTHER_PAGE_TAB = 31; // Of CLIENT, on a page that is not local.
@@ -286,12 +287,14 @@ test("a secret_site request that passes on a grant leaves it, and the type_secre
   assert.equal(env.handled.length, 2);
 });
 
+// The real kind of #263 takes only a pick of a tab that the record offers.
 test("an allow with pick writes the pick to the grant, and the call that uses the grant reads it", async (t) => {
   let env: any;
   const picks: unknown[] = [];
+  const show = { tabs: [{ tab_id: 57, title: "Mail", host: "mail.example" }] };
   env = await bootPrompts(t, {
     handler: async (call) => {
-      await env.mods.pipeline.need(call, { ask: askOf("tab_add", "tab_add") });
+      await env.mods.pipeline.need(call, { ask: askOf("tab_add", "tab_add", { show }) });
       picks.push(call.grants.at(-1).pick);
       return { result: {} };
     },
@@ -306,7 +309,7 @@ test("an allow with pick writes the pick to the grant, and the call that uses th
   const ran = await send(env, "tab_open", {});
   assert.equal(ran.ok, true);
   assert.deepEqual(picks, [57]);
-  assert.deepEqual(ran.grant, { kind: "tab_add", rules: ["tab_add"], source: "builtin" });
+  assert.deepEqual(ran.grant, TAB_GRANT);
 });
 
 test("need throws the error of a verdict, an ask inside a handler gives the prompt form, and null passes", async (t) => {

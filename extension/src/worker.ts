@@ -78,6 +78,7 @@ import { pageText } from "./tools/pageText.js";
 import { readPage } from "./tools/readPage.js";
 import { screenshot } from "./tools/screenshot.js";
 import { browserStatus } from "./tools/status.js";
+import { TAB_ADD_KIND, tabAdd } from "./tools/tabAdd.js";
 import { tabClose, tabList, tabOpen } from "./tools/tabs.js";
 import { waitFor } from "./tools/waitFor.js";
 import { forgetTree, onTreeStored } from "./tree.js";
@@ -94,11 +95,13 @@ registerTool("find", find);
 registerTool("act", act);
 registerTool("wait_for", waitFor);
 registerTool("hand_over", handOver);
+registerTool("tab_add", tabAdd);
 registerControl("bind_prompt", handleBindPrompt);
 registerChecks(runChecks);
 registerKind("site", SITE_KIND);
 registerKind("protected", PROTECTED_KIND);
 registerKind("download", DOWNLOAD_KIND);
+registerKind("tab_add", TAB_ADD_KIND);
 // The sticky ids of each stored tree (spec 17.4, Protected actions, item 7).
 onTreeStored(keepSticky);
 

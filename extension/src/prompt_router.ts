@@ -554,13 +554,15 @@ async function answerBind(record: PromptRecord, answer: PromptAnswerMessage["ans
 }
 
 // A message for no open record, or with a field that its record does not take, changes
-// nothing. The first answer wins, because it removes the record.
+// nothing. The first answer wins, because it removes the record. The `settle` rule of the
+// kind reads the press first.
 async function answerPrompt(message: PromptAnswerMessage): Promise<void> {
   const record = recordById(await getPrompts(), message.id);
   if (record === undefined || !fits(record, message)) return;
   if (record.kind === "bind") return answerBind(record, message.answer);
   const { answer, choice, pick } = message;
-  const outcome: PromptOutcome = { answer, ...(choice === undefined ? {} : { choice }), ...(pick === undefined ? {} : { pick }) };
+  const pressed: PromptOutcome = { answer, ...(choice === undefined ? {} : { choice }), ...(pick === undefined ? {} : { pick }) };
+  const outcome = kindRules(record.kind).settle?.(record, pressed) ?? pressed;
   await endRecords([record], outcome, (one) => personError(one, outcome));
   if (onWindow(record)) await closeWindowIfDone();
 }

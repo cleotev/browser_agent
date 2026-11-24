@@ -41,15 +41,20 @@ export const blockCheck: Check = async ({ call, tabId, target }) => {
   return error === null ? null : { error };
 };
 
+// The tools with no tab of their own to check that still land a tab: navigate and tab_open, and
+// tab_add, whose picked tab is the person's (#263).
+const LANDING_TOOLS = ["navigate", "tab_open", "tab_add"];
+
 // The rule for the URL where a call lands, on the committed URL of its tab after the call, as
-// the rule of the site (landedSite of site.ts): a read, an act, a navigate, and a tab_open on a
-// blocked site end with site_blocked and give no page. A navigation that committed after the
-// step `block`, or a load that no session rule stopped (a failed rule write, a form that a rule
-// does not cover), lands there. A blocked load leaves the blocked URL on the tab (J5), so this
-// is also how tab_open, which has no tab id in the flight registry, meets one. A tool with no
-// gate gets no check, as wait_for with `until: user_done` while the person has control.
+// the rule of the site (landedSite of site.ts): a read, an act, a navigate, a tab_open, and a
+// tab_add on a blocked site end with site_blocked and give no page. A navigation that committed
+// after the step `block`, or a load that no session rule stopped (a failed rule write, a form
+// that a rule does not cover), lands there. A blocked load leaves the blocked URL on the tab
+// (J5), so this is also how tab_open, which has no tab id in the flight registry, meets one. A
+// tool with no gate gets no check, as wait_for with `until: user_done` while the person has
+// control.
 export function refuseLanded(call: ToolCall, url: string | undefined): void {
-  if (!checksTop(call) && call.tool !== "navigate" && call.tool !== "tab_open") return;
+  if (!checksTop(call) && !LANDING_TOOLS.includes(call.tool)) return;
   const error = blockedError(url);
   if (error !== null) throw new ToolError(error);
 }

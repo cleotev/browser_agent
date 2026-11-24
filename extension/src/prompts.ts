@@ -87,11 +87,14 @@ export interface PromptOutcome {
 // out, and not at a closed tab, a client_gone, or a teardown. `grants` is true when the
 // allow is good for one call. A kind with `keepAtClientGone` keeps its record when its last
 // waiter goes, and through a worker start and a port loss (the download prompt of #260).
+// `settle` gives the outcome that a press of the person stands for, before each other rule
+// reads it: the pick of a tab that a tab_add record did not offer is a decline (#263).
 export interface KindRules {
   declined?: (record: PromptRecord) => ProtocolError;
   onAnswer?: (record: PromptRecord, outcome: PromptOutcome) => void | Promise<void>;
   grants?: (outcome: PromptOutcome) => boolean;
   keepAtClientGone?: boolean;
+  settle?: (record: PromptRecord, outcome: PromptOutcome) => PromptOutcome;
 }
 
 const kinds = new Map<PromptKind, KindRules>();

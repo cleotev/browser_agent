@@ -99,7 +99,7 @@ test("navigate and tab_open with a url ask for the site of the target and not of
   assert.deepEqual(env.chrome.tabs.createCalls, [], "no tab before the answer");
 });
 
-test("browser_status, tab_list, tab_close, tab_open with no url, wait_for with user_done, hand_over, and tab_add do not ask", async (t) => {
+test("browser_status, tab_list, tab_close, tab_open with no url, wait_for with user_done, hand_over, and tab_add do not ask for a site", async (t) => {
   const env = await bootPrompts(t, { sites: {} });
   const calls: [string, object][] = [
     ["browser_status", {}],
@@ -110,11 +110,12 @@ test("browser_status, tab_list, tab_close, tab_open with no url, wait_for with u
     ["tab_add", {}],
     ["tab_close", { tab_id: SECOND_TAB }],
   ];
+  // tab_add answers with its own picker (#263), and no call gets a site prompt.
   for (const [tool, args] of calls) {
     const response = await send(env, tool, args);
-    assert.equal("prompt" in response, false, tool);
+    assert.equal(response.prompt?.kind ?? null, tool === "tab_add" ? "tab_add" : null, tool);
   }
-  assert.deepEqual(records(env), []);
+  assert.deepEqual(records(env).map(({ kind }) => kind), ["tab_add"]);
 });
 
 test("127.0.0.1 and localhost on one port are two sites, and two paths of one host are one site", async (t) => {
