@@ -35,12 +35,16 @@ const countSample = `# LBA policy
 
 var skippedTexts = []string{"*.example.com", "a b.example", "news", "other.example"}
 
-// limitFile returns a file at both limits: 2,000 items of 100 bytes, each this
-// byte, under this section.
+// limitText returns the text of a file at both limits: 2,000 items of 100 bytes,
+// each this byte, under this section.
+func limitText(section, char string) string {
+	return "## " + section + "\n" + strings.Repeat("- "+strings.Repeat(char, policy.MaxItemBytes)+"\n", policy.MaxItems)
+}
+
+// limitFile returns the file of limitText.
 func limitFile(t *testing.T, section, char string, source proto.ErrorSource) policy.File {
 	t.Helper()
-	text := "## " + section + "\n" + strings.Repeat("- "+strings.Repeat(char, policy.MaxItemBytes)+"\n", policy.MaxItems)
-	f := policy.Parse([]byte(text), source)
+	f := policy.Parse([]byte(limitText(section, char)), source)
 	if f.Status != policy.StatusOK || f.Rules != policy.MaxItems {
 		t.Fatalf("status %s, rules %d", f.Status, f.Rules)
 	}
@@ -91,33 +95,51 @@ func TestHelloAtLimitsSeals(t *testing.T) {
 	}
 }
 
-// TestDropLists: each file that had rules gets too_large with no count, a file
-// with no rule keeps its values, and the lists are empty after it.
+// orgBlockLists is the lists object with one organization item, org.example.
+const orgBlockLists = `{"block":[{"host":"org.example","source":"organization"}],"names":[],"autocomplete":[],"paths":[],"block_categories":[],"category_sites":[]}`
+
+// wantDrop calls dropLists with tried and fails unless it gives these lists, this
+// file, and this status.
+func wantDrop(t *testing.T, d *Daemon, tried, lists, dropped string, status policyStatus) {
+	t.Helper()
+	got, file := d.dropLists([]byte(tried))
+	if string(got) != lists || file != dropped {
+		t.Errorf("dropLists = %s, %q, want %s, %q", got, file, lists, dropped)
+	}
+	if p := d.policyNow(); string(p.lists) != lists || p.status != status {
+		t.Errorf("state: lists = %s, status = %+v, want %s, %+v", p.lists, p.status, lists, status)
+	}
+}
+
+// TestDropLists: the user items go first and the organization items stay. Only
+// lists with no user item drop the organization items. The file whose items go
+// gets too_large with no count, and the other file keeps its values. A stale
+// tried, from a link that another link dropped items for, drops nothing.
 func TestDropLists(t *testing.T) {
 	d := bareDaemon(t, Config{})
-	if d.dropLists() {
-		t.Error("a daemon with no rule dropped its lists")
-	}
+	wantDrop(t, d, emptyLists, emptyLists, "", noPolicy)
+
 	user := policy.Parse([]byte(countSample), proto.SourceUser)
-	org := policy.Parse([]byte("## Blocked\n- a.example\n- b.example\n"), proto.SourceOrganization)
+	org := policy.Parse([]byte("## Block\n- org.example\n## Blocked\n- a.example\n"), proto.SourceOrganization)
 	d.policy = newPolicyState(user, org)
+	full := string(d.policyNow().lists)
 	if got := d.policyNow().status; got != (policyStatus{User: policy.StatusOK, Organization: policy.StatusOK,
-		UserRules: 6, UserSkipped: 4, OrganizationSkipped: 2}) {
+		UserRules: 6, UserSkipped: 4, OrganizationRules: 1, OrganizationSkipped: 1}) {
 		t.Fatalf("status = %+v", got)
 	}
-	if !d.dropLists() {
-		t.Fatal("dropLists = false")
-	}
-	p := d.policyNow()
-	if p.status != (policyStatus{User: policy.StatusTooLarge, Organization: policy.StatusOK, OrganizationSkipped: 2}) {
-		t.Errorf("status = %+v", p.status)
-	}
-	if string(p.lists) != emptyLists {
-		t.Errorf("lists = %s", p.lists)
-	}
-	if d.dropLists() {
-		t.Error("the second dropLists = true")
-	}
+	userGone := policyStatus{User: policy.StatusTooLarge, Organization: policy.StatusOK, OrganizationRules: 1, OrganizationSkipped: 1}
+	wantDrop(t, d, full, orgBlockLists, "user", userGone)
+	wantDrop(t, d, full, orgBlockLists, "", userGone)
+	bothGone := policyStatus{User: policy.StatusTooLarge, Organization: policy.StatusTooLarge}
+	wantDrop(t, d, orgBlockLists, emptyLists, "organization", bothGone)
+	wantDrop(t, d, orgBlockLists, emptyLists, "", bothGone)
+	wantDrop(t, d, emptyLists, emptyLists, "", bothGone)
+
+	// A user file with no rule keeps its values, and the organization items go at
+	// the first drop.
+	d.policy = newPolicyState(policy.Parse([]byte("## Blocked\n- a.example\n"), proto.SourceUser), org)
+	wantDrop(t, d, orgBlockLists, emptyLists, "organization",
+		policyStatus{User: policy.StatusOK, Organization: policy.StatusTooLarge, UserSkipped: 1})
 }
 
 // TestRecordEndPolicy: the end line of a record with policy values has all six,

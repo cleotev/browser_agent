@@ -126,7 +126,8 @@ func Parse(data []byte, source proto.ErrorSource) File {
 
 // plainText reports whether text is UTF-8 with no control character. JSON writes
 // a control character as 6 bytes, so a file of them at the limits would make a
-// hello too large, and the lists of both files would go out empty. Without them
+// hello too large, and the lists of that file would go out empty (of both files,
+// for an organization file; spec 17.4, Policy files, item 7). Without them
 // an item has at most 2 bytes on the wire for each byte in the file, and two
 // files at the limits fit in a hello (TestHelloAtLimitsSeals).
 func plainText(text string) bool {
