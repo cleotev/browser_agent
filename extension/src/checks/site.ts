@@ -62,7 +62,8 @@ async function topSite(tabId: number): Promise<string | null> {
   return siteKey((await readTab(tabId)).url ?? "");
 }
 
-function checksTop({ tool, args }: ToolCall): boolean {
+// The calls that check the URL of their tab, for the site and for the block lists (#253).
+export function checksTop({ tool, args }: ToolCall): boolean {
   return TOP_TOOLS.includes(tool) && !(tool === "wait_for" && args.until === "user_done");
 }
 

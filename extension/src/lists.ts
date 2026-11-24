@@ -1,0 +1,282 @@
+// The block lists and the other policy lists of the daemon hello (spec 17.4, Policy files and
+// block lists; plan D41, D42, R4). The typed `lists` of each live client are in worker memory,
+// by client, and in no storage key: a client_gone drops the lists of that client, and a
+// teardown drops all of them, because each client is gone until its next hello. The extension
+// uses the union of each list over the live clients, with the built-in block list beside it.
+// block_rules.ts writes the session rules from blockEntries, the step `block` of the pipeline
+// reads blockOf, and #255 and #262 read the unions.
+//
+// The one form of a host and of a path (ruling R4): each host goes through the URL parser,
+// which gives the lower-case ASCII host (xn--) with a port that is not the default, and one dot
+// at the end of the host name is dropped, the rule of siteKey (#251). The percent escapes of a
+// path are decoded before a match. So another spelling of a listed site does not pass.
+
+import type { Category, ErrorSource, ListSource, Lists } from "./proto.js";
+import { CATEGORIES, LIST_SOURCES } from "./proto.js";
+
+// An item of a block list in the one form. `host` is the host with its port, and `path` is the
+// path prefix as the daemon sent it, with its case.
+export interface BlockItem {
+  host: string;
+  path?: string;
+  source: ErrorSource;
+}
+
+// The six lists of a client in the one form (plan 5.1). Each key is there, maybe empty.
+export type ClientLists = Required<Lists>;
+
+// The built-in block list of M2.2 (D42).
+const BUILTIN_BLOCK: readonly BlockItem[] = [{ host: "passwords.google.com", source: "builtin" }];
+
+// A match with more than one entry gives the highest source.
+const RANK: Record<ErrorSource, number> = { organization: 3, user: 2, builtin: 1 };
+
+const byClient = new Map<string, ClientLists>();
+let categoryBlocks: ClientLists["block"] = [];
+const listHooks: (() => void | Promise<void>)[] = [];
+const blockHooks: (() => void | Promise<void>)[] = [];
+
+// The entries of blockOf in the form of a match, built again after each change.
+interface Entry {
+  name: string;
+  port: string;
+  prefix?: string; // The decoded path.
+  source: ErrorSource;
+}
+let entries: Entry[] | null = null;
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isText(value: unknown): value is string {
+  return typeof value === "string" && value !== "";
+}
+
+function isSource(value: unknown): value is ListSource {
+  return LIST_SOURCES.includes(value as ListSource);
+}
+
+function isCategory(value: unknown): value is Category {
+  return CATEGORIES.includes(value as Category);
+}
+
+// The host name and the port of a host in the one form, as the URL parser gives them. The name
+// of an IPv6 host keeps its brackets.
+export function hostParts(host: string): { name: string; port: string } {
+  const { hostname, port } = new URL(`http://${host}`);
+  return { name: hostname, port };
+}
+
+// The one form of a host of a list (R4): the `host` of the URL parser, with one dot at the end
+// of the name dropped, or null for a text that is not a host with an optional port. A text
+// with a path, a query, a fragment, or a user name is null too, and so is a name with an empty
+// label. So each host in the one form is ASCII, which a block rule of Chrome needs ("The
+// entries must consist of only ascii characters"), and one bad entry cannot fail the whole
+// rule update.
+export function hostForm(text: string): string | null {
+  let parsed: URL;
+  try {
+    parsed = new URL(`http://${text}`);
+  } catch {
+    return null;
+  }
+  const { hostname, port, pathname, search, hash, username, password } = parsed;
+  if (pathname !== "/" || search !== "" || hash !== "" || username !== "" || password !== "") return null;
+  const name = hostname.endsWith(".") ? hostname.slice(0, -1) : hostname;
+  if (name === "" || name.split(".").includes("")) return null;
+  return port === "" ? name : `${name}:${port}`;
+}
+
+// A block path as the daemon checks it (#248, spec 17.4, Policy files, item 5): it starts with
+// "/" and has no space, no control character, no byte that is not ASCII, and no "*", "?", or
+// "#". So a hello of another daemon build cannot put another path into a rule either.
+function pathOk(path: string): boolean {
+  return path.startsWith("/") && ![...path].some((c) => c <= " " || c >= "\x7f" || c === "*" || c === "?" || c === "#");
+}
+
+// The decoded form of a path for a match (R4). A path that does not decode stays as it is.
+function decoded(path: string): string {
+  try {
+    return decodeURIComponent(path);
+  } catch {
+    return path;
+  }
+}
+
+type ListBlockItem = ClientLists["block"][number];
+
+// A block item of the hello or of setCategoryBlocks in the one form, or null. Its source is
+// `user` or `organization`: no built-in entry is on the wire.
+function blockItem(value: unknown): ListBlockItem | null {
+  if (!isObject(value) || !isSource(value.source) || typeof value.host !== "string") return null;
+  const host = hostForm(value.host);
+  if (host === null) return null;
+  if (value.path === undefined) return { host, source: value.source };
+  return typeof value.path === "string" && pathOk(value.path) ? { host, path: value.path, source: value.source } : null;
+}
+
+// Each item of a list that has the right form, the others left out, as a bad profile is
+// (store.ts, profilesOf). A value that is not a list is no list.
+function itemsOf<T>(value: unknown, item: (entry: unknown) => T | null): T[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((entry: unknown) => {
+    const kept = item(entry);
+    return kept === null ? [] : [kept];
+  });
+}
+
+function textItem<K extends string>(key: K) {
+  return (entry: unknown): ({ [P in K]: string } & { source: ListSource }) | null => {
+    if (!isObject(entry) || !isSource(entry.source) || !isText(entry[key])) return null;
+    return { [key]: entry[key], source: entry.source } as { [P in K]: string } & { source: ListSource };
+  };
+}
+
+// The six lists of a hello in the one form. A `site` of `category_sites` is a host with an
+// optional port, the form of a site key (`mybank.example`, `localhost:8765`), and it gets the
+// parse of a host, so #262 can compare it with the site key of a page.
+export function listsForm(value: unknown): ClientLists {
+  const lists = isObject(value) ? value : {};
+  return {
+    block: itemsOf(lists.block, blockItem),
+    names: itemsOf(lists.names, textItem("text")),
+    autocomplete: itemsOf(lists.autocomplete, textItem("value")),
+    paths: itemsOf(lists.paths, textItem("segment")),
+    block_categories: itemsOf(lists.block_categories, (entry) =>
+      isObject(entry) && isSource(entry.source) && isCategory(entry.category) ? { category: entry.category, source: entry.source } : null,
+    ),
+    category_sites: itemsOf(lists.category_sites, (entry) => {
+      if (!isObject(entry) || !isSource(entry.source) || !isCategory(entry.category) || typeof entry.site !== "string") return null;
+      const site = hostForm(entry.site);
+      return site === null ? null : { category: entry.category, site, source: entry.source };
+    }),
+  };
+}
+
+function runHooks(hooks: readonly (() => void | Promise<void>)[]): void {
+  for (const hook of hooks) {
+    try {
+      Promise.resolve(hook()).catch(console.error);
+    } catch (thrown) {
+      console.error(thrown);
+    }
+  }
+}
+
+// A change of the lists of a client: the match entries go, then the hooks of the lists and of
+// the block entries run (#262 builds its category entries in its hook).
+function listsChanged(): void {
+  entries = null;
+  runHooks(listHooks);
+  runHooks(blockHooks);
+}
+
+// A hook that runs after a hello or a client_gone changed a list, and after a teardown dropped
+// one (#262).
+export function onListsChange(hook: () => void | Promise<void>): void {
+  listHooks.push(hook);
+}
+
+// A hook that runs after the block entries changed: a change of the lists, or setCategoryBlocks.
+// block_rules.ts writes the session rules again in it.
+export function onBlocksChange(hook: () => void | Promise<void>): void {
+  blockHooks.push(hook);
+}
+
+// The lists of a daemon hello, in the turn of the frame, so the first request of the client
+// meets them. A hello with the lists that the client has changes nothing.
+export function setClientLists(client: string, value: unknown): void {
+  const lists = listsForm(value);
+  const known = byClient.get(client);
+  if (known !== undefined && JSON.stringify(known) === JSON.stringify(lists)) return;
+  byClient.set(client, lists);
+  listsChanged();
+}
+
+// client_gone: the lists of that client go.
+export function dropClientLists(client: string): void {
+  if (byClient.delete(client)) listsChanged();
+}
+
+// A teardown (a worker start or a port loss): each client is gone until its next hello.
+export function dropAllLists(): void {
+  if (byClient.size === 0) return;
+  byClient.clear();
+  listsChanged();
+}
+
+// Each item once, in the order of the clients.
+function union<T>(lists: T[][]): T[] {
+  const seen = new Set<string>();
+  return lists.flat().filter((item) => {
+    const key = JSON.stringify(item);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+// The union of each list over the live clients (#255, #262), with no built-in item.
+export function listsUnion(): ClientLists {
+  const all = [...byClient.values()];
+  return {
+    block: union(all.map((lists) => lists.block)),
+    names: union(all.map((lists) => lists.names)),
+    autocomplete: union(all.map((lists) => lists.autocomplete)),
+    paths: union(all.map((lists) => lists.paths)),
+    block_categories: union(all.map((lists) => lists.block_categories)),
+    category_sites: union(all.map((lists) => lists.category_sites)),
+  };
+}
+
+// The block entries that come from no hello (#262): one for each site of a blocked category,
+// with the source of its block item. They replace the ones before, and blockOf and the rules
+// use them with the others. They run no hook of onListsChange, because #262 sets them there.
+export function setCategoryBlocks(items: readonly unknown[]): void {
+  const next = itemsOf(items, blockItem);
+  if (JSON.stringify(next) === JSON.stringify(categoryBlocks)) return;
+  categoryBlocks = next;
+  entries = null;
+  runHooks(blockHooks);
+}
+
+// Each block entry: the built-in list, the union of the hello lists, and the category entries.
+export function blockEntries(): BlockItem[] {
+  return union<BlockItem>([[...BUILTIN_BLOCK], listsUnion().block, categoryBlocks]);
+}
+
+function matchEntries(): Entry[] {
+  entries ??= blockEntries().map(({ host, path, source }) => ({
+    ...hostParts(host),
+    ...(path === undefined ? {} : { prefix: decoded(path) }),
+    source,
+  }));
+  return entries;
+}
+
+// The source of the block entry that matches the URL, or null (spec 17.4, Policy files and block
+// lists, items 9 and 10). A URL with a scheme other than http or https gives null. An entry
+// matches when the host of the URL is the entry host or ends with a dot and the entry host,
+// when the port is equal if the entry has one, and when the decoded path starts with the
+// decoded entry path if it has one. The path compare keeps the case. With several matches
+// the source is organization, then user, then builtin.
+export function blockOf(url: string): ErrorSource | null {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+  const host = parsed.hostname.endsWith(".") ? parsed.hostname.slice(0, -1) : parsed.hostname;
+  const path = decoded(parsed.pathname);
+  let found: ErrorSource | null = null;
+  for (const { name, port, prefix, source } of matchEntries()) {
+    if (host !== name && !host.endsWith(`.${name}`)) continue;
+    if (port !== "" && parsed.port !== port) continue;
+    if (prefix !== undefined && !path.startsWith(prefix)) continue;
+    if (found === null || RANK[source] > RANK[found]) found = source;
+  }
+  return found;
+}

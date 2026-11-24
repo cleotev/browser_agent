@@ -22,9 +22,11 @@ import {
   readFixture,
   refused,
   request,
+  responses,
   responseTo,
   retryHasNoResponse,
   sayHello,
+  sayLists,
   tabSets,
   tick,
   validateResult,
@@ -332,6 +334,66 @@ test('a history call never gives "back" as page.url', async (t) => {
   assert.equal(result.page.url, "");
   validateResult("navigate", result);
   assert.deepEqual(cdp, [HISTORY, ENTRY]);
+});
+
+// --- The block lists (#253; spec 17.4, Policy files and block lists, item 9; the J5 record)
+
+const BLOCKED_PAGE = "http://localhost:9001/m22/plain-a.html";
+const BLOCKED_BY_CLIENT = "net::ERR_BLOCKED_BY_CLIENT";
+
+function siteBlocked(source: string) {
+  return {
+    code: "site_blocked",
+    message: `This site is blocked (source: ${source}).`,
+    fix: "Do not open this site. Tell the user that it is blocked.",
+    source,
+  };
+}
+
+test("UC31 a blocked load of the tab during an open navigate ends that call with site_blocked and the source of the entry, not with navigate_failed", async (t) => {
+  const { env, chrome, tabId } = await bootNav(t);
+  await sayLists(env, { block: [{ host: "localhost:9001", source: "user" }] });
+  // A rule stops the redirect of the load: the error event of the tab, and the reply with its
+  // error text.
+  chrome.debugger.results.set(NAVIGATE, () => {
+    chrome.fireBlocked(tabId, BLOCKED_PAGE);
+    return { errorText: BLOCKED_BY_CLIENT };
+  });
+
+  await go(env, "nav", tabId, `http://127.0.0.1:8765/redirect?to=${encodeURIComponent(BLOCKED_PAGE)}`);
+
+  const response = responseTo(env.port, "nav");
+  assert.deepEqual(response.error, siteBlocked("user"));
+  assert.deepEqual(response.cdp, [NAVIGATE]);
+});
+
+test("a blocked load that comes during the settle wait of the failed reply gives site_blocked", async (t) => {
+  const { env, chrome, tabId } = await bootNav(t);
+  await sayLists(env, { block: [{ host: "localhost:9001", source: "organization" }] });
+  setLoading(chrome, tabId); // The error page still loads.
+  failLoadWith(chrome, BLOCKED_BY_CLIENT);
+
+  await go(env, "nav", tabId, TARGET);
+  assert.equal(answered(env, "nav"), false, "the settle wait");
+  chrome.fireBlocked(tabId, BLOCKED_PAGE);
+  await flush();
+
+  assert.deepEqual(responseTo(env.port, "nav").error, siteBlocked("organization"));
+  await tick(env, SETTLE_MS); // The handler ends its wait, and nothing more goes out.
+  assert.equal(responses(env.port).filter(({ id }: any) => id === "nav").length, 1);
+});
+
+test("navigate back to a blocked history entry returns site_blocked, and no move goes out", async (t) => {
+  const { env, chrome, tabId } = await bootNav(t);
+  await sayLists(env, { block: [{ host: "entry.example", source: "user" }] });
+  setHistory(chrome, 1, [41, 52]);
+
+  await go(env, "back", tabId, "back");
+
+  const response = await responded(env, "back");
+  assert.deepEqual(response.error, siteBlocked("user"));
+  assert.deepEqual(response.cdp, [HISTORY]);
+  assert.deepEqual(sentAs(chrome, ENTRY), []);
 });
 
 // --- The site permission (spec 17.4, Site permission, items 1 and 2; D19, R6)

@@ -1340,8 +1340,9 @@ test("a read that finds its tab on a site with a saved answer after the read giv
 test("a read_page that outlives a reset writes nothing into the new link", async (t) => {
   const env = await bootRead(t);
   useTrees(env, { top: root(...buttons("A")) });
-  // The page header comes after the read, and the step site of the checks reads first (#252).
-  const gate = holdFirst(env.chrome.tabs, "get", 1);
+  // The page header comes after the read, and the steps block (#253) and site (#252) of the
+  // checks read first.
+  const gate = holdFirst(env.chrome.tabs, "get", 2);
   env.port.deliver(request("read", "read_page", { tab_id: TAB, filter: "all" }));
   await flush();
   assert.equal(answered(env, "read"), false);

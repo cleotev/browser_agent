@@ -91,6 +91,8 @@ export interface ControlCall {
 export type ControlHandler = (call: ControlCall) => void | Promise<void>;
 export type ClientGoneHook = (client: string) => void | Promise<void>;
 export type ClientUpdateHook = (update: ClientUpdate) => void | Promise<void>;
+// The typed `lists` of a daemon hello, as the frame has them: lists.ts checks their form.
+export type HelloHook = (hello: { client: string; lists: unknown }) => void;
 
 export type CallEvent =
   | { phase: "start"; call: ToolCall }
@@ -159,6 +161,7 @@ const tools = new Map<string, ToolHandler>();
 let checks: Checks | null = null;
 const controls = new Map<string, ControlHandler>();
 const goneHooks: ClientGoneHook[] = [];
+const helloHooks: HelloHook[] = [];
 const updateHooks: ClientUpdateHook[] = [];
 const observers: CallObserver[] = [];
 
@@ -186,6 +189,12 @@ export function onClientGone(hook: ClientGoneHook): void {
 
 export function onClientUpdate(hook: ClientUpdateHook): void {
   updateHooks.push(hook);
+}
+
+// A hook of each daemon hello. It runs in the turn of the frame, before the store write, so
+// the first request of the client meets what it keeps (spec 17.4, Policy files and block lists).
+export function onDaemonHello(hook: HelloHook): void {
+  helloHooks.push(hook);
 }
 
 export function onCall(observer: CallObserver): void {
@@ -513,6 +522,20 @@ export function endForTab(tabId: number, error: ProtocolError): void {
   }
 }
 
+// The tools that a blocked load of their tab ends (spec 17.4, Policy files and block lists,
+// item 9): a navigation that a block rule stopped gives site_blocked to the open call. Only a
+// call that reached its handler can have started the load, so a call that still waits on the
+// chain runs its own checks later. navigate meets the same load as a Page.navigate reply with
+// net::ERR_BLOCKED_BY_CLIENT, and it gives navigate_failed only after its settle wait, so
+// site_blocked comes first.
+const BLOCK_TOOLS = ["act", "navigate", "wait_for"];
+
+export function endForBlock(tabId: number, error: ProtocolError): void {
+  for (const [call, { tabId: on, flight, ran }] of [...openRequests]) {
+    if (on === tabId && ran && BLOCK_TOOLS.includes(call.tool)) flight.finish({ error });
+  }
+}
+
 export function openCalls(tabId: number): ToolCall[] {
   return [...openRequests].filter(([, open]) => open.tabId === tabId).map(([call]) => call);
 }
@@ -636,6 +659,7 @@ function handleControl(frame: Record<string, unknown>, send: Send): void {
 
 function handleHello(frame: Record<string, unknown>, client: string): void {
   helloVersions.set(client, versionOf(frame.protocol_version));
+  for (const hook of helloHooks) runHook(hook, { client, lists: frame.lists });
   upsertClient(client, frame as unknown as EventHelloDaemon)
     .then((update) => {
       for (const hook of updateHooks) runHook(hook, update);

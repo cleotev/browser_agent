@@ -761,6 +761,7 @@ function fakeTabStrip(closePanel: (windowId: number) => void) {
   const webNavigation = {
     onCreatedNavigationTarget: new FakeEvent(),
     onCommitted: new FakeEvent(),
+    onErrorOccurred: new FakeEvent(),
   };
 
   const strip = {
@@ -820,6 +821,23 @@ function fakeTabStrip(closePanel: (windowId: number) => void) {
         url,
         transitionType: "link",
         transitionQualifiers: [...qualifiers],
+        documentId: `doc-${tabId}-${frameId}`,
+        timeStamp: Date.now(),
+      });
+    },
+
+    // A load of the top frame that fails (webNavigation.onErrorOccurred). A block rule gives
+    // net::ERR_BLOCKED_BY_CLIENT and leaves the blocked URL on the tab, with the host as its
+    // title (the J5 record of #244), so the tab gets that URL here too.
+    fireBlocked(tabId: number, url: string, { frameId = 0, error = "net::ERR_BLOCKED_BY_CLIENT" } = {}) {
+      if (frameId === 0) tabs.state.set(tabId, { ...tabOf(tabId), url, title: new URL(url).hostname });
+      webNavigation.onErrorOccurred.fire({
+        tabId,
+        frameId,
+        parentFrameId: frameId === 0 ? -1 : 0,
+        processId: 1,
+        url,
+        error,
         documentId: `doc-${tabId}-${frameId}`,
         timeStamp: Date.now(),
       });
@@ -927,6 +945,7 @@ export function fakeChrome(options: FakeChromeOptions = {}) {
       tabsOnReplaced: chrome.tabs.onReplaced.listeners.length,
       navigationTarget: chrome.webNavigation.onCreatedNavigationTarget.listeners.length,
       navigationCommitted: chrome.webNavigation.onCommitted.listeners.length,
+      navigationError: chrome.webNavigation.onErrorOccurred.listeners.length,
       groupOnRemoved: chrome.tabGroups.onRemoved.listeners.length,
       storageOnChanged: chrome.storage.session.onChanged.listeners.length,
       windowsOnRemoved: chrome.windows.onRemoved.listeners.length,
@@ -1122,6 +1141,45 @@ export function fakeChrome(options: FakeChromeOptions = {}) {
         chrome.commands.onCommand.fire(command, { id: 1 });
       },
     },
+    // The session rules of the block lists (#253; D45). They are on the fake chrome, so they
+    // outlive a restart of the worker, as session rules outlive a worker stop in Chrome. An
+    // update changes all rules or none (the docs of updateSessionRules), and it fails on a
+    // taken id, on too many rules, on an empty tabIds or requestDomains, and on a character
+    // that is not ASCII in a domain or a filter ("The entries must consist of only ascii
+    // characters"). A test makes the next updates fail with failUpdates.
+    declarativeNetRequest: {
+      MAX_NUMBER_OF_SESSION_RULES: 5000,
+      rules: [] as any[],
+      updates: [] as { removeRuleIds: number[]; addRules: any[] }[],
+      failUpdates: 0,
+      async getSessionRules() {
+        await flush(1);
+        return structuredClone(chrome.declarativeNetRequest.rules);
+      },
+      async updateSessionRules({ removeRuleIds = [], addRules = [] }: { removeRuleIds?: number[]; addRules?: any[] }) {
+        const dnr = chrome.declarativeNetRequest;
+        dnr.updates.push(structuredClone({ removeRuleIds, addRules }));
+        await flush(1);
+        if (dnr.failUpdates > 0) {
+          dnr.failUpdates--;
+          throw new Error("updateSessionRules failed");
+        }
+        const next = [...dnr.rules.filter(({ id }) => !removeRuleIds.includes(id)), ...structuredClone(addRules)];
+        const ids = next.map(({ id }) => id);
+        if (new Set(ids).size !== ids.length) throw new Error("Rule with a duplicate id.");
+        if (next.length > dnr.MAX_NUMBER_OF_SESSION_RULES) throw new Error("Too many session rules.");
+        for (const { condition } of addRules) {
+          for (const key of ["tabIds", "requestDomains", "resourceTypes"]) {
+            if (key in condition && condition[key].length === 0) throw new Error(`${key} is empty.`);
+          }
+          const texts = [...(condition.requestDomains ?? []), condition.urlFilter ?? ""];
+          if (texts.some((text: string) => /[^\x00-\x7f]/.test(text))) {
+            throw new Error("The entries must consist of only ascii characters.");
+          }
+        }
+        dnr.rules = next;
+      },
+    },
     // The notifications of a handover (#254; D65). getAll gives the ids only, each with the
     // value true, as Chrome does (R3; notifications.getAll in @types/chrome), so it has no
     // title. `created` keeps the options of each create call, and a test reads the title
@@ -1153,6 +1211,7 @@ export function fakeChrome(options: FakeChromeOptions = {}) {
 }
 
 export type Modules = {
+  blockRules: any;
   cdp: any;
   dialog: any;
   dispatch: any;
@@ -1162,6 +1221,7 @@ export type Modules = {
   handover: any;
   input: any;
   keys: any;
+  lists: any;
   native: any;
   permStore: any;
   pipeline: any;
@@ -1223,9 +1283,9 @@ let generation = 0;
 async function startGeneration(env: Env, { before, after, settle = true }: BootOptions = {}) {
   const gen = ++generation;
   const load = (name: string) => import(`${DIST_URL}${name}.js?gen=${gen}`);
-  const names = ["cdp", "dialog", "dispatch", "grants", "group", "group_lost", "handover", "input", "keys", "native", "perm_store", "checks/pipeline", "prompt_router", "prompts", "quiet", "replace", "ring", "checks/site", "stop", "store", "tab_safety", "tab_state", "tree"];
-  const [cdp, dialog, dispatch, grants, group, groupLost, handover, input, keys, native, permStore, pipeline, promptRouter, prompts, quiet, replace, ring, site, stop, store, tabSafety, tabState, tree] = await Promise.all(names.map(load));
-  env.mods = { cdp, dialog, dispatch, grants, group, groupLost, handover, input, keys, native, permStore, pipeline, promptRouter, prompts, quiet, replace, ring, site, stop, store, tabSafety, tabState, tree };
+  const names = ["block_rules", "cdp", "dialog", "dispatch", "grants", "group", "group_lost", "handover", "input", "keys", "lists", "native", "perm_store", "checks/pipeline", "prompt_router", "prompts", "quiet", "replace", "ring", "checks/site", "stop", "store", "tab_safety", "tab_state", "tree"];
+  const [blockRules, cdp, dialog, dispatch, grants, group, groupLost, handover, input, keys, lists, native, permStore, pipeline, promptRouter, prompts, quiet, replace, ring, site, stop, store, tabSafety, tabState, tree] = await Promise.all(names.map(load));
+  env.mods = { blockRules, cdp, dialog, dispatch, grants, group, groupLost, handover, input, keys, lists, native, permStore, pipeline, promptRouter, prompts, quiet, replace, ring, site, stop, store, tabSafety, tabState, tree };
   await before?.(env.mods);
   await load("worker");
   await after?.(env.mods);
@@ -1284,6 +1344,7 @@ export async function restart(env: Env, options: Pick<BootOptions, "before" | "a
     env.chrome.tabs.onReplaced,
     env.chrome.webNavigation.onCreatedNavigationTarget,
     env.chrome.webNavigation.onCommitted,
+    env.chrome.webNavigation.onErrorOccurred,
     env.chrome.tabGroups.onRemoved,
     env.chrome.storage.session.onChanged,
     env.chrome.windows.onRemoved,
@@ -1569,6 +1630,13 @@ export async function lostAfterBatch(env: Env) {
 
 export async function sayHello(env: Env, client_name: string, client = CLIENT) {
   env.port.deliver(daemonHello({ client, client_name }));
+  await flush();
+}
+
+// A daemon hello with the typed lists of the policy files (#253; spec 17.4, Policy files and
+// block lists). It replaces the lists of the client.
+export async function sayLists(env: Env, lists: object, client = CLIENT, client_name = "hermes") {
+  env.port.deliver(daemonHello({ client, client_name, lists }));
   await flush();
 }
 

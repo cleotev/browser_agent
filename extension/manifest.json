@@ -8,7 +8,7 @@
   "background": { "service_worker": "dist/worker.js", "type": "module" },
   "action": {},
   "side_panel": { "default_path": "panel.html" },
-  "permissions": ["debugger", "nativeMessaging", "tabs", "tabGroups", "sidePanel", "storage", "alarms", "webNavigation", "contextMenus", "notifications"],
+  "permissions": ["debugger", "nativeMessaging", "tabs", "tabGroups", "sidePanel", "storage", "alarms", "webNavigation", "contextMenus", "notifications", "declarativeNetRequest"],
   "commands": {
     "stop-agent": {
       "suggested_key": { "default": "Alt+Shift+S", "mac": "MacCtrl+Shift+S" },

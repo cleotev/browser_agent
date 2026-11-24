@@ -12,7 +12,8 @@
 
 import type { ToolCall } from "./dispatch.js";
 import { lastActionEnd, openActions } from "./dispatch.js";
-import { followTab, ungroupStray } from "./group.js";
+import { followTab, stripCall, ungroupStray } from "./group.js";
+import { blockOf } from "./lists.js";
 import { ownerOf } from "./store.js";
 
 export const FOLLOW_MS = 10_000;
@@ -56,9 +57,16 @@ function decisionOf(tabId: number): Decision {
   return decision;
 }
 
+// A first URL on a block list (spec 17.4, Policy files and block lists, item 11; ruling R13):
+// the tab is not followed, and it closes. A tab joins its set only after this event and a
+// storage read, so the session rules do not hold its first request (Recorded limits, item 2).
 async function decide(tabId: number, source: number, url: string): Promise<number | null> {
   const client = await ownerOf(source);
   if (client === null) return null;
+  if (blockOf(url) !== null) {
+    await stripCall(() => chrome.tabs.remove(tabId)).catch(console.error);
+    return null;
+  }
   return (await followTab(client, tabId, url)) ? tabId : null;
 }
 

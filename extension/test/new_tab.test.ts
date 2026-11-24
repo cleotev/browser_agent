@@ -25,6 +25,7 @@ import {
   request,
   responseTo,
   sayHello,
+  sayLists,
   tabSets,
   tick,
 } from "./fake_chrome.ts";
@@ -113,6 +114,24 @@ test("a tab during an open act is followed and joins the group of the client in 
 
   assert.equal(followed(env, tab), true);
   assert.equal(env.chrome.tabs.state.get(tab)!.groupId, env.chrome.tabs.state.get(agent)!.groupId);
+  await run.end();
+  assert.equal(responseTo(env.port, "act").ok, true);
+});
+
+test("R13 a tab that an agent tab opens with a blocked first URL is not followed and is closed, and one with an allowed URL is followed", async (t) => {
+  const run = await bootNewTabs(t);
+  const { env, agent } = run;
+  await sayLists(env, { block: [{ host: "blocked.example", source: "user" }] });
+  await start(run, "act");
+
+  const refused = env.chrome.openFrom(agent, { url: "https://www.blocked.example/x" });
+  const allowed = env.chrome.openFrom(agent);
+  await flush();
+
+  assert.deepEqual(env.chrome.tabs.removeCalls, [refused]);
+  assert.equal(env.chrome.tabs.closed.has(refused), true);
+  assert.equal(followed(env, refused), false);
+  assert.equal(followed(env, allowed), true);
   await run.end();
   assert.equal(responseTo(env.port, "act").ok, true);
 });

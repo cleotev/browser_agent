@@ -31,6 +31,7 @@ import {
   request,
   responseTo,
   sayHello,
+  sayLists,
   tabSets,
   tick,
   validateResult,
@@ -1904,6 +1905,21 @@ test("a tab that is not followed leaves new_tab to the next tab that the act ope
   const [person, popup] = opened;
   assert.deepEqual(tabSets(run), { [CLIENT]: [TAB, popup] });
   assert.equal(response.result.result.new_tab, popup, `not ${person}`);
+});
+
+// R13 (spec 17.4, Policy files and block lists, item 11): a tab whose first URL is blocked is
+// not followed, and it closes.
+test("R13 a click that opens a tab with a blocked first URL: the tab closes, it is in no set, and the act result has no new_tab", async (t) => {
+  const { run, opened } = await bootOpener(t, () => ({ url: "https://www.blocked.example/x" }));
+  await sayLists(run, { block: [{ host: "blocked.example", source: "user" }] });
+
+  const response = await act(run, "click", CLICK);
+
+  assert.equal(response.ok, true, JSON.stringify(response.error));
+  const [tab] = opened;
+  assert.equal("new_tab" in response.result.result, false);
+  assert.deepEqual(run.chrome.tabs.removeCalls, [tab]);
+  assert.deepEqual(tabSets(run), { [CLIENT]: [TAB] });
 });
 
 // A tab that the rule takes but whose join fails in a normal window is in no set, so the
