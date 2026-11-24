@@ -19,12 +19,19 @@ export function coalesced(paint: () => Promise<void>): () => Promise<void> {
   };
 }
 
-// Paints now, and again when a key changes. The listener comes first, so a change
-// during the first paint repaints.
-export function paintOnChange(keys: readonly string[], paint: () => Promise<void>): Promise<void> {
+// Paints now, and again when a key changes: `keys` of chrome.storage.session, and
+// `localKeys` of chrome.storage.local (the block "Sites" reads site_always, #252). The
+// listeners come first, so a change during the first paint repaints.
+export function paintOnChange(
+  keys: readonly string[],
+  paint: () => Promise<void>,
+  localKeys: readonly string[] = [],
+): Promise<void> {
   const repaint = coalesced(paint);
-  chrome.storage.session.onChanged.addListener((changes) => {
-    if (keys.some((key) => key in changes)) void repaint();
-  });
+  const on = (watched: readonly string[]) => (changes: Record<string, unknown>) => {
+    if (watched.some((key) => key in changes)) void repaint();
+  };
+  chrome.storage.session.onChanged.addListener(on(keys));
+  if (localKeys.length > 0) chrome.storage.local.onChanged.addListener(on(localKeys));
   return repaint();
 }

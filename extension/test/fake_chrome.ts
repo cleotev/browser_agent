@@ -896,6 +896,11 @@ type MenuItem = { title: string; contexts: string[] };
 export const STOP_COMMAND = "stop-agent";
 export const STOP_KEY = "⌃⇧S";
 
+// The site keys that the M1, M2.1, and #249 tests act and read on (#252): the loopback pages,
+// the frame host of ax_trees.ts, and the hosts of the pages of the tests that are not loopback.
+// bootWorker stores them in site_always.
+export const TEST_SITES = ["127.0.0.1:8765", "localhost:8765", "localhost:8766", "a.example", "entry.example", "example.com"];
+
 type FakeChromeOptions = {
   storage?: { local?: Record<string, unknown>; session?: Record<string, unknown> };
   hostMissing?: string; // connectNative gives a port that then closes with this text.
@@ -1129,12 +1134,14 @@ export type Modules = {
   input: any;
   keys: any;
   native: any;
+  permStore: any;
   pipeline: any;
   promptRouter: any;
   prompts: any;
   quiet: any;
   replace: any;
   ring: any;
+  site: any;
   stop: any;
   store: any;
   tabSafety: any;
@@ -1169,9 +1176,9 @@ let generation = 0;
 async function startGeneration(env: Env, { before, after, settle = true }: BootOptions = {}) {
   const gen = ++generation;
   const load = (name: string) => import(`${DIST_URL}${name}.js?gen=${gen}`);
-  const names = ["cdp", "dialog", "dispatch", "grants", "group", "group_lost", "input", "keys", "native", "checks/pipeline", "prompt_router", "prompts", "quiet", "replace", "ring", "stop", "store", "tab_safety", "tab_state", "tree"];
-  const [cdp, dialog, dispatch, grants, group, groupLost, input, keys, native, pipeline, promptRouter, prompts, quiet, replace, ring, stop, store, tabSafety, tabState, tree] = await Promise.all(names.map(load));
-  env.mods = { cdp, dialog, dispatch, grants, group, groupLost, input, keys, native, pipeline, promptRouter, prompts, quiet, replace, ring, stop, store, tabSafety, tabState, tree };
+  const names = ["cdp", "dialog", "dispatch", "grants", "group", "group_lost", "input", "keys", "native", "perm_store", "checks/pipeline", "prompt_router", "prompts", "quiet", "replace", "ring", "checks/site", "stop", "store", "tab_safety", "tab_state", "tree"];
+  const [cdp, dialog, dispatch, grants, group, groupLost, input, keys, native, permStore, pipeline, promptRouter, prompts, quiet, replace, ring, site, stop, store, tabSafety, tabState, tree] = await Promise.all(names.map(load));
+  env.mods = { cdp, dialog, dispatch, grants, group, groupLost, input, keys, native, permStore, pipeline, promptRouter, prompts, quiet, replace, ring, site, stop, store, tabSafety, tabState, tree };
   await before?.(env.mods);
   await load("worker");
   await after?.(env.mods);
@@ -1188,6 +1195,10 @@ function installChrome(t: TestContext, chrome: FakeChrome, clock = false) {
 
 export async function bootWorker(t: TestContext, options: BootOptions = {}): Promise<Env> {
   const chrome = options.chrome ?? fakeChrome();
+  // The sites of the M1 and M2.1 tests have an "Always allow" answer, so these tests keep
+  // their results (#252). A test of the site permission stores its own lists, and a page
+  // test with no worker starts with none.
+  chrome.storage.local.data.site_always ??= [...TEST_SITES];
   const clock = options.clock === true;
   installChrome(t, chrome, clock);
   t.after(async () => {
@@ -1337,16 +1348,13 @@ export function errorsLogged() {
   return (console.error as any).mock.calls.map((entry: any) => entry.arguments[0]);
 }
 
-// holdFirst makes the first call of a method wait for the returned gate.
-export function holdFirst(target: any, method: string) {
+// holdFirst makes the first call of a method after `skip` calls wait for the returned gate.
+export function holdFirst(target: any, method: string, skip = 0) {
   const gate = Promise.withResolvers<void>();
   const real = target[method];
-  let held = false;
+  let calls = 0;
   target[method] = async (...args: unknown[]) => {
-    if (!held) {
-      held = true;
-      await gate.promise;
-    }
+    if (calls++ === skip) await gate.promise;
     return real(...args);
   };
   return gate;

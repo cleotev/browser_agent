@@ -12,6 +12,7 @@ import {
   bootWorker,
   CLIENT,
   type Env,
+  fakeChrome,
   FIRST_WINDOW,
   flush,
   NO_GROUP,
@@ -79,6 +80,9 @@ type Kit = Env & { handled: any[] };
 export interface BootOptions {
   kinds?: Record<string, object>;
   handler?: (call: any) => Promise<object>;
+  // The lists of the saved site answers (#252). With none, bootWorker stores the sites of the
+  // M1 and M2.1 tests in site_always.
+  sites?: { always?: string[]; session?: string[] };
 }
 
 // A tab of `client` in its set, on a local page, so the M2.1 guard lets an act pass.
@@ -97,10 +101,12 @@ export function kindsAgain(kinds = testKinds()) {
   };
 }
 
-export async function bootPrompts(t: TestContext, { kinds = testKinds(), handler }: BootOptions = {}): Promise<Kit> {
+export async function bootPrompts(t: TestContext, { kinds = testKinds(), handler, sites }: BootOptions = {}): Promise<Kit> {
   const handled: any[] = [];
   const record = handler ?? (async () => ({ result: {} }));
+  const storage = sites === undefined ? {} : sitesStorage(sites);
   const env = await bootWorker(t, {
+    chrome: fakeChrome({ storage }),
     clock: true,
     // Before worker.js, as a feature issue registers its kind at the worker start.
     ...kindsAgain(kinds),
@@ -119,6 +125,11 @@ export async function bootPrompts(t: TestContext, { kinds = testKinds(), handler
   await own(env, CLIENT, SECOND_TAB);
   await own(env, OTHER_CLIENT, OTHER_TAB);
   return Object.assign(env, { handled });
+}
+
+// The two areas with the saved site answers of `sites` (#252).
+export function sitesStorage({ always = [], session }: { always?: string[]; session?: string[] }) {
+  return { local: { site_always: always }, ...(session === undefined ? {} : { session: { site_session: session } }) };
 }
 
 // The ask of a step. A site prompt has the rule site and the site, a protected prompt the

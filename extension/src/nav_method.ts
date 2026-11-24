@@ -5,6 +5,8 @@
 // tools/navigate.ts clicks.
 
 import type { CdpSession } from "./cdp.js";
+import { checkTarget } from "./checks/pipeline.js";
+import type { ToolCall } from "./dispatch.js";
 import { ToolError } from "./dispatch.js";
 import { isLoopback } from "./guard.js";
 import type { NodeRef } from "./locate.js";
@@ -29,7 +31,7 @@ interface NavigateReply {
 
 interface NavigationHistory {
   currentIndex: number;
-  entries: { id: number }[];
+  entries: { id: number; url: string }[];
 }
 
 const NET_ERROR = /^net::ERR_[A-Z0-9_]+$/;
@@ -67,17 +69,18 @@ async function navigateDirect(session: CdpSession, tabId: number, url: string): 
   return "direct";
 }
 
-async function navigateHistory(
-  session: CdpSession,
-  tabId: number,
-  word: HistoryWord,
-): Promise<Method> {
+// The URL of the entry gets the checks of a target URL before the move (spec 17.4, Site
+// permission, item 1): a site with no answer ends the call with a `site` prompt, and no
+// move goes out.
+async function navigateHistory(session: CdpSession, call: ToolCall, word: HistoryWord): Promise<Method> {
+  const tabId = call.args.tab_id as number;
   const { currentIndex, entries } = await session.send<NavigationHistory>(
     tabId,
     "Page.getNavigationHistory",
   );
   const entry = entries[currentIndex + (word === "back" ? -1 : 1)];
   if (entry === undefined) throw noEntry(word);
+  await checkTarget(call, entry.url);
   await session.send(tabId, "Page.navigateToHistoryEntry", { entryId: entry.id });
   return "history";
 }
@@ -118,8 +121,8 @@ export async function linkTo(tabId: number, target: string): Promise<Link | unde
   return { ref: row.ref, node: { backendNodeId: row.backendNodeId } };
 }
 
-export function goTo(session: CdpSession, tabId: number, target: string): Promise<Method> {
+export function goTo(session: CdpSession, call: ToolCall, target: string): Promise<Method> {
   return target === "back" || target === "forward"
-    ? navigateHistory(session, tabId, target)
-    : navigateDirect(session, tabId, target);
+    ? navigateHistory(session, call, target)
+    : navigateDirect(session, call.args.tab_id as number, target);
 }

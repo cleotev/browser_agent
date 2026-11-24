@@ -375,12 +375,13 @@ async function bootWaiting(t: any) {
 
 test("a prompt_result with an error ends the waiting entry with its code", async (t) => {
   const { env, id, ring } = await bootWaiting(t);
-  env.chrome.closeWindow(env.chrome.storage.session.data.prompt_window); // A decline, with no kind rule.
+  env.chrome.closeWindow(env.chrome.storage.session.data.prompt_window); // A decline.
   await flush();
-  // With no kind registered the decline has no error, and the entry ends with no code.
-  assert.deepEqual(ring().map(({ status, code }: any) => [status, code]), [["error", null]]);
+  // The kind site of #252 gives the decline its error, and the entry ends with its code.
+  assert.deepEqual(ring().map(({ status, code }: any) => [status, code]), [["error", "site_not_allowed"]]);
 
-  env.port.deliver(request("w-2", "read_page", { tab_id: 12 }));
+  // Other args, so the kept decline of w-1 does not answer it.
+  env.port.deliver(request("w-2", "read_page", { tab_id: 12, filter: "all" }));
   const next = (await responded(env, "w-2")).prompt.id;
   assert.notEqual(next, id);
   await env.mods.stop.stop(); // prompt_result stopped, with the error stopped.

@@ -1041,6 +1041,18 @@ test("a detach during the read gives debugger_detached", async (t) => {
   assert.deepEqual(response.cdp, [...FIRST_ATTACH, TREE]);
 });
 
+// The step site of the checks reads the tab first (#252), so the read after it, of the page
+// header, fails.
+function failHeaderRead(chrome: FakeChrome, text: string) {
+  const real = chrome.tabs.get;
+  chrome.tabs.get = async (tabId) => {
+    chrome.tabs.get = real;
+    const tab = await real(tabId);
+    chrome.tabs.failNext("get", text);
+    return tab;
+  };
+}
+
 test("a failed tab read after the tree keeps the cdp list", async (t) => {
   const { env, chrome, tabId } = await bootText(t);
   const rows = [
@@ -1051,7 +1063,7 @@ test("a failed tab read after the tree keeps the cdp list", async (t) => {
   const lists = [[...FIRST_ATTACH, TREE], [TREE]]; // The first call attaches.
 
   for (const [index, { id, text: failure, error }] of rows.entries()) {
-    chrome.tabs.failNext("get", failure);
+    failHeaderRead(chrome, failure);
 
     const response = await read(env, id, { tab_id: tabId });
 

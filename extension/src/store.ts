@@ -31,8 +31,8 @@ export const STORAGE_KEYS = {
   dialogTabs: "dialog_tabs",
   // M2.2 (spec 17.4, Storage). siteAlways and categoryAllow are in chrome.storage.local.
   // The others are in chrome.storage.session. tab_safety.ts reads and writes tabSafety
-  // (#251), and grants.ts reads and writes grants (#249). No code reads or writes the
-  // others yet.
+  // (#251), grants.ts reads and writes grants (#249), and perm_store.ts reads and writes
+  // siteAlways and siteSession (#252). No code reads or writes the others yet.
   siteAlways: "site_always",
   categoryAllow: "category_allow",
   siteSession: "site_session",
@@ -67,6 +67,7 @@ export const PANEL_KEYS = [
   STORAGE_KEYS.stopped,
   STORAGE_KEYS.shortcut,
   STORAGE_KEYS.dialogTabs,
+  STORAGE_KEYS.siteSession, // The block "Sites" (#252), with site_always of the local area.
 ] as const;
 
 // The panel names its window in the port name, because a side-panel context has
@@ -274,14 +275,20 @@ interface SessionItems {
   [STORAGE_KEYS.dialogTabs]: DialogTabs;
   [STORAGE_KEYS.tabSafety]: Record<string, TabSafety>; // M2.2, the first key with a reader.
   [STORAGE_KEYS.grants]: KeptAnswer[]; // grants.ts (#249).
+  [STORAGE_KEYS.siteSession]: SiteKeys; // perm_store.ts (#252).
   // The other M2.2 session keys (spec 17.4, Storage). These names are written out and not as
   // [STORAGE_KEYS.x]: until the first reader lands, a search for STORAGE_KEYS.<name> must
   // find nothing, and after that it finds only readers and writers.
-  site_session: SiteKeys;
   declined_targets: DeclinedTargets;
   secret_attempts: SecretAttempts;
   held_downloads: HeldDownloads;
   category_state: CategoryState;
+}
+
+// The keys of chrome.storage.local that a step of changeLocal reads and writes. browser_id
+// has its own step (ensureBrowserId), and #262 adds category_allow.
+interface LocalItems {
+  [STORAGE_KEYS.siteAlways]: SiteKeys; // perm_store.ts (#252).
 }
 
 export type PanelInputs = Partial<Pick<SessionItems, (typeof PANEL_KEYS)[number]>>;
@@ -335,19 +342,35 @@ export function updateSession<T>(key: string, change: (current: T | undefined) =
 // nothing, and `undefined` removes the key. The input is a new copy of the stored value at
 // each step, so a change builds a new value and does not edit its input: an edit in place
 // that returns the input is lost. It gives the value after the step, so a change that
-// returns its input is a read on the chain.
+// returns its input is a read on the chain. The area is read at the step, as `chrome` is.
+function changeIn<T>(
+  area: () => chrome.storage.StorageArea,
+  key: string,
+  change: (current: T | undefined) => T | undefined,
+): Promise<T | undefined> {
+  return enqueue(async () => {
+    const current = (await area().get(key))[key] as T | undefined;
+    const next = change(current);
+    if (next === current) return current;
+    if (next === undefined) await area().remove(key);
+    else await area().set({ [key]: next });
+    return next;
+  });
+}
+
 export function changeSession<K extends keyof SessionItems>(
   key: K,
   change: (current: SessionItems[K] | undefined) => SessionItems[K] | undefined,
 ): Promise<SessionItems[K] | undefined> {
-  return enqueue(async () => {
-    const current = await readSession<SessionItems[K]>(key);
-    const next = change(current);
-    if (next === current) return current;
-    if (next === undefined) await chrome.storage.session.remove(key);
-    else await chrome.storage.session.set({ [key]: next });
-    return next;
-  });
+  return changeIn(() => chrome.storage.session, key, change);
+}
+
+// The same step on chrome.storage.local (#252).
+export function changeLocal<K extends keyof LocalItems>(
+  key: K,
+  change: (current: LocalItems[K] | undefined) => LocalItems[K] | undefined,
+): Promise<LocalItems[K] | undefined> {
+  return changeIn(() => chrome.storage.local, key, change);
 }
 
 // The clients go with the ring in one read, because a call's start and end can

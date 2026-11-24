@@ -1306,7 +1306,8 @@ test("read_page sends only Accessibility.getFullAXTree after the first-attach co
 test("a read_page that outlives a reset writes nothing into the new link", async (t) => {
   const env = await bootRead(t);
   useTrees(env, { top: root(...buttons("A")) });
-  const gate = holdFirst(env.chrome.tabs, "get"); // The page header comes after the read.
+  // The page header comes after the read, and the step site of the checks reads first (#252).
+  const gate = holdFirst(env.chrome.tabs, "get", 1);
   env.port.deliver(request("read", "read_page", { tab_id: TAB, filter: "all" }));
   await flush();
   assert.equal(answered(env, "read"), false);

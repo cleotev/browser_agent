@@ -51,6 +51,17 @@ function titledBlock(doc: Document, title: string, children: HTMLElement[]): HTM
   return block(doc, textElement(doc, "h2", title), ...children);
 }
 
+// The lines of "Sites" from the two lists (#252): `always` first, then `session`, each by
+// name. A site in both lists shows once, as `always`. A pure function, so the panel and the
+// worker share one order.
+export function siteLines(always: readonly string[], session: readonly string[]): SavedSite[] {
+  const byName = (sites: readonly string[]): string[] => [...sites].sort();
+  return [
+    ...byName(always).map((site): SavedSite => ({ site, kind: "always" })),
+    ...byName(session.filter((site) => !always.includes(site))).map((site): SavedSite => ({ site, kind: "session" })),
+  ];
+}
+
 // U1, and U2 with no saved site.
 export function renderSites(
   doc: Document,

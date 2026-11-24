@@ -3,16 +3,23 @@
 
 import type { BrowserView } from "./browser_view.js";
 import { browserPainter, selectBrowser } from "./browser_view.js";
+import type { RemoveSiteMessage } from "./perm_store.js";
 import type { Shown } from "./prompt_view.js";
 import { oldestOn, renderPrompt } from "./prompt_view.js";
 import { paintOnChange } from "./repaint.js";
+import type { SavedSite } from "./sites_view.js";
+import { renderSites, siteLines } from "./sites_view.js";
 import type { StopView } from "./stop_view.js";
 import { readShortcut, renderStopArea, selectStop } from "./stop_view.js";
-import type { CallEntry, PanelInputs } from "./store.js";
+import type { CallEntry, PanelInputs, SiteKeys } from "./store.js";
 import { PANEL_KEYS, PANEL_PORT_PREFIX, STORAGE_KEYS, liveIds } from "./store.js";
 import { areaPainter, termRow, textElement } from "./view_parts.js";
 
 const RECONNECT_MS = 1_000;
+
+// The panel reads site_always from chrome.storage.local beside the session keys (#252).
+const LOCAL_KEYS = [STORAGE_KEYS.siteAlways] as const;
+type PanelData = PanelInputs & { [STORAGE_KEYS.siteAlways]?: SiteKeys };
 
 interface ClientView {
   name: string;
@@ -30,6 +37,7 @@ interface StatusView {
   hostError: boolean;
   noClient: boolean;
   clients: ClientView[];
+  sites: SavedSite[]; // The block "Sites" (plan section 6, board U).
 }
 
 interface PanelView extends StatusView {
@@ -51,7 +59,7 @@ function markTitle(tabId: number, title: string): string {
   return title.trim() === "" ? `Tab ${tabId} (no title)` : title;
 }
 
-function selectPanel(inputs: PanelInputs, windowId: number | null, shortcut: string): PanelView {
+function selectPanel(inputs: PanelData, windowId: number | null, shortcut: string): PanelView {
   const {
     clients = {},
     tab_sets: sets = {},
@@ -61,6 +69,8 @@ function selectPanel(inputs: PanelInputs, windowId: number | null, shortcut: str
     dialog_tabs: dialogTabs = {},
     popups = {},
     left_group: leftGroup = {},
+    site_always: always = [],
+    site_session: session = [],
   } = inputs;
   const tabCount = (id: string): number => sets[id]?.length ?? 0;
   const hostsOf = (id: string): string[] =>
@@ -89,6 +99,7 @@ function selectPanel(inputs: PanelInputs, windowId: number | null, shortcut: str
       leftGroup: leftGroup[id] ?? null,
       exited: !isLive(id),
     })),
+    sites: siteLines(always, session),
     calls: runningFirst(ring),
   };
 }
@@ -176,11 +187,19 @@ function noClientNote(doc: Document): HTMLElement[] {
 
 const HOST_TEXT = "The LBA host is not set up. Run lba register, then restart Chrome.";
 
+// A press of Remove asks the worker, and the next paint shows what the store did.
+function removeSite(site: string): void {
+  const message: RemoveSiteMessage = { type: "remove_site", site };
+  chrome.runtime.sendMessage(message).catch(console.error);
+}
+
+// The block "Sites" comes after the client blocks in every state, also with no client.
 function renderStatus(doc: Document, view: StatusView): HTMLElement[] {
   return [
     ...(view.hostError ? [textElement(doc, "p", HOST_TEXT)] : []),
     ...(view.noClient ? noClientNote(doc) : []),
     ...view.clients.map((client) => clientBlock(doc, client)),
+    renderSites(doc, view.sites, { remove: removeSite }),
   ];
 }
 
@@ -218,10 +237,10 @@ function panelPainter(doc: Document): (view: PanelView) => void {
     calls.length > 0 ? [callTable(doc, calls)] : [],
   );
   const showStop = areaPainter(stopArea, (view: StopView) => renderStopArea(doc, view));
-  return ({ hostError, noClient, clients, prompt, browser, calls, stop }) => {
+  return ({ hostError, noClient, clients, sites, prompt, browser, calls, stop }) => {
     showPrompt(prompt);
     showBrowser(browser);
-    showStatus({ hostError, noClient, clients });
+    showStatus({ hostError, noClient, clients, sites });
     showLog(calls);
     showStop(stop);
   };
@@ -255,9 +274,17 @@ export async function bootPanel(doc: Document): Promise<void> {
   chrome.storage.session.onChanged.addListener((changes) => {
     if (STORAGE_KEYS.shortcut in changes) shortcut = null;
   });
-  await paintOnChange(PANEL_KEYS, async () => {
-    const inputs = (await chrome.storage.session.get([...PANEL_KEYS])) as PanelInputs;
-    show(selectPanel(inputs, windowId, shortcut ?? inputs.shortcut ?? ""));
-  });
+  await paintOnChange(
+    PANEL_KEYS,
+    async () => {
+      const [session, local] = await Promise.all([
+        chrome.storage.session.get([...PANEL_KEYS]) as Promise<PanelInputs>,
+        chrome.storage.local.get([...LOCAL_KEYS]) as Promise<PanelData>,
+      ]);
+      const inputs: PanelData = { ...session, ...local };
+      show(selectPanel(inputs, windowId, shortcut ?? inputs.shortcut ?? ""));
+    },
+    LOCAL_KEYS,
+  );
   if (windowId !== null) holdPort(windowId);
 }

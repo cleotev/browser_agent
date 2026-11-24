@@ -1,6 +1,7 @@
 // act: the one entry of every action (spec 17.3, Order in the extension, Click, Quiet
-// wait, and Results, item 3). The gate of dispatch ran the owner check, the dialog
-// state, and the guard of the top page. Here come the ref, the guard of its frame,
+// wait, and Results, item 3). The checks of the pipeline ran the owner check, the dialog
+// state, the guard of the top page, and the site permission of the top site. Here come the
+// ref, the guard and the site permission of its frame (spec 17.4, Site permission, item 5),
 // focus emulation around the steps and the quiet wait, and the result. This build has
 // the mouse actions, type and key (#133), scroll, select, and drag (#134), and dialog.
 // A dialog ends every action at once (spec 17.3, Dialogs).
@@ -8,6 +9,8 @@
 import type { CdpSession } from "../cdp.js";
 import { withCall } from "../cdp.js";
 import { detachedError, isNoDialog, noDialogError, staleSessionError } from "../cdp_errors.js";
+import { need } from "../checks/pipeline.js";
+import { frameSite, landedOk } from "../checks/site.js";
 import { dialogClosed, dialogOf, keepReply, raceDialog, takeReply } from "../dialog.js";
 import type { ToolCall, ToolHandler } from "../dispatch.js";
 import { ToolError, text } from "../dispatch.js";
@@ -56,7 +59,7 @@ interface Target {
   aim(session: CdpSession): Promise<{ at: Point; node: NodeRef; moved: boolean }>;
 }
 
-// A ref after the checks that send nothing: the ref, and the guard of its frame.
+// A ref after the checks that send nothing: the ref, and the checks of its frame.
 interface RefTarget {
   ref: string;
   role: string;
@@ -100,17 +103,26 @@ function localFrame(tabId: number, frameId: string): boolean {
 }
 
 // The guard of the frame of a target (spec 17.3, Guard, item 1).
-export function guardFrame(tabId: number, frameId: string | undefined): void {
-  if (frameId === undefined) return; // The top page passed the gate of dispatch.
+function guardFrame(tabId: number, frameId: string): void {
   if (!localFrame(tabId, frameId)) throw new ToolError(siteNotAllowedError());
 }
 
-// The guard of the frame of a node of a session: the top session has no frame.
-export function guardSession(tabId: number, sessionId: string | undefined): void {
+// The guard, then the site permission of the frame of a target (D22, D23). The top page
+// passed both in the checks of the pipeline. A frame site with no answer ends the call with
+// its prompt, or passes on a grant of the call (`need`), before any input.
+async function checkFrame(call: ToolCall, frameId: string | undefined): Promise<void> {
+  if (frameId === undefined) return;
+  const tabId = call.args.tab_id as number;
+  guardFrame(tabId, frameId);
+  await need(call, await frameSite(tabId, frameId));
+}
+
+// The checks of the frame of a node of a session: the top session has no frame.
+async function checkSession(call: ToolCall, sessionId: string | undefined): Promise<void> {
   if (sessionId === undefined) return;
-  const frame = frameSession(tabId, sessionId);
+  const frame = frameSession(call.args.tab_id as number, sessionId);
   if (frame === undefined) throw new ToolError(staleSessionError());
-  guardFrame(tabId, frame.frameId);
+  await checkFrame(call, frame.frameId);
 }
 
 // D42: a point is in the pixels of the last screenshot of the current document, else
@@ -123,41 +135,43 @@ export function cssPoint(tabId: number, point: unknown): Point {
   return { x: x / shot.scale, y: y / shot.scale };
 }
 
-// The target of an action (spec 17.3, Order in the extension). The ref, the guard of
+// The target of an action (spec 17.3, Order in the extension). The ref, the checks of
 // its frame, and the disabled check (D44) come now, before focus emulation, unless
 // `checkDisabled` is false because the caller runs it later; the point rule of D42 too.
 // `aim` finds the page point inside the focus: the box, the scroll, and the hit test
-// for a ref, and the viewport check, the hit test, and the guard of the hit frame for a
-// point. The daemon sends exactly one of ref and point.
-function targetOf(tabId: number, args: Record<string, unknown>, { checkDisabled = true } = {}): Target {
+// for a ref, and the viewport check, the hit test, and the checks of the hit frame for a
+// point. The daemon sends exactly one of ref and point. `args` holds the target, which is
+// the `to_ref` or the `to_point` of a drag for its second end.
+async function targetOf(call: ToolCall, args: Record<string, unknown>, { checkDisabled = true } = {}): Promise<Target> {
+  const tabId = call.args.tab_id as number;
   if (typeof args.ref === "string") {
-    const target = refTarget(tabId, args.ref);
+    const target = await refTarget(call, args.ref);
     const { ref, node } = target;
     if (checkDisabled && target.state.includes("disabled")) throw new ToolError(disabledError(ref));
     return { ...target, aim: async (session) => ({ ...(await aimRef(session, tabId, ref, node)), node }) };
   }
   const point = cssPoint(tabId, args.point);
   return {
-    aim: async (session) => ({ at: point, node: await guardPoint(session, tabId, point), moved: false }),
+    aim: async (session) => ({ at: point, node: await guardPoint(session, call, point), moved: false }),
   };
 }
 
-function refTarget(tabId: number, ref: string): RefTarget {
-  const target = resolveRef(tabId, ref);
-  guardFrame(tabId, target.frameId);
+async function refTarget(call: ToolCall, ref: string): Promise<RefTarget> {
+  const target = resolveRef(call.args.tab_id as number, ref);
+  await checkFrame(call, target.frameId);
   return { ref, role: target.role, state: target.state, node: { sessionId: target.sessionId, backendNodeId: target.backendNodeId } };
 }
 
 // A point in CSS pixels of the viewport: the viewport check, the hit test, and the
-// guard of the frame there (spec 17.3, Click, record item 12). It gives the hit node.
-async function guardPoint(session: CdpSession, tabId: number, point: Point, view?: Viewport): Promise<NodeRef> {
-  const hit = await aimPoint(session, tabId, point, view);
-  guardSession(tabId, hit.sessionId);
+// checks of the frame there (spec 17.3, Click, record item 12). It gives the hit node.
+async function guardPoint(session: CdpSession, call: ToolCall, point: Point, view?: Viewport): Promise<NodeRef> {
+  const hit = await aimPoint(session, call.args.tab_id as number, point, view);
+  await checkSession(call, hit.sessionId);
   return hit;
 }
 
-export function aimOf(tabId: number, args: Record<string, unknown>): Aim {
-  const target = targetOf(tabId, args);
+export async function aimOf(call: ToolCall): Promise<Aim> {
+  const target = await targetOf(call, call.args);
   return async (session) => (await target.aim(session)).at;
 }
 
@@ -165,11 +179,14 @@ export function aimOf(tabId: number, args: Record<string, unknown>): Aim {
 // ACT_ITEMS interactive items of the new generation and `more_cursor` past them. A
 // dialog that ended the quiet wait gives `dialog` and the page dialog. A tab that the
 // action opened gives `new_tab` (spec 17.3, New tabs). `method` is the method of the
-// steps, when they name one.
+// steps, when they name one. A page on a site with no answer and no grant of this call
+// shows no items and no `more_cursor` (R6): the header keeps its URL and title, and the
+// next read asks.
 export async function actResult(call: ToolCall, tabId: number, quiet: QuietResult, method?: ActMethod): Promise<ActBody> {
   const table = quiet.pageChanged ? tableOf(tabId) : undefined;
   if (quiet.pageChanged && table === undefined) throw new ToolError(detachedError(tabId));
-  const listed = table === undefined ? undefined : pageItems(table, "interactive", 0, ACT_ITEMS);
+  const shown = table !== undefined && (await landedOk(call, tabId)) ? table : undefined;
+  const listed = shown === undefined ? undefined : pageItems(shown, "interactive", 0, ACT_ITEMS);
   const newTab = await newTabOf(call);
   const header = await loadedPage(call.client, tabId);
   const { dialog } = quiet;
@@ -207,10 +224,10 @@ export async function actOn(
 // the hit-tested center, then `clicks` pairs of press and release. hover sends only
 // the path.
 function mouseAction(button: MouseButton, clicks: number): ActStep {
-  return (session, call) => {
+  return async (session, call) => {
     const tabId = call.args.tab_id as number;
     const modifiers = modifierMask(call.args.modifiers);
-    const aim = aimOf(tabId, call.args);
+    const aim = await aimOf(call);
     return actOn(session, call, async () => {
       await clickAt(session, tabId, await aim(session), { button, clicks, modifiers });
     });
@@ -326,10 +343,10 @@ async function focusNode(session: CdpSession, tabId: number, node: NodeRef): Pro
 // gets DOM.focus, and a point is clicked, and the text goes to the focused node. The
 // disabled check is in checkField, after the password check, so a disabled password
 // field also gives use_type_secret (the record of #175).
-const typeAction: ActStep = (session, call) => {
+const typeAction: ActStep = async (session, call) => {
   const tabId = call.args.tab_id as number;
   const value = text(call.args.text);
-  const target = targetOf(tabId, call.args, { checkDisabled: false });
+  const target = await targetOf(call, call.args, { checkDisabled: false });
   return actOn(session, call, async () => {
     if (target.node !== undefined) {
       await checkField(session, call, target, target.node);
@@ -365,23 +382,25 @@ async function focusedFrames(session: CdpSession, tabId: number, sessionId: stri
   return frames;
 }
 
-// The guard of the frame of the focused node, before the first key event of key
-// (spec 17.3, Guard, item 1): key events on the top session go to the frame that has
-// the focus (the I3 record), also after the DOM.focus of a ref that owns a frame. A
-// frame of another site has a frame session (I3), so with each frame session on a
-// loopback host, nothing goes out. Else the walk from the top tree to the focused frame
-// is the one of the record of #175, item 11. A same-process frame is a unit of the read
-// of its own (#164), so the walk goes on into it too.
-async function guardFocus(session: CdpSession, tabId: number): Promise<void> {
-  const sessions = stateOf(tabId)?.sessions.values() ?? [];
-  if ([...sessions].every(({ frameId }) => localFrame(tabId, frameId))) return;
+// The checks of the frame of the focused node, before the first key event of key
+// (spec 17.3, Guard, item 1; 17.4, Site permission, item 5): key events on the top session
+// go to the frame that has the focus (the I3 record), also after the DOM.focus of a ref
+// that owns a frame. A frame of another site has a frame session (I3), so when each frame
+// session is on a loopback host and on the top site or a site with a saved answer, nothing
+// goes out. Else the walk from the top tree to the focused frame is the one of the record
+// of #175, item 11. A same-process frame is a unit of the read of its own (#164), so the
+// walk goes on into it too.
+async function guardFocus(session: CdpSession, call: ToolCall): Promise<void> {
+  const tabId = call.args.tab_id as number;
+  const frameIds = [...(stateOf(tabId)?.sessions.values() ?? [])].map(({ frameId }) => frameId);
+  if (frameIds.every((frameId) => localFrame(tabId, frameId)) && (await allAnswered(tabId, frameIds))) return;
   const { units } = await readNodes(session, tabId);
   let unit: UnitTree | undefined = units[0];
   // A frame owner leads to another unit, so the walk has at most one step for each.
   for (let step = 0; unit !== undefined && step < units.length; step++) {
     const focused = unit.nodes.filter((node) => hasState(node, "focused"));
     const frames = await focusedFrames(session, tabId, unit.sessionId, focused);
-    for (const frameId of frames) guardFrame(tabId, frameId);
+    for (const frameId of frames) await checkFrame(call, frameId);
     if (frames.length === 0 && focused.length > 0) return;
     if (frames.length !== 1) break;
     unit = units.find((entry) => entry.frameId === frames[0]);
@@ -389,19 +408,25 @@ async function guardFocus(session: CdpSession, tabId: number): Promise<void> {
   throw new ToolError(focusUnknownError());
 }
 
+// Each frame needs no prompt of its own: frameSite gives no ask for it.
+async function allAnswered(tabId: number, frameIds: string[]): Promise<boolean> {
+  const verdicts = await Promise.all(frameIds.map((frameId) => frameSite(tabId, frameId)));
+  return verdicts.every((verdict) => verdict === null);
+}
+
 // key (spec 17.3, Type and key, item 5): a ref gets the focus, a point is clicked, and
-// the key goes to the focused node, after the guard of its frame. On macOS the keyDown
+// the key goes to the focused node, after the checks of its frame. On macOS the keyDown
 // has the editing command of the chord.
-const keyAction: ActStep = (session, call) => {
+const keyAction: ActStep = async (session, call) => {
   const tabId = call.args.tab_id as number;
   const modifiers = modifierMask(call.args.modifiers);
   const key = keyOf(text(call.args.key));
   const commands = onMac() ? commandsOf(key.code, modifiers) : [];
-  const target = call.args.ref === undefined && call.args.point === undefined ? undefined : targetOf(tabId, call.args);
+  const target = call.args.ref === undefined && call.args.point === undefined ? undefined : await targetOf(call, call.args);
   return actOn(session, call, async () => {
     if (target?.node !== undefined) await focusRef(session, tabId, target);
     else if (target !== undefined) await clickAt(session, tabId, (await target.aim(session)).at);
-    await guardFocus(session, tabId);
+    await guardFocus(session, call);
     await pressKey(session, tabId, key, modifiers, commands);
   });
 };
@@ -412,10 +437,10 @@ function sleep(ms: number): Promise<void> {
 
 // The wheel point of scroll by dx and dy: `point`, or the center of the viewport. It
 // gets the checks of a point target, so a wheel over a frame of another site is refused.
-async function wheelPoint(session: CdpSession, tabId: number, point: Point | undefined): Promise<Point> {
-  const view = await viewportOf(session, tabId);
+async function wheelPoint(session: CdpSession, call: ToolCall, point: Point | undefined): Promise<Point> {
+  const view = await viewportOf(session, call.args.tab_id as number);
   const at = point ?? { x: Math.floor(view.width / 2), y: Math.floor(view.height / 2) };
-  await guardPoint(session, tabId, at, view);
+  await guardPoint(session, call, at, view);
   return at;
 }
 
@@ -427,22 +452,22 @@ async function wheelPoint(session: CdpSession, tabId: number, point: Point | und
 // under the point, and such a frame has its own session (the I3 record), so on a tab
 // with frame sessions each step gets the checks of the point again, WHEEL_PAUSE_MS after
 // the step before, so that its scroll shows in the hit test.
-const scrollAction: ActStep = (session, call) => {
+const scrollAction: ActStep = async (session, call) => {
   const tabId = call.args.tab_id as number;
   const { ref } = call.args;
   if (typeof ref === "string") {
-    const { node } = refTarget(tabId, ref);
+    const { node } = await refTarget(call, ref);
     return actOn(session, call, async () => ((await scrollRef(session, tabId, ref, node)) ? "fallback" : undefined));
   }
   const point = call.args.point === undefined ? undefined : cssPoint(tabId, call.args.point);
   const dx = (call.args.dx as number | undefined) ?? 0;
   const dy = (call.args.dy as number | undefined) ?? 0;
   return actOn(session, call, async () => {
-    const at = await wheelPoint(session, tabId, point);
+    const at = await wheelPoint(session, call, point);
     for (const [index, [deltaX, deltaY]] of wheelSteps(dx, dy).entries()) {
       if (index > 0 && hasFrameSessions(tabId)) {
         await sleep(WHEEL_PAUSE_MS);
-        await guardPoint(session, tabId, at);
+        await guardPoint(session, call, at);
       }
       await wheelAt(session, tabId, at, deltaX, deltaY);
     }
@@ -509,7 +534,7 @@ function showsLabel(value: string, label: string): boolean {
 // scroll, or hit test. After the quiet wait, the stored tree must show the label.
 const selectAction: ActStep = async (session, call) => {
   const tabId = call.args.tab_id as number;
-  const target = targetOf(tabId, call.args); // select takes a ref only (the daemon checks it).
+  const target = await targetOf(call, call.args); // select takes a ref only (the daemon checks it).
   const ref = target.ref!;
   const node = target.node!;
   const wanted = text(call.args.option);
@@ -557,10 +582,10 @@ function apartError(): ProtocolError {
 // target moves the source, so the source is aimed again then, with no scroll of its
 // own, so the page does not move back. Then the path to the source, the press, the
 // moves with the button down, and the release at the target.
-const dragAction: ActStep = (session, call) => {
+const dragAction: ActStep = async (session, call) => {
   const tabId = call.args.tab_id as number;
-  const from = targetOf(tabId, call.args);
-  const to = targetOf(tabId, { ref: call.args.to_ref, point: call.args.to_point });
+  const from = await targetOf(call, call.args);
+  const to = await targetOf(call, { ref: call.args.to_ref, point: call.args.to_point });
   return actOn(session, call, async () => {
     let start = (await from.aim(session)).at;
     const end = await to.aim(session);
