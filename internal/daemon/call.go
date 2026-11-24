@@ -51,7 +51,9 @@ type pendingReq struct {
 // with its CDP list never nil, or a refusal from the daemon, with a nil list, or
 // with the list of a held answer if the link closed during the hold. Browser is the
 // browser that the call went to or chose, also for a blocked tab. It is nil if the
-// call chose no browser, or if the link closed. Its Name and ChromeVersion can be "".
+// call chose no browser, or if the link of a send that the choice routed closed. A
+// later send of a call names its pin when that link closed (pinOf). Its Name and
+// ChromeVersion can be "".
 type Reply struct {
 	Envelope proto.Envelope
 	Browser  *Browser
@@ -195,6 +197,11 @@ func (d *Daemon) route(ctx context.Context, e proto.Envelope, find linkFinder) R
 		}
 		r := refused(e.ID, why)
 		r.Envelope.CDP = env.CDP // A link that closed first gives nil.
+		// A later send of a call names its pin, the browser that the call is bound to
+		// (spec 17.4, The wait, item 7). A first send names none (17.1, Failure form).
+		if pinOf(ctx) == l {
+			r.Browser = d.browserOf(l)
+		}
 		return r
 	case timedOut:
 		return Reply{Envelope: proto.NewResponseError(e.ID, waitEnded()), Browser: d.browserOf(l)}
@@ -223,7 +230,7 @@ func (d *Daemon) roundTrip(ctx context.Context, l *link, id string, m sealed) (p
 		d.mu.Unlock()
 		return proto.Envelope{}, closed
 	}
-	l.pending[id] = pendingReq{ch: ch, wait: promptHook(ctx)}
+	addPendingLocked(ctx, l, id, ch)
 	d.mu.Unlock()
 
 	l.enqueue(ctx, m) // A failure ends in the select: closeLink answers ch.
@@ -239,6 +246,17 @@ func (d *Daemon) roundTrip(ctx context.Context, l *link, id string, m sealed) (p
 		}
 		return proto.Envelope{}, cancelled
 	}
+}
+
+// addPendingLocked puts the entry of request id on l, an open link, with the wait of
+// the send on ctx. A wait with no pin yet takes l, before the request leaves, so each
+// later send of the wait goes to l (spec 17.4, The wait, item 7).
+func addPendingLocked(ctx context.Context, l *link, id string, ch chan outcome) {
+	w := promptHook(ctx)
+	if w != nil && w.pin == nil {
+		w.pin = l
+	}
+	l.pending[id] = pendingReq{ch: ch, wait: w}
 }
 
 // tabLost reports an answer that a quit can cause. That Chrome closes the tabs before

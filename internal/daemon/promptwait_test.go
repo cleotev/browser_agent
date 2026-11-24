@@ -22,8 +22,9 @@ const promptQuiet = 200 * time.Millisecond
 const clickArgs = `{"tab_id":12,"action":"click","ref":"e1"}`
 
 // promptLink is the fake extension of these tests. Each send puts its pending entry on
-// one link, as roundTrip does, and the test answers through the real onResponse and
-// inbound. So a response and its event come in the order of the read loop.
+// one link with addPendingLocked, as roundTrip does, so a wait takes the link as its
+// pin, and the test answers through the real onResponse and inbound. So a response
+// and its event come in the order of the read loop. The send skips route and pick.
 type promptLink struct {
 	t    *testing.T
 	d    *Daemon
@@ -48,7 +49,7 @@ func (p *promptLink) send(ctx context.Context) Reply {
 	id := newID()
 	ch := make(chan outcome, 1)
 	p.d.mu.Lock()
-	p.l.pending[id] = pendingReq{ch: ch, wait: promptHook(ctx)}
+	addPendingLocked(ctx, p.l, id, ch)
 	p.d.mu.Unlock()
 	p.sent <- id
 	select {
@@ -172,9 +173,12 @@ func (p *promptLink) waits(pid, args string, keys, calls int) bool {
 	p.d.mu.Lock()
 	defer p.d.mu.Unlock()
 	run := p.d.prompts[runKey{p.l, pid}]
-	w := p.d.promptKeys[loopKey("act", canonicalArgs(json.RawMessage(args)))]
+	w := p.d.openWaitLocked(actKey(args), p.l)
 	return run != nil && len(run.keys) == keys && w != nil && w.run == run && len(w.calls) == calls
 }
+
+// actKey returns the loop key of an act with args.
+func actKey(args string) callKey { return loopKey("act", canonicalArgs(json.RawMessage(args))) }
 
 // waitOn waits until the key of args waits on pid with calls live calls, and pid has
 // keys keys.
@@ -440,8 +444,8 @@ func TestPromptJoinReplies(t *testing.T) {
 }
 
 // Two identical calls whose first sends are out together: the second response finds
-// the wait that the first opened, and its call joins it. One wait serves the key, so
-// an allow sends one request.
+// the wait that the first opened, and its call joins it. One wait serves the key on
+// the link, so an allow sends one request.
 func TestPromptOverlapJoins(t *testing.T) {
 	p := newPromptLink(t)
 	a := p.call(clickArgs)
@@ -461,6 +465,149 @@ func TestPromptOverlapJoins(t *testing.T) {
 	wantPromptKeys(t, b.rec, []string{proto.RuleSite}, siteGrant, proto.ChoiceOnce, true)
 	if a.rec.Joined || !b.rec.NoCount {
 		t.Errorf("records = %+v, %+v", a.rec, b.rec)
+	}
+}
+
+// Two identical calls whose first sends are out together on two links do not share a
+// wait (issue 304): each waits on the prompt of its own link, the pin of its calls. An
+// allow on the second link sends the request of the second call there, and the
+// first call still waits on the first link.
+func TestPromptOverlapOtherLinkApart(t *testing.T) {
+	p := newPromptLink(t)
+	q := newPromptLinkOn(t, p.d, 2)
+	a := p.call(clickArgs)
+	idA := p.next()
+	b := q.call(clickArgs)
+	idB := q.next()
+	p.prompt(idA, "p1")
+	p.waitOn("p1", clickArgs, 1, 1)
+	q.prompt(idB, "q1")
+	if !q.waits("q1", clickArgs, 1, 1) || !p.waits("p1", clickArgs, 1, 1) {
+		t.Fatal("the call of the second link joined the wait of the first link")
+	}
+	q.answer("q1", proto.AnswerAllow, "", nil)
+	q.result(q.next(), nil)
+	wantEndOK(t, b.end(t))
+	p.none("after the allow on the other link")
+	a.open(t, "after the allow on the other link")
+	p.answer("p1", proto.AnswerDecline, "", &notAllowed)
+	wantEndError(t, a.end(t), notAllowed)
+	q.none("after the decline on the first link")
+}
+
+// The wait of a key on the second link stays the open wait of the key there: after the
+// wait of the first link ends, an identical call with no pin joins it, and one allow
+// sends one request, so the extension gets the request once (issue 304).
+func TestPromptOneSendPerLink(t *testing.T) {
+	p := newPromptLink(t)
+	q := newPromptLinkOn(t, p.d, 2)
+	a := p.call(clickArgs)
+	idA := p.next()
+	b := q.call(clickArgs)
+	idB := q.next()
+	p.prompt(idA, "p1")
+	q.prompt(idB, "q1")
+	q.waitOn("q1", clickArgs, 1, 1)
+	p.answer("p1", proto.AnswerDecline, "", &notAllowed)
+	wantEndError(t, a.end(t), notAllowed)
+	c := q.call(clickArgs)
+	q.prompt(q.next(), "q1") // The join sends its request again (ruling R15).
+	q.waitOn("q1", clickArgs, 1, 2)
+	q.answer("q1", proto.AnswerAllow, "", nil)
+	q.result(q.next(), nil)
+	q.none("after the one send")
+	wantEndOK(t, b.end(t))
+	wantEndOK(t, c.end(t))
+}
+
+// pick gives a send with a pin its pin, with no browser choice: the daemon has no
+// link in its table, and the pin still passes, also when it closed (roundTrip ends
+// that send). An asleep pin gets extension_asleep with the pin, a pin with the
+// mismatch mark gets protocol_mismatch with no link, and a cancelled send is
+// cancelled (issue 304).
+func TestPickPinned(t *testing.T) {
+	d := bareDaemon(t, Config{})
+	l := newPromptLinkOn(t, d, 1).l
+	ctx := withPromptHook(t.Context(), &promptKey{pin: l})
+	if got, refusal := d.pick(withPromptHook(t.Context(), &promptKey{})); got != nil || refusal == nil || refusal.Code != proto.CodeNoBrowser {
+		t.Fatalf("pick with no pin = %v %+v, want no_browser from the empty table", got, refusal)
+	}
+	if got, refusal := d.pick(ctx); got != l || refusal != nil {
+		t.Errorf("pick = %v %+v, want the pin", got, refusal)
+	}
+	l.unanswered = missedPings + 1
+	if got, refusal := d.pick(ctx); got != l || refusal == nil || refusal.Code != proto.CodeExtensionAsleep {
+		t.Errorf("pick of an asleep pin = %v %+v, want extension_asleep with the pin", got, refusal)
+	}
+	l.mismatch = versionError("extension", proto.ProtocolVersion+1)
+	if got, refusal := d.pick(ctx); got != nil || refusal == nil || *refusal != *l.mismatch {
+		t.Errorf("pick of a mismatched pin = %v %+v, want its mismatch with no link", got, refusal)
+	}
+	l.pending = nil // A closed link passes, also when it was asleep or marked.
+	if got, refusal := d.pick(ctx); got != l || refusal != nil {
+		t.Errorf("pick of a closed pin = %v %+v, want the pin", got, refusal)
+	}
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, refusal := d.pick(cancelled); refusal == nil || *refusal != callCancelled() {
+		t.Errorf("pick of a cancelled send = %+v", refusal)
+	}
+}
+
+// A later send whose pin closed gets no_browser that names the browser of the pin. A
+// first send whose link closed names none, as section 17.1 says (issue 304).
+func TestRouteClosedPin(t *testing.T) {
+	d := bareDaemon(t, Config{})
+	l := newPromptLinkOn(t, d, 1).l
+	l.pending = nil // Closed.
+	args := json.RawMessage(clickArgs)
+	later := d.request(withPromptHook(t.Context(), &promptKey{pin: l}), "act", args, d.pick)
+	if got := later.Envelope.Error; got == nil || got.Code != proto.CodeNoBrowser || later.Browser == nil || later.Browser.Name != "Chrome" {
+		t.Errorf("later send = %+v %+v, want no_browser that names Chrome", got, later.Browser)
+	}
+	first := d.request(withPromptHook(t.Context(), &promptKey{}), "act", args, func(context.Context) (*link, *proto.Error) { return l, nil })
+	if got := first.Envelope.Error; got == nil || got.Code != proto.CodeNoBrowser || first.Browser != nil {
+		t.Errorf("first send = %+v %+v, want no_browser that names no browser", got, first.Browser)
+	}
+}
+
+// A join of a call whose earlier step went to another link takes no wait: it sends its
+// own request (issue 304). A call with no pin joins, and takes the pin of the wait.
+func TestJoinNeedsSamePin(t *testing.T) {
+	p := newPromptLink(t)
+	q := newPromptLinkOn(t, p.d, 2)
+	r := p.call(clickArgs)
+	p.prompt(p.next(), "p1")
+	p.waitOn("p1", clickArgs, 1, 1)
+	if w := p.d.join(actKey(clickArgs), &promptCall{done: make(chan struct{})}, q.l); w != nil {
+		t.Fatal("a call pinned to the second link joined the wait of the first")
+	}
+	p.none("after a refused join")
+	if w := p.d.join(actKey(clickArgs), &promptCall{done: make(chan struct{})}, p.l); w == nil || w.pin != p.l {
+		t.Fatalf("join on the same link = %v, want the wait of the first link", w)
+	}
+	p.prompt(p.next(), "p1") // The join sends its request again (ruling R15).
+	p.answer("p1", proto.AnswerDecline, "", &notAllowed)
+	wantEndError(t, r.end(t), notAllowed)
+}
+
+// A wait whose link closed while its send after an allow is out is not open: a new
+// call with no pin, or with that pin, does not join it (issue 304, review).
+func TestJoinSkipsClosedLink(t *testing.T) {
+	p := newPromptLink(t)
+	p.call(clickArgs)
+	p.prompt(p.next(), "p1")
+	p.waitOn("p1", clickArgs, 1, 1)
+	p.answer("p1", proto.AnswerAllow, "", nil)
+	p.next() // The send after the allow is out.
+	p.d.mu.Lock()
+	p.l.pending = nil // As closeLink does, before roundTrip ends that send.
+	p.d.endPromptsLocked(p.l, p.d.noBrowserLocked())
+	p.d.mu.Unlock()
+	for _, pin := range []*link{nil, p.l} {
+		if w := p.d.join(actKey(clickArgs), &promptCall{done: make(chan struct{})}, pin); w != nil {
+			t.Errorf("a call with pin %v joined the wait of a closed link", pin)
+		}
 	}
 }
 

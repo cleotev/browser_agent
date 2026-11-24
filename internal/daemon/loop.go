@@ -60,6 +60,12 @@ type callRecord struct {
 	// Policy is the six policy values. Only a browser_status call has it: newRecord
 	// sets it, and the handler gives the same values in its result.
 	Policy *policyStatus
+
+	// pin is the link of the first send of the call, after a step of sendStep, or nil.
+	// Each send of a later step goes to it (spec 17.4, The wait, item 7). It is in no
+	// line. Each tools/call has a record (recordCall), so the pin lasts over the steps;
+	// a handler run with no record gets a new record at each step.
+	pin *link
 }
 
 // callOf returns the tools/call in req, and reports false for any other request.
