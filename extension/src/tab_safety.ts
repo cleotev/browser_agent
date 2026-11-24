@@ -230,7 +230,7 @@ export function maskNode(tabId: number, key: NodeKey, password = false): Promise
       return { ...entry, masked: [...entry.masked, record] };
     }
     if (!password || entry.masked[at].password === true) return entry;
-    return { ...entry, masked: entry.masked.map((stored, index) => (index === at ? { ...stored, password: true } : stored)) };
+    return { ...entry, masked: entry.masked.with(at, { ...entry.masked[at], password: true }) };
   });
 }
 

@@ -898,10 +898,7 @@ test("#309 a marked record that ends during the aim of a fill comes back with th
   results.set("DOM.getBoxModel", (target: unknown, params: unknown) => {
     if (!ended) {
       ended = true;
-      void run.mods.store.changeSession("tab_safety", (stored: Record<string, object> | undefined) => ({
-        ...stored,
-        [TAB]: { ...stored![TAB], masked: [] },
-      }));
+      void run.mods.tabSafety.unmaskWhere(TAB, () => true); // As endMasks does for an empty field.
     }
     return box(target, params);
   });
