@@ -77,8 +77,10 @@ export function startHandover(tabId: number, client: string, kind: HandoverKind,
 // onRemoved listener). Then this step cannot tell where its alert was, so it checks the
 // window too. An end by the person also raises the generation with no read, so a ref of
 // before returns stale_ref, and sends user_done to the client of the record (D61, D63).
+// Done on a CAPTCHA record also marks the document, so the check starts no new handover
+// on the widget that the person solved (#257).
 async function endStep(tabId: number, how: HandoverEnd): Promise<void> {
-  const ended = await takeHandover(tabId);
+  const ended = await takeHandover(tabId, how === "done");
   await clearHandoverNote(tabId);
   if (ended === null || ended.surface === "window") await closeWindowIfDone();
   if (ended === null || !GIVES_BACK.includes(how)) return;

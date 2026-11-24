@@ -109,10 +109,24 @@ async function inCaptchaHandover(tabId: number): Promise<boolean> {
 
 // The read races the dialog of the tab, because Chrome does not answer a tree read while a
 // dialog is open (I2). Such a call has its answer, dialog_open, so the read counts as one
-// with the widget, and the poll stops at its next turn.
-async function widgetShown(call: ToolCall, tabId: number): Promise<boolean> {
-  const raced = await raceDialog(tabId, withCall(call, (session) => readNodes(session, tabId)));
-  return "dialog" in raced || widgetIn(tabId, raced.value.result.units);
+// with the widget, and the poll stops at its next turn. A read that fails counts as one with
+// the widget too, so only reads that answered end the handover, and the poll of the state
+// goes on: a call that the failure ended stops at its next turn. The read also races the
+// rest of the limit, so a slow read does not keep the call past `timeout_ms`.
+async function widgetShown(call: ToolCall, tabId: number, leftMs: number): Promise<boolean> {
+  const read = raceDialog(tabId, withCall(call, (session) => readNodes(session, tabId))).then(
+    (raced) => "dialog" in raced || widgetIn(tabId, raced.value.result.units),
+    () => true,
+  );
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const limit = new Promise<boolean>((resolve) => {
+    timer = setTimeout(() => resolve(true), Math.max(0, leftMs));
+  });
+  try {
+    return await Promise.race([read, limit]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 // State `agent` meets it at once with waited_ms 0. Else the state is read each 300 ms until
@@ -131,14 +145,13 @@ async function waitUserDone(call: ToolCall): Promise<ToolResult> {
   let nextRead = 0; // The time of the next widget read.
   let gone = 0; // The reads in a row with no widget.
   while (!met && elapsed() < limitMs && open()) {
+    // After a read the loop checks again, so a read that the limit cut ends the wait now.
     if (elapsed() >= nextRead && (await inCaptchaHandover(tabId))) {
       nextRead = elapsed() + WIDGET_READ_MS;
-      gone = (await widgetShown(call, tabId)) ? 0 : gone + 1;
-      if (gone >= GONE_READS && open()) {
-        await endHandover(tabId, "widget_gone");
-        met = await inAgentState(tabId);
-        continue;
-      }
+      gone = (await widgetShown(call, tabId, limitMs - elapsed())) ? 0 : gone + 1;
+      if (gone >= GONE_READS && open()) await endHandover(tabId, "widget_gone");
+      met = await inAgentState(tabId);
+      continue;
     }
     // The pause of the tree poll, cut at the next widget read and at the limit.
     const untilRead = nextRead - elapsed();

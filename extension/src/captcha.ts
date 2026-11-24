@@ -15,6 +15,7 @@ import type { ToolCall } from "./dispatch.js";
 import { text } from "./dispatch.js";
 import { startHandover } from "./handover.js";
 import { quietLimit, quietWait } from "./quiet.js";
+import { safetyOf } from "./tab_safety.js";
 import { stateOf } from "./tab_state.js";
 import type { UnitTree } from "./tree.js";
 import { tableOf } from "./tree.js";
@@ -83,10 +84,15 @@ export function widgetIn(tabId: number, units: readonly UnitTree[]): boolean {
 }
 
 // The check on the stored tree. A tab already in state `user` keeps its record and sends no
-// second captcha_detected (handover.ts).
+// second captcha_detected (handover.ts). After Done on a CAPTCHA handover, the document
+// starts no new one until the top frame navigates (`captcha_done`, tab_safety.ts), as for
+// the injection alert after Clear (A12): a solved widget keeps its names, as the checked
+// reCAPTCHA checkbox and the Turnstile frame title do.
 export async function checkCaptcha(tabId: number, client: string): Promise<void> {
   const table = tableOf(tabId);
-  if (table !== undefined && widgetIn(tabId, table.units)) await startHandover(tabId, client, "captcha");
+  if (table === undefined || !widgetIn(tabId, table.units)) return;
+  if ((await safetyOf(tabId)).captcha_done === true) return;
+  await startHandover(tabId, client, "captcha");
 }
 
 // The end of the load of a navigate or of a tab_open with a url (spec 17.4, Hand over and

@@ -845,3 +845,37 @@ test("in a CAPTCHA handover with the widget still shown, Done ends wait_for user
   assert.deepEqual(focusValues(env), []);
   assert.deepEqual(response.cdp, [TREE, TREE]);
 });
+
+test("in a CAPTCHA handover, a widget read that fails counts as one with the widget: the wait goes on, and Done ends it with met true", async (t) => {
+  const env = await bootWait(t, { top: root(WIDGET) });
+  await readPage(env, "read");
+  await captchaHandover(env);
+  env.chrome.debugger.results.set(TREE, () => {
+    throw new Error("hunter2");
+  });
+
+  await startWait(env, "wait", { until: "user_done" });
+  await tickTo(env, 0, 2_500);
+  assert.equal(answered(env, "wait"), false, "two failed reads end nothing");
+  await userDone(env);
+  await tick(env, PAUSE);
+
+  const response = responseTo(env.port, "wait");
+  assert.equal(response.ok, true, JSON.stringify(response.error));
+  assert.equal(response.result.result.met, true);
+  assert.equal(JSON.stringify(response).includes("hunter2"), false);
+});
+
+test("in a CAPTCHA handover, a widget read that does not answer ends the wait at its timeout_ms with met false", async (t) => {
+  const env = await bootWait(t, { top: root(WIDGET) });
+  await readPage(env, "read");
+  await captchaHandover(env);
+  env.chrome.debugger.results.set(TREE, () => new Promise(() => {}));
+
+  await startWait(env, "wait", { until: "user_done", timeout_ms: 1_000 });
+  await tickTo(env, 0, 1_000);
+
+  const response = responseTo(env.port, "wait");
+  assert.deepEqual(response.result.result, { met: false, waited_ms: 1_000, generation: 1 });
+  assert.equal(env.chrome.storage.session.data.tab_safety[TAB].handover.kind, "captcha");
+});

@@ -173,3 +173,35 @@ test("checkCaptcha on a tab with no stored tree starts no handover and sends no 
   assert.deepEqual(captchaEvents(env), []);
   assert.equal(commands(env.chrome).filter((method) => method === TREE).length, 0);
 });
+
+test("after Done on a CAPTCHA handover, the check of the same document starts no new handover on the solved widget, and after a top-frame commit it does", async (t) => {
+  const env = await bootStored(t, root(node("checkbox", { name: "I'm not a robot" })));
+  await check(env);
+  await env.chrome.runtime.sendMessage({ type: "handover_done", tab_id: TAB });
+  await flush();
+  assert.equal(recordOf(env), undefined);
+  assert.equal(env.chrome.storage.session.data.tab_safety[TAB].captcha_done, true);
+
+  // The solved checkbox keeps its name in the next stored tree.
+  assert.equal((await send(env, "read_page", { tab_id: TAB, filter: "all" })).ok, true);
+  await check(env);
+  assert.equal(captchaEvents(env).length, 1);
+  assert.equal(env.chrome.storage.session.data.tab_safety[TAB].state ?? "agent", "agent");
+
+  env.chrome.fireCommitted(TAB);
+  await flush();
+  await check(env);
+  assert.equal(captchaEvents(env).length, 2, "a new document checks again");
+});
+
+test("after widget_gone, a widget that shows again on the same document starts a new handover", async (t) => {
+  const env = await bootStored(t, root(node("checkbox", { name: "I'm not a robot" })));
+  await check(env);
+  await env.mods.handover.endHandover(TAB, "widget_gone");
+  await flush();
+  assert.equal(env.chrome.storage.session.data.tab_safety?.[TAB]?.captcha_done, undefined);
+
+  assert.equal((await send(env, "read_page", { tab_id: TAB, filter: "all" })).ok, true);
+  await check(env);
+  assert.equal(captchaEvents(env).length, 2);
+});
