@@ -3,6 +3,7 @@
 
 import { handleStorageChange, refreshBadge } from "./badge.js";
 import { handleNavigationError, handleSetsChange, syncRules } from "./block_rules.js";
+import { handleCategoryMessage, refreshCategories } from "./categories.js";
 import { detachAll, handleDetach, handleEvent, onDownloadWillBegin, onResetTab, resetTab, stampCall } from "./cdp.js";
 import { runChecks } from "./checks/pipeline.js";
 import { PROTECTED_KIND } from "./checks/protected.js";
@@ -40,7 +41,7 @@ import {
 } from "./handover.js";
 import { dropInput } from "./input.js";
 import { dropKeys } from "./keys.js";
-import { dropAllLists, dropClientLists, onBlocksChange, setClientLists } from "./lists.js";
+import { dropAllLists, dropClientLists, onBlocksChange, onListsChange, setClientLists } from "./lists.js";
 import { showMarkRow } from "./mark_row.js";
 import {
   ALARM_PERIOD_MINUTES,
@@ -53,6 +54,7 @@ import {
 import { handleNavigationTarget, handleTabCreated } from "./new_tab.js";
 import { handleSiteMessage } from "./perm_store.js";
 import {
+  closeWindowIfDone,
   dropTabWaiters,
   handleBindPrompt,
   handlePanelConnect,
@@ -60,6 +62,7 @@ import {
   handleWindowRemoved,
   moveWaiters,
   recheckPrompts,
+  routerStep,
   teardownPrompts,
   withdrawClient,
 } from "./prompt_router.js";
@@ -69,6 +72,7 @@ import { markCallsLost, recordCall } from "./ring.js";
 import { keepSticky } from "./rules.js";
 import { handleCommand, handleMenuClick, handleStopMessage, startKillSwitch } from "./stop.js";
 import { forgetGroup } from "./store.js";
+import { handleModeMessage, handleSetTabMode, teardownModes } from "./tab_mode.js";
 import { dropSafety, handleCommitted, teardownSafety } from "./tab_safety.js";
 import { act } from "./tools/act.js";
 import { find } from "./tools/find.js";
@@ -97,6 +101,8 @@ registerTool("wait_for", waitFor);
 registerTool("hand_over", handOver);
 registerTool("tab_add", tabAdd);
 registerControl("bind_prompt", handleBindPrompt);
+// The mode of the injection detector of the daemon (spec 17.4, Injection, modes, categories).
+registerControl("set_tab_mode", handleSetTabMode);
 registerChecks(runChecks);
 registerKind("site", SITE_KIND);
 registerKind("protected", PROTECTED_KIND);
@@ -129,6 +135,8 @@ onTeardown(teardownSafety);
 onTeardown(teardownPrompts);
 // After teardownSafety and teardownPrompts, so its window check reads what they left.
 onTeardown(teardownHandovers);
+// After teardownSafety too: a set_tab_mode on the router chain at the teardown leaves no mode.
+onTeardown(teardownModes);
 // The block lists (spec 17.4, Policy files and block lists): each client is gone until its
 // next hello, so its lists go. The rules are written again from the sets, which the teardown
 // empties, and from the lists, so the stale rules of a stopped worker go.
@@ -139,6 +147,9 @@ onTeardown(syncRules);
 onTeardown(forgetDownloads);
 onDaemonHello(({ client, lists }) => setClientLists(client, lists));
 onBlocksChange(syncRules);
+// The block entries of the blocked categories and category_state follow each change of the
+// lists (a hello, a client_gone, a teardown).
+onListsChange(refreshCategories);
 onClientGone(dropClient);
 onClientGone(withdrawClient);
 onClientGone(endClientHandovers);
@@ -173,11 +184,14 @@ const forgetTab = (tabId: number): void => {
   forgetTree(tabId);
 };
 // A tab close is a detach path. An open act of the tab ends with unknown_tab at once
-// (UC36). The tab_safety entry goes too (spec 17.4, Teardown and failure).
+// (UC36). The tab_safety entry goes too (spec 17.4, Teardown and failure), and then the window
+// closes when it shows nothing more, also for the injection alert of a tab that left its agent
+// set (R17), whose close runs no hook of onTabDropped (#262).
 chrome.tabs.onRemoved.addListener((tabId) => {
   endForTab(tabId, unknownTabError(tabId));
   forgetTab(tabId);
   dropSafety(tabId).catch(console.error);
+  routerStep(closeWindowIfDone).catch(console.error);
   dropTab(tabId).catch(console.error);
 });
 // A replaced tab (D78, A16): its ids move, and the old id keeps no memory state, as at a
@@ -207,13 +221,15 @@ chrome.windows.onRemoved.addListener((windowId) => {
 });
 chrome.runtime.onConnect.addListener(handlePanelConnect);
 // One listener: a prompt answer, a profile pick, a Remove of a saved site, a Stop or
-// Resume of the panel, or a Done of an alert. It returns nothing, because a sendMessage
-// waits on a listener that returns true.
+// Resume of the panel, a Done or a Clear of an alert, or an Allow or an Ask again of a
+// category. It returns nothing, because a sendMessage waits on a listener that returns true.
 chrome.runtime.onMessage.addListener((message: unknown) => {
   handlePromptMessage(message);
   handleSiteMessage(message);
   handleStopMessage(message);
   handleHandoverMessage(message);
+  handleModeMessage(message);
+  handleCategoryMessage(message);
 });
 // The other two controls of the kill switch (spec 17.3, Stop, item 1).
 chrome.contextMenus.onClicked.addListener(handleMenuClick);
@@ -229,3 +245,5 @@ chrome.storage.session.onChanged.addListener((changes: Record<string, unknown>) 
 startLink().catch(console.error).then(refreshBadge);
 recheckPrompts().catch(console.error);
 startKillSwitch();
+// category_state at each start, from the setting and the lists, which are empty until a hello.
+refreshCategories().catch(console.error);

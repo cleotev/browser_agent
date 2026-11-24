@@ -33,8 +33,10 @@ export const STORAGE_KEYS = {
   // The others are in chrome.storage.session. tab_safety.ts reads and writes tabSafety
   // (#251), and the badge, the panel, and the prompt window read it (#254). grants.ts reads
   // and writes grants (#249), perm_store.ts reads and writes siteAlways and siteSession
-  // (#252), checks/protected.ts writes declinedTargets (#255) and reads it (#256), and
-  // downloads.ts reads and writes heldDownloads (#260). No code reads or writes the others yet.
+  // (#252), checks/protected.ts writes declinedTargets (#255) and reads it (#256),
+  // downloads.ts reads and writes heldDownloads (#260), and categories.ts reads and writes
+  // categoryAllow and writes categoryState, which the panel reads (#262). No code reads or
+  // writes the others yet.
   siteAlways: "site_always",
   categoryAllow: "category_allow",
   siteSession: "site_session",
@@ -71,7 +73,8 @@ export const PANEL_KEYS = [
   STORAGE_KEYS.shortcut,
   STORAGE_KEYS.dialogTabs,
   STORAGE_KEYS.siteSession, // The block "Sites" (#252), with site_always of the local area.
-  STORAGE_KEYS.tabSafety, // The alerts (#254; #262 reads it too).
+  STORAGE_KEYS.tabSafety, // The alerts of a handover (#254) and of an injection mode (#262).
+  STORAGE_KEYS.categoryState, // The block "Categories" (#262).
 ] as const;
 
 // The panel names its window in the port name, because a side-panel context has
@@ -244,25 +247,44 @@ export interface TabSafety {
   captcha_done?: boolean; // Done ended a CAPTCHA handover of the document (#257, captcha.ts).
 }
 
-// The handover records that a surface shows (#254; plan R11), oldest first, then by tab
-// id. The window shows each record of the window that the person did not close. A panel
-// shows each record of its own window, and each record whose window the person closed, so
-// the alert stays in the side panel until Done (plan 6.2, S4). The pages and the close
-// check of the prompt window read the same rule.
+// The surface fields of an alert: a Handover record, or a TabMode with the reason injection
+// (#262). A prompt record has the first two.
+export type AlertPlace = Pick<TabMode, "surface" | "panel_window_id" | "window_closed">;
+
+// The rule of the surfaces of an alert (#254; plan R11). The window shows each alert of the
+// window that the person did not close. A panel shows each alert of its own window, and each
+// alert whose window the person closed, so the alert stays in the side panel until Done or
+// Clear (plan 6.2, S4).
+function showsOn({ surface: on, panel_window_id, window_closed }: AlertPlace, surface: "panel" | "window", windowId: number | null): boolean {
+  return surface === "window"
+    ? on === "window" && window_closed !== true
+    : (on === "panel" && panel_window_id === windowId) || (on === "window" && window_closed === true);
+}
+
+// The handover records that a surface shows (#254), oldest first, then by tab id. The pages
+// and the close check of the prompt window read the same rule.
 export function handoversOn(
   entries: Record<string, TabSafety>,
   surface: "panel" | "window",
   windowId: number | null = null,
 ): { tab_id: number; handover: Handover }[] {
-  const shows = ({ surface: on, panel_window_id, window_closed }: Handover): boolean =>
-    surface === "window"
-      ? on === "window" && window_closed !== true
-      : (on === "panel" && panel_window_id === windowId) || (on === "window" && window_closed === true);
   return Object.entries(entries)
     .flatMap(([tabId, { handover }]) =>
-      handover !== undefined && shows(handover) ? [{ tab_id: Number(tabId), handover }] : [],
+      handover !== undefined && showsOn(handover, surface, windowId) ? [{ tab_id: Number(tabId), handover }] : [],
     )
     .sort((a, b) => a.handover.since - b.handover.since || a.tab_id - b.tab_id);
+}
+
+// The injection modes that a surface shows (#262), by tab id, by the same rule. A category
+// stores no mode, so it shows no alert.
+export function modesOn(
+  entries: Record<string, TabSafety>,
+  surface: "panel" | "window",
+  windowId: number | null = null,
+): { tab_id: number; mode: TabMode }[] {
+  return Object.entries(entries).flatMap(([tabId, { mode }]) =>
+    mode?.reason === "injection" && showsOn(mode, surface, windowId) ? [{ tab_id: Number(tabId), mode }] : [],
+  );
 }
 
 // The default of a tab_safety entry (#251): a tab with no entry reads it, and a change whose
@@ -335,7 +357,7 @@ export interface BadgeInputs {
   clients: Clients;
   prompts: Prompts;
   stopped: boolean;
-  alert: boolean; // A tab is in state user (#254). #262 adds the injection alert.
+  alert: boolean; // A tab is in state user (#254), or has an injection mode (#262).
 }
 
 interface SessionItems {
@@ -356,17 +378,18 @@ interface SessionItems {
   [STORAGE_KEYS.siteSession]: SiteKeys; // perm_store.ts (#252).
   [STORAGE_KEYS.declinedTargets]: DeclinedTargets; // checks/protected.ts (#255 writes, #256 reads).
   [STORAGE_KEYS.heldDownloads]: HeldDownloads; // downloads.ts (#260).
-  // The other M2.2 session keys (spec 17.4, Storage). These names are written out and not as
+  [STORAGE_KEYS.categoryState]: CategoryState; // categories.ts writes it, the panel reads it (#262).
+  // The other M2.2 session key (spec 17.4, Storage). This name is written out and not as
   // [STORAGE_KEYS.x]: until the first reader lands, a search for STORAGE_KEYS.<name> must
   // find nothing, and after that it finds only readers and writers.
   secret_attempts: SecretAttempts;
-  category_state: CategoryState;
 }
 
 // The keys of chrome.storage.local that a step of changeLocal reads and writes. browser_id
-// has its own step (ensureBrowserId), and #262 adds category_allow.
+// has its own step (ensureBrowserId).
 interface LocalItems {
   [STORAGE_KEYS.siteAlways]: SiteKeys; // perm_store.ts (#252).
+  [STORAGE_KEYS.categoryAllow]: CategoryAllow; // categories.ts (#262).
 }
 
 export type PanelInputs = Partial<Pick<SessionItems, (typeof PANEL_KEYS)[number]>>;
@@ -846,7 +869,7 @@ export function readBadgeInputs(): Promise<BadgeInputs> {
       stopped,
       tab_safety: safety = {},
     } = await readItems(...BADGE_KEYS);
-    const alert = Object.values(safety).some(({ state }) => state === "user");
+    const alert = Object.values(safety).some(({ state, mode }) => state === "user" || mode?.reason === "injection");
     return { sets, gone, clients, prompts, stopped: stopped !== undefined, alert };
   });
 }

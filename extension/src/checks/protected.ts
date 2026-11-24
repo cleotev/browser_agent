@@ -5,9 +5,11 @@
 // of the `url` of a navigate or a tab_open (#256). The handler steps are a click, a double or
 // right click, a drag, the link_click of navigate, a key with a point, and Enter, Space, or a
 // type with a newline (submitsByKey). For them the pipeline step lets the call pass, and the
-// handler asks after the aim, so no call asks two times. #262 runs the mode ask_each in the
-// pipeline step for the other act calls (type, scroll, select, hover, dialog, other keys), before
-// the handler and before the ref check, and in protectedAsk for the handler steps.
+// handler asks after the aim, so no call asks two times. The rule ask_each of a tab mode (#262;
+// spec 17.4, Injection, modes, categories, item 5; A13) joins the rules of the handler steps in
+// their one ask, and the pipeline step asks it for each other act call (type, scroll, select,
+// hover, dialog, other keys) and for secret_site, before the handler and so before the ref
+// check. hasHandlerStep says which path a call takes.
 //
 // The check of a handler is protectedVerdict or noFocusVerdict here, and protectedStep of
 // pipeline.ts or `need` turns it into a throw, as frameSite of site.ts does, so this module
@@ -26,11 +28,13 @@ import type { RuleLists, RuleMatch } from "../rules.js";
 import { declinedKey, matchRules, matchedName, ruleOrder, targetUrl, targetUrls, topSource } from "../rules.js";
 import { promptSite } from "../site_key.js";
 import { STORAGE_KEYS, changeSession } from "../store.js";
+import type { ModeReason } from "../tab_mode.js";
+import { modeOf } from "../tab_mode.js";
 import { safetyOf } from "../tab_safety.js";
 import { readTab } from "../tab_read.js";
 import type { ReadOptions, TargetInfo, TargetNode } from "../target.js";
 import { readTargets } from "../target.js";
-import { cutValue } from "../tree.js";
+import { cutValue, tableOf } from "../tree.js";
 import { blockedError } from "./block.js";
 import type { Check, Verdict } from "./pipeline.js";
 
@@ -90,6 +94,26 @@ function protectedAsk(part: string, matches: readonly RuleMatch[], site: string,
   return { ask: { kind: "protected", part, rules: ruleOrder(matches), source: topSource(matches), site, show } };
 }
 
+// The rule ask_each of a tab mode, with the source of what set the mode (D69, A24), or none.
+function askEachRules(mode: ModeReason | null): RuleMatch[] {
+  return mode === null ? [] : [{ rule: "ask_each", source: mode.source }];
+}
+
+// `show` with `ask_each_reason`, which picks the reason line of ask_each in the view (R12):
+// `injection`, or the id of the category. It stays in the extension, as all of `show`.
+function withReason(show: Record<string, unknown>, mode: ModeReason | null): Record<string, unknown> {
+  return mode === null ? show : { ...show, ask_each_reason: mode.reason };
+}
+
+// The action of a prompt: the `action` of an act, type_secret for secret_site, whose act runs on
+// the same grant (A2), else the tool, as `navigate` for a link_click.
+function actionOf(call: ToolCall): string {
+  if (call.tool === "secret_site") return "type_secret";
+  return call.tool === "act" ? text(call.args.action) : call.tool;
+}
+
+const keyShow = (call: ToolCall) => (call.tool === "act" && call.args.action === "key" ? { key: text(call.args.key) } : {});
+
 // The fields of the view of #250 (prompt_kinds_view.ts, ProtectedView): the action, the name
 // (the one that matched a pattern, D35), the key of act key, and the target (the host and the
 // path), with `target_key`, the declined target that a decline keeps. `show` stays in the
@@ -97,12 +121,23 @@ function protectedAsk(part: string, matches: readonly RuleMatch[], site: string,
 function showOf(call: ToolCall, target: TargetInfo, lists: RuleLists): Record<string, unknown> {
   const url = targetUrl(target);
   return {
-    action: call.tool === "act" ? text(call.args.action) : call.tool,
+    action: actionOf(call),
     name: cutValue(matchedName(target, lists.names)),
-    ...(call.tool === "act" && call.args.action === "key" ? { key: text(call.args.key) } : {}),
+    ...keyShow(call),
     ...(url === undefined ? {} : targetShow(url)),
   };
 }
+
+// The fields of a prompt with ask_each and no other rule (Q3): the action, the name of the node
+// when it has one, and the key of act key. It has no target and no `target_key`, so a decline
+// keeps no declined target: the person declined an action in the mode, not a target.
+function modeShow(call: ToolCall, name: string | undefined): Record<string, unknown> {
+  return { action: actionOf(call), ...(name === undefined || name === "" ? {} : { name: cutValue(name) }), ...keyShow(call) };
+}
+
+// The part of the key of a prompt with ask_each and no other rule: the actions of one tab in
+// the mode join one prompt, as Enter and Space join one no_focus prompt.
+const askEachPart = (tabId: number): string => `${tabId}:ask_each`;
 
 // The target line of the view (the host and the path) and `target_key`, the declined target
 // that a decline keeps, for a URL.
@@ -119,6 +154,9 @@ function targetShow(url: string): { target?: string; target_key?: string } {
 // it is one `protected` ask for the first target that matched, with the rules of each target.
 // `keys` reads each node as the target of Enter or Space, so a field submits its form and its
 // default button is a target too, and `names` is the walk read of a key with no target (#256).
+// An act on a tab in a mode adds ask_each to the same ask, and with no other match it asks
+// ask_each alone, with the name of its first target (#262, D17). The link_click of navigate gets
+// no ask_each (D69).
 export async function protectedVerdict(
   session: CdpSession,
   call: ToolCall,
@@ -127,13 +165,14 @@ export async function protectedVerdict(
 ): Promise<Verdict> {
   const tabId = call.args.tab_id as number;
   const url = (await readTab(tabId)).url ?? "";
-  // The reads of the nodes, of the sticky ids, and of the declined targets do not wait on each
-  // other.
-  const [reads, { sticky }, declined] = await Promise.all([
+  // The reads of the nodes, of the entry of the tab, and of the declined targets do not wait on
+  // each other. The entry gives the sticky ids and the mode.
+  const [reads, safety, declined] = await Promise.all([
     Promise.all(nodes.map((node) => readTargets(session, tabId, node, { ...options, tabUrl: url }))),
     safetyOf(tabId),
     declinedTargets(),
   ]);
+  const mode = hasHandlerStep(call) ? await modeOf(tabId, url, safety) : null;
   const targets = reads.flat();
   for (const target of targets) {
     for (const link of targetUrls(target)) {
@@ -145,25 +184,37 @@ export async function protectedVerdict(
   const matches: RuleMatch[] = [];
   let first: TargetInfo | undefined;
   for (const target of targets) {
-    const found = matchRules(target, sticky, lists, declined);
+    const found = matchRules(target, safety.sticky, lists, declined);
     if (found.length === 0) continue;
     first ??= target;
     matches.push(...found);
   }
-  if (first === undefined) return null;
-  return protectedAsk(`${tabId}:${first.node.frame ?? ""}:${first.node.node}`, matches, promptSite(url), showOf(call, first, lists));
+  const rules = [...matches, ...askEachRules(mode)];
+  if (rules.length === 0) return null;
+  if (first === undefined) {
+    const name = targets[0] === undefined ? undefined : matchedName(targets[0], lists.names);
+    return protectedAsk(askEachPart(tabId), rules, promptSite(url), withReason(modeShow(call, name), mode));
+  }
+  const part = `${tabId}:${first.node.frame ?? ""}:${first.node.node}`;
+  return protectedAsk(part, rules, promptSite(url), withReason(showOf(call, first, lists), mode));
+}
+
+// The URL of the top page and the mode of the tab, with the tab and its entry read at once.
+async function topMode(tabId: number): Promise<{ url: string; mode: ModeReason | null }> {
+  const [tab, safety] = await Promise.all([readTab(tabId), safetyOf(tabId)]);
+  const url = tab.url ?? "";
+  return { url, mode: await modeOf(tabId, url, safety) };
 }
 
 // Enter or Space with no target and no focused node that the walk could find (spec 17.3, Type
-// and key, item 11; #256): the rule no_focus on the top site. Enter and Space on one tab join
-// one prompt, and a decline keeps no target.
+// and key, item 11; #256): the rule no_focus on the top site, and ask_each in the same ask on a
+// tab in a mode (#262). Enter and Space on one tab join one prompt, and a decline keeps no
+// target.
 export async function noFocusVerdict(call: ToolCall): Promise<Verdict> {
   const tabId = call.args.tab_id as number;
-  const url = (await readTab(tabId)).url ?? "";
-  return protectedAsk(`${tabId}:no_focus`, [{ rule: "no_focus", source: "builtin" }], promptSite(url), {
-    action: "key",
-    key: text(call.args.key),
-  });
+  const { url, mode } = await topMode(tabId);
+  const rules: RuleMatch[] = [{ rule: "no_focus", source: "builtin" }, ...askEachRules(mode)];
+  return protectedAsk(`${tabId}:no_focus`, rules, promptSite(url), withReason({ action: "key", key: text(call.args.key) }, mode));
 }
 
 // The `url` of a navigate or a tab_open whose declined key is in declined_targets (D33, UC21):
@@ -175,9 +226,37 @@ async function declinedVerdict(call: ToolCall, url: string): Promise<Verdict> {
   return protectedAsk(key, [{ rule: "declined_target", source: "builtin" }], promptSite(url), { action: call.tool, ...targetShow(url) });
 }
 
-// The step: the declined target of the URL of the request. An act and secret_site have no
-// `target`, so they pass here until #262 adds ask_each.
-export const protectedCheck: Check = ({ call, target }) => (target === undefined ? Promise.resolve(null) : declinedVerdict(call, target));
+// The act calls whose handler runs the protected step after the aim (#255, #256): a click, a
+// double or right click, a drag, and the key and type calls of keyStep. Each of them reaches
+// protectedVerdict or noFocusVerdict before its first move, press, or key.
+const CLICK_ACTIONS = ["click", "double_click", "right_click", "drag"];
+
+// The one test of the path of ask_each (A13): true for a call whose handler step asks it, false
+// for each other act and for secret_site, which the pipeline step asks, so no call asks two
+// times and none runs with no ask. The link_click of navigate is no act, so it gets no ask_each.
+function hasHandlerStep(call: ToolCall): boolean {
+  return call.tool === "act" && (CLICK_ACTIONS.includes(text(call.args.action)) || keyStep(call) !== undefined);
+}
+
+// ask_each in the pipeline step (A13): the mode of the top page, before the handler, so the ask
+// comes before the ref check and a stale ref shows only after the allow. The name is the one of
+// the row of a ref in the stored tree, when the tree has the ref. The inner secret_site asks
+// here, and the type_secret act after it runs on the same grant, because both hash one form (A2).
+async function askEachVerdict(call: ToolCall, tabId: number): Promise<Verdict> {
+  const { url, mode } = await topMode(tabId);
+  if (mode === null) return null;
+  const { ref } = call.args;
+  const name = typeof ref === "string" ? tableOf(tabId)?.byRef.get(ref)?.name : undefined;
+  return protectedAsk(askEachPart(tabId), askEachRules(mode), promptSite(url), withReason(modeShow(call, name), mode));
+}
+
+// The step: the declined target of the URL of a navigate or a tab_open, and ask_each for an act
+// with no handler step and for secret_site. A navigate or a tab_open with no `url` passes.
+export const protectedCheck: Check = ({ call, tabId, target }) => {
+  if (target !== undefined) return declinedVerdict(call, target);
+  const asks = call.tool === "secret_site" || (call.tool === "act" && !hasHandlerStep(call));
+  return tabId === null || !asks ? Promise.resolve(null) : askEachVerdict(call, tabId);
+};
 
 // The call holds the grant of the declined target of this URL from the step, so navigate loads it
 // direct (D17; tools/navigate.ts).

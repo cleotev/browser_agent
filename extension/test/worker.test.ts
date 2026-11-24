@@ -109,7 +109,9 @@ test("at worker start the sets and groups are clear, no debugger stays, and the 
 });
 
 test("a start that changes no storage still paints over a stale badge", async (t) => {
-  const chrome = fakeChrome({ storage: { session: { gone: [] } } });
+  // category_state holds what a start writes (#262), so the start changes no storage.
+  const category_state = { financial: "ask", adult: "ask", piracy: "ask" };
+  const chrome = fakeChrome({ storage: { session: { gone: [], category_state } } });
   chrome.action.text = "ON";
   await bootWorker(t, { chrome });
   assert.equal(chrome.storage.session.writes, 2, "a set with no change, and the shortcut of Stop");
@@ -274,7 +276,8 @@ test("dist modules have relative imports that exist and no top-level await", () 
 
 // The prompt core (#249) adds no storage key: #241 added each key of spec 17.4, Storage,
 // once (plan 7.1, measure 3). Its end of a closed tab comes through the onTabDropped hook,
-// so the tabs.onRemoved listener of worker.ts keeps its four lines (#251 owns them).
+// so the tabs.onRemoved listener of worker.ts keeps the four lines of #251, with the window
+// check of #262 after dropSafety.
 test("the prompt core adds no storage key and no line to the tabs.onRemoved listener", async () => {
   const { STORAGE_KEYS } = await import("../dist/store.js");
   assert.deepEqual(Object.values(STORAGE_KEYS), [
@@ -310,6 +313,7 @@ test("the prompt core adds no storage key and no line to the tabs.onRemoved list
     "endForTab(tabId, unknownTabError(tabId));",
     "forgetTab(tabId);",
     "dropSafety(tabId).catch(console.error);",
+    "routerStep(closeWindowIfDone).catch(console.error);",
     "dropTab(tabId).catch(console.error);",
   ]);
 });

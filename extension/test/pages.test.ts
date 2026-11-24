@@ -44,6 +44,7 @@ const STORE_VALUES = [
   "handoversOn", // The alerts of a surface (#254).
   "labelOk",
   "liveIds",
+  "modesOn", // The injection alerts of a surface (#262).
   "shortcutOf",
   "shownChange", // A sticky-only write of tab_safety repaints nothing (#255).
 ];

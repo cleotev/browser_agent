@@ -25,7 +25,7 @@ import type {
 } from "./prompts.js";
 import { paintOnChange } from "./repaint.js";
 import type { Clients, Handover, TabMode, TabSafety } from "./store.js";
-import { STORAGE_KEYS, UNKNOWN_CLIENT, handoversOn } from "./store.js";
+import { STORAGE_KEYS, UNKNOWN_CLIENT, handoversOn, modesOn } from "./store.js";
 import { RECORD_NOTE, areaPainter, button, buttonRow, textElement } from "./view_parts.js";
 
 // The buttons of a prompt take no press this long after the table built the block (R8):
@@ -173,19 +173,21 @@ export function renderAlertRecord(doc: Document, record: AlertRecord, surface: A
   return ALERT_VIEWS[alertKind(record)](doc, record, surface);
 }
 
-// The handover alerts of a surface (#254; R11), by the rule of handoversOn, each with the
-// name of the client of its record. #262 adds the injection alerts here.
+// The alerts of a surface (R11): the handover alerts by the rule of handoversOn, each with the
+// name of the client of its record (#254), then the injection alerts by the same rule
+// (modesOn, #262).
 export function alertRecords(
   entries: Record<string, TabSafety>,
   clients: Clients,
   surface: AlertSurface,
   windowId: number | null = null,
 ): AlertRecord[] {
-  return handoversOn(entries, surface, windowId).map(({ tab_id, handover }) => ({
+  const handovers = handoversOn(entries, surface, windowId).map(({ tab_id, handover }) => ({
     tab_id,
     handover,
     client_name: clients[handover.client]?.client_name ?? UNKNOWN_CLIENT,
   }));
+  return [...handovers, ...modesOn(entries, surface, windowId)];
 }
 
 // The alerts of a surface, in their own area (#254). An alert is outside the prompt queue:

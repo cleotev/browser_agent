@@ -4,7 +4,7 @@
 // teardown drops all of them, because each client is gone until its next hello. The extension
 // uses the union of each list over the live clients, with the built-in block list beside it.
 // block_rules.ts writes the session rules from blockEntries, the step `block` of the pipeline
-// reads blockOf, and #255 and #262 read the unions.
+// reads blockOf, and the rules of #255 and categories.ts (#262) read the unions.
 //
 // The one form of a host and of a path (ruling R4): each host goes through the URL parser,
 // which gives the lower-case ASCII host (xn--) with a port that is not the default, and one dot
@@ -152,7 +152,7 @@ function textItem<K extends string>(key: K) {
 
 // The six lists of a hello in the one form. A `site` of `category_sites` is a host with an
 // optional port, the form of a site key (`mybank.example`, `localhost:8765`), and it gets the
-// parse of a host, so #262 can compare it with the site key of a page.
+// parse of a host, so categories.ts (#262) can compare it with the site key of a page.
 export function listsForm(value: unknown): ClientLists {
   const lists = objectOf(value);
   return {
@@ -177,7 +177,7 @@ function runHooks(hooks: readonly (() => void | Promise<void>)[]): void {
 }
 
 // A change of the lists of a client: the match entries go, then the hooks of the lists and of
-// the block entries run (#262 builds its category entries in its hook).
+// the block entries run (refreshCategories of categories.ts builds its block entries in its hook).
 function listsChanged(): void {
   entries = null;
   unions = null;
@@ -249,7 +249,8 @@ export function listsUnion(): ClientLists {
 
 // The block entries that come from no hello (#262): one for each site of a blocked category,
 // with the source of its block item. They replace the ones before, and blockOf and the rules
-// use them with the others. They run no hook of onListsChange, because #262 sets them there.
+// use them with the others. They run no hook of onListsChange, because categories.ts sets them
+// there.
 export function setCategoryBlocks(items: readonly unknown[]): void {
   const next = itemsOf(items, blockItem);
   if (JSON.stringify(next) === JSON.stringify(categoryBlocks)) return;
@@ -296,11 +297,15 @@ export function urlForm(url: string): { scheme: string; host: string; port: stri
 export function blockOf(url: string): ErrorSource | null {
   const form = urlForm(url);
   if (form === null) return null;
-  const { host, port: urlPort, path } = form;
-  const matched = matchEntries().filter(({ name, port, prefix }) => {
-    if (host !== name && !host.endsWith(`.${name}`)) return false;
-    if (port !== "" && urlPort !== port) return false;
-    return prefix === undefined || path.startsWith(prefix);
-  });
+  const { path } = form;
+  const matched = matchEntries().filter((entry) => holdsHost(form, entry) && (entry.prefix === undefined || path.startsWith(entry.prefix)));
   return highestSource(matched.map(({ source }) => source));
+}
+
+// The host rule of an entry (blockOf, and the categories of #262, A14): the host of the URL is
+// the entry host or ends with a dot and the entry host, and the port is equal when the entry has
+// one. `form` is a urlForm, and the entry has the parts of hostParts.
+export function holdsHost(form: { host: string; port: string }, entry: { name: string; port: string }): boolean {
+  if (form.host !== entry.name && !form.host.endsWith(`.${entry.name}`)) return false;
+  return entry.port === "" || form.port === entry.port;
 }

@@ -3,12 +3,14 @@
 
 import type { BrowserView } from "./browser_view.js";
 import { browserPainter, selectBrowser } from "./browser_view.js";
+import type { CategoryMessage } from "./categories.js";
 import type { RemoveSiteMessage } from "./perm_store.js";
+import type { Category } from "./proto.js";
 import type { AlertRecord, Shown } from "./prompt_view.js";
 import { alertPainter, alertRecords, oldestOn, renderPrompt } from "./prompt_view.js";
 import { paintOnChange } from "./repaint.js";
-import type { SavedSite } from "./sites_view.js";
-import { renderSites, siteLines } from "./sites_view.js";
+import type { CategoryLine, SavedSite } from "./sites_view.js";
+import { renderCategories, renderSites, siteLines } from "./sites_view.js";
 import type { StopView } from "./stop_view.js";
 import { readShortcut, renderStopArea, selectStop } from "./stop_view.js";
 import type { CallEntry, PanelInputs, SiteKeys } from "./store.js";
@@ -38,6 +40,7 @@ interface StatusView {
   noClient: boolean;
   clients: ClientView[];
   sites: SavedSite[]; // The block "Sites" (plan section 6, board U).
+  categories: CategoryLine[]; // The block "Categories" (U1, U2), from category_state (#262).
 }
 
 interface PanelView extends StatusView {
@@ -73,6 +76,7 @@ function selectPanel(inputs: PanelData, windowId: number | null, shortcut: strin
     site_always: always = [],
     site_session: session = [],
     tab_safety: safety = {},
+    category_state: categoryState = {},
   } = inputs;
   const tabCount = (id: string): number => sets[id]?.length ?? 0;
   const hostsOf = (id: string): string[] =>
@@ -103,6 +107,8 @@ function selectPanel(inputs: PanelData, windowId: number | null, shortcut: strin
       exited: !isLive(id),
     })),
     sites: siteLines(always, session),
+    // renderCategories puts the three lines in their order, with `ask` for one with no state.
+    categories: Object.entries(categoryState).map(([id, state]) => ({ id: id as Category, state })),
     calls: runningFirst(ring),
   };
 }
@@ -196,13 +202,27 @@ function sendRemove(site: string): void {
   chrome.runtime.sendMessage(message).catch(console.error);
 }
 
-// The block "Sites" comes after the client blocks in every state, also with no client.
+// A press of Allow or Ask again of a category asks the worker, which writes category_allow
+// and category_state (#262), and the next paint shows what it did.
+function sendCategory(type: CategoryMessage["type"], category: Category): void {
+  const message: CategoryMessage = { type, category };
+  chrome.runtime.sendMessage(message).catch(console.error);
+}
+
+const CATEGORY_ON = {
+  allow: (id: Category) => sendCategory("category_allow", id),
+  askAgain: (id: Category) => sendCategory("category_ask", id),
+};
+
+// The blocks "Sites" and "Categories" come after the client blocks in every state, also with
+// no client.
 function renderStatus(doc: Document, view: StatusView): HTMLElement[] {
   return [
     ...(view.hostError ? [textElement(doc, "p", HOST_TEXT)] : []),
     ...(view.noClient ? noClientNote(doc) : []),
     ...view.clients.map((client) => clientBlock(doc, client)),
     renderSites(doc, view.sites, { remove: sendRemove }),
+    renderCategories(doc, view.categories, CATEGORY_ON),
   ];
 }
 
@@ -244,11 +264,11 @@ function panelPainter(doc: Document): (view: PanelView) => void {
     calls.length > 0 ? [callTable(doc, calls)] : [],
   );
   const showStop = areaPainter(stopArea, (view: StopView) => renderStopArea(doc, view));
-  return ({ hostError, noClient, clients, sites, alerts, prompt, browser, calls, stop }) => {
+  return ({ hostError, noClient, clients, sites, categories, alerts, prompt, browser, calls, stop }) => {
     showAlerts(alerts);
     showPrompt(prompt);
     showBrowser(browser);
-    showStatus({ hostError, noClient, clients, sites });
+    showStatus({ hostError, noClient, clients, sites, categories });
     showLog(calls);
     showStop(stop);
   };

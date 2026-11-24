@@ -1299,6 +1299,7 @@ export function fakeChrome(options: FakeChromeOptions = {}) {
 export type Modules = {
   blockRules: any;
   captcha: any;
+  categories: any;
   cdp: any;
   dialog: any;
   dispatch: any;
@@ -1323,6 +1324,7 @@ export type Modules = {
   site: any;
   stop: any;
   store: any;
+  tabMode: any; // tab_mode.js
   tabSafety: any;
   tabState: any;
   target: any;
@@ -1374,9 +1376,9 @@ let generation = 0;
 async function startGeneration(env: Env, { before, after, settle = true }: BootOptions = {}) {
   const gen = ++generation;
   const load = (name: string) => import(`${DIST_URL}${name}.js?gen=${gen}`);
-  const names = ["block_rules", "captcha", "cdp", "dialog", "dispatch", "downloads", "grants", "group", "group_lost", "handover", "input", "keys", "lists", "native", "perm_store", "checks/pipeline", "checks/protected", "prompt_router", "prompts", "quiet", "replace", "ring", "rules", "checks/site", "stop", "store", "tab_safety", "tab_state", "target", "tree"];
-  const [blockRules, captcha, cdp, dialog, dispatch, downloads, grants, group, groupLost, handover, input, keys, lists, native, permStore, pipeline, protect, promptRouter, prompts, quiet, replace, ring, rules, site, stop, store, tabSafety, tabState, target, tree] = await Promise.all(names.map(load));
-  env.mods = { blockRules, captcha, cdp, dialog, dispatch, downloads, grants, group, groupLost, handover, input, keys, lists, native, permStore, pipeline, protect, promptRouter, prompts, quiet, replace, ring, rules, site, stop, store, tabSafety, tabState, target, tree };
+  const names = ["block_rules", "captcha", "categories", "cdp", "dialog", "dispatch", "downloads", "grants", "group", "group_lost", "handover", "input", "keys", "lists", "native", "perm_store", "checks/pipeline", "checks/protected", "prompt_router", "prompts", "quiet", "replace", "ring", "rules", "checks/site", "stop", "store", "tab_mode", "tab_safety", "tab_state", "target", "tree"];
+  const [blockRules, captcha, categories, cdp, dialog, dispatch, downloads, grants, group, groupLost, handover, input, keys, lists, native, permStore, pipeline, protect, promptRouter, prompts, quiet, replace, ring, rules, site, stop, store, tabMode, tabSafety, tabState, target, tree] = await Promise.all(names.map(load));
+  env.mods = { blockRules, captcha, categories, cdp, dialog, dispatch, downloads, grants, group, groupLost, handover, input, keys, lists, native, permStore, pipeline, protect, promptRouter, prompts, quiet, replace, ring, rules, site, stop, store, tabMode, tabSafety, tabState, target, tree };
   await before?.(env.mods);
   await load("worker");
   await after?.(env.mods);
@@ -1504,6 +1506,18 @@ export async function panelWith(t: TestContext, session: object) {
   const env = bootPage(t, fakeChrome({ storage: { session } }));
   return { ...env, doc: await openPanel(env) };
 }
+
+// The block "Categories" with each category in the state ask (plan section 6, state U1; #262).
+// It comes after the block "Sites" in every state.
+export const ASK_CATEGORIES = [
+  "Categories",
+  "Financial services · asks before each action",
+  "Allow",
+  "Adult content · asks before each action",
+  "Allow",
+  "Pirated content · asks before each action",
+  "Allow",
+];
 
 // The block "This browser" comes first in the status: B2 with a live client and no
 // record, B5 with no live client (spec 17.3, Profile pick).
