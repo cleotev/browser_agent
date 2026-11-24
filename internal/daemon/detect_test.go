@@ -204,7 +204,7 @@ func detectAt(l setLine) (string, bool) {
 	case "name":
 		p.Items = []pageItem{{Ref: "e1", Role: "button", Name: l.Text}}
 	}
-	eachPageString(p, detectStep)
+	eachPageString(p, detectStep(p))
 	return p.InjectionMatch, p.InjectionMatch != ""
 }
 

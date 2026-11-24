@@ -44,11 +44,21 @@ func auditPath(t *testing.T) string {
 // id. It returns the two lines.
 func wantPair(t *testing.T, tool string) (start, end map[string]any) {
 	t.Helper()
-	lines := readAudit(t, auditPath(t))
-	if len(lines) != 2 {
+	if lines := readAudit(t, auditPath(t)); len(lines) != 2 {
 		t.Fatalf("lines = %v, want 2", lines)
 	}
-	start, end = lines[0], lines[1]
+	return wantLastPair(t, tool)
+}
+
+// wantLastPair fails unless the last two lines of the log are a start line and then
+// an end line of tool with one id. It returns the two lines.
+func wantLastPair(t *testing.T, tool string) (start, end map[string]any) {
+	t.Helper()
+	lines := readAudit(t, auditPath(t))
+	if len(lines) < 2 {
+		t.Fatalf("lines = %v, want 2 or more", lines)
+	}
+	start, end = lines[len(lines)-2], lines[len(lines)-1]
 	if start["event"] != audit.EventStart || end["event"] != audit.EventEnd {
 		t.Errorf("events = %v, %v", start["event"], end["event"])
 	}

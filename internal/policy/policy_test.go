@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/cleotev/browser_agent/internal/proto"
+	"github.com/cleotev/browser_agent/internal/safefile"
 )
 
 // exampleFile is the sample file of issue 248, and exampleLists is its lists.
@@ -524,15 +525,15 @@ func TestReadOrganizationLink(t *testing.T) {
 	}
 }
 
-// TestReadOrganizationFolderOwner: the folder of the organization file needs the
-// root owner too. The file passes here and the folder does not, because the
-// folder check reads the real owner.
-func TestReadOrganizationFolderOwner(t *testing.T) {
-	me := os.Geteuid()
-	path := writePolicy(t, exampleFile, 0o755, 0o644)
-	setUIDs(t, me, me)
-	old := uidOfDir
-	uidOfDir = func(os.FileInfo) int { return me + 1 }
-	t.Cleanup(func() { uidOfDir = old })
-	wantFile(t, ReadOrganization(path), StatusUnsafe, 0, 0)
+// TestReadRules pins the checks of each file: safefile tests each check, so a rule
+// that drops one shows here. The folder of the organization file needs the root
+// owner (TestOpenFolderOwner), and the user file can be a link.
+func TestReadRules(t *testing.T) {
+	setUIDs(t, 501, 0)
+	if got, want := userRule(), (safefile.Rule{Owner: 501, Mask: 0o022}); got != want {
+		t.Errorf("user rule = %+v, want %+v", got, want)
+	}
+	if got, want := orgRule(), (safefile.Rule{Owner: 0, Mask: 0o022, DirOwner: true, NoLink: true}); got != want {
+		t.Errorf("organization rule = %+v, want %+v", got, want)
+	}
 }

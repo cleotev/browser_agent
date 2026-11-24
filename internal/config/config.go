@@ -51,7 +51,7 @@ type Settings struct {
 	Launch      bool   // Default true. false removes browser_launch.
 	Screenshots bool
 	QuietMS     int    // 0 to 10000. Default 1500.
-	SecretsFile string // Verbatim. M2 expands "~".
+	SecretsFile string // Verbatim. secrets.Path expands a leading "~/" at each type_secret.
 	ClientName  string // From --client-name only. "" means not set.
 }
 

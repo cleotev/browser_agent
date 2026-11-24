@@ -135,7 +135,8 @@ type innerResult struct {
 
 // composeArgs is what compose needs besides the outcome. Tool selects the hint, the
 // image block, and the tabs of tab_list, and Screenshots selects the canvas hint.
-// Steps run on each page string before the detector (see scanPages).
+// Steps run on each page string before the detector (see scanPages), and on each
+// string of the page of a failure (eachFailureString).
 type composeArgs struct {
 	Tool        string
 	Host        string
@@ -196,7 +197,7 @@ func (d *Daemon) respond(ctx context.Context, tool string, o toolOutcome) *mcp.C
 		events = d.events.Drain()
 	}
 	rec := callFrom(ctx)
-	block, sum := compose(o, events, composeArgs{Tool: tool, Host: hostName(), Screenshots: d.cfg.Settings.Screenshots})
+	block, sum := compose(o, events, composeArgs{Tool: tool, Host: hostName(), Screenshots: d.cfg.Settings.Screenshots, Steps: d.sentSteps()})
 	if len(sum.Hits) > 0 {
 		d.markTabs(o.Reply.Browser.ID, sum.Hits) // Only a success has hits, and it has a browser.
 	}
@@ -232,7 +233,7 @@ func compose(o toolOutcome, events []proto.Envelope, v composeArgs) ([]byte, com
 			Message: refusal.Message,
 			Fix:     refusal.Fix,
 			Source:  refusal.Source,
-			Page:    page,
+			Page:    eachFailureString(page, v.Steps),
 			Browser: failureHeader(o.Reply.Browser, v.Host),
 		}
 	} else {
@@ -388,10 +389,9 @@ func scanPages(inner *innerResult, fields map[string]json.RawMessage, v composeA
 	if inner.Page != nil { // readSuccess checked that a page has a tab.
 		all = append([]listTab{{TabID: inner.TabID, Page: inner.Page}}, tabs...)
 	}
-	steps := append(slices.Clip(v.Steps), detectStep)
 	for _, tab := range all {
 		tab.Page.InjectionMatch = ""
-		eachPageString(tab.Page, steps...)
+		eachPageString(tab.Page, append(slices.Clip(v.Steps), detectStep(tab.Page))...)
 		if m := tab.Page.InjectionMatch; m != "" {
 			inner.hits = append(inner.hits, injectionHit{TabID: *tab.TabID, Match: m})
 		}
@@ -402,10 +402,10 @@ func scanPages(inner *innerResult, fields map[string]json.RawMessage, v composeA
 	return true
 }
 
-// pageStep is one step of the walk over the strings of a page. It gets the page of
-// the string, whether the string is a URL, and the string, and it returns the
-// string to keep.
-type pageStep func(p *pageBlock, url bool, s string) string
+// pageStep is one step of the walk over the strings of a page. It gets whether the
+// string is a URL, and the string, and it returns the string to keep. A step that
+// needs the page, as the detector does, is made for each page (detectStep).
+type pageStep func(url bool, s string) string
 
 // eachPageString is the one walk over the strings of a page (ruling R7 (2)), and
 // scanPages runs it on each page of a result. It visits, in this order: url, title,
@@ -415,7 +415,7 @@ type pageStep func(p *pageBlock, url bool, s string) string
 func eachPageString(p *pageBlock, steps ...pageStep) {
 	visit := func(url bool, s *string) {
 		for _, step := range steps {
-			*s = step(p, url, *s)
+			*s = step(url, *s)
 		}
 	}
 	visit(true, &p.URL)
@@ -440,20 +440,55 @@ func eachPageString(p *pageBlock, steps ...pageStep) {
 	}
 }
 
-// detectStep is the step of the detector. It keeps the first hit of each page in
-// the injection_match of that page, and it changes no string.
-func detectStep(p *pageBlock, url bool, s string) string {
-	if p.InjectionMatch != "" {
+// eachFailureString returns a copy of the page of a failure with each step run on
+// each of its strings: the role and the name of the cover, and the message and the
+// default prompt of the dialog. The type of the dialog is a fixed word. The detector
+// does not scan this page, so steps has only the steps of composeArgs. A nil page,
+// or no step, gives p as it is.
+func eachFailureString(p *proto.FailurePage, steps []pageStep) *proto.FailurePage {
+	if p == nil || len(steps) == 0 {
+		return p
+	}
+	visit := func(s *string) {
+		for _, step := range steps {
+			*s = step(false, *s)
+		}
+	}
+	out := *p
+	if p.Cover != nil {
+		cover := *p.Cover
+		visit(&cover.Role)
+		visit(&cover.Name)
+		out.Cover = &cover
+	}
+	if p.Dialog != nil {
+		dialog := *p.Dialog
+		visit(&dialog.Message)
+		if p.Dialog.DefaultPrompt != nil {
+			dialog.DefaultPrompt = new(*p.Dialog.DefaultPrompt)
+			visit(dialog.DefaultPrompt)
+		}
+		out.Dialog = &dialog
+	}
+	return &out
+}
+
+// detectStep returns the step of the detector for p. It keeps the first hit of p in
+// the injection_match of p, and it changes no string.
+func detectStep(p *pageBlock) pageStep {
+	return func(url bool, s string) string {
+		if p.InjectionMatch != "" {
+			return s
+		}
+		find := detect
+		if url {
+			find = detectURL
+		}
+		if m, ok := find(s); ok {
+			p.InjectionMatch = m
+		}
 		return s
 	}
-	find := detect
-	if url {
-		find = detectURL
-	}
-	if m, ok := find(s); ok {
-		p.InjectionMatch = m
-	}
-	return s
 }
 
 // takeImage removes data from the fields of a screenshot result and returns the PNG

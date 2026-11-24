@@ -37,6 +37,7 @@ var errorPaths = map[string]func() (string, error){
 	"ConfigDir":       ConfigDir,
 	"ConfigPath":      ConfigPath,
 	"UserPolicyPath":  UserPolicyPath,
+	"AccountsPath":    AccountsPath,
 	"AuditPath":       AuditPath,
 	"PairingPath":     PairingPath,
 	"PairingLockPath": PairingLockPath,
@@ -116,6 +117,7 @@ func realLayout(t *testing.T) map[string]string {
 		"ConfigDir":       home + "/.config/lba",
 		"ConfigPath":      home + "/.config/lba/config",
 		"UserPolicyPath":  home + "/.config/lba/policy.md",
+		"AccountsPath":    home + "/.config/lba/accounts.md",
 		"OrgPolicyPath":   "/Library/Application Support/lba/policy.md",
 		"AuditPath":       state + "/audit.jsonl",
 		"PairingPath":     state + "/pairing.json",
@@ -216,6 +218,7 @@ func TestLBAHomeMovesConfigOnly(t *testing.T) {
 	want["ConfigDir"] = dir
 	want["ConfigPath"] = dir + "/config"
 	want["UserPolicyPath"] = dir + "/policy.md"
+	want["AccountsPath"] = dir + "/accounts.md"
 	wantPaths(t, allPaths(t), want)
 }
 

@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -45,15 +46,16 @@ type callRecord struct {
 	Masked  bool // The masked of the response (spec 17.3, Envelope). respond sets it.
 	NoCount bool // A handler sets it for a call that the loop breaker must skip.
 
-	// The prompt keys of the end line (spec 17.4, Audit). sendWithPrompt sets them:
-	// Rules of each prompt that the call met, in order, and Source, Answer, and Site
-	// of the last one. Joined is true for a call that took the outcome of a wait
-	// that another call opened.
-	Rules  []string
-	Source proto.ErrorSource
-	Answer string
-	Joined bool
-	Site   string
+	// The prompt keys of the end line (spec 17.4, Audit). sendStep sets prompts, each
+	// prompt that the call met, in order, also over the two steps of type_secret, and
+	// Answer, the answer of the last one. end gives the rules of each prompt, and the
+	// source and the site of the last one. Joined is true for a call that took the
+	// outcome of a wait that another call opened. Site, if a handler sets it, wins
+	// over the site of a prompt: type_secret sets the site of its secret.
+	prompts []proto.Grant
+	Answer  string
+	Joined  bool
+	Site    string
 
 	// Policy is the six policy values. Only a browser_status call has it: newRecord
 	// sets it, and the handler gives the same values in its result.
@@ -165,11 +167,16 @@ func (r *callRecord) end(err error) audit.End {
 		Method: r.Method,
 		Masked: r.Masked,
 		CDP:    r.CDP,
-		Rules:  r.Rules,
-		Source: string(r.Source),
 		Answer: r.Answer,
 		Joined: r.Joined,
 		Site:   r.Site,
+	}
+	for _, f := range r.prompts {
+		e.Rules = append(e.Rules, f.Rules...)
+	}
+	if n := len(r.prompts); n > 0 {
+		last := r.prompts[n-1]
+		e.Source, e.Site = string(last.Source), cmp.Or(r.Site, last.Site)
 	}
 	e.Summary = r.Policy // Apart from the literal, so a new key of End does not move it.
 	return e

@@ -280,10 +280,10 @@ func TestMCPForwardQuietMS(t *testing.T) {
 }
 
 // TestMCPM22CallsReachHost is the hop of #247 (spec 17.4, Requests and results),
-// from the SDK client to the socket: hand_over, tab_add, wait_for with until
-// user_done, and act type_secret with only ref and field each reach the host as a
-// request of protocol 3 with the same tool and args, and quiet_ms added for act and
-// wait_for. The daemon adds no secret before #258.
+// from the SDK client to the socket: hand_over, tab_add, and wait_for with until
+// user_done each reach the host as a request of protocol 3 with the same tool and
+// args, and quiet_ms added for wait_for. act type_secret has two steps since #258:
+// TestChainTypeSecretReachesHost.
 func TestMCPM22CallsReachHost(t *testing.T) {
 	h, cs := startMCPDaemon(t, daemonOpts{settings: config.Settings{QuietMS: 700}})
 	f := h.connect(t, "b1")
@@ -291,8 +291,6 @@ func TestMCPM22CallsReachHost(t *testing.T) {
 		{"hand_over", `{"tab_id":12,"reason":"Solve the puzzle"}`, `{"reason":"Solve the puzzle","tab_id":12}`},
 		{"tab_add", `{}`, `{}`},
 		{"wait_for", `{"tab_id":12,"until":"user_done"}`, `{"quiet_ms":700,"tab_id":12,"until":"user_done"}`},
-		{"act", `{"tab_id":12,"action":"type_secret","ref":"e3","field":"Password"}`,
-			`{"action":"type_secret","field":"Password","quiet_ms":700,"ref":"e3","tab_id":12}`},
 	} {
 		ch := mcpSend(t.Context(), cs, c.tool, c.args)
 		req := f.nextTool(t, c.tool)

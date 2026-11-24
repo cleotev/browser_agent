@@ -75,11 +75,13 @@ func TestToolNames(t *testing.T) {
 }
 
 // TestTabToolsUseForward keeps each tool with a tab_id on callTab, because the
-// blocked set is read only there.
+// blocked set is read only there. The act override of #258 uses forward for each
+// action but type_secret, and callTab for both steps of type_secret:
+// TestTypeSecretBlockedTab proves it.
 func TestTabToolsUseForward(t *testing.T) {
 	for _, def := range toolTable {
 		hasTab := slices.ContainsFunc(def.fields, func(f field) bool { return f.kind == kindTabID })
-		if hasTab && toolOverrides[def.name] != nil {
+		if hasTab && toolOverrides[def.name] != nil && def.name != "act" {
 			t.Errorf("%s has a tab_id and an override: the override must use callTab, and this test must then change", def.name)
 		}
 	}
