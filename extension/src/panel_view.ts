@@ -4,8 +4,8 @@
 import type { BrowserView } from "./browser_view.js";
 import { browserPainter, selectBrowser } from "./browser_view.js";
 import type { RemoveSiteMessage } from "./perm_store.js";
-import type { Shown } from "./prompt_view.js";
-import { oldestOn, renderPrompt } from "./prompt_view.js";
+import type { AlertRecord, Shown } from "./prompt_view.js";
+import { alertPainter, alertRecords, oldestOn, renderPrompt } from "./prompt_view.js";
 import { paintOnChange } from "./repaint.js";
 import type { SavedSite } from "./sites_view.js";
 import { renderSites, siteLines } from "./sites_view.js";
@@ -42,6 +42,7 @@ interface StatusView {
 
 interface PanelView extends StatusView {
   stop: StopView;
+  alerts: AlertRecord[]; // The alerts of the panel of this window (#254).
   prompt: Shown | null; // The oldest prompt of the panel of this window.
   browser: BrowserView;
   calls: CallEntry[];
@@ -71,6 +72,7 @@ function selectPanel(inputs: PanelData, windowId: number | null, shortcut: strin
     left_group: leftGroup = {},
     site_always: always = [],
     site_session: session = [],
+    tab_safety: safety = {},
   } = inputs;
   const tabCount = (id: string): number => sets[id]?.length ?? 0;
   const hostsOf = (id: string): string[] =>
@@ -87,6 +89,7 @@ function selectPanel(inputs: PanelData, windowId: number | null, shortcut: strin
     hostError,
     noClient: !hostError && shown.length === 0 && ring.length === 0,
     stop: selectStop(inputs, shortcut),
+    alerts: alertRecords(safety, clients, "panel", windowId),
     prompt: oldestOn(prompts, "panel", windowId),
     browser: selectBrowser(clients, live),
     clients: shown.map((id) => ({
@@ -226,9 +229,13 @@ function panelPainter(doc: Document): (view: PanelView) => void {
   scrollArea.replaceChildren(promptArea, browserArea, statusArea, logFrame);
   doc.body.className = "panel";
   doc.body.replaceChildren(scrollArea, stopArea);
+  // The alerts come before the prompt block, in the prompt area (#254; plan 6.1).
+  const [alertArea, blockArea] = [area(), area()];
+  promptArea.replaceChildren(alertArea, blockArea);
+  const showAlerts = alertPainter(doc, alertArea, "panel");
   // The prompt builds again only when the record or its place changes, so the press delay
   // of plan R8 does not start again at a repaint.
-  const showPrompt = areaPainter(promptArea, (shown: Shown | null) =>
+  const showPrompt = areaPainter(blockArea, (shown: Shown | null) =>
     shown === null ? [] : [renderPrompt(doc, shown.record, shown.queue)],
   );
   const showBrowser = browserPainter(doc, browserArea);
@@ -237,7 +244,8 @@ function panelPainter(doc: Document): (view: PanelView) => void {
     calls.length > 0 ? [callTable(doc, calls)] : [],
   );
   const showStop = areaPainter(stopArea, (view: StopView) => renderStopArea(doc, view));
-  return ({ hostError, noClient, clients, sites, prompt, browser, calls, stop }) => {
+  return ({ hostError, noClient, clients, sites, alerts, prompt, browser, calls, stop }) => {
+    showAlerts(alerts);
     showPrompt(prompt);
     showBrowser(browser);
     showStatus({ hostError, noClient, clients, sites });

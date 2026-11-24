@@ -6,20 +6,24 @@
 // at its next send, which the ended call refuses. The daemon checks `until`, `value`,
 // and `timeout_ms`.
 // It also forwards `quiet_ms`, which wait_for does not use.
+// `until: user_done` (#254; spec 17.4, Hand over and CAPTCHA, item 4; D60) reads the state
+// of the tab in tab_safety, not the tree: it uses no session and sends no CDP command.
 
 import { type CdpSession, withCall } from "../cdp.js";
 import { staleRefError, staleSessionError } from "../cdp_errors.js";
 import { landedPage } from "../checks/pipeline.js";
-import type { ToolCall, ToolHandler } from "../dispatch.js";
-import { dialogOpenError, text, ToolError } from "../dispatch.js";
+import type { ToolCall, ToolHandler, ToolResult } from "../dispatch.js";
+import { dialogOpenError, openCalls, text, ToolError } from "../dispatch.js";
 import { boxOf } from "../locate.js";
 import type { TreeCheck } from "../quiet.js";
 import { pollTree, quietAfter } from "../quiet.js";
+import { safetyOf } from "../tab_safety.js";
 import { loaderIn, stateOf } from "../tab_state.js";
 import type { RefTarget } from "../tree.js";
-import { commitTree, framePresent, keptOf, resolveRef, statesOf } from "../tree.js";
+import { commitTree, framePresent, generationOf, keptOf, resolveRef, statesOf } from "../tree.js";
 
 const DEFAULT_TIMEOUT_MS = 20_000;
+const STATE_POLL_MS = 300; // The pause of the tree poll (quiet.ts).
 // `text` is met by a name of a node that is not ignored, with case. The name of a
 // static text node is its text. The root of a document is left out, because its name
 // is the title, which is not text of the page (the result header has the title).
@@ -84,9 +88,35 @@ function checkOf(call: ToolCall, session: CdpSession, tabId: number): TreeCheck 
   }
 }
 
+const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function inAgentState(tabId: number): Promise<boolean> {
+  return (await safetyOf(tabId)).state === "agent";
+}
+
+// State `agent` meets it at once with waited_ms 0. Else the state is read each 300 ms until
+// it is `agent` (met) or the limit (not met). A call that Stop, a tab close, or a dialog
+// ended has its answer, so the poll stops at its next turn. The generation is the one of
+// now, with no read: Done raised it.
+async function waitUserDone(call: ToolCall): Promise<ToolResult> {
+  const tabId = call.args.tab_id as number;
+  const limitMs = (call.args.timeout_ms as number | undefined) ?? DEFAULT_TIMEOUT_MS;
+  const start = Date.now();
+  const elapsed = (): number => Math.max(0, Date.now() - start); // A clock set back gives 0.
+  let met = await inAgentState(tabId);
+  const waited = met ? 0 : null;
+  while (!met && elapsed() < limitMs && openCalls(tabId).includes(call)) {
+    await pause(Math.min(STATE_POLL_MS, limitMs - elapsed()));
+    met = await inAgentState(tabId);
+  }
+  const page = await landedPage(call, tabId);
+  const result = { met, waited_ms: waited ?? elapsed(), generation: generationOf(tabId) };
+  return { result: { tab_id: tabId, page, result }, cdp: [] };
+}
+
 // Only the tree of the result is stored, so a poll uses up no ref numbers (spec 17.3,
 // Refs, record item 8). If the tree changed, the generation goes up.
-export const waitFor: ToolHandler = (call) =>
+const waitTree: ToolHandler = (call) =>
   withCall(call, async (session) => {
     const tabId = call.args.tab_id as number;
     const check = checkOf(call, session, tabId);
@@ -101,3 +131,5 @@ export const waitFor: ToolHandler = (call) =>
     const table = commitTree(tabId, keptOf(polled.last));
     return { tab_id: tabId, page, result: { met: polled.met, waited_ms: waited, generation: table.generation } };
   });
+
+export const waitFor: ToolHandler = (call) => (call.args.until === "user_done" ? waitUserDone(call) : waitTree(call));

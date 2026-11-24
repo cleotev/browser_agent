@@ -52,6 +52,7 @@ export const BADGE_KEYS = [
   STORAGE_KEYS.clients,
   STORAGE_KEYS.prompts,
   STORAGE_KEYS.stopped,
+  STORAGE_KEYS.tabSafety, // The `!` of a tab in state user (#254).
 ] as const;
 
 // What the side panel reads, and so the keys whose change repaints it.
@@ -68,6 +69,7 @@ export const PANEL_KEYS = [
   STORAGE_KEYS.shortcut,
   STORAGE_KEYS.dialogTabs,
   STORAGE_KEYS.siteSession, // The block "Sites" (#252), with site_always of the local area.
+  STORAGE_KEYS.tabSafety, // The alerts (#254; #262 reads it too).
 ] as const;
 
 // The panel names its window in the port name, because a side-panel context has
@@ -239,6 +241,27 @@ export interface TabSafety {
   history_move?: boolean; // The last top navigation was a history move.
 }
 
+// The handover records that a surface shows (#254; plan R11), oldest first, then by tab
+// id. The window shows each record of the window that the person did not close. A panel
+// shows each record of its own window, and each record whose window the person closed, so
+// the alert stays in the side panel until Done (plan 6.2, S4). The pages and the close
+// check of the prompt window read the same rule.
+export function handoversOn(
+  entries: Record<string, TabSafety>,
+  surface: "panel" | "window",
+  windowId: number | null = null,
+): { tab_id: number; handover: Handover }[] {
+  const shows = ({ surface: on, panel_window_id, window_closed }: Handover): boolean =>
+    surface === "window"
+      ? on === "window" && window_closed !== true
+      : (on === "panel" && panel_window_id === windowId) || (on === "window" && window_closed === true);
+  return Object.entries(entries)
+    .flatMap(([tabId, { handover }]) =>
+      handover !== undefined && shows(handover) ? [{ tab_id: Number(tabId), handover }] : [],
+    )
+    .sort((a, b) => a.handover.since - b.handover.since || a.tab_id - b.tab_id);
+}
+
 export type SiteKeys = string[]; // site_always (local) and site_session.
 export type CategoryAllow = Category[]; // category_allow (local).
 export type DeclinedTargets = string[]; // The scheme, host, port, and path of a URL, with no query.
@@ -258,6 +281,7 @@ export interface BadgeInputs {
   clients: Clients;
   prompts: Prompts;
   stopped: boolean;
+  alert: boolean; // A tab is in state user (#254). #262 adds the injection alert.
 }
 
 interface SessionItems {
@@ -766,8 +790,10 @@ export function readBadgeInputs(): Promise<BadgeInputs> {
       clients = {},
       prompts = {},
       stopped,
+      tab_safety: safety = {},
     } = await readItems(...BADGE_KEYS);
-    return { sets, gone, clients, prompts, stopped: stopped !== undefined };
+    const alert = Object.values(safety).some(({ state }) => state === "user");
+    return { sets, gone, clients, prompts, stopped: stopped !== undefined, alert };
   });
 }
 

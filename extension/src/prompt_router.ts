@@ -5,7 +5,10 @@
 // record is here (spec 17.4, Stop, exit, and several prompts, and Teardown and failure): an
 // answer, Stop, client_gone, a closed prompt window, a closed tab or a tab that left its
 // set, a replaced tab, a worker start, and a port loss. The pick keeps no worker state: the
-// panel owns its wait (spec 17.3, Profile pick, item 12).
+// panel owns its wait (spec 17.3, Profile pick, item 12). The alert of a handover (#254) is
+// the Handover record of tab_safety and not a prompt record, but it shares the surfaces: the
+// place of a new record, the move of a lost panel, the mark of a closed window, and the
+// close of a window that shows nothing more are here, on the one chain.
 
 import type { ControlCall } from "./dispatch.js";
 import { ToolError, onChain, stoppedError, unknownTabError } from "./dispatch.js";
@@ -13,6 +16,7 @@ import { dropAllGrants, dropClientGrants, findKept, keepAnswers, keptFor } from 
 import type { TabDrop } from "./group_lost.js";
 import type { OutboundEvent, TeardownReason } from "./native.js";
 import { sendEvent } from "./native.js";
+import { notifyHandover } from "./notification.js";
 import type { ControlBindPrompt, Prompt, PromptChoice, ProtocolError } from "./proto.js";
 import { PROMPT_CHOICES } from "./proto.js";
 import type {
@@ -27,7 +31,7 @@ import type {
 import { askFields, bindBrowserId, kindRules, promptKey, recordById, withWaiter, wirePrompt } from "./prompts.js";
 import type { TabReplace } from "./replace.js";
 import { endPromptCalls, markClientLost } from "./ring.js";
-import type { BindPickMessage, KeptAnswer } from "./store.js";
+import type { BindPickMessage, Handover, KeptAnswer } from "./store.js";
 import {
   PANEL_PORT_PREFIX,
   UNKNOWN_CLIENT,
@@ -35,6 +39,7 @@ import {
   getClients,
   getPromptWindow,
   getPrompts,
+  handoversOn,
   hasLiveClient,
   isStopped,
   labelOk,
@@ -42,6 +47,7 @@ import {
   setPromptWindow,
   updatePrompts,
 } from "./store.js";
+import { safetyEntries, updateHandovers } from "./tab_safety.js";
 
 const PROMPT_WIDTH = 420;
 const PROMPT_HEIGHT = 320;
@@ -52,6 +58,8 @@ const BIND_TEXT_ARGS = ["label", "profile_directory", "client_name", "client_pat
 type BindArgs = ControlBindPrompt["args"];
 type BindShow = Pick<BindArgs, "label" | "profile_directory">;
 type ResultEvent = Extract<OutboundEvent, { name: "prompt_result" }>;
+// The surface of a prompt record and of a handover record.
+type Place = Pick<PromptRecord, "surface" | "panel_window_id">;
 
 // The waiter of a request: the client, the hash of its call, and its tab. The router adds
 // the name and the path of the client from its hello.
@@ -70,16 +78,22 @@ function inOrder<T>(step: () => Promise<T>): Promise<T> {
   return onChain(chains, "prompts", step);
 }
 
+// A step of handover.ts on this chain (#254), so a handover and a prompt never open and
+// close the window at the same time. The exports below that say "on the chain" run only
+// inside such a step.
+export function routerStep<T>(step: () => Promise<T>): Promise<T> {
+  return inOrder(step);
+}
+
 function idsWhere(prompts: Prompts, matches: (record: PromptRecord) => boolean): string[] {
   return Object.keys(prompts).filter((id) => matches(prompts[id]));
 }
 
 const onWindow = ({ surface }: PromptRecord): boolean => surface === "window";
-const onPanel = ({ surface }: PromptRecord): boolean => surface === "panel";
 
-function panelLost(record: PromptRecord): boolean {
-  const id = record.panel_window_id;
-  return onPanel(record) && (id === undefined || !panelPorts.has(id));
+// A prompt record or a handover record whose panel has no port.
+function panelLost({ surface, panel_window_id: id }: Place): boolean {
+  return surface === "panel" && (id === undefined || !panelPorts.has(id));
 }
 
 function removePrompts(ids: string[]): Promise<Prompts> {
@@ -126,31 +140,53 @@ async function openWindow(): Promise<void> {
   await setPromptWindow(opened?.id ?? null);
 }
 
-async function showWindow(): Promise<void> {
+// On the chain.
+export async function showWindow(): Promise<void> {
   const id = await liveWindow();
   if (id === null) await openWindow();
   else await chrome.windows.update(id, { focused: true });
 }
 
+function inWindow<T extends Place>(record: T): Omit<T, "panel_window_id"> & { surface: "window" } {
+  const { panel_window_id: _, ...rest } = record;
+  return { ...rest, surface: "window" };
+}
+
+// A panel that closes moves its prompts and its alerts to the window (the M1 rule; plan
+// 6.3). An alert shows in the window here for the first time, so its notification shows now
+// (D59), also when the window does not open.
 async function moveLostPanels(): Promise<void> {
   const lost = idsWhere(await getPrompts(), panelLost);
-  if (lost.length === 0) return;
-  await updatePrompts((prompts) => {
-    const moved = { ...prompts };
-    for (const id of lost) {
-      const { panel_window_id: _, ...record } = prompts[id];
-      moved[id] = { ...record, surface: "window" };
-    }
-    return moved;
-  });
-  await showWindow();
+  if (lost.length > 0) {
+    await updatePrompts((prompts) => {
+      const moved = { ...prompts };
+      for (const id of lost) moved[id] = inWindow(prompts[id]);
+      return moved;
+    });
+  }
+  const alerts = await updateHandovers((handover) => (panelLost(handover) ? inWindow(handover) : handover));
+  if (lost.length === 0 && alerts.length === 0) return;
+  try {
+    await showWindow();
+  } finally {
+    for (const [tabId, handover] of alerts) await notifyHandover(tabId, handover);
+  }
+}
+
+// The place of a new record: the panel of the focused window, else the prompt window.
+async function newPlace(): Promise<Place> {
+  const panel = await focusedPanel();
+  return panel === null ? { surface: "window" } : { surface: "panel", panel_window_id: panel };
+}
+
+// The place of a new alert (#254), by the rule of a new prompt record. On the chain.
+export function alertPlace(): Promise<Pick<Handover, "surface" | "panel_window_id">> {
+  return newPlace();
 }
 
 // A new record of any kind, on the panel of the focused window or in the prompt window.
 async function openPrompt(fields: RecordFields, waiter: PromptWaiter): Promise<PromptRecord> {
-  const panel = await focusedPanel();
-  const place: Pick<PromptRecord, "surface" | "panel_window_id"> =
-    panel === null ? { surface: "window" } : { surface: "panel", panel_window_id: panel };
+  const place = await newPlace();
   const record: PromptRecord = {
     id: crypto.randomUUID(),
     ...fields,
@@ -159,7 +195,7 @@ async function openPrompt(fields: RecordFields, waiter: PromptWaiter): Promise<P
     ...place,
   };
   await updatePrompts((prompts) => ({ ...prompts, [record.key]: record }));
-  if (panel !== null) return record;
+  if (place.surface === "panel") return record;
   try {
     await showWindow();
   } catch (thrown) {
@@ -393,13 +429,18 @@ async function endRecords(
 
 // A closed window that shows a live prompt is a decline of the person, and so a kept
 // decline for a kind with a declined error (spec 17.4, Prompt page, item 4). A bind sends
-// bind_result declined, as in M1.
+// bind_result declined, as in M1. An alert that it shows stays, with the state of its tab,
+// and gets `window_closed`, so no step opens the window again for it and the side panel
+// shows it (D59; plan 6.2, S4). It sends no event.
 export function handleWindowRemoved(windowId: number): Promise<void> {
   return inOrder(async () => {
     if ((await getPromptWindow()) !== windowId) return;
     await setPromptWindow(null);
     const declined = Object.values(await getPrompts()).filter(onWindow);
     if (declined.length > 0) await endRecords(declined, DECLINE, (record) => personError(record, DECLINE));
+    await updateHandovers((handover) =>
+      handover.surface === "window" && handover.window_closed !== true ? { ...handover, window_closed: true } : handover,
+    );
   });
 }
 
@@ -491,13 +532,20 @@ export function handlePanelConnect(port: chrome.runtime.Port): void {
 }
 
 // The id clears first, so a bind that lands before onRemoved opens a new window and
-// does not attach to this closing one.
+// does not attach to this closing one. An alert of the window keeps it open (#254).
 async function closeWindowIfDone(prompts: Prompts): Promise<void> {
   if (idsWhere(prompts, onWindow).length > 0) return;
+  if (handoversOn(await safetyEntries(), "window").length > 0) return;
   const id = await getPromptWindow();
   if (id === null) return;
   await setPromptWindow(null);
   chrome.windows.remove(id).catch(console.error);
+}
+
+// The end of an alert, and a teardown (#254): the window closes when it shows nothing more
+// (plan 6.3). On the chain.
+export async function closeWindowIfIdle(): Promise<void> {
+  await closeWindowIfDone(await getPrompts());
 }
 
 // `choice` is there only for the allow of a site record, and `pick` only for the allow of

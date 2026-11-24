@@ -420,6 +420,42 @@ func TestLoopSuccessClearsAll(t *testing.T) {
 	}
 }
 
+// TestLoopUserDoneClearsAll is the review point of #246 that #254 owns: an act that
+// failed three times with user_has_control during a handover passes after Done, because
+// the user_done event clears the counts as a success does. A captcha_detected and a bad
+// user_done clear nothing, so the breaker still holds during the handover.
+func TestLoopUserDoneClearsAll(t *testing.T) {
+	d := bareDaemon(t, Config{})
+	s := &spy{f: func(ctx context.Context) (mcp.Result, error) {
+		callFrom(ctx).Code = proto.CodeUserHasControl
+		return &mcp.CallToolResult{IsError: true}, nil
+	}}
+	h := d.recordCall(d.breakLoop(s.next))
+	const args = `{"action":"click","ref":"e1","tab_id":12}`
+	l := &link{}
+	refused := func(want int32) {
+		t.Helper()
+		for range loopLimit + 1 {
+			do(t, h, t.Context(), "act", args)
+		}
+		if got := s.runs.Load(); got != want {
+			t.Fatalf("handler ran %d times, want %d", got, want)
+		}
+	}
+	refused(loopLimit)
+	noTab := tabEvent(proto.EventUserDone, "4242", 12)
+	noTab.TabID = nil
+	for _, e := range []proto.Envelope{tabEvent(proto.EventCaptchaDetected, "4242", 12), noTab} {
+		d.inbound(l, e)
+		do(t, h, t.Context(), "act", args)
+		if got := s.runs.Load(); got != loopLimit {
+			t.Fatalf("after %s: handler ran %d times, want %d", e.Name, got, loopLimit)
+		}
+	}
+	d.inbound(l, tabEvent(proto.EventUserDone, "4242", 12))
+	refused(2 * loopLimit)
+}
+
 func TestLoopOtherMethodPasses(t *testing.T) {
 	d := bareDaemon(t, Config{})
 	s := &spy{f: func(context.Context) (mcp.Result, error) { return nil, nil }}

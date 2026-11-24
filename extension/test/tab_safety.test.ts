@@ -127,7 +127,14 @@ test("A22 a state, a mode with its source, a handover record, two sticky ids, an
   assert.deepEqual(await safety(env).safetyOf(OTHER_TAB), { ...FILLED, mode: CATEGORY_MODE });
 });
 
-test("A22 a Stop keeps each entry", async (t) => {
+// A Stop ends the handover of a tab (#254; UC44): state agent and no record. Each other
+// field stays.
+function withoutHandover(entry: any) {
+  const { handover: _, ...rest } = entry;
+  return { ...rest, state: "agent" };
+}
+
+test("A22 a Stop keeps each entry but its handover", async (t) => {
   const env = await bootSafety(t);
   await attach(env, TAB);
   await fillTab(env, TAB);
@@ -140,10 +147,11 @@ test("A22 a Stop keeps each entry", async (t) => {
 
   assert.ok(session(env).stopped, "the Stop ran");
   assert.equal(env.chrome.debugger.attached.size, 0, "the Stop detached the tab");
-  assert.deepEqual(stored(env), before);
+  const kept = Object.fromEntries(Object.entries(before).map(([tab, entry]) => [tab, withoutHandover(entry)]));
+  assert.deepEqual(stored(env), kept);
 });
 
-test("R17 a tab that leaves its agent set and stays open keeps its entry", async (t) => {
+test("R17 a tab that leaves its agent set and stays open keeps its entry but its handover", async (t) => {
   const env = await bootSafety(t);
   const tab = await openBlank(env, "open");
   await attach(env, tab);
@@ -158,7 +166,7 @@ test("R17 a tab that leaves its agent set and stays open keeps its entry", async
   assert.equal(Object.values(tabSets(env)).flat().includes(tab), false, "the tab left its set");
   assert.equal(env.chrome.tabs.closed.has(tab), false);
   assert.equal(env.chrome.debugger.attached.has(tab), false);
-  assert.deepEqual(stored(env)[tab], before);
+  assert.deepEqual(stored(env)[tab], withoutHandover(before));
   assert.deepEqual(before, { ...FILLED, secret_typed: true });
 });
 

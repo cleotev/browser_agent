@@ -655,6 +655,7 @@ test("readBadgeInputs gives empty defaults", async (t) => {
     clients: {},
     prompts: {},
     stopped: false,
+    alert: false,
   });
 });
 

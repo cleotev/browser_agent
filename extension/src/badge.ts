@@ -17,10 +17,12 @@ function liveClients({ sets, gone }: BadgeInputs): string[] {
   return Object.keys(sets).filter((client) => sets[client].length > 0 && !gone.includes(client));
 }
 
-// STOP wins over ?, and ? wins over ON (spec 17.3, Stop, item 6).
+// STOP wins over ?, ? wins over !, and ! wins over ON (spec 17.3, Stop, item 6; 17.4, Hand
+// over and CAPTCHA, item 10). ! keeps the colors of Chrome, as ? and ON (plan 6.2, V).
 export function badgeText(inputs: BadgeInputs): string {
   if (inputs.stopped) return "STOP";
   if (Object.keys(inputs.prompts).length > 0) return "?";
+  if (inputs.alert) return "!";
   return liveClients(inputs).length > 0 ? "ON" : "";
 }
 

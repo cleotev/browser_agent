@@ -24,8 +24,8 @@ import type {
   RecordKind,
 } from "./prompts.js";
 import { paintOnChange } from "./repaint.js";
-import type { Handover, TabMode } from "./store.js";
-import { STORAGE_KEYS, UNKNOWN_CLIENT } from "./store.js";
+import type { Clients, Handover, TabMode, TabSafety } from "./store.js";
+import { STORAGE_KEYS, UNKNOWN_CLIENT, handoversOn } from "./store.js";
 import { RECORD_NOTE, areaPainter, button, buttonRow, textElement } from "./view_parts.js";
 
 // The buttons of a prompt take no press this long after the table built the block (R8):
@@ -173,6 +173,29 @@ export function renderAlertRecord(doc: Document, record: AlertRecord, surface: A
   return ALERT_VIEWS[alertKind(record)](doc, record, surface);
 }
 
+// The handover alerts of a surface (#254; R11), by the rule of handoversOn, each with the
+// name of the client of its record. #262 adds the injection alerts here.
+export function alertRecords(
+  entries: Record<string, TabSafety>,
+  clients: Clients,
+  surface: AlertSurface,
+  windowId: number | null = null,
+): AlertRecord[] {
+  return handoversOn(entries, surface, windowId).map(({ tab_id, handover }) => ({
+    tab_id,
+    handover,
+    client_name: clients[handover.client]?.client_name ?? UNKNOWN_CLIENT,
+  }));
+}
+
+// The alerts of a surface, in their own area (#254). An alert is outside the prompt queue:
+// it has no queue line and does not count in "Request 1 of 2". Each alert shows, also while
+// a prompt shows, and a change of the alerts does not build the prompt block again, so the
+// press delay of plan R8 does not start again.
+export function alertPainter(doc: Document, area: HTMLElement, surface: AlertSurface): (alerts: AlertRecord[]) => void {
+  return areaPainter(area, (alerts: AlertRecord[]) => alerts.flatMap((record) => renderAlertRecord(doc, record, surface)));
+}
+
 // The oldest record of a surface by `opened_at`, and the count of records there (spec
 // 17.4, Stop, exit, and several prompts, item 3). A panel record shows only in the panel of
 // its window. Two records of one time keep the key order.
@@ -185,20 +208,43 @@ export function oldestOn(prompts: Prompts, surface: "panel" | "window", windowId
   return { record, queue: { position: 1, count: records.length } };
 }
 
-function renderPromptWindow(doc: Document, shown: Shown | null, close: () => void): HTMLElement[] {
-  if (shown === null) {
-    return [textElement(doc, "p", "This request ended."), button(doc, "Close", close)];
-  }
-  return [textElement(doc, "h1", "LBA"), renderPrompt(doc, shown.record, shown.queue)];
+interface WindowView {
+  alerts: AlertRecord[];
+  shown: Shown | null;
 }
 
-// The window builds its body again only when the shown record or its place changes, so a
-// write of the store that changes neither does not start the press delay again.
+// The alerts come after h1 "LBA" and before the prompt block, each with the help line of S4
+// (plan 6.1 and 6.2). With neither, the window shows that the request ended.
+function windowPainter(doc: Document, close: () => void): (view: WindowView) => void {
+  const [alertArea, promptArea] = [doc.createElement("div"), doc.createElement("div")];
+  const showAlerts = alertPainter(doc, alertArea, "window");
+  const showPrompt = areaPainter(promptArea, (shown: Shown | null) =>
+    shown === null ? [] : [renderPrompt(doc, shown.record, shown.queue)],
+  );
+  const showBody = areaPainter(doc.body, (open: boolean) =>
+    open
+      ? [textElement(doc, "h1", "LBA"), alertArea, promptArea]
+      : [textElement(doc, "p", "This request ended."), button(doc, "Close", close)],
+  );
+  return ({ alerts, shown }) => {
+    showBody(alerts.length > 0 || shown !== null);
+    showAlerts(alerts);
+    showPrompt(shown);
+  };
+}
+
+// The window builds the prompt block again only when the shown record or its place changes,
+// so a write of the store that changes neither does not start the press delay again. It
+// paints on a change of the prompts and of tab_safety (R11), and reads the clients for the
+// names of the alerts.
 export async function bootPromptWindow(doc: Document, close: () => void): Promise<void> {
-  const key = STORAGE_KEYS.prompts;
-  const show = areaPainter(doc.body, (shown: Shown | null) => renderPromptWindow(doc, shown, close));
-  await paintOnChange([key], async () => {
-    const prompts = ((await chrome.storage.session.get(key))[key] ?? {}) as Prompts;
-    show(oldestOn(prompts, "window"));
+  const keys = [STORAGE_KEYS.prompts, STORAGE_KEYS.tabSafety];
+  const show = windowPainter(doc, close);
+  await paintOnChange(keys, async () => {
+    const items = await chrome.storage.session.get([...keys, STORAGE_KEYS.clients]);
+    const prompts = (items[STORAGE_KEYS.prompts] ?? {}) as Prompts;
+    const entries = (items[STORAGE_KEYS.tabSafety] ?? {}) as Record<string, TabSafety>;
+    const clients = (items[STORAGE_KEYS.clients] ?? {}) as Clients;
+    show({ alerts: alertRecords(entries, clients, "window"), shown: oldestOn(prompts, "window") });
   });
 }
