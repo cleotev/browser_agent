@@ -18,6 +18,7 @@
 import { blockedError } from "./checks/block.js";
 import { endForBlock } from "./dispatch.js";
 import { type BlockItem, blockEntries, hostParts } from "./lists.js";
+import { IPV4 } from "./site_key.js";
 import { STORAGE_KEYS, getTabSets } from "./store.js";
 
 type Rule = chrome.declarativeNetRequest.Rule;
@@ -27,8 +28,6 @@ type Condition = chrome.declarativeNetRequest.RuleCondition;
 // names the agent tab and the blocked URL with this error.
 export const BLOCKED_BY_CLIENT = "net::ERR_BLOCKED_BY_CLIENT";
 
-// The URL parser writes each IPv4 form in this form, and an IPv6 host has its brackets.
-const IPV4 = /^\d+\.\d+\.\d+\.\d+$/;
 const UNRESERVED = /^[A-Za-z0-9._~-]$/;
 // The characters that a rule path keeps as they are. `*`, `^`, and `|` have a meaning in a
 // urlFilter, and Chrome can write each other character of a path as an escape.
@@ -46,7 +45,8 @@ export function rulePath(path: string): string {
   const parsed = new URL(`http://h${path}`).pathname;
   let out = "";
   for (let i = 0; i < parsed.length; ) {
-    const char = parsed[i] === "%" && HEX.test(parsed.slice(i + 1, i + 3)) ? String.fromCharCode(parseInt(parsed.slice(i + 1, i + 3), 16)) : null;
+    const hex = parsed.slice(i + 1, i + 3);
+    const char = parsed[i] === "%" && HEX.test(hex) ? String.fromCharCode(parseInt(hex, 16)) : null;
     if (char !== null && UNRESERVED.test(char)) {
       out += char;
       i += 3;
@@ -60,7 +60,8 @@ export function rulePath(path: string): string {
   return out;
 }
 
-// The urlFilter conditions of an entry with a port or a path.
+// The urlFilter conditions of an entry with a port or a path. An IP host (IPv4 in the form of
+// the URL parser, or IPv6 in brackets) has no form with a dot.
 function filtersOf(name: string, port: string, path: string | undefined): Condition[] {
   const names = name.startsWith("[") || IPV4.test(name) ? [name] : [name, `${name}.`];
   const ports = port !== "" ? [`:${port}`] : path === undefined ? [""] : ["", ":*"];
@@ -70,8 +71,7 @@ function filtersOf(name: string, port: string, path: string | undefined): Condit
 }
 
 // The rules of the entries for the agent tab ids, with the ids 1 to n. With no tab, or no
-// entry, there is no rule. Chrome takes at most MAX_NUMBER_OF_SESSION_RULES session rules, and
-// a call over it changes nothing, so the rules past the limit go, and the call logs it.
+// entry, there is no rule.
 export function rulesOf(entries: readonly BlockItem[], tabIds: readonly number[]): Rule[] {
   if (tabIds.length === 0) return [];
   const domains = new Set<string>();
@@ -93,6 +93,8 @@ export function rulesOf(entries: readonly BlockItem[], tabIds: readonly number[]
   }));
 }
 
+// Chrome takes at most MAX_NUMBER_OF_SESSION_RULES session rules, and an update over it changes
+// nothing, so the rules past the limit go, and the write logs it.
 function limited(rules: Rule[]): Rule[] {
   const limit = chrome.declarativeNetRequest.MAX_NUMBER_OF_SESSION_RULES;
   if (rules.length <= limit) return rules;
@@ -102,14 +104,16 @@ function limited(rules: Rule[]): Rule[] {
 
 // One write: the agent tab ids of each set, the entries, and the old rules are read in it, and
 // one updateSessionRules removes each old rule and adds the new ones. Chrome changes all rules
-// or none, so a failed call is logged, and the next rebuild writes each entry again.
+// or none, so a failed call is logged, and the next rebuild writes each entry again. Rules that
+// equal the old ones write nothing, as the second rebuild of a tab_open (its own and the one of
+// the tab_sets change).
 async function writeRules(): Promise<void> {
   try {
     const sets = await getTabSets();
     const tabIds = [...new Set(Object.values(sets).flat())].sort((a, b) => a - b);
     const rules = limited(rulesOf(blockEntries(), tabIds));
     const old = await chrome.declarativeNetRequest.getSessionRules();
-    if (old.length === 0 && rules.length === 0) return;
+    if (JSON.stringify(old) === JSON.stringify(rules)) return;
     await chrome.declarativeNetRequest.updateSessionRules({ removeRuleIds: old.map(({ id }) => id), addRules: rules });
   } catch (thrown) {
     console.error(thrown);

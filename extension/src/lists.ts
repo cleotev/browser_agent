@@ -11,7 +11,7 @@
 // at the end of the host name is dropped, the rule of siteKey (#251). The percent escapes of a
 // path are decoded before a match. So another spelling of a listed site does not pass.
 
-import { runHook } from "./dispatch.js";
+import { objectOf, runHook } from "./dispatch.js";
 import type { Category, ErrorSource, ListSource, Lists } from "./proto.js";
 import { CATEGORIES, LIST_SOURCES } from "./proto.js";
 
@@ -46,10 +46,6 @@ interface Entry {
 }
 let entries: Entry[] | null = null;
 
-function isObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function isText(value: unknown): value is string {
   return typeof value === "string" && value !== "";
 }
@@ -60,6 +56,11 @@ function isSource(value: unknown): value is ListSource {
 
 function isCategory(value: unknown): value is Category {
   return CATEGORIES.includes(value as Category);
+}
+
+// One dot at the end of a host name goes, the rule of siteKey (#251).
+function withoutEndDot(name: string): string {
+  return name.endsWith(".") ? name.slice(0, -1) : name;
 }
 
 // The host name and the port of a host in the one form, as the URL parser gives them. The name
@@ -86,7 +87,7 @@ export function hostForm(text: string): string | null {
   }
   const { hostname, pathname, search, hash, username, password } = parsed;
   if (pathname !== "/" || search !== "" || hash !== "" || username !== "" || password !== "") return null;
-  const name = hostname.endsWith(".") ? hostname.slice(0, -1) : hostname;
+  const name = withoutEndDot(hostname);
   if (name === "" || name.split(".").includes("")) return null;
   const port = parsed.port === "443" ? "" : parsed.port; // The parser drops 80 itself.
   return port === "" ? name : `${name}:${port}`;
@@ -114,11 +115,12 @@ type ListBlockItem = ClientLists["block"][number];
 // A block item of the hello or of setCategoryBlocks in the one form, or null. Its source is
 // `user` or `organization`: no built-in entry is on the wire.
 function blockItem(value: unknown): ListBlockItem | null {
-  if (!isObject(value) || !isSource(value.source) || typeof value.host !== "string") return null;
-  const host = hostForm(value.host);
+  const { host: text, path, source } = objectOf(value);
+  if (!isSource(source) || typeof text !== "string") return null;
+  const host = hostForm(text);
   if (host === null) return null;
-  if (value.path === undefined) return { host, source: value.source };
-  return typeof value.path === "string" && pathOk(value.path) ? { host, path: value.path, source: value.source } : null;
+  if (path === undefined) return { host, source };
+  return typeof path === "string" && pathOk(path) ? { host, path, source } : null;
 }
 
 // Each item of a list that has the right form, the others left out, as a bad profile is
@@ -133,8 +135,9 @@ function itemsOf<T>(value: unknown, item: (entry: unknown) => T | null): T[] {
 
 function textItem<K extends string>(key: K) {
   return (entry: unknown): ({ [P in K]: string } & { source: ListSource }) | null => {
-    if (!isObject(entry) || !isSource(entry.source) || !isText(entry[key])) return null;
-    return { [key]: entry[key], source: entry.source } as { [P in K]: string } & { source: ListSource };
+    const { [key]: text, source } = objectOf(entry);
+    if (!isSource(source) || !isText(text)) return null;
+    return { [key]: text, source } as { [P in K]: string } & { source: ListSource };
   };
 }
 
@@ -142,19 +145,20 @@ function textItem<K extends string>(key: K) {
 // optional port, the form of a site key (`mybank.example`, `localhost:8765`), and it gets the
 // parse of a host, so #262 can compare it with the site key of a page.
 export function listsForm(value: unknown): ClientLists {
-  const lists = isObject(value) ? value : {};
+  const lists = objectOf(value);
   return {
     block: itemsOf(lists.block, blockItem),
     names: itemsOf(lists.names, textItem("text")),
     autocomplete: itemsOf(lists.autocomplete, textItem("value")),
     paths: itemsOf(lists.paths, textItem("segment")),
-    block_categories: itemsOf(lists.block_categories, (entry) =>
-      isObject(entry) && isSource(entry.source) && isCategory(entry.category) ? { category: entry.category, source: entry.source } : null,
-    ),
+    block_categories: itemsOf(lists.block_categories, (entry) => {
+      const { category, source } = objectOf(entry);
+      return isSource(source) && isCategory(category) ? { category, source } : null;
+    }),
     category_sites: itemsOf(lists.category_sites, (entry) => {
-      if (!isObject(entry) || !isSource(entry.source) || !isCategory(entry.category) || typeof entry.site !== "string") return null;
-      const site = hostForm(entry.site);
-      return site === null ? null : { category: entry.category, site, source: entry.source };
+      const { category, site: text, source } = objectOf(entry);
+      const site = typeof text === "string" ? hostForm(text) : null;
+      return isSource(source) && isCategory(category) && site !== null ? { category, site, source } : null;
     }),
   };
 }
@@ -268,7 +272,7 @@ export function blockOf(url: string): ErrorSource | null {
     return null;
   }
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
-  const host = parsed.hostname.endsWith(".") ? parsed.hostname.slice(0, -1) : parsed.hostname;
+  const host = withoutEndDot(parsed.hostname);
   const path = decoded(parsed.pathname);
   let found: ErrorSource | null = null;
   for (const { name, port, prefix, source } of matchEntries()) {

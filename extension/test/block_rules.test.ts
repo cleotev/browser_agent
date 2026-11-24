@@ -154,6 +154,17 @@ test("after a tab joins an agent set the session rules block main_frame for its 
   assert.deepEqual(stored(env), []);
 });
 
+test("a tab_open writes the rules once: the rebuild of the tab_sets change and its own find the same rules", async (t) => {
+  const env = await bootWorker(t);
+  await sayLists(env, { block: [entry("blocked.example")] });
+  assert.deepEqual(env.chrome.declarativeNetRequest.updates, [], "no tab and no old rule write nothing");
+
+  await openBlank(env, "open");
+  await flush();
+
+  assert.equal(env.chrome.declarativeNetRequest.updates.length, 1);
+});
+
 test("the rules hold each tab of each client, and a list change writes them again", async (t) => {
   const env = await bootWorker(t);
   await sayHello(env, "hermes");

@@ -48,7 +48,7 @@ export function registrableDomain(host: string): string | null {
   return suffix === 0 ? null : names[suffix - 1];
 }
 
-const IPV4 = /^\d+\.\d+\.\d+\.\d+$/; // The URL parser writes each IPv4 form in this form.
+export const IPV4 = /^\d+\.\d+\.\d+\.\d+$/; // The URL parser writes each IPv4 form in this form.
 
 // null for a text that does not parse, for a scheme other than http and https, and for
 // a host with an empty label. An IP address, a name with one label, and a name under
