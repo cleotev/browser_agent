@@ -121,6 +121,17 @@ test("a form with no action, an empty action, and a `form` attribute that names 
   assert.deepEqual((await read(env, 20)).form.autocomplete, ["section-a", "cc-number"], "the fields that name another form are not in it");
 });
 
+test("a `form` attribute names the first element with that id, so an earlier element that is not a FORM gives no form", async (t) => {
+  const docs = { top: cardDoc() };
+  const env = await bootTarget(t, docs, { top: cardTree() });
+  const doc = cardDoc();
+  doc.nodes[0] = { ...doc.nodes[0], kids: [5, 3, 30, 31] };
+  doc.nodes.push({ backend: 5, name: "DIV", attrs: { id: "card" } });
+  docs.top = doc;
+  assert.equal((await read(env, 31)).form, undefined, "the first element with the id is a DIV");
+  assert.equal((await read(env, 20)).form.submit, true, "a control inside the FORM keeps its form");
+});
+
 // A link page: "Cart" (e1, A 10 with a span 11), an A with no href (12) around a span (13), and a
 // span (16) in the shadow root (15) of a host (14) inside a FORM (17).
 function linkDoc(base?: string): FakeDoc {

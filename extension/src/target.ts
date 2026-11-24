@@ -169,7 +169,7 @@ function isSubmit(doc: SnapshotDoc, index: number): boolean {
 }
 
 // The forms of a document: the nearest FORM of each node, itself included, in one pass over
-// the page order, and each FORM by its id, the first one in page order.
+// the page order, and the first element of each id in page order, a FORM or not.
 class FormMap {
   readonly #doc: SnapshotDoc;
   readonly #above: Int32Array;
@@ -179,10 +179,10 @@ class FormMap {
     this.#doc = doc;
     this.#above = new Int32Array(doc.backends.length).fill(-1);
     for (let index = 0; index < doc.backends.length; index++) {
+      const id = doc.attribute(index, "id");
+      if (id !== undefined && id !== "" && !this.#byId.has(id)) this.#byId.set(id, index);
       if (doc.tag(index) === "FORM") {
         this.#above[index] = index;
-        const id = doc.attribute(index, "id");
-        if (id !== undefined && id !== "" && !this.#byId.has(id)) this.#byId.set(id, index);
       } else if (!doc.endsTree(index)) {
         const parent = doc.parent(index);
         this.#above[index] = parent < 0 ? -1 : this.#above[parent];
@@ -195,12 +195,14 @@ class FormMap {
     return this.#above[index] ?? -1;
   }
 
-  // The form that owns a control: the form that its `form` attribute names (no form when the
-  // attribute names none), else its nearest FORM parent (HTML, from general knowledge).
+  // The form that owns a control: the form that its `form` attribute names, else its nearest
+  // FORM parent. The attribute names the first element with that id, and when that element
+  // is not a FORM, or there is none, the control has no form (HTML, from general knowledge).
   owner(index: number): number {
     const id = this.#doc.attribute(index, "form");
     if (id === undefined || !CONTROLS.has(this.#doc.tag(index))) return this.above(index);
-    return this.#byId.get(id) ?? -1;
+    const named = this.#byId.get(id);
+    return named !== undefined && this.#doc.tag(named) === "FORM" ? named : -1;
   }
 }
 
