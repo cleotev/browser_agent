@@ -33,11 +33,14 @@ type helloFields struct {
 // pairing file and Local State.
 //
 // A hello that is too large with the policy lists goes out with the organization
-// items alone, and the user file then shows too_large. A hello that is too large
-// with those goes out with empty lists, and the organization file shows too_large
-// too (spec 17.4, Policy files, item 7; dropLists). Two files at the limits fit in
-// a hello, so this is for a hello that the other fields make large too, such as a
-// long profile list. A hello that is too large with empty lists is still lost.
+// items alone, and the user file then shows too_large if it had rules. A hello
+// that is too large with those goes out with empty lists, and the organization
+// file shows too_large too (spec 17.4, Policy files, item 7; dropLists). Two files
+// at the limits fit in a hello, so this is for a hello that the other fields make
+// large too, such as a long profile list. A hello that is too large with empty
+// lists is still lost, and then no list drops: the drop would not save it, and it
+// would switch the rules off until the daemon ends, also for a later hello that
+// fits with them.
 func (d *Daemon) sendHello(l *link) {
 	l.helloMu.Lock()
 	defer l.helloMu.Unlock()
@@ -60,18 +63,20 @@ func (d *Daemon) sendHello(l *link) {
 		lists:    d.policyNow().lists,
 	}
 	m, err := d.seal(helloEnvelope(f))
-	for errors.Is(err, proto.ErrWriteTooLarge) {
-		// The lists are also new if the worker of another link dropped items first.
-		lists, dropped := d.dropLists(f.lists)
-		if dropped != "" {
-			d.logf("link %d: hello: too large with the policy lists, so the %s lists go out empty", l.seq, dropped)
-			d.SendHello() // The other links get the new lists too.
+	if errors.Is(err, proto.ErrWriteTooLarge) && d.sealsWithNoList(f) {
+		for errors.Is(err, proto.ErrWriteTooLarge) {
+			// The lists are also new if the worker of another link dropped items first.
+			lists, dropped := d.dropLists(f.lists)
+			if dropped != "" {
+				d.logf("link %d: hello: too large with the policy lists, so the %s lists go out empty", l.seq, dropped)
+				d.SendHello() // The other links get the new lists too.
+			}
+			if bytes.Equal(lists, f.lists) {
+				break // No item is left to drop.
+			}
+			f.lists = lists
+			m, err = d.seal(helloEnvelope(f))
 		}
-		if bytes.Equal(lists, f.lists) {
-			break // No item is left to drop.
-		}
-		f.lists = lists
-		m, err = d.seal(helloEnvelope(f))
 	}
 	if err != nil {
 		d.logf("link %d: hello: %v", l.seq, err)
@@ -88,6 +93,14 @@ func (d *Daemon) sendHello(l *link) {
 	l.helloOwed = true
 	d.mu.Unlock()
 	d.logf("link %d: hello: the queue is full, so the hello waits for a ping answer", l.seq)
+}
+
+// sealsWithNoList reports whether the hello of f seals with lists that have no
+// item, so a drop of the policy lists can save it.
+func (d *Daemon) sealsWithNoList(f helloFields) bool {
+	f.lists = noLists
+	_, err := d.seal(helloEnvelope(f))
+	return err == nil
 }
 
 // profileList returns the profiles of Local State, sorted by directory. A failure,

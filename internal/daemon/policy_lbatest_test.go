@@ -202,9 +202,16 @@ var quotesText = "## Ask names\n" + strings.Repeat("- "+strings.Repeat(`"`, poli
 // (TestHelloAtLimitsSeals), so the profile list adds the rest.
 func writeLongLocalState(t *testing.T) {
 	t.Helper()
+	writeProfiles(t, 5000)
+}
+
+// writeProfiles writes a Local State with the profile Default and n more, each
+// with a name of 100 bytes.
+func writeProfiles(t *testing.T, n int) {
+	t.Helper()
 	var state strings.Builder
 	state.WriteString(`{"profile":{"info_cache":{"Default":{"name":"Home"}`)
-	for i := range 5000 {
+	for i := range n {
 		fmt.Fprintf(&state, `,"Profile %d":{"name":%q}`, i, strings.Repeat("n", 100))
 	}
 	state.WriteString(`}}}`)
@@ -306,6 +313,40 @@ func TestHelloTooLargeDropsUserListsFirst(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestHelloTooLargeWithNoListDropsNothing: a profile list that makes the hello too
+// large alone loses the hello, and no list drops, because a drop would not save
+// it. So a user who makes Local State long for a moment does not switch off the
+// organization rules: once Local State is short again, the next hello carries the
+// items of both files, and the status is as it was read.
+func TestHelloTooLargeWithNoListDropsNothing(t *testing.T) {
+	h := startDaemon(t, daemonOpts{before: func(string) { writeProfiles(t, 9000) }})
+	h.mu.Lock()
+	h.policy = newPolicyState(policy.Parse([]byte("## Block\n- mine.example\n"), proto.SourceUser),
+		policy.Parse([]byte("## Block\n- org.example\n"), proto.SourceOrganization))
+	h.mu.Unlock()
+	want := h.policyNow()
+	f := h.dial(t)
+	f.hello(t, proto.ProtocolVersion)
+	status := f.nextStatus(t) // The hello is lost, so the inner browser_status comes first.
+	if got := h.policyNow(); string(got.lists) != string(want.lists) || got.status != want.status {
+		t.Errorf("after the lost hello: lists = %s, status = %+v", got.lists, got.status)
+	}
+
+	writeProfiles(t, 0)
+	f.sendStatus(t, status.ID, "b1") // The status answer sends the hello again.
+	lists := listsOf(t, f.nextHello(t, "the hello after Local State is short"))
+	wantBlock := []proto.BlockItem{{Host: "mine.example", Source: proto.SourceUser}, {Host: "org.example", Source: proto.SourceOrganization}}
+	if !slices.Equal(lists.Block, wantBlock) {
+		t.Errorf("block = %+v, want %+v", lists.Block, wantBlock)
+	}
+	if got := h.policyNow().status; got != want.status {
+		t.Errorf("status = %+v, want %+v", got, want.status)
+	}
+	if log := h.stderr.String(); strings.Contains(log, "go out empty") || !strings.Contains(log, proto.ErrWriteTooLarge.Error()) {
+		t.Errorf("log = %q", log)
 	}
 }
 

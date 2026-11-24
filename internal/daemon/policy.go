@@ -76,6 +76,9 @@ func (d *Daemon) policyNow() policyState {
 	return d.policy
 }
 
+// noLists is the lists object with no item: all six keys, each [].
+var noLists = encodeLists(policy.File{}, policy.File{})
+
 // encodeLists returns the lists object of a hello with the items of these two
 // files.
 func encodeLists(user, organization policy.File) json.RawMessage {
@@ -98,18 +101,16 @@ func (d *Daemon) dropLists(tried json.RawMessage) (json.RawMessage, string) {
 	if !bytes.Equal(p.lists, tried) {
 		return p.lists, ""
 	}
-	s, dropped := &p.status, ""
+	s := &p.status
 	switch {
 	case s.UserRules > 0:
 		s.User, s.UserRules, s.UserSkipped = policy.StatusTooLarge, 0, 0
-		dropped = "user"
+		p.lists = encodeLists(policy.File{}, policy.File{Lists: p.organization})
+		return p.lists, "user"
 	case s.OrganizationRules > 0:
 		s.Organization, s.OrganizationRules, s.OrganizationSkipped = policy.StatusTooLarge, 0, 0
-		p.organization = proto.Lists{}
-		dropped = "organization"
-	default:
-		return tried, ""
+		p.lists, p.organization = noLists, proto.Lists{}
+		return p.lists, "organization"
 	}
-	p.lists = encodeLists(policy.File{}, policy.File{Lists: p.organization})
-	return p.lists, dropped
+	return tried, ""
 }
