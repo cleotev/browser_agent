@@ -22,6 +22,7 @@ export type FakeNode = {
   shadow?: number; // The backend id of the shadow root of a host (a node named "#document-fragment").
   slotted?: number[]; // The backend ids that a SLOT holds (`distributedNodes`).
   frameId?: string; // A frame owner.
+  inFrame?: string; // The frame that DOM.getNodeForLocation names for the node, FRAME by default.
   // The backend of the scroll box that clips the node: the scrollTop of that box moves
   // the node up, and a hit needs a point in the box too.
   scroller?: number;
@@ -110,7 +111,7 @@ export function fakePage(chrome: FakeChrome, docs: Record<string, FakeDoc>, opti
         (node.scroller === undefined || contains(nodeOf(doc, node.scroller).box!, x, y)),
     );
     if (hit === undefined) throw chromeFailure("No node found at given location", "json");
-    return { backendNodeId: hit.backend, frameId: "FRAME" };
+    return { backendNodeId: hit.backend, frameId: hit.inFrame ?? "FRAME" };
   });
 
   results.set("DOM.describeNode", ({ sessionId }: any, { backendNodeId, depth = 1 }: any) => {

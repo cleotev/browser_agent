@@ -10,7 +10,7 @@ import type { CdpSession } from "../cdp.js";
 import { withCall } from "../cdp.js";
 import { detachedError, isNoDialog, noDialogError, staleSessionError } from "../cdp_errors.js";
 import { need } from "../checks/pipeline.js";
-import { frameSite, landedOk } from "../checks/site.js";
+import { frameSite, grantedSite, landedOk } from "../checks/site.js";
 import { dialogClosed, dialogOf, keepReply, raceDialog, takeReply } from "../dialog.js";
 import type { ToolCall, ToolHandler } from "../dispatch.js";
 import { ToolError, text } from "../dispatch.js";
@@ -163,11 +163,37 @@ async function refTarget(call: ToolCall, ref: string): Promise<RefTarget> {
 }
 
 // A point in CSS pixels of the viewport: the viewport check, the hit test, and the
-// checks of the frame there (spec 17.3, Click, record item 12). It gives the hit node.
+// checks of the frame there (spec 17.3, Click, record item 12). A same-process frame has
+// no session of its own, so the frame that the hit test names gets the frame site too
+// (spec 17.4, Site permission, item 11 (8)). It gives the hit node.
 async function guardPoint(session: CdpSession, call: ToolCall, point: Point, view?: Viewport): Promise<NodeRef> {
-  const hit = await aimPoint(session, call.args.tab_id as number, point, view);
+  const tabId = call.args.tab_id as number;
+  const hit = await aimPoint(session, tabId, point, view);
   await checkSession(call, hit.sessionId);
+  if (hit.frameId !== undefined) await need(call, await frameSite(tabId, hit.frameId));
   return hit;
+}
+
+// A wheel step of a scroll by dx and dy after the first: the checks of the point again, with
+// no new prompt, because wheel steps went out already, and a resend after an answer would
+// scroll again. False when a frame under the point is on a site with no answer and no grant
+// of this call: the scroll ends before the step, and the next scroll asks at its first step
+// (spec 17.4, Site permission, item 11 (9)).
+async function wheelGoesOn(session: CdpSession, call: ToolCall, at: Point): Promise<boolean> {
+  const tabId = call.args.tab_id as number;
+  const hit = await aimPoint(session, tabId, at);
+  const frames = hit.frameId === undefined ? [] : [hit.frameId];
+  if (hit.sessionId !== undefined) {
+    const frame = frameSession(tabId, hit.sessionId);
+    if (frame === undefined) throw new ToolError(staleSessionError());
+    guardFrame(tabId, frame.frameId);
+    frames.push(frame.frameId);
+  }
+  for (const frameId of frames) {
+    const verdict = await frameSite(tabId, frameId);
+    if (verdict !== null && "ask" in verdict && !grantedSite(call, verdict.ask.part)) return false;
+  }
+  return true;
 }
 
 export async function aimOf(call: ToolCall): Promise<Aim> {
@@ -467,7 +493,7 @@ const scrollAction: ActStep = async (session, call) => {
     for (const [index, [deltaX, deltaY]] of wheelSteps(dx, dy).entries()) {
       if (index > 0 && hasFrameSessions(tabId)) {
         await sleep(WHEEL_PAUSE_MS);
-        await guardPoint(session, call, at);
+        if (!(await wheelGoesOn(session, call, at))) break;
       }
       await wheelAt(session, tabId, at, deltaX, deltaY);
     }

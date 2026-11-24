@@ -1301,6 +1301,39 @@ test("read_page sends only Accessibility.getFullAXTree after the first-attach co
   assert.deepEqual(others, [...FIRST_ATTACH, ...FIRST_ATTACH, ...FIRST_ATTACH], "the attach of the top, s1, and s2");
 });
 
+// --- The site of the page that was read (#252; spec 17.4, Site permission, item 11 (7))
+
+// The tree read finds the tab on `url`, as after a redirect that committed after the step
+// site of the checks.
+function landOnRead(env: Env, url: string) {
+  useTrees(env, {
+    top: () => {
+      env.chrome.tabs.state.set(TAB, { ...env.chrome.tabs.state.get(TAB)!, url });
+      return root(...buttons("Private"));
+    },
+  });
+}
+
+test("a read that finds its tab on a site with no answer after the read asks for that site and gives no content", async (t) => {
+  const env = await bootRead(t);
+  landOnRead(env, "http://localhost:9001/mail.html");
+
+  const response = await readPage(env, "landed");
+
+  assert.equal(response.ok, false);
+  assert.deepEqual({ ...response.prompt, id: "id" }, { id: "id", kind: "site", rules: ["site"], source: "builtin", site: "localhost:9001" });
+  assert.equal(JSON.stringify(response).includes("Private"), false);
+  assert.equal(env.mods.tree.tableOf(TAB), undefined, "no tree of that site is stored");
+});
+
+test("a read that finds its tab on a site with a saved answer after the read gives its items", async (t) => {
+  const env = await bootRead(t);
+  await env.mods.permStore.saveSite("localhost:9001", "session");
+  landOnRead(env, "http://localhost:9001/mail.html");
+
+  assert.deepEqual(refsOf(await itemsOf(env, "landed")), ["e1"]);
+});
+
 // --- Races (spec 17.3, Refs, record item 8)
 
 test("a read_page that outlives a reset writes nothing into the new link", async (t) => {

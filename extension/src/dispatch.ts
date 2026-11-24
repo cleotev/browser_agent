@@ -27,8 +27,8 @@ export const CALL_LIMIT_MS = 30_000;
 export const RETRY_FIX = "Call the tool again. If it fails again, tell the user.";
 export const TIMEOUT_FIX = "Call the tool again. If it times out again, tell the user.";
 // The fixes of dialog_open (spec 17.3, Dialogs, items 4, 6, and 7). act dialog answers
-// on a local page whose site has a saved answer (D25). Else the person answers (item 4). A mark
-// (items 7 and 9) needs the person too, and the side panel names its tab (#223). A fix
+// on a local page whose site has a saved answer (D25). Else the person answers (item 4).
+// A mark (items 7 and 9) needs the person too, and the side panel names its tab (#223). A fix
 // holds no page text, so it does not give the title. `navigate` is for a navigate that
 // meets a beforeunload dialog.
 interface DialogFixes {

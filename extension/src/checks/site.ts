@@ -93,8 +93,9 @@ export function siteOfFrame(tabId: number, frameId: string): string | null {
 
 // The frame site of a target (D22): null when the frame is on the top site, when the walk of
 // siteOfFrame finds no site key, or when its site has a saved answer, else the ask of the
-// frame site with the top site in `show`. So a call asks first for the top site, in the pipeline, and then for the frame
-// site, each in its own prompt. A grant of the call for the frame site lets `need` pass.
+// frame site with the top site in `show`. So a call asks first for the top site, in the
+// pipeline, and then for the frame site, each in its own prompt. A grant of the call for the
+// frame site lets `need` pass.
 export async function frameSite(tabId: number, frameId: string): Promise<Verdict> {
   const site = siteOfFrame(tabId, frameId);
   if (site === null) return null;
@@ -103,11 +104,31 @@ export async function frameSite(tabId: number, frameId: string): Promise<Verdict
   return askFor(site, top === null ? {} : { top_site: top });
 }
 
-// The rule for the site where a call lands (R6): true when the tab URL has no site key, when
-// its site has a saved answer, or when the call used a site grant for that site. A result
-// shows content of the page only when this is true.
-export async function landedOk(call: ToolCall, tabId: number): Promise<boolean> {
-  const site = await topSite(tabId);
-  if (site === null || (await answerOf(site)) !== null) return true;
+// A site that this call passed on a grant.
+export function grantedSite(call: ToolCall, site: string): boolean {
   return (call.grants ?? []).some((grant) => grant.kind === "site" && grant.site === site);
+}
+
+// The site of the tab now when it has no saved answer and no grant of this call, else null.
+async function unansweredTop(call: ToolCall, tabId: number): Promise<string | null> {
+  const site = await topSite(tabId);
+  if (site === null || grantedSite(call, site) || (await answerOf(site)) !== null) return null;
+  return site;
+}
+
+// The rule for the site where a call lands (R6): true when the tab URL has no site key, when
+// its site has a saved answer, or when the call used a site grant for that site. An act
+// result shows content of the page only when this is true.
+export async function landedOk(call: ToolCall, tabId: number): Promise<boolean> {
+  return (await unansweredTop(call, tabId)) === null;
+}
+
+// The same rule for a read, after it read the page: a navigation that committed after the
+// step `site`, as a redirect, can put the tab on another site, and then the read asks for
+// that site and gives no content. A tool with no gate gets no ask. A handler turns the
+// verdict into a throw with `need`.
+export async function landedSite(call: ToolCall, tabId: number): Promise<Verdict> {
+  if (!checksTop(call)) return null;
+  const site = await unansweredTop(call, tabId);
+  return site === null ? null : { ask: siteAsk(site) };
 }

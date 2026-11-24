@@ -9,6 +9,8 @@
 
 import { type CdpSession, withCall } from "../cdp.js";
 import { staleRefError, staleSessionError } from "../cdp_errors.js";
+import { need } from "../checks/pipeline.js";
+import { landedSite } from "../checks/site.js";
 import type { ToolCall, ToolHandler } from "../dispatch.js";
 import { dialogOpenError, text, ToolError } from "../dispatch.js";
 import { boxOf } from "../locate.js";
@@ -97,6 +99,8 @@ export const waitFor: ToolHandler = (call) =>
       return { polled, waited: Math.max(0, Date.now() - start) }; // A clock set back gives 0.
     });
     if ("dialog" in polled) throw await dialogOpenError(call, tabId, polled.dialog);
+    // The site of the page that was read (spec 17.4, Site permission, item 11 (7)).
+    await need(call, await landedSite(call, tabId));
     const page = await loadedPage(call.client, tabId);
     const table = commitTree(tabId, keptOf(polled.last));
     return { tab_id: tabId, page, result: { met: polled.met, waited_ms: waited, generation: table.generation } };

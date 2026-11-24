@@ -2,6 +2,8 @@
 // Results, item 1). The daemon checks `filter`, `max_items`, and the type of `cursor`.
 
 import { withCall } from "../cdp.js";
+import { need } from "../checks/pipeline.js";
+import { landedSite } from "../checks/site.js";
 import type { ToolHandler } from "../dispatch.js";
 import { ToolError } from "../dispatch.js";
 import { loadedPage } from "../tab_read.js";
@@ -44,6 +46,8 @@ export const readPage: ToolHandler = (call) =>
     const maxItems = (call.args.max_items as number | undefined) ?? DEFAULT_MAX_ITEMS;
     const cursor = cursorOf(call.args.cursor as string | undefined); // Before any send.
     const read = await readTree(session, tabId);
+    // The site of the page that was read (spec 17.4, Site permission, item 11 (7)).
+    await need(call, await landedSite(call, tabId));
     const page = await loadedPage(call.client, tabId);
     const table = commitTree(tabId, read);
     if (cursor !== undefined && cursor.generation !== table.generation) {

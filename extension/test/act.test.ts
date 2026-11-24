@@ -771,6 +771,22 @@ test("a point that hits a frame of another loopback site asks for the frame site
   assert.deepEqual(sent(run, MOUSE), []);
 });
 
+test("a point on a node of a same-process frame on another site key asks for that frame site, from the frame that the hit test names", async (t) => {
+  // 127.0.0.1 on another port is the same Chrome site, so the frame is in the top process.
+  const page = samePage();
+  nodeAt(page, 76).inFrame = "SAME";
+  const run = await bootAct(t, page, { sites: [TOP_SITE] });
+  await sameFrame(run, "http://127.0.0.1:8767/m2/frame_inner.html");
+
+  const asked = promptOf(await act(run, "point-1", { action: "click", point: { x: 300, y: 415 } }));
+  assert.equal(asked.site, "127.0.0.1:8767");
+  assert.deepEqual(sent(run, MOUSE), []);
+
+  await run.mods.permStore.saveSite("127.0.0.1:8767", "always");
+  assert.equal((await act(run, "point-2", { action: "click", point: { x: 300, y: 415 } })).ok, true);
+  assert.equal(presses(run).length, 2);
+});
+
 test("a read needs the top site only: read_page lists the items of a frame whose site has no answer", async (t) => {
   const run = await bootAct(t, framePage(), { sites: [TOP_SITE] });
   await attachFrame(run, "s1", FRAME_URL);
@@ -2719,6 +2735,27 @@ test("a wheel step that brings an example.com frame under the wheel point gives 
   assert.deepEqual(response.error, GUARD);
   assert.deepEqual(wheels(run), [[700, 50, 0, 120]]);
   assert.equal(sent(run, "DOM.getNodeForLocation").at(-1)?.sessionId, "s2");
+});
+
+test("a wheel step after the first that brings a frame of a site with no answer under the point ends the scroll there with no prompt, and with an answer the scroll goes on", async (t) => {
+  for (const [sites, steps] of [
+    [[TOP_SITE], 1],
+    [[TOP_SITE, FRAME_SITE], 3],
+  ] as const) {
+    await t.test(`${steps} steps`, async (t) => {
+      const page = framePage();
+      page.docs.s1.nodes.unshift({ backend: 59, box: [0, 0, 380, 280], name: "BODY" }); // A hit anywhere in the frame.
+      const run = await bootAct(t, page, { sites: [...sites], row: SCROLL_ROW });
+      await attachFrame(run, "s1", FRAME_URL);
+
+      // The frame is at y 200 to 500, so after the first step of 120 px it is under (300, 150).
+      const response = await act(run, "scroll", { action: "scroll", dy: 360, point: { x: 300, y: 150 } });
+
+      assert.equal(response.ok, true, JSON.stringify(response.error));
+      assert.equal(wheels(run).length, steps);
+      assert.deepEqual(records(run), [], "no prompt after a wheel went out");
+    });
+  }
 });
 
 test("HOP UC13 scroll with a ref that stays off screen sends 10 wheel steps, then DOM.scrollIntoViewIfNeeded, and the result has method fallback", async (t) => {

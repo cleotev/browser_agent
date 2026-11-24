@@ -3,6 +3,8 @@
 // and the paging below stays.
 
 import { type CdpSession, withCall } from "../cdp.js";
+import { need } from "../checks/pipeline.js";
+import { landedSite } from "../checks/site.js";
 import type { ToolHandler } from "../dispatch.js";
 import { advance, ToolError } from "../dispatch.js";
 import { loadedPage } from "../tab_read.js";
@@ -127,6 +129,8 @@ export const pageText: ToolHandler = (call) =>
     const { text, skippedEditable } = await readText(session, tabId);
     const start = advance(text, 0, offset);
     const end = advance(text, start, maxChars);
+    // The site of the page that was read (spec 17.4, Site permission, item 11 (7)).
+    await need(call, await landedSite(call, tabId));
     const page = await loadedPage(call.client, tabId);
     return {
       tab_id: tabId,
