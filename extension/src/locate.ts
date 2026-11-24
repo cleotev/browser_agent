@@ -467,6 +467,8 @@ async function coverOf(tabId: number, hit: NodeRef, described: DomNode): Promise
   const found = nodeOf(tabId, hit.sessionId, hit.backendNodeId);
   if (found === undefined) return { role: text(described.nodeName).toLowerCase(), name: "" };
   const { role, name, fields } = found;
+  // A node in no text field shows its name for any mask, so only one in a field reads the mask.
+  if (fields === undefined) return { role, name };
   return { role, name: shownName({ name, sessionId: hit.sessionId, fields }, await readMask(tabId)) };
 }
 

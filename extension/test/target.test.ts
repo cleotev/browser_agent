@@ -239,7 +239,7 @@ test("a node in a frame session reads the snapshot of that session, keys by the 
   const info = await read(env, 5, "s1");
 
   assert.deepEqual(snapshots(env).map(({ sessionId }: any) => sessionId), ["s1"]);
-  assert.deepEqual(info, { node: { frame: "S1", node: 5 }, name: "Sign up", role: "button", frameUrl: FRAME_URL });
+  assert.deepEqual(info, { node: { frame: "S1", node: 5 }, name: "Sign up", role: "button", sessionId: "s1", frameUrl: FRAME_URL });
 });
 
 // --- The keys (#256; spec 17.4, Protected actions, items 5, 9, and 15 (3); plan Q3). With `keys`

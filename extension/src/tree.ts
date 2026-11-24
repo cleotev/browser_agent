@@ -254,7 +254,10 @@ export function fieldsOf(nodes: readonly AXNode[]): (node: AXNode) => readonly n
   const byId = new Map(nodes.map((node) => [node.nodeId, node]));
   const below = new Map<string, readonly number[]>();
   // The list of the children of a node: the list of the node, with the node when it is a field.
+  // Most asks find the list of the parent known, so they allocate nothing.
   const listBelow = (node: AXNode): readonly number[] => {
+    const listed = below.get(node.nodeId);
+    if (listed !== undefined) return listed;
     // The node and its parents up to the first with a known list, or up to the root.
     const chain: AXNode[] = [];
     const seen = new Set<string>();

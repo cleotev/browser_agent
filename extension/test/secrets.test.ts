@@ -800,6 +800,11 @@ test("T7 the value of a type_secret, also of one that ended with a protected pro
 
 // --- #305: the count after a type change of the field (item 19 (1))
 
+const docNode = (run: Run, backend: number) => run.docs.top.nodes.find((entry) => entry.backend === backend)!;
+
+// The script of a show-password toggle: the password field (31) is a text field now.
+const toText = (run: Run) => void (docNode(run, 31).attrs = { type: "text" });
+
 test("#305 UC36 after two password fills, a page script turns the field into type=text and empties it, and a third fill into the same field gives secret_attempts for any key, with no key event, and the field stays empty", async (t) => {
   const run = await bootSecrets(t);
   assert.equal((await typeSecret(run, await refOf(run, "Password"), "Password")).ok, true);
@@ -810,8 +815,8 @@ test("#305 UC36 after two password fills, a page script turns the field into typ
   // field would end its mask (item 11).
   const ref = await refOf(run, "Password");
 
-  // The script of a show-password toggle, after a sign-in that failed and emptied the field.
-  run.docs.top.nodes.find(({ backend }) => backend === 31)!.attrs = { type: "text" };
+  // The toggle, after a sign-in that failed and emptied the field.
+  toText(run);
   run.fields.set(31, "");
   const keys = typedText(run);
 
@@ -831,7 +836,7 @@ test("#305 UC36 after two password fills, a page script turns the field into typ
 // names a heading by its content, and the box of the heading covers the button "Go" (70). The
 // heading is a child of the editor in the DOM too.
 function coverPage(run: Run) {
-  run.docs.top.nodes.find(({ backend }) => backend === 40)!.kids = [42];
+  docNode(run, 40).kids = [42];
   run.docs.top.nodes.push({ backend: 70, box: [600, 300, 80, 30], name: "BUTTON" }, { backend: 42, box: [550, 280, 300, 80], name: "H1" });
   run.trees.top = () => {
     const notes = run.fields.get(40) ?? "";
@@ -847,6 +852,14 @@ function coverPage(run: Run) {
 }
 
 const click = (run: Run, ref: string) => call(run, "act", { action: "click", ref, quiet_ms: 0 });
+
+// A type_secret of VALUE into the editor, then a read: the item of the heading that holds it.
+async function fillNotes(run: Run) {
+  assert.equal((await typeSecret(run, await refOf(run, "Notes"), "Username")).ok, true);
+  const heading = (await readItems(run)).find((item) => item.role === "heading");
+  assert.ok(heading, "the heading of the editor");
+  return heading;
+}
 
 test("#305 a click whose target is covered by a node in a masked field gives covered with the cover name ***, and the same cover in no masked field keeps its name", async (t) => {
   const run = await bootSecrets(t, { page: coverPage });
@@ -889,9 +902,7 @@ async function askOnHeading(run: Run, heading: string) {
 
 test("#305 an ask_each prompt on a node in a masked field shows *** as its name in the record, the window, and the panel, for the pipeline ask of a hover and the step ask of a click, and a node in no masked field keeps its name", async (t) => {
   const run = await bootSecrets(t, { page: coverPage });
-  assert.equal((await typeSecret(run, await refOf(run, "Notes"), "Username")).ok, true);
-  const items = await readItems(run);
-  const heading = items.find((item) => item.role === "heading");
+  const heading = await fillNotes(run);
   assert.equal(heading.name, "***", "read_page shows the heading in the field as ***");
 
   const { hoverShow, clickShow, windowTexts, panelTexts } = await askOnHeading(run, heading.ref);
@@ -903,14 +914,13 @@ test("#305 an ask_each prompt on a node in a masked field shows *** as its name 
   for (const texts of [windowTexts, panelTexts]) assert.equal(texts.join("\n").includes(VALUE), false);
   assert.deepEqual(commandsOf(run, "Input.dispatchMouseEvent"), [], "no mouse event before an allow");
 
-  promptOf(await call(run, "act", { action: "hover", ref: items.find((item) => item.name === "Go").ref, quiet_ms: 0 }));
+  promptOf(await call(run, "act", { action: "hover", ref: await refOf(run, "Go"), quiet_ms: 0 }));
   assert.deepEqual(records(run)[0].show, { action: "hover", name: "Go", ask_each_reason: "injection" }, "the name of a node in no field");
 });
 
 test("#305 a pattern that matches the name of a node in a masked field asks with the rule pattern, and the prompt shows *** as the name that matched", async (t) => {
   const run = await bootSecrets(t, { page: coverPage });
-  assert.equal((await typeSecret(run, await refOf(run, "Notes"), "Username")).ok, true);
-  const heading = (await readItems(run)).find((item) => item.role === "heading");
+  const heading = await fillNotes(run);
   await sayLists(run, { names: [{ text: VALUE.toLowerCase(), source: "organization" }] });
 
   const clicked = promptOf(await click(run, heading.ref));
@@ -947,14 +957,13 @@ test("#305 the names of a read of the page now carry the text fields above each 
 test("#305 CC5 after a fill of a toggled field, a cover in a masked field, and the ask_each prompts, no test value is in a frame on the native port, the window, the panel, a stored value, or a console line", async (t) => {
   const run = await bootSecrets(t, { page: coverPage });
   for (let fill = 0; fill < 2; fill++) assert.equal((await typeSecret(run, await refOf(run, "Password"), "Password")).ok, true);
-  const ref = (await readItems(run)).find((item) => item.name === "Password").ref;
-  run.docs.top.nodes.find(({ backend }) => backend === 31)!.attrs = { type: "text" };
+  const ref = await refOf(run, "Password");
+  toText(run);
   assert.deepEqual((await typeSecret(run, ref, "Password")).error, ATTEMPTS);
   assert.equal((await typeSecret(run, await refOf(run, "User name"), "Username", { site: SITE, value: USER })).ok, true);
-  assert.equal((await typeSecret(run, await refOf(run, "Notes"), "Username")).ok, true);
+  const heading = await fillNotes(run);
   assert.equal((await click(run, await refOf(run, "Go"))).error.code, "covered");
-  const heading = (await readItems(run)).find((item) => item.role === "heading").ref;
-  const { windowTexts, panelTexts } = await askOnHeading(run, heading);
+  const { windowTexts, panelTexts } = await askOnHeading(run, heading.ref);
 
   const holds = (value: unknown) => [VALUE, USER].some((secret) => JSON.stringify(value).includes(secret));
   // Each response goes out on the native port, and the daemon writes its audit line from it.

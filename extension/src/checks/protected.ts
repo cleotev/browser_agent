@@ -135,8 +135,8 @@ function showOf(call: ToolCall, target: TargetInfo, name: string): Record<string
 // `***` for a node in a masked field, and in each text field after a history move (spec 17.4,
 // Secrets, item 19 (2); #305). The rules match the name as the page gives it, so the mask changes
 // only what the person sees and what the prompt record holds.
-function shownOf(target: TargetInfo, sessionId: string | undefined, lists: RuleLists, mask: ReadMask): string {
-  return shownName({ name: matchedName(target, lists.names), sessionId, fields: target.fields }, mask);
+function shownOf(target: TargetInfo, lists: RuleLists, mask: ReadMask): string {
+  return shownName({ ...target, name: matchedName(target, lists.names) }, mask);
 }
 
 // The fields of a prompt with ask_each and no other rule (Q3): the action, the name of the node
@@ -185,9 +185,6 @@ export async function protectedVerdict(
   ]);
   const mode = hasHandlerStep(call) ? await modeOf(tabId, url, safety) : null;
   const targets = reads.flat();
-  // The targets of a node are in its session: the default button of a key is in the document of
-  // its field.
-  const sessions = new Map(reads.flatMap((infos, index) => infos.map((info) => [info, nodes[index].sessionId] as const)));
   for (const target of targets) {
     for (const link of targetUrls(target)) {
       const error = blockedError(link);
@@ -206,7 +203,7 @@ export async function protectedVerdict(
   const rules = [...matches, ...askEachRules(mode)];
   if (rules.length === 0) return null;
   const mask = maskOf(tabId, safety);
-  const shown = (target: TargetInfo): string => shownOf(target, sessions.get(target), lists, mask);
+  const shown = (target: TargetInfo): string => shownOf(target, lists, mask);
   if (first === undefined) {
     const name = targets[0] === undefined ? undefined : shown(targets[0]);
     return protectedAsk(askEachPart(tabId), rules, promptSite(url), withReason(modeShow(call, name), mode));

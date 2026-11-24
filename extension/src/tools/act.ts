@@ -438,7 +438,8 @@ const typeSecretAction: ActStep = async (session, call) => {
   const node = target.node!;
   return actOn(session, call, async () => {
     const password = await checkField(session, call, target, node, true);
-    const masked = await isMasked(tabId, node);
+    // A password field counts and takes a password key anyway, so only another field reads the mask.
+    const masked = !password && (await isMasked(tabId, node));
     if (passwordKey && !password && !masked) throw new ToolError(passwordKeyError());
     await target.aim(session);
     await maskNode(tabId, nodeKey(tabId, node.sessionId, node.backendNodeId));

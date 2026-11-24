@@ -48,15 +48,17 @@ export interface TargetNode extends NodeRef {
 // its own, else those of `parent`. `parent` is its nearest parent with a name in the source of
 // the names (D35), for a node with no name of its own and for each point: the rules run on the
 // hit node and on that parent, so an icon with its own name inside "Buy now" still asks.
-// `fields` are the text fields above the node in the source, else above `parent`, so a prompt
-// can show its name through the mask (#305); the parent is above the node, so a parent under a
-// masked field has the node under it too.
+// `fields` are the text fields above the node in the source, else above `parent`, and
+// `sessionId` the session of the node, so a prompt can show its name through the mask (#305).
+// The parent is above the node, so a parent under a masked field has the node under it too. The
+// fields of the node also mask the name of a parent that is outside the field, the safe side.
 export interface TargetInfo {
   node: NodeKey;
   parent?: { node: NodeKey; name: string };
   name: string;
   role: string;
   fields?: readonly number[];
+  sessionId?: string;
   href?: string;
   form?: TargetForm;
   frameUrl: string;
@@ -390,6 +392,7 @@ function infoOf(
     name,
     role,
     ...(fields === undefined ? {} : { fields }),
+    ...(node.sessionId === undefined ? {} : { sessionId: node.sessionId }),
     ...(href === undefined ? {} : { href }),
     ...(form === undefined ? {} : { form }),
     frameUrl: frameUrlOf(tabId, node, found, tabUrl),
