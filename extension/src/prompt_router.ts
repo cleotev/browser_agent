@@ -27,7 +27,7 @@ import type {
 import { askFields, bindBrowserId, kindRules, promptKey, recordById, withWaiter, wirePrompt } from "./prompts.js";
 import type { TabReplace } from "./replace.js";
 import { endPromptCalls, markClientLost } from "./ring.js";
-import type { BindPickMessage } from "./store.js";
+import type { BindPickMessage, KeptAnswer } from "./store.js";
 import {
   PANEL_PORT_PREFIX,
   UNKNOWN_CLIENT,
@@ -38,6 +38,7 @@ import {
   hasLiveClient,
   isStopped,
   labelOk,
+  ownerOf,
   setPromptWindow,
   updatePrompts,
 } from "./store.js";
@@ -189,9 +190,15 @@ async function waiterOf({ client, call, tab_id }: WaiterId): Promise<PromptWaite
 }
 
 // An ask opens the record of its key or joins it. While the agent is stopped it opens
-// nothing: Stop closed each record, and no request runs.
+// nothing: Stop closed each record, and no request runs. The tab of the waiter must still
+// be in the set of its client: a tab that left after the step owner ran its drop hook
+// already, and the hook of a later drop comes after this step on the chain, so it finds
+// the waiter.
 async function openOrJoin(fields: RecordFields, id: WaiterId): Promise<PromptRecord> {
   if (await isStopped()) throw new ToolError(stoppedError());
+  if (id.tab_id !== undefined && (await ownerOf(id.tab_id)) !== id.client) {
+    throw new ToolError(unknownTabError(id.tab_id));
+  }
   const waiter = await waiterOf(id);
   const existing = (await getPrompts())[fields.key];
   return existing === undefined ? openPrompt(fields, waiter) : joinPrompt(existing, waiter);
@@ -199,9 +206,15 @@ async function openOrJoin(fields: RecordFields, id: WaiterId): Promise<PromptRec
 
 // The prompt of a check (checks/pipeline.ts): a request that meets an open key joins it and
 // gets the same id (spec 17.4, The wait, item 3), and a second send of a waiter gets the
-// same id and adds no waiter (R15).
-export function askPrompt(ask: Ask, waiter: WaiterId): Promise<Prompt> {
-  return inOrder(async () => wirePrompt(await openOrJoin(askFields(ask), waiter)));
+// same id and adds no waiter (R15). `kept` looks up the kept answer of the request again on
+// this chain, so an answer that ended the record after the first lookup of the check gives
+// its grant or its kept decline, and opens no new prompt.
+export function askPrompt(
+  ask: Ask,
+  waiter: WaiterId,
+  kept: () => Promise<KeptAnswer | null> = async () => null,
+): Promise<Prompt | KeptAnswer> {
+  return inOrder(async () => (await kept()) ?? wirePrompt(await openOrJoin(askFields(ask), waiter)));
 }
 
 // A prompt with no waiting request, as a download that starts after the checks of its

@@ -19,6 +19,7 @@ import {
   OTHER_CLIENT,
   OTHER_SITE,
   OTHER_TAB,
+  own,
   promptOf,
   records,
   results,
@@ -28,6 +29,7 @@ import {
   TAB,
 } from "./prompt_kit.ts";
 
+const OTHER_PAGE_TAB = 31; // Of CLIENT, on a page that is not local.
 const ORDER = ["owner", "stop", "state", "dialog", "block", "guard", "site", "protected"];
 const SITE_GRANT = { kind: "site", rules: ["site"], source: "builtin", site: SITE };
 
@@ -383,4 +385,23 @@ test("HOP a request and an Ask give the prompt response, one prompt_result with 
   assert.equal(ran.ok, true);
   assert.deepEqual(ran.grant, { kind: "protected", rules: ["pattern"], source: "builtin", site: SITE });
   assert.equal(env.handled.length, 1);
+});
+
+test("secret_site meets the guard of M2.1 as act does, so a page that is not local gives site_not_allowed", async (t) => {
+  const env = await bootPrompts(t);
+  await own(env, CLIENT, OTHER_PAGE_TAB, "https://example.com/login");
+  for (const tool of ["secret_site", "act"]) {
+    const refused = await send(env, tool, { tab_id: OTHER_PAGE_TAB, ref: "e4", action: "type_secret", field: "Password" });
+    assert.equal(refused.error.code, "site_not_allowed", tool);
+  }
+  assert.deepEqual(env.handled, []);
+});
+
+test("an ask for a tab that left the set of its client after the owner step opens no prompt and gives unknown_tab", async (t) => {
+  const env = await bootPrompts(t);
+  const failed = await env.mods.promptRouter
+    .askPrompt(askOf(), { client: CLIENT, call: "hash", tab_id: OTHER_TAB })
+    .catch((thrown: any) => thrown.error);
+  assert.equal(failed.code, "unknown_tab");
+  assert.deepEqual(records(env), []);
 });

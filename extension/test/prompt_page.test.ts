@@ -411,7 +411,8 @@ function mounted(doc: FakeDocument, element: FakeElement | FakeElement[]) {
   return doc.body;
 }
 
-test("a press in each entry sends its page message, and no view module sends one itself", (t) => {
+// The views of #250 send no message: pages.test.ts reads their source for sendMessage.
+test("a press in each entry sends its page message", (t) => {
   const { sent } = recordedPage(t);
   const doc = new FakeDocument();
   const site = renderPrompt(doc, kindRecord("site", { rules: ["site"] }), null);

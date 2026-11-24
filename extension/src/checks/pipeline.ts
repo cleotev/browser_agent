@@ -25,6 +25,7 @@ import { askPrompt } from "../prompt_router.js";
 import type { FailureDialog, FailurePage, ProtocolError } from "../proto.js";
 import type { Ask } from "../prompts.js";
 import { callHash, promptKey } from "../prompts.js";
+import type { KeptAnswer } from "../store.js";
 import { getTabs, isStopped } from "../store.js";
 import { blockCheck } from "./block.js";
 import { protectedCheck } from "./protected.js";
@@ -52,8 +53,9 @@ export type StepName = (typeof STEP_ORDER)[number];
 
 // A request with no tab, such as tab_open, meets only the steps that need none.
 const TAB_STEPS: readonly StepName[] = ["owner", "state", "dialog", "guard"];
-// The guard of M2.1 holds for act only until #264 (spec 17.3, Guard).
-const GUARD_TOOLS = ["act"];
+// The guard of M2.1 holds for act until #264 (spec 17.3, Guard), and for the inner
+// secret_site of #259, which takes the steps of an act (spec 17.4, Secrets).
+const GUARD_TOOLS = ["act", "secret_site"];
 // The protected step also runs for the inner secret_site of #259, which takes the steps of
 // an act. No other tool joins this list.
 const PROTECTED_TOOLS = ["navigate", "tab_open", "act", "secret_site"];
@@ -115,15 +117,15 @@ function tabOf({ args }: ToolCall): number | null {
 
 // A grant lets the check pass, and the call keeps it for its response. A kept decline ends
 // the request with its error and `grant` (R14). With neither, the prompt of the key opens,
-// or the request joins it.
+// or the request joins it. The prompt chain looks up the kept answer again, so an answer
+// that lands between the first lookup and the open gives its kept answer here.
 async function asked(call: ToolCall, tabId: number | null, ask: Ask): Promise<Refusal | null> {
   const key = promptKey(ask.kind, ask.part);
   const hash = await callHash(call);
-  const kept = await findKept(call.client, key, hash);
-  if (kept === null) {
-    const waiter = { client: call.client, call: hash, ...(tabId === null ? {} : { tab_id: tabId }) };
-    return { prompt: await askPrompt(ask, waiter) };
-  }
+  const lookup = (): Promise<KeptAnswer | null> => findKept(call.client, key, hash);
+  const waiter = { client: call.client, call: hash, ...(tabId === null ? {} : { tab_id: tabId }) };
+  const kept = (await lookup()) ?? (await askPrompt(ask, waiter, lookup));
+  if ("id" in kept) return { prompt: kept };
   if (kept.error !== undefined) return { error: kept.error, grant: grantOf(kept) };
   const used = (call.grants ??= []);
   if (call.tool !== READS_ONLY && !used.some((one) => one.key === kept.key)) used.push(kept);
