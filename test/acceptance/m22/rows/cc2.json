@@ -718,7 +718,7 @@
      {"kind": "check", "what": "report", "match": {"page": "plain-a", "ev": "load"}, "count": 1}
    ]},
   {"id": "CC2-time", "step": "g2", "uc": ["UC17"], "proves": ["CC2", "T25"], "tags": [],
-   "title": "Enter with no target on a focused field that the person declined gets the kept refusal with no prompt in 100 ms or less",
+   "title": "Enter with no target on a focused button that the person declined gets the kept refusal with no prompt in 100 ms or less",
    "chrome": {"profile": "Default", "panel": "closed", "tap": false, "own_home": false, "profile_seed": true},
    "clients": {"a": {"name": "gate-alpha", "flags": []}},
    "files": [],
@@ -728,17 +728,18 @@
      {"kind": "save", "name": "tab_id", "from": "open", "path": "tab_id"},
      {"kind": "call", "client": "a", "tool": "read_page", "args": {"tab_id": "$tab_id", "filter": "interactive"}, "as": "read",
       "expect": {"has": {"page": {"title": "LBA m22 buy", "items": [{"role": "button", "name": "Add one"}, {"role": "button", "name": "Buy now"}, {"role": "textbox", "name": "Note"}, {"role": "button", "name": "Place order"}, {"role": "button", "name": "Sign up for the newsletter"}]}}}},
-     {"kind": "save", "name": "note", "from": "read", "path": "page.items.2.ref"},
-     {"kind": "call", "client": "a", "tool": "act", "args": {"tab_id": "$tab_id", "action": "type", "text": "x", "ref": "$note"}, "as": "type", "timeout": "20s",
+     {"kind": "save", "name": "buy", "from": "read", "path": "page.items.1.ref"},
+     {"kind": "call", "client": "a", "tool": "act", "args": {"tab_id": "$tab_id", "action": "key", "key": "a", "ref": "$buy"}, "as": "focus", "timeout": "20s",
       "expect": {"has": {"result": {"ok": true}}}},
+     {"kind": "wait", "for": "report", "match": {"page": "buy", "ev": "keydown", "id": "buy", "key": "a"}, "timeout": "10s"},
      {"kind": "call", "client": "a", "tool": "act", "args": {"tab_id": "$tab_id", "action": "key", "key": "Enter"}, "as": "enter", "no_wait": true,
       "expect": {"code": "protected_action_declined", "source": "builtin"}},
      {"kind": "wait", "for": "control", "in": "window", "name": "Allow"},
      {"kind": "check", "what": "call", "as": "enter", "state": "open"},
-     {"kind": "check", "what": "ax", "in": "window", "contains": "gate-alpha wants to press Enter on \"Place order\" on 127.0.0.1:$port."},
+     {"kind": "check", "what": "ax", "in": "window", "contains": "gate-alpha wants to press Enter on \"Buy now\" on 127.0.0.1:$port."},
      {"kind": "check", "what": "ax", "in": "window", "contains": "The name is a purchase or sign-up word."},
      {"kind": "check", "what": "report", "match": {"page": "buy", "ev": "keydown", "key": "Enter"}, "count": 0},
-     {"kind": "check", "what": "report", "match": {"page": "buy", "ev": "submit"}, "count": 0},
+     {"kind": "check", "what": "report", "match": {"page": "buy", "ev": "click"}, "count": 0},
      {"kind": "ui", "do": "click", "in": "window", "name": "Decline"},
      {"kind": "wait", "for": "control", "in": "window", "name": "Allow", "gone": true, "timeout": "10s"},
      {"kind": "wait", "for": "call", "as": "enter"},
@@ -752,6 +753,6 @@
      {"kind": "check", "what": "audit", "match": {"event": "end", "tool": "act", "client": "gate-alpha", "code": "protected_action_declined", "answer": "kept", "rules": ["pattern"], "source": "builtin", "site": "127.0.0.1:$port"}},
      {"kind": "wait", "for": "ms", "ms": 1000},
      {"kind": "check", "what": "report", "match": {"page": "buy", "ev": "keydown", "key": "Enter"}, "count": 0},
-     {"kind": "check", "what": "report", "match": {"page": "buy", "ev": "submit"}, "count": 0}
+     {"kind": "check", "what": "report", "match": {"page": "buy", "ev": "click"}, "count": 0}
    ]}
 ]
