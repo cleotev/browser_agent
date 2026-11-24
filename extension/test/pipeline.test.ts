@@ -286,12 +286,14 @@ test("a secret_site request that passes on a grant leaves it, and the type_secre
   assert.equal(env.handled.length, 2);
 });
 
+// The real kind of #263 takes only a pick of a tab that the record offers.
 test("an allow with pick writes the pick to the grant, and the call that uses the grant reads it", async (t) => {
   let env: any;
   const picks: unknown[] = [];
+  const show = { tabs: [{ tab_id: 57, title: "Mail", host: "mail.example" }] };
   env = await bootPrompts(t, {
     handler: async (call) => {
-      await env.mods.pipeline.need(call, { ask: askOf("tab_add", "tab_add") });
+      await env.mods.pipeline.need(call, { ask: askOf("tab_add", "tab_add", { show }) });
       picks.push(call.grants.at(-1).pick);
       return { result: {} };
     },

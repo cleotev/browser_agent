@@ -162,6 +162,26 @@ test("tabs.ungroup and tabs.query reject a closed tab and failNext", async () =>
   assert.equal(tabs.state.get(TAB)?.groupId, GROUP);
 });
 
+test("tabs.query with windowType and pinned gives the unpinned tabs of the windows of that type, window by window", async () => {
+  const chrome = fakeChrome();
+  const { tabs, windows } = chrome;
+  windows.addNormal(WINDOW_B);
+  windows.list.push({ id: 3, type: "popup", focused: false });
+  tabs.state.set(20, { groupId: NO_GROUP, windowId: WINDOW_B });
+  tabs.state.set(21, { groupId: NO_GROUP, windowId: WINDOW_A, pinned: true });
+  tabs.state.set(22, { groupId: NO_GROUP, windowId: 3 });
+  tabs.state.set(23, { groupId: GROUP, windowId: WINDOW_A });
+
+  const listed = await tabs.query({ windowType: "normal", pinned: false });
+  assert.deepEqual(listed, [
+    { id: 23, groupId: GROUP, windowId: WINDOW_A, pinned: false },
+    { id: 20, groupId: NO_GROUP, windowId: WINDOW_B, pinned: false },
+  ]);
+  assert.deepEqual((await tabs.query({ windowType: "normal", pinned: true })).map(({ id }) => id), [21]);
+  assert.deepEqual((await tabs.query({ windowType: "popup", pinned: false })).map(({ id }) => id), [22]);
+  await assert.rejects(tabs.query({ windowType: "normal" } as any), { name: "AssertionError" });
+});
+
 test("tabs.get defaults to no group in the first window", async () => {
   assert.deepEqual(await fakeChrome().tabs.get(TAB), { id: TAB, groupId: NO_GROUP, windowId: WINDOW_A });
 });

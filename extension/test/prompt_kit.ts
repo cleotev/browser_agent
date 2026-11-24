@@ -68,8 +68,9 @@ export const TAB_DECLINED = {
 };
 
 // The test kinds, with the answer rules of plan 5.1: each tab_add allow is a grant, and
-// download has no declined error and stays at client_gone. The kinds site and protected are the
-// real ones, which worker.ts registers after these (#252, #255).
+// download has no declined error and stays at client_gone. The real kinds that worker.ts
+// registers after these replace them (#252, #255, #260, #263), so a test of a kind runs on
+// the real rules, and an allow of a tab_add ask must pick a tab of its `show.tabs`.
 export function testKinds(): Record<string, object> {
   return {
     tab_add: { declined: () => TAB_DECLINED, grants: () => true },
