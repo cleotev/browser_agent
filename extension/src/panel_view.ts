@@ -186,12 +186,9 @@ function callTable(doc: Document, calls: CallEntry[]): HTMLElement {
   return table;
 }
 
+// Two lines (plan 6.2, U).
 function noClientNote(doc: Document): HTMLElement[] {
-  return [
-    textElement(doc, "h1", "LBA"),
-    textElement(doc, "p", "No client is connected."),
-    textElement(doc, "p", "This build acts only on local test pages."),
-  ];
+  return [textElement(doc, "h1", "LBA"), textElement(doc, "p", "No client is connected.")];
 }
 
 const HOST_TEXT = "The LBA host is not set up. Run lba register, then restart Chrome.";

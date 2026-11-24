@@ -1,8 +1,8 @@
 // navigate: go to a url, back, or forward in an agent tab. `chrome.tabs.onUpdated`
 // gives the load status. Page is on from the attach for the dialog and frame events
-// (spec 17.3, CDP), and navigate reads no Page event. The url of a link of a local test
-// page is a click on that link (link_click, spec 18, item 9.2), and the load goes
-// direct in the same call when the click does not get there.
+// (spec 17.3, CDP), and navigate reads no Page event. The url of a link of a page whose
+// site has a saved answer is a click on that link (link_click, spec 18, item 9.2; A17), and
+// the load goes direct in the same call when the click does not get there.
 
 import { checkCaptcha, checkLoad } from "../captcha.js";
 import { type CdpSession, withCall } from "../cdp.js";

@@ -244,7 +244,6 @@ test("B5 no live client shows the start note and a disabled Pick a profile", asy
     ...B5,
     "LBA",
     "No client is connected.",
-    "This build acts only on local test pages.",
     "Sites",
     "No saved site.",
     ...ASK_CATEGORIES,

@@ -9,8 +9,8 @@ import type { CdpSession } from "./cdp.js";
 import { checkTarget } from "./checks/pipeline.js";
 import type { ToolCall } from "./dispatch.js";
 import { ToolError } from "./dispatch.js";
-import { isLoopback } from "./guard.js";
 import type { NodeRef } from "./locate.js";
+import { savedFor } from "./perm_store.js";
 import { topLoaderId } from "./tab_state.js";
 import { readTab } from "./tab_read.js";
 import { tableOf } from "./tree.js";
@@ -110,13 +110,15 @@ export function sameUrl(url: string | undefined, target: string): boolean {
   return href !== undefined && href === hrefOf(target);
 }
 
-// The link of the link_click path (spec 18, item 9.2, and 17.3, Guard, items 2 and 5):
-// the first link of the top document in the stored tree whose `url` property is the
-// target, if its row is of the current document (the loader check of Refs, item 2) and
-// the top page is on a loopback host. A link in a frame loads its frame, so only the top
-// document counts. A target that is the page URL already goes direct, because the URL
-// check after the click could not tell a click that loaded nothing. With no such row,
-// nothing is read, so navigate sends what M1 sent.
+// The link of the link_click path (spec 18, item 9.2, and 17.3, Guard, items 2 and 5, with
+// the decision of 2026-11-22; A17): the first link of the top document in the stored tree
+// whose `url` property is the target, if its row is of the current document (the loader
+// check of Refs, item 2) and the site of the page (the committed URL of the tab) has a saved
+// answer, so the click runs only where an act could run with no prompt. A once grant does
+// not count, and a page with no saved answer goes direct. A link in a frame loads its frame,
+// so only the top document counts. A target that is the page URL already goes direct,
+// because the URL check after the click could not tell a click that loaded nothing. With no
+// such row, nothing is read, so navigate sends what M1 sent.
 export async function linkTo(tabId: number, target: string): Promise<Link | undefined> {
   const href = hrefOf(target);
   if (href === undefined) return undefined;
@@ -125,7 +127,7 @@ export async function linkTo(tabId: number, target: string): Promise<Link | unde
   );
   if (row === undefined || row.loaderId !== topLoaderId(tabId)) return undefined;
   const { url } = await readTab(tabId);
-  if (!isLoopback(url) || hrefOf(url) === href) return undefined;
+  if (hrefOf(url) === href || !(await savedFor(url))) return undefined;
   return { ref: row.ref, node: { backendNodeId: row.backendNodeId } };
 }
 

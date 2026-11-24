@@ -85,7 +85,7 @@ export interface BootOptions {
   sites?: Sites; // The saved site answers (#252), as for bootWorker.
 }
 
-// A tab of `client` in its set, on a local page, so the M2.1 guard lets an act pass.
+// A tab of `client` in its set, on LOCAL_URL unless `url` names another page.
 export async function own(env: Env, client: string, tabId: number, url = LOCAL_URL) {
   env.chrome.tabs.state.set(tabId, { groupId: NO_GROUP, windowId: FIRST_WINDOW, url, status: "complete" });
   await env.mods.store.addTab(client, tabId);

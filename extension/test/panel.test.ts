@@ -33,7 +33,8 @@ const OTHER_CLIENT = "777";
 const OTHER_WINDOW = 2;
 const STARTED = new Date(2026, 10, 5, 9, 7, 3).getTime();
 const HOST_ERROR = { message: "Specified native messaging host not found.", at: 1 };
-const NO_CLIENT = ["LBA", "No client is connected.", "This build acts only on local test pages."];
+// The no-client note has two lines (plan 6.2, U; #264).
+const NO_CLIENT = ["LBA", "No client is connected."];
 // The block "Sites" with no saved site (plan section 6, state U2; #252). It comes after the
 // client blocks in every state.
 const NO_SITES = ["Sites", "No saved site."];

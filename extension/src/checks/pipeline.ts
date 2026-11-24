@@ -15,7 +15,6 @@ import {
   ToolError,
   dialogAnswer,
   fixesAt,
-  guardTop,
   isDialogAct,
   stoppedError,
   unknownTabError,
@@ -52,16 +51,15 @@ export interface CheckContext {
 
 export type Check = (context: CheckContext) => Promise<Verdict>;
 
-export const STEP_ORDER = ["owner", "stop", "state", "dialog", "block", "guard", "site", "protected"] as const;
+export const STEP_ORDER = ["owner", "stop", "state", "dialog", "block", "site", "protected"] as const;
 export type StepName = (typeof STEP_ORDER)[number];
 
 // A request with no tab, such as tab_open, skips these steps.
-const NEEDS_TAB: readonly StepName[] = ["owner", "state", "dialog", "guard"];
-// The steps that run only for some tools. The guard of M2.1 holds until #264 (spec 17.3,
-// Guard). The inner secret_site of #259 takes the steps of an act (spec 17.4, Secrets), and
-// no other tool joins these lists.
+const NEEDS_TAB: readonly StepName[] = ["owner", "state", "dialog"];
+// The steps that run only for some tools. The step `site` is the only site rule, for each
+// page tool (checks/site.ts); the loopback guard of M2.1 is gone (#264). The inner secret_site
+// of #259 takes the steps of an act (spec 17.4, Secrets), and no other tool joins this list.
 const STEP_TOOLS: Partial<Record<StepName, readonly string[]>> = {
-  guard: ["act", "secret_site"],
   protected: ["navigate", "tab_open", "act", "secret_site"],
 };
 const TARGET_TOOLS = ["navigate", "tab_open"];
@@ -89,10 +87,6 @@ async function dialog({ call, tabId, met }: CheckContext): Promise<Verdict> {
   return dialogAnswer(call, tabId, open, await fixesAt(tabId));
 }
 
-async function guard({ tabId }: CheckContext): Promise<Verdict> {
-  return tabId === null ? null : guardTop(tabId);
-}
-
 // The step of each name. A test swaps an entry, as registerTool swaps a tool.
 export const steps: Record<StepName, Check> = {
   owner,
@@ -100,7 +94,6 @@ export const steps: Record<StepName, Check> = {
   state: stateCheck,
   dialog,
   block: blockCheck,
-  guard,
   site: siteCheck,
   protected: protectedCheck,
 };
