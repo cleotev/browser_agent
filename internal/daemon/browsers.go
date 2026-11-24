@@ -93,8 +93,9 @@ func (d *Daemon) addLink(conn transport.Link) {
 // closeLink ends l. It runs only on the read goroutine, so it runs once. The table
 // changes before any waiter wakes, so a client that gets no_browser and calls at
 // once also gets no_browser. A prompt wait whose response came on l ends with
-// no_browser whatever other links are open (ruling R15), unlike a bind: the
-// extension drops such a prompt at a port loss and sends no event.
+// no_browser that names the browser of l, whatever other links are open (ruling R15;
+// spec 17.4, The wait, item 7), unlike a bind: the extension drops such a prompt at
+// a port loss and sends no event.
 func (d *Daemon) closeLink(l *link) {
 	l.conn.Close() // Unblocks a stuck Write.
 

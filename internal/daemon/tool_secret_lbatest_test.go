@@ -701,6 +701,77 @@ func TestTypeSecretPromptOnBothSteps(t *testing.T) {
 	wantNoValue(t, h, textOf(r))
 }
 
+// TestTypeSecretPinBothSteps (issue 304): the choice moves from Work to Home during
+// step 1, which went to Work. Each later send of the call goes to Work: step 2, the
+// send after an allow of either step, and Home gets no request. The value goes only
+// to the browser whose page named the site.
+func TestTypeSecretPinBothSteps(t *testing.T) {
+	start := func(t *testing.T) (*testDaemon, <-chan mcpReply, proto.Envelope, *fakeHost, *fakeHost) {
+		t.Helper()
+		h, cs := startMCPDaemon(t, secretOpts(t, secretFile))
+		work, home := h.connectTwo(t)
+		h.SetChoice("Profile 1")
+		ch := mcpSend(t.Context(), cs, "act", typeSecretArgs)
+		site := work.nextSecretSite(t)
+		h.SetChoice("Profile 2")
+		return h, ch, site, work, home
+	}
+	t.Run("a prompt on step 2", func(t *testing.T) {
+		h, ch, site, work, home := start(t)
+		work.sendFixture(t, site.ID, "secret_site")
+		first, _ := work.nextSecretAct(t)
+		work.sendPrompt(t, first.ID, "p1", protectedGrant)
+		work.promptResult(t, "p1", proto.AnswerAllow, nil)
+		second, _ := work.nextSecretAct(t)
+		work.sendFixture(t, second.ID, "act")
+		wantWork(t, mcpBlock(t, ch))
+		h.wantNoLines(t, work, home)
+	})
+	t.Run("a prompt on step 1", func(t *testing.T) {
+		h, ch, site, work, home := start(t)
+		work.sendPrompt(t, site.ID, "p1", siteGrant)
+		work.promptResult(t, "p1", proto.AnswerAllow, nil)
+		work.sendFixture(t, work.nextSecretSite(t).ID, "secret_site")
+		req, _ := work.nextSecretAct(t)
+		work.sendFixture(t, req.ID, "act")
+		wantWork(t, mcpBlock(t, ch))
+		h.wantNoLines(t, work, home)
+	})
+}
+
+// TestTypeSecretStep2JoinsOnlyItsLink (issue 304): the prompt of step 2 of a call is
+// open on Work, and the choice moves to Home. An identical call does step 1 on Home,
+// so its step 2 does not join the wait of Work: its act goes to Home, and Work gets
+// no request of it. Then the first call ends on Work.
+func TestTypeSecretStep2JoinsOnlyItsLink(t *testing.T) {
+	h, cs := startMCPDaemon(t, secretOpts(t, secretFile))
+	work, home := h.connectTwo(t)
+	h.SetChoice("Profile 1")
+	ch1 := mcpSend(t.Context(), cs, "act", typeSecretArgs)
+	work.sendFixture(t, work.nextSecretSite(t).ID, "secret_site")
+	first, _ := work.nextSecretAct(t)
+	work.sendPrompt(t, first.ID, "p1", protectedGrant)
+	h.waitPrompts(t, 1)
+	h.SetChoice("Profile 2")
+
+	ch2 := mcpSend(t.Context(), cs, "act", typeSecretArgs)
+	home.sendFixture(t, home.nextSecretSite(t).ID, "secret_site")
+	req, _ := home.nextSecretAct(t)
+	home.sendFixture(t, req.ID, "act")
+	block := mcpBlock(t, ch2)
+	wantSuccess(t, block)
+	if b, _ := block["browser"].(map[string]any); b["label"] != "Home" {
+		t.Errorf("browser = %v, want Home", block["browser"])
+	}
+	h.wantNoLines(t, work)
+
+	work.promptResult(t, "p1", proto.AnswerAllow, nil)
+	second, _ := work.nextSecretAct(t)
+	work.sendFixture(t, second.ID, "act")
+	wantWork(t, mcpBlock(t, ch1))
+	h.wantNoLines(t, work, home)
+}
+
 // TestTypeSecretNotUTF8: a value with a byte that is not UTF-8 goes out with U+FFFD
 // in its place, as JSON writes it, and the memory holds that form, so a page that
 // shows the typed text gets *** for it.

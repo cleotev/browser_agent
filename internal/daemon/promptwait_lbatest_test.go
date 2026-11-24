@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
 	"github.com/cleotev/browser_agent/internal/proto"
 )
 
@@ -172,4 +174,72 @@ func TestPromptLinkCloseEndsWait(t *testing.T) {
 			}
 		})
 	}
+}
+
+// pinnedOnWork starts an act on two paired browsers with Work (b1, Profile 1) the
+// choice, answers its first request on Work with the prompt p1, and then makes Home
+// (b2, Profile 2) the choice. It returns the call, Work, and Home (issue 304).
+func pinnedOnWork(t *testing.T) (h *testDaemon, cs *mcp.ClientSession, ch <-chan mcpReply, work, home *fakeHost) {
+	t.Helper()
+	h, cs = startMCPDaemon(t, daemonOpts{})
+	work, home = h.connectTwo(t)
+	h.SetChoice("Profile 1")
+	ch = mcpSend(t.Context(), cs, "act", clickArgs)
+	work.sendPrompt(t, work.nextTool(t, "act").ID, "p1", siteGrant)
+	h.waitPrompts(t, 1)
+	h.SetChoice("Profile 2")
+	return h, cs, ch, work, home
+}
+
+// wantWork fails unless block is a success whose header names Work.
+func wantWork(t *testing.T, block map[string]any) {
+	t.Helper()
+	wantSuccess(t, block)
+	if b, _ := block["browser"].(map[string]any); b["label"] != "Work" || b["profile"] != "Profile 1" {
+		t.Errorf("browser = %v, want Work in Profile 1", block["browser"])
+	}
+}
+
+// TestPromptPinAfterAllow is AC1 of issue 304: the choice moves to Home while the
+// prompt of Work is open, and the send after the allow still goes to Work. Home gets
+// no request (rule R1).
+func TestPromptPinAfterAllow(t *testing.T) {
+	h, _, ch, work, home := pinnedOnWork(t)
+	work.promptResult(t, "p1", proto.AnswerAllow, nil)
+	work.sendFixture(t, work.nextTool(t, "act").ID, "act")
+	wantWork(t, mcpBlock(t, ch))
+	h.wantNoLines(t, home)
+}
+
+// TestPromptPinGone is AC2 of issue 304: Work goes away while the call is pinned to it,
+// and the call ends with no_browser that names Work. Home, the choice, gets no
+// request: after the allow, and when the link closes during the prompt.
+func TestPromptPinGone(t *testing.T) {
+	t.Run("after the allow", func(t *testing.T) {
+		h, _, ch, work, home := pinnedOnWork(t)
+		work.promptResult(t, "p1", proto.AnswerAllow, nil)
+		work.close()
+		wantNamed(t, mcpBlock(t, ch), proto.CodeNoBrowser, proto.SourceBuiltin, "Work", "Profile 1")
+		h.wantNoLines(t, home)
+	})
+	t.Run("during the prompt", func(t *testing.T) {
+		h, _, ch, work, home := pinnedOnWork(t)
+		work.close()
+		wantNamed(t, mcpBlock(t, ch), proto.CodeNoBrowser, proto.SourceBuiltin, "Work", "Profile 1")
+		h.wantNoLines(t, home)
+	})
+}
+
+// TestPromptPinJoin is AC3 of issue 304: an identical call joins the wait of Work
+// after the choice moved to Home. Its one request goes to Work, so does the send after
+// the allow, and both calls take the outcome of Work.
+func TestPromptPinJoin(t *testing.T) {
+	h, cs, ch, work, home := pinnedOnWork(t)
+	join := mcpSend(t.Context(), cs, "act", clickArgs)
+	work.sendPrompt(t, work.nextTool(t, "act").ID, "p1", siteGrant)
+	work.promptResult(t, "p1", proto.AnswerAllow, nil)
+	work.sendFixture(t, work.nextTool(t, "act").ID, "act")
+	wantWork(t, mcpBlock(t, ch))
+	wantWork(t, mcpBlock(t, join))
+	h.wantNoLines(t, work, home)
 }

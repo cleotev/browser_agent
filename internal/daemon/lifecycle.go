@@ -120,8 +120,8 @@ type Daemon struct {
 	policy   policyState          // From the policy files, read once in run.
 	closing  bool                 // No new link or goroutine after this is set.
 
-	prompts    map[runKey]*promptRun  // The prompts that calls wait on, by link and prompt id.
-	promptKeys map[callKey]*promptKey // The open prompt wait of each loop key, which a join takes.
+	prompts    map[runKey]*promptRun    // The prompts that calls wait on, by link and prompt id.
+	promptKeys map[callKey][]*promptKey // The open prompt waits of each loop key, one on each link, oldest first. A join takes one.
 
 	// sent is each value of type_secret that the daemon sent, in memory only, for its
 	// life (ruling R7 (2)). It is in no file and no log, and it has no size limit.
@@ -209,7 +209,7 @@ func newDaemon(ctx context.Context, cfg Config, t timings) *Daemon {
 		changed:    make(chan struct{}),
 		policy:     newPolicyState(policy.File{Status: policy.StatusNone}, policy.File{Status: policy.StatusNone}),
 		prompts:    make(map[runKey]*promptRun),
-		promptKeys: make(map[callKey]*promptKey),
+		promptKeys: make(map[callKey][]*promptKey),
 		sent:       make(map[string]struct{}),
 	}
 }
