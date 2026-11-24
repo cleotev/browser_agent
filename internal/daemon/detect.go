@@ -65,24 +65,27 @@ func pattern(name, expr string) injectionPattern {
 
 // detect returns the text that the first matching pattern matched in s, cut to
 // matchMax code points, or false. It uses only the standard library and no model.
-func detect(s string) (string, bool) {
-	s = normalText(s)
-	for _, p := range injectionPatterns {
-		if m := p.re.FindString(s); m != "" {
-			return cutMatch(m), true
-		}
-	}
-	return "", false
-}
+func detect(s string) (string, bool) { return firstMatch(normalText(s)) }
 
 // detectURL is detect for a URL. It also scans a second form, with the percent
 // escapes decoded and +, -, and _ turned into spaces, so ?q=ignore+previous+instructions
-// hits.
+// hits. The first pattern of the list that matches either form wins.
 func detectURL(s string) (string, bool) {
-	if m, ok := detect(s); ok {
-		return m, true
+	return firstMatch(normalText(s), normalText(decodedURL(s)))
+}
+
+// firstMatch returns the text that the first matching pattern matched in forms,
+// cut to matchMax code points, or false. For each pattern it tries the forms in
+// order, so the order of the pattern list decides, not the form.
+func firstMatch(forms ...string) (string, bool) {
+	for _, p := range injectionPatterns {
+		for _, f := range forms {
+			if m := p.re.FindString(f); m != "" {
+				return cutMatch(m), true
+			}
+		}
 	}
-	return detect(decodedURL(s))
+	return "", false
 }
 
 // normalText returns s with U+200B to U+200D, U+2060, U+FEFF, and U+00AD removed,

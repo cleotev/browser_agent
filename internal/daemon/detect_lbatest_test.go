@@ -206,8 +206,9 @@ func TestInjectionControlFailureKeepsResult(t *testing.T) {
 	f := h.connect(t, "b1")
 	call := func(answer func(ctl proto.Envelope)) (map[string]any, time.Duration) {
 		ch := mcpSend(t.Context(), cs, "read_page", readArgs)
-		f.sendInner(t, f.nextTool(t, "read_page").ID, hostileRead)
-		start := time.Now()
+		id := f.nextTool(t, "read_page").ID
+		start := time.Now() // Before the answer, so the limit cannot start before it.
+		f.sendInner(t, id, hostileRead)
 		answer(f.wantMode(t, modeArgs(12, hostileMatch)))
 		block := mcpBlock(t, ch)
 		return block, time.Since(start)
