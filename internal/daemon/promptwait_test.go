@@ -592,6 +592,26 @@ func TestJoinNeedsSamePin(t *testing.T) {
 	wantEndError(t, r.end(t), notAllowed)
 }
 
+// A wait whose link closed while its send after an allow is out is not open: a new
+// call with no pin, or with that pin, does not join it (issue 304, review).
+func TestJoinSkipsClosedLink(t *testing.T) {
+	p := newPromptLink(t)
+	p.call(clickArgs)
+	p.prompt(p.next(), "p1")
+	p.waitOn("p1", clickArgs, 1, 1)
+	p.answer("p1", proto.AnswerAllow, "", nil)
+	p.next() // The send after the allow is out.
+	p.d.mu.Lock()
+	p.l.pending = nil // As closeLink does, before roundTrip ends that send.
+	p.d.mu.Unlock()
+	key := loopKey("act", canonicalArgs(json.RawMessage(clickArgs)))
+	for _, pin := range []*link{nil, p.l} {
+		if w := p.d.join(key, &promptCall{done: make(chan struct{})}, pin); w != nil {
+			t.Errorf("a call with pin %v joined the wait of a closed link", pin)
+		}
+	}
+}
+
 // A join of a send that is out takes the outcome of that send and sends nothing.
 func TestPromptJoinDuringSend(t *testing.T) {
 	p := newPromptLink(t)

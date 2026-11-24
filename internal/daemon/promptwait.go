@@ -15,17 +15,18 @@ import (
 // kept answer). A request that needs an answer of the person ends at once with a
 // response that carries prompt, and the daemon owns the wait, with no time limit.
 //
-// The calls of one loop key share one wait, a promptKey: the call that opened it,
-// each join, and each call whose own response came with the prompt of the key. A
-// promptRun is one prompt of one link with the keys that wait on it, because a call
-// with other arguments can meet the same prompt, and a wait belongs to the link that
-// carried its response (ruling R15). The first send of a call is its own. Each later
-// send of a key, after an allow and for a join, runs on a goroutine of the daemon with
-// the send of the key, so a cancelled call cannot drop a send that another call of the
-// key waits for. It goes to the link of the first send, the pin of the key (rule R1).
-// A send starts only when the key has a live call, and one send of a key is out at a
-// time (ruling R15). The daemon keeps no answer (ruling R14): the
-// grants and the kept declines live in the extension.
+// The calls of one loop key on one link share one wait, a promptKey: the call that
+// opened it, each join, and each call whose own response came with the prompt of the
+// key on that link (spec 17.4, The wait, item 7). A promptRun is one prompt of one
+// link with the keys that wait on it, because a call with other arguments can meet the
+// same prompt, and a wait belongs to the link that carried its response (ruling R15).
+// The first send of a call is its own. Each later send of a key, after an allow and
+// for a join, runs on a goroutine of the daemon with the send of the key, so a
+// cancelled call cannot drop a send that another call of the key waits for. It goes
+// to the link of the first send, the pin of the key (rule R1). A send starts only
+// when the key has a live call, and one send of a key is out at a time (ruling R15).
+// The daemon keeps no answer (ruling R14): the grants and the kept declines live in
+// the extension.
 //
 // The order of the read loop is the order of the extension. onResponse starts the
 // wait of a response with prompt under Daemon.mu, before the call reads the response,
@@ -202,12 +203,12 @@ func promptKeyOf(rec *callRecord, req *mcp.CallToolRequest, step string) callKey
 // join adds c to the open wait of key, and returns it, or nil if there is none. A
 // call with the pin of an earlier step joins only the wait on that link, so it never
 // takes the outcome of another browser. A call with no pin joins the oldest wait of
-// key and takes its pin (spec 17.4, The wait, item 7). With no send out, the join sends the request one more time (ruling R15), to the pin
-// of the wait: the extension answers with the same prompt id, so the join waits behind
-// the other calls, or with a new prompt, or with an error, and that answer replaces a
-// wait whose prompt is gone. The key stays on its prompt during that send, so an
-// answer that comes first still reaches it (answerLocked). A held wait sends nothing,
-// because its action ran.
+// key and takes its pin (spec 17.4, The wait, item 7). With no send out, the join
+// sends the request one more time (ruling R15), to the pin of the wait: the extension
+// answers with the same prompt id, so the join waits behind the other calls, or with a
+// new prompt, or with an error, and that answer replaces a wait whose prompt is gone.
+// The key stays on its prompt during that send, so an answer that comes first still
+// reaches it (answerLocked). A held wait sends nothing, because its action ran.
 func (d *Daemon) join(key callKey, c *promptCall, pin *link) *promptKey {
 	d.mu.Lock()
 	w := d.openWaitLocked(key, pin)
@@ -230,9 +231,14 @@ func (d *Daemon) join(key callKey, c *promptCall, pin *link) *promptKey {
 }
 
 // openWaitLocked returns the open wait of key on the link pin, or the oldest open wait
-// of key for a nil pin, or nil.
+// of key for a nil pin, or nil. A wait whose link closed is not open: its send after
+// an allow can still be out until roundTrip ends it, and a new call must not take its
+// no_browser while another browser is the choice.
 func (d *Daemon) openWaitLocked(key callKey, pin *link) *promptKey {
 	for _, w := range d.promptKeys[key] {
+		if w.pin != nil && w.pin.pending == nil {
+			continue
+		}
 		if pin == nil || w.pin == pin {
 			return w
 		}
