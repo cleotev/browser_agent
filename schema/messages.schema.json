@@ -700,7 +700,7 @@
         "protocol_version": { "$ref": "#/$defs/version" },
         "extension_version": { "type": "string" },
         "group": { "$ref": "#/$defs/group" },
-        "permissions": { "enum": ["loopback only (M2.1)", "site permissions (M2.2)"] },
+        "permissions": { "const": "site permissions (M2.2)" },
         "user_policy": { "$ref": "#/$defs/policy_status" },
         "organization_policy": { "$ref": "#/$defs/policy_status" },
         "user_policy_rules": { "$ref": "#/$defs/count" },

@@ -57,7 +57,7 @@ func TestBrowserStatusFields(t *testing.T) {
 	if got := policyOf(t, block); got != noPolicy {
 		t.Errorf("policy = %+v, want %+v", got, noPolicy)
 	}
-	if result["permissions"] != "loopback only (M2.1)" {
+	if result["permissions"] != "site permissions (M2.2)" {
 		t.Errorf("permissions = %v", result["permissions"])
 	}
 	text, err := json.Marshal(block)

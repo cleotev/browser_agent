@@ -188,7 +188,7 @@ Spec 17.3 is normative for these changes. Section 17.1 stays in force where 17.3
 - `event_group_lost` requires `client` and `tab_ids`. The MCP event has `name` and `tab_ids`.
 - `event_hello_daemon` adds `profiles`, a list of `directory` and `name`.
 - `event_bind_pick` has `browser_id`, `profile_directory`, and `label` (1 to 40 characters). It has no `client`, and the host sends it to every daemon. Both validators count the 40 in code points, so a label of 40 emoji passes (`TestSchemaLimits`).
-- `fields_browser_status` has `permissions: "loopback only (M2.1)"` and an optional `stopped`. `result_browser_status` has an optional `stopped` too.
+- `fields_browser_status` has `permissions`, with the one value of the loopback guard of M2.1 (M2.2 replaces it, below), and an optional `stopped`. `result_browser_status` has an optional `stopped` too.
 - `fields_navigate.method` adds `link_click`.
 - The five new tools `read_page`, `find`, `act`, `screenshot`, and `wait_for` have `fields_<tool>` and `result_<tool>` defs. Each of their inner results has `tab_id`, `page`, and `result` (rule R2).
 - `hint` is only in the MCP result of `read_page` and `find`. The daemon adds it.
@@ -209,7 +209,7 @@ Spec 17.4 is normative for these changes. Sections 17.1 and 17.3 stay in force w
 - The `args` of `control_set_tab_mode` are `tab_id`, `mode: "ask_each"`, `reason: "injection"`, and `match`. `match` (`match_text`) has 1 to 200 characters. Both validators count them in code points, so a `match` of 200 emoji passes and one of 201 fails (`valid/control_set_tab_mode_match_200.json`, `invalid/set_tab_mode_match_over_200.json`).
 - `lists` in `event_hello_daemon` has a type. Its keys are `block` (`host`, `path?`), `names` (`text`), `autocomplete` (`value`), `paths` (`segment`), `block_categories` (`category`), and `category_sites` (`category`, `site`). Each item has a `source`, which is `user` or `organization`. A text has 1 to 100 characters. A `category` is `financial`, `adult`, or `piracy`. `{}` is valid.
 - `page` adds `injection_match`, a `match_text`.
-- `fields_browser_status` takes two values of `permissions`: `loopback only (M2.1)` and `site permissions (M2.2)`. It adds the optional keys `user_policy` and `organization_policy` (`none`, `ok`, `unsafe`, or `too_large`), and four optional counts: `user_policy_rules`, `user_policy_skipped`, `organization_policy_rules`, and `organization_policy_skipped`.
+- `fields_browser_status` takes one value of `permissions`: `site permissions (M2.2)` (D76). The value of M2.1 fails from #264 on, which removed the loopback guard. It adds the optional keys `user_policy` and `organization_policy` (`none`, `ok`, `unsafe`, or `too_large`), and four optional counts: `user_policy_rules`, `user_policy_skipped`, `organization_policy_rules`, and `organization_policy_skipped`.
 - `fields_act`, `fields_navigate`, and `fields_tab_open` add an optional `download`: `allowed` or `declined`.
 - `hand_over`, `tab_add`, and `secret_site` have `fields_<tool>` and `result_<tool>` defs. `fields_hand_over` has `state: "user"`, and `fields_tab_add` is empty. `secret_site` is an inner request, with no tool in the list. Its result has `tab_id` and `result` (`top_site`, `frame_site`), and no `page`. `fields_secret_site` is not in the MCP block.
 - The MCP events add `captcha_detected`, `user_done`, and `download_pending`, each with `name` and `tab_id`, and `download_done`, which has `answer` too.

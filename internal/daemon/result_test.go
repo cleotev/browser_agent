@@ -360,7 +360,7 @@ func TestComposeKeepsHTMLBytes(t *testing.T) {
 
 func TestComposeResultOverride(t *testing.T) {
 	o := okOutcome(t, `{"browser_id":"b"}`)
-	o.Result = json.RawMessage(fmt.Sprintf(`{"paired":true,"protocol_version":%d,"extension_version":"0.1.0","group":[],"permissions":%q}`, proto.ProtocolVersion, permissionsLoopback))
+	o.Result = json.RawMessage(fmt.Sprintf(`{"paired":true,"protocol_version":%d,"extension_version":"0.1.0","group":[],"permissions":%q}`, proto.ProtocolVersion, permissionsSite))
 	block, sum := compose(o, nil, composeArgs{Host: "h"})
 	if sum.Code != "" {
 		t.Fatalf("failure: %s", block)

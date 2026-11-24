@@ -860,7 +860,7 @@ func TestOverrideReplacesForward(t *testing.T) {
 	h.tools["browser_status"].handler = func(d *Daemon, ctx context.Context, args checkedArgs, _ *mcp.CallToolRequest) toolOutcome {
 		return toolOutcome{
 			Reply:  d.Call(ctx, "browser_status", args.Raw),
-			Result: json.RawMessage(fmt.Sprintf(`{"paired":false,"protocol_version":%d,"extension_version":"0.1.0","group":[],"permissions":%q}`, proto.ProtocolVersion, permissionsLoopback)),
+			Result: json.RawMessage(fmt.Sprintf(`{"paired":false,"protocol_version":%d,"extension_version":"0.1.0","group":[],"permissions":%q}`, proto.ProtocolVersion, permissionsSite)),
 		}
 	}
 	ch := mcpSend(t.Context(), cs, "browser_status", "")
