@@ -44,6 +44,7 @@ import {
   tick,
   validateResult,
 } from "./fake_chrome.ts";
+import { promptOf, responded, siteGrant } from "./prompt_kit.ts";
 import { DETACHED_TEXT, EXT_DIR, MESSAGES, readJson, SCHEMA_DIR } from "./support.ts";
 
 const NAME = "hermes";
@@ -1318,10 +1319,10 @@ test("a read that finds its tab on a site with no answer after the read asks for
   const env = await bootRead(t);
   landOnRead(env, "http://localhost:9001/mail.html");
 
-  const response = await readPage(env, "landed");
+  env.port.deliver(request("landed", "read_page", { tab_id: TAB, filter: "all" }));
+  const response = await responded(env, "landed");
 
-  assert.equal(response.ok, false);
-  assert.deepEqual({ ...response.prompt, id: "id" }, { id: "id", kind: "site", rules: ["site"], source: "builtin", site: "localhost:9001" });
+  assert.deepEqual({ ...promptOf(response), id: "id" }, { id: "id", ...siteGrant("localhost:9001") });
   assert.equal(JSON.stringify(response).includes("Private"), false);
   assert.equal(env.mods.tree.tableOf(TAB), undefined, "no tree of that site is stored");
 });

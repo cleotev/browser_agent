@@ -1,8 +1,9 @@
 // The one place that picks the method of `navigate` and the CDP commands of direct and
 // history (spec 17.1, Tool details, item 6). G2 can replace the body of `navigateDirect`
-// with nothing else changing. The URL check is `checkURL` in the daemon. The site check of
-// a history entry is `checkTarget` of the pipeline, before the move (#252). `linkTo` picks
-// the link_click path before direct (spec 18, item 9.2), and tools/navigate.ts clicks.
+// with nothing else changing. The URL check is `checkURL` in the daemon. The checks of a
+// target URL on a history entry are `checkTarget` of the pipeline, before the move (#252).
+// `linkTo` picks the link_click path before direct (spec 18, item 9.2), and
+// tools/navigate.ts clicks.
 
 import type { CdpSession } from "./cdp.js";
 import { checkTarget } from "./checks/pipeline.js";
@@ -121,7 +122,9 @@ export async function linkTo(tabId: number, target: string): Promise<Link | unde
   return { ref: row.ref, node: { backendNodeId: row.backendNodeId } };
 }
 
-export function goTo(session: CdpSession, call: ToolCall, target: string): Promise<Method> {
+// The `url` of the call: a URL, back, or forward.
+export function goTo(session: CdpSession, call: ToolCall): Promise<Method> {
+  const target = call.args.url as string;
   return target === "back" || target === "forward"
     ? navigateHistory(session, call, target)
     : navigateDirect(session, call.args.tab_id as number, target);

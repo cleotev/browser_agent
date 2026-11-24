@@ -10,7 +10,6 @@ import {
   CLIENT,
   commands,
   type Env,
-  fakeChrome,
   flush,
   openPanel,
   openPromptPage,
@@ -22,7 +21,6 @@ import {
   actType,
   answer,
   bootPrompts,
-  GATED_TOOLS,
   grants,
   kindsAgain,
   LOCAL_URL,
@@ -32,14 +30,15 @@ import {
   own,
   promptOf,
   promptResult,
+  recordingTools,
   records,
   results,
+  savedLists,
   SECOND_TAB,
   send,
   SITE,
   SITE_DECLINED,
   SITE_GRANT,
-  sitesStorage,
   TAB,
 } from "./prompt_kit.ts";
 
@@ -53,35 +52,17 @@ const PATH = "/path/to/claude"; // The client_path of the hello fixture.
 const ACT_FIX = "Call act with action dialog.";
 const PERSON_FIX = "Ask the user to answer the dialog in Chrome, then call again.";
 
-// The stored lists: site_always of the local area, site_session of the session area.
-function lists(env: Env) {
-  return {
-    always: env.chrome.storage.local.data.site_always,
-    session: env.chrome.storage.session.data.site_session,
-  };
-}
-
 // A worker start, with the recording tools of bootPrompts again, the client back after its
 // hello, and its tabs in its set again: the start empties the sets.
 async function restartKit(env: Env & { handled: any[] }, tabs: [number, string][]) {
-  await restart(env, {
-    ...kindsAgain(),
-    after: ({ dispatch }) => {
-      for (const tool of GATED_TOOLS) {
-        dispatch.registerTool(tool, async (call: any) => {
-          env.handled.push(call);
-          return { result: {} };
-        });
-      }
-    },
-  });
+  await restart(env, { ...kindsAgain(), after: recordingTools(env.handled) });
   await sayHello(env, "hermes");
   for (const [tabId, url] of tabs) await own(env, CLIENT, tabId, url);
 }
 
 test("HOP with no saved answer each page tool on a loopback page asks for the site of its tab, and no handler runs and no CDP command goes out", async (t) => {
   // The real tools of worker.ts: a handler that ran would attach to the tab first.
-  const env = await bootWorker(t, { clock: true, chrome: fakeChrome({ storage: sitesStorage({}) }) });
+  const env = await bootWorker(t, { clock: true, sites: {} });
   await sayHello(env, "hermes");
   await own(env, CLIENT, TAB);
   const calls: [string, object][] = [
@@ -153,7 +134,7 @@ for (const choice of ["session", "always"] as const) {
 
     await answer(env, prompt.id, "allow", { choice });
 
-    assert.deepEqual(lists(env), choice === "always" ? { always: [SITE], session: undefined } : { always: [], session: [SITE] });
+    assert.deepEqual(savedLists(env), choice === "always" ? { always: [SITE], session: undefined } : { always: [], session: [SITE] });
     assert.deepEqual(results(env), [promptResult(prompt.id, { answer: "allow", choice })]);
     const other = await send(env, "read_page", { tab_id: OTHER_TAB }, OTHER_CLIENT);
     assert.equal(other.ok, true);
@@ -194,7 +175,7 @@ test("Allow once lets the same request run one time and writes neither list", as
   assert.deepEqual(ran.grant, SITE_GRANT);
   assert.notEqual(next.id, prompt.id, "the grant ended with the response");
   assert.equal(env.handled.length, 1);
-  assert.deepEqual(lists(env), { always: [], session: undefined });
+  assert.deepEqual(savedLists(env), { always: [], session: undefined });
 });
 
 test("Decline sends prompt_result with site_not_allowed of the source user, changes neither list, and the repeat gets the kept decline", async (t) => {
@@ -207,7 +188,7 @@ test("Decline sends prompt_result with site_not_allowed of the source user, chan
   assert.deepEqual(results(env), [promptResult(prompt.id, { answer: "decline", error: SITE_DECLINED })]);
   assert.deepEqual(repeat.error, SITE_DECLINED);
   assert.deepEqual(repeat.grant, SITE_GRANT);
-  assert.deepEqual(lists(env), { always: [], session: undefined });
+  assert.deepEqual(savedLists(env), { always: [], session: undefined });
   assert.deepEqual(env.handled, []);
   assert.deepEqual(commands(env.chrome), [], "no Input command");
 });
@@ -278,15 +259,15 @@ test("a remove_site with a site in neither list, with a site that is no string, 
     await env.chrome.runtime.sendMessage(message);
     await flush();
   }
-  assert.deepEqual(lists(env), { always: [SITE], session: [OTHER_SITE] });
+  assert.deepEqual(savedLists(env), { always: [SITE], session: [OTHER_SITE] });
   assert.deepEqual([env.chrome.storage.local.writes, env.chrome.storage.session.writes], writes);
 
   await env.chrome.runtime.sendMessage({ type: "remove_site", site: OTHER_SITE });
   await flush();
-  assert.deepEqual(lists(env), { always: [SITE], session: undefined });
+  assert.deepEqual(savedLists(env), { always: [SITE], session: undefined });
   await env.chrome.runtime.sendMessage({ type: "remove_site", site: SITE });
   await flush();
-  assert.deepEqual(lists(env), { always: undefined, session: undefined });
+  assert.deepEqual(savedLists(env), { always: undefined, session: undefined });
   assert.equal(promptOf(await send(env, "read_page", { tab_id: TAB })).site, SITE, "the next request asks again");
 });
 

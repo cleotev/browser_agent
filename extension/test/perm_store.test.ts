@@ -5,15 +5,11 @@
 import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
 import { siteLines } from "../dist/sites_view.js";
-import { bootWorker, type Env, fakeChrome } from "./fake_chrome.ts";
-import { sitesStorage } from "./prompt_kit.ts";
+import { bootWorker, type Sites } from "./fake_chrome.ts";
+import { savedLists } from "./prompt_kit.ts";
 
-async function bootStore(t: TestContext, sites: { always?: string[]; session?: string[] } = {}) {
-  return bootWorker(t, { chrome: fakeChrome({ storage: sitesStorage(sites) }) });
-}
-
-function stored(env: Env) {
-  return [env.chrome.storage.local.data.site_always, env.chrome.storage.session.data.site_session];
+function bootStore(t: TestContext, sites: Sites = {}) {
+  return bootWorker(t, { sites });
 }
 
 test("answerOf gives always, session, or null, and always wins for a site in both lists", async (t) => {
@@ -36,7 +32,7 @@ test("saveSite adds the site to the list of its choice once, and answerOf reads 
   await saveSite("b.example", "session");
   await saveSite("b.example", "session");
 
-  assert.deepEqual(stored(env), [["a.example"], ["b.example"]]);
+  assert.deepEqual(savedLists(env), { always: ["a.example"], session: ["b.example"] });
 });
 
 test("removeSite removes the site from both lists, a list with no site left goes, and a site in neither list writes nothing", async (t) => {
@@ -45,25 +41,21 @@ test("removeSite removes the site from both lists, a list with no site left goes
   const { local, session } = env.chrome.storage;
 
   await removeSite("a.example");
-  assert.deepEqual(stored(env), [["b.example"], undefined]);
+  assert.deepEqual(savedLists(env), { always: ["b.example"], session: undefined });
 
   const writes = [local.writes, session.writes];
   await removeSite("c.example");
   assert.deepEqual([local.writes, session.writes], writes);
-  assert.deepEqual(stored(env), [["b.example"], undefined]);
+  assert.deepEqual(savedLists(env), { always: ["b.example"], session: undefined });
 });
 
-test("savedSites gives always first, then session, each by name, and a site in both lists once", async (t) => {
-  const env = await bootStore(t, {
-    always: ["shop.example", "example.com"],
-    session: ["localhost:8765", "127.0.0.1:8765", "example.com"],
-  });
+test("siteLines gives always first, then session, each by name, and a site in both lists once", () => {
   const lines = [
     { site: "example.com", kind: "always" },
     { site: "shop.example", kind: "always" },
     { site: "127.0.0.1:8765", kind: "session" },
     { site: "localhost:8765", kind: "session" },
   ];
-  assert.deepEqual(await env.mods.permStore.savedSites(), lines);
+  assert.deepEqual(siteLines(["shop.example", "example.com"], ["localhost:8765", "127.0.0.1:8765", "example.com"]), lines);
   assert.deepEqual(siteLines([], []), []);
 });

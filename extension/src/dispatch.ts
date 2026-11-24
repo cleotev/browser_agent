@@ -412,7 +412,7 @@ export async function fixesAt(tabId: number): Promise<DialogFixes> {
   } catch {
     return PERSON_FIXES;
   }
-  const site = isLoopback(url) ? siteKey(url as string) : null;
+  const site = isLoopback(url) ? siteKey(url) : null;
   return site !== null && (await answerOf(site)) !== null ? ACT_FIXES : PERSON_FIXES;
 }
 
@@ -432,7 +432,7 @@ export function markedError(call: ToolCall, tabId: number): ToolError {
 
 // The top page of an act must be a local test page (spec 17.3, Guard, item 1). The
 // frame of the target is the act handler's check, because only it knows the ref. The
-// step `guard` of the pipeline calls it, and the fixes of dialog_open read it.
+// step `guard` of the pipeline calls it.
 export async function guardTop(tabId: number): Promise<{ error: ProtocolError } | null> {
   let url: string | undefined;
   try {

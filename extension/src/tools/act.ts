@@ -10,7 +10,7 @@ import type { CdpSession } from "../cdp.js";
 import { withCall } from "../cdp.js";
 import { detachedError, isNoDialog, noDialogError, staleSessionError } from "../cdp_errors.js";
 import { need } from "../checks/pipeline.js";
-import { frameSite, grantedSite, landedOk } from "../checks/site.js";
+import { frameSite, landedOk, passes } from "../checks/site.js";
 import { dialogClosed, dialogOf, keepReply, raceDialog, takeReply } from "../dialog.js";
 import type { ToolCall, ToolHandler } from "../dispatch.js";
 import { ToolError, text } from "../dispatch.js";
@@ -18,7 +18,7 @@ import { isLoopback, siteNotAllowedError } from "../guard.js";
 import type { MouseButton, Point } from "../input.js";
 import { clickAt, dragTo, modifierMask, wheelAt, wheelSteps } from "../input.js";
 import { commandsOf, keyOf, onMac, pressKey, pressText, typeAheadLeft, typeText } from "../keys.js";
-import type { NodeRef, Viewport } from "../locate.js";
+import type { HitNode, NodeRef, Viewport } from "../locate.js";
 import { WHEEL_PAUSE_MS, aimPoint, aimRef, attributeOf, attributesOf, collapse, describe, optionsOf, scrollRef, viewportOf } from "../locate.js";
 import { newTabOf } from "../new_tab.js";
 import type { ItemState, ProtocolError } from "../proto.js";
@@ -26,7 +26,7 @@ import type { QuietResult } from "../quiet.js";
 import { quietLimit, quietMark, quietWait, runSteps, withDialog } from "../quiet.js";
 import type { Shot } from "../tab_state.js";
 import { frameOf, frameSession, hasFrameSessions, shotOf, stateOf } from "../tab_state.js";
-import { loadedPage } from "../tab_read.js";
+import { ownedTab, pageHeader } from "../tab_read.js";
 import type { AXNode, UnitTree } from "../tree.js";
 import { cutValue, hasState, mayBeCut, nodeOf, pageItems, readNodes, resolveRef, rowOf, tableOf } from "../tree.js";
 
@@ -117,14 +117,6 @@ async function checkFrame(call: ToolCall, frameId: string | undefined): Promise<
   await need(call, await frameSite(tabId, frameId));
 }
 
-// The checks of the frame of a node of a session: the top session has no frame.
-async function checkSession(call: ToolCall, sessionId: string | undefined): Promise<void> {
-  if (sessionId === undefined) return;
-  const frame = frameSession(call.args.tab_id as number, sessionId);
-  if (frame === undefined) throw new ToolError(staleSessionError());
-  await checkFrame(call, frame.frameId);
-}
-
 // D42: a point is in the pixels of the last screenshot of the current document, else
 // in CSS pixels of the viewport. The daemon checks that x and y are numbers.
 export function cssPoint(tabId: number, point: unknown): Point {
@@ -162,38 +154,46 @@ async function refTarget(call: ToolCall, ref: string): Promise<RefTarget> {
   return { ref, role: target.role, state: target.state, node: { sessionId: target.sessionId, backendNodeId: target.backendNodeId } };
 }
 
-// A point in CSS pixels of the viewport: the viewport check, the hit test, and the
-// checks of the frame there (spec 17.3, Click, record item 12). A same-process frame has
-// no session of its own, so the frame that the hit test names gets the frame site too
-// (spec 17.4, Site permission, item 11 (8)). It gives the hit node.
-async function guardPoint(session: CdpSession, call: ToolCall, point: Point, view?: Viewport): Promise<NodeRef> {
-  const tabId = call.args.tab_id as number;
-  const hit = await aimPoint(session, tabId, point, view);
-  await checkSession(call, hit.sessionId);
-  if (hit.frameId !== undefined) await need(call, await frameSite(tabId, hit.frameId));
-  return hit;
-}
-
-// A wheel step of a scroll by dx and dy after the first: the checks of the point again, with
-// no new prompt, because wheel steps went out already, and a resend after an answer would
-// scroll again. False when a frame under the point is on a site with no answer and no grant
-// of this call: the scroll ends before the step, and the next scroll asks at its first step
-// (spec 17.4, Site permission, item 11 (9)).
-async function wheelGoesOn(session: CdpSession, call: ToolCall, at: Point): Promise<boolean> {
-  const tabId = call.args.tab_id as number;
-  const hit = await aimPoint(session, tabId, at);
-  const frames = hit.frameId === undefined ? [] : [hit.frameId];
+// The frames of the node at a point that get a frame site: the root of its frame session,
+// after the guard (the top session has none), and the frame that the hit test names when it
+// is another frame below the top document. A same-process frame has no session of its own,
+// so only the hit test names it (spec 17.4, Site permission, item 11 (8)).
+function hitFrames(tabId: number, hit: HitNode): string[] {
+  const frames: string[] = [];
   if (hit.sessionId !== undefined) {
     const frame = frameSession(tabId, hit.sessionId);
     if (frame === undefined) throw new ToolError(staleSessionError());
     guardFrame(tabId, frame.frameId);
     frames.push(frame.frameId);
   }
-  for (const frameId of frames) {
-    const verdict = await frameSite(tabId, frameId);
-    if (verdict !== null && "ask" in verdict && !grantedSite(call, verdict.ask.part)) return false;
-  }
-  return true;
+  const named = hit.frameId;
+  if (named !== undefined && named !== stateOf(tabId)?.topFrameId && !frames.includes(named)) frames.push(named);
+  return frames;
+}
+
+// A point in CSS pixels of the viewport: the viewport check, the hit test, and the
+// checks of the frames there (spec 17.3, Click, record item 12). It gives the hit node.
+async function guardPoint(session: CdpSession, call: ToolCall, point: Point, view?: Viewport): Promise<NodeRef> {
+  const tabId = call.args.tab_id as number;
+  const hit = await aimPoint(session, tabId, point, view);
+  for (const frameId of hitFrames(tabId, hit)) await need(call, await frameSite(tabId, frameId));
+  return hit;
+}
+
+// The frames pass with no new prompt: each has no ask, or a grant of this call.
+async function framesPass(call: ToolCall, frameIds: string[]): Promise<boolean> {
+  const tabId = call.args.tab_id as number;
+  const verdicts = await Promise.all(frameIds.map((frameId) => frameSite(tabId, frameId)));
+  return verdicts.every((verdict) => passes(call, verdict));
+}
+
+// A wheel step of a scroll by dx and dy after the first: the checks of the point again, with
+// no new prompt, because wheel steps went out already and a send after an answer would
+// scroll again. False ends the scroll before the step, and the next scroll asks at its first
+// step (spec 17.4, Site permission, item 11 (9)).
+async function wheelGoesOn(session: CdpSession, call: ToolCall, at: Point): Promise<boolean> {
+  const tabId = call.args.tab_id as number;
+  return framesPass(call, hitFrames(tabId, await aimPoint(session, tabId, at)));
 }
 
 export async function aimOf(call: ToolCall): Promise<Aim> {
@@ -211,10 +211,11 @@ export async function aimOf(call: ToolCall): Promise<Aim> {
 export async function actResult(call: ToolCall, tabId: number, quiet: QuietResult, method?: ActMethod): Promise<ActBody> {
   const table = quiet.pageChanged ? tableOf(tabId) : undefined;
   if (quiet.pageChanged && table === undefined) throw new ToolError(detachedError(tabId));
-  const shown = table !== undefined && (await landedOk(call, tabId)) ? table : undefined;
-  const listed = shown === undefined ? undefined : pageItems(shown, "interactive", 0, ACT_ITEMS);
   const newTab = await newTabOf(call);
-  const header = await loadedPage(call.client, tabId);
+  const tab = await ownedTab(call.client, tabId);
+  const shown = table !== undefined && (await landedOk(call, tab.url));
+  const listed = shown ? pageItems(table, "interactive", 0, ACT_ITEMS) : undefined;
+  const header = pageHeader(tab);
   const { dialog } = quiet;
   const pageDialog =
     dialog === undefined
@@ -411,15 +412,17 @@ async function focusedFrames(session: CdpSession, tabId: number, sessionId: stri
 // The checks of the frame of the focused node, before the first key event of key
 // (spec 17.3, Guard, item 1; 17.4, Site permission, item 5): key events on the top session
 // go to the frame that has the focus (the I3 record), also after the DOM.focus of a ref
-// that owns a frame. A frame of another site has a frame session (I3), so when each frame
-// session is on a loopback host and on the top site or a site with a saved answer, nothing
-// goes out. Else the walk from the top tree to the focused frame is the one of the record
-// of #175, item 11. A same-process frame is a unit of the read of its own (#164), so the
-// walk goes on into it too.
+// that owns a frame. A frame of another Chrome site has a frame session (I3), so when each
+// frame session is on a loopback host, and each frame of the frame map passes its frame site
+// (a same-process frame can have another site key), nothing goes out. Else the walk from the
+// top tree to the focused frame is the one of the record of #175, item 11. A same-process
+// frame is a unit of the read of its own (#164), so the walk goes on into it too.
 async function guardFocus(session: CdpSession, call: ToolCall): Promise<void> {
   const tabId = call.args.tab_id as number;
-  const frameIds = [...(stateOf(tabId)?.sessions.values() ?? [])].map(({ frameId }) => frameId);
-  if (frameIds.every((frameId) => localFrame(tabId, frameId)) && (await allAnswered(tabId, frameIds))) return;
+  const state = stateOf(tabId);
+  const sessions = [...(state?.sessions.values() ?? [])].map(({ frameId }) => frameId);
+  const local = sessions.every((frameId) => localFrame(tabId, frameId));
+  if (local && (await framesPass(call, [...(state?.frames.keys() ?? [])]))) return;
   const { units } = await readNodes(session, tabId);
   let unit: UnitTree | undefined = units[0];
   // A frame owner leads to another unit, so the walk has at most one step for each.
@@ -432,12 +435,6 @@ async function guardFocus(session: CdpSession, call: ToolCall): Promise<void> {
     unit = units.find((entry) => entry.frameId === frames[0]);
   }
   throw new ToolError(focusUnknownError());
-}
-
-// Each frame needs no prompt of its own: frameSite gives no ask for it.
-async function allAnswered(tabId: number, frameIds: string[]): Promise<boolean> {
-  const verdicts = await Promise.all(frameIds.map((frameId) => frameSite(tabId, frameId)));
-  return verdicts.every((verdict) => verdict === null);
 }
 
 // key (spec 17.3, Type and key, item 5): a ref gets the focus, a point is clicked, and
@@ -462,7 +459,8 @@ function sleep(ms: number): Promise<void> {
 }
 
 // The wheel point of scroll by dx and dy: `point`, or the center of the viewport. It
-// gets the checks of a point target, so a wheel over a frame of another site is refused.
+// gets the checks of a point target, so a wheel over a frame of another site is refused or
+// asks before any wheel.
 async function wheelPoint(session: CdpSession, call: ToolCall, point: Point | undefined): Promise<Point> {
   const view = await viewportOf(session, call.args.tab_id as number);
   const at = point ?? { x: Math.floor(view.width / 2), y: Math.floor(view.height / 2) };
@@ -477,7 +475,8 @@ async function wheelPoint(session: CdpSession, call: ToolCall, point: Point | un
 // most WHEEL_DELTA px at the wheel point. A step can bring a frame of another site
 // under the point, and such a frame has its own session (the I3 record), so on a tab
 // with frame sessions each step gets the checks of the point again, WHEEL_PAUSE_MS after
-// the step before, so that its scroll shows in the hit test.
+// the step before, so that its scroll shows in the hit test (wheelGoesOn). A tab with only
+// same-process frames gets no such check: such a frame is on the Chrome site of the top.
 const scrollAction: ActStep = async (session, call) => {
   const tabId = call.args.tab_id as number;
   const { ref } = call.args;

@@ -559,8 +559,9 @@ class Reach {
 // an out-of-process frame repeats the hit test in that frame session, at the point in
 // the frame. With a target, the walk ends at the target when Reach takes the hit, in
 // the session of the target, and any other node gives `covered` with the cover in the
-// failure page, before any input. With no target, it gives the node at the point.
-// `view` is the top viewport, read when absent.
+// failure page, before any input. With no target, it gives the node at the point, with the
+// frame that DOM.getNodeForLocation names for it. `view` is the top viewport, read when
+// absent.
 export async function hitTest(
   session: CdpSession,
   tabId: number,
@@ -589,7 +590,8 @@ export async function hitTest(
     const child = frameId === "" ? undefined : sessionOfFrame(tabId, frameId);
     const owner = child === undefined || depth >= MAX_FRAME_DEPTH ? null : await boxModelOf(session, tabId, hit);
     if (child === undefined || owner === null) {
-      if (reach === undefined) return typeof hitFrame === "string" && hitFrame !== "" ? { ...hit, frameId: hitFrame } : hit;
+      const named = text(hitFrame);
+      if (reach === undefined) return named === "" ? hit : { ...hit, frameId: named };
       throw new ToolError(coveredError(), undefined, { untrusted: true, cover: coverOf(tabId, hit, described) });
     }
     local = { x: local.x - owner.content.x, y: local.y - owner.content.y };
@@ -727,7 +729,7 @@ export function scrollRef(session: CdpSession, tabId: number, ref: string, node:
 }
 
 // A point target in CSS pixels of the viewport: the viewport check, then the node at
-// the point through its frames, for the guard of its frame. `view` is the top viewport,
+// the point through its frames, for the checks of its frames. `view` is the top viewport,
 // read when absent.
 export async function aimPoint(session: CdpSession, tabId: number, point: Point, view?: Viewport): Promise<HitNode> {
   view ??= await viewportOf(session, tabId);

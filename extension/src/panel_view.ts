@@ -188,7 +188,7 @@ function noClientNote(doc: Document): HTMLElement[] {
 const HOST_TEXT = "The LBA host is not set up. Run lba register, then restart Chrome.";
 
 // A press of Remove asks the worker, and the next paint shows what the store did.
-function removeSite(site: string): void {
+function sendRemove(site: string): void {
   const message: RemoveSiteMessage = { type: "remove_site", site };
   chrome.runtime.sendMessage(message).catch(console.error);
 }
@@ -199,7 +199,7 @@ function renderStatus(doc: Document, view: StatusView): HTMLElement[] {
     ...(view.hostError ? [textElement(doc, "p", HOST_TEXT)] : []),
     ...(view.noClient ? noClientNote(doc) : []),
     ...view.clients.map((client) => clientBlock(doc, client)),
-    renderSites(doc, view.sites, { remove: removeSite }),
+    renderSites(doc, view.sites, { remove: sendRemove }),
   ];
 }
 

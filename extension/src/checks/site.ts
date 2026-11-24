@@ -2,9 +2,9 @@
 // 6; plan D19 to D26, A2, A3, R6): a page tool runs on a site only with a saved answer
 // (perm_store.ts) or a grant of its call, and else the step asks with a `site` prompt. The
 // frame site of an act target (frameSite), the rule for the site where a call lands
-// (landedOk), and the answer rules of the kind `site` are here too. A handler turns the
-// verdict of frameSite into a throw with `need` of pipeline.ts, so this module imports no
-// value of the pipeline, and the import graph keeps no cycle.
+// (landedSite, landedOk), and the answer rules of the kind `site` are here too. A handler
+// turns a verdict into a throw with `need` of pipeline.ts, so this module imports no value
+// of the pipeline, and the import graph keeps no cycle.
 
 import type { ToolCall } from "../dispatch.js";
 import { answerOf, saveSite } from "../perm_store.js";
@@ -13,7 +13,7 @@ import type { Ask, KindRules } from "../prompts.js";
 import { siteKey } from "../site_key.js";
 import { readTab } from "../tab_read.js";
 import { frameOf } from "../tab_state.js";
-import type { Check, Verdict } from "./pipeline.js";
+import type { Check } from "./pipeline.js";
 
 // The tools that check the top site of their tab (D19). The inner secret_site of #259 takes
 // the checks of an act. navigate and tab_open check their target URL, and each other tool
@@ -22,7 +22,7 @@ import type { Check, Verdict } from "./pipeline.js";
 const TOP_TOOLS = ["act", "secret_site", "read_page", "page_text", "find", "screenshot", "wait_for"];
 
 // D26, with the texts of spec 17.4, Error codes.
-export function siteDeclinedError(): ProtocolError {
+function siteDeclinedError(): ProtocolError {
   return {
     code: "site_not_allowed",
     message: "The user did not allow this site.",
@@ -49,8 +49,10 @@ function siteAsk(site: string, show: Record<string, unknown> = {}): Ask {
   return { kind: "site", part: site, rules: ["site"], source: "builtin", site, show };
 }
 
+type SiteVerdict = { ask: Ask } | null;
+
 // A URL with no site key, as about:blank, passes, and so does a site with a saved answer.
-async function askFor(site: string | null, show?: Record<string, unknown>): Promise<Verdict> {
+async function askFor(site: string | null, show?: Record<string, unknown>): Promise<SiteVerdict> {
   if (site === null || (await answerOf(site)) !== null) return null;
   return { ask: siteAsk(site, show) };
 }
@@ -96,7 +98,7 @@ export function siteOfFrame(tabId: number, frameId: string): string | null {
 // frame site with the top site in `show`. So a call asks first for the top site, in the
 // pipeline, and then for the frame site, each in its own prompt. A grant of the call for the
 // frame site lets `need` pass.
-export async function frameSite(tabId: number, frameId: string): Promise<Verdict> {
+export async function frameSite(tabId: number, frameId: string): Promise<SiteVerdict> {
   const site = siteOfFrame(tabId, frameId);
   if (site === null) return null;
   const top = await topSite(tabId);
@@ -104,31 +106,25 @@ export async function frameSite(tabId: number, frameId: string): Promise<Verdict
   return askFor(site, top === null ? {} : { top_site: top });
 }
 
-// A site that this call passed on a grant.
-export function grantedSite(call: ToolCall, site: string): boolean {
-  return (call.grants ?? []).some((grant) => grant.kind === "site" && grant.site === site);
+// A verdict that passes with no new prompt: none, or the ask of a site that this call holds
+// a grant for. A check that must not ask, as a later wheel step, reads it.
+export function passes(call: ToolCall, verdict: SiteVerdict): boolean {
+  return verdict === null || (call.grants ?? []).some(({ kind, site }) => kind === "site" && site === verdict.ask.part);
 }
 
-// The site of the tab now when it has no saved answer and no grant of this call, else null.
-async function unansweredTop(call: ToolCall, tabId: number): Promise<string | null> {
-  const site = await topSite(tabId);
-  if (site === null || grantedSite(call, site) || (await answerOf(site)) !== null) return null;
-  return site;
-}
-
-// The rule for the site where a call lands (R6): true when the tab URL has no site key, when
-// its site has a saved answer, or when the call used a site grant for that site. An act
-// result shows content of the page only when this is true.
-export async function landedOk(call: ToolCall, tabId: number): Promise<boolean> {
-  return (await unansweredTop(call, tabId)) === null;
-}
-
-// The same rule for a read, after it read the page: a navigation that committed after the
-// step `site`, as a redirect, can put the tab on another site, and then the read asks for
-// that site and gives no content. A tool with no gate gets no ask. A handler turns the
-// verdict into a throw with `need`.
-export async function landedSite(call: ToolCall, tabId: number): Promise<Verdict> {
+// The rule for the site where a call lands (R6), on the committed URL of its tab after the
+// call: the ask of that site when it has no saved answer and no grant of this call, else
+// null. A read turns it into a throw (landedPage of pipeline.ts): a navigation that committed
+// after the step `site`, as a redirect, can put the tab on another site, and then the read
+// gives no content. A tool with no gate gets no ask.
+export async function landedSite(call: ToolCall, url: string | undefined): Promise<SiteVerdict> {
   if (!checksTop(call)) return null;
-  const site = await unansweredTop(call, tabId);
-  return site === null ? null : { ask: siteAsk(site) };
+  const verdict = await askFor(siteKey(url ?? ""));
+  return passes(call, verdict) ? null : verdict;
+}
+
+// The same rule for an act result, which keeps its header and leaves out `items` and
+// `more_cursor` when this is false.
+export async function landedOk(call: ToolCall, url: string | undefined): Promise<boolean> {
+  return (await landedSite(call, url)) === null;
 }

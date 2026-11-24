@@ -13,7 +13,6 @@ import {
   commands,
   type Env,
   type FakeChrome,
-  fakeChrome,
   FIRST_ATTACH,
   FIRST_WINDOW,
   flush,
@@ -30,6 +29,7 @@ import {
   tick,
   validateResult,
 } from "./fake_chrome.ts";
+import { answer, promptOf, responded, siteGrant } from "./prompt_kit.ts";
 
 const NAME = "hermes";
 const OTHER_CLIENT = "777";
@@ -72,8 +72,7 @@ async function settledTab(env: Env, id: string): Promise<number> {
 // `sites` is the list site_always (#252); with none, bootWorker stores the sites of the M1
 // and M2.1 tests.
 async function bootNav(t: TestContext, { attached = true, sites }: { attached?: boolean; sites?: string[] } = {}) {
-  const chrome = sites === undefined ? undefined : fakeChrome({ storage: { local: { site_always: sites } } });
-  const env = await bootWorker(t, { chrome });
+  const env = await bootWorker(t, { sites: sites === undefined ? undefined : { always: sites } });
   await sayHello(env, NAME);
   const tabId = await settledTab(env, "open");
   if (attached) {
@@ -345,15 +344,15 @@ test("HOP navigate back asks for the site of the history entry, and Page.navigat
   setHistory(chrome, 1, [41, 52]);
 
   await go(env, "back-1", tabId, "back");
-  const asked = responseTo(env.port, "back-1");
-  assert.equal(asked.ok, false);
-  assert.deepEqual({ ...asked.prompt, id: "id" }, { id: "id", kind: "site", rules: ["site"], source: "builtin", site: "entry.example" });
+  const asked = await responded(env, "back-1");
+  assert.deepEqual({ ...promptOf(asked), id: "id" }, { id: "id", ...siteGrant("entry.example") });
   assert.deepEqual(asked.cdp, [HISTORY]);
   assert.deepEqual(sentAs(chrome, ENTRY), []);
 
-  await chrome.runtime.sendMessage({ type: "prompt_answer", id: asked.prompt.id, answer: "allow", choice: "once" });
-  await flush();
+  await answer(env, asked.prompt.id, "allow", { choice: "once" });
   await go(env, "back-2", tabId, "back");
+  // The check hashes the call off the loop, so the move can take more than one flush.
+  for (let round = 0; round < 50 && sentAs(chrome, ENTRY).length === 0; round++) await flush();
   assert.deepEqual(sentAs(chrome, ENTRY).map(({ params }) => params), [{ entryId: 41 }]);
   chrome.finishLoad(tabId, { url: `${ENTRY_URL}&id=41`, title: ENTRY_TITLE });
   await flush();

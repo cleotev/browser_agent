@@ -26,9 +26,11 @@ import type { FailureDialog, FailurePage, ProtocolError } from "../proto.js";
 import type { Ask } from "../prompts.js";
 import { callHash, promptKey } from "../prompts.js";
 import { getTabs, isStopped } from "../store.js";
+import type { PageHeader } from "../tab_read.js";
+import { ownedTab, pageHeader } from "../tab_read.js";
 import { blockCheck } from "./block.js";
 import { protectedCheck } from "./protected.js";
-import { siteCheck } from "./site.js";
+import { landedSite, siteCheck } from "./site.js";
 import { stateCheck } from "./state.js";
 
 export type { Ask };
@@ -173,6 +175,14 @@ function thrown(refusal: Refusal): Error {
 export async function need(call: ToolCall, verdict: Verdict): Promise<void> {
   const refusal = await decided({ call, tabId: tabOf(call) }, verdict);
   if (refusal !== null) throw thrown(refusal);
+}
+
+// The end of a read: the page header, from one read of the tab, after the rule for the site
+// where the call landed (spec 17.4, Site permission, item 11 (7)). It throws as need does.
+export async function landedPage(call: ToolCall, tabId: number): Promise<PageHeader> {
+  const tab = await ownedTab(call.client, tabId);
+  await need(call, await landedSite(call, tab.url));
+  return pageHeader(tab);
 }
 
 // The steps `block`, `site`, and `protected` on a URL that a handler finds, as the history

@@ -898,7 +898,7 @@ export const STOP_KEY = "⌃⇧S";
 
 // The site keys that the M1, M2.1, and #249 tests act and read on (#252): the loopback pages,
 // the frame host of ax_trees.ts, and the hosts of the pages of the tests that are not loopback.
-// bootWorker stores them in site_always.
+// bootWorker stores them in site_always (storeSites).
 export const TEST_SITES = ["127.0.0.1:8765", "localhost:8765", "localhost:8766", "a.example", "entry.example", "example.com"];
 
 type FakeChromeOptions = {
@@ -1163,7 +1163,25 @@ type BootOptions = {
   after?: (mods: Modules) => void | Promise<void>; // Runs next, and can replace a real tool.
   settle?: boolean; // False returns before the worker's first async work is done.
   clock?: boolean; // Mock Date as well, from 0.
+  // The saved site answers (#252): site_always and site_session. With none, site_always holds
+  // the sites of the M1 and M2.1 tests.
+  sites?: Sites;
 };
+
+export type Sites = { always?: string[]; session?: string[] };
+
+// The sites of the M1 and M2.1 tests have an "Always allow" answer, so these tests keep their
+// results (#252). A test of the site permission passes its own lists, and a page test with no
+// worker starts with none.
+function storeSites(chrome: FakeChrome, sites: Sites | undefined) {
+  const { local, session } = chrome.storage;
+  if (sites === undefined) {
+    local.data.site_always ??= [...TEST_SITES];
+    return;
+  }
+  local.data.site_always = [...(sites.always ?? [])];
+  if (sites.session !== undefined) session.data.site_session = [...sites.session];
+}
 
 // flush lets the store chain and the fake storage finish. Each storage call takes
 // one pass of the loop.
@@ -1195,10 +1213,7 @@ function installChrome(t: TestContext, chrome: FakeChrome, clock = false) {
 
 export async function bootWorker(t: TestContext, options: BootOptions = {}): Promise<Env> {
   const chrome = options.chrome ?? fakeChrome();
-  // The sites of the M1 and M2.1 tests have an "Always allow" answer, so these tests keep
-  // their results (#252). A test of the site permission stores its own lists, and a page
-  // test with no worker starts with none.
-  chrome.storage.local.data.site_always ??= [...TEST_SITES];
+  storeSites(chrome, options.sites);
   const clock = options.clock === true;
   installChrome(t, chrome, clock);
   t.after(async () => {

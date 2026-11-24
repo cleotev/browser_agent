@@ -342,18 +342,19 @@ export function updateSession<T>(key: string, change: (current: T | undefined) =
 // nothing, and `undefined` removes the key. The input is a new copy of the stored value at
 // each step, so a change builds a new value and does not edit its input: an edit in place
 // that returns the input is lost. It gives the value after the step, so a change that
-// returns its input is a read on the chain. The area is read at the step, as `chrome` is.
+// returns its input is a read on the chain.
 function changeIn<T>(
-  area: () => chrome.storage.StorageArea,
+  area: "session" | "local",
   key: string,
   change: (current: T | undefined) => T | undefined,
 ): Promise<T | undefined> {
   return enqueue(async () => {
-    const current = (await area().get(key))[key] as T | undefined;
+    const storage = chrome.storage[area];
+    const current = (await storage.get(key))[key] as T | undefined;
     const next = change(current);
     if (next === current) return current;
-    if (next === undefined) await area().remove(key);
-    else await area().set({ [key]: next });
+    if (next === undefined) await storage.remove(key);
+    else await storage.set({ [key]: next });
     return next;
   });
 }
@@ -362,7 +363,7 @@ export function changeSession<K extends keyof SessionItems>(
   key: K,
   change: (current: SessionItems[K] | undefined) => SessionItems[K] | undefined,
 ): Promise<SessionItems[K] | undefined> {
-  return changeIn(() => chrome.storage.session, key, change);
+  return changeIn("session", key, change);
 }
 
 // The same step on chrome.storage.local (#252).
@@ -370,7 +371,21 @@ export function changeLocal<K extends keyof LocalItems>(
   key: K,
   change: (current: LocalItems[K] | undefined) => LocalItems[K] | undefined,
 ): Promise<LocalItems[K] | undefined> {
-  return changeIn(() => chrome.storage.local, key, change);
+  return changeIn("local", key, change);
+}
+
+// Both lists of the saved site answers in one step, so a read costs one turn of the chain.
+export function readSites(): Promise<{ always: SiteKeys; session: SiteKeys }> {
+  return enqueue(async () => {
+    const [local, session] = await Promise.all([
+      chrome.storage.local.get(STORAGE_KEYS.siteAlways),
+      chrome.storage.session.get(STORAGE_KEYS.siteSession),
+    ]);
+    return {
+      always: (local[STORAGE_KEYS.siteAlways] as SiteKeys | undefined) ?? [],
+      session: (session[STORAGE_KEYS.siteSession] as SiteKeys | undefined) ?? [],
+    };
+  });
 }
 
 // The clients go with the ring in one read, because a call's start and end can

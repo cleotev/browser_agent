@@ -7,12 +7,10 @@
 // update of the extension, because Chrome empties the session area then. Only the worker
 // loads this module, and the panel reads the two keys itself.
 
-import type { SavedSite } from "./sites_view.js";
-import { siteLines } from "./sites_view.js";
 import type { SiteKeys } from "./store.js";
-import { STORAGE_KEYS, changeLocal, changeSession } from "./store.js";
+import { STORAGE_KEYS, changeLocal, changeSession, readSites } from "./store.js";
 
-export type SavedAnswer = SavedSite["kind"];
+export type SavedAnswer = "always" | "session";
 
 // The page message of a press of Remove in the block "Sites" (#252). A page sends it to the
 // worker, and no schema has it.
@@ -20,8 +18,6 @@ export interface RemoveSiteMessage {
   type: "remove_site";
   site: string;
 }
-
-const same = (keys: SiteKeys | undefined): SiteKeys | undefined => keys;
 
 function added(keys: SiteKeys | undefined, site: string): SiteKeys {
   return keys?.includes(site) ? keys : [...(keys ?? []), site];
@@ -35,17 +31,9 @@ function removed(keys: SiteKeys | undefined, site: string): SiteKeys | undefined
   return left.length === 0 ? undefined : left;
 }
 
-async function lists(): Promise<{ always: SiteKeys; session: SiteKeys }> {
-  const [always = [], session = []] = await Promise.all([
-    changeLocal(STORAGE_KEYS.siteAlways, same),
-    changeSession(STORAGE_KEYS.siteSession, same),
-  ]);
-  return { always, session };
-}
-
 // The saved answer of a site key, or null. `always` wins when a site is in both lists.
 export async function answerOf(site: string): Promise<SavedAnswer | null> {
-  const { always, session } = await lists();
+  const { always, session } = await readSites();
   if (always.includes(site)) return "always";
   return session.includes(site) ? "session" : null;
 }
@@ -61,13 +49,6 @@ export async function removeSite(site: string): Promise<void> {
     changeLocal(STORAGE_KEYS.siteAlways, (keys) => removed(keys, site)),
     changeSession(STORAGE_KEYS.siteSession, (keys) => removed(keys, site)),
   ]);
-}
-
-// The saved sites in the order of the block "Sites" (siteLines). The panel reads the two
-// keys itself, because a page imports no worker module.
-export async function savedSites(): Promise<SavedSite[]> {
-  const { always, session } = await lists();
-  return siteLines(always, session);
 }
 
 function isRemoveSite(message: unknown): message is RemoveSiteMessage {

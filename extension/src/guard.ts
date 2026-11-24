@@ -7,7 +7,7 @@ const LOOPBACK_HOSTS = ["localhost", "127.0.0.1", "[::1]"];
 
 // The URL parser lowers the host case, gives an IPv6 host in brackets, and writes
 // short IPv4 forms in full, so `127.1` counts as 127.0.0.1. Any port counts.
-export function isLoopback(url: unknown): boolean {
+export function isLoopback(url: unknown): url is string {
   if (typeof url !== "string") return false;
   try {
     return LOOPBACK_HOSTS.includes(new URL(url).hostname);
