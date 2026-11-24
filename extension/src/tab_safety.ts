@@ -12,7 +12,7 @@
 // is in store.ts, because the repaint rule of the pages (shownChange) reads it too (#255).
 
 import type { TeardownReason } from "./native.js";
-import type { Handover, NodeKey, TabMode, TabSafety } from "./store.js";
+import type { Handover, MaskedNode, NodeKey, TabMode, TabSafety } from "./store.js";
 import { STORAGE_KEYS, changeSession, isDefaultSafety, safetyWithDefaults, withoutTabs } from "./store.js";
 
 type Entries = Record<string, TabSafety>;
@@ -218,12 +218,20 @@ export async function isSticky(tabId: number, key: NodeKey): Promise<boolean> {
   return (await safetyOf(tabId)).sticky.some((stored) => sameKey(stored, key));
 }
 
-export function maskNode(tabId: number, key: NodeKey): Promise<void> {
-  return changeTab(tabId, (entry) =>
-    entry.masked.some((stored) => sameKey(stored, key))
-      ? entry
-      : { ...entry, masked: [...entry.masked, keyOf(key)] },
-  );
+// The record of a type_secret (#259). `password` says that the node is an <input type="password">
+// now, or that the record that the fill read had the mark (#309): a new record gets the mark, a
+// stored record with none gets it, and a record keeps it once it has it, so a show-password toggle
+// cannot take it away. Each other property of a stored record stays.
+export function maskNode(tabId: number, key: NodeKey, password = false): Promise<void> {
+  return changeTab(tabId, (entry) => {
+    const at = entry.masked.findIndex((stored) => sameKey(stored, key));
+    if (at === -1) {
+      const record: MaskedNode = password ? { ...keyOf(key), password: true } : keyOf(key);
+      return { ...entry, masked: [...entry.masked, record] };
+    }
+    if (!password || entry.masked[at].password === true) return entry;
+    return { ...entry, masked: entry.masked.with(at, { ...entry.masked[at], password: true }) };
+  });
 }
 
 export function unmaskNode(tabId: number, ...keys: NodeKey[]): Promise<void> {

@@ -830,6 +830,7 @@ test("shownChange skips a tab_safety change of sticky ids, masked nodes, or type
     ["sticky ids beside a state", change({ 12: entry({ state: "user" }) }, { 12: entry({ state: "user", sticky: [{ node: 10 }] }) })],
     ["a masked node", change(undefined, { 12: entry({ masked: [{ node: 3 }] }) })],
     ["the last masked node goes", change({ 12: entry({ masked: [{ frame: "F1", node: 3 }] }) }, { 12: entry() })],
+    ["the mark of a password field on a masked node (#309)", change({ 12: entry({ masked: [{ node: 3 }] }) }, { 12: entry({ masked: [{ node: 3, password: true }] }) })],
     ["secret_typed", change(undefined, { 12: entry({ secret_typed: true }) })],
     ["history_move", change({ 12: entry({ secret_typed: true }) }, { 12: entry({ secret_typed: true, history_move: true }) })],
     ["a mask beside a mode", change({ 12: entry({ mode: { mode: "ask_each" } }) }, { 12: entry({ mode: { mode: "ask_each" }, masked: [{ node: 3 }] }) })],

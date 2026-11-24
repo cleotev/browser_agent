@@ -9,7 +9,7 @@ import type { ToolCall } from "./dispatch.js";
 import { ToolError, objectOf } from "./dispatch.js";
 import type { NodeRef } from "./locate.js";
 import type { ProtocolError } from "./proto.js";
-import type { NodeKey, TabSafety } from "./store.js";
+import type { MaskedNode, NodeKey, TabSafety } from "./store.js";
 import { STORAGE_KEYS, changeSession } from "./store.js";
 import { masksAll, safetyOf, sameKey, unmaskWhere } from "./tab_safety.js";
 import { nodeKey } from "./target.js";
@@ -131,8 +131,10 @@ export async function readMask(tabId: number): Promise<ReadMask> {
   return maskOf(tabId, await safetyOf(tabId));
 }
 
-export async function isMasked(tabId: number, node: NodeRef): Promise<boolean> {
-  return (await readMask(tabId)).node(node.sessionId, node.backendNodeId);
+// The masked record of a node, or undefined for a node with none. The mask of a history move (R7
+// (4)) is no record, so it gives none. Its `password` says that the node was a password field (#309).
+export async function maskedRecord(tabId: number, node: NodeRef): Promise<MaskedNode | undefined> {
+  return (await safetyOf(tabId)).masked.find((key) => isKey(tabId, key, node.sessionId, node.backendNodeId));
 }
 
 // A screenshot while a mask holds returns secret_visible, before any command (spec 17.4,
