@@ -309,7 +309,9 @@ inv22_real_downloads() {
     printf 'absent\n'
     return 0
   }
-  list=$(ls -A -- "$dir" | LC_ALL=C sort) || return 1
+  # ls on its own: in a pipe its exit code is lost, and a refused read would list no name.
+  list=$(ls -A -- "$dir") || return 1
+  list=$(printf '%s\n' "$list" | LC_ALL=C sort)
   printf 'count %s\n' "$(printf '%s' "$list" | grep -c '' || true)"
   printf 'hash %s\n' "$(printf '%s' "$list" | /usr/bin/shasum -a 256 | cut -d' ' -f1)"
   printf '%s\n' "$list" | grep -E '^(report-|j1-|Unconfirmed )|\.crdownload$' | sed 's/^/name /' || true
@@ -817,8 +819,14 @@ inv22_row_end() {
   printf 'NOTE FAIL %s (%s): %s\n' "$INV22_ITEM" "$owner" "$fails"
 }
 
-# inv22_has prints yes when the fields of the row have k=v; with the key $1 and the value $2.
-inv22_has() { grep -qF "$1=$2; " "$(inv22_ev "$INV22_ITEM.fields")" 2> /dev/null; }
+# inv22_has is true when the fields of the row have k=v; with the key $1 and the value $2.
+# The key must start a field, so download_safe does not match debug_download_safe.
+inv22_has() {
+  local file
+  file=$(inv22_ev "$INV22_ITEM.fields")
+  [ -f "$file" ] || return 1
+  { printf '; ' && cat -- "$file"; } | grep -qF -- "; $1=$2; "
+}
 
 # The download safety rule (README.md, "Download safety"). J3 writes the files that let
 # J1, J2, and J4 run. With no such file, the row is blocked, also when J3 did not run.

@@ -145,6 +145,8 @@ A debug snippet returns `{ok:true, records:{<id>:{...}}, fails:{<id>:[...]}, det
 - J2 took the time of an act after the reply of the release, and a download can start before it (a `blob:` file, at -1 ms), and after the exit of `uidrive click-on` (-6 ms). Now the time of an act is its start (`t0` of `click`, `t_ms` of `ui-click`).
 - The paused item of J3: in two runs the pause came first and the item stayed in progress, and in four runs each file of 20 MiB was complete before the pause, also with a hold of its name in `onDeterminingFilename`. The part has no pass rule, so the record says which case came.
 
+After that run of record, the code review of #244 changed the kit, with no effect on the rows of that run: the download safety rule matches a whole field (`download_safe=yes` no longer matches inside `debug_download_safe=yes`; in the run both were `yes`), the listing of the real Downloads folder fails when `ls` fails, a result chunk is 1,360 base64 characters so its form body stays under the 4,096 bytes of the server (the largest chunk of the run was 3,020 bytes), J7 says `no reply` for a call with no reply, and J8 also keeps the worker id in the state of the worker, so `worker` says `same` or `new` with no read of the store (in the run, the `begin` lines of its two parts named two worker ids).
+
 # The rows
 
 ## `J1`: The download hold: pause in onCreated, and a late suggest
@@ -1241,8 +1243,8 @@ Record: `J7` | D65, R3 | level=<granted|denied|error>; create=<id|error>; get_al
         }
         const cleared = await inv22.timed(chrome.notifications.clear(ID), 5000);
         const allAfter = await inv22.timed(chrome.notifications.getAll(), 5000);
-        record.level = level.ok ? level.value : `error ${level.error}`;
-        record.create = made.ok ? `id ${made.value}` : `error ${made.error ?? "no reply"}`;
+        record.level = level.ok ? level.value : `error ${level.error || "no reply"}`;
+        record.create = made.ok ? `id ${made.value}` : `error ${made.error || "no reply"}`;
         record.get_all = ids(all);
         record.windows_before = `rows:${inv22.answer(before, "rows")},above:${inv22.answer(before, "above")}`;
         record.windows_after = `rows:${inv22.answer(after, "rows")},above:${inv22.answer(after, "above")}`;
@@ -1285,6 +1287,8 @@ Record: `J8` | D21 | written=<yes|value>; windows_closed=<count>; worker=<same|n
   inv22.row("J8", {
     write: async (plan) => {
       await chrome.storage.session.set({ [KEY]: `j8-${plan.nonce}`, inv22_j8_worker: inv22.WORKER });
+      // The state of the worker holds the id too, so reopen tells a new worker also when the store is empty.
+      globalThis.inv22_j8_worker = inv22.WORKER;
       const back = show(plan, await read());
       const wins = await chrome.windows.getAll();
       const result = inv22.done("J8", { written: back === "kept" ? "yes" : back, windows_closed: `${wins.length}` }, [], {});
@@ -1296,8 +1300,9 @@ Record: `J8` | D21 | written=<yes|value>; windows_closed=<count>; worker=<same|n
     reopen: async (plan) => {
       const record = {};
       const fails = [];
-      const before = (await chrome.storage.session.get("inv22_j8_worker")).inv22_j8_worker;
-      record.worker = before === inv22.WORKER ? "same" : before === undefined ? "new (the session store has no worker id)" : "new";
+      const stored = (await chrome.storage.session.get("inv22_j8_worker")).inv22_j8_worker;
+      const same = globalThis.inv22_j8_worker === inv22.WORKER;
+      record.worker = `${same ? "same" : "new"} (the session store has ${stored === undefined ? "no worker id" : stored === inv22.WORKER ? "this worker id" : "another worker id"})`;
       record.after_new_window = show(plan, await read());
       if (record.after_new_window !== "kept") fails.push(`D21: chrome.storage.session lost its key when the last window closed (${record.after_new_window}, worker ${record.worker}), so spec 17.4 says that session ends there`);
       return inv22.done("J8", record, fails, {});

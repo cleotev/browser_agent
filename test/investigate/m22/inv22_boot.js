@@ -17,7 +17,9 @@
 // the line by its start, so keep the line whole and keep only one such line.
 const BASE = "http://127.0.0.1:8765";
 const LOAD_MS = 20000;
-const CHUNK = 3000;
+// A base64 chunk of n characters is at most 2 + 3n bytes as a form body, since "+", "/",
+// and "=" each take three, and the server keeps a form of 4096 bytes at most.
+const CHUNK = 1360;
 const BUTTONS = { none: 0, left: 1, right: 2, middle: 4 };
 const ALT = 1;
 const CONTROL = 2;
