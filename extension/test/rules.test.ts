@@ -124,3 +124,34 @@ test("declinedKey gives the scheme, host, port, and path with no query and no fr
   for (const [url, key] of cases) assert.equal(declinedKey(url), key, url);
   assert.equal(declinedKey("https://Shop.Example./%63art?x=1"), declinedKey("https://shop.example/cart"));
 });
+
+// --- declined_target (#256; spec 17.4, Protected actions, items 8 and 15 (6); plan D33, R4). The
+// URLs of a click (targetUrls) read declined_targets by declinedKey, so another spelling of a
+// declined target matches and the frame URL does not count.
+
+const DECLINED = ["https://shop.example/item/7"];
+
+test("declined_target: an href or the action of a submit control whose declined key is in the list asks with the source builtin after target_path, and the action of a field that does not submit and another path do not", () => {
+  const form = { ...CARD_FORM, autocomplete: [], action: "https://shop.example/item/7" };
+  assert.deepEqual(matchRules(info({ href: "https://shop.example/item/7?ref=1#top" }), [], NO_LISTS, DECLINED), [{ rule: "declined_target", source: "builtin" }]);
+  assert.deepEqual(rules({ href: "https://Shop.Example./%69tem/7" }, [], NO_LISTS, DECLINED), ["declined_target"], "R4: the key of the block match");
+  assert.deepEqual(rules({ form }, [], NO_LISTS, DECLINED), ["declined_target"], "the action of a submit control");
+  assert.deepEqual(rules({ href: "https://shop.example/item/8", form }, [], NO_LISTS, DECLINED), ["declined_target"], "the action beside an href of another path");
+
+  const lists = { ...NO_LISTS, paths: [{ segment: "item", source: "user" }] };
+  const both = matchRules(info({ name: "Buy now", href: "https://shop.example/item/7" }), [], lists, DECLINED);
+  assert.deepEqual(both, [
+    { rule: "pattern", source: "builtin" },
+    { rule: "target_path", source: "user" },
+    { rule: "declined_target", source: "builtin" },
+  ]);
+  assert.deepEqual(ruleOrder(both), ["pattern", "target_path", "declined_target"]);
+  assert.equal(topSource(both), "user");
+
+  assert.deepEqual(rules({ form: { ...form, submit: false } }, [], NO_LISTS, DECLINED), [], "a field that does not submit does not go to the action");
+  for (const href of ["https://shop.example/item/8", "https://shop.example/item", "https://shop.example:8443/item/7", "http://shop.example/item/7", "https://www.shop.example/item/7"]) {
+    assert.deepEqual(rules({ href }, [], NO_LISTS, DECLINED), [], href);
+  }
+  assert.deepEqual(rules({ frameUrl: "https://shop.example/item/7" }, [], NO_LISTS, DECLINED), [], "the frame URL is no target");
+  assert.deepEqual(rules({ href: "https://shop.example/item/7" }), [], "an empty list");
+});

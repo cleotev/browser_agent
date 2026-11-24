@@ -29,9 +29,11 @@ import {
   sayHello,
   sayLists,
   tabSets,
+  TEST_SITES,
   tick,
   validateResult,
 } from "./fake_chrome.ts";
+import { answer, promptOf, records, responded } from "./prompt_kit.ts";
 import { TAB_STRIP_TEXT } from "./support.ts";
 
 const OTHER_CLIENT = "777";
@@ -219,6 +221,46 @@ test("a blocked load of the tab of a tab_open, as after a redirect, gives site_b
     fix: "Do not open this site. Tell the user that it is blocked.",
     source: "user",
   });
+  assert.deepEqual(tabSets(env)[CLIENT], [tabId]);
+});
+
+// --- The declined target (#256; spec 17.4, Protected actions, items 8 and 15 (6); plan D33). The
+// step `protected` of the pipeline asks for the url of a tab_open whose key is in
+// declined_targets, before the handler, so no tab opens before the answer. The site of the
+// target has an answer, so the step `site` passes first.
+
+const DECLINED = "https://shop.example/item/7";
+
+test("UC21 tab_open with a declined target gives declined_target and makes no tab, and after an allow opens it with the grant", async (t) => {
+  const { env, chrome } = await bootTabs(t, { sites: [...TEST_SITES, "shop.example"] });
+  chrome.storage.session.data.declined_targets = [DECLINED];
+  const url = `${DECLINED}?ref=1`;
+  const ask = { kind: "protected", rules: ["declined_target"], source: "builtin", site: "shop.example" };
+
+  send(env, "open-1", "tab_open", { url });
+  const prompt = promptOf(await responded(env, "open-1"));
+
+  assert.deepEqual({ ...prompt, id: "id" }, { id: "id", ...ask });
+  assert.deepEqual(chrome.tabs.createCalls, [], "no tab before the answer");
+  assert.equal(CLIENT in tabSets(env), false, "no tab in the set of the client");
+  assert.deepEqual(
+    records(env).map(({ key, show }) => [key, show]),
+    [[`protected:${DECLINED}`, { action: "tab_open", target: "shop.example/item/7", target_key: DECLINED }]],
+  );
+
+  await answer(env, prompt.id, "allow");
+  send(env, "open-2", "tab_open", { url });
+  for (let round = 0; round < 50 && chrome.tabs.updateCalls.length === 0; round++) await flush();
+  const [{ tabId }] = chrome.tabs.updateCalls;
+  assert.deepEqual(chrome.tabs.updateCalls, [{ tabId, url }]);
+  chrome.finishLoad(tabId, { url, title: TITLE });
+  await flush();
+
+  const ran = responseTo(env.port, "open-2");
+  assert.equal(ran.ok, true, JSON.stringify(ran.error));
+  assert.deepEqual(ran.grant, ask);
+  assert.deepEqual(ran.result, { tab_id: tabId, page: { untrusted: true, url, title: TITLE }, result: {} });
+  assert.deepEqual(chrome.tabs.createCalls.map(({ url }) => url), ["about:blank"], "one tab, after the allow");
   assert.deepEqual(tabSets(env)[CLIENT], [tabId]);
 });
 

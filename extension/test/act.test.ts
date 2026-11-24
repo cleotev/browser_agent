@@ -33,6 +33,7 @@ import {
   sayHello,
   sayLists,
   tabSets,
+  TEST_SITES,
   tick,
   validateResult,
 } from "./fake_chrome.ts";
@@ -2620,6 +2621,7 @@ test("UC17 A4 with no focused node and with only a focused root on a page whose 
 
       assert.ok(walked.includes(TREE), "Enter walks also when each frame is local");
       assert.deepEqual({ ...enter, id: "id" }, { id: "id", ...NO_FOCUS });
+      assert.deepEqual({ ...space, id: "id" }, { id: "id", ...NO_FOCUS });
       assert.equal(space.id, enter.id, "Enter and Space join one prompt");
       assert.deepEqual(records(run).map(({ key }) => key), [`protected:${TAB}:no_focus`]);
       assert.deepEqual(sent(run, KEY), [], "no key event");
@@ -2631,6 +2633,11 @@ test("UC17 A4 with no focused node and with only a focused root on a page whose 
         const methods = sent(run).slice(start).map(({ method }) => method);
         assert.deepEqual(methods.slice(0, methods.indexOf(KEY)), [FOCUS], `${key}: focus emulation, then the key`);
       }
+      assert.deepEqual(sent(run, KEY).map(({ params }) => params), [
+        ...pressOf("a", "KeyA", 65),
+        { type: "keyDown", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9, modifiers: 0 },
+        { type: "keyUp", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9, modifiers: 0 },
+      ], "the key events of M2.1");
     });
   }
 });
@@ -4380,3 +4387,491 @@ function keyPage(focus?: number, names: Record<number, string> = {}): Page {
     },
   };
 }
+
+// --- The acceptance tests of #256 (spec 17.4, Protected actions, items 9 to 11 and 15; plan D17,
+// D33, D34, A4, A25, R10). A send after an allow has a new request id, and the quiet wait reads
+// the tree after the key, so a check of the reads looks at the commands before the first key event.
+
+const ENTER = { action: "key", key: "Enter" };
+const DECLINED_URL = "https://shop.example/item/7";
+const ORDER_SHOW = { action: "key", name: "Place order", key: "Enter", target: "127.0.0.1:8765/m22/order", target_key: "http://127.0.0.1:8765/m22/order" };
+const ACCOUNT_TARGET = { target: "127.0.0.1:8765/m22/account", target_key: "http://127.0.0.1:8765/m22/account" };
+
+// A link of the top document of `page`, 80 by 30 at (x, y), with the same `href` in the DOM and
+// `url` in the tree. The ref comes after the refs of the page.
+function addLink(page: Page, name: string, backend: number, [x, y]: [number, number], href: string) {
+  page.docs.top.nodes.push({ backend, box: [x, y, 80, 30], name: "A", attrs: { href } });
+  page.docs.top.nodes[0].kids?.push(backend);
+  (page.trees.top as Shape).kids!.push(link(name, backend, href));
+}
+
+// The methods of the run from `start` to the first key event, or to the end with none.
+function beforeKey(run: Run, start: number) {
+  const methods = sent(run).slice(start).map(({ method }) => method);
+  const at = methods.indexOf(KEY);
+  return at < 0 ? methods : methods.slice(0, at);
+}
+
+// The key and the view fields of each stored prompt record.
+function promptRecords(run: Run) {
+  return records(run).map(({ key, show }) => ({ key, show }));
+}
+
+test("HOP UC17 act key Enter with no target on a focused Place order gives the protected prompt with pattern and no Input.dispatchKeyEvent, and after an allow the same request sends the keyDown with text \\r and has grant pattern", async (t) => {
+  const run = await bootType(t, keyPage(72));
+
+  const asked = await act(run, "enter-1", ENTER);
+
+  const prompt = promptOf(asked);
+  assert.deepEqual({ ...prompt, id: "id" }, { id: "id", ...PROTECTED_GRANT });
+  assert.deepEqual(promptRecords(run), [{ key: `protected:${TAB}::72`, show: ORDER_SHOW }]);
+  assert.deepEqual(sent(run, KEY), [], "no key event before an allow");
+
+  await answer(run, prompt.id, "allow");
+  const ran = await act(run, "enter-2", ENTER);
+
+  assert.equal(ran.ok, true, JSON.stringify(ran.error));
+  assert.deepEqual(ran.grant, PROTECTED_GRANT);
+  assert.deepEqual(sent(run, KEY).map(({ params }) => params), pressOf("Enter", "Enter", 13, 0, "\r"), "the keyDown with text \\r, then the keyUp");
+  validateResult("act", ran.result);
+});
+
+test("UC17 D34 Enter in a text field of a form with a new-password field gives r_form, Enter in a field of a form whose submit button is Place order gives pattern, and that button renamed Continue in the sticky ids gives sticky", async (t) => {
+  await t.test("Email, in the form with a new-password field", async (t) => {
+    const run = await bootType(t, keyPage(61));
+
+    assert.deepEqual(promptOf(await act(run, "enter", ENTER)).rules, ["r_form"]);
+    assert.deepEqual(promptRecords(run), [{ key: `protected:${TAB}::61`, show: { action: "key", name: "Email", key: "Enter", ...ACCOUNT_TARGET } }], "the field is the first target");
+    assert.deepEqual(sent(run, KEY), []);
+  });
+
+  await t.test("Note, in the form of Place order", async (t) => {
+    const run = await bootType(t, keyPage(71));
+
+    assert.deepEqual(promptOf(await act(run, "enter", ENTER)).rules, ["pattern"]);
+    assert.deepEqual(promptRecords(run), [{ key: `protected:${TAB}::72`, show: ORDER_SHOW }], "the default button matched");
+    assert.deepEqual(sent(run, KEY), []);
+  });
+
+  await t.test("Note, with Place order in the sticky ids and named Continue in the tree now", async (t) => {
+    const run = await bootType(t, keyPage(71));
+    await read(run);
+    assert.deepEqual(run.chrome.storage.session.data.tab_safety[TAB].sticky, [{ node: 72 }, { node: 95 }]);
+    Object.assign(run.trees, keyPage(71, { 72: "Continue" }).trees); // With no read: the stored tree keeps Place order.
+
+    assert.deepEqual(promptOf(await act(run, "enter", ENTER)).rules, ["sticky"], "the names of the walk, not of the stored tree");
+    assert.deepEqual(promptRecords(run), [{ key: `protected:${TAB}::72`, show: { ...ORDER_SHOW, name: "Continue" } }]);
+    assert.deepEqual(sent(run, KEY), []);
+  });
+});
+
+test("UC17 Space on a focused Buy now asks with pattern, and Enter on a focused link to /checkout gives target_path", async (t) => {
+  const run = await bootType(t, keyPage(95));
+
+  assert.deepEqual(promptOf(await act(run, "space", { action: "key", key: "Space" })).rules, ["pattern"]);
+  Object.assign(run.trees, keyPage(90).trees); // The focus moved to "Next step".
+  assert.deepEqual(promptOf(await act(run, "enter", ENTER)).rules, ["target_path"]);
+
+  assert.deepEqual(promptRecords(run), [
+    { key: `protected:${TAB}::95`, show: { action: "key", name: "Buy now", key: "Space" } },
+    { key: `protected:${TAB}::90`, show: { action: "key", name: "Next step", key: "Enter", target: "127.0.0.1:8765/checkout", target_key: CHECKOUT_URL } },
+  ]);
+  assert.deepEqual(sent(run, KEY), []);
+});
+
+test("Enter in a search field of a form with no signal sends the key after exactly one Accessibility.getFullAXTree and no prompt", async (t) => {
+  const run = await bootType(t, keyPage(81));
+  const start = sent(run).length;
+
+  const response = await act(run, "enter", ENTER);
+
+  assert.equal(response.ok, true, JSON.stringify(response.error));
+  const methods = beforeKey(run, start);
+  assert.equal(methods.filter((method) => method === TREE).length, 1, "the walk read, and no read of names");
+  assert.equal(methods.filter((method) => method === SNAPSHOT).length, 1, "one snapshot for the field and Go");
+  assert.ok(methods.indexOf(TREE) < methods.indexOf(SNAPSHOT), "the walk before the check");
+  assert.deepEqual(records(run), []);
+  assert.deepEqual(sent(run, KEY).map(({ params }) => params), pressOf("Enter", "Enter", 13, 0, "\r"));
+});
+
+test("the walk of Enter goes into a focused frame session and reads the form there: the snapshot goes to that session and the new-password form gives r_form", async (t) => {
+  // In s1 at FRAME_URL: the form /m22/join (64) with the focused text field "Login" (65) and a
+  // new-password field (66). The <iframe> of s1 has the focus in the top tree.
+  const page = framePage();
+  page.docs.s1.url = FRAME_URL;
+  page.docs.s1.nodes.push(
+    { backend: 64, box: [0, 100, 380, 60], name: "FORM", attrs: { action: "/m22/join" }, kids: [65, 66] },
+    { backend: 65, box: [10, 110, 100, 30], name: "INPUT", attrs: { type: "text" } },
+    { backend: 66, box: [150, 110, 100, 30], name: "INPUT", attrs: { type: "password", autocomplete: "new-password" } },
+  );
+  page.trees.top = root(node("button", { name: "Press me", backend: 10 }), node("Iframe", { backend: 50, ...FOCUSED }));
+  page.trees.s1 = rootAt(
+    FRAME_URL,
+    node("button", { name: "In frame", backend: 60 }),
+    node("textbox", { name: "Login", backend: 65, ...FOCUSED }),
+    node("textbox", { name: "New password", backend: 66 }),
+  );
+  const run = await bootType(t, page, [], { sites: [TOP_SITE, FRAME_SITE] });
+  await attachFrame(run, "s1", FRAME_URL);
+
+  const prompt = promptOf(await act(run, "enter", ENTER));
+
+  assert.deepEqual({ ...prompt, id: "id" }, { id: "id", ...PROTECTED_GRANT, rules: ["r_form"] });
+  assert.deepEqual(sent(run, "DOM.describeNode").map(({ sessionId, params }) => ({ sessionId, params })), [
+    { sessionId: undefined, params: { backendNodeId: 50 } },
+    { sessionId: "s1", params: { backendNodeId: 65 } },
+  ]);
+  assert.deepEqual(sent(run, SNAPSHOT).map(({ sessionId }) => sessionId), ["s1"]);
+  assert.deepEqual(promptRecords(run), [
+    {
+      key: `protected:${TAB}:S1:65`,
+      show: { action: "key", name: "Login", key: "Enter", target: "localhost:8766/m22/join", target_key: "http://localhost:8766/m22/join" },
+    },
+  ]);
+  assert.deepEqual(sent(run, KEY), []);
+});
+
+test("A4 type a\\nb into a field of the new-password form asks before any keyDown or Input.insertText, after an allow types a, the newline, and b once each, and type ab sends no DOMSnapshot.captureSnapshot", async (t) => {
+  const run = await bootType(t, keyPage());
+  await read(run);
+  const typed = { action: "type", ref: "e1", text: "a\nb" };
+
+  const prompt = promptOf(await act(run, "type-1", typed));
+
+  assert.deepEqual({ ...prompt, id: "id" }, { id: "id", ...PROTECTED_GRANT, rules: ["r_form"] });
+  assert.deepEqual(promptRecords(run), [{ key: `protected:${TAB}::61`, show: { action: "type", name: "Email", ...ACCOUNT_TARGET } }]);
+  assert.deepEqual(keyInput(run), [], "no keyDown and no insertText before an allow");
+  assert.deepEqual(sent(run, FOCUS_NODE), [], "no focus before an allow");
+
+  await answer(run, prompt.id, "allow");
+  const ran = await act(run, "type-2", typed);
+
+  assert.equal(ran.ok, true, JSON.stringify(ran.error));
+  assert.deepEqual(ran.grant, { ...PROTECTED_GRANT, rules: ["r_form"] });
+  assert.deepEqual(keyInput(run).map(({ method, params }) => ({ method, params })), [
+    ...pressOf("a", "KeyA", 65).map((params) => ({ method: KEY, params })),
+    ...pressOf("Enter", "Enter", 13, 0, "\r").map((params) => ({ method: KEY, params })),
+    ...pressOf("b", "KeyB", 66).map((params) => ({ method: KEY, params })),
+  ]);
+  const snapshots = sent(run, SNAPSHOT).length;
+
+  const plain = await act(run, "type-ab", { action: "type", ref: "e1", text: "ab" });
+
+  assert.equal(plain.ok, true, JSON.stringify(plain.error));
+  assert.equal(sent(run, SNAPSHOT).length, snapshots, "no snapshot for a text with no newline");
+  assert.equal("grant" in plain, false);
+});
+
+test("A4 key a with a point on Buy now gives the protected prompt with no mousePressed and no key event, and after an allow sends the click and then the key", async (t) => {
+  const run = await bootType(t, keyPage());
+  await read(run);
+  const key = { action: "key", key: "a", point: { x: 140, y: 515 } };
+
+  const prompt = promptOf(await act(run, "point-1", key));
+
+  assert.deepEqual({ ...prompt, id: "id" }, { id: "id", ...PROTECTED_GRANT });
+  assert.deepEqual(promptRecords(run), [{ key: `protected:${TAB}::95`, show: { action: "key", name: "Buy now", key: "a" } }]);
+  assert.deepEqual(moves(run), [], "no mouseMoved and no mousePressed");
+  assert.deepEqual(sent(run, KEY), []);
+
+  await answer(run, prompt.id, "allow");
+  const ran = await act(run, "point-2", key);
+
+  assert.equal(ran.ok, true, JSON.stringify(ran.error));
+  assert.deepEqual(ran.grant, PROTECTED_GRANT);
+  assert.deepEqual(presses(run).map(pointOf), [
+    { x: 140, y: 515 },
+    { x: 140, y: 515 },
+  ]);
+  const methods = sent(run).map(({ method }) => method);
+  assert.ok(methods.lastIndexOf(MOUSE) < methods.indexOf(KEY), "the click, then the key");
+  assert.deepEqual(sent(run, KEY).map(({ params }) => params), pressOf("a", "KeyA", 65));
+});
+
+test("A25 key Enter with a ref and with a point on a text field of the new-password form gives one r_form prompt before any focus, click, or key event, with no tree read, and after an allow focuses or clicks, then sends the key with no second prompt", async (t) => {
+  for (const [name, target, input] of [
+    ["ref", { ref: "e1" }, FOCUS_NODE],
+    ["point", { point: { x: 140, y: 115 } }, MOUSE],
+  ] as const) {
+    await t.test(name, async (t) => {
+      const run = await bootType(t, keyPage());
+      await read(run);
+      const enter = { ...ENTER, ...target };
+      const start = sent(run).length;
+
+      const prompt = promptOf(await act(run, "enter-1", enter));
+
+      assert.deepEqual({ ...prompt, id: "id" }, { id: "id", ...PROTECTED_GRANT, rules: ["r_form"] });
+      assert.deepEqual(promptRecords(run), [{ key: `protected:${TAB}::61`, show: { action: "key", name: "Email", key: "Enter", ...ACCOUNT_TARGET } }]);
+      const asked = sent(run).slice(start).map(({ method }) => method);
+      assert.equal(asked.filter((method) => method === SNAPSHOT).length, 1, "the check ran");
+      for (const method of [FOCUS_NODE, MOUSE, KEY, TREE]) assert.equal(asked.includes(method), false, `no ${method} before the prompt`);
+
+      await answer(run, prompt.id, "allow");
+      const from = sent(run).length;
+      const ran = await act(run, "enter-2", enter);
+
+      assert.equal(ran.ok, true, JSON.stringify(ran.error));
+      assert.deepEqual(ran.grant, { ...PROTECTED_GRANT, rules: ["r_form"] });
+      assert.deepEqual(records(run), [], "no second prompt");
+      const methods = beforeKey(run, from);
+      assert.ok(methods.includes(input), `the ${name} goes before the key`);
+      assert.equal(methods.includes(TREE), false, "no tree read for the focus");
+      if (name === "ref") assert.deepEqual(sent(run, FOCUS_NODE).map(({ params }) => params), [{ backendNodeId: 61 }]);
+      else assert.deepEqual(presses(run).map(pointOf), [
+        { x: 140, y: 115 },
+        { x: 140, y: 115 },
+      ]);
+      assert.deepEqual(sent(run, KEY).map(({ params }) => params), pressOf("Enter", "Enter", 13, 0, "\r"));
+    });
+  }
+});
+
+test("UC21 a click on a link whose href is a declined target gives declined_target with no move or press, and a link to another path of that host clicks", async (t) => {
+  const page = protectedPage();
+  addLink(page, "Item", 36, [500, 400], `${DECLINED_URL}?ref=2`); // e13
+  addLink(page, "Other item", 38, [700, 400], "https://shop.example/item/8"); // e14
+  const run = await bootProtected(t, {}, page);
+  run.chrome.storage.session.data.declined_targets = [DECLINED_URL];
+
+  const prompt = promptOf(await act(run, "item", { action: "click", ref: "e13" }));
+
+  assert.deepEqual({ ...prompt, id: "id" }, { id: "id", ...PROTECTED_GRANT, rules: ["declined_target"] });
+  assert.deepEqual(promptRecords(run), [
+    { key: `protected:${TAB}::36`, show: { action: "click", name: "Item", target: "shop.example/item/7", target_key: DECLINED_URL } },
+  ]);
+  assert.deepEqual(moves(run), []);
+
+  const other = await act(run, "other", { action: "click", ref: "e14" });
+
+  assert.equal(other.ok, true, JSON.stringify(other.error));
+  assert.equal(presses(run).length, 2);
+  assert.equal(records(run).length, 1);
+});
+
+test("R10 act key Enter with a ref and act type with a newline each send one DOMSnapshot.captureSnapshot before the input, inside the rows of act", async (t) => {
+  const run = await bootType(t, keyPage());
+  await read(run);
+  const row = new Set([...CLICK_ROW, ...TYPE_ROW]);
+
+  for (const [id, args] of [
+    ["key", { action: "key", ref: "e6", key: "Enter" }],
+    ["type", { action: "type", ref: "e6", text: "x\ny" }],
+  ] as const) {
+    const start = sent(run).length;
+
+    const response = await act(run, id, args);
+
+    assert.equal(response.ok, true, JSON.stringify(response.error));
+    const methods = sent(run).slice(start).map(({ method }) => method);
+    assert.equal(methods.filter((method) => method === SNAPSHOT).length, 1, id);
+    assert.ok(methods.indexOf(SNAPSHOT) < methods.indexOf(FOCUS_NODE), `${id}: the snapshot before the focus`);
+    assert.ok(methods.indexOf(FOCUS_NODE) < methods.indexOf(KEY), `${id}: the focus before the first key`);
+    assert.deepEqual(methods.filter((method) => !row.has(method)), [], `${id}: each command is in the row`);
+    assert.equal(response.cdp.includes(SNAPSHOT), true, `${id}: the audit names the command`);
+  }
+});
+
+test("no message, no fix, and no prompt or grant field on the wire holds a page string for the key, newline, no_focus, and declined prompts", async (t) => {
+  const page = keyPage(72);
+  addLink(page, "Item", 96, [300, 500], `${DECLINED_URL}?ref=2`); // e10
+  const run = await bootType(t, page);
+  await read(run);
+  run.chrome.storage.session.data.declined_targets = [DECLINED_URL];
+  const wire: object[] = [];
+  // The prompt response, then the response of the send after the answer: the kept decline, or the
+  // result with the grant. The page block of a result is the untrusted page (spec 17.3, Results,
+  // item 3), so it stays out.
+  const ask = async (id: string, args: object, word: "allow" | "decline") => {
+    const asked = await act(run, `${id}-1`, args);
+    const prompt = promptOf(asked);
+    await answer(run, prompt.id, word);
+    const after = await act(run, `${id}-2`, args);
+    if (word === "allow") assert.equal(after.ok, true, `${id}: ${JSON.stringify(after.error)}`);
+    else assert.deepEqual(after.error, PROTECTED_DECLINED, id);
+    wire.push(asked, after.result === undefined ? after : { ...after, result: { ...after.result, page: undefined } });
+    return prompt.rules;
+  };
+
+  assert.deepEqual(await ask("declined", { action: "click", ref: "e10" }, "decline"), ["declined_target"]);
+  assert.deepEqual(await ask("key", ENTER, "allow"), ["pattern"]);
+  assert.deepEqual(await ask("newline", { action: "type", ref: "e1", text: "a\nb" }, "decline"), ["r_form"]);
+  Object.assign(run.trees, keyPage().trees); // No node has the focus.
+  assert.deepEqual(await ask("no-focus", ENTER, "allow"), ["no_focus"]);
+
+  const text = JSON.stringify(wire);
+  for (const shown of ["Place order", "Email", "Item", "item/7", "shop.example", "m22/account", "m22/order"]) {
+    assert.equal(text.includes(shown), false, shown);
+  }
+});
+
+test("Chain UC17 an act key Enter request alone on a page with no focused node gives a protected prompt with no_focus and no key event, and after an allow the same request sends the key events with grant no_focus", async (t) => {
+  const run = await bootType(t, keyPage());
+
+  const asked = await act(run, "chain-1", { action: "key", key: "Enter" });
+
+  const prompt = promptOf(asked);
+  assert.equal(typeof prompt.id, "string");
+  assert.deepEqual({ ...prompt, id: "id" }, { id: "id", ...NO_FOCUS });
+  assert.deepEqual(sent(run, KEY), []);
+
+  await answer(run, prompt.id, "allow");
+  const ran = await act(run, "chain-2", { action: "key", key: "Enter" });
+
+  assert.equal(ran.ok, true, JSON.stringify(ran.error));
+  assert.deepEqual(sent(run, KEY).map(({ params }) => params), pressOf("Enter", "Enter", 13, 0, "\r"));
+  assert.deepEqual(ran.grant, NO_FOCUS);
+  validateResult("act", ran.result);
+});
+
+test("D17 navigate to a declined target that a link of the page has asks once in the step protected, and after an allow loads direct with method direct, one prompt, and no click", async (t) => {
+  const page = navPage({ href: DECLINED_URL });
+  page.trees.top = rootAt(NAV_URL, link("Item", 10, DECLINED_URL));
+  const run = await bootLink(t, page, { sites: [...TEST_SITES, "shop.example"] });
+  run.chrome.storage.session.data.declined_targets = [DECLINED_URL];
+  const grant = { kind: "protected", rules: ["declined_target"], source: "builtin", site: "shop.example" };
+
+  const prompt = promptOf(await go(run, "nav-1", DECLINED_URL));
+
+  assert.deepEqual({ ...prompt, id: "id" }, { id: "id", ...grant });
+  assert.deepEqual(promptRecords(run), [
+    { key: `protected:${DECLINED_URL}`, show: { action: "navigate", target: "shop.example/item/7", target_key: DECLINED_URL } },
+  ]);
+  assert.deepEqual(sent(run, SNAPSHOT), [], "the step asks before the handler");
+  assert.deepEqual(loads(run), []);
+
+  await answer(run, prompt.id, "allow");
+  const ran = await go(run, "nav-2", DECLINED_URL);
+
+  assert.equal(ran.ok, true, JSON.stringify(ran.error));
+  assert.deepEqual(ran.grant, grant);
+  assert.equal(ran.result.result.method, "direct");
+  assert.deepEqual(loads(run).map(({ url }) => url), [DECLINED_URL]);
+  assert.deepEqual(run.mouse, [], "no click on the link");
+  assert.deepEqual(sent(run, SNAPSHOT), [], "no protected step of a link click");
+  assert.deepEqual(records(run), [], "one prompt");
+});
+
+test("UC21 a link_click whose href the page changed to a declined target asks with declined_target in the protected step of the click, with no press and no load", async (t) => {
+  const run = await bootLink(t, navPage({ href: DECLINED_URL }));
+  run.chrome.storage.session.data.declined_targets = [DECLINED_URL];
+
+  const prompt = promptOf(await go(run, "nav", PLAIN_URL));
+
+  assert.deepEqual({ ...prompt, id: "id" }, { id: "id", ...PROTECTED_GRANT, rules: ["declined_target"] });
+  assert.deepEqual(promptRecords(run), [
+    { key: `protected:${TAB}::10`, show: { action: "navigate", name: "Plain link", target: "shop.example/item/7", target_key: DECLINED_URL } },
+  ]);
+  assert.equal(sent(run, SNAPSHOT).length, 1, "the check of the click");
+  assert.deepEqual(moves(run), []);
+  assert.deepEqual(loads(run), []);
+});
+
+test("the key calls that reach the protected step are Enter and Space with any modifiers, each key with a point, and a type with a newline, and no other key or type sends DOMSnapshot.captureSnapshot", async (t) => {
+  const run = await bootType(t, keyPage(81));
+  await read(run);
+  const calls: [string, object][] = [
+    ["Backspace by ref", { action: "key", ref: "e6", key: "Backspace" }],
+    ["Tab", { action: "key", key: "Tab" }],
+    ["a", { action: "key", key: "a" }],
+    ["type ab", { action: "type", ref: "e6", text: "ab" }],
+    ["Enter with Shift by ref", { action: "key", ref: "e6", key: "Enter", modifiers: ["Shift"] }],
+    ["the key space", { action: "key", key: " " }],
+    ["Space with Control", { action: "key", key: "Space", modifiers: ["Control"] }],
+    ["type a\\r", { action: "type", ref: "e6", text: "a\r" }],
+    ["a with a point on Go", { action: "key", key: "a", point: { x: 340, y: 315 } }],
+  ];
+  const snapshots: Record<string, number> = {};
+
+  for (const [at, [name, args]] of calls.entries()) {
+    const before = sent(run, SNAPSHOT).length;
+    const response = await act(run, `call-${at}`, args);
+    assert.equal(response.ok, true, `${name}: ${JSON.stringify(response.error)}`);
+    snapshots[name] = sent(run, SNAPSHOT).length - before;
+  }
+
+  assert.deepEqual(snapshots, {
+    "Backspace by ref": 0,
+    Tab: 0,
+    a: 0,
+    "type ab": 0,
+    "Enter with Shift by ref": 1,
+    "the key space": 1,
+    "Space with Control": 1,
+    "type a\\r": 1,
+    "a with a point on Go": 1,
+  });
+  assert.deepEqual(records(run), []);
+});
+
+test("the prompt window draws press Enter on \"Place order\" on the site, press Enter on the site for no_focus, and type into \"Email\", with the reason lines", async (t) => {
+  for (const [name, focus, args, lines] of [
+    ["Place order", 72, ENTER, [`hermes wants to press Enter on "Place order" on ${TOP_SITE}.`, WORDS]],
+    ["no_focus", undefined, ENTER, [`hermes wants to press Enter on ${TOP_SITE}.`, "LBA cannot see which control gets the key."]],
+    ["Email", undefined, { action: "type", ref: "e1", text: "a\nb" }, [`hermes wants to type into "Email" on ${TOP_SITE}.`, "The form asks for a new password or for card data."]],
+  ] as const) {
+    await t.test(name, async (t) => {
+      const run = await bootType(t, keyPage(focus));
+      await sayHello(run, "hermes");
+      await read(run);
+
+      promptOf(await act(run, "ask", args));
+      const window = await openPromptPage(run);
+
+      const texts = textsOf(window.doc.body);
+      for (const line of [...lines, "Source: built-in rule"]) assert.ok(texts.includes(line), `${line} in ${texts.join(" | ")}`);
+      assert.equal(texts.includes("You declined this before."), false);
+    });
+  }
+});
+
+test("a point on a Place order that came after the stored tree reads the names of its document with one Accessibility.getFullAXTree after the snapshot and asks by pattern, with no move or press", async (t) => {
+  const page = protectedPage();
+  const run = await bootProtected(t, {}, page);
+  // With no read: the stored tree has no node 76.
+  page.docs.top.nodes.push({ backend: 76, box: [600, 600, 80, 40], name: "BUTTON" });
+  (page.trees.top as Shape).kids!.push(node("button", { name: "Place order", backend: 76 }));
+  const start = sent(run).length;
+
+  const prompt = promptOf(await act(run, "late", { action: "click", point: { x: 640, y: 620 } }));
+
+  assert.deepEqual(prompt.rules, ["pattern"]);
+  assert.deepEqual(
+    sent(run).slice(start).filter(({ method }) => method === SNAPSHOT || method === TREE).map(({ method, sessionId, params }) => ({ method, sessionId, params })),
+    [
+      { method: SNAPSHOT, sessionId: undefined, params: { computedStyles: [] } },
+      { method: TREE, sessionId: undefined, params: undefined },
+    ],
+  );
+  assert.deepEqual(promptRecords(run), [{ key: `protected:${TAB}::76`, show: { action: "click", name: "Place order" } }]);
+  assert.deepEqual(moves(run), []);
+});
+
+test("recorded limit 7: a ref of the stored tree that the page renamed to Buy now after the read clicks with the stored name and reads no tree before the press", async (t) => {
+  const page = protectedPage();
+  const run = await bootProtected(t, {}, page);
+  (page.trees.top as Shape).kids![1].name = "Buy now"; // Continue (12, e2), in the tree only.
+  const start = sent(run).length;
+
+  const response = await act(run, "renamed", { action: "click", ref: "e2" });
+
+  assert.equal(response.ok, true, JSON.stringify(response.error));
+  assert.deepEqual(records(run), []);
+  const methods = sent(run).slice(start).map(({ method }) => method);
+  assert.equal(methods.slice(0, methods.indexOf(MOUSE)).includes(TREE), false, "no tree read before the press");
+  assert.equal(presses(run).length, 2);
+});
+
+test("a key with no target reads the names of its walk: a focused Continue that the page renamed to Place order after the stored tree asks by pattern", async (t) => {
+  const run = await bootType(t, keyPage(72, { 72: "Continue" }));
+  await read(run);
+  Object.assign(run.trees, keyPage(72).trees); // With no read: the stored tree keeps Continue.
+  const start = sent(run).length;
+
+  const prompt = promptOf(await act(run, "enter", ENTER));
+
+  assert.deepEqual(prompt.rules, ["pattern"]);
+  assert.deepEqual(promptRecords(run), [{ key: `protected:${TAB}::72`, show: ORDER_SHOW }]);
+  assert.equal(sent(run).slice(start).filter(({ method }) => method === TREE).length, 1, "the read of the walk only");
+  assert.deepEqual(sent(run, KEY), []);
+});

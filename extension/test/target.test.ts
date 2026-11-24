@@ -6,7 +6,8 @@
 
 import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
-import { FRAME_URL, node, PAGE_URL, prop, root, rootAt, type SessionTree, setTrees } from "./ax_trees.ts";
+import { mapFailure } from "../dist/cdp_errors.js";
+import { byFrame, FRAME_URL, NO_FRAME_TEXT, node, PAGE_URL, prop, root, rootAt, SAME_URL, type SessionTree, setTrees, TREE, treeOf } from "./ax_trees.ts";
 import { bootWorker, CLIENT, type Env, flush, request, responseTo } from "./fake_chrome.ts";
 import { type FakeDoc, fakePage } from "./fake_page.ts";
 import { own } from "./prompt_kit.ts";
@@ -239,4 +240,211 @@ test("a node in a frame session reads the snapshot of that session, keys by the 
 
   assert.deepEqual(snapshots(env).map(({ sessionId }: any) => sessionId), ["s1"]);
   assert.deepEqual(info, { node: { frame: "S1", node: 5 }, name: "Sign up", role: "button", frameUrl: FRAME_URL });
+});
+
+// --- The keys (#256; spec 17.4, Protected actions, items 5, 9, and 15 (3); plan Q3). With `keys`
+// a field counts as a submit control of its form, and the default button of the form (the first
+// submit control in page order, 20 "Pay") is a second target, from the one snapshot.
+
+function readWith(env: Env, backendNodeId: number, options: object, session: object = sessionOf(env)) {
+  return env.mods.target.readTargets(session, TAB, { backendNodeId }, options);
+}
+
+// The card tree with the field (4) named "Card number".
+function keyTree() {
+  const tree = cardTree();
+  tree.kids!.unshift(node("textbox", { name: "Card number", backend: 4 }));
+  return tree;
+}
+
+const CARD_FORM = { action: `${BASE}pay/done`, autocomplete: ["section-a", "cc-number", "cc-csc"], submit: true, submits: [20, 21, 23, 31] };
+
+test("with keys, a text field counts as a submit control of its form with the action of the form and no formaction, and the default button is a second target with its own name, formaction, and key, from one snapshot", async (t) => {
+  const docs = { top: cardDoc() };
+  const env = await bootTarget(t, docs, { top: keyTree() });
+  const reads = treeReads(env).length;
+
+  const targets = await readWith(env, 4, { keys: true });
+
+  assert.equal(snapshots(env).length, 1);
+  assert.equal(treeReads(env).length, reads, "both names are in the stored tree");
+  assert.deepEqual(targets, [
+    { node: { node: 4 }, name: "Card number", role: "textbox", form: CARD_FORM, frameUrl: PAGE_URL },
+    { node: { node: 20 }, name: "Pay", role: "button", form: CARD_FORM, frameUrl: PAGE_URL },
+  ]);
+  assert.equal(JSON.stringify(targets).includes("4111"), false, "the reader keeps no inputValue");
+
+  // A formaction on the field does not count, and the default button posts to its own.
+  const doc = cardDoc();
+  doc.nodes[2] = { ...doc.nodes[2], attrs: { ...doc.nodes[2].attrs, formaction: "https://field.example/x" } };
+  doc.nodes[3] = { ...doc.nodes[3], attrs: { formaction: "pay/now" } };
+  docs.top = doc;
+  const [field, button] = await readWith(env, 4, { keys: true });
+  assert.deepEqual([field.node, field.form.action, field.form.submit], [{ node: 4 }, `${BASE}pay/done`, true]);
+  assert.deepEqual([button.node, button.name, button.form.action, button.form.submit], [{ node: 20 }, "Pay", `${BASE}pay/now`, true]);
+  assert.equal(snapshots(env).length, 2, "one snapshot for each read");
+});
+
+test("with keys, a submit control is its only target, and a BUTTON with the type button, a node in no control, and a field read with no keys give no form submit", async (t) => {
+  const doc = cardDoc();
+  doc.nodes[1] = { ...doc.nodes[1], kids: [...doc.nodes[1].kids!, 26] };
+  doc.nodes.push({ backend: 26, name: "DIV" });
+  const env = await bootTarget(t, { top: doc }, { top: keyTree() });
+
+  const submit = await readWith(env, 21, { keys: true });
+  assert.deepEqual(submit.map(({ node }: any) => node), [{ node: 21 }], "the submit control alone");
+  assert.equal(submit[0].form.action, "https://pay.example/x?y=1", "with its own formaction");
+  for (const [backend, what] of [
+    [24, "a BUTTON with the type button"],
+    [22, "a reset button"],
+    [26, "a DIV of the form, in no control"],
+  ] as const) {
+    const targets = await readWith(env, backend, { keys: true });
+    assert.deepEqual([targets.length, targets[0].form.submit, targets[0].form.action], [1, false, `${BASE}pay/done`], what);
+  }
+  const body = await readWith(env, 2, { keys: true });
+  assert.deepEqual([body.length, body[0].form], [1, undefined], "a node in no form");
+  const field = await readWith(env, 4, {});
+  assert.deepEqual([field.length, field[0].form.submit, field[0].form.action], [1, false, `${BASE}pay/done`], "a field read with no keys");
+});
+
+// --- The names of a late node (#256; spec 17.4, Protected actions, item 15 (9), and Recorded
+// limits, item 7; plan Q2). A node that the stored tree does not hold and the snapshot does
+// takes its names from one Accessibility.getFullAXTree of its document. A node of the stored
+// tree reads its stored names and no tree.
+
+// The page after the stored tree: a dialog DIV (40) around a BUTTON with no name (41), which
+// the tree of the page now names "Confirm order".
+function lateDialog(docs: Record<string, FakeDoc>, trees: Record<string, SessionTree>) {
+  const doc = cardDoc();
+  doc.nodes[0] = { ...doc.nodes[0], kids: [...doc.nodes[0].kids!, 40] };
+  doc.nodes.push({ backend: 40, name: "DIV", kids: [41] }, { backend: 41, name: "BUTTON" });
+  docs.top = doc;
+  const tree = cardTree();
+  tree.kids!.push(node("dialog", { name: "Confirm order", backend: 40, kids: [node("button", { backend: 41 })] }));
+  trees.top = tree;
+  return tree;
+}
+
+test("a node that is not in the stored tree takes its name and its named parent from one Accessibility.getFullAXTree of its document, and a node of the stored tree reads none", async (t) => {
+  const docs = { top: cardDoc() };
+  const trees: Record<string, SessionTree> = { top: cardTree() };
+  const env = await bootTarget(t, docs, trees);
+  const tree = lateDialog(docs, trees); // With no read_page: the stored tree has no node 40 or 41.
+  const before = env.chrome.debugger.logged("sendCommand").length;
+
+  const late = await read(env, 41);
+
+  assert.deepEqual(late, { node: { node: 41 }, parent: { node: { node: 40 }, name: "Confirm order" }, name: "Confirm order", role: "dialog", frameUrl: PAGE_URL });
+  assert.deepEqual(
+    env.chrome.debugger.logged("sendCommand").slice(before).map(({ method, sessionId, params }: any) => ({ method, sessionId, params })),
+    [
+      { method: SNAPSHOT, sessionId: undefined, params: { computedStyles: [] } },
+      { method: TREE, sessionId: undefined, params: undefined },
+    ],
+  );
+
+  // The page renames Pay after the stored tree: the node keeps its stored name, with no read.
+  tree.kids![0].name = "Next";
+  const reads = treeReads(env).length;
+  assert.equal((await read(env, 20)).name, "Pay");
+  assert.equal(treeReads(env).length, reads);
+});
+
+// A snapshot reply of the top session with a frame of its process, as Chrome gives it: the
+// document of the session first, then the document of the frame with its frameId, in one table
+// of strings. The fake page gives one document, so the reply is written out here: the top
+// document holds a BODY (2), and the frame SAME a BODY (60) with a DIV (61) around a BUTTON (62).
+function sameProcessReply() {
+  const strings = ["#document", PAGE_URL, "", "BODY", SAME_URL, "SAME", "DIV", "BUTTON"];
+  // A chain of nodes after the document node: each one is the child of the one before it.
+  const doc = (url: number, frameId: number, names: number[], backends: number[]) => ({
+    documentURL: url,
+    baseURL: url,
+    frameId,
+    nodes: {
+      parentIndex: names.map((_, at) => at - 1),
+      nodeType: names.map((_, at) => (at === 0 ? 9 : 1)),
+      nodeName: names,
+      backendNodeId: backends,
+      attributes: names.map(() => []),
+    },
+  });
+  return { documents: [doc(1, 2, [0, 3], [1, 2]), doc(4, 5, [0, 3, 6, 7], [1, 60, 61, 62])], strings };
+}
+
+// The Page.frameNavigated of the frame SAME, which puts it in the frame map.
+async function sameFrame(env: Env) {
+  await env.mods.cdp.attach(CLIENT, TAB);
+  env.chrome.debugger.emit(TAB, "Page.frameNavigated", { frame: { id: "SAME", parentId: "TOP", loaderId: "LS", url: SAME_URL }, type: "Navigation" });
+  await flush();
+}
+
+test("a late node in a later document of the snapshot reads its names with the frameId of that document in its session", async (t) => {
+  const trees: Record<string, SessionTree> = { top: byFrame(cardTree(), { SAME: rootAt(SAME_URL, node("button", { name: "Place order", backend: 62 })) }) };
+  const env = await bootTarget(t, { top: cardDoc() }, trees);
+  await sameFrame(env);
+  env.chrome.debugger.results.set(SNAPSHOT, sameProcessReply());
+  const reads = treeReads(env).length;
+
+  const info = await read(env, 62);
+
+  assert.deepEqual(info, { node: { node: 62 }, name: "Place order", role: "button", frameUrl: SAME_URL });
+  assert.deepEqual(treeReads(env).slice(reads).map(({ sessionId, params }: any) => ({ sessionId, params })), [{ sessionId: undefined, params: { frameId: "SAME" } }]);
+
+  // In a frame session, the read goes to that session, with the frameId of its later document.
+  env.chrome.debugger.attachFrame(TAB, "s1", { url: FRAME_URL });
+  await flush();
+  trees.s1 = byFrame(rootAt(FRAME_URL), { SAME: rootAt(SAME_URL, node("button", { name: "Pay now", backend: 62 })) });
+
+  const inFrame = await read(env, 62, "s1");
+
+  assert.deepEqual([inFrame.node, inFrame.name], [{ frame: "S1", node: 62 }, "Pay now"]);
+  assert.deepEqual(treeReads(env).slice(reads + 1).map(({ sessionId, params }: any) => ({ sessionId, params })), [{ sessionId: "s1", params: { frameId: "SAME" } }]);
+});
+
+// A session that turns a refusal of the fake debugger into the ToolError of cdp.ts, as the
+// CdpSession does (mapFailure of cdp_errors.ts).
+function mappedSession(env: Env) {
+  const { send, withFocus } = sessionOf(env);
+  return {
+    withFocus,
+    send: async (tabId: number, method: string, params?: object, sessionId?: string) => {
+      try {
+        return await send(tabId, method, params, sessionId);
+      } catch (thrown) {
+        const failure = mapFailure(thrown, tabId, method);
+        throw typeof failure === "string" ? thrown : new env.mods.dispatch.ToolError(failure);
+      }
+    },
+  };
+}
+
+test("a refused read of a same-process frame gives no names and no failure, and with names the reader reads that source and sends no tree read", async (t) => {
+  // The top session has no tree for the frame SAME, so Chrome refuses its frameId (#164 item 3).
+  const env = await bootTarget(t, { top: cardDoc() }, { top: byFrame(cardTree()) });
+  await sameFrame(env);
+  env.chrome.debugger.results.set(SNAPSHOT, sameProcessReply());
+  const session = mappedSession(env);
+  const reads = treeReads(env).length;
+
+  const [refused] = await readWith(env, 62, {}, session);
+
+  assert.deepEqual(refused, { node: { node: 62 }, name: "", role: "", frameUrl: SAME_URL }, "the names of the stored tree, which has no node 62");
+  assert.deepEqual(treeReads(env).slice(reads).map(({ params }: any) => params), [{ frameId: "SAME" }], "the read went out, and Chrome refused it");
+
+  // A refused read of the document of the session itself fails the read, before any input.
+  env.chrome.debugger.failMethod(TREE, NO_FRAME_TEXT);
+  await assert.rejects(readWith(env, 2, {}, session), (thrown: any) => thrown instanceof env.mods.dispatch.ToolError && thrown.error.code === "cdp_error");
+
+  // With names, the reader takes the names from that source, not from the stored tree, which
+  // names 20 "Pay", and it sends no tree read.
+  const names = env.mods.tree.namesIn([
+    { sessionId: undefined, nodes: treeOf(root(node("button", { name: "Place order", backend: 62 }), node("button", { name: "Next", backend: 20 }))).nodes },
+  ]);
+  const before = treeReads(env).length;
+  const [named] = await readWith(env, 62, { names }, session);
+  const [renamed] = await readWith(env, 20, { names }, session);
+  assert.deepEqual([named.name, named.role, renamed.name], ["Place order", "button", "Next"]);
+  assert.equal(treeReads(env).length, before);
 });
