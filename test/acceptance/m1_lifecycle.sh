@@ -144,6 +144,8 @@ print_prereqs() {
 dry_run() {
   local id
   print_prereqs
+  # The seed runs in setup, so its line comes before the first step.
+  printf 'SEED gaterun seed --bin %s --port %s --lba <out>/lba --pid <pid>\n' "$GATE_BIN" "${ADDR##*:}"
   for id in "${SELECTED[@]}"; do
     printf 'STEP %s: %s\n' "$id" "$(step_title "$id")"
   done
@@ -2082,6 +2084,19 @@ start_server() {
   done
 }
 
+# seed_sites answers "Always allow" at the site prompt of 127.0.0.1, localhost, and [::1] on
+# the port of the page server, with gaterun seed (#242, #264), so no step waits on a site
+# prompt with no person (spec 17.4, Site permission). Each step uses only that server. The
+# Chrome of the script runs, so the verb gets its pid, starts no Chrome, and its daemon has
+# no --profile: the one browser of the run needs no pairing. --lba is the lba that the
+# script built and registered, so the daemon of the seed and the host come from one build.
+# Its lines go to the output and the log.
+seed_sites() {
+  local line
+  "$GATE_BIN/gaterun" seed --bin "$GATE_BIN" --port "${ADDR##*:}" --lba "$LBA" --pid "$SCRATCH_PID" 2>&1 |
+    while IFS= read -r line; do say "$line"; done
+}
+
 setup() {
   local out id
   setup_do "no /usr/bin/jq" [ -x /usr/bin/jq ] || return 1
@@ -2119,6 +2134,7 @@ setup() {
   setup_do "the page server" start_server || return 1
   setup_do "scratch start" start_chrome || return 1
   setup_do "no link to the extension within 30 s" wait_link 30 || return 1
+  setup_do "the seed of the site answers, see the lines of gaterun above" seed_sites || return 1
   if ! tap_seen; then note setup "no line from the tap in the page server log"; fi
 }
 

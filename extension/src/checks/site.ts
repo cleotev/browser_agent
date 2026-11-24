@@ -57,8 +57,8 @@ async function askFor(site: string | null, show?: Record<string, unknown>): Prom
   return { ask: siteAsk(site, show) };
 }
 
-// The site of the top document: the committed URL of the tab, as the guard reads it. The secret
-// check of #259 reads it too, so both agree on the top site.
+// The site of the top document: the committed URL of the tab (`url` of chrome.tabs.get; item 11
+// (2)). The secret check of #259 reads it too, so both agree on the top site.
 export async function topSite(tabId: number): Promise<string | null> {
   return siteKey((await readTab(tabId)).url ?? "");
 }
@@ -81,7 +81,9 @@ export const siteCheck: Check = async ({ call, tabId, target }) => {
 // or blob:, and a frame with no URL in the frame map, take the site of that parent, because a
 // frame from another site is in another process and has a session with its URL. null means
 // that the walk found no network URL, as for a frame that is not in the map: the frame is
-// then on the top site.
+// then on the top site (item 11 (4)). The root of a frame session with no URL yet is in
+// another process, so A3 does not hold for it: an act and secret_site refuse it with stale_ref
+// before they get here (unknownFrame of tools/act.ts), and this walk does not test for it.
 export function siteOfFrame(tabId: number, frameId: string): string | null {
   const seen = new Set<string>();
   for (let id: string | undefined = frameId; id !== undefined && !seen.has(id); ) {

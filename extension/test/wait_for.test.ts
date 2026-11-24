@@ -681,20 +681,29 @@ test("a dialog that the registry leaves to the handler still ends the wait with 
   assert.deepEqual(response.page, { untrusted: true, dialog: DIALOG });
 });
 
-test("on a page that is not local, the dialog_open of the handler asks the person (#163)", async (t) => {
-  const env = await bootWait(t, { top: later(true) });
-  env.chrome.tabs.state.set(TAB, { groupId: NO_GROUP, windowId: FIRST_WINDOW, url: "https://example.com/", title: TITLE });
-  await env.mods.cdp.attach(OTHER, TAB); // The registry leaves the request to the poll, as above.
+// D25 with no guard (#264): the saved answer of the top site alone decides the fix, also on a
+// page that is not on a loopback host. The person removes the answer of example.com during the
+// wait in the second case.
+for (const [name, removed, fix] of [
+  ["with a saved answer, the dialog_open of the handler offers act dialog", false, "Call act with action dialog."],
+  ["with no saved answer, the dialog_open of the handler asks the person (#163)", true, "Ask the user to answer the dialog in Chrome, then call again."],
+] as const) {
+  test(`on example.com ${name}`, async (t) => {
+    const env = await bootWait(t, { top: later(true) });
+    env.chrome.tabs.state.set(TAB, { groupId: NO_GROUP, windowId: FIRST_WINDOW, url: "https://example.com/", title: TITLE });
+    await env.mods.cdp.attach(OTHER, TAB); // The registry leaves the request to the poll, as above.
 
-  await startWait(env, "wait", { until: "text", value: "LBA-NEVER" });
-  openDialog(env);
-  await flush();
+    await startWait(env, "wait", { until: "text", value: "LBA-NEVER" });
+    if (removed) await env.mods.permStore.removeSite("example.com");
+    openDialog(env);
+    await flush();
 
-  const response = responseTo(env.port, "wait");
-  assert.equal(response.error.code, "dialog_open");
-  assert.equal(response.error.fix, "Ask the user to answer the dialog in Chrome, then call again.");
-  assert.deepEqual(response.page, { untrusted: true, dialog: DIALOG });
-});
+    const response = responseTo(env.port, "wait");
+    assert.equal(response.error.code, "dialog_open");
+    assert.equal(response.error.fix, fix);
+    assert.deepEqual(response.page, { untrusted: true, dialog: DIALOG });
+  });
+}
 
 // --- until: user_done (#254; spec 17.4, Hand over and CAPTCHA, item 4; D60). It reads the
 // state of the tab in tab_safety each 300 ms, with no session and no CDP command.

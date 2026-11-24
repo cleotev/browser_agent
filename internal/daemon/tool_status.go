@@ -12,8 +12,9 @@ import (
 	"github.com/cleotev/browser_agent/internal/proto"
 )
 
-// permissionsLoopback is the only value of the permissions key in M2.1 (spec 17.3, Guard, item 4).
-const permissionsLoopback = "loopback only (M2.1)"
+// permissionsSite is the only value of the permissions key from M2.2 on: the site
+// permission check of the extension decides each page call (D76, spec 17.4).
+const permissionsSite = "site permissions (M2.2)"
 
 // groupItem is the agent tabs of a client in one window.
 type groupItem struct {
@@ -87,7 +88,7 @@ func statusOutcome(reply Reply, started *bool, p policyStatus) toolOutcome {
 		ProtocolVersion:  proto.ProtocolVersion,
 		ExtensionVersion: cmp.Or(s.ExtensionVersion, b.ExtensionVersion),
 		Group:            s.Group,
-		Permissions:      permissionsLoopback,
+		Permissions:      permissionsSite,
 
 		Summary: p,
 

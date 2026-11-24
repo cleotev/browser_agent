@@ -947,7 +947,7 @@ func TestProbeBrowserStatus(t *testing.T) {
 			"protocol_version":  float64(proto.ProtocolVersion),
 			"extension_version": "0.1.0",
 			"group":             group,
-			"permissions":       "loopback only (M2.1)",
+			"permissions":       "site permissions (M2.2)",
 
 			// The test root has no policy file (spec 17.4, Policy files, item 8).
 			"user_policy":                 "none",

@@ -31,11 +31,17 @@
 #   T18         the verdict of T18, which reads the folders of both profile steps, so
 #               it comes after them. It starts no Chrome.
 #   UC34        a Stop during the press of a drag on m2/buttons.html leaves no button down.
-# A profile step runs the part bind, then the parts menu, key, and panel. The part bind is
-# the bind prompt of T18: browser_launch on the unpaired browser while the side panel is
-# closed, an AX read of the prompt, and Confirm. The panel part comes last, because it
-# opens the side panel. A part that fails writes fail.txt in its folder, and the next part
-# runs. The menu and key parts resume with the menu item "Resume agent", and the panel
+# A profile step runs the part bind, then the part sites, then the parts menu, key, and
+# panel. The part bind is the bind prompt of T18: browser_launch on the unpaired browser
+# while the side panel is closed, an AX read of the prompt, and Confirm. The part sites
+# answers the site prompt of the test server for the parts after it (spec 17.4, Site
+# permission; #264), after the bind prompt is gone, so the two prompts never show at one
+# time. On Profile 2 no seed may start a Chrome before CC4-noseed, whose start must stay the
+# first normal start of the home, so the part opens the page with its own client and clicks
+# "Always allow" itself. On Default it runs the seed of the frame on the Chrome of the step
+# (cc1_seed --pid), and UC34, which comes later on Default, finds that answer saved. The
+# panel part comes last, because it opens the side panel. A part that fails writes fail.txt
+# in its folder, and the next part runs. The menu and key parts resume with the menu item "Resume agent", and the panel
 # part with the panel button "Resume agent", and each waits until browser_status no
 # longer reads stopped before its next call. A part that fails after its Stop and before
 # its Resume leaves the agent stopped, so the parts after it fail at their tab_open, and
@@ -111,6 +117,7 @@ M1_NOTE_MAX=800
 CC4_A=cc4-alpha     # m2.CC4ClientA: the verdict finds its audit lines by this name.
 CC4_B=cc4-bravo     # m2.CC4ClientB
 CC4_BIND=cc4-bind   # The client of the bind prompt.
+CC4_ALLOW=cc4-allow # The client of the site prompt of the part sites on Profile 2.
 CC4_PRESS=cc4-press # The client of the drag of UC34.
 CC4_NOSEED_PROFILE='Profile 2'
 CC4_PAGE=m2/buttons.html
@@ -261,11 +268,19 @@ cc4_press_list() {
     "$(cc4_call act '"action":"drag","point":{"x":60,"y":60},"to_point":{"x":340,"y":240}' drag)"
 }
 
+# cc4_allow_list prints the calls of the client of the site prompt: a tab_open of the page,
+# which waits on the prompt, and a tab_close of its tab, so no group of it stays for the
+# parts after it.
+cc4_allow_list() {
+  printf '%s,{"call":"tab_close","args":{"tab_id":"$tab.tab_id"},"timeout":"40s","save":"close"}' "$(cc4_open)"
+}
+
 # cc4_calls prints the calls of each client in a dry run. The local reaches cc1_page by
 # dynamic scope, as in cc5_calls.
 cc4_calls() {
   local CC2_PORT='<port>'
   printf 'CALLS %s: lba mcp --profile <profile> --client-name %s: [%s]\n' "$CC4_BIND" "$CC4_BIND" "$CC2_STATUS,$CC2_LAUNCH"
+  printf 'CALLS %s: lba mcp --client-name %s: [%s]\n' "$CC4_ALLOW" "$CC4_ALLOW" "$(cc4_allow_list)"
   printf 'CALLS %s: lba mcp --client-name %s: [%s]\n' "$CC4_A" "$CC4_A" "$(cc4_list '<part>/a.go')"
   printf 'CALLS %s: lba mcp --client-name %s: [%s]\n' "$CC4_B" "$CC4_B" "$(cc4_list '<part>/b.go')"
   printf 'CALLS %s: lba mcp --client-name %s: [%s]\n' "$CC4_PRESS" "$CC4_PRESS" "$(cc4_press_list '<part>/go')"
@@ -486,6 +501,24 @@ cc4_bind() {
   cc4_keep "$1" "$name" bind
 }
 
+# cc4_sites <part folder> answers the site prompt of the test server for the parts after
+# it (see the header). On Profile 2 the client cc4-allow opens the page, the step clicks
+# "Always allow" at its prompt, and the client closes the tab. cc2_click waits out the
+# press delay of the prompt page. On Default the seed of the frame runs on this Chrome.
+cc4_sites() {
+  local name=cc4-$CC4_TAG-allow
+  if [ "$CC4_TAG" != noseed ]; then
+    cc1_seed --pid
+    return 0
+  fi
+  cc2_probe "$name" "$(cc4_allow_list)" --client-name "$CC4_ALLOW"
+  cc2_click "Always allow"
+  cc1_want_once "$name" 1 '(.tab_id|type) == "number"' "tab_open of $CC4_PAGE after Always allow"
+  cc1_want_once "$name" 2 '.code == null' "tab_close of $CC4_ALLOW"
+  cc4_stop
+  cc4_keep "$1" "$name" allow
+}
+
 # cc4_shot_name <control> names the image of a part while stopped. The panel part of the
 # seeded profile shows the panel in state A3.
 cc4_shot_name() {
@@ -558,6 +591,7 @@ cc4_profile() {
   cc2_start "$2"
   cc1_ready
   cc4_part "$dir" bind cc4_bind "$2"
+  cc4_part "$dir" sites cc4_sites
   for ctl in $CC4_CONTROLS; do
     cc4_part "$dir" "$ctl" cc4_control "$ctl"
   done
@@ -663,6 +697,7 @@ cc4_steps() {
     rm -rf -- "$(cc4_dir)"
   fi
   m1_step CC4-noseed "Each of the three stop controls ends two open waits with stopped, holds the next call, and Resume lets it go on, on $CC4_NOSEED_PROFILE with no seed at the first normal start of the home, while the bar of the session restore holds the debugger bar back, after the bind prompt in its own window with the panel closed (T18)" cc4_noseed
+  [ "$M1_DRY" = 0 ] || cc1_seed --pid # The SEED line of the part sites of CC4-seed.
   m1_step CC4-seed "The same on Default with the seed, where the debugger bar shows" cc4_seed
   m1_step T18 "Judged from the folders of both profile steps, with no Chrome: the bind prompt in its own window with the panel closed, each control part on both profiles, and on $CC4_NOSEED_PROFILE no debugger bar before each press" cc4_t18
   m1_step UC34 "A Stop during the press of a drag on $CC4_PAGE leaves no button down" cc4_uc34

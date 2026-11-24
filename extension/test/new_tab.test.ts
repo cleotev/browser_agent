@@ -60,7 +60,7 @@ async function bootNewTabs(t: TestContext): Promise<Run> {
   return { env, agent, end };
 }
 
-// The act guard passes on a local page.
+// The tab is on PAGE, whose site has a saved answer (TEST_SITES), so an act passes the step site.
 function onPage(env: Env, tabId: number) {
   env.chrome.tabs.state.set(tabId, { ...env.chrome.tabs.state.get(tabId)!, url: PAGE });
 }

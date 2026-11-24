@@ -7,6 +7,7 @@
 // update of the extension, because Chrome empties the session area then. Only the worker
 // loads this module, and the panel reads the two keys itself.
 
+import { siteKey } from "./site_key.js";
 import type { SiteKeys } from "./store.js";
 import { STORAGE_KEYS, changeLocal, changeSession, readSites } from "./store.js";
 
@@ -36,6 +37,14 @@ export async function answerOf(site: string): Promise<SavedAnswer | null> {
   const { always, session } = await readSites();
   if (always.includes(site)) return "always";
   return session.includes(site) ? "session" : null;
+}
+
+// The site of a URL has a saved answer (`session` or `always`): the rule of the dialog fix
+// (D25) and of the link_click path of navigate (A17). A once grant is for one call, so it does
+// not count. No URL, and a URL with no site key, as about:blank, give false.
+export async function savedFor(url: string | undefined): Promise<boolean> {
+  const site = url === undefined ? null : siteKey(url);
+  return site !== null && (await answerOf(site)) !== null;
 }
 
 export async function saveSite(site: string, choice: SavedAnswer): Promise<void> {

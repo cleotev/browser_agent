@@ -487,13 +487,11 @@ test("UC34 a page that leaves the site during the aim gives secret_site_mismatch
   assert.equal(attempts(run), undefined, "a refused fill does not count");
 });
 
-// The guard of M2.1 lets only a loopback page pass (#264 removes it), so the steps guard and site
-// are stand-ins here, and the top page is about:blank at the read of the handler.
+// The top page is about:blank, which has no site key, so the step site lets it pass, and the
+// read of the handler finds no site.
 test("secret_site on a top page with no site key gives secret_site_mismatch", async (t) => {
   const run = await bootSecrets(t);
   const ref = await refOf(run, "Password");
-  run.mods.pipeline.steps.guard = async () => null;
-  run.mods.pipeline.steps.site = async () => null;
   run.chrome.tabs.state.set(TAB, { ...run.chrome.tabs.state.get(TAB)!, url: "about:blank" });
 
   assert.deepEqual((await secretSite(run, ref)).error, MISMATCH);

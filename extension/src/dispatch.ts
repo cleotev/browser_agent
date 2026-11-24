@@ -3,8 +3,7 @@
 
 import { dialogMark, dialogOf } from "./dialog.js";
 import { endGrants, grantOf } from "./grants.js";
-import { isLoopback, siteNotAllowedError } from "./guard.js";
-import { answerOf } from "./perm_store.js";
+import { savedFor } from "./perm_store.js";
 import type {
   ControlName,
   Envelope,
@@ -19,7 +18,6 @@ import type {
   ResponsePrompt,
 } from "./proto.js";
 import { PROTOCOL_VERSION } from "./proto.js";
-import { siteKey } from "./site_key.js";
 import type { ClientUpdate, KeptAnswer } from "./store.js";
 import { markGone, upsertClient } from "./store.js";
 
@@ -27,7 +25,7 @@ export const CALL_LIMIT_MS = 30_000;
 export const RETRY_FIX = "Call the tool again. If it fails again, tell the user.";
 export const TIMEOUT_FIX = "Call the tool again. If it times out again, tell the user.";
 // The fixes of dialog_open (spec 17.3, Dialogs, items 4, 6, and 7). act dialog answers
-// on a local page whose site has a saved answer (D25). Else the person answers (item 4).
+// on a page whose site has a saved answer (D25). Else the person answers (item 4).
 // A mark (items 7 and 9) needs the person too, and the side panel names its tab (#223). A fix
 // holds no page text, so it does not give the title. `navigate` is for a navigate that
 // meets a beforeunload dialog.
@@ -434,9 +432,10 @@ export function dialogAnswer(
   return { error: { code: "dialog_open", message, fix, source: "builtin" }, page: { untrusted: true, dialog } };
 }
 
-// The fixes for a dialog that Chrome reported. act dialog answers only where it passes
-// the guard of the top page and where the top site has a saved answer (spec 17.4, Site
-// permission, item 8; D25). A once grant is for one call, so it does not count.
+// The fixes for a dialog that Chrome reported. act dialog answers only where the top site
+// has a saved answer, and that answer alone decides (spec 17.4, Site permission, item 8;
+// D25). A once grant is for one call, so it does not count. A tab that the read cannot find
+// gets the fixes of the person.
 export async function fixesAt(tabId: number): Promise<DialogFixes> {
   let url: string | undefined;
   try {
@@ -444,8 +443,7 @@ export async function fixesAt(tabId: number): Promise<DialogFixes> {
   } catch {
     return PERSON_FIXES;
   }
-  const site = isLoopback(url) ? siteKey(url) : null;
-  return site !== null && (await answerOf(site)) !== null ? ACT_FIXES : PERSON_FIXES;
+  return (await savedFor(url)) ? ACT_FIXES : PERSON_FIXES;
 }
 
 function failureError({ error, page }: DialogFailure): ToolError {
@@ -460,19 +458,6 @@ export async function dialogOpenError(call: ToolCall, tabId: number, dialog: Fai
 // The answer for a tab with a mark, which only the person can answer.
 export function markedError(call: ToolCall, tabId: number): ToolError {
   return failureError(dialogAnswer(call, tabId, dialogMark(tabId), MARK_FIXES));
-}
-
-// The top page of an act must be a local test page (spec 17.3, Guard, item 1). The
-// frame of the target is the act handler's check, because only it knows the ref. The
-// step `guard` of the pipeline calls it.
-export async function guardTop(tabId: number): Promise<{ error: ProtocolError } | null> {
-  let url: string | undefined;
-  try {
-    url = (await chrome.tabs.get(tabId)).url;
-  } catch {
-    return { error: unknownTabError(tabId) };
-  }
-  return isLoopback(url) ? null : { error: siteNotAllowedError() };
 }
 
 // The tools that still answer while the agent is stopped (spec 17.3, Stop, item 3).

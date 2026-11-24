@@ -1,6 +1,7 @@
 // The M2.1 extension core (issue 126): the commands of each attach, the event router,
 // frame sessions, the dialog state and signal, focus emulation, the flight registry,
-// and the guard. The tools here are probes, because the M2.1 handlers come later.
+// and, since the guard is gone (#264), the step site in front of an act. The tools here are
+// probes, because the M2.1 handlers come later.
 
 import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
@@ -22,6 +23,7 @@ import {
   answered,
   tick,
 } from "./fake_chrome.ts";
+import { answer, promptOf, send, SITE_DECLINED } from "./prompt_kit.ts";
 
 const TAB = 12;
 const OTHER_TAB = 13;
@@ -32,13 +34,14 @@ const LIMIT_MS = 30_000;
 const LOCAL_URL = "http://127.0.0.1:8765/m2/click.html";
 const FRAME_URL = "http://localhost:8766/m2/frame.html";
 const DIALOG_FIX = "Call act with action dialog.";
-// The fix of item 4, on a page that is not local.
-const NOT_LOCAL_FIX = "Ask the user to answer the dialog in Chrome, then call again.";
+// The fix of item 4, on a page whose site has no saved answer (D25).
+const PERSON_FIX = "Ask the user to answer the dialog in Chrome, then call again.";
 // The fixes of a mark (items 7 and 9): the side panel names the tab (#223).
 const MARK_FIX = "Ask the user to answer the dialog in Chrome. The side panel names the tab. Then call again.";
 const MARK_NAVIGATE_FIX =
   "Ask the user to answer the dialog in Chrome. The side panel names the tab. Then call navigate again.";
 const OTHER_SITE = "https://example.com/";
+const NO_ANSWER_URL = "https://b.example/"; // A site that TEST_SITES does not hold.
 
 type Session = {
   send(tabId: number, method: string, params?: object, sessionId?: string): Promise<any>;
@@ -707,27 +710,41 @@ test("the signal takes the request at the dialog event, so a handler reply in th
   assert.deepEqual(responseTo(env.port, "read").error, dialogOpen(TAB, "alert"));
 });
 
-test("on a page that is not local, dialog_open asks the person, from the gate and from the signal, and act dialog keeps site_not_allowed", async (t) => {
-  const { calls, probe } = recorder();
-  const env = await bootCore(t, { read_page: () => never(), navigate: () => never(), act: probe });
-  setUrl(env, TAB, OTHER_SITE);
-  await attached(env);
-  await deliver(env, "read", "read_page", { filter: "interactive" });
-  await deliver(env, "nav", "navigate", { url: OTHER_SITE });
+// D25 with no guard (#264): on a page that is not on a loopback host the saved answer of the top
+// site alone decides the fix. The read and the navigate pass the step site with the default
+// answer of example.com, and in the second case the person removes it before the dialog.
+for (const [name, removed, fix, navigateFix] of [
+  ["with a saved answer, dialog_open offers act dialog, from the gate and from the signal, and act dialog runs", false, DIALOG_FIX, "Call act with action dialog, then call navigate again."],
+  ["with no saved answer, dialog_open asks the person, from the gate and from the signal, and act dialog asks for the site", true, PERSON_FIX, "Ask the user to answer the dialog in Chrome, then call navigate again."],
+] as const) {
+  test(`on example.com ${name}`, async (t) => {
+    const { calls, probe } = recorder();
+    const env = await bootCore(t, { read_page: () => never(), navigate: () => never(), act: probe });
+    setUrl(env, TAB, OTHER_SITE);
+    await attached(env);
+    await deliver(env, "read", "read_page", { filter: "interactive" });
+    await deliver(env, "nav", "navigate", { url: OTHER_SITE });
+    if (removed) await env.mods.permStore.removeSite("example.com");
 
-  openDialog(env, "beforeunload", "");
-  await flush();
-  const gated = await call(env, "send");
-  const answer = await call(env, "answer", "act", { action: "dialog", accept: true });
+    openDialog(env, "beforeunload", "");
+    await flush();
+    const gated = await call(env, "send");
+    const answer = await call(env, "answer", "act", { action: "dialog", accept: true });
 
-  assert.deepEqual(responseTo(env.port, "read").error, dialogOpen(TAB, "beforeunload", NOT_LOCAL_FIX));
-  const navigateFix = "Ask the user to answer the dialog in Chrome, then call navigate again.";
-  assert.deepEqual(responseTo(env.port, "nav").error, dialogOpen(TAB, "beforeunload", navigateFix));
-  assert.deepEqual(gated.error, dialogOpen(TAB, "beforeunload", NOT_LOCAL_FIX));
-  assert.deepEqual(gated.page, { untrusted: true, dialog: { type: "beforeunload", message: "" } });
-  assert.equal(answer.error.code, "site_not_allowed", "the guard stays (spec 17.3, Guard, item 1)");
-  assert.deepEqual(calls, []);
-});
+    assert.deepEqual(responseTo(env.port, "read").error, dialogOpen(TAB, "beforeunload", fix));
+    assert.deepEqual(responseTo(env.port, "nav").error, dialogOpen(TAB, "beforeunload", navigateFix));
+    assert.deepEqual(gated.error, dialogOpen(TAB, "beforeunload", fix));
+    assert.deepEqual(gated.page, { untrusted: true, dialog: { type: "beforeunload", message: "" } });
+    if (removed) {
+      assert.equal(answer.ok, false);
+      assert.deepEqual([answer.prompt?.kind, answer.prompt?.site], ["site", "example.com"], "the step site asks, as for any act");
+      assert.deepEqual(calls, []);
+    } else {
+      assert.equal(answer.ok, true, JSON.stringify(answer.error));
+      assert.deepEqual(calls.map((given) => given.id), ["answer"]);
+    }
+  });
+}
 
 test("raceDialog gives the dialog of its tab, and drops its listener when the work ends", async (t) => {
   const env = await bootCore(t);
@@ -775,7 +792,7 @@ test("#223 a navigate on a tab with the mark of a beforeunload dialog gets the n
   assert.deepEqual(read.error, dialogOpen(TAB, "beforeunload", MARK_FIX), "at once, because the link stays");
 });
 
-test("#223 a mark on a page that is not local gets the fix of the mark, not the fix of item 4", async (t) => {
+test("#223 a mark on an example.com page gets the fix of the mark, not the fix of item 4", async (t) => {
   const env = await bootCore(t);
   setUrl(env, TAB, OTHER_SITE);
   await detachWithDialog(env);
@@ -984,8 +1001,8 @@ test("the end time of the last act or navigate that ran on a tab is kept, and ot
   const before = Date.now();
 
   await call(env, "read", "read_page", { filter: "all" });
-  setUrl(env, TAB, "https://example.com/");
-  await call(env, "refused", "act", { action: "hover", ref: "e1" });
+  setUrl(env, TAB, NO_ANSWER_URL);
+  promptOf(await send(env, "act", { tab_id: TAB, action: "hover", ref: "e1" })); // A site prompt.
   await call(env, "not-owned", "act", { action: "hover", ref: "e1", tab_id: 99 });
   assert.equal(env.mods.dispatch.lastActionEnd(TAB), undefined, "a refused act ran nothing");
   assert.equal(env.mods.dispatch.lastActionEnd(99), undefined);
@@ -998,40 +1015,51 @@ test("the end time of the last act or navigate that ran on a tab is kept, and ot
   assert.ok(env.mods.dispatch.lastActionEnd(OTHER_TAB) >= acted);
 });
 
-// --- The guard (spec 17.3, Guard)
+// --- No guard (#264): the step site is the only site rule of an act (spec 17.4, Site
+// permission; the table "Behavioral equivalence" of #264)
 
-test("an act on a top page that is not loopback returns site_not_allowed, and its handler does not run", async (t) => {
+test("an act and act dialog on an example.com page with a saved answer run, as on a loopback page, and read_page too", async (t) => {
   const { calls, probe } = recorder();
   const env = await bootCore(t, { act: probe, read_page: probe });
 
-  setUrl(env, TAB, "https://example.com/");
-  const refused = await call(env, "far", "act", { action: "click", ref: "e1" });
+  setUrl(env, TAB, OTHER_SITE);
+  const far = await call(env, "far", "act", { action: "click", ref: "e1" });
   const dialog = await call(env, "far-dialog", "act", { action: "dialog", accept: true });
   const read = await call(env, "read", "read_page", { filter: "all" });
   setUrl(env, TAB, LOCAL_URL);
   const local = await call(env, "local", "act", { action: "click", ref: "e1" });
 
-  const guard = {
-    code: "site_not_allowed",
-    message: "act works only on local test pages in M2.1.",
-    fix: "M2.1 acts only on local test pages.",
-    source: "builtin",
-  };
-  assert.deepEqual(refused.error, guard);
-  assert.deepEqual(dialog.error, guard);
-  assert.equal(read.ok, true, "the read tools work on every site");
-  assert.equal(local.ok, true);
-  assert.deepEqual(calls.map((given) => given.id), ["read", "local"]);
+  for (const response of [far, dialog, read, local]) assert.equal(response.ok, true, JSON.stringify(response.error));
+  assert.deepEqual(calls.map((given) => given.id), ["far", "far-dialog", "read", "local"]);
 });
 
-test("the owner check comes before the guard", async (t) => {
+test("an act and act dialog on an example.com page with no saved answer get one site prompt for example.com and no handler runs, and after a decline each gives site_not_allowed of the source user", async (t) => {
+  const { calls, probe } = recorder();
+  const env = await bootCore(t, { act: probe });
+  await env.mods.permStore.removeSite("example.com");
+  setUrl(env, TAB, OTHER_SITE);
+  const click = { tab_id: TAB, action: "click", ref: "e1" };
+  const dialog = { tab_id: TAB, action: "dialog", accept: true };
+
+  const asked = promptOf(await send(env, "act", click));
+  const joined = promptOf(await send(env, "act", dialog));
+  assert.deepEqual([asked.kind, asked.site], ["site", "example.com"]);
+  assert.equal(joined.id, asked.id);
+  await answer(env, asked.id, "decline");
+
+  assert.deepEqual((await send(env, "act", click)).error, SITE_DECLINED);
+  assert.deepEqual((await send(env, "act", dialog)).error, SITE_DECLINED);
+  assert.deepEqual(calls, []);
+});
+
+test("the owner check comes before the step site", async (t) => {
   const env = await bootCore(t, { act: async () => ({ result: {} }) });
-  setUrl(env, 99, "https://example.com/");
+  setUrl(env, 99, NO_ANSWER_URL);
   const response = await call(env, "act", "act", { action: "click", tab_id: 99 });
   assert.equal(response.error.code, "unknown_tab");
 });
 
-test("a tab that closes before the guard reads its url gives unknown_tab", async (t) => {
+test("a tab that closes before the checks read its url gives unknown_tab", async (t) => {
   const env = await bootCore(t, { act: async () => ({ result: {} }) });
   env.chrome.tabs.closed.add(TAB);
   const response = await call(env, "act", "act", { action: "click" });

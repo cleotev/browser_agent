@@ -318,16 +318,27 @@ func TestM1ChromeSyntax(t *testing.T) {
 	}
 }
 
+// cc1SeedDry is the SEED line of the seed after CC1-BIND in a dry run: no --pid and no --lba,
+// and both sites of A1, because T1 opens https://example.com/ (#264, R9).
+const cc1SeedDry = "SEED gaterun seed --bin <bin> --port <port> --profile Default --site https://example.com/ --site https://iana.org/help/example-domains"
+
 func TestM1ChromeDryRunCC1(t *testing.T) {
 	script := cc2Copy(t)
 	dir := cc2Stubs(t, nil)
 	for _, bin := range []string{"", dir} {
 		r := m1WantDryRun(t, "cc1", script, dir, bin, cc1IDs)
 		lines := strings.Split(strings.TrimSpace(r.out), "\n")
-		for i, line := range lines {
-			if want := i < len(lines)-len(cc1IDs); strings.HasPrefix(line, "PREREQ ") != want {
+		for i, line := range lines { // The STEP lines and the one SEED line come last.
+			if want := i < len(lines)-len(cc1IDs)-1; strings.HasPrefix(line, "PREREQ ") != want {
 				t.Errorf("line %d = %q: the PREREQ lines must come first", i, line)
 			}
+		}
+		// The seed comes after CC1-BIND, which writes the record of Default, and before T1,
+		// the first step on a page after it.
+		at := slices.Index(lines, cc1SeedDry)
+		if at < 1 || at+1 >= len(lines) || !strings.HasPrefix(lines[at-1], "STEP CC1-BIND: ") || !strings.HasPrefix(lines[at+1], "STEP T1: ") ||
+			len(claimLines(r.out, "SEED")) != 1 {
+			t.Errorf("want the one line %q between CC1-BIND and T1:\n%s", cc1SeedDry, r.out)
 		}
 		for _, want := range []string{"PREREQ network: https://example.com/", "PREREQ grants: macOS Accessibility and Screen Recording"} {
 			if !strings.Contains(r.out, want) {
@@ -453,11 +464,27 @@ func TestM1ChromeStubRunCC1(t *testing.T) {
 		t.Errorf("stops %q, want %q", stops, want)
 	}
 	// By the stub, the first press or click-on exits 5 and the third, the first of the
-	// button, exits 4.
+	// button, exits 4. UC16 answers the site prompt of its closed port (#264).
 	confirm := "--role AXButton --name Confirm"
-	wantPress := []string{confirm, confirm + " --index 0", "--name cc1-t1:", "--name Local Browser Agent", "--name cc1-ui:", "--name cc1-ui:", "--name cc1-ui:"}
+	wantPress := []string{confirm, confirm + " --index 0", "--name cc1-t1:", "--name Local Browser Agent", "--name cc1-ui:", "--name cc1-ui:", "--name cc1-ui:",
+		"--role AXButton --name Always allow"}
 	if !slices.Equal(presses, wantPress) {
 		t.Errorf("presses %q, want %q", presses, wantPress)
+	}
+	// One seed, with the flags of its call place (R9): after the stop of CC1-BIND, so no
+	// Chrome runs, and before the start of T1. Its lines stay in the output.
+	wantSeed := "gaterun seed --bin " + dir + " --port 43210 --profile Default --site https://example.com/ --site https://iana.org/help/example-domains"
+	if seeds := slices.DeleteFunc(slices.Clone(r.log), func(l string) bool { return !strings.HasPrefix(l, "gaterun ") }); !slices.Equal(seeds, []string{wantSeed}) {
+		t.Errorf("seeds %q, want %q", seeds, wantSeed)
+	}
+	if at := slices.Index(r.log, wantSeed); at < 0 ||
+		cc4Count(r.log[:at], "scratch start ") != 1 || cc4Count(r.log[:at], "scratch stop @") != 1 || cc4Count(r.log[at:], "scratch start ") != cc1Chrome-1 {
+		t.Errorf("the seed is not between CC1-BIND and T1: %q", r.log)
+	}
+	for _, want := range []string{"\nPASS CC1-BIND: ", "\nSEED 127.0.0.1:43210 answered\n", "\nSEED example.com answered\n", "\nSEED iana.org answered\n", "\nPASS T1: "} {
+		if !strings.Contains(r.out, want) {
+			t.Errorf("no %q in the output:\n%s", want, r.out)
+		}
 	}
 	for _, line := range r.log {
 		if f := strings.Fields(line); f[0] == "uidrive" && slices.Contains([]string{"key", "type", "click", "activate"}, f[1]) {
@@ -1167,6 +1194,49 @@ func TestM1ChromeBindFailureStops(t *testing.T) {
 			t.Errorf("the run went on to %s\n%s", later, r.out)
 		}
 	}
+}
+
+// A failed seed is no step, and each later step would wait on a site prompt with no
+// person, so it ends the run with a FAIL line, and a stop in case a Chrome stayed (#264). A
+// lock is the exception, as in m1_step: the later steps are not run, and END still runs.
+func TestM1ChromeSeedFailure(t *testing.T) {
+	t.Parallel()
+	home := func(dir string) string { return "scratch stop @" + filepath.Join(dir, "gate", "home") }
+	t.Run("ends the run", func(t *testing.T) {
+		t.Parallel()
+		dir := cc1Bed(t, nil)
+		r := cc1Run(t, dir, "seed-fail", cc2Copy(t))
+		if r.code != 1 || !strings.Contains(r.out, "\nPASS CC1-BIND: ") ||
+			!strings.Contains(r.out, "\nFAIL seed: the stub fails\nFAIL seed: gaterun seed exited with 1, see its lines above\n") {
+			t.Fatalf("exit %d\n%s", r.code, r.out)
+		}
+		for _, later := range []string{"T1: ", "END: ", "run: "} {
+			if strings.Contains(r.out, "PASS "+later) || strings.Contains(r.out, "FAIL "+later) {
+				t.Errorf("the run went on to %s\n%s", later, r.out)
+			}
+		}
+		// The stop, then the lock read, which names no pid.
+		if n := len(r.log); n < 2 || r.log[n-2] != home(dir) || r.log[n-1] != "uidrive check" {
+			t.Errorf("last calls %q, want %q and the lock read", r.log[max(n-2, 0):], home(dir))
+		}
+	})
+	t.Run("a lock lets END run", func(t *testing.T) {
+		t.Parallel()
+		dir := cc1Bed(t, nil)
+		cc2Write(t, filepath.Join(dir, "locked"), "", 0o600)
+		r := cc1Run(t, dir, "seed-fail", cc2Copy(t))
+		later := cc1IDs[1 : len(cc1IDs)-1]
+		if want := fmt.Sprintf("FAIL run: %d steps failed", len(later)); r.code != 1 || !strings.Contains(r.out, want) ||
+			!strings.Contains(r.out, "\nFAIL seed: the screen locked\nNOTE seed: gaterun seed exited with 1\n") || !strings.Contains(r.out, "\nPASS END: ") {
+			t.Fatalf("exit %d, want 1, the lock of the seed, %q, and END:\n%s", r.code, want, r.out)
+		}
+		for _, id := range later {
+			if line := cc1Line(r.out, "FAIL "+id+": "); line != "FAIL "+id+": not run, the screen locked" {
+				t.Errorf("FAIL %s line %q", id, line)
+			}
+		}
+		m1WantPidRule(t, r.log)
+	})
 }
 
 func TestM1ChromeReadyLimit(t *testing.T) {

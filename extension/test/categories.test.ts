@@ -2,9 +2,8 @@
 // D70, A14, A24, A32, R4, R12; UC50): the built-in site lists, the sites and the blocks of the
 // hello lists, the setting category_allow of the side panel, the session key category_state,
 // and the block "Categories". The act and navigate handlers record their calls (prompt_kit.ts),
-// so only the checks of the pipeline run. The guard of M2.1 refuses each act on a site that is
-// not on a loopback host until #264, so the tests of a real category site swap that step. The
-// real act on a category site in the protected step of its handler is in tab_mode.test.ts.
+// so only the checks of the pipeline run, and the category sites have a saved answer (SITES).
+// The real act on a category site in the protected step of its handler is in tab_mode.test.ts.
 
 import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
@@ -29,15 +28,8 @@ function declined(source: string) {
   return { code: "protected_action_declined", message: `The user declined this action (source: ${source}).`, fix: "Do not try this action again. Ask the user what to do.", source };
 }
 
-// The guard of M2.1 lets an act pass only on a loopback host (spec 17.3, Guard). #264 removes it.
-function noGuard(env: Env) {
-  env.mods.pipeline.steps.guard = async () => null;
-}
-
-async function bootCategories(t: TestContext) {
-  const env = await bootPrompts(t, { sites: SITES });
-  noGuard(env);
-  return env;
+function bootCategories(t: TestContext) {
+  return bootPrompts(t, { sites: SITES });
 }
 
 async function onSite(env: Env, tabId: number, url: string) {
@@ -88,7 +80,6 @@ test("UC50 an act on https://online.chase.com/ asks with ask_each and the reason
   await flush();
   assert.deepEqual(allowOf(env), ["financial"]);
   assert.deepEqual(stateOf(env), { ...ASK_ALL, financial: "allowed" });
-  noGuard(env);
   await sayHello(env, "hermes");
   await own(env, CLIENT, TAB, CHASE);
   const after = await send(env, "act", hover());

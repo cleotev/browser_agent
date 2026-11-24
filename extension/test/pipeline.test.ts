@@ -31,8 +31,8 @@ import {
   TAB_GRANT,
 } from "./prompt_kit.ts";
 
-const OTHER_PAGE_TAB = 31; // Of CLIENT, on a page that is not local.
-const ORDER = ["owner", "stop", "state", "dialog", "block", "guard", "site", "protected"];
+const OTHER_PAGE_TAB = 31; // Of CLIENT, on a page that is not on a loopback host.
+const ORDER = ["owner", "stop", "state", "dialog", "block", "site", "protected"];
 
 // Each step records its name, then runs.
 function recordSteps(env: any) {
@@ -48,7 +48,7 @@ function recordSteps(env: any) {
   return order;
 }
 
-test("the steps run in the order owner, stop, state, dialog, block, guard, site, protected", async (t) => {
+test("the steps run in the order owner, stop, state, dialog, block, site, protected, with no step guard (#264)", async (t) => {
   const env = await bootPrompts(t);
   assert.deepEqual(env.mods.pipeline.STEP_ORDER, ORDER);
   const order = recordSteps(env);
@@ -390,14 +390,33 @@ test("HOP a request and an Ask give the prompt response, one prompt_result with 
   assert.equal(env.handled.length, 1);
 });
 
-test("secret_site meets the guard of M2.1 as act does, so a page that is not local gives site_not_allowed", async (t) => {
-  const env = await bootPrompts(t);
+// The loopback guard of M2.1 is gone (#264): the step site decides on a page that is not on a
+// loopback host, for secret_site as for act.
+const SECRET_TARGET = { tab_id: OTHER_PAGE_TAB, ref: "e4", action: "type_secret", field: "Password" };
+
+test("secret_site takes the step site of act on example.com: with no saved answer both ask for example.com, and after a decline both give site_not_allowed of the source user", async (t) => {
+  const env = await bootPrompts(t, { sites: { always: [SITE] } });
   await own(env, CLIENT, OTHER_PAGE_TAB, "https://example.com/login");
-  for (const tool of ["secret_site", "act"]) {
-    const refused = await send(env, tool, { tab_id: OTHER_PAGE_TAB, ref: "e4", action: "type_secret", field: "Password" });
-    assert.equal(refused.error.code, "site_not_allowed", tool);
-  }
+
+  const prompts = [];
+  for (const tool of ["secret_site", "act"]) prompts.push(promptOf(await send(env, tool, SECRET_TARGET)));
+  assert.deepEqual(prompts.map(({ kind, site }) => [kind, site]), [
+    ["site", "example.com"],
+    ["site", "example.com"],
+  ]);
+  assert.equal(prompts[1].id, prompts[0].id, "one prompt for the one site");
+  await answer(env, prompts[0].id, "decline");
+
+  for (const tool of ["secret_site", "act"]) assert.deepEqual((await send(env, tool, SECRET_TARGET)).error, SITE_DECLINED, tool);
   assert.deepEqual(env.handled, []);
+});
+
+test("secret_site and act on example.com with a saved answer reach their handlers", async (t) => {
+  const env = await bootPrompts(t, { sites: { always: [SITE, "example.com"] } });
+  await own(env, CLIENT, OTHER_PAGE_TAB, "https://example.com/login");
+
+  for (const tool of ["secret_site", "act"]) assert.equal((await send(env, tool, SECRET_TARGET)).ok, true, tool);
+  assert.deepEqual(env.handled.map(({ tool }: any) => tool), ["secret_site", "act"]);
 });
 
 test("an ask for a tab that left the set of its client after the owner step opens no prompt and gives unknown_tab", async (t) => {

@@ -15,6 +15,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/cleotev/browser_agent/test/internal/repo"
@@ -67,7 +68,7 @@ func cc2Stubs(t *testing.T, canned map[string][]string) string {
 	t.Helper()
 	dir := t.TempDir()
 	stub := cc2Read(t, filepath.Join("testdata", "m1stub.sh"))
-	for _, tool := range []string{"scratch", "uidrive", "lba", "probe", "server", "ps"} {
+	for _, tool := range []string{"scratch", "uidrive", "lba", "probe", "server", "ps", "gaterun"} {
 		cc2Write(t, filepath.Join(dir, tool), stub, 0o700)
 	}
 	cc2WriteCanned(t, dir, canned)
@@ -138,9 +139,9 @@ func cc2RunScript(t *testing.T, script, dir, mode, bin string, args ...string) c
 func m1RunScript(t *testing.T, sections, script, dir, mode, bin string, args ...string) cc2ScriptRun {
 	t.Helper()
 	cmd := exec.Command("/bin/bash", append([]string{script}, args...)...)
-	cmd.Env = append(repo.EnvWithout("PATH", "HOME", "LBA_HOME", "LBA_TEST_ROOT", "LBA_TEST_CHROME_HOME", "LBA_GATE_OUT", "M1_BIN", "M1_CHROME_PLIST", "M1_SECTIONS", "M1_SETTLE", "M1_STOP_TRIES", "M1_READY_TRIES", "M1_BUTTON_WAIT", "M1_PANEL_TRIES", "M1_PANEL_POLL", "CC2_PID", "GATE_DRY_RUN", "INV2_ONLY", "INV2_POLL"),
+	cmd.Env = append(repo.EnvWithout("PATH", "HOME", "LBA_HOME", "LBA_TEST_ROOT", "LBA_TEST_CHROME_HOME", "LBA_GATE_OUT", "M1_BIN", "M1_CHROME_PLIST", "M1_SECTIONS", "M1_SETTLE", "M1_STOP_TRIES", "M1_READY_TRIES", "M1_BUTTON_WAIT", "M1_PANEL_TRIES", "M1_PANEL_POLL", "M1_PRESS_WAIT", "CC2_PID", "GATE_DRY_RUN", "INV2_ONLY", "INV2_POLL"),
 		"PATH="+dir+":/usr/bin:/bin", "HOME=/var/empty", "M1_BIN="+bin, "M1_CHROME_PLIST="+filepath.Join(dir, "Info.plist"),
-		"M1_SETTLE=0", "M1_STOP_TRIES=1", "M1_READY_TRIES=1", "M1_BUTTON_WAIT=0", "M1_PANEL_TRIES=1", "M1_PANEL_POLL=0", "M1STUB_DIR="+dir, "M1STUB_MODE="+mode, "CC2_PID=1",
+		"M1_SETTLE=0", "M1_STOP_TRIES=1", "M1_READY_TRIES=1", "M1_BUTTON_WAIT=0", "M1_PANEL_TRIES=1", "M1_PANEL_POLL=0", "M1_PRESS_WAIT=0", "M1STUB_DIR="+dir, "M1STUB_MODE="+mode, "CC2_PID=1",
 		"INV2_POLL=0.05")
 	if sections != "" {
 		cmd.Env = append(cmd.Env, "M1_SECTIONS="+sections)
@@ -372,13 +373,26 @@ func TestM1ChromeStubRunCC2(t *testing.T) {
 		t.Errorf("stops %q, want %q", stops, want)
 	}
 
-	// By the stub, the first press or click-on exits 5 and the third exits 4.
-	confirm, decline := "--role AXButton --name Confirm", "--role AXButton --name Decline"
-	if want := []string{confirm, confirm + " --index 0", decline, decline, confirm, confirm, confirm, decline}; !slices.Equal(presses, want) {
+	// By the stub, the first press or click-on exits 5 and the third exits 4. The third is
+	// the Always allow of T19, whose navigate meets the site prompt before the seed (#264).
+	confirm, decline, allow := "--role AXButton --name Confirm", "--role AXButton --name Decline", "--role AXButton --name Always allow"
+	if want := []string{confirm, confirm + " --index 0", allow, allow, decline, confirm, confirm, confirm, decline}; !slices.Equal(presses, want) {
 		t.Errorf("presses %q, want %q", presses, want)
 	}
-	// The probe starts in the background, so its log line can fall between these calls.
+	// cc2_click looks for its control before each click, so the click waits out the press
+	// delay of the prompt page (#249) from the moment the control shows.
 	ui := cc2UILines(r.log)
+	for i, line := range ui {
+		if f := strings.Fields(line); f[1] == "click-on" && !strings.Contains(line, "--index") {
+			if i == 0 || ui[i-1] != "uidrive list"+strings.TrimPrefix(line, "uidrive click-on") && !strings.HasPrefix(ui[i-1], "uidrive click-on") {
+				t.Errorf("click %q has no look for its control before it: %q", line, ui[max(i-1, 0)])
+			}
+		}
+	}
+	if slices.ContainsFunc(r.log, func(line string) bool { return strings.HasPrefix(line, "gaterun ") }) {
+		t.Errorf("the section CC2 ran the seed: %q", r.log)
+	}
+	// The probe starts in the background, so its log line can fall between these calls.
 	at := slices.IndexFunc(ui, func(line string) bool { return strings.HasPrefix(line, "uidrive click-on") })
 	if at < 0 || at+2 >= len(ui) {
 		t.Fatalf("no click-on with two calls after it: %q", ui)
@@ -387,15 +401,16 @@ func TestM1ChromeStubRunCC2(t *testing.T) {
 		t.Errorf("after exit 5: %q", ui[at:at+3])
 	}
 
-	// By the stub, the first list of Decline has no match, as in each real run.
+	// By the stub, the first list of Decline has no match, as in each real run. Then the
+	// wait of UC7 hits, and each of the two clicks of Decline looks once more.
 	looks := 0
 	for _, line := range r.log {
 		if strings.HasPrefix(line, "uidrive list") && strings.Contains(line, "--name Decline") {
 			looks++
 		}
 	}
-	if looks != 2 {
-		t.Errorf("%d looks for Decline, want a miss and a hit", looks)
+	if looks != 4 {
+		t.Errorf("%d looks for Decline, want a miss and a hit, then one for each click", looks)
 	}
 	saved, err := filepath.Glob(filepath.Join(out, "many-Confirm-*.list"))
 	if err != nil || len(saved) != 1 {
@@ -509,14 +524,16 @@ func TestM1ChromeStubFocusAfterManyMatches(t *testing.T) {
 	}
 }
 
-// cc2_click with a role keeps it on each try. By the stub, the first click-on exits 5, so
-// the list and the --index 0 try follow, and they and the note name the role.
+// cc2_click with a role keeps it on each try. It looks for the control first, the wait of
+// the press delay (#249). By the stub, the first click-on exits 5, so the list and the
+// --index 0 try follow, and they and the note name the role.
 func TestM1ChromeClickRole(t *testing.T) {
 	t.Parallel()
 	dir, out := cc2Stubs(t, nil), t.TempDir()
 	script := m1Sourcing(t, "LBA_GATE_OUT=$1\ncc2_take_pid 1000001\ncc2_click X AXRadioButton")
 	r := m1RunScript(t, "", script, dir, "", dir, out)
 	want := []string{
+		"uidrive list 1000001 --role AXRadioButton --name X",
 		"uidrive click-on 1000001 --role AXRadioButton --name X",
 		"uidrive list 1000001 --role AXRadioButton --name X",
 		"uidrive click-on 1000001 --role AXRadioButton --name X --index 0",
@@ -527,6 +544,39 @@ func TestM1ChromeClickRole(t *testing.T) {
 	note := regexp.MustCompile(`(?m)^NOTE more than one X AXRadioButton, see ` + regexp.QuoteMeta(out) + `/many-X-[0-9]+\.list$`)
 	if !note.MatchString(r.out) {
 		t.Errorf("no NOTE that names AXRadioButton:\n%s", r.out)
+	}
+}
+
+// The prompt page takes no press for 500 ms after it builds a prompt (#249). cc2_click waits
+// until the control shows, then CC2_PRESS_WAIT, the value of M1_PRESS_WAIT, before its click.
+// The stub shows Decline only at the second look, as a prompt that opens late.
+func TestM1ChromeClickPressWait(t *testing.T) {
+	t.Parallel()
+	dir, out := cc2Stubs(t, nil), t.TempDir()
+	script := m1Sourcing(t, "LBA_GATE_OUT=$1\ncc2_take_pid 1000001\nprintf '%s\\n' \"$CC2_PRESS_WAIT\"\nCC2_PRESS_WAIT=0.5\ncc2_click Decline")
+	cmd := exec.Command("/bin/bash", script, out)
+	cmd.Env = append(repo.EnvWithout("PATH", "HOME", "M1_PRESS_WAIT"), "PATH="+dir+":/usr/bin:/bin", "HOME=/var/empty", "M1_BIN="+dir, "M1STUB_DIR="+dir)
+	cc2Write(t, filepath.Join(dir, "press"), "3\n", 0o600) // Past the quirks of the first presses.
+	start := time.Now()
+	text, err := cmd.CombinedOutput()
+	took := time.Since(start)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, text)
+	}
+	if string(text) != "0.6\n" {
+		t.Errorf("output %q, want the default 0.6 of CC2_PRESS_WAIT", text)
+	}
+	want := []string{
+		"uidrive list 1000001 --role AXButton --name Decline",
+		"uidrive list 1000001 --role AXButton --name Decline",
+		"uidrive click-on 1000001 --role AXButton --name Decline",
+	}
+	if log := strings.Split(strings.TrimSpace(cc2Read(t, filepath.Join(dir, "log"))), "\n"); !slices.Equal(log, want) {
+		t.Errorf("log %q, want %q", log, want)
+	}
+	// The miss of the first look sleeps 1 s, and the press wait 0.5 s more.
+	if took < 1500*time.Millisecond {
+		t.Errorf("the click came %s after the start, want 1.5 s or more", took)
 	}
 }
 

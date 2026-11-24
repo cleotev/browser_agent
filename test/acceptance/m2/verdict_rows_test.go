@@ -11,31 +11,91 @@ import (
 )
 
 // The samples of the rows: testdata/g1/pass and testdata/g2/pass hold a run in which each
-// row passes, and broken/<case> holds the broken case of one row.
+// row passes, and broken/<case> holds the broken case of one row. testdata/g1/m22 holds
+// the hand-made files of the rows UC27 and UC39 that M2.2 changed (#264): its pass goes
+// over g1/pass, so a good run of G1 is both, and its broken/<case> goes over that run. Its
+// redirect goes over that run too, for form B of UC39: a good run in which a server
+// redirect sends the link_click on to direct.
 var (
 	g1Pass = filepath.Join("testdata", "g1", "pass")
 	g2Pass = filepath.Join("testdata", "g2", "pass")
+	g1M22  = filepath.Join("testdata", "g1", "m22")
 )
 
+// passLayers returns the folders of a good run of a set, in the order of overlay.
+func passLayers(set string) []string {
+	if set == "g1" {
+		return []string{g1Pass, filepath.Join(g1M22, "pass")}
+	}
+	return []string{g2Pass}
+}
+
 // TestRowLinePass runs each row on the files of a good run. Each line is one PASS line
-// with its facts, which become the evidence of the row.
+// with its facts, which become the evidence of the row. G1 has two good runs: UC39 in form
+// A, and in form B with the redirect.
 func TestRowLinePass(t *testing.T) {
 	for _, set := range []struct {
-		dir string
-		ids []string
-	}{{g1Pass, G1Rows}, {g2Pass, G2Rows}} {
+		dirs []string
+		ids  []string
+	}{
+		{passLayers("g1"), G1Rows},
+		{append(passLayers("g1"), filepath.Join(g1M22, "redirect")), G1Rows},
+		{passLayers("g2"), G2Rows},
+	} {
+		dir := overlay(t, set.dirs...)
 		for _, id := range set.ids {
-			line, pass, known := RowLine(id, set.dir)
+			line, pass, known := RowLine(id, dir)
 			if !known || !pass || !strings.HasPrefix(line, id+" PASS ") || strings.Contains(line, "\n") || len(line) < len(id)+10 {
-				t.Errorf("%s: known %t, pass %t, line %q, want one PASS line with facts", id, known, pass, line)
+				t.Errorf("%s on %v: known %t, pass %t, line %q, want one PASS line with facts", id, set.dirs, known, pass, line)
 			}
+		}
+	}
+}
+
+// UC39 names its form in its facts: link_click, or direct after the click and a redirect,
+// with the URL where the redirect ended and the known limit.
+func TestUC39Forms(t *testing.T) {
+	for _, c := range []struct {
+		dirs []string
+		fact string
+	}{
+		{passLayers("g1"), "navigate to its href " + UC39Href + " gave method link_click; its end line has an Input command"},
+		{append(passLayers("g1"), filepath.Join(g1M22, "redirect")), "navigate to its href " + UC39Href +
+			" gave method direct after the click of the link: a server redirect sent it on to https://www.iana.org/help/example-domains, on the site iana.org (the known limit of spec 17.3, Guard, item 8); its end line has Input.dispatchMouseEvent and Page.navigate"},
+	} {
+		if line, pass, _ := RowLine("UC39", overlay(t, c.dirs...)); !pass || !strings.Contains(line, c.fact) {
+			t.Errorf("UC39 on %v: line %q, want a PASS with %q", c.dirs, line, c.fact)
+		}
+	}
+}
+
+// The other refusals of form B: no Page.navigate, direct on the target itself, and a page
+// with no site.
+func TestUC39RedirectRefusals(t *testing.T) {
+	click := []string{"Input.dispatchMouseEvent", "Page.navigate"}
+	for _, c := range []struct {
+		landed string
+		cdp    []string
+		want   string
+	}{
+		{"https://www.iana.org/help/example-domains", click, ""},
+		{"https://www.iana.org/help/example-domains", click[:1], `navigate to ` + UC39Href + ` gave method "direct" and its end line has no Page.navigate`},
+		{UC39Href, click, `navigate to ` + UC39Href + ` gave method "direct" after the click on the target itself, which no redirect explains`},
+		{"about:blank", click, `navigate to ` + UC39Href + ` gave method "direct" after the click on "about:blank", another site than the target`},
+	} {
+		e := &rowEvidence{}
+		uc39Redirect(e, UC39Href, c.landed, c.cdp)
+		if got := strings.Join(e.reasons, "; "); got != c.want {
+			t.Errorf("%s %v: reasons %q, want %q", c.landed, c.cdp, got, c.want)
 		}
 	}
 }
 
 // TestRowLineBroken runs the parser of each row on its broken sample: the broken case of
 // the row in issue #146, and the reason names it. Each row has one. T20, T10, UC39
-// (#200), and UC27 (#226) have extra cases.
+// (#200), and UC27 (#226) have extra cases. The cases UC27, UC39, and UC39-offsite are of
+// M2.2 (#264): an act that gives site_not_allowed, with two reasons, a navigate that gives
+// direct with no Input command, and one that gives direct after the click on another site.
 func TestRowLineBroken(t *testing.T) {
 	cases := []struct{ id, sample, reason string }{
 		{"T4", "T4", "navigate with two browsers and no choice gave a result, want ambiguous_browser"},
@@ -59,12 +119,14 @@ func TestRowLineBroken(t *testing.T) {
 		{"UC22", "UC22", "the act with the old ref gave a result"},
 		{"UC23", "UC23", "the page got click of buy"},
 		{"UC24", "UC24", "no trusted click of press in the tab that is not in front"},
-		{"UC27", "UC27", "uc27: the end line of the act has Input.dispatchMouseEvent"},
+		{"UC27", "UC27", `act exact gave site_not_allowed, source "user", want a result after the allow`},
+		{"UC27", "UC27", "uc27: the end line of the act uc27-3 has no Input.dispatchMouseEvent"},
 		{"UC27", "UC27-wait", "wait_for ffwait gave met false after 15098 ms, want true after 0 to 15000 ms"},
 		{"UC27", "UC27-value", `wait_for ffwait waits for "Foreign frame", want the link "Learn more" of the frame`},
 		{"UC37", "UC37", "the page got keydown of press"},
 		{"UC38", "UC38", "uc38: step read gave cdp_error, want a result"},
-		{"UC39", "UC39", "uc39: the end line of the navigate has Input.dispatchMouseEvent"},
+		{"UC39", "UC39", `navigate to https://iana.org/help/example-domains gave method "direct" and its end line has no Input.dispatchMouseEvent, so no link was clicked`},
+		{"UC39", "UC39-offsite", `navigate to https://iana.org/help/example-domains gave method "direct" after the click on "https://example.com/", another site than the target`},
 		{"UC39", "UC39-nolink", `read_page of https://example.com/ has no link "Learn more", the link of G1_HREF`},
 		{"UC39", "UC39-href", `navigate went to "https://iana.org/domains/example", want ` + UC39Href},
 		{"UC42", "UC42", "the window shows the typed text " + uc42Text},
@@ -100,11 +162,26 @@ func TestRowLineBroken(t *testing.T) {
 }
 
 // brokenDir returns a folder with the files of a good run of a script and the files of one
-// broken case over them: each broken case holds only the files that it changes.
+// broken case over them: each broken case holds only the files that it changes. A G1 case in
+// g1/m22/broken has the M2.2 answers and takes the place of the case of the same name in
+// g1/broken.
 func brokenDir(t *testing.T, set, sample string) string {
 	t.Helper()
+	broken := filepath.Join("testdata", set, "broken", sample)
+	if m22 := filepath.Join(g1M22, "broken", sample); set == "g1" {
+		if _, err := os.Stat(m22); err == nil {
+			broken = m22
+		}
+	}
+	return overlay(t, append(passLayers(set), broken)...)
+}
+
+// overlay returns a folder with the files of each folder in order: a file of a later folder
+// replaces the file of the same name.
+func overlay(t *testing.T, dirs ...string) string {
+	t.Helper()
 	dir := t.TempDir()
-	for _, from := range []string{filepath.Join("testdata", set, "pass"), filepath.Join("testdata", set, "broken", sample)} {
+	for _, from := range dirs {
 		entries, err := os.ReadDir(from)
 		if err != nil || len(entries) == 0 {
 			t.Fatalf("no files in %s: %v", from, err)
@@ -122,9 +199,32 @@ func brokenDir(t *testing.T, set, sample string) string {
 	return dir
 }
 
+// The files of g1/m22/pass and g1/m22/redirect only replace files of g1/pass, and none is
+// a call list: the lists of m2_chrome.sh stay as the samples of g1/pass say (#264), and
+// the stub runs of test/acceptance lay g1/m22/pass over g1/pass by the same names.
+func TestM22PassReplaces(t *testing.T) {
+	for _, layer := range []string{"pass", "redirect"} {
+		entries, err := os.ReadDir(filepath.Join(g1M22, layer))
+		if err != nil || len(entries) == 0 {
+			t.Fatalf("no files in g1/m22/%s: %v", layer, err)
+		}
+		for _, entry := range entries {
+			name := entry.Name()
+			if _, err := os.Stat(filepath.Join(g1Pass, name)); err != nil {
+				t.Errorf("g1/m22/%s/%s replaces no file of g1/pass: %v", layer, name, err)
+			}
+			if strings.HasSuffix(name, PartCalls) {
+				t.Errorf("g1/m22/%s/%s is a call list", layer, name)
+			}
+		}
+	}
+}
+
 // TestT20Enables is the check of #146 for T20 on two plain end lines: Runtime.enable and
 // DOM.enable each fail, also on a row that may send other DOM commands, and Page.enable,
-// which stays on while the debugger is attached, passes.
+// which stays on while the debugger is attached, passes. The commands that M2.2 adds pass
+// in their rows and fail outside them, and the tools and the action of M2.2 have no row
+// (#264, R9).
 func TestT20Enables(t *testing.T) {
 	line := func(id, tool, action, cdp string) string {
 		return `{"event":"start","ts":1,"id":"` + id + `","client":"g1-t20","client_path":"/p","tool":"` + tool + `","url":"","args":{"action":"` + action + `"}}
@@ -141,6 +241,16 @@ func TestT20Enables(t *testing.T) {
 			[]string{"read_page sent Runtime.enable", "wait_for sent DOM.enable, and only Page stays on"}},
 		{"accepted", line("c", "act", "click", `["Page.enable","Target.setAutoAttach","Emulation.setFocusEmulationEnabled","DOM.getBoxModel"]`), nil},
 		{"no row", line("d", "act", "fly", `[]`), []string{"no command row for act fly"}},
+		{"M2.2 in the rows", line("f", "tab_open", "", `["Page.enable","Target.setAutoAttach","Emulation.setFocusEmulationEnabled","Accessibility.getFullAXTree"]`) +
+			line("g", "act", "click", `["DOM.getBoxModel","DOMSnapshot.captureSnapshot","Input.dispatchMouseEvent"]`) +
+			line("h", "act", "key", `["DOMSnapshot.captureSnapshot","DOM.focus","Input.dispatchKeyEvent"]`) +
+			line("i", "navigate", "", `["DOM.describeNode","DOMSnapshot.captureSnapshot","Input.dispatchMouseEvent","Accessibility.getFullAXTree"]`), nil},
+		{"M2.2 outside the rows", line("j", "act", "scroll", `["DOMSnapshot.captureSnapshot"]`) + line("k", "act", "select", `["DOMSnapshot.captureSnapshot"]`) +
+			line("l", "tab_close", "", `["Accessibility.getFullAXTree"]`),
+			[]string{"act scroll sent DOMSnapshot.captureSnapshot, which is not in its row", "act select sent DOMSnapshot.captureSnapshot, which is not in its row",
+				"tab_close sent Accessibility.getFullAXTree, which is not in its row"}},
+		{"no M2.2 row", line("m", "act", "type_secret", `[]`) + line("n", "hand_over", "", `[]`) + line("o", "tab_add", "", `["Page.enable"]`),
+			[]string{"no command row for act type_secret", "no command row for hand_over", "no command row for tab_add"}},
 		{"no end", `{"event":"start","ts":1,"id":"e","client":"c","client_path":"/p","tool":"act","url":"","args":{"action":"click"}}` + "\n", nil},
 	} {
 		if got := t20Reasons(readAudit([]byte(c.log))); !slices.Equal(got, c.want) {
@@ -199,7 +309,6 @@ func TestRowTextsMatchTheProduct(t *testing.T) {
 	}
 	for file, texts := range map[string][]string{
 		"internal/daemon/result.go":   {hintNoItems, hintNoMatch, hintCanvasOff, hintCanvasOn},
-		"extension/src/guard.ts":      {guardMessage, guardFix},
 		"extension/src/stop_view.ts":  {noKeyText, noKeyLine},
 		"extension/src/cdp_errors.ts": {staleFix},
 	} {
