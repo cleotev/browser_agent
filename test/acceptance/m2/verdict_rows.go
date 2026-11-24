@@ -31,7 +31,9 @@ import (
 // press times of a uidrive route (uc36.stamps), or the audit lines of the whole run
 // (run.audit.jsonl). testdata/g1 and testdata/g2 hold the same
 // files: pass has the parts of a run in which every row passes, and broken/<ID> has the
-// broken case of one row. The tool m2verdict prints the line of one row, RowLine.
+// broken case of one row. testdata/g1/m22 has the hand-made files of the rows that M2.2
+// changed (#264), in the same form: its pass goes over g1/pass. The tool m2verdict prints
+// the line of one row, RowLine.
 const (
 	PartCalls  = ".json"
 	PartOut    = ".out"
@@ -48,15 +50,14 @@ const (
 	UC39Href = "https://iana.org/help/example-domains"
 
 	// The texts of the spec that the rows compare whole. internal/daemon/result.go has
-	// the hints, extension/src/guard.ts the guard, and extension/src/stop_view.ts the
-	// warning of a shortcut with no key (spec 17.3, Results, Guard, and Stop).
+	// the hints, extension/src/cdp_errors.ts the fix of a stale ref, and
+	// extension/src/stop_view.ts the warning of a shortcut with no key (spec 17.3,
+	// Results, and Stop).
 	hintNoItems   = "The page has no interactive items. Call page_text, or call wait_for with until idle, then read again."
 	hintNoMatch   = "No match. Call read_page with filter all."
 	hintCanvasOff = "This page draws on a canvas. Screenshots are off. The user can set screenshots = true in the config."
 	hintCanvasOn  = "This page draws on a canvas. Use screenshot, then act with a point."
 	staleFix      = "Call read_page again."
-	guardMessage  = "act works only on local test pages in M2.1."
-	guardFix      = "M2.1 acts only on local test pages."
 	noKeyText     = "The stop shortcut has no key. Set one in chrome://extensions/shortcuts."
 	noKeyLine     = "Shortcut: none"
 
@@ -527,6 +528,27 @@ func noInput(e *rowEvidence, part string, audit []auditCall, tool string, want i
 			e.fail("%s: the %s has no end line", part, tool)
 		case len(cmds) > 0:
 			e.fail("%s: the end line of the %s has %s", part, tool, strings.Join(cmds, ", "))
+		}
+	}
+}
+
+// withInput fails unless the audit lines of a part have want calls of the tool, each with
+// an end line that has the Input command cmd, or any Input command for "".
+func withInput(e *rowEvidence, part string, audit []auditCall, tool, cmd string, want int) {
+	calls := auditOf(audit, tool, "")
+	if len(calls) != want {
+		e.fail("%d %s calls in the audit, want %d", len(calls), tool, want)
+	}
+	what := cmd
+	if what == "" {
+		what = "Input command"
+	}
+	for _, c := range calls {
+		switch cmds := inputCommands(c); {
+		case c.End == nil:
+			e.fail("%s: the %s has no end line", part, tool)
+		case cmd == "" && len(cmds) == 0, cmd != "" && !slices.Contains(cmds, cmd):
+			e.fail("%s: the end line of the %s %s has no %s", part, tool, c.ID, what)
 		}
 	}
 }
@@ -1140,9 +1162,13 @@ func rowUC24(e *rowEvidence) []string {
 	return []string{fmt.Sprintf("tab %d, opened before tab %d, got a trusted click", tab.TabID, other.TabID)}
 }
 
-// UC27: the guard on a page and on a frame that are not loopback. The frame wait is the
-// sync point before the read of the frame. So it must wait for a text that only the frame
-// has, uc39Link, and give met: true (#226). A text of the top page meets at once.
+// UC27 (#264): an act on a page and on a frame that are not loopback runs after an allow.
+// The seed of the run answers for example.com (A1), so each act gives a result and the end
+// line of each has its press. A site_not_allowed of any source fails: the guard of M2.1
+// gave it with the source builtin, and a decline gives it with the source user. The frame
+// wait is the sync point before the read of the frame. So it must wait for a text that
+// only the frame has, uc39Link, and give met: true (#226). A text of the top page meets at
+// once.
 func rowUC27(e *rowEvidence) []string {
 	c, ok := e.calls("uc27")
 	calls, okAudit := e.audit("uc27")
@@ -1160,12 +1186,17 @@ func rowUC27(e *rowEvidence) []string {
 		e.fail("read_page of frame_foreign.html has no item of the frame first")
 	}
 	for _, save := range []string{"exact", "ffact"} {
-		if b, ok := c.block(save); ok && (b.Code != "site_not_allowed" || b.Source != "builtin" || b.Message != guardMessage || b.Fix != guardFix) {
-			e.fail("act %s gave %s, source %q, fix %q, want site_not_allowed, builtin, %q", save, answerOf(b.Code), b.Source, b.Fix, guardFix)
+		switch b, ok := c.block(save); {
+		case !ok:
+		case b.Code != "":
+			e.fail("act %s gave %s, source %q, want a result after the allow", save, b.Code, b.Source)
+		case !b.Result.OK:
+			e.fail("act %s has no ok: true", save)
 		}
 	}
-	noInput(e, "uc27", calls, "act", 2)
-	return []string{"act on https://example.com/ and on its frame gave site_not_allowed, builtin, with the fix", "no Input command", "read_page gave items there",
+	withInput(e, "uc27", calls, "act", "Input.dispatchMouseEvent", 2)
+	return []string{"act on https://example.com/ and on its frame gave a result with ok: true after the allow",
+		"the end line of each has Input.dispatchMouseEvent", "read_page gave items there",
 		fmt.Sprintf("the wait for %s in the frame met after %d ms", uc39Link, waited)}
 }
 
@@ -1212,8 +1243,12 @@ func rowUC38(e *rowEvidence) []string {
 	return []string{"items [] with the hint", "matches [] with the hint"}
 }
 
-// UC39: navigate to the href of a link of a page that is not loopback uses direct. The
-// read must have that link, so the stored tree has a link to match.
+// UC39 (#264): navigate to the href of a link on an allowed page that is not loopback uses
+// link_click (A17). The seed of the run answers for example.com (A1), so the site of the
+// page has a saved answer, the method is link_click, and the end line has the press. direct
+// with no Input command fails: M2.1 gave it behind the guard, and M2.2 gives it on a page
+// whose site has no saved answer. The read must have that link, so the stored tree has a
+// link to match.
 func rowUC39(e *rowEvidence) []string {
 	c, ok := e.calls("uc39")
 	calls, okAudit := e.audit("uc39")
@@ -1227,11 +1262,11 @@ func rowUC39(e *rowEvidence) []string {
 	if href != UC39Href {
 		e.fail("navigate went to %q, want %s, the href of the link %q", href, UC39Href, uc39Link)
 	}
-	if b, ok := c.ok("nav"); ok && b.Result.Method != "direct" {
-		e.fail("navigate to %s gave method %q, want direct", href, b.Result.Method)
+	if b, ok := c.ok("nav"); ok && b.Result.Method != "link_click" {
+		e.fail("navigate to %s gave method %q, want link_click", href, b.Result.Method)
 	}
-	noInput(e, "uc39", calls, "navigate", 1)
-	return []string{"the read has the link " + uc39Link, "navigate to its href " + href + " gave method direct", "no Input command"}
+	withInput(e, "uc39", calls, "navigate", "", 1)
+	return []string{"the read has the link " + uc39Link, "navigate to its href " + href + " gave method link_click", "its end line has an Input command"}
 }
 
 // UC42: the panel log shows act click and act type with no typed text.
@@ -1316,12 +1351,25 @@ func rowUC32(e *rowEvidence) []string {
 // t20Accepted are the commands that T20 accepts in the list of any row (spec 17.3, CDP).
 var t20Accepted = []string{"Page.enable", "Target.setAutoAttach", "Emulation.setFocusEmulationEnabled"}
 
-// The command rows of spec 17.3, CDP, and of 18.1 for the M1 tools.
+// The command rows of spec 17.3, CDP, and of 18.1 for the M1 tools, with the commands that
+// M2.2 adds to them (spec 17.4, CDP, and the sentences of 2026-11-23 and 2026-11-24 in the
+// 18.1 rows; #264). tab_open gets the tree read after the load (D62), which navigate has in
+// the click commands. act click and act drag get DOMSnapshot.captureSnapshot, the read of
+// the form of the target (D29, the J6 record of #244). The rows of type and key, and the
+// row of select, key, and hover, get it too, for Enter, Space, a text with a newline, and
+// a key with a point (R10), so t20Click has it, and the link_click of navigate sends it
+// with the click commands. The late-node read before the input and the read of user_done
+// are Accessibility.getFullAXTree, which the rows have. act scroll, act select, act
+// dialog, and wait_for get no command that the M2.2 code sends for them. The M2.1 call
+// lists stay, so no call of this gate is act type_secret, hand_over, or tab_add, and they
+// get no row (R9): the T20 row of the M2.2 gate table covers them (#265).
 var (
-	t20Click = []string{"DOM.getBoxModel", "DOM.getNodeForLocation", "DOM.describeNode", "DOM.scrollIntoViewIfNeeded",
+	// The click commands of spec 17.3, CDP, which act scroll also has.
+	t20Mouse = []string{"DOM.getBoxModel", "DOM.getNodeForLocation", "DOM.describeNode", "DOM.scrollIntoViewIfNeeded",
 		"Page.getLayoutMetrics", "Input.dispatchMouseEvent", "Accessibility.getFullAXTree"}
-	t20Keys = append(slices.Clone(t20Click), "DOM.focus", "Input.dispatchKeyEvent", "Input.insertText")
-	t20Rows = map[string][]string{
+	t20Click = append(slices.Clone(t20Mouse), "DOMSnapshot.captureSnapshot")
+	t20Keys  = append(slices.Clone(t20Click), "DOM.focus", "Input.dispatchKeyEvent", "Input.insertText")
+	t20Rows  = map[string][]string{
 		"read_page":        {"Accessibility.getFullAXTree"},
 		"find":             {"Accessibility.getFullAXTree"},
 		"page_text":        {"Accessibility.getFullAXTree"},
@@ -1331,14 +1379,14 @@ var (
 		"act hover":        t20Click,
 		"act type":         t20Keys,
 		"act key":          t20Keys,
-		"act scroll":       t20Click,
+		"act scroll":       t20Mouse,
 		"act select":       {"DOM.describeNode", "DOM.focus", "Input.dispatchKeyEvent", "Accessibility.getFullAXTree"},
 		"act drag":         append(slices.Clone(t20Click), "Input.cancelDragging"),
 		"act dialog":       {"Page.handleJavaScriptDialog", "Accessibility.getFullAXTree"},
 		"screenshot":       {"Page.getLayoutMetrics", "Page.captureScreenshot"},
 		"wait_for":         {"Accessibility.getFullAXTree", "DOM.getBoxModel"},
 		"navigate":         append(slices.Clone(t20Click), "Page.navigate", "Page.getNavigationHistory", "Page.navigateToHistoryEntry"),
-		"tab_open":         {},
+		"tab_open":         {"Accessibility.getFullAXTree"},
 		"tab_close":        {},
 		"tab_list":         {},
 		"browser_status":   {},
@@ -1420,19 +1468,22 @@ func rowT20(e *rowEvidence) []string {
 }
 
 // The keys of a result block outside its page, and the keys of the result of each
-// M2.1 tool (schema/messages.schema.json, fields_*), and the keys of a page.
+// M2.1 tool (schema/messages.schema.json, fields_*), and the keys of a page, with the keys
+// that M2.2 adds (spec 17.4; #264): download in the result of act and navigate, and the
+// injection keys, injection_suspected beside the header (schema/mcp_result.schema.json,
+// success) and injection_match in page.
 var (
-	uc31Success = []string{"events", "browser", "tab_id", "page", "result"}
+	uc31Success = []string{"events", "browser", "tab_id", "page", "injection_suspected", "result"}
 	uc31Failure = []string{"events", "code", "message", "fix", "source", "page", "browser"}
 	uc31Results = map[string][]string{
 		"read_page":  {"generation", "more_cursor", "canvas", "hint"},
 		"find":       {"generation", "hint"},
-		"act":        {"ok", "page_changed", "generation", "more_cursor", "method", "new_tab", "dialog"},
+		"act":        {"ok", "page_changed", "generation", "more_cursor", "method", "new_tab", "dialog", "download"},
 		"screenshot": {"width", "height"},
 		"wait_for":   {"met", "waited_ms", "generation"},
-		"navigate":   {"status", "method"},
+		"navigate":   {"status", "method", "download"},
 	}
-	uc31Page    = []string{"untrusted", "url", "title", "skipped_editable", "text", "items", "matches", "cover", "dialog"}
+	uc31Page    = []string{"untrusted", "url", "title", "skipped_editable", "text", "items", "matches", "cover", "dialog", "injection_match"}
 	uc31Hints   = []string{hintNoItems, hintNoMatch, hintCanvasOff, hintCanvasOn}
 	uc31Methods = []string{"fallback", "keys", "script", "direct", "history", "link_click"}
 )
