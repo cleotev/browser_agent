@@ -45,6 +45,16 @@ type callRecord struct {
 	Masked  bool // The masked of the response (spec 17.3, Envelope). respond sets it.
 	NoCount bool // A handler sets it for a call that the loop breaker must skip.
 
+	// The prompt keys of the end line (spec 17.4, Audit). sendWithPrompt sets them:
+	// Rules of each prompt that the call met, in order, and Source, Answer, and Site
+	// of the last one. Joined is true for a call that took the outcome of a wait
+	// that another call opened.
+	Rules  []string
+	Source proto.ErrorSource
+	Answer string
+	Joined bool
+	Site   string
+
 	// Policy is the six policy values. Only a browser_status call has it: newRecord
 	// sets it, and the handler gives the same values in its result.
 	Policy *policyStatus
@@ -155,6 +165,11 @@ func (r *callRecord) end(err error) audit.End {
 		Method: r.Method,
 		Masked: r.Masked,
 		CDP:    r.CDP,
+		Rules:  r.Rules,
+		Source: string(r.Source),
+		Answer: r.Answer,
+		Joined: r.Joined,
+		Site:   r.Site,
 	}
 	e.Summary = r.Policy // Apart from the literal, so a new key of End does not move it.
 	return e

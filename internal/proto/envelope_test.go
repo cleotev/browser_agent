@@ -616,3 +616,52 @@ func TestFailurePageAlwaysUntrusted(t *testing.T) {
 		t.Errorf("got %s, want %s", got, want)
 	}
 }
+
+// TestPromptAndGrantValid reads the prompt or the grant of each fixture that has
+// one. Valid agrees with the schema on each form that Go can see: the decode drops
+// an id of a grant, so grant_with_id has no case here.
+func TestPromptAndGrantValid(t *testing.T) {
+	prompts := map[string]bool{
+		"valid/response_prompt_site.json":        true,
+		"valid/response_prompt_tab_add.json":     true,
+		"valid/response_ok_prompt_download.json": true,
+		"invalid/prompt_site_no_site.json":       false,
+		"invalid/prompt_tab_add_with_site.json":  false,
+		"invalid/prompt_unknown_kind.json":       false,
+		"invalid/prompt_unknown_rule.json":       false,
+		"invalid/response_error_and_prompt.json": true, // The prompt is good. The envelope has both keys.
+	}
+	for rel, want := range prompts {
+		p, err := mustDecode(t, readFixture(t, rel)).ResponsePrompt()
+		if err != nil || p == nil {
+			t.Fatalf("%s: prompt = %v, %v", rel, p, err)
+		}
+		if got := p.Valid(); got != want {
+			t.Errorf("%s: Valid = %v, want %v", rel, got, want)
+		}
+	}
+	for _, rel := range []string{"valid/response_error_grant.json", "valid/response_ok_grant.json"} {
+		if g := mustDecode(t, readFixture(t, rel)).Grant; g == nil || !g.Valid() {
+			t.Errorf("%s: grant %+v is not valid", rel, g)
+		}
+	}
+
+	good := Grant{Kind: PromptProtected, Rules: []string{RulePattern, RuleRForm}, Source: SourceUser, Site: "a.com"}
+	bad := map[string]func(*Grant){
+		"no rules":       func(g *Grant) { g.Rules = nil },
+		"a repeat":       func(g *Grant) { g.Rules = []string{RulePattern, RulePattern} },
+		"unknown source": func(g *Grant) { g.Source = "page" },
+		"no site":        func(g *Grant) { g.Site = "" },
+	}
+	if !good.Valid() || (Prompt{Grant: good}).Valid() || !(Prompt{ID: "p1", Grant: good}).Valid() {
+		t.Error("the good grant, or the prompt with and without an id, has the wrong answer")
+	}
+	for name, change := range bad {
+		g := good
+		g.Rules = slices.Clone(good.Rules)
+		change(&g)
+		if g.Valid() {
+			t.Errorf("%s: Valid is true", name)
+		}
+	}
+}

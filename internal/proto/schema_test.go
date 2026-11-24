@@ -486,13 +486,12 @@ func TestReasonAndAnswerEnumsMatchSchema(t *testing.T) {
 	sameSet(t, "answer", answers, []string{
 		AnswerConfirmed, AnswerDeclined, AnswerAllowed, AnswerAllow, AnswerDecline, AnswerStopped,
 	})
-	sameSet(t, "prompt kind", schemaEnum(t, "prompt_kind"), []string{
-		PromptSite, PromptProtected, PromptDownload, PromptTabAdd,
-	})
-	sameSet(t, "prompt rule", schemaEnum(t, "prompt_rule"), []string{
-		RuleSite, RulePattern, RuleSticky, RuleRForm, RuleRURL, RuleTargetPath, RuleDeclinedTarget, RuleNoFocus,
-		RuleAskEach, RuleDownload, RuleTabAdd,
-	})
+	if got, want := promptKinds, schemaEnum(t, "prompt_kind"); !slices.Equal(got, want) {
+		t.Errorf("promptKinds:\ngot  %v\nwant %v", got, want)
+	}
+	if got, want := promptRules, schemaEnum(t, "prompt_rule"); !slices.Equal(got, want) {
+		t.Errorf("promptRules:\ngot  %v\nwant %v", got, want)
+	}
 	sameSet(t, "prompt choice", schemaEnum(t, "prompt_choice"), []string{ChoiceOnce, ChoiceSession, ChoiceAlways})
 }
 

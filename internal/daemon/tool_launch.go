@@ -436,7 +436,7 @@ func (d *Daemon) waitRun(ctx context.Context, end launchEnd, req *mcp.CallToolRe
 			req.Session.NotifyProgress(ctx, &mcp.ProgressNotificationParams{
 				ProgressToken: token,
 				Progress:      n,
-				Message:       "Waiting for the user to answer the prompt in Chrome.",
+				Message:       promptNote,
 			})
 		case <-ctx.Done():
 			return failed(callCancelled())

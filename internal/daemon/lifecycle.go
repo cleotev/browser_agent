@@ -119,6 +119,9 @@ type Daemon struct {
 	changed  chan struct{}        // Closed and replaced at each table change.
 	policy   policyState          // From the policy files, read once in run.
 	closing  bool                 // No new link or goroutine after this is set.
+
+	prompts    map[string]*promptRun  // The prompts that calls wait on, by prompt id.
+	promptKeys map[callKey]*promptKey // The open prompt wait of each loop key, which a join takes.
 }
 
 // Run starts the daemon, calls serve, and returns when serve returns or a signal
@@ -199,6 +202,8 @@ func newDaemon(ctx context.Context, cfg Config, t timings) *Daemon {
 		choice:     cfg.Settings.Profile,
 		changed:    make(chan struct{}),
 		policy:     newPolicyState(policy.File{Status: policy.StatusNone}, policy.File{Status: policy.StatusNone}),
+		prompts:    make(map[string]*promptRun),
+		promptKeys: make(map[callKey]*promptKey),
 	}
 }
 
