@@ -40,7 +40,7 @@ INV22_README=$INV22_DIR/README.md
 INV22_POLL=${INV22_POLL:-0.3}
 INV22_ONLY=${INV22_ONLY:-}
 INV22_ITEM= # The row of the step that runs.
-INV22_KIND= # start or debug, for the step that runs.
+INV22_KIND= # start or debug, for the step that runs. inv22_plan sets it.
 INV22_RUN=  # The run id of the plan that runs.
 INV22_NONCE=
 INV22_LOG_FROM=0
@@ -361,10 +361,10 @@ inv22_copy() {
     "$dest/manifest.json" > "$tmp" || return 1
   mv -f -- "$tmp" "$dest/manifest.json"
   base="const BASE = \"http://127.0.0.1:$CC2_PORT\";"
-  sed "s|^const BASE = \"http://127\\.0\\.0\\.1:8765\";\$|$base|" "$INV22_DIR/inv22_boot.js" > "$dest/dist/inv22_boot.js" || return 1
+  sed "s|^const BASE = \".*|$base|" "$INV22_DIR/inv22_boot.js" > "$dest/dist/inv22_boot.js" || return 1
   [ "$(grep -cxF -- "$base" "$dest/dist/inv22_boot.js")" = 1 ] || return 1
   tap="const TAP = \"http://127.0.0.1:$CC2_PORT/gate-tap/\";"
-  sed "s|^const TAP = \"http://127\\.0\\.0\\.1:8765/gate-tap/\";\$|$tap|" "$M1_ROOT/test/gate/tap/gate_tap.js" > "$dest/dist/gate_tap.js" || return 1
+  sed "s|^const TAP = \".*|$tap|" "$M1_ROOT/test/gate/tap/gate_tap.js" > "$dest/dist/gate_tap.js" || return 1
   [ "$(grep -cxF -- "$tap" "$dest/dist/gate_tap.js")" = 1 ] || return 1
   inv22_rows_file "$LBA_GATE_OUT/snippets" > "$dest/dist/inv22_rows.js" || return 1
   tmp=$dest/dist/worker.js.inv22
@@ -433,6 +433,7 @@ inv22_start() {
 # so a request of an earlier step never counts.
 inv22_plan() {
   local kind=$1 part=$2 limit=$3 file=$LBA_GATE_OUT/pages/inv22/plan.json real
+  INV22_KIND=$kind
   INV22_RUN=$INV22_ITEM-$part-$(date +%s)
   real=$(cd "$LBA_TEST_CHROME_HOME" && pwd -P) || m1_fail "no scratch home $LBA_TEST_CHROME_HOME"
   /usr/bin/jq -n --arg kind "$kind" --arg run "$INV22_RUN" --arg row "$INV22_ITEM" --arg part "$part" \
@@ -449,20 +450,16 @@ inv22_lines() { m1_since "$LBA_GATE_OUT/server.log" "$INV22_LOG_FROM"; }
 # inv22_paths prints the path of each log line of the step that starts with $1. This is a
 # stream parse and not jq -R, as in cc2_step_line: only the last line can be a part, and
 # jq then stops after the lines before it, so its exit code means nothing.
+# A literal grep first keeps the other lines out of jq: the server writes the path with no
+# escape of "&", and jq still checks the start.
 inv22_paths() {
-  inv22_lines | /usr/bin/jq -r --arg p "$1" 'select((.path // "") | startswith($p)) | .path' 2> /dev/null || true
-}
-
-# inv22_query prints the value of key $2 in the query of path $1, as the snippet sent it.
-inv22_query() {
-  printf '%s\n' "$1" | /usr/bin/jq -R -r --arg k "$2" \
-    'ltrimstr("/204?") | split("&") | map(split("=") | {key: .[0], value: (.[1] // "")}) | from_entries | .[$k] // ""'
+  inv22_lines | grep -F -- "$1" | /usr/bin/jq -r --arg p "$1" 'select((.path // "") | startswith($p)) | .path' 2> /dev/null || true
 }
 
 # inv22_wants prints each request of the run as <n> <action> <arg>, from one parse. The
 # values are as the snippet sent them, and run.sh checks each one where it uses it.
 inv22_wants() {
-  inv22_lines | /usr/bin/jq -r --arg p "/204?page=inv22&ev=want&id=$INV22_RUN&" '
+  inv22_lines | grep -F -- "/204?page=inv22&ev=want&id=$INV22_RUN&" | /usr/bin/jq -r --arg p "/204?page=inv22&ev=want&id=$INV22_RUN&" '
     select((.path // "") | startswith($p)) | .path | ltrimstr("/204?") | split("&")
     | map(split("=") | {key: .[0], value: (.[1] // "")}) | from_entries
     | "\(.n // "") \(.v // "-") \(.a // "")"' 2> /dev/null || true
@@ -477,7 +474,7 @@ inv22_begun() { [ -n "$(inv22_paths "/204?page=inv22&ev=begin&run=$INV22_RUN")" 
 inv22_assemble() {
   local done n got prefix="/204?page=inv22&ev=chunk&run=$INV22_RUN&i="
   done=$(inv22_paths "/204?page=inv22&ev=done&run=$INV22_RUN&" | head -n 1)
-  n=$(inv22_query "$done" n)
+  n=${done##*&n=}
   case $n in '' | *[!0-9]*) m1_fail "a done line of $INV22_RUN with no count: $done" ;; esac
   inv22_lines | /usr/bin/jq -r --arg p "$prefix" \
     'select((.path // "") | startswith($p)) | "\(.path | ltrimstr($p)) \(.form.d // "")"' 2> /dev/null |
@@ -763,8 +760,6 @@ inv22_open() {
   printf '%s\n' "$out" > "$(inv22_ev "$INV22_RUN.second")"
 }
 
-inv22_false() { return 1; }
-
 # inv22_debug_step runs one snippet in its own flagged Chrome, in the background, and
 # serves its requests. An evaluate past the limit is a transport error that ends that
 # Chrome, so each step gets its own run, and a late one costs no other.
@@ -776,7 +771,7 @@ inv22_debug_step() {
   m1_scratch debug --timeout "${limit}s" --profile Default "$dir/prelude.js" "$dir/$name.js" \
     > "$lines" 2> "$lines.err" &
   bg=$!
-  inv22_serve inv22_false "$((limit + 60))" "$bg" || true
+  inv22_serve false "$((limit + 60))" "$bg" || true
   wait "$bg" || rc=$?
   inv22_idle
   inv22_tap
@@ -874,22 +869,12 @@ inv22_item() {
   for step in $(inv22_steps_of "$INV22_ITEM"); do
     case $step in
       s:*+)
-        INV22_KIND=start
         step=${step#s:}
         inv22_start_step "${step%+}" "$limit" keep
         ;;
-      s:*)
-        INV22_KIND=start
-        inv22_start_step "${step#s:}" "$limit"
-        ;;
-      o:*)
-        INV22_KIND=start
-        inv22_start_step "${step#o:}" "$limit" open
-        ;;
-      d:*)
-        INV22_KIND=debug
-        inv22_debug_step "${step#d:}" "$limit"
-        ;;
+      s:*) inv22_start_step "${step#s:}" "$limit" ;;
+      o:*) inv22_start_step "${step#o:}" "$limit" open ;;
+      d:*) inv22_debug_step "${step#d:}" "$limit" ;;
       *) m1_fail "row $INV22_ITEM has a bad step $step" ;;
     esac
     inv22_take "$(inv22_ev "$INV22_RUN.result")"

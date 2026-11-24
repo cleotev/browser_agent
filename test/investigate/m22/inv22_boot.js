@@ -21,7 +21,6 @@ const LOAD_MS = 20000;
 // and "=" each take three, and the server keeps a form of 4096 bytes at most.
 const CHUNK = 1360;
 const BUTTONS = { none: 0, left: 1, right: 2, middle: 4 };
-const ALT = 1;
 const CONTROL = 2;
 const META = 4;
 const SHIFT = 8;
@@ -69,7 +68,6 @@ const detach = async (tabId) => {
 const events = []; // CDP events of each session.
 const detaches = [];
 const created = [];
-const updated = [];
 const nav = []; // webNavigation events.
 const downloads = []; // downloads.onCreated and onChanged.
 const pageReports = []; // runtime messages of inv22_buttons.html.
@@ -81,9 +79,6 @@ chrome.debugger.onDetach.addListener((source, reason) => {
   detaches.push({ tab: source.tabId, reason, t: Date.now() });
 });
 chrome.tabs.onCreated.addListener((tab) => created.push({ ...tab, t: Date.now() }));
-chrome.tabs.onUpdated.addListener((tabId, info, tab) => {
-  updated.push({ tab: tabId, info, url: tab.url ?? "", title: tab.title ?? "", status: tab.status ?? "", t: Date.now() });
-});
 for (const name of ["onBeforeNavigate", "onCommitted", "onCompleted", "onErrorOccurred", "onCreatedNavigationTarget"]) {
   chrome.webNavigation[name].addListener((details) => nav.push({ ev: name, ...details, t: Date.now() }));
 }
@@ -108,7 +103,6 @@ const poll = async (list, pred, ms, from = 0) => {
   }
 };
 const waitEvent = (pred, ms, from = 0) => poll(events, pred, ms, from);
-const since = (list, from, pred = () => true) => list.slice(from).filter(pred);
 
 // track keeps a promise that may never settle, so a check can look at it later.
 const track = (promise) => {
@@ -233,11 +227,6 @@ const typeText = async (target, text, options) => {
 // The AX tree, as the product reads it.
 const axNodes = async (target) => (await send(target, "Accessibility.getFullAXTree")).nodes;
 const axFind = (nodes, role, name) => nodes.find((n) => !n.ignored && n.role?.value === role && n.name?.value === name);
-const axId = async (target, role, name) => {
-  const node = axFind(await axNodes(target), role, name);
-  if (node === undefined || node.backendDOMNodeId === undefined) throw new Error(`no ${role} "${name}" in the AX tree`);
-  return node.backendDOMNodeId;
-};
 const axValue = (node) => {
   const value = node?.value?.value;
   return value === undefined ? "none" : String(value);
@@ -414,8 +403,7 @@ const boot = async () => {
   if (seen[key] === plan.run) return;
   await chrome.storage.session.set({ [key]: plan.run });
   await get(`/204?page=inv22&ev=begin&run=${encodeURIComponent(plan.run)}&worker=${WORKER}`);
-  const parts = rows.get(plan.row);
-  const fn = parts === undefined ? undefined : parts[plan.part];
+  const fn = rows.get(plan.row)?.[plan.part];
   const stop = keepAlive();
   let result;
   try {
@@ -430,11 +418,11 @@ const boot = async () => {
 };
 
 const inv22 = {
-  BASE, ALT, CONTROL, META, SHIFT, WORKER, plan: null,
+  BASE, CONTROL, META, SHIFT, WORKER, plan: null,
   sleep, errorText, yesNo, page, originOf, hostOf, tabGet, top, child, send, attach, detach,
-  events, detaches, created, updated, nav, downloads, pageReports, poll, waitEvent, since,
+  events, detaches, created, nav, downloads, pageReports, poll, waitEvent,
   track, within, timed, brief, waitLoaded, openWindow, openTab, closeWindow, closeTab, tabState,
-  evalIn, center, mouse, click, clickSel, keyOf, keyPress, typeText, axNodes, axFind, axId, axValue,
+  evalIn, center, mouse, click, clickSel, keyOf, keyPress, typeText, axNodes, axFind, axValue,
   dlSearch, dlBrief, dlDecline, dlCleanAll, ask, answer, listing, listText, item, done, row, part, get,
 };
 globalThis.inv22 = inv22;

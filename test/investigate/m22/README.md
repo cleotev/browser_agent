@@ -58,7 +58,7 @@ A run leaves these files in `$LBA_GATE_OUT`:
 
 `inv22_boot.js` sets `globalThis.inv22`, which both kinds of snippet use:
 
-- The logs, each entry with `t`, the `Date.now()` of its arrival: `events` (CDP events of each session), `detaches`, `created`, `updated` (`tabs.onUpdated`), `nav` (the `webNavigation` events), `downloads` (`downloads.onCreated` and `onChanged`), and `pageReports` (the messages of `inv22_buttons.html`). A check reads from a mark, so an old entry never counts.
+- The logs, each entry with `t`, the `Date.now()` of its arrival: `events` (CDP events of each session), `detaches`, `created`, `nav` (the `webNavigation` events), `downloads` (`downloads.onCreated` and `onChanged`), and `pageReports` (the messages of `inv22_buttons.html`). A check reads from a mark, so an old entry never counts.
 - The helpers of the M2.1 prelude: `attach`, `send`, `evalIn`, `click` and `clickSel` (a CDP click, as `act` does), `typeText` (`Input.dispatchKeyEvent`, as `typeText` of `extension/src/keys.ts`), `axNodes`, `openWindow`, `openTab`, `track` and `timed` for a reply that may never come.
 - `dlDecline`, the decline of D38: `cancel`, then `removeFile` and `erase` if the item is complete. An interrupted item gets the `cancel` too, because it can keep its partial file for a resume.
 - `ask(action, arg)`, the shell help, and `listing()`, a list of the Downloads folder of the scratch home through it.
@@ -86,7 +86,7 @@ Some rows need an act that only the system can do: a key, a click as a person do
 
 A run must not write to the real home (`test/gate/README.md`, "The real preferences file", and #244). The rows J1 to J4 download files, so J3 runs first, with one small file:
 
-- If the path of the item is outside the scratch home, or a Save panel shows, J3 declines the item (`cancel`, `removeFile`, `erase`), and its record has `download_safe=no`. Only `download_safe=yes` writes the file `evidence/download-safe`, and J1 and J2 run only with that file: else each is `BLOCKED: the download safety rule`. So a J3 that did not run, or that was blocked, blocks them too.
+- If the path of the item is outside the scratch home, or a Save panel shows, J3 declines the item (`cancel`, `removeFile`, `erase`), and its record has `download_safe=no`. Only `download_safe=yes` writes the file `evidence/download-safe`, and J1 and J2 run only with that file: else each is `BLOCKED: the download safety rule`. So a J3 that did not run, or whose part **path** was blocked, blocks them too.
 - The debug part of J3 does the same in a debug Chrome, and only `debug_download_safe=yes` writes `evidence/debug-download-safe`, which J4 needs.
 - Each row declines each item that it made, and the last part of J1 and of J2 declines each item of the profile (`dlCleanAll`).
 - `END` and the listing after it show that the real `~/Downloads` has the same names before and after the run.
@@ -1319,7 +1319,7 @@ Record: `J8` | D21 | written=<yes|value>; windows_closed=<count>; worker=<same|n
 
 ## `J9`: The live CAPTCHA widgets
 
-Decision D62 with amendment A11 (spec 17.4, Hand over and CAPTCHA), D66. Owner #257. Pages: `m22/captcha-turnstile.html` (with the keys `3x00000000000000000000FF` and `1x00000000000000000000AA`), `m22/captcha-recaptcha.html`, `m22/captcha-badge.html`, and the two widget pages with `late=1`. A debug row with the tag `network`: `run.sh` first checks the two vendor scripts with `curl`, and with no network the row is `BLOCKED: no network`, and `INV22_ONLY=J9` runs it again. hCaptcha has no part in this row (D66, A11).
+Decision D62 with amendment A11 (spec 17.4, Hand over and CAPTCHA), D66. Owner #257. Pages: `m22/captcha-turnstile.html` (with the keys `3x00000000000000000000FF` and `1x00000000000000000000AA`), `m22/captcha-recaptcha.html`, `m22/captcha-badge.html`, and the two widget pages with `late=1`. A debug row that needs the network: `run.sh` first checks the two vendor scripts with `curl`, and with no network the row is `BLOCKED: no network`, and `INV22_ONLY=J9` runs it again. hCaptcha has no part in this row (D66, A11).
 
 1. For each page: a window on `about:blank`, an attach with `Page.enable` and `Target.setAutoAttach` (`flatten`), and the same on each frame session as it comes, then the load of the page.
 2. A read, 6 s after the load: each frame URL of the frame sessions, and the role and the name of each node of `Accessibility.getFullAXTree` in the top session and in each frame session.
@@ -1360,7 +1360,6 @@ Record: `J9` | D62, A11, D66 | turnstile_ff=<read>; turnstile_aa=<the read befor
           sessions.delete(params.sessionId);
         } else if (method === "Target.targetInfoChanged") {
           frameUrls.push({ url: params.targetInfo.url, t: Date.now(), via: method });
-          for (const [sid, url] of sessions) if (url !== params.targetInfo.url && params.targetInfo.type === "iframe" && sid !== undefined) sessions.set(sid, sessions.get(sid));
         } else if (method === "Page.frameNavigated") {
           frameUrls.push({ url: params.frame.url, t: Date.now(), via: method });
           if (source.sessionId !== undefined && params.frame.parentId === undefined) sessions.set(source.sessionId, params.frame.url);
@@ -1669,7 +1668,7 @@ Record: `J12` | R7 | typed=<the values before the first move>; back=<move>; forw
         };
         const values = async (user, pass) => {
           const nodes = await inv22.axNodes(t);
-          const box = (name) => nodes.find((n) => !n.ignored && n.role?.value === "textbox" && n.name?.value === name);
+          const box = (name) => inv22.axFind(nodes, "textbox", name);
           const dom = await inv22.evalIn(t, `({ user: document.getElementById("user")?.value ?? "none", pass: document.getElementById("password")?.value ?? "none" })`);
           return {
             user: field(dom.user, user), password: field(dom.pass, pass),
