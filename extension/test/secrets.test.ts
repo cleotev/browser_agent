@@ -884,6 +884,34 @@ test("#309 a masked record with no password mark is no password field: a fill of
   assert.deepEqual((await typeSecret(run, await refOf(run, "Password"), "Password")).error, ATTEMPTS);
 });
 
+// A read during the aim can end the marked record (an empty field). The record that the fill writes
+// in its place keeps the mark, so a later fill after the toggle still counts.
+test("#309 a marked record that ends during the aim of a fill comes back with the mark", async (t) => {
+  const run = await bootSecrets(t);
+  assert.equal((await typeSecret(run, await refOf(run, "Password"), "Password")).ok, true);
+  const ref = await refOf(run, "Password");
+  toText(run);
+
+  const { results } = run.chrome.debugger;
+  const box = results.get("DOM.getBoxModel") as (target: unknown, params: unknown) => unknown;
+  let ended = false;
+  results.set("DOM.getBoxModel", (target: unknown, params: unknown) => {
+    if (!ended) {
+      ended = true;
+      void run.mods.store.changeSession("tab_safety", (stored: Record<string, object> | undefined) => ({
+        ...stored,
+        [TAB]: { ...stored![TAB], masked: [] },
+      }));
+    }
+    return box(target, params);
+  });
+  assert.equal((await typeSecret(run, ref, "PIN")).ok, true);
+  assert.equal(ended, true, "the aim ran");
+  assert.deepEqual(attempts(run), { [SITE]: 2 });
+  assert.deepEqual(maskedOf(run), [{ node: 31, password: true }], "the new record has the mark");
+  assert.deepEqual((await typeSecret(run, ref, "PIN")).error, ATTEMPTS, "the next fill after the toggle counts");
+});
+
 // --- #305: the cover of covered and the name of a prompt pass through the mask (item 19 (2))
 
 // The editor "Notes" (40) holds its text in a heading (42), whose name is that text, as Chrome

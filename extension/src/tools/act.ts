@@ -444,12 +444,15 @@ const typeSecretAction: ActStep = async (session, call) => {
     const record = password ? undefined : await maskedRecord(tabId, node);
     if (passwordKey && !password && record === undefined) throw new ToolError(passwordKeyError());
     await target.aim(session);
-    await maskNode(tabId, nodeKey(tabId, node.sessionId, node.backendNodeId), password);
+    // The mark of the record read above goes in too: a read during the aim can end that record (an
+    // empty field), and the record that this fill writes in its place must keep the mark (#309).
+    const marked = password || record?.password === true;
+    await maskNode(tabId, nodeKey(tabId, node.sessionId, node.backendNodeId), marked);
     await markSecretTyped(tabId);
     // The aim and the store writes await, so a navigation can commit after the first check (item
     // 5). A refusal here leaves a mask with no new text, which the next read ends for an empty field.
     await checkSites(tabId, target.frameId, secret);
-    if (password || record?.password === true) await takeAttempt(secret.site);
+    if (marked) await takeAttempt(secret.site);
     await focusNode(session, tabId, node);
     await typeText(session, tabId, secret.value);
   });

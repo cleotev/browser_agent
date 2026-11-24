@@ -219,9 +219,9 @@ export async function isSticky(tabId: number, key: NodeKey): Promise<boolean> {
 }
 
 // The record of a type_secret (#259). `password` says that the node is an <input type="password">
-// now (#309): a new record gets the mark `password`, a stored record with none gets it, and a record
-// keeps it once it has it, so a show-password toggle cannot take it away. Each other property of a
-// stored record stays.
+// now, or that the record that the fill read had the mark (#309): a new record gets the mark, a
+// stored record with none gets it, and a record keeps it once it has it, so a show-password toggle
+// cannot take it away. Each other property of a stored record stays.
 export function maskNode(tabId: number, key: NodeKey, password = false): Promise<void> {
   return changeTab(tabId, (entry) => {
     const at = entry.masked.findIndex((stored) => sameKey(stored, key));
