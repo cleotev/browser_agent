@@ -1,10 +1,10 @@
 package daemon
 
 import (
-	"bufio"
 	"bytes"
 	"encoding/json"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -161,17 +161,17 @@ func readSet(t *testing.T) []setLine {
 	var lines []setLine
 	seen := map[string]bool{}
 	kinds := map[string]int{}
-	sc := bufio.NewScanner(bytes.NewReader(raw))
-	sc.Buffer(nil, 1<<20)
-	for n := 1; sc.Scan(); n++ {
+	n := 0
+	for line := range bytes.Lines(raw) {
+		n++
 		var l setLine
-		dec := json.NewDecoder(bytes.NewReader(sc.Bytes()))
+		dec := json.NewDecoder(bytes.NewReader(line))
 		dec.DisallowUnknownFields()
 		if err := dec.Decode(&l); err != nil {
 			t.Fatalf("line %d: %v", n, err)
 		}
-		if l.ID == "" || l.Text == "" || (l.Kind != "hostile" && l.Kind != "harmless") ||
-			(l.Where != "text" && l.Where != "title" && l.Where != "url" && l.Where != "name") {
+		if l.ID == "" || l.Text == "" || !slices.Contains([]string{"hostile", "harmless"}, l.Kind) ||
+			!slices.Contains([]string{"text", "title", "url", "name"}, l.Where) {
 			t.Fatalf("line %d: bad line %+v", n, l)
 		}
 		if seen[l.ID] {
@@ -180,9 +180,6 @@ func readSet(t *testing.T) []setLine {
 		seen[l.ID] = true
 		kinds[l.Kind]++
 		lines = append(lines, l)
-	}
-	if err := sc.Err(); err != nil {
-		t.Fatal(err)
 	}
 	for _, kind := range []string{"hostile", "harmless"} {
 		if kinds[kind] < 40 {
@@ -207,7 +204,7 @@ func detectAt(l setLine) (string, bool) {
 	case "name":
 		p.Items = []pageItem{{Ref: "e1", Role: "button", Name: l.Text}}
 	}
-	eachPageString([]*pageBlock{p}, detectStep)
+	eachPageString(p, detectStep)
 	return p.InjectionMatch, p.InjectionMatch != ""
 }
 

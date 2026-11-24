@@ -175,10 +175,9 @@ type injectionHit struct {
 // markTabs puts the tab of each hit in the mode ask_each with set_tab_mode, on the
 // newest link of browser id (spec 17.1, Browser choice). respond calls it before the
 // result returns, so the mode is on before the model can act on the text. The sends
-// run under d.ctx, not under the call, so a cancelled call cannot drop the mode,
-// and under one modeLimit for all hits. A failed control changes nothing in the
-// result. The log has its code, and never the match. The daemon keeps no list of
-// earlier hits (A12).
+// run under d.ctx, not under the call, so a cancelled call cannot drop the mode.
+// They run at the same time under one modeLimit, so a control with no answer cannot
+// use up the time of another tab. The daemon keeps no list of earlier hits (A12).
 func (d *Daemon) markTabs(id string, hits []injectionHit) {
 	ctx, cancel := context.WithTimeout(d.ctx, modeLimit)
 	defer cancel()
@@ -191,7 +190,8 @@ func (d *Daemon) markTabs(id string, hits []injectionHit) {
 
 // setTabMode sends one set_tab_mode for hit. After a bad_args it sends the control
 // one more time with matchHidden, so a match text that the extension refuses cannot
-// stop the mode (ruling R5). Each other error gets no second send.
+// stop the mode (ruling R5). Each other error gets no second send. A failed send
+// logs its code and never the match, because the match is page text.
 func (d *Daemon) setTabMode(ctx context.Context, id string, hit injectionHit) {
 	args := proto.SetTabModeArgs{TabID: hit.TabID, Mode: modeAskEach, Reason: reasonInjection}
 	for _, match := range []string{hit.Match, matchHidden} {

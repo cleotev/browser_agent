@@ -54,7 +54,7 @@ type browserHeader struct {
 // and a value of another type fails the decode, so it cannot carry text. An empty
 // Items or Matches stays [], because an empty read is an answer (UC38).
 // InjectionMatch is the match of the detector, and only the daemon sets it (D67):
-// readSuccess clears the value of the browser before the scan.
+// scanPages clears the value of the browser before the scan.
 type pageBlock struct {
 	Untrusted       bool        `json:"untrusted"`
 	URL             string      `json:"url"`
@@ -135,7 +135,7 @@ type innerResult struct {
 
 // composeArgs is what compose needs besides the outcome. Tool selects the hint, the
 // image block, and the tabs of tab_list, and Screenshots selects the canvas hint.
-// Steps run on each page string before the detector (see eachPageString).
+// Steps run on each page string before the detector (see scanPages).
 type composeArgs struct {
 	Tool        string
 	Host        string
@@ -303,8 +303,8 @@ func goodFailurePage(code proto.ErrorCode, p proto.FailurePage) bool {
 // skipped_editable only with a text.
 func goodPage(p *pageBlock) bool { return p.Untrusted && !(p.SkippedEditable && p.Text == nil) }
 
-// readSuccess returns the checked inner result of o. It reports false if o breaks
-// the wire contract.
+// readSuccess returns the checked inner result of o, with the hits of the detector
+// (scanPages). It reports false if o breaks the wire contract.
 func readSuccess(o toolOutcome, v composeArgs) (innerResult, bool) {
 	env := o.Reply.Envelope
 	if env.OK == nil || o.Reply.Browser == nil {
@@ -364,23 +364,17 @@ type listTab struct {
 	Page  *pageBlock `json:"page"`
 }
 
-// scanPages runs the walk over the pages of a result: the page of inner, and for
+// scanPages runs the walk on each page of a result: the page of inner, and for
 // tab_list the page of each tab in fields, which it encodes again. A tab page is a
 // page block, so a key that the schema does not name drops out, as it does for the
-// top page. It first clears the injection_match of each page, so the browser cannot
-// set it. It keeps the hits of the detector in inner, one for each marked page, with
-// the tab of that page. It reports false if the tabs of a tab_list break the wire
-// contract, so no tab passes unscanned.
+// top page. It clears the injection_match of each page first, so the browser cannot
+// set it, and it keeps one hit for each marked page, with the tab of that page. The
+// detector is the last step, so a step of v.Steps, such as the secret step of #258,
+// changes what it scans and what a match can hold (ruling R7 (2)). It reports false
+// if the tabs of a tab_list break the wire contract, so no tab passes unscanned.
 func scanPages(inner *innerResult, fields map[string]json.RawMessage, v composeArgs) bool {
-	var pages []*pageBlock
-	var tabIDs []int
-	if inner.Page != nil { // readSuccess checked that a page has a tab.
-		pages, tabIDs = append(pages, inner.Page), append(tabIDs, *inner.TabID)
-	}
 	var tabs []listTab
-	raw, listed := fields["tabs"]
-	listed = listed && v.Tool == "tab_list"
-	if listed {
+	if raw, ok := fields["tabs"]; ok && v.Tool == "tab_list" {
 		if json.Unmarshal(raw, &tabs) != nil {
 			return false
 		}
@@ -388,61 +382,60 @@ func scanPages(inner *innerResult, fields map[string]json.RawMessage, v composeA
 			if tab.TabID == nil || *tab.TabID < 0 || tab.Page == nil || !goodPage(tab.Page) {
 				return false
 			}
-			pages, tabIDs = append(pages, tab.Page), append(tabIDs, *tab.TabID)
 		}
 	}
-	for _, p := range pages {
-		p.InjectionMatch = ""
+	all := tabs
+	if inner.Page != nil { // readSuccess checked that a page has a tab.
+		all = append([]listTab{{TabID: inner.TabID, Page: inner.Page}}, tabs...)
 	}
-	eachPageString(pages, append(slices.Clip(v.Steps), detectStep)...)
-	for i, p := range pages {
-		if p.InjectionMatch != "" {
-			inner.hits = append(inner.hits, injectionHit{TabID: tabIDs[i], Match: p.InjectionMatch})
+	steps := append(slices.Clip(v.Steps), detectStep)
+	for _, tab := range all {
+		tab.Page.InjectionMatch = ""
+		eachPageString(tab.Page, steps...)
+		if m := tab.Page.InjectionMatch; m != "" {
+			inner.hits = append(inner.hits, injectionHit{TabID: *tab.TabID, Match: m})
 		}
 	}
-	if listed {
+	if tabs != nil { // An absent or null list stays as it came.
 		fields["tabs"], _ = proto.EncodeValue(tabs) // These values always encode.
 	}
 	return true
 }
 
-// pageStep is one step of the walk over the page strings of a result. It gets the
-// page of the string, whether the string is a URL, and the string, and it returns
-// the string to keep.
+// pageStep is one step of the walk over the strings of a page. It gets the page of
+// the string, whether the string is a URL, and the string, and it returns the
+// string to keep.
 type pageStep func(p *pageBlock, url bool, s string) string
 
-// eachPageString is the one walk over the page strings of a result (ruling R7 (2)).
-// For each page it visits, in this order: url, title, text, the name and the value
-// of each item, the name of each match, and the message and the default prompt of
-// the dialog. It gives each string to each step in turn, and each step sees each
-// string, also after a hit of the detector. The detector is the last step, so a
-// step before it, such as the secret step of #258, changes what it scans.
-func eachPageString(pages []*pageBlock, steps ...pageStep) {
-	for _, p := range pages {
-		visit := func(url bool, s *string) {
-			for _, step := range steps {
-				*s = step(p, url, *s)
-			}
+// eachPageString is the one walk over the strings of a page (ruling R7 (2)), and
+// scanPages runs it on each page of a result. It visits, in this order: url, title,
+// text, the name and the value of each item, the name of each match, and the
+// message and the default prompt of the dialog. It gives each string to each step
+// in turn, and each step sees each string, also after a hit of the detector.
+func eachPageString(p *pageBlock, steps ...pageStep) {
+	visit := func(url bool, s *string) {
+		for _, step := range steps {
+			*s = step(p, url, *s)
 		}
-		visit(true, &p.URL)
-		visit(false, &p.Title)
-		if p.Text != nil {
-			visit(false, p.Text)
+	}
+	visit(true, &p.URL)
+	visit(false, &p.Title)
+	if p.Text != nil {
+		visit(false, p.Text)
+	}
+	for i := range p.Items {
+		visit(false, &p.Items[i].Name)
+		if p.Items[i].Value != nil {
+			visit(false, p.Items[i].Value)
 		}
-		for i := range p.Items {
-			visit(false, &p.Items[i].Name)
-			if p.Items[i].Value != nil {
-				visit(false, p.Items[i].Value)
-			}
-		}
-		for i := range p.Matches {
-			visit(false, &p.Matches[i].Name)
-		}
-		if p.Dialog != nil {
-			visit(false, &p.Dialog.Message)
-			if p.Dialog.DefaultPrompt != nil {
-				visit(false, p.Dialog.DefaultPrompt)
-			}
+	}
+	for i := range p.Matches {
+		visit(false, &p.Matches[i].Name)
+	}
+	if p.Dialog != nil {
+		visit(false, &p.Dialog.Message)
+		if p.Dialog.DefaultPrompt != nil {
+			visit(false, p.Dialog.DefaultPrompt)
 		}
 	}
 }

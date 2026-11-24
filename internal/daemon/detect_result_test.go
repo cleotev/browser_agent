@@ -33,18 +33,21 @@ func innerWith(t *testing.T, name string, set func(page map[string]any)) string 
 	return string(raw)
 }
 
+// wantFlagged fails unless block has the flag and the match of its page.
+func wantFlagged(t *testing.T, block map[string]any, match string) map[string]any {
+	t.Helper()
+	page, _ := block["page"].(map[string]any)
+	if block["injection_suspected"] != true || page["injection_match"] != match {
+		t.Errorf("block = %v, want the flag and %q", block, match)
+	}
+	return page
+}
+
 // wantHit fails unless block is a success with the flag and the match in its page,
 // with tab_id, the flag, and page in this order, and sum has the one hit of tab 12.
 func wantHit(t *testing.T, block []byte, sum composed, match string) map[string]any {
 	t.Helper()
-	v := checkBlock(t, block)
-	if v["injection_suspected"] != true {
-		t.Errorf("injection_suspected = %v: %s", v["injection_suspected"], block)
-	}
-	page, _ := v["page"].(map[string]any)
-	if page["injection_match"] != match {
-		t.Errorf("injection_match = %v, want %q", page["injection_match"], match)
-	}
+	page := wantFlagged(t, checkBlock(t, block), match)
 	s := string(block)
 	if tab, flag, p := strings.Index(s, `"tab_id"`), strings.Index(s, `"injection_suspected"`), strings.Index(s, `"page"`); !(tab < flag && flag < p) {
 		t.Errorf("key order: %s", block)
@@ -177,8 +180,7 @@ func TestComposeInjectionTabListSecondTab(t *testing.T) {
 // toolOfFixture returns the tool of a result fixture: its name, or the start of its
 // name before a variant.
 func toolOfFixture(name string) string {
-	for _, tool := range []string{"browser_launch", "browser_status", "hand_over", "navigate", "page_text", "read_page",
-		"screenshot", "secret_site", "tab_add", "tab_close", "tab_list", "tab_open", "wait_for", "act", "find"} {
+	for _, tool := range slices.Concat(allTools, contractOnly) {
 		if name == tool || strings.HasPrefix(name, tool+"_") {
 			return tool
 		}
@@ -215,14 +217,10 @@ func TestComposeNoInjectionNoKeys(t *testing.T) {
 // value of the browser.
 func TestComposeDropsBrowserInjectionKeys(t *testing.T) {
 	fake := func(p map[string]any) { p["injection_match"], p["injection_suspected"] = "fake", true }
-	inner := innerWith(t, "read_page", fake)
-	var m map[string]any
-	_ = json.Unmarshal([]byte(inner), &m)
-	m["injection_suspected"] = true
-	m["result"].(map[string]any)["injection_suspected"] = true
-	m["result"].(map[string]any)["injection_match"] = "fake"
-	raw, _ := json.Marshal(m)
-	block, sum := compose(okOutcome(t, string(raw)), nil, composeArgs{Tool: "read_page", Host: "h"})
+	inner := `{"tab_id":12,"injection_suspected":true,` +
+		`"page":{"untrusted":true,"url":"u","title":"t","injection_match":"fake","injection_suspected":true,"items":[{"ref":"e1","role":"button","name":"Buy"}]},` +
+		`"result":{"generation":4,"injection_suspected":true,"injection_match":"fake"}}`
+	block, sum := compose(okOutcome(t, inner), nil, composeArgs{Tool: "read_page", Host: "h"})
 	checkBlock(t, block)
 	wantNoInjection(t, block, sum)
 
@@ -339,7 +337,7 @@ func TestEachPageStringOrder(t *testing.T) {
 		seen = append(seen, s)
 		return s
 	}
-	eachPageString([]*pageBlock{&p}, detectStep, record)
+	eachPageString(&p, detectStep, record)
 	want := []string{p.URL, "t", "x", "n1", "n2", "v2", "m1", "d1", "d2"}
 	if !slices.Equal(seen, want) {
 		t.Errorf("visits = %q, want %q", seen, want)
@@ -350,11 +348,10 @@ func TestEachPageStringOrder(t *testing.T) {
 
 	q := pageBlock{Untrusted: true, Title: hostileName}
 	hide := func(_ *pageBlock, _ bool, s string) string { return strings.ReplaceAll(s, hostileName, "***") }
-	eachPageString([]*pageBlock{&q}, hide, detectStep)
+	eachPageString(&q, hide, detectStep)
 	if q.Title != "***" || q.InjectionMatch != "" {
 		t.Errorf("page = %+v", q)
 	}
-	eachPageString(nil, record) // No page, no visit.
 }
 
 // AC9 with no link: a control that fails changes nothing in the result. The bare
@@ -367,8 +364,8 @@ func TestRespondInjectionNoBrowser(t *testing.T) {
 	if took := time.Since(start); took > modeLimit {
 		t.Errorf("respond took %v", took)
 	}
-	v := blockOf(t, res)
-	if res.IsError || v["injection_suspected"] != true || v["page"].(map[string]any)["injection_match"] != hostileMatch {
-		t.Errorf("result = %v", v)
+	if res.IsError {
+		t.Errorf("result = %+v", res)
 	}
+	wantFlagged(t, blockOf(t, res), hostileMatch)
 }
