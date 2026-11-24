@@ -102,10 +102,13 @@ func (d *Daemon) typeSecret(ctx context.Context, tab int, a actTarget, raw json.
 	// for the loop breaker unless step 2 is a join too (sendStep sets NoCount again).
 	rec.NoCount = false
 
-	value, err := lookupSecret(d.cfg.Settings.SecretsFile, top, frame, a.Field)
+	value, err := secrets.Lookup(d.cfg.Settings.SecretsFile, top, frame, a.Field)
 	if err != nil {
 		return stepEnd(secretRefusal(err))
 	}
+	// The JSON of the request puts U+FFFD for each byte that is not UTF-8, so the
+	// value takes that form first: the memory holds what the extension types.
+	value = string([]rune(value))
 	d.keepSent(value)
 	act := withSecret(withQuietMS(raw, d.cfg.Settings.QuietMS), secretArg{Site: top, Value: value})
 	second := d.sendWithPrompt(ctx, req, func(ctx context.Context) Reply { return d.callTab(ctx, tab, "act", act) })
@@ -143,16 +146,6 @@ func readSites(o toolOutcome) (top, frame string, end *toolOutcome) {
 		return "", "", &toolOutcome{Reply: badReply(o.Reply)}
 	}
 	return inner.Result.TopSite, inner.Result.FrameSite, nil
-}
-
-// lookupSecret returns the value of field from the secrets file of setting, for a
-// field on top and frame. A relative path is unsafe before the sites count (D47).
-func lookupSecret(setting, top, frame, field string) (string, error) {
-	path, err := secrets.Path(setting)
-	if err != nil {
-		return "", err
-	}
-	return secrets.Lookup(path, top, frame, field)
 }
 
 // withSecret returns raw, the checked arguments of the call, with secret added. The

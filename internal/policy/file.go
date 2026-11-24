@@ -22,16 +22,21 @@ var (
 // be the current user, and neither the file nor its folder can have a group or
 // other write bit. It follows a symbolic link. A missing file gives StatusNone,
 // and a failed check or a file that cannot be read gives StatusUnsafe.
-func ReadUser(path string) File {
-	return read(path, proto.SourceUser, safefile.Rule{Owner: geteuid(), Mask: groupOtherWrite})
-}
+func ReadUser(path string) File { return read(path, proto.SourceUser, userRule()) }
 
 // ReadOrganization reads the policy file of the organization at path. The owner
 // of the file and of its folder must be root, neither can have a group or other
 // write bit, and the file cannot be a symbolic link. A missing file gives
 // StatusNone, and a failed check or a file that cannot be read gives StatusUnsafe.
-func ReadOrganization(path string) File {
-	return read(path, proto.SourceOrganization, safefile.Rule{Owner: rootUID, Mask: groupOtherWrite, DirOwner: true, NoLink: true})
+func ReadOrganization(path string) File { return read(path, proto.SourceOrganization, orgRule()) }
+
+// userRule is the checks of the policy file of the user.
+func userRule() safefile.Rule { return safefile.Rule{Owner: geteuid(), Mask: groupOtherWrite} }
+
+// orgRule is the checks of the policy file of the organization: its folder needs the
+// root owner too, and the file cannot be a link.
+func orgRule() safefile.Rule {
+	return safefile.Rule{Owner: rootUID, Mask: groupOtherWrite, DirOwner: true, NoLink: true}
 }
 
 // read opens path with the checks of rule (safefile.Open), and parses it.

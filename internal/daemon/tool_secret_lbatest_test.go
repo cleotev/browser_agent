@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -614,4 +615,165 @@ func TestActClickUnchanged(t *testing.T) {
 	f.sendFixture(t, req.ID, "act")
 	wantSuccess(t, mcpBlock(t, ch))
 	h.wantNoLines(t, f)
+}
+
+// TestTypeSecretStepKeysApart: each step has its own loop key. While call A waits
+// on a prompt of its act step, an identical call B sends its own secret_site: with
+// one key for both steps, B would join the wait of A and send the act of A as its
+// first request. B then joins the act step of A, with one resend, and both end
+// with the answer to the act after the allow.
+func TestTypeSecretStepKeysApart(t *testing.T) {
+	h, cs := startMCPDaemon(t, secretOpts(t, secretFile))
+	f := h.connect(t, "b1")
+	chA, actA := startTypeSecret(t, t.Context(), cs, f)
+	f.sendPrompt(t, actA.ID, "p2", protectedGrant)
+	waitUntil(t, "the wait of the act step", func() bool {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		return len(h.prompts) == 1
+	})
+	chB := mcpSend(t.Context(), cs, "act", typeSecretArgs)
+	f.sendFixture(t, f.nextSecretSite(t).ID, "secret_site")
+	resend, args := f.nextSecretAct(t) // The join sends the act of the wait again (ruling R15).
+	if args["secret"] == nil {
+		t.Errorf("act args = %v", args)
+	}
+	f.sendPrompt(t, resend.ID, "p2", protectedGrant)
+	f.promptResult(t, "p2", proto.AnswerAllow, nil)
+	last, _ := f.nextSecretAct(t)
+	f.sendFixture(t, last.ID, "act")
+	for _, ch := range []<-chan mcpReply{chA, chB} {
+		wantSuccess(t, mcpBlock(t, ch))
+	}
+	h.wantNoLines(t, f)
+	lines := readAudit(t, auditPath(t))
+	joined := 0
+	for _, line := range lines {
+		if line["event"] == "end" && line["joined"] == true {
+			joined++
+		}
+	}
+	if joined != 1 {
+		t.Errorf("%d end lines have joined, want the one of B: %v", joined, lines)
+	}
+}
+
+// TestTypeSecretT7Sequence is the daemon side of T7: type_secret for the user name
+// and the password, then read_page with both values in the page, then the same
+// page on another host, then the file with mode 0644. Each value reaches only its
+// act, the read shows *** in place of each, the other host gets
+// secret_site_mismatch, the loose file gets secrets_unsafe, and no output holds a
+// value.
+func TestTypeSecretT7Sequence(t *testing.T) {
+	const user = "alice-user-4d1e"
+	h, cs := startMCPDaemon(t, secretOpts(t, "## www.example.com\n- **User name:** "+user+"\n- **Password:** "+secretValue+"\n"))
+	f := h.connect(t, "b1")
+	var texts []string
+	for _, field := range []struct{ name, value string }{{"User name", user}, {"Password", secretValue}} {
+		ch := mcpSend(t.Context(), cs, "act", `{"tab_id":12,"action":"type_secret","ref":"e3","field":"`+field.name+`"}`)
+		f.sendFixture(t, f.nextSecretSite(t).ID, "secret_site")
+		req, args := f.nextSecretAct(t)
+		if secret, _ := args["secret"].(map[string]any); secret["value"] != field.value || secret["site"] != "example.com" {
+			t.Errorf("%s: act args = %v", field.name, args)
+		}
+		f.sendFixture(t, req.ID, "act")
+		r := mcpWait(t, ch)
+		wantSuccess(t, blockOf(t, r.res))
+		texts = append(texts, textOf(r))
+	}
+
+	ch := mcpSend(t.Context(), cs, "read_page", `{"tab_id":12,"filter":"all"}`)
+	f.sendInner(t, f.nextTool(t, "read_page").ID, innerWith(t, "read_page", func(p map[string]any) {
+		items := p["items"].([]any)
+		items[0].(map[string]any)["name"] = "Signed in as " + user
+		items[1].(map[string]any)["value"] = user
+	}))
+	r := mcpWait(t, ch)
+	texts = append(texts, textOf(r))
+	if !strings.Contains(textOf(r), `"value":"***"`) || !strings.Contains(textOf(r), "Signed in as ***") {
+		t.Errorf("read_page = %s", textOf(r))
+	}
+
+	ch = mcpSend(t.Context(), cs, "act", typeSecretArgs)
+	f.sendSites(t, f.nextSecretSite(t).ID, "example.org", "example.org")
+	r = mcpWait(t, ch)
+	wantRefusal(t, blockOf(t, r.res), proto.CodeSecretSiteMismatch, proto.SourceBuiltin)
+	texts = append(texts, textOf(r))
+
+	chmod(t, accountsPath(t), 0o644)
+	ch = mcpSend(t.Context(), cs, "act", typeSecretArgs)
+	f.sendFixture(t, f.nextSecretSite(t).ID, "secret_site")
+	r = mcpWait(t, ch)
+	wantRefusal(t, blockOf(t, r.res), proto.CodeSecretsUnsafe, proto.SourceBuiltin)
+	texts = append(texts, textOf(r))
+	h.wantNoLines(t, f)
+
+	wantNoValue(t, h, texts...)
+	raw, err := os.ReadFile(auditPath(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range append(texts, string(raw), h.stderr.String()) {
+		if strings.Contains(s, user) {
+			t.Errorf("an output holds the user name: %s", s)
+		}
+	}
+}
+
+// TestTypeSecretPromptOnBothSteps: a site prompt on step 1 and a protected prompt on
+// step 2, each allowed. The act after the second allow has the same args, and the
+// end line has the rules of both prompts in order, each once.
+func TestTypeSecretPromptOnBothSteps(t *testing.T) {
+	h, cs := startMCPDaemon(t, secretOpts(t, secretFile))
+	f := h.connect(t, "b1")
+	ch := mcpSend(t.Context(), cs, "act", typeSecretArgs)
+	f.sendPrompt(t, f.nextSecretSite(t).ID, "p1", siteGrant)
+	f.promptResult(t, "p1", proto.AnswerAllow, nil)
+	f.sendFixture(t, f.nextSecretSite(t).ID, "secret_site")
+	first, _ := f.nextSecretAct(t)
+	f.sendPrompt(t, first.ID, "p2", protectedGrant)
+	f.promptResult(t, "p2", proto.AnswerAllow, nil)
+	second, _ := f.nextSecretAct(t)
+	if second.ID == first.ID || string(second.Args) != string(first.Args) {
+		t.Errorf("act requests %s and %s, want a new id and the same args", first.ID, second.ID)
+	}
+	f.sendFixture(t, second.ID, "act")
+	r := mcpWait(t, ch)
+	wantSuccess(t, blockOf(t, r.res))
+	h.wantNoLines(t, f)
+
+	_, end := wantPair(t, "act")
+	var rules []string
+	for _, rule := range end["rules"].([]any) {
+		rules = append(rules, rule.(string))
+	}
+	if want := append(slices.Clone(siteGrant.Rules), protectedGrant.Rules...); !slices.Equal(rules, want) {
+		t.Errorf("rules = %v, want %v", rules, want)
+	}
+	if end["answer"] != proto.ChoiceOnce || end["site"] != "example.com" || end["source"] != string(proto.SourceUser) {
+		t.Errorf("end line = %v", end)
+	}
+	wantNoValue(t, h, textOf(r))
+}
+
+// TestTypeSecretNotUTF8: a value with a byte that is not UTF-8 goes out with U+FFFD
+// in its place, as JSON writes it, and the memory holds that form, so a page that
+// shows the typed text gets *** for it.
+func TestTypeSecretNotUTF8(t *testing.T) {
+	h, cs := startMCPDaemon(t, secretOpts(t, "## example.com\n- **Password:** pa\xffssword1\n"))
+	f := h.connect(t, "b1")
+	ch, req := startTypeSecret(t, t.Context(), cs, f)
+	var args struct {
+		Secret secretArg `json:"secret"`
+	}
+	if err := json.Unmarshal(req.Args, &args); err != nil || args.Secret.Value != "pa�ssword1" {
+		t.Errorf("act args = %s, %v", req.Args, err)
+	}
+	f.sendFixture(t, req.ID, "act")
+	wantSuccess(t, mcpBlock(t, ch))
+	ch = mcpSend(t.Context(), cs, "page_text", `{"tab_id":12}`)
+	f.sendInner(t, f.nextTool(t, "page_text").ID, innerWith(t, "page_text", func(p map[string]any) { p["text"] = "Typed pa�ssword1" }))
+	if r := mcpWait(t, ch); !strings.Contains(textOf(r), "Typed ***") {
+		t.Errorf("block = %s", textOf(r))
+	}
 }

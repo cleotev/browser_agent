@@ -63,10 +63,12 @@ func Path(setting string) (string, error) {
 }
 
 // Lookup returns the value of the key field for a field whose top page is on
-// topSite and whose frame is on frameSite, from the file at path. These are the
-// rules, in order (A7):
-//  1. frameSite differs from topSite: ErrMismatch. The file is not opened.
-//  2. The file fails a check: ErrUnsafe. A missing file: ErrNotFound.
+// topSite and whose frame is on frameSite, from the secrets file of setting (Path).
+// These are the rules, in order (A7):
+//  1. frameSite differs from topSite: ErrMismatch. No path is resolved and no file
+//     is opened, so this holds for each state of the file.
+//  2. A path that Path refuses, or a file that fails a check: ErrUnsafe. A missing
+//     file: ErrNotFound.
 //  3. The first section in file order that matches topSite and has the key with a
 //     value that is not empty: that value.
 //  4. No section matches topSite, and another section has the key: ErrMismatch.
@@ -75,9 +77,13 @@ func Path(setting string) (string, error) {
 //
 // The case of the key name does not count. It opens and reads the file at each
 // call, so a change of the file or its mode counts at once (D47).
-func Lookup(path, topSite, frameSite, field string) (string, error) {
+func Lookup(setting, topSite, frameSite, field string) (string, error) {
 	if frameSite != topSite {
 		return "", ErrMismatch
+	}
+	path, err := Path(setting)
+	if err != nil {
+		return "", err
 	}
 	data, err := read(path)
 	if err != nil {

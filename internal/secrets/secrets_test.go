@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/cleotev/browser_agent/internal/paths"
 )
 
 // The test value and the sample file of issue 258. No real secret is in a test.
@@ -136,12 +138,15 @@ func TestLookupChecks(t *testing.T) {
 	wantLookup(t, filepath.Join(t.TempDir(), "no-folder", "accounts.md"), "example.com", "example.com", "Password", "", ErrNotFound)
 }
 
-// TestLookupFrameFirst: the frame rule comes before the file, so a frame on another
-// site gets the mismatch with no file and with a loose file (spec 17.4, Secrets,
-// item 5: "Else a missing file ... gives secret_not_found").
+// TestLookupFrameFirst: the frame rule comes before the path and the file, so a
+// frame on another site gets the mismatch with no file, with a loose file, and with
+// a relative setting (spec 17.4, Secrets, item 5: "Else a missing file ... gives
+// secret_not_found").
 func TestLookupFrameFirst(t *testing.T) {
 	wantLookup(t, filepath.Join(t.TempDir(), "accounts.md"), "example.com", "evil.example", "Password", "", ErrMismatch)
 	wantLookup(t, writeSecrets(t, sampleFile, 0o700, 0o644), "example.com", "evil.example", "Password", "", ErrMismatch)
+	wantLookup(t, "lba/accounts.md", "example.com", "evil.example", "Password", "", ErrMismatch)
+	wantLookup(t, "lba/accounts.md", "example.com", "example.com", "Password", "", ErrUnsafe)
 }
 
 // TestLookupEachCall: the file is read at each call, so a chmod between two calls
@@ -228,7 +233,21 @@ func TestPathTilde(t *testing.T) {
 	if err != nil || got != path {
 		t.Fatalf("Path = %q, %v, want %q", got, err, path)
 	}
-	wantLookup(t, got, "example.com", "example.com", "Password", testValue, nil)
+	wantLookup(t, "~/lba/accounts.md", "example.com", "example.com", "Password", testValue, nil)
+}
+
+// TestPathTildeNotHOME: with the real seam, "~/" is the home of paths.Home, never
+// $HOME, which a client can set.
+func TestPathTildeNotHOME(t *testing.T) {
+	real, err := paths.Home()
+	if err != nil {
+		t.Skip(err)
+	}
+	t.Setenv("HOME", "/lba-fake-home")
+	got, err := Path("~/x/accounts.md")
+	if err != nil || got != filepath.Join(real, "x", "accounts.md") {
+		t.Errorf("Path = %q, %v, want under %q", got, err, real)
+	}
 }
 
 // setUID sets the owner seam for one test.
