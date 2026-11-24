@@ -51,7 +51,7 @@ export const BUILTIN_PATHS: readonly string[] = ["signup", "register", "checkout
 // organization, then user, then builtin (D27).
 const RANK: Record<ErrorSource, number> = { organization: 3, user: 2, builtin: 1 };
 
-// The words of a text, in lower case: each run of letters and digits. So a whole-word match of a
+// The words of a text, in lower case: each run of letters, marks, and digits. So a whole-word match of a
 // name ignores case, white space, and the marks around a word: "BUY NOW!" holds "buy now", "Pay
 // $10" holds "pay", and "Payment" and "Paypal" do not hold "pay".
 function wordsOf(value: string): string[] {
@@ -139,8 +139,7 @@ function sameKey(a: NodeKey, b: NodeKey): boolean {
 }
 
 // The URL that a click on the target goes to: the `href` of its link, else the `action` of its
-// form when it is a submit control. The target path, the block check, and the declined target
-// read it.
+// form when it is a submit control. The view of the prompt and the declined target read it.
 export function targetUrl({ href, form }: TargetInfo): string | undefined {
   return href ?? (form?.submit === true ? form.action : undefined);
 }
