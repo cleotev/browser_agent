@@ -817,8 +817,9 @@ test("ensureBrowserId returns one value and keeps it in local storage", async (t
 });
 
 // #255: a write of sticky ids only shows nothing, so the badge and the pages skip its repaint
-// (#254). Each other change of a watched key shows.
-test("shownChange skips a tab_safety change of sticky ids only, and shows each other change of a watched key", () => {
+// (#254). The masked nodes and the two flags of a type_secret show nothing either (#259). Each
+// other change of a watched key shows.
+test("shownChange skips a tab_safety change of sticky ids, masked nodes, or type_secret flags only, and shows each other change of a watched key", () => {
   const entry = (fields: object = {}) => ({ state: "agent", mode: null, sticky: [], masked: [], ...fields });
   const change = (oldValue: unknown, newValue: unknown) => ({ tab_safety: { oldValue, newValue } });
   const KEYS = ["tab_safety", "prompts"];
@@ -827,13 +828,18 @@ test("shownChange skips a tab_safety change of sticky ids only, and shows each o
     ["one more sticky id", change({ 12: entry({ sticky: [{ node: 10 }] }) }, { 12: entry({ sticky: [{ node: 10 }, { node: 11 }] }) })],
     ["the last sticky id goes", change({ 12: entry({ sticky: [{ node: 10 }] }) }, undefined)],
     ["sticky ids beside a state", change({ 12: entry({ state: "user" }) }, { 12: entry({ state: "user", sticky: [{ node: 10 }] }) })],
+    ["a masked node", change(undefined, { 12: entry({ masked: [{ node: 3 }] }) })],
+    ["the last masked node goes", change({ 12: entry({ masked: [{ frame: "F1", node: 3 }] }) }, { 12: entry() })],
+    ["secret_typed", change(undefined, { 12: entry({ secret_typed: true }) })],
+    ["history_move", change({ 12: entry({ secret_typed: true }) }, { 12: entry({ secret_typed: true, history_move: true }) })],
+    ["a mask beside a mode", change({ 12: entry({ mode: { mode: "ask_each" } }) }, { 12: entry({ mode: { mode: "ask_each" }, masked: [{ node: 3 }] }) })],
   ];
   for (const [name, changes] of hidden) assert.equal(shownChange(changes, KEYS), false, name);
   const shown: [string, object][] = [
     ["a state", change(undefined, { 12: entry({ state: "user" }) })],
     ["a handover", change({ 12: entry() }, { 12: entry({ handover: { kind: "request" } }) })],
     ["a mode", change(undefined, { 12: entry({ mode: { mode: "ask_each" } }) })],
-    ["a masked node", change(undefined, { 12: entry({ masked: [{ node: 3 }] }) })],
+    ["a state beside a masked node", change({ 12: entry({ masked: [{ node: 3 }] }) }, { 12: entry({ state: "user", masked: [{ node: 3 }] }) })],
     ["a field of a later issue", change(undefined, { 12: entry({ cleared: true }) })],
     ["a prompt", { prompts: { newValue: {} } }],
   ];

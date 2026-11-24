@@ -61,13 +61,14 @@ test("hostOf gives empty text for a non-string, a bad url, and about:blank", () 
 });
 
 // UI state C1: an act entry names its action, and still holds no args.
-test("ringStart gives an act the action of its args, one of the ten values", () => {
+test("ringStart gives an act the action of its args, one of the eleven values", () => {
   assert.deepEqual([...ACT_ACTIONS], [
     "click",
     "double_click",
     "right_click",
     "hover",
     "type",
+    "type_secret",
     "key",
     "scroll",
     "select",
@@ -82,7 +83,7 @@ test("ringStart gives an act the action of its args, one of the ten values", () 
 
 test("ringStart gives no action for an unlisted value, a missing one, or another tool", () => {
   const rows = [
-    call("a", { tool: "act", args: { action: "type_secret" } }),
+    call("a", { tool: "act", args: { action: "paste" } }),
     call("b", { tool: "act", args: { action: 5 } }),
     call("c", { tool: "act", args: {} }),
     call("d", { tool: "navigate", args: { action: "click" } }),
@@ -91,6 +92,22 @@ test("ringStart gives no action for an unlisted value, a missing one, or another
     const [entry] = ringStart([], given, {}, NOW);
     assert.equal("action" in entry, false, given.id);
   }
+});
+
+// Plan 6.2, V2, and spec 17.4, Secrets, item 15 (D55; #259): the slot `field` of a type_secret
+// holds the key name only in the form of the daemon, and never the secret.
+test("ringStart keeps the field of a type_secret in the key-name form only, and no secret", () => {
+  const typed = (field: unknown, action = "type_secret") =>
+    ringStart([], call("a", { tool: "act", args: { action, field, secret: { site: "a.example", value: "LBA-SECRET-7f3a" } } }), {}, NOW)[0];
+  const kept = typed("Password");
+  assert.equal(kept.action, "type_secret");
+  assert.equal(kept.field, "Password");
+  assert.equal(JSON.stringify(kept).includes("LBA-SECRET"), false, "no secret in the entry");
+  for (const field of ["new PASSWORD 2", "user_name-2", "x".repeat(40)]) assert.equal(typed(field).field, field, field);
+  for (const field of ["", "x".repeat(41), "pass:word", "Pass\nword", "Pässword", 7, undefined]) {
+    assert.equal("field" in typed(field), false, String(field));
+  }
+  assert.equal("field" in typed("Password", "type"), false, "only a type_secret keeps it");
 });
 
 test("ringStart at 199 entries keeps all 200", () => {

@@ -70,6 +70,7 @@ import { registerKind } from "./prompts.js";
 import { handleReplaced, onTabReplaced } from "./replace.js";
 import { markCallsLost, recordCall } from "./ring.js";
 import { keepSticky } from "./rules.js";
+import { endMasks } from "./secrets.js";
 import { handleCommand, handleMenuClick, handleStopMessage, startKillSwitch } from "./stop.js";
 import { forgetGroup } from "./store.js";
 import { handleModeMessage, handleSetTabMode, teardownModes } from "./tab_mode.js";
@@ -81,6 +82,7 @@ import { navigate } from "./tools/navigate.js";
 import { pageText } from "./tools/pageText.js";
 import { readPage } from "./tools/readPage.js";
 import { screenshot } from "./tools/screenshot.js";
+import { secretSite } from "./tools/secretSite.js";
 import { browserStatus } from "./tools/status.js";
 import { TAB_ADD_KIND, tabAdd } from "./tools/tabAdd.js";
 import { tabClose, tabList, tabOpen } from "./tools/tabs.js";
@@ -100,6 +102,8 @@ registerTool("act", act);
 registerTool("wait_for", waitFor);
 registerTool("hand_over", handOver);
 registerTool("tab_add", tabAdd);
+// The inner first step of type_secret (spec 17.4, Secrets), in no tool list.
+registerTool("secret_site", secretSite);
 registerControl("bind_prompt", handleBindPrompt);
 // The mode of the injection detector of the daemon (spec 17.4, Injection, modes, categories).
 registerControl("set_tab_mode", handleSetTabMode);
@@ -108,8 +112,10 @@ registerKind("site", SITE_KIND);
 registerKind("protected", PROTECTED_KIND);
 registerKind("download", DOWNLOAD_KIND);
 registerKind("tab_add", TAB_ADD_KIND);
-// The sticky ids of each stored tree (spec 17.4, Protected actions, item 7).
+// The sticky ids of each stored tree (spec 17.4, Protected actions, item 7), and the end of a
+// masked node that is empty or gone (spec 17.4, Secrets, item 11).
 onTreeStored(keepSticky);
+onTreeStored(endMasks);
 
 const wake = (): void => {
   connect().catch(console.error);

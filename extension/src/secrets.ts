@@ -1,0 +1,168 @@
+// Secrets in the extension (spec 17.4, Secrets; plan D48 to D55, A7 to A9, R7, R12): the site
+// keys of secret_site and of the check of type_secret, the attempt count, the read-back mask of
+// each reader of the tree, and the end rules of a masked node. The value of a secret goes only
+// into the Input commands of type_secret: takeSecret takes it out of the args before any other
+// step, and no store, prompt, grant, log line, error, or response holds it.
+
+import { siteOfFrame, topSite } from "./checks/site.js";
+import type { ToolCall } from "./dispatch.js";
+import { ToolError, objectOf } from "./dispatch.js";
+import type { NodeRef } from "./locate.js";
+import type { ProtocolError } from "./proto.js";
+import type { NodeKey } from "./store.js";
+import { STORAGE_KEYS, changeSession } from "./store.js";
+import { masksAll, safetyOf, sameKey, unmaskWhere } from "./tab_safety.js";
+import { nodeKey } from "./target.js";
+import type { ReadMask, RefTable } from "./tree.js";
+import { NO_MASK, freshTable, holdsValue } from "./tree.js";
+
+// The texts of spec 17.4, Error codes, and of ruling R7 (1).
+export function secretSiteMismatch(): ProtocolError {
+  return {
+    code: "secret_site_mismatch",
+    message: "The user has this secret for another site, not for this page.",
+    fix: "Do not type it here. Tell the user. If this site is right, the user must add an entry for it.",
+    source: "builtin",
+  };
+}
+
+function secretAttemptsError(): ProtocolError {
+  return {
+    code: "secret_attempts",
+    message: "Two password fills were made on this site in this browser session.",
+    fix: "Stop. Ask the user to sign in.",
+    source: "builtin",
+  };
+}
+
+function secretVisibleError(): ProtocolError {
+  return {
+    code: "secret_visible",
+    message: "A secret is visible on this page.",
+    fix: "Use `read_page`. A screenshot works again after the page changes.",
+    source: "builtin",
+  };
+}
+
+export function passwordKeyError(): ProtocolError {
+  return {
+    code: "bad_args",
+    message: "A password key goes only into a password field.",
+    fix: "Call `act` with `action: type_secret` on the `ref` of the password field.",
+    source: "builtin",
+  };
+}
+
+// Only the daemon adds `secret` (D48), so an act type_secret with none came from no daemon.
+export function noSecretError(): ProtocolError {
+  return {
+    code: "bad_args",
+    message: "The request has no secret.",
+    fix: "Call `act` with `action: type_secret` through lba, which adds the secret.",
+    source: "builtin",
+  };
+}
+
+export interface Secret {
+  site: string;
+  value: string;
+}
+
+// Step 1 of type_secret (plan 5.1): `secret` leaves the args before any other step of the
+// handler, so no prompt record, log, or error can read it. The daemon sends a site and a value
+// that is not empty (#258); null means a request with no such secret.
+export function takeSecret(call: ToolCall): Secret | null {
+  const { site, value } = objectOf(call.args.secret);
+  delete call.args.secret;
+  return typeof site === "string" && typeof value === "string" && value !== "" ? { site, value } : null;
+}
+
+// A key name of the secrets file that holds "password", in any case (R7 (1)).
+export function isPasswordKey(field: string): boolean {
+  return field.toLowerCase().includes("password");
+}
+
+// The site keys of the top page and of the frame of a target (spec 17.4, Secrets, item 2): the
+// top site of the site check (topSite), and the site of the frame by the rule of D22, which is
+// the top site for a node of the top document and for a frame with no network URL. A top page
+// with no site key, as about:blank, gives null.
+export async function sitesOf(tabId: number, frameId: string | undefined): Promise<{ top: string; frame: string } | null> {
+  const top = await topSite(tabId);
+  if (top === null) return null;
+  return { top, frame: frameId === undefined ? top : (siteOfFrame(tabId, frameId) ?? top) };
+}
+
+// Both site keys again against the site of the secret (A7): another top site, another frame site,
+// or a page that left the site between the two steps gives secret_site_mismatch before any
+// command, and nothing is typed.
+export async function checkSites(tabId: number, frameId: string | undefined, secret: Secret): Promise<void> {
+  const sites = await sitesOf(tabId, frameId);
+  if (sites?.top !== secret.site || sites.frame !== secret.site) throw new ToolError(secretSiteMismatch());
+}
+
+const FILLS = 2; // The third password fill of a site is refused (D51).
+
+// One password fill of a site (D51, A8), right before the first key, in one step of the store
+// chain, so two clients cannot both take the last one. A site with FILLS fills refuses with
+// secret_attempts and writes nothing. The count is for all clients and ends when Chrome quits.
+export async function takeAttempt(site: string): Promise<void> {
+  let refused = false;
+  await changeSession(STORAGE_KEYS.secretAttempts, (stored) => {
+    const count = stored?.[site] ?? 0;
+    refused = count >= FILLS;
+    return refused ? stored : { ...stored, [site]: count + 1 };
+  });
+  if (refused) throw new ToolError(secretAttemptsError());
+}
+
+// The mask of a tab for one read, from one read of its entry (spec 17.4, Secrets, items 10 and
+// 12): its masked nodes, by the key of #255 (nodeKey), and `all` after a history move of a tab
+// that got a type_secret (R7 (4)). A tab with neither gets NO_MASK, so a reader does no work.
+export async function readMask(tabId: number): Promise<ReadMask> {
+  const entry = await safetyOf(tabId);
+  const all = masksAll(entry);
+  const { masked } = entry;
+  if (masked.length === 0 && !all) return NO_MASK;
+  return { all, node: (sessionId, backendNodeId) => masked.some((key) => isKey(tabId, key, sessionId, backendNodeId)) };
+}
+
+export async function isMasked(tabId: number, node: NodeRef): Promise<boolean> {
+  return (await readMask(tabId)).node(node.sessionId, node.backendNodeId);
+}
+
+// A screenshot while a mask holds returns secret_visible, before any command (spec 17.4,
+// Secrets, items 10 and 12).
+export async function checkShot(tabId: number): Promise<void> {
+  if ((await readMask(tabId)) !== NO_MASK) throw new ToolError(secretVisibleError());
+}
+
+// The node of a session and a backend node id has the key: nodeKey of the two is the key. The id
+// comes first, so most nodes cost no key.
+function isKey(tabId: number, key: NodeKey, sessionId: string | undefined, backendNodeId: number): boolean {
+  return key.node === backendNodeId && sameKey(nodeKey(tabId, sessionId, backendNodeId), key);
+}
+
+// The field is empty: the row of the node has a field role and no value (D52).
+function emptied(tabId: number, table: RefTable, key: NodeKey): boolean {
+  return table.rows.some((row) => isKey(tabId, key, row.sessionId, row.backendNodeId) && holdsValue(row.role) && row.value === undefined);
+}
+
+// The node is gone (R7 (3)): the read holds a unit of the session of the key, and no unit of
+// that session holds its id. A unit is of that session when its session and the id of the key
+// give the key. A read of another session, or with no unit of it, ends nothing.
+function gone(tabId: number, table: RefTable, key: NodeKey): boolean {
+  const units = table.units.filter((unit) => isKey(tabId, key, unit.sessionId, key.node));
+  return units.length > 0 && !units.some((unit) => unit.nodes.some((node) => node.backendDOMNodeId === key.node));
+}
+
+// The end of a masked node at a stored tree (D52, plan R7 (3)), in one step of tab_safety: the
+// field is empty, or the node is gone, as for a login form that a one-page app took out with no
+// navigation, or the document of a frame that reloaded. Only a fresh table ends a record: a read
+// that left out a frame (spec 17.3, Frames, the record of #164) or met a frame event can miss
+// the node, and a read that failed stores nothing. The test reads the nodes of the read, before
+// the filter of pageItems, so a field that is only not interactive now is still there. worker.ts
+// registers it with onTreeStored, beside keepSticky.
+export function endMasks(tabId: number, table: RefTable): Promise<void> | void {
+  if (freshTable(tabId) !== table) return;
+  return unmaskWhere(tabId, (key) => emptied(tabId, table, key) || gone(tabId, table, key));
+}

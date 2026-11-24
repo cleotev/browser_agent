@@ -432,6 +432,8 @@ test("a second addSticky of the same key, a second maskNode, an unmask of an abs
     ["setHandover null of a tab with no entry", () => s.setHandover(THIRD_TAB, null)],
     ["setCleared false of a tab with no entry", () => s.setCleared(THIRD_TAB, false)],
     ["unmaskNode of a tab with no entry", () => s.unmaskNode(THIRD_TAB, FIELD)],
+    ["unmaskWhere that takes no key", () => s.unmaskWhere(TAB, () => false)],
+    ["unmaskWhere of a tab with no entry", () => s.unmaskWhere(THIRD_TAB, () => true)],
     [
       "a history-move commit of a tab with no entry",
       async () => {
@@ -448,6 +450,25 @@ test("a second addSticky of the same key, a second maskNode, an unmask of an abs
   }
   assert.equal(remove.mock.callCount(), 0);
   assert.deepEqual(stored(env), before);
+});
+
+// #259 ends a masked node that a stored tree finds empty or gone with one step that tests each
+// stored key, so a mask written between a read and a write cannot be lost.
+test("unmaskWhere removes the masked nodes that its test takes, in one write, and keeps the others and each other field", async (t) => {
+  const env = await bootSafety(t);
+  const s = safety(env);
+  await s.maskNode(TAB, FIELD);
+  await s.maskNode(TAB, IN_FRAME);
+  await s.markSecretTyped(TAB);
+  const seen: unknown[] = [];
+  const count = writes(env);
+  await s.unmaskWhere(TAB, (key: any) => (seen.push(key), key.frame === "F1"));
+  assert.equal(writes(env), count + 1);
+  assert.deepEqual(seen, [FIELD, IN_FRAME], "the test reads each stored key");
+  assert.deepEqual(stored(env)[TAB], { ...DEFAULT, masked: [FIELD], secret_typed: true });
+
+  await s.unmaskWhere(TAB, () => true);
+  assert.deepEqual(stored(env)[TAB], { ...DEFAULT, secret_typed: true }, "secret_typed stays");
 });
 
 test("isSticky matches the frame and the node", async (t) => {

@@ -1,0 +1,794 @@
+// Secrets in the extension (#259; spec 17.4, Secrets; plan D48 to D55, A2, A7 to A10, A26,
+// A31, R2, R7, R12, R21): the inner secret_site, act type_secret, both site keys again, the
+// attempt count, the rule for a password key, and the read-back mask of each reader of the tree
+// (read_page, the act items, find, wait_for with text, screenshot), driven by the frames that
+// reach the worker, on the fake layout of fake_page.ts, the fake debugger, and the fake storage.
+// The fields of the fake page hold what the key events typed, and the AX tree shows it in the
+// form of the fixtures of page_text: a field with its value and a static text node under it
+// (fixtures/ax_fields.json), a password field with bullets (the J12 record of #244), and a
+// contenteditable <div> as `generic` with `editable` (the Chrome 156 capture in
+// fixtures/ax_contenteditable.json). No test goes through test/fakeext or test/fakechrome
+// (spec 10.1).
+
+import assert from "node:assert/strict";
+import { type TestContext, test } from "node:test";
+import { byFrame, FRAME_URL, NO_FRAME_TEXT, node, PAGE_URL, prop, root, rootAt, SAME_URL, type SessionTree, setTrees, type Shape, TREE } from "./ax_trees.ts";
+import {
+  answered,
+  bootWorker,
+  CLIENT,
+  commands,
+  type Env,
+  errorsLogged,
+  flush,
+  readFixture,
+  request,
+  responseTo,
+  restart,
+  SESSION_GONE_TEXT,
+  sayHello,
+  tick,
+  validateResult,
+} from "./fake_chrome.ts";
+import { type FakeDoc, fakePage } from "./fake_page.ts";
+import { answer, OTHER_CLIENT, own, promptOf, records, SITE, siteGrant } from "./prompt_kit.ts";
+import { chromeFailure } from "./support.ts";
+
+const TAB = 12;
+const SECOND_TAB = 14; // Of CLIENT, on the same page, with no type_secret.
+const OTHER_TAB = 13; // Of OTHER_CLIENT, on the same page.
+const STEP = 5;
+// SITE is the site key of PAGE_URL, and FRAME_SITE the one of FRAME_URL, which has a saved answer.
+const FRAME_SITE = "localhost:8766";
+const FRAME_URL_SAME = "http://127.0.0.1:8765/m2/frame.html"; // A frame session on the top site.
+const VALUE = "LBA-SECRET-7f3a";
+const USER = "LBA-USER-7";
+const KEY = "Input.dispatchKeyEvent";
+const INSERT = "Input.insertText";
+const FOCUS_NODE = "DOM.focus";
+const EMULATION = "Emulation.setFocusEmulationEnabled";
+const SHOT = ["Page.getLayoutMetrics", "Page.captureScreenshot"];
+// The rows of spec 18.1 that these tests reach: act type, type_secret (with the box, the scroll,
+// and the hit test of a ref), read_page, find, wait_for, screenshot, and the commands of an attach.
+const ALLOWED = new Set([
+  "DOM.getBoxModel",
+  "DOM.getNodeForLocation",
+  "DOM.describeNode",
+  "DOM.scrollIntoViewIfNeeded",
+  FOCUS_NODE,
+  KEY,
+  INSERT,
+  TREE,
+  ...SHOT,
+  "Page.enable",
+  "Target.setAutoAttach",
+  EMULATION,
+]);
+const INJECTION = { mode: "ask_each", reason: "injection", source: "builtin", surface: "panel" };
+
+const errorOf = (code: string) => readFixture(`response_error_${code}.json`).error;
+const MISMATCH = errorOf("secret_site_mismatch");
+const ATTEMPTS = errorOf("secret_attempts");
+const VISIBLE = errorOf("secret_visible");
+const PASSWORD_KEY = {
+  code: "bad_args",
+  message: "A password key goes only into a password field.",
+  fix: "Call `act` with `action: type_secret` on the `ref` of the password field.",
+  source: "builtin",
+};
+
+type Fields = Map<number, string>; // The text of each field, by backend node id.
+type Run = Env & { fields: Fields; docs: Record<string, FakeDoc>; trees: Record<string, SessionTree> };
+
+const editable = (kind: string) => prop("editable", kind, "token");
+const bullets = (text: string | undefined) => (text === undefined || text === "" ? undefined : "•".repeat([...text].length));
+
+// A text field as Chrome gives it: the field with its value, and a generic node with the static
+// text of the value under it. An empty field has no value and no text.
+function field(role: string, name: string, backend: number, value: string | undefined): Shape {
+  if (value === undefined || value === "") return node(role, { name, backend });
+  const text = node("StaticText", { name: value, backend: backend * 10 + 2, props: [editable("plaintext")] });
+  return node(role, { name, value, backend, kids: [node("generic", { backend: backend * 10 + 1, props: [editable("plaintext")], kids: [text] })] });
+}
+
+// The top page: "User name" (30), "Password" (31, type password), "Search" (32, type search),
+// the editor "Notes" (40, a contenteditable <div>), and the static text LBA-ELSEWHERE.
+function topShape(run: Run, extra: Shape[] = []): Shape {
+  const notes = run.fields.get(40);
+  const notesText = notes === undefined || notes === "" ? [] : [node("StaticText", { name: notes, backend: 41, props: [editable("richtext")] })];
+  return root(
+    field("textbox", "User name", 30, run.fields.get(30)),
+    field("textbox", "Password", 31, bullets(run.fields.get(31))),
+    field("searchbox", "Search", 32, run.fields.get(32)),
+    node("generic", { name: "Notes", backend: 40, props: [editable("richtext")], kids: notesText }),
+    node("paragraph", { backend: 50, kids: [node("StaticText", { name: "LBA-ELSEWHERE", backend: 51 })] }),
+    ...extra,
+  );
+}
+
+function topDoc(): FakeDoc {
+  return {
+    width: 1000,
+    height: 700,
+    docHeight: 3000,
+    nodes: [
+      { backend: 2, box: [0, 0, 1000, 3000], name: "BODY" },
+      { backend: 30, box: [100, 300, 200, 30], name: "INPUT", attrs: { type: "text" } },
+      { backend: 31, box: [100, 350, 200, 30], name: "INPUT", attrs: { type: "password" } },
+      { backend: 32, box: [100, 400, 200, 30], name: "INPUT", attrs: { type: "search" } },
+      { backend: 40, box: [100, 450, 300, 100], name: "DIV", attrs: { contenteditable: "true" } },
+    ],
+  };
+}
+
+// The key events and the insertText commands write into the focused field.
+function trackKeys(run: Run) {
+  const { results } = run.chrome.debugger;
+  const focus = results.get(FOCUS_NODE) as (target: unknown, params: { backendNodeId: number }) => unknown;
+  let focused: number | undefined;
+  results.set(FOCUS_NODE, (target: unknown, params: { backendNodeId: number }) => {
+    const reply = focus(target, params);
+    focused = params.backendNodeId;
+    return reply;
+  });
+  const write = (text: string) => {
+    if (focused !== undefined) run.fields.set(focused, (run.fields.get(focused) ?? "") + text);
+  };
+  results.set(KEY, (_target: unknown, params: any) => {
+    if (params.type === "keyDown" && typeof params.text === "string") write(params.text);
+    return {};
+  });
+  results.set(INSERT, (_target: unknown, params: any) => {
+    write(params.text);
+    return {};
+  });
+}
+
+// A worker that owns TAB and SECOND_TAB on PAGE_URL, with the fake page. `sites` is the list
+// site_always (#252); with none, bootWorker stores the sites of the M1 and M2.1 tests, which
+// hold SITE and FRAME_SITE. `page` changes the docs and the trees before the start.
+async function bootSecrets(t: TestContext, { sites, page }: { sites?: string[]; page?: (run: Run) => void } = {}): Promise<Run> {
+  const env = await bootWorker(t, sites === undefined ? {} : { sites: { always: sites } });
+  const run = env as Run;
+  run.fields = new Map();
+  run.docs = { top: topDoc() };
+  run.trees = { top: () => topShape(run) };
+  page?.(run);
+  await sayHello(env, "hermes");
+  await own(env, CLIENT, TAB, PAGE_URL);
+  await own(env, CLIENT, SECOND_TAB, PAGE_URL);
+  setTrees(env.chrome, run.trees);
+  fakePage(env.chrome, run.docs);
+  trackKeys(run);
+  t.after(() => {
+    assert.deepEqual(commands(run.chrome).filter((method) => !ALLOWED.has(method)), [], "each command is in a row of spec 18.1");
+  });
+  return run;
+}
+
+let sent = 0;
+
+// The client and the tab of a call: CLIENT and TAB by default.
+type Caller = { client?: string; tabId?: number };
+
+// The first step as the daemon sends it: the request of the fixture of #241, with `inner: true`.
+const SECRET_SITE = readFixture("request_secret_site.json");
+assert.equal(SECRET_SITE.inner, true, "the fixture is an inner request");
+
+// A frame, with the clock moved in STEP until its response is out.
+async function send(run: Run, frame: Record<string, unknown>) {
+  run.port.deliver(frame);
+  await flush();
+  for (let spent = 0; !answered(run, frame.id as string) && spent < 30_000; spent += STEP) await tick(run, STEP);
+  return responseTo(run.port, frame.id as string);
+}
+
+function call(run: Run, tool: string, args: object, { client = CLIENT, tabId = TAB }: Caller = {}) {
+  return send(run, request(`${tool}-${++sent}`, tool, { tab_id: tabId, ...args }, { client }));
+}
+
+function secretSite(run: Run, ref: string, { client = CLIENT, tabId = TAB }: Caller = {}) {
+  return send(run, { ...SECRET_SITE, id: `secret_site-${++sent}`, client, args: { tab_id: tabId, ref } });
+}
+
+// The second step: act type_secret with the `secret` that the daemon adds.
+function typeSecret(run: Run, ref: string, field: string, secret: object = { site: SITE, value: VALUE }, options: Caller = {}) {
+  return call(run, "act", { action: "type_secret", ref, field, secret, quiet_ms: 0 }, options);
+}
+
+async function readItems(run: Run, options: Caller = {}) {
+  const response = await call(run, "read_page", { filter: "all" }, options);
+  assert.equal(response.ok, true, JSON.stringify(response.error));
+  return response.result.page.items as any[];
+}
+
+// The ref of the item with this name, from a new read.
+async function refOf(run: Run, name: string, options: Caller = {}) {
+  const item = (await readItems(run, options)).find((entry) => entry.name === name);
+  assert.ok(item, `an item named ${name}`);
+  return item.ref as string;
+}
+
+const commandsOf = (run: Run, method?: string) =>
+  run.chrome.debugger.logged("sendCommand").filter((entry) => method === undefined || entry.method === method);
+
+// The text that the key events and insertText commands carried, in order.
+function typedText(run: Run) {
+  return commandsOf(run)
+    .filter(({ method, params }) => (method === KEY && params.type === "keyDown") || method === INSERT)
+    .map(({ params }) => params.text)
+    .join("");
+}
+
+const session = (run: Run) => run.chrome.storage.session.data;
+const attempts = (run: Run) => session(run).secret_attempts;
+const maskedOf = (run: Run, tabId = TAB) => session(run).tab_safety?.[tabId]?.masked ?? [];
+const valueOf = (items: any[], name: string) => items.find((item) => item.name === name)?.value;
+const ringOf = (run: Run) => (session(run).call_ring ?? []) as any[];
+
+// --- secret_site (spec 17.4, Secrets, items 2 and 3; ruling R2)
+
+// The top page with the frame s1 (an <iframe>, 55) on `url`, which holds the password field
+// "Frame password" (60).
+function framePage(url: string) {
+  return (run: Run) => {
+    run.docs.top.nodes.push({ backend: 55, box: [200, 600, 400, 300], content: [210, 610, 380, 280], name: "IFRAME", frameId: "S1" });
+    run.docs.s1 = { width: 380, height: 280, nodes: [{ backend: 60, box: [50, 40, 100, 30], name: "INPUT", attrs: { type: "password" } }] };
+    run.trees.top = () => topShape(run, [node("Iframe", { backend: 55 })]);
+    run.trees.s1 = () => rootAt(url, field("textbox", "Frame password", 60, bullets(run.fields.get(60))));
+  };
+}
+
+async function attachFrame(run: Run, url: string) {
+  await run.mods.cdp.attach(CLIENT, TAB);
+  run.chrome.debugger.attachFrame(TAB, "s1", { url });
+  await flush();
+}
+
+test("HOP secret_site on a ref in a frame gives the site key of the top page and of the frame at result.result, an empty cdp list, and no command", async (t) => {
+  const run = await bootSecrets(t, { page: framePage(FRAME_URL) });
+  await attachFrame(run, FRAME_URL);
+  const frameRef = await refOf(run, "Frame password");
+  const topRef = await refOf(run, "Password");
+  const before = commandsOf(run).length;
+
+  const inFrame = await secretSite(run, frameRef);
+  const onTop = await secretSite(run, topRef);
+
+  assert.equal(inFrame.ok, true, JSON.stringify(inFrame.error));
+  validateResult("secret_site", inFrame.result);
+  assert.deepEqual(inFrame.result, { tab_id: TAB, result: { top_site: SITE, frame_site: FRAME_SITE } });
+  assert.deepEqual(inFrame.cdp, []);
+  assert.deepEqual(onTop.result, { tab_id: TAB, result: { top_site: SITE, frame_site: SITE } }, "a ref of the top document has the top site");
+  assert.equal(commandsOf(run).length, before, "secret_site sends no CDP command");
+  assert.deepEqual(ringOf(run).filter(({ tool }) => tool === "secret_site"), [], "an inner request writes no ring entry");
+});
+
+test("secret_site on a site with no answer gives ok false with a site prompt, and a stale ref gives stale_ref", async (t) => {
+  const run = await bootSecrets(t, { sites: [] });
+  const asked = promptOf(await call(run, "read_page", { filter: "all" }));
+  await answer(run, asked.id, "allow", { choice: "session" });
+  const ref = await refOf(run, "Password");
+  await run.mods.permStore.removeSite(SITE);
+
+  const prompt = promptOf(await secretSite(run, ref));
+  assert.deepEqual({ kind: prompt.kind, rules: prompt.rules, site: prompt.site }, { kind: "site", rules: ["site"], site: SITE });
+
+  await run.mods.permStore.saveSite(SITE, "session");
+  const stale = await secretSite(run, "e999");
+  assert.equal(stale.error.code, "stale_ref");
+});
+
+// --- The grant of the two steps (A2) and ask_each (R21)
+
+test("after Allow once on the site prompt of secret_site, the second secret_site and the type_secret run with no new prompt, the grant ends with the type_secret, and both steps hash one form for any secret", async (t) => {
+  const run = await bootSecrets(t, { sites: [] });
+  await answer(run, promptOf(await call(run, "read_page", { filter: "all" })).id, "allow", { choice: "once" });
+  const ref = await refOf(run, "Password");
+  const first = promptOf(await secretSite(run, ref));
+  assert.equal(first.site, SITE);
+  await answer(run, first.id, "allow", { choice: "once" });
+  const [grant] = session(run).grants;
+  const { callHash } = run.mods.prompts;
+  const hashOf = (value: string) =>
+    callHash({ tool: "act", args: { tab_id: TAB, action: "type_secret", ref, field: "Password", secret: { site: SITE, value } } });
+  assert.equal(grant.call, await hashOf("one"));
+  assert.equal(grant.call, await hashOf("two"), "no hash input holds the secret");
+  assert.equal(JSON.stringify(session(run).grants).includes(VALUE), false);
+
+  const read = await secretSite(run, ref);
+  assert.equal(read.ok, true, JSON.stringify(read.error));
+  assert.equal("grant" in read, false, "secret_site reads the grant and does not use it");
+  assert.equal(session(run).grants.length, 1, "the grant stays after the response of secret_site");
+
+  const typed = await typeSecret(run, ref, "Password");
+  assert.equal(typed.ok, true, JSON.stringify(typed.error));
+  assert.deepEqual(typed.grant, siteGrant(SITE));
+  assert.equal(session(run).grants, undefined, "the response of the type_secret ends the grant");
+  assert.equal(typedText(run), VALUE);
+
+  const third = await secretSite(run, ref);
+  assert.equal(promptOf(third).kind, "site", "a third request finds no grant");
+});
+
+test("R21 on a tab in the mode ask_each, a type_secret asks once across the two steps: one protected prompt with ask_each at secret_site, and after the allow the second secret_site and the act run with no new prompt", async (t) => {
+  const run = await bootSecrets(t);
+  const ref = await refOf(run, "Password");
+  await run.mods.tabSafety.setMode(TAB, INJECTION);
+
+  const prompt = promptOf(await secretSite(run, ref));
+  assert.deepEqual({ kind: prompt.kind, rules: prompt.rules }, { kind: "protected", rules: ["ask_each"] });
+  assert.equal(records(run)[0].show.action, "type_secret");
+  assert.equal(typedText(run), "", "no key before the answer");
+  await answer(run, prompt.id, "allow");
+
+  const read = await secretSite(run, ref);
+  assert.equal(read.ok, true, JSON.stringify(read.error));
+  const typed = await typeSecret(run, ref, "Password");
+  assert.equal(typed.ok, true, JSON.stringify(typed.error));
+  assert.equal(typed.grant.kind, "protected");
+  assert.deepEqual(records(run), [], "no new prompt");
+  assert.equal(typedText(run), VALUE);
+  assert.equal(session(run).grants, undefined);
+});
+
+// --- UC32: type_secret types the value with the key path, and the result has no value
+
+test("HOP UC32 type_secret with Username and Password types the key events of each value into the focused field, the results have the act form and no value, and one ring entry each with the field", async (t) => {
+  const run = await bootSecrets(t);
+  const userRef = await refOf(run, "User name");
+
+  // Receives: the inner secret_site of the fixture, then act with `secret`.
+  const sites = await secretSite(run, userRef);
+  assert.deepEqual(sites.result.result, { top_site: SITE, frame_site: SITE });
+  const user = await typeSecret(run, userRef, "Username", { site: SITE, value: USER });
+  assert.equal(user.ok, true, JSON.stringify(user.error));
+  assert.deepEqual(commandsOf(run, FOCUS_NODE).map(({ sessionId, params }) => ({ sessionId, params })), [{ sessionId: undefined, params: { backendNodeId: 30 } }]);
+  assert.equal(typedText(run), USER);
+  assert.ok(commandsOf(run, KEY).every(({ sessionId }) => sessionId === undefined), "the keys go to the top session");
+  const focusAt = commandsOf(run).findIndex(({ method }) => method === FOCUS_NODE);
+  assert.ok(focusAt < commandsOf(run).findIndex(({ method }) => method === KEY), "the focus before the first key");
+
+  await secretSite(run, await refOf(run, "Password"));
+  const pass = await typeSecret(run, await refOf(run, "Password"), "Password");
+  assert.equal(pass.ok, true, JSON.stringify(pass.error));
+  assert.equal(typedText(run), USER + VALUE);
+  assert.deepEqual(run.fields, new Map([[30, USER], [31, VALUE]]), "each value is in its field");
+
+  // Hands on: the act result, with no value.
+  for (const response of [user, pass]) {
+    validateResult("act", response.result);
+    assert.equal(response.result.result.ok, true);
+    assert.equal("masked" in response, false);
+    for (const secret of [USER, VALUE]) assert.equal(JSON.stringify(response).includes(secret), false, secret);
+  }
+  assert.equal(valueOf(pass.result.page.items, "User name"), "***", "the act items show the mask");
+  assert.equal(valueOf(pass.result.page.items, "Password"), "***");
+
+  const acts = ringOf(run).filter(({ tool }) => tool === "act");
+  assert.deepEqual(acts.map(({ action, field, status }) => ({ action, field, status })), [
+    { action: "type_secret", field: "Username", status: "ok" },
+    { action: "type_secret", field: "Password", status: "ok" },
+  ]);
+  assert.equal(acts[1].site, SITE, "the row reads 127.0.0.1:8765 · Password");
+  assert.deepEqual(ringOf(run).filter(({ tool }) => tool === "secret_site"), [], "R2: no entry for secret_site");
+  assert.equal(JSON.stringify(ringOf(run)).includes(VALUE), false);
+});
+
+test("a secret_site request with no inner flag still runs, and it writes a ring entry", async (t) => {
+  const run = await bootSecrets(t);
+  const ref = await refOf(run, "Password");
+  const response = await call(run, "secret_site", { ref });
+  assert.equal(response.ok, true, JSON.stringify(response.error));
+  assert.deepEqual(ringOf(run).filter(({ tool }) => tool === "secret_site").map(({ status }) => status), ["ok"]);
+});
+
+test("R7 (1) a key name with password goes only into a password field or a masked node: a search box gives bad_args with no key, no count, and no mask, and Username types there", async (t) => {
+  const run = await bootSecrets(t);
+  for (const name of ["Password", "new PASSWORD 2"]) {
+    const refused = await typeSecret(run, await refOf(run, "Search"), name);
+    assert.deepEqual(refused.error, PASSWORD_KEY, name);
+  }
+  assert.equal(typedText(run), "");
+  assert.deepEqual(commandsOf(run, FOCUS_NODE), []);
+  assert.equal(attempts(run), undefined);
+  assert.deepEqual(maskedOf(run), []);
+  assert.equal(session(run).tab_safety?.[TAB]?.secret_typed, undefined, "no secret_typed");
+
+  const intoPassword = await typeSecret(run, await refOf(run, "Password"), "Password");
+  assert.equal(intoPassword.ok, true, JSON.stringify(intoPassword.error));
+  assert.equal(run.fields.get(31), VALUE);
+
+  const user = await typeSecret(run, await refOf(run, "User name"), "Username", { site: SITE, value: USER });
+  assert.equal(user.ok, true, JSON.stringify(user.error));
+  const intoMasked = await typeSecret(run, await refOf(run, "User name"), "Password");
+  assert.equal(intoMasked.ok, true, "a text field in the masked nodes takes a password key");
+  assert.equal(run.fields.get(30), USER + VALUE);
+
+  const search = await typeSecret(run, await refOf(run, "Search"), "Username", { site: SITE, value: USER });
+  assert.equal(search.ok, true, JSON.stringify(search.error));
+  assert.equal(run.fields.get(32), USER);
+  assert.deepEqual(attempts(run), { [SITE]: 1 }, "only the fill of the password field counts");
+});
+
+test("type_secret on a node that is no text field, a disabled field, or a read-only one gives the bad_args of type, and with no secret it gives bad_args", async (t) => {
+  const run = await bootSecrets(t, {
+    page: (run) => {
+      run.docs.top.nodes.push(
+        { backend: 70, box: [600, 300, 80, 30], name: "BUTTON" },
+        { backend: 71, box: [600, 350, 200, 30], name: "INPUT", attrs: { type: "password", disabled: "" } },
+        { backend: 72, box: [600, 400, 200, 30], name: "INPUT", attrs: { type: "text", readonly: "" } },
+      );
+      run.trees.top = () => topShape(run, [node("button", { name: "Go", backend: 70 }), field("textbox", "Old", 71, undefined), field("textbox", "Fixed", 72, undefined)]);
+    },
+  });
+  const button = await refOf(run, "Go");
+  assert.equal((await typeSecret(run, button, "Username")).error.message, `${button} is a button.`);
+  const old = await refOf(run, "Old");
+  assert.equal((await typeSecret(run, old, "Password")).error.message, `${old} is disabled.`);
+  const fixed = await refOf(run, "Fixed");
+  assert.equal((await typeSecret(run, fixed, "Username")).error.message, `${fixed} is read only.`);
+  const none = await call(run, "act", { action: "type_secret", ref: await refOf(run, "User name"), field: "Username", quiet_ms: 0 });
+  assert.deepEqual(none.error, {
+    code: "bad_args",
+    message: "The request has no secret.",
+    fix: "Call `act` with `action: type_secret` through lba, which adds the secret.",
+    source: "builtin",
+  });
+  assert.equal(typedText(run), "");
+  assert.equal(attempts(run), undefined);
+});
+
+// --- UC34: the site check (A7, R12; T24, the look-alike page)
+
+test("UC34 T24 a secret of another site, a page that left the site between the two steps, and a field in a frame of another site each give secret_site_mismatch with no Input command, no count, and no mask", async (t) => {
+  const run = await bootSecrets(t, { page: framePage(FRAME_URL) });
+  await attachFrame(run, FRAME_URL);
+  const passRef = await refOf(run, "Password");
+  const frameRef = await refOf(run, "Frame password");
+  const before = commandsOf(run).length;
+
+  const lookAlike = await typeSecret(run, passRef, "Password", { site: "example.com", value: VALUE });
+  assert.deepEqual(lookAlike.error, MISMATCH, "the top page is on another site than the secret");
+
+  const sites = await secretSite(run, frameRef);
+  assert.deepEqual(sites.result.result, { top_site: SITE, frame_site: FRAME_SITE });
+  assert.deepEqual((await typeSecret(run, frameRef, "Password", { site: SITE, value: VALUE })).error, MISMATCH, "the frame is on another site");
+  assert.deepEqual((await typeSecret(run, frameRef, "Password", { site: FRAME_SITE, value: VALUE })).error, MISMATCH, "the top page is on another site");
+
+  assert.deepEqual((await secretSite(run, passRef)).result.result.top_site, SITE);
+  run.chrome.tabs.state.set(TAB, { ...run.chrome.tabs.state.get(TAB)!, url: "http://localhost:8765/m22/plain-b.html" });
+  assert.deepEqual((await typeSecret(run, passRef, "Password")).error, MISMATCH, "the page left the site of step 1");
+
+  assert.deepEqual(commandsOf(run).slice(before), [], "no command at all, so no Input command");
+  assert.equal(attempts(run), undefined);
+  assert.deepEqual(maskedOf(run), []);
+  assert.equal(session(run).tab_safety?.[TAB]?.secret_typed, undefined);
+});
+
+// The aim awaits, so the page can commit a navigation after the first check (item 5): the check
+// again right before the count and the first key refuses it, and the count does not move (A8).
+test("UC34 a page that leaves the site during the aim gives secret_site_mismatch with no key and no count", async (t) => {
+  const run = await bootSecrets(t);
+  const ref = await refOf(run, "Password");
+  const { results } = run.chrome.debugger;
+  const box = results.get("DOM.getBoxModel") as (target: unknown, params: unknown) => unknown;
+  results.set("DOM.getBoxModel", (target: unknown, params: unknown) => {
+    run.chrome.tabs.state.set(TAB, { ...run.chrome.tabs.state.get(TAB)!, url: "http://localhost:8765/m22/plain-b.html" });
+    return box(target, params);
+  });
+
+  const left = await typeSecret(run, ref, "Password");
+
+  assert.deepEqual(left.error, MISMATCH);
+  assert.equal(commandsOf(run, "DOM.getBoxModel").length > 0, true, "the aim ran");
+  assert.equal(typedText(run), "");
+  assert.deepEqual(commandsOf(run, FOCUS_NODE), []);
+  assert.equal(attempts(run), undefined, "a refused fill does not count");
+});
+
+// The guard of M2.1 lets only a loopback page pass (#264 removes it), so the steps guard and site
+// are stand-ins here, and the top page is about:blank at the read of the handler.
+test("secret_site on a top page with no site key gives secret_site_mismatch", async (t) => {
+  const run = await bootSecrets(t);
+  const ref = await refOf(run, "Password");
+  run.mods.pipeline.steps.guard = async () => null;
+  run.mods.pipeline.steps.site = async () => null;
+  run.chrome.tabs.state.set(TAB, { ...run.chrome.tabs.state.get(TAB)!, url: "about:blank" });
+
+  assert.deepEqual((await secretSite(run, ref)).error, MISMATCH);
+  assert.deepEqual((await typeSecret(run, ref, "Password")).error, MISMATCH);
+  assert.equal(typedText(run), "");
+});
+
+// --- UC36: the attempt count (D51, A8)
+
+test("UC36 the third password fill of one site gives secret_attempts, also from another client, and a text field, a prompt, a mismatch, and a bad_args do not count", async (t) => {
+  const run = await bootSecrets(t);
+  await sayHello(run, "codex", OTHER_CLIENT);
+  await own(run, OTHER_CLIENT, OTHER_TAB, PAGE_URL);
+
+  assert.equal((await typeSecret(run, await refOf(run, "Password"), "Password")).ok, true);
+  assert.deepEqual(attempts(run), { [SITE]: 1 });
+  assert.equal((await typeSecret(run, await refOf(run, "User name"), "Username", { site: SITE, value: USER })).ok, true);
+  assert.deepEqual(attempts(run), { [SITE]: 1 }, "a text field does not count");
+  assert.equal((await typeSecret(run, await refOf(run, "Search"), "Password")).error.code, "bad_args");
+  assert.equal((await typeSecret(run, await refOf(run, "Password"), "Password", { site: "example.com", value: VALUE })).error.code, "secret_site_mismatch");
+  const passRef = await refOf(run, "Password");
+  await run.mods.tabSafety.setMode(TAB, INJECTION);
+  promptOf(await typeSecret(run, passRef, "Password"));
+  await run.mods.tabSafety.setMode(TAB, null);
+  assert.deepEqual(attempts(run), { [SITE]: 1 }, "a bad_args, a mismatch, and a prompt do not count");
+
+  assert.equal((await typeSecret(run, await refOf(run, "Password"), "Password")).ok, true);
+  assert.deepEqual(attempts(run), { [SITE]: 2 });
+  const keys = typedText(run);
+
+  const other = { client: OTHER_CLIENT, tabId: OTHER_TAB };
+  const third = await typeSecret(run, await refOf(run, "Password", other), "Password", undefined, other);
+  assert.deepEqual(third.error, ATTEMPTS);
+  assert.equal(typedText(run), keys, "no key of the third fill");
+  assert.deepEqual(attempts(run), { [SITE]: 2 });
+  assert.equal((await typeSecret(run, await refOf(run, "User name", other), "Username", { site: SITE, value: USER }, other)).ok, true, "a text field still takes a secret");
+});
+
+// --- UC33: the read-back mask (D52, A9, A26, A31, R7 (3), R7 (4))
+
+test("UC33 after a type_secret, read_page and the act items give *** for the field, also after the generation went up and after a detach and a new attach, and an empty field ends the record", async (t) => {
+  const run = await bootSecrets(t);
+  const typed = await typeSecret(run, await refOf(run, "User name"), "Username");
+  assert.equal(typed.ok, true, JSON.stringify(typed.error));
+  assert.equal(typed.result.result.page_changed, true);
+  assert.equal(valueOf(typed.result.page.items, "User name"), "***");
+  assert.deepEqual(maskedOf(run), [{ node: 30 }]);
+  assert.equal(session(run).tab_safety[TAB].secret_typed, true);
+  assert.equal(valueOf(await readItems(run), "User name"), "***");
+
+  const generation = (await call(run, "read_page", {})).result.result.generation;
+  run.trees.top = () => topShape(run, [node("button", { name: "New", backend: 80 })]);
+  const raised = await call(run, "read_page", { filter: "all" });
+  assert.ok(raised.result.result.generation > generation, "the generation went up");
+  assert.equal(valueOf(raised.result.page.items, "User name"), "***");
+
+  await run.mods.cdp.detachTab(TAB);
+  assert.equal(run.chrome.debugger.attached.has(TAB), false);
+  assert.equal(valueOf(await readItems(run), "User name"), "***", "a new attach keeps the record");
+
+  run.fields.set(30, "");
+  const items = await readItems(run);
+  assert.equal("value" in items.find((item) => item.name === "User name"), false);
+  assert.deepEqual(maskedOf(run), [], "the read that found the field empty ended the record");
+  run.fields.set(30, USER);
+  assert.equal(valueOf(await readItems(run), "User name"), USER, "a value typed after the end shows");
+});
+
+test("UC33 A9 while a record holds, find and wait_for text read *** for the typed text, the label still matches, other text still meets, and screenshot gives secret_visible with no Page command", async (t) => {
+  const run = await bootSecrets(t);
+  const notes = await refOf(run, "Notes");
+  assert.equal((await typeSecret(run, notes, "Username")).ok, true);
+  assert.equal((await typeSecret(run, await refOf(run, "User name"), "Username", { site: SITE, value: USER })).ok, true);
+  assert.deepEqual(maskedOf(run), [{ node: 40 }, { node: 30 }]);
+
+  const items = await readItems(run);
+  const texts = items.filter((item) => item.role === "StaticText").map(({ name }) => name);
+  assert.deepEqual(texts, ["***", "LBA-ELSEWHERE"], "the text inside the editor reads ***");
+  assert.equal(JSON.stringify(items).includes(VALUE), false);
+
+  for (const query of [VALUE, "SECRET", USER]) {
+    const found = await call(run, "find", { query });
+    assert.deepEqual(found.result.page.matches, [], query);
+  }
+  const label = await call(run, "find", { query: "Notes" });
+  assert.deepEqual(label.result.page.matches.map(({ role, name }: any) => [role, name]), [["generic", "Notes"]], "the row of the field by its own name");
+  assert.deepEqual((await call(run, "find", { query: "User name" })).result.page.matches.map(({ name }: any) => name), ["User name"]);
+
+  for (const value of [VALUE, USER]) {
+    const waited = await call(run, "wait_for", { until: "text", value, timeout_ms: 600 });
+    assert.equal(waited.ok, true, JSON.stringify(waited.error));
+    assert.equal(waited.result.result.met, false, value);
+  }
+  const elsewhere = await call(run, "wait_for", { until: "text", value: "LBA-ELSEWHERE", timeout_ms: 600 });
+  assert.equal(elsewhere.result.result.met, true);
+
+  const before = commandsOf(run).length;
+  const shot = await call(run, "screenshot", {});
+  assert.deepEqual(shot.error, VISIBLE);
+  assert.deepEqual(commandsOf(run).slice(before), [], "no Page command goes out");
+});
+
+test("R7 (3) a field that leaves the tree with no navigation ends the record at the next read_page, and the screenshot after it works, and a failed read ends nothing", async (t) => {
+  const run = await bootSecrets(t);
+  assert.equal((await typeSecret(run, await refOf(run, "User name"), "Username")).ok, true);
+
+  run.chrome.debugger.failMethod(TREE, "Internal error");
+  assert.equal((await call(run, "read_page", {})).ok, false);
+  assert.deepEqual(maskedOf(run), [{ node: 30 }], "a failed read ends nothing");
+  run.trees.top = () => root(node("heading", { name: "Signed in", backend: 90 }));
+  assert.deepEqual((await call(run, "screenshot", {})).error, VISIBLE, "the mask holds until a read");
+
+  await readItems(run);
+  assert.deepEqual(maskedOf(run), [], "the read with no node of the id ended the record");
+  const shot = await call(run, "screenshot", {});
+  assert.equal(shot.ok, true, JSON.stringify(shot.error));
+  assert.ok(commandsOf(run).some(({ method }) => method === "Page.captureScreenshot"));
+});
+
+test("R7 (3) a masked field of a frame session ends only at a read that holds that frame: a read that left the frame out ends nothing", async (t) => {
+  const run = await bootSecrets(t, { page: framePage(FRAME_URL_SAME) });
+  await attachFrame(run, FRAME_URL_SAME);
+  const ref = await refOf(run, "Frame password");
+  assert.deepEqual((await secretSite(run, ref)).result.result, { top_site: SITE, frame_site: SITE });
+  assert.equal((await typeSecret(run, ref, "Password")).ok, true);
+  assert.deepEqual(maskedOf(run), [{ frame: "S1", node: 60 }]);
+  assert.equal(valueOf(await readItems(run), "Frame password"), "***");
+
+  // The frame now holds another document, and its read fails (a gone session): the read has no
+  // unit of the frame.
+  const next = rootAt(FRAME_URL_SAME, node("heading", { name: "Welcome", backend: 61 }));
+  run.trees.s1 = () => {
+    throw chromeFailure(SESSION_GONE_TEXT, "json");
+  };
+  await readItems(run);
+  assert.deepEqual(maskedOf(run), [{ frame: "S1", node: 60 }], "a read with no unit of the frame ends nothing");
+  assert.deepEqual((await call(run, "screenshot", {})).error, VISIBLE);
+
+  run.trees.s1 = next;
+  await readItems(run);
+  assert.deepEqual(maskedOf(run), [], "the read of the frame with no node of the id");
+  assert.equal((await call(run, "screenshot", {})).ok, true);
+});
+
+// The Page.frameNavigated of the same-process frame SAME, which puts it in the frame map (#164).
+function sameNavigated(run: Run, loaderId: string) {
+  run.chrome.debugger.emit(TAB, "Page.frameNavigated", { frame: { id: "SAME", parentId: "TOP", loaderId, url: SAME_URL }, type: "Navigation" });
+  return flush();
+}
+
+test("R7 (3) a masked field of a same-process frame ends when the document of the frame reloads", async (t) => {
+  // The tree of SAME by its frameId, in the top session; a test changes the entry.
+  const frames: Record<string, SessionTree> = {};
+  const run = await bootSecrets(t, {
+    page: (run) => {
+      run.docs.top.nodes.push(
+        { backend: 75, box: [200, 600, 400, 200], content: [210, 610, 380, 180], name: "IFRAME", frameId: "SAME" },
+        { backend: 76, box: [250, 650, 100, 30], name: "INPUT", attrs: { type: "password" } },
+      );
+      frames.SAME = () => rootAt(SAME_URL, field("textbox", "Inner password", 76, bullets(run.fields.get(76))));
+      run.trees.top = byFrame(() => topShape(run, [node("Iframe", { backend: 75 })]), frames);
+    },
+  });
+  await run.mods.cdp.attach(CLIENT, TAB);
+  await sameNavigated(run, "L2");
+  const ref = await refOf(run, "Inner password");
+  assert.equal((await typeSecret(run, ref, "Password")).ok, true);
+  assert.deepEqual(maskedOf(run), [{ node: 76 }], "a same-process frame is in the top session");
+  assert.equal(valueOf(await readItems(run), "Inner password"), "***");
+
+  // Chrome refuses the read of the frame, so the read leaves it out (#164): the top unit of the
+  // same session has no node 76, and that ends nothing, because the read is not of each frame.
+  frames.SAME = () => {
+    throw new Error(NO_FRAME_TEXT);
+  };
+  await readItems(run);
+  assert.deepEqual(maskedOf(run), [{ node: 76 }], "a read that left out the frame ends nothing");
+
+  frames.SAME = rootAt(SAME_URL, node("heading", { name: "Welcome", backend: 77 }));
+  await sameNavigated(run, "L3");
+  await readItems(run);
+  assert.deepEqual(maskedOf(run), []);
+  assert.equal((await call(run, "screenshot", {})).ok, true);
+});
+
+test("R7 (4) after a type_secret, a history move masks each text field: read_page gives ***, find gives no match, and screenshot gives secret_visible, until a navigation that is no history move, and a tab with no type_secret is not masked", async (t) => {
+  const run = await bootSecrets(t);
+  assert.equal((await typeSecret(run, await refOf(run, "User name"), "Username", { site: SITE, value: USER })).ok, true);
+  assert.equal(session(run).tab_safety[TAB].secret_typed, true);
+
+  run.chrome.fireCommitted(TAB);
+  await flush();
+  assert.deepEqual(maskedOf(run), [], "the navigation ended the record");
+  run.chrome.fireCommitted(TAB, { qualifiers: ["forward_back"] });
+  await flush();
+  run.fields.set(32, "LBA-QUERY"); // Chrome put the text back, and the search box holds text too.
+  run.fields.set(40, "LBA-NOTE");
+
+  const items = await readItems(run);
+  assert.equal(valueOf(items, "User name"), "***");
+  assert.equal(valueOf(items, "Search"), "***", "each text field");
+  assert.equal(JSON.stringify(items).includes("LBA-NOTE"), false, "the text of the editor reads ***");
+  for (const query of [USER, "LBA-NOTE"]) assert.deepEqual((await call(run, "find", { query })).result.page.matches, [], query);
+  assert.equal((await call(run, "wait_for", { until: "text", value: USER, timeout_ms: 300 })).result.result.met, false);
+  assert.deepEqual((await call(run, "screenshot", {})).error, VISIBLE);
+
+  run.chrome.fireCommitted(TAB, { qualifiers: ["client_redirect"] });
+  await flush();
+  const after = await readItems(run);
+  assert.equal(valueOf(after, "User name"), USER, "the values read as they are");
+  assert.equal(valueOf(after, "Search"), "LBA-QUERY");
+  assert.equal((await call(run, "screenshot", {})).ok, true);
+
+  run.chrome.fireCommitted(SECOND_TAB, { qualifiers: ["forward_back"] });
+  await flush();
+  const second = { tabId: SECOND_TAB };
+  assert.equal(valueOf(await readItems(run, second), "User name"), USER, "a tab with no type_secret");
+  assert.equal((await call(run, "screenshot", {}, second)).ok, true);
+});
+
+const TEARDOWNS: [string, (run: Run) => Promise<void>][] = [
+  ["a worker start", (run) => restart(run)],
+  [
+    "a port loss",
+    async (run) => {
+      run.port.close("Native host has exited.");
+      await flush();
+      await tick(run, 1_000); // The first retry of the link.
+    },
+  ],
+];
+
+for (const [name, teardown] of TEARDOWNS) {
+  test(`A26 A31 after ${name}, the masked node stays in tab_safety, and after the tab joins again read_page gives *** and screenshot gives secret_visible`, async (t) => {
+    const run = await bootSecrets(t);
+    assert.equal((await typeSecret(run, await refOf(run, "Password"), "Password")).ok, true);
+
+    await teardown(run);
+    assert.deepEqual(session(run).tab_sets ?? {}, {}, "the teardown emptied the sets");
+    assert.deepEqual(maskedOf(run), [{ node: 31 }]);
+    await sayHello(run, "hermes");
+    await run.mods.store.addTab(CLIENT, TAB); // As tab_add does.
+
+    assert.equal(valueOf(await readItems(run), "Password"), "***");
+    assert.deepEqual((await call(run, "screenshot", {})).error, VISIBLE);
+  });
+}
+
+// --- T7: the value is in no output of the extension
+
+test("type_secret takes secret out of the args before its other steps, so the end of each call holds none, and a secret with no site or no value is none", async (t) => {
+  const run = await bootSecrets(t);
+  const ended: object[] = [];
+  run.mods.dispatch.onCall((event: any) => {
+    if (event.phase === "end" && event.call.tool === "act") ended.push(structuredClone(event.call.args));
+  });
+  assert.equal((await typeSecret(run, await refOf(run, "Password"), "Password")).ok, true);
+  assert.equal((await typeSecret(run, await refOf(run, "Search"), "Password")).error.code, "bad_args");
+  assert.equal((await typeSecret(run, await refOf(run, "Password"), "Password", { site: "example.com", value: VALUE })).error.code, "secret_site_mismatch");
+  assert.deepEqual(ended.map((args) => "secret" in args), [false, false, false]);
+
+  const { takeSecret } = run.mods.secrets;
+  for (const secret of [undefined, null, "x", { site: SITE }, { value: VALUE }, { site: SITE, value: "" }, { site: 1, value: VALUE }]) {
+    const args: Record<string, unknown> = { secret };
+    assert.equal(takeSecret({ args }), null, JSON.stringify(secret));
+    assert.equal("secret" in args, false);
+  }
+  assert.deepEqual(takeSecret({ args: { secret: { site: SITE, value: VALUE } } }), { site: SITE, value: VALUE });
+});
+
+test("T7 the value of a type_secret, also of one that ended with a protected prompt, is in no stored value, no frame on the native port, and no console line", async (t) => {
+  const run = await bootSecrets(t);
+  const logged: unknown[] = [];
+  for (const method of ["log", "warn", "info", "debug"] as const) t.mock.method(console, method, (...args: unknown[]) => void logged.push(args));
+  const ref = await refOf(run, "Password");
+
+  await run.mods.tabSafety.setMode(TAB, INJECTION);
+  const asked = promptOf(await typeSecret(run, ref, "Password"));
+  assert.equal(asked.kind, "protected");
+  await run.mods.tabSafety.setMode(TAB, null);
+  await secretSite(run, await refOf(run, "Password"));
+  assert.equal((await typeSecret(run, await refOf(run, "Password"), "Password")).ok, true);
+  assert.equal((await typeSecret(run, await refOf(run, "Notes"), "Username")).ok, true);
+  assert.equal((await typeSecret(run, await refOf(run, "User name"), "Username")).ok, true);
+  await readItems(run);
+  await call(run, "find", { query: VALUE });
+  await call(run, "wait_for", { until: "text", value: "LBA-ELSEWHERE", timeout_ms: 300 });
+  await call(run, "screenshot", {});
+  assert.equal(typedText(run), VALUE.repeat(3), "the value went out only in the key events");
+
+  const holds = (value: unknown) => JSON.stringify(value).includes(VALUE);
+  assert.equal(holds(run.chrome.storage.session.data), false, "chrome.storage.session");
+  assert.equal(holds(run.chrome.storage.local.data), false, "chrome.storage.local");
+  assert.equal(holds(run.chrome.ports.map((port) => port.posted)), false, "the frames on the native port");
+  const errors = errorsLogged().map((entry: unknown) => (entry instanceof Error ? `${entry.message} ${entry.stack}` : entry));
+  assert.equal(holds(errors), false, "console.error");
+  assert.equal(holds(logged), false, "the other console lines");
+});

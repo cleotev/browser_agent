@@ -34,9 +34,9 @@ export const STORAGE_KEYS = {
   // (#251), and the badge, the panel, and the prompt window read it (#254). grants.ts reads
   // and writes grants (#249), perm_store.ts reads and writes siteAlways and siteSession
   // (#252), checks/protected.ts writes declinedTargets (#255) and reads it (#256),
-  // downloads.ts reads and writes heldDownloads (#260), and categories.ts reads and writes
-  // categoryAllow and writes categoryState, which the panel reads (#262). No code reads or
-  // writes the others yet.
+  // downloads.ts reads and writes heldDownloads (#260), categories.ts reads and writes
+  // categoryAllow and writes categoryState, which the panel reads (#262), and secrets.ts reads
+  // and writes secretAttempts (#259).
   siteAlways: "site_always",
   categoryAllow: "category_allow",
   siteSession: "site_session",
@@ -308,12 +308,15 @@ export function isDefaultSafety(entry: TabSafety): boolean {
 }
 
 // The tab_safety entries as the surfaces read them: each with the default for an absent field
-// and with no sticky ids, and none that is then the default. No surface reads the sticky ids.
+// and with no sticky ids, no masked nodes, and no flag of a type_secret, and none that is then
+// the default. No surface reads these: the sticky ids (#255), and the masked nodes,
+// `secret_typed`, and `history_move` of the read-back mask (#259).
 function shownSafety(value: unknown): string {
   const shown: Record<string, TabSafety> = {};
   if (typeof value === "object" && value !== null) {
     for (const [tabId, entry] of Object.entries(value as Record<string, Partial<TabSafety>>)) {
-      const kept = { ...safetyWithDefaults(entry), sticky: [] };
+      const { secret_typed: _typed, history_move: _moved, ...rest } = safetyWithDefaults(entry);
+      const kept = { ...rest, sticky: [], masked: [] };
       if (!isDefaultSafety(kept)) shown[tabId] = kept;
     }
   }
@@ -322,9 +325,10 @@ function shownSafety(value: unknown): string {
 
 // A change of chrome.storage that a surface shows: a change of one of `keys`, except a write of
 // tab_safety that the surfaces read the same. Each stored tree writes the sticky ids of its tab
-// (#255), and that write changes neither the state nor the handover record of a tab, so the
-// badge and the pages skip the repaint for it (#254). Two equal values in another key order
-// count as a change, which costs one repaint.
+// (#255), and a type_secret and a stored tree write the masked nodes (#259). Such a write
+// changes neither the state, the mode, nor the handover record of a tab, so the badge and the
+// pages skip the repaint for it (#254). Two equal values in another key order count as a
+// change, which costs one repaint.
 export function shownChange(changes: Record<string, unknown>, keys: readonly string[]): boolean {
   return keys.some((key) => {
     if (!(key in changes)) return false;
@@ -379,10 +383,7 @@ interface SessionItems {
   [STORAGE_KEYS.declinedTargets]: DeclinedTargets; // checks/protected.ts (#255 writes, #256 reads).
   [STORAGE_KEYS.heldDownloads]: HeldDownloads; // downloads.ts (#260).
   [STORAGE_KEYS.categoryState]: CategoryState; // categories.ts writes it, the panel reads it (#262).
-  // The other M2.2 session key (spec 17.4, Storage). This name is written out and not as
-  // [STORAGE_KEYS.x]: until the first reader lands, a search for STORAGE_KEYS.<name> must
-  // find nothing, and after that it finds only readers and writers.
-  secret_attempts: SecretAttempts;
+  [STORAGE_KEYS.secretAttempts]: SecretAttempts; // secrets.ts (#259).
 }
 
 // The keys of chrome.storage.local that a step of changeLocal reads and writes. browser_id
