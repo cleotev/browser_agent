@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -222,6 +223,23 @@ func TestLoopActFourthRefused(t *testing.T) {
 	for i := range loopLimit {
 		block := callTool(t, h, t.Context(), "act", args)
 		if block["code"] != "bad_args" || block["fix"] != refFix {
+			t.Fatalf("call %d: %v", i, block)
+		}
+	}
+	if block := callTool(t, h, t.Context(), "act", args); block["code"] != "repeated_failure" {
+		t.Errorf("fourth call: %v", block)
+	}
+}
+
+// TestLoopTypeSecretFourthRefused is UC57: a type_secret with no field gets bad_args
+// three times, and the fourth identical call gets repeated_failure.
+func TestLoopTypeSecretFourthRefused(t *testing.T) {
+	d := bareDaemon(t, Config{})
+	h := fullChain(d)
+	const args = `{"action":"type_secret","ref":"e1","tab_id":12}`
+	for i := range loopLimit {
+		block := callTool(t, h, t.Context(), "act", args)
+		if block["code"] != "bad_args" || block["message"] != "type_secret needs field" || block["fix"] != typeSecretFix {
 			t.Fatalf("call %d: %v", i, block)
 		}
 	}
@@ -761,6 +779,51 @@ func TestAuditMaskedEndLine(t *testing.T) {
 		end := lines[2*i+1]
 		if end["event"] != audit.EventEnd || end["code"] != want.code || end["masked"] != want.masked {
 			t.Errorf("end line %d = %v, want code %s and masked %v", i, end, want.code, want.masked)
+		}
+	}
+}
+
+// TestAuditM22StartLines reads the file that internal/audit writes (spec 17.4,
+// Secrets, item 15, and Hand over, item 2). The start line of a type_secret keeps
+// action, ref, and field, and a field that fails its check is ***. The start line
+// of hand_over has reason ***. A secret from the client is ***, and no line holds
+// its value or the reason.
+func TestAuditM22StartLines(t *testing.T) {
+	d := bareDaemon(t, Config{})
+	path := openTestAudit(t, d)
+	h := fullChain(d)
+	for _, c := range []struct{ tool, args, code string }{
+		{"act", `{"action":"type_secret","field":"Password","ref":"e1","tab_id":12}`, "no_browser"},
+		{"act", `{"action":"type_secret","field":"a/b","ref":"e1","tab_id":12}`, "bad_args"},
+		{"hand_over", `{"reason":"Type the code from SMS","tab_id":12}`, "no_browser"},
+		{"act", `{"action":"type_secret","field":"Password","ref":"e1","secret":{"site":"a","value":"hunter2"},"tab_id":12}`, "bad_args"},
+	} {
+		if block := callTool(t, h, t.Context(), c.tool, c.args); block["code"] != c.code {
+			t.Errorf("%s %s: block = %v, want %s", c.tool, c.args, block, c.code)
+		}
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, text := range []string{"hunter2", "SMS", "a/b"} {
+		if bytes.Contains(raw, []byte(text)) {
+			t.Errorf("the file holds %q: %s", text, raw)
+		}
+	}
+	lines := readAudit(t, path)
+	if len(lines) != 8 {
+		t.Fatalf("lines = %d, want 8", len(lines))
+	}
+	for i, want := range []map[string]any{
+		{"action": "type_secret", "field": "Password", "ref": "e1", "tab_id": 12.0},
+		{"action": "type_secret", "field": "***", "ref": "e1", "tab_id": 12.0},
+		{"reason": "***", "tab_id": 12.0},
+		{"action": "type_secret", "field": "Password", "ref": "e1", "secret": "***", "tab_id": 12.0},
+	} {
+		start := lines[2*i]
+		if start["event"] != audit.EventStart || !reflect.DeepEqual(start["args"], want) {
+			t.Errorf("start line %d = %v, want args %v", i, start, want)
 		}
 	}
 }

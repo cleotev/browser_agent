@@ -147,11 +147,18 @@ func TestMaskArgsEachTool(t *testing.T) {
 		{"page_text", `{"cursor":"100","max_chars":50,"tab_id":12}`, `{"cursor":"***","max_chars":50,"tab_id":12}`},
 		{"page_text", `{"tab_id":12,"url":"http://a/"}`, `{"tab_id":12,"url":"***"}`},
 		{"act", `{"action":"type","ref":"e1","tab_id":12,"text":"hunter2"}`, `{"action":"type","ref":"e1","tab_id":12,"text":"***"}`},
-		{"act", `{"action":"type_secret","ref":"button.buy","tab_id":12}`, `{"action":"***","ref":"***","tab_id":12}`},
+		{"act", `{"action":"type_secret","ref":"button.buy","tab_id":12}`, `{"action":"type_secret","ref":"***","tab_id":12}`},
+		{"act", `{"action":"type_secret","field":"Password","ref":"e1","secret":{"site":"a","value":"b"},"tab_id":12}`,
+			`{"action":"type_secret","field":"Password","ref":"e1","secret":"***","tab_id":12}`},
+		{"act", `{"action":"type_secret","field":"a/b","ref":"e1","tab_id":12}`, `{"action":"type_secret","field":"***","ref":"e1","tab_id":12}`},
+		{"hand_over", `{"reason":"Solve the puzzle","tab_id":12}`, `{"reason":"***","tab_id":12}`},
+		{"tab_add", `{}`, `{}`},
+		{"tab_add", `{"x":"S"}`, `{"x":"***"}`},
 		{"read_page", `{"cursor":"g4:100","filter":"all","max_items":50,"tab_id":12}`, `{"cursor":"***","filter":"all","max_items":50,"tab_id":12}`},
 		{"find", `{"max_results":5,"query":"Pay","tab_id":12}`, `{"max_results":5,"query":"***","tab_id":12}`},
 		{"screenshot", `{"max_width":800,"tab_id":12}`, `{"max_width":800,"tab_id":12}`},
 		{"wait_for", `{"tab_id":12,"timeout_ms":500,"until":"text","value":"Saved"}`, `{"tab_id":12,"timeout_ms":500,"until":"text","value":"***"}`},
+		{"wait_for", `{"tab_id":12,"until":"user_done"}`, `{"tab_id":12,"until":"user_done"}`},
 	} {
 		if got := maskArgs(tools[tt.tool], json.RawMessage(tt.args)); string(got) != tt.want {
 			t.Errorf("%s %s: got %s, want %s", tt.tool, tt.args, got, tt.want)
@@ -244,9 +251,9 @@ func TestLogAllowList(t *testing.T) {
 		rows = append(rows, fmt.Sprintf("%s:%v", def.name, allowed))
 	}
 	slices.Sort(rows)
-	const want = "act:[tab_id action ref point key modifiers dx dy to_ref to_point accept quiet_ms] browser_launch:[] browser_status:[] " +
-		"find:[tab_id max_results] navigate:[tab_id url] page_text:[tab_id max_chars] read_page:[tab_id filter max_items] " +
-		"screenshot:[tab_id max_width] tab_close:[tab_id] tab_list:[] tab_open:[url] wait_for:[tab_id until timeout_ms]"
+	const want = "act:[tab_id action ref point key modifiers dx dy to_ref to_point accept field quiet_ms] browser_launch:[] browser_status:[] " +
+		"find:[tab_id max_results] hand_over:[tab_id] navigate:[tab_id url] page_text:[tab_id max_chars] read_page:[tab_id filter max_items] " +
+		"screenshot:[tab_id max_width] tab_add:[] tab_close:[tab_id] tab_list:[] tab_open:[url] wait_for:[tab_id until timeout_ms]"
 	if got := strings.Join(rows, " "); got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
@@ -402,6 +409,12 @@ func TestMaskArgsAllowList(t *testing.T) {
 	}
 }
 
+// key40 and key41 are key names at the bound of the field of type_secret and past it.
+var (
+	key40 = `"` + strings.Repeat("k", 40) + `"`
+	key41 = `"` + strings.Repeat("k", 41) + `"`
+)
+
 // TestAuditFormsKeepOnlyTheirForm checks each name of spec 17.3 (Audit), on the row
 // of a real tool, with a value of its form and with values that are not. A kept
 // value is canonical.
@@ -412,10 +425,12 @@ func TestAuditFormsKeepOnlyTheirForm(t *testing.T) {
 		kept      map[string]string // Value to its form on the line.
 		masked    []string
 	}{
-		{"act", "action", map[string]string{`"click"`: `"click"`, `"dialog"`: `"dialog"`},
-			[]string{`"type_secret"`, `"hunter2"`, `"Click"`, `1`, `null`}},
+		{"act", "action", map[string]string{`"click"`: `"click"`, `"dialog"`: `"dialog"`, `"type_secret"`: `"type_secret"`},
+			[]string{`"type_password"`, `"hunter2"`, `"Click"`, `1`, `null`}},
 		{"read_page", "filter", map[string]string{`"interactive"`: `"interactive"`, `"all"`: `"all"`}, []string{`"some"`, `true`}},
-		{"wait_for", "until", map[string]string{`"idle"`: `"idle"`, `"text"`: `"text"`}, []string{`"user_done"`, `"x"`}},
+		{"wait_for", "until", map[string]string{`"idle"`: `"idle"`, `"text"`: `"text"`, `"user_done"`: `"user_done"`}, []string{`"done"`, `"x"`}},
+		{"act", "field", map[string]string{`"Password"`: `"Password"`, `"My key_2-x"`: `"My key_2-x"`, `"\u0050in"`: `"Pin"`, key40: key40},
+			[]string{key41, `"a/b"`, `""`, `"é"`, `"a\nb"`, `5`, `null`, `["Password"]`}},
 		{"act", "ref", map[string]string{`"e1"`: `"e1"`, `"e999999"`: `"e999999"`}, []string{`"e0"`, `"e1234567"`, `"E1"`, `5`, `"#id"`}},
 		{"act", "to_ref", map[string]string{`"e12"`: `"e12"`}, []string{`"e01"`}},
 		{"act", "point", map[string]string{`{ "y" : 2, "x" : 1 }`: `{"x":1,"y":2}`, `{"x":0,"y":100000}`: `{"x":0,"y":100000}`},
@@ -456,6 +471,7 @@ var auditSamples = []string{
 	`10000`, `10001`, `20000`, `20001`, `100000`, `100001`, `-100000`, `-100001`, `9007199254740991`, `9007199254740992`,
 	`""`, `"5"`, `"a"`, `"é"`, `"ab"`, `"Enter"`, `"enter"`, `"F1"`, `"e0"`, `"e1"`, `"e01"`, `"E1"`, `"e999999"`, `"e1234567"`,
 	`"button.buy"`, `"click"`, `"type_secret"`, `"all"`, `"some"`, `"idle"`, `"user_done"`, `"http://a/"`, `"back"`,
+	`"Password"`, `"My key_2-x"`, `"a/b"`, `" "`, `"a\tb"`, key40, key41,
 	`true`, `false`, `"true"`, `null`, `[]`, `["Alt","Shift"]`, `["Alt","Alt"]`, `["Cmd"]`, `[1]`, `[1,2]`,
 	`{}`, `{"x":1,"y":2}`, `{"x":1.5,"y":2.5}`, `{"x":100001,"y":2}`, `{"x":-1,"y":2}`, `{"x":1}`, `{"x":1,"y":2,"z":3}`, `{"x":"1","y":2}`,
 }

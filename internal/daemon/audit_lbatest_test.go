@@ -467,6 +467,32 @@ func TestAuditNoSecretInFile(t *testing.T) {
 	})
 }
 
+// TestAuditSecretFromClient is spec 17.4 (Secrets, item 2): only the daemon adds
+// secret, so a type_secret with a secret from the client gets bad_args, no line
+// reaches the host, and no line of the log holds the value.
+func TestAuditSecretFromClient(t *testing.T) {
+	h, cs := startMCPDaemon(t, daemonOpts{})
+	f := h.connect(t, "b1")
+	block := mcpCall(t, cs, "act", `{"tab_id":12,"action":"type_secret","ref":"e1","field":"Password","secret":{"site":"a","value":"b"}}`)
+	wantRefusal(t, block, proto.CodeBadArgs, proto.SourceBuiltin)
+	if block["message"] != `unknown field "secret"` {
+		t.Errorf("block = %v", block)
+	}
+	h.wantNoLines(t, f)
+	start, _ := wantPair(t, "act")
+	args, _ := start["args"].(map[string]any)
+	if args["secret"] != maskMark || args["field"] != "Password" || args["action"] != "type_secret" || args["ref"] != "e1" {
+		t.Errorf("args = %v", start["args"])
+	}
+	raw, err := os.ReadFile(auditPath(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(raw, []byte(`"b"`)) || bytes.Contains(raw, []byte(`"value"`)) {
+		t.Errorf("the log holds the secret: %s", raw)
+	}
+}
+
 // TestAuditMaskLeavesCall shows that the mask is only on the file: the browser and
 // the block get the raw URLs.
 func TestAuditMaskLeavesCall(t *testing.T) {

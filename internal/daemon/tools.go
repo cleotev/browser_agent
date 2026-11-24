@@ -78,7 +78,7 @@ var cursorField = field{
 	desc: "more_cursor of the last result.",
 }
 
-// toolTable is every tool of M1 and M2.1. The field order is the order of the
+// toolTable is every tool of M1, M2.1, and M2.2. The field order is the order of the
 // checks and of the fields in a fix.
 var toolTable = []toolDef{
 	{name: "browser_status", desc: "Show the browser, its profile, and the agent tab group."},
@@ -138,7 +138,7 @@ var toolTable = []toolDef{
 	},
 	{
 		name:     "act",
-		desc:     "Act on a page: click, type, press a key, scroll, select, drag, or answer a dialog. Target an item with ref, or a point.",
+		desc:     "Act on a page: click, type, type_secret, press a key, scroll, select, drag, or answer a dialog. Target an item with ref, or a point.",
 		variants: &actVariants,
 		quiet:    true,
 		fields: []field{
@@ -155,6 +155,7 @@ var toolTable = []toolDef{
 			{name: "to_ref", kind: kindRef, desc: "drag: the end ref.", log: true},
 			{name: "to_point", kind: kindPoint, desc: "drag: the end point.", log: true},
 			{name: "accept", kind: kindBoolean, desc: "dialog: true to accept, false to dismiss.", log: true},
+			{name: "field", kind: kindKeyName, desc: "type_secret: the key name, for example Password.", log: true},
 			{name: "quiet_ms", kind: kindInteger, high: config.MaxQuietMS, desc: "Limit on the wait for a quiet page after the action, in ms.", log: true},
 		},
 	},
@@ -169,16 +170,26 @@ var toolTable = []toolDef{
 	},
 	{
 		name:     "wait_for",
-		desc:     "Wait for a text, a ref, or an idle page. Returns in 20 seconds at most.",
+		desc:     "Wait for a text, a ref, an idle page, or the user. Returns in 20 seconds at most.",
 		variants: &untilVariants,
 		quiet:    true,
 		fields: []field{
 			tabIDField,
 			{name: "until", kind: kindEnum, required: true, words: untilVariants.values(), desc: "What to wait for.", log: true},
-			{name: "value", kind: kindText, low: 1, high: maxWaitValue, desc: "text: the text. ref: the ref. Not with idle."},
+			{name: "value", kind: kindText, low: 1, high: maxWaitValue, desc: "text: the text. ref: the ref. Not with idle or user_done."},
 			{name: "timeout_ms", kind: kindInteger, low: 100, high: 20_000, desc: "Limit on the wait, in ms. Default 20000.", log: true},
 		},
 	},
+	{
+		name: "hand_over",
+		desc: "Give control of a tab to the user for one step. Then call wait_for with until user_done.",
+		fields: []field{
+			tabIDField,
+			// reason has no log, so the audit log masks it (spec 17.4, Hand over, item 2).
+			{name: "reason", kind: kindText, required: true, low: 1, high: 200, desc: "What the user must do."},
+		},
+	},
+	{name: "tab_add", desc: "Ask the user to give one of their own tabs to the agent."},
 }
 
 // buildTools returns the tools of a daemon by name. It leaves out a tool whose

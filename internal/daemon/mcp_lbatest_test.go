@@ -145,8 +145,8 @@ func navigateFailed() proto.Error {
 		"Check the URL, or ask the user.", proto.SourceBuiltin)
 }
 
-// TestMCPInitializeAndList: 12 tools with screenshots on, and 11 with them off
-// (spec 17.3, Screenshots). Each daemon runs in its own subtest, because each needs
+// TestMCPInitializeAndList: 14 tools with screenshots on, and 13 with them off
+// (spec 17.3, Screenshots, and spec 17.4, Requests and results). Each daemon runs in its own subtest, because each needs
 // its own root.
 func TestMCPInitializeAndList(t *testing.T) {
 	for _, tt := range []struct {
@@ -280,6 +280,48 @@ func TestMCPForwardQuietMS(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestMCPM22CallsReachHost is the hop of #247 (spec 17.4, Requests and results),
+// from the SDK client to the socket: hand_over, tab_add, wait_for with until
+// user_done, and act type_secret with only ref and field each reach the host as a
+// request of protocol 3 with the same tool and args, and quiet_ms added for act and
+// wait_for. The daemon adds no secret before #258.
+func TestMCPM22CallsReachHost(t *testing.T) {
+	h, cs := startMCPDaemon(t, daemonOpts{settings: config.Settings{QuietMS: 700}})
+	f := h.connect(t, "b1")
+	for _, c := range []struct{ tool, args, sent, fixture string }{
+		{"hand_over", `{"tab_id":12,"reason":"Solve the puzzle"}`, `{"reason":"Solve the puzzle","tab_id":12}`, "hand_over"},
+		{"tab_add", `{}`, `{}`, "tab_add"},
+		{"wait_for", `{"tab_id":12,"until":"user_done"}`, `{"quiet_ms":700,"tab_id":12,"until":"user_done"}`, "wait_for"},
+		{"act", `{"tab_id":12,"action":"type_secret","ref":"e3","field":"Password"}`,
+			`{"action":"type_secret","field":"Password","quiet_ms":700,"ref":"e3","tab_id":12}`, "act"},
+	} {
+		ch := mcpSend(t.Context(), cs, c.tool, c.args)
+		req := f.nextTool(t, c.tool)
+		if req.V != proto.ProtocolVersion || string(req.Args) != c.sent {
+			t.Errorf("%s %s: the host got v %d and %s, want v %d and %s", c.tool, c.args, req.V, req.Args, proto.ProtocolVersion, c.sent)
+		}
+		f.sendFixture(t, req.ID, c.fixture)
+		wantSuccess(t, mcpBlock(t, ch))
+	}
+	h.wantNoLines(t, f)
+}
+
+// TestMCPM22RefusalsNoEnvelope is UC57 from the SDK client to the socket: each row
+// of m22Cases gets bad_args with its exact message and fix, and no line reaches the
+// host.
+func TestMCPM22RefusalsNoEnvelope(t *testing.T) {
+	h, cs := startMCPDaemon(t, daemonOpts{})
+	f := h.connect(t, "b1")
+	for _, tt := range m22Cases {
+		block := mcpCall(t, cs, tt.tool, tt.args)
+		wantRefusal(t, block, proto.CodeBadArgs, proto.SourceBuiltin)
+		if block["message"] != tt.message || block["fix"] != tt.fix {
+			t.Errorf("%s: block = %v\nwant message %q and fix %q", tt.name, block, tt.message, tt.fix)
+		}
+		h.wantNoLines(t, f)
 	}
 }
 
