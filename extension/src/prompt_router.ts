@@ -121,7 +121,8 @@ async function focusedPanel(): Promise<number | null> {
   }
 }
 
-async function liveWindow(): Promise<number | null> {
+// tab_mode.ts reads it after a failed open of an injection alert (#262).
+export async function liveWindow(): Promise<number | null> {
   const id = await getPromptWindow();
   if (id === null) return null;
   try {

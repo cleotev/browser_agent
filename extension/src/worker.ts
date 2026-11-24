@@ -70,7 +70,7 @@ import { markCallsLost, recordCall } from "./ring.js";
 import { keepSticky } from "./rules.js";
 import { handleCommand, handleMenuClick, handleStopMessage, startKillSwitch } from "./stop.js";
 import { forgetGroup } from "./store.js";
-import { handleModeMessage, handleSetTabMode } from "./tab_mode.js";
+import { closeForTab, handleModeMessage, handleSetTabMode, teardownModes } from "./tab_mode.js";
 import { dropSafety, handleCommitted, teardownSafety } from "./tab_safety.js";
 import { act } from "./tools/act.js";
 import { find } from "./tools/find.js";
@@ -133,6 +133,8 @@ onTeardown(teardownSafety);
 onTeardown(teardownPrompts);
 // After teardownSafety and teardownPrompts, so its window check reads what they left.
 onTeardown(teardownHandovers);
+// After teardownSafety too: a set_tab_mode on the router chain at the teardown leaves no mode.
+onTeardown(teardownModes);
 // The block lists (spec 17.4, Policy files and block lists): each client is gone until its
 // next hello, so its lists go. The rules are written again from the sets, which the teardown
 // empties, and from the lists, so the stale rules of a stopped worker go.
@@ -185,6 +187,9 @@ chrome.tabs.onRemoved.addListener((tabId) => {
   endForTab(tabId, unknownTabError(tabId));
   forgetTab(tabId);
   dropSafety(tabId).catch(console.error);
+  // After dropSafety: the window closes when it shows nothing more, also for the injection
+  // alert of a tab that left its agent set (R17), which runs no hook of onTabDropped.
+  closeForTab().catch(console.error);
   dropTab(tabId).catch(console.error);
 });
 // A replaced tab (D78, A16): its ids move, and the old id keeps no memory state, as at a

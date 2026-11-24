@@ -13,13 +13,14 @@ import { categoryMode } from "./categories.js";
 import type { ControlCall } from "./dispatch.js";
 import { ToolError, unknownTabError } from "./dispatch.js";
 import { hostOf } from "./group.js";
+import type { TeardownReason } from "./native.js";
 import type { Category, ErrorSource } from "./proto.js";
-import { closeWindowIfDone, newPlace, routerStep, showWindow } from "./prompt_router.js";
+import { closeWindowIfDone, liveWindow, newPlace, routerStep, showWindow } from "./prompt_router.js";
 import type { ModeClearMessage } from "./prompts.js";
 import { getTabs } from "./store.js";
 import type { TabMode } from "./store.js";
 import { readTab } from "./tab_read.js";
-import { beginMode, safetyOf, takeMode } from "./tab_safety.js";
+import { beginMode, safetyEntries, safetyOf, setMode, takeMode, updateModes } from "./tab_safety.js";
 
 // A `match` of set_tab_mode has 200 code points at most, as the schema and the daemon count
 // them (R5).
@@ -54,9 +55,13 @@ function checkArgs({ mode, reason, match }: Record<string, unknown>): string {
 // The mode, its alert, and its surface, unless the document has `cleared` (A12) or the tab has
 // an injection mode already (the alert keeps its first text). The surface is the place of a new
 // prompt record: the panel of the focused window, else the prompt window, which opens now. A
-// failed open is only logged, as for a handover: the mode holds and the panel shows the alert.
-// `host` is the host of the tab now, and `match` is page text, which only the pages show.
-async function setStep(tabId: number, match: string): Promise<void> {
+// failed open is logged, and with no live window the mode gets `window_closed`, so the mode
+// holds and the panel shows the alert: no window shows it, and it has no notification. `host`
+// is the host of the tab now, and `match` is page text, which only the pages show. The set of
+// the client is read again on the chain, so a control that waited on the chain through a
+// teardown, which empties each set, sets no mode on a tab of the old set.
+async function setStep(client: string, tabId: number, match: string): Promise<void> {
+  if (!(await getTabs(client)).includes(tabId)) throw new ToolError(unknownTabError(tabId));
   const { mode, cleared } = await safetyOf(tabId);
   if (cleared === true || mode?.reason === "injection") return;
   const tab = await readTab(tabId);
@@ -74,6 +79,10 @@ async function setStep(tabId: number, match: string): Promise<void> {
     await showWindow();
   } catch (thrown) {
     console.error(thrown);
+    if ((await liveWindow()) !== null) return;
+    await updateModes((stored, id) =>
+      id === tabId && stored.surface === "window" && stored.window_closed !== true ? { ...stored, window_closed: true } : stored,
+    );
   }
 }
 
@@ -87,7 +96,27 @@ export async function handleSetTabMode(call: ControlCall): Promise<void> {
     throw new ToolError(unknownTabError(tabId));
   }
   const match = checkArgs(call.args);
-  await routerStep(() => setStep(tabId as number, match));
+  await routerStep(() => setStep(call.client, tabId as number, match));
+}
+
+// A tab close, after dropSafety in the onRemoved listener: the window closes when it shows
+// nothing more. A tab that left its agent set keeps its alert (R17), and its close runs no hook
+// of onTabDropped, so no handover step closes the window for it.
+export function closeForTab(): Promise<void> {
+  return routerStep(closeWindowIfDone);
+}
+
+// A worker start and a port loss: teardownSafety drops each mode (A22, A26, A31), and a
+// set_tab_mode that was on the chain at the teardown can write its mode after that, so each
+// injection mode left goes here, and the window closes when it shows nothing more. runTeardown
+// never passes `stop`; the check keeps this hook right if that changes.
+export async function teardownModes(reason: TeardownReason): Promise<void> {
+  if (reason === "stop") return;
+  await routerStep(async () => {
+    const entries = Object.entries(await safetyEntries());
+    for (const [tabId, { mode }] of entries) if (mode?.reason === "injection") await setMode(Number(tabId), null);
+    await closeWindowIfDone();
+  });
 }
 
 function isModeClear(message: unknown): message is ModeClearMessage {

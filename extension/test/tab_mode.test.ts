@@ -463,6 +463,54 @@ test("R17 a tab that leaves its agent set and stays open keeps its mode and its 
   assert.equal(modeOf(env, tab).reason, "injection");
   assert.equal(popups(env).length, 1);
   assert.equal(env.chrome.action.text, "!");
+
+  // Its close runs no hook of onTabDropped, and the window that shows nothing more closes.
+  env.chrome.closeTab(tab);
+  await flush();
+  assert.equal(entryOf(env, tab), undefined);
+  assert.deepEqual(popups(env), []);
+  assert.notEqual(env.chrome.action.text, "!");
+});
+
+test("A31 a set_tab_mode that waits on the router chain at a port loss leaves no mode, no alert, and no window", async (t) => {
+  const env = await bootMode(t);
+  let release = () => {};
+  const held = env.mods.promptRouter.routerStep(() => new Promise<void>((resolve) => (release = resolve)));
+  const fixture = readFixture("control_set_tab_mode.json");
+  env.port.deliver({ ...fixture, id: "held", client: CLIENT, args: { ...fixture.args, tab_id: TAB } });
+  await flush();
+  env.port.close("Native host has exited.");
+  await flush();
+  release();
+  await held;
+  await flush();
+  assert.equal(modeOf(env), null);
+  assert.deepEqual(popups(env), []);
+  assert.notEqual(env.chrome.action.text, "!");
+});
+
+test("teardownModes drops each injection mode left after teardownSafety and closes the window, and does nothing for stop", async (t) => {
+  const env = await bootMode(t);
+  await setTabMode(env);
+  await env.mods.tabMode.teardownModes("stop");
+  await flush();
+  assert.deepEqual(modeOf(env), modeRecord({ surface: "window" }));
+  assert.equal(popups(env).length, 1);
+  await env.mods.tabMode.teardownModes("port_lost");
+  await flush();
+  assert.equal(modeOf(env), null);
+  assert.deepEqual(popups(env), []);
+});
+
+test("a failed open of the window for an injection alert sets window_closed, so the panel shows the alert", async (t) => {
+  const env = await bootMode(t);
+  env.chrome.windows.failNext("create", "window failed");
+  const set = await setTabMode(env);
+  assert.equal(set.ok, true, JSON.stringify(set.error));
+  assert.deepEqual(modeOf(env), modeRecord({ surface: "window", window_closed: true }));
+  assert.deepEqual(popups(env), []);
+  const doc = await openPanel(env, FIRST_WINDOW);
+  assert.deepEqual(textsOf(doc.body).slice(0, 4), S3);
 });
 
 test("A12 after Clear a set_tab_mode for the same document returns an empty result and sets no mode, no alert, and no !, and after a commit of frame 0 the same control sets them again", async (t) => {
