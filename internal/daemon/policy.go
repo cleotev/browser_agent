@@ -16,17 +16,20 @@ type policyStatus = policy.Summary
 // policyState is what the daemon took from the two policy files at start. It
 // stays as it is until the daemon ends, but for dropLists.
 type policyState struct {
-	lists        json.RawMessage // The lists object of each hello, with all six keys.
-	status       policyStatus
-	organization proto.Lists // The organization items, for the lists with no user item (dropLists).
+	lists  json.RawMessage // The lists object of each hello, with all six keys.
+	status policyStatus
+	// The lists object with the organization items alone, for dropLists. It is
+	// encoded at start, so no item keeps the text of the file alive and no encode
+	// runs under d.mu.
+	orgLists json.RawMessage
 }
 
 // newPolicyState returns the state of these two files: the user items first, then
 // the organization items. A file that is not ok has no item and no count.
 func newPolicyState(user, organization policy.File) policyState {
 	return policyState{
-		lists:        encodeLists(user, organization),
-		organization: organization.Lists,
+		lists:    encodeLists(user, organization),
+		orgLists: encodeLists(policy.File{}, organization),
 		status: policyStatus{
 			User:                user.Status,
 			Organization:        organization.Status,
@@ -92,8 +95,8 @@ func encodeLists(user, organization policy.File) json.RawMessage {
 // switch off a rule of the organization. Only lists with no user item drop the
 // organization items, and then the lists are empty. The file whose items go gets
 // the status too_large, with no count. If another link dropped items since tried,
-// it returns the lists of now and drops nothing. It returns tried and "" if tried
-// has no item, so the lists are not what made the hello large.
+// it returns the lists of now and drops nothing. With no item left it returns
+// tried and "".
 func (d *Daemon) dropLists(tried json.RawMessage) (json.RawMessage, string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -105,11 +108,11 @@ func (d *Daemon) dropLists(tried json.RawMessage) (json.RawMessage, string) {
 	switch {
 	case s.UserRules > 0:
 		s.User, s.UserRules, s.UserSkipped = policy.StatusTooLarge, 0, 0
-		p.lists = encodeLists(policy.File{}, policy.File{Lists: p.organization})
+		p.lists, p.orgLists = p.orgLists, nil // No later drop reads it.
 		return p.lists, "user"
 	case s.OrganizationRules > 0:
 		s.Organization, s.OrganizationRules, s.OrganizationSkipped = policy.StatusTooLarge, 0, 0
-		p.lists, p.organization = noLists, proto.Lists{}
+		p.lists, p.orgLists = noLists, nil
 		return p.lists, "organization"
 	}
 	return tried, ""

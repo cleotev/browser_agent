@@ -32,15 +32,13 @@ type helloFields struct {
 // the next ping answer sends the content of that time (onPingAnswer). It reads the
 // pairing file and Local State.
 //
-// A hello that is too large with the policy lists goes out with the organization
-// items alone, and the user file then shows too_large if it had rules. A hello
-// that is too large with those goes out with empty lists, and the organization
-// file shows too_large too (spec 17.4, Policy files, item 7; dropLists). Two files
-// at the limits fit in a hello, so this is for a hello that the other fields make
-// large too, such as a long profile list. A hello that is too large with empty
-// lists is still lost, and then no list drops: the drop would not save it, and it
-// would switch the rules off until the daemon ends, also for a later hello that
-// fits with them.
+// A hello that is too large with the policy lists drops them one file at a time,
+// the user file first, until it seals (spec 17.4, Policy files, item 7;
+// dropLists has the order and the status). Two files at the limits fit in a
+// hello, so this is for a hello that the other fields make large too, such as a
+// long profile list. A hello that is too large with empty lists is still lost,
+// and then no list drops: the drop would not save it, and it would switch the
+// rules off until the daemon ends, also for a later hello that fits with them.
 func (d *Daemon) sendHello(l *link) {
 	l.helloMu.Lock()
 	defer l.helloMu.Unlock()
@@ -64,18 +62,22 @@ func (d *Daemon) sendHello(l *link) {
 	}
 	m, err := d.seal(helloEnvelope(f))
 	if errors.Is(err, proto.ErrWriteTooLarge) && d.sealsWithNoList(f) {
+		dropped := false
 		for errors.Is(err, proto.ErrWriteTooLarge) {
 			// The lists are also new if the worker of another link dropped items first.
-			lists, dropped := d.dropLists(f.lists)
-			if dropped != "" {
-				d.logf("link %d: hello: too large with the policy lists, so the %s lists go out empty", l.seq, dropped)
-				d.SendHello() // The other links get the new lists too.
+			lists, file := d.dropLists(f.lists)
+			if file != "" {
+				dropped = true
+				d.logf("link %d: hello: too large with the policy lists, so the %s lists go out empty", l.seq, file)
 			}
 			if bytes.Equal(lists, f.lists) {
-				break // No item is left to drop.
+				break // Only if the counts and the items disagree: no endless loop.
 			}
 			f.lists = lists
 			m, err = d.seal(helloEnvelope(f))
+		}
+		if dropped {
+			d.SendHello() // The other links get the new lists too, once.
 		}
 	}
 	if err != nil {

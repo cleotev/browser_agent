@@ -35,12 +35,16 @@ const countSample = `# LBA policy
 
 var skippedTexts = []string{"*.example.com", "a b.example", "news", "other.example"}
 
-// limitFile returns a file at both limits: 2,000 items of 100 bytes, each this
-// byte, under this section.
+// limitText returns the text of a file at both limits: 2,000 items of 100 bytes,
+// each this byte, under this section.
+func limitText(section, char string) string {
+	return "## " + section + "\n" + strings.Repeat("- "+strings.Repeat(char, policy.MaxItemBytes)+"\n", policy.MaxItems)
+}
+
+// limitFile returns the file of limitText.
 func limitFile(t *testing.T, section, char string, source proto.ErrorSource) policy.File {
 	t.Helper()
-	text := "## " + section + "\n" + strings.Repeat("- "+strings.Repeat(char, policy.MaxItemBytes)+"\n", policy.MaxItems)
-	f := policy.Parse([]byte(text), source)
+	f := policy.Parse([]byte(limitText(section, char)), source)
 	if f.Status != policy.StatusOK || f.Rules != policy.MaxItems {
 		t.Fatalf("status %s, rules %d", f.Status, f.Rules)
 	}

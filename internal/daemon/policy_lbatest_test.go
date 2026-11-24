@@ -194,16 +194,13 @@ func TestHelloUserThenOrganization(t *testing.T) {
 // quotesText is a policy file at both limits whose lists are the longest on the
 // wire: 2,000 items of 100 quotes, which JSON writes as 2 bytes each
 // (TestHelloAtLimitsSeals).
-var quotesText = "## Ask names\n" + strings.Repeat("- "+strings.Repeat(`"`, policy.MaxItemBytes)+"\n", policy.MaxItems)
+var quotesText = limitText("Ask names", `"`)
 
-// writeLongLocalState writes a Local State with 5,001 profiles. With them a hello
-// is too large for seal with the lists of quotesText, and it fits with a short
+// longProfiles is a profile count of Local State, beside Default, with which a
+// hello is too large for seal with the lists of quotesText, and fits with a short
 // list. The limits of a file alone cannot make a hello too large
 // (TestHelloAtLimitsSeals), so the profile list adds the rest.
-func writeLongLocalState(t *testing.T) {
-	t.Helper()
-	writeProfiles(t, 5000)
-}
+const longProfiles = 5000
 
 // writeProfiles writes a Local State with the profile Default and n more, each
 // with a name of 100 bytes.
@@ -211,11 +208,22 @@ func writeProfiles(t *testing.T, n int) {
 	t.Helper()
 	var state strings.Builder
 	state.WriteString(`{"profile":{"info_cache":{"Default":{"name":"Home"}`)
+	name := strings.Repeat("n", 100)
 	for i := range n {
-		fmt.Fprintf(&state, `,"Profile %d":{"name":%q}`, i, strings.Repeat("n", 100))
+		fmt.Fprintf(&state, `,"Profile %d":{"name":%q}`, i, name)
 	}
 	state.WriteString(`}}}`)
 	writeLocalState(t, state.String())
+}
+
+// setPolicy sets the state that loadPolicy would set for these two texts. On a
+// test root no organization file passes the owner check, so a test of the
+// organization items sets the state after the start.
+func setPolicy(h *testDaemon, user, organization string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.policy = newPolicyState(policy.Parse([]byte(user), proto.SourceUser),
+		policy.Parse([]byte(organization), proto.SourceOrganization))
 }
 
 // TestHelloTooLargeSendsEmptyLists: a user file with the status ok and a long
@@ -225,7 +233,7 @@ func writeProfiles(t *testing.T, n int) {
 func TestHelloTooLargeSendsEmptyLists(t *testing.T) {
 	h, cs := startMCPDaemon(t, daemonOpts{before: func(string) {
 		writeUserPolicy(t, quotesText, 0o600)
-		writeLongLocalState(t)
+		writeProfiles(t, longProfiles)
 	}})
 	if got := h.policyNow().status; got.User != policy.StatusOK || got.UserRules != policy.MaxItems {
 		t.Fatalf("before the hello: status = %+v", got)
@@ -236,7 +244,7 @@ func TestHelloTooLargeSendsEmptyLists(t *testing.T) {
 	if string(first.Lists) != emptyLists {
 		t.Errorf("lists has %d bytes, want the empty lists", len(first.Lists))
 	}
-	if len(first.Profiles) != 5001 {
+	if len(first.Profiles) != longProfiles+1 {
 		t.Errorf("the hello has %d profiles", len(first.Profiles))
 	}
 	f.answerStatus(t, "b1")
@@ -261,8 +269,7 @@ func TestHelloTooLargeSendsEmptyLists(t *testing.T) {
 // items go first, so the hello carries the organization item, and the user file
 // shows too_large. Only when the organization items alone make the hello too large
 // do both lists go out empty. browser_status and its audit end line show the
-// state. On a test root no organization file passes the owner check, so the test
-// sets the state that loadPolicy would set.
+// state.
 func TestHelloTooLargeDropsUserListsFirst(t *testing.T) {
 	const userLine, orgLine = "so the user lists go out empty", "so the organization lists go out empty"
 	for _, tt := range []struct {
@@ -279,18 +286,15 @@ func TestHelloTooLargeDropsUserListsFirst(t *testing.T) {
 			map[string]int{userLine: 1, orgLine: 1}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			h, cs := startMCPDaemon(t, daemonOpts{before: func(string) { writeLongLocalState(t) }})
-			h.mu.Lock()
-			h.policy = newPolicyState(policy.Parse([]byte(tt.user), proto.SourceUser),
-				policy.Parse([]byte(tt.org), proto.SourceOrganization))
-			h.mu.Unlock()
+			h, cs := startMCPDaemon(t, daemonOpts{before: func(string) { writeProfiles(t, longProfiles) }})
+			setPolicy(h, tt.user, tt.org)
 			f := h.dial(t)
 			f.hello(t, proto.ProtocolVersion)
 			first := f.nextHello(t, "the first form")
 			if string(first.Lists) != tt.lists {
 				t.Errorf("lists has %d bytes, want %s", len(first.Lists), tt.lists)
 			}
-			if len(first.Profiles) != 5001 {
+			if len(first.Profiles) != longProfiles+1 {
 				t.Errorf("the hello has %d profiles", len(first.Profiles))
 			}
 			f.answerStatus(t, "b1")
@@ -322,11 +326,8 @@ func TestHelloTooLargeDropsUserListsFirst(t *testing.T) {
 // organization rules: once Local State is short again, the next hello carries the
 // items of both files, and the status is as it was read.
 func TestHelloTooLargeWithNoListDropsNothing(t *testing.T) {
-	h := startDaemon(t, daemonOpts{before: func(string) { writeProfiles(t, 9000) }})
-	h.mu.Lock()
-	h.policy = newPolicyState(policy.Parse([]byte("## Block\n- mine.example\n"), proto.SourceUser),
-		policy.Parse([]byte("## Block\n- org.example\n"), proto.SourceOrganization))
-	h.mu.Unlock()
+	h := startDaemon(t, daemonOpts{before: func(string) { writeProfiles(t, 9000) }}) // Over 1 MiB alone.
+	setPolicy(h, "## Block\n- mine.example\n", "## Block\n- org.example\n")
 	want := h.policyNow()
 	f := h.dial(t)
 	f.hello(t, proto.ProtocolVersion)
