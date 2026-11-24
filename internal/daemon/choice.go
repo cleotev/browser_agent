@@ -129,9 +129,9 @@ func decide(v view, byDir, byID lookup, text refusals) (*link, *proto.Error) {
 // call (rule R1; spec 17.4, The wait, item 7). No browser choice runs and no other
 // link counts, so a choice that moved, a second browser, or a newer link of the same
 // browser gets nothing. The rules of the choice that hold for l itself stay. A closed
-// l passes, and roundTrip ends the send at once with no_browser, which names l. An open
-// l with the mismatch mark gets that refusal, as newestLink gives it, and an asleep l
-// gets the refusal of decide with l.
+// l passes: roundTrip ends the send at once as closed, and route then gives no_browser
+// that names l. An open l with the mismatch mark gets that refusal, as newestLink
+// gives it, and an asleep l gets the refusal of decide with l.
 func (d *Daemon) pinned(ctx context.Context, l *link) (*link, *proto.Error) {
 	if ctx.Err() != nil || d.ctx.Err() != nil {
 		return nil, new(callCancelled())

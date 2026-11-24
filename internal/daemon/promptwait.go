@@ -63,7 +63,7 @@ type promptRun struct {
 	keys  []*promptKey
 }
 
-// promptKey is the wait of one loop key.
+// promptKey is the wait of one loop key on one link, its pin.
 type promptKey struct {
 	key  callKey
 	send func(context.Context) Reply // Of the call that made the key. Each call of the key makes the same request.
@@ -90,7 +90,7 @@ type promptCall struct {
 
 // promptEnd is the end of a wait: the response of a send, a failure from the
 // event or from the daemon, or the held response with its download answer. link
-// names the browser of err and of held, and nil gives no browser.
+// names the browser of err and of held: the link of the wait.
 type promptEnd struct {
 	reply    *Reply
 	err      *proto.Error
@@ -103,16 +103,19 @@ type promptEnd struct {
 type promptHookKey struct{}
 
 // sendHook is what a send of a wait carries on its ctx: the wait, which the request
-// carries in its pending entry (call.go, roundTrip), and pin, the link that the send
-// goes to with no browser choice (pick). pin is nil for the first send of a call.
+// carries in its pending entry (call.go, roundTrip), and pin, the pin of the wait
+// before the send, which the send goes to with no browser choice (pick). pin is nil
+// for the first send of a call. It is a copy, so route can tell a later send from a
+// first send after roundTrip pinned the wait.
 type sendHook struct {
 	wait *promptKey
 	pin  *link
 }
 
-// withPromptHook returns ctx with the wait w and the link pin of a send.
-func withPromptHook(ctx context.Context, w *promptKey, pin *link) context.Context {
-	return context.WithValue(ctx, promptHookKey{}, sendHook{wait: w, pin: pin})
+// withPromptHook returns ctx with w and its pin as it is now, so call it under
+// Daemon.mu or before another goroutine has w.
+func withPromptHook(ctx context.Context, w *promptKey) context.Context {
+	return context.WithValue(ctx, promptHookKey{}, sendHook{wait: w, pin: w.pin})
 }
 
 // promptHook returns the wait on ctx, or nil.
@@ -134,7 +137,8 @@ func pinOf(ctx context.Context) *link {
 // pin of a later send into the link finder (pinOf). A later send of the key can run
 // on d.ctx, after the call that made send ended. A call that is not a join always
 // sends first, because the checks of the extension decide each answer (ruling R14). A
-// join takes the open wait of its loop key and does not count for the loop breaker.
+// join takes an open wait of its loop key (join) and does not count for the loop
+// breaker.
 //
 // The link of the first send of a call is its pin (rule R1; spec 17.4, The wait,
 // item 7). roundTrip sets it on the wait before the request leaves. Each later send
@@ -160,11 +164,9 @@ func (d *Daemon) sendStep(ctx context.Context, req *mcp.CallToolRequest, step st
 	if w == nil {
 		w = &promptKey{key: key, send: send, sends: 1, calls: []*promptCall{c}, pin: rec.pin}
 		c.wait = w
-		reply, waits := checkedReply(send(withPromptHook(ctx, w, rec.pin)))
+		reply, waits := checkedReply(send(withPromptHook(ctx, w)))
 		if !waits {
-			d.mu.Lock()
-			rec.pin = w.pin
-			d.mu.Unlock()
+			rec.pin = w.pin // No other goroutine has w: it opened no wait.
 			rec.setPrompts(keptGrant(rec.prompts, rec.Answer, reply.Envelope.Grant))
 			return toolOutcome{Reply: reply}
 		}
@@ -231,19 +233,23 @@ func (d *Daemon) join(key callKey, c *promptCall, pin *link) *promptKey {
 }
 
 // openWaitLocked returns the open wait of key on the link pin, or the oldest open wait
-// of key for a nil pin, or nil. A wait whose link closed is not open: its send after
-// an allow can still be out until roundTrip ends it, and a new call must not take its
-// no_browser while another browser is the choice.
+// of key for a nil pin, or nil.
 func (d *Daemon) openWaitLocked(key callKey, pin *link) *promptKey {
 	for _, w := range d.promptKeys[key] {
-		if w.pin != nil && w.pin.pending == nil {
-			continue
-		}
 		if pin == nil || w.pin == pin {
 			return w
 		}
 	}
 	return nil
+}
+
+// setOpenLocked makes open the open waits of key, and drops key with none.
+func (d *Daemon) setOpenLocked(key callKey, open []*promptKey) {
+	if len(open) == 0 {
+		delete(d.promptKeys, key)
+	} else {
+		d.promptKeys[key] = open
+	}
 }
 
 // spawnSend sends the request of w on a goroutine of the daemon, to the pin of w. A
@@ -260,9 +266,9 @@ func (d *Daemon) spawnSend(w *promptKey) {
 			d.mu.Unlock()
 			return
 		}
-		pin := w.pin
+		ctx := withPromptHook(d.ctx, w)
 		d.mu.Unlock()
-		if reply, waits := checkedReply(w.send(withPromptHook(d.ctx, w, pin))); !waits {
+		if reply, waits := checkedReply(w.send(ctx)); !waits {
 			d.mu.Lock()
 			d.endKeyLocked(w, promptEnd{reply: &reply})
 			d.mu.Unlock()
@@ -293,7 +299,8 @@ func (d *Daemon) takePromptLocked(l *link, e proto.Envelope, w *promptKey) {
 		d.dropKeyLocked(w)
 		return
 	}
-	if open := d.openWaitLocked(w.key, l); open != nil && open != w && !*e.OK {
+	open := d.openWaitLocked(w.key, l)
+	if open != nil && open != w && !*e.OK {
 		for _, c := range seen {
 			c.wait, c.joined = open, true
 		}
@@ -316,7 +323,7 @@ func (d *Daemon) takePromptLocked(l *link, e proto.Envelope, w *promptKey) {
 	if *e.OK {
 		w.held = &e
 	}
-	if d.openWaitLocked(w.key, l) == nil {
+	if open == nil {
 		d.promptKeys[w.key] = append(d.promptKeys[w.key], w)
 	}
 	noteLocked(w.calls, seen, p, e)
@@ -416,8 +423,9 @@ func (d *Daemon) answerLocked(w *promptKey, l *link, e proto.Envelope) bool {
 // endPromptsLocked ends each wait on a prompt of l, a link that closes, with gone
 // (ruling R15), which names the browser of l: it is the pin of each such wait (spec
 // 17.4, The wait, item 7). A wait whose send after an allow is out ends with the
-// response of that send. During exit the calls are cancelled, as route says for a
-// link that exit closed.
+// response of that send, and it is open to no new call from now on. No wait of l
+// opens after this, because only the read loop of l opens one. During exit the calls
+// are cancelled, as route says for a link that exit closed.
 func (d *Daemon) endPromptsLocked(l *link, gone proto.Error) {
 	if d.ctx.Err() != nil {
 		gone = callCancelled()
@@ -428,6 +436,9 @@ func (d *Daemon) endPromptsLocked(l *link, gone proto.Error) {
 				d.endKeyLocked(w, promptEnd{err: &gone, link: l})
 			}
 		}
+	}
+	for key, open := range d.promptKeys {
+		d.setOpenLocked(key, slices.DeleteFunc(open, func(w *promptKey) bool { return w.pin == l }))
 	}
 }
 
@@ -460,12 +471,7 @@ func (d *Daemon) leave(c *promptCall) {
 // dropKeyLocked takes w out of its run and out of the open waits.
 func (d *Daemon) dropKeyLocked(w *promptKey) {
 	d.detachLocked(w)
-	open := slices.DeleteFunc(d.promptKeys[w.key], func(x *promptKey) bool { return x == w })
-	if len(open) == 0 {
-		delete(d.promptKeys, w.key)
-	} else {
-		d.promptKeys[w.key] = open
-	}
+	d.setOpenLocked(w.key, slices.DeleteFunc(d.promptKeys[w.key], func(x *promptKey) bool { return x == w }))
 }
 
 // detachLocked takes w off its run. A run with no key left ends, so a later answer
@@ -527,9 +533,7 @@ func (d *Daemon) promptOutcome(e promptEnd, cdp []string) toolOutcome {
 	case e.err != nil:
 		r := refused("", *e.err)
 		r.Envelope.CDP = cdp
-		if e.link != nil {
-			r.Browser = d.browserOf(e.link)
-		}
+		r.Browser = d.browserOf(e.link)
 		return toolOutcome{Reply: r}
 	}
 	r := *e.reply

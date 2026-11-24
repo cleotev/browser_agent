@@ -191,14 +191,17 @@ func pinnedOnWork(t *testing.T) (h *testDaemon, cs *mcp.ClientSession, ch <-chan
 	return h, cs, ch, work, home
 }
 
-// wantWork fails unless block is a success whose header names Work.
-func wantWork(t *testing.T, block map[string]any) {
+// wantOn fails unless block is a success whose header names the browser of the status
+// fixture with this label and profile.
+func wantOn(t *testing.T, block map[string]any, label, profile string) {
 	t.Helper()
-	wantSuccess(t, block)
-	if b, _ := block["browser"].(map[string]any); b["label"] != "Work" || b["profile"] != "Profile 1" {
-		t.Errorf("browser = %v, want Work in Profile 1", block["browser"])
+	if b := wantHeader(t, block); b["label"] != label || b["profile"] != profile {
+		t.Errorf("browser = %v, want %s in %s", b, label, profile)
 	}
 }
+
+// wantWork is wantOn for Work in Profile 1.
+func wantWork(t *testing.T, block map[string]any) { t.Helper(); wantOn(t, block, "Work", "Profile 1") }
 
 // TestPromptPinAfterAllow is AC1 of issue 304: the choice moves to Home while the
 // prompt of Work is open, and the send after the allow still goes to Work. Home gets

@@ -758,11 +758,7 @@ func TestTypeSecretStep2JoinsOnlyItsLink(t *testing.T) {
 	home.sendFixture(t, home.nextSecretSite(t).ID, "secret_site")
 	req, _ := home.nextSecretAct(t)
 	home.sendFixture(t, req.ID, "act")
-	block := mcpBlock(t, ch2)
-	wantSuccess(t, block)
-	if b, _ := block["browser"].(map[string]any); b["label"] != "Home" {
-		t.Errorf("browser = %v, want Home", block["browser"])
-	}
+	wantOn(t, mcpBlock(t, ch2), "Home", "Profile 2")
 	h.wantNoLines(t, work)
 
 	work.promptResult(t, "p1", proto.AnswerAllow, nil)
