@@ -22,7 +22,6 @@ import {
 } from "../dispatch.js";
 import { dialogOf } from "../dialog.js";
 import { findKept, grantOf } from "../grants.js";
-import type { NodeRef } from "../locate.js";
 import { askPrompt } from "../prompt_router.js";
 import type { FailureDialog, FailurePage, ProtocolError } from "../proto.js";
 import type { Ask } from "../prompts.js";
@@ -30,6 +29,7 @@ import { callHash, promptKey } from "../prompts.js";
 import { getTabs, isStopped } from "../store.js";
 import type { PageHeader } from "../tab_read.js";
 import { ownedTab, pageHeader } from "../tab_read.js";
+import type { TargetNode } from "../target.js";
 import { blockCheck, refuseLanded } from "./block.js";
 import type { KeyRules } from "./protected.js";
 import { protectedCheck, protectedVerdict } from "./protected.js";
@@ -206,7 +206,7 @@ export async function checkTarget(call: ToolCall, url: string): Promise<void> {
 export async function protectedStep(
   session: CdpSession,
   call: ToolCall,
-  nodes: readonly NodeRef[],
+  nodes: readonly TargetNode[],
   keyRules?: KeyRules,
 ): Promise<void> {
   await need(call, await protectedVerdict(session, call, nodes, keyRules));

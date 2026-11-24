@@ -31,11 +31,18 @@ export interface TargetForm {
   submits: number[];
 }
 
-// `node` is the key of the target node in the sticky ids (tab_safety.ts), and `named` the key
-// of the parent whose name the target took, when the node has no name of its own (D35).
+// A node of a target. `point` marks the hit node of a point, for the rule of D35.
+export interface TargetNode extends NodeRef {
+  point?: true;
+}
+
+// `node` is the key of the target node in the sticky ids (tab_safety.ts). `name` and `role` are
+// its own, else those of `parent`. `parent` is its nearest parent with a name in the stored tree
+// (D35), for a node with no name of its own and for each point: the rules run on the hit node
+// and on that parent, so an icon with its own name inside "Buy now" still asks.
 export interface TargetInfo {
   node: NodeKey;
-  named?: NodeKey;
+  parent?: { node: NodeKey; name: string };
   name: string;
   role: string;
   href?: string;
@@ -253,36 +260,51 @@ function frameUrlOf(tabId: number, node: NodeRef, found: { doc: SnapshotDoc; fir
   return url || tabUrl;
 }
 
-// The name of the target (D35): its own name in the stored tree, else the name of its nearest
-// parent with a name there, up to the document, whose name is the page title and does not count.
-function nameOf(
+// The nearest parent of the node with a name in the stored tree, up to the document, whose name
+// is the page title and does not count.
+function namedParent(
   tabId: number,
   node: NodeRef,
-  found: { doc: SnapshotDoc; index: number } | undefined,
-): { name: string; role: string; named?: NodeKey } {
-  const own = currentNode(tabId, node.sessionId, node.backendNodeId);
-  if (hasName(own) || found === undefined) return { name: own?.name ?? "", role: own?.role ?? "" };
-  const { doc, index } = found;
+  { doc, index }: { doc: SnapshotDoc; index: number },
+): { node: NodeKey; name: string; role: string } | undefined {
   for (let at = doc.parent(index); at >= 0 && doc.types[at] !== DOCUMENT_NODE; at = doc.parent(at)) {
     const parent = currentNode(tabId, node.sessionId, doc.backends[at]);
-    if (parent !== undefined && hasName(parent)) return { ...parent, named: nodeKey(tabId, node.sessionId, doc.backends[at]) };
+    if (parent !== undefined && hasName(parent)) return { ...parent, node: nodeKey(tabId, node.sessionId, doc.backends[at]) };
   }
-  return { name: own?.name ?? "", role: own?.role ?? "" };
+  return undefined;
+}
+
+// The name of the target (D35): its own name in the stored tree, else the name of its nearest
+// parent with a name there. A point gets that parent also when the hit node has a name.
+function nameOf(
+  tabId: number,
+  node: TargetNode,
+  found: { doc: SnapshotDoc; index: number } | undefined,
+): Pick<TargetInfo, "name" | "role" | "parent"> {
+  const own = currentNode(tabId, node.sessionId, node.backendNodeId);
+  const named = hasName(own);
+  const parent = found === undefined || (named && node.point !== true) ? undefined : namedParent(tabId, node, found);
+  const shown = named || parent === undefined ? own : parent;
+  return {
+    name: shown?.name ?? "",
+    role: shown?.role ?? "",
+    ...(parent === undefined ? {} : { parent: { node: parent.node, name: parent.name } }),
+  };
 }
 
 // The reader (D29). The `href` of the DOM comes first, because the snapshot is of the moment of
 // the input and the stored row is of the last read, and the `url` of the row of the node is the
 // fallback. A node that the snapshot does not hold, as one that left the page, has no form.
-export async function readTarget(session: CdpSession, tabId: number, node: NodeRef): Promise<TargetInfo> {
+export async function readTarget(session: CdpSession, tabId: number, node: TargetNode): Promise<TargetInfo> {
   const reply = await session.send<unknown>(tabId, SNAPSHOT_METHOD, { computedStyles: [] }, node.sessionId);
   const found = findNode(reply, node.backendNodeId);
   const tabUrl = (await readTab(tabId)).url ?? "";
-  const { name, role, named: parent } = nameOf(tabId, node, found);
+  const { name, role, parent } = nameOf(tabId, node, found);
   const href = (found === undefined ? undefined : hrefOf(found.doc, found.index)) ?? rowOf(tabId, node.sessionId, node.backendNodeId)?.url;
   const form = found === undefined ? undefined : formOf(found.doc, found.index);
   return {
     node: nodeKey(tabId, node.sessionId, node.backendNodeId),
-    ...(parent === undefined ? {} : { named: parent }),
+    ...(parent === undefined ? {} : { parent }),
     name,
     role,
     ...(href === undefined ? {} : { href }),

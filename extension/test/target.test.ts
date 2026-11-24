@@ -132,6 +132,17 @@ test("a `form` attribute names the first element with that id, so an earlier ele
   assert.equal((await read(env, 20)).form.submit, true, "a control inside the FORM keeps its form");
 });
 
+test("D35 a point keeps its own name and gets its nearest named parent too, and a ref with a name gets no parent", async (t) => {
+  const docs = { top: linkDoc() };
+  const env = await bootTarget(t, docs, { top: root(node("link", { name: "Cart", backend: 10 }), node("img", { name: "cart icon", backend: 11 })) });
+
+  const point = await env.mods.target.readTarget(sessionOf(env), TAB, { backendNodeId: 11, point: true });
+  assert.deepEqual([point.name, point.parent], ["cart icon", { node: { node: 10 }, name: "Cart" }]);
+  const ref = await read(env, 11);
+  assert.equal(ref.name, "cart icon");
+  assert.equal("parent" in ref, false);
+});
+
 // A link page: "Cart" (e1, A 10 with a span 11), an A with no href (12) around a span (13), and a
 // span (16) in the shadow root (15) of a host (14) inside a FORM (17).
 function linkDoc(base?: string): FakeDoc {
@@ -162,7 +173,7 @@ test("the href of the node or of its nearest A parent is made absolute with the 
   const env = await bootTarget(t, docs, { top: linkTree() });
 
   const span = await read(env, 11);
-  assert.deepEqual(span, { node: { node: 11 }, named: { node: 10 }, name: "Cart", role: "link", href: `${BASE}cart?x=1#y`, frameUrl: PAGE_URL });
+  assert.deepEqual(span, { node: { node: 11 }, parent: { node: { node: 10 }, name: "Cart" }, name: "Cart", role: "link", href: `${BASE}cart?x=1#y`, frameUrl: PAGE_URL });
   assert.equal((await read(env, 10)).href, `${BASE}cart?x=1#y`, "the DOM href of the moment of the input wins over the row url");
   assert.equal((await read(env, 13)).href, undefined, "an A with no href is no link");
 
@@ -188,7 +199,7 @@ test("a node with no name up to the document takes no name, because the name of 
   const info = await read(env, 13);
 
   assert.equal(info.name, "");
-  assert.equal("named" in info, false);
+  assert.equal("parent" in info, false);
 });
 
 test("a name of an older document does not count: after a new loader id the stored tree gives no name", async (t) => {

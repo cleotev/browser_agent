@@ -17,16 +17,16 @@ import type { CdpSession } from "../cdp.js";
 import type { ToolCall } from "../dispatch.js";
 import { text } from "../dispatch.js";
 import { listsUnion } from "../lists.js";
-import type { NodeRef } from "../locate.js";
 import type { ErrorSource, ProtocolError } from "../proto.js";
 import type { Ask, KindRules } from "../prompts.js";
 import type { RuleMatch } from "../rules.js";
-import { declinedKey, matchRules, ruleOrder, targetUrl, topSource } from "../rules.js";
+import type { RuleLists } from "../rules.js";
+import { declinedKey, matchRules, matchedName, ruleOrder, targetUrl, topSource } from "../rules.js";
 import { siteKey } from "../site_key.js";
 import { STORAGE_KEYS, changeSession } from "../store.js";
 import { safetyOf } from "../tab_safety.js";
 import { readTab } from "../tab_read.js";
-import type { TargetInfo } from "../target.js";
+import type { TargetInfo, TargetNode } from "../target.js";
 import { readTarget } from "../target.js";
 import { cutValue } from "../tree.js";
 import { blockedError } from "./block.js";
@@ -88,16 +88,17 @@ function promptSite(url: string): string {
   }
 }
 
-// The fields of the view of #250 (prompt_kinds_view.ts, ProtectedView): the action, the name,
-// and the target (the host and the path), with `target_key`, the declined target that a decline
-// keeps. `show` stays in the extension: no field of a response holds a page string.
-function showOf(call: ToolCall, target: TargetInfo): Record<string, unknown> {
+// The fields of the view of #250 (prompt_kinds_view.ts, ProtectedView): the action, the name
+// (the one that matched a pattern, D35), and the target (the host and the path), with
+// `target_key`, the declined target that a decline keeps. `show` stays in the extension: no
+// field of a response holds a page string.
+function showOf(call: ToolCall, target: TargetInfo, lists: RuleLists): Record<string, unknown> {
   const url = targetUrl(target);
   const shown = url === undefined ? undefined : hostPath(url);
   const key = url === undefined ? null : declinedKey(url);
   return {
     action: call.tool === "act" ? text(call.args.action) : call.tool,
-    name: cutValue(target.name),
+    name: cutValue(matchedName(target, lists.names)),
     ...(shown === undefined ? {} : { target: shown }),
     ...(key === null ? {} : { target_key: key }),
   };
@@ -112,7 +113,7 @@ function showOf(call: ToolCall, target: TargetInfo): Record<string, unknown> {
 export async function protectedVerdict(
   session: CdpSession,
   call: ToolCall,
-  nodes: readonly NodeRef[],
+  nodes: readonly TargetNode[],
   keyRules?: KeyRules,
 ): Promise<Verdict> {
   const tabId = call.args.tab_id as number;
@@ -139,7 +140,7 @@ export async function protectedVerdict(
     rules: ruleOrder(matches),
     source: topSource(matches),
     site: promptSite((await readTab(tabId)).url ?? ""),
-    show: showOf(call, first),
+    show: showOf(call, first, lists),
   };
   return { ask };
 }

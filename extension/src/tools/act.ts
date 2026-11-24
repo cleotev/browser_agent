@@ -25,6 +25,7 @@ import { WHEEL_PAUSE_MS, aimPoint, aimRef, attributeOf, attributesOf, collapse, 
 import { newTabOf } from "../new_tab.js";
 import type { ItemState, ProtocolError } from "../proto.js";
 import type { QuietResult } from "../quiet.js";
+import type { TargetNode } from "../target.js";
 import { quietLimit, quietMark, quietWait, runSteps, withDialog } from "../quiet.js";
 import type { Shot } from "../tab_state.js";
 import { frameOf, frameSession, hasFrameSessions, shotOf, stateOf } from "../tab_state.js";
@@ -243,6 +244,12 @@ export async function actOn(
   return actResult(call, call.args.tab_id as number, quiet, method);
 }
 
+// The node of a target for the protected check: the hit node of a point is marked, so the
+// rules run on it and on its nearest parent with a name (D35).
+function checkedNode(target: Target, node: NodeRef): TargetNode {
+  return target.ref === undefined ? { ...node, point: true } : node;
+}
+
 // click, double_click, right_click, and hover (spec 17.3, Click, item 4): the path to
 // the hit-tested center, then `clicks` pairs of press and release. hover sends only
 // the path. A press gets the protected check after the aim, on the node there (the ref
@@ -255,7 +262,7 @@ function mouseAction(button: MouseButton, clicks: number): ActStep {
     const target = await targetOf(call, call.args);
     return actOn(session, call, async () => {
       const { at, node } = await target.aim(session);
-      if (clicks > 0) await protectedStep(session, call, [node]);
+      if (clicks > 0) await protectedStep(session, call, [checkedNode(target, node)]);
       await clickAt(session, tabId, at, { button, clicks, modifiers });
     });
   };
@@ -621,7 +628,7 @@ const dragAction: ActStep = async (session, call) => {
       if (from.ref === undefined) throw new ToolError(apartError());
       start = (await aimRef(session, tabId, from.ref, from.node!, { scroll: false, outOfView: apartError() })).at;
     }
-    await protectedStep(session, call, [source.node, end.node]);
+    await protectedStep(session, call, [checkedNode(from, source.node), checkedNode(to, end.node)]);
     await dragTo(session, tabId, start, end.at);
   });
 };

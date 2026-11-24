@@ -134,6 +134,18 @@ function formSource({ form }: TargetInfo, values: RuleLists["autocomplete"]): Er
   return best(entries, ({ value }) => tokens.has(value.toLowerCase()), ({ source }) => source);
 }
 
+// The names that the rule `pattern` reads: the name of the target, and the name of its nearest
+// named parent (D35).
+function namesOf({ name, parent }: TargetInfo): string[] {
+  return parent === undefined || parent.name === name ? [name] : [name, parent.name];
+}
+
+// The name of the prompt: the first name of the target that matches a pattern, else its name.
+export function matchedName(info: TargetInfo, names: RuleLists["names"]): string {
+  const patterns = patternsOf(names);
+  return namesOf(info).find((name) => patternSource(name, patterns) !== null) ?? info.name;
+}
+
 function sameKey(a: NodeKey, b: NodeKey): boolean {
   return a.node === b.node && a.frame === b.frame;
 }
@@ -145,7 +157,8 @@ export function targetUrl({ href, form }: TargetInfo): string | undefined {
 }
 
 // The rules that match a target, one entry for each rule with the highest source of its
-// entries, in the order of PROMPT_RULES. `sticky` is the sticky ids of the tab. Each stored
+// entries, in the order of PROMPT_RULES. `pattern` and `sticky` read the target and its named
+// parent (D35). `sticky` is the sticky ids of the tab. Each stored
 // tree puts a node whose name matches in the set, so the rule `sticky` counts only for a name
 // that no longer matches: it is the rule of a renamed node, and a "Buy now" of the last read
 // asks with `pattern` alone. It has the source builtin, because the set keeps no source. A
@@ -153,8 +166,11 @@ export function targetUrl({ href, form }: TargetInfo): string | undefined {
 // of a checkout form does not ask for that address (it asks for the page address by r_url when
 // the page is there).
 export function matchRules(info: TargetInfo, sticky: readonly NodeKey[], lists: RuleLists): RuleMatch[] {
-  const pattern = nameSource(info.name, lists.names);
-  const stuck = sticky.some((key) => sameKey(key, info.node) || (info.named !== undefined && sameKey(key, info.named)));
+  const patterns = patternsOf(lists.names);
+  const sources = namesOf(info).flatMap((name) => patternSource(name, patterns) ?? []);
+  const pattern = best(sources, () => true, (source) => source);
+  const keys = [info.node, ...(info.parent === undefined ? [] : [info.parent.node])];
+  const stuck = sticky.some((key) => keys.some((own) => sameKey(key, own)));
   const found: [PromptRule, ErrorSource | null][] = [
     ["pattern", pattern],
     ["sticky", pattern === null && stuck ? "builtin" : null],

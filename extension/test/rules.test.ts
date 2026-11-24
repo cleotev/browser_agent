@@ -5,14 +5,14 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { declinedKey, matchRules, nameSource, ruleOrder, targetUrl, topSource } from "../dist/rules.js";
+import { declinedKey, matchedName, matchRules, nameSource, ruleOrder, targetUrl, topSource } from "../dist/rules.js";
 
 const NO_LISTS = { names: [], autocomplete: [], paths: [] };
 const PAGE = "http://127.0.0.1:8765/m22/plain-a.html";
 
 type Info = {
   node?: { frame?: string; node: number };
-  named?: { frame?: string; node: number };
+  parent?: { node: { frame?: string; node: number }; name: string };
   name?: string;
   href?: string;
   form?: { action: string; autocomplete: string[]; submit: boolean; submits: number[] };
@@ -74,9 +74,20 @@ test("sticky: the node or its named parent is in the sticky ids, by frame and ba
   assert.deepEqual(rules({ name: "Continue" }, [{ node: 10 }]), ["sticky"]);
   assert.deepEqual(rules({ name: "Continue" }, [{ node: 11 }]), []);
   assert.deepEqual(rules({ name: "Continue" }, [{ frame: "F1", node: 10 }]), [], "another frame is another node");
-  assert.deepEqual(rules({ named: { node: 7 } }, [{ node: 7 }]), ["sticky"]);
+  assert.deepEqual(rules({ parent: { node: { node: 7 }, name: "Go" } }, [{ node: 7 }]), ["sticky"]);
   assert.deepEqual(matchRules(info({ name: "Continue" }), [{ node: 10 }], NO_LISTS), [{ rule: "sticky", source: "builtin" }]);
   assert.deepEqual(rules({ name: "Buy now" }, [{ node: 10 }]), ["pattern"], "a name that matches now asks with pattern alone");
+});
+
+test("D35 pattern reads the name of the target and of its nearest named parent, and the prompt shows the name that matched", () => {
+  const icon = { name: "cart icon", parent: { node: { node: 7 }, name: "Buy now" } };
+  assert.deepEqual(rules(icon), ["pattern"]);
+  assert.equal(matchedName(info(icon), []), "Buy now");
+  assert.equal(matchedName(info({ name: "Subscribe", parent: { node: { node: 7 }, name: "Buy now" } }), []), "Subscribe", "the own name first");
+  assert.equal(matchedName(info({ name: "Continue" }), []), "Continue", "no match keeps the name");
+  assert.deepEqual(rules({ name: "cart icon", parent: { node: { node: 7 }, name: "Shop" } }), []);
+  const lists = { ...NO_LISTS, names: [{ text: "cart icon", source: "organization" }] };
+  assert.deepEqual(matchRules(info(icon), [], lists), [{ rule: "pattern", source: "organization" }], "the best source of both names");
 });
 
 test("the rules come in the fixed order, once each, and the source is organization, then user, then builtin", () => {

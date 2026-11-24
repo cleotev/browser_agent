@@ -4081,6 +4081,20 @@ test("D35 a point on the span inside Buy now gives pattern, and a point on a nod
   assert.equal(presses(run).length, 2);
 });
 
+test("D35 a point on an icon with its own name inside Buy now gives pattern and shows Buy now", async (t) => {
+  const page = protectedPage();
+  page.docs.top.nodes.push({ backend: 13, box: [150, 104, 20, 20], name: "IMG" });
+  page.docs.top.nodes[1].kids!.push(13);
+  (page.trees.top as Shape).kids!.push(node("img", { name: "cart icon", backend: 13 }));
+  const run = await bootProtected(t, {}, page);
+
+  const icon = promptOf(await act(run, "icon", { action: "click", point: { x: 155, y: 110 } }));
+
+  assert.deepEqual(icon.rules, ["pattern"]);
+  assert.equal(records(run)[0].show.name, "Buy now");
+  assert.deepEqual(moves(run), []);
+});
+
 test("drag asks for a match at either end, and hover sends no DOMSnapshot.captureSnapshot and asks nothing", async (t) => {
   const run = await bootProtected(t, { row: DRAG_ROW });
 
