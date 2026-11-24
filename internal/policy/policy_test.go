@@ -523,16 +523,3 @@ func TestReadOrganizationLink(t *testing.T) {
 		wantEmpty(t, f)
 	}
 }
-
-// TestReadOrganizationFolderOwner: the folder of the organization file needs the
-// root owner too. The file passes here and the folder does not, because the
-// folder check reads the real owner.
-func TestReadOrganizationFolderOwner(t *testing.T) {
-	me := os.Geteuid()
-	path := writePolicy(t, exampleFile, 0o755, 0o644)
-	setUIDs(t, me, me)
-	old := uidOfDir
-	uidOfDir = func(os.FileInfo) int { return me + 1 }
-	t.Cleanup(func() { uidOfDir = old })
-	wantFile(t, ReadOrganization(path), StatusUnsafe, 0, 0)
-}

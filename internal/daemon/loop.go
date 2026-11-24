@@ -48,12 +48,15 @@ type callRecord struct {
 	// The prompt keys of the end line (spec 17.4, Audit). sendWithPrompt sets them:
 	// Rules of each prompt that the call met, in order, and Source, Answer, and Site
 	// of the last one. Joined is true for a call that took the outcome of a wait
-	// that another call opened.
-	Rules  []string
-	Source proto.ErrorSource
-	Answer string
-	Joined bool
-	Site   string
+	// that another call opened. prompts is the prompts behind them, for the next
+	// step of a call with two steps. The type_secret handler sets Site to the site
+	// of its secret.
+	Rules   []string
+	Source  proto.ErrorSource
+	Answer  string
+	Joined  bool
+	Site    string
+	prompts []proto.Grant
 
 	// Policy is the six policy values. Only a browser_status call has it: newRecord
 	// sets it, and the handler gives the same values in its result.

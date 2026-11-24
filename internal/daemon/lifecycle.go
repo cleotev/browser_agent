@@ -122,6 +122,10 @@ type Daemon struct {
 
 	prompts    map[runKey]*promptRun  // The prompts that calls wait on, by link and prompt id.
 	promptKeys map[callKey]*promptKey // The open prompt wait of each loop key, which a join takes.
+
+	// sent is each value of type_secret that the daemon sent, in memory only, for its
+	// life (ruling R7 (2)). It is in no file and no log, and it has no size limit.
+	sent map[string]struct{}
 }
 
 // Run starts the daemon, calls serve, and returns when serve returns or a signal
@@ -204,6 +208,7 @@ func newDaemon(ctx context.Context, cfg Config, t timings) *Daemon {
 		policy:     newPolicyState(policy.File{Status: policy.StatusNone}, policy.File{Status: policy.StatusNone}),
 		prompts:    make(map[runKey]*promptRun),
 		promptKeys: make(map[callKey]*promptKey),
+		sent:       make(map[string]struct{}),
 	}
 }
 

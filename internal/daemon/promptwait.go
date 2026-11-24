@@ -119,16 +119,25 @@ func promptHook(ctx context.Context) *promptKey {
 // each answer (ruling R14). A join takes the open wait of its loop key and does not
 // count for the loop breaker.
 func (d *Daemon) sendWithPrompt(ctx context.Context, req *mcp.CallToolRequest, send func(context.Context) Reply) toolOutcome {
+	return d.sendStep(ctx, req, promptKeyOf(callFrom(ctx), req), send)
+}
+
+// sendStep is sendWithPrompt with the loop key that a join matches. A handler that
+// makes two requests in one call, as type_secret does, gives each step its own key,
+// so a join of one step cannot take the send of the other. The prompts that the call
+// met in an earlier step stay on the record, so a grant of that step on a later
+// response is the same prompt and no kept answer, and the end line has each prompt
+// once.
+func (d *Daemon) sendStep(ctx context.Context, req *mcp.CallToolRequest, key callKey, send func(context.Context) Reply) toolOutcome {
 	rec := callFrom(ctx)
-	c := &promptCall{done: make(chan struct{})}
+	c := &promptCall{done: make(chan struct{}), facts: slices.Clone(rec.prompts), answer: rec.Answer}
 	defer d.leave(c)
-	key := promptKeyOf(rec, req)
 	if !d.join(key, c) {
 		w := &promptKey{key: key, send: send, sends: 1, calls: []*promptCall{c}}
 		c.wait = w
 		reply, waits := checkedReply(send(withPromptHook(ctx, w)))
 		if !waits {
-			rec.setPrompts(keptGrant(nil, "", reply.Envelope.Grant))
+			rec.setPrompts(keptGrant(rec.prompts, rec.Answer, reply.Envelope.Grant))
 			return toolOutcome{Reply: reply}
 		}
 	}
@@ -555,13 +564,15 @@ func keptGrant(facts []proto.Grant, answer string, g *proto.Grant) ([]proto.Gran
 // (spec 17.4, Stop, exit, and several prompts, item 3).
 func sameGrant(a, b proto.Grant) bool { return a.Kind == b.Kind && a.Site == b.Site }
 
-// setPrompts writes the prompt keys of the end line: the rules of each prompt in
-// order, and the source, the site, and the answer of the last one (D77). A call that
-// met no prompt and got no grant has none.
+// setPrompts writes the prompt keys of the end line from facts, each prompt that the
+// call met: the rules of each prompt in order, and the source, the site, and the
+// answer of the last one (D77). facts starts with the prompts of each earlier step
+// of the call (sendStep). A call that met no prompt and got no grant has none.
 func (r *callRecord) setPrompts(facts []proto.Grant, answer string) {
 	if len(facts) == 0 {
 		return
 	}
+	r.prompts, r.Rules = facts, nil
 	for _, f := range facts {
 		r.Rules = append(r.Rules, f.Rules...)
 	}

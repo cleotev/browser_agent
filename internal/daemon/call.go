@@ -86,6 +86,13 @@ func (d *Daemon) callTab(ctx context.Context, tab int, tool string, args any) Re
 	return d.request(ctx, tool, args, d.pickTab(tab))
 }
 
+// callTabInner is callTab for an inner request of the daemon, such as secret_site.
+// It has inner true at the root of its envelope, so the panel log of the extension
+// shows no row for it (spec 17.4, Secrets, item 3).
+func (d *Daemon) callTabInner(ctx context.Context, tab int, tool string, args any) Reply {
+	return d.requestWith(ctx, tool, args, d.pickTab(tab), new(true))
+}
+
 // pickTab returns the find function of route for a call on tab. Tab ids have meaning
 // only inside a link, so the blocked set is read after the pick. A refused pick uses
 // up no block, and a block on another link does not apply. A call cancelled during
@@ -108,11 +115,17 @@ func (d *Daemon) pickTab(tab int) linkFinder {
 
 // request builds a tool request and sends it with route.
 func (d *Daemon) request(ctx context.Context, tool string, args any, find linkFinder) Reply {
+	return d.requestWith(ctx, tool, args, find, nil)
+}
+
+// requestWith is request with inner at the root of the envelope. nil leaves it out.
+func (d *Daemon) requestWith(ctx context.Context, tool string, args any, find linkFinder, inner *bool) Reply {
 	id := newID()
 	e, err := proto.NewRequest(id, tool, args)
 	if err != nil {
 		return refused(id, badArgs(err))
 	}
+	e.Inner = inner
 	return d.route(ctx, e, find)
 }
 

@@ -99,6 +99,11 @@ func OrgPolicyPath() string {
 	return orgPolicyFile
 }
 
+// AccountsPath returns the secrets file of the user, which the daemon reads when the
+// config has no secrets_file (spec 17.4, Secrets, item 1). It returns the error of
+// ConfigDir.
+func AccountsPath() (string, error) { return child(ConfigDir, "accounts.md") }
+
 // AuditPath returns the audit log file. It returns the error of Home.
 func AuditPath() (string, error) { return child(StateDir, "audit.jsonl") }
 
