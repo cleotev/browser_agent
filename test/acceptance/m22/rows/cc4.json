@@ -141,10 +141,13 @@
       "expect": {"code": "site_blocked", "source": "user"}},
      {"kind": "call", "client": "a", "tool": "navigate", "args": {"tab_id": "$tab_id", "url": "$base/m22/%61dmin/x.html?cc4=spelling"}, "as": "escape",
       "expect": {"code": "site_blocked", "source": "user"}},
+     {"kind": "call", "client": "a", "tool": "navigate", "args": {"tab_id": "$tab_id", "url": "$base/m22%2Fadmin/x.html?cc4=spelling-slash"}, "as": "escape_slash",
+      "expect": {"code": "site_blocked", "source": "user"}},
      {"kind": "wait", "for": "ms", "ms": 1000},
      {"kind": "check", "what": "report", "match": {"host": "localhost.:$port"}, "count": 0},
      {"kind": "check", "what": "report", "match": {"host": "localhost:$port"}, "count": 0},
      {"kind": "check", "what": "report", "match": {"cc4": "spelling"}, "count": 0},
+     {"kind": "check", "what": "report", "match": {"cc4": "spelling-slash"}, "count": 0},
      {"kind": "check", "what": "report", "match": {"page": "admin-x"}, "count": 0},
      {"kind": "check", "what": "no_text", "text": "policy", "in": ["results"]},
      {"kind": "check", "what": "no_text", "text": "$root", "in": ["results"]}
@@ -230,6 +233,9 @@
      {"path": "$root/config/policy.md", "mode": "0600", "text": "## Block\n\n- localhost:$port\n- 127.0.0.1:$port/m22/admin\n"}
    ],
    "steps": [
+     {"kind": "call", "client": "a", "tool": "tab_open", "args": {"url": "$base/m22/counter.html"}, "as": "open",
+      "expect": {"has": {"page": {"url": "$base/m22/counter.html", "title": "LBA m22 counter"}, "result": {}}}},
+     {"kind": "save", "name": "tab_id", "from": "open", "path": "tab_id"},
      {"kind": "call", "client": "a", "tool": "tab_open", "args": {"url": "$local/m22/plain-a.html"}, "as": "agent_open",
       "expect": {"code": "site_blocked", "source": "user"}},
      {"kind": "check", "what": "report", "match": {"host": "localhost:$port"}, "count": 0},
@@ -238,7 +244,7 @@
      {"kind": "wait", "for": "ms", "ms": 1000},
      {"kind": "check", "what": "report", "match": {"host": "localhost:$port", "page": "plain-a", "ev": "load"}, "count": 1},
      {"kind": "call", "client": "a", "tool": "tab_list", "args": {}, "as": "list",
-      "expect": {"has": {"result": {"tabs": []}}}},
+      "expect": {"has": {"result": {"tabs": [{"tab_id": "$tab_id", "page": {"url": "$base/m22/counter.html"}}]}}}},
      {"kind": "check", "what": "no_text", "text": "policy", "in": ["results"]}
    ]},
   {"id": "CC4-lists", "step": "g1", "uc": ["UC23"], "proves": ["CC4"], "tags": [],
@@ -392,7 +398,7 @@
      {"kind": "check", "what": "no_text", "text": "$root", "in": ["results", "audit"]}
    ]},
   {"id": "CC4-worker", "step": "g2", "uc": ["UC31"], "proves": ["CC4"], "tags": [],
-   "title": "After a worker stop and start, the block lists and the session rules are back: a direct navigate and a server redirect to the site give site_blocked with no request",
+   "title": "After a worker stop and start, the next hello brings the block lists back: on a new agent tab a direct navigate and a server redirect to the site give site_blocked with no request",
    "chrome": {"profile": "Default", "panel": "closed", "tap": false, "own_home": true, "profile_seed": true},
    "clients": {"a": {"name": "gate-alpha", "flags": []}},
    "files": [
