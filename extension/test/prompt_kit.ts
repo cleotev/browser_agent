@@ -67,12 +67,11 @@ export const TAB_DECLINED = {
   source: "user",
 };
 
-// The test kinds, with the answer rules of plan 5.1: each protected and tab_add allow is a
-// grant, and download has no declined error and stays at client_gone. The kind site is the
-// real one, which worker.ts registers after these (#252).
+// The test kinds, with the answer rules of plan 5.1: each tab_add allow is a grant, and
+// download has no declined error and stays at client_gone. The kinds site and protected are the
+// real ones, which worker.ts registers after these (#252, #255).
 export function testKinds(): Record<string, object> {
   return {
-    protected: { declined: () => PROTECTED_DECLINED, grants: () => true },
     tab_add: { declined: () => TAB_DECLINED, grants: () => true },
     download: { keepAtClientGone: true },
   };

@@ -6,6 +6,7 @@
 
 import { type CdpSession, withCall } from "../cdp.js";
 import { refuseLanded } from "../checks/block.js";
+import { protectedStep } from "../checks/pipeline.js";
 import type { ToolCall, ToolHandler } from "../dispatch.js";
 import { dialogOpenError, ToolError } from "../dispatch.js";
 import { clickAt } from "../input.js";
@@ -81,16 +82,19 @@ function directOnMissed(thrown: unknown): false {
 
 // The link_click path (spec 18, item 9.2, and 17.3, Order in the extension, and its
 // record of #137). The target check sends no input. Then focus emulation, the click
-// steps of #131, and the quiet wait. True when the tab then shows the target, after its
-// load, so `status` stays complete. False, or a Missed click, sends the call on to
-// direct: a target that loads elsewhere, a click that did not go out, a tab that the
-// click opened (spec 17.3, New tabs), or another URL after the wait. A dialog ends the
-// call with dialog_open (spec 17.3, Dialogs, item 8), and nothing loads after it.
+// steps of #131 with the protected check after the aim (spec 17.4, Protected actions), and
+// the quiet wait. True when the tab then shows the target, after its load, so `status`
+// stays complete. False, or a Missed click, sends the call on to direct: a target that
+// loads elsewhere, a click that did not go out, a tab that the click opened (spec 17.3, New
+// tabs), or another URL after the wait. A dialog ends the call with dialog_open (spec 17.3,
+// Dialogs, item 8), and nothing loads after it. A `protected` prompt or a site_blocked of
+// the protected check ends the call too: it is not a Missed click, so nothing loads direct.
 async function clickLink(session: CdpSession, call: ToolCall, link: Link, target: string): Promise<boolean> {
   const tabId = call.args.tab_id as number;
   if (!staysInTab(await describe(session, tabId, link.node).catch(missedClick))) return false;
   const { quiet } = await runSteps(session, call, async () => {
     const { at } = await aimRef(session, tabId, link.ref, link.node).catch(missedClick);
+    await protectedStep(session, call, [link.node]);
     await clickAt(session, tabId, at);
   });
   if (quiet.dialog !== undefined) throw await dialogOpenError(call, tabId, quiet.dialog);

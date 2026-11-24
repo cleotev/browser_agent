@@ -186,6 +186,25 @@ test("a ring key write does not repaint", async (t) => {
   assert.equal(log.length, painted);
 });
 
+// #255 writes the sticky ids at each stored tree, and no surface reads them, so such a write
+// does not repaint, while a write of the state of a tab does (#254).
+test("a tab_safety write of sticky ids only does not repaint, and a write of the state of a tab does", async (t) => {
+  const env = await bootBadge(t);
+  const { log } = env.chrome.action;
+  const painted = log.length;
+
+  await env.mods.tabSafety.addSticky(TAB, { node: 10 });
+  await env.mods.tabSafety.addSticky(TAB, { frame: "F1", node: 11 });
+  await flush();
+  assert.ok("tab_safety" in env.chrome.storage.session.data, "the sticky ids were written");
+  assert.equal(log.length, painted);
+
+  await env.mods.tabSafety.setState(TAB, "user");
+  await flush();
+  assert.ok(log.length > painted);
+  assert.equal(env.chrome.action.text, "!");
+});
+
 test("a failed read logs and the next change paints", async (t) => {
   const env = await bootBadge(t);
   const { chrome } = env;

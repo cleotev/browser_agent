@@ -1,5 +1,7 @@
 // A chain for paints from stored state, for the badge and the pages.
 
+import { shownChange } from "./store.js";
+
 // A whole paint takes one turn on this chain, so a stale paint only runs before a
 // newer one, and the last paint reads the final state. A paint that has not started
 // reads that state too, so a burst of writes, as when a window closes, queues one.
@@ -29,7 +31,7 @@ export function paintOnChange(
 ): Promise<void> {
   const repaint = coalesced(paint);
   const on = (watched: readonly string[]) => (changes: Record<string, unknown>) => {
-    if (watched.some((key) => key in changes)) void repaint();
+    if (shownChange(changes, watched)) void repaint();
   };
   chrome.storage.session.onChanged.addListener(on(keys));
   if (localKeys.length > 0) chrome.storage.local.onChanged.addListener(on(localKeys));

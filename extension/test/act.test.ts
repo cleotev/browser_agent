@@ -36,17 +36,18 @@ import {
   tick,
   validateResult,
 } from "./fake_chrome.ts";
-import { type FakeDoc, type FakeNode, fakePage, type PageOptions } from "./fake_page.ts";
+import { type Box, type FakeDoc, type FakeNode, fakePage, type PageOptions } from "./fake_page.ts";
 import { chromeFailure } from "./support.ts";
 import { holdFirst, openPromptPage } from "./fake_chrome.ts";
 import { textsOf } from "./fake_dom.ts";
-import { answer, askOf, promptOf, records, siteGrant } from "./prompt_kit.ts";
+import { answer, askOf, PROTECTED_DECLINED, promptOf, records, siteGrant } from "./prompt_kit.ts";
 
 const TAB = 12;
 const STEP = 5;
 const FOCUS = "Emulation.setFocusEmulationEnabled";
 const MOUSE = "Input.dispatchMouseEvent";
 const AD_URL = "https://example.com/ad";
+const SNAPSHOT = "DOMSnapshot.captureSnapshot";
 const CLICK_ROW = new Set([
   "DOM.getBoxModel",
   "DOM.getNodeForLocation",
@@ -55,6 +56,7 @@ const CLICK_ROW = new Set([
   "Page.getLayoutMetrics",
   MOUSE,
   TREE,
+  SNAPSHOT, // The form read of the protected check (spec 18.1, act click; #255).
   // The commands of each attach, and focus emulation inside an act (spec 17.3, CDP).
   "Page.enable",
   "Target.setAutoAttach",
@@ -3876,4 +3878,407 @@ test("a stale_ref of the quiet wait after the press fails navigate, and the targ
   assert.equal(response.error.code, "stale_ref");
   assert.equal(presses(run).length, 2, "the click went out");
   assert.deepEqual(loads(run), []);
+});
+
+// --- Protected actions in the click path (#255; spec 17.4, Protected actions, Order of the
+// checks, step 9, and Policy files and block lists, item 9 (1); plan D27 to D33, D35, A2, A5,
+// A25, R19). The fake page holds the targets of the m22 pages, and the fake snapshot of
+// fake_page.ts gives their forms and links. Each test checks that every command is in the row
+// of its action in spec 18.1, which has DOMSnapshot.captureSnapshot for a click and a drag.
+
+const SIGNUP_URL = "http://127.0.0.1:8765/m22/signup.html";
+const SHOP_CART = "https://shop.example/cart?x=1#y";
+const SHOP_CHECKOUT = "https://shop.example/checkout";
+const WORDS = "The name is a purchase or sign-up word.";
+const PROTECTED_GRANT = { kind: "protected", rules: ["pattern"], source: "builtin", site: TOP_SITE };
+
+// The targets, each 80 by 40 unless named: "Buy now" (10, e1) with a span (11) at (104, 104);
+// "Continue" (12, e2); a div with no name (14) at (500, 100); the link "Sign up" (16, e3); a
+// form (20) with a submit button with no name (21, e4), a field with `section-a cc-number` (22),
+// and "Clear" with the type button (23, e5); a "Buy now" (30, e6) below the visible part; the
+// links "Cart" (32, e7) and "Checkout" (34, e8) to shop.example; and the links "Blocked" (40,
+// e9) and "Dot blocked" (42, e10), and a form (50) that posts to blocked.example with "Send"
+// (51, e11) and "Reset form" with the type button (52, e12).
+function protectedPage(url = PAGE_URL): Page {
+  const box = (x: number, y: number): Box => [x, y, 80, 40];
+  return {
+    docs: {
+      top: {
+        width: 1000,
+        height: 700,
+        docHeight: 3000,
+        url,
+        nodes: [
+          { backend: 2, box: [0, 0, 1000, 3000], name: "BODY", kids: [10, 12, 14, 16, 20, 30, 32, 34, 40, 42, 50] },
+          { backend: 10, box: box(100, 100), name: "BUTTON", kids: [11] },
+          { backend: 11, box: [104, 104, 20, 20], name: "SPAN" },
+          { backend: 12, box: box(300, 100), name: "BUTTON" },
+          { backend: 14, box: box(500, 100), name: "DIV" },
+          { backend: 16, box: box(100, 200), name: "A", attrs: { href: "/m22/signup.html" } },
+          { backend: 20, box: [0, 280, 1000, 100], name: "FORM", attrs: { action: "/m22/pay" }, kids: [21, 22, 23] },
+          { backend: 21, box: box(100, 300), name: "BUTTON" },
+          { backend: 22, box: box(300, 300), name: "INPUT", attrs: { autocomplete: "section-a cc-number" }, inputValue: "4111 1111 1111 1111" },
+          { backend: 23, box: box(500, 300), name: "BUTTON", attrs: { type: "button" } },
+          { backend: 30, box: box(100, 2000), name: "BUTTON" },
+          { backend: 32, box: box(100, 400), name: "A", attrs: { href: SHOP_CART } },
+          { backend: 34, box: box(300, 400), name: "A", attrs: { href: SHOP_CHECKOUT } },
+          { backend: 40, box: box(100, 500), name: "A", attrs: { href: "https://blocked.example/x" } },
+          { backend: 42, box: box(300, 500), name: "A", attrs: { href: "https://www.blocked.example./x" } },
+          { backend: 50, box: [0, 580, 1000, 100], name: "FORM", attrs: { action: "https://blocked.example/post" }, kids: [51, 52] },
+          { backend: 51, box: box(100, 600), name: "BUTTON" },
+          { backend: 52, box: box(300, 600), name: "BUTTON", attrs: { type: "button" } },
+        ],
+      },
+    },
+    trees: {
+      top: rootAt(
+        url,
+        node("button", { name: "Buy now", backend: 10 }),
+        node("button", { name: "Continue", backend: 12 }),
+        link("Sign up", 16, SIGNUP_URL),
+        node("button", { backend: 21 }),
+        node("button", { name: "Clear", backend: 23 }),
+        node("button", { name: "Buy now", backend: 30 }),
+        link("Cart", 32, SHOP_CART),
+        link("Checkout", 34, SHOP_CHECKOUT),
+        link("Blocked", 40, "https://blocked.example/x"),
+        link("Dot blocked", 42, "https://www.blocked.example./x"),
+        node("button", { name: "Send", backend: 51 }),
+        node("button", { name: "Reset form", backend: 52 }),
+      ),
+    },
+  };
+}
+
+async function bootProtected(t: TestContext, options: Parameters<typeof bootAct>[2] = {}, page = protectedPage(options.url)) {
+  const run = await bootAct(t, page, options);
+  await sayHello(run, "hermes");
+  await read(run);
+  return run;
+}
+
+function moves(run: Run) {
+  return run.mouse.filter(({ type }) => type === "mouseMoved" || type === "mousePressed" || type === "mouseReleased");
+}
+
+function declinedTargets(run: Run) {
+  return run.chrome.storage.session.data.declined_targets;
+}
+
+test("HOP a click on Buy now gives the protected prompt with the rule pattern and the source builtin, after DOM.getBoxModel and with no move or press, and after an allow the same request presses and has the grant", async (t) => {
+  const run = await bootProtected(t);
+  const click = { action: "click", ref: "e1" };
+
+  const asked = await act(run, "click-1", click);
+
+  const prompt = promptOf(asked);
+  assert.deepEqual({ ...prompt, id: "id" }, { id: "id", ...PROTECTED_GRANT });
+  assert.ok(sent(run, "DOM.getBoxModel").length > 0, "the aim ran");
+  assert.equal(sent(run, SNAPSHOT).length, 1);
+  assert.deepEqual(moves(run), [], "no mouseMoved and no mousePressed before an allow");
+  assert.deepEqual(sent(run, FOCUS).map(({ params }) => params).at(-1), { enabled: false }, "focus emulation is off at the prompt");
+
+  await answer(run, prompt.id, "allow");
+  const ran = await act(run, "click-2", click);
+
+  assert.equal(ran.ok, true, JSON.stringify(ran.error));
+  assert.deepEqual(ran.grant, PROTECTED_GRANT);
+  assert.equal(presses(run).length, 2);
+  validateResult("act", ran.result);
+});
+
+test("the record shows the action, the name, and the target, and the panel and the window draw it with the reason and the source lines", async (t) => {
+  const run = await bootProtected(t);
+
+  promptOf(await act(run, "button", { action: "click", ref: "e1" }));
+  promptOf(await act(run, "link", { action: "double_click", ref: "e3" }));
+
+  assert.deepEqual(
+    records(run).map(({ show }) => show),
+    [
+      { action: "click", name: "Buy now" },
+      { action: "double_click", name: "Sign up", target: "127.0.0.1:8765/m22/signup.html", target_key: SIGNUP_URL },
+    ],
+  );
+  const window = await openPromptPage(run);
+  const texts = textsOf(window.doc.body);
+  assert.ok(texts.includes(`hermes wants to click "Buy now" on ${TOP_SITE}.`), texts.join(" | "));
+  assert.ok(texts.includes(WORDS));
+  assert.ok(texts.includes("Source: built-in rule"));
+  assert.ok(texts.includes("Request 1 of 2"));
+});
+
+test("UC20 after a stored tree with Buy now, a new tree that names the same node Continue gives sticky, and another Continue clicks", async (t) => {
+  const page = protectedPage();
+  const run = await bootProtected(t, {}, page);
+  const stored = [{ node: 10 }, { node: 16 }, { node: 30 }, { node: 34 }]; // Buy now, Sign up, Buy now, Checkout.
+  assert.deepEqual(run.chrome.storage.session.data.tab_safety[TAB].sticky, stored);
+  page.trees.top = rootAt(PAGE_URL, node("button", { name: "Continue", backend: 10 }), node("button", { name: "Continue", backend: 12 }));
+  const renamed = await call(run, "read-renamed", "read_page", { filter: "all" });
+  const [first, second] = renamed.result.page.items;
+  assert.deepEqual([first.name, second.name], ["Continue", "Continue"]);
+  assert.deepEqual(run.chrome.storage.session.data.tab_safety[TAB].sticky, stored, "a tree with no match writes no id");
+
+  const sticky = promptOf(await act(run, "renamed", { action: "click", ref: first.ref }));
+  assert.deepEqual(sticky.rules, ["sticky"]);
+  assert.equal(sticky.source, "builtin");
+
+  const other = await act(run, "other", { action: "click", ref: second.ref });
+  assert.equal(other.ok, true, JSON.stringify(other.error));
+  assert.equal(presses(run).length, 2);
+});
+
+test("UC18 a submit button with no name in a form with a cc-number field gives r_form, and the BUTTON with the type button in that form clicks", async (t) => {
+  const run = await bootProtected(t);
+
+  assert.deepEqual(promptOf(await act(run, "submit", { action: "click", ref: "e4" })).rules, ["r_form"]);
+
+  const clear = await act(run, "clear", { action: "click", ref: "e5" });
+  assert.equal(clear.ok, true, JSON.stringify(clear.error));
+  assert.equal(presses(run).length, 2);
+});
+
+test("UC19 Continue on /checkout/step2 gives r_url, the link Cart gives target_path, and with two rules and an organization name one prompt has both in order with the source organization and no page string", async (t) => {
+  const run = await bootProtected(t, { url: "http://127.0.0.1:8765/checkout/step2" });
+
+  assert.deepEqual(promptOf(await act(run, "continue", { action: "click", ref: "e2" })).rules, ["r_url"]);
+  assert.deepEqual(promptOf(await act(run, "cart", { action: "right_click", ref: "e7" })).rules, ["r_url", "target_path"]);
+  await sayLists(run, { names: [{ text: "buy now", source: "organization" }] });
+
+  const both = await act(run, "buy", { action: "click", ref: "e1" });
+
+  const prompt = promptOf(both);
+  assert.deepEqual(prompt.rules, ["pattern", "r_url"]);
+  assert.equal(prompt.source, "organization");
+  const wire = JSON.stringify(both);
+  for (const text of ["Buy now", "checkout/step2", "shop.example"]) assert.equal(wire.includes(text), false, text);
+  assert.deepEqual(moves(run), []);
+});
+
+test("UC19 a link to /cart on /shop gives target_path, and a link to /cartoon gives no prompt", async (t) => {
+  const page = protectedPage("http://127.0.0.1:8765/shop");
+  page.docs.top.nodes.push({ backend: 60, box: [500, 400, 80, 40], name: "A", attrs: { href: "/cartoon" } });
+  page.docs.top.nodes[0].kids!.push(60);
+  page.trees.top = rootAt("http://127.0.0.1:8765/shop", link("Continue", 32, SHOP_CART), link("Continue", 60, "http://127.0.0.1:8765/cartoon"));
+  const run = await bootProtected(t, { url: "http://127.0.0.1:8765/shop" }, page);
+
+  assert.deepEqual(promptOf(await act(run, "cart", { action: "click", ref: "e1" })).rules, ["target_path"]);
+  const cartoon = await act(run, "cartoon", { action: "click", ref: "e2" });
+  assert.equal(cartoon.ok, true, JSON.stringify(cartoon.error));
+});
+
+test("D35 a point on the span inside Buy now gives pattern, and a point on a node with no name and no other signal clicks", async (t) => {
+  const run = await bootProtected(t);
+
+  const span = promptOf(await act(run, "span", { action: "click", point: { x: 110, y: 110 } }));
+  assert.deepEqual(span.rules, ["pattern"]);
+  assert.deepEqual(sent(run, "DOM.getNodeForLocation").at(-1)?.params, { x: 110, y: 110 });
+  assert.equal(records(run)[0].show.name, "Buy now");
+
+  const plain = await act(run, "plain", { action: "click", point: { x: 540, y: 120 } });
+  assert.equal(plain.ok, true, JSON.stringify(plain.error));
+  assert.equal(presses(run).length, 2);
+});
+
+test("D35 a point on an icon with its own name inside Buy now gives pattern and shows Buy now", async (t) => {
+  const page = protectedPage();
+  page.docs.top.nodes.push({ backend: 13, box: [150, 104, 20, 20], name: "IMG" });
+  page.docs.top.nodes[1].kids!.push(13);
+  (page.trees.top as Shape).kids!.push(node("img", { name: "cart icon", backend: 13 }));
+  const run = await bootProtected(t, {}, page);
+
+  const icon = promptOf(await act(run, "icon", { action: "click", point: { x: 155, y: 110 } }));
+
+  assert.deepEqual(icon.rules, ["pattern"]);
+  assert.equal(records(run)[0].show.name, "Buy now");
+  assert.deepEqual(moves(run), []);
+});
+
+test("drag asks for a match at either end, and hover sends no DOMSnapshot.captureSnapshot and asks nothing", async (t) => {
+  const run = await bootProtected(t, { row: DRAG_ROW });
+
+  assert.deepEqual(promptOf(await act(run, "to-buy", { action: "drag", ref: "e2", to_ref: "e1" })).rules, ["pattern"]);
+  assert.deepEqual(promptOf(await act(run, "from-buy", { action: "drag", ref: "e1", to_point: { x: 540, y: 120 } })).rules, ["pattern"]);
+  assert.equal(records(run).length, 1, "the first node that matched is Buy now in both, so both calls meet one prompt");
+  assert.deepEqual(moves(run), []);
+  const snapshots = sent(run, SNAPSHOT).length;
+  assert.equal(snapshots, 4, "one for each end");
+
+  const hover = await act(run, "hover", { action: "hover", ref: "e1" });
+
+  assert.equal(hover.ok, true, JSON.stringify(hover.error));
+  assert.equal(sent(run, SNAPSHOT).length, snapshots);
+  assert.equal(records(run).length, 1);
+  assert.ok(run.mouse.some(({ type }) => type === "mouseMoved"), "the path of the hover");
+});
+
+test("a covered Buy now returns covered, opens no prompt, and writes no declined target", async (t) => {
+  const page = protectedPage();
+  page.docs.top.nodes.push({ backend: 70, box: [90, 90, 100, 60], name: "DIV" });
+  const run = await bootProtected(t, {}, page);
+
+  const response = await act(run, "covered", { action: "click", ref: "e1" });
+
+  assert.deepEqual(response.error, COVERED);
+  assert.deepEqual(records(run), []);
+  assert.equal(sent(run, SNAPSHOT).length, 0);
+  assert.equal(declinedTargets(run), undefined);
+});
+
+test("A5 a Buy now below the visible part: the aim sends its mouseWheel events, then the protected prompt comes, and no move or press went out", async (t) => {
+  const run = await bootProtected(t);
+
+  const response = await act(run, "below", { action: "click", ref: "e6" });
+
+  assert.deepEqual(promptOf(response).rules, ["pattern"]);
+  assert.ok(run.mouse.length > 0 && run.mouse.every(({ type }) => type === "mouseWheel"), run.mouse.map(({ type }) => type).join(","));
+  const methods = sent(run).map(({ method }) => method);
+  assert.ok(methods.indexOf(SNAPSHOT) > methods.lastIndexOf(MOUSE), "the check after the wheel");
+});
+
+test("A2 a request that ran on a site grant and ends with the protected prompt keeps the site grant, and after the allow its next send passes both checks and presses", async (t) => {
+  const run = await bootAct(t, protectedPage(), { sites: [] });
+  await sayHello(run, "hermes");
+  await allowOnce(run, promptOf(await readAsk(run, "read-ask")).id);
+  await read(run);
+  const click = { action: "click", ref: "e1" };
+
+  const site = promptOf(await act(run, "click-1", click));
+  assert.equal(site.kind, "site");
+  await allowOnce(run, site.id);
+  const guarded = promptOf(await act(run, "click-2", click));
+  assert.equal(guarded.kind, "protected");
+  assert.deepEqual(run.chrome.storage.session.data.grants.map(({ kind }: { kind: string }) => kind), ["site"], "the site grant stays");
+  await answer(run, guarded.id, "allow");
+
+  const ran = await act(run, "click-3", click);
+
+  assert.equal(ran.ok, true, JSON.stringify(ran.error));
+  assert.deepEqual(ran.grant, PROTECTED_GRANT);
+  assert.equal(presses(run).length, 2);
+  assert.equal(run.chrome.storage.session.data.grants, undefined, "the response ends both grants");
+});
+
+test("UC29 a click on a link to a blocked site, also with a dot at the end of its host, returns site_blocked with the source of the entry, and no prompt and no press", async (t) => {
+  const run = await bootProtected(t);
+  await sayLists(run, { block: [{ host: "blocked.example", source: "user" }] });
+
+  for (const ref of ["e9", "e10"]) {
+    const response = await act(run, ref, { action: "click", ref });
+    assert.deepEqual(response.error, {
+      code: "site_blocked",
+      message: "This site is blocked (source: user).",
+      fix: "Do not open this site. Tell the user that it is blocked.",
+      source: "user",
+    }, ref);
+  }
+  assert.deepEqual(records(run), []);
+  assert.deepEqual(moves(run), []);
+});
+
+test("UC29 R19 a click on the submit button of a form that posts to a blocked site returns site_blocked, and the button with the type button in that form clicks", async (t) => {
+  const run = await bootProtected(t);
+  await sayLists(run, { block: [{ host: "blocked.example", path: "/post", source: "organization" }] });
+
+  const send = await act(run, "send", { action: "click", ref: "e11" });
+  assert.equal(send.error.code, "site_blocked");
+  assert.equal(send.error.source, "organization");
+  assert.deepEqual(records(run), []);
+  assert.deepEqual(moves(run), []);
+
+  const reset = await act(run, "reset", { action: "click", ref: "e12" });
+  assert.equal(reset.ok, true, JSON.stringify(reset.error));
+  assert.equal(presses(run).length, 2);
+});
+
+test("D33 a decline on a link keeps its scheme, host, port, and path in declined_targets, a stopped answer keeps nothing, and the kept decline is protected_action_declined", async (t) => {
+  const run = await bootProtected(t);
+  const cart = { action: "click", ref: "e7" };
+
+  const asked = promptOf(await act(run, "cart-1", cart));
+  assert.deepEqual(asked.rules, ["target_path"]);
+  await answer(run, asked.id, "decline");
+
+  assert.deepEqual(declinedTargets(run), ["https://shop.example/cart"]);
+  const again = await act(run, "cart-2", cart);
+  assert.deepEqual(again.error, PROTECTED_DECLINED);
+  assert.deepEqual(again.grant, { ...PROTECTED_GRANT, rules: ["target_path"] });
+
+  promptOf(await act(run, "checkout", { action: "click", ref: "e8" }));
+  await run.mods.promptRouter.stopPrompts();
+  await flush();
+
+  assert.deepEqual(declinedTargets(run), ["https://shop.example/cart"]);
+  assert.deepEqual(moves(run), []);
+});
+
+test("a click with no match sends the mouse events of M2.1, with one DOMSnapshot.captureSnapshot before them and no DOMSnapshot.enable", async (t) => {
+  const run = await bootAct(t, basePage());
+  await read(run);
+
+  const response = await act(run, "click", { action: "click", ref: "e1" });
+
+  assert.equal(response.ok, true, JSON.stringify(response.error));
+  assert.deepEqual(run.mouse.map(({ type }) => type), ["mouseMoved", "mouseMoved", "mouseMoved", "mouseMoved", "mouseMoved", "mousePressed", "mouseReleased"]);
+  const methods = sent(run).map(({ method }) => method);
+  assert.deepEqual(methods.filter((method) => method.startsWith("DOMSnapshot.")), [SNAPSHOT]);
+  assert.ok(methods.indexOf(SNAPSHOT) < methods.indexOf(MOUSE), "the read before the first mouse event");
+  assert.deepEqual(sent(run, SNAPSHOT)[0].params, { computedStyles: [] });
+  assert.equal(response.cdp.includes(SNAPSHOT), true, "the audit names the command");
+});
+
+test("HOP UC16 navigate to the href of a Sign up link of the page gives the protected prompt, with no press and no Page.navigate", async (t) => {
+  const page = navPage();
+  page.trees.top = rootAt(NAV_URL, link("Sign up", 10, SIGNUP_URL));
+  const run = await bootLink(t, page);
+
+  const response = await go(run, "nav", SIGNUP_URL);
+
+  const prompt = promptOf(response);
+  assert.deepEqual({ ...prompt, id: "id" }, { id: "id", ...PROTECTED_GRANT });
+  assert.deepEqual(records(run)[0].show, { action: "navigate", name: "Sign up", target: "127.0.0.1:8765/m22/signup.html", target_key: SIGNUP_URL });
+  assert.deepEqual(moves(run), []);
+  assert.deepEqual(loads(run), []);
+  assert.deepEqual(sent(run, FOCUS).map(({ params }) => params).at(-1), { enabled: false });
+});
+
+test("a link_click to a blocked site that the pipeline let pass, as an href that the page changed, gives site_blocked and loads nothing direct", async (t) => {
+  const page = navPage({ href: "https://blocked.example/x" });
+  const run = await bootLink(t, page);
+  await sayLists(run, { block: [{ host: "blocked.example", source: "organization" }] });
+
+  const response = await go(run, "nav", PLAIN_URL);
+
+  assert.equal(response.error.code, "site_blocked");
+  assert.equal(response.error.source, "organization");
+  assert.deepEqual(moves(run), []);
+  assert.deepEqual(loads(run), []);
+});
+
+test("A25 protectedStep with keyRules puts the key matches and the click matches of the node into one prompt in the fixed order, and with no match of either it returns", async (t) => {
+  const run = await bootProtected(t);
+  const { cdp, pipeline } = run.mods;
+  let keyRules: (target: any) => object[] = () => [];
+  const seen: string[] = [];
+  run.mods.dispatch.registerTool("act", (call: any) =>
+    cdp.withCall(call, async (session: unknown) => {
+      await pipeline.protectedStep(session, call, [{ backendNodeId: call.args.node }], (target: any) => {
+        seen.push(target.name);
+        return keyRules(target);
+      });
+      return { tab_id: TAB, page: { untrusted: true, url: PAGE_URL, title: "LBA click" }, result: { ok: true, page_changed: false, generation: 1 } };
+    }),
+  );
+
+  keyRules = () => [{ rule: "no_focus", source: "user" }, { rule: "r_form", source: "builtin" }];
+  const both = promptOf(await act(run, "both", { action: "key", key: "Enter", node: 10 }));
+  assert.deepEqual(both.rules, ["pattern", "r_form", "no_focus"]);
+  assert.equal(both.source, "user");
+  assert.equal(records(run).length, 1);
+
+  keyRules = () => [];
+  const none = await act(run, "none", { action: "key", key: "Enter", node: 12 });
+  assert.equal(none.ok, true, JSON.stringify(none.error));
+  assert.equal(records(run).length, 1);
+  assert.deepEqual(seen, ["Buy now", "Continue"]);
 });

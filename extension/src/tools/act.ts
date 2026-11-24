@@ -2,7 +2,8 @@
 // wait, and Results, item 3). The checks of the pipeline ran the owner check, the dialog
 // state, the guard of the top page, and the site permission of the top site. Here come the
 // ref, the guard and the site permission of its frame (spec 17.4, Site permission, item 5),
-// focus emulation around the steps and the quiet wait, and the result. This build has
+// focus emulation around the steps and the quiet wait, the protected check of a press after
+// the aim (spec 17.4, Protected actions; #255), and the result. This build has
 // the mouse actions, type and key (#133), scroll, select, and drag (#134), and dialog.
 // A dialog ends every action at once (spec 17.3, Dialogs).
 
@@ -10,7 +11,7 @@ import type { CdpSession } from "../cdp.js";
 import { withCall } from "../cdp.js";
 import { detachedError, isNoDialog, noDialogError, staleSessionError } from "../cdp_errors.js";
 import { refuseLanded } from "../checks/block.js";
-import { need } from "../checks/pipeline.js";
+import { need, protectedStep } from "../checks/pipeline.js";
 import { frameSite, landedOk, passes } from "../checks/site.js";
 import { dialogClosed, dialogOf, keepReply, raceDialog, takeReply } from "../dialog.js";
 import type { ToolCall, ToolHandler } from "../dispatch.js";
@@ -24,6 +25,7 @@ import { WHEEL_PAUSE_MS, aimPoint, aimRef, attributeOf, attributesOf, collapse, 
 import { newTabOf } from "../new_tab.js";
 import type { ItemState, ProtocolError } from "../proto.js";
 import type { QuietResult } from "../quiet.js";
+import type { TargetNode } from "../target.js";
 import { quietLimit, quietMark, quietWait, runSteps, withDialog } from "../quiet.js";
 import type { Shot } from "../tab_state.js";
 import { frameOf, frameSession, hasFrameSessions, shotOf, stateOf } from "../tab_state.js";
@@ -45,10 +47,7 @@ export type ActStep = (session: CdpSession, call: ToolCall) => Promise<ActBody>;
 // type-ahead, so `script` never comes (the record of #134).
 type ActMethod = "fallback" | "keys";
 
-// The page point of a target, found inside focus emulation.
-export type Aim = (session: CdpSession) => Promise<Point>;
-
-// A target after the checks that send nothing (aimOf). A ref has its node, role, and
+// A target after the checks that send nothing (targetOf). A ref has its node, role, and
 // states from the tree, and a point has none of them. `aim` runs inside focus emulation
 // and gives the page point and the node there: the ref node, or the node of the hit
 // test of a point. `moved` is true when the aim scrolled the page.
@@ -57,7 +56,7 @@ interface Target {
   role?: string;
   state?: readonly ItemState[];
   node?: NodeRef;
-  aim(session: CdpSession): Promise<{ at: Point; node: NodeRef; moved: boolean }>;
+  aim(session: CdpSession): Promise<{ at: Point; node: TargetNode; moved: boolean }>;
 }
 
 // A ref after the checks that send nothing: the ref, and the checks of its frame.
@@ -133,8 +132,10 @@ export function cssPoint(tabId: number, point: unknown): Point {
 // `checkDisabled` is false because the caller runs it later; the point rule of D42 too.
 // `aim` finds the page point inside the focus: the box, the scroll, and the hit test
 // for a ref, and the viewport check, the hit test, and the checks of the hit frame for a
-// point. The daemon sends exactly one of ref and point. `args` holds the target, which is
-// the `to_ref` or the `to_point` of a drag for its second end.
+// point. The hit node of a point is marked, so the protected check runs its rules on it and
+// on its nearest parent with a name (D35). The daemon sends exactly one of ref and point.
+// `args` holds the target, which is the `to_ref` or the `to_point` of a drag for its second
+// end.
 async function targetOf(call: ToolCall, args: Record<string, unknown>, { checkDisabled = true } = {}): Promise<Target> {
   const tabId = call.args.tab_id as number;
   if (typeof args.ref === "string") {
@@ -145,7 +146,7 @@ async function targetOf(call: ToolCall, args: Record<string, unknown>, { checkDi
   }
   const point = cssPoint(tabId, args.point);
   return {
-    aim: async (session) => ({ at: point, node: await guardPoint(session, call, point), moved: false }),
+    aim: async (session) => ({ at: point, node: { ...(await guardPoint(session, call, point)), point: true }, moved: false }),
   };
 }
 
@@ -195,11 +196,6 @@ async function framesPass(call: ToolCall, frameIds: string[]): Promise<boolean> 
 async function wheelGoesOn(session: CdpSession, call: ToolCall, at: Point): Promise<boolean> {
   const tabId = call.args.tab_id as number;
   return framesPass(call, hitFrames(tabId, await aimPoint(session, tabId, at)));
-}
-
-export async function aimOf(call: ToolCall): Promise<Aim> {
-  const target = await targetOf(call, call.args);
-  return async (session) => (await target.aim(session)).at;
 }
 
 // Spec 17.3, Results, item 3. With page_changed, the page block holds at most
@@ -252,14 +248,18 @@ export async function actOn(
 
 // click, double_click, right_click, and hover (spec 17.3, Click, item 4): the path to
 // the hit-tested center, then `clicks` pairs of press and release. hover sends only
-// the path.
+// the path. A press gets the protected check after the aim, on the node there (the ref
+// node, or the hit node of a point, D35), so a `covered` opens no prompt and no move goes
+// out before an allow (spec 17.4, Protected actions, item 2). hover gets no check.
 function mouseAction(button: MouseButton, clicks: number): ActStep {
   return async (session, call) => {
     const tabId = call.args.tab_id as number;
     const modifiers = modifierMask(call.args.modifiers);
-    const aim = await aimOf(call);
+    const target = await targetOf(call, call.args);
     return actOn(session, call, async () => {
-      await clickAt(session, tabId, await aim(session), { button, clicks, modifiers });
+      const { at, node } = await target.aim(session);
+      if (clicks > 0) await protectedStep(session, call, [node]);
+      await clickAt(session, tabId, at, { button, clicks, modifiers });
     });
   };
 }
@@ -609,19 +609,22 @@ function apartError(): ProtocolError {
 // drag (spec 17.3, Drag, D15, and the I7 record): both ends get the checks of a target
 // and the box, the scroll, and the hit test before any input (#131). A scroll for the
 // target moves the source, so the source is aimed again then, with no scroll of its
-// own, so the page does not move back. Then the path to the source, the press, the
-// moves with the button down, and the release at the target.
+// own, so the page does not move back. Then the protected check of both ends, which asks
+// for a match at either end (spec 17.4, Protected actions), and the path to the source, the
+// press, the moves with the button down, and the release at the target.
 const dragAction: ActStep = async (session, call) => {
   const tabId = call.args.tab_id as number;
   const from = await targetOf(call, call.args);
   const to = await targetOf(call, { ref: call.args.to_ref, point: call.args.to_point });
   return actOn(session, call, async () => {
-    let start = (await from.aim(session)).at;
+    const source = await from.aim(session);
+    let start = source.at;
     const end = await to.aim(session);
     if (end.moved) {
       if (from.ref === undefined) throw new ToolError(apartError());
       start = (await aimRef(session, tabId, from.ref, from.node!, { scroll: false, outOfView: apartError() })).at;
     }
+    await protectedStep(session, call, [source.node, end.node]);
     await dragTo(session, tabId, start, end.at);
   });
 };

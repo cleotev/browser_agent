@@ -6,7 +6,7 @@
 
 import type { CdpSession } from "./cdp.js";
 import { detachedError, staleRefError, staleSessionError } from "./cdp_errors.js";
-import { advance, text, ToolError } from "./dispatch.js";
+import { advance, runHook, text, ToolError } from "./dispatch.js";
 import type { ItemState } from "./proto.js";
 import { ITEM_STATES } from "./proto.js";
 import type { TabState } from "./tab_state.js";
@@ -149,6 +149,7 @@ export type RefTarget = Omit<Row, "interactive" | "loaderId" | "value" | "url">;
 const generations = new Map<number, number>();
 const lastRefs = new Map<number, number>();
 const frameTags = new Map<number, Map<string, string>>();
+const storedHooks: ((tabId: number, table: RefTable) => void | Promise<void>)[] = [];
 
 // The value of a property, by name. `properties` is optional in the protocol, and a
 // list of another type counts as none.
@@ -428,7 +429,15 @@ export function commitTree(tabId: number, read: TreeRead, force = false): RefTab
     generations.set(tabId, generation);
     lastRefs.set(tabId, base + rows.length);
   }
+  for (const hook of storedHooks) runHook((stored: RefTable) => hook(tabId, stored), table);
   return table;
+}
+
+// A hook that runs at the end of each commitTree, in its turn, with the stored tree: the
+// sticky ids of #255 (keepSticky of rules.ts), which go on the store chain, so a check that
+// follows reads them. A failure of a hook is logged and does not fail the read.
+export function onTreeStored(hook: (tabId: number, table: RefTable) => void | Promise<void>): void {
+  storedHooks.push(hook);
 }
 
 // The stored tree of the current link.
@@ -517,19 +526,34 @@ export function resolveRef(tabId: number, ref: string): RefTarget {
   return target;
 }
 
-// The role and the name of any node of the stored tree, kept or not, by its session
-// and its backend node id: the cover of #131.
-export function nodeOf(
+// The role and the name of a node of the stored tree, kept or not, by its session and its
+// backend node id, from the units that `keep` takes.
+function nodeIn(
   tabId: number,
   sessionId: string | undefined,
   backendNodeId: number,
+  keep: (state: TabState, unit: UnitTree) => boolean,
 ): { role: string; name: string } | undefined {
-  for (const unit of tableOf(tabId)?.units ?? []) {
-    if (unit.sessionId !== sessionId) continue;
+  const state = stateOf(tabId);
+  if (state === undefined) return undefined;
+  for (const unit of state.tree?.units ?? []) {
+    if (unit.sessionId !== sessionId || !keep(state, unit)) continue;
     const node = unit.nodes.find((entry) => entry.backendDOMNodeId === backendNodeId);
     if (node !== undefined) return { role: text(node.role?.value), name: text(node.name?.value) };
   }
   return undefined;
+}
+
+// Any node of the stored tree: the cover of #131.
+export function nodeOf(tabId: number, sessionId: string | undefined, backendNodeId: number): { role: string; name: string } | undefined {
+  return nodeIn(tabId, sessionId, backendNodeId, () => true);
+}
+
+// A node of a current document in its place only: a new loader id means a new document, whose
+// backend node ids can repeat (as in rowOf). The target reader of #255 reads a name here, so a
+// name of an older document never asks or passes for a node of the page.
+export function currentNode(tabId: number, sessionId: string | undefined, backendNodeId: number): { role: string; name: string } | undefined {
+  return nodeIn(tabId, sessionId, backendNodeId, (state, unit) => inPlace(state, unit) && unit.loaderId === loaderIn(state, unit.frameId));
 }
 
 // The row of a node of the stored tree, by its session and its backend node id, if the

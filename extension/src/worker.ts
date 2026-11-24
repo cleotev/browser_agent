@@ -5,6 +5,7 @@ import { handleStorageChange, refreshBadge } from "./badge.js";
 import { handleNavigationError, handleSetsChange, syncRules } from "./block_rules.js";
 import { detachAll, handleDetach, handleEvent, onResetTab, resetTab, stampCall } from "./cdp.js";
 import { runChecks } from "./checks/pipeline.js";
+import { PROTECTED_KIND } from "./checks/protected.js";
 import { SITE_KIND } from "./checks/site.js";
 import { dropDialogMark, onDialogOpen, onMarkChange } from "./dialog.js";
 import {
@@ -57,6 +58,7 @@ import {
 import { registerKind } from "./prompts.js";
 import { handleReplaced, onTabReplaced } from "./replace.js";
 import { markCallsLost, recordCall } from "./ring.js";
+import { keepSticky } from "./rules.js";
 import { handleCommand, handleMenuClick, handleStopMessage, startKillSwitch } from "./stop.js";
 import { forgetGroup } from "./store.js";
 import { dropSafety, handleCommitted, teardownSafety } from "./tab_safety.js";
@@ -70,7 +72,7 @@ import { screenshot } from "./tools/screenshot.js";
 import { browserStatus } from "./tools/status.js";
 import { tabClose, tabList, tabOpen } from "./tools/tabs.js";
 import { waitFor } from "./tools/waitFor.js";
-import { forgetTree } from "./tree.js";
+import { forgetTree, onTreeStored } from "./tree.js";
 
 registerTool("browser_status", browserStatus);
 registerTool("tab_open", tabOpen);
@@ -87,6 +89,9 @@ registerTool("hand_over", handOver);
 registerControl("bind_prompt", handleBindPrompt);
 registerChecks(runChecks);
 registerKind("site", SITE_KIND);
+registerKind("protected", PROTECTED_KIND);
+// The sticky ids of each stored tree (spec 17.4, Protected actions, item 7).
+onTreeStored(keepSticky);
 
 const wake = (): void => {
   connect().catch(console.error);

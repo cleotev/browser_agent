@@ -8,11 +8,12 @@
 // The rules of an entry (#251): a tab with no entry reads the default, and a change whose
 // result is the default removes the entry, and the key goes with the last one. A field
 // that this module does not know stays through each change. An optional field is present
-// or absent, never undefined or false. A step with no change writes nothing.
+// or absent, never undefined or false. A step with no change writes nothing. The default
+// is in store.ts, because the repaint rule of the pages (shownChange) reads it too (#255).
 
 import type { TeardownReason } from "./native.js";
 import type { Handover, NodeKey, TabMode, TabSafety } from "./store.js";
-import { STORAGE_KEYS, changeSession, withoutTabs } from "./store.js";
+import { STORAGE_KEYS, changeSession, isDefaultSafety, safetyWithDefaults, withoutTabs } from "./store.js";
 
 type Entries = Record<string, TabSafety>;
 type OptionalField = "handover" | "cleared" | "secret_typed" | "history_move";
@@ -21,24 +22,6 @@ type OptionalField = "handover" | "cleared" | "secret_typed" | "history_move";
 // sticky ids, and each other field go back to the default, also a field of a later issue,
 // which adds its name here if it must stay.
 const TEARDOWN_KEPT = ["masked", "secret_typed", "history_move"] as const;
-// The fields of the default entry. An entry with any other key is not the default.
-const BASE_FIELDS = new Set(["state", "mode", "sticky", "masked"]);
-
-// The stored fields win, so a field of a later issue stays.
-function withDefaults(stored: Partial<TabSafety> | undefined): TabSafety {
-  return { state: "agent", mode: null, sticky: [], masked: [], ...stored };
-}
-
-function isDefault(entry: TabSafety): boolean {
-  return (
-    entry.state === "agent" &&
-    entry.mode === null &&
-    entry.sticky.length === 0 &&
-    entry.masked.length === 0 &&
-    Object.keys(entry).every((key) => BASE_FIELDS.has(key))
-  );
-}
-
 // `undefined` removes the field, so no stored entry holds an undefined value.
 function withField<K extends OptionalField>(
   entry: TabSafety,
@@ -57,7 +40,8 @@ function keyOf({ frame, node }: NodeKey): NodeKey {
   return frame === undefined ? { node } : { frame, node };
 }
 
-function sameKey(a: NodeKey, b: NodeKey): boolean {
+// Two keys of one node. rules.ts reads the sticky ids with it (#255).
+export function sameKey(a: NodeKey, b: NodeKey): boolean {
   return a.node === b.node && a.frame === b.frame;
 }
 
@@ -83,17 +67,17 @@ function changeEntries(change: (entries: Entries) => Entries): Promise<Entries> 
 function changeTab(tabId: number, change: (entry: TabSafety) => TabSafety): Promise<void> {
   return changeEntries((entries) => {
     const stored = entries[tabId];
-    const entry = withDefaults(stored);
+    const entry = safetyWithDefaults(stored);
     const next = change(entry);
     if (next === entry) return entries;
-    if (!isDefault(next)) return { ...entries, [tabId]: next };
+    if (!isDefaultSafety(next)) return { ...entries, [tabId]: next };
     return withoutTabs(entries, [tabId]) ?? entries; // No entry and the default: no change.
   }).then(() => undefined);
 }
 
 // A fresh copy, with the default for a tab with no entry.
 export async function safetyOf(tabId: number): Promise<TabSafety> {
-  return withDefaults((await safetyEntries())[tabId]);
+  return safetyWithDefaults((await safetyEntries())[tabId]);
 }
 
 export function setState(tabId: number, state: TabSafety["state"]): Promise<void> {
@@ -251,7 +235,7 @@ export function dropSafety(tabId: number): Promise<void> {
 // The form that a teardown leaves: the default, with only the fields of TEARDOWN_KEPT.
 function teardownForm(entry: TabSafety): TabSafety {
   const kept = TEARDOWN_KEPT.filter((key) => key in entry).map((key) => [key, entry[key]]);
-  return withDefaults(Object.fromEntries(kept));
+  return safetyWithDefaults(Object.fromEntries(kept));
 }
 
 // Each entry keeps its masked nodes, secret_typed, and history_move, and drops the rest
@@ -262,7 +246,7 @@ export function dropAllSafety(): Promise<void> {
     const next: Entries = {};
     for (const [tabId, entry] of Object.entries(entries)) {
       const kept = teardownForm(entry);
-      if (!isDefault(kept)) next[tabId] = kept;
+      if (!isDefaultSafety(kept)) next[tabId] = kept;
     }
     return same(next, entries) ? entries : next;
   }).then(() => undefined);
