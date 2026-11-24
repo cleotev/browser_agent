@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"bytes"
 	"encoding/json"
 
 	"github.com/cleotev/browser_agent/internal/paths"
@@ -15,16 +16,17 @@ type policyStatus = policy.Summary
 // policyState is what the daemon took from the two policy files at start. It
 // stays as it is until the daemon ends, but for dropLists.
 type policyState struct {
-	lists  json.RawMessage // The lists object of each hello, with all six keys.
-	status policyStatus
+	lists        json.RawMessage // The lists object of each hello, with all six keys.
+	status       policyStatus
+	organization proto.Lists // The organization items, for the lists with no user item (dropLists).
 }
 
 // newPolicyState returns the state of these two files: the user items first, then
 // the organization items. A file that is not ok has no item and no count.
 func newPolicyState(user, organization policy.File) policyState {
-	lists, _ := proto.EncodeValue(policy.Merge(user, organization)) // Lists always encode.
 	return policyState{
-		lists: lists,
+		lists:        encodeLists(user, organization),
+		organization: organization.Lists,
 		status: policyStatus{
 			User:                user.Status,
 			Organization:        organization.Status,
@@ -74,22 +76,40 @@ func (d *Daemon) policyNow() policyState {
 	return d.policy
 }
 
-// dropLists empties the lists, for a hello that is too large with them. Each file
-// that had rules gets the status too_large, with no count. It reports false if no
-// file had a rule, so the lists are not what made the hello large.
-func (d *Daemon) dropLists() bool {
+// encodeLists returns the lists object of a hello with the items of these two
+// files.
+func encodeLists(user, organization policy.File) json.RawMessage {
+	lists, _ := proto.EncodeValue(policy.Merge(user, organization)) // Lists always encode.
+	return lists
+}
+
+// dropLists returns the lists for a hello that is too large with tried, and the
+// file whose items it dropped (spec 17.4, Policy files, item 7). The user items
+// go first, so the lists hold the organization items alone: no user file can
+// switch off a rule of the organization. Only lists with no user item drop the
+// organization items, and then the lists are empty. The file whose items go gets
+// the status too_large, with no count. If another link dropped items since tried,
+// it returns the lists of now and drops nothing. It returns tried and "" if tried
+// has no item, so the lists are not what made the hello large.
+func (d *Daemon) dropLists(tried json.RawMessage) (json.RawMessage, string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	s := &d.policy.status
-	if s.UserRules == 0 && s.OrganizationRules == 0 {
-		return false
+	p := &d.policy
+	if !bytes.Equal(p.lists, tried) {
+		return p.lists, ""
 	}
-	if s.UserRules > 0 {
+	s, dropped := &p.status, ""
+	switch {
+	case s.UserRules > 0:
 		s.User, s.UserRules, s.UserSkipped = policy.StatusTooLarge, 0, 0
-	}
-	if s.OrganizationRules > 0 {
+		dropped = "user"
+	case s.OrganizationRules > 0:
 		s.Organization, s.OrganizationRules, s.OrganizationSkipped = policy.StatusTooLarge, 0, 0
+		p.organization = proto.Lists{}
+		dropped = "organization"
+	default:
+		return tried, ""
 	}
-	d.policy.lists = newPolicyState(policy.File{}, policy.File{}).lists
-	return true
+	p.lists = encodeLists(policy.File{}, policy.File{Lists: p.organization})
+	return p.lists, dropped
 }

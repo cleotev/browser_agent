@@ -32,11 +32,12 @@ type helloFields struct {
 // the next ping answer sends the content of that time (onPingAnswer). It reads the
 // pairing file and Local State.
 //
-// A hello that is too large with the policy lists goes out with empty lists, and
-// each file that had rules then shows too_large (spec 17.4, Policy files, item 7).
-// Two files at the limits fit in a hello, so this is for a hello that the other
-// fields make large too, such as a long profile list. A hello that is too large
-// with empty lists is still lost.
+// A hello that is too large with the policy lists goes out with the organization
+// items alone, and the user file then shows too_large. A hello that is too large
+// with those goes out with empty lists, and the organization file shows too_large
+// too (spec 17.4, Policy files, item 7; dropLists). Two files at the limits fit in
+// a hello, so this is for a hello that the other fields make large too, such as a
+// long profile list. A hello that is too large with empty lists is still lost.
 func (d *Daemon) sendHello(l *link) {
 	l.helloMu.Lock()
 	defer l.helloMu.Unlock()
@@ -59,16 +60,18 @@ func (d *Daemon) sendHello(l *link) {
 		lists:    d.policyNow().lists,
 	}
 	m, err := d.seal(helloEnvelope(f))
-	if errors.Is(err, proto.ErrWriteTooLarge) {
-		if d.dropLists() {
-			d.logf("link %d: hello: too large with the policy lists, so the lists go out empty", l.seq)
-			d.SendHello() // The other links get the empty lists too.
+	for errors.Is(err, proto.ErrWriteTooLarge) {
+		// The lists are also new if the worker of another link dropped items first.
+		lists, dropped := d.dropLists(f.lists)
+		if dropped != "" {
+			d.logf("link %d: hello: too large with the policy lists, so the %s lists go out empty", l.seq, dropped)
+			d.SendHello() // The other links get the new lists too.
 		}
-		// The lists are also new if the worker of another link dropped them first.
-		if now := d.policyNow().lists; !bytes.Equal(now, f.lists) {
-			f.lists = now
-			m, err = d.seal(helloEnvelope(f))
+		if bytes.Equal(lists, f.lists) {
+			break // No item is left to drop.
 		}
+		f.lists = lists
+		m, err = d.seal(helloEnvelope(f))
 	}
 	if err != nil {
 		d.logf("link %d: hello: %v", l.seq, err)
