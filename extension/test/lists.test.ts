@@ -42,7 +42,9 @@ test("the one form of a host: the URL parser host in lower-case ASCII with its p
     ["xn--bcher-kva.example", "xn--bcher-kva.example"],
     ["localhost:8765", "localhost:8765"],
     ["localhost.:8765", "localhost:8765"],
-    ["localhost:80", "localhost"], // The default port of http.
+    ["localhost:80", "localhost"], // The default ports of http and https go.
+    ["localhost:443", "localhost"],
+    ["localhost:8443", "localhost:8443"],
     ["[::1]:8080", "[::1]:8080"],
     ["127.1", "127.0.0.1"],
     ["a b", null],
@@ -92,13 +94,25 @@ test("R4 an entry with a path blocks only that path prefix, decodes the escapes 
   assert.equal(blockOf("https://example.com/"), null);
 });
 
-test("R4 the escapes of an entry path are decoded too, and a path that does not decode is compared as it is", () => {
+test("R4 the escapes of an entry path are decoded too, and one bad escape in a URL does not keep the rest of its path escaped", () => {
   setClientLists(CLIENT, { block: [block("example.com", "user", "/caf%C3%A9"), block("example.org", "user", "/%E0%A4%A")] });
 
   assert.equal(blockOf("https://example.com/café/menu"), "user");
   assert.equal(blockOf("https://example.com/caf%c3%a9"), "user");
+  assert.equal(blockOf("https://example.com/caf%C3%A9/x%ZZ"), "user", "a % with no two hex digits stays");
+  assert.equal(blockOf("https://example.com/caf%C3%A9%FF"), "user", "a byte that is not UTF-8 decodes to U+FFFD");
   assert.equal(blockOf("https://example.org/%E0%A4%A"), "user");
   assert.equal(blockOf("https://example.org/x"), null);
+});
+
+test("an entry with a default port of http or https holds each port of its host", () => {
+  setClientLists(CLIENT, { block: [block("bank.example:443"), block("shop.example:80")] });
+
+  assert.deepEqual(listsUnion().block.map(({ host }: any) => host), ["bank.example", "shop.example"]);
+  assert.equal(blockOf("https://bank.example/"), "user");
+  assert.equal(blockOf("http://bank.example:8080/"), "user");
+  assert.equal(blockOf("http://shop.example/"), "user");
+  assert.equal(blockOf("https://shop.example/"), "user");
 });
 
 test("an entry with a port blocks only that port", () => {

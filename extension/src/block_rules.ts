@@ -16,10 +16,9 @@
 //   agree, and a blocked load is one that blockOf names.
 
 import { blockedError } from "./checks/block.js";
-import { endForBlock, ToolError } from "./dispatch.js";
+import { endForBlock } from "./dispatch.js";
 import { type BlockItem, blockEntries, hostParts } from "./lists.js";
 import { STORAGE_KEYS, getTabSets } from "./store.js";
-import { readTab } from "./tab_read.js";
 
 type Rule = chrome.declarativeNetRequest.Rule;
 type Condition = chrome.declarativeNetRequest.RuleCondition;
@@ -37,21 +36,21 @@ const SAFE = /^[A-Za-z0-9._~!$&'()+,;=:@/-]$/;
 const HEX = /^[0-9A-Fa-f]{2}$/;
 
 // The path of a urlFilter, in the form of a request URL of Chrome: the URL parser writes a few
-// characters as escapes and resolves the dot segments, then an escape of an unreserved
-// character is decoded and the hex of each other escape is upper case (from general knowledge
-// of the Chromium URL canonicalizer, not tested live). The path ends before the first character
-// that is not SAFE, so a filter holds no pattern character. A shorter prefix blocks more of the
-// host, never less.
+// characters as escapes and resolves the dot segments, and an escape of an unreserved
+// character is decoded (from general knowledge of the Chromium URL canonicalizer, not tested
+// live). The path ends before the first other escape, because a request URL can write its hex
+// in either case and a path rule is case sensitive, and before the first character that is not
+// SAFE, so a filter holds no pattern character. A shorter prefix blocks more of the host, never
+// less.
 export function rulePath(path: string): string {
   const parsed = new URL(`http://h${path}`).pathname;
   let out = "";
   for (let i = 0; i < parsed.length; ) {
-    const hex = parsed.slice(i + 1, i + 3);
-    if (parsed[i] === "%" && HEX.test(hex)) {
-      const char = String.fromCharCode(parseInt(hex, 16));
-      out += UNRESERVED.test(char) ? char : `%${hex.toUpperCase()}`;
+    const char = parsed[i] === "%" && HEX.test(parsed.slice(i + 1, i + 3)) ? String.fromCharCode(parseInt(parsed.slice(i + 1, i + 3), 16)) : null;
+    if (char !== null && UNRESERVED.test(char)) {
+      out += char;
       i += 3;
-    } else if (SAFE.test(parsed[i])) {
+    } else if (char === null && SAFE.test(parsed[i])) {
       out += parsed[i];
       i += 1;
     } else {
@@ -144,19 +143,12 @@ export function handleSetsChange(changes: Record<string, unknown>): void {
 
 // A load of the top frame that a rule stopped, with its URL on a block list, ends each open
 // act, navigate, and wait_for of the tab with site_blocked and the source of the entry. With
-// no open call, the next call on the tab meets the step `block` on the URL of the tab.
+// no open call, the next call on the tab meets the step `block` on the URL of the tab. tab_open
+// has no tab id in the flight registry, so it meets the blocked URL on its tab after its load
+// (refuseLanded of checks/block.ts): a blocked load leaves that URL on the tab (J5).
 export function handleNavigationError(details: chrome.webNavigation.WebNavigationFramedErrorCallbackDetails): void {
   const { tabId, frameId, url, error } = details;
   if (frameId !== 0 || error !== BLOCKED_BY_CLIENT) return;
   const blocked = blockedError(url);
   if (blocked !== null) endForBlock(tabId, blocked);
-}
-
-// The block answer of tab_open after its load. tab_open has no tab id in the flight registry,
-// and its tab is new, so the URL of the tab after the load is the URL of this load. A blocked
-// load leaves the blocked URL on the tab (J5), so a redirect to a blocked site gives
-// site_blocked, as does a page that loaded on a form that a rule did not stop.
-export async function blockedLoad(tabId: number): Promise<void> {
-  const blocked = blockedError((await readTab(tabId)).url);
-  if (blocked !== null) throw new ToolError(blocked);
 }

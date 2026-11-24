@@ -10,6 +10,7 @@
 // tab can take the front, as for a person, and LBA does not switch back (D46). A tab that
 // Chrome put in an agent group and that the rule does not take leaves that group (#227).
 
+import { tabGone } from "./cdp_errors.js";
 import type { ToolCall } from "./dispatch.js";
 import { lastActionEnd, openActions } from "./dispatch.js";
 import { followTab, stripCall, ungroupStray } from "./group.js";
@@ -64,7 +65,9 @@ async function decide(tabId: number, source: number, url: string): Promise<numbe
   const client = await ownerOf(source);
   if (client === null) return null;
   if (blockOf(url) !== null) {
-    await stripCall(() => chrome.tabs.remove(tabId)).catch(console.error);
+    await stripCall(() => chrome.tabs.remove(tabId)).catch((thrown: unknown) => {
+      if (!tabGone(thrown)) console.error(thrown); // The page can close its tab first.
+    });
     return null;
   }
   return (await followTab(client, tabId, url)) ? tabId : null;

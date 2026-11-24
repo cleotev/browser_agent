@@ -1907,6 +1907,29 @@ test("a tab that is not followed leaves new_tab to the next tab that the act ope
   assert.equal(response.result.result.new_tab, popup, `not ${person}`);
 });
 
+// A click whose load lands on a blocked site, with no blocked load (a rule that did not stop
+// it), gives site_blocked and no items (spec 17.4, Policy files and block lists, item 13 (5)).
+test("a click that lands its tab on a blocked site gives site_blocked and no items", async (t) => {
+  const onMouse = ({ type }: { type: string }) => {
+    if (type !== "mouseReleased") return;
+    run.chrome.tabs.state.set(TAB, { ...run.chrome.tabs.state.get(TAB)!, url: "http://localhost:9001/m22/plain-a.html" });
+  };
+  const run = await bootAct(t, basePage(), { page: { onMouse } });
+  await sayHello(run, "hermes");
+  await read(run);
+  await sayLists(run, { block: [{ host: "localhost:9001", source: "organization" }] });
+
+  const response = await act(run, "click", CLICK);
+
+  assert.deepEqual(response.error, {
+    code: "site_blocked",
+    message: "This site is blocked (source: organization).",
+    fix: "Do not open this site. Tell the user that it is blocked.",
+    source: "organization",
+  });
+  assert.equal("page" in response, false);
+});
+
 // R13 (spec 17.4, Policy files and block lists, item 11): a tab whose first URL is blocked is
 // not followed, and it closes.
 test("R13 a click that opens a tab with a blocked first URL: the tab closes, it is in no set, and the act result has no new_tab", async (t) => {

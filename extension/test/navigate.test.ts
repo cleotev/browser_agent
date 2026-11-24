@@ -383,6 +383,19 @@ test("a blocked load that comes during the settle wait of the failed reply gives
   assert.equal(responses(env.port).filter(({ id }: any) => id === "nav").length, 1);
 });
 
+test("a load that ends on a blocked site with no blocked load, as after a redirect that no rule stopped, gives site_blocked and no page", async (t) => {
+  const { env, chrome, tabId } = await bootNav(t);
+  await sayLists(env, { block: [{ host: "localhost:9001", source: "user" }] });
+
+  await go(env, "nav", tabId, TARGET);
+  chrome.finishLoad(tabId, { url: BLOCKED_PAGE, title: "LBA plain a" });
+  await flush();
+
+  const response = responseTo(env.port, "nav");
+  assert.deepEqual(response.error, siteBlocked("user"));
+  assert.equal(JSON.stringify(response).includes("LBA plain a"), false);
+});
+
 test("navigate back to a blocked history entry returns site_blocked, and no move goes out", async (t) => {
   const { env, chrome, tabId } = await bootNav(t);
   await sayLists(env, { block: [{ host: "entry.example", source: "user" }] });

@@ -2,6 +2,8 @@
 // Order of the checks, step 5; plan D41, D42, D45, R4): the block lists on the URL of the tab
 // and on a target URL, before any request, with site_blocked and the source of the rule.
 
+import type { ToolCall } from "../dispatch.js";
+import { ToolError } from "../dispatch.js";
 import type { ErrorSource, ProtocolError } from "../proto.js";
 import { blockOf } from "../lists.js";
 import { readTab } from "../tab_read.js";
@@ -38,3 +40,16 @@ export const blockCheck: Check = async ({ call, tabId, target }) => {
   const error = blockedError(url);
   return error === null ? null : { error };
 };
+
+// The rule for the URL where a call lands, on the committed URL of its tab after the call, as
+// the rule of the site (landedSite of site.ts): a read, an act, a navigate, and a tab_open on a
+// blocked site end with site_blocked and give no page. A navigation that committed after the
+// step `block`, or a load that no session rule stopped (a failed rule write, a form that a rule
+// does not cover), lands there. A blocked load leaves the blocked URL on the tab (J5), so this
+// is also how tab_open, which has no tab id in the flight registry, meets one. A tool with no
+// gate gets no check, as wait_for with `until: user_done` while the person has control.
+export function refuseLanded(call: ToolCall, url: string | undefined): void {
+  if (!checksTop(call) && call.tool !== "navigate" && call.tool !== "tab_open") return;
+  const error = blockedError(url);
+  if (error !== null) throw new ToolError(error);
+}

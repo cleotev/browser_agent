@@ -11,6 +11,7 @@
 // at the end of the host name is dropped, the rule of siteKey (#251). The percent escapes of a
 // path are decoded before a match. So another spelling of a listed site does not pass.
 
+import { runHook } from "./dispatch.js";
 import type { Category, ErrorSource, ListSource, Lists } from "./proto.js";
 import { CATEGORIES, LIST_SOURCES } from "./proto.js";
 
@@ -73,7 +74,9 @@ export function hostParts(host: string): { name: string; port: string } {
 // with a path, a query, a fragment, or a user name is null too, and so is a name with an empty
 // label. So each host in the one form is ASCII, which a block rule of Chrome needs ("The
 // entries must consist of only ascii characters"), and one bad entry cannot fail the whole
-// rule update.
+// rule update. A default port of http or https (80, 443) goes, as in a site key: a URL to a
+// default port has no port, so `x:443` would block nothing on `https://x/`. The entry then
+// holds each port of the host, which blocks more of the named host, never less.
 export function hostForm(text: string): string | null {
   let parsed: URL;
   try {
@@ -81,10 +84,11 @@ export function hostForm(text: string): string | null {
   } catch {
     return null;
   }
-  const { hostname, port, pathname, search, hash, username, password } = parsed;
+  const { hostname, pathname, search, hash, username, password } = parsed;
   if (pathname !== "/" || search !== "" || hash !== "" || username !== "" || password !== "") return null;
   const name = hostname.endsWith(".") ? hostname.slice(0, -1) : hostname;
   if (name === "" || name.split(".").includes("")) return null;
+  const port = parsed.port === "443" ? "" : parsed.port; // The parser drops 80 itself.
   return port === "" ? name : `${name}:${port}`;
 }
 
@@ -95,13 +99,14 @@ function pathOk(path: string): boolean {
   return path.startsWith("/") && ![...path].some((c) => c <= " " || c >= "\x7f" || c === "*" || c === "?" || c === "#");
 }
 
-// The decoded form of a path for a match (R4). A path that does not decode stays as it is.
+const ESCAPES = /(?:%[0-9A-Fa-f]{2})+/g;
+const UTF8 = new TextDecoder(); // Not fatal: a byte that is not UTF-8 gives U+FFFD.
+
+// The decoded form of a path for a match (R4). Each run of escapes decodes on its own as UTF-8,
+// and a "%" with no two hex digits stays, so one bad escape cannot keep the rest of a path in
+// its escaped form. The URL and the entry get the same form.
 function decoded(path: string): string {
-  try {
-    return decodeURIComponent(path);
-  } catch {
-    return path;
-  }
+  return path.replace(ESCAPES, (run) => UTF8.decode(Uint8Array.from(run.slice(1).split("%"), (hex) => parseInt(hex, 16))));
 }
 
 type ListBlockItem = ClientLists["block"][number];
@@ -155,13 +160,7 @@ export function listsForm(value: unknown): ClientLists {
 }
 
 function runHooks(hooks: readonly (() => void | Promise<void>)[]): void {
-  for (const hook of hooks) {
-    try {
-      Promise.resolve(hook()).catch(console.error);
-    } catch (thrown) {
-      console.error(thrown);
-    }
-  }
+  for (const hook of hooks) runHook(hook, undefined);
 }
 
 // A change of the lists of a client: the match entries go, then the hooks of the lists and of

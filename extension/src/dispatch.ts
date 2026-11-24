@@ -527,12 +527,14 @@ export function endForTab(tabId: number, error: ProtocolError): void {
 // call that reached its handler can have started the load, so a call that still waits on the
 // chain runs its own checks later. navigate meets the same load as a Page.navigate reply with
 // net::ERR_BLOCKED_BY_CLIENT, and it gives navigate_failed only after its settle wait, so
-// site_blocked comes first.
+// site_blocked comes first. A wait_for with `until: user_done` waits on, because the person has
+// control of the tab, as the step `block` lets it pass.
 const BLOCK_TOOLS = ["act", "navigate", "wait_for"];
 
 export function endForBlock(tabId: number, error: ProtocolError): void {
   for (const [call, { tabId: on, flight, ran }] of [...openRequests]) {
-    if (on === tabId && ran && BLOCK_TOOLS.includes(call.tool)) flight.finish({ error });
+    const ends = BLOCK_TOOLS.includes(call.tool) && call.args.until !== "user_done";
+    if (on === tabId && ran && ends) flight.finish({ error });
   }
 }
 

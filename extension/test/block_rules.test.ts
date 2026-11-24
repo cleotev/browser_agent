@@ -106,17 +106,18 @@ test("with no agent tab there is no rule, and with no entry there is no rule", (
   assert.deepEqual(rulesOf([], TABS), []);
 });
 
-test("a rule path has the form of a request URL and no pattern character: escapes in upper case, unreserved escapes decoded, a cut at an unsafe character", () => {
+test("a rule path has the form of a request URL and no pattern character: unreserved escapes decoded, a cut at another escape or an unsafe character", () => {
   const paths: [string, string][] = [
     ["/m22/admin", "/m22/admin"],
     ["/%61dmin", "/admin"],
-    ["/caf%c3%a9", "/caf%C3%A9"],
-    ["/a%2fb", "/a%2Fb"],
+    ["/a%7e", "/a~"],
+    ["/caf%c3%a9", "/caf"], // A request can write its hex in either case.
+    ["/caf%C3%A9", "/caf"],
+    ["/a%2fb", "/a"],
     ["/a/../b", "/b"],
     ["/a/./b", "/a/b"],
-    ['/a"b', "/a%22b"],
-    ["/a^b", "/a%5Eb"],
-    ["/a%7e", "/a~"],
+    ['/a"b', "/a"], // The URL parser writes %22.
+    ["/a^b", "/a"],
     ["/a|b", "/a"],
     ["/a[b]", "/a"],
     ["/a%zz", "/a"],
@@ -270,6 +271,8 @@ async function bootHeld(t: TestContext) {
   return { env, tab };
 }
 
+const ALLOWED = "http://127.0.0.1:8765/m22/redirect.html";
+
 test("a blocked load of the top frame ends each open act and wait_for of the tab with site_blocked and the source of the entry", async (t) => {
   const { env, tab } = await bootHeld(t);
   env.port.deliver(request("act", "act", { tab_id: tab, action: "click", ref: "e1" }));
@@ -277,8 +280,16 @@ test("a blocked load of the top frame ends each open act and wait_for of the tab
 
   env.chrome.fireBlocked(tab, "http://localhost:9001/m22/plain-a.html");
   await flush();
-
   assert.deepEqual(responseTo(env.port, "act").error, blocked("organization"));
+
+  // The tab is on an allowed page again, so a wait_for with a gate passes the step.
+  env.chrome.tabs.state.set(tab, { ...env.chrome.tabs.state.get(tab)!, url: ALLOWED });
+  env.port.deliver(request("wait", "wait_for", { tab_id: tab, until: "idle" }));
+  await flush();
+  assert.equal(answered(env, "wait"), false);
+  env.chrome.fireBlocked(tab, "http://localhost:9001/again.html");
+  await flush();
+  assert.deepEqual(responseTo(env.port, "wait").error, blocked("organization"));
 });
 
 test("a load error of a frame, another error, or a URL on no list ends no call", async (t) => {
@@ -298,7 +309,6 @@ test("a call that waits behind the open call on the tab chain is not ended by th
   const { env, tab } = await bootHeld(t);
   env.port.deliver(request("act", "act", { tab_id: tab, action: "click", ref: "e1" }));
   env.port.deliver(request("nav", "navigate", { tab_id: tab, url: "http://127.0.0.1:8765/m22/plain-b.html" }));
-  env.port.deliver(request("wait", "wait_for", { tab_id: tab, until: "user_done" }));
   await flush();
   assert.equal(answered(env, "nav"), false, "the navigate waits behind the act");
 
@@ -307,7 +317,15 @@ test("a call that waits behind the open call on the tab chain is not ended by th
 
   assert.deepEqual(responseTo(env.port, "act").error, blocked("organization"));
   assert.deepEqual(responseTo(env.port, "nav").result, { ran: true }, "the target of the navigate is not blocked");
-  env.chrome.fireBlocked(tab, "http://localhost:9001/again.html");
+});
+
+test("a blocked load does not end a wait_for with until user_done, because the person has control of the tab", async (t) => {
+  const { env, tab } = await bootHeld(t);
+  env.port.deliver(request("wait", "wait_for", { tab_id: tab, until: "user_done" }));
   await flush();
-  assert.deepEqual(responseTo(env.port, "wait").error, blocked("organization"), "the wait_for ran by then");
+
+  env.chrome.fireBlocked(tab, "http://localhost:9001/m22/plain-a.html");
+  await flush();
+
+  assert.equal(answered(env, "wait"), false);
 });
