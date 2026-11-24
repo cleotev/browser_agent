@@ -428,9 +428,10 @@ const typeAction: ActStep = async (session, call) => {
 // which reaches the count only for a password field or a masked node (item 20 (2), #312). A second
 // fill of a text field with another key, as Username, does not count (item 20, #309). The record is
 // read before this fill writes its own, so only an earlier fill makes a node masked for the rule of
-// a password key, and a fill of a password key writes no mark. Then DOM.focus and the
-// keys of the value. The result is the normal act form (D50), whose items show the field as `***`.
-// The rule ask_each ran in the step `protected` of the pipeline, on the grant of secret_site (A2).
+// a password key, and a fill of a password key into a node that is no password field writes no
+// mark. Then DOM.focus and the keys of the value. The result is the normal act form (D50), whose
+// items show the field as `***`. The rule ask_each ran in the step `protected` of the pipeline, on
+// the grant of secret_site (A2).
 const typeSecretAction: ActStep = async (session, call) => {
   const tabId = call.args.tab_id as number;
   const secret = takeSecret(call);
