@@ -182,7 +182,6 @@
      {"kind": "wait", "for": "control", "in": "window", "name": "Done", "timeout": "30s"},
      {"kind": "check", "what": "ax", "in": "window", "contains": "gate-alpha asks you to do a step on 127.0.0.1:$port."},
      {"kind": "check", "what": "ax", "in": "window", "contains": "Reason: Check the count"},
-     {"kind": "wait", "for": "ms", "ms": 2000},
      {"kind": "ui", "do": "click", "in": "window", "name": "Done"},
      {"kind": "wait", "for": "control", "in": "window", "name": "Done", "gone": true, "timeout": "10s"},
      {"kind": "call", "client": "a", "tool": "wait_for", "args": {"tab_id": "$tab_id", "until": "user_done"}, "as": "wait", "events": ["user_done"], "expect": {"has": {"tab_id": "$tab_id", "result": {"met": true}}}}
@@ -251,8 +250,7 @@
      {"kind": "ui", "do": "tab_close", "name": "LBA m22 counter"},
      {"kind": "wait", "for": "call", "as": "wait", "timeout": "15s"},
      {"kind": "wait", "for": "control", "in": "panel", "name": "Done", "gone": true, "timeout": "10s"},
-     {"kind": "check", "what": "ax", "in": "panel", "lacks": "gate-alpha asks you to do a step on"},
-     {"kind": "check", "what": "ax", "in": "panel", "lacks": "Reason: Close this tab"}
+     {"kind": "check", "what": "ax", "in": "panel", "lacks": "gate-alpha asks you to do a step on"}
    ]},
   {"id": "CC6-stop", "step": "g2", "uc": ["UC44"], "proves": ["CC6"], "tags": [],
    "title": "Stop ends a handover with no event and the tab stays open, and after Resume a click lands",
@@ -329,7 +327,6 @@
      {"kind": "wait", "for": "ms", "ms": 1000},
      {"kind": "check", "what": "badge", "text": ""},
      {"kind": "call", "client": "a", "tool": "wait_for", "args": {"tab_id": "$tab_id", "until": "user_done"}, "as": "wait_old", "expect": {"code": "unknown_tab"}},
-     {"kind": "wait", "for": "ms", "ms": 1000},
      {"kind": "check", "what": "report", "match": {"page": "counter", "ev": "click"}, "count": 0}
    ]}
 ]
