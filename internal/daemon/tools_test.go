@@ -18,14 +18,14 @@ import (
 	"github.com/cleotev/browser_agent/internal/proto"
 )
 
-// allTools are the seven names of spec 17.1 and the five of spec 17.3, sorted.
-var allTools = []string{"act", "browser_launch", "browser_status", "find", "navigate", "page_text", "read_page",
-	"screenshot", "tab_close", "tab_list", "tab_open", "wait_for"}
+// allTools are the seven names of spec 17.1, the five of spec 17.3, and the two of
+// spec 17.4, sorted.
+var allTools = []string{"act", "browser_launch", "browser_status", "find", "hand_over", "navigate", "page_text",
+	"read_page", "screenshot", "tab_add", "tab_close", "tab_list", "tab_open", "wait_for"}
 
 // contractOnly are the result_<tool> defs of spec 17.4 that have no tool in the
-// daemon yet. #247 moves hand_over and tab_add to allTools. secret_site is an
-// inner request and stays here.
-var contractOnly = []string{"hand_over", "secret_site", "tab_add"}
+// daemon. secret_site is an inner request, not in the tool list.
+var contractOnly = []string{"secret_site"}
 
 // toolsWithout returns allTools without names.
 func toolsWithout(names ...string) []string {
@@ -158,6 +158,8 @@ func wantFieldSchema(t *testing.T, f field, p map[string]any) {
 		bad = p["type"] != "array" || p["uniqueItems"] != true || items["type"] != "string" || !slices.Equal(words(items["enum"]), f.words)
 	case kindRef:
 		bad = p["type"] != "string" || p["pattern"] != refPattern.String()
+	case kindKeyName:
+		bad = p["type"] != "string" || p["pattern"] != keyNamePattern.String() || len(p) != 3
 	case kindPoint:
 		props, _ := p["properties"].(map[string]any)
 		number := map[string]any{"type": "number", "minimum": 0.0, "maximum": float64(maxPoint)}
@@ -176,7 +178,7 @@ func wantFieldSchema(t *testing.T, f field, p map[string]any) {
 }
 
 // TestBuildToolsSettings is spec 17.3 (Screenshots) and the launch switch of M1:
-// 12 tools with both on, 11 with one off, and 10 with both off.
+// 14 tools with both on, 13 with one off, and 12 with both off.
 func TestBuildToolsSettings(t *testing.T) {
 	for _, tt := range []struct {
 		launch, screenshots bool
@@ -251,8 +253,8 @@ func TestWithQuietMS(t *testing.T) {
 
 // TestSchemaAgreesWithCheck runs each field of the table on the samples: a value
 // that the check passes passes the schema. The schema refuses exactly what the
-// check refuses, apart from what a schema cannot say: a key name, and the integer
-// forms -0 and 1e2.
+// check refuses, apart from what a schema cannot say: the key of act, and the
+// integer forms -0 and 1e2. A key name of type_secret has its pattern, so it is exact.
 func TestSchemaAgreesWithCheck(t *testing.T) {
 	for _, def := range buildTools(allOn) {
 		for _, f := range def.fields {

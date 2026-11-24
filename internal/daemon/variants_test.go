@@ -8,7 +8,9 @@ import (
 	"testing"
 )
 
-// The exact fixes of the rows of spec 17.3 (the action table, and until of wait_for).
+// The exact fixes of the rows of the action table and of until of wait_for (spec
+// 17.3, and type_secret and user_done of spec 17.4), the refusal of a bad key name,
+// and the clipboard refusal, which names no milestone (spec 17.4, Secrets, item 13).
 const (
 	clickFix  = "act click takes tab_id, ref or point (only one), and optional modifiers and quiet_ms."
 	typeFix   = "act type takes tab_id, ref or point (only one), text (1 to 10000 characters), and optional quiet_ms."
@@ -20,6 +22,15 @@ const (
 	textFix   = "wait_for until text takes tab_id, value (1 to 200 characters), and optional timeout_ms."
 	untilRef  = "wait_for until ref takes tab_id, value (a ref such as e5), and optional timeout_ms."
 	idleFix   = "wait_for until idle takes tab_id and optional timeout_ms."
+
+	typeSecretFix = "act type_secret takes tab_id, ref, field (the key name, for example Password), and optional quiet_ms."
+	userDoneFix   = "wait_for until user_done takes tab_id and optional timeout_ms."
+	keyNameForm   = "a key name of 1 to 40 letters, digits, spaces, _ or -, such as Password"
+	fieldMessage  = "field must be " + keyNameForm
+	fieldFix      = "Set field to " + keyNameForm + "."
+
+	clipboardMessage = "LBA has no clipboard."
+	clipboardFix     = "Do not copy or paste. Use act with action type, or type_secret for a secret."
 )
 
 // variantCase is one call that the variant rule refuses, with its exact texts.
@@ -29,8 +40,9 @@ type variantCase struct {
 
 // variantCases are the cells of the action table (spec 17.3): a missing target, two
 // targets, a missing field, and an unused field for each row, and the until rows.
-// A cell that does not apply to a row is in TestActionTableRefusals. args leave out
-// tab_id, which each call adds.
+// A cell that does not apply to a row is in TestActionTableRefusals. The rows of
+// type_secret and until user_done are in m22Cases. args leave out tab_id, which each
+// call adds.
 var variantCases = func() []variantCase {
 	cases := []variantCase{
 		{"type missing target", "act", `"action":"type","text":"a"`, "type needs ref or point", typeFix},
@@ -74,6 +86,43 @@ var variantCases = func() []variantCase {
 	return cases
 }()
 
+// m22Cases are the refusals of the M2.2 arguments (#247): hand_over, tab_add, act
+// type_secret with field, until user_done, secret from a client, and the clipboard
+// text (spec 17.4, Secrets, item 13). args are whole, because tab_add takes no tab_id.
+var m22Cases = []variantCase{
+	{"hand_over no reason", "hand_over", `{"tab_id":12}`, "reason is required", "Add reason: a string of 1 to 200 characters."},
+	{"hand_over empty reason", "hand_over", `{"reason":"","tab_id":12}`,
+		"reason must be a string of 1 to 200 characters", "Set reason to a string of 1 to 200 characters."},
+	{"hand_over long reason", "hand_over", `{"reason":"` + strings.Repeat("r", 201) + `","tab_id":12}`,
+		"reason must be a string of 1 to 200 characters", "Set reason to a string of 1 to 200 characters."},
+	{"tab_add field", "tab_add", `{"x":1}`, `unknown field "x"`, `Remove "x". tab_add takes no arguments.`},
+	{"type_secret no ref", "act", `{"action":"type_secret","field":"Password","tab_id":12}`, "type_secret needs ref", typeSecretFix},
+	{"type_secret no field", "act", `{"action":"type_secret","ref":"e1","tab_id":12}`, "type_secret needs field", typeSecretFix},
+	{"type_secret text", "act", `{"action":"type_secret","field":"Password","ref":"e1","tab_id":12,"text":"hunter2"}`,
+		"type_secret does not use text", typeSecretFix},
+	{"type_secret point", "act", `{"action":"type_secret","field":"Password","point":{"x":1,"y":2},"tab_id":12}`,
+		"type_secret does not use point", typeSecretFix},
+	{"click field", "act", `{"action":"click","field":"Password","ref":"e1","tab_id":12}`, "click does not use field", clickFix},
+	{"field slash", "act", `{"action":"type_secret","field":"a/b","ref":"e1","tab_id":12}`, fieldMessage, fieldFix},
+	{"field 41 characters", "act", `{"action":"type_secret","field":` + key41 + `,"ref":"e1","tab_id":12}`, fieldMessage, fieldFix},
+	{"field number", "act", `{"action":"type_secret","field":5,"ref":"e1","tab_id":12}`, fieldMessage, fieldFix},
+	{"type_secret secret", "act", `{"action":"type_secret","field":"Password","ref":"e1","secret":{"site":"a","value":"b"},"tab_id":12}`,
+		`unknown field "secret"`, `Remove "secret". ` + typeSecretFix},
+	{"user_done value", "wait_for", `{"tab_id":12,"until":"user_done","value":"x"}`, "until user_done does not use value", userDoneFix},
+	{"clipboard chord", "act", `{"action":"key","key":"c","modifiers":["Meta"],"tab_id":12}`, clipboardMessage, clipboardFix},
+}
+
+// TestM22Refusals is UC57: each M2.2 argument has a bad_args check with its exact
+// message and fix, through the raw tools/call path. A call past the checks would get
+// no_browser, so bad_args shows that the handler did not run.
+func TestM22Refusals(t *testing.T) {
+	for _, tt := range m22Cases {
+		t.Run(tt.name, func(t *testing.T) {
+			wantBlockText(t, callTool(t, fullChain(bareDaemon(t, Config{})), t.Context(), tt.tool, tt.args), tt.message, tt.fix)
+		})
+	}
+}
+
 // callArgs returns the args of a call on tab 12 with the fields of body.
 func callArgs(body string) string {
 	if body == "" {
@@ -90,10 +139,7 @@ func callArgs(body string) string {
 func TestActionTableRefusals(t *testing.T) {
 	for _, tt := range variantCases {
 		t.Run(tt.name, func(t *testing.T) {
-			block := callTool(t, fullChain(bareDaemon(t, Config{})), t.Context(), tt.tool, callArgs(tt.args))
-			if block["code"] != "bad_args" || block["message"] != tt.message || block["fix"] != tt.fix {
-				t.Errorf("block = %v\nwant message %q and fix %q", block, tt.message, tt.fix)
-			}
+			wantBlockText(t, callTool(t, fullChain(bareDaemon(t, Config{})), t.Context(), tt.tool, callArgs(tt.args)), tt.message, tt.fix)
 		})
 	}
 	for _, body := range []string{
@@ -112,6 +158,9 @@ func TestActionTableRefusals(t *testing.T) {
 		`"action":"drag","point":{"x":1,"y":2},"to_ref":"e2"`,
 		`"accept":false,"action":"dialog"`,
 		`"accept":true,"action":"dialog","quiet_ms":10000,"text":""`,
+		`"action":"type_secret","field":"Password","ref":"e1"`,
+		`"action":"type_secret","field":` + key40 + `,"quiet_ms":0,"ref":"e5"`,
+		`"action":"type_secret","field":"My key_2-x","ref":"e999999"`,
 	} {
 		if block := callTool(t, fullChain(bareDaemon(t, Config{})), t.Context(), "act", callArgs(body)); block["code"] != "no_browser" {
 			t.Errorf("%s: block = %v, want it past the checks", body, block)
@@ -120,9 +169,11 @@ func TestActionTableRefusals(t *testing.T) {
 }
 
 // TestWaitForUntilRefusals keeps the good forms of until. Its refusals are rows of
-// variantCases, which TestActionTableRefusals runs with their exact texts.
+// variantCases and m22Cases, which TestActionTableRefusals and TestM22Refusals run
+// with their exact texts.
 func TestWaitForUntilRefusals(t *testing.T) {
-	for _, body := range []string{`"until":"idle"`, `"until":"text","value":"Saved"`, `"until":"ref","value":"e5"`, `"timeout_ms":100,"until":"idle"`} {
+	for _, body := range []string{`"until":"idle"`, `"until":"text","value":"Saved"`, `"until":"ref","value":"e5"`, `"timeout_ms":100,"until":"idle"`,
+		`"until":"user_done"`, `"timeout_ms":20000,"until":"user_done"`} {
 		if _, refusal := checkArgs(toolNamed(t, "wait_for"), json.RawMessage(callArgs(body))); refusal != nil {
 			t.Errorf("%s: %v", body, refusal)
 		}
@@ -131,9 +182,12 @@ func TestWaitForUntilRefusals(t *testing.T) {
 
 // TestVariantFixNamesItsFields: the fix of each row names, as whole words, the fields
 // of the row and the common fields, apart from the selector, and no other field of
-// the tool.
+// the tool. Only the note of type_secret is left out, because it says "the key name",
+// and key is a field of act. Every other note still counts, so a field that a note
+// names wrongly still fails.
 func TestVariantFixNamesItsFields(t *testing.T) {
 	word := regexp.MustCompile(`[a-z_0-9]+`)
+	note := regexp.MustCompile(`\(the key name[^)]*\)`)
 	for _, vt := range []*variantTable{&actVariants, &untilVariants} {
 		def := toolNamed(t, vt.tool)
 		for i := range vt.rows {
@@ -145,7 +199,7 @@ func TestVariantFixNamesItsFields(t *testing.T) {
 					t.Errorf("fix %q", fix)
 					continue
 				}
-				words := word.FindAllString(rest, -1)
+				words := word.FindAllString(note.ReplaceAllString(rest, ""), -1)
 				for _, f := range def.fields {
 					want := f.name != vt.selector && (slices.Contains(vt.common, f.name) || slices.Contains(row.fields(), f.name))
 					if got := slices.Contains(words, f.name); got != want {
@@ -187,10 +241,10 @@ func TestVariantRowsMatchFields(t *testing.T) {
 			t.Errorf("%s: the selector %s is not a required enum of the row values", vt.tool, vt.selector)
 		}
 	}
-	if want := []string{"click", "double_click", "right_click", "hover", "type", "key", "scroll", "select", "drag", "dialog"}; !slices.Equal(actVariants.values(), want) {
+	if want := []string{"click", "double_click", "right_click", "hover", "type", "key", "scroll", "select", "drag", "dialog", "type_secret"}; !slices.Equal(actVariants.values(), want) {
 		t.Errorf("actions = %v, want %v", actVariants.values(), want)
 	}
-	if want := []string{"text", "ref", "idle"}; !slices.Equal(untilVariants.values(), want) {
+	if want := []string{"text", "ref", "idle", "user_done"}; !slices.Equal(untilVariants.values(), want) {
 		t.Errorf("until = %v, want %v", untilVariants.values(), want)
 	}
 }
@@ -238,7 +292,8 @@ func TestActRefForms(t *testing.T) {
 	}
 }
 
-// TestClipboardChord is spec 17.3, field rule 5.
+// TestClipboardChord is spec 17.3, field rule 5, with the text of spec 17.4 (Secrets,
+// item 13).
 func TestClipboardChord(t *testing.T) {
 	for _, body := range []string{
 		`"action":"key","key":"c","modifiers":["Meta"]`,
@@ -247,7 +302,7 @@ func TestClipboardChord(t *testing.T) {
 		`"action":"key","key":"c","modifiers":["Meta","Shift"]`,
 		`"action":"key","key":"v","modifiers":["Shift","Meta"],"ref":"e1"`,
 	} {
-		wantRefusalText(t, "act", callArgs(body), "The clipboard is not in M2.1.", "Use act with action type to enter text.")
+		wantRefusalText(t, "act", callArgs(body), clipboardMessage, clipboardFix)
 	}
 	for _, body := range []string{
 		`"action":"key","key":"a","modifiers":["Meta"]`,
@@ -261,13 +316,23 @@ func TestClipboardChord(t *testing.T) {
 	}
 }
 
-// TestM22ValuesRefused is spec 17.3, field rule 6: the fix names the values of M2.1.
+// TestM22ValuesRefused keeps the name that row UC25 of the M2.1 gate runs. Spec 17.3,
+// field rule 6 ends with M2.2 (plan A1): type_secret with ref and field passes, and so
+// does user_done. An unknown value gets the fix that names the values of M2.2.
 func TestM22ValuesRefused(t *testing.T) {
+	for _, tt := range []struct{ tool, body string }{
+		{"act", `"action":"type_secret","field":"Password","ref":"e1"`},
+		{"wait_for", `"until":"user_done"`},
+	} {
+		if _, refusal := checkArgs(toolNamed(t, tt.tool), json.RawMessage(callArgs(tt.body))); refusal != nil {
+			t.Errorf("%s %s: %v", tt.tool, tt.body, refusal)
+		}
+	}
 	for _, tt := range []struct{ tool, body, message, fix string }{
-		{"act", `"action":"type_secret","ref":"e1"`,
-			"action must be one of click, double_click, right_click, hover, type, key, scroll, select, drag, dialog",
-			"Set action to one of click, double_click, right_click, hover, type, key, scroll, select, drag, dialog."},
-		{"wait_for", `"until":"user_done"`, "until must be one of text, ref, idle", "Set until to one of text, ref, idle."},
+		{"act", `"action":"type_password","ref":"e1"`,
+			"action must be one of click, double_click, right_click, hover, type, key, scroll, select, drag, dialog, type_secret",
+			"Set action to one of click, double_click, right_click, hover, type, key, scroll, select, drag, dialog, type_secret."},
+		{"wait_for", `"until":"done"`, "until must be one of text, ref, idle, user_done", "Set until to one of text, ref, idle, user_done."},
 	} {
 		wantRefusalText(t, tt.tool, callArgs(tt.body), tt.message, tt.fix)
 	}
@@ -276,14 +341,16 @@ func TestM22ValuesRefused(t *testing.T) {
 // TestExtraFieldOnActNamesActionFields: with a valid action, the fix of an unknown
 // field names the fields of that action. Else it names every field of the tool.
 func TestExtraFieldOnActNamesActionFields(t *testing.T) {
-	const all = `Remove "selector". act takes only these fields: tab_id, action, ref, point, text, key, modifiers, dx, dy, option, to_ref, to_point, accept, quiet_ms.`
+	const all = `Remove "selector". act takes only these fields: tab_id, action, ref, point, text, key, modifiers, dx, dy, option, to_ref, to_point, accept, field, quiet_ms.`
 	for _, tt := range []struct{ tool, body, fix string }{
 		{"act", `"action":"click","ref":"e1","selector":"#buy"`, `Remove "selector". ` + clickFix},
 		{"act", `"action":"scroll","selector":"#buy"`, `Remove "selector". ` + scrollFix},
-		{"act", `"action":"type_secret","selector":"#buy"`, all},
+		{"act", `"action":"type_secret","selector":"#buy"`, `Remove "selector". ` + typeSecretFix},
+		{"act", `"action":"type_password","selector":"#buy"`, all},
 		{"act", `"action":5,"selector":"#buy"`, all},
 		{"act", `"selector":"#buy"`, all},
 		{"wait_for", `"selector":"#buy","until":"idle"`, `Remove "selector". ` + idleFix},
+		{"wait_for", `"selector":"#buy","until":"user_done"`, `Remove "selector". ` + userDoneFix},
 	} {
 		wantRefusalText(t, tt.tool, callArgs(tt.body), `unknown field "selector"`, tt.fix)
 	}

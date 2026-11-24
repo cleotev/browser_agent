@@ -40,12 +40,12 @@ const (
 //go:embed drafts.json
 var draftsFile []byte
 
-// realTools is every tool of M2.1, with the screenshots on. The table in
-// internal/daemon is not exported. toolsize fails if lba returns any other list,
-// and TestToolsizeRealList runs that check on a real lba.
+// realTools is every tool of M2.2, the full P0 list, with the screenshots on. The
+// table in internal/daemon is not exported. toolsize fails if lba returns any other
+// list, and TestToolsizeRealList runs that check on a real lba.
 var realTools = []string{
-	"act", "browser_launch", "browser_status", "find", "navigate", "page_text",
-	"read_page", "screenshot", "tab_close", "tab_list", "tab_open", "wait_for",
+	"act", "browser_launch", "browser_status", "find", "hand_over", "navigate", "page_text",
+	"read_page", "screenshot", "tab_add", "tab_close", "tab_list", "tab_open", "wait_for",
 }
 
 // offTools returns realTools without the screenshot tool: the default list.
@@ -67,7 +67,7 @@ type toolList struct {
 	properties map[string]map[string]json.RawMessage
 }
 
-// fieldDraft is one M2.2 field of an M2.1 tool: a new value of the enum of a
+// fieldDraft is one draft field of a measured tool: a new value of the enum of a
 // property, or a new property. size is the bytes it adds to the list.
 type fieldDraft struct {
 	tool, property string
@@ -83,7 +83,7 @@ func (f fieldDraft) label() string {
 	return f.tool + "." + f.property
 }
 
-// drafts are the tools and the fields that M2.1 does not have.
+// drafts are the tools and the fields that lba does not have yet.
 type drafts struct {
 	tools  []toolEntry
 	fields []fieldDraft

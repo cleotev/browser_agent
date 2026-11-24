@@ -29,6 +29,7 @@ const (
 	kindPoint                       // An object of exactly the numbers x and y, each from 0 to maxPoint.
 	kindKey                         // One printable character, or one of words.
 	kindBoolean                     // true or false.
+	kindKeyName                     // A string that matches keyNamePattern.
 )
 
 // field is one argument of a tool. One table gives the schema, the check, the fix,
@@ -59,6 +60,11 @@ var modifierNames = []string{"Alt", "Control", "Meta", "Shift"}
 
 // refPattern is the form of ref and to_ref (spec 17.3, Tool inputs, field rule 1).
 var refPattern = regexp.MustCompile(`^e[1-9][0-9]{0,5}$`)
+
+// keyNamePattern is the form of a key name of the secrets file, such as the field of
+// act type_secret: letters, digits, space, _, and -, 40 characters at most (spec
+// 17.4, Secrets, item 15).
+var keyNamePattern = regexp.MustCompile(`^[A-Za-z0-9 _-]{1,40}$`)
 
 // maxPoint is the limit of x and y of a point (spec 17.3, Tool inputs, field rule 2).
 const maxPoint = 100_000
@@ -112,6 +118,9 @@ func (f field) value(raw []byte) (json.RawMessage, bool) {
 	case kindBoolean:
 		s := string(raw)
 		return raw, s == "true" || s == "false"
+	case kindKeyName:
+		s, ok := jsonString(raw)
+		return encodeIf(s, ok && keyNamePattern.MatchString(s))
 	}
 	return nil, false
 }
@@ -182,6 +191,8 @@ func (f field) schema() map[string]any {
 		return map[string]any{"type": "array", "items": map[string]any{"type": "string", "enum": f.words}, "uniqueItems": true}
 	case kindRef:
 		return map[string]any{"type": "string", "pattern": refPattern.String()}
+	case kindKeyName:
+		return map[string]any{"type": "string", "pattern": keyNamePattern.String()}
 	case kindPoint:
 		number := map[string]any{"type": "number", "minimum": 0, "maximum": maxPoint}
 		return map[string]any{"type": "object", "properties": map[string]any{"x": number, "y": number},
@@ -229,6 +240,8 @@ func (f field) wants() string {
 		return "one printable character, or one of " + strings.Join(f.words, ", ")
 	case kindBoolean:
 		return "true or false"
+	case kindKeyName:
+		return "a key name of 1 to 40 letters, digits, spaces, _ or -, such as Password"
 	}
 	return ""
 }
@@ -250,7 +263,7 @@ func (f field) refusal(null bool) proto.Error {
 // allows it. A value of the wrong form is maskMark.
 func (f field) audit(value []byte) json.RawMessage {
 	switch f.kind {
-	case kindTabID, kindInteger, kindEnum, kindEnumSet, kindRef, kindPoint, kindKey, kindBoolean:
+	case kindTabID, kindInteger, kindEnum, kindEnumSet, kindRef, kindPoint, kindKey, kindBoolean, kindKeyName:
 		if out, ok := f.value(value); ok {
 			return out
 		}

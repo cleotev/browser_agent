@@ -500,8 +500,11 @@ func daemonRefusals(t *testing.T, launch bool) []proto.Error {
 			list = append(list, *refusal)
 		}
 	}
-	_, chord := checkArgs(toolNamed(t, "act"), json.RawMessage(`{"action":"key","key":"c","modifiers":["Meta"],"tab_id":1}`))
-	list = append(list, *chord)
+	for _, c := range m22Cases { // Whole args, with the clipboard chord.
+		if _, refusal := checkArgs(toolNamed(t, c.tool), json.RawMessage(c.args)); refusal != nil {
+			list = append(list, *refusal)
+		}
+	}
 	for _, u := range []string{"", "data:x", "chrome://x", "about:x", "http://", "ftp://a/"} {
 		for _, history := range []bool{false, true} {
 			list = append(list, *checkURL(u, history))
