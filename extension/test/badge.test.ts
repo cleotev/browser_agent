@@ -46,7 +46,7 @@ const TEXTS: [string, object, string][] = [
   ["the stop", { ...NONE, stopped: true }, "STOP"],
   ["the stop, a prompt, and a tab", { ...NONE, sets: { [CLIENT]: [TAB] }, prompts: PROMPT, stopped: true }, "STOP"],
   // STOP, then ?, then !, then ON (spec 17.4, Hand over and CAPTCHA, item 10; D64). ! is a
-  // tab in state user (#254); #262 adds the injection alert.
+  // tab in state user (#254) or a tab with an injection mode (#262, tab_mode.test.ts).
   ["a tab in state user", { ...LIVE, alert: true }, "!"],
   ["a tab in state user and no live client", { ...NONE, alert: true }, "!"],
   ["a tab in state user and a prompt", { ...LIVE, prompts: PROMPT, alert: true }, "?"],

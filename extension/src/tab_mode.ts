@@ -15,12 +15,12 @@ import { ToolError, unknownTabError } from "./dispatch.js";
 import { hostOf } from "./group.js";
 import type { TeardownReason } from "./native.js";
 import type { Category, ErrorSource } from "./proto.js";
-import { closeWindowIfDone, liveWindow, newPlace, routerStep, showWindow } from "./prompt_router.js";
+import { closeWindowIfDone, keepInPanel, newPlace, routerStep, showWindow } from "./prompt_router.js";
 import type { ModeClearMessage } from "./prompts.js";
 import { getTabs } from "./store.js";
-import type { TabMode } from "./store.js";
+import type { TabMode, TabSafety } from "./store.js";
 import { readTab } from "./tab_read.js";
-import { beginMode, safetyEntries, safetyOf, setMode, takeMode, updateModes } from "./tab_safety.js";
+import { beginMode, dropModes, safetyOf, takeMode } from "./tab_safety.js";
 
 // A `match` of set_tab_mode has 200 code points at most, as the schema and the daemon count
 // them (R5).
@@ -48,8 +48,8 @@ function checkArgs({ mode, reason, match }: Record<string, unknown>): string {
   if (mode !== "ask_each") throw badArgs('mode "ask_each"');
   if (reason !== "injection") throw badArgs('reason "injection"');
   const length = typeof match === "string" ? [...match].length : 0;
-  if (typeof match !== "string" || length < 1 || length > MATCH_MAX) throw badArgs(`a match of 1 to ${MATCH_MAX} code points`);
-  return match;
+  if (length < 1 || length > MATCH_MAX) throw badArgs(`a match of 1 to ${MATCH_MAX} code points`);
+  return match as string;
 }
 
 // The mode, its alert, and its surface, unless the document has `cleared` (A12) or the tab has
@@ -64,8 +64,7 @@ async function setStep(client: string, tabId: number, match: string): Promise<vo
   if (!(await getTabs(client)).includes(tabId)) throw new ToolError(unknownTabError(tabId));
   const { mode, cleared } = await safetyOf(tabId);
   if (cleared === true || mode?.reason === "injection") return;
-  const tab = await readTab(tabId);
-  const place = await newPlace();
+  const [tab, place] = await Promise.all([readTab(tabId), newPlace()]);
   const next: TabMode = {
     mode: "ask_each",
     reason: "injection",
@@ -79,10 +78,7 @@ async function setStep(client: string, tabId: number, match: string): Promise<vo
     await showWindow();
   } catch (thrown) {
     console.error(thrown);
-    if ((await liveWindow()) !== null) return;
-    await updateModes((stored, id) =>
-      id === tabId && stored.surface === "window" && stored.window_closed !== true ? { ...stored, window_closed: true } : stored,
-    );
+    await keepInPanel(tabId);
   }
 }
 
@@ -99,13 +95,6 @@ export async function handleSetTabMode(call: ControlCall): Promise<void> {
   await routerStep(() => setStep(call.client, tabId as number, match));
 }
 
-// A tab close, after dropSafety in the onRemoved listener: the window closes when it shows
-// nothing more. A tab that left its agent set keeps its alert (R17), and its close runs no hook
-// of onTabDropped, so no handover step closes the window for it.
-export function closeForTab(): Promise<void> {
-  return routerStep(closeWindowIfDone);
-}
-
 // A worker start and a port loss: teardownSafety drops each mode (A22, A26, A31), and a
 // set_tab_mode that was on the chain at the teardown can write its mode after that, so each
 // injection mode left goes here, and the window closes when it shows nothing more. runTeardown
@@ -113,8 +102,7 @@ export function closeForTab(): Promise<void> {
 export async function teardownModes(reason: TeardownReason): Promise<void> {
   if (reason === "stop") return;
   await routerStep(async () => {
-    const entries = Object.entries(await safetyEntries());
-    for (const [tabId, { mode }] of entries) if (mode?.reason === "injection") await setMode(Number(tabId), null);
+    await dropModes();
     await closeWindowIfDone();
   });
 }
@@ -137,9 +125,10 @@ export function handleModeMessage(message: unknown): void {
 }
 
 // The mode of a tab for the rule ask_each (D69): the stored injection mode, else the category
-// of the top site that is not allowed, else null.
-export async function modeOf(tabId: number, topUrl: string): Promise<ModeReason | null> {
-  const { mode } = await safetyOf(tabId);
+// of the top site that is not allowed, else null. A check that read the entry of the tab already
+// passes it, so the store chain gets no second read.
+export async function modeOf(tabId: number, topUrl: string, entry?: TabSafety): Promise<ModeReason | null> {
+  const { mode } = entry ?? (await safetyOf(tabId));
   if (mode?.reason === "injection") return { reason: "injection", source: mode.source };
   return categoryMode(topUrl);
 }

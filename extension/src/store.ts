@@ -248,8 +248,8 @@ export interface TabSafety {
 }
 
 // The surface fields of an alert: a Handover record, or a TabMode with the reason injection
-// (#262).
-type AlertPlace = Pick<TabMode, "surface" | "panel_window_id" | "window_closed">;
+// (#262). A prompt record has the first two.
+export type AlertPlace = Pick<TabMode, "surface" | "panel_window_id" | "window_closed">;
 
 // The rule of the surfaces of an alert (#254; plan R11). The window shows each alert of the
 // window that the person did not close. A panel shows each alert of its own window, and each
@@ -275,17 +275,15 @@ export function handoversOn(
     .sort((a, b) => a.handover.since - b.handover.since || a.tab_id - b.tab_id);
 }
 
-// The injection modes that a surface shows (#262), by tab id, by the same rule. A mode with no
-// surface, as a category, shows nowhere.
+// The injection modes that a surface shows (#262), by tab id, by the same rule. A category
+// stores no mode, so it shows no alert.
 export function modesOn(
   entries: Record<string, TabSafety>,
   surface: "panel" | "window",
   windowId: number | null = null,
 ): { tab_id: number; mode: TabMode }[] {
   return Object.entries(entries).flatMap(([tabId, { mode }]) =>
-    mode?.reason === "injection" && mode.surface !== undefined && showsOn(mode, surface, windowId)
-      ? [{ tab_id: Number(tabId), mode }]
-      : [],
+    mode?.reason === "injection" && showsOn(mode, surface, windowId) ? [{ tab_id: Number(tabId), mode }] : [],
   );
 }
 

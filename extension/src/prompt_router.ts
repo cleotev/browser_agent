@@ -32,7 +32,7 @@ import type {
 import { askFields, bindBrowserId, kindRules, promptKey, recordById, withWaiter, wirePrompt } from "./prompts.js";
 import type { TabReplace } from "./replace.js";
 import { endPromptCalls, markClientLost } from "./ring.js";
-import type { BindPickMessage, KeptAnswer } from "./store.js";
+import type { AlertPlace, BindPickMessage, KeptAnswer } from "./store.js";
 import {
   PANEL_PORT_PREFIX,
   UNKNOWN_CLIENT,
@@ -60,10 +60,8 @@ const BIND_TEXT_ARGS = ["label", "profile_directory", "client_name", "client_pat
 type BindArgs = ControlBindPrompt["args"];
 type BindShow = Pick<BindArgs, "label" | "profile_directory">;
 type ResultEvent = Extract<OutboundEvent, { name: "prompt_result" }>;
-// The surface of a prompt record and of a handover record. An injection mode has the same
-// fields, with an optional surface.
+// The surface of a prompt record and of a handover record.
 type Place = Pick<PromptRecord, "surface" | "panel_window_id">;
-type AnyPlace = Partial<Place>;
 
 // The waiter of a request: the client, the hash of its call, and its tab. The router adds
 // the name and the path of the client from its hello.
@@ -94,7 +92,7 @@ function idsWhere(prompts: Prompts, matches: (record: PromptRecord) => boolean):
 const onWindow = ({ surface }: PromptRecord): boolean => surface === "window";
 
 // A prompt record, a handover record, or an injection mode whose panel has no port.
-function panelLost({ surface, panel_window_id: id }: AnyPlace): boolean {
+function panelLost({ surface, panel_window_id: id }: AlertPlace): boolean {
   return surface === "panel" && (id === undefined || !panelPorts.has(id));
 }
 
@@ -121,8 +119,7 @@ async function focusedPanel(): Promise<number | null> {
   }
 }
 
-// tab_mode.ts reads it after a failed open of an injection alert (#262).
-export async function liveWindow(): Promise<number | null> {
+async function liveWindow(): Promise<number | null> {
   const id = await getPromptWindow();
   if (id === null) return null;
   try {
@@ -150,7 +147,7 @@ export async function showWindow(): Promise<void> {
   else await chrome.windows.update(id, { focused: true });
 }
 
-function inWindow<T extends AnyPlace>(record: T): Omit<T, "panel_window_id"> & { surface: "window" } {
+function inWindow<T extends AlertPlace>(record: T): Omit<T, "panel_window_id"> & { surface: "window" } {
   const { panel_window_id: _, ...rest } = record;
   return { ...rest, surface: "window" };
 }
@@ -438,11 +435,22 @@ export function handleWindowRemoved(windowId: number): Promise<void> {
     await setPromptWindow(null);
     const declined = Object.values(await getPrompts()).filter(onWindow);
     if (declined.length > 0) await endRecords(declined, DECLINE, (record) => personError(record, DECLINE));
-    const closed = <T extends AnyPlace & { window_closed?: boolean }>(alert: T): T =>
-      alert.surface === "window" && alert.window_closed !== true ? { ...alert, window_closed: true } : alert;
-    await updateHandovers(closed);
-    await updateModes(closed);
+    await updateHandovers(windowClosed);
+    await updateModes(windowClosed);
   });
+}
+
+// The mark of an alert in a window that the person closed, or its input for no change.
+function windowClosed<T extends AlertPlace>(alert: T): T {
+  return alert.surface === "window" && alert.window_closed !== true ? { ...alert, window_closed: true } : alert;
+}
+
+// A failed open of the window for the injection alert of a tab (#262): with no live window,
+// the alert gets the mark of a closed window, so the side panel shows it, as after a close of
+// the window. Its tab has no notification. On the chain.
+export async function keepInPanel(tabId: number): Promise<void> {
+  if ((await liveWindow()) !== null) return;
+  await updateModes((mode, id) => (id === tabId ? windowClosed(mode) : mode));
 }
 
 // Stop closes every open prompt (spec 17.4, Stop, exit, and several prompts, item 1): each

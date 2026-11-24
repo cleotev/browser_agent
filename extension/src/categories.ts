@@ -11,7 +11,7 @@
 
 import { onChain } from "./dispatch.js";
 import type { ClientLists } from "./lists.js";
-import { highestSource, hostParts, listsUnion, setCategoryBlocks, urlForm } from "./lists.js";
+import { highestSource, holdsHost, hostParts, listsUnion, setCategoryBlocks, urlForm } from "./lists.js";
 import type { Category, ErrorSource, ListSource } from "./proto.js";
 import { CATEGORIES } from "./proto.js";
 import { siteKey } from "./site_key.js";
@@ -115,17 +115,18 @@ function entryOf(category: Category, site: string, source: ErrorSource): Entry {
   return { category, site, source, ...hostParts(site) };
 }
 
-let builtin: Entry[] | null = null;
+const BUILTIN_ENTRIES: readonly Entry[] = CATEGORIES.flatMap((category) =>
+  BUILTIN_SITES[category].map((site) => entryOf(category, site, "builtin")),
+);
 // The entries of a `category_sites` union, once for each union: listsUnion keeps its lists
 // until a list changes, and each act on a tab reads them.
 const entryCache = new WeakMap<ClientLists["category_sites"], Entry[]>();
 
 function entries(): Entry[] {
-  builtin ??= CATEGORIES.flatMap((category) => BUILTIN_SITES[category].map((site) => entryOf(category, site, "builtin")));
   const sites = listsUnion().category_sites;
   let found = entryCache.get(sites);
   if (found === undefined) {
-    found = [...builtin, ...sites.map(({ category, site, source }) => entryOf(category, site, source))];
+    found = [...BUILTIN_ENTRIES, ...sites.map(({ category, site, source }) => entryOf(category, site, source))];
     entryCache.set(sites, found);
   }
   return found;
@@ -140,9 +141,7 @@ export function categoryOf(url: string): CategoryMatch[] {
   const form = urlForm(url);
   if (form === null) return [];
   const key = siteKey(url);
-  const holds = ({ site, name, port }: Entry): boolean =>
-    site === key || ((form.host === name || form.host.endsWith(`.${name}`)) && (port === "" || port === form.port));
-  const matched = entries().filter(holds);
+  const matched = entries().filter((entry) => entry.site === key || holdsHost(form, entry));
   return CATEGORIES.flatMap((category) => {
     const source = highestSource(matched.filter((entry) => entry.category === category).map((entry) => entry.source));
     return source === null ? [] : [{ category, source }];
@@ -203,10 +202,11 @@ function inOrder<T>(step: () => Promise<T>): Promise<T> {
 }
 
 // category_state for the panel: the three ids, each with one of the four values of A32, and no
-// other value. A step with no change writes nothing.
-async function writeState(): Promise<void> {
-  const allow = await allowList();
-  const next = Object.fromEntries(CATEGORIES.map((id) => [id, stateIn(id, allow)])) as CategoryState;
+// other value. A step with no change writes nothing. `allow` is the setting when the caller has
+// just written it.
+async function writeState(allow?: CategoryAllow): Promise<void> {
+  const ids = allow ?? (await allowList());
+  const next = Object.fromEntries(CATEGORIES.map((id) => [id, stateIn(id, ids)])) as CategoryState;
   await changeSession(STORAGE_KEYS.categoryState, (stored) => (JSON.stringify(stored) === JSON.stringify(next) ? stored : next));
 }
 
@@ -214,7 +214,7 @@ async function writeState(): Promise<void> {
 // block entries of the blocked categories, then category_state.
 export function refreshCategories(): Promise<void> {
   setCategoryBlocks(blockItems());
-  return inOrder(writeState);
+  return inOrder(() => writeState());
 }
 
 // The page messages of the block "Categories": Allow adds the id to category_allow, and Ask
@@ -238,13 +238,13 @@ export function handleCategoryMessage(message: unknown): void {
   const { type, category } = message;
   inOrder(async () => {
     if (blockSource(category) !== null) return;
-    await changeLocal(STORAGE_KEYS.categoryAllow, (stored) => {
+    const allow = await changeLocal(STORAGE_KEYS.categoryAllow, (stored) => {
       const ids = stored ?? [];
       if (type === "category_allow") return ids.includes(category) ? stored : [...ids, category];
       if (!ids.includes(category)) return stored;
       const left = ids.filter((id) => id !== category);
       return left.length === 0 ? undefined : left;
     });
-    await writeState();
+    await writeState(allow ?? []);
   }).catch(console.error);
 }

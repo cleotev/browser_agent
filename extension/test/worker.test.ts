@@ -313,10 +313,7 @@ test("the prompt core adds no storage key and no line to the tabs.onRemoved list
     "endForTab(tabId, unknownTabError(tabId));",
     "forgetTab(tabId);",
     "dropSafety(tabId).catch(console.error);",
-    // #262: the window check after the entry goes, for an alert of a tab that left its set.
-    "// After dropSafety: the window closes when it shows nothing more, also for the injection",
-    "// alert of a tab that left its agent set (R17), which runs no hook of onTabDropped.",
-    "closeForTab().catch(console.error);",
+    "routerStep(closeWindowIfDone).catch(console.error);",
     "dropTab(tabId).catch(console.error);",
   ]);
 });

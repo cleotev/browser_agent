@@ -176,15 +176,14 @@ export async function updateHandovers(
   return changed;
 }
 
-// The same step over the injection modes that have a surface (#262): the alerts of the
-// injection mode share the surfaces of the handover records. It gives each tab id whose mode
-// changed.
+// The same step over the injection modes (#262), whose alerts share the surfaces of the
+// handover records. It gives each tab id whose mode changed.
 export async function updateModes(change: (mode: TabMode, tabId: number) => TabMode): Promise<number[]> {
   const changed: number[] = [];
   await changeEntries((entries) => {
     let next = entries;
     for (const [key, entry] of Object.entries(entries)) {
-      if (entry.mode?.reason !== "injection" || entry.mode.surface === undefined) continue;
+      if (entry.mode?.reason !== "injection") continue;
       const mode = change(entry.mode, Number(key));
       if (mode === entry.mode) continue;
       changed.push(Number(key));
@@ -289,6 +288,20 @@ export function dropSafety(tabId: number): Promise<void> {
 function teardownForm(entry: TabSafety): TabSafety {
   const kept = TEARDOWN_KEPT.filter((key) => key in entry).map((key) => [key, entry[key]]);
   return safetyWithDefaults(Object.fromEntries(kept));
+}
+
+// Each injection mode goes, in one step (#262): the end of a mode that a control wrote after
+// dropAllSafety of a teardown. An entry that is then the default goes.
+export function dropModes(): Promise<void> {
+  return changeEntries((entries) => {
+    let next = entries;
+    for (const [key, entry] of Object.entries(entries)) {
+      if (entry.mode?.reason !== "injection") continue;
+      const left = { ...entry, mode: null };
+      next = isDefaultSafety(left) ? (withoutTabs(next, [Number(key)]) ?? next) : { ...next, [key]: left };
+    }
+    return next;
+  }).then(() => undefined);
 }
 
 // Each entry keeps its masked nodes, secret_typed, and history_move, and drops the rest

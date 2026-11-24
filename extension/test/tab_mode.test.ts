@@ -31,11 +31,9 @@ import {
 } from "./fake_chrome.ts";
 import { find, type FakeDocument, textsOf } from "./fake_dom.ts";
 import { fakePage } from "./fake_page.ts";
-import { answer, PROTECTED_DECLINED, promptOf, promptResult, records, results } from "./prompt_kit.ts";
+import { answer, OTHER_CLIENT, OTHER_TAB, PROTECTED_DECLINED, promptOf, promptResult, records, results } from "./prompt_kit.ts";
 
-const TAB = 12;
-const OTHER_TAB = 22; // Of OTHER_CLIENT.
-const OTHER_CLIENT = "777";
+const TAB = 12; // The tab of the fixture of set_tab_mode.
 const STEP = 5;
 const MOUSE = "Input.dispatchMouseEvent";
 const KEY = "Input.dispatchKeyEvent";

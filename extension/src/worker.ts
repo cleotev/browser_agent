@@ -54,6 +54,7 @@ import {
 import { handleNavigationTarget, handleTabCreated } from "./new_tab.js";
 import { handleSiteMessage } from "./perm_store.js";
 import {
+  closeWindowIfDone,
   dropTabWaiters,
   handleBindPrompt,
   handlePanelConnect,
@@ -61,6 +62,7 @@ import {
   handleWindowRemoved,
   moveWaiters,
   recheckPrompts,
+  routerStep,
   teardownPrompts,
   withdrawClient,
 } from "./prompt_router.js";
@@ -70,7 +72,7 @@ import { markCallsLost, recordCall } from "./ring.js";
 import { keepSticky } from "./rules.js";
 import { handleCommand, handleMenuClick, handleStopMessage, startKillSwitch } from "./stop.js";
 import { forgetGroup } from "./store.js";
-import { closeForTab, handleModeMessage, handleSetTabMode, teardownModes } from "./tab_mode.js";
+import { handleModeMessage, handleSetTabMode, teardownModes } from "./tab_mode.js";
 import { dropSafety, handleCommitted, teardownSafety } from "./tab_safety.js";
 import { act } from "./tools/act.js";
 import { find } from "./tools/find.js";
@@ -182,14 +184,14 @@ const forgetTab = (tabId: number): void => {
   forgetTree(tabId);
 };
 // A tab close is a detach path. An open act of the tab ends with unknown_tab at once
-// (UC36). The tab_safety entry goes too (spec 17.4, Teardown and failure).
+// (UC36). The tab_safety entry goes too (spec 17.4, Teardown and failure), and then the window
+// closes when it shows nothing more, also for the injection alert of a tab that left its agent
+// set (R17), whose close runs no hook of onTabDropped (#262).
 chrome.tabs.onRemoved.addListener((tabId) => {
   endForTab(tabId, unknownTabError(tabId));
   forgetTab(tabId);
   dropSafety(tabId).catch(console.error);
-  // After dropSafety: the window closes when it shows nothing more, also for the injection
-  // alert of a tab that left its agent set (R17), which runs no hook of onTabDropped.
-  closeForTab().catch(console.error);
+  routerStep(closeWindowIfDone).catch(console.error);
   dropTab(tabId).catch(console.error);
 });
 // A replaced tab (D78, A16): its ids move, and the old id keeps no memory state, as at a
