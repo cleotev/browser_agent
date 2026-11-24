@@ -48,11 +48,17 @@ export interface TargetNode extends NodeRef {
 // its own, else those of `parent`. `parent` is its nearest parent with a name in the source of
 // the names (D35), for a node with no name of its own and for each point: the rules run on the
 // hit node and on that parent, so an icon with its own name inside "Buy now" still asks.
+// `fields` are the text fields above the node in the source, else above `parent`, and
+// `sessionId` the session of the node, so a prompt can show its name through the mask (#305).
+// The parent is above the node, so a parent under a masked field has the node under it too. The
+// fields of the node also mask the name of a parent that is outside the field, the safe side.
 export interface TargetInfo {
   node: NodeKey;
   parent?: { node: NodeKey; name: string };
   name: string;
   role: string;
+  fields?: readonly number[];
+  sessionId?: string;
   href?: string;
   form?: TargetForm;
   frameUrl: string;
@@ -333,15 +339,17 @@ function nameOf(
   node: TargetNode,
   found: { doc: SnapshotDoc; index: number } | undefined,
   names: NameSource,
-): Pick<TargetInfo, "name" | "role" | "parent"> {
+): Pick<TargetInfo, "name" | "role" | "parent" | "fields"> {
   const own = names(node.sessionId, node.backendNodeId);
   const named = hasName(own);
   const parent = found === undefined || (named && node.point !== true) ? undefined : namedParent(tabId, node, found, names);
   const shown = named || parent === undefined ? own : parent;
+  const fields = (own ?? parent)?.fields;
   return {
     name: shown?.name ?? "",
     role: shown?.role ?? "",
     ...(parent === undefined ? {} : { parent: { node: parent.node, name: parent.name } }),
+    ...(fields === undefined ? {} : { fields }),
   };
 }
 
@@ -376,13 +384,15 @@ function infoOf(
   tabUrl: string,
   names: NameSource,
 ): TargetInfo {
-  const { name, role, parent } = nameOf(tabId, node, found, names);
+  const { name, role, parent, fields } = nameOf(tabId, node, found, names);
   const href = (found === undefined ? undefined : hrefOf(found.doc, found.index)) ?? rowOf(tabId, node.sessionId, node.backendNodeId)?.url;
   return {
     node: nodeKey(tabId, node.sessionId, node.backendNodeId),
     ...(parent === undefined ? {} : { parent }),
     name,
     role,
+    ...(fields === undefined ? {} : { fields }),
+    ...(node.sessionId === undefined ? {} : { sessionId: node.sessionId }),
     ...(href === undefined ? {} : { href }),
     ...(form === undefined ? {} : { form }),
     frameUrl: frameUrlOf(tabId, node, found, tabUrl),

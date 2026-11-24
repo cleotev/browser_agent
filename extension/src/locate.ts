@@ -11,8 +11,9 @@ import { RETRY_FIX, ToolError, objectOf, text } from "./dispatch.js";
 import type { Point } from "./input.js";
 import { wheelAt } from "./input.js";
 import type { PageCover, ProtocolError } from "./proto.js";
+import { readMask } from "./secrets.js";
 import { frameSession, sessionOfFrame } from "./tab_state.js";
-import { nodeOf, tableOf } from "./tree.js";
+import { nodeOf, shownName, tableOf } from "./tree.js";
 
 export const WHEEL_STEPS = 10; // Then DOM.scrollIntoViewIfNeeded (spec 18, item 8.3).
 export const WHEEL_PAUSE_MS = 50; // So the scroll of a wheel step or of the fallback shows in the next box.
@@ -459,9 +460,16 @@ export async function scrollIntoView(
 }
 
 // The cover of `covered`: the role and the name from the stored tree, else the node
-// name, for a node that came after the last read (spec 17.3, Failure page).
-function coverOf(tabId: number, hit: NodeRef, described: DomNode): PageCover {
-  return nodeOf(tabId, hit.sessionId, hit.backendNodeId) ?? { role: text(described.nodeName).toLowerCase(), name: "" };
+// name, for a node that came after the last read (spec 17.3, Failure page). The name passes
+// through the mask of each reader of the tree, so a node in a masked field reads `***` (spec
+// 17.4, Secrets, item 19 (2); #305).
+async function coverOf(tabId: number, hit: NodeRef, described: DomNode): Promise<PageCover> {
+  const found = nodeOf(tabId, hit.sessionId, hit.backendNodeId);
+  if (found === undefined) return { role: text(described.nodeName).toLowerCase(), name: "" };
+  const { role, name, fields } = found;
+  // A node in no text field shows its name for any mask, so only one in a field reads the mask.
+  if (fields === undefined) return { role, name };
+  return { role, name: shownName({ name, sessionId: hit.sessionId, fields }, await readMask(tabId)) };
 }
 
 // D10: the hit node is the target, a node of its flat tree, or a <label> of it (by
@@ -584,7 +592,7 @@ export async function hitTest(
     if (child === undefined || owner === null) {
       const named = text(hitFrame);
       if (reach === undefined) return named === "" ? hit : { ...hit, frameId: named };
-      throw new ToolError(coveredError(), undefined, { untrusted: true, cover: coverOf(tabId, hit, described) });
+      throw new ToolError(coveredError(), undefined, { untrusted: true, cover: await coverOf(tabId, hit, described) });
     }
     local = { x: local.x - owner.content.x, y: local.y - owner.content.y };
     sessionId = child;
