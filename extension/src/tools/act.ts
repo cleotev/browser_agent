@@ -422,11 +422,13 @@ const typeAction: ActStep = async (session, call) => {
 // (covered), the masked node, and secret_typed (R7 (4)), so no read sees the value before the
 // record. Right before the first key: the site keys once more, then the attempt of a password
 // fill (secret_attempts, A8), so the count goes up only for a fill that types. A password fill is
-// a fill of a password field, or of a node whose masked record says that it was a password field
+// a fill of a password field, of a node whose masked record says that it was a password field
 // at an earlier type_secret of this document, so a show-password toggle that turns the field into
-// a text field neither resets nor skips the count (item 19 (1), #305), and a second fill of a text
-// field does not count (item 20, #309). The record is read before this fill writes its own, so
-// only an earlier fill makes a node masked for the rule of a password key. Then DOM.focus and the
+// a text field neither resets nor skips the count (item 19 (1), #305), or of a key with "password",
+// which reaches the count only for a password field or a masked node (item 20 (2), #312). A second
+// fill of a text field with another key, as Username, does not count (item 20, #309). The record is
+// read before this fill writes its own, so only an earlier fill makes a node masked for the rule of
+// a password key, and a fill of a password key writes no mark. Then DOM.focus and the
 // keys of the value. The result is the normal act form (D50), whose items show the field as `***`.
 // The rule ask_each ran in the step `protected` of the pipeline, on the grant of secret_site (A2).
 const typeSecretAction: ActStep = async (session, call) => {
@@ -452,7 +454,7 @@ const typeSecretAction: ActStep = async (session, call) => {
     // The aim and the store writes await, so a navigation can commit after the first check (item
     // 5). A refusal here leaves a mask with no new text, which the next read ends for an empty field.
     await checkSites(tabId, target.frameId, secret);
-    if (marked) await takeAttempt(secret.site);
+    if (marked || passwordKey) await takeAttempt(secret.site);
     await focusNode(session, tabId, node);
     await typeText(session, tabId, secret.value);
   });

@@ -414,8 +414,9 @@ test("R7 (1) a key name with password goes only into a password field or a maske
   const search = await typeSecret(run, await refOf(run, "Search"), "Username", { site: SITE, value: USER });
   assert.equal(search.ok, true, JSON.stringify(search.error));
   assert.equal(run.fields.get(32), USER);
-  // A fill of a masked node counts only when its record says that it was a password field (item 20, #309).
-  assert.deepEqual(attempts(run), { [SITE]: 1 }, "only the fill of the password field counts, not the fills of the text fields, masked or not");
+  // A fill of a masked node counts when its record says that it was a password field (item 20, #309),
+  // or when its key has "password" (item 20 (2), #312).
+  assert.deepEqual(attempts(run), { [SITE]: 2 }, "the fills of a password key count, into the password field and into the masked User name field, and the Username fills do not");
   assert.deepEqual(maskedOf(run), [{ node: 31, password: true }, { node: 30 }, { node: 32 }]);
 });
 
@@ -859,16 +860,17 @@ test("#309 UC36 a username fill, a password fill, then a username fill and a pas
 
 // A record of a worker from before #309 has no mark. It reads as a node that was no password
 // field, and only a password field now counts and gets the mark.
-test("#309 a masked record with no password mark is no password field: a fill of the node as a text field does not count, a fill of it as a password field counts and marks the record, and then a fill after a toggle counts", async (t) => {
+test("#309 a masked record with no password mark is no password field: a fill of the node as a text field with a key of another name does not count, a fill of it as a password field counts and marks the record, and then a fill after a toggle counts", async (t) => {
   const run = await bootSecrets(t);
   // The ref from a read before the record, because a read of the empty field would end it (item 11).
   const ref = await refOf(run, "Password");
   await run.mods.store.changeSession("tab_safety", () => ({ [TAB]: { state: "agent", mode: null, sticky: [], masked: [{ node: 31 }] } }));
   toText(run);
 
-  const asText = await typeSecret(run, ref, "Password");
+  // PIN has no "password", so only the record can count it (a password key counts, #312).
+  const asText = await typeSecret(run, ref, "PIN");
   assert.equal(asText.ok, true, JSON.stringify(asText.error));
-  assert.equal(run.fields.get(31), VALUE, "the masked node takes a password key (item 7)");
+  assert.equal(run.fields.get(31), VALUE, "the masked node takes the fill");
   assert.equal(attempts(run), undefined, "the old record is of no password field");
   assert.deepEqual(maskedOf(run), [{ node: 31 }], "a fill of a text field adds no mark");
 
@@ -907,6 +909,67 @@ test("#309 a marked record that ends during the aim of a fill comes back with th
   assert.deepEqual(attempts(run), { [SITE]: 2 });
   assert.deepEqual(maskedOf(run), [{ node: 31, password: true }], "the new record has the mark");
   assert.deepEqual((await typeSecret(run, ref, "PIN")).error, ATTEMPTS, "the next fill after the toggle counts");
+});
+
+// --- #312: a key with "password" counts on any masked node (item 20 (2))
+
+// The show-password toggle was pressed before the first fill, so the password field is a text field
+// at each fill: a Username fill masks it with no mark, and each Password fill after it counts by its key.
+test("#312 UC36 a field toggled to type=text before any fill: a Username fill, then two Password fills count, and a third Password fill gives secret_attempts with no key event, and the field stays empty", async (t) => {
+  const run = await bootSecrets(t);
+  toText(run);
+  const user = await typeSecret(run, await refOf(run, "Password"), "Username", { site: SITE, value: USER });
+  assert.equal(user.ok, true, JSON.stringify(user.error));
+  assert.equal(attempts(run), undefined, "the Username fill of a text field does not count");
+  for (let fill = 1; fill <= 2; fill++) {
+    const pass = await typeSecret(run, await refOf(run, "Password"), "Password");
+    assert.equal(pass.ok, true, `password fill ${fill}: ${JSON.stringify(pass.error)}`);
+    assert.deepEqual(attempts(run), { [SITE]: fill }, `password fill ${fill} counts`);
+  }
+  assert.equal(run.fields.get(31), USER + VALUE + VALUE, "each fill typed");
+  // The ref from a read before the page empties the field: a read of the empty field would end its mask (item 11).
+  const ref = await refOf(run, "Password");
+  run.fields.set(31, "");
+  const keys = typedText(run);
+
+  assert.deepEqual((await typeSecret(run, ref, "Password")).error, ATTEMPTS);
+  assert.equal(typedText(run), keys, "no key of the third fill");
+  assert.equal(run.fields.get(31), "", "the field stays empty");
+  assert.deepEqual(attempts(run), { [SITE]: 2 });
+  assert.deepEqual(maskedOf(run), [{ node: 31 }], "the record has no mark, so the key counted");
+});
+
+// A read ends the marked record of a toggled field that the page emptied (item 11). A Password fill
+// there gives the bad_args of item 7; a Username fill masks the field again with no mark and no
+// count, and each Password fill after it counts by its key.
+test("#312 UC36 after a read ends the marked record of a toggled field that the page emptied, a Username fill masks it with no count, and the Password fills after it still count up to secret_attempts", async (t) => {
+  const run = await bootSecrets(t);
+  assert.equal((await typeSecret(run, await refOf(run, "Password"), "Password")).ok, true);
+  assert.deepEqual(attempts(run), { [SITE]: 1 });
+  assert.deepEqual(maskedOf(run), [{ node: 31, password: true }]);
+
+  // The toggle, after a sign-in that failed and emptied the field, and then a read.
+  toText(run);
+  run.fields.set(31, "");
+  const ref = await refOf(run, "Password");
+  assert.deepEqual(maskedOf(run), [], "the read of the empty field ended the marked record");
+  assert.deepEqual((await typeSecret(run, ref, "Password")).error, PASSWORD_KEY, "a password key goes into no text field that is not masked (item 7)");
+
+  const user = await typeSecret(run, ref, "Username", { site: SITE, value: USER });
+  assert.equal(user.ok, true, JSON.stringify(user.error));
+  assert.deepEqual(attempts(run), { [SITE]: 1 }, "the Username fill does not count");
+  assert.deepEqual(maskedOf(run), [{ node: 31 }], "the new record has no mark");
+  const pass = await typeSecret(run, await refOf(run, "Password"), "Password");
+  assert.equal(pass.ok, true, JSON.stringify(pass.error));
+  assert.deepEqual(attempts(run), { [SITE]: 2 }, "the Password fill counts by its key");
+  const keys = typedText(run);
+
+  assert.deepEqual((await typeSecret(run, await refOf(run, "Password"), "Password")).error, ATTEMPTS, "the limit of D51 holds");
+  assert.equal(typedText(run), keys, "no key of the refused fill");
+  const again = await typeSecret(run, await refOf(run, "Password"), "Username", { site: SITE, value: USER });
+  assert.equal(again.ok, true, "a Username refill still types, with no count");
+  assert.deepEqual(attempts(run), { [SITE]: 2 });
+  assert.deepEqual(maskedOf(run), [{ node: 31 }]);
 });
 
 // --- #305: the cover of covered and the name of a prompt pass through the mask (item 19 (2))
