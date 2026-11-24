@@ -208,7 +208,7 @@ export async function protectedStep(
   session: CdpSession,
   call: ToolCall,
   nodes: readonly TargetNode[],
-  options: StepOptions = {},
+  options?: StepOptions,
 ): Promise<void> {
   await need(call, await protectedVerdict(session, call, nodes, options));
 }

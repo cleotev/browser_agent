@@ -1,5 +1,5 @@
 // The one reader of a target (spec 17.4, Protected actions, items 4 and 12; plan D29, D35, and
-// the J6 record of #244): for a node, its name and role in the stored tree, the `href` of its
+// the J6 record of #244): for a node, its name and role, the `href` of its
 // link, its form with the `action` and the `autocomplete` of the fields, and the URL of its
 // frame. One DOMSnapshot.captureSnapshot with no styles and no enable, in the session of the
 // node, holds the parent links, the attributes, and the backend node ids (J6: 0 to 5 ms, and a
@@ -17,13 +17,13 @@
 // one read of the AX tree of the document of that node, or from the names that the caller read.
 
 import type { CdpSession } from "./cdp.js";
-import { objectOf, text, ToolError } from "./dispatch.js";
+import { objectOf, text } from "./dispatch.js";
 import type { NodeRef } from "./locate.js";
 import type { NodeKey } from "./store.js";
 import { readTab } from "./tab_read.js";
 import { frameOf, frameSession } from "./tab_state.js";
 import type { NameSource, NodeName } from "./tree.js";
-import { currentNode, namesIn, nodesOf, rowOf } from "./tree.js";
+import { currentNode, frameRefused, namesIn, nodesOf, rowOf } from "./tree.js";
 
 const SNAPSHOT_METHOD = "DOMSnapshot.captureSnapshot";
 
@@ -31,7 +31,7 @@ const SNAPSHOT_METHOD = "DOMSnapshot.captureSnapshot";
 // `action` of the form, else the URL of the document. `autocomplete` holds each token of each
 // field of the form, in lower case. `submit` is true when the target is a submit control of the
 // form, or with `keys` a field of it, and `submits` holds the backend node ids of the submit
-// controls of the form, in page order.
+// controls of the form, in page order: the first is the default button of a key (#256).
 export interface TargetForm {
   action: string;
   autocomplete: string[];
@@ -45,9 +45,9 @@ export interface TargetNode extends NodeRef {
 }
 
 // `node` is the key of the target node in the sticky ids (tab_safety.ts). `name` and `role` are
-// its own, else those of `parent`. `parent` is its nearest parent with a name in the stored tree
-// (D35), for a node with no name of its own and for each point: the rules run on the hit node
-// and on that parent, so an icon with its own name inside "Buy now" still asks.
+// its own, else those of `parent`. `parent` is its nearest parent with a name in the source of
+// the names (D35), for a node with no name of its own and for each point: the rules run on the
+// hit node and on that parent, so an icon with its own name inside "Buy now" still asks.
 export interface TargetInfo {
   node: NodeKey;
   parent?: { node: NodeKey; name: string };
@@ -76,7 +76,6 @@ const FIELDS = new Set(["INPUT", "SELECT", "TEXTAREA"]);
 const LINKS = new Set(["A", "AREA"]);
 const BUTTON_TYPES = new Set(["submit", "reset", "button"]);
 const SUBMIT_INPUTS = new Set(["submit", "image"]);
-const PLAIN_INPUTS = new Set(["button", "reset"]); // An INPUT that is no field and does not submit.
 const SPACES = /[\t\n\f\r ]+/;
 
 // The key of a node: the frame id of its session (the target id of a frame from another site),
@@ -148,11 +147,12 @@ class SnapshotDoc {
   }
 }
 
-// A node of a reply: its document, its index there, and whether that document is the first.
+// A node of a reply: its document and its index there. The first document of a reply is the
+// root of its session, and a later one is a frame in the same process, whose id is `frameId`.
 interface Found {
   doc: SnapshotDoc;
   index: number;
-  first: boolean;
+  frameId?: string;
 }
 
 // The document of the reply that holds the node, with its index there.
@@ -163,7 +163,9 @@ function findNode(reply: unknown, backendNodeId: number): Found | undefined {
   for (const [at, entry] of documents.entries()) {
     const backends = numbers(objectOf(objectOf(entry).nodes).backendNodeId);
     const index = backends.indexOf(backendNodeId);
-    if (index >= 0) return { doc: new SnapshotDoc(table, objectOf(entry)), index, first: at === 0 };
+    if (index < 0) continue;
+    const doc = new SnapshotDoc(table, objectOf(entry));
+    return { doc, index, ...(at === 0 || doc.frameId === "" ? {} : { frameId: doc.frameId }) };
   }
   return undefined;
 }
@@ -206,12 +208,12 @@ function isSubmit(doc: SnapshotDoc, index: number): boolean {
 }
 
 // A field that Enter submits the form from (#256): a SELECT, a TEXTAREA, or an INPUT that is not
-// a submit control and not of the type button or reset. A checkbox counts too, because a page
-// can submit on any key.
+// a submit control and not of a button type. A checkbox counts too, because a page can submit on
+// any key.
 function isField(doc: SnapshotDoc, index: number): boolean {
   const tag = doc.tag(index);
   if (!FIELDS.has(tag) || isSubmit(doc, index)) return false;
-  return tag !== "INPUT" || !PLAIN_INPUTS.has(typeOf(doc, index));
+  return tag !== "INPUT" || !BUTTON_TYPES.has(typeOf(doc, index));
 }
 
 // The forms of a document: the nearest FORM of each node, itself included, in one pass over
@@ -286,30 +288,25 @@ function formOf(doc: SnapshotDoc, index: number, keys: boolean): FormRead | unde
   const asField = keys && control >= 0 && isField(doc, control);
   const autocomplete: string[] = [];
   const submits: number[] = [];
-  let first: number | undefined;
   for (let at = 0; at < doc.backends.length; at++) {
     if (!CONTROLS.has(doc.tag(at)) || forms.owner(at) !== form) continue;
     if (FIELDS.has(doc.tag(at))) {
       const tokens = (doc.attribute(at, "autocomplete") ?? "").toLowerCase().split(SPACES);
       autocomplete.push(...tokens.filter((token) => token !== ""));
     }
-    if (isSubmit(doc, at)) {
-      submits.push(doc.backends[at]);
-      first ??= at;
-    }
+    if (isSubmit(doc, at)) submits.push(doc.backends[at]);
   }
   const own = { action: actionOf(doc, form, submitter), autocomplete, submit: submitter !== undefined || asField, submits };
-  if (!asField || first === undefined) return { form: own };
+  if (!asField || submits.length === 0) return { form: own };
+  const first = doc.backends.indexOf(submits[0]);
   return { form: own, button: { index: first, form: { ...own, action: actionOf(doc, form, first), submit: true } } };
 }
 
 // The URL of the frame of the node: the tab URL for the top document of the top session, else
 // the URL of its frame in the frame map, or the tab URL for a frame that the map does not have
-// (it is then on the top site, spec 17.4, Site permission, item 11 (4)). The first document of
-// a reply is the root of its session, and a later one is a frame in the same process.
-function frameUrlOf(tabId: number, node: NodeRef, found: { doc: SnapshotDoc; first: boolean } | undefined, tabUrl: string): string {
-  const inProcess = found !== undefined && !found.first ? found.doc.frameId : undefined;
-  const frameId = inProcess || (node.sessionId === undefined ? undefined : frameSession(tabId, node.sessionId)?.frameId);
+// (it is then on the top site, spec 17.4, Site permission, item 11 (4)).
+function frameUrlOf(tabId: number, node: NodeRef, found: Found | undefined, tabUrl: string): string {
+  const frameId = found?.frameId ?? (node.sessionId === undefined ? undefined : frameSession(tabId, node.sessionId)?.frameId);
   const url = frameId === undefined ? undefined : frameOf(tabId, frameId)?.url;
   return url || tabUrl;
 }
@@ -359,11 +356,11 @@ async function namesFor(session: CdpSession, tabId: number, nodes: readonly Node
   const stored: NameSource = (sessionId, backendNodeId) => currentNode(tabId, sessionId, backendNodeId);
   if (found === undefined || nodes.every(({ sessionId, backendNodeId }) => stored(sessionId, backendNodeId) !== undefined)) return stored;
   const { sessionId } = nodes[0];
-  const frameId = found.first || found.doc.frameId === "" ? undefined : found.doc.frameId;
+  const { frameId } = found;
   try {
     return namesIn([{ sessionId, nodes: await nodesOf(session, tabId, sessionId, frameId === undefined ? undefined : { frameId }) }]);
   } catch (thrown) {
-    if (frameId !== undefined && thrown instanceof ToolError && thrown.error.code === "cdp_error") return stored;
+    if (frameId !== undefined && frameRefused(thrown)) return stored;
     throw thrown;
   }
 }

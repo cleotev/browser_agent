@@ -148,7 +148,8 @@ export function matchedName(info: TargetInfo, names: RuleLists["names"]): string
 }
 
 // The URLs that a click on the target can go to: the `href` of its link, and the `action` of its
-// form when it is a submit control. The block check and `target_path` read each one.
+// form when it is a submit control. The block check, `target_path`, and `declined_target` read
+// each one.
 export function targetUrls({ href, form }: TargetInfo): string[] {
   return [...(href === undefined ? [] : [href]), ...(form?.submit === true ? [form.action] : [])];
 }

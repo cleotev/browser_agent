@@ -47,7 +47,7 @@ function snapshots(env: Env) {
 }
 
 function treeReads(env: Env) {
-  return env.chrome.debugger.logged("sendCommand").filter(({ method }: { method: string }) => method === "Accessibility.getFullAXTree");
+  return env.chrome.debugger.logged("sendCommand").filter(({ method }: { method: string }) => method === TREE);
 }
 
 // A card form of m22/card.html (#243): "Pay" (20) and an icon button with no name (21), a field

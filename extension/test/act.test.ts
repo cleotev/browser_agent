@@ -2630,8 +2630,7 @@ test("UC17 A4 with no focused node and with only a focused root on a page whose 
         const start = sent(run).length;
         const response = await act(run, key, { action: "key", key });
         assert.equal(response.ok, true, JSON.stringify(response.error));
-        const methods = sent(run).slice(start).map(({ method }) => method);
-        assert.deepEqual(methods.slice(0, methods.indexOf(KEY)), [FOCUS], `${key}: focus emulation, then the key`);
+        assert.deepEqual(beforeKey(run, start), [FOCUS], `${key}: focus emulation, then the key`);
       }
       assert.deepEqual(sent(run, KEY).map(({ params }) => params), [
         ...pressOf("a", "KeyA", 65),
@@ -4319,7 +4318,7 @@ test("A25 protectedStep with keys reads a field as a submit of its form and adds
   assert.deepEqual(field.rules, ["sticky", "r_form"]);
   assert.equal(sent(run, SNAPSHOT).length, snapshots + 1, "one snapshot for the field and its default button");
   assert.deepEqual(
-    records(run).map(({ key, show }) => ({ key, show })),
+    promptRecords(run),
     [{ key: `protected:${TAB}::22`, show: { action: "key", name: "", key: "Enter", target: "127.0.0.1:8765/m22/pay", target_key: "http://127.0.0.1:8765/m22/pay" } }],
     "the field is the first target, with the action of its form",
   );

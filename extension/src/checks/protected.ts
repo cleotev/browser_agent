@@ -107,15 +107,20 @@ function protectedAsk(part: string, matches: readonly RuleMatch[], site: string,
 // extension: no field of a response holds a page string.
 function showOf(call: ToolCall, target: TargetInfo, lists: RuleLists): Record<string, unknown> {
   const url = targetUrl(target);
-  const shown = url === undefined ? undefined : hostPath(url);
-  const key = url === undefined ? null : declinedKey(url);
   return {
     action: call.tool === "act" ? text(call.args.action) : call.tool,
     name: cutValue(matchedName(target, lists.names)),
     ...(call.tool === "act" && call.args.action === "key" ? { key: text(call.args.key) } : {}),
-    ...(shown === undefined ? {} : { target: shown }),
-    ...(key === null ? {} : { target_key: key }),
+    ...(url === undefined ? {} : targetShow(url)),
   };
+}
+
+// The target line of the view (the host and the path) and `target_key`, the declined target
+// that a decline keeps, for a URL.
+function targetShow(url: string): { target?: string; target_key?: string } {
+  const shown = hostPath(url);
+  const key = declinedKey(url);
+  return { ...(shown === undefined ? {} : { target: shown }), ...(key === null ? {} : { target_key: key }) };
 }
 
 // The check of the nodes of an action, after the aim and before the first press (A5): the
@@ -129,14 +134,14 @@ export async function protectedVerdict(
   session: CdpSession,
   call: ToolCall,
   nodes: readonly TargetNode[],
-  { keys = false, names }: StepOptions = {},
+  options: StepOptions = {},
 ): Promise<Verdict> {
   const tabId = call.args.tab_id as number;
   const url = (await readTab(tabId)).url ?? "";
   // The reads of the nodes, of the sticky ids, and of the declined targets do not wait on each
   // other.
   const [reads, { sticky }, declined] = await Promise.all([
-    Promise.all(nodes.map((node) => readTargets(session, tabId, node, { tabUrl: url, keys, names }))),
+    Promise.all(nodes.map((node) => readTargets(session, tabId, node, { ...options, tabUrl: url }))),
     safetyOf(tabId),
     declinedTargets(),
   ]);
@@ -178,29 +183,22 @@ export async function noFocusVerdict(call: ToolCall): Promise<Verdict> {
 async function declinedVerdict(call: ToolCall, url: string): Promise<Verdict> {
   const key = declinedKey(url);
   if (key === null || !(await declinedTargets()).includes(key)) return null;
-  const shown = hostPath(url);
-  return protectedAsk(key, [{ rule: "declined_target", source: "builtin" }], promptSite(url), {
-    action: call.tool,
-    ...(shown === undefined ? {} : { target: shown }),
-    target_key: key,
-  });
+  return protectedAsk(key, [{ rule: "declined_target", source: "builtin" }], promptSite(url), { action: call.tool, ...targetShow(url) });
 }
 
 // The step: the declined target of the URL of the request. An act and secret_site have no
 // `target`, so they pass here until #262 adds ask_each.
 export const protectedCheck: Check = ({ call, target }) => (target === undefined ? Promise.resolve(null) : declinedVerdict(call, target));
 
-// The call passed the step on an allow of the declined target of this URL (D17): navigate then
-// loads it direct, because the person allowed opening the URL and a click on a link of the page
-// would be a second protected action with its own rules.
+// The call holds the grant of the declined target of this URL from the step, so navigate loads it
+// direct (D17; tools/navigate.ts).
 export function allowedDeclined(call: ToolCall, url: string): boolean {
   const key = declinedKey(url);
   return key !== null && (call.grants?.some((grant) => grant.key === promptKey("protected", key)) ?? false);
 }
 
-// The key and type calls with a key step in their handler (#256): Enter or Space by key code,
-// with any modifiers (so also " " and "\r"), and a type whose text has "\n" or "\r", at any
-// length. #262 reads it for the set of A13.
+// The key and type calls with the key rules (#256): Enter or Space by key code, with any
+// modifiers (so also " " and "\r"), and a type whose text has "\n" or "\r", at any length.
 export function submitsByKey(call: ToolCall): boolean {
   if (call.tool !== "act") return false;
   if (call.args.action === "key") {
@@ -208,4 +206,13 @@ export function submitsByKey(call: ToolCall): boolean {
     return code === "Enter" || code === "Space";
   }
   return call.args.action === "type" && /[\n\r]/.test(text(call.args.text));
+}
+
+// The protected step of a key or type call in its handler, or undefined for none (#256): `keys`
+// for the calls of submitsByKey, and the click rules alone for any other key with a point,
+// because its click is a click (A4). #262 reads it for the set of A13: a key or type call with no
+// step here gets ask_each in the pipeline step.
+export function keyStep(call: ToolCall): StepOptions | undefined {
+  if (submitsByKey(call)) return { keys: true };
+  return call.tool === "act" && call.args.action === "key" && call.args.point !== undefined ? {} : undefined;
 }

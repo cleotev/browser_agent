@@ -315,9 +315,15 @@ async function readFrame(
     return { ...unit, nodes: await nodesOf(session, tabId, unit.sessionId, local ? { frameId: unit.frameId } : undefined) };
   } catch (thrown) {
     const code = thrown instanceof ToolError ? thrown.error.code : undefined;
-    if (code === "stale_ref" || (local && code === "cdp_error")) return undefined;
+    if (code === "stale_ref" || (local && frameRefused(thrown))) return undefined;
     throw thrown;
   }
+}
+
+// Chrome refused the tree read of a same-process frame (cdp_error), which a read leaves out
+// (readFrame). The target reader of #256 then reads no names in that frame.
+export function frameRefused(thrown: unknown): boolean {
+  return thrown instanceof ToolError && thrown.error.code === "cdp_error";
 }
 
 function readFrames(session: CdpSession, tabId: number, state: TabState): Promise<(UnitTree | undefined)[]> {
@@ -548,12 +554,7 @@ function nodeIn(
 ): NodeName | undefined {
   const state = stateOf(tabId);
   if (state === undefined) return undefined;
-  for (const unit of state.tree?.units ?? []) {
-    if (unit.sessionId !== sessionId || !keep(state, unit)) continue;
-    const node = unit.nodes.find((entry) => entry.backendDOMNodeId === backendNodeId);
-    if (node !== undefined) return nameOf(node);
-  }
-  return undefined;
+  return namesIn((state.tree?.units ?? []).filter((unit) => keep(state, unit)))(sessionId, backendNodeId);
 }
 
 // Any node of the stored tree: the cover of #131.
@@ -568,8 +569,9 @@ export function currentNode(tabId: number, sessionId: string | undefined, backen
   return nodeIn(tabId, sessionId, backendNodeId, (state, unit) => inPlace(state, unit) && unit.loaderId === loaderIn(state, unit.frameId));
 }
 
-// The names of a read of the page now (#256): the walk of a key with no target, or the read of
-// the document of a late node. It needs no loader check, because the read is of the page now.
+// The names of the units of a read, by session and backend node id. A read of the page now (#256:
+// the walk of a key with no target, or the read of the document of a late node) needs no loader
+// check, and nodeIn passes the stored units that its check keeps.
 export function namesIn(units: readonly Pick<UnitTree, "sessionId" | "nodes">[]): NameSource {
   return (sessionId, backendNodeId) => {
     for (const unit of units) {
