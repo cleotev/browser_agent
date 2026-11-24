@@ -235,13 +235,13 @@ function windowPainter(doc: Document, close: () => void): (view: WindowView) => 
 
 // The window builds the prompt block again only when the shown record or its place changes,
 // so a write of the store that changes neither does not start the press delay again. It
-// paints on a change of the prompts and of tab_safety (R11), and reads the clients for the
-// names of the alerts.
+// paints on a change of the prompts, of tab_safety (R11), and of the clients, which give
+// the names of the alerts.
 export async function bootPromptWindow(doc: Document, close: () => void): Promise<void> {
-  const keys = [STORAGE_KEYS.prompts, STORAGE_KEYS.tabSafety];
+  const keys = [STORAGE_KEYS.prompts, STORAGE_KEYS.tabSafety, STORAGE_KEYS.clients];
   const show = windowPainter(doc, close);
   await paintOnChange(keys, async () => {
-    const items = await chrome.storage.session.get([...keys, STORAGE_KEYS.clients]);
+    const items = await chrome.storage.session.get(keys);
     const prompts = (items[STORAGE_KEYS.prompts] ?? {}) as Prompts;
     const entries = (items[STORAGE_KEYS.tabSafety] ?? {}) as Record<string, TabSafety>;
     const clients = (items[STORAGE_KEYS.clients] ?? {}) as Clients;

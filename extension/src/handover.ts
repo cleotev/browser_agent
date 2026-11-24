@@ -54,11 +54,14 @@ async function startStep(tabId: number, client: string, kind: HandoverKind, reas
   };
   if (!(await beginHandover(tabId, handover))) return;
   if (handover.surface === "window") {
+    // A failed open is only logged, as for a new prompt record: the state is `user` now,
+    // so the call gives its result and the event goes out.
     try {
       await showWindow();
-    } finally {
-      await notifyHandover(tabId, handover);
+    } catch (thrown) {
+      console.error(thrown);
     }
+    await notifyHandover(tabId, handover);
   }
   if (kind === "captcha") sendEvent({ name: "captcha_detected", client, tab_id: tabId });
 }
@@ -71,13 +74,14 @@ export function startHandover(tabId: number, client: string, kind: HandoverKind,
 
 // State `agent`, no record, and no notification. The window closes when it shows nothing
 // more (plan 6.3). A closed tab can lose its entry before this step (dropSafety in the
-// onRemoved listener), and then its notification says that its alert was in the window. An
+// onRemoved listener), and then this step cannot tell where its alert was, so the window
+// check runs too: the notification may be gone already (dismissed, or a failed create). An
 // end by the person also raises the generation with no read, so a ref of before returns
 // stale_ref, and sends user_done to the client of the record (D61, D63).
 async function endStep(tabId: number, how: HandoverEnd): Promise<void> {
   const ended = await takeHandover(tabId);
-  const noted = await clearHandoverNote(tabId);
-  if (ended?.surface === "window" || (ended === null && noted)) await closeWindowIfIdle();
+  await clearHandoverNote(tabId);
+  if (ended === null || ended.surface === "window") await closeWindowIfIdle();
   if (ended === null || !GIVES_BACK.includes(how)) return;
   bumpGeneration(tabId);
   sendEvent({ name: "user_done", client: ended.client, tab_id: tabId });
@@ -126,11 +130,16 @@ export function moveHandoverTab({ added, removed }: TabReplace): Promise<void> {
 // A worker start and a port loss empty each tab set, and teardownSafety drops the state and
 // the record of each tab (A22, A26, A31). Here each handover notification goes, and the
 // window closes when it shows nothing more. No user_done goes out, and no window opens.
+// The step runs on the chain, after a start that was on its way at the teardown: that
+// start can write its record after teardownSafety, so each record left goes here too.
 // runTeardown never passes `stop`; the check keeps this hook right if that changes.
 export async function teardownHandovers(reason: TeardownReason): Promise<void> {
   if (reason === "stop") return;
-  await clearAllHandoverNotes().catch(console.error);
-  await routerStep(closeWindowIfIdle);
+  await routerStep(async () => {
+    for (const tabId of await handoverTabs(() => true)) await takeHandover(tabId);
+    await clearAllHandoverNotes().catch(console.error);
+    await closeWindowIfIdle();
+  });
 }
 
 function isHandoverDone(message: unknown): message is HandoverDoneMessage {

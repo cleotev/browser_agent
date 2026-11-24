@@ -13,7 +13,7 @@ import { type CdpSession, withCall } from "../cdp.js";
 import { staleRefError, staleSessionError } from "../cdp_errors.js";
 import { landedPage } from "../checks/pipeline.js";
 import type { ToolCall, ToolHandler, ToolResult } from "../dispatch.js";
-import { dialogOpenError, openCalls, text, ToolError } from "../dispatch.js";
+import { dialogOpenError, openCalls, text, timeoutError, ToolError } from "../dispatch.js";
 import { boxOf } from "../locate.js";
 import type { TreeCheck } from "../quiet.js";
 import { pollTree, quietAfter } from "../quiet.js";
@@ -109,6 +109,9 @@ async function waitUserDone(call: ToolCall): Promise<ToolResult> {
     await pause(Math.min(STATE_POLL_MS, limitMs - elapsed()));
     met = await inAgentState(tabId);
   }
+  // A call that has its answer reads no page, so its site check opens no prompt. The
+  // throw goes nowhere, as the refused send of an ended call (cdp.ts).
+  if (!openCalls(tabId).includes(call)) throw new ToolError(timeoutError("tool", call.tool));
   const page = await landedPage(call, tabId);
   const result = { met, waited_ms: waited ?? elapsed(), generation: generationOf(tabId) };
   return { result: { tab_id: tabId, page, result }, cdp: [] };
