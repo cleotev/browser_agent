@@ -12,12 +12,15 @@ import {
   clientGone,
   commands,
   type Env,
+  eventsNamed,
   type FakeChrome,
+  finishQuiet,
   FIRST_ATTACH,
   FIRST_WINDOW,
   flush,
   holdFirst,
   listenerCounts,
+  LOAD_READS,
   openBlank,
   readFixture,
   refused,
@@ -27,6 +30,7 @@ import {
   retryHasNoResponse,
   sayHello,
   sayLists,
+  QUIET_PAUSE_MS,
   tabSets,
   tick,
   validateResult,
@@ -49,9 +53,6 @@ const ENTRY_TITLE = "LBA entry";
 const NAVIGATE = "Page.navigate";
 const HISTORY = "Page.getNavigationHistory";
 const ENTRY = "Page.navigateToHistoryEntry";
-// The two reads of the quiet wait after a load on a quiet page (#257), 300 ms apart.
-const READS = [TREE, TREE];
-const PAUSE = 300;
 
 const PATHS = [
   { url: TARGET, cdp: [NAVIGATE] },
@@ -137,21 +138,13 @@ async function go(env: Env, id: string, tabId: number, url: string) {
   await flush();
 }
 
-// The load ends, and then the quiet wait (#257; spec 17.4, Hand over and CAPTCHA, item 6):
-// a tree that does not change is quiet at its second read, one pause after the first.
-async function finish(env: Env, tabId: number, page?: { url?: string; title?: string }) {
-  env.chrome.finishLoad(tabId, page);
-  await flush();
-  await tick(env, PAUSE);
-}
-
 // A url, then back, each to its load: `nav` and `back` are the ids.
 async function driveBoth(env: Env, tabId: number) {
   setHistory(env.chrome, 1, [41, 52]);
   await go(env, "nav", tabId, TARGET);
-  await finish(env, tabId, { url: TARGET, title: TITLE });
+  await finishQuiet(env, tabId, { url: TARGET, title: TITLE });
   await go(env, "back", tabId, "back");
-  await finish(env, tabId, { url: ENTRY_URL, title: ENTRY_TITLE });
+  await finishQuiet(env, tabId, { url: ENTRY_URL, title: ENTRY_TITLE });
 }
 
 function ended(env: Env, baseline: number[]) {
@@ -174,7 +167,7 @@ test("HOP navigate with only tab_id and url: the url reaches Page.navigate and t
   assert.equal(sent.method, NAVIGATE);
   assert.deepEqual(sent.params, { url: TARGET, transitionType: "typed" });
 
-  await finish(env, tabId, { url: sent.params.url, title: TITLE });
+  await finishQuiet(env, tabId, { url: sent.params.url, title: TITLE });
 
   const response = responseTo(env.port, "nav");
   assert.deepEqual(response.result, {
@@ -182,7 +175,7 @@ test("HOP navigate with only tab_id and url: the url reaches Page.navigate and t
     page: { untrusted: true, url: TARGET, title: TITLE },
     result: { status: "complete", method: "direct" },
   });
-  assert.deepEqual(response.cdp, [NAVIGATE, ...READS]);
+  assert.deepEqual(response.cdp, [NAVIGATE, ...LOAD_READS]);
 });
 
 test("the old page's complete does not end the wait", async (t) => {
@@ -192,11 +185,11 @@ test("the old page's complete does not end the wait", async (t) => {
   await go(env, "nav", tabId, TARGET);
   assert.equal(answered(env, "nav"), false);
 
-  await finish(env, tabId, { url: TARGET, title: TITLE });
+  await finishQuiet(env, tabId, { url: TARGET, title: TITLE });
 
   const response = responseTo(env.port, "nav");
   assert.equal(response.result.result.status, "complete");
-  assert.deepEqual(response.cdp, [NAVIGATE, ...READS]);
+  assert.deepEqual(response.cdp, [NAVIGATE, ...LOAD_READS]);
 });
 
 for (const [word, entryId, side] of [
@@ -211,7 +204,7 @@ for (const [word, entryId, side] of [
     assert.equal(answered(env, word), false);
     assert.deepEqual(sentAs(chrome, ENTRY)[0].params, { entryId });
 
-    await finish(env, tabId, { url: ENTRY_URL, title: ENTRY_TITLE });
+    await finishQuiet(env, tabId, { url: ENTRY_URL, title: ENTRY_TITLE });
 
     const response = responseTo(env.port, word);
     assert.deepEqual(response.result, {
@@ -219,7 +212,7 @@ for (const [word, entryId, side] of [
       page: { untrusted: true, url: ENTRY_URL, title: ENTRY_TITLE },
       result: { status: "complete", method: "history" },
     });
-    assert.deepEqual(response.cdp, [HISTORY, ENTRY, ...READS]);
+    assert.deepEqual(response.cdp, [HISTORY, ENTRY, ...LOAD_READS]);
   });
 }
 
@@ -236,9 +229,9 @@ test("T1 navigate keeps the tab in the agent group, the badge ON, and the call i
   setHistory(chrome, 1, [41, 52]);
 
   await go(env, "nav", tabId, TARGET);
-  await finish(env, tabId, { url: TARGET, title: TITLE });
+  await finishQuiet(env, tabId, { url: TARGET, title: TITLE });
 
-  assert.deepEqual(responseTo(env.port, "nav").cdp, [NAVIGATE, ...READS]);
+  assert.deepEqual(responseTo(env.port, "nav").cdp, [NAVIGATE, ...LOAD_READS]);
   assert.equal(chrome.tabs.state.get(tabId)!.groupId, groupId);
   assert.equal(chrome.tabGroups.groups.get(groupId)!.title, `agent · ${NAME}`);
   assert.equal(chrome.action.text, "ON");
@@ -247,11 +240,11 @@ test("T1 navigate keeps the tab in the agent group, the badge ON, and the call i
 
   await go(env, "back", tabId, "back");
   assert.equal(ringEntry(env, "back").site, "");
-  await finish(env, tabId, { url: ENTRY_URL, title: ENTRY_TITLE });
+  await finishQuiet(env, tabId, { url: ENTRY_URL, title: ENTRY_TITLE });
 
   assert.equal(ringEntry(env, "back").status, "ok");
   assert.equal(ringEntry(env, "back").site, new URL(ENTRY_URL).host);
-  assert.deepEqual(responseTo(env.port, "back").cdp, [HISTORY, ENTRY, ...READS]);
+  assert.deepEqual(responseTo(env.port, "back").cdp, [HISTORY, ENTRY, ...LOAD_READS]);
 });
 
 test("about:blank through navigate waits for complete", async (t) => {
@@ -260,11 +253,11 @@ test("about:blank through navigate waits for complete", async (t) => {
   await go(env, "nav", tabId, "about:blank");
   assert.equal(answered(env, "nav"), false);
 
-  await finish(env, tabId, { url: "about:blank", title: "" });
+  await finishQuiet(env, tabId, { url: "about:blank", title: "" });
 
   const response = responseTo(env.port, "nav");
   assert.equal(response.result.page.url, "about:blank");
-  assert.deepEqual(response.cdp, [NAVIGATE, ...READS]);
+  assert.deepEqual(response.cdp, [NAVIGATE, ...LOAD_READS]);
 });
 
 // --- History boundaries
@@ -294,9 +287,9 @@ test("currentIndex boundaries pick the right entry or refuse", async (t) => {
         assert.equal(sentAs(chrome, ENTRY).length, before, id);
       } else {
         assert.deepEqual(sentAs(chrome, ENTRY).at(-1)!.params, { entryId: want }, id);
-        await finish(env, tabId);
+        await finishQuiet(env, tabId);
         assert.equal(responseTo(env.port, id).result.result.method, "history", id);
-        assert.deepEqual(responseTo(env.port, id).cdp, [HISTORY, ENTRY, ...READS], id);
+        assert.deepEqual(responseTo(env.port, id).cdp, [HISTORY, ENTRY, ...LOAD_READS], id);
       }
       ended(env, baseline);
     }
@@ -330,12 +323,12 @@ test('a history call never gives "back" as page.url', async (t) => {
   setHistory(chrome, 1, [41, 52]);
 
   await go(env, "back", tabId, "back");
-  await finish(env, tabId, { url: "", title: "" });
+  await finishQuiet(env, tabId, { url: "", title: "" });
 
   const { result, cdp } = responseTo(env.port, "back");
   assert.equal(result.page.url, "");
   validateResult("navigate", result);
-  assert.deepEqual(cdp, [HISTORY, ENTRY, ...READS]);
+  assert.deepEqual(cdp, [HISTORY, ENTRY, ...LOAD_READS]);
 });
 
 // --- The block lists (#253; spec 17.4, Policy files and block lists, item 9; the J5 record)
@@ -431,7 +424,7 @@ test("HOP navigate back asks for the site of the history entry, and Page.navigat
   // The check hashes the call off the loop, so the move can take more than one flush.
   for (let round = 0; round < 50 && sentAs(chrome, ENTRY).length === 0; round++) await flush();
   assert.deepEqual(sentAs(chrome, ENTRY).map(({ params }) => params), [{ entryId: 41 }]);
-  await finish(env, tabId, { url: `${ENTRY_URL}&id=41`, title: ENTRY_TITLE });
+  await finishQuiet(env, tabId, { url: `${ENTRY_URL}&id=41`, title: ENTRY_TITLE });
   const ran = responseTo(env.port, "back-2");
   assert.equal(ran.result.result.method, "history");
   assert.equal(ran.grant.site, "entry.example");
@@ -441,7 +434,7 @@ test("R6 the result of navigate has no items and no more_cursor, also after a re
   const { env, chrome, tabId } = await bootNav(t, { sites: ["127.0.0.1:8765"] });
 
   await go(env, "nav", tabId, TARGET);
-  await finish(env, tabId, { url: REDIRECTED, title: REDIRECTED_TITLE });
+  await finishQuiet(env, tabId, { url: REDIRECTED, title: REDIRECTED_TITLE });
 
   assert.deepEqual(responseTo(env.port, "nav").result, {
     tab_id: tabId,
@@ -456,7 +449,7 @@ test("R6 the result of tab_open has no items and no more_cursor, also after a re
   env.port.deliver(request("open-url", "tab_open", { url: TARGET }));
   await flush();
   const tabId = [...chrome.tabs.state.keys()].at(-1) as number;
-  await finish(env, tabId, { url: REDIRECTED, title: REDIRECTED_TITLE });
+  await finishQuiet(env, tabId, { url: REDIRECTED, title: REDIRECTED_TITLE });
 
   assert.deepEqual(responseTo(env.port, "open-url").result, {
     tab_id: tabId,
@@ -516,9 +509,9 @@ test("a complete of the old page before the reply does not end the call", async 
   await flush();
   assert.equal(answered(env, "nav"), false);
 
-  await finish(env, tabId, { url: TARGET, title: TITLE });
+  await finishQuiet(env, tabId, { url: TARGET, title: TITLE });
   assert.equal(responseTo(env.port, "nav").result.page.url, TARGET);
-  assert.deepEqual(responseTo(env.port, "nav").cdp, [NAVIGATE, ...READS]);
+  assert.deepEqual(responseTo(env.port, "nav").cdp, [NAVIGATE, ...LOAD_READS]);
 
   // The confirm read starts late here, so its own limit ends after the call limit.
   setLoading(chrome, tabId);
@@ -568,10 +561,10 @@ test("a clean reply after a complete returns direct", async (t) => {
 
   gate.resolve();
   await flush();
-  await tick(env, PAUSE);
+  await tick(env, QUIET_PAUSE_MS);
 
   assert.equal(responseTo(env.port, "nav").result.result.method, "direct");
-  assert.deepEqual(responseTo(env.port, "nav").cdp, [NAVIGATE, ...READS]);
+  assert.deepEqual(responseTo(env.port, "nav").cdp, [NAVIGATE, ...LOAD_READS]);
 });
 
 test("empty errorText is a success", async (t) => {
@@ -580,9 +573,9 @@ test("empty errorText is a success", async (t) => {
 
   await go(env, "nav", tabId, TARGET);
   assert.equal(answered(env, "nav"), false);
-  await finish(env, tabId, { url: TARGET, title: TITLE });
+  await finishQuiet(env, tabId, { url: TARGET, title: TITLE });
 
-  assert.deepEqual(responseTo(env.port, "nav").cdp, [NAVIGATE, ...READS]);
+  assert.deepEqual(responseTo(env.port, "nav").cdp, [NAVIGATE, ...LOAD_READS]);
   assert.equal(responseTo(env.port, "nav").ok, true);
 });
 
@@ -696,12 +689,12 @@ test("back right after navigate_failed still waits for its own complete", async 
   assert.equal(answered(env, "back"), false);
   assert.deepEqual(sentAs(chrome, ENTRY)[0].params, { entryId: 41 });
 
-  await finish(env, tabId, { url: ENTRY_URL, title: ENTRY_TITLE });
+  await finishQuiet(env, tabId, { url: ENTRY_URL, title: ENTRY_TITLE });
 
   const response = responseTo(env.port, "back");
   assert.equal(response.result.result.method, "history");
   assert.equal(response.result.page.url, ENTRY_URL);
-  assert.deepEqual(response.cdp, [HISTORY, ENTRY, ...READS]);
+  assert.deepEqual(response.cdp, [HISTORY, ENTRY, ...LOAD_READS]);
 });
 
 test("a failed reply in the last 5 seconds ends as timeout at the call limit", async (t) => {
@@ -967,15 +960,15 @@ test("two navigates on one tab do not overlap", async (t) => {
   await flush();
   assert.deepEqual(commands(chrome), [NAVIGATE]);
 
-  await finish(env, tabId, { url: TARGET });
+  await finishQuiet(env, tabId, { url: TARGET });
   assert.equal(responseTo(env.port, "one").result.page.url, TARGET);
-  assert.deepEqual(responseTo(env.port, "one").cdp, [NAVIGATE, ...READS]);
+  assert.deepEqual(responseTo(env.port, "one").cdp, [NAVIGATE, ...LOAD_READS]);
   assert.deepEqual(sentAs(chrome, NAVIGATE).map((entry) => entry.params.url), [TARGET, second]);
   assert.equal(answered(env, "two"), false);
 
-  await finish(env, tabId, { url: second });
+  await finishQuiet(env, tabId, { url: second });
   assert.equal(responseTo(env.port, "two").result.page.url, second);
-  assert.deepEqual(responseTo(env.port, "two").cdp, [NAVIGATE, ...READS]);
+  assert.deepEqual(responseTo(env.port, "two").cdp, [NAVIGATE, ...LOAD_READS]);
 });
 
 // Spec 17.3, CDP: the first call on a tab also sends Page.enable and auto-attach, and
@@ -983,9 +976,9 @@ test("two navigates on one tab do not overlap", async (t) => {
 test("only the first call sends the commands of the attach, and each sends only its own commands", async (t) => {
   const { env, chrome, tabId } = await bootNav(t, { attached: false });
   await driveBoth(env, tabId);
-  assert.deepEqual(commands(chrome), [...FIRST_ATTACH, NAVIGATE, ...READS, HISTORY, ENTRY, ...READS]);
-  assert.deepEqual(responseTo(env.port, "nav").cdp, [...FIRST_ATTACH, NAVIGATE, ...READS]);
-  assert.deepEqual(responseTo(env.port, "back").cdp, [HISTORY, ENTRY, ...READS]);
+  assert.deepEqual(commands(chrome), [...FIRST_ATTACH, NAVIGATE, ...LOAD_READS, HISTORY, ENTRY, ...LOAD_READS]);
+  assert.deepEqual(responseTo(env.port, "nav").cdp, [...FIRST_ATTACH, NAVIGATE, ...LOAD_READS]);
+  assert.deepEqual(responseTo(env.port, "back").cdp, [HISTORY, ENTRY, ...LOAD_READS]);
 });
 
 // The link_click path (#137) matches links of the stored tree only, and act.test.ts has
@@ -997,7 +990,7 @@ test("with no link of the target in the stored tree, navigate on a loopback page
   await driveBoth(env, tabId);
   assert.equal(responseTo(env.port, "nav").result.result.method, "direct");
   assert.equal(responseTo(env.port, "back").result.result.method, "history");
-  assert.deepEqual(commands(chrome), [NAVIGATE, ...READS, HISTORY, ENTRY, ...READS]);
+  assert.deepEqual(commands(chrome), [NAVIGATE, ...LOAD_READS, HISTORY, ENTRY, ...LOAD_READS]);
   const fixture = readFixture("results/navigate.json");
   fixture.result.method = "link_click";
   validateResult("navigate", fixture);
@@ -1154,7 +1147,7 @@ const WIDGET_SESSION = "widget-1";
 // The commands of the rows navigate and CAPTCHA check of spec 18.1 for a direct navigate.
 const NAVIGATE_ROW = new Set([NAVIGATE, HISTORY, ENTRY, TREE]);
 
-const captchaEvents = (env: Env) => env.port.posted.filter((frame) => frame.type === "event" && frame.name === "captcha_detected");
+const captchaEvents = (env: Env) => eventsNamed(env.port, "captcha_detected");
 const stateOfTab = (env: Env, tabId: number) => env.chrome.storage.session.data.tab_safety?.[tabId]?.state ?? "agent";
 
 // A frame of another site at `url` with its session in the frame map, and the trees of the
@@ -1177,7 +1170,7 @@ test("HOP a navigate to a page with a Turnstile widget returns status complete, 
 
   await go(env, "nav", tabId, TURNSTILE_PAGE);
   assert.deepEqual(captchaEvents(env), [], "no check before the load");
-  await finish(env, tabId, { url: TURNSTILE_PAGE, title: "LBA m22 captcha-turnstile" });
+  await finishQuiet(env, tabId, { url: TURNSTILE_PAGE, title: "LBA m22 captcha-turnstile" });
 
   const response = responseTo(env.port, "nav");
   assert.equal(response.ok, true, JSON.stringify(response.error));
@@ -1206,7 +1199,7 @@ test("A11 a navigate to a page with only the reCAPTCHA badge stores its tree and
   );
 
   await go(env, "nav", tabId, BADGE_PAGE);
-  await finish(env, tabId, { url: BADGE_PAGE, title: "LBA m22 captcha-badge" });
+  await finishQuiet(env, tabId, { url: BADGE_PAGE, title: "LBA m22 captcha-badge" });
 
   assert.equal(responseTo(env.port, "nav").result.result.status, "complete");
   assert.deepEqual(captchaEvents(env), []);
@@ -1220,7 +1213,7 @@ test("a direct navigate on a quiet page sends Page.navigate, then two Accessibil
   setTrees(chrome, { top: rootAt(TARGET, ...buttons("Buy now", "Add")) });
 
   await go(env, "nav", tabId, TARGET);
-  await finish(env, tabId, { url: TARGET, title: TITLE });
+  await finishQuiet(env, tabId, { url: TARGET, title: TITLE });
 
   assert.deepEqual(responseTo(env.port, "nav").cdp, [NAVIGATE, TREE, TREE]);
   assert.deepEqual(commands(chrome), [NAVIGATE, TREE, TREE]);
@@ -1267,8 +1260,8 @@ test("a dialog that opens in the load ends navigate with dialog_open, sends no t
 
   // The person answers it, and the load ends: the answered call reads nothing.
   chrome.debugger.emit(tabId, "Page.javascriptDialogClosed", { result: true, userInput: "" });
-  await finish(env, tabId, { url: TURNSTILE_PAGE, title: "LBA m22 captcha-turnstile" });
-  await tick(env, PAUSE);
+  await finishQuiet(env, tabId, { url: TURNSTILE_PAGE, title: "LBA m22 captcha-turnstile" });
+  await tick(env, QUIET_PAUSE_MS);
   assert.deepEqual(responseTo(env.port, "nav").cdp, [NAVIGATE]);
   assert.deepEqual(sentAs(chrome, TREE), []);
   assert.deepEqual(captchaEvents(env), []);

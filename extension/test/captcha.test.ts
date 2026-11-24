@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { type TestContext, test } from "node:test";
 import { CAPTCHA_FRAMES, CAPTCHA_SIGNS, captchaIn, vendorFrame } from "../dist/captcha.js";
 import { buttons, node, PAGE_URL, root, setTrees, type Shape, TREE } from "./ax_trees.ts";
-import { bootWorker, CLIENT, commands, type Env, flush, sayHello } from "./fake_chrome.ts";
+import { bootWorker, CLIENT, commands, type Env, eventsNamed, flush, sayHello } from "./fake_chrome.ts";
 import { own, send, TAB } from "./prompt_kit.ts";
 import { EXT_DIR, readJson } from "./support.ts";
 
@@ -112,7 +112,7 @@ test("the hand-written hCaptcha tree (not a live capture) matches by its two fra
 
 // --- checkCaptcha on the stored tree, in a worker on the fake clock
 
-const captchaEvents = (env: Env) => env.port.posted.filter((frame) => frame.type === "event" && frame.name === "captcha_detected");
+const captchaEvents = (env: Env) => eventsNamed(env.port, "captcha_detected");
 const recordOf = (env: Env) => env.chrome.storage.session.data.tab_safety?.[TAB]?.handover;
 
 // TAB of CLIENT on a loopback page, with `top` as its stored tree after one read_page.
@@ -204,4 +204,15 @@ test("after widget_gone, a widget that shows again on the same document starts a
   assert.equal((await send(env, "read_page", { tab_id: TAB, filter: "all" })).ok, true);
   await check(env);
   assert.equal(captchaEvents(env).length, 2);
+});
+
+test("widget_gone ends only a CAPTCHA record: a request record from hand_over stays, with no user_done", async (t) => {
+  const env = await bootStored(t, root(...buttons("Next")));
+  const handed = await send(env, "hand_over", { tab_id: TAB, reason: "Pick a seat" });
+  assert.equal(handed.ok, true, JSON.stringify(handed.error));
+
+  await env.mods.handover.endHandover(TAB, "widget_gone");
+  await flush();
+  assert.equal(recordOf(env).kind, "request");
+  assert.deepEqual(eventsNamed(env.port, "user_done"), []);
 });

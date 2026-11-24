@@ -91,10 +91,6 @@ function checkOf(call: ToolCall, session: CdpSession, tabId: number): TreeCheck 
   }
 }
 
-async function inAgentState(tabId: number): Promise<boolean> {
-  return (await safetyOf(tabId)).state === "agent";
-}
-
 // In a CAPTCHA handover, the tree is read too, at the start of the wait and then each
 // 1,000 ms, with no focus emulation, and nothing is stored (spec 17.4, Hand over and CAPTCHA,
 // item 4; D60). Two reads in a row with no widget end the handover with widget_gone, which
@@ -102,10 +98,6 @@ async function inAgentState(tabId: number): Promise<boolean> {
 // the count again.
 const WIDGET_READ_MS = 1_000;
 const GONE_READS = 2;
-
-async function inCaptchaHandover(tabId: number): Promise<boolean> {
-  return (await safetyOf(tabId)).handover?.kind === "captcha";
-}
 
 // The read races the dialog of the tab, because Chrome does not answer a tree read while a
 // dialog is open (I2). Such a call has its answer, dialog_open, so the read counts as one
@@ -129,36 +121,36 @@ async function widgetShown(call: ToolCall, tabId: number, leftMs: number): Promi
   }
 }
 
-// State `agent` meets it at once with waited_ms 0. Else the state is read each 300 ms until
-// it is `agent` (met) or the limit (not met), and a CAPTCHA handover also has its widget
-// reads. A call that Stop, a tab close, or a dialog ended has its answer, so the poll stops
-// at its next turn. The generation is the one of now, with no read: Done or the end of the
-// widget raised it.
+// State `agent` meets it at once with waited_ms 0. Else the entry of the tab is read each
+// 300 ms until its state is `agent` (met) or the limit (not met), and the same read tells a
+// CAPTCHA handover, which also has its widget reads. A call that Stop, a tab close, or a
+// dialog ended has its answer, so the poll stops at its next turn. The generation is the one
+// of now, with no read: Done or the end of the widget raised it.
 async function waitUserDone(call: ToolCall): Promise<ToolResult> {
   const tabId = call.args.tab_id as number;
   const limitMs = (call.args.timeout_ms as number | undefined) ?? DEFAULT_TIMEOUT_MS;
   const start = Date.now();
   const elapsed = (): number => Math.max(0, Date.now() - start); // A clock set back gives 0.
   const open = (): boolean => openCalls(tabId).includes(call);
-  let met = await inAgentState(tabId);
-  const waited = met ? 0 : null;
+  let safety = await safetyOf(tabId);
+  const waited = safety.state === "agent" ? 0 : null;
   let nextRead = 0; // The time of the next widget read.
   let gone = 0; // The reads in a row with no widget.
-  while (!met && elapsed() < limitMs && open()) {
+  while (safety.state !== "agent" && elapsed() < limitMs && open()) {
     // After a read the loop checks again, so a read that the limit cut ends the wait now.
-    if (elapsed() >= nextRead && (await inCaptchaHandover(tabId))) {
+    if (safety.handover?.kind === "captcha" && elapsed() >= nextRead) {
       nextRead = elapsed() + WIDGET_READ_MS;
       gone = (await widgetShown(call, tabId, limitMs - elapsed())) ? 0 : gone + 1;
       if (gone >= GONE_READS && open()) await endHandover(tabId, "widget_gone");
-      met = await inAgentState(tabId);
-      continue;
+    } else {
+      // The pause of the tree poll, cut at the next widget read and at the limit.
+      const untilRead = nextRead - elapsed();
+      const pause = Math.min(QUIET_PERIOD_MS, limitMs - elapsed());
+      await sleep(untilRead > 0 ? Math.min(pause, untilRead) : pause);
     }
-    // The pause of the tree poll, cut at the next widget read and at the limit.
-    const untilRead = nextRead - elapsed();
-    const pause = Math.min(QUIET_PERIOD_MS, limitMs - elapsed());
-    await sleep(untilRead > 0 ? Math.min(pause, untilRead) : pause);
-    met = await inAgentState(tabId);
+    safety = await safetyOf(tabId);
   }
+  const met = safety.state === "agent";
   // A call that has its answer reads no page, so its site check opens no prompt. The
   // throw goes nowhere, as the refused send of an ended call (cdp.ts).
   if (!open()) throw new ToolError(timeoutError("tool", call.tool));

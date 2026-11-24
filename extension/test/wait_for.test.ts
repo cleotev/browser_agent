@@ -13,6 +13,7 @@ import {
   bootWorker,
   CLIENT,
   type Env,
+  eventsNamed,
   FIRST_ATTACH,
   FIRST_WINDOW,
   flush,
@@ -768,7 +769,7 @@ test("wait_for user_done ends with unknown_tab when the tab closes during the wa
 // and no store, and two reads in a row with no widget end the handover.
 
 const WIDGET = node("checkbox", { name: "I'm not a robot" });
-const userDoneEvents = (env: Env) => env.port.posted.filter((frame) => frame.type === "event" && frame.name === "user_done");
+const userDoneEvents = (env: Env) => eventsNamed(env.port, "user_done");
 
 async function captchaHandover(env: Env) {
   await env.mods.handover.startHandover(TAB, CLIENT, "captcha");

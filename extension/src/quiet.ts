@@ -4,7 +4,9 @@
 // tree, so the act items and the next find need no other read. The limit is a
 // setTimeout deadline, so read time counts against it. wait_for polls the tree with
 // the same loop and its own check (spec 17.3, Results, item 5). runSteps puts focus
-// emulation and the wait around the steps of an act and of a link_click navigate.
+// emulation and the wait around the steps of an act and of a link_click navigate. The
+// load of a navigate and of a tab_open with a url ends with the same wait and no focus
+// emulation (checkLoad in captcha.ts, #257).
 
 import type { CdpSession } from "./cdp.js";
 import type { Raced } from "./dialog.js";
@@ -17,7 +19,9 @@ import type { NodesRead, RefTable } from "./tree.js";
 import { commitTree, generationOf, keptOf, readNodes } from "./tree.js";
 
 export const QUIET_PERIOD_MS = 300;
-const DEFAULT_QUIET_MS = 1_500; // The daemon sends quiet_ms on every act and navigate (D18).
+// The daemon sends quiet_ms on every act and navigate (D18), and none on tab_open, which
+// takes this default.
+const DEFAULT_QUIET_MS = 1_500;
 
 // The page before the action.
 export interface QuietMark {

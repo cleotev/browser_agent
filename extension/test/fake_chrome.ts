@@ -1456,6 +1456,19 @@ export async function tick(env: Env, ms: number) {
   await flush();
 }
 
+// The quiet wait that ends the load of a navigate and of a tab_open with a url (#257; spec
+// 17.4, Hand over and CAPTCHA, item 6): on a tree that does not change, two reads, one pause
+// apart.
+export const QUIET_PAUSE_MS = 300;
+export const LOAD_READS = ["Accessibility.getFullAXTree", "Accessibility.getFullAXTree"];
+
+// The load ends, and then that quiet wait.
+export async function finishQuiet(env: Env, tabId: number, page?: { url?: string; title?: string }) {
+  env.chrome.finishLoad(tabId, page);
+  await flush();
+  await tick(env, QUIET_PAUSE_MS);
+}
+
 export async function fireAlarm(env: Env, name = "lba-reconnect") {
   env.chrome.alarms.onAlarm.fire({ name });
   await flush();
@@ -1619,6 +1632,11 @@ export function hellos(port: FakePort) {
 
 export function groupLostEvents(port: FakePort) {
   return port.posted.filter((frame) => frame.type === "event" && frame.name === "group_lost");
+}
+
+// The events of one name on a port, as captcha_detected and user_done (#257).
+export function eventsNamed(port: FakePort, name: string) {
+  return port.posted.filter((frame) => frame.type === "event" && frame.name === name);
 }
 
 export function groupLost(tab_ids: number[], client = CLIENT) {

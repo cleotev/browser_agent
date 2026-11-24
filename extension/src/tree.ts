@@ -400,9 +400,10 @@ function staying(old: RefTable | undefined, read: TreeRead): RefTable | undefine
 // keep its whole AX reply alive for the life of the link. The check skips an ignored node,
 // as the J9 record of #244 did (captcha.ts).
 function slim({ nodes, ...place }: UnitTree): UnitTree {
-  const kept = nodes.flatMap(({ nodeId, backendDOMNodeId, role, name, ignored }) =>
-    backendDOMNodeId === undefined ? [] : [{ nodeId, backendDOMNodeId, role, name, ...(ignored === true ? { ignored } : {}) }],
-  );
+  const kept = nodes.flatMap(({ nodeId, backendDOMNodeId, role, name, ignored }) => {
+    if (backendDOMNodeId === undefined) return [];
+    return [ignored === true ? { nodeId, backendDOMNodeId, role, name, ignored } : { nodeId, backendDOMNodeId, role, name }];
+  });
   return { ...place, nodes: kept };
 }
 

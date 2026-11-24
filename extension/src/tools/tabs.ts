@@ -1,8 +1,8 @@
 // tab_open, tab_close, and tab_list. They use Chrome extension APIs (spec 18.1), and
 // only tab_open with a url sends CDP: the commands of the attach, and the tree reads of the
-// quiet wait after the load. Dispatch runs the
-// owner check on a call with a `tab_id`, and tab_open has none, so it runs beside the
-// tab's calls and a tab_close can reach a tab that is still loading.
+// quiet wait after the load. Dispatch runs the owner check on a call with a `tab_id`, and
+// tab_open has none, so it runs beside the tab's calls and a tab_close can reach a tab that
+// is still loading.
 
 import { syncRules } from "../block_rules.js";
 import { checkLoad } from "../captcha.js";

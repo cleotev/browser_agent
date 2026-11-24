@@ -38,7 +38,7 @@ import {
 } from "./fake_chrome.ts";
 import { type Box, type FakeDoc, type FakeNode, fakePage, type PageOptions } from "./fake_page.ts";
 import { chromeFailure } from "./support.ts";
-import { holdFirst, openPromptPage } from "./fake_chrome.ts";
+import { eventsNamed, holdFirst, LOAD_READS, openPromptPage } from "./fake_chrome.ts";
 import { textsOf } from "./fake_dom.ts";
 import { answer, askOf, PROTECTED_DECLINED, promptOf, records, siteGrant } from "./prompt_kit.ts";
 
@@ -3503,9 +3503,6 @@ const COVERED_URL = viaUrl("covered");
 const TARGET_TITLE = "LBA nav_target";
 // The click commands and the M1 navigate commands.
 const NAV_ROW = [...CLICK_ROW, NAVIGATE, "Page.getNavigationHistory", "Page.navigateToHistoryEntry"];
-// The two reads of the quiet wait after a load that did not come from a link click (#257;
-// spec 18.1, the row navigate), on a page whose tree does not change.
-const LOAD_READS = [TREE, TREE];
 
 function link(name: string, backend: number, url: string): Shape {
   return node("link", { name, backend, props: [prop("url", url)] });
@@ -4323,7 +4320,7 @@ test("A25 protectedStep with keyRules puts the key matches and the click matches
 // The check runs on the stored tree of an act with page_changed true, and the result of the
 // act does not change.
 
-const captchaEvents = (run: Run) => run.port.posted.filter((frame) => frame.type === "event" && frame.name === "captcha_detected");
+const captchaEvents = (run: Run) => eventsNamed(run.port, "captcha_detected");
 const safetyState = (run: Run) => run.chrome.storage.session.data.tab_safety?.[TAB]?.state ?? "agent";
 
 test("UC40 an act with page_changed true onto a page with a widget returns its normal result, and the handover starts inside the call", async (t) => {
