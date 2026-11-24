@@ -1308,6 +1308,15 @@ export function bootPage(t: TestContext, chrome: FakeChrome, clock = false): Pag
   return { chrome };
 }
 
+// A page on the fake clock with seeded session storage, whose messages are recorded in
+// `sent` and reach no worker.
+export function recordedPage(t: TestContext, session: object = {}) {
+  const env = bootPage(t, fakeChrome({ storage: { session } }), true);
+  const sent: unknown[] = [];
+  env.chrome.runtime.sendMessage = async (message: unknown) => void sent.push(message);
+  return { ...env, sent };
+}
+
 // connectPanel stands in for an open panel page when a test needs only its presence.
 export async function connectPanel(chrome: FakeChrome, windowId = FIRST_WINDOW) {
   chrome.panels.add(windowId);

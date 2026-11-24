@@ -9,18 +9,19 @@ import { type TestContext, test } from "node:test";
 import { buttons, PAGE_URL, root, setTrees, TREE } from "./ax_trees.ts";
 import {
   bindRecord,
-  bootPage,
   bootWorker,
   CLIENT,
   clientGone,
+  commands,
   type Env,
-  fakeChrome,
+  EXTENSION_ORIGIN,
   FIRST_WINDOW,
   flush,
   openBlank,
   openPanel,
   openPromptPage,
   promptsOf,
+  recordedPage,
   request,
   responseTo,
   restart,
@@ -29,9 +30,9 @@ import {
   validateResult,
 } from "./fake_chrome.ts";
 import { find, type FakeDocument, textsOf } from "./fake_dom.ts";
-import { OTHER_CLIENT, OTHER_TAB, own, send, TAB } from "./prompt_kit.ts";
+import { OTHER_CLIENT, OTHER_TAB, own, send, SITE, TAB } from "./prompt_kit.ts";
 
-const HOST = "127.0.0.1:8765";
+const HOST = SITE; // The host of PAGE_URL, as its site key.
 const REASON = "Pick a seat";
 const NOTE = `lba-handover-${TAB}`;
 const USER_HAS_CONTROL = {
@@ -43,7 +44,7 @@ const USER_HAS_CONTROL = {
 // S2 and the help line of S4 (plan 6.2).
 const S2 = [`hermes asks you to do a step on ${HOST}.`, `Reason: ${REASON}`, "Do the step in the tab, then click Done.", "Done"];
 const S4_HELP = "You can close this window. The alert stays in the side panel until you click Done.";
-const PROMPT_URL = "chrome-extension://lba-test-extension/prompt.html";
+const PROMPT_URL = `${EXTENSION_ORIGIN}/prompt.html`;
 const WAKE_GRACE_MS = 2_000; // prompt_router.ts, the wait of a worker start for a panel.
 
 // A worker on the fake clock with two clients that said hello, TAB of CLIENT and OTHER_TAB
@@ -65,7 +66,7 @@ const entryOf = (env: Env, tabId = TAB) => env.chrome.storage.session.data.tab_s
 const recordOf = (env: Env, tabId = TAB) => entryOf(env, tabId)?.handover;
 const noteIds = (env: Env) => [...env.chrome.notifications.shown];
 const commandCount = (env: Env) => env.chrome.debugger.log.length;
-const treeReads = (env: Env) => env.chrome.debugger.logged("sendCommand").filter(({ method }) => method === TREE).length;
+const treeReads = (env: Env) => commands(env.chrome).filter((method) => method === TREE).length;
 const popups = (env: Env) => env.chrome.windows.list.filter(({ type }) => type === "popup");
 
 // The two handover events on each port, the old ports of a restart too.
@@ -190,7 +191,7 @@ test("with no panel, the extension window opens, getAll has the one id of the ta
       id: NOTE,
       options: {
         type: "basic",
-        iconUrl: "chrome-extension://lba-test-extension/icon128.png",
+        iconUrl: `${EXTENSION_ORIGIN}/icon128.png`,
         title: "LBA needs you",
         message: `hermes asks you to do a step on ${HOST}.`,
       },
@@ -241,17 +242,9 @@ const handoverRecord = (fields: object = {}) => ({ kind: "request", client: CLIE
 const userEntry = (handover: object) => ({ state: "user", mode: null, sticky: [], masked: [], handover });
 const CLIENTS = { [CLIENT]: { client_name: "hermes", client_path: "/bin/hermes", label: null, profile_directory: null, paired: false } };
 
-// A page with no worker on seeded storage, whose messages are recorded.
-function recordedChrome(t: TestContext, session: object) {
-  const env = bootPage(t, fakeChrome({ storage: { session } }), true);
-  const sent: unknown[] = [];
-  env.chrome.runtime.sendMessage = async (message: unknown) => void sent.push(message);
-  return { ...env, sent };
-}
-
 test("the panel page shows the alert of its surface from tab_safety with no prompt, and Done sends handover_done", async (t) => {
   const panelSession = { clients: CLIENTS, tab_safety: { [TAB]: userEntry(handoverRecord({ surface: "panel", panel_window_id: FIRST_WINDOW })) } };
-  const panel = recordedChrome(t, panelSession);
+  const panel = recordedPage(t, panelSession);
   const panelDoc = await openPanel(panel, FIRST_WINDOW);
   assert.deepEqual(textsOf(panelDoc.body).slice(0, 4), S2);
   press(panelDoc, "Done");
@@ -260,7 +253,7 @@ test("the panel page shows the alert of its surface from tab_safety with no prom
 
 test("the window page shows the alert of its surface from tab_safety with no prompt, with the help line of S4, and Done sends handover_done", async (t) => {
   const windowSession = { clients: CLIENTS, tab_safety: { [TAB]: userEntry(handoverRecord()) } };
-  const window = recordedChrome(t, windowSession);
+  const window = recordedPage(t, windowSession);
   const page = await openPromptPage(window);
   assert.deepEqual(textsOf(page.doc.body), ["LBA", ...S2, S4_HELP]);
   press(page.doc, "Done");
@@ -275,7 +268,7 @@ test("a page shows only the alerts of its surface: the window no closed-window r
       [OTHER_TAB]: userEntry(handoverRecord({ window_closed: true })),
     },
   };
-  const env = recordedChrome(t, session);
+  const env = recordedPage(t, session);
   const page = await openPromptPage(env);
   assert.deepEqual(textsOf(page.doc.body), ["This request ended.", "Close"]);
   const doc = await openPanel(env, FIRST_WINDOW);
@@ -284,7 +277,7 @@ test("a page shows only the alerts of its surface: the window no closed-window r
 
 test("with one open prompt and one alert in the window, the page shows both, the alert first, and the prompt has no queue line", async (t) => {
   const prompts = promptsOf(bindRecord());
-  const env = recordedChrome(t, { clients: CLIENTS, prompts, tab_safety: { [TAB]: userEntry(handoverRecord()) } });
+  const env = recordedPage(t, { clients: CLIENTS, prompts, tab_safety: { [TAB]: userEntry(handoverRecord()) } });
   const page = await openPromptPage(env);
   const texts = textsOf(page.doc.body);
   assert.deepEqual(texts.slice(0, 6), ["LBA", ...S2, S4_HELP]);
@@ -299,7 +292,7 @@ test("with one open prompt and one alert on the panel, the panel shows both, the
     prompts: panelPrompts,
     tab_safety: { [TAB]: userEntry(handoverRecord({ surface: "panel", panel_window_id: FIRST_WINDOW })) },
   };
-  const panel = recordedChrome(t, panelSession);
+  const panel = recordedPage(t, panelSession);
   const doc = await openPanel(panel, FIRST_WINDOW);
   const panelTexts = textsOf(doc.body);
   assert.deepEqual(panelTexts.slice(0, 5), [...S2, "Record this browser as Work (Profile 1) for hermes?"]);
@@ -307,7 +300,7 @@ test("with one open prompt and one alert on the panel, the panel shows both, the
 });
 
 test("a write of a handover record repaints the open panel and the open window", async (t) => {
-  const env = recordedChrome(t, { clients: CLIENTS });
+  const env = recordedPage(t, { clients: CLIENTS });
   const doc = await openPanel(env, FIRST_WINDOW);
   const page = await openPromptPage(env);
   assert.equal(textsOf(doc.body).includes("Done"), false);

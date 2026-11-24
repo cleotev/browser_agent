@@ -16,14 +16,13 @@ import type { ToolCall, ToolHandler, ToolResult } from "../dispatch.js";
 import { dialogOpenError, openCalls, text, timeoutError, ToolError } from "../dispatch.js";
 import { boxOf } from "../locate.js";
 import type { TreeCheck } from "../quiet.js";
-import { pollTree, quietAfter } from "../quiet.js";
+import { pollTree, QUIET_PERIOD_MS, quietAfter, sleep } from "../quiet.js";
 import { safetyOf } from "../tab_safety.js";
 import { loaderIn, stateOf } from "../tab_state.js";
 import type { RefTarget } from "../tree.js";
 import { commitTree, framePresent, generationOf, keptOf, resolveRef, statesOf } from "../tree.js";
 
 const DEFAULT_TIMEOUT_MS = 20_000;
-const STATE_POLL_MS = 300; // The pause of the tree poll (quiet.ts).
 // `text` is met by a name of a node that is not ignored, with case. The name of a
 // static text node is its text. The root of a document is left out, because its name
 // is the title, which is not text of the page (the result header has the title).
@@ -88,8 +87,6 @@ function checkOf(call: ToolCall, session: CdpSession, tabId: number): TreeCheck 
   }
 }
 
-const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
-
 async function inAgentState(tabId: number): Promise<boolean> {
   return (await safetyOf(tabId)).state === "agent";
 }
@@ -106,7 +103,7 @@ async function waitUserDone(call: ToolCall): Promise<ToolResult> {
   let met = await inAgentState(tabId);
   const waited = met ? 0 : null;
   while (!met && elapsed() < limitMs && openCalls(tabId).includes(call)) {
-    await pause(Math.min(STATE_POLL_MS, limitMs - elapsed()));
+    await sleep(Math.min(QUIET_PERIOD_MS, limitMs - elapsed())); // The pause of the tree poll.
     met = await inAgentState(tabId);
   }
   // A call that has its answer reads no page, so its site check opens no prompt. The

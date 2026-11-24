@@ -11,7 +11,7 @@ import type { Check } from "./pipeline.js";
 const STATE_TOOLS = ["act", "navigate", "tab_close", "secret_site"];
 
 // The texts of spec 17.4, Error codes.
-export function userHasControlError(): ProtocolError {
+function userHasControlError(): ProtocolError {
   return {
     code: "user_has_control",
     message: "The user has control of this tab.",

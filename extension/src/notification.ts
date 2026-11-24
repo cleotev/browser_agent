@@ -6,16 +6,16 @@
 import type { Handover } from "./store.js";
 import { UNKNOWN_CLIENT, getClients } from "./store.js";
 
-export const NOTE_PREFIX = "lba-handover-";
-export const NOTE_TITLE = "LBA needs you";
+const NOTE_PREFIX = "lba-handover-";
+const NOTE_TITLE = "LBA needs you";
 const ICON = "icon128.png"; // 128 by 128, beside manifest.json.
 
-export function noteId(tabId: number): string {
+function noteId(tabId: number): string {
   return `${NOTE_PREFIX}${tabId}`;
 }
 
 // The first sentence pair of S1, or the first sentence of S2 (plan 6.2, V).
-export function noteMessage(handover: Handover, clientName: string): string {
+function noteMessage(handover: Handover, clientName: string): string {
   return handover.kind === "captcha"
     ? `A CAPTCHA appeared on ${handover.host}. Solve it in the tab, then click Done.`
     : `${clientName} asks you to do a step on ${handover.host}.`;
@@ -47,10 +47,14 @@ export async function clearHandoverNote(tabId: number): Promise<boolean> {
 }
 
 // A worker start and a port loss (A22, A26, A31): each handover notification goes, also
-// one of a worker that stopped, because Chrome keeps it.
+// one of a worker that stopped, because Chrome keeps it. A failure is only logged.
 export async function clearAllHandoverNotes(): Promise<void> {
-  const ids = Object.keys(await chrome.notifications.getAll()).filter((id) => id.startsWith(NOTE_PREFIX));
-  await Promise.all(ids.map((id) => chrome.notifications.clear(id)));
+  try {
+    const ids = Object.keys(await chrome.notifications.getAll()).filter((id) => id.startsWith(NOTE_PREFIX));
+    await Promise.all(ids.map((id) => chrome.notifications.clear(id)));
+  } catch (thrown) {
+    console.error(thrown);
+  }
 }
 
 // A replaced tab (R17): the notification of the old id shows again under the new id, so

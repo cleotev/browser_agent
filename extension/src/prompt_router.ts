@@ -31,7 +31,7 @@ import type {
 import { askFields, bindBrowserId, kindRules, promptKey, recordById, withWaiter, wirePrompt } from "./prompts.js";
 import type { TabReplace } from "./replace.js";
 import { endPromptCalls, markClientLost } from "./ring.js";
-import type { BindPickMessage, Handover, KeptAnswer } from "./store.js";
+import type { BindPickMessage, KeptAnswer } from "./store.js";
 import {
   PANEL_PORT_PREFIX,
   UNKNOWN_CLIENT,
@@ -78,12 +78,10 @@ function inOrder<T>(step: () => Promise<T>): Promise<T> {
   return onChain(chains, "prompts", step);
 }
 
-// A step of handover.ts on this chain (#254), so a handover and a prompt never open and
-// close the window at the same time. The exports below that say "on the chain" run only
+// handover.ts runs each step on this chain (#254), so a handover and a prompt never open
+// and close the window at the same time. The exports that say "on the chain" run only
 // inside such a step.
-export function routerStep<T>(step: () => Promise<T>): Promise<T> {
-  return inOrder(step);
-}
+export { inOrder as routerStep };
 
 function idsWhere(prompts: Prompts, matches: (record: PromptRecord) => boolean): string[] {
   return Object.keys(prompts).filter((id) => matches(prompts[id]));
@@ -173,15 +171,11 @@ async function moveLostPanels(): Promise<void> {
   }
 }
 
-// The place of a new record: the panel of the focused window, else the prompt window.
-async function newPlace(): Promise<Place> {
+// The place of a new record, also of a new alert (#254): the panel of the focused window,
+// else the prompt window. On the chain.
+export async function newPlace(): Promise<Place> {
   const panel = await focusedPanel();
   return panel === null ? { surface: "window" } : { surface: "panel", panel_window_id: panel };
-}
-
-// The place of a new alert (#254), by the rule of a new prompt record. On the chain.
-export function alertPlace(): Promise<Pick<Handover, "surface" | "panel_window_id">> {
-  return newPlace();
 }
 
 // A new record of any kind, on the panel of the focused window or in the prompt window.
@@ -453,7 +447,8 @@ export function stopPrompts(): Promise<void> {
     const records = Object.values(await getPrompts());
     if (records.length === 0) return;
     const error = stoppedError();
-    await closeWindowIfDone(await endRecords(records, STOPPED, () => error));
+    await endRecords(records, STOPPED, () => error);
+    await closeWindowIfDone();
   });
 }
 
@@ -531,21 +526,17 @@ export function handlePanelConnect(port: chrome.runtime.Port): void {
   });
 }
 
-// The id clears first, so a bind that lands before onRemoved opens a new window and
-// does not attach to this closing one. An alert of the window keeps it open (#254).
-async function closeWindowIfDone(prompts: Prompts): Promise<void> {
-  if (idsWhere(prompts, onWindow).length > 0) return;
-  if (handoversOn(await safetyEntries(), "window").length > 0) return;
+// The window closes when it shows nothing more (plan 6.3): no prompt and no alert (#254).
+// The id clears first, so a bind that lands before onRemoved opens a new window and does
+// not attach to this closing one. The window id is read first, because most calls, as the
+// end of each dropped tab, find no window. On the chain.
+export async function closeWindowIfDone(): Promise<void> {
   const id = await getPromptWindow();
   if (id === null) return;
+  if (idsWhere(await getPrompts(), onWindow).length > 0) return;
+  if (handoversOn(await safetyEntries(), "window").length > 0) return;
   await setPromptWindow(null);
   chrome.windows.remove(id).catch(console.error);
-}
-
-// The end of an alert, and a teardown (#254): the window closes when it shows nothing more
-// (plan 6.3). On the chain.
-export async function closeWindowIfIdle(): Promise<void> {
-  await closeWindowIfDone(await getPrompts());
 }
 
 // `choice` is there only for the allow of a site record, and `pick` only for the allow of
@@ -558,8 +549,8 @@ function fits({ kind }: PromptRecord, { answer, choice, pick }: PromptAnswerMess
 // A bind keeps its record when the send fails with no port, so the user can answer again.
 async function answerBind(record: PromptRecord, answer: PromptAnswerMessage["answer"]): Promise<void> {
   if (!sendBindAnswer(record, answer === "allow" ? "confirmed" : "declined")) return;
-  const rest = await removePrompts([record.key]);
-  if (onWindow(record)) await closeWindowIfDone(rest);
+  await removePrompts([record.key]);
+  if (onWindow(record)) await closeWindowIfDone();
 }
 
 // A message for no open record, or with a field that its record does not take, changes
@@ -570,8 +561,8 @@ async function answerPrompt(message: PromptAnswerMessage): Promise<void> {
   if (record.kind === "bind") return answerBind(record, message.answer);
   const { answer, choice, pick } = message;
   const outcome: PromptOutcome = { answer, ...(choice === undefined ? {} : { choice }), ...(pick === undefined ? {} : { pick }) };
-  const rest = await endRecords([record], outcome, (one) => personError(one, outcome));
-  if (onWindow(record)) await closeWindowIfDone(rest);
+  await endRecords([record], outcome, (one) => personError(one, outcome));
+  if (onWindow(record)) await closeWindowIfDone();
 }
 
 function isAnswer(message: unknown): message is PromptAnswerMessage {

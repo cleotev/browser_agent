@@ -93,7 +93,7 @@ function changeTab(tabId: number, change: (entry: TabSafety) => TabSafety): Prom
 
 // A fresh copy, with the default for a tab with no entry.
 export async function safetyOf(tabId: number): Promise<TabSafety> {
-  return withDefaults((await changeEntries((entries) => entries))[tabId]);
+  return withDefaults((await safetyEntries())[tabId]);
 }
 
 export function setState(tabId: number, state: TabSafety["state"]): Promise<void> {

@@ -31,8 +31,9 @@ export const STORAGE_KEYS = {
   dialogTabs: "dialog_tabs",
   // M2.2 (spec 17.4, Storage). siteAlways and categoryAllow are in chrome.storage.local.
   // The others are in chrome.storage.session. tab_safety.ts reads and writes tabSafety
-  // (#251), grants.ts reads and writes grants (#249), and perm_store.ts reads and writes
-  // siteAlways and siteSession (#252). No code reads or writes the others yet.
+  // (#251), and the badge, the panel, and the prompt window read it (#254). grants.ts reads
+  // and writes grants (#249), and perm_store.ts reads and writes siteAlways and siteSession
+  // (#252). No code reads or writes the others yet.
   siteAlways: "site_always",
   categoryAllow: "category_allow",
   siteSession: "site_session",

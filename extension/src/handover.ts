@@ -4,15 +4,16 @@
 // and each of its ends. It keeps nothing in worker memory. Each step runs on the chain of
 // the prompt router, which owns the surfaces, so a handover and a prompt never open and
 // close the prompt window at the same time. checks/state.ts reads the state for each act,
-// navigate, and tab_close. #257 starts a CAPTCHA handover and ends one whose widget went
-// away, and #262 uses the same surfaces for the injection alert.
+// navigate, tab_close, and secret_site, and wait_for reads it for `until: user_done`. #257
+// starts a CAPTCHA handover and ends one whose widget went away, and #262 uses the same
+// surfaces for the injection alert.
 
 import { hostOf } from "./group.js";
 import type { TabDrop } from "./group_lost.js";
 import type { TeardownReason } from "./native.js";
 import { sendEvent } from "./native.js";
 import { clearAllHandoverNotes, clearHandoverNote, moveHandoverNote, notifyHandover } from "./notification.js";
-import { alertPlace, closeWindowIfIdle, routerStep, showWindow } from "./prompt_router.js";
+import { closeWindowIfDone, newPlace, routerStep, showWindow } from "./prompt_router.js";
 import type { HandoverDoneMessage } from "./prompts.js";
 import type { TabReplace } from "./replace.js";
 import type { Handover } from "./store.js";
@@ -30,8 +31,7 @@ const GIVES_BACK: readonly HandoverEnd[] = ["done", "widget_gone"];
 // because the alert still shows.
 async function toFront(tabId: number, windowId: number): Promise<void> {
   try {
-    await chrome.tabs.update(tabId, { active: true });
-    await chrome.windows.update(windowId, { focused: true });
+    await Promise.all([chrome.tabs.update(tabId, { active: true }), chrome.windows.update(windowId, { focused: true })]);
   } catch (thrown) {
     console.error(thrown);
   }
@@ -50,7 +50,7 @@ async function startStep(tabId: number, client: string, kind: HandoverKind, reas
     host: hostOf(tab.url || tab.pendingUrl || ""),
     ...(reason === undefined ? {} : { reason }),
     since: Date.now(),
-    ...(await alertPlace()),
+    ...(await newPlace()),
   };
   if (!(await beginHandover(tabId, handover))) return;
   if (handover.surface === "window") {
@@ -74,14 +74,13 @@ export function startHandover(tabId: number, client: string, kind: HandoverKind,
 
 // State `agent`, no record, and no notification. The window closes when it shows nothing
 // more (plan 6.3). A closed tab can lose its entry before this step (dropSafety in the
-// onRemoved listener), and then this step cannot tell where its alert was, so the window
-// check runs too: the notification may be gone already (dismissed, or a failed create). An
-// end by the person also raises the generation with no read, so a ref of before returns
-// stale_ref, and sends user_done to the client of the record (D61, D63).
+// onRemoved listener). Then this step cannot tell where its alert was, so it checks the
+// window too. An end by the person also raises the generation with no read, so a ref of
+// before returns stale_ref, and sends user_done to the client of the record (D61, D63).
 async function endStep(tabId: number, how: HandoverEnd): Promise<void> {
   const ended = await takeHandover(tabId);
   await clearHandoverNote(tabId);
-  if (ended === null || ended.surface === "window") await closeWindowIfIdle();
+  if (ended === null || ended.surface === "window") await closeWindowIfDone();
   if (ended === null || !GIVES_BACK.includes(how)) return;
   bumpGeneration(tabId);
   sendEvent({ name: "user_done", client: ended.client, tab_id: tabId });
@@ -137,8 +136,8 @@ export async function teardownHandovers(reason: TeardownReason): Promise<void> {
   if (reason === "stop") return;
   await routerStep(async () => {
     for (const tabId of await handoverTabs(() => true)) await takeHandover(tabId);
-    await clearAllHandoverNotes().catch(console.error);
-    await closeWindowIfIdle();
+    await clearAllHandoverNotes();
+    await closeWindowIfDone();
   });
 }
 
