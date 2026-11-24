@@ -9,7 +9,7 @@ import type { ToolCall } from "./dispatch.js";
 import { ToolError, objectOf } from "./dispatch.js";
 import type { NodeRef } from "./locate.js";
 import type { ProtocolError } from "./proto.js";
-import type { NodeKey } from "./store.js";
+import type { NodeKey, TabSafety } from "./store.js";
 import { STORAGE_KEYS, changeSession } from "./store.js";
 import { masksAll, safetyOf, sameKey, unmaskWhere } from "./tab_safety.js";
 import { nodeKey } from "./target.js";
@@ -115,15 +115,20 @@ export async function takeAttempt(site: string): Promise<void> {
   if (refused) throw new ToolError(secretAttemptsError());
 }
 
-// The mask of a tab for one read, from one read of its entry (spec 17.4, Secrets, items 10 and
-// 12): its masked nodes, by the key of #255 (nodeKey), and `all` after a history move of a tab
-// that got a type_secret (R7 (4)). A tab with neither gets NO_MASK, so a reader does no work.
-export async function readMask(tabId: number): Promise<ReadMask> {
-  const entry = await safetyOf(tabId);
+// The mask of a tab from its entry (spec 17.4, Secrets, items 10 and 12): its masked nodes, by
+// the key of #255 (nodeKey), and `all` after a history move of a tab that got a type_secret (R7
+// (4)). A tab with neither gets NO_MASK, so a reader does no work. The protected check builds it
+// from the entry that it reads anyway (#305).
+export function maskOf(tabId: number, entry: TabSafety): ReadMask {
   const all = masksAll(entry);
   const { masked } = entry;
   if (masked.length === 0 && !all) return NO_MASK;
   return { all, node: (sessionId, backendNodeId) => masked.some((key) => isKey(tabId, key, sessionId, backendNodeId)) };
+}
+
+// The mask for one read, from one read of the entry.
+export async function readMask(tabId: number): Promise<ReadMask> {
+  return maskOf(tabId, await safetyOf(tabId));
 }
 
 export async function isMasked(tabId: number, node: NodeRef): Promise<boolean> {

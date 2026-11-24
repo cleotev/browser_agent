@@ -78,6 +78,8 @@ export interface AXValue {
   value?: unknown;
 }
 
+// `fields` is no part of the protocol: only a node of a stored unit (slim) has it, for the mask
+// of a name that is no row (#305).
 export interface AXNode {
   nodeId: string;
   ignored?: boolean;
@@ -88,6 +90,7 @@ export interface AXNode {
   parentId?: string;
   childIds?: string[];
   backendDOMNodeId?: number;
+  fields?: readonly number[];
 }
 
 // `frame` is the "fN" tag of a frame unit, and `loaderId` the loader id of its document
@@ -240,6 +243,42 @@ export function isTextField(node: FieldNode): boolean {
 // A role whose row shows the value of the field (the empty rule of a masked node, #259).
 export function holdsValue(role: string): boolean {
   return VALUE_ROLES.has(role);
+}
+
+// The text fields above each node of a unit, nearest last, by its parent ids: the rule of the
+// `fields` of a row (walk), for a node that is no row, as the cover of `covered` or the target of
+// a prompt (#305). The root of a unit is no field, so a page in design mode is not all under one,
+// and a malformed tree with a parent loop ends at the loop. The list that the children of a node
+// take is kept, so each node of the unit costs one step.
+export function fieldsOf(nodes: readonly AXNode[]): (node: AXNode) => readonly number[] {
+  const byId = new Map(nodes.map((node) => [node.nodeId, node]));
+  const below = new Map<string, readonly number[]>();
+  // The list of the children of a node: the list of the node, with the node when it is a field.
+  const listBelow = (node: AXNode): readonly number[] => {
+    // The node and its parents up to the first with a known list, or up to the root.
+    const chain: AXNode[] = [];
+    const seen = new Set<string>();
+    let list: readonly number[] = [];
+    for (let at: AXNode | undefined = node; at !== undefined && !seen.has(at.nodeId); at = byId.get(at.parentId ?? "")) {
+      const known = below.get(at.nodeId);
+      if (known !== undefined) {
+        list = known;
+        break;
+      }
+      seen.add(at.nodeId);
+      chain.push(at);
+    }
+    for (const at of chain.reverse()) {
+      const backend = at.backendDOMNodeId;
+      if (at.parentId !== undefined && typeof backend === "number" && isTextField(at)) list = [...list, backend];
+      below.set(at.nodeId, list);
+    }
+    return list;
+  };
+  return (node) => {
+    const parent = byId.get(node.parentId ?? "");
+    return parent === undefined ? [] : listBelow(parent);
+  };
 }
 
 function isKept(node: AXNode, role: string, name: string, carrier: Carrier | undefined): boolean {
@@ -463,11 +502,15 @@ function staying(old: RefTable | undefined, read: TreeRead): RefTable | undefine
 
 // A stored unit keeps only what nodeOf and the CAPTCHA check read, so a big page does not
 // keep its whole AX reply alive for the life of the link. The check skips an ignored node,
-// as the J9 record of #244 did (captcha.ts).
+// as the J9 record of #244 did (captcha.ts). A node under a text field keeps the list of
+// fieldsOf, which the mask of a name reads (#305), because the unit keeps no parent ids.
 function slim({ nodes, ...place }: UnitTree): UnitTree {
-  const kept = nodes.flatMap(({ nodeId, backendDOMNodeId, role, name, ignored }) => {
+  const above = fieldsOf(nodes);
+  const kept = nodes.flatMap((node) => {
+    const { nodeId, backendDOMNodeId, role, name, ignored } = node;
     if (backendDOMNodeId === undefined) return [];
-    return [ignored === true ? { nodeId, backendDOMNodeId, role, name, ignored } : { nodeId, backendDOMNodeId, role, name }];
+    const fields = above(node);
+    return [{ nodeId, backendDOMNodeId, role, name, ...(ignored === true ? { ignored } : {}), ...(fields.length === 0 ? {} : { fields }) }];
   });
   return { ...place, nodes: kept };
 }
@@ -538,12 +581,16 @@ function shownValue(row: Row, mask: ReadMask): string | undefined {
   return mask.all || mask.node(row.sessionId, row.backendNodeId) ? MASK : row.value;
 }
 
-// The name of a row as a reader shows it: MASK under a masked node, and under each text field
-// with `all`. The row of the masked node keeps its own name, the label of the field.
-function shownName(row: Row, mask: ReadMask): string {
-  const fields = row.fields ?? [];
-  if (fields.length === 0) return row.name;
-  return mask.all || fields.some((id) => mask.node(row.sessionId, id)) ? MASK : row.name;
+// The name of a row, or of a node of a name source, as a reader shows it: MASK under a masked
+// node, and under each text field with `all`. The masked node keeps its own name, the label of
+// the field. `fields` is the list of the row or of the source (#305), and `sessionId` the session
+// of the node.
+export function shownName(
+  { name, sessionId, fields = [] }: { name: string; sessionId?: string; fields?: readonly number[] },
+  mask: ReadMask,
+): string {
+  if (fields.length === 0) return name;
+  return mask.all || fields.some((id) => mask.node(sessionId, id)) ? MASK : name;
 }
 
 // filter interactive shows the rows of item 6 with the refs of filter all, so its refs
@@ -640,8 +687,9 @@ export function resolveRef(tabId: number, ref: string): RefTarget {
   return target;
 }
 
-// The role and the name of a node of a tree.
-export type NodeName = { role: string; name: string };
+// The role and the name of a node of a tree, and the text fields above it (fieldsOf), absent for
+// none, for the mask of a name that a reader shows (shownName, #305).
+export type NodeName = { role: string; name: string; fields?: readonly number[] };
 
 // Where the target reader takes the names of the rules from (#256): by the session of a node
 // and its backend node id, the stored tree, or a read of the page now.
@@ -678,13 +726,24 @@ export function currentNode(tabId: number, sessionId: string | undefined, backen
 
 // The names of the units of a read, by session and backend node id. A read of the page now (#256:
 // the walk of a key with no target, or the read of the document of a late node) needs no loader
-// check, and nodeIn passes the stored units that its check keeps.
+// check, and nodeIn passes the stored units that its check keeps. A stored node holds its fields
+// (slim), and a node of a read of the page now finds them by its parent ids, at the first ask in
+// its unit.
 export function namesIn(units: readonly Pick<UnitTree, "sessionId" | "nodes">[]): NameSource {
+  const lists = new Map<Pick<UnitTree, "nodes">, (node: AXNode) => readonly number[]>();
+  const above = (unit: Pick<UnitTree, "nodes">, node: AXNode): readonly number[] => {
+    if (node.fields !== undefined || node.parentId === undefined) return node.fields ?? [];
+    let list = lists.get(unit);
+    if (list === undefined) lists.set(unit, (list = fieldsOf(unit.nodes)));
+    return list(node);
+  };
   return (sessionId, backendNodeId) => {
     for (const unit of units) {
       if (unit.sessionId !== sessionId) continue;
       const node = unit.nodes.find((entry) => entry.backendDOMNodeId === backendNodeId);
-      if (node !== undefined) return nameOf(node);
+      if (node === undefined) continue;
+      const fields = above(unit, node);
+      return { ...nameOf(node), ...(fields.length === 0 ? {} : { fields }) };
     }
     return undefined;
   };

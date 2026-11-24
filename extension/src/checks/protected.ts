@@ -26,7 +26,9 @@ import type { KindRules } from "../prompts.js";
 import { promptKey } from "../prompts.js";
 import type { RuleLists, RuleMatch } from "../rules.js";
 import { declinedKey, matchRules, matchedName, ruleOrder, targetUrl, targetUrls, topSource } from "../rules.js";
+import { maskOf } from "../secrets.js";
 import { promptSite } from "../site_key.js";
+import type { TabSafety } from "../store.js";
 import { STORAGE_KEYS, changeSession } from "../store.js";
 import type { ModeReason } from "../tab_mode.js";
 import { modeOf } from "../tab_mode.js";
@@ -34,7 +36,8 @@ import { safetyOf } from "../tab_safety.js";
 import { readTab } from "../tab_read.js";
 import type { ReadOptions, TargetInfo, TargetNode } from "../target.js";
 import { readTargets } from "../target.js";
-import { cutValue, tableOf } from "../tree.js";
+import type { ReadMask } from "../tree.js";
+import { cutValue, shownName, tableOf } from "../tree.js";
 import { blockedError } from "./block.js";
 import type { Check, Verdict } from "./pipeline.js";
 
@@ -115,17 +118,25 @@ function actionOf(call: ToolCall): string {
 const keyShow = (call: ToolCall) => (call.tool === "act" && call.args.action === "key" ? { key: text(call.args.key) } : {});
 
 // The fields of the view of #250 (prompt_kinds_view.ts, ProtectedView): the action, the name
-// (the one that matched a pattern, D35), the key of act key, and the target (the host and the
-// path), with `target_key`, the declined target that a decline keeps. `show` stays in the
-// extension: no field of a response holds a page string.
-function showOf(call: ToolCall, target: TargetInfo, lists: RuleLists): Record<string, unknown> {
+// (the one that matched a pattern, D35, as shownOf gives it), the key of act key, and the target
+// (the host and the path), with `target_key`, the declined target that a decline keeps. `show`
+// stays in the extension: no field of a response holds a page string.
+function showOf(call: ToolCall, target: TargetInfo, name: string): Record<string, unknown> {
   const url = targetUrl(target);
   return {
     action: actionOf(call),
-    name: cutValue(matchedName(target, lists.names)),
+    name: cutValue(name),
     ...keyShow(call),
     ...(url === undefined ? {} : targetShow(url)),
   };
+}
+
+// The name that a prompt shows for a target (D35), through the mask of each reader of the tree:
+// `***` for a node in a masked field, and in each text field after a history move (spec 17.4,
+// Secrets, item 19 (2); #305). The rules match the name as the page gives it, so the mask changes
+// only what the person sees and what the prompt record holds.
+function shownOf(target: TargetInfo, sessionId: string | undefined, lists: RuleLists, mask: ReadMask): string {
+  return shownName({ name: matchedName(target, lists.names), sessionId, fields: target.fields }, mask);
 }
 
 // The fields of a prompt with ask_each and no other rule (Q3): the action, the name of the node
@@ -174,6 +185,9 @@ export async function protectedVerdict(
   ]);
   const mode = hasHandlerStep(call) ? await modeOf(tabId, url, safety) : null;
   const targets = reads.flat();
+  // The targets of a node are in its session: the default button of a key is in the document of
+  // its field.
+  const sessions = new Map(reads.flatMap((infos, index) => infos.map((info) => [info, nodes[index].sessionId] as const)));
   for (const target of targets) {
     for (const link of targetUrls(target)) {
       const error = blockedError(link);
@@ -191,19 +205,22 @@ export async function protectedVerdict(
   }
   const rules = [...matches, ...askEachRules(mode)];
   if (rules.length === 0) return null;
+  const mask = maskOf(tabId, safety);
+  const shown = (target: TargetInfo): string => shownOf(target, sessions.get(target), lists, mask);
   if (first === undefined) {
-    const name = targets[0] === undefined ? undefined : matchedName(targets[0], lists.names);
+    const name = targets[0] === undefined ? undefined : shown(targets[0]);
     return protectedAsk(askEachPart(tabId), rules, promptSite(url), withReason(modeShow(call, name), mode));
   }
   const part = `${tabId}:${first.node.frame ?? ""}:${first.node.node}`;
-  return protectedAsk(part, rules, promptSite(url), withReason(showOf(call, first, lists), mode));
+  return protectedAsk(part, rules, promptSite(url), withReason(showOf(call, first, shown(first)), mode));
 }
 
-// The URL of the top page and the mode of the tab, with the tab and its entry read at once.
-async function topMode(tabId: number): Promise<{ url: string; mode: ModeReason | null }> {
+// The URL of the top page and the mode of the tab, with the tab and its entry read at once, and
+// the entry, for the mask of a name.
+async function topMode(tabId: number): Promise<{ url: string; mode: ModeReason | null; safety: TabSafety }> {
   const [tab, safety] = await Promise.all([readTab(tabId), safetyOf(tabId)]);
   const url = tab.url ?? "";
-  return { url, mode: await modeOf(tabId, url, safety) };
+  return { url, mode: await modeOf(tabId, url, safety), safety };
 }
 
 // Enter or Space with no target and no focused node that the walk could find (spec 17.3, Type
@@ -240,13 +257,15 @@ function hasHandlerStep(call: ToolCall): boolean {
 
 // ask_each in the pipeline step (A13): the mode of the top page, before the handler, so the ask
 // comes before the ref check and a stale ref shows only after the allow. The name is the one of
-// the row of a ref in the stored tree, when the tree has the ref. The inner secret_site asks
-// here, and the type_secret act after it runs on the same grant, because both hash one form (A2).
+// the row of a ref in the stored tree, when the tree has the ref, as read_page shows it: `***` for
+// a row in a masked field (#305). The inner secret_site asks here, and the type_secret act after
+// it runs on the same grant, because both hash one form (A2).
 async function askEachVerdict(call: ToolCall, tabId: number): Promise<Verdict> {
-  const { url, mode } = await topMode(tabId);
+  const { url, mode, safety } = await topMode(tabId);
   if (mode === null) return null;
   const { ref } = call.args;
-  const name = typeof ref === "string" ? tableOf(tabId)?.byRef.get(ref)?.name : undefined;
+  const row = typeof ref === "string" ? tableOf(tabId)?.byRef.get(ref) : undefined;
+  const name = row === undefined ? undefined : shownName(row, maskOf(tabId, safety));
   return protectedAsk(askEachPart(tabId), askEachRules(mode), promptSite(url), withReason(modeShow(call, name), mode));
 }
 

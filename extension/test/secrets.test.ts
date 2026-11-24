@@ -21,6 +21,8 @@ import {
   type Env,
   errorsLogged,
   flush,
+  openPanel,
+  openPromptPage,
   readFixture,
   request,
   responseTo,
@@ -30,6 +32,7 @@ import {
   tick,
   validateResult,
 } from "./fake_chrome.ts";
+import { textsOf } from "./fake_dom.ts";
 import { type FakeDoc, fakePage } from "./fake_page.ts";
 import { answer, OTHER_CLIENT, own, promptOf, records, SITE, siteGrant } from "./prompt_kit.ts";
 import { chromeFailure } from "./support.ts";
@@ -49,12 +52,14 @@ const FOCUS_NODE = "DOM.focus";
 const EMULATION = "Emulation.setFocusEmulationEnabled";
 const SHOT = ["Page.getLayoutMetrics", "Page.captureScreenshot"];
 // The rows of spec 18.1 that these tests reach: act type, type_secret (with the box, the scroll,
-// and the hit test of a ref), read_page, find, wait_for, screenshot, and the commands of an attach.
+// and the hit test of a ref), act click up to its protected step (the snapshot, #305), read_page,
+// find, wait_for, screenshot, and the commands of an attach.
 const ALLOWED = new Set([
   "DOM.getBoxModel",
   "DOM.getNodeForLocation",
   "DOM.describeNode",
   "DOM.scrollIntoViewIfNeeded",
+  "DOMSnapshot.captureSnapshot",
   FOCUS_NODE,
   KEY,
   INSERT,
@@ -408,7 +413,8 @@ test("R7 (1) a key name with password goes only into a password field or a maske
   const search = await typeSecret(run, await refOf(run, "Search"), "Username", { site: SITE, value: USER });
   assert.equal(search.ok, true, JSON.stringify(search.error));
   assert.equal(run.fields.get(32), USER);
-  assert.deepEqual(attempts(run), { [SITE]: 1 }, "only the fill of the password field counts");
+  // A fill of a masked node counts as a password fill (item 19 (1), #305).
+  assert.deepEqual(attempts(run), { [SITE]: 2 }, "the fills of the password field and of the masked node count, the first fills of the text fields do not");
 });
 
 test("type_secret on a node that is no text field, a disabled field, or a read-only one gives the bad_args of type, and with no secret it gives bad_args", async (t) => {
@@ -789,4 +795,159 @@ test("T7 the value of a type_secret, also of one that ended with a protected pro
   const errors = errorsLogged().map((entry: unknown) => (entry instanceof Error ? `${entry.message} ${entry.stack}` : entry));
   assert.equal(holds(errors), false, "console.error");
   assert.equal(holds(logged), false, "the other console lines");
+});
+
+// --- #305: the count after a type change of the field (item 19 (1))
+
+test("#305 UC36 after two password fills, a page script turns the field into type=text and empties it, and a third fill into the same field gives secret_attempts for any key, with no key event, and the field stays empty", async (t) => {
+  const run = await bootSecrets(t);
+  assert.equal((await typeSecret(run, await refOf(run, "Password"), "Password")).ok, true);
+  const second = await typeSecret(run, await refOf(run, "Password"), "Password");
+  assert.equal(second.ok, true, JSON.stringify(second.error));
+  assert.deepEqual(attempts(run), { [SITE]: 2 });
+  // The ref from a read before the script, so no read sees the field after it: a read of the empty
+  // field would end its mask (item 11).
+  const ref = await refOf(run, "Password");
+
+  // The script of a show-password toggle, after a sign-in that failed and emptied the field.
+  run.docs.top.nodes.find(({ backend }) => backend === 31)!.attrs = { type: "text" };
+  run.fields.set(31, "");
+  const keys = typedText(run);
+
+  for (const field of ["Password", "PIN"]) {
+    const third = await typeSecret(run, ref, field);
+    assert.deepEqual(third.error, ATTEMPTS, field);
+  }
+  assert.equal(typedText(run), keys, "no key of the third fill");
+  assert.equal(run.fields.get(31), "", "the field stays empty");
+  assert.deepEqual(attempts(run), { [SITE]: 2 });
+  assert.deepEqual(maskedOf(run), [{ node: 31 }]);
+});
+
+// --- #305: the cover of covered and the name of a prompt pass through the mask (item 19 (2))
+
+// The editor "Notes" (40) holds its text in a heading (42), whose name is that text, as Chrome
+// names a heading by its content, and the box of the heading covers the button "Go" (70). The
+// heading is a child of the editor in the DOM too.
+function coverPage(run: Run) {
+  run.docs.top.nodes.find(({ backend }) => backend === 40)!.kids = [42];
+  run.docs.top.nodes.push({ backend: 70, box: [600, 300, 80, 30], name: "BUTTON" }, { backend: 42, box: [550, 280, 300, 80], name: "H1" });
+  run.trees.top = () => {
+    const notes = run.fields.get(40) ?? "";
+    const text = node("StaticText", { name: notes, backend: 41, props: [editable("richtext")] });
+    const heading = notes === "" ? [] : [node("heading", { name: notes, backend: 42, props: [editable("richtext")], kids: [text] })];
+    return root(
+      field("textbox", "User name", 30, run.fields.get(30)),
+      field("textbox", "Password", 31, bullets(run.fields.get(31))),
+      node("generic", { name: "Notes", backend: 40, props: [editable("richtext")], kids: heading }),
+      node("button", { name: "Go", backend: 70 }),
+    );
+  };
+}
+
+const click = (run: Run, ref: string) => call(run, "act", { action: "click", ref, quiet_ms: 0 });
+
+test("#305 a click whose target is covered by a node in a masked field gives covered with the cover name ***, and the same cover in no masked field keeps its name", async (t) => {
+  const run = await bootSecrets(t, { page: coverPage });
+  run.fields.set(40, "LBA-NOTE");
+  const plain = await click(run, await refOf(run, "Go"));
+  assert.equal(plain.error.code, "covered");
+  assert.deepEqual(plain.page, { untrusted: true, cover: { role: "heading", name: "LBA-NOTE" } }, "no mask holds");
+
+  run.fields.set(40, "");
+  assert.equal((await typeSecret(run, await refOf(run, "Notes"), "Username")).ok, true);
+  assert.equal(run.fields.get(40), VALUE);
+  assert.deepEqual(maskedOf(run), [{ node: 40 }]);
+
+  const covered = await click(run, await refOf(run, "Go"));
+  assert.equal(covered.error.code, "covered");
+  assert.deepEqual(covered.page, { untrusted: true, cover: { role: "heading", name: "***" } });
+  assert.equal(JSON.stringify(covered).includes(VALUE), false);
+  assert.deepEqual(commandsOf(run, "Input.dispatchMouseEvent"), [], "no mouse event");
+});
+
+// The hover asks in the pipeline with no panel open, so its prompt shows in the window. The click
+// asks in its protected step after the aim and the snapshot, with the panel open, so its prompt
+// shows in the panel. Both decline, so no input goes out.
+async function askOnHeading(run: Run, heading: string) {
+  await run.mods.tabSafety.setMode(TAB, INJECTION);
+  const hover = promptOf(await call(run, "act", { action: "hover", ref: heading, quiet_ms: 0 }));
+  const hoverShow = records(run)[0].show;
+  const window = await openPromptPage(run);
+  const windowTexts = textsOf(window.doc.body);
+  await answer(run, hover.id, "decline");
+
+  const panel = await openPanel(run);
+  const clicked = promptOf(await click(run, heading));
+  const clickShow = records(run)[0].show;
+  await flush();
+  const panelTexts = textsOf(panel.body);
+  await answer(run, clicked.id, "decline");
+  return { hoverShow, clickShow, windowTexts, panelTexts };
+}
+
+test("#305 an ask_each prompt on a node in a masked field shows *** as its name in the record, the window, and the panel, for the pipeline ask of a hover and the step ask of a click, and a node in no masked field keeps its name", async (t) => {
+  const run = await bootSecrets(t, { page: coverPage });
+  assert.equal((await typeSecret(run, await refOf(run, "Notes"), "Username")).ok, true);
+  const items = await readItems(run);
+  const heading = items.find((item) => item.role === "heading");
+  assert.equal(heading.name, "***", "read_page shows the heading in the field as ***");
+
+  const { hoverShow, clickShow, windowTexts, panelTexts } = await askOnHeading(run, heading.ref);
+
+  assert.deepEqual(hoverShow, { action: "hover", name: "***", ask_each_reason: "injection" });
+  assert.deepEqual(clickShow, { action: "click", name: "***", ask_each_reason: "injection" });
+  assert.ok(windowTexts.some((line) => line.includes('"***"')), windowTexts.join("\n"));
+  assert.ok(panelTexts.some((line) => line.includes('"***"')), panelTexts.join("\n"));
+  for (const texts of [windowTexts, panelTexts]) assert.equal(texts.join("\n").includes(VALUE), false);
+  assert.deepEqual(commandsOf(run, "Input.dispatchMouseEvent"), [], "no mouse event before an allow");
+
+  promptOf(await call(run, "act", { action: "hover", ref: items.find((item) => item.name === "Go").ref, quiet_ms: 0 }));
+  assert.deepEqual(records(run)[0].show, { action: "hover", name: "Go", ask_each_reason: "injection" }, "the name of a node in no field");
+});
+
+test("#305 the names of a read of the page now carry the text fields above each node by its parent ids, nearest last, with no field for the root, and a parent loop ends", async (t) => {
+  const run = await bootSecrets(t);
+  const { fieldsOf, namesIn } = run.mods.tree;
+  const props = [editable("richtext")];
+  const nodes = [
+    { nodeId: "1", role: { value: "RootWebArea" }, properties: props, childIds: ["2"], backendDOMNodeId: 1 },
+    { nodeId: "2", parentId: "1", role: { value: "textbox" }, name: { value: "Field" }, childIds: ["3"], backendDOMNodeId: 2 },
+    { nodeId: "3", parentId: "2", role: { value: "generic" }, properties: props, childIds: ["4"], backendDOMNodeId: 3 },
+    { nodeId: "4", parentId: "3", role: { value: "StaticText" }, name: { value: "typed" }, backendDOMNodeId: 4 },
+    { nodeId: "5", parentId: "6", role: { value: "textbox" }, backendDOMNodeId: 5 },
+    { nodeId: "6", parentId: "5", role: { value: "textbox" }, backendDOMNodeId: 6 },
+  ];
+  const above = fieldsOf(nodes);
+  assert.deepEqual(above(nodes[3]), [2, 3]);
+  assert.deepEqual(above(nodes[2]), [2]);
+  assert.deepEqual(above(nodes[1]), [], "the root is no field, also a root in design mode");
+  assert.deepEqual(above(nodes[0]), []);
+  assert.ok(Array.isArray(above(nodes[4])), "a parent loop ends");
+  const names = namesIn([{ nodes }]);
+  assert.deepEqual(names(undefined, 4), { role: "StaticText", name: "typed", fields: [2, 3] });
+  assert.deepEqual(names(undefined, 2), { role: "textbox", name: "Field" }, "a node with no field above has no fields");
+  assert.equal(names("other", 4), undefined);
+});
+
+test("#305 CC5 after a fill of a toggled field, a cover in a masked field, and the ask_each prompts, no test value is in a frame on the native port, the window, the panel, a stored value, or a console line", async (t) => {
+  const run = await bootSecrets(t, { page: coverPage });
+  for (let fill = 0; fill < 2; fill++) assert.equal((await typeSecret(run, await refOf(run, "Password"), "Password")).ok, true);
+  const ref = (await readItems(run)).find((item) => item.name === "Password").ref;
+  run.docs.top.nodes.find(({ backend }) => backend === 31)!.attrs = { type: "text" };
+  assert.deepEqual((await typeSecret(run, ref, "Password")).error, ATTEMPTS);
+  assert.equal((await typeSecret(run, await refOf(run, "User name"), "Username", { site: SITE, value: USER })).ok, true);
+  assert.equal((await typeSecret(run, await refOf(run, "Notes"), "Username")).ok, true);
+  assert.equal((await click(run, await refOf(run, "Go"))).error.code, "covered");
+  const heading = (await readItems(run)).find((item) => item.role === "heading").ref;
+  const { windowTexts, panelTexts } = await askOnHeading(run, heading);
+
+  const holds = (value: unknown) => [VALUE, USER].some((secret) => JSON.stringify(value).includes(secret));
+  // Each response goes out on the native port, and the daemon writes its audit line from it.
+  assert.equal(holds(run.chrome.ports.map((port) => port.posted)), false, "the frames on the native port");
+  assert.equal(holds(windowTexts), false, "the window");
+  assert.equal(holds(panelTexts), false, "the panel");
+  assert.equal(holds(run.chrome.storage.session.data), false, "chrome.storage.session");
+  assert.equal(holds(run.chrome.storage.local.data), false, "chrome.storage.local");
+  assert.equal(holds(errorsLogged()), false, "console.error");
 });
