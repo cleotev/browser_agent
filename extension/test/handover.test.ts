@@ -481,7 +481,8 @@ test("R17 a tab that leaves its agent set and stays open ends its handover with 
   assert.equal(env.chrome.tabs.closed.has(tab), false);
   assert.deepEqual(entryOf(env, tab), { state: "agent", mode, sticky: [{ node: 5 }], masked: [{ node: 7 }] });
   assert.deepEqual(noteIds(env), []);
-  assert.notEqual(env.chrome.action.text, "!");
+  // The injection mode stays with its alert, so its ! stays (#262, R17).
+  assert.equal(env.chrome.action.text, "!");
   await done(env, tab);
   assert.deepEqual(handoverEvents(env), []);
 });

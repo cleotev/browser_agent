@@ -109,7 +109,9 @@ test("at worker start the sets and groups are clear, no debugger stays, and the 
 });
 
 test("a start that changes no storage still paints over a stale badge", async (t) => {
-  const chrome = fakeChrome({ storage: { session: { gone: [] } } });
+  // category_state holds what a start writes (#262), so the start changes no storage.
+  const category_state = { financial: "ask", adult: "ask", piracy: "ask" };
+  const chrome = fakeChrome({ storage: { session: { gone: [], category_state } } });
   chrome.action.text = "ON";
   await bootWorker(t, { chrome });
   assert.equal(chrome.storage.session.writes, 2, "a set with no change, and the shortcut of Stop");

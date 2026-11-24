@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { type TestContext, test } from "node:test";
 import { RING_SIZE } from "../dist/ring.js";
 import {
+  ASK_CATEGORIES,
   B2,
   B5,
   bindRecord,
@@ -95,11 +96,11 @@ function rows(doc: FakeDocument) {
 }
 
 test("renders host not connected", async (t) => {
-  assert.deepEqual(await shown(t, { host_error: HOST_ERROR }), [...B5, HOST_TEXT, ...NO_SITES, ...A1]);
+  assert.deepEqual(await shown(t, { host_error: HOST_ERROR }), [...B5, HOST_TEXT, ...NO_SITES, ...ASK_CATEGORIES, ...A1]);
 });
 
 test("A4 renders no client with the M2.1 line and the stop area as A1", async (t) => {
-  assert.deepEqual(await shown(t, {}), [...B5, ...NO_CLIENT, ...NO_SITES, ...A1]);
+  assert.deepEqual(await shown(t, {}), [...B5, ...NO_CLIENT, ...NO_SITES, ...ASK_CATEGORIES, ...A1]);
 });
 
 test("renders client connected", async (t) => {
@@ -119,6 +120,7 @@ test("renders client connected", async (t) => {
     "Tabs",
     "2",
     ...NO_SITES,
+    ...ASK_CATEGORIES,
     "09:07:03",
     "hermes",
     "navigate",
@@ -142,6 +144,7 @@ test("renders not recorded for a null label", async (t) => {
     "Tabs",
     "0",
     ...NO_SITES,
+    ...ASK_CATEGORIES,
     ...A1,
   ]);
 });
@@ -165,6 +168,7 @@ test("D20 each agent tab with no group renders a Popup row with its host after T
     "Popup",
     "127.0.0.1:8765",
     ...NO_SITES,
+    ...ASK_CATEGORIES,
     ...A1,
   ]);
   const block = findAll(doc.body, "dl").find((dl) => find(dl, "dt", "Popup") !== undefined)!;
@@ -198,6 +202,7 @@ test("#227 the last tab that left the group of a client renders one Note row aft
     "Note",
     "Tab 15 left the group: no agent call opened it.",
     ...NO_SITES,
+    ...ASK_CATEGORIES,
     ...A1,
   ]);
   const block = clientBlocks(doc.body).find((dl) => find(dl, "dt", "Note") !== undefined)!;
@@ -215,6 +220,7 @@ test("renders client gone", async (t) => {
     "Client",
     "hermes (exited)",
     ...NO_SITES,
+    ...ASK_CATEGORIES,
     "09:07:03",
     "hermes",
     "navigate",
@@ -230,6 +236,7 @@ test("a gone client with a set shows with no call", async (t) => {
     "Client",
     "hermes (exited)",
     ...NO_SITES,
+    ...ASK_CATEGORIES,
     ...A1,
   ]);
 });
@@ -300,6 +307,7 @@ test("a gone client with no set and no call does not render", async (t) => {
     ...B5,
     ...NO_CLIENT,
     ...NO_SITES,
+    ...ASK_CATEGORIES,
     ...A1,
   ]);
 });
@@ -331,6 +339,7 @@ test("renders the bind prompt", async (t) => {
     ...B5,
     ...NO_CLIENT,
     ...NO_SITES,
+    ...ASK_CATEGORIES,
     ...A1,
   ]);
 });
@@ -486,12 +495,12 @@ for (const [name, session, next] of PROMPT_STATES) {
 
 test("a prompt for another window does not render", async (t) => {
   const prompts = { browser: panelPrompt({ panel_window_id: OTHER_WINDOW }) };
-  assert.deepEqual(await shown(t, { prompts }), [...B5, ...NO_CLIENT, ...NO_SITES, ...A1]);
+  assert.deepEqual(await shown(t, { prompts }), [...B5, ...NO_CLIENT, ...NO_SITES, ...ASK_CATEGORIES, ...A1]);
 });
 
 test("a window surface prompt renders in no panel", async (t) => {
   const prompts = { browser: panelPrompt({ surface: "window", panel_window_id: undefined }) };
-  assert.deepEqual(await shown(t, { prompts }), [...B5, ...NO_CLIENT, ...NO_SITES, ...A1]);
+  assert.deepEqual(await shown(t, { prompts }), [...B5, ...NO_CLIENT, ...NO_SITES, ...ASK_CATEGORIES, ...A1]);
 });
 
 test("a title with img markup renders as text", async (t) => {
@@ -516,7 +525,7 @@ test("a title with img markup renders as text", async (t) => {
 
   assert.equal(allTags(doc.body).includes("img"), false);
   assert.deepEqual(new Set(allTags(doc.body)), new Set([
-    "body", "section", "h2", "p", "div", "button", "dl", "dt", "dd", "bdi", "table", "tr", "td",
+    "body", "section", "h2", "p", "div", "button", "dl", "dt", "dd", "bdi", "table", "tr", "td", "span",
   ]));
   const texts = textsOf(doc.body);
   assert.ok(texts.includes(markup("name")));
@@ -538,7 +547,7 @@ test("a title with img markup renders as text", async (t) => {
 
 test("the panel repaints on a storage change", async (t) => {
   const { chrome, doc } = await panelWith(t, {});
-  assert.deepEqual(textsOf(doc.body), [...B5, ...NO_CLIENT, ...NO_SITES, ...A1]);
+  assert.deepEqual(textsOf(doc.body), [...B5, ...NO_CLIENT, ...NO_SITES, ...ASK_CATEGORIES, ...A1]);
 
   await chrome.storage.session.set({ clients: HERMES });
   await flush();
@@ -598,7 +607,7 @@ test("a burst of changes ends on the final state", async (t) => {
   const second = chrome.storage.session.set({ gone: [CLIENT], tab_sets: { [CLIENT]: [12] } });
   await Promise.all([first, second]);
   await flush();
-  assert.deepEqual(textsOf(doc.body), [...B5, "Client", "hermes (exited)", ...NO_SITES, ...A1]);
+  assert.deepEqual(textsOf(doc.body), [...B5, "Client", "hermes (exited)", ...NO_SITES, ...ASK_CATEGORIES, ...A1]);
 });
 
 test("the panel holds a port that names its window", async (t) => {
@@ -697,7 +706,7 @@ test("UC42 an act click call shows as act click in the panel, with no args", asy
 test("the panel entry boots on document", async (t) => {
   const env = bootPage(t, fakeChrome());
   const { doc } = await openEntry(t, env, "panel");
-  assert.deepEqual(textsOf(doc.body), [...B5, ...NO_CLIENT, ...NO_SITES, ...A1]);
+  assert.deepEqual(textsOf(doc.body), [...B5, ...NO_CLIENT, ...NO_SITES, ...ASK_CATEGORIES, ...A1]);
 });
 
 test("T1 a navigate call shows in the panel as running, then ok", async (t) => {
@@ -777,7 +786,7 @@ test("A3 with no key shows Shortcut: none and the warning", async (t) => {
 
 test("A4 the Stop button shows also with no client", async (t) => {
   const { doc } = await panelWith(t, {});
-  assert.deepEqual(textsOf(doc.body).slice(-NO_CLIENT.length - NO_SITES.length - A1.length), [...NO_CLIENT, ...NO_SITES, ...A1]);
+  assert.deepEqual(textsOf(doc.body).slice(-NO_CLIENT.length - NO_SITES.length - ASK_CATEGORIES.length - A1.length), [...NO_CLIENT, ...NO_SITES, ...ASK_CATEGORIES, ...A1]);
   assert.ok(classed(stopArea(doc), "button", "stop"));
 });
 

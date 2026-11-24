@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
 import { PROTOCOL_VERSION } from "../dist/proto.js";
 import {
+  ASK_CATEGORIES,
   B2,
   B5,
   bindPicks,
@@ -246,6 +247,7 @@ test("B5 no live client shows the start note and a disabled Pick a profile", asy
     "This build acts only on local test pages.",
     "Sites",
     "No saved site.",
+    ...ASK_CATEGORIES,
     "Stop agent",
     "Stop ends all agent calls in this browser.",
     "Shortcut: ⌃⇧S",
@@ -619,7 +621,7 @@ test("a profile name and a label with img markup render as text", async (t) => {
   assert.deepEqual(
     new Set(allTags(doc.body)),
     new Set([
-      "body", "section", "h2", "fieldset", "legend", "label", "input", "p", "div", "button", "dl", "dt", "dd", "bdi",
+      "body", "section", "h2", "fieldset", "legend", "label", "input", "p", "div", "button", "dl", "dt", "dd", "bdi", "span",
     ]),
   );
 });
