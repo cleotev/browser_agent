@@ -859,3 +859,66 @@ test("after all tabs close the next real tab_open makes a new group", async (t) 
   assert.notEqual(next, groupId);
   assert.equal(chrome.tabGroups.groups.get(next)!.title, `agent · ${NAME}`);
 });
+
+// --- A replaced tab (D78, A16; spec 17.4, Storage, item 3; #251)
+
+const MODE = { mode: "ask_each", reason: "injection", source: "builtin", surface: "panel" };
+const DEFAULT_SAFETY = { state: "agent", mode: null, sticky: [], masked: [] };
+
+test("D78 A16 a replaced tab moves to the new id: its set and its tab_safety entry move, tab_list shows the new id, the old id returns unknown_tab, and a hook gets both ids after the moves", async (t) => {
+  const { env, chrome, navigated } = await bootTabs(t);
+  const tab = await openBlank(env, "open");
+  await env.mods.tabSafety.setMode(tab, MODE);
+  const seen: unknown[] = [];
+  env.mods.replace.onTabReplaced(async (replace: { added: number; removed: number }) => {
+    const owner = await env.mods.store.ownerOf(replace.added);
+    const { mode } = await env.mods.tabSafety.safetyOf(replace.added);
+    seen.push({ ...replace, owner, mode });
+  });
+
+  const added = chrome.discardTab(tab);
+  await flush();
+
+  assert.deepEqual(tabSets(env)[CLIENT], [added]);
+  assert.deepEqual(chrome.storage.session.data.tab_safety, { [added]: { ...DEFAULT_SAFETY, mode: MODE } });
+  assert.deepEqual(await listedIds(env, "list"), [added]);
+  const old = await call(env, "nav-old", "navigate", { tab_id: tab });
+  assert.deepEqual(old.error, unknownTabError(tab));
+  assert.equal((await call(env, "nav-new", "navigate", { tab_id: added })).ok, true);
+  assert.deepEqual(navigated, [added]);
+  assert.deepEqual(seen, [{ added, removed: tab, owner: CLIENT, mode: MODE }]);
+});
+
+// Whether Chrome also fires onRemoved for the old id is not recorded, so the handler must
+// be safe either way.
+test("D78 a tabs.onRemoved of the old id after a replace changes nothing", async (t) => {
+  const { env, chrome } = await bootTabs(t);
+  const tab = await openBlank(env, "open");
+  await env.mods.tabSafety.setMode(tab, MODE);
+  const added = chrome.discardTab(tab);
+  await flush();
+  const { writes } = chrome.storage.session;
+
+  chrome.tabs.onRemoved.fire(tab, { windowId: FIRST_WINDOW, isWindowClosing: false });
+  await flush();
+
+  assert.equal(chrome.storage.session.writes, writes);
+  assert.deepEqual(tabSets(env)[CLIENT], [added]);
+  assert.deepEqual(chrome.storage.session.data.tab_safety, { [added]: { ...DEFAULT_SAFETY, mode: MODE } });
+  assert.deepEqual(await lostAfterBatch(env), []);
+});
+
+test("D78 a replace of a tab in no set writes nothing", async (t) => {
+  const { env, chrome } = await bootTabs(t);
+  await openBlank(env, "open");
+  chrome.tabs.state.set(77, { groupId: NO_GROUP, windowId: FIRST_WINDOW });
+  const before = structuredClone(chrome.storage.session.data);
+  const { writes } = chrome.storage.session;
+
+  const added = chrome.discardTab(77);
+  await flush();
+
+  assert.equal(chrome.storage.session.writes, writes);
+  assert.deepEqual(chrome.storage.session.data, before);
+  assert.equal(await env.mods.store.ownerOf(added), null);
+});

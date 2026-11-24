@@ -37,9 +37,11 @@ import {
   recheckPrompts,
   withdrawClient,
 } from "./prompt_router.js";
+import { handleReplaced } from "./replace.js";
 import { markCallsLost, recordCall } from "./ring.js";
 import { handleCommand, handleMenuClick, handleStopMessage, startKillSwitch } from "./stop.js";
 import { forgetGroup } from "./store.js";
+import { dropSafety, handleCommitted, teardownSafety } from "./tab_safety.js";
 import { act } from "./tools/act.js";
 import { find } from "./tools/find.js";
 import { navigate } from "./tools/navigate.js";
@@ -84,6 +86,7 @@ onTeardown(detachAll);
 onTeardown(markCallsLost);
 onTeardown(orphanGroups);
 onTeardown(forgetLosses);
+onTeardown(teardownSafety);
 onClientGone(dropClient);
 onClientGone(withdrawClient);
 onClientUpdate(retitleGroups);
@@ -93,21 +96,38 @@ onResetTab(dropInput);
 onResetTab(dropKeys);
 chrome.debugger.onDetach.addListener(handleDetach);
 chrome.debugger.onEvent.addListener(handleEvent);
-// A tab close is a detach path, and the tab keeps no dialog mark (spec 17.3, Reset)
-// and no generation or ref number (spec 17.3, Refs, record item 8). An open act of
-// the tab ends with unknown_tab at once (UC36).
-chrome.tabs.onRemoved.addListener((tabId) => {
-  endForTab(tabId, unknownTabError(tabId));
+// The memory state that a closed or a replaced tab keeps no longer: no frame session,
+// input, or dialog state (resetTab and the dialog mark, spec 17.3, Reset), no generation
+// or ref number (spec 17.3, Refs, record item 8), and no action end.
+const forgetTab = (tabId: number): void => {
   resetTab(tabId);
   dropDialogMark(tabId);
   forgetActionEnd(tabId);
   forgetTree(tabId);
+};
+// A tab close is a detach path. An open act of the tab ends with unknown_tab at once
+// (UC36). The tab_safety entry goes too (spec 17.4, Teardown and failure).
+chrome.tabs.onRemoved.addListener((tabId) => {
+  endForTab(tabId, unknownTabError(tabId));
+  forgetTab(tabId);
+  dropSafety(tabId).catch(console.error);
   dropTab(tabId).catch(console.error);
+});
+// A replaced tab (D78, A16): its ids move, and the old id keeps no memory state, as at a
+// close. No dropTab, so no group_lost goes out. No endForTab: the old id keeps its link
+// until Chrome detaches the debugger of the old page, and handleDetach ends an open act
+// then (from general knowledge, not tested live). The next call on the new id attaches again.
+chrome.tabs.onReplaced.addListener((added, removed) => {
+  handleReplaced(added, removed).catch(console.error);
+  forgetTab(removed);
 });
 chrome.tabs.onUpdated.addListener(handleTabUpdated);
 // A tab that the page of an agent tab opens, and a tab that Chrome puts in an agent group
 // with no agent call (spec 17.3, New tabs).
 chrome.webNavigation.onCreatedNavigationTarget.addListener(handleNavigationTarget);
+// A new document in the top frame of a tab ends its per-document safety state (spec 17.4,
+// Teardown and failure; plan R7 (4)).
+chrome.webNavigation.onCommitted.addListener(handleCommitted);
 chrome.tabs.onCreated.addListener(handleTabCreated);
 chrome.tabGroups.onRemoved.addListener((group) => {
   forgetGroup(group.id).catch(console.error);
