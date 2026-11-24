@@ -11,7 +11,8 @@ import { refuseLanded } from "../checks/block.js";
 import { stripFailure, tabFailure, tabGone } from "../cdp_errors.js";
 import { raceDialog } from "../dialog.js";
 import type { ToolHandler } from "../dispatch.js";
-import { ToolError, unknownTabError } from "../dispatch.js";
+import { ToolError, nameDownloadTab, unknownTabError } from "../dispatch.js";
+import { heldIn } from "../downloads.js";
 import { endGroup, joinGroup, stripCall } from "../group.js";
 import { dropTab, markClose, unmarkClose } from "../group_lost.js";
 import { loadAfter } from "../load_wait.js";
@@ -86,15 +87,22 @@ async function startLoad(tabId: number, url: string): Promise<void> {
 // default limit (the daemon sends no quiet_ms on tab_open), whose last read is the stored
 // tree, and the CAPTCHA check on it (spec 17.4, Hand over and CAPTCHA, item 6; D62). Its reads
 // are in the list of the call. A dialog of the load ends the wait with no read and no check.
+// The new tab is the tab of the call for a download (spec 17.4, Downloads, item 6): a load
+// that becomes a download leaves the tab on about:blank, and the hold of its download ends the
+// load wait, because Chrome may give such a load no complete (not tested live). The response
+// carries the prompt of the hold (dispatch.ts).
 export const tabOpen: ToolHandler = async (call) => {
   const { client, args } = call;
   const url = (args.url as string | undefined) ?? BLANK;
   const { id, tab } = await newTab(client, BLANK);
   await joinTab(client, id, tab.windowId);
+  nameDownloadTab(call, id);
   await syncRules();
   if (url !== BLANK) {
     await attachFor(call, id);
-    await raceDialog(id, loadAfter(id, () => startLoad(id, url)));
+    const loaded = loadAfter(id, () => startLoad(id, url));
+    loaded.catch(() => undefined); // A load that a hold outran ends on its own.
+    await raceDialog(id, Promise.race([loaded, heldIn(call)]));
   }
   const landed = await ownedTab(client, id);
   refuseLanded(call, landed.url);

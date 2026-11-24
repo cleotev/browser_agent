@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
 import { detachedError } from "../dist/cdp_errors.js";
 import { CALL_LIMIT_MS, unknownTabError } from "../dist/dispatch.js";
+import { DOWNLOAD_WAIT_MS } from "../dist/downloads.js";
 import {
   answered,
   bootWorker,
@@ -649,23 +650,29 @@ test("a failed settle read keeps navigate_failed", async (t) => {
   assert.equal(JSON.stringify(error).includes("hunter2"), false);
 });
 
-test("a 204 on a settled tab ends at once", async (t) => {
+// A reply with net::ERR_ABORTED can be a load that became a download, so navigate waits
+// DOWNLOAD_WAIT_MS for its hold first (ruling R1, #283; downloads.test.ts has the download).
+test("a 204 on a settled tab ends after the download wait", async (t) => {
   const { env, chrome, tabId } = await bootNav(t);
   failLoadWith(chrome, "net::ERR_ABORTED");
 
   await go(env, "nav", tabId, TARGET);
+  await tick(env, DOWNLOAD_WAIT_MS - 1);
+  assert.equal(answered(env, "nav"), false);
+  await tick(env, 1);
 
   const response = responseTo(env.port, "nav");
   assert.deepEqual(response.error, failedLoad("Chrome could not load the page: net::ERR_ABORTED."));
   assert.deepEqual(response.cdp, [NAVIGATE]);
 });
 
-test("a 204 on a tab stuck in loading ends at 5 seconds with navigate_failed", async (t) => {
+test("a 204 on a tab stuck in loading ends 5 seconds after the download wait with navigate_failed", async (t) => {
   const { env, chrome, tabId } = await bootNav(t);
   setLoading(chrome, tabId);
   failLoadWith(chrome, "net::ERR_ABORTED");
 
   await go(env, "nav", tabId, TARGET);
+  await tick(env, DOWNLOAD_WAIT_MS);
   await tick(env, SETTLE_MS - 1);
   assert.equal(answered(env, "nav"), false);
   await tick(env, 1);
@@ -681,6 +688,7 @@ test("back right after navigate_failed still waits for its own complete", async 
   setHistory(chrome, 1, [41, 52]);
 
   await go(env, "nav", tabId, TARGET);
+  await tick(env, DOWNLOAD_WAIT_MS);
   assert.equal(responseTo(env.port, "nav").error.code, "navigate_failed");
   assert.deepEqual(responseTo(env.port, "nav").cdp, [NAVIGATE]);
   assert.equal(chrome.tabs.state.get(tabId)!.status, "complete");
@@ -713,7 +721,8 @@ test("a failed reply in the last 5 seconds ends as timeout at the call limit", a
   await tick(env, CALL_LIMIT_MS - replyAt);
   assert.equal(responseTo(env.port, "nav").error.code, "timeout");
 
-  await tick(env, SETTLE_MS - (CALL_LIMIT_MS - replyAt));
+  // The download wait ended within the call limit, and the settle wait after it ends here.
+  await tick(env, SETTLE_MS);
   assert.equal(responseTo(env.port, "nav").error.code, "timeout");
   assert.deepEqual(responseTo(env.port, "nav").cdp, [NAVIGATE]);
 });

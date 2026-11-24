@@ -425,6 +425,74 @@ function fakeDebugger() {
   return debug;
 }
 
+export type DownloadOp = "pause" | "resume" | "cancel" | "search" | "removeFile" | "erase";
+
+// The downloads of the profile (#260; D38, the J1 record). `items` has the state of each item,
+// and `log` each call with its id, so a test reads the order of the steps. `start` makes an
+// item and fires onCreated, as Chrome does when a download starts. A pause of a complete item
+// gives no error (J1), and a cancel of one changes nothing. A step on an id that is gone fails
+// with the text of Chrome (from general knowledge), and so does removeFile of a file that is
+// gone. The items outlive a restart of the worker, as in Chrome.
+function fakeDownloads() {
+  let nextId = 1;
+  const downloads = {
+    items: new Map<number, any>(),
+    log: [] as { op: DownloadOp; id: number }[],
+    onCreated: new FakeEvent(),
+
+    start(fields: object = {}) {
+      const id = nextId++;
+      const item = { id, url: "", finalUrl: "", referrer: "", filename: "", mime: "text/plain", state: "in_progress", paused: false, exists: true, ...fields };
+      downloads.items.set(id, item);
+      downloads.onCreated.fire(structuredClone(item));
+      return id;
+    },
+
+    // The calls of one op, by id.
+    calls(op: DownloadOp) {
+      return downloads.log.filter((entry) => entry.op === op).map(({ id }) => id);
+    },
+
+    async step(op: DownloadOp, id: number) {
+      downloads.log.push({ op, id });
+      await flush(1);
+      const item = downloads.items.get(id);
+      if (item === undefined) throw new Error(`Invalid download id ${id}`);
+      return item;
+    },
+
+    async pause(id: number) {
+      const item = await downloads.step("pause", id);
+      if (item.state === "in_progress") item.paused = true;
+    },
+    async resume(id: number) {
+      const item = await downloads.step("resume", id);
+      if (item.state === "in_progress") item.paused = false;
+    },
+    async cancel(id: number) {
+      const item = await downloads.step("cancel", id);
+      if (item.state === "in_progress") Object.assign(item, { state: "interrupted", error: "USER_CANCELED", paused: false, exists: false });
+    },
+    async search({ id }: { id: number }) {
+      downloads.log.push({ op: "search", id });
+      await flush(1);
+      const item = downloads.items.get(id);
+      return item === undefined ? [] : [structuredClone(item)];
+    },
+    async removeFile(id: number) {
+      const item = await downloads.step("removeFile", id);
+      if (item.state !== "complete" || !item.exists) throw new Error("Download file already deleted");
+      item.exists = false;
+    },
+    async erase({ id }: { id: number }) {
+      downloads.log.push({ op: "erase", id });
+      await flush(1);
+      return downloads.items.delete(id) ? [id] : [];
+    },
+  };
+  return downloads;
+}
+
 // One list of failures for each call name.
 function callFailures<Op extends string>() {
   const queued = new Map<Op, Error[]>();
@@ -953,6 +1021,7 @@ export function fakeChrome(options: FakeChromeOptions = {}) {
       onMessage: chrome.runtime.onMessage.listeners.length,
       menuOnClicked: chrome.contextMenus.onClicked.listeners.length,
       onCommand: chrome.commands.onCommand.listeners.length,
+      downloadsOnCreated: chrome.downloads.onCreated.listeners.length,
     };
   };
 
@@ -1185,6 +1254,7 @@ export function fakeChrome(options: FakeChromeOptions = {}) {
     // title. `created` keeps the options of each create call, and a test reads the title
     // there. The person can dismiss one (`dismiss`). They outlive a restart of the worker,
     // as in Chrome.
+    downloads: fakeDownloads(),
     notifications: {
       shown: new Set<string>(),
       created: [] as { id: string; options: any }[],
@@ -1216,6 +1286,7 @@ export type Modules = {
   cdp: any;
   dialog: any;
   dispatch: any;
+  downloads: any;
   grants: any;
   group: any;
   groupLost: any;
@@ -1287,9 +1358,9 @@ let generation = 0;
 async function startGeneration(env: Env, { before, after, settle = true }: BootOptions = {}) {
   const gen = ++generation;
   const load = (name: string) => import(`${DIST_URL}${name}.js?gen=${gen}`);
-  const names = ["block_rules", "captcha", "cdp", "dialog", "dispatch", "grants", "group", "group_lost", "handover", "input", "keys", "lists", "native", "perm_store", "checks/pipeline", "checks/protected", "prompt_router", "prompts", "quiet", "replace", "ring", "rules", "checks/site", "stop", "store", "tab_safety", "tab_state", "target", "tree"];
-  const [blockRules, captcha, cdp, dialog, dispatch, grants, group, groupLost, handover, input, keys, lists, native, permStore, pipeline, protect, promptRouter, prompts, quiet, replace, ring, rules, site, stop, store, tabSafety, tabState, target, tree] = await Promise.all(names.map(load));
-  env.mods = { blockRules, captcha, cdp, dialog, dispatch, grants, group, groupLost, handover, input, keys, lists, native, permStore, pipeline, protect, promptRouter, prompts, quiet, replace, ring, rules, site, stop, store, tabSafety, tabState, target, tree };
+  const names = ["block_rules", "captcha", "cdp", "dialog", "dispatch", "downloads", "grants", "group", "group_lost", "handover", "input", "keys", "lists", "native", "perm_store", "checks/pipeline", "checks/protected", "prompt_router", "prompts", "quiet", "replace", "ring", "rules", "checks/site", "stop", "store", "tab_safety", "tab_state", "target", "tree"];
+  const [blockRules, captcha, cdp, dialog, dispatch, downloads, grants, group, groupLost, handover, input, keys, lists, native, permStore, pipeline, protect, promptRouter, prompts, quiet, replace, ring, rules, site, stop, store, tabSafety, tabState, target, tree] = await Promise.all(names.map(load));
+  env.mods = { blockRules, captcha, cdp, dialog, dispatch, downloads, grants, group, groupLost, handover, input, keys, lists, native, permStore, pipeline, protect, promptRouter, prompts, quiet, replace, ring, rules, site, stop, store, tabSafety, tabState, target, tree };
   await before?.(env.mods);
   await load("worker");
   await after?.(env.mods);
@@ -1356,6 +1427,7 @@ export async function restart(env: Env, options: Pick<BootOptions, "before" | "a
     env.chrome.runtime.onMessage,
     env.chrome.contextMenus.onClicked,
     env.chrome.commands.onCommand,
+    env.chrome.downloads.onCreated,
   ]) {
     event.dropWorkerListeners();
   }

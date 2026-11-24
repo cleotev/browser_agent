@@ -10,10 +10,11 @@ import { refuseLanded } from "../checks/block.js";
 import { protectedStep } from "../checks/pipeline.js";
 import type { ToolCall, ToolHandler } from "../dispatch.js";
 import { dialogOpenError, ToolError } from "../dispatch.js";
+import { DOWNLOAD_WAIT_MS, heldWithin, holdOf } from "../downloads.js";
 import { clickAt } from "../input.js";
 import { loadAfter, waitForLoad } from "../load_wait.js";
 import { type DomNode, aimRef, attributeOf, describe } from "../locate.js";
-import { goTo, type Link, linkTo, type Method, sameUrl } from "../nav_method.js";
+import { ABORTED, goTo, type Link, LoadFailure, linkTo, type Method, sameUrl } from "../nav_method.js";
 import { newTabOf } from "../new_tab.js";
 import { runSteps } from "../quiet.js";
 import { ownedTab, pageHeader, readTab } from "../tab_read.js";
@@ -49,12 +50,20 @@ async function settle(tabId: number): Promise<void> {
 }
 
 // The reply can carry errorText. A history move checks the URL of its entry first
-// (nav_method.ts), so it can end with a prompt before it sends the move.
-async function load(session: CdpSession, call: ToolCall): Promise<Method> {
+// (nav_method.ts), so it can end with a prompt before it sends the move. A load that became a
+// download replies with net::ERR_ABORTED, and its download comes after the reply (the J2
+// record of #244), so the load waits for the hold of a download of the tab in this call for
+// DOWNLOAD_WAIT_MS. A held download gives "download", with no settle wait. With none, the
+// reply is a load that committed no document, as a 204, and gives navigate_failed (ruling R1;
+// spec 17.4, Downloads, item 6).
+async function load(session: CdpSession, call: ToolCall): Promise<Method | "download"> {
   const tabId = call.args.tab_id as number;
   try {
     return await loadAfter(tabId, () => goTo(session, call));
   } catch (thrown) {
+    if (thrown instanceof LoadFailure && thrown.errorText === ABORTED && (await heldWithin(call, DOWNLOAD_WAIT_MS))) {
+      return "download";
+    }
     if (codeOf(thrown) === "navigate_failed") await settle(tabId);
     throw thrown;
   }
@@ -105,6 +114,9 @@ async function clickLink(session: CdpSession, call: ToolCall, link: Link, target
     await clickAt(session, tabId, at);
   });
   if (quiet.dialog !== undefined) throw await dialogOpenError(call, tabId, quiet.dialog);
+  // A link that started a download of the tab got there: the tab stays on its page, and a
+  // load direct would start the download again (spec 17.4, Downloads, item 6).
+  if (await holdOf(call)) return { loaded: false };
   if ((await newTabOf(call)) !== null) return false;
   const tab = await readTab(tabId);
   if (!sameUrl(tab.pendingUrl || tab.url, target)) return false;
@@ -129,6 +141,11 @@ export const navigate: ToolHandler = (call) =>
     // no tree read.
     const tab = await ownedTab(call.client, tabId);
     refuseLanded(call, tab.url);
+    // A load that became a download left the tab on its page (J2), so the header is of the tab
+    // as it is, and no tree read follows: the page did not change.
+    if (method === "download") {
+      return { tab_id: tabId, page: pageHeader(tab), result: { status: "complete", method: "direct" } };
+    }
     if (clicked && !clicked.loaded) await checkCaptcha(tabId, call.client);
     else await checkLoad(session, call, tabId);
     const page = pageHeader(tab, method === "direct" ? target : undefined);

@@ -37,18 +37,25 @@ interface NavigationHistory {
 
 const NET_ERROR = /^net::ERR_[A-Z0-9_]+$/;
 
+// The error text of a load that committed no document: a 204, and a load that became a
+// download (the J2 record of #244; ruling R1).
+export const ABORTED = "net::ERR_ABORTED";
+
 // This is a reply field and not a rejected command, so it is not in cdp_errors.ts.
 // Only a net error passes, because other Chrome text cannot be shown to hold no
-// page content (spec 17.1, Tool details, item 4).
-function failedLoad(errorText: string): ToolError {
-  return new ToolError({
-    code: "navigate_failed",
-    message: NET_ERROR.test(errorText)
-      ? `Chrome could not load the page: ${errorText}.`
-      : "Chrome could not load the page.",
-    fix: "Check the url, then call navigate again. If it fails again, tell the user.",
-    source: "builtin",
-  });
+// page content (spec 17.1, Tool details, item 4). `errorText` stays for navigate, which
+// reads ABORTED (spec 17.4, Downloads, item 6).
+export class LoadFailure extends ToolError {
+  constructor(readonly errorText: string) {
+    super({
+      code: "navigate_failed",
+      message: NET_ERROR.test(errorText)
+        ? `Chrome could not load the page: ${errorText}.`
+        : "Chrome could not load the page.",
+      fix: "Check the url, then call navigate again. If it fails again, tell the user.",
+      source: "builtin",
+    });
+  }
 }
 
 // It names no entry url, so no page text enters an error.
@@ -66,7 +73,7 @@ async function navigateDirect(session: CdpSession, tabId: number, url: string): 
     url,
     transitionType: "typed",
   });
-  if (errorText) throw failedLoad(errorText);
+  if (errorText) throw new LoadFailure(errorText);
   return "direct";
 }
 
