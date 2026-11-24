@@ -60,6 +60,8 @@ export function siteGrant(site: string) {
   return { kind: "site", rules: ["site"], source: "builtin", site };
 }
 export const SITE_GRANT = siteGrant(SITE);
+// The fields of a tab_add prompt and of its grant, with no id: no site.
+export const TAB_GRANT = { kind: "tab_add", rules: ["tab_add"], source: "builtin" };
 export const TAB_DECLINED = {
   code: "declined",
   message: "The user picked no tab.",
@@ -67,15 +69,12 @@ export const TAB_DECLINED = {
   source: "user",
 };
 
-// The test kinds, with the answer rules of plan 5.1: each tab_add allow is a grant, and
-// download has no declined error and stays at client_gone. The real kinds that worker.ts
-// registers after these replace them (#252, #255, #260, #263), so a test of a kind runs on
-// the real rules, and an allow of a tab_add ask must pick a tab of its `show.tabs`.
+// The test kinds, with the answer rules of plan 5.1: download has no declined error and stays
+// at client_gone. The real kinds that worker.ts registers after these replace them (#252, #255,
+// #260, #263), so a test of a kind runs on the real rules, and an allow of a tab_add ask must
+// pick a tab of its `show.tabs`.
 export function testKinds(): Record<string, object> {
-  return {
-    tab_add: { declined: () => TAB_DECLINED, grants: () => true },
-    download: { keepAtClientGone: true },
-  };
+  return { download: { keepAtClientGone: true } };
 }
 
 type Kit = Env & { handled: any[] };

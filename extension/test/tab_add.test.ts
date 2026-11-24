@@ -45,6 +45,7 @@ import {
   savedLists,
   send,
   TAB_DECLINED,
+  TAB_GRANT,
 } from "./prompt_kit.ts";
 
 const SECOND_WINDOW = 2;
@@ -70,7 +71,7 @@ const LEFT_OUT: PersonTab[] = [
 const PERSON_TABS = [...OFFERED, ...LEFT_OUT];
 
 // The two errors of a failed attach (cdp_errors.ts, with the fix of tabAdd.ts for a restricted
-// page), and the grant fields of a response.
+// page).
 const NOT_ATTACHABLE = {
   code: "not_attachable",
   message: "Chrome does not allow the debugger on this page.",
@@ -83,21 +84,17 @@ const OTHER_DEBUGGER = {
   fix: "Tell the user to close DevTools or the other debugger on this tab, then call again.",
   source: "builtin",
 };
-const TAB_GRANT = { kind: "tab_add", rules: ["tab_add"], source: "builtin" };
-
 const shown = ({ id, title, url }: PersonTab) => ({ tab_id: id, title, host: new URL(url).host });
 
 function putTab(env: Env, { id, ...tab }: PersonTab) {
   env.chrome.tabs.state.set(id, { groupId: NO_GROUP, status: "complete", ...tab });
 }
 
-type Boot = { env: Env; agentTab: number };
-
 // A worker with two clients that said hello. The agent tab of CLIENT is a tab_open in the
 // first window, in a group of the client, on an http page; the agent tab of OTHER_CLIENT is on
 // an http page too. The second window is normal and has no group of the client. `tabs` are the
 // tabs of the person.
-async function bootTabAdd(t: TestContext, tabs: PersonTab[] = PERSON_TABS): Promise<Boot> {
+async function bootTabAdd(t: TestContext, tabs: PersonTab[] = PERSON_TABS): Promise<{ env: Env; agentTab: number }> {
   const env = await bootWorker(t, { clock: true });
   await sayHello(env, "hermes");
   await sayHello(env, "codex", OTHER_CLIENT);
@@ -111,7 +108,32 @@ async function bootTabAdd(t: TestContext, tabs: PersonTab[] = PERSON_TABS): Prom
   return { env, agentTab };
 }
 
-const tabAdd = (env: Env, client = CLIENT) => send(env, "tab_add", {}, client);
+const tabAdd = (env: Env) => send(env, "tab_add", {});
+
+// The first send, and the pick of the person; it gives the prompt.
+async function picked(env: Env, tabId: number) {
+  const prompt = promptOf(await tabAdd(env));
+  await answer(env, prompt.id, "allow", { pick: tabId });
+  return prompt;
+}
+
+// A change of the picked tab while its debugger attaches, as a drag or a navigation of the
+// person.
+function duringAttach(env: Env, tabId: number, change: Partial<PersonTab>) {
+  const attach = env.chrome.debugger.attach;
+  env.chrome.debugger.attach = async (target, version) => {
+    env.chrome.tabs.state.set(tabId, { ...env.chrome.tabs.state.get(tabId)!, ...change });
+    return attach(target, version);
+  };
+}
+
+// A tab of the person after a join that failed: open, in no group, and with no debugger.
+function assertLeftAlone(env: Env, tabId: number) {
+  assert.deepEqual(env.chrome.tabs.removeCalls, []);
+  assert.equal(env.chrome.tabs.closed.has(tabId), false, "the tab stays open");
+  assert.equal(groupOf(env, tabId), NO_GROUP);
+  assert.equal(env.chrome.debugger.attached.has(tabId), false);
+}
 
 // The texts that the frames must not hold for a tab of the person (D73).
 function assertNoTabText(frames: unknown, tabs: PersonTab[], label: string) {
@@ -204,8 +226,7 @@ test("HOP UC51 tab_add offers exactly the three tabs of the person, a pick of th
 
 test("a pick of a tab in a window with a group of the client joins that group", async (t) => {
   const { env, agentTab } = await bootTabAdd(t);
-  const prompt = promptOf(await tabAdd(env));
-  await answer(env, prompt.id, "allow", { pick: MAIL.id });
+  await picked(env, MAIL.id);
   const joined = await tabAdd(env);
   assert.equal(joined.ok, true, JSON.stringify(joined.error));
   assert.equal(groupOf(env, MAIL.id), groupOf(env, agentTab));
@@ -214,13 +235,8 @@ test("a pick of a tab in a window with a group of the client joins that group", 
 
 test("a picked tab that the person drags to another window during the attach joins the group of the window where it is now", async (t) => {
   const { env, agentTab } = await bootTabAdd(t);
-  const prompt = promptOf(await tabAdd(env));
-  await answer(env, prompt.id, "allow", { pick: SHOP.id });
-  const attach = env.chrome.debugger.attach;
-  env.chrome.debugger.attach = async (target, version) => {
-    env.chrome.tabs.state.set(SHOP.id, { ...env.chrome.tabs.state.get(SHOP.id)!, windowId: FIRST_WINDOW });
-    return attach(target, version);
-  };
+  await picked(env, SHOP.id);
+  duringAttach(env, SHOP.id, { windowId: FIRST_WINDOW });
   const joined = await tabAdd(env);
   assert.equal(joined.ok, true, JSON.stringify(joined.error));
   assert.equal(env.chrome.tabs.state.get(SHOP.id)?.windowId, FIRST_WINDOW, "the tab stays in the window of the drag");
@@ -238,8 +254,7 @@ const SITE_BLOCKED = {
 test("a pick on a blocked site gives site_blocked with no page before the attach, and nothing joins", async (t) => {
   const { env, agentTab } = await bootTabAdd(t);
   await sayLists(env, { block: [{ host: "shop.person.example", source: "user" }] });
-  const prompt = promptOf(await tabAdd(env));
-  await answer(env, prompt.id, "allow", { pick: SHOP.id });
+  await picked(env, SHOP.id);
   const blocked = await tabAdd(env);
   assert.equal(blocked.ok, false);
   assert.deepEqual(blocked.error, SITE_BLOCKED);
@@ -252,13 +267,8 @@ test("a pick on a blocked site gives site_blocked with no page before the attach
 test("a picked tab that goes to a blocked site during the attach joins the set and gives site_blocked with no page, as a tab_open that lands there", async (t) => {
   const { env, agentTab } = await bootTabAdd(t);
   await sayLists(env, { block: [{ host: "blocked.person.example", source: "user" }] });
-  const prompt = promptOf(await tabAdd(env));
-  await answer(env, prompt.id, "allow", { pick: SHOP.id });
-  const attach = env.chrome.debugger.attach;
-  env.chrome.debugger.attach = async (target, version) => {
-    env.chrome.tabs.state.set(SHOP.id, { ...env.chrome.tabs.state.get(SHOP.id)!, url: "https://blocked.person.example/" });
-    return attach(target, version);
-  };
+  await picked(env, SHOP.id);
+  duringAttach(env, SHOP.id, { url: "https://blocked.person.example/" });
   const blocked = await tabAdd(env);
   assert.deepEqual(blocked.error, SITE_BLOCKED);
   assertNoTabText(blocked, [SHOP, { ...SHOP, url: "https://blocked.person.example/" }], "the blocked response");
@@ -357,8 +367,7 @@ test("a pick of a tab id that the picker did not offer is a decline", async (t) 
 test("a picked tab that closed before the second send gives a new prompt with the list of now, and nothing joins", async (t) => {
   const { env } = await bootTabAdd(t);
   const sets = structuredClone(tabSets(env));
-  const prompt = promptOf(await tabAdd(env));
-  await answer(env, prompt.id, "allow", { pick: SHOP.id });
+  const prompt = await picked(env, SHOP.id);
   env.chrome.closeTab(SHOP.id);
   await flush();
 
@@ -374,8 +383,7 @@ test("a picked tab that closed before the second send gives a new prompt with th
 for (const change of ["is pinned", "is in the set of another client"] as const) {
   test(`a picked tab that ${change} at the second send gives a new prompt without it, and nothing joins`, async (t) => {
     const { env } = await bootTabAdd(t);
-    const prompt = promptOf(await tabAdd(env));
-    await answer(env, prompt.id, "allow", { pick: SHOP.id });
+    const prompt = await picked(env, SHOP.id);
     if (change === "is pinned") env.chrome.tabs.state.set(SHOP.id, { ...env.chrome.tabs.state.get(SHOP.id)!, pinned: true });
     else await env.mods.store.addTab(OTHER_CLIENT, SHOP.id);
 
@@ -391,28 +399,23 @@ for (const change of ["is pinned", "is in the set of another client"] as const) 
 test("a refused chrome.tabs.group returns the error, closes no tab, joins nothing, and detaches the debugger again", async (t) => {
   const { env } = await bootTabAdd(t);
   const sets = structuredClone(tabSets(env));
-  const prompt = promptOf(await tabAdd(env));
-  await answer(env, prompt.id, "allow", { pick: SHOP.id });
+  await picked(env, SHOP.id);
   env.chrome.tabs.failNext("group", GROUP_REFUSED);
 
   const failed = await tabAdd(env);
   assert.equal(failed.ok, false);
   assert.deepEqual(failed.error, refused("the tab group change"));
   assert.deepEqual(failed.cdp, FIRST_ATTACH);
-  assert.deepEqual(env.chrome.tabs.removeCalls, []);
-  assert.equal(env.chrome.tabs.closed.has(SHOP.id), false, "the tab stays open");
+  assertLeftAlone(env, SHOP.id);
   assert.deepEqual(tabSets(env), sets);
-  assert.equal(groupOf(env, SHOP.id), NO_GROUP);
   assert.deepEqual(attaches(env), [SHOP.id]);
   assert.deepEqual(env.chrome.debugger.loggedTabs("detach"), [SHOP.id]);
-  assert.equal(env.chrome.debugger.attached.has(SHOP.id), false);
   assert.deepEqual(grants(env), [], "the error response ends the grant");
 });
 
 test("a client that goes gone during the join gives unknown_tab, and the tab stays open in no set with no debugger", async (t) => {
   const { env } = await bootTabAdd(t);
-  const prompt = promptOf(await tabAdd(env));
-  await answer(env, prompt.id, "allow", { pick: SHOP.id });
+  await picked(env, SHOP.id);
   // The group call of the join waits until the client is gone.
   const gate = Promise.withResolvers<void>();
   const group = env.chrome.tabs.group;
@@ -432,11 +435,8 @@ test("a client that goes gone during the join gives unknown_tab, and the tab sta
   await flush();
 
   assert.equal(responseTo(env.port, "join").error.code, "unknown_tab");
-  assert.equal(env.chrome.tabs.closed.has(SHOP.id), false);
-  assert.equal(groupOf(env, SHOP.id), NO_GROUP);
+  assertLeftAlone(env, SHOP.id);
   assert.equal(tabSets(env)[CLIENT]?.includes(SHOP.id) ?? false, false);
-  assert.equal(env.chrome.debugger.attached.has(SHOP.id), false);
-  assert.deepEqual(env.chrome.tabs.removeCalls, []);
 });
 
 for (const [text, error] of [
@@ -447,8 +447,7 @@ for (const [text, error] of [
     const { env } = await bootTabAdd(t);
     const sets = structuredClone(tabSets(env));
     const groups = structuredClone(env.chrome.storage.session.data.groups);
-    const prompt = promptOf(await tabAdd(env));
-    await answer(env, prompt.id, "allow", { pick: SHOP.id });
+    await picked(env, SHOP.id);
     const groupCalls = env.chrome.tabs.groupCalls.length;
     env.chrome.debugger.failNext("attach", text);
 
@@ -460,9 +459,7 @@ for (const [text, error] of [
     assert.deepEqual(tabSets(env), sets);
     assert.deepEqual(env.chrome.storage.session.data.groups, groups);
     assert.equal(env.chrome.tabs.groupCalls.length, groupCalls, "no chrome.tabs.group");
-    assert.deepEqual(env.chrome.tabs.removeCalls, []);
-    assert.equal(env.chrome.tabs.closed.has(SHOP.id), false, "the tab stays open");
-    assert.equal(groupOf(env, SHOP.id), NO_GROUP);
+    assertLeftAlone(env, SHOP.id);
     assert.deepEqual(grants(env), []);
   });
 }

@@ -99,7 +99,7 @@ test("navigate and tab_open with a url ask for the site of the target and not of
   assert.deepEqual(env.chrome.tabs.createCalls, [], "no tab before the answer");
 });
 
-test("browser_status, tab_list, tab_close, tab_open with no url, wait_for with user_done, hand_over, and tab_add do not ask", async (t) => {
+test("browser_status, tab_list, tab_close, tab_open with no url, wait_for with user_done, hand_over, and tab_add do not ask for a site", async (t) => {
   const env = await bootPrompts(t, { sites: {} });
   const calls: [string, object][] = [
     ["browser_status", {}],

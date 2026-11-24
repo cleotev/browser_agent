@@ -784,8 +784,7 @@ function fakeTabStrip(closePanel: (windowId: number) => void) {
     // The two filters that the extension uses: `groupId` (group.ts), or `windowType` with
     // `pinned` (the list of tab_add, #263). The second gives the tabs of `state` window by
     // window, in the order of the window list and then of `state`, as Chrome gives the order
-    // of the windows and of the strip (from general knowledge). A tab with no `pinned` is not
-    // pinned.
+    // of the windows and of the strip (from general knowledge).
     async query(info: { groupId?: number; windowType?: string; pinned?: boolean }) {
       await flush(1);
       tabFailures.check("query");
@@ -795,10 +794,13 @@ function fakeTabStrip(closePanel: (windowId: number) => void) {
         return tabsIn(groupId).map((id) => ({ id, ...tabOf(id) }));
       }
       assert.deepEqual(Object.keys(strip).toSorted(), ["pinned", "windowType"]);
-      const typed = windows.list.filter(({ type }) => type === strip.windowType).map(({ id }) => id);
-      const listed = [...tabs.state].filter(([, tab]) => typed.includes(tab.windowId) && (tab.pinned ?? false) === strip.pinned);
-      listed.sort(([, a], [, b]) => typed.indexOf(a.windowId) - typed.indexOf(b.windowId));
-      return listed.map(([id, tab]) => ({ id, ...tab, pinned: tab.pinned ?? false }));
+      return windows.list
+        .filter(({ type }) => type === strip.windowType)
+        .flatMap(({ id: windowId }) =>
+          [...tabs.state]
+            .filter(([, tab]) => tab.windowId === windowId && (tab.pinned ?? false) === strip.pinned)
+            .map(([id, tab]) => ({ id, ...tab, pinned: tab.pinned ?? false })),
+        );
     },
   };
 

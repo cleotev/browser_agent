@@ -28,6 +28,7 @@ import {
   SITE_DECLINED,
   SITE_GRANT,
   TAB,
+  TAB_GRANT,
 } from "./prompt_kit.ts";
 
 const OTHER_PAGE_TAB = 31; // Of CLIENT, on a page that is not local.
@@ -308,7 +309,7 @@ test("an allow with pick writes the pick to the grant, and the call that uses th
   const ran = await send(env, "tab_open", {});
   assert.equal(ran.ok, true);
   assert.deepEqual(picks, [57]);
-  assert.deepEqual(ran.grant, { kind: "tab_add", rules: ["tab_add"], source: "builtin" });
+  assert.deepEqual(ran.grant, TAB_GRANT);
 });
 
 test("need throws the error of a verdict, an ask inside a handler gives the prompt form, and null passes", async (t) => {
