@@ -89,6 +89,32 @@ export function setMode(tabId: number, mode: TabMode | null): Promise<void> {
   return changeTab(tabId, (entry) => (same(entry.mode, mode) ? entry : { ...entry, mode }));
 }
 
+// The start of an injection mode (#262): the mode in one step, unless the document has the
+// flag `cleared` (A12) or the tab has an injection mode already, so a second control keeps the
+// first alert. It gives true when it wrote the mode.
+export async function beginMode(tabId: number, mode: TabMode): Promise<boolean> {
+  let began = false;
+  await changeTab(tabId, (entry) => {
+    if (entry.cleared === true || entry.mode?.reason === "injection") return entry;
+    began = true;
+    return { ...entry, mode };
+  });
+  return began;
+}
+
+// Clear (#262, A12): the injection mode goes and the flag `cleared` of the document is set, in
+// one step. It gives the mode that went, or null for a tab with no injection mode, which
+// changes nothing.
+export async function takeMode(tabId: number): Promise<TabMode | null> {
+  let taken: TabMode | null = null;
+  await changeTab(tabId, (entry) => {
+    if (entry.mode?.reason !== "injection") return entry;
+    taken = entry.mode;
+    return { ...withField(entry, "cleared", true), mode: null };
+  });
+  return taken;
+}
+
 // null removes the record.
 export function setHandover(tabId: number, handover: Handover | null): Promise<void> {
   return changeTab(tabId, (entry) =>
@@ -144,6 +170,25 @@ export async function updateHandovers(
       if (handover === entry.handover) continue;
       changed.push([Number(key), handover]);
       next = { ...next, [key]: { ...entry, handover } };
+    }
+    return next;
+  });
+  return changed;
+}
+
+// The same step over the injection modes that have a surface (#262): the alerts of the
+// injection mode share the surfaces of the handover records. It gives each tab id whose mode
+// changed.
+export async function updateModes(change: (mode: TabMode, tabId: number) => TabMode): Promise<number[]> {
+  const changed: number[] = [];
+  await changeEntries((entries) => {
+    let next = entries;
+    for (const [key, entry] of Object.entries(entries)) {
+      if (entry.mode?.reason !== "injection" || entry.mode.surface === undefined) continue;
+      const mode = change(entry.mode, Number(key));
+      if (mode === entry.mode) continue;
+      changed.push(Number(key));
+      next = { ...next, [key]: { ...entry, mode } };
     }
     return next;
   });

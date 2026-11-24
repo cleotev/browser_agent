@@ -6,9 +6,10 @@
 // answer, Stop, client_gone, a closed prompt window, a closed tab or a tab that left its
 // set, a replaced tab, a worker start, and a port loss. The pick keeps no worker state: the
 // panel owns its wait (spec 17.3, Profile pick, item 12). The alert of a handover (#254) is
-// the Handover record of tab_safety and not a prompt record, but it shares the surfaces: the
-// place of a new record, the move of a lost panel, the mark of a closed window, and the
-// close of a window that shows nothing more are here, on the one chain.
+// the Handover record of tab_safety and not a prompt record, and the alert of an injection mode
+// (#262) is the TabMode of tab_safety, but both share the surfaces: the place of a new record,
+// the move of a lost panel, the mark of a closed window, and the close of a window that shows
+// nothing more are here, on the one chain.
 
 import type { ControlCall } from "./dispatch.js";
 import { ToolError, onChain, stoppedError, unknownTabError } from "./dispatch.js";
@@ -43,11 +44,12 @@ import {
   hasLiveClient,
   isStopped,
   labelOk,
+  modesOn,
   ownerOf,
   setPromptWindow,
   updatePrompts,
 } from "./store.js";
-import { safetyEntries, updateHandovers } from "./tab_safety.js";
+import { safetyEntries, updateHandovers, updateModes } from "./tab_safety.js";
 
 const PROMPT_WIDTH = 420;
 const PROMPT_HEIGHT = 320;
@@ -58,8 +60,10 @@ const BIND_TEXT_ARGS = ["label", "profile_directory", "client_name", "client_pat
 type BindArgs = ControlBindPrompt["args"];
 type BindShow = Pick<BindArgs, "label" | "profile_directory">;
 type ResultEvent = Extract<OutboundEvent, { name: "prompt_result" }>;
-// The surface of a prompt record and of a handover record.
+// The surface of a prompt record and of a handover record. An injection mode has the same
+// fields, with an optional surface.
 type Place = Pick<PromptRecord, "surface" | "panel_window_id">;
+type AnyPlace = Partial<Place>;
 
 // The waiter of a request: the client, the hash of its call, and its tab. The router adds
 // the name and the path of the client from its hello.
@@ -89,8 +93,8 @@ function idsWhere(prompts: Prompts, matches: (record: PromptRecord) => boolean):
 
 const onWindow = ({ surface }: PromptRecord): boolean => surface === "window";
 
-// A prompt record or a handover record whose panel has no port.
-function panelLost({ surface, panel_window_id: id }: Place): boolean {
+// A prompt record, a handover record, or an injection mode whose panel has no port.
+function panelLost({ surface, panel_window_id: id }: AnyPlace): boolean {
   return surface === "panel" && (id === undefined || !panelPorts.has(id));
 }
 
@@ -145,14 +149,14 @@ export async function showWindow(): Promise<void> {
   else await chrome.windows.update(id, { focused: true });
 }
 
-function inWindow<T extends Place>(record: T): Omit<T, "panel_window_id"> & { surface: "window" } {
+function inWindow<T extends AnyPlace>(record: T): Omit<T, "panel_window_id"> & { surface: "window" } {
   const { panel_window_id: _, ...rest } = record;
   return { ...rest, surface: "window" };
 }
 
 // A panel that closes moves its prompts and its alerts to the window (the M1 rule; plan
-// 6.3). An alert shows in the window here for the first time, so its notification shows now
-// (D59), also when the window does not open.
+// 6.3), the alerts of an injection mode too (#262). A handover alert shows in the window here
+// for the first time, so its notification shows now (D59), also when the window does not open.
 async function moveLostPanels(): Promise<void> {
   const lost = idsWhere(await getPrompts(), panelLost);
   if (lost.length > 0) {
@@ -163,7 +167,8 @@ async function moveLostPanels(): Promise<void> {
     });
   }
   const alerts = await updateHandovers((handover) => (panelLost(handover) ? inWindow(handover) : handover));
-  if (lost.length === 0 && alerts.length === 0) return;
+  const modes = await updateModes((mode) => (panelLost(mode) ? inWindow(mode) : mode));
+  if (lost.length === 0 && alerts.length === 0 && modes.length === 0) return;
   try {
     await showWindow();
   } finally {
@@ -423,18 +428,19 @@ async function endRecords(
 
 // A closed window that shows a live prompt is a decline of the person, and so a kept
 // decline for a kind with a declined error (spec 17.4, Prompt page, item 4). A bind sends
-// bind_result declined, as in M1. An alert that it shows stays, with the state of its tab,
-// and gets `window_closed`, so no step opens the window again for it and the side panel
-// shows it (D59; plan 6.2, S4). It sends no event.
+// bind_result declined, as in M1. An alert that it shows stays, with the state or the mode of
+// its tab, and gets `window_closed`, so no step opens the window again for it and the side
+// panel shows it (D59; plan 6.2, S4). It sends no event.
 export function handleWindowRemoved(windowId: number): Promise<void> {
   return inOrder(async () => {
     if ((await getPromptWindow()) !== windowId) return;
     await setPromptWindow(null);
     const declined = Object.values(await getPrompts()).filter(onWindow);
     if (declined.length > 0) await endRecords(declined, DECLINE, (record) => personError(record, DECLINE));
-    await updateHandovers((handover) =>
-      handover.surface === "window" && handover.window_closed !== true ? { ...handover, window_closed: true } : handover,
-    );
+    const closed = <T extends AnyPlace & { window_closed?: boolean }>(alert: T): T =>
+      alert.surface === "window" && alert.window_closed !== true ? { ...alert, window_closed: true } : alert;
+    await updateHandovers(closed);
+    await updateModes(closed);
   });
 }
 
@@ -526,15 +532,17 @@ export function handlePanelConnect(port: chrome.runtime.Port): void {
   });
 }
 
-// The window closes when it shows nothing more (plan 6.3): no prompt and no alert (#254).
-// The id clears first, so a bind that lands before onRemoved opens a new window and does
-// not attach to this closing one. The window id is read first, because most calls, as the
-// end of each dropped tab, find no window. On the chain.
+// The window closes when it shows nothing more (plan 6.3): no prompt and no alert of a
+// handover (#254) or of an injection mode (#262). The id clears first, so a bind that lands
+// before onRemoved opens a new window and does not attach to this closing one. The window id
+// is read first, because most calls, as the end of each dropped tab, find no window. On the
+// chain.
 export async function closeWindowIfDone(): Promise<void> {
   const id = await getPromptWindow();
   if (id === null) return;
   if (idsWhere(await getPrompts(), onWindow).length > 0) return;
-  if (handoversOn(await safetyEntries(), "window").length > 0) return;
+  const entries = await safetyEntries();
+  if (handoversOn(entries, "window").length > 0 || modesOn(entries, "window").length > 0) return;
   await setPromptWindow(null);
   chrome.windows.remove(id).catch(console.error);
 }
