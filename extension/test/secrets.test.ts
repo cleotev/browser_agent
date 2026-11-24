@@ -674,7 +674,7 @@ test("R7 (4) after a type_secret, a history move masks each text field: read_pag
   assert.equal(valueOf(items, "User name"), "***");
   assert.equal(valueOf(items, "Search"), "***", "each text field");
   assert.equal(JSON.stringify(items).includes("LBA-NOTE"), false, "the text of the editor reads ***");
-  assert.deepEqual((await call(run, "find", { query: "LBA-NOTE" })).result.page.matches, []);
+  for (const query of [USER, "LBA-NOTE"]) assert.deepEqual((await call(run, "find", { query })).result.page.matches, [], query);
   assert.equal((await call(run, "wait_for", { until: "text", value: USER, timeout_ms: 300 })).result.result.met, false);
   assert.deepEqual((await call(run, "screenshot", {})).error, VISIBLE);
 
