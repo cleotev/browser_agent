@@ -57,8 +57,8 @@ export type StepName = (typeof STEP_ORDER)[number];
 // A request with no tab, such as tab_open, skips these steps.
 const NEEDS_TAB: readonly StepName[] = ["owner", "state", "dialog"];
 // The steps that run only for some tools. The step `site` is the only site rule, for each
-// page tool (checks/site.ts); the loopback guard of M2.1 is gone (#264). The inner secret_site
-// of #259 takes the steps of an act (spec 17.4, Secrets), and no other tool joins this list.
+// page tool (checks/site.ts). The inner secret_site of #259 takes the steps of an act (spec
+// 17.4, Secrets), and no other tool joins this list.
 const STEP_TOOLS: Partial<Record<StepName, readonly string[]>> = {
   protected: ["navigate", "tab_open", "act", "secret_site"],
 };

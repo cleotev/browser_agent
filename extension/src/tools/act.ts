@@ -1,9 +1,8 @@
 // act: the one entry of every action (spec 17.3, Order in the extension, Click, Quiet
 // wait, and Results, item 3). The checks of the pipeline ran the owner check, the dialog
-// state, and the site permission of the top site; the loopback guard of M2.1 is gone (#264).
-// Here come the ref, the rule for a frame session with no URL yet (unknownFrame) and the site
-// permission of its frame (spec 17.4, Site permission, item 5), focus emulation around the
-// steps and the quiet wait, the protected check of a press after the aim (spec 17.4, Protected
+// state, and the site permission of the top site. Here come the ref, the rule for a frame
+// session with no URL yet (unknownFrame) and the site permission of its frame (spec 17.4, Site
+// permission, item 5), focus emulation around the steps and the quiet wait, the protected check of a press after the aim (spec 17.4, Protected
 // actions; #255) and of Enter, Space, a newline, and a key with a point (#256), and the result.
 // This build has the mouse actions, type and key (#133), scroll, select, and drag (#134),
 // dialog, and type_secret (#259). A dialog ends every action at once (spec 17.3, Dialogs).
@@ -33,7 +32,7 @@ import { quietLimit, quietMark, quietWait, runSteps, withDialog } from "../quiet
 import { checkSites, isMasked, isPasswordKey, noSecretError, passwordKeyError, readMask, takeAttempt, takeSecret } from "../secrets.js";
 import { markSecretTyped, maskNode } from "../tab_safety.js";
 import type { Shot } from "../tab_state.js";
-import { frameOf, frameSession, hasFrameSessions, shotOf, stateOf } from "../tab_state.js";
+import { frameOf, frameSession, hasFrameSessions, sessionOfFrame, shotOf, stateOf } from "../tab_state.js";
 import { ownedTab, pageHeader } from "../tab_read.js";
 import type { AXNode, UnitTree } from "../tree.js";
 import { cutValue, hasState, mayBeCut, namesIn, nodeOf, pageItems, readNodes, resolveRef, rowOf, tableOf } from "../tree.js";
@@ -104,18 +103,16 @@ function noActionError(action: string): ProtocolError {
   };
 }
 
-// A frame whose site is not known yet (#264, for the review finding of PR #291): the root of
-// a frame session with no URL in the frame map, as between a Target.attachedToTarget with an
-// empty url and its Target.targetInfoChanged (spec 17.3, Frames). Such a frame is in another
-// process, so the rule of A3 (the site of the nearest parent with a network URL, siteOfFrame)
-// does not hold for it, and an act on it gives stale_ref before any input, as the guard of
-// M2.1 did. A same-process frame with no URL has no session of its own and keeps A3, and a
-// frame that is not in the frame map and is no session root is on the top site (spec 17.4,
-// Site permission, item 11 (4)): the top frame of a tab attached after its load is not in the
-// map either, and a hit test names it.
+// A frame whose site is not known yet (spec 17.4, Migration, item 5 (2)): the root of a frame
+// session with no URL in the frame map, as between a Target.attachedToTarget with an empty url
+// and its Target.targetInfoChanged (spec 17.3, Frames). Such a frame is in another process, so
+// the rule of A3 (the site of the nearest parent with a network URL, siteOfFrame) does not hold
+// for it, and an act on it gives stale_ref before any input. A same-process frame with no URL
+// has no session of its own and keeps A3, and a frame that is not in the frame map and is no
+// session root is on the top site (spec 17.4, Site permission, item 11 (4)): the top frame of a
+// tab attached after its load is not in the map either, and a hit test names it.
 function unknownFrame(tabId: number, frameId: string): boolean {
-  const root = [...(stateOf(tabId)?.sessions.values() ?? [])].some((session) => session.frameId === frameId);
-  return root && !frameOf(tabId, frameId)?.url;
+  return sessionOfFrame(tabId, frameId) !== undefined && !frameOf(tabId, frameId)?.url;
 }
 
 // The site permission of the frame of a target (D22, D23), after the rule of unknownFrame.
@@ -520,9 +517,9 @@ async function focusWalk(session: CdpSession, call: ToolCall): Promise<FocusEnd 
 async function focusCheck(session: CdpSession, call: ToolCall): Promise<void> {
   const tabId = call.args.tab_id as number;
   const state = stateOf(tabId);
-  const roots = [...(state?.sessions.values() ?? [])].map(({ frameId }) => frameId);
-  const frames = new Set([...roots, ...(state?.frames.keys() ?? [])]);
-  if (!roots.some((frameId) => unknownFrame(tabId, frameId)) && (await framesPass(call, [...frames]))) return;
+  // A root with a URL is in the frame map, so the frames of the map cover the roots.
+  const known = [...(state?.sessions.values() ?? [])].every(({ frameId }) => !unknownFrame(tabId, frameId));
+  if (known && (await framesPass(call, [...(state?.frames.keys() ?? [])]))) return;
   if ((await focusWalk(session, call)) === undefined) throw new ToolError(focusUnknownError());
 }
 

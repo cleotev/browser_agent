@@ -20,8 +20,6 @@ var (
 	g1Pass = filepath.Join("testdata", "g1", "pass")
 	g2Pass = filepath.Join("testdata", "g2", "pass")
 	g1M22  = filepath.Join("testdata", "g1", "m22")
-	// The broken cases in g1/m22/broken. Each other case is in <set>/broken.
-	m22Broken = []string{"UC27", "UC27-wait", "UC39", "UC39-nolink", "UC39-offsite"}
 )
 
 // passLayers returns the folders of a good run of a set, in the order of overlay.
@@ -164,12 +162,16 @@ func TestRowLineBroken(t *testing.T) {
 }
 
 // brokenDir returns a folder with the files of a good run of a script and the files of one
-// broken case over them: each broken case holds only the files that it changes.
+// broken case over them: each broken case holds only the files that it changes. A G1 case in
+// g1/m22/broken has the M2.2 answers and takes the place of the case of the same name in
+// g1/broken.
 func brokenDir(t *testing.T, set, sample string) string {
 	t.Helper()
 	broken := filepath.Join("testdata", set, "broken", sample)
-	if set == "g1" && slices.Contains(m22Broken, sample) {
-		broken = filepath.Join(g1M22, "broken", sample)
+	if m22 := filepath.Join(g1M22, "broken", sample); set == "g1" {
+		if _, err := os.Stat(m22); err == nil {
+			broken = m22
+		}
 	}
 	return overlay(t, append(passLayers(set), broken)...)
 }

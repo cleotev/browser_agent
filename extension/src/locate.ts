@@ -11,7 +11,7 @@ import { RETRY_FIX, ToolError, objectOf, text } from "./dispatch.js";
 import type { Point } from "./input.js";
 import { wheelAt } from "./input.js";
 import type { PageCover, ProtocolError } from "./proto.js";
-import { frameSession, stateOf } from "./tab_state.js";
+import { frameSession, sessionOfFrame } from "./tab_state.js";
 import { nodeOf, tableOf } from "./tree.js";
 
 export const WHEEL_STEPS = 10; // Then DOM.scrollIntoViewIfNeeded (spec 18, item 8.3).
@@ -345,14 +345,6 @@ export function optionsOf(select: DomNode): SelectOption[] {
     options.push({ label: collapse(attributeOf(child, "label") ?? "") || own(), value: attributeOf(child, "value") ?? own() });
   }
   return options;
-}
-
-// The frame session of an out-of-process frame, by its frame id (the target id).
-function sessionOfFrame(tabId: number, frameId: string): string | undefined {
-  for (const [sessionId, frame] of stateOf(tabId)?.sessions ?? []) {
-    if (frame.frameId === frameId) return sessionId;
-  }
-  return undefined;
 }
 
 // The <iframe> nodes of a session in the stored tree, in page order: of its document
