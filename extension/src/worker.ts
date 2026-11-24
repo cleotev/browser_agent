@@ -3,7 +3,7 @@
 
 import { handleStorageChange, refreshBadge } from "./badge.js";
 import { handleNavigationError, handleSetsChange, syncRules } from "./block_rules.js";
-import { detachAll, handleDetach, handleEvent, onResetTab, resetTab, stampCall } from "./cdp.js";
+import { detachAll, handleDetach, handleEvent, onDownloadWillBegin, onResetTab, resetTab, stampCall } from "./cdp.js";
 import { runChecks } from "./checks/pipeline.js";
 import { PROTECTED_KIND } from "./checks/protected.js";
 import { SITE_KIND } from "./checks/site.js";
@@ -21,6 +21,14 @@ import {
   registerTool,
   unknownTabError,
 } from "./dispatch.js";
+import {
+  DOWNLOAD_KIND,
+  downloadsGone,
+  forgetDownloads,
+  handleDownloadCreated,
+  moveDownloads,
+  noteWillBegin,
+} from "./downloads.js";
 import { dropClient, handleTabUpdated, orphanGroups, retitleGroups } from "./group.js";
 import { dropTab, forgetLosses, onTabDropped } from "./group_lost.js";
 import {
@@ -90,6 +98,7 @@ registerControl("bind_prompt", handleBindPrompt);
 registerChecks(runChecks);
 registerKind("site", SITE_KIND);
 registerKind("protected", PROTECTED_KIND);
+registerKind("download", DOWNLOAD_KIND);
 // The sticky ids of each stored tree (spec 17.4, Protected actions, item 7).
 onTreeStored(keepSticky);
 
@@ -122,18 +131,24 @@ onTeardown(teardownHandovers);
 // empties, and from the lists, so the stale rules of a stopped worker go.
 onTeardown(dropAllLists);
 onTeardown(syncRules);
+// The signals of a download name the tabs of the old sets (spec 17.4, Downloads). The held
+// downloads and their prompts stay (A22, A31).
+onTeardown(forgetDownloads);
 onDaemonHello(({ client, lists }) => setClientLists(client, lists));
 onBlocksChange(syncRules);
 onClientGone(dropClient);
 onClientGone(withdrawClient);
 onClientGone(endClientHandovers);
 onClientGone(dropClientLists);
+// After withdrawClient: a download prompt of the client stays for the person, with `exited`.
+onClientGone(downloadsGone);
 // A tab that leaves its set ends its waiters and its handover, and a replaced tab moves
 // them and the notification (plan R17).
 onTabDropped(dropTabWaiters);
 onTabDropped(dropTabHandover);
 onTabReplaced(moveWaiters);
 onTabReplaced(moveHandoverTab);
+onTabReplaced(moveDownloads);
 onClientUpdate(retitleGroups);
 onDialogOpen(endForDialog);
 onMarkChange(showMarkRow);
@@ -141,6 +156,10 @@ onResetTab(dropInput);
 onResetTab(dropKeys);
 chrome.debugger.onDetach.addListener(handleDetach);
 chrome.debugger.onEvent.addListener(handleEvent);
+// A download of an agent tab is held and asked about, and one of a user tab is not touched
+// (spec 17.4, Downloads). Page.downloadWillBegin of an attached tab is its default signal.
+onDownloadWillBegin(noteWillBegin);
+chrome.downloads.onCreated.addListener(handleDownloadCreated);
 // The memory state that a closed or a replaced tab keeps no longer: no frame session,
 // input, or dialog state (resetTab and the dialog mark, spec 17.3, Reset), no generation
 // or ref number (spec 17.3, Refs, record item 8), and no action end.

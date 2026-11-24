@@ -72,3 +72,16 @@ export function siteKey(url: string): string | null {
   }
   return registrableDomain(name) ?? name;
 }
+
+// The site of a prompt: the site key of the URL. A page with no site key, as about:blank,
+// gives its scheme, because each prompt but tab_add has a site (spec 17.4, Response with a
+// prompt, item 3). The protected prompt (#255) and the download prompt (#260) take it.
+export function promptSite(url: string): string {
+  const site = siteKey(url);
+  if (site !== null) return site;
+  try {
+    return new URL(url).protocol.slice(0, -1);
+  } catch {
+    return "unknown";
+  }
+}

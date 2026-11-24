@@ -21,7 +21,7 @@ import type { ErrorSource, ProtocolError } from "../proto.js";
 import type { Ask, KindRules } from "../prompts.js";
 import type { RuleLists, RuleMatch } from "../rules.js";
 import { declinedKey, matchRules, matchedName, ruleOrder, targetUrl, targetUrls, topSource } from "../rules.js";
-import { siteKey } from "../site_key.js";
+import { promptSite } from "../site_key.js";
 import { STORAGE_KEYS, changeSession } from "../store.js";
 import { safetyOf } from "../tab_safety.js";
 import { readTab } from "../tab_read.js";
@@ -71,19 +71,6 @@ function hostPath(url: string): string | undefined {
     return `${host}${pathname}`;
   } catch {
     return undefined;
-  }
-}
-
-// The site of the prompt: the site key of the top page. A page with no site key, as
-// about:blank, gives its scheme, because each prompt but tab_add has a site (spec 17.4,
-// Response with a prompt, item 3).
-function promptSite(url: string): string {
-  const site = siteKey(url);
-  if (site !== null) return site;
-  try {
-    return new URL(url).protocol.slice(0, -1);
-  } catch {
-    return "unknown";
   }
 }
 

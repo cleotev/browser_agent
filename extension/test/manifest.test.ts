@@ -9,8 +9,9 @@ const BANNED_KEYS = ["web_accessible_resources", "externally_connectable", "cont
 // M2.1 adds webNavigation for the new-tab rule (spec 17.3, New tabs, D45), and
 // contextMenus for the toolbar menu item of Stop (spec 17.3, Stop, item 1). M2.2 adds
 // notifications for the handover (D65, #254), then declarativeNetRequest for the session rules
-// of the block lists (D45, #253), which need no host permission; #260 adds its word after it
-// (R21).
+// of the block lists (D45, #253), which need no host permission, then downloads for the hold
+// of a download of an agent tab (D40, #260; R21), with the install warning "Manage your
+// downloads".
 const PERMISSIONS = [
   "debugger",
   "nativeMessaging",
@@ -23,6 +24,7 @@ const PERMISSIONS = [
   "contextMenus",
   "notifications",
   "declarativeNetRequest",
+  "downloads",
 ];
 // The icon of the handover notification (D65, #254). The manifest has no `icons` key.
 const NOTIFICATION_ICON = "icon128.png";
@@ -83,7 +85,7 @@ test("manifest.json has no banned key", () => {
   assert.deepEqual(bannedKeys(manifest()), []);
 });
 
-test("manifest.json has the exact M2.2 permissions, with notifications and declarativeNetRequest, and still no banned key", () => {
+test("manifest.json has the exact M2.2 permissions, with notifications, declarativeNetRequest, and downloads, and still no banned key", () => {
   assert.deepEqual(manifest().permissions, PERMISSIONS);
   assert.deepEqual(bannedKeys(manifest()), []);
   assert.equal("icons" in manifest(), false);
