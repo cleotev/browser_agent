@@ -263,6 +263,53 @@ export function handoversOn(
     .sort((a, b) => a.handover.since - b.handover.since || a.tab_id - b.tab_id);
 }
 
+// The default of a tab_safety entry (#251): a tab with no entry reads it, and a change whose
+// result is the default removes the entry. The stored fields win, so a field of a later issue
+// stays, and an entry with any other key is not the default. tab_safety.ts writes by this rule,
+// and shownChange reads by it.
+const BASE_SAFETY_FIELDS = new Set(["state", "mode", "sticky", "masked"]);
+
+export function safetyWithDefaults(stored: Partial<TabSafety> | undefined): TabSafety {
+  return { state: "agent", mode: null, sticky: [], masked: [], ...stored };
+}
+
+export function isDefaultSafety(entry: TabSafety): boolean {
+  return (
+    entry.state === "agent" &&
+    entry.mode === null &&
+    entry.sticky.length === 0 &&
+    entry.masked.length === 0 &&
+    Object.keys(entry).every((key) => BASE_SAFETY_FIELDS.has(key))
+  );
+}
+
+// The tab_safety entries as the surfaces read them: each with the default for an absent field
+// and with no sticky ids, and none that is then the default. No surface reads the sticky ids.
+function shownSafety(value: unknown): string {
+  const shown: Record<string, TabSafety> = {};
+  if (typeof value === "object" && value !== null) {
+    for (const [tabId, entry] of Object.entries(value as Record<string, Partial<TabSafety>>)) {
+      const kept = { ...safetyWithDefaults(entry), sticky: [] };
+      if (!isDefaultSafety(kept)) shown[tabId] = kept;
+    }
+  }
+  return JSON.stringify(shown);
+}
+
+// A change of chrome.storage that a surface shows: a change of one of `keys`, except a write of
+// tab_safety that the surfaces read the same. Each stored tree writes the sticky ids of its tab
+// (#255), and that write changes neither the state nor the handover record of a tab, so the
+// badge and the pages skip the repaint for it (#254). Two equal values in another key order
+// count as a change, which costs one repaint.
+export function shownChange(changes: Record<string, unknown>, keys: readonly string[]): boolean {
+  return keys.some((key) => {
+    if (!(key in changes)) return false;
+    if (key !== STORAGE_KEYS.tabSafety) return true;
+    const { oldValue, newValue } = (changes[key] ?? {}) as { oldValue?: unknown; newValue?: unknown };
+    return shownSafety(oldValue) !== shownSafety(newValue);
+  });
+}
+
 export type SiteKeys = string[]; // site_always (local) and site_session.
 export type CategoryAllow = Category[]; // category_allow (local).
 export type DeclinedTargets = string[]; // The scheme, host, port, and path of a URL, with no query.

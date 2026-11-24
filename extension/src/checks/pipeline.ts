@@ -7,6 +7,7 @@
 // (state.ts, block.ts, site.ts, protected.ts), so no feature edits this list. worker.ts
 // registers runChecks with dispatch, so dispatch does not import this module.
 
+import type { CdpSession } from "../cdp.js";
 import type { Refusal, ToolCall } from "../dispatch.js";
 import {
   AskError,
@@ -21,6 +22,7 @@ import {
 } from "../dispatch.js";
 import { dialogOf } from "../dialog.js";
 import { findKept, grantOf } from "../grants.js";
+import type { NodeRef } from "../locate.js";
 import { askPrompt } from "../prompt_router.js";
 import type { FailureDialog, FailurePage, ProtocolError } from "../proto.js";
 import type { Ask } from "../prompts.js";
@@ -29,7 +31,8 @@ import { getTabs, isStopped } from "../store.js";
 import type { PageHeader } from "../tab_read.js";
 import { ownedTab, pageHeader } from "../tab_read.js";
 import { blockCheck, refuseLanded } from "./block.js";
-import { protectedCheck } from "./protected.js";
+import type { KeyRules } from "./protected.js";
+import { protectedCheck, protectedVerdict } from "./protected.js";
 import { landedSite, siteCheck } from "./site.js";
 import { stateCheck } from "./state.js";
 
@@ -192,4 +195,19 @@ export async function landedPage(call: ToolCall, tabId: number): Promise<PageHea
 export async function checkTarget(call: ToolCall, url: string): Promise<void> {
   const refusal = await runSteps({ call, tabId: tabOf(call), target: url }, TARGET_STEPS);
   if (refusal !== null) throw thrown(refusal);
+}
+
+// The protected check of a handler (spec 17.4, Protected actions, and Order of the checks, step
+// 9): after the aim, so a `covered` or a `stale_ref` opens no prompt, and before the first move
+// or press (A5). A blocked `href` or form `action` throws site_blocked, a match throws the
+// `protected` prompt, and a grant of the call lets it pass. A click, a double or right click,
+// a drag (both ends), and the link_click of navigate call it, and #256 passes `keyRules` for
+// the keys of a target (A25). It throws as need does.
+export async function protectedStep(
+  session: CdpSession,
+  call: ToolCall,
+  nodes: readonly NodeRef[],
+  keyRules?: KeyRules,
+): Promise<void> {
+  await need(call, await protectedVerdict(session, call, nodes, keyRules));
 }

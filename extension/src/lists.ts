@@ -59,7 +59,7 @@ function isCategory(value: unknown): value is Category {
 }
 
 // One dot at the end of a host name goes, the rule of siteKey (#251).
-function withoutEndDot(name: string): string {
+export function withoutEndDot(name: string): string {
   return name.endsWith(".") ? name.slice(0, -1) : name;
 }
 
@@ -105,8 +105,9 @@ const UTF8 = new TextDecoder(); // Not fatal: a byte that is not UTF-8 gives U+F
 
 // The decoded form of a path for a match (R4). Each run of escapes decodes on its own as UTF-8,
 // and a "%" with no two hex digits stays, so one bad escape cannot keep the rest of a path in
-// its escaped form. The URL and the entry get the same form.
-function decoded(path: string): string {
+// its escaped form. The URL and the entry get the same form, and so does a declined target
+// (declinedKey of rules.ts, #255).
+export function decoded(path: string): string {
   return path.replace(ESCAPES, (run) => UTF8.decode(Uint8Array.from(run.slice(1).split("%"), (hex) => parseInt(hex, 16))));
 }
 

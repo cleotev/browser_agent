@@ -1225,16 +1225,19 @@ export type Modules = {
   native: any;
   permStore: any;
   pipeline: any;
+  protect: any; // checks/protected.js
   promptRouter: any;
   prompts: any;
   quiet: any;
   replace: any;
   ring: any;
+  rules: any;
   site: any;
   stop: any;
   store: any;
   tabSafety: any;
   tabState: any;
+  target: any;
   tree: any;
 };
 
@@ -1283,9 +1286,9 @@ let generation = 0;
 async function startGeneration(env: Env, { before, after, settle = true }: BootOptions = {}) {
   const gen = ++generation;
   const load = (name: string) => import(`${DIST_URL}${name}.js?gen=${gen}`);
-  const names = ["block_rules", "cdp", "dialog", "dispatch", "grants", "group", "group_lost", "handover", "input", "keys", "lists", "native", "perm_store", "checks/pipeline", "prompt_router", "prompts", "quiet", "replace", "ring", "checks/site", "stop", "store", "tab_safety", "tab_state", "tree"];
-  const [blockRules, cdp, dialog, dispatch, grants, group, groupLost, handover, input, keys, lists, native, permStore, pipeline, promptRouter, prompts, quiet, replace, ring, site, stop, store, tabSafety, tabState, tree] = await Promise.all(names.map(load));
-  env.mods = { blockRules, cdp, dialog, dispatch, grants, group, groupLost, handover, input, keys, lists, native, permStore, pipeline, promptRouter, prompts, quiet, replace, ring, site, stop, store, tabSafety, tabState, tree };
+  const names = ["block_rules", "cdp", "dialog", "dispatch", "grants", "group", "group_lost", "handover", "input", "keys", "lists", "native", "perm_store", "checks/pipeline", "checks/protected", "prompt_router", "prompts", "quiet", "replace", "ring", "rules", "checks/site", "stop", "store", "tab_safety", "tab_state", "target", "tree"];
+  const [blockRules, cdp, dialog, dispatch, grants, group, groupLost, handover, input, keys, lists, native, permStore, pipeline, protect, promptRouter, prompts, quiet, replace, ring, rules, site, stop, store, tabSafety, tabState, target, tree] = await Promise.all(names.map(load));
+  env.mods = { blockRules, cdp, dialog, dispatch, grants, group, groupLost, handover, input, keys, lists, native, permStore, pipeline, protect, promptRouter, prompts, quiet, replace, ring, rules, site, stop, store, tabSafety, tabState, target, tree };
   await before?.(env.mods);
   await load("worker");
   await after?.(env.mods);

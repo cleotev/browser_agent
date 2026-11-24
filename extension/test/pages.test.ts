@@ -45,6 +45,7 @@ const STORE_VALUES = [
   "labelOk",
   "liveIds",
   "shortcutOf",
+  "shownChange", // A sticky-only write of tab_safety repaints nothing (#255).
 ];
 const PAGE_WRITES = [
   "innerHTML",

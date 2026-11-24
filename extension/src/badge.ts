@@ -3,7 +3,7 @@
 
 import { coalesced } from "./repaint.js";
 import type { BadgeInputs } from "./store.js";
-import { BADGE_KEYS, UNKNOWN_CLIENT, readBadgeInputs } from "./store.js";
+import { BADGE_KEYS, UNKNOWN_CLIENT, readBadgeInputs, shownChange } from "./store.js";
 
 // The colors of STOP (spec 17.3, UI state D1). The other states keep the colors of
 // Chrome, as in M1: a color with alpha 0 gives them back (from general knowledge of
@@ -49,5 +49,5 @@ async function paint(): Promise<void> {
 export const refreshBadge = coalesced(paint);
 
 export function handleStorageChange(changes: Record<string, unknown>): void {
-  if (BADGE_KEYS.some((key) => key in changes)) void refreshBadge();
+  if (shownChange(changes, BADGE_KEYS)) void refreshBadge();
 }

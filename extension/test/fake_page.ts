@@ -1,6 +1,6 @@
 // A fake layout of the documents of one tab for the act tests (#131): the boxes, the
 // scroll offset, and the hit map of each session, scroll boxes (#180), DOM.describeNode
-// with shadow roots and slots (#164), and the wheel. The name has no .test suffix, so
+// with shadow roots and slots (#164), the wheel, and DOMSnapshot.captureSnapshot (#255). The name has no .test suffix, so
 // the test glob skips this file. Boxes are in document coordinates, and a later node
 // paints over an earlier one. The Chrome texts of the failures are those of
 // cdp_errors.ts.
@@ -27,6 +27,7 @@ export type FakeNode = {
   // the node up, and a hit needs a point in the box too.
   scroller?: number;
   scrollTop?: number; // The scroll offset of a scroll box.
+  inputValue?: string; // The value of a field, which the snapshot reply holds as Chrome's does.
 };
 
 export type FakeDoc = {
@@ -37,6 +38,9 @@ export type FakeDoc = {
   docWidth?: number; // The scroll limits, the viewport by default.
   docHeight?: number;
   nodes: FakeNode[];
+  url?: string; // The documentURL of the snapshot, "" by default.
+  base?: string; // The baseURL of the snapshot, the url by default.
+  frameId?: string; // The frameId of the snapshot document.
 };
 
 export type PageOptions = {
@@ -155,6 +159,58 @@ export function fakePage(chrome: FakeChrome, docs: Record<string, FakeDoc>, opti
       scrollTo(doc, box[0] + box[2] / 2 - doc.width / 2, box[1] + box[3] / 2 - doc.height / 2);
     }
     return {};
+  });
+
+  // One document of the session, as Chrome gives it with `computedStyles: []` (the J6 record of
+  // #244): a document node, then each node in page order, a kid and a shadow root after its
+  // parent, with the parent links, the node names, the attributes, the backend node ids, and the
+  // value of a field in `inputValue`. A node that no node holds is a child of the document. Each
+  // text is an index into `strings`.
+  results.set("DOMSnapshot.captureSnapshot", ({ sessionId }: any) => {
+    const doc = docOf(sessionId);
+    const strings: string[] = [];
+    const at = (value: string) => {
+      const index = strings.indexOf(value);
+      return index >= 0 ? index : strings.push(value) - 1;
+    };
+    const nodes = {
+      parentIndex: [] as number[],
+      nodeType: [] as number[],
+      nodeName: [] as number[],
+      nodeValue: [] as number[],
+      backendNodeId: [] as number[],
+      attributes: [] as number[][],
+      inputValue: { index: [] as number[], value: [] as number[] },
+    };
+    const add = (parent: number, type: number, name: string, backend: number, attributes: string[], node?: FakeNode) => {
+      const index = nodes.backendNodeId.length;
+      nodes.parentIndex.push(parent);
+      nodes.nodeType.push(type);
+      nodes.nodeName.push(at(name));
+      nodes.nodeValue.push(node?.text === undefined ? -1 : at(node.text));
+      nodes.backendNodeId.push(backend);
+      nodes.attributes.push(attributes.map(at));
+      if (node?.inputValue !== undefined) {
+        nodes.inputValue.index.push(index);
+        nodes.inputValue.value.push(at(node.inputValue));
+      }
+      return index;
+    };
+    const held = new Set(doc.nodes.flatMap((node) => [...(node.kids ?? []), ...(node.shadow === undefined ? [] : [node.shadow])]));
+    const visit = (node: FakeNode, parent: number) => {
+      const name = node.name ?? "DIV";
+      const type = name === "#text" ? 3 : name === "#document-fragment" ? 11 : 1;
+      const index = add(parent, type, name, node.backend, node.attrList ?? Object.entries(node.attrs ?? {}).flat(), node);
+      if (node.shadow !== undefined) visit(nodeOf(doc, node.shadow), index);
+      for (const kid of node.kids ?? []) visit(nodeOf(doc, kid), index);
+    };
+    const root = add(-1, 9, "#document", 1, []);
+    for (const node of doc.nodes) if (!held.has(node.backend)) visit(node, root);
+    const url = doc.url ?? "";
+    return {
+      documents: [{ documentURL: at(url), baseURL: at(doc.base ?? url), frameId: at(doc.frameId ?? ""), nodes, layout: {}, textBoxes: {} }],
+      strings,
+    };
   });
 
   results.set("Page.getLayoutMetrics", ({ sessionId }: any) => {

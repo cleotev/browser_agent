@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { labelOk } from "../dist/store.js";
+import { labelOk, shownChange } from "../dist/store.js";
 import {
   bootWorker,
   CLIENT,
@@ -814,4 +814,29 @@ test("ensureBrowserId returns one value and keeps it in local storage", async (t
   const id = await mods.store.ensureBrowserId();
   assert.equal(await mods.store.ensureBrowserId(), id);
   assert.equal(chrome.storage.local.data.browser_id, id);
+});
+
+// #255: a write of sticky ids only shows nothing, so the badge and the pages skip its repaint
+// (#254). Each other change of a watched key shows.
+test("shownChange skips a tab_safety change of sticky ids only, and shows each other change of a watched key", () => {
+  const entry = (fields: object = {}) => ({ state: "agent", mode: null, sticky: [], masked: [], ...fields });
+  const change = (oldValue: unknown, newValue: unknown) => ({ tab_safety: { oldValue, newValue } });
+  const KEYS = ["tab_safety", "prompts"];
+  const hidden: [string, object][] = [
+    ["a first sticky id", change(undefined, { 12: entry({ sticky: [{ node: 10 }] }) })],
+    ["one more sticky id", change({ 12: entry({ sticky: [{ node: 10 }] }) }, { 12: entry({ sticky: [{ node: 10 }, { node: 11 }] }) })],
+    ["the last sticky id goes", change({ 12: entry({ sticky: [{ node: 10 }] }) }, undefined)],
+    ["sticky ids beside a state", change({ 12: entry({ state: "user" }) }, { 12: entry({ state: "user", sticky: [{ node: 10 }] }) })],
+  ];
+  for (const [name, changes] of hidden) assert.equal(shownChange(changes, KEYS), false, name);
+  const shown: [string, object][] = [
+    ["a state", change(undefined, { 12: entry({ state: "user" }) })],
+    ["a handover", change({ 12: entry() }, { 12: entry({ handover: { kind: "request" } }) })],
+    ["a mode", change(undefined, { 12: entry({ mode: { mode: "ask_each" } }) })],
+    ["a masked node", change(undefined, { 12: entry({ masked: [{ node: 3 }] }) })],
+    ["a field of a later issue", change(undefined, { 12: entry({ cleared: true }) })],
+    ["a prompt", { prompts: { newValue: {} } }],
+  ];
+  for (const [name, changes] of shown) assert.equal(shownChange(changes, KEYS), true, name);
+  assert.equal(shownChange({ call_ring: { newValue: [] } }, KEYS), false, "a key that the surface does not watch");
 });
