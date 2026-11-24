@@ -39,6 +39,14 @@ type outcome struct {
 	end ending
 }
 
+// pendingReq is one entry of link.pending. wait is the prompt wait of the send that
+// made the request, or nil: onResponse gives it a response with prompt before the
+// channel send (see promptHook).
+type pendingReq struct {
+	ch   chan outcome
+	wait *promptKey
+}
+
 // Reply is the end of a call. Envelope is a response: the one from the extension,
 // with its CDP list never nil, or a refusal from the daemon, with a nil list, or
 // with the list of a held answer if the link closed during the hold. Browser is the
@@ -199,7 +207,7 @@ func (d *Daemon) roundTrip(ctx context.Context, l *link, id string, m sealed) (p
 		d.mu.Unlock()
 		return proto.Envelope{}, closed
 	}
-	l.pending[id] = ch
+	l.pending[id] = pendingReq{ch: ch, wait: promptHook(ctx)}
 	d.mu.Unlock()
 
 	l.enqueue(ctx, m) // A failure ends in the select: closeLink answers ch.

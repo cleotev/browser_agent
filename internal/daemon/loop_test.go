@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -20,6 +21,24 @@ import (
 	"github.com/cleotev/browser_agent/internal/pairing"
 	"github.com/cleotev/browser_agent/internal/proto"
 )
+
+const (
+	deadline = 10 * time.Second // The limit of every wait in a test.
+	pollGap  = 5 * time.Millisecond
+)
+
+// waitUntil polls cond up to the deadline. A test that has a signal uses it
+// instead, and this is for state with none.
+func waitUntil(t *testing.T, want string, cond func() bool) {
+	t.Helper()
+	limit := time.Now().Add(deadline)
+	for !cond() {
+		if time.Now().After(limit) {
+			t.Fatalf("want %s: not within %v", want, deadline)
+		}
+		time.Sleep(pollGap)
+	}
+}
 
 // bareDaemon returns a daemon with no socket and no waits, which is enough for the
 // code before the first host. cfg gets an identity if it has none.

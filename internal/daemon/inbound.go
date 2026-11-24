@@ -66,6 +66,8 @@ func (d *Daemon) inbound(l *link, e proto.Envelope) {
 			if tabEventOK(e) {
 				d.events.push(l, e)
 			}
+		case proto.EventPromptResult:
+			d.onPromptResult(l, e)
 		}
 	}
 }
@@ -87,7 +89,9 @@ func tabEventOK(e proto.Envelope) bool {
 
 // onResponse gives e to the call that waits for it. With no waiter it drops e: the
 // call has ended, and a late response is not an error. A protocol_mismatch marks
-// the link in every case, also on a late response or a ping answer.
+// the link in every case, also on a late response or a ping answer. A response
+// with prompt starts its wait here, under the lock and before the channel send, so
+// a prompt_result that the read loop takes next finds the wait.
 func (d *Daemon) onResponse(l *link, e proto.Envelope) {
 	if e.Error != nil && e.Error.Code == proto.CodeProtocolMismatch {
 		d.markMismatch(l, *e.Error)
@@ -97,11 +101,14 @@ func (d *Daemon) onResponse(l *link, e proto.Envelope) {
 		return
 	}
 	d.mu.Lock()
-	ch, ok := l.pending[e.ID]
+	p, ok := l.pending[e.ID]
 	delete(l.pending, e.ID)
+	if ok && p.wait != nil {
+		d.takePromptLocked(l, e, p.wait)
+	}
 	d.mu.Unlock()
 	if ok {
-		ch <- outcome{env: e}
+		p.ch <- outcome{env: e}
 	}
 }
 

@@ -202,6 +202,16 @@ var errorCodes = []ErrorCode{
 
 var errorSources = []ErrorSource{SourceBuiltin, SourceUser, SourceOrganization}
 
+// promptKinds and promptRules are the values of $defs.prompt_kind and
+// $defs.prompt_rule, in the order of the schema.
+var (
+	promptKinds = []string{PromptSite, PromptProtected, PromptDownload, PromptTabAdd}
+	promptRules = []string{
+		RuleSite, RulePattern, RuleSticky, RuleRForm, RuleRURL, RuleTargetPath, RuleDeclinedTarget, RuleNoFocus,
+		RuleAskEach, RuleDownload, RuleTabAdd,
+	}
+)
+
 // ErrEmptyMessage means a message has no bytes.
 var ErrEmptyMessage = errors.New("proto: empty message")
 
@@ -266,12 +276,34 @@ type Grant struct {
 	Site   string      `json:"site,omitempty"`
 }
 
+// Valid reports whether g has the form of $defs.grant: a known kind, one or more
+// known rules with no repeat, a known source, and a site for each kind but tab_add,
+// which has none. Decode checks no form, so a reader of a grant checks it here.
+func (g Grant) Valid() bool {
+	switch {
+	case !slices.Contains(promptKinds, g.Kind), !slices.Contains(errorSources, g.Source), len(g.Rules) == 0:
+		return false
+	case (g.Site == "") != (g.Kind == PromptTabAdd):
+		return false
+	}
+	for i, rule := range g.Rules {
+		if !slices.Contains(promptRules, rule) || slices.Contains(g.Rules[:i], rule) {
+			return false
+		}
+	}
+	return true
+}
+
 // Prompt is the prompt of a response (spec 17.4, Response with a prompt): the
 // fields of a Grant with the id of the prompt.
 type Prompt struct {
 	ID string `json:"id"`
 	Grant
 }
+
+// Valid reports whether p has the form of $defs.prompt: an id and the form of a
+// Grant.
+func (p Prompt) Valid() bool { return p.ID != "" && p.Grant.Valid() }
 
 // Lists is the lists object of the daemon hello (spec 17.4, Policy files).
 // Envelope.Lists stays raw, so {} stays {}. Each list has omitzero, so an absent

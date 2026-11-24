@@ -252,17 +252,21 @@ func (d *Daemon) runTool(ctx context.Context, def *toolDef, req *mcp.CallToolReq
 // failed returns the outcome of a call that ends in the daemon.
 func failed(e proto.Error) toolOutcome { return toolOutcome{Reply: refused("", e)} }
 
-// forward is the default handler: it sends the call to the browser. d.tools is
-// fixed after newDaemon, so it holds the row of each call that gets here.
+// forward is the default handler: it sends the call to the browser, and it waits
+// for the person when the response carries a prompt. d.tools is fixed after
+// newDaemon, so it holds the row of each call that gets here.
 func (d *Daemon) forward(ctx context.Context, args checkedArgs, req *mcp.CallToolRequest) toolOutcome {
-	raw := args.Raw
-	if d.tools[req.Params.Name].quiet {
+	name, raw := req.Params.Name, args.Raw
+	if d.tools[name].quiet {
 		raw = withQuietMS(raw, d.cfg.Settings.QuietMS) // Spec 17.3, field rule 7: the call value, else the setting.
 	}
-	if args.TabID != nil {
-		return toolOutcome{Reply: d.callTab(ctx, *args.TabID, req.Params.Name, raw)}
+	var send func(context.Context) Reply
+	if tab := args.TabID; tab != nil {
+		send = func(ctx context.Context) Reply { return d.callTab(ctx, *tab, name, raw) }
+	} else {
+		send = func(ctx context.Context) Reply { return d.Call(ctx, name, raw) }
 	}
-	return toolOutcome{Reply: d.Call(ctx, req.Params.Name, raw)}
+	return d.sendWithPrompt(ctx, req, send)
 }
 
 // withQuietMS returns raw with quiet_ms set to ms, unless raw has it already. raw

@@ -784,13 +784,6 @@ func TestEventDuringHoldOnHeldAnswer(t *testing.T) {
 	h.wantNoLines(t, f)
 }
 
-// stoppedError is the answer of the extension while the user has stopped the agent
-// (spec 17.3, Stop, item 3).
-func stoppedError() proto.Error {
-	return proto.MustError(proto.CodeStopped, "The user stopped the agent.",
-		"The user stopped the agent. Wait until the user resumes it in the side panel.", proto.SourceBuiltin)
-}
-
 // TestStoppedSkipsHold is spec 17.3 (Stop, item 2): with the one-second hold of
 // spec 17.1, a stopped answer with a CDP list still reaches the caller at once.
 func TestStoppedSkipsHold(t *testing.T) {
