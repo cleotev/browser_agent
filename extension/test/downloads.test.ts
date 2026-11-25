@@ -548,6 +548,19 @@ test("#321 the default signal keeps the name of its event with no read; onChange
   assert.deepEqual(downloadOps(env), ["pause"]);
 });
 
+test("#321 an onChanged that comes before the record of the default signal is there still renames its prompt, with no read", async (t) => {
+  const env = await bootDownloads(t);
+  await attach(env, TAB);
+  willBegin(env, TAB);
+  const id = start(env);
+  // Chrome gave the file another name in the folder while the hold opened its prompt.
+  env.chrome.downloads.name(id, `/Users/me/Downloads/report-attachment (1).txt`);
+  assert.equal(downloadRecords(env).length, 0, "the onChanged came before the record");
+  await settle();
+  assert.equal(downloadRecords(env)[0].show.file_name, "report-attachment (1).txt");
+  assert.deepEqual(downloadOps(env), ["pause"], "the event named the file, so no search");
+});
+
 test("#321 a new name builds the block of the prompt window again, so a press in the next PRESS_DELAY_MS does nothing", async (t) => {
   const env = await bootDownloads(t);
   await detached(env);

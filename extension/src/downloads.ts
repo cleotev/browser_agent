@@ -89,6 +89,9 @@ interface Follow {
 let begun: Begun[] = [];
 let unjoined: { item: Item; at: number }[] = [];
 const follows = new Map<number, Follow>();
+// The local paths that onChanged gave within FALLBACK_MS, by download id, so a prompt that
+// opens after the onChanged of its item still shows that path (#321).
+const paths = new Map<number, { path: string; at: number }>();
 
 // One chain for the steps that read and write the held entries with an event, so the events
 // of one download keep their order.
@@ -418,9 +421,14 @@ function renameNow(id: number): void {
 
 // The listener of chrome.downloads.onChanged, in the first turn of the worker: the local path
 // that Chrome gives the item after onCreated. It calls no chrome.downloads method, so a
-// download of the person stays untouched.
+// download of the person stays untouched. The path stays in memory for a prompt that is not
+// open yet (openPrompt).
 export function handleDownloadChanged({ id, filename }: chrome.downloads.DownloadDelta): void {
-  if (filename?.current) rename(id, filename.current).catch(console.error);
+  if (!filename?.current) return;
+  const now = Date.now();
+  prune(now);
+  paths.set(id, { path: filename.current, at: now });
+  rename(id, filename.current).catch(console.error);
 }
 
 // The ask of the prompt (#250, DownloadView): the client name, which the view needs after a
@@ -468,7 +476,10 @@ async function openPrompt(item: Item, source: Source, claim: Claim | undefined):
     const name = await nameOf(item, source);
     const ask = await askOf(item, source, name.file_name);
     const prompt = { id: await openFor(source.client, ask), ...ruleFields(ask) } as Prompt;
-    if (!name.known) renameNow(item.id);
+    // An onChanged that came while the prompt opened found no record in rename.
+    const late = paths.get(item.id)?.path;
+    if (late !== undefined) rename(item.id, late).catch(console.error);
+    else if (!name.known) renameNow(item.id);
     return prompt;
   } catch (thrown) {
     if (!(thrown instanceof ToolError)) console.error(thrown); // A ToolError is stopped.
@@ -525,6 +536,9 @@ function prune(now: number): void {
   unjoined = unjoined.filter(({ at }) => now - at < JOIN_MS);
   for (const [tabId, { at }] of follows) {
     if (now - at >= FALLBACK_MS) follows.delete(tabId);
+  }
+  for (const [id, { at }] of paths) {
+    if (now - at >= FALLBACK_MS) paths.delete(id);
   }
 }
 
