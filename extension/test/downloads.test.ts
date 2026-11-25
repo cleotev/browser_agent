@@ -803,6 +803,29 @@ test("an answer before the response of its call decides: the response carries no
   assert.deepEqual(env.chrome.downloads.calls("cancel"), [id]);
 });
 
+test("#333 a second download of an open call goes out as download_pending after the response, which carries the prompt of the first", async (t) => {
+  const SECOND_URL = "http://127.0.0.1:8765/download?name=report-second.txt";
+  const env = await bootDownloads(t);
+  await attach(env, TAB);
+  env.hold();
+  env.port.deliver(request("act-1", "act", actType()));
+  await flush();
+  willBegin(env, TAB);
+  start(env);
+  willBegin(env, TAB, SECOND_URL, "report-second.txt");
+  start(env, { url: SECOND_URL, finalUrl: SECOND_URL });
+  await settle();
+  assert.equal(downloadRecords(env).length, 2, "both downloads are held and asked about");
+  assert.deepEqual(pending(env), [], "no event before the response");
+  await env.release();
+
+  const response = await responded(env, "act-1");
+  await settle();
+  assert.equal(response.prompt.kind, "download");
+  assert.deepEqual(pending(env), [pendingEvent(TAB)]);
+  assert.ok(env.port.posted.indexOf(response) < env.port.posted.indexOf(pending(env)[0]));
+});
+
 test("Stop also ends a held download whose prompt is gone, so held_downloads is empty", async (t) => {
   const env = await bootDownloads(t);
   const id = start(env, { referrer: "http://elsewhere.example/" }); // No signal: only the seeded entry names it.

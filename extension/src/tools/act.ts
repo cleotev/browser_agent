@@ -685,7 +685,7 @@ const selectAction: ActStep = async (session, call) => {
   const node = target.node!;
   const wanted = text(call.args.option);
   let label = "";
-  const body = await actOn(session, call, async () => {
+  const stepped = await runSteps(session, call, async () => {
     // The options are children of the <select>, so the read does not pierce.
     const described = await describe(session, tabId, node, true, false);
     if (text(described.nodeName).toUpperCase() !== "SELECT") {
@@ -705,10 +705,12 @@ const selectAction: ActStep = async (session, call) => {
     if (left > 0) await sleep(left);
     await focusNode(session, tabId, node);
     if (types) await pressText(session, tabId, label);
-    return "keys";
-  });
-  // With no dialog, the steps ran to their end and set the label.
-  const after = body.result.dialog === undefined ? shownValue(tabId, node) : undefined;
+    return "keys" as const;
+  }, { ends: true });
+  const body = await actResult(call, tabId, stepped.quiet, stepped.method);
+  // With no dialog, the steps ran to their end and set the label. A wait that the cut ended
+  // with no read left the tree of before the steps, so it cannot show the label (#333).
+  const after = body.result.dialog === undefined && stepped.quiet.unread !== true ? shownValue(tabId, node) : undefined;
   if (after !== undefined && !showsLabel(after, label)) throw new ToolError(notChosenError(ref));
   return body;
 };

@@ -5380,3 +5380,86 @@ test("#333 a download after the quiet limit of an act that is still open is no c
     });
   }
 });
+
+test("#333 the time of onCreated decides the claim: an item inside the quiet limit whose event comes after the limit still ends the act with the prompt", async (t) => {
+  const run = await bootHeld(t, { loading: false });
+  deliver(run, "click", { action: "click", ref: "e1", quiet_ms: QUIET_MS });
+  await flush();
+  await advance(run, 1_200);
+  const id = run.chrome.downloads.start({ url: FILE_URL, finalUrl: FILE_URL, referrer: PAGE_URL });
+  await settled();
+  assert.deepEqual(run.chrome.downloads.calls("pause"), [], "the item waits for its event");
+
+  await advance(run, 600); // Past the quiet limit, inside the join window of 2 s.
+  run.chrome.debugger.emit(TAB, "Page.downloadWillBegin", { frameId: "MAIN", guid: "g-1", url: FILE_URL, suggestedFilename: "report-redirect.txt" });
+  await settled();
+  assert.deepEqual(run.chrome.downloads.calls("pause"), [id]);
+  await run.end();
+  const response = await answerOf(run, "click");
+
+  assert.equal(response.ok, true, JSON.stringify(response.error));
+  assert.equal(response.prompt.kind, "download");
+  assert.deepEqual(downloadPending(run), []);
+});
+
+test("#333 with quiet_ms 0 on a loading tab, a first read whose reply comes inside 1 s still counts, and one with no reply ends the act at 1 s", async (t) => {
+  await t.test("the reply comes after 500 ms", async (t) => {
+    const run = await bootHeld(t);
+    deliver(run, "click", { action: "click", ref: "e1", quiet_ms: 0 });
+    await flush();
+    await advance(run, 300); // The release of the click, at 135 ms, starts the hold.
+    run.trees.top = root(...buttons("Press me", "Next"));
+    await advance(run, 200);
+    await run.end();
+    const response = await answerOf(run, "click");
+
+    assert.equal(response.ok, true, JSON.stringify(response.error));
+    assert.deepEqual(response.result.result, { ok: true, page_changed: true, generation: 2 }, "the one read of quiet_ms 0");
+  });
+  await t.test("no reply", async (t) => {
+    const run = await bootHeld(t);
+    deliver(run, "click", { action: "click", ref: "e1", quiet_ms: 0 });
+    await flush();
+    const response = await answerOf(run, "click");
+
+    assert.equal(response.ok, true, JSON.stringify(response.error));
+    assert.deepEqual(response.result.result, { ok: true, page_changed: false, generation: 1 });
+    const waited = run.clock.now - presses(run).at(-1)!.at;
+    assert.ok(waited >= 1_000 && waited <= 1_050, `the cut waits 1 s for the first read, ${waited} ms`);
+  });
+});
+
+test("#333 act select on a tab that starts to load gives ok with no read when Chrome holds its first read, not not_chosen from the tree of before the keys", async (t) => {
+  const page = selectPage();
+  const run = await bootSelect(t, page);
+  await read(run);
+  // The first key press changes the list, and its change handler starts a navigation to a
+  // server that waits: Chrome holds the tree read and focus emulation from then on.
+  let held: Promise<void> = Promise.resolve();
+  let open = () => {};
+  const { results } = run.chrome.debugger;
+  const typed = results.get(KEY) as (target: unknown, params: any) => object;
+  results.set(KEY, (target: unknown, params: any) => {
+    if (params.type === "keyDown" && params.text !== undefined && page.pressed.length === 0) {
+      held = new Promise((resolve) => {
+        open = resolve;
+      });
+      run.chrome.tabs.state.set(TAB, { ...run.chrome.tabs.state.get(TAB), status: "loading", pendingUrl: LINK_URL });
+    }
+    return typed(target, params);
+  });
+  for (const method of [TREE, FOCUS]) {
+    const reply = results.get(method);
+    results.set(method, async (target: unknown, params: unknown) => {
+      await held;
+      return typeof reply === "function" ? reply(target, params) : reply;
+    });
+  }
+
+  const response = await act(run, "select", { action: "select", ref: "e2", option: "Banana", quiet_ms: QUIET_MS });
+  open();
+
+  assert.equal(response.ok, true, JSON.stringify(response.error));
+  assert.equal(page.chosen, "Banana");
+  assert.deepEqual(response.result.result, { ok: true, page_changed: false, generation: 1, method: "keys" });
+});

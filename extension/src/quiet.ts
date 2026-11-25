@@ -33,10 +33,13 @@ export interface QuietMark {
   events: number;
 }
 
+// `unread` is true when the cut ended the wait with no read, so the stored tree is of before
+// the action (closingWait).
 export interface QuietResult {
   pageChanged: boolean;
   generation: number;
   dialog?: FailureDialog;
+  unread?: true;
 }
 
 // A check of a read, with the read before it (none for the first read). A throw ends
@@ -109,29 +112,39 @@ function changedSince(tabId: number, mark: QuietMark, last: NodesRead): boolean 
   );
 }
 
+// The least time that a first read gets before a cut can end it, so a short quiet_ms, as 0,
+// still gives one read of a loading tab when its reply comes soon (spec 17.4, Downloads,
+// item 11 (4)).
+const FIRST_READ_MS = 1_000;
+
 // The first read of a poll and its check. With no `cut` it always completes. With one, a read
-// that has no reply at the limit ends the poll with no read when `cut` gives true then; else
+// that has no reply after `cutMs` ends the poll with no read when `cut` gives true then; else
 // the read still completes.
 async function firstRead(
   step: Promise<Raced<Step>>,
-  limit: () => Promise<null>,
+  cutMs: number,
   cut?: () => Promise<boolean>,
 ): Promise<Raced<Step> | null> {
   if (cut === undefined) return step;
   let came = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const atCut = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, cutMs);
+  }).then(async () => (!came && (await cut()) && !came ? null : step));
   step.then(
     () => {
       came = true;
+      clearTimeout(timer);
     },
-    () => {},
+    () => clearTimeout(timer),
   );
-  const atLimit = limit().then(async () => (!came && (await cut()) && !came ? null : step));
-  return Promise.race([step, atLimit]);
+  return Promise.race([step, atCut]);
 }
 
 // Read the tree every 300 ms until `check` holds or until the limit, and store
 // nothing. The first read and its check always complete, because they are the page
-// now, unless `cut` ends the poll at the limit (firstRead, closingWait). A later step
+// now, unless `cut` ends the poll at the limit, and not before FIRST_READ_MS (firstRead,
+// closingWait). A later step
 // races the limit, and no step starts after it. Each step and each sleep race the
 // dialog of the tab, because Chrome does not answer a tree read while a dialog is open
 // (I2). A dialog that is open at the start ends the poll at once, with no read.
@@ -167,7 +180,7 @@ export async function pollTree(
       else wake = () => resolve(null);
     });
   try {
-    const first = await firstRead(nextStep(session, tabId, check), limit, cut);
+    const first = await firstRead(nextStep(session, tabId, check), Math.max(limitMs, FIRST_READ_MS), cut);
     if (first === null) return { unread: true };
     if ("dialog" in first) return first;
     let { read: last, met } = first.value;
@@ -197,7 +210,7 @@ export async function quietWait(
   cut?: () => Promise<boolean>,
 ): Promise<QuietResult> {
   const polled = await pollTree(session, tabId, limitMs, quietAfter(tabId), cut);
-  if ("unread" in polled) return { pageChanged: false, generation: generationOf(tabId) };
+  if ("unread" in polled) return { pageChanged: false, generation: generationOf(tabId), unread: true };
   if ("dialog" in polled) return withDialog(tabId, polled.dialog);
   const { last } = polled;
   const before = generationOf(tabId);

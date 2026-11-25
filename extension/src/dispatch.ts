@@ -615,10 +615,11 @@ export function decideAt(call: ToolCall, at: number): void {
   if (open !== undefined) open.decidedAt = at;
 }
 
-// True for an open call whose result is decided.
-export function isDecided(call: ToolCall): boolean {
-  const at = openRequests.get(call)?.decidedAt;
-  return at !== undefined && Date.now() >= at;
+// True for an open call whose result was decided at `at`, as the time of onCreated of a
+// download.
+export function isDecided(call: ToolCall, at: number): boolean {
+  const decidedAt = openRequests.get(call)?.decidedAt;
+  return decidedAt !== undefined && at >= decidedAt;
 }
 
 // The send of the response of a call: the events of a download that the call holds go out
