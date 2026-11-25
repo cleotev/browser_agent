@@ -11,8 +11,9 @@ import { RETRY_FIX, ToolError, objectOf, text } from "./dispatch.js";
 import type { Point } from "./input.js";
 import { wheelAt } from "./input.js";
 import type { PageCover, ProtocolError } from "./proto.js";
-import { frameSession, stateOf } from "./tab_state.js";
-import { nodeOf, tableOf } from "./tree.js";
+import { readMask } from "./secrets.js";
+import { frameSession, sessionOfFrame } from "./tab_state.js";
+import { nodeOf, shownName, tableOf } from "./tree.js";
 
 export const WHEEL_STEPS = 10; // Then DOM.scrollIntoViewIfNeeded (spec 18, item 8.3).
 export const WHEEL_PAUSE_MS = 50; // So the scroll of a wheel step or of the fallback shows in the next box.
@@ -34,6 +35,12 @@ export interface Rect {
 export interface NodeRef {
   sessionId?: string;
   backendNodeId: number;
+}
+
+// The node at a point, with the frame that DOM.getNodeForLocation names for it, when it
+// names one: a same-process frame has no session of its own, so only this tells it (#252).
+export interface HitNode extends NodeRef {
+  frameId?: string;
 }
 
 // The layout viewport of a session in CSS pixels (Page.getLayoutMetrics,
@@ -341,14 +348,6 @@ export function optionsOf(select: DomNode): SelectOption[] {
   return options;
 }
 
-// The frame session of an out-of-process frame, by its frame id (the target id).
-function sessionOfFrame(tabId: number, frameId: string): string | undefined {
-  for (const [sessionId, frame] of stateOf(tabId)?.sessions ?? []) {
-    if (frame.frameId === frameId) return sessionId;
-  }
-  return undefined;
-}
-
 // The <iframe> nodes of a session in the stored tree, in page order: of its document
 // and of each same-process frame in it (#164), where the owner of a frame of another
 // site can be.
@@ -461,9 +460,16 @@ export async function scrollIntoView(
 }
 
 // The cover of `covered`: the role and the name from the stored tree, else the node
-// name, for a node that came after the last read (spec 17.3, Failure page).
-function coverOf(tabId: number, hit: NodeRef, described: DomNode): PageCover {
-  return nodeOf(tabId, hit.sessionId, hit.backendNodeId) ?? { role: text(described.nodeName).toLowerCase(), name: "" };
+// name, for a node that came after the last read (spec 17.3, Failure page). The name passes
+// through the mask of each reader of the tree, so a node in a masked field reads `***` (spec
+// 17.4, Secrets, item 19 (2); #305).
+async function coverOf(tabId: number, hit: NodeRef, described: DomNode): Promise<PageCover> {
+  const found = nodeOf(tabId, hit.sessionId, hit.backendNodeId);
+  if (found === undefined) return { role: text(described.nodeName).toLowerCase(), name: "" };
+  const { role, name, fields } = found;
+  // A node in no text field shows its name for any mask, so only one in a field reads the mask.
+  if (fields === undefined) return { role, name };
+  return { role, name: shownName({ name, sessionId: hit.sessionId, fields }, await readMask(tabId)) };
 }
 
 // D10: the hit node is the target, a node of its flat tree, or a <label> of it (by
@@ -553,21 +559,22 @@ class Reach {
 // an out-of-process frame repeats the hit test in that frame session, at the point in
 // the frame. With a target, the walk ends at the target when Reach takes the hit, in
 // the session of the target, and any other node gives `covered` with the cover in the
-// failure page, before any input. With no target, it gives the node at the point.
-// `view` is the top viewport, read when absent.
+// failure page, before any input. With no target, it gives the node at the point, with the
+// frame that DOM.getNodeForLocation names for it. `view` is the top viewport, read when
+// absent.
 export async function hitTest(
   session: CdpSession,
   tabId: number,
   page: Point,
   target?: NodeRef,
   view?: Viewport,
-): Promise<NodeRef> {
+): Promise<HitNode> {
   const reach = target === undefined ? undefined : new Reach(session, tabId, target);
   let sessionId: string | undefined;
   let local = page;
   let viewport = view ?? (await viewportOf(session, tabId));
   for (let depth = 0; ; depth++) {
-    const { backendNodeId } = await session.send<{ backendNodeId?: unknown }>(
+    const { backendNodeId, frameId: hitFrame } = await session.send<{ backendNodeId?: unknown; frameId?: unknown }>(
       tabId,
       "DOM.getNodeForLocation",
       hitPoint(local, viewport),
@@ -583,8 +590,9 @@ export async function hitTest(
     const child = frameId === "" ? undefined : sessionOfFrame(tabId, frameId);
     const owner = child === undefined || depth >= MAX_FRAME_DEPTH ? null : await boxModelOf(session, tabId, hit);
     if (child === undefined || owner === null) {
-      if (reach === undefined) return hit;
-      throw new ToolError(coveredError(), undefined, { untrusted: true, cover: coverOf(tabId, hit, described) });
+      const named = text(hitFrame);
+      if (reach === undefined) return named === "" ? hit : { ...hit, frameId: named };
+      throw new ToolError(coveredError(), undefined, { untrusted: true, cover: await coverOf(tabId, hit, described) });
     }
     local = { x: local.x - owner.content.x, y: local.y - owner.content.y };
     sessionId = child;
@@ -721,9 +729,9 @@ export function scrollRef(session: CdpSession, tabId: number, ref: string, node:
 }
 
 // A point target in CSS pixels of the viewport: the viewport check, then the node at
-// the point through its frames, for the guard of its frame. `view` is the top viewport,
+// the point through its frames, for the checks of its frames. `view` is the top viewport,
 // read when absent.
-export async function aimPoint(session: CdpSession, tabId: number, point: Point, view?: Viewport): Promise<NodeRef> {
+export async function aimPoint(session: CdpSession, tabId: number, point: Point, view?: Viewport): Promise<HitNode> {
   view ??= await viewportOf(session, tabId);
   if (!inside(point, viewRect(view))) throw new ToolError(outsideViewportError(view));
   try {

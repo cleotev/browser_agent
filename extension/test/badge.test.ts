@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
 import { badgeText, badgeTitle } from "../dist/badge.js";
 import {
+  bindRecord,
   bootWorker,
   CLIENT,
   clientGone,
@@ -11,12 +12,14 @@ import {
   restart,
   EXTENSION_NAME,
   holdFirst,
+  promptsOf,
 } from "./fake_chrome.ts";
 
 const OTHER_CLIENT = "777";
 const TAB = 12;
 const OTHER_TAB = 13;
-const PROMPT = { "a-browser": { id: "p" } };
+// A bind record: a worker start keeps it (spec 17.4, Teardown and failure, item 3).
+const PROMPT = promptsOf(bindRecord());
 
 const record = (client_name: string, client_path: string) => ({
   client_name,
@@ -29,7 +32,8 @@ const CLIENTS = {
   [CLIENT]: record("hermes", "/bin/hermes"),
   [OTHER_CLIENT]: record("codex", ""),
 };
-const NONE = { sets: {}, gone: [], clients: CLIENTS, prompts: {}, stopped: false };
+const NONE = { sets: {}, gone: [], clients: CLIENTS, prompts: {}, stopped: false, alert: false };
+const LIVE = { ...NONE, sets: { [CLIENT]: [TAB] } };
 
 const TEXTS: [string, object, string][] = [
   ["no client", NONE, ""],
@@ -41,11 +45,28 @@ const TEXTS: [string, object, string][] = [
   // STOP wins over ?, and ? wins over ON (spec 17.3, Stop, item 6).
   ["the stop", { ...NONE, stopped: true }, "STOP"],
   ["the stop, a prompt, and a tab", { ...NONE, sets: { [CLIENT]: [TAB] }, prompts: PROMPT, stopped: true }, "STOP"],
+  // STOP, then ?, then !, then ON (spec 17.4, Hand over and CAPTCHA, item 10; D64). ! is a
+  // tab in state user (#254) or a tab with an injection mode (#262, tab_mode.test.ts).
+  ["a tab in state user", { ...LIVE, alert: true }, "!"],
+  ["a tab in state user and no live client", { ...NONE, alert: true }, "!"],
+  ["a tab in state user and a prompt", { ...LIVE, prompts: PROMPT, alert: true }, "?"],
+  ["the stop and a tab in state user", { ...LIVE, stopped: true, alert: true }, "STOP"],
+  ["a live tab and no tab in state user", LIVE, "ON"],
 ];
 
 for (const [name, inputs, want] of TEXTS) {
   test(`badgeText with ${name}`, () => {
     assert.equal(badgeText(inputs as any), want);
+  });
+}
+
+// The rule of `?` holds for a record of each kind (spec 17.4, Storage; #249).
+for (const kind of ["bind", "site", "protected", "download", "tab_add"]) {
+  test(`badgeText is ? for a record of the kind ${kind}, and STOP wins`, () => {
+    const prompts = promptsOf(bindRecord({ kind, key: `${kind}:x` }));
+    assert.equal(badgeText({ ...NONE, prompts } as any), "?");
+    assert.equal(badgeText({ ...NONE, sets: { [CLIENT]: [TAB] }, prompts } as any), "?");
+    assert.equal(badgeText({ ...NONE, prompts, stopped: true } as any), "STOP");
   });
 }
 
@@ -163,6 +184,25 @@ test("a ring key write does not repaint", async (t) => {
   await flush();
 
   assert.equal(log.length, painted);
+});
+
+// #255 writes the sticky ids at each stored tree, and no surface reads them, so such a write
+// does not repaint, while a write of the state of a tab does (#254).
+test("a tab_safety write of sticky ids only does not repaint, and a write of the state of a tab does", async (t) => {
+  const env = await bootBadge(t);
+  const { log } = env.chrome.action;
+  const painted = log.length;
+
+  await env.mods.tabSafety.addSticky(TAB, { node: 10 });
+  await env.mods.tabSafety.addSticky(TAB, { frame: "F1", node: 11 });
+  await flush();
+  assert.ok("tab_safety" in env.chrome.storage.session.data, "the sticky ids were written");
+  assert.equal(log.length, painted);
+
+  await env.mods.tabSafety.setState(TAB, "user");
+  await flush();
+  assert.ok(log.length > painted);
+  assert.equal(env.chrome.action.text, "!");
 });
 
 test("a failed read logs and the next change paints", async (t) => {

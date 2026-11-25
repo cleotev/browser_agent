@@ -75,6 +75,15 @@ export function frameSession(tabId: number, sessionId: string): FrameSession | u
   return states.get(tabId)?.sessions.get(sessionId);
 }
 
+// The frame session of an out-of-process frame, by its frame id (the target id): the
+// session whose root is that frame.
+export function sessionOfFrame(tabId: number, frameId: string): string | undefined {
+  for (const [sessionId, frame] of states.get(tabId)?.sessions ?? []) {
+    if (frame.frameId === frameId) return sessionId;
+  }
+  return undefined;
+}
+
 // The tab has a frame session, as each frame of another site has (the I3 record).
 export function hasFrameSessions(tabId: number): boolean {
   return (states.get(tabId)?.sessions.size ?? 0) > 0;

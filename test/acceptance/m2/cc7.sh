@@ -137,7 +137,8 @@
 # only when every line passes. The tool cc7verdict judges the folder $LBA_GATE_OUT/cc7.
 #
 # A dry run (--dry-run, or GATE_DRY_RUN=1 with no argument) prints the PREREQ lines, the
-# CALLS line of each probe, and the STEP lines. It runs no tool and prints no claim line.
+# CALLS line of each probe, the SEED line of the seed in the step, and the STEP lines. It
+# runs no tool and prints no claim line.
 # The lists show <port> and <cc7> for the values of a run, and a real run adds the last
 # wait of cc2_probe to each. Bad usage exits 2 with no claim line.
 #
@@ -716,7 +717,11 @@ cc7_judge() {
 }
 
 # cc7_run runs the parts in order on one Chrome. CC4_TAG names the step in the notes of
-# cc4_part and cc4_stop.
+# cc4_part and cc4_stop. The run has no record, so the seed of the site answers runs on
+# this Chrome (cc1_seed --pid, #264) before the first part, and the start of the Chrome
+# stays the first normal start of the home. Each part takes its audit lines from its own
+# start, so none has a line of the seed. An extension reload keeps chrome.storage.local,
+# so the answers last through part reload (general knowledge, not tested live).
 cc7_run() {
   local dir part
   CC4_TAG=cc7
@@ -725,6 +730,7 @@ cc7_run() {
   cc1_pin Default
   cc2_start Default
   cc1_ready
+  cc1_seed --pid
   for part in $CC7_PARTS; do
     cc4_part "$dir" "$part" "cc7_$part"
   done
@@ -737,6 +743,7 @@ cc7_run() {
 cc7_steps() {
   if [ "$M1_DRY" = 1 ]; then
     cc7_calls
+    cc1_seed --pid # The SEED line of the seed in cc7_run.
   else
     rm -rf -- "$(cc7_dir)"
   fi

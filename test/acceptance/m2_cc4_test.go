@@ -33,8 +33,9 @@ func cc4Copy(t *testing.T, pairs ...string) string {
 }
 
 // cc4Stubs returns the stubs of cc2Stubs with cc4stub.sh as scratch, uidrive, and probe in
-// front of m1stub.sh, a ready browser, and the bind answers of the sample. A verdict path
-// is copied in as cc4verdict.
+// front of m1stub.sh, a ready browser, the bind answers of the sample, and the answers of
+// the client of the part sites on Profile 2 (#264). A verdict path is copied in as
+// cc4verdict.
 func cc4Stubs(t *testing.T, verdict string) string {
 	t.Helper()
 	dir := cc2Stubs(t, map[string][]string{"cc1-ready": {cc2Reply(1, cc1Status(t))}})
@@ -47,6 +48,9 @@ func cc4Stubs(t *testing.T, verdict string) string {
 	for _, tag := range []string{"seed", "noseed"} {
 		cc2Write(t, filepath.Join(dir, "canned", "cc4-"+tag+"-bind.lines"), bind, 0o600)
 	}
+	page := `{"untrusted":true,"url":"http://127.0.0.1:43210/m2/buttons.html","title":"LBA buttons"}`
+	cc2Write(t, filepath.Join(dir, "canned", "cc4-noseed-allow.lines"), cc2Reply(1, `{"events":[],"tab_id":12,"page":`+page+`,"result":{}}`)+"\n"+
+		cc2Reply(2, `{"events":[],"tab_id":12,"page":`+page+`,"result":{"ok":true}}`)+"\n", 0o600)
 	if verdict != "" {
 		cc2Write(t, filepath.Join(dir, "cc4verdict"), cc2Read(t, verdict), 0o700)
 	}
@@ -184,11 +188,16 @@ func cc4WantDry(t *testing.T, out string) {
 		}
 	}
 	lists := t.TempDir()
-	for _, name := range []string{"cc4-bind", m2.CC4ClientA, m2.CC4ClientB, "cc4-press"} {
+	for _, name := range []string{"cc4-bind", "cc4-allow", m2.CC4ClientA, m2.CC4ClientB, "cc4-press"} {
 		calls := cc5Calls(t, out, name)
 		line := out[strings.Index(out, "\nCALLS "+name+": "):]
 		list := strings.ReplaceAll(line[strings.Index(line, "["):strings.Index(line, "]\n")+1], "<port>", "43210")
 		cc2Write(t, filepath.Join(lists, name+".json"), list, 0o600)
+		if name == "cc4-allow" { // The tab_open of the site prompt, then the close of its tab (#264).
+			if len(calls) != 2 || calls[0]["call"] != "tab_open" || calls[1]["call"] != "tab_close" || calls[1]["save"] != "close" {
+				t.Errorf("the calls of cc4-allow are %v, want tab_open and tab_close", calls)
+			}
+		}
 		if name != m2.CC4ClientA && name != m2.CC4ClientB {
 			continue
 		}
@@ -208,7 +217,7 @@ func cc4WantDry(t *testing.T, out string) {
 			t.Errorf("the saves of %s are %v, want %v", name, saves, want)
 		}
 	}
-	m1WantListsRun(t, lists, 4)
+	m1WantListsRun(t, lists, 5)
 }
 
 // TestCC4DryRun runs --dry-run with and without M1_BIN, and GATE_DRY_RUN=1 with no
@@ -220,6 +229,7 @@ func TestCC4DryRun(t *testing.T) {
 	steps := []string{"CC4-noseed", "CC4-seed", "T18", "UC34", "END"}
 	want := m1WantDryRun(t, "", script, dir, "", steps).out
 	cc4WantDry(t, want)
+	chainWantSeedDry(t, want, "CC4-seed") // The seed of Default, in the part sites of CC4-seed.
 	if r := m1WantDryRun(t, "", script, dir, dir, steps); r.out != want {
 		t.Errorf("M1_BIN set: output\n%s\nwant\n%s", r.out, want)
 	}
@@ -319,7 +329,9 @@ func TestCC4StubRun(t *testing.T) {
 				t.Errorf("no line %q:\n%s", c.note, r.out)
 			}
 			if c.reads != 0 {
-				reads, resumes := cc4Count(r.log, "/cc4-stop.json "), cc4Count(r.log, "Resume agent")
+				// The look of cc2_click for the panel button is no press (#249).
+				looks := slices.DeleteFunc(slices.Clone(r.log), func(line string) bool { return !strings.HasPrefix(line, "uidrive list ") })
+				reads, resumes := cc4Count(r.log, "/cc4-stop.json "), cc4Count(r.log, "Resume agent")-cc4Count(looks, "Resume agent")
 				if resumes == 0 || reads != c.reads*resumes {
 					t.Errorf("%d reads of cc4-stop for %d Resume presses, want %d each", reads, resumes, c.reads)
 				}
@@ -394,6 +406,56 @@ func cc4WantRun(t *testing.T, r cc2ScriptRun, dir string) {
 	keys := slices.DeleteFunc(slices.Clone(r.log), func(line string) bool { return !strings.HasPrefix(line, "uidrive key ") })
 	if len(keys) < 3 || !slices.ContainsFunc(keys, func(line string) bool { return strings.HasSuffix(line, " ctrl+shift+s") }) {
 		t.Errorf("keys %q, want ctrl+shift+s in each key part and each try", keys)
+	}
+	cc4WantSites(t, r, dir)
+}
+
+// cc4WantSites checks the part sites of both profile steps (#264). On Profile 2 the client
+// cc4-allow runs, and the step clicks Always allow, between the bind and the first control
+// part, and no seed starts a Chrome before it. On Default the seed runs on the Chrome of
+// CC4-seed, the second Chrome, between its bind and its first control part, with --pid.
+func cc4WantSites(t *testing.T, r cc2ScriptRun, dir string) {
+	t.Helper()
+	var printed []string
+	for _, line := range r.log {
+		if pid, ok := strings.CutPrefix(line, "printed "); ok {
+			printed = append(printed, pid)
+		}
+	}
+	if len(printed) < 2 {
+		t.Fatalf("pids %q, want the Chromes of both profile steps", printed)
+	}
+	at := func(text string) int { return slices.IndexFunc(r.log, func(line string) bool { return strings.Contains(line, text) }) }
+	between := func(text, after, before string) bool {
+		i := at(text)
+		return i > at(after) && at(after) >= 0 && i < at(before)
+	}
+	allow := slices.DeleteFunc(slices.Clone(r.log), func(line string) bool {
+		return !strings.HasPrefix(line, "uidrive click-on ") || !strings.HasSuffix(line, " --role AXButton --name Always allow")
+	})
+	// By m1stub.sh the third click exits 4, so the click of Always allow comes twice.
+	if want := "uidrive click-on " + printed[0] + " --role AXButton --name Always allow"; !slices.Equal(allow, []string{want, want}) {
+		t.Errorf("clicks of Always allow %q, want two on the Chrome of Profile 2", allow)
+	}
+	if !between("--name Always allow", "/cc4-noseed-bind.json ", "/cc4-noseed-menu-a.json ") ||
+		!between("/cc4-noseed-allow.json -- "+filepath.Join(dir, "lba")+" mcp --client-name cc4-allow", "/cc4-noseed-bind.json ", "/cc4-noseed-menu-a.json ") {
+		t.Errorf("the site prompt of Profile 2 is not answered between its bind and its menu part: %q", r.log)
+	}
+	seed := "gaterun seed --bin " + dir + " --port 43210 --pid " + printed[1]
+	if seeds := slices.DeleteFunc(slices.Clone(r.log), func(l string) bool { return !strings.HasPrefix(l, "gaterun ") }); !slices.Equal(seeds, []string{seed}) {
+		t.Errorf("seeds %q, want %q", seeds, seed)
+	}
+	if !between(seed, "/cc4-seed-bind.json ", "/cc4-seed-menu-a.json ") || !strings.Contains(r.out, "\nNOTE seed: uses Chrome "+printed[1]+"\n") {
+		t.Errorf("the seed of Default is not between its bind and its menu part: %q", r.log)
+	}
+	ev := filepath.Join(dir, "gate", "out", "cc4", "noseed", "sites")
+	for _, name := range []string{"allow.json", "allow.out"} {
+		if _, err := os.Stat(filepath.Join(ev, name)); err != nil {
+			t.Error(err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(ev, "fail.txt")); err == nil {
+		t.Errorf("the part sites of Profile 2 failed: %s", cc2Read(t, filepath.Join(ev, "fail.txt")))
 	}
 }
 

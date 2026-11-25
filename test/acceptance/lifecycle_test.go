@@ -1455,6 +1455,13 @@ func lcScriptDryRun(t *testing.T) {
 	if !strings.Contains(stdout, "TEARDOWN ") {
 		t.Errorf("no TEARDOWN line:\n%s", stdout)
 	}
+	// The seed of the site answers runs in setup, so its one line comes before the first
+	// step, with the flags of its call place: the Chrome of the script and its own lba
+	// (#264, R9).
+	seed := "\nSEED gaterun seed --bin " + bin + " --port 8765 --lba <out>/lba --pid <pid>\n"
+	if at := strings.Index(stdout, seed); at < 0 || at > strings.Index(stdout, "\nSTEP ") || strings.Count(stdout, "\nSEED ") != 1 {
+		t.Errorf("want the one line %q before the first step:\n%s", strings.TrimSpace(seed), stdout)
+	}
 	if m := lcPersonWord.FindString(stdout); m != "" {
 		t.Errorf("a person step: %q in\n%s", m, stdout)
 	}
@@ -1475,6 +1482,16 @@ func lcScriptStatic(t *testing.T) {
 	}
 	if !strings.Contains(text, "\nset -uo pipefail\n") {
 		t.Error("no set -uo pipefail line")
+	}
+	// The seed runs on the Chrome of setup once its host links, before any step (#264).
+	for _, want := range []string{
+		"\n  setup_do \"no link to the extension within 30 s\" wait_link 30 || return 1\n" +
+			"  setup_do \"the seed of the site answers, see the lines of gaterun above\" seed_sites || return 1\n",
+		"\n  \"$GATE_BIN/gaterun\" seed --bin \"$GATE_BIN\" --port \"${ADDR##*:}\" --lba \"$LBA\" --pid \"$SCRATCH_PID\" 2>&1 |\n",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the script has no %q", want)
+		}
 	}
 	code := lcScriptCode(t)
 	lcWantShellLines(t, code)

@@ -44,11 +44,21 @@ func auditPath(t *testing.T) string {
 // id. It returns the two lines.
 func wantPair(t *testing.T, tool string) (start, end map[string]any) {
 	t.Helper()
-	lines := readAudit(t, auditPath(t))
-	if len(lines) != 2 {
+	if lines := readAudit(t, auditPath(t)); len(lines) != 2 {
 		t.Fatalf("lines = %v, want 2", lines)
 	}
-	start, end = lines[0], lines[1]
+	return wantLastPair(t, tool)
+}
+
+// wantLastPair fails unless the last two lines of the log are a start line and then
+// an end line of tool with one id. It returns the two lines.
+func wantLastPair(t *testing.T, tool string) (start, end map[string]any) {
+	t.Helper()
+	lines := readAudit(t, auditPath(t))
+	if len(lines) < 2 {
+		t.Fatalf("lines = %v, want 2 or more", lines)
+	}
+	start, end = lines[len(lines)-2], lines[len(lines)-1]
 	if start["event"] != audit.EventStart || end["event"] != audit.EventEnd {
 		t.Errorf("events = %v, %v", start["event"], end["event"])
 	}
@@ -465,6 +475,32 @@ func TestAuditNoSecretInFile(t *testing.T) {
 		wantPair(t, "navigate")
 		wantNoSecret(t)
 	})
+}
+
+// TestAuditSecretFromClient is spec 17.4 (Secrets, item 2): only the daemon adds
+// secret, so a type_secret with a secret from the client gets bad_args, no line
+// reaches the host, and no line of the log holds the value.
+func TestAuditSecretFromClient(t *testing.T) {
+	h, cs := startMCPDaemon(t, daemonOpts{})
+	f := h.connect(t, "b1")
+	block := mcpCall(t, cs, "act", `{"tab_id":12,"action":"type_secret","ref":"e1","field":"Password","secret":{"site":"a","value":"b"}}`)
+	wantRefusal(t, block, proto.CodeBadArgs, proto.SourceBuiltin)
+	if block["message"] != `unknown field "secret"` {
+		t.Errorf("block = %v", block)
+	}
+	h.wantNoLines(t, f)
+	start, _ := wantPair(t, "act")
+	args, _ := start["args"].(map[string]any)
+	if args["secret"] != maskMark || args["field"] != "Password" || args["action"] != "type_secret" || args["ref"] != "e1" {
+		t.Errorf("args = %v", start["args"])
+	}
+	raw, err := os.ReadFile(auditPath(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(raw, []byte(`"b"`)) || bytes.Contains(raw, []byte(`"value"`)) {
+		t.Errorf("the log holds the secret: %s", raw)
+	}
 }
 
 // TestAuditMaskLeavesCall shows that the mask is only on the file: the browser and

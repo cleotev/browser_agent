@@ -1,0 +1,1117 @@
+// Downloads (#260, #283; spec 17.4, Downloads): the source tab of a download, the hold, the
+// `download` prompt, the claim of an open call, and the events. The worker runs on the fake
+// clock with a fake chrome.downloads and the fake debugger events. One test for each of UC24,
+// UC25, and UC26, then the rows of plan 5.2 with A20, A22, and A31 (Stop, client_gone, the
+// closed source tab, the item that is gone, the replaced tab, the worker start and the port
+// loss), and the rulings R1 (a navigate and a tab_open whose load becomes a download) and R16
+// (an agent tab with no debugger link), with the join of #283, and the file name of the prompt
+// (#321).
+
+import assert from "node:assert/strict";
+import { type TestContext, test } from "node:test";
+import { DOWNLOAD_WAIT_MS, FOLLOW_WAIT_MS, HELD_MAX, JOIN_MS } from "../dist/downloads.js";
+import { PROTOCOL_VERSION } from "../dist/proto.js";
+import { renderPrompt } from "../dist/prompt_view.js";
+import {
+  answered,
+  bootWorker,
+  CLIENT,
+  clientGone,
+  type Env,
+  eventsNamed,
+  finishQuiet,
+  FIRST_ATTACH,
+  flush,
+  GROUP_REFUSED,
+  LOAD_READS,
+  openBlank,
+  openPromptPage,
+  PRESS_DELAY_MS,
+  request,
+  responseTo,
+  restart,
+  sayHello,
+  tick,
+} from "./fake_chrome.ts";
+import {
+  actType,
+  answer,
+  bootPrompts,
+  own,
+  promptResult,
+  records,
+  responded,
+  results,
+  SECOND_TAB,
+  send,
+  SITE,
+  TAB,
+} from "./prompt_kit.ts";
+import { FakeDocument, find, textsOf } from "./fake_dom.ts";
+import { TREE } from "./ax_trees.ts";
+
+const PAGE = "http://127.0.0.1:8765/m22/download.html";
+const FILE_URL = "http://127.0.0.1:8765/download?name=report-attachment.txt";
+const FILE = "report-attachment.txt";
+const USER_TAB = 31; // In no set.
+const DOWNLOAD = { kind: "download", rules: ["download"], source: "builtin", site: SITE };
+
+// --- Helpers
+
+// Page.downloadWillBegin on the top session of an attached tab (the J2 record).
+function willBegin(env: Env, tabId: number, url = FILE_URL, suggestedFilename = FILE) {
+  env.chrome.debugger.emit(tabId, "Page.downloadWillBegin", { frameId: "MAIN", guid: `g-${tabId}`, url, suggestedFilename });
+}
+
+// A download starts: Chrome makes the item and fires onCreated. `filename` is empty at
+// onCreated (from general knowledge).
+function start(env: Env, fields: object = {}) {
+  return env.chrome.downloads.start({ url: FILE_URL, finalUrl: FILE_URL, referrer: PAGE, ...fields });
+}
+
+function downloadRecords(env: Env): any[] {
+  return records(env).filter(({ kind }: any) => kind === "download");
+}
+
+function held(env: Env): Record<string, any> {
+  return env.chrome.storage.session.data.held_downloads ?? {};
+}
+
+function downloadOps(env: Env) {
+  return env.chrome.downloads.log.map(({ op }: any) => op);
+}
+
+const pending = (env: Env) => eventsNamed(env.port, "download_pending");
+const done = (env: Env) => eventsNamed(env.port, "download_done");
+
+function pendingEvent(tab_id: number, client = CLIENT) {
+  return { v: PROTOCOL_VERSION, type: "event", name: "download_pending", tab_id, client };
+}
+
+function doneEvent(tab_id: number, answer: string, client = CLIENT) {
+  return { v: PROTOCOL_VERSION, type: "event", name: "download_done", tab_id, client, answer };
+}
+
+// The flushes until a hold has its prompt: the store chain, the router chain, and a window.
+async function settle() {
+  for (let round = 0; round < 4; round++) await flush();
+}
+
+// The worker of the prompt kit (two clients, the tabs TAB and SECOND_TAB of CLIENT on a local
+// page) with an `act` that waits on `gate` while it is set, as a click whose quiet wait runs.
+async function bootDownloads(t: TestContext) {
+  let gate: Promise<void> | null = null;
+  let open: (() => void) | null = null;
+  const env = await bootPrompts(t, {
+    handler: async (call: any) => {
+      if (call.tool === "act" && gate !== null) await gate;
+      return { result: { tab_id: call.args.tab_id, result: {} } };
+    },
+  });
+  await own(env, CLIENT, TAB, PAGE);
+  const hold = () => {
+    gate = new Promise((resolve) => {
+      open = resolve;
+    });
+  };
+  const release = async () => {
+    gate = null;
+    open?.();
+    await flush();
+  };
+  return Object.assign(env, { hold, release });
+}
+
+async function attach(env: Env, tabId: number) {
+  await env.mods.cdp.attach(CLIENT, tabId);
+  await flush();
+}
+
+// One download of an attached TAB with no open call: the event, then onCreated (the J2 order).
+async function heldWithNoCall(env: Env, fields: object = {}) {
+  willBegin(env, TAB);
+  const id = start(env, fields);
+  await settle();
+  return { id, record: downloadRecords(env).find(({ key }: any) => key === `download:${id}`) };
+}
+
+// --- UC24, UC25, UC26
+
+test("UC24 an act open on the tab ends with ok, its result, and the download prompt; Allow resumes the item and sends only prompt_result", async (t) => {
+  const env = await bootDownloads(t);
+  await attach(env, TAB);
+  env.hold();
+  env.port.deliver(request("act-1", "act", actType()));
+  await flush();
+  assert.equal(answered(env, "act-1"), false);
+
+  willBegin(env, TAB);
+  const id = start(env);
+  await settle();
+  assert.deepEqual(env.chrome.downloads.calls("pause"), [id]);
+  await env.release();
+
+  const response = await responded(env, "act-1");
+  assert.equal(response.ok, true);
+  assert.deepEqual(response.result, { tab_id: TAB, result: {} });
+  const { id: promptId, ...fields } = response.prompt;
+  assert.deepEqual(fields, DOWNLOAD);
+  assert.deepEqual(pending(env), [], "the response carries the download");
+  assert.deepEqual(held(env), { [id]: { tab_id: TAB, client: CLIENT, prompt: promptId } });
+
+  await answer(env, promptId, "allow");
+  await settle();
+  assert.deepEqual(env.chrome.downloads.calls("resume"), [id]);
+  assert.deepEqual(results(env).at(-1), promptResult(promptId, { answer: "allow" }));
+  assert.deepEqual(done(env), []);
+  assert.deepEqual(held(env), {});
+  assert.deepEqual(downloadRecords(env), []);
+});
+
+test("UC25 with no open call download_pending goes out at the hold; Decline cancels, removes and erases a complete item, and sends download_done declined", async (t) => {
+  const env = await bootDownloads(t);
+  await attach(env, TAB);
+  const { id, record } = await heldWithNoCall(env);
+  assert.ok(record, "openFor opened the prompt with no request");
+  assert.deepEqual(pending(env), [pendingEvent(TAB)]);
+  assert.deepEqual(record.waiters.map(({ client }: any) => client), [CLIENT]);
+  assert.deepEqual(held(env)[id], { tab_id: TAB, client: CLIENT, prompt: record.id, event: true });
+
+  env.chrome.downloads.items.get(id).state = "complete"; // A small file lands before the pause (J1).
+  await answer(env, record.id, "decline");
+  await settle();
+
+  assert.deepEqual(downloadOps(env), ["pause", "cancel", "search", "removeFile", "erase"]);
+  assert.deepEqual(env.chrome.downloads.calls("removeFile"), [id]);
+  assert.deepEqual(env.chrome.downloads.calls("erase"), [id]);
+  assert.equal(env.chrome.downloads.items.has(id), false);
+  assert.deepEqual(results(env).at(-1), promptResult(record.id, { answer: "decline" }));
+  assert.deepEqual(done(env), [doneEvent(TAB, "declined")]);
+  assert.ok(env.port.posted.indexOf(pending(env)[0]) < env.port.posted.indexOf(done(env)[0]));
+  assert.deepEqual(held(env), {});
+});
+
+test("UC26 a download of a user tab, or with no signal, gets no chrome.downloads call, no prompt, and no event", async (t) => {
+  const env = await bootDownloads(t);
+  await attach(env, TAB);
+  env.chrome.tabs.state.set(USER_TAB, { groupId: -1, windowId: 1, url: PAGE, status: "complete" });
+
+  // A click of the person in a tab of no set, of the same origin as the agent tab.
+  start(env, { referrer: PAGE });
+  // An attached agent tab with the same origin, a call in the window, and no
+  // Page.downloadWillBegin: the fallback is only for a tab with no debugger link (R16).
+  await tick(env, JOIN_MS);
+  assert.equal((await send(env, "act", actType())).ok, true);
+  start(env, { url: "http://127.0.0.1:8765/files/report-a.txt", finalUrl: "http://127.0.0.1:8765/files/report-a.txt" });
+  await tick(env, JOIN_MS);
+  await settle();
+
+  assert.deepEqual(env.chrome.downloads.log, []);
+  assert.deepEqual(downloadRecords(env), []);
+  assert.deepEqual(pending(env), []);
+  assert.deepEqual(held(env), {});
+
+  // A tab that left its set while its link stays: its event names a tab of the person now.
+  await env.mods.groupLost.dropTab(TAB);
+  await flush();
+  willBegin(env, TAB);
+  start(env);
+  await settle();
+  assert.deepEqual(env.chrome.downloads.log, []);
+  assert.deepEqual(downloadRecords(env), []);
+});
+
+test("the record of a hold has each field of the download view, and the table of views draws it in states R1 and R2", async (t) => {
+  const env = await bootDownloads(t);
+  await attach(env, TAB);
+  const { record } = await heldWithNoCall(env);
+  const queue = null; // One prompt is open, so the block has no queue line.
+  const texts = (shown: any) => textsOf(renderPrompt(new FakeDocument(), shown, queue));
+  assert.deepEqual(texts(record), [
+    `A tab of hermes started a download from ${SITE}.`,
+    FILE,
+    "The download is paused. A decline removes it.",
+    "Allow download",
+    "Decline",
+  ]);
+
+  env.port.deliver(clientGone());
+  await settle();
+  assert.equal(texts(downloadRecords(env)[0])[0], `A tab of hermes (exited) started a download from ${SITE}.`);
+});
+
+// --- The default signal
+
+test("the default signal holds an item less than 2 seconds after its event, with the view fields, and not one 3 seconds after", async (t) => {
+  const env = await bootDownloads(t);
+  await attach(env, TAB);
+
+  willBegin(env, TAB);
+  await tick(env, JOIN_MS - 1);
+  const id = start(env);
+  await settle();
+  assert.deepEqual(env.chrome.downloads.calls("pause"), [id]);
+  const [record] = downloadRecords(env);
+  assert.equal(downloadRecords(env).length, 1);
+  assert.equal(record.key, `download:${id}`);
+  assert.deepEqual(record.rules, ["download"]);
+  assert.equal(record.source, "builtin");
+  assert.equal(record.site, SITE);
+  assert.deepEqual(record.show, { client_name: "hermes", exited: false, host: SITE, file_name: FILE });
+
+  const logged = env.chrome.downloads.log.length;
+  willBegin(env, TAB, "http://127.0.0.1:8765/download?name=late.txt", "late.txt");
+  await tick(env, 3_000);
+  start(env, { url: "http://127.0.0.1:8765/download?name=late.txt", finalUrl: "http://127.0.0.1:8765/download?name=late.txt" });
+  await tick(env, JOIN_MS);
+  await settle();
+  assert.equal(env.chrome.downloads.log.length, logged, "the item 3 s after its event is not held");
+  assert.equal(downloadRecords(env).length, 1);
+});
+
+test("an event that comes after onCreated, within the window, still holds the item; one after the window does not", async (t) => {
+  const env = await bootDownloads(t);
+  await attach(env, TAB);
+  const id = start(env, { referrer: "" });
+  await settle();
+  assert.deepEqual(env.chrome.downloads.log, [], "no call while the item waits for its event");
+  await tick(env, JOIN_MS - 500);
+  willBegin(env, TAB);
+  await settle();
+  assert.deepEqual(env.chrome.downloads.calls("pause"), [id]);
+
+  const other = "http://127.0.0.1:8765/download?name=other.txt";
+  start(env, { url: other, finalUrl: other });
+  await tick(env, JOIN_MS);
+  willBegin(env, TAB, other, "other.txt");
+  await settle();
+  assert.deepEqual(env.chrome.downloads.calls("pause"), [id]);
+});
+
+test("the event url joins the finalUrl of a redirect, and file_name falls back to the last path segment of finalUrl", async (t) => {
+  const env = await bootDownloads(t);
+  await attach(env, TAB);
+  const redirect = "http://127.0.0.1:8765/redirect?delay=3s&to=%2Fdownload%3Fname%3Dreport-redirect.txt";
+  const final = "http://127.0.0.1:8765/files/report-final.txt";
+  willBegin(env, TAB, final, "");
+  const id = start(env, { url: redirect, finalUrl: final, filename: "" });
+  await settle();
+  assert.deepEqual(env.chrome.downloads.calls("pause"), [id]);
+  assert.equal(downloadRecords(env)[0].show.file_name, "report-final.txt");
+
+  const { fileNameOf } = env.mods.downloads;
+  assert.equal(fileNameOf({ filename: "", finalUrl: final, url: redirect }), "report-final.txt");
+  assert.equal(fileNameOf({ filename: "/Users/me/Downloads/a b.txt", finalUrl: final, url: redirect }), "a b.txt");
+  assert.equal(fileNameOf({ filename: "", finalUrl: "", url: "http://h/x/r%20e.txt" }), "r e.txt");
+  assert.equal(fileNameOf({ filename: "/x/y.txt", finalUrl: final, url: redirect }, "z.txt"), "z.txt");
+  assert.equal(fileNameOf({ filename: "", finalUrl: "data:text/plain;base64,AAAA/BBBB", url: "" }), "", "a data: url has no file name");
+});
+
+// --- #283: the join of two tabs with one url
+
+test("#283 two events of one url from two agent tabs and two items with their referrers give one item to each tab", async (t) => {
+  const env = await bootDownloads(t);
+  const one = `${PAGE}?j2=same-1`;
+  const two = `${PAGE}?j2=same-2`;
+  await own(env, CLIENT, TAB, one);
+  await own(env, CLIENT, SECOND_TAB, two);
+  await attach(env, TAB);
+  await attach(env, SECOND_TAB);
+
+  willBegin(env, TAB);
+  willBegin(env, SECOND_TAB);
+  const first = start(env, { referrer: two });
+  const second = start(env, { referrer: one });
+  await settle();
+
+  assert.deepEqual(env.chrome.downloads.calls("pause").toSorted(), [first, second].toSorted());
+  assert.equal(held(env)[first].tab_id, SECOND_TAB);
+  assert.equal(held(env)[second].tab_id, TAB);
+  assert.equal(downloadRecords(env).length, 2);
+});
+
+test("#283 an item with no referrer and two events of one url gives the fallback signal, not a join of two", async (t) => {
+  const env = await bootDownloads(t);
+  await own(env, CLIENT, SECOND_TAB, PAGE);
+  await attach(env, TAB);
+  await attach(env, SECOND_TAB);
+  // Only SECOND_TAB had a call in the window.
+  assert.equal((await send(env, "act", actType(SECOND_TAB))).ok, true);
+
+  willBegin(env, TAB);
+  willBegin(env, SECOND_TAB);
+  const id = start(env, { referrer: "" });
+  await settle();
+
+  assert.deepEqual(env.chrome.downloads.calls("pause"), [id]);
+  assert.deepEqual(Object.keys(held(env)), [String(id)]);
+  assert.equal(held(env)[id].tab_id, SECOND_TAB);
+  assert.equal(downloadRecords(env).length, 1);
+
+  // The event of TAB went back, so the next item of TAB joins it.
+  const next = start(env, { referrer: "" });
+  await settle();
+  assert.equal(held(env)[next].tab_id, TAB);
+});
+
+// --- R16: an agent tab with no debugger link
+
+async function heldAfter(env: Env, ms: number, tabId: number, fields: object = {}) {
+  await tick(env, ms);
+  const before = env.chrome.downloads.calls("pause").length;
+  const id = start(env, { referrer: PAGE, ...fields });
+  await settle();
+  await tick(env, JOIN_MS);
+  await settle();
+  const pauses = env.chrome.downloads.calls("pause");
+  return { id, held: pauses.length > before && pauses.at(-1) === id && held(env)[id]?.tab_id === tabId };
+}
+
+test("R16 after Cancel on the debugger bar, a download of the tab origin 9 s after an act is held, and one after 11 s is not", async (t) => {
+  for (const [ms, holds] of [[9_000, true], [11_000, false]] as const) {
+    await t.test(`${ms} ms`, async (t) => {
+      const env = await bootDownloads(t);
+      await attach(env, TAB);
+      assert.equal((await send(env, "act", actType())).ok, true);
+      env.chrome.debugger.cancel();
+      await flush();
+      assert.equal(env.mods.cdp.isLinked(TAB), false);
+
+      const result = await heldAfter(env, ms, TAB, { url: "http://127.0.0.1:8765/files/report-a.txt", finalUrl: "" });
+      assert.equal(result.held, holds);
+      if (holds) {
+        assert.deepEqual(downloadRecords(env)[0].show, { client_name: "hermes", exited: false, host: SITE, file_name: "report-a.txt" });
+        assert.deepEqual(pending(env), [pendingEvent(TAB)]);
+      } else {
+        assert.deepEqual(env.chrome.downloads.log, []);
+      }
+    });
+  }
+});
+
+test("R16 after Stop and Resume, a download of the tab origin 9 s after an act is held, and one after 11 s is not", async (t) => {
+  for (const [ms, holds] of [[9_000, true], [11_000, false]] as const) {
+    await t.test(`${ms} ms`, async (t) => {
+      const env = await bootDownloads(t);
+      await attach(env, TAB);
+      assert.equal((await send(env, "act", actType())).ok, true);
+      await env.mods.stop.stop();
+      await env.mods.stop.resume();
+      await flush();
+      assert.equal(env.mods.cdp.isLinked(TAB), false);
+
+      const result = await heldAfter(env, ms, TAB);
+      assert.equal(result.held, holds);
+    });
+  }
+});
+
+test("R16 a tab that joined through followTab: a download of its origin 9 s after the join is held, one after 11 s is not, also when the tab closed at once", async (t) => {
+  for (const [ms, holds, closes] of [[9_000, true, false], [11_000, false, false], [1_000, true, true]] as const) {
+    await t.test(`${ms} ms${closes ? ", closed" : ""}`, async (t) => {
+      const env = await bootDownloads(t);
+      await attach(env, TAB);
+      env.hold();
+      env.port.deliver(request("click", "act", actType()));
+      await flush();
+      const newTab = env.chrome.openFrom(TAB, { url: FILE_URL });
+      await settle();
+      assert.ok(env.mods.store && (await env.mods.store.ownerOf(newTab)) === CLIENT, "followTab took the new tab");
+      await env.release();
+      await responded(env, "click");
+      if (closes) {
+        env.chrome.closeTab(newTab);
+        await flush();
+      }
+
+      // Each origin fits: the referrer is the page of TAB, which is attached, so only the new tab
+      // can be the source.
+      const result = await heldAfter(env, ms, newTab);
+      assert.equal(result.held, holds);
+      if (holds) assert.deepEqual(pending(env), [pendingEvent(newTab)]);
+    });
+  }
+});
+
+// --- #334: a target=_blank download whose new tab still joins its set
+
+const BLANK_URL = "http://127.0.0.1:8765/download?name=report-blank.txt";
+const BLANK_PATH = "/Users/me/Downloads/report-blank.txt";
+
+// A click of the attached TAB on a target=_blank link to an attachment (Report E of
+// m22/download.html, row CC3-new-tab): Chrome opens the new tab and starts its download before
+// the follow decision of the new tab ends (its owner read, its group, and its set write), as
+// the J2 record has onCreated 41 ms after the click. The click tab is attached and no session
+// gets Page.downloadWillBegin (J2, `blank`), so only the new tab can be the source (spec 17.4,
+// Downloads, items 2 and 12).
+async function clickBlank(env: Env) {
+  await attach(env, TAB);
+  env.hold();
+  env.port.deliver(request("click", "act", actType()));
+  await flush();
+  return env.chrome.openFrom(TAB, { url: BLANK_URL });
+}
+
+function startBlank(env: Env) {
+  const id = start(env, { url: BLANK_URL, finalUrl: BLANK_URL });
+  env.chrome.downloads.items.get(id).filename = BLANK_PATH; // Chrome has the path at the pause (J1).
+  return id;
+}
+
+async function blankClick(env: Env) {
+  const newTab = await clickBlank(env);
+  return { newTab, id: startBlank(env) };
+}
+
+// The group step of the join of a new tab waits for the gate, so its follow decision runs.
+function gateJoin(env: Env) {
+  const gate = Promise.withResolvers<void>();
+  const group = env.chrome.tabs.group;
+  env.chrome.tabs.group = async (options: any) => {
+    await gate.promise;
+    return group(options);
+  };
+  return gate;
+}
+
+test("#334 a target=_blank download that starts while its new tab joins its set is held on the new tab and asked about, and a decline removes it", async (t) => {
+  for (const closes of [false, true]) {
+    await t.test(closes ? "Chrome closes the new tab right after onCreated" : "the new tab is open at the hold", async (t) => {
+      const env = await bootDownloads(t);
+      const { newTab, id } = await blankClick(env);
+      if (closes) env.chrome.closeTab(newTab);
+      await settle();
+
+      assert.deepEqual(env.chrome.downloads.calls("pause"), [id], "the download is held");
+      assert.equal(held(env)[id]?.tab_id, newTab, "on the new tab");
+      const [record] = downloadRecords(env);
+      assert.ok(record, "its prompt is open");
+      assert.deepEqual(record.show, { client_name: "hermes", exited: false, host: SITE, file_name: "report-blank.txt" });
+      assert.equal(record.site, SITE);
+      assert.deepEqual(pending(env), [pendingEvent(newTab)], "no call of the new tab takes it");
+
+      await env.release();
+      const response = await responded(env, "click");
+      assert.equal(response.ok, true);
+      assert.equal("prompt" in response, false, "the click carries no prompt");
+
+      env.chrome.downloads.items.get(id).state = "complete"; // A small file lands before the pause (J1).
+      await answer(env, record.id, "decline");
+      await settle();
+      assert.deepEqual(env.chrome.downloads.calls("cancel"), [id]);
+      assert.deepEqual(env.chrome.downloads.calls("removeFile"), [id]);
+      assert.deepEqual(env.chrome.downloads.calls("erase"), [id]);
+      assert.equal(env.chrome.downloads.items.has(id), false);
+      assert.deepEqual(done(env), [doneEvent(newTab, "declined")]);
+      assert.deepEqual(held(env), {});
+    });
+  }
+});
+
+test("#334 the download waits FOLLOW_WAIT_MS at most for the follow decision of its new tab: a join that ends later finds it not held", async (t) => {
+  for (const [ms, holds] of [[FOLLOW_WAIT_MS - 100, true], [FOLLOW_WAIT_MS + 100, false]] as const) {
+    await t.test(`the join ends ${ms} ms after onCreated`, async (t) => {
+      const env = await bootDownloads(t);
+      const gate = gateJoin(env);
+      const { newTab, id } = await blankClick(env);
+      await settle();
+      await tick(env, ms);
+      gate.resolve();
+      await settle();
+      await tick(env, JOIN_MS);
+      await settle();
+
+      assert.equal(await env.mods.store.ownerOf(newTab), CLIENT, "the new tab joined its set");
+      assert.deepEqual(env.chrome.downloads.calls("pause"), holds ? [id] : []);
+      assert.equal(held(env)[id]?.tab_id, holds ? newTab : undefined);
+      await env.release();
+    });
+  }
+});
+
+test("#334 a download of another origin does not wait for a follow decision that runs", async (t) => {
+  const OTHER_PAGE = "http://localhost:8765/m22/download.html";
+  const OTHER_FILE = "http://localhost:8765/download?name=report-other.txt";
+  const env = await bootDownloads(t);
+  await own(env, CLIENT, SECOND_TAB, OTHER_PAGE); // No debugger link: the fallback signal.
+  assert.equal((await send(env, "act", actType(SECOND_TAB))).ok, true);
+  const gate = gateJoin(env);
+  const newTab = await clickBlank(env);
+  await flush();
+
+  const id = start(env, { url: OTHER_FILE, finalUrl: OTHER_FILE, referrer: OTHER_PAGE });
+  await settle();
+  assert.deepEqual(env.chrome.downloads.calls("pause"), [id], "held while the join of the new tab still runs");
+  assert.equal(held(env)[id]?.tab_id, SECOND_TAB);
+  assert.equal(await env.mods.store.ownerOf(newTab), null, "the join had not ended");
+
+  gate.resolve();
+  await settle();
+  await env.release();
+  assert.equal((await responded(env, "click")).ok, true);
+});
+
+test("#334 a new tab whose join a normal window refuses is no source: its download gets no chrome.downloads call, also after the tab closes", async (t) => {
+  for (const closes of [false, true]) {
+    await t.test(closes ? "the tab closes after the refusal, and its download starts then" : "the download starts during the decision, and the tab stays open", async (t) => {
+      const env = await bootDownloads(t);
+      env.chrome.tabs.failNext("group", GROUP_REFUSED); // The new group of the client.
+      const newTab = await clickBlank(env);
+      if (closes) {
+        await settle();
+        env.chrome.closeTab(newTab);
+        await flush();
+      }
+      startBlank(env);
+      await settle();
+      await tick(env, JOIN_MS);
+      await settle();
+
+      assert.equal(await env.mods.store.ownerOf(newTab), null, "the tab is not followed");
+      assert.deepEqual(env.chrome.downloads.log, []);
+      assert.deepEqual(downloadRecords(env), []);
+      assert.deepEqual(pending(env), []);
+      await env.release();
+      assert.equal((await responded(env, "click")).ok, true);
+    });
+  }
+});
+
+// --- #321: the file name of the prompt (spec 17.4, Downloads, item 10)
+
+const REAL_NAME = "report-blob.txt";
+const REAL_PATH = `/Users/me/Downloads/${REAL_NAME}`;
+const ATTACHMENT_URL = `http://127.0.0.1:8765/download?name=${REAL_NAME}`;
+const BLOB_ID = "5d1f9f9e-2c4b-4a7e-9a55-8f1d3c0b6a21";
+
+// TAB after an act and Cancel on the debugger bar: a download of its origin gets the fallback
+// signal (R16), which has no event and so no suggested name.
+async function detached(env: Env) {
+  await attach(env, TAB);
+  assert.equal((await send(env, "act", actType())).ok, true);
+  env.chrome.debugger.cancel();
+  await flush();
+  assert.equal(env.mods.cdp.isLinked(TAB), false);
+}
+
+const promptTexts = (record: any) => textsOf(renderPrompt(new FakeDocument(), record, null));
+
+test("#321 a download of the fallback signal opens its prompt with the base name of the local path that Chrome has by then, not the last part of its url", async (t) => {
+  for (const [form, url, urlName] of [
+    ["attachment", ATTACHMENT_URL, "download"],
+    ["blob", `blob:http://127.0.0.1:8765/${BLOB_ID}`, BLOB_ID],
+  ] as const) {
+    await t.test(form, async (t) => {
+      const env = await bootDownloads(t);
+      await detached(env);
+      const id = start(env, { url, finalUrl: url });
+      // onCreated had no path, and Chrome has it before the prompt opens (the J1 record: a
+      // small file of a loopback server is complete before the pause).
+      env.chrome.downloads.items.get(id).filename = REAL_PATH;
+      await settle();
+
+      assert.equal(held(env)[id]?.tab_id, TAB, "the fallback signal holds it");
+      const [record] = downloadRecords(env);
+      assert.equal(record.show.file_name, REAL_NAME);
+      assert.deepEqual(promptTexts(record), [
+        `A tab of hermes started a download from ${SITE}.`,
+        REAL_NAME,
+        "The download is paused. A decline removes it.",
+        "Allow download",
+        "Decline",
+      ]);
+      assert.equal(promptTexts(record).includes(urlName), false);
+      assert.deepEqual(env.chrome.downloads.calls("search"), [id], "one read, as the path was there");
+    });
+  }
+});
+
+test("#321 a local path that comes after the prompt opened replaces the name from the url, and the answer still reaches the item", async (t) => {
+  const env = await bootDownloads(t);
+  await detached(env);
+  const id = start(env, { url: ATTACHMENT_URL, finalUrl: ATTACHMENT_URL });
+  await settle();
+  const [opened] = downloadRecords(env);
+  assert.equal(opened.show.file_name, "download", "the last part of the url while Chrome has no path");
+  assert.deepEqual(env.chrome.downloads.calls("search"), [id], "one read before the open");
+
+  env.chrome.downloads.name(id, REAL_PATH);
+  await settle();
+  const [renamed] = downloadRecords(env);
+  assert.equal(renamed.id, opened.id, "the same prompt");
+  assert.deepEqual(renamed.show, { ...opened.show, file_name: REAL_NAME });
+  assert.equal(promptTexts(renamed)[1], REAL_NAME);
+  assert.deepEqual(pending(env), [pendingEvent(TAB)]);
+
+  await answer(env, renamed.id, "decline");
+  await settle();
+  assert.deepEqual(env.chrome.downloads.calls("cancel"), [id]);
+  assert.deepEqual(done(env), [doneEvent(TAB, "declined")]);
+  assert.deepEqual(held(env), {});
+});
+
+test("#321 an onChanged that comes after the read and before the record names the prompt once the record is there, with no second read", async (t) => {
+  const env = await bootDownloads(t);
+  await detached(env);
+  // Chrome gives the path right after the read, so its onChanged finds no record to rename.
+  const { downloads } = env.chrome;
+  const search = downloads.search;
+  downloads.search = async (query: { id: number }) => {
+    const found = await search(query);
+    downloads.name(query.id, REAL_PATH);
+    return found;
+  };
+  const id = start(env, { url: ATTACHMENT_URL, finalUrl: ATTACHMENT_URL });
+  await settle();
+  assert.deepEqual(downloads.calls("search"), [id]);
+  assert.equal(downloadRecords(env)[0].show.file_name, REAL_NAME);
+});
+
+test("#321 the default signal keeps the name of its event with no read; onChanged renames only an open prompt whose name differs, and calls no chrome.downloads method", async (t) => {
+  const env = await bootDownloads(t);
+  await attach(env, TAB);
+  const { id, record } = await heldWithNoCall(env);
+  assert.equal(record.show.file_name, FILE);
+  assert.deepEqual(downloadOps(env), ["pause"], "the event named the file, so no search");
+
+  const { session } = env.chrome.storage;
+  const writes = session.writes;
+  const { downloads } = env.chrome;
+  downloads.onChanged.fire({ id, filename: { previous: "", current: "" } });
+  downloads.onChanged.fire({ id, paused: { previous: false, current: true } });
+  downloads.name(id, `/Users/me/Downloads/${FILE}`);
+  downloads.onChanged.fire({ id: id + 50, filename: { previous: "", current: REAL_PATH } }); // A download of the person.
+  await settle();
+  assert.equal(session.writes, writes, "no write for an empty path, another field, the same name, or an item with no prompt");
+  assert.deepEqual(downloadOps(env), ["pause"]);
+
+  // Chrome gave the file another name in the folder (from general knowledge): the prompt
+  // shows the name of the file that lands.
+  downloads.name(id, `/Users/me/Downloads/report-attachment (1).txt`);
+  await settle();
+  assert.equal(downloadRecords(env)[0].show.file_name, "report-attachment (1).txt");
+  assert.deepEqual(downloadOps(env), ["pause"]);
+});
+
+test("#321 an onChanged that comes before the record of the default signal is there still renames its prompt, with no read", async (t) => {
+  const env = await bootDownloads(t);
+  await attach(env, TAB);
+  willBegin(env, TAB);
+  const id = start(env);
+  // Chrome gave the file another name in the folder while the hold opened its prompt.
+  env.chrome.downloads.name(id, `/Users/me/Downloads/report-attachment (1).txt`);
+  assert.equal(downloadRecords(env).length, 0, "the onChanged came before the record");
+  await settle();
+  assert.equal(downloadRecords(env)[0].show.file_name, "report-attachment (1).txt");
+  assert.deepEqual(downloadOps(env), ["pause"], "the event named the file, so no search");
+});
+
+test("#321 a new name builds the block of the prompt window again, so a press in the next PRESS_DELAY_MS does nothing", async (t) => {
+  const env = await bootDownloads(t);
+  await detached(env);
+  const id = start(env, { url: ATTACHMENT_URL, finalUrl: ATTACHMENT_URL });
+  await settle();
+  assert.equal(downloadRecords(env)[0].surface, "window");
+  const { doc } = await openPromptPage(env);
+  await tick(env, PRESS_DELAY_MS);
+  assert.ok(textsOf(doc.body).includes("download"));
+
+  env.chrome.downloads.name(id, REAL_PATH);
+  await settle();
+  assert.ok(textsOf(doc.body).includes(REAL_NAME));
+  find(doc.body, "button", "Decline")?.click();
+  await settle();
+  assert.deepEqual(env.chrome.downloads.calls("cancel"), [], "the press delay started again");
+
+  await tick(env, PRESS_DELAY_MS);
+  find(doc.body, "button", "Decline")?.click();
+  await settle();
+  assert.deepEqual(env.chrome.downloads.calls("cancel"), [id]);
+});
+
+// --- R1: navigate and tab_open whose load becomes a download
+
+const OLD_URL = "http://127.0.0.1:8765/old.html";
+const OLD_TITLE = "LBA old";
+const NAVIGATE = "Page.navigate";
+
+async function bootNavigate(t: TestContext) {
+  const env = await bootWorker(t, { clock: true });
+  await sayHello(env, "hermes");
+  const tabId = await openBlank(env, "open");
+  env.chrome.finishLoad(tabId, { url: OLD_URL, title: OLD_TITLE });
+  await flush();
+  await env.mods.cdp.attach(CLIENT, tabId);
+  await flush();
+  env.chrome.debugger.log.length = 0;
+  return { env, tabId };
+}
+
+// The reply of Page.navigate, then the event and onCreated after it (the J2 record), `afterMs`
+// later. `afterMs` null starts no download.
+function replyThenDownload(env: Env, tabId: number, errorText: string, afterMs: number | null = 0) {
+  env.chrome.debugger.results.set(NAVIGATE, () => {
+    if (afterMs === 0) {
+      setImmediate(() => {
+        willBegin(env, tabId);
+        start(env, { referrer: "" });
+      });
+    }
+    return { errorText };
+  });
+}
+
+test("R1 navigate: net::ERR_ABORTED with a download held in the call gives ok, status complete, the old page, and the prompt, with no settle wait", async (t) => {
+  const { env, tabId } = await bootNavigate(t);
+  env.chrome.tabs.state.set(tabId, { ...env.chrome.tabs.state.get(tabId), status: "loading" }); // A settle wait would wait.
+  replyThenDownload(env, tabId, "net::ERR_ABORTED");
+
+  env.port.deliver(request("nav", "navigate", { tab_id: tabId, url: FILE_URL }));
+  await settle();
+
+  const response = responseTo(env.port, "nav");
+  assert.equal(response.ok, true);
+  assert.deepEqual(response.result, {
+    tab_id: tabId,
+    page: { untrusted: true, url: OLD_URL, title: OLD_TITLE },
+    result: { status: "complete", method: "direct" },
+  });
+  assert.equal(response.prompt.kind, "download");
+  assert.deepEqual(response.cdp, [NAVIGATE], "no tree read: the page did not change");
+  assert.deepEqual(pending(env), []);
+});
+
+test("R1 navigate: net::ERR_ABORTED with no download gives navigate_failed after the wait; a download inside the wait gives the success form", async (t) => {
+  for (const [after, ok] of [[DOWNLOAD_WAIT_MS - 100, true], [DOWNLOAD_WAIT_MS + 100, false]] as const) {
+    await t.test(`onCreated ${after} ms after the reply`, async (t) => {
+      const { env, tabId } = await bootNavigate(t);
+      replyThenDownload(env, tabId, "net::ERR_ABORTED", null);
+      env.port.deliver(request("nav", "navigate", { tab_id: tabId, url: FILE_URL }));
+      await flush();
+      await tick(env, after);
+      willBegin(env, tabId);
+      start(env, { referrer: "" });
+      await settle();
+      await tick(env, DOWNLOAD_WAIT_MS);
+
+      const response = responseTo(env.port, "nav");
+      assert.equal(response.ok, ok);
+      if (ok) {
+        assert.equal(response.prompt.kind, "download");
+        assert.deepEqual(pending(env), []);
+      } else {
+        assert.equal(response.error.code, "navigate_failed");
+        assert.deepEqual(pending(env), [pendingEvent(tabId)], "the late download goes out as an event");
+      }
+    });
+  }
+});
+
+test("R1 navigate: net::ERR_NAME_NOT_RESOLVED with a held download gives navigate_failed, and the download goes out as download_pending after it", async (t) => {
+  const { env, tabId } = await bootNavigate(t);
+  replyThenDownload(env, tabId, "net::ERR_NAME_NOT_RESOLVED");
+
+  env.port.deliver(request("nav", "navigate", { tab_id: tabId, url: FILE_URL }));
+  await settle();
+
+  const response = responseTo(env.port, "nav");
+  assert.equal(response.error.code, "navigate_failed");
+  assert.equal("prompt" in response, false);
+  assert.deepEqual(pending(env), [pendingEvent(tabId)]);
+  assert.ok(env.port.posted.indexOf(response) < env.port.posted.indexOf(pending(env)[0]));
+  const [record] = downloadRecords(env);
+  assert.equal(held(env)[Object.keys(held(env))[0]].event, true);
+
+  await answer(env, record.id, "allow");
+  await settle();
+  assert.deepEqual(done(env), [doneEvent(tabId, "allowed")]);
+});
+
+test("R1 tab_open with a url whose load becomes a download: ok with the tab_id and the prompt, after the block rules and with the quiet wait", async (t) => {
+  const env = await bootWorker(t, { clock: true });
+  await sayHello(env, "hermes");
+  env.port.deliver(request("open", "tab_open", { url: FILE_URL }));
+  await flush();
+  const tabId = [...env.chrome.tabs.state.keys()].at(-1) as number;
+  assert.equal(env.chrome.declarativeNetRequest.updates.length > 0, true, "the block rules hold the new tab first");
+  assert.equal(answered(env, "open"), false);
+
+  // Chrome makes the download, and the tab stays on about:blank.
+  willBegin(env, tabId);
+  start(env, { referrer: "" });
+  env.chrome.tabs.state.set(tabId, { ...env.chrome.tabs.state.get(tabId), url: "about:blank", pendingUrl: undefined, status: "complete" });
+  await settle();
+  assert.equal(answered(env, "open"), false, "the quiet wait runs");
+  await finishQuiet(env, tabId);
+
+  const response = responseTo(env.port, "open");
+  assert.equal(response.ok, true);
+  assert.equal(response.result.tab_id, tabId);
+  assert.deepEqual(response.result.page, { untrusted: true, url: "about:blank", title: "" });
+  assert.deepEqual({ ...response.prompt, id: undefined }, { ...DOWNLOAD, id: undefined });
+  assert.deepEqual(response.cdp, [...FIRST_ATTACH, ...LOAD_READS]);
+  assert.deepEqual(pending(env), []);
+});
+
+test("#333 a download after the quiet limit of the wait after the load of tab_open is no claim: the response has no prompt, and download_pending goes out after it", async (t) => {
+  const env = await bootWorker(t, { clock: true });
+  await sayHello(env, "hermes");
+  env.port.deliver(request("open", "tab_open", { url: PAGE }));
+  await flush();
+  const tabId = [...env.chrome.tabs.state.keys()].at(-1) as number;
+  // The reads of the quiet wait get no reply, as while a navigation of the page waits for its
+  // server (spec 17.4, Downloads, item 11).
+  const gate = Promise.withResolvers<void>();
+  env.chrome.debugger.results.set(TREE, () => gate.promise.then(() => ({ nodes: [] })));
+  env.chrome.finishLoad(tabId, { title: "LBA m22 download" });
+  await flush();
+  await tick(env, 3_000); // Past the quiet limit of 1,500 ms.
+  assert.equal(answered(env, "open"), false);
+
+  willBegin(env, tabId);
+  const id = start(env);
+  await settle();
+  assert.deepEqual(env.chrome.downloads.calls("pause"), [id]);
+  const [record] = downloadRecords(env);
+  assert.ok(record, "the download is held and asked about");
+  assert.deepEqual(pending(env), [], "no event before the response");
+
+  gate.resolve();
+  await settle();
+  const response = responseTo(env.port, "open");
+  assert.equal(response.ok, true, JSON.stringify(response.error));
+  assert.equal(response.result.tab_id, tabId);
+  assert.equal("prompt" in response, false);
+  assert.deepEqual(pending(env), [pendingEvent(tabId)]);
+  assert.ok(env.port.posted.indexOf(response) < env.port.posted.indexOf(pending(env)[0]));
+
+  await answer(env, record.id, "decline");
+  await settle();
+  assert.deepEqual(done(env), [doneEvent(tabId, "declined")]);
+});
+
+// --- Stop, client_gone, a closed tab, a gone item, a replaced tab, a worker start, a port loss
+
+test("Stop cancels each held download, removes a complete one, closes each download prompt, and leaves held_downloads empty", async (t) => {
+  const env = await bootDownloads(t);
+  await attach(env, TAB);
+  const later = await heldWithNoCall(env); // Case 6: download_pending went out.
+
+  env.hold();
+  env.port.deliver(request("act-1", "act", actType()));
+  await flush();
+  const second = "http://127.0.0.1:8765/download?name=second.txt";
+  willBegin(env, TAB, second, "second.txt");
+  const inCall = start(env, { url: second, finalUrl: second });
+  await settle();
+  await env.release();
+  const carried = (await responded(env, "act-1")).prompt; // Case 5.
+  env.chrome.downloads.items.get(inCall).state = "complete";
+
+  await env.mods.stop.stop();
+  await settle();
+
+  assert.deepEqual(env.chrome.downloads.calls("cancel").toSorted(), [later.id, inCall].toSorted());
+  assert.deepEqual(env.chrome.downloads.calls("removeFile"), [inCall]);
+  assert.deepEqual(env.chrome.downloads.calls("erase"), [inCall]);
+  assert.deepEqual(downloadRecords(env), []);
+  assert.deepEqual(held(env), {});
+  assert.deepEqual(done(env), [doneEvent(TAB, "declined")], "only the download that went out as an event");
+  const stopped = results(env).filter(({ answer }: any) => answer === "stopped").map(({ prompt }: any) => prompt);
+  assert.deepEqual(stopped.toSorted(), [later.record.id, carried.id].toSorted());
+  assert.equal(results(env).find(({ prompt }: any) => prompt === carried.id).error.code, "stopped");
+});
+
+test("an answer before the response of its call decides: the response carries no prompt, and download_pending then download_done go out", async (t) => {
+  const env = await bootDownloads(t);
+  await attach(env, TAB);
+  env.hold();
+  env.port.deliver(request("act-1", "act", actType()));
+  await flush();
+  willBegin(env, TAB);
+  const id = start(env);
+  await settle();
+  const [record] = downloadRecords(env);
+  await answer(env, record.id, "decline");
+  await settle();
+  assert.deepEqual(pending(env), [], "the response decides first");
+  await env.release();
+
+  const response = await responded(env, "act-1");
+  await settle();
+  assert.equal(response.ok, true);
+  assert.equal("prompt" in response, false, "its prompt has an answer already");
+  assert.deepEqual(pending(env), [pendingEvent(TAB)]);
+  assert.deepEqual(done(env), [doneEvent(TAB, "declined")]);
+  const order = [response, pending(env)[0], done(env)[0]].map((frame) => env.port.posted.indexOf(frame));
+  assert.deepEqual(order, order.toSorted((a, b) => a - b));
+  assert.deepEqual(env.chrome.downloads.calls("cancel"), [id]);
+});
+
+test("#333 a second download of an open call goes out as download_pending after the response, which carries the prompt of the first", async (t) => {
+  const SECOND_URL = "http://127.0.0.1:8765/download?name=report-second.txt";
+  const env = await bootDownloads(t);
+  await attach(env, TAB);
+  env.hold();
+  env.port.deliver(request("act-1", "act", actType()));
+  await flush();
+  willBegin(env, TAB);
+  start(env);
+  willBegin(env, TAB, SECOND_URL, "report-second.txt");
+  start(env, { url: SECOND_URL, finalUrl: SECOND_URL });
+  await settle();
+  assert.equal(downloadRecords(env).length, 2, "both downloads are held and asked about");
+  assert.deepEqual(pending(env), [], "no event before the response");
+  await env.release();
+
+  const response = await responded(env, "act-1");
+  await settle();
+  assert.equal(response.prompt.kind, "download");
+  assert.deepEqual(pending(env), [pendingEvent(TAB)]);
+  assert.ok(env.port.posted.indexOf(response) < env.port.posted.indexOf(pending(env)[0]));
+});
+
+test("Stop also ends a held download whose prompt is gone, so held_downloads is empty", async (t) => {
+  const env = await bootDownloads(t);
+  const id = start(env, { referrer: "http://elsewhere.example/" }); // No signal: only the seeded entry names it.
+  await settle();
+  env.chrome.storage.session.data.held_downloads = { [id]: { tab_id: TAB, client: CLIENT, prompt: "gone", event: true } };
+
+  await env.mods.stop.stop();
+  await settle();
+  assert.deepEqual(env.chrome.downloads.calls("cancel"), [id]);
+  assert.deepEqual(held(env), {});
+  assert.deepEqual(done(env), [doneEvent(TAB, "declined")]);
+});
+
+test("a download that starts while the agent is stopped is cancelled, with download_pending and download_done declined, and no prompt", async (t) => {
+  const env = await bootDownloads(t);
+  await attach(env, TAB);
+  assert.equal((await send(env, "act", actType())).ok, true);
+  await env.mods.stop.stop();
+  await flush();
+
+  const result = await heldAfter(env, 1_000, TAB);
+  assert.equal(result.held, false, "the entry went");
+  assert.deepEqual(env.chrome.downloads.calls("pause"), [result.id]);
+  assert.deepEqual(env.chrome.downloads.calls("cancel"), [result.id]);
+  assert.deepEqual(downloadRecords(env), []);
+  assert.deepEqual(held(env), {});
+  assert.deepEqual(pending(env), [pendingEvent(TAB)]);
+  assert.deepEqual(done(env), [doneEvent(TAB, "declined")]);
+});
+
+test("after client_gone the record stays with exited, the item stays paused, no event goes out, and a later Decline cancels it", async (t) => {
+  const env = await bootDownloads(t);
+  await attach(env, TAB);
+  const { id, record } = await heldWithNoCall(env);
+  const posted = env.port.posted.length;
+
+  env.port.deliver(clientGone());
+  await settle();
+  const [after] = downloadRecords(env);
+  assert.equal(after.id, record.id);
+  assert.deepEqual(after.waiters, []);
+  assert.deepEqual(after.show, { ...record.show, exited: true });
+  assert.equal(env.chrome.downloads.items.get(id).paused, true);
+  assert.deepEqual(env.port.posted.slice(posted), [], "no event at client_gone");
+
+  await answer(env, record.id, "decline");
+  await settle();
+  assert.deepEqual(env.chrome.downloads.calls("cancel"), [id]);
+  assert.deepEqual(done(env), [], "a gone client gets no download_done");
+  assert.deepEqual(held(env), {});
+});
+
+test("after a close of the source tab, and after the tab left its set (R17), the record and the entry stay and a later Decline cancels the item", async (t) => {
+  for (const how of ["closed", "left"] as const) {
+    await t.test(how, async (t) => {
+      const env = await bootDownloads(t);
+      await attach(env, TAB);
+      const { id, record } = await heldWithNoCall(env);
+      if (how === "closed") {
+        env.chrome.closeTab(TAB);
+        env.chrome.debugger.closeTarget(TAB);
+      } else {
+        await env.mods.groupLost.dropTab(TAB);
+      }
+      await settle();
+      assert.deepEqual(downloadRecords(env).map(({ id }: any) => id), [record.id]);
+      assert.equal(held(env)[id].tab_id, TAB);
+      assert.equal(env.chrome.downloads.items.get(id).paused, true);
+
+      await answer(env, record.id, "decline");
+      await settle();
+      assert.deepEqual(env.chrome.downloads.calls("cancel"), [id]);
+      assert.deepEqual(held(env), {});
+      assert.deepEqual(done(env), [doneEvent(TAB, "declined")]);
+    });
+  }
+});
+
+test("an item that is gone at the answer gives no error, and the answer still goes out", async (t) => {
+  const env = await bootDownloads(t);
+  await attach(env, TAB);
+  const { id, record } = await heldWithNoCall(env);
+  env.chrome.downloads.items.delete(id); // The person erased it on the downloads page.
+  const errors = (console.error as any).mock.callCount();
+
+  await answer(env, record.id, "decline");
+  await settle();
+  assert.equal((console.error as any).mock.callCount(), errors);
+  assert.deepEqual(results(env).at(-1), promptResult(record.id, { answer: "decline" }));
+  assert.deepEqual(done(env), [doneEvent(TAB, "declined")]);
+  assert.deepEqual(held(env), {});
+});
+
+test("a replaced source tab moves its held_downloads entry, and the answer names the new tab id", async (t) => {
+  const env = await bootDownloads(t);
+  await attach(env, TAB);
+  const { id, record } = await heldWithNoCall(env);
+  const added = env.chrome.discardTab(TAB);
+  await settle();
+  assert.equal(held(env)[id].tab_id, added);
+
+  await answer(env, record.id, "allow");
+  await settle();
+  assert.deepEqual(done(env), [doneEvent(added, "allowed")]);
+});
+
+test("after a worker start and after a port loss the download prompt is still open, and its answer reaches its item (A22, A31)", async (t) => {
+  for (const how of ["worker start", "port loss"] as const) {
+    await t.test(how, async (t) => {
+      const env = await bootDownloads(t);
+      await attach(env, TAB);
+      const { id, record } = await heldWithNoCall(env);
+      if (how === "worker start") await restart(env);
+      else env.port.close("Native host has exited.");
+      await settle();
+      assert.deepEqual(downloadRecords(env).map(({ id }: any) => id), [record.id]);
+      assert.equal(held(env)[id].prompt, record.id);
+
+      await answer(env, record.id, "decline");
+      await settle();
+      assert.deepEqual(env.chrome.downloads.calls("cancel"), [id]);
+      assert.deepEqual(held(env), {});
+      assert.deepEqual(downloadRecords(env), []);
+    });
+  }
+});
+
+test("a page that starts more than HELD_MAX downloads gets each one past the bound cancelled with no prompt and no event", async (t) => {
+  const env = await bootDownloads(t);
+  await attach(env, TAB);
+  const ids: number[] = [];
+  for (let n = 0; n <= HELD_MAX; n++) {
+    const url = `http://127.0.0.1:8765/download?name=many-${n}.txt`;
+    willBegin(env, TAB, url, `many-${n}.txt`);
+    ids.push(start(env, { url, finalUrl: url }));
+    await settle();
+  }
+  assert.equal(Object.keys(held(env)).length, HELD_MAX);
+  assert.equal(downloadRecords(env).length, HELD_MAX);
+  assert.equal(pending(env).length, HELD_MAX);
+  assert.deepEqual(env.chrome.downloads.calls("cancel"), [ids.at(-1)]);
+  assert.deepEqual(env.chrome.downloads.calls("erase"), [ids.at(-1)]);
+});
+

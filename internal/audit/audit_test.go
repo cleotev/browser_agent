@@ -18,6 +18,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/cleotev/browser_agent/internal/policy"
 	"github.com/cleotev/browser_agent/internal/proto"
 )
 
@@ -227,6 +228,43 @@ func TestEndLineKeys(t *testing.T) {
 	}
 }
 
+// TestEndPolicyKeys: the six policy keys come after cdp. A count that is set goes
+// out also when it is 0, and a line with none set has none of the six.
+func TestEndPolicyKeys(t *testing.T) {
+	line := End{Head: testHead(EventEnd), Code: string(proto.CodeNoBrowser),
+		Summary: &policy.Summary{User: policy.StatusOK, Organization: policy.StatusNone, UserRules: 6, UserSkipped: 1}}
+	got, _ := encoded(t, line)
+	const want = `"cdp":null,"user_policy":"ok","organization_policy":"none","user_policy_rules":6,` +
+		`"user_policy_skipped":1,"organization_policy_rules":0,"organization_policy_skipped":0}`
+	if !strings.HasSuffix(got, want) {
+		t.Fatalf("got %s\nwant the end %s", got, want)
+	}
+	got, _ = encoded(t, End{Head: testHead(EventEnd), Code: CodeOK})
+	if strings.Contains(got, "policy") {
+		t.Fatalf("a line with no policy value has a policy key: %s", got)
+	}
+}
+
+// TestEndPromptKeys: the five prompt keys come after cdp and before the policy
+// keys, in the order of spec 17.4 (Audit), and a line with no value has none.
+func TestEndPromptKeys(t *testing.T) {
+	line := End{Head: testHead(EventEnd), Code: CodeOK, CDP: []string{},
+		Rules: []string{proto.RuleSite, proto.RulePattern}, Source: string(proto.SourceUser), Answer: "once",
+		Joined: true, Site: "127.0.0.1:49555", Summary: &policy.Summary{}}
+	got, _ := encoded(t, line)
+	const want = `"cdp":[],"rules":["site","pattern"],"source":"user","answer":"once","joined":true,` +
+		`"site":"127.0.0.1:49555","user_policy":`
+	if !strings.Contains(got, want) {
+		t.Fatalf("got %s\nwant the part %s", got, want)
+	}
+	_, keys := encoded(t, End{Head: testHead(EventEnd), Code: CodeOK, Rules: []string{}})
+	for _, key := range []string{"rules", "source", "answer", "joined", "site"} {
+		if _, ok := keys[key]; ok {
+			t.Errorf("a line with no prompt has the key %s", key)
+		}
+	}
+}
+
 func TestEndCDPNullStaysNull(t *testing.T) {
 	_, keys := encoded(t, End{Head: testHead(EventEnd), Code: string(proto.CodeNoBrowser)})
 	if got := string(keys["cdp"]); got != "null" {
@@ -433,6 +471,8 @@ func TestCutHugeFields(t *testing.T) {
 		{"100,000 short entries", End{Head: testHead(EventEnd), CDP: ofEntry("Page.navigate")}},
 		{"100,000 empty entries", End{Head: testHead(EventEnd), CDP: ofEntry("")}},
 		{"100,000 escaped entries", End{Head: testHead(EventEnd), CDP: ofEntry("\x01")}},
+		{"prompt texts", End{Head: testHead(EventEnd), Source: huge, Answer: escapes, Site: notText}},
+		{"100,000 rules", End{Head: testHead(EventEnd), Rules: ofEntry("site")}},
 		{"all of an end line", End{Head: all, Code: escapes, Method: notText, CDP: []string{escapes, huge, notText}}},
 		{"all of an end line, nil list", End{Head: all, Code: huge, Method: escapes}},
 		{"all of a start line", Start{Head: all, Args: json.RawMessage(escapes)}},

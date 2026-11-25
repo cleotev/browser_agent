@@ -76,7 +76,8 @@
 # lines that the run added to the server log, windows.ax, and late.ax.
 #
 # A dry run (--dry-run, or GATE_DRY_RUN=1 with no argument) prints the PREREQ lines, the
-# CALLS line of the client, and the STEP lines. It runs no tool and prints no CC3 line.
+# CALLS line of the client, the SEED line of the seed in the step, and the STEP lines. It
+# runs no tool and prints no CC3 line.
 # The list shows <port> and <out> for the values of a run, and a real run adds the last
 # wait of cc2_probe. Bad usage exits 2 with no CC3 line.
 #
@@ -294,7 +295,9 @@ cc3_note() {
 }
 
 # The step. The output folder outlives a run, so the evidence and the image of an earlier
-# run go first.
+# run go first. The run has no record, so the seed of the site answers runs on the Chrome
+# of the step (cc1_seed --pid, #264), before the mark of the server log. It answers for the
+# localhost frame of frame_top.html too.
 cc3_run() {
   local log=$LBA_GATE_OUT/server.log at line rc=0
   CC3_DIR=${LBA_GATE_OUT:?}/cc3
@@ -303,6 +306,7 @@ cc3_run() {
   mkdir -- "$CC3_DIR"
   cc2_start Default
   cc1_ready
+  cc1_seed --pid
   at=$(cc3_size "$log")
   cc2_probe "$CC3_CLIENT" "$(cc3_list)" --client-name "$CC3_CLIENT"
   cc3_reply "$CC3_POPUP_STEP"
@@ -326,7 +330,10 @@ cc3_run() {
 }
 
 cc3_steps() {
-  [ "$M1_DRY" = 0 ] || cc3_calls
+  if [ "$M1_DRY" = 1 ]; then
+    cc3_calls
+    cc1_seed --pid # The SEED line of the seed in cc3_run.
+  fi
   m1_step CC3 "An act types into the field of a frame from another site, a popup and a new tab that an act opens join the agent tab set, and a tab that a late click opens leaves the agent group" cc3_run
 }
 

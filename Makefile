@@ -5,7 +5,8 @@ EXT_STAMP := extension/node_modules/.stamp
 
 .PHONY: build test vet gate-tools gate-awake gate-preflight gate-lba gate-run-tools \
 	acceptance-chrome acceptance-lifecycle investigate-tool investigate investigate-m2 toolsize \
-	acceptance-m2 acceptance-m2-lifecycle
+	acceptance-m2 acceptance-m2-lifecycle test-fast acceptance-m22 acceptance-m22-lifecycle \
+	investigate-m22
 
 # Each target installs through a sub-make and runs tsc, so two targets under -j
 # would empty node_modules and write dist/ under each other.
@@ -30,6 +31,56 @@ else
 	@echo "skip: extension/package.json not found, no npm test"
 endif
 
+# The unit tests of internal/ and of the extension, for the work on one issue (#242). It
+# leaves out cmd/lba, test/, and the gate tools, so it does not stand in for test. The
+# daemon tests that need a host link have the tag, so internal/ runs with and without it.
+# After the install (npm ci empties node_modules), the Go parts run one after the other,
+# at the same time as the extension part (#344). With all three parts at the same time,
+# extension/test/core.test.ts:720 (#310) failed in 4 of 9 runs. Each part writes its own
+# log, and the logs print whole at the end, in the order of the parts, so no lines mix.
+# All parts run to the end, and the recipe exits with the status of the first part that
+# failed, or 1 if a part did not report. A background job of sh ignores SIGINT, so each
+# lane runs in its own process group (set -m), and on INT or TERM the recipe sends TERM to
+# both groups before it exits.
+FAST_GO := 'go test -count=1 ./internal/...' 'go test -count=1 -tags lbatest ./internal/...'
+FAST_EXT :=
+ifneq ($(EXT_PRESENT),)
+FAST_EXT := 'cd extension && npm test'
+endif
+
+test-fast:
+ifneq ($(EXT_PRESENT),)
+	@$(MAKE) -s --no-print-directory $(EXT_STAMP)
+else
+	@echo "skip: extension/package.json not found, no npm test"
+endif
+	@logs=$$(mktemp -d) || exit 1; trap 'rm -rf "$$logs"' EXIT; pids=; \
+	stop() { [ -z "$$pids" ] || kill -TERM -- $$pids 2>/dev/null; wait; exit $$1; }; \
+	trap 'stop 130' INT; trap 'stop 143' TERM; \
+	lane() { \
+		id=$$1; shift; n=0; \
+		for part in "$$@"; do \
+			n=$$((n + 1)); log="$$logs/$$id.$$n"; \
+			(echo "$$part"; eval "$$part") > "$$log" 2>&1; s=$$?; \
+			[ "$$s" -eq 0 ] || echo "test-fast: $$part failed with status $$s" >> "$$log"; \
+			echo "$$s" > "$$log.rc"; \
+		done; \
+	}; \
+	set -m; \
+	lane 1 $(FAST_GO) < /dev/null & pids="-$$!"; \
+	lane 2 $(FAST_EXT) < /dev/null & pids="$$pids -$$!"; \
+	set +m; wait; pids=; \
+	rc=0; got=0; set -- $(FAST_GO) $(FAST_EXT); \
+	for log in "$$logs"/*.rc; do \
+		[ -e "$$log" ] || continue; got=$$((got + 1)); \
+		cat "$${log%.rc}"; s=$$(cat "$$log"); \
+		[ "$$s" -eq 0 ] || [ "$$rc" -ne 0 ] || rc=$$s; \
+	done; \
+	if [ "$$got" -ne $$# ]; then \
+		echo "test-fast: $$(($$# - got)) of $$# parts did not report"; [ "$$rc" -ne 0 ] || rc=1; \
+	fi; \
+	exit $$rc
+
 vet:
 	go vet ./...
 	go vet -tags lbatest ./...
@@ -41,6 +92,7 @@ gate-tools:
 	mkdir -p "$(GATE_BIN)"
 	swiftc -O -o "$(GATE_BIN)/uidrive" test/gate/uidrive/main.swift
 	go build -tags lbatest -o "$(GATE_BIN)/scratch" ./test/gate/scratch/cmd/scratch
+	go build -tags lbatest -o "$(GATE_BIN)/gaterun" ./test/gate/gaterun
 
 # Each live gate target holds the display awake until this make ends, so the screen does
 # not lock in the run (issue 91). A target runs its recipe once for each make, so one
@@ -96,6 +148,12 @@ investigate: gate-awake gate-preflight gate-run-tools investigate-tool
 investigate-m2: gate-awake gate-preflight gate-run-tools
 	M1_BIN="$(GATE_BIN)" test/investigate/m2/run.sh $(if $(filter 1,$(GATE_DRY_RUN)),--dry-run)
 
+# The M2.2 investigation of #244: the rows J1 to J12 of test/investigate/m22, on scratch
+# Chromes. It is not part of test. It reads GATE_DRY_RUN as investigate does, so a dry
+# preflight never leads to a real run.
+investigate-m22: gate-awake gate-preflight gate-run-tools
+	M1_BIN="$(GATE_BIN)" test/investigate/m22/run.sh $(if $(filter 1,$(GATE_DRY_RUN)),--dry-run)
+
 # G1 of M2.1 (#146): the rows of m2_chrome.sh, then the chain scripts CC1, CC2, CC3, and
 # CC6. It starts scratch Chromes, so it is not part of test. The preflight comes first
 # after the hold. Row UC32 runs investigate toolsize. It reads GATE_DRY_RUN as investigate
@@ -107,6 +165,18 @@ acceptance-m2: gate-awake gate-preflight gate-run-tools investigate-tool
 # CC5, and CC7. It starts scratch Chromes, so it is not part of test.
 acceptance-m2-lifecycle: gate-awake gate-run-tools
 	M1_BIN="$(GATE_BIN)" test/acceptance/m2_lifecycle.sh $(if $(filter 1,$(GATE_DRY_RUN)),--dry-run)
+
+# G1 of M2.2 (#242): gaterun runs the rows of step g1 from the table folder
+# test/acceptance/m22/rows. It starts scratch Chromes, so it is not part of test. The
+# preflight comes first after the hold. It reads GATE_DRY_RUN as investigate does, so a dry
+# preflight never leads to a real run.
+acceptance-m22: gate-awake gate-preflight gate-run-tools
+	"$(GATE_BIN)/gaterun" run --table test/acceptance/m22/rows --step g1 --bin "$(GATE_BIN)" $(if $(filter 1,$(GATE_DRY_RUN)),--dry-run)
+
+# G2 of M2.2 (#242), after G1: the rows of step g2 from the same folder. It starts scratch
+# Chromes, so it is not part of test.
+acceptance-m22-lifecycle: gate-awake gate-run-tools
+	"$(GATE_BIN)/gaterun" run --table test/acceptance/m22/rows --step g2 --bin "$(GATE_BIN)" $(if $(filter 1,$(GATE_DRY_RUN)),--dry-run)
 
 # No Chrome and no swiftc.
 toolsize: investigate-tool gate-lba

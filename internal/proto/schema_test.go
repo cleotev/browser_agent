@@ -453,7 +453,7 @@ func TestErrorSourcesMatchSchema(t *testing.T) {
 func TestEventNamesMatchSchema(t *testing.T) {
 	sameSet(t, "event names", formConsts(t, TypeEvent, "name"), []string{
 		EventHello, EventClientGone, EventBindResult, EventBindPick, EventDebuggerDetached, EventGroupLost,
-		EventCaptchaDetected, EventUserDone, EventDownloadPending, EventDownloadDone,
+		EventCaptchaDetected, EventUserDone, EventDownloadPending, EventDownloadDone, EventPromptResult,
 	})
 }
 
@@ -483,7 +483,16 @@ func TestReasonAndAnswerEnumsMatchSchema(t *testing.T) {
 			answers = append(answers, enumStrings(t, p.Enum)...)
 		}
 	}
-	sameSet(t, "answer", answers, []string{AnswerConfirmed, AnswerDeclined, AnswerAllowed})
+	sameSet(t, "answer", answers, []string{
+		AnswerConfirmed, AnswerDeclined, AnswerAllowed, AnswerAllow, AnswerDecline, AnswerStopped,
+	})
+	if got, want := promptKinds, schemaEnum(t, "prompt_kind"); !slices.Equal(got, want) {
+		t.Errorf("promptKinds:\ngot  %v\nwant %v", got, want)
+	}
+	if got, want := promptRules, schemaEnum(t, "prompt_rule"); !slices.Equal(got, want) {
+		t.Errorf("promptRules:\ngot  %v\nwant %v", got, want)
+	}
+	sameSet(t, "prompt choice", schemaEnum(t, "prompt_choice"), []string{ChoiceOnce, ChoiceSession, ChoiceAlways})
 }
 
 func TestEnvelopeFieldsMatchSchema(t *testing.T) {
@@ -541,8 +550,8 @@ func TestValidFixturesUseProtocolVersion(t *testing.T) {
 	}
 }
 
-// TestSchemaLimits checks the edges of the limits that spec 17.3 sets on refs,
-// frames, states, items, labels, and v.
+// TestSchemaLimits checks the edges of the limits that spec 17.3 and 17.4 set on
+// refs, frames, states, items, labels, match texts, and v.
 func TestSchemaLimits(t *testing.T) {
 	item := func(key string, value any) map[string]any {
 		m := map[string]any{"ref": "e1", "role": "button", "name": "Press me"}
@@ -566,6 +575,17 @@ func TestSchemaLimits(t *testing.T) {
 	}
 	groupLost := func(v int) map[string]any {
 		return map[string]any{"v": v, "type": TypeEvent, "name": EventGroupLost, "client": "<pid>", "tab_ids": []int{12, 13}}
+	}
+	setTabMode := func(match string) map[string]any {
+		return map[string]any{
+			"v": ProtocolVersion, "id": "<uuid>", "type": TypeControl, "name": ControlSetTabMode,
+			"args": map[string]any{"tab_id": 12, "mode": "ask_each", "reason": "injection", "match": match},
+		}
+	}
+	pageMatch := func(match string) map[string]any {
+		m := page(0)
+		m["injection_match"] = match
+		return m
 	}
 	const smile = "\U0001F600"
 	tests := []struct {
@@ -594,7 +614,13 @@ func TestSchemaLimits(t *testing.T) {
 		{"label 41", "event_bind_pick", bindPick(strings.Repeat("a", 41)), false},
 		{"label 40 emoji", "event_bind_pick", bindPick(strings.Repeat(smile, 40)), true},
 		{"label 41 emoji", "event_bind_pick", bindPick(strings.Repeat(smile, 41)), false},
+		{"match empty", "control_set_tab_mode", setTabMode(""), false},
+		{"match 200 emoji", "control_set_tab_mode", setTabMode(strings.Repeat(smile, 200)), true},
+		{"match 201 emoji", "control_set_tab_mode", setTabMode(strings.Repeat(smile, 201)), false},
+		{"injection_match 200 emoji", "page", pageMatch(strings.Repeat(smile, 200)), true},
+		{"injection_match 201 emoji", "page", pageMatch(strings.Repeat(smile, 201)), false},
 		{"v 1", "event_group_lost", groupLost(1), false},
+		{"v previous", "event_group_lost", groupLost(ProtocolVersion - 1), false},
 		{"v current", "event_group_lost", groupLost(ProtocolVersion), true},
 		{"v later", "event_group_lost", groupLost(ProtocolVersion + 1), true},
 	}

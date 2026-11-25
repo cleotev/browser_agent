@@ -39,11 +39,21 @@ type outcome struct {
 	end ending
 }
 
+// pendingReq is one entry of link.pending. wait is the prompt wait of the send that
+// made the request, or nil: onResponse gives it a response with prompt before the
+// channel send (see promptHook).
+type pendingReq struct {
+	ch   chan outcome
+	wait *promptKey
+}
+
 // Reply is the end of a call. Envelope is a response: the one from the extension,
 // with its CDP list never nil, or a refusal from the daemon, with a nil list, or
 // with the list of a held answer if the link closed during the hold. Browser is the
 // browser that the call went to or chose, also for a blocked tab. It is nil if the
-// call chose no browser, or if the link closed. Its Name and ChromeVersion can be "".
+// call chose no browser, or if the link of a send that the choice routed closed. A
+// later send of a call names its pin when that link closed (pinOf). Its Name and
+// ChromeVersion can be "".
 type Reply struct {
 	Envelope proto.Envelope
 	Browser  *Browser
@@ -78,6 +88,13 @@ func (d *Daemon) callTab(ctx context.Context, tab int, tool string, args any) Re
 	return d.request(ctx, tool, args, d.pickTab(tab))
 }
 
+// callTabInner is callTab for an inner request of the daemon, such as secret_site.
+// It has inner true at the root of its envelope, so the panel log of the extension
+// shows no row for it (spec 17.4, Secrets, item 3).
+func (d *Daemon) callTabInner(ctx context.Context, tab int, tool string, args any) Reply {
+	return d.requestWith(ctx, tool, args, d.pickTab(tab), true)
+}
+
 // pickTab returns the find function of route for a call on tab. Tab ids have meaning
 // only inside a link, so the blocked set is read after the pick. A refused pick uses
 // up no block, and a block on another link does not apply. A call cancelled during
@@ -100,10 +117,19 @@ func (d *Daemon) pickTab(tab int) linkFinder {
 
 // request builds a tool request and sends it with route.
 func (d *Daemon) request(ctx context.Context, tool string, args any, find linkFinder) Reply {
+	return d.requestWith(ctx, tool, args, find, false)
+}
+
+// requestWith is request with inner: true at the root of the envelope if inner is
+// set, and no inner key if not.
+func (d *Daemon) requestWith(ctx context.Context, tool string, args any, find linkFinder, inner bool) Reply {
 	id := newID()
 	e, err := proto.NewRequest(id, tool, args)
 	if err != nil {
 		return refused(id, badArgs(err))
+	}
+	if inner {
+		e.Inner = new(true)
 	}
 	return d.route(ctx, e, find)
 }
@@ -171,6 +197,11 @@ func (d *Daemon) route(ctx context.Context, e proto.Envelope, find linkFinder) R
 		}
 		r := refused(e.ID, why)
 		r.Envelope.CDP = env.CDP // A link that closed first gives nil.
+		// A later send of a call names its pin, the browser that the call is bound to
+		// (spec 17.4, The wait, item 7). A first send names none (17.1, Failure form).
+		if pinOf(ctx) == l {
+			r.Browser = d.browserOf(l)
+		}
 		return r
 	case timedOut:
 		return Reply{Envelope: proto.NewResponseError(e.ID, waitEnded()), Browser: d.browserOf(l)}
@@ -199,7 +230,7 @@ func (d *Daemon) roundTrip(ctx context.Context, l *link, id string, m sealed) (p
 		d.mu.Unlock()
 		return proto.Envelope{}, closed
 	}
-	l.pending[id] = ch
+	addPendingLocked(ctx, l, id, ch)
 	d.mu.Unlock()
 
 	l.enqueue(ctx, m) // A failure ends in the select: closeLink answers ch.
@@ -215,6 +246,17 @@ func (d *Daemon) roundTrip(ctx context.Context, l *link, id string, m sealed) (p
 		}
 		return proto.Envelope{}, cancelled
 	}
+}
+
+// addPendingLocked puts the entry of request id on l, an open link, with the wait of
+// the send on ctx. A wait with no pin yet takes l, before the request leaves, so each
+// later send of the wait goes to l (spec 17.4, The wait, item 7).
+func addPendingLocked(ctx context.Context, l *link, id string, ch chan outcome) {
+	w := promptHook(ctx)
+	if w != nil && w.pin == nil {
+		w.pin = l
+	}
+	l.pending[id] = pendingReq{ch: ch, wait: w}
 }
 
 // tabLost reports an answer that a quit can cause. That Chrome closes the tabs before

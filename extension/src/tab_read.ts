@@ -4,7 +4,7 @@ import { tabFailure, tabGone } from "./cdp_errors.js";
 import { ToolError, unknownTabError } from "./dispatch.js";
 import { ownerOf } from "./store.js";
 
-interface PageHeader {
+export interface PageHeader {
   untrusted: true;
   url: string;
   title: string;
@@ -34,11 +34,15 @@ export async function readTab(tabId: number): Promise<chrome.tabs.Tab> {
   }
 }
 
-// The end of a tool. The tab can leave the set during the call, and every returned
-// id is in the set.
-export async function loadedPage(client: string, tabId: number, requested?: string): Promise<PageHeader> {
+// The tab at the end of a tool. The tab can leave the set during the call, and every
+// returned id is in the set.
+export async function ownedTab(client: string, tabId: number): Promise<chrome.tabs.Tab> {
   if ((await ownerOf(tabId)) !== client) throw new ToolError(unknownTabError(tabId));
-  return pageHeader(await readTab(tabId), requested);
+  return readTab(tabId);
+}
+
+export async function loadedPage(client: string, tabId: number, requested?: string): Promise<PageHeader> {
+  return pageHeader(await ownedTab(client, tabId), requested);
 }
 
 // The set gives the ids, because `Tab.id` is optional. A tab that is gone is

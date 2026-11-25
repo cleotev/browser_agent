@@ -4,10 +4,11 @@
 // tab that is not in front is from general knowledge, and gate G1 runs it live.
 
 import { withCall } from "../cdp.js";
+import { landedPage } from "../checks/pipeline.js";
 import type { ToolHandler } from "../dispatch.js";
 import { RETRY_FIX, ToolError } from "../dispatch.js";
+import { checkShot } from "../secrets.js";
 import { keepShot, stateOf, topLoaderId } from "../tab_state.js";
-import { loadedPage } from "../tab_read.js";
 
 const DEFAULT_MAX_WIDTH = 1280;
 
@@ -51,8 +52,15 @@ function viewportOf({ cssVisualViewport: css = {}, visualViewport }: LayoutMetri
 
 // Chrome makes the image round(clip size × dpr × clip scale) pixels (review notes F3,
 // from the Chromium 157 source), so the clip scale s / dpr gives the CSS size times s.
-// The daemon checks the range of `max_width`.
-export const screenshot: ToolHandler = (call) =>
+// The daemon checks the range of `max_width`. While a mask of the tab holds, the call returns
+// secret_visible before withCall, so no command goes out and nothing attaches (spec 17.4,
+// Secrets, items 10 and 12).
+export const screenshot: ToolHandler = async (call) => {
+  await checkShot(call.args.tab_id as number);
+  return capture(call);
+};
+
+const capture: ToolHandler = (call) =>
   withCall(call, async (session) => {
     const tabId = call.args.tab_id as number;
     const maxWidth = (call.args.max_width as number | undefined) ?? DEFAULT_MAX_WIDTH;
@@ -72,7 +80,7 @@ export const screenshot: ToolHandler = (call) =>
     if (typeof data !== "string" || data === "") throw noAnswer("image");
     const width = Math.round(view.width * scale);
     const height = Math.round(view.height * scale);
-    const page = await loadedPage(call.client, tabId);
+    const page = await landedPage(call, tabId);
     keepShot(tabId, link, { scale, width, height, loaderId });
     return { tab_id: tabId, page, result: { width, height, data } };
   });

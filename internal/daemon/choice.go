@@ -51,8 +51,11 @@ func (d *Daemon) view() view {
 
 // pick returns the link for a call, or its refusal. A refusal can also return the
 // link that it names (see decide), so test the refusal first. settle returns a
-// mismatch as the refusal.
+// mismatch as the refusal. A send with a pin on ctx gets its pin (pinned).
 func (d *Daemon) pick(ctx context.Context) (*link, *proto.Error) {
+	if l := pinOf(ctx); l != nil {
+		return d.pinned(ctx, l)
+	}
 	v, refusal := d.settle(ctx)
 	if refusal != nil {
 		return nil, refusal
@@ -120,6 +123,29 @@ func decide(v view, byDir, byID lookup, text refusals) (*link, *proto.Error) {
 		return chosen.l, new(asleep())
 	}
 	return chosen.l, nil
+}
+
+// pinned returns l, the link of the first send of a call, for a later send of that
+// call (rule R1; spec 17.4, The wait, item 7). No browser choice runs and no other
+// link counts, so a choice that moved, a second browser, or a newer link of the same
+// browser gets nothing. The rules of the choice that hold for l itself stay. A closed
+// l passes: roundTrip ends the send at once as closed, and route then gives no_browser
+// that names l. An open l with the mismatch mark gets that refusal, as newestLink
+// gives it, and an asleep l gets the refusal of decide with l.
+func (d *Daemon) pinned(ctx context.Context, l *link) (*link, *proto.Error) {
+	if ctx.Err() != nil || d.ctx.Err() != nil {
+		return nil, new(callCancelled())
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	switch {
+	case l.pending == nil:
+	case l.mismatch != nil:
+		return nil, new(*l.mismatch)
+	case l.asleepLocked():
+		return l, new(asleep())
+	}
+	return l, nil
 }
 
 // chosen returns the connected browser whose pairing record has directory dir.

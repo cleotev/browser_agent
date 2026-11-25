@@ -14,6 +14,9 @@
 # server.log and <list>.audit for the audit log of the daemon. The file locked in
 # $M1STUB_DIR makes uidrive check read a locked screen, with any mode.
 # setup writes the Preferences of the profile that --profile names, by default Default.
+# As gaterun, it prints the lines of the verb seed for its flags, as a seed that answered
+# each prompt, and calls no other tool. The mode seed-fail makes it print FAIL seed and
+# exit 1.
 set -eu
 
 dir=$M1STUB_DIR
@@ -188,7 +191,10 @@ case ${0##*/} in
         case "$mode $*" in 'quit-fail '*Quit*) exit 1 ;; esac
         case $* in *Cancel*) : > "$dir/cancel-pressed" ;; esac
         case $* in *cc1-ui:*) : > "$dir/uc8-press" ;; esac
-        if [ -e "$dir/uc8-press" ]; then
+        # The click of the site prompt of UC16 comes after UC8, and it is none of its presses.
+        of_uc8=1
+        case $* in *'Always allow'*) of_uc8=0 ;; esac
+        if [ -e "$dir/uc8-press" ] && [ "$of_uc8" = 1 ]; then
           case $mode in
             ui-many) exit 5 ;;
             ui-none) exit 4 ;;
@@ -222,11 +228,18 @@ case ${0##*/} in
         ;;
       list)
         # A dark tree, as when the screen locked on G3 of 2026-11-07: the application
-        # and its menu bar. A full list gives one row, and a select finds no match.
+        # and its menu bar. A full list gives one row, and a select finds no match. The mode
+        # is for the reads of the rows, so the look of cc2_click for a prompt button still
+        # finds it, as the click-on of that button does here.
         if [ "$mode" = dark ]; then
-          [ "$#" = 2 ] || { echo 'uidrive: no match in 2 nodes' >&2; exit 4; }
-          echo '[0] role=AXApplication depth=0 AXTitle="Chrome"'
-          exit 0
+          case $* in
+            *'--name Confirm' | *'--name Decline' | *'--name Always allow') ;;
+            *)
+              [ "$#" = 2 ] || { echo 'uidrive: no match in 2 nodes' >&2; exit 4; }
+              echo '[0] role=AXApplication depth=0 AXTitle="Chrome"'
+              exit 0
+              ;;
+          esac
         fi
         # The prompt opens late, so the first look in a real run finds no button.
         case $* in *Decline*) [ "$(next decline-list)" != 1 ] || exit 4 ;; esac
@@ -354,5 +367,29 @@ case ${0##*/} in
   go)
     log "go $*"
     cat "$dir/canned/go.txt"
+    ;;
+  gaterun) # gaterun seed --bin <dir> --port <n> [--pid <pid>] [--profile <name>] [--site <url>]...
+    log "gaterun $*"
+    if [ "$mode" = seed-fail ]; then
+      echo 'FAIL seed: the stub fails'
+      exit 1
+    fi
+    port= pid= sites=
+    while [ "$#" -gt 0 ]; do
+      case $1 in
+        --port) port=$2 ;;
+        --pid) pid=$2 ;;
+        --site)
+          host=${2#*://}
+          sites="$sites ${host%%/*}"
+          ;;
+      esac
+      shift
+    done
+    echo 'PASS gate binaries'
+    if [ -n "$pid" ]; then echo "NOTE seed: uses Chrome $pid"; else echo 'NOTE seed: started scratch Chrome 1999999'; fi
+    for host in 127.0.0.1 localhost '[::1]'; do echo "SEED $host:$port answered"; done
+    for host in $sites; do echo "SEED $host answered"; done
+    [ -n "$pid" ] || echo 'NOTE seed: stopped scratch Chrome 1999999'
     ;;
 esac

@@ -188,9 +188,9 @@ func TestPingIDsHaveLinkPrefix(t *testing.T) {
 func (h *testDaemon) endInner(t *testing.T, f *fakeHost) {
 	t.Helper()
 	h.mu.Lock()
-	for id, ch := range f.l.pending {
+	for id, p := range f.l.pending {
 		delete(f.l.pending, id)
-		ch <- outcome{end: timedOut}
+		p.ch <- outcome{end: timedOut}
 	}
 	h.mu.Unlock()
 	waitUntil(t, "no open inner request", func() bool {

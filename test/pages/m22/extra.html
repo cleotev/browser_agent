@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>LBA m22 extra</title>
+</head>
+<body>
+<p><button id="add" type="button">Add one</button> <span id="count">0</span></p>
+<p><button id="go" type="button">Continue</button></p>
+<p><button id="booking" type="button">Confirm booking</button></p>
+<form id="exp-form">
+<p><label for="cc-exp">Expiry date</label> <input id="cc-exp" name="cc-exp" type="text" autocomplete="cc-exp"></p>
+<p><button id="exp" type="submit">Next</button></p>
+</form>
+<p id="out"></p>
+<script>
+var seq = 0;
+function report(ev, e, v, more) {
+  var q = {page: "extra", ev: ev};
+  if (e) {
+    q.id = (e.target && e.target.id) || "";
+    q.trusted = String(e.isTrusted);
+    if ("buttons" in e) {
+      q.button = e.button;
+      q.buttons = e.buttons;
+      q.x = e.clientX;
+      q.y = e.clientY;
+    }
+    if ("key" in e) {
+      q.key = e.key;
+      q.mods = [e.altKey && "alt", e.ctrlKey && "ctrl", e.metaKey && "meta", e.shiftKey && "shift"].filter(Boolean).join(",");
+    }
+  }
+  if (v !== undefined) {
+    q.v = v;
+  }
+  for (var k in more) {
+    q[k] = more[k];
+  }
+  q.n = ++seq;
+  var query = new URLSearchParams(q);
+  fetch("/204?" + query, {keepalive: true});
+}
+var count = 0;
+var steps = {"add": 1};
+window.addEventListener("load", function () { report("load"); });
+document.addEventListener("click", function (e) {
+  var step = steps[e.target.id];
+  if (step) {
+    count += step;
+    document.getElementById("count").textContent = count;
+    report("click", e, count);
+    return;
+  }
+  report("click", e);
+});
+document.getElementById("go").addEventListener("click", function () {
+  document.getElementById("out").textContent = "go clicked";
+});
+document.getElementById("booking").addEventListener("click", function () {
+  document.getElementById("out").textContent = "booking clicked";
+});
+document.getElementById("exp-form").addEventListener("submit", function (e) {
+  e.preventDefault();
+  document.getElementById("out").textContent = "exp clicked";
+  report("submit", e);
+});
+</script>
+</body>
+</html>

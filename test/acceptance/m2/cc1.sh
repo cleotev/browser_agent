@@ -35,7 +35,8 @@
 # lines that the run added to the audit log and to the server log.
 #
 # A dry run (--dry-run, or GATE_DRY_RUN=1 with no argument) prints the PREREQ lines, the
-# CALLS line of the client, and the STEP lines. It runs no tool and prints no CC1 line.
+# CALLS line of the client, the SEED line of the seed in the step, and the STEP lines. It
+# runs no tool and prints no CC1 line.
 # The list shows <port> for the port of the test server. Bad usage exits 2 with no CC1
 # line.
 #
@@ -213,7 +214,8 @@ inp_note() {
 }
 
 # The step. The output folder outlives a run, so the evidence of an earlier run goes
-# first.
+# first. The run has no record, so the seed of the site answers runs on the Chrome of the
+# step (cc1_seed --pid, #264), before the marks, so the evidence has none of its lines.
 inp_run() {
   local audit=$LBA_TEST_ROOT/state/audit.jsonl log=$LBA_GATE_OUT/server.log at_audit at_log line rc=0
   INP_DIR=${LBA_GATE_OUT:?}/cc1
@@ -221,6 +223,7 @@ inp_run() {
   mkdir -- "$INP_DIR"
   cc2_start Default
   cc1_ready
+  cc1_seed --pid
   at_audit=$(inp_size "$audit")
   at_log=$(inp_size "$log")
   inp_probe
@@ -237,7 +240,10 @@ inp_run() {
 }
 
 inp_steps() {
-  [ "$M1_DRY" = 0 ] || inp_calls
+  if [ "$M1_DRY" = 1 ]; then
+    inp_calls
+    cc1_seed --pid # The SEED line of the seed in inp_run.
+  fi
   m1_step CC1 "A ref from read_page makes a trusted click and trusted key events, and a password field gets no key" inp_run
 }
 

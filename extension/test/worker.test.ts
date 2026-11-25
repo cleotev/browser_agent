@@ -109,7 +109,9 @@ test("at worker start the sets and groups are clear, no debugger stays, and the 
 });
 
 test("a start that changes no storage still paints over a stale badge", async (t) => {
-  const chrome = fakeChrome({ storage: { session: { gone: [] } } });
+  // category_state holds what a start writes (#262), so the start changes no storage.
+  const category_state = { financial: "ask", adult: "ask", piracy: "ask" };
+  const chrome = fakeChrome({ storage: { session: { gone: [], category_state } } });
   chrome.action.text = "ON";
   await bootWorker(t, { chrome });
   assert.equal(chrome.storage.session.writes, 2, "a set with no change, and the shortcut of Stop");
@@ -222,7 +224,10 @@ test("all listeners exist before any await", async (t) => {
     tabsOnRemoved: 1,
     tabsOnUpdated: 1,
     tabsOnCreated: 1,
+    tabsOnReplaced: 1,
     navigationTarget: 1,
+    navigationCommitted: 1,
+    navigationError: 1,
     groupOnRemoved: 1,
     storageOnChanged: 1,
     windowsOnRemoved: 1,
@@ -230,6 +235,8 @@ test("all listeners exist before any await", async (t) => {
     onMessage: 1,
     menuOnClicked: 1,
     onCommand: 1,
+    downloadsOnCreated: 1,
+    downloadsOnChanged: 1,
   });
 });
 
@@ -266,4 +273,48 @@ test("dist modules have relative imports that exist and no top-level await", () 
     assert.deepEqual(topLevel.filter((line) => /\bawait\b/.test(line)), [], `${file}: top-level await`);
   }
   assert.ok(imports >= 4, "the scan found the imports of worker.js");
+});
+
+// The prompt core (#249) adds no storage key: #241 added each key of spec 17.4, Storage,
+// once (plan 7.1, measure 3). Its end of a closed tab comes through the onTabDropped hook,
+// so the tabs.onRemoved listener of worker.ts keeps the four lines of #251, with the window
+// check of #262 after dropSafety.
+test("the prompt core adds no storage key and no line to the tabs.onRemoved listener", async () => {
+  const { STORAGE_KEYS } = await import("../dist/store.js");
+  assert.deepEqual(Object.values(STORAGE_KEYS), [
+    "browser_id",
+    "clients",
+    "tab_sets",
+    "gone",
+    "host_error",
+    "groups",
+    "client_colors",
+    "prompts",
+    "prompt_window",
+    "call_ring",
+    "popups",
+    "left_group",
+    "stopped",
+    "shortcut",
+    "dialog_tabs",
+    "site_always",
+    "category_allow",
+    "site_session",
+    "grants",
+    "tab_safety",
+    "declined_targets",
+    "secret_attempts",
+    "held_downloads",
+    "category_state",
+  ]);
+  const worker = readFileSync(join(EXT_DIR, "src", "worker.ts"), "utf8");
+  const listener = /chrome\.tabs\.onRemoved\.addListener\(\(tabId\) => \{\n([\s\S]*?)\n\}\);/.exec(worker);
+  assert.ok(listener, "the listener is there");
+  assert.deepEqual(listener[1].split("\n").map((line) => line.trim()), [
+    "endForTab(tabId, unknownTabError(tabId));",
+    "forgetTab(tabId);",
+    "dropSafety(tabId).catch(console.error);",
+    "routerStep(closeWindowIfDone).catch(console.error);",
+    "dropTab(tabId).catch(console.error);",
+  ]);
 });

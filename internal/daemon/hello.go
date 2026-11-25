@@ -1,7 +1,9 @@
 package daemon
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"slices"
 
 	"github.com/cleotev/browser_agent/internal/launch"
@@ -17,6 +19,7 @@ type helloFields struct {
 	dir      string
 	paired   bool
 	profiles []proto.Profile // Goes out on every form.
+	lists    json.RawMessage // The policy lists, with all six keys. Goes out on every form.
 }
 
 // sendHello sends the daemon hello on l if the host has said hello and the content
@@ -28,6 +31,14 @@ type helloFields struct {
 // workers behind it. A full queue leaves lastHello as it is and sets helloOwed, and
 // the next ping answer sends the content of that time (onPingAnswer). It reads the
 // pairing file and Local State.
+//
+// A hello that is too large with the policy lists drops them one file at a time,
+// the user file first, until it seals (spec 17.4, Policy files, item 7;
+// dropLists has the order and the status). Two files at the limits fit in a
+// hello, so this is for a hello that the other fields make large too, such as a
+// long profile list. A hello that is too large with empty lists is still lost,
+// and then no list drops: the drop would not save it, and it would switch the
+// rules off until the daemon ends, also for a later hello that fits with them.
 func (d *Daemon) sendHello(l *link) {
 	l.helloMu.Lock()
 	defer l.helloMu.Unlock()
@@ -39,7 +50,7 @@ func (d *Daemon) sendHello(l *link) {
 		return
 	}
 	b := d.browserOf(l)
-	m, err := d.seal(helloEnvelope(helloFields{
+	f := helloFields{
 		name:     d.cfg.Identity.Name(),
 		path:     d.cfg.Identity.Path(),
 		known:    b.ID != "",
@@ -47,7 +58,28 @@ func (d *Daemon) sendHello(l *link) {
 		dir:      b.ProfileDirectory,
 		paired:   b.Paired,
 		profiles: profileList(),
-	}))
+		lists:    d.policyNow().lists,
+	}
+	m, err := d.seal(helloEnvelope(f))
+	if errors.Is(err, proto.ErrWriteTooLarge) && d.sealsWithNoList(f) {
+		dropped := false
+		for errors.Is(err, proto.ErrWriteTooLarge) {
+			// The lists are also new if the worker of another link dropped items first.
+			lists, file := d.dropLists(f.lists)
+			if file != "" {
+				dropped = true
+				d.logf("link %d: hello: too large with the policy lists, so the %s lists go out empty", l.seq, file)
+			}
+			if bytes.Equal(lists, f.lists) {
+				break // Only if the counts and the items disagree: no endless loop.
+			}
+			f.lists = lists
+			m, err = d.seal(helloEnvelope(f))
+		}
+		if dropped {
+			d.SendHello() // The other links get the new lists too, once.
+		}
+	}
 	if err != nil {
 		d.logf("link %d: hello: %v", l.seq, err)
 		return
@@ -63,6 +95,14 @@ func (d *Daemon) sendHello(l *link) {
 	l.helloOwed = true
 	d.mu.Unlock()
 	d.logf("link %d: hello: the queue is full, so the hello waits for a ping answer", l.seq)
+}
+
+// sealsWithNoList reports whether the hello of f seals with lists that have no
+// item, so a drop of the policy lists can save it.
+func (d *Daemon) sealsWithNoList(f helloFields) bool {
+	f.lists = noLists
+	_, err := d.seal(helloEnvelope(f))
+	return err == nil
 }
 
 // profileList returns the profiles of Local State, sorted by directory. A failure,
@@ -93,7 +133,7 @@ func helloEnvelope(f helloFields) proto.Envelope {
 		ProtocolVersion: proto.ProtocolVersion,
 		ClientName:      f.name,
 		ClientPath:      &f.path,
-		Lists:           json.RawMessage("{}"),
+		Lists:           f.lists,
 		Profiles:        f.profiles,
 	}
 	if f.known {

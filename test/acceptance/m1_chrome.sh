@@ -7,7 +7,7 @@
 # --dry-run prints the prerequisites and each step, and touches no tool. A real run
 # starts Chrome, and make acceptance-chrome is the way to it.
 #
-# test/investigate/run.sh, test/investigate/m2/run.sh, the chain scripts
+# test/investigate/run.sh, test/investigate/m2/run.sh, test/investigate/m22/run.sh, the chain scripts
 # test/acceptance/m2/cc*.sh, and the M2.1 gate scripts test/acceptance/m2_chrome.sh and
 # m2_lifecycle.sh source this file to use the frame, and each runs its own section. A
 # sourced copy runs no step. A sourcing script can replace m1_at_exit,
@@ -35,6 +35,11 @@
 #           the panel, and the seconds between two reads of the panel. The stub tests
 #           lower them, because a stub takes no time. A live run needs a poll of 1 s or
 #           more, because UC8 waits one poll to reach a later second.
+# M1_PRESS_WAIT
+#           The seconds from the moment a control shows to its click in cc2_click, by
+#           default 0.6. The prompt page takes no press for 500 ms after it builds a prompt
+#           (PRESS_DELAY_MS of extension/src/prompt_view.ts, #249), and gaterun seed waits
+#           600 ms for the same reason. The stub tests set it to 0.
 #
 # The frame must stay small, and it has no knowledge of a step. Bash 3.2: no
 # associative arrays, and no empty arrays under set -u.
@@ -218,6 +223,7 @@ CC2_CHROME='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
 CC2_LAUNCH='{"call":"browser_launch","timeout":"60s"}'
 CC2_STATUS='{"call":"browser_status","timeout":"30s"}'
 CC2_SETTLE=${M1_SETTLE:-3} # Each host needs this time to link to a new daemon.
+CC2_PRESS_WAIT=${M1_PRESS_WAIT:-0.6} # From the moment a control shows to its click (#249).
 CC2_STOP_TRIES=${M1_STOP_TRIES:-50}
 CC2_EXT_ID=
 CC2_PORT=
@@ -343,13 +349,18 @@ cc2_press() {
 # cc2_click <name> [role] clicks one control of role [role], by default AXButton, such as
 # a button of the prompt page, or a radio or a field of the side panel. AXPress on a
 # button of the prompt page returns success and fires no event in the page (issue 58),
-# so a press would leave the prompt open. A click goes through the focus guard. If the
+# so a press would leave the prompt open. The prompt page also takes no press for 500 ms
+# after it builds a prompt (#249), so a click as soon as the button shows would leave the
+# prompt open too. So the click first waits until the control shows, with the retry of
+# cc2_find, and then CC2_PRESS_WAIT more. A click goes through the focus guard. If the
 # guard refuses, the usual cause is another app in front, so the scratch Chrome comes
 # forward once and the guard reads again. A window of this Chrome over the match stays
 # there, and the second refusal fails the step. The second click comes as soon as
 # cc2_activate returns.
 cc2_click() {
   local name=$1 role=${2:-AXButton} rc=0
+  cc2_find list "$name" "$role" > /dev/null 2>> "$LBA_GATE_OUT/uidrive.log" || true
+  sleep "$CC2_PRESS_WAIT"
   cc2_act click-on "$name" "$role" || rc=$?
   if [ "$rc" = 3 ]; then
     cc2_activate || m1_fail "uidrive activate exited with $?"
@@ -556,7 +567,9 @@ cc2_prepare() {
   cc2_server
 }
 
-# T19: a launch with Chrome closed gives a normal Chrome.
+# T19: a launch with Chrome closed gives a normal Chrome. Its navigate is the first call of
+# the run on a page, before the seed after CC1-BIND, so the step answers the site prompt of
+# the test server itself (spec 17.4, Site permission; #264). The answer stays in Default.
 cc2_t19() {
   local line tab='"$tab.tab_id"'
   cc2_probe t19 "$CC2_LAUNCH,$CC2_LAUNCH,{\"call\":\"tab_open\",\"timeout\":\"30s\",\"save\":\"tab\"},\
@@ -564,6 +577,7 @@ cc2_t19() {
 {\"call\":\"page_text\",\"args\":{\"tab_id\":$tab},\"timeout\":\"30s\"}" --profile Default
   cc2_adopt
   cc2_click Confirm
+  cc2_click "Always allow"
   cc2_want_step 1 '.result.started == true' "first call"
   cc2_want_step 2 '.result.started == false' "second call"
   cc2_want_step 5 '.page.text | contains("webdriver: false")' "page_text"
@@ -1022,6 +1036,51 @@ cc1_bind() {
   m1_note "One record for Default. started false"
 }
 
+# cc1_seed [--pid] [--site <url>]... runs gaterun seed (#242), which answers "Always allow"
+# at the site prompt of 127.0.0.1, localhost, and [::1] with the port of the test server,
+# and of each --site, so no later step waits on a site prompt with no person (spec 17.4,
+# Site permission; #264). It is no step, so a record form gets no row. With no --pid no
+# Chrome runs: the verb starts and stops its own scratch Chrome of Default, and its daemon
+# finds that browser by --profile Default, so the record of cc1_bind must exist. A step whose
+# Chrome runs and that has no record, as in a chain script, passes --pid after cc1_ready: the
+# daemon of the verb then has no --profile and takes the one connected browser. The lines of
+# the verb stay in the output. A failed seed fails the step that runs it. Outside a step it
+# prints FAIL seed and ends the run, because each later step would wait on a prompt, but
+# after a lock END still runs, as in m1_step. A dry run prints one SEED line, with <bin>,
+# <port>, and <pid> for the values of a run.
+cc1_seed() {
+  local pid=0 rc=0
+  if [ "${1:-}" = --pid ]; then
+    pid=1
+    shift
+  fi
+  if [ "$M1_DRY" = 1 ]; then
+    if [ "$pid" = 1 ]; then set -- --pid '<pid>' "$@"; else set -- --profile Default "$@"; fi
+    printf 'SEED gaterun seed --bin <bin> --port <port> %s\n' "$*"
+    return 0
+  fi
+  if [ "$pid" = 1 ]; then
+    [ -n "$CC2_PID" ] || m1_fail "gaterun seed with an empty CC2_PID"
+    "$M1_BIN/gaterun" seed --bin "$M1_BIN" --port "$CC2_PORT" --pid "$CC2_PID" "$@" || rc=$?
+    [ "$rc" = 0 ] || m1_fail "gaterun seed exited with $rc, see its lines above"
+    return 0
+  fi
+  if [ "$M1_LOCKED" = 1 ]; then
+    printf 'NOTE seed: not run, the screen locked\n'
+    return 0
+  fi
+  "$M1_BIN/gaterun" seed --bin "$M1_BIN" --port "$CC2_PORT" --profile Default "$@" || rc=$?
+  [ "$rc" != 0 ] || return 0
+  m1_scratch stop || true
+  if m1_locked; then
+    M1_LOCKED=1
+    printf 'FAIL seed: the screen locked\nNOTE seed: gaterun seed exited with %s\n' "$rc"
+    return 0
+  fi
+  printf 'FAIL seed: gaterun seed exited with %s, see its lines above\n' "$rc"
+  exit 1
+}
+
 # T1: tab_open and navigate on the site of the spec. The probe stays, because the
 # label and the badge last as long as the client.
 cc1_t1() {
@@ -1051,7 +1110,7 @@ cc1_t2() {
     and .browser.profile == "Default" and (.browser.label|type) == "string"
     and .browser.chrome_version == $V and (.browser|has("browser_id")|not)
     and .result.extension_version == $E and .result.paired == true
-    and .result.permissions == "loopback only (M2.1)" and .result.group == [] and (has("tab_id")|not)' \
+    and .result.permissions == "site permissions (M2.2)" and .result.group == [] and (has("tab_id")|not)' \
     "browser_status" --arg H "$host" --arg V "$M1_CHROME_VERSION" --arg E "$version"
   cc1_close
   m1_note "chrome_version $M1_CHROME_VERSION equals CFBundleShortVersionString, which stands in for chrome://version. Extension $version"
@@ -1260,11 +1319,16 @@ cc1_uc9() {
   m1_note "B listed only tab $own. Tab $a of A and tab 999999 gave one unknown_tab message, which names no page. A kept tab $a"
 }
 
+# UC16: the closed port is a site of its own, 127.0.0.1:<port>, and the seed cannot answer
+# for it, because its tab_open would fail on that port. So the probe runs in the background,
+# and the step answers the site prompt of the navigate itself (spec 17.4, Site permission;
+# #264). chrome:// and data: have no site key, so they get no prompt.
 cc1_uc16() {
   local port
   port=$(cc1_closed_port)
   cc1_open
-  cc1_once uc16 "$CC1_OPEN,$(cc1_nav "http://127.0.0.1:$port/"),$(cc1_nav chrome://version),$(cc1_nav data:text/html,LBA)" --profile Default
+  cc2_probe uc16 "$CC1_OPEN,$(cc1_nav "http://127.0.0.1:$port/"),$(cc1_nav chrome://version),$(cc1_nav data:text/html,LBA)" --profile Default
+  cc2_click "Always allow"
   cc1_want_once uc16 2 '.code == "navigate_failed" and (.message|contains("net::ERR_CONNECTION_REFUSED")) and (.fix|length > 0)
     and .browser.name == "Google Chrome"' "closed port $port"
   cc1_want_once uc16 3 '.code == "not_attachable" and (.fix|length > 0) and (has("browser")|not)' "chrome://version"
@@ -1346,7 +1410,7 @@ cc1_uc22() {
   cc1_open
   cc1_once uc22 "$CC2_STATUS" --profile Default
   cc1_want_once uc22 1 '.code == null and .browser.name == "Google Chrome" and .browser.host == $H
-    and .result.permissions == "loopback only (M2.1)" and (.result.extension_version|length > 0)' \
+    and .result.permissions == "site permissions (M2.2)" and (.result.extension_version|length > 0)' \
     "browser_status" --arg H "$host"
   cc1_close
   m1_note "A new daemon got the open browser with no wait"
@@ -1354,6 +1418,8 @@ cc1_uc22() {
 
 cc1_steps() {
   m1_step CC1-BIND "A record exists for the steps that name a profile" cc1_bind
+  # T1 opens https://example.com/, a row of A1, so the seed answers for both sites of A1.
+  cc1_seed --site https://example.com/ --site https://iana.org/help/example-domains
   M1_SOFT=1 # Each step below owns its Chrome, so a failed one hides no later one.
   m1_step T1 "tab_open and navigate on example.com show in the group, badge, and panel" cc1_t1
   m1_step T2 "browser_status matches this computer and this Chrome" cc1_t2

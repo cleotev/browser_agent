@@ -3,11 +3,15 @@
 
 import type {
   ActAction,
-  ControlBindPrompt,
-  EventBindResult,
+  Category,
+  ErrorSource,
   EventHelloDaemon,
   Profile,
+  PromptKind,
+  PromptRule,
+  ProtocolError,
 } from "./proto.js";
+import type { Prompts } from "./prompts.js";
 
 export const STORAGE_KEYS = {
   browserId: "browser_id",
@@ -25,6 +29,23 @@ export const STORAGE_KEYS = {
   stopped: "stopped",
   shortcut: "shortcut",
   dialogTabs: "dialog_tabs",
+  // M2.2 (spec 17.4, Storage). siteAlways and categoryAllow are in chrome.storage.local.
+  // The others are in chrome.storage.session. tab_safety.ts reads and writes tabSafety
+  // (#251), and the badge, the panel, and the prompt window read it (#254). grants.ts reads
+  // and writes grants (#249), perm_store.ts reads and writes siteAlways and siteSession
+  // (#252), checks/protected.ts writes declinedTargets (#255) and reads it (#256),
+  // downloads.ts reads and writes heldDownloads (#260), categories.ts reads and writes
+  // categoryAllow and writes categoryState, which the panel reads (#262), and secrets.ts reads
+  // and writes secretAttempts (#259).
+  siteAlways: "site_always",
+  categoryAllow: "category_allow",
+  siteSession: "site_session",
+  grants: "grants",
+  tabSafety: "tab_safety",
+  declinedTargets: "declined_targets",
+  secretAttempts: "secret_attempts",
+  heldDownloads: "held_downloads",
+  categoryState: "category_state",
 } as const;
 
 // What the badge reads, and so the keys whose change repaints it. The other keys
@@ -35,6 +56,7 @@ export const BADGE_KEYS = [
   STORAGE_KEYS.clients,
   STORAGE_KEYS.prompts,
   STORAGE_KEYS.stopped,
+  STORAGE_KEYS.tabSafety, // The `!` of a tab in state user (#254).
 ] as const;
 
 // What the side panel reads, and so the keys whose change repaints it.
@@ -50,6 +72,9 @@ export const PANEL_KEYS = [
   STORAGE_KEYS.stopped,
   STORAGE_KEYS.shortcut,
   STORAGE_KEYS.dialogTabs,
+  STORAGE_KEYS.siteSession, // The block "Sites" (#252), with site_always of the local area.
+  STORAGE_KEYS.tabSafety, // The alerts of a handover (#254) and of an injection mode (#262).
+  STORAGE_KEYS.categoryState, // The block "Categories" (#262).
 ] as const;
 
 // The panel names its window in the port name, because a side-panel context has
@@ -108,25 +133,6 @@ interface PopupPlace {
   host: string;
 }
 
-type BindArgs = ControlBindPrompt["args"];
-
-export interface PromptWaiter extends Pick<BindArgs, "client_name" | "client_path"> {
-  client: string;
-}
-
-// One open bind prompt. The first waiter is the client that the prompt names.
-export interface PromptRecord extends Pick<BindArgs, "label" | "profile_directory"> {
-  waiters: PromptWaiter[];
-  surface: "panel" | "window";
-  panel_window_id?: number;
-}
-
-export interface PromptAnswerMessage {
-  type: "prompt_answer";
-  browser_id: string;
-  answer: EventBindResult["answer"];
-}
-
 // The stop state (spec 17.3, Stop, item 2): the time of the Stop. It holds for all
 // clients until Resume.
 export interface StopState {
@@ -154,18 +160,23 @@ export function labelOk(label: string): boolean {
   return length >= 1 && length <= LABEL_MAX;
 }
 
-// `action` is only on an act (spec 17.3, UI state C1). An entry still holds no args.
+// `action` is only on an act (spec 17.3, UI state C1). `field` is the key name of a
+// `type_secret` and never its value (plan 6.2, V). An entry still holds no args. A call
+// that ended with `prompt` is `waiting` until its prompt ends, and `prompt` holds the
+// prompt id while it waits (spec 17.4, Teardown and failure, the row "Log row waiting").
 export interface CallEntry {
   id: string;
   client: string;
   client_name: string;
   tool: string;
   action?: ActAction;
+  field?: string;
   site: string;
   started_at: number;
   ended_at: number | null;
-  status: "running" | "ok" | "error" | "lost";
+  status: "running" | "waiting" | "ok" | "error" | "lost";
   code: string | null;
+  prompt?: string;
 }
 
 export type Clients = Record<string, ClientRecord>;
@@ -173,10 +184,183 @@ type TabSets = Record<string, number[]>;
 type Popups = Record<string, string>; // The host of each tab with no group, by tab id.
 // The last tab that left the group of each client, by client (spec 17.3, New tabs, #227).
 type LeftGroup = Record<string, number>;
-export type Prompts = Record<string, PromptRecord>; // By browser id.
 // The title of each tab with a dialog mark, by tab id (spec 17.3, Dialogs, item 7). Page
 // text: only the panel shows it.
 type DialogTabs = Record<string, string>;
+
+// The value types of the M2.2 keys (spec 17.4, Storage). A value is JSON, so each one
+// is a list or a plain object, and a tab id is a string key.
+
+// One entry of `grants`: a once grant, or a kept decline.
+export interface KeptAnswer {
+  client: string;
+  key: string; // The prompt key.
+  call: string; // The hash of the call.
+  until: number; // 120 seconds after the answer.
+  // The `grant` of the response.
+  kind: PromptKind;
+  rules: PromptRule[];
+  source: ErrorSource;
+  site?: string;
+  pick?: number; // Only the grant of a tab_add prompt.
+  error?: ProtocolError; // Only a kept decline: the error that the repeat gets.
+}
+
+export interface NodeKey {
+  frame?: string;
+  node: number;
+}
+
+// A masked node (#259): its key, and `password` when the node was an <input type="password"> at a
+// type_secret into it (#309). A record with no `password`, as an older worker wrote it, is of a
+// node that was no password field.
+export interface MaskedNode extends NodeKey {
+  password?: true;
+}
+
+// The three surface fields are the surface of the injection alert, as in Handover.
+// Only a mode with the reason injection has them.
+export interface TabMode {
+  mode: "ask_each";
+  reason: string;
+  match?: string;
+  host?: string;
+  source: ErrorSource;
+  surface?: "panel" | "window";
+  panel_window_id?: number;
+  window_closed?: boolean;
+}
+
+export interface Handover {
+  kind: "captcha" | "request";
+  client: string;
+  host: string;
+  reason?: string;
+  since: number;
+  surface: "panel" | "window";
+  panel_window_id?: number;
+  window_closed?: boolean;
+}
+
+export interface TabSafety {
+  state: "agent" | "user";
+  mode: TabMode | null;
+  sticky: NodeKey[];
+  masked: MaskedNode[];
+  handover?: Handover;
+  cleared?: boolean;
+  secret_typed?: boolean; // The tab got a type_secret.
+  history_move?: boolean; // The last top navigation was a history move.
+  captcha_done?: boolean; // Done ended a CAPTCHA handover of the document (#257, captcha.ts).
+}
+
+// The surface fields of an alert: a Handover record, or a TabMode with the reason injection
+// (#262). A prompt record has the first two.
+export type AlertPlace = Pick<TabMode, "surface" | "panel_window_id" | "window_closed">;
+
+// The rule of the surfaces of an alert (#254; plan R11). The window shows each alert of the
+// window that the person did not close. A panel shows each alert of its own window, and each
+// alert whose window the person closed, so the alert stays in the side panel until Done or
+// Clear (plan 6.2, S4).
+function showsOn({ surface: on, panel_window_id, window_closed }: AlertPlace, surface: "panel" | "window", windowId: number | null): boolean {
+  return surface === "window"
+    ? on === "window" && window_closed !== true
+    : (on === "panel" && panel_window_id === windowId) || (on === "window" && window_closed === true);
+}
+
+// The handover records that a surface shows (#254), oldest first, then by tab id. The pages
+// and the close check of the prompt window read the same rule.
+export function handoversOn(
+  entries: Record<string, TabSafety>,
+  surface: "panel" | "window",
+  windowId: number | null = null,
+): { tab_id: number; handover: Handover }[] {
+  return Object.entries(entries)
+    .flatMap(([tabId, { handover }]) =>
+      handover !== undefined && showsOn(handover, surface, windowId) ? [{ tab_id: Number(tabId), handover }] : [],
+    )
+    .sort((a, b) => a.handover.since - b.handover.since || a.tab_id - b.tab_id);
+}
+
+// The injection modes that a surface shows (#262), by tab id, by the same rule. A category
+// stores no mode, so it shows no alert.
+export function modesOn(
+  entries: Record<string, TabSafety>,
+  surface: "panel" | "window",
+  windowId: number | null = null,
+): { tab_id: number; mode: TabMode }[] {
+  return Object.entries(entries).flatMap(([tabId, { mode }]) =>
+    mode?.reason === "injection" && showsOn(mode, surface, windowId) ? [{ tab_id: Number(tabId), mode }] : [],
+  );
+}
+
+// The default of a tab_safety entry (#251): a tab with no entry reads it, and a change whose
+// result is the default removes the entry. The stored fields win, so a field of a later issue
+// stays, and an entry with any other key is not the default. tab_safety.ts writes by this rule,
+// and shownChange reads by it.
+const BASE_SAFETY_FIELDS = new Set(["state", "mode", "sticky", "masked"]);
+
+export function safetyWithDefaults(stored: Partial<TabSafety> | undefined): TabSafety {
+  return { state: "agent", mode: null, sticky: [], masked: [], ...stored };
+}
+
+export function isDefaultSafety(entry: TabSafety): boolean {
+  return (
+    entry.state === "agent" &&
+    entry.mode === null &&
+    entry.sticky.length === 0 &&
+    entry.masked.length === 0 &&
+    Object.keys(entry).every((key) => BASE_SAFETY_FIELDS.has(key))
+  );
+}
+
+// The tab_safety entries as the surfaces read them: each with the default for an absent field
+// and with no sticky ids, no masked nodes, and no flag of a type_secret, and none that is then
+// the default. No surface reads these: the sticky ids (#255), and the masked nodes,
+// `secret_typed`, and `history_move` of the read-back mask (#259).
+function shownSafety(value: unknown): string {
+  const shown: Record<string, TabSafety> = {};
+  if (typeof value === "object" && value !== null) {
+    for (const [tabId, entry] of Object.entries(value as Record<string, Partial<TabSafety>>)) {
+      const { secret_typed: _typed, history_move: _moved, ...rest } = safetyWithDefaults(entry);
+      const kept = { ...rest, sticky: [], masked: [] };
+      if (!isDefaultSafety(kept)) shown[tabId] = kept;
+    }
+  }
+  return JSON.stringify(shown);
+}
+
+// A change of chrome.storage that a surface shows: a change of one of `keys`, except a write of
+// tab_safety that the surfaces read the same. Each stored tree writes the sticky ids of its tab
+// (#255), and a type_secret and a stored tree write the masked nodes (#259). Such a write
+// changes neither the state, the mode, nor the handover record of a tab, so the badge and the
+// pages skip the repaint for it (#254). Two equal values in another key order count as a
+// change, which costs one repaint.
+export function shownChange(changes: Record<string, unknown>, keys: readonly string[]): boolean {
+  return keys.some((key) => {
+    if (!(key in changes)) return false;
+    if (key !== STORAGE_KEYS.tabSafety) return true;
+    const { oldValue, newValue } = (changes[key] ?? {}) as { oldValue?: unknown; newValue?: unknown };
+    return shownSafety(oldValue) !== shownSafety(newValue);
+  });
+}
+
+export type SiteKeys = string[]; // site_always (local) and site_session.
+export type CategoryAllow = Category[]; // category_allow (local).
+export type DeclinedTargets = string[]; // The scheme, host, port, and path of a URL, with no query.
+export type SecretAttempts = Record<string, number>; // By site key.
+// A held download (#260): its source tab, the client, and the prompt id, which is empty until
+// the prompt opens. `event` is there once download_pending went out, so the answer goes out as
+// download_done (spec 17.4, Downloads, item 5): the case outlives a worker start.
+export interface HeldDownload {
+  tab_id: number;
+  client: string;
+  prompt: string;
+  event?: true;
+}
+export type HeldDownloads = Record<string, HeldDownload>; // By download id.
+export type CategoryStateValue = "ask" | "allowed" | "blocked_user" | "blocked_organization";
+export type CategoryState = Record<string, CategoryStateValue>; // By category id.
 
 export interface BadgeInputs {
   sets: TabSets;
@@ -184,6 +368,7 @@ export interface BadgeInputs {
   clients: Clients;
   prompts: Prompts;
   stopped: boolean;
+  alert: boolean; // A tab is in state user (#254), or has an injection mode (#262).
 }
 
 interface SessionItems {
@@ -199,6 +384,20 @@ interface SessionItems {
   [STORAGE_KEYS.stopped]: StopState;
   [STORAGE_KEYS.shortcut]: string;
   [STORAGE_KEYS.dialogTabs]: DialogTabs;
+  [STORAGE_KEYS.tabSafety]: Record<string, TabSafety>; // M2.2, the first key with a reader.
+  [STORAGE_KEYS.grants]: KeptAnswer[]; // grants.ts (#249).
+  [STORAGE_KEYS.siteSession]: SiteKeys; // perm_store.ts (#252).
+  [STORAGE_KEYS.declinedTargets]: DeclinedTargets; // checks/protected.ts (#255 writes, #256 reads).
+  [STORAGE_KEYS.heldDownloads]: HeldDownloads; // downloads.ts (#260).
+  [STORAGE_KEYS.categoryState]: CategoryState; // categories.ts writes it, the panel reads it (#262).
+  [STORAGE_KEYS.secretAttempts]: SecretAttempts; // secrets.ts (#259).
+}
+
+// The keys of chrome.storage.local that a step of changeLocal reads and writes. browser_id
+// has its own step (ensureBrowserId).
+interface LocalItems {
+  [STORAGE_KEYS.siteAlways]: SiteKeys; // perm_store.ts (#252).
+  [STORAGE_KEYS.categoryAllow]: CategoryAllow; // categories.ts (#262).
 }
 
 export type PanelInputs = Partial<Pick<SessionItems, (typeof PANEL_KEYS)[number]>>;
@@ -245,6 +444,56 @@ export function updateSession<T>(key: string, change: (current: T | undefined) =
     const next = change(await readSession<T>(key));
     await chrome.storage.session.set({ [key]: next });
     return next;
+  });
+}
+
+// A step that writes only a change (#251): a change that returns its input writes
+// nothing, and `undefined` removes the key. The input is a new copy of the stored value at
+// each step, so a change builds a new value and does not edit its input: an edit in place
+// that returns the input is lost. It gives the value after the step, so a change that
+// returns its input is a read on the chain.
+function changeIn<T>(
+  area: "session" | "local",
+  key: string,
+  change: (current: T | undefined) => T | undefined,
+): Promise<T | undefined> {
+  return enqueue(async () => {
+    const storage = chrome.storage[area];
+    const current = (await storage.get(key))[key] as T | undefined;
+    const next = change(current);
+    if (next === current) return current;
+    if (next === undefined) await storage.remove(key);
+    else await storage.set({ [key]: next });
+    return next;
+  });
+}
+
+export function changeSession<K extends keyof SessionItems>(
+  key: K,
+  change: (current: SessionItems[K] | undefined) => SessionItems[K] | undefined,
+): Promise<SessionItems[K] | undefined> {
+  return changeIn("session", key, change);
+}
+
+// The same step on chrome.storage.local (#252).
+export function changeLocal<K extends keyof LocalItems>(
+  key: K,
+  change: (current: LocalItems[K] | undefined) => LocalItems[K] | undefined,
+): Promise<LocalItems[K] | undefined> {
+  return changeIn("local", key, change);
+}
+
+// Both lists of the saved site answers in one step, so a read costs one turn of the chain.
+export function readSites(): Promise<{ always: SiteKeys; session: SiteKeys }> {
+  return enqueue(async () => {
+    const [local, session] = await Promise.all([
+      chrome.storage.local.get(STORAGE_KEYS.siteAlways),
+      chrome.storage.session.get(STORAGE_KEYS.siteSession),
+    ]);
+    return {
+      always: (local[STORAGE_KEYS.siteAlways] as SiteKeys | undefined) ?? [],
+      session: (session[STORAGE_KEYS.siteSession] as SiteKeys | undefined) ?? [],
+    };
   });
 }
 
@@ -356,12 +605,12 @@ export function addTab(
   });
 }
 
-// A host or a dialog title, by tab id, without the tabs that leave the sets, or null when
-// none of them has one.
-function withoutTabs(
-  entries: Record<string, string>,
+// A record by tab id (a host, a dialog title, a tab_safety entry) without the tabs that
+// leave it, or null when none of them has one.
+export function withoutTabs<T>(
+  entries: Record<string, T>,
   tabIds: number[],
-): Record<string, string> | null {
+): Record<string, T> | null {
   const left = Object.entries(entries).filter(([tabId]) => !tabIds.includes(Number(tabId)));
   return left.length === Object.keys(entries).length ? null : Object.fromEntries(left);
 }
@@ -435,6 +684,48 @@ export function dropDialogTab(tabId: number): Promise<void> {
     if (!(tabId in titles)) return;
     delete titles[tabId];
     await chrome.storage.session.set({ [STORAGE_KEYS.dialogTabs]: titles });
+  });
+}
+
+// A replaced tab (D78, A16; spec 17.4, Storage, item 3): Chrome gave the tab a new id.
+// One step moves the id in the set of its owner, in the same place, so no owner check
+// sees both ids or neither. The host of a tab with no group and the note of a tab that
+// left a group move with it. The dialog title of the old id goes and does not move (#251):
+// the worker drops the dialog mark of the old id, and the dialog went with the old page,
+// so a moved title would have no mark behind it. Chrome fires the event for any tab, so a
+// tab that no key names writes nothing. It gives the owner, or null.
+export function replaceTab(added: number, removed: number): Promise<string | null> {
+  return enqueue(async () => {
+    const {
+      tab_sets: sets = {},
+      popups = {},
+      dialog_tabs: titles = {},
+      left_group: left = {},
+    } = await readItems(
+      STORAGE_KEYS.tabSets,
+      STORAGE_KEYS.popups,
+      STORAGE_KEYS.dialogTabs,
+      STORAGE_KEYS.leftGroup,
+    );
+    const items: Partial<SessionItems> = {};
+    const owner = ownerIn(sets, removed);
+    if (owner !== null) {
+      const tabs = sets[owner].map((id) => (id === removed ? added : id));
+      items[STORAGE_KEYS.tabSets] = { ...sets, [owner]: [...new Set(tabs)] };
+    }
+    const hosts = withoutTabs(popups, [removed]);
+    if (hosts !== null) items[STORAGE_KEYS.popups] = { ...hosts, [added]: popups[removed] };
+    const marks = withoutTabs(titles, [removed]);
+    if (marks !== null) items[STORAGE_KEYS.dialogTabs] = marks;
+    const noted = Object.entries(left).filter(([, tabId]) => tabId === removed);
+    if (noted.length > 0) {
+      items[STORAGE_KEYS.leftGroup] = {
+        ...left,
+        ...Object.fromEntries(noted.map(([client]) => [client, added])),
+      };
+    }
+    if (Object.keys(items).length > 0) await chrome.storage.session.set(items);
+    return owner;
   });
 }
 
@@ -584,8 +875,10 @@ export function readBadgeInputs(): Promise<BadgeInputs> {
       clients = {},
       prompts = {},
       stopped,
+      tab_safety: safety = {},
     } = await readItems(...BADGE_KEYS);
-    return { sets, gone, clients, prompts, stopped: stopped !== undefined };
+    const alert = Object.values(safety).some(({ state, mode }) => state === "user" || mode?.reason === "injection");
+    return { sets, gone, clients, prompts, stopped: stopped !== undefined, alert };
   });
 }
 

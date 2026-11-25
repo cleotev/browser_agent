@@ -165,6 +165,7 @@ func TestCC3DryRun(t *testing.T) {
 	script, dir := chainCopy(t, cc3Script), cc2Stubs(t, nil)
 	want := m1WantDryRun(t, "", script, dir, "", []string{"CC3", "END"}).out
 	cc3WantDry(t, want)
+	chainWantSeedDry(t, want, "CC3")
 	if r := m1WantDryRun(t, "", script, dir, dir, []string{"CC3", "END"}); r.out != want {
 		t.Errorf("M1_BIN set: output\n%s\nwant\n%s", r.out, want)
 	}
@@ -268,9 +269,11 @@ func TestCC3StubRun(t *testing.T) {
 // popup and the read of the whole tree, the late click (#227) and a second read of the
 // whole tree (no press and no key), the release of popup.go, and the stops: one for the
 // step, one more for a step that its verdict failed, and stop --pass for END. A dark tree
-// fails the step at the first read, before the late click and its own stop. The stub
-// gives exit 5 to the first click and exit 4 to the third, so cc2_act lists the tab rows
-// and clicks match 0, and cc2_find clicks the link again.
+// fails the step at the first read, before the late click and its own stop. cc2_click looks
+// for each control before its click (#249). The stub gives exit 5 to the first click and
+// exit 4 to the third, so cc2_act lists the tab rows and clicks match 0, and cc2_find
+// clicks the link again. The seed of the site answers runs on the Chrome of the step, after
+// the ready check and before the client (#264).
 func cc3WantRun(t *testing.T, r cc2ScriptRun, dir string, pass, dark bool) {
 	t.Helper()
 	pids, stops, _ := m1WantPidRule(t, r.log)
@@ -295,12 +298,13 @@ func cc3WantRun(t *testing.T, r cc2ScriptRun, dir string, pass, dark bool) {
 	want := []string{"uidrive shot " + pid + " " + filepath.Join(out, "cc3-popup-group.png"), "uidrive list " + pid}
 	if !dark {
 		tab, link := "--role AXRadioButton --name LBA blank", "--role AXLink --name New tab with opener"
-		want = append(want, "uidrive click-on "+pid+" "+tab, "uidrive list "+pid+" "+tab, "uidrive click-on "+pid+" "+tab+" --index 0",
-			"uidrive click-on "+pid+" "+link, "uidrive click-on "+pid+" "+link, "uidrive list "+pid)
+		want = append(want, "uidrive list "+pid+" "+tab, "uidrive click-on "+pid+" "+tab, "uidrive list "+pid+" "+tab, "uidrive click-on "+pid+" "+tab+" --index 0",
+			"uidrive list "+pid+" "+link, "uidrive click-on "+pid+" "+link, "uidrive click-on "+pid+" "+link, "uidrive list "+pid)
 	}
 	if !slices.Equal(ui, want) {
 		t.Errorf("window actions %q, want %q", ui, want)
 	}
+	chainWantSeed(t, r, dir, pid, "--client-name "+m2.CC3Client)
 	probes := slices.DeleteFunc(slices.Clone(r.log), func(line string) bool { return !strings.HasPrefix(line, "probe ") })
 	wantProbes := []string{
 		"probe --calls " + filepath.Join(out, "cc1-ready.json") + " -- " + lba + " mcp",

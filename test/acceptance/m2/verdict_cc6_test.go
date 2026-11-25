@@ -67,7 +67,7 @@ func cc6Status(t *testing.T, paired bool, profile, label *string) string {
 		},
 		"result": map[string]any{
 			"paired": paired, "protocol_version": 2, "extension_version": "0.1.0", "group": []any{},
-			"permissions": "loopback only (M2.1)",
+			"permissions": "site permissions (M2.2)",
 		},
 	})
 }

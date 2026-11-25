@@ -6,18 +6,30 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cleotev/browser_agent/internal/policy"
 	"github.com/cleotev/browser_agent/internal/proto"
 )
 
 const statusInner = `{"browser_id":"secret-id","name":"Google Chrome","os":"macOS",` +
 	`"chrome_version":"156.0.8078.80","extension_version":"0.1.0","group":[{"id":7,"tab_ids":[12]}]}`
 
+// noPolicy is the policy values of a daemon with no policy file, and somePolicy is
+// the sample of issue 248.
+var (
+	noPolicy   = policyStatus{User: policy.StatusNone, Organization: policy.StatusNone}
+	somePolicy = policyStatus{User: policy.StatusOK, Organization: policy.StatusUnsafe, UserRules: 6, UserSkipped: 1}
+)
+
+// policyKeys is the six policy keys of a browser_status result.
+var policyKeys = []string{"user_policy", "organization_policy", "user_policy_rules", "user_policy_skipped",
+	"organization_policy_rules", "organization_policy_skipped"}
+
 // statusBlock returns the checked block of a browser_status reply with inner on b.
 func statusBlock(t *testing.T, inner string, b *Browser, started *bool) map[string]any {
 	t.Helper()
 	o := okOutcome(t, inner)
 	o.Reply.Browser = b
-	block, sum := compose(statusOutcome(o.Reply, started), nil, composeArgs{Host: "h"})
+	block, sum := compose(statusOutcome(o.Reply, started, noPolicy), nil, composeArgs{Host: "h"})
 	if sum.Code != "" {
 		t.Fatalf("failure: %s", block)
 	}
@@ -49,12 +61,50 @@ func TestStatusOutcomeFields(t *testing.T) {
 				"protocol_version":  float64(proto.ProtocolVersion),
 				"extension_version": "0.1.0",
 				"group":             tt.group,
-				"permissions":       "loopback only (M2.1)",
+				"permissions":       "site permissions (M2.2)",
+
+				"user_policy":                 "none",
+				"organization_policy":         "none",
+				"user_policy_rules":           0.0,
+				"user_policy_skipped":         0.0,
+				"organization_policy_rules":   0.0,
+				"organization_policy_skipped": 0.0,
 			}
 			if got := statusBlock(t, tt.inner, tt.b, nil)["result"]; !reflect.DeepEqual(got, want) {
 				t.Errorf("result = %v, want %v", got, want)
 			}
 		})
+	}
+}
+
+// TestStatusOutcomePolicy is spec 17.4 (Policy files, item 8): the six policy
+// values reach the result, for each status value, and the block
+// passes the schema (checkBlock). A count is in the result also when it is 0.
+func TestStatusOutcomePolicy(t *testing.T) {
+	for _, p := range []policyStatus{
+		noPolicy,
+		somePolicy,
+		{User: policy.StatusTooLarge, Organization: policy.StatusOK, OrganizationRules: 2000, OrganizationSkipped: 3},
+		{User: policy.StatusUnsafe, Organization: policy.StatusTooLarge},
+	} {
+		o := okOutcome(t, statusInner)
+		o.Reply.Browser = someBrowser()
+		block, sum := compose(statusOutcome(o.Reply, new(true), p), nil, composeArgs{Host: "h"})
+		if sum.Code != "" {
+			t.Fatalf("failure: %s", block)
+		}
+		result := checkBlock(t, block)["result"].(map[string]any)
+		want := map[string]any{
+			"user_policy": string(p.User), "organization_policy": string(p.Organization),
+			"user_policy_rules": float64(p.UserRules), "user_policy_skipped": float64(p.UserSkipped),
+			"organization_policy_rules":   float64(p.OrganizationRules),
+			"organization_policy_skipped": float64(p.OrganizationSkipped),
+		}
+		for _, key := range policyKeys {
+			if got, ok := result[key]; !ok || got != want[key] {
+				t.Errorf("%s = %v (present %v), want %v", key, got, ok, want[key])
+			}
+		}
 	}
 }
 
@@ -92,7 +142,7 @@ func TestStatusOutcomeErrorPassesThrough(t *testing.T) {
 		{"with no browser", refused("r1", e)},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			o := statusOutcome(tt.reply, nil)
+			o := statusOutcome(tt.reply, nil, somePolicy)
 			if o.Result != nil {
 				t.Errorf("result = %s, want none", o.Result)
 			}
@@ -126,7 +176,7 @@ func TestStatusOutcomeBadGroup(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			o := toolOutcome{Reply: Reply{Browser: someBrowser()}}
 			o.Reply.Envelope = proto.Envelope{ID: "r1", OK: new(true), Result: json.RawMessage(tt.inner)}
-			block, sum := compose(statusOutcome(o.Reply, nil), nil, composeArgs{Host: "h"})
+			block, sum := compose(statusOutcome(o.Reply, nil, noPolicy), nil, composeArgs{Host: "h"})
 			if _, has := wantFailure(t, block, sum, proto.CodeCDPError)["browser"]; !has {
 				t.Errorf("the browser answered, so the block names it: %s", block)
 			}
@@ -139,7 +189,7 @@ func TestStatusOutcomeBadGroup(t *testing.T) {
 func TestStatusOutcomeNoBrowser(t *testing.T) {
 	reply := okOutcome(t, statusInner).Reply
 	reply.Browser = nil
-	block, sum := compose(statusOutcome(reply, nil), nil, composeArgs{Host: "h"})
+	block, sum := compose(statusOutcome(reply, nil, noPolicy), nil, composeArgs{Host: "h"})
 	wantFailure(t, block, sum, proto.CodeCDPError)
 }
 

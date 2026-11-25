@@ -23,11 +23,14 @@ import {
   tick,
   FIRST_WINDOW,
   errorsLogged,
+  GROUP_REFUSED,
   groupLost,
   groupLostEvents,
   holdFirst,
   lostAfterBatch,
+  POPUP_URL,
   restart,
+  tabSets,
 } from "./fake_chrome.ts";
 import { TAB_STRIP_TEXT } from "./support.ts";
 
@@ -1024,6 +1027,43 @@ test("a close with no removeInfo still gives group_lost", async (t) => {
   assert.deepEqual(await lostAfterBatch(env), [groupLost([tab])]);
 });
 
+// A replaced tab keeps the two memory maps of the group code (R17, D78; #251): the group of
+// a set tab (places) and the followed popups with no group (popupTabs).
+
+test("R17 after a replace of a tab in a group, a close of the other tab gives no group_lost, and a close of the new id gives one with the new id", async (t) => {
+  const env = await bootGroups(t);
+  const first = await open(env, "open-1");
+  const second = await open(env, "open-2");
+  const added = env.chrome.discardTab(first);
+  await flush();
+
+  env.chrome.closeTab(second);
+  assert.deepEqual(await lostAfterBatch(env), [], "the group still holds the replaced tab");
+
+  env.chrome.closeTab(added);
+  assert.deepEqual(await lostAfterBatch(env), [groupLost([added])]);
+});
+
+test("R17 D20 a followed popup with no group stays in the set after a replace: a group event of the new id keeps it, and its URL change moves the host", async (t) => {
+  const env = await bootGroups(t);
+  const { chrome } = env;
+  chrome.tabs.state.set(POPUP_TAB, { groupId: NO_GROUP, windowId: POPUP_WINDOW });
+  chrome.tabs.failNext("group", GROUP_REFUSED);
+  assert.equal(await env.mods.group.followTab(CLIENT, POPUP_TAB, POPUP_URL), "joined");
+
+  const added = chrome.discardTab(POPUP_TAB);
+  await flush();
+  assert.deepEqual(tabSets(env)[CLIENT], [added]);
+  assert.deepEqual(session(env).popups, { [added]: "127.0.0.1:8765" });
+
+  chrome.tabs.onUpdated.fire(added, { groupId: NO_GROUP });
+  chrome.tabs.onUpdated.fire(added, { url: "http://localhost:9000/next" });
+  await flush();
+
+  assert.deepEqual(tabSets(env)[CLIENT], [added]);
+  assert.deepEqual(session(env).popups, { [added]: "localhost:9000" });
+});
+
 test("a port loss gives each group disconnected · <name> and queries no groups", async (t) => {
   const env = await bootGroups(t);
   await sayHello(env, OTHER_NAME, OTHER_CLIENT);
@@ -1355,4 +1395,28 @@ test("a refused retitle is logged, and the other groups still change", async (t)
   const titles = [first, other].map((tab) => groupRecord(env.chrome, tab).title);
   assert.deepEqual(titles.toSorted(), [TITLE, GONE_TITLE].toSorted());
   assert.equal(errorsLogged().length, 1);
+});
+
+// --- The hook of dropTab (#249; plan R17): a prompt and a handover end when their tab
+// leaves its set, by a close or by a leave of reconcile.
+
+test("an onTabDropped hook gets the tab id and the owner once, for a close and for a leave, and not for a tab with no owner", async (t) => {
+  const env = await bootGroups(t);
+  const drops: unknown[] = [];
+  env.mods.groupLost.onTabDropped((drop: unknown) => void drops.push(drop));
+  const closed = await open(env, "open-1");
+  const left = await open(env, "open-2");
+
+  env.chrome.closeTab(closed);
+  await flush();
+  assert.deepEqual(drops, [{ tabId: closed, owner: CLIENT }]);
+
+  dragInto(env.chrome, left, NO_GROUP);
+  await flush();
+  assert.deepEqual(drops, [{ tabId: closed, owner: CLIENT }, { tabId: left, owner: CLIENT }]);
+  assert.equal(env.chrome.tabs.state.has(left), true, "the tab stays open");
+
+  env.chrome.closeTab(left); // No longer in a set.
+  await flush();
+  assert.equal(drops.length, 2);
 });

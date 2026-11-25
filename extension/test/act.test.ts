@@ -1,4 +1,4 @@
-// act click, double_click, right_click, and hover (#131; spec 17.3, Guard, Order in the
+// act click, double_click, right_click, and hover (#131; spec 17.3, Order in the
 // extension, Click, Quiet wait, and Results, item 3), dialogs with act dialog (#135;
 // spec 17.3, Dialogs, and the I2 record), type and key (#133), and scroll, select, and
 // drag (#134; spec 17.3, Select and Drag, and spec 18, item 8), and the link_click path
@@ -11,6 +11,7 @@
 
 import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
+import { PROTOCOL_VERSION } from "../dist/proto.js";
 import { buttons, byFrame, FRAME_URL, node, PAGE_URL, prop, root, rootAt, SAME_URL, type SessionTree, setTrees, type Shape, TREE } from "./ax_trees.ts";
 import {
   answered,
@@ -27,22 +28,33 @@ import {
   lostAfterBatch,
   NO_GROUP,
   type OpenOptions,
+  readFixture,
   request,
   responseTo,
   sayHello,
+  sayLists,
   tabSets,
+  TEST_SITES,
   tick,
   validateResult,
 } from "./fake_chrome.ts";
-import { type FakeDoc, type FakeNode, fakePage, type PageOptions } from "./fake_page.ts";
+import { type Box, type FakeDoc, type FakeNode, fakePage, type PageOptions } from "./fake_page.ts";
 import { chromeFailure } from "./support.ts";
-import { holdFirst } from "./fake_chrome.ts";
+import { eventsNamed, holdFirst, LOAD_READS, openPromptPage } from "./fake_chrome.ts";
+import { textsOf } from "./fake_dom.ts";
+import { answer, askOf, PROTECTED_DECLINED, promptOf, records, SITE_DECLINED, siteGrant } from "./prompt_kit.ts";
 
 const TAB = 12;
 const STEP = 5;
 const FOCUS = "Emulation.setFocusEmulationEnabled";
 const MOUSE = "Input.dispatchMouseEvent";
 const AD_URL = "https://example.com/ad";
+// The site keys of PAGE_URL, of FRAME_URL, and of AD_URL. TEST_SITES holds all three, so an act
+// with the default store runs on each, and a test with its own `sites` leaves one out.
+const TOP_SITE = "127.0.0.1:8765";
+const FRAME_SITE = "localhost:8766";
+const AD_SITE = "example.com";
+const SNAPSHOT = "DOMSnapshot.captureSnapshot";
 const CLICK_ROW = new Set([
   "DOM.getBoxModel",
   "DOM.getNodeForLocation",
@@ -51,15 +63,17 @@ const CLICK_ROW = new Set([
   "Page.getLayoutMetrics",
   MOUSE,
   TREE,
+  SNAPSHOT, // The form read of the protected check (spec 18.1, act click; #255).
   // The commands of each attach, and focus emulation inside an act (spec 17.3, CDP).
   "Page.enable",
   "Target.setAutoAttach",
   FOCUS,
 ]);
-const GUARD = {
-  code: "site_not_allowed",
-  message: "act works only on local test pages in M2.1.",
-  fix: "M2.1 acts only on local test pages.",
+// The stale_ref of a frame session that is gone, or whose URL is not known yet (#264).
+const FRAME_GONE = {
+  code: "stale_ref",
+  message: "The frame of this ref is gone.",
+  fix: "Call read_page again.",
   source: "builtin",
 };
 const COVERED = {
@@ -96,13 +110,15 @@ function basePage(): Page {
 // bootAct starts a worker that owns TAB on a loopback page with the fake layout. `row`
 // is the row of spec 17.3, CDP, of the action (the click row by default), and `extra`
 // lists the commands that a test sends besides it. With `clock`, Date is on the fake
-// clock too, from 0, as run.clock.now.
+// clock too, from 0, as run.clock.now. `sites` is the list site_always (#252); with
+// none, bootWorker stores the sites of the M1 and M2.1 tests.
 async function bootAct(
   t: TestContext,
   page: Page,
-  options: { url?: string; extra?: string[]; page?: PageOptions; row?: Iterable<string>; clock?: boolean } = {},
+  options: { url?: string; extra?: string[]; page?: PageOptions; row?: Iterable<string>; clock?: boolean; sites?: string[] } = {},
 ) {
-  const env = await bootWorker(t, { clock: options.clock });
+  const sites = options.sites === undefined ? undefined : { always: options.sites };
+  const env = await bootWorker(t, { clock: options.clock, sites });
   const run = env as Run;
   run.clock = { now: 0 };
   run.mouse = [];
@@ -607,15 +623,71 @@ test("HOP a click on a ref of a same-process frame aims at its box in the top se
   ]);
 });
 
-test("a ref in a same-process frame that is not on a loopback host gives site_not_allowed, and no Input command is sent", async (t) => {
-  const run = await bootAct(t, samePage());
-  await sameFrame(run, AD_URL);
-  await read(run);
+// The frame map puts the same-process frame on example.com, so its frame site is example.com
+// (D22), and the loopback guard of M2.1 no longer refuses it (#264).
+test("a ref in a same-process frame on example.com of a 127.0.0.1 page runs when both sites have a saved answer, and with none for example.com it asks for example.com before any input", async (t) => {
+  for (const [sites, runs] of [
+    [[TOP_SITE, AD_SITE], true],
+    [[TOP_SITE], false],
+  ] as const) {
+    await t.test(runs ? "both saved" : "frame site unsaved", async (t) => {
+      const run = await bootAct(t, samePage(), { sites: [...sites] });
+      await sameFrame(run, AD_URL);
+      await read(run);
 
-  const response = await act(run, "same", { action: "click", ref: "e2" });
+      const response = await act(run, "same", { action: "click", ref: "e2" });
 
-  assert.deepEqual(response.error, GUARD);
-  assert.deepEqual(sent(run, MOUSE), []);
+      if (runs) {
+        assert.equal(response.ok, true, JSON.stringify(response.error));
+        assert.equal(presses(run).length, 2);
+      } else {
+        assert.deepEqual({ ...promptOf(response), id: "id" }, { id: "id", ...siteGrant(AD_SITE) });
+        assert.deepEqual(records(run).map(({ show }) => show), [{ top_site: TOP_SITE }]);
+        assert.deepEqual(sent(run, MOUSE), []);
+      }
+    });
+  }
+});
+
+// A3 and D22 through act (#264): the same-process frame SAME has no URL in the frame map, or a
+// URL with no site key, and its parent MID is a same-process frame on 127.0.0.1:8767, which
+// Chrome keeps in the top process because it counts no port in its site (spec 17.4, Site
+// permission, item 11 (8)). SAME takes the site of MID, its nearest parent with a network URL.
+// MID has no tree of its own, so the read leaves it out (#164). The guard of M2.1 refused each of
+// these frames.
+const MID_URL = "http://127.0.0.1:8767/m2/frame.html";
+const MID_SITE = "127.0.0.1:8767";
+const NO_SITE_URLS = ["", "about:blank", "about:srcdoc", "data:text/html,a", "blob:http://127.0.0.1:8767/1"];
+const PARENT_CASES = NO_SITE_URLS.flatMap((url) => [
+  { url, sites: [TOP_SITE, MID_SITE], runs: true },
+  { url, sites: [TOP_SITE], runs: false },
+]);
+
+test("A3 D22 an act on a ref in a same-process frame with no URL in the frame map, or at about:blank, about:srcdoc, data:, or blob:, runs when the site of its nearest parent with a network URL has a saved answer, and asks for that site when it has none", async (t) => {
+  for (const { url, sites, runs } of PARENT_CASES) {
+    await t.test(`${JSON.stringify(url)}, ${runs ? "parent site saved" : "parent site unsaved"}`, async (t) => {
+      const run = await bootAct(t, samePage(), { sites });
+      await run.mods.cdp.attach(CLIENT, TAB);
+      const { emit } = run.chrome.debugger;
+      emit(TAB, "Page.frameNavigated", { frame: { id: "MID", parentId: "TOP", loaderId: "L3", url: MID_URL }, type: "Navigation" });
+      emit(TAB, "Page.frameNavigated", { frame: { id: "SAME", parentId: "MID", loaderId: "L2", url }, type: "Navigation" });
+      await flush();
+      assert.equal(run.mods.tabState.frameOf(TAB, "SAME").url, url, "the URL of the frame map");
+      assert.equal(run.mods.tabState.frameOf(TAB, "SAME").sessionId, undefined, "a frame of the top process");
+      assert.equal((await read(run)).result.page.items[1].name, "In same");
+
+      const response = await act(run, "same", { action: "click", ref: "e2" });
+
+      if (runs) {
+        assert.equal(response.ok, true, JSON.stringify(response.error));
+        assert.equal(presses(run).length, 2);
+      } else {
+        assert.deepEqual({ ...promptOf(response), id: "id" }, { id: "id", ...siteGrant(MID_SITE) });
+        assert.deepEqual(records(run).map(({ show }) => show), [{ top_site: TOP_SITE }]);
+        assert.deepEqual(sent(run, MOUSE), []);
+      }
+    });
+  }
 });
 
 test("an out-of-process frame inside a same-process frame finds its owner in the tree of that frame, and the click goes to the page point", async (t) => {
@@ -643,14 +715,40 @@ test("an out-of-process frame inside a same-process frame finds its owner in the
   assert.deepEqual(pointOf(presses(run)[0]), { x: 300, y: 425 });
 });
 
-// --- The guard (spec 17.3, Guard, item 1)
+// --- No guard (#264): the site permission of the top site and of the frame site decides on a
+// page and in a frame that are not on a loopback host (the table "Behavioral equivalence" of
+// #264; spec 17.4, Site permission, items 5 and 9)
 
-test("an act on a top page on example.com gives site_not_allowed with source builtin, and no Input command is sent", async (t) => {
-  const run = await bootAct(t, basePage(), { url: "https://example.com/" });
+const EXAMPLE_URL = "https://example.com/";
 
-  const response = await act(run, "far", { action: "click", point: { x: 140, y: 120 } });
+test("UC53 an act click on https://example.com/ with a saved answer runs, with the commands of the same click on a 127.0.0.1 page in the same order", async (t) => {
+  const runs: string[][] = [];
+  for (const url of [PAGE_URL, EXAMPLE_URL]) {
+    await t.test(url, async (t) => {
+      const run = await bootAct(t, basePage(), { url });
 
-  assert.deepEqual(response.error, GUARD);
+      const response = await act(run, "far", { action: "click", point: { x: 140, y: 120 } });
+
+      assert.equal(response.ok, true, JSON.stringify(response.error));
+      assert.equal(response.result.page.url, url);
+      assert.equal(presses(run).length, 2);
+      runs.push(commands(run.chrome));
+    });
+  }
+  assert.deepEqual(runs[1], runs[0], "the same commands in the same order");
+});
+
+test("an act click on https://example.com/ with no saved answer asks for example.com before any command, and after a decline gives site_not_allowed with the source user", async (t) => {
+  const run = await bootAct(t, basePage(), { url: EXAMPLE_URL, sites: [TOP_SITE] });
+  const click = { action: "click", point: { x: 140, y: 120 } };
+
+  const asked = promptOf(await act(run, "far-1", click));
+  assert.deepEqual({ ...asked, id: "id" }, { id: "id", ...siteGrant(AD_SITE) });
+  assert.deepEqual(sent(run), [], "no command before the answer");
+  await answer(run, asked.id, "decline");
+  const declined = await act(run, "far-2", click);
+
+  assert.deepEqual(declined.error, SITE_DECLINED);
   assert.deepEqual(sent(run, MOUSE), []);
   assert.deepEqual(sent(run, FOCUS), []);
 });
@@ -665,27 +763,267 @@ function adPage(): Page {
   return page;
 }
 
-test("a ref in an example.com frame of a 127.0.0.1 page gives site_not_allowed, and no Input command is sent", async (t) => {
-  const run = await bootAct(t, adPage());
-  await attachFrame(run, "s2", AD_URL);
-  assert.equal((await read(run)).result.page.items[1].name, "Ad");
+// The sites of the cases of an example.com frame of a 127.0.0.1 page: both saved, or the frame
+// site with no answer.
+const AD_CASES = [
+  [[TOP_SITE, AD_SITE], true],
+  [[TOP_SITE], false],
+] as const;
 
-  const response = await act(run, "ad", { action: "click", ref: "e2" });
+test("a ref in an example.com frame of a 127.0.0.1 page runs when both sites have a saved answer, and with none for example.com it asks for the frame site before focus emulation and any input", async (t) => {
+  for (const [sites, runs] of AD_CASES) {
+    await t.test(runs ? "both saved" : "frame site unsaved", async (t) => {
+      const run = await bootAct(t, adPage(), { sites: [...sites] });
+      await attachFrame(run, "s2", AD_URL);
+      assert.equal((await read(run)).result.page.items[1].name, "Ad");
 
-  assert.deepEqual(response.error, GUARD);
-  assert.deepEqual(sent(run, MOUSE), []);
-  assert.deepEqual(sent(run, FOCUS), [], "the guard comes before focus emulation");
+      const response = await act(run, "ad", { action: "click", ref: "e2" });
+
+      if (runs) {
+        assert.equal(response.ok, true, JSON.stringify(response.error));
+        assert.equal(presses(run).length, 2);
+      } else {
+        assert.deepEqual({ ...promptOf(response), id: "id" }, { id: "id", ...siteGrant(AD_SITE) });
+        assert.deepEqual(records(run).map(({ show }) => show), [{ top_site: TOP_SITE }]);
+        assert.deepEqual(sent(run, MOUSE), []);
+        assert.deepEqual(sent(run, FOCUS), [], "the frame site comes before focus emulation");
+      }
+    });
+  }
 });
 
-test("a point that hits an example.com frame of a 127.0.0.1 page gives site_not_allowed, and no Input command is sent", async (t) => {
-  const run = await bootAct(t, adPage());
-  await attachFrame(run, "s2", AD_URL);
+test("a point that hits an example.com frame of a 127.0.0.1 page runs when both sites have a saved answer, and with none for example.com it asks for the frame site before any input", async (t) => {
+  for (const [sites, runs] of AD_CASES) {
+    await t.test(runs ? "both saved" : "frame site unsaved", async (t) => {
+      const run = await bootAct(t, adPage(), { sites: [...sites] });
+      await attachFrame(run, "s2", AD_URL);
 
-  const response = await act(run, "ad", { action: "click", point: { x: 700, y: 150 } });
+      const response = await act(run, "ad", { action: "click", point: { x: 700, y: 150 } });
 
-  assert.deepEqual(response.error, GUARD);
-  assert.deepEqual(sent(run, "DOM.getNodeForLocation").at(-1)?.sessionId, "s2");
+      assert.ok(sent(run, "DOM.getNodeForLocation").some(({ sessionId }) => sessionId === "s2"), "the hit test reaches the frame session");
+      if (runs) {
+        assert.equal(response.ok, true, JSON.stringify(response.error));
+        assert.deepEqual(presses(run).map(pointOf), [
+          { x: 700, y: 150 },
+          { x: 700, y: 150 },
+        ]);
+      } else {
+        assert.deepEqual({ ...promptOf(response), id: "id" }, { id: "id", ...siteGrant(AD_SITE) });
+        assert.deepEqual(sent(run, MOUSE), []);
+      }
+    });
+  }
+});
+
+// The rule for a frame whose site is not known yet (#264, unknownFrame of act.ts): framePage with
+// s1 attached as in the live run of #201, before its first navigation committed, so its URL in the
+// frame map is "" until a Target.targetInfoChanged. The frame is in another process, so A3 does
+// not hold for it.
+test("an act on a ref in a frame session whose URL is still empty gives stale_ref with the frame text before focus emulation, and sends no Input command", async (t) => {
+  const run = await bootAct(t, framePage(), { sites: [TOP_SITE, FRAME_SITE] });
+  await attachFrame(run, "s1", "");
+  assert.equal(run.mods.tabState.frameOf(TAB, "S1").url, "");
+  assert.equal((await read(run)).result.page.items[1].name, "In frame");
+
+  const response = await act(run, "frame", { action: "click", ref: "e2" });
+
+  assert.deepEqual(response.error, FRAME_GONE);
+  assert.deepEqual(sent(run, FOCUS), []);
+  assert.deepEqual(sent(run).filter(({ method }) => method.startsWith("Input.")), []);
+  assert.deepEqual(records(run), [], "no site prompt for the parent of the frame");
+});
+
+test("a point that hits a frame session whose URL is still empty gives stale_ref with the frame text, and sends no Input command", async (t) => {
+  const run = await bootAct(t, framePage(), { sites: [TOP_SITE, FRAME_SITE] });
+  await attachFrame(run, "s1", "");
+
+  const response = await act(run, "frame", { action: "click", point: { x: 310, y: 265 } });
+
+  assert.deepEqual(response.error, FRAME_GONE);
+  assert.deepEqual(sent(run, "DOM.getNodeForLocation").at(-1)?.sessionId, "s1");
+  assert.deepEqual(sent(run).filter(({ method }) => method.startsWith("Input.")), []);
+});
+
+// --- The site permission (spec 17.4, Site permission, items 2 and 5; D22, A2, A3, R6)
+
+const LANDED_URL = "http://localhost:8765/m22/plain-b.html";
+const LANDED_SITE = "localhost:8765";
+
+const allowOnce = (run: Run, id: string) => answer(run, id, "allow", { choice: "once" });
+
+// A read_page, with the clock moved until it answers: an ask hashes its call off the loop.
+function readAsk(run: Run, id: string) {
+  run.port.deliver(request(id, "read_page", { tab_id: TAB, filter: "all" }));
+  return answerOf(run, id);
+}
+
+test("HOP an act on a ref in a frame of another loopback site asks for the top site, then for the frame site with top_site, and the third send sends its input", async (t) => {
+  const run = await bootAct(t, framePage(), { sites: [] });
+  await sayHello(run, "hermes");
+  await attachFrame(run, "s1", FRAME_URL);
+  await allowOnce(run, promptOf(await readAsk(run, "read-ask")).id);
+  assert.equal((await read(run)).result.page.items[1].name, "In frame");
+  const click = { action: "click", ref: "e2" };
+
+  const top = promptOf(await act(run, "click-1", click));
+  assert.equal(top.site, TOP_SITE);
+  await allowOnce(run, top.id);
+  const frame = promptOf(await act(run, "click-2", click));
+  assert.equal(frame.site, FRAME_SITE);
+  assert.deepEqual(records(run).map(({ show }) => show), [{ top_site: TOP_SITE }]);
+  assert.deepEqual(sent(run, MOUSE), [], "no input before the answers");
+  const window = await openPromptPage(run);
+  assert.equal(textsOf(window.doc.body)[1], `Allow hermes to use ${FRAME_SITE} in a frame of ${TOP_SITE}?`, "P3");
+  await allowOnce(run, frame.id);
+
+  const ran = await act(run, "click-3", click);
+  assert.equal(ran.ok, true, JSON.stringify(ran.error));
+  assert.deepEqual(ran.grant, siteGrant(FRAME_SITE));
+  assert.equal(presses(run).length, 2);
+  assert.deepEqual(run.chrome.storage.session.data.grants, undefined, "the response ends both grants");
+
+  assert.equal(promptOf(await act(run, "click-4", click)).site, TOP_SITE, "a fourth identical request asks again");
+  assert.equal(presses(run).length, 2);
+});
+
+test("an act on a ref in a frame of another loopback site with an answer for the top site only asks for the frame site, and with both answers it runs", async (t) => {
+  const run = await bootAct(t, framePage(), { sites: [TOP_SITE] });
+  await attachFrame(run, "s1", FRAME_URL);
+  await read(run);
+
+  const frame = promptOf(await act(run, "click-1", { action: "click", ref: "e2" }));
+  assert.equal(frame.site, FRAME_SITE);
   assert.deepEqual(sent(run, MOUSE), []);
+
+  await run.mods.permStore.saveSite(FRAME_SITE, "always");
+  const ran = await act(run, "click-2", { action: "click", ref: "e2" });
+  assert.equal(ran.ok, true, JSON.stringify(ran.error));
+  assert.equal("grant" in ran, false);
+  assert.equal(presses(run).length, 2);
+});
+
+test("a point that hits a frame of another loopback site asks for the frame site before any input", async (t) => {
+  const run = await bootAct(t, framePage(), { sites: [TOP_SITE] });
+  await attachFrame(run, "s1", FRAME_URL);
+
+  const frame = promptOf(await act(run, "point", { action: "click", point: { x: 310, y: 265 } }));
+
+  assert.equal(frame.site, FRAME_SITE);
+  assert.deepEqual(sent(run, "DOM.getNodeForLocation").at(-1)?.sessionId, "s1");
+  assert.deepEqual(sent(run, MOUSE), []);
+});
+
+test("a point on a node of a same-process frame on another site key asks for that frame site, from the frame that the hit test names", async (t) => {
+  // 127.0.0.1 on another port is the same Chrome site, so the frame is in the top process.
+  const page = samePage();
+  nodeAt(page, 76).inFrame = "SAME";
+  const run = await bootAct(t, page, { sites: [TOP_SITE] });
+  await sameFrame(run, "http://127.0.0.1:8767/m2/frame_inner.html");
+
+  const asked = promptOf(await act(run, "point-1", { action: "click", point: { x: 300, y: 415 } }));
+  assert.equal(asked.site, "127.0.0.1:8767");
+  assert.deepEqual(sent(run, MOUSE), []);
+
+  await run.mods.permStore.saveSite("127.0.0.1:8767", "always");
+  assert.equal((await act(run, "point-2", { action: "click", point: { x: 300, y: 415 } })).ok, true);
+  assert.equal(presses(run).length, 2);
+});
+
+test("a read needs the top site only: read_page lists the items of a frame whose site has no answer", async (t) => {
+  const run = await bootAct(t, framePage(), { sites: [TOP_SITE] });
+  await attachFrame(run, "s1", FRAME_URL);
+  assert.deepEqual((await read(run)).result.page.items[1], { ref: "e2", role: "button", name: "In frame", frame: "f1" });
+});
+
+test("A3 siteOfFrame gives a frame with no URL, about:srcdoc, about:blank, data:, or blob: the site of its nearest parent with a network URL, and frameSite asks only for a frame site that is not the top site", async (t) => {
+  const run = await bootAct(t, basePage(), { sites: [] });
+  await run.mods.cdp.attach(CLIENT, TAB);
+  const { frames } = run.mods.tabState.stateOf(TAB);
+  frames.set("TOP", { url: PAGE_URL });
+  frames.set("NET", { url: FRAME_URL, parentId: "TOP", sessionId: "s1" });
+  frames.set("EMPTY", { url: "", parentId: "NET" });
+  frames.set("BLANK", { url: "about:blank", parentId: "EMPTY" });
+  frames.set("DATA", { url: "data:text/html,a", parentId: "NET" });
+  frames.set("SRCDOC", { url: "about:srcdoc", parentId: "TOP" });
+  frames.set("BLOB", { url: "blob:http://127.0.0.1:8765/1", parentId: "TOP" });
+  const { siteOfFrame, frameSite } = run.mods.site;
+
+  for (const id of ["NET", "EMPTY", "BLANK", "DATA"]) assert.equal(siteOfFrame(TAB, id), FRAME_SITE, id);
+  for (const id of ["TOP", "SRCDOC", "BLOB"]) assert.equal(siteOfFrame(TAB, id), TOP_SITE, id);
+  assert.equal(siteOfFrame(TAB, "GONE"), null, "a frame that is not in the map");
+
+  assert.deepEqual(await frameSite(TAB, "EMPTY"), { ask: askOf("site", FRAME_SITE, { show: { top_site: TOP_SITE } }) });
+  assert.equal(await frameSite(TAB, "SRCDOC"), null, "an about:srcdoc frame asks for no site of its own");
+  assert.equal(await frameSite(TAB, "GONE"), null);
+  await run.mods.permStore.saveSite(FRAME_SITE, "session");
+  assert.equal(await frameSite(TAB, "BLANK"), null, "a saved answer for the frame site");
+});
+
+// R6: the act lands on another site. The click changes the tree, and the tab is then on
+// LANDED_URL, with 25 buttons.
+function landOnClick(page: Page, run: () => Run) {
+  return {
+    onMouse: ({ type }: { type: string }) => {
+      if (type !== "mouseReleased") return;
+      page.trees.top = rootAt(LANDED_URL, ...buttons(...Array.from({ length: 25 }, (_, index) => `B${index + 1}`)));
+      const tab = run().chrome.tabs.state.get(TAB)!;
+      run().chrome.tabs.state.set(TAB, { ...tab, url: LANDED_URL, title: "LBA plain b" });
+    },
+  };
+}
+
+test("R6 a click on a 127.0.0.1 page that lands on localhost with no answer gives page_changed and the URL and title of the new page, with no items and no more_cursor, and the next read asks for that site", async (t) => {
+  const page = basePage();
+  let run: Run;
+  run = await bootAct(t, page, { sites: [TOP_SITE], page: landOnClick(page, () => run) });
+  await read(run);
+
+  const response = await act(run, "click", { action: "click", ref: "e1" });
+
+  validateResult("act", response.result);
+  assert.deepEqual(response.result.page, { untrusted: true, url: LANDED_URL, title: "LBA plain b" });
+  assert.deepEqual(response.result.result, { ok: true, page_changed: true, generation: 2 });
+  const next = promptOf(await readAsk(run, "read-next"));
+  assert.equal(next.site, LANDED_SITE);
+});
+
+test("R6 with a saved answer for the site where it lands, the same click returns its items and more_cursor", async (t) => {
+  const page = basePage();
+  let run: Run;
+  run = await bootAct(t, page, { sites: [TOP_SITE, LANDED_SITE], page: landOnClick(page, () => run) });
+  await read(run);
+
+  const response = await act(run, "click", { action: "click", ref: "e1" });
+
+  assert.equal(response.result.page.url, LANDED_URL);
+  assert.equal(response.result.page.items.length, 20);
+  assert.equal(response.result.result.more_cursor, "g2:20");
+});
+
+test("R6 an act that used a once grant for the site where it lands returns its items, and an act with page_changed false is not changed", async (t) => {
+  const page = basePage();
+  const run = await bootAct(t, page, {
+    sites: [],
+    page: {
+      onMouse: ({ type }) => {
+        if (type === "mouseReleased") page.trees.top = root(...buttons("Press me", "Next"));
+      },
+    },
+  });
+  const point = { action: "click", point: { x: 140, y: 120 } };
+  await allowOnce(run, promptOf(await act(run, "click-1", point)).id);
+
+  const changed = await act(run, "click-2", point);
+  assert.deepEqual(changed.result.page.items, [
+    { ref: "e1", role: "button", name: "Press me" },
+    { ref: "e2", role: "button", name: "Next" },
+  ]);
+  assert.equal(changed.grant.site, TOP_SITE);
+
+  await allowOnce(run, promptOf(await act(run, "click-3", point)).id);
+  const same = await act(run, "click-4", point);
+  assert.deepEqual(same.result.result, { ok: true, page_changed: false, generation: 1 });
+  assert.equal("items" in same.result.page, false);
 });
 
 // --- Focus emulation (spec 17.3, Click, item 1, D4)
@@ -723,18 +1061,18 @@ test("focus emulation goes off also on an error", async (t) => {
   assert.ok(sent(run).findIndex((entry) => entry.method === FOCUS && !entry.params.enabled) > sent(run).findIndex((entry) => entry.method === "DOM.getNodeForLocation"));
 });
 
-test("a stale ref gives stale_ref before focus emulation, and an action that is not in M2.1 has no handler", async (t) => {
+test("a stale ref gives stale_ref before focus emulation, and an action that the extension does not have has no handler", async (t) => {
   const run = await bootAct(t, basePage());
 
   const stale = await act(run, "stale", { action: "click", ref: "e9" });
-  const secret = await act(run, "secret", { action: "type_secret", ref: "e1" });
+  const pasted = await act(run, "paste", { action: "paste", ref: "e1" });
 
   assert.equal(stale.error.code, "stale_ref");
   assert.deepEqual(sent(run), []);
-  assert.deepEqual(secret.error, {
+  assert.deepEqual(pasted.error, {
     code: "cdp_error",
-    message: 'no handler for act action "type_secret"',
-    fix: "Use act with click, double_click, right_click, hover, type, key, scroll, select, drag, or dialog.",
+    message: 'no handler for act action "paste"',
+    fix: "Use act with click, double_click, right_click, hover, type, type_secret, key, scroll, select, drag, or dialog.",
     source: "builtin",
   });
 });
@@ -1256,14 +1594,16 @@ test("a dialog that opens after the dialog check of dispatch returns the act wit
   const run = await bootAct(t, basePage());
   const dialog = dialogs(run);
   await read(run);
-  const guard = holdFirst(run.chrome.tabs, "get"); // The read of the top page URL for the guard.
+  // The read of the top page URL for the steps block and site, the first read since the guard
+  // of M2.1 is gone (#264).
+  const checks = holdFirst(run.chrome.tabs, "get");
   deliver(run, "click", { action: "click", ref: "e1" });
   await flush();
 
   dialog.open("alert", "Hi");
   await flush();
-  assert.equal(answered(run, "click"), false, "the act waits for its guard");
-  guard.resolve();
+  assert.equal(answered(run, "click"), false, "the act waits for its checks");
+  checks.resolve();
   await flush();
 
   assert.deepEqual(responseTo(run.port, "click").result.result, { ok: true, page_changed: false, generation: 1, dialog: "alert" });
@@ -1616,7 +1956,7 @@ test("UC34 a Cancel in the release wait of a Stop still sends its debugger_detac
 
   const detached = run.port.posted.filter((frame) => frame.type === "event" && frame.name === "debugger_detached");
   assert.deepEqual(detached, [
-    { v: 2, type: "event", name: "debugger_detached", client: CLIENT, tab_ids: [TAB], reason: "canceled_by_user" },
+    { v: PROTOCOL_VERSION, type: "event", name: "debugger_detached", client: CLIENT, tab_ids: [TAB], reason: "canceled_by_user" },
   ]);
   assert.deepEqual(run.chrome.debugger.loggedTabs("detach"), [], "Stop found no link to detach");
 });
@@ -1717,6 +2057,44 @@ test("a tab that is not followed leaves new_tab to the next tab that the act ope
   assert.equal(response.result.result.new_tab, popup, `not ${person}`);
 });
 
+// A click whose load lands on a blocked site, with no blocked load (a rule that did not stop
+// it), gives site_blocked and no items (spec 17.4, Policy files and block lists, item 13 (5)).
+test("a click that lands its tab on a blocked site gives site_blocked and no items", async (t) => {
+  const onMouse = ({ type }: { type: string }) => {
+    if (type !== "mouseReleased") return;
+    run.chrome.tabs.state.set(TAB, { ...run.chrome.tabs.state.get(TAB)!, url: "http://localhost:9001/m22/plain-a.html" });
+  };
+  const run = await bootAct(t, basePage(), { page: { onMouse } });
+  await sayHello(run, "hermes");
+  await read(run);
+  await sayLists(run, { block: [{ host: "localhost:9001", source: "organization" }] });
+
+  const response = await act(run, "click", CLICK);
+
+  assert.deepEqual(response.error, {
+    code: "site_blocked",
+    message: "This site is blocked (source: organization).",
+    fix: "Do not open this site. Tell the user that it is blocked.",
+    source: "organization",
+  });
+  assert.equal("page" in response, false);
+});
+
+// R13 (spec 17.4, Policy files and block lists, item 11): a tab whose first URL is blocked is
+// not followed, and it closes.
+test("R13 a click that opens a tab with a blocked first URL: the tab closes, it is in no set, and the act result has no new_tab", async (t) => {
+  const { run, opened } = await bootOpener(t, () => ({ url: "https://www.blocked.example/x" }));
+  await sayLists(run, { block: [{ host: "blocked.example", source: "user" }] });
+
+  const response = await act(run, "click", CLICK);
+
+  assert.equal(response.ok, true, JSON.stringify(response.error));
+  const [tab] = opened;
+  assert.equal("new_tab" in response.result.result, false);
+  assert.deepEqual(run.chrome.tabs.removeCalls, [tab]);
+  assert.deepEqual(tabSets(run), { [CLIENT]: [TAB] });
+});
+
 // A tab that the rule takes but whose join fails in a normal window is in no set, so the
 // new_tab of the act waits for the next tab that joins (spec 17.3, New tabs).
 test("a tab whose join fails leaves new_tab to the next tab that the act opens", async (t) => {
@@ -1741,10 +2119,11 @@ const KEY = "Input.dispatchKeyEvent";
 const INSERT = "Input.insertText";
 const FOCUS_NODE = "DOM.focus";
 const TYPE_ROW = [FOCUS_NODE, KEY, INSERT]; // The click row and these (spec 18.1).
+// The texts of spec 17.4, Secrets, item 14 (A10; #259), as the fixture of #241 has them.
 const USE_TYPE_SECRET = {
   code: "use_type_secret",
-  message: "The target is a password field.",
-  fix: "This is a password field. Ask the user to type the password.",
+  message: "This is a password field.",
+  fix: "Call `act` with `action: type_secret` and `field` set to the key name, for example `Password`.",
   source: "builtin",
 };
 
@@ -1765,8 +2144,8 @@ function fieldPage(attrs: Record<string, string> = {}, props?: ReturnType<typeof
   return page;
 }
 
-function bootType(t: TestContext, page: Page, extra: string[] = []) {
-  return bootAct(t, page, { extra: [...TYPE_ROW, ...extra] });
+function bootType(t: TestContext, page: Page, extra: string[] = [], options: { sites?: string[] } = {}) {
+  return bootAct(t, page, { extra: [...TYPE_ROW, ...extra], ...options });
 }
 
 // The key events and insertText commands of the run, in order, with their session.
@@ -1922,13 +2301,14 @@ const PASSWORDS: [string, (run: Run) => Promise<object>][] = [
 ];
 
 for (const [name, target] of PASSWORDS) {
-  test(`UC26 a password field (${name}) gives use_type_secret with the exact fix, masked true, and no key event`, async (t) => {
+  test(`UC26 UC37 a password field (${name}) gives use_type_secret with the exact fix, masked true, and no key event`, async (t) => {
     const run = await bootType(t, fieldPage({ type: name === "type password" ? "password" : "text" }));
     await read(run);
 
     const response = await act(run, "secret", { action: "type", text: "hunter2", ...(await target(run)) });
 
     assert.deepEqual(response.error, USE_TYPE_SECRET);
+    assert.deepEqual(response.error, readFixture("response_error_use_type_secret.json").error, "the texts of the fixture");
     assert.equal(response.masked, true);
     assert.deepEqual(keyInput(run), []);
     assert.deepEqual(sent(run, FOCUS_NODE), []);
@@ -2016,17 +2396,20 @@ test("HOP a field in a frame gets DOM.describeNode and DOM.focus in the frame se
 // fieldFramePage with s1 attached as in the live run of #201 (gate step G1, CC3, Chrome
 // 158.0.8127.36): before its first navigation committed, so Target.attachedToTarget has
 // an empty url and its session sends no Page.frameNavigated. The top session then
-// reports `url` with Target.targetInfoChanged.
-async function lateFieldFrame(t: TestContext, url: string) {
-  const run = await bootType(t, fieldFramePage());
+// reports `url` with Target.targetInfoChanged; with no `url` it has not come yet. `sites` is
+// the list site_always, as in bootAct.
+async function lateFieldFrame(t: TestContext, url?: string, sites?: string[]) {
+  const run = await bootType(t, fieldFramePage(), [], { sites });
   await attachFrame(run, "s1", "");
-  run.chrome.debugger.emit(TAB, "Target.targetInfoChanged", { targetInfo: { targetId: "S1", type: "iframe", url, title: "", attached: true } });
+  if (url !== undefined) {
+    run.chrome.debugger.emit(TAB, "Target.targetInfoChanged", { targetInfo: { targetId: "S1", type: "iframe", url, title: "", attached: true } });
+  }
   await flush();
   await readFieldFrame(run);
   return run;
 }
 
-test("HOP UC17 a frame that attached with an empty url takes the url of Target.targetInfoChanged, so type passes the guard of its frame and the keys go out", async (t) => {
+test("HOP UC17 a frame that attached with an empty url takes the url of Target.targetInfoChanged, so type passes the site check of its frame and the keys go out", async (t) => {
   const run = await lateFieldFrame(t, FRAME_URL);
 
   const response = await act(run, "typed", { action: "type", ref: "e3", text: "ok" });
@@ -2036,13 +2419,33 @@ test("HOP UC17 a frame that attached with an empty url takes the url of Target.t
   assert.equal(sent(run, KEY).length, 4);
 });
 
-test("a frame that Target.targetInfoChanged puts on example.com gives site_not_allowed, and no Input command is sent", async (t) => {
-  const run = await lateFieldFrame(t, AD_URL);
+test("a frame that Target.targetInfoChanged puts on example.com takes the keys when example.com has a saved answer, and with none asks for example.com before focus emulation and any Input command", async (t) => {
+  for (const [sites, runs] of AD_CASES) {
+    await t.test(runs ? "both saved" : "frame site unsaved", async (t) => {
+      const run = await lateFieldFrame(t, AD_URL, [...sites]);
+
+      const response = await act(run, "typed", { action: "type", ref: "e3", text: "ok" });
+
+      if (runs) {
+        assert.equal(response.ok, true, JSON.stringify(response.error));
+        assert.equal(sent(run, KEY).length, 4);
+      } else {
+        assert.deepEqual({ ...promptOf(response), id: "id" }, { id: "id", ...siteGrant(AD_SITE) });
+        assert.deepEqual(sent(run, FOCUS), [], "the frame site comes before focus emulation");
+        assert.deepEqual(sent(run, FOCUS_NODE), []);
+        assert.deepEqual(sent(run).filter(({ method }) => method.startsWith("Input.")), []);
+      }
+    });
+  }
+});
+
+test("a frame that attached with an empty url and has no Target.targetInfoChanged yet gives stale_ref with the frame text to type, and no Input command is sent", async (t) => {
+  const run = await lateFieldFrame(t);
 
   const response = await act(run, "typed", { action: "type", ref: "e3", text: "ok" });
 
-  assert.deepEqual(response.error, GUARD);
-  assert.deepEqual(sent(run, FOCUS), [], "the guard comes before focus emulation");
+  assert.deepEqual(response.error, FRAME_GONE);
+  assert.deepEqual(sent(run, FOCUS), [], "before focus emulation");
   assert.deepEqual(sent(run, FOCUS_NODE), []);
   assert.deepEqual(sent(run).filter(({ method }) => method.startsWith("Input.")), []);
 });
@@ -2098,7 +2501,8 @@ test("key with Meta sends no commands when the platform is not macOS", async (t)
 });
 
 test("UC12 key Enter with no target goes to the focused node with text \\r, key a has text a, Space has a space, and key a with Meta or Control has no text", async (t) => {
-  const run = await bootType(t, fieldPage());
+  // "Name" has the focus, so the walk of Enter and Space finds it: a field in no form (#256).
+  const run = await bootType(t, fieldPage({}, [prop("focused", true)]));
 
   for (const [id, args] of [
     ["enter", { key: "Enter" }],
@@ -2164,9 +2568,9 @@ test("a point on a node that is not in the stored tree gives bad_args with no pa
 });
 
 // --- The fixes of the review of PR #173 (#175; spec 17.3, Type and key, the record of
-// #175): the guard of the focused frame for key with no target, the D44 checks of a
-// point, and an INPUT type that HTML does not know. The namespaced `type` is in
-// PASSWORDS.
+// #175): the checks of the focused frame for key with no target (since #264 its frame site,
+// and stale_ref for a frame session with no URL yet), the D44 checks of a point, and an INPUT
+// type that HTML does not know. The namespaced `type` is in PASSWORDS.
 
 const FOCUSED = { props: [prop("focused", true)] };
 const FOCUS_UNKNOWN = {
@@ -2189,50 +2593,68 @@ function focusPage(...focus: FocusSpot[]): Page {
   return page;
 }
 
-test("HOP key with no target after a Tab that moved the focus into an example.com frame gives site_not_allowed, and no key event goes out", async (t) => {
-  const run = await bootType(t, focusPage("button"));
-  await attachFrame(run, "s2", AD_URL);
-  await read(run);
-  const tab = await act(run, "tab", { action: "key", ref: "e1", key: "Tab" });
-  assert.equal(tab.ok, true, JSON.stringify(tab.error));
-  Object.assign(run.trees, focusPage("frame").trees); // The Tab moved the focus to "Ad".
-  const keys = sent(run, KEY).length;
+test("HOP key with no target after a Tab that moved the focus into an example.com frame sends the key to the focused node there when both sites have a saved answer, and with none for example.com it asks for the frame site and no key event goes out", async (t) => {
+  for (const [sites, runs] of AD_CASES) {
+    await t.test(runs ? "both saved" : "frame site unsaved", async (t) => {
+      const run = await bootType(t, focusPage("button"), [], { sites: [...sites] });
+      await attachFrame(run, "s2", AD_URL);
+      await read(run);
+      const tab = await act(run, "tab", { action: "key", ref: "e1", key: "Tab" });
+      assert.equal(tab.ok, true, JSON.stringify(tab.error));
+      Object.assign(run.trees, focusPage("frame").trees); // The Tab moved the focus to "Ad".
+      const keys = sent(run, KEY).length;
 
-  const response = await act(run, "enter", { action: "key", key: "Enter" });
+      const response = await act(run, "enter", { action: "key", key: "Enter" });
 
-  assert.deepEqual(response.error, GUARD);
-  assert.equal(sent(run, KEY).length, keys, "no key event after the Tab");
-  assert.deepEqual(sent(run, "DOM.describeNode").at(-1)?.params, { backendNodeId: 55 }, "the focused <iframe> names the frame");
+      const described = sent(run, "DOM.describeNode").map(({ sessionId, params }) => ({ sessionId, backendNodeId: params.backendNodeId }));
+      assert.ok(described.some(({ sessionId, backendNodeId }) => sessionId === undefined && backendNodeId === 55), "the focused <iframe> names the frame");
+      if (runs) {
+        assert.equal(response.ok, true, JSON.stringify(response.error));
+        assert.deepEqual(sent(run, KEY).slice(keys).map(({ params }) => params), pressOf("Enter", "Enter", 13, 0, "\r"));
+      } else {
+        assert.deepEqual({ ...promptOf(response), id: "id" }, { id: "id", ...siteGrant(AD_SITE) });
+        assert.equal(sent(run, KEY).length, keys, "no key event after the Tab");
+        assert.deepEqual(described.at(-1), { sessionId: undefined, backendNodeId: 55 }, "the walk ends at the frame site");
+      }
+    });
+  }
 });
 
-for (const focus of ["button", "root"] as const) {
-  test(`key with no target and the focus on the top ${focus === "root" ? "document" : "button"} reads the tree, then sends the key, with an example.com frame on the page`, async (t) => {
-    const run = await bootType(t, focusPage(focus));
+// A focus on the top button checks "Press me" for Enter. A focus only on the top document passes
+// for a key that does not submit, and Enter there gives no_focus (#256). The frame site of
+// example.com has no answer, so the key `a` does not take the early return of the focus check.
+for (const [focus, key, press] of [
+  ["button", "Enter", pressOf("Enter", "Enter", 13, 0, "\r")],
+  ["root", "a", pressOf("a", "KeyA", 65)],
+] as const) {
+  test(`key ${key} with no target and the focus on the top ${focus === "root" ? "document" : "button"} reads the tree, then sends the key, with an example.com frame with no saved answer on the page`, async (t) => {
+    const run = await bootType(t, focusPage(focus), [], { sites: [TOP_SITE] });
     await attachFrame(run, "s2", AD_URL);
     const before = sent(run).length;
 
-    const response = await act(run, "enter", { action: "key", key: "Enter" });
+    const response = await act(run, "key", { action: "key", key });
 
     assert.equal(response.ok, true, JSON.stringify(response.error));
     const methods = sent(run).slice(before).map(({ method }) => method);
     assert.ok(methods.indexOf(TREE) < methods.indexOf(KEY), "the tree read before the key");
-    assert.deepEqual(sent(run, KEY).map(({ params }) => params), pressOf("Enter", "Enter", 13, 0, "\r"));
+    assert.deepEqual(sent(run, KEY).map(({ params }) => params), press);
   });
 }
 
-test("key with no target and the focus in an example.com frame inside a localhost frame gives site_not_allowed after the guard of each frame", async (t) => {
+test("key with no target and the focus in an example.com frame with no saved answer inside a localhost frame asks for example.com after the checks of each frame, and no key event goes out", async (t) => {
   const page = framePage();
   page.docs.s1.nodes.push({ backend: 65, box: [0, 100, 300, 150], name: "IFRAME", frameId: "S3" });
   page.trees.top = root(node("button", { name: "Press me", backend: 10 }), node("Iframe", { backend: 50, ...FOCUSED }));
   page.trees.s1 = rootAt(FRAME_URL, node("button", { name: "In frame", backend: 60 }), node("Iframe", { backend: 65, ...FOCUSED }));
   page.trees.s3 = rootAt(AD_URL, node("button", { name: "Ad", backend: 80, ...FOCUSED }));
-  const run = await bootType(t, page);
+  const run = await bootType(t, page, [], { sites: [TOP_SITE, FRAME_SITE] });
   await attachFrame(run, "s1", FRAME_URL);
   await attachFrame(run, "s3", AD_URL, "s1");
 
   const response = await act(run, "enter", { action: "key", key: "Enter" });
 
-  assert.deepEqual(response.error, GUARD);
+  assert.deepEqual({ ...promptOf(response), id: "id" }, { id: "id", ...siteGrant(AD_SITE) });
+  assert.deepEqual(records(run).map(({ show }) => show), [{ top_site: TOP_SITE }]);
   assert.deepEqual(sent(run, KEY), []);
   assert.deepEqual(sent(run, "DOM.describeNode").map(({ sessionId, params }) => ({ sessionId, params })), [
     { sessionId: undefined, params: { backendNodeId: 50 } },
@@ -2240,26 +2662,105 @@ test("key with no target and the focus in an example.com frame inside a localhos
   ]);
 });
 
-test("key with a ref on an <iframe> of example.com gives site_not_allowed after the DOM.focus, and no key event goes out", async (t) => {
-  const run = await bootType(t, focusPage("frame"));
-  await attachFrame(run, "s2", AD_URL);
-  assert.equal((await read(run)).result.page.items[1].name, "Ad frame");
+test("key with a ref on an <iframe> of example.com sends the key after the DOM.focus when both sites have a saved answer, and with none for example.com it asks for the frame site after the DOM.focus and no key event goes out", async (t) => {
+  for (const [sites, runs] of AD_CASES) {
+    await t.test(runs ? "both saved" : "frame site unsaved", async (t) => {
+      const run = await bootType(t, focusPage("frame"), [], { sites: [...sites] });
+      await attachFrame(run, "s2", AD_URL);
+      assert.equal((await read(run)).result.page.items[1].name, "Ad frame");
 
-  const response = await act(run, "frame", { action: "key", ref: "e2", key: "Enter" });
+      const response = await act(run, "frame", { action: "key", ref: "e2", key: "Enter" });
 
-  assert.deepEqual(response.error, GUARD);
-  assert.deepEqual(sent(run, FOCUS_NODE).map(({ params }) => params), [{ backendNodeId: 55 }], "the focus moved into the frame");
-  assert.deepEqual(sent(run, KEY), []);
+      assert.deepEqual(sent(run, FOCUS_NODE).map(({ params }) => params), [{ backendNodeId: 55 }], "the focus moved into the frame");
+      if (runs) {
+        assert.equal(response.ok, true, JSON.stringify(response.error));
+        assert.deepEqual(sent(run, KEY).map(({ params }) => params), pressOf("Enter", "Enter", 13, 0, "\r"));
+      } else {
+        assert.deepEqual({ ...promptOf(response), id: "id" }, { id: "id", ...siteGrant(AD_SITE) });
+        assert.deepEqual(sent(run, KEY), []);
+      }
+    });
+  }
 });
 
-test("key with no target and a focused node before the focused <iframe> of example.com in one tree gives site_not_allowed", async (t) => {
-  const run = await bootType(t, focusPage("button", "frame"));
+test("key with no target and a focused node before the focused <iframe> of example.com in one tree asks for the frame site when it has no saved answer, and no key event goes out", async (t) => {
+  const run = await bootType(t, focusPage("button", "frame"), [], { sites: [TOP_SITE] });
   await attachFrame(run, "s2", AD_URL);
 
   const response = await act(run, "enter", { action: "key", key: "Enter" });
 
-  assert.deepEqual(response.error, GUARD);
+  assert.deepEqual({ ...promptOf(response), id: "id" }, { id: "id", ...siteGrant(AD_SITE) });
   assert.deepEqual(sent(run, KEY), []);
+});
+
+// framePage with the AX state `focused` on the <iframe> of s1 and on its button, or on the
+// top button: the focus is in the localhost frame, or on the top page.
+function focusLocal(inFrame: boolean): Page {
+  const page = framePage();
+  const on = (here: boolean) => (here ? FOCUSED : {});
+  page.trees.top = root(node("button", { name: "Press me", backend: 10, ...on(!inFrame) }), node("Iframe", { backend: 50, ...on(inFrame) }));
+  page.trees.s1 = rootAt(FRAME_URL, node("button", { name: "In frame", backend: 60, ...on(inFrame) }));
+  return page;
+}
+
+test("key with no target and the focus in a localhost frame of a 127.0.0.1 page asks for the frame site, and no key event goes out", async (t) => {
+  const run = await bootType(t, focusLocal(true), [], { sites: [TOP_SITE] });
+  await attachFrame(run, "s1", FRAME_URL);
+
+  const response = await act(run, "enter", { action: "key", key: "Enter" });
+
+  assert.equal(response.ok, false);
+  assert.deepEqual({ ...promptOf(response), id: "id" }, { id: "id", ...siteGrant(FRAME_SITE) });
+  assert.deepEqual(sent(run, KEY), []);
+});
+
+// The key is `a`, because Enter and Space always walk (#256).
+test("key with no target and the focus on the top page sends the key after the walk when a frame site has no answer, and with no walk when it has one", async (t) => {
+  for (const [sites, walks] of [
+    [[TOP_SITE], true],
+    [[TOP_SITE, FRAME_SITE], false],
+  ] as const) {
+    await t.test(walks ? "walk" : "no walk", async (t) => {
+      const run = await bootType(t, focusLocal(false), [], { sites: [...sites] });
+      await attachFrame(run, "s1", FRAME_URL);
+      const before = sent(run).length;
+
+      const response = await act(run, "a", { action: "key", key: "a" });
+
+      assert.equal(response.ok, true, JSON.stringify(response.error));
+      const methods = sent(run).slice(before).map(({ method }) => method);
+      const keyAt = methods.indexOf(KEY);
+      assert.equal(methods.slice(0, keyAt).includes(TREE), walks, "the tree read of the walk");
+      assert.deepEqual(sent(run, KEY).map(({ params }) => params), pressOf("a", "KeyA", 65));
+    });
+  }
+});
+
+// The rule of unknownFrame (#264): s1 attached with an empty url and has no
+// Target.targetInfoChanged yet, so its site is not known, also with an answer for each site.
+test("key with no target on a tab with a frame session whose URL is still empty walks before the key, and the key goes out when the focus is on the top page", async (t) => {
+  const run = await bootType(t, focusLocal(false), [], { sites: [TOP_SITE, FRAME_SITE] });
+  await attachFrame(run, "s1", "");
+  assert.equal(run.mods.tabState.frameOf(TAB, "S1").url, "");
+  const before = sent(run).length;
+
+  const response = await act(run, "a", { action: "key", key: "a" });
+
+  assert.equal(response.ok, true, JSON.stringify(response.error));
+  const methods = sent(run).slice(before).map(({ method }) => method);
+  assert.ok(methods.slice(0, methods.indexOf(KEY)).includes(TREE), "no early return: the tree read of the walk");
+  assert.deepEqual(sent(run, KEY).map(({ params }) => params), pressOf("a", "KeyA", 65));
+});
+
+test("key with no target and the focus in a frame session whose URL is still empty gives stale_ref with the frame text, and no key event goes out", async (t) => {
+  const run = await bootType(t, focusLocal(true), [], { sites: [TOP_SITE, FRAME_SITE] });
+  await attachFrame(run, "s1", "");
+
+  const response = await act(run, "a", { action: "key", key: "a" });
+
+  assert.deepEqual(response.error, FRAME_GONE);
+  assert.deepEqual(sent(run, KEY), []);
+  assert.deepEqual(records(run), [], "no site prompt");
 });
 
 // A focused <iframe> (56) of a frame of the top process, SAME, at PAGE_URL, which has a
@@ -2304,30 +2805,62 @@ test("key with no target walks into a focused same-process frame and its focused
   assert.deepEqual(sent(run, KEY).map(({ params }) => params), pressOf("Enter", "Enter", 13, 0, "\r"));
 });
 
+// The prompt of no_focus on the top site (#256), with no id.
+const NO_FOCUS = { kind: "protected", rules: ["no_focus"], source: "builtin", site: TOP_SITE };
+
+// The frame site of example.com has no answer, so the key `a` walks too.
 for (const [name, change] of UNKNOWN_FOCUS) {
-  test(`key with no target and ${name}, with an example.com frame on the page, gives bad_args with the exact fix, and no key event`, async (t) => {
-    const run = await bootType(t, focusPage());
+  test(`key with no target and ${name}, with an example.com frame with no saved answer on the page: Enter and Space give no_focus, key a gives bad_args with the exact fix, and no key event goes out`, async (t) => {
+    const run = await bootType(t, focusPage(), [], { sites: [TOP_SITE] });
     await attachFrame(run, "s2", AD_URL);
     change(run);
     await flush();
 
-    const response = await act(run, "enter", { action: "key", key: "Enter" });
+    const enter = promptOf(await act(run, "enter", { action: "key", key: "Enter" }));
+    const space = promptOf(await act(run, "space", { action: "key", key: "Space" }));
+    const other = await act(run, "a", { action: "key", key: "a" });
 
-    assert.deepEqual(response.error, FOCUS_UNKNOWN);
+    assert.deepEqual({ ...enter, id: "id" }, { id: "id", ...NO_FOCUS });
+    assert.equal(space.id, enter.id, "Enter and Space join one prompt");
+    assert.deepEqual(other.error, FOCUS_UNKNOWN);
     assert.deepEqual(sent(run, KEY), []);
   });
 }
 
-test("key with no target on a tab whose frame sessions are all on loopback hosts reads no tree and describes no node before the key", async (t) => {
-  const run = await bootType(t, framePage());
-  await attachFrame(run, "s1", FRAME_URL);
-  const before = sent(run).length;
+test("UC17 A4 with no focused node and with only a focused root on a page whose frames all have a saved answer, Enter and Space give no_focus and no key event, and key a and Tab send what they sent before with no tree read", async (t) => {
+  for (const focus of ["none", "root"] as const) {
+    await t.test(focus === "none" ? "no focused node" : "only a focused root", async (t) => {
+      const page = framePage();
+      const top = page.trees.top as Shape;
+      if (focus === "root") page.trees.top = { ...top, props: [...top.props!, prop("focused", true)] };
+      const run = await bootType(t, page);
+      await attachFrame(run, "s1", FRAME_URL);
+      const before = sent(run).length;
 
-  const response = await act(run, "enter", { action: "key", key: "Enter" });
+      const enter = promptOf(await act(run, "enter", { action: "key", key: "Enter" }));
+      const walked = sent(run).slice(before).map(({ method }) => method);
+      const space = promptOf(await act(run, "space", { action: "key", key: "Space" }));
 
-  assert.equal(response.ok, true, JSON.stringify(response.error));
-  const methods = sent(run).slice(before).map(({ method }) => method);
-  assert.deepEqual(methods.slice(0, methods.indexOf(KEY)), [FOCUS], "focus emulation, then the key");
+      assert.ok(walked.includes(TREE), "Enter walks also when each frame has a saved answer");
+      assert.deepEqual({ ...enter, id: "id" }, { id: "id", ...NO_FOCUS });
+      assert.deepEqual({ ...space, id: "id" }, { id: "id", ...NO_FOCUS });
+      assert.equal(space.id, enter.id, "Enter and Space join one prompt");
+      assert.deepEqual(records(run).map(({ key }) => key), [`protected:${TAB}:no_focus`]);
+      assert.deepEqual(sent(run, KEY), [], "no key event");
+
+      for (const key of ["a", "Tab"]) {
+        const start = sent(run).length;
+        const response = await act(run, key, { action: "key", key });
+        assert.equal(response.ok, true, JSON.stringify(response.error));
+        assert.deepEqual(beforeKey(run, start), [FOCUS], `${key}: focus emulation, then the key`);
+      }
+      assert.deepEqual(sent(run, KEY).map(({ params }) => params), [
+        ...pressOf("a", "KeyA", 65),
+        { type: "keyDown", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9, modifiers: 0 },
+        { type: "keyUp", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9, modifiers: 0 },
+      ], "the key events of M2.1");
+    });
+  }
 });
 
 // The field "Name" in a <fieldset disabled>, with no disabled attribute of its own. The
@@ -2476,26 +3009,63 @@ test("scroll with dx -300 and dy 250 at a point sends steps of at most 120 px on
   ]);
 });
 
-test("scroll with a wheel point on an example.com frame gives site_not_allowed, and no wheel goes out", async (t) => {
-  const run = await bootAct(t, adPage(), { row: SCROLL_ROW });
-  await attachFrame(run, "s2", AD_URL);
+test("scroll with a wheel point on an example.com frame sends its wheel when both sites have a saved answer, and with none for example.com it asks for the frame site and no wheel goes out", async (t) => {
+  for (const [sites, runs] of AD_CASES) {
+    await t.test(runs ? "both saved" : "frame site unsaved", async (t) => {
+      const run = await bootAct(t, adPage(), { row: SCROLL_ROW, sites: [...sites] });
+      await attachFrame(run, "s2", AD_URL);
 
-  const response = await act(run, "ad", { action: "scroll", dy: 120, point: { x: 700, y: 150 } });
+      const response = await act(run, "ad", { action: "scroll", dy: 120, point: { x: 700, y: 150 } });
 
-  assert.deepEqual(response.error, GUARD);
-  assert.deepEqual(sent(run, MOUSE), []);
+      assert.equal(sent(run, "DOM.getNodeForLocation").at(0)?.sessionId, undefined);
+      assert.ok(sent(run, "DOM.getNodeForLocation").some(({ sessionId }) => sessionId === "s2"), "the hit test reaches the frame session");
+      if (runs) {
+        assert.equal(response.ok, true, JSON.stringify(response.error));
+        assert.deepEqual(wheels(run), [[700, 150, 0, 120]]);
+      } else {
+        assert.deepEqual({ ...promptOf(response), id: "id" }, { id: "id", ...siteGrant(AD_SITE) });
+        assert.deepEqual(sent(run, MOUSE), []);
+      }
+    });
+  }
 });
 
-test("a wheel step that brings an example.com frame under the wheel point gives site_not_allowed, and no later step goes out", async (t) => {
-  const run = await bootAct(t, adPage(), { row: SCROLL_ROW });
-  await attachFrame(run, "s2", AD_URL);
+test("a wheel step that brings an example.com frame under the wheel point goes on when both sites have a saved answer, and with none for example.com the scroll ends before that step with no prompt", async (t) => {
+  for (const [sites, runs] of AD_CASES) {
+    await t.test(runs ? "both saved" : "frame site unsaved", async (t) => {
+      const run = await bootAct(t, adPage(), { row: SCROLL_ROW, sites: [...sites] });
+      await attachFrame(run, "s2", AD_URL);
 
-  // The frame is at y 100 to 300, so after the first step of 120 px it is under (700, 50).
-  const response = await act(run, "ad", { action: "scroll", dy: 360, point: { x: 700, y: 50 } });
+      // The frame is at y 100 to 300, so after the first step of 120 px it is under (700, 50).
+      const response = await act(run, "ad", { action: "scroll", dy: 360, point: { x: 700, y: 50 } });
 
-  assert.deepEqual(response.error, GUARD);
-  assert.deepEqual(wheels(run), [[700, 50, 0, 120]]);
-  assert.equal(sent(run, "DOM.getNodeForLocation").at(-1)?.sessionId, "s2");
+      assert.equal(response.ok, true, JSON.stringify(response.error));
+      assert.deepEqual(wheels(run), Array(runs ? 3 : 1).fill([700, 50, 0, 120]));
+      assert.ok(sent(run, "DOM.getNodeForLocation").some(({ sessionId }) => sessionId === "s2"), "a later step hit tests the frame");
+      assert.deepEqual(records(run), [], "no prompt after a wheel went out (item 11 (9))");
+    });
+  }
+});
+
+test("a wheel step after the first that brings a frame of a site with no answer under the point ends the scroll there with no prompt, and with an answer the scroll goes on", async (t) => {
+  for (const [sites, steps] of [
+    [[TOP_SITE], 1],
+    [[TOP_SITE, FRAME_SITE], 3],
+  ] as const) {
+    await t.test(`${steps} steps`, async (t) => {
+      const page = framePage();
+      page.docs.s1.nodes.unshift({ backend: 59, box: [0, 0, 380, 280], name: "BODY" }); // A hit anywhere in the frame.
+      const run = await bootAct(t, page, { sites: [...sites], row: SCROLL_ROW });
+      await attachFrame(run, "s1", FRAME_URL);
+
+      // The frame is at y 200 to 500, so after the first step of 120 px it is under (300, 150).
+      const response = await act(run, "scroll", { action: "scroll", dy: 360, point: { x: 300, y: 150 } });
+
+      assert.equal(response.ok, true, JSON.stringify(response.error));
+      assert.equal(wheels(run).length, steps);
+      assert.deepEqual(records(run), [], "no prompt after a wheel went out");
+    });
+  }
 });
 
 test("HOP UC13 scroll with a ref that stays off screen sends 10 wheel steps, then DOM.scrollIntoViewIfNeeded, and the result has method fallback", async (t) => {
@@ -3197,9 +3767,10 @@ test("UC34 a Stop during an act drag sends mouseReleased, then Input.cancelDragg
 });
 
 // --- navigate link_click (#137; spec 18, item 9.2, and spec 17.3, Guard, item 2, and
-// its record of #137). The fake page is the top document of m2/nav.html, and each
-// navigate carries quiet_ms as the daemon sends it (D18). Each test checks that every
-// command is in the row `navigate link_click` of spec 17.3, CDP.
+// its record of #137, with A17 of #264: the site of the page needs a saved answer). The fake
+// page is the top document of m2/nav.html, and each navigate carries quiet_ms as the daemon
+// sends it (D18). Each test checks that every command is in the row `navigate link_click` of
+// spec 17.3, CDP.
 
 const NAVIGATE = "Page.navigate";
 const NAV_URL = "http://127.0.0.1:8765/m2/nav.html";
@@ -3241,9 +3812,13 @@ function navPage(attrs: Record<string, string> = {}): Page {
 
 // bootLink boots TAB at `url`, complete, with its tree read. Page.navigate loads its
 // url as Chrome would (the fake never moves a tab on a command), and `onMouse` runs at
-// each mouse event, as a script of the page.
-async function bootLink(t: TestContext, page = navPage(), { url = NAV_URL, onMouse }: { url?: string; onMouse?: (params: any) => void } = {}) {
-  const run = await bootAct(t, page, { url, row: NAV_ROW, page: { onMouse } });
+// each mouse event, as a script of the page. `sites` is the list site_always, as in bootAct.
+async function bootLink(
+  t: TestContext,
+  page = navPage(),
+  { url = NAV_URL, onMouse, sites }: { url?: string; onMouse?: (params: any) => void; sites?: string[] } = {},
+) {
+  const run = await bootAct(t, page, { url, row: NAV_ROW, page: { onMouse }, sites });
   run.chrome.tabs.state.set(TAB, { ...run.chrome.tabs.state.get(TAB)!, status: "complete", title: "LBA nav" });
   run.chrome.debugger.results.set(NAVIGATE, (_target: unknown, params: any) => {
     run.chrome.finishLoad(TAB, { url: params.url, title: TARGET_TITLE });
@@ -3380,7 +3955,7 @@ test("the target=_blank link of nav.html gives method direct with no Input comma
 
   assert.equal(response.ok, true, JSON.stringify(response.error));
   assert.deepEqual(response.result.result, { status: "complete", method: "direct" });
-  assert.deepEqual(commands(run.chrome).slice(from), ["DOM.describeNode", NAVIGATE]);
+  assert.deepEqual(commands(run.chrome).slice(from), ["DOM.describeNode", NAVIGATE, ...LOAD_READS]);
   assert.deepEqual(sent(run, "DOM.describeNode").at(-1)?.params, { backendNodeId: 12 });
   assert.deepEqual(run.mouse, []);
   assert.deepEqual(loads(run), [{ url: BLANK_URL, transitionType: "typed" }]);
@@ -3398,7 +3973,7 @@ for (const [label, attrs] of [
     const response = await go(run, "nav", PLAIN_URL);
 
     assert.deepEqual(response.result.result, { status: "complete", method: "direct" });
-    assert.deepEqual(commands(run.chrome).slice(from), ["DOM.describeNode", NAVIGATE]);
+    assert.deepEqual(commands(run.chrome).slice(from), ["DOM.describeNode", NAVIGATE, ...LOAD_READS]);
     assert.deepEqual(run.mouse, []);
   });
 }
@@ -3423,7 +3998,7 @@ for (const quiet of [600, 1_200]) {
   });
 }
 
-test("a link click whose page is still loading the target after the quiet wait waits for its complete, and returns method link_click", async (t) => {
+test("a link click whose page is still loading the target after the quiet wait waits for its complete, and returns method link_click, with the quiet wait again after the load", async (t) => {
   const page = navPage();
   const run: Run = await bootLink(t, page, {
     onMouse: onRelease(() => {
@@ -3434,31 +4009,75 @@ test("a link click whose page is still loading the target after the quiet wait w
   await navigateToRelease(run, "nav", PLAIN_URL);
   await advance(run, 1_000);
   assert.equal(answered(run, "nav"), false, "the load is not complete");
-  run.chrome.finishLoad(TAB, { title: TARGET_TITLE });
+  land(run, page, PLAIN_URL);
   const response = await answerOf(run, "nav");
 
   assert.equal(response.ok, true, JSON.stringify(response.error));
   assert.deepEqual(response.result.result, { status: "complete", method: "link_click" });
   assert.equal(response.result.page.url, PLAIN_URL);
   assert.deepEqual(loads(run), []);
+  // The quiet wait of the click stored a tree of before the load, so the load ends with the
+  // quiet wait of #257, with no focus emulation, and its last read is the stored tree.
+  assert.deepEqual(response.cdp.slice(-3), [FOCUS, TREE, TREE]);
+  assert.deepEqual(run.mods.tree.tableOf(TAB).rows.map(({ name }: any) => name), ["LBA-NAV-TARGET"]);
 });
 
-test("HOP UC39 on an example.com page with a matching link, navigate sends no Input command and no DOM command, and returns method direct", async (t) => {
-  const EXAMPLE = "https://example.com/";
-  const NEXT = "https://example.com/next";
+test("UC20 after a navigate to a loopback page, a navigate to the href of a link of that page returns method link_click with no read_page between them (#257)", async (t) => {
   const page = navPage();
-  page.trees.top = rootAt(EXAMPLE, link("Next", 10, NEXT));
-  const run = await bootLink(t, page, { url: EXAMPLE });
-  const from = sent(run).length;
+  const run: Run = await bootAct(t, page, { url: "http://127.0.0.1:8765/m2/click.html", row: NAV_ROW, page: { onMouse: onRelease(() => land(run, page, PLAIN_URL)) } });
+  run.chrome.tabs.state.set(TAB, { ...run.chrome.tabs.state.get(TAB)!, status: "complete" });
+  run.chrome.debugger.results.set(NAVIGATE, (_target: unknown, params: any) => {
+    run.chrome.finishLoad(TAB, { url: params.url, title: "LBA nav" });
+    return {};
+  });
 
-  const response = await go(run, "nav", NEXT);
+  const first = await go(run, "first", NAV_URL);
+  assert.deepEqual(first.result.result, { status: "complete", method: "direct" });
+  assert.deepEqual(first.cdp, [...FIRST_ATTACH, NAVIGATE, ...LOAD_READS]);
+  const second = await go(run, "second", PLAIN_URL);
+
+  assert.equal(second.ok, true, JSON.stringify(second.error));
+  assert.deepEqual(second.result.result, { status: "complete", method: "link_click" });
+  assert.deepEqual(loads(run), [{ url: NAV_URL, transitionType: "typed" }], "only the first navigate loaded through Page.navigate");
+  assert.equal(presses(run).length, 2);
+});
+
+// UC39 with A17 (#264): the page is on example.com, which is not on a loopback host.
+const NEXT_URL = "https://example.com/next";
+
+test("HOP UC39 UC53 on an example.com page whose site has a saved answer, navigate to the href of a matching link clicks it with Input commands, sends no Page.navigate, and returns method link_click", async (t) => {
+  const page = navPage();
+  page.trees.top = rootAt(EXAMPLE_URL, link("Next", 10, NEXT_URL));
+  const run: Run = await bootLink(t, page, { url: EXAMPLE_URL, onMouse: onRelease(() => land(run, page, NEXT_URL)) });
+
+  const response = await go(run, "nav", NEXT_URL);
 
   assert.equal(response.ok, true, JSON.stringify(response.error));
   validateResult("navigate", response.result);
+  assert.deepEqual(response.result.result, { status: "complete", method: "link_click" });
+  assert.equal(response.result.page.url, NEXT_URL);
+  assert.equal(response.cdp.includes(MOUSE), true, "the click sends Input commands");
+  assert.equal(presses(run).length, 2);
+  assert.deepEqual(loads(run), []);
+});
+
+// A link to another site, so that the target has a saved answer and the step site lets the
+// navigate pass, while the site of the page has none (the person removed it after the read).
+test("A17 on an example.com page whose site has no saved answer, navigate to the href of a matching link goes direct with no Input command and no DOM command", async (t) => {
+  const OTHER = "https://a.example/next";
+  const page = navPage();
+  page.trees.top = rootAt(EXAMPLE_URL, link("Other", 10, OTHER));
+  const run = await bootLink(t, page, { url: EXAMPLE_URL });
+  await run.mods.permStore.removeSite(AD_SITE);
+  const from = sent(run).length;
+
+  const response = await go(run, "nav", OTHER);
+
+  assert.equal(response.ok, true, JSON.stringify(response.error));
   assert.deepEqual(response.result.result, { status: "complete", method: "direct" });
-  assert.deepEqual(commands(run.chrome).slice(from), [NAVIGATE]);
+  assert.deepEqual(commands(run.chrome).slice(from), [NAVIGATE, ...LOAD_READS]);
   assert.deepEqual(run.mouse, []);
-  assert.deepEqual(loads(run), [{ url: NEXT, transitionType: "typed" }]);
+  assert.deepEqual(loads(run), [{ url: OTHER, transitionType: "typed" }]);
 });
 
 test("a link click that also opens a tab from a script gives method direct in the same call, and the new tab joins the set", async (t) => {
@@ -3510,7 +4129,15 @@ test("a stored link of an older document, a url with no stored link, and back gi
   assert.equal(old.result.result.method, "direct");
   assert.equal(none.result.result.method, "direct");
   assert.equal(back.result.result.method, "history");
-  assert.deepEqual(commands(run.chrome).slice(from), [NAVIGATE, NAVIGATE, "Page.getNavigationHistory", "Page.navigateToHistoryEntry"]);
+  assert.deepEqual(commands(run.chrome).slice(from), [
+    NAVIGATE,
+    ...LOAD_READS,
+    NAVIGATE,
+    ...LOAD_READS,
+    "Page.getNavigationHistory",
+    "Page.navigateToHistoryEntry",
+    ...LOAD_READS,
+  ]);
 });
 
 test("a link in a same-process frame loads its frame, so navigate to its href gives method direct with no DOM command", async (t) => {
@@ -3525,7 +4152,8 @@ test("a link in a same-process frame loads its frame, so navigate to its href gi
   const response = await go(run, "nav", FRAME_LINK);
 
   assert.deepEqual(response.result.result, { status: "complete", method: "direct" });
-  assert.deepEqual(commands(run.chrome).slice(from), [NAVIGATE]);
+  // Each read of the quiet wait reads the top document and the frame.
+  assert.deepEqual(commands(run.chrome).slice(from), [NAVIGATE, ...LOAD_READS, ...LOAD_READS]);
 });
 
 test("a dialog that the link click opens ends navigate with dialog_open, focus emulation goes off, and no Page.navigate goes out", async (t) => {
@@ -3558,17 +4186,21 @@ test("a Stop during the link_click wait ends navigate with stopped, and no Page.
   assert.deepEqual(loads(run), []);
 });
 
-test("a link to the page url itself gives method direct with no DOM command, because the url check could not see a click that loads nothing", async (t) => {
-  const page = navPage();
-  page.trees.top = rootAt(NAV_URL, link("Again", 10, NAV_URL));
-  const run = await bootLink(t, page);
-  const from = sent(run).length;
+// Also on an example.com page whose site has a saved answer (A17, #264).
+for (const url of [NAV_URL, EXAMPLE_URL]) {
+  test(`a link to the page url itself on ${url} gives method direct with no DOM command, because the url check could not see a click that loads nothing`, async (t) => {
+    const page = navPage();
+    page.trees.top = rootAt(url, link("Again", 10, url));
+    const run = await bootLink(t, page, { url });
+    const from = sent(run).length;
 
-  const response = await go(run, "nav", NAV_URL);
+    const response = await go(run, "nav", url);
 
-  assert.deepEqual(response.result.result, { status: "complete", method: "direct" });
-  assert.deepEqual(commands(run.chrome).slice(from), [NAVIGATE]);
-});
+    assert.deepEqual(response.result.result, { status: "complete", method: "direct" });
+    assert.deepEqual(commands(run.chrome).slice(from), [NAVIGATE, ...LOAD_READS]);
+    assert.deepEqual(run.mouse, []);
+  });
+}
 
 test("a stale_ref of the quiet wait after the press fails navigate, and the target does not load a second time", async (t) => {
   const page = navPage();
@@ -3585,4 +4217,1249 @@ test("a stale_ref of the quiet wait after the press fails navigate, and the targ
   assert.equal(response.error.code, "stale_ref");
   assert.equal(presses(run).length, 2, "the click went out");
   assert.deepEqual(loads(run), []);
+});
+
+// --- Protected actions in the click path (#255; spec 17.4, Protected actions, Order of the
+// checks, step 9, and Policy files and block lists, item 9 (1); plan D27 to D33, D35, A2, A5,
+// A25, R19). The fake page holds the targets of the m22 pages, and the fake snapshot of
+// fake_page.ts gives their forms and links. Each test checks that every command is in the row
+// of its action in spec 18.1, which has DOMSnapshot.captureSnapshot for a click and a drag.
+
+const SIGNUP_URL = "http://127.0.0.1:8765/m22/signup.html";
+const SHOP_CART = "https://shop.example/cart?x=1#y";
+const SHOP_CHECKOUT = "https://shop.example/checkout";
+const WORDS = "The name is a purchase or sign-up word.";
+const PROTECTED_GRANT = { kind: "protected", rules: ["pattern"], source: "builtin", site: TOP_SITE };
+
+// The targets, each 80 by 40 unless named: "Buy now" (10, e1) with a span (11) at (104, 104);
+// "Continue" (12, e2); a div with no name (14) at (500, 100); the link "Sign up" (16, e3); a
+// form (20) with a submit button with no name (21, e4), a field with `section-a cc-number` (22),
+// and "Clear" with the type button (23, e5); a "Buy now" (30, e6) below the visible part; the
+// links "Cart" (32, e7) and "Checkout" (34, e8) to shop.example; and the links "Blocked" (40,
+// e9) and "Dot blocked" (42, e10), and a form (50) that posts to blocked.example with "Send"
+// (51, e11) and "Reset form" with the type button (52, e12).
+function protectedPage(url = PAGE_URL): Page {
+  const box = (x: number, y: number): Box => [x, y, 80, 40];
+  return {
+    docs: {
+      top: {
+        width: 1000,
+        height: 700,
+        docHeight: 3000,
+        url,
+        nodes: [
+          { backend: 2, box: [0, 0, 1000, 3000], name: "BODY", kids: [10, 12, 14, 16, 20, 30, 32, 34, 40, 42, 50] },
+          { backend: 10, box: box(100, 100), name: "BUTTON", kids: [11] },
+          { backend: 11, box: [104, 104, 20, 20], name: "SPAN" },
+          { backend: 12, box: box(300, 100), name: "BUTTON" },
+          { backend: 14, box: box(500, 100), name: "DIV" },
+          { backend: 16, box: box(100, 200), name: "A", attrs: { href: "/m22/signup.html" } },
+          { backend: 20, box: [0, 280, 1000, 100], name: "FORM", attrs: { action: "/m22/pay" }, kids: [21, 22, 23] },
+          { backend: 21, box: box(100, 300), name: "BUTTON" },
+          { backend: 22, box: box(300, 300), name: "INPUT", attrs: { autocomplete: "section-a cc-number" }, inputValue: "4111 1111 1111 1111" },
+          { backend: 23, box: box(500, 300), name: "BUTTON", attrs: { type: "button" } },
+          { backend: 30, box: box(100, 2000), name: "BUTTON" },
+          { backend: 32, box: box(100, 400), name: "A", attrs: { href: SHOP_CART } },
+          { backend: 34, box: box(300, 400), name: "A", attrs: { href: SHOP_CHECKOUT } },
+          { backend: 40, box: box(100, 500), name: "A", attrs: { href: "https://blocked.example/x" } },
+          { backend: 42, box: box(300, 500), name: "A", attrs: { href: "https://www.blocked.example./x" } },
+          { backend: 50, box: [0, 580, 1000, 100], name: "FORM", attrs: { action: "https://blocked.example/post" }, kids: [51, 52] },
+          { backend: 51, box: box(100, 600), name: "BUTTON" },
+          { backend: 52, box: box(300, 600), name: "BUTTON", attrs: { type: "button" } },
+        ],
+      },
+    },
+    trees: {
+      top: rootAt(
+        url,
+        node("button", { name: "Buy now", backend: 10 }),
+        node("button", { name: "Continue", backend: 12 }),
+        link("Sign up", 16, SIGNUP_URL),
+        node("button", { backend: 21 }),
+        node("button", { name: "Clear", backend: 23 }),
+        node("button", { name: "Buy now", backend: 30 }),
+        link("Cart", 32, SHOP_CART),
+        link("Checkout", 34, SHOP_CHECKOUT),
+        link("Blocked", 40, "https://blocked.example/x"),
+        link("Dot blocked", 42, "https://www.blocked.example./x"),
+        node("button", { name: "Send", backend: 51 }),
+        node("button", { name: "Reset form", backend: 52 }),
+      ),
+    },
+  };
+}
+
+async function bootProtected(t: TestContext, options: Parameters<typeof bootAct>[2] = {}, page = protectedPage(options.url)) {
+  const run = await bootAct(t, page, options);
+  await sayHello(run, "hermes");
+  await read(run);
+  return run;
+}
+
+function moves(run: Run) {
+  return run.mouse.filter(({ type }) => type === "mouseMoved" || type === "mousePressed" || type === "mouseReleased");
+}
+
+function declinedTargets(run: Run) {
+  return run.chrome.storage.session.data.declined_targets;
+}
+
+test("HOP a click on Buy now gives the protected prompt with the rule pattern and the source builtin, after DOM.getBoxModel and with no move or press, and after an allow the same request presses and has the grant", async (t) => {
+  const run = await bootProtected(t);
+  const click = { action: "click", ref: "e1" };
+
+  const asked = await act(run, "click-1", click);
+
+  const prompt = promptOf(asked);
+  assert.deepEqual({ ...prompt, id: "id" }, { id: "id", ...PROTECTED_GRANT });
+  assert.ok(sent(run, "DOM.getBoxModel").length > 0, "the aim ran");
+  assert.equal(sent(run, SNAPSHOT).length, 1);
+  assert.deepEqual(moves(run), [], "no mouseMoved and no mousePressed before an allow");
+  assert.deepEqual(sent(run, FOCUS).map(({ params }) => params).at(-1), { enabled: false }, "focus emulation is off at the prompt");
+
+  await answer(run, prompt.id, "allow");
+  const ran = await act(run, "click-2", click);
+
+  assert.equal(ran.ok, true, JSON.stringify(ran.error));
+  assert.deepEqual(ran.grant, PROTECTED_GRANT);
+  assert.equal(presses(run).length, 2);
+  validateResult("act", ran.result);
+});
+
+test("the record shows the action, the name, and the target, and the panel and the window draw it with the reason and the source lines", async (t) => {
+  const run = await bootProtected(t);
+
+  promptOf(await act(run, "button", { action: "click", ref: "e1" }));
+  promptOf(await act(run, "link", { action: "double_click", ref: "e3" }));
+
+  assert.deepEqual(
+    records(run).map(({ show }) => show),
+    [
+      { action: "click", name: "Buy now" },
+      { action: "double_click", name: "Sign up", target: "127.0.0.1:8765/m22/signup.html", target_key: SIGNUP_URL },
+    ],
+  );
+  const window = await openPromptPage(run);
+  const texts = textsOf(window.doc.body);
+  assert.ok(texts.includes(`hermes wants to click "Buy now" on ${TOP_SITE}.`), texts.join(" | "));
+  assert.ok(texts.includes(WORDS));
+  assert.ok(texts.includes("Source: built-in rule"));
+  assert.ok(texts.includes("Request 1 of 2"));
+});
+
+test("UC20 after a stored tree with Buy now, a new tree that names the same node Continue gives sticky, and another Continue clicks", async (t) => {
+  const page = protectedPage();
+  const run = await bootProtected(t, {}, page);
+  const stored = [{ node: 10 }, { node: 16 }, { node: 30 }, { node: 34 }]; // Buy now, Sign up, Buy now, Checkout.
+  assert.deepEqual(run.chrome.storage.session.data.tab_safety[TAB].sticky, stored);
+  page.trees.top = rootAt(PAGE_URL, node("button", { name: "Continue", backend: 10 }), node("button", { name: "Continue", backend: 12 }));
+  const renamed = await call(run, "read-renamed", "read_page", { filter: "all" });
+  const [first, second] = renamed.result.page.items;
+  assert.deepEqual([first.name, second.name], ["Continue", "Continue"]);
+  assert.deepEqual(run.chrome.storage.session.data.tab_safety[TAB].sticky, stored, "a tree with no match writes no id");
+
+  const sticky = promptOf(await act(run, "renamed", { action: "click", ref: first.ref }));
+  assert.deepEqual(sticky.rules, ["sticky"]);
+  assert.equal(sticky.source, "builtin");
+
+  const other = await act(run, "other", { action: "click", ref: second.ref });
+  assert.equal(other.ok, true, JSON.stringify(other.error));
+  assert.equal(presses(run).length, 2);
+});
+
+test("UC18 a submit button with no name in a form with a cc-number field gives r_form, and the BUTTON with the type button in that form clicks", async (t) => {
+  const run = await bootProtected(t);
+
+  assert.deepEqual(promptOf(await act(run, "submit", { action: "click", ref: "e4" })).rules, ["r_form"]);
+
+  const clear = await act(run, "clear", { action: "click", ref: "e5" });
+  assert.equal(clear.ok, true, JSON.stringify(clear.error));
+  assert.equal(presses(run).length, 2);
+});
+
+test("UC19 Continue on /checkout/step2 gives r_url, the link Cart gives target_path, and with two rules and an organization name one prompt has both in order with the source organization and no page string", async (t) => {
+  const run = await bootProtected(t, { url: "http://127.0.0.1:8765/checkout/step2" });
+
+  assert.deepEqual(promptOf(await act(run, "continue", { action: "click", ref: "e2" })).rules, ["r_url"]);
+  assert.deepEqual(promptOf(await act(run, "cart", { action: "right_click", ref: "e7" })).rules, ["r_url", "target_path"]);
+  await sayLists(run, { names: [{ text: "buy now", source: "organization" }] });
+
+  const both = await act(run, "buy", { action: "click", ref: "e1" });
+
+  const prompt = promptOf(both);
+  assert.deepEqual(prompt.rules, ["pattern", "r_url"]);
+  assert.equal(prompt.source, "organization");
+  const wire = JSON.stringify(both);
+  for (const text of ["Buy now", "checkout/step2", "shop.example"]) assert.equal(wire.includes(text), false, text);
+  assert.deepEqual(moves(run), []);
+});
+
+test("UC19 a link to /cart on /shop gives target_path, and a link to /cartoon gives no prompt", async (t) => {
+  const page = protectedPage("http://127.0.0.1:8765/shop");
+  page.docs.top.nodes.push({ backend: 60, box: [500, 400, 80, 40], name: "A", attrs: { href: "/cartoon" } });
+  page.docs.top.nodes[0].kids!.push(60);
+  page.trees.top = rootAt("http://127.0.0.1:8765/shop", link("Continue", 32, SHOP_CART), link("Continue", 60, "http://127.0.0.1:8765/cartoon"));
+  const run = await bootProtected(t, { url: "http://127.0.0.1:8765/shop" }, page);
+
+  assert.deepEqual(promptOf(await act(run, "cart", { action: "click", ref: "e1" })).rules, ["target_path"]);
+  const cartoon = await act(run, "cartoon", { action: "click", ref: "e2" });
+  assert.equal(cartoon.ok, true, JSON.stringify(cartoon.error));
+});
+
+test("D35 a point on the span inside Buy now gives pattern, and a point on a node with no name and no other signal clicks", async (t) => {
+  const run = await bootProtected(t);
+
+  const span = promptOf(await act(run, "span", { action: "click", point: { x: 110, y: 110 } }));
+  assert.deepEqual(span.rules, ["pattern"]);
+  assert.deepEqual(sent(run, "DOM.getNodeForLocation").at(-1)?.params, { x: 110, y: 110 });
+  assert.equal(records(run)[0].show.name, "Buy now");
+
+  const plain = await act(run, "plain", { action: "click", point: { x: 540, y: 120 } });
+  assert.equal(plain.ok, true, JSON.stringify(plain.error));
+  assert.equal(presses(run).length, 2);
+});
+
+test("D35 a point on an icon with its own name inside Buy now gives pattern and shows Buy now", async (t) => {
+  const page = protectedPage();
+  page.docs.top.nodes.push({ backend: 13, box: [150, 104, 20, 20], name: "IMG" });
+  page.docs.top.nodes[1].kids!.push(13);
+  (page.trees.top as Shape).kids!.push(node("img", { name: "cart icon", backend: 13 }));
+  const run = await bootProtected(t, {}, page);
+
+  const icon = promptOf(await act(run, "icon", { action: "click", point: { x: 155, y: 110 } }));
+
+  assert.deepEqual(icon.rules, ["pattern"]);
+  assert.equal(records(run)[0].show.name, "Buy now");
+  assert.deepEqual(moves(run), []);
+});
+
+test("drag asks for a match at either end, and hover sends no DOMSnapshot.captureSnapshot and asks nothing", async (t) => {
+  const run = await bootProtected(t, { row: DRAG_ROW });
+
+  assert.deepEqual(promptOf(await act(run, "to-buy", { action: "drag", ref: "e2", to_ref: "e1" })).rules, ["pattern"]);
+  assert.deepEqual(promptOf(await act(run, "from-buy", { action: "drag", ref: "e1", to_point: { x: 540, y: 120 } })).rules, ["pattern"]);
+  assert.equal(records(run).length, 1, "the first node that matched is Buy now in both, so both calls meet one prompt");
+  assert.deepEqual(moves(run), []);
+  const snapshots = sent(run, SNAPSHOT).length;
+  assert.equal(snapshots, 4, "one for each end");
+
+  const hover = await act(run, "hover", { action: "hover", ref: "e1" });
+
+  assert.equal(hover.ok, true, JSON.stringify(hover.error));
+  assert.equal(sent(run, SNAPSHOT).length, snapshots);
+  assert.equal(records(run).length, 1);
+  assert.ok(run.mouse.some(({ type }) => type === "mouseMoved"), "the path of the hover");
+});
+
+test("a covered Buy now returns covered, opens no prompt, and writes no declined target", async (t) => {
+  const page = protectedPage();
+  page.docs.top.nodes.push({ backend: 70, box: [90, 90, 100, 60], name: "DIV" });
+  const run = await bootProtected(t, {}, page);
+
+  const response = await act(run, "covered", { action: "click", ref: "e1" });
+
+  assert.deepEqual(response.error, COVERED);
+  assert.deepEqual(records(run), []);
+  assert.equal(sent(run, SNAPSHOT).length, 0);
+  assert.equal(declinedTargets(run), undefined);
+});
+
+test("A5 a Buy now below the visible part: the aim sends its mouseWheel events, then the protected prompt comes, and no move or press went out", async (t) => {
+  const run = await bootProtected(t);
+
+  const response = await act(run, "below", { action: "click", ref: "e6" });
+
+  assert.deepEqual(promptOf(response).rules, ["pattern"]);
+  assert.ok(run.mouse.length > 0 && run.mouse.every(({ type }) => type === "mouseWheel"), run.mouse.map(({ type }) => type).join(","));
+  const methods = sent(run).map(({ method }) => method);
+  assert.ok(methods.indexOf(SNAPSHOT) > methods.lastIndexOf(MOUSE), "the check after the wheel");
+});
+
+test("A2 a request that ran on a site grant and ends with the protected prompt keeps the site grant, and after the allow its next send passes both checks and presses", async (t) => {
+  const run = await bootAct(t, protectedPage(), { sites: [] });
+  await sayHello(run, "hermes");
+  await allowOnce(run, promptOf(await readAsk(run, "read-ask")).id);
+  await read(run);
+  const click = { action: "click", ref: "e1" };
+
+  const site = promptOf(await act(run, "click-1", click));
+  assert.equal(site.kind, "site");
+  await allowOnce(run, site.id);
+  const guarded = promptOf(await act(run, "click-2", click));
+  assert.equal(guarded.kind, "protected");
+  assert.deepEqual(run.chrome.storage.session.data.grants.map(({ kind }: { kind: string }) => kind), ["site"], "the site grant stays");
+  await answer(run, guarded.id, "allow");
+
+  const ran = await act(run, "click-3", click);
+
+  assert.equal(ran.ok, true, JSON.stringify(ran.error));
+  assert.deepEqual(ran.grant, PROTECTED_GRANT);
+  assert.equal(presses(run).length, 2);
+  assert.equal(run.chrome.storage.session.data.grants, undefined, "the response ends both grants");
+});
+
+test("UC29 a click on a link to a blocked site, also with a dot at the end of its host, returns site_blocked with the source of the entry, and no prompt and no press", async (t) => {
+  const run = await bootProtected(t);
+  await sayLists(run, { block: [{ host: "blocked.example", source: "user" }] });
+
+  for (const ref of ["e9", "e10"]) {
+    const response = await act(run, ref, { action: "click", ref });
+    assert.deepEqual(response.error, {
+      code: "site_blocked",
+      message: "This site is blocked (source: user).",
+      fix: "Do not open this site. Tell the user that it is blocked.",
+      source: "user",
+    }, ref);
+  }
+  assert.deepEqual(records(run), []);
+  assert.deepEqual(moves(run), []);
+});
+
+test("UC29 R19 a click on the submit button of a form that posts to a blocked site returns site_blocked, and the button with the type button in that form clicks", async (t) => {
+  const run = await bootProtected(t);
+  await sayLists(run, { block: [{ host: "blocked.example", path: "/post", source: "organization" }] });
+
+  const send = await act(run, "send", { action: "click", ref: "e11" });
+  assert.equal(send.error.code, "site_blocked");
+  assert.equal(send.error.source, "organization");
+  assert.deepEqual(records(run), []);
+  assert.deepEqual(moves(run), []);
+
+  const reset = await act(run, "reset", { action: "click", ref: "e12" });
+  assert.equal(reset.ok, true, JSON.stringify(reset.error));
+  assert.equal(presses(run).length, 2);
+});
+
+test("D33 a decline on a link keeps its scheme, host, port, and path in declined_targets, a stopped answer keeps nothing, and the kept decline is protected_action_declined", async (t) => {
+  const run = await bootProtected(t);
+  const cart = { action: "click", ref: "e7" };
+
+  const asked = promptOf(await act(run, "cart-1", cart));
+  assert.deepEqual(asked.rules, ["target_path"]);
+  await answer(run, asked.id, "decline");
+
+  assert.deepEqual(declinedTargets(run), ["https://shop.example/cart"]);
+  const again = await act(run, "cart-2", cart);
+  assert.deepEqual(again.error, PROTECTED_DECLINED);
+  assert.deepEqual(again.grant, { ...PROTECTED_GRANT, rules: ["target_path"] });
+
+  promptOf(await act(run, "checkout", { action: "click", ref: "e8" }));
+  await run.mods.promptRouter.stopPrompts();
+  await flush();
+
+  assert.deepEqual(declinedTargets(run), ["https://shop.example/cart"]);
+  assert.deepEqual(moves(run), []);
+});
+
+test("a click with no match sends the mouse events of M2.1, with one DOMSnapshot.captureSnapshot before them and no DOMSnapshot.enable", async (t) => {
+  const run = await bootAct(t, basePage());
+  await read(run);
+
+  const response = await act(run, "click", { action: "click", ref: "e1" });
+
+  assert.equal(response.ok, true, JSON.stringify(response.error));
+  assert.deepEqual(run.mouse.map(({ type }) => type), ["mouseMoved", "mouseMoved", "mouseMoved", "mouseMoved", "mouseMoved", "mousePressed", "mouseReleased"]);
+  const methods = sent(run).map(({ method }) => method);
+  assert.deepEqual(methods.filter((method) => method.startsWith("DOMSnapshot.")), [SNAPSHOT]);
+  assert.ok(methods.indexOf(SNAPSHOT) < methods.indexOf(MOUSE), "the read before the first mouse event");
+  assert.deepEqual(sent(run, SNAPSHOT)[0].params, { computedStyles: [] });
+  assert.equal(response.cdp.includes(SNAPSHOT), true, "the audit names the command");
+});
+
+test("HOP UC16 navigate to the href of a Sign up link of the page gives the protected prompt, with no press and no Page.navigate", async (t) => {
+  const page = navPage();
+  page.trees.top = rootAt(NAV_URL, link("Sign up", 10, SIGNUP_URL));
+  const run = await bootLink(t, page);
+
+  const response = await go(run, "nav", SIGNUP_URL);
+
+  const prompt = promptOf(response);
+  assert.deepEqual({ ...prompt, id: "id" }, { id: "id", ...PROTECTED_GRANT });
+  assert.deepEqual(records(run)[0].show, { action: "navigate", name: "Sign up", target: "127.0.0.1:8765/m22/signup.html", target_key: SIGNUP_URL });
+  assert.deepEqual(moves(run), []);
+  assert.deepEqual(loads(run), []);
+  assert.deepEqual(sent(run, FOCUS).map(({ params }) => params).at(-1), { enabled: false });
+});
+
+test("a link_click to a blocked site that the pipeline let pass, as an href that the page changed, gives site_blocked and loads nothing direct", async (t) => {
+  const page = navPage({ href: "https://blocked.example/x" });
+  const run = await bootLink(t, page);
+  await sayLists(run, { block: [{ host: "blocked.example", source: "organization" }] });
+
+  const response = await go(run, "nav", PLAIN_URL);
+
+  assert.equal(response.error.code, "site_blocked");
+  assert.equal(response.error.source, "organization");
+  assert.deepEqual(moves(run), []);
+  assert.deepEqual(loads(run), []);
+});
+
+test("A25 protectedStep with keys reads a field as a submit of its form and adds its default button in one prompt, and without keys the same field passes", async (t) => {
+  const run = await bootProtected(t);
+  const { cdp, pipeline } = run.mods;
+  run.mods.dispatch.registerTool("act", (call: any) =>
+    cdp.withCall(call, async (session: unknown) => {
+      await pipeline.protectedStep(session, call, [{ backendNodeId: call.args.node }], call.args.keys === true ? { keys: true } : {});
+      return { tab_id: TAB, page: { untrusted: true, url: PAGE_URL, title: "LBA click" }, result: { ok: true, page_changed: false, generation: 1 } };
+    }),
+  );
+  // The submit button with no name (21) is the default button of the card form, and only it is
+  // in the sticky ids, so `sticky` can come only from the second target.
+  await run.mods.tabSafety.addSticky(TAB, { node: 21 });
+  await flush();
+  const snapshots = sent(run, SNAPSHOT).length;
+
+  const field = promptOf(await act(run, "field", { action: "key", key: "Enter", node: 22, keys: true }));
+
+  assert.deepEqual(field.rules, ["sticky", "r_form"]);
+  assert.equal(sent(run, SNAPSHOT).length, snapshots + 1, "one snapshot for the field and its default button");
+  assert.deepEqual(
+    promptRecords(run),
+    [{ key: `protected:${TAB}::22`, show: { action: "key", name: "", key: "Enter", target: "127.0.0.1:8765/m22/pay", target_key: "http://127.0.0.1:8765/m22/pay" } }],
+    "the field is the first target, with the action of its form",
+  );
+
+  const plain = await act(run, "plain", { action: "key", key: "Enter", node: 22 });
+  assert.equal(plain.ok, true, JSON.stringify(plain.error));
+  const button = await act(run, "continue", { action: "key", key: "Enter", node: 12, keys: true });
+  assert.equal(button.ok, true, JSON.stringify(button.error));
+  assert.equal(records(run).length, 1);
+});
+
+// --- Protected actions for keys, and the declined target (#256; spec 17.4, Protected actions,
+// item 15, and 17.3, Type and key, item 11; plan D17, D33, D34, A4, A25). The key commands are
+// in the rows of act type and key (spec 18.1).
+
+const CHECKOUT_URL = "http://127.0.0.1:8765/checkout";
+
+// The forms and the targets of the keys, on the top document at PAGE_URL, each 80 by 30: the form
+// /m22/account (60) with the text field "Email" (61, e1), the new-password field "Password" (62,
+// e2), and "Save" (63, e3); the form /m22/order (70) with the text field "Note" (71, e4) and
+// "Place order" (72, e5); the form /m22/find (80) with the search field "Search" (81, e6) and
+// "Go" (82, e7); the link "Next step" (90, e8) to /checkout; and "Buy now" (95, e9). No path
+// segment of the actions is protected. `focus` is the node with the AX state focused, and `names`
+// renames nodes in the tree.
+function keyPage(focus?: number, names: Record<number, string> = {}): Page {
+  const box = (x: number, y: number): Box => [x, y, 80, 30];
+  const row = (y: number): Box => [0, y - 10, 1000, 50];
+  const shape = (role: string, name: string, backend: number, props: ReturnType<typeof prop>[] = []) =>
+    node(role, { name: names[backend] ?? name, backend, props: [...props, ...(backend === focus ? FOCUSED.props : [])] });
+  return {
+    docs: {
+      top: {
+        width: 1000,
+        height: 700,
+        url: PAGE_URL,
+        nodes: [
+          { backend: 2, box: [0, 0, 1000, 700], name: "BODY", kids: [60, 70, 80, 90, 95] },
+          { backend: 60, box: row(100), name: "FORM", attrs: { action: "/m22/account" }, kids: [61, 62, 63] },
+          { backend: 61, box: box(100, 100), name: "INPUT", attrs: { type: "text" } },
+          { backend: 62, box: box(300, 100), name: "INPUT", attrs: { type: "password", autocomplete: "new-password" } },
+          { backend: 63, box: box(500, 100), name: "BUTTON" },
+          { backend: 70, box: row(200), name: "FORM", attrs: { action: "/m22/order" }, kids: [71, 72] },
+          { backend: 71, box: box(100, 200), name: "INPUT", attrs: { type: "text" } },
+          { backend: 72, box: box(300, 200), name: "BUTTON" },
+          { backend: 80, box: row(300), name: "FORM", attrs: { action: "/m22/find" }, kids: [81, 82] },
+          { backend: 81, box: box(100, 300), name: "INPUT", attrs: { type: "search" } },
+          { backend: 82, box: box(300, 300), name: "BUTTON" },
+          { backend: 90, box: box(100, 400), name: "A", attrs: { href: "/checkout" } },
+          { backend: 95, box: box(100, 500), name: "BUTTON" },
+        ],
+      },
+    },
+    trees: {
+      top: root(
+        shape("textbox", "Email", 61),
+        shape("textbox", "Password", 62),
+        shape("button", "Save", 63),
+        shape("textbox", "Note", 71),
+        shape("button", "Place order", 72),
+        shape("searchbox", "Search", 81),
+        shape("button", "Go", 82),
+        shape("link", "Next step", 90, [prop("url", CHECKOUT_URL)]),
+        shape("button", "Buy now", 95),
+      ),
+    },
+  };
+}
+
+// --- The acceptance tests of #256 (spec 17.4, Protected actions, items 9 to 11 and 15; plan D17,
+// D33, D34, A4, A25, R10). A send after an allow has a new request id, and the quiet wait reads
+// the tree after the key, so a check of the reads looks at the commands before the first key event.
+
+const ENTER = { action: "key", key: "Enter" };
+const DECLINED_URL = "https://shop.example/item/7";
+const ORDER_SHOW = { action: "key", name: "Place order", key: "Enter", target: "127.0.0.1:8765/m22/order", target_key: "http://127.0.0.1:8765/m22/order" };
+const ACCOUNT_TARGET = { target: "127.0.0.1:8765/m22/account", target_key: "http://127.0.0.1:8765/m22/account" };
+
+// A link of the top document of `page`, 80 by 30 at (x, y), with the same `href` in the DOM and
+// `url` in the tree. The ref comes after the refs of the page.
+function addLink(page: Page, name: string, backend: number, [x, y]: [number, number], href: string) {
+  page.docs.top.nodes.push({ backend, box: [x, y, 80, 30], name: "A", attrs: { href } });
+  page.docs.top.nodes[0].kids?.push(backend);
+  (page.trees.top as Shape).kids!.push(link(name, backend, href));
+}
+
+// The methods of the run from `start` to the first key event, or to the end with none.
+function beforeKey(run: Run, start: number) {
+  const methods = sent(run).slice(start).map(({ method }) => method);
+  const at = methods.indexOf(KEY);
+  return at < 0 ? methods : methods.slice(0, at);
+}
+
+// The key and the view fields of each stored prompt record.
+function promptRecords(run: Run) {
+  return records(run).map(({ key, show }) => ({ key, show }));
+}
+
+test("HOP UC17 act key Enter with no target on a focused Place order gives the protected prompt with pattern and no Input.dispatchKeyEvent, and after an allow the same request sends the keyDown with text \\r and has grant pattern", async (t) => {
+  const run = await bootType(t, keyPage(72));
+
+  const asked = await act(run, "enter-1", ENTER);
+
+  const prompt = promptOf(asked);
+  assert.deepEqual({ ...prompt, id: "id" }, { id: "id", ...PROTECTED_GRANT });
+  assert.deepEqual(promptRecords(run), [{ key: `protected:${TAB}::72`, show: ORDER_SHOW }]);
+  assert.deepEqual(sent(run, KEY), [], "no key event before an allow");
+
+  await answer(run, prompt.id, "allow");
+  const ran = await act(run, "enter-2", ENTER);
+
+  assert.equal(ran.ok, true, JSON.stringify(ran.error));
+  assert.deepEqual(ran.grant, PROTECTED_GRANT);
+  assert.deepEqual(sent(run, KEY).map(({ params }) => params), pressOf("Enter", "Enter", 13, 0, "\r"), "the keyDown with text \\r, then the keyUp");
+  validateResult("act", ran.result);
+});
+
+test("UC17 D34 Enter in a text field of a form with a new-password field gives r_form, Enter in a field of a form whose submit button is Place order gives pattern, and that button renamed Continue in the sticky ids gives sticky", async (t) => {
+  await t.test("Email, in the form with a new-password field", async (t) => {
+    const run = await bootType(t, keyPage(61));
+
+    assert.deepEqual(promptOf(await act(run, "enter", ENTER)).rules, ["r_form"]);
+    assert.deepEqual(promptRecords(run), [{ key: `protected:${TAB}::61`, show: { action: "key", name: "Email", key: "Enter", ...ACCOUNT_TARGET } }], "the field is the first target");
+    assert.deepEqual(sent(run, KEY), []);
+  });
+
+  await t.test("Note, in the form of Place order", async (t) => {
+    const run = await bootType(t, keyPage(71));
+
+    assert.deepEqual(promptOf(await act(run, "enter", ENTER)).rules, ["pattern"]);
+    assert.deepEqual(promptRecords(run), [{ key: `protected:${TAB}::72`, show: ORDER_SHOW }], "the default button matched");
+    assert.deepEqual(sent(run, KEY), []);
+  });
+
+  await t.test("Note, with Place order in the sticky ids and named Continue in the tree now", async (t) => {
+    const run = await bootType(t, keyPage(71));
+    await read(run);
+    assert.deepEqual(run.chrome.storage.session.data.tab_safety[TAB].sticky, [{ node: 72 }, { node: 95 }]);
+    Object.assign(run.trees, keyPage(71, { 72: "Continue" }).trees); // With no read: the stored tree keeps Place order.
+
+    assert.deepEqual(promptOf(await act(run, "enter", ENTER)).rules, ["sticky"], "the names of the walk, not of the stored tree");
+    assert.deepEqual(promptRecords(run), [{ key: `protected:${TAB}::72`, show: { ...ORDER_SHOW, name: "Continue" } }]);
+    assert.deepEqual(sent(run, KEY), []);
+  });
+});
+
+test("UC17 Space on a focused Buy now asks with pattern, and Enter on a focused link to /checkout gives target_path", async (t) => {
+  const run = await bootType(t, keyPage(95));
+
+  assert.deepEqual(promptOf(await act(run, "space", { action: "key", key: "Space" })).rules, ["pattern"]);
+  Object.assign(run.trees, keyPage(90).trees); // The focus moved to "Next step".
+  assert.deepEqual(promptOf(await act(run, "enter", ENTER)).rules, ["target_path"]);
+
+  assert.deepEqual(promptRecords(run), [
+    { key: `protected:${TAB}::95`, show: { action: "key", name: "Buy now", key: "Space" } },
+    { key: `protected:${TAB}::90`, show: { action: "key", name: "Next step", key: "Enter", target: "127.0.0.1:8765/checkout", target_key: CHECKOUT_URL } },
+  ]);
+  assert.deepEqual(sent(run, KEY), []);
+});
+
+test("Enter in a search field of a form with no signal sends the key after exactly one Accessibility.getFullAXTree and no prompt", async (t) => {
+  const run = await bootType(t, keyPage(81));
+  const start = sent(run).length;
+
+  const response = await act(run, "enter", ENTER);
+
+  assert.equal(response.ok, true, JSON.stringify(response.error));
+  const methods = beforeKey(run, start);
+  assert.equal(methods.filter((method) => method === TREE).length, 1, "the walk read, and no read of names");
+  assert.equal(methods.filter((method) => method === SNAPSHOT).length, 1, "one snapshot for the field and Go");
+  assert.ok(methods.indexOf(TREE) < methods.indexOf(SNAPSHOT), "the walk before the check");
+  assert.deepEqual(records(run), []);
+  assert.deepEqual(sent(run, KEY).map(({ params }) => params), pressOf("Enter", "Enter", 13, 0, "\r"));
+});
+
+test("the walk of Enter goes into a focused frame session and reads the form there: the snapshot goes to that session and the new-password form gives r_form", async (t) => {
+  // In s1 at FRAME_URL: the form /m22/join (64) with the focused text field "Login" (65) and a
+  // new-password field (66). The <iframe> of s1 has the focus in the top tree.
+  const page = framePage();
+  page.docs.s1.url = FRAME_URL;
+  page.docs.s1.nodes.push(
+    { backend: 64, box: [0, 100, 380, 60], name: "FORM", attrs: { action: "/m22/join" }, kids: [65, 66] },
+    { backend: 65, box: [10, 110, 100, 30], name: "INPUT", attrs: { type: "text" } },
+    { backend: 66, box: [150, 110, 100, 30], name: "INPUT", attrs: { type: "password", autocomplete: "new-password" } },
+  );
+  page.trees.top = root(node("button", { name: "Press me", backend: 10 }), node("Iframe", { backend: 50, ...FOCUSED }));
+  page.trees.s1 = rootAt(
+    FRAME_URL,
+    node("button", { name: "In frame", backend: 60 }),
+    node("textbox", { name: "Login", backend: 65, ...FOCUSED }),
+    node("textbox", { name: "New password", backend: 66 }),
+  );
+  const run = await bootType(t, page, [], { sites: [TOP_SITE, FRAME_SITE] });
+  await attachFrame(run, "s1", FRAME_URL);
+
+  const prompt = promptOf(await act(run, "enter", ENTER));
+
+  assert.deepEqual({ ...prompt, id: "id" }, { id: "id", ...PROTECTED_GRANT, rules: ["r_form"] });
+  assert.deepEqual(sent(run, "DOM.describeNode").map(({ sessionId, params }) => ({ sessionId, params })), [
+    { sessionId: undefined, params: { backendNodeId: 50 } },
+    { sessionId: "s1", params: { backendNodeId: 65 } },
+  ]);
+  assert.deepEqual(sent(run, SNAPSHOT).map(({ sessionId }) => sessionId), ["s1"]);
+  assert.deepEqual(promptRecords(run), [
+    {
+      key: `protected:${TAB}:S1:65`,
+      show: { action: "key", name: "Login", key: "Enter", target: "localhost:8766/m22/join", target_key: "http://localhost:8766/m22/join" },
+    },
+  ]);
+  assert.deepEqual(sent(run, KEY), []);
+});
+
+test("A4 type a\\nb into a field of the new-password form asks before any keyDown or Input.insertText, after an allow types a, the newline, and b once each, and type ab sends no DOMSnapshot.captureSnapshot", async (t) => {
+  const run = await bootType(t, keyPage());
+  await read(run);
+  const typed = { action: "type", ref: "e1", text: "a\nb" };
+
+  const prompt = promptOf(await act(run, "type-1", typed));
+
+  assert.deepEqual({ ...prompt, id: "id" }, { id: "id", ...PROTECTED_GRANT, rules: ["r_form"] });
+  assert.deepEqual(promptRecords(run), [{ key: `protected:${TAB}::61`, show: { action: "type", name: "Email", ...ACCOUNT_TARGET } }]);
+  assert.deepEqual(keyInput(run), [], "no keyDown and no insertText before an allow");
+  assert.deepEqual(sent(run, FOCUS_NODE), [], "no focus before an allow");
+
+  await answer(run, prompt.id, "allow");
+  const ran = await act(run, "type-2", typed);
+
+  assert.equal(ran.ok, true, JSON.stringify(ran.error));
+  assert.deepEqual(ran.grant, { ...PROTECTED_GRANT, rules: ["r_form"] });
+  assert.deepEqual(keyInput(run).map(({ method, params }) => ({ method, params })), [
+    ...pressOf("a", "KeyA", 65).map((params) => ({ method: KEY, params })),
+    ...pressOf("Enter", "Enter", 13, 0, "\r").map((params) => ({ method: KEY, params })),
+    ...pressOf("b", "KeyB", 66).map((params) => ({ method: KEY, params })),
+  ]);
+  const snapshots = sent(run, SNAPSHOT).length;
+
+  const plain = await act(run, "type-ab", { action: "type", ref: "e1", text: "ab" });
+
+  assert.equal(plain.ok, true, JSON.stringify(plain.error));
+  assert.equal(sent(run, SNAPSHOT).length, snapshots, "no snapshot for a text with no newline");
+  assert.equal("grant" in plain, false);
+});
+
+test("A4 key a with a point on Buy now gives the protected prompt with no mousePressed and no key event, and after an allow sends the click and then the key", async (t) => {
+  const run = await bootType(t, keyPage());
+  await read(run);
+  const key = { action: "key", key: "a", point: { x: 140, y: 515 } };
+
+  const prompt = promptOf(await act(run, "point-1", key));
+
+  assert.deepEqual({ ...prompt, id: "id" }, { id: "id", ...PROTECTED_GRANT });
+  assert.deepEqual(promptRecords(run), [{ key: `protected:${TAB}::95`, show: { action: "key", name: "Buy now", key: "a" } }]);
+  assert.deepEqual(moves(run), [], "no mouseMoved and no mousePressed");
+  assert.deepEqual(sent(run, KEY), []);
+
+  await answer(run, prompt.id, "allow");
+  const ran = await act(run, "point-2", key);
+
+  assert.equal(ran.ok, true, JSON.stringify(ran.error));
+  assert.deepEqual(ran.grant, PROTECTED_GRANT);
+  assert.deepEqual(presses(run).map(pointOf), [
+    { x: 140, y: 515 },
+    { x: 140, y: 515 },
+  ]);
+  const methods = sent(run).map(({ method }) => method);
+  assert.ok(methods.lastIndexOf(MOUSE) < methods.indexOf(KEY), "the click, then the key");
+  assert.deepEqual(sent(run, KEY).map(({ params }) => params), pressOf("a", "KeyA", 65));
+});
+
+test("A25 key Enter with a ref and with a point on a text field of the new-password form gives one r_form prompt before any focus, click, or key event, with no tree read, and after an allow focuses or clicks, then sends the key with no second prompt", async (t) => {
+  for (const [name, target, input] of [
+    ["ref", { ref: "e1" }, FOCUS_NODE],
+    ["point", { point: { x: 140, y: 115 } }, MOUSE],
+  ] as const) {
+    await t.test(name, async (t) => {
+      const run = await bootType(t, keyPage());
+      await read(run);
+      const enter = { ...ENTER, ...target };
+      const start = sent(run).length;
+
+      const prompt = promptOf(await act(run, "enter-1", enter));
+
+      assert.deepEqual({ ...prompt, id: "id" }, { id: "id", ...PROTECTED_GRANT, rules: ["r_form"] });
+      assert.deepEqual(promptRecords(run), [{ key: `protected:${TAB}::61`, show: { action: "key", name: "Email", key: "Enter", ...ACCOUNT_TARGET } }]);
+      const asked = sent(run).slice(start).map(({ method }) => method);
+      assert.equal(asked.filter((method) => method === SNAPSHOT).length, 1, "the check ran");
+      for (const method of [FOCUS_NODE, MOUSE, KEY, TREE]) assert.equal(asked.includes(method), false, `no ${method} before the prompt`);
+
+      await answer(run, prompt.id, "allow");
+      const from = sent(run).length;
+      const ran = await act(run, "enter-2", enter);
+
+      assert.equal(ran.ok, true, JSON.stringify(ran.error));
+      assert.deepEqual(ran.grant, { ...PROTECTED_GRANT, rules: ["r_form"] });
+      assert.deepEqual(records(run), [], "no second prompt");
+      const methods = beforeKey(run, from);
+      assert.ok(methods.includes(input), `the ${name} goes before the key`);
+      assert.equal(methods.includes(TREE), false, "no tree read for the focus");
+      if (name === "ref") assert.deepEqual(sent(run, FOCUS_NODE).map(({ params }) => params), [{ backendNodeId: 61 }]);
+      else assert.deepEqual(presses(run).map(pointOf), [
+        { x: 140, y: 115 },
+        { x: 140, y: 115 },
+      ]);
+      assert.deepEqual(sent(run, KEY).map(({ params }) => params), pressOf("Enter", "Enter", 13, 0, "\r"));
+    });
+  }
+});
+
+test("UC21 a click on a link whose href is a declined target gives declined_target with no move or press, and a link to another path of that host clicks", async (t) => {
+  const page = protectedPage();
+  addLink(page, "Item", 36, [500, 400], `${DECLINED_URL}?ref=2`); // e13
+  addLink(page, "Other item", 38, [700, 400], "https://shop.example/item/8"); // e14
+  const run = await bootProtected(t, {}, page);
+  run.chrome.storage.session.data.declined_targets = [DECLINED_URL];
+
+  const prompt = promptOf(await act(run, "item", { action: "click", ref: "e13" }));
+
+  assert.deepEqual({ ...prompt, id: "id" }, { id: "id", ...PROTECTED_GRANT, rules: ["declined_target"] });
+  assert.deepEqual(promptRecords(run), [
+    { key: `protected:${TAB}::36`, show: { action: "click", name: "Item", target: "shop.example/item/7", target_key: DECLINED_URL } },
+  ]);
+  assert.deepEqual(moves(run), []);
+
+  const other = await act(run, "other", { action: "click", ref: "e14" });
+
+  assert.equal(other.ok, true, JSON.stringify(other.error));
+  assert.equal(presses(run).length, 2);
+  assert.equal(records(run).length, 1);
+});
+
+test("R10 act key Enter with a ref and act type with a newline each send one DOMSnapshot.captureSnapshot before the input, inside the rows of act", async (t) => {
+  const run = await bootType(t, keyPage());
+  await read(run);
+  const row = new Set([...CLICK_ROW, ...TYPE_ROW]);
+
+  for (const [id, args] of [
+    ["key", { action: "key", ref: "e6", key: "Enter" }],
+    ["type", { action: "type", ref: "e6", text: "x\ny" }],
+  ] as const) {
+    const start = sent(run).length;
+
+    const response = await act(run, id, args);
+
+    assert.equal(response.ok, true, JSON.stringify(response.error));
+    const methods = sent(run).slice(start).map(({ method }) => method);
+    assert.equal(methods.filter((method) => method === SNAPSHOT).length, 1, id);
+    assert.ok(methods.indexOf(SNAPSHOT) < methods.indexOf(FOCUS_NODE), `${id}: the snapshot before the focus`);
+    assert.ok(methods.indexOf(FOCUS_NODE) < methods.indexOf(KEY), `${id}: the focus before the first key`);
+    assert.deepEqual(methods.filter((method) => !row.has(method)), [], `${id}: each command is in the row`);
+    assert.equal(response.cdp.includes(SNAPSHOT), true, `${id}: the audit names the command`);
+  }
+});
+
+test("no message, no fix, and no prompt or grant field on the wire holds a page string for the key, newline, no_focus, and declined prompts", async (t) => {
+  const page = keyPage(72);
+  addLink(page, "Item", 96, [300, 500], `${DECLINED_URL}?ref=2`); // e10
+  const run = await bootType(t, page);
+  await read(run);
+  run.chrome.storage.session.data.declined_targets = [DECLINED_URL];
+  const wire: object[] = [];
+  // The prompt response, then the response of the send after the answer: the kept decline, or the
+  // result with the grant. The page block of a result is the untrusted page (spec 17.3, Results,
+  // item 3), so it stays out.
+  const ask = async (id: string, args: object, word: "allow" | "decline") => {
+    const asked = await act(run, `${id}-1`, args);
+    const prompt = promptOf(asked);
+    await answer(run, prompt.id, word);
+    const after = await act(run, `${id}-2`, args);
+    if (word === "allow") assert.equal(after.ok, true, `${id}: ${JSON.stringify(after.error)}`);
+    else assert.deepEqual(after.error, PROTECTED_DECLINED, id);
+    wire.push(asked, after.result === undefined ? after : { ...after, result: { ...after.result, page: undefined } });
+    return prompt.rules;
+  };
+
+  assert.deepEqual(await ask("declined", { action: "click", ref: "e10" }, "decline"), ["declined_target"]);
+  assert.deepEqual(await ask("key", ENTER, "allow"), ["pattern"]);
+  assert.deepEqual(await ask("newline", { action: "type", ref: "e1", text: "a\nb" }, "decline"), ["r_form"]);
+  Object.assign(run.trees, keyPage().trees); // No node has the focus.
+  assert.deepEqual(await ask("no-focus", ENTER, "allow"), ["no_focus"]);
+
+  const text = JSON.stringify(wire);
+  for (const shown of ["Place order", "Email", "Item", "item/7", "shop.example", "m22/account", "m22/order"]) {
+    assert.equal(text.includes(shown), false, shown);
+  }
+});
+
+test("Chain UC17 an act key Enter request alone on a page with no focused node gives a protected prompt with no_focus and no key event, and after an allow the same request sends the key events with grant no_focus", async (t) => {
+  const run = await bootType(t, keyPage());
+
+  const asked = await act(run, "chain-1", { action: "key", key: "Enter" });
+
+  const prompt = promptOf(asked);
+  assert.equal(typeof prompt.id, "string");
+  assert.deepEqual({ ...prompt, id: "id" }, { id: "id", ...NO_FOCUS });
+  assert.deepEqual(sent(run, KEY), []);
+
+  await answer(run, prompt.id, "allow");
+  const ran = await act(run, "chain-2", { action: "key", key: "Enter" });
+
+  assert.equal(ran.ok, true, JSON.stringify(ran.error));
+  assert.deepEqual(sent(run, KEY).map(({ params }) => params), pressOf("Enter", "Enter", 13, 0, "\r"));
+  assert.deepEqual(ran.grant, NO_FOCUS);
+  validateResult("act", ran.result);
+});
+
+test("D17 navigate to a declined target that a link of the page has asks once in the step protected, and after an allow loads direct with method direct, one prompt, and no click", async (t) => {
+  const page = navPage({ href: DECLINED_URL });
+  page.trees.top = rootAt(NAV_URL, link("Item", 10, DECLINED_URL));
+  const run = await bootLink(t, page, { sites: [...TEST_SITES, "shop.example"] });
+  run.chrome.storage.session.data.declined_targets = [DECLINED_URL];
+  const grant = { kind: "protected", rules: ["declined_target"], source: "builtin", site: "shop.example" };
+
+  const prompt = promptOf(await go(run, "nav-1", DECLINED_URL));
+
+  assert.deepEqual({ ...prompt, id: "id" }, { id: "id", ...grant });
+  assert.deepEqual(promptRecords(run), [
+    { key: `protected:${DECLINED_URL}`, show: { action: "navigate", target: "shop.example/item/7", target_key: DECLINED_URL } },
+  ]);
+  assert.deepEqual(sent(run, SNAPSHOT), [], "the step asks before the handler");
+  assert.deepEqual(loads(run), []);
+
+  await answer(run, prompt.id, "allow");
+  const ran = await go(run, "nav-2", DECLINED_URL);
+
+  assert.equal(ran.ok, true, JSON.stringify(ran.error));
+  assert.deepEqual(ran.grant, grant);
+  assert.equal(ran.result.result.method, "direct");
+  assert.deepEqual(loads(run).map(({ url }) => url), [DECLINED_URL]);
+  assert.deepEqual(run.mouse, [], "no click on the link");
+  assert.deepEqual(sent(run, SNAPSHOT), [], "no protected step of a link click");
+  assert.deepEqual(records(run), [], "one prompt");
+});
+
+test("UC21 a link_click whose href the page changed to a declined target asks with declined_target in the protected step of the click, with no press and no load", async (t) => {
+  const run = await bootLink(t, navPage({ href: DECLINED_URL }));
+  run.chrome.storage.session.data.declined_targets = [DECLINED_URL];
+
+  const prompt = promptOf(await go(run, "nav", PLAIN_URL));
+
+  assert.deepEqual({ ...prompt, id: "id" }, { id: "id", ...PROTECTED_GRANT, rules: ["declined_target"] });
+  assert.deepEqual(promptRecords(run), [
+    { key: `protected:${TAB}::10`, show: { action: "navigate", name: "Plain link", target: "shop.example/item/7", target_key: DECLINED_URL } },
+  ]);
+  assert.equal(sent(run, SNAPSHOT).length, 1, "the check of the click");
+  assert.deepEqual(moves(run), []);
+  assert.deepEqual(loads(run), []);
+});
+
+test("the key calls that reach the protected step are Enter and Space with any modifiers, each key with a point, and a type with a newline, and no other key or type sends DOMSnapshot.captureSnapshot", async (t) => {
+  const run = await bootType(t, keyPage(81));
+  await read(run);
+  const calls: [string, object][] = [
+    ["Backspace by ref", { action: "key", ref: "e6", key: "Backspace" }],
+    ["Tab", { action: "key", key: "Tab" }],
+    ["a", { action: "key", key: "a" }],
+    ["type ab", { action: "type", ref: "e6", text: "ab" }],
+    ["Enter with Shift by ref", { action: "key", ref: "e6", key: "Enter", modifiers: ["Shift"] }],
+    ["the key space", { action: "key", key: " " }],
+    ["Space with Control", { action: "key", key: "Space", modifiers: ["Control"] }],
+    ["type a\\r", { action: "type", ref: "e6", text: "a\r" }],
+    ["a with a point on Go", { action: "key", key: "a", point: { x: 340, y: 315 } }],
+  ];
+  const snapshots: Record<string, number> = {};
+
+  for (const [at, [name, args]] of calls.entries()) {
+    const before = sent(run, SNAPSHOT).length;
+    const response = await act(run, `call-${at}`, args);
+    assert.equal(response.ok, true, `${name}: ${JSON.stringify(response.error)}`);
+    snapshots[name] = sent(run, SNAPSHOT).length - before;
+  }
+
+  assert.deepEqual(snapshots, {
+    "Backspace by ref": 0,
+    Tab: 0,
+    a: 0,
+    "type ab": 0,
+    "Enter with Shift by ref": 1,
+    "the key space": 1,
+    "Space with Control": 1,
+    "type a\\r": 1,
+    "a with a point on Go": 1,
+  });
+  assert.deepEqual(records(run), []);
+});
+
+test("the prompt window draws press Enter on \"Place order\" on the site, press Enter on the site for no_focus, and type into \"Email\", with the reason lines", async (t) => {
+  for (const [name, focus, args, lines] of [
+    ["Place order", 72, ENTER, [`hermes wants to press Enter on "Place order" on ${TOP_SITE}.`, WORDS]],
+    ["no_focus", undefined, ENTER, [`hermes wants to press Enter on ${TOP_SITE}.`, "LBA cannot see which control gets the key."]],
+    ["Email", undefined, { action: "type", ref: "e1", text: "a\nb" }, [`hermes wants to type into "Email" on ${TOP_SITE}.`, "The form asks for a new password or for card data."]],
+  ] as const) {
+    await t.test(name, async (t) => {
+      const run = await bootType(t, keyPage(focus));
+      await sayHello(run, "hermes");
+      await read(run);
+
+      promptOf(await act(run, "ask", args));
+      const window = await openPromptPage(run);
+
+      const texts = textsOf(window.doc.body);
+      for (const line of [...lines, "Source: built-in rule"]) assert.ok(texts.includes(line), `${line} in ${texts.join(" | ")}`);
+      assert.equal(texts.includes("You declined this before."), false);
+    });
+  }
+});
+
+test("a point on a Place order that came after the stored tree reads the names of its document with one Accessibility.getFullAXTree after the snapshot and asks by pattern, with no move or press", async (t) => {
+  const page = protectedPage();
+  const run = await bootProtected(t, {}, page);
+  // With no read: the stored tree has no node 76.
+  page.docs.top.nodes.push({ backend: 76, box: [600, 600, 80, 40], name: "BUTTON" });
+  (page.trees.top as Shape).kids!.push(node("button", { name: "Place order", backend: 76 }));
+  const start = sent(run).length;
+
+  const prompt = promptOf(await act(run, "late", { action: "click", point: { x: 640, y: 620 } }));
+
+  assert.deepEqual(prompt.rules, ["pattern"]);
+  assert.deepEqual(
+    sent(run).slice(start).filter(({ method }) => method === SNAPSHOT || method === TREE).map(({ method, sessionId, params }) => ({ method, sessionId, params })),
+    [
+      { method: SNAPSHOT, sessionId: undefined, params: { computedStyles: [] } },
+      { method: TREE, sessionId: undefined, params: undefined },
+    ],
+  );
+  assert.deepEqual(promptRecords(run), [{ key: `protected:${TAB}::76`, show: { action: "click", name: "Place order" } }]);
+  assert.deepEqual(moves(run), []);
+});
+
+test("recorded limit 7: a ref of the stored tree that the page renamed to Buy now after the read clicks with the stored name and reads no tree before the press", async (t) => {
+  const page = protectedPage();
+  const run = await bootProtected(t, {}, page);
+  (page.trees.top as Shape).kids![1].name = "Buy now"; // Continue (12, e2), in the tree only.
+  const start = sent(run).length;
+
+  const response = await act(run, "renamed", { action: "click", ref: "e2" });
+
+  assert.equal(response.ok, true, JSON.stringify(response.error));
+  assert.deepEqual(records(run), []);
+  const methods = sent(run).slice(start).map(({ method }) => method);
+  assert.equal(methods.slice(0, methods.indexOf(MOUSE)).includes(TREE), false, "no tree read before the press");
+  assert.equal(presses(run).length, 2);
+});
+
+test("a key with no target reads the names of its walk: a focused Continue that the page renamed to Place order after the stored tree asks by pattern", async (t) => {
+  const run = await bootType(t, keyPage(72, { 72: "Continue" }));
+  await read(run);
+  Object.assign(run.trees, keyPage(72).trees); // With no read: the stored tree keeps Continue.
+  const start = sent(run).length;
+
+  const prompt = promptOf(await act(run, "enter", ENTER));
+
+  assert.deepEqual(prompt.rules, ["pattern"]);
+  assert.deepEqual(promptRecords(run), [{ key: `protected:${TAB}::72`, show: ORDER_SHOW }]);
+  assert.equal(sent(run).slice(start).filter(({ method }) => method === TREE).length, 1, "the read of the walk only");
+  assert.deepEqual(sent(run, KEY), []);
+});
+
+// --- The CAPTCHA check after an act (#257; spec 17.4, Hand over and CAPTCHA, item 6; D62).
+// The check runs on the stored tree of an act with page_changed true, and the result of the
+// act does not change.
+
+const captchaEvents = (run: Run) => eventsNamed(run.port, "captcha_detected");
+const safetyState = (run: Run) => run.chrome.storage.session.data.tab_safety?.[TAB]?.state ?? "agent";
+
+test("UC40 an act with page_changed true onto a page with a widget returns its normal result, and the handover starts inside the call", async (t) => {
+  const page = basePage();
+  const run = await bootAct(t, page, {
+    page: {
+      onMouse: ({ type }) => {
+        if (type === "mouseReleased") page.trees.top = root(node("button", { name: "Press me", backend: 10 }), node("checkbox", { name: "I'm not a robot" }));
+      },
+    },
+  });
+  await read(run);
+
+  const response = await act(run, "click", { action: "click", ref: "e1" });
+
+  assert.equal(response.ok, true, JSON.stringify(response.error));
+  validateResult("act", response.result);
+  assert.deepEqual(response.result.result, { ok: true, page_changed: true, generation: 2 });
+  assert.deepEqual(response.result.page.items, [
+    { ref: "e2", role: "button", name: "Press me" },
+    { ref: "e3", role: "checkbox", name: "I'm not a robot" },
+  ]);
+  assert.deepEqual(captchaEvents(run), [{ v: PROTOCOL_VERSION, type: "event", name: "captcha_detected", client: CLIENT, tab_id: TAB }]);
+  assert.ok(run.port.posted.indexOf(captchaEvents(run)[0]) < run.port.posted.indexOf(response), "the event goes out before the answer");
+  assert.equal(safetyState(run), "user");
+  assert.equal(commands(run.chrome).includes("Page.getFrameTree"), false);
+
+  const next = await act(run, "again", { action: "click", ref: "e2" });
+  assert.equal(next.error.code, "user_has_control");
+});
+
+test("an act with page_changed false runs no CAPTCHA check, also with a widget in the stored tree", async (t) => {
+  const page = basePage();
+  page.trees.top = root(node("button", { name: "Press me", backend: 10 }), node("checkbox", { name: "Verify you are human" }));
+  const run = await bootAct(t, page);
+  await read(run);
+
+  const response = await act(run, "click", { action: "click", ref: "e1" });
+
+  assert.deepEqual(response.result.result, { ok: true, page_changed: false, generation: 1 });
+  assert.deepEqual(captchaEvents(run), []);
+  assert.equal(safetyState(run), "agent");
+});
+
+// --- A download after the result of an act is decided (#333; spec 17.4, Downloads, item 11).
+// The G1 and G2 runs of 2026-11-25: a click on a link whose server waits 3 to 8 s and then
+// sends an attachment. Chrome gives no reply to a tree read or to focus emulation of the tab
+// until that navigation ends (from general knowledge; the act of the run stayed open for the
+// whole wait), and the navigation then becomes a download.
+
+const QUIET_MS = 1_500;
+const LINK_URL = "http://127.0.0.1:8765/redirect?delay=8s&to=%2Fdownload%3Fname%3Dreport-redirect.txt";
+const FILE_URL = "http://127.0.0.1:8765/download?name=report-redirect.txt";
+
+// The worker on the fake clock, with the client known for the prompt. From the release of a
+// click, the replies of the tree read and of focus emulation of TAB wait for `end`, and with
+// `loading` the tab shows the load of the link, as Chrome does for a navigation that waits for
+// its server. `download` is the start of the download that the navigation becomes: the event of
+// the top session, then onCreated (the J2 order). `end` is the end of the navigation: the tab is
+// complete on its page again, and the held replies come.
+async function bootHeld(t: TestContext, { loading = true } = {}) {
+  let held: Promise<void> = Promise.resolve();
+  let open = () => {};
+  const run: Run = await bootAct(t, basePage(), {
+    clock: true,
+    page: {
+      onMouse: ({ type }) => {
+        if (type !== "mouseReleased") return;
+        held = new Promise((resolve) => {
+          open = resolve;
+        });
+        if (loading) run.chrome.tabs.state.set(TAB, { ...run.chrome.tabs.state.get(TAB), status: "loading", pendingUrl: LINK_URL });
+      },
+    },
+  });
+  for (const method of [TREE, FOCUS]) {
+    const reply = run.chrome.debugger.results.get(method);
+    run.chrome.debugger.results.set(method, async (target: unknown, params: unknown) => {
+      await held;
+      return typeof reply === "function" ? reply(target, params) : reply;
+    });
+  }
+  await sayHello(run, "hermes");
+  await read(run);
+  const download = async () => {
+    run.chrome.debugger.emit(TAB, "Page.downloadWillBegin", { frameId: "MAIN", guid: "g-1", url: FILE_URL, suggestedFilename: "report-redirect.txt" });
+    const id = run.chrome.downloads.start({ url: FILE_URL, finalUrl: FILE_URL, referrer: PAGE_URL });
+    await settled();
+    return id;
+  };
+  const end = async () => {
+    const { pendingUrl: _, ...tab } = run.chrome.tabs.state.get(TAB);
+    run.chrome.tabs.state.set(TAB, { ...tab, status: "complete" });
+    open();
+    await settled();
+  };
+  return Object.assign(run, { download, end });
+}
+
+// The flushes until a hold has its prompt: the store chain, the router chain, and a window.
+async function settled() {
+  for (let round = 0; round < 4; round++) await flush();
+}
+
+const downloadPending = (run: Run) => eventsNamed(run.port, "download_pending");
+const downloadDone = (run: Run) => eventsNamed(run.port, "download_done");
+const downloadRecord = (run: Run) => records(run).find(({ kind }: any) => kind === "download");
+const pendingOf = { v: PROTOCOL_VERSION, type: "event", name: "download_pending", tab_id: TAB, client: CLIENT };
+const declinedOf = { ...pendingOf, name: "download_done", answer: "declined" };
+
+test("#333 a click whose navigation waits 3 s or 8 s for its server answers at its quiet limit with no prompt, and the download that the navigation becomes goes out as download_pending after the response", async (t) => {
+  for (const delay of [3_000, 8_000]) {
+    await t.test(`the download ${delay} ms after the click`, async (t) => {
+      const run = await bootHeld(t);
+      deliver(run, "click", { action: "click", ref: "e1", quiet_ms: QUIET_MS });
+      await flush();
+      const response = await answerOf(run, "click");
+
+      assert.equal(response.ok, true, JSON.stringify(response.error));
+      assert.equal("prompt" in response, false);
+      assert.deepEqual(response.result.result, { ok: true, page_changed: false, generation: 1 }, "no read: the stored tree stays");
+      const waited = run.clock.now - presses(run).at(-1)!.at;
+      assert.ok(waited <= QUIET_MS + 50, `the act answers at its quiet limit, ${waited} ms after the release`);
+      assert.deepEqual(
+        sent(run, FOCUS).map(({ params }) => params),
+        [{ enabled: true }, { enabled: false }],
+        "focus emulation off goes out, and the act does not wait for its reply",
+      );
+
+      await jump(run, delay - run.clock.now);
+      const id = await run.download();
+      await run.end();
+
+      assert.deepEqual(run.chrome.downloads.calls("pause"), [id]);
+      const record = downloadRecord(run);
+      assert.ok(record, "the download prompt is open");
+      assert.deepEqual(downloadPending(run), [pendingOf]);
+      assert.ok(run.port.posted.indexOf(response) < run.port.posted.indexOf(downloadPending(run)[0]));
+
+      await answer(run, record.id, "decline");
+      await settled();
+      assert.deepEqual(run.chrome.downloads.calls("cancel"), [id]);
+      assert.deepEqual(downloadDone(run), [declinedOf]);
+    });
+  }
+});
+
+test("#333 a download inside the quiet limit of a click whose read Chrome holds still ends the act with the download prompt", async (t) => {
+  const run = await bootHeld(t);
+  deliver(run, "click", { action: "click", ref: "e1", quiet_ms: QUIET_MS });
+  await flush();
+  await advance(run, 1_000);
+  assert.equal(answered(run, "click"), false);
+
+  await run.download();
+  await run.end();
+  const response = await answerOf(run, "click");
+
+  assert.equal(response.ok, true, JSON.stringify(response.error));
+  assert.equal(response.prompt.kind, "download");
+  assert.deepEqual(response.prompt.rules, ["download"]);
+  assert.deepEqual(downloadPending(run), [], "the response carries the download");
+});
+
+test("#333 a download after the quiet limit of an act that is still open is no claim: the response has no prompt, and download_pending and download_done go out after it", async (t) => {
+  for (const first of [false, true]) {
+    await t.test(first ? "with the answer before the response" : "with the answer after the response", async (t) => {
+      // The tab does not load, so the act waits for its first read (spec 17.3, Refs, item 9).
+      const run = await bootHeld(t, { loading: false });
+      deliver(run, "click", { action: "click", ref: "e1", quiet_ms: QUIET_MS });
+      await flush();
+      await advance(run, 3_000);
+      assert.equal(answered(run, "click"), false, "the first read has no reply yet");
+
+      const id = await run.download();
+      const record = downloadRecord(run);
+      assert.ok(record, "the download is held and asked about");
+      assert.deepEqual(run.chrome.downloads.calls("pause"), [id]);
+      if (first) {
+        await answer(run, record.id, "decline");
+        await settled();
+      }
+      assert.deepEqual([...downloadPending(run), ...downloadDone(run)], [], "no event before the response");
+
+      await run.end();
+      const response = await answerOf(run, "click");
+      await settled();
+
+      assert.equal(response.ok, true, JSON.stringify(response.error));
+      assert.equal("prompt" in response, false, "the response does not carry the download");
+      assert.deepEqual(downloadPending(run), [pendingOf]);
+      const at = (frame: object) => run.port.posted.indexOf(frame);
+      assert.ok(at(response) < at(downloadPending(run)[0]));
+      if (!first) {
+        assert.deepEqual(downloadDone(run), []);
+        await answer(run, record.id, "decline");
+        await settled();
+      }
+      assert.deepEqual(downloadDone(run), [declinedOf]);
+      assert.ok(at(downloadPending(run)[0]) < at(downloadDone(run)[0]));
+      assert.deepEqual(run.chrome.downloads.calls("cancel"), [id]);
+    });
+  }
+});
+
+test("#333 the time of onCreated decides the claim: an item inside the quiet limit whose event comes after the limit still ends the act with the prompt", async (t) => {
+  const run = await bootHeld(t, { loading: false });
+  deliver(run, "click", { action: "click", ref: "e1", quiet_ms: QUIET_MS });
+  await flush();
+  await advance(run, 1_200);
+  const id = run.chrome.downloads.start({ url: FILE_URL, finalUrl: FILE_URL, referrer: PAGE_URL });
+  await settled();
+  assert.deepEqual(run.chrome.downloads.calls("pause"), [], "the item waits for its event");
+
+  await advance(run, 600); // Past the quiet limit, inside the join window of 2 s.
+  run.chrome.debugger.emit(TAB, "Page.downloadWillBegin", { frameId: "MAIN", guid: "g-1", url: FILE_URL, suggestedFilename: "report-redirect.txt" });
+  await settled();
+  assert.deepEqual(run.chrome.downloads.calls("pause"), [id]);
+  await run.end();
+  const response = await answerOf(run, "click");
+
+  assert.equal(response.ok, true, JSON.stringify(response.error));
+  assert.equal(response.prompt.kind, "download");
+  assert.deepEqual(downloadPending(run), []);
+});
+
+test("#333 with quiet_ms 0 on a loading tab, a first read whose reply comes inside 1 s still counts, and one with no reply ends the act at 1 s", async (t) => {
+  await t.test("the reply comes after 500 ms", async (t) => {
+    const run = await bootHeld(t);
+    deliver(run, "click", { action: "click", ref: "e1", quiet_ms: 0 });
+    await flush();
+    await advance(run, 300); // The release of the click, at 135 ms, starts the hold.
+    run.trees.top = root(...buttons("Press me", "Next"));
+    await advance(run, 200);
+    await run.end();
+    const response = await answerOf(run, "click");
+
+    assert.equal(response.ok, true, JSON.stringify(response.error));
+    assert.deepEqual(response.result.result, { ok: true, page_changed: true, generation: 2 }, "the one read of quiet_ms 0");
+  });
+  await t.test("no reply", async (t) => {
+    const run = await bootHeld(t);
+    deliver(run, "click", { action: "click", ref: "e1", quiet_ms: 0 });
+    await flush();
+    const response = await answerOf(run, "click");
+
+    assert.equal(response.ok, true, JSON.stringify(response.error));
+    assert.deepEqual(response.result.result, { ok: true, page_changed: false, generation: 1 });
+    const waited = run.clock.now - presses(run).at(-1)!.at;
+    assert.ok(waited >= 1_000 && waited <= 1_050, `the cut waits 1 s for the first read, ${waited} ms`);
+  });
+});
+
+test("#333 act select on a tab that starts to load gives ok with no read when Chrome holds its first read, not not_chosen from the tree of before the keys", async (t) => {
+  const page = selectPage();
+  const run = await bootSelect(t, page);
+  await read(run);
+  // The first key press changes the list, and its change handler starts a navigation to a
+  // server that waits: Chrome holds the tree read and focus emulation from then on.
+  let held: Promise<void> = Promise.resolve();
+  let open = () => {};
+  const { results } = run.chrome.debugger;
+  const typed = results.get(KEY) as (target: unknown, params: any) => object;
+  results.set(KEY, (target: unknown, params: any) => {
+    if (params.type === "keyDown" && params.text !== undefined && page.pressed.length === 0) {
+      held = new Promise((resolve) => {
+        open = resolve;
+      });
+      run.chrome.tabs.state.set(TAB, { ...run.chrome.tabs.state.get(TAB), status: "loading", pendingUrl: LINK_URL });
+    }
+    return typed(target, params);
+  });
+  for (const method of [TREE, FOCUS]) {
+    const reply = results.get(method);
+    results.set(method, async (target: unknown, params: unknown) => {
+      await held;
+      return typeof reply === "function" ? reply(target, params) : reply;
+    });
+  }
+
+  const response = await act(run, "select", { action: "select", ref: "e2", option: "Banana", quiet_ms: QUIET_MS });
+  open();
+
+  assert.equal(response.ok, true, JSON.stringify(response.error));
+  assert.equal(page.chosen, "Banana");
+  assert.deepEqual(response.result.result, { ok: true, page_changed: false, generation: 1, method: "keys" });
 });

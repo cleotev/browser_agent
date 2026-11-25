@@ -20,6 +20,7 @@ export class FakeElement {
   id = "";
   htmlFor = "";
   ownerDocument: FakeDocument;
+  boxHeight = 0; // The height that getBoundingClientRect gives. The fake has no layout.
   #listeners = new Map<string, Listener[]>();
   #attributes = new Map<string, string>();
 
@@ -35,6 +36,10 @@ export class FakeElement {
 
   getAttribute(name: string): string | null {
     return this.#attributes.get(name) ?? null;
+  }
+
+  getBoundingClientRect() {
+    return { height: this.boxHeight };
   }
 
   get textContent(): string {
@@ -114,6 +119,56 @@ export class FakeDocument {
   }
 }
 
+type Report = () => void;
+export type PopupSize = { outerHeight?: number; innerHeight?: number; innerWidth?: number };
+
+// The window of a page in the prompt window, for the fit of #332. It starts as the window of
+// the record of #332: 420 by 320, with 32 px of title bar and 56 px of debugger infobar.
+// Unlike Chrome's, its ResizeObserver reports only when a test calls bodyResized, not when
+// it starts to observe, so a test sets the body first.
+export class FakePopup {
+  innerWidth = 420;
+  innerHeight = 232;
+  outerHeight = 320;
+  screen: { availTop?: number; availHeight: number } = { availTop: 30, availHeight: 1000 };
+  observed: FakeElement[] = []; // The targets of observe, in order.
+  ResizeObserver: new (report: Report) => { observe(target: FakeElement): void };
+  #reports: Report[] = [];
+  #resizes: Report[] = [];
+
+  constructor() {
+    const reports = this.#reports;
+    const observed = this.observed;
+    this.ResizeObserver = class {
+      #report: Report;
+
+      constructor(report: Report) {
+        this.#report = report;
+      }
+
+      observe(target: FakeElement) {
+        observed.push(target);
+        reports.push(this.#report);
+      }
+    };
+  }
+
+  addEventListener(type: string, listener: Report) {
+    if (type === "resize") this.#resizes.push(listener);
+  }
+
+  // A new layout of the body: each observer reports.
+  bodyResized() {
+    for (const report of this.#reports) report();
+  }
+
+  // New sizes of the view or of the window, then the resize event.
+  resized(size: PopupSize) {
+    Object.assign(this, size);
+    for (const listener of this.#resizes) listener();
+  }
+}
+
 // What a person's typing does: a new value, then one input event. A disabled field
 // takes no typing.
 export function typeInto(input: FakeElement, value: string) {
@@ -139,6 +194,14 @@ export function findAll(root: FakeElement, tag: string) {
 // Each piece of text in page order.
 export function textsOf(root: FakeElement): string[] {
   return root.nodes.flatMap((node) => (typeof node === "string" ? [node] : textsOf(node)));
+}
+
+// Each child of root as "tag", or "tag.class".
+export function shape(root: FakeElement): string[] {
+  return root.nodes.map((node) => {
+    const { tag, className } = node as FakeElement;
+    return className === "" ? tag : `${tag}.${className}`;
+  });
 }
 
 export function allTags(root: FakeElement): string[] {

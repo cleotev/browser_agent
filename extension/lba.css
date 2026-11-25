@@ -32,6 +32,12 @@ dl {
   margin: 0 0 8px;
 }
 
+/* The reason list of a protected action prompt. */
+ul {
+  margin: 0 0 8px;
+  padding-left: 18px;
+}
+
 dt {
   font-weight: 600;
 }
@@ -58,6 +64,7 @@ dl > div {
 
 .buttons {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
 }
 
@@ -90,6 +97,26 @@ fieldset label {
   align-items: center;
   gap: 8px;
   min-height: 24px;
+}
+
+/* A row of the tab picker stays on one line, and a long title ends in an ellipsis. */
+fieldset label span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A line of the blocks "Sites" and "Categories": the text, then its button. */
+.line {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+}
+
+.line button {
+  flex: none;
 }
 
 .field {
@@ -262,6 +289,19 @@ input[aria-invalid="true"] {
   font-weight: 600;
 }
 
+/* An alert of the side panel and of the prompt window is a section. */
+section.notice {
+  margin-bottom: 12px;
+}
+
+section.notice > p {
+  margin: 0;
+}
+
+.notice > .buttons {
+  margin-top: 8px;
+}
+
 .warn {
   display: flex;
   align-items: flex-start;
@@ -273,4 +313,8 @@ input[aria-invalid="true"] {
 
 .warn svg {
   flex: none;
+}
+
+.block > .warn {
+  margin-bottom: 8px;
 }

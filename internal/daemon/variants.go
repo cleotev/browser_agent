@@ -48,7 +48,8 @@ const (
 // refOrPoint is the target of most actions.
 var refOrPoint = choice{groups: [][]string{{"ref"}, {"point"}}, need: true}
 
-// actVariants is the action table of spec 17.3 (Tool inputs).
+// actVariants is the action table of spec 17.3 (Tool inputs), with type_secret of
+// spec 17.4 (Requests and results).
 var actVariants = variantTable{
 	tool:     "act",
 	selector: "action",
@@ -99,10 +100,18 @@ var actVariants = variantTable{
 			optional: []string{"text"},
 			takes:    "tab_id, accept, and optional text and quiet_ms",
 		},
+		{
+			// The daemon adds secret on the second step (#258), so a secret from the
+			// client is an unknown field (spec 17.4, Secrets, item 2).
+			values:   []string{"type_secret"},
+			required: []string{"ref", "field"},
+			takes:    "tab_id, ref, field (the key name, for example Password), and optional quiet_ms",
+		},
 	},
 }
 
-// untilVariants is the until rule of wait_for (spec 17.3, Tool inputs).
+// untilVariants is the until rule of wait_for (spec 17.3, Tool inputs), with
+// user_done of spec 17.4 (Requests and results).
 var untilVariants = variantTable{
 	tool:     "wait_for",
 	selector: "until",
@@ -112,6 +121,7 @@ var untilVariants = variantTable{
 		{values: []string{"text"}, required: []string{"value"}, takes: "tab_id, value (1 to " + strconv.Itoa(maxWaitValue) + " characters), and optional timeout_ms"},
 		{values: []string{"ref"}, required: []string{"value"}, rule: valueIsRef, takes: "tab_id, value (a ref such as e5), and optional timeout_ms"},
 		{values: []string{"idle"}, takes: "tab_id and optional timeout_ms"},
+		{values: []string{"user_done"}, takes: "tab_id and optional timeout_ms"},
 	},
 }
 
@@ -217,13 +227,14 @@ func textNotEmpty(values map[string]json.RawMessage, fix string) *proto.Error {
 }
 
 // clipboardChord refuses Meta with c, x, or v, in any case and with any other
-// modifier (spec 17.3, field rule 5). M4 adds the clipboard.
+// modifier (spec 17.3, field rule 5). M4 adds the clipboard. The text names no
+// milestone (spec 17.4, Secrets, item 13).
 func clipboardChord(values map[string]json.RawMessage, _ string) *proto.Error {
 	key, _ := jsonString(bytes.TrimSpace(values["key"]))
 	var modifiers []string
 	_ = json.Unmarshal(values["modifiers"], &modifiers) // Absent leaves it empty.
 	if slices.Contains(modifiers, "Meta") && slices.Contains([]string{"c", "x", "v"}, strings.ToLower(key)) {
-		return new(fieldRefusal("The clipboard is not in M2.1.", "Use act with action type to enter text."))
+		return new(fieldRefusal("LBA has no clipboard.", "Do not copy or paste. Use act with action type, or type_secret for a secret."))
 	}
 	return nil
 }

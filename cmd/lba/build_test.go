@@ -852,6 +852,7 @@ func gateToolCalls(bin string) []string {
 	return []string{
 		"swiftc -O -o " + bin + "/uidrive test/gate/uidrive/main.swift",
 		"go CGO_ENABLED=0 build -tags lbatest -o " + bin + "/scratch ./test/gate/scratch/cmd/scratch",
+		"go CGO_ENABLED=0 build -tags lbatest -o " + bin + "/gaterun ./test/gate/gaterun",
 	}
 }
 
@@ -950,7 +951,8 @@ func TestMakeAcceptanceChrome(t *testing.T) {
 		writeStub(t, b.path(script), label, stubFail{}, "")
 		writeStub(t, filepath.Join(b.bin, "go"), `go CGO_ENABLED=$CGO_ENABLED`, stubFail{"build -tags lbatest -o " + b.bin + "/lba", 9}, "")
 		b.wantFails(t, "acceptance-chrome", 9, "GATE_BIN="+b.bin)
-		b.wantCalls(t, calls(b.bin)[:5]...)
+		want := calls(b.bin)
+		b.wantCalls(t, want[:slices.Index(want, tagLbaCall(b.bin))+1]...)
 	})
 }
 
@@ -1053,7 +1055,7 @@ func TestMakeInvestigate(t *testing.T) {
 				t.Fatalf("make: %v\n%s", err, out)
 			}
 			want := tools(b.bin)
-			want[3] = "scratch dry=" + tc.wantDry + " preflight"
+			want[slices.Index(want, "scratch preflight")] = "scratch dry=" + tc.wantDry + " preflight"
 			b.wantCalls(t, append(want, strings.TrimSpace("run.sh M1_BIN="+b.bin+" "+tc.wantArg))...)
 		})
 	}
@@ -1122,7 +1124,7 @@ func TestMakeInvestigateM2(t *testing.T) {
 				t.Fatalf("make: %v\n%s", err, out)
 			}
 			want := tools(b.bin)
-			want[3] = "scratch dry=" + tc.wantDry + " preflight"
+			want[slices.Index(want, "scratch preflight")] = "scratch dry=" + tc.wantDry + " preflight"
 			b.wantCalls(t, append(want, strings.TrimSpace("m2 run.sh M1_BIN="+b.bin+" "+tc.wantArg))...)
 		})
 	}

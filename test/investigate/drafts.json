@@ -1,28 +1,5 @@
 {
-  "note": "Drafts of the P0 tools and fields that M2.1 does not have, from spec sections 5, 16, and 17.3: the tools hand_over and tab_add, and the M2.2 fields of act (type_secret and field) and wait_for (user_done). They are written in the style of the M2.1 tools. They are not final schemas. They exist only to project the size of the tool list. tab_add is P0 by the decision of 2026-10-27 in section 5, though the table in section 16 lists it under P1.",
-  "tools": [
-    {
-      "description": "Give control of a tab to the user for one step.",
-      "inputSchema": {
-        "additionalProperties": false,
-        "properties": {
-          "reason": {"description": "What the user must do.", "minLength": 1, "type": "string"},
-          "tab_id": {"description": "Tab id from tab_open or tab_list.", "maximum": 9007199254740991, "minimum": 0, "type": "integer"}
-        },
-        "required": ["tab_id", "reason"],
-        "type": "object"
-      },
-      "name": "hand_over"
-    },
-    {
-      "description": "Ask the user to give one of their own tabs to the agent.",
-      "inputSchema": {"additionalProperties": false, "properties": {}, "type": "object"},
-      "name": "tab_add"
-    }
-  ],
-  "fields": [
-    {"tool": "act", "property": "action", "enum": "type_secret"},
-    {"tool": "act", "property": "field", "schema": {"description": "For type_secret: key name, for example Password.", "minLength": 1, "type": "string"}},
-    {"tool": "wait_for", "property": "until", "enum": "user_done"}
-  ]
+  "note": "Drafts of the P0 tools and fields that lba does not have yet, to project the size of the full P0 list. M2.2 (#247) added the last of them, the tools hand_over and tab_add and the fields of act (type_secret and field) and wait_for (user_done), so the lists are empty, and each projection equals its measured list. Row UC32 of the M2.1 gate reads the projection lines.",
+  "tools": [],
+  "fields": []
 }

@@ -248,7 +248,7 @@ func TestToolsizeRealList(t *testing.T) {
 	if want := slices.Sorted(slices.Values(realTools)); !slices.Equal(tools, want) {
 		t.Errorf("tools = %v, want %v", tools, want)
 	}
-	if want := map[string]string{"off": "11", "on": "12"}; !maps.Equal(counts, want) {
+	if want := map[string]string{"off": "13", "on": "14"}; !maps.Equal(counts, want) {
 		t.Errorf("measured tools = %v, want %v", counts, want)
 	}
 	if got := slices.Sorted(maps.Keys(draftSizes)); !slices.Equal(got, draftTools) {
@@ -264,8 +264,8 @@ func TestToolsizeRealList(t *testing.T) {
 	for _, size := range fieldSizes {
 		fields += size
 	}
-	wantProjection(t, projected["on"], 14, measured["on"]+added+fields)
-	wantProjection(t, projected["off"], 13, measured["off"]+added+fieldsOff)
+	wantProjection(t, projected["on"], len(realTools)+len(draftTools), measured["on"]+added+fields)
+	wantProjection(t, projected["off"], len(offTools())+len(draftTools), measured["off"]+added+fieldsOff)
 }
 
 // wantProjection checks the fields of one projection row: tools, bytes, tokens,
@@ -311,7 +311,7 @@ func TestToolsizeChildCall(t *testing.T) {
 		t.Fatalf("exit code = %d, stderr %q", code, stderr)
 	}
 	// Each run got its own reply.
-	for _, want := range []string{"measured screenshot=off tools=11 ", "measured screenshot=on tools=12 "} {
+	for _, want := range []string{"measured screenshot=off tools=13 ", "measured screenshot=on tools=14 "} {
 		if !strings.Contains(stdout, want) {
 			t.Errorf("output has no %q:\n%s", want, stdout)
 		}
@@ -481,10 +481,11 @@ func fakeLists(onSize int) (on, off toolList) {
 
 // testDrafts add 101 and 20 bytes of tools to each list, 14 bytes for the act
 // field, and 30 bytes for the screenshot field to the list with the screenshots on
-// only. So a projection adds 165 bytes to on and 135 to off.
+// only. So a projection adds 165 bytes to on and 135 to off. The names are of no
+// tool of lba, as a draft of a later milestone would be.
 var testDrafts = drafts{
-	tools:  []toolEntry{{"hand_over", 100}, {"tab_add", 19}},
-	fields: []fieldDraft{{"act", "action", "type_secret", 14}, {screenshotTool, "format", "", 30}},
+	tools:  []toolEntry{{"downloads_list", 100}, {"clipboard", 19}},
+	fields: []fieldDraft{{"act", "action", "upload_file", 14}, {screenshotTool, "format", "", 30}},
 }
 
 // TestReportForm pins the whole report: the tools of the list with the screenshots
@@ -500,14 +501,14 @@ func TestReportForm(t *testing.T) {
 	for _, name := range realTools {
 		want.WriteString("tool " + name + " bytes=10 tokens=3\n")
 	}
-	want.WriteString(`measured screenshot=off tools=11 bytes=989 tokens=248
-measured screenshot=on tools=12 bytes=1000 tokens=250
-draft hand_over bytes=100 tokens=25
-draft tab_add bytes=19 tokens=5
-draft_field act.action=type_secret bytes=14 tokens=4
+	want.WriteString(`measured screenshot=off tools=13 bytes=989 tokens=248
+measured screenshot=on tools=14 bytes=1000 tokens=250
+draft downloads_list bytes=100 tokens=25
+draft clipboard bytes=19 tokens=5
+draft_field act.action=upload_file bytes=14 tokens=4
 draft_field screenshot.format bytes=30 tokens=8
-projection screenshot=on tools=14 bytes=1165 tokens=292 over_budget=false
-projection screenshot=off tools=13 bytes=1124 tokens=281 over_budget=false
+projection screenshot=on tools=16 bytes=1165 tokens=292 over_budget=false
+projection screenshot=off tools=15 bytes=1124 tokens=281 over_budget=false
 `)
 	if out.String() != want.String() {
 		t.Errorf("report:\n%s\nwant:\n%s", out.String(), want.String())
@@ -523,20 +524,20 @@ func TestProjection(t *testing.T) {
 		wantReportFor string
 	}{
 		{"both under", 1000,
-			"projection screenshot=on tools=14 bytes=1165 tokens=292 over_budget=false",
-			"projection screenshot=off tools=13 bytes=1124 tokens=281 over_budget=false", ""},
+			"projection screenshot=on tools=16 bytes=1165 tokens=292 over_budget=false",
+			"projection screenshot=off tools=15 bytes=1124 tokens=281 over_budget=false", ""},
 		{"one token under", 11831,
-			"projection screenshot=on tools=14 bytes=11996 tokens=2999 over_budget=false",
-			"projection screenshot=off tools=13 bytes=11955 tokens=2989 over_budget=false", ""},
+			"projection screenshot=on tools=16 bytes=11996 tokens=2999 over_budget=false",
+			"projection screenshot=off tools=15 bytes=11955 tokens=2989 over_budget=false", ""},
 		{"first byte at the budget", 11832,
-			"projection screenshot=on tools=14 bytes=11997 tokens=3000 over_budget=true",
-			"projection screenshot=off tools=13 bytes=11956 tokens=2989 over_budget=false", "screenshot=on tokens=3000"},
+			"projection screenshot=on tools=16 bytes=11997 tokens=3000 over_budget=true",
+			"projection screenshot=off tools=15 bytes=11956 tokens=2989 over_budget=false", "screenshot=on tokens=3000"},
 		{"one token over", 11836,
-			"projection screenshot=on tools=14 bytes=12001 tokens=3001 over_budget=true",
-			"projection screenshot=off tools=13 bytes=11960 tokens=2990 over_budget=false", "screenshot=on tokens=3001"},
+			"projection screenshot=on tools=16 bytes=12001 tokens=3001 over_budget=true",
+			"projection screenshot=off tools=15 bytes=11960 tokens=2990 over_budget=false", "screenshot=on tokens=3001"},
 		{"both over", 11877,
-			"projection screenshot=on tools=14 bytes=12042 tokens=3011 over_budget=true",
-			"projection screenshot=off tools=13 bytes=12001 tokens=3001 over_budget=true",
+			"projection screenshot=on tools=16 bytes=12042 tokens=3011 over_budget=true",
+			"projection screenshot=off tools=15 bytes=12001 tokens=3001 over_budget=true",
 			"screenshot=on tokens=3011, screenshot=off tokens=3001"},
 	}
 	for _, tc := range cases {
@@ -587,7 +588,7 @@ func TestProjectionDuplicateName(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			on, off := fakeLists(100)
 			var out strings.Builder
-			err := writeReport(&out, on, off, drafts{tools: []toolEntry{{"hand_over", 5}, {name, 5}}})
+			err := writeReport(&out, on, off, drafts{tools: []toolEntry{{"downloads_list", 5}, {name, 5}}})
 			if err == nil || !strings.Contains(err.Error(), "draft "+name+" ") {
 				t.Errorf("error = %v, want the name %s", err, name)
 			}
@@ -606,7 +607,7 @@ func TestFieldDraftErrors(t *testing.T) {
 		field fieldDraft
 		want  string
 	}{
-		{"tool absent", fieldDraft{"hand_over", "reason", "", 10}, "the measured list has no tool hand_over"},
+		{"tool absent", fieldDraft{"downloads_list", "state", "", 10}, "the measured list has no tool downloads_list"},
 		{"enum property with no enum", fieldDraft{"act", "ref", "secret", 10}, "act.ref has no enum"},
 		{"enum property absent", fieldDraft{"act", "nope", "secret", 10}, "act.nope has no enum"},
 		{"schema property present", fieldDraft{"act", "ref", "", 10}, "act already has ref"},
@@ -628,21 +629,16 @@ func TestFieldDraftErrors(t *testing.T) {
 
 // wantProperties lists the arguments of each draft tool, from the table in spec
 // section 16. The list is sorted.
-var wantProperties = map[string][]string{
-	"hand_over": {"reason", "tab_id"},
-	"tab_add":   nil,
-}
+var wantProperties = map[string][]string{}
 
 // wantRequired lists the arguments that the same table does not mark optional.
-var wantRequired = map[string][]string{
-	"hand_over": {"reason", "tab_id"},
-}
+var wantRequired = map[string][]string{}
 
 // draftTools are the tools of the drafts file, sorted: the keys of wantProperties.
 var draftTools = slices.Sorted(maps.Keys(wantProperties))
 
 // draftFields are the labels of the field drafts in the drafts file, sorted.
-var draftFields = []string{"act.action=type_secret", "act.field", "wait_for.until=user_done"}
+var draftFields []string
 
 func TestDraftsValid(t *testing.T) {
 	var file struct {
@@ -686,14 +682,14 @@ func TestDraftsValid(t *testing.T) {
 			t.Errorf("%s: required = %v, want %v", tool.Name, schema.Required, wantRequired[tool.Name])
 		}
 		if slices.Contains(realTools, tool.Name) {
-			t.Errorf("%s is an M2.1 tool", tool.Name)
+			t.Errorf("%s is a tool of lba", tool.Name)
 		}
 	}
 	if !slices.Equal(names, draftTools) {
 		t.Errorf("names = %v, want %v", names, draftTools)
 	}
 
-	// Each field draft is of an M2.1 tool, and a new property has a description
+	// Each field draft is of a tool of lba, and a new property has a description
 	// and a type.
 	d, err := loadDrafts(draftsFile)
 	if err != nil {
@@ -703,7 +699,7 @@ func TestDraftsValid(t *testing.T) {
 	for i, f := range d.fields {
 		sizes[f.label()] = f.size
 		if !slices.Contains(realTools, f.tool) {
-			t.Errorf("%s: %s is not an M2.1 tool", f.label(), f.tool)
+			t.Errorf("%s: %s is not a tool of lba", f.label(), f.tool)
 		}
 		if schema := file.Fields[i].Schema; f.enum == "" && (schema["description"] == nil || schema["type"] == nil) {
 			t.Errorf("%s: schema = %v, want a description and a type", f.label(), schema)
@@ -711,12 +707,6 @@ func TestDraftsValid(t *testing.T) {
 	}
 	if got := slices.Sorted(maps.Keys(sizes)); !slices.Equal(got, draftFields) || len(d.fields) != len(draftFields) {
 		t.Errorf("field drafts = %v, want %v", got, draftFields)
-	}
-	// A value adds its quoted text and one comma.
-	for label, size := range map[string]int{"act.action=type_secret": 14, "wait_for.until=user_done": 12} {
-		if sizes[label] != size {
-			t.Errorf("%s: size = %d, want %d", label, sizes[label], size)
-		}
 	}
 }
 
