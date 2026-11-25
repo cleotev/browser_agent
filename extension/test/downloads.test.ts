@@ -487,7 +487,7 @@ test("#321 a local path that comes after the prompt opened replaces the name fro
   await settle();
   const [opened] = downloadRecords(env);
   assert.equal(opened.show.file_name, "download", "the last part of the url while Chrome has no path");
-  assert.deepEqual(env.chrome.downloads.calls("search"), [id, id], "a read before the open and one after it");
+  assert.deepEqual(env.chrome.downloads.calls("search"), [id], "one read before the open");
 
   env.chrome.downloads.name(id, REAL_PATH);
   await settle();
@@ -504,21 +504,20 @@ test("#321 a local path that comes after the prompt opened replaces the name fro
   assert.deepEqual(held(env), {});
 });
 
-test("#321 a path that comes while the prompt opens, before its record, is read once the record is there", async (t) => {
+test("#321 an onChanged that comes after the read and before the record names the prompt once the record is there, with no second read", async (t) => {
   const env = await bootDownloads(t);
   await detached(env);
-  // Chrome has the path right after the first read, and its onChanged came before the record,
-  // so it found nothing to rename: no onChanged fires here.
+  // Chrome gives the path right after the read, so its onChanged finds no record to rename.
   const { downloads } = env.chrome;
   const search = downloads.search;
   downloads.search = async (query: { id: number }) => {
     const found = await search(query);
-    if (downloads.calls("search").length === 1) downloads.items.get(query.id).filename = REAL_PATH;
+    downloads.name(query.id, REAL_PATH);
     return found;
   };
   const id = start(env, { url: ATTACHMENT_URL, finalUrl: ATTACHMENT_URL });
   await settle();
-  assert.deepEqual(downloads.calls("search"), [id, id]);
+  assert.deepEqual(downloads.calls("search"), [id]);
   assert.equal(downloadRecords(env)[0].show.file_name, REAL_NAME);
 });
 

@@ -42,7 +42,6 @@ import {
   getTabSets,
   isGone,
   ownerOf,
-  updatePrompts,
 } from "./store.js";
 
 // The window of the default signal (D37). The J2 record had the event 0 to 1 ms before
@@ -89,8 +88,9 @@ interface Follow {
 let begun: Begun[] = [];
 let unjoined: { item: Item; at: number }[] = [];
 const follows = new Map<number, Follow>();
-// The local paths that onChanged gave within FALLBACK_MS, by download id, so a prompt that
-// opens after the onChanged of its item still shows that path (#321).
+// The local path that onChanged gave each item, by download id, for a prompt that opens after
+// it (#321). An entry stays FALLBACK_MS, more than an item waits for its event (JOIN_MS) and
+// for its hold before the prompt opens.
 const paths = new Map<number, { path: string; at: number }>();
 
 // One chain for the steps that read and write the held entries with an event, so the events
@@ -301,15 +301,18 @@ async function endItem(id: number, allow: boolean): Promise<void> {
     return;
   }
   await quiet(() => chrome.downloads.cancel(id));
-  let found: Item[] = [];
-  try {
-    found = await chrome.downloads.search({ id });
-  } catch {
-    return;
-  }
-  if (found[0]?.state !== "complete") return;
+  if ((await itemNow(id))?.state !== "complete") return;
   await quiet(() => chrome.downloads.removeFile(id));
   await quiet(() => chrome.downloads.erase({ id }));
+}
+
+// The item as Chrome has it now, or undefined for an item that is gone.
+async function itemNow(id: number): Promise<Item | undefined> {
+  try {
+    return (await chrome.downloads.search({ id }))[0];
+  } catch {
+    return undefined;
+  }
 }
 
 // --- The prompt
@@ -359,45 +362,38 @@ function lastSegment(url: string): string {
   }
 }
 
-// The file name of the view: the base name of the suggested name of the event, else of the
-// local path, which can be empty at onCreated, else the last path segment of finalUrl.
+// The base name of the suggested name of the event, else of the local path, which can be empty
+// at onCreated, or "" when only the url can name the file.
+function localName(item: Pick<Item, "filename">, suggested = ""): string {
+  return baseName(suggested) || baseName(item.filename ?? "");
+}
+
+// The file name of the view: the local name, else the last path segment of finalUrl.
 export function fileNameOf(item: Pick<Item, "filename" | "finalUrl" | "url">, suggested = ""): string {
-  return baseName(suggested) || baseName(item.filename ?? "") || lastSegment(item.finalUrl || item.url);
-}
-
-// True when the event or the local path names the file, and not only the url.
-function named(item: Pick<Item, "filename">, suggested: string): boolean {
-  return baseName(suggested) !== "" || baseName(item.filename ?? "") !== "";
-}
-
-// The local path that Chrome has for the item now, or "" with none yet or for an item that
-// is gone (#321).
-async function pathNow(id: number): Promise<string> {
-  try {
-    return (await chrome.downloads.search({ id }))[0]?.filename ?? "";
-  } catch {
-    return "";
-  }
+  return localName(item, suggested) || lastSegment(item.finalUrl || item.url);
 }
 
 // The file name of the prompt (spec 17.4, Downloads, item 10; #321). The fallback signal has
-// no event, and the local path is empty at onCreated, so the item is read again after the
-// pause, when Chrome often has the path. `known` is false for a name from the url, which the
-// path replaces when it comes (rename).
-async function nameOf(item: Item, source: Source): Promise<{ file_name: string; known: boolean }> {
-  const now = named(item, source.file) ? item : { ...item, filename: await pathNow(item.id) };
-  return { file_name: fileNameOf(now, source.file), known: named(now, source.file) };
+// no event, and the local path is empty at onCreated, so then the item is read again after
+// the pause, when Chrome often has the path. A name from the url gives way to the path when
+// onChanged brings it (rename).
+async function nameOf(item: Item, source: Source): Promise<string> {
+  const filename = localName(item, source.file) === "" ? (await itemNow(item.id))?.filename : item.filename;
+  return fileNameOf({ ...item, filename: filename ?? "" }, source.file);
 }
 
-// The change of `show` of each download record that `matches`, with no write when none
-// does. On the router chain.
-async function changeShows(matches: (record: PromptRecord) => boolean, change: Record<string, unknown>): Promise<void> {
-  if (!Object.values(await getPrompts()).some(matches)) return;
-  await updatePrompts((prompts) =>
-    Object.fromEntries(
-      Object.entries(prompts).map(([key, record]) => [key, matches(record) ? { ...record, show: { ...record.show, ...change } } : record]),
-    ),
-  );
+// The change of `show` of each download record that `matches`, on the router chain, with no
+// write when none does.
+function changeShows(matches: (record: PromptRecord) => boolean, change: Record<string, unknown>): Promise<void> {
+  return routerStep(async () => {
+    await changeSession(STORAGE_KEYS.prompts, (prompts) =>
+      prompts === undefined || !Object.values(prompts).some(matches)
+        ? prompts
+        : Object.fromEntries(
+            Object.entries(prompts).map(([key, record]) => [key, matches(record) ? { ...record, show: { ...record.show, ...change } } : record]),
+          ),
+    );
+  });
 }
 
 // The open prompt of the item names the file by the base name of its local path (spec 17.4,
@@ -408,21 +404,13 @@ function rename(id: number, path: string): Promise<void> {
   const file_name = baseName(path);
   if (file_name === "") return Promise.resolve();
   const key = promptKey("download", String(id));
-  return routerStep(() => changeShows((record) => record.key === key && record.show.file_name !== file_name, { file_name }));
-}
-
-// A path that came while the prompt opened found no record in rename, so the item is read
-// once more when the record is there.
-function renameNow(id: number): void {
-  pathNow(id)
-    .then((path) => rename(id, path))
-    .catch(console.error);
+  return changeShows((record) => record.key === key && record.show.file_name !== file_name, { file_name });
 }
 
 // The listener of chrome.downloads.onChanged, in the first turn of the worker: the local path
 // that Chrome gives the item after onCreated. It calls no chrome.downloads method, so a
-// download of the person stays untouched. The path stays in memory for a prompt that is not
-// open yet (openPrompt).
+// download of the person stays untouched. The path also stays for a prompt that is not open
+// yet (paths, openPrompt).
 export function handleDownloadChanged({ id, filename }: chrome.downloads.DownloadDelta): void {
   if (!filename?.current) return;
   const now = Date.now();
@@ -473,13 +461,13 @@ async function holdRefused(item: Item, source: Source, claim: Claim | undefined)
 // The prompt of a hold, or null when it cannot open (holdRefused).
 async function openPrompt(item: Item, source: Source, claim: Claim | undefined): Promise<Prompt | null> {
   try {
-    const name = await nameOf(item, source);
-    const ask = await askOf(item, source, name.file_name);
+    const file_name = await nameOf(item, source);
+    const ask = await askOf(item, source, file_name);
     const prompt = { id: await openFor(source.client, ask), ...ruleFields(ask) } as Prompt;
     // An onChanged that came while the prompt opened found no record in rename.
     const late = paths.get(item.id)?.path;
-    if (late !== undefined) rename(item.id, late).catch(console.error);
-    else if (!name.known) renameNow(item.id);
+    paths.delete(item.id);
+    if (late !== undefined && baseName(late) !== file_name) rename(item.id, late).catch(console.error);
     return prompt;
   } catch (thrown) {
     if (!(thrown instanceof ToolError)) console.error(thrown); // A ToolError is stopped.
@@ -719,7 +707,7 @@ export const DOWNLOAD_KIND: KindRules = {
 export function downloadsGone(): Promise<void> {
   const gone = (record: PromptRecord): boolean =>
     record.kind === "download" && record.waiters.length === 0 && record.show.exited !== true;
-  return routerStep(() => changeShows(gone, { exited: true }));
+  return changeShows(gone, { exited: true });
 }
 
 // A replaced tab (D78): the entries and the claims of the old id get the new id.
