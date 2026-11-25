@@ -412,7 +412,7 @@ Some steps need you, such as a CAPTCHA. LBA has no CAPTCHA solver.
 
 ## Limits of M2.2
 
-These are recorded limits of M2.2, each with its ruling of plan section 8. Spec 17.4, Recorded limits, has more limits of the code. Two items below are not in that list: the date of the public suffix list snapshot (ruling R18; spec 17.4, Secrets, item 16) and the memory of sent secret values for each daemon (ruling R7 (2); spec 17.4, Secrets, items 8 and 10).
+These are recorded limits of M2.2, each with its ruling of plan section 8. Spec 17.4, Recorded limits, has more limits of the code. It also has the two items below on the date of the public suffix list snapshot (item 16; ruling R18; spec 17.4, Secrets, item 16) and on the memory of sent secret values for each daemon (item 17; ruling R7 (2); spec 17.4, Secrets, items 8 and 10).
 
 - A tab that an agent tab opens: the extension checks its first URL against the block lists, and on a match it closes the tab. The first request of such a tab is not under the session rules, so a redirect of that first request can load a blocked site one time (R13). The redirect case is inferred from the rule, not tested live.
 - A tab that an agent tab opens, and a `tab_add` tab, have no tree read at their load. So the sticky match and the CAPTCHA check have no first read for them (R13).
