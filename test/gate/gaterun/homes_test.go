@@ -20,10 +20,10 @@ import (
 
 // recorder stands in for the engine as the chromeActs of a run. It records each act
 // and starts nothing. Its pairing writes one audit line, as the daemon of the pairing
-// does, so the test can see where the marks of the row are. On a home with the tap it
-// also writes the server lines of the tap copy of the extension: the start line when
-// the worker loads, in each start, and the two badge lines of the bind prompt in the
-// pairing. silent writes no tap line, as a tap that does not run.
+// does, so the test can see where the marks of the row are. It also writes the server
+// lines of the tap copy of the extension: the start line when the worker loads, in
+// each start, and the two badge lines of the bind prompt in the pairing. silent writes
+// no tap line, as a tap that does not run.
 type recorder struct {
 	acts    []string
 	log     string // The server log of the run.
@@ -45,19 +45,19 @@ func (r *recorder) take() []string {
 
 // tap writes one line of the tap to the server log, as the page server logs the GET
 // of gate_tap.js: /gate-tap/<kind>/seq=<n>/ms=<n>/<fields>.
-func (r *recorder) tap(h *home, kind string, fields ...string) error {
-	if !h.tap || r.silent {
+func (r *recorder) tap(kind string, fields ...string) error {
+	if r.silent {
 		return nil
 	}
 	r.seq++
 	r.ms++
-	path := strings.Join(append([]string{"/gate-tap/" + kind, fmt.Sprintf("seq=%d", r.seq), fmt.Sprintf("ms=%d", r.ms)}, fields...), "/")
+	path := strings.Join(append([]string{tapPrefix + kind, fmt.Sprintf("seq=%d", r.seq), fmt.Sprintf("ms=%d", r.ms)}, fields...), "/")
 	return appendLine(r.log, "", fmt.Sprintf(`{"host":"127.0.0.1:1","path":%q}`+"\n", path))
 }
 
 func (r *recorder) startChrome(h *home, profile string, u *ui) error {
 	r.seq = 0 // A new worker counts from 1 again.
-	if err := r.tap(h, "start"); err != nil {
+	if err := r.tap("start"); err != nil {
 		return err
 	}
 	return r.add("start " + profile)
@@ -75,7 +75,7 @@ func (r *recorder) pair(h *home, profile string, u *ui, errFile string) error {
 		return err
 	}
 	for _, text := range []string{"%3F", "none"} {
-		if err := r.tap(h, "badge", "text="+text); err != nil {
+		if err := r.tap("badge", "text="+text); err != nil {
 			return err
 		}
 	}
@@ -178,9 +178,8 @@ func TestOwnHomeChromeStarts(t *testing.T) {
 				t.Errorf("the audit mark of the row is %d, want %d: the pairing is in the scope of the row", rr.marks.audit, size)
 			}
 
-			// The reads of the tap. The start line of the Chrome of the row counts, also
-			// on an unpaired home, where it came before the pairing and so before the
-			// marks. The badge lines of the pairing stay outside the row.
+			// The reads of the tap: the start line of the Chrome of the row counts, and
+			// the badge lines of the pairing stay outside the row.
 			taps, err := rr.tapLines()
 			switch {
 			case tc.silent:
@@ -197,7 +196,7 @@ func TestOwnHomeChromeStarts(t *testing.T) {
 				}
 				// The site prompt of the row sets the badge, as before step 9 of
 				// T18-noseed, and the check of that step reads it.
-				if err := rec.tap(h, "badge", "text=%3F"); err != nil {
+				if err := rec.tap("badge", "text=%3F"); err != nil {
 					t.Fatal(err)
 				}
 				if err := rr.check(2, row.Steps[1].Check); err != nil {

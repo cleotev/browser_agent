@@ -12,7 +12,6 @@ import (
 	"math"
 	"net/url"
 	"os"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -23,10 +22,7 @@ import (
 // after the marks of their row.
 
 // marks are the sizes of the two logs when a row starts. tap is the size of the server
-// log before the first Chrome start of the row: a start line of the tap counts after
-// it (rowRun.tapOf). It is server, except on an unpaired home, where that start pairs
-// the home before the marks (rowRun.start), and the tap posts its start line only
-// when its worker loads, before the pairing.
+// log before the first Chrome start of the row (rowRun.start).
 type marks struct{ audit, server, tap int64 }
 
 // fileSize returns the size of a file, and 0 for no file.
@@ -194,27 +190,19 @@ func isDigits(s string) bool {
 	return true
 }
 
-// errTapSilent is the error of a read of the tap when the tap posted no start line in
-// the row. So a tap that does not run cannot pass a check that wants no line.
+// errTapSilent is the error of a read of the tap when the server log has no start line
+// of the tap after the tap mark of the row (rowRun.tapOf). So a tap that does not run
+// cannot pass a check that wants no line.
 var errTapSilent = errors.New("the tap did not report")
 
-// hasTapStart reports whether the lines have a start line of the tap.
-func hasTapStart(lines []serverLine) bool {
-	return slices.ContainsFunc(lines, func(line serverLine) bool { return line.Tap["kind"] == "start" })
-}
-
 // tapLines returns the objects of the tap lines, in the order in which the worker
-// posted them. started says whether the tap posted its start line in the row, and with
-// no start line the read fails.
+// posted them.
 //
 // Each line is a request of its own, so two lines that the worker posted close
 // together can reach the log in the other order, and the last line of the log is then
 // not the last state. ms and seq give the order of the posts: seq starts again when
 // the worker starts again, and ms goes on.
-func tapLines(lines []serverLine, started bool) ([]map[string]any, error) {
-	if !started {
-		return nil, errTapSilent
-	}
+func tapLines(lines []serverLine) []map[string]any {
 	var taps []map[string]any
 	for _, line := range lines {
 		if line.Tap != nil {
@@ -228,7 +216,7 @@ func tapLines(lines []serverLine, started bool) ([]map[string]any, error) {
 		}
 		return tapNumber(a, "seq") < tapNumber(b, "seq")
 	})
-	return taps, nil
+	return taps
 }
 
 // tapNumber returns a number field of a tap line, and 0 for a line with no such

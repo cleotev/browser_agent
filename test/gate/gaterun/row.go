@@ -122,17 +122,17 @@ func (rr *rowRun) start() error {
 	// home are not in the scope of the row. An unpaired home is ready only after the
 	// first start of the row pairs it (firstRuns), so the marks are set again after
 	// that start. The first marks keep the evidence of a failed pairing to its lines.
-	// The tap of that Chrome posted its start line before the pairing, so the tap mark
-	// stays at the first marks.
+	// The tap of that Chrome posts its start line only when its worker loads, before
+	// the pairing, so the tap mark stays at the first marks.
 	rr.setMarks()
+	tap := rr.marks.server
 	if rr.h.unpaired {
-		tap := rr.marks.tap
 		if err := rr.startChrome(); err != nil {
 			return err
 		}
 		rr.setMarks()
-		rr.marks.tap = tap
 	}
+	rr.marks.tap = tap
 
 	freshPort := 0
 	if usesFresh(r) {
@@ -178,8 +178,7 @@ func (rr *rowRun) start() error {
 // setMarks sets the marks of the row at the end of the audit log of its home and of
 // the server log.
 func (rr *rowRun) setMarks() {
-	server := fileSize(rr.serverLog())
-	rr.marks = marks{audit: fileSize(rr.h.auditFile()), server: server, tap: server}
+	rr.marks = marks{audit: fileSize(rr.h.auditFile()), server: fileSize(rr.serverLog())}
 }
 
 // startChrome starts the scratch Chrome of the row and waits for its host link. On an
@@ -640,10 +639,9 @@ func (rr *rowRun) tapLines() ([]map[string]any, error) {
 	return rr.tapOf(lines)
 }
 
-// tapOf returns the tap lines among lines, the server lines of the row. It fails when
-// the server log has no start line of the tap after the tap mark (marks.tap). On an
-// unpaired home that start line is before the server mark, because the tap posted it
-// before the pairing, and the lines of the pairing stay outside the result.
+// tapOf returns the tap lines among lines, the server lines of the row. The start line
+// counts from the tap mark, which is before the server mark only on an unpaired home,
+// so the lines of its pairing stay outside the result.
 func (rr *rowRun) tapOf(lines []serverLine) ([]map[string]any, error) {
 	since := lines
 	if rr.marks.tap < rr.marks.server {
@@ -652,7 +650,10 @@ func (rr *rowRun) tapOf(lines []serverLine) ([]map[string]any, error) {
 			return nil, err
 		}
 	}
-	return tapLines(lines, hasTapStart(since))
+	if !slices.ContainsFunc(since, func(line serverLine) bool { return line.Tap["kind"] == "start" }) {
+		return nil, errTapSilent
+	}
+	return tapLines(lines), nil
 }
 
 // saveStep keeps one value for a later step.
