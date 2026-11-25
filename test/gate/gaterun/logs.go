@@ -21,8 +21,9 @@ import (
 // lines in the server log. A check, a wait, and a save read only the lines that came
 // after the marks of their row.
 
-// marks are the sizes of the two logs when a row starts.
-type marks struct{ audit, server int64 }
+// marks are the sizes of the two logs when a row starts. tap is the size of the server
+// log before the first Chrome start of the row (rowRun.start).
+type marks struct{ audit, server, tap int64 }
 
 // fileSize returns the size of a file, and 0 for no file.
 func fileSize(file string) int64 {
@@ -189,29 +190,24 @@ func isDigits(s string) bool {
 	return true
 }
 
-// errTapSilent is the error of a read of the tap when the row has no start line. So a
-// tap that does not run cannot pass a check that wants no line.
+// errTapSilent is the error of a read of the tap when the server log has no start line
+// of the tap after the tap mark of the row (rowRun.tapOf). So a tap that does not run
+// cannot pass a check that wants no line.
 var errTapSilent = errors.New("the tap did not report")
 
 // tapLines returns the objects of the tap lines, in the order in which the worker
-// posted them. It wants a start line among them.
+// posted them.
 //
 // Each line is a request of its own, so two lines that the worker posted close
 // together can reach the log in the other order, and the last line of the log is then
 // not the last state. ms and seq give the order of the posts: seq starts again when
 // the worker starts again, and ms goes on.
-func tapLines(lines []serverLine) ([]map[string]any, error) {
+func tapLines(lines []serverLine) []map[string]any {
 	var taps []map[string]any
-	started := false
 	for _, line := range lines {
-		if line.Tap == nil {
-			continue
+		if line.Tap != nil {
+			taps = append(taps, line.Tap)
 		}
-		taps = append(taps, line.Tap)
-		started = started || line.Tap["kind"] == "start"
-	}
-	if !started {
-		return nil, errTapSilent
 	}
 	sort.SliceStable(taps, func(i, j int) bool {
 		a, b := taps[i], taps[j]
@@ -220,7 +216,7 @@ func tapLines(lines []serverLine) ([]map[string]any, error) {
 		}
 		return tapNumber(a, "seq") < tapNumber(b, "seq")
 	})
-	return taps, nil
+	return taps
 }
 
 // tapNumber returns a number field of a tap line, and 0 for a line with no such

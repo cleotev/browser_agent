@@ -122,13 +122,17 @@ func (rr *rowRun) start() error {
 	// home are not in the scope of the row. An unpaired home is ready only after the
 	// first start of the row pairs it (firstRuns), so the marks are set again after
 	// that start. The first marks keep the evidence of a failed pairing to its lines.
+	// The tap of that Chrome posts its start line only when its worker loads, before
+	// the pairing, so the tap mark stays at the first marks.
 	rr.setMarks()
+	tap := rr.marks.server
 	if rr.h.unpaired {
 		if err := rr.startChrome(); err != nil {
 			return err
 		}
 		rr.setMarks()
 	}
+	rr.marks.tap = tap
 
 	freshPort := 0
 	if usesFresh(r) {
@@ -632,7 +636,24 @@ func (rr *rowRun) tapLines() ([]map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return tapLines(lines)
+	return rr.tapOf(lines)
+}
+
+// tapOf returns the tap lines among lines, the server lines of the row. The start line
+// counts from the tap mark, which is before the server mark only on an unpaired home,
+// so the lines of its pairing stay outside the result.
+func (rr *rowRun) tapOf(lines []serverLine) ([]map[string]any, error) {
+	since := lines
+	if rr.marks.tap < rr.marks.server {
+		var err error
+		if since, err = serverLines(rr.serverLog(), rr.marks.tap); err != nil {
+			return nil, err
+		}
+	}
+	if !slices.ContainsFunc(since, func(line serverLine) bool { return line.Tap["kind"] == "start" }) {
+		return nil, errTapSilent
+	}
+	return tapLines(lines), nil
 }
 
 // saveStep keeps one value for a later step.
