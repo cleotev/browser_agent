@@ -34,13 +34,16 @@ endif
 # The unit tests of internal/ and of the extension, for the work on one issue (#242). It
 # leaves out cmd/lba, test/, and the gate tools, so it does not stand in for test. The
 # daemon tests that need a host link have the tag, so internal/ runs with and without it.
-# The parts of FAST_PARTS run at the same time (#344), after the install, because npm ci
-# empties node_modules. Each part writes to its own log, and each log prints whole when
-# its part ends, in the order of FAST_PARTS, so no lines mix. All parts run to the end,
-# and the recipe exits with the status of the first part in that order that failed.
-FAST_PARTS := 'go test -count=1 ./internal/...' 'go test -count=1 -tags lbatest ./internal/...'
+# After the install (npm ci empties node_modules), the Go parts run one after the other,
+# at the same time as the extension part (#344). With all three parts at the same time,
+# extension/test/core.test.ts:720 (#310) failed in 4 of 9 runs. Each part writes its own
+# log, and the logs print whole at the end, in the order of the parts, so no lines mix.
+# All parts run to the end, and the recipe exits with the status of the first part that
+# failed.
+FAST_GO := 'go test -count=1 ./internal/...' 'go test -count=1 -tags lbatest ./internal/...'
+FAST_EXT :=
 ifneq ($(EXT_PRESENT),)
-FAST_PARTS += 'cd extension && npm test'
+FAST_EXT := 'cd extension && npm test'
 endif
 
 test-fast:
@@ -51,19 +54,20 @@ else
 endif
 	@logs=$$(mktemp -d) || exit 1; trap 'rm -rf "$$logs"' EXIT; \
 	trap 'exit 130' INT; trap 'exit 143' TERM; \
-	set -- $(FAST_PARTS); i=0; pids=; \
-	for part in "$$@"; do \
-		i=$$((i + 1)); (eval "$$part") > "$$logs/$$i" 2>&1 & pids="$$pids$$! "; \
-	done; \
-	rc=0; i=0; \
-	for part in "$$@"; do \
-		i=$$((i + 1)); pid=$${pids%% *}; pids=$${pids#* }; \
-		wait "$$pid"; s=$$?; \
-		echo "$$part"; cat "$$logs/$$i"; \
-		if [ "$$s" -ne 0 ]; then \
-			echo "test-fast: $$part failed with status $$s"; \
-			[ "$$rc" -ne 0 ] || rc=$$s; \
-		fi; \
+	lane() { \
+		id=$$1; shift; n=0; \
+		for part in "$$@"; do \
+			n=$$((n + 1)); log="$$logs/$$id.$$n"; \
+			(echo "$$part"; eval "$$part") > "$$log" 2>&1; s=$$?; \
+			[ "$$s" -eq 0 ] || echo "test-fast: $$part failed with status $$s" >> "$$log"; \
+			echo "$$s" > "$$log.rc"; \
+		done; \
+	}; \
+	lane 1 $(FAST_GO) & lane 2 $(FAST_EXT) & wait; \
+	rc=0; \
+	for log in "$$logs"/*.rc; do \
+		cat "$${log%.rc}"; s=$$(cat "$$log"); \
+		[ "$$s" -eq 0 ] || [ "$$rc" -ne 0 ] || rc=$$s; \
 	done; \
 	exit $$rc
 
