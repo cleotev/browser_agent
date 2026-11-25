@@ -10,11 +10,12 @@
 // A held download is paused in onCreated and asked about with a `download` prompt that openFor
 // opens. The prompt names the file by the name of the event, else by the local path, which
 // can come after the prompt opened (onChanged, #321). The oldest open act, navigate, or
-// tab_open of the tab whose result is not decided takes the prompt on its success response
-// (the claim of dispatch.ts). With no such call, or after an error response, download_pending
-// goes out, after the response of each open call of the tab whose result is decided (at once
-// when there is none), and download_done follows at the answer (#333). An allow resumes the item. Each other answer, also a
-// closed prompt window and Stop, cancels it and removes and erases a file that already landed
+// tab_open of the tab whose result was not decided at onCreated takes the prompt on its
+// success response (the claim of dispatch.ts). With no such call, or after an error response,
+// download_pending goes out after the responses of the open calls of the tab (at once when
+// there is none), and download_done follows at the answer (#333). An allow resumes the item.
+// Each other answer, also a closed prompt window and Stop, cancels it and removes and erases
+// a file that already landed
 // (the J1 record). The record and the held_downloads entry outlive a client_gone, a closed
 // source tab, a worker start, and a port loss. The memory of the signals does not outlive a
 // worker stop, and an extension reload empties held_downloads while Chrome keeps the item

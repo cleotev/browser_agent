@@ -238,7 +238,8 @@ async function tabLoading(tabId: number): Promise<boolean> {
 // and the wait after the load of a navigate and of a tab_open (checkLoad). The result of the
 // call is decided at the end of its limit, so a download that starts later is no claim of
 // the call (spec 17.4, Downloads, item 11; #333). With `cut`, as for an act, a first read
-// that has no reply at the limit while the tab loads ends the wait then, with no read.
+// that has no reply at the limit, and not before FIRST_READ_MS, while the tab loads ends the
+// wait then, with no read.
 export function closingWait(
   session: CdpSession,
   call: ToolCall,
