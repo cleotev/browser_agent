@@ -28,7 +28,7 @@ make gate-preflight   # the same, then scratch preflight
 
 Both write only to `test/gate/bin`, which git ignores. `GATE_BIN=<dir>` on the make line moves that folder. `make gate-tools` needs `swiftc`. The ten live targets, `gate-preflight`, `acceptance-chrome`, `investigate`, `investigate-m2`, `investigate-m22`, `acceptance-lifecycle`, `acceptance-m2`, `acceptance-m2-lifecycle`, `acceptance-m22`, and `acceptance-m22-lifecycle`, first hold the display awake until their make ends. See [Display hold](#display-hold).
 
-Gate step G2 of M1 is the M1 investigation kit, and `make investigate` runs it after the preflight. `test/investigate/README.md` has the run guide. `make investigate-m2` runs the M2.1 investigation of spec 17.3 (#123) the same way, and `test/investigate/m2/README.md` has its guide. `make investigate-m22` runs the M2.2 investigation (#244, gate step INV of the M2.2 plan) the same way, and `test/investigate/m22/README.md` has its guide. The gates of M2.1 have their own targets (#146): G1 of M2.1 is `make acceptance-m2`, and G2 of M2.1 is `make acceptance-m2-lifecycle`, which runs after G1. `test/README.md` has what each one runs, and `test/acceptance/M2.1.md` is the record form of both. The gates of M2.2 run the gate table with `gaterun` (#242): G1 of M2.2 is `make acceptance-m22`, which runs the preflight and then the rows of step `g1`, and G2 of M2.2 is `make acceptance-m22-lifecycle`, which runs the rows of step `g2` after G1, with no preflight. See [`gaterun`](#gaterun).
+Gate step G2 of M1 is the M1 investigation kit, and `make investigate` runs it after the preflight. `test/investigate/README.md` has the run guide. `make investigate-m2` runs the M2.1 investigation of spec 17.3 (#123) the same way, and `test/investigate/m2/README.md` has its guide. `make investigate-m22` runs the M2.2 investigation (#244, gate step INV of the M2.2 plan) the same way, and `test/investigate/m22/README.md` has its guide. The gates of M2.1 have their own targets (#146): G1 of M2.1 is `make acceptance-m2`, and G2 of M2.1 is `make acceptance-m2-lifecycle`, which runs after G1. `test/README.md` has what each one runs, and `test/acceptance/M2.1.md` is the record form of both. The gates of M2.2 run the gate table with `gaterun` (#242): G1 of M2.2 is `make acceptance-m22`, which runs the preflight and then the rows of step `g1`, and G2 of M2.2 is `make acceptance-m22-lifecycle`, which runs the rows of step `g2` after G1, with no preflight. See [`gaterun`](#gaterun). `make investigate` and `make investigate-m2` are records of M1 and M2.1, and they are not kept runnable on the M2.2 code (plan A1; spec 17.4, Process, item 7). The targets and their dry runs stay, and gate step G3 does not run them. `test/acceptance/M2.2.md` is the record form of the M2.2 gate steps INV, G1, G2, IMG, G3, and SIZE (plan 7.3). In IMG, after G1 and after G2, a second subagent that did not run G1 or G2 reads each image of `$LBA_GATE_OUT/m22/images.md` with the criterion text only. G3 runs `make gate-preflight`, then `make acceptance-chrome`, `make acceptance-lifecycle`, `make acceptance-m2`, and `make acceptance-m2-lifecycle` on the M2.2 code, each with the `seed` step (#264).
 
 ## Usage
 
@@ -355,6 +355,12 @@ A person acts only for a missing macOS grant, a locked screen, or another defaul
 
 Everything else is for the subagent.
 
+A run of M2.2 also has these needs, and `preflight` checks none of them beyond the default browser (`test/gate/scratch/preflight.go` names only the four cases above):
+
+- The internet. The rows with the tag `network` (eight rows of step `g1` on 2026-11-24, in `cc1.json`, `cc6.json`, and `m22.json`) load a page or a CAPTCHA vendor script from the internet (plan 7.3, D4). G3 needs it for `example.com` and `iana.org`.
+- Chrome as the default browser, as above. `preflight` checks it.
+- No notification banner at a key. A banner, or any other window of another app above layer 0, refuses a key (see "It fails closed" in [Key focus](#key-focus), which has this case from general knowledge). A handover whose alert shows in the extension window, with the side panel closed, posts a system notification (`notifyHandover` of `extension/src/notification.ts`), and the row `CC6-closed` checks it. In the J7 record of #244 (spec 17.4, Investigation records), the next `uidrive key` after a notification passed its focus guard in the record run and was refused by it (exit 3) in an earlier run, so a gate row puts no key right after a notification. The record does not name the window that refused it. Whether macOS shows that notification as a banner on the gate computer is unverified.
+
 ## Display hold
 
 A live gate needs an unlocked screen for its whole run. On G3 of 57e5d05 (2026-11-07, #91), `pmset -g log` has `Display is turned off` at 13:21:06, with `displaysleep 10` in `pmset -g`. The screen locked, each later walk saw 2 nodes, each window image failed, and 7 of 15 steps failed. No code of the harness held the display awake, and G3 read the lock only at its start.
@@ -592,7 +598,7 @@ The id list of Chrome holds no title, so the tap wraps `create` for the title an
 - It puts `import "./gate_tap.js";` first in `dist/worker.js`.
 - It adds `http://127.0.0.1:<port>/*` after the `host_permissions` that the manifest has. `tap_install` of G3 sets the list to that one host.
 
-The copy gets no other permission, so the tap reports what the product can do. The product manifest has no `notifications` permission today, so a `notification` check has no live tap line yet.
+The copy gets no other permission, so the tap reports what the product can do. The product manifest has `notifications` since #254, so the tap copy has it and can post the notify lines. J7 of #244 recorded such lines with the tap, on a test copy of the extension in a live scratch Chrome (spec 17.4, Investigation records).
 
 **Rows that read the tap.**
 
@@ -697,7 +703,7 @@ The verb needs `LBA_TEST_CHROME_HOME` and `LBA_TEST_ROOT` of a prepared home, an
 | `NOTE seed: uses Chrome <pid>` | With `--pid`. |
 | `NOTE seed: started scratch Chrome <pid>` | With no `--pid`, after `scratch start`. |
 | `SEED <label> answered` | The prompt showed, and the verb answered "Always allow". `<label>` is `<host>:<port>` for a loopback host, and the host of the URL for a `--site`. |
-| `SEED <label> no prompt` | The `tab_open` returned with no prompt. Today each line has this form, because the extension has no site prompt yet (#252). |
+| `SEED <label> no prompt` | The `tab_open` returned with no prompt: the site already has a saved answer, as at a second seed of a home. Since #252 the first seed of a home gives `answered` for each target. |
 | `NOTE seed: stopped scratch Chrome <pid>` | With no `--pid`, after `scratch stop`. |
 | `FAIL seed: <reason>` | One line, and exit 1. With no prepared home the reason is `run eval "$(scratch prepare)" first`. |
 
