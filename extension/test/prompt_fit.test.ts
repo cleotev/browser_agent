@@ -191,6 +191,40 @@ test("a window that the person maximized or made full screen, and a page that is
   assert.deepEqual(sent(chrome), [{ height: 399 }]);
 });
 
+test("a new body in a maximized window fits when the person restores the window, and a restore with the same body keeps the size", async (t) => {
+  const fit = openFit(t);
+  await layout(t, fit, PROTECTED);
+  Object.assign(entry(fit.chrome), { state: "maximized" });
+  fit.popup.resized({ innerWidth: 1200, outerHeight: 1000, innerHeight: 912 });
+  await layout(t, fit, 200); // The new body wraps at the maximized width.
+  assert.deepEqual(sent(fit.chrome), [{ height: 399 }]);
+  // The restore gives the bounds of before, and the new body wraps at 420 again.
+  Object.assign(entry(fit.chrome), { state: "normal" });
+  fit.popup.resized({ innerWidth: 420, outerHeight: 399, innerHeight: 311 });
+  await layout(t, fit, ALERT);
+  assert.deepEqual(sent(fit.chrome), [{ height: 399 }, { height: 571 }]);
+
+  // The same body before and after a maximize gets no fit at the restore.
+  Object.assign(entry(fit.chrome), { state: "maximized" });
+  fit.popup.resized({ innerWidth: 1200, outerHeight: 1000, innerHeight: 912 });
+  await layout(t, fit, 300);
+  Object.assign(entry(fit.chrome), { state: "normal" });
+  fit.popup.resized({ innerWidth: 420, outerHeight: 571, innerHeight: 483 });
+  await layout(t, fit, ALERT);
+  assert.equal(sent(fit.chrome).length, 2);
+});
+
+test("a fit that Chrome refused is due again at the next trigger", async (t) => {
+  const fit = openFit(t);
+  fit.chrome.windows.failNext("update", "Invalid value for bounds.");
+  await layout(t, fit, PROTECTED);
+  assert.deepEqual(entry(fit.chrome), { id: POPUP, type: "popup", focused: true, state: "normal", ...OPEN });
+  fit.popup.resized({});
+  await settle(t);
+  assert.deepEqual(sent(fit.chrome), [{ height: 399 }, { height: 399 }]);
+  assert.equal((entry(fit.chrome) as { height: number }).height, 399);
+});
+
 test("a body taller than the work area gets the height of the area, and the window moves up to the top of the area", async (t) => {
   const fit = openFit(t, { top: 300 });
   fit.popup.screen = { availTop: 40, availHeight: 700 };

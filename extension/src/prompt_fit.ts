@@ -28,22 +28,31 @@ function measure(page: FitPage, body: Element): PageSize {
 // A change of the body (the ResizeObserver, whose first report is the first measure) and a
 // resize of the window start a check, after FIT_SETTLE_MS with no new trigger. The checks
 // run one at a time, and each reads the last state. The window id comes from getCurrent at
-// each fit, so the page reads no storage. A fit sends the height, and the top only when the
-// window moves, never the width or the left.
+// each check, so the page reads no storage. A fit sends the height, and the top only when
+// the window moves, never the width or the left. `last` is the measure of the last check
+// that the fit rules saw: a kept state, a window with no bounds, and a failed call leave it
+// as it was, so a new body in a maximized window still fits after the person restores it,
+// and a fit that Chrome refused is due again at the next trigger.
 export function fitPromptWindow(page: FitPage, body: Element): void {
   let last: PageSize | null = null;
   const check = coalesced(async () => {
     const now = measure(page, body);
-    const due = fitDue(last, now);
-    last = now;
-    if (!due) return;
     const { id, type, state, top, height } = await chrome.windows.getCurrent();
     // A prompt.html in a normal tab has no window of its own to fit.
     if (type !== "popup" || KEPT_STATES.includes(state ?? "")) return;
     if (id === undefined || top === undefined || height === undefined) return;
+    const before = last;
+    last = now;
+    if (!fitDue(before, now)) return;
     const area = { top: page.screen.availTop ?? 0, height: page.screen.availHeight };
     const next = fitBounds(now.content, page.innerHeight, { top, height }, area);
-    if (next !== null) await chrome.windows.update(id, next);
+    if (next === null) return;
+    try {
+      await chrome.windows.update(id, next);
+    } catch (thrown) {
+      last = before;
+      throw thrown;
+    }
   });
   let timer: ReturnType<typeof setTimeout> | undefined;
   const settle = () => {
