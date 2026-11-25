@@ -332,6 +332,91 @@ Date: 2026-11-24. Source: the Phase 5.5 workflow of `/project-plan` (eleven chec
 
 **Fix.** State in A7 part 12, B5, and C1: a rerun uses a new `LBA_GATE_OUT` (the old one is kept as evidence), or names the cells and tasks to repeat with `clientrun grid --cell ... --task ...` and the rule which record counts. Add `and .result != "void"` to the CC4 commands. Make the G-A time the same in A7 and in plan 7.3.
 
+## Findings of the second run (2026-11-25)
+
+The person asked for a second run of the checks 6, 7, and 11 on the filed issues, after the fix pass (sign-off page, Q6). Ten findings stayed after the verifiers and seven were refuted. F49 repeats F43, and F50 repeats F47. The issue numbers are the filed numbers.
+
+### F42 (blocker, check 6-state-transitions)
+
+**Problem.** The `tools/list` daemon of #360 has no safe state root in two modes, and its R8 sweep then removes the real audit log of the user. #360 section 1: "the runner waits for its end, appends the lines of the audit file to `setup-audit.jsonl`, and removes the file", and for a dry run: "A dry run starts `lba mcp` for the one `tools/list` ... It moves the audit lines of that `lba mcp` as a real run does." (a) Real profile: #368 says "The `lba` of the run is `./lba` from `make build`" and "The audit file of a release build is `~/Library/Application Support/lba/audit.jsonl`". #368 replaces only the move after a run ("A real-profile run cannot do that") and the socket check. It does not switch off the sweep before a run, or the check of #352 "Before each run, after that move, the file must not exist". As written, each real-profile run copies the whole real audit log into the evidence folder (against rule 7 of #368) and deletes it, or every run fails the check. (b) Dry run: #352 says a dry run "runs no preflight" and makes no session, so no `LBA_TEST_ROOT` is set. On origin/project/12 a tagged `lba` with no `LBA_TEST_ROOT` uses the real state folder (`StateDir`, internal/paths/paths.go:57-62; `testRoot`, internal/paths/testroot_lbatest.go:11). So `clientrun grid --dry-run` and `GATE_DRY_RUN=1 make acceptance-m3-b`, on either Mac, open and then remove the real `audit.jsonl` and make a socket in the real socket folder.
+
+**Where.** #360 Concrete changes section 1 ("The tool list of the run" and the dry-run bullet); #368 Concrete changes (the `--real-profile` list and "The audit cut"); #352 "One audit file for each run"
+
+**Fix.** In #360: the `tools/list` call always runs in a temporary root of its own (`LBA_TEST_ROOT=<mktemp>`, as test/investigate/toolsize.go:155-173 does), in a real run and in a dry run, so no sweep is needed. In #368: with `--real-profile` the runner sends no `tools/list` of its own to the release `lba` (take `tools.json` from the `tools/list` reply in `lba-out.jsonl` of the run, or from the tagged `lba` in a temporary root), does no sweep to `setup-audit.jsonl`, skips the "must not exist" check, and never moves or removes the real audit file. Add one criterion to #368: the real `audit.jsonl` has the same inode after the grid and only more lines. Add one to #360: a dry run with no `LBA_TEST_ROOT` in the environment leaves `~/Library/Application Support/lba/` unchanged.
+
+### F43 (should-fix, check 6-state-transitions)
+
+**Problem.** A grid that stopped and was resumed cannot meet the pass rule as written. #357, "The void rule": after `daemon_stayed` "the step goes on with `--resume` or fails". #357 condition 2: "the key `stopped` of each of the two list files is `null`, and `faults` is empty" (#364 condition 3: "A list file has `stopped` other than `null`" fails the step). But #352 never says that `--resume` sets `stopped` back to `null`: "It writes the same list file". And #352 lists "A daemon stays (step 6)" under "Chain faults", with "`faults` has one entry for each chain fault of 'Chain faults'". So after a signal the list file keeps `"stopped": "signal"`, and after a stray daemon it keeps `stopped` and one `faults` entry. Either the worker of #352 guesses the reset, or G-A and G-B fail after every resume that the issues allow.
+
+**Where.** #352 "The list file of a grid" (`stopped`, `faults`, the `--resume` bullet) and "Chain faults"; #357 "The result of the gate" condition 2; #364 "The verdict of G-B" items 2 and 3
+
+**Fix.** In #352: `--resume` sets `stopped` to `null` when it starts and sets it again only if it stops. A stray daemon is recorded only as `stopped: daemon_stayed` and in `voids`, not in `faults` (keep `faults` for the two count faults, which no resume repairs). Add to the resume criterion: after the resume, `jq '.stopped, (.faults | length)'` prints `null` and `0`.
+
+### F44 (should-fix, check 6-state-transitions)
+
+**Problem.** Ruling R13 is not carried into the pair run of T25. #352 defines one client for a session: `session.json` has "`client` (`pgid`, `pid`, `start`, `home`, and `cell`)", and "The handler stops the client group". #360 starts "both clients within 1 second" and makes "4 sessions or more" in one grid, and it has no word on `session.json`, on the signal handler, or on `clean`. So a SIGTERM or a crash in a pair run (G-B runs 10 hours or more) can leave the second client alive. A `claude -p` has no turn limit of its own (K4), so it holds oMLX or spends on the hosted model while the resume starts, and `clientrun clean` cannot find it.
+
+**Where.** #360 Concrete changes section 3, "One pair run", steps 1 to 3; #352 "Signals and a crashed session"
+
+**Fix.** In #360: for a pair run `session.json` holds a list `clients` with both entries (or #352 makes `client` a list from the start). The signal handler and `clean` stop both groups and run `stop` for both homes. Add one criterion: `kill -TERM` of `clientrun` in a pair run leaves no process of either client and no `lba mcp`.
+
+### F45 (should-fix, check 6-state-transitions)
+
+**Problem.** The void-against-fail rule of R3 leaves three cells of the run matrix with no class. (1) An HTTP 4xx after a served answer that is not a context or memory limit (401, 429 of the hosted API). #352 classes only "an HTTP 4xx status for a context limit or a memory limit" as `fail`, and "A connection error or an HTTP 5xx status after a served answer stays `void`". (2) How the runner knows that a 4xx is "for a context limit". #352 says "The exact error lines of each client and endpoint come from `spikes.md`", but no fact of H1 to H16 or K1 to K16 is assigned to record that line (K12 names the memory guard only as a risk). (3) The order of the time limit against the void tests. Step 5 says at the limit "The record then gets `result: "fail"` ... `cause: "model_error"`", and the void rule says a run is void "when the endpoint is down" or "when the Chrome of the session stops in the run". A client that retries against a dead endpoint or a dead Chrome until the limit fits both. A worker who takes `fail` in these cells puts harness faults into the rate.
+
+**Where.** #352 "The void rule" and "One run" step 5; #349 row K12; #348 row H13
+
+**Fix.** In #352: the void tests come before the time limit result (a run that timed out with no served answer, or whose Chrome died, is void). Each 4xx after a served answer that does not match a recorded context or memory text is `void` with `endpoint_failed`. Add to K12 of #349 and to H13 of #348: record the exact error line of a context or memory refusal when the spike meets one. Without a recorded line, the match is HTTP 400 or 413 from the endpoint of the cell.
+
+### F46 (should-fix, check 6-state-transitions)
+
+**Problem.** The transition of a chain row from `FAIL` to accepted has no named trigger. #354, #355, and #356: "the orchestrator writes the answer and its date ... into the key `accepted` of the row. The row then prints `SKIP <row id>: accepted ...`". #357 condition 4 reads "the key `rows` of its list file". The list file changes only when a grid evaluates the rows, and only #352 says that "`--resume` ... at its end ... evaluates the chain rows again". No issue tells the gate subagent to run a resume after the key is written, so the list file keeps `FAIL` and condition 4 fails, or the subagent reads the chain file in place of the list file.
+
+**Where.** #357 "The result of the gate", condition 4; #354, #355, #356, the last bullet of Concrete changes; #352 "Chain rows" (`accepted`)
+
+**Fix.** In #357 (and by reference in the three chain issues): after the orchestrator writes `accepted`, the gate subagent runs `clientrun grid --resume <list file>` in the step folder. With no open run it starts no session, evaluates the rows again, and writes `rows`. Add that line to part 12 of the form.
+
+### F47 (should-fix, check 7-use-case-coverage)
+
+**Problem.** UC7 trace is half done after ruling R9 (F30). R9 moved the `claude mcp add` half of UC7 to the real-profile run, and #368 now proves it: acceptance criterion of #368 '- [ ] UC7: the section has the command `claude mcp add --scope user lba -- "$PWD/lba" mcp`, the `claude mcp list` line, and the `start` and `end` audit lines of the `browser_status` call through that entry', and #349 Scope Out says '(#368 runs it, in step 7 of the person)'. But the registry and the gate table were not updated. Epic #371 registry: '| UC7 | As a Claude Code user, I add LBA with `claude mcp add`, so that each LBA tool reaches the model. | `in`, `M-A` | #349, #352 |'. Epic gate criteria: '| UC7 | Each LBA tool reaches the model. | UC | #349, #352, G-A |'. #368 '## Use cases served' lists only 'UC21', and its Proves line is 'Proves: UC21 (the real-profile part), T8 on the real profile and the release build'. Result: the UC7 row turns green after G-A in M-A, although #349 and #352 only use `--mcp-config` with `--strict-mcp-config` and the entry named in the use case (still 'No run of this entry with `lba` is recorded yet' at docs/DEV_SETUP.md:127 on origin/project/12) first runs in M-C. The issue that carries the UC7 criterion does not cite UC7, so the issue-to-UC trace and the UC-to-milestone tag (M-A) both disagree with the text.
+
+**Where.** Epic #371 '## Use case registry' row UC7 and '## Gate criteria' row UC7; #368 '## Use cases served' and '## Proves'
+
+**Fix.** Add #368 to the Issues column of UC7 and to 'Proved by' of the UC7 gate row together with G-C (for example '#349, #352, #368, G-A, G-C'), add 'UC7: the entry `claude mcp add`, in the real profile' to '## Use cases served' of #368, and change its Proves line to 'Proves: UC21 (the real-profile part), UC7 (the `claude mcp add` entry), T8 on the real profile and the release build'. Keep the tag M-A (the earliest part) and say in the row that the entry half closes in G-C.
+
+### F48 (should-fix, check 11-gate-coverage)
+
+**Problem.** G-B has no path for a chain row that fails for a cause of a model, although the epic says G-B fails "As G-A". The `accepted` data form of ruling R11 exists only for the JSON chain rows of M-A. The rows of CC4 and CC5 are commands in M3.md and have no such key. Several of them depend on a model with one run: `CC4-click` (both Sonnet cells must pass `t23-click-count`), `CC5-pass` and `CC5-both-roles` (each client must do all four steps as the actor). #371, Gate steps, G-A: "A chain row that fails: its chain issue halts and asks, and an accepted cause goes into the key `accepted` of the row." G-B: "As G-A." #364: "A low success rate of a model does not fail the step. The step fails on one of four things only: ... 2. A broken chain. A row of #362 or of #363 has another output than the expected one, or a row of the table \"T25\" reads `FAIL`". #363: "A pair run where the model did not do a step of the prompt has `pass: false` and the cause `model_error`. Then the chain is not proved for that pair, and #364 records it. It is not a pass." A rerun is allowed only for a reason of the harness, and a rerun of one grid in the step folder is forbidden. So one Sonnet miss ends a run of 10 hours or more as failed, with no halt-and-ask and no way on. #364 also does not say which pair runs the 5-row table "T25" reads: #363 says "The pair of record is the hosted pair", so a Qwen pair that fails for the model would fail the step under #364 as written.
+
+**Where.** #371 `### Gate steps`, row G-B, column "On a failure" (same text in plan 7.3); #364 "The verdict of G-B", item 2, and the criterion "The table \"T25\" has 5 rows ... A `FAIL` fails the step"; #362 Test strategy ("A row with another output than the expected one fails the gate step"); #363 last Concrete change; #352 "Chain rows" ("The chain issues of M-B write their rows as commands ... and they add no file here")
+
+**Fix.** Give G-B the same halt-and-ask as G-A, with a data form. Add a column "Accepted cause" (date and cause, written only by the orchestrator) to the sections CC4 and CC5 of M3.md. Change #364 verdict item 2 to: a row has the expected output, or an accepted cause with the dated answer of the person. Say in #362 and #363 that a row that fails for a cause of a model halts and asks. Say in #364 that the table "T25" and item 2 read the pair runs of record of the hosted pair, and that the lines of the Qwen pair are recorded and do not fail the step. Then the words "As G-A" of the epic and of plan 7.3 are true.
+
+### F49 (should-fix, check 11-gate-coverage)
+
+**Problem.** A resumed grid cannot meet the pass rule, because no text says what `--resume` does with the keys `stopped` and `faults` of the list file (`faults` is a name that the fix pass added). #352: the signal handler "writes the list file with `\"stopped\": \"signal\"`"; "`faults` has one entry for each chain fault of \"Chain faults\"", and that list has "A daemon stays (step 6)". #352 on `--resume`: "It writes the same list file, and at its end it evaluates the chain rows again over all runs of record of the file." Nothing sets `stopped` back to `null` or drops the fault of the run that is run again. #357: "The gate subagent finds the cause, and the step goes on with `--resume` or fails", but condition 2 is "the key `stopped` of each of the two list files is `null`, and `faults` is empty", and the live criterion wants `jq '.stopped, (.faults | length)'` to print `null` and `0`. #364 item 3 fails on "`stopped` other than `null`" and item 2 on "an entry in `faults`". So after a SIGINT or a `daemon_stayed` stop, the resume that #357 and #364 name as the way on leaves a list file that fails the step, or the worker of #352 guesses the rule.
+
+**Where.** #352 "The list file of a grid (ruling R6)" (the `--resume` item) and "Signals and a crashed session"; #357 "The result of the gate", condition 2, and the live G-A criterion; #364 "The verdict of G-B", items 2 and 3, and the live G-B criterion
+
+**Fix.** In #352, state the rule of `--resume`: at its start it sets `stopped` to `null`, and it removes each entry of `faults` whose `run` is a void try of a planned run that it runs again (or: a daemon that stays is recorded only in `stopped` and `voids`, and `faults` keeps only the two faults of a run of record). Add one clause to the list file criterion of #352: after the resume, `stopped` is `null` and `faults` has no entry of the cut run.
+
+### F50 (should-fix, check 11-gate-coverage)
+
+**Problem.** The criteria row UC7 names no step that runs `claude mcp add`. Ruling R9 put that entry into #368 (steps 6 and 7 of the person, in gate step G-C), and the epic row and the proof lines were not changed. #371, Gate criteria: "| UC7 | Each LBA tool reaches the model. | UC | #349, #352, G-A |". #349, Out: "The check of the entry `claude mcp add --scope user lba` ... in the real profile (#368 runs it, in step 7 of the person)". #352 uses `--mcp-config` with `--strict-mcp-config`. #368 has the criterion "UC7: the section has the command `claude mcp add --scope user lba -- \"$PWD/lba\" mcp` ...", but its lines read "- UC21: one report ..." and "Proves: UC21 (the real-profile part), T8 on the real profile and the release build". So the gate report of G-A marks UC7 ("I add LBA with `claude mcp add`") as passed before that entry ran one time, and no row sends a reader to G-C for it.
+
+**Where.** #371 `## Gate criteria`, row UC7, and `## Use case registry`, row UC7 ("#349, #352"); #368 `## Use cases served` and `## Proves`
+
+**Fix.** Epic: UC7 row "Proved by" becomes "#349, #352, #368, G-A, G-C", and the registry row gets #368. #368: add UC7 to "Use cases served" and to "Proves" ("UC7: the entry of `claude mcp add`, one call").
+
+### F51 (defer, check 11-gate-coverage)
+
+**Problem.** #364 names two writers of the record. Concrete changes: "The gate subagent fills the cells from the `record.json` files of the runs of record, as the list files name them." Test strategy: "The orchestrator is the only writer of the record." #357 has one rule: "the gate subagent stops, and the orchestrator writes the run of record into the form" and "The orchestrator is the only writer of the record." #362 and #363 say "#364 fills" the cells.
+
+**Where.** #364 Concrete changes (the item on the new sections of `test/acceptance/M3.md`) against #364 Test strategy and #357 part 12
+
+**Fix.** In #364, change "The gate subagent fills the cells" to "The gate subagent gives the numbers, and the orchestrator writes them into the cells", as in #357.
+
+
 ## Notes of each check
 
 ### Check 1-wire-trace
