@@ -122,12 +122,16 @@ func (rr *rowRun) start() error {
 	// home are not in the scope of the row. An unpaired home is ready only after the
 	// first start of the row pairs it (firstRuns), so the marks are set again after
 	// that start. The first marks keep the evidence of a failed pairing to its lines.
+	// The tap of that Chrome posted its start line before the pairing, so the tap mark
+	// stays at the first marks.
 	rr.setMarks()
 	if rr.h.unpaired {
+		tap := rr.marks.tap
 		if err := rr.startChrome(); err != nil {
 			return err
 		}
 		rr.setMarks()
+		rr.marks.tap = tap
 	}
 
 	freshPort := 0
@@ -174,7 +178,8 @@ func (rr *rowRun) start() error {
 // setMarks sets the marks of the row at the end of the audit log of its home and of
 // the server log.
 func (rr *rowRun) setMarks() {
-	rr.marks = marks{audit: fileSize(rr.h.auditFile()), server: fileSize(rr.serverLog())}
+	server := fileSize(rr.serverLog())
+	rr.marks = marks{audit: fileSize(rr.h.auditFile()), server: server, tap: server}
 }
 
 // startChrome starts the scratch Chrome of the row and waits for its host link. On an
@@ -632,7 +637,22 @@ func (rr *rowRun) tapLines() ([]map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return tapLines(lines)
+	return rr.tapOf(lines)
+}
+
+// tapOf returns the tap lines among lines, the server lines of the row. It fails when
+// the server log has no start line of the tap after the tap mark (marks.tap). On an
+// unpaired home that start line is before the server mark, because the tap posted it
+// before the pairing, and the lines of the pairing stay outside the result.
+func (rr *rowRun) tapOf(lines []serverLine) ([]map[string]any, error) {
+	since := lines
+	if rr.marks.tap < rr.marks.server {
+		var err error
+		if since, err = serverLines(rr.serverLog(), rr.marks.tap); err != nil {
+			return nil, err
+		}
+	}
+	return tapLines(lines, hasTapStart(since))
 }
 
 // saveStep keeps one value for a later step.

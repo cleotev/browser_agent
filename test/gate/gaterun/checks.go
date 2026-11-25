@@ -382,7 +382,7 @@ func (rr *rowRun) checkNoText(k *CkNoText) error {
 			if err != nil {
 				return err
 			}
-			if _, err := tapLines(lines); err != nil {
+			if _, err := rr.tapOf(lines); err != nil {
 				return err
 			}
 			for _, line := range lines {
