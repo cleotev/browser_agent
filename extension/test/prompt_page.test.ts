@@ -7,6 +7,7 @@ import {
   renderSitePrompt,
   renderTabPicker,
 } from "../dist/prompt_kinds_view.js";
+import { FIT_SETTLE_MS } from "../dist/prompt_size.js";
 import { ALERT_VIEWS, PROMPT_VIEWS, renderAlertRecord, renderPrompt } from "../dist/prompt_view.js";
 import { PROTOCOL_VERSION } from "../dist/proto.js";
 import {
@@ -158,6 +159,19 @@ test("the window entry boots on document", async (t) => {
   assert.deepEqual(textsOf(page.doc.body), WITHDRAWN);
   button(page.doc.body, "Close").click();
   assert.equal(page.closes, 1);
+});
+
+// The spec 17.4, Prompt page, item 7: 311 px of body and 88 px of furniture give 399.
+test("the window entry fits its window to the body of the page", async (t) => {
+  const env = bootPage(t, fakeChrome(), true);
+  const windowId = 300;
+  env.chrome.windows.addPopup(windowId);
+  const page = await openEntry(t, env, "prompt");
+  assert.deepEqual(page.popup.observed, [page.doc.body]);
+  page.doc.body.boxHeight = 311;
+  page.popup.bodyResized();
+  await tick({ t }, FIT_SETTLE_MS);
+  assert.deepEqual(env.chrome.windows.updates.at(-1), { windowId, properties: { height: 399 } });
 });
 
 test("Confirm in the panel sends confirmed", async (t) => {
