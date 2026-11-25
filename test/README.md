@@ -897,7 +897,7 @@ This is `RUNNER-1` of `runner.json`:
 | `chrome.own_home` | `true` gives the row a new scratch home. The default is `false`. |
 | `chrome.profile_seed` | `false` adds `--no-seed` to the `scratch setup` of the row, and the runner starts no Chrome on that home before the row: the first start of the row pairs it (`test/gate/README.md`, "The home of a row with `profile_seed: false`"). It needs `own_home: true`, because the setup of a shared home runs one time. The default is `true`. It is another thing than the seed step below. |
 | `clients` | One entry for each MCP client: a key, with `name` and `flags`. The key has letters, digits, and `_`. The runner starts `lba mcp <flags>` for each client, in the order of the keys, and gives `name` as the client name in `initialize`. A step names a client by its key. A row with no `call` step needs no client. |
-| `files` | Files that the runner writes before Chrome and the daemons start, for example `policy.md` and `accounts.md`. Each has `path`, `mode`, and `text`. `path` must start with `$root/` and has no `..` part. `mode` is octal text, `0600` by default. The parent folders get mode 0700. |
+| `files` | Files that the runner writes before Chrome and the daemons start, for example `policy.md` and `accounts.md`. On the home of a row with `profile_seed: false` the first start of the row and its pairing come before them, and the daemons of the row still start after them. Each has `path`, `mode`, and `text`. `path` must start with `$root/` and has no `..` part. `mode` is octal text, `0600` by default. The parent folders get mode 0700. |
 | `last` | `true` runs the row after each other row of its step. |
 | `steps` | The steps, in order. The first step that fails ends the row. |
 

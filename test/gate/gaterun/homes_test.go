@@ -17,8 +17,9 @@ import (
 // This test is outside rule 4 of spec 10.1 (no tests of test tools), and rule 7 asks
 // for the reason (#329). The fault that it guards, a Chrome start before the row on
 // the home of a row with profile_seed false, shows only as a false FAIL of T18-noseed
-// in a live G2 on Chrome 158, and a dry run prints no Chrome start. So the order of
-// the starts has no other check before the gate.
+// in a live G2 on Chrome 158, and a dry run starts no Chrome: its HOME line is a text
+// of homeActs, not the acts of the live code. So the order of the starts has no other
+// check before the gate.
 
 // recorder stands in for the engine as the chromeActs of a run. It records each act
 // and starts nothing. Its pairing writes one audit line, as the daemon of the pairing

@@ -119,6 +119,9 @@ func (rr *rowRun) start() error {
 		// An unpaired home is ready only after the first start of the row pairs it
 		// (firstRuns), so that start comes before the marks and the files.
 		if rr.h.unpaired {
+			// Marks for a failure of this start, so the evidence of the row holds only
+			// the lines from here and not the server log of the whole run.
+			rr.setMarks()
 			if err := rr.startChrome(); err != nil {
 				return err
 			}
@@ -127,7 +130,7 @@ func (rr *rowRun) start() error {
 
 	// The marks come after the home is ready, so the pairing and the seed of a new
 	// home are not in the scope of the row.
-	rr.marks = marks{audit: fileSize(rr.h.auditFile()), server: fileSize(rr.serverLog())}
+	rr.setMarks()
 
 	freshPort := 0
 	if usesFresh(r) {
@@ -168,6 +171,12 @@ func (rr *rowRun) start() error {
 		}
 	}
 	return nil
+}
+
+// setMarks sets the marks of the row at the end of the audit log of its home and of
+// the server log.
+func (rr *rowRun) setMarks() {
+	rr.marks = marks{audit: fileSize(rr.h.auditFile()), server: fileSize(rr.serverLog())}
 }
 
 // startChrome starts the scratch Chrome of the row and waits for its host link. On an

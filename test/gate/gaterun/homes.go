@@ -89,7 +89,8 @@ func parseExports(out string) (map[string]string, error) {
 
 // ensureHome returns the home with this key, and makes it ready first if the run does
 // not have it yet. tap gives it the tap copy of the extension. noSeed adds --no-seed
-// to its setup. profiles are the profiles that its rows use.
+// to its setup and leaves the pairing to the first start of its row (firstRuns).
+// profiles are the profiles that its rows use.
 func (e *engine) ensureHome(key string, tap, noSeed bool, profiles []string) (*home, error) {
 	if h, ok := e.homes[key]; ok {
 		return h, nil
