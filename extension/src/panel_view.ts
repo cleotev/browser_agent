@@ -7,7 +7,7 @@ import type { CategoryMessage } from "./categories.js";
 import type { RemoveSiteMessage } from "./perm_store.js";
 import type { Category } from "./proto.js";
 import type { AlertRecord, Shown } from "./prompt_view.js";
-import { alertPainter, alertRecords, oldestOn, renderPrompt } from "./prompt_view.js";
+import { alertPainter, alertRecords, oldestOn, promptPainter } from "./prompt_view.js";
 import { paintOnChange } from "./repaint.js";
 import type { CategoryLine, SavedSite } from "./sites_view.js";
 import { renderCategories, renderSites, siteLines } from "./sites_view.js";
@@ -251,10 +251,8 @@ function panelPainter(doc: Document): (view: PanelView) => void {
   promptArea.replaceChildren(alertArea, blockArea);
   const showAlerts = alertPainter(doc, alertArea, "panel");
   // The prompt builds again only when the record or its place changes, so the press delay
-  // of plan R8 does not start again at a repaint.
-  const showPrompt = areaPainter(blockArea, (shown: Shown | null) =>
-    shown === null ? [] : [renderPrompt(doc, shown.record, shown.queue)],
-  );
+  // of plan R8 does not start again at a repaint, nor at a new file name (promptPainter).
+  const showPrompt = promptPainter(doc, blockArea);
   const showBrowser = browserPainter(doc, browserArea);
   const showStatus = areaPainter(statusArea, (view: StatusView) => renderStatus(doc, view));
   const showLog = areaPainter(logArea, (calls: CallEntry[]) =>

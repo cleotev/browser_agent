@@ -117,15 +117,40 @@ export const PROMPT_VIEWS: Record<RecordKind, PromptView> = {
 };
 
 // The block of a prompt record with its `on` in place. A press earlier than PRESS_DELAY_MS
-// after this build does nothing, so a caller builds again only when the record or its
-// place changes.
-export function renderPrompt(doc: Document, record: PromptRecord, queue: Queue): HTMLElement {
-  const shownAt = Date.now();
+// after `shownAt` does nothing. A caller builds again only when the record or its place
+// changes, and promptPainter keeps the time of a block that only got a new file name.
+export function renderPrompt(doc: Document, record: PromptRecord, queue: Queue, shownAt = Date.now()): HTMLElement {
   const send = (answer: Answer): void => {
     if (Date.now() - shownAt < PRESS_DELAY_MS) return;
     post({ type: "prompt_answer", id: record.id, ...answer });
   };
   return PROMPT_VIEWS[record.kind](doc, viewOf(record), queue, send);
+}
+
+// The record and the place of a shown prompt, with no file name of a download record. A new
+// file name is the name of the file that the person answers for, not another question, so it
+// keeps the press delay of the block that shows (spec 17.4, Downloads, item 10 (4); #373). Any
+// other change, as a new waiter or another place in the queue, starts the delay again (R8).
+function delayKey({ record, queue }: Shown): string {
+  const show = record.kind === "download" ? { ...record.show, file_name: undefined } : record.show;
+  return JSON.stringify({ record: { ...record, show }, queue });
+}
+
+// The prompt block of a surface: it builds again only when the shown record or its place
+// changes, so a write of the store that changes neither does not start the press delay again,
+// and a new file name keeps it (delayKey).
+export function promptPainter(doc: Document, area: HTMLElement): (shown: Shown | null) => void {
+  let last: { key: string; at: number } | undefined;
+  return areaPainter(area, (shown: Shown | null) => {
+    if (shown === null) {
+      last = undefined;
+      return [];
+    }
+    const key = delayKey(shown);
+    const at = last?.key === key ? last.at : Date.now();
+    last = { key, at };
+    return [renderPrompt(doc, shown.record, shown.queue, at)];
+  });
 }
 
 // An alert is not a prompt record: the Handover record of a tab entry of tab_safety (#251),
@@ -220,9 +245,7 @@ interface WindowView {
 function windowPainter(doc: Document, close: () => void): (view: WindowView) => void {
   const [alertArea, promptArea] = [doc.createElement("div"), doc.createElement("div")];
   const showAlerts = alertPainter(doc, alertArea, "window");
-  const showPrompt = areaPainter(promptArea, (shown: Shown | null) =>
-    shown === null ? [] : [renderPrompt(doc, shown.record, shown.queue)],
-  );
+  const showPrompt = promptPainter(doc, promptArea);
   const showBody = areaPainter(doc.body, (open: boolean) =>
     open
       ? [textElement(doc, "h1", "LBA"), alertArea, promptArea]
