@@ -40,10 +40,10 @@ const timesRow = `[{"id": "TIMES", "step": "g1", "uc": ["UC2"], "title": "Two sa
    {"kind": "check", "what": "within_ms", "from": "t_end", "to": "t_note", "ms": %s}
  ]}]`
 
-// TestWrongResultFailsTheRun is the one test of the runner (issue 242). It runs the
-// live engine on rows with no Chrome: a row with the right expect passes the run, and
-// one wrong value fails it and names the row. The same holds for the two saved times,
-// which come in two units.
+// TestWrongResultFailsTheRun is the one test that spec 10.1, rule 4, gives the runner
+// (issue 242). It runs the live engine on rows with no Chrome: a row with the right
+// expect passes the run, and one wrong value fails it and names the row. The same
+// holds for the two saved times, which come in two units.
 func TestWrongResultFailsTheRun(t *testing.T) {
 	fake, err := repo.Build(t.TempDir(), "./test/fakeserver")
 	if err != nil {

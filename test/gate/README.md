@@ -295,7 +295,7 @@ Three more runs did the steps of `test/acceptance/m2/cc4.sh` with `scratch prepa
 
 **The cause.** **Shown by these runs:** after the three setup runs, `Local State` had `variations_failed_to_fetch_seed_streak` 3 and no `variations_seed_date`, so the flagged runs fetched no variations seed. After the first normal start it had `variations_seed_date`, `variations_seed_serial_number`, `variations_last_fetch_time`, and the streak 0. In a start that applied that seed, `ChromeFeatureState` listed the study `CentralizedInfoBarFramework` in the arm `Control_20261116`, with the feature on and the parameter `MigratedSessionRestore/true`. **From source (tag 158.0.8127.36, read 2026-11-21):** with that parameter, `SessionRestoreInfoBarManager::ShowInfoBar` calls `ShowGlobally` on `BrowserInfoBarManager` and adds no bar to a tab, and the count goes up after `ShowInfoBar` on both branches. So the count rose and the window showed no bar. **Not shown:** in these runs each start with no bar came after a normal start that `scratch stop` ended, so the runs do not tell the variations seed apart from another trace of that start. The feature state and the source point to the seed. A run that removes the variations seed before the start of Profile 2 would tell them apart. Why the migrated branch shows nothing in the window is not known.
 
-**The fix.** `test/acceptance/m2/cc4.sh` runs CC4-noseed first, so its start of Profile 2 is the first normal start of its home, after only the setup runs of `cc2_prepare` and its own. CC4-seed and UC34 come after it. `setup --no-seed` and `barstudy` stay the same. **Shown by the run of record (2026-11-21, 46b4874, `make acceptance-m2-lifecycle`, exit 0):** in each `cc4/noseed/<control>/before.ax`, both windows of Profile 2 had the bar of the session restore and no debugger bar, and T18 passed. Spec 12.1, item 6, has the record.
+**The fix.** `test/acceptance/m2/cc4.sh` runs CC4-noseed first, so its start of Profile 2 is the first normal start of its home, after only the setup runs of `cc2_prepare` and its own. CC4-seed and UC34 come after it. `setup --no-seed` and `barstudy` stay the same. **Shown by the run of record (2026-11-21, 46b4874, `make acceptance-m2-lifecycle`, exit 0):** in each `cc4/noseed/<control>/before.ax`, both windows of Profile 2 had the bar of the session restore and no debugger bar, and T18 passed. Spec 12.1, item 6, has the record. `gaterun` gives a row with `profile_seed: false` the same order, with no live run yet (#329, see [The home of a row with `profile_seed: false`](#the-home-of-a-row-with-profile_seed-false)).
 
 **If it comes back.** A later Chrome can fetch the variations seed in a flagged run, or apply one at the first start. T18 then says "nothing held it back" again. Repeat the runs above on a scratch home and keep the home: a `stop --pass` removes it. Read `variations_seed_date` in `Local State` after the setup runs, and the line of `CentralizedInfoBarFramework` in `ChromeFeatureState` after the start of Profile 2.
 
@@ -637,7 +637,7 @@ So `cc7_answer` in `test/acceptance/m2/cc7.sh` brings the scratch Chrome to the 
 
 ## `gaterun`
 
-`gaterun` runs the gate table of M2.2 (#242). `test/README.md`, "`test/acceptance/m22/rows` and `gaterun`", has the form of a row, the steps, the checks, the lines of a run, and the evidence files. This part has what belongs to the harness: the targets, the check `gate binaries`, the verb `seed`, and the output files.
+`gaterun` runs the gate table of M2.2 (#242). `test/README.md`, "`test/acceptance/m22/rows` and `gaterun`", has the form of a row, the steps, the checks, the lines of a run, and the evidence files. This part has what belongs to the harness: the targets, the check `gate binaries`, the verb `seed`, the home of a row with `profile_seed: false`, and the output files.
 
 ```sh
 make acceptance-m22                            # G1 of M2.2: gate-awake, gate-preflight, gate-run-tools, then the rows of step g1
@@ -709,6 +709,27 @@ The verb needs `LBA_TEST_CHROME_HOME` and `LBA_TEST_ROOT` of a prepared home, an
 
 In a `gaterun run`, the `SEED` lines have the same form. A line of another home than the main one ends with ` [home <key>]`, and a line of the main home for another profile than `Default` ends with ` [profile <name>]`.
 
+### The home of a row with `profile_seed: false`
+
+A row with `own_home: true` and `profile_seed: false` (`T18-noseed` in `test/acceptance/m22/rows/m22.json`) needs its start to be the first normal start of its home. On Chrome 158 only that start shows the bar of the session restore, which holds the debugger bar back (see [The bar study](#the-bar-study), and spec 12.1, items 3 and 6). Up to #329 the runner gave each new home one start of its own for the pairing and the seed (`firstRun` in `homes.go`), so the start of such a row was the second normal start of its home, and its checks `lacks` "started debugging this browser" could fail on a correct extension (the review of #328).
+
+So the runner does for such a row what the step `CC4-noseed` of `test/acceptance/m2/cc4.sh` does (#329):
+
+1. The setup of the home is `scratch prepare`, the copy of the extension, `scratch setup --no-seed`, `lba register`, and the pin. It starts no Chrome, and the home has no pairing yet (`firstRuns` in `homes.go`).
+2. The first start of the row (`rowRun.startChrome` in `row.go`) is `scratch start`, the ready loop with no `--profile`, because the home has no record yet, and the pairing: `browser_launch` of the client `gate-pair` and a click on Confirm.
+3. In that same start the seed step runs only when the row names a host of the page server: `$base`, `$local`, or `$port`. `T18-noseed` names only `$fresh`, `$fresh_local`, and `$fresh_port`, so it gets no seed and prints no `SEED` line.
+4. Then come the ready loop with `--profile`, and only after it the marks of the two logs, the second server, the files, and the clients. So the lines of the pairing and of the seed are outside the scope of the row, as for each new home. A later `chrome_start` in the row does not pair again.
+
+Each other row keeps the first run: for each profile of a new home, `scratch start`, the pairing, the seed, and `scratch stop`, and then the row starts its own Chrome. The dry run prints the acts of a row with `profile_seed: false` in a `HOME` line after its `CHROME` line, and no `HOME` line for another row:
+
+```
+HOME own:T18-noseed: setup --no-seed, then the row: start, pair
+```
+
+Such a row that names a host of the page server gets `then the row: start, pair, seed`. The test `TestOwnHomeChromeStarts` holds the order (see [Tests](#tests)).
+
+**Not shown:** no live run has used this order yet, and G2 of M2.2 is the first. In that run, `$LBA_GATE_OUT/m22/gaterun.log` has one `scratch start` between the `scratch setup` with `--no-seed` and the `scratch stop --pass` of the home of `T18-noseed` (the row has no `chrome_start`), and stdout has no `SEED` line with ` [home own:T18-noseed]`. The reads `step-16.ax` and `step-23.ax` in `m22/T18-noseed/` are those of its two checks `lacks` "started debugging this browser". If one of them shows the debugger bar while the order above held, that is a finding about Chrome, not about the runner: see "If it comes back" in [The bar study](#the-bar-study).
+
 ### The output files
 
 A `gaterun run` with a Chrome row writes to `LBA_GATE_OUT`, which its `scratch prepare` sets or keeps. It must be outside the repository. A run with no Chrome row uses `LBA_GATE_OUT` when it is set, and else a new temporary folder.
@@ -751,7 +772,7 @@ The tests need no real Chrome, no grant, and no unlocked screen. `TestMain` poin
 
 `FAKECHROME_MODE` sets what the fake Chrome does, and `test/gate/scratch/cmd/fakechrome/main.go` lists the modes in its header. The mode `handoff` is for `second`. It prints `Opening in existing browser session.` and exits 7, before it touches the lock. That line and code are a stand-in: what a real Chrome does is what the item `oi4-second-process` of G2 records.
 
-`test/gate/gaterun` has one test, `TestWrongResultFailsTheRun`, which runs the live engine on rows with no Chrome, with `test/fakeserver` as the server (`test/README.md`, "The test").
+`test/gate/gaterun` has two tests. `TestWrongResultFailsTheRun` runs the live engine on rows with no Chrome, with `test/fakeserver` as the server (`test/README.md`, "The test"). It is the one test of spec 10.1, rule 4. `TestOwnHomeChromeStarts` (`homes_test.go`, #329) runs the setup of an own home and the start of its row with a recorder in the place of the acts on Chrome (`chromeActs` in `homes.go`), and it starts nothing. It holds the order of [The home of a row with `profile_seed: false`](#the-home-of-a-row-with-profile_seed-false): with `profile_seed: false` no start before the row, the pairing in the first start of the row, and the marks of the row after the pairing; with the seed, the first run before the row. It is outside rule 4, and its reason (rule 7) is that the fault shows only as a false `FAIL` of `T18-noseed` in a live G2, and a dry run starts no Chrome: its `HOME` line is a text of `homeActs` in `dryrun.go`, not the acts of the live code.
 
 `TestWorkerStartRules` needs `node`, and it skips with none, as `test/gate/tap/tap_test.go` does. The fake modes `late-api`, `no-api`, and `api-close` are for the wait of `debug`.
 

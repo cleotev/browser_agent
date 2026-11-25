@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -17,6 +18,10 @@ var builtinNames = []string{"base", "local", "fresh", "fresh_local", "port", "fr
 
 // freshNames are the names that make the runner start a second server for the row.
 var freshNames = []string{"fresh", "fresh_local", "fresh_port"}
+
+// serverNames are the names of the hosts of the page server of the run, the hosts that
+// the seed answers for.
+var serverNames = []string{"base", "local", "port"}
 
 // scope holds the values of the reference names at one step of a row.
 type scope struct {
@@ -300,12 +305,14 @@ func usedNames(r *Row) map[string]bool {
 
 // usesFresh reports whether the row names a $fresh host, so that it needs a second
 // server.
-func usesFresh(r *Row) bool {
+func usesFresh(r *Row) bool { return usesAny(r, freshNames) }
+
+// usesServer reports whether the row names a host of the page server of the run, so
+// that the first start of the row on an unpaired home runs the seed too.
+func usesServer(r *Row) bool { return usesAny(r, serverNames) }
+
+// usesAny reports whether the files or the steps of the row name one of the names.
+func usesAny(r *Row, names []string) bool {
 	used := usedNames(r)
-	for _, name := range freshNames {
-		if used[name] {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(names, func(name string) bool { return used[name] })
 }
