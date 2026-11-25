@@ -39,7 +39,9 @@ endif
 # extension/test/core.test.ts:720 (#310) failed in 4 of 9 runs. Each part writes its own
 # log, and the logs print whole at the end, in the order of the parts, so no lines mix.
 # All parts run to the end, and the recipe exits with the status of the first part that
-# failed.
+# failed, or 1 if a part did not report. A background job of sh ignores SIGINT, so each
+# lane runs in its own process group (set -m), and on INT or TERM the recipe sends TERM to
+# both groups before it exits.
 FAST_GO := 'go test -count=1 ./internal/...' 'go test -count=1 -tags lbatest ./internal/...'
 FAST_EXT :=
 ifneq ($(EXT_PRESENT),)
@@ -52,8 +54,9 @@ ifneq ($(EXT_PRESENT),)
 else
 	@echo "skip: extension/package.json not found, no npm test"
 endif
-	@logs=$$(mktemp -d) || exit 1; trap 'rm -rf "$$logs"' EXIT; \
-	trap 'exit 130' INT; trap 'exit 143' TERM; \
+	@logs=$$(mktemp -d) || exit 1; trap 'rm -rf "$$logs"' EXIT; pids=; \
+	stop() { [ -z "$$pids" ] || kill -TERM -- $$pids 2>/dev/null; wait; exit $$1; }; \
+	trap 'stop 130' INT; trap 'stop 143' TERM; \
 	lane() { \
 		id=$$1; shift; n=0; \
 		for part in "$$@"; do \
@@ -63,12 +66,19 @@ endif
 			echo "$$s" > "$$log.rc"; \
 		done; \
 	}; \
-	lane 1 $(FAST_GO) & lane 2 $(FAST_EXT) & wait; \
-	rc=0; \
+	set -m; \
+	lane 1 $(FAST_GO) < /dev/null & pids="-$$!"; \
+	lane 2 $(FAST_EXT) < /dev/null & pids="$$pids -$$!"; \
+	set +m; wait; pids=; \
+	rc=0; got=0; set -- $(FAST_GO) $(FAST_EXT); \
 	for log in "$$logs"/*.rc; do \
+		[ -e "$$log" ] || continue; got=$$((got + 1)); \
 		cat "$${log%.rc}"; s=$$(cat "$$log"); \
 		[ "$$s" -eq 0 ] || [ "$$rc" -ne 0 ] || rc=$$s; \
 	done; \
+	if [ "$$got" -ne $$# ]; then \
+		echo "test-fast: $$(($$# - got)) of $$# parts did not report"; [ "$$rc" -ne 0 ] || rc=1; \
+	fi; \
 	exit $$rc
 
 vet:
