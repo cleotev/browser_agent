@@ -436,7 +436,7 @@
    ]},
   {"id": "T25-windows", "step": "g2", "uc": ["UC56"], "proves": ["T25"], "tags": [],
    "title": "Two clients in two windows each get a group and an audit tag, the click and the Enter of alpha ask and a decline gives protected_action_declined, its late download pauses and asks with download_pending and download_done and leaves no file, and bravo's group reads disconnected after its exit",
-   "chrome": {"profile": "Default", "panel": "closed", "tap": false, "own_home": false, "profile_seed": true},
+   "chrome": {"profile": "Default", "panel": "closed", "tap": false, "own_home": true, "profile_seed": true},
    "clients": {"a": {"name": "t25-alpha", "flags": []}, "b": {"name": "t25-bravo", "flags": []}},
    "files": [],
    "steps": [
@@ -519,7 +519,7 @@
    ]},
   {"id": "T25-one-window", "step": "g2", "uc": ["UC56"], "proves": ["T25"], "tags": [],
    "title": "Two clients that open their tabs at the same time in one window each get a group and an audit tag, the click and the Enter of alpha ask and a decline gives protected_action_declined, its late download pauses and asks and leaves no file, and bravo's group reads disconnected after its exit",
-   "chrome": {"profile": "Default", "panel": "closed", "tap": false, "own_home": false, "profile_seed": true},
+   "chrome": {"profile": "Default", "panel": "closed", "tap": false, "own_home": true, "profile_seed": true},
    "clients": {"a": {"name": "t25-alpha", "flags": []}, "b": {"name": "t25-bravo", "flags": []}},
    "files": [],
    "steps": [
