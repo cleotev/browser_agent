@@ -116,21 +116,19 @@ func (rr *rowRun) start() error {
 		for _, key := range r.clientKeys() {
 			rr.ui.clients = append(rr.ui.clients, r.Clients[key].Name)
 		}
-		// An unpaired home is ready only after the first start of the row pairs it
-		// (firstRuns), so that start comes before the marks and the files.
-		if rr.h.unpaired {
-			// Marks for a failure of this start, so the evidence of the row holds only
-			// the lines from here and not the server log of the whole run.
-			rr.setMarks()
-			if err := rr.startChrome(); err != nil {
-				return err
-			}
-		}
 	}
 
 	// The marks come after the home is ready, so the pairing and the seed of a new
-	// home are not in the scope of the row.
+	// home are not in the scope of the row. An unpaired home is ready only after the
+	// first start of the row pairs it (firstRuns), so the marks are set again after
+	// that start. The first marks keep the evidence of a failed pairing to its lines.
 	rr.setMarks()
+	if rr.h.unpaired {
+		if err := rr.startChrome(); err != nil {
+			return err
+		}
+		rr.setMarks()
+	}
 
 	freshPort := 0
 	if usesFresh(r) {
@@ -607,8 +605,9 @@ func hasText(texts []string, part string) bool {
 }
 
 // auditLines returns the audit lines of the row. The ready loop of the runner sends
-// its browser_status calls as the client gate-ready, after the marks of the row and
-// again after a chrome_start. They are no calls of the row, so they do not count:
+// its browser_status calls as the client gate-ready, after the marks of the row (on
+// an unpaired home before them) and again after a chrome_start. They are no calls of
+// the row, so they do not count:
 // a cdp check would need a list for them, and an absent check could meet them. The
 // file audit.jsonl of the row folder keeps them, and so does pairs: "run".
 func (rr *rowRun) auditLines() ([]auditLine, error) {

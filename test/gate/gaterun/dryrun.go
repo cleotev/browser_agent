@@ -214,17 +214,15 @@ func printDry(t *Table, step string, w io.Writer) error {
 	return nil
 }
 
-// homeActs names the acts on the Chrome of the home of an own_home row, in order: the
-// first run of firstRuns before the row, or none, and then those of the first start of
-// the row (rowRun.startChrome).
+// homeActs names the acts on the Chrome of the home of a row with profile_seed false,
+// in order: no start before the row, and then those of the first start of the row
+// (rowRun.startChrome). Each other home has the first run of firstRuns.
 func homeActs(r *Row) string {
-	if r.Chrome.seeded() {
-		return "setup, then start, pair, seed, stop, then the row: start"
-	}
+	acts := "setup --no-seed, then the row: start, pair"
 	if usesServer(r) {
-		return "setup --no-seed, then the row: start, pair, seed"
+		acts += ", seed"
 	}
-	return "setup --no-seed, then the row: start, pair"
+	return acts
 }
 
 func printDryRow(r *Row, w io.Writer) error {
@@ -238,7 +236,7 @@ func printDryRow(r *Row, w io.Writer) error {
 			{"profile", c.Profile}, {"panel", c.Panel}, {"tap", c.Tap},
 			{"own_home", c.OwnHome}, {"profile_seed", c.seeded()},
 		}))
-		if c.OwnHome {
+		if !c.seeded() {
 			fmt.Fprintf(w, "HOME %s: %s\n", homeKey(r), homeActs(r))
 		}
 	}

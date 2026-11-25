@@ -126,11 +126,7 @@ func (e *engine) ensureHome(key string, tap, noSeed bool, profiles []string) (*h
 			return nil, prereq("%v", err)
 		}
 	}
-	err = e.setupHome(h, noSeed, profiles)
-	if err == nil {
-		err = e.firstRuns(h, noSeed, profiles)
-	}
-	if err != nil {
+	if err := e.setupHome(h, noSeed, profiles); err != nil {
 		// A home that is not ready must not serve a later row.
 		_ = e.acts.stopChrome(h)
 		delete(e.homes, key)
@@ -139,7 +135,7 @@ func (e *engine) ensureHome(key string, tap, noSeed bool, profiles []string) (*h
 	return h, nil
 }
 
-// setupHome is steps 2 to 6 of ensureHome, on a prepared home. It starts no Chrome.
+// setupHome is the rest of ensureHome, on a prepared home.
 func (e *engine) setupHome(h *home, noSeed bool, profiles []string) error {
 	// 2. The copy of the extension. A tap copy needs the port, so the server of the
 	// main home runs before any tap home is set up.
@@ -199,11 +195,13 @@ func (e *engine) setupHome(h *home, noSeed bool, profiles []string) error {
 			return prereq("pin: %v", err)
 		}
 	}
-	return nil
+
+	// 7. The first run of each profile.
+	return e.firstRuns(h, noSeed, profiles)
 }
 
-// firstRuns is step 7 of ensureHome: the first run of each profile, the pairing and
-// the seed. A home with noSeed gets no Chrome start here. It is the home of one row,
+// firstRuns is the first run of each profile of a new home: the pairing and the
+// seed. A home with noSeed gets no Chrome start here. It is the home of one row,
 // with one profile, and on Chrome 158 only the first normal start of a home shows the
 // bar of the session restore, which holds the debugger bar back (spec 12.1, items 3
 // and 6). So the first start of that row pairs the home (rowRun.startChrome), as
@@ -309,8 +307,8 @@ func (e *engine) firstRun(h *home, profile string) error {
 }
 
 // pairHome pairs the browser of one profile of a home that has no record yet, on a
-// Chrome that runs, and then runs the seed if seed is true. firstRun and the first
-// start of a row on an unpaired home use it.
+// Chrome that runs, and then runs the seed if seed is true. The first start of a row
+// on an unpaired home seeds only for a row that needs it.
 func (e *engine) pairHome(h *home, profile string, u *ui, seed bool) error {
 	errFile := filepath.Join(e.m22, "setup-"+h.fileKey()+".err")
 	// The home has no record yet, so this ready loop names no profile (cc1_bind).

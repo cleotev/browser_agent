@@ -714,14 +714,13 @@ So the runner does for such a row what the step `CC4-noseed` of `test/acceptance
 3. In that same start the seed step runs only when the row names a host of the page server: `$base`, `$local`, or `$port`. `T18-noseed` names only `$fresh`, `$fresh_local`, and `$fresh_port`, so it gets no seed and prints no `SEED` line.
 4. Then come the ready loop with `--profile`, and only after it the marks of the two logs, the second server, the files, and the clients. So the lines of the pairing and of the seed are outside the scope of the row, as for each new home. A later `chrome_start` in the row does not pair again.
 
-Each other row keeps the first run: for each profile of a new home, `scratch start`, the pairing, the seed, and `scratch stop`, and then the row starts its own Chrome. The dry run prints the acts of each `own_home` row in a `HOME` line after its `CHROME` line:
+Each other row keeps the first run: for each profile of a new home, `scratch start`, the pairing, the seed, and `scratch stop`, and then the row starts its own Chrome. The dry run prints the acts of a row with `profile_seed: false` in a `HOME` line after its `CHROME` line, and no `HOME` line for another row:
 
 ```
 HOME own:T18-noseed: setup --no-seed, then the row: start, pair
-HOME own:CC1-sites: setup, then start, pair, seed, stop, then the row: start
 ```
 
-A row with `profile_seed: false` that names a host of the page server gets `then the row: start, pair, seed`. The test `TestOwnHomeChromeStarts` holds the order (see [Tests](#tests)).
+Such a row that names a host of the page server gets `then the row: start, pair, seed`. The test `TestOwnHomeChromeStarts` holds the order (see [Tests](#tests)).
 
 **Not shown:** no live run has used this order yet, and G2 of M2.2 is the first. In that run, `$LBA_GATE_OUT/m22/gaterun.log` has one `scratch start` between the `scratch setup` with `--no-seed` and the `scratch stop --pass` of the home of `T18-noseed` (the row has no `chrome_start`), and stdout has no `SEED` line with ` [home own:T18-noseed]`. The reads `step-16.ax` and `step-23.ax` in `m22/T18-noseed/` are those of its two checks `lacks` "started debugging this browser". If one of them shows the debugger bar while the order above held, that is a finding about Chrome, not about the runner: see "If it comes back" in [The bar study](#the-bar-study).
 
