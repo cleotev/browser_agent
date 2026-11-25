@@ -7,8 +7,8 @@ import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
 import { fitPromptWindow } from "../dist/prompt_fit.js";
 import { FIT_SETTLE_MS, fitBounds, fitDue } from "../dist/prompt_size.js";
-import { bootPage, type FakeChrome, fakeChrome, flush, holdFirst } from "./fake_chrome.ts";
-import { FakeDocument, type FakeElement, FakePopup, type PopupSize } from "./fake_dom.ts";
+import { bootPage, type FakeChrome, fakeChrome, flush, holdFirst, tick } from "./fake_chrome.ts";
+import { FakeDocument, FakePopup, type PopupSize } from "./fake_dom.ts";
 
 const POPUP = 300;
 const TITLE_BAR = 32;
@@ -25,41 +25,33 @@ const OPEN = { top: 30, height: 320 };
 const VIEW = OPEN.height - FURNITURE;
 const AREA = { top: 30, height: 1000 };
 
-type Page = { popup: FakePopup; body: FakeElement };
-
-// A page that fits its window, in chrome. Its popup follows each update of the window, as in
-// Chrome: the new outer height with the same furniture, then the resize event.
-function pageIn(chrome: FakeChrome): Page {
-  const page = { popup: new FakePopup(), body: new FakeDocument().body };
+// The prompt window POPUP as it opened in the record, with `fields` over it, and its page,
+// which fits it. The popup of the page follows each update of the window, as in Chrome: the
+// new outer height with the same furniture, then the resize event.
+function openFit(t: TestContext, fields: object = {}) {
+  const { chrome } = bootPage(t, fakeChrome(), true);
+  chrome.windows.addPopup(POPUP, fields);
+  const fit = { chrome, popup: new FakePopup(), body: new FakeDocument().body };
   const update = chrome.windows.update;
   chrome.windows.update = async (windowId: number, properties: { height?: number; top?: number }) => {
     const updated = await update(windowId, properties);
-    const { popup } = page;
+    const { popup } = fit;
     if (properties.height !== undefined) {
       const furniture = popup.outerHeight - popup.innerHeight;
       popup.resized({ outerHeight: properties.height, innerHeight: properties.height - furniture });
     }
     return updated;
   };
-  fitPromptWindow(page.popup, page.body);
-  return page;
+  fitPromptWindow(fit.popup, fit.body);
+  return fit;
 }
 
-// The prompt window POPUP as it opened in the record, with `window` over it, and its page.
-function openFit(t: TestContext, window: object = {}) {
-  const { chrome } = bootPage(t, fakeChrome(), true);
-  chrome.windows.list.push({ id: POPUP, type: "popup", focused: true, state: "normal", ...OPEN, ...window });
-  chrome.windows.current = POPUP;
-  return { chrome, ...pageIn(chrome) };
-}
+type Fit = ReturnType<typeof openFit>;
 
-async function settle(t: TestContext) {
-  t.mock.timers.tick(FIT_SETTLE_MS);
-  await flush();
-}
+const settle = (t: TestContext) => tick({ t }, FIT_SETTLE_MS);
 
 // The body gets a new height, and the check after it ends.
-async function layout(t: TestContext, { popup, body }: Page, height: number) {
+async function layout(t: TestContext, { popup, body }: Fit, height: number) {
   body.boxHeight = height;
   popup.bodyResized();
   await settle(t);
@@ -67,11 +59,10 @@ async function layout(t: TestContext, { popup, body }: Page, height: number) {
 
 const sent = (chrome: FakeChrome) => chrome.windows.updates.map(({ properties }) => properties);
 
-const entry = (chrome: FakeChrome) => chrome.windows.list.find(({ id }) => id === POPUP) as object;
-
-// A resize by the person changes the window and its view by one amount.
-function resizeByPerson(chrome: FakeChrome, { popup }: Page, size: PopupSize) {
-  if (size.outerHeight !== undefined) Object.assign(entry(chrome), { height: size.outerHeight });
+// The person or Chrome changes the window: its entry in the fake chrome and the view of its
+// page change together.
+function changeWindow({ chrome, popup }: Fit, fields: object, size: PopupSize) {
+  Object.assign(chrome.windows.entry(POPUP), fields);
   popup.resized(size);
 }
 
@@ -168,10 +159,11 @@ test("the debugger infobar that comes after the open makes the window 56 px tall
 test("a resize by the person gets no fit, and the next new body at the same width fits again", async (t) => {
   const fit = openFit(t);
   await layout(t, fit, PROTECTED);
-  resizeByPerson(fit.chrome, fit, { outerHeight: 499, innerHeight: 411 });
+  // A resize by the person changes the window and its view by one amount.
+  changeWindow(fit, { height: 499 }, { outerHeight: 499, innerHeight: 411 });
   await settle(t);
   // A narrower window wraps the body to a new height.
-  resizeByPerson(fit.chrome, fit, { innerWidth: 360 });
+  changeWindow(fit, {}, { innerWidth: 360 });
   await layout(t, fit, 340);
   assert.deepEqual(sent(fit.chrome), [{ height: 399 }]);
   await layout(t, fit, ALERT);
@@ -179,37 +171,35 @@ test("a resize by the person gets no fit, and the next new body at the same widt
 });
 
 test("a window that the person maximized or made full screen, and a page that is not in a popup window, get no fit", async (t) => {
-  const { chrome } = openFit(t);
+  const fit = openFit(t);
+  const kept = { type: "popup", state: "normal" };
   for (const window of [{ state: "maximized" }, { state: "fullscreen" }, { state: "locked-fullscreen" }, { type: "normal" }]) {
-    Object.assign(entry(chrome), { type: "popup", state: "normal" }, window);
-    await layout(t, pageIn(chrome), PROTECTED);
+    Object.assign(fit.chrome.windows.entry(POPUP), kept, window);
+    await layout(t, fit, PROTECTED);
   }
-  assert.deepEqual(sent(chrome), []);
+  assert.deepEqual(sent(fit.chrome), []);
   // The same page in a popup window in the state normal fits.
-  Object.assign(entry(chrome), { type: "popup", state: "normal" });
-  await layout(t, pageIn(chrome), PROTECTED);
-  assert.deepEqual(sent(chrome), [{ height: 399 }]);
+  Object.assign(fit.chrome.windows.entry(POPUP), kept);
+  await layout(t, fit, PROTECTED);
+  assert.deepEqual(sent(fit.chrome), [{ height: 399 }]);
 });
 
 test("a new body in a maximized window fits when the person restores the window, and a restore with the same body keeps the size", async (t) => {
   const fit = openFit(t);
   await layout(t, fit, PROTECTED);
-  Object.assign(entry(fit.chrome), { state: "maximized" });
-  fit.popup.resized({ innerWidth: 1200, outerHeight: 1000, innerHeight: 912 });
+  const maximize = () => changeWindow(fit, { state: "maximized" }, { innerWidth: 1200, outerHeight: 1000, innerHeight: 912 });
+  maximize();
   await layout(t, fit, 200); // The new body wraps at the maximized width.
   assert.deepEqual(sent(fit.chrome), [{ height: 399 }]);
   // The restore gives the bounds of before, and the new body wraps at 420 again.
-  Object.assign(entry(fit.chrome), { state: "normal" });
-  fit.popup.resized({ innerWidth: 420, outerHeight: 399, innerHeight: 311 });
+  changeWindow(fit, { state: "normal" }, { innerWidth: 420, outerHeight: 399, innerHeight: 311 });
   await layout(t, fit, ALERT);
   assert.deepEqual(sent(fit.chrome), [{ height: 399 }, { height: 571 }]);
 
   // The same body before and after a maximize gets no fit at the restore.
-  Object.assign(entry(fit.chrome), { state: "maximized" });
-  fit.popup.resized({ innerWidth: 1200, outerHeight: 1000, innerHeight: 912 });
+  maximize();
   await layout(t, fit, 300);
-  Object.assign(entry(fit.chrome), { state: "normal" });
-  fit.popup.resized({ innerWidth: 420, outerHeight: 571, innerHeight: 483 });
+  changeWindow(fit, { state: "normal" }, { innerWidth: 420, outerHeight: 571, innerHeight: 483 });
   await layout(t, fit, ALERT);
   assert.equal(sent(fit.chrome).length, 2);
 });
@@ -218,11 +208,11 @@ test("a fit that Chrome refused is due again at the next trigger", async (t) => 
   const fit = openFit(t);
   fit.chrome.windows.failNext("update", "Invalid value for bounds.");
   await layout(t, fit, PROTECTED);
-  assert.deepEqual(entry(fit.chrome), { id: POPUP, type: "popup", focused: true, state: "normal", ...OPEN });
+  assert.deepEqual(fit.chrome.windows.entry(POPUP), { id: POPUP, type: "popup", focused: true, state: "normal", ...OPEN });
   fit.popup.resized({});
   await settle(t);
   assert.deepEqual(sent(fit.chrome), [{ height: 399 }, { height: 399 }]);
-  assert.equal((entry(fit.chrome) as { height: number }).height, 399);
+  assert.equal(fit.chrome.windows.entry(POPUP).height, 399);
 });
 
 test("a body taller than the work area gets the height of the area, and the window moves up to the top of the area", async (t) => {

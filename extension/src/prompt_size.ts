@@ -1,6 +1,7 @@
 // The size of the prompt window and the rules of its fit (spec 17.4, Prompt page, item 7;
-// #332). The worker opens the window and the page fits it, so both import this module, and
-// it imports nothing, so the import graph keeps no cycle.
+// #332). The worker opens the window and the page fits it, so both import this module. A page
+// may import only page modules (PAGE_IMPORTS of pages.test.ts), so the sizes left the worker
+// module prompt_router.ts, and this module imports nothing.
 
 // The window opens at this size (M1), and a fit keeps this height as its least.
 export const PROMPT_WIDTH = 420;

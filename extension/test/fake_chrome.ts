@@ -532,7 +532,8 @@ type FakeTab = {
   pendingUrl?: string;
   pinned?: boolean; // Absent is false.
 };
-// A window has bounds and a state only when a test seeds them, as the fit tests of #332 do.
+// A window has bounds and a state only when a test seeds them (addPopup, for the fit of
+// #332) or an update sets them.
 type FakeWindow = { id: number; type: string; focused: boolean; top?: number; height?: number; state?: string };
 type WindowUpdate = { focused?: boolean; height?: number; top?: number };
 type WindowOp = "getAll" | "create" | "get" | "update" | "remove" | "getLastFocused" | "getCurrent";
@@ -615,11 +616,13 @@ function fakeTabStrip(closePanel: (windowId: number) => void) {
     else tabs.onRemoved.fire(tabId, { windowId, ...info });
   };
 
-  const knownWindow = (windowId: number) => {
+  // The stored window itself, for a change. A call gets a copy (knownWindow).
+  const windowEntry = (windowId: number) => {
     const window = windows.list.find(({ id }) => id === windowId);
     if (window === undefined) throw new Error(`No window with id: ${windowId}.`);
-    return { ...window };
+    return window;
   };
+  const knownWindow = (windowId: number) => ({ ...windowEntry(windowId) });
 
   // Every call takes one real turn of the loop. The windows are on the fake chrome,
   // so they outlive a restart of the worker. Error texts are from general knowledge.
@@ -638,6 +641,15 @@ function fakeTabStrip(closePanel: (windowId: number) => void) {
     addNormal(windowId: number) {
       windows.list.push({ id: windowId, type: "normal", focused: false });
     },
+
+    // The prompt window of the record of #332, opened at the top 30 and the height 320, as
+    // the current window of the page that runs next. `fields` change it.
+    addPopup(windowId: number, fields: Partial<FakeWindow> = {}) {
+      windows.list.push({ id: windowId, type: "popup", focused: true, top: 30, height: 320, state: "normal", ...fields });
+      windows.current = windowId;
+    },
+
+    entry: windowEntry,
 
     async getAll({ windowTypes = ["normal", "popup"] }: { windowTypes?: string[] } = {}) {
       await windowFailures.enter("getAll");
@@ -664,11 +676,10 @@ function fakeTabStrip(closePanel: (windowId: number) => void) {
     async update(windowId: number, properties: WindowUpdate) {
       windows.updates.push({ windowId, properties });
       await windowFailures.enter("update");
-      knownWindow(windowId);
       const { focused, ...bounds } = properties;
+      const window = Object.assign(windowEntry(windowId), bounds);
       if (focused) windows.lastFocused = windowId;
-      Object.assign(windows.list.find(({ id }) => id === windowId) as FakeWindow, bounds);
-      return knownWindow(windowId);
+      return { ...window };
     },
 
     async remove(windowId: number) {
@@ -1571,8 +1582,9 @@ export async function openEntry(t: TestContext, { chrome }: PageEnv, name: "pane
   return page;
 }
 
-export async function tick(env: Env, ms: number) {
-  env.t.mock.timers.tick(ms);
+// A page test passes `{ t }`, because its env has no `t`.
+export async function tick({ t }: Pick<Env, "t">, ms: number) {
+  t.mock.timers.tick(ms);
   await flush();
 }
 

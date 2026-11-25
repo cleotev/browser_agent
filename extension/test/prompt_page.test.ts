@@ -161,19 +161,16 @@ test("the window entry boots on document", async (t) => {
   assert.equal(page.closes, 1);
 });
 
-// The popup of openEntry has the furniture of the record of #332: 32 px of title bar and 56
-// px of debugger infobar (spec 17.4, Prompt page, item 7).
+// The spec 17.4, Prompt page, item 7: 311 px of body and 88 px of furniture give 399.
 test("the window entry fits its window to the body of the page", async (t) => {
   const env = bootPage(t, fakeChrome(), true);
   const windowId = 300;
-  env.chrome.windows.list.push({ id: windowId, type: "popup", focused: true, top: 30, height: 320, state: "normal" });
-  env.chrome.windows.current = windowId;
+  env.chrome.windows.addPopup(windowId);
   const page = await openEntry(t, env, "prompt");
   assert.deepEqual(page.popup.observed, [page.doc.body]);
   page.doc.body.boxHeight = 311;
   page.popup.bodyResized();
-  t.mock.timers.tick(FIT_SETTLE_MS);
-  await flush();
+  await tick({ t }, FIT_SETTLE_MS);
   assert.deepEqual(env.chrome.windows.updates.at(-1), { windowId, properties: { height: 399 } });
 });
 
