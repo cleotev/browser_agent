@@ -1211,7 +1211,11 @@ go test -race ./test/...
 make test-fast   # the unit tests of internal/ and of the extension
 ```
 
-`make test-fast` is for the work on one issue (#242). It runs `go test -count=1 ./internal/...`, the same with `-tags lbatest`, and the extension tests. It runs no test of `cmd/lba` or of `test/`, and it builds no gate tool, so it does not stand in for `make test`. The daemon tests that need a host link have the tag, so `internal/` runs with and without it. Measured on 2026-11-23 at commit `ebbdea9`, with a warm build cache, after one warm-up run that does not count: 48.9 s, 49.0 s, and 50.3 s. The slowest run took 50.3 s, which is under the limit of 60 seconds, so the tagged line stays in the recipe. A second agent used the same computer during the measurement.
+`make test-fast` is for the work on one issue (#242). It runs `go test -count=1 ./internal/...`, the same with `-tags lbatest`, and the extension tests. It runs no test of `cmd/lba` or of `test/`, and it builds no gate tool, so it does not stand in for `make test`. The daemon tests that need a host link have the tag, so `internal/` runs with and without it.
+
+After the install, the two Go parts run one after the other, at the same time as the extension tests (#344). Each part writes its own log, with its command on the first line, and the logs print whole at the end, in the order above, so the lines of two parts do not mix. A part that fails adds the line `test-fast: <part> failed with status <n>` to its log. All parts run to the end, and the target fails with the status of the first part that failed, or with 1 if a part did not report. Ctrl-C, or a TERM to `make`, stops all parts. With all three parts at the same time, a run took 38 s, but the load made the known flake of `extension/test/core.test.ts:720` (#310) fail in 4 of 9 runs, against 0 of 7 runs of the extension tests alone, so the Go parts share one lane.
+
+Measured on 2026-11-25 at commit `f1ffc6b`, with a warm build cache, on a quiet computer with no other test running, after one warm-up run that does not count (`a=$(date +%s); make test-fast; b=$(date +%s)`): 44 s, 44 s, and 43 s, each with exit status 0. The slowest run took 44 s, which is under the limit of 60 seconds. The old recipe, with the parts one after the other, took 84 s at `3c24a48`, and 79 s and 80 s in the gate run that filed #344: 9 s for the Go tests, 37 s for the Go tests with the tag, and 36 s for the extension tests.
 
 `T-xx` tags in test comments refer to the plan on the pull request for issue #5, where it is posted as a comment.
 

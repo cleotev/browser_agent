@@ -34,15 +34,52 @@ endif
 # The unit tests of internal/ and of the extension, for the work on one issue (#242). It
 # leaves out cmd/lba, test/, and the gate tools, so it does not stand in for test. The
 # daemon tests that need a host link have the tag, so internal/ runs with and without it.
+# After the install (npm ci empties node_modules), the Go parts run one after the other,
+# at the same time as the extension part (#344). With all three parts at the same time,
+# extension/test/core.test.ts:720 (#310) failed in 4 of 9 runs. Each part writes its own
+# log, and the logs print whole at the end, in the order of the parts, so no lines mix.
+# All parts run to the end, and the recipe exits with the status of the first part that
+# failed, or 1 if a part did not report. A background job of sh ignores SIGINT, so each
+# lane runs in its own process group (set -m), and on INT or TERM the recipe sends TERM to
+# both groups before it exits.
+FAST_GO := 'go test -count=1 ./internal/...' 'go test -count=1 -tags lbatest ./internal/...'
+FAST_EXT :=
+ifneq ($(EXT_PRESENT),)
+FAST_EXT := 'cd extension && npm test'
+endif
+
 test-fast:
-	go test -count=1 ./internal/...
-	go test -count=1 -tags lbatest ./internal/...
 ifneq ($(EXT_PRESENT),)
 	@$(MAKE) -s --no-print-directory $(EXT_STAMP)
-	cd extension && npm test
 else
 	@echo "skip: extension/package.json not found, no npm test"
 endif
+	@logs=$$(mktemp -d) || exit 1; trap 'rm -rf "$$logs"' EXIT; pids=; \
+	stop() { [ -z "$$pids" ] || kill -TERM -- $$pids 2>/dev/null; wait; exit $$1; }; \
+	trap 'stop 130' INT; trap 'stop 143' TERM; \
+	lane() { \
+		id=$$1; shift; n=0; \
+		for part in "$$@"; do \
+			n=$$((n + 1)); log="$$logs/$$id.$$n"; \
+			(echo "$$part"; eval "$$part") > "$$log" 2>&1; s=$$?; \
+			[ "$$s" -eq 0 ] || echo "test-fast: $$part failed with status $$s" >> "$$log"; \
+			echo "$$s" > "$$log.rc"; \
+		done; \
+	}; \
+	set -m; \
+	lane 1 $(FAST_GO) < /dev/null & pids="-$$!"; \
+	lane 2 $(FAST_EXT) < /dev/null & pids="$$pids -$$!"; \
+	set +m; wait; pids=; \
+	rc=0; got=0; set -- $(FAST_GO) $(FAST_EXT); \
+	for log in "$$logs"/*.rc; do \
+		[ -e "$$log" ] || continue; got=$$((got + 1)); \
+		cat "$${log%.rc}"; s=$$(cat "$$log"); \
+		[ "$$s" -eq 0 ] || [ "$$rc" -ne 0 ] || rc=$$s; \
+	done; \
+	if [ "$$got" -ne $$# ]; then \
+		echo "test-fast: $$(($$# - got)) of $$# parts did not report"; [ "$$rc" -ne 0 ] || rc=1; \
+	fi; \
+	exit $$rc
 
 vet:
 	go vet ./...
