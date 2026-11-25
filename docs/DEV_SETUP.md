@@ -35,13 +35,14 @@ If an older build of LBA already runs on this computer, also do "After a new bui
 
 Chrome must be version 125 or later (`minimum_chrome_version` in the manifest). Only `make gate-tools` and the gate targets that depend on it need `swiftc`. The build and the load steps do not. `swiftc` comes with the Xcode Command Line Tools (from general knowledge).
 
-To check the copy, run these. They start no Chrome. `make test-fast` runs only the unit tests of `internal/`, with and without the tag `lbatest`, and of the extension. It is for the work on one issue. `make test` runs all the Go tests and the extension tests, one time before a merge (spec 10.1, rule 5). The gate runs are not part of either target.
+To check the copy, run these. They start no Chrome.
 
 ```sh
-make test-fast
 make test
 make vet
 ```
+
+`make test` runs all the Go tests and the extension tests. During the work on one issue, use `make test-fast`, which runs only the unit tests of `internal/`, with and without the tag `lbatest`, and of the extension. `make test` then runs one time before a merge (spec 10.1, rule 5). The gate runs are not part of either target.
 
 ## The extension key (one time, already done)
 
@@ -189,7 +190,7 @@ The agent reads or changes a page only on a site that you allow. A call asks for
 - `act`, `read_page`, `page_text`, `find`, `screenshot`, and `wait_for` with `text`, `ref`, or `idle` ask for the top site of the tab.
 - These ask nothing: `browser_status`, `browser_launch`, `tab_list`, `tab_close`, `tab_open` with no `url`, `hand_over`, `tab_add`, and `wait_for` with `until: user_done`.
 
-The prompt shows in the side panel. With the panel closed, a small extension window opens and the badge shows `?` (spec section 6, item 1). The call waits until you answer, with no time limit (D9). The prompt has these lines (`extension/src/prompt_kinds_view.ts`):
+The prompt shows in the side panel. With the panel closed, a small extension window opens and the badge shows `?` (spec section 6, item 1). The call waits until you answer, with no time limit (D9). The prompt has these lines:
 
 - "Allow <client> to use <site>?" For a target in a frame of another site: "Allow <client> to use <frame site> in a frame of <top site>?"
 - The path of the client program.
@@ -213,7 +214,7 @@ The site is the registered domain, so `a.github.io` and `b.github.io` are two si
 
 The side panel has two blocks for the answers:
 
-- "Sites" lists each saved answer as "<site> · always" or "<site> · this session", with a button "Remove". With none, it shows "No saved site." (D24; `extension/src/sites_view.ts`).
+- "Sites" lists each saved answer as "<site> · always" or "<site> · this session", with a button "Remove". With none, it shows "No saved site." (D24).
 - "Categories" has three lines: "Financial services", "Adult content", and "Pirated content". Each line shows one of these states:
   - "asks before each action", with the button "Allow"
   - "allowed", with the button "Ask again"
@@ -221,7 +222,7 @@ The side panel has two blocks for the answers:
 
 A site in a category that is not allowed is in the mode "ask each action": each `act` on it asks (D70). Only the side panel can allow a category, because a file must not turn a prompt off. A block of the category in a policy file, yours or the organization's, wins over an allow (A14). Then each site of the category gives `site_blocked`. The built-in site lists of the categories are from general knowledge and unverified (`extension/src/categories.ts`).
 
-Other prompts (`extension/src/prompt_kinds_view.ts`):
+Other prompts:
 
 - A protected action asks also on an allowed site, with "Allow" and "Decline" (D27). It asks for a control whose name is a purchase or sign-up word, a form that asks for a new password or for card data, a sign-up or checkout address, a target that you declined before, a key when LBA cannot see which control gets it, and each action on a tab in the mode "ask each action". A decline gives `protected_action_declined`.
 - A download of an agent tab stays paused, with "Allow download" and "Decline". The prompt says "The download is paused. A decline removes it."
@@ -234,7 +235,7 @@ A policy file adds rules to the built-in rules of the extension. It can block a 
 - Your file is `~/.config/lba/policy.md`, or `$LBA_HOME/policy.md` with `LBA_HOME` set. The file of the organization is `/Library/Application Support/lba/policy.md`. A missing file is normal.
 - The daemon reads both files at its start only, so an edit counts from the next client session (spec section 6, item 3).
 
-The file is Markdown (D43; `internal/policy/policy.go`):
+The file is Markdown (D43):
 
 - A line `## <name>` starts a section. The case of the name and its runs of spaces do not count, so `## BLOCK` is `## Block`.
 - A line that starts with `- ` (a dash and a space, at the start of the line) is an item. The spaces at the two ends of the item do not count.
@@ -267,9 +268,9 @@ A sample:
 - mybank.example
 ```
 
-File checks (D44; spec 17.4, Policy files, items 5 and 6; `internal/policy/file.go`):
+File checks (D44; spec 17.4, Policy files, items 5 and 6):
 
-- Your file: you own it, and neither the file nor its folder has a group or other write bit. So the file modes 0600 and 0644 pass, and 0664 fails (`TestReadUser`). The file can be a symbolic link. The checks are then on the file that it names, and the folder check is on the config folder.
+- Your file: you own it, and neither the file nor its folder has a group or other write bit. So the file modes 0600 and 0644 pass, and 0664 fails. The file can be a symbolic link. The checks are then on the file that it names, and the folder check is on the config folder.
 - The file of the organization: root owns the file and its folder, neither has a group or other write bit, and the file is no symbolic link.
 - A failed check, or a file that cannot be read, gives the status `unsafe`.
 
@@ -284,7 +285,7 @@ Limits (D44, A6; spec 17.4, Policy files, item 7):
 
 ### Item forms that the reader takes
 
-These are the forms of ruling R4 and of spec 17.4, Policy files, item 5, as `internal/policy/policy.go` reads them (the table of `TestParseItemForms`).
+These are the forms of ruling R4 and of spec 17.4, Policy files, item 5, as the reader of #248 takes them.
 
 - A `Block` item is a host with an optional port and an optional path prefix: `example.com`, `localhost:8080`, `example.com/admin`.
 - An item of `Category <name>` is a host with an optional port, in the form of a site key: `mybank.example`, `localhost:8080`.
@@ -298,7 +299,7 @@ These are the forms of ruling R4 and of spec 17.4, Policy files, item 5, as `int
 ### Item forms that the reader leaves out
 
 - A wildcard, such as `*.example.com`. D43 allows none, and a `Block` item for a host also holds for its subdomains, so write `example.com`.
-- A host that is not ASCII, such as `bücher.example`. Write its `xn--` form, `xn--bcher-kva.example`. Node's `domainToASCII`, the function that `extension/scripts/gen_psl.mjs` uses, gave this form (run of 2026-11-24, Node.js 24.22.2).
+- A host that is not ASCII, such as `bücher.example`. Write its `xn--` form, `xn--bcher-kva.example`. The `domainToASCII` function of Node.js gave this form (verified 2026-11-24, Node.js 24.22.2).
 - A host with another character, such as `a b.example` or `user@example.com`. A host with a leading dot or with `..`, such as `.example.com`. A port of 0, over 65535, or with a character that is not a digit.
 - A scheme other than `http://` or `https://`, such as `ftp://example.com`. An item with no host, such as `/admin`.
 - A `Block` path with a space, `*`, `?`, `#`, or a byte that is not ASCII, such as `example.com/search?q=x`. Write percent escapes in a path.
@@ -307,7 +308,7 @@ These are the forms of ruling R4 and of spec 17.4, Policy files, item 5, as `int
 - An empty item. An item that is not UTF-8, or that has a control character such as a tab.
 - An `Ask autocomplete` item with a character other than `a` to `z`, `0` to `9`, and `-` after the lower case, such as `cc_exp`. An `Ask paths` item with a `/`, or with more than 100 bytes in lower case. A `Block categories` item other than the three names.
 
-A left-out item gives no error. The status of the file stays `ok`, and the count `_skipped` has the item. The stderr of `lba mcp` names only the line numbers of the left-out items, never their text, for example `lba mcp: user policy: left out 4 items, at lines 3, 4, 14, 16` (`internal/daemon/policy.go`).
+A left-out item gives no error. The status of the file stays `ok`, and the count `_skipped` has the item. The stderr of `lba mcp` names only the line numbers of the left-out items, never their text, for example `lba mcp: user policy: left out 4 items, at lines 3, 4, 14, 16`.
 
 ### The four counts
 
@@ -315,9 +316,9 @@ Beside `user_policy` and `organization_policy`, the result of `browser_status` h
 
 - `_rules` is the count of the items that the reader took. `_skipped` is the count of the items that it left out. A line that is no item is in neither count.
 - A file whose status is not `ok` (`none`, `unsafe`, or `too_large`) gives no rule and has the counts 0 and 0.
-- The audit `end` line of each `browser_status` call has the same six values. The audit log is `~/Library/Application Support/lba/audit.jsonl` (`internal/paths/paths.go`).
+- The audit `end` line of each `browser_status` call has the same six values. The audit log is `~/Library/Application Support/lba/audit.jsonl`.
 
-For example, this file gives `user_policy_rules: 6` and `user_policy_skipped: 4` (`TestParseCounts`). The reader leaves out `*.example.com`, `a b.example`, `news`, and `other.example`.
+For example, this file gives `user_policy_rules: 6` and `user_policy_skipped: 4`. The reader leaves out `*.example.com`, `a b.example`, `news`, and `other.example`.
 
 ```markdown
 ## Block
@@ -352,7 +353,7 @@ The side panel shows no policy state. The status and the counts are only in `bro
 
 `act` with `action: type_secret` types a value from this file into a field. The model never sees the value.
 
-- The file is `secrets_file` of the config file, else `accounts.md` in the config folder: `~/.config/lba/accounts.md`, or `$LBA_HOME/accounts.md` (D47; `internal/secrets/secrets.go`).
+- The file is `secrets_file` of the config file, else `accounts.md` in the config folder: `~/.config/lba/accounts.md`, or `$LBA_HOME/accounts.md` (D47).
   - A leading `~/` in `secrets_file` is the home folder of your user record. A path that is still relative gives `secrets_unsafe`.
   - The daemon reads the file at each `type_secret` call, so an edit of the file counts at once. A change of `secrets_file` counts from the next client session.
 
@@ -366,7 +367,7 @@ A sample:
 - **Password:** (the secret)
 ```
 
-The reader (spec 17.4, Secrets, items 4 and 17 (3); `internal/secrets/parse.go`):
+The reader (spec 17.4, Secrets, items 4 and 17 (3)):
 
 - A line `## <heading>` starts a section, and a line `- **<Key>:** <value>` in a section is an entry. Each other line is ignored, also an indented one.
 - Key names compare with no case, so `field` `password` finds `Password`. The first entry of a key in a section wins. An empty value counts as no value.
@@ -376,7 +377,7 @@ The reader (spec 17.4, Secrets, items 4 and 17 (3); `internal/secrets/parse.go`)
 The modes (D47; spec 17.4, Secrets, item 1):
 
 - You own the file and its folder, and neither has a group or other bit. Use the mode 0700 for the folder and 0600 for the file. Else the call returns `secrets_unsafe` and reads nothing. A missing file gives `secret_not_found`.
-- The daemon makes a missing config folder with the mode 0700, and it never changes an existing one (`internal/paths/dir.go`).
+- The daemon makes a missing config folder with the mode 0700, and it never changes an existing one.
 
 ```sh
 chmod 700 ~/.config/lba
@@ -401,10 +402,10 @@ The two rules:
 Some steps need you, such as a CAPTCHA. LBA has no CAPTCHA solver.
 
 - **The start.** A step goes to you when the CAPTCHA check finds a challenge after an `act` that changed the page, or after the load of a `navigate` or of a `tab_open` with a `url`. A step also goes to you when the agent calls `hand_over` with a `reason`. The tab is then yours: `act`, `navigate`, and `tab_close` return `user_has_control`, and the read tools still work (D57).
-- **The alert.** It shows in the side panel with a button "Done". The tab comes to the front, and the badge shows `!`. The badge order is STOP, then `?`, then `!`, then ON (D59, D64). The texts (`extension/src/alert_view.ts`):
+- **The alert.** It shows in the side panel with a button "Done". The tab comes to the front, and the badge shows `!`. The badge order is STOP, then `?`, then `!`, then ON (D59, D64). The texts:
   - "A CAPTCHA appeared on <host>. Solve it in the tab, then click Done."
   - "<client> asks you to do a step on <host>.", "Reason: <reason>", and "Do the step in the tab, then click Done."
-- **With the side panel closed.** The alert shows in the extension window, which adds "You can close this window. The alert stays in the side panel until you click Done." A system notification with the title "LBA needs you" also shows (D59, D65; `extension/src/notification.ts`). To close the window is not Done.
+- **With the side panel closed.** The alert shows in the extension window, which adds "You can close this window. The alert stays in the side panel until you click Done." A system notification with the title "LBA needs you" also shows (D59, D65). To close the window is not Done.
 - **The end.** Click Done when the step is done. The tab is the agent's again, and the `wait_for` of the agent with `until: user_done` returns. A CAPTCHA handover also ends when two reads 1 second apart find no widget (D60). Stop ends a handover too (D61).
 - **The notification.** The gate checks that the extension makes it. What macOS shows for it is outside the proof of the gate, so it is unverified (spec 17.4, Hand over and CAPTCHA, item 11).
 - **The injection alert.** When a page may hold instructions for the agent, the alert says "A page on <host> may hold instructions for the agent.", shows the text that matched, and says "The agent now asks before each action on this tab. Click Clear to end that." It has a button "Clear" (D68). Only you can clear the mode, and it also ends when the tab closes.
@@ -418,14 +419,14 @@ These are recorded limits of M2.2, each with its ruling of plan section 8. Spec 
 - A reload or an update of the extension leaves a held download paused with no prompt. End it on the downloads page of Chrome, `chrome://downloads` (the address is from general knowledge). Until M5 the extension is loaded unpacked, and a Reload on `chrome://extensions` (step 1 of "After a new build") is such a reload (R18).
 - The same reload drops the masked nodes while a field can still hold its secret (R18). Then only the memory of the daemon that typed the value (values of 6 or more characters, R7 (2)) hides it in a result, and `screenshot` is not refused. This is inferred from the rules, not tested live.
 - The snapshot of the public suffix list has a date: 2026-11-23 (`PSL_VERSION = "2026-11-23_11-59-57_UTC"` in `extension/src/psl_data.ts`). Refresh it at each milestone: fetch `public_suffix_list.dat` by hand from `https://publicsuffix.org/list/public_suffix_list.dat`, run `node extension/scripts/gen_psl.mjs <public_suffix_list.dat>`, and commit the new `psl_data.ts` and the new snapshot date in `NOTICE` (R18, #251). A suffix that is newer than the snapshot can make two sites of one host provider count as one site. That consequence is inferred from the site rule (D20), not tested live.
-- The side panel shows no policy state. The status and the counts are only in `browser_status` and in its audit `end` line (R4).
+- The side panel shows no policy state (R4; see "Policy file", "The limit").
 - The memory of sent secret values belongs to one daemon. A second client does not know a value that the first one typed, so its results do not get that value replaced. The masked node of the extension holds for each client (R7 (2), #258; spec 17.4, Secrets, items 8 and 10).
 
 ## Stop and Resume
 
 Stop ends all agent calls in this browser at once, for every client (spec 17.3, Stop). The menu item and the shortcut work with the side panel closed.
 
-Stop also closes each open prompt (the waiting call ends with `stopped`), cancels each held download, and ends each handover. The tab of a handover stays open. A download that starts while the agent is stopped is paused and cancelled with no prompt (D15, D61; `extension/src/stop.ts`; spec 17.4, Downloads, item 9 (5)).
+Stop also closes each open prompt (the waiting call ends with `stopped`), cancels each held download, and ends each handover. The tab of a handover stays open. A download that starts while the agent is stopped is paused and cancelled with no prompt (D15, D61; spec 17.4, Downloads, item 9 (5)).
 
 Three controls stop the agent:
 
@@ -459,10 +460,10 @@ Each failure has a `fix` text. Follow it. M2.1 added codes such as `stale_ref`, 
   - The secrets file has no section for this site, and another section has the key.
 
   The message is "The user has this secret for another site, not for this page.", and the fix is "Do not type it here. Tell the user. If this site is right, the user must add an entry for it." Check the address of the page first. If the site is right, add a section for it to the secrets file. The code also comes when the page left the site between the two steps of the call, and then nothing is typed (spec 17.4, Secrets, item 5).
-- `secret_attempts`: two password fills were made on this site in this browser session. The message is "Two password fills were made on this site in this browser session.", and the fix is "Stop. Ask the user to sign in." Sign in yourself. The count is in `chrome.storage.session`, so it ends when Chrome quits, when the last window of the profile closes, or at a reload or an update of the extension, as a `session` site answer does (D51; spec section 6, item 1.3, record J8; spec 17.4, Site permission, item 4).
+- `secret_attempts`: two password fills were made on this site in this browser session. The message is "Two password fills were made on this site in this browser session.", and the fix is "Stop. Ask the user to sign in." Sign in yourself. The count ends when an "Allow for this session" answer ends: when Chrome quits, when the last window of the profile closes, or at a reload or an update of the extension (D51; spec 17.4, Site permission, item 4).
 - `secret_visible`: a typed secret is on the page. The message is "A secret is visible on this page.", and the fix is "Use `read_page`. A screenshot works again after the page changes." There is nothing for you to fix.
 - `use_type_secret`: `act` `type` into a password field. The message is "This is a password field.", and the fix is "Call `act` with `action: type_secret` and `field` set to the key name, for example `Password`." Check that the secrets file has that key.
-- `bad_args` for a password key: the message is "A password key goes only into a password field.", and the fix is "Call `act` with `action: type_secret` on the `ref` of the password field." (R7). `bad_args` for a copy or paste chord: the message is "LBA has no clipboard.", and the fix is "Do not copy or paste. Use act with action type, or type_secret for a secret." (R12; `internal/daemon/variants.go`). There is nothing for you to fix.
+- `bad_args` for a password key: the message is "A password key goes only into a password field.", and the fix is "Call `act` with `action: type_secret` on the `ref` of the password field." (R7). `bad_args` for a copy or paste chord: the message is "LBA has no clipboard.", and the fix is "Do not copy or paste. Use act with action type, or type_secret for a secret." (R12). There is nothing for you to fix.
 - `stopped`: the person stopped the agent. The message is "The user stopped the agent.", and the fix is "The user stopped the agent. Wait until the user resumes it in the side panel." To fix it, click "Resume agent" in the side panel or in the menu of the toolbar icon (see "Stop and Resume").
 
 ## After a new build
