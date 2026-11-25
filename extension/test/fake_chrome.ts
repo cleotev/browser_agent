@@ -14,7 +14,7 @@ import { isDeepStrictEqual } from "node:util";
 import { RETRY_FIX, unknownTabError } from "../dist/dispatch.js";
 import { LOST_BATCH_MS } from "../dist/group_lost.js";
 import { PROTOCOL_VERSION } from "../dist/proto.js";
-import { FakeDocument } from "./fake_dom.ts";
+import { FakeDocument, FakePopup } from "./fake_dom.ts";
 import {
   chromeFailure,
   DETACHED_TEXT,
@@ -532,7 +532,9 @@ type FakeTab = {
   pendingUrl?: string;
   pinned?: boolean; // Absent is false.
 };
-type FakeWindow = { id: number; type: string; focused: boolean };
+// A window has bounds and a state only when a test seeds them, as the fit tests of #332 do.
+type FakeWindow = { id: number; type: string; focused: boolean; top?: number; height?: number; state?: string };
+type WindowUpdate = { focused?: boolean; height?: number; top?: number };
 type WindowOp = "getAll" | "create" | "get" | "update" | "remove" | "getLastFocused" | "getCurrent";
 type CreateOptions = {
   url?: string;
@@ -625,7 +627,7 @@ function fakeTabStrip(closePanel: (windowId: number) => void) {
     WINDOW_ID_NONE: -1,
     list: [{ id: FIRST_WINDOW, type: "normal", focused: true }] as FakeWindow[],
     createCalls: [] as CreateOptions[],
-    updates: [] as { windowId: number; properties: { focused?: boolean } }[],
+    updates: [] as { windowId: number; properties: WindowUpdate }[],
     lastFocused: FIRST_WINDOW,
     current: FIRST_WINDOW, // What the page that runs next gets from getCurrent.
     failNext: windowFailures.failNext,
@@ -658,11 +660,14 @@ function fakeTabStrip(closePanel: (windowId: number) => void) {
       return knownWindow(windowId);
     },
 
-    async update(windowId: number, properties: { focused?: boolean }) {
+    // The bounds go on the window, so the next getCurrent reads them.
+    async update(windowId: number, properties: WindowUpdate) {
       windows.updates.push({ windowId, properties });
       await windowFailures.enter("update");
       knownWindow(windowId);
-      if (properties.focused) windows.lastFocused = windowId;
+      const { focused, ...bounds } = properties;
+      if (focused) windows.lastFocused = windowId;
+      Object.assign(windows.list.find(({ id }) => id === windowId) as FakeWindow, bounds);
       return knownWindow(windowId);
     },
 
@@ -1551,12 +1556,13 @@ export async function openPromptPage({ chrome }: PageEnv) {
   return page;
 }
 
-// An entry file takes its page from the globals, as it does in Chrome.
+// An entry file takes its page from the globals, as it does in Chrome. The window is a
+// FakePopup, because the prompt entry fits its window (#332).
 export async function openEntry(t: TestContext, { chrome }: PageEnv, name: "panel" | "prompt") {
-  const page = { doc: new FakeDocument(), closes: 0 };
+  const page = { doc: new FakeDocument(), closes: 0, popup: new FakePopup() };
   const globals = globalThis as any;
   globals.document = page.doc;
-  globals.window = { close: () => void page.closes++ };
+  globals.window = Object.assign(page.popup, { close: () => void page.closes++ });
   t.after(() => {
     delete globals.document;
     delete globals.window;

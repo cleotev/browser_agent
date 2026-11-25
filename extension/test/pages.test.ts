@@ -23,6 +23,8 @@ const PAGE_MODULES = [
   "browser_view",
   "stop_view",
   "repaint",
+  "prompt_fit",
+  "prompt_size",
 ];
 const PAGE_IMPORTS = [
   "./panel_view.js",
@@ -34,6 +36,8 @@ const PAGE_IMPORTS = [
   "./browser_view.js",
   "./stop_view.js",
   "./repaint.js",
+  "./prompt_fit.js",
+  "./prompt_size.js",
   "./store.js",
 ];
 const STORE_VALUES = [
@@ -81,6 +85,9 @@ const TOKEN_USE = new RegExp(`^var\\((?:${COLOR_TOKENS.join("|")})\\)$`);
 // UI states A1 to A4, B1 to B8, and C1). A value undefined means that the rule must not
 // set the property.
 const DESIGN: [string, Record<string, string | undefined>][] = [
+  // The prompt window fits its height to the body (spec 17.4, Prompt page, item 7; #332). A
+  // body height that follows the view would start a new fit at each fit.
+  ["body", { height: undefined, "min-height": undefined, "max-height": undefined }],
   [".block", { "margin-bottom": "12px", "padding-bottom": "12px", "border-bottom": "1px solid CanvasText" }],
   ["dl > div", { display: "grid", "grid-template-columns": "56px 1fr", gap: "8px" }],
   ["dt", { "font-weight": "600" }],

@@ -20,6 +20,7 @@ import { sendEvent } from "./native.js";
 import { notifyHandover } from "./notification.js";
 import type { ControlBindPrompt, Prompt, PromptChoice, ProtocolError } from "./proto.js";
 import { PROMPT_CHOICES } from "./proto.js";
+import { PROMPT_HEIGHT, PROMPT_WIDTH } from "./prompt_size.js";
 import type {
   Ask,
   PromptAnswerMessage,
@@ -51,8 +52,6 @@ import {
 } from "./store.js";
 import { safetyEntries, updateHandovers, updateModes } from "./tab_safety.js";
 
-const PROMPT_WIDTH = 420;
-const PROMPT_HEIGHT = 320;
 const WAKE_GRACE_MS = 2_000; // Longer than the 1 second panel reconnect.
 
 const BIND_TEXT_ARGS = ["label", "profile_directory", "client_name", "client_path"] as const;
@@ -130,6 +129,8 @@ async function liveWindow(): Promise<number | null> {
   }
 }
 
+// The page then fits the height to its content (prompt_fit.ts; spec 17.4, Prompt page,
+// item 7; #332).
 async function openWindow(): Promise<void> {
   const opened = await chrome.windows.create({
     type: "popup",
