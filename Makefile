@@ -34,15 +34,38 @@ endif
 # The unit tests of internal/ and of the extension, for the work on one issue (#242). It
 # leaves out cmd/lba, test/, and the gate tools, so it does not stand in for test. The
 # daemon tests that need a host link have the tag, so internal/ runs with and without it.
+# The parts of FAST_PARTS run at the same time (#344), after the install, because npm ci
+# empties node_modules. Each part writes to its own log, and each log prints whole when
+# its part ends, in the order of FAST_PARTS, so no lines mix. All parts run to the end,
+# and the recipe exits with the status of the first part in that order that failed.
+FAST_PARTS := 'go test -count=1 ./internal/...' 'go test -count=1 -tags lbatest ./internal/...'
+ifneq ($(EXT_PRESENT),)
+FAST_PARTS += 'cd extension && npm test'
+endif
+
 test-fast:
-	go test -count=1 ./internal/...
-	go test -count=1 -tags lbatest ./internal/...
 ifneq ($(EXT_PRESENT),)
 	@$(MAKE) -s --no-print-directory $(EXT_STAMP)
-	cd extension && npm test
 else
 	@echo "skip: extension/package.json not found, no npm test"
 endif
+	@logs=$$(mktemp -d) || exit 1; trap 'rm -rf "$$logs"' EXIT; \
+	trap 'exit 130' INT; trap 'exit 143' TERM; \
+	set -- $(FAST_PARTS); i=0; pids=; \
+	for part in "$$@"; do \
+		i=$$((i + 1)); (eval "$$part") > "$$logs/$$i" 2>&1 & pids="$$pids$$! "; \
+	done; \
+	rc=0; i=0; \
+	for part in "$$@"; do \
+		i=$$((i + 1)); pid=$${pids%% *}; pids=$${pids#* }; \
+		wait "$$pid"; s=$$?; \
+		echo "$$part"; cat "$$logs/$$i"; \
+		if [ "$$s" -ne 0 ]; then \
+			echo "test-fast: $$part failed with status $$s"; \
+			[ "$$rc" -ne 0 ] || rc=$$s; \
+		fi; \
+	done; \
+	exit $$rc
 
 vet:
 	go vet ./...
