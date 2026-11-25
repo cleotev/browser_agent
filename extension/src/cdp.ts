@@ -58,8 +58,9 @@ export interface CdpSession {
     params?: object,
     sessionId?: string,
   ): Promise<R>;
-  // Focus emulation on around `fn` (spec 17.3, Click, item 1).
-  withFocus<T>(tabId: number, fn: () => Promise<T>): Promise<T>;
+  // Focus emulation on around `fn` (spec 17.3, Click, item 1). `waitOff` false: the off
+  // command goes out, and no wait for its reply follows (#333).
+  withFocus<T>(tabId: number, fn: () => Promise<T>, waitOff?: () => Promise<boolean>): Promise<T>;
 }
 
 export type ResetHook = (tabId: number) => void;
@@ -395,8 +396,10 @@ function sessionFor(call: ToolCall): CdpSession & { ready(tabId: number): Promis
   };
   // The off command goes out when `fn` ends, or when the call ends first (the
   // limit, a Stop, a dialog). The extension does not wait for its reply while a
-  // dialog is open, because the page may not answer then.
-  const withFocus = async <T>(tabId: number, fn: () => Promise<T>): Promise<T> => {
+  // dialog is open, because the page may not answer then, nor when `waitOff` gives
+  // false, as for an act while its tab loads: Chrome holds the reply until the load
+  // ends (spec 17.4, Downloads, item 11). The commands after it still come after it.
+  const withFocus = async <T>(tabId: number, fn: () => Promise<T>, waitOff?: () => Promise<boolean>): Promise<T> => {
     focusHolders.set(tabId, call);
     try {
       await send(tabId, FOCUS_METHOD, { enabled: true });
@@ -410,7 +413,7 @@ function sessionFor(call: ToolCall): CdpSession & { ready(tabId: number): Promis
       return await fn();
     } finally {
       const sent = focusOff(call, tabId);
-      await raceDialog(tabId, sent); // At once while a dialog is open.
+      if (waitOff === undefined || (await waitOff())) await raceDialog(tabId, sent); // At once while a dialog is open.
     }
   };
   return { send, withFocus, ready };

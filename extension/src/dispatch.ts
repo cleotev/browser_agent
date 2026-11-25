@@ -169,12 +169,14 @@ interface Flight {
 // One open request in the flight registry, from its arrival to its answer.
 // `ran` is true once the request passed the checks and reached its handler. `downloadTab` is
 // the new tab of a tab_open for the download rules, and not `tabId`, which the dialog and the
-// loss rules read.
+// loss rules read. `decidedAt` is the end of the quiet limit of the quiet wait that ends the
+// call (decideAt).
 interface OpenRequest {
   tabId: number | null;
   flight: Flight;
   ran: boolean;
   downloadTab?: number;
+  decidedAt?: number;
 }
 
 const tools = new Map<string, ToolHandler>();
@@ -191,6 +193,8 @@ const tabChains = new Map<number, Promise<unknown>>();
 const openRequests = new Map<ToolCall, OpenRequest>();
 const actionEnds = new Map<number, number>();
 const downloadEnds = new Map<number, number>();
+// The send of the response of each call: it settles right after answerCall sent it.
+const responses = new WeakMap<ToolCall, { sent: Promise<void>; settle: () => void }>();
 
 export function registerTool(name: string, handler: ToolHandler): void {
   tools.set(name, handler);
@@ -603,6 +607,28 @@ export function lastDownloadEnd(tabId: number): number | undefined {
   return downloadEnds.get(tabId);
 }
 
+// The result of an act, a navigate, or a tab_open is decided at `at`, the end of the quiet
+// limit of the quiet wait that ends it (quiet.ts, closingWait). From then on the call takes no
+// download of its tab, also while it is still open (spec 17.4, Downloads, item 11; #333).
+export function decideAt(call: ToolCall, at: number): void {
+  const open = openRequests.get(call);
+  if (open !== undefined) open.decidedAt = at;
+}
+
+// True for an open call whose result was decided at `at`, as the time of onCreated of a
+// download.
+export function isDecided(call: ToolCall, at: number): boolean {
+  const decidedAt = openRequests.get(call)?.decidedAt;
+  return decidedAt !== undefined && at >= decidedAt;
+}
+
+// The send of the response of a call: the events of a download that the call holds go out
+// after it, so they come with the next result (spec 17.4, Downloads, item 11). A call that this
+// worker does not know gives a settled promise.
+export function responseSent(call: ToolCall): Promise<void> {
+  return responses.get(call)?.sent ?? Promise.resolve();
+}
+
 // The open acts and navigates on the tab that reached their handler, for the new-tab
 // rule and `new_tab` (spec 17.3, New tabs).
 export function openActions(tabId: number): ToolCall[] {
@@ -630,6 +656,7 @@ function answerCall(call: ToolCall, answer: Answer, send: Send, held?: { claim: 
   if (response.ok || !("prompt" in response)) endGrants(call.grants ?? []).catch(console.error);
   emit({ phase: "end", call, response });
   send(response);
+  responses.get(call)?.settle();
   if (held !== undefined && !carried) held.claim.release();
 }
 
@@ -658,6 +685,11 @@ function handleRequest(frame: Record<string, unknown>, send: Send): void {
   };
   const tabId = args.tab_id ?? null;
   const onTab = isInteger(tabId) ? tabId : null;
+  let settle!: () => void; // The executor runs at once, so this is set.
+  const sent = new Promise<void>((resolve) => {
+    settle = resolve;
+  });
+  responses.set(call, { sent, settle });
 
   emit({ phase: "start", call });
   // A call with a held download answers when the prompt of the hold is there, so its
