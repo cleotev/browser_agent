@@ -7,7 +7,6 @@ import assert from "node:assert/strict";
 import type { TestContext } from "node:test";
 import { PROTOCOL_VERSION } from "../dist/proto.js";
 import {
-  answered,
   answerMessage,
   bootWorker,
   CLIENT,
@@ -157,10 +156,10 @@ export function asking(ask: () => object | null) {
 
 let sent = 0;
 
-// The flushes until the response to `id` is out. An ask hashes its call with crypto.subtle,
-// which ends on a thread of its own, so a loaded test run needs more than one flush.
+// The response to `id` after one flush. The hash of an ask ends in the turn of its call
+// (digestInTurn of fake_chrome.ts).
 export async function responded(env: Env, id: string) {
-  for (let round = 0; round < 50 && !answered(env, id); round++) await flush();
+  await flush();
   return responseTo(env.port, id);
 }
 

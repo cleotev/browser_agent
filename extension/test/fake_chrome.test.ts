@@ -31,6 +31,18 @@ const GROUP = 7;
 const TAB = 12;
 const OTHER_TAB = 13;
 
+test("bootWorker gives crypto.subtle a digest with the same bytes that ends with no pass of the loop", async (t) => {
+  const data = new TextEncoder().encode('{"tool":"read_page","args":{}}');
+  const real = new Uint8Array(await crypto.subtle.digest("SHA-256", data));
+  await bootWorker(t);
+
+  let bytes: Uint8Array | undefined;
+  crypto.subtle.digest("SHA-256", data).then((digest) => (bytes = new Uint8Array(digest)));
+  for (let turn = 0; turn < 8; turn++) await null; // Microtasks only: a thread cannot end here.
+
+  assert.deepEqual(bytes, real);
+});
+
 // A group with the tabs in window A, and a journal of the events that fire.
 function stripWith(...tabIds: number[]) {
   const chrome = fakeChrome();

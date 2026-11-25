@@ -6,6 +6,7 @@
 // the whole graph again while the fake storage stays. That is what Chrome does.
 
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { registerHooks } from "node:module";
 import { join } from "node:path";
 import type { TestContext } from "node:test";
@@ -1412,12 +1413,21 @@ async function startGeneration(env: Env, { before, after, settle = true }: BootO
   if (settle) await flush();
 }
 
+// The digest of crypto.subtle ends on a thread of its own. On a loaded machine that takes more
+// passes of the loop than a flush runs, so a response that waits for the hash of its call was
+// not out yet (#310, #313, #319). This one has the same bytes and ends in the turn of its call.
+async function digestInTurn(algorithm: string, data: Uint8Array): Promise<ArrayBuffer> {
+  assert.equal(algorithm, "SHA-256", "the one digest of the source (callHash)");
+  return new Uint8Array(createHash("sha256").update(data).digest()).buffer;
+}
+
 // bootWorker starts a fresh worker with mock setTimeout. After the test it fails
 // on any posted frame that broke the schema and on any forbidden CDP method.
 function installChrome(t: TestContext, chrome: FakeChrome, clock = false) {
   (globalThis as any).chrome = chrome;
   t.mock.timers.enable(clock ? CLOCK_APIS : TIMER_APIS);
   t.mock.method(console, "error", () => {}); // The source logs what these tests provoke.
+  t.mock.method(crypto.subtle, "digest", digestInTurn);
 }
 
 export async function bootWorker(t: TestContext, options: BootOptions = {}): Promise<Env> {
