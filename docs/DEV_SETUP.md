@@ -389,7 +389,7 @@ The use (spec 17.4, Secrets):
 - The daemon reads the value and sends it to the extension only. The result is the normal `act` result, with no value (D50).
 - The extension types the value only when the top page and the frame of the field are on the site of the section (D49).
 - Each site gets at most two password fills in one browser session. The third returns `secret_attempts` (D51).
-- After a fill, `read_page` shows `***` for the field, and `screenshot` returns `secret_visible`, until the page navigates, the tab closes, or the field is empty (D52).
+- After a fill, `read_page` shows `***` for the field, and `screenshot` returns `secret_visible`, until the top frame navigates, the tab closes, the field is empty, or a full tree read of its frame finds the field gone (D52; ruling R7 (3)). A `back` or a `forward` does not end it: after such a history move of a tab that got a `type_secret`, each textbox value of the tab reads `***` and `screenshot` returns `secret_visible`, until the next navigation that is no history move (ruling R7 (4); spec 17.4, Secrets, items 11 and 12).
 
 The two rules:
 
@@ -411,7 +411,7 @@ Some steps need you, such as a CAPTCHA. LBA has no CAPTCHA solver.
 
 ## Limits of M2.2
 
-These are recorded limits of M2.2, each with its ruling of plan section 8. Spec 17.4, Recorded limits, has the full list of the limits of the code.
+These are recorded limits of M2.2, each with its ruling of plan section 8. Spec 17.4, Recorded limits, has more limits of the code. Two items below are not in that list: the date of the public suffix list snapshot (ruling R18; spec 17.4, Secrets, item 16) and the memory of sent secret values for each daemon (ruling R7 (2); spec 17.4, Secrets, items 8 and 10).
 
 - A tab that an agent tab opens: the extension checks its first URL against the block lists, and on a match it closes the tab. The first request of such a tab is not under the session rules, so a redirect of that first request can load a blocked site one time (R13). The redirect case is inferred from the rule, not tested live.
 - A tab that an agent tab opens, and a `tab_add` tab, have no tree read at their load. So the sticky match and the CAPTCHA check have no first read for them (R13).
@@ -459,7 +459,7 @@ Each failure has a `fix` text. Follow it. M2.1 added codes such as `stale_ref`, 
   - The secrets file has no section for this site, and another section has the key.
 
   The message is "The user has this secret for another site, not for this page.", and the fix is "Do not type it here. Tell the user. If this site is right, the user must add an entry for it." Check the address of the page first. If the site is right, add a section for it to the secrets file. The code also comes when the page left the site between the two steps of the call, and then nothing is typed (spec 17.4, Secrets, item 5).
-- `secret_attempts`: two password fills were made on this site in this browser session. The message is "Two password fills were made on this site in this browser session.", and the fix is "Stop. Ask the user to sign in." Sign in yourself. The count is in `chrome.storage.session`, so it ends when Chrome quits or the last window of the profile closes (D51; spec section 6, item 1.3, record J8).
+- `secret_attempts`: two password fills were made on this site in this browser session. The message is "Two password fills were made on this site in this browser session.", and the fix is "Stop. Ask the user to sign in." Sign in yourself. The count is in `chrome.storage.session`, so it ends when Chrome quits, when the last window of the profile closes, or at a reload or an update of the extension, as a `session` site answer does (D51; spec section 6, item 1.3, record J8; spec 17.4, Site permission, item 4).
 - `secret_visible`: a typed secret is on the page. The message is "A secret is visible on this page.", and the fix is "Use `read_page`. A screenshot works again after the page changes." There is nothing for you to fix.
 - `use_type_secret`: `act` `type` into a password field. The message is "This is a password field.", and the fix is "Call `act` with `action: type_secret` and `field` set to the key name, for example `Password`." Check that the secrets file has that key.
 - `bad_args` for a password key: the message is "A password key goes only into a password field.", and the fix is "Call `act` with `action: type_secret` on the `ref` of the password field." (R7). `bad_args` for a copy or paste chord: the message is "LBA has no clipboard.", and the fix is "Do not copy or paste. Use act with action type, or type_secret for a secret." (R12; `internal/daemon/variants.go`). There is nothing for you to fix.

@@ -703,7 +703,7 @@ The verb needs `LBA_TEST_CHROME_HOME` and `LBA_TEST_ROOT` of a prepared home, an
 | `NOTE seed: uses Chrome <pid>` | With `--pid`. |
 | `NOTE seed: started scratch Chrome <pid>` | With no `--pid`, after `scratch start`. |
 | `SEED <label> answered` | The prompt showed, and the verb answered "Always allow". `<label>` is `<host>:<port>` for a loopback host, and the host of the URL for a `--site`. |
-| `SEED <label> no prompt` | The `tab_open` returned with no prompt: the site already has a saved answer, as at a second seed of a home. Since #252 the first seed of a home gives `answered` for each target. |
+| `SEED <label> no prompt` | The `tab_open` returned with no prompt: the site already has a saved answer, as at a second seed of a home. Since #252 the first seed of a home is expected to give `answered` for each target, because each target is a site with no saved answer (inferred from `seed.go` and the site prompt of #252, not tested live: no live seed since #252 is recorded). |
 | `NOTE seed: stopped scratch Chrome <pid>` | With no `--pid`, after `scratch stop`. |
 | `FAIL seed: <reason>` | One line, and exit 1. With no prepared home the reason is `run eval "$(scratch prepare)" first`. |
 
