@@ -5,9 +5,9 @@
 // referrer of the item (#283). An agent tab with no debugger link gets the fallback signal: the
 // referrer or the url of the item has the origin of the tab, and a call of the tab is open or
 // ended, or the tab joined its set, within FALLBACK_MS (ruling R16). It reads the sets only
-// after the follow decisions that run, so the new tab of a target=_blank download counts while
-// it still joins its set (#334). A download with no signal is the person's: no
-// chrome.downloads method, no prompt, and no event.
+// after the follow decisions of the origin of the item that run, so the new tab of a
+// target=_blank download counts while it still joins its set (#334). A download with no
+// signal is the person's: no chrome.downloads method, no prompt, and no event.
 //
 // A held download is paused in onCreated and asked about with a `download` prompt that openFor
 // opens. The prompt names the file by the name of the event, else by the local path, which
@@ -714,8 +714,8 @@ export function noteFollow(tabId: number, client: string, url: string): void {
   follows.set(tabId, { client, url, at: now });
 }
 
-// new_tab.ts: a followed tab that stays open in no set, as after a refused group, is not
-// followed, so its later close makes it no source (spec 17.4, Downloads, item 12).
+// new_tab.ts: a noted tab that its decision left open in no set, as after a refused group,
+// is not followed, so its later close makes it no source (spec 17.4, Downloads, item 12).
 export function dropFollow(tabId: number): void {
   follows.delete(tabId);
 }

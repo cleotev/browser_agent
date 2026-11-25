@@ -229,13 +229,9 @@ export function followTab(client: string, tabId: number, url: string): Promise<F
     try {
       return (await join(client, tabId, tab.windowId, tab.groupId)) ? "joined" : "not_followed";
     } catch (thrown) {
-      if (tabGone(thrown)) {
+      if (tabGone(thrown) || !(await inPopup(tab.windowId))) {
         logEndFailure(thrown);
-        return "gone";
-      }
-      if (!(await inPopup(tab.windowId))) {
-        logEndFailure(thrown);
-        return "not_followed";
+        return tabGone(thrown) ? "gone" : "not_followed";
       }
       console.error(thrown); // Not seen in I10, so the log keeps it.
       // The URL is read again after the mark, because a URL change during the join

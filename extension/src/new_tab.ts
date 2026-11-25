@@ -82,8 +82,8 @@ async function decide(tabId: number, source: number, url: string): Promise<numbe
 
 // The open acts and navigates are read in the turn of the event, before the owner read,
 // so a call that answers during that read still waits for the join. A tab that is not
-// followed leaves `new_tab` to the next tab of the call. A download of the new tab that
-// starts during the decision waits for it in downloads.ts (#334).
+// followed leaves `new_tab` to the next tab of the call. A download of the origin of the
+// target that starts during the decision waits for it in downloads.ts (#334).
 export function handleNavigationTarget(
   details: chrome.webNavigation.WebNavigationSourceCallbackDetails,
 ): void {

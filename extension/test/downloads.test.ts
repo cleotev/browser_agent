@@ -444,15 +444,23 @@ const BLANK_PATH = "/Users/me/Downloads/report-blank.txt";
 // the J2 record has onCreated 41 ms after the click. The click tab is attached and no session
 // gets Page.downloadWillBegin (J2, `blank`), so only the new tab can be the source (spec 17.4,
 // Downloads, items 2 and 12).
-async function blankClick(env: Env) {
+async function clickBlank(env: Env) {
   await attach(env, TAB);
   env.hold();
   env.port.deliver(request("click", "act", actType()));
   await flush();
-  const newTab = env.chrome.openFrom(TAB, { url: BLANK_URL });
+  return env.chrome.openFrom(TAB, { url: BLANK_URL });
+}
+
+function startBlank(env: Env) {
   const id = start(env, { url: BLANK_URL, finalUrl: BLANK_URL });
   env.chrome.downloads.items.get(id).filename = BLANK_PATH; // Chrome has the path at the pause (J1).
-  return { newTab, id };
+  return id;
+}
+
+async function blankClick(env: Env) {
+  const newTab = await clickBlank(env);
+  return { newTab, id: startBlank(env) };
 }
 
 // The group step of the join of a new tab waits for the gate, so its follow decision runs.
@@ -528,11 +536,7 @@ test("#334 a download of another origin does not wait for a follow decision that
   await own(env, CLIENT, SECOND_TAB, OTHER_PAGE); // No debugger link: the fallback signal.
   assert.equal((await send(env, "act", actType(SECOND_TAB))).ok, true);
   const gate = gateJoin(env);
-  await attach(env, TAB);
-  env.hold();
-  env.port.deliver(request("click", "act", actType()));
-  await flush();
-  const newTab = env.chrome.openFrom(TAB, { url: BLANK_URL });
+  const newTab = await clickBlank(env);
   await flush();
 
   const id = start(env, { url: OTHER_FILE, finalUrl: OTHER_FILE, referrer: OTHER_PAGE });
@@ -552,20 +556,13 @@ test("#334 a new tab whose join a normal window refuses is no source: its downlo
     await t.test(closes ? "the tab closes after the refusal, and its download starts then" : "the download starts during the decision, and the tab stays open", async (t) => {
       const env = await bootDownloads(t);
       env.chrome.tabs.failNext("group", GROUP_REFUSED); // The new group of the client.
-      let newTab: number;
+      const newTab = await clickBlank(env);
       if (closes) {
-        await attach(env, TAB);
-        env.hold();
-        env.port.deliver(request("click", "act", actType()));
-        await flush();
-        newTab = env.chrome.openFrom(TAB, { url: BLANK_URL });
         await settle();
         env.chrome.closeTab(newTab);
         await flush();
-        start(env, { url: BLANK_URL, finalUrl: BLANK_URL });
-      } else {
-        ({ newTab } = await blankClick(env));
       }
+      startBlank(env);
       await settle();
       await tick(env, JOIN_MS);
       await settle();
