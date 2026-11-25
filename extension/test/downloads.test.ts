@@ -47,6 +47,7 @@ import {
   TAB,
 } from "./prompt_kit.ts";
 import { FakeDocument, find, textsOf } from "./fake_dom.ts";
+import { TREE } from "./ax_trees.ts";
 
 const PAGE = "http://127.0.0.1:8765/m22/download.html";
 const FILE_URL = "http://127.0.0.1:8765/download?name=report-attachment.txt";
@@ -705,6 +706,43 @@ test("R1 tab_open with a url whose load becomes a download: ok with the tab_id a
   assert.deepEqual({ ...response.prompt, id: undefined }, { ...DOWNLOAD, id: undefined });
   assert.deepEqual(response.cdp, [...FIRST_ATTACH, ...LOAD_READS]);
   assert.deepEqual(pending(env), []);
+});
+
+test("#333 a download after the quiet limit of the wait after the load of tab_open is no claim: the response has no prompt, and download_pending goes out after it", async (t) => {
+  const env = await bootWorker(t, { clock: true });
+  await sayHello(env, "hermes");
+  env.port.deliver(request("open", "tab_open", { url: PAGE }));
+  await flush();
+  const tabId = [...env.chrome.tabs.state.keys()].at(-1) as number;
+  // The reads of the quiet wait get no reply, as while a navigation of the page waits for its
+  // server (spec 17.4, Downloads, item 11).
+  const gate = Promise.withResolvers<void>();
+  env.chrome.debugger.results.set(TREE, () => gate.promise.then(() => ({ nodes: [] })));
+  env.chrome.finishLoad(tabId, { title: "LBA m22 download" });
+  await flush();
+  await tick(env, 3_000); // Past the quiet limit of 1,500 ms.
+  assert.equal(answered(env, "open"), false);
+
+  willBegin(env, tabId);
+  const id = start(env);
+  await settle();
+  assert.deepEqual(env.chrome.downloads.calls("pause"), [id]);
+  const [record] = downloadRecords(env);
+  assert.ok(record, "the download is held and asked about");
+  assert.deepEqual(pending(env), [], "no event before the response");
+
+  gate.resolve();
+  await settle();
+  const response = responseTo(env.port, "open");
+  assert.equal(response.ok, true, JSON.stringify(response.error));
+  assert.equal(response.result.tab_id, tabId);
+  assert.equal("prompt" in response, false);
+  assert.deepEqual(pending(env), [pendingEvent(tabId)]);
+  assert.ok(env.port.posted.indexOf(response) < env.port.posted.indexOf(pending(env)[0]));
+
+  await answer(env, record.id, "decline");
+  await settle();
+  assert.deepEqual(done(env), [doneEvent(tabId, "declined")]);
 });
 
 // --- Stop, client_gone, a closed tab, a gone item, a replaced tab, a worker start, a port loss

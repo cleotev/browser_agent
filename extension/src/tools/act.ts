@@ -28,7 +28,7 @@ import type { ItemState, ProtocolError } from "../proto.js";
 import type { QuietResult } from "../quiet.js";
 import type { TargetNode } from "../target.js";
 import { nodeKey } from "../target.js";
-import { quietLimit, quietMark, quietWait, runSteps, withDialog } from "../quiet.js";
+import { closingWait, quietMark, runSteps, withDialog } from "../quiet.js";
 import { checkSites, isPasswordKey, maskedRecord, noSecretError, passwordKeyError, readMask, takeAttempt, takeSecret } from "../secrets.js";
 import { markSecretTyped, maskNode } from "../tab_safety.js";
 import type { Shot } from "../tab_state.js";
@@ -263,7 +263,7 @@ export async function actOn(
   call: ToolCall,
   steps: () => Promise<ActMethod | void>,
 ): Promise<ActBody> {
-  const { quiet, method } = await runSteps(session, call, steps);
+  const { quiet, method } = await runSteps(session, call, steps, { ends: true });
   return actResult(call, call.args.tab_id as number, quiet, method);
 }
 
@@ -771,7 +771,7 @@ const answerDialog: ActStep = async (session, call) => {
   // A page can open the next dialog before the reply of its input comes. A failure of
   // the reply belongs to the act that sent it, and a detach meets the quiet wait too.
   const raced = await raceDialog(tabId, Promise.resolve(reply).catch(() => undefined));
-  const quiet = "dialog" in raced ? withDialog(tabId, raced.dialog) : await quietWait(session, tabId, quietLimit(call), mark);
+  const quiet = "dialog" in raced ? withDialog(tabId, raced.dialog) : await closingWait(session, call, tabId, { mark, cut: true });
   return actResult(call, tabId, quiet);
 };
 

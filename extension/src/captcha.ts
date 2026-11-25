@@ -16,7 +16,7 @@ import { isMarked } from "./dialog.js";
 import type { ToolCall } from "./dispatch.js";
 import { text } from "./dispatch.js";
 import { startHandover } from "./handover.js";
-import { quietLimit, quietWait } from "./quiet.js";
+import { closingWait } from "./quiet.js";
 import { stateOf } from "./tab_state.js";
 import type { UnitTree } from "./tree.js";
 import { tableOf } from "./tree.js";
@@ -107,9 +107,10 @@ export async function checkCaptcha(tabId: number, client: string): Promise<void>
 // CAPTCHA, item 6): the quiet wait with the quiet_ms of the call and no focus emulation,
 // whose last read is the stored tree, then the check. A dialog, or the mark of a dialog that
 // Chrome did not report (spec 17.3, Dialogs, items 7 and 9), ends it with no read, and then
-// no check runs.
+// no check runs. The wait ends the call, so the result is decided at the end of its limit
+// (closingWait; spec 17.4, Downloads, item 11).
 export async function checkLoad(session: CdpSession, call: ToolCall, tabId: number): Promise<void> {
   if (isMarked(tabId)) return;
-  const quiet = await quietWait(session, tabId, quietLimit(call));
+  const quiet = await closingWait(session, call, tabId);
   if (quiet.dialog === undefined) await checkCaptcha(tabId, call.client);
 }

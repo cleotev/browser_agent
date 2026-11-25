@@ -5219,3 +5219,164 @@ test("an act with page_changed false runs no CAPTCHA check, also with a widget i
   assert.deepEqual(captchaEvents(run), []);
   assert.equal(safetyState(run), "agent");
 });
+
+// --- A download after the result of an act is decided (#333; spec 17.4, Downloads, item 11).
+// The G1 and G2 runs of 2026-11-25: a click on a link whose server waits 3 to 8 s and then
+// sends an attachment. Chrome gives no reply to a tree read or to focus emulation of the tab
+// until that navigation ends (from general knowledge; the act of the run stayed open for the
+// whole wait), and the navigation then becomes a download.
+
+const QUIET_MS = 1_500;
+const LINK_URL = "http://127.0.0.1:8765/redirect?delay=8s&to=%2Fdownload%3Fname%3Dreport-redirect.txt";
+const FILE_URL = "http://127.0.0.1:8765/download?name=report-redirect.txt";
+
+// The worker on the fake clock, with the client known for the prompt. From the release of a
+// click, the replies of the tree read and of focus emulation of TAB wait for `end`, and with
+// `loading` the tab shows the load of the link, as Chrome does for a navigation that waits for
+// its server. `download` is the start of the download that the navigation becomes: the event of
+// the top session, then onCreated (the J2 order). `end` is the end of the navigation: the tab is
+// complete on its page again, and the held replies come.
+async function bootHeld(t: TestContext, { loading = true } = {}) {
+  let held: Promise<void> = Promise.resolve();
+  let open = () => {};
+  const run: Run = await bootAct(t, basePage(), {
+    clock: true,
+    page: {
+      onMouse: ({ type }) => {
+        if (type !== "mouseReleased") return;
+        held = new Promise((resolve) => {
+          open = resolve;
+        });
+        if (loading) run.chrome.tabs.state.set(TAB, { ...run.chrome.tabs.state.get(TAB), status: "loading", pendingUrl: LINK_URL });
+      },
+    },
+  });
+  for (const method of [TREE, FOCUS]) {
+    const reply = run.chrome.debugger.results.get(method);
+    run.chrome.debugger.results.set(method, async (target: unknown, params: unknown) => {
+      await held;
+      return typeof reply === "function" ? reply(target, params) : reply;
+    });
+  }
+  await sayHello(run, "hermes");
+  await read(run);
+  const download = async () => {
+    run.chrome.debugger.emit(TAB, "Page.downloadWillBegin", { frameId: "MAIN", guid: "g-1", url: FILE_URL, suggestedFilename: "report-redirect.txt" });
+    const id = run.chrome.downloads.start({ url: FILE_URL, finalUrl: FILE_URL, referrer: PAGE_URL });
+    await settled();
+    return id;
+  };
+  const end = async () => {
+    const { pendingUrl: _, ...tab } = run.chrome.tabs.state.get(TAB);
+    run.chrome.tabs.state.set(TAB, { ...tab, status: "complete" });
+    open();
+    await settled();
+  };
+  return Object.assign(run, { download, end });
+}
+
+// The flushes until a hold has its prompt: the store chain, the router chain, and a window.
+async function settled() {
+  for (let round = 0; round < 4; round++) await flush();
+}
+
+const downloadPending = (run: Run) => eventsNamed(run.port, "download_pending");
+const downloadDone = (run: Run) => eventsNamed(run.port, "download_done");
+const downloadRecord = (run: Run) => records(run).find(({ kind }: any) => kind === "download");
+const pendingOf = { v: PROTOCOL_VERSION, type: "event", name: "download_pending", tab_id: TAB, client: CLIENT };
+const declinedOf = { ...pendingOf, name: "download_done", answer: "declined" };
+
+test("#333 a click whose navigation waits 3 s or 8 s for its server answers at its quiet limit with no prompt, and the download that the navigation becomes goes out as download_pending after the response", async (t) => {
+  for (const delay of [3_000, 8_000]) {
+    await t.test(`the download ${delay} ms after the click`, async (t) => {
+      const run = await bootHeld(t);
+      deliver(run, "click", { action: "click", ref: "e1", quiet_ms: QUIET_MS });
+      await flush();
+      const response = await answerOf(run, "click");
+
+      assert.equal(response.ok, true, JSON.stringify(response.error));
+      assert.equal("prompt" in response, false);
+      assert.deepEqual(response.result.result, { ok: true, page_changed: false, generation: 1 }, "no read: the stored tree stays");
+      const waited = run.clock.now - presses(run).at(-1)!.at;
+      assert.ok(waited <= QUIET_MS + 50, `the act answers at its quiet limit, ${waited} ms after the release`);
+      assert.deepEqual(
+        sent(run, FOCUS).map(({ params }) => params),
+        [{ enabled: true }, { enabled: false }],
+        "focus emulation off goes out, and the act does not wait for its reply",
+      );
+
+      await jump(run, delay - run.clock.now);
+      const id = await run.download();
+      await run.end();
+
+      assert.deepEqual(run.chrome.downloads.calls("pause"), [id]);
+      const record = downloadRecord(run);
+      assert.ok(record, "the download prompt is open");
+      assert.deepEqual(downloadPending(run), [pendingOf]);
+      assert.ok(run.port.posted.indexOf(response) < run.port.posted.indexOf(downloadPending(run)[0]));
+
+      await answer(run, record.id, "decline");
+      await settled();
+      assert.deepEqual(run.chrome.downloads.calls("cancel"), [id]);
+      assert.deepEqual(downloadDone(run), [declinedOf]);
+    });
+  }
+});
+
+test("#333 a download inside the quiet limit of a click whose read Chrome holds still ends the act with the download prompt", async (t) => {
+  const run = await bootHeld(t);
+  deliver(run, "click", { action: "click", ref: "e1", quiet_ms: QUIET_MS });
+  await flush();
+  await advance(run, 1_000);
+  assert.equal(answered(run, "click"), false);
+
+  await run.download();
+  await run.end();
+  const response = await answerOf(run, "click");
+
+  assert.equal(response.ok, true, JSON.stringify(response.error));
+  assert.equal(response.prompt.kind, "download");
+  assert.deepEqual(response.prompt.rules, ["download"]);
+  assert.deepEqual(downloadPending(run), [], "the response carries the download");
+});
+
+test("#333 a download after the quiet limit of an act that is still open is no claim: the response has no prompt, and download_pending and download_done go out after it", async (t) => {
+  for (const first of [false, true]) {
+    await t.test(first ? "with the answer before the response" : "with the answer after the response", async (t) => {
+      // The tab does not load, so the act waits for its first read (spec 17.3, Refs, item 9).
+      const run = await bootHeld(t, { loading: false });
+      deliver(run, "click", { action: "click", ref: "e1", quiet_ms: QUIET_MS });
+      await flush();
+      await advance(run, 3_000);
+      assert.equal(answered(run, "click"), false, "the first read has no reply yet");
+
+      const id = await run.download();
+      const record = downloadRecord(run);
+      assert.ok(record, "the download is held and asked about");
+      assert.deepEqual(run.chrome.downloads.calls("pause"), [id]);
+      if (first) {
+        await answer(run, record.id, "decline");
+        await settled();
+      }
+      assert.deepEqual([...downloadPending(run), ...downloadDone(run)], [], "no event before the response");
+
+      await run.end();
+      const response = await answerOf(run, "click");
+      await settled();
+
+      assert.equal(response.ok, true, JSON.stringify(response.error));
+      assert.equal("prompt" in response, false, "the response does not carry the download");
+      assert.deepEqual(downloadPending(run), [pendingOf]);
+      const at = (frame: object) => run.port.posted.indexOf(frame);
+      assert.ok(at(response) < at(downloadPending(run)[0]));
+      if (!first) {
+        assert.deepEqual(downloadDone(run), []);
+        await answer(run, record.id, "decline");
+        await settled();
+      }
+      assert.deepEqual(downloadDone(run), [declinedOf]);
+      assert.ok(at(downloadPending(run)[0]) < at(downloadDone(run)[0]));
+      assert.deepEqual(run.chrome.downloads.calls("cancel"), [id]);
+    });
+  }
+});
