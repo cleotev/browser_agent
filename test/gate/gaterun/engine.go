@@ -46,6 +46,7 @@ type engine struct {
 	bin    string // The folder of the gate tools, as an absolute path.
 	stdout io.Writer
 	launch *launcher
+	acts   chromeActs // The acts on a Chrome: the engine itself, or the recorder of a test.
 
 	out     string   // LBA_GATE_OUT.
 	m22     string   // <out>/m22.
@@ -104,6 +105,7 @@ func runLive(o runOptions, t *Table, stdout io.Writer) int {
 		launch: newLauncher(filepath.Join(bin, "lba")),
 		homes:  map[string]*home{}, servers: map[*exec.Cmd]bool{}, nextHome: 2, version: "-",
 	}
+	e.acts = e
 	e.ctx, e.cancel = context.WithCancel(context.Background())
 	defer e.cancel()
 	return e.run()
@@ -365,7 +367,7 @@ func (e *engine) cleanup() {
 	e.stopServers()
 	for _, h := range e.order {
 		if h.chrome() && !h.gone {
-			_, _ = e.scratch(h, "stop")
+			_ = e.acts.stopChrome(h)
 		}
 	}
 }

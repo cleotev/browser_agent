@@ -37,6 +37,20 @@ type home struct {
 	id   string // The id of the extension.
 	tap  bool
 	gone bool // scratch stop --pass ran, so the folders are gone.
+	// unpaired: the home has no pairing yet, so the first start of its row pairs it
+	// (firstRuns). Only the home of a row with profile_seed false has it.
+	unpaired bool
+}
+
+// chromeActs are the acts on the scratch Chrome of a home: its start and its stop,
+// the wait for its host link, the pairing, and the seed. The engine is the one of a
+// live run. A test puts a recorder in its place, to see the order of the starts.
+type chromeActs interface {
+	startChrome(h *home, profile string, u *ui) error
+	waitReady(h *home, flags []string, errFile string) error
+	pair(h *home, profile string, u *ui, errFile string) error
+	seedSites(h *home, profile string, u *ui, errFile string) error
+	stopChrome(h *home) error
 }
 
 // chrome reports whether the home can run a Chrome.
@@ -75,7 +89,8 @@ func parseExports(out string) (map[string]string, error) {
 
 // ensureHome returns the home with this key, and makes it ready first if the run does
 // not have it yet. tap gives it the tap copy of the extension. noSeed adds --no-seed
-// to its setup. profiles are the profiles that its rows use.
+// to its setup and leaves the pairing to the first start of its row (firstRuns).
+// profiles are the profiles that its rows use.
 func (e *engine) ensureHome(key string, tap, noSeed bool, profiles []string) (*home, error) {
 	if h, ok := e.homes[key]; ok {
 		return h, nil
@@ -113,7 +128,7 @@ func (e *engine) ensureHome(key string, tap, noSeed bool, profiles []string) (*h
 	}
 	if err := e.setupHome(h, noSeed, profiles); err != nil {
 		// A home that is not ready must not serve a later row.
-		_, _ = e.scratch(h, "stop")
+		_ = e.acts.stopChrome(h)
 		delete(e.homes, key)
 		return nil, err
 	}
@@ -181,7 +196,21 @@ func (e *engine) setupHome(h *home, noSeed bool, profiles []string) error {
 		}
 	}
 
-	// 7. The first run of each profile: the pairing and the seed.
+	// 7. The first run of each profile.
+	return e.firstRuns(h, noSeed, profiles)
+}
+
+// firstRuns is the first run of each profile of a new home: the pairing and the
+// seed. A home with noSeed gets no Chrome start here. It is the home of one row,
+// with one profile, and on Chrome 158 only the first normal start of a home shows the
+// bar of the session restore, which holds the debugger bar back (spec 12.1, items 3
+// and 6). So the first start of that row pairs the home (rowRun.startChrome), as
+// CC4-noseed of test/acceptance/m2/cc4.sh does.
+func (e *engine) firstRuns(h *home, noSeed bool, profiles []string) error {
+	if noSeed {
+		h.unpaired = true
+		return nil
+	}
 	for _, profile := range profiles {
 		if err := e.firstRun(h, profile); err != nil {
 			return err
@@ -254,26 +283,56 @@ func (e *engine) newUI(h *home) *ui {
 	return &ui{bin: e.bin, log: e.logWriter(), realBefore: h.realBefore(), extID: h.id}
 }
 
+// waitReady is the ready loop on a home: it waits for the host link.
+func (e *engine) waitReady(h *home, flags []string, errFile string) error {
+	return e.launch.ready(e.envOf(h), flags, errFile)
+}
+
+// stopChrome stops the scratch Chrome of a home with scratch stop, which keeps the
+// home.
+func (e *engine) stopChrome(h *home) error {
+	_, err := e.scratch(h, "stop")
+	return err
+}
+
 // firstRun is the first normal start of one profile of a home: the pairing, and then
 // the seed. It stops its Chrome in each case.
 func (e *engine) firstRun(h *home, profile string) error {
 	u := e.newUI(h)
+	if err := e.acts.startChrome(h, profile, u); err != nil {
+		return prereq("%v", err)
+	}
+	defer func() { _ = e.acts.stopChrome(h) }()
+	return e.pairHome(h, profile, u, true)
+}
+
+// pairHome pairs the browser of one profile of a home that has no record yet, on a
+// Chrome that runs, and then runs the seed if seed is true. The first start of a row
+// on an unpaired home seeds only for a row that needs it.
+func (e *engine) pairHome(h *home, profile string, u *ui, seed bool) error {
 	errFile := filepath.Join(e.m22, "setup-"+h.fileKey()+".err")
-	if err := e.startChrome(h, profile, u); err != nil {
-		return prereq("%v", err)
-	}
-	defer func() { _, _ = e.scratch(h, "stop") }()
-	env := e.envOf(h)
 	// The home has no record yet, so this ready loop names no profile (cc1_bind).
-	if err := e.launch.ready(env, nil, errFile); err != nil {
+	if err := e.acts.waitReady(h, nil, errFile); err != nil {
 		return prereq("%v", err)
 	}
-	if err := e.pair(h, profile, u, errFile); err != nil {
+	if err := e.acts.pair(h, profile, u, errFile); err != nil {
 		e.failShot(u, "pair-"+h.fileKey())
 		return prereq("pairing of the profile %s: %v", profile, err)
 	}
+	if !seed {
+		return nil
+	}
+	if err := e.acts.seedSites(h, profile, u, errFile); err != nil {
+		e.failShot(u, "seed-"+h.fileKey())
+		return &stageError{"seed", err}
+	}
+	return nil
+}
+
+// seedSites runs the seed step on the Chrome of one profile of a home.
+func (e *engine) seedSites(h *home, profile string, u *ui, errFile string) error {
 	s := &seeder{
-		launch: e.launch, env: env, flags: []string{"--profile", profile},
+		launch: e.launch, env: e.envOf(h), flags: []string{"--profile", profile},
 		ui: u, out: e.stdout, errFile: errFile,
 	}
 	switch {
@@ -282,11 +341,7 @@ func (e *engine) firstRun(h *home, profile string) error {
 	case profile != defaultProfile:
 		s.suffix = " [profile " + profile + "]"
 	}
-	if err := s.run(seedTargets(e.port, nil)); err != nil {
-		e.failShot(u, "seed-"+h.fileKey())
-		return &stageError{"seed", err}
-	}
-	return nil
+	return s.run(seedTargets(e.port, nil))
 }
 
 // failShot keeps what uidrive sees when a step before the rows failed. It is best
