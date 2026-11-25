@@ -1049,7 +1049,7 @@ test("R17 D20 a followed popup with no group stays in the set after a replace: a
   const { chrome } = env;
   chrome.tabs.state.set(POPUP_TAB, { groupId: NO_GROUP, windowId: POPUP_WINDOW });
   chrome.tabs.failNext("group", GROUP_REFUSED);
-  assert.equal(await env.mods.group.followTab(CLIENT, POPUP_TAB, POPUP_URL), true);
+  assert.equal(await env.mods.group.followTab(CLIENT, POPUP_TAB, POPUP_URL), "joined");
 
   const added = chrome.discardTab(POPUP_TAB);
   await flush();

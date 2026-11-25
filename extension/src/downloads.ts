@@ -4,8 +4,10 @@
 // its url or finalUrl within JOIN_MS, in either order, and two tabs with the same url go by the
 // referrer of the item (#283). An agent tab with no debugger link gets the fallback signal: the
 // referrer or the url of the item has the origin of the tab, and a call of the tab is open or
-// ended, or the tab joined its set, within FALLBACK_MS (ruling R16). A download with no signal
-// is the person's: no chrome.downloads method, no prompt, and no event.
+// ended, or the tab joined its set, within FALLBACK_MS (ruling R16). It reads the sets only
+// after the follow decisions of the origin of the item that run, so the new tab of a
+// target=_blank download counts while it still joins its set (#334). A download with no
+// signal is the person's: no chrome.downloads method, no prompt, and no event.
 //
 // A held download is paused in onCreated and asked about with a `download` prompt that openFor
 // opens. The prompt names the file by the name of the event, else by the local path, which
@@ -51,6 +53,8 @@ import {
 export const JOIN_MS = 2_000;
 // The window of the fallback signal (D37, R16).
 export const FALLBACK_MS = 10_000;
+// How long the fallback signal waits for the follow decisions that run (#334).
+export const FOLLOW_WAIT_MS = 1_000;
 // How long navigate waits for the hold after a reply with net::ERR_ABORTED (ruling R1,
 // #283): the J2 record had onCreated 1 ms after the reply. A 204 pays it before navigate_failed.
 export const DOWNLOAD_WAIT_MS = 1_000;
@@ -90,6 +94,13 @@ interface Follow {
 let begun: Begun[] = [];
 let unjoined: { item: Item; at: number }[] = [];
 const follows = new Map<number, Follow>();
+// The follow decisions of new tabs that run, with the url of the navigation target, by tab id
+// (noteDeciding).
+interface Deciding {
+  url: string;
+  decided: Promise<unknown>;
+}
+const deciding = new Map<number, Deciding>();
 // The local path that onChanged gave each item, by download id, for a prompt that opens after
 // it (#321). An entry stays FALLBACK_MS, more than an item waits for its event (JOIN_MS) and
 // for its hold before the prompt opens.
@@ -600,11 +611,24 @@ async function pickEvent(item: Item, events: Begun[], now: number): Promise<Begu
   return events[0];
 }
 
+// The follow decisions that run for a new tab whose target has the origin of the item end
+// first, FOLLOW_WAIT_MS at most (spec 17.4, Downloads, item 12; #334). Chrome starts the
+// download of a target=_blank link while its new tab joins its set, and the tab is open until
+// the download starts, so a read in that time finds the tab in no set and not gone. After its
+// decision the tab is in its set, or it closed with its follow noted, or it is not followed,
+// and the rules below decide. A decision of another origin cannot name the item, so the item
+// does not wait for it.
+async function followsDecided(item: Item): Promise<void> {
+  const fits = [...deciding.values()].filter(({ url }) => originFits(item, url)).map(({ decided }) => decided);
+  if (fits.length > 0) await withinLimit(Promise.allSettled(fits), FOLLOW_WAIT_MS);
+}
+
 // The fallback signal (R16): an agent tab with no debugger link whose origin fits and whose
 // call or join is recent, and a followed tab that closed in the window, as the new tab of a
 // target=_blank download (the J2 record: Chrome closes it at once, and no session gets the
 // event). The tab of the most recent call or join wins.
 async function fallbackSource(item: Item, now: number): Promise<Source | null> {
+  await followsDecided(item);
   const sets = await getTabSets();
   const inSet = new Set(Object.values(sets).flat());
   const found: { source: Source; at: number }[] = [];
@@ -688,6 +712,24 @@ export function noteFollow(tabId: number, client: string, url: string): void {
   const now = Date.now();
   prune(now); // So the map holds only the follows of the window, also with no download.
   follows.set(tabId, { client, url, at: now });
+}
+
+// new_tab.ts: a noted tab that its decision left open in no set, as after a refused group,
+// is not followed, so its later close makes it no source (spec 17.4, Downloads, item 12).
+export function dropFollow(tabId: number): void {
+  follows.delete(tabId);
+}
+
+// new_tab.ts: the follow decision of a new tab starts, in the turn of its navigation target
+// `url`, so a download of that origin that starts before the decision ends waits for it
+// (followsDecided). The entry goes when the decision settles.
+export function noteDeciding(tabId: number, url: string, decided: Promise<unknown>): void {
+  const entry = { url, decided };
+  deciding.set(tabId, entry);
+  const end = (): void => {
+    if (deciding.get(tabId) === entry) deciding.delete(tabId);
+  };
+  decided.then(end, end);
 }
 
 // --- The kind

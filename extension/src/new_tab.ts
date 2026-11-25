@@ -13,7 +13,7 @@
 import { tabGone } from "./cdp_errors.js";
 import type { ToolCall } from "./dispatch.js";
 import { lastActionEnd, openActions } from "./dispatch.js";
-import { noteFollow } from "./downloads.js";
+import { dropFollow, noteDeciding, noteFollow } from "./downloads.js";
 import { followTab, stripCall, ungroupStray } from "./group.js";
 import { blockOf } from "./lists.js";
 import { ownerOf } from "./store.js";
@@ -72,14 +72,18 @@ async function decide(tabId: number, source: number, url: string): Promise<numbe
     return null;
   }
   // Before the join, because the new tab of a target=_blank download closes at once, and its
-  // download still needs this source (spec 17.4, Downloads, item 2; ruling R16).
+  // download still needs this source (spec 17.4, Downloads, item 2; ruling R16). A tab that
+  // stays open in no set loses the note, so its later close makes it no source (item 12).
   noteFollow(tabId, client, url);
-  return (await followTab(client, tabId, url)) ? tabId : null;
+  const end = await followTab(client, tabId, url);
+  if (end === "not_followed") dropFollow(tabId);
+  return end === "joined" ? tabId : null;
 }
 
 // The open acts and navigates are read in the turn of the event, before the owner read,
 // so a call that answers during that read still waits for the join. A tab that is not
-// followed leaves `new_tab` to the next tab of the call.
+// followed leaves `new_tab` to the next tab of the call. A download of the origin of the
+// target that starts during the decision waits for it in downloads.ts (#334).
 export function handleNavigationTarget(
   details: chrome.webNavigation.WebNavigationSourceCallbackDetails,
 ): void {
@@ -93,6 +97,7 @@ export function handleNavigationTarget(
         return null;
       })
     : Promise.resolve(null);
+  if (follows) noteDeciding(tabId, url, joined);
   decisionOf(tabId).settle(joined);
   for (const call of calls) {
     const before = newTabs.get(call);
