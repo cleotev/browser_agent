@@ -196,6 +196,8 @@
       "expect": {"has": {"page": {"title": "LBA m22 frame-top", "items": [{"role": "button", "name": "Add one"}, {"role": "button", "name": "Frame add one"}]}}}},
      {"kind": "ui", "do": "click", "in": "panel", "name": "Allow once"},
      {"kind": "wait", "for": "call", "as": "reread"},
+     {"kind": "wait", "for": "control", "in": "panel", "name": "Allow once", "gone": true, "timeout": "10s"},
+     {"kind": "check", "what": "ax", "in": "panel", "lacks": "in a frame of"},
      {"kind": "save", "name": "frame_add", "from": "reread", "path": "page.items.1.ref"},
      {"kind": "call", "client": "a", "tool": "act", "args": {"tab_id": "$tab_id", "action": "click", "ref": "$frame_add"}, "as": "again", "no_wait": true,
       "expect": {"code": "site_not_allowed", "source": "user"}},
