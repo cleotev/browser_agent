@@ -83,7 +83,8 @@ func (rr *rowRun) run() string {
 }
 
 // start makes the row ready for its first step: the home, the marks, the second
-// server, the files, the Chrome, and the clients.
+// server, the files, the Chrome, and the clients. On an unpaired home the Chrome comes
+// first, with the pairing, and then the rest in that order.
 func (rr *rowRun) start() error {
 	e, r := rr.e, rr.row
 	c := r.Chrome
@@ -110,8 +111,22 @@ func (rr *rowRun) start() error {
 		rr.h = h
 	}
 
-	// The marks come after the home is ready, so the seed of a new home is not in
-	// the scope of the row.
+	if !c.Off {
+		rr.ui = e.newUI(rr.h)
+		for _, key := range r.clientKeys() {
+			rr.ui.clients = append(rr.ui.clients, r.Clients[key].Name)
+		}
+		// An unpaired home is ready only after the first start of the row pairs it
+		// (firstRuns), so that start comes before the marks and the files.
+		if rr.h.unpaired {
+			if err := rr.startChrome(); err != nil {
+				return err
+			}
+		}
+	}
+
+	// The marks come after the home is ready, so the pairing and the seed of a new
+	// home are not in the scope of the row.
 	rr.marks = marks{audit: fileSize(rr.h.auditFile()), server: fileSize(rr.serverLog())}
 
 	freshPort := 0
@@ -133,11 +148,7 @@ func (rr *rowRun) start() error {
 		}
 	}
 
-	if !c.Off {
-		rr.ui = e.newUI(rr.h)
-		for _, key := range r.clientKeys() {
-			rr.ui.clients = append(rr.ui.clients, r.Clients[key].Name)
-		}
+	if !c.Off && !rr.scratch {
 		if err := rr.startChrome(); err != nil {
 			return err
 		}
@@ -159,14 +170,23 @@ func (rr *rowRun) start() error {
 	return nil
 }
 
-// startChrome starts the scratch Chrome of the row and waits for its host link.
+// startChrome starts the scratch Chrome of the row and waits for its host link. On an
+// unpaired home this is the first normal start of the home: it pairs the browser
+// first, and it runs the seed only when the row names a host of the page server.
 func (rr *rowRun) startChrome() error {
+	e, h := rr.e, rr.h
 	rr.scratch = true
 	profile := rr.row.Chrome.Profile
-	if err := rr.e.startChrome(rr.h, profile, rr.ui); err != nil {
+	if err := e.acts.startChrome(h, profile, rr.ui); err != nil {
 		return err
 	}
-	return rr.e.launch.ready(rr.e.envOf(rr.h), []string{"--profile", profile}, filepath.Join(rr.dir, "ready.err"))
+	if h.unpaired {
+		if err := e.pairHome(h, profile, rr.ui, usesServer(rr.row)); err != nil {
+			return fmt.Errorf("the pairing in the first start of the row: %w", err)
+		}
+		h.unpaired = false
+	}
+	return e.acts.waitReady(h, []string{"--profile", profile}, filepath.Join(rr.dir, "ready.err"))
 }
 
 // startClient starts the daemon of one client and keeps its initialize result.
@@ -217,7 +237,7 @@ func (rr *rowRun) finish(failed bool) error {
 	var stopErr error
 	if rr.scratch {
 		// A failed row always stops its Chrome, so the next row starts clean.
-		_, stopErr = e.scratch(rr.h, "stop")
+		stopErr = e.acts.stopChrome(rr.h)
 	}
 	if rr.h == nil {
 		return stopErr
