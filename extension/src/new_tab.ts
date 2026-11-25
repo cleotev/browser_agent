@@ -10,9 +10,12 @@
 // tab can take the front, as for a person, and LBA does not switch back (D46). A tab that
 // Chrome put in an agent group and that the rule does not take leaves that group (#227).
 
+import { tabGone } from "./cdp_errors.js";
 import type { ToolCall } from "./dispatch.js";
 import { lastActionEnd, openActions } from "./dispatch.js";
-import { followTab, ungroupStray } from "./group.js";
+import { dropFollow, noteDeciding, noteFollow } from "./downloads.js";
+import { followTab, stripCall, ungroupStray } from "./group.js";
+import { blockOf } from "./lists.js";
 import { ownerOf } from "./store.js";
 
 export const FOLLOW_MS = 10_000;
@@ -56,15 +59,31 @@ function decisionOf(tabId: number): Decision {
   return decision;
 }
 
+// A first URL on a block list (spec 17.4, Policy files and block lists, item 11; ruling R13):
+// the tab is not followed, and it closes. A tab joins its set only after this event and a
+// storage read, so the session rules do not hold its first request (Recorded limits, item 2).
 async function decide(tabId: number, source: number, url: string): Promise<number | null> {
   const client = await ownerOf(source);
   if (client === null) return null;
-  return (await followTab(client, tabId, url)) ? tabId : null;
+  if (blockOf(url) !== null) {
+    await stripCall(() => chrome.tabs.remove(tabId)).catch((thrown: unknown) => {
+      if (!tabGone(thrown)) console.error(thrown); // The page can close its tab first.
+    });
+    return null;
+  }
+  // Before the join, because the new tab of a target=_blank download closes at once, and its
+  // download still needs this source (spec 17.4, Downloads, item 2; ruling R16). A tab that
+  // stays open in no set loses the note, so its later close makes it no source (item 12).
+  noteFollow(tabId, client, url);
+  const end = await followTab(client, tabId, url);
+  if (end === "not_followed") dropFollow(tabId);
+  return end === "joined" ? tabId : null;
 }
 
 // The open acts and navigates are read in the turn of the event, before the owner read,
 // so a call that answers during that read still waits for the join. A tab that is not
-// followed leaves `new_tab` to the next tab of the call.
+// followed leaves `new_tab` to the next tab of the call. A download of the origin of the
+// target that starts during the decision waits for it in downloads.ts (#334).
 export function handleNavigationTarget(
   details: chrome.webNavigation.WebNavigationSourceCallbackDetails,
 ): void {
@@ -78,6 +97,7 @@ export function handleNavigationTarget(
         return null;
       })
     : Promise.resolve(null);
+  if (follows) noteDeciding(tabId, url, joined);
   decisionOf(tabId).settle(joined);
   for (const call of calls) {
     const before = newTabs.get(call);

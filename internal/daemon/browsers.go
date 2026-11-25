@@ -44,7 +44,7 @@ type link struct {
 	mismatch      *proto.Error
 	unanswered    int // Ticks since the last ping answer.
 	pingN         uint64
-	pending       map[string]chan outcome // By request id. nil after close.
+	pending       map[string]pendingReq // By request id. nil after close.
 }
 
 // Browser is one connected browser. The pairing fields are "" and Paired is false
@@ -80,7 +80,7 @@ func (d *Daemon) addLink(conn transport.Link) {
 		pingPrefix: "ping-" + strconv.FormatUint(d.seq, 10) + "-",
 		queue:      make(chan sealed, linkQueue),
 		done:       make(chan struct{}),
-		pending:    make(map[string]chan outcome),
+		pending:    make(map[string]pendingReq),
 	}
 	d.links = append(d.links, l)
 	d.broadcastLocked()
@@ -92,7 +92,10 @@ func (d *Daemon) addLink(conn transport.Link) {
 
 // closeLink ends l. It runs only on the read goroutine, so it runs once. The table
 // changes before any waiter wakes, so a client that gets no_browser and calls at
-// once also gets no_browser.
+// once also gets no_browser. A prompt wait whose response came on l ends with
+// no_browser that names the browser of l, whatever other links are open (ruling R15;
+// spec 17.4, The wait, item 7), unlike a bind: the extension drops such a prompt at
+// a port loss and sends no event.
 func (d *Daemon) closeLink(l *link) {
 	l.conn.Close() // Unblocks a stuck Write.
 
@@ -109,12 +112,13 @@ func (d *Daemon) closeLink(l *link) {
 		delete(d.binds, l.browserID)
 	}
 	gone := d.noBrowserLocked()
+	d.endPromptsLocked(l, gone)
 	d.broadcastLocked()
 	d.mu.Unlock()
 
 	close(l.done)
-	for _, ch := range waiting {
-		ch <- outcome{end: closed}
+	for _, p := range waiting {
+		p.ch <- outcome{end: closed}
 	}
 	if bind != nil {
 		bind.finish(BindResult{Err: &gone})

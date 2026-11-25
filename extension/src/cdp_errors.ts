@@ -38,7 +38,8 @@ const OTHER_DEBUGGER: ProtocolError = {
   source: "builtin",
 };
 
-// tab_open and not navigate, because a tab with no debugger cannot navigate.
+// tab_open and not navigate, because a tab with no debugger cannot navigate. tab_add gives
+// its own fix in place of this one (isRestrictedPage, tools/tabAdd.ts).
 const RESTRICTED_PAGE: ProtocolError = {
   code: "not_attachable",
   message: "Chrome does not allow the debugger on this page.",
@@ -168,6 +169,11 @@ export function noDialogError(): ProtocolError {
 
 export function isNoDialog(error: ProtocolError): boolean {
   return error.code === NO_DIALOG.code && error.message === NO_DIALOG.message;
+}
+
+// The refusal of a page that Chrome allows no debugger on, which tab_add names with its own fix.
+export function isRestrictedPage(error: ProtocolError): boolean {
+  return error.code === RESTRICTED_PAGE.code && error.message === RESTRICTED_PAGE.message;
 }
 
 export function detachedError(tabId: number): ProtocolError {

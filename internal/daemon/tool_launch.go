@@ -411,46 +411,23 @@ func (d *Daemon) writeBind(run *bindRun) *proto.Error {
 }
 
 // waitRun watches run until it ends. A cancelled call stops only its own wait, and
-// the run goes on. Progress goes out only if the client sent a token. A test learns
-// through tokenRead that the call has its ticker or none, so it can start a second
-// call after that point and not after a guess (issue 115).
+// the run goes on. Progress goes out only if the client sent a token (waitDone).
 func (d *Daemon) waitRun(ctx context.Context, end launchEnd, req *mcp.CallToolRequest) toolOutcome {
 	run := end.run
-	var tick <-chan time.Time
-	token := req.Params.GetProgressToken()
-	if token != nil {
-		ticker := time.NewTicker(d.t.progressEvery)
-		defer ticker.Stop()
-		tick = ticker.C
+	if !d.waitDone(ctx, req, run.done) {
+		return failed(callCancelled())
 	}
-	notify(d.t.tokenRead)
-	for n := 1.0; ; n++ {
-		select {
-		case <-run.done:
-			if run.err != nil {
-				return failed(*run.err)
-			}
-			return d.statusOf(ctx, run.id, end.started)
-		case <-tick:
-			// A lost note changes nothing, so the error needs no action.
-			req.Session.NotifyProgress(ctx, &mcp.ProgressNotificationParams{
-				ProgressToken: token,
-				Progress:      n,
-				Message:       "Waiting for the user to answer the prompt in Chrome.",
-			})
-		case <-ctx.Done():
-			return failed(callCancelled())
-		case <-d.ctx.Done():
-			return failed(callCancelled())
-		}
+	if run.err != nil {
+		return failed(*run.err)
 	}
+	return d.statusOf(ctx, run.id, end.started)
 }
 
 // statusOf returns the browser_status outcome of browser id with started set. It
 // goes to the link of id and around the choice: with two connected browsers and no
 // choice, Call would refuse a browser that this call just bound.
 func (d *Daemon) statusOf(ctx context.Context, id string, started bool) toolOutcome {
-	return statusOutcome(d.CallTo(ctx, id, "browser_status", nil), &started)
+	return statusOutcome(d.CallTo(ctx, id, toolStatus, nil), &started, d.policyNow().status)
 }
 
 // unknownProfile returns the refusal of a profile that is not one directory or one

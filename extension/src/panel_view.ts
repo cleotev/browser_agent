@@ -3,14 +3,25 @@
 
 import type { BrowserView } from "./browser_view.js";
 import { browserPainter, selectBrowser } from "./browser_view.js";
-import { renderPromptBlock, termRow, textElement } from "./prompt_view.js";
+import type { CategoryMessage } from "./categories.js";
+import type { RemoveSiteMessage } from "./perm_store.js";
+import type { Category } from "./proto.js";
+import type { AlertRecord, Shown } from "./prompt_view.js";
+import { alertPainter, alertRecords, oldestOn, renderPrompt } from "./prompt_view.js";
 import { paintOnChange } from "./repaint.js";
+import type { CategoryLine, SavedSite } from "./sites_view.js";
+import { renderCategories, renderSites, siteLines } from "./sites_view.js";
 import type { StopView } from "./stop_view.js";
 import { readShortcut, renderStopArea, selectStop } from "./stop_view.js";
-import type { CallEntry, PanelInputs, PromptRecord } from "./store.js";
+import type { CallEntry, PanelInputs, SiteKeys } from "./store.js";
 import { PANEL_KEYS, PANEL_PORT_PREFIX, STORAGE_KEYS, liveIds } from "./store.js";
+import { areaPainter, termRow, textElement } from "./view_parts.js";
 
 const RECONNECT_MS = 1_000;
+
+// The panel reads site_always from chrome.storage.local beside the session keys (#252).
+const LOCAL_KEYS = [STORAGE_KEYS.siteAlways] as const;
+type PanelData = PanelInputs & { [STORAGE_KEYS.siteAlways]?: SiteKeys };
 
 interface ClientView {
   name: string;
@@ -28,18 +39,22 @@ interface StatusView {
   hostError: boolean;
   noClient: boolean;
   clients: ClientView[];
+  sites: SavedSite[]; // The block "Sites" (plan section 6, board U).
+  categories: CategoryLine[]; // The block "Categories" (U1, U2), from category_state (#262).
 }
 
 interface PanelView extends StatusView {
   stop: StopView;
-  prompts: [string, PromptRecord][];
+  alerts: AlertRecord[]; // The alerts of the panel of this window (#254).
+  prompt: Shown | null; // The oldest prompt of the panel of this window.
   browser: BrowserView;
   calls: CallEntry[];
 }
 
+// A call that waits on its prompt has no end yet, as a running one.
 function runningFirst(ring: CallEntry[]): CallEntry[] {
   const newest = ring.toReversed();
-  const running = ({ status }: CallEntry): boolean => status === "running";
+  const running = ({ status }: CallEntry): boolean => status === "running" || status === "waiting";
   return [...newest.filter(running), ...newest.filter((entry) => !running(entry))];
 }
 
@@ -48,7 +63,7 @@ function markTitle(tabId: number, title: string): string {
   return title.trim() === "" ? `Tab ${tabId} (no title)` : title;
 }
 
-function selectPanel(inputs: PanelInputs, windowId: number | null, shortcut: string): PanelView {
+function selectPanel(inputs: PanelData, windowId: number | null, shortcut: string): PanelView {
   const {
     clients = {},
     tab_sets: sets = {},
@@ -58,6 +73,10 @@ function selectPanel(inputs: PanelInputs, windowId: number | null, shortcut: str
     dialog_tabs: dialogTabs = {},
     popups = {},
     left_group: leftGroup = {},
+    site_always: always = [],
+    site_session: session = [],
+    tab_safety: safety = {},
+    category_state: categoryState = {},
   } = inputs;
   const tabCount = (id: string): number => sets[id]?.length ?? 0;
   const hostsOf = (id: string): string[] =>
@@ -74,9 +93,8 @@ function selectPanel(inputs: PanelInputs, windowId: number | null, shortcut: str
     hostError,
     noClient: !hostError && shown.length === 0 && ring.length === 0,
     stop: selectStop(inputs, shortcut),
-    prompts: Object.entries(prompts).filter(
-      ([, record]) => record.surface === "panel" && record.panel_window_id === windowId,
-    ),
+    alerts: alertRecords(safety, clients, "panel", windowId),
+    prompt: oldestOn(prompts, "panel", windowId),
     browser: selectBrowser(clients, live),
     clients: shown.map((id) => ({
       name: clients[id].client_name,
@@ -88,6 +106,9 @@ function selectPanel(inputs: PanelInputs, windowId: number | null, shortcut: str
       leftGroup: leftGroup[id] ?? null,
       exited: !isLive(id),
     })),
+    sites: siteLines(always, session),
+    // renderCategories puts the three lines in their order, with `ask` for one with no state.
+    categories: Object.entries(categoryState).map(([id, state]) => ({ id: id as Category, state })),
     calls: runningFirst(ring),
   };
 }
@@ -133,6 +154,12 @@ function toolCell(entry: CallEntry): string {
   return entry.action === undefined ? entry.tool : `${entry.tool} ${entry.action}`;
 }
 
+// The site cell of a `type_secret` row names the key too, as "example.com · Password"
+// (plan section 6, state V2). The row keeps its five cells.
+function siteCell(entry: CallEntry): string {
+  return entry.field === undefined || entry.field === "" ? entry.site : `${entry.site} · ${entry.field}`;
+}
+
 // The cells keep the M1 order and one text each, because the gates read them so, as
 // AXValue="act click". The class puts each cell in its place on the two lines (lba.css),
 // and the title holds the full value of a cell that ends in an ellipsis (#224).
@@ -141,7 +168,7 @@ function callRow(doc: Document, entry: CallEntry): HTMLElement {
     ["time", new Date(entry.started_at).toTimeString().slice(0, 8)],
     ["client", entry.client_name],
     ["tool", toolCell(entry)],
-    ["site", entry.site],
+    ["site", siteCell(entry)],
     ["status", entry.code ?? entry.status],
   ];
   const row = doc.createElement("tr");
@@ -159,35 +186,41 @@ function callTable(doc: Document, calls: CallEntry[]): HTMLElement {
   return table;
 }
 
+// Two lines (plan 6.2, U).
 function noClientNote(doc: Document): HTMLElement[] {
-  return [
-    textElement(doc, "h1", "LBA"),
-    textElement(doc, "p", "No client is connected."),
-    textElement(doc, "p", "This build acts only on local test pages."),
-  ];
+  return [textElement(doc, "h1", "LBA"), textElement(doc, "p", "No client is connected.")];
 }
 
 const HOST_TEXT = "The LBA host is not set up. Run lba register, then restart Chrome.";
 
+// A press of Remove asks the worker, and the next paint shows what the store did.
+function sendRemove(site: string): void {
+  const message: RemoveSiteMessage = { type: "remove_site", site };
+  chrome.runtime.sendMessage(message).catch(console.error);
+}
+
+// A press of Allow or Ask again of a category asks the worker, which writes category_allow
+// and category_state (#262), and the next paint shows what it did.
+function sendCategory(type: CategoryMessage["type"], category: Category): void {
+  const message: CategoryMessage = { type, category };
+  chrome.runtime.sendMessage(message).catch(console.error);
+}
+
+const CATEGORY_ON = {
+  allow: (id: Category) => sendCategory("category_allow", id),
+  askAgain: (id: Category) => sendCategory("category_ask", id),
+};
+
+// The blocks "Sites" and "Categories" come after the client blocks in every state, also with
+// no client.
 function renderStatus(doc: Document, view: StatusView): HTMLElement[] {
   return [
     ...(view.hostError ? [textElement(doc, "p", HOST_TEXT)] : []),
     ...(view.noClient ? noClientNote(doc) : []),
     ...view.clients.map((client) => clientBlock(doc, client)),
+    renderSites(doc, view.sites, { remove: sendRemove }),
+    renderCategories(doc, view.categories, CATEGORY_ON),
   ];
-}
-
-// An area changes only when its content does. The ring changes twice for each call,
-// and a rebuilt button drops a press that spans the repaint, and a rebuilt scroller
-// loses its place.
-function areaPainter<T>(area: HTMLElement, build: (value: T) => HTMLElement[]): (value: T) => void {
-  let shown: string | undefined;
-  return (value) => {
-    const next = JSON.stringify(value);
-    if (next === shown) return;
-    shown = next;
-    area.replaceChildren(...build(value));
-  };
 }
 
 // The block "This browser" has its own area at the top of the status, because its
@@ -213,8 +246,14 @@ function panelPainter(doc: Document): (view: PanelView) => void {
   scrollArea.replaceChildren(promptArea, browserArea, statusArea, logFrame);
   doc.body.className = "panel";
   doc.body.replaceChildren(scrollArea, stopArea);
-  const showPrompts = areaPainter(promptArea, (prompts: PanelView["prompts"]) =>
-    prompts.map((open) => renderPromptBlock(doc, open)),
+  // The alerts come before the prompt block, in the prompt area (#254; plan 6.1).
+  const [alertArea, blockArea] = [area(), area()];
+  promptArea.replaceChildren(alertArea, blockArea);
+  const showAlerts = alertPainter(doc, alertArea, "panel");
+  // The prompt builds again only when the record or its place changes, so the press delay
+  // of plan R8 does not start again at a repaint.
+  const showPrompt = areaPainter(blockArea, (shown: Shown | null) =>
+    shown === null ? [] : [renderPrompt(doc, shown.record, shown.queue)],
   );
   const showBrowser = browserPainter(doc, browserArea);
   const showStatus = areaPainter(statusArea, (view: StatusView) => renderStatus(doc, view));
@@ -222,10 +261,11 @@ function panelPainter(doc: Document): (view: PanelView) => void {
     calls.length > 0 ? [callTable(doc, calls)] : [],
   );
   const showStop = areaPainter(stopArea, (view: StopView) => renderStopArea(doc, view));
-  return ({ hostError, noClient, clients, prompts, browser, calls, stop }) => {
-    showPrompts(prompts);
+  return ({ hostError, noClient, clients, sites, categories, alerts, prompt, browser, calls, stop }) => {
+    showAlerts(alerts);
+    showPrompt(prompt);
     showBrowser(browser);
-    showStatus({ hostError, noClient, clients });
+    showStatus({ hostError, noClient, clients, sites, categories });
     showLog(calls);
     showStop(stop);
   };
@@ -259,9 +299,17 @@ export async function bootPanel(doc: Document): Promise<void> {
   chrome.storage.session.onChanged.addListener((changes) => {
     if (STORAGE_KEYS.shortcut in changes) shortcut = null;
   });
-  await paintOnChange(PANEL_KEYS, async () => {
-    const inputs = (await chrome.storage.session.get([...PANEL_KEYS])) as PanelInputs;
-    show(selectPanel(inputs, windowId, shortcut ?? inputs.shortcut ?? ""));
-  });
+  await paintOnChange(
+    PANEL_KEYS,
+    async () => {
+      const [session, local] = await Promise.all([
+        chrome.storage.session.get([...PANEL_KEYS]) as Promise<PanelInputs>,
+        chrome.storage.local.get([...LOCAL_KEYS]) as Promise<PanelData>,
+      ]);
+      const inputs: PanelData = { ...session, ...local };
+      show(selectPanel(inputs, windowId, shortcut ?? inputs.shortcut ?? ""));
+    },
+    LOCAL_KEYS,
+  );
   if (windowId !== null) holdPort(windowId);
 }

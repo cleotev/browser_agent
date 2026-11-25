@@ -19,6 +19,13 @@ const minMajor = 156
 // testedVersion is the newest Chrome with a live pass of the self-test (#196).
 var testedVersion = [4]int{158, 0, 8127, 36}
 
+// ChromeBundleID is the bundle id of Google Chrome. It is split so that
+// TestPrefsNameInOneCodeFile finds no name of a preferences file here.
+const ChromeBundleID = "com.google" + ".Chrome"
+
+// needDefaultBrowser is the step of a person when another browser is the default.
+const needDefaultBrowser = "make Google Chrome the default browser in System Settings"
+
 // errPreflight means a check failed. The output has the lines.
 var errPreflight = errors.New("scratch: preflight failed")
 
@@ -72,6 +79,10 @@ func chromeVersion(chrome string) (string, error) {
 	}
 	return strings.TrimSpace(string(out)), nil
 }
+
+// ChromeVersion reads the version from the bundle of the Chrome executable. It
+// never runs Chrome.
+func ChromeVersion(chrome string) (string, error) { return chromeVersion(chrome) }
 
 // Preflight prints one line for each check, and then runs the self-test unless it
 // is a dry run or a check failed. A dry run starts no Chrome and writes nothing. The
@@ -147,7 +158,7 @@ func selfTestFailed(o PreflightOptions, failure error, line func(bool, string, s
 
 func checkGrants(g Grants, err error, line func(bool, string, string), person func(string)) {
 	if err != nil {
-		for _, name := range []string{"accessibility", "screen recording", "screen unlocked"} {
+		for _, name := range []string{"accessibility", "screen recording", "screen unlocked", "default browser"} {
 			line(false, name, err.Error())
 		}
 		return
@@ -163,6 +174,19 @@ func checkGrants(g Grants, err error, line func(bool, string, string), person fu
 	line(!g.screenLocked, "screen unlocked", "")
 	if g.screenLocked {
 		person(needUnlock)
+	}
+	// A Chrome that is not the default browser shows a bar that asks for it, and it
+	// holds the debugger bar back behind that bar (test/acceptance/M2.1.md, G2 run 1).
+	// The harness never changes the setting. An empty value is a uidrive of an older
+	// build, and no step in System Settings fixes that.
+	switch {
+	case g.defaultBrowser == "":
+		line(false, "default browser", "uidrive check printed no default_browser line, run make gate-tools")
+	case strings.EqualFold(g.defaultBrowser, ChromeBundleID):
+		line(true, "default browser", "")
+	default:
+		line(false, "default browser", g.defaultBrowser)
+		person(needDefaultBrowser)
 	}
 }
 

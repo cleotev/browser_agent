@@ -2,27 +2,31 @@
 // frame here, and each request or control with an id gets exactly one response.
 
 import { dialogMark, dialogOf } from "./dialog.js";
-import { isLoopback, siteNotAllowedError } from "./guard.js";
+import { endGrants, grantOf } from "./grants.js";
+import { savedFor } from "./perm_store.js";
 import type {
   ControlName,
   Envelope,
   EventHelloDaemon,
   FailureDialog,
   FailurePage,
+  Grant,
+  Prompt,
   ProtocolError,
   ResponseError,
   ResponseOk,
+  ResponsePrompt,
 } from "./proto.js";
 import { PROTOCOL_VERSION } from "./proto.js";
-import type { ClientUpdate } from "./store.js";
-import { getTabs, isStopped, markGone, upsertClient } from "./store.js";
+import type { ClientUpdate, KeptAnswer } from "./store.js";
+import { markGone, upsertClient } from "./store.js";
 
 export const CALL_LIMIT_MS = 30_000;
 export const RETRY_FIX = "Call the tool again. If it fails again, tell the user.";
 export const TIMEOUT_FIX = "Call the tool again. If it times out again, tell the user.";
 // The fixes of dialog_open (spec 17.3, Dialogs, items 4, 6, and 7). act dialog answers
-// on a local page. The person answers on a page that is not local (item 4). A mark
-// (items 7 and 9) needs the person too, and the side panel names its tab (#223). A fix
+// on a page whose site has a saved answer (D25). Else the person answers (item 4).
+// A mark (items 7 and 9) needs the person too, and the side panel names its tab (#223). A fix
 // holds no page text, so it does not give the title. `navigate` is for a navigate that
 // meets a beforeunload dialog.
 interface DialogFixes {
@@ -45,6 +49,11 @@ const MARK_FIXES: DialogFixes = {
 // The tools whose end time the new-tab rule reads (spec 17.3, New tabs).
 const ACTION_TOOLS = ["act", "navigate"];
 
+// The tools whose open call takes the prompt of a download of its tab, and whose end time the
+// fallback signal of a download reads (spec 17.4, Downloads, items 1 and 5). tab_open has no
+// tab_id, so its handler names its new tab (nameDownloadTab).
+const DOWNLOAD_TOOLS = [...ACTION_TOOLS, "tab_open"];
+
 export type Send = (frame: Envelope) => boolean;
 
 export interface ToolCall {
@@ -59,11 +68,31 @@ export interface ToolCall {
   // act type sets it when its target is a password field, and the response carries
   // it on every path (spec 17.3, Envelope, and Type and key, item 1).
   masked?: boolean;
+  // The grants that the checks of the call used (spec 17.4, Grant and kept answer), absent
+  // until the first one. The response carries the fields of the last one as `grant`, and a
+  // response with no `prompt` ends them. #263 reads the pick of a tab_add grant here.
+  grants?: KeptAnswer[];
+  // A download of its tab that the extension held while the call was open (#260).
+  download?: DownloadClaim;
 }
 
+// A held download of an open call (spec 17.4, Downloads, item 5). `prompt` settles with the
+// prompt of the hold, or null when no prompt opened in its limit, and then the response goes
+// out as it is. A success response carries a prompt when `carry` gives true. When it does not,
+// as for an error response, which cannot carry it, `release` runs after the response, and the
+// download goes out as download_pending and then download_done.
+export interface DownloadClaim {
+  prompt: Promise<Prompt | null>;
+  carry(): boolean;
+  release(): void;
+}
+
+// `prompt` is the form `ok: true` with a prompt: the action ran and an answer is owed.
+// Only a download gives it (#260; spec 17.4, Response with a prompt, item 1).
 export interface ToolResult {
   result: Record<string, unknown>;
   cdp?: string[];
+  prompt?: Prompt;
 }
 
 export type ToolHandler = (call: ToolCall) => Promise<ToolResult>;
@@ -78,19 +107,23 @@ export interface ControlCall {
 export type ControlHandler = (call: ControlCall) => void | Promise<void>;
 export type ClientGoneHook = (client: string) => void | Promise<void>;
 export type ClientUpdateHook = (update: ClientUpdate) => void | Promise<void>;
+// The typed `lists` of a daemon hello, as the frame has them: lists.ts checks their form.
+export type HelloHook = (hello: { client: string; lists: unknown }) => void;
 
 export type CallEvent =
   | { phase: "start"; call: ToolCall }
-  | { phase: "end"; call: ToolCall; response: ResponseOk | ResponseError };
+  | { phase: "end"; call: ToolCall; response: ResponseOk | ResponseError | ResponsePrompt };
 
 export type CallObserver = (event: CallEvent) => void;
 
 // `page` holds page strings of a failure only, as the cover of `covered` (#131) or
-// the dialog of `dialog_open` (#135) (spec 17.3, Failure page).
+// the dialog of `dialog_open` (#135) (spec 17.3, Failure page). `grant` is on the error
+// of a kept decline (spec 17.4, Grant and kept answer, item 7).
 export class ToolError extends Error {
   error: ProtocolError;
   cdp?: string[];
   page?: FailurePage;
+  grant?: Grant;
 
   constructor(error: ProtocolError, cdp?: string[], page?: FailurePage) {
     super(error.message);
@@ -100,7 +133,27 @@ export class ToolError extends Error {
   }
 }
 
-type Answer = ToolResult | { error: ProtocolError; page?: FailurePage; cdp?: string[] };
+// A check inside a handler asked, and no kept answer decided (checks/pipeline.ts, need).
+// The request ends with `prompt`, as when a check before the handler asks.
+export class AskError extends Error {
+  prompt: Prompt;
+
+  constructor(prompt: Prompt) {
+    super(`the request waits on prompt ${prompt.id}`);
+    this.prompt = prompt;
+  }
+}
+
+// What the checks give when the handler must not run: an error, an error of a kept
+// decline with its `grant`, or a prompt (spec 17.4, Response with a prompt).
+export type Refusal = { error: ProtocolError; page?: FailurePage; grant?: Grant } | { prompt: Prompt };
+
+// The checks before a handler, in the order of spec 17.4 (checks/pipeline.ts). `met` is a
+// dialog that was open when the request came. worker.ts registers them, so this module
+// does not import the pipeline, which imports it.
+export type Checks = (call: ToolCall, tabId: number | null, met: FailureDialog | null) => Promise<Refusal | null>;
+
+type Answer = ToolResult | (Refusal & { cdp?: string[] });
 
 // One call in flight. `finish` answers once, and anything after that is dropped,
 // because a handler that passed the limit cannot be cancelled. `done` settles at
@@ -110,19 +163,27 @@ interface Flight {
   finish(answer: Answer | Promise<Answer>): void;
   finished(): boolean;
   done: Promise<void>;
+  deadline: number; // The time of the limit.
 }
 
 // One open request in the flight registry, from its arrival to its answer.
-// `ran` is true once the request passed the gate and reached its handler.
+// `ran` is true once the request passed the checks and reached its handler. `downloadTab` is
+// the new tab of a tab_open for the download rules, and not `tabId`, which the dialog and the
+// loss rules read. `decidedAt` is the end of the quiet limit of the quiet wait that ends the
+// call (decideAt).
 interface OpenRequest {
   tabId: number | null;
   flight: Flight;
   ran: boolean;
+  downloadTab?: number;
+  decidedAt?: number;
 }
 
 const tools = new Map<string, ToolHandler>();
+let checks: Checks | null = null;
 const controls = new Map<string, ControlHandler>();
 const goneHooks: ClientGoneHook[] = [];
+const helloHooks: HelloHook[] = [];
 const updateHooks: ClientUpdateHook[] = [];
 const observers: CallObserver[] = [];
 
@@ -131,9 +192,16 @@ const helloVersions = new Map<string, number>();
 const tabChains = new Map<number, Promise<unknown>>();
 const openRequests = new Map<ToolCall, OpenRequest>();
 const actionEnds = new Map<number, number>();
+const downloadEnds = new Map<number, number>();
+// The send of the response of each call: it settles right after answerCall sent it.
+const responses = new WeakMap<ToolCall, { sent: Promise<void>; settle: () => void }>();
 
 export function registerTool(name: string, handler: ToolHandler): void {
   tools.set(name, handler);
+}
+
+export function registerChecks(run: Checks): void {
+  checks = run;
 }
 
 export function registerControl(name: Exclude<ControlName, "ping">, handler: ControlHandler): void {
@@ -146,6 +214,12 @@ export function onClientGone(hook: ClientGoneHook): void {
 
 export function onClientUpdate(hook: ClientUpdateHook): void {
   updateHooks.push(hook);
+}
+
+// A hook of each daemon hello. It runs in the turn of the frame, before the store write, so
+// the first request of the client meets what it keeps (spec 17.4, Policy files and block lists).
+export function onDaemonHello(hook: HelloHook): void {
+  helloHooks.push(hook);
 }
 
 export function onCall(observer: CallObserver): void {
@@ -205,7 +279,8 @@ export function stoppedError(): ProtocolError {
 const ABORT_ERRORS = { stopped: stoppedError } as const;
 
 function thrownAnswer(thrown: unknown): Answer {
-  if (thrown instanceof ToolError) return { error: thrown.error, page: thrown.page, cdp: thrown.cdp };
+  if (thrown instanceof AskError) return { prompt: thrown.prompt };
+  if (thrown instanceof ToolError) return { error: thrown.error, page: thrown.page, cdp: thrown.cdp, grant: thrown.grant };
   const message = thrown instanceof Error ? thrown.message : String(thrown);
   return {
     error: {
@@ -217,7 +292,15 @@ function thrownAnswer(thrown: unknown): Answer {
   };
 }
 
-function responseTo(id: string, client: string, answer: Answer): ResponseOk | ResponseError {
+// The form with `ok: false` and `prompt` has no error, no page, and no grant. Each other
+// response of a call that used a grant has the fields of the last grant, and the error of
+// a kept decline has its own (spec 17.4, Grant and kept answer, item 7).
+function responseTo(
+  id: string,
+  client: string,
+  answer: Answer,
+  used: readonly KeptAnswer[] = [],
+): ResponseOk | ResponseError | ResponsePrompt {
   const head = {
     v: PROTOCOL_VERSION,
     type: "response" as const,
@@ -225,9 +308,16 @@ function responseTo(id: string, client: string, answer: Answer): ResponseOk | Re
     ...(client === "" ? {} : { client }),
   };
   const cdp = answer.cdp === undefined ? {} : { cdp: answer.cdp };
-  if (!("error" in answer)) return { ...head, ok: true, result: answer.result, ...cdp };
+  if ("prompt" in answer && !("result" in answer)) return { ...head, ok: false, prompt: answer.prompt, ...cdp };
+  const last = used.at(-1);
+  const kept = "grant" in answer && answer.grant !== undefined ? answer.grant : last && grantOf(last);
+  const grant = kept === undefined ? {} : { grant: kept };
+  if ("result" in answer) {
+    const prompt = answer.prompt === undefined ? {} : { prompt: answer.prompt as ResponseOk["prompt"] };
+    return { ...head, ok: true, result: answer.result, ...cdp, ...prompt, ...grant };
+  }
   const page = answer.page === undefined ? {} : { page: answer.page };
-  return { ...head, ok: false, error: answer.error, ...page, ...cdp };
+  return { ...head, ok: false, error: answer.error, ...page, ...cdp, ...grant };
 }
 
 function withSentCdp(answer: Answer, call: ToolCall): Answer {
@@ -253,7 +343,7 @@ function arm(respond: (answer: Answer) => void, timedOut: () => Answer): Flight 
     else send(answer);
   };
   const timer = setTimeout(() => finish(timedOut()), CALL_LIMIT_MS);
-  return { finish, finished: () => answered, done };
+  return { finish, finished: () => answered, done, deadline: Date.now() + CALL_LIMIT_MS };
 }
 
 export function text(value: unknown): string {
@@ -321,7 +411,7 @@ export function onChain<K, T>(
   return run;
 }
 
-function isDialogAct(call: ToolCall): boolean {
+export function isDialogAct(call: ToolCall): boolean {
   return call.tool === "act" && call.args.action === "dialog";
 }
 
@@ -331,7 +421,12 @@ type DialogFailure = { error: ProtocolError; page?: FailurePage };
 // Failure page). `fixes` is ACT_FIXES or PERSON_FIXES by the top page (item 4), and
 // MARK_FIXES for the dialog of a mark, which Chrome does not report (items 7 and 9).
 // A mark with no event has no type and no message, so it has no page block.
-function dialogAnswer(call: ToolCall, tabId: number, dialog: FailureDialog | null, fixes: DialogFixes): DialogFailure {
+export function dialogAnswer(
+  call: ToolCall,
+  tabId: number,
+  dialog: FailureDialog | null,
+  fixes: DialogFixes,
+): DialogFailure {
   const fix = call.tool === "navigate" && dialog?.type === "beforeunload" ? fixes.navigate : fixes.other;
   if (dialog === null) {
     const message = `Tab ${tabId} does not answer, so a dialog that Chrome did not report may be open.`;
@@ -341,10 +436,18 @@ function dialogAnswer(call: ToolCall, tabId: number, dialog: FailureDialog | nul
   return { error: { code: "dialog_open", message, fix, source: "builtin" }, page: { untrusted: true, dialog } };
 }
 
-// The fixes for a dialog that Chrome reported. act dialog answers only where it passes
-// the guard of the top page.
-async function fixesAt(tabId: number): Promise<DialogFixes> {
-  return (await guardTop(tabId)) === null ? ACT_FIXES : PERSON_FIXES;
+// The fixes for a dialog that Chrome reported. act dialog answers only where the top site
+// has a saved answer, and that answer alone decides (spec 17.4, Site permission, item 8;
+// D25). A once grant is for one call, so it does not count. A tab that the read cannot find
+// gets the fixes of the person.
+export async function fixesAt(tabId: number): Promise<DialogFixes> {
+  let url: string | undefined;
+  try {
+    url = (await chrome.tabs.get(tabId)).url;
+  } catch {
+    return PERSON_FIXES;
+  }
+  return (await savedFor(url)) ? ACT_FIXES : PERSON_FIXES;
 }
 
 function failureError({ error, page }: DialogFailure): ToolError {
@@ -361,37 +464,11 @@ export function markedError(call: ToolCall, tabId: number): ToolError {
   return failureError(dialogAnswer(call, tabId, dialogMark(tabId), MARK_FIXES));
 }
 
-async function owns(client: string, tabId: number): Promise<boolean> {
-  return (await getTabs(client)).includes(tabId);
-}
-
-// The top page of an act must be a local test page (spec 17.3, Guard, item 1). The
-// frame of the target is the act handler's check, because only it knows the ref.
-async function guardTop(tabId: number): Promise<Answer | null> {
-  let url: string | undefined;
-  try {
-    url = (await chrome.tabs.get(tabId)).url;
-  } catch {
-    return { error: unknownTabError(tabId) };
-  }
-  return isLoopback(url) ? null : { error: siteNotAllowedError() };
-}
-
 // The tools that still answer while the agent is stopped (spec 17.3, Stop, item 3).
-const STOP_FREE = ["browser_status", "tab_list"];
+export const STOP_FREE = ["browser_status", "tab_list"];
 
-// The steps before a handler, in the order of spec 17.3 (Order in the extension):
-// the owner check, the stop state, the dialog state, and the guard. A request with no
-// tab, such as tab_open, meets the stop state only. The ref and the focus belong to the
-// handler. `met` is a dialog that was open when the request came, and the request
-// answers with it also if the dialog closed since.
-async function gate(call: ToolCall, tabId: number | null, met: FailureDialog | null): Promise<Answer | null> {
-  if (tabId !== null && !(await owns(call.client, tabId))) return { error: unknownTabError(tabId) };
-  if (!STOP_FREE.includes(call.tool) && (await isStopped())) return { error: stoppedError() };
-  if (tabId === null) return null;
-  const dialog = met ?? dialogOf(tabId);
-  if (dialog !== null && !isDialogAct(call)) return dialogAnswer(call, tabId, dialog, await fixesAt(tabId));
-  return call.tool === "act" ? guardTop(tabId) : null;
+function noChecksError(): ProtocolError {
+  return { code: "cdp_error", message: "no checks are registered", fix: RETRY_FIX, source: "builtin" };
 }
 
 async function runTool(
@@ -404,7 +481,7 @@ async function runTool(
   // no store and no tab.
   if (flight.finished()) return;
   try {
-    const refused = await gate(call, tabId, met);
+    const refused = checks === null ? { error: noChecksError() } : await checks(call, tabId, met);
     if (refused !== null) {
       flight.finish(refused);
       return;
@@ -457,6 +534,22 @@ export function endForTab(tabId: number, error: ProtocolError): void {
   }
 }
 
+// The tools that a blocked load of their tab ends (spec 17.4, Policy files and block lists,
+// item 9): a navigation that a block rule stopped gives site_blocked to the open call. Only a
+// call that reached its handler can have started the load, so a call that still waits on the
+// chain runs its own checks later. navigate meets the same load as a Page.navigate reply with
+// net::ERR_BLOCKED_BY_CLIENT, and it gives navigate_failed only after its settle wait, so
+// site_blocked comes first. A wait_for with `until: user_done` waits on, because the person has
+// control of the tab, as the step `block` lets it pass.
+const BLOCK_TOOLS = ["act", "navigate", "wait_for"];
+
+export function endForBlock(tabId: number, error: ProtocolError): void {
+  for (const [call, { tabId: on, flight, ran }] of [...openRequests]) {
+    const ends = BLOCK_TOOLS.includes(call.tool) && call.args.until !== "user_done";
+    if (on === tabId && ran && ends) flight.finish({ error });
+  }
+}
+
 export function openCalls(tabId: number): ToolCall[] {
   return [...openRequests].filter(([, open]) => open.tabId === tabId).map(([call]) => call);
 }
@@ -467,9 +560,73 @@ export function lastActionEnd(tabId: number): number | undefined {
   return actionEnds.get(tabId);
 }
 
-// A closed tab opens no tab.
+// A closed tab opens no tab, and its downloads take no time from its calls.
 export function forgetActionEnd(tabId: number): void {
   actionEnds.delete(tabId);
+  downloadEnds.delete(tabId);
+}
+
+// The tab of a request for the download rules: its tab_id, or the new tab of a tab_open.
+function downloadTabOf(open: OpenRequest): number | null {
+  return open.tabId ?? open.downloadTab ?? null;
+}
+
+// tab_open names its new tab after the join, so a download of the load of that tab finds the
+// call (spec 17.4, Downloads, item 6).
+export function nameDownloadTab(call: ToolCall, tabId: number): void {
+  const open = openRequests.get(call);
+  if (open !== undefined) open.downloadTab = tabId;
+}
+
+// The open act, navigate, and tab_open requests of the client on the tab that reached their
+// handler and have no answer yet, oldest first (spec 17.4, Downloads, item 5).
+export function downloadCalls(tabId: number, client: string): ToolCall[] {
+  return [...openRequests]
+    .filter(
+      ([call, open]) =>
+        call.client === client &&
+        open.ran &&
+        !open.flight.finished() &&
+        DOWNLOAD_TOOLS.includes(call.tool) &&
+        downloadTabOf(open) === tabId,
+    )
+    .map(([call]) => call);
+}
+
+// The time left until the call limit of an open call, 0 for a call that is not open. A
+// response that waits for the prompt of its download waits no longer than this, so it goes
+// out within the call limit and before the request limit of the daemon (35 seconds).
+export function callTimeLeft(call: ToolCall): number {
+  const open = openRequests.get(call);
+  return open === undefined ? 0 : Math.max(0, open.flight.deadline - Date.now());
+}
+
+// The time at the answer of the last act, navigate, or tab_open on the tab that reached its
+// handler, for the fallback signal of a download (spec 17.4, Downloads, item 1).
+export function lastDownloadEnd(tabId: number): number | undefined {
+  return downloadEnds.get(tabId);
+}
+
+// The result of an act, a navigate, or a tab_open is decided at `at`, the end of the quiet
+// limit of the quiet wait that ends it (quiet.ts, closingWait). From then on the call takes no
+// download of its tab, also while it is still open (spec 17.4, Downloads, item 11; #333).
+export function decideAt(call: ToolCall, at: number): void {
+  const open = openRequests.get(call);
+  if (open !== undefined) open.decidedAt = at;
+}
+
+// True for an open call whose result was decided at `at`, as the time of onCreated of a
+// download.
+export function isDecided(call: ToolCall, at: number): boolean {
+  const decidedAt = openRequests.get(call)?.decidedAt;
+  return decidedAt !== undefined && at >= decidedAt;
+}
+
+// The send of the response of a call: the events of a download that the call holds go out
+// after it, so they come with the next result (spec 17.4, Downloads, item 11). A call that this
+// worker does not know gives a settled promise.
+export function responseSent(call: ToolCall): Promise<void> {
+  return responses.get(call)?.sent ?? Promise.resolve();
 }
 
 // The open acts and navigates on the tab that reached their handler, for the new-tab
@@ -483,6 +640,34 @@ export function openActions(tabId: number): ToolCall[] {
 // Only an act or a navigate that reached its handler can have opened a tab.
 function ranAction(call: ToolCall, open: OpenRequest | undefined): boolean {
   return open?.ran === true && ACTION_TOOLS.includes(call.tool);
+}
+
+// The response of a call. The prompt of a held download goes on a success response when its
+// claim lets it, and after any other response the claim goes out as download_pending (spec
+// 17.4, Downloads, item 5). A response with `ok: false` and `prompt` is the only one whose
+// action did not run, so each other response ends the grants of the call: on the store chain
+// before the send, so a request after this response finds no grant that it used (spec 17.4,
+// Grant and kept answer, item 3).
+function answerCall(call: ToolCall, answer: Answer, send: Send, held?: { claim: DownloadClaim; prompt: Prompt }): void {
+  const carried = held !== undefined && "result" in answer && held.claim.carry();
+  const given = carried && "result" in answer ? { ...answer, prompt: held.prompt } : answer;
+  const response = responseTo(call.id, call.client, withSentCdp(given, call), call.grants);
+  if (call.masked === true) response.masked = true;
+  if (response.ok || !("prompt" in response)) endGrants(call.grants ?? []).catch(console.error);
+  emit({ phase: "end", call, response });
+  send(response);
+  responses.get(call)?.settle();
+  if (held !== undefined && !carried) held.claim.release();
+}
+
+// The end times that the new-tab rule and the download rules read, for a request that
+// reached its handler.
+function noteEnd(call: ToolCall, open: OpenRequest | undefined): void {
+  if (open === undefined || !open.ran) return;
+  const now = Date.now();
+  if (open.tabId !== null && ACTION_TOOLS.includes(call.tool)) actionEnds.set(open.tabId, now);
+  const tabId = downloadTabOf(open);
+  if (tabId !== null && DOWNLOAD_TOOLS.includes(call.tool)) downloadEnds.set(tabId, now);
 }
 
 function handleRequest(frame: Record<string, unknown>, send: Send): void {
@@ -500,18 +685,25 @@ function handleRequest(frame: Record<string, unknown>, send: Send): void {
   };
   const tabId = args.tab_id ?? null;
   const onTab = isInteger(tabId) ? tabId : null;
+  let settle!: () => void; // The executor runs at once, so this is set.
+  const sent = new Promise<void>((resolve) => {
+    settle = resolve;
+  });
+  responses.set(call, { sent, settle });
 
   emit({ phase: "start", call });
+  // A call with a held download answers when the prompt of the hold is there, so its
+  // response can carry it.
   const flight = arm(
     (answer) => {
-      if (onTab !== null && ranAction(call, openRequests.get(call))) {
-        actionEnds.set(onTab, Date.now());
-      }
+      noteEnd(call, openRequests.get(call));
       openRequests.delete(call);
-      const response = responseTo(id, client, withSentCdp(answer, call));
-      if (call.masked === true) response.masked = true;
-      emit({ phase: "end", call, response });
-      send(response);
+      const claim = call.download;
+      if (claim === undefined) {
+        answerCall(call, answer, send);
+        return;
+      }
+      void claim.prompt.then((prompt) => answerCall(call, answer, send, prompt === null ? undefined : { claim, prompt }));
     },
     () => ({ error: timeoutError("tool", call.tool) }),
   );
@@ -577,6 +769,7 @@ function handleControl(frame: Record<string, unknown>, send: Send): void {
 
 function handleHello(frame: Record<string, unknown>, client: string): void {
   helloVersions.set(client, versionOf(frame.protocol_version));
+  for (const hook of helloHooks) runHook(hook, { client, lists: frame.lists });
   upsertClient(client, frame as unknown as EventHelloDaemon)
     .then((update) => {
       for (const hook of updateHooks) runHook(hook, update);

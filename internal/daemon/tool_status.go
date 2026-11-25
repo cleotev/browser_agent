@@ -8,11 +8,13 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/cleotev/browser_agent/internal/policy"
 	"github.com/cleotev/browser_agent/internal/proto"
 )
 
-// permissionsLoopback is the only value of the permissions key in M2.1 (spec 17.3, Guard, item 4).
-const permissionsLoopback = "loopback only (M2.1)"
+// permissionsSite is the only value of the permissions key from M2.2 on: the site
+// permission check of the extension decides each page call (D76, spec 17.4).
+const permissionsSite = "site permissions (M2.2)"
 
 // groupItem is the agent tabs of a client in one window.
 type groupItem struct {
@@ -28,8 +30,12 @@ type statusFields struct {
 	ExtensionVersion string      `json:"extension_version"`
 	Group            []groupItem `json:"group"`
 	Permissions      string      `json:"permissions"`
-	Started          *bool       `json:"started,omitempty"`
-	Stopped          *bool       `json:"stopped,omitempty"`
+
+	// The six policy values, each always sent (spec 17.4, Policy files, item 8).
+	policy.Summary
+
+	Started *bool `json:"started,omitempty"`
+	Stopped *bool `json:"stopped,omitempty"`
 }
 
 // statusReply is the inner browser_status result. group is apart from statusResult,
@@ -40,18 +46,28 @@ type statusReply struct {
 	Stopped *bool       `json:"stopped"` // Set while the user has stopped the agent (spec 17.3, Stop, item 3).
 }
 
-func init() { toolOverrides["browser_status"] = (*Daemon).browserStatus }
+// toolStatus is the name of the browser_status tool.
+const toolStatus = "browser_status"
 
+func init() { toolOverrides[toolStatus] = (*Daemon).browserStatus }
+
+// browserStatus gives the policy values that newRecord put on the call record, so
+// the result and the audit end line of one call cannot differ. A call with no
+// record, as in a test of the handler alone, reads them from the daemon.
 func (d *Daemon) browserStatus(ctx context.Context, args checkedArgs, _ *mcp.CallToolRequest) toolOutcome {
-	return statusOutcome(d.Call(ctx, "browser_status", args.Raw), nil)
+	p := callFrom(ctx).Policy
+	if p == nil {
+		p = new(d.policyNow().status)
+	}
+	return statusOutcome(d.Call(ctx, toolStatus, args.Raw), nil, *p)
 }
 
 // statusOutcome composes a browser_status reply. A nil started leaves that key out,
-// and so does a reply with no stopped.
+// and so does a reply with no stopped. p is the policy values of the daemon.
 // The outer answer can be newer than the table, because a failed inner status
 // leaves the table empty, so its header fields win. A reply that failed or that
 // compose would refuse passes as it is.
-func statusOutcome(reply Reply, started *bool) toolOutcome {
+func statusOutcome(reply Reply, started *bool, p policyStatus) toolOutcome {
 	env := reply.Envelope
 	if env.OK == nil || !*env.OK || reply.Browser == nil {
 		return toolOutcome{Reply: reply}
@@ -72,9 +88,12 @@ func statusOutcome(reply Reply, started *bool) toolOutcome {
 		ProtocolVersion:  proto.ProtocolVersion,
 		ExtensionVersion: cmp.Or(s.ExtensionVersion, b.ExtensionVersion),
 		Group:            s.Group,
-		Permissions:      permissionsLoopback,
-		Started:          started,
-		Stopped:          s.Stopped,
+		Permissions:      permissionsSite,
+
+		Summary: p,
+
+		Started: started,
+		Stopped: s.Stopped,
 	})
 	return toolOutcome{Reply: reply, Result: result}
 }

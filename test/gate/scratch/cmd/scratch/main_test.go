@@ -641,17 +641,24 @@ func TestSetupNoSeedFlagParses(t *testing.T) {
 	b.waitClean(t)
 }
 
-// grantState returns a fake uidrive with this answer to check.
+// grantState returns a fake uidrive with this answer to check. Chrome is the
+// default browser.
 func grantState(accessibility, screenRecording, locked bool) string {
+	return browserState(accessibility, screenRecording, locked, scratch.ChromeBundleID)
+}
+
+// browserState is grantState with this default browser.
+func browserState(accessibility, screenRecording, locked bool, browser string) string {
 	return fmt.Sprintf(`#!/bin/sh
 case "$1" in check)
   echo accessibility=%t
   echo screen_recording=%t
   echo screen_locked=%t
   echo cliclick=true
-  echo front_known=true;;
+  echo front_known=true
+  echo default_browser=%s;;
 esac
-`, accessibility, screenRecording, locked)
+`, accessibility, screenRecording, locked, browser)
 }
 
 var allGranted = grantState(true, true, false)
@@ -693,7 +700,7 @@ func TestDryRunStartsNoChrome(t *testing.T) {
 		t.Errorf("preflight: %v", err)
 	}
 	for _, want := range append([]string{"PASS accessibility", "PASS screen recording", "PASS screen unlocked",
-		"PASS Chrome version: " + testedVersion, "PASS cliclick", "SKIP self-test"}, noPrefsNotes...) {
+		"PASS default browser", "PASS Chrome version: " + testedVersion, "PASS cliclick", "SKIP self-test"}, noPrefsNotes...) {
 		if !strings.Contains(string(out), want) {
 			t.Errorf("no %q in %q", want, out)
 		}
@@ -771,12 +778,15 @@ func TestMakeGatePreflightDryRun(t *testing.T) {
 		passes  bool
 	}{
 		{"all granted", allGranted, "1", []string{"PASS accessibility", "PASS screen recording",
-			"PASS screen unlocked", "PASS Chrome version", "PASS cliclick", "SKIP self-test"}, true},
+			"PASS screen unlocked", "PASS default browser", "PASS Chrome version", "PASS cliclick", "SKIP self-test"}, true},
 		{"locked screen", grantState(true, true, true), "1", []string{"FAIL screen unlocked",
 			"NEEDS PERSON: unlock the screen", "SKIP self-test"}, false},
 		{"grants missing", grantState(false, false, false), "1", []string{"FAIL accessibility",
 			"FAIL screen recording", "NEEDS PERSON: grant Accessibility",
 			"NEEDS PERSON: grant Screen Recording", "SKIP self-test"}, false},
+		{"another default browser", browserState(true, true, false, "com.apple.Safari"), "1", []string{
+			"PASS screen unlocked", "FAIL default browser: com.apple.Safari",
+			"NEEDS PERSON: make Google Chrome the default browser in System Settings", "SKIP self-test"}, false},
 		// With no dry run a failed check is the only thing that stops the self-test.
 		{"locked screen, no dry run", grantState(true, true, true), "0", []string{"FAIL screen unlocked",
 			"NEEDS PERSON: unlock the screen", "SKIP self-test: a check failed"}, false},

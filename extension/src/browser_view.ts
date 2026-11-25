@@ -3,7 +3,7 @@
 // keeps its own state, so a repaint of stored state never rebuilds a field that the
 // person edits. All page and client strings go through textContent or a text node.
 
-import { button, RECORD_NOTE, termRow, textElement } from "./prompt_view.js";
+import { block, button, buttonRow, RECORD_NOTE, termRow, textElement } from "./view_parts.js";
 import type { Profile } from "./proto.js";
 import type { BindPickMessage, Clients } from "./store.js";
 import { labelOk } from "./store.js";
@@ -73,20 +73,6 @@ export function selectBrowser(clients: Clients, live: string[]): BrowserView {
 // An empty display name gives the directory alone, with no dash.
 function profileText({ directory, name }: Profile): string {
   return name === "" ? directory : `${directory} — ${name}`;
-}
-
-function buttonRow(doc: Document, ...buttons: HTMLButtonElement[]): HTMLElement {
-  const element = doc.createElement("div");
-  element.className = "buttons";
-  element.append(...buttons);
-  return element;
-}
-
-function block(doc: Document, ...children: HTMLElement[]): HTMLElement {
-  const element = doc.createElement("section");
-  element.className = "block";
-  element.append(...children);
-  return element;
 }
 
 interface StatusContent {

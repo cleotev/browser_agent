@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { PROTOCOL_VERSION } from "../dist/proto.js";
 import { ACT_ACTIONS } from "../dist/proto.js";
-import { RING_SIZE, hostOf, ringEnd, ringLost, ringStart } from "../dist/ring.js";
+import { RING_SIZE, hostOf, ringClientLost, ringEnd, ringLost, ringPromptEnd, ringStart } from "../dist/ring.js";
 import {
   bootWorker,
   CLIENT,
@@ -17,6 +17,7 @@ import {
   restart,
   tick,
 } from "./fake_chrome.ts";
+import { responded } from "./prompt_kit.ts";
 
 const NOW = 1_000;
 const LATER = 2_000;
@@ -60,13 +61,14 @@ test("hostOf gives empty text for a non-string, a bad url, and about:blank", () 
 });
 
 // UI state C1: an act entry names its action, and still holds no args.
-test("ringStart gives an act the action of its args, one of the ten values", () => {
+test("ringStart gives an act the action of its args, one of the eleven values", () => {
   assert.deepEqual([...ACT_ACTIONS], [
     "click",
     "double_click",
     "right_click",
     "hover",
     "type",
+    "type_secret",
     "key",
     "scroll",
     "select",
@@ -81,7 +83,7 @@ test("ringStart gives an act the action of its args, one of the ten values", () 
 
 test("ringStart gives no action for an unlisted value, a missing one, or another tool", () => {
   const rows = [
-    call("a", { tool: "act", args: { action: "type_secret" } }),
+    call("a", { tool: "act", args: { action: "paste" } }),
     call("b", { tool: "act", args: { action: 5 } }),
     call("c", { tool: "act", args: {} }),
     call("d", { tool: "navigate", args: { action: "click" } }),
@@ -90,6 +92,22 @@ test("ringStart gives no action for an unlisted value, a missing one, or another
     const [entry] = ringStart([], given, {}, NOW);
     assert.equal("action" in entry, false, given.id);
   }
+});
+
+// Plan 6.2, V2, and spec 17.4, Secrets, item 15 (D55; #259): the slot `field` of a type_secret
+// holds the key name only in the form of the daemon, and never the secret.
+test("ringStart keeps the field of a type_secret in the key-name form only, and no secret", () => {
+  const typed = (field: unknown, action = "type_secret") =>
+    ringStart([], call("a", { tool: "act", args: { action, field, secret: { site: "a.example", value: "LBA-SECRET-7f3a" } } }), {}, NOW)[0];
+  const kept = typed("Password");
+  assert.equal(kept.action, "type_secret");
+  assert.equal(kept.field, "Password");
+  assert.equal(JSON.stringify(kept).includes("LBA-SECRET"), false, "no secret in the entry");
+  for (const field of ["new PASSWORD 2", "user_name-2", "x".repeat(40)]) assert.equal(typed(field).field, field, field);
+  for (const field of ["", "x".repeat(41), "pass:word", "Pass\nword", "Pässword", 7, undefined]) {
+    assert.equal("field" in typed(field), false, String(field));
+  }
+  assert.equal("field" in typed("Password", "type"), false, "only a type_secret keeps it");
 });
 
 test("ringStart at 199 entries keeps all 200", () => {
@@ -321,4 +339,82 @@ test("a worker restart marks running calls lost and keeps the ring", async (t) =
       ["r", "lost"],
     ],
   );
+});
+
+// --- A call that waits on its prompt (#249; spec 17.4, Teardown and failure, the row "Log
+// row waiting"; plan R17).
+
+const asked = (id: string, prompt = "prompt-1") =>
+  ({ v: PROTOCOL_VERSION, type: "response", ok: false, id, prompt: { id: prompt, kind: "site", rules: ["site"], source: "builtin", site: "a.example" } }) as any;
+
+test("ringEnd of a response with prompt gives the status waiting with the prompt id and no end", () => {
+  const ring = [entry("one")];
+  assert.deepEqual(ringEnd(ring, call("one"), asked("one"), LATER), [entry("one", { status: "waiting", prompt: "prompt-1" })]);
+});
+
+test("ringPromptEnd removes the waiting entries of an allow and ends the others with the code", () => {
+  const ring = [entry("one", { status: "waiting", prompt: "p" }), entry("two", { status: "waiting", prompt: "q" }), entry("three")];
+  assert.deepEqual(ringPromptEnd(ring, "p", "allow", null, LATER), ring.slice(1));
+  assert.deepEqual(ringPromptEnd(ring, "q", "decline", "site_not_allowed", LATER), [
+    ring[0],
+    entry("two", { status: "error", ended_at: LATER, code: "site_not_allowed" }),
+    ring[2],
+  ]);
+  assert.equal(ringPromptEnd(ring, "none", "decline", null, LATER), ring, "no entry, no change");
+});
+
+test("ringLost and ringClientLost turn waiting entries to lost", () => {
+  const waiting = entry("one", { status: "waiting", prompt: "p" });
+  const other = entry("two", { client: "777", status: "waiting", prompt: "p" });
+  assert.deepEqual(ringLost([waiting], LATER), [entry("one", { status: "lost", ended_at: LATER })]);
+  assert.deepEqual(ringClientLost([waiting, other], CLIENT, LATER), [entry("one", { status: "lost", ended_at: LATER }), other]);
+  assert.deepEqual(ringClientLost([other], CLIENT, LATER), [other]);
+});
+
+async function bootWaiting(t: any) {
+  const env = await bootWorker(t, { after: ({ dispatch }) => dispatch.registerTool("read_page", okTool) });
+  env.port.deliver(daemonHello());
+  await flush();
+  await env.mods.store.addTab(CLIENT, 12);
+  env.mods.pipeline.steps.site = async () => ({
+    ask: { kind: "site", part: "a.example", rules: ["site"], source: "builtin", site: "a.example", show: {} },
+  });
+  env.port.deliver(request("w-1", "read_page", { tab_id: 12 }));
+  const { id } = (await responded(env, "w-1")).prompt;
+  const ring = () => env.chrome.storage.session.data.call_ring;
+  assert.deepEqual(
+    ring().map(({ status, prompt }: any) => [status, prompt]),
+    [["waiting", id]],
+    "a response with prompt writes a waiting entry and no ring write throws",
+  );
+  return { env, id, ring };
+}
+
+test("a prompt_result with an error ends the waiting entry with its code", async (t) => {
+  const { env, id, ring } = await bootWaiting(t);
+  env.chrome.closeWindow(env.chrome.storage.session.data.prompt_window); // A decline.
+  await flush();
+  // The kind site of #252 gives the decline its error, and the entry ends with its code.
+  assert.deepEqual(ring().map(({ status, code }: any) => [status, code]), [["error", "site_not_allowed"]]);
+
+  // Other args, so the kept decline of w-1 does not answer it.
+  env.port.deliver(request("w-2", "read_page", { tab_id: 12, filter: "all" }));
+  const next = (await responded(env, "w-2")).prompt.id;
+  assert.notEqual(next, id);
+  await env.mods.stop.stop(); // prompt_result stopped, with the error stopped.
+  await flush();
+  assert.deepEqual([ring().at(-1).status, ring().at(-1).code], ["error", "stopped"]);
+});
+
+test("a worker start, a port loss, and a client_gone withdraw turn a waiting entry of the waiter to lost", async (t) => {
+  for (const end of ["start", "port", "gone"]) {
+    await t.test(end, async (t) => {
+      const { env, ring } = await bootWaiting(t);
+      if (end === "start") await restart(env);
+      if (end === "port") env.port.close("Native host has exited.");
+      if (end === "gone") env.port.deliver({ v: PROTOCOL_VERSION, type: "event", name: "client_gone", client: CLIENT });
+      await flush();
+      assert.deepEqual(ring().map(({ status, prompt }: any) => [status, prompt]), [["lost", undefined]]);
+    });
+  }
 });

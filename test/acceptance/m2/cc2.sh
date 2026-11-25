@@ -28,7 +28,8 @@
 # lines that the run added to the audit log and to the server log.
 #
 # A dry run (--dry-run, or GATE_DRY_RUN=1 with no argument) prints the PREREQ lines, the
-# CALLS line of the client, and the STEP lines. It runs no tool and prints no CC2 line.
+# CALLS line of the client, the SEED line of the seed in the step, and the STEP lines. It
+# runs no tool and prints no CC2 line.
 # The list shows <port> for the port of the test server. Bad usage exits 2 with no CC2
 # line.
 #
@@ -185,7 +186,9 @@ dlg_note() {
 }
 
 # The step. The output folder outlives a run, so the evidence of an earlier run goes
-# first.
+# first. The run has no record, so the seed of the site answers runs on the Chrome of the
+# step (cc1_seed --pid, #264), before the marks, so the evidence has none of its lines. Its
+# answer is saved, so the navigate after Arm leave gets the fix that names act (D25).
 dlg_run() {
   local audit=$LBA_TEST_ROOT/state/audit.jsonl log=$LBA_GATE_OUT/server.log at_audit at_log line rc=0
   DLG_DIR=${LBA_GATE_OUT:?}/cc2
@@ -193,6 +196,7 @@ dlg_run() {
   mkdir -- "$DLG_DIR"
   cc2_start Default
   cc1_ready
+  cc1_seed --pid
   at_audit=$(dlg_size "$audit")
   at_log=$(dlg_size "$log")
   dlg_probe
@@ -208,7 +212,10 @@ dlg_run() {
 }
 
 dlg_steps() {
-  [ "$M1_DRY" = 0 ] || dlg_calls
+  if [ "$M1_DRY" = 1 ]; then
+    dlg_calls
+    cc1_seed --pid # The SEED line of the seed in dlg_run.
+  fi
   m1_step CC2 "A click that opens a confirm returns at once with the dialog, and an act dialog answer reaches the page" dlg_run
 }
 

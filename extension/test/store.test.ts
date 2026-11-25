@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { labelOk } from "../dist/store.js";
+import { labelOk, shownChange } from "../dist/store.js";
 import {
   bootWorker,
   CLIENT,
@@ -575,6 +575,55 @@ test("#223 removeTab and takeTabSet drop the dialog title of each tab that leave
   assert.deepEqual(data.dialog_tabs, { 14: "LBA dialog 14" });
 });
 
+// A replaced tab (D78, A16; spec 17.4, Storage, item 3): the new id takes the place of the
+// old one in one step.
+test("#251 replaceTab moves the id in its place in the set, the host, and the left-group note in one write, drops the dialog title of the old id, and gives the owner", async (t) => {
+  const { chrome, mods } = await bootWorker(t);
+  const { store } = mods;
+  const { session } = chrome.storage;
+  const { data } = session;
+  await store.addTab(CLIENT, 11, PLACE);
+  await store.addTab(CLIENT, 12, { host: "127.0.0.1:8765" });
+  await store.addTab(CLIENT, 14, PLACE);
+  await store.setDialogTab(12, "LBA dialog");
+  await store.setDialogTab(11, "Other");
+  await store.noteLeftGroup("777", 13);
+  const writes = session.writes;
+
+  assert.equal(await store.replaceTab(40, 12), CLIENT);
+
+  assert.equal(session.writes, writes + 1);
+  assert.deepEqual(data.tab_sets, { [CLIENT]: [11, 40, 14] });
+  assert.deepEqual(data.popups, { 40: "127.0.0.1:8765" });
+  assert.deepEqual(data.dialog_tabs, { 11: "Other" }, "the title of the old id goes and does not move (#251: the dialog went with the old page)");
+  assert.deepEqual(data.groups, { [CLIENT]: { 1: GROUP } });
+  assert.deepEqual(data.left_group, { 777: 13 });
+  assert.equal(await store.ownerOf(40), CLIENT);
+  assert.equal(await store.ownerOf(12), null);
+
+  assert.equal(await store.replaceTab(41, 13), null);
+  assert.equal(session.writes, writes + 2);
+  assert.deepEqual(data.left_group, { 777: 41 });
+  assert.deepEqual(data.tab_sets, { [CLIENT]: [11, 40, 14] });
+});
+
+test("#251 replaceTab of a tab that no key names writes nothing and gives null", async (t) => {
+  const { chrome, mods } = await bootWorker(t);
+  const { store } = mods;
+  const { session } = chrome.storage;
+  await store.addTab(CLIENT, 11, PLACE);
+  await store.addTab(CLIENT, 12, { host: "127.0.0.1:8765" });
+  await store.setDialogTab(11, "LBA dialog");
+  await store.noteLeftGroup("777", 13);
+  const before = structuredClone(session.data);
+  const writes = session.writes;
+
+  assert.equal(await store.replaceTab(40, 99), null);
+
+  assert.equal(session.writes, writes);
+  assert.deepEqual(session.data, before);
+});
+
 test("colorIndex follows arrival and not the number order of pids", async (t) => {
   const { mods } = await bootWorker(t);
   const { store } = mods;
@@ -606,6 +655,7 @@ test("readBadgeInputs gives empty defaults", async (t) => {
     clients: {},
     prompts: {},
     stopped: false,
+    alert: false,
   });
 });
 
@@ -713,9 +763,87 @@ test("updateSession shares the chain with set writes", async (t) => {
   assert.deepEqual(await store.getTabSets(), { 1: [11], 2: [22], 3: [33] });
 });
 
+// The step of tab_safety.ts (#251): it writes only a change.
+test("#251 changeSession writes nothing for its input, removes the key for undefined, writes a new value once, and gives the value after the step", async (t) => {
+  const { chrome, mods } = await bootWorker(t);
+  const { store } = mods;
+  const { session } = chrome.storage;
+  const key = store.STORAGE_KEYS.tabSafety;
+  const remove = t.mock.method(session, "remove");
+  const writes = session.writes;
+  const same = (current: unknown) => current;
+
+  assert.equal(await store.changeSession(key, same), undefined, "an absent key, unchanged");
+  assert.equal(session.writes, writes);
+  assert.equal(remove.mock.callCount(), 0);
+  assert.equal(key in session.data, false);
+
+  const value = { 21: { state: "user", mode: null, sticky: [], masked: [] } };
+  assert.deepEqual(await store.changeSession(key, () => value), value);
+  assert.equal(session.writes, writes + 1);
+  assert.deepEqual(session.data[key], value);
+
+  assert.deepEqual(await store.changeSession(key, same), value, "a stored key, unchanged");
+  assert.equal(session.writes, writes + 1);
+  assert.equal(remove.mock.callCount(), 0);
+
+  assert.equal(await store.changeSession(key, () => undefined), undefined);
+  assert.equal(remove.mock.callCount(), 1);
+  assert.deepEqual(remove.mock.calls[0].arguments, [key]);
+  assert.equal(key in session.data, false);
+  assert.equal(session.writes, writes + 1);
+});
+
+test("#251 changeSession shares the chain: 50 concurrent increments lose nothing", async (t) => {
+  const { chrome, mods } = await bootWorker(t);
+  const { store } = mods;
+  const writes: Promise<unknown>[] = [];
+  for (let i = 0; i < 100; i++) {
+    if (i % 2 === 0) writes.push(store.changeSession("count", (n = 0) => n + 1));
+    else writes.push(store.addTab(CLIENT, i));
+  }
+  await Promise.all(writes);
+
+  const { tab_sets, count } = chrome.storage.session.data;
+  assert.equal(count, 50);
+  assert.equal(tab_sets[CLIENT].length, 50);
+});
+
 test("ensureBrowserId returns one value and keeps it in local storage", async (t) => {
   const { chrome, mods } = await bootWorker(t);
   const id = await mods.store.ensureBrowserId();
   assert.equal(await mods.store.ensureBrowserId(), id);
   assert.equal(chrome.storage.local.data.browser_id, id);
+});
+
+// #255: a write of sticky ids only shows nothing, so the badge and the pages skip its repaint
+// (#254). The masked nodes and the two flags of a type_secret show nothing either (#259). Each
+// other change of a watched key shows.
+test("shownChange skips a tab_safety change of sticky ids, masked nodes, or type_secret flags only, and shows each other change of a watched key", () => {
+  const entry = (fields: object = {}) => ({ state: "agent", mode: null, sticky: [], masked: [], ...fields });
+  const change = (oldValue: unknown, newValue: unknown) => ({ tab_safety: { oldValue, newValue } });
+  const KEYS = ["tab_safety", "prompts"];
+  const hidden: [string, object][] = [
+    ["a first sticky id", change(undefined, { 12: entry({ sticky: [{ node: 10 }] }) })],
+    ["one more sticky id", change({ 12: entry({ sticky: [{ node: 10 }] }) }, { 12: entry({ sticky: [{ node: 10 }, { node: 11 }] }) })],
+    ["the last sticky id goes", change({ 12: entry({ sticky: [{ node: 10 }] }) }, undefined)],
+    ["sticky ids beside a state", change({ 12: entry({ state: "user" }) }, { 12: entry({ state: "user", sticky: [{ node: 10 }] }) })],
+    ["a masked node", change(undefined, { 12: entry({ masked: [{ node: 3 }] }) })],
+    ["the last masked node goes", change({ 12: entry({ masked: [{ frame: "F1", node: 3 }] }) }, { 12: entry() })],
+    ["the mark of a password field on a masked node (#309)", change({ 12: entry({ masked: [{ node: 3 }] }) }, { 12: entry({ masked: [{ node: 3, password: true }] }) })],
+    ["secret_typed", change(undefined, { 12: entry({ secret_typed: true }) })],
+    ["history_move", change({ 12: entry({ secret_typed: true }) }, { 12: entry({ secret_typed: true, history_move: true }) })],
+    ["a mask beside a mode", change({ 12: entry({ mode: { mode: "ask_each" } }) }, { 12: entry({ mode: { mode: "ask_each" }, masked: [{ node: 3 }] }) })],
+  ];
+  for (const [name, changes] of hidden) assert.equal(shownChange(changes, KEYS), false, name);
+  const shown: [string, object][] = [
+    ["a state", change(undefined, { 12: entry({ state: "user" }) })],
+    ["a handover", change({ 12: entry() }, { 12: entry({ handover: { kind: "request" } }) })],
+    ["a mode", change(undefined, { 12: entry({ mode: { mode: "ask_each" } }) })],
+    ["a state beside a masked node", change({ 12: entry({ masked: [{ node: 3 }] }) }, { 12: entry({ state: "user", masked: [{ node: 3 }] }) })],
+    ["a field of a later issue", change(undefined, { 12: entry({ cleared: true }) })],
+    ["a prompt", { prompts: { newValue: {} } }],
+  ];
+  for (const [name, changes] of shown) assert.equal(shownChange(changes, KEYS), true, name);
+  assert.equal(shownChange({ call_ring: { newValue: [] } }, KEYS), false, "a key that the surface does not watch");
 });

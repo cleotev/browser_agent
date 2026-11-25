@@ -6,6 +6,7 @@
 
 import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
+import { PROTOCOL_VERSION } from "../dist/proto.js";
 import { buttons, PAGE_URL, root, setTrees } from "./ax_trees.ts";
 import {
   answered,
@@ -156,7 +157,7 @@ test("UC34 a Cancel less than 100 ms before a Stop still sends its debugger_deta
   await tick(env, 1);
 
   assert.deepEqual(detachedEvents(env), [
-    { v: 2, type: "event", name: "debugger_detached", client: CLIENT, tab_ids: [TAB], reason: "canceled_by_user" },
+    { v: PROTOCOL_VERSION, type: "event", name: "debugger_detached", client: CLIENT, tab_ids: [TAB], reason: "canceled_by_user" },
   ]);
   await tick(env, env.mods.cdp.DETACH_BATCH_MS);
   assert.equal(detachedEvents(env).length, 1, "one event, and none for the tab of the other client");

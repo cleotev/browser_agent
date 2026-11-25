@@ -7,9 +7,11 @@ import {
   CLIENT,
   clientGone,
   daemonHello,
+  FIRST_WINDOW,
   flush,
   innerStatus,
   never,
+  NO_GROUP,
   okTool,
   ping,
   readFixture,
@@ -68,7 +70,6 @@ test("each row of the table reaches its consumer", async (t) => {
   const seen: unknown[] = [];
   const env = await bootWorker(t, {
     before: ({ dispatch }) => {
-      dispatch.registerControl("set_tab_mode", (call: any) => void seen.push(["control", call.name]));
       dispatch.onClientGone((client: string) => void seen.push(["client_gone", client]));
       dispatch.onClientUpdate((update: any) => void seen.push(["client_update", update.client]));
     },
@@ -79,6 +80,7 @@ test("each row of the table reaches its consumer", async (t) => {
     return { result: {} };
   });
   env.mods.dispatch.registerControl("bind_prompt", (call: any) => void seen.push(["control", call.name]));
+  env.mods.dispatch.registerControl("set_tab_mode", (call: any) => void seen.push(["control", call.name]));
   const rows = [
     { fixture: "request_act.json", consumer: [["tool", "act"]] },
     { fixture: "event_hello_daemon.json", consumer: [["client_update", "<pid>"]] },
@@ -410,13 +412,23 @@ test("unknown control returns cdp_error", async (t) => {
   });
 });
 
-test("set_tab_mode with no handler returns cdp_error", async (t) => {
+// worker.ts registers the handler of #262 (tab_mode.ts): the fixture names tab 12, which is in
+// no set of its client, so the real handler answers unknown_tab, and a tab of the set gets the
+// empty result. tab_mode.test.ts has the rest of the control.
+test("set_tab_mode reaches the handler of tab_mode.ts: unknown_tab for a tab of no set, and an empty result for a tab of the set", async (t) => {
   const env = await bootWorker(t);
-  env.port.deliver({ ...readFixture("control_set_tab_mode.json"), id: "r" });
+  const fixture = readFixture("control_set_tab_mode.json");
+  env.port.deliver({ ...fixture, id: "r" });
   await flush();
-  const { code, message } = responseTo(env.port, "r").error;
-  assert.equal(code, "cdp_error");
-  assert.equal(message, 'no handler for control "set_tab_mode"');
+  assert.deepEqual(responseTo(env.port, "r").error, unknownTab(fixture.args.tab_id));
+
+  env.chrome.tabs.state.set(fixture.args.tab_id, { groupId: NO_GROUP, windowId: FIRST_WINDOW, url: "http://127.0.0.1:8765/m22/plain-a.html", status: "complete" });
+  await env.mods.store.addTab(fixture.client, fixture.args.tab_id);
+  env.port.deliver({ ...fixture, id: "r2" });
+  await flush();
+  const answer = responseTo(env.port, "r2");
+  assert.equal(answer.ok, true, JSON.stringify(answer.error));
+  assert.deepEqual(answer.result, {});
 });
 
 test("garbage frames are ignored", async (t) => {

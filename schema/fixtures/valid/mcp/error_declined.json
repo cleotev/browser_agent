@@ -1,0 +1,1 @@
+{"events":[],"code":"declined","message":"The user picked no tab.","fix":"Ask the user before you call `tab_add` again.","source":"user","browser":{"name":"Google Chrome","label":"Work","os":"macOS","host":"cleo-mac","profile":"Profile 1","chrome_version":"156.0.8078.80"}}

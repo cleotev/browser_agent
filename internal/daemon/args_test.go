@@ -46,6 +46,15 @@ func wantRefusalText(t *testing.T, tool, raw, message, fix string) {
 	}
 }
 
+// wantBlockText fails the test unless block is bad_args with exactly this message
+// and fix.
+func wantBlockText(t *testing.T, block map[string]any, message, fix string) {
+	t.Helper()
+	if block["code"] != "bad_args" || block["message"] != message || block["fix"] != fix {
+		t.Errorf("block = %v\nwant message %q and fix %q", block, message, fix)
+	}
+}
+
 func TestCheckArgsEmptyForms(t *testing.T) {
 	for _, tool := range []string{"browser_status", "tab_list", "tab_open", "browser_launch"} {
 		for _, raw := range []string{"", " ", "{}", " { } ", "null", " null "} {
@@ -180,7 +189,9 @@ func TestCheckArgsOrderIsFixed(t *testing.T) {
 		{"act", `{"action":"click","ref":"button.buy","tab_id":12}`, "ref must be"},
 		{"act", `{"action":"click","ref":"button.buy","point":{"x":1,"y":2},"tab_id":12}`, "ref must be"},
 		{"act", `{"action":"click","tab_id":12,"to_ref":"#buy"}`, "click does not use to_ref"},
-		{"act", `{"action":"type_secret","ref":"e1","tab_id":12,"text":5}`, "action must be"},
+		{"act", `{"action":"type_secret","ref":"e1","tab_id":12,"text":5}`, "type_secret does not use text"},
+		{"act", `{"action":"type_secret","field":"a/b","tab_id":12}`, "field must be"},
+		{"act", `{"action":"type_secret","field":"Password","tab_id":12}`, "type_secret needs ref"},
 		{"act", `{"action":"click","ref":"e1","tab_id":12,"text":"x"}`, "click does not use text"},
 		{"act", `{"action":"click","tab_id":12,"text":"x"}`, "click does not use text"},
 		{"act", `{"action":"type_secret","x":1}`, `"x"`},
@@ -271,17 +282,17 @@ func TestCheckArgsM21EmptyForms(t *testing.T) {
 		{"act", `{}`, "tab_id is required", "Add tab_id: an integer from 0 to 9007199254740991."},
 		{"act", `null`, "tab_id is required", "Add tab_id: an integer from 0 to 9007199254740991."},
 		{"act", `{"tab_id":12}`, "action is required",
-			"Add action: one of click, double_click, right_click, hover, type, key, scroll, select, drag, dialog."},
-		{"act", `{"action":"","tab_id":12}`, "action must be one of click, double_click, right_click, hover, type, key, scroll, select, drag, dialog",
-			"Set action to one of click, double_click, right_click, hover, type, key, scroll, select, drag, dialog."},
-		{"act", `{"action":null,"tab_id":12}`, "action must be one of click, double_click, right_click, hover, type, key, scroll, select, drag, dialog",
-			"Set action to one of click, double_click, right_click, hover, type, key, scroll, select, drag, dialog."},
+			"Add action: one of click, double_click, right_click, hover, type, key, scroll, select, drag, dialog, type_secret."},
+		{"act", `{"action":"","tab_id":12}`, "action must be one of click, double_click, right_click, hover, type, key, scroll, select, drag, dialog, type_secret",
+			"Set action to one of click, double_click, right_click, hover, type, key, scroll, select, drag, dialog, type_secret."},
+		{"act", `{"action":null,"tab_id":12}`, "action must be one of click, double_click, right_click, hover, type, key, scroll, select, drag, dialog, type_secret",
+			"Set action to one of click, double_click, right_click, hover, type, key, scroll, select, drag, dialog, type_secret."},
 		{"act", `{"action":"click","ref":null,"tab_id":12}`, "ref must not be null", refFix},
 		{"act", `{"action":"click","point":null,"tab_id":12}`, "point must not be null",
 			"Remove point, or set it to an object with the numbers x and y, each from 0 to 100000."},
 		{"read_page", `{"tab_id":12}`, "filter is required", "Add filter: one of interactive, all."},
 		{"find", `{"query":"","tab_id":12}`, "query must be a string of 1 to 200 characters", "Set query to a string of 1 to 200 characters."},
-		{"wait_for", `{"tab_id":12}`, "until is required", "Add until: one of text, ref, idle."},
+		{"wait_for", `{"tab_id":12}`, "until is required", "Add until: one of text, ref, idle, user_done."},
 		{"screenshot", `{}`, "tab_id is required", "Add tab_id: an integer from 0 to 9007199254740991."},
 		{"act", `{"action":"key","key":"a","modifiers":null,"tab_id":12}`, "modifiers must not be null",
 			"Remove modifiers, or set it to an array of distinct names from Alt, Control, Meta, Shift."},

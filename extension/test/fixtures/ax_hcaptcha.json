@@ -1,0 +1,9 @@
+{
+  "nodes": [
+    {"nodeId": "1", "ignored": false, "role": {"type": "internalRole", "value": "RootWebArea"}, "name": {"type": "computedString", "value": "LBA hcaptcha"}, "properties": [{"name": "url", "value": {"type": "string", "value": "https://shop.example/signup"}}], "childIds": ["2"], "backendDOMNodeId": 1},
+    {"nodeId": "2", "ignored": true, "role": {"type": "role", "value": "none"}, "parentId": "1", "childIds": ["3", "4", "5"], "backendDOMNodeId": 2},
+    {"nodeId": "3", "ignored": false, "role": {"type": "role", "value": "heading"}, "name": {"type": "computedString", "value": "Sign up"}, "parentId": "2", "childIds": [], "backendDOMNodeId": 3},
+    {"nodeId": "4", "ignored": false, "role": {"type": "internalRole", "value": "Iframe"}, "name": {"type": "computedString", "value": "Widget containing checkbox for hCaptcha security challenge"}, "parentId": "2", "childIds": [], "backendDOMNodeId": 4},
+    {"nodeId": "5", "ignored": false, "role": {"type": "internalRole", "value": "Iframe"}, "name": {"type": "computedString", "value": "hCaptcha challenge"}, "parentId": "2", "childIds": [], "backendDOMNodeId": 5}
+  ]
+}

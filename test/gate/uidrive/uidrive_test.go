@@ -314,7 +314,7 @@ func TestMakeGateToolsBuildsUidrive(t *testing.T) {
 	t.Parallel()
 	bin := filepath.Dir(buildUidrive(t))
 	// A usage error proves that each program runs, and it does nothing else.
-	for _, name := range []string{"uidrive", "scratch"} {
+	for _, name := range []string{"uidrive", "scratch", "gaterun"} {
 		if got := exitCode(t, filepath.Join(bin, name)); got != exitUsage {
 			t.Errorf("%s with no arguments: exit %d, want %d", name, got, exitUsage)
 		}
@@ -337,8 +337,12 @@ func TestCheckFindsCliclickInPath(t *testing.T) {
 		t.Fatal(err)
 	}
 	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
-	if len(lines) != 5 || lines[3] != "cliclick=true" {
-		t.Errorf("check = %q", lines)
+	if len(lines) != 6 || lines[3] != "cliclick=true" {
+		t.Fatalf("check = %q", lines)
+	}
+	// The value is a bundle id or none. It depends on this computer.
+	if value, ok := strings.CutPrefix(lines[5], "default_browser="); !ok || value == "" {
+		t.Errorf("check = %q, want a last line default_browser=<value>", lines)
 	}
 }
 

@@ -7,7 +7,11 @@ import { EXT_DIR, readJson, REPO_DIR, withTempDir } from "./support.ts";
 
 const BANNED_KEYS = ["web_accessible_resources", "externally_connectable", "content_scripts", "host_permissions"];
 // M2.1 adds webNavigation for the new-tab rule (spec 17.3, New tabs, D45), and
-// contextMenus for the toolbar menu item of Stop (spec 17.3, Stop, item 1).
+// contextMenus for the toolbar menu item of Stop (spec 17.3, Stop, item 1). M2.2 adds
+// notifications for the handover (D65, #254), then declarativeNetRequest for the session rules
+// of the block lists (D45, #253), which need no host permission, then downloads for the hold
+// of a download of an agent tab (D40, #260; R21), with the install warning "Manage your
+// downloads".
 const PERMISSIONS = [
   "debugger",
   "nativeMessaging",
@@ -18,7 +22,12 @@ const PERMISSIONS = [
   "alarms",
   "webNavigation",
   "contextMenus",
+  "notifications",
+  "declarativeNetRequest",
+  "downloads",
 ];
+// The icon of the handover notification (D65, #254). The manifest has no `icons` key.
+const NOTIFICATION_ICON = "icon128.png";
 // The command of the kill switch (spec 17.3, Stop, item 1, D25).
 const COMMANDS = {
   "stop-agent": {
@@ -76,8 +85,18 @@ test("manifest.json has no banned key", () => {
   assert.deepEqual(bannedKeys(manifest()), []);
 });
 
-test("manifest.json has the exact M2.1 permissions", () => {
+test("manifest.json has the exact M2.2 permissions, with notifications, declarativeNetRequest, and downloads, and still no banned key", () => {
   assert.deepEqual(manifest().permissions, PERMISSIONS);
+  assert.deepEqual(bannedKeys(manifest()), []);
+  assert.equal("icons" in manifest(), false);
+});
+
+// A PNG of 128 by 128: the signature, then the IHDR chunk with the width and the height.
+test("the icon of the notification is a 128 by 128 PNG beside the manifest", () => {
+  const png = readFileSync(join(EXT_DIR, NOTIFICATION_ICON));
+  assert.deepEqual([...png.subarray(0, 8)], [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  assert.equal(png.subarray(12, 16).toString("latin1"), "IHDR");
+  assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [128, 128]);
 });
 
 test("manifest.json has the stop-agent command with its suggested keys, and still no banned key", () => {

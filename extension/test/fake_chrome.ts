@@ -14,7 +14,7 @@ import { isDeepStrictEqual } from "node:util";
 import { RETRY_FIX, unknownTabError } from "../dist/dispatch.js";
 import { LOST_BATCH_MS } from "../dist/group_lost.js";
 import { PROTOCOL_VERSION } from "../dist/proto.js";
-import { FakeDocument } from "./fake_dom.ts";
+import { FakeDocument, FakePopup } from "./fake_dom.ts";
 import {
   chromeFailure,
   DETACHED_TEXT,
@@ -425,6 +425,83 @@ function fakeDebugger() {
   return debug;
 }
 
+export type DownloadOp = "pause" | "resume" | "cancel" | "search" | "removeFile" | "erase";
+
+// The downloads of the profile (#260; D38, the J1 record). `items` has the state of each item,
+// and `log` each call with its id, so a test reads the order of the steps. `start` makes an
+// item and fires onCreated, as Chrome does when a download starts. A pause of a complete item
+// gives no error (J1), and a cancel of one changes nothing. A step on an id that is gone fails
+// with the text of Chrome (from general knowledge), and so does removeFile of a file that is
+// gone. The items outlive a restart of the worker, as in Chrome.
+function fakeDownloads() {
+  let nextId = 1;
+  const downloads = {
+    items: new Map<number, any>(),
+    log: [] as { op: DownloadOp; id: number }[],
+    onCreated: new FakeEvent(),
+    onChanged: new FakeEvent(),
+
+    start(fields: object = {}) {
+      const id = nextId++;
+      const item = { id, url: "", finalUrl: "", referrer: "", filename: "", mime: "text/plain", state: "in_progress", paused: false, exists: true, ...fields };
+      downloads.items.set(id, item);
+      downloads.onCreated.fire(structuredClone(item));
+      return id;
+    },
+
+    // Chrome gives the item its local path after onCreated, and onChanged brings it (#321).
+    name(id: number, filename: string) {
+      const item = downloads.items.get(id);
+      const previous = item.filename;
+      item.filename = filename;
+      downloads.onChanged.fire({ id, filename: { previous, current: filename } });
+    },
+
+    // The calls of one op, by id.
+    calls(op: DownloadOp) {
+      return downloads.log.filter((entry) => entry.op === op).map(({ id }) => id);
+    },
+
+    async step(op: DownloadOp, id: number) {
+      downloads.log.push({ op, id });
+      await flush(1);
+      const item = downloads.items.get(id);
+      if (item === undefined) throw new Error(`Invalid download id ${id}`);
+      return item;
+    },
+
+    async pause(id: number) {
+      const item = await downloads.step("pause", id);
+      if (item.state === "in_progress") item.paused = true;
+    },
+    async resume(id: number) {
+      const item = await downloads.step("resume", id);
+      if (item.state === "in_progress") item.paused = false;
+    },
+    async cancel(id: number) {
+      const item = await downloads.step("cancel", id);
+      if (item.state === "in_progress") Object.assign(item, { state: "interrupted", error: "USER_CANCELED", paused: false, exists: false });
+    },
+    async search({ id }: { id: number }) {
+      downloads.log.push({ op: "search", id });
+      await flush(1);
+      const item = downloads.items.get(id);
+      return item === undefined ? [] : [structuredClone(item)];
+    },
+    async removeFile(id: number) {
+      const item = await downloads.step("removeFile", id);
+      if (item.state !== "complete" || !item.exists) throw new Error("Download file already deleted");
+      item.exists = false;
+    },
+    async erase({ id }: { id: number }) {
+      downloads.log.push({ op: "erase", id });
+      await flush(1);
+      return downloads.items.delete(id) ? [id] : [];
+    },
+  };
+  return downloads;
+}
+
 // One list of failures for each call name.
 function callFailures<Op extends string>() {
   const queued = new Map<Op, Error[]>();
@@ -453,8 +530,12 @@ type FakeTab = {
   title?: string;
   status?: string;
   pendingUrl?: string;
+  pinned?: boolean; // Absent is false.
 };
-type FakeWindow = { id: number; type: string; focused: boolean };
+// A window has bounds and a state only when a test seeds them (addPopup, for the fit of
+// #332) or an update sets them.
+type FakeWindow = { id: number; type: string; focused: boolean; top?: number; height?: number; state?: string };
+type WindowUpdate = { focused?: boolean; height?: number; top?: number };
 type WindowOp = "getAll" | "create" | "get" | "update" | "remove" | "getLastFocused" | "getCurrent";
 type CreateOptions = {
   url?: string;
@@ -535,11 +616,13 @@ function fakeTabStrip(closePanel: (windowId: number) => void) {
     else tabs.onRemoved.fire(tabId, { windowId, ...info });
   };
 
-  const knownWindow = (windowId: number) => {
+  // The stored window itself, for a change. A call gets a copy (knownWindow).
+  const windowEntry = (windowId: number) => {
     const window = windows.list.find(({ id }) => id === windowId);
     if (window === undefined) throw new Error(`No window with id: ${windowId}.`);
-    return { ...window };
+    return window;
   };
+  const knownWindow = (windowId: number) => ({ ...windowEntry(windowId) });
 
   // Every call takes one real turn of the loop. The windows are on the fake chrome,
   // so they outlive a restart of the worker. Error texts are from general knowledge.
@@ -547,7 +630,7 @@ function fakeTabStrip(closePanel: (windowId: number) => void) {
     WINDOW_ID_NONE: -1,
     list: [{ id: FIRST_WINDOW, type: "normal", focused: true }] as FakeWindow[],
     createCalls: [] as CreateOptions[],
-    updates: [] as { windowId: number; properties: { focused?: boolean } }[],
+    updates: [] as { windowId: number; properties: WindowUpdate }[],
     lastFocused: FIRST_WINDOW,
     current: FIRST_WINDOW, // What the page that runs next gets from getCurrent.
     failNext: windowFailures.failNext,
@@ -558,6 +641,15 @@ function fakeTabStrip(closePanel: (windowId: number) => void) {
     addNormal(windowId: number) {
       windows.list.push({ id: windowId, type: "normal", focused: false });
     },
+
+    // The prompt window of the record of #332, opened at the top 30 and the height 320, as
+    // the current window of the page that runs next. `fields` change it.
+    addPopup(windowId: number, fields: Partial<FakeWindow> = {}) {
+      windows.list.push({ id: windowId, type: "popup", focused: true, top: 30, height: 320, state: "normal", ...fields });
+      windows.current = windowId;
+    },
+
+    entry: windowEntry,
 
     async getAll({ windowTypes = ["normal", "popup"] }: { windowTypes?: string[] } = {}) {
       await windowFailures.enter("getAll");
@@ -580,12 +672,14 @@ function fakeTabStrip(closePanel: (windowId: number) => void) {
       return knownWindow(windowId);
     },
 
-    async update(windowId: number, properties: { focused?: boolean }) {
+    // The bounds go on the window, so the next getCurrent reads them.
+    async update(windowId: number, properties: WindowUpdate) {
       windows.updates.push({ windowId, properties });
       await windowFailures.enter("update");
-      knownWindow(windowId);
-      if (properties.focused) windows.lastFocused = windowId;
-      return knownWindow(windowId);
+      const { focused, ...bounds } = properties;
+      const window = Object.assign(windowEntry(windowId), bounds);
+      if (focused) windows.lastFocused = windowId;
+      return { ...window };
     },
 
     async remove(windowId: number) {
@@ -622,7 +716,7 @@ function fakeTabStrip(closePanel: (windowId: number) => void) {
     groupCalls: [] as GroupOptions[],
     ungroupCalls: [] as number[],
     createCalls: [] as { windowId?: number; url?: string; active?: boolean }[],
-    updateCalls: [] as { tabId: number; url?: string }[],
+    updateCalls: [] as { tabId: number; url?: string; active?: boolean }[],
     removeCalls: [] as number[],
     failNext: tabFailures.failNext,
     onRemoved: new FakeEvent(),
@@ -630,6 +724,7 @@ function fakeTabStrip(closePanel: (windowId: number) => void) {
     onDetached: new FakeEvent(),
     onAttached: new FakeEvent(),
     onCreated: new FakeEvent(),
+    onReplaced: new FakeEvent(),
 
     async get(tabId: number) {
       tabs.gets++;
@@ -650,12 +745,14 @@ function fakeTabStrip(closePanel: (windowId: number) => void) {
       return addTab(windowId, url);
     },
 
-    // A url starts a load, as Chrome does: the tab is loading until finishLoad.
-    async update(tabId: number, properties: { url?: string }) {
+    // A url starts a load, as Chrome does: the tab is loading until finishLoad. An update
+    // with no url, as `active: true` of a handover (#254), starts no load.
+    async update(tabId: number, properties: { url?: string; active?: boolean }) {
       tabs.updateCalls.push({ tabId, ...structuredClone(properties) });
       await flush(1);
       tabFailures.check("update");
       if (tabs.closed.has(tabId)) throw new Error(`No tab with id: ${tabId}.`);
+      if (properties.url === undefined) return { id: tabId, ...tabOf(tabId) };
       const tab = { ...tabOf(tabId), status: "loading", pendingUrl: properties.url };
       tabs.state.set(tabId, tab);
       tabs.onUpdated.fire(tabId, { status: "loading" }, { id: tabId, ...tab });
@@ -709,11 +806,26 @@ function fakeTabStrip(closePanel: (windowId: number) => void) {
       leaveGroup(tabId, tab.groupId);
     },
 
-    // Only the groupId filter, the one that the extension uses.
-    async query({ groupId }: { groupId: number }) {
+    // The two filters that the extension uses: `groupId` (group.ts), or `windowType` with
+    // `pinned` (the list of tab_add, #263). The second gives the tabs of `state` window by
+    // window, in the order of the window list and then of `state`, as Chrome gives the order
+    // of the windows and of the strip (from general knowledge).
+    async query(info: { groupId?: number; windowType?: string; pinned?: boolean }) {
       await flush(1);
       tabFailures.check("query");
-      return tabsIn(groupId).map((id) => ({ id, ...tabOf(id) }));
+      const { groupId, ...strip } = info;
+      if (groupId !== undefined) {
+        assert.deepEqual(strip, {});
+        return tabsIn(groupId).map((id) => ({ id, ...tabOf(id) }));
+      }
+      assert.deepEqual(Object.keys(strip).toSorted(), ["pinned", "windowType"]);
+      return windows.list
+        .filter(({ type }) => type === strip.windowType)
+        .flatMap(({ id: windowId }) =>
+          [...tabs.state]
+            .filter(([, tab]) => tab.windowId === windowId && (tab.pinned ?? false) === strip.pinned)
+            .map(([id, tab]) => ({ id, ...tab, pinned: tab.pinned ?? false })),
+        );
     },
   };
 
@@ -755,7 +867,11 @@ function fakeTabStrip(closePanel: (windowId: number) => void) {
   // These helpers replay the event orders in Chromium's source (from source, not
   // tested live). The tab model changes first, because the source runs each order
   // in one task.
-  const webNavigation = { onCreatedNavigationTarget: new FakeEvent() };
+  const webNavigation = {
+    onCreatedNavigationTarget: new FakeEvent(),
+    onCommitted: new FakeEvent(),
+    onErrorOccurred: new FakeEvent(),
+  };
 
   const strip = {
     tabs,
@@ -797,6 +913,57 @@ function fakeTabStrip(closePanel: (windowId: number) => void) {
         url,
         timeStamp: Date.now(),
       });
+    },
+
+    // A commit of a document in a frame of the tab (webNavigation.onCommitted). frameId 0 is
+    // the top frame. `qualifiers` is transitionQualifiers, as ["forward_back"] for a history
+    // move.
+    fireCommitted(
+      tabId: number,
+      { frameId = 0, qualifiers = [] as string[], url = POPUP_URL } = {},
+    ) {
+      webNavigation.onCommitted.fire({
+        tabId,
+        frameId,
+        parentFrameId: frameId === 0 ? -1 : 0,
+        processId: 1,
+        url,
+        transitionType: "link",
+        transitionQualifiers: [...qualifiers],
+        documentId: `doc-${tabId}-${frameId}`,
+        timeStamp: Date.now(),
+      });
+    },
+
+    // A load of the top frame that fails (webNavigation.onErrorOccurred). A block rule gives
+    // net::ERR_BLOCKED_BY_CLIENT and leaves the blocked URL on the tab, with the host as its
+    // title (the J5 record of #244), so the tab gets that URL here too.
+    fireBlocked(tabId: number, url: string, { frameId = 0, error = "net::ERR_BLOCKED_BY_CLIENT" } = {}) {
+      if (frameId === 0) tabs.state.set(tabId, { ...tabOf(tabId), url, title: new URL(url).hostname });
+      webNavigation.onErrorOccurred.fire({
+        tabId,
+        frameId,
+        parentFrameId: frameId === 0 ? -1 : 0,
+        processId: 1,
+        url,
+        error,
+        documentId: `doc-${tabId}-${frameId}`,
+        timeStamp: Date.now(),
+      });
+    },
+
+    // Chrome gives a discarded tab a new id and fires onReplaced(added, removed) (the
+    // tab-replaced row of the M1 record: old_id_alive=no). The tab keeps its window, group,
+    // URL, and title here, and whether Chrome keeps the group is not recorded. It fires no
+    // onRemoved for the old id. chrome.debugger is not part of this, as for closeTab. It
+    // gives the new id.
+    discardTab(tabId: number) {
+      const added = nextTab++;
+      tabs.state.set(added, { ...tabOf(tabId) });
+      tabs.state.delete(tabId);
+      tabs.closed.add(tabId);
+      tabs.onReplaced.fire(added, tabId);
+      return added;
     },
 
     // The load of a tab ends. `url` differs from `pendingUrl` after a redirect.
@@ -858,6 +1025,11 @@ type MenuItem = { title: string; contexts: string[] };
 export const STOP_COMMAND = "stop-agent";
 export const STOP_KEY = "⌃⇧S";
 
+// The site keys that the M1, M2.1, and #249 tests act and read on (#252): the loopback pages,
+// the frame host of ax_trees.ts, and the hosts of the pages of the tests that are not loopback.
+// bootWorker stores them in site_always (storeSites).
+export const TEST_SITES = ["127.0.0.1:8765", "localhost:8765", "localhost:8766", "a.example", "entry.example", "example.com"];
+
 type FakeChromeOptions = {
   storage?: { local?: Record<string, unknown>; session?: Record<string, unknown> };
   hostMissing?: string; // connectNative gives a port that then closes with this text.
@@ -879,7 +1051,10 @@ export function fakeChrome(options: FakeChromeOptions = {}) {
       tabsOnRemoved: chrome.tabs.onRemoved.listeners.length,
       tabsOnUpdated: chrome.tabs.onUpdated.listeners.length,
       tabsOnCreated: chrome.tabs.onCreated.listeners.length,
+      tabsOnReplaced: chrome.tabs.onReplaced.listeners.length,
       navigationTarget: chrome.webNavigation.onCreatedNavigationTarget.listeners.length,
+      navigationCommitted: chrome.webNavigation.onCommitted.listeners.length,
+      navigationError: chrome.webNavigation.onErrorOccurred.listeners.length,
       groupOnRemoved: chrome.tabGroups.onRemoved.listeners.length,
       storageOnChanged: chrome.storage.session.onChanged.listeners.length,
       windowsOnRemoved: chrome.windows.onRemoved.listeners.length,
@@ -887,6 +1062,8 @@ export function fakeChrome(options: FakeChromeOptions = {}) {
       onMessage: chrome.runtime.onMessage.listeners.length,
       menuOnClicked: chrome.contextMenus.onClicked.listeners.length,
       onCommand: chrome.commands.onCommand.listeners.length,
+      downloadsOnCreated: chrome.downloads.onCreated.listeners.length,
+      downloadsOnChanged: chrome.downloads.onChanged.listeners.length,
     };
   };
 
@@ -1075,22 +1252,109 @@ export function fakeChrome(options: FakeChromeOptions = {}) {
         chrome.commands.onCommand.fire(command, { id: 1 });
       },
     },
+    // The session rules of the block lists (#253; D45). They are on the fake chrome, so they
+    // outlive a restart of the worker, as session rules outlive a worker stop in Chrome. An
+    // update changes all rules or none (the docs of updateSessionRules), and it fails on a
+    // taken id, on too many rules, on an empty tabIds or requestDomains, and on a character
+    // that is not ASCII in a domain or a filter ("The entries must consist of only ascii
+    // characters"). A test makes the next updates fail with failUpdates.
+    declarativeNetRequest: {
+      MAX_NUMBER_OF_SESSION_RULES: 5000,
+      rules: [] as any[],
+      updates: [] as { removeRuleIds: number[]; addRules: any[] }[],
+      failUpdates: 0,
+      async getSessionRules() {
+        await flush(1);
+        return structuredClone(chrome.declarativeNetRequest.rules);
+      },
+      async updateSessionRules({ removeRuleIds = [], addRules = [] }: { removeRuleIds?: number[]; addRules?: any[] }) {
+        const dnr = chrome.declarativeNetRequest;
+        dnr.updates.push(structuredClone({ removeRuleIds, addRules }));
+        await flush(1);
+        if (dnr.failUpdates > 0) {
+          dnr.failUpdates--;
+          throw new Error("updateSessionRules failed");
+        }
+        const next = [...dnr.rules.filter(({ id }) => !removeRuleIds.includes(id)), ...structuredClone(addRules)];
+        const ids = next.map(({ id }) => id);
+        if (new Set(ids).size !== ids.length) throw new Error("Rule with a duplicate id.");
+        if (next.length > dnr.MAX_NUMBER_OF_SESSION_RULES) throw new Error("Too many session rules.");
+        for (const { condition } of addRules) {
+          for (const key of ["tabIds", "requestDomains", "resourceTypes"]) {
+            if (key in condition && condition[key].length === 0) throw new Error(`${key} is empty.`);
+          }
+          const texts = [...(condition.requestDomains ?? []), condition.urlFilter ?? ""];
+          if (texts.some((text: string) => /[^\x00-\x7f]/.test(text))) {
+            throw new Error("The entries must consist of only ascii characters.");
+          }
+        }
+        dnr.rules = next;
+      },
+    },
+    // The notifications of a handover (#254; D65). getAll gives the ids only, each with the
+    // value true, as Chrome does (R3; notifications.getAll in @types/chrome), so it has no
+    // title. `created` keeps the options of each create call, and a test reads the title
+    // there. The person can dismiss one (`dismiss`). They outlive a restart of the worker,
+    // as in Chrome.
+    downloads: fakeDownloads(),
+    notifications: {
+      shown: new Set<string>(),
+      created: [] as { id: string; options: any }[],
+      async create(id: string, options: object) {
+        chrome.notifications.created.push({ id, options: structuredClone(options) });
+        await flush(1);
+        chrome.notifications.shown.add(id);
+        return id;
+      },
+      async clear(id: string) {
+        await flush(1);
+        return chrome.notifications.shown.delete(id);
+      },
+      async getAll() {
+        await flush(1);
+        return Object.fromEntries([...chrome.notifications.shown].map((id) => [id, true]));
+      },
+      dismiss(id: string) {
+        chrome.notifications.shown.delete(id);
+      },
+    },
   };
   return chrome;
 }
 
 export type Modules = {
+  blockRules: any;
+  captcha: any;
+  categories: any;
   cdp: any;
   dialog: any;
   dispatch: any;
+  downloads: any;
+  grants: any;
   group: any;
+  groupLost: any;
+  handover: any;
   input: any;
   keys: any;
+  lists: any;
   native: any;
+  permStore: any;
+  pipeline: any;
+  protect: any; // checks/protected.js
+  promptRouter: any;
+  prompts: any;
   quiet: any;
+  replace: any;
+  ring: any;
+  rules: any;
+  secrets: any; // secrets.js (#259)
+  site: any;
   stop: any;
   store: any;
+  tabMode: any; // tab_mode.js
+  tabSafety: any;
   tabState: any;
+  target: any;
   tree: any;
 };
 
@@ -1108,7 +1372,25 @@ type BootOptions = {
   after?: (mods: Modules) => void | Promise<void>; // Runs next, and can replace a real tool.
   settle?: boolean; // False returns before the worker's first async work is done.
   clock?: boolean; // Mock Date as well, from 0.
+  // The saved site answers (#252): site_always and site_session. With none, site_always holds
+  // the sites of the M1 and M2.1 tests.
+  sites?: Sites;
 };
+
+export type Sites = { always?: string[]; session?: string[] };
+
+// The sites of the M1 and M2.1 tests have an "Always allow" answer, so these tests keep their
+// results (#252). A test of the site permission passes its own lists, and a page test with no
+// worker starts with none.
+function storeSites(chrome: FakeChrome, sites: Sites | undefined) {
+  const { local, session } = chrome.storage;
+  if (sites === undefined) {
+    local.data.site_always ??= [...TEST_SITES];
+    return;
+  }
+  local.data.site_always = [...(sites.always ?? [])];
+  if (sites.session !== undefined) session.data.site_session = [...sites.session];
+}
 
 // flush lets the store chain and the fake storage finish. Each storage call takes
 // one pass of the loop.
@@ -1121,9 +1403,9 @@ let generation = 0;
 async function startGeneration(env: Env, { before, after, settle = true }: BootOptions = {}) {
   const gen = ++generation;
   const load = (name: string) => import(`${DIST_URL}${name}.js?gen=${gen}`);
-  const names = ["cdp", "dialog", "dispatch", "group", "input", "keys", "native", "quiet", "stop", "store", "tab_state", "tree"];
-  const [cdp, dialog, dispatch, group, input, keys, native, quiet, stop, store, tabState, tree] = await Promise.all(names.map(load));
-  env.mods = { cdp, dialog, dispatch, group, input, keys, native, quiet, stop, store, tabState, tree };
+  const names = ["block_rules", "captcha", "categories", "cdp", "dialog", "dispatch", "downloads", "grants", "group", "group_lost", "handover", "input", "keys", "lists", "native", "perm_store", "checks/pipeline", "checks/protected", "prompt_router", "prompts", "quiet", "replace", "ring", "rules", "secrets", "checks/site", "stop", "store", "tab_mode", "tab_safety", "tab_state", "target", "tree"];
+  const [blockRules, captcha, categories, cdp, dialog, dispatch, downloads, grants, group, groupLost, handover, input, keys, lists, native, permStore, pipeline, protect, promptRouter, prompts, quiet, replace, ring, rules, secrets, site, stop, store, tabMode, tabSafety, tabState, target, tree] = await Promise.all(names.map(load));
+  env.mods = { blockRules, captcha, categories, cdp, dialog, dispatch, downloads, grants, group, groupLost, handover, input, keys, lists, native, permStore, pipeline, protect, promptRouter, prompts, quiet, replace, ring, rules, secrets, site, stop, store, tabMode, tabSafety, tabState, target, tree };
   await before?.(env.mods);
   await load("worker");
   await after?.(env.mods);
@@ -1140,6 +1422,7 @@ function installChrome(t: TestContext, chrome: FakeChrome, clock = false) {
 
 export async function bootWorker(t: TestContext, options: BootOptions = {}): Promise<Env> {
   const chrome = options.chrome ?? fakeChrome();
+  storeSites(chrome, options.sites);
   const clock = options.clock === true;
   installChrome(t, chrome, clock);
   t.after(async () => {
@@ -1163,7 +1446,8 @@ export async function bootWorker(t: TestContext, options: BootOptions = {}): Pro
 // restart stops the worker the way Chrome does. Ports close with no onDisconnect,
 // pending timers die, and listeners go. Storage stays. An open page keeps its
 // listeners and sees its port close, after the timer reset so that it can set a timer.
-export async function restart(env: Env) {
+// `options` runs on the new generation, as `before` that registers a prompt kind.
+export async function restart(env: Env, options: Pick<BootOptions, "before" | "after"> = {}) {
   await flush();
   for (const port of env.chrome.ports) port.closed = true;
   env.t.mock.timers.reset();
@@ -1177,7 +1461,10 @@ export async function restart(env: Env) {
     env.chrome.tabs.onRemoved,
     env.chrome.tabs.onUpdated,
     env.chrome.tabs.onCreated,
+    env.chrome.tabs.onReplaced,
     env.chrome.webNavigation.onCreatedNavigationTarget,
+    env.chrome.webNavigation.onCommitted,
+    env.chrome.webNavigation.onErrorOccurred,
     env.chrome.tabGroups.onRemoved,
     env.chrome.storage.session.onChanged,
     env.chrome.windows.onRemoved,
@@ -1185,20 +1472,32 @@ export async function restart(env: Env) {
     env.chrome.runtime.onMessage,
     env.chrome.contextMenus.onClicked,
     env.chrome.commands.onCommand,
+    env.chrome.downloads.onCreated,
+    env.chrome.downloads.onChanged,
   ]) {
     event.dropWorkerListeners();
   }
   env.chrome.dropPagePorts();
-  await startGeneration(env);
+  await startGeneration(env, options);
 }
 
 type PageEnv = Pick<Env, "chrome">;
 
 // bootPage readies a page test with seeded storage and no worker, because a worker
-// start clears tab_sets.
-export function bootPage(t: TestContext, chrome: FakeChrome): PageEnv {
-  installChrome(t, chrome);
+// start clears tab_sets. `clock` puts Date on the fake clock too, from 0, for the press
+// delay of a prompt (plan R8).
+export function bootPage(t: TestContext, chrome: FakeChrome, clock = false): PageEnv {
+  installChrome(t, chrome, clock);
   return { chrome };
+}
+
+// A page on the fake clock with seeded session storage, whose messages are recorded in
+// `sent` and reach no worker.
+export function recordedPage(t: TestContext, session: object = {}) {
+  const env = bootPage(t, fakeChrome({ storage: { session } }), true);
+  const sent: unknown[] = [];
+  env.chrome.runtime.sendMessage = async (message: unknown) => void sent.push(message);
+  return { ...env, sent };
 }
 
 // connectPanel stands in for an open panel page when a test needs only its presence.
@@ -1236,6 +1535,18 @@ export async function panelWith(t: TestContext, session: object) {
   return { ...env, doc: await openPanel(env) };
 }
 
+// The block "Categories" with each category in the state ask (plan section 6, state U1; #262).
+// It comes after the block "Sites" in every state.
+export const ASK_CATEGORIES = [
+  "Categories",
+  "Financial services · asks before each action",
+  "Allow",
+  "Adult content · asks before each action",
+  "Allow",
+  "Pirated content · asks before each action",
+  "Allow",
+];
+
 // The block "This browser" comes first in the status: B2 with a live client and no
 // record, B5 with no live client (spec 17.3, Profile pick).
 export const B2 = ["This browser", "Profile", "not recorded", "Pick a profile"];
@@ -1256,12 +1567,13 @@ export async function openPromptPage({ chrome }: PageEnv) {
   return page;
 }
 
-// An entry file takes its page from the globals, as it does in Chrome.
+// An entry file takes its page from the globals, as it does in Chrome. The window is a
+// FakePopup, because the prompt entry fits its window (#332).
 export async function openEntry(t: TestContext, { chrome }: PageEnv, name: "panel" | "prompt") {
-  const page = { doc: new FakeDocument(), closes: 0 };
+  const page = { doc: new FakeDocument(), closes: 0, popup: new FakePopup() };
   const globals = globalThis as any;
   globals.document = page.doc;
-  globals.window = { close: () => void page.closes++ };
+  globals.window = Object.assign(page.popup, { close: () => void page.closes++ });
   t.after(() => {
     delete globals.document;
     delete globals.window;
@@ -1270,9 +1582,23 @@ export async function openEntry(t: TestContext, { chrome }: PageEnv, name: "pane
   return page;
 }
 
-export async function tick(env: Env, ms: number) {
-  env.t.mock.timers.tick(ms);
+// A page test passes `{ t }`, because its env has no `t`.
+export async function tick({ t }: Pick<Env, "t">, ms: number) {
+  t.mock.timers.tick(ms);
   await flush();
+}
+
+// The quiet wait that ends the load of a navigate and of a tab_open with a url (#257; spec
+// 17.4, Hand over and CAPTCHA, item 6): on a tree that does not change, two reads, one pause
+// apart.
+export const QUIET_PAUSE_MS = 300;
+export const LOAD_READS = ["Accessibility.getFullAXTree", "Accessibility.getFullAXTree"];
+
+// The load ends, and then that quiet wait.
+export async function finishQuiet(env: Env, tabId: number, page?: { url?: string; title?: string }) {
+  env.chrome.finishLoad(tabId, page);
+  await flush();
+  await tick(env, QUIET_PAUSE_MS);
 }
 
 export async function fireAlarm(env: Env, name = "lba-reconnect") {
@@ -1285,16 +1611,13 @@ export function errorsLogged() {
   return (console.error as any).mock.calls.map((entry: any) => entry.arguments[0]);
 }
 
-// holdFirst makes the first call of a method wait for the returned gate.
-export function holdFirst(target: any, method: string) {
+// holdFirst makes the first call of a method after `skip` calls wait for the returned gate.
+export function holdFirst(target: any, method: string, skip = 0) {
   const gate = Promise.withResolvers<void>();
   const real = target[method];
-  let held = false;
+  let calls = 0;
   target[method] = async (...args: unknown[]) => {
-    if (!held) {
-      held = true;
-      await gate.promise;
-    }
+    if (calls++ === skip) await gate.promise;
     return real(...args);
   };
   return gate;
@@ -1344,6 +1667,35 @@ export const BIND_ARGS = {
   client_path: "/bin/hermes",
 };
 export const WAITER = { client: CLIENT, client_name: "hermes", client_path: "/bin/hermes" };
+
+// A stored bind record (spec 17.4, Storage: the kind bind with the key bind:<browser_id>).
+export function bindRecord(fields: object = {}, browser_id = BROWSER) {
+  return {
+    id: `prompt-${browser_id}`,
+    kind: "bind",
+    key: `bind:${browser_id}`,
+    opened_at: 0,
+    rules: [],
+    source: "builtin",
+    show: { label: BIND_ARGS.label, profile_directory: BIND_ARGS.profile_directory },
+    waiters: [WAITER],
+    surface: "window",
+    ...fields,
+  };
+}
+
+// The prompts key with one record under its key.
+export function promptsOf(...records: { key: string }[]) {
+  return Object.fromEntries(records.map((record) => [record.key, record]));
+}
+
+// The page message of a press (spec 17.4, Prompt page, item 3).
+export function answerMessage(id: string, answer: "allow" | "decline", extra: object = {}) {
+  return { type: "prompt_answer", id, answer, ...extra };
+}
+
+// The press delay of a prompt (plan R8), for a test on the fake clock.
+export const PRESS_DELAY_MS = 500;
 
 export function bindPrompt(id: string, client = CLIENT, args: object = {}) {
   const frame = readFixture("control_bind_prompt.json");
@@ -1414,6 +1766,11 @@ export function groupLostEvents(port: FakePort) {
   return port.posted.filter((frame) => frame.type === "event" && frame.name === "group_lost");
 }
 
+// The events of one name on a port, as captcha_detected and user_done (#257).
+export function eventsNamed(port: FakePort, name: string) {
+  return port.posted.filter((frame) => frame.type === "event" && frame.name === name);
+}
+
 export function groupLost(tab_ids: number[], client = CLIENT) {
   return { v: PROTOCOL_VERSION, type: "event", name: "group_lost", client, tab_ids };
 }
@@ -1427,6 +1784,13 @@ export async function lostAfterBatch(env: Env) {
 
 export async function sayHello(env: Env, client_name: string, client = CLIENT) {
   env.port.deliver(daemonHello({ client, client_name }));
+  await flush();
+}
+
+// A daemon hello with the typed lists of the policy files (#253; spec 17.4, Policy files and
+// block lists). It replaces the lists of the client.
+export async function sayLists(env: Env, lists: object, client = CLIENT, client_name = "hermes") {
+  env.port.deliver(daemonHello({ client, client_name, lists }));
   await flush();
 }
 

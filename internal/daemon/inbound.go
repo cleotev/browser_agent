@@ -62,13 +62,43 @@ func (d *Daemon) inbound(l *link, e proto.Envelope) {
 			if e.Client != "" && len(e.TabIDs) > 0 {
 				d.events.push(l, e)
 			}
+		case proto.EventCaptchaDetected, proto.EventUserDone, proto.EventDownloadPending, proto.EventDownloadDone:
+			if !tabEventOK(e) {
+				break
+			}
+			d.events.push(l, e)
+			// Done gives the tab back, so a call that failed with user_has_control can
+			// pass now. The counts clear as at a success, and an act refused three
+			// times during the handover does not get repeated_failure after Done (#254).
+			if e.Name == proto.EventUserDone {
+				d.loop.reset()
+			}
+		case proto.EventPromptResult:
+			d.onPromptResult(l, e)
 		}
 	}
 }
 
+// tabEventOK reports whether e, one of the four new events, has the form that the
+// MCP event needs: a client, a tab id that is not negative, and for download_done
+// an answer of allowed or declined (spec 17.4, Hand over and CAPTCHA, item 9).
+// proto.Decode checks no form, so this is the only check. The daemon drops any
+// other form with no log line, as it does a group_lost with no client.
+func tabEventOK(e proto.Envelope) bool {
+	if e.Client == "" || e.TabID == nil || *e.TabID < 0 {
+		return false
+	}
+	if e.Name == proto.EventDownloadDone {
+		return e.Answer == proto.AnswerAllowed || e.Answer == proto.AnswerDeclined
+	}
+	return true
+}
+
 // onResponse gives e to the call that waits for it. With no waiter it drops e: the
 // call has ended, and a late response is not an error. A protocol_mismatch marks
-// the link in every case, also on a late response or a ping answer.
+// the link in every case, also on a late response or a ping answer. A response
+// with prompt starts its wait here, under the lock and before the channel send, so
+// a prompt_result that the read loop takes next finds the wait.
 func (d *Daemon) onResponse(l *link, e proto.Envelope) {
 	if e.Error != nil && e.Error.Code == proto.CodeProtocolMismatch {
 		d.markMismatch(l, *e.Error)
@@ -78,11 +108,14 @@ func (d *Daemon) onResponse(l *link, e proto.Envelope) {
 		return
 	}
 	d.mu.Lock()
-	ch, ok := l.pending[e.ID]
+	p, ok := l.pending[e.ID]
 	delete(l.pending, e.ID)
+	if ok && p.wait != nil {
+		d.takePromptLocked(l, e, p.wait)
+	}
 	d.mu.Unlock()
 	if ok {
-		ch <- outcome{env: e}
+		p.ch <- outcome{env: e}
 	}
 }
 
@@ -175,7 +208,7 @@ func (d *Daemon) runStatus(l *link) {
 // statusTrip sends the inner request on l and waits for its answer. It waits on
 // d.ctx and no call ctx, because the table needs the answer after any call ends.
 func (d *Daemon) statusTrip(l *link) (proto.Envelope, ending) {
-	e, err := proto.NewRequest(newID(), "browser_status", nil)
+	e, err := proto.NewRequest(newID(), toolStatus, nil)
 	if err != nil {
 		d.logf("link %d: browser_status: %v", l.seq, err)
 		return proto.Envelope{}, cancelled

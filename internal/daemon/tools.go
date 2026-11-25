@@ -55,8 +55,9 @@ type toolOutcome struct {
 // error.
 type toolHandler func(d *Daemon, ctx context.Context, args checkedArgs, req *mcp.CallToolRequest) toolOutcome
 
-// toolOverrides holds the tools that do not use forward. An issue that adds a
-// handler adds its entry from an init function in its own file. Package variables
+// toolOverrides holds the tools with a handler of their own, which can still call
+// forward. An issue that adds a handler adds its entry from an init function in its
+// own file. Package variables
 // are set before any init, so that issue does not edit this file. A tool with a
 // tab_id uses callTab.
 var toolOverrides = map[string]toolHandler{}
@@ -78,7 +79,7 @@ var cursorField = field{
 	desc: "more_cursor of the last result.",
 }
 
-// toolTable is every tool of M1 and M2.1. The field order is the order of the
+// toolTable is every tool of M1, M2.1, and M2.2. The field order is the order of the
 // checks and of the fields in a fix.
 var toolTable = []toolDef{
 	{name: "browser_status", desc: "Show the browser, its profile, and the agent tab group."},
@@ -138,7 +139,7 @@ var toolTable = []toolDef{
 	},
 	{
 		name:     "act",
-		desc:     "Act on a page: click, type, press a key, scroll, select, drag, or answer a dialog. Target an item with ref, or a point.",
+		desc:     "Act on a page: click, type, type_secret, press a key, scroll, select, drag, or answer a dialog. Target an item with ref, or a point.",
 		variants: &actVariants,
 		quiet:    true,
 		fields: []field{
@@ -155,6 +156,7 @@ var toolTable = []toolDef{
 			{name: "to_ref", kind: kindRef, desc: "drag: the end ref.", log: true},
 			{name: "to_point", kind: kindPoint, desc: "drag: the end point.", log: true},
 			{name: "accept", kind: kindBoolean, desc: "dialog: true to accept, false to dismiss.", log: true},
+			{name: "field", kind: kindKeyName, desc: "type_secret: the key name, for example Password.", log: true},
 			{name: "quiet_ms", kind: kindInteger, high: config.MaxQuietMS, desc: "Limit on the wait for a quiet page after the action, in ms.", log: true},
 		},
 	},
@@ -169,16 +171,26 @@ var toolTable = []toolDef{
 	},
 	{
 		name:     "wait_for",
-		desc:     "Wait for a text, a ref, or an idle page. Returns in 20 seconds at most.",
+		desc:     "Wait for a text, a ref, an idle page, or the user. Returns in 20 seconds at most.",
 		variants: &untilVariants,
 		quiet:    true,
 		fields: []field{
 			tabIDField,
 			{name: "until", kind: kindEnum, required: true, words: untilVariants.values(), desc: "What to wait for.", log: true},
-			{name: "value", kind: kindText, low: 1, high: maxWaitValue, desc: "text: the text. ref: the ref. Not with idle."},
+			{name: "value", kind: kindText, low: 1, high: maxWaitValue, desc: "text: the text. ref: the ref. Not with idle or user_done."},
 			{name: "timeout_ms", kind: kindInteger, low: 100, high: 20_000, desc: "Limit on the wait, in ms. Default 20000.", log: true},
 		},
 	},
+	{
+		name: "hand_over",
+		desc: "Give control of a tab to the user for one step. Then call wait_for with until user_done.",
+		fields: []field{
+			tabIDField,
+			// reason has no log, so the audit log masks it (spec 17.4, Hand over, item 2).
+			{name: "reason", kind: kindText, required: true, low: 1, high: 200, desc: "What the user must do."},
+		},
+	},
+	{name: "tab_add", desc: "Ask the user to give one of their own tabs to the agent."},
 }
 
 // buildTools returns the tools of a daemon by name. It leaves out a tool whose
@@ -252,32 +264,41 @@ func (d *Daemon) runTool(ctx context.Context, def *toolDef, req *mcp.CallToolReq
 // failed returns the outcome of a call that ends in the daemon.
 func failed(e proto.Error) toolOutcome { return toolOutcome{Reply: refused("", e)} }
 
-// forward is the default handler: it sends the call to the browser. d.tools is
-// fixed after newDaemon, so it holds the row of each call that gets here.
+// forward is the default handler: it sends the call to the browser, and it waits
+// for the person when the response carries a prompt. d.tools is fixed after
+// newDaemon, so it holds the row of each call that gets here.
 func (d *Daemon) forward(ctx context.Context, args checkedArgs, req *mcp.CallToolRequest) toolOutcome {
-	raw := args.Raw
-	if d.tools[req.Params.Name].quiet {
+	name, raw := req.Params.Name, args.Raw
+	if d.tools[name].quiet {
 		raw = withQuietMS(raw, d.cfg.Settings.QuietMS) // Spec 17.3, field rule 7: the call value, else the setting.
 	}
-	if args.TabID != nil {
-		return toolOutcome{Reply: d.callTab(ctx, *args.TabID, req.Params.Name, raw)}
+	var send func(context.Context) Reply
+	if tab := args.TabID; tab != nil {
+		send = func(ctx context.Context) Reply { return d.callTab(ctx, *tab, name, raw) }
+	} else {
+		send = func(ctx context.Context) Reply { return d.Call(ctx, name, raw) }
 	}
-	return toolOutcome{Reply: d.Call(ctx, req.Params.Name, raw)}
+	return d.sendWithPrompt(ctx, req, send)
 }
 
-// withQuietMS returns raw with quiet_ms set to ms, unless raw has it already. raw
-// is the object of checkArgs, so the decode gives a map, also for {}. The setting
-// has the default of config.Load, so a configured 0 stays 0. The keys stay sorted,
-// and the other values keep their text.
+// withQuietMS returns raw with quiet_ms set to ms, unless raw has it already. The
+// setting has the default of config.Load, so a configured 0 stays 0.
 func withQuietMS(raw json.RawMessage, ms int) json.RawMessage {
+	return withArg(raw, "quiet_ms", json.RawMessage(strconv.Itoa(ms)), true)
+}
+
+// withArg returns raw with key set to value. keep leaves a key that raw has as it is.
+// raw is the object of checkArgs, so the decode gives a map, also for {}. The keys
+// stay sorted, and the other values keep their text.
+func withArg(raw json.RawMessage, key string, value json.RawMessage, keep bool) json.RawMessage {
 	var values map[string]json.RawMessage
 	if json.Unmarshal(raw, &values) != nil {
 		return raw
 	}
-	if _, ok := values["quiet_ms"]; ok {
+	if _, ok := values[key]; ok && keep {
 		return raw
 	}
-	values["quiet_ms"] = json.RawMessage(strconv.Itoa(ms))
+	values[key] = value
 	out, _ := proto.EncodeValue(values) // These values always encode.
 	return out
 }

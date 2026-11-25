@@ -13,6 +13,7 @@ import {
   bootWorker,
   CLIENT,
   type Env,
+  eventsNamed,
   FIRST_ATTACH,
   FIRST_WINDOW,
   flush,
@@ -680,17 +681,211 @@ test("a dialog that the registry leaves to the handler still ends the wait with 
   assert.deepEqual(response.page, { untrusted: true, dialog: DIALOG });
 });
 
-test("on a page that is not local, the dialog_open of the handler asks the person (#163)", async (t) => {
-  const env = await bootWait(t, { top: later(true) });
-  env.chrome.tabs.state.set(TAB, { groupId: NO_GROUP, windowId: FIRST_WINDOW, url: "https://example.com/", title: TITLE });
-  await env.mods.cdp.attach(OTHER, TAB); // The registry leaves the request to the poll, as above.
+// D25 with no guard (#264): the saved answer of the top site alone decides the fix, also on a
+// page that is not on a loopback host. The person removes the answer of example.com during the
+// wait in the second case.
+for (const [name, removed, fix] of [
+  ["with a saved answer, the dialog_open of the handler offers act dialog", false, "Call act with action dialog."],
+  ["with no saved answer, the dialog_open of the handler asks the person (#163)", true, "Ask the user to answer the dialog in Chrome, then call again."],
+] as const) {
+  test(`on example.com ${name}`, async (t) => {
+    const env = await bootWait(t, { top: later(true) });
+    env.chrome.tabs.state.set(TAB, { groupId: NO_GROUP, windowId: FIRST_WINDOW, url: "https://example.com/", title: TITLE });
+    await env.mods.cdp.attach(OTHER, TAB); // The registry leaves the request to the poll, as above.
 
-  await startWait(env, "wait", { until: "text", value: "LBA-NEVER" });
-  openDialog(env);
+    await startWait(env, "wait", { until: "text", value: "LBA-NEVER" });
+    if (removed) await env.mods.permStore.removeSite("example.com");
+    openDialog(env);
+    await flush();
+
+    const response = responseTo(env.port, "wait");
+    assert.equal(response.error.code, "dialog_open");
+    assert.equal(response.error.fix, fix);
+    assert.deepEqual(response.page, { untrusted: true, dialog: DIALOG });
+  });
+}
+
+// --- until: user_done (#254; spec 17.4, Hand over and CAPTCHA, item 4; D60). It reads the
+// state of the tab in tab_safety each 300 ms, with no session and no CDP command.
+
+async function handedOver(env: Env) {
+  env.port.deliver(request("hand", "hand_over", { tab_id: TAB, reason: "Pick a seat" }));
   await flush();
+  assert.equal(responseTo(env.port, "hand").ok, true);
+}
+
+async function userDone(env: Env) {
+  await env.chrome.runtime.sendMessage({ type: "handover_done", tab_id: TAB });
+  await flush();
+}
+
+test("wait_for user_done on a tab in state agent returns met true at once with waited_ms 0 and sends no CDP command", async (t) => {
+  const env = await bootWait(t, { top: root() });
+  const commands = env.chrome.debugger.log.length;
+  await startWait(env, "wait", { until: "user_done" });
+  const response = responseTo(env.port, "wait");
+  assert.equal(response.ok, true, JSON.stringify(response.error));
+  validateResult("wait_for", response.result);
+  assert.deepEqual(response.result.result, { met: true, waited_ms: 0, generation: 0 });
+  assert.deepEqual(response.result.page, { untrusted: true, url: PAGE_URL, title: TITLE });
+  assert.deepEqual(response.cdp, []);
+  assert.equal(env.chrome.debugger.log.length, commands);
+});
+
+test("wait_for user_done in state user with timeout_ms 1000 returns met false at 1000 ms on the fake clock", async (t) => {
+  const env = await bootWait(t, { top: root() });
+  await handedOver(env);
+  const commands = env.chrome.debugger.log.length;
+  await startWait(env, "wait", { until: "user_done", timeout_ms: 1_000 });
+  for (let ticks = 0; ticks < 3; ticks++) await tick(env, PAUSE);
+  assert.equal(answered(env, "wait"), false, "no answer before the limit");
+  await tick(env, 100);
+  const response = responseTo(env.port, "wait");
+  assert.deepEqual(response.result.result, { met: false, waited_ms: 1_000, generation: 0 });
+  assert.equal(env.chrome.debugger.log.length, commands, "no CDP command");
+});
+
+test("wait_for user_done with Done at 5000 ms returns met true with waited_ms from 5000 to 5300 and the generation of Done", async (t) => {
+  const env = await bootWait(t, { top: root() });
+  await handedOver(env);
+  const commands = env.chrome.debugger.log.length;
+  await startWait(env, "wait", { until: "user_done" });
+  for (let at = PAUSE; at <= 4_800; at += PAUSE) await tick(env, PAUSE);
+  await tick(env, 200);
+  assert.equal(answered(env, "wait"), false);
+  await userDone(env);
+  await tick(env, PAUSE);
+  const response = responseTo(env.port, "wait");
+  validateResult("wait_for", response.result);
+  const { met, waited_ms, generation } = response.result.result;
+  assert.equal(met, true);
+  assert.ok(waited_ms >= 5_000 && waited_ms <= 5_300, `waited_ms ${waited_ms}`);
+  assert.equal(generation, 1, "Done raised the generation with no read");
+  assert.equal(env.chrome.debugger.log.length, commands, "no CDP command");
+});
+
+test("wait_for user_done ends with unknown_tab when the tab closes during the wait", async (t) => {
+  const env = await bootWait(t, { top: root() });
+  await handedOver(env);
+  await startWait(env, "wait", { until: "user_done" });
+  env.chrome.closeTab(TAB);
+  await flush();
+  assert.deepEqual(responseTo(env.port, "wait").error, unknownTabError(TAB));
+});
+
+// --- until: user_done in a CAPTCHA handover (#257; spec 17.4, Hand over and CAPTCHA, item 4;
+// D60). Each 1,000 ms from the start of the wait it reads the tree, with no focus emulation
+// and no store, and two reads in a row with no widget end the handover.
+
+const WIDGET = node("checkbox", { name: "I'm not a robot" });
+const userDoneEvents = (env: Env) => eventsNamed(env.port, "user_done");
+
+async function captchaHandover(env: Env) {
+  await env.mods.handover.startHandover(TAB, CLIENT, "captcha");
+  await flush();
+  assert.equal(env.chrome.storage.session.data.tab_safety[TAB].handover.kind, "captcha");
+}
+
+// Ticks of 100 ms up to `at` ms after the start of the wait.
+async function tickTo(env: Env, from: number, at: number) {
+  for (let now = from; now < at; now += 100) await tick(env, 100);
+}
+
+test("UC42 in a CAPTCHA handover, with the widget gone from the tree at 2,500 ms, wait_for user_done returns met true at 4,000 ms, with one user_done and the generation one higher", async (t) => {
+  const trees: Record<string, SessionTree> = { top: root(WIDGET) };
+  const env = await bootWait(t, trees);
+  await readPage(env, "read");
+  const before = env.mods.tree.generationOf(TAB);
+  await captchaHandover(env);
+  const commands = env.chrome.debugger.logged("sendCommand").length;
+
+  await startWait(env, "wait", { until: "user_done" });
+  await tickTo(env, 0, 2_500);
+  assert.equal(answered(env, "wait"), false);
+  trees.top = root(...buttons("Next"));
+  await tickTo(env, 2_500, 3_900);
+  assert.equal(answered(env, "wait"), false, "one read with no widget is not enough");
+  await tickTo(env, 3_900, 4_000);
 
   const response = responseTo(env.port, "wait");
-  assert.equal(response.error.code, "dialog_open");
-  assert.equal(response.error.fix, "Ask the user to answer the dialog in Chrome, then call again.");
-  assert.deepEqual(response.page, { untrusted: true, dialog: DIALOG });
+  assert.equal(response.ok, true, JSON.stringify(response.error));
+  validateResult("wait_for", response.result);
+  assert.deepEqual(response.result.result, { met: true, waited_ms: 4_000, generation: before + 1 });
+  assert.deepEqual(userDoneEvents(env), [{ v: 3, type: "event", name: "user_done", client: CLIENT, tab_id: TAB }]);
+  assert.equal(env.chrome.storage.session.data.tab_safety?.[TAB]?.state ?? "agent", "agent");
+  // Reads at 0, 1,000, 2,000, 3,000, and 4,000 ms, each in the list of the call.
+  assert.deepEqual(response.cdp, [TREE, TREE, TREE, TREE, TREE]);
+  assert.deepEqual(env.chrome.debugger.logged("sendCommand").slice(commands).map(({ method }) => method), response.cdp);
+  assert.equal(env.mods.tree.tableOf(TAB), undefined, "the end raised the generation with no read, and the reads stored nothing");
+});
+
+test("in a CAPTCHA handover, one read with no widget and a next read with it keep the handover, and the wait ends met false at its limit", async (t) => {
+  // The reads: read_page, then the wait at 0, 1,000, and 2,000 ms. Only the one at 1,000 ms
+  // has no widget.
+  const shown = [true, true, false, true];
+  let read = 0;
+  const env = await bootWait(t, { top: () => (shown[read++] === false ? root(...buttons("Next")) : root(WIDGET)) });
+  await readPage(env, "read");
+  await captchaHandover(env);
+
+  await startWait(env, "wait", { until: "user_done", timeout_ms: 3_000 });
+  await tickTo(env, 0, 3_000);
+
+  const response = responseTo(env.port, "wait");
+  assert.deepEqual(response.result.result, { met: false, waited_ms: 3_000, generation: 1 });
+  assert.deepEqual(response.cdp, [TREE, TREE, TREE], "reads at 0, 1,000, and 2,000 ms");
+  assert.deepEqual(userDoneEvents(env), []);
+  assert.equal(env.chrome.storage.session.data.tab_safety[TAB].handover.kind, "captcha");
+});
+
+test("in a CAPTCHA handover with the widget still shown, Done ends wait_for user_done, and focus emulation never goes on", async (t) => {
+  const env = await bootWait(t, { top: root(WIDGET) });
+  await readPage(env, "read");
+  await captchaHandover(env);
+
+  await startWait(env, "wait", { until: "user_done" });
+  await tickTo(env, 0, 1_500);
+  await userDone(env);
+  await tick(env, PAUSE);
+
+  const response = responseTo(env.port, "wait");
+  assert.equal(response.result.result.met, true);
+  assert.ok(response.result.result.waited_ms >= 1_500 && response.result.result.waited_ms <= 1_800);
+  assert.equal(userDoneEvents(env).length, 1);
+  assert.deepEqual(focusValues(env), []);
+  assert.deepEqual(response.cdp, [TREE, TREE]);
+});
+
+test("in a CAPTCHA handover, a widget read that fails counts as one with the widget: the wait goes on, and Done ends it with met true", async (t) => {
+  const env = await bootWait(t, { top: root(WIDGET) });
+  await readPage(env, "read");
+  await captchaHandover(env);
+  env.chrome.debugger.results.set(TREE, () => {
+    throw new Error("hunter2");
+  });
+
+  await startWait(env, "wait", { until: "user_done" });
+  await tickTo(env, 0, 2_500);
+  assert.equal(answered(env, "wait"), false, "two failed reads end nothing");
+  await userDone(env);
+  await tick(env, PAUSE);
+
+  const response = responseTo(env.port, "wait");
+  assert.equal(response.ok, true, JSON.stringify(response.error));
+  assert.equal(response.result.result.met, true);
+  assert.equal(JSON.stringify(response).includes("hunter2"), false);
+});
+
+test("in a CAPTCHA handover, a widget read that does not answer ends the wait at its timeout_ms with met false", async (t) => {
+  const env = await bootWait(t, { top: root(WIDGET) });
+  await readPage(env, "read");
+  await captchaHandover(env);
+  env.chrome.debugger.results.set(TREE, () => new Promise(() => {}));
+
+  await startWait(env, "wait", { until: "user_done", timeout_ms: 1_000 });
+  await tickTo(env, 0, 1_000);
+
+  const response = responseTo(env.port, "wait");
+  assert.deepEqual(response.result.result, { met: false, waited_ms: 1_000, generation: 1 });
+  assert.equal(env.chrome.storage.session.data.tab_safety[TAB].handover.kind, "captcha");
 });

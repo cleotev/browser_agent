@@ -6,10 +6,22 @@
 // memory, as `links` in cdp.ts. Known limit (from reasoning, not tested): a group
 // whose tabs leave over more than the window gives one event with only the later tabs.
 
+import { runHook } from "./dispatch.js";
 import { sendEvent } from "./native.js";
 import { getTabSets, removeTab } from "./store.js";
 
 export const LOST_BATCH_MS = 100;
+
+// A tab that left the set of its owner: a close (tabs.onRemoved), a tab_close, or a leave
+// of reconcile when the person drags the tab out of the agent group (plan R17).
+export interface TabDrop {
+  tabId: number;
+  owner: string;
+}
+
+export type DropHook = (drop: TabDrop) => void | Promise<void>;
+
+const dropHooks: DropHook[] = [];
 
 // The group of each set tab. The removal needs it, because Chrome deletes the group
 // before tabs.onRemoved, and a pulled tab already shows its new window.
@@ -37,6 +49,16 @@ export function movePlace(tabId: number, groupId: number): void {
   if (places.has(tabId)) places.set(tabId, groupId);
 }
 
+// A replaced tab keeps its group (plan R17, D78). Without the move, a close of the new id
+// would send no group_lost, and the flush would count the group as empty while the tab is
+// still in it.
+export function replacePlace(from: number, to: number): void {
+  const groupId = places.get(from);
+  if (groupId === undefined) return;
+  places.delete(from);
+  places.set(to, groupId);
+}
+
 export function notePopupGroup(groupId: number): void {
   popupGroups.add(groupId);
 }
@@ -49,11 +71,19 @@ export function unmarkClose(tabId: number): void {
   closing.delete(tabId);
 }
 
+// Each store whose state ends when a tab leaves its set registers here: the prompts
+// (#249) and the handover (#254). A hook runs once for each removal that had an owner.
+export function onTabDropped(hook: DropHook): void {
+  dropHooks.push(hook);
+}
+
 // Every removal from the set comes here. Only the step that took the tab out gets
 // the owner, so a tab counts once, also when onRemoved, reconcile, and tab_close race.
 export async function dropTab(tabId: number): Promise<void> {
   const owner = await removeTab(tabId);
-  if (owner !== null) noteRemoval(owner, tabId);
+  if (owner === null) return;
+  noteRemoval(owner, tabId);
+  for (const hook of dropHooks) runHook(hook, { tabId, owner });
 }
 
 // The mark goes before any return, so that it is always used up.

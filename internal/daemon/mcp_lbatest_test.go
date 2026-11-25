@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -144,9 +145,9 @@ func navigateFailed() proto.Error {
 		"Check the URL, or ask the user.", proto.SourceBuiltin)
 }
 
-// TestMCPInitializeAndList: 12 tools with screenshots on, and 11 with them off
-// (spec 17.3, Screenshots). Each daemon runs in its own subtest, because each needs
-// its own root.
+// TestMCPInitializeAndList: 14 tools with screenshots on, and 13 with them off
+// (spec 17.3, Screenshots, and spec 17.4, Requests and results). Each daemon runs
+// in its own subtest, because each needs its own root.
 func TestMCPInitializeAndList(t *testing.T) {
 	for _, tt := range []struct {
 		name     string
@@ -203,11 +204,7 @@ func TestMCPInitializeAndList(t *testing.T) {
 // sendFixture answers the request id with the inner result fixture name.
 func (f *fakeHost) sendFixture(t *testing.T, id, name string) {
 	t.Helper()
-	e, err := proto.NewResponseOK(id, json.RawMessage(fixtureFile(t, "results", name+".json")))
-	if err != nil {
-		t.Fatalf("response: %v", err)
-	}
-	f.send(t, e)
+	f.sendInner(t, id, string(fixtureFile(t, "results", name+".json")))
 }
 
 // TestMCPActRefNoEnvelope is UC25 and spec 17.3, field rule 1, from the SDK client
@@ -279,6 +276,44 @@ func TestMCPForwardQuietMS(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestMCPM22CallsReachHost is the hop of #247 (spec 17.4, Requests and results),
+// from the SDK client to the socket: hand_over, tab_add, and wait_for with until
+// user_done each reach the host as a request of protocol 3 with the same tool and
+// args, and quiet_ms added for wait_for. act type_secret has two steps since #258:
+// TestChainTypeSecretReachesHost.
+func TestMCPM22CallsReachHost(t *testing.T) {
+	h, cs := startMCPDaemon(t, daemonOpts{settings: config.Settings{QuietMS: 700}})
+	f := h.connect(t, "b1")
+	for _, c := range []struct{ tool, args, sent string }{
+		{"hand_over", `{"tab_id":12,"reason":"Solve the puzzle"}`, `{"reason":"Solve the puzzle","tab_id":12}`},
+		{"tab_add", `{}`, `{}`},
+		{"wait_for", `{"tab_id":12,"until":"user_done"}`, `{"quiet_ms":700,"tab_id":12,"until":"user_done"}`},
+	} {
+		ch := mcpSend(t.Context(), cs, c.tool, c.args)
+		req := f.nextTool(t, c.tool)
+		if req.V != proto.ProtocolVersion || string(req.Args) != c.sent {
+			t.Errorf("%s %s: the host got v %d and %s, want v %d and %s", c.tool, c.args, req.V, req.Args, proto.ProtocolVersion, c.sent)
+		}
+		f.sendFixture(t, req.ID, c.tool)
+		wantSuccess(t, mcpBlock(t, ch))
+	}
+	h.wantNoLines(t, f)
+}
+
+// TestMCPM22RefusalsNoEnvelope is UC57 from the SDK client to the socket: each row
+// of m22Cases gets bad_args with its exact message and fix, and no line reaches the
+// host.
+func TestMCPM22RefusalsNoEnvelope(t *testing.T) {
+	h, cs := startMCPDaemon(t, daemonOpts{})
+	f := h.connect(t, "b1")
+	for _, tt := range m22Cases {
+		block := mcpCall(t, cs, tt.tool, tt.args)
+		wantRefusal(t, block, proto.CodeBadArgs, proto.SourceBuiltin)
+		wantBlockText(t, block, tt.message, tt.fix)
+		h.wantNoLines(t, f)
 	}
 }
 
@@ -416,11 +451,7 @@ func TestMCPCancelledCall(t *testing.T) {
 		if r := mcpWait(t, ch); r.err == nil {
 			t.Fatalf("a cancelled call ended with a result: %+v", r.res)
 		}
-		waitUntil(t, "the end of the call", func() bool {
-			h.mu.Lock()
-			defer h.mu.Unlock()
-			return len(f.l.pending) == 0
-		})
+		h.waitNoPending(t, f)
 	}
 	ch := mcpSend(t.Context(), cs, "navigate", goodNavigate)
 	f.answer(t, "navigate")
@@ -829,7 +860,7 @@ func TestOverrideReplacesForward(t *testing.T) {
 	h.tools["browser_status"].handler = func(d *Daemon, ctx context.Context, args checkedArgs, _ *mcp.CallToolRequest) toolOutcome {
 		return toolOutcome{
 			Reply:  d.Call(ctx, "browser_status", args.Raw),
-			Result: json.RawMessage(fmt.Sprintf(`{"paired":false,"protocol_version":%d,"extension_version":"0.1.0","group":[],"permissions":%q}`, proto.ProtocolVersion, permissionsLoopback)),
+			Result: json.RawMessage(fmt.Sprintf(`{"paired":false,"protocol_version":%d,"extension_version":"0.1.0","group":[],"permissions":%q}`, proto.ProtocolVersion, permissionsSite)),
 		}
 	}
 	ch := mcpSend(t.Context(), cs, "browser_status", "")
@@ -943,4 +974,185 @@ func TestMCPGroupLost(t *testing.T) {
 	ch = mcpSend(t.Context(), csA, "read_page", `{"filter":"interactive","tab_id":12}`)
 	fA.refuse(t, "read_page", unknownTab())
 	wantRefusal(t, mcpBlock(t, ch), proto.CodeUnknownTab, proto.SourceBuiltin)
+}
+
+// sendDuringTabList sends events while a tab_list of cs is open on f, and returns
+// the events of its result. The read loop takes the lines of one link in order, so
+// each event is handled before the answer.
+func sendDuringTabList(t *testing.T, cs *mcp.ClientSession, f *fakeHost, events ...proto.Envelope) []any {
+	t.Helper()
+	ch := mcpSend(t.Context(), cs, "tab_list", "")
+	req := f.nextTool(t, "tab_list")
+	for _, e := range events {
+		f.send(t, e)
+	}
+	f.ok(t, req.ID)
+	return eventsOf(mcpBlock(t, ch))
+}
+
+// queued waits until the queue of h holds n events. A call that the daemon refuses
+// before the host has no line on the link to order it after an event.
+func (h *testDaemon) queued(t *testing.T, n int) {
+	t.Helper()
+	waitUntil(t, fmt.Sprintf("%d events in the queue", n), func() bool {
+		h.events.mu.Lock()
+		defer h.events.mu.Unlock()
+		return len(h.events.items) == n
+	})
+}
+
+// waitNoPending waits until no call waits on the link of f, which is the end of a
+// cancelled call.
+func (h *testDaemon) waitNoPending(t *testing.T, f *fakeHost) {
+	t.Helper()
+	waitUntil(t, "the end of the call", func() bool {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		return len(f.l.pending) == 0
+	})
+}
+
+// logMark starts the text of a line that logLines adds to the log.
+const logMark = "test mark "
+
+// logLines returns the lines that the daemon logged before this call. It logs a
+// mark and waits for it in stderr. One goroutine writes the lines in their order,
+// so each earlier line is in stderr when the mark is. An empty log channel does not
+// prove that, because the writer can hold a line that it has not written. The marks
+// of earlier calls are left out.
+func (h *testDaemon) logLines(t *testing.T) []string {
+	t.Helper()
+	mark := logMark + newID()
+	h.logf("%s", mark)
+	var text string
+	waitUntil(t, "the log mark in stderr", func() bool {
+		var ok bool
+		text, _, ok = strings.Cut(h.stderr.String(), mark)
+		return ok
+	})
+	var lines []string
+	for line := range strings.Lines(text) {
+		// The last part is the start of the mark line, and it has no newline.
+		if strings.HasSuffix(line, "\n") && !strings.Contains(line, logMark) {
+			lines = append(lines, line)
+		}
+	}
+	return lines
+}
+
+// wantEvents fails unless got is want.
+func wantEvents(t *testing.T, what string, got []any, want ...any) {
+	t.Helper()
+	if len(got) != len(want) || (len(want) > 0 && !reflect.DeepEqual(got, want)) {
+		t.Errorf("%s: events = %v, want %v", what, got, want)
+	}
+}
+
+// TestMCPTabEvents is spec 17.4 (Hand over and CAPTCHA, item 9) and plan D39 and
+// D63, from the host link to the SDK client: each of the four events with a client
+// is first in the events of the next result of that client, with name and tab_id,
+// and download_done has its answer. mcpBlock checks each block against
+// mcp_result.schema.json.
+func TestMCPTabEvents(t *testing.T) {
+	a, cs := startMCPDaemon(t, daemonOpts{})
+	f := a.connect(t, "b1")
+	event := func(name string, tab int) proto.Envelope { return tabEvent(name, a.client, tab) }
+	none := func(what string) {
+		t.Helper()
+		wantEvents(t, what, sendDuringTabList(t, cs, f))
+	}
+
+	// Each event alone, sent before the call, with the value of the envelope. An
+	// answer on one of the other three does not reach the result.
+	events := []proto.Envelope{event(proto.EventDownloadDone, 12)}
+	for _, name := range tabEventNames {
+		e := event(name, 12)
+		e.Answer = proto.AnswerAllowed
+		events = append(events, e)
+	}
+	for _, e := range events {
+		f.send(t, e)
+		a.queued(t, 1)
+		want := map[string]any{"name": e.Name, "tab_id": 12.0}
+		if e.Name == proto.EventDownloadDone {
+			want["answer"] = e.Answer
+		}
+		wantEvents(t, e.Name+" "+e.Answer, sendDuringTabList(t, cs, f), want)
+	}
+	none("the result after the single events")
+
+	// UC25: download_pending, then download_done, in that order and once.
+	got := sendDuringTabList(t, cs, f, event(proto.EventDownloadPending, 12), event(proto.EventDownloadDone, 12))
+	wantEvents(t, "the download", got,
+		map[string]any{"name": "download_pending", "tab_id": 12.0},
+		map[string]any{"name": "download_done", "tab_id": 12.0, "answer": "declined"})
+	none("the result after the download")
+
+	// UC42: a user_done is in the result of a failed call too, here a bad_args that
+	// reaches no host.
+	f.send(t, event(proto.EventUserDone, 12))
+	a.queued(t, 1)
+	block := mcpCall(t, cs, "navigate", `{"tab_id":12}`)
+	wantRefusal(t, block, proto.CodeBadArgs, proto.SourceBuiltin)
+	wantEvents(t, "bad_args", eventsOf(block), map[string]any{"name": "user_done", "tab_id": 12.0})
+	a.wantNoLines(t, f)
+	none("the result after bad_args")
+
+	// Tab 0 stays tab 0.
+	wantEvents(t, "tab 0", sendDuringTabList(t, cs, f, event(proto.EventCaptchaDetected, 0)),
+		map[string]any{"name": "captcha_detected", "tab_id": 0.0})
+
+	// An event with no client, with no tab_id, or a download_done with another
+	// answer is in no result, and the daemon logs nothing for it.
+	bad := slices.Collect(maps.Values(badTabEvents(a.client)))
+	logBefore := a.logLines(t)
+	wantEvents(t, "the bad events", sendDuringTabList(t, cs, f, bad...))
+	none("the result after the bad events")
+	if added := a.logLines(t)[len(logBefore):]; len(added) != 0 {
+		t.Errorf("the daemon logged a dropped event: %q", added)
+	}
+
+	// A debugger_detached and a group_lost keep their form of M2.1 beside a new
+	// event, in the order of arrival.
+	detach := detachEvent(14)
+	detach.Client = a.client
+	got = sendDuringTabList(t, cs, f, detach, event(proto.EventUserDone, 12), groupLostEvent(a.client, 15, 16))
+	wantEvents(t, "the mixed result", got,
+		map[string]any{"name": "debugger_detached", "tab_ids": []any{14.0}, "reason": "canceled_by_user"},
+		map[string]any{"name": "user_done", "tab_id": 12.0},
+		map[string]any{"name": "group_lost", "tab_ids": []any{15.0, 16.0}})
+
+	// UC40: a captcha_detected blocks no tab. A read_page on its tab reaches the host,
+	// and its result has the event.
+	f.send(t, event(proto.EventCaptchaDetected, 12))
+	a.queued(t, 1)
+	ch := mcpSend(t.Context(), cs, "read_page", `{"filter":"interactive","tab_id":12}`)
+	f.refuse(t, "read_page", unknownTab())
+	block = mcpBlock(t, ch)
+	wantRefusal(t, block, proto.CodeUnknownTab, proto.SourceBuiltin)
+	wantEvents(t, "read_page", eventsOf(block), map[string]any{"name": "captcha_detected", "tab_id": 12.0})
+}
+
+// TestMCPCancelledCallKeepsTabEvents is the rule of
+// TestRespondKeepsEventsOfCancelledCall for the new events, through the SDK client:
+// a call that the client cancelled does not take the events, and the next call
+// gets them.
+func TestMCPCancelledCallKeepsTabEvents(t *testing.T) {
+	h, cs := startMCPDaemon(t, daemonOpts{})
+	f := h.connect(t, "b1")
+	ctx, cancel := context.WithCancel(t.Context())
+	ch := mcpSend(ctx, cs, "tab_list", "")
+	f.nextTool(t, "tab_list")
+	f.send(t, tabEvent(proto.EventDownloadPending, h.client, 12))
+	f.send(t, tabEvent(proto.EventDownloadDone, h.client, 12))
+	h.queued(t, 2)
+	cancel()
+	if r := mcpWait(t, ch); r.err == nil {
+		t.Fatalf("the cancelled call returned %+v", r.res)
+	}
+	h.waitNoPending(t, f)
+	h.flush(t, f)
+	wantEvents(t, "the next call", sendDuringTabList(t, cs, f),
+		map[string]any{"name": "download_pending", "tab_id": 12.0},
+		map[string]any{"name": "download_done", "tab_id": 12.0, "answer": "declined"})
 }

@@ -1,0 +1,1 @@
+{"v": 3, "id": "<uuid>", "client": "<pid>", "type": "response", "ok": false, "prompt": {"id": "<prompt id>", "kind": "site", "rules": ["site", "magic"], "source": "builtin", "site": "example.com"}}

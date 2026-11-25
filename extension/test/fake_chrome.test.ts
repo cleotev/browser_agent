@@ -162,6 +162,26 @@ test("tabs.ungroup and tabs.query reject a closed tab and failNext", async () =>
   assert.equal(tabs.state.get(TAB)?.groupId, GROUP);
 });
 
+test("tabs.query with windowType and pinned gives the unpinned tabs of the windows of that type, window by window", async () => {
+  const chrome = fakeChrome();
+  const { tabs, windows } = chrome;
+  windows.addNormal(WINDOW_B);
+  windows.list.push({ id: 3, type: "popup", focused: false });
+  tabs.state.set(20, { groupId: NO_GROUP, windowId: WINDOW_B });
+  tabs.state.set(21, { groupId: NO_GROUP, windowId: WINDOW_A, pinned: true });
+  tabs.state.set(22, { groupId: NO_GROUP, windowId: 3 });
+  tabs.state.set(23, { groupId: GROUP, windowId: WINDOW_A });
+
+  const listed = await tabs.query({ windowType: "normal", pinned: false });
+  assert.deepEqual(listed, [
+    { id: 23, groupId: GROUP, windowId: WINDOW_A, pinned: false },
+    { id: 20, groupId: NO_GROUP, windowId: WINDOW_B, pinned: false },
+  ]);
+  assert.deepEqual((await tabs.query({ windowType: "normal", pinned: true })).map(({ id }) => id), [21]);
+  assert.deepEqual((await tabs.query({ windowType: "popup", pinned: false })).map(({ id }) => id), [22]);
+  await assert.rejects(tabs.query({ windowType: "normal" } as any), { name: "AssertionError" });
+});
+
 test("tabs.get defaults to no group in the first window", async () => {
   assert.deepEqual(await fakeChrome().tabs.get(TAB), { id: TAB, groupId: NO_GROUP, windowId: WINDOW_A });
 });
@@ -211,6 +231,37 @@ test("openFrom with popup makes a focused popup window, and source and target ch
     `target ${popup} source ${OTHER_TAB} ${POPUP_URL}`,
     `created ${cmdT} opener ${TAB}`,
   ]);
+});
+
+// The two events of #251: a commit of a document, and a tab that Chrome replaces.
+
+test("fireCommitted fires onCommitted with the tab, the frame, and the qualifiers", () => {
+  const chrome = fakeChrome();
+  const seen: unknown[] = [];
+  chrome.webNavigation.onCommitted.addListener(({ tabId, frameId, transitionQualifiers }: any) =>
+    seen.push({ tabId, frameId, transitionQualifiers }),
+  );
+  chrome.fireCommitted(TAB);
+  chrome.fireCommitted(TAB, { frameId: 4, qualifiers: ["forward_back"] });
+  assert.deepEqual(seen, [
+    { tabId: TAB, frameId: 0, transitionQualifiers: [] },
+    { tabId: TAB, frameId: 4, transitionQualifiers: ["forward_back"] },
+  ]);
+});
+
+test("discardTab gives a new id with the state of the tab, closes the old id, and fires onReplaced with the new id first", async () => {
+  const { chrome, journal } = stripWith(TAB);
+  const replaced: number[][] = [];
+  chrome.tabs.onReplaced.addListener((added: number, removed: number) => replaced.push([added, removed]));
+
+  const added = chrome.discardTab(TAB);
+
+  assert.notEqual(added, TAB);
+  assert.deepEqual(replaced, [[added, TAB]]);
+  assert.deepEqual(journal, [], "no tabs.onRemoved and no group event");
+  await assert.rejects(chrome.tabs.get(TAB), /No tab with id: 12\./);
+  assert.deepEqual(await chrome.tabs.get(added), { id: added, groupId: GROUP, windowId: WINDOW_A });
+  assert.equal(chrome.tabGroups.groups.has(GROUP), true);
 });
 
 test("tabs.group creates a group in the given window and fires onUpdated", async () => {
@@ -367,13 +418,15 @@ test("remove of an absent key fires nothing", async () => {
   assert.deepEqual(fired, []);
 });
 
-test("restart leaves only the new worker's listener on the eight new lists", async (t) => {
+test("restart leaves only the new worker's listener on the ten new lists", async (t) => {
   const env = await bootWorker(t);
   const { chrome } = env;
   const events = [
     chrome.debugger.onEvent,
     chrome.tabs.onRemoved,
     chrome.tabs.onUpdated,
+    chrome.tabs.onReplaced,
+    chrome.webNavigation.onCommitted,
     chrome.tabGroups.onRemoved,
     chrome.storage.session.onChanged,
     chrome.windows.onRemoved,
@@ -382,7 +435,7 @@ test("restart leaves only the new worker's listener on the eight new lists", asy
   ];
   for (const event of events) event.addListener(() => {});
   await restart(env);
-  assert.deepEqual(events.map((event) => event.listeners.length), [1, 1, 1, 1, 1, 1, 1, 1]);
+  assert.deepEqual(events.map((event) => event.listeners.length), [1, 1, 1, 1, 1, 1, 1, 1, 1, 1]);
 });
 
 // --- The debugger: frame sessions and events (spec 17.3, Frames)

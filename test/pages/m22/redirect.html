@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>LBA m22 redirect</title>
+</head>
+<body>
+<p><button id="add" type="button">Add one</button> <span id="count">0</span></p>
+<p><a id="go" href="plain-a.html">Other site</a></p>
+<form id="send-form" method="get" action="plain-a.html">
+<p><button id="send" type="submit">Send</button></p>
+</form>
+<script>
+var seq = 0;
+function report(ev, e, v, more) {
+  var q = {page: "redirect", ev: ev};
+  if (e) {
+    q.id = (e.target && e.target.id) || "";
+    q.trusted = String(e.isTrusted);
+    if ("buttons" in e) {
+      q.button = e.button;
+      q.buttons = e.buttons;
+      q.x = e.clientX;
+      q.y = e.clientY;
+    }
+    if ("key" in e) {
+      q.key = e.key;
+      q.mods = [e.altKey && "alt", e.ctrlKey && "ctrl", e.metaKey && "meta", e.shiftKey && "shift"].filter(Boolean).join(",");
+    }
+  }
+  if (v !== undefined) {
+    q.v = v;
+  }
+  for (var k in more) {
+    q[k] = more[k];
+  }
+  q.n = ++seq;
+  var query = new URLSearchParams(q);
+  fetch("/204?" + query, {keepalive: true});
+}
+var count = 0;
+var steps = {"add": 1};
+window.addEventListener("load", function () { report("load"); });
+document.addEventListener("click", function (e) {
+  var step = steps[e.target.id];
+  if (step) {
+    count += step;
+    document.getElementById("count").textContent = count;
+    report("click", e, count);
+    return;
+  }
+  report("click", e);
+});
+var params = new URLSearchParams(location.search);
+var to = params.get("to");
+// ms is a whole count of ms. Another value, such as 3s, starts no timer.
+var ms = params.get("ms") || "";
+if (to) {
+  document.getElementById("go").href = to;
+  document.getElementById("send-form").action = to;
+  if (/^\d+$/.test(ms)) {
+    setTimeout(function () { location.href = to; }, Number(ms));
+  }
+}
+</script>
+</body>
+</html>

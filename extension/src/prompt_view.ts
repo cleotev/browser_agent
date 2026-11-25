@@ -1,89 +1,252 @@
-// The bind prompt, as a block for the side panel and as the prompt window. The
-// record in storage is the prompt, so a page only reads it and sends the answer.
-// All page and client strings go through textContent.
+// The table of views (spec 17.4, Prompt page; plan 7.1, measure 4; R8, R11): each prompt
+// kind and each alert kind one time, with its view of #250 and its page message, for the
+// side panel and for the prompt window. A view of #250 sends no message and has no clock:
+// the `on` functions of this table send the message, and they hold the press delay. A
+// surface shows only its oldest record. The record in storage is the prompt, so a page
+// only reads it and sends the answer. All page and client strings go through textContent.
 
+import type { Alert, AlertSurface } from "./alert_view.js";
+import { renderAlert } from "./alert_view.js";
+import type { AllowAnswer, DownloadView, ProtectedView, Queue, SiteView, TabPickerView } from "./prompt_kinds_view.js";
+import {
+  promptBlock,
+  renderDownloadPrompt,
+  renderProtectedPrompt,
+  renderSitePrompt,
+  renderTabPicker,
+} from "./prompt_kinds_view.js";
+import type {
+  HandoverDoneMessage,
+  ModeClearMessage,
+  PromptAnswerMessage,
+  PromptRecord,
+  Prompts,
+  RecordKind,
+} from "./prompts.js";
 import { paintOnChange } from "./repaint.js";
-import type { PromptAnswerMessage, PromptRecord, Prompts } from "./store.js";
-import { STORAGE_KEYS } from "./store.js";
+import type { Clients, Handover, TabMode, TabSafety } from "./store.js";
+import { STORAGE_KEYS, UNKNOWN_CLIENT, handoversOn, modesOn } from "./store.js";
+import { RECORD_NOTE, areaPainter, button, buttonRow, textElement } from "./view_parts.js";
 
-type Answer = PromptAnswerMessage["answer"];
-type OpenPrompt = [browser_id: string, record: PromptRecord];
+// The buttons of a prompt take no press this long after the table built the block (R8):
+// the next prompt of the queue shows in the same place, and the first button of each kind
+// allows, so a double click on one prompt must not answer the next.
+export const PRESS_DELAY_MS = 500;
 
-function sendAnswer(browser_id: string, answer: Answer): void {
-  const message: PromptAnswerMessage = { type: "prompt_answer", browser_id, answer };
+type PageMessage = PromptAnswerMessage | HandoverDoneMessage | ModeClearMessage;
+type Answer = Omit<PromptAnswerMessage, "type" | "id">;
+type ViewRecord = Record<string, unknown>;
+type PromptView = (doc: Document, view: ViewRecord, queue: Queue, send: (answer: Answer) => void) => HTMLElement;
+
+interface BindView {
+  label: string;
+  profile_directory: string;
+  client_name: string;
+  client_path: string;
+}
+
+// The prompt that a surface shows, with its place in the queue of that surface.
+export interface Shown {
+  record: PromptRecord;
+  queue: NonNullable<Queue>;
+}
+
+function post(message: PageMessage): void {
   chrome.runtime.sendMessage(message).catch(console.error);
 }
 
-export function textElement<K extends keyof HTMLElementTagNameMap>(
+// The view record of a prompt kind: the first waiter, each waiter in the order of the
+// record (plan R12), the rule fields of the record, and each field of `show` under its own
+// name. A field of `show` wins, so the feature issue of a kind writes the fields of its
+// view there.
+function viewOf(record: PromptRecord): ViewRecord {
+  const [first] = record.waiters;
+  return {
+    client_name: first?.client_name ?? UNKNOWN_CLIENT,
+    client_path: first?.client_path ?? "",
+    clients: record.waiters.map(({ client_name, client_path }) => ({ client_name, client_path })),
+    rules: record.rules,
+    source: record.source,
+    ...(record.site === undefined ? {} : { site: record.site }),
+    ...record.show,
+  };
+}
+
+// The bind block of M1, with the queue line first when more than one prompt is open.
+function renderBindPrompt(
   doc: Document,
-  tag: K,
-  text: string,
-  className = "",
-): HTMLElementTagNameMap[K] {
-  const element = doc.createElement(tag);
-  element.textContent = text;
-  element.className = className;
-  return element;
-}
-
-// The note of the bind prompt and of the pick form, one string so the two cannot drift.
-export const RECORD_NOTE = "This records a name. It does not start or stop the agent.";
-
-export function button(doc: Document, text: string, onClick: () => void): HTMLButtonElement {
-  const element = textElement(doc, "button", text);
-  element.addEventListener("click", onClick);
-  return element;
-}
-
-// One row of a dl: a div that holds the term and its value. A value that is an element
-// is the dd itself.
-export function termRow(doc: Document, term: string, value: string | HTMLElement): HTMLElement {
-  const element = doc.createElement("div");
-  element.append(textElement(doc, "dt", term), typeof value === "string" ? textElement(doc, "dd", value) : value);
-  return element;
-}
-
-function promptText({ label, profile_directory, waiters }: PromptRecord): string {
-  return `Record this browser as ${label} (${profile_directory}) for ${waiters[0].client_name}?`;
-}
-
-export function renderPromptBlock(doc: Document, [browser_id, record]: OpenPrompt): HTMLElement {
-  const buttons = doc.createElement("div");
-  buttons.className = "buttons";
-  buttons.append(
-    button(doc, "Confirm", () => sendAnswer(browser_id, "confirmed")),
-    button(doc, "Decline", () => sendAnswer(browser_id, "declined")),
-  );
-  const block = doc.createElement("section");
-  block.className = "block";
-  block.append(
-    textElement(doc, "p", promptText(record)),
-    textElement(doc, "p", record.waiters[0].client_path, "path"),
+  view: BindView,
+  queue: Queue,
+  on: { answer: (answer: AllowAnswer) => void },
+): HTMLElement {
+  return promptBlock(doc, queue, [
+    textElement(doc, "p", `Record this browser as ${view.label} (${view.profile_directory}) for ${view.client_name}?`),
+    textElement(doc, "p", view.client_path, "path"),
     textElement(doc, "p", RECORD_NOTE),
-    buttons,
+    buttonRow(
+      doc,
+      button(doc, "Confirm", () => on.answer("allow")),
+      button(doc, "Decline", () => on.answer("decline")),
+    ),
+  ]);
+}
+
+function as<T>(view: ViewRecord): T {
+  return view as unknown as T;
+}
+
+// The `on` of a view with Allow and Decline.
+function allowOrDecline(send: (answer: Answer) => void): { answer: (answer: AllowAnswer) => void } {
+  return { answer: (answer) => send({ answer }) };
+}
+
+// Each prompt kind once. No feature issue adds a row (R11).
+export const PROMPT_VIEWS: Record<RecordKind, PromptView> = {
+  bind: (doc, view, queue, send) => renderBindPrompt(doc, as<BindView>(view), queue, allowOrDecline(send)),
+  site: (doc, view, queue, send) =>
+    renderSitePrompt(doc, as<SiteView>(view), queue, {
+      answer: (answer) => send(answer === "decline" ? { answer } : { answer: "allow", choice: answer }),
+    }),
+  protected: (doc, view, queue, send) => renderProtectedPrompt(doc, as<ProtectedView>(view), queue, allowOrDecline(send)),
+  download: (doc, view, queue, send) => renderDownloadPrompt(doc, as<DownloadView>(view), queue, allowOrDecline(send)),
+  tab_add: (doc, view, queue, send) =>
+    renderTabPicker(doc, as<TabPickerView>(view), queue, {
+      pick: (pick) => send({ answer: "allow", pick }),
+      decline: () => send({ answer: "decline" }),
+    }),
+};
+
+// The block of a prompt record with its `on` in place. A press earlier than PRESS_DELAY_MS
+// after this build does nothing, so a caller builds again only when the record or its
+// place changes.
+export function renderPrompt(doc: Document, record: PromptRecord, queue: Queue): HTMLElement {
+  const shownAt = Date.now();
+  const send = (answer: Answer): void => {
+    if (Date.now() - shownAt < PRESS_DELAY_MS) return;
+    post({ type: "prompt_answer", id: record.id, ...answer });
+  };
+  return PROMPT_VIEWS[record.kind](doc, viewOf(record), queue, send);
+}
+
+// An alert is not a prompt record: the Handover record of a tab entry of tab_safety (#251),
+// with the name of its client, or the TabMode of a tab entry with the reason injection.
+// #254 and #262 build it from tab_safety.
+export type AlertRecord = { tab_id: number; handover: Handover; client_name: string } | { tab_id: number; mode: TabMode };
+type HandoverRecord = Extract<AlertRecord, { handover: Handover }>;
+type ModeRecord = Extract<AlertRecord, { mode: TabMode }>;
+type AlertView = (doc: Document, record: AlertRecord, surface: AlertSurface) => HTMLElement[];
+
+const NOTHING = (): void => {};
+
+function handoverDone(tab_id: number): () => void {
+  return () => post({ type: "handover_done", tab_id });
+}
+
+function handoverAlert(doc: Document, record: AlertRecord, surface: AlertSurface, alert: Alert): HTMLElement[] {
+  return renderAlert(doc, alert, surface, { done: handoverDone(record.tab_id), clear: NOTHING });
+}
+
+// Each alert kind once. Done and Clear allow nothing, so an alert has no press delay.
+export const ALERT_VIEWS: Record<Alert["kind"], AlertView> = {
+  captcha: (doc, record, surface) => {
+    const { handover, client_name } = record as HandoverRecord;
+    return handoverAlert(doc, record, surface, { kind: "captcha", host: handover.host, client_name });
+  },
+  request: (doc, record, surface) => {
+    const { handover, client_name } = record as HandoverRecord;
+    const reason = handover.reason ?? "";
+    return handoverAlert(doc, record, surface, { kind: "request", host: handover.host, client_name, reason });
+  },
+  injection: (doc, record, surface) => {
+    const { mode, tab_id } = record as ModeRecord;
+    const alert: Alert = { kind: "injection", host: mode.host ?? "", match: mode.match ?? "" };
+    return renderAlert(doc, alert, surface, { done: NOTHING, clear: () => post({ type: "mode_clear", tab_id }) });
+  },
+};
+
+function alertKind(record: AlertRecord): Alert["kind"] {
+  return "handover" in record ? record.handover.kind : "injection";
+}
+
+// The elements of an alert record with its `on` in place.
+export function renderAlertRecord(doc: Document, record: AlertRecord, surface: AlertSurface): HTMLElement[] {
+  return ALERT_VIEWS[alertKind(record)](doc, record, surface);
+}
+
+// The alerts of a surface (R11): the handover alerts by the rule of handoversOn, each with the
+// name of the client of its record (#254), then the injection alerts by the same rule
+// (modesOn, #262).
+export function alertRecords(
+  entries: Record<string, TabSafety>,
+  clients: Clients,
+  surface: AlertSurface,
+  windowId: number | null = null,
+): AlertRecord[] {
+  const handovers = handoversOn(entries, surface, windowId).map(({ tab_id, handover }) => ({
+    tab_id,
+    handover,
+    client_name: clients[handover.client]?.client_name ?? UNKNOWN_CLIENT,
+  }));
+  return [...handovers, ...modesOn(entries, surface, windowId)];
+}
+
+// The alerts of a surface, in their own area (#254). An alert is outside the prompt queue:
+// it has no queue line and does not count in "Request 1 of 2". Each alert shows, also while
+// a prompt shows, and a change of the alerts does not build the prompt block again, so the
+// press delay of plan R8 does not start again.
+export function alertPainter(doc: Document, area: HTMLElement, surface: AlertSurface): (alerts: AlertRecord[]) => void {
+  return areaPainter(area, (alerts: AlertRecord[]) => alerts.flatMap((record) => renderAlertRecord(doc, record, surface)));
+}
+
+// The oldest record of a surface by `opened_at`, and the count of records there (spec
+// 17.4, Stop, exit, and several prompts, item 3). A panel record shows only in the panel of
+// its window. Two records of one time keep the key order.
+export function oldestOn(prompts: Prompts, surface: "panel" | "window", windowId: number | null = null): Shown | null {
+  const records = Object.values(prompts).filter(
+    (record) => record.surface === surface && (surface === "window" || record.panel_window_id === windowId),
   );
-  return block;
+  if (records.length === 0) return null;
+  const record = records.reduce((oldest, next) => (next.opened_at < oldest.opened_at ? next : oldest));
+  return { record, queue: { position: 1, count: records.length } };
 }
 
-function renderPromptWindow(
-  doc: Document,
-  open: OpenPrompt | undefined,
-  close: () => void,
-): HTMLElement[] {
-  if (open === undefined) {
-    return [textElement(doc, "p", "This request ended."), button(doc, "Close", close)];
-  }
-  return [textElement(doc, "h1", "LBA"), renderPromptBlock(doc, open)];
+interface WindowView {
+  alerts: AlertRecord[];
+  shown: Shown | null;
 }
 
-function windowPrompt(prompts: Prompts): OpenPrompt | undefined {
-  return Object.entries(prompts).find(([, record]) => record.surface === "window");
+// The alerts come after h1 "LBA" and before the prompt block, each with the help line of S4
+// (plan 6.1 and 6.2). With neither, the window shows that the request ended.
+function windowPainter(doc: Document, close: () => void): (view: WindowView) => void {
+  const [alertArea, promptArea] = [doc.createElement("div"), doc.createElement("div")];
+  const showAlerts = alertPainter(doc, alertArea, "window");
+  const showPrompt = areaPainter(promptArea, (shown: Shown | null) =>
+    shown === null ? [] : [renderPrompt(doc, shown.record, shown.queue)],
+  );
+  const showBody = areaPainter(doc.body, (open: boolean) =>
+    open
+      ? [textElement(doc, "h1", "LBA"), alertArea, promptArea]
+      : [textElement(doc, "p", "This request ended."), button(doc, "Close", close)],
+  );
+  return ({ alerts, shown }) => {
+    showBody(alerts.length > 0 || shown !== null);
+    showAlerts(alerts);
+    showPrompt(shown);
+  };
 }
 
+// The window builds the prompt block again only when the shown record or its place changes,
+// so a write of the store that changes neither does not start the press delay again. It
+// paints on a change of the prompts, of tab_safety (R11), and of the clients, which give
+// the names of the alerts.
 export async function bootPromptWindow(doc: Document, close: () => void): Promise<void> {
-  const key = STORAGE_KEYS.prompts;
-  await paintOnChange([key], async () => {
-    const prompts = ((await chrome.storage.session.get(key))[key] ?? {}) as Prompts;
-    doc.body.replaceChildren(...renderPromptWindow(doc, windowPrompt(prompts), close));
+  const keys = [STORAGE_KEYS.prompts, STORAGE_KEYS.tabSafety, STORAGE_KEYS.clients];
+  const show = windowPainter(doc, close);
+  await paintOnChange(keys, async () => {
+    const items = await chrome.storage.session.get(keys);
+    const prompts = (items[STORAGE_KEYS.prompts] ?? {}) as Prompts;
+    const entries = (items[STORAGE_KEYS.tabSafety] ?? {}) as Record<string, TabSafety>;
+    const clients = (items[STORAGE_KEYS.clients] ?? {}) as Clients;
+    show({ alerts: alertRecords(entries, clients, "window"), shown: oldestOn(prompts, "window") });
   });
 }

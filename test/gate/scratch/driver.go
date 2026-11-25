@@ -27,6 +27,9 @@ type Grants struct {
 	screenLocked    bool
 	cliclick        bool // uidrive found the program that it clicks with.
 	frontKnown      bool // uidrive read the front pid, by the query of its guard.
+	// defaultBrowser is the bundle id of the default browser, or "none". It is
+	// empty when the output had no such line, as from a uidrive of an older build.
+	defaultBrowser string
 }
 
 // driver reads and presses the native window of one pid. It sends no key.
@@ -85,8 +88,9 @@ func (u UIDrive) run(args ...string) (string, error) {
 	return "", fmt.Errorf("scratch: uidrive %s: %w: %s", args[0], err, detail)
 }
 
-// Check parses the five lines of uidrive check. A missing or odd line is an
-// error, so an unknown state never reads as a grant.
+// Check parses the lines of uidrive check. A missing or odd line of the five
+// true/false lines is an error, so an unknown state never reads as a grant. The
+// default_browser line is text, and the preflight fails if it is missing.
 func (u UIDrive) Check() (Grants, error) {
 	out, err := u.run("check")
 	if err != nil {
@@ -97,8 +101,13 @@ func (u UIDrive) Check() (Grants, error) {
 
 func parseCheck(out string) (Grants, error) {
 	values := map[string]bool{}
+	defaultBrowser := ""
 	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
 		name, value, ok := strings.Cut(line, "=")
+		if ok && name == "default_browser" && value != "" {
+			defaultBrowser = value
+			continue
+		}
 		if !ok || (value != "true" && value != "false") {
 			return Grants{}, fmt.Errorf("scratch: uidrive check: bad line %q", line)
 		}
@@ -115,6 +124,7 @@ func parseCheck(out string) (Grants, error) {
 		screenLocked:    values["screen_locked"],
 		cliclick:        values["cliclick"],
 		frontKnown:      values["front_known"],
+		defaultBrowser:  defaultBrowser,
 	}, nil
 }
 

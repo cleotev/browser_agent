@@ -8,10 +8,12 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -20,6 +22,24 @@ import (
 	"github.com/cleotev/browser_agent/internal/pairing"
 	"github.com/cleotev/browser_agent/internal/proto"
 )
+
+const (
+	deadline = 10 * time.Second // The limit of every wait in a test.
+	pollGap  = 5 * time.Millisecond
+)
+
+// waitUntil polls cond up to the deadline. A test that has a signal uses it
+// instead, and this is for state with none.
+func waitUntil(t *testing.T, want string, cond func() bool) {
+	t.Helper()
+	limit := time.Now().Add(deadline)
+	for !cond() {
+		if time.Now().After(limit) {
+			t.Fatalf("want %s: not within %v", want, deadline)
+		}
+		time.Sleep(pollGap)
+	}
+}
 
 // bareDaemon returns a daemon with no socket and no waits, which is enough for the
 // code before the first host. cfg gets an identity if it has none.
@@ -211,6 +231,23 @@ func TestLoopActFourthRefused(t *testing.T) {
 	}
 }
 
+// TestLoopTypeSecretFourthRefused is UC57: a type_secret with no field gets bad_args
+// three times, and the fourth identical call gets repeated_failure.
+func TestLoopTypeSecretFourthRefused(t *testing.T) {
+	d := bareDaemon(t, Config{})
+	h := fullChain(d)
+	const args = `{"action":"type_secret","ref":"e1","tab_id":12}`
+	for i := range loopLimit {
+		block := callTool(t, h, t.Context(), "act", args)
+		if block["code"] != "bad_args" || block["message"] != "type_secret needs field" || block["fix"] != typeSecretFix {
+			t.Fatalf("call %d: %v", i, block)
+		}
+	}
+	if block := callTool(t, h, t.Context(), "act", args); block["code"] != "repeated_failure" {
+		t.Errorf("fourth call: %v", block)
+	}
+}
+
 func TestLoopBadArgsCount(t *testing.T) {
 	d := bareDaemon(t, Config{})
 	h := fullChain(d)
@@ -381,6 +418,42 @@ func TestLoopSuccessClearsAll(t *testing.T) {
 	if got := s.runs.Load(); got != 9 {
 		t.Errorf("handler ran %d times, want 9: a success must clear each key", got)
 	}
+}
+
+// TestLoopUserDoneClearsAll is the review point of #246 that #254 owns: an act that
+// failed three times with user_has_control during a handover passes after Done, because
+// the user_done event clears the counts as a success does. A captcha_detected and a bad
+// user_done clear nothing, so the breaker still holds during the handover.
+func TestLoopUserDoneClearsAll(t *testing.T) {
+	d := bareDaemon(t, Config{})
+	s := &spy{f: func(ctx context.Context) (mcp.Result, error) {
+		callFrom(ctx).Code = proto.CodeUserHasControl
+		return &mcp.CallToolResult{IsError: true}, nil
+	}}
+	h := d.recordCall(d.breakLoop(s.next))
+	const args = `{"action":"click","ref":"e1","tab_id":12}`
+	l := &link{}
+	refused := func(want int32) {
+		t.Helper()
+		for range loopLimit + 1 {
+			do(t, h, t.Context(), "act", args)
+		}
+		if got := s.runs.Load(); got != want {
+			t.Fatalf("handler ran %d times, want %d", got, want)
+		}
+	}
+	refused(loopLimit)
+	noTab := tabEvent(proto.EventUserDone, "4242", 12)
+	noTab.TabID = nil
+	for _, e := range []proto.Envelope{tabEvent(proto.EventCaptchaDetected, "4242", 12), noTab} {
+		d.inbound(l, e)
+		do(t, h, t.Context(), "act", args)
+		if got := s.runs.Load(); got != loopLimit {
+			t.Fatalf("after %s: handler ran %d times, want %d", e.Name, got, loopLimit)
+		}
+	}
+	d.inbound(l, tabEvent(proto.EventUserDone, "4242", 12))
+	refused(2 * loopLimit)
 }
 
 func TestLoopOtherMethodPasses(t *testing.T) {
@@ -742,6 +815,54 @@ func TestAuditMaskedEndLine(t *testing.T) {
 		end := lines[2*i+1]
 		if end["event"] != audit.EventEnd || end["code"] != want.code || end["masked"] != want.masked {
 			t.Errorf("end line %d = %v, want code %s and masked %v", i, end, want.code, want.masked)
+		}
+	}
+}
+
+// TestAuditM22StartLines reads the file that internal/audit writes (spec 17.4,
+// Secrets, item 15, and Hand over, item 2). The start line of a type_secret keeps
+// action, ref, and field, and a field that fails its check is ***. The start line
+// of hand_over has reason ***. A secret from the client is ***, and no line holds
+// its value or the reason.
+func TestAuditM22StartLines(t *testing.T) {
+	d := bareDaemon(t, Config{})
+	path := openTestAudit(t, d)
+	h := fullChain(d)
+	cases := []struct {
+		tool, args, code string
+		start            map[string]any // The args of the start line.
+	}{
+		{"act", `{"action":"type_secret","field":"Password","ref":"e1","tab_id":12}`, "no_browser",
+			map[string]any{"action": "type_secret", "field": "Password", "ref": "e1", "tab_id": 12.0}},
+		{"act", `{"action":"type_secret","field":"a/b","ref":"e1","tab_id":12}`, "bad_args",
+			map[string]any{"action": "type_secret", "field": maskMark, "ref": "e1", "tab_id": 12.0}},
+		{"hand_over", `{"reason":"Type the code from SMS","tab_id":12}`, "no_browser",
+			map[string]any{"reason": maskMark, "tab_id": 12.0}},
+		{"act", `{"action":"type_secret","field":"Password","ref":"e1","secret":{"site":"a","value":"hunter2"},"tab_id":12}`, "bad_args",
+			map[string]any{"action": "type_secret", "field": "Password", "ref": "e1", "secret": maskMark, "tab_id": 12.0}},
+	}
+	for _, c := range cases {
+		if block := callTool(t, h, t.Context(), c.tool, c.args); block["code"] != c.code {
+			t.Errorf("%s %s: block = %v, want %s", c.tool, c.args, block, c.code)
+		}
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, text := range []string{"hunter2", "SMS", "a/b"} {
+		if bytes.Contains(raw, []byte(text)) {
+			t.Errorf("the file holds %q: %s", text, raw)
+		}
+	}
+	lines := readAudit(t, path)
+	if len(lines) != 2*len(cases) {
+		t.Fatalf("lines = %d, want %d", len(lines), 2*len(cases))
+	}
+	for i, c := range cases {
+		start := lines[2*i]
+		if start["event"] != audit.EventStart || !reflect.DeepEqual(start["args"], c.start) {
+			t.Errorf("start line %d = %v, want args %v", i, start, c.start)
 		}
 	}
 }

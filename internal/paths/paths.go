@@ -27,6 +27,7 @@ const (
 	maxSocketPath = 103 // sun_path holds 104 bytes with the NUL.
 	socketSuffix  = ".sock"
 	dirMode       = 0o700
+	orgPolicyFile = "/Library/Application Support/lba/policy.md"
 )
 
 // chromeDataRel is Chrome's data folder, relative to a home folder.
@@ -83,6 +84,25 @@ func ConfigDir() (string, error) {
 
 // ConfigPath returns the config file. It returns the error of ConfigDir.
 func ConfigPath() (string, error) { return child(ConfigDir, "config") }
+
+// UserPolicyPath returns the policy file of the user. It returns the error of
+// ConfigDir.
+func UserPolicyPath() (string, error) { return child(ConfigDir, "policy.md") }
+
+// OrgPolicyPath returns the policy file of the organization. A release build has
+// one fixed path (spec section 6, item 3). A test build with a test root moves it
+// into the root, where no file is owned by root (spec 17.4, Policy files, item 12).
+func OrgPolicyPath() string {
+	if r := testRoot(); r != "" {
+		return filepath.Join(r, "organization", "policy.md")
+	}
+	return orgPolicyFile
+}
+
+// AccountsPath returns the secrets file of the user, which the daemon reads when the
+// config has no secrets_file (spec 17.4, Secrets, item 1). It returns the error of
+// ConfigDir.
+func AccountsPath() (string, error) { return child(ConfigDir, "accounts.md") }
 
 // AuditPath returns the audit log file. It returns the error of Home.
 func AuditPath() (string, error) { return child(StateDir, "audit.jsonl") }

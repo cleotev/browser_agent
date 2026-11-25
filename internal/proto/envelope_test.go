@@ -58,7 +58,12 @@ func sameJSON(t *testing.T, got, want []byte) {
 
 func mustEncode(t *testing.T, e Envelope) []byte {
 	t.Helper()
-	raw, err := Encode(e)
+	return mustEncodeValue(t, e)
+}
+
+func mustEncodeValue(t *testing.T, v any) []byte {
+	t.Helper()
+	raw, err := EncodeValue(v)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,11 +138,49 @@ func TestEnvelopeRoundTripValidFixtures(t *testing.T) {
 	}
 }
 
+// TestRawFieldsOnValidFixtures keeps the types of the two raw fields on the
+// fixtures: Lists decodes each lists object with no lost key, and each form of
+// the prompt key has one reader, which refuses the other form.
+func TestRawFieldsOnValidFixtures(t *testing.T) {
+	for _, c := range fixturesIn(t, "valid") {
+		t.Run(c.Rel, func(t *testing.T) {
+			e := mustDecode(t, readFixture(t, c.Rel))
+			if len(e.Lists) > 0 {
+				dec := json.NewDecoder(bytes.NewReader(e.Lists))
+				dec.DisallowUnknownFields()
+				var lists Lists
+				if err := dec.Decode(&lists); err != nil {
+					t.Fatalf("lists: %v", err)
+				}
+				sameJSON(t, mustEncodeValue(t, lists), e.Lists)
+			}
+			if len(e.Prompt) == 0 {
+				return
+			}
+			prompt, promptErr := e.ResponsePrompt()
+			id, idErr := e.PromptID()
+			switch e.Type {
+			case TypeResponse:
+				if promptErr != nil || idErr == nil {
+					t.Fatalf("ResponsePrompt err = %v, PromptID err = %v, want only the second", promptErr, idErr)
+				}
+				sameJSON(t, mustEncodeValue(t, prompt), e.Prompt)
+			case TypeEvent:
+				if idErr != nil || id == "" || promptErr == nil {
+					t.Errorf("PromptID = %q, %v, ResponsePrompt err = %v, want an id and only the second error", id, idErr, promptErr)
+				}
+			default:
+				t.Errorf("a %s has a prompt", e.Type)
+			}
+		})
+	}
+}
+
 func TestEnvelopeRoundTripEdgeValues(t *testing.T) {
 	root := resolveSchema(t, messagesSchema, "")
 	// $V stands for ProtocolVersion, so a version bump needs no edit here.
 	tests := []struct{ name, raw string }{
-		{"tab_id 0", `{"v":$V,"type":"event","name":"user_done","tab_id":0}`},
+		{"tab_id 0", `{"v":$V,"type":"event","name":"user_done","client":"c","tab_id":0}`},
 		{"host_pid 0", `{"v":$V,"type":"event","name":"hello","from":"host","protocol_version":$V,"host_pid":0}`},
 		{"client_path empty", `{"v":$V,"type":"event","name":"hello","from":"daemon","protocol_version":$V,` +
 			`"client_name":"c","client_path":"","lists":{}}`},
@@ -328,7 +371,7 @@ func TestConstructorsMatchSchema(t *testing.T) {
 		{"response error", func() (Envelope, error) { return NewResponseError("a", failure), nil }},
 		{"ping", func() (Envelope, error) { return NewControl("a", ControlPing, nil) }},
 		{"set_tab_mode", func() (Envelope, error) {
-			return NewControl("a", ControlSetTabMode, SetTabModeArgs{TabID: 0, Mode: "ask_each"})
+			return NewControl("a", ControlSetTabMode, SetTabModeArgs{TabID: 0, Mode: "ask_each", Reason: "injection", Match: "x"})
 		}},
 		{"bind_prompt", func() (Envelope, error) {
 			return NewControl("a", ControlBindPrompt, BindPromptArgs{
@@ -571,5 +614,54 @@ func TestFailurePageAlwaysUntrusted(t *testing.T) {
 		`"page":{"untrusted":true,"cover":{"role":"dialog","name":"a & <b>"}}}`, ProtocolVersion)
 	if got := mustEncode(t, e); string(got) != want {
 		t.Errorf("got %s, want %s", got, want)
+	}
+}
+
+// TestPromptAndGrantValid reads the prompt or the grant of each fixture that has
+// one. Valid agrees with the schema on each form that Go can see: the decode drops
+// an id of a grant, so grant_with_id has no case here.
+func TestPromptAndGrantValid(t *testing.T) {
+	prompts := map[string]bool{
+		"valid/response_prompt_site.json":        true,
+		"valid/response_prompt_tab_add.json":     true,
+		"valid/response_ok_prompt_download.json": true,
+		"invalid/prompt_site_no_site.json":       false,
+		"invalid/prompt_tab_add_with_site.json":  false,
+		"invalid/prompt_unknown_kind.json":       false,
+		"invalid/prompt_unknown_rule.json":       false,
+		"invalid/response_error_and_prompt.json": true, // The prompt is good. The envelope has both keys.
+	}
+	for rel, want := range prompts {
+		p, err := mustDecode(t, readFixture(t, rel)).ResponsePrompt()
+		if err != nil || p == nil {
+			t.Fatalf("%s: prompt = %v, %v", rel, p, err)
+		}
+		if got := p.Valid(); got != want {
+			t.Errorf("%s: Valid = %v, want %v", rel, got, want)
+		}
+	}
+	for _, rel := range []string{"valid/response_error_grant.json", "valid/response_ok_grant.json"} {
+		if g := mustDecode(t, readFixture(t, rel)).Grant; g == nil || !g.Valid() {
+			t.Errorf("%s: grant %+v is not valid", rel, g)
+		}
+	}
+
+	good := Grant{Kind: PromptProtected, Rules: []string{RulePattern, RuleRForm}, Source: SourceUser, Site: "a.com"}
+	bad := map[string]func(*Grant){
+		"no rules":       func(g *Grant) { g.Rules = nil },
+		"a repeat":       func(g *Grant) { g.Rules = []string{RulePattern, RulePattern} },
+		"unknown source": func(g *Grant) { g.Source = "page" },
+		"no site":        func(g *Grant) { g.Site = "" },
+	}
+	if !good.Valid() || (Prompt{Grant: good}).Valid() || !(Prompt{ID: "p1", Grant: good}).Valid() {
+		t.Error("the good grant, or the prompt with and without an id, has the wrong answer")
+	}
+	for name, change := range bad {
+		g := good
+		g.Rules = slices.Clone(good.Rules)
+		change(&g)
+		if g.Valid() {
+			t.Errorf("%s: Valid is true", name)
+		}
 	}
 }
