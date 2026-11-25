@@ -22,6 +22,7 @@
      {"kind": "check", "what": "ax", "in": "panel", "contains": "LBA m22 plain B · 127.0.0.1:$port"},
      {"kind": "check", "what": "ax", "in": "panel", "contains": "LBA m22 plain C · 127.0.0.1:$port"},
      {"kind": "check", "what": "ax", "in": "panel", "lacks": "LBA m22 counter · 127.0.0.1:$port"},
+     {"kind": "ui", "do": "click", "in": "panel", "name": "Add tab"},
      {"kind": "wait", "for": "ms", "ms": 3000},
      {"kind": "check", "what": "call", "as": "add", "state": "open"},
      {"kind": "ui", "do": "click", "in": "panel", "name": "LBA m22 plain B", "role": "AXRadioButton"},
@@ -170,6 +171,8 @@
      {"kind": "ui", "do": "click", "in": "window", "name": "Add tab"},
      {"kind": "wait", "for": "call", "as": "add_1"},
      {"kind": "wait", "for": "control", "in": "window", "name": "Add tab", "gone": true, "timeout": "10s"},
+     {"kind": "wait", "for": "ms", "ms": 1000},
+     {"kind": "check", "what": "stored", "area": "session", "key": "grants", "lacks": ["0"]},
      {"kind": "call", "client": "a", "tool": "tab_add", "args": {}, "as": "add_2", "no_wait": true,
       "expect": {"code": "declined", "source": "user"}},
      {"kind": "wait", "for": "control", "in": "window", "name": "Add tab"},
@@ -230,6 +233,7 @@
      {"kind": "ui", "do": "click", "in": "panel", "name": "Add tab"},
      {"kind": "wait", "for": "control", "in": "panel", "name": "Add tab", "gone": true, "timeout": "10s"},
      {"kind": "wait", "for": "ms", "ms": 1000},
+     {"kind": "check", "what": "stored", "area": "session", "key": "grants", "has": [{"kind": "tab_add", "pick": "$tab_a"}]},
      {"kind": "call", "client": "a", "tool": "tab_list", "args": {}, "as": "list_late",
       "expect": {"has": {"result": {"tabs": [{"tab_id": "$agent", "page": {"url": "$base/m22/counter.html"}}]}}}},
      {"kind": "check", "what": "audit", "match": {"event": "end", "tool": "tab_add", "code": "ok"}, "absent": true},
@@ -237,6 +241,8 @@
       "expect": {"has": {"tab_id": "$tab_a", "page": {"untrusted": true, "url": "$base/m22/plain-a.html", "title": "LBA m22 plain A"}, "result": {}}}},
      {"kind": "check", "what": "audit", "match": {"event": "end", "tool": "tab_add", "client": "gate-alpha", "code": "ok", "answer": "kept", "rules": ["tab_add"]}},
      {"kind": "check", "what": "ax", "in": "panel", "lacks": "asks for one of your tabs"},
+     {"kind": "wait", "for": "ms", "ms": 1000},
+     {"kind": "check", "what": "stored", "area": "session", "key": "grants", "lacks": ["0"]},
      {"kind": "call", "client": "a", "tool": "tab_list", "args": {}, "as": "list_kept",
       "expect": {"has": {"result": {"tabs": [{"tab_id": "$agent", "page": {"url": "$base/m22/counter.html"}}, {"tab_id": "$tab_a", "page": {"url": "$base/m22/plain-a.html"}}]}}}}
    ]}
