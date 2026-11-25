@@ -236,6 +236,7 @@ test("all listeners exist before any await", async (t) => {
     menuOnClicked: 1,
     onCommand: 1,
     downloadsOnCreated: 1,
+    downloadsOnChanged: 1,
   });
 });
 

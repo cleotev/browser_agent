@@ -26,6 +26,7 @@ import {
   DOWNLOAD_KIND,
   downloadsGone,
   forgetDownloads,
+  handleDownloadChanged,
   handleDownloadCreated,
   moveDownloads,
   noteWillBegin,
@@ -180,6 +181,8 @@ chrome.debugger.onEvent.addListener(handleEvent);
 // (spec 17.4, Downloads). Page.downloadWillBegin of an attached tab is its default signal.
 onDownloadWillBegin(noteWillBegin);
 chrome.downloads.onCreated.addListener(handleDownloadCreated);
+// The local path that comes after onCreated names the file in its open prompt (#321).
+chrome.downloads.onChanged.addListener(handleDownloadChanged);
 // The memory state that a closed or a replaced tab keeps no longer: no frame session,
 // input, or dialog state (resetTab and the dialog mark, spec 17.3, Reset), no generation
 // or ref number (spec 17.3, Refs, record item 8), and no action end.

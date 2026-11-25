@@ -439,6 +439,7 @@ function fakeDownloads() {
     items: new Map<number, any>(),
     log: [] as { op: DownloadOp; id: number }[],
     onCreated: new FakeEvent(),
+    onChanged: new FakeEvent(),
 
     start(fields: object = {}) {
       const id = nextId++;
@@ -446,6 +447,14 @@ function fakeDownloads() {
       downloads.items.set(id, item);
       downloads.onCreated.fire(structuredClone(item));
       return id;
+    },
+
+    // Chrome gives the item its local path after onCreated, and onChanged brings it (#321).
+    name(id: number, filename: string) {
+      const item = downloads.items.get(id);
+      const previous = item.filename;
+      item.filename = filename;
+      downloads.onChanged.fire({ id, filename: { previous, current: filename } });
     },
 
     // The calls of one op, by id.
@@ -1038,6 +1047,7 @@ export function fakeChrome(options: FakeChromeOptions = {}) {
       menuOnClicked: chrome.contextMenus.onClicked.listeners.length,
       onCommand: chrome.commands.onCommand.listeners.length,
       downloadsOnCreated: chrome.downloads.onCreated.listeners.length,
+      downloadsOnChanged: chrome.downloads.onChanged.listeners.length,
     };
   };
 
@@ -1447,6 +1457,7 @@ export async function restart(env: Env, options: Pick<BootOptions, "before" | "a
     env.chrome.contextMenus.onClicked,
     env.chrome.commands.onCommand,
     env.chrome.downloads.onCreated,
+    env.chrome.downloads.onChanged,
   ]) {
     event.dropWorkerListeners();
   }

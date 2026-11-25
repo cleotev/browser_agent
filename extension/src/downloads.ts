@@ -8,14 +8,16 @@
 // is the person's: no chrome.downloads method, no prompt, and no event.
 //
 // A held download is paused in onCreated and asked about with a `download` prompt that openFor
-// opens. The oldest open act, navigate, or tab_open of the tab takes the prompt on its success
-// response (the claim of dispatch.ts). With no such call, or after an error response,
-// download_pending goes out, and download_done follows at the answer. An allow resumes the
-// item. Each other answer, also a closed prompt window and Stop, cancels it and removes and
-// erases a file that already landed (the J1 record). The record and the held_downloads entry
-// outlive a client_gone, a closed source tab, a worker start, and a port loss. The memory of
-// the signals does not outlive a worker stop, and an extension reload empties held_downloads
-// while Chrome keeps the item paused (Recorded limits; R18): no code here ends such an item.
+// opens. The prompt names the file by the name of the event, else by the local path, which
+// can come after the prompt opened (onChanged, #321). The oldest open act, navigate, or
+// tab_open of the tab takes the prompt on its success response (the claim of dispatch.ts).
+// With no such call, or after an error response, download_pending goes out, and
+// download_done follows at the answer. An allow resumes the item. Each other answer, also a
+// closed prompt window and Stop, cancels it and removes and erases a file that already landed
+// (the J1 record). The record and the held_downloads entry outlive a client_gone, a closed
+// source tab, a worker start, and a port loss. The memory of the signals does not outlive a
+// worker stop, and an extension reload empties held_downloads while Chrome keeps the item
+// paused (Recorded limits; R18): no code here ends such an item.
 
 import type { WillBegin } from "./cdp.js";
 import { isLinked, withinLimit } from "./cdp.js";
@@ -40,7 +42,6 @@ import {
   getTabSets,
   isGone,
   ownerOf,
-  updatePrompts,
 } from "./store.js";
 
 // The window of the default signal (D37). The J2 record had the event 0 to 1 ms before
@@ -87,6 +88,10 @@ interface Follow {
 let begun: Begun[] = [];
 let unjoined: { item: Item; at: number }[] = [];
 const follows = new Map<number, Follow>();
+// The local path that onChanged gave each item, by download id, for a prompt that opens after
+// it (#321). An entry stays FALLBACK_MS, more than an item waits for its event (JOIN_MS) and
+// for its hold before the prompt opens.
+const paths = new Map<number, { path: string; at: number }>();
 
 // One chain for the steps that read and write the held entries with an event, so the events
 // of one download keep their order.
@@ -296,15 +301,18 @@ async function endItem(id: number, allow: boolean): Promise<void> {
     return;
   }
   await quiet(() => chrome.downloads.cancel(id));
-  let found: Item[] = [];
-  try {
-    found = await chrome.downloads.search({ id });
-  } catch {
-    return;
-  }
-  if (found[0]?.state !== "complete") return;
+  if ((await itemNow(id))?.state !== "complete") return;
   await quiet(() => chrome.downloads.removeFile(id));
   await quiet(() => chrome.downloads.erase({ id }));
+}
+
+// The item as Chrome has it now, or undefined for an item that is gone.
+async function itemNow(id: number): Promise<Item | undefined> {
+  try {
+    return (await chrome.downloads.search({ id }))[0];
+  } catch {
+    return undefined;
+  }
 }
 
 // --- The prompt
@@ -354,18 +362,70 @@ function lastSegment(url: string): string {
   }
 }
 
-// The file name of the view: the base name of the suggested name of the event, else of the
-// local path, which can be empty at onCreated, else the last path segment of finalUrl.
+// The base name of the suggested name of the event, else of the local path, which can be empty
+// at onCreated, or "" when only the url can name the file.
+function localName(item: Pick<Item, "filename">, suggested = ""): string {
+  return baseName(suggested) || baseName(item.filename ?? "");
+}
+
+// The file name of the view: the local name, else the last path segment of finalUrl.
 export function fileNameOf(item: Pick<Item, "filename" | "finalUrl" | "url">, suggested = ""): string {
-  return baseName(suggested) || baseName(item.filename ?? "") || lastSegment(item.finalUrl || item.url);
+  return localName(item, suggested) || lastSegment(item.finalUrl || item.url);
+}
+
+// The file name of the prompt (spec 17.4, Downloads, item 10; #321). The fallback signal has
+// no event, and the local path is empty at onCreated, so then the item is read again after
+// the pause, when Chrome often has the path. A name from the url gives way to the path when
+// onChanged brings it (rename).
+async function nameOf(item: Item, source: Source): Promise<string> {
+  const filename = localName(item, source.file) === "" ? (await itemNow(item.id))?.filename : item.filename;
+  return fileNameOf({ ...item, filename: filename ?? "" }, source.file);
+}
+
+// The change of `show` of each download record that `matches`, on the router chain, with no
+// write when none does.
+function changeShows(matches: (record: PromptRecord) => boolean, change: Record<string, unknown>): Promise<void> {
+  return routerStep(async () => {
+    await changeSession(STORAGE_KEYS.prompts, (prompts) =>
+      prompts === undefined || !Object.values(prompts).some(matches)
+        ? prompts
+        : Object.fromEntries(
+            Object.entries(prompts).map(([key, record]) => [key, matches(record) ? { ...record, show: { ...record.show, ...change } } : record]),
+          ),
+    );
+  });
+}
+
+// The open prompt of the item names the file by the base name of its local path (spec 17.4,
+// Downloads, item 10). An empty path, an item with no open prompt, and a prompt with that
+// name already change nothing. The view builds the block again, so its press delay starts
+// again.
+function rename(id: number, path: string): Promise<void> {
+  const file_name = baseName(path);
+  if (file_name === "") return Promise.resolve();
+  const key = promptKey("download", String(id));
+  return changeShows((record) => record.key === key && record.show.file_name !== file_name, { file_name });
+}
+
+// The listener of chrome.downloads.onChanged, in the first turn of the worker: the local path
+// that Chrome gives the item after onCreated. It calls no chrome.downloads method, so a
+// download of the person stays untouched. The path also stays for a prompt that is not open
+// yet (paths, openPrompt).
+export function handleDownloadChanged({ id, filename }: chrome.downloads.DownloadDelta): void {
+  if (!filename?.current) return;
+  const now = Date.now();
+  prune(now);
+  paths.set(id, { path: filename.current, at: now });
+  rename(id, filename.current).catch(console.error);
 }
 
 // The ask of the prompt (#250, DownloadView): the client name, which the view needs after a
-// client_gone, `exited`, the host of the tab, and the file name. The site is the site key of
-// the url of the tab, else of the download (a tab_open whose load became a download stays on
-// about:blank), else the scheme of the tab. The part is the download id, so each item has
-// its own prompt. `show` stays in the extension: no response holds a page string.
-async function askOf(item: Item, source: Source): Promise<Ask> {
+// client_gone, `exited`, the host of the tab, and the file name (nameOf). The site is the
+// site key of the url of the tab, else of the download (a tab_open whose load became a
+// download stays on about:blank), else the scheme of the tab. The part is the download id,
+// so each item has its own prompt. `show` stays in the extension: no response and no event
+// holds a page string.
+async function askOf(item: Item, source: Source, file_name: string): Promise<Ask> {
   const tabUrl = (await tabUrlNow(source.tabId)) ?? source.tabUrl ?? "";
   const itemUrl = item.finalUrl || item.url;
   const known = (await getClients())[source.client];
@@ -379,7 +439,7 @@ async function askOf(item: Item, source: Source): Promise<Ask> {
       client_name: known?.client_name ?? UNKNOWN_CLIENT,
       exited: await isGone(source.client),
       host: hostIn(tabUrl) || hostIn(itemUrl) || tabUrl,
-      file_name: fileNameOf(item, source.file),
+      file_name,
     },
   };
 }
@@ -401,8 +461,14 @@ async function holdRefused(item: Item, source: Source, claim: Claim | undefined)
 // The prompt of a hold, or null when it cannot open (holdRefused).
 async function openPrompt(item: Item, source: Source, claim: Claim | undefined): Promise<Prompt | null> {
   try {
-    const ask = await askOf(item, source);
-    return { id: await openFor(source.client, ask), ...ruleFields(ask) } as Prompt;
+    const file_name = await nameOf(item, source);
+    const ask = await askOf(item, source, file_name);
+    const prompt = { id: await openFor(source.client, ask), ...ruleFields(ask) } as Prompt;
+    // An onChanged that came while the prompt opened found no record in rename.
+    const late = paths.get(item.id)?.path;
+    paths.delete(item.id);
+    if (late !== undefined && baseName(late) !== file_name) rename(item.id, late).catch(console.error);
+    return prompt;
   } catch (thrown) {
     if (!(thrown instanceof ToolError)) console.error(thrown); // A ToolError is stopped.
     await holdRefused(item, source, claim);
@@ -458,6 +524,9 @@ function prune(now: number): void {
   unjoined = unjoined.filter(({ at }) => now - at < JOIN_MS);
   for (const [tabId, { at }] of follows) {
     if (now - at >= FALLBACK_MS) follows.delete(tabId);
+  }
+  for (const [id, { at }] of paths) {
+    if (now - at >= FALLBACK_MS) paths.delete(id);
   }
 }
 
@@ -636,16 +705,9 @@ export const DOWNLOAD_KIND: KindRules = {
 // client, and the record stays with `exited` (state R2 of board R). On the router chain,
 // after withdrawClient.
 export function downloadsGone(): Promise<void> {
-  return routerStep(async () => {
-    const gone = (record: PromptRecord): boolean =>
-      record.kind === "download" && record.waiters.length === 0 && record.show.exited !== true;
-    if (!Object.values(await getPrompts()).some(gone)) return;
-    await updatePrompts((prompts) =>
-      Object.fromEntries(
-        Object.entries(prompts).map(([key, record]) => [key, gone(record) ? { ...record, show: { ...record.show, exited: true } } : record]),
-      ),
-    );
-  });
+  const gone = (record: PromptRecord): boolean =>
+    record.kind === "download" && record.waiters.length === 0 && record.show.exited !== true;
+  return changeShows(gone, { exited: true });
 }
 
 // A replaced tab (D78): the entries and the claims of the old id get the new id.
