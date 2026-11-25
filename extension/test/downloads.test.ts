@@ -47,6 +47,7 @@ import {
   TAB,
 } from "./prompt_kit.ts";
 import { FakeDocument, find, textsOf } from "./fake_dom.ts";
+import { TREE } from "./ax_trees.ts";
 
 const PAGE = "http://127.0.0.1:8765/m22/download.html";
 const FILE_URL = "http://127.0.0.1:8765/download?name=report-attachment.txt";
@@ -707,6 +708,43 @@ test("R1 tab_open with a url whose load becomes a download: ok with the tab_id a
   assert.deepEqual(pending(env), []);
 });
 
+test("#333 a download after the quiet limit of the wait after the load of tab_open is no claim: the response has no prompt, and download_pending goes out after it", async (t) => {
+  const env = await bootWorker(t, { clock: true });
+  await sayHello(env, "hermes");
+  env.port.deliver(request("open", "tab_open", { url: PAGE }));
+  await flush();
+  const tabId = [...env.chrome.tabs.state.keys()].at(-1) as number;
+  // The reads of the quiet wait get no reply, as while a navigation of the page waits for its
+  // server (spec 17.4, Downloads, item 11).
+  const gate = Promise.withResolvers<void>();
+  env.chrome.debugger.results.set(TREE, () => gate.promise.then(() => ({ nodes: [] })));
+  env.chrome.finishLoad(tabId, { title: "LBA m22 download" });
+  await flush();
+  await tick(env, 3_000); // Past the quiet limit of 1,500 ms.
+  assert.equal(answered(env, "open"), false);
+
+  willBegin(env, tabId);
+  const id = start(env);
+  await settle();
+  assert.deepEqual(env.chrome.downloads.calls("pause"), [id]);
+  const [record] = downloadRecords(env);
+  assert.ok(record, "the download is held and asked about");
+  assert.deepEqual(pending(env), [], "no event before the response");
+
+  gate.resolve();
+  await settle();
+  const response = responseTo(env.port, "open");
+  assert.equal(response.ok, true, JSON.stringify(response.error));
+  assert.equal(response.result.tab_id, tabId);
+  assert.equal("prompt" in response, false);
+  assert.deepEqual(pending(env), [pendingEvent(tabId)]);
+  assert.ok(env.port.posted.indexOf(response) < env.port.posted.indexOf(pending(env)[0]));
+
+  await answer(env, record.id, "decline");
+  await settle();
+  assert.deepEqual(done(env), [doneEvent(tabId, "declined")]);
+});
+
 // --- Stop, client_gone, a closed tab, a gone item, a replaced tab, a worker start, a port loss
 
 test("Stop cancels each held download, removes a complete one, closes each download prompt, and leaves held_downloads empty", async (t) => {
@@ -763,6 +801,29 @@ test("an answer before the response of its call decides: the response carries no
   const order = [response, pending(env)[0], done(env)[0]].map((frame) => env.port.posted.indexOf(frame));
   assert.deepEqual(order, order.toSorted((a, b) => a - b));
   assert.deepEqual(env.chrome.downloads.calls("cancel"), [id]);
+});
+
+test("#333 a second download of an open call goes out as download_pending after the response, which carries the prompt of the first", async (t) => {
+  const SECOND_URL = "http://127.0.0.1:8765/download?name=report-second.txt";
+  const env = await bootDownloads(t);
+  await attach(env, TAB);
+  env.hold();
+  env.port.deliver(request("act-1", "act", actType()));
+  await flush();
+  willBegin(env, TAB);
+  start(env);
+  willBegin(env, TAB, SECOND_URL, "report-second.txt");
+  start(env, { url: SECOND_URL, finalUrl: SECOND_URL });
+  await settle();
+  assert.equal(downloadRecords(env).length, 2, "both downloads are held and asked about");
+  assert.deepEqual(pending(env), [], "no event before the response");
+  await env.release();
+
+  const response = await responded(env, "act-1");
+  await settle();
+  assert.equal(response.prompt.kind, "download");
+  assert.deepEqual(pending(env), [pendingEvent(TAB)]);
+  assert.ok(env.port.posted.indexOf(response) < env.port.posted.indexOf(pending(env)[0]));
 });
 
 test("Stop also ends a held download whose prompt is gone, so held_downloads is empty", async (t) => {

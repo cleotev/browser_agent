@@ -28,7 +28,7 @@ import type { ItemState, ProtocolError } from "../proto.js";
 import type { QuietResult } from "../quiet.js";
 import type { TargetNode } from "../target.js";
 import { nodeKey } from "../target.js";
-import { quietLimit, quietMark, quietWait, runSteps, withDialog } from "../quiet.js";
+import { closingWait, quietMark, runSteps, withDialog } from "../quiet.js";
 import { checkSites, isPasswordKey, maskedRecord, noSecretError, passwordKeyError, readMask, takeAttempt, takeSecret } from "../secrets.js";
 import { markSecretTyped, maskNode } from "../tab_safety.js";
 import type { Shot } from "../tab_state.js";
@@ -263,7 +263,7 @@ export async function actOn(
   call: ToolCall,
   steps: () => Promise<ActMethod | void>,
 ): Promise<ActBody> {
-  const { quiet, method } = await runSteps(session, call, steps);
+  const { quiet, method } = await runSteps(session, call, steps, { ends: true });
   return actResult(call, call.args.tab_id as number, quiet, method);
 }
 
@@ -685,7 +685,7 @@ const selectAction: ActStep = async (session, call) => {
   const node = target.node!;
   const wanted = text(call.args.option);
   let label = "";
-  const body = await actOn(session, call, async () => {
+  const stepped = await runSteps(session, call, async () => {
     // The options are children of the <select>, so the read does not pierce.
     const described = await describe(session, tabId, node, true, false);
     if (text(described.nodeName).toUpperCase() !== "SELECT") {
@@ -705,10 +705,12 @@ const selectAction: ActStep = async (session, call) => {
     if (left > 0) await sleep(left);
     await focusNode(session, tabId, node);
     if (types) await pressText(session, tabId, label);
-    return "keys";
-  });
-  // With no dialog, the steps ran to their end and set the label.
-  const after = body.result.dialog === undefined ? shownValue(tabId, node) : undefined;
+    return "keys" as const;
+  }, { ends: true });
+  const body = await actResult(call, tabId, stepped.quiet, stepped.method);
+  // With no dialog, the steps ran to their end and set the label. A wait that the cut ended
+  // with no read left the tree of before the steps, so it cannot show the label (#333).
+  const after = body.result.dialog === undefined && stepped.quiet.unread !== true ? shownValue(tabId, node) : undefined;
   if (after !== undefined && !showsLabel(after, label)) throw new ToolError(notChosenError(ref));
   return body;
 };
@@ -771,7 +773,7 @@ const answerDialog: ActStep = async (session, call) => {
   // A page can open the next dialog before the reply of its input comes. A failure of
   // the reply belongs to the act that sent it, and a detach meets the quiet wait too.
   const raced = await raceDialog(tabId, Promise.resolve(reply).catch(() => undefined));
-  const quiet = "dialog" in raced ? withDialog(tabId, raced.dialog) : await quietWait(session, tabId, quietLimit(call), mark);
+  const quiet = "dialog" in raced ? withDialog(tabId, raced.dialog) : await closingWait(session, call, tabId, { mark, cut: true });
   return actResult(call, tabId, quiet);
 };
 

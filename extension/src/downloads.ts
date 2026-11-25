@@ -10,10 +10,12 @@
 // A held download is paused in onCreated and asked about with a `download` prompt that openFor
 // opens. The prompt names the file by the name of the event, else by the local path, which
 // can come after the prompt opened (onChanged, #321). The oldest open act, navigate, or
-// tab_open of the tab takes the prompt on its success response (the claim of dispatch.ts).
-// With no such call, or after an error response, download_pending goes out, and
-// download_done follows at the answer. An allow resumes the item. Each other answer, also a
-// closed prompt window and Stop, cancels it and removes and erases a file that already landed
+// tab_open of the tab whose result was not decided at onCreated takes the prompt on its
+// success response (the claim of dispatch.ts). With no such call, or after an error response,
+// download_pending goes out after the responses of the open calls of the tab (at once when
+// there is none), and download_done follows at the answer (#333). An allow resumes the item.
+// Each other answer, also a closed prompt window and Stop, cancels it and removes and erases
+// a file that already landed
 // (the J1 record). The record and the held_downloads entry outlive a client_gone, a closed
 // source tab, a worker start, and a port loss. The memory of the signals does not outlive a
 // worker stop, and an extension reload empties held_downloads while Chrome keeps the item
@@ -22,7 +24,7 @@
 import type { WillBegin } from "./cdp.js";
 import { isLinked, withinLimit } from "./cdp.js";
 import type { DownloadClaim, ToolCall } from "./dispatch.js";
-import { ToolError, callTimeLeft, downloadCalls, lastDownloadEnd, onChain } from "./dispatch.js";
+import { ToolError, callTimeLeft, downloadCalls, isDecided, lastDownloadEnd, onChain, responseSent } from "./dispatch.js";
 import { sendEvent } from "./native.js";
 import type { Prompt } from "./proto.js";
 import { openFor, routerStep } from "./prompt_router.js";
@@ -108,8 +110,10 @@ function inOrder<T>(step: () => Promise<T>): Promise<T> {
 // CLAIM_LIMIT_MS, or at the call limit when that comes first (`limitMs`). A hold that ends
 // after that limit sends the download out as events. `held` settles true at the hold
 // (`markHeld`), and false with no hold. `answer` is an answer that came before the response
-// decided, and `events` is true once the download went out as events. A claim leaves `claims`
-// when nothing more is owed for it.
+// decided, and `events` is true once the download went out as events. `after` is the send of
+// the response of the call, or of the calls of a late claim (lateClaim): the events go out
+// only after it, so they come with the next result (spec 17.4, Downloads, item 11). A claim
+// leaves `claims` when nothing more is owed for it.
 class Claim implements DownloadClaim {
   readonly held: Promise<boolean>;
   readonly prompt: Promise<Prompt | null>;
@@ -125,6 +129,7 @@ class Claim implements DownloadClaim {
     public tabId: number,
     readonly client: string,
     limitMs: number,
+    readonly after: Promise<void>,
   ) {
     this.held = new Promise((resolve) => {
       this.#hold = resolve;
@@ -175,16 +180,34 @@ const holding = new Set<number>();
 const callClaims = new WeakMap<ToolCall, Claim>();
 const claimWaiters = new WeakMap<ToolCall, ((claim: Claim) => void)[]>();
 
-// The oldest open call of the tab with no download of its own takes this one.
-function claimFor(item: Item, source: Source): Claim | undefined {
-  const call = downloadCalls(source.tabId, source.client).find((open) => open.download === undefined);
-  if (call === undefined) return undefined;
-  const claim = new Claim(item.id, source.tabId, source.client, Math.min(CLAIM_LIMIT_MS, callTimeLeft(call)));
+// The oldest open call of the tab with no download of its own and with a result that was not
+// decided at `at`, the time of onCreated, takes this one (spec 17.4, Downloads, items 5 and
+// 11). With none, the open calls of the tab make a late claim (lateClaim).
+function claimFor(item: Item, source: Source, at: number): Claim | undefined {
+  const open = downloadCalls(source.tabId, source.client);
+  const call = open.find((one) => one.download === undefined && !isDecided(one, at));
+  if (call === undefined) return lateClaim(item, source, open);
+  const claim = new Claim(item.id, source.tabId, source.client, Math.min(CLAIM_LIMIT_MS, callTimeLeft(call)), responseSent(call));
   call.download = claim;
   callClaims.set(call, claim);
   claims.set(item.id, claim);
   for (const waiter of claimWaiters.get(call) ?? []) waiter(claim);
   claimWaiters.delete(call);
+  return claim;
+}
+
+// A download that no open call of its tab takes, as one after the result of each is decided
+// while Chrome holds the last read of an act (#333), or a second download of a call: no
+// response carries it, so its claim settles with no prompt at once, and the hold sends it out
+// as events after the responses of those calls (goOut), so the events come with the next
+// result. An answer before then goes out with the events. With no open call, the hold sends
+// download_pending at once.
+function lateClaim(item: Item, source: Source, open: ToolCall[]): Claim | undefined {
+  if (open.length === 0) return undefined;
+  const after = Promise.all(open.map(responseSent)).then(() => undefined);
+  const claim = new Claim(item.id, source.tabId, source.client, 0, after);
+  claim.give(null);
+  claims.set(item.id, claim);
   return claim;
 }
 
@@ -228,19 +251,24 @@ async function sendDone(tabId: number, client: string, answer: DoneAnswer): Prom
   sendEvent({ name: "download_done", tab_id: tabId, client, answer });
 }
 
-// The download of a claim goes out as events: download_pending, the mark on its entry for a
-// worker start, and download_done when the answer came first. On the chain, as the answer,
-// so download_done never comes before download_pending.
+// The download of a claim goes out as events after the response of its call (`after`):
+// download_pending, the mark on its entry for a worker start, and download_done when the
+// answer came first. On the chain, as the answer, so download_done never comes before
+// download_pending.
 function goOut(claim: Claim): void {
-  inOrder(async () => {
-    if (claim.events) return;
-    claim.events = true;
-    await sendPending(claim.tabId, claim.client);
-    await changeEntry(claim.id, (entry) => ({ ...entry, event: true }));
-    if (claim.answer === undefined) return;
-    claims.delete(claim.id);
-    await sendDone(claim.tabId, claim.client, claim.answer);
-  }).catch(console.error);
+  claim.after
+    .then(() =>
+      inOrder(async () => {
+        if (claim.events) return;
+        claim.events = true;
+        await sendPending(claim.tabId, claim.client);
+        await changeEntry(claim.id, (entry) => ({ ...entry, event: true }));
+        if (claim.answer === undefined) return;
+        claims.delete(claim.id);
+        await sendDone(claim.tabId, claim.client, claim.answer);
+      }),
+    )
+    .catch(console.error);
 }
 
 // A change of one entry that is there. An entry that an answer took stays gone.
@@ -447,11 +475,12 @@ async function askOf(item: Item, source: Source, file_name: string): Promise<Ask
 // A hold that cannot open its prompt, as while the agent is stopped: the item ends as at a
 // decline of Stop (D15), and the client learns it from download_pending and download_done. A
 // claim settles with no prompt, so its response goes out as it is, and its download_pending
-// goes out here. A hold with no claim sent download_pending already.
+// goes out here, after that response. A hold with no claim sent download_pending already.
 async function holdRefused(item: Item, source: Source, claim: Claim | undefined): Promise<void> {
   claim?.drop();
   await endItem(item.id, false);
   await takeEntry(item.id);
+  await claim?.after;
   await inOrder(async () => {
     if (claim !== undefined) await sendPending(source.tabId, source.client);
     await sendDone(source.tabId, source.client, "declined");
@@ -512,8 +541,9 @@ async function hold(item: Item, source: Source, claim: Claim | undefined): Promi
   }
 }
 
-function startHold(item: Item, source: Source): void {
-  const claim = claimFor(item, source);
+// `at` is the time of onCreated of the item, for the claim (claimFor).
+function startHold(item: Item, source: Source, at: number): void {
+  const claim = claimFor(item, source, at);
   hold(item, source, claim).catch(console.error);
 }
 
@@ -614,7 +644,7 @@ async function joinEvents(item: Item, events: Begun[], now: number): Promise<voi
   for (const other of events) {
     if (other !== event) noteWillBegin(other, other.at);
   }
-  startHold(item, sourceOfEvent(event));
+  startHold(item, sourceOfEvent(event), now);
 }
 
 async function decide(item: Item, now: number): Promise<void> {
@@ -628,7 +658,7 @@ async function decide(item: Item, now: number): Promise<void> {
   // before the fallback, which names only tabs with no link.
   const late = takeEvents(item);
   if (late.length > 0) await joinEvents(item, late, now);
-  else if (source !== null) startHold(item, source);
+  else if (source !== null) startHold(item, source, now);
   else unjoined.push({ item, at: now }); // An event can still come within JOIN_MS.
 }
 
@@ -649,7 +679,7 @@ export function noteWillBegin(event: WillBegin, at = Date.now()): void {
     return;
   }
   unjoined = unjoined.filter((entry) => entry !== waiting);
-  startHold(waiting.item, sourceOfEvent({ ...event, at }));
+  startHold(waiting.item, sourceOfEvent({ ...event, at }), waiting.at);
 }
 
 // new_tab.ts: a tab that an agent tab opened and that the rule follows, with its navigation
