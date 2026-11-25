@@ -210,23 +210,32 @@ export function hostOf(url: string): string {
 // that Chrome gives now. If Chrome refuses the group in a popup window, the tab stays
 // in the set with no group, and the panel lists it (D20). A popup with no group sends
 // no group_lost, as a popup group (D47). In a normal window a refused tab is not
-// followed. False means that the tab is in no set. A new tab has no URL until it
+// followed. The end tells "joined" (the tab is in the set), "gone" (it closed before
+// it joined), and "not_followed" (it is open in no set, as after a refused group or a
+// gone client), because a closed tab still counts for its downloads and an open one
+// does not (spec 17.4, Downloads, items 2 and 12). A new tab has no URL until it
 // commits, so `url`, from the navigation target, stands in.
-export function followTab(client: string, tabId: number, url: string): Promise<boolean> {
-  return onChain(chains, client, async () => {
+export type FollowEnd = "joined" | "gone" | "not_followed";
+
+export function followTab(client: string, tabId: number, url: string): Promise<FollowEnd> {
+  return onChain(chains, client, async (): Promise<FollowEnd> => {
     let tab: chrome.tabs.Tab;
     try {
       tab = await chrome.tabs.get(tabId);
     } catch (thrown) {
       logEndFailure(thrown);
-      return false;
+      return tabGone(thrown) ? "gone" : "not_followed";
     }
     try {
-      return await join(client, tabId, tab.windowId, tab.groupId);
+      return (await join(client, tabId, tab.windowId, tab.groupId)) ? "joined" : "not_followed";
     } catch (thrown) {
-      if (tabGone(thrown) || !(await inPopup(tab.windowId))) {
+      if (tabGone(thrown)) {
         logEndFailure(thrown);
-        return false;
+        return "gone";
+      }
+      if (!(await inPopup(tab.windowId))) {
+        logEndFailure(thrown);
+        return "not_followed";
       }
       console.error(thrown); // Not seen in I10, so the log keeps it.
       // The URL is read again after the mark, because a URL change during the join
@@ -235,10 +244,10 @@ export function followTab(client: string, tabId: number, url: string): Promise<b
       popupTabs.add(tabId);
       const now = await chrome.tabs.get(tabId).catch(() => tab);
       if (!(await addTab(client, tabId, { host: hostOf(now.url || now.pendingUrl || url) }))) {
-        return false;
+        return "not_followed";
       }
       await reconcile(client, tabId);
-      return true;
+      return "joined";
     }
   });
 }

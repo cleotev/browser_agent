@@ -455,6 +455,17 @@ async function blankClick(env: Env) {
   return { newTab, id };
 }
 
+// The group step of the join of a new tab waits for the gate, so its follow decision runs.
+function gateJoin(env: Env) {
+  const gate = Promise.withResolvers<void>();
+  const group = env.chrome.tabs.group;
+  env.chrome.tabs.group = async (options: any) => {
+    await gate.promise;
+    return group(options);
+  };
+  return gate;
+}
+
 test("#334 a target=_blank download that starts while its new tab joins its set is held on the new tab and asked about, and a decline removes it", async (t) => {
   for (const closes of [false, true]) {
     await t.test(closes ? "Chrome closes the new tab right after onCreated" : "the new tab is open at the hold", async (t) => {
@@ -493,12 +504,7 @@ test("#334 the download waits FOLLOW_WAIT_MS at most for the follow decision of 
   for (const [ms, holds] of [[FOLLOW_WAIT_MS - 100, true], [FOLLOW_WAIT_MS + 100, false]] as const) {
     await t.test(`the join ends ${ms} ms after onCreated`, async (t) => {
       const env = await bootDownloads(t);
-      const gate = Promise.withResolvers<void>();
-      const group = env.chrome.tabs.group;
-      env.chrome.tabs.group = async (options: any) => {
-        await gate.promise; // The group step of the join waits.
-        return group(options);
-      };
+      const gate = gateJoin(env);
       const { newTab, id } = await blankClick(env);
       await settle();
       await tick(env, ms);
@@ -515,20 +521,63 @@ test("#334 the download waits FOLLOW_WAIT_MS at most for the follow decision of 
   }
 });
 
-test("#334 a new tab whose join a normal window refuses, and that stays open, is no source: its download gets no chrome.downloads call", async (t) => {
+test("#334 a download of another origin does not wait for a follow decision that runs", async (t) => {
+  const OTHER_PAGE = "http://localhost:8765/m22/download.html";
+  const OTHER_FILE = "http://localhost:8765/download?name=report-other.txt";
   const env = await bootDownloads(t);
-  env.chrome.tabs.failNext("group", GROUP_REFUSED); // The new group of the client.
-  const { newTab } = await blankClick(env);
-  await settle();
-  await tick(env, JOIN_MS);
-  await settle();
+  await own(env, CLIENT, SECOND_TAB, OTHER_PAGE); // No debugger link: the fallback signal.
+  assert.equal((await send(env, "act", actType(SECOND_TAB))).ok, true);
+  const gate = gateJoin(env);
+  await attach(env, TAB);
+  env.hold();
+  env.port.deliver(request("click", "act", actType()));
+  await flush();
+  const newTab = env.chrome.openFrom(TAB, { url: BLANK_URL });
+  await flush();
 
-  assert.equal(await env.mods.store.ownerOf(newTab), null, "the tab is not followed");
-  assert.deepEqual(env.chrome.downloads.log, []);
-  assert.deepEqual(downloadRecords(env), []);
-  assert.deepEqual(pending(env), []);
+  const id = start(env, { url: OTHER_FILE, finalUrl: OTHER_FILE, referrer: OTHER_PAGE });
+  await settle();
+  assert.deepEqual(env.chrome.downloads.calls("pause"), [id], "held while the join of the new tab still runs");
+  assert.equal(held(env)[id]?.tab_id, SECOND_TAB);
+  assert.equal(await env.mods.store.ownerOf(newTab), null, "the join had not ended");
+
+  gate.resolve();
+  await settle();
   await env.release();
   assert.equal((await responded(env, "click")).ok, true);
+});
+
+test("#334 a new tab whose join a normal window refuses is no source: its download gets no chrome.downloads call, also after the tab closes", async (t) => {
+  for (const closes of [false, true]) {
+    await t.test(closes ? "the tab closes after the refusal, and its download starts then" : "the download starts during the decision, and the tab stays open", async (t) => {
+      const env = await bootDownloads(t);
+      env.chrome.tabs.failNext("group", GROUP_REFUSED); // The new group of the client.
+      let newTab: number;
+      if (closes) {
+        await attach(env, TAB);
+        env.hold();
+        env.port.deliver(request("click", "act", actType()));
+        await flush();
+        newTab = env.chrome.openFrom(TAB, { url: BLANK_URL });
+        await settle();
+        env.chrome.closeTab(newTab);
+        await flush();
+        start(env, { url: BLANK_URL, finalUrl: BLANK_URL });
+      } else {
+        ({ newTab } = await blankClick(env));
+      }
+      await settle();
+      await tick(env, JOIN_MS);
+      await settle();
+
+      assert.equal(await env.mods.store.ownerOf(newTab), null, "the tab is not followed");
+      assert.deepEqual(env.chrome.downloads.log, []);
+      assert.deepEqual(downloadRecords(env), []);
+      assert.deepEqual(pending(env), []);
+      await env.release();
+      assert.equal((await responded(env, "click")).ok, true);
+    });
+  }
 });
 
 // --- #321: the file name of the prompt (spec 17.4, Downloads, item 10)
