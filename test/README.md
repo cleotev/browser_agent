@@ -1156,7 +1156,7 @@ The code of these parts exists, and no live run of #242 used it:
 - The screen-lock branch of a failed row.
 - The fallback of `tab_close` with a `name`, through the menu bar.
 
-`ungroup` ran live one time, on Chrome 158.0.8127.37, on a scratch table: the item "Ungroup" of the bubble, and then the sheet "Ungroup Tab Group?". No row of the repository uses it yet.
+`ungroup` ran live one time, on Chrome 158.0.8127.37, on a scratch table: the item "Ungroup" of the bubble, and then the sheet "Ungroup Tab Group?". The one row that uses it is `CC9-leave` (#275), which no live run has run yet.
 
 ## `test/investigate`
 
