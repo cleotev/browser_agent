@@ -717,7 +717,7 @@
      {"kind": "wait", "for": "report", "match": {"page": "plain-a", "ev": "load"}, "timeout": "10s"},
      {"kind": "check", "what": "report", "match": {"page": "plain-a", "ev": "load"}, "count": 1}
    ]},
-  {"id": "CC2-time", "step": "g2", "uc": ["UC17"], "proves": ["CC2", "T25"], "tags": [],
+  {"id": "CC2-time", "step": "g1", "uc": ["UC17"], "proves": ["CC2", "T25"], "tags": [],
    "title": "Enter with no target on a focused button that the person declined gets the kept refusal with no prompt in 100 ms or less",
    "chrome": {"profile": "Default", "panel": "closed", "tap": false, "own_home": false, "profile_seed": true},
    "clients": {"a": {"name": "gate-alpha", "flags": []}},
