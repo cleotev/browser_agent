@@ -45,6 +45,9 @@ export interface TabState {
   // The frame of the last Page.frameNavigated of the top session with no parent. The
   // newest one counts, because an old entry of a top frame can stay in the frame map.
   topFrameId?: string;
+  // The Date.now() at that Page.frameNavigated: the commit of the top document, as the
+  // worker saw it (input.ts, inputReady).
+  topCommittedAt?: number;
   shot?: Shot;
   tree?: RefTable; // The stored tree of this link (spec 17.3, Refs).
 }
@@ -105,6 +108,12 @@ export function frameOf(tabId: number, frameId: string): FrameInfo | undefined {
 export function loaderIn(state: TabState, frameId?: string): string | undefined {
   const id = frameId ?? state.topFrameId;
   return id === undefined ? undefined : state.frames.get(id)?.loaderId;
+}
+
+// The time of the commit of the top document since the attach, or undefined for a document
+// that committed before it.
+export function topCommittedAt(tabId: number): number | undefined {
+  return states.get(tabId)?.topCommittedAt;
 }
 
 export function topLoaderId(tabId: number): string | undefined {

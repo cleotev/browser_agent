@@ -619,7 +619,10 @@ function frameNavigated(state: TabState, params: Params, sessionId?: string): vo
     parentId,
     sessionId,
   });
-  if (top) state.topFrameId = id;
+  if (top) {
+    state.topFrameId = id;
+    state.topCommittedAt = Date.now();
+  }
 }
 
 // The type values of CDP are the four of the contract. Another value still blocks

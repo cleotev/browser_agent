@@ -2195,6 +2195,51 @@ test("HOP UC12 type LBA-TYPED-1 on a text field sends DOM.focus, then 11 keyDown
   assert.ok(methods.indexOf(FOCUS_NODE) < methods.indexOf(KEY), "the focus before the first key");
 });
 
+// #374 and #375 (spec 17.3, Type and key, items 15 and 16): a new top document drops a key
+// that comes before its first frame, and Chrome still answers it, so the keys of an act wait
+// until INPUT_READY_MS after the commit of the top document. A click does not wait: its moves
+// go first, and Chrome answers a move after a frame.
+async function commitTop(run: Run, loaderId: string) {
+  await run.mods.cdp.attach(CLIENT, TAB);
+  run.chrome.debugger.emit(TAB, "Page.frameNavigated", { frame: { id: "TOP", loaderId, url: PAGE_URL }, type: "Navigation" });
+  await flush();
+  assert.equal(run.mods.tabState.stateOf(TAB)?.topCommittedAt, Date.now(), "the commit time of the top document");
+}
+
+test("#374 the keys of a type in the first second after the commit of the top document go out 1 s after it, and a type after that second waits for nothing", async (t) => {
+  const run = await bootAct(t, fieldPage({ type: "text" }), { extra: TYPE_ROW, clock: true });
+  await commitTop(run, "L5");
+  await read(run);
+
+  deliver(run, "early", { action: "type", ref: "e2", text: "ab" });
+  await flush();
+  await advance(run, 900);
+  assert.equal(sent(run, FOCUS_NODE).length, 1, "the checks and the focus do not wait");
+  assert.deepEqual(keyInput(run), [], "no key in the first 900 ms");
+  const early = await answerOf(run, "early");
+  assert.equal(early.ok, true, JSON.stringify(early.error));
+  assert.equal(keyInput(run).length, 4);
+  assert.ok(run.clock.now >= 1_000 && run.clock.now < 1_100, `the act answered at ${run.clock.now} ms`);
+
+  const before = run.clock.now;
+  const later = await act(run, "later", { action: "type", ref: "e2", text: "c" });
+  assert.equal(later.ok, true, JSON.stringify(later.error));
+  assert.equal(keyInput(run).length, 6);
+  assert.ok(run.clock.now - before < 100, "no wait for a document of more than 1 s");
+});
+
+test("#374 a click right after the commit of the top document sends its moves and its press with no wait", async (t) => {
+  const run = await bootAct(t, fieldPage({ type: "text" }), { clock: true });
+  await commitTop(run, "L6");
+  await read(run);
+
+  const response = await act(run, "click", { action: "click", ref: "e1" });
+
+  assert.equal(response.ok, true, JSON.stringify(response.error));
+  const press = run.mouse.find(({ type }) => type === "mousePressed");
+  assert.ok(press !== undefined && press.at < 500, `the press went out at ${press?.at} ms`);
+});
+
 // The scroll-box rule holds for type with a ref (spec 17.3, Click, record item 13): the
 // field "Name" at the end of a scroll box (backend 50), as boxPage. The fallback scrolls
 // the box as far as it goes, 879 px, and the page back to 0, so the center is (109, 145).
