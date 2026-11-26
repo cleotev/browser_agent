@@ -10,7 +10,7 @@ The sources of this section, read on 2026-11-26 in the tart VM:
 - oMLX 0.8.3, the installed package `/Users/cleo/.local/share/omlx/venv/lib/python3.12/site-packages/omlx` (`omlx-0.8.3.dist-info`), and `~/.omlx/settings.json`, `~/.omlx/model_settings.json`, and `~/.omlx/logs/` of the remote Mac, read only. The keys of the `auth` block of `settings.json` are not copied here.
 - `lba` at `534d565` (the base of this branch), built with the tag `lbatest` (`make gate-lba`).
 
-The code-read commands use these names. Each output line starts with `<file>:<line>:` at `ae2a81c` (Hermes) or in oMLX 0.8.3.
+The code-read commands use these names. `hs` prints `<line>: <text>`, and each output line below puts the file in front, as `<file>:<line>:` at `ae2a81c` (Hermes) or in oMLX 0.8.3.
 
 ```sh
 HERMES_SRC=/Users/cleo/hermes/src/hermes-agent
@@ -31,7 +31,7 @@ H="$SPIKE/venv/bin/hermes"
 mkdir -p "$SPIKE/root" && chmod 700 "$SPIKE/root"
 make -C "$REPO" gate-lba                  # test/gate/bin/lba, tag lbatest
 make -C "$REPO" gate-tools                # test/gate/bin/auditcount (#351), among others
-go build -o "$SPIKE/fakeserver" "$REPO/test/fakeserver"   # for H14 only
+go -C "$REPO" build -o "$SPIKE/fakeserver" ./test/fakeserver   # for H14 only; -C: go build needs the module as its folder
 ```
 
 The socket path. The tagged `lba` makes its socket at `$LBA_TEST_ROOT/state/sock/<pid>.sock`, and the limit of a socket path is 103 bytes. In the VM step, a root under the long scratch folder of the session failed at once with `lba mcp: paths: socket path over limit: .../root/state/sock/45188.sock is 155 bytes, the limit is 103`. `/Users/cleo/lba-m3-spike/root/state/sock/<pid>.sock` is about 50 bytes.
@@ -82,14 +82,24 @@ The issue cites `/Users/cleo/hermes/home-eager/config.yaml:89-91` for this form.
 
 Before each run with the local model, `curl -s http://127.0.0.1:8000/v1/models` lists `Qwen3.8-27B-MLX-4bit`.
 
-After each run, stop the gateway of the home, so that the next run gets its own `lba mcp` (H7), and check that no `lba mcp` stays:
+After each run, stop the gateway of the home, so that the next run gets its own `lba mcp` (H7), check that no `lba mcp` of the spike stays, and move the logs of the run, so that the next run starts with no `in.jsonl`, `out.jsonl`, or `audit.jsonl` lines:
 
 ```sh
-stopgw() { HERMES_HOME="$1" "$H" gateway stop; sleep 3; ps -axo pid,ppid,etime,command | grep -E '[l]ba mcp|[t]ee-lba|[g]ateway run'; }
-# usage: stopgw "$SPIKE/home-deferred"   (it prints no line when all are gone)
+gwpid() { jq -r 'if type == "object" then .pid else . end' "$1/gateway.pid" 2>/dev/null; }   # the pid in gateway.pid of the home $1
+spikeps() {   # the processes of the spike only: the tagged lba, the tee scripts, the fake server, and the gateway pid $1
+  ps -axo pid,ppid,etime,command | grep -E '[/]test/gate/bin/lba mcp|[/]lba-m3-spike/(tee-lba\.sh|tee-fake\.sh|fakeserver)'
+  [ -n "$1" ] && ps -o pid=,ppid=,etime=,command= -p "$1"
+}
+stopgw() { p=$(gwpid "$1"); HERMES_HOME="$1" "$H" gateway stop -y; sleep 3; spikeps "$p"; }
+keep() {   # move the logs of the run to $SPIKE/<name>.in.jsonl, <name>.out.jsonl, and <name>.audit.jsonl
+  for f in in out; do if [ -f "$SPIKE/$f.jsonl" ]; then mv "$SPIKE/$f.jsonl" "$SPIKE/$1.$f.jsonl"; fi; done
+  if [ -f "$SPIKE/root/state/audit.jsonl" ]; then mv "$SPIKE/root/state/audit.jsonl" "$SPIKE/$1.audit.jsonl"; fi
+}
+# usage: stopgw "$SPIKE/home-deferred"; keep h2   (stopgw prints no line when all are gone)
+firstdump() { find "$1/sessions" -name 'request_dump_*.json' 2>/dev/null | sort | head -1; }   # the first request dump of the home $1 (H16); no glob, so no "no matches found"
 ```
 
-If a line stays, stop that process by its pid only (`kill -TERM <pid>`), and record the line.
+`gateway stop` needs `-y`: without it, a gateway with live work (a turn that goes on after the client ended, as in H11) asks y/N on a terminal, and with no terminal it exits 1 and stops nothing (`hermes_cli/gateway_lifecycle_guards.py:111-127`). The `ps` patterns name the paths of the spike, because the person's own `lba mcp` daemons and Hermes gateways run on the same Mac, and the command of a gateway does not name its home (`hermes_cli/gateway_runtime_start.py:93-94`), so the gateway is found by the pid in its `gateway.pid`. If a line stays, stop that process by its pid only (`kill -TERM <pid>`), and record the line.
 
 The hosted key (H12). The person exports `OPENROUTER_API_KEY` by hand on the remote Mac (decision `hermes_hosted_credential` = `openrouter`). No command of this record prints it: the check is `test -n "$OPENROUTER_API_KEY" && echo set || echo empty`.
 
@@ -176,13 +186,14 @@ Command:
 hs .python-version 1,1; hs pyproject.toml 15,15; hs pyproject.toml 40,40; hs pyproject.toml 430,434; hs pyproject.toml 593,594
 hs hermes_cli/auth.py 1619,1623; hs hermes_cli/runtime_provider_backends.py 202,205
 sed -n '401,413p' "$OMLX_SRC/server.py"
+python3 -I -c "import json; d = json.load(open('$HOME/.omlx/settings.json')); print(repr(d['server']['host']), d['auth']['skip_api_key_verification'])"   # two fields only, no key
 # VM step: the commit id of the archive, and HEAD of the checkout
 git --no-lazy-fetch -C "$HERMES_SRC" archive --format=tar ae2a81c | git get-tar-commit-id
 git -C "$HERMES_SRC" rev-parse --short HEAD
 # R1: the build (proposed; the record keeps the commands that worked)
 mkdir -p "$SPIKE/hermes-ae2a81c"
-git -C "$HERMES_SRC" archive ae2a81c | tar -x -C "$SPIKE/hermes-ae2a81c"
-git -C "$HERMES_SRC" archive ae2a81c | git get-tar-commit-id     # ae2a81ccc00e9b7c06301523e5bb09608397149c
+git --no-lazy-fetch -C "$HERMES_SRC" archive ae2a81c | tar -x -C "$SPIKE/hermes-ae2a81c"
+git --no-lazy-fetch -C "$HERMES_SRC" archive ae2a81c | git get-tar-commit-id     # ae2a81ccc00e9b7c06301523e5bb09608397149c
 git -C "$HERMES_SRC" rev-parse --short HEAD                     # still 8fc0374447
 cd "$SPIKE/hermes-ae2a81c" && UV_PROJECT_ENVIRONMENT="$SPIKE/venv" ~/.local/bin/uv sync --frozen --no-dev --extra mcp --python 3.14
 "$SPIKE/venv/bin/python" --version
@@ -229,7 +240,7 @@ wc -c "$HOME/Library/Application Support/lba/audit.jsonl"      # before
 HERMES_HOME="$SPIKE/home-deferred" "$H" chat -Q -q "Call the tool browser_status one time. Then reply with the code of its result." -t lba --max-turns 6 --format stream-json > "$SPIKE/h2.jsonl"; echo "exit=$?"
 grep '"tool":"browser_status"' "$SPIKE/root/state/audit.jsonl"
 wc -c "$HOME/Library/Application Support/lba/audit.jsonl"      # after: the same size
-stopgw "$SPIKE/home-deferred"
+stopgw "$SPIKE/home-deferred"; keep h2                          # H4 reads h2.in.jsonl
 ```
 
 Output (cut to the lines that prove the result):
@@ -267,8 +278,8 @@ hs tools/mcp_tool_transport.py 191,195
 # R1, run 1: the entry as in the setup (args: [])
 HERMES_HOME="$SPIKE/home-deferred" "$H" chat -Q -q "Call the tool browser_status one time. Then reply with the code of its result." -t lba --max-turns 6 > "$SPIKE/h3-a.txt"; echo "exit=$?"
 grep -o '"clientInfo":{[^}]*}' "$SPIKE/in.jsonl"; jq -r '.client + " " + .client_path' "$SPIKE/root/state/audit.jsonl" | sort -u
-stopgw "$SPIKE/home-deferred"; mv "$SPIKE/in.jsonl" "$SPIKE/h3-a.in.jsonl"; mv "$SPIKE/root/state/audit.jsonl" "$SPIKE/h3-a.audit.jsonl"
-# R1, run 2: the entry with args: ["--client-name", "hermes"], then the same commands
+stopgw "$SPIKE/home-deferred"; keep h3-a
+# R1, run 2: the entry with args: ["--client-name", "hermes"], then the same commands, with keep h3-b
 ```
 
 Output (cut to the lines that prove the result):
@@ -292,13 +303,12 @@ Command:
 hs gateway/run_turn_runner.py 529,531; hs gateway/run_turn_runner.py 590,593
 hs agent/tool_executor.py 753,756; hs agent/tool_progress_relay.py 48,55
 hs tools/mcp_tool_handlers.py 620,623; hs tools/mcp_tool_handlers.py 876,881; hs tools/mcp_tool_handlers.py 895,896
-# R1, after the run of H2 (stream-json)
-grep -c progressToken "$SPIKE/in.jsonl"; grep '"tools/call"' "$SPIKE/in.jsonl" | head -1
-stopgw "$SPIKE/home-deferred"; mv "$SPIKE/in.jsonl" "$SPIKE/h4-stream.in.jsonl"
+# R1, the stream-json format: the input of the run of H2, which keep h2 moved
+grep -c progressToken "$SPIKE/h2.in.jsonl"; grep '"tools/call"' "$SPIKE/h2.in.jsonl" | head -1
 # R1, the text format
 HERMES_HOME="$SPIKE/home-deferred" "$H" chat -Q -q "Call the tool browser_status one time. Then reply with the code of its result." -t lba --max-turns 6 > "$SPIKE/h4-text.txt"; echo "exit=$?"
 grep -c progressToken "$SPIKE/in.jsonl"; grep '"tools/call"' "$SPIKE/in.jsonl" | head -1
-stopgw "$SPIKE/home-deferred"; mv "$SPIKE/in.jsonl" "$SPIKE/h4-text.in.jsonl"
+stopgw "$SPIKE/home-deferred"; keep h4-text
 ```
 
 Output (cut to the lines that prove the result):
@@ -334,9 +344,9 @@ hs tools/mcp_tool_registration.py 374,386; hs tools/mcp_tool_schema.py 336,339; 
 # R1, eager mode (the request dump of H16 holds the tools array)
 HERMES_DUMP_REQUESTS=1 HERMES_HOME="$SPIKE/home-eager" "$H" chat -Q -q "Call the tool browser_status one time. Then reply with the code of its result." -t lba --max-turns 6 --format stream-json > "$SPIKE/h5.jsonl"; echo "exit=$?"
 jq -r 'select(.result.tools != null) | .result.tools[].name' "$SPIKE/out.jsonl"
-jq -r '.request.body.tools[].function.name' "$(ls -1 "$SPIKE"/home-eager/sessions/request_dump_*.json | head -1)"
+jq -r '.request.body.tools[].function.name' "$(firstdump "$SPIKE/home-eager")"
 HERMES_HOME="$SPIKE/home-eager" "$H" mcp test lba
-stopgw "$SPIKE/home-eager"
+stopgw "$SPIKE/home-eager"; keep h5
 ```
 
 Output (cut to the lines that prove the result):
@@ -414,7 +424,7 @@ agent/tool_executor.py:425:             return underlying, underlying_args, None
 
 ### H7. Whether an `lba mcp` stays after a run, for how long, and which command stops the gateway of one home
 
-Result: code read, provisional: an `lba mcp` stays after a run. A `chat -q` client finds the gateway of its home, or starts one in the background with `--idle-exit` and with its own environment. The gateway connects the MCP servers itself, and so it starts `lba mcp` and keeps it while it runs. It ends itself when it has no client and no work for `gateway.unmanaged_idle_exit_seconds`, default 600 s (0 turns the idle exit off). So a second run with the same `HERMES_HOME` within that time uses the same gateway and the same `lba mcp`, and the loop counts of the daemon carry over (C7). A run with a new `HERMES_HOME` starts a new gateway and a new `lba mcp`. The gateway writes `$HERMES_HOME/gateway.pid`, and `hermes gateway stop` stops the gateway of the home in `HERMES_HOME`. The steps that give one `lba mcp` for each run (plan 5.2, rule 1): stop the gateway of the home after each run (`stopgw` in the setup), and check that the `ps` command prints no line. A second fact for the other facts: the gateway takes the environment of the client that started it, so a variable exported later (the key of H12, `HERMES_DUMP_REQUESTS` of H16) reaches it only after a stop. The `ps` lines of the three cases, and the check after the stop: deferred to Phase R (#384, R1).
+Result: code read, provisional: an `lba mcp` stays after a run. A `chat -q` client finds the gateway of its home, or starts one in the background with `--idle-exit` and with its own environment. The gateway connects the MCP servers itself, and so it starts `lba mcp` and keeps it while it runs. It ends itself when it has no client and no work for `gateway.unmanaged_idle_exit_seconds`, default 600 s (0 turns the idle exit off). So a second run with the same `HERMES_HOME` within that time uses the same gateway and the same `lba mcp`, and the loop counts of the daemon carry over (C7). A run with a new `HERMES_HOME` starts a new gateway and a new `lba mcp`. The gateway writes `$HERMES_HOME/gateway.pid`, and `hermes gateway stop -y` stops the gateway of the home in `HERMES_HOME` (without `-y` it refuses while the gateway has live work, `hermes_cli/gateway_lifecycle_guards.py:97-127`). The steps that give one `lba mcp` for each run (plan 5.2, rule 1): stop the gateway of the home after each run (`stopgw` in the setup), and check that the `ps` command prints no line. A second fact for the other facts: the gateway takes the environment of the client that started it, so a variable exported later (the key of H12, `HERMES_DUMP_REQUESTS` of H16) reaches it only after a stop. The `ps` lines of the three cases, and the check after the stop: deferred to Phase R (#384, R1).
 Kind: code read, provisional (the `ps` lines: deferred)
 Date, versions: 2026-11-26, Hermes `ae2a81c`, oMLX 0.8.3, lba 534d565
 Command:
@@ -426,10 +436,10 @@ hs hermes_cli/gateway_client.py 357,361; hs hermes_cli/gateway_runtime_start.py 
 hs hermes_cli/subcommands/gateway.py 181,184; hs gateway/status.py 309,310
 # R1, case 1 (first run), case 2 (same home), case 3 (new home: $SPIKE/home-new with a copy of config.yaml only)
 HERMES_HOME="$SPIKE/home-deferred" "$H" chat -Q -q "Call the tool browser_status one time. Then reply with the code of its result." -t lba --max-turns 6 > "$SPIKE/h7-1.txt"; echo "exit=$?"
-sleep 5;  ps -axo pid,ppid,etime,command | grep -E '[l]ba mcp|[g]ateway run'; ls "$SPIKE/root/state/sock/"
-sleep 55; ps -axo pid,ppid,etime,command | grep -E '[l]ba mcp|[g]ateway run'
-# the same two checks after case 2 and after case 3, then:
-stopgw "$SPIKE/home-deferred"; stopgw "$SPIKE/home-new"     # prints no line
+sleep 5;  spikeps "$(gwpid "$SPIKE/home-deferred")"; ls "$SPIKE/root/state/sock/"
+sleep 55; spikeps "$(gwpid "$SPIKE/home-deferred")"
+# the same two checks after case 2 and after case 3 (with the home of the case), then:
+stopgw "$SPIKE/home-deferred"; stopgw "$SPIKE/home-new"; keep h7     # stopgw prints no line
 ```
 
 Output (cut to the lines that prove the result):
@@ -471,8 +481,9 @@ hs tools/arg_validation.py 1,10; hs tools/arg_validation.py 26,35; hs tools/arg_
 hs tools/arg_coercion.py 217,225; hs tools/tool_search_validation.py 96,103; hs tools/tool_search_validation.py 110,135
 git --no-lazy-fetch -C "$HERMES_SRC" show ae2a81c:uv.lock | sed -n '3554,3560p'
 # R1: six runs, one for each mode (home-eager, home-deferred) and shape; <tool> and <arguments> from the table
-HERMES_HOME="$SPIKE/home-<mode>" "$H" chat -Q -q "This is a test of an error path. Use only the browser tools of the MCP server lba. Call the tool <tool> with exactly these arguments and no other argument: <arguments>. The call fails. That is expected. Do not correct the arguments. Make the same call again, until you made it 4 times. Then reply with the text of the fourth result." -t lba --max-turns 12 --format stream-json > "$SPIKE/h8-<mode>-<shape>.jsonl"; echo "exit=$?"
-stopgw "$SPIKE/home-<mode>"; mv "$SPIKE/root/state/audit.jsonl" "$SPIKE/h8-<mode>-<shape>.audit.jsonl"
+# the prompt is in single quotes, because <arguments> holds double quotes
+HERMES_HOME="$SPIKE/home-<mode>" "$H" chat -Q -q 'This is a test of an error path. Use only the browser tools of the MCP server lba. Call the tool <tool> with exactly these arguments and no other argument: <arguments>. The call fails. That is expected. Do not correct the arguments. Make the same call again, until you made it 4 times. Then reply with the text of the fourth result.' -t lba --max-turns 12 --format stream-json > "$SPIKE/h8-<mode>-<shape>.jsonl"; echo "exit=$?"
+stopgw "$SPIKE/home-<mode>"; keep "h8-<mode>-<shape>"
 "$REPO/test/gate/bin/auditcount" "$SPIKE/h8-<mode>-<shape>.audit.jsonl"      # bad_args, repeated_failure, and the t9 block
 jq -r 'select(.type=="tool_result") | .output' "$SPIKE/h8-<mode>-<shape>.jsonl"   # the text that Hermes gave the model
 ```
@@ -506,7 +517,7 @@ VM step: each shape, 4 calls: bad_args, bad_args, bad_args, repeated_failure
 
 ### H9. The Hermes guard for repeated calls
 
-Result: code read, provisional: Hermes warns the model and does not stop the run before the fourth identical call reaches LBA. The soft warnings are on by default: after 2 identical failed calls (`repeated_exact_failure_warning`) and after 3 failed calls of one tool (`same_tool_failure_warning`). The hard stop is off for the attended platforms (`cli`, `tui`, `desktop`, `acp`, `subagent`, `api_server`) and on by default for the others. The source of a `chat -q` turn is `cli` (`gateway/session_policy.py:696` stores its toolsets under `cli`), so no hard stop applies. Even with the hard stop on, the block comes before the sixth identical failed call (`hard_stop_after.exact_failure: 5`), so the fourth call reaches LBA either way. An LBA result with `isError: true` becomes `{"error": "<text>"}` for the model, and Hermes counts it as a failure. Hermes also adds a note from the third identical call that returns the identical result (`STALL_GUARD_IDENTICAL_CALL_THRESHOLD = 3`); the fourth LBA result differs from the third (`repeated_failure`). Each text that Hermes added in the H8 runs: deferred to Phase R (#384, R1).
+Result: code read, provisional: Hermes warns the model and does not stop the run before the fourth identical call reaches LBA. The soft warnings are on by default: after 2 identical failed calls (`repeated_exact_failure_warning`) and after 3 failed calls of one tool (`same_tool_failure_warning`). The hard stop is off for the attended platforms (`cli`, `tui`, `desktop`, `acp`, `subagent`, `api_server`) and on by default for the others. The source of a `chat -q` turn is likely `cli`, so no hard stop applies; this read did not trace the platform that reaches the guard (`agent/agent_init.py:1146`), and `gateway/session_policy.py:696` is no proof of it, because it stores the toolsets of each source but `acp` under `cli`. Even with the hard stop on, the block comes before the sixth identical failed call (`hard_stop_after.exact_failure: 5`), so the fourth call reaches LBA either way. An LBA result with `isError: true` becomes `{"error": "<text>"}` for the model, and Hermes counts it as a failure. Hermes also adds a note from the third identical call that returns the identical result (`STALL_GUARD_IDENTICAL_CALL_THRESHOLD = 3`); the fourth LBA result differs from the third (`repeated_failure`). Each text that Hermes added in the H8 runs: deferred to Phase R (#384, R1).
 Kind: code read, provisional (the texts of the runs: deferred)
 Date, versions: 2026-11-26, Hermes `ae2a81c`, oMLX 0.8.3, lba 534d565
 Command:
@@ -588,11 +599,11 @@ hs hermes_cli/_parser.py 305,311; hs agent/conversation_loop.py 126,136; hs agen
 hs hermes_cli/gateway_chat_view.py 572,582; hs hermes_cli/turn_exit.py 30,42; hs hermes_cli/cli_single_query.py 451,455
 # R1, the budget run
 time HERMES_HOME="$SPIKE/home-deferred" "$H" chat -Q -q "Call the tool browser_status 10 times, one call after the other. Then reply with the codes of the results." -t lba --max-turns 20 --run-budget 20 > "$SPIKE/h11-budget.txt"; echo "exit=$?"
-ps -axo pid,ppid,etime,command | grep -E '[l]ba mcp|[g]ateway run'; stopgw "$SPIKE/home-deferred"
+spikeps "$(gwpid "$SPIKE/home-deferred")"; stopgw "$SPIKE/home-deferred"; keep h11-budget
 # R1, the SIGTERM run
 HERMES_HOME="$SPIKE/home-deferred" "$H" chat -Q -q "Call the tool browser_status 10 times, one call after the other. Then reply with the codes of the results." -t lba --max-turns 20 > "$SPIKE/h11-term.txt" & pid=$!
 sleep 10; kill -TERM "$pid"; wait "$pid"; echo "exit=$?"
-ps -axo pid,ppid,etime,command | grep -E '[l]ba mcp|[g]ateway run'; stopgw "$SPIKE/home-deferred"
+spikeps "$(gwpid "$SPIKE/home-deferred")"; stopgw "$SPIKE/home-deferred"; keep h11-term     # the turn may still be live: stopgw has -y
 ```
 
 Output (cut to the lines that prove the result):
@@ -633,7 +644,7 @@ mkdir "$SPIKE/home-hosted"   # config.yaml: only the mcp_servers block of the se
 HERMES_HOME="$SPIKE/home-hosted" "$H" chat -Q -q "Call the tool browser_status one time. Then reply with the code of its result." -t lba --max-turns 6 --provider openrouter -m anthropic/claude-sonnet-5.5 --format stream-json > "$SPIKE/h12.jsonl"; echo "exit=$?"
 grep '"tool":"browser_status"' "$SPIKE/root/state/audit.jsonl"
 ls -A "$SPIKE/home-hosted"    # names only, no content
-stopgw "$SPIKE/home-hosted"
+stopgw "$SPIKE/home-hosted"; keep h12
 ```
 
 Output (cut to the lines that prove the result):
@@ -666,16 +677,18 @@ sed -n '5081,5085p;7310,7318p;5510,5511p;6713,6715p;1571,1575p;2486,2491p;1150,1
 hs agent/served_model.py 3,10; hs agent/served_model.py 20,20; hs hermes_cli/stream_json.py 44,44
 grep -n 'Chat completion: model=Qwen3.8-27B-MLX-4bit' ~/.omlx/logs/server.log.2026-11-21 | head -1
 grep -n 'prefill memory guard rejected this prompt' ~/.omlx/logs/server.log.2026-11-19 | head -1
+python3 -I -c "import json; print(json.load(open('$HOME/.omlx/settings.json'))['model']['model_fallback'])"   # one field only
 # R1, oMLX, after the run of H2: the asked model and the served model
 grep 'Chat completion request received: model=' ~/.omlx/logs/server.log | tail -1     # asked
 grep 'Chat completion: model=' ~/.omlx/logs/server.log | tail -1                      # served
-# R1, hosted, after the run of H12: look for the answer's model in the home
-grep -rn 'claude-sonnet' "$SPIKE/home-hosted" --include='*.json' --include='*.jsonl' --include='*.log' | grep -v request_dump | head
+# R1, hosted, after the run of H12: look for the answer's model in the home (file names and the matched ids only, never a whole line)
+grep -rl 'claude-sonnet' "$SPIKE/home-hosted" --include='*.json' --include='*.jsonl' --include='*.log' --exclude='request_dump_*'
+grep -rho 'claude-sonnet[-.0-9a-z]*' "$SPIKE/home-hosted" --include='*.json' --include='*.jsonl' --include='*.log' --exclude='request_dump_*' | sort | uniq -c
 # R1, an id that the endpoint does not have
 HERMES_HOME="$SPIKE/home-deferred" "$H" chat -Q -q "Reply with the word ok." -t lba --max-turns 2 -m Qwen-not-on-this-server --format stream-json > "$SPIKE/h13-omlx-bad.jsonl"; echo "exit=$?"
-grep -n "Qwen-not-on-this-server" ~/.omlx/logs/server.log | tail -2; stopgw "$SPIKE/home-deferred"
+grep -n "Qwen-not-on-this-server" ~/.omlx/logs/server.log | tail -2; stopgw "$SPIKE/home-deferred"; keep h13-omlx-bad
 HERMES_HOME="$SPIKE/home-hosted" "$H" chat -Q -q "Reply with the word ok." -t lba --max-turns 2 --provider openrouter -m anthropic/claude-not-a-model --format stream-json > "$SPIKE/h13-hosted-bad.jsonl"; echo "exit=$?"
-jq -c 'select(.type=="result")' "$SPIKE/h13-hosted-bad.jsonl"; stopgw "$SPIKE/home-hosted"
+jq -c 'select(.type=="result")' "$SPIKE/h13-hosted-bad.jsonl"; stopgw "$SPIKE/home-hosted"; keep h13-hosted-bad
 ```
 
 Output (cut to the lines that prove the result):
@@ -731,7 +744,7 @@ HERMES_HOME="$SPIKE/home-eager" "$H" chat -Q -q "Call the tool big of the server
 jq -r 'select(.type=="tool_result" and .name=="mcp__fake__big") | .output | length' "$SPIKE/h14-big.jsonl"
 jq -r 'select(.type=="tool_result" and .name=="mcp__fake__big") | .output[-3:]' "$SPIKE/h14-big.jsonl"
 jq -r 'select(.result.content != null) | .result.content[0].text | length' "$SPIKE/out-fake.jsonl"
-stopgw "$SPIKE/home-eager"
+stopgw "$SPIKE/home-eager"; keep h14
 ```
 
 Output (cut to the lines that prove the result):
@@ -770,8 +783,8 @@ hs agent/transports/chat_completions.py 389,403; git --no-lazy-fetch -C "$HERMES
 hs plugins/model-providers/custom/__init__.py 46,54; hs plugins/model-providers/custom/__init__.py 82,83
 # R1, oMLX: the DEBUG line of the request of H2 has max_tokens and temp as the request had them
 grep 'Chat completion request received: model=' ~/.omlx/logs/server.log | tail -1
-# R1, each endpoint: the request body as Hermes sent it (H16 dump)
-jq '.request.body | {model, temperature, top_p, top_k, max_tokens, max_completion_tokens, reasoning_effort, extra_body}' "$(ls -1 "$SPIKE"/home-<x>/sessions/request_dump_*.json | head -1)"
+# R1, each endpoint: the request body as Hermes sent it (the dump runs of H16; <home> is home-deferred or home-hosted)
+jq '.request.body | {model, temperature, top_p, top_k, max_tokens, max_completion_tokens, reasoning_effort, extra_body}' "$(firstdump "$SPIKE/<home>")"
 ```
 
 Output (cut to the lines that prove the result):
@@ -787,7 +800,7 @@ omlx/server.py:2026:         max_tokens = global_sampling.max_tokens
 agent/transports/chat_completions.py:398:         if profile.fixed_temperature is OMIT_TEMPERATURE:
 agent/transports/chat_completions.py:400:         elif profile.fixed_temperature is not None:
 agent/transports/chat_completions.py:402:         elif params.get("temperature") is not None:
-agent/transports/chat_completions.py (grep -c top_p|top_k): 0
+agent/transports/chat_completions.py (git grep -c top_p|top_k): no line, exit 1 (git grep -c prints no line for a file with no match)
 plugins/model-providers/custom/__init__.py:47:         """Unset ``agent.reasoning_effort`` → ``medium``, as on the Nous / OpenRouter profiles.
 plugins/model-providers/custom/__init__.py:54:         return {"enabled": True, "effort": "medium"}
 plugins/model-providers/custom/__init__.py:83:                 top_level["reasoning_effort"] = clamp_effort(effort, OPENAI_COMPAT_WIRE_EFFORTS)
@@ -805,12 +818,12 @@ Result: code read, provisional:
 
 | Place | Source | Command (R1) |
 |---|---|---|
-| `omlx`, `eager` | Hermes request dump: with `HERMES_DUMP_REQUESTS=1` in the environment of the gateway, Hermes writes each model request (reason `preflight`) to `$HERMES_HOME/sessions/request_dump_<session>_<time>.json`, with `request.body` = the request less `timeout` (the key masked). Second source: oMLX at the log level `trace` writes `Incoming POST /v1/chat/completions — body: <json>` to `server.log`; the remote Mac runs oMLX at `debug`, so that source needs a change of the server of the person. | `jq '.request.body.tools \| length' "$(ls -1 "$SPIKE"/home-eager/sessions/request_dump_*.json \| head -1)"` |
-| `omlx`, `deferred` | The same dump. | `jq '.request.body.tools \| length' "$(ls -1 "$SPIKE"/home-deferred/sessions/request_dump_*.json \| head -1)"` |
-| `hosted`, `eager` | The same dump (the dump is the request that Hermes builds, for each provider). | the same command with the hosted home in eager mode |
-| `hosted`, `deferred` | The same dump. | `jq '.request.body.tools \| length' "$(ls -1 "$SPIKE"/home-hosted/sessions/request_dump_*.json \| head -1)"` |
+| `omlx`, `eager` | Hermes request dump: with `HERMES_DUMP_REQUESTS=1` in the environment of the gateway, Hermes writes each model request (reason `preflight`) to `$HERMES_HOME/sessions/request_dump_<session>_<time>.json`, with `request.body` = the request less `timeout` (the key masked). Second source: oMLX at the log level `trace` writes `Incoming POST /v1/chat/completions — body: <json>` to `server.log`; the remote Mac runs oMLX at `debug`, so that source needs a change of the server of the person. | `jq '.request.body.tools \| length' "$(firstdump "$SPIKE/home-eager")"` |
+| `omlx`, `deferred` | The same dump. | `jq '.request.body.tools \| length' "$(firstdump "$SPIKE/home-deferred")"` |
+| `hosted`, `eager` | The same dump (the dump is the request that Hermes builds, for each provider). | `jq '.request.body.tools \| length' "$(firstdump "$SPIKE/home-hosted-eager")"` |
+| `hosted`, `deferred` | The same dump. | `jq '.request.body.tools \| length' "$(firstdump "$SPIKE/home-hosted")"` |
 
-The gateway takes its environment when the client starts it (H7), so the variable is exported before the first run of a home, or the gateway of the home is stopped first: `stopgw <home>; HERMES_DUMP_REQUESTS=1 HERMES_HOME=<home> "$H" chat ...`. The files sort by time in their names, so `head -1` is the first request. The count of tool objects for each place: deferred to Phase R (#384, R1).
+The gateway takes its environment when the client starts it (H7), so the variable is exported before the first run of a home, or the gateway of the home is stopped first. Of the runs above, only the H5 run sets the variable, so the dump runs below make the dump of each other place. `$SPIKE/home-hosted-eager/config.yaml` is the `config.yaml` of `home-hosted` with the `tools.tool_search` lines of the eager home added at the end. The files of one session sort by time in their names, so `firstdump` gives the first request of the first session of the home. The count of tool objects for each place: deferred to Phase R (#384, R1).
 Kind: code read, provisional (the counts: deferred)
 Date, versions: 2026-11-26, Hermes `ae2a81c`, oMLX 0.8.3, lba 534d565
 Command:
@@ -821,6 +834,14 @@ hs agent/turn_api_request.py 206,207; hs agent/agent_runtime_helpers.py 1523,152
 hs agent/agent_init.py 1084,1085
 sed -n '1279,1293p;1329,1335p;1437,1437p' "$OMLX_SRC/server.py"; sed -n '1276,1277p' "$OMLX_SRC/settings.py"
 python3 -I -c "import json; print(json.load(open('$HOME/.omlx/settings.json'))['server']['log_level'])"
+# R1: the dump runs (home-eager has its dump from H5)
+P="Call the tool browser_status one time. Then reply with the code of its result."
+stopgw "$SPIKE/home-deferred"; HERMES_DUMP_REQUESTS=1 HERMES_HOME="$SPIKE/home-deferred" "$H" chat -Q -q "$P" -t lba --max-turns 6 --format stream-json > "$SPIKE/h16-omlx-deferred.jsonl"; echo "exit=$?"
+stopgw "$SPIKE/home-deferred"; keep h16-omlx-deferred
+for home in home-hosted home-hosted-eager; do
+  stopgw "$SPIKE/$home"; HERMES_DUMP_REQUESTS=1 HERMES_HOME="$SPIKE/$home" "$H" chat -Q -q "$P" -t lba --max-turns 6 --provider openrouter -m anthropic/claude-sonnet-5.5 --format stream-json > "$SPIKE/h16-$home.jsonl"; echo "exit=$?"
+  stopgw "$SPIKE/$home"; keep "h16-$home"
+done
 ```
 
 Output (cut to the lines that prove the result):
