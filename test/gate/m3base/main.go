@@ -17,7 +17,9 @@
 // Each check prints BASE <id> PASS <detail> or BASE <id> FAIL <detail>. Each spec anchor
 // prints ANCHOR <name> line=<n>, or ANCHOR <name> FAIL <detail>.
 //
-// Exit codes: 0 when no line has FAIL, 1 when one line or more has FAIL, 2 bad usage.
+// Exit codes: 0 when no line has FAIL, 1 when one line or more has FAIL or when the
+// command finds no repository root or no absolute path of --bin (then it prints no
+// line), 2 bad usage.
 package main
 
 import (
@@ -178,6 +180,14 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case b.bin == "":
 		return badUsage(stderr, "--bin is required")
 	}
+	// An absolute bin keeps exec from a search of PATH: --bin . would else run the
+	// investigate or the gaterun that PATH finds first.
+	bin, err := filepath.Abs(b.bin)
+	if err != nil {
+		fmt.Fprintf(stderr, "m3base: %v\n", err)
+		return 1
+	}
+	b.bin = bin
 	if b.root == "" {
 		root, err := repo.Root()
 		if err != nil {
@@ -352,8 +362,9 @@ func (b *base) seedVerb() result {
 			return failf("exit=2 %s", line)
 		}
 		var lacks []string
+		words := strings.FieldsFunc(line, func(r rune) bool { return r == ' ' || r == '[' || r == ']' || r == '=' })
 		for _, name := range seedFlags {
-			if !strings.Contains(line, name) {
+			if !slices.Contains(words, name) {
 				lacks = append(lacks, name)
 			}
 		}
@@ -366,20 +377,25 @@ func (b *base) seedVerb() result {
 }
 
 // constCheck returns the check of one exported constant of the extension: exactly one
-// line that starts with its name and a number, and that number is want. A comment after
-// the semicolon does not count.
+// line declares its name, in any form, and that line is the export of a number that is
+// want. A comment after the semicolon does not count.
 func constCheck(rel, name string, want int) func(*base) result {
+	decl := regexp.MustCompile(`^\s*(export\s+)?(const|let|var)\s+` + regexp.QuoteMeta(name) + `\b`)
 	pattern := regexp.MustCompile(`^export const ` + regexp.QuoteMeta(name) + ` = ([0-9][0-9_]*);`)
 	return func(b *base) result {
 		lines, err := readLines(b.root, rel)
 		if err != nil {
 			return failf("%v", err)
 		}
-		at := matching(lines, pattern.MatchString)
+		at := matching(lines, decl.MatchString)
 		if len(at) != 1 {
 			return failf("%s %s", rel, found(at))
 		}
-		raw := pattern.FindStringSubmatch(lines[at[0]-1])[1]
+		m := pattern.FindStringSubmatch(lines[at[0]-1])
+		if m == nil {
+			return failf("%s:%d not the form export const %s = <number>;", rel, at[0], name)
+		}
+		raw := m[1]
 		if n, err := strconv.Atoi(strings.ReplaceAll(raw, "_", "")); err != nil || n != want {
 			return failf("%s:%d value=%s, want %d", rel, at[0], raw, want)
 		}
@@ -429,12 +445,12 @@ func (b *base) serverForm() result {
 	return result{ok, strings.Join(parts, ", ")}
 }
 
-// pagesM22 checks that each page of m22Pages exists.
+// pagesM22 checks that each page of m22Pages exists as a regular file.
 func (b *base) pagesM22() result {
 	const dir = "test/pages/m22"
 	var lacks []string
 	for _, page := range m22Pages {
-		if _, err := os.Stat(filepath.Join(b.root, filepath.FromSlash(dir), page)); err != nil {
+		if info, err := os.Stat(filepath.Join(b.root, filepath.FromSlash(dir), page)); err != nil || !info.Mode().IsRegular() {
 			lacks = append(lacks, page)
 		}
 	}
