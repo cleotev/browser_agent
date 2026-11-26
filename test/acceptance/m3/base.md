@@ -4,15 +4,15 @@ The record of gate step BASE of M3 (plan 7.3, D27, #347). `make m3-base` compare
 
 ## 1. Run
 
-- Date: 2026-11-26, 05:55Z (`date -u`). That is 2026-11-25 in the local time of the computer (PST).
+- Date: 2026-11-26, 05:55Z to 06:19Z (`date -u`). That is 2026-11-25 in the local time of the computer (PST).
 - `main`: a672bd5c8026f1ce2fd734ba6b630192c1cbff25 (`git rev-parse main`).
 - The tip of `project/13`: b55a7fe9d2076f0e2054e2f121182ec2b67f709f (`git rev-parse origin/project/13`), "P13-lba-m3 [docs]: merge the M3 plan files of m3-plan into m3 (plan D27)". It is `main` plus one merge, and its first parent is `main`. `git diff --stat main origin/project/13` lists four files, `docs/M3_ISSUE_DRAFTS.md`, `docs/M3_PROJECT_PLAN.md`, `docs/M3_RESEARCH_NOTES.md`, and `docs/M3_REVIEW_NOTES.md`, and no other file. So the run stands for the tip of `main`.
-- The tree of the run: the branch of #347 at c690e08, which is the tip of `project/13` and one commit that adds `test/gate/m3base` and the target `make m3-base`, with the README rows of this issue not yet committed. Over the tip of `project/13`, the tree changes only `Makefile`, `test/README.md`, `test/gate/README.md`, and `test/gate/m3base/main.go`, and `m3base` reads none of them as a fact. `git diff --stat main -- cmd internal extension schema` is empty.
+- The tree of the run: the branch of #347 at 534c2cd. It is the tip of `project/13` and the commits of this issue: c690e08 adds `test/gate/m3base` and the target `make m3-base`, af2b9eb adds this record and the README rows, and 72abc88 and 534c2cd are the fixes of the review of `m3base`. A later commit of this issue changes only this record. Over the tip of `project/13`, the tree changes only `Makefile`, `test/README.md`, `test/gate/README.md`, `test/gate/m3base/main.go`, and this record, and `m3base` reads none of them as a fact. `git diff --stat main -- cmd internal extension schema` is empty.
 - Computer: the tart VM `Manageds-Virtual-Machine.local` (`hostname`), macOS 26.6.2, build 25G83 (`sw_vers`), arm64 (`uname -m`), user `admin` (`whoami`), and `go version go1.27.3 darwin/arm64`. It is not the remote Mac: this computer has no `/Users/cleo` (`test -d /Users/cleo` gave status 1).
 
 ## 2. Output of `make m3-base`
 
-From the worktree root: `make m3-base > m3base-record.txt 2>&1`. The whole file, with the lines that `make` echoes:
+From the worktree root, at 534c2cd: `make m3-base > m3base-record.txt 2>&1`. The whole file, with the lines that `make` echoes:
 
 ```
 mkdir -p "/Volumes/My Shared Files/cleo/browser_agent/.claude/worktrees/issue-347/test/gate/bin"
@@ -60,18 +60,18 @@ ANCHOR act-items-cap line=1755
 ```
 
 - Exit status 0. The file has 15 `BASE ... PASS` lines, 19 `ANCHOR ... line=` lines, and no `FAIL` (`grep -c`).
-- Time. One timed run came after the run above, which was the warm-up, so the build cache was warm. In zsh 5.9, `{ time make m3-base > "$S/m3base-timed2.txt" 2>&1 ; }` printed this line, and the run exited 0 with the same `BASE` and `ANCHOR` lines:
+- Time. One timed run came after the run above, which was the warm-up, so the build cache was warm. In zsh 5.9, `{ time make m3-base > "$S/final-timed.txt" 2>&1 ; }` printed this line, and the run exited 0 with the same `BASE` and `ANCHOR` lines:
 
   ```
-  make m3-base > "$S/m3base-timed2.txt" 2>&1  0.39s user 0.70s system 87% cpu 1.249 total
+  make m3-base > "$S/final-timed.txt" 2>&1  0.39s user 0.71s system 87% cpu 1.256 total
   ```
 
-  So the whole target took 1.249 s, under 2 minutes. A run timed by the clock right after it took 1.252 s.
-- No `swiftc`. One run had a `PATH` with no `swiftc`, at 05:48Z, in this worktree before the commit c690e08 (05:50Z) and before the README rows of this issue. The `PATH` was a folder of links to each program of `/usr/bin`, `/bin`, `/usr/sbin`, and `/sbin` except those whose names start with `swift`, and then `/opt/homebrew/bin`. With it, `command -v swiftc` found nothing (status 1), and it found `go`, `make`, and `git`. `make m3-base` exited 0. Its 34 `BASE` and `ANCHOR` lines were the same as those of a run with the normal `PATH` (`diff` gave no line), and those are the same as the lines above.
+  So the whole target took 1.256 s, under 2 minutes. The runs at c690e08, before the review fixes, took 1.249 s and 1.252 s.
+- No `swiftc`. One run at 534c2cd had a `PATH` with no `swiftc`. The `PATH` was a folder of links to each program of `/usr/bin`, `/bin`, `/usr/sbin`, and `/sbin` except those whose names start with `swift`, and then `/opt/homebrew/bin`. With it, `command -v swiftc` found nothing (status 1), and it found `go`, `make`, and `git`. `make m3-base` exited 0. Its 34 `BASE` and `ANCHOR` lines were the same as those of a run with the normal `PATH` (`diff` gave no line), and those are the same as the lines above.
 
 ### Run with `--root` on 7361cbb (the M2.1 `main`)
 
-At 05:48Z, in this worktree before the commit c690e08, the programs of `test/gate/bin` ran with the text checks on a worktree of 7361cbb: `test/gate/bin/m3base --bin test/gate/bin --root <worktree of 7361cbb>; echo "exit=$?"`, so the last line is the exit status.
+At 534c2cd, the programs of `test/gate/bin` ran with the text checks on a worktree of 7361cbb: `test/gate/bin/m3base --bin test/gate/bin --root <worktree of 7361cbb>; echo "exit=$?"`, so the last line is the exit status.
 
 ```
 BASE tools-off PASS tools=13 act,browser_launch,browser_status,find,hand_over,navigate,page_text,read_page,tab_add,tab_close,tab_list,tab_open,wait_for
