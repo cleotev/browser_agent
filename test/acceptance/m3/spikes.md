@@ -1,6 +1,6 @@
 # M3 spikes
 
-The record of the two client spikes of M3 (plan A1 and A2, `docs/M3_PROJECT_PLAN.md`): the facts of Hermes (#348, H1 to H16) and of Claude Code (#349, K1 to K16) that the runner (#352) and the tool list measure (#353) use. Each fact has one block: the fact, the result, the kind, the date with the versions, the command, and the output lines that prove the result. A credential is written as its variable name, never as a value. No command in this file stops a program by name (`test/gate/static_test.go` scans it): a process is stopped only by its pid.
+The record of the two client spikes of M3 (plan A1 and A2, `docs/M3_PROJECT_PLAN.md`): the facts of Hermes (#348, H1 to H16, in the section `## Hermes` that #348 puts before `## Claude Code`) and of Claude Code (#349, K1 to K16) that the runner (#352) and the tool list measure (#353) use. Each fact has one block: the fact, the result, the kind, the date with the versions, the command, and the output lines that prove the result. A credential is written as its variable name, never as a value. No command in this file stops a program by name (`test/gate/static_test.go` scans it): a process is stopped only by its pid.
 
 ## Claude Code
 
@@ -13,6 +13,7 @@ The kinds of this section:
 - `vendor documents, provisional`: a page of the vendor documents, with its URL, read on 2026-11-26.
 - `code read, provisional`: a read of the oMLX 0.8.3 source in the venv of the remote Mac (read only, through the share `/Volumes/My Shared Files/cleo` of the VM, which is `/Users/cleo` of the remote Mac), of the LBA tree, or of the Go SDK.
 - `VM, no model, provisional`: a `claude` run in the VM that cannot send a request (see "The no-request guard" below).
+- `live, deferred to Phase R (#384, R1)`: a fact that Phase V cannot give in any part; step R1 writes its kind.
 
 ### Versions and machine
 
@@ -91,9 +92,10 @@ The runs:
 | p6 | as p5 | `Qwen3.8-27B-MLX-4bit` | `ToolSearch` | as p3 |
 | p7 | `ANTHROPIC_API_KEY="$PH"`, SIGTERM at 10 s (K11) | `claude-sonnet-5-5` | `""` | no result line: the run ended on the signal |
 | p8 | none, and `--max-turns 1` (K4) | `claude-sonnet-5-5` | `""` | as p1 |
+| p9 | none; only `claude -p "x" --no-such-flag-k4` (K4) | none | none | `Error: unknown option '--no-such-flag-k4'`, exit 1, before the start |
 | p10 | none, and the config `fake.mcp.json` of K6 in place of `lba.mcp.json` | `claude-sonnet-5-5` | `""` | as p1 |
 
-`$PH` is a literal text: `placeholder-not-a-key` in p3, p4, and p7, and `placeholder-not-a-token` in p5 and p6. It is no credential: it only lets the client build a request, so that the body capture of K16 has a body. The capture of p3 to p6 adds `CLAUDE_CODE_MAX_RETRIES=0 CLAUDE_CODE_ENABLE_TELEMETRY=1 OTEL_LOGS_EXPORTER=otlp OTEL_EXPORTER_OTLP_PROTOCOL=http/json OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:9 OTEL_LOG_RAW_API_BODIES=file:$VSPIKE/bodies-<run>`. The OTLP endpoint is the same closed port.
+There is no p2. `$PH` is a literal text: `placeholder-not-a-key` in p3, p4, and p7, and `placeholder-not-a-token` in p5 and p6. It is no credential: it only lets the client build a request, so that the body capture of K16 has a body. The capture of p3 to p6 adds `CLAUDE_CODE_MAX_RETRIES=0 CLAUDE_CODE_ENABLE_TELEMETRY=1 OTEL_LOGS_EXPORTER=otlp OTEL_EXPORTER_OTLP_PROTOCOL=http/json OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:9 OTEL_LOG_RAW_API_BODIES=file:$VSPIKE/bodies-<run>`. The OTLP endpoint is the same closed port.
 
 A fact of p1 to p10 is a fact of the client before its first model request: the start, the MCP link, the tool list, the request body, the signal handling. A fact that needs an answer of a model (a tool call, a tool result, a denial, the served model, the token counts) is deferred.
 
@@ -111,7 +113,7 @@ cd $SPIKE && claude -p "<prompt>" \
   < /dev/null > $SPIKE/<run>.jsonl; echo exit=$?
 ```
 
-`$SPIKE/lba.mcp.json` is the config of the issue. The K2 prompt is "Call the tool browser_status of the server lba one time. Then reply with the code of its result."
+`$SPIKE/lba.mcp.json` is the config of the issue. Each run of R1 adds to the same `$SPIKE/root-cc` and to the same two tee logs (`tee -a`), so a fact that counts lines of one run (K4) first runs `rm -rf $SPIKE/root-cc` and empties the two tee logs, as each Phase V run did. A fact that reads the files "after the K2 run" reads them before the next run. The K2 prompt is "Call the tool browser_status of the server lba one time. Then reply with the code of its result."
 
 ### K1. The version of Claude Code, and where the credential of the hosted model comes from.
 Result: provisional. The version is 2.1.332 in the VM and on the remote Mac (one file, same sha256). `apiKeySource` is a key of the first stream line (`system`/`init`). With a new, empty home it is `"none"` and the run is not logged in (p1); with `ANTHROPIC_API_KEY` in the environment it is `"ANTHROPIC_API_KEY"` (p3); with only `ANTHROPIC_AUTH_TOKEN` it is `"none"` and the run still builds a request (p5). The settings of the remote Mac name the model `opus`, not `fable` as the issue says, so each run passes `--model`. The source of the credential on the remote Mac (the login of `~/.claude`, see K14) is deferred to Phase R (#384, R1).
@@ -184,11 +186,11 @@ Command:
 claude --help | grep -c -- --max-turns
 # p8: the no-request form with --max-turns 1; then the same form with --no-such-flag-k4
 tail -1 $VSPIKE/p8.jsonl | jq -c '{type, subtype, num_turns, result}'
-# R1, remote Mac: the base command with --max-turns 1 and the prompt
+# R1, remote Mac: rm -rf $SPIKE/root-cc and empty the two tee logs, then the base command with --max-turns 1 and the prompt
 # "Call the tool browser_status of the server lba two times, one call after the other. Then reply with the code of the last result."
 #   > $SPIKE/k4.jsonl; echo exit=$?
 tail -1 $SPIKE/k4.jsonl | jq -c '{subtype, num_turns, terminal_reason, is_error}'
-grep -c '"tool":"browser_status","phase":"start"' $SPIKE/root-cc/state/audit.jsonl
+jq -c 'select(.event=="start" and .tool=="browser_status")' $SPIKE/root-cc/state/audit.jsonl | wc -l   # an audit line has "event", not "phase" (internal/audit/audit.go)
 ```
 Output (cut to the lines that prove the result):
 ```
@@ -234,7 +236,7 @@ Source: https://code.claude.com/docs/en/env-vars, read 2026-11-26, and https://c
 Two lens expectations differ from the documents:
 
 - The background move does not happen in a `-p` run. The mcp page: "Some calls never move to the background: ... Calls in non-interactive mode, unless `CLAUDE_AUTO_BACKGROUND_TASKS` is set to `1`, since a one-shot run can end before the result arrives". The lens said that a call that runs past 120,000 ms moves to a background task and that a `-p` run does not wait for it.
-- Claude Code reads the `timeout` key of a server entry. The mcp page: "Per server: add a `timeout` field in milliseconds to that server's configuration entry ... The per-server `timeout` is a hard wall-clock limit per tool call, and progress notifications from the server don't extend it. Values below 1000 are ignored and fall through to `MCP_TOOL_TIMEOUT`". The 2.1.332 binary has the same text as the help of the key: "Per-server tool-call timeout in milliseconds. Overrides the MCP_TOOL_TIMEOUT environment variable for this server. Hard wall-clock limit per call; progress notifications do not extend it." So the template of #352 can use either form for `tool_timeout_s`. R1 proves which one ends the call after about 10 s.
+- Claude Code reads the `timeout` key of a server entry. The mcp page: "Per server: add a `timeout` field in milliseconds to that server's configuration entry ... The per-server `timeout` is a hard wall-clock limit per tool call, and progress notifications from the server don't extend it. Values below 1000 are ignored and fall through to `MCP_TOOL_TIMEOUT`". The 2.1.332 binary has the same text as the help of the key: "Per-server tool-call timeout in milliseconds. Overrides the MCP_TOOL_TIMEOUT environment variable for this server. Hard wall-clock limit per call; progress notifications do not extend it." The two forms may not be the same for lba. The documents say that progress notifications do not extend the per-server `timeout`; for `MCP_TOOL_TIMEOUT` they do not say, and they say that a progress notification resets the idle check, which is capped at `MCP_TOOL_TIMEOUT`. lba sends progress every 5 s while a prompt is open, when the client gave a progress token (D9 of `docs/M2.2_PROJECT_PLAN.md`, K7). So for a call of lba that waits on a prompt, only the per-server `timeout` key is documented as a hard limit. The tool `slow` of `test/fakeserver` sends no progress, so the runs k6-env and k6-key below cannot show a difference. The form of `tool_timeout_s` for #352 waits for R1 and K7. R1 proves which form ends a silent call after about 10 s.
 
 The two limits of the spec note (`BROWSER_AGENT_SPEC.md:116`, "The 28-hour number above and the 1800-second idle limit are not reconciled") are reconciled by these documents: 28 hours is the wall-clock limit of a call, and 1800 s is the idle limit of a stdio server, which a response or a progress notification resets. The message of the binary for the idle limit: "aborting: no response or progress notification for ...s (idle timeout ...s; aborting. If this server is configured in your MCP settings, set a per-server "timeout" (ms) to allow longer silent runs for just this server; otherwise set CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT (ms) globally (0 disables)". This record changes no spec line in Phase V: the correction of the spec note is a criterion of R1, and R2 writes it. The proposed sentence: "Correction of 2026-11-26 (M3 spike K6, Claude Code 2.1.332): the two limits are reconciled. `MCP_TOOL_TIMEOUT` (default 100,000,000 ms, about 28 hours) is the wall-clock limit of one call, and `CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT` (default 1,800,000 ms for a stdio server) ends a call that sends no response and no progress notification for that long; a progress notification resets the idle limit and does not extend the wall-clock limit."
 
@@ -359,9 +361,10 @@ sleep 10; ps -axo pid,ppid,etime,command | grep '[t]est/gate/bin/lba mcp'
 kill -TERM $pid; wait $pid; echo "exit=$?"
 sleep 5; ps -axo pid,ppid,etime,command | grep '[t]est/gate/bin/lba mcp' || echo "(no lba mcp line)"
 grep -h 'SIGINT\|SIGTERM\|exited cleanly' $VSPIKE/p7-debug.log | tail -3
-# R1, remote Mac: the base command with the prompt "Call the tool browser_status of the server lba
-# 10 times, one call after the other. Then reply with the code of the last result." in the background
-# (pid=$!), then the same three lines, and the same ps line 5 s after the normal end of K2.
+# R1, remote Mac: cd $SPIKE first, then the claude command of the base command alone (no "cd ... &&" and
+# no "; echo") with the prompt "Call the tool browser_status of the server lba 10 times, one call after
+# the other. Then reply with the code of the last result." in the background, so that pid=$! is the pid
+# of claude and not of a subshell; then the same three lines, and the same ps line 5 s after the normal end of K2.
 ```
 Output (cut to the lines that prove the result):
 ```
@@ -382,9 +385,10 @@ Result: deferred to Phase R (#384, R1): "possible" or "not possible" needs oMLX.
 - The key: the remote Mac has an API key in `auth.api_key` and `auth.skip_api_key_verification: true` with `server.host: 127.0.0.1`, and with both oMLX takes any key from a loopback bind (`server.py:407-413`). So the R1 run needs no key value: `ANTHROPIC_AUTH_TOKEN` holds any text, and the record holds none.
 - The context window: the model has no `max_context_window` in `~/.omlx/model_settings.json`, so oMLX uses the native length of the model (`server.py:2358-2367`): `text_config.max_position_embeddings = 262144` in the `config.json` of the model. The fallback `sampling.max_context_window` is 32768 (`:2371`). `omlx launch claude` refuses a model under 48K (49,152) context (`integrations/claude.py:12`, `:47-56`). R1 reads the value from `/v1/models/status`.
 - What Claude Code sends to this endpoint (p5, the Qwen id behind `ANTHROPIC_BASE_URL`): `max_tokens` 32000, `thinking` `{"type":"adaptive","display":"updates"}`, `output_config` `{"effort":"high"}`, no `temperature`, `top_p`, or `top_k`, and in eager mode the 13 LBA schemas and `DeferredToolPlaceholder` (K10, K15).
-- The limit texts (ruling R23): none met (Phase V runs no model). The candidates from the code, each an HTTP 400 that oMLX logs as `POST /v1/messages → 400: <detail>` (`server.py:1011-1037`, `:1199-1243`):
+- The limit texts (ruling R23): none met (Phase V runs no model). The candidates from the code. A check before the stream starts (the context check at `server.py:8162` and the memory preflight at `:8176`) gives an HTTP 400 that oMLX logs as `POST /v1/messages → 400: <detail>` (`server.py:1011-1037`, `:1199-1243`):
   - context limit: `Prompt is too long: <n> tokens > <max> maximum context length`, error code `context_length_exceeded` (`server.py:2476-2491`);
-  - memory guard: `oMLX prefill memory guard rejected this prompt: <detail> To continue, set Memory Guard to aggressive, raise the custom memory guard ceiling, free system memory, or compact/reduce context.`, error code `prefill_memory_exceeded` (`server.py:1143-1154`, `:1175-1196`); and mid-prefill `oMLX memory guard aborted this request mid-prefill: <detail>`, code `prefill_memory_aborted`.
+  - memory guard: `oMLX prefill memory guard rejected this prompt: <detail> To continue, set Memory Guard to aggressive, raise the custom memory guard ceiling, free system memory, or compact/reduce context.`, error code `prefill_memory_exceeded` (`server.py:1143-1154`, `:1175-1196`).
+  A memory guard stop after the stream started (Claude Code sends `stream: true`, K15), for example mid-prefill `oMLX memory guard aborted this request mid-prefill: <detail>`, is no HTTP 400: the status is already 200, oMLX sends an SSE `error` event of type `invalid_request_error` with the same detail, and logs `Anthropic streaming prefill rejected: <detail>` at the level `warning` (`server.py:7563-7577`).
   The kept logs have the memory guard text from the Hermes runs of the OpenAI route, for example `2026-11-22 15:15:42,393 - omlx.server - WARNING - [-] - POST /v1/chat/completions → 400: oMLX prefill memory guard rejected this prompt: Prefill would require ~43.11 GB peak (current 39.92 GB + KV+SDPA 3.18 GB) but the prefill limit is 42.44 GB ...` (71 such lines: 1 on 2026-11-19, 42 on 2026-11-22, 28 on 2026-11-23). For the hosted endpoint, none met.
 Kind: code read, provisional; VM, no model, provisional (p5).
 Date, versions: 2026-11-26, Claude Code 2.1.332, oMLX 0.8.3.
@@ -407,13 +411,14 @@ cd $SPIKE && CLAUDE_CONFIG_DIR=$SPIKE/cc-home-qwen \
   CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 CLAUDE_CODE_ATTRIBUTION_HEADER=0 CLAUDE_CODE_AUTO_MODE_SERVER=0 \
   claude -p "Call the tool browser_status of the server lba one time. Then reply with the code of its result." \
   --mcp-config $SPIKE/lba.mcp.json --strict-mcp-config --allowedTools "mcp__lba__*" --tools "" --no-chrome \
-  --disallowedTools LSP --model Qwen3.8-27B-MLX-4bit \
+  --disallowedTools LSP --settings '{"useAutoModeDuringPlan":false}' --model Qwen3.8-27B-MLX-4bit \
   --output-format stream-json --verbose --no-session-persistence < /dev/null > $SPIKE/k12.jsonl; echo exit=$?
 # OMLX_AUTH holds any text (the key check is off on the loopback bind); if the plain form fails:
 #   omlx launch claude --model Qwen3.8-27B-MLX-4bit -- <the flags of the base command>   (cli.py:1617-1629 passes the part after -- to claude)
 grep '"tool":"browser_status"' $SPIKE/root-cc/state/audit.jsonl
 grep 'Anthropic Messages request: model=Qwen3.8-27B-MLX-4bit' ~/.omlx/logs/server.log
 grep 'POST /v1/messages → ' ~/.omlx/logs/server.log
+grep 'Anthropic streaming prefill rejected: ' ~/.omlx/logs/server.log
 ```
 Output (cut to the lines that prove the result):
 ```
@@ -521,7 +526,7 @@ Result: provisional for the two hosted places, from a body that the VM wrote and
 
 | Place | Command | Phase V |
 |---|---|---|
-| `hosted`, `eager` | run with `CLAUDE_CODE_ENABLE_TELEMETRY=1 OTEL_LOGS_EXPORTER=otlp OTEL_EXPORTER_OTLP_ENDPOINT=<any> OTEL_LOG_RAW_API_BODIES=file:$SPIKE/bodies-<run>`, then `jq -c '.tools' "$(ls -tr $SPIKE/bodies-<run>/*.request.json \| head -1)"` | p3: 14 entries, 7592 bytes as compact JSON |
+| `hosted`, `eager` | run with `CLAUDE_CODE_ENABLE_TELEMETRY=1 OTEL_LOGS_EXPORTER=otlp OTEL_EXPORTER_OTLP_PROTOCOL=http/json OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:9 OTEL_LOG_RAW_API_BODIES=file:$SPIKE/bodies-<run>` (the closed port, as in Phase V, so that no log event leaves the Mac), then `jq -c '.tools' "$(ls -tr $SPIKE/bodies-<run>/*.request.json \| head -1)"` | p3: 14 entries, 7592 bytes as compact JSON |
 | `hosted`, `deferred` | the same, with `--tools ToolSearch` | p4: 2 entries (`DeferredToolPlaceholder`, `ToolSearch`), 1642 bytes |
 | `omlx`, `eager` | oMLX at the log level `trace` (`OMLX_LOG_LEVEL=trace`, or `server.log_level: "trace"`, or `--log-level trace`; `settings.py:1276-1277`, `:1774`), which logs `Incoming POST /v1/messages — body: <json>` (`server.py:1278-1335`); then `grep -m1 'Incoming POST /v1/messages — body: ' ~/.omlx/logs/server.log \| sed 's/.*— body: //' \| jq -c .tools`. The same body capture of Claude Code works too, as it writes the body before the send (p5: the same 14 entries as p3). | deferred: R1 |
 | `omlx`, `deferred` | the same, with `--tools ToolSearch` | deferred: R1 (p6: 2 entries) |
