@@ -1390,7 +1390,7 @@ Each prints `FAIL <run_id>: <reason>` and makes the exit code 1: the checks hold
 
 ### The chain rows
 
-`test/acceptance/m3/chains/` holds one JSON array of rows for each chain issue of M-A (`cc1.json`, `cc2.json`, `cc3.json`, written by #354, #355, and #356). #352 adds no row, and a missing folder has no row. `cc1.json` (#354) has the four rows `CC1-<cell>` of the form task `t8-form`, one for each cell with a model. Each wants one run of record or more of its cell, in any mode, with `success: true`, exactly one form post with the values of the task in the server log of the run, and `calls` of 1 or more. It has no `served`: chain claim CC2 (#355) owns the served model.
+`test/acceptance/m3/chains/` holds one JSON array of rows for each chain issue of M-A (`cc1.json`, `cc2.json`, `cc3.json`, written by #354, #355, and #356). #352 adds no row, and a missing folder has no row. `cc1.json` (#354) has the four rows `CC1-<cell>` of the form task `t8-form`, one for each cell with a model. Each wants one run of record or more of its cell, in any mode, with `success: true`, exactly one form post with the values of the task in the server log of the run, and `calls` of 1 or more. It has no `served`: chain claim CC2 (#355) owns the served model. The row below shows each key of the form, and is no row of `cc1.json`.
 
 ```json
 {"id": "CC1-claude-sonnet", "claim": "CC1", "test": "T8", "cell": "claude-sonnet", "task": "t8-form", "mode": "", "need": "one",
