@@ -347,8 +347,10 @@ func isUserDone(c *call) bool {
 }
 
 // proven reports whether the file shows that the calls of a loop run are identical:
-// one call has repeated_failure, so the daemon compared the raw arguments, or no args
-// of the run hold the mask mark and no line of the run is cut.
+// one call has repeated_failure, so the daemon compared the raw arguments, or no tool
+// name and no args of the run hold the mask mark and no line of the run is cut. A
+// masked tool name (maskTool, internal/daemon/auditmask.go) hides which tool was
+// called, so two such calls with no args can differ in the daemon.
 func proven(run []*call) bool {
 	for _, c := range run {
 		if c.code() == codeRepeatedFailure {
@@ -356,7 +358,8 @@ func proven(run []*call) bool {
 		}
 	}
 	for _, c := range run {
-		if c.start.Truncated || (c.end != nil && c.end.line.Truncated) || masked(c.args) {
+		if c.start.Truncated || (c.end != nil && c.end.line.Truncated) ||
+			strings.Contains(c.start.Tool, maskMark) || masked(c.args) {
 			return false
 		}
 	}
