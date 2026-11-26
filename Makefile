@@ -6,7 +6,7 @@ EXT_STAMP := extension/node_modules/.stamp
 .PHONY: build test vet gate-tools gate-awake gate-preflight gate-lba gate-run-tools \
 	acceptance-chrome acceptance-lifecycle investigate-tool investigate investigate-m2 toolsize \
 	acceptance-m2 acceptance-m2-lifecycle test-fast acceptance-m22 acceptance-m22-lifecycle \
-	investigate-m22
+	investigate-m22 m3-base
 
 # Each target installs through a sub-make and runs tsc, so two targets under -j
 # would empty node_modules and write dist/ under each other.
@@ -182,6 +182,13 @@ acceptance-m22-lifecycle: gate-awake gate-run-tools
 toolsize: investigate-tool gate-lba
 	go build -o "$(GATE_BIN)/probe" ./test/probe
 	"$(GATE_BIN)/investigate" toolsize --lba "$(GATE_BIN)/lba" --probe "$(GATE_BIN)/probe"
+
+# The base check of M3 (plan D27). No Chrome and no swiftc.
+m3-base: investigate-tool gate-lba
+	go build -o "$(GATE_BIN)/probe" ./test/probe
+	go build -tags lbatest -o "$(GATE_BIN)/gaterun" ./test/gate/gaterun
+	go build -tags lbatest -o "$(GATE_BIN)/m3base" ./test/gate/m3base
+	"$(GATE_BIN)/m3base" --bin "$(GATE_BIN)"
 
 # npm ci empties node_modules first, so a cut-off install leaves no stamp. This
 # rule stays below build, because the first target is what a bare make runs. All
