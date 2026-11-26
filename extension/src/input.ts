@@ -8,6 +8,7 @@
 
 import type { CdpSession } from "./cdp.js";
 import { dialogOf, keepReply, raceDialog } from "./dialog.js";
+import { topCommittedAt } from "./tab_state.js";
 
 export const MOUSE_METHOD = "Input.dispatchMouseEvent";
 export const CANCEL_DRAG_METHOD = "Input.cancelDragging";
@@ -107,12 +108,37 @@ function refuseOnDialog(tabId: number): void {
   if (dialogOf(tabId) !== null) throw new DialogMet();
 }
 
+// A new document drops a key, an insertText, or a wheel step that comes before its first frame,
+// and Chrome still answers the command with no error. In a tab that LBA opened, which is in
+// the background, the first frame comes only after focus emulation is on, so the first act
+// after a load lost the first keys of its text, or all of them on a loaded machine (#374,
+// #375). A document older than about 500 ms dropped no input. A mouse move is not dropped:
+// Chrome answers it after a frame of the page, and a click sends its moves before its press
+// (spec 17.3, Type and key, item 15). So such input waits until INPUT_READY_MS after the
+// commit of the top document.
+export const INPUT_READY_MS = 1_000;
+
+function dropsBeforeFrame(method: string, params: object): boolean {
+  return method !== MOUSE_METHOD || (params as { type?: unknown }).type === "mouseWheel";
+}
+
+// The wait of a new document, raced with the dialog of the tab. A document that committed
+// before the attach, or more than INPUT_READY_MS ago, waits for nothing.
+async function inputReady(tabId: number): Promise<void> {
+  const committed = topCommittedAt(tabId);
+  const left = committed === undefined ? 0 : committed + INPUT_READY_MS - Date.now();
+  if (left <= 0) return;
+  if ("dialog" in (await raceDialog(tabId, sleep(left)))) throw new DialogMet();
+}
+
 // The one send of every input command, on the top session. With a dialog open, no input
-// goes out. A dialog that opens while the reply is out ends the action, and the reply,
-// which Chrome holds until the dialog closes (I2), stays for act dialog. The input
-// state stays as it is, so Stop (#138) still releases a button that is down.
+// goes out, and input that a new document drops waits for it first (inputReady). A dialog
+// that opens while the reply is out ends the action, and the reply, which Chrome holds
+// until the dialog closes (I2), stays for act dialog. The input state stays as it is, so
+// Stop (#138) still releases a button that is down.
 export async function sendInput(session: CdpSession, tabId: number, method: string, params: object): Promise<void> {
   refuseOnDialog(tabId);
+  if (dropsBeforeFrame(method, params)) await inputReady(tabId);
   const reply = session.send(tabId, method, params);
   if ("dialog" in (await raceDialog(tabId, reply))) {
     keepReply(tabId, reply);
