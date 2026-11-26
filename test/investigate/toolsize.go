@@ -98,12 +98,15 @@ type projection struct {
 
 func (p projection) tokens() int { return tokens(p.size) }
 
-// over reports a list past rule R5, which keeps the list under the budget. So a list
-// of exactly budgetTokens is over.
-func (p projection) over() bool { return p.tokens() >= budgetTokens }
+// over reports a list past rule R5.
+func (p projection) over() bool { return overBudget(p.tokens()) }
 
 // tokens returns the estimate of budget rule R5 for n bytes.
 func tokens(n int) int { return (n + 3) / 4 }
+
+// overBudget reports a list of n tokens past rule R5, which keeps the list under
+// the budget. So a list of exactly budgetTokens is over.
+func overBudget(n int) bool { return n >= budgetTokens }
 
 func runToolsize(args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("toolsize", flag.ContinueOnError)
