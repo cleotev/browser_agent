@@ -44,12 +44,20 @@ printf '%s\n' '{"event":"start","ts":1795400000.1,"id":"C1","client":"script","c
 printf '%s\n' '{"event":"end","ts":1795400000.2,"id":"C1","client":"script","client_path":"","tool":"tab_open","url":"","ms":5,"code":"ok","method":"direct","masked":false,"cdp":[]}' >> "$AUDIT_FILE"
 echo done
 `
+	// The script that sends the report that the check wants and makes no call: the
+	// page state with no LBA call, the false pass of #354.
+	scriptNoCall = `#!/bin/sh
+/usr/bin/curl -s -o /dev/null "$BASE/204?page=t8-x&ev=answer"
+echo done
+`
 )
 
 // TestWrongCheckFailsTheRun is the one test that spec 10.1, rule 4, gives this runner
 // (#352). It runs clientrun grid with no Chrome and no model: a client that makes no
-// call and says "done" gets a record with success false and fails the chain row, and
-// a client whose call reaches the audit file and the test server passes it.
+// call and says "done" gets a record with success false and fails the chain row, a
+// client that sends the report with no call gets a record with success false too (the
+// check holds and calls is 0, #354), and a client whose call reaches the audit file
+// and the test server passes it.
 func TestWrongCheckFailsTheRun(t *testing.T) {
 	bin := t.TempDir()
 	if _, err := repo.Build(bin, "./test/server"); err != nil {
@@ -61,6 +69,7 @@ func TestWrongCheckFailsTheRun(t *testing.T) {
 		wantSuccess            bool
 	}{
 		{"no call and done", scriptDone, "FAIL CC1-script", 1, false},
+		{"the report and no call", scriptNoCall, "FAIL CC1-script", 1, false},
 		{"one call and the report", scriptCall, "PASS CC1-script", 0, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
