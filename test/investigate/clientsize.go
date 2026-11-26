@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strconv"
 	"strings"
+	"unicode"
 )
 
 // noName stands in the report for a tool with no name. Such a tool is never an LBA
@@ -110,8 +112,12 @@ func writeCapture(w io.Writer, c capture) {
 	fmt.Fprintln(w, "method", tokenMethod)
 	for _, t := range c.tools {
 		name := t.name
-		if name == "" {
+		switch {
+		case name == "":
 			name = noName
+		case name == noName || strings.ContainsFunc(name, func(r rune) bool { return unicode.IsSpace(r) || !unicode.IsGraphic(r) }):
+			// A name that would split the line or read as no name is quoted.
+			name = strconv.Quote(name)
 		}
 		fmt.Fprintf(w, "tool %s bytes=%d tokens=%d\n", name, t.size, tokens(t.size))
 	}
