@@ -318,9 +318,9 @@ func (s *session) startServer() error {
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("start the test server: %w", err)
 	}
-	s.server = cmd
 	start, _ := scratch.RealProcs{}.Info(cmd.Process.Pid)
 	s.mu.Lock()
+	s.server = cmd
 	s.state.Server = &procRef{Pid: cmd.Process.Pid, Start: start}
 	s.mu.Unlock()
 	if err := s.writeState(); err != nil {
@@ -340,20 +340,24 @@ func (s *session) startServer() error {
 func (s *session) serverLog() string { return filepath.Join(s.m3, "server.log") }
 
 // stopServer ends the test server, a child of this process.
+// The signal handler and end can both call it, so it takes the server under s.mu.
 func (s *session) stopServer() {
-	if s.server == nil {
+	s.mu.Lock()
+	server := s.server
+	s.server = nil
+	s.mu.Unlock()
+	if server == nil {
 		return
 	}
-	_ = s.server.Process.Signal(syscall.SIGTERM)
+	_ = server.Process.Signal(syscall.SIGTERM)
 	done := make(chan struct{})
-	go func() { _ = s.server.Wait(); close(done) }()
+	go func() { _ = server.Wait(); close(done) }()
 	select {
 	case <-done:
 	case <-time.After(groupStopWait):
-		_ = s.server.Process.Kill()
+		_ = server.Process.Kill()
 		<-done
 	}
-	s.server = nil
 	s.mu.Lock()
 	s.state.Server = nil
 	s.mu.Unlock()

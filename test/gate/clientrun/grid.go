@@ -222,8 +222,10 @@ func (r *runner) planGrid() ([]*planned, []string, error) {
 			if task == nil {
 				return nil, nil, tableErr(filepath.Join(r.t.dir, "tasks"), "the list file names the unknown task id %q", e.Task)
 			}
-			if e.Record == nil && e.Skip == nil {
-				// A new skip or skip_tasks of the cell table takes effect.
+			if e.Record == nil {
+				// The skip of the cell table as it is now takes effect: a new skip or
+				// skip_tasks value, and a skip that the table no longer has.
+				e.Skip = nil
 				if cause := cell.skipOf(task.ID); cause != "" {
 					e.Skip = ptr(cause)
 				}
@@ -492,9 +494,10 @@ func (r *runner) live(plan []*planned) int {
 			if o.harness != nil {
 				r.printf("FAIL %s %s: %v", p.cell.ID, p.task.ID, o.harness)
 				harness = true
-				break
 			}
-			if p.entry != nil {
+			if p.entry != nil && rec != nil {
+				// r.mu: the signal handler writes the list file at any time.
+				r.mu.Lock()
 				if rec.Result == resultVoid {
 					p.entry.Voids = append(p.entry.Voids, rec.RunID)
 				} else {
@@ -503,17 +506,23 @@ func (r *runner) live(plan []*planned) int {
 				for _, f := range o.faults {
 					r.list.Faults = append(r.list.Faults, fault{Run: rec.RunID, Reason: f})
 				}
+				r.mu.Unlock()
 			} else if len(o.faults) > 0 {
 				harness = true // run: a chain fault gives the exit code 1.
 			}
 			if o.stayed {
 				// The next run would not have a new daemon: stop the call (rule 1).
+				r.mu.Lock()
 				if r.list != nil {
 					r.list.Stopped = ptr(voidDaemonStayed)
 				}
+				r.mu.Unlock()
 				_ = r.writeList()
 				s.end()
 				return exitFail
+			}
+			if harness && rec == nil {
+				break
 			}
 			_ = r.writeList()
 			if rec.Result != resultVoid || p.entry == nil {
@@ -550,6 +559,11 @@ func (r *runner) finish(m3 string, ended, harness bool) int {
 		return exitOK
 	}
 	failed := r.evalRows(m3)
+	// A grid with no open run starts no session, so the m3 folder can be new here.
+	if err := os.MkdirAll(filepath.Dir(r.listPath), 0o700); err != nil {
+		r.printf("FAIL list file: %v", err)
+		return exitFail
+	}
 	if err := r.writeList(); err != nil {
 		r.printf("FAIL list file: %v", err)
 		return exitFail
@@ -734,6 +748,9 @@ func (r *runner) handleSignals() (release func()) {
 	}()
 	return func() {
 		signal.Stop(sigs)
+		if r.stopping() {
+			select {} // The handler has a signal: it ends the process with exit 1.
+		}
 		close(sigs)
 	}
 }

@@ -1373,6 +1373,8 @@ The source of each value is a fact of `spikes.md`, and the template holds it as 
 | `hermes`, `omlx` | `Chat completion request received: model=` | `Chat completion: model=(...)`, the INFO line of oMLX (H13) | `POST /v1/chat/completions → <status>: ` (H13) |
 | `hermes`, `hosted` | none | none: fact H13 records no source, so each run is void with `model_mismatch` | none |
 
+The hosted Claude Code stream has no line for a first request that gets no answer and no error before the limit (K5 names none), so such a run is void with `client_failed` and not with `endpoint_failed`. Both are void, so no run passes wrongly; step R1 of #384 can name a line for it.
+
 **The void rule (plan 5.2, rule 3).** A refusal after a served answer is a limit refusal when it has an HTTP 4xx status and its line has a text of `limit_texts` of the cell; with an empty `limit_texts`, when the status is 400 or 413. Such a run is `fail` with `model_error` and the line in `endpoint_error`, and the grid does not repeat it. Each other refusal after an answer (for example 401 and 429, or a refused connection, or 5xx) makes the run void with `endpoint_failed`. A void run gets no cause and is not in a rate.
 
 ### Fake calls and client-stopped calls
@@ -1419,7 +1421,7 @@ Each `clientrun grid` with `--test` writes `$LBA_GATE_OUT/m3/grid-<UTC>-<test>.j
 - `stopped` is `null`, `daemon_stayed`, or `signal`: the state of the last call that wrote the file. A resume sets it to `null` when it starts, and again only if it stops.
 - `filter` holds `--cell`, `--task`, `--mode`, and `--runs`, so a resume runs the same grid.
 - `rows` has the last result of each chain row, and `faults` each count fault (`run`, `reason`).
-- `clientrun grid --resume <list file>` runs only the planned runs with `record: null` and `skip: null`, with a new count of void tries, in the output folder of the list file (`--out`, if given, must be that folder). It reads the cell table again, so a new `skip` or `skip_tasks` sets `skip` of an open run. At its end it reads the chain rows again and evaluates them over each run of record of the file. With no open run it makes no session (no `SESSION` line, no Chrome, no client, and no `RUN` line): it only evaluates the rows and writes `rows`.
+- `clientrun grid --resume <list file>` runs only the planned runs with `record: null` and `skip: null`, with a new count of void tries, in the output folder of the list file (`--out`, if given, must be that folder). It reads the cell table again, so the `skip` of each planned run with no record follows the table as it is now: a new `skip` or `skip_tasks` value sets it, and a removed one clears it. At its end it reads the chain rows again and evaluates them over each run of record of the file. With no open run it makes no session (no `SESSION` line, no Chrome, no client, and no `RUN` line): it only evaluates the rows and writes `rows`.
 - A rate, a table, a chain row, and a gate step read only the runs of record of a list file (#357, #364). `clientrun run` writes no list file.
 
 ### Signals and a crashed session (ruling R13, R22)

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -284,10 +285,22 @@ func (s *session) runOne(p *planned) (*Record, outcome) {
 		servedExpect: p.cell.ServedExpect, limitTexts: p.cell.LimitTexts}
 	started := time.Now()
 	st := &stopRef{Argv: l.stop, Env: l.env, Dir: work}
+	// The check of a signal, the start, and the entry in session.json hold r.mu, so the
+	// signal handler either sees the client in its list or keeps it from starting.
+	r.mu.Lock()
+	if r.stop {
+		r.mu.Unlock()
+		logFile.Close()
+		devNull.Close()
+		return nil, outcome{cut: true}
+	}
 	if ev.startErr = cmd.Start(); ev.startErr == nil {
 		pid := cmd.Process.Pid
 		start, _ := scratch.RealProcs{}.Info(pid)
 		s.addClient(clientRef{Pgid: pid, Pid: pid, Start: start, Home: filepath.Join(dir, "home"), Cell: p.cell.ID, Stop: st})
+	}
+	r.mu.Unlock()
+	if ev.startErr == nil {
 		ev.timedOut = waitLimit(cmd, time.Duration(l.limit)*time.Second)
 	} else {
 		fmt.Fprintf(logFile, "clientrun: the client did not start: %v\n", ev.startErr)
@@ -312,12 +325,13 @@ func (s *session) runOne(p *planned) (*Record, outcome) {
 	s.chromeUsed = true
 
 	// The stop of the template, then no socket of a live lba mcp after 10 s.
-	stopLog, _ := os.OpenFile(filepath.Join(dir, "stop.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
-	if err := runStop(st, stopLog); err != nil && stopLog != nil {
-		fmt.Fprintf(stopLog, "clientrun: the stop exited with %v\n", err)
+	var stopOut io.Writer = io.Discard
+	if f, err := os.OpenFile(filepath.Join(dir, "stop.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600); err == nil {
+		defer f.Close()
+		stopOut = f
 	}
-	if stopLog != nil {
-		stopLog.Close()
+	if err := runStop(st, stopOut); err != nil {
+		fmt.Fprintf(stopOut, "clientrun: the stop exited with %v\n", err)
 	}
 	var stayed []int
 	for end := time.Now().Add(daemonWait); ; time.Sleep(500 * time.Millisecond) {
@@ -329,17 +343,25 @@ func (s *session) runOne(p *planned) (*Record, outcome) {
 	if r.stopping() {
 		return nil, outcome{cut: true}
 	}
+	if ev.stayed {
+		r.printf("FAIL %s: lba mcp %d stays after the run", id, stayed[0])
+	}
+	// A failure of the harness from here on keeps the daemon that stayed, so the call
+	// still stops as rule 1 says.
+	harnessFail := func(err error) (*Record, outcome) {
+		return nil, outcome{harness: err, stayed: ev.stayed}
+	}
 
 	// The logs of the run, and the audit file.
 	if err := copyNewLines(s.serverLog(), serverMark, filepath.Join(dir, "server.log")); err != nil {
-		return nil, outcome{harness: err}
+		return harnessFail(err)
 	}
 	if err := copyNewLines(endpointLog, endpointMark, filepath.Join(dir, "endpoint.log")); err != nil {
-		return nil, outcome{harness: err}
+		return harnessFail(err)
 	}
 	runAudit := filepath.Join(dir, "audit.jsonl")
 	if err := moveAudit(s.root, runAudit); err != nil {
-		return nil, outcome{harness: err}
+		return harnessFail(err)
 	}
 	if cmd.Process != nil {
 		s.dropClient(cmd.Process.Pid) // The stop of its template ran.
@@ -348,7 +370,7 @@ func (s *session) runOne(p *planned) (*Record, outcome) {
 	// The checks, the counter, and the record.
 	counts, err := auditcount.Count(runAudit, "")
 	if err != nil {
-		return nil, outcome{harness: fmt.Errorf("the counter: %v", err)}
+		return harnessFail(fmt.Errorf("the counter: %v", err))
 	}
 	var checkErrs []string
 	for i, c := range l.checks {
@@ -406,17 +428,14 @@ func (s *session) runOne(p *planned) (*Record, outcome) {
 	}
 	data, err := json.MarshalIndent(rec, "", "  ")
 	if err != nil {
-		return nil, outcome{harness: err}
+		return harnessFail(err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "record.json"), append(data, '\n'), 0o600); err != nil {
-		return nil, outcome{harness: err}
+		return harnessFail(err)
 	}
 
 	var o outcome
 	o.stayed = ev.stayed
-	if ev.stayed {
-		r.printf("FAIL %s: lba mcp %d stays after the run", id, stayed[0])
-	}
 	if result != resultVoid {
 		if ev.checkErr == nil && counts.Calls == 0 {
 			o.faults = append(o.faults, "the check holds and calls is 0")

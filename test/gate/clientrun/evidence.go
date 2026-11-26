@@ -331,6 +331,7 @@ func readCalls(file string, c *Calls) []clientCall {
 		}
 	}
 	var calls []clientCall
+	seen := map[string]bool{} // A call id that a client writes two times is one call.
 	for _, line := range lines {
 		obj := jsonObject(line)
 		if obj == nil || !hasKeys(obj, c.Select) {
@@ -363,8 +364,12 @@ func readCalls(file string, c *Calls) []clientCall {
 					call.error = true
 				}
 			}
-			if call.id != "" && errs[call.id] {
-				call.error = true
+			if call.id != "" {
+				if seen[call.id] {
+					continue
+				}
+				seen[call.id] = true
+				call.error = call.error || errs[call.id]
 			}
 			calls = append(calls, call)
 		}
