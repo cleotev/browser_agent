@@ -109,14 +109,14 @@ func runVerb(args []string, stdout, stderr io.Writer) int {
 		return badUsage(stderr, "--step must be g1 or g2")
 	case o.bin == "" && !o.dry:
 		return badUsage(stderr, "--bin is required for a live run")
-	case !oneName(o.record):
-		return badUsage(stderr, "--record must be one file name, with no path separator")
-	case !oneName(o.evidence):
-		return badUsage(stderr, "--evidence must be one folder name, with no path separator")
-	case strings.EqualFold(o.record, o.evidence):
-		return badUsage(stderr, "--record and --evidence must be two names")
-	case strings.EqualFold(o.record, "server.log") || strings.EqualFold(o.evidence, "server.log"):
-		return badUsage(stderr, "--record and --evidence can not be server.log, the log of the page server")
+	case !rowIDForm.MatchString(o.record) || !rowIDForm.MatchString(o.evidence):
+		// Each is one name in LBA_GATE_OUT, and the evidence is a part of each cell of
+		// the record. A row starts with the removal of <evidence>/<row id>, so . and ..
+		// must not pass.
+		return badUsage(stderr, "--record and --evidence must each be one name of letters, digits, '.', '_', and '-'")
+	case strings.EqualFold(o.record, o.evidence), strings.EqualFold(o.record, serverLogName), strings.EqualFold(o.evidence, serverLogName):
+		// The file system of macOS has no case.
+		return badUsage(stderr, "--record, --evidence, and "+serverLogName+" must be three names")
 	}
 
 	t, err := loadTable(o.table)
@@ -141,15 +141,6 @@ func runVerb(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return 0
-}
-
-// oneName reports whether a value of --record or --evidence is one name in
-// LBA_GATE_OUT. A row starts with the removal of <evidence>/<row id>, so . and ..,
-// which name the folder itself and its parent, are no names either. runVerb also
-// refuses two names that differ only in case, since the file system of macOS has no
-// case, and the name server.log of the page server log.
-func oneName(v string) bool {
-	return v != "" && v != "." && v != ".." && !strings.ContainsRune(v, filepath.Separator)
 }
 
 // binariesStep runs the check gate binaries from the repository root.

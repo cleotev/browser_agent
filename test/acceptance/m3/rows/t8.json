@@ -122,7 +122,6 @@
      {"kind": "save", "name": "tab_id", "from": "open", "path": "tab_id"},
      {"kind": "wait", "for": "report", "match": {"page": "t8-list", "ev": "load"}, "timeout": "10s"},
      {"kind": "call", "client": "a", "tool": "read_page", "args": {"tab_id": "$tab_id", "filter": "interactive"}, "as": "read", "expect": {"has": {"page": {"title": "Task T01: list", "items": [{"role": "heading", "name": "Inventory"}, {"role": "textbox", "name": "Answer"}, {"role": "button", "name": "Send answer"}]}}}},
-     {"kind": "wait", "for": "ms", "ms": 1000},
      {"kind": "check", "what": "report", "match": {"page": "t8-list", "ev": "answer"}, "count": 0}
    ]}
 ]

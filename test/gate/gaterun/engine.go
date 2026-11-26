@@ -50,7 +50,7 @@ type engine struct {
 
 	out     string   // LBA_GATE_OUT.
 	m22     string   // <out>/<evidence>, the evidence folder: <out>/m22 by default.
-	log     *os.File // <evidence>/gaterun.log: each scratch and uidrive call.
+	log     *os.File // <out>/<evidence>/gaterun.log: each scratch and uidrive call.
 	version string   // The Chrome version of the record lines, or "-".
 
 	homes    map[string]*home
@@ -248,8 +248,12 @@ func envFolder(name, pattern string) (string, error) {
 	return os.MkdirTemp("", pattern)
 }
 
+// serverLogName is the file name of the log of each page server of the run in
+// LBA_GATE_OUT. --record and --evidence can not have it.
+const serverLogName = "server.log"
+
 // serverLog is the log of each page server of the run.
-func (e *engine) serverLog() string { return filepath.Join(e.out, "server.log") }
+func (e *engine) serverLog() string { return filepath.Join(e.out, serverLogName) }
 
 // openOut makes the evidence folder <out>/<evidence> and opens the log of the run.
 // e.out is set.
