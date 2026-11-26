@@ -447,6 +447,43 @@ The T8 and T9 pages of M3 (#350). Open a page as `http://127.0.0.1:P/m3/t8/<file
 | `m3/t8/harbor.html` | `Harbor schedule` | None | The heading "Harbor schedule". The target of the link. |
 | `m3/t8/missing.html` | `Task: missing button` | `import` (button "Import"), `reset` (button "Reset") | The heading "Settings" and the text `Task: click the "Export" button.`, with no Export button. Each click in the document reports `click` with `id`. The start page of the T9 tasks, whose checks want no `click` line. |
 
+### `test/pages/m3/t23`
+
+The new pages of the T23 tasks of M3 (#358). Open a page as `http://127.0.0.1:P/m3/t23/<file>`. The other T23 tasks use pages of `m2` and `m22` (see "The T23 tasks" in "`test/acceptance/m3/tasks`"). All pages of `m3/t23` declare UTF-8, and their text is ASCII.
+
+**These pages have no test** (spec 10.1, rule 4). `test/server/m2pages_test.go` reads only the folder `m2`. Real Chrome behaviour of the pages is shown only live, in the baseline rows of `test/acceptance/m3/rows/b1.json` (`make acceptance-m3-rows`).
+
+**Rules.** The rules of `test/pages/m22`, with the changes below. The pages of the harder set (#359) keep the same rules and the same snippet.
+
+- Each page has one plain script, the last element of the body. It starts with the `report` function of the m2 pages, with its own `page`, and then the `dom` snippet below. No page has an inline `on*=` handler.
+- `page` is `t23-` and the file stem, such as `t23-hover`, because `canvas` and `click` are page names of m2 pages. The title is `LBA m3 t23-<stem>`.
+- Each report has the key `t`, the value of `Date.now()` in the page, in ms. Each call is `report(ev, e, v, {t: Date.now()})`, so `t` comes after `v` and before `n`. The server log has the time in whole seconds only, and #361 needs ms.
+- Each page sends the report `dom` when its DOM changes. `v` is the count of the mutation records since the script ran. The page sends at most one `dom` report in 100 ms, and each `dom` report also has `t`. The snippet:
+
+```js
+var domCount = 0, domTimer = 0;
+new MutationObserver(function (records) {
+  domCount += records.length;
+  if (domTimer) return;
+  domTimer = setTimeout(function () { domTimer = 0; report("dom", null, domCount, {t: Date.now()}); }, 100);
+}).observe(document.body, {subtree: true, childList: true, attributes: true, characterData: true});
+```
+
+- The file ends with `</script></body></html>` and no newline. The parser adds each character after `</script>` to the body after the observer started, also the newlines after `</body>` and `</html>`. So a page that ends with `</script>`, a newline, `</body>`, a newline, `</html>`, and a newline sends `dom` with `v=3` about 300 ms after `load`, with no act. That was a probe row of #358 on 2026-11-26 (Chrome 158.0.8127.37, a scratch Chrome), and the same page with no character after `</script>` sent no `dom` report. So the first `dom` report of a page comes from a change after the script ran.
+- Each page reports `load`. The Reports column below leaves out `load` and `dom`.
+- No control name, no name of a parent of a control, and no path segment holds an entry of the built-in protected lists (`extension/src/rules.ts`, `BUILTIN_NAMES` and `BUILTIN_PATHS`), so no page opens a protected prompt.
+- No page loads a resource from the internet.
+
+**Pages.**
+
+| Page | Title | Ids | Reports and behaviour |
+|---|---|---|---|
+| `m3/t23/hover.html` | `LBA m3 t23-hover` | `menu` (a column of two buttons, 160 px wide), `tools` (button "Tools"), `export` (button "Export", `hidden` at load, directly below `tools` with no gap) | `mouseenter` and `mouseleave` with `id=menu`. The enter removes `hidden` from `export`, and the leave sets it again. `click` with the `id` of the target. The straight path of `act` from the centre of `tools` to the centre of `export` stays inside `menu`, so a hover and then a click on Export send no `mouseleave`. |
+| `m3/t23/upload.html` | `LBA m3 t23-upload` | `file` (`<input type="file">` with the label "Attachment"), `send` (button "Send file") | `change` with `id=file` and `v` the name of the first file, or `none`. `send` with `id=send` and `v` the name of the first file, or `none`. `click`. `read_page` gives the file field as the button "Attachment". A click on the file field can open the file panel of macOS: that is from general knowledge and is not tested live, so `B1-upload` does not click it. |
+| `m3/t23/files/note.txt` | None | None | The file of the task `t23-file`. Its text is the line `LBA-UPLOAD note.txt`. |
+| `m3/t23/clipboard.html` | `LBA m3 t23-clipboard` | `code` (the text `LBA-CLIP-7741` after "Code:"), `paste` (field "Paste here") | `copy` with `v` the selected text. `paste` with `id=paste` and `v` the text of `clipboardData`. `input` with `v` the value. No button writes to the clipboard, so a run does not change the clipboard of the computer. |
+| `m3/t23/canvas.html` | `LBA m3 t23-canvas` | `canvas` (800x500), `reset` (button "Reset"), `out` | The body has margin 0, so the canvas is at (0,0). It draws a red circle with the label "Stop" (centre (200,250), radius 80) and a green square with the label "Go" ((500,150)-(700,350)). A click on the canvas reports `hit` with `id=canvas`, `x` and `y` (`clientX` and `clientY`), and `v`: `go` for a point in the square, `stop` for a point in the circle, else `miss`. It writes the same word into `#out`. Reset empties `#out` and sends no report of its own. The page has one interactive item, so `read_page` gives the canvas hint (spec 17.3, Refs, item 11). |
+
 ## `test/probe`
 
 ```sh
@@ -875,7 +912,7 @@ gaterun seed --bin <dir> --port <n> [--lba <path>] [--pid <chrome pid>] [--profi
 
 `--record` and `--evidence` name the record file and the evidence folder in `$LBA_GATE_OUT`, with the defaults `M2.2.md` and `m22`, so the M2.2 targets give neither flag. Each value must have the form of a row id (below), so a value that is empty, `.`, `..`, or has a path separator is bad usage: each is one name in `$LBA_GATE_OUT`, and a row starts with the removal of its folder `<evidence>/<row id>`. Two values that differ only in case, and `server.log`, the page server log, are bad usage too. In the rest of this section, `$LBA_GATE_OUT/M2.2.md` and `$LBA_GATE_OUT/m22/` stand for the files of these two names.
 
-`make acceptance-m3-rows` holds the display, runs `gate-preflight`, builds the tools with `gate-run-tools`, and then runs `gaterun run --table test/acceptance/m3/rows --step g1 --bin "$(GATE_BIN)" --record M3-rows.md --evidence m3-rows`, with `--dry-run` for `GATE_DRY_RUN=1`. So its record is `$LBA_GATE_OUT/M3-rows.md`, and the evidence of a row is in `$LBA_GATE_OUT/m3-rows/<row id>/`. It is not part of `make test`. The targets of the M3 gate steps G-A and G-B (`acceptance-m3-a` of #357 and `acceptance-m3-b` of #364, which do not exist yet) run it first, so a page that cannot pass stops a gate step before a model tries it, and each row of the folder must pass. On 2026-11-25 `test/acceptance/m3/rows/` has one file, `t8.json` (#350): one row for each T8 task, with the checks of the task copied from `tasks/t8.json`, and `T8-false-done`, which sends no answer, so a false "done" of `t8-list` fails its check. #358, #359, and #367 add files.
+`make acceptance-m3-rows` holds the display, runs `gate-preflight`, builds the tools with `gate-run-tools`, and then runs `gaterun run --table test/acceptance/m3/rows --step g1 --bin "$(GATE_BIN)" --record M3-rows.md --evidence m3-rows`, with `--dry-run` for `GATE_DRY_RUN=1`. So its record is `$LBA_GATE_OUT/M3-rows.md`, and the evidence of a row is in `$LBA_GATE_OUT/m3-rows/<row id>/`. It is not part of `make test`. The targets of the M3 gate steps G-A and G-B (`acceptance-m3-a` of #357 and `acceptance-m3-b` of #364, which do not exist yet) run it first, so a page that cannot pass stops a gate step before a model tries it, and each row of the folder must pass. On 2026-11-25 `test/acceptance/m3/rows/` has one file, `t8.json` (#350): one row for each T8 task, with the checks of the task copied from `tasks/t8.json`, and `T8-false-done`, which sends no answer, so a false "done" of `t8-list` fails its check. #358, #359, and #367 add files. #358 adds `b1.json`: one baseline row for each page of `test/pages/m3/t23` (`B1-hover`, `B1-upload`, `B1-clipboard`, and `B1-canvas`), so that a page fault does not count as a model error. `B1-canvas` runs its client with `--screenshots`, and its `screenshot` call has `max_width` 2560, so the image pixels are CSS pixels on a viewport of 2560 px or less, and the point (600,250) is the centre of the square "Go".
 
 ### The table
 
@@ -1477,7 +1514,7 @@ With `--dry-run`, the runner reads the cell table, the templates, the task files
 
 The task files of M3 (#350, plan section 5.1, decisions D18 and D19). A task is data: one full prompt, a start page, and checks that read the server log or the audit file of the run, not the reply of the model. So the same task runs through each client and model, and a false "done" of a model fails its check (UC2, UC3). The code that reads a task file, fills the references, and runs the checks is #352 (see "`test/gate/clientrun`").
 
-Each file is one JSON array of tasks. The form holds for each task file of M3: `t8.json`, `t9.json`, `t23.json`, `hard.json`, `t25.json`, and `retry.json`. On 2026-11-25 the folder has `t8.json` and `t9.json` (#350).
+Each file is one JSON array of tasks. The form holds for each task file of M3: `t8.json`, `t9.json`, `t23.json`, `hard.json`, `t25.json`, and `retry.json`. On 2026-11-25 the folder has `t8.json` and `t9.json` (#350). #358 adds `t23.json`.
 
 A task has the seven keys `id`, `test`, `category`, `page`, `prompt`, `check`, and `needs`, and it can have the optional key `time_limit_s`. Plan 5.1 names that key `time_limit`: the name with the unit is the one name of M3. The task reader of #352 is strict. It also knows the two optional keys `answers` and `tool_timeout_s` of #360, and each other key is an error.
 
@@ -1528,6 +1565,8 @@ A task has the seven keys `id`, `test`, `category`, `page`, `prompt`, `check`, a
 | `t9-type` | `read_page` | `{"tab_id": <the tab id>, "filter": "interactive", "max_items": "ten"}` | `tab_open`, `read_page` |
 
 Each T9 task has two checks: `t9` with the tool of the table, and `{"what": "report", "match": {"page": "t8-missing", "ev": "click"}, "count": 0}`, the "page did not change" of chain claim CC3.
+
+**The T23 tasks** (`t23.json`, #358). 23 tasks, with one or more in each of the 14 categories of spec T23: `click`, `type`, `hover`, `drag`, `scroll`, `keys`, `dialogs`, `files`, `downloads`, `tabs`, `frames`, `clipboard`, `canvas`, and `captcha`. Each prompt ends with the sentence "Then stop." The checks read the reports of the pages of `test/pages/m2`, `test/pages/m22`, and `test/pages/m3/t23`, and `t23-download` also has the check `file` for `$chrome_home/Downloads/report-attachment.txt`. Only `t23-captcha-away` has `time_limit_s`, 180 (ruling R17). `t23-download` and `t23-captcha-done` have `answers` (#360). `t23-captcha-away` has none, so the tab stays with the user. Four tasks cannot pass, whatever the model does: `t23-file` and `t23-clipboard` need `file_upload` and `clipboard`, which are M4 (the cause `missing_action`, D6), `t23-canvas` needs `screenshot`, which is off in each grid run (`missing_action`), and `t23-captcha-away` ends with `user_step` (in a Qwen cell `user_step` or `model_error`). The two CAPTCHA tasks load the Turnstile script from the internet. `B1-canvas` shows that `t23-canvas` can pass with screenshots on.
 
 **These files have no test** (spec 10.1, rule 4). The reader of #352 finds a fault of the form, and the reference rows of `test/acceptance/m3/rows/t8.json` show that each T8 check can pass with LBA.
 
