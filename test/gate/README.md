@@ -11,7 +11,7 @@ These tools let a gate subagent drive a real scratch Chrome and its native windo
 | `test/gate/uidrive` | The `uidrive` program in Swift. It reads and drives the window of one pid. |
 | `test/gate/stubext` | Stub extension for the self-test. It connects to the host `lba.gate.stub`, never to `lba`. Its worker starts its run on `runtime.onStartup` or on a timer, as the bar study worker does. See [Preflight](#preflight). |
 | `test/gate/keystub` | Stub extension of row UC40 of G2 of M2.1 (#146). Its `commands` key claims `MacCtrl+Shift+S`, the key that `stop-agent` of LBA suggests, so an LBA set up after it in one profile gets no key. `m2_lifecycle.sh` sets it up first. |
-| `test/gate/gaterun` | The `gaterun` program, the runner of the M2.2 gate table (#242). Tag `lbatest`. It runs the rows of `test/acceptance/m22/rows/` on scratch Chromes, through `scratch`, `uidrive`, `lba`, and `server`. See [`gaterun`](#gaterun). `test/README.md` has the form of the table. |
+| `test/gate/gaterun` | The `gaterun` program, the runner of the M2.2 gate table (#242). Tag `lbatest`. It runs the rows of `test/acceptance/m22/rows/`, and of `test/acceptance/m3/rows/` (#350), on scratch Chromes, through `scratch`, `uidrive`, `lba`, and `server`. See [`gaterun`](#gaterun). `test/README.md` has the form of the table. |
 | `test/gate/m3base` | The `m3base` program, the base check of M3 (#347). Tag `lbatest`. `make m3-base` builds it with `lba`, `probe`, `investigate`, and `gaterun`, and runs it. It starts no Chrome and needs no `swiftc`. `test/README.md` has its lines. |
 | `test/gate/auditcount` | Library, tag `lbatest`. The counter of M3 (#351): `Count` reads one audit file and gives the calls, the loops, the bad arguments, the `repeated_failure` count, the count for each tool, and the T9 block. `test/gate/auditcount/cmd/auditcount` is the `auditcount` program, which `make gate-tools` builds. It starts no Chrome. `test/README.md` has its keys and rules. |
 | `test/gate/tap/gate_tap.js` | The tap, a recorder that a gate adds to a scratch copy of the extension. G3 of M1 uses it, and `gaterun` uses it for a row with `tap: true`. See "The tap" in [The G3 script](#the-g3-script). `tap_test.go` runs it under `node` with a fake `chrome`. |
@@ -638,17 +638,18 @@ So `cc7_answer` in `test/acceptance/m2/cc7.sh` brings the scratch Chrome to the 
 
 ## `gaterun`
 
-`gaterun` runs the gate table of M2.2 (#242). `test/README.md`, "`test/acceptance/m22/rows` and `gaterun`", has the form of a row, the steps, the checks, the lines of a run, and the evidence files. This part has what belongs to the harness: the targets, the check `gate binaries`, the verb `seed`, the home of a row with `profile_seed: false`, and the output files.
+`gaterun` runs the gate table of M2.2 (#242), and the rows of M3 (#350). `test/README.md`, "`test/acceptance/m22/rows` and `gaterun`", has the form of a row, the steps, the checks, the lines of a run, and the evidence files. This part has what belongs to the harness: the targets, the check `gate binaries`, the verb `seed`, the home of a row with `profile_seed: false`, and the output files.
 
 ```sh
 make acceptance-m22                            # G1 of M2.2: gate-awake, gate-preflight, gate-run-tools, then the rows of step g1
 make acceptance-m22-lifecycle                  # G2 of M2.2, after G1: gate-awake, gate-run-tools, then the rows of step g2
 GATE_DRY_RUN=1 make acceptance-m22             # a dry preflight, then gaterun run --dry-run
 GATE_DRY_RUN=1 make acceptance-m22-lifecycle   # gaterun run --dry-run
+make acceptance-m3-rows                        # the rows of M3 with no model: as acceptance-m22, on test/acceptance/m3/rows, with --record M3-rows.md --evidence m3-rows
 ```
 
 ```
-gaterun run  --table <folder> --step g1|g2 [--bin <dir>] [--dry-run]
+gaterun run  --table <folder> --step g1|g2 [--bin <dir>] [--record <file name>] [--evidence <folder name>] [--dry-run]
 gaterun seed --bin <dir> --port <n> [--lba <path>] [--pid <chrome pid>] [--profile <name>] [--site <url>]... [--dry-run]
 ```
 
@@ -741,6 +742,8 @@ Such a row that names a host of the page server gets `then the row: start, pair,
 ### The output files
 
 A `gaterun run` with a Chrome row writes to `LBA_GATE_OUT`, which its `scratch prepare` sets or keeps. It must be outside the repository. A run with no Chrome row uses `LBA_GATE_OUT` when it is set, and else a new temporary folder.
+
+`--record` and `--evidence` of `gaterun run` set the names `M2.2.md` and `m22` in this table. `make acceptance-m3-rows` gives `M3-rows.md` and `m3-rows`.
 
 | Path | What it is |
 |---|---|

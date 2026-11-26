@@ -12,8 +12,9 @@ import (
 	"time"
 )
 
-// This file writes the records of a run: the folder of each row, the table M2.2.md
-// with one line for each row, and images.md, the input of gate step IMG.
+// This file writes the records of a run: the folder of each row, the record (M2.2.md
+// by default, --record) with one line for each row, and images.md, the input of gate
+// step IMG.
 
 const (
 	recordHead = "| Date | Chrome | ID | Result | Evidence |\n|---|---|---|---|---|\n"
@@ -21,7 +22,7 @@ const (
 	cellMax    = 300 // The characters that a reason keeps in a cell.
 )
 
-func (e *engine) recordFile() string { return filepath.Join(e.out, "M2.2.md") }
+func (e *engine) recordFile() string { return filepath.Join(e.out, e.o.record) }
 func (e *engine) imagesFile() string { return filepath.Join(e.m22, "images.md") }
 
 // scrubCell makes a text fit for one cell of a table: one line, each | as \|, and a
@@ -52,12 +53,12 @@ func appendLine(file, head, line string) error {
 	return f.Close()
 }
 
-// rowLine adds one line to M2.2.md, as m1_row of m1_chrome.sh does. The file is in
-// append mode, so a second run adds lines.
+// rowLine adds one line to the record (M2.2.md by default, --record), as m1_row of
+// m1_chrome.sh does. The file is in append mode, so a second run adds lines.
 func (e *engine) rowLine(id, result, evidence string) {
 	line := fmt.Sprintf("| %s | %s | %s | %s | %s |\n", time.Now().Format("2006-01-02"), e.version, id, result, evidence)
 	if err := appendLine(e.recordFile(), recordHead, line); err != nil {
-		fmt.Fprintf(e.stdout, "NOTE %s: no line in M2.2.md: %v\n", id, err)
+		fmt.Fprintf(e.stdout, "NOTE %s: no line in %s: %v\n", id, e.o.record, err)
 	}
 }
 

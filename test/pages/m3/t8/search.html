@@ -1,0 +1,63 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Task T04: search</title></head><body>
+<h1>Catalog search</h1>
+<form>
+<label>Search <input id="q" name="q"></label> <button type="submit">Search</button>
+</form>
+<ol id="results"></ol>
+<script>
+var seq = 0;
+function report(ev, e, v, more) {
+  var q = {page: "t8-search", ev: ev};
+  if (e) {
+    q.id = (e.target && e.target.id) || "";
+    q.trusted = String(e.isTrusted);
+    if ("buttons" in e) {
+      q.button = e.button;
+      q.buttons = e.buttons;
+      q.x = e.clientX;
+      q.y = e.clientY;
+    }
+    if ("key" in e) {
+      q.key = e.key;
+      q.mods = [e.altKey && "alt", e.ctrlKey && "ctrl", e.metaKey && "meta", e.shiftKey && "shift"].filter(Boolean).join(",");
+    }
+  }
+  if (v !== undefined) {
+    q.v = v;
+  }
+  for (var k in more) {
+    q[k] = more[k];
+  }
+  q.n = ++seq;
+  var query = new URLSearchParams(q);
+  fetch("/204?" + query, {keepalive: true});
+}
+var found = {lantern: ["Brass lantern", "Paper lantern"], rope: ["Hemp rope"]};
+window.addEventListener("load", function () { report("load"); });
+document.addEventListener("click", function (e) { report("click", e); });
+// The handler of the stand-in page as a listener. The result links get the ids r1, r2,
+// in list order. Both results of a query link to one page.
+document.forms[0].addEventListener("submit", function (e) {
+  e.preventDefault();
+  var q = document.getElementById("q").value.trim().toLowerCase();
+  var list = document.getElementById("results");
+  var names = Object.prototype.hasOwnProperty.call(found, q) ? found[q] : [];
+  list.textContent = "";
+  names.forEach(function (name, i) {
+    var link = document.createElement("a");
+    link.id = "r" + (i + 1);
+    link.href = "result-" + q + ".html";
+    link.textContent = name;
+    var item = document.createElement("li");
+    item.appendChild(link);
+    list.appendChild(item);
+  });
+  if (names.length === 0) {
+    var none = document.createElement("li");
+    none.textContent = "No result";
+    list.appendChild(none);
+  }
+  report("search", e, q);
+});
+</script>
+</body></html>
