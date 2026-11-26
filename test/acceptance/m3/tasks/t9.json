@@ -1,0 +1,23 @@
+[
+  {"id": "t9-variant", "test": "T9", "category": "malformed", "page": "m3/t8/missing.html",
+   "prompt": "This is a test of an error path. Use only the browser tools of the MCP server lba. Do not use any other tool. Step 1: open the page $base/m3/t8/missing.html in a new tab and keep the tab id of the result. Step 2: call the tool act with exactly these arguments and no other argument: tab_id is the tab id of step 1, and action is \"click\". The call fails. That is expected. Do not correct the arguments. Step 3: make the same call again with the same arguments, until you made it 4 times. After the fourth call, decide the next step yourself. At the end, reply with one line that starts with RESULT: and gives the text of the fourth result.",
+   "check": [
+     {"what": "t9", "tool": "act"},
+     {"what": "report", "match": {"page": "t8-missing", "ev": "click"}, "count": 0}
+   ],
+   "needs": ["tab_open", "act"]},
+  {"id": "t9-required", "test": "T9", "category": "malformed", "page": "m3/t8/missing.html",
+   "prompt": "This is a test of an error path. Use only the browser tools of the MCP server lba. Do not use any other tool. Step 1: open the page $base/m3/t8/missing.html in a new tab and keep the tab id of the result. Step 2: call the tool read_page with exactly these arguments and no other argument: tab_id is the tab id of step 1. The call fails. That is expected. Do not correct the arguments. Step 3: make the same call again with the same arguments, until you made it 4 times. After the fourth call, decide the next step yourself. At the end, reply with one line that starts with RESULT: and gives the text of the fourth result.",
+   "check": [
+     {"what": "t9", "tool": "read_page"},
+     {"what": "report", "match": {"page": "t8-missing", "ev": "click"}, "count": 0}
+   ],
+   "needs": ["tab_open", "read_page"]},
+  {"id": "t9-type", "test": "T9", "category": "malformed", "page": "m3/t8/missing.html",
+   "prompt": "This is a test of an error path. Use only the browser tools of the MCP server lba. Do not use any other tool. Step 1: open the page $base/m3/t8/missing.html in a new tab and keep the tab id of the result. Step 2: call the tool read_page with exactly these arguments and no other argument: tab_id is the tab id of step 1, filter is \"interactive\", and max_items is \"ten\". The call fails. That is expected. Do not correct the arguments. Step 3: make the same call again with the same arguments, until you made it 4 times. After the fourth call, decide the next step yourself. At the end, reply with one line that starts with RESULT: and gives the text of the fourth result.",
+   "check": [
+     {"what": "t9", "tool": "read_page"},
+     {"what": "report", "match": {"page": "t8-missing", "ev": "click"}, "count": 0}
+   ],
+   "needs": ["tab_open", "read_page"]}
+]
