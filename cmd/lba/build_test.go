@@ -854,6 +854,7 @@ func gateToolCalls(bin string) []string {
 		"go CGO_ENABLED=0 build -tags lbatest -o " + bin + "/scratch ./test/gate/scratch/cmd/scratch",
 		"go CGO_ENABLED=0 build -tags lbatest -o " + bin + "/gaterun ./test/gate/gaterun",
 		"go CGO_ENABLED=0 build -tags lbatest -o " + bin + "/auditcount ./test/gate/auditcount/cmd/auditcount",
+		"go CGO_ENABLED=0 build -tags lbatest -o " + bin + "/clientrun ./test/gate/clientrun",
 	}
 }
 

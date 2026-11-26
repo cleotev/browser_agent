@@ -34,6 +34,7 @@ The issue numbers are the planned users, from the plan of #5.
 | `test/gate/gaterun` | The runner of the M2.2 gate table and of the rows of M3, a Go command with the tag `lbatest`. `make gate-tools` builds it as `test/gate/bin/gaterun`. Its verbs are `run` and `seed`. See "`test/acceptance/m22/rows` and `gaterun`". | #242. Users: #264 (`gaterun seed` in the M1 and M2.1 gate scripts), gates G1 and G2 of M2.2, `make acceptance-m3-rows` (#350) |
 | `test/gate/m3base` | The base check of M3 (#347, plan D27), a Go command with the tag `lbatest`. `make m3-base` builds it as `test/gate/bin/m3base` and runs it. It runs `investigate toolsize` and `gaterun` with no argument from `--bin`, and encodes one audit `end` line. It reads constants of the extension, the spec heading of section 17.4 and the spec anchors, `test/acceptance/M2.2.md`, `test/server/main.go`, and the pages of `test/pages/m22`, in the tree that `--root` names (the repository root by default). It prints `BASE <id> PASS <detail>` or `BASE <id> FAIL <detail>` for each check and `ANCHOR <name> line=<n>` for each spec anchor, and it exits 1 when a line has `FAIL`. It starts no Chrome, needs no `swiftc`, and writes no file. | #347. Users: each M3 issue, through `test/acceptance/m3/base.md` |
 | `test/gate/auditcount` | The counter of M3 (#351, plan D4, D8, and D21): a library and the command `test/gate/auditcount/cmd/auditcount`, with the tag `lbatest`. `make gate-tools` builds the command as `test/gate/bin/auditcount`. It reads one audit file and prints the calls, the loops, the bad arguments, the `repeated_failure` count, the count for each tool, and the T9 block as one JSON line. It starts no Chrome. See "`test/gate/auditcount`". | #351. Users: #352 (the run record), #354, #356, #357 |
+| `test/gate/clientrun` | The runner of M3 (#352, plan D2), a Go command with the tag `lbatest`. `make gate-tools` builds it as `test/gate/bin/clientrun`. Its verbs are `run`, `grid`, and `clean`. It starts one real client (Hermes, Claude Code, or the scripted probe) on a scratch Chrome with LBA as its only browser tool, and writes one record for each run. See "`test/gate/clientrun`". | #352. Users: #353 to #357, #360, #361, #364, #368 |
 | `test/acceptance/m2_chrome.sh`, `m2_lifecycle.sh` | The M2.1 gate scripts of G1 and G2 (#146): the rows of the epic, each judged by `m2verdict` (`test/acceptance/m2/verdict_rows.go`), then the chain scripts. Their `--dry-run` lists the rows and the calls. `make acceptance-m2` and `make acceptance-m2-lifecycle` run them, and `test/acceptance/M2.1.md` is the record form. `testdata/g2stub.sh` models the route of UC36 for the stub runs. | #146, gates G1 and G2 of M2.1 |
 | `test/acceptance/m22/rows/` | The M2.2 gate table: one JSON file for each issue that adds rows (`runner.json`, `cc1.json` to `cc9.json`, `m22.json`; plan 7.5, R9). The runner reads the files in the byte order of their names. | #242, #265, #267 to #275, gates G1 and G2 of M2.2 |
 | `test/acceptance/M2.2.md` | The record form of the M2.2 gate steps INV, G1, G2, IMG, G3, and SIZE (#265). See "`test/acceptance/m22/rows` and `gaterun`". | The orchestrator, after each gate step |
@@ -1202,15 +1203,275 @@ The code of these parts exists, and no live run of #242 used it:
 - `call` with `do: cancel`, and `progress` with a `min` above 0.
 - The check `notification` on a live tap. The tap copy has the permissions of the product, which has `notifications` since #254. The check passed on tap lines that a row wrote. J7 of #244 recorded such tap lines on a test copy of the extension in a live scratch Chrome (spec 17.4, Investigation records), outside `gaterun`.
 - A profile other than `Default`.
-- The `answered` branch of the seed: #242 had no site prompt to answer, and the extension has one since #252 ("The seed step").
+- The `answered` branch of the seed, in a `gaterun run`: #242 had no site prompt to answer, and the extension has one since #252 ("The seed step"). The verb `gaterun seed` gave `answered` for each of the three loopback hosts in the session of a `clientrun` trial (#352, 2026-11-26, Chrome 158.0.8127.37, the tart VM).
 - The screen-lock branch of a failed row.
 - The fallback of `tab_close` with a `name`, through the menu bar.
 
 `ungroup` ran live one time, on Chrome 158.0.8127.37, on a scratch table: the item "Ungroup" of the bubble, and then the sheet "Ungroup Tab Group?". The one row that uses it is `CC9-leave` (#275), which no live run has run yet.
 
+## `test/gate/clientrun`
+
+The runner of M3 (#352, plan D2). `gaterun` is its own MCP client: it starts `lba mcp` and sends each call from the row data, so it cannot start a real client. `clientrun` starts one real client (Hermes, Claude Code, or the scripted probe of the baseline) on a scratch Chrome, with LBA as its only browser tool, gives it one task, stops it at the time limit, and writes one record that agrees with the test server log and the audit file of that run. It is a Go command with the tag `lbatest`, and `make gate-tools` builds it as `test/gate/bin/clientrun`. Run it from the repository root.
+
+```
+clientrun run  --cell <cell> --task <id> [--mode eager|deferred] [--out <dir>] [--bin <dir>] [--cells <file>] [--dry-run]
+clientrun grid --test <T8|T9|T23|HARD|T25|RETRY> [--cell <cell>]... [--task <id>]... [--mode eager|deferred] [--runs <n>] [--out <dir>] [--bin <dir>] [--cells <file>] [--dry-run]
+clientrun grid --resume <list file> [--out <dir>] [--bin <dir>] [--cells <file>] [--dry-run]
+clientrun clean <out folder>
+```
+
+| Flag | Meaning |
+|---|---|
+| `--out` | The output folder. The runner gives it to `scratch prepare --out`. With no `--out` it is `LBA_GATE_OUT` of the environment, or the default of `scratch prepare`. It must be outside the repository (`test/gate/README.md`, "`prepare` refuses"). A relative path is made absolute. |
+| `--bin` | The folder of the gate tools. The default is the folder of the `clientrun` program. |
+| `--cells` | Another cell table than `test/acceptance/m3/cells.json`. The client templates, the task files, and the chain rows are in the folder of that file, in `clients/`, `tasks/`, and `chains/`. It is for the test and for a run by hand with one changed value. |
+| `--cell`, `--task` | `run`: the one cell and task. `grid`: each can repeat, and they limit the grid to these cells and tasks. |
+| `--mode` | Replaces the modes of the cell. |
+| `--runs` | Replaces the run count of the test: 2 for T8 and T9, 1 for T23, HARD, and T25, 3 for RETRY. A cell with the client `probe` always has 1 run. |
+| `--resume` | Goes on with the grid of a list file. See "The list file". |
+| `--dry-run` | See "The dry run". `GATE_DRY_RUN=1` in the environment has the same effect. |
+
+**Which cells a grid covers.** A cell with `client: probe` (the cell `baseline`) is in a T9 grid only. A grid of each other test covers each other cell. A T9 grid runs only the `t9_task` of a cell, and `--task` replaces it. A T8 grid runs each mode of `t8_modes`, and each other test runs only `default_mode`. The grid `RETRY` is called with `--cell hermes-qwen --cell hermes-sonnet` (#361, #364), and the cell table has no key for it. The task file of a test is `tasks/<test in lower case>.json`, and each task in it must have that test.
+
+### The cell table
+
+`test/acceptance/m3/cells.json` is `{"cells": [...]}`, one object for each cell. The reader is strict: each key below but `provider_model`, `skip`, and `skip_tasks` is required, and an unknown key is a table error.
+
+| Key | Meaning |
+|---|---|
+| `id` | The cell name: `hermes-qwen`, `hermes-sonnet`, `claude-qwen`, `claude-sonnet`, `baseline`. It is `cell` of the record and the `client` of each audit line (`--client-name`). A later draft selects a run by it, never by a model id. |
+| `client` | The folder of the template in `clients/`: `hermes`, `claude`, or `probe`. |
+| `model` | The plan id that the runner asks for: `Qwen3.8-27B-MLX-4bit` or `claude-sonnet-5-5`, and empty for the baseline. `model_asked` has it. It never changes to the form of a provider. |
+| `provider_model` | Optional. The model id in the form of the provider of the client, which the template sends as `$provider_model`. Fact H12 of `test/acceptance/m3/spikes.md`: with `openrouter` the id is `anthropic/claude-sonnet-5.5`, so `hermes-sonnet` has it. With no key it is `model`. |
+| `served_expect` | The exact `model` text that the endpoint answers for the cell (facts H13 and K13, ruling R5). The served model must equal it, as text. `null` is a value that no spike confirmed yet: each run of the cell is then void with `model_mismatch`. The baseline has `""`. |
+| `endpoint` | A key of `endpoints` of the template (`omlx` or `hosted`), or `none` for a cell with no model. A cell with `none` has an empty `model` and `served_expect`, and the served-model rule and the endpoint rule do not apply to it. |
+| `time_limit_s` | The limit of a run (D11): 900 for a Qwen cell, 300 for a Sonnet cell. The key `time_limit_s` of a task replaces it. |
+| `default_mode`, `t8_modes` | The mode of each test but T8, and the modes of a T8 grid (D10). |
+| `t9_task` | The T9 task of the cell (D21). |
+| `chrome` | `false` is for the test and for scripted trials: the call makes no session, and takes `LBA_TEST_ROOT` and `LBA_GATE_OUT` of the environment. It starts only the test server. One call cannot mix cells with and without `chrome`. |
+| `limit_texts` | The error texts of the endpoint for a context limit or a memory limit (ruling R23). See "The void rule". |
+| `sampling` | The six keys `temperature`, `top_p`, `top_k`, `max_tokens`, `context_limit`, and `thinking`, as facts H15 and K15 record them (ruling R10). `null` means that the client sends none. A template reads a value as `$sampling_<key>`. The report of #357 prints the object. |
+| `skip`, `skip_tasks` | Optional. A recorded cause of a cell, or of a task in the cell, that is "not possible" (ruling R3): `"skip_tasks": {"t8-links": "<date>: <cause>"}`. A grid makes no run for it and prints `SKIP <cell>: <cause>` or `SKIP <cell> <task>: <cause>`. `run` runs it with a `NOTE` line. |
+
+**The values of Phase V** (ruling R28, #384). The spike facts are provisional until step R1, and each fact-bound value fails safe. Each `served_expect` of a cell with a model is `null`, so each model run is void with `model_mismatch` until step R2 writes the live text. The `stop` of the Hermes template is the command of fact H7, and a stop that does not work leaves a socket of a live `lba mcp`, which gives `daemon_stayed`. The `limit_texts` of the two Qwen cells are the texts of the oMLX source that facts H13 and K12 name, and the hosted cells have none. The `sampling` values are what the code reads of H15 and K15 give; the hosted Hermes values are not known and are `null`. Step R2 writes the live values in one PR.
+
+### The client templates
+
+`clients/<client>/client.json` is the template of one client (D24). The reader is strict.
+
+| Key | Meaning |
+|---|---|
+| `argv` | The command of one run, as a list, with no shell. |
+| `env` | The variables of the client. The client gets these, `PATH`, `HOME`, `TMPDIR`, and the `pass_env` names, and no other variable of the runner. A variable whose whole value is `$sampling_<key>` with a `null` value is not set. |
+| `pass_env` | Names of variables that the runner copies from its own environment, for a credential. The runner never writes such a value to a file or to a log, and the dry run prints only `set` or `not set`. |
+| `files` | Files that the runner writes into the run folder before the start: `path` (it starts with `$run/`, `$home/`, or `$work/`), `from` (a file below the folder of the cell table, relative to the template folder, such as `../lba-tee.sh`), `mode` (octal, default `0600`), and `raw` (copy the bytes with no reference). The runner fills the references of a file that is not `raw`. Files are written in the order base, mode, endpoint, and a later entry with the same path is added to the end of that file, so `config.yaml` of Hermes is made of blocks. A `.json` file must be valid JSON after the references. |
+| `modes` | For `eager` and `deferred`: more `argv`, `env`, `pass_env`, and `files`. |
+| `endpoints` | For each endpoint: more `argv`, `env`, `pass_env`, and `files`, and `log`, `request`, and `refusal` (see "The served model and the endpoint lines"). |
+| `version` | A command that prints the client version. Its first output line is `client_version`. It can be empty. |
+| `stop` | A command that the runner runs after the client ended, to stop a daemon of the client, with the `env` of the template. It can be empty. |
+| `served` | For each endpoint, the sources of the served model. With no source for the endpoint of a cell, each run of that cell is void with `model_mismatch`. |
+| `calls` | How the runner reads the tool calls of the model from `client.log`. See "Fake calls". `null` for no reading. |
+| `tool_timeout` | For a task with `tool_timeout_s` (#360). `null` in this issue. |
+
+**References.** A `$name` in a string of a template, and in the text of a file that is not `raw`, is a reference, with the rule of the gate table ("References" above): the longest run of letters, digits, and `_`, and `$$` gives one `$`. An unknown name is a table error.
+
+| Name | Value |
+|---|---|
+| `$prompt` | The prompt of the task, with its own references filled. |
+| `$run` | The run folder `$LBA_GATE_OUT/m3/<run_id>`. |
+| `$home` | The client home, `$run/home`, a new empty folder. |
+| `$work` | The working directory of the client, `$run/work`, a new empty folder. |
+| `$lba` | The tagged `lba` of `--bin`. |
+| `$bin` | The folder of the gate tools. |
+| `$root`, `$chrome_home` | `LBA_TEST_ROOT` and `LBA_TEST_CHROME_HOME` of the session. |
+| `$cell`, `$model`, `$provider_model` | The cell id, its `model`, and its `provider_model`. |
+| `$base` | `http://127.0.0.1:<port>` of the test server. |
+| `$limit_s` | The time limit of the run, in seconds. |
+| `$sampling_<key>` | One value of `sampling` of the cell: a text as it is, a number, or an object as compact JSON. |
+| `$tool_timeout_s`, `$tool_timeout_ms` | Only in the block `tool_timeout` (#360). |
+
+The references of a task are another set (#350): `$base`, `$port`, `$pages`, and `$chrome_home`, in `prompt`, `page`, and `check`.
+
+**The three templates** (the expected first forms of the issue, changed where `spikes.md` says otherwise):
+
+- `clients/claude/`: `claude -p $prompt --mcp-config $run/mcp.json --strict-mcp-config --model $provider_model --output-format stream-json --verbose --no-session-persistence --no-chrome --allowedTools "mcp__lba__*"`, with stdin from `/dev/null` (the base command of the spike record). Fact K10: `--tools ""` runs in eager mode, so `--tools` is in `modes`: `--tools ""` for `eager` and `--tools ToolSearch` for `deferred`, and the two Claude Code cells have `default_mode: eager`. `env`: `CLAUDE_CONFIG_DIR=$home` (K14), `CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS=0` (K6), `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, and `DISABLE_AUTOUPDATER=1`. `endpoints.omlx` has the variables that `omlx launch claude` sets (K12), with `ANTHROPIC_AUTH_TOKEN=omlx` (no key: the key check of oMLX is off on its loopback bind), and `CLAUDE_CODE_MAX_CONTEXT_TOKENS=$sampling_context_limit`. `endpoints.hosted` has `pass_env: ANTHROPIC_API_KEY, CLAUDE_CODE_OAUTH_TOKEN` (K14). `stop` is empty (K11: no `lba mcp` stays).
+- `clients/hermes/`: `/Users/cleo/lba-m3-spike/venv/bin/hermes chat -Q -q $prompt -t lba --format stream-json --run-budget $limit_s`, the build of `ae2a81c` of the spike record (H1), with `HERMES_HOME=$home`. Fact H11: `--run-budget` is soft, so the runner ends the run at the limit itself. `config.yaml` is the block `mcp_servers.lba`, then `eager.yaml` (`tools.tool_search.enabled: "off"`, H6) in eager mode, then `model-omlx.yaml` (provider `custom`) or `model-hosted.yaml` (provider `openrouter`, `pass_env: OPENROUTER_API_KEY`, H12). `stop` is `hermes gateway stop -y` with `HERMES_HOME=$home` (H7: the `lba mcp` lives in the gateway of the home). `version` is `hermes --version` of that build.
+- `clients/probe/`: `$bin/probe --calls $run/calls.json -- $lba mcp --client-name $cell`, the scripted baseline of T9 (D21). Its `calls.json` has four calls `act` with `{"tab_id": 1, "action": "click"}`, the shape `variant`: each returns `bad_args` before a tab is used, and the fourth `repeated_failure`. It has no model.
+
+The LBA entry of the Hermes and Claude Code configs has the command `$run/lba-tee.sh`, the arguments `mcp --client-name $cell`, and the env `LBA_BIN=$lba`, `LBA_OUT_LOG=$run/lba-out.jsonl`, `LBA_TEST_ROOT=$root`, and `LBA_TEST_CHROME_HOME=$chrome_home`.
+
+### The working directory and the tee wrapper
+
+The runner starts each client with its working directory in `$run/work`, a new empty folder (ruling R1). `LBA_GATE_OUT` is outside each repository, so the client reads no `CLAUDE.md` or `AGENTS.md` of this repository. No template key changes the working directory.
+
+`test/acceptance/m3/clients/lba-tee.sh` is one file for both client templates (ruling R4). Each copies it into the run folder as `$run/lba-tee.sh`, mode 0755, with `raw`. It runs `"$LBA_BIN" "$@" | tee -a "$LBA_OUT_LOG"`: the stdin goes to `lba mcp` unchanged, and `$run/lba-out.jsonl` gets each JSON-RPC line that `lba mcp` sent, whole. The Hermes stream cuts a tool result at 5,000 characters (H14), so #360 and #361 read the results of the LBA tools from `lba-out.jsonl`. It is harness code only, and LBA gets no code for it. The template `probe` does not use it.
+
+### The session
+
+One `run` makes one session, and one `grid` makes one session for all its runs. The runner makes it with the commands of `test/acceptance/m1_chrome.sh`, because the home setup of `gaterun` is no command:
+
+1. `scratch prepare [--out <dir>]`, and the three `export` lines.
+2. A copy of `extension/` with no `node_modules` in `$LBA_GATE_OUT/m3/ext` (`rsync`), then `scratch setup --ext <copy>`, which prints the extension ID.
+3. `lba register`.
+4. `server --addr 127.0.0.1:0 --pages <repo>/test/pages --log $LBA_GATE_OUT/m3/server.log`, and the port from its stderr line.
+5. With Chrome stopped, in `Default/Preferences`: the pin of the toolbar button (`scratch.PinExtension`, which `gaterun` also calls), and `bookmark_bar.show_tab_groups` set to `false` (`scratch.HideSavedTabGroups`; see "The tab group between runs").
+6. `scratch start --profile Default --owner <pid of clientrun>`, and the pid that it prints.
+7. The ready loop: `probe` on `lba mcp --client-name clientrun-ready` with `browser_status`, again until the result has no `code` and has `browser.name`, at most 90 s.
+8. The pairing: `probe` on `lba mcp --profile Default --client-name clientrun-pair` with `browser_status` and `browser_launch`, and `uidrive click-on` on "Confirm" (with one `uidrive activate` after a refusal of the focus guard). The result must have `paired: true`.
+9. The seed: `gaterun seed --bin <bin> --port <port> --pid <chrome pid>`. It must exit 0 and print one `SEED` line for each of `127.0.0.1:<port>`, `localhost:<port>`, and `[::1]:<port>`.
+10. At the end: the test server stops, then `scratch stop --pass`.
+
+A cell with `chrome: false` has none of the steps but 4. The one function that calls `uidrive` takes the pid only from `scratch start`, and it refuses a pid of 0 and a pid in `real-before` of the home. The runner sends a signal only to a process that it started: the client with its process group, and the test server. `$LBA_GATE_OUT/m3/clientrun.log` has each `scratch`, `probe`, `uidrive`, and `gaterun seed` call.
+
+**The tab group between runs (ruling R8).** When a client ends, the extension keeps its tabs and gives its group the title `disconnected · <name>`, and a new daemon never takes such a group. So before each run after the first, the runner stops the scratch Chrome with `scratch stop` and starts it again with steps 6 and 7. The home stays, so the extension, the pairing, and the site answers stay, and a scratch profile opens no tab of the last run. **Shown by a trial run (2026-11-26, Chrome 158.0.8127.37, the tart VM, a grid of two runs of a script client that opens a tab):** with only the restart, the window of the second run had no tab of the first run and no group in the tab strip, but it had the button `" disconnected · tabs group - Closed"` in the bookmarks bar: Chrome kept the group as a closed saved group. With `bookmark_bar.show_tab_groups` set to `false` in step 5, the window of the second run had no such text. The saved groups stay in the profile, and the extension does not see them (`chrome.tabGroups` lists open groups). Before each run the runner writes the window, `uidrive list <pid>`, to `$run/window.ax`.
+
+Before each run the runner also calls `scratch pid`. With no live Chrome it starts Chrome again. A Chrome that stops in a run makes that run void.
+
+**One audit file for each run (ruling R8, R20).** A tagged `lba` writes `$LBA_TEST_ROOT/state/audit.jsonl`, and `lba` has no flag for the path. After each session step that starts an `lba mcp` (the ready loop, the pairing, the seed, each restart of Chrome with its ready loop), the runner appends the lines of the audit file to `$LBA_GATE_OUT/m3/setup-audit.jsonl` and removes the file. Before a run the file must not exist, and `$LBA_TEST_ROOT/state/sock/` must have no socket of a live `lba mcp`. After the run it moves the file to `$run/audit.jsonl` (an empty file for a run with no call). The runner builds the path from `$LBA_TEST_ROOT`, and it refuses to move or to remove an audit file with no `LBA_TEST_ROOT` or outside it: it prints one `FAIL` line that names `LBA_TEST_ROOT`, and moves and removes no file. A dry run makes no session and touches no audit file.
+
+### One run
+
+1. Read the task (the strict reader of "`test/acceptance/m3/tasks`"), and fill its references. A task with `answers` or `tool_timeout_s` fails a real run before any program starts, with `FAIL <run_id>: the task has answers, and this runner has no answer watcher (#360)` or `FAIL <run_id>: the task has tool_timeout_s, and the template has no tool_timeout (#360)`. The dry run prints its `ANSWER` lines.
+2. Make `$run`, `$run/home`, and `$run/work`, and write the files of the template. The `run_id` is `<UTC time>-<cell>-<task>-<mode>-r<n>`.
+3. Note the size of `server.log` and of the endpoint log. Do the audit checks.
+4. Run `version`. Start the client with `argv` in a new process group, with its working directory in `$run/work` and stdin from `/dev/null` (D26). Its stdout and stderr go to `$run/client.log`. Its entry goes into `clients` of `session.json`.
+5. Wait for its exit, at most the limit. At the limit: SIGTERM to the process group, and SIGKILL after 10 seconds.
+6. Run `stop`. Then, if a socket of a live `lba mcp` stays in `$LBA_TEST_ROOT/state/sock/` after 10 seconds, print `FAIL <run_id>: lba mcp <pid> stays after the run`, write the record with `result: "void"` and `void_reason: "daemon_stayed"`, end the session, and exit 1 (plan 5.2, rule 1). A process is an `lba mcp` of the run when its command starts with the path of the `lba` of `--bin` and the word `mcp`, never by the text "lba mcp" (fact K11).
+7. Copy the new lines of `server.log` to `$run/server.log` and of the endpoint log to `$run/endpoint.log` (an empty file with no endpoint log), and move the audit file to `$run/audit.jsonl`.
+8. Run the checks of the task (the three forms of "`test/acceptance/m3/tasks`"). The check `file` reads the file when the client ended. The result `pass` comes from the checks only.
+9. Call the counter `auditcount.Count` (#351) on `$run/audit.jsonl`: `calls`, `loops`, `bad_args`, `repeated_failure`, and for a T9 task `t9_next`.
+10. Write `$run/record.json`, write the run into the list file of a grid, and print `RUN <run_id> <result> calls=<n> seconds=<n>`.
+
+The files of a run folder: `record.json`, `client.log`, `endpoint.log`, `server.log`, `audit.jsonl`, `lba-out.jsonl` (with the tee wrapper), `window.ax` (with Chrome), `stop.log`, the files of the template, `home/`, and `work/`.
+
+### The record
+
+`record.json` has the keys of plan 5.1, in this order: `run_id`, `cell`, `client`, `client_version`, `mode`, `model_asked`, `model_served`, `task`, `result`, `success`, `cause`, `void_reason`, `timed_out`, `calls`, `loops`, `bad_args`, `repeated_failure`, `fake_calls`, `client_stopped_calls`, `t9_next`, `endpoint_error`, `result_bytes`, `context_tokens`, `seconds`. A later draft adds no key.
+
+- `result` is `pass`, `fail`, `void`, or `client_stopped`, and `success` is `true` only with `pass`. `cause` is `model_error` for each `fail` of this issue (#360 adds `missing_action` and `user_step`), and `null` else. `void_reason` is one of `client_failed`, `endpoint_failed`, `chrome_failed`, `daemon_stayed`, and `model_mismatch`.
+- `model_asked` is `model` of the cell. `model_served` is the served model that the source read; two different served models are joined with a comma.
+- `timed_out` is `true` when the limit came, also for a void run.
+- `endpoint_error` is the first refusal line of the endpoint in the run, cut to 300 characters, or `null`.
+- `result_bytes` and `context_tokens` are `null` (#361 fills them).
+- `seconds` is the time from the start to the end of the client.
+
+**The order of the result tests** (plan 5.2, ruling R3 and R23): `daemon_stayed`; `client_failed` when the client did not start; `chrome_failed` when the scratch Chrome stopped or changed in the run; for a cell with a model: `model_mismatch` with no `served` source for the endpoint; `client_failed` when the run has no line of the endpoint at all (no request, no answer, no refusal); `endpoint_failed` when it has a request or a refusal and no served answer, when a refusal comes before the first answer, or when a refusal after an answer is no limit refusal; `model_mismatch` when the served models are not exactly `served_expect`; then `fail` (`model_error`) with a limit refusal after an answer; then `client_stopped` for a T9 run with no `end` line of the tool of its `t9` check and one client-stopped call or more; then `fail` at the time limit (`timed_out: true`); then `fail` when a check fails; else `pass`. So a void test always comes before the time limit result.
+
+### The served model and the endpoint lines
+
+The source of each value is a fact of `spikes.md`, and the template holds it as data (plan 5.3, CC2). A **source** reads the lines of one file of the run: `client.log` (`"from": "client"`) or `endpoint.log` (`"from": "endpoint"`, the new lines of the file that `log` of the endpoint names; `~/` is the home of the runner). Each source of one endpoint reads the same file, so the events have one order.
+
+- A text source has `match`, a regular expression. For an answer, group 1 is the served model. For a refusal, group 1 is the HTTP status, or `fixed_status` gives it, or `connection: true` makes it a refused connection (status 0).
+- A JSON source reads `client.log` only: `json` has the keys that a JSON line must have, `model` (for an answer) or `status` (for a refusal) is a dotted path in the line, `not` drops a model value, and `connection: true` makes a refusal line with no status a refused connection.
+
+`served.<endpoint>` names the answers, `endpoints.<endpoint>.request` the model requests, and `endpoints.<endpoint>.refusal` the refusals. A line is read as a refusal first, then as an answer, then as a request. The Phase V sources:
+
+| Template, endpoint | Request | Answer (served model) | Refusal |
+|---|---|---|---|
+| `claude`, `omlx` | `Anthropic Messages request: model=` | `Anthropic message: model=(...)`, the INFO line of oMLX (K13; the stream echoes the asked id) | `POST /v1/messages → <status>: `, and `Anthropic streaming prefill rejected: ` as 400 (K12) |
+| `claude`, `hosted` | a `system`/`api_retry` line | `message.model` of an `assistant` line, not `<synthetic>` (K13, a candidate) | `error_status` of an `api_retry` line (no status: a refused connection), `api_error_status` of a `result` line with `is_error` (K5) |
+| `hermes`, `omlx` | `Chat completion request received: model=` | `Chat completion: model=(...)`, the INFO line of oMLX (H13) | `POST /v1/chat/completions → <status>: ` (H13) |
+| `hermes`, `hosted` | none | none: fact H13 records no source, so each run is void with `model_mismatch` | none |
+
+**The void rule (plan 5.2, rule 3).** A refusal after a served answer is a limit refusal when it has an HTTP 4xx status and its line has a text of `limit_texts` of the cell; with an empty `limit_texts`, when the status is 400 or 413. Such a run is `fail` with `model_error` and the line in `endpoint_error`, and the grid does not repeat it. Each other refusal after an answer (for example 401 and 429, or a refused connection, or 5xx) makes the run void with `endpoint_failed`. A void run gets no cause and is not in a rate.
+
+### Fake calls and client-stopped calls
+
+`calls` of the template (D9, plan 5.2, rule 4): a JSON line of `client.log` with the keys of `select` holds calls, the line itself or each element of the list at `items` that has the keys of `item`. `name` is the path of the tool name, and a call of an LBA tool has the name `prefix` (`mcp__lba__` for both clients, H5 and K2). `bridge` is a client tool that names its tool at `target` (Hermes in deferred mode: `tool_call` with `input.name`, H6 and H8). A name with no prefix, such as `tool_search` of Hermes, is no LBA call. `error` is the path of an error flag in the call itself (the probe), and `result` names the result lines with their `id` and `error` (Claude Code: `tool_result` items of `user` lines, K5; Hermes: `tool_result` lines, H14).
+
+For each tool, the calls of the model past the count of its `start` lines have no `start` line. Of these, as many count in `client_stopped_calls` as the tool has error results in `client.log` past the count of its failed `end` lines; the rest count in `fake_calls`. A T9 run with no `end` line of the tool of its `t9` check and with one client-stopped call or more gets `result: "client_stopped"`, which is no pass and has no cause. With no `end` line and no client-stopped call it is a `fail`.
+
+### Chain faults
+
+Each prints `FAIL <run_id>: <reason>` and makes the exit code 1: the checks hold and `calls` is 0; `calls` differs from the count of `start` lines in `$run/audit.jsonl` (a plain read beside the counter). A grid writes each into `faults` of its list file. A daemon that stays is no count fault: it is `stopped: daemon_stayed` and in `voids`.
+
+### The chain rows
+
+`test/acceptance/m3/chains/` holds one JSON array of rows for each chain issue of M-A (`cc1.json`, `cc2.json`, `cc3.json`, written by #354, #355, and #356). This issue adds no row, and a missing folder has no row.
+
+```json
+{"id": "CC1-claude-sonnet", "claim": "CC1", "test": "T8", "cell": "claude-sonnet", "task": "t8-form", "mode": "", "need": "one",
+ "expect": {"record": {"success": true}, "served": true,
+            "report": {"match": {"page": "t8-form2", "ev": "submit"}, "count": 1}, "min_calls": 1},
+ "accepted": "2026-12-02: <cause>"}
+```
+
+- A row selects the runs of record of the list file of the grid by `test`, `cell`, `task` (empty: each task), and `mode` (empty: each mode). A void run, and a run of another grid, is never selected.
+- A grid evaluates only the rows of its test whose `cell` is inside its `--cell` filter and whose `task`, when the row names one, is inside its `--task` filter.
+- `need` is `one` or `each`. `expect.record` compares keys of the record as JSON values. `expect.served: true` wants `model_served` equal to `served_expect` of the cell and not empty. `expect.report` and `expect.t9` are the check forms `report` and `t9` on the files of the run. `expect.min_calls` is a lower limit of `calls`.
+- After its runs a grid prints `PASS <row id>`, `FAIL <row id>: <reason>`, or `SKIP <row id>: <cause>`. A row with no selected run prints `FAIL <row id>: no run`, or `SKIP` with the `skip` (or `skip_tasks`) cause of its cell. A `FAIL` makes the exit code 1.
+- `accepted` is optional, `<date>: <cause>`, and only the orchestrator writes it. A row with `accepted` is still evaluated: it prints `PASS` when it meets `expect`, and else `SKIP <row id>: accepted <date>: <cause>`, which does not change the exit code.
+
+### The list file of a grid (ruling R6, R21, R24)
+
+Each `clientrun grid` with `--test` writes `$LBA_GATE_OUT/m3/grid-<UTC>-<test>.json` once its session folder exists, again after each run, and at its end, and prints `LIST <path>`:
+
+```json
+{"test": "T8", "started": "20261201T101500Z", "commit": "<git rev-parse HEAD>", "stopped": null,
+ "filter": {"cell": ["claude-sonnet"], "task": [], "mode": "", "runs": 0},
+ "runs": [{"cell": "claude-sonnet", "task": "t8-form", "mode": "eager", "n": 1,
+           "record": "20261201T101500Z-claude-sonnet-t8-form-eager-r1", "voids": [], "skip": null}],
+ "rows": [{"id": "CC1-claude-sonnet", "result": "PASS", "reason": ""}], "faults": []}
+```
+
+- `runs` has one entry for each planned run, also one with a `skip`. `record` is the run id of its record of record (the one record that is not void), or `null`. `voids` has the run id of each void try.
+- A grid repeats a void run at most 2 times, each with a new `run_id`. If the third try is void too, it prints `VOID <cell> <task>: <void_reason>`, goes on, and exits 1 at its end. A run with `void_reason: "daemon_stayed"` stops the grid at once with exit 1 and `stopped: "daemon_stayed"`, and is not repeated in that call.
+- `stopped` is `null`, `daemon_stayed`, or `signal`: the state of the last call that wrote the file. A resume sets it to `null` when it starts, and again only if it stops.
+- `filter` holds `--cell`, `--task`, `--mode`, and `--runs`, so a resume runs the same grid.
+- `rows` has the last result of each chain row, and `faults` each count fault (`run`, `reason`).
+- `clientrun grid --resume <list file>` runs only the planned runs with `record: null` and `skip: null`, with a new count of void tries, in the output folder of the list file (`--out`, if given, must be that folder). It reads the cell table again, so a new `skip` or `skip_tasks` sets `skip` of an open run. At its end it reads the chain rows again and evaluates them over each run of record of the file. With no open run it makes no session (no `SESSION` line, no Chrome, no client, and no `RUN` line): it only evaluates the rows and writes `rows`.
+- A rate, a table, a chain row, and a gate step read only the runs of record of a list file (#357, #364). `clientrun run` writes no list file.
+
+### Signals and a crashed session (ruling R13, R22)
+
+`$LBA_GATE_OUT/m3/session.json` holds the state of the live session: `out`, `started`, `ended`, `chrome_pid`, `server` (`pid` and `start`), and `clients`, a list with one entry for each live client: `pgid`, `pid`, `start`, `home`, `cell`, and `stop` (the stop command of its template with the `env` of the template, no value of `pass_env`). `start` is the start time of the process, as "Guards" of `test/gate/README.md` uses it. An entry stays until the `stop` of its template ran. The runner writes the file at the start of the session, at each start and end of a client, and at the end (`"ended": true`).
+
+- The runner handles SIGINT and SIGTERM: it prints `FAIL run: stopped by the signal <signal>`, stops each client group of `clients` (SIGTERM, then SIGKILL after 10 seconds), runs each `stop`, stops the test server and the scratch Chrome (`scratch stop`), writes the list file with `"stopped": "signal"`, and exits 1. The run that it cut gets no record, and a resume runs it again.
+- At its start, each `run` and `grid` with a run to do reads `session.json` of its output folder. If the file has no `"ended": true`, it first ends what still lives, by the rule of `clean`.
+- `clientrun clean <out folder>` does only this step for the `session.json` of that folder, and exits 0. A pid gets a signal only when its start time equals the recorded one: the group of each client, then the `stop` of each entry, then the test server. It prints `CLEAN client <pid>` or `CLEAN server <pid>` for each process that it ended, and marks the file ended. The scratch Chrome has its own cover: the watcher of `scratch start --owner`, and the next `scratch prepare`.
+
+### The lines of a call
+
+| Line | Meaning |
+|---|---|
+| `SESSION scratch prepare: LBA_GATE_OUT=<dir>` | The session of a call with Chrome passed `scratch prepare`. With `chrome: false`: `SESSION no Chrome: LBA_GATE_OUT=<dir> LBA_TEST_ROOT=<dir>`. |
+| `NOTE session: paired the profile Default of scratch Chrome <pid>` | Step 8 passed. |
+| `PASS gate binaries`, `NOTE seed: ...`, `SEED <host>:<port> answered` | The lines of `gaterun seed` (`test/gate/README.md`, "The verb `seed`"). |
+| `SKIP <cell>: <cause>`, `SKIP <cell> <task>: <cause>` | A `skip` or `skip_tasks` of the cell table. |
+| `RUN <run_id> <result> calls=<n> seconds=<n>` | One run. |
+| `NOTE <run_id>: void, <void_reason>`, `NOTE <run_id>: <check>: <reason>` | Why a run is void, or which check failed. |
+| `FAIL <run_id>: <reason>` | A chain fault, a daemon that stays, or a task that this runner cannot run yet. |
+| `VOID <cell> <task>: <void_reason>` | The third try of a planned run was void too. |
+| `PASS <row id>`, `FAIL <row id>: <reason>`, `SKIP <row id>: <cause>` | A chain row. |
+| `PASS END: scratch stop --pass found the real Chrome pids unchanged`, `FAIL END: <reason>` | The end of a session with Chrome. |
+| `LIST <path>` | The list file of a grid. |
+| `FAIL table: <file>: <reason>` | A table error. It names the file. |
+| `FAIL prereq: <reason>` | A check before any program: an `lba` with no tag `lbatest` (the rule of `needTag` of `gaterun`; it applies when the session has Chrome or a template names `$lba`), no `extension/dist/worker.js`, no `LBA_TEST_ROOT` for a cell with `chrome: false`. |
+| `FAIL session: <reason>` | A session step failed. |
+| `FAIL run: stopped by the signal <signal>` | The signal handler. |
+| `CLEAN client <pid>`, `CLEAN server <pid>` | The clean step. |
+
+| Exit code | `run` | `grid` |
+|---|---|---|
+| 0 | A record with `result: "pass"`. | Each planned run has its record of record or a skip, no chain fault, and no `FAIL` row. A low success rate does not change it. |
+| 1 | A chain fault, a failure of the harness, a daemon that stayed, a signal, or a table error. | Else. |
+| 2 | Bad usage. | Bad usage. |
+| 3 | A record with `result: "fail"` or `"client_stopped"`. | |
+| 4 | Each other void record. | |
+
+The gate steps do not read the exit code: their pass rules read the list file and the records (#357, #364).
+
+### The dry run
+
+With `--dry-run`, the runner reads the cell table, the templates, the task files, and the chain rows, and prints: each `SKIP` line; for each planned run `RUN <cell> <task> <mode> r<n>`, then `ARGV` (the argv as JSON), `CWD <run>/work`, one `ENV <name>=<value>` line for each variable of the template, `PASS_ENV <name> set|not set`, one `FILE <path> <mode> from <files>` line with the text of the file (or `raw` and no text), `VERSION`, `STOP`, and `LIMIT`; one line `ANSWER <task id> <prompt> <click> after_ms=<n> times=<n>` for each entry of `answers` of a task; and for a grid `ROW <row id>` for each chain row in the filter. The references that need a session (`$base`, `$root`, `$chrome_home`) stay as they are. It starts no Chrome, no server, no client, and no model call, runs no preflight, reads no `session.json`, and writes no file. A table error fails it with exit 1.
+
+### The test
+
+`test/gate/clientrun/clientrun_test.go` has the one test of spec 10.1, rule 4, `TestWrongCheckFailsTheRun`. It runs `clientrun grid` on a cell table with one cell with `chrome: false`, a template whose client is a shell script, one task with a `report` check, and one chain row that wants `success: true`. A script that makes no call and prints "done" gives a record with `success: false`, the line `FAIL <row id>`, and exit 1. A script that writes one `start` line and one `end` line to the audit file and sends the report to the test server gives `PASS <row id>` and exit 0. It needs no Chrome and no model, and `make test` runs it (tag `lbatest`). The templates, the cell table, and the chain row code have no test: the dry runs and the live runs find their faults. Rule 7: the reason for a second runner is in "Context" of #352.
+
 ## `test/acceptance/m3/tasks`
 
-The task files of M3 (#350, plan section 5.1, decisions D18 and D19). A task is data: one full prompt, a start page, and checks that read the server log or the audit file of the run, not the reply of the model. So the same task runs through each client and model, and a false "done" of a model fails its check (UC2, UC3). The code that reads a task file, fills the references, and runs the checks is #352.
+The task files of M3 (#350, plan section 5.1, decisions D18 and D19). A task is data: one full prompt, a start page, and checks that read the server log or the audit file of the run, not the reply of the model. So the same task runs through each client and model, and a false "done" of a model fails its check (UC2, UC3). The code that reads a task file, fills the references, and runs the checks is #352 (see "`test/gate/clientrun`").
 
 Each file is one JSON array of tasks. The form holds for each task file of M3: `t8.json`, `t9.json`, `t23.json`, `hard.json`, `t25.json`, and `retry.json`. On 2026-11-25 the folder has `t8.json` and `t9.json` (#350).
 

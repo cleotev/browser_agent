@@ -1,0 +1,37 @@
+{
+  "argv": ["/Users/cleo/lba-m3-spike/venv/bin/hermes", "chat", "-Q", "-q", "$prompt", "-t", "lba",
+           "--format", "stream-json", "--run-budget", "$limit_s"],
+  "env": {"HERMES_HOME": "$home"},
+  "pass_env": [],
+  "files": [
+    {"path": "$run/lba-tee.sh", "from": "../lba-tee.sh", "mode": "0755", "raw": true},
+    {"path": "$home/config.yaml", "from": "config.yaml", "mode": "0600"}
+  ],
+  "modes": {
+    "eager": {"files": [{"path": "$home/config.yaml", "from": "eager.yaml", "mode": "0600"}]},
+    "deferred": {}
+  },
+  "endpoints": {
+    "omlx": {
+      "files": [{"path": "$home/config.yaml", "from": "model-omlx.yaml", "mode": "0600"}],
+      "log": "~/.omlx/logs/server.log",
+      "request": [{"from": "endpoint", "match": "Chat completion request received: model="}],
+      "refusal": [{"from": "endpoint", "match": "POST /v1/chat/completions → ([0-9]{3}): "}]
+    },
+    "hosted": {
+      "pass_env": ["OPENROUTER_API_KEY"],
+      "files": [{"path": "$home/config.yaml", "from": "model-hosted.yaml", "mode": "0600"}]
+    }
+  },
+  "version": ["/Users/cleo/lba-m3-spike/venv/bin/hermes", "--version"],
+  "stop": ["/Users/cleo/lba-m3-spike/venv/bin/hermes", "gateway", "stop", "-y"],
+  "served": {
+    "omlx": [{"from": "endpoint", "match": "Chat completion: model=([^,]+),"}]
+  },
+  "calls": {
+    "select": {"type": "tool_use"}, "name": "name", "id": "tool_call_id", "prefix": "mcp__lba__",
+    "bridge": {"name": "tool_call", "target": "input.name"},
+    "result": {"select": {"type": "tool_result"}, "id": "tool_call_id", "error": "is_error"}
+  },
+  "tool_timeout": null
+}
