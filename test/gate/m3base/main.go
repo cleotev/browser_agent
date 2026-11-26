@@ -55,10 +55,14 @@ var offTools = []string{"act", "browser_launch", "browser_status", "find", "hand
 // promptKeys are the five prompt keys of an audit end line (spec 17.4, Audit).
 var promptKeys = []string{"rules", "source", "answer", "joined", "site"}
 
-// seedFlags are the flags that the usage line of gaterun seed must name after seedStart.
+// The usage line of gaterun seed starts with seedStart and names each of seedFlags.
+const seedStart = "gaterun seed --bin <dir> --port <n>"
+
 var seedFlags = []string{"--lba", "--pid", "--profile", "--site"}
 
-const seedStart = "gaterun seed --bin <dir> --port <n>"
+// contractHeading starts the heading of spec section 17.4, for the check spec-17.4 and
+// the anchor m2.2-contract.
+const contractHeading = "### 17.4 M2.2 contract"
 
 // m22Pages are the pages of test/pages/m22 that #358 and #363 use.
 var m22Pages = []string{"download.html", "captcha-turnstile.html", "captcha-recaptcha.html", "buy.html"}
@@ -66,10 +70,12 @@ var m22Pages = []string{"download.html", "captcha-turnstile.html", "captcha-reca
 // recordLine is the run line of a gate record, in the form of test/acceptance/M2.1.md.
 var recordLine = regexp.MustCompile(`^## Run of record: commit [0-9a-f]{7,}, 20[0-9]{2}-[0-9]{2}-[0-9]{2}`)
 
-// formTag is the key form of the log line of test/server, and routeText is its route /204.
-var formTag = regexp.MustCompile(`json:"form[",]`)
-
-const routeText = `case "/204"`
+// In test/server/main.go, formTag is the key form of the log line, and routeText is the
+// route /204.
+var (
+	formTag   = regexp.MustCompile(`json:"form[",]`)
+	routeText = `case "/204"`
+)
 
 // The lines of investigate toolsize that the tool checks read.
 var (
@@ -96,7 +102,7 @@ var checks = []check{
 	{"const-MOVE_MS", constCheck("extension/src/input.ts", "MOVE_MS", 75)},
 	{"const-PRESS_MS", constCheck("extension/src/input.ts", "PRESS_MS", 60)},
 	{"const-QUIET_PERIOD_MS", constCheck("extension/src/quiet.ts", "QUIET_PERIOD_MS", 300)},
-	{"spec-17.4", lineCheck(specFile, func(l string) bool { return strings.HasPrefix(l, "### 17.4 M2.2 contract") })},
+	{"spec-17.4", lineCheck(specFile, func(l string) bool { return strings.HasPrefix(l, contractHeading) })},
 	{"record-m2.2", lineCheck("test/acceptance/M2.2.md", recordLine.MatchString)},
 	{"server-form", (*base).serverForm},
 	{"pages-m22", (*base).pagesM22},
@@ -124,7 +130,7 @@ var anchors = []anchor{
 	{name: "pointer-d12", start: "4. **First values (D12).**"},
 	{name: "quiet-d17", start: "**Quiet wait (D17).**"},
 	{name: "audit-17.3", start: "**Audit (D29, D30).**"},
-	{name: "m2.2-contract", start: "### 17.4 M2.2 contract"},
+	{name: "m2.2-contract", start: contractHeading},
 	{name: "real-clients", start: "10. The gate starts two daemons"},
 	{name: "wait-progress", start: "1. The daemon waits with no time limit."},
 	{name: "audit-17.4", start: "**Audit.** The ", keys: promptKeys},
@@ -147,8 +153,8 @@ type base struct {
 	size      sizeRun
 }
 
-// sizeRun is the parsed report of investigate toolsize. fault is set when the report is
-// missing, and then each tool check fails with it.
+// sizeRun is the parsed report of investigate toolsize. fault is set when investigate did
+// not start or did not exit 0, and then each tool check fails with it.
 type sizeRun struct {
 	fault     string
 	tools     []string
@@ -263,14 +269,12 @@ func runToolsize(bin string) sizeRun {
 			s.tools = append(s.tools, f[1])
 		}
 		if m := measuredLine.FindStringSubmatch(line); m != nil {
-			if n, err := strconv.Atoi(m[2]); err == nil {
-				s.measured[m[1]] = n
-			}
+			n, _ := strconv.Atoi(m[2]) // \d+, and the count is compared later.
+			s.measured[m[1]] = n
 		}
 		if m := projectionLine.FindStringSubmatch(line); m != nil {
-			if n, err := strconv.Atoi(m[3]); err == nil {
-				s.projected[m[1]] = projection{text: m[2], tokens: n, over: m[4] == "true"}
-			}
+			n, _ := strconv.Atoi(m[3])
+			s.projected[m[1]] = projection{text: m[2], tokens: n, over: m[4] == "true"}
 		}
 	}
 	return s
@@ -332,13 +336,7 @@ func (*base) auditKeys() result {
 	if err := json.Unmarshal(data, &keys); err != nil {
 		return failf("%v", err)
 	}
-	var lacks []string
-	for _, k := range promptKeys {
-		if _, has := keys[k]; !has {
-			lacks = append(lacks, k)
-		}
-	}
-	if len(lacks) > 0 {
+	if lacks := lacking(promptKeys, func(k string) bool { _, has := keys[k]; return has }); len(lacks) > 0 {
 		return failf("lacks=%s", strings.Join(lacks, ","))
 	}
 	return passf("keys=%s", strings.Join(promptKeys, ","))
@@ -361,14 +359,8 @@ func (b *base) seedVerb() result {
 		if !strings.HasPrefix(line, seedStart) {
 			return failf("exit=2 %s", line)
 		}
-		var lacks []string
 		words := strings.FieldsFunc(line, func(r rune) bool { return r == ' ' || r == '[' || r == ']' || r == '=' })
-		for _, name := range seedFlags {
-			if !slices.Contains(words, name) {
-				lacks = append(lacks, name)
-			}
-		}
-		if len(lacks) > 0 {
+		if lacks := lacking(seedFlags, func(name string) bool { return slices.Contains(words, name) }); len(lacks) > 0 {
 			return failf("exit=2 lacks=%s", strings.Join(lacks, ","))
 		}
 		return passf("exit=2 %s", line)
@@ -377,8 +369,9 @@ func (b *base) seedVerb() result {
 }
 
 // constCheck returns the check of one exported constant of the extension: exactly one
-// line declares its name, in any form, and that line is the export of a number that is
-// want. A comment after the semicolon does not count.
+// line declares its name with const, let, or var, and that line is
+// export const <name> = <number>; with want as the number. A comment after the semicolon
+// is allowed.
 func constCheck(rel, name string, want int) func(*base) result {
 	decl := regexp.MustCompile(`^\s*(export\s+)?(const|let|var)\s+` + regexp.QuoteMeta(name) + `\b`)
 	pattern := regexp.MustCompile(`^export const ` + regexp.QuoteMeta(name) + ` = ([0-9][0-9_]*);`)
@@ -387,19 +380,18 @@ func constCheck(rel, name string, want int) func(*base) result {
 		if err != nil {
 			return failf("%v", err)
 		}
-		at := matching(lines, decl.MatchString)
-		if len(at) != 1 {
-			return failf("%s %s", rel, found(at))
+		n, fault := one(lines, decl.MatchString)
+		if fault != "" {
+			return failf("%s %s", rel, fault)
 		}
-		m := pattern.FindStringSubmatch(lines[at[0]-1])
+		m := pattern.FindStringSubmatch(lines[n-1])
 		if m == nil {
-			return failf("%s:%d not the form export const %s = <number>;", rel, at[0], name)
+			return failf("%s:%d not the form export const %s = <number>;", rel, n, name)
 		}
-		raw := m[1]
-		if n, err := strconv.Atoi(strings.ReplaceAll(raw, "_", "")); err != nil || n != want {
-			return failf("%s:%d value=%s, want %d", rel, at[0], raw, want)
+		if v, err := strconv.Atoi(strings.ReplaceAll(m[1], "_", "")); err != nil || v != want {
+			return failf("%s:%d value=%s, want %d", rel, n, m[1], want)
 		}
-		return passf("%s:%d value=%s", rel, at[0], raw)
+		return passf("%s:%d value=%s", rel, n, m[1])
 	}
 }
 
@@ -410,11 +402,11 @@ func lineCheck(rel string, match func(string) bool) func(*base) result {
 		if err != nil {
 			return failf("%v", err)
 		}
-		at := matching(lines, match)
-		if len(at) != 1 {
-			return failf("%s %s", rel, found(at))
+		n, fault := one(lines, match)
+		if fault != "" {
+			return failf("%s %s", rel, fault)
 		}
-		return passf("%s:%d %s", rel, at[0], lines[at[0]-1])
+		return passf("%s:%d %s", rel, n, lines[n-1])
 	}
 }
 
@@ -427,33 +419,26 @@ func (b *base) serverForm() result {
 		return failf("%v", err)
 	}
 	ok := true
-	var parts []string
-	for _, p := range []struct {
-		what string
-		at   []int
-	}{
-		{"key form", matching(lines, formTag.MatchString)},
-		{"route /204", matching(lines, func(l string) bool { return strings.Contains(l, routeText) })},
-	} {
-		if len(p.at) == 1 {
-			parts = append(parts, fmt.Sprintf("%s:%d %s", rel, p.at[0], p.what))
-			continue
+	part := func(what string, match func(string) bool) string {
+		n, fault := one(lines, match)
+		if fault != "" {
+			ok = false
+			return fmt.Sprintf("%s %s %s", rel, what, fault)
 		}
-		ok = false
-		parts = append(parts, fmt.Sprintf("%s %s %s", rel, p.what, found(p.at)))
+		return fmt.Sprintf("%s:%d %s", rel, n, what)
 	}
-	return result{ok, strings.Join(parts, ", ")}
+	detail := part("key form", formTag.MatchString) + ", " +
+		part("route /204", func(l string) bool { return strings.Contains(l, routeText) })
+	return result{ok, detail}
 }
 
 // pagesM22 checks that each page of m22Pages exists as a regular file.
 func (b *base) pagesM22() result {
 	const dir = "test/pages/m22"
-	var lacks []string
-	for _, page := range m22Pages {
-		if info, err := os.Stat(filepath.Join(b.root, filepath.FromSlash(dir), page)); err != nil || !info.Mode().IsRegular() {
-			lacks = append(lacks, page)
-		}
-	}
+	lacks := lacking(m22Pages, func(page string) bool {
+		info, err := os.Stat(filepath.Join(b.root, filepath.FromSlash(dir), page))
+		return err == nil && info.Mode().IsRegular()
+	})
 	if len(lacks) > 0 {
 		return failf("%s lacks %s", dir, strings.Join(lacks, " "))
 	}
@@ -466,35 +451,29 @@ func (b *base) printAnchors(stdout io.Writer) bool {
 	lines, err := readLines(b.root, specFile)
 	ok := true
 	for _, a := range anchors {
-		detail, pass := "", false
-		if err != nil {
-			detail = "FAIL " + err.Error()
-		} else {
-			detail, pass = anchorLine(lines, a)
+		r := failf("%v", err)
+		if err == nil {
+			r = anchorLine(lines, a)
 		}
-		ok = ok && pass
+		detail := r.detail
+		if !r.pass {
+			detail, ok = "FAIL "+detail, false
+		}
 		fmt.Fprintf(stdout, "ANCHOR %s %s\n", a.name, detail)
 	}
 	return ok
 }
 
-// anchorLine returns the text after the name on the ANCHOR line of a, and whether it
-// passed.
-func anchorLine(lines []string, a anchor) (string, bool) {
-	at := matching(lines, func(l string) bool { return strings.HasPrefix(strings.TrimLeft(l, " "), a.start) })
-	if len(at) != 1 {
-		return "FAIL " + found(at), false
+// anchorLine returns the outcome of a, with the text after FAIL or after the name.
+func anchorLine(lines []string, a anchor) result {
+	n, fault := one(lines, func(l string) bool { return strings.HasPrefix(strings.TrimLeft(l, " "), a.start) })
+	if fault != "" {
+		return failf("%s", fault)
 	}
-	var lacks []string
-	for _, k := range a.keys {
-		if !strings.Contains(lines[at[0]-1], "`"+k+"`") {
-			lacks = append(lacks, k)
-		}
+	if lacks := lacking(a.keys, func(k string) bool { return strings.Contains(lines[n-1], "`"+k+"`") }); len(lacks) > 0 {
+		return failf("line=%d lacks=%s", n, strings.Join(lacks, ","))
 	}
-	if len(lacks) > 0 {
-		return fmt.Sprintf("FAIL line=%d lacks=%s", at[0], strings.Join(lacks, ",")), false
-	}
-	return fmt.Sprintf("line=%d", at[0]), true
+	return passf("line=%d", n)
 }
 
 // readLines returns the lines of the file rel under root.
@@ -506,29 +485,27 @@ func readLines(root, rel string) ([]string, error) {
 	return strings.Split(string(data), "\n"), nil
 }
 
-// matching returns the 1-based numbers of the lines that match.
-func matching(lines []string, match func(string) bool) []int {
-	var at []int
+// one returns the 1-based number of the only line that matches, or, when no line or more
+// than one line matches, a fault with the count and the numbers.
+func one(lines []string, match func(string) bool) (int, string) {
+	var at []string
+	n := 0
 	for i, line := range lines {
 		if match(line) {
-			at = append(at, i+1)
+			n = i + 1
+			at = append(at, strconv.Itoa(n))
 		}
 	}
-	return at
+	switch len(at) {
+	case 1:
+		return n, ""
+	case 0:
+		return 0, "found=0"
+	}
+	return 0, fmt.Sprintf("found=%d lines=%s", len(at), strings.Join(at, ","))
 }
 
-// found is the detail of a search that did not find exactly one line.
-func found(at []int) string {
-	if len(at) == 0 {
-		return "found=0"
-	}
-	return fmt.Sprintf("found=%d lines=%s", len(at), joinInts(at))
-}
-
-func joinInts(ns []int) string {
-	s := make([]string, len(ns))
-	for i, n := range ns {
-		s[i] = strconv.Itoa(n)
-	}
-	return strings.Join(s, ",")
+// lacking returns the names of want that has does not hold for.
+func lacking(want []string, has func(string) bool) []string {
+	return slices.DeleteFunc(slices.Clone(want), has)
 }
