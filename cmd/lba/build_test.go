@@ -853,6 +853,7 @@ func gateToolCalls(bin string) []string {
 		"swiftc -O -o " + bin + "/uidrive test/gate/uidrive/main.swift",
 		"go CGO_ENABLED=0 build -tags lbatest -o " + bin + "/scratch ./test/gate/scratch/cmd/scratch",
 		"go CGO_ENABLED=0 build -tags lbatest -o " + bin + "/gaterun ./test/gate/gaterun",
+		"go CGO_ENABLED=0 build -tags lbatest -o " + bin + "/auditcount ./test/gate/auditcount/cmd/auditcount",
 	}
 }
 
