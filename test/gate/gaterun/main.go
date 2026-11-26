@@ -1,12 +1,12 @@
 //go:build lbatest
 
-// Command gaterun runs the gate table of M2.2. The table is a folder of JSON files,
-// and each row of it is data: the calls, the steps of a person, and the checks. Only
-// a build with the tag lbatest has the command.
+// Command gaterun runs a gate table: the table of M2.2, or the rows of M3. The table is
+// a folder of JSON files, and each row of it is data: the calls, the steps of a person,
+// and the checks. Only a build with the tag lbatest has the command.
 //
 // Usage:
 //
-//	gaterun run  --table <folder> --step g1|g2 [--bin <dir>] [--dry-run]
+//	gaterun run  --table <folder> --step g1|g2 [--bin <dir>] [--record <file name>] [--evidence <folder name>] [--dry-run]
 //	gaterun seed --bin <dir> --port <n> [--lba <path>] [--pid <chrome pid>] [--profile <name>] [--site <url>]... [--dry-run]
 //
 // Exit codes: 0 ok, 1 failure, 2 bad usage. test/README.md has the form of the table,
@@ -23,17 +23,19 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/cleotev/browser_agent/test/internal/repo"
 )
 
-const usage = `usage: gaterun run  --table <folder> --step g1|g2 [--bin <dir>] [--dry-run]
+const usage = `usage: gaterun run  --table <folder> --step g1|g2 [--bin <dir>] [--record <file name>] [--evidence <folder name>] [--dry-run]
        gaterun seed --bin <dir> --port <n> [--lba <path>] [--pid <chrome pid>] [--profile <name>] [--site <url>]... [--dry-run]`
 
-// runOptions are the flags of the verb run.
+// runOptions are the flags of the verb run. record is the file name of the record in
+// LBA_GATE_OUT, and evidence is the folder name of the evidence there.
 type runOptions struct {
-	table, step, bin string
-	dry              bool
+	table, step, bin, record, evidence string
+	dry                                bool
 }
 
 // seedOptions are the flags of the verb seed. lba is empty when no --lba is given:
@@ -92,6 +94,8 @@ func runVerb(args []string, stdout, stderr io.Writer) int {
 	f.StringVar(&o.table, "table", "", "folder of the gate table")
 	f.StringVar(&o.step, "step", "", "gate step: g1 or g2")
 	f.StringVar(&o.bin, "bin", "", "folder of the gate tools")
+	f.StringVar(&o.record, "record", "M2.2.md", "file name of the record in LBA_GATE_OUT")
+	f.StringVar(&o.evidence, "evidence", "m22", "folder name of the evidence in LBA_GATE_OUT")
 	f.BoolVar(&o.dry, "dry-run", false, "check the table and print the rows, start nothing")
 	if err := f.Parse(args); err != nil {
 		return 2
@@ -105,6 +109,10 @@ func runVerb(args []string, stdout, stderr io.Writer) int {
 		return badUsage(stderr, "--step must be g1 or g2")
 	case o.bin == "" && !o.dry:
 		return badUsage(stderr, "--bin is required for a live run")
+	case !oneName(o.record):
+		return badUsage(stderr, "--record must be one file name, with no path separator")
+	case !oneName(o.evidence):
+		return badUsage(stderr, "--evidence must be one folder name, with no path separator")
 	}
 
 	t, err := loadTable(o.table)
@@ -129,6 +137,13 @@ func runVerb(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+// oneName reports whether a value of --record or --evidence is one name in
+// LBA_GATE_OUT. A row starts with the removal of <evidence>/<row id>, so . and ..,
+// which name the folder itself and its parent, are no names either.
+func oneName(v string) bool {
+	return v != "" && v != "." && v != ".." && !strings.ContainsRune(v, filepath.Separator)
 }
 
 // binariesStep runs the check gate binaries from the repository root.

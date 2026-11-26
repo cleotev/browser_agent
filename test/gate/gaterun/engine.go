@@ -49,9 +49,9 @@ type engine struct {
 	acts   chromeActs // The acts on a Chrome: the engine itself, or the recorder of a test.
 
 	out     string   // LBA_GATE_OUT.
-	m22     string   // <out>/m22.
-	log     *os.File // <out>/m22/gaterun.log: each scratch and uidrive call.
-	version string   // The Chrome version of the M2.2.md lines, or "-".
+	m22     string   // <out>/<evidence>, the evidence folder: <out>/m22 by default.
+	log     *os.File // <evidence>/gaterun.log: each scratch and uidrive call.
+	version string   // The Chrome version of the record lines, or "-".
 
 	homes    map[string]*home
 	order    []*home  // The homes in the order of their start.
@@ -173,8 +173,9 @@ func (e *engine) run() int {
 }
 
 // setup makes the environment of the run: the main home with its server, its pairing,
-// and its seed, or with no Chrome only the two folders. Either way it makes the folder
-// m22 and the log of the run. Then it drops the lines of this step from images.md.
+// and its seed, or with no Chrome only the two folders. Either way it makes the
+// evidence folder and the log of the run. Then it drops the lines of this step from
+// images.md.
 func (e *engine) setup() error {
 	if anyChrome(e.rows) {
 		worker := filepath.Join(e.repo, "extension", "dist", "worker.js")
@@ -250,9 +251,10 @@ func envFolder(name, pattern string) (string, error) {
 // serverLog is the log of each page server of the run.
 func (e *engine) serverLog() string { return filepath.Join(e.out, "server.log") }
 
-// openOut makes <out>/m22 and opens the log of the run. e.out is set.
+// openOut makes the evidence folder <out>/<evidence> and opens the log of the run.
+// e.out is set.
 func (e *engine) openOut() error {
-	e.m22 = filepath.Join(e.out, "m22")
+	e.m22 = filepath.Join(e.out, e.o.evidence)
 	if err := os.MkdirAll(e.m22, 0o700); err != nil {
 		return err
 	}
@@ -456,7 +458,7 @@ func (e *engine) runRow(r *Row) {
 	}
 	rr := newRowRun(e, r)
 	reason := rr.run()
-	evidence := "m22/" + r.ID + "/"
+	evidence := e.o.evidence + "/" + r.ID + "/"
 	if reason == "" {
 		fmt.Fprintf(e.stdout, "PASS %s\n", r.ID)
 		e.rowLine(r.ID, "PASS", evidence)
