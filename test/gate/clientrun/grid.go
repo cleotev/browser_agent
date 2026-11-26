@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -20,6 +21,7 @@ import (
 	"time"
 
 	"github.com/cleotev/browser_agent/test/gate/auditcount"
+	"github.com/cleotev/browser_agent/test/gate/scratch"
 	"github.com/cleotev/browser_agent/test/internal/repo"
 )
 
@@ -132,15 +134,16 @@ func start(o options, stdout io.Writer) int {
 		return exitFail
 	}
 	r.repo = root
-	if o.bin == "" {
+	bin := o.bin
+	if bin == "" {
 		exe, err := os.Executable()
 		if err != nil {
 			r.printf("FAIL prereq: %v", err)
 			return exitFail
 		}
-		o.bin = filepath.Dir(exe)
+		bin = filepath.Dir(exe)
 	}
-	if r.bin, err = filepath.Abs(o.bin); err != nil {
+	if r.bin, err = filepath.Abs(bin); err != nil {
 		r.printf("FAIL prereq: %v", err)
 		return exitFail
 	}
@@ -150,10 +153,10 @@ func start(o options, stdout io.Writer) int {
 		cells = filepath.Join(root, defaultCells)
 	}
 	if o.resume != "" {
+		// The test and the filters of the grid come from its list file, into r.o.
 		if code := r.readResume(); code != exitOK {
 			return code
 		}
-		o = r.o
 	}
 	if r.t, err = loadTables(cells); err != nil {
 		r.printf("FAIL table: %v", err)
@@ -161,7 +164,7 @@ func start(o options, stdout io.Writer) int {
 	}
 	var plan []*planned
 	var skips []string
-	if o.verb == "run" {
+	if r.o.verb == "run" {
 		p, err := r.planRun()
 		if err != nil {
 			r.printf("FAIL table: %v", err)
@@ -172,7 +175,7 @@ func start(o options, stdout io.Writer) int {
 		r.printf("FAIL table: %v", err)
 		return exitFail
 	}
-	if o.dry {
+	if r.o.dry {
 		return r.printDry(plan, skips)
 	}
 	for _, line := range skips {
@@ -228,13 +231,7 @@ func (r *runner) planGrid() ([]*planned, []string, error) {
 				e.Skip = nil
 				if cause := cell.skipOf(task.ID); cause != "" {
 					e.Skip = ptr(cause)
-				}
-			}
-			if e.Record == nil && e.Skip != nil {
-				if cell.Skip != "" {
-					skipLine(fmt.Sprintf("SKIP %s: %s", cell.ID, *e.Skip))
-				} else {
-					skipLine(fmt.Sprintf("SKIP %s %s: %s", cell.ID, task.ID, *e.Skip))
+					skipLine(skipText(cell, task.ID, cause))
 				}
 			}
 			plan = append(plan, &planned{cell: cell, task: task, mode: e.Mode, n: e.N, entry: e})
@@ -297,11 +294,8 @@ func (r *runner) planGrid() ([]*planned, []string, error) {
 		}
 		for _, task := range tasks {
 			cause := cell.skipOf(task.ID)
-			switch {
-			case cell.Skip != "":
-				skipLine(fmt.Sprintf("SKIP %s: %s", cell.ID, cause))
-			case cause != "":
-				skipLine(fmt.Sprintf("SKIP %s %s: %s", cell.ID, task.ID, cause))
+			if cause != "" {
+				skipLine(skipText(cell, task.ID, cause))
 			}
 			for _, mode := range modes {
 				for n := 1; n <= runs; n++ {
@@ -309,12 +303,20 @@ func (r *runner) planGrid() ([]*planned, []string, error) {
 					if cause != "" {
 						e.Skip = ptr(cause)
 					}
-					plan = append(plan, &planned{cell: cell, task: task, mode: mode, n: n, skip: cause, entry: e})
+					plan = append(plan, &planned{cell: cell, task: task, mode: mode, n: n, entry: e})
 				}
 			}
 		}
 	}
 	return plan, skips, nil
+}
+
+// skipText is the SKIP line of a cell with skip, or of a task in its skip_tasks.
+func skipText(cell *Cell, task, cause string) string {
+	if cell.Skip != "" {
+		return fmt.Sprintf("SKIP %s: %s", cell.ID, cause)
+	}
+	return fmt.Sprintf("SKIP %s %s: %s", cell.ID, task, cause)
 }
 
 // readResume reads the list file of --resume: the test and the filters.
@@ -379,74 +381,25 @@ func needTag(lba string) error {
 	if err != nil {
 		return fmt.Errorf("cannot read %s: %v", lba, errors.Unwrap(err))
 	}
-	if !bytes.Contains(data, []byte("LBA_TEST_CHROME_HOME")) {
+	if !bytes.Contains(data, []byte(scratch.EnvHome)) {
 		return fmt.Errorf("%s has no tag lbatest", lba)
 	}
 	return nil
 }
 
 // usesLba reports whether a template of the plan names $lba, in client.json or in a
-// file that it writes.
+// file that it writes with references.
 func (r *runner) usesLba(plan []*planned) bool {
-	for _, p := range plan {
+	return slices.ContainsFunc(plan, func(p *planned) bool {
 		tpl, err := r.t.template(p.cell.Client)
-		if err != nil {
-			continue
-		}
-		if bytes.Contains(tpl.raw, []byte("$lba")) {
-			return true
-		}
-		for _, f := range tpl.allFiles() {
-			if text, err := os.ReadFile(filepath.Join(tpl.dir, f.From)); err == nil && !f.Raw && bytes.Contains(text, []byte("$lba")) {
-				return true
-			}
-		}
-	}
-	return false
+		return err == nil && tpl.refs["lba"]
+	})
 }
 
 // live runs the planned runs of a call on one session.
 func (r *runner) live(plan []*planned) int {
 	todo := open(plan)
-	// The refusals of a task before #360: before any program starts.
-	for _, p := range todo {
-		if why := refusal(p); why != "" {
-			r.printf("FAIL %s: %s", runID(time.Now(), p), why)
-			return exitFail
-		}
-	}
-	chrome := slices.ContainsFunc(todo, func(p *planned) bool { return p.cell.Chrome })
-	if chrome && slices.ContainsFunc(todo, func(p *planned) bool { return !p.cell.Chrome }) {
-		r.printf("FAIL prereq: the call has cells with and without chrome")
-		return exitFail
-	}
-	if len(todo) > 0 && (chrome || r.usesLba(todo)) {
-		if err := needTag(r.lba); err != nil {
-			r.printf("FAIL prereq: %v", err)
-			return exitFail
-		}
-	}
-	if len(todo) > 0 && chrome {
-		if _, err := os.Stat(filepath.Join(r.repo, "extension", "dist", "worker.js")); err != nil {
-			r.printf("FAIL prereq: no extension/dist/worker.js: run make build")
-			return exitFail
-		}
-	}
-	if len(todo) > 0 && !chrome {
-		if _, err := auditFile(os.Getenv("LBA_TEST_ROOT")); err != nil {
-			r.printf("FAIL prereq: a cell with chrome false needs LBA_TEST_ROOT: %v", err)
-			return exitFail
-		}
-	}
-
-	// The session of an earlier call that did not end (ruling R13).
 	m3 := filepath.Join(outFolder(r.o), "m3")
-	if len(todo) > 0 {
-		if err := cleanSession(m3, r.stdout); err != nil {
-			r.printf("FAIL prereq: %v", err)
-			return exitFail
-		}
-	}
 	if r.o.verb == "grid" && r.list == nil {
 		r.list = &listFile{Test: r.o.test, Started: stamp(time.Now()), Commit: r.commit(),
 			Filter: listFilter{Cell: r.o.cell, Task: r.o.task, Mode: r.o.mode, Runs: r.o.runs},
@@ -462,6 +415,41 @@ func (r *runner) live(plan []*planned) int {
 	if len(todo) == 0 {
 		// No open run: no session, no Chrome, no client (ruling R24).
 		return r.finish(m3, true, false)
+	}
+
+	// The checks before any program starts: the refusals of a task before #360, one
+	// kind of session, a tagged lba, the built extension, and the root of a session
+	// with no Chrome.
+	for _, p := range todo {
+		if why := refusal(p); why != "" {
+			r.printf("FAIL %s: %s", runID(time.Now(), p), why)
+			return exitFail
+		}
+	}
+	chrome := slices.ContainsFunc(todo, func(p *planned) bool { return p.cell.Chrome })
+	if chrome && slices.ContainsFunc(todo, func(p *planned) bool { return !p.cell.Chrome }) {
+		r.printf("FAIL prereq: the call has cells with and without chrome")
+		return exitFail
+	}
+	if chrome || r.usesLba(todo) {
+		if err := needTag(r.lba); err != nil {
+			r.printf("FAIL prereq: %v", err)
+			return exitFail
+		}
+	}
+	if chrome {
+		if _, err := os.Stat(filepath.Join(r.repo, "extension", "dist", "worker.js")); err != nil {
+			r.printf("FAIL prereq: no extension/dist/worker.js: run make build")
+			return exitFail
+		}
+	} else if _, err := auditFile(os.Getenv(scratch.EnvRoot)); err != nil {
+		r.printf("FAIL prereq: a cell with chrome false needs LBA_TEST_ROOT: %v", err)
+		return exitFail
+	}
+	// The session of an earlier call that did not end (ruling R13).
+	if err := cleanSession(m3, r.stdout); err != nil {
+		r.printf("FAIL prereq: %v", err)
+		return exitFail
 	}
 
 	defer r.handleSignals()()
@@ -679,7 +667,7 @@ func (r *runner) meets(row *Row, dir string) string {
 	if err := json.Unmarshal(data, &rec); err != nil {
 		return "record.json is no JSON object"
 	}
-	for _, key := range slices.Sorted(mapKeys(row.Expect.Record)) {
+	for _, key := range slices.Sorted(maps.Keys(row.Expect.Record)) {
 		want := row.Expect.Record[key]
 		if !reflect.DeepEqual(rec[key], want) {
 			got, _ := json.Marshal(rec[key])

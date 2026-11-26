@@ -188,7 +188,7 @@ func (e *engine) setupHome(h *home, noSeed bool, profiles []string) error {
 
 	// 6. The pin of the toolbar button, with no Chrome running.
 	for _, profile := range profiles {
-		if err := pinButton(h, profile); err != nil {
+		if err := scratch.PinExtension(h.home, profile, h.id); err != nil {
 			return prereq("pin: %v", err)
 		}
 	}
@@ -221,12 +221,6 @@ func runTool(env []string, name string, args ...string) (string, error) {
 	cmd := newCommand(env, name, args...)
 	out, err := cmd.CombinedOutput()
 	return string(out), err
-}
-
-// pinButton pins the toolbar button of the extension in the Preferences of one
-// profile (scratch.PinExtension, which clientrun calls too). Chrome is stopped here.
-func pinButton(h *home, profile string) error {
-	return scratch.PinExtension(h.home, profile, h.id)
 }
 
 // startChrome starts the scratch Chrome of a home with one profile, and gives its pid

@@ -3,13 +3,15 @@
 package main
 
 import (
-	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/cleotev/browser_agent/internal/proto"
 )
 
 // printDry is the dry run: it prints the SKIP lines, and for each planned run that a
@@ -36,7 +38,7 @@ func (r *runner) printDry(plan []*planned, skips []string) int {
 		}
 		r.printf("ARGV %s", jsonText(l.argv))
 		r.printf("CWD %s", filepath.Join(vals.run, "work"))
-		for _, k := range slices.Sorted(mapKeys(l.env)) {
+		for _, k := range slices.Sorted(maps.Keys(l.env)) {
 			r.printf("ENV %s=%s", k, l.env[k])
 		}
 		for _, name := range l.passEnv {
@@ -59,8 +61,8 @@ func (r *runner) printDry(plan []*planned, skips []string) int {
 		r.printf("VERSION %s", jsonText(nonNil(l.version)))
 		r.printf("STOP %s", jsonText(nonNil(l.stop)))
 		r.printf("LIMIT %d", l.limit)
-		if refusal(p) != "" {
-			r.printf("NOTE %s: a live run fails: %s", p.task.ID, refusal(p))
+		if why := refusal(p); why != "" {
+			r.printf("NOTE %s: a live run fails: %s", p.task.ID, why)
 		}
 		if !slices.Contains(tasks, p.task) {
 			tasks = append(tasks, p.task)
@@ -90,11 +92,9 @@ func nonNil(list []string) []string {
 
 // jsonText is a value as compact JSON with no HTML escapes.
 func jsonText(v any) string {
-	var b strings.Builder
-	enc := json.NewEncoder(&b)
-	enc.SetEscapeHTML(false)
-	if err := enc.Encode(v); err != nil {
+	data, err := proto.EncodeValue(v)
+	if err != nil {
 		return fmt.Sprint(v)
 	}
-	return strings.TrimSuffix(b.String(), "\n")
+	return string(data)
 }

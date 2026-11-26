@@ -8,9 +8,11 @@ import (
 	"net/url"
 	"os"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/cleotev/browser_agent/internal/audit"
 	"github.com/cleotev/browser_agent/test/gate/auditcount"
 )
 
@@ -281,21 +283,12 @@ func answerOf(served []Source, line string, obj map[string]any) (event, bool) {
 		if !ok || value == "" {
 			continue
 		}
-		if containsText(s.Not, value) {
+		if slices.Contains(s.Not, value) {
 			continue
 		}
 		return event{kind: evAnswer, model: value, line: line}, true
 	}
 	return event{}, false
-}
-
-func containsText(list []string, s string) bool {
-	for _, v := range list {
-		if v == s {
-			return true
-		}
-	}
-	return false
 }
 
 // clientCall is one call of an LBA tool that the model made, as client.log has it.
@@ -429,7 +422,7 @@ func startLines(file string) int {
 		var head struct {
 			Event string `json:"event"`
 		}
-		if json.Unmarshal([]byte(line), &head) == nil && head.Event == "start" {
+		if json.Unmarshal([]byte(line), &head) == nil && head.Event == audit.EventStart {
 			n++
 		}
 	}

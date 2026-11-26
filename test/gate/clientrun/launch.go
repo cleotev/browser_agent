@@ -23,7 +23,6 @@ type planned struct {
 	task  *Task
 	mode  string
 	n     int
-	skip  string
 	entry *listRun // The entry of the list file; nil for run.
 }
 
@@ -181,6 +180,15 @@ func (t *tables) buildLaunch(p *planned, v values, dry bool) (*launch, error) {
 			s = v.base()
 		case "limit_s":
 			s = strconv.Itoa(l.limit)
+		case "tool_timeout_s", "tool_timeout_ms":
+			// Only the block tool_timeout names them, and only a task with
+			// tool_timeout_s adds that block (#360).
+			if n := p.task.ToolTimeoutS; n != nil {
+				s = strconv.Itoa(*n)
+				if name == "tool_timeout_ms" {
+					s = strconv.Itoa(*n * 1000)
+				}
+			}
 		default:
 			key, ok := strings.CutPrefix(name, "sampling_")
 			if !ok || !slices.Contains(samplingKeys, key) {
@@ -303,10 +311,7 @@ func (t *tables) buildLaunch(p *planned, v values, dry bool) (*launch, error) {
 // clientEnv is the environment of the client: PATH, HOME, TMPDIR, the env of the
 // template, and each pass_env name that the runner has. No other variable.
 func (l *launch) clientEnv() []string {
-	env := baseEnv()
-	for _, k := range slices.Sorted(mapKeys(l.env)) {
-		env = append(env, k+"="+l.env[k])
-	}
+	env := envOf(l.env)
 	for _, name := range l.passEnv {
 		if v, ok := os.LookupEnv(name); ok {
 			env = append(env, name+"="+v)

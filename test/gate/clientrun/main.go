@@ -38,13 +38,15 @@ const usage = `usage: clientrun run  --cell <cell> --task <id> [--mode eager|def
 // Exit codes of run (test/README.md has the table). grid uses exitOK, exitFail, and
 // exitUsage only.
 const (
-	exitOK       = 0 // run: a record with result pass. grid: each planned run has its record or a skip, no fault, no FAIL row.
-	exitFail     = 1 // A chain fault, a failure of the harness, a daemon that stayed, or a table error.
-	exitUsage    = 2
-	exitResult   = 3 // run: a record with result fail or client_stopped.
-	exitVoidRun  = 4 // run: each other void record.
-	defaultCells = "test/acceptance/m3/cells.json"
+	exitOK      = 0 // run: a record with result pass. grid: each planned run has its record or a skip, no fault, no FAIL row.
+	exitFail    = 1 // A chain fault, a failure of the harness, a daemon that stayed, or a table error.
+	exitUsage   = 2
+	exitResult  = 3 // run: a record with result fail or client_stopped.
+	exitVoidRun = 4 // run: each other void record.
 )
+
+// defaultCells is the cell table, from the repository root.
+const defaultCells = "test/acceptance/m3/cells.json"
 
 // The tests of a grid, and the run count of each (plan 2.3, D22, #361).
 var testRuns = map[string]int{"T8": 2, "T9": 2, "T23": 1, "HARD": 1, "T25": 1, "RETRY": 3}

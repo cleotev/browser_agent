@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 )
@@ -171,10 +170,10 @@ type Template struct {
 	Calls       *Calls              `json:"calls"`
 	ToolTimeout *Block              `json:"tool_timeout"`
 
-	name string // The client name, the folder name.
-	dir  string // The template folder.
-	file string // client.json, for the errors.
-	raw  []byte // The text of client.json.
+	dir  string          // The template folder.
+	file string          // client.json, for the errors.
+	raw  []byte          // The text of client.json.
+	refs map[string]bool // Each reference name of the template and of its files that are not raw.
 }
 
 // allFiles returns the file entries of each block of the template.
@@ -244,7 +243,7 @@ const (
 	formFile   = "file"
 )
 
-// Check is one check of a task, or the report and t9 parts of a chain row.
+// Check is one check of a task, after readChecks read its form.
 type Check struct {
 	What  string         `json:"what"`
 	Match map[string]any `json:"match,omitempty"`
@@ -296,8 +295,9 @@ type tables struct {
 	cells     map[string]*Cell
 	order     []string // The cell ids in the order of the file.
 	templates map[string]*Template
-	tasks     map[string]*Task // Each task of each task file, by id.
-	rows      []*Row           // Each chain row, in the order of the files.
+	tasks     map[string]*Task   // Each task of each task file, by id.
+	fileTasks map[string][]*Task // The tasks of each task file, in the order of the file.
+	rows      []*Row             // Each chain row, in the order of the files.
 }
 
 // tableError is an error of a table. It names the file.
@@ -328,10 +328,7 @@ func strictDecode(raw []byte, v any, required []string) error {
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
-	if err := dec.Decode(v); err != nil {
-		return err
-	}
-	return nil
+	return dec.Decode(v)
 }
 
 // readArray reads a file that holds one JSON array of objects.
@@ -357,7 +354,7 @@ func loadTables(cellsFile string) (*tables, error) {
 		return nil, err
 	}
 	t := &tables{dir: filepath.Dir(abs), cellsFile: abs, cells: map[string]*Cell{},
-		templates: map[string]*Template{}, tasks: map[string]*Task{}}
+		templates: map[string]*Template{}, tasks: map[string]*Task{}, fileTasks: map[string][]*Task{}}
 	if err := t.loadTasks(); err != nil {
 		return nil, err
 	}
@@ -473,7 +470,7 @@ func (t *tables) template(client string) (*Template, error) {
 	if err != nil {
 		return nil, tableErr(file, "no template of the client %s: %v", client, errors.Unwrap(err))
 	}
-	tpl := &Template{name: client, dir: dir, file: file, raw: data}
+	tpl := &Template{dir: dir, file: file, raw: data}
 	if err := strictDecode(data, tpl, templateRequired); err != nil {
 		return nil, tableErr(file, "%v", err)
 	}
@@ -509,8 +506,12 @@ func (t *tables) checkTemplate(tpl *Template) error {
 			return fmt.Errorf("modes has %q", mode)
 		}
 	}
+	tpl.refs = map[string]bool{}
 	check := func(where string, b Block, toolTimeout bool) error {
-		known := func(name string) bool { return knownTemplateRef(name, toolTimeout) }
+		known := func(name string) bool {
+			tpl.refs[name] = true
+			return knownTemplateRef(name, toolTimeout)
+		}
 		for _, s := range b.Argv {
 			if err := checkRefs(s, known); err != nil {
 				return fmt.Errorf("%s argv: %v", where, err)
@@ -710,6 +711,7 @@ func (t *tables) loadTasks() error {
 				return tableErr(file, "task %s: %v", task.ID, err)
 			}
 			t.tasks[task.ID] = task
+			t.fileTasks[file] = append(t.fileTasks[file], task)
 		}
 	}
 	return nil
@@ -960,23 +962,7 @@ func (t *tables) testTasks(test string) ([]*Task, error) {
 	if _, err := os.Stat(file); err != nil {
 		return nil, tableErr(file, "no task file of the test %s", test)
 	}
-	var list []*Task
-	for _, task := range t.tasks {
-		if task.file == file {
-			list = append(list, task)
-		}
-	}
-	// The order of the file: the tasks were read in it.
-	raw, _ := readArray(file)
-	order := map[string]int{}
-	for i, item := range raw {
-		var head struct {
-			ID string `json:"id"`
-		}
-		_ = json.Unmarshal(item, &head)
-		order[head.ID] = i
-	}
-	sort.Slice(list, func(i, j int) bool { return order[list[i].ID] < order[list[j].ID] })
+	list := t.fileTasks[file]
 	for _, task := range list {
 		if task.Test != test {
 			return nil, tableErr(file, "task %s has the test %s, not %s", task.ID, task.Test, test)

@@ -120,11 +120,10 @@ type evidence struct {
 	checkErr     error
 }
 
-// judge gives the result of a run: the void tests first (ruling R23), then a limit
-// refusal after a served answer (ruling R3), then the T9 rule of calls that the client
-// stopped, then the time limit, then the checks.
-func judge(e evidence) (result string, voidReason, endpointErr string, served []string) {
-	for _, ev := range e.events {
+// scanEvents returns the first refusal line of the endpoint, cut to endpointErrMax
+// characters, and each served model in the order of the events.
+func scanEvents(events []event) (endpointErr string, served []string) {
+	for _, ev := range events {
 		if ev.kind == evRefusal && endpointErr == "" {
 			endpointErr = cutText(ev.line, endpointErrMax)
 		}
@@ -132,48 +131,55 @@ func judge(e evidence) (result string, voidReason, endpointErr string, served []
 			served = append(served, ev.model)
 		}
 	}
+	return endpointErr, served
+}
+
+// judge gives the result of a run: the void tests first (ruling R23), then a limit
+// refusal after a served answer (ruling R3), then the T9 rule of calls that the client
+// stopped, then the time limit, then the checks. served is the list of scanEvents.
+func judge(e evidence, served []string) (result, voidReason string) {
 	switch {
 	case e.stayed:
-		return resultVoid, voidDaemonStayed, endpointErr, served
+		return resultVoid, voidDaemonStayed
 	case e.startErr != nil:
-		return resultVoid, voidClientFailed, endpointErr, served
+		return resultVoid, voidClientFailed
 	case e.chromeFailed:
-		return resultVoid, voidChromeFailed, endpointErr, served
+		return resultVoid, voidChromeFailed
 	}
 	limitFail := false
 	if e.hasModel {
 		if !e.hasServed {
-			return resultVoid, voidModelMismatch, endpointErr, served
+			return resultVoid, voidModelMismatch
 		}
 		first := slices.IndexFunc(e.events, func(ev event) bool { return ev.kind == evAnswer })
 		if first < 0 {
 			if len(e.events) == 0 {
-				return resultVoid, voidClientFailed, endpointErr, served
+				return resultVoid, voidClientFailed
 			}
-			return resultVoid, voidEndpointFailed, endpointErr, served
+			return resultVoid, voidEndpointFailed
 		}
 		for i, ev := range e.events {
 			if ev.kind != evRefusal {
 				continue
 			}
 			if i < first || !isLimit(ev, e.limitTexts) {
-				return resultVoid, voidEndpointFailed, endpointErr, served
+				return resultVoid, voidEndpointFailed
 			}
 			limitFail = true
 		}
 		if e.servedExpect == nil || len(served) != 1 || served[0] != *e.servedExpect {
-			return resultVoid, voidModelMismatch, endpointErr, served
+			return resultVoid, voidModelMismatch
 		}
 	}
 	switch {
 	case limitFail:
-		return resultFail, "", endpointErr, served
+		return resultFail, ""
 	case e.t9Tool != "" && !e.t9Ended && e.stoppedCalls > 0:
-		return resultClientStopped, "", endpointErr, served
+		return resultClientStopped, ""
 	case e.timedOut, e.checkErr != nil:
-		return resultFail, "", endpointErr, served
+		return resultFail, ""
 	}
-	return resultPass, "", endpointErr, served
+	return resultPass, ""
 }
 
 // isLimit reports whether a refusal is one for a context or memory limit: an HTTP
@@ -372,6 +378,7 @@ func (s *session) runOne(p *planned) (*Record, outcome) {
 	if err != nil {
 		return harnessFail(fmt.Errorf("the counter: %v", err))
 	}
+	isT9 := p.task.Test == "T9" // The T9 rule of client-stopped calls and t9_next.
 	var checkErrs []string
 	for i, c := range l.checks {
 		var err error
@@ -380,9 +387,10 @@ func (s *session) runOne(p *planned) (*Record, outcome) {
 			err = checkReport(filepath.Join(dir, "server.log"), c.Match, c.Count)
 		case formT9:
 			err = checkT9(counts, c.Tool)
-			ev.t9Tool = c.Tool
-			tc := counts.Tools[c.Tool]
-			ev.t9Ended = tc.OK+tc.Failed > 0
+			if isT9 {
+				tc := counts.Tools[c.Tool]
+				ev.t9Tool, ev.t9Ended = c.Tool, tc.OK+tc.Failed > 0
+			}
 		case formFile:
 			err = fileErrs[i]
 		}
@@ -392,9 +400,6 @@ func (s *session) runOne(p *planned) (*Record, outcome) {
 	}
 	if len(checkErrs) > 0 {
 		ev.checkErr = errors.New(strings.Join(checkErrs, "; "))
-	}
-	if p.task.Test != "T9" {
-		ev.t9Tool = ""
 	}
 	tpl, _ := r.t.template(p.cell.Client)
 	calls := readCalls(filepath.Join(dir, "client.log"), tpl.Calls)
@@ -407,7 +412,8 @@ func (s *session) runOne(p *planned) (*Record, outcome) {
 		}
 		ev.events = readEvents(from, l.endpoint, l.served)
 	}
-	result, voidReason, endpointErr, served := judge(ev)
+	endpointErr, served := scanEvents(ev.events)
+	result, voidReason := judge(ev, served)
 
 	rec := &Record{RunID: id, Cell: p.cell.ID, Client: p.cell.Client, ClientVersion: version, Mode: p.mode,
 		ModelAsked: p.cell.Model, ModelServed: strings.Join(served, ","), Task: p.task.ID, Result: result,
@@ -423,7 +429,7 @@ func (s *session) runOne(p *planned) (*Record, outcome) {
 	if endpointErr != "" {
 		rec.EndpointError = ptr(endpointErr)
 	}
-	if p.task.Test == "T9" && counts.T9 != nil {
+	if isT9 && counts.T9 != nil {
 		rec.T9Next = ptr(counts.T9.Next)
 	}
 	data, err := json.MarshalIndent(rec, "", "  ")
@@ -469,13 +475,7 @@ func waitLimit(cmd *exec.Cmd, limit time.Duration) bool {
 	case <-time.After(limit):
 	}
 	pgid := cmd.Process.Pid
-	_ = syscall.Kill(-pgid, syscall.SIGTERM)
-	select {
-	case <-done:
-	case <-time.After(groupStopWait):
-		_ = syscall.Kill(-pgid, syscall.SIGKILL)
-		<-done
-	}
+	termThenKill(done, func(sig syscall.Signal) { _ = syscall.Kill(-pgid, sig) })
 	return true
 }
 

@@ -58,8 +58,11 @@ func editPrefs(home, profile string, edit func(map[string]any) bool) error {
 	if err := CheckHome(home); err != nil {
 		return err
 	}
+	if err := checkProfile(profile); err != nil {
+		return err
+	}
 	l := Layout{Home: home}
-	if _, err := os.Stat(l.homeMarker()); err != nil {
+	if !isMarked(l.homeMarker()) {
 		return fmt.Errorf("%s has no scratch marker", home)
 	}
 	path := filepath.Join(l.Data(), profile, "Preferences")

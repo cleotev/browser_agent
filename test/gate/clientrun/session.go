@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -22,6 +23,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/cleotev/browser_agent/internal/audit"
+	"github.com/cleotev/browser_agent/internal/paths"
 	"github.com/cleotev/browser_agent/test/gate/scratch"
 	"github.com/cleotev/browser_agent/test/internal/repo"
 )
@@ -43,7 +46,6 @@ const (
 	uidriveLimit  = 30 * time.Second
 	groupStopWait = 10 * time.Second // SIGTERM, then SIGKILL after this (step 5 of One run).
 	stopCmdLimit  = 2 * time.Minute  // The limit of the stop command of a template.
-	defaultProf   = "Default"
 	readyClient   = "clientrun-ready"
 	pairClient    = "clientrun-pair"
 )
@@ -97,7 +99,6 @@ type session struct {
 
 	chromePid  int
 	chromeUsed bool // A run ran on this Chrome since its start.
-	extID      string
 	log        *os.File
 
 	mu    sync.Mutex
@@ -264,7 +265,8 @@ func (s *session) setup() error {
 	if err != nil {
 		return err
 	}
-	if s.extID = strings.TrimSpace(out); s.extID == "" {
+	extID := strings.TrimSpace(out)
+	if extID == "" {
 		return errors.New("scratch setup gave no extension ID")
 	}
 	// 3. lba register, which writes the native messaging file of the scratch home.
@@ -277,10 +279,10 @@ func (s *session) setup() error {
 	}
 	// 5. The pin of the toolbar button, with Chrome stopped, and no button of a saved
 	// tab group in the bookmarks bar, so a later run sees no group of an earlier one.
-	if err := scratch.PinExtension(s.home, defaultProf, s.extID); err != nil {
+	if err := scratch.PinExtension(s.home, scratch.DefaultProfile, extID); err != nil {
 		return fmt.Errorf("pin: %v", err)
 	}
-	if err := scratch.HideSavedTabGroups(s.home, defaultProf); err != nil {
+	if err := scratch.HideSavedTabGroups(s.home, scratch.DefaultProfile); err != nil {
 		return fmt.Errorf("preferences: %v", err)
 	}
 	// 6 and 7. The start and the ready loop.
@@ -349,24 +351,30 @@ func (s *session) stopServer() {
 	if server == nil {
 		return
 	}
-	_ = server.Process.Signal(syscall.SIGTERM)
 	done := make(chan struct{})
 	go func() { _ = server.Wait(); close(done) }()
-	select {
-	case <-done:
-	case <-time.After(groupStopWait):
-		_ = server.Process.Kill()
-		<-done
-	}
+	termThenKill(done, func(sig syscall.Signal) { _ = server.Process.Signal(sig) })
 	s.mu.Lock()
 	s.state.Server = nil
 	s.mu.Unlock()
 }
 
+// termThenKill sends SIGTERM with sig, waits for done at most groupStopWait, and then
+// sends SIGKILL and waits for done. done closes when the process is reaped.
+func termThenKill(done <-chan struct{}, sig func(syscall.Signal)) {
+	sig(syscall.SIGTERM)
+	select {
+	case <-done:
+	case <-time.After(groupStopWait):
+		sig(syscall.SIGKILL)
+		<-done
+	}
+}
+
 // startChrome starts the scratch Chrome with --owner, waits for its host link with
 // the ready loop, and moves the audit lines of the loop.
 func (s *session) startChrome() error {
-	out, err := s.scratchRun("start", "--profile", defaultProf, "--owner", strconv.Itoa(os.Getpid()))
+	out, err := s.scratchRun("start", "--profile", scratch.DefaultProfile, "--owner", strconv.Itoa(os.Getpid()))
 	if err != nil {
 		return err
 	}
@@ -512,7 +520,7 @@ func (s *session) pair() error {
 		return err
 	}
 	cmd := exec.Command(filepath.Join(s.r.bin, "probe"), "--calls", calls, "--",
-		s.r.lba, "mcp", "--profile", defaultProf, "--client-name", pairClient)
+		s.r.lba, "mcp", "--profile", scratch.DefaultProfile, "--client-name", pairClient)
 	cmd.Env = s.env()
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
@@ -572,7 +580,7 @@ func (s *session) pair() error {
 	if !ok || json.Unmarshal([]byte(text), &result) != nil || result.Code != nil || !result.Result.Paired {
 		return fmt.Errorf("pairing: browser_launch gave %s", clip(text, 300))
 	}
-	s.out1("NOTE session: paired the profile %s of scratch Chrome %d", defaultProf, s.chromePid)
+	s.r.printf("NOTE session: paired the profile %s of scratch Chrome %d", scratch.DefaultProfile, s.chromePid)
 	return nil
 }
 
@@ -583,7 +591,7 @@ func (s *session) seed() error {
 		"--port", strconv.Itoa(s.port), "--pid", strconv.Itoa(s.chromePid))
 	for _, line := range strings.Split(strings.TrimRight(out, "\n"), "\n") {
 		if line != "" {
-			s.out1("%s", line)
+			s.r.printf("%s", line)
 		}
 	}
 	if err != nil {
@@ -596,9 +604,6 @@ func (s *session) seed() error {
 	}
 	return nil
 }
-
-// out1 prints one line of the run on stdout.
-func (s *session) out1(format string, args ...any) { s.r.printf(format, args...) }
 
 // auditFile returns the audit file of the session, built from LBA_TEST_ROOT. It
 // refuses a root that is not set, not absolute, or a path that is not below it
@@ -659,12 +664,8 @@ func liveDaemons(root, lba string) []int {
 	}
 	var pids []int
 	for _, e := range entries {
-		name, ok := strings.CutSuffix(e.Name(), ".sock")
+		pid, ok := paths.SocketPID(e.Name())
 		if !ok {
-			continue
-		}
-		pid, err := strconv.Atoi(name)
-		if err != nil || pid <= 0 {
 			continue
 		}
 		if _, alive := (scratch.RealProcs{}).Info(pid); !alive {
@@ -724,9 +725,9 @@ func (s *session) end() bool {
 	if s.chrome {
 		if _, err := s.scratchRun("stop", "--pass"); err != nil {
 			ok = false
-			s.out1("FAIL END: %v", err)
+			s.r.printf("FAIL END: %v", err)
 		} else {
-			s.out1("PASS END: scratch stop --pass found the real Chrome pids unchanged")
+			s.r.printf("PASS END: scratch stop --pass found the real Chrome pids unchanged")
 		}
 		s.chromePid = 0
 	}
@@ -769,18 +770,25 @@ func runStop(st *stopRef, w io.Writer) error {
 	ctx, cancel := context.WithTimeout(context.Background(), stopCmdLimit)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, st.Argv[0], st.Argv[1:]...)
-	cmd.Env = baseEnv()
-	for _, k := range slices.Sorted(mapKeys(st.Env)) {
-		cmd.Env = append(cmd.Env, k+"="+st.Env[k])
-	}
+	cmd.Env = envOf(st.Env)
 	if st.Dir != "" {
 		if info, err := os.Stat(st.Dir); err == nil && info.IsDir() {
 			cmd.Dir = st.Dir
 		}
 	}
-	cmd.Stdin = nil
 	cmd.Stdout, cmd.Stderr = w, w
 	return cmd.Run()
+}
+
+// envOf is baseEnv and the variables of a template, in the order of their names.
+// The client and the stop command of its template get it; the client also gets
+// pass_env (launch.clientEnv).
+func envOf(vars map[string]string) []string {
+	env := baseEnv()
+	for _, k := range slices.Sorted(maps.Keys(vars)) {
+		env = append(env, k+"="+vars[k])
+	}
+	return env
 }
 
 // baseEnv is the part of the environment of the runner that each client gets.
@@ -826,16 +834,6 @@ func (s *session) logWriter() io.Writer {
 		return s.log
 	}
 	return io.Discard
-}
-
-func mapKeys[V any](m map[string]V) func(func(string) bool) {
-	return func(yield func(string) bool) {
-		for k := range m {
-			if !yield(k) {
-				return
-			}
-		}
-	}
 }
 
 // cleanSession ends what a session of an earlier call left: each client group and
@@ -970,5 +968,5 @@ func clip(s string, n int) string {
 	if len(s) <= n {
 		return s
 	}
-	return s[:n] + "..."
+	return audit.CutText(s, n) + "..."
 }

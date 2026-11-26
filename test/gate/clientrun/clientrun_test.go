@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cleotev/browser_agent/test/gate/scratch"
 	"github.com/cleotev/browser_agent/test/internal/repo"
 )
 
@@ -87,9 +88,9 @@ func TestWrongCheckFailsTheRun(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			t.Setenv("LBA_TEST_ROOT", root)
-			t.Setenv("LBA_GATE_OUT", out)
-			t.Setenv("GATE_DRY_RUN", "")
+			t.Setenv(scratch.EnvRoot, root)
+			t.Setenv(scratch.EnvOut, out)
+			t.Setenv(scratch.EnvDryRun, "")
 
 			var stdout, stderr bytes.Buffer
 			code := run([]string{"grid", "--test", "T8", "--runs", "1", "--cells", filepath.Join(tables, "cells.json"), "--bin", bin}, &stdout, &stderr)
