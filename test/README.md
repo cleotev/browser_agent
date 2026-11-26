@@ -1338,7 +1338,7 @@ Before each run the runner also calls `scratch pid`. With no live Chrome it star
 5. Wait for its exit, at most the limit. At the limit: SIGTERM to the process group, and SIGKILL after 10 seconds.
 6. Run `stop`. Then, if a socket of a live `lba mcp` stays in `$LBA_TEST_ROOT/state/sock/` after 10 seconds, print `FAIL <run_id>: lba mcp <pid> stays after the run`, write the record with `result: "void"` and `void_reason: "daemon_stayed"`, end the session, and exit 1 (plan 5.2, rule 1). A process is an `lba mcp` of the run when its command starts with the path of the `lba` of `--bin` and the word `mcp`, never by the text "lba mcp" (fact K11).
 7. Copy the new lines of `server.log` to `$run/server.log` and of the endpoint log to `$run/endpoint.log` (an empty file with no endpoint log), and move the audit file to `$run/audit.jsonl`.
-8. Run the checks of the task (the three forms of "`test/acceptance/m3/tasks`"). The check `file` reads the file when the client ended. The result `pass` comes from the checks only.
+8. Run the checks of the task (the three forms of "`test/acceptance/m3/tasks`"). The check `file` reads the file when the client ended. The result `pass` comes from the checks only, and needs `calls` of 1 or more (step 9).
 9. Call the counter `auditcount.Count` (#351) on `$run/audit.jsonl`: `calls`, `loops`, `bad_args`, `repeated_failure`, and for a T9 task `t9_next`.
 10. Write `$run/record.json`, write the run into the list file of a grid, and print `RUN <run_id> <result> calls=<n> seconds=<n>`.
 
@@ -1355,7 +1355,7 @@ The files of a run folder: `record.json`, `client.log`, `endpoint.log`, `server.
 - `result_bytes` and `context_tokens` are `null` (#361 fills them).
 - `seconds` is the time from the start to the end of the client.
 
-**The order of the result tests** (plan 5.2, ruling R3 and R23): `daemon_stayed`; `client_failed` when the client did not start; `chrome_failed` when the scratch Chrome stopped or changed in the run; for a cell with a model: `model_mismatch` with no `served` source for the endpoint; `client_failed` when the run has no line of the endpoint at all (no request, no answer, no refusal); `endpoint_failed` when it has a request or a refusal and no served answer, when a refusal comes before the first answer, or when a refusal after an answer is no limit refusal; `model_mismatch` when the served models are not exactly `served_expect`; then `fail` (`model_error`) with a limit refusal after an answer; then `client_stopped` for a T9 run with no `end` line of the tool of its `t9` check and one client-stopped call or more; then `fail` at the time limit (`timed_out: true`); then `fail` when a check fails; else `pass`. So a void test always comes before the time limit result.
+**The order of the result tests** (plan 5.2, ruling R3 and R23): `daemon_stayed`; `client_failed` when the client did not start; `chrome_failed` when the scratch Chrome stopped or changed in the run; for a cell with a model: `model_mismatch` with no `served` source for the endpoint; `client_failed` when the run has no line of the endpoint at all (no request, no answer, no refusal); `endpoint_failed` when it has a request or a refusal and no served answer, when a refusal comes before the first answer, or when a refusal after an answer is no limit refusal; `model_mismatch` when the served models are not exactly `served_expect`; then `fail` (`model_error`) with a limit refusal after an answer; then `client_stopped` for a T9 run with no `end` line of the tool of its `t9` check and one client-stopped call or more; then `fail` at the time limit (`timed_out: true`); then `fail` when a check fails; then `fail` (`model_error`) when the checks hold and `calls` is 0 (#354: the page state with no LBA call is a false pass); else `pass`. So a void test always comes before the time limit result, and no record has `success: true` with `calls: 0`.
 
 ### The served model and the endpoint lines
 
@@ -1385,7 +1385,7 @@ For each tool, the calls of the model past the count of its `start` lines have n
 
 ### Chain faults
 
-Each prints `FAIL <run_id>: <reason>` and makes the exit code 1: the checks hold and `calls` is 0; `calls` differs from the count of `start` lines in `$run/audit.jsonl` (a plain read beside the counter). A grid writes each into `faults` of its list file. A daemon that stays is no count fault: it is `stopped: daemon_stayed` and in `voids`.
+Each prints `FAIL <run_id>: <reason>` and makes the exit code 1: the checks hold and `calls` is 0 (its record has `result: "fail"`, `success: false`, and `cause: "model_error"`, by the order of the result tests); `calls` differs from the count of `start` lines in `$run/audit.jsonl` (a plain read beside the counter). A grid writes each into `faults` of its list file. A daemon that stays is no count fault: it is `stopped: daemon_stayed` and in `voids`.
 
 ### The chain rows
 
@@ -1469,7 +1469,7 @@ With `--dry-run`, the runner reads the cell table, the templates, the task files
 
 ### The test
 
-`test/gate/clientrun/clientrun_test.go` has the one test of spec 10.1, rule 4, `TestWrongCheckFailsTheRun`. It runs `clientrun grid` on a cell table with one cell with `chrome: false`, a template whose client is a shell script, one task with a `report` check, and one chain row that wants `success: true`. A script that makes no call and prints "done" gives a record with `success: false`, the line `FAIL <row id>`, and exit 1. A script that writes one `start` line and one `end` line to the audit file and sends the report to the test server gives `PASS <row id>` and exit 0. It needs no Chrome and no model, and `make test` runs it (tag `lbatest`). The templates, the cell table, and the chain row code have no test: the dry runs and the live runs find their faults. Rule 7: the reason for a second runner is in "Context" of #352.
+`test/gate/clientrun/clientrun_test.go` has the one test of spec 10.1, rule 4, `TestWrongCheckFailsTheRun`. It runs `clientrun grid` on a cell table with one cell with `chrome: false`, a template whose client is a shell script, one task with a `report` check, and one chain row that wants `success: true`. A script that makes no call and prints "done" gives a record with `success: false`, the line `FAIL <row id>`, and exit 1. A script that sends the report to the test server and makes no call gives a record with `success: false` too, the line `FAIL <row id>`, and exit 1 (the check holds and `calls` is 0, #354). A script that writes one `start` line and one `end` line to the audit file and sends the report to the test server gives `PASS <row id>` and exit 0. It needs no Chrome and no model, and `make test` runs it (tag `lbatest`). The templates, the cell table, and the chain row code have no test: the dry runs and the live runs find their faults. Rule 7: the reason for a second runner is in "Context" of #352.
 
 ## `test/acceptance/m3/tasks`
 

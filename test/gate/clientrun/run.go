@@ -118,6 +118,7 @@ type evidence struct {
 	t9Ended      bool   // The audit file has an end line of that tool.
 	stoppedCalls int
 	checkErr     error
+	calls        int // calls of the counter: the start lines of the audit file.
 }
 
 // scanEvents returns the first refusal line of the endpoint, cut to endpointErrMax
@@ -136,7 +137,10 @@ func scanEvents(events []event) (endpointErr string, served []string) {
 
 // judge gives the result of a run: the void tests first (ruling R23), then a limit
 // refusal after a served answer (ruling R3), then the T9 rule of calls that the client
-// stopped, then the time limit, then the checks. served is the list of scanEvents.
+// stopped, then the time limit, then the checks, then calls 0. A run whose checks hold
+// with no call in the audit file reached the page state without LBA: that is a false
+// pass and the chain fault "the check holds and calls is 0" (#354), so it is a fail.
+// served is the list of scanEvents.
 func judge(e evidence, served []string) (result, voidReason string) {
 	switch {
 	case e.stayed:
@@ -176,7 +180,7 @@ func judge(e evidence, served []string) (result, voidReason string) {
 		return resultFail, ""
 	case e.t9Tool != "" && !e.t9Ended && e.stoppedCalls > 0:
 		return resultClientStopped, ""
-	case e.timedOut, e.checkErr != nil:
+	case e.timedOut, e.checkErr != nil, e.calls == 0:
 		return resultFail, ""
 	}
 	return resultPass, ""
@@ -404,7 +408,7 @@ func (s *session) runOne(p *planned) (*Record, outcome) {
 	tpl, _ := r.t.template(p.cell.Client)
 	calls := readCalls(filepath.Join(dir, "client.log"), tpl.Calls)
 	fake, stoppedCalls := countCalls(calls, counts)
-	ev.stoppedCalls = stoppedCalls
+	ev.stoppedCalls, ev.calls = stoppedCalls, counts.Calls
 	if ev.hasModel && ev.hasServed {
 		from := filepath.Join(dir, "client.log")
 		if l.served[0].From == fromEndpoint {
