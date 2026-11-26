@@ -1,0 +1,55 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Task T03: form, page 2</title></head><body>
+<h1>Registration, page 2 of 2</h1>
+<form>
+<label>City <input name="city" required></label><br>
+<label>Postcode <input name="postcode" required></label><br>
+<button type="submit">Submit</button>
+</form>
+<p id="out"></p>
+<script>
+var seq = 0;
+function report(ev, e, v, more) {
+  var q = {page: "t8-form2", ev: ev};
+  if (e) {
+    q.id = (e.target && e.target.id) || "";
+    q.trusted = String(e.isTrusted);
+    if ("buttons" in e) {
+      q.button = e.button;
+      q.buttons = e.buttons;
+      q.x = e.clientX;
+      q.y = e.clientY;
+    }
+    if ("key" in e) {
+      q.key = e.key;
+      q.mods = [e.altKey && "alt", e.ctrlKey && "ctrl", e.metaKey && "meta", e.shiftKey && "shift"].filter(Boolean).join(",");
+    }
+  }
+  if (v !== undefined) {
+    q.v = v;
+  }
+  for (var k in more) {
+    q[k] = more[k];
+  }
+  q.n = ++seq;
+  var query = new URLSearchParams(q);
+  fetch("/204?" + query, {keepalive: true});
+}
+// report sends a GET, and the log has the key form only for a POST with a form body.
+// A URLSearchParams body has the type application/x-www-form-urlencoded.
+function post(ev, e, fields) {
+  var q = new URLSearchParams({page: "t8-form2", ev: ev, trusted: String(e.isTrusted)});
+  fetch("/204?" + q, {method: "POST", body: new URLSearchParams(fields), keepalive: true});
+}
+window.addEventListener("load", function () { report("load"); });
+// The handler of the stand-in page as a listener: name and email come from the query
+// that page 1 sent, and city and postcode from this form.
+document.forms[0].addEventListener("submit", function (e) {
+  e.preventDefault();
+  var q = new URLSearchParams(location.search);
+  var f = new FormData(e.target);
+  var fields = {name: q.get("name") || "", email: q.get("email") || "", city: f.get("city"), postcode: f.get("postcode")};
+  document.getElementById("out").textContent = "Submitted: " + [fields.name, fields.email, fields.city, fields.postcode].join(", ");
+  post("submit", e, fields);
+});
+</script>
+</body></html>
