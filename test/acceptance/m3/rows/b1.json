@@ -57,7 +57,7 @@
      {"kind": "check", "what": "report", "match": {"page": "t23-clipboard", "ev": "dom"}, "count": 0}
    ]},
   {"id": "B1-canvas", "step": "g1", "uc": ["UC12"], "proves": [], "tags": [],
-   "title": "The baseline of m3/t23/canvas.html with screenshots on: the canvas hint, a screenshot at scale 1, and a click at the point (600,250) hits the square Go",
+   "title": "The baseline of m3/t23/canvas.html with screenshots on: the canvas hint, a screenshot with max_width 2560, and a click at the point (600,250) hits the square Go",
    "chrome": {"profile": "Default", "panel": "closed", "tap": false, "own_home": false, "profile_seed": true},
    "clients": {"a": {"name": "gate-alpha", "flags": ["--screenshots"]}},
    "files": [],
