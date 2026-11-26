@@ -2,7 +2,7 @@
   "argv": ["/Users/cleo/lba-m3-spike/venv/bin/hermes", "chat", "-Q", "-q", "$prompt", "-t", "lba",
            "--format", "stream-json", "--run-budget", "$limit_s"],
   "env": {"HERMES_HOME": "$home"},
-  "pass_env": [],
+  "pass_env": ["HERMES_DUMP_REQUESTS"],
   "files": [
     {"path": "$run/lba-tee.sh", "from": "../lba-tee.sh", "mode": "0755", "raw": true},
     {"path": "$home/config.yaml", "from": "config.yaml", "mode": "0600"}
