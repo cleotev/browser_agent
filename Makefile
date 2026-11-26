@@ -190,8 +190,9 @@ acceptance-m3-rows: gate-awake gate-preflight gate-run-tools
 # test/acceptance/m3/cells.json, on a scratch Chrome. It starts real clients and
 # models, so it is not part of test. The rows of acceptance-m3-rows run first, so a
 # failed row stops it before a model run starts. Both grids always run, so a red T8
-# grid cannot hide T9. No line that holds both may name $(MAKE). The pass rule of the
-# step reads the list files and the records, not this exit code (test/acceptance/M3.md).
+# grid cannot hide T9. No line that holds both may name $(MAKE): make -n would run that
+# line. The pass rule of the step reads the list files and the records, not this exit
+# code (test/acceptance/M3.md).
 acceptance-m3-a: gate-awake gate-preflight gate-run-tools acceptance-m3-rows
 	@rc=0; \
 	"$(GATE_BIN)/clientrun" grid --test T8 --bin "$(GATE_BIN)" $(if $(filter 1,$(GATE_DRY_RUN)),--dry-run) || rc=1; \
