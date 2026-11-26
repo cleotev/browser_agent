@@ -12,16 +12,14 @@ import (
 	"unicode"
 )
 
-// noName stands in the report for a tool with no name. Such a tool is never an LBA
-// tool.
+// noName stands in the report for a tool with no name.
 const noName = "-"
 
-// capture is the measured tool list of one model request. allSize is the byte
-// length of the whole list, and lbaSize that of the list of its LBA tools alone.
+// capture is the measured tool list of one model request: each tool, the whole
+// list, and the list of its LBA tools alone.
 type capture struct {
-	tools            []toolEntry
-	lbaTools         int
-	allSize, lbaSize int
+	tools    []toolEntry
+	all, lba projection
 }
 
 // runClientsize returns the exit code of the step clientsize for args.
@@ -47,9 +45,11 @@ func runClientsize(args []string, stdout, stderr io.Writer) int {
 
 // measureCapture measures data, a JSON array of tool objects that a client sent to
 // the model. Each size is the byte length in compact form, as toolsize counts its
-// drafts. An LBA tool is one whose name starts with prefix. The LBA part is the
-// array of the LBA tools in list order, and it has no bytes when it has no tool,
-// because then the model gets no LBA text.
+// drafts, because a capture is written again by the client or by jq and is not the
+// bytes on the wire. An LBA tool is one whose name starts with prefix; prefix is
+// never empty, so a tool with no name is never one. The LBA part is the array of the
+// LBA tools in list order, and it has no bytes when it has no tool, because then the
+// model gets no LBA text.
 func measureCapture(data []byte, prefix string) (capture, error) {
 	all, err := compactSize(data)
 	if err != nil {
@@ -59,25 +59,22 @@ func measureCapture(data []byte, prefix string) (capture, error) {
 	if json.Unmarshal(data, &raws) != nil || raws == nil {
 		return capture{}, errors.New("the tool list is not a JSON array")
 	}
-	c := capture{allSize: all}
+	c := capture{all: projection{label: "all", tools: len(raws), size: all}, lba: projection{label: "lba"}}
 	for i, raw := range raws {
 		var object map[string]json.RawMessage
 		if json.Unmarshal(raw, &object) != nil || object == nil {
 			return capture{}, fmt.Errorf("tool %d is not a JSON object", i+1)
 		}
-		size, err := compactSize(raw)
-		if err != nil {
-			return capture{}, fmt.Errorf("tool %d: %w", i+1, err)
-		}
+		size, _ := compactSize(raw) // raw is an element of an array that is valid JSON.
 		name := toolName(object)
 		c.tools = append(c.tools, toolEntry{name, size})
 		if strings.HasPrefix(name, prefix) {
-			c.lbaTools++
-			c.lbaSize += size
+			c.lba.tools++
+			c.lba.size += size
 		}
 	}
-	if c.lbaTools > 0 {
-		c.lbaSize += 2 + c.lbaTools - 1 // The brackets, and a comma between two tools.
+	if c.lba.tools > 0 {
+		c.lba.size += 2 + c.lba.tools - 1 // The brackets, and a comma between two tools.
 	}
 	return c, nil
 }
@@ -91,9 +88,7 @@ func toolName(object map[string]json.RawMessage) string {
 		return name
 	}
 	var function map[string]json.RawMessage
-	if json.Unmarshal(object["function"], &function) != nil {
-		return ""
-	}
+	_ = json.Unmarshal(object["function"], &function) // A function that is no object gives "" below.
 	return stringValue(function, "name")
 }
 
@@ -106,6 +101,9 @@ func stringValue(object map[string]json.RawMessage, key string) string {
 	return value
 }
 
+// oddRune reports a rune that would split a report line or not show in it.
+func oddRune(r rune) bool { return r == ' ' || !unicode.IsPrint(r) }
+
 // writeCapture writes the report of c. A list over the budget is a report, not a
 // failure.
 func writeCapture(w io.Writer, c capture) {
@@ -115,17 +113,14 @@ func writeCapture(w io.Writer, c capture) {
 		switch {
 		case name == "":
 			name = noName
-		case name == noName || strings.ContainsFunc(name, func(r rune) bool { return unicode.IsSpace(r) || !unicode.IsGraphic(r) }):
-			// A name that would split the line or read as no name is quoted.
+		case name == noName || strings.ContainsFunc(name, oddRune):
+			// Quoted, so that the line stays one line and does not read as no name.
 			name = strconv.Quote(name)
 		}
 		fmt.Fprintf(w, "tool %s bytes=%d tokens=%d\n", name, t.size, tokens(t.size))
 	}
-	for _, l := range []struct {
-		label       string
-		tools, size int
-	}{{"all", len(c.tools), c.allSize}, {"lba", c.lbaTools, c.lbaSize}} {
+	for _, p := range []projection{c.all, c.lba} {
 		fmt.Fprintf(w, "measured list=%s tools=%d bytes=%d tokens=%d over_budget=%t\n",
-			l.label, l.tools, l.size, tokens(l.size), overBudget(tokens(l.size)))
+			p.label, p.tools, p.size, p.tokens(), p.over())
 	}
 }
