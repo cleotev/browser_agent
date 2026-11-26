@@ -6,7 +6,7 @@ EXT_STAMP := extension/node_modules/.stamp
 .PHONY: build test vet gate-tools gate-awake gate-preflight gate-lba gate-run-tools \
 	acceptance-chrome acceptance-lifecycle investigate-tool investigate investigate-m2 toolsize \
 	acceptance-m2 acceptance-m2-lifecycle test-fast acceptance-m22 acceptance-m22-lifecycle \
-	investigate-m22 m3-base acceptance-m3-rows
+	investigate-m22 m3-base acceptance-m3-rows acceptance-m3-a
 
 # Each target installs through a sub-make and runs tsc, so two targets under -j
 # would empty node_modules and write dist/ under each other.
@@ -185,6 +185,18 @@ acceptance-m22-lifecycle: gate-awake gate-run-tools
 # The targets of G-A and G-B run it first.
 acceptance-m3-rows: gate-awake gate-preflight gate-run-tools
 	"$(GATE_BIN)/gaterun" run --table test/acceptance/m3/rows --step g1 --bin "$(GATE_BIN)" --record M3-rows.md --evidence m3-rows $(if $(filter 1,$(GATE_DRY_RUN)),--dry-run)
+
+# G-A of M3 (#357): clientrun runs T8 and then T9 through each cell of
+# test/acceptance/m3/cells.json, on a scratch Chrome. It starts real clients and
+# models, so it is not part of test. The rows of acceptance-m3-rows run first, so a
+# failed row stops it before a model run starts. Both grids always run, so a red T8
+# grid cannot hide T9. No line that holds both may name $(MAKE). The pass rule of the
+# step reads the list files and the records, not this exit code (test/acceptance/M3.md).
+acceptance-m3-a: gate-awake gate-preflight gate-run-tools acceptance-m3-rows
+	@rc=0; \
+	"$(GATE_BIN)/clientrun" grid --test T8 --bin "$(GATE_BIN)" $(if $(filter 1,$(GATE_DRY_RUN)),--dry-run) || rc=1; \
+	"$(GATE_BIN)/clientrun" grid --test T9 --bin "$(GATE_BIN)" $(if $(filter 1,$(GATE_DRY_RUN)),--dry-run) || rc=1; \
+	exit $$rc
 
 # No Chrome and no swiftc.
 toolsize: investigate-tool gate-lba

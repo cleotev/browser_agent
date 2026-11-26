@@ -39,6 +39,7 @@ make acceptance-m2-lifecycle   # G2 of M2.1, after G1: the rows of m2_lifecycle.
 make investigate-m22           # gate step INV of M2.2: the rows J1 to J12, on scratch Chromes
 make acceptance-m22            # G1 of M2.2: gaterun runs the g1 rows of test/acceptance/m22/rows/
 make acceptance-m22-lifecycle  # G2 of M2.2, after G1: the g2 rows of the same table
+make acceptance-m3-a           # G-A of M3: the rows of test/acceptance/m3/rows/, then the clientrun grids T8 and T9; record form test/acceptance/M3.md
 make toolsize                  # measures the tool lists, screenshots off and on; no Chrome and no swiftc
 ```
 
