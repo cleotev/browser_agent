@@ -706,27 +706,27 @@ test("#321 an onChanged that comes before the record of the default signal is th
   assert.deepEqual(downloadOps(env), ["pause"], "the event named the file, so no search");
 });
 
-test("#321 a new name builds the block of the prompt window again, so a press in the next PRESS_DELAY_MS does nothing", async (t) => {
+test("#373 a new name keeps the press delay of the block that shows: after a rename 300 ms after the open, a press at 600 ms answers the prompt", async (t) => {
   const env = await bootDownloads(t);
   await detached(env);
   const id = start(env, { url: ATTACHMENT_URL, finalUrl: ATTACHMENT_URL });
   await settle();
   assert.equal(downloadRecords(env)[0].surface, "window");
   const { doc } = await openPromptPage(env);
-  await tick(env, PRESS_DELAY_MS);
   assert.ok(textsOf(doc.body).includes("download"));
 
+  await tick(env, 300);
   env.chrome.downloads.name(id, REAL_PATH);
   await settle();
   assert.ok(textsOf(doc.body).includes(REAL_NAME));
   find(doc.body, "button", "Decline")?.click();
   await settle();
-  assert.deepEqual(env.chrome.downloads.calls("cancel"), [], "the press delay started again");
+  assert.deepEqual(env.chrome.downloads.calls("cancel"), [], "300 ms after the open is inside the delay");
 
-  await tick(env, PRESS_DELAY_MS);
+  await tick(env, 300);
   find(doc.body, "button", "Decline")?.click();
   await settle();
-  assert.deepEqual(env.chrome.downloads.calls("cancel"), [id]);
+  assert.deepEqual(env.chrome.downloads.calls("cancel"), [id], "600 ms after the open, 300 ms after the rename");
 });
 
 // --- R1: navigate and tab_open whose load becomes a download

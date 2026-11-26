@@ -8,7 +8,7 @@ import {
   renderTabPicker,
 } from "../dist/prompt_kinds_view.js";
 import { FIT_SETTLE_MS } from "../dist/prompt_size.js";
-import { ALERT_VIEWS, PROMPT_VIEWS, renderAlertRecord, renderPrompt } from "../dist/prompt_view.js";
+import { ALERT_VIEWS, PROMPT_VIEWS, promptPainter, renderAlertRecord, renderPrompt } from "../dist/prompt_view.js";
 import { PROTOCOL_VERSION } from "../dist/proto.js";
 import {
   bindPrompt,
@@ -331,6 +331,40 @@ const NOOP = { answer() {}, pick() {}, decline() {}, done() {}, clear() {} };
 // A stored record of `kind` on the window, with the fields of a site prompt by default.
 function kindRecord(kind: string, fields: object = {}) {
   return bindRecord({ id: `prompt-${kind}`, kind, key: `${kind}:x`, site: SITE, ...fields });
+}
+
+// #373: the press delay of a shown block holds across a new file name of its download record,
+// and starts again for each other change of the record or of its place (R8).
+const DOWNLOAD_SHOW = { client_name: "hermes", exited: false, host: SITE, file_name: "download" };
+const downloadShown = (show: object = {}, queue: object | null = null) => ({
+  record: kindRecord("download", { rules: ["download"], show: { ...DOWNLOAD_SHOW, ...show } }),
+  queue,
+});
+
+for (const [name, next, held] of [
+  ["a new file name keeps the press delay of the block that shows", downloadShown({ file_name: "report-blob.txt" }), true],
+  ["exited starts the press delay again", downloadShown({ exited: true }), false],
+  ["another place in the queue starts the press delay again", downloadShown({}, QUEUE), false],
+] as const) {
+  test(`promptPainter: ${name}`, async (t) => {
+    const { sent } = recordedPage(t);
+    const doc = new FakeDocument();
+    const area = doc.createElement("div");
+    const paint = promptPainter(doc, area);
+    paint(downloadShown());
+    t.mock.timers.tick(300);
+    paint(next);
+    t.mock.timers.tick(PRESS_DELAY_MS - 300);
+
+    button(area, "Allow download").click();
+    await flush();
+    assert.equal(sent.length, held ? 1 : 0, "a press 500 ms after the first block");
+    if (held) return;
+    t.mock.timers.tick(300);
+    button(area, "Allow download").click();
+    await flush();
+    assert.equal(sent.length, 1, "a press 500 ms after the new block");
+  });
 }
 
 const CASES: [string, object, (doc: FakeDocument, queue: object) => FakeElement][] = [
