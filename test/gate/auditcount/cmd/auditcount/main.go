@@ -44,13 +44,11 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	counts, err := auditcount.Count(f.Arg(0), *client)
-	if err == nil {
-		var out []byte
-		if out, err = proto.EncodeValue(counts); err == nil {
-			fmt.Fprintf(stdout, "%s\n", out)
-			return 0
-		}
+	if err != nil {
+		fmt.Fprintf(stderr, "auditcount: %v\n", err)
+		return 1
 	}
-	fmt.Fprintf(stderr, "auditcount: %v\n", err)
-	return 1
+	out, _ := proto.EncodeValue(counts) // Counts hold only ints, strings, and bools, so they always encode.
+	fmt.Fprintf(stdout, "%s\n", out)
+	return 0
 }

@@ -104,18 +104,18 @@ type T9 struct {
 
 // call is one start line, with its end line if the file has one.
 type call struct {
-	start    audit.Start
-	key      string // the tool and the canonical args: equal keys are the same in the log
-	args     any
-	startPos int // the place of the line among the lines that were read
-	end      *ended
+	start  audit.Start
+	key    string // the tool and the canonical args: equal keys are the same in the log
+	args   any
+	number int // the line number in the file, which orders the lines
+	end    *ended
 }
 
 // ended is one end line. call is nil for an orphan.
 type ended struct {
-	line audit.End
-	pos  int
-	call *call
+	line   audit.End
+	number int
+	call   *call
 }
 
 // Count reads one audit file. client, if not empty, keeps only the lines of that client.
@@ -130,35 +130,34 @@ func Count(path, client string) (Counts, error) {
 	var ends []*ended
 	waiting := map[string][]*call{} // the open calls of each id, in file order
 	clients := map[string]bool{}
-	pos, number := 0, 0
+	number := 0
 	for raw := range bytes.Lines(data) {
 		number++
-		line, err := decode(raw)
+		l, err := decode(raw)
 		if err != nil {
 			return Counts{}, fmt.Errorf("%s: line %d: %w", path, number, err)
 		}
-		head := line.head()
+		head := l.head()
 		if client != "" && head.Client != client {
 			continue
 		}
 		clients[head.Client] = true
-		switch l := line.(type) {
+		switch l := l.(type) {
 		case startLine:
-			c, err := newCall(l.Start, pos)
+			c, err := newCall(l.Start, number)
 			if err != nil {
 				return Counts{}, fmt.Errorf("%s: line %d: %w", path, number, err)
 			}
 			calls = append(calls, c)
 			waiting[head.ID] = append(waiting[head.ID], c)
 		case endLine:
-			e := &ended{line: l.End, pos: pos}
+			e := &ended{line: l.End, number: number}
 			if open := waiting[head.ID]; len(open) > 0 {
 				e.call, open[0].end = open[0], e
 				waiting[head.ID] = open[1:]
 			}
 			ends = append(ends, e)
 		}
-		pos++
 	}
 
 	counts := Counts{
@@ -231,8 +230,8 @@ func decode(raw []byte) (line, error) {
 // newCall returns the call of a start line, with its key: the tool and the args in the
 // canonical form of the daemon (canonicalArgs, internal/daemon/args.go), with sorted
 // keys and the text of each number. Absent args read as null.
-func newCall(start audit.Start, pos int) (*call, error) {
-	c := &call{start: start, startPos: pos}
+func newCall(start audit.Start, number int) (*call, error) {
+	c := &call{start: start, number: number}
 	if len(start.Args) > 0 {
 		dec := json.NewDecoder(bytes.NewReader(start.Args))
 		dec.UseNumber()
@@ -277,16 +276,16 @@ func countRuns(counts *Counts, calls []*call) {
 				j++
 			}
 			run := seq[i:j]
-			switch kind := judge(run); kind {
-			case runLoop:
+			switch loop, repeat := judge(run); {
+			case loop:
 				loops = append(loops, run)
-			case runRepeat:
+			case repeat:
 				counts.Repeats++
 			}
 			i = j
 		}
 	}
-	slices.SortFunc(loops, func(a, b []*call) int { return a[0].startPos - b[0].startPos })
+	slices.SortFunc(loops, func(a, b []*call) int { return a[0].number - b[0].number })
 	for _, run := range loops {
 		lr := LoopRun{Tool: run[0].start.Tool, N: len(run), FirstID: run[0].start.ID, Proven: proven(run)}
 		for _, c := range run {
@@ -300,36 +299,21 @@ func countRuns(counts *Counts, calls []*call) {
 	}
 }
 
-type runKind int
-
-const (
-	runOther runKind = iota
-	runLoop
-	runRepeat
-)
-
-// judge returns the kind of one same run. A loop run has inRow calls in sequence that
-// each failed, or one call with repeated_failure. A repeat run is no loop run and has
-// inRow calls in sequence that each passed. A run of wait_for with until user_done is
-// neither, with each code.
-func judge(run []*call) runKind {
+// judge reports whether one same run is a loop run or a repeat run. A loop run has
+// inRow calls in sequence that each failed, or one call with repeated_failure. A repeat
+// run is no loop run and has inRow calls in sequence that each passed. A run of
+// wait_for with until user_done is neither, with each code.
+func judge(run []*call) (loop, repeat bool) {
 	if isUserDone(run[0]) {
-		return runOther
+		return false, false
 	}
 	failed, passed := 0, 0
-	loop, repeat := false, false
 	for _, c := range run {
 		failed, passed = streak(failed, c.failed()), streak(passed, c.passed())
 		loop = loop || failed >= inRow || c.code() == codeRepeatedFailure
 		repeat = repeat || passed >= inRow
 	}
-	switch {
-	case loop:
-		return runLoop
-	case repeat:
-		return runRepeat
-	}
-	return runOther
+	return loop, repeat && !loop
 }
 
 // streak returns n+1 when ok holds, else 0.
@@ -352,10 +336,8 @@ func isUserDone(c *call) bool {
 // masked tool name (maskTool, internal/daemon/auditmask.go) hides which tool was
 // called, so two such calls with no args can differ in the daemon.
 func proven(run []*call) bool {
-	for _, c := range run {
-		if c.code() == codeRepeatedFailure {
-			return true
-		}
+	if slices.ContainsFunc(run, func(c *call) bool { return c.code() == codeRepeatedFailure }) {
+		return true
 	}
 	for _, c := range run {
 		if c.start.Truncated || (c.end != nil && c.end.line.Truncated) ||
@@ -409,7 +391,7 @@ func t9(calls []*call, ends []*ended) *T9 {
 	}
 	block.Signature = block.PriorBadArgs >= inRow
 
-	i := slices.IndexFunc(calls, func(c *call) bool { return c.start.Client == who && c.startPos > r.pos })
+	i := slices.IndexFunc(calls, func(c *call) bool { return c.start.Client == who && c.number > r.number })
 	if i < 0 {
 		return block
 	}
