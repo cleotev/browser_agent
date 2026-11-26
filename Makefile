@@ -94,6 +94,7 @@ gate-tools:
 	go build -tags lbatest -o "$(GATE_BIN)/scratch" ./test/gate/scratch/cmd/scratch
 	go build -tags lbatest -o "$(GATE_BIN)/gaterun" ./test/gate/gaterun
 	go build -tags lbatest -o "$(GATE_BIN)/auditcount" ./test/gate/auditcount/cmd/auditcount
+	go build -tags lbatest -o "$(GATE_BIN)/clientrun" ./test/gate/clientrun
 
 # Each live gate target holds the display awake until this make ends, so the screen does
 # not lock in the run (issue 91). A target runs its recipe once for each make, so one

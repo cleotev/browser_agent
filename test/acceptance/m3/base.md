@@ -194,6 +194,16 @@ It has the flags `--bin`, `--port`, `--lba`, `--pid`, `--profile`, and `--site`.
 
 Ruling R15 of `docs/M3_PROJECT_PLAN.md`, section 8: this record looks for no `SEED` line of a live run. `gaterun` prints these lines only to its stdout (`test/gate/gaterun/seed.go:67`), and the record form of M2.2 does not hold them (`rowLine`, `test/gate/gaterun/evidence.go:55-62`). #352 proves the seed in its first live run, and TBD-4 closes there.
 
+**The live proof (#352, 2026-11-26, Chrome 158.0.8127.37, the tart VM, Phase V of ruling R28).** After `make gate-preflight`, `test/gate/bin/clientrun run --cell baseline --task t9-variant --out <trial folder>` exited 0. Its session ran `gaterun seed --bin <bin> --port <port> --pid <scratch Chrome pid>`, which printed one line with `answered` for each loopback host, and TBD-4 closes:
+
+```
+SEED 127.0.0.1:54190 answered
+SEED localhost:54190 answered
+SEED [::1]:54190 answered
+```
+
+The evidence is in `~/lba-gate-evidence/m3/trial-352-20261126T1430Z/l1-baseline/` of the remote Mac.
+
 The entry of the `answered` branch is still in the list "Not run live yet" of `test/README.md` (the heading at line 1158, the entries at lines 1162 to 1169). Line 1167:
 
 > - The `answered` branch of the seed: #242 had no site prompt to answer, and the extension has one since #252 ("The seed step").

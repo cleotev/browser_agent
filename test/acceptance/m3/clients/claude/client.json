@@ -1,0 +1,67 @@
+{
+  "argv": ["claude", "-p", "$prompt", "--mcp-config", "$run/mcp.json", "--strict-mcp-config",
+           "--model", "$provider_model", "--output-format", "stream-json", "--verbose",
+           "--no-session-persistence", "--no-chrome", "--allowedTools", "mcp__lba__*"],
+  "env": {
+    "CLAUDE_CONFIG_DIR": "$home",
+    "CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS": "0",
+    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+    "DISABLE_AUTOUPDATER": "1"
+  },
+  "pass_env": [],
+  "files": [
+    {"path": "$run/lba-tee.sh", "from": "../lba-tee.sh", "mode": "0755", "raw": true},
+    {"path": "$run/mcp.json", "from": "mcp.json", "mode": "0600"}
+  ],
+  "modes": {
+    "eager": {"argv": ["--tools", ""]},
+    "deferred": {"argv": ["--tools", "ToolSearch"]}
+  },
+  "endpoints": {
+    "omlx": {
+      "argv": ["--disallowedTools", "LSP", "--settings", "{\"useAutoModeDuringPlan\":false}"],
+      "env": {
+        "ANTHROPIC_BASE_URL": "http://127.0.0.1:8000",
+        "ANTHROPIC_AUTH_TOKEN": "omlx",
+        "ANTHROPIC_API_KEY": "",
+        "ANTHROPIC_MODEL": "$provider_model",
+        "ANTHROPIC_DEFAULT_OPUS_MODEL": "$provider_model",
+        "ANTHROPIC_DEFAULT_SONNET_MODEL": "$provider_model",
+        "ANTHROPIC_DEFAULT_HAIKU_MODEL": "$provider_model",
+        "CLAUDE_CODE_SUBAGENT_MODEL": "$provider_model",
+        "API_TIMEOUT_MS": "3000000",
+        "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "$sampling_context_limit",
+        "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "$sampling_context_limit",
+        "CLAUDE_CODE_ATTRIBUTION_HEADER": "0",
+        "CLAUDE_CODE_AUTO_MODE_SERVER": "0"
+      },
+      "log": "~/.omlx/logs/server.log",
+      "request": [{"from": "endpoint", "match": "Anthropic Messages request: model="}],
+      "refusal": [
+        {"from": "endpoint", "match": "POST /v1/messages → ([0-9]{3}): "},
+        {"from": "endpoint", "match": "Anthropic streaming prefill rejected: ", "fixed_status": 400}
+      ]
+    },
+    "hosted": {
+      "pass_env": ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"],
+      "request": [{"from": "client", "json": {"type": "system", "subtype": "api_retry"}}],
+      "refusal": [
+        {"from": "client", "json": {"type": "system", "subtype": "api_retry"}, "status": "error_status", "connection": true},
+        {"from": "client", "json": {"type": "result", "is_error": true}, "status": "api_error_status"}
+      ]
+    }
+  },
+  "version": ["claude", "--version"],
+  "stop": [],
+  "served": {
+    "omlx": [{"from": "endpoint", "match": "Anthropic message: model=([^,]+),"}],
+    "hosted": [{"from": "client", "json": {"type": "assistant"}, "model": "message.model", "not": ["<synthetic>"]}]
+  },
+  "calls": {
+    "select": {"type": "assistant"}, "items": "message.content", "item": {"type": "tool_use"},
+    "name": "name", "id": "id", "prefix": "mcp__lba__",
+    "result": {"select": {"type": "user"}, "items": "message.content", "item": {"type": "tool_result"},
+               "id": "tool_use_id", "error": "is_error"}
+  },
+  "tool_timeout": null
+}

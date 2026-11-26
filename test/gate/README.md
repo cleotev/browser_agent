@@ -14,6 +14,7 @@ These tools let a gate subagent drive a real scratch Chrome and its native windo
 | `test/gate/gaterun` | The `gaterun` program, the runner of the M2.2 gate table (#242). Tag `lbatest`. It runs the rows of `test/acceptance/m22/rows/`, and of `test/acceptance/m3/rows/` (#350), on scratch Chromes, through `scratch`, `uidrive`, `lba`, and `server`. See [`gaterun`](#gaterun). `test/README.md` has the form of the table. |
 | `test/gate/m3base` | The `m3base` program, the base check of M3 (#347). Tag `lbatest`. `make m3-base` builds it with `lba`, `probe`, `investigate`, and `gaterun`, and runs it. It starts no Chrome and needs no `swiftc`. `test/README.md` has its lines. |
 | `test/gate/auditcount` | Library, tag `lbatest`. The counter of M3 (#351): `Count` reads one audit file and gives the calls, the loops, the bad arguments, the `repeated_failure` count, the count for each tool, and the T9 block. `test/gate/auditcount/cmd/auditcount` is the `auditcount` program, which `make gate-tools` builds. It starts no Chrome. `test/README.md` has its keys and rules. |
+| `test/gate/clientrun` | The `clientrun` program, the runner of M3 (#352). Tag `lbatest`. `make gate-tools` builds it. It starts one real client (Hermes, Claude Code, or the scripted probe of the baseline) on a scratch Chrome through `scratch`, `lba register`, `server`, `probe`, `uidrive`, and `gaterun seed`, gives it one task, and writes one record. See [The output files of `clientrun`](#the-output-files-of-clientrun). `test/README.md`, "`test/gate/clientrun`", has the tables, the templates, the record, the list file, and the lines. |
 | `test/gate/tap/gate_tap.js` | The tap, a recorder that a gate adds to a scratch copy of the extension. G3 of M1 uses it, and `gaterun` uses it for a row with `tap: true`. See "The tap" in [The G3 script](#the-g3-script). `tap_test.go` runs it under `node` with a fake `chrome`. |
 | `test/gate/awake.sh` | Holds the display awake while one pid lives. `make` runs it for each live gate target. See [Display hold](#display-hold). |
 | `test/gate/static_test.go` | Static checks of the tree and the release binary. |
@@ -24,7 +25,7 @@ A build with no tag holds none of this.
 ## Build
 
 ```sh
-make gate-tools       # builds uidrive, scratch, gaterun, and auditcount
+make gate-tools       # builds uidrive, scratch, gaterun, auditcount, and clientrun
 make gate-preflight   # the same, then scratch preflight
 ```
 
@@ -705,7 +706,7 @@ The verb needs `LBA_TEST_CHROME_HOME` and `LBA_TEST_ROOT` of a prepared home, an
 | `NOTE seed: uses Chrome <pid>` | With `--pid`. |
 | `NOTE seed: started scratch Chrome <pid>` | With no `--pid`, after `scratch start`. |
 | `SEED <label> answered` | The prompt showed, and the verb answered "Always allow". `<label>` is `<host>:<port>` for a loopback host, and the host of the URL for a `--site`. |
-| `SEED <label> no prompt` | The `tab_open` returned with no prompt: the site already has a saved answer, as at a second seed of a home. Since #252 the first seed of a home is expected to give `answered` for each target, because each target is a site with no saved answer (inferred from `seed.go` and the site prompt of #252, not tested live: no live seed since #252 is recorded). |
+| `SEED <label> no prompt` | The `tab_open` returned with no prompt: the site already has a saved answer, as at a second seed of a home. Since #252 the first seed of a home gives `answered` for each target, because each target is a site with no saved answer. **Shown by a live run (2026-11-26, Chrome 158.0.8127.37, the tart VM, #352):** in the session of `clientrun run --cell baseline --task t9-variant`, the verb printed `SEED 127.0.0.1:<port> answered`, `SEED localhost:<port> answered`, and `SEED [::1]:<port> answered` (TBD-4 of the M3 plan). |
 | `NOTE seed: stopped scratch Chrome <pid>` | With no `--pid`, after `scratch stop`. |
 | `FAIL seed: <reason>` | One line, and exit 1. With no prepared home the reason is `run eval "$(scratch prepare)" first`. |
 
@@ -756,6 +757,21 @@ A `gaterun run` with a Chrome row writes to `LBA_GATE_OUT`, which its `scratch p
 | `$LBA_GATE_OUT/server.log` | The log of the page server, and of the second server of a row with a `$fresh` host. |
 
 `test/README.md` lists each file of a row folder.
+
+### The output files of `clientrun`
+
+A `clientrun run` or `grid` writes to `LBA_GATE_OUT`, which its `scratch prepare` sets or keeps (`--out`). It must be outside the repository. A call with the cells of `chrome: false` takes `LBA_GATE_OUT` and `LBA_TEST_ROOT` of the environment.
+
+| Path | What it is |
+|---|---|
+| `$LBA_GATE_OUT/m3/<run_id>/` | One run: `record.json`, `client.log`, `endpoint.log`, `server.log`, `audit.jsonl`, `lba-out.jsonl`, `window.ax`, `stop.log`, the files of the template, `home/` (the client home), and `work/` (the working directory). |
+| `$LBA_GATE_OUT/m3/grid-<UTC>-<test>.json` | The list file of one grid, and the source of each gate step. |
+| `$LBA_GATE_OUT/m3/session.json` | The state of the live session, for the signal handler and `clientrun clean`. |
+| `$LBA_GATE_OUT/m3/setup-audit.jsonl` | The audit lines of the session steps: the ready loops, the pairing, the seed, and each restart of Chrome. |
+| `$LBA_GATE_OUT/m3/server.log`, `server.err` | The log of the test server of the session, and its stderr. |
+| `$LBA_GATE_OUT/m3/clientrun.log` | Each `scratch`, `probe`, `uidrive`, and `gaterun seed` call of the session. |
+| `$LBA_GATE_OUT/m3/ext` | The copy of the extension that the home loads. |
+| `$LBA_GATE_OUT/gaterun-seed.log`, `gaterun-seed.err` | The files of `gaterun seed`. |
 
 ## A tagged `lba`
 
