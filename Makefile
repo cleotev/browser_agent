@@ -6,7 +6,7 @@ EXT_STAMP := extension/node_modules/.stamp
 .PHONY: build test vet gate-tools gate-awake gate-preflight gate-lba gate-run-tools \
 	acceptance-chrome acceptance-lifecycle investigate-tool investigate investigate-m2 toolsize \
 	acceptance-m2 acceptance-m2-lifecycle test-fast acceptance-m22 acceptance-m22-lifecycle \
-	investigate-m22 m3-base
+	investigate-m22 m3-base acceptance-m3-rows
 
 # Each target installs through a sub-make and runs tsc, so two targets under -j
 # would empty node_modules and write dist/ under each other.
@@ -177,6 +177,12 @@ acceptance-m22: gate-awake gate-preflight gate-run-tools
 # Chromes, so it is not part of test.
 acceptance-m22-lifecycle: gate-awake gate-run-tools
 	"$(GATE_BIN)/gaterun" run --table test/acceptance/m22/rows --step g2 --bin "$(GATE_BIN)" $(if $(filter 1,$(GATE_DRY_RUN)),--dry-run)
+
+# The rows of M3 with no model (the reference rows of T8, the baseline rows of T23 and
+# of the harder set, and the value rows), on scratch Chromes. It is not part of test.
+# The targets of G-A and G-B run it first.
+acceptance-m3-rows: gate-awake gate-preflight gate-run-tools
+	"$(GATE_BIN)/gaterun" run --table test/acceptance/m3/rows --step g1 --bin "$(GATE_BIN)" --record M3-rows.md --evidence m3-rows $(if $(filter 1,$(GATE_DRY_RUN)),--dry-run)
 
 # No Chrome and no swiftc.
 toolsize: investigate-tool gate-lba

@@ -644,10 +644,11 @@ make acceptance-m22                            # G1 of M2.2: gate-awake, gate-pr
 make acceptance-m22-lifecycle                  # G2 of M2.2, after G1: gate-awake, gate-run-tools, then the rows of step g2
 GATE_DRY_RUN=1 make acceptance-m22             # a dry preflight, then gaterun run --dry-run
 GATE_DRY_RUN=1 make acceptance-m22-lifecycle   # gaterun run --dry-run
+make acceptance-m3-rows                        # the rows of M3 with no model: as acceptance-m22, on test/acceptance/m3/rows, with --record M3-rows.md --evidence m3-rows
 ```
 
 ```
-gaterun run  --table <folder> --step g1|g2 [--bin <dir>] [--dry-run]
+gaterun run  --table <folder> --step g1|g2 [--bin <dir>] [--record <file name>] [--evidence <folder name>] [--dry-run]
 gaterun seed --bin <dir> --port <n> [--lba <path>] [--pid <chrome pid>] [--profile <name>] [--site <url>]... [--dry-run]
 ```
 
@@ -740,6 +741,8 @@ Such a row that names a host of the page server gets `then the row: start, pair,
 ### The output files
 
 A `gaterun run` with a Chrome row writes to `LBA_GATE_OUT`, which its `scratch prepare` sets or keeps. It must be outside the repository. A run with no Chrome row uses `LBA_GATE_OUT` when it is set, and else a new temporary folder.
+
+`--record` and `--evidence` of `gaterun run` set the names `M2.2.md` and `m22` in this table. `make acceptance-m3-rows` gives `M3-rows.md` and `m3-rows`.
 
 | Path | What it is |
 |---|---|

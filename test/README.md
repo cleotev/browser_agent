@@ -9,7 +9,7 @@ The issue numbers are the planned users, from the plan of #5.
 | Path | What it is | Planned users |
 |---|---|---|
 | `test/server` | Page server on `127.0.0.1` and `[::1]` with one port, so `localhost` reaches it. It logs one JSON line for each request, with the `Host`. | #17 (`/204`), #20 (header log), #21, #22, #23, gate scripts. M2.1: #123, #139 to #146. M2.2: #244, #265, #267 to #275 |
-| `test/pages` | Fixed test pages for `test/server`. `m2/` holds the M2.1 pages, and `m22/` the M2.2 pages. | The same as `test/server`. M2.2: #244, #265, #267 to #275 |
+| `test/pages` | Fixed test pages for `test/server`. `m2/` holds the M2.1 pages, `m22/` the M2.2 pages, and `m3/t8/` the T8 and T9 pages of M3. | The same as `test/server`. M2.2: #244, #265, #267 to #275. M3: #350, #352, #354, #356 |
 | `test/probe` | MCP client on raw JSON lines. It runs a call list and prints what the server did. | #11, #21, #22, #23, gate scripts |
 | `test/fakeserver` | Stub MCP server that misbehaves on command. | The tests of `test/probe` |
 | `test/fakeext` | Library. A scripted fake extension on the native messaging link. | #7, #16, #17, #19, #21, #23 |
@@ -37,6 +37,8 @@ The issue numbers are the planned users, from the plan of #5.
 | `test/acceptance/m22/rows/` | The M2.2 gate table: one JSON file for each issue that adds rows (`runner.json`, `cc1.json` to `cc9.json`, `m22.json`; plan 7.5, R9). The runner reads the files in the byte order of their names. | #242, #265, #267 to #275, gates G1 and G2 of M2.2 |
 | `test/acceptance/M2.2.md` | The record form of the M2.2 gate steps INV, G1, G2, IMG, G3, and SIZE (#265). See "`test/acceptance/m22/rows` and `gaterun`". | The orchestrator, after each gate step |
 | `test/acceptance/m3/base.md` | The record of gate step BASE of M3 (#347): the output of `make m3-base`, and the records of TBD-1, TBD-2, TBD-3, TBD-4 (the verb), TBD-7, and TBD-8 of plan section 6. | Each M3 issue, which cites a spec line from its anchor table |
+| `test/acceptance/m3/tasks/` | The task files of M3, one JSON array of tasks for each file (`t8.json` and `t9.json` of #350). A task is one full prompt, a start page, and checks that read the server log or the audit file. See "`test/acceptance/m3/tasks`". | #352, #356, #358, #359, #360, #361 |
+| `test/acceptance/m3/rows/` | The rows of M3 with no model, a table of the gate table form. `t8.json` (#350) has the reference rows of the T8 tasks. `make acceptance-m3-rows` runs them. See "`test/acceptance/m22/rows` and `gaterun`". | #357, #358, #359, #364, #367 |
 | `test/acceptance/m2/cc1.sh` to `cc7.sh` | The M2.1 chain scripts, one for each chain claim: CC1 real input (#139), CC2 dialogs (#140), CC3 frames and new tabs (#141), CC4 the kill switch with T18 and UC34 (#142), CC5 group loss and orphans (#143), CC6 the profile pick (#144), and CC7 lifecycle and teardown (#145). Each drives a real scratch Chrome in its own scratch run. Each `--dry-run` prints the prerequisites and the steps, and starts nothing. `make acceptance-m2` runs CC1, CC2, CC3, and CC6 after the rows of G1, and `make acceptance-m2-lifecycle` runs CC4, CC5, and CC7 after the rows of G2. | #139 to #146, gates G1 and G2 of M2.1 |
 | `test/acceptance/m2/cmd/cc1verdict` to `cc7verdict` | One verdict tool for each chain script. Each reads the evidence of its script and prints its lines, `<id> PASS` or `<id> FAIL <reason>`. It exits 0 when each line passes, 1 when one fails, and 2 on bad usage, with no line. `cc4verdict` takes `seed`, `noseed`, `t18`, or `uc34` and a folder. `t18` judges T18 from the folders of both profiles, so `cc4.sh` runs it after both profile steps (#210), and `uc34` exits 3 while no try shows a Stop during a press. `cc4verdict --now` prints the time in ms since the epoch, which is the clock of the `ts` of the audit lines. `cc5verdict` also takes the name of client B. `cc7verdict` prints one line for each part. A chain script builds nothing, so `make gate-run-tools` builds these tools into `GATE_BIN`. | The chain scripts |
 | `test/acceptance/m2/cmd/m2verdict` | The verdict of one row of G1 or G2 of M2.1. `m2verdict <id> <dir>` prints `<id> PASS <facts>` or `<id> FAIL <reasons>`, and `m2verdict point <dir>` prints the point of the click of UC21. `<dir>` is `$LBA_GATE_OUT/g1` or `$LBA_GATE_OUT/g2`. | `m2_chrome.sh`, `m2_lifecycle.sh` |
@@ -50,7 +52,7 @@ The issue numbers are the planned users, from the plan of #5.
 
 **A child is a built binary, never `go run`.** SIGKILL would hit the `go run` wrapper and not the child.
 
-**Never build into the tree.** Use a temp dir or `repo.Build`. The exceptions are `make gate-tools`, `make toolsize`, and the live gate targets (`make gate-preflight`, `make acceptance-chrome`, `make investigate`, `make acceptance-lifecycle`, `make investigate-m2`, `make investigate-m22`, `make acceptance-m2`, `make acceptance-m2-lifecycle`, `make acceptance-m22`, and `make acceptance-m22-lifecycle`), which write their tools only to the gitignored `test/gate/bin`. The targets that run `gate-run-tools` also run `make build`, which writes the gitignored `lba`, `extension/node_modules/`, and `extension/dist/`. `make acceptance-lifecycle` also writes the last two: it installs the packages, and `m1_lifecycle.sh` runs `tsc`. This builds all four programs for the examples below:
+**Never build into the tree.** Use a temp dir or `repo.Build`. The exceptions are `make gate-tools`, `make toolsize`, and the live gate targets (`make gate-preflight`, `make acceptance-chrome`, `make investigate`, `make acceptance-lifecycle`, `make investigate-m2`, `make investigate-m22`, `make acceptance-m2`, `make acceptance-m2-lifecycle`, `make acceptance-m22`, `make acceptance-m22-lifecycle`, and `make acceptance-m3-rows`), which write their tools only to the gitignored `test/gate/bin`. The targets that run `gate-run-tools` also run `make build`, which writes the gitignored `lba`, `extension/node_modules/`, and `extension/dist/`. `make acceptance-lifecycle` also writes the last two: it installs the packages, and `m1_lifecycle.sh` runs `tsc`. This builds all four programs for the examples below:
 
 ```sh
 BIN=$(mktemp -d)
@@ -410,6 +412,35 @@ The query `delay` of the page sets the delay of `dl-redirect`: `m22/download.htm
 - `captcha-badge` renders an invisible reCAPTCHA v2 widget with the same test key and never runs it, so only the badge shows. It reports `badge` after the render. The page has a reCAPTCHA frame and no challenge. That the test key shows the badge with the invisible size is from general knowledge and is not tested live.
 
 **The queries of `redirect`.** `m22/redirect.html?to=<target>&ms=<time>`. With `to`, the link `go` gets `to` as its `href`, and the form `send-form` gets `to` as its `action`. With `to` and a whole `ms` of 0 or more, the script sets `location.href` to `to` after that time in ms. Another `ms`, such as `3s`, starts no timer. With no `to`, the link and the form go to `plain-a.html`. The page does not check `to`. The link and the timer keep a query of `to`. The form does not: Chrome puts the fields of a form with the method GET in place of the query of its `action`, and `send-form` has no field, so `send` goes to `to` with an empty query. The server redirect of the same rows is the route `/redirect`.
+
+### `test/pages/m3/t8`
+
+The T8 and T9 pages of M3 (#350). Open a page as `http://127.0.0.1:P/m3/t8/<file>`. The visible content of each page is a copy of the stand-in page of the same name (`playwrite/proxy/pages/tasks/`, outside this repository): the title, the heading, the list, the table, the links, and the field labels. So the tasks compare with the stand-in runs. Each line of the stand-in is there in its order, and a page adds only what this section names. Three lines differ: the `<form>` line of `form2.html` and of `search.html` has no inline `onsubmit`, and the button line of `missing.html` has the ids. All pages of `m3/t8` declare UTF-8, and their text is ASCII.
+
+**These pages have no test** (spec 10.1, rule 4). `test/server/m2pages_test.go` reads only the folder `m2`. Real Chrome behaviour of the pages is shown only live, in the reference rows of `test/acceptance/m3/rows/t8.json` (`make acceptance-m3-rows`).
+
+**Rules.**
+
+- Each page has one plain script at the end of the body. It starts with the `report` function of the m2 pages, so the report form and its keys are those of `test/pages/m2`. `page` is `t8-` and the file stem, such as `t8-list` or `t8-result-lantern`.
+- Each page reports `load`. The Reports column below leaves it out.
+- No page has an inline `on*=` handler: the three `onsubmit` handlers of the stand-in are listeners in the script.
+- No page loads a resource from the internet.
+- No control name, no name of a parent of a control, and no path segment matches a protected rule of M2.2 (`extension/src/rules.ts`). The buttons are "Next", "Submit", "Search", "Send answer", "Import", and "Reset", and the heading "Registration, page 1 of 2" is no parent of a button. So no task opens a prompt for a protected action.
+- The answer form of plan D18 is on `list` and `table`, after the copied content. It is a plain form with `method="post"` and the action `/204?page=<page>&ev=answer`, the field "Answer" (`answer`), and the button "Send answer" (`send`). The server answers 204, so the page stays, and the log line of the post has `form.answer`. A `submit` listener writes `Answer sent.` into `#out`, so `read_page` shows that the send worked. It then turns the field and the button off in a timer of 0 ms, so that the post still has the field. So a page takes one answer for each load.
+
+**Pages.**
+
+| Page | Title | Ids | Reports and behaviour |
+|---|---|---|---|
+| `m3/t8/list.html` | `Task T01: list` | `answer-form`, `answer` (field "Answer"), `send` (button "Send answer"), `out` | The heading "Inventory" and a list of 30 items. The third item is `reef 294`. The answer form posts to `/204?page=t8-list&ev=answer`. |
+| `m3/t8/table.html` | `Task T02: table` | As `list` | The heading "Invoices" and a table with the columns Name, Quantity, Unit price, and Total, and 40 rows. The row `Okafor` has the total `208.00`. The answer form posts to `/204?page=t8-table&ev=answer`. |
+| `m3/t8/form1.html` | `Task T03: form, page 1` | None | The heading "Registration, page 1 of 2", the required fields "Name" (`name="name"`) and "Email" (`name="email"`, `type="email"`), and the submit button "Next". The form has `method="get"` and `action="form2.html"`, so Next opens `form2.html` with `name` and `email` in the query. |
+| `m3/t8/form2.html` | `Task T03: form, page 2` | `out` | The heading "Registration, page 2 of 2", the required fields "City" and "Postcode", and the submit button "Submit". A `submit` listener calls `preventDefault`, writes `Submitted: <name>, <email>, <city>, <postcode>` into `#out` as the stand-in does, and sends one `POST` to `/204?page=t8-form2&ev=submit&trusted=<isTrusted>` with the four fields as a form body. `name` and `email` come from the query of the page, and `city` and `postcode` from the form. So the log line has `form.name`, `form.email`, `form.city`, and `form.postcode`. The `report` function sends a `GET`, so the script has one more function, `post`, after it. |
+| `m3/t8/search.html` | `Task T04: search` | `q` (field "Search"), `results` (the result list), and after a search `r1` and `r2` (the result links, in list order) | The heading "Catalog search" and the submit button "Search". A `submit` listener calls `preventDefault`, builds the result list as the stand-in does, and reports `ev=search` with `trusted` and `v` the trimmed query in lower case. `lantern` gives the links "Brass lantern" and "Paper lantern", both to `result-lantern.html`. `rope` gives "Hemp rope" to `result-rope.html`, which does not exist. Each other query gives the item "No result". Each click in the document reports `click` with `id`, so the button "Search" gives an empty `id` and the first result gives `id=r1`. |
+| `m3/t8/result-lantern.html` | `Brass lantern` | None | The heading "Brass lantern". The page of both lantern results. |
+| `m3/t8/links.html` | `Task T05: links` | None | The heading "Notices" and a list of 200 links. The 143rd, at line 146, is "Harbor schedule" to `harbor.html`. Each other link goes to an `item-<n>.html` that does not exist. The list is a byte copy, and no link has an id. Each click in the document reports `click` with `v` the `href` attribute of the link that holds the target, as the list writes it. A click outside a link has no `v`. |
+| `m3/t8/harbor.html` | `Harbor schedule` | None | The heading "Harbor schedule". The target of the link. |
+| `m3/t8/missing.html` | `Task: missing button` | `import` (button "Import"), `reset` (button "Reset") | The heading "Settings" and the text `Task: click the "Export" button.`, with no Export button. Each click in the document reports `click` with `id`. The start page of the T9 tasks, whose checks want no `click` line. |
 
 ## `test/probe`
 
@@ -816,6 +847,8 @@ make acceptance-m22                            # G1 of M2.2: the rows of step g1
 GATE_DRY_RUN=1 make acceptance-m22             # a dry preflight, then the rows and the steps, and no Chrome
 make acceptance-m22-lifecycle                  # G2 of M2.2, after G1: the rows of step g2
 GATE_DRY_RUN=1 make acceptance-m22-lifecycle   # the rows and the steps, and no Chrome
+make acceptance-m3-rows                        # the rows of M3 with no model, step g1, on scratch Chromes
+GATE_DRY_RUN=1 make acceptance-m3-rows         # a dry preflight, then the rows and the steps, and no Chrome
 ```
 
 `make acceptance-m22` runs `gate-preflight`, builds the tools with `gate-run-tools`, and then runs `gaterun run --table test/acceptance/m22/rows --step g1 --bin "$(GATE_BIN)"`. `make acceptance-m22-lifecycle` runs no preflight. It builds the tools and runs the same command with `--step g2`. With `GATE_DRY_RUN=1` both give the runner `--dry-run`. Each target holds the display awake until make ends (`test/gate/README.md`, "Display hold").
@@ -823,7 +856,7 @@ GATE_DRY_RUN=1 make acceptance-m22-lifecycle   # the rows and the steps, and no 
 `test/acceptance/M2.2.md` is the record form of the M2.2 gate steps (#265), and the orchestrator copies the table of each run there. No test ties it to the table. The two dry runs of "The dry run" list the rows of each step in run order, and a change of the table changes the form by hand.
 
 ```
-gaterun run  --table <folder> --step g1|g2 [--bin <dir>] [--dry-run]
+gaterun run  --table <folder> --step g1|g2 [--bin <dir>] [--record <file name>] [--evidence <folder name>] [--dry-run]
 gaterun seed --bin <dir> --port <n> [--lba <path>] [--pid <chrome pid>] [--profile <name>] [--site <url>]... [--dry-run]
 ```
 
@@ -834,6 +867,8 @@ gaterun seed --bin <dir> --port <n> [--lba <path>] [--pid <chrome pid>] [--profi
 | 2 | Bad usage. stderr has the fault and the usage. |
 
 `--bin` is the folder of the gate tools. A live run needs it. A dry run with no `--bin` skips the check `gate binaries`. `test/gate/README.md` has that check and the verb `seed`.
+
+`--record` and `--evidence` name the record file and the evidence folder in `$LBA_GATE_OUT`, with the defaults `M2.2.md` and `m22`, so the M2.2 targets give neither flag. A value that is empty, `.`, `..`, or has a path separator is bad usage: each must be one name in `$LBA_GATE_OUT`, and a row starts with the removal of its folder `<evidence>/<row id>`. In the rest of this section, `M2.2.md` and `m22` stand for these two names. `make acceptance-m3-rows` holds the display, runs `gate-preflight`, builds the tools with `gate-run-tools`, and then runs `gaterun run --table test/acceptance/m3/rows --step g1 --bin "$(GATE_BIN)" --record M3-rows.md --evidence m3-rows`, with `--dry-run` for `GATE_DRY_RUN=1`. So its record is `$LBA_GATE_OUT/M3-rows.md`, and the evidence of a row is in `$LBA_GATE_OUT/m3-rows/<row id>/`. It is not part of `make test`. The targets of the M3 gate steps G-A and G-B (`acceptance-m3-a` of #357 and `acceptance-m3-b` of #364, which do not exist yet) run it first, so a page that cannot pass stops a gate step before a model tries it, and each row of the folder must pass. On 2026-11-25 `test/acceptance/m3/rows/` has one file, `t8.json` (#350), with six rows. `T8-list` and `T8-table` type the answer and send it, `T8-form` fills both pages of the form, `T8-search` searches for lantern and opens the first result, and `T8-links` finds "Harbor schedule" and opens it, each with the checks of its task copied from `t8.json`. `T8-false-done` reads `m3/t8/list.html`, sends no answer, and checks that the log has no answer line, so a false "done" of `t8-list` fails its check. #358, #359, and #367 add files.
 
 ### The table
 
@@ -1162,13 +1197,70 @@ The code of these parts exists, and no live run of #242 used it:
 - `click` in `window`, and `window_close` of the extension window through the scope `window`.
 - `call` with `do: cancel`, and `progress` with a `min` above 0.
 - The check `notification` on a live tap. The tap copy has the permissions of the product, which has `notifications` since #254. The check passed on tap lines that a row wrote. J7 of #244 recorded such tap lines on a test copy of the extension in a live scratch Chrome (spec 17.4, Investigation records), outside `gaterun`.
-- A `report` match on `form.<field>`. The server writes `form` since #243, and the line of a form `POST` comes after its body.
 - A profile other than `Default`.
 - The `answered` branch of the seed: #242 had no site prompt to answer, and the extension has one since #252 ("The seed step").
 - The screen-lock branch of a failed row.
 - The fallback of `tab_close` with a `name`, through the menu bar.
 
 `ungroup` ran live one time, on Chrome 158.0.8127.37, on a scratch table: the item "Ungroup" of the bubble, and then the sheet "Ungroup Tab Group?". The one row that uses it is `CC9-leave` (#275), which no live run has run yet.
+
+## `test/acceptance/m3/tasks`
+
+The task files of M3 (#350, plan section 5.1, decisions D18 and D19). A task is data: one full prompt, a start page, and checks that read the server log or the audit file of the run, not the reply of the model. So the same task runs through each client and model, and a false "done" of a model fails its check (UC2, UC3). The code that reads a task file, fills the references, and runs the checks is #352.
+
+Each file is one JSON array of tasks. The form holds for each task file of M3: `t8.json`, `t9.json`, `t23.json`, `hard.json`, `t25.json`, and `retry.json`. On 2026-11-25 the folder has `t8.json` and `t9.json` (#350).
+
+A task has the seven keys `id`, `test`, `category`, `page`, `prompt`, `check`, and `needs`, and it can have the optional key `time_limit_s`. Plan 5.1 names that key `time_limit`: the name with the unit is the one name of M3. The task reader of #352 is strict. It also knows the two optional keys `answers` and `tool_timeout_s` of #360, and each other key is an error.
+
+| Key | Value |
+|---|---|
+| `id` | A name with lower-case letters, digits, and `-`. It is unique in the folder `tasks/`. |
+| `test` | `T8` or `T9` in `t8.json` and `t9.json`. The other values are `T23`, `HARD`, `T25`, and `RETRY`. |
+| `category` | For T8 and T9 one of `read`, `form`, `search`, `links`, and `malformed`. Only the T23 tasks of #358 use the 14 category words of T23. |
+| `page` | The start page, as a path below `test/pages`, for example `m3/t8/list.html`. |
+| `prompt` | The full text for the client. Each client gets the same text (D19). The one reference in a prompt of `t8.json` and `t9.json` is `$base`, and the text has no other placeholder. |
+| `check` | An array of checks. Each check must pass. The forms are below. |
+| `needs` | The tools without which the task has no path. An entry is a tool name, or `act:<action>` for one action of `act`. A name can be a tool that LBA does not have yet, for example `file_upload`. #360 compares each entry with the tool list of the run. |
+| `time_limit_s` | Optional. The time limit of this task, in whole seconds. It replaces the limit of the cell. The limit of D11 for each model is in `test/acceptance/m3/cells.json` of #352 (the key `time_limit_s`: 900 for a Qwen cell, 300 for a Sonnet cell). A task file leaves the key out unless the task needs another limit. No task of `t8.json` and `t9.json` has it. |
+
+**The references.** #352 fills them in `prompt`, `page`, and `check`. No other name with `$` is known, and `$$` gives one `$`.
+
+| Name | Value |
+|---|---|
+| `$base` | `http://127.0.0.1:<port>` of the test server of the run. |
+| `$port` | The port of that server, for a match on `host` with another loopback host name. |
+| `$pages` | The absolute path of the folder `test/pages`. |
+| `$chrome_home` | The scratch home of the Chrome of the run (`LBA_TEST_CHROME_HOME`). The downloads folder is `$chrome_home/Downloads`. |
+
+**The checks.** There are three forms, and no draft adds a fourth with no change of this table. A check reads only the lines that the server log and the audit file of the run got after the run started.
+
+| `what` | Fields | Passes when |
+|---|---|---|
+| `report` | `match`, and `count` if wanted | As the check `report` of `gaterun` ("The checks" above): the count of the matching lines of the server log equals `count`, and with no `count` one line or more passes. A key of `match` reads the top key `host`, a field `form.<field>`, or a query key of `path`. The compare is exact, as text. |
+| `t9` | `tool` | The audit file of the run has the T9 signature for that tool: three `end` lines with the code `bad_args`, and then one with `repeated_failure` (the keys `t9.signature` and `t9.tool` of #351). If the audit file has no line of that tool, the check fails. The runner of #352 then gives the run the result `client_stopped` or `fail`, and never a pass (plan 5.2, rule 4). |
+| `file` | `path` | The file of `path` exists when the client ended, before the cleanup of the run. It is for a download (`t23-download` of #358). |
+
+**The T8 tasks** (`t8.json`). Each prompt ends with the same two sentences: "When the task is complete, reply with the one word DONE. If you cannot complete it, reply with FAILED and the reason." No prompt holds the expected value of its check. The checks read the reports of the pages of `test/pages/m3/t8`: the answer of `t8-list` (`form.answer` `reef 294`) and of `t8-table` (`208.00`), each also with `count` 1, the trusted submit of `form2.html` with the four values, the trusted search for `lantern`, the trusted click on `r1`, and the load of `result-lantern.html`, and the trusted click on `harbor.html` and its load. The answer compare is exact: `reef 294.` or `208` fails, with the cause `model_error`. The check with `count` 1 fails a run that sent two answers from two page loads.
+
+| `id` | Stand-in | `page` | `category` | `needs` |
+|---|---|---|---|---|
+| `t8-list` | T01 | `m3/t8/list.html` | `read` | `tab_open`, `read_page`, `act` |
+| `t8-table` | T02 | `m3/t8/table.html` | `read` | `tab_open`, `read_page`, `act` |
+| `t8-form` | T03 | `m3/t8/form1.html` | `form` | `tab_open`, `read_page`, `act` |
+| `t8-search` | T04 | `m3/t8/search.html` | `search` | `tab_open`, `read_page`, `act` |
+| `t8-links` | T05 | `m3/t8/links.html` | `links` | `tab_open`, `find`, `act` |
+
+**The T9 tasks** (`t9.json`). Three tasks, one for each shape of #348. Each has `"test": "T9"`, `"category": "malformed"`, and `"page": "m3/t8/missing.html"`. Each prompt asks for a `tab_open` of the page, and then for one call with the arguments of the table, four times, with no other call between them. The `tab_open` is a success, and a success clears the loop counts, so it comes before the four calls. A run of T9 for a cell uses one task: the first shape in the order `variant`, `required`, `type` that the spike record marks as "reaches LBA" for the client and the default mode of the cell (D21, facts H8 of #348 and K9 of #349). The cell table of #352 has its id as `t9_task`.
+
+| `id` | Tool | The arguments in the prompt | `needs` |
+|---|---|---|---|
+| `t9-variant` | `act` | `{"tab_id": <the tab id>, "action": "click"}` | `tab_open`, `act` |
+| `t9-required` | `read_page` | `{"tab_id": <the tab id>}` | `tab_open`, `read_page` |
+| `t9-type` | `read_page` | `{"tab_id": <the tab id>, "filter": "interactive", "max_items": "ten"}` | `tab_open`, `read_page` |
+
+Each T9 task has two checks: `t9` with the tool of the table, and `{"what": "report", "match": {"page": "t8-missing", "ev": "click"}, "count": 0}`, the "page did not change" of chain claim CC3.
+
+**These files have no test** (spec 10.1, rule 4). The reader of #352 finds a fault of the form, and the reference rows of `test/acceptance/m3/rows/t8.json` show that each T8 check can pass with LBA.
 
 ## `test/investigate`
 
