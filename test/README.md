@@ -33,6 +33,7 @@ The issue numbers are the planned users, from the plan of #5.
 | `test/gate/keystub` | Stub extension that claims the stop key of LBA, for row UC40. | `test/acceptance/m2_lifecycle.sh` |
 | `test/gate/gaterun` | The runner of the M2.2 gate table, a Go command with the tag `lbatest`. `make gate-tools` builds it as `test/gate/bin/gaterun`. Its verbs are `run` and `seed`. See "`test/acceptance/m22/rows` and `gaterun`". | #242. Users: #264 (`gaterun seed` in the M1 and M2.1 gate scripts), gates G1 and G2 of M2.2 |
 | `test/gate/m3base` | The base check of M3 (#347, plan D27), a Go command with the tag `lbatest`. `make m3-base` builds it as `test/gate/bin/m3base` and runs it. It runs `investigate toolsize` and `gaterun` with no argument from `--bin`, and encodes one audit `end` line. It reads constants of the extension, the spec heading of section 17.4 and the spec anchors, `test/acceptance/M2.2.md`, `test/server/main.go`, and the pages of `test/pages/m22`, in the tree that `--root` names (the repository root by default). It prints `BASE <id> PASS <detail>` or `BASE <id> FAIL <detail>` for each check and `ANCHOR <name> line=<n>` for each spec anchor, and it exits 1 when a line has `FAIL`. It starts no Chrome, needs no `swiftc`, and writes no file. | #347. Users: each M3 issue, through `test/acceptance/m3/base.md` |
+| `test/gate/auditcount` | The counter of M3 (#351, plan D4, D8, and D21): a library and the command `test/gate/auditcount/cmd/auditcount`, with the tag `lbatest`. `make gate-tools` builds the command as `test/gate/bin/auditcount`. It reads one audit file and prints the calls, the loops, the bad arguments, the `repeated_failure` count, the count for each tool, and the T9 block as one JSON line. It starts no Chrome. See "`test/gate/auditcount`". | #351. Users: #352 (the run record), #354, #356, #357 |
 | `test/acceptance/m2_chrome.sh`, `m2_lifecycle.sh` | The M2.1 gate scripts of G1 and G2 (#146): the rows of the epic, each judged by `m2verdict` (`test/acceptance/m2/verdict_rows.go`), then the chain scripts. Their `--dry-run` lists the rows and the calls. `make acceptance-m2` and `make acceptance-m2-lifecycle` run them, and `test/acceptance/M2.1.md` is the record form. `testdata/g2stub.sh` models the route of UC36 for the stub runs. | #146, gates G1 and G2 of M2.1 |
 | `test/acceptance/m22/rows/` | The M2.2 gate table: one JSON file for each issue that adds rows (`runner.json`, `cc1.json` to `cc9.json`, `m22.json`; plan 7.5, R9). The runner reads the files in the byte order of their names. | #242, #265, #267 to #275, gates G1 and G2 of M2.2 |
 | `test/acceptance/M2.2.md` | The record form of the M2.2 gate steps INV, G1, G2, IMG, G3, and SIZE (#265). See "`test/acceptance/m22/rows` and `gaterun`". | The orchestrator, after each gate step |
@@ -1199,6 +1200,81 @@ make toolsize                                             # no Chrome, no swiftc
 | `INV_SQLITE` | `/usr/bin/sqlite3` | The `sqlite3` program. |
 
 The tests run a copy of `run.sh` in which the waits default to 0, and `sqlite3` comes from `M1_BIN`, so the stub answers. `uidrive activate` waits for the front pid and the key focus itself (`test/gate/README.md`, "Key focus"). `TestInvestigateKeyFront` runs a key after `activate` on the stub, at once, at the limit of that wait, and after an AX error, and `TestActivateNoSleepRule` fails if a `sleep` comes between an `activate` and the next key or click in G1, G2, or G3.
+
+## `test/gate/auditcount`
+
+The counter of M3 (#351; plan D4, D8, and D21). The package `test/gate/auditcount` reads one audit file of LBA, and the command `test/gate/auditcount/cmd/auditcount` prints its counts. Both have the tag `lbatest`. `make gate-tools` builds the command as `test/gate/bin/auditcount`. With no `swiftc`, `go build -tags lbatest -o test/gate/bin/auditcount ./test/gate/auditcount/cmd/auditcount` builds it too. It starts no Chrome, no client, and no model. Each run record of M3 takes `calls`, `loops`, `bad_args`, `repeated_failure`, and `t9.next` from it (#352), so each client is measured by the same rules, and LBA gets no new audit key.
+
+```sh
+auditcount [--client <name>] <audit file>
+```
+
+It reads the lines with the types of `internal/audit`: each line decodes into `audit.Head` for `event`, then into `audit.Start` or `audit.End`. A start line and an end line with the same `id` are one call. `--client` keeps only the lines of that client. The command prints the counts as one JSON object on one line.
+
+| Exit code | Meaning |
+|---|---|
+| 0 | The counts are printed. A file with no line gives the counts 0, because a run where the client stopped each call has an empty file. |
+| 1 | The file does not open, a line is no JSON, or an `event` is not `start` or `end`. stderr has one line, which names the line number. |
+| 2 | Bad usage: no file, more than one file, or an unknown flag. |
+
+| Key | Value |
+|---|---|
+| `calls` | The count of `start` lines. It is the `calls` of the run record (chain claim CC1). |
+| `ends` | The count of `end` lines. |
+| `open` | The count of `start` lines with no `end` line of the same `id`: a call that the time limit or a kill cut. |
+| `orphans` | The count of `end` lines with no `start` line of the same `id`. It is 0 in a whole file. |
+| `clients` | The sorted `client` values of the lines that were read. More than one value means that the file holds a helper client or two clients: the caller then passes `--client`. |
+| `codes` | An object: the count of `end` lines for each `code`, for example `{"ok": 10, "bad_args": 3}`. |
+| `bad_args` | The count of `end` lines with the code `bad_args`. A call of a tool name that LBA does not have also gets `bad_args` (`breakLoop`, `internal/daemon/loop.go`). |
+| `repeated_failure` | The count of `end` lines with the code `repeated_failure`. |
+| `tools` | An object: for each `tool`, `{"calls": n, "ok": n, "failed": n}`. `calls` counts the `start` lines, and `failed` is each `end` line whose code is not `ok`. A masked tool name counts under `***`. |
+| `loops` | The count of loop runs (the loop rule below). It is the `loops` of the run record. |
+| `loops_unproven` | The count of loop runs that the file cannot prove, because their calls are identical only under the mask (the limit below). |
+| `repeats` | The count of repeat runs (the repeat rule below): three identical calls in sequence that each passed. A repeat is no loop, and it is not in `loops`. |
+| `loop_runs` | An array, one entry for each loop run, in file order: `{"tool", "n", "first_id", "codes", "proven"}`. `n` is the count of the calls of the run, and `codes` is the code of each call in order, with `""` for a call with no `end` line. A repeat run has no entry. |
+| `t9` | The T9 block (below), or absent when the file has no `repeated_failure` line. |
+
+**The loop rule (D8).** The command puts the `start` lines of one client in file order. Two calls are "the same in the log" when they have the same `tool` and their `args` are equal as JSON values: the command compares the args in the canonical form of the daemon, with sorted keys and the text of each number (`canonicalArgs`, `internal/daemon/args.go`). A same run is a longest sequence of calls, one directly after the other, that are the same in the log. A call failed when its `end` line has a code that is not `ok`. A call passed when its `end` line has the code `ok`. A call with no `end` line did neither. A same run is a loop run when it has one of these two properties:
+
+1. It has 3 calls, one directly after the other, that each failed.
+2. One call of it has the code `repeated_failure`.
+
+`loops` is the count of the loop runs. So four identical malformed calls, where the fourth returns `repeated_failure`, are one loop and not two.
+
+One exception: a sequence of `wait_for` calls with `until: user_done` is never a loop run, with each code. A model that waits for the user repeats that call by design (spec 17.4, Hand over and CAPTCHA), and the `start` line keeps `until` (`log: true` in `toolTable`, `internal/daemon/tools.go`). Such a sequence adds nothing to `loops`, to `loops_unproven`, to `repeats`, and to `loop_runs`.
+
+**The repeat rule (D8, changed on 2026-11-24).** A same run that is no loop run is a repeat run when it has 3 calls, one directly after the other, that each passed. `repeats` is the count of the repeat runs. A task can need such calls, for example three `act` `scroll` calls with the same `dy`, so the report gives `repeats` apart, and no bar reads it. So the codes `ok`, `ok`, `ok` give one repeat, the codes `ok`, `no_browser`, `ok` give no repeat and no loop, and the codes `ok`, `no_browser`, `no_browser`, `no_browser` give one loop and no repeat.
+
+**The limit of the loop rule.** The daemon compares the raw arguments (`loopKey`, `internal/daemon/loop.go`), and the file has the masked arguments (`maskArgs` and `maskURL`, `internal/daemon/auditmask.go`).
+
+1. Two calls with equal raw arguments always have equal masked arguments, because the mask reads only the tool and the arguments. So the rule misses no identical sequence. The one exception is a line with `truncated: true`, where the cut can differ. A run with such a line has `proven: false`.
+2. Two calls with different raw arguments can be the same in the log, when they differ only in a masked field. Examples: three `find` calls with three different `query` texts, three `act` `type` calls with three texts on one ref, and three `navigate` calls that differ in a query value. If each of the three failed, the rule counts such a sequence as a loop, and `loops_unproven` has it. If each of the three passed, the rule counts it as a repeat.
+3. Three identical calls that each passed are not a loop. They count only in `repeats`. `repeats` has the same mask limit, and it has no "unproven" part: it is a number for the reader and no input of a bar.
+4. A run is `proven: true` when one call of it has the code `repeated_failure`, or when no call of it has a `***` value in its `args` and no line of it is truncated. A `***` value is a key or a string that holds `***`, so a URL with a masked query value counts. Then the daemon itself, or the whole arguments, show that the calls are identical. Each other run has `proven: false` and adds 1 to `loops_unproven`.
+
+The report of #357 gives `loops`, `loops_unproven`, and `repeats` side by side. A loop bar of spec section 10 ("under 2 loops per task") reads `loops`. If the unproven part changes a verdict, the entries of `loop_runs` name the calls, and a person reads the log of the client for them.
+
+**The T9 block (D21).** R is the first `end` line with the code `repeated_failure`. Only the lines of the client of R count for the block, because each daemon serves one client and keeps its own loop counts.
+
+| Key | Value |
+|---|---|
+| `tool` | The tool of R. |
+| `prior_bad_args` | The count of the `end` lines before R with the code `bad_args` that are the same in the log as R, after the last `end` line with the code `ok` before R. A success clears each count of the daemon (`breakLoop`, `internal/daemon/loop.go`), so an older line does not count. |
+| `signature` | `true` when `prior_bad_args` is 3 or more. It is the exit of chain claim CC3: three `bad_args` end lines and then `repeated_failure`. |
+| `next` | The class of the next step of the model: `none`, `same`, or `changed`. It is the `t9_next` of the run record. |
+| `next_tool`, `next_code` | The tool and the code of the next call, when there is one. `next_code` is absent when the next call has no `end` line. |
+| `next_proven` | `false` only in the one case below. |
+
+The next call is the first `start` line of the same client after the `end` line of R. The class:
+
+- `none`: the file has no such line. The model made no more call.
+- `same`: the next call is the same in the log as R, and its code is `repeated_failure`. This class is exact: the daemon refuses a call with `repeated_failure` only when its raw key is at the limit.
+- `changed`: each other case. This class is exact too. If the next call is the same in the log and has another code, its raw arguments differ from R, because the key of R is still at the limit.
+- If the next call is the same in the log and has no `end` line, the class is `same` with `next_proven: false`. The time limit cut the call.
+
+An R with no `start` line, in a file that a cut split, is the same in the log as no call.
+
+The result `client_stopped` of the run record is not a count of this command: the runner sets it when the command reports no `end` line of the T9 tool and the log of the client has a call that the client stopped (#352, #356). The command is harness code and has no test of its own (spec 10.1, rule 4). The one test of the runner, in #352, has a case where the audit file and the record disagree. The PR of #351 has the runs on `test/acceptance/m2/testdata/cc1/pass/audit.jsonl` and the baseline runs through `test/probe` on a tagged `lba`.
 
 ## Run the tests
 
