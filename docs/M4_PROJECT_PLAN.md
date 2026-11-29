@@ -1,8 +1,8 @@
 # M4 project plan: LBA, the feature-complete prototype
 
-Status: Phase 6 (2026-11-29). The second-pass review is done (section 11). The issues go to GitHub from `docs/M4_ISSUE_DRAFTS.md`.
+Status: Phase 7 (2026-11-29). Filed on GitHub (section 12). The sign-off page waits for the approval of the person (section 13).
 
-PLAN_STAGE: 6
+PLAN_STAGE: 7
 
 Source: `BROWSER_AGENT_SPEC.md` draft 0.3, section 5 (the P1 tools), section 10 (T11 to T16, T22), section 13, item 4, section 16 (the P1 schemas), and section 18.1 (the P1 rows). `main` is at a672bd5 (M2.2 merged, with the first M3 fixes).
 
@@ -500,21 +500,19 @@ CC10 is the lifecycle issue of Check 6 for the P1 states (section 7.2). A5 can a
 
 ### 9.2 Waves
 
+Changed on 2026-11-29 at the filing: the waves are those of the filed `## Blocked by` sections (the DAG of `project-orc`). The first table of this section and AM17 grouped some issues later than their blocks need. A0 waits for #371, and A5 for #353 and #370 (M3).
+
 | Wave | Issues |
 |---|---|
 | 1 | A0 |
 | 2 | A1, A5 |
 | 3 | A2, A4 |
-| 4 | A3 |
-| 5 | A6, A7, A8, A9, A10 |
-| 6 | CC1, CC2, CC3, CC4, CC6, CC8, B1, B2 |
-| 7 | B3, CC5, CC7 |
-| 8 | B4 |
-| 9 | CC9, CC10, B5 |
-| 10 | C1 |
-| 11 | C2 |
-
-Changed on 2026-11-29 by AM17: B3 blocks on B2.
+| 4 | A3, A6, A10 |
+| 5 | A7, A8, A9, CC1, CC8, B1, B2 |
+| 6 | CC2, CC3, CC4, CC6, B3, CC5, CC7, CC10 |
+| 7 | B4 |
+| 8 | CC9, B5, C1 |
+| 9 | C2 |
 
 A5 has no code. It halts for the person when its new issues need approval, and only C1 waits for it. One scratch Chrome run at a time on one computer: the live rows of the issues of a wave take turns, in the order of the row (as R7 of M3).
 
@@ -687,6 +685,45 @@ The fixes changed many drafts, so the rule "Corrections re-enter the checks" app
 | 11 Criteria coverage | 7 | 5 | 2 | AM61, AM65, AM66, and the Proves lines |
 
 The count of findings went from 63 to 28, and each blocker of the second run came from a fix of the first run or from the M3 real-profile mode, which exists only as an M3 draft. The planner did not run a third pass: the person approves the post-review state on the sign-off page (Phase 7), and A0 checks the M3 names on the merged code before any M4 code starts.
+
+## 12. Filed on GitHub (2026-11-29)
+
+The epic is #425. The board P14 has the epic and the 28 issues, each a sub-issue of #425 in wave order, with the Priority P0 (A0 to A5), P1, or P2 (C1, C2). #397 (A0) and #402 (A5) have the label `size:trivial`. The waves of section 9.2 are those of the filed `## Blocked by` sections. No issue has a `{{decision:...}}` marker, so the epic has no decisions comment.
+
+| Draft | Issue |
+|---|---|
+| A0 | #397 |
+| A1 | #398 |
+| A2 | #399 |
+| A3 | #400 |
+| A4 | #401 |
+| A5 | #402 |
+| A6 | #403 |
+| A7 | #404 |
+| A8 | #405 |
+| A9 | #406 |
+| A10 | #407 |
+| CC1 | #408 |
+| CC2 | #409 |
+| CC3 | #410 |
+| CC4 | #411 |
+| CC6 | #412 |
+| CC8 | #413 |
+| B1 | #414 |
+| B2 | #415 |
+| B3 | #416 |
+| CC5 | #417 |
+| CC7 | #418 |
+| B4 | #419 |
+| CC9 | #420 |
+| CC10 | #421 |
+| B5 | #422 |
+| C1 | #423 |
+| C2 | #424 |
+
+## 13. Sign-off (Phase 7)
+
+Sign-off page v1: https://claude.ai/artifact/SVhKw4jFUtUHerQYp2CP9T, posted on #425 on 2026-11-29. It waits for the approval of the person in words. The `<!-- plan-approved -->` comment comes only after that.
 
 ## 10. Next steps
 
