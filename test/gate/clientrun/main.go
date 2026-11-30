@@ -93,7 +93,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if code != exitOK {
 		return code
 	}
-	switch args[0] {
+	switch o.verb {
 	case "clean":
 		return cleanVerb(o.cleanAt, stdout)
 	case "cause":

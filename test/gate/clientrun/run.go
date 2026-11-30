@@ -40,8 +40,6 @@ const (
 	resultVoid          = "void"
 	resultClientStopped = "client_stopped"
 
-	causeModelError = "model_error" // cause.go has the other causes.
-
 	voidClientFailed   = "client_failed"
 	voidEndpointFailed = "endpoint_failed"
 	voidChromeFailed   = "chrome_failed"
@@ -88,7 +86,7 @@ func recordKeys() []string {
 	return keys
 }
 
-func ptr(s string) *string { return &s }
+func ptr[T any](v T) *T { return &v }
 
 // runID is <UTC time>-<cell>-<task>-<mode>-r<n>.
 func runID(at time.Time, p *planned) string {
@@ -215,8 +213,9 @@ func cutText(s string, n int) string {
 }
 
 // runState is one run between the start of its folder and its record. A single run
-// and each run of a pair run (pair.go) go through the same steps: prepareRun,
-// startClient, waitClient, endClient, collect, and judgeRun.
+// (runOne) and each run of a pair run (runPair) go through the same steps:
+// prepareRun, startClient, waitClient, endClient, the cleanup (afterRun), copyLogs,
+// the audit file, judgeRun, and writeRecord.
 type runState struct {
 	p           *planned
 	id, dir     string
@@ -235,7 +234,6 @@ type runState struct {
 	seconds     int
 	exited      time.Time // When the client process ended.
 	ended       time.Time // The last time that the runner saw the client or its lba mcp alive.
-	done        time.Time // When the stop and the daemon wait of the client ended.
 	fileErrs    map[int]error
 	stayed      []int
 	voidText    string // The text of a void with a detail (answer failed, no handover, a stale header).
@@ -292,7 +290,7 @@ func (s *session) prepareRun(p *planned) (*runState, error) {
 	}
 	// The tool list of the run, before the client starts, in a root of its own (#360).
 	if len(p.task.Needs) > 0 {
-		reply, err := listTools(r.lba, filepath.Join(r.bin, "probe"), s.root, s.logf)
+		reply, _, err := listTools(r.lba, filepath.Join(r.bin, "probe"), s.root, s.logf)
 		if err != nil {
 			return nil, err
 		}
@@ -359,17 +357,15 @@ func (s *session) startClient(rs *runState) (bool, error) {
 // cleanup. A close of cancel stops the client before its limit: the run is void
 // already (an answer failed), so it spends no more time.
 func (s *session) waitClient(rs *runState, cancel <-chan struct{}) {
-	if rs.ev.startErr == nil && rs.cmd != nil && rs.cmd.Process != nil {
+	// startClient set cmd, the two files, and started; startErr says whether the
+	// process exists.
+	if rs.ev.startErr == nil {
 		rs.ev.timedOut = waitLimit(rs.cmd, time.Duration(rs.l.limit)*time.Second, cancel)
 	}
 	rs.exited = time.Now()
-	if !rs.started.IsZero() {
-		rs.seconds = int(rs.exited.Sub(rs.started).Round(time.Second) / time.Second)
-	}
-	if rs.logFile != nil {
-		rs.logFile.Close()
-		rs.devNull.Close()
-	}
+	rs.seconds = int(rs.exited.Sub(rs.started).Round(time.Second) / time.Second)
+	rs.logFile.Close()
+	rs.devNull.Close()
 	rs.fileErrs = map[int]error{}
 	for i, c := range rs.l.checks {
 		if c.What == formFile {
@@ -399,7 +395,6 @@ func (s *session) endClient(rs *runState, only string) {
 		rs.ended = at // The lba mcp of the client still lived at this read.
 	}
 	rs.ev.stayed = len(rs.stayed) > 0
-	rs.done = time.Now()
 }
 
 // copyLogs copies the new lines of the server log and of the endpoint log into the
@@ -483,7 +478,7 @@ func (s *session) judgeRun(rs *runState, verdictFail string) (*Record, outcome, 
 			return nil, outcome{}, fmt.Errorf("the cause: %v", err)
 		}
 		rec.Cause = ptr(cause)
-		o.causeLine = fmt.Sprintf("CAUSE %s %s %s", rs.id, cause, reason)
+		o.causeLine = causeText(rs.id, cause, reason)
 	case resultVoid:
 		rec.VoidReason = ptr(voidReason)
 		if voidReason == voidChromeFailed && rs.voidText != "" {

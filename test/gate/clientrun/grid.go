@@ -386,17 +386,16 @@ func (r *runner) readResume() int {
 func open(plan []*planned) []*planned {
 	var list []*planned
 	for _, p := range plan {
-		if p.peer != nil {
-			if pairOpen(p) {
-				list = append(list, p)
-			}
-			continue
-		}
-		if p.entry == nil || p.entry.Record == nil && p.entry.Skip == nil {
+		if entryOpen(p) || p.peer != nil && entryOpen(p.peer) {
 			list = append(list, p)
 		}
 	}
 	return list
+}
+
+// entryOpen reports whether a planned run has no record and no skip.
+func entryOpen(p *planned) bool {
+	return p.entry == nil || p.entry.Record == nil && p.entry.Skip == nil
 }
 
 // refusal is the line of a planned run that this runner cannot run: a task with
@@ -461,8 +460,8 @@ func (r *runner) live(plan []*planned) int {
 	}
 
 	// The checks before any program starts: the refusals of a planned run, one kind
-	// of session, a tagged lba, the built extension, and the root of a session with no
-	// Chrome.
+	// of session, a tagged lba and the probe of the tools/list call, the built
+	// extension, and the root of a session with no Chrome.
 	for _, p := range todo {
 		if why := r.refusal(p); why != "" {
 			r.printf("FAIL %s: %s", runID(time.Now(), p), why)
@@ -502,7 +501,7 @@ func (r *runner) live(plan []*planned) int {
 	}
 
 	defer r.handleSignals()()
-	if r.o.test == "T25" && r.o.verb == "grid" {
+	if todo[0].peer != nil {
 		return r.livePairs(todo, m3)
 	}
 	s, err := r.openSession(chrome)
@@ -536,30 +535,12 @@ func (r *runner) live(plan []*planned) int {
 				harness = true
 			}
 			if p.entry != nil && rec != nil {
-				// r.mu: the signal handler writes the list file at any time.
-				r.mu.Lock()
-				if rec.Result == resultVoid {
-					p.entry.Voids = append(p.entry.Voids, rec.RunID)
-				} else {
-					p.entry.Record = ptr(rec.RunID)
-				}
-				for _, f := range o.faults {
-					r.list.Faults = append(r.list.Faults, fault{Run: rec.RunID, Reason: f})
-				}
-				r.mu.Unlock()
+				r.noteRun(p, rec, o)
 			} else if len(o.faults) > 0 {
 				harness = true // run: a chain fault gives the exit code 1.
 			}
 			if o.stayed {
-				// The next run would not have a new daemon: stop the call (rule 1).
-				r.mu.Lock()
-				if r.list != nil {
-					r.list.Stopped = ptr(voidDaemonStayed)
-				}
-				r.mu.Unlock()
-				_ = r.writeList()
-				s.end()
-				return exitFail
+				return r.stopStayed(s)
 			}
 			if harness && rec == nil {
 				break
@@ -574,11 +555,7 @@ func (r *runner) live(plan []*planned) int {
 			break
 		}
 		if p.entry != nil && p.entry.Record == nil && rec != nil && rec.Result == resultVoid {
-			line := fmt.Sprintf("VOID %s %s: %s", p.cell.ID, p.task.ID, *rec.VoidReason)
-			if o.voidText != "" {
-				line += ": " + o.voidText
-			}
-			r.printf("%s", line)
+			r.printf("VOID %s %s: %s", p.cell.ID, p.task.ID, voidText(rec, o))
 		}
 	}
 	ended := s.end()
@@ -594,6 +571,43 @@ func (r *runner) live(plan []*planned) int {
 		return exitResult
 	}
 	return r.finish(m3, ended, harness)
+}
+
+// noteRun writes a record into the entry of its planned run in the list file: a void
+// run into voids, else as the record of record, and each count fault. r.mu: the
+// signal handler writes the list file at any time.
+func (r *runner) noteRun(p *planned, rec *Record, o outcome) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if rec.Result == resultVoid {
+		p.entry.Voids = append(p.entry.Voids, rec.RunID)
+	} else {
+		p.entry.Record = ptr(rec.RunID)
+	}
+	for _, f := range o.faults {
+		r.list.Faults = append(r.list.Faults, fault{Run: rec.RunID, Reason: f})
+	}
+}
+
+// stopStayed stops the call after an lba mcp that stayed: the next run would not
+// have a new daemon (rule 1).
+func (r *runner) stopStayed(s *session) int {
+	r.mu.Lock()
+	if r.list != nil {
+		r.list.Stopped = ptr(voidDaemonStayed)
+	}
+	r.mu.Unlock()
+	_ = r.writeList()
+	s.end()
+	return exitFail
+}
+
+// voidText is the void reason of a record, with the text of the void when it has one.
+func voidText(rec *Record, o outcome) string {
+	if o.voidText == "" {
+		return *rec.VoidReason
+	}
+	return *rec.VoidReason + ": " + o.voidText
 }
 
 // finish evaluates the chain rows of a grid, writes the list file, and gives the exit

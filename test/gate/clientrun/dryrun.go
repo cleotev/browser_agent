@@ -20,14 +20,14 @@ import (
 // NEEDS line. Then the ANSWER line of each answer of a task, and the ROW line of each
 // chain row in the filter. A grid of T25 prints a PAIR line before the two runs of
 // each pair run. It starts no Chrome, no server, no client, and no model call, runs
-// no preflight, and writes no file. Its one program is the lba mcp of the tools/list
-// call, in a temporary root of its own, when a planned task has needs (#360, ruling
-// R20).
+// no preflight, and writes no file of the output folder. When a planned task has
+// needs, it runs one tools/list through probe and the lba mcp, in a temporary root
+// of its own that it removes after (#360, ruling R20).
 func (r *runner) printDry(plan []*planned, skips []string) int {
 	for _, line := range skips {
 		r.printf("%s", line)
 	}
-	ts, haveTools, err := r.planTools(open(plan))
+	ts, err := r.planTools(open(plan))
 	if err != nil {
 		r.printf("FAIL tools: %v", err)
 		return exitFail
@@ -72,11 +72,7 @@ func (r *runner) printDry(plan []*planned, skips []string) int {
 		r.printf("VERSION %s", jsonText(nonNil(l.version)))
 		r.printf("STOP %s", jsonText(nonNil(l.stop)))
 		r.printf("LIMIT %d", l.limit)
-		if haveTools && len(p.task.Needs) > 0 {
-			r.printf("NEEDS %s missing=%s", p.task.ID, missingText(missingNeeds(p.task.Needs, ts)))
-		} else {
-			r.printf("NEEDS %s missing=none", p.task.ID)
-		}
+		r.printf("NEEDS %s missing=%s", p.task.ID, orNone(strings.Join(missingNeeds(p.task.Needs, ts), ",")))
 		if why := r.refusal(p); why != "" {
 			r.printf("NOTE %s: a live run fails: %s", p.task.ID, why)
 		}

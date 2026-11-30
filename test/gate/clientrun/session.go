@@ -416,14 +416,14 @@ func (s *session) takePid(text string) (int, error) {
 	if !plainPid.MatchString(text) {
 		return 0, fmt.Errorf("scratch gave no plain pid: %q", text)
 	}
-	data, err := os.ReadFile(filepath.Join(scratch.Layout{Home: s.home}.Gate(), "real-before"))
+	pid, err := strconv.Atoi(text)
 	if err != nil {
-		return 0, fmt.Errorf("cannot read the real pids of the home: %w", err)
+		return 0, err
 	}
-	if slices.Contains(strings.Fields(string(data)), text) {
-		return 0, fmt.Errorf("the pid %s is a real Chrome", text)
+	if err := s.notReal(pid); err != nil {
+		return 0, err
 	}
-	return strconv.Atoi(text)
+	return pid, nil
 }
 
 // notReal refuses a pid that real-before of the home names, or a home with no such
@@ -450,8 +450,9 @@ func (s *session) chromeAlive() int {
 }
 
 // uidrive is the one function that calls uidrive. It takes the pid only from scratch
-// start, and it refuses a pid of 0 and a pid that is in real-before of the home (the
-// guards of gaterun, test/gate/README.md, "gaterun").
+// start (takePid), and it refuses a pid of 0, and at each call a pid that is in
+// real-before of the home, so a pid that went wrong after the start never reaches
+// the real Chrome (#360).
 func (s *session) uidrive(verb string, args ...string) (string, int, error) {
 	if s.chromePid <= 0 {
 		return "", 0, fmt.Errorf("uidrive %s with no pid of a scratch Chrome", verb)
@@ -475,12 +476,26 @@ func (s *session) uidrive(verb string, args ...string) (string, int, error) {
 	return stdout.String(), code, err
 }
 
+// clickOn clicks a control with uidrive click-on. If the focus guard refuses (exit
+// 3), it brings this Chrome to the front once and clicks again, as cc2_click does.
+func (s *session) clickOn(args ...string) (int, error) {
+	_, code, err := s.uidrive("click-on", args...)
+	if err == nil && code == uidriveGuard {
+		_, _, _ = s.uidrive("activate")
+		_, code, err = s.uidrive("click-on", args...)
+	}
+	return code, err
+}
+
 // probeLine is one output line of test/probe.
 type probeLine struct {
 	Step   int    `json:"step"`
 	Kind   string `json:"kind"`
+	Name   string `json:"name"`
 	Status string `json:"status"`
 	Text   string `json:"text"`
+	Raw    string `json:"raw"`
+	Detail string `json:"detail"`
 }
 
 // probeText returns the text of the call of a step in the output of a probe.
@@ -565,12 +580,7 @@ func (s *session) pair() error {
 	}
 	if shown && !isDone() {
 		time.Sleep(pressSettle)
-		_, code, err := s.uidrive("click-on", "--role", "AXButton", "--name", "Confirm")
-		if err == nil && code == 3 {
-			// The focus guard refused: bring this Chrome to the front once, as cc2_click does.
-			_, _, _ = s.uidrive("activate")
-			_, code, err = s.uidrive("click-on", "--role", "AXButton", "--name", "Confirm")
-		}
+		code, err := s.clickOn("--role", "AXButton", "--name", "Confirm")
 		if err != nil || code != 0 {
 			_ = cmd.Process.Kill()
 			<-done

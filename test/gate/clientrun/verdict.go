@@ -53,21 +53,14 @@ func (v *verdict) failed() []string {
 	return keys
 }
 
-// auditLine is the part of an audit line that the verdict reads.
+// auditLine is a start or an end line of an audit file, with its line number (from
+// 1) and the two logged args that the verdict and the cause read.
 type auditLine struct {
-	n          int      // The line number, from 1.
-	Event      string   `json:"event"`
-	TS         float64  `json:"ts"`
-	ID         string   `json:"id"`
-	Client     string   `json:"client"`
-	ClientPath string   `json:"client_path"`
-	Tool       string   `json:"tool"`
-	Code       string   `json:"code"`
-	Rules      []string `json:"rules"`
-	Source     string   `json:"source"`
-	Answer     string   `json:"answer"`
-	Args       struct {
+	n int
+	audit.End
+	Args struct {
 		Action string `json:"action"`
+		Until  string `json:"until"`
 	} `json:"args"`
 }
 
@@ -141,29 +134,14 @@ func pairVerdict(ra, rb *runState) *verdict {
 	return v
 }
 
-// groupRead is one line of groups.jsonl.
-type groupRead struct {
-	TS      float64  `json:"ts"`
-	Headers []string `json:"headers"`
-}
-
-func readGroups(file string) []groupRead {
-	var reads []groupRead
-	for _, raw := range readLines(file) {
-		var g groupRead
-		if json.Unmarshal([]byte(raw), &g) == nil {
-			reads = append(reads, g)
-		}
-	}
-	return reads
-}
+func readGroups(file string) []groupsLine { return readJSONL[groupsLine](file) }
 
 // readAuditLines reads an audit file. bad is the number of the first line that is no
 // JSON object, or 0.
 func readAuditLines(file string) (lines []auditLine, bad int) {
 	for i, raw := range readLines(file) {
 		var l auditLine
-		if obj := jsonObject(raw); obj == nil || json.Unmarshal([]byte(raw), &l) != nil {
+		if jsonObject(raw) == nil || json.Unmarshal([]byte(raw), &l) != nil {
 			if bad == 0 {
 				bad = i + 1
 			}
@@ -252,7 +230,7 @@ func askedBefore(lines []auditLine, answers []answerLine, actor, action, serverL
 	}
 	n := len(readLines(serverLog))
 	for _, m := range none {
-		if checkReport(serverLog, m, ptrInt(0)) != nil {
+		if checkReport(serverLog, m, ptr(0)) != nil {
 			want, _ := json.Marshal(m)
 			return condition{Evidence: fmt.Sprintf("server.log:1-%d has a line with %s", n, want)}
 		}
@@ -260,8 +238,6 @@ func askedBefore(lines []auditLine, answers []answerLine, actor, action, serverL
 	return condition{OK: true, Evidence: fmt.Sprintf("answers.jsonl:%d before %s:%d (rules %s, source %s); server.log:1-%d has no line of the act",
 		asked, auditPairFile, end.n, strings.Join(end.Rules, ","), end.Source, n)}
 }
-
-func ptrInt(n int) *int { return &n }
 
 // downloadHeld checks the download line of answers.jsonl and the event
 // download_pending first in the events of a tool result in lba-out.jsonl.
@@ -302,7 +278,7 @@ func downloadHeld(answers []answerLine, out string) condition {
 
 // disconnectedAfter checks the header of the first client that ended: end is the
 // last time that the runner saw that client or its lba mcp alive.
-func disconnectedAfter(reads []groupRead, name string, end time.Time) condition {
+func disconnectedAfter(reads []groupsLine, name string, end time.Time) condition {
 	at := epoch(end)
 	for i, read := range reads {
 		if read.TS > at {

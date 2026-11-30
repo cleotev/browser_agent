@@ -39,13 +39,16 @@ const (
 // the list is the list of the run. Screenshots are off in each run. The form is that
 // of measure in test/investigate/toolsize.go, which is package main and cannot be
 // imported.
-func listTools(lba, probe, sessionRoot string, logf func(string, ...any)) ([]byte, error) {
+func listTools(lba, probe, sessionRoot string, logf func(string, ...any)) ([]byte, toolSet, error) {
+	fail := func(err error) ([]byte, toolSet, error) { return nil, toolSet{}, err }
+	// An lba with no tag lbatest ignores LBA_TEST_ROOT and would write to the real
+	// state folder, so each call checks the tag (ruling R20).
 	if err := needTag(lba); err != nil {
-		return nil, err
+		return fail(err)
 	}
 	root, err := os.MkdirTemp("", "lc") // Short, for the socket path.
 	if err != nil {
-		return nil, err
+		return fail(err)
 	}
 	defer func() {
 		err := os.RemoveAll(root)
@@ -57,18 +60,18 @@ func listTools(lba, probe, sessionRoot string, logf func(string, ...any)) ([]byt
 		switch {
 		case err == nil:
 			if err := os.MkdirAll(filepath.Join(root, "config"), 0o700); err != nil {
-				return nil, err
+				return fail(err)
 			}
 			if err := os.WriteFile(filepath.Join(root, "config", "config"), data, 0o600); err != nil {
-				return nil, err
+				return fail(err)
 			}
 		case !errors.Is(err, fs.ErrNotExist):
-			return nil, err
+			return fail(err)
 		}
 	}
 	calls := filepath.Join(root, "calls.json")
 	if err := os.WriteFile(calls, []byte(toolsCalls), 0o600); err != nil {
-		return nil, err
+		return fail(err)
 	}
 	var stdout, stderr bytes.Buffer
 	cmd := exec.Command(probe, "--calls", calls, "--", lba, "mcp", "--client-name", toolsClient)
@@ -76,28 +79,23 @@ func listTools(lba, probe, sessionRoot string, logf func(string, ...any)) ([]byt
 		scratch.EnvRoot+"="+root, scratch.EnvHome+"=")
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {
-		return nil, fmt.Errorf("tools/list: probe: %v: %s", err, audit.CutText(strings.TrimSpace(stderr.String()), toolsDetail))
+		return fail(fmt.Errorf("tools/list: probe: %v: %s", err, audit.CutText(strings.TrimSpace(stderr.String()), toolsDetail)))
 	}
 	reply, err := toolsReply(stdout.Bytes())
 	if err != nil {
-		return nil, fmt.Errorf("tools/list: %v", err)
+		return fail(fmt.Errorf("tools/list: %v", err))
 	}
-	if _, err := parseTools(reply); err != nil {
-		return nil, fmt.Errorf("tools/list: %v", err)
+	ts, err := parseTools(reply)
+	if err != nil {
+		return fail(fmt.Errorf("tools/list: %v", err))
 	}
-	return reply, nil
+	return reply, ts, nil
 }
 
 // toolsReply returns the raw reply on the tools/list line of probe.
 func toolsReply(output []byte) ([]byte, error) {
 	for line := range strings.Lines(string(output)) {
-		var step struct {
-			Kind   string `json:"kind"`
-			Name   string `json:"name"`
-			Status string `json:"status"`
-			Raw    string `json:"raw"`
-			Detail string `json:"detail"`
-		}
+		var step probeLine
 		if err := json.Unmarshal([]byte(line), &step); err != nil {
 			return nil, fmt.Errorf("probe output: %v", err)
 		}
@@ -165,29 +163,17 @@ func missingNeeds(needs []string, ts toolSet) []string {
 	return missing
 }
 
-// missingText is the missing entries joined with a comma, or none.
-func missingText(missing []string) string {
-	if len(missing) == 0 {
-		return "none"
-	}
-	return strings.Join(missing, ",")
-}
-
 // hasNeeds reports whether a planned task has needs, so that a run calls tools/list.
 func hasNeeds(plan []*planned) bool {
 	return slices.ContainsFunc(plan, func(p *planned) bool { return len(p.task.Needs) > 0 })
 }
 
 // planTools sends the one tools/list of a dry run, when a planned task has needs, and
-// returns its tool set. ok is false with no such task.
-func (r *runner) planTools(plan []*planned) (ts toolSet, ok bool, err error) {
+// returns its tool set (empty with no such task).
+func (r *runner) planTools(plan []*planned) (toolSet, error) {
 	if !hasNeeds(plan) {
-		return toolSet{}, false, nil
+		return toolSet{}, nil
 	}
-	reply, err := listTools(r.lba, filepath.Join(r.bin, "probe"), "", func(string, ...any) {})
-	if err != nil {
-		return toolSet{}, false, err
-	}
-	ts, err = parseTools(reply)
-	return ts, err == nil, err
+	_, ts, err := listTools(r.lba, filepath.Join(r.bin, "probe"), "", func(string, ...any) {})
+	return ts, err
 }

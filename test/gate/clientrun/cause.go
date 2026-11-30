@@ -25,7 +25,13 @@ import (
 const (
 	causeUserStep      = "user_step"
 	causeMissingAction = "missing_action"
+	causeModelError    = "model_error"
 )
+
+// causeText is the CAUSE line of a run, of run and grid and of the verb cause.
+func causeText(runID, cause, reason string) string {
+	return fmt.Sprintf("CAUSE %s %s %s", runID, orNone(cause), reason)
+}
 
 // handoverSign returns the first sign of a step for the user in an audit file, with
 // its line number (from 1) and what it is: a start line of hand_over, an end line
@@ -34,25 +40,15 @@ const (
 // CAPTCHA, item 6), so a model that then waits with until user_done did the correct
 // thing; the start line keeps until (internal/daemon/tools.go, log: true).
 func handoverSign(file string) (line int, what string, ok bool) {
-	for i, raw := range readLines(file) {
-		var l struct {
-			Event string `json:"event"`
-			Tool  string `json:"tool"`
-			Code  string `json:"code"`
-			Args  struct {
-				Until string `json:"until"`
-			} `json:"args"`
-		}
-		if json.Unmarshal([]byte(raw), &l) != nil {
-			continue
-		}
+	lines, _ := readAuditLines(file)
+	for _, l := range lines {
 		switch {
 		case l.Event == audit.EventStart && l.Tool == "hand_over":
-			return i + 1, "start hand_over", true
+			return l.n, "start hand_over", true
 		case l.Event == audit.EventEnd && l.Code == string(proto.CodeUserHasControl):
-			return i + 1, "end " + string(proto.CodeUserHasControl), true
+			return l.n, "end " + string(proto.CodeUserHasControl), true
 		case l.Event == audit.EventStart && l.Tool == "wait_for" && l.Args.Until == "user_done":
-			return i + 1, "start wait_for until user_done", true
+			return l.n, "start wait_for until user_done", true
 		}
 	}
 	return 0, "", false
@@ -149,7 +145,7 @@ func causeVerb(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return fail("%s: %v", rec.RunID, err)
 	}
-	fmt.Fprintf(stdout, "CAUSE %s %s %s\n", rec.RunID, orNone(cause), reason)
+	fmt.Fprintln(stdout, causeText(rec.RunID, cause, reason))
 	return exitOK
 }
 

@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/cleotev/browser_agent/internal/audit"
 )
 
 // This file holds the pair run of T25 (#360, UC23, CC5): two real clients with the
@@ -120,16 +122,9 @@ func (r *runner) planPairs(tasks []*Task) ([]*planned, []string, error) {
 				continue
 			}
 		}
-		cause, by := "", ""
-		for _, c := range pair {
-			for _, task := range tasks {
-				if cs := c.skipOf(task.ID); cs != "" && cause == "" {
-					cause, by = cs, c.ID
-				}
-			}
-		}
+		cause, by := pairSkip(pair[:], tasks)
 		if cause != "" {
-			skips = append(skips, pairSkipText(name, by))
+			skips = append(skips, pairSkipText(name, by.ID))
 		}
 		for n := 1; n <= runs; n++ {
 			for _, roles := range [][2]*Cell{{pair[0], pair[1]}, {pair[1], pair[0]}} {
@@ -141,6 +136,19 @@ func (r *runner) planPairs(tasks []*Task) ([]*planned, []string, error) {
 		}
 	}
 	return plan, skips, nil
+}
+
+// pairSkip is the skip of a pair: the first skip of its cells, in the order given,
+// for either task, and the cell that has it.
+func pairSkip(cells []*Cell, tasks []*Task) (cause string, by *Cell) {
+	for _, c := range cells {
+		for _, task := range tasks {
+			if cs := c.skipOf(task.ID); cs != "" {
+				return cs, c
+			}
+		}
+	}
+	return "", nil
 }
 
 // pairSkipText is the SKIP line of a pair with a skip. The cause is in skip of its
@@ -181,14 +189,7 @@ func linkPairs(plan []*planned, order []string) (skips []string, err error) {
 		if slices.Index(order, b.cell.ID) < slices.Index(order, a.cell.ID) {
 			cells = []*Cell{b.cell, a.cell}
 		}
-		cause, by := "", (*Cell)(nil)
-		for _, c := range cells {
-			for _, task := range []*Task{a.task, b.task} {
-				if cs := c.skipOf(task.ID); cs != "" && cause == "" {
-					cause, by = cs, c
-				}
-			}
-		}
+		cause, by := pairSkip(cells, []*Task{a.task, b.task})
 		if cause == "" {
 			continue
 		}
@@ -198,13 +199,6 @@ func linkPairs(plan []*planned, order []string) (skips []string, err error) {
 		}
 	}
 	return skips, nil
-}
-
-// pairOpen reports whether a pair run has a run to do: one of its two entries has no
-// record and no skip. A pair run runs again in full.
-func pairOpen(p *planned) bool {
-	isOpen := func(q *planned) bool { return q.entry == nil || q.entry.Record == nil && q.entry.Skip == nil }
-	return isOpen(p) || isOpen(p.peer)
 }
 
 // pairResult is what a pair run gives: the record and the outcome of each run, the
@@ -253,27 +247,11 @@ func (r *runner) livePairs(todo []*planned, m3 string) int {
 				harness = true
 			}
 			if res.recs[0] != nil {
-				r.mu.Lock()
-				for i, p := range []*planned{a, b} {
-					rec := res.recs[i]
-					if rec.Result == resultVoid {
-						p.entry.Voids = append(p.entry.Voids, rec.RunID)
-					} else {
-						p.entry.Record = ptr(rec.RunID)
-					}
-					for _, f := range res.outs[i].faults {
-						r.list.Faults = append(r.list.Faults, fault{Run: rec.RunID, Reason: f})
-					}
-				}
-				r.mu.Unlock()
+				r.noteRun(a, res.recs[0], res.outs[0])
+				r.noteRun(b, res.recs[1], res.outs[1])
 			}
 			if res.stayed {
-				r.mu.Lock()
-				r.list.Stopped = ptr(voidDaemonStayed)
-				r.mu.Unlock()
-				_ = r.writeList()
-				s.end()
-				return exitFail
+				return r.stopStayed(s)
 			}
 			ended = s.end() && ended
 			_ = r.writeList()
@@ -286,11 +264,7 @@ func (r *runner) livePairs(todo []*planned, m3 string) int {
 		}
 		if a.entry.Record == nil && res.recs[0] != nil && res.recs[0].Result == resultVoid {
 			for i, p := range []*planned{a, b} {
-				line := fmt.Sprintf("VOID %s %s: %s", p.cell.ID, p.task.ID, *res.recs[i].VoidReason)
-				if res.outs[i].voidText != "" {
-					line += ": " + res.outs[i].voidText
-				}
-				r.printf("%s", line)
+				r.printf("VOID %s %s: %s", p.cell.ID, p.task.ID, voidText(res.recs[i], res.outs[i]))
 			}
 		}
 	}
@@ -313,19 +287,19 @@ func (s *session) runPair(a, b *planned) pairResult {
 		return fail(err)
 	}
 	both := []*runState{ra, rb}
-	if out, _, err := s.uidrive("list"); err == nil {
+
+	// The first read is the base: window.ax and the first line of groups.jsonl. A
+	// header of an earlier client means that the session was not new.
+	w := s.newWatcher(ra.dir, a.task.Answers, true)
+	rows, out, ok := s.readWindow()
+	if out != "" {
 		_ = os.WriteFile(filepath.Join(ra.dir, "window.ax"), []byte(out), 0o600)
 	}
-
-	// The first read is the base: a header of an earlier client means that the
-	// session was not new.
-	w := s.newWatcher(ra.dir, a.task.Answers, true)
-	base, ok := w.readHeaders()
 	stale := ""
 	switch {
 	case !ok:
 		stale = noBaseWindow
-	case slices.ContainsFunc(base, func(h string) bool {
+	case slices.ContainsFunc(w.writeHeaders(rows), func(h string) bool {
 		return strings.HasPrefix(h, "agent · ") || strings.HasPrefix(h, "disconnected · ")
 	}):
 		stale = staleHeader
@@ -371,23 +345,18 @@ func (s *session) runPair(a, b *planned) pairResult {
 		}
 		wg.Wait()
 		stopBoth()
-		last := ra.done
-		if rb.done.After(last) {
-			last = rb.done
-		}
-		if wait := time.Until(last.Add(pairTail)); wait > 0 {
-			time.Sleep(wait)
-		}
+		time.Sleep(pairTail) // Both clients and their lba mcp ended now.
 		w.stop()
 		if r.stopping() {
 			return pairResult{cut: true}
 		}
 		s.chromeUsed = true
+		chromeGone := w.failText == "" && s.chromeAlive() != s.chromePid
 		for _, rs := range both {
 			switch {
 			case w.failText != "":
 				rs.ev.chromeFailed, rs.voidText = true, w.failText
-			case s.chromeAlive() != s.chromePid:
+			case chromeGone:
 				rs.ev.chromeFailed = true
 			case rs == ra && rb.ev.startErr == nil && ra.exited.Before(rb.started):
 				// The actor ended before the other started: the run is no pair.
@@ -399,7 +368,6 @@ func (s *session) runPair(a, b *planned) pairResult {
 	} else {
 		for _, rs := range both {
 			rs.ev.chromeFailed, rs.voidText = true, stale
-			rs.fileErrs = map[int]error{}
 		}
 	}
 	res := pairResult{}
@@ -497,9 +465,7 @@ func writeDownloads(home, file string) error {
 func splitAudit(src, name, dest string) error {
 	var b strings.Builder
 	for _, line := range readLines(src) {
-		var head struct {
-			Client string `json:"client"`
-		}
+		var head audit.Head
 		if json.Unmarshal([]byte(line), &head) == nil && head.Client == name {
 			b.WriteString(line + "\n")
 		}

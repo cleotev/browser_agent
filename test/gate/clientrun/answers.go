@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/cleotev/browser_agent/internal/audit"
 	"github.com/cleotev/browser_agent/test/gate/internal/axtree"
 )
 
@@ -63,8 +64,9 @@ type groupsLine struct {
 	Headers []string `json:"headers"`
 }
 
-// epoch is a time in the form of the audit ts: epoch seconds with ms.
-func epoch(t time.Time) float64 { return float64(t.UnixMilli()) / 1000 }
+// epoch is a time in the form of the audit ts, so the times of answers.jsonl and
+// groups.jsonl compare with those of the audit file.
+func epoch(t time.Time) float64 { return audit.Stamp(t) }
 
 // promptScopes are the scopes of a prompt, the prompt window first: with the side
 // panel open, a prompt can show there too.
@@ -177,8 +179,7 @@ type watcher struct {
 	noted  map[string]bool
 
 	failText string // answer failed: ..., after clickFails failed clicks of one entry.
-	groupN   int    // The lines of groups.jsonl.
-	logErr   error
+	logged   bool   // A failed write of a line is logged once.
 }
 
 // newWatcher makes the watcher of a run folder. groups adds groups.jsonl.
@@ -229,34 +230,27 @@ func (w *watcher) stop() {
 	<-w.done
 }
 
-// read reads the window once. ok is false when the read gives no window.
-func (w *watcher) read() ([]axtree.Row, bool) {
-	out, code, err := w.s.uidrive("list")
-	if err != nil || code != 0 {
-		return nil, false
-	}
-	rows := axtree.ParseDump(out)
-	return rows, len(rows) > darkRows
-}
-
-// darkRows: a list of this many rows or less read no window (gaterun, cc1_dump).
+// darkRows: a list of this many rows or less read no window (cc1_dump of
+// m1_chrome.sh; gaterun has the same value).
 const darkRows = 2
 
-// readHeaders reads the window and writes its headers to groups.jsonl. It returns the
-// headers, and false when the read gave no window.
-func (w *watcher) readHeaders() ([]string, bool) {
-	rows, ok := w.read()
-	if !ok {
-		return nil, false
+// readWindow reads the window of the scratch Chrome once. out is the text of the read;
+// ok is false when the read gives no window.
+func (s *session) readWindow() (rows []axtree.Row, out string, ok bool) {
+	out, code, err := s.uidrive("list")
+	if err != nil || code != 0 {
+		return nil, out, false
 	}
-	return w.writeHeaders(rows), true
+	rows = axtree.ParseDump(out)
+	return rows, out, len(rows) > darkRows
 }
 
+// writeHeaders writes the tab group headers of a read to groups.jsonl, if the watcher
+// has that file, and returns them.
 func (w *watcher) writeHeaders(rows []axtree.Row) []string {
 	headers := groupHeaders(rows)
 	if w.groups != "" {
 		w.appendLine(w.groups, groupsLine{TS: epoch(time.Now()), Headers: headers})
-		w.groupN++
 	}
 	return headers
 }
@@ -264,7 +258,7 @@ func (w *watcher) writeHeaders(rows []axtree.Row) []string {
 // poll reads the window once, writes the headers, and answers the prompts that show.
 // It returns false when the watcher must stop: an answer failed two times.
 func (w *watcher) poll() bool {
-	rows, ok := w.read()
+	rows, _, ok := w.s.readWindow()
 	if !ok {
 		return true
 	}
@@ -302,7 +296,7 @@ func (w *watcher) poll() bool {
 		if now.Before(st.seen.Add(time.Duration(e.a.afterMS()) * time.Millisecond)) {
 			continue
 		}
-		code, gone := w.click(rows, st.scope, e.a.Click)
+		code, gone := clickButton(w.s, rows, st.scope, e.a.Click)
 		if gone {
 			// The control went away between the read and the click: a new read decides.
 			st.visible = false
@@ -336,26 +330,16 @@ func (w *watcher) next(kind string) *pending {
 	return nil
 }
 
-// click clicks the button name of one scope, with the index of that button among all
-// matches of the select of uidrive on this read. If the focus guard refuses, the
-// scratch Chrome comes to the front one time and the click runs again. gone is true
-// when the scope has no such button.
-func (w *watcher) click(rows []axtree.Row, scope, name string) (code int, gone bool) {
-	return clickButton(w.s, rows, scope, name)
-}
-
+// clickButton clicks the button name of one scope, with the index of that button
+// among all matches of the select of uidrive on this read (firstIndex). gone is true
+// when the scope has no such button, at the read or at the click.
 func clickButton(s *session, rows []axtree.Row, scope, name string) (code int, gone bool) {
 	index, ok := firstIndex(rows, scope, roleButton, name)
 	if !ok {
 		s.logf("answer: no %s %q in %s", roleButton, name, scope)
 		return 0, true
 	}
-	args := []string{"--role", roleButton, "--name", name, "--index", strconv.Itoa(index)}
-	_, code, err := s.uidrive("click-on", args...)
-	if err == nil && code == uidriveGuard {
-		_, _, _ = s.uidrive("activate")
-		_, code, err = s.uidrive("click-on", args...)
-	}
+	code, err := s.clickOn("--role", roleButton, "--name", name, "--index", strconv.Itoa(index))
 	if err != nil {
 		return -1, false
 	}
@@ -388,8 +372,8 @@ func firstIndex(rows []axtree.Row, scope, role, name string) (int, bool) {
 
 // appendLine adds one JSON line to a file of the run.
 func (w *watcher) appendLine(file string, v any) {
-	if err := appendJSON(file, v); err != nil && w.logErr == nil {
-		w.logErr = err
+	if err := appendJSON(file, v); err != nil && !w.logged {
+		w.logged = true
 		w.s.logf("watcher: %v", err)
 	}
 }
@@ -410,16 +394,22 @@ func appendJSON(file string, v any) error {
 	return f.Close()
 }
 
-// readAnswers reads answers.jsonl of a run folder. A missing file has no line.
-func readAnswers(dir string) []answerLine {
-	var list []answerLine
-	for _, raw := range readLines(filepath.Join(dir, "answers.jsonl")) {
-		var l answerLine
-		if json.Unmarshal([]byte(raw), &l) == nil {
-			list = append(list, l)
+// readJSONL reads the lines of a JSON-lines file of the run that decode as T. A
+// missing file has no line.
+func readJSONL[T any](file string) []T {
+	var list []T
+	for _, raw := range readLines(file) {
+		var v T
+		if json.Unmarshal([]byte(raw), &v) == nil {
+			list = append(list, v)
 		}
 	}
 	return list
+}
+
+// readAnswers reads answers.jsonl of a run folder.
+func readAnswers(dir string) []answerLine {
+	return readJSONL[answerLine](filepath.Join(dir, "answers.jsonl"))
 }
 
 // cleanup runs after the clients of a run and their lba mcp ended, and after the file
@@ -432,11 +422,10 @@ func (s *session) cleanup(dir string) (int, error) {
 		return 0, nil
 	}
 	for try := 0; try < cleanupTries; try++ {
-		out, code, err := s.uidrive("list")
-		if err != nil || code != 0 {
+		rows, _, ok := s.readWindow()
+		if !ok {
 			break
 		}
-		rows := axtree.ParseDump(out)
 		scope, on := promptKinds(rows)[kindDownload]
 		if !on {
 			break

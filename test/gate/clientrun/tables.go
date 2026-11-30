@@ -682,7 +682,7 @@ var taskRefs = []string{"base", "port", "pages", "chrome_home"}
 func knownTaskRef(name string) bool { return slices.Contains(taskRefs, name) }
 
 // answerPrompts are the prompt kinds of an answer (#360).
-var answerPrompts = []string{"site", "protected", "download", "handover"}
+var answerPrompts = []string{kindSite, kindProtected, kindDownload, kindHandover}
 
 func (t *tables) loadTasks() error {
 	dir := filepath.Join(t.dir, "tasks")
