@@ -541,8 +541,8 @@ func measurePageChanged(m *Measures, acts []actCall, lines []auditRec, reports [
 	measured, unchanged, during, late := 0, 0, 0, 0
 	for _, a := range acts {
 		info := pc.info(a.res.before)
-		if info == nil || !info.dom {
-			continue
+		if info == nil || !info.dom || a.end.Joined {
+			continue // A joined call takes the outcome of another call, which counts.
 		}
 		measured++
 		if a.res.changed {
@@ -590,8 +590,8 @@ func measureClicks(m *Measures, acts []actCall, reports []report, pc *pageCache)
 	measured, missing := 0, 0
 	for _, c := range clicks {
 		info := pc.info(c.res.before)
-		if info == nil || !info.clicks {
-			continue
+		if info == nil || !info.clicks || c.end.Joined {
+			continue // A joined call dispatched no click of its own.
 		}
 		measured++
 		low, high := msOf(c.start.TS)-clickSlackMS, msOf(c.end.TS)+clickSlackMS
@@ -614,26 +614,35 @@ func measureClicks(m *Measures, acts []actCall, reports []report, pc *pageCache)
 }
 
 // measureRetry sets retry_class and retry_delay_ms (UC16). answer_ts is the ts of the
-// first protected line of answers.jsonl with a click; first is the last start line of
-// act before it; retry is the first later start line with the same tool and the same
-// args as the audit file shows them. The classes are tested in the order waited,
-// none, joined, kept, asked_again. It returns the reason when no class can be given.
+// first protected line of answers.jsonl with a click that succeeded (exit 0); first is
+// the earliest start line of act before it with the args of the last start line of act
+// before it, so a retry that came before the answer is no first; retry is the first
+// later start line with the same tool and the same args as the audit file shows them.
+// The classes are tested in the order waited, none, joined, kept, asked_again. It
+// returns the reason when no class can be given.
 func measureRetry(m *Measures, lines []auditRec, answers []answerLine) string {
 	i := slices.IndexFunc(answers, func(a answerLine) bool {
-		return a.Prompt == kindProtected && a.Click != nil && !a.Cleanup
+		return a.Prompt == kindProtected && a.Click != nil && a.Exit != nil && *a.Exit == 0 && !a.Cleanup
 	})
 	if i < 0 {
-		return "answers.jsonl has no protected line with a click"
+		return "answers.jsonl has no protected line with a click that succeeded"
 	}
 	answerTS := answers[i].TS
-	var first *auditRec
+	var last *auditRec
 	for k := range lines {
 		if l := &lines[k]; l.Event == audit.EventStart && l.Tool == "act" && l.TS < answerTS {
-			first = l
+			last = l
 		}
 	}
-	if first == nil {
+	if last == nil {
 		return "audit.jsonl has no start line of act before the answer"
+	}
+	first := last
+	for k := range lines {
+		if l := &lines[k]; l.Event == audit.EventStart && l.Tool == "act" && l.n < last.n && sameJSON(l.Args, last.Args) {
+			first = l
+			break
+		}
 	}
 	endOf := func(id string) *auditRec {
 		for k := range lines {
@@ -664,6 +673,8 @@ func measureRetry(m *Measures, lines []auditRec, answers []answerLine) string {
 		return fmt.Sprintf("the retry (audit.jsonl:%d) has no end line", retry.n)
 	case e.Joined:
 		m.RetryClass = ptr(retryJoined)
+	case retry.TS < answerTS:
+		return fmt.Sprintf("the retry (audit.jsonl:%d) came before the answer and joined no wait", retry.n)
 	case e.Answer == "kept":
 		m.RetryClass = ptr(retryKept)
 	case len(e.Rules) > 0:
@@ -724,6 +735,17 @@ func measureVerb(args []string, stdout, stderr io.Writer) int {
 		}
 		dirs, rest = append(dirs, rest[0]), rest[1:]
 	}
+	// A folder named twice counts one time.
+	seen := map[string]bool{}
+	dirs = slices.DeleteFunc(dirs, func(d string) bool {
+		key := filepath.Clean(d)
+		if abs, err := filepath.Abs(d); err == nil {
+			key = abs
+		}
+		dup := seen[key]
+		seen[key] = true
+		return dup
+	})
 	if len(dirs) == 0 {
 		fmt.Fprintf(stderr, "clientrun: measure takes one run folder or more\n%s\n", usage)
 		return exitUsage
@@ -967,7 +989,9 @@ func printMeasures(w io.Writer, runs []measuredRun, cells []string, root string)
 		if actN > 0 {
 			medianText, maxText, itemsText = "none", "none", "none"
 			if len(sizes) > 0 {
-				medianText, maxText, itemsText = strconv.Itoa(lowerMedian(sizes)), strconv.Itoa(slices.Max(sizes)), strconv.Itoa(items)
+				medianText = withCount(r, "act_results", actN, strconv.Itoa(lowerMedian(sizes)))
+				maxText = withCount(r, "act_results", actN, strconv.Itoa(slices.Max(sizes)))
+				itemsText = withCount(r, "act_results", actN, strconv.Itoa(items))
 			}
 		}
 		pr("| %s | %s | %d | %.1f | %s | %s | %s | %s | %s | %s | %s |", r.cell, r.test, len(r.runs),
