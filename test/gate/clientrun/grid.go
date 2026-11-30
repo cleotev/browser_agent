@@ -10,6 +10,7 @@ import (
 	"io"
 	"maps"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"reflect"
@@ -442,7 +443,7 @@ func (r *runner) live(plan []*planned) int {
 	todo := open(plan)
 	m3 := filepath.Join(outFolder(r.o), "m3")
 	if r.o.verb == "grid" && r.list == nil {
-		r.list = &listFile{Test: r.o.test, Started: stamp(time.Now()), Commit: r.commit(),
+		r.list = &listFile{Test: r.o.test, Started: stamp(time.Now()), Commit: gitHead(r.repo),
 			Filter: listFilter{Cell: r.o.cell, Task: r.o.task, Mode: r.o.mode, Runs: r.o.runs},
 			Rows:   []rowResult{}, Faults: []fault{}}
 		for _, p := range plan {
@@ -633,8 +634,14 @@ func (r *runner) finish(m3 string, ended, harness bool) int {
 	return exitOK
 }
 
-// commit is the commit of the tree of the runner.
-func (r *runner) commit() string { return gitHead(r.repo) }
+// gitHead is the commit of the checkout at root, or "" when git cannot read it.
+func gitHead(root string) string {
+	out, err := exec.Command("git", "-C", root, "rev-parse", "HEAD").Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
+}
 
 // inFilter reports whether a chain row is inside the --cell and --task filter.
 func inFilter(row *Row, f listFilter) bool {

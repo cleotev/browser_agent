@@ -606,9 +606,6 @@ func (t *tables) checkTemplate(tpl *Template) error {
 			return errors.New("calls.result needs select, id, and error, and calls needs id")
 		}
 	}
-	if tpl.PromptSize == nil {
-		return errors.New("prompt_size is null: it is a list, empty when the client logs no prompt size")
-	}
 	return checkSizeSources(tpl.PromptSize)
 }
 

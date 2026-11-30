@@ -53,7 +53,13 @@ const (
 const defaultCells = "test/acceptance/m3/cells.json"
 
 // The tests of a grid, and the run count of each (plan 2.3, D22, #361).
-var testRuns = map[string]int{"T8": 2, "T9": 2, "T23": 1, "HARD": 1, "T25": 1, "RETRY": 3}
+var testRuns = map[string]int{"T8": 2, "T9": 2, "T23": 1, "HARD": 1, "T25": 1, testRetry: 3}
+
+// testOrder is each test of testRuns, in the order of the rows of the verb measure.
+var testOrder = []string{"T8", "T9", "T23", "HARD", "T25", testRetry}
+
+// testRetry is the test of the retry measure (#361, UC16).
+const testRetry = "RETRY"
 
 // options are the flags of one call.
 type options struct {

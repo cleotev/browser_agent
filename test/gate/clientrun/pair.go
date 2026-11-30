@@ -407,11 +407,7 @@ func (s *session) runPair(a, b *planned) pairResult {
 		}
 	}
 	v := pairVerdict(ra, rb)
-	data, err := json.MarshalIndent(v, "", "  ")
-	if err != nil {
-		return harnessFail(err)
-	}
-	if err := os.WriteFile(filepath.Join(ra.dir, verdictFile), append(data, '\n'), 0o600); err != nil {
+	if err := writeJSON(filepath.Join(ra.dir, verdictFile), v); err != nil {
 		return harnessFail(err)
 	}
 	verdictFail := ""

@@ -5,14 +5,12 @@ package main
 import (
 	"cmp"
 	"encoding/json"
-	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"math"
 	"net/url"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"reflect"
@@ -35,7 +33,6 @@ import (
 const (
 	measuresFile = "measures.json"
 	outFile      = "lba-out.jsonl"
-	testRetry    = "RETRY"
 	clickSlackMS = 1000 // A click report counts from 1 s before the start to 1 s after the end.
 	diffShare    = 0.05 // A difference of the two prompt sizes over 5 percent is a line.
 )
@@ -103,12 +100,8 @@ func (rm *runMeasures) setNull(kind, why string, keys ...string) {
 	}
 }
 
-// The keys of each measure group, for the notes.
-var (
-	keysUC18 = []string{"acts_ok", "acts_measured", "page_changed_false", "miss_during", "miss_late"}
-	keysUC19 = []string{"clicks_ok", "clicks_measured", "clicks_no_report"}
-	keysUC16 = []string{"retry_class", "retry_delay_ms"}
-)
+// keysUC16 are the keys of the retry, for the notes.
+var keysUC16 = []string{"retry_class", "retry_delay_ms"}
 
 // measureRun computes the measures of one run folder from its files. test is the test
 // of the task: only a run of RETRY gets the retry keys. pages is the folder
@@ -130,32 +123,26 @@ func measureRun(dir, runID, test string, tpl *Template, pages string) runMeasure
 	}
 
 	// UC20: the prompt size of one model request.
-	var n note
-	rm.contextTokens, n = promptSize(tpl, fromClient, filepath.Join(dir, "client.log"))
-	if rm.contextTokens == nil {
-		rm.notes["context_tokens"] = n
-	}
-	rm.m.ContextTokensEndpoint, n = promptSize(tpl, fromEndpoint, filepath.Join(dir, "endpoint.log"))
-	if rm.m.ContextTokensEndpoint == nil {
-		rm.notes["context_tokens_endpoint"] = n
-	}
+	rm.contextTokens = rm.promptSize("context_tokens", tpl, fromClient, filepath.Join(dir, "client.log"))
+	rm.m.ContextTokensEndpoint = rm.promptSize("context_tokens_endpoint", tpl, fromEndpoint, filepath.Join(dir, "endpoint.log"))
 
 	// UC18 and UC19: the act calls of the audit file, paired with their results.
 	lines, whyAudit := readAuditRecs(filepath.Join(dir, "audit.jsonl"))
-	acts, whyPair := pairActs(lines, results, whyAudit, whyOut)
+	why := cmp.Or(whyAudit, whyOut)
+	var acts []actCall
 	var reports []report
-	if whyPair == "" {
-		var err error
-		if reports, err = readReports(filepath.Join(dir, "server.log")); err != nil {
-			whyPair = err.Error()
-		}
+	if why == "" {
+		acts, why = pairActs(lines, results)
 	}
-	if whyPair == "" {
+	if why == "" {
+		reports, why = readReports(filepath.Join(dir, "server.log"))
+	}
+	if why == "" {
 		pc := pageCache{dir: pages, pages: map[string]*pageInfo{}}
 		measurePageChanged(&rm.m, acts, lines, reports, &pc)
 		measureClicks(&rm.m, acts, reports, &pc)
 	} else {
-		rm.setNull(notMeasured, whyPair, slices.Concat(keysUC18, keysUC19)...)
+		rm.setNull(notMeasured, why, slices.Concat(metricKeys(metricsUC18), metricKeys(metricsUC19))...)
 	}
 
 	// UC16: the retry of a client after a protected prompt.
@@ -171,7 +158,6 @@ func measureRun(dir, runID, test string, tpl *Template, pages string) runMeasure
 
 // outResult is one tools/call response of lba-out.jsonl.
 type outResult struct {
-	line    int    // The line number, from 1.
 	bytes   int    // The UTF-8 byte length of its text blocks.
 	tab     *int   // tab_id of the first text block.
 	url     string // page.url of the first text block.
@@ -215,7 +201,7 @@ func readOut(file string) ([]outResult, string) {
 		if json.Unmarshal(msg.Result.Content, &blocks) != nil {
 			continue // content is no list: no tools/call response.
 		}
-		r := outResult{line: i + 1}
+		var r outResult
 		first := true
 		for _, b := range blocks {
 			if b.Type != "text" {
@@ -289,26 +275,33 @@ func lowerMedian(list []int) int {
 }
 
 // promptSize gives the largest prompt size of one model request in one file of the
-// run, from the prompt_size sources of the template that read it. A size of 0 is no
-// request (a local error line of a client), and does not count.
-func promptSize(tpl *Template, from, file string) (*int, note) {
+// run, from the prompt_size sources of the template that read it, and notes the
+// reason of a null under key. A size of 0 is no request (a local error line of a
+// client), and does not count.
+func (rm *runMeasures) promptSize(key string, tpl *Template, from, file string) *int {
+	name := filepath.Base(file)
+	null := func(kind, why string) *int {
+		rm.notes[key] = note{kind, why}
+		return nil
+	}
 	var sources []*SizeSource
-	if tpl != nil {
-		for i := range tpl.PromptSize {
-			if tpl.PromptSize[i].From == from {
-				sources = append(sources, &tpl.PromptSize[i])
-			}
+	for i := range tpl.PromptSize {
+		if tpl.PromptSize[i].From == from {
+			sources = append(sources, &tpl.PromptSize[i])
 		}
 	}
-	name := filepath.Base(file)
 	if len(sources) == 0 {
-		return nil, note{notLogged, fmt.Sprintf("the template has no prompt_size source that reads %s", name)}
+		return null(notLogged, fmt.Sprintf("the template has no prompt_size source that reads %s", name))
 	}
 	if _, err := os.Stat(file); err != nil {
-		return nil, note{notMeasured, "no " + name}
+		return null(notMeasured, "no "+name)
+	}
+	lines := readLines(file)
+	if len(lines) == 0 {
+		return null(notLogged, name+" is empty")
 	}
 	best := 0
-	for _, line := range readLines(file) {
+	for _, line := range lines {
 		for _, s := range sources {
 			if n, ok := sizeOf(s, line); ok {
 				best = max(best, n)
@@ -316,9 +309,9 @@ func promptSize(tpl *Template, from, file string) (*int, note) {
 		}
 	}
 	if best == 0 {
-		return nil, note{notLogged, fmt.Sprintf("%s has no line of a prompt_size source", name)}
+		return null(notLogged, fmt.Sprintf("%s has no line of a prompt_size source", name))
 	}
-	return ptr(best), note{}
+	return ptr(best)
 }
 
 // sizeOf reads the size of one line with one source.
@@ -364,7 +357,7 @@ func readAuditRecs(file string) ([]auditRec, string) {
 	var lines []auditRec
 	for i, raw := range readLines(file) {
 		var l auditRec
-		if jsonObject(raw) == nil || json.Unmarshal([]byte(raw), &l) != nil {
+		if !strings.HasPrefix(strings.TrimSpace(raw), "{") || json.Unmarshal([]byte(raw), &l) != nil {
 			return nil, fmt.Sprintf("audit.jsonl:%d is no JSON object", i+1)
 		}
 		l.n = i + 1
@@ -393,15 +386,9 @@ func (a actCall) action() string {
 // An error result names no tool, so the pairing uses the successes only. It gives the
 // page of each act: the page.url of the last earlier result of the same tab, else its
 // own. The reason is not empty when the pairing fails; the counts must be equal.
-func pairActs(lines []auditRec, results []outResult, whyAudit, whyOut string) ([]actCall, string) {
-	switch {
-	case whyAudit != "":
-		return nil, whyAudit
-	case whyOut != "":
-		return nil, whyOut
-	}
-	byID := map[string]*actCall{}
-	var calls []*actCall
+func pairActs(lines []auditRec, results []outResult) ([]actCall, string) {
+	open := map[string]*auditRec{}
+	var ok []actCall // In the order of the end lines.
 	for i := range lines {
 		l := &lines[i]
 		if l.Tool != "act" {
@@ -409,21 +396,16 @@ func pairActs(lines []auditRec, results []outResult, whyAudit, whyOut string) ([
 		}
 		switch l.Event {
 		case audit.EventStart:
-			c := &actCall{start: l}
-			byID[l.ID], calls = c, append(calls, c)
+			open[l.ID] = l
 		case audit.EventEnd:
-			if c := byID[l.ID]; c != nil && c.end == nil {
-				c.end = l
+			if start := open[l.ID]; start != nil {
+				delete(open, l.ID)
+				if l.Code == audit.CodeOK {
+					ok = append(ok, actCall{start: start, end: l})
+				}
 			}
 		}
 	}
-	var ok []actCall
-	for _, c := range calls {
-		if c.end != nil && c.end.Code == audit.CodeOK {
-			ok = append(ok, *c)
-		}
-	}
-	slices.SortStableFunc(ok, func(a, b actCall) int { return a.end.n - b.end.n })
 
 	last := map[int]string{}
 	var succ []*outResult
@@ -458,14 +440,15 @@ type report struct {
 }
 
 // readReports reads the reports of the server log of a run. A line with no query
-// page, or with no time, is left out.
-func readReports(file string) ([]report, error) {
+// page, or with no time, is left out. The reason is not empty when the log is missing
+// or has a line that is no JSON object.
+func readReports(file string) ([]report, string) {
 	if _, err := os.Stat(file); err != nil {
-		return nil, errors.New("no server.log")
+		return nil, "no server.log"
 	}
 	lines, err := serverLines(file)
 	if err != nil {
-		return nil, err
+		return nil, err.Error()
 	}
 	var list []report
 	for _, l := range lines {
@@ -482,7 +465,7 @@ func readReports(file string) ([]report, error) {
 		}
 		list = append(list, r)
 	}
-	return list, nil
+	return list, ""
 }
 
 // pageInfo is what the measures need of a test page: its report name, whether it
@@ -695,15 +678,6 @@ func sameJSON(a, b json.RawMessage) bool {
 	return reflect.DeepEqual(va, vb)
 }
 
-// writeMeasures writes measures.json into a run folder.
-func writeMeasures(dir string, m *Measures) error {
-	data, err := json.MarshalIndent(m, "", "  ")
-	if err != nil {
-		return err
-	}
-	return os.WriteFile(filepath.Join(dir, measuresFile), append(data, '\n'), 0o600)
-}
-
 // measuredRun is one run folder of the verb measure.
 type measuredRun struct {
 	rec  Record
@@ -735,17 +709,6 @@ func measureVerb(args []string, stdout, stderr io.Writer) int {
 		}
 		dirs, rest = append(dirs, rest[0]), rest[1:]
 	}
-	// A folder named twice counts one time.
-	seen := map[string]bool{}
-	dirs = slices.DeleteFunc(dirs, func(d string) bool {
-		key := filepath.Clean(d)
-		if abs, err := filepath.Abs(d); err == nil {
-			key = abs
-		}
-		dup := seen[key]
-		seen[key] = true
-		return dup
-	})
 	if len(dirs) == 0 {
 		fmt.Fprintf(stderr, "clientrun: measure takes one run folder or more\n%s\n", usage)
 		return exitUsage
@@ -758,24 +721,17 @@ func measureVerb(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return fail("%v", err)
 	}
-	file := *cells
-	if file == "" {
-		file = filepath.Join(root, defaultCells)
-	}
-	t, err := loadTables(file)
+	t, file, err := verbTables(*cells)
 	if err != nil {
 		return fail("%v", err)
 	}
 	pages := filepath.Join(root, "test", "pages")
 	var runs []measuredRun
+	seen := map[string]bool{} // A run named two times, by two paths too, counts one time.
 	for _, dir := range dirs {
-		data, err := os.ReadFile(filepath.Join(dir, "record.json"))
+		rec, err := readRecord(dir)
 		if err != nil {
 			return fail("%v", err)
-		}
-		var rec Record
-		if err := json.Unmarshal(data, &rec); err != nil {
-			return fail("%s: %v", filepath.Join(dir, "record.json"), err)
 		}
 		cell, task := t.cells[rec.Cell], t.tasks[rec.Task]
 		switch {
@@ -783,7 +739,10 @@ func measureVerb(args []string, stdout, stderr io.Writer) int {
 			return fail("%s: the cell %q of the record is not in %s", dir, rec.Cell, file)
 		case task == nil:
 			return fail("%s: the task %q of the record is in no task file of %s", dir, rec.Task, filepath.Dir(file))
+		case seen[rec.RunID]:
+			continue
 		}
+		seen[rec.RunID] = true
 		tpl, err := t.template(cell.Client)
 		if err != nil {
 			return fail("%v", err)
@@ -799,9 +758,6 @@ type row struct {
 	cell, test string
 	runs       []measuredRun
 }
-
-// testOrder is the order of the tests in the rows.
-var testOrder = []string{"T8", "T9", "T23", "HARD", "T25", testRetry}
 
 // rowsOf groups the runs by cell and test, in the order of the cells and of the tests.
 func rowsOf(runs []measuredRun, cells []string) []*row {
@@ -822,37 +778,41 @@ func rowsOf(runs []measuredRun, cells []string) []*row {
 	return rows
 }
 
-// colSum is the sum of one key of the measured runs of a row. The text is the sum,
-// with "(<n> of <m> runs)" when some runs have null, and the kind of the null when
-// no run has a value.
-func colSum(r *row, key string, get func(measuredRun) *int) string {
-	sum, n := 0, 0
+// present returns the values of one key in the runs of a row that have it.
+func present(r *row, get func(measuredRun) *int) []int {
+	var list []int
 	for _, run := range r.runs {
 		if v := get(run); v != nil {
-			sum += *v
-			n++
+			list = append(list, *v)
 		}
 	}
-	return withCount(r, key, n, strconv.Itoa(sum))
+	return list
 }
 
-// colMax is colSum with the largest value.
-func colMax(r *row, key string, get func(measuredRun) *int) string {
-	best, n := 0, 0
-	for _, run := range r.runs {
-		if v := get(run); v != nil {
-			best = max(best, *v)
-			n++
-		}
+func total(list []int) int {
+	sum := 0
+	for _, v := range list {
+		sum += v
 	}
-	return withCount(r, key, n, strconv.Itoa(best))
+	return sum
 }
 
-func withCount(r *row, key string, n int, text string) string {
-	switch {
-	case n == 0:
+func mean(list []int) int { return int(math.Round(float64(total(list)) / float64(len(list)))) }
+
+// col is the text of one cell of a table: agg of the values of a key in the runs of
+// the row, with "(<n> of <m> runs)" when some runs have null, and the kind of the
+// null when no run has a value.
+func col(r *row, key string, get func(measuredRun) *int, agg func([]int) int) string {
+	list := present(r, get)
+	if len(list) == 0 {
 		return nullKind(r, key)
-	case n < len(r.runs):
+	}
+	return withCount(r, len(list), strconv.Itoa(agg(list)))
+}
+
+// withCount adds "(<n> of <m> runs)" to a text when only n runs of the row have it.
+func withCount(r *row, n int, text string) string {
+	if n < len(r.runs) {
 		return fmt.Sprintf("%s (%d of %d runs)", text, n, len(r.runs))
 	}
 	return text
@@ -872,9 +832,10 @@ func nullKind(r *row, key string) string {
 // groupLabel names the keys of a group whose values are null together, so the notes
 // have one line for the group.
 var groupLabel = map[string]string{
-	"acts_ok":     "acts_ok to miss_late",
-	"clicks_ok":   "clicks_ok to clicks_no_report",
-	"retry_class": "retry_class and retry_delay_ms",
+	"result_bytes": "result_bytes and act_results",
+	"acts_ok":      "acts_ok to miss_late",
+	"clicks_ok":    "clicks_ok to clicks_no_report",
+	"retry_class":  "retry_class and retry_delay_ms",
 }
 
 // printNotes prints the reason of each null value of the keys in the rows. A key of
@@ -900,10 +861,57 @@ func printNotes(w io.Writer, rows []*row, keys ...string) {
 	}
 }
 
+// metric is one count column of the tables of UC18 and UC19: its key in
+// measures.json, and its value in a run.
+type metric struct {
+	key string
+	get func(measuredRun) *int
+}
+
+var (
+	metricsUC18 = []metric{
+		{"acts_ok", func(m measuredRun) *int { return m.rm.m.ActsOK }},
+		{"acts_measured", func(m measuredRun) *int { return m.rm.m.ActsMeasured }},
+		{"page_changed_false", func(m measuredRun) *int { return m.rm.m.PageChangedFalse }},
+		{"miss_during", func(m measuredRun) *int { return m.rm.m.MissDuring }},
+		{"miss_late", func(m measuredRun) *int { return m.rm.m.MissLate }},
+	}
+	metricsUC19 = []metric{
+		{"clicks_ok", func(m measuredRun) *int { return m.rm.m.ClicksOK }},
+		{"clicks_measured", func(m measuredRun) *int { return m.rm.m.ClicksMeasured }},
+		{"clicks_no_report", func(m measuredRun) *int { return m.rm.m.ClicksNoReport }},
+	}
+)
+
+// metricKeys are the keys of metrics, for the notes of a group.
+func metricKeys(list []metric) []string {
+	var keys []string
+	for _, m := range list {
+		keys = append(keys, m.key)
+	}
+	return keys
+}
+
+// sums are the cells of the sums of metrics in a row.
+func sums(r *row, list []metric) []string {
+	var cells []string
+	for _, m := range list {
+		cells = append(cells, col(r, m.key, m.get, total))
+	}
+	return cells
+}
+
 // printMeasures prints the five tables.
 func printMeasures(w io.Writer, runs []measuredRun, cells []string, root string) {
 	rows := rowsOf(runs, cells)
 	pr := func(format string, a ...any) { fmt.Fprintf(w, format+"\n", a...) }
+	head := func(cols ...string) {
+		pr("| %s |", strings.Join(cols, " | "))
+		pr("|%s", strings.Repeat("---|", len(cols)))
+	}
+	line := func(r *row, cols ...string) {
+		pr("| %s |", strings.Join(slices.Concat([]string{r.cell, r.test, strconv.Itoa(len(r.runs))}, cols), " | "))
+	}
 
 	pr("### UC16. The Hermes retry delay")
 	pr("")
@@ -916,17 +924,17 @@ func printMeasures(w io.Writer, runs []measuredRun, cells []string, root string)
 	if len(retryRows) == 0 {
 		pr("No run of the test RETRY.")
 	} else {
-		pr("| Cell | Test | Runs | waited | joined | kept | asked_again | none | retry_delay_ms of each run | Largest retry_delay_ms of kept and asked_again |")
-		pr("|---|---|---|---|---|---|---|---|---|---|")
+		head("Cell", "Test", "Runs", "waited", "joined", "kept", "asked_again", "none", "retry_delay_ms of each run", "Largest retry_delay_ms of kept and asked_again")
 		for _, r := range retryRows {
 			count := map[string]int{}
 			var delays []string
 			largest := -1
 			for _, run := range r.runs {
 				m := run.rm.m
-				if m.RetryClass != nil {
-					count[*m.RetryClass]++
+				if m.RetryClass == nil {
+					continue
 				}
+				count[*m.RetryClass]++
 				if m.RetryDelayMS != nil {
 					delays = append(delays, strconv.Itoa(*m.RetryDelayMS))
 					if c := *m.RetryClass; c == retryKept || c == retryAskedAgain {
@@ -941,8 +949,8 @@ func printMeasures(w io.Writer, runs []measuredRun, cells []string, root string)
 			if largest < 0 {
 				largestText = "none: no run of the class kept or asked_again"
 			}
-			pr("| %s | %s | %d | %d | %d | %d | %d | %d | %s | %s |", r.cell, r.test, len(r.runs), count[retryWaited],
-				count[retryJoined], count[retryKept], count[retryAskedAgain], count[retryNone], delayText, largestText)
+			line(r, strconv.Itoa(count[retryWaited]), strconv.Itoa(count[retryJoined]), strconv.Itoa(count[retryKept]),
+				strconv.Itoa(count[retryAskedAgain]), strconv.Itoa(count[retryNone]), delayText, largestText)
 		}
 		printNotes(w, retryRows, "retry_class")
 	}
@@ -950,23 +958,17 @@ func printMeasures(w io.Writer, runs []measuredRun, cells []string, root string)
 	pr("")
 	pr("### UC17. The calls and the result size")
 	pr("")
-	pr("| Cell | Test | Runs | Calls (mean of a run) | result_bytes (mean of a run) | result_bytes (largest run) | act results with page_changed true | Median bytes | Largest bytes | Most items | Cut (more_cursor) |")
-	pr("|---|---|---|---|---|---|---|---|---|---|---|")
+	head("Cell", "Test", "Runs", "Calls (mean of a run)", "result_bytes (mean of a run)", "result_bytes (largest run)",
+		"act results with page_changed true", "Median bytes", "Largest bytes", "Most items", "Cut (more_cursor)")
+	resultBytes := func(m measuredRun) *int { return m.rm.resultBytes }
 	for _, r := range rows {
-		calls := 0
+		// result_bytes and act_results come from one source, so a run has both or neither.
+		calls, n, cut, items := 0, 0, 0, 0
+		var sizes []int
 		for _, run := range r.runs {
 			calls += run.rec.Calls
-		}
-		sum, n := 0, 0
-		var sizes []int
-		count, cut, items := 0, 0, -1
-		for _, run := range r.runs {
-			if v := run.rm.resultBytes; v != nil {
-				sum += *v
-				n++
-			}
 			if a := run.rm.m.ActResults; a != nil {
-				count += a.Count
+				n++
 				cut += a.Cut
 				if a.MaxItems != nil {
 					items = max(items, *a.MaxItems)
@@ -974,44 +976,28 @@ func printMeasures(w io.Writer, runs []measuredRun, cells []string, root string)
 				sizes = append(sizes, run.rm.actBytes...)
 			}
 		}
-		meanText := nullKind(r, "result_bytes")
-		if n > 0 {
-			meanText = withCount(r, "result_bytes", n, strconv.Itoa(int(math.Round(float64(sum)/float64(n)))))
+		act := func(v int) string { return withCount(r, n, strconv.Itoa(v)) }
+		countText, cutText := act(len(sizes)), act(cut)
+		medianText := "none"
+		if n == 0 {
+			countText = nullKind(r, "act_results")
+			cutText, medianText = countText, countText
 		}
-		actN := 0
-		for _, run := range r.runs {
-			if run.rm.m.ActResults != nil {
-				actN++
-			}
+		maxText, itemsText := medianText, medianText
+		if len(sizes) > 0 {
+			medianText, maxText, itemsText = act(lowerMedian(sizes)), act(slices.Max(sizes)), act(items)
 		}
-		countText, cutText := withCount(r, "act_results", actN, strconv.Itoa(count)), withCount(r, "act_results", actN, strconv.Itoa(cut))
-		medianText, maxText, itemsText := countText, countText, countText
-		if actN > 0 {
-			medianText, maxText, itemsText = "none", "none", "none"
-			if len(sizes) > 0 {
-				medianText = withCount(r, "act_results", actN, strconv.Itoa(lowerMedian(sizes)))
-				maxText = withCount(r, "act_results", actN, strconv.Itoa(slices.Max(sizes)))
-				itemsText = withCount(r, "act_results", actN, strconv.Itoa(items))
-			}
-		}
-		pr("| %s | %s | %d | %.1f | %s | %s | %s | %s | %s | %s | %s |", r.cell, r.test, len(r.runs),
-			float64(calls)/float64(len(r.runs)), meanText, colMax(r, "result_bytes", func(m measuredRun) *int { return m.rm.resultBytes }),
-			countText, medianText, maxText, itemsText, cutText)
+		line(r, fmt.Sprintf("%.1f", float64(calls)/float64(len(r.runs))), col(r, "result_bytes", resultBytes, mean),
+			col(r, "result_bytes", resultBytes, slices.Max[[]int]), countText, medianText, maxText, itemsText, cutText)
 	}
-	printNotes(w, rows, "result_bytes", "act_results")
+	printNotes(w, rows, "result_bytes")
 
 	pr("")
 	pr("### UC18. The page_changed misses")
 	pr("")
-	pr("| Cell | Test | Runs | acts_ok | acts_measured | page_changed_false | miss_during | miss_late |")
-	pr("|---|---|---|---|---|---|---|---|")
+	head(slices.Concat([]string{"Cell", "Test", "Runs"}, metricKeys(metricsUC18))...)
 	for _, r := range rows {
-		pr("| %s | %s | %d | %s | %s | %s | %s | %s |", r.cell, r.test, len(r.runs),
-			colSum(r, "acts_ok", func(m measuredRun) *int { return m.rm.m.ActsOK }),
-			colSum(r, "acts_measured", func(m measuredRun) *int { return m.rm.m.ActsMeasured }),
-			colSum(r, "page_changed_false", func(m measuredRun) *int { return m.rm.m.PageChangedFalse }),
-			colSum(r, "miss_during", func(m measuredRun) *int { return m.rm.m.MissDuring }),
-			colSum(r, "miss_late", func(m measuredRun) *int { return m.rm.m.MissLate }))
+		line(r, sums(r, metricsUC18)...)
 	}
 	printNotes(w, rows, "acts_ok")
 
@@ -1020,41 +1006,27 @@ func printMeasures(w io.Writer, runs []measuredRun, cells []string, root string)
 	pr("")
 	pr("The pointer timings of the checkout %s: %s.", cmp.Or(gitHead(root), "(no commit)"), pointerTimings(root))
 	pr("")
-	pr("| Cell | Test | Runs | clicks_ok | clicks_measured | clicks_no_report | Share of the measured clicks with no report |")
-	pr("|---|---|---|---|---|---|---|")
+	head(slices.Concat([]string{"Cell", "Test", "Runs"}, metricKeys(metricsUC19), []string{"Share of the measured clicks with no report"})...)
 	for _, r := range rows {
-		measuredN, missing, n := 0, 0, 0
-		for _, run := range r.runs {
-			if m := run.rm.m; m.ClicksMeasured != nil {
-				measuredN += *m.ClicksMeasured
-				missing += *m.ClicksNoReport
-				n++
+		share := nullKind(r, "clicks_measured")
+		if measured := present(r, metricsUC19[1].get); len(measured) > 0 {
+			share = "none: no measured click"
+			if all := total(measured); all > 0 {
+				share = fmt.Sprintf("%.1f%%", 100*float64(total(present(r, metricsUC19[2].get)))/float64(all))
 			}
 		}
-		share := nullKind(r, "clicks_measured")
-		switch {
-		case n > 0 && measuredN == 0:
-			share = "none: no measured click"
-		case n > 0:
-			share = fmt.Sprintf("%.1f%%", 100*float64(missing)/float64(measuredN))
-		}
-		pr("| %s | %s | %d | %s | %s | %s | %s |", r.cell, r.test, len(r.runs),
-			colSum(r, "clicks_ok", func(m measuredRun) *int { return m.rm.m.ClicksOK }),
-			colSum(r, "clicks_measured", func(m measuredRun) *int { return m.rm.m.ClicksMeasured }),
-			colSum(r, "clicks_no_report", func(m measuredRun) *int { return m.rm.m.ClicksNoReport }), share)
+		line(r, append(sums(r, metricsUC19), share)...)
 	}
 	printNotes(w, rows, "clicks_ok")
 
 	pr("")
 	pr("### UC20. The largest context size")
 	pr("")
-	pr("| Cell | Test | Runs | context_tokens (largest, client.log) | context_tokens_endpoint (largest, endpoint.log) |")
-	pr("|---|---|---|---|---|")
+	head("Cell", "Test", "Runs", "context_tokens (largest, client.log)", "context_tokens_endpoint (largest, endpoint.log)")
 	var diffs []string
 	for _, r := range rows {
-		pr("| %s | %s | %d | %s | %s |", r.cell, r.test, len(r.runs),
-			colMax(r, "context_tokens", func(m measuredRun) *int { return m.rm.contextTokens }),
-			colMax(r, "context_tokens_endpoint", func(m measuredRun) *int { return m.rm.m.ContextTokensEndpoint }))
+		line(r, col(r, "context_tokens", func(m measuredRun) *int { return m.rm.contextTokens }, slices.Max[[]int]),
+			col(r, "context_tokens_endpoint", func(m measuredRun) *int { return m.rm.m.ContextTokensEndpoint }, slices.Max[[]int]))
 		for _, run := range r.runs {
 			a, b := run.rm.contextTokens, run.rm.m.ContextTokensEndpoint
 			if a == nil || b == nil {
@@ -1096,13 +1068,4 @@ func pointerTimings(root string) string {
 		}
 	}
 	return strings.Join(parts, ", ") + " (extension/src/input.ts)"
-}
-
-// gitHead is the commit of the checkout at root, or "" when git cannot read it.
-func gitHead(root string) string {
-	out, err := exec.Command("git", "-C", root, "rev-parse", "HEAD").Output()
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(string(out))
 }
