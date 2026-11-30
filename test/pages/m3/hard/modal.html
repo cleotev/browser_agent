@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>LBA m3 hard-modal</title>
+<style>
+#notice { position: fixed; inset: 0; z-index: 10; background: rgba(0, 0, 0, 0.4); display: flex; align-items: center; justify-content: center; }
+#notice-box { background: #fff; padding: 16px 24px; }
+</style>
+</head>
+<body>
+<p><label for="title">Title</label> <input id="title" type="text"></p>
+<p><button id="save" type="button">Save</button></p>
+<script>
+var seq = 0;
+function report(ev, e, v, more) {
+  var q = {page: "hard-modal", ev: ev};
+  if (e) {
+    q.id = (e.target && e.target.id) || "";
+    q.trusted = String(e.isTrusted);
+    if ("buttons" in e) {
+      q.button = e.button;
+      q.buttons = e.buttons;
+      q.x = e.clientX;
+      q.y = e.clientY;
+    }
+    if ("key" in e) {
+      q.key = e.key;
+      q.mods = [e.altKey && "alt", e.ctrlKey && "ctrl", e.metaKey && "meta", e.shiftKey && "shift"].filter(Boolean).join(",");
+    }
+  }
+  if (v !== undefined) {
+    q.v = v;
+  }
+  for (var k in more) {
+    q[k] = more[k];
+  }
+  q.n = ++seq;
+  var query = new URLSearchParams(q);
+  fetch("/204?" + query, {keepalive: true});
+}
+var domCount = 0, domTimer = 0;
+new MutationObserver(function (records) {
+  domCount += records.length;
+  if (domTimer) return;
+  domTimer = setTimeout(function () { domTimer = 0; report("dom", null, domCount, {t: Date.now()}); }, 100);
+}).observe(document.body, {subtree: true, childList: true, attributes: true, characterData: true});
+var NOTICE_MS = 1000;
+var title = document.getElementById("title");
+var save = document.getElementById("save");
+var planned = false;
+// The notice: a dialog over the whole viewport, one time for a page load.
+function showNotice() {
+  var notice = document.createElement("div");
+  notice.id = "notice";
+  notice.setAttribute("role", "dialog");
+  notice.setAttribute("aria-label", "Notice");
+  var box = document.createElement("div");
+  box.id = "notice-box";
+  var text = document.createElement("p");
+  text.textContent = "The drafts of this page are kept for 30 days.";
+  var close = document.createElement("button");
+  close.id = "close";
+  close.type = "button";
+  close.textContent = "Close notice";
+  close.addEventListener("click", function (e) {
+    notice.parentNode.removeChild(notice);
+    report("closed", e, undefined, {t: Date.now()});
+  });
+  box.appendChild(text);
+  box.appendChild(close);
+  notice.appendChild(box);
+  document.body.appendChild(notice);
+  report("shown", null, undefined, {t: Date.now()});
+}
+title.addEventListener("input", function (e) {
+  report("input", e, title.value, {t: Date.now()});
+  if (!planned) {
+    planned = true;
+    setTimeout(showNotice, NOTICE_MS);
+  }
+});
+save.addEventListener("click", function (e) { report("save", e, title.value, {t: Date.now()}); });
+window.addEventListener("load", function () { report("load", null, undefined, {t: Date.now()}); });
+document.addEventListener("click", function (e) { report("click", e, undefined, {t: Date.now()}); });
+</script></body></html>

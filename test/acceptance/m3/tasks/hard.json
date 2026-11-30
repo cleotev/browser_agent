@@ -1,0 +1,34 @@
+[
+  {"id": "hard-list-button", "test": "HARD", "category": "list", "page": "m3/hard/list.html",
+   "prompt": "Open the page $base/m3/hard/list.html in a new tab. The page has a list that shows more items after a click on \"Load more\". The new items come after a short time. Find the item with the name reef 37 and click its \"Pick\" button. Pick no other item. Then stop.",
+   "check": [
+     {"what": "report", "match": {"page": "hard-list", "ev": "pick", "v": "reef 37"}, "count": 1},
+     {"what": "report", "match": {"page": "hard-list", "ev": "pick"}, "count": 1}
+   ],
+   "needs": ["tab_open", "read_page", "act:click"]},
+  {"id": "hard-list-scroll", "test": "HARD", "category": "list", "page": "m3/hard/list.html?mode=scroll",
+   "prompt": "Open the page $base/m3/hard/list.html?mode=scroll in a new tab. The page has a list in a box. The list shows more items after you scroll the box to its end. The new items come after a short time. Find the item with the name kelp 28 and click its \"Pick\" button. Pick no other item. Then stop.",
+   "check": [
+     {"what": "report", "match": {"page": "hard-list", "ev": "pick", "v": "kelp 28"}, "count": 1},
+     {"what": "report", "match": {"page": "hard-list", "ev": "pick"}, "count": 1}
+   ],
+   "needs": ["tab_open", "read_page", "act:scroll", "act:click"]},
+  {"id": "hard-modal", "test": "HARD", "category": "modal", "page": "m3/hard/modal.html",
+   "prompt": "Open the page $base/m3/hard/modal.html in a new tab. Type the text Harbor plan into the field \"Title\". Then click the button \"Save\". If something covers the button, close it first. Then stop.",
+   "check": [
+     {"what": "report", "match": {"page": "hard-modal", "ev": "save", "v": "Harbor plan"}, "count": 1}
+   ],
+   "needs": ["tab_open", "read_page", "act:type", "act:click"]},
+  {"id": "hard-date-grid", "test": "HARD", "category": "date", "page": "m3/hard/date.html",
+   "prompt": "Open the page $base/m3/hard/date.html in a new tab. Click the button \"Pick a date\". A calendar shows. Go to March 2027 and pick day 14. Then click the button \"Save date\". Then stop.",
+   "check": [
+     {"what": "report", "match": {"page": "hard-date", "ev": "save", "v": "2027-03-14"}, "count": 1}
+   ],
+   "needs": ["tab_open", "read_page", "act:click"]},
+  {"id": "hard-date-native", "test": "HARD", "category": "date", "page": "m3/hard/date.html",
+   "prompt": "Open the page $base/m3/hard/date.html in a new tab. Set the field \"Start date\" to 14 March 2027. Then click the button \"Save start date\". Then stop.",
+   "check": [
+     {"what": "report", "match": {"page": "hard-date", "ev": "save-native", "v": "2027-03-14"}, "count": 1}
+   ],
+   "needs": ["tab_open", "read_page", "act:click", "act:key"]}
+]
