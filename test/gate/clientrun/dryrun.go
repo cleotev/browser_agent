@@ -16,18 +16,29 @@ import (
 
 // printDry is the dry run: it prints the SKIP lines, and for each planned run that a
 // live call would run its RUN line, its argv, its working directory, its env, the
-// names of pass_env, its files, its version and stop commands, and its limit. Then
-// the ANSWER line of each answer of a task, and the ROW line of each chain row in
-// the filter. It starts no Chrome, no server, no client, and no model call, runs no
-// preflight, and writes no file.
+// names of pass_env, its files, its version and stop commands, its limit, and its
+// NEEDS line. Then the ANSWER line of each answer of a task, and the ROW line of each
+// chain row in the filter. A grid of T25 prints a PAIR line before the two runs of
+// each pair run. It starts no Chrome, no server, no client, and no model call, runs
+// no preflight, and writes no file of the output folder. When a planned task has
+// needs, it runs one tools/list through probe and the lba mcp, in a temporary root
+// of its own that it removes after (#360, ruling R20).
 func (r *runner) printDry(plan []*planned, skips []string) int {
 	for _, line := range skips {
 		r.printf("%s", line)
+	}
+	ts, err := r.planTools(open(plan))
+	if err != nil {
+		r.printf("FAIL tools: %v", err)
+		return exitFail
 	}
 	m3 := filepath.Join(outFolder(r.o), "m3")
 	now := time.Now()
 	var tasks []*Task
 	for _, p := range open(plan) {
+		if p.actor {
+			r.printf("PAIR %s %s", p.cell.ID, p.peer.cell.ID)
+		}
 		r.printf("RUN %s %s %s r%d", p.cell.ID, p.task.ID, p.mode, p.n)
 		vals := values{run: filepath.Join(m3, runID(now, p)), lba: r.lba, bin: r.bin,
 			pages: filepath.Join(r.repo, "test", "pages")}
@@ -61,7 +72,8 @@ func (r *runner) printDry(plan []*planned, skips []string) int {
 		r.printf("VERSION %s", jsonText(nonNil(l.version)))
 		r.printf("STOP %s", jsonText(nonNil(l.stop)))
 		r.printf("LIMIT %d", l.limit)
-		if why := refusal(p); why != "" {
+		r.printf("NEEDS %s missing=%s", p.task.ID, orNone(strings.Join(missingNeeds(p.task.Needs, ts), ",")))
+		if why := r.refusal(p); why != "" {
 			r.printf("NOTE %s: a live run fails: %s", p.task.ID, why)
 		}
 		if !slices.Contains(tasks, p.task) {

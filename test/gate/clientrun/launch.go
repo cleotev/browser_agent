@@ -24,6 +24,11 @@ type planned struct {
 	mode  string
 	n     int
 	entry *listRun // The entry of the list file; nil for run.
+
+	// A pair run of T25 (#360): peer is the other run of the pair, and actor marks
+	// the run of the actor, which comes first.
+	peer  *planned
+	actor bool
 }
 
 // fileOut is one file of the run, with its text.
@@ -210,7 +215,14 @@ func (t *tables) buildLaunch(p *planned, v values, dry bool) (*launch, error) {
 	}
 	tplErr := func(err error) error { return tableErr(tpl.file, "cell %s: %v", p.cell.ID, err) }
 
+	// The blocks in the order base, tool_timeout, mode, endpoint. tool_timeout comes
+	// right after the base, so a line that it adds to a file of the base continues the
+	// last mapping of that file: the timeout key under mcp_servers.lba of the Hermes
+	// config.yaml (#360).
 	blocks := []Block{tpl.Block}
+	if p.task.ToolTimeoutS != nil && tpl.ToolTimeout != nil {
+		blocks = append(blocks, *tpl.ToolTimeout)
+	}
 	if b, ok := tpl.Modes[p.mode]; ok {
 		blocks = append(blocks, b)
 	}
@@ -221,9 +233,6 @@ func (t *tables) buildLaunch(p *planned, v values, dry bool) (*launch, error) {
 		if list, ok := tpl.Served[p.cell.Endpoint]; ok && len(list) > 0 {
 			l.served = list
 		}
-	}
-	if p.task.ToolTimeoutS != nil && tpl.ToolTimeout != nil {
-		blocks = append(blocks, *tpl.ToolTimeout)
 	}
 	seen := map[string]*fileOut{}
 	for _, b := range blocks {

@@ -8,6 +8,7 @@ These tools let a gate subagent drive a real scratch Chrome and its native windo
 | `test/gate/scratch/cmd/scratch` | The `scratch` program. |
 | `test/gate/scratch/cmd/fakechrome` | Fake Chrome for the tests. |
 | `test/gate/internal/gatetest` | What the test packages share: `TestMain` setup, the fake Chrome log, and a fake app bundle. |
+| `test/gate/internal/axtree` | Library, tag `lbatest`. The read of a `uidrive list`: the rows, the scope of each row (`chrome`, `page`, `panel`, `window`), and the place of a control among the matches of a select. It has no state and starts no program. `gaterun` and `clientrun` use it (#360 moved it out of `gaterun/ui.go`). |
 | `test/gate/uidrive` | The `uidrive` program in Swift. It reads and drives the window of one pid. |
 | `test/gate/stubext` | Stub extension for the self-test. It connects to the host `lba.gate.stub`, never to `lba`. Its worker starts its run on `runtime.onStartup` or on a timer, as the bar study worker does. See [Preflight](#preflight). |
 | `test/gate/keystub` | Stub extension of row UC40 of G2 of M2.1 (#146). Its `commands` key claims `MacCtrl+Shift+S`, the key that `stop-agent` of LBA suggests, so an LBA set up after it in one profile gets no key. `m2_lifecycle.sh` sets it up first. |
@@ -765,7 +766,7 @@ A `clientrun run` or `grid` writes to `LBA_GATE_OUT`, which its `scratch prepare
 
 | Path | What it is |
 |---|---|
-| `$LBA_GATE_OUT/m3/<run_id>/` | One run: `record.json`, `client.log`, `endpoint.log`, `server.log`, `audit.jsonl`, `lba-out.jsonl`, `window.ax`, `stop.log`, the files of the template, `home/` (the client home), and `work/` (the working directory). |
+| `$LBA_GATE_OUT/m3/<run_id>/` | One run: `record.json`, `client.log`, `endpoint.log`, `server.log`, `audit.jsonl`, `tools.json` (a task with `needs`), `answers.jsonl` (the answers and the prompts of a run with Chrome), `lba-out.jsonl`, `window.ax`, `stop.log`, the files of the template, `home/` (the client home), and `work/` (the working directory). The folder of the actor of a pair run of T25 also has `groups.jsonl`, `audit-pair.jsonl`, `downloads.txt`, and `t25-verdict.json` (#360). |
 | `$LBA_GATE_OUT/m3/grid-<UTC>-<test>.json` | The list file of one grid, and the source of each gate step. |
 | `$LBA_GATE_OUT/m3/session.json` | The state of the live session, for the signal handler and `clientrun clean`. |
 | `$LBA_GATE_OUT/m3/setup-audit.jsonl` | The audit lines of the session steps: the ready loops, the pairing, the seed, and each restart of Chrome. |

@@ -101,8 +101,9 @@ type session struct {
 	chromeUsed bool // A run ran on this Chrome since its start.
 	log        *os.File
 
-	mu    sync.Mutex
-	state sessionFile
+	mu      sync.Mutex
+	state   sessionFile
+	writeMu sync.Mutex // One writer of session.json at a time: the run and the signal handler.
 }
 
 // stamp is the UTC time form of the run ids and of the list file.
@@ -415,14 +416,27 @@ func (s *session) takePid(text string) (int, error) {
 	if !plainPid.MatchString(text) {
 		return 0, fmt.Errorf("scratch gave no plain pid: %q", text)
 	}
+	pid, err := strconv.Atoi(text)
+	if err != nil {
+		return 0, err
+	}
+	if err := s.notReal(pid); err != nil {
+		return 0, err
+	}
+	return pid, nil
+}
+
+// notReal refuses a pid that real-before of the home names, or a home with no such
+// file.
+func (s *session) notReal(pid int) error {
 	data, err := os.ReadFile(filepath.Join(scratch.Layout{Home: s.home}.Gate(), "real-before"))
 	if err != nil {
-		return 0, fmt.Errorf("cannot read the real pids of the home: %w", err)
+		return fmt.Errorf("cannot read the real pids of the home: %w", err)
 	}
-	if slices.Contains(strings.Fields(string(data)), text) {
-		return 0, fmt.Errorf("the pid %s is a real Chrome", text)
+	if slices.Contains(strings.Fields(string(data)), strconv.Itoa(pid)) {
+		return fmt.Errorf("the pid %d is a real Chrome", pid)
 	}
-	return strconv.Atoi(text)
+	return nil
 }
 
 // chromeAlive reads the pid that holds the scratch lock. It is 0 with no live Chrome.
@@ -436,10 +450,15 @@ func (s *session) chromeAlive() int {
 }
 
 // uidrive is the one function that calls uidrive. It takes the pid only from scratch
-// start, and it refuses a pid of 0.
+// start (takePid), and it refuses a pid of 0, and at each call a pid that is in
+// real-before of the home, so a pid that went wrong after the start never reaches
+// the real Chrome (#360).
 func (s *session) uidrive(verb string, args ...string) (string, int, error) {
 	if s.chromePid <= 0 {
 		return "", 0, fmt.Errorf("uidrive %s with no pid of a scratch Chrome", verb)
+	}
+	if err := s.notReal(s.chromePid); err != nil {
+		return "", 0, fmt.Errorf("uidrive %s: %v", verb, err)
 	}
 	argv := append([]string{verb, strconv.Itoa(s.chromePid)}, args...)
 	ctx, cancel := context.WithTimeout(context.Background(), uidriveLimit)
@@ -457,12 +476,26 @@ func (s *session) uidrive(verb string, args ...string) (string, int, error) {
 	return stdout.String(), code, err
 }
 
+// clickOn clicks a control with uidrive click-on. If the focus guard refuses (exit
+// 3), it brings this Chrome to the front once and clicks again, as cc2_click does.
+func (s *session) clickOn(args ...string) (int, error) {
+	_, code, err := s.uidrive("click-on", args...)
+	if err == nil && code == uidriveGuard {
+		_, _, _ = s.uidrive("activate")
+		_, code, err = s.uidrive("click-on", args...)
+	}
+	return code, err
+}
+
 // probeLine is one output line of test/probe.
 type probeLine struct {
 	Step   int    `json:"step"`
 	Kind   string `json:"kind"`
+	Name   string `json:"name"`
 	Status string `json:"status"`
 	Text   string `json:"text"`
+	Raw    string `json:"raw"`
+	Detail string `json:"detail"`
 }
 
 // probeText returns the text of the call of a step in the output of a probe.
@@ -547,12 +580,7 @@ func (s *session) pair() error {
 	}
 	if shown && !isDone() {
 		time.Sleep(pressSettle)
-		_, code, err := s.uidrive("click-on", "--role", "AXButton", "--name", "Confirm")
-		if err == nil && code == 3 {
-			// The focus guard refused: bring this Chrome to the front once, as cc2_click does.
-			_, _, _ = s.uidrive("activate")
-			_, code, err = s.uidrive("click-on", "--role", "AXButton", "--name", "Confirm")
-		}
+		code, err := s.clickOn("--role", "AXButton", "--name", "Confirm")
 		if err != nil || code != 0 {
 			_ = cmd.Process.Kill()
 			<-done
@@ -656,8 +684,10 @@ func moveAudit(root, dest string) error {
 
 // liveDaemons returns the pids of each socket in $LBA_TEST_ROOT/state/sock whose pid
 // lives and runs the lba of the session. A process is an lba mcp of the run by the
-// path of the lba program, never by the text "lba mcp" (fact K11).
-func liveDaemons(root, lba string) []int {
+// path of the lba program, never by the text "lba mcp" (fact K11). only, if not
+// empty, keeps the daemons whose command has --client-name <only>: in a pair run two
+// clients share the root (#360).
+func liveDaemons(root, lba, only string) []int {
 	entries, err := os.ReadDir(filepath.Join(root, "state", "sock"))
 	if err != nil {
 		return nil
@@ -672,15 +702,34 @@ func liveDaemons(root, lba string) []int {
 			continue
 		}
 		out, err := exec.Command("/bin/ps", "-o", "command=", "-p", strconv.Itoa(pid)).Output()
-		if err == nil && strings.HasPrefix(strings.TrimSpace(string(out)), lba+" mcp") {
-			pids = append(pids, pid)
+		command := strings.TrimSpace(string(out))
+		if err != nil || !strings.HasPrefix(command, lba+" mcp") {
+			continue
 		}
+		if only != "" && !hasClientName(command, only) {
+			continue
+		}
+		pids = append(pids, pid)
 	}
 	return pids
 }
 
-// writeState writes session.json: a new file, then a rename.
+// hasClientName reports whether a command has the arguments --client-name <name>.
+func hasClientName(command, name string) bool {
+	fields := strings.Fields(command)
+	for i := 0; i+1 < len(fields); i++ {
+		if fields[i] == "--client-name" && fields[i+1] == name {
+			return true
+		}
+	}
+	return false
+}
+
+// writeState writes session.json: a new file, then a rename. writeMu keeps two
+// writers (the run and the signal handler) off the one temporary file.
 func (s *session) writeState() error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
 	s.mu.Lock()
 	data, err := json.MarshalIndent(s.state, "", "  ")
 	s.mu.Unlock()
@@ -743,20 +792,27 @@ func (s *session) end() bool {
 	return ok
 }
 
-// stopGroup ends a process group: SIGTERM, then SIGKILL after groupStopWait. The
-// group is that of a process that this runner started, or one that session.json
-// names with the same start time.
-func stopGroup(pgid, pid int) {
-	if pgid <= 1 {
-		return
-	}
-	_ = syscall.Kill(-pgid, syscall.SIGTERM)
-	for end := time.Now().Add(groupStopWait); time.Now().Before(end); time.Sleep(200 * time.Millisecond) {
-		if _, alive := (scratch.RealProcs{}).Info(pid); !alive && !groupAlive(pgid) {
-			return
+// stopGroups ends process groups at the same time: SIGTERM to each, then SIGKILL
+// after groupStopWait to each that still lives, so two clients of a pair run end
+// within one wait (#360). A group is that of a process that this runner started, or
+// one that session.json names with the same start time.
+func stopGroups(refs []clientRef) {
+	var live []clientRef
+	for _, c := range refs {
+		if c.Pgid > 1 {
+			_ = syscall.Kill(-c.Pgid, syscall.SIGTERM)
+			live = append(live, c)
 		}
 	}
-	_ = syscall.Kill(-pgid, syscall.SIGKILL)
+	for end := time.Now().Add(groupStopWait); len(live) > 0 && time.Now().Before(end); time.Sleep(200 * time.Millisecond) {
+		live = slices.DeleteFunc(live, func(c clientRef) bool {
+			_, alive := (scratch.RealProcs{}).Info(c.Pid)
+			return !alive && !groupAlive(c.Pgid)
+		})
+	}
+	for _, c := range live {
+		_ = syscall.Kill(-c.Pgid, syscall.SIGKILL)
+	}
 }
 
 // groupAlive reports whether a process of the group still lives: kill(-pgid, 0).
@@ -808,9 +864,7 @@ func (s *session) stopAll() {
 	s.mu.Lock()
 	clients := slices.Clone(s.state.Clients)
 	s.mu.Unlock()
-	for _, c := range clients {
-		stopGroup(c.Pgid, c.Pid)
-	}
+	stopGroups(clients)
 	for _, c := range clients {
 		if err := runStop(c.Stop, s.logWriter()); err != nil {
 			s.logf("stop of %s: %v", c.Cell, err)
@@ -861,11 +915,15 @@ func cleanSession(m3 string, w io.Writer) error {
 		start, alive := (scratch.RealProcs{}).Info(p.Pid)
 		return p.Pid > 1 && alive && start == p.Start
 	}
+	var live []clientRef
 	for _, c := range st.Clients {
 		if same(procRef{Pid: c.Pid, Start: c.Start}) {
-			stopGroup(c.Pgid, c.Pid)
-			fmt.Fprintf(w, "CLEAN client %d\n", c.Pid)
+			live = append(live, c)
 		}
+	}
+	stopGroups(live)
+	for _, c := range live {
+		fmt.Fprintf(w, "CLEAN client %d\n", c.Pid)
 	}
 	for _, c := range st.Clients {
 		var log bytes.Buffer

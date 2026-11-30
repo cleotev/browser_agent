@@ -201,6 +201,9 @@ func (r *runner) planRun() (*planned, error) {
 	if cause := cell.skipOf(task.ID); cause != "" {
 		r.printf("NOTE %s %s: the cell table has the skip %q, and run runs it", cell.ID, task.ID, cause)
 	}
+	if task.Test == "T25" {
+		r.printf("NOTE %s %s: a task of T25 runs alone here, with no pair and no verdict", cell.ID, task.ID)
+	}
 	return &planned{cell: cell, task: task, mode: mode, n: 1}, nil
 }
 
@@ -236,6 +239,14 @@ func (r *runner) planGrid() ([]*planned, []string, error) {
 			}
 			plan = append(plan, &planned{cell: cell, task: task, mode: e.Mode, n: e.N, entry: e})
 		}
+		if test == "T25" {
+			pairSkips, err := linkPairs(plan, gridOrder(r.t))
+			if err != nil {
+				return nil, nil, tableErr(r.listPath, "%v", err)
+			}
+			// The SKIP lines of a pair run name the pair, not one cell and task.
+			skips = pairSkips
+		}
 		return plan, skips, nil
 	}
 
@@ -255,6 +266,9 @@ func (r *runner) planGrid() ([]*planned, []string, error) {
 		if !slices.ContainsFunc(fileTasks, func(t *Task) bool { return t.ID == id }) {
 			return nil, nil, tableErr(filepath.Join(r.t.dir, "tasks", strings.ToLower(test)+".json"), "unknown task id %q", id)
 		}
+	}
+	if test == "T25" {
+		return r.planPairs(fileTasks)
 	}
 	var plan []*planned
 	for _, id := range gridOrder(r.t) {
@@ -367,24 +381,36 @@ func (r *runner) readResume() int {
 	return exitOK
 }
 
-// open returns the planned runs that have no record and no skip.
+// open returns the planned runs that have no record and no skip. The two runs of a
+// pair run of T25 are open together: the pair run runs again in full.
 func open(plan []*planned) []*planned {
 	var list []*planned
 	for _, p := range plan {
-		if p.entry == nil || p.entry.Record == nil && p.entry.Skip == nil {
+		if entryOpen(p) || p.peer != nil && entryOpen(p.peer) {
 			list = append(list, p)
 		}
 	}
 	return list
 }
 
-// refusal is the line of a task that this runner cannot run before #360.
-func refusal(p *planned) string {
+// entryOpen reports whether a planned run has no record and no skip.
+func entryOpen(p *planned) bool {
+	return p.entry == nil || p.entry.Record == nil && p.entry.Skip == nil
+}
+
+// refusal is the line of a planned run that this runner cannot run: a task with
+// answers on a cell with no Chrome (no window to answer in), and a task with
+// tool_timeout_s on a template whose tool_timeout is null.
+func (r *runner) refusal(p *planned) string {
 	switch {
-	case len(p.task.Answers) > 0:
-		return "the task has answers, and this runner has no answer watcher (#360)"
+	case len(p.task.Answers) > 0 && !p.cell.Chrome:
+		return "the task has answers, and the cell has no Chrome to answer in"
+	case p.peer != nil && !p.cell.Chrome:
+		return "a pair run of T25 needs a cell with Chrome"
 	case p.task.ToolTimeoutS != nil:
-		return "the task has tool_timeout_s, and the template has no tool_timeout (#360)"
+		if tpl, err := r.t.template(p.cell.Client); err == nil && tpl.ToolTimeout == nil {
+			return "the task has tool_timeout_s, and the template " + p.cell.Client + " has no tool_timeout"
+		}
 	}
 	return ""
 }
@@ -433,11 +459,11 @@ func (r *runner) live(plan []*planned) int {
 		return r.finish(m3, true, false)
 	}
 
-	// The checks before any program starts: the refusals of a task before #360, one
-	// kind of session, a tagged lba, the built extension, and the root of a session
-	// with no Chrome.
+	// The checks before any program starts: the refusals of a planned run, one kind
+	// of session, a tagged lba and the probe of the tools/list call, the built
+	// extension, and the root of a session with no Chrome.
 	for _, p := range todo {
-		if why := refusal(p); why != "" {
+		if why := r.refusal(p); why != "" {
 			r.printf("FAIL %s: %s", runID(time.Now(), p), why)
 			return exitFail
 		}
@@ -447,9 +473,15 @@ func (r *runner) live(plan []*planned) int {
 		r.printf("FAIL prereq: the call has cells with and without chrome")
 		return exitFail
 	}
-	if chrome || r.usesLba(todo) {
+	if chrome || r.usesLba(todo) || hasNeeds(todo) {
 		if err := needTag(r.lba); err != nil {
 			r.printf("FAIL prereq: %v", err)
+			return exitFail
+		}
+	}
+	if hasNeeds(todo) {
+		if _, err := os.Stat(filepath.Join(r.bin, "probe")); err != nil {
+			r.printf("FAIL prereq: tools/list: no probe in %s: run make gate-run-tools", r.bin)
 			return exitFail
 		}
 	}
@@ -469,6 +501,9 @@ func (r *runner) live(plan []*planned) int {
 	}
 
 	defer r.handleSignals()()
+	if todo[0].peer != nil {
+		return r.livePairs(todo, m3)
+	}
 	s, err := r.openSession(chrome)
 	if s != nil {
 		// The list file is written once the output folder passed scratch prepare.
@@ -489,8 +524,8 @@ func (r *runner) live(plan []*planned) int {
 	harness := false
 	for _, p := range todo {
 		var rec *Record
+		var o outcome
 		for try := 1; try <= voidTries; try++ {
-			var o outcome
 			rec, o = s.runOne(p)
 			if o.cut {
 				select {} // The signal handler ends the process.
@@ -500,30 +535,12 @@ func (r *runner) live(plan []*planned) int {
 				harness = true
 			}
 			if p.entry != nil && rec != nil {
-				// r.mu: the signal handler writes the list file at any time.
-				r.mu.Lock()
-				if rec.Result == resultVoid {
-					p.entry.Voids = append(p.entry.Voids, rec.RunID)
-				} else {
-					p.entry.Record = ptr(rec.RunID)
-				}
-				for _, f := range o.faults {
-					r.list.Faults = append(r.list.Faults, fault{Run: rec.RunID, Reason: f})
-				}
-				r.mu.Unlock()
+				r.noteRun(p, rec, o)
 			} else if len(o.faults) > 0 {
 				harness = true // run: a chain fault gives the exit code 1.
 			}
 			if o.stayed {
-				// The next run would not have a new daemon: stop the call (rule 1).
-				r.mu.Lock()
-				if r.list != nil {
-					r.list.Stopped = ptr(voidDaemonStayed)
-				}
-				r.mu.Unlock()
-				_ = r.writeList()
-				s.end()
-				return exitFail
+				return r.stopStayed(s)
 			}
 			if harness && rec == nil {
 				break
@@ -538,7 +555,7 @@ func (r *runner) live(plan []*planned) int {
 			break
 		}
 		if p.entry != nil && p.entry.Record == nil && rec != nil && rec.Result == resultVoid {
-			r.printf("VOID %s %s: %s", p.cell.ID, p.task.ID, *rec.VoidReason)
+			r.printf("VOID %s %s: %s", p.cell.ID, p.task.ID, voidText(rec, o))
 		}
 	}
 	ended := s.end()
@@ -554,6 +571,43 @@ func (r *runner) live(plan []*planned) int {
 		return exitResult
 	}
 	return r.finish(m3, ended, harness)
+}
+
+// noteRun writes a record into the entry of its planned run in the list file: a void
+// run into voids, else as the record of record, and each count fault. r.mu: the
+// signal handler writes the list file at any time.
+func (r *runner) noteRun(p *planned, rec *Record, o outcome) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if rec.Result == resultVoid {
+		p.entry.Voids = append(p.entry.Voids, rec.RunID)
+	} else {
+		p.entry.Record = ptr(rec.RunID)
+	}
+	for _, f := range o.faults {
+		r.list.Faults = append(r.list.Faults, fault{Run: rec.RunID, Reason: f})
+	}
+}
+
+// stopStayed stops the call after an lba mcp that stayed: the next run would not
+// have a new daemon (rule 1).
+func (r *runner) stopStayed(s *session) int {
+	r.mu.Lock()
+	if r.list != nil {
+		r.list.Stopped = ptr(voidDaemonStayed)
+	}
+	r.mu.Unlock()
+	_ = r.writeList()
+	s.end()
+	return exitFail
+}
+
+// voidText is the void reason of a record, with the text of the void when it has one.
+func voidText(rec *Record, o outcome) string {
+	if o.voidText == "" {
+		return *rec.VoidReason
+	}
+	return *rec.VoidReason + ": " + o.voidText
 }
 
 // finish evaluates the chain rows of a grid, writes the list file, and gives the exit
