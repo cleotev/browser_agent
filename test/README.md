@@ -1270,7 +1270,7 @@ clientrun clean <out folder>
 | `--resume` | Goes on with the grid of a list file. See "The list file". |
 | `--dry-run` | See "The dry run". `GATE_DRY_RUN=1` in the environment has the same effect. |
 
-**Which cells a grid covers.** A cell with `client: probe` (the cell `baseline`) is in a T9 grid only. A grid of each other test covers each other cell. A T9 grid runs only the `t9_task` of a cell, and `--task` replaces it. A T8 grid runs each mode of `t8_modes`, and each other test runs only `default_mode`. The grid `RETRY` is called with `--cell hermes-qwen --cell hermes-sonnet` (#361, #364), and the cell table has no key for it. The task file of a test is `tasks/<test in lower case>.json`, and each task in it must have that test.
+**Which cells a grid covers.** A cell with `client: probe` (the cell `baseline`) is in a T9 grid only. A grid of each other test covers each other cell. A T9 grid runs only the `t9_task` of a cell, and `--task` replaces it. A T8 grid runs each mode of `t8_modes`, and each other test runs only `default_mode`. The grid `RETRY` is called with `--cell hermes-qwen --cell hermes-sonnet` (#361, #364), and the cell table has no key for it. The task file of a test is `tasks/<test in lower case>.json`, and each task in it must have that test. **The run order.** A grid plans the cells with `client: probe` first and then the other cells, each group in the order of the cell table (`gridOrder`, #396). So the T9 baseline runs before each model run, and a new order of `cells.json` cannot move it. Within a cell the runs go task by task in the order of the task file, then mode by mode, then by run number. A resume keeps the order of its list file.
 
 ### The cell table
 

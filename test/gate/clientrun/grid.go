@@ -257,7 +257,7 @@ func (r *runner) planGrid() ([]*planned, []string, error) {
 		}
 	}
 	var plan []*planned
-	for _, id := range r.t.order {
+	for _, id := range gridOrder(r.t) {
 		cell := r.t.cells[id]
 		if len(r.o.cell) > 0 && !slices.Contains(r.o.cell, id) {
 			continue
@@ -309,6 +309,22 @@ func (r *runner) planGrid() ([]*planned, []string, error) {
 		}
 	}
 	return plan, skips, nil
+}
+
+// gridOrder is the order in which a grid plans its cells: each probe cell (a scripted
+// cell with no model, such as the baseline of T9) first, then the other cells, each
+// group in the order of the cell table. So the baseline shows the loop breaker before
+// a model run starts, and an edit of the order of cells.json cannot move it (#396).
+func gridOrder(t *tables) []string {
+	var probes, others []string
+	for _, id := range t.order {
+		if t.cells[id].Client == clientProbe {
+			probes = append(probes, id)
+		} else {
+			others = append(others, id)
+		}
+	}
+	return append(probes, others...)
 }
 
 // skipText is the SKIP line of a cell with skip, or of a task in its skip_tasks.
