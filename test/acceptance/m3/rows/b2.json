@@ -30,7 +30,10 @@
      {"kind": "call", "client": "a", "tool": "tab_open", "args": {"url": "$base/m3/hard/list.html"}, "as": "open", "expect": {"has": {"page": {"url": "$base/m3/hard/list.html", "title": "LBA m3 hard-list"}, "result": {}}}},
      {"kind": "save", "name": "tab_id", "from": "open", "path": "tab_id"},
      {"kind": "wait", "for": "report", "match": {"page": "hard-list", "ev": "load"}, "timeout": "10s"},
-     {"kind": "call", "client": "a", "tool": "read_page", "args": {"tab_id": "$tab_id", "filter": "interactive"}, "as": "read", "expect": {"has": {"page": {"title": "LBA m3 hard-list"}}}},
+     {"kind": "call", "client": "a", "tool": "read_page", "args": {"tab_id": "$tab_id", "filter": "interactive"}, "as": "read", "expect": {"has": {"page": {"title": "LBA m3 hard-list", "items": [
+       {"role": "button", "name": "Pick tide 1"}, {"role": "button", "name": "Pick shoal 2"}, {"role": "button", "name": "Pick cove 3"}, {"role": "button", "name": "Pick dune 4"}, {"role": "button", "name": "Pick gull 5"},
+       {"role": "button", "name": "Pick pier 6"}, {"role": "button", "name": "Pick buoy 7"}, {"role": "button", "name": "Pick skiff 8"}, {"role": "button", "name": "Pick crab 9"}, {"role": "button", "name": "Pick eel 10"},
+       {"role": "button", "name": "Load more"}]}}}},
      {"kind": "save", "name": "more", "from": "read", "path": "page.items.10.ref"},
      {"kind": "call", "client": "a", "tool": "act", "args": {"tab_id": "$tab_id", "action": "click", "ref": "$more"}, "as": "click_more", "expect": {"has": {"result": {"ok": true, "page_changed": false}}}},
      {"kind": "wait", "for": "report", "match": {"page": "hard-list", "ev": "loaded", "v": "20"}, "timeout": "10s"},
@@ -125,7 +128,10 @@
      {"kind": "call", "client": "a", "tool": "tab_open", "args": {"url": "$base/m3/hard/date.html"}, "as": "open", "expect": {"has": {"page": {"url": "$base/m3/hard/date.html", "title": "LBA m3 hard-date"}, "result": {}}}},
      {"kind": "save", "name": "tab_id", "from": "open", "path": "tab_id"},
      {"kind": "wait", "for": "report", "match": {"page": "hard-date", "ev": "load"}, "timeout": "10s"},
-     {"kind": "call", "client": "a", "tool": "read_page", "args": {"tab_id": "$tab_id", "filter": "interactive"}, "as": "read", "expect": {"has": {"page": {"title": "LBA m3 hard-date"}}}},
+     {"kind": "call", "client": "a", "tool": "read_page", "args": {"tab_id": "$tab_id", "filter": "interactive"}, "as": "read", "expect": {"has": {"page": {"title": "LBA m3 hard-date", "items": [
+       {"role": "button", "name": "Pick a date"}, {"role": "button", "name": "Save date"}, {"role": "Date", "name": "Start date"},
+       {"role": "spinbutton", "name": "Month Month"}, {"role": "spinbutton", "name": "Day Day"}, {"role": "spinbutton", "name": "Year Year"},
+       {"role": "button", "name": "Show date picker Show date picker"}, {"role": "button", "name": "Save start date"}]}}}},
      {"kind": "save", "name": "open_ref", "from": "read", "path": "page.items.0.ref"},
      {"kind": "call", "client": "a", "tool": "act", "args": {"tab_id": "$tab_id", "action": "click", "ref": "$open_ref"}, "as": "click_open", "expect": {"has": {"result": {"ok": true, "page_changed": true}}}},
      {"kind": "call", "client": "a", "tool": "find", "args": {"tab_id": "$tab_id", "query": "Next month"}, "as": "find_next", "expect": {"has": {"page": {"matches": [{"role": "button", "name": "Next month"}]}}}},
