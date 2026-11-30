@@ -66,42 +66,51 @@ type groupsLine struct {
 // epoch is a time in the form of the audit ts: epoch seconds with ms.
 func epoch(t time.Time) float64 { return float64(t.UnixMilli()) / 1000 }
 
-// buttonNames returns the full texts of the buttons of the scopes panel and window,
-// each with the first scope that shows it. A text counts as a whole: uidrive selects
-// by a prefix, so the kind compares the full text.
-func buttonNames(rows []axtree.Row) map[string]string {
+// promptScopes are the scopes of a prompt, the prompt window first: with the side
+// panel open, a prompt can show there too.
+var promptScopes = []string{"window", "panel"}
+
+// buttonNames returns, for each scope of promptScopes, the full texts of its buttons.
+// A text counts as a whole: uidrive selects by a prefix, so the kind compares the
+// full text.
+func buttonNames(rows []axtree.Row) map[string]map[string]bool {
 	scopes := axtree.Scopes(rows)
-	names := map[string]string{}
+	names := map[string]map[string]bool{}
 	for i, r := range rows {
-		if r.Role != roleButton || (scopes[i] != "panel" && scopes[i] != "window") {
+		if r.Role != roleButton || !slices.Contains(promptScopes, scopes[i]) {
 			continue
 		}
+		if names[scopes[i]] == nil {
+			names[scopes[i]] = map[string]bool{}
+		}
 		for _, text := range r.Texts {
-			if _, ok := names[text]; !ok {
-				names[text] = scopes[i]
-			}
+			names[scopes[i]][text] = true
 		}
 	}
 	return names
 }
 
-// promptKinds returns the kinds of the prompts that show, each with its scope:
-// "Allow download" is a download prompt, "Allow once" a site prompt, "Done" a
-// handover alert, and "Allow" with neither of the first two a protected prompt.
+// promptKinds returns the kinds of the prompts that show, each with its scope, the
+// prompt window before the panel: "Allow download" is a download prompt, "Allow once"
+// a site prompt, "Done" a handover alert, and "Allow" with neither of the first two a
+// protected prompt. A protected prompt also has "Decline" in its scope, which a line
+// of Categories in the panel, with its own button "Allow", has not.
 func promptKinds(rows []axtree.Row) map[string]string {
 	names := buttonNames(rows)
 	kinds := map[string]string{}
-	if scope, ok := names[nameAllowDownload]; ok {
-		kinds[kindDownload] = scope
+	first := func(kind string, has func(map[string]bool) bool) {
+		for _, scope := range promptScopes {
+			if has(names[scope]) {
+				kinds[kind] = scope
+				return
+			}
+		}
 	}
-	if scope, ok := names[nameAllowOnce]; ok {
-		kinds[kindSite] = scope
-	}
-	if scope, ok := names[nameDone]; ok {
-		kinds[kindHandover] = scope
-	}
-	if scope, ok := names[nameAllow]; ok && kinds[kindDownload] == "" && kinds[kindSite] == "" {
-		kinds[kindProtected] = scope
+	first(kindDownload, func(n map[string]bool) bool { return n[nameAllowDownload] })
+	first(kindSite, func(n map[string]bool) bool { return n[nameAllowOnce] })
+	first(kindHandover, func(n map[string]bool) bool { return n[nameDone] })
+	if kinds[kindDownload] == "" && kinds[kindSite] == "" {
+		first(kindProtected, func(n map[string]bool) bool { return n[nameAllow] && n[nameDecline] })
 	}
 	return kinds
 }
@@ -356,10 +365,12 @@ func clickButton(s *session, rows []axtree.Row, scope, name string) (code int, g
 	return code, false
 }
 
-// firstIndex returns the --index of the first button of the scope with the role and
-// the name, among all rows that the select of uidrive matches (axtree.Find counts
-// the same way; it wants one match in the scope, and a queue of prompts can show two
-// buttons of one name).
+// firstIndex returns the --index of the first button of the scope whose text is the
+// name, whole, among all rows that the select of uidrive matches. uidrive selects by
+// a prefix with no case, so the count takes each such row ("Allow" also selects
+// "Allow once" and a line "Allow <category>"), and the pick takes the full text
+// only. axtree.Find counts the same way, but it wants one match in the scope, and a
+// queue of prompts can show two buttons of one name.
 func firstIndex(rows []axtree.Row, scope, role, name string) (int, bool) {
 	scopes := axtree.Scopes(rows)
 	count := 0
@@ -367,7 +378,7 @@ func firstIndex(rows []axtree.Row, scope, role, name string) (int, bool) {
 		if !axtree.Named(r, role, name) {
 			continue
 		}
-		if scopes[i] == scope {
+		if scopes[i] == scope && slices.Contains(r.Texts, name) {
 			return count, true
 		}
 		count++

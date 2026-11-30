@@ -316,19 +316,18 @@ func (s *session) prepareRun(p *planned) (*runState, error) {
 // on its stdin and its working directory in $run/work, and adds its entry to clients
 // of session.json. The check of a signal, the start, and the entry hold r.mu, so the
 // signal handler either sees the client in its list or keeps it from starting. It
-// returns false when a signal came first.
-func (s *session) startClient(rs *runState) bool {
+// returns false when a signal came first, and an error of the harness (no client.log)
+// that is no fault of the client.
+func (s *session) startClient(rs *runState) (bool, error) {
 	r := s.r
 	logFile, err := os.OpenFile(filepath.Join(rs.dir, "client.log"), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 	if err != nil {
-		rs.ev.startErr = err
-		return true
+		return true, err
 	}
 	devNull, err := os.Open(os.DevNull)
 	if err != nil {
 		logFile.Close()
-		rs.ev.startErr = err
-		return true
+		return true, err
 	}
 	rs.logFile, rs.devNull = logFile, devNull
 	cmd := exec.Command(rs.l.argv[0], rs.l.argv[1:]...)
@@ -341,7 +340,7 @@ func (s *session) startClient(rs *runState) bool {
 		r.mu.Unlock()
 		logFile.Close()
 		devNull.Close()
-		return false
+		return false, nil
 	}
 	if rs.ev.startErr = cmd.Start(); rs.ev.startErr == nil {
 		pid := cmd.Process.Pid
@@ -352,7 +351,7 @@ func (s *session) startClient(rs *runState) bool {
 	if rs.ev.startErr != nil {
 		fmt.Fprintf(logFile, "clientrun: the client did not start: %v\n", rs.ev.startErr)
 	}
-	return true
+	return true, nil
 }
 
 // waitClient waits for the exit of the client, at most its limit, and then reads the
@@ -449,7 +448,9 @@ func (s *session) judgeRun(rs *runState, verdictFail string) (*Record, outcome, 
 	if len(checkErrs) > 0 {
 		rs.ev.checkErr = errors.New(strings.Join(checkErrs, "; "))
 	}
-	if s.chrome && rs.voidText == "" {
+	// A Chrome that stopped is void already; its text must not read as a page with no
+	// widget.
+	if s.chrome && !rs.ev.chromeFailed && rs.voidText == "" {
 		if why := noHandover(p.task, rs.dir); why != "" {
 			rs.ev.chromeFailed, rs.voidText = true, why
 		}
@@ -563,8 +564,11 @@ func (s *session) runOne(p *planned) (*Record, outcome) {
 		w = s.newWatcher(rs.dir, p.task.Answers, false)
 		w.start()
 	}
-	if !s.startClient(rs) {
+	if ok, err := s.startClient(rs); !ok || err != nil {
 		w.stop()
+		if err != nil {
+			return nil, outcome{harness: err}
+		}
 		return nil, outcome{cut: true}
 	}
 	s.waitClient(rs, w.cancel())

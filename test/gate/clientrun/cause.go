@@ -102,11 +102,21 @@ func causeVerb(args []string, stdout, stderr io.Writer) int {
 	if err := f.Parse(args); err != nil {
 		return exitUsage
 	}
-	if f.NArg() != 1 || f.Arg(0) == "" {
+	// The flags can come before or after the run folder, as the usage line has them:
+	// the flag package stops at the first argument that is no flag.
+	rest := f.Args()
+	if len(rest) == 0 || rest[0] == "" {
 		fmt.Fprintf(stderr, "clientrun: cause takes one run folder\n%s\n", usage)
 		return exitUsage
 	}
-	dir := f.Arg(0)
+	dir := rest[0]
+	if err := f.Parse(rest[1:]); err != nil {
+		return exitUsage
+	}
+	if f.NArg() != 0 {
+		fmt.Fprintf(stderr, "clientrun: cause takes one run folder\n%s\n", usage)
+		return exitUsage
+	}
 	fail := func(format string, a ...any) int {
 		fmt.Fprintf(stdout, "FAIL cause: "+format+"\n", a...)
 		return exitFail

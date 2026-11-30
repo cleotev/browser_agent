@@ -94,6 +94,15 @@ func (r *runner) planPairs(tasks []*Task) ([]*planned, []string, error) {
 	if r.o.runs > 0 {
 		runs = r.o.runs
 	}
+	// A --cell that is in no pair (a probe cell, or an id that does not start with its
+	// client) is a table error, not a grid with no run.
+	for _, id := range r.o.cell {
+		if !slices.ContainsFunc(names, func(name string) bool {
+			return pairs[name][0].ID == id || pairs[name][1].ID == id
+		}) {
+			return nil, nil, tableErr(r.t.cellsFile, "T25: --cell %s is in no pair", id)
+		}
+	}
 	var plan []*planned
 	var skips []string
 	for _, name := range names {
@@ -152,8 +161,10 @@ func (r *runner) pairRun(cell *Cell, task *Task, n int, skip string) *planned {
 
 // linkPairs links the planned runs of a resume of T25: the list file has each pair
 // run as two entries in a row, the actor first. The skip of the cell table as it is
-// now holds for both entries of a pair run with no record: one skip skips both.
-func linkPairs(plan []*planned) (skips []string, err error) {
+// now holds for both entries of a pair run with no record, as in planPairs: a skip of
+// either cell for either task skips the pair run. order is the order of the cell
+// table, so the SKIP line names the same cell as planPairs.
+func linkPairs(plan []*planned, order []string) (skips []string, err error) {
 	if len(plan)%2 != 0 {
 		return nil, errors.New("the list file of T25 has an odd count of runs")
 	}
@@ -166,20 +177,24 @@ func linkPairs(plan []*planned) (skips []string, err error) {
 		if a.entry.Record != nil && b.entry.Record != nil {
 			continue
 		}
-		for _, p := range []*planned{a, b} {
-			if p.entry.Skip != nil && (a.entry.Skip == nil || b.entry.Skip == nil) {
-				cause := *p.entry.Skip
-				a.entry.Skip, b.entry.Skip = ptr(cause), ptr(cause)
+		cells := []*Cell{a.cell, b.cell}
+		if slices.Index(order, b.cell.ID) < slices.Index(order, a.cell.ID) {
+			cells = []*Cell{b.cell, a.cell}
+		}
+		cause, by := "", (*Cell)(nil)
+		for _, c := range cells {
+			for _, task := range []*Task{a.task, b.task} {
+				if cs := c.skipOf(task.ID); cs != "" && cause == "" {
+					cause, by = cs, c
+				}
 			}
 		}
-		if a.entry.Skip != nil {
-			by := a.cell
-			if b.cell.skipOf(b.task.ID) != "" || b.cell.skipOf(a.task.ID) != "" {
-				by = b.cell
-			}
-			if line := pairSkipText(pairName(by), by.ID); !slices.Contains(skips, line) {
-				skips = append(skips, line)
-			}
+		if cause == "" {
+			continue
+		}
+		a.entry.Skip, b.entry.Skip = ptr(cause), ptr(cause)
+		if line := pairSkipText(pairName(by), by.ID); !slices.Contains(skips, line) {
+			skips = append(skips, line)
 		}
 	}
 	return skips, nil
@@ -333,9 +348,15 @@ func (s *session) runPair(a, b *planned) pairResult {
 		}()
 		var wg sync.WaitGroup
 		for _, rs := range both {
-			if !s.startClient(rs) {
+			if ok, err := s.startClient(rs); !ok || err != nil {
+				// A client of the pair that started stops by cancel; the waiter of the
+				// first ends before the return of the second error.
 				stopBoth()
+				wg.Wait()
 				w.stop()
+				if err != nil {
+					return pairResult{harness: err}
+				}
 				return pairResult{cut: true}
 			}
 			wg.Add(1)

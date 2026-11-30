@@ -240,7 +240,7 @@ func (r *runner) planGrid() ([]*planned, []string, error) {
 			plan = append(plan, &planned{cell: cell, task: task, mode: e.Mode, n: e.N, entry: e})
 		}
 		if test == "T25" {
-			pairSkips, err := linkPairs(plan)
+			pairSkips, err := linkPairs(plan, gridOrder(r.t))
 			if err != nil {
 				return nil, nil, tableErr(r.listPath, "%v", err)
 			}
@@ -525,8 +525,8 @@ func (r *runner) live(plan []*planned) int {
 	harness := false
 	for _, p := range todo {
 		var rec *Record
+		var o outcome
 		for try := 1; try <= voidTries; try++ {
-			var o outcome
 			rec, o = s.runOne(p)
 			if o.cut {
 				select {} // The signal handler ends the process.
@@ -574,7 +574,11 @@ func (r *runner) live(plan []*planned) int {
 			break
 		}
 		if p.entry != nil && p.entry.Record == nil && rec != nil && rec.Result == resultVoid {
-			r.printf("VOID %s %s: %s", p.cell.ID, p.task.ID, *rec.VoidReason)
+			line := fmt.Sprintf("VOID %s %s: %s", p.cell.ID, p.task.ID, *rec.VoidReason)
+			if o.voidText != "" {
+				line += ": " + o.voidText
+			}
+			r.printf("%s", line)
 		}
 	}
 	ended := s.end()
