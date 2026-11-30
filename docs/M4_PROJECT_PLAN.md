@@ -2,7 +2,7 @@
 
 Status: Phase 7 (2026-11-29). Filed on GitHub (section 12). The sign-off page waits for the approval of the person (section 13).
 
-PLAN_STAGE: 7
+PLAN_STAGE: done
 
 Source: `BROWSER_AGENT_SPEC.md` draft 0.3, section 5 (the P1 tools), section 10 (T11 to T16, T22), section 13, item 4, section 16 (the P1 schemas), and section 18.1 (the P1 rows). `main` is at a672bd5 (M2.2 merged, with the first M3 fixes).
 
@@ -723,7 +723,7 @@ The epic is #425. The board P14 has the epic and the 28 issues, each a sub-issue
 
 ## 13. Sign-off (Phase 7)
 
-Sign-off page v1: https://claude.ai/artifact/SVhKw4jFUtUHerQYp2CP9T, posted on #425 on 2026-11-29. It waits for the approval of the person in words. The `<!-- plan-approved -->` comment comes only after that.
+Sign-off page v1: https://claude.ai/artifact/SVhKw4jFUtUHerQYp2CP9T, posted on #425 on 2026-11-29. The person approved it in words on 2026-11-30, with each recommendation of Q1 to Q7. The `<!-- plan-approved -->` comment is on #425 (https://github.com/cleotev/browser_agent/issues/425#issuecomment-7287406899), with `merge_policy: auto`. The next step is `/project-orc 14 --merge-rollup` with the base override `browser_agent=m4`, after `m3` merges into `main` (D3).
 
 ## 10. Next steps
 
