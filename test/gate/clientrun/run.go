@@ -19,6 +19,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/cleotev/browser_agent/internal/audit"
+	"github.com/cleotev/browser_agent/internal/proto"
 	"github.com/cleotev/browser_agent/test/gate/auditcount"
 	"github.com/cleotev/browser_agent/test/gate/scratch"
 )
@@ -643,11 +645,16 @@ func (s *session) afterRun(rs *runState) error {
 
 // noHandover is the void test of a CAPTCHA task whose page showed no widget: the
 // task needs hand_over, the server log of the run has a load report of the page of
-// the task, answers.jsonl has no handover line, and audit.jsonl has no handover sign
-// (handoverSign, the test of the cause). The usual cause is no internet, so it is no
-// model error. The watcher reads the window only each 500 ms or more, so a client
-// that ends just after the alert opens leaves no answers.jsonl; the audit line is the
-// run's own proof that the handover started (#431).
+// the task, and the run has no proof that LBA started a handover. The usual cause is
+// no internet, so it is no model error. A proof comes from LBA, not from a call of the
+// model: a handover line in answers.jsonl, or in audit.jsonl an end line with
+// user_has_control or an end line of hand_over with the code ok. The watcher reads the
+// window only each 500 ms or more, so a client that ends just after the alert opens
+// leaves no answers.jsonl, and the end line is the proof (#431). A start line is only
+// the call of the model: a hand_over that ended with an error started nothing, and on
+// a page with no widget wait_for with until user_done is met at once (#434).
+// handoverSign, the test of the cause, still counts the start lines: the cause asks
+// what the model did, and this test asks what LBA did.
 func noHandover(task *Task, dir string) string {
 	if !slices.Contains(task.Needs, "hand_over") {
 		return ""
@@ -662,7 +669,11 @@ func noHandover(task *Task, dir string) string {
 	if slices.ContainsFunc(readAnswers(dir), func(l answerLine) bool { return l.Prompt == kindHandover }) {
 		return ""
 	}
-	if _, _, ok := handoverSign(filepath.Join(dir, "audit.jsonl")); ok {
+	lines, _ := readAuditLines(filepath.Join(dir, "audit.jsonl"))
+	if slices.ContainsFunc(lines, func(l auditLine) bool {
+		return l.Event == audit.EventEnd && (l.Code == string(proto.CodeUserHasControl) ||
+			(l.Tool == "hand_over" && l.Code == audit.CodeOK))
+	}) {
 		return ""
 	}
 	return "no handover started"
