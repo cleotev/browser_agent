@@ -13,6 +13,7 @@
 //	clientrun grid --test <T8|T9|T23|HARD|T25|RETRY> [--cell <cell>]... [--task <id>]... [--mode eager|deferred] [--runs <n>] [--out <dir>] [--bin <dir>] [--cells <file>] [--dry-run]
 //	clientrun grid --resume <list file> [--out <dir>] [--bin <dir>] [--cells <file>] [--dry-run]
 //	clientrun clean <out folder>
+//	clientrun cause <run folder> [--cells <file>]
 //
 // test/README.md, "test/gate/clientrun", has the tables, the template keys, the lines,
 // the record, the list file, and the exit codes.
@@ -33,7 +34,8 @@ import (
 const usage = `usage: clientrun run  --cell <cell> --task <id> [--mode eager|deferred] [--out <dir>] [--bin <dir>] [--cells <file>] [--dry-run]
        clientrun grid --test <T8|T9|T23|HARD|T25|RETRY> [--cell <cell>]... [--task <id>]... [--mode eager|deferred] [--runs <n>] [--out <dir>] [--bin <dir>] [--cells <file>] [--dry-run]
        clientrun grid --resume <list file> [--out <dir>] [--bin <dir>] [--cells <file>] [--dry-run]
-       clientrun clean <out folder>`
+       clientrun clean <out folder>
+       clientrun cause <run folder> [--cells <file>]`
 
 // Exit codes of run (test/README.md has the table). grid uses exitOK, exitFail, and
 // exitUsage only.
@@ -91,8 +93,11 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if code != exitOK {
 		return code
 	}
-	if o.verb == "clean" {
+	switch args[0] {
+	case "clean":
 		return cleanVerb(o.cleanAt, stdout)
+	case "cause":
+		return causeVerb(args[1:], stdout, stderr)
 	}
 	return start(o, stdout)
 }
@@ -108,6 +113,8 @@ func parse(args []string, stderr io.Writer) (options, int) {
 	o := options{verb: args[0]}
 	switch o.verb {
 	case "run", "grid":
+	case "cause":
+		return o, exitOK // causeVerb reads its own flags.
 	case "clean":
 		if len(args) != 2 || args[1] == "" || strings.HasPrefix(args[1], "-") {
 			return badUsage(stderr, "clean takes one out folder")
@@ -164,6 +171,9 @@ func parse(args []string, stderr io.Writer) (options, int) {
 		}
 		if o.runs < 0 {
 			return badUsage(stderr, "--runs must be 1 or more")
+		}
+		if o.test == "T25" && (len(o.task) > 0 || o.mode != "") {
+			return badUsage(stderr, "--task and --mode do not go with --test T25: a pair run runs both tasks of t25.json in the default mode of each cell")
 		}
 	}
 	for _, list := range [][]string{o.cell, o.task} {
