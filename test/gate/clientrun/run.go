@@ -652,8 +652,9 @@ func (s *session) afterRun(rs *runState) error {
 // window only each 500 ms or more, so a client that ends just after the alert opens
 // leaves no answers.jsonl, and the end line is the proof (#431). A start line is only
 // the call of the model: a hand_over that ended with an error started nothing, and on
-// a page with no widget wait_for with until user_done is met at once (#434). The signs
-// of the cause (handoverSign) stay as they are.
+// a page with no widget wait_for with until user_done is met at once (#434).
+// handoverSign, the test of the cause, still counts the start lines: the cause asks
+// what the model did, and this test asks what LBA did.
 func noHandover(task *Task, dir string) string {
 	if !slices.Contains(task.Needs, "hand_over") {
 		return ""
