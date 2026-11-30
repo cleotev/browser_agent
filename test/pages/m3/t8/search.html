@@ -32,9 +32,15 @@ function report(ev, e, v, more) {
   var query = new URLSearchParams(q);
   fetch("/204?" + query, {keepalive: true});
 }
+var domCount = 0, domTimer = 0;
+new MutationObserver(function (records) {
+  domCount += records.length;
+  if (domTimer) return;
+  domTimer = setTimeout(function () { domTimer = 0; report("dom", null, domCount, {t: Date.now()}); }, 100);
+}).observe(document.body, {subtree: true, childList: true, attributes: true, characterData: true});
 var found = {lantern: ["Brass lantern", "Paper lantern"], rope: ["Hemp rope"]};
-window.addEventListener("load", function () { report("load"); });
-document.addEventListener("click", function (e) { report("click", e); });
+window.addEventListener("load", function () { report("load", null, undefined, {t: Date.now()}); });
+document.addEventListener("click", function (e) { report("click", e, undefined, {t: Date.now()}); });
 // The handler of the stand-in page as a listener. The result links get the ids r1, r2,
 // in list order. Both results of a query link to one page.
 document.forms[0].addEventListener("submit", function (e) {
@@ -57,7 +63,6 @@ document.forms[0].addEventListener("submit", function (e) {
     none.textContent = "No result";
     list.appendChild(none);
   }
-  report("search", e, q);
+  report("search", e, q, {t: Date.now()});
 });
-</script>
-</body></html>
+</script></body></html>

@@ -29,6 +29,11 @@ function report(ev, e, v, more) {
   var query = new URLSearchParams(q);
   fetch("/204?" + query, {keepalive: true});
 }
-window.addEventListener("load", function () { report("load"); });
-</script>
-</body></html>
+var domCount = 0, domTimer = 0;
+new MutationObserver(function (records) {
+  domCount += records.length;
+  if (domTimer) return;
+  domTimer = setTimeout(function () { domTimer = 0; report("dom", null, domCount, {t: Date.now()}); }, 100);
+}).observe(document.body, {subtree: true, childList: true, attributes: true, characterData: true});
+window.addEventListener("load", function () { report("load", null, undefined, {t: Date.now()}); });
+</script></body></html>

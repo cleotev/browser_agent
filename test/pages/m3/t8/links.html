@@ -230,11 +230,16 @@ function report(ev, e, v, more) {
   var query = new URLSearchParams(q);
   fetch("/204?" + query, {keepalive: true});
 }
-window.addEventListener("load", function () { report("load"); });
+var domCount = 0, domTimer = 0;
+new MutationObserver(function (records) {
+  domCount += records.length;
+  if (domTimer) return;
+  domTimer = setTimeout(function () { domTimer = 0; report("dom", null, domCount, {t: Date.now()}); }, 100);
+}).observe(document.body, {subtree: true, childList: true, attributes: true, characterData: true});
+window.addEventListener("load", function () { report("load", null, undefined, {t: Date.now()}); });
 // v is the href attribute of the link that holds the target, as the list writes it.
 document.addEventListener("click", function (e) {
   var link = e.target.closest("a");
-  report("click", e, link ? link.getAttribute("href") : undefined);
+  report("click", e, link ? link.getAttribute("href") : undefined, {t: Date.now()});
 });
-</script>
-</body></html>
+</script></body></html>

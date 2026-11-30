@@ -117,23 +117,11 @@ func causeVerb(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "FAIL cause: "+format+"\n", a...)
 		return exitFail
 	}
-	data, err := os.ReadFile(filepath.Join(dir, "record.json"))
+	rec, err := readRecord(dir)
 	if err != nil {
 		return fail("%v", err)
 	}
-	var rec Record
-	if err := json.Unmarshal(data, &rec); err != nil {
-		return fail("%s: %v", filepath.Join(dir, "record.json"), err)
-	}
-	file := *cells
-	if file == "" {
-		root, err := repo.Root()
-		if err != nil {
-			return fail("%v", err)
-		}
-		file = filepath.Join(root, defaultCells)
-	}
-	t, err := loadTables(file)
+	t, file, err := verbTables(*cells)
 	if err != nil {
 		return fail("%v", err)
 	}
@@ -147,6 +135,34 @@ func causeVerb(args []string, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintln(stdout, causeText(rec.RunID, cause, reason))
 	return exitOK
+}
+
+// readRecord reads record.json of a run folder, for the verbs that read a run again.
+func readRecord(dir string) (Record, error) {
+	file := filepath.Join(dir, "record.json")
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return Record{}, err
+	}
+	var rec Record
+	if err := json.Unmarshal(data, &rec); err != nil {
+		return Record{}, fmt.Errorf("%s: %v", file, err)
+	}
+	return rec, nil
+}
+
+// verbTables reads the tables of the flag --cells of a verb, default the cell table of
+// the checkout, and returns the path of the cell table.
+func verbTables(cells string) (*tables, string, error) {
+	if cells == "" {
+		root, err := repo.Root()
+		if err != nil {
+			return nil, "", err
+		}
+		cells = filepath.Join(root, defaultCells)
+	}
+	t, err := loadTables(cells)
+	return t, cells, err
 }
 
 func orNone(s string) string {

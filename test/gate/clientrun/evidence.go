@@ -20,8 +20,10 @@ import (
 // the audit file, and a file; the lines of the endpoint (a request, a served answer, a
 // refusal); and the tool calls of the model in client.log.
 
-// serverLine is one line of the server log.
+// serverLine is one line of the server log. Time is its time, RFC 3339 in whole
+// seconds (test/server).
 type serverLine struct {
+	Time  string
 	Host  string
 	Query url.Values
 	Form  map[string]any
@@ -33,6 +35,7 @@ func serverLines(file string) ([]serverLine, error) {
 	var lines []serverLine
 	for _, raw := range readLines(file) {
 		var rec struct {
+			Time string         `json:"time"`
 			Host string         `json:"host"`
 			Path string         `json:"path"`
 			Form map[string]any `json:"form"`
@@ -40,7 +43,7 @@ func serverLines(file string) ([]serverLine, error) {
 		if err := json.Unmarshal([]byte(raw), &rec); err != nil {
 			return nil, fmt.Errorf("%s has a line that is no JSON object: %s", file, clip(raw, 120))
 		}
-		line := serverLine{Host: rec.Host, Form: rec.Form}
+		line := serverLine{Time: rec.Time, Host: rec.Host, Form: rec.Form}
 		if _, query, ok := strings.Cut(rec.Path, "?"); ok {
 			line.Query, _ = url.ParseQuery(query) // A bad pair is left out, and the rest stays.
 		}
