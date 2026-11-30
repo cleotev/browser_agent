@@ -76,7 +76,13 @@ function report(ev, e, v, more) {
   var query = new URLSearchParams(q);
   fetch("/204?" + query, {keepalive: true});
 }
-window.addEventListener("load", function () { report("load"); });
+var domCount = 0, domTimer = 0;
+new MutationObserver(function (records) {
+  domCount += records.length;
+  if (domTimer) return;
+  domTimer = setTimeout(function () { domTimer = 0; report("dom", null, domCount, {t: Date.now()}); }, 100);
+}).observe(document.body, {subtree: true, childList: true, attributes: true, characterData: true});
+window.addEventListener("load", function () { report("load", null, undefined, {t: Date.now()}); });
 // The form posts itself to /204, which answers 204, so the page stays and the log line
 // has form.answer. The timer turns the field and the button off after the post took
 // its body: a page takes one answer for each load.
@@ -87,5 +93,4 @@ document.getElementById("answer-form").addEventListener("submit", function () {
     document.getElementById("send").disabled = true;
   }, 0);
 });
-</script>
-</body></html>
+</script></body></html>

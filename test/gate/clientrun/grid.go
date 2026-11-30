@@ -10,7 +10,6 @@ import (
 	"io"
 	"maps"
 	"os"
-	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"reflect"
@@ -635,13 +634,7 @@ func (r *runner) finish(m3 string, ended, harness bool) int {
 }
 
 // commit is the commit of the tree of the runner.
-func (r *runner) commit() string {
-	out, err := exec.Command("git", "-C", r.repo, "rev-parse", "HEAD").Output()
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(string(out))
-}
+func (r *runner) commit() string { return gitHead(r.repo) }
 
 // inFilter reports whether a chain row is inside the --cell and --task filter.
 func inFilter(row *Row, f listFilter) bool {

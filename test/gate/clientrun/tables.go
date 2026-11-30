@@ -159,6 +159,19 @@ type ResultLines struct {
 	Error  string         `json:"error"`
 }
 
+// SizeSource names the lines of one file of a run that hold the prompt size of one
+// model request, in tokens (#361, UC20). from is client (client.log) or endpoint
+// (endpoint.log). A text source has match, whose group 1 is the size. A JSON source
+// reads client.log: json has the keys that a line must have, and tokens the paths of
+// the numbers whose sum is the size.
+type SizeSource struct {
+	From   string         `json:"from"`
+	Match  string         `json:"match,omitempty"`
+	JSON   map[string]any `json:"json,omitempty"`
+	Tokens []string       `json:"tokens,omitempty"`
+	re     *regexp.Regexp
+}
+
 // Template is the client template of one client (D24), clients/<client>/client.json.
 type Template struct {
 	Block
@@ -169,6 +182,7 @@ type Template struct {
 	Served      map[string][]Source `json:"served"`
 	Calls       *Calls              `json:"calls"`
 	ToolTimeout *Block              `json:"tool_timeout"`
+	PromptSize  []SizeSource        `json:"prompt_size"`
 
 	dir  string          // The template folder.
 	file string          // client.json, for the errors.
@@ -191,7 +205,7 @@ func (tpl *Template) allFiles() []FileSpec {
 	return files
 }
 
-var templateRequired = []string{"argv", "env", "pass_env", "files", "modes", "endpoints", "version", "stop", "served", "calls", "tool_timeout"}
+var templateRequired = []string{"argv", "env", "pass_env", "files", "modes", "endpoints", "version", "stop", "served", "calls", "tool_timeout", "prompt_size"}
 
 // Answer is one entry of the task key answers of #360.
 type Answer struct {
@@ -590,6 +604,39 @@ func (t *tables) checkTemplate(tpl *Template) error {
 			return errors.New("calls.bridge needs name and target")
 		case c.Result != nil && (len(c.Result.Select) == 0 || c.Result.ID == "" || c.Result.Error == "" || c.ID == ""):
 			return errors.New("calls.result needs select, id, and error, and calls needs id")
+		}
+	}
+	if tpl.PromptSize == nil {
+		return errors.New("prompt_size is null: it is a list, empty when the client logs no prompt size")
+	}
+	return checkSizeSources(tpl.PromptSize)
+}
+
+// checkSizeSources checks the sources of prompt_size (#361).
+func checkSizeSources(list []SizeSource) error {
+	for i := range list {
+		s := &list[i]
+		switch {
+		case s.From != fromClient && s.From != fromEndpoint:
+			return fmt.Errorf("prompt_size source %d: from must be client or endpoint", i+1)
+		case (s.Match == "") == (s.JSON == nil):
+			return fmt.Errorf("prompt_size source %d: one of match and json", i+1)
+		case s.Match != "" && s.Tokens != nil:
+			return fmt.Errorf("prompt_size source %d: a match source has no tokens: its group gives the size", i+1)
+		case s.JSON != nil && s.From != fromClient:
+			return fmt.Errorf("prompt_size source %d: a json source reads client.log", i+1)
+		case s.JSON != nil && (len(s.Tokens) == 0 || slices.Contains(s.Tokens, "")):
+			return fmt.Errorf("prompt_size source %d: a json source needs tokens, the paths of the numbers of the size", i+1)
+		}
+		if s.Match != "" {
+			re, err := regexp.Compile(s.Match)
+			if err != nil {
+				return fmt.Errorf("prompt_size source %d: %v", i+1, err)
+			}
+			if re.NumSubexp() != 1 {
+				return fmt.Errorf("prompt_size source %d: match needs one group, the size", i+1)
+			}
+			s.re = re
 		}
 	}
 	return nil

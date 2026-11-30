@@ -34,13 +34,19 @@ function report(ev, e, v, more) {
   var query = new URLSearchParams(q);
   fetch("/204?" + query, {keepalive: true});
 }
+var domCount = 0, domTimer = 0;
+new MutationObserver(function (records) {
+  domCount += records.length;
+  if (domTimer) return;
+  domTimer = setTimeout(function () { domTimer = 0; report("dom", null, domCount, {t: Date.now()}); }, 100);
+}).observe(document.body, {subtree: true, childList: true, attributes: true, characterData: true});
 // report sends a GET, and the log has the key form only for a POST with a form body.
 // A URLSearchParams body has the type application/x-www-form-urlencoded.
 function post(ev, e, fields) {
-  var q = new URLSearchParams({page: "t8-form2", ev: ev, trusted: String(e.isTrusted)});
+  var q = new URLSearchParams({page: "t8-form2", ev: ev, trusted: String(e.isTrusted), t: Date.now()});
   fetch("/204?" + q, {method: "POST", body: new URLSearchParams(fields), keepalive: true});
 }
-window.addEventListener("load", function () { report("load"); });
+window.addEventListener("load", function () { report("load", null, undefined, {t: Date.now()}); });
 // The handler of the stand-in page as a listener: name and email come from the query
 // that page 1 sent, and city and postcode from this form.
 document.forms[0].addEventListener("submit", function (e) {
@@ -51,5 +57,4 @@ document.forms[0].addEventListener("submit", function (e) {
   document.getElementById("out").textContent = "Submitted: " + [fields.name, fields.email, fields.city, fields.postcode].join(", ");
   post("submit", e, fields);
 });
-</script>
-</body></html>
+</script></body></html>

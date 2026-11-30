@@ -100,8 +100,9 @@ type outcome struct {
 	harness error    // A failure of the harness: no record, and the call stops.
 	cut     bool     // A signal cut the run: no record.
 
-	voidText  string // The text of a void with a detail, for the NOTE and VOID lines.
-	causeLine string // The CAUSE line of a fail (#360).
+	voidText  string    // The text of a void with a detail, for the NOTE and VOID lines.
+	causeLine string    // The CAUSE line of a fail (#360).
+	measures  *Measures // measures.json of the run (#361).
 }
 
 // evidence is what one run left, for judge.
@@ -471,6 +472,9 @@ func (s *session) judgeRun(rs *runState, verdictFail string) (*Record, outcome, 
 		ClientStoppedCalls: stoppedCalls, Seconds: rs.seconds}
 	var o outcome
 	o.stayed = rs.ev.stayed
+	// The measures of the run (#361): from the files of the run folder only.
+	rm := measureRun(rs.dir, rs.id, p.task.Test, tpl, filepath.Join(r.repo, "test", "pages"))
+	rec.ResultBytes, rec.ContextTokens, o.measures = rm.resultBytes, rm.contextTokens, &rm.m
 	switch result {
 	case resultFail:
 		cause, reason, err := causeOf(rec, p.task, rs.dir)
@@ -502,7 +506,7 @@ func (s *session) judgeRun(rs *runState, verdictFail string) (*Record, outcome, 
 	return rec, o, nil
 }
 
-// writeRecord writes record.json and prints the lines of the run.
+// writeRecord writes record.json and measures.json, and prints the lines of the run.
 func (s *session) writeRecord(rs *runState, rec *Record, o outcome) error {
 	r := s.r
 	data, err := json.MarshalIndent(rec, "", "  ")
@@ -511,6 +515,11 @@ func (s *session) writeRecord(rs *runState, rec *Record, o outcome) error {
 	}
 	if err := os.WriteFile(filepath.Join(rs.dir, "record.json"), append(data, '\n'), 0o600); err != nil {
 		return err
+	}
+	if o.measures != nil {
+		if err := writeMeasures(rs.dir, o.measures); err != nil {
+			return err
+		}
 	}
 	for _, f := range o.faults {
 		r.printf("FAIL %s: %s", rs.id, f)

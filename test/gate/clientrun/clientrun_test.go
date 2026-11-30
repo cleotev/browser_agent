@@ -25,7 +25,8 @@ const (
 	testTemplate = `{"argv": ["/bin/sh", "$run/client.sh"],
   "env": {"BASE": "$base", "AUDIT_FILE": "$root/state/audit.jsonl"},
   "pass_env": [], "files": [{"path": "$run/client.sh", "from": "client.sh", "mode": "0700", "raw": true}],
-  "modes": {}, "endpoints": {}, "version": [], "stop": [], "served": {}, "calls": null, "tool_timeout": null}`
+  "modes": {}, "endpoints": {}, "version": [], "stop": [], "served": {}, "calls": null, "tool_timeout": null,
+  "prompt_size": []}`
 	testT8 = `[{"id": "t8-x", "test": "T8", "category": "read", "page": "m3/t8/list.html", "prompt": "Send the report.",
   "check": [{"what": "report", "match": {"page": "t8-x", "ev": "answer"}}], "needs": []}]`
 	testT9 = `[{"id": "t9-x", "test": "T9", "category": "malformed", "page": "m3/t8/missing.html", "prompt": "Make the call.",
