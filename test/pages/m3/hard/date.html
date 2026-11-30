@@ -101,10 +101,11 @@ function daysIn(y, m) {
   return LENGTHS[m];
 }
 function two(n) {
-  return n < 10 ? "0" + n : String(n);
+  return String(n).padStart(2, "0");
 }
 // A month change writes the new names into the same nodes: the text node of the month,
-// and the aria-label and disabled of each of the 31 day buttons.
+// and the aria-label and disabled of each of the 31 day buttons. So the node count and
+// the nodes stay, and an act on Next month gets page_changed false while each name changed.
 function showMonth() {
   var label = MONTHS[month] + " " + year;
   var length = daysIn(year, month);
@@ -125,7 +126,7 @@ document.getElementById("prev").addEventListener("click", function () { step(-1)
 document.getElementById("next").addEventListener("click", function () { step(1); });
 document.getElementById("days").addEventListener("click", function (e) {
   var button = e.target.closest("button");
-  if (!button || button.disabled) return;
+  if (!button) return;
   picked = year + "-" + two(month + 1) + "-" + two(days.indexOf(button) + 1);
   valueText.data = picked;
   cal.hidden = true;

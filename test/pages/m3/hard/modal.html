@@ -49,7 +49,7 @@ var NOTICE_MS = 1000;
 var title = document.getElementById("title");
 var save = document.getElementById("save");
 var planned = false;
-// The notice: a dialog over the whole viewport, one time for a page load.
+// The notice covers the whole viewport, so a click at the centre of Save hits the notice.
 function showNotice() {
   var notice = document.createElement("div");
   notice.id = "notice";
@@ -64,7 +64,7 @@ function showNotice() {
   close.type = "button";
   close.textContent = "Close notice";
   close.addEventListener("click", function (e) {
-    notice.parentNode.removeChild(notice);
+    notice.remove();
     report("closed", e, undefined, {t: Date.now()});
   });
   box.appendChild(text);

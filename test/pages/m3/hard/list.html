@@ -60,7 +60,8 @@ new MutationObserver(function (records) {
   if (domTimer) return;
   domTimer = setTimeout(function () { domTimer = 0; report("dom", null, domCount, {t: Date.now()}); }, 100);
 }).observe(document.body, {subtree: true, childList: true, attributes: true, characterData: true});
-// The fixed table of the 40 names. The HTML holds the first 10.
+// The fixed table of the 40 names. The HTML holds the first 10, so the page changes no
+// node before the first act and sends no dom report at load.
 var NAMES = [
   "tide 1", "shoal 2", "cove 3", "dune 4", "gull 5", "pier 6", "buoy 7", "skiff 8", "crab 9", "eel 10",
   "mast 11", "sail 12", "wharf 13", "surf 14", "foam 15", "brine 16", "coral 17", "squid 18", "heron 19", "tern 20",
@@ -97,13 +98,12 @@ function atEnd() {
   return box.scrollTop + box.clientHeight >= box.scrollHeight - 1;
 }
 if (scrollMode) {
-  more.parentNode.removeChild(more);
+  more.remove();
 } else {
   more.addEventListener("click", function () {
-    if (loading) return;
     more.disabled = true;
     loadLater(function () {
-      if (items.children.length >= NAMES.length) more.parentNode.removeChild(more);
+      if (items.children.length >= NAMES.length) more.remove();
       else more.disabled = false;
     });
   });
