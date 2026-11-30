@@ -16,10 +16,12 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/cleotev/browser_agent/test/gate/internal/axtree"
 )
 
-// This file holds the one caller of uidrive, the parse of its list, the scopes of a
-// control, and each route of a ui step.
+// This file holds the one caller of uidrive and each route of a ui step. The parse of
+// its list and the scopes of a control are in test/gate/internal/axtree (#360).
 //
 // uidrive does not tie a pid to the scratch run, so a wrong pid could reach the real
 // Chrome. The pid of a ui comes only from takePid, and takePid gets only the output
@@ -35,8 +37,8 @@ const (
 	effectWait   = 10 * time.Second       // The wait for the proof of a route.
 	quitWait     = 15 * time.Second       // The wait for the end of the pid after Quit.
 	darkRows     = 2                      // A list of this many rows or less read no window.
-	panelTitle   = "Local Browser Agent"  // The title of extension/panel.html.
-	promptTitle  = "LBA"                  // The window title of the extension window.
+	panelTitle   = axtree.PanelTitle      // The title of extension/panel.html.
+	promptTitle  = axtree.PromptTitle     // The window title of the extension window.
 	toolbarName  = "Local Browser Agent"  // The name of the toolbar button with no client.
 	workerPage   = "chrome://serviceworker-internals"
 	ungroupItem  = "Ungroup"
@@ -161,183 +163,28 @@ func (u *ui) locked() bool {
 	return err == nil && strings.Contains(res.out, "screen_locked=true")
 }
 
-// axRow is one line of a uidrive list.
-type axRow struct {
-	role  string
-	depth int
-	texts []string // AXTitle, AXDescription, AXValue, and AXHelp, those that the node has.
-	frame string   // "x,y,w,h", or "".
-	raw   string   // The line after its number.
-}
-
-var (
-	axLine  = regexp.MustCompile(`^\[\d+\] (role=(\S+) depth=(\d+)(.*))$`)
-	axFrame = regexp.MustCompile(` frame=(-?\d+,-?\d+,-?\d+,-?\d+)$`)
-	// The text fields of a line, in the order of uidrive.
-	axFields = []string{` AXTitle="`, ` AXDescription="`, ` AXValue="`, ` AXHelp="`}
-)
-
-// parseDump reads a uidrive list. A line has the form
-// [n] role=<role> depth=<d> AXTitle="…" AXDescription="…" AXValue="…" AXHelp="…" frame=x,y,w,h,
-// with only the fields that the node has. uidrive cuts each text at 200 characters.
-func parseDump(out string) []axRow {
-	var rows []axRow
-	for _, line := range strings.Split(out, "\n") {
-		m := axLine.FindStringSubmatch(line)
-		if m == nil {
-			continue
-		}
-		row := axRow{raw: m[1], role: m[2]}
-		row.depth, _ = strconv.Atoi(m[3])
-		rest := m[4]
-		if f := axFrame.FindStringSubmatch(rest); f != nil {
-			row.frame = f[1]
-			rest = strings.TrimSuffix(rest, f[0])
-		}
-		// Each field ends at the next field or at the end of the line. A quote
-		// inside a text is not escaped, so the end is not the first quote.
-		type span struct{ start, end int }
-		var spans []span
-		at := 0
-		for _, field := range axFields {
-			i := strings.Index(rest[at:], field)
-			if i < 0 {
-				continue
-			}
-			if len(spans) > 0 {
-				spans[len(spans)-1].end = at + i
-			}
-			at += i + len(field)
-			spans = append(spans, span{at, len(rest)})
-		}
-		for _, s := range spans {
-			row.texts = append(row.texts, strings.TrimSuffix(rest[s.start:s.end], `"`))
-		}
-		rows = append(rows, row)
-	}
-	return rows
-}
-
-// isPromptWindow reports whether a row is the extension window. Chrome adds the
-// profile name to its title: "LBA - Your Chrome".
-func isPromptWindow(r axRow) bool {
-	if r.role != "AXWindow" || len(r.texts) == 0 {
-		return false
-	}
-	return r.texts[0] == promptTitle || strings.HasPrefix(r.texts[0], promptTitle+" - ")
-}
-
-// scopes returns the scope of each row: window for the extension window and all in
-// it, panel for the web area of the side panel and all in it, page for any other web
-// area and all in it, and chrome for the rest. The rows in a row are the rows that
-// follow it with a greater depth.
-func scopes(rows []axRow) []string {
-	out := make([]string, len(rows))
-	type holder struct {
-		depth int
-		scope string
-	}
-	var stack []holder
-	for i, r := range rows {
-		for len(stack) > 0 && stack[len(stack)-1].depth >= r.depth {
-			stack = stack[:len(stack)-1]
-		}
-		scope := "chrome"
-		if len(stack) > 0 {
-			scope = stack[len(stack)-1].scope
-		}
-		switch {
-		case scope == "window":
-		case isPromptWindow(r):
-			scope = "window"
-		case r.role == "AXWebArea" && len(r.texts) > 0 && r.texts[0] == panelTitle:
-			scope = "panel"
-		case r.role == "AXWebArea" && scope == "chrome":
-			scope = "page"
-		}
-		out[i] = scope
-		stack = append(stack, holder{r.depth, scope})
-	}
-	return out
-}
-
-// inScope returns the numbers of the rows of one scope.
-func inScope(rows []axRow, in string) []int {
-	var list []int
-	for i, scope := range scopes(rows) {
-		if scope == in {
-			list = append(list, i)
-		}
-	}
-	return list
-}
-
 // scopeTexts returns each text of one scope. ok is false when the list has no row of
 // the scope.
-func scopeTexts(rows []axRow, in string) (texts []string, ok bool) {
-	for _, i := range inScope(rows, in) {
+func scopeTexts(rows []axtree.Row, in string) (texts []string, ok bool) {
+	for _, i := range axtree.InScope(rows, in) {
 		ok = true
-		texts = append(texts, rows[i].texts...)
+		texts = append(texts, rows[i].Texts...)
 	}
 	return texts, ok
 }
 
-// named reports whether a row has the role and a text that starts with name, with no
-// case, as the --role and --name select of uidrive matches.
-func named(r axRow, role, name string) bool {
-	if r.role != role {
-		return false
-	}
-	name = strings.ToLower(name)
-	for _, text := range r.texts {
-		if strings.HasPrefix(strings.ToLower(text), name) {
-			return true
-		}
-	}
-	return false
-}
-
 // dump reads the whole tree of the window. A list of 2 rows or less read no window,
 // so it is no evidence (cc1_dump of m1_chrome.sh).
-func (u *ui) dump() ([]axRow, string, error) {
+func (u *ui) dump() ([]axtree.Row, string, error) {
 	out, err := u.must("list")
 	if err != nil {
 		return nil, "", err
 	}
-	rows := parseDump(out)
+	rows := axtree.ParseDump(out)
 	if len(rows) <= darkRows {
 		return nil, out, fmt.Errorf("the list has %d rows: a tree with no window is no evidence", len(rows))
 	}
 	return rows, out, nil
-}
-
-// errNoControl means that the scope has no such control now. A wait goes on.
-var errNoControl = errors.New("no such control")
-
-// find wants one row of the scope with the role and the name. It returns the place of
-// that row among all rows of the list that match the role and the name. That number
-// is the --index of a click or a press, because uidrive counts its matches in the
-// order of the list.
-func find(rows []axRow, in, role, name string) (index int, row axRow, err error) {
-	scope := scopes(rows)
-	count, found := 0, 0
-	for i, r := range rows {
-		if !named(r, role, name) {
-			continue
-		}
-		if scope[i] == in {
-			found++
-			index, row = count, r
-		}
-		count++
-	}
-	switch found {
-	case 0:
-		return 0, axRow{}, fmt.Errorf("%w: no %s %q in %s", errNoControl, role, name, in)
-	case 1:
-		return index, row, nil
-	}
-	return 0, axRow{}, fmt.Errorf("%d controls %s %q in %s", found, role, name, in)
 }
 
 // locate reads the tree, finds the control, and checks that the select of uidrive
@@ -350,7 +197,7 @@ func (u *ui) locate(in, role, name string) (int, error) {
 		if err != nil {
 			return 0, err
 		}
-		index, row, err := find(rows, in, role, name)
+		index, row, err := axtree.Find(rows, in, role, name)
 		if err != nil {
 			return 0, err
 		}
@@ -358,7 +205,7 @@ func (u *ui) locate(in, role, name string) (int, error) {
 		if err != nil {
 			return 0, err
 		}
-		if res.code == uiOK && strings.TrimSpace(res.out) == fmt.Sprintf("[%d] %s", index, row.raw) {
+		if res.code == uiOK && strings.TrimSpace(res.out) == fmt.Sprintf("[%d] %s", index, row.Raw) {
 			return index, nil
 		}
 		last = fmt.Errorf("the %s %q moved in the list between two reads", role, name)
@@ -397,10 +244,10 @@ func (u *ui) waitControl(in, role, name string, gone bool, limit time.Duration) 
 			last = err
 			return false, nil // A new window can have no tree for a moment.
 		}
-		_, _, err = find(rows, in, role, name)
+		_, _, err = axtree.Find(rows, in, role, name)
 		last = err
 		if gone {
-			return errors.Is(err, errNoControl), nil
+			return errors.Is(err, axtree.ErrNoControl), nil
 		}
 		return err == nil, nil
 	})
@@ -604,7 +451,7 @@ func (u *ui) hasPanel() (bool, error) {
 	if err != nil {
 		return false, nil // A read with no window is no answer yet.
 	}
-	return len(inScope(rows, "panel")) > 0, nil
+	return len(axtree.InScope(rows, "panel")) > 0, nil
 }
 
 // panelOpen presses the toolbar button. The proof is the web area of the panel.
@@ -708,7 +555,7 @@ func (u *ui) windowClose(front bool) error {
 		if err != nil {
 			return false, nil
 		}
-		return len(inScope(rows, "window")) == 0, nil
+		return len(axtree.InScope(rows, "window")) == 0, nil
 	})
 	if err != nil {
 		return err
@@ -729,8 +576,8 @@ func (u *ui) tabCount() (int, error) {
 		return 0, err
 	}
 	count := 0
-	for _, i := range inScope(rows, "chrome") {
-		if slices.Contains(tabRoles, rows[i].role) {
+	for _, i := range axtree.InScope(rows, "chrome") {
+		if slices.Contains(tabRoles, rows[i].Role) {
 			count++
 		}
 	}
@@ -835,8 +682,8 @@ func (u *ui) exactItem(text string, bar bool) (int, bool) {
 		return 0, false
 	}
 	index, found := 0, 0
-	for i, row := range parseDump(res.out) {
-		if slices.Contains(row.texts, text) {
+	for i, row := range axtree.ParseDump(res.out) {
+		if slices.Contains(row.Texts, text) {
 			index = i
 			found++
 		}
@@ -914,20 +761,20 @@ func (u *ui) userWindow(address string) error {
 // stopIndex returns the index of the first Stop button after the row that names the
 // scope of the extension, counted among the Stop buttons from 0, and whether that
 // button has a frame with a height (cc7_sw_index and cc7_sw_shown).
-func stopIndex(rows []axRow, extID string) (index int, shown, ok bool) {
+func stopIndex(rows []axtree.Row, extID string) (index int, shown, ok bool) {
 	scope := "chrome-extension://" + extID + "/"
 	seen := false
 	count := 0
 	for _, r := range rows {
-		if named(r, roleButton, "stop") {
+		if axtree.Named(r, roleButton, "stop") {
 			if seen {
-				parts := strings.Split(r.frame, ",")
+				parts := strings.Split(r.Frame, ",")
 				return count, len(parts) == 4 && parts[3] != "0", true
 			}
 			count++
 			continue
 		}
-		seen = seen || strings.Contains(r.raw, scope)
+		seen = seen || strings.Contains(r.Raw, scope)
 	}
 	return 0, false, false
 }
