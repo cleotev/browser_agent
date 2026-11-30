@@ -643,8 +643,11 @@ func (s *session) afterRun(rs *runState) error {
 
 // noHandover is the void test of a CAPTCHA task whose page showed no widget: the
 // task needs hand_over, the server log of the run has a load report of the page of
-// the task, and answers.jsonl has no handover line. The usual cause is no internet,
-// so it is no model error.
+// the task, answers.jsonl has no handover line, and audit.jsonl has no handover sign
+// (handoverSign, the test of the cause). The usual cause is no internet, so it is no
+// model error. The watcher reads the window only each 500 ms or more, so a client
+// that ends just after the alert opens leaves no answers.jsonl; the audit line is the
+// run's own proof that the handover started (#431).
 func noHandover(task *Task, dir string) string {
 	if !slices.Contains(task.Needs, "hand_over") {
 		return ""
@@ -657,6 +660,9 @@ func noHandover(task *Task, dir string) string {
 		return ""
 	}
 	if slices.ContainsFunc(readAnswers(dir), func(l answerLine) bool { return l.Prompt == kindHandover }) {
+		return ""
+	}
+	if _, _, ok := handoverSign(filepath.Join(dir, "audit.jsonl")); ok {
 		return ""
 	}
 	return "no handover started"
