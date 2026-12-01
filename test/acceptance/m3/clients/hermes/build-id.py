@@ -5,8 +5,9 @@ client_version of the record. `hermes --version` names no revision for a build f
 git archive, so this script compares the files: for each .py file of the commit, the
 blob id that git has must equal the blob id of the file in the folder that this Python
 imports hermes_cli from. Other files are not read: git archive changes the line ends
-of the .ps1 files, and Hermes runs none of them here. The script reads the checkout
-with --no-lazy-fetch and writes nothing.
+of the .ps1 files (seen in the work on step R2, part 1, of #384; spikes.md has no
+block for it), and Hermes runs none of them here. The script reads the checkout with
+--no-lazy-fetch and writes nothing.
 
 usage: <venv>/bin/python -I build-id.py <checkout> <commit>
 """
