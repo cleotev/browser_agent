@@ -33,5 +33,6 @@
     "bridge": {"name": "tool_call", "target": "input.name"},
     "result": {"select": {"type": "tool_result"}, "id": "tool_call_id", "error": "is_error"}
   },
-  "tool_timeout": null
+  "tool_timeout": {"files": [{"path": "$home/config.yaml", "from": "tool-timeout.yaml", "mode": "0600"}]},
+  "prompt_size": [{"from": "endpoint", "match": "Chat completion: model=.*, prompt: ([0-9]+)"}]
 }

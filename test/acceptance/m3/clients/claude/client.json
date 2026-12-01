@@ -67,5 +67,7 @@
     "result": {"select": {"type": "user"}, "items": "message.content", "item": {"type": "tool_result"},
                "id": "tool_use_id", "error": "is_error"}
   },
-  "tool_timeout": null
+  "tool_timeout": {"env": {"MCP_TOOL_TIMEOUT": "$tool_timeout_ms"}},
+  "prompt_size": [{"from": "client", "json": {"type": "assistant"},
+                   "tokens": ["message.usage.input_tokens", "message.usage.cache_creation_input_tokens", "message.usage.cache_read_input_tokens"]}]
 }
