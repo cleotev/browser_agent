@@ -50,6 +50,7 @@
       ]
     },
     "hosted": {
+      "pass_env": ["USER"],
       "keep": ["~/.claude/settings.json"],
       "request": [{"from": "client", "json": {"type": "system", "subtype": "api_retry"}}],
       "refusal": [
