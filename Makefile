@@ -194,10 +194,11 @@ acceptance-m3-rows: gate-awake gate-preflight gate-run-tools
 # line. The pass rule of the step reads the list files and the records, not this exit
 # code (test/acceptance/M3.md). A Ctrl-C reaches clientrun too, which cleans up and then
 # ends by the same signal (#439). The traps end the recipe after the grid that got the
-# signal, also with an older clientrun that exits 1, so T9 does not start.
+# signal, also with an older clientrun that exits 1, so T9 does not start. A status
+# above 128 ends it too: a signal sent to clientrun alone never reaches the traps.
 acceptance-m3-a: gate-awake gate-preflight gate-run-tools acceptance-m3-rows
 	@rc=0; trap 'exit 130' INT; trap 'exit 143' TERM; \
-	"$(GATE_BIN)/clientrun" grid --test T8 --bin "$(GATE_BIN)" $(if $(filter 1,$(GATE_DRY_RUN)),--dry-run) || rc=1; \
+	"$(GATE_BIN)/clientrun" grid --test T8 --bin "$(GATE_BIN)" $(if $(filter 1,$(GATE_DRY_RUN)),--dry-run) || { s=$$?; [ $$s -gt 128 ] && exit $$s; rc=1; }; \
 	"$(GATE_BIN)/clientrun" grid --test T9 --bin "$(GATE_BIN)" $(if $(filter 1,$(GATE_DRY_RUN)),--dry-run) || rc=1; \
 	exit $$rc
 
@@ -209,12 +210,13 @@ acceptance-m3-a: gate-awake gate-preflight gate-run-tools acceptance-m3-rows
 # reads the list files and the records, not this exit code (test/acceptance/M3.md).
 # A Ctrl-C reaches clientrun too, which cleans up and then ends by the same signal
 # (#439). The traps end the loop after the grid that got the signal, also with an older
-# clientrun that exits 1.
+# clientrun that exits 1. A status above 128 ends it too: a signal sent to clientrun alone
+# never reaches the traps.
 acceptance-m3-b: gate-awake gate-preflight gate-run-tools acceptance-m3-rows
 	@rc=0; trap 'exit 130' INT; trap 'exit 143' TERM; dry='$(if $(filter 1,$(GATE_DRY_RUN)),--dry-run)'; \
 	for t in T23 HARD T25 RETRY; do \
 	  cells=''; if [ $$t = RETRY ]; then cells='--cell hermes-qwen --cell hermes-sonnet'; fi; \
-	  "$(GATE_BIN)/clientrun" grid --test $$t $$cells --bin "$(GATE_BIN)" $$dry || rc=1; \
+	  "$(GATE_BIN)/clientrun" grid --test $$t $$cells --bin "$(GATE_BIN)" $$dry || { s=$$?; [ $$s -gt 128 ] && exit $$s; rc=1; }; \
 	done; exit $$rc
 
 # No Chrome and no swiftc.

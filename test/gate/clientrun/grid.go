@@ -814,10 +814,11 @@ func (r *runner) handleSignals() (release func()) {
 }
 
 // dieBySignal ends the process by sig, so that the parent sees a death by the signal
-// and not exit 1: a shell then stops its script or recipe, and starts no next grid
-// (#439). It exits 1 when the process still lives a second later: a SIGINT that was
-// ignored at the start of the process (a background job of a shell with no job
-// control) is ignored again after the reset.
+// and not exit 1: a shell that got the same SIGINT then stops its script, and a
+// recipe that tests for a status above 128 starts no next grid (#439). It exits 1
+// when the process still lives a second later: a SIGINT that was ignored at the
+// start of the process (a background job of a shell with no job control) is ignored
+// again after the reset.
 func dieBySignal(sig os.Signal) {
 	if s, ok := sig.(syscall.Signal); ok {
 		signal.Reset(s)
