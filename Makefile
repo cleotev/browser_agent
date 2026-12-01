@@ -6,7 +6,7 @@ EXT_STAMP := extension/node_modules/.stamp
 .PHONY: build test vet gate-tools gate-awake gate-preflight gate-lba gate-run-tools \
 	acceptance-chrome acceptance-lifecycle investigate-tool investigate investigate-m2 toolsize \
 	acceptance-m2 acceptance-m2-lifecycle test-fast acceptance-m22 acceptance-m22-lifecycle \
-	investigate-m22 m3-base acceptance-m3-rows acceptance-m3-a
+	investigate-m22 m3-base acceptance-m3-rows acceptance-m3-a acceptance-m3-b
 
 # Each target installs through a sub-make and runs tsc, so two targets under -j
 # would empty node_modules and write dist/ under each other.
@@ -198,6 +198,19 @@ acceptance-m3-a: gate-awake gate-preflight gate-run-tools acceptance-m3-rows
 	"$(GATE_BIN)/clientrun" grid --test T8 --bin "$(GATE_BIN)" $(if $(filter 1,$(GATE_DRY_RUN)),--dry-run) || rc=1; \
 	"$(GATE_BIN)/clientrun" grid --test T9 --bin "$(GATE_BIN)" $(if $(filter 1,$(GATE_DRY_RUN)),--dry-run) || rc=1; \
 	exit $$rc
+
+# G-B of M3 (#364): T23, the harder set, T25, and the retry task in the cells, on a scratch
+# Chrome. It starts clients and models, so it is not part of test. It runs on the remote
+# Mac (plan D13). The rows with no model run first. All four grids always run, so a red
+# grid cannot hide the next one. The cell table has no key that limits a test to a
+# client, so the RETRY grid names the two Hermes cells (#361). The pass rule of the step
+# reads the list files and the records, not this exit code (test/acceptance/M3.md).
+acceptance-m3-b: gate-awake gate-preflight gate-run-tools acceptance-m3-rows
+	@rc=0; dry='$(if $(filter 1,$(GATE_DRY_RUN)),--dry-run)'; \
+	for t in T23 HARD T25 RETRY; do \
+	  cells=''; if [ $$t = RETRY ]; then cells='--cell hermes-qwen --cell hermes-sonnet'; fi; \
+	  "$(GATE_BIN)/clientrun" grid --test $$t $$cells --bin "$(GATE_BIN)" $$dry || rc=1; \
+	done; exit $$rc
 
 # No Chrome and no swiftc.
 toolsize: investigate-tool gate-lba
