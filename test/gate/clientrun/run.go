@@ -581,7 +581,7 @@ func (s *session) runOne(p *planned) (*Record, outcome) {
 		return nil, outcome{cut: true}
 	}
 	s.waitClient(rs, w.cancel())
-	w.stop()
+	w.end() // A click that landed as the client ended gets its check (#437).
 	if r.stopping() {
 		return nil, outcome{cut: true}
 	}

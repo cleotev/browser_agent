@@ -346,7 +346,7 @@ func (s *session) runPair(a, b *planned) pairResult {
 		wg.Wait()
 		stopBoth()
 		time.Sleep(pairTail) // Both clients and their lba mcp ended now.
-		w.stop()
+		w.end()              // A click of the tail, or one that landed as a client ended, gets its check.
 		if r.stopping() {
 			return pairResult{cut: true}
 		}
