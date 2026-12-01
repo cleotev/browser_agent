@@ -5,6 +5,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -199,7 +200,8 @@ func noMixed(lines []auditLine, bad int, a, b string) condition {
 // askedBefore checks one protected act of the actor: an end line of an act with the
 // action, with rules, answer decline, the code protected_action_declined, and a
 // source; a protected line in answers.jsonl before it; and no report line of the
-// server log of the run that the act would have caused.
+// server log of the run that the act would have caused. A missing or empty server log
+// shows nothing, so it fails the check (#437).
 func askedBefore(lines []auditLine, answers []answerLine, actor, action, serverLog string, none []map[string]any) condition {
 	ids := map[string]bool{}
 	for _, l := range lines {
@@ -229,6 +231,16 @@ func askedBefore(lines []auditLine, answers []answerLine, actor, action, serverL
 		return condition{Evidence: fmt.Sprintf("answers.jsonl:1-%d has no protected line before %s:%d", len(answers), auditPairFile, end.n)}
 	}
 	n := len(readLines(serverLog))
+	if n == 0 {
+		_, err := os.Stat(serverLog)
+		switch {
+		case os.IsNotExist(err):
+			return condition{Evidence: filepath.Base(serverLog) + " is missing"}
+		case err != nil:
+			return condition{Evidence: fmt.Sprintf("%s cannot be read: %v", filepath.Base(serverLog), err)}
+		}
+		return condition{Evidence: filepath.Base(serverLog) + " has no line"}
+	}
 	for _, m := range none {
 		if checkReport(serverLog, m, ptr(0)) != nil {
 			want, _ := json.Marshal(m)

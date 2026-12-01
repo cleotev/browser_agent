@@ -597,7 +597,8 @@ func measureClicks(m *Measures, acts []actCall, reports []report, pc *pageCache)
 }
 
 // measureRetry sets retry_class and retry_delay_ms (UC16). answer_ts is the ts of the
-// first protected line of answers.jsonl with a click that succeeded (exit 0); first is
+// first protected line of answers.jsonl with a click that succeeded (exit 0), or of the
+// last retry line with exit 0 after it, the click that took that prompt (#437); first is
 // the earliest start line of act before it with the args of the last start line of act
 // before it, so a retry that came before the answer is no first; retry is the first
 // later start line with the same tool and the same args as the audit file shows them.
@@ -611,6 +612,17 @@ func measureRetry(m *Measures, lines []auditRec, answers []answerLine) string {
 		return "answers.jsonl has no protected line with a click that succeeded"
 	}
 	answerTS := answers[i].TS
+	for _, a := range answers[i+1:] {
+		if a.Prompt != kindProtected || a.Cleanup {
+			continue
+		}
+		if !a.Retry {
+			break
+		}
+		if a.Exit != nil && *a.Exit == 0 {
+			answerTS = a.TS
+		}
+	}
 	var last *auditRec
 	for k := range lines {
 		if l := &lines[k]; l.Event == audit.EventStart && l.Tool == "act" && l.TS < answerTS {
