@@ -5,6 +5,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -115,6 +116,7 @@ type evidence struct {
 	stayed       bool
 	hasModel     bool
 	hasServed    bool
+	servedErr    string // The cause of a lookup source that gave no served model.
 	events       []event
 	servedExpect *string
 	limitTexts   []string
@@ -123,6 +125,7 @@ type evidence struct {
 	stoppedCalls int
 	checkErr     error
 	calls        int // calls of the counter: the start lines of the audit file.
+	changed      []string // The keep files of the endpoint that the run changed.
 }
 
 // scanEvents returns the first refusal line of the endpoint, cut to endpointErrMax
@@ -147,6 +150,8 @@ func scanEvents(events []event) (endpointErr string, served []string) {
 // served is the list of scanEvents.
 func judge(e evidence, served []string) (result, voidReason string) {
 	switch {
+	case len(e.changed) > 0:
+		return resultFail, "" // The run changed a file of the person: never void (#384).
 	case e.stayed:
 		return resultVoid, voidDaemonStayed
 	case e.startErr != nil:
@@ -156,7 +161,7 @@ func judge(e evidence, served []string) (result, voidReason string) {
 	}
 	limitFail := false
 	if e.hasModel {
-		if !e.hasServed {
+		if !e.hasServed || e.servedErr != "" {
 			return resultVoid, voidModelMismatch
 		}
 		first := slices.IndexFunc(e.events, func(ev event) bool { return ev.kind == evAnswer })
@@ -241,6 +246,7 @@ type runState struct {
 	stayed      []int
 	voidText    string // The text of a void with a detail (answer failed, no handover, a stale header).
 	runAudit    string
+	keepBefore  map[string]string // The hash of each keep file of the endpoint before the client.
 }
 
 // auditClear is the audit check before a run: no audit file, and no socket of a live
@@ -308,6 +314,9 @@ func (s *session) prepareRun(p *planned) (*runState, error) {
 	rs.serverMark, rs.endMark = fileSize(s.serverLog()), fileSize(rs.endpointLog)
 	rs.ev = evidence{hasModel: p.cell.hasModel(), hasServed: l.served != nil,
 		servedExpect: p.cell.ServedExpect, limitTexts: p.cell.LimitTexts}
+	if l.endpoint != nil {
+		rs.keepBefore = keepHashes(l.endpoint.Keep)
+	}
 	rs.version = firstLine(runVersion(l.version, l.clientEnv(), rs.work))
 	rs.st = &stopRef{Argv: l.stop, Env: l.env, Dir: rs.work}
 	return rs, nil
@@ -458,11 +467,33 @@ func (s *session) judgeRun(rs *runState, verdictFail string) (*Record, outcome, 
 	fake, stoppedCalls := countCalls(calls, counts)
 	rs.ev.stoppedCalls, rs.ev.calls = stoppedCalls, counts.Calls
 	if rs.ev.hasModel && rs.ev.hasServed {
-		from := filepath.Join(rs.dir, "client.log")
-		if l.served[0].From == fromEndpoint {
-			from = filepath.Join(rs.dir, "endpoint.log")
+		switch src := &l.served[0]; {
+		case src.Lookup != nil:
+			if model, why := lookupServed(src, filepath.Join(rs.dir, "home")); why != "" {
+				rs.ev.servedErr = why
+			} else {
+				rs.ev.events = []event{{kind: evAnswer, model: model}}
+			}
+		case src.From == fromEndpoint:
+			rs.ev.events = readEvents(filepath.Join(rs.dir, "endpoint.log"), l.endpoint, l.served)
+		default:
+			rs.ev.events = readEvents(filepath.Join(rs.dir, "client.log"), l.endpoint, l.served)
 		}
-		rs.ev.events = readEvents(from, l.endpoint, l.served)
+	}
+	var o outcome
+	// The keep files of the endpoint (#384): only their hashes are printed.
+	if l.endpoint != nil {
+		after := keepHashes(l.endpoint.Keep)
+		for _, k := range l.endpoint.Keep {
+			if b, a := rs.keepBefore[k], after[k]; b != a {
+				rs.ev.changed = append(rs.ev.changed, k)
+				o.faults = append(o.faults, fmt.Sprintf("the run changed %s (sha256 %s before, %s after)", k, b, a))
+			}
+		}
+		if len(rs.ev.changed) > 0 {
+			keepErr := errors.New("keep: the run changed " + strings.Join(rs.ev.changed, ", "))
+			rs.ev.checkErr = errors.Join(rs.ev.checkErr, keepErr)
+		}
 	}
 	endpointErr, served := scanEvents(rs.ev.events)
 	result, voidReason := judge(rs.ev, served)
@@ -472,7 +503,6 @@ func (s *session) judgeRun(rs *runState, verdictFail string) (*Record, outcome, 
 		Success: result == resultPass, TimedOut: rs.ev.timedOut, Calls: counts.Calls, Loops: counts.Loops,
 		BadArgs: counts.BadArgs, RepeatedFailure: counts.RepeatedFailure, FakeCalls: fake,
 		ClientStoppedCalls: stoppedCalls, Seconds: rs.seconds}
-	var o outcome
 	o.stayed = rs.ev.stayed
 	// The measures of the run (#361): from the files of the run folder only.
 	rm := measureRun(rs.dir, rs.id, p.task.Test, tpl, filepath.Join(r.repo, "test", "pages"))
@@ -487,8 +517,11 @@ func (s *session) judgeRun(rs *runState, verdictFail string) (*Record, outcome, 
 		o.causeLine = causeText(rs.id, cause, reason)
 	case resultVoid:
 		rec.VoidReason = ptr(voidReason)
-		if voidReason == voidChromeFailed && rs.voidText != "" {
+		switch {
+		case voidReason == voidChromeFailed && rs.voidText != "":
 			o.voidText = rs.voidText
+		case voidReason == voidModelMismatch && rs.ev.servedErr != "":
+			o.voidText = rs.ev.servedErr
 		}
 	}
 	if endpointErr != "" {
@@ -732,6 +765,21 @@ func firstLine(s string) string {
 }
 
 // homePath puts the home of the runner in the place of a leading ~/.
+// keepHashes gives the first 12 hex digits of the sha256 of each file, or "none" for
+// a file that cannot be read.
+func keepHashes(files []string) map[string]string {
+	hashes := map[string]string{}
+	for _, k := range files {
+		data, err := os.ReadFile(homePath(k))
+		if err != nil {
+			hashes[k] = "none"
+			continue
+		}
+		hashes[k] = fmt.Sprintf("%x", sha256.Sum256(data))[:12]
+	}
+	return hashes
+}
+
 func homePath(p string) string {
 	if rest, ok := strings.CutPrefix(p, "~/"); ok {
 		if home, err := os.UserHomeDir(); err == nil {
