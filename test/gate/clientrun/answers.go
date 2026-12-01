@@ -21,7 +21,7 @@ import (
 
 // This file holds the answers of a person (#360, decision D7): the watcher that reads
 // the window of the scratch Chrome every 500 ms while a client runs (and, after it
-// ended, while a click waits for its check: end), clicks the answers that the task
+// ended, while a click waits for its check: stop), clicks the answers that the task
 // lists, and writes answers.jsonl; the reader of the tab group headers of a pair run
 // (groups.jsonl); and the cleanup after a run.
 
@@ -29,12 +29,12 @@ const (
 	watchPoll    = 500 * time.Millisecond
 	goneWait     = 5 * time.Second  // A prompt that still shows this long after a click with exit 0 did not take it.
 	clickFails   = 2                // A click that fails or does not take this many times makes the run void.
-	settleMax    = 20 * time.Second // The most time of the reads after the clients ended (end).
+	settleMax    = 20 * time.Second // The most time of the reads after stop.
 	cleanupTries = 5                // The most Decline clicks of the cleanup.
 	roleButton   = "AXButton"
 	uidriveGuard = 3 // The exit code of uidrive when its focus guard refuses.
 	uidriveNone  = 4 // The exit code of uidrive with no match.
-	darkEnd      = 3 // After end, this many reads in a row with no window stop the reads.
+	darkEnd      = 3 // After stop, this many reads in a row with no window end the reads.
 )
 
 // The kinds of a prompt or an alert, and the full names of the buttons that show
@@ -175,7 +175,7 @@ type showing struct {
 }
 
 // watcher reads the window of the scratch Chrome while the clients of a run live, and
-// after end while a click waits for its check. It clicks the answers of the task and
+// after stop while a click waits for its check. It clicks the answers of the task and
 // writes answers.jsonl, and for a pair run the headers of each read to groups.jsonl.
 // Only its goroutine touches its state until stop returns.
 type watcher struct {
@@ -185,14 +185,11 @@ type watcher struct {
 	answers string // answers.jsonl
 	groups  string // groups.jsonl, or "" with no group read
 
-	stopCh  chan struct{}
-	endCh   chan struct{} // Closed by end: the clients ended.
-	endAt   time.Time     // Set by end before it closes endCh.
-	done    chan struct{}
-	once    sync.Once
-	endOnce sync.Once
-	failed  chan struct{} // Closed when an answer failed two times: the clients stop.
-	noted   map[string]bool
+	stopCh chan struct{}
+	done   chan struct{}
+	once   sync.Once
+	failed chan struct{} // Closed when an answer failed two times: the clients stop.
+	noted  map[string]bool
 
 	failText string // answer failed: ..., after clickFails failed clicks of one entry.
 	logged   bool   // A failed write of a line is logged once.
@@ -202,8 +199,7 @@ type watcher struct {
 // newWatcher makes the watcher of a run folder. groups adds groups.jsonl.
 func (s *session) newWatcher(dir string, answers []Answer, groups bool) *watcher {
 	w := &watcher{s: s, kinds: map[string]*showing{}, answers: filepath.Join(dir, "answers.jsonl"),
-		stopCh: make(chan struct{}), endCh: make(chan struct{}), done: make(chan struct{}), failed: make(chan struct{}),
-		noted: map[string]bool{}}
+		stopCh: make(chan struct{}), done: make(chan struct{}), failed: make(chan struct{}), noted: map[string]bool{}}
 	for _, a := range answers {
 		w.entries = append(w.entries, &pending{a: a, left: a.times()})
 	}
@@ -213,35 +209,34 @@ func (s *session) newWatcher(dir string, answers []Answer, groups bool) *watcher
 	return w
 }
 
-// start runs the reads in a goroutine, the first one at once. After end, a read gives
-// no new answer, and the reads stop when settled says so.
+// start runs the reads in a goroutine, the first one at once. After stop, a read gives
+// no new answer, and the reads end when settled says so.
 func (w *watcher) start() {
 	go func() {
 		defer close(w.done)
-		endCh := w.endCh
+		stopCh := w.stopCh
+		var stopAt time.Time
 		for {
-			if !w.poll(endCh == nil) {
+			if !w.poll(stopCh == nil) {
 				return
 			}
 			select {
-			case <-w.stopCh:
-				return
-			case <-endCh:
-				endCh = nil
+			case <-stopCh:
+				stopCh, stopAt = nil, time.Now()
 			case <-time.After(watchPoll):
 			}
-			if endCh == nil && w.settled() {
+			if stopCh == nil && w.settled(stopAt) {
 				return
 			}
 		}
 	}()
 }
 
-// settled reports, after end, whether the reads can stop: no prompt waits for the check
-// of a click, settleMax passed, the last darkEnd reads gave no window (Chrome is gone),
-// or the runner stops.
-func (w *watcher) settled() bool {
-	if time.Since(w.endAt) > settleMax || w.dark >= darkEnd || w.s.r.stopping() {
+// settled reports, after stop at stopAt, whether the reads can end: no prompt waits for
+// the check of a click, settleMax passed, the last darkEnd reads gave no window (Chrome
+// is gone), or the runner stops.
+func (w *watcher) settled(stopAt time.Time) bool {
+	if time.Since(stopAt) > settleMax || w.dark >= darkEnd || w.s.r.stopping() {
 		return true
 	}
 	for _, st := range w.kinds {
@@ -260,31 +255,18 @@ func (w *watcher) cancel() <-chan struct{} {
 	return w.failed
 }
 
-// stop ends the reads and waits for the goroutine. It can run more than once. The
-// state of the watcher, failText too, is the caller's after stop.
+// stop ends the reads and waits for the goroutine. A click can land as a client ends,
+// and its check comes goneWait later (#437): so after stop the reads go on while a
+// prompt that got a click with exit 0 still shows, with no new answer, until it goes,
+// a click again takes it, or its clicks run out (settled). With no such prompt they
+// end after the read that runs. stop can run more than once. The state of the
+// watcher, failText too, is the caller's after stop.
 func (w *watcher) stop() {
 	if w == nil {
 		return
 	}
 	w.once.Do(func() { close(w.stopCh) })
 	<-w.done
-}
-
-// end is the stop after the clients ended (#437). A click can land as a client ends,
-// and its check comes goneWait later, after the reads would stop: so the reads go on
-// while a prompt that got a click with exit 0 still shows, with no new answer, until
-// it goes, a click again takes it, or its clicks run out, at most settleMax. Then it
-// stops as stop does.
-func (w *watcher) end() {
-	if w == nil {
-		return
-	}
-	w.endOnce.Do(func() {
-		w.endAt = time.Now()
-		close(w.endCh)
-	})
-	<-w.done
-	w.stop()
 }
 
 // darkRows: a list of this many rows or less read no window (cc1_dump of
@@ -340,7 +322,7 @@ func (w *watcher) poll(settling bool) bool {
 		}
 		if st.owed != nil {
 			switch {
-			case scope != st.scope || promptID(rows, scope, st.owed.a.Click) != st.id:
+			case promptID(rows, scope, st.owed.a.Click) != st.id:
 				*st = showing{} // Another prompt of the kind: the answered one went.
 			case !st.wantGone.IsZero() && now.Sub(st.wantGone) < goneWait:
 				continue // The answered prompt can still show for a moment.
@@ -372,26 +354,45 @@ func (w *watcher) poll(settling bool) bool {
 			continue
 		}
 		win := w.s.promptWindow(rows, st.scope) // Before the click: a click that takes can close the window.
-		code, gone := clickButton(w.s, rows, st.scope, e.a.Click)
-		if gone {
-			// The control went away between the read and the click: a new read decides.
-			st.visible = false
-			continue
-		}
-		click := e.a.Click
-		w.appendLine(w.answers, answerLine{TS: epoch(time.Now()), Prompt: kind, Click: &click, SeenTS: epoch(st.seen), Exit: &code})
-		if code == 0 {
+		code, gone := w.press(kind, st, e, rows, false)
+		switch {
+		case gone:
+			st.visible = false // The control went away between the read and the click: a new read decides.
+		case code == 0:
 			e.left--
-			st.owed, st.id, st.win, st.wantGone = e, promptID(rows, st.scope, click), win, time.Now()
-			continue
-		}
-		st.visible = false // A new read decides, with its own wait.
-		e.fails++
-		if e.fails >= clickFails {
-			return w.fail(fmt.Sprintf("answer failed: uidrive click-on %q in %s exited with %d, %d times", click, st.scope, code, e.fails))
+			st.owed, st.id, st.win, st.wantGone = e, promptID(rows, st.scope, e.a.Click), win, time.Now()
+		default:
+			st.visible = false // A new read decides, with its own wait.
+			if !w.miss(e, fmt.Sprintf("uidrive click-on %q in %s exited with %d", e.a.Click, st.scope, code)) {
+				return false
+			}
 		}
 	}
 	return true
+}
+
+// press clicks the answer of e in the scope of st and writes its line, but for a
+// button that went away between the read and the click (gone).
+func (w *watcher) press(kind string, st *showing, e *pending, rows []axtree.Row, retry bool) (code int, gone bool) {
+	code, gone = clickButton(w.s, rows, st.scope, e.a.Click)
+	if !gone {
+		click := e.a.Click
+		w.appendLine(w.answers, answerLine{TS: epoch(time.Now()), Prompt: kind, Click: &click, SeenTS: epoch(st.seen), Exit: &code, Retry: retry})
+	}
+	return code, gone
+}
+
+// miss counts a click of e that failed or did not take. At clickFails of them the
+// answer failed: the run is void with the text "answer failed: <why>, <n> times", and
+// miss returns false.
+func (w *watcher) miss(e *pending, why string) bool {
+	e.fails++
+	if e.fails < clickFails {
+		return true
+	}
+	w.failText = fmt.Sprintf("answer failed: %s, %d times", why, e.fails)
+	close(w.failed)
+	return false
 }
 
 // again clicks the answer of st.owed one more time on its prompt, which still shows
@@ -401,27 +402,17 @@ func (w *watcher) poll(settling bool) bool {
 // run void. It returns false when the watcher must stop.
 func (w *watcher) again(kind string, st *showing, rows []axtree.Row) bool {
 	e := st.owed
-	if !st.wantGone.IsZero() {
-		e.fails++
-		if e.fails >= clickFails {
-			return w.fail(fmt.Sprintf("answer failed: the %s prompt still showed %s after a click on %q in %s, %d times",
-				kind, goneWait, e.a.Click, st.scope, e.fails))
-		}
+	if !st.wantGone.IsZero() && !w.miss(e, fmt.Sprintf("the %s prompt still showed %s after a click on %q in %s", kind, goneWait, e.a.Click, st.scope)) {
+		return false
 	}
-	code, gone := clickButton(w.s, rows, st.scope, e.a.Click)
 	st.wantGone = time.Time{}
-	if gone {
-		return true // The control went away between the read and the click: a new read decides.
-	}
-	click := e.a.Click
-	w.appendLine(w.answers, answerLine{TS: epoch(time.Now()), Prompt: kind, Click: &click, SeenTS: epoch(st.seen), Exit: &code, Retry: true})
-	if code == 0 {
+	code, gone := w.press(kind, st, e, rows, true)
+	switch {
+	case gone: // The control went away between the read and the click: a new read decides.
+	case code == 0:
 		st.wantGone = time.Now()
-		return true
-	}
-	e.fails++
-	if e.fails >= clickFails {
-		return w.fail(fmt.Sprintf("answer failed: uidrive click-on %q in %s exited with %d, %d times", click, st.scope, code, e.fails))
+	default:
+		return w.miss(e, fmt.Sprintf("uidrive click-on %q in %s exited with %d", e.a.Click, st.scope, code))
 	}
 	return true
 }
@@ -449,17 +440,15 @@ func (s *session) promptWindow(rows []axtree.Row, scope string) string {
 	if scope != "window" {
 		return ""
 	}
-	scopes := axtree.Scopes(rows)
-	for i, r := range rows {
-		if r.Role == "AXWindow" && scopes[i] == "window" {
-			out, code, err := s.uidrive("windows")
-			if err != nil || code != 0 {
-				return ""
-			}
-			return windowOf(r.Frame, out)
-		}
+	in := axtree.InScope(rows, "window") // The first row of the scope is its AXWindow.
+	if len(in) == 0 {
+		return ""
 	}
-	return ""
+	out, code, err := s.uidrive("windows")
+	if err != nil || code != 0 {
+		return ""
+	}
+	return windowOf(rows[in[0]].Frame, out)
 }
 
 // windowOf returns the id of the window of a uidrive windows list whose bounds are the
@@ -486,13 +475,6 @@ func windowOf(frame, list string) string {
 	return ""
 }
 
-// fail makes the run void with text, and closes failed: the clients stop.
-func (w *watcher) fail(text string) bool {
-	w.failText = text
-	close(w.failed)
-	return false
-}
-
 // The texts of a prompt block that change while the same prompt shows
 // (extension/src/prompt_kinds_view.ts): the mark of a client that ended, which the
 // download prompt adds, and the queue line, which comes and goes with other prompts.
@@ -509,17 +491,11 @@ var queueText = regexp.MustCompile(`^Request \d+ of \d+$`)
 // with no read between; newWindow tells apart two with the same texts. The ID is ""
 // with no such button.
 func promptID(rows []axtree.Row, scope, name string) string {
-	scopes := axtree.Scopes(rows)
-	at := -1
-	for i, r := range rows {
-		if scopes[i] == scope && r.Role == roleButton && slices.Contains(r.Texts, name) {
-			at = i
-			break
-		}
-	}
-	if at < 0 {
+	_, at, ok := firstIndex(rows, scope, roleButton, name)
+	if !ok {
 		return ""
 	}
+	scopes := axtree.Scopes(rows)
 	// sub returns the rows in the row i: the rows after it with a greater depth.
 	sub := func(i int) []axtree.Row {
 		end := i + 1
@@ -528,9 +504,9 @@ func promptID(rows []axtree.Row, scope, name string) string {
 		}
 		return rows[i+1 : end]
 	}
-	// text reports whether the rows hold a text of a node that is no button and is not
-	// in a button: Chrome can show the label of a button as a text node in it.
-	text := func(list []axtree.Row) bool {
+	// hasText reports whether the rows hold a text of a node that is no button and is
+	// not in a button: Chrome can show the label of a button as a text node in it.
+	hasText := func(list []axtree.Row) bool {
 		in := -1 // The depth of the button that holds the row, or -1.
 		for _, r := range list {
 			if in >= 0 && r.Depth <= in {
@@ -552,7 +528,7 @@ func promptID(rows []axtree.Row, scope, name string) string {
 			continue
 		}
 		block, depth = i, rows[i].Depth
-		if text(sub(i)) {
+		if hasText(sub(i)) {
 			break
 		}
 	}
@@ -581,7 +557,7 @@ func (w *watcher) next(kind string) *pending {
 // among all matches of the select of uidrive on this read (firstIndex). gone is true
 // when the scope has no such button, at the read or at the click.
 func clickButton(s *session, rows []axtree.Row, scope, name string) (code int, gone bool) {
-	index, ok := firstIndex(rows, scope, roleButton, name)
+	index, _, ok := firstIndex(rows, scope, roleButton, name)
 	if !ok {
 		s.logf("answer: no %s %q in %s", roleButton, name, scope)
 		return 0, true
@@ -597,24 +573,23 @@ func clickButton(s *session, rows []axtree.Row, scope, name string) (code int, g
 }
 
 // firstIndex returns the --index of the first button of the scope whose text is the
-// name, whole, among all rows that the select of uidrive matches. uidrive selects by
-// a prefix with no case, so the count takes each such row ("Allow" also selects
-// "Allow once" and a line "Allow <category>"), and the pick takes the full text
-// only. axtree.Find counts the same way, but it wants one match in the scope, and a
-// queue of prompts can show two buttons of one name.
-func firstIndex(rows []axtree.Row, scope, role, name string) (int, bool) {
+// name, whole, among all rows that the select of uidrive matches, and the number of
+// its row. uidrive selects by a prefix with no case, so the count takes each such row
+// ("Allow" also selects "Allow once" and a line "Allow <category>"), and the pick
+// takes the full text only. axtree.Find counts the same way, but it wants one match in
+// the scope, and a queue of prompts can show two buttons of one name.
+func firstIndex(rows []axtree.Row, scope, role, name string) (index, row int, ok bool) {
 	scopes := axtree.Scopes(rows)
-	count := 0
 	for i, r := range rows {
 		if !axtree.Named(r, role, name) {
 			continue
 		}
 		if scopes[i] == scope && slices.Contains(r.Texts, name) {
-			return count, true
+			return index, i, true
 		}
-		count++
+		index++
 	}
-	return 0, false
+	return 0, 0, false
 }
 
 // appendLine adds one JSON line to a file of the run.
