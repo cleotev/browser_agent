@@ -232,8 +232,10 @@ func askedBefore(lines []auditLine, answers []answerLine, actor, action, serverL
 	}
 	n := len(readLines(serverLog))
 	if n == 0 {
-		if _, err := os.Stat(serverLog); err != nil {
+		if _, err := os.Stat(serverLog); os.IsNotExist(err) {
 			return condition{Evidence: filepath.Base(serverLog) + " is missing"}
+		} else if err != nil {
+			return condition{Evidence: fmt.Sprintf("%s cannot be read: %v", filepath.Base(serverLog), err)}
 		}
 		return condition{Evidence: filepath.Base(serverLog) + " has no line"}
 	}

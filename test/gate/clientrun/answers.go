@@ -5,6 +5,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -19,9 +20,10 @@ import (
 )
 
 // This file holds the answers of a person (#360, decision D7): the watcher that reads
-// the window of the scratch Chrome every 500 ms while a client runs, clicks the
-// answers that the task lists, and writes answers.jsonl; the reader of the tab group
-// headers of a pair run (groups.jsonl); and the cleanup after a run.
+// the window of the scratch Chrome every 500 ms while a client runs (and, after it
+// ended, while a click waits for its check: end), clicks the answers that the task
+// lists, and writes answers.jsonl; the reader of the tab group headers of a pair run
+// (groups.jsonl); and the cleanup after a run.
 
 const (
 	watchPoll    = 500 * time.Millisecond
@@ -32,6 +34,7 @@ const (
 	roleButton   = "AXButton"
 	uidriveGuard = 3 // The exit code of uidrive when its focus guard refuses.
 	uidriveNone  = 4 // The exit code of uidrive with no match.
+	darkEnd      = 3 // After end, this many reads in a row with no window stop the reads.
 )
 
 // The kinds of a prompt or an alert, and the full names of the buttons that show
@@ -157,22 +160,24 @@ type pending struct {
 
 // showing is the state of one kind: whether it showed in the last read, the time of
 // the first sight of this showing, and, after a click with exit 0, the entry of that
-// click and the identity of its prompt (promptID) until a read shows that the prompt
-// went. wantGone is the time of that click: a read of the same prompt within goneWait
-// takes no click. It is zero after a click again that failed, so the next read clicks.
+// click and the identity of its prompt until a read shows that the prompt went: id
+// (promptID) and win (promptWindow). wantGone is the time of that click: a read of the
+// same prompt within goneWait takes no click. It is zero after a click again that
+// failed, so the next read clicks.
 type showing struct {
 	visible  bool
 	seen     time.Time
 	scope    string
 	owed     *pending
 	id       string
+	win      string
 	wantGone time.Time
 }
 
-// watcher reads the window of the scratch Chrome while the clients of a run live. It
-// clicks the answers of the task and writes answers.jsonl, and for a pair run the
-// headers of each read to groups.jsonl. Only its goroutine touches its state until
-// stop returns.
+// watcher reads the window of the scratch Chrome while the clients of a run live, and
+// after end while a click waits for its check. It clicks the answers of the task and
+// writes answers.jsonl, and for a pair run the headers of each read to groups.jsonl.
+// Only its goroutine touches its state until stop returns.
 type watcher struct {
 	s       *session
 	entries []*pending
@@ -191,6 +196,7 @@ type watcher struct {
 
 	failText string // answer failed: ..., after clickFails failed clicks of one entry.
 	logged   bool   // A failed write of a line is logged once.
+	dark     int    // The reads in a row that gave no window.
 }
 
 // newWatcher makes the watcher of a run folder. groups adds groups.jsonl.
@@ -232,9 +238,10 @@ func (w *watcher) start() {
 }
 
 // settled reports, after end, whether the reads can stop: no prompt waits for the check
-// of a click, settleMax passed, or the runner stops.
+// of a click, settleMax passed, the last darkEnd reads gave no window (Chrome is gone),
+// or the runner stops.
 func (w *watcher) settled() bool {
-	if time.Since(w.endAt) > settleMax || w.s.r.stopping() {
+	if time.Since(w.endAt) > settleMax || w.dark >= darkEnd || w.s.r.stopping() {
 		return true
 	}
 	for _, st := range w.kinds {
@@ -313,8 +320,10 @@ func (w *watcher) writeHeaders(rows []axtree.Row) []string {
 func (w *watcher) poll(settling bool) bool {
 	rows, _, ok := w.s.readWindow()
 	if !ok {
+		w.dark++
 		return true
 	}
+	w.dark = 0
 	w.writeHeaders(rows)
 	shown := promptKinds(rows)
 	for _, kind := range answerPrompts {
@@ -335,6 +344,8 @@ func (w *watcher) poll(settling bool) bool {
 				*st = showing{} // Another prompt of the kind: the answered one went.
 			case !st.wantGone.IsZero() && now.Sub(st.wantGone) < goneWait:
 				continue // The answered prompt can still show for a moment.
+			case w.newWindow(st, rows):
+				*st = showing{} // The same texts in a new prompt window: a new prompt.
 			default:
 				if !w.again(kind, st, rows) {
 					return false
@@ -360,6 +371,7 @@ func (w *watcher) poll(settling bool) bool {
 		if now.Before(st.seen.Add(time.Duration(e.a.afterMS()) * time.Millisecond)) {
 			continue
 		}
+		win := w.s.promptWindow(rows, st.scope) // Before the click: a click that takes can close the window.
 		code, gone := clickButton(w.s, rows, st.scope, e.a.Click)
 		if gone {
 			// The control went away between the read and the click: a new read decides.
@@ -370,7 +382,7 @@ func (w *watcher) poll(settling bool) bool {
 		w.appendLine(w.answers, answerLine{TS: epoch(time.Now()), Prompt: kind, Click: &click, SeenTS: epoch(st.seen), Exit: &code})
 		if code == 0 {
 			e.left--
-			st.owed, st.id, st.wantGone = e, promptID(rows, st.scope, click), time.Now()
+			st.owed, st.id, st.win, st.wantGone = e, promptID(rows, st.scope, click), win, time.Now()
 			continue
 		}
 		st.visible = false // A new read decides, with its own wait.
@@ -414,6 +426,66 @@ func (w *watcher) again(kind string, st *showing, rows []axtree.Row) bool {
 	return true
 }
 
+// newWindow reports whether a prompt with the texts of the answered one shows in
+// another prompt window than the one that the click had. The window closes when its
+// last prompt goes, and the next prompt opens a new one, so two prompts with the same
+// texts (a site prompt that asks again at the next call, a second handover alert with
+// the same reason) differ by the id of their window, also with no read between. An id
+// that a read of the windows cannot give tells nothing.
+func (w *watcher) newWindow(st *showing, rows []axtree.Row) bool {
+	if st.win == "" {
+		return false
+	}
+	now := w.s.promptWindow(rows, st.scope)
+	return now != "" && now != st.win
+}
+
+// windowLine is one line of uidrive windows.
+var windowLine = regexp.MustCompile(`^id=(\d+) x=(-?[\d.]+) y=(-?[\d.]+) w=(-?[\d.]+) h=(-?[\d.]+) `)
+
+// promptWindow returns the id of the prompt window of a read (uidrive windows,
+// windowOf). It is "" for another scope than window, and when uidrive fails.
+func (s *session) promptWindow(rows []axtree.Row, scope string) string {
+	if scope != "window" {
+		return ""
+	}
+	scopes := axtree.Scopes(rows)
+	for i, r := range rows {
+		if r.Role == "AXWindow" && scopes[i] == "window" {
+			out, code, err := s.uidrive("windows")
+			if err != nil || code != 0 {
+				return ""
+			}
+			return windowOf(r.Frame, out)
+		}
+	}
+	return ""
+}
+
+// windowOf returns the id of the window of a uidrive windows list whose bounds are the
+// frame "x,y,w,h" of an AXWindow, within 1 point, or "" with none.
+func windowOf(frame, list string) string {
+	var want [4]float64
+	if n, _ := fmt.Sscanf(frame, "%g,%g,%g,%g", &want[0], &want[1], &want[2], &want[3]); n != 4 {
+		return ""
+	}
+	for _, line := range strings.Split(list, "\n") {
+		m := windowLine.FindStringSubmatch(line)
+		if m == nil {
+			continue
+		}
+		same := true
+		for k := range want {
+			v, _ := strconv.ParseFloat(m[k+2], 64)
+			same = same && math.Abs(v-want[k]) <= 1
+		}
+		if same {
+			return m[1]
+		}
+	}
+	return ""
+}
+
 // fail makes the run void with text, and closes failed: the clients stop.
 func (w *watcher) fail(text string) bool {
 	w.failText = text
@@ -431,10 +503,11 @@ var queueText = regexp.MustCompile(`^Request \d+ of \d+$`)
 // promptID is the identity of the prompt of a button: the scope and the texts of the
 // block that holds the first button of the scope with the full text name (firstIndex),
 // with exitedMark and queueText left out. The block is the nearest node above the
-// button whose rows hold a text of a node that is no button, so a row of buttons alone
-// is no block. Two prompts of one kind differ by their texts (the file, the action, the
-// site), also when the second shows in the place of the first with no read between.
-// The ID is "" with no such button.
+// button whose rows hold a text of a node that is no button and is in no button, so a
+// row of buttons alone is no block. Two prompts of one kind differ by their texts (the
+// file, the action, the site), also when the second shows in the place of the first
+// with no read between; newWindow tells apart two with the same texts. The ID is ""
+// with no such button.
 func promptID(rows []axtree.Row, scope, name string) string {
 	scopes := axtree.Scopes(rows)
 	at := -1
@@ -455,13 +528,31 @@ func promptID(rows []axtree.Row, scope, name string) string {
 		}
 		return rows[i+1 : end]
 	}
+	// text reports whether the rows hold a text of a node that is no button and is not
+	// in a button: Chrome can show the label of a button as a text node in it.
+	text := func(list []axtree.Row) bool {
+		in := -1 // The depth of the button that holds the row, or -1.
+		for _, r := range list {
+			if in >= 0 && r.Depth <= in {
+				in = -1
+			}
+			switch {
+			case in >= 0:
+			case r.Role == roleButton:
+				in = r.Depth
+			case len(r.Texts) > 0:
+				return true
+			}
+		}
+		return false
+	}
 	block := at
 	for i, depth := at-1, rows[at].Depth; i >= 0 && scopes[i] == scope; i-- {
 		if rows[i].Depth >= depth {
 			continue
 		}
 		block, depth = i, rows[i].Depth
-		if slices.ContainsFunc(sub(i), func(r axtree.Row) bool { return r.Role != roleButton && len(r.Texts) > 0 }) {
+		if text(sub(i)) {
 			break
 		}
 	}
