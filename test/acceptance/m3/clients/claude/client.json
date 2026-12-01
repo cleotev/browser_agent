@@ -50,7 +50,7 @@
       ]
     },
     "hosted": {
-      "keep": ["~/.claude/settings.json", "~/.claude.json"],
+      "keep": ["~/.claude/settings.json"],
       "request": [{"from": "client", "json": {"type": "system", "subtype": "api_retry"}}],
       "refusal": [
         {"from": "client", "json": {"type": "system", "subtype": "api_retry"}, "status": "error_status", "connection": true},
