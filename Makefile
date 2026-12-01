@@ -215,7 +215,7 @@ acceptance-m3-a: gate-awake gate-preflight gate-run-tools acceptance-m3-rows
 acceptance-m3-b: gate-awake gate-preflight gate-run-tools acceptance-m3-rows
 	@rc=0; trap 'exit 130' INT; trap 'exit 143' TERM; dry='$(if $(filter 1,$(GATE_DRY_RUN)),--dry-run)'; \
 	for t in T23 HARD T25 RETRY; do \
-	  cells=''; if [ $$t = RETRY ]; then cells='--cell hermes-qwen --cell hermes-sonnet'; fi; \
+	  cells=''; if [ $$t = RETRY ]; then cells='--cell hermes-inkling --cell hermes-sonnet'; fi; \
 	  "$(GATE_BIN)/clientrun" grid --test $$t $$cells --bin "$(GATE_BIN)" $$dry || { s=$$?; [ $$s -gt 128 ] && exit $$s; rc=1; }; \
 	done; exit $$rc
 

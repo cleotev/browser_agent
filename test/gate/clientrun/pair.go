@@ -32,8 +32,8 @@ const (
 )
 
 // pairName is the name of the pair of a cell: its id with no "<client>-" at its
-// start, so hermes-qwen and claude-qwen make the pair qwen. "" for a cell whose id
-// does not start with its client.
+// start, so hermes-inkling and claude-inkling make the pair inkling. "" for a cell
+// whose id does not start with its client.
 func pairName(c *Cell) string {
 	name, ok := strings.CutPrefix(c.ID, c.Client+"-")
 	if !ok {

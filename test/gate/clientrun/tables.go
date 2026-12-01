@@ -129,9 +129,10 @@ const (
 // Calls tells how the tool calls of the model are read from client.log (D9, plan 5.2,
 // rule 4). A line that has the keys of select holds calls: the line itself, or each
 // element of the list at items that has the keys of item. name is the path of the
-// tool name, and an LBA tool has the name prefix. A call of bridge.name names its
-// tool at bridge.target (the tool_call of Hermes in deferred mode). error is the path
-// of an error flag in the call itself, and result names the lines of the results.
+// tool name, and an LBA tool has the name prefix. error is the path of an error flag
+// in the call itself, and result names the lines of the results. No client needs a
+// rule for a bridge tool: the Hermes stream names the LBA tool of a tool_call that
+// passed, and has no line for one that Hermes refused (facts H6 and H14, #384).
 type Calls struct {
 	Select map[string]any `json:"select"`
 	Items  string         `json:"items,omitempty"`
@@ -139,15 +140,8 @@ type Calls struct {
 	Name   string         `json:"name"`
 	ID     string         `json:"id,omitempty"`
 	Prefix string         `json:"prefix"`
-	Bridge *Bridge        `json:"bridge,omitempty"`
 	Error  string         `json:"error,omitempty"`
 	Result *ResultLines   `json:"result,omitempty"`
-}
-
-// Bridge is a client tool that calls another tool by name.
-type Bridge struct {
-	Name   string `json:"name"`
-	Target string `json:"target"`
 }
 
 // ResultLines names the result lines of the calls, linked by id.
@@ -600,8 +594,6 @@ func (t *tables) checkTemplate(tpl *Template) error {
 		switch {
 		case len(c.Select) == 0 || c.Name == "":
 			return errors.New("calls needs select and name")
-		case c.Bridge != nil && (c.Bridge.Name == "" || c.Bridge.Target == ""):
-			return errors.New("calls.bridge needs name and target")
 		case c.Result != nil && (len(c.Result.Select) == 0 || c.Result.ID == "" || c.Result.Error == "" || c.ID == ""):
 			return errors.New("calls.result needs select, id, and error, and calls needs id")
 		}
