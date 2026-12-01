@@ -1179,7 +1179,7 @@ Each row of Phase V is a code read of `ae2a81c` or of oMLX 0.8.3. The last colum
 
 ### Facts of step R1 for step R2 (Hermes)
 
-Step R1 changed none of these files. Each row has the live fact, its block, and each value of Phase V that it touches. The person answers on the rows marked "decision" before the patch of step R2.
+Step R1 changed none of these files. Each row has the live fact, its block, and each value of Phase V that it touches. The person answers on the rows marked "decision" before the patch of step R2. Note of 2026-12-01 (step R2, part 1, of #384): the patch of part 1 made each change of this table that needs no hosted run and no decision of the person, and it renamed the cell ids to `hermes-inkling` and `claude-inkling`. The rows of H8 and H9 (the T9 form), H12, hosted H13, K14, K15, and K16 wait for part 2. Each line number of this table is of the tree at 0015f77, before that patch. One text of the row of H8 and H9 differs from the runner: by `judge` (`test/gate/clientrun/run.go`), the result `client_stopped` needs an audit file with no `end` line of the T9 tool, so a run with 3 `bad_args` end lines in which the circuit breaker answered the fourth call is `fail` (the check `t9`), with `client_stopped_calls` 1.
 
 | Fact of step R1 | Block | Value of Phase V that it changes |
 |---|---|---|
@@ -1925,7 +1925,7 @@ R1, k16-omlx-deferred: exit=0 (start 2026-12-01T17:03:57Z, end 17:04:08Z); {"sub
 
 ### Facts of step R1 for step R2 (Claude Code)
 
-Step R1 changed none of these files. Each row has the live fact, its block, and each value of Phase V that it touches. The person answers on the rows marked "decision" before the patch of step R2.
+Step R1 changed none of these files. Each row has the live fact, its block, and each value of Phase V that it touches. The person answers on the rows marked "decision" before the patch of step R2. Note of 2026-12-01 (step R2, part 1, of #384): the patch of part 1 made each change of this table that needs no hosted run and no decision of the person, and it renamed the cell ids to `hermes-inkling` and `claude-inkling`. The rows of H8 and H9 (the T9 form), H12, hosted H13, K14, K15, and K16 wait for part 2. Each line number of this table is of the tree at 0015f77, before that patch.
 
 | Fact of step R1 | Block | Value of Phase V that it changes |
 |---|---|---|

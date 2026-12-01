@@ -339,12 +339,6 @@ func readCalls(file string, c *Calls) []clientCall {
 			if !ok || !isText {
 				continue
 			}
-			if c.Bridge != nil && name == c.Bridge.Name {
-				target, _ := pick(item, c.Bridge.Target)
-				if name, isText = target.(string); !isText {
-					continue
-				}
-			}
 			tool, ok := strings.CutPrefix(name, c.Prefix)
 			if !ok || tool == "" {
 				continue // No LBA tool, such as tool_search of Hermes.

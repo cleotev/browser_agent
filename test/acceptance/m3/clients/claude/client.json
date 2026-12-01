@@ -35,7 +35,6 @@
         "CLAUDE_CODE_SUBAGENT_MODEL": "$provider_model",
         "API_TIMEOUT_MS": "3000000",
         "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "$sampling_context_limit",
-        "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "$sampling_context_limit",
         "CLAUDE_CODE_ATTRIBUTION_HEADER": "0",
         "CLAUDE_CODE_AUTO_MODE_SERVER": "0"
       },
@@ -69,5 +68,6 @@
   },
   "tool_timeout": {"env": {"MCP_TOOL_TIMEOUT": "$tool_timeout_ms"}},
   "prompt_size": [{"from": "client", "json": {"type": "assistant"},
-                   "tokens": ["message.usage.input_tokens", "message.usage.cache_creation_input_tokens", "message.usage.cache_read_input_tokens"]}]
+                   "tokens": ["message.usage.input_tokens", "message.usage.cache_creation_input_tokens", "message.usage.cache_read_input_tokens"]},
+                  {"from": "endpoint", "match": "Added request [^ ]+ with ([0-9]+) prompt tokens"}]
 }

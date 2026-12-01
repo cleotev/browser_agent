@@ -103,7 +103,7 @@ The person wrote "all 5 recs are good".
 | ID | Topic | Decision |
 |---|---|---|
 | D13 | Machine | The grid runs on the remote Mac, where Hermes, oMLX, the models, and the repositories are. `/Volumes/cleo` on the other Mac is only a network mount of it. Each issue that starts a client or a model runs there (C1, question 1). |
-| D14 | Local model | Qwen3.8-27B-MLX-4bit is the model of record, so that the new numbers compare with the stand-in numbers (C5, question 8). |
+| D14 | Local model | Qwen3.8-27B-MLX-4bit is the model of record, so that the new numbers compare with the stand-in numbers (C5, question 8). Note of 2026-12-01 (ruling of the person, #384): the local model of Phase R is `Inkling-2-Mini-oQ4e-mtp` on oMLX, in place of `Qwen3.8-27B-MLX-4bit`. Step R1 ran each local spike with it, and step R2 wrote it into `test/acceptance/m3/cells.json`. The stand-in numbers are of the Qwen model. |
 | D15 | Hosted model | Sonnet 5.5 in the Hermes column and in the Claude Code column. The credential for Hermes is the decision `hermes_hosted_credential`. Its answer is only the provider name, `anthropic` or `openrouter` (ruling R16, section 8). The person exports the key by hand on the remote Mac, in the variable that A1 names for that provider. The key never goes into GitHub, a PR, a log that is kept, or a file of the repository. |
 | D16 | Claude Code with Qwen | A spike comes first: Claude Code against the `/v1/messages` endpoint of oMLX, with one LBA tool call. If the spike fails, the report records this cell as "not possible", with the cause (questions 11 and 12). |
 | D17 | T25 | T25 with two real clients is in M3 as UC23, in M-B (question 34). |
@@ -327,9 +327,9 @@ The owner of a name is the draft that builds the thing. Each other draft uses th
 | Code of record | `origin/project/12` at 059a030. The line numbers of each draft are from this commit. | A0 |
 | Base branch | `m3`, cut from `main` when the work starts (D27) | plan 7.4 |
 | Machine | Each draft that starts a client or a model runs on the remote Mac, where `/Users/cleo` exists (D13) | plan D13 |
-| Cells | `hermes-qwen`, `hermes-sonnet`, `claude-qwen`, `claude-sonnet`, and the scripted cell `baseline` | plan 7.4, A5 |
+| Cells | `hermes-qwen`, `hermes-sonnet`, `claude-qwen`, `claude-sonnet`, and the scripted cell `baseline`. Note of 2026-12-01 (answer of the person, #384): from step R2 on, the cell ids `hermes-qwen` and `claude-qwen` are `hermes-inkling` and `claude-inkling`, also in the `--cell` flags of the grid `RETRY` in the next row and in each later text of this plan that names a Qwen cell. | plan 7.4, A5 |
 | Cells of a grid | The cell `baseline` (client `probe`) runs only in a T9 grid. The grid `RETRY` is called with `--cell hermes-qwen --cell hermes-sonnet`. Each other grid covers each other cell with no `skip`. | A5, B4, B5 |
-| Model ids | `Qwen3.8-27B-MLX-4bit`, `claude-sonnet-5-5`. They are the plan ids, and `model_asked` has them. The text that an endpoint serves is `served_expect` of the cell table. | plan 7.4, A5 |
+| Model ids | `Qwen3.8-27B-MLX-4bit`, `claude-sonnet-5-5`. They are the plan ids, and `model_asked` has them. The text that an endpoint serves is `served_expect` of the cell table. Note of 2026-12-01 (ruling of the person, #384): the id of the local model is `Inkling-2-Mini-oQ4e-mtp`, in place of `Qwen3.8-27B-MLX-4bit`. | plan 7.4, A5 |
 | `mode` values | `eager`, `deferred` | plan 7.4 |
 | Modes of a run | Each Hermes cell runs T8 in `deferred` (the run of record) and again in `eager`. Each other test runs only in the default mode of the client. | A5 (D10) |
 | Run counts | T8: 2. T9: 2 (the cell `baseline`: 1). T23, HARD, T25: 1. RETRY: 3. | A5 (D22) |

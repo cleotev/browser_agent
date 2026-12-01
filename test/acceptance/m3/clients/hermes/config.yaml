@@ -1,6 +1,10 @@
-# The Hermes home of one run (#352). The block tool_timeout of a task with tool_timeout_s comes
-# next (#360): it adds `    timeout: <s>` to the mapping lba, so this file ends inside that
-# mapping. The blocks of the mode and of the endpoint follow.
+# The Hermes home of one run (#352). The block agent has the run budget, which is soft: with
+# the format stream-json Hermes refuses the flag of the budget and takes this key (fact H11,
+# #384). The block tool_timeout of a task with tool_timeout_s comes next (#360): it adds
+# `    timeout: <s>` to the mapping lba, so this file ends inside that mapping. The blocks of
+# the mode and of the endpoint follow.
+agent:
+  run_budget_seconds: $limit_s
 mcp_servers:
   lba:
     command: "$run/lba-tee.sh"
