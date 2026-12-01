@@ -756,8 +756,8 @@ func checkLookup(s *Source, served bool) error {
 		return errors.New("a lookup source needs file, a path in the client home")
 	case s.JSON != nil || s.Model != "" || s.Not != nil || s.Status != "" || s.FixedStatus != 0 || s.Connection:
 		return errors.New("a lookup source has file, match, and lookup only")
-	case s.Lookup.URL == "" || !strings.Contains(s.Lookup.URL, "$id"):
-		return errors.New("lookup.url needs the reference $id")
+	case !strings.HasPrefix(s.Lookup.URL, "https://") || !strings.Contains(s.Lookup.URL, "$id"):
+		return errors.New("lookup.url needs https:// and the reference $id: the key goes in its header")
 	case !envName.MatchString(s.Lookup.KeyEnv):
 		return errors.New("lookup.key_env needs a variable name")
 	case s.Lookup.Model == "":

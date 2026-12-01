@@ -490,6 +490,10 @@ func (s *session) judgeRun(rs *runState, verdictFail string) (*Record, outcome, 
 				o.faults = append(o.faults, fmt.Sprintf("the run changed %s (sha256 %s before, %s after)", k, b, a))
 			}
 		}
+		if len(rs.ev.changed) > 0 {
+			keepErr := errors.New("keep: the run changed " + strings.Join(rs.ev.changed, ", "))
+			rs.ev.checkErr = errors.Join(rs.ev.checkErr, keepErr)
+		}
 	}
 	endpointErr, served := scanEvents(rs.ev.events)
 	result, voidReason := judge(rs.ev, served)

@@ -63,7 +63,6 @@ func TestLookupServed(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	src.Lookup.URL = srv.URL + "/api/v1/generation?id=$id"
 	list = []Source{src}
 	if err := checkSources(list, false, true); err != nil {
 		t.Fatal(err)
@@ -72,7 +71,16 @@ func TestLookupServed(t *testing.T) {
 		t.Fatal("a lookup source passed the check of a request source")
 	}
 	s := &list[0]
+	plain := *s
+	plain.Lookup = &Lookup{URL: "http://openrouter.ai/api/v1/generation?id=$id", KeyEnv: s.Lookup.KeyEnv, Model: s.Lookup.Model}
+	if err := checkSources([]Source{plain}, false, true); err == nil {
+		t.Fatal("a lookup url with no https passed the check")
+	}
+	// The checked source, with its url on the fake server.
+	s.Lookup = &Lookup{URL: srv.URL + "/api/v1/generation?id=$id", KeyEnv: s.Lookup.KeyEnv, Model: s.Lookup.Model}
+	oldWait := lookupWait
 	lookupWait = 10 * time.Millisecond
+	t.Cleanup(func() { lookupWait = oldWait })
 
 	home := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(home, "logs"), 0o700); err != nil {
