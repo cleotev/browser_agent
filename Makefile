@@ -205,8 +205,10 @@ acceptance-m3-a: gate-awake gate-preflight gate-run-tools acceptance-m3-rows
 # grid cannot hide the next one. The cell table has no key that limits a test to a
 # client, so the RETRY grid names the two Hermes cells (#361). The pass rule of the step
 # reads the list files and the records, not this exit code (test/acceptance/M3.md).
+# clientrun handles SIGINT and SIGTERM and exits 1, so the shell would go on with the
+# next grid after a Ctrl-C. The trap ends the loop after the grid that got the signal.
 acceptance-m3-b: gate-awake gate-preflight gate-run-tools acceptance-m3-rows
-	@rc=0; dry='$(if $(filter 1,$(GATE_DRY_RUN)),--dry-run)'; \
+	@rc=0; trap 'exit 130' INT TERM; dry='$(if $(filter 1,$(GATE_DRY_RUN)),--dry-run)'; \
 	for t in T23 HARD T25 RETRY; do \
 	  cells=''; if [ $$t = RETRY ]; then cells='--cell hermes-qwen --cell hermes-sonnet'; fi; \
 	  "$(GATE_BIN)/clientrun" grid --test $$t $$cells --bin "$(GATE_BIN)" $$dry || rc=1; \
