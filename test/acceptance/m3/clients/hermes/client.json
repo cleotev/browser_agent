@@ -28,7 +28,10 @@
               "/Users/cleo/hermes/src/hermes-agent", "ae2a81ccc00e9b7c06301523e5bb09608397149c"],
   "stop": ["/Users/cleo/lba-m3-spike/venv/bin/hermes", "gateway", "stop", "-y"],
   "served": {
-    "omlx": [{"from": "endpoint", "match": "Chat completion: model=([^,]+),"}]
+    "omlx": [{"from": "endpoint", "match": "Chat completion: model=([^,]+),"}],
+    "hosted": [{"from": "home", "file": "logs/agent.log", "match": "API call #[0-9]+: .* id=(gen-[A-Za-z0-9_-]+)",
+                "lookup": {"url": "https://openrouter.ai/api/v1/generation?id=$id", "key_env": "OPENROUTER_API_KEY",
+                           "model": "data.model"}}]
   },
   "calls": {
     "select": {"type": "tool_use"}, "name": "name", "id": "tool_call_id", "prefix": "mcp__lba__",

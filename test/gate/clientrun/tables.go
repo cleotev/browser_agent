@@ -95,12 +95,15 @@ type FileSpec struct {
 }
 
 // Endpoint is the block of one endpoint of a template, with the log of the endpoint
-// and the sources of its request lines and refusal lines.
+// and the sources of its request lines and refusal lines. keep names files of the
+// home of the runner (each starts with ~/) that a run must not change: a client of
+// the endpoint that uses the default home of the person (#384, K14).
 type Endpoint struct {
 	Block
 	Log     string   `json:"log,omitempty"`
 	Request []Source `json:"request,omitempty"`
 	Refusal []Source `json:"refusal,omitempty"`
+	Keep    []string `json:"keep,omitempty"`
 }
 
 // Source names lines of client.log or of endpoint.log. A text source has match, a
@@ -108,9 +111,13 @@ type Endpoint struct {
 // refusal its group 1 is the HTTP status, or fixed_status gives it. A JSON source has
 // json, the keys that a JSON line must have: model and status are paths in the line,
 // and not drops a model value. connection makes a refusal with no status a refusal of
-// the connection (status 0).
+// the connection (status 0). A lookup source reads file, a path in the client home
+// $run/home ("from": "home"): group 1 of the first line that match fits is an id,
+// and lookup gives the served model from an HTTP reply for that id (#384, H13).
 type Source struct {
 	From        string         `json:"from"`
+	File        string         `json:"file,omitempty"`
+	Lookup      *Lookup        `json:"lookup,omitempty"`
 	Match       string         `json:"match,omitempty"`
 	JSON        map[string]any `json:"json,omitempty"`
 	Model       string         `json:"model,omitempty"`
@@ -124,7 +131,17 @@ type Source struct {
 const (
 	fromClient   = "client"
 	fromEndpoint = "endpoint"
+	fromHome     = "home"
 )
+
+// Lookup is the HTTP part of a lookup source: url with the reference $id, the
+// variable of the runner whose value goes in the header Authorization as a bearer
+// key, and model, the path of the served model in the JSON reply.
+type Lookup struct {
+	URL    string `json:"url"`
+	KeyEnv string `json:"key_env"`
+	Model  string `json:"model"`
+}
 
 // Calls tells how the tool calls of the model are read from client.log (D9, plan 5.2,
 // rule 4). A line that has the keys of select holds calls: the line itself, or each
@@ -560,10 +577,10 @@ func (t *tables) checkTemplate(tpl *Template) error {
 		if err := check("endpoints."+name, ep.Block, false); err != nil {
 			return err
 		}
-		if err := checkSources(ep.Request, false); err != nil {
+		if err := checkSources(ep.Request, false, false); err != nil {
 			return fmt.Errorf("endpoints.%s request: %v", name, err)
 		}
-		if err := checkSources(ep.Refusal, true); err != nil {
+		if err := checkSources(ep.Refusal, true, false); err != nil {
 			return fmt.Errorf("endpoints.%s refusal: %v", name, err)
 		}
 		from := map[string]bool{}
@@ -571,18 +588,26 @@ func (t *tables) checkTemplate(tpl *Template) error {
 			from[s.From] = true
 		}
 		if len(from) > 1 {
-			return fmt.Errorf("the sources of the endpoint %s read two files: each source of one endpoint reads client or endpoint", name)
+			return fmt.Errorf("the sources of the endpoint %s read two files: each source of one endpoint reads client, endpoint, or home", name)
 		}
 		if from[fromEndpoint] && ep.Log == "" {
 			return fmt.Errorf("the endpoint %s has sources in its log and no log", name)
+		}
+		for _, k := range ep.Keep {
+			if rest, ok := strings.CutPrefix(k, "~/"); !ok || rest == "" || !filepath.IsLocal(rest) {
+				return fmt.Errorf("endpoints.%s keep: %q is no file of the home of the runner (~/<path>)", name, k)
+			}
 		}
 	}
 	for name, list := range tpl.Served {
 		if _, ok := tpl.Endpoints[name]; !ok {
 			return fmt.Errorf("served names the endpoint %q, which endpoints has not", name)
 		}
-		if err := checkSources(list, false); err != nil {
+		if err := checkSources(list, false, true); err != nil {
 			return fmt.Errorf("served.%s: %v", name, err)
+		}
+		if len(list) > 1 && slices.ContainsFunc(list, func(s Source) bool { return s.Lookup != nil }) {
+			return fmt.Errorf("served.%s: a lookup source is the only source of its endpoint", name)
 		}
 	}
 	if tpl.ToolTimeout != nil {
@@ -676,12 +701,18 @@ func fileMode(text string) (os.FileMode, error) {
 	return os.FileMode(n), nil
 }
 
-func checkSources(list []Source, refusal bool) error {
+func checkSources(list []Source, refusal, served bool) error {
 	for i := range list {
 		s := &list[i]
+		if s.From == fromHome || s.Lookup != nil || s.File != "" {
+			if err := checkLookup(s, served); err != nil {
+				return fmt.Errorf("source %d: %v", i+1, err)
+			}
+			continue
+		}
 		switch {
 		case s.From != fromClient && s.From != fromEndpoint:
-			return fmt.Errorf("source %d: from must be client or endpoint", i+1)
+			return fmt.Errorf("source %d: from must be client, endpoint, or home", i+1)
 		case (s.Match == "") == (s.JSON == nil):
 			return fmt.Errorf("source %d: one of match and json", i+1)
 		case s.Match != "" && (s.Model != "" || s.Status != "" || s.Not != nil):
@@ -709,6 +740,37 @@ func checkSources(list []Source, refusal bool) error {
 			s.re = re
 		}
 	}
+	return nil
+}
+
+// checkLookup checks a lookup source: only in served, from home, a file in the
+// home, a match with one group (the id), and a lookup with url ($id in it), key_env,
+// and model.
+func checkLookup(s *Source, served bool) error {
+	switch {
+	case !served:
+		return errors.New("a lookup source (from home) is for served only")
+	case s.From != fromHome || s.Lookup == nil:
+		return errors.New("a source with from home needs lookup, and lookup needs from home")
+	case s.File == "" || !filepath.IsLocal(s.File):
+		return errors.New("a lookup source needs file, a path in the client home")
+	case s.JSON != nil || s.Model != "" || s.Not != nil || s.Status != "" || s.FixedStatus != 0 || s.Connection:
+		return errors.New("a lookup source has file, match, and lookup only")
+	case s.Lookup.URL == "" || !strings.Contains(s.Lookup.URL, "$id"):
+		return errors.New("lookup.url needs the reference $id")
+	case !envName.MatchString(s.Lookup.KeyEnv):
+		return errors.New("lookup.key_env needs a variable name")
+	case s.Lookup.Model == "":
+		return errors.New("lookup.model needs the path of the model in the reply")
+	}
+	re, err := regexp.Compile(s.Match)
+	if err != nil {
+		return err
+	}
+	if s.Match == "" || re.NumSubexp() != 1 {
+		return errors.New("a lookup source needs match with one group, the id")
+	}
+	s.re = re
 	return nil
 }
 

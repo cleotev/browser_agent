@@ -425,10 +425,11 @@ func (s *session) runPair(a, b *planned) pairResult {
 		}
 		res.recs[i], res.outs[i] = rec, o
 	}
-	// A pair run is void when one of its runs is void.
+	// A pair run is void when one of its runs is void, but a run that changed a keep
+	// file stays a fail (#384).
 	for i, rec := range res.recs {
 		other := res.recs[1-i]
-		if rec.Result == resultVoid && other.Result != resultVoid {
+		if rec.Result == resultVoid && other.Result != resultVoid && len(both[1-i].ev.changed) == 0 {
 			other.Result, other.Success, other.Cause, other.VoidReason = resultVoid, false, nil, rec.VoidReason
 			res.outs[1-i].causeLine, res.outs[1-i].faults = "", nil
 			res.outs[1-i].voidText = "the pair run is void: " + rec.RunID + " is void"
