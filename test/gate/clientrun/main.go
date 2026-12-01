@@ -43,7 +43,7 @@ const usage = `usage: clientrun run  --cell <cell> --task <id> [--mode eager|def
 // exitUsage only.
 const (
 	exitOK      = 0 // run: a record with result pass. grid: each planned run has its record or a skip, no fault, no FAIL row.
-	exitFail    = 1 // A chain fault, a failure of the harness, a daemon that stayed, or a table error.
+	exitFail    = 1 // A chain fault, a failure of the harness, a daemon that stayed, an ignored SIGINT, or a table error.
 	exitUsage   = 2
 	exitResult  = 3 // run: a record with result fail or client_stopped.
 	exitVoidRun = 4 // run: each other void record.

@@ -1566,7 +1566,7 @@ Each `clientrun grid` with `--test` writes `$LBA_GATE_OUT/m3/grid-<UTC>-<test>.j
 
 `$LBA_GATE_OUT/m3/session.json` holds the state of the live session: `out`, `started`, `ended`, `chrome_pid`, `server` (`pid` and `start`), and `clients`, a list with one entry for each live client: `pgid`, `pid`, `start`, `home`, `cell`, and `stop` (the stop command of its template with the `env` of the template, no value of `pass_env`). `start` is the start time of the process, as "Guards" of `test/gate/README.md` uses it. An entry stays until the `stop` of its template ran. The runner writes the file at the start of the session, at each start and end of a client, and at the end (`"ended": true`).
 
-- The runner handles SIGINT and SIGTERM: it prints `FAIL run: stopped by the signal <signal>`, stops each client group of `clients` at the same time (SIGTERM to each, then SIGKILL after 10 seconds to each that lives; a pair run of T25 has two entries, ruling R22), runs each `stop`, stops the test server and the scratch Chrome (`scratch stop`), writes the list file with `"stopped": "signal"`, and exits 1. The run that it cut gets no record, and a resume runs it again.
+- The runner handles SIGINT and SIGTERM: it prints `FAIL run: stopped by the signal <signal>`, stops each client group of `clients` at the same time (SIGTERM to each, then SIGKILL after 10 seconds to each that lives; a pair run of T25 has two entries, ruling R22), runs each `stop`, stops the test server and the scratch Chrome (`scratch stop`), writes the list file with `"stopped": "signal"`, and then ends by the same signal: it resets its handler and sends the signal to itself (#439). So the shell sees a process killed by the signal (`$?` is 130 for SIGINT and 143 for SIGTERM in zsh and bash). A shell that got the same SIGINT, as with a Ctrl-C, then stops its script, and a script that gets no signal itself must test for a status above 128, as the recipes `acceptance-m3-a` and `acceptance-m3-b` do. When the process still lives a second later, it exits 1: a SIGINT that was ignored at its start (a background job of a shell with no job control) is ignored again after the reset. The run that it cut gets no record, and a resume runs it again.
 - At its start, each `run` and `grid` with a run to do reads `session.json` of its output folder. If the file has no `"ended": true`, it first ends what still lives, by the rule of `clean`.
 - `clientrun clean <out folder>` does only this step for the `session.json` of that folder, and exits 0. A pid gets a signal only when its start time equals the recorded one: the group of each client, then the `stop` of each entry, then the test server. It prints `CLEAN client <pid>` or `CLEAN server <pid>` for each process that it ended, and marks the file ended. The scratch Chrome has its own cover: the watcher of `scratch start --owner`, and the next `scratch prepare`.
 
@@ -1645,10 +1645,12 @@ The value for #365 is the largest `retry_delay_ms` of the classes `kept` and `as
 | Exit code | `run` | `grid` |
 |---|---|---|
 | 0 | A record with `result: "pass"`. | Each planned run has its record of record or a skip, no chain fault, and no `FAIL` row. A low success rate does not change it. |
-| 1 | A chain fault, a failure of the harness, a daemon that stayed, a signal, or a table error. | Else. |
+| 1 | A chain fault, a failure of the harness, a daemon that stayed, a signal that the process cannot end by (a SIGINT that was ignored at its start), or a table error. | Else. |
 | 2 | Bad usage. | Bad usage. |
 | 3 | A record with `result: "fail"` or `"client_stopped"`. | |
 | 4 | Each other void record. | |
+
+A SIGINT or a SIGTERM gives no exit code: after the cleanup, `run` and `grid` end by that signal, and the shell shows 130 or 143 ("Signals and a crashed session", #439).
 
 The gate steps do not read the exit code: their pass rules read the list file and the records (#357, #364).
 
