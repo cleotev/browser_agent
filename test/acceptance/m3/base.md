@@ -204,6 +204,16 @@ SEED [::1]:54190 answered
 
 The evidence is in `~/lba-gate-evidence/m3/trial-352-20261126T1430Z/l1-baseline/` of the remote Mac.
 
+**The live proof on the remote Mac (step R3 of #384, 2026-12-01, Chrome 158.0.8127.107, commit `b4fd655`).** After `make gate-preflight`, `test/gate/bin/clientrun run --cell baseline --task t9-variant --out ~/lba-gate-evidence/m3/r3-20261201T225209Z` exited 0 with `RUN 20261201T231411Z-baseline-t9-variant-eager-r1 pass calls=4 seconds=0` and `PASS END: scratch stop --pass found the real Chrome pids unchanged`. Its seed printed:
+
+```
+SEED 127.0.0.1:64205 answered
+SEED localhost:64205 answered
+SEED [::1]:64205 answered
+```
+
+The record has `result: "pass"`, `calls: 4`, `bad_args: 3`, `repeated_failure: 1`, and `t9_next: "none"`, and `audit.jsonl` has the four `end` lines of `act` with `bad_args`, `bad_args`, `bad_args`, `repeated_failure`, each with `"client":"baseline"`. Each of the eleven sessions of step R3 in that folder that reached the seed printed the same three lines with its own port (a twelfth session stopped at the pairing, before the seed: the overlay of `test/acceptance/M3.md`, part 12). TBD-4 is closed on the remote Mac.
+
 The entry of the `answered` branch is still in the list "Not run live yet" of `test/README.md` (the heading at line 1158, the entries at lines 1162 to 1169). Line 1167:
 
 > - The `answered` branch of the seed: #242 had no site prompt to answer, and the extension has one since #252 ("The seed step").
