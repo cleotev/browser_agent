@@ -192,9 +192,11 @@ acceptance-m3-rows: gate-awake gate-preflight gate-run-tools
 # failed row stops it before a model run starts. Both grids always run, so a red T8
 # grid cannot hide T9. No line that holds both may name $(MAKE): make -n would run that
 # line. The pass rule of the step reads the list files and the records, not this exit
-# code (test/acceptance/M3.md).
+# code (test/acceptance/M3.md). A Ctrl-C reaches clientrun too, which cleans up and then
+# ends by the same signal (#439). The traps end the recipe after the grid that got the
+# signal, also with an older clientrun that exits 1, so T9 does not start.
 acceptance-m3-a: gate-awake gate-preflight gate-run-tools acceptance-m3-rows
-	@rc=0; \
+	@rc=0; trap 'exit 130' INT; trap 'exit 143' TERM; \
 	"$(GATE_BIN)/clientrun" grid --test T8 --bin "$(GATE_BIN)" $(if $(filter 1,$(GATE_DRY_RUN)),--dry-run) || rc=1; \
 	"$(GATE_BIN)/clientrun" grid --test T9 --bin "$(GATE_BIN)" $(if $(filter 1,$(GATE_DRY_RUN)),--dry-run) || rc=1; \
 	exit $$rc
@@ -205,8 +207,9 @@ acceptance-m3-a: gate-awake gate-preflight gate-run-tools acceptance-m3-rows
 # grid cannot hide the next one. The cell table has no key that limits a test to a
 # client, so the RETRY grid names the two Hermes cells (#361). The pass rule of the step
 # reads the list files and the records, not this exit code (test/acceptance/M3.md).
-# A Ctrl-C reaches clientrun too, which handles it and exits 1, so the shell would go on
-# with the next grid. The traps end the loop after the grid that got the signal.
+# A Ctrl-C reaches clientrun too, which cleans up and then ends by the same signal
+# (#439). The traps end the loop after the grid that got the signal, also with an older
+# clientrun that exits 1.
 acceptance-m3-b: gate-awake gate-preflight gate-run-tools acceptance-m3-rows
 	@rc=0; trap 'exit 130' INT; trap 'exit 143' TERM; dry='$(if $(filter 1,$(GATE_DRY_RUN)),--dry-run)'; \
 	for t in T23 HARD T25 RETRY; do \

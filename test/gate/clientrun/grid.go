@@ -776,8 +776,8 @@ func (r *runner) meets(row *Row, dir string) string {
 
 // handleSignals installs the signal handler of the call (ruling R13): it stops each
 // client group, runs the stop of each template, stops the test server and the
-// scratch Chrome, writes the list file with stopped signal, and exits 1. The run
-// that it cut gets no record.
+// scratch Chrome, writes the list file with stopped signal, and then ends the
+// process by the same signal (dieBySignal). The run that it cut gets no record.
 func (r *runner) handleSignals() (release func()) {
 	sigs := make(chan os.Signal, 1)
 	signal.Notify(sigs, syscall.SIGINT, syscall.SIGTERM)
@@ -802,13 +802,28 @@ func (r *runner) handleSignals() (release func()) {
 		if err := r.writeList(); err != nil {
 			r.printf("FAIL list file: %v", err)
 		}
-		os.Exit(exitFail)
+		dieBySignal(sig)
 	}()
 	return func() {
 		signal.Stop(sigs)
 		if r.stopping() {
-			select {} // The handler has a signal: it ends the process with exit 1.
+			select {} // The handler has a signal: it ends the process.
 		}
 		close(sigs)
 	}
+}
+
+// dieBySignal ends the process by sig, so that the parent sees a death by the signal
+// and not exit 1: a shell then stops its script or recipe, and starts no next grid
+// (#439). It exits 1 when the process still lives a second later: a SIGINT that was
+// ignored at the start of the process (a background job of a shell with no job
+// control) is ignored again after the reset.
+func dieBySignal(sig os.Signal) {
+	if s, ok := sig.(syscall.Signal); ok {
+		signal.Reset(s)
+		if syscall.Kill(os.Getpid(), s) == nil {
+			time.Sleep(time.Second)
+		}
+	}
+	os.Exit(exitFail)
 }
