@@ -228,6 +228,18 @@ func TestMeasureRetry(t *testing.T) {
 			wantClass: retryNone,
 		},
 		{
+			// A bad_args on a wait key met no prompt, so the call again that waited is first.
+			name: "a bad wait arg, then the call that waited",
+			lines: []string{
+				`{"event":"start","ts":100,"id":"A",` + clickE3Quiet + `}`,
+				`{"event":"end","ts":100.01,"id":"A","tool":"act","code":"bad_args"}`,
+				`{"event":"start","ts":101,"id":"B",` + clickE3 + `}`,
+				`{"event":"end","ts":120,"id":"B","tool":"act","code":"ok","rules":["pattern"],"answer":"once"}`,
+			},
+			answers:   []answerLine{click(118, false, 0)},
+			wantClass: retryWaited,
+		},
+		{
 			name: "a retry with other wait args and no give-up",
 			lines: []string{
 				`{"event":"start","ts":100,"id":"A",` + clickE3 + `}`,

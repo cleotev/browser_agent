@@ -601,13 +601,14 @@ func measureClicks(m *Measures, acts []actCall, reports []report, pc *pageCache)
 // measureRetry sets retry_class and retry_delay_ms (UC16). The first protected line of
 // answers.jsonl with a click that succeeded (exit 0) is the first answer; first is the
 // earliest start line of act before it with the target of the last start line of act
-// before it (sameTarget), so a retry that came before the answer is no first. answer_ts
-// is the ts of that click, or of a later retry line with exit 0 that took the prompt of
-// first (#437): a click again whose next end line with an answer is that of another call
-// answered the prompt of that call, and ends the search (answeredBy, #450). retry is the
-// first later start line with the target of first. The classes are tested in the order
-// waited, none, joined, gave_up_retried, kept, asked_again. It returns the reason when no
-// class can be given.
+// before it (sameTarget), but no call whose end line has no rules (it met no prompt), so
+// a retry that came before the answer is no first. answer_ts is the ts of that click, or
+// of a later retry line with exit 0 that took the prompt of first (#437): a click again
+// whose next end line with an answer is that of another call, or of a call that joined
+// the wait of another call, answered the prompt of that call, and ends the search
+// (answeredBy, #450). retry is the first later start line with the target of first. The
+// classes are tested in the order waited, none, joined, gave_up_retried, kept,
+// asked_again. It returns the reason when no class can be given.
 func measureRetry(m *Measures, lines []auditRec, answers []answerLine) string {
 	taken := func(a answerLine) bool {
 		return a.Prompt == kindProtected && a.Click != nil && a.Exit != nil && *a.Exit == 0 && !a.Cleanup
@@ -625,12 +626,26 @@ func measureRetry(m *Measures, lines []auditRec, answers []answerLine) string {
 	if last == nil {
 		return "audit.jsonl has no start line of act before the answer"
 	}
+	lineOf := func(event, id string) *auditRec {
+		for k := range lines {
+			if l := &lines[k]; l.Event == event && l.ID == id {
+				return l
+			}
+		}
+		return nil
+	}
+	endOf := func(id string) *auditRec { return lineOf(audit.EventEnd, id) }
 	first := last
 	for k := range lines {
-		if l := &lines[k]; l.Event == audit.EventStart && l.Tool == "act" && l.n < last.n && sameTarget(l, last) {
-			first = l
-			break
+		l := &lines[k]
+		if l.Event != audit.EventStart || l.Tool != "act" || l.n >= last.n || !sameTarget(l, last) {
+			continue
 		}
+		if e := endOf(l.ID); e != nil && len(e.Rules) == 0 {
+			continue // It met no prompt, as a bad_args on a wait key: no call of this prompt.
+		}
+		first = l
+		break
 	}
 	answerTS := answers[i].TS
 	for k := i + 1; k < len(answers); k++ {
@@ -644,18 +659,13 @@ func measureRetry(m *Measures, lines []auditRec, answers []answerLine) string {
 		if !taken(a) {
 			continue
 		}
-		if by := answeredBy(lines, answers[k:]); by != nil && by.ID != first.ID && !by.Joined {
-			break // The click took the prompt of another call: the first answer took its own.
-		}
-		answerTS = a.TS
-	}
-	endOf := func(id string) *auditRec {
-		for k := range lines {
-			if l := &lines[k]; l.Event == audit.EventEnd && l.ID == id {
-				return l
+		if by := answeredBy(lines, answers[k:]); by != nil && by.ID != first.ID {
+			// A joined call has the args of the call whose wait it joined (the loop key).
+			if s := lineOf(audit.EventStart, by.ID); !by.Joined || s == nil || !sameJSON(s.Args, first.Args) {
+				break // The click took the prompt of another call: the first answer took its own.
 			}
 		}
-		return nil
+		answerTS = a.TS
 	}
 	firstEnd := endOf(first.ID)
 	if e := firstEnd; e != nil && e.TS > answerTS && e.Answer != "" {
@@ -704,12 +714,13 @@ func measureRetry(m *Measures, lines []auditRec, answers []answerLine) string {
 
 // answeredBy returns the end line of the call that the click of the first line of
 // clicks answered: the first end line with an answer that is not kept after that click
-// and before the next protected click of the run. It is nil when no such line exists, as
-// for a call that gave up before the answer.
+// and before the next click of the run, of any kind, so the answer of a site prompt is
+// not taken for it. It is nil when no such line exists, as for a call that gave up
+// before the answer.
 func answeredBy(lines []auditRec, clicks []answerLine) *auditRec {
 	low, high := clicks[0].TS, math.Inf(1)
 	for _, a := range clicks[1:] {
-		if a.Prompt == kindProtected && a.Click != nil && !a.Cleanup {
+		if a.Click != nil && !a.Cleanup {
 			high = a.TS
 			break
 		}
