@@ -255,6 +255,29 @@ func realAudit() (string, error) {
 	return filepath.Join(state, "audit.jsonl"), nil
 }
 
+// realProcs returns the pids of the live processes that run lba mcp with
+// --client-name name. A daemon removes its socket first when it ends, and then writes
+// the end lines of its open calls, so the audit cut waits for these processes too.
+func realProcs(lba, name string) []int {
+	out, err := exec.Command("/bin/ps", "-axo", "pid=,command=").Output()
+	if err != nil {
+		return nil
+	}
+	var pids []int
+	for _, line := range strings.Split(string(out), "\n") {
+		pidText, command, ok := strings.Cut(strings.TrimSpace(line), " ")
+		command = strings.TrimSpace(command)
+		if !ok || !strings.HasPrefix(command, lba+" mcp") || !hasClientName(command, name) {
+			continue
+		}
+		var pid int
+		if _, err := fmt.Sscan(pidText, &pid); err == nil {
+			pids = append(pids, pid)
+		}
+	}
+	return pids
+}
+
 // cutAudit writes to dest each line of the audit file src whose client is name and
 // whose ts is from from to to (rule 8). It opens src only to read it. With no src it
 // writes an empty dest.
@@ -402,7 +425,8 @@ func (s *session) realAfter() bool {
 		s.r.printf("FAIL AUDIT after: %v", err)
 	default:
 		s.r.printf("AUDIT after: lines=%d sha256-of-first-%d=%s inode=%d", m.lines, g.audit.lines, m.sum, m.inode)
-		if m.lines < g.audit.lines || m.sum != g.audit.sum || m.inode != g.audit.inode {
+		// With no audit file before (inode 0), the run makes the file: no line was lost.
+		if m.lines < g.audit.lines || m.sum != g.audit.sum || g.audit.inode != 0 && m.inode != g.audit.inode {
 			ok = false
 			s.r.printf("FAIL AUDIT: the real audit file lost or changed a line of before, or has another inode (rule 8)")
 		} else {

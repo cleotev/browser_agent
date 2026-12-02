@@ -415,6 +415,13 @@ func (s *session) endClient(rs *runState, only string) {
 		rs.ended = at // The lba mcp of the client still lived at this read.
 	}
 	rs.ev.stayed = len(rs.stayed) > 0
+	if s.real {
+		// The end lines of the open calls of a daemon come after its socket is gone: the
+		// cut ends after its process ended, at most daemonWait later.
+		for end := time.Now().Add(daemonWait); len(realProcs(s.r.lba, realName(rs.p.cell.ID))) > 0 && time.Now().Before(end); {
+			time.Sleep(200 * time.Millisecond)
+		}
+	}
 	rs.cutEnd = time.Now()
 }
 
