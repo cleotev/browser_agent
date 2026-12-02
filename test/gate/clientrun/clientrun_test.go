@@ -119,6 +119,10 @@ func TestWrongCheckFailsTheRun(t *testing.T) {
 			if !slices.ContainsFunc(lines, func(l string) bool { return l == tc.wantLine || strings.HasPrefix(l, tc.wantLine+":") }) {
 				t.Errorf("stdout has no line %q", tc.wantLine)
 			}
+			// The click report must be the cause of the FAIL, not another check.
+			if tc.script == scriptCallClick && !strings.Contains(stdout.String(), ": report: 1 report lines with") {
+				t.Errorf("stdout has no FAIL for the click report")
+			}
 			records, _ := filepath.Glob(filepath.Join(out, "m3", "*-script-t8-x-eager-r1", "record.json"))
 			if len(records) != 1 {
 				t.Fatalf("records = %v, want one", records)

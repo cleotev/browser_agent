@@ -314,6 +314,10 @@ type RowReport struct {
 type RowReports []RowReport
 
 func (r *RowReports) UnmarshalJSON(data []byte) error {
+	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+		*r = nil // as the pointer form of before: null is no report check
+		return nil
+	}
 	raw := []json.RawMessage{data}
 	if bytes.HasPrefix(bytes.TrimSpace(data), []byte("[")) {
 		if err := json.Unmarshal(data, &raw); err != nil {
