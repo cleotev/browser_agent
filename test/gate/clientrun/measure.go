@@ -1028,7 +1028,11 @@ func printMeasures(w io.Writer, runs []measuredRun, cells []string, root string)
 				}
 				count[*m.RetryClass]++
 				if m.RetryDelayMS != nil {
-					delays = append(delays, strconv.Itoa(*m.RetryDelayMS))
+					d := strconv.Itoa(*m.RetryDelayMS)
+					if *m.RetryClass == retryGaveUp {
+						d += " (from the give-up)" // The other delays count from the answer.
+					}
+					delays = append(delays, d)
 					if c := *m.RetryClass; c == retryKept || c == retryAskedAgain {
 						largest = max(largest, *m.RetryDelayMS)
 					}
