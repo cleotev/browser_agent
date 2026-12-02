@@ -297,7 +297,7 @@ var rowRequired = []string{"id", "claim", "test", "cell", "task", "mode", "need"
 type Expect struct {
 	Record   map[string]any `json:"record,omitempty"`
 	Served   bool           `json:"served,omitempty"`
-	Report   *RowReport     `json:"report,omitempty"`
+	Report   RowReports     `json:"report,omitempty"`
 	T9       *RowT9         `json:"t9,omitempty"`
 	MinCalls *int           `json:"min_calls,omitempty"`
 }
@@ -306,6 +306,32 @@ type Expect struct {
 type RowReport struct {
 	Match map[string]any `json:"match"`
 	Count *int           `json:"count,omitempty"`
+}
+
+// RowReports is the key report of a chain row: one RowReport, or a list of them
+// that a run must each meet (#384 step R6: CC3 wants the load of its page and no
+// click report).
+type RowReports []RowReport
+
+func (r *RowReports) UnmarshalJSON(data []byte) error {
+	raw := []json.RawMessage{data}
+	if bytes.HasPrefix(bytes.TrimSpace(data), []byte("[")) {
+		if err := json.Unmarshal(data, &raw); err != nil {
+			return err
+		}
+		if len(raw) == 0 {
+			return errors.New("report is an empty list")
+		}
+	}
+	*r = nil
+	for _, item := range raw {
+		var one RowReport
+		if err := strictDecode(item, &one, nil); err != nil {
+			return err
+		}
+		*r = append(*r, one)
+	}
+	return nil
 }
 
 // RowT9 is the check form t9 of a chain row, with no what.
@@ -1022,8 +1048,8 @@ func (t *tables) checkRow(r *Row) error {
 	if r.Cell == "" {
 		return errors.New("cell is empty")
 	}
-	if r.Expect.Report != nil {
-		if err := checkMatch(r.Expect.Report.Match, r.Expect.Report.Count); err != nil {
+	for _, rep := range r.Expect.Report {
+		if err := checkMatch(rep.Match, rep.Count); err != nil {
 			return fmt.Errorf("expect.report: %v", err)
 		}
 	}
