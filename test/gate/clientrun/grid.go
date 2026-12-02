@@ -752,7 +752,7 @@ func (r *runner) meets(row *Row, dir string) string {
 			return fmt.Sprintf("model_served %q is not served_expect of the cell", served)
 		}
 	}
-	if rep := row.Expect.Report; rep != nil {
+	for _, rep := range row.Expect.Report {
 		if err := checkReport(filepath.Join(dir, "server.log"), rep.Match, rep.Count); err != nil {
 			return "report: " + err.Error()
 		}
