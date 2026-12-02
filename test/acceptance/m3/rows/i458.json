@@ -1,0 +1,21 @@
+[
+  {"id": "I458-drag-text", "step": "g1", "uc": ["UC15"], "proves": [], "tags": [],
+   "title": "The fix of #458 on m2/drag.html: read_page with filter interactive gives no item, filter all gives Drag item and Drop zone as StaticText refs, and an act drag from the one to the other gives no covered and one trusted drop on the zone",
+   "chrome": {"profile": "Default", "panel": "closed", "tap": false, "own_home": false, "profile_seed": true},
+   "clients": {"a": {"name": "gate-alpha", "flags": []}},
+   "files": [],
+   "steps": [
+     {"kind": "call", "client": "a", "tool": "tab_open", "args": {"url": "$base/m2/drag.html"}, "as": "open", "expect": {"has": {"page": {"url": "$base/m2/drag.html", "title": "LBA drag"}, "result": {}}}},
+     {"kind": "save", "name": "tab_id", "from": "open", "path": "tab_id"},
+     {"kind": "wait", "for": "report", "match": {"page": "drag", "ev": "load"}, "timeout": "10s"},
+     {"kind": "call", "client": "a", "tool": "read_page", "args": {"tab_id": "$tab_id", "filter": "interactive"}, "as": "read_interactive", "expect": {"has": {"page": {"title": "LBA drag", "items": []}}}},
+     {"kind": "call", "client": "a", "tool": "read_page", "args": {"tab_id": "$tab_id", "filter": "all"}, "as": "read", "expect": {"has": {"page": {"title": "LBA drag", "items": [
+       {"role": "StaticText", "name": "Box"}, {"role": "StaticText", "name": "Drag item"}, {"role": "StaticText", "name": "Drop zone"}]}}}},
+     {"kind": "save", "name": "item", "from": "read", "path": "page.items.1.ref"},
+     {"kind": "save", "name": "zone", "from": "read", "path": "page.items.2.ref"},
+     {"kind": "call", "client": "a", "tool": "act", "args": {"tab_id": "$tab_id", "action": "drag", "ref": "$item", "to_ref": "$zone"}, "as": "drag", "expect": {"has": {"result": {"ok": true}}}},
+     {"kind": "wait", "for": "report", "match": {"page": "drag", "ev": "drop"}, "timeout": "10s"},
+     {"kind": "check", "what": "report", "match": {"page": "drag", "ev": "dragstart", "id": "item", "trusted": "true"}, "count": 1},
+     {"kind": "check", "what": "report", "match": {"page": "drag", "ev": "drop", "id": "zone", "trusted": "true"}, "count": 1}
+   ]}
+]

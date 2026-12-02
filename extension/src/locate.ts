@@ -547,11 +547,20 @@ class Reach {
   // the same shadow root, so a host with one is a cover. The children of the hit come
   // with its DOM.describeNode, whose depth is 1 by default (the CDP docs), with no text
   // node of white space only.
+  // A target text node (a StaticText ref) is in its own flat tree, so a hit on its parent
+  // takes it too (#458). The parent of a target text with no shadow root is taken when it
+  // holds other text nodes, because a mouse event of any of them goes to that parent, as
+  // one of the target does. The shadowRoots of a host come with its DOM.describeNode at
+  // depth 1 (Chromium `inspector_dom_agent.cc`, from general knowledge). A host keeps the
+  // rule above, because its text nodes can be in different slots.
   async hostsText(described: DomNode): Promise<boolean> {
     const own = childrenOf(described).filter(isText);
     if (own.length === 0) return false;
+    const target = this.target.backendNodeId;
+    const holdsTarget = own.some(({ backendNodeId }) => backendNodeId === target);
+    if (holdsTarget && nodesIn(described.shadowRoots).length === 0) return true;
     const { texts } = await this.flatTree();
-    return own.every(({ backendNodeId }) => isNumber(backendNodeId) && texts.has(backendNodeId));
+    return own.every(({ backendNodeId }) => backendNodeId === target || (isNumber(backendNodeId) && texts.has(backendNodeId)));
   }
 }
 

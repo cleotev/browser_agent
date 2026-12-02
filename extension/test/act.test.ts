@@ -3637,6 +3637,83 @@ test("drag onto a covered target gives covered, and no mouse event goes out", as
   assert.equal(run.mods.input.isDragging(TAB), false);
 });
 
+// m2/drag.html (#458): the StaticText "Drag item" (e1, the text node 81) in the <div> 80,
+// and the StaticText "Drop zone" (e2, the text node 83) in the <div> 82, whose role is group.
+// DOM.getNodeForLocation gives the parent of a hit text node, so each <div> comes after its
+// text and paints over it in the fake. The <div> 82 holds a second text node (84), as a
+// <div> with text around a <b> does.
+function textDragPage(): Page {
+  const page = basePage();
+  page.docs.top.nodes.push(
+    { backend: 81, box: [110, 300, 60, 20], name: "#text", text: "Drag item" },
+    { backend: 80, box: [100, 290, 140, 40], name: "DIV", attrs: { id: "item", draggable: "true" }, kids: [81] },
+    { backend: 83, box: [510, 410, 60, 20], name: "#text", text: "Drop zone" },
+    { backend: 84, box: [580, 410, 60, 20], name: "#text", text: "here" },
+    { backend: 82, box: [500, 400, 200, 120], name: "DIV", attrs: { id: "zone" }, kids: [83, 84] },
+  );
+  page.trees.top = root(
+    node("generic", { backend: 80, kids: [node("StaticText", { name: "Drag item", backend: 81 })] }),
+    node("group", { backend: 82, kids: [node("StaticText", { name: "Drop zone", backend: 83 }), node("StaticText", { name: "here", backend: 84 })] }),
+  );
+  return page;
+}
+
+test("HOP #458 a drag between two StaticText refs of m2/drag.html, whose hits are the parents of the text nodes, gives no covered and releases at the center of the target text", async (t) => {
+  const run = await bootAct(t, textDragPage(), { row: DRAG_ROW });
+  const items = (await read(run)).result.page.items;
+  assert.deepEqual(items.slice(0, 2), [
+    { ref: "e1", role: "StaticText", name: "Drag item" },
+    { ref: "e2", role: "StaticText", name: "Drop zone" },
+  ]);
+
+  const response = await act(run, "drag", { action: "drag", ref: "e1", to_ref: "e2" });
+
+  assert.equal(response.ok, true, JSON.stringify(response.error));
+  assert.deepEqual(sent(run, "DOM.getNodeForLocation").map(({ params }) => params), [
+    { x: 140, y: 310 },
+    { x: 540, y: 420 },
+  ]);
+  assert.deepEqual(presses(run).map(pointOf), [
+    { x: 140, y: 310 },
+    { x: 540, y: 420 },
+  ]);
+});
+
+// A real cover of a StaticText ref still gives covered (spec 17.3, Click, item 2): a <div> with
+// its own text over the text, and a shadow host whose second text node a <slot> of a cover holds.
+for (const [name, cover, role] of [
+  ["a <div> with its own text over the text", (page: Page) => {
+    page.docs.top.nodes.push(
+      { backend: 86, box: [100, 295, 200, 30], name: "#text", text: "Ad" },
+      { backend: 85, box: [100, 290, 200, 40], name: "DIV", kids: [86] },
+    );
+  }, "div"],
+  ["a host of the text whose other text node a <slot> of a cover holds", (page: Page) => {
+    nodeAt(page, 80).kids = [81, 86];
+    nodeAt(page, 80).shadow = 87;
+    page.docs.top.nodes.push(
+      { backend: 86, name: "#text", text: "Ad" },
+      { backend: 87, name: "#document-fragment", kids: [88, 89] },
+      { backend: 88, name: "SLOT", slotted: [81] },
+      { backend: 89, name: "DIV", kids: [79] },
+      { backend: 79, name: "SLOT", attrs: { name: "ad" }, slotted: [86] },
+    );
+  }, "generic"],
+] as const) {
+  test(`#458 ${name} gives covered for a StaticText ref, and no mouse event goes out`, async (t) => {
+    const page = textDragPage();
+    cover(page);
+    const run = await bootAct(t, page, { row: DRAG_ROW });
+    await read(run);
+
+    const response = await act(run, "covered", { action: "drag", ref: "e1", to_ref: "e2" });
+
+    assert.deepEqual(response.error, COVERED);
+    assert.equal(response.page.cover.role, role);
+    assert.deepEqual(run.mouse, []);
+  });
+}
+
 test("a scroll for the target of a drag aims the source again, and the press goes to its new place", async (t) => {
   const page = dragPage();
   page.docs.top.nodes[1].box = [100, 600, 80, 40]; // Center (140, 620).
